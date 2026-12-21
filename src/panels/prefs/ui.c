@@ -44,6 +44,7 @@ struct panels_prefs
     enum map_preset_id def_preset_builtin_id;
 
     map_layer_def_arr draft_layers;
+    struct map_prefs_cfg draft_prefs;
     size_t sel_ix;
     bool valid;
     const char *save_err;
@@ -57,6 +58,8 @@ struct panels_prefs
         struct ui_tabs tabs;
 
         struct ui_button units_imp, units_met;
+        struct ui_color hi_tint;
+        struct ui_slider gpu_cache;
 
         struct ui_button p_add, p_dup, p_del, p_def;
         struct ui_list presets;

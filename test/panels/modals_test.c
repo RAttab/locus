@@ -194,8 +194,39 @@ static void t_modals_prefs(void)
     require(expect(!rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("modal")))));
     require(expect(!rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("prefs_units_metric")))));
 
-    // Switch global unit system to Metric on General tab.
+    // Switch global unit system to Metric and adjust Highlight Tint & Texture Cache on General tab.
     panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_units_metric");
+
+    struct rect tint_r = chrome_elem_rect(chrome_view_prefs, str_lit("prefs_hi_tint.swatch"));
+    struct rect cache_r = chrome_elem_rect(chrome_view_prefs, str_lit("prefs_gpu_cache"));
+    require(expect_gt(tint_r.w, 0));
+    require(expect_gt(cache_r.w, 0));
+
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_hi_tint.swatch");
+    struct rect pop_r = chrome_elem_rect(chrome_view_prefs, str_lit("prefs_hi_tint.popover"));
+    require(expect_gt(pop_r.w, 0));
+    modals_click_pos(make_pos(pop_r.x + 24, pop_r.y + 24));
+    panels_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("prefs_hi_tint.popover"))));
+
+    ev_inject_mouse(make_pos(cache_r.x + 8, cache_r.y + cache_r.h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(make_pos(cache_r.x + cache_r.w - 16, cache_r.y + cache_r.h / 2), true);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+
+    struct ui_panel *gen_p = ui_focus_panel();
+    require_not_null(gen_p);
+    struct ui_color *w_tint = (struct ui_color *) ui_layout_find_id(&gen_p->layout, str_lit("prefs_hi_tint"));
+    struct ui_slider *w_cache = (struct ui_slider *) ui_layout_find_id(&gen_p->layout, str_lit("prefs_gpu_cache"));
+    require_not_null(w_tint);
+    require_not_null(w_cache);
+    struct rgba picked_tint = ui_color_value(w_tint);
+    uint32_t picked_cache = ui_slider_u32(w_cache);
+    expect(!rgba_eq(picked_tint, map_default_highlight_tint));
+    expect_gt(picked_cache, map_prefs_gpu_cache_def_mb);
 
     // Switch to Map Presets tab.
     panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_tab_presets");
@@ -305,19 +336,25 @@ static void t_modals_prefs(void)
     expect_eq(session_presets()->user.v[0].w, 32U);
     expect_eq(session_presets()->user.v[0].h, 24U);
     expect_eq(session_presets()->user.v[0].ppi, 140U);
-    expect_near(session_presets()->user.v[0].cell_scale, 10.0, 0.001);
+    expect_near(session_presets()->user.v[0].cell.scale, 10.0, 0.001);
     expect_eq(session_default_layers()->len, 11U);
+    expect(rgba_eq(session_highlight_tint(), picked_tint));
+    expect_eq(session_gpu_cache_mb(), picked_cache);
 
     // Verify saved config file reloads identically.
     locus_cleanup(map_preset_cfg_free) struct map_preset_cfg loaded_presets = {0};
     locus_cleanup(map_layer_def_arr_free) map_layer_def_arr loaded_layers = {0};
+    struct map_prefs_cfg loaded_prefs = {0};
     expect(map_preset_cfg_load(&loaded_presets, make_str_cstr(cfg_file)));
     expect(map_layer_cfg_load(&loaded_layers, make_str_cstr(cfg_file)));
+    expect(map_prefs_cfg_load(&loaded_prefs, make_str_cstr(cfg_file)));
+    expect(rgba_eq(loaded_prefs.highlight_tint, picked_tint));
+    expect_eq(loaded_prefs.gpu_cache_mb, picked_cache);
     expect_eq(loaded_presets.units, map_units_metric);
     expect_eq(loaded_presets.user.len, 1U);
     expect_str_eq(strbuf_cstr(&loaded_presets.default_name), "Campaign VTT");
     expect_eq(loaded_presets.user.v[0].ppi, 140U);
-    expect_near(loaded_presets.user.v[0].cell_scale, 10.0, 0.001);
+    expect_near(loaded_presets.user.v[0].cell.scale, 10.0, 0.001);
     expect_eq(loaded_layers.len, 11U);
 
     // Map & Grid drawer reflects Metric mode: 25mm chip sets cell_in = 25/25.4 in,
@@ -325,14 +362,14 @@ static void t_modals_prefs(void)
     panels_test_press_key('m', ev_mods_nil);
     engine_step();
     panels_test_click_elem(test_loc_here(), chrome_view_map, "map_cell_in_1");
-    expect_near(session_map()->grid.cell_in, 25.0 / 25.4, 1e-6);
+    expect_near(session_map()->grid.cell.in, 25.0 / 25.4, 1e-6);
     panels_test_click_elem(test_loc_here(), chrome_view_map, "map_save_preset");
     modals_replace_input(chrome_view_map, "map_preset_name", "Metric Saved");
     panels_test_click_elem(test_loc_here(), chrome_view_map, "map_preset_save");
     const struct map_preset_def *ms =
             map_preset_cfg_find_user_c(session_presets(), str_lit("Metric Saved"));
     require_not_null(ms);
-    expect_eq(ms->paper_unit, map_paper_mm);
+    expect_eq(ms->paper.unit, map_paper_mm);
     panels_test_press_key('m', ev_mods_nil);
     engine_step();
 

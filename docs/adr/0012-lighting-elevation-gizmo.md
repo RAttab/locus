@@ -4,7 +4,7 @@
 | :--- | :--- |
 | **Date** | 2026-12-14 |
 | **Status** | Accepted |
-| **Modules** | [`docs/ux.md`](../ux.md), `src/ux/editor/`, `src/engine/light*.c` |
+| **Modules** | [`docs/chrome.md`](../chrome.md), `src/ux/editor/`, `src/engine/light*.c` |
 | **Mocks** | [`mocks/0012-lighting-gizmo.html`](mocks/0012-lighting-gizmo.html) |
 
 ## Context

@@ -317,7 +317,7 @@ static void t_map_preset_cfg(void)
             expect_eq(g.w, bp->w);
             expect_eq(g.h, bp->h);
             expect_eq(g.ppi, bp->ppi);
-            expect_eq(d.paper_unit, map_unit_system_paper_unit(us));
+            expect_eq(d.paper.unit, map_unit_system_paper_unit(us));
             expect_eq(g.unit, map_unit_system_world_unit(us));
         }
         expect(map_preset_is_builtin_name(bp->label));
@@ -340,16 +340,16 @@ static void t_map_preset_cfg(void)
     expect_eq(rdef.w, 24U);
     expect_eq(rdef.h, 36U);
     expect_eq(rdef.ppi, 300U);
-    expect_eq(rdef.paper_unit, map_paper_in);
+    expect_eq(rdef.paper.unit, map_paper_in);
 
     cfg.units = map_units_metric;
     locus_cleanup(map_preset_def_free) struct map_preset_def mdef =
         map_preset_cfg_resolve_default(&cfg);
-    expect_eq(mdef.paper, map_paper_a1);
-    expect_eq(mdef.paper_unit, map_paper_mm);
+    expect_eq(mdef.paper.id, map_paper_a1);
+    expect_eq(mdef.paper.unit, map_paper_mm);
     expect_eq(mdef.unit, map_unit_m);
-    expect_near(mdef.cell_scale, 1.5, 1e-9);
-    expect_near(mdef.cell_in, 25.0 / 25.4, 1e-9);
+    expect_near(mdef.cell.scale, 1.5, 1e-9);
+    expect_near(mdef.cell.in, 25.0 / 25.4, 1e-9);
     cfg.units = map_units_imperial;
 
     // Upsert Grid & Print user presets, reject built-in name collision.
@@ -360,22 +360,22 @@ static void t_map_preset_cfg(void)
         .h = 24,
         .kind = map_grid_hex_pointy,
         .unit = map_unit_m,
-        .cell_scale = 1.5,
-        .cell_in = 1.0,
+        .cell = { .in = 1.0, .scale = 1.5 },
         .ppi = 140,
     };
     locus_cleanup(map_preset_def_free) struct map_preset_def u_print = {
         .name = strbuf_from(str_lit("Tabletop Half")),
         .mode = map_size_print,
-        .paper = map_paper_ansi_c,
-        .paper_unit = map_paper_in,
-        .paper_w_in = 24.0,
-        .paper_h_in = 18.0,
-        .margin_in = 0.5,
+        .paper = {
+            .id = map_paper_ansi_c,
+            .unit = map_paper_in,
+            .w_in = 24.0,
+            .h_in = 18.0,
+            .margin_in = 0.5,
+        },
         .kind = map_grid_square,
         .unit = map_unit_ft,
-        .cell_scale = 5.0,
-        .cell_in = 0.5,
+        .cell = { .in = 0.5, .scale = 5.0 },
         .ppi = 300,
     };
     expect(map_preset_cfg_upsert(&cfg, &u_vtt));
@@ -418,7 +418,7 @@ static void t_map_preset_cfg(void)
     expect_eq(loaded.user.len, 1U);
     expect_eq(loaded.user.v[0].w, 8U);
     expect_eq(loaded.user.v[0].h, 11U);
-    expect_eq(loaded.user.v[0].paper_unit, map_paper_mm);
+    expect_eq(loaded.user.v[0].paper.unit, map_paper_mm);
 
     // Missing form or empty source returns true with defaults.
     expect(map_preset_cfg_load_mem(&loaded, str_lit("<empty>"), str_nil()));
@@ -884,7 +884,7 @@ static void t_map_resize_and_shift_hooks(void)
             map_new_id(m, map_kind_object));
     bvh_node inside = bvh_insert(
             &lvl1->spatial, make_bbox(2.0, 4.0, 6.0, 8.0),
-            map_new_id(m, map_kind_wall));
+            map_new_id(m, map_kind_object));
 
     struct map_test_shift_probe probe = {0};
     size_t removed_calls = 0;
@@ -971,7 +971,7 @@ static void t_map_hist_resize_undo(void)
     struct bbox orig0 = make_bbox(1e-12, -1e-12, 1.0 + 1e-12, 2.0 - 1e-12);
     struct bbox orig1 = make_bbox(3.25, 4.5, 7.75, 9.125);
     bvh_node n0 = bvh_insert(&lvl0->spatial, orig0, map_new_id(m, map_kind_object));
-    bvh_node n1 = bvh_insert(&lvl1->spatial, orig1, map_new_id(m, map_kind_wall));
+    bvh_node n1 = bvh_insert(&lvl1->spatial, orig1, map_new_id(m, map_kind_object));
 
     struct map_test_shift_probe probe = {0};
     map_add_shift_hook(m, map_test_shift_hook_cb, &probe);
@@ -1057,7 +1057,7 @@ static void t_map_hist_resize_undo(void)
 
     bvh_remove(&lvl0->spatial, aba_n);
     struct bbox aba_new = make_bbox(20.0, 20.0, 22.0, 22.0);
-    map_id aba_id2 = map_new_id(m, map_kind_wall);
+    map_id aba_id2 = map_new_id(m, map_kind_object);
     bvh_node reused_n = bvh_insert(&lvl0->spatial, aba_new, aba_id2);
     expect_eq(reused_n, aba_n);
 

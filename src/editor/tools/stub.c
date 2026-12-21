@@ -50,7 +50,7 @@ static const char *const editor_stub_descs[session_tool_len] = {
 struct editor_stub_tool
 {
     enum session_tool tool;
-    struct ui_layout_tree *tree;
+    struct ui_layout_tree layout;
     struct
     {
         struct ui_label name;
@@ -86,6 +86,18 @@ static void *editor_stub_init(enum session_tool tool)
                     .id = "tool_desc"),
         },
     };
+    ui_layout_tree_init(&st->layout, nullptr);
+    ui_layout_build_tree(&st->layout) {
+        ui_col(.gap = ui_gap_sm, .w = ui_grow(1)) {
+            ui_row(.gap = ui_gap_sm, .w = ui_grow(1), .align = ui_align_center) {
+                ui_item(&st->ui.name);
+                ui_spacer();
+                ui_item(&st->ui.shortcut);
+            }
+            ui_rule();
+            ui_item(&st->ui.desc, .w = ui_grow(1));
+        }
+    }
     return st;
 }
 
@@ -93,26 +105,14 @@ static void editor_stub_free(void *ctx)
 {
     struct editor_stub_tool *st = ctx;
     if (!st) return;
-    ui_label_free(&st->ui.name);
-    ui_label_free(&st->ui.shortcut);
-    ui_label_free(&st->ui.desc);
+    ui_layout_free_widgets(&st->layout);
+    ui_layout_tree_free(&st->layout);
     mem_free(st);
 }
 
-static void editor_stub_build(
-        void *ctx, struct ui_layout_tree *tree, struct ui_panel *)
+static struct ui_layout_tree *editor_stub_layout(void *ctx)
 {
-    struct editor_stub_tool *st = ctx;
-    st->tree = tree;
-    ui_col(.gap = ui_gap_sm, .w = ui_grow(1)) {
-        ui_row(.gap = ui_gap_sm, .w = ui_grow(1), .align = ui_align_center) {
-            ui_item(&st->ui.name);
-            ui_spacer();
-            ui_item(&st->ui.shortcut);
-        }
-        ui_rule();
-        ui_item(&st->ui.desc, .w = ui_grow(1));
-    }
+    return &((struct editor_stub_tool *) ctx)->layout;
 }
 
 static void editor_stub_sync(void *ctx, uint32_t dirty)
@@ -129,13 +129,13 @@ static void editor_stub_sync(void *ctx, uint32_t dirty)
         struct ui_shortcut_str sc_str = ui_shortcut_fmt(sc);
         strbuf_set(ui_set(&st->ui.shortcut), ui_shortcut_str(&sc_str));
     }
-    ui_layout_tree_dirty(st->tree);
+    ui_layout_tree_dirty(&st->layout);
 }
 
 static const struct editor_tool_ops editor_stub_tool_ops = {
     .topics = chrome_topic_cmds,
     .init   = editor_stub_init,
     .free   = editor_stub_free,
-    .build  = editor_stub_build,
+    .layout = editor_stub_layout,
     .sync   = editor_stub_sync,
 };

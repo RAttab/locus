@@ -6,7 +6,7 @@ Process entrypoint, CLI flag parsing, and top-level startup/shutdown sequence.
 
 | File | Compiled Into | Role |
 | :--- | :--- | :--- |
-| [`locus.h`](locus.h), [`locus.c`](locus.c) | `build/obj/locus.o` | Top-level workspace bootstrap (`locus_chrome_init(bool user_cfg)`, `locus_chrome_close()`) composing `chrome_init()`, `panels_register()`, `editor_register()`, `chrome_reset()`, and `engine_set_host()`. |
+| [`locus.h`](locus.h), [`locus.c`](locus.c) | `build/obj/locus.o` | Top-level workspace bootstrap (`locus_chrome_init(struct chrome_opts)`, `locus_chrome_close()`) composing `chrome_init()`, `panels_register()`, `editor_register()`, `chrome_reset()`, and `engine_set_host()`. |
 | [`locus/main.c`](locus/main.c) | `build/obj/locus-main.o` | `main()` CLI argument parsing (`getopt_long`) and engine lifecycle bootstrap. |
 
 > **Why `locus.o` and `locus-main.o` live outside `liblocus.a`**: Test binaries
@@ -26,7 +26,9 @@ Process entrypoint, CLI flag parsing, and top-level startup/shutdown sequence.
 | `--no-msaa` | *(none)* | Yes | Disable 4x MSAA on the headless root framebuffer. |
 | `-s`, `--script` | `<path\|->` | Yes | Run S-expression automation script (`-` reads `stdin`). |
 | `-e`, `--eval` | `<expr>` | Yes | Run inline S-expression script string. |
-| `-o`, `--shot` | `<path>` | Yes | Step one frame, capture, and save screenshot to `<path>`. |
+| `-o`, `--shot` | `<path>` | Yes | Step one frame, drain pending asset decodes, capture, and save screenshot to `<path>`. |
+| `--shot-dir` | `<dir>` | Yes | Resolve relative `(shot ...)` paths under `<dir>` (creates subdirs; rejects `..`). |
+| `--assets-dir` | `<dir>` | Optional | Load isolated assets root `<dir>` synchronously without touching `~/.locus` assets/cache (works in both windowed and headless modes). |
 | `--dpi` | `<N>` | Yes | Default print DPI in `0..65535` for scripts and `--shot` (default `0`). |
 | `--software` | *(none)* | Yes | Set `LIBGL_ALWAYS_SOFTWARE=1` before GL/EGL initialization. |
 
@@ -36,18 +38,18 @@ Process entrypoint, CLI flag parsing, and top-level startup/shutdown sequence.
 
 1. `engine_populate()` — Ensures `~/.locus` exists on disk.
 2. `engine_init()` — Initializes GLFW, OpenGL 4.5, embedded shaders/fonts/icons, and renderer.
-3. `locus_chrome_init(true)` — Initializes [`chrome`](chrome.md) (with `~/.locus/locus.cfg` bindings), calls `panels_register()` and `editor_register()`, runs `chrome_reset()`, and registers `chrome_event()`/`chrome_render()` via `engine_set_host()`.
+3. `locus_chrome_init({ .user_cfg = true, .assets_dir = ... })` — Initializes [`chrome`](chrome.md) (with `~/.locus/locus.cfg` bindings, or isolated `--assets-dir` when specified), calls `panels_register()` and `editor_register()`, runs `chrome_reset()`, and registers `chrome_event()`/`chrome_render()` via `engine_set_host()`.
 4. `engine_loop()` — Runs the event + render-on-demand loop until window close.
 5. `locus_chrome_close()` & `engine_close()` — Detaches host callbacks and tears down UX, UI, GL, and GLFW.
 
 ### Headless Mode
 
-Activated automatically by `--headless`, `--size`, `--scale`, `--no-msaa`, `--script`, `--eval`, `--shot`, `--dpi`, or `--software`:
+Activated automatically by `--headless`, `--size`, `--scale`, `--no-msaa`, `--script`, `--eval`, `--shot`, `--shot-dir`, `--dpi`, or `--software`:
 
 1. `setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1)` when `--software` is set.
-2. `engine_init_headless()` — Creates an offscreen EGL OpenGL 4.5 context and FBO render target sized to `size * scale` (skips `engine_populate()` so read-only/sandboxed `$HOME` environments work cleanly), followed by `locus_chrome_init(false)`.
+2. `engine_init_headless()` — Creates an offscreen EGL OpenGL 4.5 context and FBO render target sized to `size * scale` (skips `engine_populate()` so read-only/sandboxed `$HOME` environments work cleanly), followed by `locus_chrome_init({ .user_cfg = false, .assets_dir = ... })`.
 3. Runs configured actions in order, short-circuiting on failure:
-   1. `--script <path|->` via `chrome_script_run_file()`.
-   2. `--eval <expr>` via `chrome_script_run_mem()`.
-   3. `--shot <path>` steps one frame (`engine_step()`), captures `engine_capture()`, and writes via `image_save_opts()`.
+   1. `--script <path|->` via `chrome_script_run_file_opts()`.
+   2. `--eval <expr>` via `chrome_script_run_mem_opts()`.
+   3. `--shot <path>` steps one frame (`engine_step()`), drains pending asset decodes (`chrome_drain_assets()`), captures `engine_capture()`, and writes via `image_save_opts()`.
 4. `locus_chrome_close()` & `engine_close()` — Detaches host callbacks and tears down UX, UI, headless render target, and EGL context.

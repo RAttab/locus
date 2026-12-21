@@ -19,7 +19,9 @@ Build `build/locus` first with `make locus`. Any headless, script, scale, size, 
 | `--no-msaa` | — | Disable 4x MSAA on the headless root `render_target`. |
 | `-s, --script` | `<path>` | Run S-expression script file (`-` reads `stdin`, 1 MiB cap). |
 | `-e, --eval` | `<expr>` | Run inline S-expression script (1 MiB cap; runs after `-s` if both passed). |
-| `-o, --shot` | `<path>` | Call `engine_step()` + `engine_capture()` after scripts and save image. |
+| `-o, --shot` | `<path>` | Call `engine_step()` + `chrome_drain_assets()` + `engine_capture()` after scripts and save image. |
+| `--shot-dir` | `<dir>` | Base directory for relative `(shot "...")` paths (creates parent dirs; rejects `..`). |
+| `--assets-dir` | `<dir>` | Isolated assets root scanned synchronously at startup (skips `~/.locus` assets/cache). |
 | `--dpi` | `<N>` | Default print DPI in `0..65535` (default `0`; used by `-o` and `(shot ...)` without DPI). |
 | `--software` | — | Sets `LIBGL_ALWAYS_SOFTWARE=1` (llvmpipe fallback if hardware EGL fails). |
 
@@ -58,7 +60,7 @@ Parsed via `utils/config` (`;` line comments, stops on first error; 0-byte scrip
 | `(click <btn> <pos> [<mods>...])` | Sugar | Flushes, steps `mouse` + `button down`, then steps `button up`. |
 | `(press <key> [<mods>...])` | Sugar | Flushes, steps `key down`, then steps `key up`. |
 | `(drag <btn> <pos0> <pos1> [<steps>])` | Sugar | Flushes, steps press at `pos0`, `steps` (`1..1000`, default `1`) move frames, then release at `pos1`. |
-| `(shot "<path>" [<dpi>])` | Output | Flushes, reads headless FBO, and writes `.png`, `.webp`, or `.jpg`/`.jpeg` (inferred from extension, default PNG; `dpi` in `1..65535`). |
+| `(shot "<path>" [<dpi>])` | Output | Flushes, drains pending async asset scan/decodes (`chrome_drain_assets()`), reads headless FBO, and writes `.png`, `.webp`, or `.jpg`/`.jpeg` (relative paths resolve under `--shot-dir` when set; format from extension, default PNG; `dpi` in `1..65535`). |
 | `(load "<path>")` | Stub | Currently errors as unimplemented. |
 
 ## Step-by-Step Workflow
@@ -80,7 +82,22 @@ Parsed via `utils/config` (`;` line comments, stops on first error; 0-byte scrip
    ```
    - For HiDPI checks, add `-x 2` (`--scale 2`) and inspect physical resolution (`2560x1600`).
    - For multi-step workflows, pipe via `-s -` or pass a `.cfg` file with `-s path/to/script.cfg`, or append `-o /tmp/out.png` for a final capture.
-   - Curated Workspace & widget capture scripts live in `test/chrome/captures/` (`workspace.cfg`, `workspace_drawers.cfg`, `inspector.cfg`, `lists.cfg`, `overlays.cfg`, `file_dialog.cfg`, `assets.cfg`).
+   - Curated Workspace, Curves, Assets, and Widget capture scripts live in `test/chrome/captures/` (`workspace.cfg`, `workspace_drawers.cfg`, `assets.cfg`, `curves.cfg`, `ribbon_stress.cfg`, `widgets.cfg`).
+   - **Asset picking in `.cfg` scripts**: Never rely on multi-row/multi-column pixel offsets inside `assets.assets_grid` when a test depends on a specific named asset (grid/strip mode or tile-size changes silently pick different assets). Instead, filter via `assets.assets_search` and click row-0 col-0 `(-140 -240)` (which lands inside tile 0 in both full-width strip and multi-column square grids):
+     ```lisp
+     (click left (pos assets.assets_search))
+     (press a ctrl)
+     (text "vault_wall")
+     (frame)
+     (click left (pos assets.assets_grid (-140 -240)))
+     (frame)
+     ```
+   - For full delta-checked visual review with procedural SVG test assets (`build/visual/assets/`), `1x`/`2x` HiDPI shots, `master` pixel-diff skipping, and an offline HTML review gallery (`build/visual/report.html`), run:
+     ```sh
+     make visual                              # full delta-checked suite vs. master
+     make visual VISUAL_SCRIPTS="curves"      # filter specific script(s)
+     make visual VISUAL_BASE=none             # capture all without master baseline
+     ```
    - If hardware EGL context initialization fails in an isolated environment, add `--software`.
 3. Inspect each captured PNG/WebP/JPEG directly with `read_file` to visually verify layout bounds, text sharpness, clipping, hover/focus highlights, and z-layering.
 

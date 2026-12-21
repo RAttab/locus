@@ -1,6 +1,6 @@
 ---
 name: code-review
-description: Three-track pre-gate and on-demand code review checklists for Locus—Track A (Correctness, Safety & Contracts), Track B (Codebase Integration, Reuse, Style & Docs, with mandatory pre-read of `src/utils.md`, `src/common.h`, and module guides), and Track C (Simplification, Decomposition & Structural Clarity). Load when auditing `git log -p master..<stage>` or reviewing substantial changes.
+description: Four-track pre-gate and on-demand code review checklists for Locus—Track A (Correctness, Safety & Contracts), Track B (Codebase Integration, Reuse, Style & Docs, with mandatory pre-read of `src/utils.md`, `src/common.h`, and module guides), Track C (Simplification, Decomposition & Structural Clarity), and Track D (Visual Quality & Style Audit via delta-checked headless captures against `docs/visual.md`). Load when auditing `git log -p master..<stage>` or reviewing substantial changes.
 ---
 
 # Code Review Checklists (Parallel `pro` Pre-Gate Audits)
@@ -11,6 +11,7 @@ Pre-gate review runs as **parallel `pro` tracks** over `master..<stage>` so corr
 - **Anti-oscillation & follow-up stop rules**: Pass prior fix commit SHAs as read-only constraints to every follow-up pass—never revert, rename, or re-split prior choices without a concrete bug or written rule violation. Each track stops independently:
   - **Track A**: stop once a pass reports zero Critical/Moderate findings.
   - **Tracks B & C**: re-run on follow-up passes only over code newly added or substantially reshaped by prior fixes (not already-settled files), and stop as soon as a pass returns `Clean — no actionable findings` (or only dropped taste/lateral items).
+  - **Track D**: runs whenever `master..<stage>` touches UI, chrome, panels, editor, shaders, rendering, icons, or styles; delta-checked via `make visual` so unchanged screenshots are skipped, and stops once all `NEW`/`CHANGED` screenshots report zero Critical/Moderate visual findings.
 
 ## Track A: Correctness, Safety & Contracts
 
@@ -82,7 +83,8 @@ Explicitly inventory every new container, scratch buffer, flag/mask array, tree/
 - **Cross-module & intra-module reuse**: flag `>= 2` copies of non-trivial logic (ray-casts, comparators, normalization frames, projections, path resolution, cleanup loops) across sibling `.c` files (extract to `<mod>/types.h` or `<mod>/util.c`), reuse `geom` (`pt2_*`, `rect2_*`, `mesh*`, `curve_*`, `path_*`, `poly_*`), `engine` (`engine_area`/`viewport`/`scale`, `render_proj`), and `ui` (`ui_layout*`, `ui_focus*`, `ui_str*`). Flag promotion to `src/utils/` only for **non-trivial** general-purpose logic (not 2–3 line wrappers) with `>= 2` concrete existing callers—never speculative future reuse.
 
 ### 2. Style Compliance
-- Verify [`docs/style.md`](../../../docs/style.md): centralized `#include`s in `src/<mod>.{h,c}` (none inside `src/<mod>/*.{h,c}`), strict `snake_case`, `#pragma once`, `constexpr`, `nullptr`, `sizeof(var)`/`sizeof(*ptr)` over `sizeof(type)` when a variable is in scope, nested anonymous structs for coupled state, explicit `{ mutex_guard(...); ... }` blocks for mutex critical sections, section banners, and explanatory comments on non-trivial math/algorithms (cross-referencing `algos/` and citing source papers/specs where applicable).
+- Verify [`docs/style.md`](../../../docs/style.md): centralized `#include`s in `src/<mod>.{h,c}` (none inside `src/<mod>/*.{h,c}`), strict `snake_case`, `#pragma once`, `constexpr`, `nullptr`, `sizeof(var)`/`sizeof(*ptr)` over `sizeof(type)` when a variable is in scope, explicit `{ mutex_guard(...); ... }` blocks for mutex critical sections, section banners, and explanatory comments on non-trivial math/algorithms (cross-referencing `algos/` and citing source papers/specs where applicable).
+- **Struct field grouping**: Audit every new or expanded `struct` for flat fields sharing repeated prefixes, suffixes, or infixes (especially symmetric pairs/matrices like `start_*`/`end_*`, `*_l`/`*_r`, `in_*`/`out_*`); group them into nested anonymous `struct`s per `docs/style.md`.
 - Flag mixed domain abbreviations within the same module (`lvl` vs `level`, `lyr` vs `layer`) and vague function names (`*_update_keys`) that obscure the actual side effect.
 - For any new or modified GLSL shader (`res/shaders/*`), explicitly verify it matches the commenting density and structure of [`res/shaders/quad_prim.frag`](../../../res/shaders/quad_prim.frag): file header with spaces/papers, unit tags on every uniform/SSBO/varying/output, 80-column section banners, helper doc comments, and conceptual step comments through multi-step math. Flag under-commented shaders as actionable findings.
 
@@ -113,6 +115,7 @@ Runs in parallel during pre-gate review (and can also be invoked standalone on d
   - Companion split files use consistent `<stem>_<part>.c` naming (not unrelated prefixes) and order `#include`s in `src/<mod>.c` to minimize cross-file forward declarations; flag dead or unrelated forward-declaration blocks at the top of sub-files.
 
 ### 3. Redundancy, Indirection & Speculative Complexity
+- **Struct layout & wide parameter lists**: Audit new or incrementally grown `struct`s for flat prefix/suffix/infix field proliferation (`start_*`/`end_*`, `*_l`/`*_r`, `in_*`/`out_*`) that collapses into nested anonymous `struct`s (unifying symmetric branches via `auto`), and flag internal helpers unpacking 6+ fields from a `struct` that callers already hold. Also flag non-trailing output parameters (`*out*` not last), functions with `>= 3` flat `*out_*` parameters (bundle into an output struct), and sibling helpers threading `4+` shared parameters (bundle into a `*_ctx` struct).
 - Flag dead parameters, unreachable/redundant branches, single-use wrapper structs or unnecessary indirection, duplicated micro-loops/predicates within a module, and unexplained magic tolerances.
 - **Post-refactor dead-API & vestigial-state sweep**: Audit every public function in touched headers and every state/generation field in touched structs for zero-caller leftovers (`*_unregister()`, unused `*_gen()` counters), redundant post-init setters (`*_set_hooks()` when callbacks belong in `*_init()`), or obsolete polling fields superseded by topics/events.
 - **Ambient state & global behavioral flags**: Flag hidden global push/pop context stacks (when callers already have the parameter in scope) and global behavioral flags in shared metadata (when the active component/tool can consume events locally instead).
@@ -129,3 +132,36 @@ Return a concise, actionable simplification blueprint citing exact `path:line`:
 2. **Optional Cuts** — a compact table (`Change`, `LOC Saved`, `Perf / Correctness Tradeoff`) for higher-leverage cuts requiring a human or coordinator call (default: skip unless clearly worthwhile).
 
 *(Standalone on-demand mode: when asked to simplify an existing module outside pre-gate review, pause for human approval on the blueprint + Optional Cuts table, sequence the approved work into `[hydrogen]`/`[neon]` checkpoints, and verify each against `make all san analyze`, `make valgrind-<mod>`, `fuzz-san`, and any saved AFL++ seed corpus.)*
+
+## Track D: Visual Quality & Style Audit
+
+Runs whenever `master..<stage>` touches `src/{ui,chrome,panels,editor,engine}/`, `res/{shaders,icons,font}/`, or visual styling (skip on purely headless `utils`/`geom`/`map`/`assets`/`session` stages unless rendering output changes). Track D focuses exclusively on **perceptual, ergonomic, and holistic visual quality** that unit tests and fuzzers cannot catch.
+
+### 0. Mandatory Pre-Read
+Before inspecting screenshots, read [`docs/visual.md`](../../../docs/visual.md) and [`test/chrome/captures/`](../../../test/chrome/captures/).
+
+### 1. Capture Script Curation (Anti-Bloat Discipline)
+Audit `test/chrome/captures/*.cfg` against the UI/rendering changes in `master..<stage>` before (or alongside) running captures:
+- **Keep the suite compact and durable** (`~6–10` area-based scripts, `<= ~30` unique `1x` shots total): never add chrome scripts or shots merely to show activity.
+- **Edit** an existing area script when a workflow or panel evolves; **delete/prune** superseded showcase or obsolete shots once real views cover those widgets; **add** a new script only when a genuinely new top-level UI surface or canvas tool family lands (drawing/rendering tool stages should include a compact stress-corpus script like `ribbon_stress.cfg` exercising edge-case geometry, shaders, and compositing regimes).
+- Use relative `(shot "<area>_<NN>_<name>.png")` filenames (resolved via `--shot-dir`) and rely on the procedural SVG test asset library (`build/visual/assets/` via `--assets-dir`) rather than hardcoded `/tmp/` paths or user-local `~/.locus/` packs.
+- Prefer exact `assets.assets_search` filtering + row-0 col-0 click `(-140 -240)` over hardcoded multi-row/column grid pixel offsets whenever a capture requires a specific asset.
+
+### 2. Delta-Checked Headless Capture
+Run `make visual` (which generates `build/visual/assets/`, captures all curated scripts at `1x` plus `VISUAL_HIDPI` scripts at `2x` under `--software --no-msaa`, diffs against cached `master` captures in `build/visual/base-<sha>/`, skips unchanged shots below tolerance, and writes `build/visual/manifest.json` + `build/visual/report.html`):
+- Inspect **only** shots marked `NEW` or `CHANGED` in `build/visual/manifest.json` via `read_file` (for `CHANGED` shots, inspect the current PNG and, when helpful, the `diff` / `base` PNGs). Skip all `UNCHANGED` shots.
+- Verify any `DELETED` shots were intentionally removed or renamed.
+
+### 3. Visual Inspection & Regression Promotion
+Audit every `NEW`/`CHANGED` screenshot systematically against [`docs/visual.md`](../../../docs/visual.md):
+- **Layout & bounds**: zero widget/chip/button/text overflow past panel or viewport edges, consistent `8px` outer inset, clean section dividers (`ui_sep_section()`, zero double-borders), scrollbar clearance, balanced modal footers, and non-empty empty states.
+- **Text & iconography**: zero glyph clipping or overlap, clean truncation, `font.mono` for numeric/shortcut readouts, crisp `1x` and `2x` optical centering, contrast scrims over canvas/thumbnails, and dark/checkerboard wells behind transparent assets.
+- **Canvas & direct manipulation**: quiet grid hierarchy, clean path/wall/portal geometry (zero miter spikes, folded kinks, seam gaps, missing end-caps/tapers, or alpha halos), high-contrast Bezier handles/anchors only during active edit, and readable alpha-masked Highlight Tint wash.
+- **Semantic states & LLM smells**: unmistakable idle/hover/focus/active/disabled and blue (`accent.*`) vs. warm-amber (`pick.*`) live-audition states; zero forbidden LLM UI smells (eyebrows, pulsing static badges, cardception, emojis, marketing copy, or ad-hoc per-view RGB literals).
+- **Rendering-artifact regression promotion**: whenever a Track D finding uncovers a rendering artifact (geometry kink, miter spike, seam gap, clipping/z-order leak, alpha halo), the fix **must** also add a targeted headless GL regression test in `test/<mod>/` so the artifact cannot silently return.
+
+### Track D Output Format
+Apply the same strict anti-nitpick bar as Tracks A–C: returning **`Clean — no actionable visual findings`** is valid and preferred when all `NEW`/`CHANGED` shots conform to `docs/visual.md`:
+1. **Capture Suite Changes** — any script additions, updates, or prunings recommended/applied, plus `manifest.json` counts (`new`, `changed`, `deleted`, `unchanged` skipped).
+2. **Critical Visual Findings** — screenshot key (`1x/...` or `2x/...`), exact visual defect + `docs/visual.md` rule violated, probable source `path:line`, concrete fix, and (for rendering artifacts) required headless GL regression test.
+3. **Moderate Visual Findings** — screenshot key, concrete alignment/spacing/truncation/contrast/HiDPI issue + `docs/visual.md` rule, and concrete fix.

@@ -188,14 +188,14 @@ static void t_shortcuts_views_and_focus_suppression(void)
     ev_inject_mouse(assets_btn, true);
     engine_step();
     expect(ui_tooltip_active());
-    expect_str_eq(ui_tooltip_str().str, "Assets Drawer (X)");
+    expect_str_eq(ui_tooltip_str().str, "Assets (X)");
 
     struct pos light_btn = {0};
     require(chrome_elem_pos(chrome_view_rail, str_lit("tool_light"), &light_btn));
     ev_inject_mouse(light_btn, true);
     engine_step();
     expect(ui_tooltip_active());
-    expect_str_eq(ui_tooltip_str().str, "Light Tool (L)");
+    expect_str_eq(ui_tooltip_str().str, "Light (L)");
 
     // Global X / ? continue working when chrome_view_rail is hidden.
     chrome_hide(chrome_view_rail);
@@ -316,7 +316,9 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
 
     // All tab lists all built-in commands with correct formatting.
     expect_eq(table->rows.len, (size_t) (chrome_cmd_builtin_len - 1));
-    expect_str_eq(ui_str_str(&summary->str).str, "91 shortcuts");
+    char exp_summary[32] = {0};
+    snprintf(exp_summary, sizeof(exp_summary), "%u shortcuts", (unsigned) (chrome_cmd_builtin_len - 1));
+    expect_str_eq(ui_str_str(&summary->str).str, exp_summary);
     expect_eq(summary->s, &ui_st.label.muted);
 
     const struct ui_table_row *r_torch = shortcuts_find_row(table, chrome_cmd_light_move_torch);
@@ -329,10 +331,10 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
     expect_str_eq(strbuf_cstr(&r_fwd->cells[1]), "Showcase");
     expect_str_eq(strbuf_cstr(&r_fwd->cells[3]), "\xe2\x80\x94");
 
-    // 2. Active tab preserves pre-modal active scopes (Global + Editor + Select + Showcase = 57).
+    // 2. Active tab preserves pre-modal active scopes (Global + Editor + Select + Showcase = 63).
     chrome_test_click_elem(test_loc_here(), chrome_view_shortcuts, "tab_active");
-    expect_eq(table->rows.len, 57U);
-    expect_str_eq(ui_str_str(&summary->str).str, "57 shortcuts");
+    expect_eq(table->rows.len, 63U);
+    expect_str_eq(ui_str_str(&summary->str).str, "63 shortcuts");
     expect_null(shortcuts_find_row(table, chrome_cmd_light_sun));
     expect_not_null(shortcuts_find_row(table, chrome_cmd_showcase_dup));
     expect_not_null(shortcuts_find_row(table, chrome_cmd_view_light));
@@ -367,7 +369,7 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
     chrome_show(chrome_view_shortcuts);
     expect(chrome_shortcuts_is_open());
     chrome_test_click_elem(test_loc_here(), chrome_view_shortcuts, "tab_active");
-    expect_eq(table->rows.len, 57U);
+    expect_eq(table->rows.len, 63U);
     expect_not_null(shortcuts_find_row(table, chrome_cmd_showcase_dup));
     expect_null(shortcuts_find_row(table, chrome_cmd_light_sun));
     chrome_hide(chrome_view_shortcuts);
@@ -380,7 +382,7 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
             "(click left (pos shortcuts.tab_active))\n";
     expect(chrome_script_run_mem("show_sc", script_show_sc, sizeof(script_show_sc) - 1, 0));
     expect(chrome_shortcuts_is_open());
-    expect_eq(table->rows.len, 57U);
+    expect_eq(table->rows.len, 63U);
     expect_not_null(shortcuts_find_row(table, chrome_cmd_showcase_dup));
     expect_null(shortcuts_find_row(table, chrome_cmd_light_sun));
     static constexpr char script_hide_sc[] = "(chrome.hide shortcuts)\n(frame)\n";
@@ -389,14 +391,14 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
     expect_eq(ui_focus_panel(), prev_panel);
     expect_eq(ui_focus_element(), prev_elem);
 
-    // 6. Toggle Light + '?' opens modal with Global + Light + Showcase active (28);
+    // 6. Toggle Light + '?' opens modal with Global + Light + Showcase active (29);
     //    chrome_reset() closes it.
     chrome_toggle(chrome_view_light);
     chrome_test_press_key('?', ev_mods_nil);
     expect(chrome_shortcuts_is_open());
 
     chrome_test_click_elem(test_loc_here(), chrome_view_shortcuts, "tab_active");
-    expect_eq(table->rows.len, 28U);
+    expect_eq(table->rows.len, 29U);
 
     chrome_reset();
     expect(!chrome_shortcuts_is_open());
@@ -459,23 +461,26 @@ static void t_shortcuts_modal_conflicts_custom_and_hierarchy(void)
     require_not_null(r_sc);
     expect_eq(r_sc->icon, icon_warn);
 
-    // Conflicts tab shows conflicting commands plus the built-in G shadow pair
-    // (editor.toggle_grid vs showcase.snap).
+    // Conflicts tab shows conflicting commands plus the built-in cross-scope shadow groups
+    // (G: editor.toggle_grid/showcase.snap; Ctrl+F: select/scene/assets.search;
+    //  Delete: select/showcase.delete).
     chrome_test_click_elem(test_loc_here(), chrome_view_shortcuts, "tab_conflicts");
-    expect_eq(table->rows.len, 4U);
+    expect_eq(table->rows.len, 9U);
     expect_not_null(shortcuts_find_row(table, chrome_cmd_file_save));
     expect_not_null(shortcuts_find_row(table, chrome_cmd_view_showcase));
     expect_not_null(shortcuts_find_row(table, chrome_cmd_editor_toggle_grid));
     expect_not_null(shortcuts_find_row(table, chrome_cmd_showcase_snap));
     expect_null(shortcuts_find_row(table, chrome_cmd_view_light));
-    expect_str_eq(ui_str_str(&summary->str).str, "4 shortcuts \xc2\xb7 1 conflict");
+    expect_null(shortcuts_find_row(table, chrome_cmd_assets_favorite));
+    expect_null(shortcuts_find_row(table, chrome_cmd_wall_flip));
+    expect_str_eq(ui_str_str(&summary->str).str, "9 shortcuts \xc2\xb7 1 conflict");
 
     // Live gen bump updates the open modal on next frame without reopening.
     ui_cmd_reset_binding(chrome_cmd_view_showcase);
     engine_step();
-    expect_eq(table->rows.len, 2U);
+    expect_eq(table->rows.len, 7U);
     expect_eq(summary->s, &ui_st.label.muted);
-    expect_str_eq(ui_str_str(&summary->str).str, "2 shortcuts");
+    expect_str_eq(ui_str_str(&summary->str).str, "7 shortcuts");
 
     chrome_hide(chrome_view_shortcuts);
     expect(!chrome_shortcuts_is_open());

@@ -146,12 +146,19 @@ void chrome_init(struct chrome_opts opts)
 {
     chrome.init = true;
 
+    bool has_assets_dir = !str_empty(opts.assets_dir);
+    struct assets_db_opts assets_opts = {
+        .no_default_root = !opts.user_cfg || has_assets_dir,
+        .default_root = has_assets_dir ? opts.assets_dir : str_nil(),
+    };
+
     session_init((struct session_opts) {
         .user_cfg = opts.user_cfg,
-        .assets = { .no_default_root = !opts.user_cfg },
-        .scan_async = opts.user_cfg,
+        .assets = assets_opts,
+        .scan_async = opts.user_cfg && !has_assets_dir,
         .on_change = chrome_session_on_change,
     });
+    if (has_assets_dir) (void) assets_db_scan_sync(session_assets_db());
 
     ui_init();
     ui_set_log_fn(chrome_ui_log_cb, nullptr);
@@ -297,11 +304,17 @@ static void chrome_event_view(enum chrome_view view)
     struct chrome_view_state *state = chrome.views + view;
     if (state->view != view) return;
 
+    bool pop_skip = false;
     if (state->panel) {
         switch (ui_panel_event(state->panel))
         {
-        case ui_panel_ev_close: { chrome_hide(view); [[fallthrough]]; }
-        case ui_panel_ev_skip:  { return; }
+        case ui_panel_ev_close: { chrome_hide(view); return; }
+        case ui_panel_ev_skip: {
+            if (!state->panel->visible || !ui_color_is_open_for_panel(state->panel))
+                return;
+            pop_skip = true;
+            break;
+        }
         default: { break; }
         }
     }
@@ -310,7 +323,7 @@ static void chrome_event_view(enum chrome_view view)
 
     if (state->fn.event)
         state->fn.event(state->state);
-    if (state->panel) ui_panel_event_consume(state->panel);
+    if (state->panel && !pop_skip) ui_panel_event_consume(state->panel);
 }
 
 void chrome_event(void)

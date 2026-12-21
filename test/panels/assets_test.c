@@ -244,7 +244,7 @@ static void t_assets_toggle_and_isolation(void)
         "assets_search", "assets_rescan", "assets_libs",
         "assets_kind_all", "assets_kind_obj", "assets_kind_floor",
         "assets_kind_path", "assets_kind_wall", "assets_kind_portal", "assets_kind_light",
-        "assets_fav", "assets_color", "assets_fuzzy", "assets_tile_size",
+        "assets_fav", "assets_color", "assets_fuzzy", "assets_tile_size", "assets_wide",
         "assets_packs_sec", "assets_tags_sec",
         "assets_grid", "assets_summary",
     };
@@ -310,9 +310,9 @@ static void t_assets_search_filters_and_tile_size(void)
     require_not_null(grid);
     require_not_null(summary);
 
-    // Fixture has 4 assets (stone_wall, stone_wall_end, tavern_table, cobble_floor).
-    expect_eq(grid->count, 4U);
-    expect_str_eq(ui_str_str(&summary->str).str, "4 / 4 assets");
+    // Fixture has 3 visible assets (stone_wall, tavern_table, cobble_floor; stone_wall_end hidden).
+    expect_eq(grid->count, 3U);
+    expect_str_eq(ui_str_str(&summary->str).str, "3 / 3 assets");
 
     // Ctrl+F focuses search input; #tag, @pack, and -exclude filter live.
     panels_test_press_key('f', ev_mods_ctrl);
@@ -322,37 +322,38 @@ static void t_assets_search_filters_and_tile_size(void)
 
     assets_test_type_str("#masonry -end");
     expect_eq(grid->count, 1U);
-    expect_str_eq(ui_str_str(&summary->str).str, "1 / 4 assets");
+    expect_str_eq(ui_str_str(&summary->str).str, "1 / 3 assets");
     expect(ui_tile_grid_select(grid, f.id_wall));
 
     panels_test_press_key('a', ev_mods_ctrl);
     assets_test_type_str("@core_pack");
-    expect_eq(grid->count, 3U);
+    expect_eq(grid->count, 2U);
 
     // Clear search and test kind buttons.
     panels_test_press_key('a', ev_mods_ctrl);
     panels_test_press_key(ev_key_backspace, ev_mods_nil);
     engine_step();
-    expect_eq(grid->count, 4U);
+    expect_eq(grid->count, 3U);
 
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_floor");
     expect_eq(grid->count, 1U);
     expect(ui_tile_grid_select(grid, f.id_floor));
 
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_wall");
-    expect_eq(grid->count, 2U);
+    expect_eq(grid->count, 1U);
+    expect(ui_tile_grid_select(grid, f.id_wall));
 
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_all");
-    expect_eq(grid->count, 4U);
+    expect_eq(grid->count, 3U);
 
     // Colorable filter isolates tavern_table (under colorable/).
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_color");
     expect_eq(grid->count, 1U);
     expect(ui_tile_grid_select(grid, f.id_table));
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_color");
-    expect_eq(grid->count, 4U);
+    expect_eq(grid->count, 3U);
 
-    // Packs section filters to Core Pack (3), multi-pack union with default (4), and clears.
+    // Packs section filters to Core Pack (2), multi-pack union with default (3), and clears.
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_sec");
     struct ui_list *pack_list = (struct ui_list *)
         ui_layout_find_id(&ap->layout, str_lit("assets_packs_list"));
@@ -364,11 +365,11 @@ static void t_assets_search_filters_and_tile_size(void)
     engine_step();
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
-    expect_eq(grid->count, 3U);
+    expect_eq(grid->count, 2U);
 
     // Clear pack selection and collapse Packs section.
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_clear");
-    expect_eq(grid->count, 4U);
+    expect_eq(grid->count, 3U);
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_sec");
 
     // Tile size slider updates grid tile size and persists to assets_db_cfg()->tile_size.
@@ -385,16 +386,37 @@ static void t_assets_search_filters_and_tile_size(void)
     expect_le(grid->tile_size, 144);
     expect_eq(assets_db_cfg(session_assets_db())->tile_size, grid->tile_size);
 
-    // Favorites filter after toggling favorite with 'F' command.
+    // Double-wide toggle updates grid->wide, halves columns, and persists in the active profile.
+    expect(!grid->wide);
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_wide");
+    expect(grid->wide);
+    expect(assets_db_cfg(session_assets_db())->ui.wide_tiles);
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_wide");
+    expect(!grid->wide);
+    expect(!assets_db_cfg(session_assets_db())->ui.wide_tiles);
+
+    // Favorites filter after toggling favorite with 'Shift+F' command.
     expect(ui_tile_grid_select(grid, f.id_table));
     ev_inject_mouse(make_pos(grid->w.x + 10, grid->w.y + 10), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     engine_step();
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
-    panels_test_press_key('f', ev_mods_nil);
+    panels_test_press_key('f', ev_mods_shift);
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_fav");
     expect_eq(grid->count, 1U);
+
+    // Path & Wall tool contexts default to double-wide tiles; Object defaults to square.
+    session_set_tool(session_tool_path);
+    engine_step();
+    expect(grid->wide);
+    expect_eq(grid->cols, 1U); // tile_size was dragged > 88 above; wide tile fits 1 col
+    session_set_tool(session_tool_wall);
+    engine_step();
+    expect(grid->wide);
+    session_set_tool(session_tool_object);
+    engine_step();
+    expect(!grid->wide);
 
     panels_test_end();
 }
@@ -477,6 +499,23 @@ static void t_assets_context_menu_tags_and_jump(void)
     locus_cleanup(assets_test_fixture_close) struct assets_test_fixture f = {0};
     assets_test_fixture_build(&f);
 
+    // Add a visible cave pair (moss_wall <-> moss_floor) for companion jump tests
+    // since stone_wall_end is hidden from browser queries by default.
+    static const char mjson[] =
+        "{ \"id\": \"moss_pack\", \"name\": \"Moss Pack\", \"author\": \"Mapper\", \"version\": \"1.0\" }";
+    locus_cleanup(image_buf_free) struct image_buf mpng =
+            assets_test_encode_png(24, 24, make_rgba(80, 140, 90, 255));
+    const struct assets_test_pck_item mitems[] = {
+        { "res://pack.json", mjson, sizeof(mjson) - 1U },
+        { "res://textures/caves/moss_wall.png", mpng.data, mpng.len },
+        { "res://textures/caves/moss_floor.png", mpng.data, mpng.len },
+    };
+    locus_cleanup(strbuf_free) struct strbuf mpath = {0};
+    path_join(&mpath, strbuf_str(&f.root_main), str_lit("moss.dungeondraft_pack"));
+    assets_test_write_pck(test_loc_here(), strbuf_cstr(&mpath), mitems, array_len(mitems));
+    asset_id moss_wall_id = assets_uri_id(str_lit("dd:moss_pack/textures/caves/moss_wall.png"));
+    asset_id moss_floor_id = assets_uri_id(str_lit("dd:moss_pack/textures/caves/moss_floor.png"));
+
     assets_test_inject_fixture(&f, nullptr);
     chrome_show(chrome_view_assets);
     engine_step();
@@ -487,12 +526,26 @@ static void t_assets_context_menu_tags_and_jump(void)
         ui_layout_find_id(&ap->layout, str_lit("assets_grid"));
     require_not_null(grid);
 
-    // Filter to Wall so stone_wall is easy to target; select it & open context menu.
+    // Hidden wall_end does not expose a dead "Jump to" item on stone_wall.
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_wall");
-    require(expect_eq(grid->count, 2U));
+    require(expect_eq(grid->count, 2U)); // moss_wall + stone_wall (stone_wall_end hidden)
+    expect_eq(grid->ops->index_of(grid->ctx, f.id_wall_end), SIZE_MAX);
 
-    size_t wall_ix = ui_tile_grid_select(grid, f.id_wall)
-        ? grid->ops->index_of(grid->ctx, f.id_wall) : 0;
+    size_t sw_ix = grid->ops->index_of(grid->ctx, f.id_wall);
+    require(sw_ix != SIZE_MAX);
+    struct rect sw_r = ui_tile_grid_tile_rect(grid, sw_ix);
+    ev_inject_mouse(make_pos(sw_r.x + sw_r.w / 2, sw_r.y + sw_r.h / 2), true);
+    ev_inject_button(ev_button_right, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_right, ev_state_up, ev_mods_nil);
+    engine_step();
+    struct rect sw_menu_r = chrome_elem_rect(chrome_view_assets, str_lit("menu"));
+    expect_eq(sw_menu_r.h, ui_st.menu.pad.h * 2 + ui_st.menu.row_h * 2);
+    panels_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("menu"))));
+
+    size_t wall_ix = ui_tile_grid_select(grid, moss_wall_id)
+        ? grid->ops->index_of(grid->ctx, moss_wall_id) : 0;
     struct rect wall_r = ui_tile_grid_tile_rect(grid, wall_ix);
     struct pos wall_pt = make_pos(wall_r.x + wall_r.w / 2, wall_r.y + wall_r.h / 2);
 
@@ -518,13 +571,13 @@ static void t_assets_context_menu_tags_and_jump(void)
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "tags_ok");
     expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("tags_modal"))));
 
-    // Search #boss_room finds stone_wall and clears non-matching stone_wall_end.
+    // Search #boss_room finds moss_wall and clears non-matching moss_floor.
     panels_test_press_key('f', ev_mods_ctrl);
     assets_test_type_str("#boss_room");
     expect_eq(grid->count, 1U);
-    expect(ui_tile_grid_select(grid, f.id_wall));
+    expect(ui_tile_grid_select(grid, moss_wall_id));
 
-    // 2. Jump to linked companion (stone_wall_end) clears conflicting #boss_room filter!
+    // 2. Jump to linked companion (moss_floor) clears conflicting #boss_room and Wall filter!
     wall_r = ui_tile_grid_tile_rect(grid, 0);
     wall_pt = make_pos(wall_r.x + wall_r.w / 2, wall_r.y + wall_r.h / 2);
     ev_inject_mouse(wall_pt, true);
@@ -543,8 +596,8 @@ static void t_assets_context_menu_tags_and_jump(void)
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
 
-    expect_eq(ui_tile_grid_selected(grid), f.id_wall_end);
-    expect_eq(grid->count, 2U);
+    expect_eq(ui_tile_grid_selected(grid), moss_floor_id);
+    expect_eq(grid->count, 5U);
 
     panels_test_end();
 }
@@ -583,7 +636,7 @@ static void t_assets_libraries_modal(void)
     expect(ui_table_checked(packs, 0));
     expect(ui_table_checked(packs, 1));
 
-    // Disable Core Pack (row 0) via its checkbox cell -> grid drops from 4 to 1 asset.
+    // Disable Core Pack (row 0) via its checkbox cell -> grid drops from 3 to 1 asset.
     struct rect cb0 = ui_table_cell_rect(packs, 0, 0);
     require(expect_gt(cb0.w, 0));
     ev_inject_mouse(make_pos(cb0.x + cb0.w / 2, cb0.y + cb0.h / 2), true);
@@ -640,7 +693,7 @@ static void t_assets_libraries_modal(void)
     struct ui_tile_grid *grid = (struct ui_tile_grid *)
         ui_layout_find_id(&ap->layout, str_lit("assets_grid"));
     require_not_null(grid);
-    expect_eq(grid->count, 4U);
+    expect_eq(grid->count, 3U);
 
     panels_test_end();
 }
@@ -664,7 +717,7 @@ static void t_assets_headless_render_and_preview(void)
     struct ui_tile_grid *grid = (struct ui_tile_grid *)
         ui_layout_find_id(&ap->layout, str_lit("assets_grid"));
     require_not_null(grid);
-    require(expect_eq(grid->count, 4U));
+    require(expect_eq(grid->count, 3U));
 
     // Pump background thumb decodes so tile textures upload to GL.
     struct assets_db *db = session_assets_db();
@@ -696,6 +749,60 @@ static void t_assets_headless_render_and_preview(void)
     locus_cleanup(image_free) struct image after = engine_capture();
     require(!image_is_nil(after));
     expect(panels_test_rects_differ(&before, &after, pop));
+
+    // Hover a wall asset with a linked wall_end companion -> preview composites end caps
+    // on both ends of the wall body in natural proportions.
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_wall");
+    require(expect_eq(grid->count, 1U));
+    struct rect wtile = ui_tile_grid_tile_rect(grid, 0);
+    require(expect_gt(wtile.w, 0));
+    ev_inject_mouse(make_pos(wtile.x + wtile.w / 2, wtile.y + wtile.h / 2), true);
+    engine_step();
+    assets_test_sleep_ms(210U);
+    engine_step();
+    for (int i = 0; i < 200; ++i) {
+        (void) assets_db_poll(db);
+        engine_step();
+        if (!assets_db_pending(db)) break;
+        assets_test_sleep_ms(2U);
+    }
+
+    struct rect wpop = chrome_elem_rect(chrome_view_assets, str_lit("preview_popover"));
+    require(expect_gt(wpop.w, 0));
+    require(expect_gt(wpop.h, 0));
+    locus_cleanup(image_free) struct image wall_img = engine_capture();
+    require(!image_is_nil(wall_img));
+
+    // Scan both the tiled grid cell AND the hover popover art box: expect red wall body in
+    // the center and brown end caps on BOTH left and right halves in both views.
+    struct rect scan_boxes[2] = {
+        make_rect(wtile.x + ui_gap_xs, wtile.y + ui_gap_xs,
+                wtile.w - ui_gap_xs * 2, wtile.h - ui_st.tile_grid.label_h - ui_gap_xs * 2),
+        make_rect(wpop.x + ui_pad_panel.w + 1, wpop.y + ui_pad_panel.h + 1,
+                wpop.w - ui_pad_panel.w * 2 - 2, 96),
+    };
+    const size_t min_body[2] = { 20U, 100U };
+    const size_t min_cap[2]  = { 10U,  40U };
+    for (size_t bi = 0; bi < array_len(scan_boxes); ++bi) {
+        struct rect sb = scan_boxes[bi];
+        require(expect_gt(sb.w, 20));
+        require(expect_gt(sb.h, 10));
+        size_t body_mid = 0, cap_left = 0, cap_right = 0;
+        for (unit y = sb.y; y < sb.y + sb.h && y < (unit) wall_img.h; ++y) {
+            for (unit x = sb.x; x < sb.x + sb.w && x < (unit) wall_img.w; ++x) {
+                struct rgba px = *image_at(&wall_img, (uint32_t) x, (uint32_t) y);
+                bool is_body = (px.r > 195 && px.g < 55 && px.b < 55);
+                bool is_cap = (px.r > 155 && px.r < 205 && px.g > 70 && px.g < 115 && px.b > 40 && px.b < 85);
+                unit rel = x - sb.x;
+                if (is_body && rel >= sb.w / 3 && rel < (sb.w * 2) / 3) body_mid++;
+                if (is_cap && rel < sb.w / 2) cap_left++;
+                if (is_cap && rel >= sb.w / 2) cap_right++;
+            }
+        }
+        expect_gt(body_mid, min_body[bi]);
+        expect_gt(cap_left, min_cap[bi]);
+        expect_gt(cap_right, min_cap[bi]);
+    }
 
     panels_test_headless_end();
 }
@@ -814,7 +921,8 @@ static void t_assets_tags_section_and_pack_search(void)
     static const char zjson[] =
         "{ \"id\": \"zeta_pack\", \"name\": \"Zeta Pack\", \"author\": \"Mapper\", \"version\": \"1.0\" }";
     locus_cleanup(strbuf_free) struct strbuf ztags = {0};
-    strbuf_append_cstr(&ztags, "{ \"tags\": { \"Ambient\": [ \"textures/lights/lamp.png\" ]");
+    strbuf_append_cstr(&ztags, "{ \"tags\": { \"Ambient\": [ \"textures/lights/lamp.png\" ],"
+                               " \"Masonry\": [ \"textures/caves/cave_wall.png\" ]");
     for (size_t i = 0; i < 14; ++i)
         strbuf_fmt(&ztags, ", \"grp_%02zu\": [ \"textures/lights/lamp.png\" ]", i);
     strbuf_append_cstr(&ztags, " } }");
@@ -825,7 +933,10 @@ static void t_assets_tags_section_and_pack_search(void)
         { "res://pack.json", zjson, sizeof(zjson) - 1U },
         { "res://data/default.dungeondraft_tags", ztags.str, ztags.len },
         { "res://textures/lights/lamp.png", png.data, png.len },
+        { "res://textures/caves/cave_wall.png", png.data, png.len },
+        { "res://textures/caves/cave_floor.png", png.data, png.len },
     };
+    asset_id cave_floor_id = assets_uri_id(str_lit("dd:zeta_pack/textures/caves/cave_floor.png"));
     locus_cleanup(strbuf_free) struct strbuf zpath = {0};
     path_join(&zpath, strbuf_str(&f.root_main), str_lit("zeta.dungeondraft_pack"));
     assets_test_write_pck(test_loc_here(), strbuf_cstr(&zpath), zitems, array_len(zitems));
@@ -845,7 +956,7 @@ static void t_assets_tags_section_and_pack_search(void)
     require_not_null(packs_sec);
     require_not_null(tags_sec);
     require_not_null(grid);
-    expect_eq(grid->count, 5U);
+    expect_eq(grid->count, 6U);
 
     // 1. Packs section sorted alphabetically, searchable, and supports multi-pack union.
     expect(!ui_section_open(packs_sec));
@@ -866,7 +977,7 @@ static void t_assets_tags_section_and_pack_search(void)
     require(expect_eq(pack_list->entries.len, 1U));
     assets_test_click_list_row(pack_list, 0);
     expect_str_eq(ui_str_str(&packs_sec->str).str, "Packs (1)");
-    expect_eq(grid->count, 1U);
+    expect_eq(grid->count, 3U);
 
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_pack_search");
     panels_test_press_key('a', ev_mods_ctrl);
@@ -874,14 +985,14 @@ static void t_assets_tags_section_and_pack_search(void)
     engine_step();
     require(expect_eq(pack_list->entries.len, 3U));
 
-    // Toggle Core Pack alongside Zeta Pack -> union (3 + 1 = 4 assets).
+    // Toggle Core Pack alongside Zeta Pack -> union (2 + 3 = 5 visible assets).
     assets_test_click_list_row(pack_list, 0);
     expect_str_eq(ui_str_str(&packs_sec->str).str, "Packs (2)");
-    expect_eq(grid->count, 4U);
+    expect_eq(grid->count, 5U);
 
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_clear");
     expect_str_eq(ui_str_str(&packs_sec->str).str, "Packs");
-    expect_eq(grid->count, 5U);
+    expect_eq(grid->count, 6U);
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_sec");
     expect(!ui_section_open(packs_sec));
 
@@ -977,11 +1088,11 @@ static void t_assets_tags_section_and_pack_search(void)
     expect_str_eq(ui_str_str(&tags_sec->str).str, "Tags (2)");
     expect_eq(grid->count, 1U);
 
-    // Toggle "masonry" while grp_06 + grp_07 are active -> union adds wall -> 2 hits (lamp + wall).
+    // Toggle "masonry" while grp_06 + grp_07 are active -> union adds walls -> 3 hits (lamp + cave_wall + stone_wall).
     assets_test_click_list_row(tag_list, 0);
     expect_eq(tag_list->entries.v[0].icon, icon_check);
     expect_str_eq(ui_str_str(&tags_sec->str).str, "Tags (3)");
-    expect_eq(grid->count, 2U);
+    expect_eq(grid->count, 3U);
 
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tag_search");
     panels_test_press_key('a', ev_mods_ctrl);
@@ -1064,7 +1175,7 @@ static void t_assets_tags_section_and_pack_search(void)
     expect_str_eq(strbuf_cstr(&tag_list->entries.v[0].str), "grp_07");
     expect_str_eq(strbuf_cstr(&tag_list->entries.v[1].str), "masonry");
     expect_str_eq(ui_str_str(&tags_sec->str).str, "Tags (2)");
-    expect_eq(grid->count, 2U);
+    expect_eq(grid->count, 3U);
 
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_selected");
     expect(!ui_button_checked(tags_sel));
@@ -1083,7 +1194,7 @@ static void t_assets_tags_section_and_pack_search(void)
     expect_eq(tag_list->entries.v[7].icon, icon_nil);
     expect_eq(tag_list->entries.v[8].icon, icon_nil);
     expect_eq(tag_list->entries.v[15].icon, icon_nil);
-    expect_eq(grid->count, 5U);
+    expect_eq(grid->count, 6U);
 
     // Keyboard nav: Down moves selection without toggling; Space toggles selected tag.
     ui_focus_acquire(ap, &tag_list->w);
@@ -1098,10 +1209,10 @@ static void t_assets_tags_section_and_pack_search(void)
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tag_search");
     assets_test_type_str("masonry");
     assets_test_click_list_row(tag_list, 0);
-    expect_eq(grid->count, 1U);
+    expect_eq(grid->count, 2U);
     expect_str_eq(ui_str_str(&tags_sec->str).str, "Tags (1)");
 
-    struct rect tile_r = ui_tile_grid_tile_rect(grid, 0);
+    struct rect tile_r = ui_tile_grid_tile_rect(grid, 0); // cave_wall sorts before stone_wall
     ev_inject_mouse(make_pos(tile_r.x + tile_r.w / 2, tile_r.y + tile_r.h / 2), true);
     ev_inject_button(ev_button_right, ev_state_down, ev_mods_nil);
     engine_step();
@@ -1117,8 +1228,8 @@ static void t_assets_tags_section_and_pack_search(void)
     engine_step();
     expect_str_eq(ui_str_str(&tags_sec->str).str, "Tags");
     expect_eq(tag_list->entries.v[0].icon, icon_nil);
-    expect_eq(ui_tile_grid_selected(grid), f.id_wall_end);
-    expect_eq(grid->count, 5U);
+    expect_eq(ui_tile_grid_selected(grid), cave_floor_id);
+    expect_eq(grid->count, 6U);
 
     // Clear tag search and verify saving custom user tags refreshes tag_list immediately.
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tag_search");
@@ -1126,8 +1237,8 @@ static void t_assets_tags_section_and_pack_search(void)
     panels_test_press_key(ev_key_backspace, ev_mods_nil);
     engine_step();
 
-    size_t wall_end_ix = grid->ops->index_of(grid->ctx, f.id_wall_end);
-    tile_r = ui_tile_grid_tile_rect(grid, wall_end_ix);
+    size_t cave_floor_ix = grid->ops->index_of(grid->ctx, cave_floor_id);
+    tile_r = ui_tile_grid_tile_rect(grid, cave_floor_ix);
     ev_inject_mouse(make_pos(tile_r.x + tile_r.w / 2, tile_r.y + tile_r.h / 2), true);
     ev_inject_button(ev_button_right, ev_state_down, ev_mods_nil);
     engine_step();
@@ -1201,7 +1312,7 @@ static void t_assets_many_catalog_tags_and_custom_tags(void)
             assets_test_encode_png(24, 24, make_rgba(140, 120, 100, 255));
     require(png.data);
 
-    // Build pack with 40 catalog tags (> 32) on both stone_wall and stone_wall_end.
+    // Build pack with 40 catalog tags (> 32) on both stone_wall and stone_floor.
     static const char pjson[] =
         "{ \"id\": \"many_pack\", \"name\": \"Many Pack\", \"author\": \"Mapper\", \"version\": \"1.0\" }";
     locus_cleanup(strbuf_free) struct strbuf ptags = {0};
@@ -1209,7 +1320,7 @@ static void t_assets_many_catalog_tags_and_custom_tags(void)
     for (size_t i = 0; i < 40; ++i) {
         if (i) strbuf_push(&ptags, ',');
         strbuf_fmt(&ptags,
-                "\"cat_%02zu\":[\"textures/walls/stone_wall.png\",\"textures/walls/stone_wall_end.png\"]",
+                "\"cat_%02zu\":[\"textures/caves/stone_wall.png\",\"textures/caves/stone_floor.png\"]",
                 i);
     }
     strbuf_append_cstr(&ptags, "} }");
@@ -1217,8 +1328,8 @@ static void t_assets_many_catalog_tags_and_custom_tags(void)
     const struct assets_test_pck_item pitems[] = {
         { "res://pack.json", pjson, sizeof(pjson) - 1U },
         { "res://data/default.dungeondraft_tags", ptags.str, ptags.len },
-        { "res://textures/walls/stone_wall.png", png.data, png.len },
-        { "res://textures/walls/stone_wall_end.png", png.data, png.len },
+        { "res://textures/caves/stone_wall.png", png.data, png.len },
+        { "res://textures/caves/stone_floor.png", png.data, png.len },
     };
     locus_cleanup(strbuf_free) struct strbuf pck_path = {0};
     path_join(&pck_path, strbuf_str(&root_dir), str_lit("many.dungeondraft_pack"));
@@ -1232,11 +1343,11 @@ static void t_assets_many_catalog_tags_and_custom_tags(void)
     require_not_null(db);
     require(assets_db_scan_sync(db));
 
-    asset_id wall_id = assets_uri_id(str_lit("dd:many_pack/textures/walls/stone_wall.png"));
-    asset_id end_id = assets_uri_id(str_lit("dd:many_pack/textures/walls/stone_wall_end.png"));
+    asset_id wall_id = assets_uri_id(str_lit("dd:many_pack/textures/caves/stone_wall.png"));
+    asset_id floor_id = assets_uri_id(str_lit("dd:many_pack/textures/caves/stone_floor.png"));
     const struct str utags[] = { str_lit("zzz_custom") };
     require(assets_db_set_user_tags(db, wall_id, utags, 1U));
-    require(assets_db_set_user_tags(db, end_id, utags, 1U));
+    require(assets_db_set_user_tags(db, floor_id, utags, 1U));
 
     session_set_assets_db(db);
     chrome_sync_view(chrome_view_assets);
@@ -1281,7 +1392,7 @@ static void t_assets_many_catalog_tags_and_custom_tags(void)
     expect_str_eq(strbuf_cstr(&tags_in->buf), "zzz_custom");
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "tags_ok");
 
-    // Filter by "zzz_custom" via Tags section search + toggle + search "-end".
+    // Filter by "zzz_custom" via Tags section search + toggle + search "-floor".
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_sec");
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tag_search");
     assets_test_type_str("zzz_custom");
@@ -1293,10 +1404,10 @@ static void t_assets_many_catalog_tags_and_custom_tags(void)
     expect_str_eq(ui_str_str(&tags_sec->str).str, "Tags (1)");
 
     panels_test_press_key('f', ev_mods_ctrl);
-    assets_test_type_str("-end");
+    assets_test_type_str("-floor");
     require(expect_eq(grid->count, 1U));
 
-    // Jump to stone_wall_end: chrome_assets_has_tag must find "zzz_custom" at index 40 and keep filter.
+    // Jump to stone_floor: chrome_assets_has_tag must find "zzz_custom" at index 40 and keep filter.
     wall_r = ui_tile_grid_tile_rect(grid, 0);
     wall_pt = make_pos(wall_r.x + wall_r.w / 2, wall_r.y + wall_r.h / 2);
     ev_inject_mouse(wall_pt, true);
@@ -1314,7 +1425,7 @@ static void t_assets_many_catalog_tags_and_custom_tags(void)
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
 
-    expect_eq(ui_tile_grid_selected(grid), end_id);
+    expect_eq(ui_tile_grid_selected(grid), floor_id);
     expect_str_eq(ui_str_str(&tags_sec->str).str, "Tags (1)");
     expect_eq(tag_list->entries.v[0].icon, icon_check);
 
@@ -1431,7 +1542,7 @@ static void t_assets_packs_relevant_and_dual_open(void)
 
     // 3. Relevant-only tags: select Core Pack -> toggle assets_tags_relevant -> ONLY masonry & wood!
     assets_test_click_list_row(pack_list, 0); // Core Pack
-    expect_eq(grid->count, 3U);
+    expect_eq(grid->count, 2U);
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_selected");
     require(expect_eq(pack_list->entries.len, 1U));
     expect_str_eq(strbuf_cstr(&pack_list->entries.v[0].str), "Core Pack");
@@ -2397,7 +2508,7 @@ static void t_assets_round5_regressions(void)
         struct ui_tile_grid *grid = (struct ui_tile_grid *)
             ui_layout_find_id(&ap->layout, str_lit("assets_grid"));
         require_not_null(grid);
-        require(expect_eq(grid->count, 4U));
+        require(expect_eq(grid->count, 3U));
 
         // Hover tile 0 (cobble_floor in pack "default") until preview_popover is active.
         struct rect tile0 = ui_tile_grid_tile_rect(grid, 0);
@@ -2408,11 +2519,11 @@ static void t_assets_round5_regressions(void)
         engine_step();
         require(expect_gt(chrome_elem_rect(chrome_view_assets, str_lit("preview_popover")).w, 0));
 
-        // Disable pack "default" while cursor stays parked on tile 0 -> 3 assets remain (> 0),
+        // Disable pack "default" while cursor stays parked on tile 0 -> 2 visible assets remain (> 0),
         // hovered tile is filtered out, and preview_popover must dismiss on the exact same frame!
         require(assets_db_set_pack_disabled(db, str_lit("default"), true));
         engine_step();
-        expect_eq(grid->count, 3U);
+        expect_eq(grid->count, 2U);
         expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("preview_popover"))));
 
         panels_test_end();
@@ -2489,6 +2600,110 @@ static void t_assets_round5_regressions(void)
     }
 }
 
+static void t_assets_tool_click_blurs_focus(void)
+{
+    panels_test_begin();
+
+    locus_cleanup(assets_test_fixture_close) struct assets_test_fixture f = {0};
+    assets_test_fixture_build(&f);
+    assets_test_inject_fixture(&f, nullptr);
+
+    // Grab Assets panel & grid handles, then switch to Wall tool mode.
+    chrome_show(chrome_view_assets);
+    engine_step();
+    struct ui_panel *ap = ui_focus_panel();
+    require_not_null(ap);
+    struct ui_tile_grid *grid = (struct ui_tile_grid *)
+        ui_layout_find_id(&ap->layout, str_lit("assets_grid"));
+    require_not_null(grid);
+
+    // In Wall tool mode, Assets drawer opens on right slot. Clicking a tile selects it
+    // and blurs focus from Assets panel so canvas shortcuts/snap work immediately.
+    chrome_workspace_set_tool(session_tool_wall, false);
+    engine_step();
+    require(expect_eq(chrome_slot(chrome_slot_right), chrome_view_assets));
+    require(expect_ge(grid->count, 1U));
+
+    struct rect r0 = ui_tile_grid_tile_rect(grid, 0);
+    require(expect(!rect_is_nil(r0)));
+    struct pos mid = make_pos(r0.x + r0.w / 2, r0.y + r0.h / 2);
+
+    ev_inject_mouse(mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    expect_eq(session_selected_asset(), f.id_wall);
+    expect_null(ui_focus_panel());
+    expect_null(ui_focus_element());
+
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_null(ui_focus_panel());
+    expect_null(ui_focus_element());
+
+    // Clicking the search box in tool mode still focuses search; clicking the same
+    // asset tile again blurs focus back out.
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_search");
+    expect_eq(ui_focus_panel(), ap);
+    expect(ui_focus_is_text_input());
+
+    ev_inject_mouse(mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_null(ui_focus_panel());
+    expect_null(ui_focus_element());
+
+    // Right-click on a tile in tool mode still opens context menu cleanly.
+    ev_inject_mouse(mid, true);
+    ev_inject_button(ev_button_right, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_right, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_gt(chrome_elem_rect(chrome_view_assets, str_lit("menu")).w, 0);
+    panels_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("menu"))));
+
+    // In Select tool (browse mode), clicking a tile keeps focus on Assets panel.
+    chrome_workspace_set_tool(session_tool_select, false);
+    chrome_workspace_toggle_assets();
+    engine_step();
+    require(expect_eq(chrome_slot(chrome_slot_right), chrome_view_assets));
+    require(expect_ge(grid->count, 1U));
+    struct rect br0 = ui_tile_grid_tile_rect(grid, 0);
+    require(expect(!rect_is_nil(br0)));
+    struct pos bmid = make_pos(br0.x + br0.w / 2, br0.y + br0.h / 2);
+
+    ev_inject_mouse(bmid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_eq(ui_focus_panel(), ap);
+    expect_eq(ui_focus_element(), &grid->w);
+
+    // In live pick mode, single-clicking a tile previews without blurring Assets panel.
+    map_id lvl_id = map_active_level_c(session_map())->id;
+    chrome_workspace_begin_level_bg_pick(lvl_id);
+    engine_step();
+    require(expect(session_pick_active()));
+    require(expect_ge(grid->count, 1U));
+    struct rect pr0 = ui_tile_grid_tile_rect(grid, 0);
+    require(expect(!rect_is_nil(pr0)));
+    struct pos pmid = make_pos(pr0.x + pr0.w / 2, pr0.y + pr0.h / 2);
+
+    ev_inject_mouse(pmid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_eq(ui_focus_panel(), ap);
+    expect_eq(ui_focus_element(), &grid->w);
+
+    session_pick_cancel();
+    panels_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -2512,4 +2727,5 @@ static const struct test_case assets_tests[] = {
     test_case(assets_libs_cache_section),
     test_case(assets_layout_rebalance_and_readd),
     test_case(assets_round5_regressions),
+    test_case(assets_tool_click_blurs_focus),
 };

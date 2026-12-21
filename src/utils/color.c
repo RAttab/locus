@@ -7,6 +7,46 @@
 
 
 // -----------------------------------------------------------------------------
+// hex
+// -----------------------------------------------------------------------------
+
+void rgba_fmt_hex(struct rgba c, struct strbuf *out)
+{
+    assert(out);
+    strbuf_clear(out);
+    char *dst = strbuf_grow_tail(out, 9);
+    dst[0] = '#';
+    dst[1] = str_hexchar(c.r >> 4);
+    dst[2] = str_hexchar(c.r);
+    dst[3] = str_hexchar(c.g >> 4);
+    dst[4] = str_hexchar(c.g);
+    dst[5] = str_hexchar(c.b >> 4);
+    dst[6] = str_hexchar(c.b);
+    dst[7] = str_hexchar(c.a >> 4);
+    dst[8] = str_hexchar(c.a);
+    strbuf_commit(out, 9);
+}
+
+bool rgba_parse_hex(struct str s, struct rgba *out)
+{
+    if (!out || !s.str) return false;
+    if (s.len && s.str[0] == '#') s = str_drop_head(s, 1);
+    if (s.len != 6 && s.len != 8) return false;
+
+    uint8_t bytes[4] = { 0, 0, 0, 255 };
+    for (size_t i = 0; i < s.len / 2; ++i) {
+        uint8_t hi = str_charhex(s.str[i * 2]);
+        uint8_t lo = str_charhex(s.str[i * 2 + 1]);
+        if (hi == 0xFF || lo == 0xFF) return false;
+        bytes[i] = (uint8_t) ((hi << 4) | lo);
+    }
+
+    *out = make_rgba(bytes[0], bytes[1], bytes[2], bytes[3]);
+    return true;
+}
+
+
+// -----------------------------------------------------------------------------
 // srgb
 // -----------------------------------------------------------------------------
 

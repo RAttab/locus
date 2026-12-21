@@ -156,16 +156,104 @@ analytic SDF primitives (`render_rect` with `stroke_width = 1.0f`).
   - Icon-only buttons **must** define a concise `.tooltip` (with shortcut if any,
     e.g. `"Wall Tool (W)"`).
 
-## Pre-Ship Visual Review Checklist
+## Canvas, Map & Direct-Manipulation Visual Language
 
-Run headless `chrome_script` captures at `1x` and `2x` HiDPI scales
-([`ui-capture`](../.agents/skills/ui-capture/SKILL.md)) and verify:
+Map artwork is the hero; every canvas overlay must remain immediately legible
+without visually competing with textures or lighting:
 
-- [ ] Every visible border, fill, badge, icon, and animation communicates state.
-- [ ] All text and icons stay crisp and vertically centered at both `1x` and `2x`.
-- [ ] Focus rings, hover states, active toggles, and disabled states are clearly
-      distinguishable without relying on glow or gradients.
-- [ ] Popups, context menus, dropdowns, and tooltips clamp/flip cleanly inside
-      the viewport and never clip behind panels.
-- [ ] Zero forbidden LLM UI smells (eyebrows, pulsing static badges, cardception,
-      emojis, marketing copy, or ad-hoc per-view RGB literals).
+- **Grid & map frame hierarchy**: Grid hairlines stay quiet and low-contrast so
+  terrain, paths, and walls read first; the map bounds frame is clearly heavier
+  than internal grid lines, and switches to warm amber (`pick.border`) during
+  level-background live audition.
+- **Direct curve & Bezier gizmos**:
+  - Anchors, tangent handles, and guide lines appear **only** while drawing or
+    editing nodes—never clutter idle unselected curves.
+  - Active handles/anchors must maintain crisp figure-ground contrast against
+    both dark stone and bright floor/lava textures (dark outer stroke + bright
+    accent core/ring).
+  - Curve endpoints, joins (`Miter` / `Bevel` / `Round`), tapers (`Fade` /
+    `Triangle`), and wall end-caps must join cleanly with zero folded spikes,
+    pinched bowties, unintended notches, or texture seams.
+- **Selection vs. Highlight Tint wash**:
+  - Standard selection outlines (`accent.fg`) stay crisp around the entity
+    centerline/bounds without obscuring fine detail.
+  - When Highlight Selection / Highlight Active Layer is enabled, the
+    configurable RGBA `Highlight Tint` wash tints selected/highlighted entities
+    via alpha-masked modulation so silhouette/alpha transparency is preserved
+    (never solid opaque bounding quads) and stays readable over both dark and
+    light artwork.
+- **Transparent-asset wells**: Asset browser tiles, `26×26` asset slots, and
+  `16×16` outliner thumbnails render transparent PNGs over a subtle dark
+  checkerboard/recessed well (`bg.well`) so both dark silhouettes (obsidian,
+  iron) and light sprites remain legible.
+- **Live-audition picking vs. active binding**: Tool asset binding uses cool
+  selection blue (`accent.*`); live-audition picking shifts the active slot,
+  Assets drawer border/banner, selected tile, and status-bar hints to warm amber
+  (`pick.*`) so the two modes are unmistakable at a glance.
+
+## Layout Rhythm, Form Alignment & Density Limits
+
+- **Container bounds & zero overflow**: Every button, chip, slider, dropdown,
+  and label must fit strictly inside its parent drawer, modal, or well with
+  consistent `8px` outer padding (`pad.panel`). Never let rows of buttons or
+  filter chips bleed past a panel border.
+- **Form column alignment**: Inspector label-control rows align to consistent
+  left label widths and uniform right edges (`26px` `ctrl_h`, `4px` vertical row
+  gap). Avoid jagged multi-column rows or orphan single-checkbox lines when
+  pairing fits cleanly.
+- **Section cadence & zero double-borders**: Separate logical groups with a
+  single `ui_sep_section()` (`1px` subtle hairline + `6px` breathing room each
+  side). Never stack adjacent `1px` borders or nest bordered cards inside cards.
+- **Scrollbar clearance & empty states**: Scrollable lists, trees, and tile
+  grids reserve `ui_scroll_track_w()` up front so scrollbars never overlap
+  trailing icons, badges, or values. Empty states use muted body copy (`fg.muted`)
+  with clear next-action phrasing (never blank black voids).
+- **Modal & dialog footers**: Right-align primary CTAs (`primary.bg`) with
+  `Cancel` immediately to their left; isolate destructive actions (`danger.*`)
+  away from the primary button.
+- **Density & badge restraint**: Keep toolbars and drawers scannable—avoid more
+  than 3–4 compact buttons/chips in one narrow drawer row (`<= 280px`), and use
+  pills/badges only for genuine active state (e.g. `Current`, `Active: <Layer>`,
+  colorable icon) rather than static decoration.
+
+## Text Integrity, Contrast & Truncation
+
+- **Zero clipping or glyph overlap**: Text must never clip against widget
+  borders, collide with icons/caret/units, or overlap sibling controls at `1x`
+  or `2x` HiDPI.
+- **Clean truncation**: Long asset, layer, or preset names inside fixed-width
+  cells/rows truncate cleanly (ellipsis or clipped within inner padding) with
+  full text available on hover/tooltip—never spill outside the cell.
+- **Tabular numeric alignment**: Coordinates, slider readouts, hex codes, zoom
+  percentages, shortcut hints, and counts use `font.mono` / `font.mono_sm` and
+  stay right-aligned or column-aligned without jitter.
+- **Contrast over artwork**: Any text or icon badge drawn over the map canvas
+  or asset thumbnails (e.g. ruler measurement, cursor coords, `Current` badge,
+  `Active: <Layer>` badge) sits inside a dark high-contrast pill/scrim (`bg.panel`
+  or `bg.well` + `1px` border).
+
+## Track D Visual Review Protocol & Severity Rubric
+
+Visual review (**Track D** in [`code-review`](../.agents/skills/code-review/SKILL.md))
+runs `make visual` (`--software --no-msaa` with procedural SVG test assets in
+`build/visual/assets/` and `master`-vs-working-tree delta checking) and inspects
+only `NEW` and `CHANGED` screenshots at `1x` and `2x` HiDPI.
+
+Track D focuses strictly on **perceptual, ergonomic, and holistic visual quality**
+that deterministic unit tests and fuzzers cannot catch—layout overflow, visual
+clutter, hierarchy, contrast, truncation, optical centering, theme coherence,
+and rendering artifacts:
+
+| Severity | Criteria | Required Action |
+| :--- | :--- | :--- |
+| **Critical** | Broken layout or widget overflow past panel/viewport bounds; clipped or overlapping text/icons; unreadable text/gizmo contrast; wrong z-order or occlusion; broken canvas geometry/rendering artifact (miter spikes, folded kinks, seam gaps, alpha halos, missing caps/tapers); wrong semantic accent (`pick` vs. `accent` vs. `danger`). | Must fix before human review gate. For any **rendering artifact**, also add a targeted headless GL regression test in `test/<mod>/` locking the fix. |
+| **Moderate** | Jagged or misaligned form columns; cramped or uneven padding/section dividers; double hairlines; scrollbar overlapping row content; ambiguous hover/focus/active/disabled states; awkward truncation or overly dense control rows; HiDPI (`2x`) blur, stroke drift, or misalignment; forbidden LLM UI smells. | Must fix unless a concrete platform/layout constraint is documented. |
+| **Skip (Anti-Nitpick)** | Subjective aesthetic preferences not backed by a rule above, or `1px` taste tweaks on clean layouts. | Drop—returning **`Clean — no actionable visual findings`** is preferred when screenshots conform to this guide. |
+
+### Pre-Ship Visual Checklist
+
+- [ ] Zero widgets, chips, popups, or text overflowing or clipping past panel/viewport bounds.
+- [ ] Canvas geometry (paths, tapers, walls, end-caps, portals, Bezier handles, highlight wash) renders cleanly without kinks, spikes, seams, or contrast loss.
+- [ ] All text, icons, and thumbnails stay crisp, optically centered, and legible over their wells/scrims at both `1x` and `2x` HiDPI.
+- [ ] Focus rings, hover states, active toggles, live-audition amber (`pick.*`), and disabled states are immediately distinguishable without glow or gradients.
+- [ ] Zero forbidden LLM UI smells (eyebrows, pulsing static badges, cardception, emojis, marketing copy, or ad-hoc per-view RGB literals).

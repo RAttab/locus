@@ -103,6 +103,13 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
   ordered in `src/<mod>.c`). Whenever a function accumulates numbered step
   comments (`// 1.`, `// 2.`)—especially during bug or fuzz hardening—extract
   each phase into a named `static` helper instead of commenting blocks inline.
+- **Function signatures & parameter lists**:
+  - Always place output parameters (`*out*`) **last** in the parameter list.
+  - When a function produces **3 or more outputs**, write them into a single
+    output struct pointer (`struct <name> *out`) rather than flat `*out_*`
+    parameters.
+  - When sibling internal helpers repeatedly pass **4 or more shared
+    parameters**, bundle them into a context struct (`struct <comp>_ctx`).
 - **Shared math & predicates**: Extract raw inline geometry or math primitives
   (ray crossings, segment intersections, normalization frames, midpoints, arc
   step counts) into `types.h` or a module-shared `<mod>/util.c` on the **second**
@@ -149,14 +156,25 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
     boundaries.
   - Rely on built-in C23 `bool`/`true`/`false`, `static_assert`, `alignas`,
     `<stdbit.h>`, and `<stdckdint.h>` (`ckd_add`, `ckd_sub`, `ckd_mul`).
-- **Nested anonymous `struct`s for coupled state**: Group related fields into
-  nested anonymous structs instead of repeating prefixes across flat fields:
+- **Nested anonymous `struct`s for coupled or symmetric state**: Group related
+  fields into nested anonymous structs whenever fields share a repeated prefix,
+  suffix, or infix—including symmetric pairs or 2D matrices (`start_*`/`end_*`,
+  `*_l`/`*_r`, `in_*`/`out_*`), not just top-level singletons:
   ```c
   struct { uint16_t x, y, h; } shelf;
-  struct { uint8_t *data; size_t cap; } scratch;
+  struct { double l, r; } off;
+  struct {
+      struct pt p;
+      struct { struct pt p; double used, budget; float v, edge; } l, r;
+  } start, end;
   ```
-  Use this across module singletons and widget/data structs to keep field names
-  short, clarify invariants, and allow single-expression resets (`shelf = {0}`).
+  Declaring symmetric members in the same anonymous `struct` gives them the
+  exact same type, letting helpers unify branches with `auto`
+  (`auto e = is_end ? &seg->end : &seg->start;`), keeping names short, enabling
+  single-expression resets (`shelf = {0}`), and clarifying invariants. Re-group
+  promptly when incremental bug fixes cause flat prefixed/suffixed fields to
+  accumulate, and pass the struct (or sub-struct) to internal helpers rather
+  than unpacking 6+ fields across flat parameters.
 - **Size variables, not types (`sizeof(var)` / `sizeof(*ptr)`)**: Prefer
   `sizeof(var)` or `sizeof(*ptr)` over `sizeof(type)` whenever a variable or
   pointer is in scope so type changes cannot silently desync buffer sizes,

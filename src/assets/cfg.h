@@ -42,6 +42,7 @@ struct assets_ui_cfg
     enum asset_kind kind;
     bool favorites_only;
     bool colorable_only;
+    bool wide_tiles;
     float fuzzy_threshold; // 0 -> assets_fuzzy_default; [assets_fuzzy_min..1.0]
     struct strbuf search;
     struct assets_filter_sec_cfg tags;

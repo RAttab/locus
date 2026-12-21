@@ -15,8 +15,8 @@ constexpr unit panels_assets_max_width = 640;
 constexpr unit panels_assets_tile_min = 48;
 constexpr unit panels_assets_tile_max = 144;
 constexpr unit panels_assets_tile_default = 88;
-constexpr unit panels_assets_fuzzy_w = 88;
-constexpr unit panels_assets_tile_sz_w = 96;
+constexpr unit panels_assets_fuzzy_w = 76;
+constexpr unit panels_assets_tile_sz_w = 84;
 constexpr unit panels_assets_filter_list_h = 160;
 constexpr unit panels_assets_filter_list_min_h = 72;
 constexpr unit panels_assets_filter_list_max_h = 560;
@@ -97,10 +97,17 @@ struct panels_assets_filter_spec
     const char *list_id;
 };
 
+struct panels_assets_wall_cap
+{
+    asset_id id;
+    uint32_t w, h;
+};
+
 struct panels_assets_preview_meta
 {
     enum asset_kind kind;
     uint32_t w, h;
+    struct panels_assets_wall_cap end_cap;
     struct strbuf line_name;
     struct strbuf line_dim;
     struct strbuf line_pack;
@@ -126,6 +133,7 @@ struct panels_assets
     bool query_dirty;
     bool packs_dirty;
     bool ui_cfg_dirty;
+    bool wide_tiles;
 
     asset_id menu_asset;
     asset_id menu_links[panels_assets_link_cap];
@@ -141,7 +149,7 @@ struct panels_assets
         struct ui_input search;
         struct ui_button rescan, libs_btn;
         struct ui_button kinds[array_len(panels_assets_kind_btns)];
-        struct ui_button fav_only, color_only;
+        struct ui_button fav_only, color_only, wide_tiles;
         struct ui_slider fuzzy, tile_sz;
         struct panels_assets_filter_ui packs;
         struct panels_assets_filter_ui tags_f;
@@ -180,6 +188,7 @@ struct panels_assets
         struct rect card_rect;
         struct dim art_dim;
         struct assets_tex tex;
+        struct assets_tex end_cap_tex;
         asset_id meta_id;
         uint32_t meta_gen;
         struct panels_assets_preview_meta meta;
@@ -188,7 +197,7 @@ struct panels_assets
     struct
     {
         bool active;
-        map_id level_id;
+        uint64_t gen;
         asset_id initial_asset;
         struct strbuf hover_tip;
     } pick;
@@ -259,6 +268,11 @@ static void panels_assets_update_title(struct panels_assets *ax)
         ui_panel_set_title(ax->ui.panel, ui_str_c(panels_assets_title_for_kind(ax->query_opts.kind)));
 }
 
+static bool panels_assets_default_wide(enum asset_kind kind)
+{
+    return kind == asset_kind_path || kind == asset_kind_wall;
+}
+
 static void panels_assets_sync_filter_widgets(struct panels_assets *ax)
 {
     for (size_t i = 0; i < array_len(ax->ui.kinds); ++i) {
@@ -267,6 +281,7 @@ static void panels_assets_sync_filter_widgets(struct panels_assets *ax)
     }
     ui_button_set_checked(&ax->ui.fav_only, ax->query_opts.favorites_only);
     ui_button_set_checked(&ax->ui.color_only, ax->query_opts.colorable_only);
+    ui_button_set_checked(&ax->ui.wide_tiles, ax->wide_tiles);
     panels_assets_update_title(ax);
 }
 
@@ -416,6 +431,10 @@ static void panels_assets_init_widgets(struct panels_assets *ax, struct ui_panel
             .min = panels_assets_tile_min, .max = panels_assets_tile_max,
             .step = 4.0, .precision = 0, .unit = "px",
             .id = "assets_tile_size", .tooltip = "Thumbnail size");
+    ax->ui.wide_tiles = ui_button(
+            .icon = icon_rows, .toggle = true,
+            .id = "assets_wide",
+            .tooltip = "Strip view (full-width rows for paths & walls)");
 
     panels_assets_init_filter_ui(&ax->packs, &ax->ui.packs, &panels_assets_packs_spec);
     panels_assets_init_filter_ui(&ax->tags_f, &ax->ui.tags_f, &panels_assets_tags_spec);
@@ -477,6 +496,7 @@ static void panels_assets_build_layout(struct panels_assets *ax)
                 ui_spacer();
                 ui_item(&ax->ui.fuzzy, .w = ui_px(panels_assets_fuzzy_w));
                 ui_item(&ax->ui.tile_sz, .w = ui_px(panels_assets_tile_sz_w));
+                ui_item(&ax->ui.wide_tiles);
             }
             ui_row(.gap = ui_gap_sm, .w = ui_grow(1), .align = ui_align_center,
                    .hidden = true, .handle = &ax->scan_row) {

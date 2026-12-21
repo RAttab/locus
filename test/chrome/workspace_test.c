@@ -325,17 +325,44 @@ static void t_workspace_status_hints_centered_and_icons(void)
     expect_lt(min_x, max_x);
     unit left_pad = min_x - center.x;
     unit right_pad = (center.x + center.w - 1) - max_x;
-    expect_gt(left_pad, 20);
+    expect_gt(left_pad, ui_gap_sm);
     expect_le(labs(left_pad - right_pad), 6);
     expect_gt(bright, 40U);
     expect_gt(muted, 40U);
     expect_eq(amber, 0U);
+
+    // 1b. Active curve-edit sub-scope renders dedicated centered hints, yields to
+    //     ruler & asset pick, and clears cleanly when switching tools.
+    expect(!ui_scope_is_active(chrome_scope_editor_curve_edit));
+    chrome_workspace_set_curve_edit(true);
+    engine_step();
+    expect(ui_scope_is_active(chrome_scope_editor_curve_edit));
+    locus_cleanup(image_free) struct image img_ce = engine_capture();
+    require(!image_is_nil(img_ce));
+    workspace_scan_status_center(&img_ce, center, &min_x, &max_x, &bright, &muted, &amber);
+    expect_lt(min_x, max_x);
+    left_pad = min_x - center.x;
+    right_pad = (center.x + center.w - 1) - max_x;
+    expect_le(labs(left_pad - right_pad), 6);
+    expect_gt(bright, 40U);
+    expect_gt(muted, 40U);
+    expect_eq(amber, 0U);
+
+    session_set_ruler(true);
+    engine_step();
+    expect(ui_scope_is_active(chrome_scope_editor_ruler));
+    expect(!ui_scope_is_active(chrome_scope_editor_curve_edit));
+    session_set_ruler(false);
+    engine_step();
+    expect(ui_scope_is_active(chrome_scope_editor_curve_edit));
 
     // 2. Live-audition picking renders centered warm-amber shortcut badges & white action text.
     chrome_test_press_key('y', ev_mods_nil);
     engine_step();
     chrome_test_click_elem(test_loc_here(), chrome_view_scene, "scene_lvl_bg_pick");
     engine_step();
+    expect(ui_scope_is_active(chrome_scope_editor_pick));
+    expect(ui_scope_is_active(chrome_scope_editor_curve_edit));
     center = chrome_elem_rect(chrome_view_status, str_lit("center"));
 
     locus_cleanup(image_free) struct image img_pick = engine_capture();
@@ -347,6 +374,14 @@ static void t_workspace_status_hints_centered_and_icons(void)
     expect_gt(left_pad, 150);
     expect_le(labs(left_pad - right_pad), 6);
     expect_gt(amber, 40U);
+
+    chrome_workspace_set_tool(session_tool_path, false);
+    engine_step();
+    expect(!ui_scope_is_active(chrome_scope_editor_curve_edit));
+
+    // F12 debug dump is a no-op under headless/test/fuzz sessions (no files or stderr logs).
+    chrome_test_press_key(ev_key_f12, ev_mods_nil);
+    engine_step();
 
     chrome_test_check_stderr(test_loc_here(), true);
     chrome_ws_test_headless_end();
@@ -442,12 +477,8 @@ static void t_workspace_tools_drawers_and_assets_context(void)
     expect_eq(session_assets_ctx(), session_assets_ctx_wall);
 
     chrome_test_click_elem(test_loc_here(), chrome_view_tool, "panel");
-    struct ui_label *w_name = chrome_tool_label("wall.tool_name");
-    struct ui_label *w_sc = chrome_tool_label("wall.tool_shortcut");
-    require_not_null(w_name);
-    require_not_null(w_sc);
-    expect_str_eq(ui_str_str(&w_name->str).str, "Wall");
-    expect_str_eq(ui_str_str(&w_sc->str).str, "W");
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("wall.asset"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("wall.scale"))));
 
     chrome_workspace_set_tool(session_tool_wall, true);
     expect_eq(chrome_slot(chrome_slot_left), chrome_view_nil);
@@ -507,7 +538,7 @@ static void t_workspace_tools_drawers_and_assets_context(void)
     engine_step();
 
     expect_eq(session_assets_ctx(), session_assets_ctx_wall);
-    expect_eq(grid->count, 2U); // stone_wall & stone_wall_end
+    expect_eq(grid->count, 1U); // stone_wall (stone_wall_end hidden)
     expect_eq(chrome_elem_rect(chrome_view_assets, str_lit("panel")).w, ap_resized.w);
 
     // Switch to Select -> Assets auto-hides; back to Area -> restores width & filters!
@@ -566,6 +597,42 @@ static void t_workspace_tools_drawers_and_assets_context(void)
     expect_str_eq(strbuf_cstr(&map_level_c(m, lvl1)->bg.asset.uri),
             "fs:default/textures/terrain/cobble_floor.png");
 
+    // Generalized entity pick opens Assets in wall context, applies in 1 undo step, and restores.
+    chrome_workspace_set_tool(session_tool_select, false);
+    chrome_workspace_toggle_assets();
+    engine_step();
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_nil);
+    struct map_wall w_src = map_wall_default();
+    map_curve_push(&w_src.curve, make_pt(1.0, 1.0));
+    map_curve_push(&w_src.curve, make_pt(5.0, 1.0));
+    map_id wid = session_add_wall(map_level_c(m, lvl1)->active_layer, &w_src);
+    map_wall_free(&w_src);
+    require(expect_ne(wid, map_id_nil));
+
+    chrome_workspace_begin_entity_pick(&wid, 1, asset_kind_wall);
+    engine_step();
+    expect(session_pick_active());
+    expect(session_picking_entity(wid));
+    expect(ui_scope_is_active(chrome_scope_editor_pick));
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_assets);
+    expect_eq(session_assets_ctx(), session_assets_ctx_wall);
+    expect_str_eq(session_pick_target_label().str, "Wall");
+    expect_eq(grid->count, 1U);
+
+    struct rect wtile0 = ui_tile_grid_tile_rect(grid, 0);
+    require(expect_gt(wtile0.w, 0));
+    ev_inject_mouse(make_pos(wtile0.x + wtile0.w / 2, wtile0.y + wtile0.h / 2), true);
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
+    ev_inject_button_clicks(ev_button_left, ev_state_up, ev_mods_nil, 2);
+    engine_step();
+    expect(!session_pick_active());
+    expect(!ui_scope_is_active(chrome_scope_editor_pick));
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_nil);
+    expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid)->asset.uri),
+            "fs:default/textures/walls/stone_wall.png");
+    expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid)->end_cap.asset.uri),
+            "fs:default/textures/walls/stone_wall_end.png");
+
     // Switching tools resets Assets selection & scroll, and 'F' never mutates an off-context asset.
     chrome_workspace_set_tool(session_tool_wall, false);
     engine_step();
@@ -593,7 +660,7 @@ static void t_workspace_tools_drawers_and_assets_context(void)
     expect_eq(grid->scroll.y.off, 0);
 
     chrome_test_click_elem(test_loc_here(), chrome_view_assets, "panel");
-    chrome_test_press_key('f', ev_mods_nil);
+    chrome_test_press_key('f', ev_mods_shift);
     struct assets_db *db = session_assets_db();
     struct assets_info info = {0};
     require(assets_db_info(db, f.id_wall, &info));

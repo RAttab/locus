@@ -132,7 +132,7 @@ static void t_drawers_map_grid_and_resize(void)
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_map, str_lit("map_hex_edge"))));
 
     panels_test_click_elem(test_loc_here(), chrome_view_map, "map_hex_vertex");
-    expect(!(m->grid.hex_snap & map_hex_snap_vertex));
+    expect(!(m->grid.snap.hex & map_hex_snap_vertex));
 
     // Switch back to Square and set snap division 1/2.
     drawers_pick_dropdown(test_loc_here(), chrome_view_map, "map_grid_kind", 0);
@@ -140,7 +140,7 @@ static void t_drawers_map_grid_and_resize(void)
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_map, str_lit("map_snap_div"))));
     expect(rect_is_nil(chrome_elem_rect(chrome_view_map, str_lit("map_hex_center"))));
     drawers_pick_dropdown(test_loc_here(), chrome_view_map, "map_snap_div", 1);
-    expect_eq(m->grid.snap_div, map_snap_half);
+    expect_eq(m->grid.snap.div, map_snap_half);
 
     // PPI chip & input, unit, cell scale, cell size 0.5", line style, Show Grid, color popover.
     panels_test_click_elem(test_loc_here(), chrome_view_map, "map_ppi_150");
@@ -157,10 +157,10 @@ static void t_drawers_map_grid_and_resize(void)
 
     drawers_replace_input(chrome_view_map, "map_cell_scale", "2.5");
     panels_test_press_key(ev_key_return, ev_mods_nil);
-    expect_near(m->grid.cell_scale, 2.5, 1e-6);
+    expect_near(m->grid.cell.scale, 2.5, 1e-6);
 
     panels_test_click_elem(test_loc_here(), chrome_view_map, "map_cell_in_half");
-    expect_near(m->grid.cell_in, 0.5, 1e-6);
+    expect_near(m->grid.cell.in, 0.5, 1e-6);
 
     drawers_pick_dropdown(test_loc_here(), chrome_view_map, "map_line_style", 1); // Dashed
     expect_eq(m->grid.line, map_grid_line_dashed);
@@ -282,13 +282,10 @@ static void t_drawers_scene_levels_and_layers(void)
     panels_test_click_elem(test_loc_here(), chrome_view_scene, "scene_lvl_del");
     expect_eq(m->levels.len, 1U);
 
-    // Outliner tree: virtual Areas group + Ctrl+F filter.
+    // Outliner tree: layers + Ctrl+F filter.
     struct ui_tree *tree = (struct ui_tree *) ui_layout_find_id(&sp->layout, str_lit("scene_tree"));
     require_not_null(tree);
-    require(expect_ge(tree->nodes.len, 1U));
-    expect_str_eq(strbuf_cstr(&tree->nodes.v[0].str), "Areas (0)");
-    expect_eq(tree->nodes.v[0].icon, icon_polygon);
-    uint64_t areas_user = tree->nodes.v[0].user;
+    require(expect_ge(tree->nodes.len, 2U));
 
     size_t full_nodes = tree->nodes.len;
     panels_test_click_elem(test_loc_here(), chrome_view_scene, "panel");
@@ -298,7 +295,7 @@ static void t_drawers_scene_levels_and_layers(void)
     expect_eq(ui_focus_element(), &flt->w);
     drawers_type_str("walls");
     expect_lt(tree->nodes.len, full_nodes);
-    expect_ne(ui_tree_user(tree, areas_user), ui_tree_node_nil);
+    expect_ge(tree->nodes.len, 1U);
 
     panels_test_press_key('a', ev_mods_ctrl);
     panels_test_press_key(ev_key_backspace, ev_mods_nil);
@@ -590,14 +587,14 @@ static void t_drawers_map_regressions(void)
     drawers_replace_input(chrome_view_map, "map_cell_in", "2.5");
     expect_eq(ui_focus_element(), &in_cell_in->w);
     panels_test_click_elem(test_loc_here(), chrome_view_map, "map_cell_in_half");
-    expect_near(m->grid.cell_in, 0.5, 1e-9);
+    expect_near(m->grid.cell.in, 0.5, 1e-9);
     expect_str_eq(strbuf_cstr(&in_cell_in->buf), "0.5");
     expect_ne(ui_focus_element(), &in_cell_in->w);
 
     drawers_replace_input(chrome_view_map, "map_cell_in", "3");
     expect_eq(ui_focus_element(), &in_cell_in->w);
     panels_test_click_elem(test_loc_here(), chrome_view_map, "map_cell_in_1");
-    expect_near(m->grid.cell_in, 1.0, 1e-9);
+    expect_near(m->grid.cell.in, 1.0, 1e-9);
     expect_str_eq(strbuf_cstr(&in_cell_in->buf), "1");
     expect_ne(ui_focus_element(), &in_cell_in->w);
 
@@ -616,27 +613,27 @@ static void t_drawers_map_regressions(void)
 
     struct map_grid g_wide = m->grid;
     g_wide.ppi = 16;
-    g_wide.cell_in = 0.5;
+    g_wide.cell.in = 0.5;
     expect(session_set_grid_props(&g_wide, 0));
     expect(session_resize_map(0, 0, (int32_t) (4096U - m->grid.w), 0));
     engine_step();
     expect(!btn_c1->checked);
     expect(btn_chalf->checked);
     panels_test_click_elem(test_loc_here(), chrome_view_map, "map_cell_in_1"); // 4096 * 16 * 1.0 = 65536 > 32768
-    expect_near(m->grid.cell_in, 0.5, 1e-9);
+    expect_near(m->grid.cell.in, 0.5, 1e-9);
     expect(!btn_c1->checked);
     expect(btn_chalf->checked);
     session_undo();
     session_undo();
     engine_step();
-    expect_near(m->grid.cell_in, 1.0, 1e-9);
+    expect_near(m->grid.cell.in, 1.0, 1e-9);
     expect(btn_c1->checked);
     expect(!btn_chalf->checked);
 
     // 2. Focusing map_cell_scale with "1.23456" does NOT truncate or push spurious undo.
     drawers_replace_input(chrome_view_map, "map_cell_scale", "1.23456");
     panels_test_press_key(ev_key_return, ev_mods_nil);
-    expect_near(m->grid.cell_scale, 1.23456, 1e-9);
+    expect_near(m->grid.cell.scale, 1.23456, 1e-9);
     expect_str_eq(strbuf_cstr(&in_scale->buf), "1.23456");
 
     panels_test_press_key(ev_key_escape, ev_mods_nil);
@@ -647,19 +644,19 @@ static void t_drawers_map_regressions(void)
     engine_step();
     engine_step();
     expect_eq(hist_count(h), hcnt0);
-    expect_near(m->grid.cell_scale, 1.23456, 1e-9);
+    expect_near(m->grid.cell.scale, 1.23456, 1e-9);
     expect_str_eq(strbuf_cstr(&in_scale->buf), "1.23456");
     panels_test_press_key(ev_key_escape, ev_mods_nil);
 
     // 3. ppi / cell_in > 32768 px rejected cleanly (20 * 300 * 10 = 60000 > 32768).
     drawers_replace_input(chrome_view_map, "map_cell_in", "10");
     panels_test_press_key(ev_key_return, ev_mods_nil);
-    expect_near(m->grid.cell_in, 1.0, 1e-9);
+    expect_near(m->grid.cell.in, 1.0, 1e-9);
     expect_str_eq(strbuf_cstr(&in_cell_in->buf), "1");
 
     drawers_replace_input(chrome_view_map, "map_cell_in", "2");
     panels_test_press_key(ev_key_return, ev_mods_nil);
-    expect_near(m->grid.cell_in, 2.0, 1e-9);
+    expect_near(m->grid.cell.in, 2.0, 1e-9);
     drawers_replace_input(chrome_view_map, "map_ppi", "1000"); // 20 * 1000 * 2 = 40000 > 32768
     panels_test_press_key(ev_key_return, ev_mods_nil);
     expect_eq(m->grid.ppi, 300U);
@@ -752,17 +749,11 @@ static void t_drawers_scene_regressions(void)
     panels_test_click_elem(test_loc_here(), chrome_view_scene, "scene_lvl_bg_pick");
     expect_eq(session_picking_level_bg(), map_id_nil);
 
-    // 4. Clicking Areas (0) in scene_tree keeps active layer highlight synced.
+    // 4. Layer blur-commit renames original layer (not newly clicked layer) and +/Trash syncs.
     const struct map_level *lvl = map_active_level_c(m);
     require_not_null(lvl);
     require(expect_ge(lvl->layers.len, 2U));
     struct rect tree_r = chrome_elem_rect(chrome_view_scene, str_lit("scene_tree"));
-    map_id prev_lyr = lvl->active_layer;
-    drawers_click_pos(make_pos(tree_r.x + 24, tree_r.y + ui_pad_well.h + ui_row_h / 2));
-    expect_eq(ui_tree_selected(tree), prev_lyr);
-    expect_eq(lvl->active_layer, prev_lyr);
-
-    // 5. Layer blur-commit renames original layer (not newly clicked layer) and +/Trash syncs.
     map_id top_lyr = lvl->layers.v[lvl->layers.len - 1U].id;
     map_id sec_lyr = lvl->layers.v[lvl->layers.len - 2U].id;
     expect(session_set_active_layer(top_lyr));
@@ -771,8 +762,8 @@ static void t_drawers_scene_regressions(void)
 
     drawers_replace_input(chrome_view_scene, "scene_lyr_name", "RenamedTop");
     expect_eq(ui_focus_element(), &lyr_in->w);
-    // Row 0 is Areas (0), Row 1 is top_lyr, Row 2 is sec_lyr.
-    drawers_click_pos(make_pos(tree_r.x + 24, tree_r.y + ui_pad_well.h + 2 * ui_row_h + ui_row_h / 2));
+    // Row 0 is top_lyr, Row 1 is sec_lyr.
+    drawers_click_pos(make_pos(tree_r.x + 24, tree_r.y + ui_pad_well.h + ui_row_h + ui_row_h / 2));
     expect_eq(lvl->active_layer, sec_lyr);
     expect_str_eq(strbuf_cstr(&map_layer_c(m, top_lyr, nullptr)->name), "RenamedTop");
     expect_str_eq(strbuf_cstr(&map_layer_c(m, sec_lyr, nullptr)->name), strbuf_cstr(&sec_orig));

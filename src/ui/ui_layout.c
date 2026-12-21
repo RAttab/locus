@@ -50,19 +50,19 @@ static void ui_str_slab_free_all(struct ui_str_slab **head)
     *head = nullptr;
 }
 
-static const char *ui_layout_intern_cat(
-        struct ui_layout_tree *tree, struct str a, struct str b)
+static const char *ui_layout_slab_cat(
+        struct ui_str_slab **head, struct str a, struct str b)
 {
     size_t need = 0;
     assert(!ckd_add(&need, a.len, b.len) && !ckd_add(&need, need, (size_t) 1));
 
-    struct ui_str_slab *s = tree->id_slabs;
+    struct ui_str_slab *s = *head;
     if (!s || s->cap - s->len < need) {
         size_t cap = locus_max(ui_str_slab_cap, need);
         s = mem_struct_alloc_t(s, s->data[0], cap);
         s->cap = cap;
-        s->next = tree->id_slabs;
-        tree->id_slabs = s;
+        s->next = *head;
+        *head = s;
     }
 
     char *dst = s->data + s->len;
@@ -73,6 +73,134 @@ static const char *ui_layout_intern_cat(
     return dst;
 }
 
+static const char *ui_layout_intern_cat(
+        struct ui_layout_tree *tree, struct str a, struct str b)
+{
+    return ui_layout_slab_cat(&tree->id_slabs, a, b);
+}
+
+static void ui_layout_sync_mount_node(
+        struct ui_layout_tree *tree, ui_node ix, struct ui_panel *panel, struct str prefix);
+
+static void ui_layout_collect_host_prefix(
+        const struct ui_layout_tree *tree, struct strbuf *out)
+{
+    const char *parts[ui_layout_depth_cap] = {0};
+    size_t n = 0;
+    for (const struct ui_layout_tree *t = tree; t && t->host.tree; t = t->host.tree) {
+        assert(t->host.node < t->host.tree->nodes.len);
+        const char *p = t->host.tree->nodes.v[t->host.node].prefix;
+        if (p && p[0] != '\0') {
+            assert(n < array_len(parts));
+            parts[n++] = p;
+        }
+    }
+    for (size_t i = n; i > 0; --i)
+        strbuf_append(out, make_str_cstr(parts[i - 1]));
+}
+
+static void ui_layout_sync_mount(struct ui_layout_tree *tree)
+{
+    if (!tree) return;
+    struct ui_panel *panel = tree->host.tree ? tree->host.tree->panel : tree->panel;
+    tree->panel = panel;
+
+    locus_cleanup(strbuf_free) struct strbuf pfx = {0};
+    ui_layout_collect_host_prefix(tree, &pfx);
+
+    ui_str_slab_free_all(&tree->mount_slabs);
+    if (tree->root != ui_node_nil && tree->nodes.len)
+        ui_layout_sync_mount_node(tree, tree->root, panel, strbuf_str(&pfx));
+}
+
+static void ui_layout_sync_mount_node(
+        struct ui_layout_tree *tree, ui_node ix, struct ui_panel *panel, struct str prefix)
+{
+    if (ix == ui_node_nil) return;
+    assert(ix < tree->nodes.len);
+    struct ui_node *n = &tree->nodes.v[ix];
+
+    if (n->kind == ui_node_item && ui_widget_valid(n->ref.widget)) {
+        n->ref.widget->panel = panel;
+        if (prefix.len && n->id && n->id[0] != '\0') {
+            n->mounted.id = ui_layout_slab_cat(&tree->mount_slabs, prefix, make_str_cstr(n->id));
+            n->mounted.swatch = (n->swatch_id && n->swatch_id[0] != '\0')
+                ? ui_layout_slab_cat(&tree->mount_slabs, prefix, make_str_cstr(n->swatch_id))
+                : nullptr;
+            n->mounted.popover = (n->popover_id && n->popover_id[0] != '\0')
+                ? ui_layout_slab_cat(&tree->mount_slabs, prefix, make_str_cstr(n->popover_id))
+                : nullptr;
+        }
+        else {
+            n->mounted.id = n->id;
+            n->mounted.swatch = n->swatch_id;
+            n->mounted.popover = n->popover_id;
+        }
+        return;
+    }
+
+    if (n->ref.scroll && ui_widget_valid(&n->ref.scroll->w))
+        n->ref.scroll->w.panel = panel;
+
+    if (n->kind == ui_node_subtree && n->ref.sub) {
+        ui_layout_sync_mount(n->ref.sub);
+        return;
+    }
+
+    ui_node_foreach_child(tree, n, c)
+        ui_layout_sync_mount_node(tree, c, panel, prefix);
+}
+
+static void ui_layout_attach_sublayout(
+        struct ui_layout_tree *parent, ui_node mount_ix, struct ui_layout_tree *sub)
+{
+    assert(parent && mount_ix < parent->nodes.len);
+    assert(parent->nodes.v[mount_ix].kind == ui_node_subtree);
+    if (!sub) return;
+
+    if (sub->host.tree) ui_layout_tree_detach(sub);
+    for (const struct ui_layout_tree *t = parent; t; t = t->host.tree)
+        assert(t != sub);
+
+    parent->nodes.v[mount_ix].ref.sub = sub;
+    sub->host.tree = parent;
+    sub->host.node = mount_ix;
+    ui_layout_sync_mount(sub);
+    ui_layout_tree_dirty(parent);
+}
+
+void ui_layout_tree_detach(struct ui_layout_tree *sub)
+{
+    if (!sub || !sub->host.tree) return;
+
+    struct ui_layout_tree *parent = sub->host.tree;
+    ui_node mount_ix = sub->host.node;
+    assert(mount_ix < parent->nodes.len);
+    assert(parent->nodes.v[mount_ix].kind == ui_node_subtree);
+
+    ui_layout_deactivate(sub);
+    if (parent->nodes.v[mount_ix].ref.sub == sub)
+        parent->nodes.v[mount_ix].ref.sub = nullptr;
+    sub->host.tree = nullptr;
+    sub->host.node = ui_node_nil;
+    sub->panel = nullptr;
+    ui_layout_sync_mount(sub);
+    ui_layout_tree_dirty(parent);
+}
+
+void ui_layout_set_sublayout(
+        struct ui_layout_tree *tree, ui_node node, struct ui_layout_tree *sub)
+{
+    assert(tree && node < tree->nodes.len);
+    struct ui_node *n = &tree->nodes.v[node];
+    assert(n->kind == ui_node_subtree);
+
+    if (n->ref.sub == sub) return;
+    if (n->ref.sub) ui_layout_tree_detach(n->ref.sub);
+    if (sub) ui_layout_attach_sublayout(tree, node, sub);
+    ui_layout_tree_dirty(tree);
+}
+
 void ui_layout_tree_init(struct ui_layout_tree *tree, struct ui_panel *panel)
 {
     assert(tree);
@@ -80,16 +208,19 @@ void ui_layout_tree_init(struct ui_layout_tree *tree, struct ui_panel *panel)
         .root = ui_node_nil,
         .dirty = true,
         .panel = panel,
+        .host = { .node = ui_node_nil },
     };
 }
 
 void ui_layout_tree_free(struct ui_layout_tree *tree)
 {
     if (!tree) return;
+    ui_layout_tree_detach(tree);
     ui_layout_tree_clear(tree);
     ui_str_slab_free_all(&tree->id_slabs);
+    ui_str_slab_free_all(&tree->mount_slabs);
     arr_free(&tree->nodes);
-    *tree = (struct ui_layout_tree) { .root = ui_node_nil };
+    *tree = (struct ui_layout_tree) { .root = ui_node_nil, .host = { .node = ui_node_nil } };
 }
 
 void ui_layout_tree_clear(struct ui_layout_tree *tree)
@@ -101,14 +232,16 @@ void ui_layout_tree_clear(struct ui_layout_tree *tree)
     }
     arr_clear(&tree->nodes);
     ui_str_slab_free_all(&tree->id_slabs);
+    ui_str_slab_free_all(&tree->mount_slabs);
     tree->root = ui_node_nil;
     tree->area = rect_nil();
-    tree->dirty = true;
+    ui_layout_tree_dirty(tree);
 }
 
 void ui_layout_tree_dirty(struct ui_layout_tree *tree)
 {
-    if (tree) tree->dirty = true;
+    for (struct ui_layout_tree *t = tree; t; t = t->host.tree)
+        t->dirty = true;
 }
 
 void ui_layout_close(void)
@@ -129,6 +262,11 @@ static void ui_node_deactivate(struct ui_layout_tree *tree, ui_node ix)
         ui_widget_deactivate(n->ref.widget);
     if (n->ref.scroll)
         ui_widget_deactivate(&n->ref.scroll->w);
+    struct ui_layout_tree *sub = ui_node_active_sub(n);
+    if (sub) {
+        ui_node_deactivate(sub, sub->root);
+        return;
+    }
 
     ui_node_foreach_child(tree, n, c) {
         ui_node_deactivate(tree, c);
@@ -149,17 +287,24 @@ void ui_node_visible(struct ui_layout_tree *tree, ui_node ix, bool visible)
     if (tree->nodes.v[ix].visible == visible) return;
 
     tree->nodes.v[ix].visible = visible;
-    tree->dirty = true;
+    ui_layout_tree_dirty(tree);
     if (!visible) ui_node_deactivate(tree, ix);
 }
 
 bool ui_node_is_visible(const struct ui_layout_tree *tree, ui_node ix)
 {
     if (!tree || ix == ui_node_nil) return false;
-    assert(ix < tree->nodes.len);
-
-    for (ui_node it = ix; it != ui_node_nil; it = tree->nodes.v[it].tree.parent) {
-        if (!tree->nodes.v[it].visible) return false;
+    while (tree && ix != ui_node_nil) {
+        assert(ix < tree->nodes.len);
+        if (!tree->nodes.v[ix].visible) return false;
+        ui_node next = tree->nodes.v[ix].tree.parent;
+        if (next == ui_node_nil && tree->host.tree) {
+            ix = tree->host.node;
+            tree = tree->host.tree;
+        }
+        else {
+            ix = next;
+        }
     }
     return true;
 }
@@ -169,7 +314,7 @@ void ui_node_set_w(struct ui_layout_tree *tree, ui_node ix, struct ui_len w)
     if (!tree || ix == ui_node_nil) return;
     assert(ix < tree->nodes.len);
     tree->nodes.v[ix].box.w = w;
-    tree->dirty = true;
+    ui_layout_tree_dirty(tree);
 }
 
 void ui_node_set_h(struct ui_layout_tree *tree, ui_node ix, struct ui_len h)
@@ -177,7 +322,7 @@ void ui_node_set_h(struct ui_layout_tree *tree, ui_node ix, struct ui_len h)
     if (!tree || ix == ui_node_nil) return;
     assert(ix < tree->nodes.len);
     tree->nodes.v[ix].box.h = h;
-    tree->dirty = true;
+    ui_layout_tree_dirty(tree);
 }
 
 void ui_node_set_gap(struct ui_layout_tree *tree, ui_node ix, unit gap)
@@ -185,7 +330,7 @@ void ui_node_set_gap(struct ui_layout_tree *tree, ui_node ix, unit gap)
     if (!tree || ix == ui_node_nil) return;
     assert(ix < tree->nodes.len);
     tree->nodes.v[ix].box.gap = gap;
-    tree->dirty = true;
+    ui_layout_tree_dirty(tree);
 }
 
 bool ui_node_parent_kind(
@@ -210,15 +355,23 @@ struct rect ui_node_clip_rect(
         const struct ui_layout_tree *tree, ui_node ix, struct rect r)
 {
     if (!tree || ix == ui_node_nil || r.w <= 0 || r.h <= 0) return rect_nil();
-    assert(ix < tree->nodes.len);
 
-    for (ui_node it = ix; it != ui_node_nil; it = tree->nodes.v[it].tree.parent) {
-        const struct ui_node *n = &tree->nodes.v[it];
+    while (tree && ix != ui_node_nil) {
+        assert(ix < tree->nodes.len);
+        const struct ui_node *n = &tree->nodes.v[ix];
         if (!n->visible) return rect_nil();
-        if (!n->ref.scroll) continue;
-
-        r = rect_intersect(r, ui_scroll_viewport(n->ref.scroll));
-        if (rect_is_nil(r)) return rect_nil();
+        if (n->ref.scroll) {
+            r = rect_intersect(r, ui_scroll_viewport(n->ref.scroll));
+            if (rect_is_nil(r)) return rect_nil();
+        }
+        ui_node next = n->tree.parent;
+        if (next == ui_node_nil && tree->host.tree) {
+            ix = tree->host.node;
+            tree = tree->host.tree;
+        }
+        else {
+            ix = next;
+        }
     }
     return r;
 }
@@ -236,6 +389,11 @@ static void ui_layout_event_node(const struct ui_layout_tree *tree, ui_node ix)
     if (n->kind == ui_node_item) {
         struct ui_widget *w = n->ref.widget;
         if (w->ops && w->ops->event) w->ops->event(w);
+        return;
+    }
+    if (n->kind == ui_node_subtree) {
+        const struct ui_layout_tree *sub = ui_node_active_sub(n);
+        if (sub) ui_layout_event_node(sub, sub->root);
         return;
     }
 
@@ -256,8 +414,14 @@ static void ui_layout_scroll_event_node(const struct ui_layout_tree *tree, ui_no
     if (!n->visible) return;
 
     // Post-order so nested scroll containers claim wheel/drag before ancestors.
-    ui_node_foreach_child(tree, n, c) {
-        ui_layout_scroll_event_node(tree, c);
+    if (n->kind == ui_node_subtree) {
+        const struct ui_layout_tree *sub = ui_node_active_sub(n);
+        if (sub) ui_layout_scroll_event_node(sub, sub->root);
+    }
+    else {
+        ui_node_foreach_child(tree, n, c) {
+            ui_layout_scroll_event_node(tree, c);
+        }
     }
 
     if (n->ref.scroll) (void) ui_scroll_event(n->ref.scroll);
@@ -295,8 +459,14 @@ static void ui_layout_render_node(const struct ui_layout_tree *tree, ui_node ix)
 
     if (n->ref.scroll) render_clip_push(ui_scroll_viewport(n->ref.scroll));
 
-    ui_node_foreach_child(tree, n, c) {
-        ui_layout_render_node(tree, c);
+    if (n->kind == ui_node_subtree) {
+        const struct ui_layout_tree *sub = ui_node_active_sub(n);
+        if (sub) ui_layout_render_node(sub, sub->root);
+    }
+    else {
+        ui_node_foreach_child(tree, n, c) {
+            ui_layout_render_node(tree, c);
+        }
     }
 
     if (n->ref.scroll) {
@@ -336,17 +506,32 @@ static struct rect ui_layout_color_popover_rect(const struct ui_widget *w)
 }
 
 static ui_node ui_layout_find_id_walk(
-        const struct ui_layout_tree *tree, ui_node ix, struct str id)
+        const struct ui_layout_tree *tree, ui_node ix, struct str id,
+        const struct ui_layout_tree **out_tree, struct str *out_id)
 {
     if (ix == ui_node_nil) return ui_node_nil;
     assert(ix < tree->nodes.len);
 
     const struct ui_node *n = &tree->nodes.v[ix];
-    if (n->kind == ui_node_item && ui_node_matches_id(n, id))
+    if (n->kind == ui_node_item && ui_node_matches_id(n, id)) {
+        if (out_tree) *out_tree = tree;
+        if (out_id) *out_id = id;
         return ix;
+    }
+    if (n->kind == ui_node_subtree) {
+        const struct ui_layout_tree *sub = ui_node_active_sub(n);
+        if (!sub) return ui_node_nil;
+        struct str sub_id = id;
+        if (n->prefix && n->prefix[0] != '\0') {
+            struct str pfx = make_str_cstr(n->prefix);
+            if (!str_starts_with(id, pfx)) return ui_node_nil;
+            sub_id = str_drop_head(id, pfx.len);
+        }
+        return ui_layout_find_id_walk(sub, sub->root, sub_id, out_tree, out_id);
+    }
 
     ui_node_foreach_child(tree, n, c) {
-        ui_node hit = ui_layout_find_id_walk(tree, c, id);
+        ui_node hit = ui_layout_find_id_walk(tree, c, id, out_tree, out_id);
         if (hit != ui_node_nil) return hit;
     }
     return ui_node_nil;
@@ -356,13 +541,18 @@ ui_node ui_layout_find_id_node(const struct ui_layout_tree *tree, struct str id)
 {
     if (!tree || !id.len || tree->root == ui_node_nil || !tree->nodes.len)
         return ui_node_nil;
-    return ui_layout_find_id_walk(tree, tree->root, id);
+    const struct ui_layout_tree *hit_tree = nullptr;
+    ui_node hit = ui_layout_find_id_walk(tree, tree->root, id, &hit_tree, nullptr);
+    return (hit != ui_node_nil && hit_tree == tree) ? hit : ui_node_nil;
 }
 
 struct ui_widget *ui_layout_find_id(const struct ui_layout_tree *tree, struct str id)
 {
-    ui_node ix = ui_layout_find_id_node(tree, id);
-    return ix != ui_node_nil ? tree->nodes.v[ix].ref.widget : nullptr;
+    if (!tree || !id.len || tree->root == ui_node_nil || !tree->nodes.len)
+        return nullptr;
+    const struct ui_layout_tree *hit_tree = nullptr;
+    ui_node ix = ui_layout_find_id_walk(tree, tree->root, id, &hit_tree, nullptr);
+    return (ix != ui_node_nil && hit_tree) ? hit_tree->nodes.v[ix].ref.widget : nullptr;
 }
 
 static void ui_layout_list_ids_walk(
@@ -376,18 +566,26 @@ static void ui_layout_list_ids_walk(
 
     if (n->kind == ui_node_item) {
         const struct ui_widget *w = n->ref.widget;
-        if (n->id && n->id[0] != '\0') {
+        const char *nid = n->mounted.id;
+        const char *sid = n->mounted.swatch;
+        const char *pid = n->mounted.popover;
+        if (nid && nid[0] != '\0') {
             struct rect r = ui_widget_visible_rect(w);
-            if (r.w > 0 && r.h > 0) arr_push(out, n->id);
+            if (r.w > 0 && r.h > 0) arr_push(out, nid);
         }
-        if (n->swatch_id) {
+        if (sid && sid[0] != '\0') {
             struct rect sr = ui_layout_color_swatch_rect(w);
-            if (sr.w > 0 && sr.h > 0) arr_push(out, n->swatch_id);
+            if (sr.w > 0 && sr.h > 0) arr_push(out, sid);
         }
-        if (n->popover_id) {
+        if (pid && pid[0] != '\0') {
             struct rect pr = ui_layout_color_popover_rect(w);
-            if (pr.w > 0 && pr.h > 0) arr_push(out, n->popover_id);
+            if (pr.w > 0 && pr.h > 0) arr_push(out, pid);
         }
+        return;
+    }
+    if (n->kind == ui_node_subtree) {
+        const struct ui_layout_tree *sub = ui_node_active_sub(n);
+        if (sub) ui_layout_list_ids_walk(sub, sub->root, out);
         return;
     }
 
@@ -404,15 +602,19 @@ void ui_layout_list_ids(const struct ui_layout_tree *tree, ui_id_arr *out)
 
 struct rect ui_layout_elem_rect(const struct ui_layout_tree *tree, struct str id)
 {
-    ui_node ix = ui_layout_find_id_node(tree, id);
-    if (ix == ui_node_nil) return rect_nil();
+    if (!tree || !id.len || tree->root == ui_node_nil || !tree->nodes.len)
+        return rect_nil();
+    const struct ui_layout_tree *hit_tree = nullptr;
+    struct str local_id = str_nil();
+    ui_node ix = ui_layout_find_id_walk(tree, tree->root, id, &hit_tree, &local_id);
+    if (ix == ui_node_nil || !hit_tree) return rect_nil();
 
-    const struct ui_node *n = &tree->nodes.v[ix];
+    const struct ui_node *n = &hit_tree->nodes.v[ix];
     const struct ui_widget *w = n->ref.widget;
-    if (n->swatch_id && str_eq(make_str_cstr(n->swatch_id), id))
+    if (n->swatch_id && str_eq(make_str_cstr(n->swatch_id), local_id))
         return ui_layout_color_swatch_rect(w);
-    if (n->popover_id && str_eq(make_str_cstr(n->popover_id), id))
-        return ui_node_is_visible(tree, ix) ? ui_layout_color_popover_rect(w) : rect_nil();
+    if (n->popover_id && str_eq(make_str_cstr(n->popover_id), local_id))
+        return ui_node_is_visible(hit_tree, ix) ? ui_layout_color_popover_rect(w) : rect_nil();
     return ui_widget_visible_rect(w);
 }
 
@@ -427,6 +629,10 @@ static struct ui_widget *ui_layout_hover_node(
         if ((!ui_str_empty(&w->tooltip) || w->cmd) && ui_widget_hover(w))
             return w;
         return nullptr;
+    }
+    if (n->kind == ui_node_subtree) {
+        const struct ui_layout_tree *sub = ui_node_active_sub(n);
+        return sub ? ui_layout_hover_node(sub, sub->root) : nullptr;
     }
 
     struct ui_widget *best = nullptr;
@@ -459,6 +665,11 @@ static void ui_layout_free_node_widgets(struct ui_layout_tree *tree, ui_node ix)
         ui_layout_free_node_widgets(tree, c);
     }
 
+    if (n->kind == ui_node_subtree && n->ref.sub) {
+        ui_layout_tree_detach(n->ref.sub);
+        n->ref.sub = nullptr;
+    }
+
     if (n->kind == ui_node_item) {
         struct ui_widget *w = n->ref.widget;
         bool owned = n->owned;
@@ -476,11 +687,14 @@ static void ui_layout_free_node_widgets(struct ui_layout_tree *tree, ui_node ix)
         if (ui_widget_valid(&sc->w)) ui_scroll_free(sc);
     }
     n->id = n->swatch_id = n->popover_id = n->prefix = nullptr;
+    n->mounted = (typeof(n->mounted)) {0};
 }
 
 void ui_layout_free_widgets(struct ui_layout_tree *tree)
 {
-    if (!tree || tree->root == ui_node_nil || !tree->nodes.len) return;
+    if (!tree) return;
+    ui_layout_tree_detach(tree);
+    if (tree->root == ui_node_nil || !tree->nodes.len) return;
     ui_layout_free_node_widgets(tree, tree->root);
     tree->root = ui_node_nil;
     ui_layout_tree_clear(tree);
@@ -513,6 +727,11 @@ static void ui_layout_focus_walk(
             st->prev_of_cur = st->last;
         }
         st->last = w;
+        return;
+    }
+    if (n->kind == ui_node_subtree) {
+        const struct ui_layout_tree *sub = ui_node_active_sub(n);
+        if (sub) ui_layout_focus_walk(sub, sub->root, st);
         return;
     }
 

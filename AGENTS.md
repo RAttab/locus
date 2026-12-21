@@ -18,7 +18,7 @@ Read only what your task requires:
   (grid/PPI world space, levels, height-class layers, parametric areas, terrain
   brush, paths, walls, portals, objects/prefabs, text, lighting), `.locus`
   persistence, and tiled print export.
-- **Workspace & UX design**: [`docs/ux.md`](docs/ux.md) — Left icon rail,
+- **Workspace & chrome design**: [`docs/chrome.md`](docs/chrome.md) — Left icon rail,
   full-height overlay drawers, unified Scene/Lighting/History panels, direct
   curve & light gizmos, mouse/shortcut grammar, and session restore.
 - **System overview**: [`docs/architecture.md`](docs/architecture.md) — File
@@ -98,6 +98,8 @@ make shaders                # Validate GLSL 450 shaders with glslang
 make icons-fetch            # Fetch pinned upstream icon packs into res/icons/upstream/
 make icons                  # Rasterize & pack res/icons/atlas.webp + src/engine/icons_db.{h,c}
 make cmds                   # Regenerate src/chrome/cmd_db.{h,c} from src/chrome/cmds.toml
+make visual                 # Run delta-checked headless visual review + HTML gallery
+make visual-assets          # Generate synthetic SVG test asset packs in build/visual/assets/
 make clean                  # Wipe and recreate build/
 ./scripts/check-docs.sh     # Verify all relative Markdown links in docs & skills
 ```
@@ -110,7 +112,14 @@ make clean                  # Wipe and recreate build/
    `<mod>/types.h` to break header cycles). Keep module-internal functions/state `static`.
 2. **Naming & style**: Strict `snake_case` everywhere (including constants and
    macros), `#pragma once`, 4-space indentation, `nullptr`, `constexpr`, and
-   `mem_*` zero-initializing allocators (`src/common.h`). C23 `[[...]]`
+   `mem_*` zero-initializing allocators (`src/common.h`). Group coupled or
+   symmetric struct fields (repeated prefixes/suffixes/infixes like
+   `start_*`/`end_*`, `*_l`/`*_r`, `in_*`/`out_*`) into nested anonymous
+   `struct`s rather than growing flat field lists, and pass existing structs to
+   internal helpers instead of unpacking wide parameter lists. Always place
+   output parameters (`*out*`) last, return `>= 3` outputs via an output
+   `struct *out`, and bundle `4+` shared sibling parameters into a `*_ctx`
+   struct. C23 `[[...]]`
    attributes (standard and `[[gnu::...]]`) may be used directly; never write
    raw `__attribute__` or `__builtin_*` in module code—wrap those in `locus_*`
    macros in `src/common.h`.
@@ -142,9 +151,18 @@ make clean                  # Wipe and recreate build/
      `run_command` calls.
    - When waiting on long-running subagents (`invoke_subagent`), arm a
      `schedule` watchdog timer (e.g., `DurationSeconds: 600` with
-     `TimerCondition` set to the subagent ID or `"any"`). On trigger, inspect
-     `manage_subagents` (`list`) and transcripts to unstick any subagent wedged
-     in `waiting_for_dependents`.
+     `TimerCondition` set to the subagent ID or `"any"`), cancelling any old
+     timer before spawning a replacement. On trigger, inspect `manage_subagents`
+     (`list`) and transcripts to unstick any subagent wedged in
+     `waiting_for_dependents` or `waiting_for_input`.
+   - **Subagent sandbox hygiene**: Never pass parent brain/artifact paths
+     (`<appDataDir>/brain/<parent-id>/...`) to worker subagents to inspect via
+     `run_command` (outside the subagent's own sandbox, triggering interactive
+     prompts); inline the needed specs in the worker prompt, forbid nested
+     `run_workflow` / `invoke_subagent` calls in leaf workers, keep worker
+     `run_command` calls strictly inside the repo workspace (`BypassSandbox:
+     false`), and revert temporary mutation defects via `edit_file` instead of
+     `git checkout` (leaving `git commit` to the parent).
 
 ## Workflow Skills
 
@@ -158,7 +176,7 @@ make clean                  # Wipe and recreate build/
   non-trivial bug, fuzz/AFL, hang, and geometric/algorithmic debugging to
   `Model: "pro"`).
 - **Pre-gate & on-demand audits**: Load [`code-review`](.agents/skills/code-review/SKILL.md)
-  (parallel Correctness + Integration/Reuse + Simplification `pro` reviewers on `master..<stage>`).
+  (parallel Correctness + Integration/Reuse + Simplification + Visual `pro` reviewers on `master..<stage>`).
 - **Documentation & backlog**: Load [`sync-docs`](.agents/skills/sync-docs/SKILL.md)
   for doc/skill sync and [`backlog`](.agents/skills/backlog/SKILL.md) for adding
   or promoting TODOs and IDEAs.
@@ -189,3 +207,6 @@ make clean                  # Wipe and recreate build/
   ambiguity materially changes architecture or public APIs; if two debugging
   attempts fail to cleanly resolve a bug, stop patching and re-derive from
   first principles.
+- **Surgical cleanup of `debug/` artifacts**: When cleaning up `debug/`
+  screenshots or `F12` dumps after investigating an issue, delete only the exact
+  filenames you actually inspected and processed—never wildcard-wipe `debug/*`.

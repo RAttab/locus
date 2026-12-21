@@ -17,13 +17,22 @@ struct editor_tool_ops
     void (*free)(void *tool);
     void (*enter)(void *tool);
     void (*exit)(void *tool);
-    void (*build)(void *tool, struct ui_layout_tree *tree, struct ui_panel *panel);
+    struct ui_layout_tree *(*layout)(void *tool);
     void (*sync)(void *tool, uint32_t dirty);
     void (*panel_event)(void *tool);
     struct rect (*panel_elem)(void *tool, struct str elem);
     void (*panel_elem_list)(void *tool, ui_id_arr *out);
     void (*canvas_event)(void *tool, struct rect area);
     void (*canvas_render)(void *tool, render_layer base, struct rect area);
+    void (*cancel_drag)(void *tool);
+    // Implemented by Select: returns session_tool_{path,wall,portal} when Inspector shows
+    // homogeneous editable entities, else session_tool_select.
+    enum session_tool (*inspect_tool)(const void *tool);
+    // Implemented by Path/Wall/Portal: len > 0 binds widgets to selected entities (Inspector mode);
+    // len == 0 restores Creation Tool defaults mode.
+    void (*set_inspect)(void *tool, const map_id *ids, size_t len);
+    // Optional: appends active tool defaults & mid-draw draft state to F12 debug dump.
+    void (*debug_dump)(const void *tool, struct strbuf *out);
 };
 
 void editor_register(void);

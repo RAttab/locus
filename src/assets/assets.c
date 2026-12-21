@@ -165,7 +165,8 @@ struct assets_db *assets_db_alloc(struct assets_db_opts opts)
     assets_catalog_apply_cfg(&db->catalog, &db->cfg);
     assets_cache_init(
             &db->cache, strbuf_str(&db->cache_dir),
-            opts.gpu_thumb_cap, opts.gpu_preview_cap);
+            opts.gpu_thumb_cap, opts.gpu_preview_cap,
+            opts.gpu_canvas_cap, opts.gpu_canvas_bytes);
     return db;
 }
 
@@ -207,6 +208,12 @@ bool assets_db_poll(struct assets_db *db)
 
     assets_scan_job_free(job);
     return swapped;
+}
+
+bool assets_db_pending(const struct assets_db *db)
+{
+    assert(db);
+    return db->scan != nullptr || assets_cache_pending(&db->cache);
 }
 
 uint32_t assets_db_gen(const struct assets_db *db)
@@ -277,33 +284,66 @@ struct assets_progress assets_db_progress(const struct assets_db *db)
 // GPU texture caches
 // -----------------------------------------------------------------------------
 
-static struct assets_tex assets_db_tex_get(
-        struct assets_db *db, asset_id id, bool is_preview, uint32_t viewport_gen)
+static struct cache_src assets_db_cache_src(
+        const struct assets_db *db, asset_id id, const struct assets_entry_rec *e)
+{
+    return (struct cache_src) {
+        .id = id,
+        .disk_path = assets_catalog_str(&db->catalog, e->disk_path),
+        .pck_off = e->pck_off,
+        .pck_size = e->pck_size,
+        .kind = e->kind,
+        .flags = e->flags,
+        .w = e->w,
+        .h = e->h,
+    };
+}
+
+static struct assets_tex assets_db_lru_get(
+        struct assets_db *db, asset_id id,
+        enum assets_cache_tier tier, uint32_t viewport_gen)
 {
     assert(db);
     struct assets_tex tex = {0};
-    if (assets_cache_get_lru(&db->cache, id, is_preview, viewport_gen, &tex))
+    if (assets_cache_get_lru(&db->cache, id, tier, viewport_gen, &tex))
         return tex;
 
     const struct assets_entry_rec *e = assets_catalog_find(&db->catalog, id);
     if (!e) return (struct assets_tex) {0};
 
-    bool pending = assets_cache_enqueue(
-            &db->cache, id, assets_catalog_str(&db->catalog, e->disk_path),
-            e->pck_off, e->pck_size, (e->flags & asset_flag_from_pack) != 0,
-            is_preview, viewport_gen);
+    struct cache_src src = assets_db_cache_src(db, id, e);
+    bool pending = assets_cache_enqueue(&db->cache, &src, tier, viewport_gen);
     return (struct assets_tex) { .tex = 0, .pending = pending };
 }
 
 struct assets_tex assets_db_thumb_get(
         struct assets_db *db, asset_id id, uint32_t viewport_gen)
 {
-    return assets_db_tex_get(db, id, false, viewport_gen);
+    return assets_db_lru_get(db, id, cache_tier_thumb, viewport_gen);
 }
 
 struct assets_tex assets_db_preview_get(struct assets_db *db, asset_id id)
 {
-    return assets_db_tex_get(db, id, true, 0U);
+    return assets_db_lru_get(db, id, cache_tier_preview, 0U);
+}
+
+struct assets_tex assets_db_tex_get(struct assets_db *db, asset_id id)
+{
+    struct assets_tex tex = assets_db_lru_get(db, id, cache_tier_canvas, 0U);
+    if (tex.tex) return tex;
+
+    struct assets_tex thumb = {0};
+    if (cache_lru_get(&db->cache.thumbs, id, &thumb)) {
+        thumb.pending = tex.pending;
+        return thumb;
+    }
+    return tex;
+}
+
+void assets_db_set_canvas_budget(struct assets_db *db, size_t bytes)
+{
+    assert(db);
+    assets_cache_set_canvas_budget(&db->cache, bytes);
 }
 
 bool assets_db_decode_thumb_sync(
@@ -314,12 +354,10 @@ bool assets_db_decode_thumb_sync(
     const struct assets_entry_rec *e = assets_catalog_find(&db->catalog, id);
     if (!e) return false;
 
+    struct cache_src src = assets_db_cache_src(db, id, e);
     bool saved = false;
     bool ok = assets_cache_decode_thumb_sync(
-            strbuf_str(&db->cache_dir), id,
-            assets_catalog_str(&db->catalog, e->disk_path),
-            e->pck_off, e->pck_size, (e->flags & asset_flag_from_pack) != 0,
-            out, &saved);
+            strbuf_str(&db->cache_dir), &src, out, &saved);
     if (saved) atomic_fetch_add_explicit(&db->cache.thumbs_gen, 1U, memory_order_relaxed);
     return ok;
 }

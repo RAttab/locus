@@ -1,0 +1,1240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Locus Algorithms — Ribbon Geometry &amp; Texture Mapping Pitfalls</title>
+<style>
+  :root {
+    --bg: #0f131a;
+    --card: #161c26;
+    --card2: #1c2432;
+    --border: #2a3345;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #60a5fa;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --red: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 0 24px 72px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    line-height: 1.62;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: rgba(15, 19, 26, 0.94);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 0 12px;
+    margin-bottom: 28px;
+  }
+  .top-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+  header h1 { margin: 0; font-size: 20px; color: #f8fafc; }
+  .pages { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pages a {
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  .pages a:hover { color: #f8fafc; border-color: var(--accent); }
+  nav { display: flex; flex-wrap: wrap; gap: 7px; }
+  nav a {
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 12.5px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  nav a:hover { border-color: var(--accent); background: var(--card2); }
+  section {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px 28px;
+    margin-bottom: 26px;
+    scroll-margin-top: 112px;
+  }
+  h2 {
+    margin: 0 0 12px;
+    font-size: 18.5px;
+    color: #f8fafc;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+  }
+  h3 {
+    margin: 22px 0 10px;
+    font-size: 15.5px;
+    color: #cbd5e1;
+    scroll-margin-top: 112px;
+  }
+  p, li { color: var(--text); font-size: 14.5px; }
+  ul, ol { padding-left: 22px; }
+  li { margin-bottom: 6px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: #0b0f16;
+    color: #93c5fd;
+    padding: 1.5px 5px;
+    border-radius: 4px;
+    font-size: 13px;
+  }
+  .eq {
+    background: #111622;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 8px;
+    padding: 14px 18px;
+    margin: 14px 0;
+    overflow-x: auto;
+  }
+  .eq math { font-size: 16px; color: #f8fafc; }
+  .eq-note { margin-top: 8px; font-size: 13px; color: var(--muted); }
+  .diagram { margin: 16px 0; text-align: center; overflow-x: auto; }
+  .diagram svg { max-width: 100%; height: auto; border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: #94a3b8; font-weight: 600; }
+  .syms {
+    background: #121722;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 12px 0;
+  }
+  .syms-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    margin: 0 0 6px;
+  }
+  .syms table { margin: 0; font-size: 13px; }
+  .syms td { padding: 4px 8px; border-bottom: 1px solid rgba(42, 51, 69, 0.55); }
+  .syms tr:last-child td { border-bottom: none; }
+  .syms td:first-child { width: 155px; white-space: nowrap; color: #93c5fd; font-weight: 600; }
+  .intuition {
+    background: rgba(52, 211, 153, 0.07);
+    border: 1px solid rgba(52, 211, 153, 0.28);
+    border-left: 3px solid var(--green);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 10px 0 14px;
+  }
+  .intuition-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--green);
+    margin: 0 0 4px;
+  }
+  .intuition p { margin: 0; font-size: 13.8px; color: var(--text); }
+  .problem {
+    background: rgba(248, 113, 113, 0.07);
+    border: 1px solid rgba(248, 113, 113, 0.28);
+    border-left: 3px solid var(--red);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 10px 0 14px;
+  }
+  .problem-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--red);
+    margin: 0 0 4px;
+  }
+  .problem p { margin: 0; font-size: 13.8px; color: var(--text); }
+  footer {
+    color: var(--muted);
+    font-size: 12.5px;
+    text-align: center;
+    margin-top: 28px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  footer a { color: var(--accent); text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="top-row">
+      <h1>Locus Algorithms — Ribbon Geometry &amp; Texture Mapping Pitfalls</h1>
+      <div class="pages">
+        <a href="index.html">&#x2190; Index</a>
+        <a href="paths.html">Paths &amp; Strokes</a>
+      </div>
+    </div>
+    <nav>
+      <a href="#glossary">Glossary</a>
+      <a href="#miter-stretch">1. Miter Stretch &amp; Shear</a>
+      <a href="#join-uv">2. Join UV Advance</a>
+      <a href="#trapezoid-kink">3. Trapezoid v=0.5 Kink</a>
+      <a href="#inner-clamp">4. Inner-Corner Clamping</a>
+      <a href="#taper-tip">5. Taper Tips &amp; Shadows</a>
+      <a href="#wall-flip">6. Wall v-Flip</a>
+      <a href="#draw-order">7. Draw Order &amp; Budgets</a>
+      <a href="#limit-diag">8. Limit Warnings</a>
+      <a href="#references">References</a>
+    </nav>
+  </header>
+
+  <section id="glossary">
+    <h2>Plain-English Glossary</h2>
+    <div class="intuition">
+      <div class="intuition-title">Why This Page Exists</div>
+      <p>
+        Extruding a 1D centerline into a textured 2D wall or path ribbon looks deceptively simple until real maps combine
+        <strong>sharp corners</strong>, <strong>short segments next to long segments</strong>, <strong>perspective wall art</strong>,
+        and <strong>tapered ends</strong>. Every section below documents a real visual bug caught in Locus screenshots,
+        the exact geometry/GPU math behind why it happened, and the fix implemented in <code>src/geom/path.c</code> and <code>src/map/wall.c</code>.
+      </p>
+    </div>
+    <table>
+      <thead>
+        <tr><th style="width: 190px;">Term</th><th>Plain-English Meaning</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Ribbon / Rail</strong></td><td>A thick 2D strip extruded around a centerline <code>P&#x2080;&#x2192;P&#x2081;</code>. Its two outer boundary edges are the <strong>left rail</strong> (<code>+n&#x0302;</code>) and <strong>right rail</strong> (<code>&#x2212;n&#x0302;</code>).</td></tr>
+        <tr><td><strong>UV coordinates (u, v)</strong></td><td>2D texture lookup coordinates attached to each triangle vertex. <code>u</code> runs <em>along</em> the path and repeats seamlessly (<code>GL_REPEAT</code>); <code>v &#x2208; [0, 1]</code> runs <em>across</em> the path width from left rail (<code>0</code>) to right rail (<code>1</code>).</td></tr>
+        <tr><td><strong>Iso-u / Iso-v contour</strong></td><td>A curve of constant texture coordinate inside a triangle. On an unstretched wall, iso-<code>u</code> lines (brick joints) must stay perpendicular to the wall edge, and iso-<code>v</code> lines (stone vs. shadow bands) must stay parallel to it.</td></tr>
+        <tr><td><strong>Affine interpolation</strong></td><td>How GPUs blend vertex attributes across a triangle: linear in screen space inside each individual triangle. Two triangles sharing a diagonal only agree smoothly if their gradients match; on a non-parallelogram trapezoid, a 2-triangle split bends contours across the diagonal.</td></tr>
+        <tr><td><strong>Miter / Bevel / Round</strong></td><td>Three corner join styles: <strong>Miter</strong> extends outer rails until they meet at a sharp point <code>M&#x2092;</code>; <strong>Bevel</strong> connects perpendicular outer rails with one flat triangle; <strong>Round</strong> connects them with a circular arc fan.</td></tr>
+        <tr><td><strong>Cross-rail shear</strong></td><td>When the left and right rails advance <code>u</code> at different rates or start at mismatched offsets, causing vertical brick seams to lean diagonally across the wall.</td></tr>
+        <tr><td><strong>Edge AA (<code>e</code>)</strong></td><td>Signed lateral coordinate <code>e &#x2208; [&#x2212;1, +1]</code> interpolated to <code>mesh.frag</code> so <code>fwidth(e)</code> anti-aliases the outer left (<code>&#x2212;1</code>) and right (<code>+1</code>) edges without blurring the interior (<code>0</code>).</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="miter-stretch">
+    <h2>1. Length-Dependent Miter Stretching &amp; Diagonal Shear</h2>
+    <div class="problem">
+      <div class="problem-title">Observed Bug</div>
+      <p>
+        On walls with mitered sharp corners, brick patterns stretched on the outer rail, squashed on the inner rail,
+        and leaned diagonally along a visible crease running from one corner to the opposite end &mdash; with distortion getting
+        dramatically worse on shorter segments.
+      </p>
+    </div>
+    <div class="intuition">
+      <div class="intuition-title">Core Fix</div>
+      <p>
+        A sharp miter moves the outer corner forward by <code>+d</code> and the inner corner backward by <code>&#x2212;d</code> along the segment direction.
+        Giving both corners the same centerline <code>u&#x2081;</code> forces the segment of length <code>L</code> to absorb <code>&#x00b1;d</code>.
+        Projecting each corner's <code>u</code> onto the segment direction at sharp corners (<code>&#x03b8; &gt; 26&#x00b0;</code>) restores exact <code>1/T</code> world-space tiling
+        independent of <code>L</code>, while smooth curve chords (<code>&#x03b8; &#x2264; 26&#x00b0;</code>) keep continuous ribbon <code>u</code> so curves never show sawtooth seams.
+      </p>
+    </div>
+    <div class="syms">
+      <div class="syms-title">Symbol Glossary</div>
+      <table>
+        <tr><td>P&#x2080;, P&#x2081;</td><td>Segment centerline start and end points; segment length L = &#x2016;P&#x2081; &#x2212; P&#x2080;&#x2016; and unit direction d&#x0302; = (P&#x2081; &#x2212; P&#x2080;) / L.</td></tr>
+        <tr><td>h<sub>w</sub></td><td>Half-width of a centered ribbon (w / 2).</td></tr>
+        <tr><td>&#x03b8;</td><td>Turn (bend) angle between incoming and outgoing directions (cos &#x03b8; = d&#x0302;&#x2081; &#x00b7; d&#x0302;&#x2082;).</td></tr>
+        <tr><td>d</td><td>Signed miter projection along d&#x0302;: d = h<sub>w</sub> tan(&#x03b8;/2). Outer miter M&#x2092; sits at +d past P&#x2081;; inner miter M&#x1d62; sits at &#x2212;d before P&#x2081;.</td></tr>
+        <tr><td>T</td><td>World-space repeat length of one texture tile (<code>tile_len</code>).</td></tr>
+        <tr><td>u&#x2080;, u&#x2081;</td><td>Cumulative centerline texture coordinates at P&#x2080; and P&#x2081; (u&#x2081; = u&#x2080; + L / T).</td></tr>
+        <tr><td>Q</td><td>Any emitted segment vertex (start/end left, centerline, or right).</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mtext>Stretch</mtext><mtext>broken</mtext></msub>
+          <mo>=</mo>
+          <mfrac>
+            <mrow><mi>L</mi><mo>&#x00b1;</mo><mi>d</mi></mrow>
+            <mi>L</mi>
+          </mfrac>
+          <mo>=</mo>
+          <mn>1</mn>
+          <mo>&#x00b1;</mo>
+          <mfrac>
+            <mrow><msub><mi>h</mi><mi>w</mi></msub><mo>&#x2061;</mo><mi>tan</mi><mo>(</mo><mi>&#x03b8;</mi><mo>/</mo><mn>2</mn><mo>)</mo></mrow>
+            <mi>L</mi>
+          </mfrac>
+          <mspace width="2.2em"/>
+          <mi>u</mi><mo>(</mo><mi>Q</mi><mo>)</mo>
+          <mo>=</mo>
+          <mrow>
+            <mo>{</mo>
+            <mtable columnalign="left">
+              <mtr>
+                <mtd>
+                  <msub><mi>u</mi><mtext>anchor</mtext></msub>
+                  <mo>+</mo>
+                  <mfrac>
+                    <mrow><mo>(</mo><mi>Q</mi><mo>&#x2212;</mo><msub><mi>P</mi><mtext>anchor</mtext></msub><mo>)</mo><mo>&#x00b7;</mo><mover><mi>d</mi><mo>^</mo></mover></mrow>
+                    <mi>T</mi>
+                  </mfrac>
+                </mtd>
+                <mtd><mtext>if sharp corner (</mtext><mi>cos</mi><mi>&#x03b8;</mi><mo>&lt;</mo><mn>0.90</mn><mtext>)</mtext></mtd>
+              </mtr>
+              <mtr>
+                <mtd><msub><mi>u</mi><mtext>anchor</mtext></msub></mtd>
+                <mtd><mtext>if smooth curve chord (</mtext><mi>cos</mi><mi>&#x03b8;</mi><mo>&#x2265;</mo><mn>0.90</mn><mtext>)</mtext></mtd>
+              </mtr>
+            </mtable>
+          </mrow>
+        </mrow>
+      </math>
+      <div class="eq-note">
+        Anchoring start corners at <code>(P&#x2080;, u&#x2080;)</code> and end corners at <code>(P&#x2081;, u&#x2081;)</code> keeps opposite-end square caps unaffected while making <code>&#x2207;u = d&#x0302;/T</code> identical across every triangle of the segment.
+      </div>
+    </div>
+    <div class="diagram"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 390" width="980" height="390" role="img" aria-label="Length-dependent miter stretching vs projected world-space u">
+<defs>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#60a5fa"/>
+  </marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#34d399"/>
+  </marker>
+  <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#fbbf24"/>
+  </marker>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#ef4444"/>
+  </marker>
+</defs>
+<rect width="980" height="390" rx="10" fill="#0d1118" stroke="#2a3345"/>
+<rect x="16" y="16" width="464" height="358" rx="8" fill="#131924" stroke="#3b2630"/>
+<rect x="500" y="16" width="464" height="358" rx="8" fill="#131924" stroke="#1e3a34"/>
+<text x="32" y="42" fill="#f87171" font-family="ui-sans-serif,system-ui,sans-serif" font-size="14" font-weight="700">BROKEN: Equal centerline u&#x2081; on outer &amp; inner miter</text>
+<text x="516" y="42" fill="#34d399" font-family="ui-sans-serif,system-ui,sans-serif" font-size="14" font-weight="700">FIXED: Projected world-space u(Q) at sharp corners</text>
+<polygon points="58.00,90.00 323.60,90.00 242.40,146.00 58.00,146.00" fill="rgba(239,68,68,0.12)" stroke="#f87171" stroke-width="1.6"/>
+<line x1="78.07" y1="90.00" x2="75.00" y2="92.12" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="75.00" y1="92.12" x2="75.00" y2="118.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="75.00" y1="118.00" x2="71.93" y2="120.12" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="71.93" y1="120.12" x2="71.93" y2="146.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="98.14" y1="90.00" x2="92.00" y2="94.23" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="92.00" y1="94.23" x2="92.00" y2="118.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="92.00" y1="118.00" x2="85.86" y2="122.23" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="85.86" y1="122.23" x2="85.86" y2="146.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="118.20" y1="90.00" x2="109.00" y2="96.35" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="109.00" y1="96.35" x2="109.00" y2="118.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="109.00" y1="118.00" x2="99.80" y2="124.35" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="99.80" y1="124.35" x2="99.80" y2="146.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="138.27" y1="90.00" x2="126.00" y2="98.46" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="126.00" y1="98.46" x2="126.00" y2="118.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="126.00" y1="118.00" x2="113.73" y2="126.46" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="113.73" y1="126.46" x2="113.73" y2="146.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="158.34" y1="90.00" x2="143.00" y2="100.58" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="143.00" y1="100.58" x2="143.00" y2="118.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="143.00" y1="118.00" x2="127.66" y2="128.58" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="127.66" y1="128.58" x2="127.66" y2="146.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="178.41" y1="90.00" x2="160.00" y2="102.69" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="160.00" y1="102.69" x2="160.00" y2="118.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="160.00" y1="118.00" x2="141.59" y2="130.69" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="141.59" y1="130.69" x2="141.59" y2="146.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="198.47" y1="90.00" x2="177.00" y2="104.81" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="177.00" y1="104.81" x2="177.00" y2="118.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="177.00" y1="118.00" x2="155.53" y2="132.81" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="155.53" y1="132.81" x2="155.53" y2="146.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="218.54" y1="90.00" x2="194.00" y2="106.92" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="194.00" y1="106.92" x2="194.00" y2="118.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="194.00" y1="118.00" x2="169.46" y2="134.92" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="169.46" y1="134.92" x2="169.46" y2="146.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="238.61" y1="90.00" x2="211.00" y2="109.04" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="211.00" y1="109.04" x2="211.00" y2="118.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="211.00" y1="118.00" x2="183.39" y2="137.04" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="183.39" y1="137.04" x2="183.39" y2="146.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="258.68" y1="90.00" x2="228.00" y2="111.16" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="228.00" y1="111.16" x2="228.00" y2="118.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="228.00" y1="118.00" x2="197.32" y2="139.16" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="197.32" y1="139.16" x2="197.32" y2="146.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="278.74" y1="90.00" x2="245.00" y2="113.27" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="245.00" y1="113.27" x2="245.00" y2="118.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="245.00" y1="118.00" x2="211.26" y2="141.27" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="211.26" y1="141.27" x2="211.26" y2="146.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="298.81" y1="90.00" x2="262.00" y2="115.39" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="262.00" y1="115.39" x2="262.00" y2="118.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="262.00" y1="118.00" x2="225.19" y2="143.39" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="225.19" y1="143.39" x2="225.19" y2="146.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="318.88" y1="90.00" x2="279.00" y2="117.50" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="279.00" y1="117.50" x2="279.00" y2="118.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="279.00" y1="118.00" x2="239.12" y2="145.50" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="239.12" y1="145.50" x2="239.12" y2="146.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="58.00" y1="90.00" x2="283.00" y2="118.00" stroke="#ef4444" stroke-width="1.3" stroke-dasharray="4 3"/>
+<line x1="58.00" y1="118.00" x2="242.40" y2="146.00" stroke="#ef4444" stroke-width="1.3" stroke-dasharray="4 3"/>
+<line x1="58.00" y1="118.00" x2="283.00" y2="118.00" stroke="#60a5fa" stroke-width="1.6"/>
+<circle cx="58.00" cy="118.00" r="3.5" fill="#60a5fa"/>
+<circle cx="283.00" cy="118.00" r="3.5" fill="#60a5fa"/>
+<text x="58.0" y="76.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12" font-weight="600">Long seg (L = 6.5T)</text>
+<text x="40.0" y="122.0" fill="#93c5fd" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">P&#x2080;</text>
+<text x="289.0" y="133.0" fill="#93c5fd" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">P&#x2081;</text>
+<text x="329.6" y="94.0" fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">M&#x2092; (+d)</text>
+<text x="248.4" y="159.0" fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">M&#x1d62; (&#x2212;d)</text>
+<polygon points="58.00,234.00 198.60,234.00 117.40,290.00 58.00,290.00" fill="rgba(239,68,68,0.12)" stroke="#f87171" stroke-width="1.6"/>
+<line x1="81.90" y1="234.00" x2="75.00" y2="238.76" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="75.00" y1="238.76" x2="75.00" y2="262.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="75.00" y1="262.00" x2="68.10" y2="266.76" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="68.10" y1="266.76" x2="68.10" y2="290.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="105.80" y1="234.00" x2="92.00" y2="243.52" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="92.00" y1="243.52" x2="92.00" y2="262.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="92.00" y1="262.00" x2="78.20" y2="271.52" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="78.20" y1="271.52" x2="78.20" y2="290.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="129.71" y1="234.00" x2="109.00" y2="248.28" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="109.00" y1="248.28" x2="109.00" y2="262.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="109.00" y1="262.00" x2="88.29" y2="276.28" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="88.29" y1="276.28" x2="88.29" y2="290.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="153.61" y1="234.00" x2="126.00" y2="253.04" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="126.00" y1="253.04" x2="126.00" y2="262.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="126.00" y1="262.00" x2="98.39" y2="281.04" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="98.39" y1="281.04" x2="98.39" y2="290.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="177.51" y1="234.00" x2="143.00" y2="257.80" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="143.00" y1="257.80" x2="143.00" y2="262.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="143.00" y1="262.00" x2="108.49" y2="285.80" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="108.49" y1="285.80" x2="108.49" y2="290.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="58.00" y1="234.00" x2="158.00" y2="262.00" stroke="#ef4444" stroke-width="1.3" stroke-dasharray="4 3"/>
+<line x1="58.00" y1="262.00" x2="117.40" y2="290.00" stroke="#ef4444" stroke-width="1.3" stroke-dasharray="4 3"/>
+<line x1="58.00" y1="262.00" x2="158.00" y2="262.00" stroke="#60a5fa" stroke-width="1.6"/>
+<circle cx="58.00" cy="262.00" r="3.5" fill="#60a5fa"/>
+<circle cx="158.00" cy="262.00" r="3.5" fill="#60a5fa"/>
+<text x="58.0" y="220.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12" font-weight="600">Short seg (L = 2.8T)</text>
+<text x="40.0" y="266.0" fill="#93c5fd" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">P&#x2080;</text>
+<text x="164.0" y="277.0" fill="#93c5fd" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">P&#x2081;</text>
+<text x="208.6" y="252.0" fill="#fca5a5" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Outer: 1.41&#x00d7; stretched</text>
+<text x="208.6" y="270.0" fill="#fca5a5" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Inner: 0.59&#x00d7; squashed</text>
+<text x="208.6" y="288.0" fill="#f87171" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">Bricks skew along diagonal!</text>
+<polygon points="542.00,90.00 807.60,90.00 726.40,146.00 542.00,146.00" fill="rgba(52,211,153,0.12)" stroke="#34d399" stroke-width="1.6"/>
+<line x1="559.00" y1="90.00" x2="559.00" y2="92.12" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="559.00" y1="92.12" x2="559.00" y2="118.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="559.00" y1="118.00" x2="559.00" y2="120.58" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="559.00" y1="120.58" x2="559.00" y2="146.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="576.00" y1="90.00" x2="576.00" y2="94.23" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="576.00" y1="94.23" x2="576.00" y2="118.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="576.00" y1="118.00" x2="576.00" y2="123.16" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="576.00" y1="123.16" x2="576.00" y2="146.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="593.00" y1="90.00" x2="593.00" y2="96.35" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="593.00" y1="96.35" x2="593.00" y2="118.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="593.00" y1="118.00" x2="593.00" y2="125.74" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="593.00" y1="125.74" x2="593.00" y2="146.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="610.00" y1="90.00" x2="610.00" y2="98.46" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="610.00" y1="98.46" x2="610.00" y2="118.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="610.00" y1="118.00" x2="610.00" y2="128.33" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="610.00" y1="128.33" x2="610.00" y2="146.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="627.00" y1="90.00" x2="627.00" y2="100.58" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="627.00" y1="100.58" x2="627.00" y2="118.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="627.00" y1="118.00" x2="627.00" y2="130.91" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="627.00" y1="130.91" x2="627.00" y2="146.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="644.00" y1="90.00" x2="644.00" y2="102.69" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="644.00" y1="102.69" x2="644.00" y2="118.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="644.00" y1="118.00" x2="644.00" y2="133.49" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="644.00" y1="133.49" x2="644.00" y2="146.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="661.00" y1="90.00" x2="661.00" y2="104.81" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="661.00" y1="104.81" x2="661.00" y2="118.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="661.00" y1="118.00" x2="661.00" y2="136.07" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="661.00" y1="136.07" x2="661.00" y2="146.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="678.00" y1="90.00" x2="678.00" y2="106.92" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="678.00" y1="106.92" x2="678.00" y2="118.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="678.00" y1="118.00" x2="678.00" y2="138.65" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="678.00" y1="138.65" x2="678.00" y2="146.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="695.00" y1="90.00" x2="695.00" y2="109.04" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="695.00" y1="109.04" x2="695.00" y2="118.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="695.00" y1="118.00" x2="695.00" y2="141.23" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="695.00" y1="141.23" x2="695.00" y2="146.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="712.00" y1="90.00" x2="712.00" y2="111.16" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="712.00" y1="111.16" x2="712.00" y2="118.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="712.00" y1="118.00" x2="712.00" y2="143.81" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="712.00" y1="143.81" x2="712.00" y2="146.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="729.00" y1="90.00" x2="729.00" y2="113.27" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="729.00" y1="113.27" x2="729.00" y2="118.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="729.00" y1="118.00" x2="729.00" y2="144.21" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="746.00" y1="90.00" x2="746.00" y2="115.39" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="746.00" y1="115.39" x2="746.00" y2="118.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="746.00" y1="118.00" x2="746.00" y2="132.48" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="763.00" y1="90.00" x2="763.00" y2="117.50" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="763.00" y1="117.50" x2="763.00" y2="118.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="763.00" y1="118.00" x2="763.00" y2="120.76" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="780.00" y1="90.00" x2="780.00" y2="109.03" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="797.00" y1="90.00" x2="797.00" y2="97.31" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="542.00" y1="118.00" x2="767.00" y2="118.00" stroke="#60a5fa" stroke-width="1.6"/>
+<circle cx="542.00" cy="118.00" r="3.5" fill="#60a5fa"/>
+<circle cx="767.00" cy="118.00" r="3.5" fill="#60a5fa"/>
+<text x="542.0" y="76.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12" font-weight="600">Long seg (L = 6.5T)</text>
+<text x="524.0" y="122.0" fill="#93c5fd" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">P&#x2080;</text>
+<text x="773.0" y="133.0" fill="#93c5fd" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">P&#x2081;</text>
+<text x="813.6" y="94.0" fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">M&#x2092; (+d)</text>
+<text x="732.4" y="159.0" fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">M&#x1d62; (&#x2212;d)</text>
+<polygon points="542.00,234.00 682.60,234.00 601.40,290.00 542.00,290.00" fill="rgba(52,211,153,0.12)" stroke="#34d399" stroke-width="1.6"/>
+<line x1="559.00" y1="234.00" x2="559.00" y2="238.76" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="559.00" y1="238.76" x2="559.00" y2="262.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="559.00" y1="262.00" x2="559.00" y2="270.01" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="559.00" y1="270.01" x2="559.00" y2="290.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="576.00" y1="234.00" x2="576.00" y2="243.52" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="576.00" y1="243.52" x2="576.00" y2="262.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="576.00" y1="262.00" x2="576.00" y2="278.03" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="576.00" y1="278.03" x2="576.00" y2="290.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="593.00" y1="234.00" x2="593.00" y2="248.28" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="593.00" y1="248.28" x2="593.00" y2="262.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="593.00" y1="262.00" x2="593.00" y2="286.04" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="593.00" y1="286.04" x2="593.00" y2="290.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="610.00" y1="234.00" x2="610.00" y2="253.04" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="610.00" y1="253.04" x2="610.00" y2="262.00" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="610.00" y1="262.00" x2="610.00" y2="284.07" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="627.00" y1="234.00" x2="627.00" y2="257.80" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="627.00" y1="257.80" x2="627.00" y2="262.00" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="627.00" y1="262.00" x2="627.00" y2="272.34" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="644.00" y1="234.00" x2="644.00" y2="260.62" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="661.00" y1="234.00" x2="661.00" y2="248.90" stroke="rgba(251,191,36,0.45)" stroke-width="1.0"/>
+<line x1="678.00" y1="234.00" x2="678.00" y2="237.17" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="542.00" y1="262.00" x2="642.00" y2="262.00" stroke="#60a5fa" stroke-width="1.6"/>
+<circle cx="542.00" cy="262.00" r="3.5" fill="#60a5fa"/>
+<circle cx="642.00" cy="262.00" r="3.5" fill="#60a5fa"/>
+<text x="542.0" y="220.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12" font-weight="600">Short seg (L = 2.8T)</text>
+<text x="524.0" y="266.0" fill="#93c5fd" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">P&#x2080;</text>
+<text x="648.0" y="277.0" fill="#93c5fd" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">P&#x2081;</text>
+<text x="692.6" y="252.0" fill="#6ee7b7" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Outer: 1.00&#x00d7; exact scale</text>
+<text x="692.6" y="270.0" fill="#6ee7b7" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Inner: 1.00&#x00d7; exact scale</text>
+<text x="692.6" y="288.0" fill="#34d399" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">Identical brick width on all L</text>
+<line x1="32" y1="354" x2="56" y2="354" stroke="#fbbf24" stroke-width="2"/>
+<text x="62" y="358" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Iso-u texture joints (brick seams)</text>
+<line x1="270" y1="354" x2="294" y2="354" stroke="#ef4444" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text x="300" y="358" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Triangle diagonal (shear kink)</text>
+<line x1="520" y1="354" x2="546" y2="354" stroke="#60a5fa" stroke-width="2"/>
+<text x="552" y="358" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Centerline P&#x2080;&#x2192;P&#x2081; (length L)</text>
+</svg></div>
+  </section>
+
+  <section id="join-uv">
+    <h2>2. Round &amp; Bevel Join UV Stealing vs. Sequential Advance</h2>
+    <div class="problem">
+      <div class="problem-title">Observed Bug</div>
+      <p>
+        On paths with Round or Bevel joins, short diagonal segments between two corners showed severe texture stretching
+        and cross-rail shear because the older join code subtracted half the outer arc length from adjacent segments' outer rails.
+      </p>
+    </div>
+    <div class="intuition">
+      <div class="intuition-title">Core Fix</div>
+      <p>
+        Never steal <code>u</code> backward out of straight segments. Instead, track a running offset <code>u&#x2092;&#x1da0;&#x1da0;</code> that advances
+        forward across each Round arc (<code>r&#x00b7;|&#x03b4;| / T</code>) or Bevel chord (<code>&#x2016;out&#x2082; &#x2212; out&#x2081;&#x2016; / T</code>)
+        and shifts every downstream segment forward by <code>u&#x2092;&#x1da0;&#x1da0;</code>. Every straight segment keeps its full physical length <code>L / T</code>.
+      </p>
+    </div>
+    <div class="syms">
+      <div class="syms-title">Symbol Glossary</div>
+      <table>
+        <tr><td>r</td><td>Outer radius of a Round join arc (|off<sub>out</sub>|, equal to h<sub>w</sub> for Center or w for one-sided).</td></tr>
+        <tr><td>&#x03b4;&#x2081;, &#x03b4;&#x2082;</td><td>Signed angular sweep (radians) of the outer normal across joins 1 and 2.</td></tr>
+        <tr><td>&#x0394;u<sub>join</sub></td><td>Texture advance consumed by the outer join fan: r&#x00b7;|&#x03b4;| / T (Round) or &#x2016;out&#x2082; &#x2212; out&#x2081;&#x2016; / T (Bevel).</td></tr>
+        <tr><td>u<sub>off</sub></td><td>Cumulative sum of &#x0394;u<sub>join</sub> across all preceding joins along the path.</td></tr>
+        <tr><td>s<sub>i</sub>, L<sub>i</sub>, T</td><td>Cumulative centerline arc length up to segment i, segment length (L&#x2081; for middle diagonal), and texture repeat length (<code>tile_len</code>).</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mi>u</mi><mtext>off</mtext></msub>
+          <mo>&#x2190;</mo>
+          <msub><mi>u</mi><mtext>off</mtext></msub>
+          <mo>+</mo>
+          <msub><mrow><mo>&#x0394;</mo><mi>u</mi></mrow><mtext>join</mtext></msub>
+          <mspace width="2em"/>
+          <msubsup><mi>u</mi><mi>i</mi><mtext>start</mtext></msubsup>
+          <mo>=</mo>
+          <mfrac><msub><mi>s</mi><mi>i</mi></msub><mi>T</mi></mfrac>
+          <mo>+</mo>
+          <msub><mi>u</mi><mtext>off</mtext></msub>
+          <mspace width="1.6em"/>
+          <msubsup><mi>u</mi><mi>i</mi><mtext>end</mtext></msubsup>
+          <mo>=</mo>
+          <msubsup><mi>u</mi><mi>i</mi><mtext>start</mtext></msubsup>
+          <mo>+</mo>
+          <mfrac><msub><mi>L</mi><mi>i</mi></msub><mi>T</mi></mfrac>
+        </mrow>
+      </math>
+      <div class="eq-note">
+        The Round/Bevel outer fan maps smoothly across <code>[u<sub>a</sub>, u<sub>b</sub>] = [u<sub>prev</sub><sup>end</sup>, u<sub>prev</sub><sup>end</sup> + &#x0394;u<sub>join</sub>]</code>, so both ends of the fan join seamlessly onto adjacent segments.
+        When an inner miter <code>M&#x1d62;</code> is placed, both Round and Bevel emit two dedicated inner connector wedges
+        <code>(M&#x1d62;, out&#x2081;, P)</code> and <code>(M&#x1d62;, P, out&#x2082;)</code> using each host segment's projected <code>u</code>
+        (<code>path_join_emit_inner_wedges()</code>), preventing sharp hairpin corners from stretching a narrow outer join across a long inner cutout.
+      </div>
+    </div>
+    <div class="diagram"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 340" width="980" height="340" role="img" aria-label="Round join UV stealing vs cumulative u_off advancement">
+<defs>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#60a5fa"/>
+  </marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#34d399"/>
+  </marker>
+  <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#fbbf24"/>
+  </marker>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#ef4444"/>
+  </marker>
+</defs>
+<rect width="980" height="340" rx="10" fill="#0d1118" stroke="#2a3345"/>
+<rect x="16" y="16" width="464" height="308" rx="8" fill="#131924" stroke="#3b2630"/>
+<rect x="500" y="16" width="464" height="308" rx="8" fill="#131924" stroke="#1e3a34"/>
+<text x="32" y="42" fill="#f87171" font-family="ui-sans-serif,system-ui,sans-serif" font-size="14" font-weight="700">BROKEN: Stealing &#x00bd;r|&#x03b4;| off adjacent segments</text>
+<text x="516" y="42" fill="#34d399" font-family="ui-sans-serif,system-ui,sans-serif" font-size="14" font-weight="700">FIXED: Advancing cumulative u_off += &#x0394;u_join</text>
+<polygon points="58.00,101.00 166.00,101.00 159.46,149.00 58.00,149.00" fill="rgba(239,68,68,0.12)" stroke="#f87171" stroke-width="1.4"/>
+<polygon points="178.17,104.31 263.17,154.31 227.00,188.73 159.46,149.00" fill="rgba(239,68,68,0.12)" stroke="#f87171" stroke-width="1.4"/>
+<polygon points="275.00,175.00 275.00,275.00 227.00,275.00 227.00,188.73" fill="rgba(239,68,68,0.12)" stroke="#f87171" stroke-width="1.4"/>
+<polygon points="166.00,125.00 166.00,101.00 167.06,101.02 168.12,101.09 169.18,101.21 170.23,101.38 171.27,101.59 172.31,101.84 173.33,102.15 174.33,102.49 175.32,102.88 176.29,103.32 177.24,103.79 178.17,104.31" fill="rgba(251,146,60,0.22)" stroke="#fb923c" stroke-width="1.4"/>
+<polygon points="251.00,175.00 263.17,154.31 264.91,155.44 266.55,156.72 268.07,158.13 269.47,159.67 270.72,161.33 271.83,163.08 272.79,164.93 273.57,166.85 274.19,168.84 274.64,170.86 274.91,172.92 275.00,175.00" fill="rgba(251,146,60,0.22)" stroke="#fb923c" stroke-width="1.4"/>
+<line x1="185.86" y1="108.84" x2="183.79" y2="109.96" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="183.79" y1="109.96" x2="177.72" y2="131.89" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="177.72" y1="131.89" x2="175.16" y2="133.43" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="175.16" y1="133.43" x2="168.78" y2="154.48" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="200.35" y1="117.36" x2="194.37" y2="120.58" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="194.37" y1="120.58" x2="189.35" y2="138.73" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="189.35" y1="138.73" x2="183.46" y2="142.27" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="183.46" y1="142.27" x2="178.09" y2="159.96" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="214.85" y1="125.89" x2="204.95" y2="131.21" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="204.95" y1="131.21" x2="200.98" y2="145.57" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="200.98" y1="145.57" x2="191.75" y2="151.12" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="191.75" y1="151.12" x2="187.41" y2="165.44" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="229.34" y1="134.41" x2="215.53" y2="141.84" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="215.53" y1="141.84" x2="212.61" y2="152.42" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="212.61" y1="152.42" x2="200.04" y2="159.97" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="200.04" y1="159.97" x2="196.72" y2="170.91" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="243.83" y1="142.94" x2="226.11" y2="152.47" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="226.11" y1="152.47" x2="224.24" y2="159.26" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="224.24" y1="159.26" x2="208.33" y2="168.81" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="208.33" y1="168.81" x2="206.03" y2="176.39" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="258.32" y1="151.46" x2="236.70" y2="163.10" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="236.70" y1="163.10" x2="235.87" y2="166.10" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="235.87" y1="166.10" x2="216.63" y2="177.66" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="216.63" y1="177.66" x2="215.35" y2="181.87" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="236.91" y1="179.30" x2="224.92" y2="186.51" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="224.92" y1="186.51" x2="224.66" y2="187.35" stroke="#fbbf24" stroke-width="1.7"/>
+<polyline points="58.00,125.00 166.00,125.00 251.00,175.00 251.00,275.00" fill="none" stroke="#60a5fa" stroke-width="1.5"/>
+<circle cx="58.00" cy="125.00" r="3.2" fill="#60a5fa"/>
+<circle cx="166.00" cy="125.00" r="3.2" fill="#60a5fa"/>
+<circle cx="251.00" cy="175.00" r="3.2" fill="#60a5fa"/>
+<circle cx="251.00" cy="275.00" r="3.2" fill="#60a5fa"/>
+<text x="158.0" y="91.0" fill="#fbbf24" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">r&#x00b7;|&#x03b4;&#x2081;|</text>
+<text x="277.0" y="193.0" fill="#fbbf24" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">r&#x00b7;|&#x03b4;&#x2082;|</text>
+<text x="308.0" y="110" fill="#fca5a5" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12" font-weight="600">Middle diagonal:</text>
+<text x="308.0" y="130" fill="#fca5a5" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Outer rail loses ~19% of &#x0394;u</text>
+<text x="308.0" y="148" fill="#fca5a5" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Inner rail keeps full &#x0394;u</text>
+<text x="308.0" y="168" fill="#f87171" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">&#x2192; Stretched outer + sheared</text>
+<text x="308.0" y="186" fill="#f87171" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">   texture across diagonal</text>
+<polygon points="542.00,101.00 650.00,101.00 643.46,149.00 542.00,149.00" fill="rgba(96,165,250,0.13)" stroke="#60a5fa" stroke-width="1.4"/>
+<polygon points="662.17,104.31 747.17,154.31 711.00,188.73 643.46,149.00" fill="rgba(96,165,250,0.13)" stroke="#60a5fa" stroke-width="1.4"/>
+<polygon points="759.00,175.00 759.00,275.00 711.00,275.00 711.00,188.73" fill="rgba(96,165,250,0.13)" stroke="#60a5fa" stroke-width="1.4"/>
+<polygon points="650.00,125.00 650.00,101.00 651.06,101.02 652.12,101.09 653.18,101.21 654.23,101.38 655.27,101.59 656.31,101.84 657.33,102.15 658.33,102.49 659.32,102.88 660.29,103.32 661.24,103.79 662.17,104.31" fill="rgba(52,211,153,0.22)" stroke="#34d399" stroke-width="1.4"/>
+<polygon points="735.00,175.00 747.17,154.31 748.91,155.44 750.55,156.72 752.07,158.13 753.47,159.67 754.72,161.33 755.83,163.08 756.79,164.93 757.57,166.85 758.19,168.84 758.64,170.86 758.91,172.92 759.00,175.00" fill="rgba(52,211,153,0.22)" stroke="#34d399" stroke-width="1.4"/>
+<line x1="673.89" y1="111.21" x2="672.09" y2="114.28" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="672.09" y1="114.28" x2="661.72" y2="131.90" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="661.72" y1="131.90" x2="660.18" y2="134.51" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="660.18" y1="134.51" x2="649.55" y2="152.58" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="685.61" y1="118.10" x2="682.01" y2="124.24" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="682.01" y1="124.24" x2="673.44" y2="138.79" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="673.44" y1="138.79" x2="669.88" y2="144.86" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="669.88" y1="144.86" x2="661.28" y2="159.48" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="697.34" y1="125.00" x2="691.92" y2="134.20" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="691.92" y1="134.20" x2="685.17" y2="145.69" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="685.17" y1="145.69" x2="679.57" y2="155.20" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="679.57" y1="155.20" x2="673.00" y2="166.37" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="709.06" y1="131.90" x2="701.84" y2="144.16" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="701.84" y1="144.16" x2="696.89" y2="152.58" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="696.89" y1="152.58" x2="689.27" y2="165.54" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="689.27" y1="165.54" x2="684.72" y2="173.27" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="720.78" y1="138.79" x2="711.76" y2="154.12" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="711.76" y1="154.12" x2="708.61" y2="159.48" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="708.61" y1="159.48" x2="698.96" y2="175.88" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="698.96" y1="175.88" x2="696.44" y2="180.16" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="732.50" y1="145.69" x2="721.68" y2="164.08" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="721.68" y1="164.08" x2="720.33" y2="166.37" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="720.33" y1="166.37" x2="708.66" y2="186.23" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="708.66" y1="186.23" x2="708.17" y2="187.06" stroke="#fbbf24" stroke-width="1.7"/>
+<line x1="744.22" y1="152.58" x2="738.17" y2="162.88" stroke="#fbbf24" stroke-width="1.7"/>
+<polyline points="542.00,125.00 650.00,125.00 735.00,175.00 735.00,275.00" fill="none" stroke="#60a5fa" stroke-width="1.5"/>
+<circle cx="542.00" cy="125.00" r="3.2" fill="#60a5fa"/>
+<circle cx="650.00" cy="125.00" r="3.2" fill="#60a5fa"/>
+<circle cx="735.00" cy="175.00" r="3.2" fill="#60a5fa"/>
+<circle cx="735.00" cy="275.00" r="3.2" fill="#60a5fa"/>
+<text x="642.0" y="91.0" fill="#fbbf24" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">r&#x00b7;|&#x03b4;&#x2081;|</text>
+<text x="761.0" y="193.0" fill="#fbbf24" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">r&#x00b7;|&#x03b4;&#x2082;|</text>
+<text x="792.0" y="110" fill="#6ee7b7" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12" font-weight="600">Middle diagonal:</text>
+<text x="792.0" y="130" fill="#6ee7b7" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Join 1 advances u by &#x0394;u&#x2081;</text>
+<text x="792.0" y="148" fill="#6ee7b7" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Diagonal gets full L&#x2081; / T</text>
+<text x="792.0" y="168" fill="#34d399" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">&#x2192; Exact 1:1 unstretched</text>
+<text x="792.0" y="186" fill="#34d399" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">   scale + smooth round fans</text>
+</svg></div>
+  </section>
+
+  <section id="trapezoid-kink">
+    <h2>3. Affine <code>v = 0.5</code> Kink on Trapezoidal Miter Quads</h2>
+    <div class="problem">
+      <div class="problem-title">Observed Bug</div>
+      <p>
+        On closed triangular walls and sharply mitered segments, the horizontal stripe running down the middle of the texture
+        (<code>v = 0.5</code>) bent sharply at an invisible diagonal crease across the wall instead of staying parallel to the rails.
+      </p>
+    </div>
+    <div class="intuition">
+      <div class="intuition-title">Core Fix</div>
+      <p>
+        On any non-parallelogram trapezoid (<code>L&#x2097; &#x2260; L&#x1d63;</code>), a single quad diagonal splits it into two triangles whose
+        midpoints do not align horizontally. Splitting centered trapezoidal quads along their explicit centerline
+        <code>mid&#x2080; = &#x00bd;(sl + sr) &#x2192; mid&#x2081; = &#x00bd;(el + er)</code> with <code>v = 0.5, e = 0</code> locks the center stripe straight
+        while staying strictly inside the quad (preserving exact signed area on square caps and bevel/round joins too).
+      </p>
+    </div>
+    <div class="syms">
+      <div class="syms-title">Symbol Glossary</div>
+      <table>
+        <tr><td>sl, el</td><td>Start and end vertices on the left rail (<code>v = 0, e = &#x2212;1</code>), with edge length L<sub>l</sub> = &#x2016;el &#x2212; sl&#x2016;.</td></tr>
+        <tr><td>sr, er</td><td>Start and end vertices on the right rail (<code>v = 1, e = +1</code>), with edge length L<sub>r</sub> = &#x2016;er &#x2212; sr&#x2016;.</td></tr>
+        <tr><td>mid&#x2080;, mid&#x2081;</td><td>Rail midpoints &#x00bd;(sl + sr) and &#x00bd;(el + er), assigned <code>v = 0.5, e = 0</code>.</td></tr>
+        <tr><td>w</td><td>Full ribbon width (<code>opts.width</code>). Split triggers only when |L<sub>l</sub> &#x2212; L<sub>r</sub>| &gt; 10<sup>&#x2212;3</sup> w.</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mtext>mid</mtext><mn>0</mn></msub>
+          <mo>=</mo>
+          <mfrac><mrow><mi>sl</mi><mo>+</mo><mi>sr</mi></mrow><mn>2</mn></mfrac>
+          <mspace width="1.8em"/>
+          <msub><mtext>mid</mtext><mn>1</mn></msub>
+          <mo>=</mo>
+          <mfrac><mrow><mi>el</mi><mo>+</mo><mi>er</mi></mrow><mn>2</mn></mfrac>
+          <mspace width="2em"/>
+          <mtext>Split when </mtext>
+          <mo>|</mo><msub><mi>L</mi><mi>l</mi></msub><mo>&#x2212;</mo><msub><mi>L</mi><mi>r</mi></msub><mo>|</mo>
+          <mo>&gt;</mo>
+          <msup><mn>10</mn><mrow><mo>&#x2212;</mo><mn>3</mn></mrow></msup><mi>w</mi>
+        </mrow>
+      </math>
+      <div class="eq-note">
+        Rectangular straight segments keep the lean 4-vertex / 2-triangle representation; only genuinely trapezoidal centered segments emit 6 vertices / 4 triangles.
+      </div>
+    </div>
+    <div class="diagram"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 330" width="980" height="330" role="img" aria-label="Trapezoidal quad affine v=0.5 kink vs centerline split">
+<defs>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#60a5fa"/>
+  </marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#34d399"/>
+  </marker>
+  <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#fbbf24"/>
+  </marker>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#ef4444"/>
+  </marker>
+</defs>
+<rect width="980" height="330" rx="10" fill="#0d1118" stroke="#2a3345"/>
+<rect x="16" y="16" width="464" height="298" rx="8" fill="#131924" stroke="#3b2630"/>
+<rect x="500" y="16" width="464" height="298" rx="8" fill="#131924" stroke="#1e3a34"/>
+<text x="32" y="42" fill="#f87171" font-family="ui-sans-serif,system-ui,sans-serif" font-size="14" font-weight="700">BROKEN: 2-triangle quad kinks v = 0.5 at diagonal</text>
+<text x="516" y="42" fill="#34d399" font-family="ui-sans-serif,system-ui,sans-serif" font-size="14" font-weight="700">FIXED: Centerline split (mid&#x2080;&#x2192;mid&#x2081;) keeps v = 0.5 straight</text>
+<polygon points="64.00,88.00 432.00,108.00 334.00,210.00 144.00,244.00" fill="rgba(239,68,68,0.11)" stroke="#f87171" stroke-width="1.6"/>
+<line x1="64.00" y1="88.00" x2="334.00" y2="210.00" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="5 4"/>
+<line x1="407.50" y1="133.50" x2="131.50" y2="118.50" stroke="rgba(96,165,250,0.55)" stroke-width="1.2"/>
+<line x1="131.50" y1="118.50" x2="84.00" y2="127.00" stroke="rgba(96,165,250,0.55)" stroke-width="1.2"/>
+<line x1="383.00" y1="159.00" x2="199.00" y2="149.00" stroke="#fbbf24" stroke-width="2.8"/>
+<line x1="199.00" y1="149.00" x2="104.00" y2="166.00" stroke="#fbbf24" stroke-width="2.8"/>
+<line x1="358.50" y1="184.50" x2="266.50" y2="179.50" stroke="rgba(96,165,250,0.55)" stroke-width="1.2"/>
+<line x1="266.50" y1="179.50" x2="124.00" y2="205.00" stroke="rgba(96,165,250,0.55)" stroke-width="1.2"/>
+<circle cx="64.00" cy="88.00" r="3.5" fill="#e2e8f0"/>
+<text x="56.0" y="78.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">sl (v=0)</text>
+<circle cx="432.00" cy="108.00" r="3.5" fill="#e2e8f0"/>
+<text x="386.0" y="98.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">el (v=0)</text>
+<circle cx="144.00" cy="244.00" r="3.5" fill="#e2e8f0"/>
+<text x="122.0" y="262.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">sr (v=1)</text>
+<circle cx="334.00" cy="210.00" r="3.5" fill="#e2e8f0"/>
+<text x="308.0" y="228.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">er (v=1)</text>
+<circle cx="199.00" cy="149.00" r="5" fill="none" stroke="#ef4444" stroke-width="2"/>
+<text x="209.0" y="137.0" fill="#fca5a5" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">Affine kink on v = 0.5!</text>
+<text x="42.0" y="286" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Midpoint of (sl, er) bends off mid&#x2080;&#x2192;mid&#x2081; on non-parallelogram quads.</text>
+<polygon points="548.00,88.00 916.00,108.00 818.00,210.00 628.00,244.00" fill="rgba(52,211,153,0.11)" stroke="#34d399" stroke-width="1.6"/>
+<line x1="548.00" y1="88.00" x2="867.00" y2="159.00" stroke="rgba(148,163,184,0.35)" stroke-width="1" stroke-dasharray="4 4"/>
+<line x1="588.00" y1="166.00" x2="818.00" y2="210.00" stroke="rgba(148,163,184,0.35)" stroke-width="1" stroke-dasharray="4 4"/>
+<line x1="891.50" y1="133.50" x2="707.50" y2="123.50" stroke="rgba(96,165,250,0.55)" stroke-width="1.2"/>
+<line x1="707.50" y1="123.50" x2="568.00" y2="127.00" stroke="rgba(96,165,250,0.55)" stroke-width="1.2"/>
+<line x1="867.00" y1="159.00" x2="588.00" y2="166.00" stroke="#fbbf24" stroke-width="2.8"/>
+<line x1="867.00" y1="159.00" x2="588.00" y2="166.00" stroke="#fbbf24" stroke-width="2.8"/>
+<line x1="842.50" y1="184.50" x2="703.00" y2="188.00" stroke="rgba(96,165,250,0.55)" stroke-width="1.2"/>
+<line x1="703.00" y1="188.00" x2="608.00" y2="205.00" stroke="rgba(96,165,250,0.55)" stroke-width="1.2"/>
+<circle cx="548.00" cy="88.00" r="3.5" fill="#e2e8f0"/>
+<text x="540.0" y="78.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">sl (v=0)</text>
+<circle cx="916.00" cy="108.00" r="3.5" fill="#e2e8f0"/>
+<text x="870.0" y="98.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">el (v=0)</text>
+<circle cx="628.00" cy="244.00" r="3.5" fill="#e2e8f0"/>
+<text x="606.0" y="262.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">sr (v=1)</text>
+<circle cx="818.00" cy="210.00" r="3.5" fill="#e2e8f0"/>
+<text x="792.0" y="228.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">er (v=1)</text>
+<circle cx="588.00" cy="166.00" r="4" fill="#fbbf24"/>
+<text x="510.0" y="170.0" fill="#fbbf24" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">mid&#x2080; (v=0.5)</text>
+<circle cx="867.00" cy="159.00" r="4" fill="#fbbf24"/>
+<text x="877.0" y="163.0" fill="#fbbf24" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">mid&#x2081; (v=0.5)</text>
+<text x="526.0" y="286" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">mid&#x2080;&#x2192;mid&#x2081; stays strictly inside the quad &#x2192; exact area + straight v = 0.5.</text>
+</svg></div>
+  </section>
+
+  <section id="inner-clamp">
+    <h2>4. Inner-Corner Clamping: Pinches, Vanishing Walls &amp; Miter Overshoot</h2>
+    <div class="problem">
+      <div class="problem-title">Observed Bugs</div>
+      <p>
+        Tight acute corners next to short segments triggered two opposite failure modes:
+        (1) snapping a failed inner miter to the centerline vertex <code>P&#x2081;</code> pinched centered walls to half width and collapsed
+        one-sided (<code>Left</code>/<code>Right</code>) walls to zero area;
+        (2) leaving failed inner rails completely unjoined while still mitering the outer rail shifted <code>mid&#x2081;</code> past <code>P&#x2081;</code>,
+        causing adjacent walls to shoot through each other like scissors.
+      </p>
+    </div>
+    <div class="intuition">
+      <div class="intuition-title">Core Fix</div>
+      <p>
+        Use a three-tier rule in <code>path_join_clamp_inner()</code>:
+        (a) pre-allocate symmetric per-segment inner-rail budgets (<code>path_extrude_plan_inner()</code>) so short closed loops and consecutive tight chords share available rail length proportionally instead of letting earlier joins starve downstream corners;
+        (b) share the exact inner miter <code>M&#x1d62;</code> whenever both rails fit within budget and remain convex;
+        (c) for centered ribbons that exceed budget or collide with an opposite-rail trim (including acute Z-bends on Bevel/Round), bisect proportional inner clipping <code>scale_r &#x2192; 0</code> with matching <code>v<sub>eff</sub> = 0.5 + (v<sub>in</sub> &#x2212; 0.5) &#x00b7; scale_r</code> so outer borders never bleed across interior floors or jut out past short connectors;
+        (d) for one-sided Miter joins that succeed on the outer miter but exceed an inner rail budget, independently trim each inner rail up to <strong>99%</strong> (<code>path_join_trim_miter_inner()</code>).
+      </p>
+    </div>
+    <div class="syms">
+      <div class="syms-title">Symbol Glossary</div>
+      <table>
+        <tr><td>P&#x2080;, P&#x2081;, P&#x2082;</td><td>Consecutive polyline vertices forming an acute corner at P&#x2081; after a short segment P&#x2080;&#x2192;P&#x2081;.</td></tr>
+        <tr><td>d<sub>back</sub>, d<sub>fwd</sub></td><td>Distance the ideal inner miter M&#x1d62; pulls back along prev (&#x2212;d&#x0302;&#x2080;) and forward along next (+d&#x0302;&#x2081;).</td></tr>
+        <tr><td>avail<sub>prev</sub></td><td>Remaining unconsumed inner-rail length on prev: L<sub>prev</sub> &#x2212; start_used<sub>in</sub>.</td></tr>
+        <tr><td>avail<sub>next</sub></td><td>Remaining unconsumed inner-rail length on next: L<sub>next</sub> &#x2212; end_used<sub>in</sub>.</td></tr>
+        <tr><td>b<sub>prev</sub>, b<sub>next</sub></td><td>Clamped inner-rail trim distances applied to prev and next when M&#x1d62; exceeds either rail budget.</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mi>b</mi><mtext>prev</mtext></msub>
+          <mo>=</mo>
+          <mi>min</mi><mo>(</mo><msub><mi>d</mi><mtext>back</mtext></msub><mo>,</mo><mspace width="0.2em"/><mn>0.99</mn><mo>&#x00b7;</mo><msub><mtext>avail</mtext><mtext>prev</mtext></msub><mo>)</mo>
+          <mspace width="2.2em"/>
+          <msub><mi>b</mi><mtext>next</mtext></msub>
+          <mo>=</mo>
+          <mi>min</mi><mo>(</mo><msub><mi>d</mi><mtext>fwd</mtext></msub><mo>,</mo><mspace width="0.2em"/><mn>0.99</mn><mo>&#x00b7;</mo><msub><mtext>avail</mtext><mtext>next</mtext></msub><mo>)</mo>
+        </mrow>
+      </math>
+      <div class="eq-note">
+        The <code>0.99</code> cap leaves at least 1% of the remaining rail intact, preventing exact vertex coincidence (<code>pt_orient == 0</code>) on short closed loops while trimming 99% of corner overshoot.
+      </div>
+    </div>
+    <div class="diagram"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 340" width="980" height="340" role="img" aria-label="Three inner-corner clamping behaviors on acute short segments">
+<defs>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#60a5fa"/>
+  </marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#34d399"/>
+  </marker>
+  <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#fbbf24"/>
+  </marker>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#ef4444"/>
+  </marker>
+</defs>
+<rect width="980" height="340" rx="10" fill="#0d1118" stroke="#2a3345"/>
+<rect x="16" y="16" width="304" height="308" rx="8" fill="#131924" stroke="#3b2630"/>
+<text x="30" y="42" fill="#f87171" font-family="ui-sans-serif,system-ui,sans-serif" font-size="13" font-weight="700">1. Pinched to P (BROKEN)</text>
+<rect x="338" y="16" width="304" height="308" rx="8" fill="#131924" stroke="#42301f"/>
+<text x="352" y="42" fill="#fb923c" font-family="ui-sans-serif,system-ui,sans-serif" font-size="13" font-weight="700">2. Unjoined + Outer Miter (BROKEN)</text>
+<rect x="660" y="16" width="304" height="308" rx="8" fill="#131924" stroke="#1e3a34"/>
+<text x="674" y="42" fill="#34d399" font-family="ui-sans-serif,system-ui,sans-serif" font-size="13" font-weight="700">3. 99% Independent Trim (FIXED)</text>
+<polygon points="110.00,196.00 148.00,224.00 187.27,252.00 54.00,252.00" fill="rgba(96,165,250,0.22)" stroke="#60a5fa" stroke-width="1.5"/>
+<polygon points="148.00,224.00 81.53,117.13 134.47,98.87 187.27,252.00" fill="rgba(192,132,252,0.24)" stroke="#c084fc" stroke-width="1.5"/>
+<line x1="82.00" y1="224.00" x2="167.64" y2="238.00" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="4 3"/>
+<line x1="167.64" y1="238.00" x2="108.00" y2="108.00" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="4 3"/>
+<polyline points="82.00,224.00 148.00,224.00 108.00,108.00" fill="none" stroke="#38bdf8" stroke-width="1.6"/>
+<circle cx="82.00" cy="224.00" r="3.2" fill="#38bdf8"/>
+<text x="62.0" y="228.0" fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">P&#x2080;</text>
+<circle cx="148.00" cy="224.00" r="3.2" fill="#38bdf8"/>
+<text x="156.0" y="220.0" fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">P&#x2081;</text>
+<circle cx="108.00" cy="108.00" r="3.2" fill="#38bdf8"/>
+<text x="116.0" y="112.0" fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">P&#x2082;</text>
+<circle cx="148.00" cy="224.00" r="7" fill="none" stroke="#ef4444" stroke-width="2"/>
+<text x="32" y="294" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Inner rail collapses onto P&#x2081;</text>
+<text x="32" y="311" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">Half-width pinch; 1-sided vanishes</text>
+<polygon points="432.00,196.00 470.00,196.00 509.27,252.00 376.00,252.00" fill="rgba(96,165,250,0.22)" stroke="#60a5fa" stroke-width="1.5"/>
+<polygon points="443.53,233.13 403.53,117.13 456.47,98.87 509.27,252.00" fill="rgba(192,132,252,0.24)" stroke="#c084fc" stroke-width="1.5"/>
+<line x1="404.00" y1="224.00" x2="489.64" y2="224.00" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="4 3"/>
+<line x1="476.40" y1="242.56" x2="430.00" y2="108.00" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="4 3"/>
+<polyline points="404.00,224.00 470.00,224.00 430.00,108.00" fill="none" stroke="#38bdf8" stroke-width="1.6"/>
+<circle cx="404.00" cy="224.00" r="3.2" fill="#38bdf8"/>
+<text x="384.0" y="228.0" fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">P&#x2080;</text>
+<circle cx="470.00" cy="224.00" r="3.2" fill="#38bdf8"/>
+<text x="452.0" y="214.0" fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">P&#x2081;</text>
+<circle cx="430.00" cy="108.00" r="3.2" fill="#38bdf8"/>
+<text x="438.0" y="112.0" fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">P&#x2082;</text>
+<circle cx="489.64" cy="224.00" r="5" fill="none" stroke="#ef4444" stroke-width="2"/>
+<text x="354" y="294" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Inner rails overshoot neighbors;</text>
+<text x="354" y="311" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">mid&#x2081; drifts past P&#x2081; (scissor stubs)</text>
+<polygon points="754.00,196.00 754.38,196.00 831.27,252.00 698.00,252.00" fill="rgba(96,165,250,0.22)" stroke="#60a5fa" stroke-width="1.5"/>
+<polygon points="752.73,196.00 725.53,117.13 778.47,98.87 831.27,252.00" fill="rgba(192,132,252,0.24)" stroke="#c084fc" stroke-width="1.5"/>
+<line x1="726.00" y1="224.00" x2="792.83" y2="224.00" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="4 3"/>
+<line x1="792.00" y1="224.00" x2="752.00" y2="108.00" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="4 3"/>
+<polyline points="726.00,224.00 792.00,224.00 752.00,108.00" fill="none" stroke="#38bdf8" stroke-width="1.6"/>
+<circle cx="726.00" cy="224.00" r="3.2" fill="#38bdf8"/>
+<text x="706.0" y="228.0" fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">P&#x2080;</text>
+<circle cx="792.00" cy="224.00" r="3.2" fill="#38bdf8"/>
+<text x="800.0" y="220.0" fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">P&#x2081;</text>
+<circle cx="752.00" cy="108.00" r="3.2" fill="#38bdf8"/>
+<text x="760.0" y="112.0" fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">P&#x2082;</text>
+<text x="676" y="294" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Each rail trims to &#x2264;99% budget:</text>
+<text x="676" y="311" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">Zero overshoot + positive area</text>
+</svg></div>
+  </section>
+
+  <section id="taper-tip">
+    <h2>5. Asymmetric Triangle Taper Tips</h2>
+    <div class="problem">
+      <div class="problem-title">Observed Bug</div>
+      <p>
+        When a path end used <code>Triangle</code> taper, the pointed tip had its texture crushed against one edge and
+        appeared lopsided whenever the texture had a centered feature (like a bright crack or border stripe).
+      </p>
+    </div>
+    <div class="intuition">
+      <div class="intuition-title">Core Fix</div>
+      <p>
+        At a tapered tip (<code>end_w = 0</code>), both <code>end_l</code> and <code>end_r</code> collapse to <code>P&#x2081;</code>.
+        Emitting a 4-vertex quad kept one non-degenerate triangle <code>(sl, P&#x2081;, sr)</code> whose tip vertex carried the right-rail attributes
+        <code>(v = 1.0, e = +1.0)</code> instead of the center attributes <code>(v = 0.5, e = 0.0)</code>.
+        Detecting <code>start_w &#x2264; 0</code> or <code>end_w &#x2264; 0</code> and emitting a <strong>6-slice subdivided taper</strong>
+        (<code>path_extrude_emit_taper_tri()</code> at <code>t = {0.04, 0.12, 0.25, 0.45, 0.70, 1.0}</code>, centerline-split for <code>Center</code> alignment)
+        restores exact left/right symmetry <em>and</em> preserves the full <code>v &#x2208; [0, 1]</code> cross-ribbon gradient all the way to the pointed tip
+        (critical for growing one-sided stair shadows under <code>Align: Left</code> / <code>Right</code>).
+      </p>
+    </div>
+    <div class="syms">
+      <div class="syms-title">Symbol Glossary</div>
+      <table>
+        <tr><td>sl, sr</td><td>Full-width base vertices of the tapered end segment (<code>v = 0, e = &#x2212;1</code> and <code>v = 1, e = +1</code>).</td></tr>
+        <tr><td>P&#x2081;</td><td>Collapsed pointed tip vertex where taper width factor reaches 0.</td></tr>
+        <tr><td>v, e</td><td>Cross-ribbon texture coordinate (<code>v &#x2208; [0, 1]</code>) and signed anti-aliasing coordinate (<code>e &#x2208; [&#x2212;1, +1]</code>).</td></tr>
+      </table>
+    </div>
+    <div class="diagram"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 290" width="980" height="290" role="img" aria-label="Collapsed quad asymmetric taper tip vs symmetric 3-vertex tip">
+<defs>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#60a5fa"/>
+  </marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#34d399"/>
+  </marker>
+  <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#fbbf24"/>
+  </marker>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#ef4444"/>
+  </marker>
+</defs>
+<rect width="980" height="290" rx="10" fill="#0d1118" stroke="#2a3345"/>
+<rect x="16" y="16" width="464" height="258" rx="8" fill="#131924" stroke="#3b2630"/>
+<rect x="500" y="16" width="464" height="258" rx="8" fill="#131924" stroke="#1e3a34"/>
+<text x="32" y="42" fill="#f87171" font-family="ui-sans-serif,system-ui,sans-serif" font-size="14" font-weight="700">BROKEN: Collapsed 4-vert quad (tip at v = 1.0, edge = +1)</text>
+<text x="516" y="42" fill="#34d399" font-family="ui-sans-serif,system-ui,sans-serif" font-size="14" font-weight="700">FIXED: Symmetric 3-vert tip (tip at v = 0.5, edge = 0)</text>
+<polygon points="104.00,96.00 398.00,154.00 104.00,212.00" fill="rgba(239,68,68,0.12)" stroke="#f87171" stroke-width="1.6"/>
+<line x1="162.80" y1="107.60" x2="104.00" y2="119.20" stroke="rgba(96,165,250,0.6)" stroke-width="1.3"/>
+<line x1="251.00" y1="125.00" x2="104.00" y2="154.00" stroke="#fbbf24" stroke-width="2.6"/>
+<line x1="339.20" y1="142.40" x2="104.00" y2="188.80" stroke="rgba(96,165,250,0.6)" stroke-width="1.3"/>
+<circle cx="104.00" cy="96.00" r="3.5" fill="#e2e8f0"/>
+<text x="46.0" y="100.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">sl (v=0)</text>
+<circle cx="104.00" cy="212.00" r="3.5" fill="#e2e8f0"/>
+<text x="46.0" y="216.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">sr (v=1)</text>
+<circle cx="398.00" cy="154.00" r="4.5" fill="#f87171"/>
+<text x="302.0" y="128.0" fill="#f87171" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12" font-weight="600">P&#x2081; (v=1.0, e=+1)</text>
+<text x="50.0" y="254" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">All texture bands skew into the upper edge; edge AA breaks.</text>
+<polygon points="588.00,96.00 882.00,154.00 588.00,212.00" fill="rgba(52,211,153,0.12)" stroke="#34d399" stroke-width="1.6"/>
+<line x1="705.60" y1="119.20" x2="588.00" y2="119.20" stroke="rgba(96,165,250,0.6)" stroke-width="1.3"/>
+<line x1="882.00" y1="154.00" x2="588.00" y2="154.00" stroke="#fbbf24" stroke-width="2.6"/>
+<line x1="705.60" y1="188.80" x2="588.00" y2="188.80" stroke="rgba(96,165,250,0.6)" stroke-width="1.3"/>
+<circle cx="588.00" cy="96.00" r="3.5" fill="#e2e8f0"/>
+<text x="530.0" y="100.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">sl (v=0)</text>
+<circle cx="588.00" cy="212.00" r="3.5" fill="#e2e8f0"/>
+<text x="530.0" y="216.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">sr (v=1)</text>
+<circle cx="882.00" cy="154.00" r="4.5" fill="#34d399"/>
+<text x="786.0" y="128.0" fill="#34d399" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12" font-weight="600">P&#x2081; (v=0.5, e=0)</text>
+<text x="534.0" y="254" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">v = 0.5 runs straight down the spine to the pointed tip.</text>
+</svg></div>
+  </section>
+
+  <section id="wall-flip">
+    <h2>6. Wall Orientation Flip (<code>v</code> Mirroring vs. Alignment Swap)</h2>
+    <div class="problem">
+      <div class="problem-title">Observed Bug</div>
+      <p>
+        Toggling <strong>Flip</strong> on a wall only swapped <code>Align: Left &#x2194; Right</code>. Centered walls (<code>Align: Center</code>)
+        did not flip at all, and perspective wall facades / drop shadows plus <code>wall_end</code> caps stayed upside-down.
+      </p>
+    </div>
+    <div class="intuition">
+      <div class="intuition-title">Core Fix</div>
+      <p>
+        Pass <code>flip_v = w-&gt;flip</code> directly into <code>path_extrude()</code> so vertex emission mirrors <code>v &#x2192; 1 &#x2212; v</code>
+        for every alignment (<code>Center</code>, <code>Left</code>, and <code>Right</code>), while still mirroring <code>Left &#x2194; Right</code>
+        lateral offset and swapping <code>uv.v0 &#x2194; uv.v1</code> on companion <code>wall_end</code> cap quads.
+      </p>
+    </div>
+    <div class="syms">
+      <div class="syms-title">Symbol Glossary</div>
+      <table>
+        <tr><td>v, v&#x2032;</td><td>Original and flipped lateral texture coordinates: v&#x2032; = 1 &#x2212; v when <code>flip_v == true</code>.</td></tr>
+        <tr><td>Align</td><td>Wall placement relative to its spine: <code>Center</code> (&#x00b1;h<sub>w</sub>), <code>Left</code> (+w), or <code>Right</code> (&#x2212;w).</td></tr>
+      </table>
+    </div>
+    <div class="diagram"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 270" width="980" height="270" role="img" aria-label="Wall flip v-mirroring across Center, Left, and Right alignments">
+<defs>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#60a5fa"/>
+  </marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#34d399"/>
+  </marker>
+  <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#fbbf24"/>
+  </marker>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#ef4444"/>
+  </marker>
+</defs>
+<rect width="980" height="270" rx="10" fill="#0d1118" stroke="#2a3345"/>
+<rect x="16" y="16" width="464" height="238" rx="8" fill="#131924" stroke="#2a3345"/>
+<rect x="500" y="16" width="464" height="238" rx="8" fill="#131924" stroke="#1e3a34"/>
+<text x="32" y="42" fill="#93c5fd" font-family="ui-sans-serif,system-ui,sans-serif" font-size="14" font-weight="700">Flip = false (default orientation)</text>
+<text x="516" y="42" fill="#34d399" font-family="ui-sans-serif,system-ui,sans-serif" font-size="14" font-weight="700">Flip = true (v&#x2032; = 1 &#x2212; v on wall &amp; end caps)</text>
+<rect x="168.0" y="80.0" width="270.0" height="26.4" fill="rgba(251,191,36,0.28)" stroke="#fbbf24" stroke-width="1.3"/>
+<rect x="168.0" y="106.4" width="270.0" height="21.6" fill="rgba(148,163,184,0.14)" stroke="#64748b" stroke-width="1.1"/>
+<rect x="150.0" y="80.0" width="16" height="26.4" rx="3" fill="rgba(52,211,153,0.35)" stroke="#34d399" stroke-width="1.3"/>
+<line x1="146.0" y1="104.0" x2="448.0" y2="104.0" stroke="#60a5fa" stroke-width="1.8" stroke-dasharray="5 3"/>
+<text x="34.0" y="108.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">Align: Center</text>
+<text x="452.0" y="90.0" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="10.5">v=0</text>
+<text x="452.0" y="126.0" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="10.5">v=1</text>
+<text x="263.0" y="97.2" fill="#fde68a" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11" font-weight="600">Stone facade</text>
+<rect x="168.0" y="156.0" width="270.0" height="22.0" fill="rgba(251,191,36,0.28)" stroke="#fbbf24" stroke-width="1.3"/>
+<rect x="168.0" y="178.0" width="270.0" height="18.0" fill="rgba(148,163,184,0.14)" stroke="#64748b" stroke-width="1.1"/>
+<rect x="150.0" y="156.0" width="16" height="22.0" rx="3" fill="rgba(52,211,153,0.35)" stroke="#34d399" stroke-width="1.3"/>
+<line x1="146.0" y1="196.0" x2="448.0" y2="196.0" stroke="#60a5fa" stroke-width="1.8" stroke-dasharray="5 3"/>
+<text x="34.0" y="200.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">Align: Left &#x2194; Right</text>
+<text x="452.0" y="166.0" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="10.5">v=0</text>
+<text x="452.0" y="194.0" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="10.5">v=1</text>
+<text x="263.0" y="171.0" fill="#fde68a" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11" font-weight="600">Stone facade</text>
+<rect x="652.0" y="101.6" width="270.0" height="26.4" fill="rgba(251,191,36,0.28)" stroke="#fbbf24" stroke-width="1.3"/>
+<rect x="652.0" y="80.0" width="270.0" height="21.6" fill="rgba(148,163,184,0.14)" stroke="#64748b" stroke-width="1.1"/>
+<rect x="634.0" y="101.6" width="16" height="26.4" rx="3" fill="rgba(52,211,153,0.35)" stroke="#34d399" stroke-width="1.3"/>
+<line x1="630.0" y1="104.0" x2="932.0" y2="104.0" stroke="#60a5fa" stroke-width="1.8" stroke-dasharray="5 3"/>
+<text x="518.0" y="108.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">Align: Center</text>
+<text x="936.0" y="90.0" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="10.5">v=1</text>
+<text x="936.0" y="126.0" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="10.5">v=0</text>
+<text x="747.0" y="118.8" fill="#fde68a" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11" font-weight="600">Stone facade</text>
+<rect x="652.0" y="214.0" width="270.0" height="22.0" fill="rgba(251,191,36,0.28)" stroke="#fbbf24" stroke-width="1.3"/>
+<rect x="652.0" y="196.0" width="270.0" height="18.0" fill="rgba(148,163,184,0.14)" stroke="#64748b" stroke-width="1.1"/>
+<rect x="634.0" y="214.0" width="16" height="22.0" rx="3" fill="rgba(52,211,153,0.35)" stroke="#34d399" stroke-width="1.3"/>
+<line x1="630.0" y1="196.0" x2="932.0" y2="196.0" stroke="#60a5fa" stroke-width="1.8" stroke-dasharray="5 3"/>
+<text x="518.0" y="200.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">Align: Left &#x2194; Right</text>
+<text x="936.0" y="206.0" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="10.5">v=1</text>
+<text x="936.0" y="234.0" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="10.5">v=0</text>
+<text x="747.0" y="229.0" fill="#fde68a" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11" font-weight="600">Stone facade</text>
+</svg></div>
+  </section>
+
+  <section id="draw-order">
+    <h2>7. Sequential Arc-Length Draw Order &amp; T-Junction Elimination</h2>
+    <div class="problem">
+      <div class="problem-title">Observed Bug</div>
+      <p>
+        Self-crossing paths (figure-8s), folded hairpins, and tight S-curves (<code>R &lt; h<sub>w</sub></code>) showed 1 px vertical cracks
+        and notched gaps on the front/top leg where the back/earlier leg's border poked through.
+      </p>
+    </div>
+    <div class="intuition">
+      <div class="intuition-title">Core Fix</div>
+      <p>
+        Two invariants eliminate cracks completely:
+        (1) <strong>Interleaved arc-length emission</strong> — resolve all joins into a deferred <code>path_join_draw</code> array first to finalize
+        segment endpoints and cumulative <code>u</code>, then emit strictly in path order (<code>start_cap &#x2192; S&#x2080; &#x2192; J&#x2080; &#x2192; S&#x2081; &#x2192; J&#x2081; &#x2192; &#x2026; &#x2192; end_cap</code>)
+        so earlier segment quads never paint over later join wedges;
+        (2) <strong>Zero T-junctions</strong> — always centerline-split valid <code>Center</code>-aligned full quads (no length-delta threshold)
+        and split inner connector wedges at <code>mid&#x2081;, mid&#x2082;</code> so every shared boundary edge uses identical vertices on both sides.
+      </p>
+    </div>
+    <div class="diagram"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 355" width="980" height="355" role="img" aria-label="Sequential arc-length draw order preventing buried join wedges on self-overlapping ribbons">
+<defs>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#60a5fa"/>
+  </marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#34d399"/>
+  </marker>
+  <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#fbbf24"/>
+  </marker>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#ef4444"/>
+  </marker>
+</defs>
+<rect width="980" height="355" rx="10" fill="#0d1118" stroke="#2a3345"/>
+<rect x="16" y="16" width="464" height="323" rx="8" fill="#131924" stroke="#3b2630"/>
+<rect x="500" y="16" width="464" height="323" rx="8" fill="#131924" stroke="#1e3a34"/>
+<text x="32" y="42" fill="#f87171" font-family="ui-sans-serif,system-ui,sans-serif" font-size="14" font-weight="700">BROKEN: All joins drawn before all segments</text>
+<text x="516" y="42" fill="#34d399" font-family="ui-sans-serif,system-ui,sans-serif" font-size="14" font-weight="700">FIXED: Interleaved arc-length draw order</text>
+<text x="32" y="68" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="11.5">Pass 1: J&#x2080;, J&#x2081;, &#x2026;, J&#x2096;   &#x2192;   Pass 2: S&#x2080;, S&#x2081;, &#x2026;, S&#x2096;</text>
+<polygon points="75,115 395,255 375,300 55,160" fill="rgba(148,163,184,0.22)" stroke="#fbbf24" stroke-width="2.2"/>
+<polygon points="85,255 215,198 235,243 105,300" fill="rgba(96,165,250,0.28)" stroke="#60a5fa" stroke-width="1.8"/>
+<polygon points="245,185 385,123 405,168 265,230" fill="rgba(96,165,250,0.28)" stroke="#60a5fa" stroke-width="1.8"/>
+<polygon points="215,198 245,185 265,230 235,243" fill="rgba(251,191,36,0.45)" stroke="#ef4444" stroke-width="1.8" stroke-dasharray="4 3"/>
+<text x="200" y="102" fill="#f87171" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12" font-weight="600">S&#x2080; paints OVER J&#x2096; (yellow crack!)</text>
+<line x1="255" y1="112" x2="240" y2="186" stroke="#ef4444" stroke-width="1.5" marker-end="url(#arr-red)"/>
+<text x="68" y="138" fill="#fde68a" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">Earlier S&#x2080;</text>
+<text x="95" y="286" fill="#93c5fd" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">Later S&#x2096;</text>
+<text x="325" y="152" fill="#93c5fd" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">Later S&#x2096;&#x208a;&#x2081;</text>
+<text x="516" y="68" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="11.5">Order: S&#x2080; &#x2192; J&#x2080; &#x2192; &#x2026; &#x2192; S&#x2096; &#x2192; J&#x2096; &#x2192; S&#x2096;&#x208a;&#x2081;</text>
+<polygon points="559,115 879,255 859,300 539,160" fill="rgba(148,163,184,0.18)" stroke="#64748b" stroke-width="1.8"/>
+<polygon points="569,255 699,198 719,243 589,300" fill="rgba(52,211,153,0.28)" stroke="#34d399" stroke-width="1.8"/>
+<polygon points="699,198 729,185 749,230 719,243" fill="rgba(52,211,153,0.42)" stroke="#34d399" stroke-width="1.8"/>
+<polygon points="729,185 869,123 889,168 749,230" fill="rgba(52,211,153,0.28)" stroke="#34d399" stroke-width="1.8"/>
+<line x1="709" y1="220" x2="739" y2="207" stroke="#e2e8f0" stroke-width="1.2" stroke-dasharray="3 2"/>
+<circle cx="709" cy="220" r="3.5" fill="#e2e8f0"/>
+<circle cx="739" cy="207" r="3.5" fill="#e2e8f0"/>
+<text x="665" y="102" fill="#34d399" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12" font-weight="600">J&#x2096; &amp; mid-split draw cleanly ON TOP</text>
+<line x1="740" y1="112" x2="725" y2="186" stroke="#34d399" stroke-width="1.5" marker-end="url(#arr-green)"/>
+<text x="552" y="138" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">Earlier S&#x2080;</text>
+<text x="580" y="286" fill="#a7f3d0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">S&#x2096; + J&#x2096; + S&#x2096;&#x208a;&#x2081;</text>
+</svg></div>
+  </section>
+
+  <section id="limit-diag">
+    <h2>8. Subdivided Growing Tapers &amp; Live Geometry Limit Diagnostics</h2>
+    <div class="intuition">
+      <div class="intuition-title">Why Warn Instead of Silently Deforming</div>
+      <p>
+        Once a curve bends tighter than its half-width (<code>R &lt; h<sub>w</sub></code>), parallel legs pass closer than <code>width</code>, or a sharp spike
+        exceeds <code>miter_limit</code>, no non-overlapping 2D ribbon mathematically exists. Locus degrades gracefully and surfaces exact
+        per-chord diagnostics (<code>struct path_extrude_diag</code> &#x2192; <code>map_curve_flat.edge_limit</code>) directly on the live centerline
+        and in the Select panel:
+      </p>
+    </div>
+    <table>
+      <thead>
+        <tr><th style="width: 150px;">Level</th><th style="width: 220px;">Trigger</th><th>UI Surface</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong style="color:#60a5fa;">OK (Blue)</strong></td><td>All inner rails &#x2264; 70% budget, miter ratio &#x2264; 75% limit, no overlap.</td><td>Standard blue centerline; no badge in Select.</td></tr>
+        <tr><td><strong style="color:#fbbf24;">Near Limit (Amber)</strong></td><td>Inner rail &gt; 70% budget, miter ratio &gt; 75% limit, or non-adjacent spacing &lt; 1.10&#x00d7;width.</td><td>Amber centerline segments + amber warning icon in Select Objects &amp; Inspector.</td></tr>
+        <tr><td><strong style="color:#f87171;">Over Limit (Red)</strong></td><td>Inner rail clipped (<code>scale_r &lt; 1</code>), miter fallback, 180&#x00b0; reversal, or ribbon self-overlap (&lt; 0.92&#x00d7;width).</td><td>Red centerline segments + red warning icon &amp; cause summary in Select Objects &amp; Inspector.</td></tr>
+      </tbody>
+    </table>
+    <div class="diagram"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 360" width="980" height="360" role="img" aria-label="Subdivided 6-slice triangle taper and live canvas geometry limit warnings">
+<defs>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#60a5fa"/>
+  </marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#34d399"/>
+  </marker>
+  <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#fbbf24"/>
+  </marker>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#ef4444"/>
+  </marker>
+</defs>
+<rect width="980" height="360" rx="10" fill="#0d1118" stroke="#2a3345"/>
+<rect x="16" y="16" width="464" height="328" rx="8" fill="#131924" stroke="#2a3345"/>
+<rect x="500" y="16" width="464" height="328" rx="8" fill="#131924" stroke="#2a3345"/>
+<text x="32" y="42" fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="14" font-weight="700">Subdivided 6-Slice Triangle Taper (Stair Shadow)</text>
+<text x="516" y="42" fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="14" font-weight="700">Live Centerline &amp; Select Limit Diagnostics</text>
+<defs><linearGradient id="shgrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#60a5fa" stop-opacity="0.04"/><stop offset="65%" stop-color="#60a5fa" stop-opacity="0.40"/><stop offset="100%" stop-color="#60a5fa" stop-opacity="0.92"/></linearGradient></defs>
+<polygon points="55.00,260.00 435.00,110.00 435.00,260.00" fill="url(#shgrad)" stroke="#60a5fa" stroke-width="1.8"/>
+<line x1="70.2" y1="254.0" x2="70.2" y2="260.0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 3"/>
+<line x1="100.6" y1="242.0" x2="100.6" y2="260.0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 3"/>
+<line x1="150.0" y1="222.5" x2="150.0" y2="260.0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 3"/>
+<text x="140.0" y="276.0" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="10">t=0.25</text>
+<line x1="226.0" y1="192.5" x2="226.0" y2="260.0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 3"/>
+<text x="216.0" y="276.0" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="10">t=0.45</text>
+<line x1="321.0" y1="155.0" x2="321.0" y2="260.0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 3"/>
+<text x="311.0" y="276.0" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="10">t=0.70</text>
+<line x1="435.0" y1="110.0" x2="435.0" y2="260.0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 3"/>
+<text x="425.0" y="276.0" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="10">t=1.00</text>
+<text x="46" y="280" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Tip (w=0)</text>
+<text x="215" y="298" fill="#93c5fd" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">Anchor rail (v = 1.0 opaque)</text>
+<text x="140" y="125" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Growing outer rail (v = 0.0 soft fade)</text>
+<text x="32" y="328" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Every slice preserves full v &#x2208; [0..1] across width &#x2192; smooth growing shadow.</text>
+<path d="M 540,115 L 610,115 L 675,120 L 725,145 L 735,175 L 695,200 L 635,210 L 595,235 L 615,265 L 695,275 L 810,275 L 915,275" fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="46" stroke-linecap="butt" stroke-linejoin="round"/>
+<line x1="540" y1="115" x2="610" y2="115" stroke="#60a5fa" stroke-width="2.2" stroke-linecap="round"/>
+<line x1="610" y1="115" x2="675" y2="120" stroke="#fbbf24" stroke-width="3.0" stroke-linecap="round"/>
+<line x1="675" y1="120" x2="725" y2="145" stroke="#ef4444" stroke-width="3.4" stroke-linecap="round"/>
+<line x1="725" y1="145" x2="735" y2="175" stroke="#ef4444" stroke-width="3.4" stroke-linecap="round"/>
+<line x1="735" y1="175" x2="695" y2="200" stroke="#ef4444" stroke-width="3.4" stroke-linecap="round"/>
+<line x1="695" y1="200" x2="635" y2="210" stroke="#60a5fa" stroke-width="2.2" stroke-linecap="round"/>
+<line x1="635" y1="210" x2="595" y2="235" stroke="#ef4444" stroke-width="3.4" stroke-linecap="round"/>
+<line x1="595" y1="235" x2="615" y2="265" stroke="#ef4444" stroke-width="3.4" stroke-linecap="round"/>
+<line x1="615" y1="265" x2="695" y2="275" stroke="#fbbf24" stroke-width="3.0" stroke-linecap="round"/>
+<line x1="695" y1="275" x2="810" y2="275" stroke="#60a5fa" stroke-width="2.2" stroke-linecap="round"/>
+<line x1="810" y1="275" x2="915" y2="275" stroke="#60a5fa" stroke-width="2.2" stroke-linecap="round"/>
+<rect x="520" y="302" width="118" height="24" rx="5" fill="rgba(96,165,250,0.14)" stroke="#60a5fa"/>
+<text x="536" y="318" fill="#93c5fd" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">Clean (OK)</text>
+<rect x="652" y="302" width="144" height="24" rx="5" fill="rgba(251,191,36,0.14)" stroke="#fbbf24"/>
+<text x="665" y="318" fill="#fde68a" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">&#x26a0; Near (&gt;70%)</text>
+<rect x="810" y="302" width="136" height="24" rx="5" fill="rgba(239,68,68,0.14)" stroke="#ef4444"/>
+<text x="824" y="318" fill="#fca5a5" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">&#x26a0; Over Limit</text>
+<text x="762" y="160" fill="#fca5a5" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">R &lt; h<tspan dy="3" font-size="9">w</tspan><tspan dy="-3"> (inner clip)</tspan></text>
+<text x="762" y="232" fill="#93c5fd" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Inflection (clean)</text>
+</svg></div>
+  </section>
+
+  <section id="references">
+    <h2>Code References</h2>
+    <table>
+      <thead>
+        <tr><th style="width: 260px;">File / Function</th><th>Role</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>src/geom/path.c</code> &middot; <code>path_seg_u()</code></td><td>Projected world-space <code>u</code> at sharp corners (<code>path_sharp_cos = 0.90</code>) vs. continuous ribbon <code>u</code> on smooth curves.</td></tr>
+        <tr><td><code>src/geom/path.c</code> &middot; <code>path_join_du()</code></td><td>Sequential <code>u_off</code> advancement across Round and Bevel outer joins (zero UV stealing).</td></tr>
+        <tr><td><code>src/geom/path.c</code> &middot; <code>path_extrude_plan_inner()</code></td><td>Symmetric per-segment inner-rail budget pre-pass preventing greedy corner starvation on closed loops &amp; tight curves.</td></tr>
+        <tr><td><code>src/geom/path.c</code> &middot; <code>path_join_clamp_inner()</code></td><td>Shared inner miter, bisected proportional <code>scale_r</code> clipping with <code>v<sub>eff</sub></code>, and 99% Miter rail budget trim.</td></tr>
+        <tr><td><code>src/geom/path.c</code> &middot; <code>path_extrude_emit_taper_tri()</code></td><td>6-slice subdivided triangle tapers (preserving full <code>v &#x2208; [0..1]</code> gradients for growing stair shadows) and centerline-split quads.</td></tr>
+        <tr><td><code>src/geom/path.c</code> &middot; <code>path_extrude_ring_append()</code></td><td>Deferred <code>path_join_draw</code> emission strictly in arc-length order + <code>path_extrude_check_overlap()</code> diagnostics.</td></tr>
+        <tr><td><code>src/editor/curve_render.c</code> &middot; <code>select_tree.c</code></td><td>Live blue/amber/red centerline limit overlay and Select Objects/Inspector warning badges.</td></tr>
+        <tr><td><code>test/geom/path_test.c</code> &middot; <code>ribbon_stress.cfg</code></td><td>Unit, sanitizer-fuzz, and 4-plate headless visual stress regressions.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <footer>
+    <a href="index.html">&#x2190; Algorithm Visual References</a> &middot;
+    <a href="paths.html">Paths &amp; Ribbon Strokes</a> &middot;
+    <a href="curves.html">Curves &amp; Flattening</a>
+  </footer>
+</div>
+</body>
+</html>

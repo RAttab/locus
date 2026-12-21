@@ -328,6 +328,12 @@ bool ui_color_is_open(const struct ui_color *c)
     return c ? (ui_color_pop.owner == c) : true;
 }
 
+bool ui_color_is_open_for_panel(const struct ui_panel *panel)
+{
+    return panel && ui_color_pop.open && ui_color_pop.owner &&
+        ui_color_pop.owner->w.panel == panel;
+}
+
 struct rect ui_color_popover_rect(void)
 {
     return ui_color_pop.open ? ui_color_pop.rect : rect_nil();

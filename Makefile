@@ -359,3 +359,31 @@ analyze: $(ANALYZE_STAMPS)
 
 .PHONY: check
 check: cmds-check all san valgrind analyze
+
+
+# -----------------------------------------------------------------------------
+# visual review
+# -----------------------------------------------------------------------------
+
+VISUAL_BASE    ?= master
+VISUAL_SCRIPTS ?=
+VISUAL_HIDPI   ?= workspace curves
+VISUAL_SIZE    ?= 1280x800
+
+.PHONY: visual-assets
+visual-assets:
+	@echo -e "\e[32m[visual]\e[0m generating synthetic SVG test assets"
+	@python3 ./scripts/gen-test-assets.py $(PREFIX)/visual/assets
+
+.PHONY: visual visual-review
+visual: $(PREFIX)/locus visual-assets
+	@python3 ./scripts/visual-diff.py \
+		--locus $(PREFIX)/locus \
+		--assets $(PREFIX)/visual/assets \
+		--out $(PREFIX)/visual \
+		--base "$(VISUAL_BASE)" \
+		--scripts "$(VISUAL_SCRIPTS)" \
+		--hidpi-scripts "$(VISUAL_HIDPI)" \
+		--size "$(VISUAL_SIZE)"
+
+visual-review: visual

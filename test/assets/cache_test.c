@@ -36,19 +36,39 @@ static void cache_db_cleanup(struct assets_db **db)
     *db = nullptr;
 }
 
-static struct assets_tex cache_wait_tex(
-        struct assets_db *db, asset_id id, bool is_preview, uint32_t vgen)
+enum cache_wait_mode : uint8_t
+{
+    wait_mode_thumb = 0,
+    wait_mode_preview,
+    wait_mode_canvas,
+};
+
+static struct assets_tex cache_wait_mode(
+        struct assets_db *db, asset_id id, enum cache_wait_mode mode, uint32_t vgen)
 {
     struct assets_tex tex = {0};
     for (int i = 0; i < 1000; ++i) {
         (void) assets_db_poll(db);
-        tex = is_preview
-            ? assets_db_preview_get(db, id)
-            : assets_db_thumb_get(db, id, vgen);
+        switch (mode) {
+        case wait_mode_thumb:   tex = assets_db_thumb_get(db, id, vgen); break;
+        case wait_mode_preview: tex = assets_db_preview_get(db, id); break;
+        case wait_mode_canvas:  tex = assets_db_tex_get(db, id); break;
+        }
         if (!tex.pending) return tex;
         cache_sleep_ms(2U);
     }
     return tex;
+}
+
+static struct assets_tex cache_wait_tex(
+        struct assets_db *db, asset_id id, bool is_preview, uint32_t vgen)
+{
+    return cache_wait_mode(db, id, is_preview ? wait_mode_preview : wait_mode_thumb, vgen);
+}
+
+static struct assets_tex cache_wait_canvas(struct assets_db *db, asset_id id)
+{
+    return cache_wait_mode(db, id, wait_mode_canvas, 0U);
 }
 
 
@@ -117,6 +137,8 @@ static void t_cache_db_lifecycle_and_persist(void)
 
     locus_cleanup(assets_query_res_free) struct assets_query_res res = {0};
     assets_query(db, (struct assets_query_opts) {0}, &res);
+    expect_eq(assets_db_result_count(&res), 2U);
+    assets_query(db, (struct assets_query_opts) { .include_wall_ends = true }, &res);
     expect_eq(assets_db_result_count(&res), 3U);
 
     asset_id wall_id = assets_uri_id(str_lit("dd:core_pck/textures/walls/stone_wall.png"));
@@ -272,6 +294,66 @@ static void t_cache_thumb_sync_and_webp_cache(void)
 
     expect(!assets_db_decode_thumb_sync(db, 123456789ULL, &img));
     expect(image_is_nil(img));
+
+    // Wide wall/path strips decode up to 512x128 while wall_end companions stay 128x128,
+    // and stale <=128px wall disk thumbs auto-upgrade seamlessly.
+    locus_cleanup(image_buf_free) struct image_buf wide_wall =
+            cache_encode_solid(1024, 128, make_rgba(160, 120, 90, 255), image_format_png);
+    locus_cleanup(image_buf_free) struct image_buf wall_cap =
+            cache_encode_solid(256, 256, make_rgba(90, 70, 50, 255), image_format_png);
+    locus_cleanup(image_buf_free) struct image_buf stale_webp =
+            cache_encode_solid(128, 16, make_rgba(200, 50, 50, 255), image_format_webp);
+    require(wide_wall.data && wall_cap.data && stale_webp.data);
+
+    locus_cleanup(strbuf_free) struct strbuf walls_dir = {0};
+    path_join(&walls_dir, strbuf_str(&root_dir), str_lit("textures/walls"));
+    require(dir_create_all(strbuf_str(&walls_dir)));
+    cache_write_img_file(test_loc_here(), strbuf_str(&walls_dir), "brick_wall.png", &wide_wall);
+    cache_write_img_file(test_loc_here(), strbuf_str(&walls_dir), "brick_wall_end.png", &wall_cap);
+    require(assets_db_scan_sync(db));
+
+    locus_cleanup(strbuf_free) struct strbuf wall_uri = {0};
+    locus_cleanup(strbuf_free) struct strbuf cap_uri = {0};
+    strbuf_setf(&wall_uri, "fs:%.*s/textures/walls/brick_wall.png", str_fmt(rid));
+    strbuf_setf(&cap_uri, "fs:%.*s/textures/walls/brick_wall_end.png", str_fmt(rid));
+    asset_id wall_id = assets_uri_id(strbuf_str(&wall_uri));
+    asset_id cap_id = assets_uri_id(strbuf_str(&cap_uri));
+
+    // Seed a stale 128x16 WebP on disk -> must auto-upgrade to 512x64 and rewrite disk cache.
+    char wall_webp_rel[64] = {0};
+    snprintf(wall_webp_rel, sizeof(wall_webp_rel), "thumbs/%02x/%016llx.webp",
+            (unsigned) ((wall_id >> 56) & 0xFFU), (unsigned long long) wall_id);
+    locus_cleanup(strbuf_free) struct strbuf wall_webp_path = {0};
+    path_join(&wall_webp_path, strbuf_str(&cache_dir), make_str_cstr(wall_webp_rel));
+    require(dir_create_all(path_parent(strbuf_str(&wall_webp_path))));
+    test_write_file(test_loc_here(), strbuf_cstr(&wall_webp_path),
+            (const char *) stale_webp.data, stale_webp.len);
+
+    require(assets_db_decode_thumb_sync(db, wall_id, &img));
+    expect_eq(img.w, 512U);
+    expect_eq(img.h, 64U);
+    image_free(&img);
+
+    locus_cleanup(image_free) struct image on_disk = image_load(strbuf_str(&wall_webp_path));
+    expect_eq(on_disk.w, 512U);
+    expect_eq(on_disk.h, 64U);
+
+    // Wall end cap keeps 128x128 cap.
+    require(assets_db_decode_thumb_sync(db, cap_id, &img));
+    expect_eq(img.w, 128U);
+    expect_eq(img.h, 128U);
+    image_free(&img);
+
+    // If source is corrupt while a stale thumb exists on disk, gracefully serve the fallback.
+    test_write_file(test_loc_here(), strbuf_cstr(&wall_webp_path),
+            (const char *) stale_webp.data, stale_webp.len);
+    locus_cleanup(strbuf_free) struct strbuf wall_src_path = {0};
+    path_join(&wall_src_path, strbuf_str(&walls_dir), str_lit("brick_wall.png"));
+    test_write_file(test_loc_here(), strbuf_cstr(&wall_src_path), "GARBAGE", 7U);
+    require(assets_db_decode_thumb_sync(db, wall_id, &img));
+    expect_eq(img.w, 128U);
+    expect_eq(img.h, 16U);
+    image_free(&img);
 }
 
 
@@ -494,7 +576,7 @@ static void t_cache_failed_decode_no_spin_and_rescan_reset(void)
     expect_eq(t.tex, 0U);
     expect_eq(assets_db_progress(db).thumbs_total, 0U);
 
-    // Preview decode likewise settles to failed and does not re-enqueue.
+    // Preview & canvas decodes likewise settle to failed and do not re-enqueue.
     struct assets_tex p = assets_db_preview_get(db, bad_id);
     expect(p.pending);
     p = cache_wait_tex(db, bad_id, true, 0U);
@@ -504,7 +586,21 @@ static void t_cache_failed_decode_no_spin_and_rescan_reset(void)
     expect(!p.pending);
     expect_eq(p.tex, 0U);
 
-    // Repair the file and rescan: failed state resets so thumb & preview succeed.
+    struct assets_tex c = assets_db_tex_get(db, bad_id);
+    expect(c.pending);
+    c = cache_wait_canvas(db, bad_id);
+    expect(!c.pending);
+    expect_eq(c.tex, 0U);
+    c = assets_db_tex_get(db, bad_id);
+    expect(!c.pending);
+    expect_eq(c.tex, 0U);
+
+    // assets_db_tex_get(nil) cleanly returns empty non-pending tex.
+    struct assets_tex nil_tex = assets_db_tex_get(db, asset_id_nil);
+    expect(!nil_tex.pending);
+    expect_eq(nil_tex.tex, 0U);
+
+    // Repair the file and rescan: failed state resets so thumb, preview & canvas succeed.
     locus_cleanup(image_buf_free) struct image_buf good =
             cache_encode_solid(32, 32, make_rgba(60, 180, 90, 255), image_format_png);
     require(good.data);
@@ -526,6 +622,14 @@ static void t_cache_failed_decode_no_spin_and_rescan_reset(void)
     expect_eq(p.tex, 1U);
     expect_eq(p.w, 32U);
     expect_eq(p.h, 32U);
+
+    c = assets_db_tex_get(db, bad_id);
+    expect(c.pending);
+    c = cache_wait_canvas(db, bad_id);
+    expect(!c.pending);
+    expect_eq(c.tex, 1U);
+    expect_eq(c.w, 32U);
+    expect_eq(c.h, 32U);
 
     assets_db_free(db);
     engine_test_close();
@@ -668,9 +772,10 @@ static void t_cache_viewport_gen_progress_stress(void)
     for (size_t i = 0; i < n_imgs; ++i)
         ids[i] = assets_db_result_id(&qr, i);
 
-    // Rapidly advance viewport_gen across overlapping decode batches so stale
-    // worker completions race with generation switches.
+    // Rapidly advance viewport_gen across overlapping decode batches interleaved
+    // with viewport_gen == 0U background thumb requests (e.g. Select tree / slots).
     for (uint32_t vgen = 1U; vgen <= 6U; ++vgen) {
+        (void) assets_db_thumb_get(db, ids[0], 0U);
         for (size_t i = 0; i < n_imgs; ++i)
             (void) assets_db_thumb_get(db, ids[i], vgen);
         struct assets_progress pr = assets_db_progress(db);
@@ -696,9 +801,280 @@ static void t_cache_viewport_gen_progress_stress(void)
     struct assets_progress fin = assets_db_progress(db);
     expect_eq(fin.thumbs_done, 0U);
     expect_eq(fin.thumbs_total, 0U);
+    expect_ne(assets_db_thumb_get(db, ids[0], 0U).tex, 0U);
 
     assets_db_free(db);
     engine_test_close();
+}
+
+
+static void t_cache_canvas_tex_and_fallback(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_cache_cnv_XXXXXX");
+    require(dir.ok);
+
+    locus_cleanup(strbuf_free) struct strbuf cache_dir = {0};
+    locus_cleanup(strbuf_free) struct strbuf root_dir = {0};
+    path_join(&cache_dir, make_str_cstr(dir.path), str_lit("cache"));
+    path_join(&root_dir, make_str_cstr(dir.path), str_lit("assets"));
+    require(dir_create_all(strbuf_str(&root_dir)));
+
+    locus_cleanup(image_buf_free) struct image_buf strip =
+            cache_encode_solid(2048, 128, make_rgba(120, 140, 160, 255), image_format_png);
+    locus_cleanup(image_buf_free) struct image_buf over =
+            cache_encode_solid(4200, 64, make_rgba(180, 90, 50, 255), image_format_png);
+    locus_cleanup(image_buf_free) struct image_buf small =
+            cache_encode_solid(256, 256, make_rgba(50, 160, 90, 255), image_format_png);
+    require(strip.data && over.data && small.data);
+
+    cache_write_img_file(test_loc_here(), strbuf_str(&root_dir), "strip.png", &strip);
+    cache_write_img_file(test_loc_here(), strbuf_str(&root_dir), "over.png", &over);
+    cache_write_img_file(test_loc_here(), strbuf_str(&root_dir), "small.png", &small);
+
+    engine_test_init(make_rect(0, 0, 128, 128));
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cache_dir = strbuf_str(&cache_dir),
+        .no_default_root = true,
+        .gpu_thumb_cap = 1,
+        .gpu_preview_cap = 1,
+        .gpu_canvas_cap = 3,
+    });
+    require_not_null(db);
+    require(assets_db_add_root(db, strbuf_str(&root_dir), asset_kind_wall));
+    require(assets_db_scan_sync(db));
+
+    struct str rid = strbuf_str(&assets_db_cfg(db)->roots.v[0].id);
+    const char *names[3] = { "strip.png", "over.png", "small.png" };
+    asset_id ids[3] = {0};
+    for (size_t i = 0; i < 3; ++i) {
+        locus_cleanup(strbuf_free) struct strbuf u = {0};
+        strbuf_setf(&u, "fs:%.*s/%s", str_fmt(rid), names[i]);
+        ids[i] = assets_uri_id(strbuf_str(&u));
+    }
+
+    // Pre-warm thumb for strip.png (512x32), then request canvas tex -> returns thumb with pending=true.
+    struct assets_tex th = cache_wait_tex(db, ids[0], false, 5U);
+    require(!th.pending && th.tex == 1U && th.w == 512U && th.h == 32U);
+
+    // Secondary UI callers passing viewport_gen == 0 must NOT reset main_viewport_gen
+    // (currently 5) or cancel in-flight main-browser thumb jobs.
+    (void) assets_db_thumb_get(db, ids[1], 5U);
+    expect_eq(assets_db_progress(db).thumbs_total, 1U);
+    (void) assets_db_thumb_get(db, ids[2], 0U);
+    expect_eq(assets_db_progress(db).thumbs_total, 1U);
+    struct assets_tex th1 = cache_wait_tex(db, ids[1], false, 5U);
+    expect(!th1.pending && th1.tex == 1U);
+    struct assets_tex th2 = cache_wait_tex(db, ids[2], false, 0U);
+    expect(!th2.pending && th2.tex == 1U);
+    // Re-warm ids[0] since gpu_thumb_cap == 1 evicted it.
+    th = cache_wait_tex(db, ids[0], false, 5U);
+    require(!th.pending && th.tex == 1U && th.w == 512U && th.h == 32U);
+
+    struct assets_tex c0 = assets_db_tex_get(db, ids[0]);
+    expect(c0.pending);
+    expect_eq(c0.tex, 1U);
+    expect_eq(c0.w, 512U);
+    expect_eq(c0.h, 32U);
+    expect_eq(assets_db_progress(db).thumbs_total, 0U); // Must not disturb viewport_gen
+
+    // If canvas decode fails while a cached thumb exists, assets_db_tex_get settles
+    // to !pending and continues returning the cached thumb without re-enqueuing.
+    struct assets_tex th_small = cache_wait_tex(db, ids[2], false, 5U);
+    require(!th_small.pending && th_small.tex == 1U);
+    locus_cleanup(strbuf_free) struct strbuf small_path = {0};
+    path_join(&small_path, strbuf_str(&root_dir), str_lit("small.png"));
+    test_write_file(test_loc_here(), strbuf_cstr(&small_path), "CORRUPT", 7U);
+    struct assets_tex c_fail = assets_db_tex_get(db, ids[2]);
+    expect(c_fail.pending);
+    expect_eq(c_fail.tex, th_small.tex);
+    c_fail = cache_wait_canvas(db, ids[2]);
+    expect(!c_fail.pending);
+    expect_eq(c_fail.tex, th_small.tex);
+    c_fail = assets_db_tex_get(db, ids[2]);
+    expect(!c_fail.pending);
+    expect_eq(c_fail.tex, th_small.tex);
+    test_write_file(test_loc_here(), strbuf_cstr(&small_path), small.data, small.len);
+
+    // Canvas LRU keeps native 2048x128 (<= 4096) and clamps 4200x64 -> 4096x62.
+    c0 = cache_wait_canvas(db, ids[0]);
+    expect(!c0.pending && c0.tex == 1U && c0.w == 2048U && c0.h == 128U);
+    struct assets_tex c1 = cache_wait_canvas(db, ids[1]);
+    expect(!c1.pending && c1.tex == 1U && c1.w == 4096U && c1.h == 62U);
+
+    // Thumbs/previews LRUs remain independent of canvas LRU.
+    expect(!cache_wait_tex(db, ids[2], false, 5U).pending);
+    expect(!cache_wait_tex(db, ids[2], true, 0U).pending);
+    expect(!assets_db_tex_get(db, ids[0]).pending);
+    expect(!assets_db_tex_get(db, ids[1]).pending);
+
+    // Thumb cache clear preserves canvas LRU entries.
+    expect(assets_db_thumb_cache_clear(db));
+    expect(!assets_db_tex_get(db, ids[0]).pending);
+    expect(!assets_db_tex_get(db, ids[1]).pending);
+
+    assets_db_free(db);
+    engine_test_close();
+}
+
+static void t_cache_canvas_budget_eviction(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_cache_bud_XXXXXX");
+    require(dir.ok);
+
+    locus_cleanup(strbuf_free) struct strbuf root_dir = {0};
+    path_join(&root_dir, make_str_cstr(dir.path), str_lit("assets"));
+    require(dir_create_all(strbuf_str(&root_dir)));
+
+    // 64x64 RGBA8 + mipmaps = (64 * 64 * 16) / 3 = 21845 bytes per texture.
+    locus_cleanup(image_buf_free) struct image_buf img64 =
+            cache_encode_solid(64, 64, make_rgba(80, 120, 200, 255), image_format_png);
+    require(img64.data);
+
+    const char *names[3] = { "b0.png", "b1.png", "b2.png" };
+    for (size_t i = 0; i < 3; ++i)
+        cache_write_img_file(test_loc_here(), strbuf_str(&root_dir), names[i], &img64);
+
+    engine_test_init(make_rect(0, 0, 128, 128));
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .no_default_root = true,
+        .gpu_canvas_cap = 16,
+        .gpu_canvas_bytes = 50000U, // Fits 2x 21845 = 43690, evicts on 3rd (65535).
+    });
+    require_not_null(db);
+    require(assets_db_add_root(db, strbuf_str(&root_dir), asset_kind_floor));
+    require(assets_db_scan_sync(db));
+
+    struct str rid = strbuf_str(&assets_db_cfg(db)->roots.v[0].id);
+    asset_id ids[3] = {0};
+    for (size_t i = 0; i < 3; ++i) {
+        locus_cleanup(strbuf_free) struct strbuf u = {0};
+        strbuf_setf(&u, "fs:%.*s/%s", str_fmt(rid), names[i]);
+        ids[i] = assets_uri_id(strbuf_str(&u));
+    }
+
+    require(!cache_wait_canvas(db, ids[0]).pending);
+    require(!cache_wait_canvas(db, ids[1]).pending);
+    expect(!assets_db_tex_get(db, ids[0]).pending); // Touch ids[0] -> ids[1] is LRU tail
+    require(!cache_wait_canvas(db, ids[2]).pending);
+
+    expect(!assets_db_tex_get(db, ids[0]).pending); // MRU survived
+    expect(assets_db_tex_get(db, ids[1]).pending);  // Evicted by byte budget
+    expect(!cache_wait_canvas(db, ids[1]).pending); // Wait for ids[1] (now [ids[1], ids[2]] in LRU)
+
+    // Raise budget to hold all 3 textures, verify all 3 hit, then shrink live.
+    assets_db_set_canvas_budget(db, 70000U);
+    require(!cache_wait_canvas(db, ids[2]).pending);
+    expect(!assets_db_tex_get(db, ids[1]).pending);
+    expect(!assets_db_tex_get(db, ids[2]).pending);
+    expect(!assets_db_tex_get(db, ids[0]).pending); // Order LRU->MRU: [ids[1], ids[2], ids[0]]
+
+    assets_db_set_canvas_budget(db, 45000U); // Immediately evicts ids[1]
+    expect(assets_db_tex_get(db, ids[1]).pending);
+    expect(!assets_db_tex_get(db, ids[2]).pending);
+    expect(!assets_db_tex_get(db, ids[0]).pending);
+
+    // Tiny budget <= 1 texture: single inserted MRU texture still stays cached,
+    // while explicit set_canvas_budget(1000) evicts down to 0 entries.
+    expect(!cache_wait_canvas(db, ids[1]).pending); // Drain inflight ids[1] first
+    assets_db_set_canvas_budget(db, 1000U);
+    expect(assets_db_tex_get(db, ids[0]).pending);
+    expect(!cache_wait_canvas(db, ids[0]).pending);
+    expect(!assets_db_tex_get(db, ids[0]).pending); // Single oversize MRU retained
+    expect(!cache_wait_canvas(db, ids[2]).pending);
+    expect(assets_db_tex_get(db, ids[0]).pending);  // Previous entry evicted on new insert
+
+    // budget == 0 clamps to default 512 MiB; SIZE_MAX clamps to 8192 MiB without overflow.
+    assets_db_set_canvas_budget(db, 0U);
+    require(!cache_wait_canvas(db, ids[0]).pending);
+    require(!cache_wait_canvas(db, ids[1]).pending);
+    expect(!assets_db_tex_get(db, ids[0]).pending);
+    expect(!assets_db_tex_get(db, ids[1]).pending);
+    expect(!assets_db_tex_get(db, ids[2]).pending);
+
+    assets_db_set_canvas_budget(db, SIZE_MAX);
+    expect(!assets_db_tex_get(db, ids[0]).pending);
+    expect(!assets_db_tex_get(db, ids[1]).pending);
+    expect(!assets_db_tex_get(db, ids[2]).pending);
+
+    assets_db_free(db);
+    engine_test_close();
+}
+
+static void t_cache_canvas_headless_gl_wrap(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_cache_glw_XXXXXX");
+    require(dir.ok);
+
+    locus_cleanup(strbuf_free) struct strbuf root_dir = {0};
+    path_join(&root_dir, make_str_cstr(dir.path), str_lit("assets"));
+    require(dir_create_all(strbuf_str(&root_dir)));
+
+    locus_cleanup(image_buf_free) struct image_buf img64 =
+            cache_encode_solid(64, 64, make_rgba(140, 180, 90, 255), image_format_png);
+    require(img64.data);
+
+    struct {
+        const char *rel;
+        GLint wrap_s;
+        GLint wrap_t;
+    } cases[] = {
+        { "textures/terrain/stone.png", GL_REPEAT, GL_REPEAT },
+        { "textures/walls/brick.png", GL_REPEAT, GL_CLAMP_TO_EDGE },
+        { "textures/paths/road.png", GL_REPEAT, GL_CLAMP_TO_EDGE },
+        { "textures/objects/crate.png", GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE },
+        { "textures/portals/door.png", GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE },
+        { "textures/lights/torch.png", GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE },
+    };
+    for (size_t i = 0; i < array_len(cases); ++i)
+        cache_write_img_file(test_loc_here(), strbuf_str(&root_dir), cases[i].rel, &img64);
+
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(64, 64),
+        .no_msaa = true,
+    })));
+
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .no_default_root = true,
+        .gpu_canvas_bytes = 200000U,
+    });
+    require_not_null(db);
+    require(assets_db_add_root(db, strbuf_str(&root_dir), asset_kind_object));
+    require(assets_db_scan_sync(db));
+
+    struct str rid = strbuf_str(&assets_db_cfg(db)->roots.v[0].id);
+    asset_id ids[array_len(cases)] = {0};
+    uint32_t gl_ids[array_len(cases)] = {0};
+    for (size_t i = 0; i < array_len(cases); ++i) {
+        locus_cleanup(strbuf_free) struct strbuf u = {0};
+        strbuf_setf(&u, "fs:%.*s/%s", str_fmt(rid), cases[i].rel);
+        ids[i] = assets_uri_id(strbuf_str(&u));
+
+        struct assets_tex tex = cache_wait_canvas(db, ids[i]);
+        require(!tex.pending && tex.tex != 0U);
+        expect(glIsTexture(tex.tex) == GL_TRUE);
+
+        GLint ws = 0, wt = 0;
+        glBindTexture(GL_TEXTURE_2D, tex.tex);
+        glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, &ws);
+        glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, &wt);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        expect_eq(ws, cases[i].wrap_s);
+        expect_eq(wt, cases[i].wrap_t);
+        gl_ids[i] = tex.tex;
+    }
+
+    // Shrink live budget so only 2 MRU textures (portals/door, lights/torch) survive.
+    assets_db_set_canvas_budget(db, 45000U);
+    for (size_t i = 0; i < 4; ++i) expect(glIsTexture(gl_ids[i]) == GL_FALSE);
+    for (size_t i = 4; i < 6; ++i) expect(glIsTexture(gl_ids[i]) == GL_TRUE);
+
+    assets_db_free(db);
+    for (size_t i = 4; i < 6; ++i) expect(glIsTexture(gl_ids[i]) == GL_FALSE);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
 }
 
 
@@ -714,4 +1090,7 @@ static const struct test_case cache_tests[] = {
     test_case(cache_failed_decode_no_spin_and_rescan_reset),
     test_case(cache_stats_clear_and_pack_root_kind),
     test_case(cache_viewport_gen_progress_stress),
+    test_case(cache_canvas_tex_and_fallback),
+    test_case(cache_canvas_budget_eviction),
+    test_case(cache_canvas_headless_gl_wrap),
 };

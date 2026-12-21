@@ -10,40 +10,31 @@
 
 static const struct chrome_tool_ui_info chrome_workspace_tools[session_tool_len] = {
     [session_tool_select] = {
-        icon_select,  chrome_cmd_tool_select, chrome_scope_editor_select,
-        "tool_select", "Select", "Select Tool",
+        icon_select,  chrome_cmd_tool_select, chrome_scope_editor_select, "tool_select", "Select",
     },
     [session_tool_area] = {
-        icon_polygon, chrome_cmd_tool_area, chrome_scope_editor_area,
-        "tool_area", "Area", "Area Tool",
+        icon_polygon, chrome_cmd_tool_area,   chrome_scope_editor_area,   "tool_area",   "Area",
     },
     [session_tool_brush] = {
-        icon_brush,   chrome_cmd_tool_brush, chrome_scope_editor_brush,
-        "tool_brush", "Brush", "Brush Tool",
+        icon_brush,   chrome_cmd_tool_brush,  chrome_scope_editor_brush,  "tool_brush",  "Brush",
     },
     [session_tool_path] = {
-        icon_curve,   chrome_cmd_tool_path, chrome_scope_editor_path,
-        "tool_path", "Path", "Path Tool",
+        icon_curve,   chrome_cmd_tool_path,   chrome_scope_editor_path,   "tool_path",   "Path",
     },
     [session_tool_wall] = {
-        icon_wall,    chrome_cmd_tool_wall, chrome_scope_editor_wall,
-        "tool_wall", "Wall", "Wall Tool",
+        icon_wall,    chrome_cmd_tool_wall,   chrome_scope_editor_wall,   "tool_wall",   "Wall",
     },
     [session_tool_portal] = {
-        icon_door,    chrome_cmd_tool_portal, chrome_scope_editor_portal,
-        "tool_portal", "Portal", "Portal Tool",
+        icon_door,    chrome_cmd_tool_portal, chrome_scope_editor_portal, "tool_portal", "Portal",
     },
     [session_tool_object] = {
-        icon_stamp,   chrome_cmd_tool_object, chrome_scope_editor_object,
-        "tool_object", "Object", "Object Tool",
+        icon_stamp,   chrome_cmd_tool_object, chrome_scope_editor_object, "tool_object", "Object",
     },
     [session_tool_text] = {
-        icon_text,    chrome_cmd_tool_text, chrome_scope_editor_text,
-        "tool_text", "Text", "Text Tool",
+        icon_text,    chrome_cmd_tool_text,   chrome_scope_editor_text,   "tool_text",   "Text",
     },
     [session_tool_light] = {
-        icon_light,   chrome_cmd_tool_light, chrome_scope_editor_light,
-        "tool_light", "Light", "Light Tool",
+        icon_light,   chrome_cmd_tool_light,  chrome_scope_editor_light,  "tool_light",  "Light",
     },
 };
 
@@ -52,6 +43,7 @@ static struct
     enum chrome_assets_pin assets_pin;
     bool restore_tool_drawer;
     bool picking;
+    bool curve_edit;
     struct strbuf title_cache;
     bool title_init;
 } chrome_ws = {0};
@@ -72,9 +64,12 @@ static void chrome_workspace_sync_scopes(void)
     if (chrome_slot(chrome_slot_back) != chrome_view_editor || !ui_scope_is_active(chrome_scope_editor))
         return;
 
-    ui_scope_set_mode(chrome_workspace_tools[session_tool()].scope);
-    if (session_ruler()) ui_scope_push(chrome_scope_editor_ruler);
-    if (session_picking_level_bg()) ui_scope_push(chrome_scope_editor_pick);
+    ui_scope_set_mode(session_ruler()
+            ? chrome_scope_editor_ruler
+            : chrome_workspace_tools[session_tool()].scope);
+    if (!session_ruler() && chrome_ws.curve_edit)
+        ui_scope_push(chrome_scope_editor_curve_edit);
+    if (session_pick_active()) ui_scope_push(chrome_scope_editor_pick);
 }
 
 static void chrome_workspace_sync_title(void)
@@ -100,7 +95,7 @@ static void chrome_workspace_sync_title(void)
 
 static void chrome_workspace_sync_assets(void)
 {
-    if (session_picking_level_bg()) {
+    if (session_pick_active()) {
         if (chrome_slot(chrome_slot_right) != chrome_view_assets && chrome_view_exists(chrome_view_assets))
             chrome_show_slot(chrome_view_assets, chrome_slot_right);
         else if (chrome_view_exists(chrome_view_assets))
@@ -144,6 +139,7 @@ void chrome_workspace_reset(void)
     chrome_ws.assets_pin = chrome_assets_pin_auto;
     chrome_ws.restore_tool_drawer = false;
     chrome_ws.picking = false;
+    chrome_ws.curve_edit = false;
     session_pick_cancel();
     chrome_workspace_sync_title();
 }
@@ -165,6 +161,7 @@ void chrome_workspace_event(void)
         chrome_show(chrome_slot(chrome_slot_back) == chrome_view_light ? chrome_view_editor : chrome_view_light);
     }
     if (ui_cmd_poll(chrome_cmd_help_shortcuts)) chrome_show(chrome_view_shortcuts);
+    if (ui_cmd_poll(chrome_cmd_debug_screenshot)) chrome_workspace_debug_dump();
 }
 
 
@@ -198,6 +195,14 @@ void chrome_workspace_set_tool(enum session_tool tool, bool from_rail_click)
     ui_focus_reset();
 }
 
+void chrome_workspace_set_curve_edit(bool active)
+{
+    if (chrome_ws.curve_edit == active) return;
+    chrome_ws.curve_edit = active;
+    chrome_workspace_sync_scopes();
+    engine_redraw();
+}
+
 void chrome_workspace_toggle_left(enum chrome_view drawer_view)
 {
     if (!chrome_view_exists(drawer_view)) return;
@@ -224,7 +229,7 @@ void chrome_workspace_toggle_assets(void)
 {
     bool is_open = (chrome_slot(chrome_slot_right) == chrome_view_assets);
     bool backed = session_tool_is_asset_backed(session_tool());
-    if (session_picking_level_bg()) {
+    if (session_pick_active()) {
         session_pick_cancel();
         chrome_workspace_sync_scopes();
     }
@@ -245,14 +250,26 @@ enum chrome_assets_pin chrome_workspace_assets_pin(void)
     return chrome_ws.assets_pin;
 }
 
-void chrome_workspace_begin_level_bg_pick(map_id level_id)
+static bool chrome_workspace_prepare_pick(void)
 {
     if (chrome_slot(chrome_slot_back) != chrome_view_editor && chrome_view_exists(chrome_view_editor))
         chrome_show(chrome_view_editor);
+    return chrome_ws.picking;
+}
 
-    bool was_picking = chrome_ws.picking;
-    if (!session_pick_begin_level_bg(level_id)) return;
-    if (was_picking) chrome_workspace_sync_assets();
+void chrome_workspace_begin_level_bg_pick(map_id level_id)
+{
+    bool was_picking = chrome_workspace_prepare_pick();
+    if (session_pick_begin_level_bg(level_id) && was_picking)
+        chrome_workspace_sync_assets();
+}
+
+void chrome_workspace_begin_entity_pick(
+        const map_id *ids, size_t len, enum asset_kind kind)
+{
+    bool was_picking = chrome_workspace_prepare_pick();
+    if (session_pick_begin_entities(ids, len, kind) && was_picking)
+        chrome_workspace_sync_assets();
 }
 
 
@@ -287,8 +304,10 @@ void chrome_workspace_on_slot_change(
     }
 
     if (slot == chrome_slot_back) {
-        if (old_view == chrome_view_editor)
+        if (old_view == chrome_view_editor) {
+            chrome_ws.curve_edit = false;
             session_pick_cancel();
+        }
         chrome_workspace_sync_scopes();
         if (new_view == chrome_view_editor) {
             chrome_workspace_sync_title();
@@ -306,7 +325,8 @@ void chrome_workspace_on_session_change(uint32_t topics)
         chrome_workspace_sync_title();
 
     if (topics & (session_topic_tool | session_topic_pick | session_topic_viewport)) {
-        bool now_picking = session_picking_level_bg();
+        if (topics & session_topic_tool) chrome_ws.curve_edit = false;
+        bool now_picking = session_pick_active();
         bool pick_changed = (now_picking != chrome_ws.picking);
         chrome_ws.picking = now_picking;
         chrome_workspace_sync_scopes();

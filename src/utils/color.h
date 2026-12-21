@@ -45,6 +45,18 @@ static inline uint32_t rgba_pack(struct rgba c)
         | (uint32_t) c.r;
 }
 
+static inline struct rgba rgba_mul(struct rgba a, struct rgba b)
+{
+    return make_rgba(
+            (uint8_t) (((uint32_t) a.r * b.r + 127U) / 255U),
+            (uint8_t) (((uint32_t) a.g * b.g + 127U) / 255U),
+            (uint8_t) (((uint32_t) a.b * b.b + 127U) / 255U),
+            (uint8_t) (((uint32_t) a.a * b.a + 127U) / 255U));
+}
+
+void rgba_fmt_hex(struct rgba c, struct strbuf *out);
+[[nodiscard]] bool rgba_parse_hex(struct str s, struct rgba *out);
+
 
 // -----------------------------------------------------------------------------
 // srgb

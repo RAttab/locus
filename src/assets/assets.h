@@ -22,6 +22,7 @@ struct assets_query_opts
     size_t tags_len;
     bool colorable_only;
     bool favorites_only;
+    bool include_wall_ends;
     float fuzzy_threshold;   // 0 -> assets_fuzzy_default; [0.5..1.0] min OSA word similarity (1.0 = exact/substr)
     enum assets_sort sort;
 };
@@ -72,6 +73,7 @@ locus_alloc(assets_db_free) struct assets_db *assets_db_alloc(struct assets_db_o
 
 // Frame pump (uploads bounded GL textures & swaps finished scan snapshot)
 bool assets_db_poll(struct assets_db *);
+bool assets_db_pending(const struct assets_db *);
 uint32_t assets_db_gen(const struct assets_db *);
 
 // Scanning & progress
@@ -158,8 +160,16 @@ struct assets_cache_stats
     size_t files;   // number of cached thumbnail files on disk
 };
 
+// Pass viewport_gen == 0 for secondary UI callers (slots, tree icons, canvas fallbacks)
+// so they never cancel or evict the main asset browser's viewport_gen > 0 requests.
 struct assets_tex assets_db_thumb_get(struct assets_db *, asset_id, uint32_t viewport_gen);
 struct assets_tex assets_db_preview_get(struct assets_db *, asset_id);
+// Full-res canvas texture LRU (max 4096px, VRAM byte-budgeted, kind-derived GL wrap modes):
+//   floor -> (repeat, repeat); path/wall -> (repeat, clamp); portal/object/light -> (clamp, clamp).
+// Falls back to thumb (when available) with .pending == true while decoding on high-priority workers.
+struct assets_tex assets_db_tex_get(struct assets_db *, asset_id);
+// Updates canvas LRU VRAM byte budget live and evicts LRU tail entries if over budget.
+void assets_db_set_canvas_budget(struct assets_db *, size_t bytes);
 bool assets_db_decode_thumb_sync(struct assets_db *, asset_id, struct image *out);
 struct assets_cache_stats assets_db_thumb_cache_stats(const struct assets_db *);
 bool assets_db_thumb_cache_clear(struct assets_db *);

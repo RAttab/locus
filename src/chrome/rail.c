@@ -36,10 +36,10 @@ struct chrome_rail_drawer_spec
 };
 
 static const struct chrome_rail_drawer_spec chrome_rail_drawer_specs[chrome_rail_drawer_len] = {
-    [chrome_rail_drawer_map]     = { icon_map,     chrome_cmd_view_map,     chrome_view_map,     "drawer_map",     "Map Drawer"     },
-    [chrome_rail_drawer_scene]   = { icon_layers,  chrome_cmd_view_scene,   chrome_view_scene,   "drawer_scene",   "Scene Drawer"   },
-    [chrome_rail_drawer_history] = { icon_history, chrome_cmd_view_history, chrome_view_history, "drawer_history", "History Drawer" },
-    [chrome_rail_drawer_assets]  = { icon_assets,  chrome_cmd_view_assets,  chrome_view_assets,  "drawer_assets",  "Assets Drawer"  },
+    [chrome_rail_drawer_map]     = { icon_map,     chrome_cmd_view_map,     chrome_view_map,     "drawer_map",     "Map"     },
+    [chrome_rail_drawer_scene]   = { icon_layers,  chrome_cmd_view_scene,   chrome_view_scene,   "drawer_scene",   "Scene"   },
+    [chrome_rail_drawer_history] = { icon_history, chrome_cmd_view_history, chrome_view_history, "drawer_history", "History" },
+    [chrome_rail_drawer_assets]  = { icon_assets,  chrome_cmd_view_assets,  chrome_view_assets,  "drawer_assets",  "Assets"  },
 };
 
 constexpr size_t chrome_rail_btn_count = 1U + session_tool_len + chrome_rail_drawer_len;
@@ -145,7 +145,7 @@ static void chrome_rail_init_widgets(struct chrome_rail *rail, struct ui_panel *
         rail->ui.tools[i] = ui_button(
                 .icon = sp->icon, .variant = ui_btn_rail,
                 .toggle = true, .badge_cmd = true,
-                .id = sp->rail_id, .tooltip = sp->tooltip, .cmd = sp->cmd);
+                .id = sp->rail_id, .tooltip = sp->title, .cmd = sp->cmd);
     }
 
     for (size_t i = 0; i < chrome_rail_drawer_len; ++i) {

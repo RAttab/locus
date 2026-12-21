@@ -162,9 +162,9 @@ struct ui_row_render_opts
     struct rgba fg, bg;
     unit pad_x;
     unit text_x;
-    enum icon_id icon, icon_right;
+    enum icon_id icon, icon_right, badge;
     enum icon_style icon_right_style;
-    struct rgba icon_tint, icon_right_tint;
+    struct rgba icon_tint, icon_right_tint, badge_tint;
     bool reserve_icon_right;
     struct str text;
     struct str text_right;

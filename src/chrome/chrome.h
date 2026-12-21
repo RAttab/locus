@@ -74,6 +74,7 @@ typedef void (*chrome_event_fn) (void *);
 typedef void (*chrome_render_fn) (void *, struct rect area);
 typedef struct rect (*chrome_elem_fn) (void *, struct str elem);
 typedef void (*chrome_elem_list_fn) (void *, ui_id_arr *out);
+typedef void (*chrome_debug_fn) (void *, struct strbuf *out);
 
 struct chrome_view_state
 {
@@ -96,6 +97,7 @@ struct chrome_view_state
         chrome_render_fn layout, render;
         chrome_elem_fn elem;
         chrome_elem_list_fn elem_list;
+        chrome_debug_fn debug_dump;
     } fn;
 };
 
@@ -137,9 +139,14 @@ void chrome_elem_list(enum chrome_view, ui_id_arr *out);
 // script
 // -----------------------------------------------------------------------------
 
+[[nodiscard]] bool chrome_script_run_mem_opts(
+        const char *name, const char *src, size_t len, struct chrome_script_opts opts);
+[[nodiscard]] bool chrome_script_run_file_opts(
+        const char *path, struct chrome_script_opts opts);
 [[nodiscard]] bool chrome_script_run_mem(
         const char *name, const char *src, size_t len, uint32_t default_dpi);
 [[nodiscard]] bool chrome_script_run_file(const char *path, uint32_t default_dpi);
+void chrome_drain_assets(void);
 
 
 // -----------------------------------------------------------------------------

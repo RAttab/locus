@@ -386,6 +386,7 @@ static void ui_style_init_tile_grid(struct ui_style *s)
         .font = s->font.caption,
         .bg = s->bg.well,
         .border = s->border.base,
+        .border_focus = s->border.focus,
         .tile_bg = s->bg.panel,
         .tile_hover = s->bg.ctrl_hover,
         .tile_sel = s->select.bg,
@@ -400,6 +401,7 @@ static void ui_style_init_tile_grid(struct ui_style *s)
     };
 
     s->tile_grid_pick = s->tile_grid;
+    s->tile_grid_pick.border_focus = s->pick.border;
     s->tile_grid_pick.tile_sel = s->pick.bg;
     s->tile_grid_pick.tile_sel_border = s->pick.border;
 }
@@ -524,7 +526,7 @@ static void ui_style_init_color(struct ui_style *s)
         .swatch_sz = ui_ctrl_h,
         .gap = ui_gap_sm,
         .checker_sz = 6,
-        .pop_sv_w = 196,
+        .pop_sv_w = 220,
         .pop_sv_h = 150,
         .pop_bar_h = 14,
         .pop_preset_sz = 21,

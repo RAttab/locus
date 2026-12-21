@@ -205,3 +205,27 @@ static inline struct bbox bbox_from_pts(const struct pt *pts, size_t len)
 {
     return bbox_from_pts_stride(pts, sizeof(pts[0]), len, nullptr);
 }
+
+
+// -----------------------------------------------------------------------------
+// segments
+// -----------------------------------------------------------------------------
+
+bool geom_segs_strict_cross(struct pt a, struct pt b, struct pt c, struct pt d);
+bool geom_segs_intersect(struct pt a, struct pt b, struct pt c, struct pt d);
+
+static inline double geom_pt_seg_dist2(struct pt p, struct pt a, struct pt b)
+{
+    struct pt ab = pt_sub(b, a);
+    struct pt ap = pt_sub(p, a);
+    double m = fmax(fmax(fabs(ab.x), fabs(ab.y)), fmax(fabs(ap.x), fabs(ap.y)));
+    if (!isfinite(m) || m == 0.0) return pt_dist2(p, a);
+    int exp = 0;
+    (void) frexp(m, &exp);
+    struct pt ab_s = make_pt(ldexp(ab.x, -exp), ldexp(ab.y, -exp));
+    struct pt ap_s = make_pt(ldexp(ap.x, -exp), ldexp(ap.y, -exp));
+    double l2 = pt_dot(ab_s, ab_s);
+    double t = (l2 > 0.0) ? locus_bound(pt_dot(ap_s, ab_s) / l2, 0.0, 1.0) : 0.0;
+    struct pt d = pt_sub(ap_s, pt_scale(ab_s, t));
+    return ldexp(pt_dot(d, d), 2 * exp);
+}

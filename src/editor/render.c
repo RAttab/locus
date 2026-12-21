@@ -4,15 +4,11 @@
 */
 
 
-constexpr render_layer editor_level_layers = 3;
-constexpr render_layer editor_tool_layers  = 4;
-
-
 // -----------------------------------------------------------------------------
 // helpers & blur targets
 // -----------------------------------------------------------------------------
 
-static void editor_blur_free(struct editor *ed)
+void editor_blur_free(struct editor *ed)
 {
     if (!ed) return;
     render_target_free(ed->blur.dst);
@@ -79,7 +75,6 @@ static void editor_draw_pill(
 // -----------------------------------------------------------------------------
 
 static bool editor_render_bg_tex(
-        const struct map *m,
         render_layer layer,
         asset_id aid,
         struct str uri,
@@ -95,18 +90,16 @@ static bool editor_render_bg_tex(
     if (!db) return false;
 
     asset_id id = aid ? aid : assets_uri_id(uri);
-    struct assets_tex tex = assets_db_preview_get(db, id);
-    if (!tex.tex) tex = assets_db_thumb_get(db, id, 1U);
+    struct assets_tex tex = assets_db_tex_get(db, id);
+    if (!tex.tex) tex = assets_db_thumb_get(db, id, 0U);
     if (!tex.tex) return false;
 
-    uint32_t px_w = asset_w ? asset_w : (tex.w ? tex.w : 256U);
-    uint32_t px_h = asset_h ? asset_h : (tex.h ? tex.h : 256U);
-    double ppc_px = (double) m->grid.ppi * m->grid.cell_in;
-    if (!f64_is_pos(ppc_px)) return false;
+    uint32_t px_w = asset_w ? asset_w : (tex.w ? tex.w : (uint32_t) map_asset_ppc);
+    uint32_t px_h = asset_h ? asset_h : (tex.h ? tex.h : (uint32_t) map_asset_ppc);
 
-    double tile_w = locus_max(((double) px_w / ppc_px) * scale, 0.1);
-    double tile_h = locus_max(((double) px_h / ppc_px) * scale, 0.1);
-    if (!f64_all_finite(tile_w, tile_h) || tile_w <= 0.0 || tile_h <= 0.0)
+    double tile_w = locus_max(((double) px_w / map_asset_ppc) * scale, 0.1);
+    double tile_h = locus_max(((double) px_h / map_asset_ppc) * scale, 0.1);
+    if (!f64_is_pos(tile_w) || !f64_is_pos(tile_h))
         return false;
 
     while (((vis_world.x1 - vis_world.x0) / tile_w) *
@@ -300,72 +293,73 @@ static void editor_render_grid(
 }
 
 static void editor_render_level(
-        const struct map *m,
-        const struct map_level *lvl,
+        const struct editor_render_ctx *ctx,
         render_layer base,
-        struct rect vis_frame,
-        struct bbox vis_world,
         bool fill_well,
         const struct session_pick_preview *bg_preview)
 {
-    if (vis_frame.w <= 0 || vis_frame.h <= 0) return;
+    if (ctx->vis_frame.w <= 0 || ctx->vis_frame.h <= 0) return;
 
-    render_clip_push(vis_frame);
+    render_clip_push(ctx->vis_frame);
 
     if (fill_well)
-        render_rect(base, vis_frame, (struct render_rect_opts) { .fill = ui_st.bg.well });
+        render_rect(base, ctx->vis_frame, (struct render_rect_opts) { .fill = ui_st.bg.well });
 
     if (bg_preview && bg_preview->has_asset) {
         (void) editor_render_bg_tex(
-                m, base + 1, bg_preview->asset_id, bg_preview->uri,
+                base + 1, bg_preview->asset_id, bg_preview->uri,
                 bg_preview->w, bg_preview->h, bg_preview->scale, bg_preview->tint,
-                vis_world);
+                ctx->vis_world);
     }
-    else if (lvl) {
+    else if (ctx->lvl) {
         (void) editor_render_bg_tex(
-                m, base + 1, lvl->bg.asset.asset_id, strbuf_str(&lvl->bg.asset.uri),
-                lvl->bg.asset.w, lvl->bg.asset.h, lvl->bg.scale, lvl->bg.tint,
-                vis_world);
+                base + 1, ctx->lvl->bg.asset.asset_id, strbuf_str(&ctx->lvl->bg.asset.uri),
+                ctx->lvl->bg.asset.w, ctx->lvl->bg.asset.h, ctx->lvl->bg.scale, ctx->lvl->bg.tint,
+                ctx->vis_world);
     }
 
-    if (session_grid() && m->grid.visible)
-        editor_render_grid(base + 2, &m->grid, vis_world);
+    if (ctx->lvl) {
+        struct editor_render_ctx ectx = *ctx;
+        ectx.layers.base = base + 2;
+        ectx.layers.hi = base + 3;
+        ectx.layers.ov = base + 5;
+        editor_render_entities(&ectx);
+    }
+
+    if (session_grid() && ctx->m->grid.visible)
+        editor_render_grid(base + 4, &ctx->m->grid, ctx->vis_world);
 
     render_clip_pop();
 }
 
-static void editor_render_below_blur(
-        struct editor *ed,
-        const struct map *m,
-        render_layer layer,
-        struct rect area,
-        struct rect vis_frame,
-        struct bbox vis_world)
+static void editor_render_below_blur(const struct editor_render_ctx *ctx, render_layer layer)
 {
-    const struct map_level *lvl = map_active_level_c(m);
-    size_t lvl_ix = lvl ? map_level_index(m, lvl->id) : SIZE_MAX;
+    const struct map_level *lvl = ctx->lvl;
+    size_t lvl_ix = lvl ? map_level_index(ctx->m, lvl->id) : SIZE_MAX;
     if (!lvl || !strbuf_empty(&lvl->bg.asset.uri) || !lvl->bg.blur_below ||
-        lvl_ix == 0 || lvl_ix == SIZE_MAX || vis_frame.w <= 0 || vis_frame.h <= 0)
+        lvl_ix == 0 || lvl_ix == SIZE_MAX || ctx->vis_frame.w <= 0 || ctx->vis_frame.h <= 0)
     {
         return;
     }
 
-    const struct map_level *below = &m->levels.v[lvl_ix - 1];
-    editor_blur_ensure(ed, area);
+    struct editor_render_ctx below = *ctx;
+    below.lvl = &ctx->m->levels.v[lvl_ix - 1];
+    below.draw_overlays = false;
+    editor_blur_ensure(ctx->ed, ctx->area);
 
-    render_target_begin(ed->blur.dst, rgba_nil());
+    render_target_begin(ctx->ed->blur.dst, rgba_nil());
     {
         render_layer bl = render_layer_push(editor_level_layers);
-        editor_render_level(m, below, bl, vis_frame, vis_world, true, nullptr);
+        editor_render_level(&below, bl, true, nullptr);
         render_layer_pop();
     }
     render_target_end();
 
-    render_target_blur(ed->blur.dst, ed->blur.dst, ed->blur.scratch, 4.0f);
+    render_target_blur(ctx->ed->blur.dst, ctx->ed->blur.dst, ctx->ed->blur.scratch, 4.0f);
 
-    if (render_target_tex(ed->blur.dst)) {
-        render_clip_push(vis_frame);
-        render_target_draw(layer, ed->blur.dst, area,
+    if (render_target_tex(ctx->ed->blur.dst)) {
+        render_clip_push(ctx->vis_frame);
+        render_target_draw(layer, ctx->ed->blur.dst, ctx->area,
                 (struct render_tex_opts) { .tint = make_rgba(255, 255, 255, 140) });
         render_clip_pop();
     }
@@ -394,7 +388,7 @@ static void editor_render_ruler(
     render_circle(layer_bg, sb, 4.0, copts);
 
     double cells = pt_dist(ed->ruler_drag.start, ed->ruler_drag.end);
-    double dist = cells * m->grid.cell_scale;
+    double dist = cells * m->grid.cell.scale;
     locus_cleanup(strbuf_free) struct strbuf lbl = {0};
     if (m->grid.unit == map_unit_cells) {
         strbuf_setf(&lbl, "%.1f cells", cells);
@@ -458,7 +452,7 @@ static void editor_render_highlight(
             ui_st.accent.bg, ui_st.accent.border, ui_st.fg.strong);
 }
 
-static void editor_canvas_render(struct editor *ed, struct rect area)
+void editor_canvas_render(struct editor *ed, struct rect area)
 {
     const struct map *m = session_map();
     if (area.w <= 0 || area.h <= 0 || !m) return;
@@ -481,15 +475,23 @@ static void editor_canvas_render(struct editor *ed, struct rect area)
         render_rect(l, vis_frame, (struct render_rect_opts) { .fill = ui_st.bg.well });
 
     const struct map_level *lvl = map_active_level_c(m);
+    struct editor_render_ctx rctx = {
+        .ed = ed,
+        .m = m,
+        .lvl = lvl,
+        .area = area,
+        .vis_frame = vis_frame,
+        .vis_world = vis_world,
+        .draw_overlays = true,
+    };
     struct session_pick_preview bg_prev = {0};
     bool picking_lvl = lvl && session_pick_level_bg_preview(lvl->id, &bg_prev);
     bool preview_bg = picking_lvl && bg_prev.has_asset;
 
     if (!preview_bg)
-        editor_render_below_blur(ed, m, l + 1, area, vis_frame, vis_world);
+        editor_render_below_blur(&rctx, l + 1);
 
-    editor_render_level(m, lvl, l + 2, vis_frame, vis_world, false,
-            preview_bg ? &bg_prev : nullptr);
+    editor_render_level(&rctx, l + 2, false, preview_bg ? &bg_prev : nullptr);
 
     render_layer tool_base = l + 2 + editor_level_layers;
     struct editor_tool_slot *slot = editor_active_slot(ed);

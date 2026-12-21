@@ -26,7 +26,8 @@ static void ui_layout_solve_close(void)
 
 static bool ui_node_is_container(const struct ui_node *n)
 {
-    return n->kind == ui_node_col || n->kind == ui_node_row || n->kind == ui_node_grid;
+    return n->kind == ui_node_col || n->kind == ui_node_row ||
+           n->kind == ui_node_grid || n->kind == ui_node_subtree;
 }
 
 static unit ui_layout_round_unit(double v)
@@ -371,6 +372,14 @@ static struct dim ui_layout_measure(
     case ui_node_row:
     case ui_node_col:  { raw = ui_layout_measure_linear(tree, n, inner_avail); break; }
     case ui_node_grid: { raw = ui_layout_measure_grid(tree, n, inner_avail); break; }
+    case ui_node_subtree: {
+        struct ui_layout_tree *sub = ui_node_active_sub(n);
+        if (sub && sub->nodes.v[sub->root].visible) {
+            struct dim sd = ui_layout_measure(sub, sub->root, inner_avail);
+            raw = make_dim(sd.w + n->box.pad.w * 2, sd.h + n->box.pad.h * 2);
+        }
+        break;
+    }
     default:           { assert(false); }
     }
 
@@ -394,6 +403,12 @@ static void ui_layout_clear_rects(struct ui_layout_tree *tree, ui_node ix)
     n->out = (typeof(n->out)) {0};
     if (n->kind == ui_node_item) n->ref.widget->r = rect_nil();
     else if (n->kind == ui_node_custom) *n->ref.rect = rect_nil();
+    else if (n->kind == ui_node_subtree && n->ref.sub) {
+        struct ui_layout_tree *sub = n->ref.sub;
+        sub->area = rect_nil();
+        if (sub->root != ui_node_nil && sub->nodes.len)
+            ui_layout_clear_rects(sub, sub->root);
+    }
 
     ui_node_foreach_child(tree, n, c)
         ui_layout_clear_rects(tree, c);
@@ -508,18 +523,19 @@ static struct rect ui_grid_cell_item_rect(
         struct rect cell,
         struct ui_len col_len)
 {
-    enum ui_align align = (cn->box.align != ui_align_start) ? cn->box.align : grid->box.align;
+    enum ui_align align_y = (cn->box.align != ui_align_start) ? cn->box.align : grid->box.align;
+    enum ui_align align_x = (cn->box.align != ui_align_start) ? cn->box.align : ui_align_start;
     struct ui_len lw = cn->box.w;
     struct ui_len lh = cn->box.h;
 
-    unit fit_w = (col_len.kind != ui_len_grow && align != ui_align_stretch && cn->kind == ui_node_item)
+    unit fit_w = (col_len.kind != ui_len_grow && align_x != ui_align_stretch && cn->kind == ui_node_item)
         ? locus_min(cn->out.measured.w, cell.w) : cell.w;
-    unit fit_h = (align != ui_align_stretch) ? locus_min(cn->out.measured.h, cell.h) : cell.h;
+    unit fit_h = (align_y != ui_align_stretch) ? locus_min(cn->out.measured.h, cell.h) : cell.h;
 
     unit w = ui_len_resolve_axis(lw, cell.w, fit_w, cell.w);
     unit h = ui_len_resolve_axis(lh, cell.h, fit_h, cell.h);
-    unit x = ui_align_pos(cell.x, cell.w, w, align);
-    unit y = ui_align_pos(cell.y, cell.h, h, align);
+    unit x = ui_align_pos(cell.x, cell.w, w, align_x);
+    unit y = ui_align_pos(cell.y, cell.h, h, align_y);
     return make_rect(x, y, w, h);
 }
 
@@ -603,6 +619,19 @@ static void ui_layout_arrange(
     case ui_node_row:
     case ui_node_col:    { ui_layout_arrange_linear(tree, ix, rect); break; }
     case ui_node_grid:   { ui_layout_arrange_grid(tree, ix, rect); break; }
+    case ui_node_subtree: {
+        struct ui_layout_tree *sub = ui_node_active_sub(n);
+        if (sub) {
+            struct rect in = ui_layout_apply_scroll(n, rect, n->out.content);
+            sub->area = in;
+            sub->dirty = false;
+            ui_layout_arrange(sub, sub->root, in);
+        }
+        else if (n->ref.scroll) {
+            ui_scroll_set_area(n->ref.scroll, rect, dim_nil());
+        }
+        break;
+    }
     default:             { assert(false); }
     }
 }

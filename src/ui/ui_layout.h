@@ -68,6 +68,7 @@ enum ui_node_kind : uint8_t
     ui_node_spacer,
     ui_node_item,
     ui_node_custom,
+    ui_node_subtree,
 };
 
 struct ui_str_slab;
@@ -82,6 +83,13 @@ struct ui_node
     const char *swatch_id;
     const char *popover_id;
     const char *prefix;
+
+    struct
+    {
+        const char *id;
+        const char *swatch;
+        const char *popover;
+    } mounted;
 
     struct
     {
@@ -113,6 +121,7 @@ struct ui_node
         struct ui_widget *widget;
         struct rect *rect;
         struct ui_scroll *scroll;
+        struct ui_layout_tree *sub;
     } ref;
 
     struct
@@ -127,18 +136,34 @@ struct ui_layout_tree
 {
     arr(struct ui_node) nodes;
     struct ui_str_slab *id_slabs;
+    struct ui_str_slab *mount_slabs;
     ui_node root;
     struct rect area;
     bool dirty;
     struct ui_panel *panel;
+
+    struct
+    {
+        struct ui_layout_tree *tree;
+        ui_node node;
+    } host;
 };
 
 void ui_layout_tree_init(struct ui_layout_tree *, struct ui_panel *);
 void ui_layout_tree_free(struct ui_layout_tree *);
 void ui_layout_tree_clear(struct ui_layout_tree *);
 void ui_layout_tree_dirty(struct ui_layout_tree *);
+void ui_layout_tree_detach(struct ui_layout_tree *);
+void ui_layout_set_sublayout(struct ui_layout_tree *, ui_node, struct ui_layout_tree *sub);
 void ui_layout_deactivate(struct ui_layout_tree *);
 void ui_layout_close(void);
+
+static inline struct ui_layout_tree *ui_node_active_sub(const struct ui_node *n)
+{
+    if (!n || n->kind != ui_node_subtree) return nullptr;
+    struct ui_layout_tree *sub = n->ref.sub;
+    return (sub && sub->root != ui_node_nil && sub->nodes.len) ? sub : nullptr;
+}
 
 
 // -----------------------------------------------------------------------------

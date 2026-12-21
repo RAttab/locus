@@ -1,7 +1,23 @@
-/* hist_layers.c
+/* layers.c
    Rémi Attab (remi.attab@gmail.com), 17 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
+
+
+// -----------------------------------------------------------------------------
+// helpers
+// -----------------------------------------------------------------------------
+
+static map_id session_find_slot_owner(
+        const struct map_level *lvl, uint8_t slot, map_id skip_id)
+{
+    if (!slot) return map_id_nil;
+    for (size_t i = 0; i < lvl->layers.len; ++i) {
+        const struct map_layer *l = &lvl->layers.v[i];
+        if (l->id != skip_id && l->slot == slot) return l->id;
+    }
+    return map_id_nil;
+}
 
 
 // -----------------------------------------------------------------------------
@@ -11,13 +27,95 @@
 struct session_hist_layer_op
 {
     bool is_del;
-    map_id level_id, layer_id, prev_active, displaced_id;
-    uint8_t displaced_slot;
+    map_id level_id, layer_id, prev_active;
+    struct { map_id id; uint8_t slot; } displaced;
     size_t at_ix;
     struct map_layer_def def;
-    struct map_layer saved;
-    bool has_saved;
+    struct
+    {
+        bool valid;
+        struct map_layer layer;
+        map_id_arr items;
+        map_path_arr paths;
+        map_wall_arr walls;
+        map_portal_arr portals;
+    } saved;
 };
+
+static void session_layer_ent_free(struct session_hist_layer_op *c)
+{
+    arr_free(&c->saved.items);
+    for (size_t i = 0; i < c->saved.paths.len; ++i) map_path_free(&c->saved.paths.v[i]);
+    arr_free(&c->saved.paths);
+    for (size_t i = 0; i < c->saved.walls.len; ++i) map_wall_free(&c->saved.walls.v[i]);
+    arr_free(&c->saved.walls);
+    for (size_t i = 0; i < c->saved.portals.len; ++i) map_portal_free(&c->saved.portals.v[i]);
+    arr_free(&c->saved.portals);
+}
+
+static void session_layer_ent_snapshot(
+        struct session_hist_layer_op *c, const struct map_level *lvl, const struct map_layer *l)
+{
+    session_layer_ent_free(c);
+    arr_copy(&c->saved.items, &l->items);
+
+    for (size_t i = 0; i < lvl->paths.len; ++i) {
+        if (lvl->paths.v[i].layer_id == l->id)
+            arr_push(&c->saved.paths, map_path_clone(&lvl->paths.v[i]));
+    }
+    for (size_t i = 0; i < lvl->walls.len; ++i) {
+        if (lvl->walls.v[i].layer_id == l->id)
+            arr_push(&c->saved.walls, map_wall_clone(&lvl->walls.v[i]));
+    }
+    for (size_t i = 0; i < lvl->portals.len; ++i) {
+        if (lvl->portals.v[i].layer_id == l->id)
+            arr_push(&c->saved.portals, map_portal_clone(&lvl->portals.v[i]));
+    }
+}
+
+static bool session_layer_restore_item(struct session_hist_layer_op *c, struct map *m, map_id id)
+{
+    enum map_kind kind = map_id_kind(id);
+    if (kind == map_kind_path) {
+        for (size_t i = 0; i < c->saved.paths.len; ++i) {
+            if (c->saved.paths.v[i].id == id)
+                return map_restore_path(m, &c->saved.paths.v[i]);
+        }
+        return false;
+    }
+    if (kind == map_kind_wall) {
+        for (size_t i = 0; i < c->saved.walls.len; ++i) {
+            if (c->saved.walls.v[i].id == id)
+                return map_restore_wall(m, &c->saved.walls.v[i]);
+        }
+        return false;
+    }
+    if (kind == map_kind_portal) {
+        for (size_t i = 0; i < c->saved.portals.len; ++i) {
+            if (c->saved.portals.v[i].id == id)
+                return map_restore_portal(m, &c->saved.portals.v[i]);
+        }
+        return false;
+    }
+    return false;
+}
+
+static bool session_layer_ent_restore(struct session_hist_layer_op *c, struct map *m)
+{
+    for (size_t i = 0; i < c->saved.items.len; ++i) {
+        if (!session_layer_restore_item(c, m, c->saved.items.v[i]))
+            return false;
+    }
+    for (size_t i = 0; i < c->saved.portals.len; ++i) {
+        if (c->saved.portals.v[i].host.id != map_id_nil &&
+            !map_restore_portal(m, &c->saved.portals.v[i]))
+        {
+            return false;
+        }
+    }
+    session_layer_ent_free(c);
+    return true;
+}
 
 static bool session_hist_layer_apply(void *raw, void *doc)
 {
@@ -31,23 +129,28 @@ static bool session_hist_layer_apply(void *raw, void *doc)
         c->level_id = lvl->id;
         c->at_ix = map_layer_index(lvl, c->layer_id);
         c->prev_active = lvl->active_layer;
-        map_layer_free(&c->saved);
-        c->saved = map_layer_clone(l);
-        c->has_saved = true;
+        map_layer_free(&c->saved.layer);
+        c->saved.layer = map_layer_clone(l);
+        session_layer_ent_snapshot(c, lvl, l);
+        c->saved.valid = true;
         return map_del_layer(m, c->layer_id);
     }
 
     struct map_level *lvl = map_level(m, c->level_id);
     if (!lvl) return false;
     c->prev_active = lvl->active_layer;
-    uint8_t want_slot = c->has_saved ? c->saved.slot : c->def.slot;
-    c->displaced_id = session_find_slot_owner(lvl, want_slot, c->layer_id);
-    c->displaced_slot = c->displaced_id ? want_slot : 0;
+    uint8_t want_slot = c->saved.valid ? c->saved.layer.slot : c->def.slot;
+    c->displaced.id = session_find_slot_owner(lvl, want_slot, c->layer_id);
+    c->displaced.slot = c->displaced.id ? want_slot : 0;
 
-    if (c->has_saved) {
-        if (!map_restore_layer(m, c->level_id, &c->saved, c->at_ix)) return false;
-        map_layer_free(&c->saved);
-        c->has_saved = false;
+    if (c->saved.valid) {
+        if (!map_restore_layer(m, c->level_id, &c->saved.layer, c->at_ix)) return false;
+        if (!session_layer_ent_restore(c, m)) {
+            (void) map_del_layer(m, c->layer_id);
+            return false;
+        }
+        map_layer_free(&c->saved.layer);
+        c->saved.valid = false;
     }
     else {
         c->layer_id = map_add_layer(m, c->level_id, &c->def, c->at_ix);
@@ -63,9 +166,13 @@ static bool session_hist_layer_revert(void *raw, void *doc)
     struct map *m = doc;
 
     if (c->is_del) {
-        if (!map_restore_layer(m, c->level_id, &c->saved, c->at_ix)) return false;
-        map_layer_free(&c->saved);
-        c->has_saved = false;
+        if (!map_restore_layer(m, c->level_id, &c->saved.layer, c->at_ix)) return false;
+        if (!session_layer_ent_restore(c, m)) {
+            (void) map_del_layer(m, c->layer_id);
+            return false;
+        }
+        map_layer_free(&c->saved.layer);
+        c->saved.valid = false;
         if (c->prev_active && map_layer(m, c->prev_active, nullptr))
             (void) map_set_active_layer(m, c->prev_active);
         return true;
@@ -75,11 +182,12 @@ static bool session_hist_layer_revert(void *raw, void *doc)
     const struct map_layer *l = map_layer_c(m, c->layer_id, (const struct map_level **) &lvl);
     if (!l) return false;
     c->at_ix = map_layer_index(lvl, c->layer_id);
-    map_layer_free(&c->saved);
-    c->saved = map_layer_clone(l);
-    c->has_saved = true;
+    map_layer_free(&c->saved.layer);
+    c->saved.layer = map_layer_clone(l);
+    session_layer_ent_snapshot(c, lvl, l);
+    c->saved.valid = true;
     if (!map_del_layer(m, c->layer_id)) return false;
-    if (c->displaced_id) (void) map_layer_set_slot(m, c->displaced_id, c->displaced_slot);
+    if (c->displaced.id) (void) map_layer_set_slot(m, c->displaced.id, c->displaced.slot);
     if (c->prev_active && map_layer(m, c->prev_active, nullptr))
         (void) map_set_active_layer(m, c->prev_active);
     return true;
@@ -89,7 +197,8 @@ static void session_hist_layer_free(void *raw)
 {
     struct session_hist_layer_op *c = raw;
     map_layer_def_free(&c->def);
-    if (c->has_saved) map_layer_free(&c->saved);
+    session_layer_ent_free(c);
+    if (c->saved.valid) map_layer_free(&c->saved.layer);
     mem_free(c);
 }
 
@@ -132,13 +241,17 @@ bool session_del_layer(map_id layer_id)
 {
     if (!sess.map) return false;
     const struct map_level *lvl = nullptr;
-    if (!map_layer_c(sess.map, layer_id, &lvl) || lvl->layers.len <= 1) return false;
+    const struct map_layer *l = map_layer_c(sess.map, layer_id, &lvl);
+    if (!l || lvl->layers.len <= 1) return false;
+
+    uint32_t topics = session_topic_layers | session_topic_history;
+    if (l->items.len > 0) topics |= session_topic_entities;
 
     struct session_hist_layer_op *c = mem_alloc_t(c);
     *c = (struct session_hist_layer_op) { .is_del = true, .layer_id = layer_id };
     return session_push_hist(
             &session_hist_layer_ops, c, str_lit("Delete Layer"), 0, sizeof(*c),
-            session_topic_layers | session_topic_history, true);
+            topics, true);
 }
 
 bool session_move_layer(map_id layer_id, size_t to_ix)

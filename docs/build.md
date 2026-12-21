@@ -18,7 +18,7 @@ section via C23 `#embed`.
 | `glslang` | Validating GLSL `#version 450 core` shaders in `res/shaders/`. |
 | `valgrind` | Memory-error and leak checking for `valgrind*` targets (optional for plain builds). |
 | `afl-gcc-fast`, `afl-fuzz` | Optional AFL++ compiler wrapper and fuzzer for coverage-guided `afl-*` targets. |
-| `python3`, `rsvg-convert`, `magick` | Regeneration tools for `make icons` / `make icons-fetch`, plus `python3` for `make cmds` (not required for offline `make locus` builds). |
+| `python3`, `rsvg-convert`, `magick` | Regeneration tools for `make icons` / `make icons-fetch` and visual review (`make visual`, `make visual-assets`), plus `python3` for `make cmds` (not required for offline `make locus` builds). |
 
 ### Linked Libraries & Runtime Requirements
 
@@ -110,6 +110,8 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make locus` | Build the standalone `build/locus` executable (compiles code, validates shaders, embeds resources). |
 | `make run` | Build and run `build/locus`. |
 | `make shaders` | Validate all `res/shaders/*` with `glslang --glsl-version 450`. |
+| `make visual` / `make visual-review` | Build `build/locus` + `build/visual/assets/`, run curated `test/chrome/captures/*.cfg` scripts with `master`-vs-working-tree pixel delta checking (`VISUAL_BASE`, `VISUAL_SCRIPTS`, `VISUAL_HIDPI`, `VISUAL_SIZE`), and emit `build/visual/manifest.json` + offline `build/visual/report.html` gallery. |
+| `make visual-assets` | Generate/refresh the procedural SVG test asset packs in `build/visual/assets/` via [`scripts/gen-test-assets.py`](../scripts/gen-test-assets.py). |
 | `make icons-fetch` | Download and SHA-256-verify pinned upstream icon pack(s) into gitignored `res/icons/upstream/` (tracked per source via `res/icons/upstream/<source>.<sha256>.stamp`). |
 | `make icons` | Depends on per-source fetch stamps, rasterizes `res/icons/manifest.toml` into `res/icons/atlas.webp`, regenerates `src/engine/icons_db.{h,c}`, and writes `build/icons/preview.png`. |
 | `make cmds` | Validates [`src/chrome/cmds.toml`](../src/chrome/cmds.toml) via [`scripts/update-cmds.py`](../scripts/update-cmds.py) and regenerates `src/chrome/cmd_db.{h,c}`. |

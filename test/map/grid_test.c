@@ -85,12 +85,12 @@ static struct pt grid_hex_snap_oracle(const struct map_grid *g, struct pt world)
         struct map_axial ax = make_map_axial(base.q + dirs[d].q, base.r + dirs[d].r);
         struct map_cell cell = map_axial_to_cell(g->kind, ax);
 
-        if (g->hex_snap & map_hex_snap_center) {
+        if (g->snap.hex & map_hex_snap_center) {
             struct pt c = map_grid_cell_center(g, cell);
             double d2 = pt_dist2(world, c);
             if (!have || d2 < best_d2) { best = c; best_d2 = d2; have = true; }
         }
-        if (g->hex_snap & map_hex_snap_vertex) {
+        if (g->snap.hex & map_hex_snap_vertex) {
             struct pt v[6] = {0};
             map_grid_hex_vertices(g, cell, v);
             for (size_t i = 0; i < 6; ++i) {
@@ -98,7 +98,7 @@ static struct pt grid_hex_snap_oracle(const struct map_grid *g, struct pt world)
                 if (!have || d2 < best_d2) { best = v[i]; best_d2 = d2; have = true; }
             }
         }
-        if (g->hex_snap & map_hex_snap_edge) {
+        if (g->snap.hex & map_hex_snap_edge) {
             struct pt e[6] = {0};
             map_grid_hex_edges(g, cell, e);
             for (size_t i = 0; i < 6; ++i) {
@@ -151,12 +151,12 @@ static void t_grid_default_and_valid(void)
     expect_eq(g.kind, map_grid_square);
     expect_eq(g.line, map_grid_line_solid);
     expect_eq(g.unit, map_unit_ft);
-    expect_eq(g.snap_div, map_snap_full);
-    expect_eq(g.hex_snap, map_hex_snap_all);
+    expect_eq(g.snap.div, map_snap_full);
+    expect_eq(g.snap.hex, map_hex_snap_all);
     expect(g.visible);
     expect_eq(g.ppi, map_grid_default_ppi);
-    expect_near(g.cell_in, map_grid_default_cell_in, 0.0);
-    expect_near(g.cell_scale, map_grid_default_cell_scale, 0.0);
+    expect_near(g.cell.in, map_grid_default_cell_in, 0.0);
+    expect_near(g.cell.scale, map_grid_default_cell_scale, 0.0);
 
     struct bbox bounds = map_grid_bounds(&g);
     expect_near(bounds.x0, 0.0, 0.0);
@@ -176,10 +176,10 @@ static void t_grid_default_and_valid(void)
     bad = g; bad.unit = map_unit_len;
     expect(!map_grid_valid(&bad));
 
-    bad = g; bad.snap_div = 3;
+    bad = g; bad.snap.div = 3;
     expect(!map_grid_valid(&bad));
 
-    bad = g; bad.hex_snap = 1U << 3;
+    bad = g; bad.snap.hex = 1U << 3;
     expect(!map_grid_valid(&bad));
 
     bad = g; bad.w = 0;
@@ -200,25 +200,25 @@ static void t_grid_default_and_valid(void)
     bad = g; bad.ppi = map_grid_max_ppi + 1;
     expect(!map_grid_valid(&bad));
 
-    bad = g; bad.cell_in = 0.0;
+    bad = g; bad.cell.in = 0.0;
     expect(!map_grid_valid(&bad));
 
-    bad = g; bad.cell_in = -0.5;
+    bad = g; bad.cell.in = -0.5;
     expect(!map_grid_valid(&bad));
 
-    bad = g; bad.cell_in = NAN;
+    bad = g; bad.cell.in = NAN;
     expect(!map_grid_valid(&bad));
 
-    bad = g; bad.cell_in = INFINITY;
+    bad = g; bad.cell.in = INFINITY;
     expect(!map_grid_valid(&bad));
 
-    bad = g; bad.cell_scale = 0.0;
+    bad = g; bad.cell.scale = 0.0;
     expect(!map_grid_valid(&bad));
 
-    bad = g; bad.cell_scale = NAN;
+    bad = g; bad.cell.scale = NAN;
     expect(!map_grid_valid(&bad));
 
-    bad = g; bad.cell_scale = INFINITY;
+    bad = g; bad.cell.scale = INFINITY;
     expect(!map_grid_valid(&bad));
 
     expect_eq(map_grid_kind_parse(str_lit("HEX_POINTY")), map_grid_hex_pointy);
@@ -274,7 +274,7 @@ static void t_grid_pixel_dim(void)
 
     // Half-scale (0.5" cells) and 0.75" cells scale pixel dimensions cleanly.
     g = map_grid_from_preset(map_preset_ansi_c);
-    g.cell_in = 0.5;
+    g.cell.in = 0.5;
     expect(map_grid_pixel_dim(&g, &pw, &ph));
     expect_eq(pw, 18U * 150U);
     expect_eq(ph, 24U * 150U);
@@ -282,24 +282,24 @@ static void t_grid_pixel_dim(void)
     g.w = 10;
     g.h = 10;
     g.ppi = 300;
-    g.cell_in = 0.75;
+    g.cell.in = 0.75;
     expect(map_grid_pixel_dim(&g, &pw, &ph));
     expect_eq(pw, 2250U);
     expect_eq(ph, 2250U);
 
     // Invalid, subnormal (rounds to < 1 px), or overflowing cell_in fail cleanly.
-    g.cell_in = 0.0;
+    g.cell.in = 0.0;
     expect(!map_grid_pixel_dim(&g, &pw, &ph));
     expect_eq(pw, 0U);
     expect_eq(ph, 0U);
 
-    g.cell_in = -1.0;
+    g.cell.in = -1.0;
     expect(!map_grid_pixel_dim(&g, &pw, &ph));
-    g.cell_in = NAN;
+    g.cell.in = NAN;
     expect(!map_grid_pixel_dim(&g, &pw, &ph));
-    g.cell_in = 1e-320;
+    g.cell.in = 1e-320;
     expect(!map_grid_pixel_dim(&g, &pw, &ph));
-    g.cell_in = 1e308;
+    g.cell.in = 1e308;
     expect(!map_grid_pixel_dim(&g, &pw, &ph));
 
     // Zero dims fail cleanly even with nullptr outs; single nullptr out param works.
@@ -471,21 +471,21 @@ static void t_grid_extreme_and_nonfinite(void)
 static void t_grid_snap_square_and_hex(void)
 {
     struct map_grid gs = map_grid_default();
-    gs.snap_div = map_snap_full;
+    gs.snap.div = map_snap_full;
     grid_check_pt_near(test_loc_here(),
             map_grid_snap(&gs, make_pt(2.3, -1.6)), make_pt(2.0, -2.0), 1e-12);
 
-    gs.snap_div = map_snap_half;
+    gs.snap.div = map_snap_half;
     grid_check_pt_near(test_loc_here(),
             map_grid_snap(&gs, make_pt(2.3, -1.6)), make_pt(2.5, -1.5), 1e-12);
 
-    gs.snap_div = map_snap_quarter;
+    gs.snap.div = map_snap_quarter;
     grid_check_pt_near(test_loc_here(),
             map_grid_snap(&gs, make_pt(2.14, -1.62)), make_pt(2.25, -1.5), 1e-12);
     grid_check_pt_near(test_loc_here(),
             map_grid_snap(&gs, make_pt(1e308, -1e308)), make_pt(1e308, -1e308), 0.0);
 
-    gs.snap_div = 0;
+    gs.snap.div = 0;
     grid_check_pt_near(test_loc_here(),
             map_grid_snap(&gs, make_pt(2.3, -1.6)), make_pt(2.0, -2.0), 1e-12);
     struct pt sq_neg0 = map_grid_snap(&gs, make_pt(-0.0, -0.0));
@@ -497,18 +497,18 @@ static void t_grid_snap_square_and_hex(void)
 
     struct map_grid gp = map_grid_default();
     gp.kind = map_grid_hex_pointy;
-    gp.hex_snap = map_hex_snap_nil;
+    gp.snap.hex = map_hex_snap_nil;
     struct pt raw = make_pt(1.234, 2.567);
     grid_check_pt_near(test_loc_here(), map_grid_snap(&gp, raw), raw, 0.0);
 
     // Center snap inside cell (0,0).
-    gp.hex_snap = map_hex_snap_center;
+    gp.snap.hex = map_hex_snap_center;
     struct pt c00 = map_grid_cell_center(&gp, make_map_cell(0, 0));
     grid_check_pt_near(test_loc_here(),
             map_grid_snap(&gp, make_pt(c00.x + 0.12, c00.y - 0.15)), c00, 1e-12);
 
     // Vertex snap near vertex 1 of (0, 0).
-    gp.hex_snap = map_hex_snap_vertex;
+    gp.snap.hex = map_hex_snap_vertex;
     struct pt verts[6] = {0};
     map_grid_hex_vertices(&gp, make_map_cell(0, 0), verts);
     grid_check_pt_near(test_loc_here(),
@@ -516,7 +516,7 @@ static void t_grid_snap_square_and_hex(void)
             verts[1], 1e-12);
 
     // Edge snap near edge 5 of (0, 0).
-    gp.hex_snap = map_hex_snap_edge;
+    gp.snap.hex = map_hex_snap_edge;
     struct pt edges[6] = {0};
     map_grid_hex_edges(&gp, make_map_cell(0, 0), edges);
     grid_check_pt_near(test_loc_here(),
@@ -526,8 +526,8 @@ static void t_grid_snap_square_and_hex(void)
     // Extreme (1e308, -1e308) and subnormal (0.5, 1e-320) hex snapping.
     struct map_grid gf = map_grid_default();
     gf.kind = map_grid_hex_flat;
-    gp.hex_snap = map_hex_snap_all;
-    gf.hex_snap = map_hex_snap_all;
+    gp.snap.hex = map_hex_snap_all;
+    gf.snap.hex = map_hex_snap_all;
 
     expect(pt_finite(map_grid_snap(&gp, make_pt(1e308, -1e308))));
     expect(pt_finite(map_grid_snap(&gf, make_pt(1e308, -1e308))));
@@ -573,12 +573,12 @@ static void grid_fuzz_check_bounds_and_enums(struct test_fuzz *fz)
     g.w = (uint32_t) test_fuzz_range(fz, 1, map_grid_max_dim);
     g.h = (uint32_t) test_fuzz_range(fz, 1, map_grid_max_dim);
     g.ppi = (uint32_t) test_fuzz_range(fz, map_grid_min_ppi, map_grid_max_ppi);
-    g.cell_in = cell_ins[test_fuzz_index(fz, array_len(cell_ins))];
+    g.cell.in = cell_ins[test_fuzz_index(fz, array_len(cell_ins))];
 
     uint32_t pw = 0, ph = 0;
     bool dim_ok = map_grid_pixel_dim(&g, &pw, &ph);
-    double exp_dw = round(((double) g.w * (double) g.ppi) * g.cell_in);
-    double exp_dh = round(((double) g.h * (double) g.ppi) * g.cell_in);
+    double exp_dw = round(((double) g.w * (double) g.ppi) * g.cell.in);
+    double exp_dh = round(((double) g.h * (double) g.ppi) * g.cell.in);
     bool exp_ok = exp_dw >= 1.0 && exp_dh >= 1.0 &&
                   exp_dw <= (double) image_dim_max &&
                   exp_dh <= (double) image_dim_max;
@@ -626,15 +626,16 @@ static void grid_fuzz_check_bounds_and_enums(struct test_fuzz *fz)
         .mode = test_fuzz_bool(fz) ? map_size_print : map_size_grid,
         .w = g.w,
         .h = g.h,
-        .paper = map_paper_custom,
-        .paper_unit = test_fuzz_bool(fz) ? map_paper_mm : map_paper_in,
-        .paper_w_in = fw,
-        .paper_h_in = fh,
-        .margin_in = fm,
+        .paper = {
+            .id = map_paper_custom,
+            .unit = test_fuzz_bool(fz) ? map_paper_mm : map_paper_in,
+            .w_in = fw,
+            .h_in = fh,
+            .margin_in = fm,
+        },
         .kind = g.kind,
         .unit = g.unit,
-        .cell_scale = fc,
-        .cell_in = fc,
+        .cell = { .in = fc, .scale = fc },
         .ppi = g.ppi,
     };
     struct map_grid pg = {0};
@@ -655,8 +656,8 @@ static void grid_fuzz_one(struct test_fuzz *fz)
 
     struct map_grid g = map_grid_default();
     g.kind = kinds[test_fuzz_index(fz, 3)];
-    g.snap_div = divs[test_fuzz_index(fz, 3)];
-    g.hex_snap = (enum map_hex_snap) test_fuzz_range(fz, 0, map_hex_snap_all);
+    g.snap.div = divs[test_fuzz_index(fz, 3)];
+    g.snap.hex = (enum map_hex_snap) test_fuzz_range(fz, 0, map_hex_snap_all);
 
     double wx = test_fuzz_f64(fz, -20.0, 20.0);
     double wy = test_fuzz_f64(fz, -20.0, 20.0);
@@ -692,10 +693,10 @@ static void grid_fuzz_one(struct test_fuzz *fz)
 
     struct pt snapped = map_grid_snap(&g, world);
     if (g.kind == map_grid_square) {
-        double step = 1.0 / (double) g.snap_div;
+        double step = 1.0 / (double) g.snap.div;
         expect_le(pt_dist(world, snapped), 0.5 * sqrt(2.0) * step + 1e-12);
     }
-    else if (g.hex_snap == map_hex_snap_nil) {
+    else if (g.snap.hex == map_hex_snap_nil) {
         grid_check_pt_near(test_loc_here(), snapped, world, 0.0);
     }
     else {

@@ -62,8 +62,8 @@ textures, and worker threads & priority pools.
   pbuffer otherwise. Decouples `engine_has_gl()` from `engine.window` and adds
   `engine_is_headless()`, `engine_should_quit()`, `engine_set_host()`, `engine_step()`
   (drives `host.event()` -> offscreen `render_target` `host.render()` -> `events_clear()`),
-  and `engine_capture()` (reads back the headless root target as a top-down
-  `struct image`).
+  and `engine_capture()` (reads back the headless root target or windowed front
+  framebuffer as a top-down opaque `struct image`).
 - Mock unit tests initialize state via `engine_test_init()`, resize via
   `engine_test_resize()`, and tear down via `engine_test_close()` without
   creating a window or GL context (`!engine_has_gl()`), inspect the active
@@ -181,15 +181,19 @@ textures, and worker threads & priority pools.
     premultiplied mipmapped `GL_TEXTURE_2D`s (`GL_SRGB8_ALPHA8` default or
     `GL_RGBA8` with `.linear_color`) with independent `.wrap_x`/`.wrap_y`
     (`clamp`, `repeat`, `mirror`) and filter (`linear`, `nearest`) via OpenGL
-    4.5 DSA; `render_tex()` emits tinted, flippable, pivot-rotatable textured
-    quads (`uv_top_down()` for CPU uploads, `uv_fbo()` for FBOs).
+    4.5 DSA; `render_tex()` emits tinted, flippable, pivot-rotatable, optionally
+    alpha-masked (`alpha_mask`) textured quads (`uv_top_down()` for CPU uploads,
+    `uv_fbo()` for FBOs).
   - `render_mesh()` streams unified [`geom`](geom.md) `struct mesh` geometry
     directly into GPU vertex/element buffers using the mesh's baked vertex UVs,
-    fallback `opts.color`, texture sampling (`opts.tex`), and `fwidth(v_edge)`
-    edge anti-aliasing (`mesh->edge_aa || opts.edge_aa`). `render_poly()` and
-    `render_path()` are immediate conveniences that triangulate (plus
-    `mesh_uv()` when textured) or extrude into internal `render.scratch` (freed
-    in `render_close()`) and delegate to `render_mesh()`.
+    fallback/modulating `opts.color` (`rgba_mul` when vertex colors are present),
+    texture sampling (`opts.tex`), optional `alpha_mask` tint wash
+    (`mesh_flag_alpha_mask`), projective `v`/`edge` division (`mesh->proj_v` /
+    `mesh_flag_proj_v`) for tapered ribbons, and `fwidth(edge)` edge
+    anti-aliasing (`mesh->edge_aa || opts.edge_aa`). `render_poly()` and `render_path()` are
+    immediate conveniences that triangulate (plus `mesh_uv()` when textured) or
+    extrude into internal `render.scratch` (freed in `render_close()`) and
+    delegate to `render_mesh()`.
 - **Text (`render_text.c`)**: `render_text()` emits `quad_font` quads with
   physical pixel-snapping for unrotated raster glyphs (`font_mode_raster`) and
   optional rotation and SDF halo distance (`opts.halo`, `opts.halo_width`) for

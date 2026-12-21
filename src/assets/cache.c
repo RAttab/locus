@@ -12,21 +12,43 @@ constexpr size_t cache_workers_count = 2;
 constexpr size_t cache_poll_batch_max = 8;
 constexpr uint8_t cache_webp_quality = 85;
 
+enum assets_cache_tier : uint8_t
+{
+    cache_tier_thumb = 0,
+    cache_tier_preview,
+    cache_tier_canvas,
+    cache_tier_len,
+};
+
+struct cache_src
+{
+    asset_id id;
+    struct str disk_path;
+    uint64_t pck_off;
+    uint64_t pck_size;
+    enum asset_kind kind;
+    enum asset_flags flags;
+    uint32_t w, h;
+};
+
 struct cache_job
 {
     asset_id id;
     struct strbuf disk_path;
     uint64_t pck_off;
     uint64_t pck_size;
-    bool from_pack;
-    bool is_preview;
+    enum assets_cache_tier tier;
+    enum asset_kind kind;
+    enum asset_flags flags;
+    uint32_t w, h;
     uint32_t viewport_gen;
 };
 
 struct cache_result
 {
     asset_id id;
-    bool is_preview;
+    enum assets_cache_tier tier;
+    enum asset_kind kind;
     uint32_t viewport_gen;
     struct image img;
 };
@@ -36,6 +58,7 @@ struct cache_lru_node
     asset_id id;
     uint32_t tex;
     uint32_t w, h;
+    size_t bytes;
     struct cache_lru_node *prev;
     struct cache_lru_node *next;
 };
@@ -44,6 +67,8 @@ struct cache_lru
 {
     size_t cap;
     size_t len;
+    size_t bytes_used;
+    size_t byte_budget;
     struct cache_lru_node *head; // MRU
     struct cache_lru_node *tail; // LRU
     struct htable map;           // asset_id -> (uint64_t)(uintptr_t) node
@@ -54,6 +79,7 @@ struct assets_cache
     struct strbuf cache_dir; // Immutable after init; read-only on workers
     struct cache_lru thumbs;
     struct cache_lru previews;
+    struct cache_lru canvas;
     struct worker_pool *pool;
 
     uint32_t main_viewport_gen;         // Main-thread viewport generation
@@ -62,10 +88,9 @@ struct assets_cache
     locus_atomic uint32_t thumbs_gen;   // Bumped on disk thumb writes & cache clears
 
     // Main-thread-only tracking sets (no locking needed)
-    struct hset *inflight_thumb;
-    struct hset *inflight_preview;
-    struct hset *failed_thumb;
-    struct hset *failed_preview;
+    struct hset *inflight[cache_tier_len];
+    struct hset *inflight_thumb_bg; // viewport_gen == 0U thumb requests (survive viewport_gen bumps)
+    struct hset *failed[cache_tier_len];
 };
 
 
@@ -107,44 +132,71 @@ static bool cache_save_thumb_webp(struct str cache_path, const struct image *thu
     return saved;
 }
 
-static struct image cache_decode_scaled(
-        struct str disk_path, uint64_t pck_off, uint64_t pck_size,
-        bool from_pack, uint32_t max_px)
+static void cache_thumb_bounds(
+        enum asset_kind kind, enum asset_flags flags,
+        uint32_t *out_w, uint32_t *out_h)
 {
-    if (str_empty(disk_path)) return (struct image) {0};
-    locus_cleanup(mfile_close) struct mfile mf = mfile_open(disk_path);
+    bool strip = (kind == asset_kind_path) ||
+        (kind == asset_kind_wall && !(flags & asset_flag_wall_end));
+    *out_w = strip ? assets_thumb_strip_w : assets_thumb_px;
+    *out_h = assets_thumb_px;
+}
+
+static struct image cache_decode_scaled(
+        const struct cache_src *src, uint32_t max_w, uint32_t max_h)
+{
+    if (str_empty(src->disk_path)) return (struct image) {0};
+    locus_cleanup(mfile_close) struct mfile mf = mfile_open(src->disk_path);
     if (mfile_is_nil(mf)) return (struct image) {0};
 
     const void *data = mf.ptr;
     size_t len = mf.len;
-    if (from_pack) {
-        if (pck_size > mf.len || pck_off > mf.len - pck_size ||
-            pck_size > file_read_default_max)
+    if (src->flags & asset_flag_from_pack) {
+        if (src->pck_size > mf.len || src->pck_off > mf.len - src->pck_size ||
+            src->pck_size > file_read_default_max)
             return (struct image) {0};
-        data = mf.ptr + pck_off;
-        len = (size_t) pck_size;
+        data = mf.ptr + src->pck_off;
+        len = (size_t) src->pck_size;
     }
 
-    locus_cleanup(image_free) struct image src = image_decode(data, len);
-    if (image_is_nil(src)) return (struct image) {0};
+    locus_cleanup(image_free) struct image img = image_decode(data, len);
+    if (image_is_nil(img)) return (struct image) {0};
+    if (img.w <= max_w && img.h <= max_h) {
+        struct image out = img;
+        img = (struct image) {0};
+        return out;
+    }
 
-    return image_downscale(&src, max_px, max_px);
+    return image_downscale(&img, max_w, max_h);
 }
 
 static struct image cache_decode_thumb(
-        struct str cache_dir, asset_id id, struct str disk_path,
-        uint64_t pck_off, uint64_t pck_size, bool from_pack, bool *saved_out)
+        struct str cache_dir, const struct cache_src *src, bool *saved_out)
 {
     if (saved_out) *saved_out = false;
+    uint32_t max_w = assets_thumb_px, max_h = assets_thumb_px;
+    cache_thumb_bounds(src->kind, src->flags, &max_w, &max_h);
+
+    uint32_t want_w = 0, want_h = 0;
+    if (src->w > 0 && src->h > 0)
+        image_fit_size(src->w, src->h, max_w, max_h, &want_w, &want_h);
+
     locus_cleanup(strbuf_free) struct strbuf cpath = {0};
-    if (cache_thumb_path(cache_dir, id, &cpath) && file_exists(strbuf_str(&cpath))) {
+    struct image fallback = {0};
+    if (cache_thumb_path(cache_dir, src->id, &cpath) && file_exists(strbuf_str(&cpath))) {
         struct image cached = image_load(strbuf_str(&cpath));
-        if (!image_is_nil(cached)) return cached;
+        if (!image_is_nil(cached)) {
+            bool stale = (want_w > assets_thumb_px && cached.w < want_w);
+            if (!stale) return cached;
+            fallback = cached;
+        }
     }
 
-    struct image thumb = cache_decode_scaled(
-            disk_path, pck_off, pck_size, from_pack, assets_thumb_px);
-    if (!image_is_nil(thumb) && !strbuf_empty(&cpath)) {
+    struct image thumb = cache_decode_scaled(src, max_w, max_h);
+    if (image_is_nil(thumb)) return fallback;
+
+    image_free(&fallback);
+    if (!strbuf_empty(&cpath)) {
         bool saved = cache_save_thumb_webp(strbuf_str(&cpath), &thumb);
         if (saved_out) *saved_out = saved;
     }
@@ -278,30 +330,57 @@ static bool cache_lru_get(struct cache_lru *lru, asset_id id, struct assets_tex 
     return true;
 }
 
+static size_t cache_tex_bytes(uint32_t w, uint32_t h)
+{
+    // RGBA8 base level + full mip pyramid (~4/3x), always >= 1 byte.
+    uint64_t bytes = ((uint64_t) w * h * 4ULL * 4ULL) / 3ULL;
+    return (size_t) locus_max(bytes, (uint64_t) 1ULL);
+}
+
+static void cache_lru_evict_tail(struct cache_lru *lru)
+{
+    struct cache_lru_node *victim = lru->tail;
+    assert(victim);
+    cache_lru_unlink(lru, victim);
+    (void) htable_del(&lru->map, victim->id);
+    render_tex_free(victim->tex);
+    assert(lru->bytes_used >= victim->bytes);
+    lru->bytes_used -= victim->bytes;
+    lru->len--;
+    mem_free(victim);
+}
+
+static void cache_lru_trim(struct cache_lru *lru, size_t min_len)
+{
+    while (lru->tail && lru->len > min_len &&
+           (lru->len > lru->cap ||
+            (lru->byte_budget > 0 && lru->bytes_used > lru->byte_budget)))
+    {
+        cache_lru_evict_tail(lru);
+    }
+}
+
 static void cache_lru_put(
         struct cache_lru *lru, asset_id id, uint32_t tex, uint32_t w, uint32_t h)
 {
     if (!tex) return;
     assert(lru->cap > 0);
 
+    size_t bytes = cache_tex_bytes(w, h);
     struct htable_ret r = htable_get(&lru->map, id);
     if (r.ok) {
         struct cache_lru_node *n = (struct cache_lru_node *) (uintptr_t) r.value;
         render_tex_free(n->tex);
+        assert(lru->bytes_used >= n->bytes);
+        lru->bytes_used -= n->bytes;
         n->tex = tex;
         n->w = w;
         n->h = h;
+        n->bytes = bytes;
+        lru->bytes_used += bytes;
         cache_lru_touch(lru, n);
+        cache_lru_trim(lru, 1U);
         return;
-    }
-
-    while (lru->len >= lru->cap && lru->tail) {
-        struct cache_lru_node *victim = lru->tail;
-        cache_lru_unlink(lru, victim);
-        (void) htable_del(&lru->map, victim->id);
-        render_tex_free(victim->tex);
-        mem_free(victim);
-        lru->len--;
     }
 
     struct cache_lru_node *n = mem_alloc_t(n);
@@ -309,9 +388,12 @@ static void cache_lru_put(
     n->tex = tex;
     n->w = w;
     n->h = h;
+    n->bytes = bytes;
     cache_lru_push_front(lru, n);
     (void) htable_put(&lru->map, id, (uint64_t) (uintptr_t) n);
+    lru->bytes_used += bytes;
     lru->len++;
+    cache_lru_trim(lru, 1U);
 }
 
 
@@ -339,7 +421,7 @@ static bool cache_job_keep_vgen(void *raw, void *ctx)
 {
     const struct cache_job *job = raw;
     uint32_t vgen = *(const uint32_t *) ctx;
-    return job->viewport_gen == vgen;
+    return job->viewport_gen == 0U || job->viewport_gen == vgen;
 }
 
 static inline uint64_t cache_thumbs_pack(uint32_t vgen, uint32_t done)
@@ -347,30 +429,49 @@ static inline uint64_t cache_thumbs_pack(uint32_t vgen, uint32_t done)
     return ((uint64_t) vgen << 32) | (uint64_t) done;
 }
 
+static struct image cache_worker_decode(
+        struct assets_cache *c, const struct cache_job *job, bool *saved_out)
+{
+    struct cache_src src = {
+        .id = job->id,
+        .disk_path = strbuf_str(&job->disk_path),
+        .pck_off = job->pck_off,
+        .pck_size = job->pck_size,
+        .kind = job->kind,
+        .flags = job->flags,
+        .w = job->w,
+        .h = job->h,
+    };
+    switch (job->tier) {
+    case cache_tier_thumb:
+        return cache_decode_thumb(strbuf_str(&c->cache_dir), &src, saved_out);
+    case cache_tier_preview:
+        return cache_decode_scaled(&src, assets_preview_max_px, assets_preview_max_px);
+    case cache_tier_canvas:
+        return cache_decode_scaled(&src, assets_canvas_max_px, assets_canvas_max_px);
+    default:
+        assert(false);
+        return (struct image) {0};
+    }
+}
+
 static void *cache_worker_run(void *raw, void *ctx)
 {
     struct cache_job *job = raw;
     struct assets_cache *c = ctx;
 
-    if (!job->is_preview
+    if (job->tier == cache_tier_thumb && job->viewport_gen != 0U
      && (uint32_t) (atomic_load_explicit(&c->thumbs_state, memory_order_acquire) >> 32)
         != job->viewport_gen) {
         cache_job_drop(job, nullptr);
         return nullptr;
     }
 
-    struct str disk_path = strbuf_str(&job->disk_path);
     bool saved = false;
-    struct image img = job->is_preview
-        ? cache_decode_scaled(
-                disk_path, job->pck_off, job->pck_size, job->from_pack,
-                assets_preview_max_px)
-        : cache_decode_thumb(
-                strbuf_str(&c->cache_dir), job->id, disk_path,
-                job->pck_off, job->pck_size, job->from_pack, &saved);
+    struct image img = cache_worker_decode(c, job, &saved);
     if (saved) atomic_fetch_add_explicit(&c->thumbs_gen, 1U, memory_order_relaxed);
 
-    if (!job->is_preview) {
+    if (job->tier == cache_tier_thumb && job->viewport_gen != 0U) {
         uint64_t cur = atomic_load_explicit(&c->thumbs_state, memory_order_acquire);
         while (true) {
             if ((uint32_t) (cur >> 32) != job->viewport_gen) {
@@ -390,7 +491,8 @@ static void *cache_worker_run(void *raw, void *ctx)
     struct cache_result *res = mem_alloc_t(res);
     *res = (struct cache_result) {
         .id = job->id,
-        .is_preview = job->is_preview,
+        .tier = job->tier,
+        .kind = job->kind,
         .viewport_gen = job->viewport_gen,
         .img = img,
     };
@@ -398,31 +500,62 @@ static void *cache_worker_run(void *raw, void *ctx)
     return res;
 }
 
-static void cache_clear_inflight(struct assets_cache *c, asset_id id, bool is_preview)
+static struct cache_lru *cache_lru_for(
+        struct assets_cache *c, enum assets_cache_tier tier)
 {
-    (void) hset_del(is_preview ? c->inflight_preview : c->inflight_thumb, id);
+    switch (tier) {
+    case cache_tier_thumb:   return &c->thumbs;
+    case cache_tier_preview: return &c->previews;
+    case cache_tier_canvas:  return &c->canvas;
+    default: assert(false);  return nullptr;
+    }
+}
+
+static struct render_tex_alloc_opts cache_upload_opts(
+        enum assets_cache_tier tier, enum asset_kind kind)
+{
+    if (tier == cache_tier_preview) return (struct render_tex_alloc_opts) {0};
+    switch (kind) {
+    case asset_kind_floor:
+        if (tier != cache_tier_canvas) return (struct render_tex_alloc_opts) {0};
+        return (struct render_tex_alloc_opts) {
+            .wrap_x = render_wrap_repeat,
+            .wrap_y = render_wrap_repeat,
+        };
+    case asset_kind_path:
+    case asset_kind_wall:
+        return (struct render_tex_alloc_opts) {
+            .wrap_x = render_wrap_repeat,
+            .wrap_y = render_wrap_clamp,
+        };
+    default:
+        return (struct render_tex_alloc_opts) {
+            .wrap_x = render_wrap_clamp,
+            .wrap_y = render_wrap_clamp,
+        };
+    }
 }
 
 static void cache_set_viewport_gen(struct assets_cache *c, uint32_t vgen)
 {
-    if (vgen == c->main_viewport_gen) return;
+    if (vgen == 0U || vgen == c->main_viewport_gen) return;
     c->main_viewport_gen = vgen;
     atomic_store_explicit(&c->thumbs_state, cache_thumbs_pack(vgen, 0U), memory_order_release);
     c->thumbs_total = 0;
-    hset_clear(c->inflight_thumb);
+    hset_clear(c->inflight[cache_tier_thumb]);
     worker_pool_filter(c->pool, worker_prio_normal, cache_job_keep_vgen, &vgen);
 }
 
 static void cache_clear_tracking(struct assets_cache *c)
 {
-    hset_free(c->inflight_thumb);
-    c->inflight_thumb = nullptr;
-    hset_free(c->inflight_preview);
-    c->inflight_preview = nullptr;
-    hset_free(c->failed_thumb);
-    c->failed_thumb = nullptr;
-    hset_free(c->failed_preview);
-    c->failed_preview = nullptr;
+    for (size_t i = 0; i < cache_tier_len; ++i) {
+        hset_free(c->inflight[i]);
+        c->inflight[i] = nullptr;
+        hset_free(c->failed[i]);
+        c->failed[i] = nullptr;
+    }
+    hset_free(c->inflight_thumb_bg);
+    c->inflight_thumb_bg = nullptr;
     atomic_store_explicit(&c->thumbs_state,
             cache_thumbs_pack(c->main_viewport_gen, 0U), memory_order_release);
     c->thumbs_total = 0;
@@ -433,14 +566,23 @@ static void cache_clear_tracking(struct assets_cache *c)
 // public cache lifecycle & entrypoints
 // -----------------------------------------------------------------------------
 
+static size_t cache_clamp_canvas_budget(size_t bytes)
+{
+    constexpr size_t max_bytes = (size_t) assets_gpu_canvas_max_mb * 1024ULL * 1024ULL;
+    return bytes ? locus_min(bytes, max_bytes) : assets_gpu_canvas_bytes;
+}
+
 static void assets_cache_init(
         struct assets_cache *c, struct str cache_dir,
-        size_t thumb_cap, size_t preview_cap)
+        size_t thumb_cap, size_t preview_cap,
+        size_t canvas_cap, size_t canvas_bytes)
 {
     *c = (struct assets_cache) {0};
     if (!str_empty(cache_dir)) strbuf_set(&c->cache_dir, cache_dir);
     c->thumbs.cap = thumb_cap ? thumb_cap : assets_gpu_thumb_cap;
     c->previews.cap = preview_cap ? preview_cap : assets_gpu_preview_cap;
+    c->canvas.cap = canvas_cap ? canvas_cap : assets_gpu_canvas_cap;
+    c->canvas.byte_budget = cache_clamp_canvas_budget(canvas_bytes);
     c->pool = worker_pool_alloc((struct worker_pool_opts) {
         .threads = cache_workers_count,
         .run = cache_worker_run,
@@ -459,16 +601,26 @@ static void assets_cache_free(struct assets_cache *c)
     cache_clear_tracking(c);
     cache_lru_free(&c->thumbs);
     cache_lru_free(&c->previews);
+    cache_lru_free(&c->canvas);
     strbuf_free(&c->cache_dir);
     *c = (struct assets_cache) {0};
 }
 
 static void assets_cache_reset_failed(struct assets_cache *c)
 {
-    hset_free(c->failed_thumb);
-    c->failed_thumb = nullptr;
-    hset_free(c->failed_preview);
-    c->failed_preview = nullptr;
+    for (size_t i = 0; i < cache_tier_len; ++i) {
+        hset_free(c->failed[i]);
+        c->failed[i] = nullptr;
+    }
+}
+
+static bool assets_cache_pending(const struct assets_cache *c)
+{
+    if (c->inflight_thumb_bg && c->inflight_thumb_bg->len > 0) return true;
+    for (size_t i = 0; i < cache_tier_len; ++i) {
+        if (c->inflight[i] && c->inflight[i]->len > 0) return true;
+    }
+    return false;
 }
 
 static void assets_cache_poll(struct assets_cache *c)
@@ -478,31 +630,36 @@ static void assets_cache_poll(struct assets_cache *c)
 
     for (size_t i = 0; i < count; ++i) {
         struct cache_result *res = batch[i];
-        if (!res->is_preview && res->viewport_gen != c->main_viewport_gen) {
+        if (res->tier == cache_tier_thumb && res->viewport_gen != 0U &&
+            res->viewport_gen != c->main_viewport_gen)
+        {
             cache_result_drop(res, nullptr);
             continue;
         }
 
-        cache_clear_inflight(c, res->id, res->is_preview);
+        if (res->tier == cache_tier_thumb && res->viewport_gen == 0U)
+            (void) hset_del(c->inflight_thumb_bg, res->id);
+        else
+            (void) hset_del(c->inflight[res->tier], res->id);
 
         if (image_is_nil(res->img)) {
             assert(res->id != asset_id_nil);
-            if (res->is_preview) c->failed_preview = hset_put(c->failed_preview, res->id);
-            else c->failed_thumb = hset_put(c->failed_thumb, res->id);
+            c->failed[res->tier] = hset_put(c->failed[res->tier], res->id);
             cache_result_drop(res, nullptr);
             continue;
         }
 
         uint32_t w = res->img.w;
         uint32_t h = res->img.h;
-        uint32_t tex = render_tex_alloc(&res->img, (struct render_tex_alloc_opts) {0});
-        struct cache_lru *lru = res->is_preview ? &c->previews : &c->thumbs;
-        cache_lru_put(lru, res->id, tex, w, h);
+        uint32_t tex = render_tex_alloc(&res->img, cache_upload_opts(res->tier, res->kind));
+        if (tex) cache_lru_put(cache_lru_for(c, res->tier), res->id, tex, w, h);
+        else     c->failed[res->tier] = hset_put(c->failed[res->tier], res->id);
         cache_result_drop(res, nullptr);
     }
 
     bool more = worker_pool_pending(c->pool) > 0;
-    size_t inflight_n = c->inflight_thumb ? c->inflight_thumb->len : 0U;
+    size_t inflight_n = c->inflight[cache_tier_thumb]
+        ? c->inflight[cache_tier_thumb]->len : 0U;
     if (c->thumbs_total > 0 && inflight_n == 0U && !more) {
         atomic_store_explicit(&c->thumbs_state,
                 cache_thumbs_pack(c->main_viewport_gen, 0U), memory_order_release);
@@ -512,47 +669,63 @@ static void assets_cache_poll(struct assets_cache *c)
 }
 
 static bool assets_cache_get_lru(
-        struct assets_cache *c, asset_id id, bool is_preview,
+        struct assets_cache *c, asset_id id, enum assets_cache_tier tier,
         uint32_t viewport_gen, struct assets_tex *out)
 {
-    if (!is_preview) cache_set_viewport_gen(c, viewport_gen);
-
-    struct cache_lru *lru = is_preview ? &c->previews : &c->thumbs;
-    return cache_lru_get(lru, id, out);
+    if (tier == cache_tier_thumb) cache_set_viewport_gen(c, viewport_gen);
+    return cache_lru_get(cache_lru_for(c, tier), id, out);
 }
 
 static bool assets_cache_enqueue(
-        struct assets_cache *c, asset_id id, struct str disk_path,
-        uint64_t pck_off, uint64_t pck_size, bool from_pack,
-        bool is_preview, uint32_t viewport_gen)
+        struct assets_cache *c, const struct cache_src *src,
+        enum assets_cache_tier tier, uint32_t viewport_gen)
 {
-    if (id == asset_id_nil || str_empty(disk_path)) return false;
-    if (hset_test(is_preview ? c->failed_preview : c->failed_thumb, id))
-        return false;
+    if (!src || src->id == asset_id_nil || str_empty(src->disk_path)) return false;
+    if (hset_test(c->failed[tier], src->id)) return false;
 
-    if (is_preview) {
-        if (hset_test(c->inflight_preview, id)) return true;
-        c->inflight_preview = hset_put(c->inflight_preview, id);
+    if (tier == cache_tier_thumb) {
+        cache_set_viewport_gen(c, viewport_gen);
+        if (hset_test(c->inflight[cache_tier_thumb], src->id) ||
+            hset_test(c->inflight_thumb_bg, src->id))
+        {
+            return true;
+        }
+        if (viewport_gen == 0U) {
+            c->inflight_thumb_bg = hset_put(c->inflight_thumb_bg, src->id);
+        }
+        else {
+            c->inflight[cache_tier_thumb] = hset_put(c->inflight[cache_tier_thumb], src->id);
+            c->thumbs_total++;
+        }
     }
     else {
-        cache_set_viewport_gen(c, viewport_gen);
-        if (hset_test(c->inflight_thumb, id)) return true;
-        c->inflight_thumb = hset_put(c->inflight_thumb, id);
-        c->thumbs_total++;
+        if (hset_test(c->inflight[tier], src->id)) return true;
+        c->inflight[tier] = hset_put(c->inflight[tier], src->id);
     }
 
     struct cache_job *job = mem_alloc_t(job);
     *job = (struct cache_job) {
-        .id = id,
-        .disk_path = strbuf_from(disk_path),
-        .pck_off = pck_off,
-        .pck_size = pck_size,
-        .from_pack = from_pack,
-        .is_preview = is_preview,
+        .id = src->id,
+        .disk_path = strbuf_from(src->disk_path),
+        .pck_off = src->pck_off,
+        .pck_size = src->pck_size,
+        .tier = tier,
+        .kind = src->kind,
+        .flags = src->flags,
+        .w = src->w,
+        .h = src->h,
         .viewport_gen = viewport_gen,
     };
-    worker_pool_push(c->pool, is_preview ? worker_prio_high : worker_prio_normal, job);
+    enum worker_prio prio = (tier == cache_tier_thumb)
+        ? worker_prio_normal : worker_prio_high;
+    worker_pool_push(c->pool, prio, job);
     return true;
+}
+
+static void assets_cache_set_canvas_budget(struct assets_cache *c, size_t bytes)
+{
+    c->canvas.byte_budget = cache_clamp_canvas_budget(bytes);
+    cache_lru_trim(&c->canvas, 0U);
 }
 
 static void assets_cache_progress(
@@ -585,12 +758,10 @@ static bool assets_cache_clear_thumbs(struct assets_cache *c)
 }
 
 static bool assets_cache_decode_thumb_sync(
-        struct str cache_dir, asset_id id, struct str disk_path,
-        uint64_t pck_off, uint64_t pck_size, bool from_pack,
+        struct str cache_dir, const struct cache_src *src,
         struct image *out, bool *saved_out)
 {
     assert(out);
-    *out = cache_decode_thumb(
-            cache_dir, id, disk_path, pck_off, pck_size, from_pack, saved_out);
+    *out = cache_decode_thumb(cache_dir, src, saved_out);
     return !image_is_nil(*out);
 }

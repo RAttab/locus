@@ -12,7 +12,9 @@
 #include "assets.h"
 #include "session.h"
 #include "chrome.h"
+#include "panels.h"
 #include "editor.h"
+#include "editor/internal.h"
 
 
 // Defined by GLAD in src/engine.c (liblocus.a); declared directly to keep
@@ -322,14 +324,22 @@ static void t_editor_ruler_toggles_and_slots(void)
     expect(session_grid());
 
     expect(!session_lighting());
-    session_set_lighting(true);
+    editor_test_press_key('l', ev_mods_shift);
     expect(session_lighting());
+    editor_test_press_key('l', ev_mods_shift);
+    expect(!session_lighting());
+
     expect(!session_coords_on_cursor());
-    session_set_coords_on_cursor(true);
+    editor_test_press_key('c', ev_mods_shift);
     expect(session_coords_on_cursor());
+    editor_test_press_key('c', ev_mods_shift);
+    expect(!session_coords_on_cursor());
+
     expect(!session_highlight_active());
-    session_set_highlight_active(true);
+    editor_test_press_key('h', ev_mods_shift);
     expect(session_highlight_active());
+    editor_test_press_key('h', ev_mods_shift);
+    expect(!session_highlight_active());
 
     // Ruler toggle pushes editor.ruler scope; drag consumes left button; Esc exits Ruler.
     expect(!session_ruler());
@@ -566,7 +576,7 @@ static void t_editor_headless_render_smoke(void)
             lvl1, str_lit("fs:default/textures/terrain/cobble_floor.png"),
             128, 128, 1.0, rgba_white(), false, 0));
 
-    extreme_g.cell_in = 1e-308;
+    extreme_g.cell.in = 1e-308;
     expect(session_set_grid_props(&extreme_g, 0));
     engine_step();
     expect_eq(glad_glGetError(), editor_gl_no_error);
@@ -594,6 +604,7 @@ struct editor_test_tool_spy
     uint32_t exit_cnt;
     uint32_t build_cnt;
     uint32_t sync_cnt;
+    uint32_t clear_inspect_cnt;
     uint32_t sync_dirty_last;
     uint32_t panel_event_cnt;
     uint32_t canvas_event_cnt;
@@ -601,8 +612,10 @@ struct editor_test_tool_spy
     uint32_t btn_clicks;
     bool set_cursor;
     enum engine_cursor cursor;
+    struct ui_layout_tree layout;
     struct ui_button btn;
     struct ui_label custom_lbl;
+    struct ui_color tint;
 };
 
 static struct editor_test_tool_spy *editor_spy_wall = nullptr;
@@ -615,6 +628,15 @@ static void *editor_spy_init(enum session_tool tool)
     s->init_cnt = 1;
     s->btn = ui_button(.text = "Spy Action", .id = "spy_btn");
     s->custom_lbl = ui_label(.str = ui_str_c("Custom"), .id = "custom_lbl");
+    s->tint = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .id = "tint");
+    ui_layout_tree_init(&s->layout, nullptr);
+    ui_layout_build_tree(&s->layout) {
+        ui_col(.gap = ui_gap_sm, .w = ui_grow(1)) {
+            ui_item(&s->btn);
+            ui_item(&s->custom_lbl);
+            ui_item(&s->tint);
+        }
+    }
     if (tool == session_tool_wall) editor_spy_wall = s;
     else if (tool == session_tool_area) editor_spy_area = s;
     return s;
@@ -625,8 +647,8 @@ static void editor_spy_free(void *state)
     struct editor_test_tool_spy *s = state;
     if (!s) return;
     s->free_cnt++;
-    ui_button_free(&s->btn);
-    ui_label_free(&s->custom_lbl);
+    ui_layout_free_widgets(&s->layout);
+    ui_layout_tree_free(&s->layout);
     if (editor_spy_wall == s) editor_spy_wall = nullptr;
     if (editor_spy_area == s) editor_spy_area = nullptr;
     mem_free(s);
@@ -642,14 +664,11 @@ static void editor_spy_exit(void *state)
     ((struct editor_test_tool_spy *) state)->exit_cnt++;
 }
 
-static void editor_spy_build(void *state, struct ui_layout_tree *, struct ui_panel *)
+static struct ui_layout_tree *editor_spy_layout(void *state)
 {
     struct editor_test_tool_spy *s = state;
     s->build_cnt++;
-    ui_col(.gap = ui_gap_sm, .w = ui_grow(1)) {
-        ui_item(&s->btn);
-        ui_item(&s->custom_lbl);
-    }
+    return &s->layout;
 }
 
 static void editor_spy_sync(void *state, uint32_t dirty)
@@ -664,6 +683,7 @@ static void editor_spy_panel_event(void *state)
     struct editor_test_tool_spy *s = state;
     s->panel_event_cnt++;
     if (ui_button_event(&s->btn)) s->btn_clicks++;
+    (void) ui_color_event(&s->tint);
 }
 
 static struct rect editor_spy_panel_elem(void *state, struct str elem)
@@ -699,19 +719,26 @@ static void editor_spy_canvas_render(void *state, render_layer base, struct rect
                 (struct render_rect_opts) { .fill = rgba_white() });
 }
 
+static void editor_spy_set_inspect(void *state, const map_id *, size_t len)
+{
+    struct editor_test_tool_spy *s = state;
+    if (len == 0) s->clear_inspect_cnt++;
+}
+
 static const struct editor_tool_ops editor_spy_wall_ops = {
     .topics = session_topic_layers,
     .init = editor_spy_init,
     .free = editor_spy_free,
     .enter = editor_spy_enter,
     .exit = editor_spy_exit,
-    .build = editor_spy_build,
+    .layout = editor_spy_layout,
     .sync = editor_spy_sync,
     .panel_event = editor_spy_panel_event,
     .panel_elem = editor_spy_panel_elem,
     .panel_elem_list = editor_spy_panel_elem_list,
     .canvas_event = editor_spy_canvas_event,
     .canvas_render = editor_spy_canvas_render,
+    .set_inspect = editor_spy_set_inspect,
 };
 
 static const struct editor_tool_ops editor_spy_area_ops = {
@@ -720,7 +747,7 @@ static const struct editor_tool_ops editor_spy_area_ops = {
     .free = editor_spy_free,
     .enter = editor_spy_enter,
     .exit = editor_spy_exit,
-    .build = editor_spy_build,
+    .layout = editor_spy_layout,
     .sync = editor_spy_sync,
     .panel_event = editor_spy_panel_event,
 };
@@ -792,12 +819,12 @@ static void t_editor_tool_ops_and_tool_panel(void)
     expect_eq(editor_spy_area->init_cnt, 1U);
     expect_eq(editor_spy_area->build_cnt, 1U);
 
-    // Default tool Select opens tool drawer with stub labels; Wall subtree is hidden.
+    // Default tool Select opens tool drawer with Select widgets; Wall subtree is hidden.
     chrome_show_slot(chrome_view_tool, chrome_slot_left);
     engine_step();
     expect_eq(chrome_slot(chrome_slot_left), chrome_view_tool);
-    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("tool_name"))));
-    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("select.tool_name"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("select_tree"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("select.select_tree"))));
     expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("wall.spy_btn"))));
 
     // Clicking Wall rail button enters wall tool, switches active tool subtree, and keeps build_cnt == 1.
@@ -809,9 +836,30 @@ static void t_editor_tool_ops_and_tool_panel(void)
     expect_gt(editor_spy_wall->canvas_event_cnt, 0U);
     expect_gt(editor_spy_wall->canvas_render_cnt, 0U);
     expect_gt(editor_spy_wall->panel_event_cnt, 0U);
-    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("select.tool_name"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("select.select_tree"))));
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("spy_btn"))));
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("wall.spy_btn"))));
+    expect(rect_eq(
+            chrome_elem_rect(chrome_view_tool, str_lit("tint.swatch")),
+            chrome_elem_rect(chrome_view_tool, str_lit("wall.tint.swatch"))));
+
+    // Unprefixed .swatch / .popover lookup works on tool color pickers.
+    struct pos sw_pos = {0};
+    require(chrome_elem_pos(chrome_view_tool, str_lit("tint.swatch"), &sw_pos));
+    ev_inject_mouse(sw_pos, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect(ui_color_is_open(&editor_spy_wall->tint));
+    expect(rect_eq(
+            chrome_elem_rect(chrome_view_tool, str_lit("tint.popover")),
+            ui_color_popover_rect()));
+    expect(rect_eq(
+            chrome_elem_rect(chrome_view_tool, str_lit("wall.tint.popover")),
+            ui_color_popover_rect()));
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(!ui_color_is_open(nullptr));
 
     // Tool-provided custom cursor in canvas_event is preserved on unoccluded canvas.
     struct rect ed_canvas = chrome_elem_rect(chrome_view_editor, str_lit("canvas"));
@@ -891,6 +939,21 @@ static void t_editor_tool_ops_and_tool_panel(void)
     expect_eq(editor_spy_area->exit_cnt, 1U);
     chrome_show(chrome_view_editor);
     expect_eq(editor_spy_area->enter_cnt, 2U);
+
+    // Hiding chrome_view_tool + switching tools clears inspection via editor_sync_active_tool().
+    chrome_workspace_set_tool(session_tool_wall, false);
+    engine_step();
+    chrome_hide(chrome_view_tool);
+    engine_step();
+    uint32_t clr_before = editor_spy_wall->clear_inspect_cnt;
+    chrome_workspace_set_tool(session_tool_select, false);
+    chrome_sync_view(chrome_view_editor);
+    expect_eq(editor_spy_wall->clear_inspect_cnt, clr_before + 1U);
+    chrome_workspace_set_tool(session_tool_wall, false);
+    chrome_sync_view(chrome_view_editor);
+    expect_eq(editor_spy_wall->clear_inspect_cnt, clr_before + 2U);
+    chrome_workspace_set_tool(session_tool_area, true);
+    engine_step();
 
     // Clearing area ops back to nullptr restores built-in stub cleanly without leaks.
     editor_set_tool_ops(session_tool_area, nullptr);
@@ -979,6 +1042,10 @@ static void t_editor_focus_and_space_pan(void)
 }
 
 
+#include "editor/curve_render_test.c"
+#include "editor/tools_test.c"
+
+
 // -----------------------------------------------------------------------------
 // suite & main
 // -----------------------------------------------------------------------------
@@ -989,6 +1056,19 @@ static const struct test_case editor_tests[] = {
     test_case(editor_headless_render_smoke),
     test_case(editor_tool_ops_and_tool_panel),
     test_case(editor_focus_and_space_pan),
+    test_case(editor_snap_and_shift_invert),
+    test_case(editor_curve_draw_workflow),
+    test_case(editor_curve_direct_handles),
+    test_case(editor_render_entities_and_highlight),
+    test_case(editor_path_tool_workflow),
+    test_case(editor_wall_tool_workflow),
+    test_case(editor_portal_tool_workflow),
+    test_case(editor_select_filters_tree_and_inspector),
+    test_case(editor_select_canvas_interactions),
+    test_case(editor_drawer_hide_reset_and_hidden_asset_sync),
+    test_case(editor_select_curve_edit_cmds_and_locked),
+    test_case(editor_mid_drag_undo_cancels_drags),
+    test_case(editor_tool_toggle_shortcuts),
 };
 
 int main(int argc, char **argv)

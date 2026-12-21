@@ -282,6 +282,8 @@ static void panels_assets_libs_update_progress(struct panels_assets *ax)
     struct assets_progress p = assets_db_progress(db);
     struct strbuf *dst = ui_set(&ax->ui.libs.status);
 
+    ui_widget_visible(&ax->ui.libs.prog, p.state == assets_scan_running);
+
     if (p.state == assets_scan_running) {
         if (p.sources_total > 0) {
             ui_progress_set_indeterminate(&ax->ui.libs.prog, false);

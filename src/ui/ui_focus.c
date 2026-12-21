@@ -190,6 +190,8 @@ static bool ui_focus_layout_has(
     const struct ui_node *n = &tree->nodes.v[ix];
     if (n->kind == ui_node_item && n->ref.widget == elem) return true;
     if (n->ref.scroll && &n->ref.scroll->w == elem) return true;
+    const struct ui_layout_tree *sub = ui_node_active_sub(n);
+    if (sub) return ui_focus_layout_has(sub, sub->root, elem);
 
     ui_node_foreach_child(tree, n, c)
         if (ui_focus_layout_has(tree, c, elem)) return true;

@@ -56,6 +56,7 @@ void ui_builder_scope_end(struct ui_builder_scope *);
 ui_node ui_builder_spacer(void);
 ui_node ui_builder_item(void *elem, struct ui_item_opts);
 ui_node ui_builder_rect_slot(struct rect *out, struct ui_item_opts);
+ui_node ui_builder_sublayout(struct ui_layout_tree *sub, struct ui_box_opts);
 ui_node ui_builder_section_push(void *elem, ui_node *content, bool open, struct ui_box_opts);
 ui_node ui_builder_text(struct ui_label_opts);
 ui_node ui_builder_rule(struct ui_sep_opts);
@@ -107,6 +108,9 @@ static inline struct ui_len ui_form_col0_px(unit px) { return px > 0 ? ui_px(px)
 
 #define ui_rect_slot(rect_ptr, ...) \
     ui_builder_rect_slot((rect_ptr), (struct ui_item_opts) { __VA_ARGS__ })
+
+#define ui_sublayout(sub_tree, ...) \
+    ui_builder_sublayout((sub_tree), (struct ui_box_opts) { __VA_ARGS__ })
 
 #define ui_section_impl(sec_, usec, us, ...)                                    \
     for (struct ui_section *usec = (sec_); usec; usec = nullptr)                \

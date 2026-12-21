@@ -40,7 +40,7 @@ void ui_widget_dirty(void *elem)
 {
     struct ui_widget *w = elem;
     if (!w || !ui_widget_valid(w)) return;
-    if (w->tree) w->tree->dirty = true;
+    if (w->tree) ui_layout_tree_dirty(w->tree);
 }
 
 void ui_widget_set_tooltip(void *elem, struct ui_str tooltip)
@@ -339,6 +339,15 @@ void ui_widget_render_row(
         right_x = icon_rx - ui_gap_sm;
     }
 
+    if (icon_valid(opts.badge) && icon_px > 0 && right_x - icon_px >= opts.text_x) {
+        unit bx = right_x - icon_px;
+        struct rgba btint = rgba_is_nil(opts.badge_tint) ? opts.fg : opts.badge_tint;
+        ui_widget_render_icon(
+                layer_fg, opts.badge, icon_style_outline,
+                opts.row, bx, icon_px, btint);
+        right_x = bx - ui_gap_sm;
+    }
+
     unit tx = opts.text_x;
     if (icon_valid(opts.icon) && icon_px > 0 && tx + icon_px <= right_x) {
         ui_widget_render_icon(
@@ -378,8 +387,8 @@ void ui_widget_render_preview(
         unit base = opts.checker_sz > 0 ? opts.checker_sz : ui_st.tile_grid.checker_sz;
         struct rgba a = rgba_is_nil(opts.checker_a) ? ui_st.tile_grid.checker_a : opts.checker_a;
         struct rgba b = rgba_is_nil(opts.checker_b) ? ui_st.tile_grid.checker_b : opts.checker_b;
-        unit cell = locus_max(
-                base, (unit) u64_ceil_div((uint64_t) locus_max(opts.box.w, opts.box.h), 8));
+        double area_cell = ceil(sqrt(((double) opts.box.w * (double) opts.box.h) / 64.0));
+        unit cell = locus_max(base, (unit) area_cell);
         ui_widget_render_checker(layer_bg, opts.box, cell, a, b);
     }
 

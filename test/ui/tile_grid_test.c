@@ -226,6 +226,63 @@ static void t_tile_grid_layout_select_scroll(void)
     render_clear();
     expect_lt(grid.cols, 3U);
 
+    // Strip mode: always 1 full-width column, height = max(tile_size / 2, 32) + label_h.
+    ui_tile_grid_set_tile_size(&grid, 64);
+    grid.w.r = make_rect(10, 20, w3, 180);
+    ui_tile_grid_render(&grid);
+    render_clear();
+    expect_eq(grid.cols, 3U);
+    struct rect sq0 = ui_tile_grid_tile_rect(&grid, 0);
+    expect_eq(sq0.w, 64);
+    expect_eq(sq0.h, 64 + ui_st.tile_grid.label_h);
+
+    ui_tile_grid_set_wide(&grid, true);
+    ui_tile_grid_render(&grid);
+    render_clear();
+    expect_eq(grid.cols, 1U);
+    unit avail3 = w3 - ui_st.tile_grid.pad.w * 2 - ui_scroll_track_w(&grid.scroll);
+    struct rect strip0 = ui_tile_grid_tile_rect(&grid, 0);
+    struct rect strip1 = ui_tile_grid_tile_rect(&grid, 1);
+    expect_eq(strip0.w, avail3);
+    expect_eq(strip0.h, 32 + ui_st.tile_grid.label_h); // 64 / 2 = 32
+    expect_eq(strip1.x, strip0.x);
+    expect_eq(strip1.y, strip0.y + strip0.h + ui_st.tile_grid.gap);
+
+    // Larger tile_size scales strip height (88 / 2 = 44); smaller clamps to 32 px floor.
+    ui_tile_grid_set_tile_size(&grid, 88);
+    ui_tile_grid_render(&grid);
+    render_clear();
+    expect_eq(ui_tile_grid_tile_rect(&grid, 0).h, 44 + ui_st.tile_grid.label_h);
+
+    ui_tile_grid_set_tile_size(&grid, 48);
+    ui_tile_grid_render(&grid);
+    render_clear();
+    expect_eq(ui_tile_grid_tile_rect(&grid, 0).h, 32 + ui_st.tile_grid.label_h);
+
+    // Wider viewport still stays 1 full-width column.
+    unit w4 = 4 * 64 + 3 * ui_st.tile_grid.gap + ui_st.tile_grid.pad.w * 2 + ui_scroll_track_w(&grid.scroll);
+    grid.w.r = make_rect(10, 20, w4, 180);
+    ui_tile_grid_render(&grid);
+    render_clear();
+    expect_eq(grid.cols, 1U);
+    unit avail4 = w4 - ui_st.tile_grid.pad.w * 2 - ui_scroll_track_w(&grid.scroll);
+    expect_eq(ui_tile_grid_tile_rect(&grid, 0).w, avail4);
+
+    // Narrow viewport stays clamped cleanly to available width.
+    grid.w.r = make_rect(10, 20, 110, 180);
+    ui_tile_grid_render(&grid);
+    render_clear();
+    expect_eq(grid.cols, 1U);
+    struct rect clamped = ui_tile_grid_tile_rect(&grid, 0);
+    expect_le(clamped.w, 110);
+    expect_gt(clamped.w, 64);
+
+    ui_tile_grid_set_tile_size(&grid, 64);
+    ui_tile_grid_set_wide(&grid, false);
+    grid.w.r = make_rect(10, 20, w3, 180);
+    ui_tile_grid_render(&grid);
+    render_clear();
+
     // Optional index_of == nullptr fallback still selects accurately.
     grid.ops = &tile_grid_test_ops_no_idx;
     expect(ui_tile_grid_select(&grid, tile_grid_test_id(7)));
@@ -277,29 +334,35 @@ static void t_tile_grid_mouse_and_context(void)
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     expect_eq(ui_tile_grid_event(&grid), tile_grid_test_id(1));
     expect_eq(ui_tile_grid_selected(&grid), tile_grid_test_id(1));
+    expect(ui_tile_grid_clicked(&grid));
     expect(!ui_tile_grid_activated(&grid));
 
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect_eq(ui_tile_grid_event(&grid), 0U);
+    expect(!ui_tile_grid_clicked(&grid));
 
     // Double-click activates tile 1, cleared on next event frame.
     ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
     expect_eq(ui_tile_grid_event(&grid), tile_grid_test_id(1));
+    expect(ui_tile_grid_clicked(&grid));
     expect(ui_tile_grid_activated(&grid));
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect_eq(ui_tile_grid_event(&grid), 0U);
+    expect(!ui_tile_grid_clicked(&grid));
     expect(!ui_tile_grid_activated(&grid));
 
     // Right-click press+release on tile 4 selects and sets single-frame context_id.
     ev_inject_mouse(ui_test_rect_mid(r4), true);
     ev_inject_button(ev_button_right, ev_state_down, ev_mods_nil);
     expect_eq(ui_tile_grid_event(&grid), 0U);
+    expect(!ui_tile_grid_clicked(&grid));
     expect_eq(ui_tile_grid_context_id(&grid), 0U);
     expect(ui_capture_is(&grid.w));
 
     ev_inject_button(ev_button_right, ev_state_up, ev_mods_nil);
     expect_eq(ui_tile_grid_event(&grid), tile_grid_test_id(4));
     expect_eq(ui_tile_grid_selected(&grid), tile_grid_test_id(4));
+    expect(!ui_tile_grid_clicked(&grid));
     expect_eq(ui_tile_grid_context_id(&grid), tile_grid_test_id(4));
     expect(!ui_capture_any());
 

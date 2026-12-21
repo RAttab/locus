@@ -283,12 +283,12 @@ void render_tex(render_layer layer, uint32_t tex, struct rect dst, struct render
     //   rect = (cx, cy, half_w, half_h)
     //   aux0 = (u0, v0, u1, v1)
     //   aux1 = (cos_a, sin_a, 0, 0)
-    //   meta = (tint_rgba, 0, render_quad_tex, 0)
+    //   meta = (tint_rgba, 0, render_quad_tex, tex_flags)
     struct gpu_quad q = {
         .rect = { (float) center.x, (float) center.y, (float) half.x, (float) half.y },
         .aux0 = { uv.u0, uv.v0, uv.u1, uv.v1 },
         .aux1 = { cos_a, sin_a, 0.0f, 0.0f },
-        .meta = { rgba_pack(tint), 0u, render_quad_tex, 0u },
+        .meta = { rgba_pack(tint), 0u, render_quad_tex, opts.alpha_mask ? 1u : 0u },
     };
     render_push_quad(layer, render_cmd_quad_tex, opts.blend, (GLuint) tex, &q);
 }

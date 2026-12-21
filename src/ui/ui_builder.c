@@ -83,6 +83,10 @@ static void ui_layout_detach_subtree(struct ui_layout_tree *tree, ui_node ix)
         c = next;
     }
 
+    if (n->kind == ui_node_subtree && n->ref.sub) {
+        ui_layout_tree_detach(n->ref.sub);
+        n->ref.sub = nullptr;
+    }
     if (n->kind == ui_node_item && n->ref.widget) {
         struct ui_widget *w = n->ref.widget;
         bool owned = n->owned;
@@ -100,6 +104,7 @@ static void ui_layout_detach_subtree(struct ui_layout_tree *tree, ui_node ix)
         n->ref.scroll = nullptr;
     }
     n->id = n->swatch_id = n->popover_id = n->prefix = nullptr;
+    n->mounted = (typeof(n->mounted)) {0};
     n->ref.rect = nullptr;
     n->tree.first = ui_node_nil;
     n->tree.last = ui_node_nil;
@@ -161,7 +166,7 @@ bool ui_builder_restart(
     n->tree.first = ui_node_nil;
     n->tree.last = ui_node_nil;
     n->prefix = ui_builder_active_prefix(tree, node);
-    tree->dirty = true;
+    ui_layout_tree_dirty(tree);
 
     return ui_builder_begin_at(b, tree, node);
 }
@@ -171,7 +176,8 @@ void ui_builder_end(struct ui_builder *b)
     if (!b || ui_builder_cur != b) return;
     assert(b->depth == 1);
     ui_builder_cur = nullptr;
-    b->tree->dirty = true;
+    if (b->tree->host.tree) ui_layout_sync_mount(b->tree);
+    ui_layout_tree_dirty(b->tree);
 }
 
 ui_node ui_builder_push(
@@ -285,6 +291,9 @@ ui_node ui_builder_item(void *elem, struct ui_item_opts opts)
         n->swatch_id = ui_layout_intern_cat(tree, nid, str_lit(".swatch"));
         n->popover_id = ui_layout_intern_cat(tree, nid, str_lit(".popover"));
     }
+    n->mounted.id = n->id;
+    n->mounted.swatch = n->swatch_id;
+    n->mounted.popover = n->popover_id;
     return ix;
 }
 
@@ -294,6 +303,43 @@ ui_node ui_builder_rect_slot(struct rect *out, struct ui_item_opts opts)
 
     ui_node ix = ui_builder_leaf(ui_node_custom, opts);
     ui_builder_cur->tree->nodes.v[ix].ref.rect = out;
+    return ix;
+}
+
+ui_node ui_builder_sublayout(struct ui_layout_tree *sub, struct ui_box_opts opts)
+{
+    struct ui_builder *b = ui_builder_cur;
+    assert(b && b->depth > 0);
+
+    ui_node ix = ui_layout_alloc_node(b->tree, ui_node_subtree);
+    struct ui_node *n = &b->tree->nodes.v[ix];
+    n->visible = !opts.hidden;
+    n->box.align = opts.align;
+    n->box.w = opts.w;
+    n->box.h = opts.h;
+    n->box.pad = opts.pad;
+    n->box.bg = opts.bg;
+    n->box.border = opts.border;
+    n->box.radius = opts.radius;
+    n->ref.scroll = opts.scroll;
+
+    const char *parent_prefix = ui_builder_active_prefix(b->tree, b->stack[b->depth - 1]);
+    if (opts.id_prefix && opts.id_prefix[0] != '\0') {
+        n->prefix = (parent_prefix && parent_prefix[0] != '\0')
+            ? ui_layout_intern_cat(
+                    b->tree, make_str_cstr(parent_prefix), make_str_cstr(opts.id_prefix))
+            : ui_layout_intern_cat(b->tree, make_str_cstr(opts.id_prefix), str_nil());
+    }
+    else {
+        n->prefix = parent_prefix;
+    }
+
+    if (opts.scroll) ui_layout_attach_widget(&opts.scroll->w, b->tree, ix);
+
+    ui_layout_append_child(b->tree, b->stack[b->depth - 1], ix);
+    if (sub) ui_layout_attach_sublayout(b->tree, ix, sub);
+
+    if (opts.handle) *opts.handle = ix;
     return ix;
 }
 

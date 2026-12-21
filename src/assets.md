@@ -15,14 +15,14 @@ texture LRU caches (depends on `common`, `utils`, and `engine`).
 | File(s) | Role |
 | :--- | :--- |
 | [`assets.h`](assets.h), [`assets.c`](assets.c) | Umbrella header and unity TU `#include`-ing all `assets/*.c` files in topological order. |
-| [`assets/types.h`](assets/types.h) / [`.c`](assets/types.c) | `asset_id` (`uint64_t`, `0` = nil), `assets_uri_id()` (wyhash with `0 -> 1`), size/LRU/fuzzy constants (`assets_thumb_px = 128`, `assets_preview_max_px = 1024`, `assets_gpu_thumb_cap = 512`, `assets_gpu_preview_cap = 8`, `assets_fuzzy_min = 0.50f`, `assets_fuzzy_default = 0.75f`), `enum asset_kind` / `asset_flags` / `asset_link_kind` / `assets_scan_state` / `assets_sort`, `struct assets_db_opts`, `struct assets_tex`, `struct assets_progress`, and `struct str` enum helpers (`asset_kind_str()`, `asset_kind_label()`, `asset_kind_parse()`, `asset_link_kind_str()`). |
+| [`assets/types.h`](assets/types.h) / [`.c`](assets/types.c) | `asset_id` (`uint64_t`, `0` = nil), `assets_uri_id()` (wyhash with `0 -> 1`), size/LRU/fuzzy constants (`assets_thumb_px = 128`, `assets_thumb_strip_w = 512`, `assets_preview_max_px = 1024`, `assets_canvas_max_px = 4096`, `assets_gpu_thumb_cap = 512`, `assets_gpu_preview_cap = 8`, `assets_gpu_canvas_cap = 2048`, `assets_gpu_canvas_{min,def,max}_mb`, `assets_gpu_canvas_bytes`), `enum asset_kind` / `asset_flags` / `asset_link_kind` / `assets_scan_state` / `assets_sort`, `struct assets_db_opts`, `struct assets_tex`, `struct assets_progress`, and `struct str` enum helpers (`asset_kind_str()`, `asset_kind_label()`, `asset_kind_parse()`, `asset_link_kind_str()`). |
 | [`assets/pck.h`](assets/pck.h) / [`.c`](assets/pck.c) | `mmap`-backed zero-copy Godot 3 PCK v1 & Godot 4 PCK v2 reader (`assets_pck_open()`, `assets_pck_read_mem()`, `assets_pck_close()`, `assets_pck_find()`, `assets_pck_entry_str()`). |
 | [`assets/cfg.h`](assets/cfg.h) / [`.c`](assets/cfg.c), [`assets/cfg_ui.c`](assets/cfg_ui.c) | S-expression `~/.locus/assets.cfg` persistence (`assets_cfg_init/free/load/save`, `assets_ui_cfg_copy/free`, `assets_cfg_ui_for()`, `assets_cfg_set_ui_for()`, roots, disabled packs, favorites `hset`, favorite packs, favorite tags, user tags `htable`, default `(ui ...)`, and per-tool `(ui-profiles ...)` `struct assets_ui_profile` filter states). |
 | [`assets/index.h`](assets/index.h) / [`.c`](assets/index.c) | 8-byte-aligned POD binary `assets.idx` format (`assets_idx_hdr`, `LAIX` v1, wyhash `payload_hash`), atomic writer (`assets_idx_save()`), `mmap` / memory loader (`assets_idx_open()` / `open_mem()`), and runtime hash/CSR indexes (`assets_catalog`). |
 | [`assets/scan.h`](assets/scan.h), [`scan_pack.c`](assets/scan_pack.c), [`scan_link.c`](assets/scan_link.c), [`scan.c`](assets/scan.c) | Incremental library scanner (`assets_scan_build()`): walks roots via `dir_walk()`, parses `pack.json` / `.dungeondraft_tags` / `.dungeondraft_wall` / `.dungeondraft_tileset`, classifies Dungeondraft & loose assets, probes dimensions, and computes companion links (`assets_scan_link_range()`). |
 | [`assets/query.c`](assets/query.c) | Token parser (`-neg`, `#tag`, `@pack`, plain), multi-pack bitmask union (`opts.pack_id` / `opts.packs`), CSR tag union collection (`opts.tag` / `opts.tags`), multi-field relevance scoring, sorting, `id_to_pos` lookup (`assets_catalog_query()`), and relevant facet queries (`assets_catalog_matching_{packs,tags}()`). |
-| [`assets/cache.c`](assets/cache.c) | Sharded `128px` WebP disk cache (`cache_webp_quality = 85`, stats, clear, CPU decode), 2-thread `engine/threads` `worker_pool` (`worker_prio_high` previews ahead of `worker_prio_normal` thumbs), `1024px`-capped hover previews, and bounded main-thread GPU LRU caches (`render_tex_alloc()`). |
-| [`assets/assets.h`](assets/assets.h) / [`.c`](assets/assets.c), [`assets/assets_ops.c`](assets/assets_ops.c) | Public `struct assets_db` facade: lifecycle (`assets_db_alloc()`/`free()`), async/sync scanning, `assets_db_poll()` frame pump, thumbnail/preview texture lookup (`assets.c`), plus query/metadata accessors (`assets_db_info()`, `assets_db_has_tag()`, `assets_db_user_tags()`, `assets_db_asset_tags()`, `assets_db_links()`) and root/config mutations including `assets_db_find_root_by_path()` and `assets_db_set_ui_profile()` (`assets_ops.c`). |
+| [`assets/cache.c`](assets/cache.c) | Sharded `128px` WebP disk cache (`cache_webp_quality = 85`, stats, clear, CPU decode), 2-thread `engine/threads` `worker_pool` (`worker_prio_high` previews and canvas textures ahead of `worker_prio_normal` thumbs), `1024px`-capped hover previews, `4096px`-capped kind-wrapped canvas textures, and bounded main-thread GPU LRU caches (`render_tex_alloc()`, count-capped thumbs/previews and VRAM byte-budgeted canvas LRU). |
+| [`assets/assets.h`](assets/assets.h) / [`.c`](assets/assets.c), [`assets/assets_ops.c`](assets/assets_ops.c) | Public `struct assets_db` facade: lifecycle (`assets_db_alloc()`/`free()`), async/sync scanning, `assets_db_poll()` frame pump, `assets_db_pending()` drain predicate, thumbnail/preview/canvas texture lookup & live budget control (`assets_db_tex_get()`, `assets_db_set_canvas_budget()` in `assets.c`), plus query/metadata accessors (`assets_db_info()`, `assets_db_has_tag()`, `assets_db_user_tags()`, `assets_db_asset_tags()`, `assets_db_links()`) and root/config mutations including `assets_db_find_root_by_path()` and `assets_db_set_ui_profile()` (`assets_ops.c`). |
 
 ## Core Subsystems
 
@@ -87,7 +87,9 @@ texture LRU caches (depends on `common`, `utils`, and `engine`).
   [`utils/config`](utils.md).
 - `assets_query()` / `assets_catalog_query()` evaluate kind, multi-pack union
   (OR) filters (`opts.pack_id` and/or `opts.packs` / `opts.packs_len`),
-  colorable, and favorites filters, multi-tag union (OR) filters (`opts.tag`
+  colorable, favorites, and `include_wall_ends` (default `false`, hiding
+  `asset_flag_wall_end` companions while keeping `assets_db_info()` and
+  `assets_db_links()` unfiltered), multi-tag union (OR) filters (`opts.tag`
   and/or `opts.tags` / `opts.tags_len`), plus whitespace-separated `-exclude`,
   `#tag`, `@pack`, and plain tokens, seeding candidates from CSR `tag_index.postings`
   when any tag filter is active.
@@ -105,25 +107,32 @@ texture LRU caches (depends on `common`, `utils`, and `engine`).
 
 ### 5. Priority Decode Workers, Sharded Disk Cache & GPU LRU (`cache.c`, `assets.c`)
 - A lazily-started 2-thread [`engine/threads`](engine.md) `worker_pool`
-  (`cache_workers_count = 2`) drains preview jobs (`worker_prio_high`) strictly
-  ahead of thumbnail jobs (`worker_prio_normal`) and drops stale queued
+  (`cache_workers_count = 2`) drains preview and canvas jobs (`worker_prio_high`)
+  strictly ahead of thumbnail jobs (`worker_prio_normal`) and drops stale queued
   thumbnails via `worker_pool_filter()` whenever `viewport_gen` advances (all
   inflight/failed tracking stays single-threaded on the main thread).
-- Thumbnails (`128px`, `assets_thumb_px`) read/write sharded WebP files at
+- Thumbnails (`128×128`, `assets_thumb_px`; `512×128`, `assets_thumb_strip_w` for path/wall strips with lazy stale-thumb upgrade) read/write sharded WebP files at
   `<cache_dir>/thumbs/<top-byte-hex>/<id-hex>.webp` (quality `85`,
   `file_write_atomic()`); hover previews downscale on demand up to `1024px`
-  (`assets_preview_max_px`) without disk caching. `assets_db_thumb_cache_stats()`
-  reports disk usage (`bytes`, `files`) under `<cache_dir>/thumbs`, and
-  `assets_db_thumb_cache_clear()` stops decode workers, flushes queued/GPU
-  thumbnails, and removes all cached WebP shards while preserving `assets.idx`.
-  `assets_db_progress()` also exposes a monotonic `thumbs_gen` counter bumped on
-  disk thumbnail writes and cache clears so UI panels can refresh cache stats
-  reliably even when small batches complete within one poll.
+  (`assets_preview_max_px`) without disk caching; canvas textures
+  (`assets_db_tex_get()`) keep native resolution up to `4096px`
+  (`assets_canvas_max_px`) without disk caching, upload with kind-derived GL
+  wrap modes (`floor -> repeat/repeat`, `path`/`wall -> repeat/clamp`, others
+  `clamp/clamp`), and return any already-cached thumbnail with `.pending = true`
+  while decoding. `assets_db_thumb_cache_stats()` reports disk usage (`bytes`,
+  `files`) under `<cache_dir>/thumbs`, and `assets_db_thumb_cache_clear()` stops
+  decode workers, flushes queued/GPU thumbnails (preserving `previews` and
+  `canvas` LRUs), and removes all cached WebP shards while preserving
+  `assets.idx`. `assets_db_progress()` also exposes a monotonic `thumbs_gen`
+  counter bumped on disk thumbnail writes and cache clears so UI panels can
+  refresh cache stats reliably even when small batches complete within one poll.
 - `assets_db_poll()` uploads up to `cache_poll_batch_max` (`8`) ready images per
   frame via `render_tex_alloc()` into bounded main-thread GPU LRU caches
-  (`thumbs` cap `512`, `previews` cap `8`), posts `engine_redraw()` while
-  more decoded items remain queued, and swaps finished async `worker_spawn()`
-  scan catalogs atomically onto the main thread.
+  (`thumbs` cap `512`, `previews` cap `8`, `canvas` cap `2048` and estimated
+  RGBA8+mipmap byte budget `assets_gpu_canvas_bytes = 512 MiB`, adjustable live
+  via `assets_db_set_canvas_budget()`), posts `engine_redraw()` while more
+  decoded items remain queued, and swaps finished async `worker_spawn()` scan
+  catalogs atomically onto the main thread.
 
 ### 6. Headless & Test Isolation
 - `struct assets_db_opts` accepts explicit `cfg_path`, `cache_dir`,

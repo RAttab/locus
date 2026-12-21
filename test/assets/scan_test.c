@@ -646,6 +646,49 @@ static void t_scan_long_paths_uri(void)
 }
 
 
+static void t_scan_wall_end_suffix_link(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_scan_wend_XXXXXX");
+    require(dir.ok);
+
+    locus_cleanup(image_buf_free) struct image_buf png4x4 =
+            scan_test_encode_img(4, 4, image_format_png);
+    require(png4x4.data);
+    static const char pjson[] = "{ \"id\": \"wend_pack\", \"name\": \"Wall End Pack\" }";
+    const struct pck_test_item items[] = {
+        { "res://pack.json", pjson, sizeof(pjson) - 1U },
+        { "res://textures/walls/obsidian_wall.png", png4x4.data, png4x4.len },
+        { "res://textures/walls/obsidian_wall_wall_end.png", png4x4.data, png4x4.len },
+    };
+
+    char pck_path[PATH_MAX] = {0};
+    test_join_path(pck_path, sizeof(pck_path), dir.path, "wend.dungeondraft_pack");
+    pck_test_write_v1(test_loc_here(), pck_path, items, array_len(items));
+
+    locus_cleanup(assets_cfg_free) struct assets_cfg cfg = {0};
+    assets_cfg_init(&cfg, make_str_cstr(dir.path));
+
+    locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b = {0};
+    require(assets_scan_build(&cfg, nullptr, nullptr, &b));
+    locus_cleanup(strbuf_free) struct strbuf blob = {0};
+    require(assets_idx_encode(&b, &blob));
+    locus_cleanup(assets_catalog_free) struct assets_catalog cat = {0};
+    require(assets_idx_open_mem(blob.str, blob.len, &cat));
+
+    asset_id wall_id = assets_uri_id(str_lit("dd:wend_pack/textures/walls/obsidian_wall.png"));
+    asset_id end_id = assets_uri_id(str_lit("dd:wend_pack/textures/walls/obsidian_wall_wall_end.png"));
+    const struct assets_entry_rec *wall_e = assets_catalog_find(&cat, wall_id);
+    const struct assets_entry_rec *end_e = assets_catalog_find(&cat, end_id);
+    require_not_null(wall_e);
+    require_not_null(end_e);
+    expect_ne(end_e->flags & asset_flag_wall_end, 0U);
+    expect_eq(wall_e->link_len, 1U);
+    expect_eq(cat.links.v[wall_e->link_off].kind, asset_link_wall_end);
+    expect_eq(cat.links.v[wall_e->link_off].target, end_id);
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -656,4 +699,5 @@ static const struct test_case scan_tests[] = {
     test_case(scan_tag_sets_pool_growth),
     test_case(scan_pack_json_slashes),
     test_case(scan_long_paths_uri),
+    test_case(scan_wall_end_suffix_link),
 };

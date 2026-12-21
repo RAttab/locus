@@ -165,15 +165,19 @@ static bool map_preset_read_item(struct reader *in, struct map_preset_def *out)
         .mode = map_size_grid,
         .w = 20,
         .h = 20,
-        .paper = map_paper_custom,
-        .paper_unit = map_paper_in,
-        .paper_w_in = 20.0,
-        .paper_h_in = 20.0,
-        .margin_in = 0.0,
+        .paper = {
+            .id = map_paper_custom,
+            .unit = map_paper_in,
+            .w_in = 20.0,
+            .h_in = 20.0,
+            .margin_in = 0.0,
+        },
         .kind = map_grid_square,
         .unit = map_unit_ft,
-        .cell_scale = map_grid_default_cell_scale,
-        .cell_in = map_grid_default_cell_in,
+        .cell = {
+            .in = map_grid_default_cell_in,
+            .scale = map_grid_default_cell_scale,
+        },
         .ppi = map_grid_default_ppi,
         .builtin = false,
     };
@@ -197,22 +201,22 @@ static bool map_preset_read_item(struct reader *in, struct map_preset_def *out)
                 return false;
         }
         else if (str_eq(key, str_lit("paper"))) {
-            if (!map_preset_read_paper(in, &out->paper)) return false;
+            if (!map_preset_read_paper(in, &out->paper.id)) return false;
         }
         else if (str_eq(key, str_lit("paper-unit"))) {
-            if (!map_preset_read_paper_unit(in, &out->paper_unit)) return false;
+            if (!map_preset_read_paper_unit(in, &out->paper.unit)) return false;
             has_punit = true;
         }
         else if (str_eq(key, str_lit("paper-w"))) {
-            if (!map_preset_read_pos_f64(in, "paper-w", &out->paper_w_in)) return false;
+            if (!map_preset_read_pos_f64(in, "paper-w", &out->paper.w_in)) return false;
             has_pw = true;
         }
         else if (str_eq(key, str_lit("paper-h"))) {
-            if (!map_preset_read_pos_f64(in, "paper-h", &out->paper_h_in)) return false;
+            if (!map_preset_read_pos_f64(in, "paper-h", &out->paper.h_in)) return false;
             has_ph = true;
         }
         else if (str_eq(key, str_lit("margin"))) {
-            if (!map_preset_read_nonneg_f64(in, "margin", &out->margin_in)) return false;
+            if (!map_preset_read_nonneg_f64(in, "margin", &out->paper.margin_in)) return false;
         }
         else if (str_eq(key, str_lit("kind"))) {
             if (!map_preset_read_grid_kind(in, &out->kind)) return false;
@@ -221,10 +225,10 @@ static bool map_preset_read_item(struct reader *in, struct map_preset_def *out)
             if (!map_preset_read_unit(in, &out->unit)) return false;
         }
         else if (str_eq(key, str_lit("cell-scale"))) {
-            if (!map_preset_read_pos_f64(in, "cell-scale", &out->cell_scale)) return false;
+            if (!map_preset_read_pos_f64(in, "cell-scale", &out->cell.scale)) return false;
         }
         else if (str_eq(key, str_lit("cell-in"))) {
-            if (!map_preset_read_pos_f64(in, "cell-in", &out->cell_in)) return false;
+            if (!map_preset_read_pos_f64(in, "cell-in", &out->cell.in)) return false;
         }
         else if (str_eq(key, str_lit("ppi"))) {
             if (!map_preset_read_u32_range(
@@ -239,12 +243,12 @@ static bool map_preset_read_item(struct reader *in, struct map_preset_def *out)
     }
     if (!reader_ok(in) || !reader_close(in)) return false;
 
-    if (out->mode == map_size_print && out->paper != map_paper_custom) {
-        const struct map_paper *p = map_paper_get(out->paper);
+    if (out->mode == map_size_print && out->paper.id != map_paper_custom) {
+        const struct map_paper *p = map_paper_get(out->paper.id);
         if (p) {
-            if (!has_pw) out->paper_w_in = p->w_in;
-            if (!has_ph) out->paper_h_in = p->h_in;
-            if (!has_punit) out->paper_unit = p->unit;
+            if (!has_pw) out->paper.w_in = p->w_in;
+            if (!has_ph) out->paper.h_in = p->h_in;
+            if (!has_punit) out->paper.unit = p->unit;
         }
     }
 
@@ -259,7 +263,7 @@ static bool map_preset_read_item(struct reader *in, struct map_preset_def *out)
     }
     out->w = g.w;
     out->h = g.h;
-    out->cell_in = g.cell_in;
+    out->cell.in = g.cell.in;
     return true;
 }
 
@@ -434,16 +438,16 @@ bool map_preset_cfg_save_mem(
             writer_field_u64(w, "h", d->h);
         }
         else {
-            writer_field_sym(w, "paper", map_paper_str(d->paper));
-            writer_field_sym(w, "paper-unit", map_paper_unit_str(d->paper_unit));
-            writer_field_f64(w, "paper-w", d->paper_w_in);
-            writer_field_f64(w, "paper-h", d->paper_h_in);
-            writer_field_f64(w, "margin", d->margin_in);
-            writer_field_f64(w, "cell-in", d->cell_in);
+            writer_field_sym(w, "paper", map_paper_str(d->paper.id));
+            writer_field_sym(w, "paper-unit", map_paper_unit_str(d->paper.unit));
+            writer_field_f64(w, "paper-w", d->paper.w_in);
+            writer_field_f64(w, "paper-h", d->paper.h_in);
+            writer_field_f64(w, "margin", d->paper.margin_in);
+            writer_field_f64(w, "cell-in", d->cell.in);
         }
         writer_field_sym(w, "kind", map_grid_kind_str(d->kind));
         writer_field_sym(w, "unit", map_unit_str(d->unit));
-        writer_field_f64(w, "cell-scale", d->cell_scale);
+        writer_field_f64(w, "cell-scale", d->cell.scale);
         writer_field_u64(w, "ppi", d->ppi);
         writer_close(w);
     }
@@ -461,4 +465,150 @@ bool map_preset_cfg_save(const struct map_preset_cfg *cfg, struct str path)
     if (!map_preset_cfg_save_mem(cfg, &form_buf)) return false;
 
     return config_splice_form(path, str_lit("map-presets"), strbuf_str(&form_buf));
+}
+
+
+// -----------------------------------------------------------------------------
+// (prefs ...) codec
+// -----------------------------------------------------------------------------
+
+static uint32_t map_prefs_clamp_gpu_mb(uint64_t mb)
+{
+    return (uint32_t) locus_bound(
+            mb, (uint64_t) map_prefs_gpu_cache_min_mb,
+            (uint64_t) map_prefs_gpu_cache_max_mb);
+}
+
+void map_prefs_cfg_default(struct map_prefs_cfg *out)
+{
+    assert(out);
+    *out = (struct map_prefs_cfg) {
+        .highlight_tint = map_default_highlight_tint,
+        .gpu_cache_mb = map_prefs_gpu_cache_def_mb,
+    };
+}
+
+static bool map_prefs_read_form(struct reader *in, struct map_prefs_cfg *out)
+{
+    map_prefs_cfg_default(out);
+    locus_cleanup(strbuf_free) struct strbuf scratch = {0};
+    struct str key = {0};
+
+    while (reader_next_form(in, &key)) {
+        if (str_eq(key, str_lit("highlight-tint"))) {
+            struct str s = {0};
+            if (!reader_str_view(in, &s, &scratch) || !reader_close(in)) return false;
+            if (!rgba_parse_hex(s, &out->highlight_tint)) {
+                reader_errf(in, "invalid highlight-tint '%.*s'", str_fmt_n(s, 64));
+                return false;
+            }
+        }
+        else if (str_eq(key, str_lit("gpu-cache-mb"))) {
+            uint64_t v = 0;
+            if (!reader_u64(in, &v) || !reader_close(in)) return false;
+            out->gpu_cache_mb = map_prefs_clamp_gpu_mb(v);
+        }
+        else if (!reader_skip_rest(in) || !reader_close(in)) {
+            return false;
+        }
+    }
+    return reader_ok(in) && reader_close(in);
+}
+
+static bool map_prefs_cfg_load_reader(struct reader *in, struct map_prefs_cfg *out)
+{
+    struct map_prefs_cfg parsed = {0};
+    map_prefs_cfg_default(&parsed);
+    bool found = false;
+    struct str form = {0};
+
+    while (reader_next_form(in, &form)) {
+        if (str_eq(form, str_lit("prefs"))) {
+            if (!map_prefs_read_form(in, &parsed)) return false;
+            found = true;
+        }
+        else if (!reader_skip_rest(in) || !reader_close(in)) {
+            return false;
+        }
+    }
+    if (!reader_ok(in)) return false;
+
+    if (!found) {
+        map_prefs_cfg_default(out);
+        return true;
+    }
+
+    *out = parsed;
+    return true;
+}
+
+bool map_prefs_cfg_load_mem(
+        struct map_prefs_cfg *out, struct str name, struct str src)
+{
+    assert(out);
+    if (!src.len) {
+        map_prefs_cfg_default(out);
+        return true;
+    }
+    assert(src.str);
+
+    locus_cleanup(strbuf_free) struct strbuf name_buf = {0};
+    if (name.len) strbuf_set(&name_buf, name);
+
+    locus_cleanup(config_close) struct config cfg = {0};
+    struct reader *in = config_read_mem(
+            &cfg, name_buf.len ? strbuf_cstr(&name_buf) : "<mem>", src.str, src.len);
+    if (!in || !map_prefs_cfg_load_reader(in, out)) {
+        map_prefs_cfg_default(out);
+        return false;
+    }
+    return true;
+}
+
+bool map_prefs_cfg_load(struct map_prefs_cfg *out, struct str path)
+{
+    assert(out);
+    locus_cleanup(config_close) struct config cfg = {0};
+    struct reader *in = nullptr;
+    bool missing = false;
+    if (map_cfg_open_file(&cfg, path, &in, &missing)) {
+        if (missing) {
+            map_prefs_cfg_default(out);
+            return true;
+        }
+        if (map_prefs_cfg_load_reader(in, out)) return true;
+    }
+    map_prefs_cfg_default(out);
+    return false;
+}
+
+bool map_prefs_cfg_save_mem(const struct map_prefs_cfg *cfg, struct strbuf *out)
+{
+    assert(cfg && out);
+    strbuf_clear(out);
+
+    locus_cleanup(config_close) struct config c = {0};
+    struct writer *w = config_write_mem(&c, out);
+    if (!w) return false;
+
+    locus_cleanup(strbuf_free) struct strbuf hex = {0};
+    rgba_fmt_hex(cfg->highlight_tint, &hex);
+
+    writer_open_form(w, "prefs");
+    writer_field_str(w, "highlight-tint", strbuf_str(&hex));
+    writer_field_u64(w, "gpu-cache-mb", map_prefs_clamp_gpu_mb(cfg->gpu_cache_mb));
+    writer_close(w);
+    return config_commit(&c);
+}
+
+bool map_prefs_cfg_save(const struct map_prefs_cfg *cfg, struct str path)
+{
+    assert(cfg);
+    locus_cleanup(strbuf_free) struct strbuf resolved = {0};
+    if (!config_resolve_path(&path, &resolved)) return false;
+
+    locus_cleanup(strbuf_free) struct strbuf form_buf = {0};
+    if (!map_prefs_cfg_save_mem(cfg, &form_buf)) return false;
+
+    return config_splice_form(path, str_lit("prefs"), strbuf_str(&form_buf));
 }

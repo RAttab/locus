@@ -3,4 +3,5 @@
 *.locus
 *.save
 build
+debug
 res/icons/upstream

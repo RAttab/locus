@@ -11,6 +11,7 @@
 
 #include "chrome/cmd_db.c"
 #include "chrome/chrome.c"
+#include "chrome/debug_dump.c"
 #include "chrome/workspace.c"
 #include "chrome/cmd_cfg.c"
 #include "chrome/shortcuts.c"

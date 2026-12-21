@@ -1,0 +1,699 @@
+/* render_entities.c
+   Rémi Attab (remi.attab@gmail.com), 18 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+
+// -----------------------------------------------------------------------------
+// projection & cache lifecycle
+// -----------------------------------------------------------------------------
+
+struct render_proj editor_world_proj(struct rect area)
+{
+    struct rect eng = engine_area();
+    double ppc = editor_px_per_cell();
+    if (eng.w <= 0 || eng.h <= 0 || !f64_is_pos(ppc))
+        return render_proj_nil();
+
+    struct pt cam = session_cam_center();
+    double proj_w = (double) eng.w / ppc;
+    double proj_h = (double) eng.h / ppc;
+    double proj_x = cam.x - ((double) area.x - (double) eng.x + 0.5 * (double) area.w) / ppc;
+    double proj_y = cam.y - ((double) area.y - (double) eng.y + 0.5 * (double) area.h) / ppc;
+    return make_render_proj(proj_x, proj_y, proj_w, proj_h);
+}
+
+double editor_curve_tol(double ppc)
+{
+    return f64_is_pos(ppc) ? locus_bound(0.5 / ppc, 1e-4, 0.05) : 0.02;
+}
+
+void editor_mesh_cache_invalidate(struct editor_mesh_cache *c)
+{
+    if (c) c->gen++;
+}
+
+static void editor_mesh_entry_free(struct editor_mesh_entry *e)
+{
+    mesh_free(&e->mesh);
+    map_curve_flat_free(&e->flat);
+    arr_free(&e->caps);
+    *e = (struct editor_mesh_entry) {0};
+}
+
+void editor_mesh_cache_free(struct editor *ed)
+{
+    if (!ed) return;
+    for (size_t i = 0; i < ed->cache.entries.len; ++i)
+        editor_mesh_entry_free(&ed->cache.entries.v[i]);
+    arr_free(&ed->cache.entries);
+    htable_free(&ed->cache.index);
+    ed->cache = (struct editor_mesh_cache) {0};
+}
+
+static struct editor_mesh_entry *editor_mesh_cache_slot(
+        struct editor_mesh_cache *c, map_id id, double tol, uint64_t pick_gen, bool *out_fresh)
+{
+    struct htable_ret r = htable_get(&c->index, id);
+    struct editor_mesh_entry *e = nullptr;
+
+    if (r.ok) {
+        size_t ix = (size_t) (r.value - 1U);
+        e = &c->entries.v[ix];
+        if (e->gen == c->gen && e->pick_gen == pick_gen &&
+            fabs(e->tol - tol) <= 0.25 * e->tol && e->valid)
+        {
+            e->frame_used = c->frame;
+            *out_fresh = true;
+            return e;
+        }
+        *out_fresh = false;
+        e->frame_used = c->frame;
+        return e;
+    }
+
+    size_t ix = c->entries.len;
+    if (ix < editor_mesh_cache_cap) {
+        e = arr_add(&c->entries);
+    }
+    else {
+        size_t oldest_ix = 0;
+        for (size_t i = 1; i < c->entries.len; ++i) {
+            if (c->entries.v[i].frame_used < c->entries.v[oldest_ix].frame_used)
+                oldest_ix = i;
+        }
+        ix = oldest_ix;
+        e = &c->entries.v[ix];
+        if (e->id) (void) htable_del(&c->index, e->id);
+        editor_mesh_entry_free(e);
+    }
+
+    e->id = id;
+    (void) htable_put(&c->index, id, (uint64_t) ix + 1U);
+    e->frame_used = c->frame;
+    *out_fresh = false;
+    return e;
+}
+
+
+// -----------------------------------------------------------------------------
+// asset, quad & highlight helpers
+// -----------------------------------------------------------------------------
+
+static struct assets_tex editor_ent_tex(const struct map_asset_ref *ref)
+{
+    struct assets_db *db = session_assets_db();
+    if (!db || strbuf_empty(&ref->uri)) return (struct assets_tex) {0};
+    asset_id aid = ref->asset_id ? ref->asset_id : assets_uri_id(strbuf_str(&ref->uri));
+    return aid ? assets_db_tex_get(db, aid) : (struct assets_tex) {0};
+}
+
+static struct rgba editor_compose_hi_alpha(struct rgba hi, uint8_t ent_alpha)
+{
+    hi.a = (uint8_t) (((uint32_t) hi.a * (uint32_t) ent_alpha + 127U) / 255U);
+    return hi;
+}
+
+static unit editor_clamp_screen_px(double v)
+{
+    if (!isfinite(v)) return 0;
+    return (unit) llround(locus_bound(v, -1e8, 1e8));
+}
+
+static struct rect editor_world_quad_rect(
+        struct pt center_w, double w_world, double h_world, double ppc)
+{
+    if (!pt_finite(center_w) || !f64_is_pos(ppc)) return rect_nil();
+    struct pt c = session_world_to_screen_pt(center_w);
+    if (!pt_finite(c)) return rect_nil();
+    double w_px = fmax(w_world * ppc, 1.0);
+    double h_px = fmax(h_world * ppc, 1.0);
+    return make_rect(
+            editor_clamp_screen_px(c.x - 0.5 * w_px),
+            editor_clamp_screen_px(c.y - 0.5 * h_px),
+            locus_max(editor_clamp_screen_px(w_px), (unit) 1),
+            locus_max(editor_clamp_screen_px(h_px), (unit) 1));
+}
+
+static struct rect editor_cap_rect(
+        const struct map_wall *wall, const struct map_asset_ref *cap_ref,
+        struct assets_tex cap_tex, struct map_wall_cap cap, double ppc)
+{
+    uint32_t cw = cap_ref->w ? cap_ref->w : cap_tex.w;
+    uint32_t ch = cap_ref->h ? cap_ref->h : cap_tex.h;
+    double w_world = map_asset_natural_dim(cw, map_wall_fallback_thickness) * wall->scale;
+    double h_world = map_asset_natural_dim(ch, map_wall_fallback_thickness) * wall->scale;
+    return editor_world_quad_rect(cap.pos, w_world, h_world, ppc);
+}
+
+static constexpr struct rgba editor_untex_path_col   = { 0x8A, 0x95, 0xA5, 0xCC };
+static constexpr struct rgba editor_untex_wall_col   = { 0xC8, 0xCE, 0xD8, 0xFF };
+static constexpr struct rgba editor_untex_portal_col = { 0x3B, 0x42, 0x52, 0xDC };
+
+static void editor_resolve_entity_asset(
+        map_id id, const struct map_asset_ref *orig,
+        struct map_asset_ref *scratch, const struct map_asset_ref **out)
+{
+    if (id && session_pick_entity_asset(id, scratch))
+        *out = scratch;
+    else
+        *out = orig;
+}
+
+static struct editor_mesh_entry *editor_ensure_entity_entry(
+        struct editor *ed, const struct map *m, map_id id, double tol)
+{
+    if (!ed || !m || !id) return nullptr;
+    enum map_kind kind = map_id_kind(id);
+    if (kind != map_kind_path && kind != map_kind_wall) return nullptr;
+
+    uint64_t pgen = session_pick_gen();
+    bool fresh = false;
+    struct editor_mesh_entry *e = editor_mesh_cache_slot(&ed->cache, id, tol, pgen, &fresh);
+    if (fresh) return e->valid ? e : nullptr;
+
+    if (kind == map_kind_path) {
+        const struct map_path *path = map_path_get_c(m, id);
+        if (!path) { e->valid = false; return nullptr; }
+        struct map_asset_ref pick_ref = {0};
+        const struct map_asset_ref *eff_ref = nullptr;
+        editor_resolve_entity_asset(path->id, &path->asset, &pick_ref, &eff_ref);
+        struct map_path eff = *path;
+        eff.asset = *eff_ref;
+        e->valid = map_path_build_mesh(&eff, tol, &e->mesh, &e->flat);
+        map_asset_ref_free(&pick_ref);
+    }
+    else {
+        const struct map_wall *wall = map_wall_get_c(m, id);
+        if (!wall) { e->valid = false; return nullptr; }
+        struct map_asset_ref pick_ref = {0};
+        const struct map_asset_ref *eff_ref = nullptr;
+        editor_resolve_entity_asset(wall->id, &wall->asset, &pick_ref, &eff_ref);
+
+        locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
+        map_wall_portals_collect(m, wall->id, &anchored);
+
+        locus_cleanup(arr_cleanup) map_portal_arr pick_ptls = {0};
+        locus_cleanup(arr_cleanup) map_portal_ref_arr eff_anchored = {0};
+        const struct map_portal *const *cut_ptls = anchored.v;
+        if (anchored.len && session_pick_active()) {
+            arr_reserve(&pick_ptls, anchored.len);
+            arr_reserve(&eff_anchored, anchored.len);
+            for (size_t i = 0; i < anchored.len; ++i) {
+                struct map_asset_ref pr = {0};
+                if (session_pick_entity_asset(anchored.v[i]->id, &pr)) {
+                    struct map_portal cp = map_portal_clone(anchored.v[i]);
+                    map_asset_ref_free(&cp.asset);
+                    cp.asset = pr;
+                    arr_push(&pick_ptls, cp);
+                    arr_push(&eff_anchored, arr_last(&pick_ptls));
+                }
+                else {
+                    arr_push(&eff_anchored, anchored.v[i]);
+                }
+            }
+            cut_ptls = eff_anchored.v;
+        }
+
+        struct map_wall eff = *wall;
+        eff.asset = *eff_ref;
+        e->valid = map_wall_build_split(
+                &eff, cut_ptls, anchored.len, tol, &e->mesh, &e->caps, &e->flat);
+        for (size_t i = 0; i < pick_ptls.len; ++i) map_portal_free(&pick_ptls.v[i]);
+        map_asset_ref_free(&pick_ref);
+    }
+
+    e->gen = ed->cache.gen;
+    e->pick_gen = pgen;
+    e->tol = tol;
+    return e->valid ? e : nullptr;
+}
+
+const struct map_curve_flat *editor_entity_flat(map_id id)
+{
+    const struct map *m = session_map();
+    if (!editor_active || !m || !id) return nullptr;
+    double tol = editor_curve_tol(editor_px_per_cell());
+    struct editor_mesh_entry *e = editor_ensure_entity_entry(editor_active, m, id, tol);
+    return e ? &e->flat : nullptr;
+}
+
+enum path_limit_level editor_entity_limit(map_id id, enum path_limit_flags *opt_flags)
+{
+    if (opt_flags) *opt_flags = path_limit_flag_none;
+    const struct map_curve_flat *flat = editor_entity_flat(id);
+    if (!flat) return path_limit_ok;
+    if (opt_flags) *opt_flags = flat->limit.flags;
+    return flat->limit.level;
+}
+
+void editor_format_limit_reason(
+        enum path_limit_level lvl, enum path_limit_flags flags, struct strbuf *out)
+{
+    strbuf_clear(out);
+    if (lvl == path_limit_ok) return;
+
+    bool near = (lvl == path_limit_warn);
+    bool first = true;
+    if (flags & path_limit_flag_overlap) {
+        strbuf_append_cstr(out, near ? "Near self-overlap" : "Self-overlap");
+        first = false;
+    }
+    if (flags & path_limit_flag_tight_inner) {
+        if (!first) strbuf_append_cstr(out, " \xc2\xb7 ");
+        strbuf_append_cstr(out, near ? "Tight bend" : "Inner clip");
+        first = false;
+    }
+    if (flags & path_limit_flag_miter_limit) {
+        if (!first) strbuf_append_cstr(out, " \xc2\xb7 ");
+        strbuf_append_cstr(out, near ? "Near miter limit" : "Miter limit");
+        first = false;
+    }
+    if (first) {
+        strbuf_append_cstr(out, near ? "Near geometry limit" : "Over geometry limit");
+    }
+}
+
+void editor_curve_limit_sync(
+        const struct editor_curve_edit *ce,
+        bool inspecting,
+        struct ui_layout_tree *tree,
+        ui_node node,
+        struct ui_label *lbl,
+        struct editor_curve_limit *cache)
+{
+    struct editor_curve_limit next = { .lvl = path_limit_ok, .flags = path_limit_flag_none };
+
+    if (!inspecting && ce) {
+        if (ce->mode == editor_curve_draw) {
+            if (ce->draft.pts.len >= 2) {
+                next.lvl = ce->flat.limit.level;
+                next.flags = ce->flat.limit.flags;
+            }
+        }
+        else if (ce->mode == editor_curve_edit && ce->entity_id != map_id_nil) {
+            next.lvl = editor_entity_limit(ce->entity_id, &next.flags);
+        }
+    }
+
+    if (cache->lvl == next.lvl && cache->flags == next.flags) return;
+    *cache = next;
+
+    if (tree && node != ui_node_nil) {
+        ui_node_visible(tree, node, next.lvl != path_limit_ok);
+        ui_layout_tree_dirty(tree);
+    }
+    if (next.lvl != path_limit_ok) {
+        lbl->s = (next.lvl == path_limit_over) ? &ui_st.label.error : &ui_st.label.warn;
+        editor_format_limit_reason(next.lvl, next.flags, ui_set(lbl));
+    }
+}
+
+static bool editor_render_hi_entity(
+        const struct editor_render_ctx *ctx, map_id layer_id, map_id id)
+{
+    return ctx->hi.active &&
+        (ctx->hi.has_sel ? session_is_selected(id) : (layer_id == ctx->lvl->active_layer));
+}
+
+static void editor_render_ribbon_mesh(
+        const struct editor_render_ctx *ctx,
+        const struct mesh *mesh,
+        struct assets_tex tex,
+        struct rgba tint,
+        struct rgba untextured_default,
+        bool draw_hi)
+{
+    if (!mesh || !mesh->elems.len) return;
+    struct rgba col = (tex.tex == 0 && rgba_eq(tint, rgba_white()))
+        ? untextured_default : tint;
+    render_mesh(ctx->layers.base, mesh, (struct render_mesh_opts) {
+        .color = col, .tex = tex.tex, .edge_aa = true, .area = ctx->world_proj,
+    });
+
+    if (draw_hi && ctx->hi.tint.a > 0) {
+        struct rgba hcol = editor_compose_hi_alpha(ctx->hi.tint, tint.a);
+        if (hcol.a > 0) {
+            render_mesh(ctx->layers.hi, mesh, (struct render_mesh_opts) {
+                .color = hcol,
+                .tex = tex.tex,
+                .edge_aa = true,
+                .alpha_mask = (tex.tex != 0),
+                .area = ctx->world_proj,
+            });
+        }
+    }
+}
+
+
+// -----------------------------------------------------------------------------
+// entity renderers (path, wall, portal)
+// -----------------------------------------------------------------------------
+
+static void editor_render_portal_one(
+        const struct editor_render_ctx *ctx,
+        const struct map_portal *ptl,
+        const struct map_wall *opt_host,
+        const struct map_curve_flat *opt_host_flat,
+        bool hi_entity)
+{
+    struct map_asset_ref pick_ref = {0};
+    const struct map_asset_ref *eff_ref = nullptr;
+    editor_resolve_entity_asset(ptl->id, &ptl->asset, &pick_ref, &eff_ref);
+
+    struct assets_tex tex = editor_ent_tex(eff_ref);
+    struct map_portal eff = *ptl;
+    eff.asset = *eff_ref;
+    if (!eff.asset.w && tex.w) eff.asset.w = tex.w;
+    if (!eff.asset.h && tex.h) eff.asset.h = tex.h;
+
+    struct map_portal_pose pose = {0};
+    if (!map_portal_pose_eval(&eff, opt_host, opt_host_flat, &pose)) {
+        map_asset_ref_free(&pick_ref);
+        return;
+    }
+
+    struct rect dst = editor_world_quad_rect(pose.center, pose.width, pose.thickness, ctx->ppc);
+
+    if (tex.tex != 0) {
+        render_tex(ctx->layers.base, tex.tex, dst, (struct render_tex_opts) {
+            .tint = rgba_white(),
+            .uv = tex.uv,
+            .angle = (float) pose.angle,
+            .flip_y = ptl->flipped,
+        });
+    }
+    else {
+        render_rect(ctx->layers.base, dst, (struct render_rect_opts) {
+            .fill = editor_untex_portal_col,
+            .stroke = ui_st.border.strong,
+            .stroke_width = 1.5f,
+            .radius = 2.0f,
+            .angle = (float) pose.angle,
+        });
+    }
+
+    if (ctx->draw_overlays && hi_entity && ctx->hi.tint.a > 0) {
+        if (tex.tex != 0) {
+            render_tex(ctx->layers.hi, tex.tex, dst, (struct render_tex_opts) {
+                .tint = ctx->hi.tint,
+                .uv = tex.uv,
+                .angle = (float) pose.angle,
+                .flip_y = ptl->flipped,
+                .alpha_mask = true,
+            });
+        }
+        else {
+            render_rect(ctx->layers.hi, dst, (struct render_rect_opts) {
+                .fill = ctx->hi.tint,
+                .radius = 2.0f,
+                .angle = (float) pose.angle,
+            });
+        }
+    }
+
+    bool selected = ctx->draw_overlays && ptl->id && session_is_selected(ptl->id);
+    if (selected) {
+        render_rect(ctx->layers.ov, dst, (struct render_rect_opts) {
+            .stroke = ui_st.accent.fg,
+            .stroke_width = 1.5f,
+            .radius = 2.0f,
+            .angle = (float) pose.angle,
+        });
+    }
+
+    if (ctx->draw_overlays && (selected || session_tool() == session_tool_portal)) {
+        struct rgba bcol = (ptl->light.state == map_portal_open)
+            ? ui_st.status.ok
+            : ((ptl->light.state == map_portal_window) ? ui_st.accent.fg : ui_st.fg.muted);
+        struct pos sc = editor_world_to_screen(pose.center);
+        unit bw = locus_max((unit) 12, dst.w / 2);
+        unit bh = 4;
+        struct rect br = make_rect(sc.x - bw / 2, sc.y - bh / 2, bw, bh);
+        render_rect(ctx->layers.ov, br, (struct render_rect_opts) {
+            .fill = bcol,
+            .stroke = ui_st.bg.canvas,
+            .stroke_width = 1.0f,
+            .radius = 2.0f,
+            .angle = (float) pose.angle,
+        });
+    }
+
+    map_asset_ref_free(&pick_ref);
+}
+
+static void editor_render_path_item(
+        const struct editor_render_ctx *ctx, const struct map_path *path, bool hi_entity)
+{
+    struct editor_mesh_entry *e = editor_ensure_entity_entry(ctx->ed, ctx->m, path->id, ctx->tol);
+    if (!e || !e->mesh.elems.len) return;
+
+    struct map_asset_ref pick_ref = {0};
+    const struct map_asset_ref *eff_ref = nullptr;
+    editor_resolve_entity_asset(path->id, &path->asset, &pick_ref, &eff_ref);
+
+    struct map_path eff = *path;
+    eff.asset = *eff_ref;
+
+    double pad = map_path_width(&eff) * locus_max(path->miter_limit, 1.0);
+    if (!bbox_empty(ctx->vis_world) &&
+        !bbox_intersects(bbox_pad(e->flat.bounds, pad), ctx->vis_world))
+    {
+        map_asset_ref_free(&pick_ref);
+        return;
+    }
+
+    struct assets_tex tex = editor_ent_tex(eff_ref);
+    editor_render_ribbon_mesh(
+            ctx, &e->mesh, tex, path->tint, editor_untex_path_col,
+            ctx->draw_overlays && hi_entity);
+
+    if (ctx->draw_overlays && session_is_selected(path->id) &&
+        path->id != ctx->ed->curve_edit_entity)
+    {
+        editor_draw_flat_centerline(
+                ctx->layers.ov, ctx->layers.ov, &e->flat, &e->flat, ui_st.accent.fg, 1.5f);
+    }
+
+    map_asset_ref_free(&pick_ref);
+}
+
+static void editor_render_wall_caps(
+        const struct editor_render_ctx *ctx,
+        const struct map_wall *wall,
+        const struct map_asset_ref *cap_ref,
+        struct assets_tex cap_tex,
+        const map_wall_cap_arr *caps,
+        bool draw_hi)
+{
+    if (!wall->end_cap.enabled || cap_tex.tex == 0 || !caps->len) return;
+    bool flip_v = wall->flip;
+    struct rgba hcol = (draw_hi && ctx->hi.tint.a > 0)
+        ? editor_compose_hi_alpha(ctx->hi.tint, wall->tint.a) : rgba_nil();
+
+    for (size_t i = 0; i < caps->len; ++i) {
+        struct rect dst = editor_cap_rect(wall, cap_ref, cap_tex, caps->v[i], ctx->ppc);
+        // Start caps rotate by +pi to face -t0; flip_y preserves cross-wall V parity.
+        bool cap_flip_y = flip_v ^ caps->v[i].start_cap;
+        render_tex(ctx->layers.base, cap_tex.tex, dst, (struct render_tex_opts) {
+            .tint = wall->tint,
+            .uv = cap_tex.uv,
+            .angle = (float) caps->v[i].angle,
+            .flip_y = cap_flip_y,
+        });
+        if (hcol.a > 0) {
+            render_tex(ctx->layers.hi, cap_tex.tex, dst, (struct render_tex_opts) {
+                .tint = hcol,
+                .uv = cap_tex.uv,
+                .angle = (float) caps->v[i].angle,
+                .flip_y = cap_flip_y,
+                .alpha_mask = true,
+            });
+        }
+    }
+}
+
+static void editor_render_wall_item(
+        const struct editor_render_ctx *ctx, const struct map_wall *wall, map_id layer_id)
+{
+    struct map_asset_ref pick_ref = {0};
+    struct map_asset_ref pick_cap = {0};
+    const struct map_asset_ref *eff_ref = nullptr;
+    editor_resolve_entity_asset(wall->id, &wall->asset, &pick_ref, &eff_ref);
+
+    const struct map_asset_ref *eff_cap = &wall->end_cap.asset;
+    if (eff_ref == &pick_ref && pick_ref.asset_id != wall->asset.asset_id) {
+        if (pick_ref.asset_id) (void) session_resolve_wall_end(pick_ref.asset_id, &pick_cap);
+        eff_cap = &pick_cap;
+    }
+
+    locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
+    map_wall_portals_collect(ctx->m, wall->id, &anchored);
+
+    struct map_wall eff = *wall;
+    eff.asset = *eff_ref;
+
+    struct editor_mesh_entry *e = editor_ensure_entity_entry(ctx->ed, ctx->m, wall->id, ctx->tol);
+
+    double pad = map_wall_thickness(&eff) * locus_max(wall->miter_limit, 1.0) + 1.0;
+    bool vis = !e || bbox_empty(ctx->vis_world) ||
+               bbox_intersects(bbox_pad(e->flat.bounds, pad), ctx->vis_world);
+
+    // When Portal tool previews a wall-cutting portal on this host, suppress the
+    // uncut wall geometry so the portal preview's split wall does not double-draw.
+    bool suppress_wall = (wall->id == ctx->ed->preview_wall_id);
+    if (e && vis && !suppress_wall) {
+        struct assets_tex tex = editor_ent_tex(eff_ref);
+        struct assets_tex cap_tex = editor_ent_tex(eff_cap);
+        bool hi_wall = ctx->draw_overlays && editor_render_hi_entity(ctx, layer_id, wall->id);
+
+        editor_render_ribbon_mesh(
+                ctx, &e->mesh, tex, wall->tint, editor_untex_wall_col, hi_wall);
+        editor_render_wall_caps(ctx, &eff, eff_cap, cap_tex, &e->caps, hi_wall);
+
+        if (ctx->draw_overlays && session_is_selected(wall->id) &&
+            wall->id != ctx->ed->curve_edit_entity)
+        {
+            editor_draw_flat_centerline(
+                    ctx->layers.ov, ctx->layers.ov, &e->flat, &e->flat, ui_st.accent.fg, 1.5f);
+        }
+    }
+
+    const struct map_curve_flat *host_flat = e ? &e->flat : nullptr;
+    for (size_t pi = 0; pi < anchored.len; ++pi) {
+        const struct map_portal *ptl = anchored.v[pi];
+        if (!vis && !bbox_empty(ctx->vis_world)) {
+            double ppad = fmax(map_portal_width(ptl), 1.0);
+            struct bbox pb = map_portal_bounds(ptl, &eff);
+            if (!bbox_empty(pb) && !bbox_intersects(bbox_pad(pb, ppad), ctx->vis_world))
+                continue;
+        }
+        bool hi_ptl = editor_render_hi_entity(ctx, layer_id, ptl->id);
+        editor_render_portal_one(ctx, ptl, &eff, host_flat, hi_ptl);
+    }
+
+    map_asset_ref_free(&pick_ref);
+    map_asset_ref_free(&pick_cap);
+}
+
+void editor_render_entities(const struct editor_render_ctx *ctx)
+{
+    if (!ctx || !ctx->ed || !ctx->m || !ctx->lvl) return;
+
+    struct editor_render_ctx rc = *ctx;
+    rc.ed->cache.frame++;
+    rc.ppc = editor_px_per_cell();
+    rc.tol = editor_curve_tol(rc.ppc);
+    rc.world_proj = editor_world_proj(rc.area);
+    rc.hi.active = rc.draw_overlays && session_highlight_active();
+    rc.hi.has_sel = session_select_count() > 0;
+    rc.hi.tint = rc.hi.active ? session_highlight_tint() : rgba_nil();
+
+    for (size_t li = 0; li < rc.lvl->layers.len; ++li) {
+        const struct map_layer *layer = &rc.lvl->layers.v[li];
+        if (!layer->visible) continue;
+
+        for (size_t ii = 0; ii < layer->items.len; ++ii) {
+            map_id id = layer->items.v[ii];
+            enum map_kind kind = map_id_kind(id);
+            bool hi_ent = editor_render_hi_entity(&rc, layer->id, id);
+
+            if (kind == map_kind_path) {
+                const struct map_path *p = map_path_get_c(rc.m, id);
+                if (p) editor_render_path_item(&rc, p, hi_ent);
+            }
+            else if (kind == map_kind_wall) {
+                const struct map_wall *w = map_wall_get_c(rc.m, id);
+                if (w) editor_render_wall_item(&rc, w, layer->id);
+            }
+            else if (kind == map_kind_portal) {
+                const struct map_portal *ptl = map_portal_get_c(rc.m, id);
+                if (!ptl) continue;
+                if (!bbox_empty(rc.vis_world)) {
+                    double pad = fmax(map_portal_width(ptl), 1.0);
+                    struct bbox pb = map_portal_bounds(ptl, nullptr);
+                    if (!bbox_empty(pb) && !bbox_intersects(bbox_pad(pb, pad), rc.vis_world))
+                        continue;
+                }
+                editor_render_portal_one(&rc, ptl, nullptr, nullptr, hi_ent);
+            }
+        }
+    }
+}
+
+
+// -----------------------------------------------------------------------------
+// tool preview helpers
+// -----------------------------------------------------------------------------
+
+static struct editor_render_ctx editor_preview_render_ctx(render_layer base)
+{
+    double ppc = editor_px_per_cell();
+    return (struct editor_render_ctx) {
+        .world_proj = editor_world_proj(editor_canvas_rect()),
+        .ppc = ppc,
+        .tol = editor_curve_tol(ppc),
+        .layers = { .base = base, .hi = base, .ov = base },
+    };
+}
+
+void editor_draw_path_preview(
+        render_layer base, const struct map_path *path, bool self_intersect_hi,
+        struct map_curve_flat *opt_flat)
+{
+    if (!path || !map_path_valid(path)) return;
+
+    struct editor_render_ctx ctx = editor_preview_render_ctx(base);
+    locus_cleanup(mesh_free) struct mesh mesh = {0};
+    locus_cleanup(map_curve_flat_free) struct map_curve_flat flat = {0};
+    if (!map_path_build_mesh(path, ctx.tol, &mesh, &flat)) return;
+
+    editor_render_ribbon_mesh(
+            &ctx, &mesh, editor_ent_tex(&path->asset), path->tint,
+            editor_untex_path_col, false);
+
+    if (self_intersect_hi && !opt_flat && flat.limit.level != path_limit_ok)
+        editor_draw_flat_limits(base + 1, &flat, &flat);
+
+    if (opt_flat) {
+        map_curve_flat_free(opt_flat);
+        *opt_flat = flat;
+        flat = (struct map_curve_flat) {0};
+    }
+}
+
+void editor_draw_wall_preview(
+        render_layer base, const struct map_wall *wall,
+        const struct map_portal *const *anchored, size_t n,
+        struct map_curve_flat *opt_flat)
+{
+    if (!wall || !map_wall_valid(wall)) return;
+
+    struct editor_render_ctx ctx = editor_preview_render_ctx(base);
+    locus_cleanup(mesh_free) struct mesh mesh = {0};
+    locus_cleanup(arr_cleanup) map_wall_cap_arr caps = {0};
+    locus_cleanup(map_curve_flat_free) struct map_curve_flat flat = {0};
+    if (!map_wall_build_split(wall, anchored, n, ctx.tol, &mesh, &caps, opt_flat ? &flat : nullptr))
+        return;
+
+    editor_render_ribbon_mesh(
+            &ctx, &mesh, editor_ent_tex(&wall->asset), wall->tint,
+            editor_untex_wall_col, false);
+
+    struct assets_tex cap_tex = editor_ent_tex(&wall->end_cap.asset);
+    editor_render_wall_caps(&ctx, wall, &wall->end_cap.asset, cap_tex, &caps, false);
+
+    if (opt_flat) {
+        map_curve_flat_free(opt_flat);
+        *opt_flat = flat;
+        flat = (struct map_curve_flat) {0};
+    }
+}
+
+void editor_draw_portal_preview(
+        render_layer base, const struct map_portal *ptl, const struct map_wall *opt_host)
+{
+    if (!ptl || !map_portal_valid(ptl)) return;
+    struct editor_render_ctx ctx = editor_preview_render_ctx(base);
+    editor_render_portal_one(&ctx, ptl, opt_host, nullptr, false);
+}

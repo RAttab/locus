@@ -41,8 +41,9 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "editor.object" = { label = "Object", kind = "mode", parent = "editor" }
 "editor.text"   = { label = "Text",   kind = "mode", parent = "editor" }
 "editor.light"  = { label = "Light",  kind = "mode", parent = "editor" }
-"editor.ruler"  = { label = "Ruler",  kind = "mode", parent = "editor" }
-"editor.pick"   = { label = "Asset Picker", kind = "mode", parent = "editor" }
+"editor.ruler"      = { label = "Ruler",        kind = "mode", parent = "editor" }
+"editor.curve_edit" = { label = "Edit Curve",   kind = "mode", parent = "editor" }
+"editor.pick"       = { label = "Asset Picker", kind = "mode", parent = "editor" }
 
 [cmds.global]
 "file.new"       = { label = "New Map",              category = "File", icon = "file_new",  fixed = true, shortcut = "Ctrl+N" }
@@ -58,7 +59,8 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "view.assets"    = { label = "Toggle Assets",        category = "View", icon = "assets",    kind = "toggle", shortcut = "X" }
 "view.showcase"  = { label = "Toggle Showcase",      category = "View", icon = "showcase",  kind = "toggle" }
 "view.light"     = { label = "Toggle Lighting",      category = "View", icon = "light",     kind = "toggle" }
-"help.shortcuts" = { label = "Shortcuts & Controls", category = "Help", icon = "info",      fixed = true, shortcut = "?" }
+"help.shortcuts"   = { label = "Shortcuts & Controls", category = "Help",  icon = "info",     fixed = true, shortcut = "?" }
+"debug.screenshot" = { label = "Debug Screenshot",     category = "Debug", icon = "info",     fixed = true, shortcut = "F12" }
 
 [cmds.editor]
 "view.map"          = { label = "Toggle Map Drawer",     category = "View",     icon = "map",       kind = "toggle", shortcut = "M" }
@@ -91,19 +93,24 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "editor.zoom_out"      = { label = "Zoom Out",               category = "Viewport", icon = "zoom_out",  repeat = true, shortcut = "-" }
 "editor.zoom_fit"      = { label = "Zoom to Fit",            category = "Viewport", icon = "zoom_fit",  shortcut = "Ctrl+0" }
 "editor.zoom_100"      = { label = "Zoom 100%",              category = "Viewport", icon = "zoom_fit",  shortcut = "Ctrl+1" }
-"editor.toggle_snap"   = { label = "Toggle Grid Snap",       category = "Viewport", icon = "snap",      kind = "toggle", shortcut = ";" }
-"editor.toggle_grid"   = { label = "Toggle Grid",            category = "Viewport", icon = "grid",      kind = "toggle", shortcut = "G" }
-"editor.toggle_light"  = { label = "Toggle Lighting",        category = "Viewport", icon = "sun",       kind = "toggle" }
-"editor.toggle_ruler"  = { label = "Toggle Ruler",           category = "Viewport", icon = "ruler",     kind = "toggle", shortcut = "U" }
-"editor.toggle_coords" = { label = "Toggle Cursor Coords",   category = "Viewport", icon = "crosshair", kind = "toggle" }
-"editor.toggle_hi"     = { label = "Toggle Highlight Layer", category = "Viewport", icon = "focus",     kind = "toggle" }
+"editor.toggle_snap"   = { label = "Toggle Grid Snap",                category = "Viewport", icon = "snap",      kind = "toggle", shortcut = ";" }
+"editor.toggle_grid"   = { label = "Toggle Grid",                     category = "Viewport", icon = "grid",      kind = "toggle", shortcut = "G" }
+"editor.toggle_light"  = { label = "Toggle Lighting",                 category = "Viewport", icon = "sun",       kind = "toggle", shortcut = "Shift+L" }
+"editor.toggle_ruler"  = { label = "Toggle Ruler",                    category = "Viewport", icon = "ruler",     kind = "toggle", shortcut = "U" }
+"editor.toggle_coords" = { label = "Toggle Cursor Coords",            category = "Viewport", icon = "crosshair", kind = "toggle", shortcut = "Shift+C" }
+"editor.toggle_hi"     = { label = "Toggle Highlight Selection/Layer", category = "Viewport", icon = "focus",    kind = "toggle", shortcut = "Shift+H" }
 
 "editor.hint_pan"      = { label = "Pan Canvas",             category = "Viewport", icon = "pan",       kind = "hint", hint = "{key_space}+{mouse_left:Drag} / {mouse_right:Drag}" }
 "editor.hint_zoom"     = { label = "Zoom to Cursor",         category = "Viewport", icon = "zoom_in",   kind = "hint", hint = "Ctrl+{mouse_wheel}: Zoom" }
 
 [cmds."editor.select"]
-"select.hint_pick" = { label = "Select / Box Select", kind = "hint", icon = "select", hint = "{mouse_left} / {mouse_left:Drag}: Select · {key_shift}+{mouse_left}: Multi-Select" }
-"select.hint_move" = { label = "Nudge / Transform",   kind = "hint", icon = "move",   hint = "{mouse_wheel}: Zoom · {key_arrows}: Nudge" }
+"select.search"     = { label = "Focus Objects Search",        icon = "search", shortcut = "Ctrl+F" }
+"select.select_all" = { label = "Select All Visible",          icon = "select", shortcut = "Ctrl+A" }
+"select.delete"     = { label = "Delete Selection",            icon = "trash",  shortcut = "Delete" }
+"select.cancel"     = { label = "Clear Selection / Exit Edit", icon = "close",  shortcut = "Escape" }
+"select.hint_pick"  = { label = "Select / Box Select", kind = "hint", icon = "select", hint = "{mouse_left} / {mouse_left:Drag}: Select · {key_shift}+{mouse_left}: Multi-Select" }
+"select.hint_edit"  = { label = "Edit Path / Wall",    kind = "hint", icon = "curve",  hint = "{mouse_left:2×}: Edit Path/Wall · Del: Delete" }
+"select.hint_move"  = { label = "Nudge / Transform",   kind = "hint", icon = "move",   hint = "{mouse_wheel}: Zoom · {key_arrows}: Nudge" }
 
 [cmds."editor.area"]
 "area.hint_draw" = { label = "Draw Area",   kind = "hint", icon = "polygon",    hint = "{mouse_left} / {mouse_left:Drag}: Draw · {key_shift}: Snap" }
@@ -114,16 +121,26 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "brush.hint_size"  = { label = "Brush Settings", kind = "hint", icon = "brush", hint = "{mouse_wheel}: Size · {key_shift}: Soft · Alt: Strength" }
 
 [cmds."editor.path"]
+"path.flip"        = { label = "Toggle Flip",        kind = "toggle", icon = "flip_h",  shortcut = "F" }
+"path.closed"      = { label = "Toggle Closed",      kind = "toggle", icon = "polygon", shortcut = "C" }
+"path.auto_smooth" = { label = "Toggle Auto-Smooth", kind = "toggle", icon = "curve",   shortcut = "S" }
 "path.hint_draw"   = { label = "Draw Path",   kind = "hint", icon = "curve", hint = "{mouse_left}: Point · {mouse_left:Drag}: Curve" }
 "path.hint_finish" = { label = "Finish Path", kind = "hint", icon = "check", hint = "{key_enter} / {mouse_left:2×}: Finish · Esc: Cancel · {mouse_wheel}: Zoom" }
 
 [cmds."editor.wall"]
-"wall.hint_draw"   = { label = "Draw Wall",   kind = "hint", icon = "wall",  hint = "{mouse_left}: Corner · {key_shift}: Snap" }
+"wall.flip"        = { label = "Toggle Flip",        kind = "toggle", icon = "flip_h",  shortcut = "F" }
+"wall.end_caps"    = { label = "Toggle End Caps",    kind = "toggle", icon = "wall",    shortcut = "E" }
+"wall.closed"      = { label = "Toggle Closed",      kind = "toggle", icon = "polygon", shortcut = "C" }
+"wall.auto_smooth" = { label = "Toggle Auto-Smooth", kind = "toggle", icon = "curve",   shortcut = "S" }
+"wall.hint_draw"   = { label = "Draw Wall",   kind = "hint", icon = "wall",  hint = "{mouse_left}: Corner · {mouse_left:Drag}: Curve · {key_shift}: Snap" }
 "wall.hint_finish" = { label = "Finish Wall", kind = "hint", icon = "check", hint = "{key_enter} / {mouse_left:2×}: Finish · Esc: Cancel · {mouse_wheel}: Zoom" }
 
 [cmds."editor.portal"]
-"portal.hint_place" = { label = "Place Portal", kind = "hint", icon = "door",   hint = "{mouse_left}: Place on Wall · {mouse_left:Drag}: Width" }
-"portal.hint_flip"  = { label = "Flip Portal",  kind = "hint", icon = "flip_h", hint = "{mouse_wheel}: Rotate/Variant" }
+"portal.flip"       = { label = "Toggle Flip",          kind = "toggle", icon = "flip_h", shortcut = "F" }
+"portal.cut_wall"   = { label = "Toggle Cut Wall",      kind = "toggle", icon = "wall",   shortcut = "C" }
+"portal.snap_walls" = { label = "Toggle Snap to Walls", kind = "toggle", icon = "snap",   shortcut = "S" }
+"portal.hint_place" = { label = "Place Portal",  kind = "hint", icon = "door",   hint = "{mouse_left}: Snap to Wall · {mouse_left:Drag}: Width · Alt: Freestanding" }
+"portal.hint_flip"  = { label = "Adjust Portal", kind = "hint", icon = "rotate", hint = "{mouse_wheel}: Rotate/Flip · Alt+{mouse_wheel}: Scale" }
 
 [cmds."editor.object"]
 "object.hint_place" = { label = "Place Object",  kind = "hint", icon = "stamp",  hint = "{mouse_left}: Place · {mouse_left:Drag}: Rotate/Scale" }
@@ -141,19 +158,23 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "ruler.cancel"    = { label = "Exit Ruler",       icon = "ruler", shortcut = "Escape" }
 "ruler.hint_drag" = { label = "Measure Distance", icon = "ruler", kind = "hint", hint = "{mouse_left:Drag}: Measure · {key_shift}: Snap · Esc: Exit" }
 
+[cmds."editor.curve_edit"]
+"curve_edit.hint_pts"   = { label = "Edit Points & Edges", kind = "hint", icon = "curve", hint = "{mouse_left:2×}: Add Point (Edge) · {mouse_left:Drag}: Move / Bend · Del: Remove Point / Bezier" }
+"curve_edit.hint_curve" = { label = "Smooth / Straighten", kind = "hint", icon = "curve", hint = "{mouse_left:2×}: Smooth (Point) · {mouse_left:2×}: Straighten (Mid) · Esc: Done" }
+
 [cmds."editor.pick"]
 "pick.apply"  = { label = "Apply Asset", icon = "check",  shortcut = "Return" }
 "pick.cancel" = { label = "Cancel Pick", icon = "close",  shortcut = "Escape" }
 "pick.hint"   = { label = "Pick Asset",  icon = "assets", kind = "hint", hint = "{mouse_left} / {key_arrows}: Preview · {key_enter} / {mouse_left:2×}: Apply · Esc: Cancel" }
 
 [cmds.scene]
-"scene.search" = { label = "Focus Outliner Search", icon = "search", shortcut = "Ctrl+F" }
+"scene.search" = { label = "Focus Layer Filter", icon = "search", shortcut = "Ctrl+F" }
 
 [cmds.assets]
 "assets.search"    = { label = "Focus Search",      icon = "search",   shortcut = "Ctrl+F" }
 "assets.libraries" = { label = "Libraries & Packs", icon = "settings" }
 "assets.rescan"    = { label = "Rescan Libraries",  icon = "refresh",  shortcut = "F5" }
-"assets.favorite"  = { label = "Toggle Favorite",   kind = "toggle", icon = "star", shortcut = "F" }
+"assets.favorite"  = { label = "Toggle Favorite",   kind = "toggle", icon = "star", shortcut = "Shift+F" }
 
 [cmds.light]
 "light.sun"        = { label = "Toggle Sunlight",           kind = "toggle", icon = "sun",        shortcut = "1" }

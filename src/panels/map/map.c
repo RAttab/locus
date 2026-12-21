@@ -61,8 +61,8 @@ static bool panels_map_read_resize(
     test.h = (uint32_t) nh;
     uint32_t px_w = 0, px_h = 0;
     if (!map_grid_valid(&test) || !map_grid_pixel_dim(&test, &px_w, &px_h)) {
-        double dw = round(((double) test.w * (double) test.ppi) * test.cell_in);
-        double dh = round(((double) test.h * (double) test.ppi) * test.cell_in);
+        double dw = round(((double) test.w * (double) test.ppi) * test.cell.in);
+        double dh = round(((double) test.h * (double) test.ppi) * test.cell.in);
         const char *msg = (isfinite(dw) && isfinite(dh) && (dw < 1.0 || dh < 1.0))
             ? "Pixel size < 1"
             : "Pixel size exceeds 32768";
@@ -115,10 +115,10 @@ static void panels_map_sync_state(struct panels_map *mp, bool force_inputs)
     if (!ui_color_is_open(&mp->ui.grid_color))
         ui_color_set(&mp->ui.grid_color, g->color);
 
-    (void) ui_dropdown_select(&mp->ui.snap_div, (uint64_t) g->snap_div);
-    ui_checkbox_set_checked(&mp->ui.hex_center, (g->hex_snap & map_hex_snap_center) != 0);
-    ui_checkbox_set_checked(&mp->ui.hex_vertex, (g->hex_snap & map_hex_snap_vertex) != 0);
-    ui_checkbox_set_checked(&mp->ui.hex_edge,   (g->hex_snap & map_hex_snap_edge) != 0);
+    (void) ui_dropdown_select(&mp->ui.snap_div, (uint64_t) g->snap.div);
+    ui_checkbox_set_checked(&mp->ui.hex_center, (g->snap.hex & map_hex_snap_center) != 0);
+    ui_checkbox_set_checked(&mp->ui.hex_vertex, (g->snap.hex & map_hex_snap_vertex) != 0);
+    ui_checkbox_set_checked(&mp->ui.hex_edge,   (g->snap.hex & map_hex_snap_edge) != 0);
 
     bool is_sq = (g->kind == map_grid_square);
     ui_node_visible(&mp->ui.panel->layout, mp->node_snap_sq, is_sq);
@@ -142,11 +142,11 @@ static void panels_map_save_current_as_preset(struct panels_map *mp, const struc
         return;
     }
 
-    enum map_size_mode mode = (fabs(m->grid.cell_in - 1.0) > 1e-6 || m->grid.ppi >= 150U)
+    enum map_size_mode mode = (fabs(m->grid.cell.in - 1.0) > 1e-6 || m->grid.ppi >= 150U)
         ? map_size_print : map_size_grid;
     locus_cleanup(map_preset_def_free) struct map_preset_def def =
         map_preset_def_from_grid(name, &m->grid, mode);
-    def.paper_unit = mp->grid_form.paper_unit;
+    def.paper.unit = mp->grid_form.paper_unit;
     if (!session_upsert_preset(&def)) {
         chrome_log(st_warn, "Unable to save preset");
         return;
@@ -230,7 +230,7 @@ static void panels_map_event_grid_form(struct panels_map *mp, const struct map *
         double scale = 0.0;
         if (ui_input_get_f64(&gf->ui.cell_scale, &scale) && f64_is_pos(scale)) {
             struct map_grid g = m->grid;
-            g.cell_scale = scale;
+            g.cell.scale = scale;
             (void) session_set_grid_props(&g, panels_map_ckey_scale);
         }
     }
@@ -239,7 +239,7 @@ static void panels_map_event_grid_form(struct panels_map *mp, const struct map *
         bool committed = false;
         if (panels_grid_form_get_cell_in(gf, &cin)) {
             struct map_grid test = m->grid;
-            test.cell_in = cin;
+            test.cell.in = cin;
             if (panels_map_grid_dim_ok(&test)) {
                 if (fev & panels_grid_ev_discrete) session_coalesce_break();
                 (void) session_set_grid_props(
@@ -304,7 +304,7 @@ static void panels_map_event_display(struct panels_map *mp, const struct map *m)
         uint64_t id = ui_dropdown_selected(&mp->ui.snap_div);
         if (id == map_snap_full || id == map_snap_half || id == map_snap_quarter) {
             g = m->grid;
-            g.snap_div = (enum map_snap_div) id;
+            g.snap.div = (enum map_snap_div) id;
             (void) session_set_grid_props(&g, 0);
         }
     }
@@ -319,7 +319,7 @@ static void panels_map_event_display(struct panels_map *mp, const struct map *m)
         if (ui_checkbox_checked(&mp->ui.hex_vertex)) snap |= map_hex_snap_vertex;
         if (ui_checkbox_checked(&mp->ui.hex_edge))   snap |= map_hex_snap_edge;
         g = m->grid;
-        g.hex_snap = snap;
+        g.snap.hex = snap;
         (void) session_set_grid_props(&g, 0);
     }
 }

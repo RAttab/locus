@@ -93,9 +93,11 @@ static struct str scan_wall_base(struct str stem, bool is_end)
 {
     static const struct str end_sufs[] = { str_lit("_wall_end"), str_lit("_end") };
     static const struct str wall_sufs[] = { str_lit("_wall") };
-    return is_end
-        ? scan_strip_base_ci(stem, end_sufs, array_len(end_sufs))
-        : scan_strip_base_ci(stem, wall_sufs, array_len(wall_sufs));
+    if (is_end) {
+        struct str base = scan_strip_base_ci(stem, end_sufs, array_len(end_sufs));
+        return scan_strip_base_ci(base, wall_sufs, array_len(wall_sufs));
+    }
+    return scan_strip_base_ci(stem, wall_sufs, array_len(wall_sufs));
 }
 
 static void scan_link_walls(struct scan_link_ctx *lc)

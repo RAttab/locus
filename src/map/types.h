@@ -11,6 +11,7 @@
 // -----------------------------------------------------------------------------
 
 typedef uint64_t map_id;
+typedef arr(map_id) map_id_arr;
 constexpr map_id map_id_nil = 0;
 constexpr uint64_t map_id_seq_mask = (1ULL << 56) - 1;
 constexpr size_t map_name_max = 128;
@@ -18,6 +19,11 @@ constexpr size_t map_name_max = 128;
 [[nodiscard]] static inline bool map_valid_name(struct str name)
 {
     return name.len > 0 && name.len <= map_name_max && !str_has_char(name, '\0');
+}
+
+[[nodiscard]] static inline bool map_valid_opt_name(struct str name)
+{
+    return name.len <= map_name_max && !str_has_char(name, '\0');
 }
 
 enum map_kind : uint8_t
@@ -72,6 +78,27 @@ struct map_asset_ref
     uint32_t w, h;
 };
 
+// Canonical asset authoring density (Dungeondraft standard: 256 px = 1 grid cell),
+// decoupled from map print GridPPI so print resolution changes never rescale art.
+constexpr double map_asset_ppc = 256.0;
+constexpr double map_path_fallback_width = 0.5;
+constexpr double map_wall_fallback_thickness = 0.25;
+constexpr double map_portal_fallback_width = 1.0;
+constexpr double map_portal_fallback_depth = 0.25;
+
+[[nodiscard]] static inline double map_asset_natural_dim(uint32_t px, double fallback)
+{
+    return (px > 0) ? ((double) px / map_asset_ppc) : fallback;
+}
+
+[[nodiscard]] static inline double map_asset_tile_len(
+        const struct map_asset_ref *asset, double width, double scale)
+{
+    if (asset && asset->w > 0 && asset->h > 0)
+        return ((double) asset->w / map_asset_ppc) * scale;
+    return width;
+}
+
 [[nodiscard]] static inline uint64_t map_asset_uri_id(struct str uri)
 {
     return uri.len ? (uint64_t) str_hash_key(uri) : 0ULL;
@@ -81,3 +108,13 @@ void map_asset_ref_set(struct map_asset_ref *, struct str uri, uint32_t w, uint3
 void map_asset_ref_copy(struct map_asset_ref *dst, const struct map_asset_ref *src);
 void map_asset_ref_clear(struct map_asset_ref *);
 void map_asset_ref_free(struct map_asset_ref *);
+[[nodiscard]] bool map_asset_ref_eq(
+        const struct map_asset_ref *, const struct map_asset_ref *);
+
+[[nodiscard]] static inline bool map_asset_ref_valid(const struct map_asset_ref *ref)
+{
+    if (!ref) return false;
+    struct str uri = strbuf_str(&ref->uri);
+    if (str_has_char(uri, '\0')) return false;
+    return ref->asset_id == map_asset_uri_id(uri);
+}

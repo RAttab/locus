@@ -36,6 +36,11 @@ struct ui_tile_grid_ops
 {
     bool (*tile_at)(void *ctx, size_t index, struct ui_tile *out);
     size_t (*index_of)(void *ctx, uint64_t id); // Optional (SIZE_MAX if absent)
+    // Optional custom preview renderer (returns true if handled; otherwise default
+    // texture/placeholder). May draw on layer_bg, layer_fg, and layer_fg + 1.
+    bool (*render_preview)(
+            void *ctx, render_layer layer_bg, render_layer layer_fg,
+            struct rect box, const struct ui_tile *tile);
 };
 
 struct ui_tile_grid_opts
@@ -43,6 +48,7 @@ struct ui_tile_grid_opts
     const struct ui_tile_grid_ops *ops;
     void *ctx;
     unit tile_size; // 0 -> style->tile_sz
+    bool wide;      // Full-width strip rows (1 col, height max(tile_size / 2, 32)) for strip assets
     bool show_labels;
     const struct ui_tile_grid_style *style;
     const char *id;
@@ -59,6 +65,7 @@ struct ui_tile_grid
     size_t count;
     size_t cols;
     unit tile_size;
+    bool wide;
     bool show_labels;
 
     uint64_t selected;
@@ -67,6 +74,7 @@ struct ui_tile_grid
     uint64_t context_id;
     uint64_t context_press_id;
     float load_progress; // < 0: hidden; 0..1: thin top-edge background loading bar
+    bool clicked;
     bool activated;
 };
 
@@ -78,11 +86,13 @@ void ui_tile_grid_free(struct ui_tile_grid *);
 
 void ui_tile_grid_set_count(struct ui_tile_grid *, size_t count);
 void ui_tile_grid_set_tile_size(struct ui_tile_grid *, unit tile_size);
+void ui_tile_grid_set_wide(struct ui_tile_grid *, bool wide);
 void ui_tile_grid_set_progress(struct ui_tile_grid *, float frac);
 
 void ui_tile_grid_deselect(struct ui_tile_grid *);
 bool ui_tile_grid_select(struct ui_tile_grid *, uint64_t id);
 uint64_t ui_tile_grid_selected(const struct ui_tile_grid *);
+bool ui_tile_grid_clicked(const struct ui_tile_grid *);
 bool ui_tile_grid_activated(const struct ui_tile_grid *);
 uint64_t ui_tile_grid_context_id(const struct ui_tile_grid *);
 uint64_t ui_tile_grid_hovered(const struct ui_tile_grid *, struct rect *rect_out);

@@ -18,39 +18,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Curves — Direct Handles, Paths, Walls & Portals
-
-- **`[design]` Unified curve editing, wall perspective flag & portal splitting (`map` / `assets` / `chrome`)**:
-  - Spec `map/curve` (vertices, live corner fillets, midpoint arc bulges,
-    quad/cubic Beziers, Catmull-Rom mode, self-intersection flagging),
-    persisted Top-down vs. Perspective wall asset flags in `assets.cfg`, and
-    non-destructive portal wall-splitting + light-state (`Closed`/`Open`/`Window`)
-    contracts.
-- **`[neon]` Direct curve engine & universal `Select` tool (`map/curve`, `editor`)**:
-  - Implement `src/map/curve.{h,c}` (flattening via `geom/curve`, live
-    fillets, self-intersection detection, handle hit-testing), shared on-canvas
-    direct curve manipulation, and **`Select` (`V`)** (pick, marquee
-    multi-select, drag move, double-click node edit, inspector dispatch).
-- **`[neon]` Standalone `Path` (`P`) tool & renderer (`map/path`, `editor`)**:
-  - Implement direct textured paths (`path` assets, width, texture scale,
-    `left`/`center`/`right` alignment, independent `none`/`fade`/`triangle`
-    endings) with live draw preview and Left Drawer inspector.
-- **`[neon]` Standalone `Wall` (`W`) tool & renderer (`map/wall`, `assets`, `editor`)**:
-  - Persist Top-down vs. Perspective default wall flags in `assets.cfg`; hide
-    `asset_flag_wall_end` companion assets from the Assets browser query/grid
-    (consuming them automatically via `asset_link_wall_end` so wall end caps do
-    not clutter the wall list); implement direct walls (`wall` assets,
-    thickness, side flip, Infinite vs. Layer height, `Opaque`/`Translucent`/
-    `None` light modes, automatic `asset_link_wall_end` endpoint caps,
-    miter-limit beveling on sharp turns).
-- **`[neon]` Non-destructive `Portal` (`D`) tool (`map/portal`, `editor`)**:
-  - Implement `portal`-filtered placement snapping onto standalone and Area
-    walls with live non-destructive geometry & shadow-occluder splitting (heals
-    on move/resize/delete), optional freestanding placement, flip, and
-    `Closed`/`Open`/`Window` light states.
-
----
-
 ## Areas — Abstract Multi-Ring Areas & Live Extrusions
 
 - **`[design]` Parametric Area model & live extrusion pipeline (`map/area`)**:
@@ -67,8 +34,12 @@ the stage section when empty). Tasks are tagged by execution tier (see
 - **`[neon]` `Area` (`A`) tool & extrusion inspector (`editor`)**:
   - Implement context-smart `Area` UX (`S`/`E`/`L`/`F` shapes, `Shift+Drag`
     Union, `Alt+Drag` Subtract, `Esc` deselect, immediate live handles),
-    Left Drawer extrusion list & per-operation inspector, and `Scene` Outliner
-    integration.
+    Left Drawer extrusion list & per-operation inspector, and `Select` (`V`)
+    `Objects` tree integration.
+  - Add a visual stress-corpus capture script
+    (`test/chrome/captures/area_stress.cfg`, verified via `make visual`)
+    exercising multi-ring holes, Union/Subtract/Intersect corner cases, curved
+    perimeters with live floor/wall/path/portal extrusions, and dense scatter.
 
 ---
 
@@ -89,6 +60,10 @@ the stage section when empty). Tasks are tagged by execution tier (see
   - Implement dual-ring Radius/Hardness cursor, `Wheel`/`Shift+Wheel`/
     `Alt+Wheel` controls, `Alt+Drag` erase, auto-filtered `floor` Assets, and
     Left Drawer brush controls.
+  - Add a visual stress-corpus capture script
+    (`test/chrome/captures/brush_stress.cfg`, verified via `make visual`)
+    exercising stacked terrain layers, chunk boundaries, extreme
+    radius/softness/strength/noise-edge blends, and erase/smooth transitions.
 
 ---
 
@@ -113,6 +88,11 @@ the stage section when empty). Tasks are tagged by execution tier (see
     (`/usr/share/fonts`, `/usr/local/share/fonts`, `~/.local/share/fonts`,
     `~/.fonts`), and implement `Text` authoring (world-space size, rotation,
     alignment, color, SDF halo, optional box, non-print GM layer support).
+  - Add a visual stress-corpus capture script
+    (`test/chrome/captures/props_stress.cfg`, verified via `make visual`)
+    covering red-channel recoloring edge cases, extreme Object
+    scales/rotations/flips, grouped/prefab stamps, and rotated/multiline/haloed
+    Text at `1x` & `2x`.
 
 ---
 
@@ -131,6 +111,11 @@ the stage section when empty). Tasks are tagged by execution tier (see
     Heights` sliders) plus the on-canvas gizmo (ground crosshair `⊕`,
     radius/core rings, cone aim/spread handles, vertical elevation stem & bulb
     `⊙` with `z` badge, `Wheel`/`Shift+Wheel`/`Alt+Wheel` scrubbing).
+  - Add a visual stress-corpus capture script
+    (`test/chrome/captures/lighting_stress.cfg`, verified via `make visual`)
+    covering multi-layer height occlusion, `roof_mask` interiors,
+    opaque/translucent walls, open/closed/window portals, grazing shadows,
+    light cookies, and overlapping colored lights.
 
 ---
 
@@ -141,19 +126,28 @@ the stage section when empty). Tasks are tagged by execution tier (see
     IEEE-754 floats, base64 lossless WebP `R8` masks, canonical asset URIs +
     cached `(w, h)` non-destructive missing-pack placeholders, and optional
     deduplicated `(embedded-assets ...)` payload table for portable maps),
-    `~/.locus/locus.cfg` `(session ...)` form, `~/.locus/autosave/` crash
-    recovery, and multi-sheet print tiling.
-- **`[neon]` Atomic `.locus` save/load, embedded-asset fallback & missing-asset resilience (`map/io`)**:
+    unifying map serialization with the `F12` debug dump in
+    [`src/chrome/debug_dump.c`](../src/chrome/debug_dump.c) so only one map
+    serializer is maintained, plus `~/.locus/locus.cfg` `(session ...)` form,
+    `~/.locus/autosave/` crash recovery, and multi-sheet print tiling.
+- **`[neon]` Atomic `.locus` save/load, embedded-asset fallback & missing-asset resilience (`map/io`, `chrome`)**:
   - Implement `src/map/io.{h,c}` using `utils/config` +
     `file_write_atomic()`, loading embedded asset payloads automatically as a
     map-scoped fallback when local packs are absent, non-destructive missing-
     pack placeholders + Scene warnings, and cross-OS float round-trip +
     `map_io_fuzz` tests.
+  - Hijack/replace the map and entity dump in `chrome_workspace_debug_dump()`
+    ([`src/chrome/debug_dump.c`](../src/chrome/debug_dump.c)) with the `map/io`
+    `.locus` serializer (retaining only transient camera/tool-draft/mesh
+    diagnostics on top) so `F12` dumps reuse the single canonical map
+    serialization path.
 - **`[neon]` Exact session restore, autosave & script `(load)` (`chrome`, `locus`)**:
-  - Persist & restore last map, camera, level/layer, active tool/options,
-    drawer states, and status toggles in `~/.locus/locus.cfg` via
-    `config_splice_form()`, add `~/.locus/autosave/` crash recovery prompt, and
-    wire `(load "<path>")` in [`src/chrome/script.c`](../src/chrome/script.c).
+  - Persist & restore closing workspace and UI state (last map, viewport,
+    active map/tool context and options, panel/drawer layout & geometry, and
+    status toggles) in `~/.locus/locus.cfg` via `config_splice_form()` so
+    reopening resumes with zero setup, add `~/.locus/autosave/` crash recovery
+    prompt, and wire `(load "<path>")` in
+    [`src/chrome/script.c`](../src/chrome/script.c).
 - **`[neon]` `Export` (`Ctrl+E`) — tiled print images & portable `.locus` maps (`map/export`, `chrome`)**:
   - Implement offscreen `render_target` export for single or batch-all levels
     (PNG/WebP/JPEG at map or override `GridPPI` and physical cell size `1.0"` /
@@ -166,6 +160,35 @@ the stage section when empty). Tasks are tagged by execution tier (see
     every asset used in the map (including companion `wall_end` caps and light
     cookies) into an embedded self-contained `.locus` file for preservation and
     transfer.
+
+---
+
+## Guides — Non-Print Alignment Guides & Symmetry
+
+- **`[design]` Non-print guide model, snapping & mirror symmetry (`map/guide`, `session`, `editor`)**:
+  - Spec map-level non-printed guide primitives (horizontal/vertical/angled
+    infinite lines, segments, circles/arcs, and map-center / cell-center
+    markers) excluded from print/image export and lighting, stored per-map or
+    per-level with visibility/lock/snap toggles.
+  - Spec guide snapping (intersections, axes, midpoints, radial angles) and
+    symmetry/mirror mode (mirroring strokes, curves, walls, portals, objects,
+    and transforms across one or more active guide axes, plus radial symmetry
+    around a center marker).
+- **`[neon]` Guide storage, persistence & snap queries (`map/guide`, `session/guides`)**:
+  - Implement `src/map/guide.{h,c}`, undoable guide CRUD in
+    `src/session/guides.c`, `.locus` save/load support, and world-space guide
+    snap queries integrated with [`src/editor/canvas.c`](../src/editor/canvas.c)
+    and unit tests.
+- **`[neon]` `Guides` tool, map-center helpers & live symmetry mirroring (`editor`, `chrome`)**:
+  - Add the `Guides` tool & canvas overlay (quick map-center crosshairs,
+    draggable H/V/angled alignment lines, color/label/lock controls, and status
+    bar visibility/snap toggle), plus live mirror/symmetry previews and
+    mirrored commits across drawing and placement tools.
+  - Add a visual stress-corpus capture script
+    (`test/chrome/captures/guides_stress.cfg`, verified via `make visual`)
+    covering map-center markers, angled/intersecting alignment lines, guide
+    snapping readouts, and mirrored curve/wall/portal/object previews at `1x`
+    & `2x`.
 
 ---
 

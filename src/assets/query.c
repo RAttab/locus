@@ -290,6 +290,7 @@ static bool query_eval_entry(
 {
     const struct assets_entry_rec *e = &cat->entries.v[entry_ix];
     if (assets_catalog_pack_disabled(cat, e->pack_ix)) return false;
+    if (!opts->include_wall_ends && (e->flags & asset_flag_wall_end)) return false;
     if (opts->kind != asset_kind_nil && e->kind != opts->kind) return false;
     if (pack_mask && !bits_test(pack_mask, e->pack_ix)) return false;
     if (opts->colorable_only && !(e->flags & asset_flag_colorable)) return false;
@@ -374,12 +375,14 @@ static int query_hit_cmp(const void *a_raw, const void *b_raw, void *ctx_raw)
     return (a->ix > b->ix) - (a->ix < b->ix);
 }
 
-static uint32_t query_count_active(const struct assets_catalog *cat)
+static uint32_t query_count_active(const struct assets_catalog *cat, bool include_wall_ends)
 {
     uint32_t active = 0;
     for (uint32_t i = 0; i < cat->entries.len; ++i) {
-        if (!assets_catalog_pack_disabled(cat, cat->entries.v[i].pack_ix))
-            active++;
+        const struct assets_entry_rec *e = &cat->entries.v[i];
+        if (assets_catalog_pack_disabled(cat, e->pack_ix)) continue;
+        if (!include_wall_ends && (e->flags & asset_flag_wall_end)) continue;
+        active++;
     }
     return active;
 }
@@ -531,7 +534,8 @@ void assets_catalog_query(
     arr_clear(&out->indices);
     arr_clear(&out->ids);
     htable_clear(&out->id_to_pos);
-    out->total_active = (cat && cat->entries.len) ? query_count_active(cat) : 0U;
+    out->total_active = (cat && cat->entries.len)
+        ? query_count_active(cat, opts.include_wall_ends) : 0U;
 
     locus_cleanup(arr_cleanup) query_hit_arr hits = {0};
     if (!query_run_pipeline(cat, cfg, &opts, &hits)) return;

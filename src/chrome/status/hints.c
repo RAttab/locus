@@ -162,6 +162,12 @@ static size_t chrome_status_collect_hints(struct chrome_status_hint_item *out, b
         *picking_out = false;
     }
 
+    if (ui_scope_is_active(chrome_scope_editor_curve_edit)) {
+        chrome_status_hint_push_cmd(chrome_cmd_curve_edit_hint_pts, out, &n_items);
+        chrome_status_hint_push_cmd(chrome_cmd_curve_edit_hint_curve, out, &n_items);
+        if (n_items > 0) return n_items;
+    }
+
     ui_cmd_t cmds[chrome_status_hint_cap] = {0};
     size_t n_cmds = ui_cmd_active_hints(cmds, array_len(cmds));
     for (size_t i = 0; i < n_cmds && n_items < chrome_status_hint_item_cap; ++i)

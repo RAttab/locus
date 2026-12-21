@@ -32,6 +32,8 @@ static struct
     struct hist_tree *hist;
     struct map_preset_cfg presets;
     map_layer_def_arr default_layers;
+    struct map_prefs_cfg prefs;
+    map_id_arr sel;
 
     enum session_tool tool;
 
@@ -53,13 +55,17 @@ static struct
     {
         struct assets_db *db;
         uint32_t last_db_gen;
-        enum session_assets_ctx assets_ctx;
-        enum asset_kind assets_default_kind;
-        asset_id selected_asset;
+        enum session_assets_ctx ctx;
+        enum asset_kind default_kind;
+        asset_id selected;
 
         struct
         {
+            enum session_pick_kind kind;
+            uint64_t gen;
             map_id level_id;
+            enum asset_kind ent_kind;
+            map_id_arr entity_ids;
             asset_id asset_id;
             struct strbuf uri;
             struct strbuf name;
@@ -68,7 +74,7 @@ static struct
             double scale;
             struct rgba tint;
             bool has_asset;
-        } bg_pick;
+        } pick;
     } assets;
 } sess = {0};
 
@@ -79,6 +85,47 @@ static void session_restore_tool_assets_ctx(void);
 // -----------------------------------------------------------------------------
 // internal helpers
 // -----------------------------------------------------------------------------
+
+static_assert(map_prefs_gpu_cache_min_mb == assets_gpu_canvas_min_mb);
+static_assert(map_prefs_gpu_cache_def_mb == assets_gpu_canvas_def_mb);
+static_assert(map_prefs_gpu_cache_max_mb == assets_gpu_canvas_max_mb);
+
+static uint32_t session_clamp_gpu_mb(uint64_t mb)
+{
+    return (uint32_t) locus_bound(
+            mb, (uint64_t) map_prefs_gpu_cache_min_mb,
+            (uint64_t) map_prefs_gpu_cache_max_mb);
+}
+
+static void session_sync_gpu_budget(void)
+{
+    if (!sess.assets.db) return;
+    assets_db_set_canvas_budget(
+            sess.assets.db, (size_t) sess.prefs.gpu_cache_mb * 1024ULL * 1024ULL);
+}
+
+static bool session_entity_on_active_level(map_id id)
+{
+    if (!sess.map || !id) return false;
+    map_id layer_id = map_entity_layer_id(sess.map, id);
+    if (!layer_id) return false;
+    const struct map_level *lvl = nullptr;
+    if (!map_layer_c(sess.map, layer_id, &lvl)) return false;
+    return lvl && lvl->id == sess.map->active_level;
+}
+
+static bool session_prune_selection_internal(void)
+{
+    size_t write_ix = 0;
+    for (size_t i = 0; i < sess.sel.len; ++i) {
+        map_id id = sess.sel.v[i];
+        if (session_entity_on_active_level(id))
+            sess.sel.v[write_ix++] = id;
+    }
+    if (write_ix == sess.sel.len) return false;
+    sess.sel.len = write_ix;
+    return true;
+}
 
 static bool session_resolve_cfg_path(struct strbuf *out)
 {
@@ -95,15 +142,33 @@ static void session_load_cfg(void)
 {
     map_preset_cfg_default(&sess.presets);
     map_layer_cfg_default(&sess.default_layers);
+    map_prefs_cfg_default(&sess.prefs);
 
     locus_cleanup(strbuf_free) struct strbuf cfg_path = {0};
     if (session_resolve_cfg_path(&cfg_path)) {
-        (void) map_preset_cfg_load(&sess.presets, strbuf_str(&cfg_path));
-        (void) map_layer_cfg_load(&sess.default_layers, strbuf_str(&cfg_path));
+        struct str path = strbuf_str(&cfg_path);
+        (void) map_preset_cfg_load(&sess.presets, path);
+        (void) map_layer_cfg_load(&sess.default_layers, path);
+        (void) map_prefs_cfg_load(&sess.prefs, path);
     }
 }
 
-static bool session_save_cfg_forms(struct str presets_form, struct str layers_form)
+static bool session_splice_cfg3(
+        struct str path, struct str base,
+        struct str presets_form, struct str layers_form, struct str prefs_form,
+        struct strbuf *out)
+{
+    locus_cleanup(strbuf_free) struct strbuf b1 = {0};
+    locus_cleanup(strbuf_free) struct strbuf b2 = {0};
+    return config_splice_form_mem(path, base, str_lit("map-presets"), presets_form, &b1)
+        && config_splice_form_mem(
+                path, strbuf_str(&b1), str_lit("default-layers"), layers_form, &b2)
+        && config_splice_form_mem(
+                path, strbuf_str(&b2), str_lit("prefs"), prefs_form, out);
+}
+
+static bool session_save_cfg_forms(
+        struct str presets_form, struct str layers_form, struct str prefs_form)
 {
     locus_cleanup(strbuf_free) struct strbuf cfg_path = {0};
     if (!session_resolve_cfg_path(&cfg_path)) return true;
@@ -119,16 +184,10 @@ static bool session_save_cfg_forms(struct str presets_form, struct str layers_fo
     bool exists = false;
     if (!file_stat_regular(path, &exists)) return false;
 
-    locus_cleanup(strbuf_free) struct strbuf mid_buf = {0};
     locus_cleanup(strbuf_free) struct strbuf final_buf = {0};
     if (!exists) {
-        if (!config_splice_form_mem(
-                    path, str_nil(), str_lit("map-presets"), presets_form, &mid_buf) ||
-            !config_splice_form_mem(
-                    path, strbuf_str(&mid_buf), str_lit("default-layers"), layers_form, &final_buf))
-        {
+        if (!session_splice_cfg3(path, str_nil(), presets_form, layers_form, prefs_form, &final_buf))
             return false;
-        }
         if (!final_buf.len) return true;
 
         struct str parent = path_parent(path);
@@ -145,9 +204,7 @@ static bool session_save_cfg_forms(struct str presets_form, struct str layers_fo
         }
 
         struct str cur = mfile_str(mf);
-        bool ok = config_splice_form_mem(path, cur, str_lit("map-presets"), presets_form, &mid_buf) &&
-            config_splice_form_mem(
-                    path, strbuf_str(&mid_buf), str_lit("default-layers"), layers_form, &final_buf);
+        bool ok = session_splice_cfg3(path, cur, presets_form, layers_form, prefs_form, &final_buf);
         bool unchanged = ok && str_eq(cur, strbuf_str(&final_buf));
         mfile_close(&mf);
         if (!ok) return false;
@@ -165,9 +222,12 @@ static bool session_save_cfg(void)
 {
     locus_cleanup(strbuf_free) struct strbuf presets_form = {0};
     locus_cleanup(strbuf_free) struct strbuf layers_form = {0};
+    locus_cleanup(strbuf_free) struct strbuf prefs_form = {0};
     if (!map_preset_cfg_save_mem(&sess.presets, &presets_form)) return false;
     if (!map_layer_cfg_save_mem(&sess.default_layers, &layers_form)) return false;
-    return session_save_cfg_forms(strbuf_str(&presets_form), strbuf_str(&layers_form));
+    if (!map_prefs_cfg_save_mem(&sess.prefs, &prefs_form)) return false;
+    return session_save_cfg_forms(
+            strbuf_str(&presets_form), strbuf_str(&layers_form), strbuf_str(&prefs_form));
 }
 
 static struct map *session_alloc_default_map(void)
@@ -201,7 +261,12 @@ static void session_apply_reset_map(struct map *owned, bool emit_change)
         | session_topic_history
         | session_topic_viewport;
 
-    if (sess.assets.bg_pick.level_id) {
+    if (sess.sel.len > 0) {
+        arr_clear(&sess.sel);
+        topics |= session_topic_selection;
+    }
+
+    if (sess.assets.pick.kind != session_pick_nil) {
         session_pick_clear();
         session_restore_tool_assets_ctx();
         topics |= session_topic_pick | session_topic_assets;
@@ -237,6 +302,7 @@ void session_init(struct session_opts opts)
 
     sess.assets.db = assets_db_alloc(opts.assets);
     assert(sess.assets.db);
+    session_sync_gpu_budget();
     sess.assets.last_db_gen = assets_db_gen(sess.assets.db);
     if (opts.scan_async) assets_db_scan_async(sess.assets.db);
 }
@@ -246,9 +312,11 @@ void session_close(void)
     if (!sess.init) return;
 
     assets_db_free(sess.assets.db);
-    strbuf_free(&sess.assets.bg_pick.uri);
-    strbuf_free(&sess.assets.bg_pick.name);
-    strbuf_free(&sess.assets.bg_pick.target_label);
+    arr_free(&sess.assets.pick.entity_ids);
+    strbuf_free(&sess.assets.pick.uri);
+    strbuf_free(&sess.assets.pick.name);
+    strbuf_free(&sess.assets.pick.target_label);
+    arr_free(&sess.sel);
     hist_free(sess.hist);
     map_free(sess.map);
     map_preset_cfg_free(&sess.presets);
@@ -295,7 +363,7 @@ void session_set_tool(enum session_tool tool)
         sess.toggles.ruler = false;
         topics |= session_topic_viewport;
     }
-    if (sess.assets.bg_pick.level_id) {
+    if (sess.assets.pick.kind != session_pick_nil) {
         session_pick_clear();
         topics |= session_topic_pick;
     }
@@ -326,6 +394,9 @@ struct hist_tree *session_hist(void)      { return sess.hist; }
 bool session_dirty(void)                  { return sess.hist && hist_is_dirty(sess.hist); }
 enum map_unit_system session_unit_system(void) { return sess.presets.units; }
 const struct map_preset_cfg *session_presets(void) { return &sess.presets; }
+const struct map_prefs_cfg *session_prefs(void) { return &sess.prefs; }
+struct rgba session_highlight_tint(void)  { return sess.prefs.highlight_tint; }
+uint32_t session_gpu_cache_mb(void)       { return sess.prefs.gpu_cache_mb; }
 const map_layer_def_arr *session_default_layers(void) { return &sess.default_layers; }
 
 void session_reset_map(struct map *owned)
@@ -337,11 +408,20 @@ void session_reset_map(struct map *owned)
 void session_set_cfg_path(struct str path)
 {
     assert(sess.init);
+    struct map_prefs_cfg prev_prefs = sess.prefs;
     strbuf_set(&sess.cfg_path, path);
     session_load_cfg();
+    session_sync_gpu_budget();
     if (sess.map)
         map_layer_def_arr_copy(&sess.map->default_layers, &sess.default_layers);
-    session_emit(session_topic_presets);
+
+    uint32_t topics = session_topic_presets;
+    if (!rgba_eq(prev_prefs.highlight_tint, sess.prefs.highlight_tint) ||
+        prev_prefs.gpu_cache_mb != sess.prefs.gpu_cache_mb)
+    {
+        topics |= session_topic_viewport;
+    }
+    session_emit(topics);
 }
 
 bool session_upsert_preset(const struct map_preset_def *def)
@@ -355,20 +435,29 @@ bool session_upsert_preset(const struct map_preset_def *def)
 }
 
 bool session_apply_prefs(
-        const struct map_preset_cfg *presets, const map_layer_def_arr *default_layers)
+        const struct map_preset_cfg *presets, const map_layer_def_arr *default_layers,
+        const struct map_prefs_cfg *prefs)
 {
     assert(sess.init);
     if (!presets || !default_layers) return false;
+
+    struct map_prefs_cfg next_prefs = prefs ? *prefs : sess.prefs;
+    next_prefs.gpu_cache_mb = session_clamp_gpu_mb(next_prefs.gpu_cache_mb);
 
     locus_cleanup(map_layer_def_arr_free) map_layer_def_arr norm_layers = {0};
     map_layer_def_arr_copy(&norm_layers, default_layers);
 
     locus_cleanup(strbuf_free) struct strbuf presets_form = {0};
     locus_cleanup(strbuf_free) struct strbuf layers_form = {0};
+    locus_cleanup(strbuf_free) struct strbuf prefs_form = {0};
     if (!map_preset_cfg_save_mem(presets, &presets_form)) return false;
     if (!map_layer_cfg_save_mem(&norm_layers, &layers_form)) return false;
-    if (!session_save_cfg_forms(strbuf_str(&presets_form), strbuf_str(&layers_form)))
+    if (!map_prefs_cfg_save_mem(&next_prefs, &prefs_form)) return false;
+    if (!session_save_cfg_forms(
+            strbuf_str(&presets_form), strbuf_str(&layers_form), strbuf_str(&prefs_form)))
+    {
         return false;
+    }
 
     map_preset_cfg_copy(&sess.presets, presets);
     map_layer_def_arr_free(&sess.default_layers);
@@ -376,8 +465,10 @@ bool session_apply_prefs(
     norm_layers = (map_layer_def_arr) {0};
     if (sess.map)
         map_layer_def_arr_copy(&sess.map->default_layers, &sess.default_layers);
+    sess.prefs = next_prefs;
+    session_sync_gpu_budget();
 
-    session_emit(session_topic_presets);
+    session_emit(session_topic_presets | session_topic_viewport);
     return true;
 }
 

@@ -913,6 +913,87 @@ static void t_color_deactivate_clears_hex_focus(void)
 }
 
 
+static void t_color_popover_reticle_and_units_gl(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(360, 420),
+        .no_msaa = true,
+    })));
+    ui_init();
+
+    // V = 1.0, R = 255, A = 255: exercises top-edge SV reticle (unclipped) and
+    // 3-digit RGBA sliders showing their "R"/"G"/"B"/"A" unit suffixes.
+    struct ui_color c = ui_color(
+            .value = make_rgba(0xFF, 0xC6, 0x76, 0xFF),
+            .alpha = true,
+            .show_hex = true);
+    c.w.r = make_rect(12, 12, c.w.size.w, c.w.size.h);
+    color_click_swatch(&c);
+    require(expect(ui_color_is_open(&c)));
+
+    struct rect pop = ui_color_popover_rect();
+    const struct ui_color_style *s = c.s;
+    unit sv_x = pop.x + s->pop_pad.w;
+    unit sv_y = pop.y + s->pop_pad.h;
+    unit ret_x = sv_x + (unit) lround((double) c.hsv.s * (double) s->pop_sv_w);
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(360, 420),
+    });
+    require_not_null(rt);
+    render_target_begin(rt, rgba_black());
+    ui_color_render(&c);
+    ui_overlay_render();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image img = render_target_read(rt);
+    require(!image_is_nil(img));
+
+    // 1. Reticle ring must extend unclipped into the top popover padding above lo.sv.y.
+    struct rgba pop_bg = s->pop_bg;
+    bool reticle_above_sv = false;
+    for (unit dy = 2; dy <= 5; ++dy) {
+        for (unit dx = -3; dx <= 3; ++dx) {
+            struct rgba px = *image_at(&img, (uint32_t) (ret_x + dx), (uint32_t) (sv_y - dy));
+            if (abs((int) px.r - (int) pop_bg.r) > 25 ||
+                abs((int) px.g - (int) pop_bg.g) > 25 ||
+                abs((int) px.b - (int) pop_bg.b) > 25) {
+                reticle_above_sv = true;
+            }
+        }
+    }
+    expect(reticle_above_sv);
+
+    // 2. R slider (255) must render its right-aligned "R" unit glyph inside its inner right half.
+    unit hue_y = sv_y + s->pop_sv_h + ui_gap_md;
+    unit alpha_y = hue_y + s->pop_bar_h + ui_gap_md;
+    unit row_y = alpha_y + s->pop_bar_h + ui_gap_md;
+    unit sl_y = row_y + s->swatch_sz + ui_gap_md;
+    unit sl_w = (s->pop_sv_w - 3 * ui_gap_sm) / 4;
+    unit unit_x0 = sv_x + sl_w - ui_st.slider.pad.w - 9;
+    unit unit_x1 = sv_x + sl_w - ui_st.slider.pad.w;
+    bool unit_glyph_drawn = false;
+    struct rgba fill_bg = ui_st.slider.fill;
+    for (unit y = sl_y + 4; y < sl_y + ui_row_h - 4; ++y) {
+        for (unit x = unit_x0; x < unit_x1; ++x) {
+            struct rgba px = *image_at(&img, (uint32_t) x, (uint32_t) y);
+            if (abs((int) px.r - (int) fill_bg.r) > 25 ||
+                abs((int) px.g - (int) fill_bg.g) > 25 ||
+                abs((int) px.b - (int) fill_bg.b) > 25) {
+                unit_glyph_drawn = true;
+            }
+        }
+    }
+    expect(unit_glyph_drawn);
+
+    render_target_free(rt);
+    ui_color_close();
+    ui_color_free(&c);
+    ui_close();
+    engine_close();
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -926,5 +1007,6 @@ static const struct test_case color_tests[] = {
     test_case(color_poll_and_popover_done),
     test_case(color_popover_escape_slider_no_stale_done),
     test_case(color_deactivate_clears_hex_focus),
+    test_case(color_popover_reticle_and_units_gl),
     test_fuzz_case(color_fuzz),
 };

@@ -23,16 +23,33 @@ struct map_grid map_grid_default(void)
         .kind = map_grid_square,
         .line = map_grid_line_solid,
         .unit = map_unit_ft,
-        .snap_div = map_snap_full,
-        .hex_snap = map_hex_snap_all,
+        .snap = { .div = map_snap_full, .hex = map_hex_snap_all },
         .visible = true,
         .w = 20,
         .h = 20,
         .ppi = map_grid_default_ppi,
-        .cell_in = map_grid_default_cell_in,
-        .cell_scale = map_grid_default_cell_scale,
+        .cell = {
+            .in = map_grid_default_cell_in,
+            .scale = map_grid_default_cell_scale,
+        },
         .color = make_rgba(0xE6, 0xEA, 0xF2, 0x40),
     };
+}
+
+bool map_grid_eq(const struct map_grid *a, const struct map_grid *b)
+{
+    assert(a && b);
+    return a->kind == b->kind
+        && a->line == b->line
+        && a->unit == b->unit
+        && a->snap.div == b->snap.div
+        && a->snap.hex == b->snap.hex
+        && a->visible == b->visible
+        && a->w == b->w && a->h == b->h
+        && a->ppi == b->ppi
+        && a->cell.in == b->cell.in
+        && a->cell.scale == b->cell.scale
+        && rgba_eq(a->color, b->color);
 }
 
 bool map_grid_valid(const struct map_grid *g)
@@ -41,18 +58,18 @@ bool map_grid_valid(const struct map_grid *g)
     if (g->kind >= map_grid_kind_len) return false;
     if (g->line >= map_grid_line_len) return false;
     if (g->unit >= map_unit_len) return false;
-    if (g->snap_div != map_snap_full &&
-        g->snap_div != map_snap_half &&
-        g->snap_div != map_snap_quarter)
+    if (g->snap.div != map_snap_full &&
+        g->snap.div != map_snap_half &&
+        g->snap.div != map_snap_quarter)
     {
         return false;
     }
-    if ((g->hex_snap & ~map_hex_snap_all) != 0) return false;
+    if ((g->snap.hex & ~map_hex_snap_all) != 0) return false;
     if (g->w < 1 || g->w > map_grid_max_dim) return false;
     if (g->h < 1 || g->h > map_grid_max_dim) return false;
     if (g->ppi < map_grid_min_ppi || g->ppi > map_grid_max_ppi) return false;
-    if (!f64_is_pos(g->cell_in)) return false;
-    if (!f64_is_pos(g->cell_scale)) return false;
+    if (!f64_is_pos(g->cell.in)) return false;
+    if (!f64_is_pos(g->cell.scale)) return false;
     return true;
 }
 
@@ -62,10 +79,10 @@ bool map_grid_pixel_dim(
     assert(g);
     if (out_w) *out_w = 0;
     if (out_h) *out_h = 0;
-    if (!g->w || !g->h || !g->ppi || !f64_is_pos(g->cell_in)) return false;
+    if (!g->w || !g->h || !g->ppi || !f64_is_pos(g->cell.in)) return false;
 
-    double dw = round(((double) g->w * (double) g->ppi) * g->cell_in);
-    double dh = round(((double) g->h * (double) g->ppi) * g->cell_in);
+    double dw = round(((double) g->w * (double) g->ppi) * g->cell.in);
+    double dh = round(((double) g->h * (double) g->ppi) * g->cell.in);
     if (!isfinite(dw) || !isfinite(dh)) return false;
     if (dw < 1.0 || dh < 1.0 ||
         dw > (double) image_dim_max || dh > (double) image_dim_max)
@@ -355,7 +372,7 @@ static void map_grid_snap_cand(
 
 static struct pt map_grid_snap_square(const struct map_grid *g, struct pt world)
 {
-    double div = (double) (g->snap_div ? g->snap_div : map_snap_full);
+    double div = (double) (g->snap.div ? g->snap.div : map_snap_full);
     double sx = world.x * div;
     double sy = world.y * div;
     double x = isfinite(sx) ? (round(sx) / div) : world.x;
@@ -373,24 +390,24 @@ struct pt map_grid_snap(const struct map_grid *g, struct pt world)
     assert(g);
     if (!pt_finite(world)) return world;
     if (g->kind == map_grid_square) return map_grid_snap_square(g, world);
-    if (g->hex_snap == map_hex_snap_nil) return world;
+    if (g->snap.hex == map_hex_snap_nil) return world;
 
     struct map_cell cell = map_grid_pt_to_cell(g, world);
     struct pt best = world;
     double best_d2 = INFINITY;
     bool have = false;
 
-    if (g->hex_snap & map_hex_snap_center)
+    if (g->snap.hex & map_hex_snap_center)
         map_grid_snap_cand(world, map_grid_cell_center(g, cell), &best, &best_d2, &have);
 
-    if (g->hex_snap & map_hex_snap_vertex) {
+    if (g->snap.hex & map_hex_snap_vertex) {
         struct pt verts[6] = {0};
         map_grid_hex_vertices(g, cell, verts);
         for (size_t i = 0; i < 6; ++i)
             map_grid_snap_cand(world, verts[i], &best, &best_d2, &have);
     }
 
-    if (g->hex_snap & map_hex_snap_edge) {
+    if (g->snap.hex & map_hex_snap_edge) {
         struct pt edges[6] = {0};
         map_grid_hex_edges(g, cell, edges);
         for (size_t i = 0; i < 6; ++i)

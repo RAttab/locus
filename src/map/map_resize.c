@@ -63,6 +63,21 @@ static void map_resize_fire_hooks(struct map *m, double dx, double dy)
         hooks[i].fn(m, dx, dy, hooks[i].ctx);
 }
 
+static void map_shift_level_entities(struct map_level *lvl, double dx, double dy)
+{
+    for (size_t i = 0; i < lvl->paths.len; ++i)
+        (void) map_curve_shift(&lvl->paths.v[i].curve, dx, dy);
+    for (size_t i = 0; i < lvl->walls.len; ++i)
+        (void) map_curve_shift(&lvl->walls.v[i].curve, dx, dy);
+
+    struct pt delta = make_pt(dx, dy);
+    for (size_t i = 0; i < lvl->portals.len; ++i) {
+        struct map_portal *ptl = &lvl->portals.v[i];
+        if (ptl->host.id == map_id_nil)
+            ptl->pos = pt_add(ptl->pos, delta);
+    }
+}
+
 static bool map_shift_all_levels(struct map *m, double dx, double dy)
 {
     for (size_t i = 0; i < m->levels.len; ++i) {
@@ -71,6 +86,8 @@ static bool map_shift_all_levels(struct map *m, double dx, double dy)
             (void) bvh_shift(&m->levels.v[j].spatial, -dx, -dy);
         return false;
     }
+    for (size_t i = 0; i < m->levels.len; ++i)
+        map_shift_level_entities(&m->levels.v[i], dx, dy);
     return true;
 }
 
@@ -107,16 +124,32 @@ struct map_resize_box
 };
 typedef arr(struct map_resize_box) map_resize_box_arr;
 
+struct map_resize_curve_snap
+{
+    map_id id;
+    struct { uint32_t off, len; } pt;
+    uint32_t seg_len;
+};
+
+struct map_resize_portal_snap
+{
+    map_id id;
+    struct pt pos;
+};
+
 struct map_resize_lvl
 {
     map_id level_id;
     map_resize_box_arr boxes;
+    arr(struct map_resize_curve_snap) curves;
+    arr(struct map_resize_portal_snap) portals;
+    pt_arr pts;
 };
 
 struct map_resize_cmd
 {
-    int32_t d_left, d_top, d_right, d_bottom;
-    uint32_t old_w, old_h;
+    struct { int32_t left, top, right, bottom; } delta;
+    struct { uint32_t w, h; } old;
     arr(struct map_resize_lvl) levels;
 };
 
@@ -124,7 +157,44 @@ static bool map_resize_cmd_apply(void *raw, void *doc)
 {
     struct map_resize_cmd *c = raw;
     return map_resize(
-            (struct map *) doc, c->d_left, c->d_top, c->d_right, c->d_bottom);
+            (struct map *) doc,
+            c->delta.left, c->delta.top, c->delta.right, c->delta.bottom);
+}
+
+static void map_resize_restore_level_snap(
+        struct map *m, struct map_level *lvl, const struct map_resize_lvl *snap)
+{
+    const map_resize_box_arr *boxes = &snap->boxes;
+    for (size_t j = 0; j < boxes->len; ++j) {
+        bvh_node node = boxes->v[j].node;
+        if (bvh_valid(&lvl->spatial, node) &&
+            bvh_val(&lvl->spatial, node) == boxes->v[j].val)
+        {
+            (void) bvh_update(&lvl->spatial, node, boxes->v[j].tight);
+        }
+    }
+
+    for (size_t j = 0; j < snap->curves.len; ++j) {
+        const struct map_resize_curve_snap *cs = &snap->curves.v[j];
+        struct map_curve *cv = map_entity_curve(m, cs->id);
+        if (!cv || cv->pts.len != cs->pt.len || cv->segs.len != cs->seg_len)
+            continue;
+
+        const struct pt *src = &snap->pts.v[cs->pt.off];
+        for (size_t k = 0; k < cs->pt.len; ++k)
+            cv->pts.v[k].pos = src[k];
+        const struct pt *seg_src = src + cs->pt.len;
+        for (size_t k = 0; k < cs->seg_len; ++k) {
+            cv->segs.v[k].c1 = seg_src[k * 2];
+            cv->segs.v[k].c2 = seg_src[k * 2 + 1];
+        }
+    }
+
+    for (size_t j = 0; j < snap->portals.len; ++j) {
+        struct map_portal *ptl = map_portal_get(m, snap->portals.v[j].id);
+        if (ptl && ptl->host.id == map_id_nil)
+            ptl->pos = snap->portals.v[j].pos;
+    }
 }
 
 static bool map_resize_cmd_revert(void *raw, void *doc)
@@ -133,32 +203,22 @@ static bool map_resize_cmd_revert(void *raw, void *doc)
     struct map *m = doc;
     assert(m);
 
-    if (c->d_left == 0 && c->d_top == 0) {
-        m->grid.w = c->old_w;
-        m->grid.h = c->old_h;
+    if (c->delta.left == 0 && c->delta.top == 0) {
+        m->grid.w = c->old.w;
+        m->grid.h = c->old.h;
         return true;
     }
 
-    double dx = (double) c->d_left;
-    double dy = (double) c->d_top;
+    double dx = (double) c->delta.left;
+    double dy = (double) c->delta.top;
     if (!map_shift_all_levels(m, -dx, -dy)) return false;
 
-    m->grid.w = c->old_w;
-    m->grid.h = c->old_h;
+    m->grid.w = c->old.w;
+    m->grid.h = c->old.h;
 
     for (size_t i = 0; i < c->levels.len; ++i) {
         struct map_level *lvl = map_level(m, c->levels.v[i].level_id);
-        if (!lvl) continue;
-
-        const map_resize_box_arr *boxes = &c->levels.v[i].boxes;
-        for (size_t j = 0; j < boxes->len; ++j) {
-            bvh_node node = boxes->v[j].node;
-            if (bvh_valid(&lvl->spatial, node) &&
-                bvh_val(&lvl->spatial, node) == boxes->v[j].val)
-            {
-                (void) bvh_update(&lvl->spatial, node, boxes->v[j].tight);
-            }
-        }
+        if (lvl) map_resize_restore_level_snap(m, lvl, &c->levels.v[i]);
     }
 
     map_resize_fire_hooks(m, -dx, -dy);
@@ -169,8 +229,12 @@ static void map_resize_cmd_free(void *raw)
 {
     struct map_resize_cmd *c = raw;
     if (!c) return;
-    for (size_t i = 0; i < c->levels.len; ++i)
+    for (size_t i = 0; i < c->levels.len; ++i) {
         arr_free(&c->levels.v[i].boxes);
+        arr_free(&c->levels.v[i].curves);
+        arr_free(&c->levels.v[i].portals);
+        arr_free(&c->levels.v[i].pts);
+    }
     arr_free(&c->levels);
     mem_free(c);
 }
@@ -179,8 +243,13 @@ static size_t map_resize_cmd_bytes(const void *raw)
 {
     const struct map_resize_cmd *c = raw;
     size_t total = sizeof(*c) + c->levels.cap * sizeof(c->levels.v[0]);
-    for (size_t i = 0; i < c->levels.len; ++i)
-        total += c->levels.v[i].boxes.cap * sizeof(c->levels.v[i].boxes.v[0]);
+    for (size_t i = 0; i < c->levels.len; ++i) {
+        const struct map_resize_lvl *l = &c->levels.v[i];
+        total += l->boxes.cap * sizeof(l->boxes.v[0]);
+        total += l->curves.cap * sizeof(l->curves.v[0]);
+        total += l->portals.cap * sizeof(l->portals.v[0]);
+        total += l->pts.cap * sizeof(l->pts.v[0]);
+    }
     return total;
 }
 
@@ -191,7 +260,25 @@ static const struct hist_ops map_resize_hist_ops = {
     .size_bytes = map_resize_cmd_bytes,
 };
 
-static struct map_resize_lvl map_resize_snapshot_bvh(const struct map_level *lvl)
+static void map_resize_snap_curve(
+        struct map_resize_lvl *snap, map_id id, const struct map_curve *cv)
+{
+    uint32_t off = (uint32_t) snap->pts.len;
+    arr_reserve(&snap->pts, snap->pts.len + cv->pts.len + cv->segs.len * 2);
+    for (size_t i = 0; i < cv->pts.len; ++i)
+        arr_push(&snap->pts, cv->pts.v[i].pos);
+    for (size_t i = 0; i < cv->segs.len; ++i) {
+        arr_push(&snap->pts, cv->segs.v[i].c1);
+        arr_push(&snap->pts, cv->segs.v[i].c2);
+    }
+    arr_push(&snap->curves, ((struct map_resize_curve_snap) {
+        .id = id,
+        .pt = { .off = off, .len = (uint32_t) cv->pts.len },
+        .seg_len = (uint32_t) cv->segs.len,
+    }));
+}
+
+static struct map_resize_lvl map_resize_snapshot_level(const struct map_level *lvl)
 {
     struct map_resize_lvl snap = { .level_id = lvl->id };
     arr_reserve(&snap.boxes, lvl->spatial.len);
@@ -202,6 +289,21 @@ static struct map_resize_lvl map_resize_snapshot_bvh(const struct map_level *lvl
             .node = (bvh_node) s,
             .val = nd->val,
             .tight = nd->tight,
+        }));
+    }
+
+    arr_reserve(&snap.curves, lvl->paths.len + lvl->walls.len);
+    for (size_t i = 0; i < lvl->paths.len; ++i)
+        map_resize_snap_curve(&snap, lvl->paths.v[i].id, &lvl->paths.v[i].curve);
+    for (size_t i = 0; i < lvl->walls.len; ++i)
+        map_resize_snap_curve(&snap, lvl->walls.v[i].id, &lvl->walls.v[i].curve);
+
+    for (size_t i = 0; i < lvl->portals.len; ++i) {
+        const struct map_portal *ptl = &lvl->portals.v[i];
+        if (ptl->host.id != map_id_nil) continue;
+        arr_push(&snap.portals, ((struct map_resize_portal_snap) {
+            .id = ptl->id,
+            .pos = ptl->pos,
         }));
     }
     return snap;
@@ -217,17 +319,13 @@ hist_id map_hist_resize(
         return hist_id_nil;
 
     struct map_resize_cmd *cmd = mem_alloc_t(cmd);
-    cmd->d_left = d_left;
-    cmd->d_top = d_top;
-    cmd->d_right = d_right;
-    cmd->d_bottom = d_bottom;
-    cmd->old_w = m->grid.w;
-    cmd->old_h = m->grid.h;
+    cmd->delta = (typeof(cmd->delta)) { d_left, d_top, d_right, d_bottom };
+    cmd->old = (typeof(cmd->old)) { m->grid.w, m->grid.h };
 
     if (d_left != 0 || d_top != 0) {
         arr_reserve(&cmd->levels, m->levels.len);
         for (size_t i = 0; i < m->levels.len; ++i)
-            arr_push(&cmd->levels, map_resize_snapshot_bvh(&m->levels.v[i]));
+            arr_push(&cmd->levels, map_resize_snapshot_level(&m->levels.v[i]));
     }
 
     if (!map_resize(m, d_left, d_top, d_right, d_bottom)) {

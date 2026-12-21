@@ -2,20 +2,23 @@
 
 // Vertex shader for indexed triangle meshes (render_mesh: triangles, complex
 // polygons with holes, and extruded curve ribbons).
-// Vertex attributes match struct gpu_mesh_vert (24 bytes) in render.c.
+// Vertex attributes match struct gpu_mesh_vert (28 bytes) in render.c.
 //
 // References:
+//   - algos/shaders.html for pipeline layout, packing, and projective v/edge.
 //   - IEC 61966-2-1:1999 for sRGB -> linear color decode in srgb_to_linear().
 
 layout(location = 0) in vec2 vs_pos;   // [px] pass-relative physical pixels (top-down)
-layout(location = 1) in vec2 vs_uv;    // [uv] world-tiled or curve arc-length UV
-layout(location = 2) in float vs_edge; // [-1..+1] ribbon cross-width coord (0 = center)
+layout(location = 1) in vec2 vs_uv;    // [uv] world-tiled or curve arc-length UV (arrives pre-multiplied: v * q when proj_v)
+layout(location = 2) in float vs_edge; // [-1..+1] ribbon cross-width coord (arrives pre-multiplied: edge * q when proj_v)
 layout(location = 3) in uint vs_rgba;  // packed sRGB RGBA8 (rgba_pack)
+layout(location = 4) in float vs_q;    // [0..1] projective v/edge weight (1 = affine)
 
 uniform vec2 u_viewport;               // [px] active render target or window size
 
 out vec2 v_uv;                         // [uv]
 out float v_edge;                      // [-1..+1]
+out float v_q;                         // [0..1]
 out vec4 v_col;                        // [linear premul]
 
 // IEC 61966-2-1 sRGB [0..1] -> linear [0..1] decode (matches utils/color.c LUT).
@@ -42,5 +45,6 @@ void main()
 
     v_uv = vs_uv;
     v_edge = vs_edge;
+    v_q = vs_q;
     v_col = unpack_srgb_premul(vs_rgba);
 }

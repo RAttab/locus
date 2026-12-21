@@ -564,6 +564,21 @@ static void t_render_large_coord_and_proj_stack(void)
     render_rect(l, make_rect(0, 0, 10, 10), (struct render_rect_opts) { .fill = white });
     render_proj_pop();
 
+    // Projective v*q / edge*q float overflow must reject the mesh cleanly.
+    locus_cleanup(mesh_free) struct mesh ovf = { .proj_v = true };
+    struct mesh_vert v0 = { .x = 10, .y = 10, .v = 1e20f, .edge = 1.0f, .q = 1e20f, .color = white };
+    struct mesh_vert v1 = { .x = 40, .y = 10, .v = 0.0f, .edge = 1.0f, .q = 1.0f, .color = white };
+    struct mesh_vert v2 = { .x = 10, .y = 40, .v = 0.0f, .edge = 1.0f, .q = 1.0f, .color = white };
+    arr_push(&ovf.verts, v0);
+    arr_push(&ovf.verts, v1);
+    arr_push(&ovf.verts, v2);
+    arr_push(&ovf.elems, 0U);
+    arr_push(&ovf.elems, 1U);
+    arr_push(&ovf.elems, 2U);
+    render_mesh(l, &ovf, (struct render_mesh_opts) { .color = white });
+    expect_eq(render_active_pass()->buf[l].verts.len, 0U);
+    expect_eq(render_active_pass()->buf[l].elems.len, 0U);
+
     const struct render_pass *pass = render_active_pass();
     require(expect_eq(pass->buf[l].quads.len, 1U));
     // viewport is 1280x800, area is 1000x1000 -> sx=1.28, sy=0.8.
@@ -693,10 +708,17 @@ static void t_render_tex_quads_and_batching(void)
 
     // Quad 1: default tint=white, uv_fbo flipped X & Y -> (1, 0, 0, 1)
     expect_eq(buf->quads.v[1].meta[0], rgba_pack(rgba_white()));
+    expect_eq(buf->quads.v[1].meta[3], 0U);
     expect_near(buf->quads.v[1].aux0[0], 1.0, 1e-5);
     expect_near(buf->quads.v[1].aux0[1], 0.0, 1e-5);
     expect_near(buf->quads.v[1].aux0[2], 0.0, 1e-5);
     expect_near(buf->quads.v[1].aux0[3], 1.0, 1e-5);
+
+    // alpha_mask packs bit 0 in meta[3] while keeping render_cmd_quad_tex coalescing intact.
+    render_tex(l, 20, make_rect(0, 0, 25, 25), (struct render_tex_opts) {
+        .tint = tint, .alpha_mask = true, .area = area,
+    });
+    require(expect_eq(buf->quads.v[4].meta[3], 1U));
 
     render_layer_pop();
     render_draw();
@@ -1622,6 +1644,34 @@ static void t_render_prim_ellipses_and_geom_meshes(void)
     require(expect_eq(b3->cmds.len, 1U));
     expect_eq(b3->cmds.v[0].flags, 3U); // mesh_flag_tex | mesh_flag_edge_aa
 
+    // alpha_mask sets bit 2 when tex != 0 (ignored when tex == 0), and per-vert color modulates opts.color.
+    render_path(base + 3, &path, (struct render_path_opts) {
+        .color = make_rgba(200, 100, 50, 255), .tex = 5, .width = 8.0, .alpha_mask = true,
+    });
+    require(expect_eq(b3->cmds.len, 2U));
+    expect_eq(b3->cmds.v[1].flags, 7U); // mesh_flag_tex | mesh_flag_edge_aa | mesh_flag_alpha_mask
+
+    struct mesh_vert mod_verts[] = {
+        { .x = 0, .y = 0, .color = rgba_nil() },
+        { .x = 10, .y = 0, .color = make_rgba(255, 255, 255, 128) },
+        { .x = 0, .y = 10, .color = make_rgba(255, 255, 255, 0) },
+    };
+    uint32_t mod_elems[] = { 0, 1, 2 };
+    const struct mesh mod_mesh = {
+        .verts = { .v = mod_verts, .len = 3, .cap = 3 },
+        .elems = { .v = mod_elems, .len = 3, .cap = 3 },
+    };
+    size_t vbase = b2->verts.len;
+    render_mesh(base + 2, &mod_mesh, (struct render_mesh_opts) {
+        .color = make_rgba(200, 100, 50, 255), .alpha_mask = true,
+    });
+    require(expect_eq(b2->verts.len, vbase + 3U));
+    require(expect_gt(b2->cmds.len, 0U));
+    expect_eq(b2->cmds.v[b2->cmds.len - 1].flags, 0U); // alpha_mask ignored without tex
+    expect_eq(b2->verts.v[vbase + 0].rgba, rgba_pack(make_rgba(200, 100, 50, 255)));
+    expect_eq(b2->verts.v[vbase + 1].rgba, rgba_pack(make_rgba(200, 100, 50, 128)));
+    expect_eq(b2->verts.v[vbase + 2].rgba, rgba_pack(make_rgba(200, 100, 50, 0)));
+
     render_layer_pop();
     render_draw();
     render_clear();
@@ -1991,6 +2041,150 @@ static void t_render_poly_and_path_gl(void)
     engine_close();
 }
 
+static void t_render_alpha_mask_and_mesh_mod_gl(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(128, 64),
+        .no_msaa = true,
+    })));
+
+    // 2x1 texture: left texel opaque dark blue-gray, right texel fully transparent.
+    locus_cleanup(image_free) struct image mask_img = image_new(2, 1);
+    require(!image_is_nil(mask_img));
+    const struct rgba dark_rgb = make_rgba(20, 30, 40, 255);
+    const struct rgba trans_rgb = make_rgba(255, 255, 255, 0);
+    *image_at(&mask_img, 0, 0) = dark_rgb;
+    *image_at(&mask_img, 1, 0) = trans_rgb;
+
+    uint32_t tex = render_tex_alloc(&mask_img, (struct render_tex_alloc_opts) {
+        .wrap_x = render_wrap_clamp,
+        .wrap_y = render_wrap_clamp,
+        .filter = render_filter_nearest,
+        .no_mipmaps = true,
+    });
+    require(expect_ne(tex, 0U));
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(128, 64),
+        .fmt = render_target_fmt_srgb8,
+    });
+    require_not_null(rt);
+
+    const struct rgba wash_tint = make_rgba(255, 160, 32, 255);
+    const struct rgba mesh_tint = make_rgba(32, 220, 255, 255);
+
+    // Quad 0..32: render_tex with alpha_mask=true -> bright wash_tint on opaque half, black on transparent half.
+    // Quad 32..64: render_tex with alpha_mask=false -> darkened dark_rgb * wash_tint on opaque half.
+    // Mesh 64..96 (opaque half only, u in [0, 0.4]): per-vert alpha (nil, 128, 0) * mesh_tint + alpha_mask=true.
+    // Mesh 96..128 (full UV u in [0, 1]): alpha_mask=true -> mesh_tint on opaque half, black on transparent half.
+    struct mesh_vert mverts_mod[] = {
+        { .x = 64.0, .y = 0.0,  .u = 0.0f, .v = 0.0f, .color = rgba_nil() },
+        { .x = 96.0, .y = 0.0,  .u = 0.4f, .v = 0.0f, .color = rgba_nil() },
+        { .x = 96.0, .y = 24.0, .u = 0.4f, .v = 1.0f, .color = rgba_nil() },
+        { .x = 64.0, .y = 24.0, .u = 0.0f, .v = 1.0f, .color = rgba_nil() },
+
+        { .x = 64.0, .y = 24.0, .u = 0.0f, .v = 0.0f, .color = make_rgba(255, 255, 255, 128) },
+        { .x = 96.0, .y = 24.0, .u = 0.4f, .v = 0.0f, .color = make_rgba(255, 255, 255, 128) },
+        { .x = 96.0, .y = 44.0, .u = 0.4f, .v = 1.0f, .color = make_rgba(255, 255, 255, 128) },
+        { .x = 64.0, .y = 44.0, .u = 0.0f, .v = 1.0f, .color = make_rgba(255, 255, 255, 128) },
+
+        { .x = 64.0, .y = 44.0, .u = 0.0f, .v = 0.0f, .color = make_rgba(255, 255, 255, 0) },
+        { .x = 96.0, .y = 44.0, .u = 0.4f, .v = 0.0f, .color = make_rgba(255, 255, 255, 0) },
+        { .x = 96.0, .y = 64.0, .u = 0.4f, .v = 1.0f, .color = make_rgba(255, 255, 255, 0) },
+        { .x = 64.0, .y = 64.0, .u = 0.0f, .v = 1.0f, .color = make_rgba(255, 255, 255, 0) },
+    };
+    uint32_t melems_mod[] = {
+        0, 1, 2,  0, 2, 3,
+        4, 5, 6,  4, 6, 7,
+        8, 9, 10, 8, 10, 11,
+    };
+    const struct mesh mesh_mod = {
+        .verts = { .v = mverts_mod, .len = array_len(mverts_mod), .cap = array_len(mverts_mod) },
+        .elems = { .v = melems_mod, .len = array_len(melems_mod), .cap = array_len(melems_mod) },
+    };
+
+    struct mesh_vert mverts_split[] = {
+        { .x = 96.0,  .y = 0.0,  .u = 0.0f, .v = 0.0f, .color = rgba_nil() },
+        { .x = 128.0, .y = 0.0,  .u = 1.0f, .v = 0.0f, .color = rgba_nil() },
+        { .x = 128.0, .y = 64.0, .u = 1.0f, .v = 1.0f, .color = rgba_nil() },
+        { .x = 96.0,  .y = 64.0, .u = 0.0f, .v = 1.0f, .color = rgba_nil() },
+    };
+    uint32_t melems_split[] = { 0, 1, 2, 0, 2, 3 };
+    const struct mesh mesh_split = {
+        .verts = { .v = mverts_split, .len = array_len(mverts_split), .cap = array_len(mverts_split) },
+        .elems = { .v = melems_split, .len = array_len(melems_split), .cap = array_len(melems_split) },
+    };
+
+    render_target_begin(rt, rgba_black());
+    render_layer l = render_layer_push(1);
+    render_tex(l, tex, make_rect(0, 0, 32, 64), (struct render_tex_opts) {
+        .tint = wash_tint, .alpha_mask = true,
+    });
+    render_tex(l, tex, make_rect(32, 0, 32, 64), (struct render_tex_opts) {
+        .tint = wash_tint, .alpha_mask = false,
+    });
+    render_mesh(l, &mesh_mod, (struct render_mesh_opts) {
+        .color = mesh_tint, .tex = tex, .alpha_mask = true,
+    });
+    render_mesh(l, &mesh_split, (struct render_mesh_opts) {
+        .color = mesh_tint, .tex = tex, .alpha_mask = true,
+    });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image img = render_target_read(rt);
+    require(!image_is_nil(img));
+
+    // render_tex alpha_mask=true vs false.
+    engine_check_px(test_loc_here(), &img, 8, 32, wash_tint, 1);
+    engine_check_px(test_loc_here(), &img, 24, 32, rgba_black(), 0);
+    struct rgba normal_px = *image_at(&img, 40, 32);
+    expect_lt(normal_px.r, 30);
+
+    // render_mesh alpha_mask=true + per-vertex alpha modulation.
+    engine_check_px(test_loc_here(), &img, 80, 12, mesh_tint, 1);
+    struct rgba half_px = *image_at(&img, 80, 34);
+    expect_gt(half_px.g, 100);
+    expect_lt(half_px.g, 200);
+    expect_gt(half_px.b, 140);
+    expect_lt(half_px.b, 230);
+    engine_check_px(test_loc_here(), &img, 80, 54, rgba_black(), 0);
+
+    // render_mesh alpha_mask=true masks out tex.a == 0 half.
+    engine_check_px(test_loc_here(), &img, 104, 32, mesh_tint, 1);
+    engine_check_px(test_loc_here(), &img, 120, 32, rgba_black(), 0);
+
+    // render_path(.alpha_mask = true) sets u_flags == 7u (tex | edge_aa | alpha_mask) in GL.
+    locus_cleanup(path_free) struct path p_mask = {0};
+    path_push(&p_mask, make_pt(0.0, 32.0));
+    path_push(&p_mask, make_pt(128.0, 32.0));
+
+    render_target_begin(rt, rgba_black());
+    render_layer lp = render_layer_push(1);
+    render_path(lp, &p_mask, (struct render_path_opts) {
+        .color = mesh_tint,
+        .tex = tex,
+        .width = 32.0,
+        .tile_len = 128.0,
+        .alpha_mask = true,
+    });
+    require(expect_eq(render_active_pass()->buf[lp].cmds.len, 1U));
+    expect_eq(render_active_pass()->buf[lp].cmds.v[0].flags, 7U);
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image img_path = render_target_read(rt);
+    require(!image_is_nil(img_path));
+    engine_check_px(test_loc_here(), &img_path, 32, 32, mesh_tint, 1);
+    engine_check_px(test_loc_here(), &img_path, 96, 32, rgba_black(), 0);
+    engine_check_px(test_loc_here(), &img_path, 32, 8, rgba_black(), 0);
+
+    render_target_free(rt);
+    render_tex_free(tex);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
 
 // -----------------------------------------------------------------------------
 // fuzz
@@ -2163,6 +2357,7 @@ static void render_fuzz_check_layer(
         expect(isfinite(v->uv[0]));
         expect(isfinite(v->uv[1]));
         expect(isfinite(v->edge));
+        expect(isfinite(v->q));
     }
 
     expect_eq(buf->elems.len % 3, 0U);
@@ -2471,6 +2666,7 @@ static void render_fuzz_op_tex(
         .has_pivot = test_fuzz_bool(fz),
         .flip_x = test_fuzz_bool(fz),
         .flip_y = test_fuzz_bool(fz),
+        .alpha_mask = test_fuzz_bool(fz),
         .blend = render_fuzz_blend(fz),
         .area = render_fuzz_proj(fz, true),
     });
@@ -2559,6 +2755,7 @@ static void render_fuzz_op_mesh(
                 .color = render_fuzz_rgba(fz),
                 .tex = test_fuzz_bool(fz) ? (uint32_t) test_fuzz_range(fz, 1, 4) : 0,
                 .edge_aa = test_fuzz_bool(fz),
+                .alpha_mask = test_fuzz_bool(fz),
                 .blend = render_fuzz_blend(fz),
                 .area = render_fuzz_proj(fz, true),
             });
@@ -2650,6 +2847,7 @@ static void render_fuzz_op_path(
                 .join = joins[test_fuzz_index(fz, array_len(joins))],
                 .cap = caps[test_fuzz_index(fz, array_len(caps))],
                 .align = aligns[test_fuzz_index(fz, array_len(aligns))],
+                .alpha_mask = test_fuzz_bool(fz),
                 .blend = render_fuzz_blend(fz),
                 .area = render_fuzz_proj(fz, true),
             });
@@ -3107,6 +3305,7 @@ static const struct test_case render_tests[] = {
     test_case(render_prim_ellipses_and_geom_meshes),
     test_case(render_ellipse_gl),
     test_case(render_poly_and_path_gl),
+    test_case(render_alpha_mask_and_mesh_mod_gl),
     test_case(render_target_non_gl_stub),
     test_fuzz_case(render_fuzz),
 };

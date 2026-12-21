@@ -30,7 +30,7 @@ the Locus map editor. Visual styling adheres strictly to
 │────│  Left Drawer         │                             │  Right Drawer    │
 │ V  │  (Overlay, full-H)   │                             │  (Overlay,       │
 │ A  │                      │         Map Canvas          │   full-H,        │
-│ B  │  Active Tool Options │       (chrome_slot_back)        │   resizable)     │
+│ B  │  Active Tool Options │       (chrome_slot_back)    │   resizable)     │
 │ P  │  OR                  │                             │                  │
 │ W  │  Map / Scene / Hist  │                             │  Assets Browser  │
 │ D  │                      │                             │  (auto-filtered  │
@@ -57,7 +57,7 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
 | Group | Item | Key | Action |
 | :--- | :--- | :--- | :--- |
 | **App** | **Locus Menu (`≡`)** | — | Dropdown: New (`Ctrl+N`), Open (`Ctrl+O`), Save (`Ctrl+S`), Save As (`Ctrl+Shift+S`), Export (`Ctrl+E`), Preferences & Presets, Shortcuts (`?`), Quit. |
-| **Tools** | **Select / Edit** | `V` | Universal pick, marquee multi-select, move, group (`Ctrl+G`), and inspector. Double-click enters node/curve edit. |
+| **Tools** | **Select / Edit** | `V` | Pinned Selection Filters (Kind + Layer scope), searchable `Objects` tree (`16×16` thumbs, Layer bulk-select) & `Inspector` (reusing active entity tool controls), canvas pick/marquee/move/portal-slide, and double-click curve edit. |
 | | **Area** | `A` | Abstract multi-ring shape creation, booleans, curve editing, and live extrusions/scatters. |
 | | **Terrain Brush** | `B` | Stacked per-layer `R8` soft-mask floor brush (`floor` assets). |
 | | **Path** | `P` | Direct textured polyline/curve paths (`path` assets). |
@@ -67,7 +67,7 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
 | | **Text** | `T` | World-space labels & callouts using system/embedded fonts. |
 | | **Lighting** | `L` | Level ambiance, Sun/Moon, light sources (`light` assets), and Layer shadow heights. |
 | **Drawers** | **Map & Grid** | `M` | Map name, summary & `Save as Preset`, 4-edge expand/crop (grid cells), harmonized Grid & Scale controls (`Grid Type`, cell scale/unit, physical cell size `1.0"`/`0.5"` or `25mm`/`12.5mm` per global Imperial/Metric unit setting, `150`/`300` PPI), line style/color, snap divisions. |
-| *(bottom)* | **Scene** | `Y` | Unified Levels, Layers, and expandable per-layer Outliner tree. |
+| *(bottom)* | **Scene** | `Y` | Levels (list, floor background, blur level below) and Height-Class Layers (`[1..9,0]` slot, shadow height, visibility, lock, print/export). |
 | | **History** | `H` | Branching undo/redo tree and named session bookmarks. |
 | | **Assets Toggle** | `X` | Show/hide the Right Assets drawer (auto-opens on asset-backed tools). |
 
@@ -106,27 +106,31 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
 | :--- | :--- |
 | **Left** | **Active Level** quick-switcher (`L1: Ground ▾`) and **Active Layer** quick-switcher (`[3] Tables ▾`). Clicking either opens a compact popover with inline visibility (eye) and lock toggles so routine switching never leaves the active drawing tool. |
 | **Center** | **Live Contextual Control Hints**, centered and populated dynamically from active `ui_cmd` `kind = "hint"` entries as bright mouse/key icons & rounded keycap pills paired with muted action labels (switching to warm-amber badges during live-audition picking). Timed `chrome_log()` status messages (`4 s` info, `6 s` warn/error, click-to-dismiss) temporarily override this strip. |
-| **Right** | **Cursor Grid Coordinates** (`font.mono_sm`), **6 Compact Toggles** (`Snap`, `Grid`, `Lighting`, interactive drag-to-measure `Ruler` `U`, `Coord-on-Cursor`, `Highlight Active Tool/Layer`), and **Zoom Switcher** (`100% ▾`, with Fit / 100% / presets). |
+| **Right** | **Cursor Grid Coordinates** (`font.mono_sm`), **6 Compact Toggles** (`Snap`, `Grid`, `Lighting`, interactive drag-to-measure `Ruler` `U`, `Coord-on-Cursor`, alpha-masked `Highlight` wash with configurable `Highlight Tint`), and **Zoom Switcher** (`100% ▾`, with Fit / 100% / presets). |
 
 ## Key Panel Designs
 
-### Unified Scene Drawer (`Y`)
+### Unified Scene Drawer (`Y`) & Select Objects (`V`)
 
-Combines Levels, Layers, and the Scene Outliner into one view:
-
-- **Levels section (top)**: Ordered list of levels (add, remove, reorder),
-  background selector (`floor` asset picker or Transparent), and **"Show & blur
-  level below"** toggle when transparent.
-- **Layers & Outliner tree (main, `ui_tree`)**: Filterable hierarchy for the
-  active level:
-  - Top-level virtual **`Areas`** group listing abstract Areas that span
-    layers (select, rename, toggle visibility).
-  - Ordered **Layer** rows displaying shortcut badge (`[1]`–`[9]`, `[0]`), shadow
-    height readout (`1.0`, `∞`, omitted when `0.0`), visibility eye, lock
-    toggle, and print/export toggle.
-  - Expanding a layer reveals every object, wall, path, portal, brush mask,
-    text, and Area extrusion assigned to it (drag-to-reorder or reparent across
-    layers).
+- **Scene (`Y`) — Levels & Layers**:
+  - **Levels section (top)**: Ordered list of levels (add, remove, reorder),
+    background selector (`floor` asset picker or Transparent), and **"Show & blur
+    level below"** toggle when transparent.
+  - **Layers section (main)**: Ordered **Layer** rows displaying shortcut
+    badge (`[1]`–`[9]`, `[0]`), shadow height readout (`1.0`, `∞`, omitted when
+    `0.0`), visibility eye, lock toggle, and print/export toggle.
+- **Select (`V`) — Selection Filters & `Objects | Inspector` tabs**:
+  - **Pinned Selection Filters (top)**: Kind icon toggles (`Path`, `Wall`,
+    `Portal`, with `Alt+Click` to solo) and `Layer` scope dropdown governing
+    both canvas picking/marquee and the `Objects` tree.
+  - **`Objects` tab**: Searchable Layer → Entity (+ nested hosted Portal)
+    `ui_tree` with `16×16` asset thumbnails, kind badges, `Ctrl`/`Shift`
+    multi-select, double-click to inspect & center, and clicking a Layer row to
+    bulk-select its filtered unlocked items.
+  - **`Inspector` tab**: Shared header strip (summary, Layer move, Delete,
+    clickable kind chips on mixed selection) plus zero-duplication reuse of the
+    matching tool's controls (`Path`, `Wall`, `Portal`, including warm-amber
+    live audition asset swapping) for single and homogeneous multi-selects.
 
 ### Lighting Drawer (`L`) & On-Canvas Light Gizmo
 
@@ -161,9 +165,15 @@ Bookmarks** for quick A/B layout comparisons.
 
 ### Select vs. Create & Direct Curve Editing
 
-- **Universal `Select` (`V`)**: Click selects any unlocked item (marquee drag
-  multi-selects; optional active-layer filter via the Highlight toggle);
-  double-click on an Area, Wall, or Path enters direct node/curve editing.
+- **Universal `Select` (`V`)**: Click selects any unlocked item passing active
+  Selection Filters (marquee drag multi-selects; arrow keys nudge; `Ctrl+A`
+  selects all filtered unlocked entities); dragging a single hosted portal slides
+  or re-anchors it (`Alt` detaches freestanding); double-click on a Wall or Path
+  enters direct node/curve editing.
+- **Immediate post-draw handles (`Path` `P`, `Wall` `W`)**: After finishing a
+  curve, the created entity stays selected with live handles immediately
+  draggable; clicking empty space starts a new curve, while `Esc` exits live
+  editing.
 - **Context-smart `Area` (`A`)**: Shape sub-keys (`S` Rect, `E` Ellipse, `L`
   Poly, `F` Freehand) and Boolean mode (`New`, `Union`, `Subtract`,
   `Intersect`, plus `Shift+Drag` Union and `Alt+Drag` Subtract). After drawing,
@@ -179,7 +189,8 @@ Bookmarks** for quick A/B layout comparisons.
     double-click resets straight.
   - **Off-center edge**: Drag to bend into a Bezier (revealing tangent
     handles); double-click inserts a new vertex.
-  - **Catmull-Rom toggle**: Keeps all vertices C¹-tangent automatically.
+  - **Auto-Smooth toggle (`S`)**: Keeps all vertices C¹-tangent automatically
+    (centripetal Catmull-Rom spline).
   - **Self-intersection feedback**: Crossing segments highlight immediately in
     `status.error` (`#EB6B6B`).
 
@@ -195,7 +206,10 @@ surface in the `?` Shortcuts modal, and are user-remappable in
 | `Space+Left-Drag` or `Right-Drag` (`> 4px`) | Canvas (all tools) | Pan viewport. (Short right-click `≤ 4px` cancels active draw or opens context menu.) |
 | `Ctrl+Wheel`, `+` / `-`, `Ctrl+0` | Canvas (all tools) | Zoom to cursor / step zoom / fit map to viewport. |
 | `Wheel` (bare) | `Select`, `Area`, `Wall`, `Path`, `Text` | Zoom to cursor. |
-| `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Object`, `Portal` | Coarse rotate (`15°`) / Fine rotate (`1°`) / Scale. |
+| `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Portal` | Freestanding: rotate `±15°` / fine rotate `±1°` / adjust scale (`±0.1`). Wall-snapped: flip orientation / adjust scale. (`F` flips, `C` toggles Cut Wall, `S` toggles Snap to Walls, idle `Esc` returns to Select.) |
+| `;` / `G` / `Shift+L` / `U` / `Shift+C` / `Shift+H` | Canvas (all tools) | Toggle status-bar options: Grid Snap, Grid, Lighting, Ruler, Cursor Coords, Highlight Selection / Active Layer. |
+| `C` / `S` / `F` / `E` | `Path`, `Wall` | Toggle `Closed` (`C`), `Auto-Smooth` (`S`); on `Wall` also `Flip` (`F`) and `End Caps` (`E`). |
+| `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Object` | Coarse rotate (`15°`) / Fine rotate (`1°`) / Scale. |
 | `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Brush` | Radius / Softness / Strength. |
 | `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Light` | Height (`0.25g`) / Fine height (`0.05g`) / Radius. |
 | `Alt+1`..`Alt+9`, `Alt+0` | Global | Switch active Layer by shortcut slot. |
@@ -203,14 +217,16 @@ surface in the `?` Shortcuts modal, and are user-remappable in
 | `Ctrl+Z` / `Ctrl+Shift+Z` (`Ctrl+Y`) | Global | Undo / Redo along active history branch. |
 | `Ctrl+G` / `Ctrl+Shift+G` | `Select` | Group / Ungroup selection. |
 | `?` | Global | Open Shortcuts & Controls reference modal. |
+| `F12` | Global | Save a full-UI debug screenshot and active-level geometry/state dump to `debug/debug_<timestamp>.{png,txt}`. |
 
 ## Session Restore & Crash Recovery
 
 - **Session state (`~/.locus/locus.cfg`)**: Stored via `config_splice_form()`
-  alongside `(window ...)` and `(keybindings ...)`. Saves last opened `.locus`
-  path, camera `(center, zoom)`, active level & layer IDs, active tool and
-  sub-options, open/collapsed drawer states, and bottom-bar toggles (while
-  `~/.locus/assets.cfg` persists asset browser search/tag/pack filters).
+  alongside `(window ...)` and `(keybindings ...)`. Restores Locus as close to
+  its closing state as possible (last opened `.locus` path, viewport, active
+  map/tool context and options, panel/drawer layout and geometry, and workspace
+  toggles) so work resumes with zero setup (while `~/.locus/assets.cfg`
+  persists asset browser profiles and filters).
 - **Autosave (`~/.locus/autosave/`)**: Periodic atomic recovery snapshots for
   dirty maps; never overwrites the user's manual save file, and prompts to
   recover if Locus exited uncleanly.

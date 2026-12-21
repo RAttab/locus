@@ -29,9 +29,10 @@ struct gpu_mesh_vert
     float pos[2];
     float uv[2];
     float edge;
+    float q;
     uint32_t rgba;
 };
-static_assert(sizeof(struct gpu_mesh_vert) == 24);
+static_assert(sizeof(struct gpu_mesh_vert) == 28);
 
 enum render_cmd_kind : uint8_t
 {
@@ -680,6 +681,12 @@ static void render_init(void)
             offsetof(struct gpu_mesh_vert, rgba));
     glVertexArrayAttribBinding(render.gl.mesh_vao, 3, 0);
     glEnableVertexArrayAttrib(render.gl.mesh_vao, 3);
+
+    glVertexArrayAttribFormat(
+            render.gl.mesh_vao, 4, 1, GL_FLOAT, GL_FALSE,
+            offsetof(struct gpu_mesh_vert, q));
+    glVertexArrayAttribBinding(render.gl.mesh_vao, 4, 0);
+    glEnableVertexArrayAttrib(render.gl.mesh_vao, 4);
 }
 
 static void render_close(void)

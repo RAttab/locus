@@ -30,6 +30,111 @@ static void panels_assets_preview_meta_free(struct panels_assets_preview_meta *m
     strbuf_free(&m->line_links);
 }
 
+struct panels_assets_wall_art
+{
+    struct { struct assets_tex tex; uint32_t w, h; } body, cap;
+    uint32_t total_w, total_h;
+};
+
+static bool panels_assets_resolve_wall_cap(
+        const struct assets_db *db,
+        const struct assets_info *info,
+        struct panels_assets_wall_cap *out)
+{
+    if (!db || !info || info->kind != asset_kind_wall || (info->flags & asset_flag_wall_end))
+        return false;
+
+    struct assets_link links[panels_assets_link_cap] = {0};
+    size_t n = assets_db_links(db, info->id, links, array_len(links));
+    size_t check = locus_min(n, array_len(links));
+    for (size_t i = 0; i < check; ++i) {
+        if (links[i].kind != asset_link_wall_end) continue;
+        struct assets_info tinfo = {0};
+        if (!assets_db_info(db, links[i].target, &tinfo)) continue;
+        if (out) *out = (struct panels_assets_wall_cap) {
+            .id = links[i].target, .w = tinfo.w, .h = tinfo.h,
+        };
+        return true;
+    }
+    return false;
+}
+
+static bool panels_assets_wall_art_calc(
+        uint32_t bw, uint32_t bh, struct assets_tex body_tex,
+        uint32_t cw, uint32_t ch, struct assets_tex cap_tex,
+        struct panels_assets_wall_art *out)
+{
+    bw = bw ? bw : body_tex.w;
+    bh = bh ? bh : body_tex.h;
+    cw = cw ? cw : cap_tex.w;
+    ch = ch ? ch : cap_tex.h;
+    if (!bw || !bh || !cw || !ch) return false;
+
+    *out = (struct panels_assets_wall_art) {
+        .body = { .tex = body_tex, .w = bw, .h = bh },
+        .cap  = { .tex = cap_tex,  .w = cw, .h = ch },
+        .total_w = (uint32_t) locus_min((uint64_t) bw + (uint64_t) cw, (uint64_t) UINT32_MAX),
+        .total_h = locus_max(bh, ch),
+    };
+    return true;
+}
+
+static void panels_assets_render_wall_art(
+        render_layer layer_bg,
+        render_layer layer_fg,
+        struct rect box,
+        const struct panels_assets_wall_art *art,
+        bool checker)
+{
+    ui_widget_render_preview(layer_bg, layer_fg, (struct ui_preview_render_opts) {
+        .box = box,
+        .checker = checker,
+    });
+
+    struct rect comp = ui_rect_fit_center(box, art->total_w, art->total_h);
+    if (comp.w <= 0 || comp.h <= 0) return;
+
+    double s = fmin((double) comp.w / (double) art->total_w,
+                    (double) comp.h / (double) art->total_h);
+    double cx = (double) comp.x + 0.5 * (double) comp.w;
+    double cy = (double) comp.y + 0.5 * (double) comp.h;
+    double body_w = (double) art->body.w * s;
+    double body_h = (double) art->body.h * s;
+    struct rect body_r = make_rect(
+            (unit) llround(cx - 0.5 * body_w),
+            (unit) llround(cy - 0.5 * body_h),
+            locus_max((unit) llround(body_w), (unit) 1),
+            locus_max((unit) llround(body_h), (unit) 1));
+    struct uv buv = uv_is_nil(art->body.tex.uv) ? uv_top_down() : art->body.tex.uv;
+    render_tex(layer_fg, art->body.tex.tex, body_r, (struct render_tex_opts) {
+        .tint = rgba_white(),
+        .uv = buv,
+    });
+
+    if (!art->cap.tex.tex) return;
+
+    double cap_w = (double) art->cap.w * s;
+    double cap_h = (double) art->cap.h * s;
+    unit cap_pw = locus_max((unit) llround(cap_w), (unit) 1);
+    unit cap_ph = locus_max((unit) llround(cap_h), (unit) 1);
+    unit cap_y = (unit) llround(cy - 0.5 * cap_h);
+    struct rect left_r = make_rect(
+            (unit) llround(cx - 0.5 * body_w - 0.5 * cap_w), cap_y, cap_pw, cap_ph);
+    struct rect right_r = make_rect(
+            (unit) llround(cx + 0.5 * body_w - 0.5 * cap_w), cap_y, cap_pw, cap_ph);
+    struct uv cuv = uv_is_nil(art->cap.tex.uv) ? uv_top_down() : art->cap.tex.uv;
+    render_tex(layer_fg + 1, art->cap.tex.tex, left_r, (struct render_tex_opts) {
+        .tint = rgba_white(),
+        .uv = cuv,
+        .angle = (float) M_PI,
+        .flip_y = true,
+    });
+    render_tex(layer_fg + 1, art->cap.tex.tex, right_r, (struct render_tex_opts) {
+        .tint = rgba_white(),
+        .uv = cuv,
+    });
+}
+
 static void panels_assets_preview_format_meta(
         const struct assets_info *info,
         struct panels_assets_preview_meta *m)
@@ -37,6 +142,7 @@ static void panels_assets_preview_format_meta(
     m->kind = info->kind;
     m->w = info->w;
     m->h = info->h;
+    m->end_cap = (typeof(m->end_cap)) {0};
     strbuf_set(&m->line_name, info->name);
     struct str kind_lbl = asset_kind_label(info->kind);
     strbuf_setf(&m->line_dim, "%.*s \xc2\xb7 %u \xc3\x97 %u px",
@@ -49,6 +155,8 @@ static void panels_assets_preview_format_meta(
         strbuf_set(&m->line_pack, pack);
 
     struct assets_db *db = session_assets_db();
+    (void) panels_assets_resolve_wall_cap(db, info, &m->end_cap);
+
     strbuf_clear(&m->line_tags);
     struct str tags[panels_assets_preview_tag_show] = {0};
     size_t n_tags = assets_db_asset_tags(db, info->id, tags, array_len(tags), nullptr);
@@ -61,7 +169,7 @@ static void panels_assets_preview_format_meta(
         strbuf_fmt(&m->line_tags, " (+%zu)", n_tags - show_tags);
 
     strbuf_clear(&m->line_links);
-    struct assets_link links[panels_assets_link_cap] = {0};
+    struct assets_link links[panels_assets_preview_link_show] = {0};
     size_t n_links = assets_db_links(db, info->id, links, array_len(links));
     size_t show_links = locus_min(n_links, panels_assets_preview_link_show);
     for (size_t i = 0; i < show_links; ++i) {
@@ -134,9 +242,19 @@ static struct rect panels_assets_preview_calc_card(
     unit meta_h = panels_assets_preview_meta_h(meta);
     struct dim cap = panels_assets_preview_art_cap(area, meta_h);
 
+    uint32_t src_w = info->w, src_h = info->h;
+    struct panels_assets_wall_art wall = {0};
+    if (meta->end_cap.id && panels_assets_wall_art_calc(
+            meta->w, meta->h, ax->preview.tex,
+            meta->end_cap.w, meta->end_cap.h, ax->preview.end_cap_tex, &wall))
+    {
+        src_w = wall.total_w;
+        src_h = wall.total_h;
+    }
+
     uint32_t fit_w = 0, fit_h = 0;
     if (cap.w > 0 && cap.h > 0)
-        image_fit_size(info->w, info->h, (uint32_t) cap.w, (uint32_t) cap.h, &fit_w, &fit_h);
+        image_fit_size(src_w, src_h, (uint32_t) cap.w, (uint32_t) cap.h, &fit_w, &fit_h);
 
     unit box_w = locus_bound((unit) fit_w, locus_min(panels_assets_preview_min_art, cap.w), cap.w);
     unit box_h = locus_bound((unit) fit_h, locus_min(panels_assets_preview_min_art, cap.h), cap.h);
@@ -208,16 +326,24 @@ static void panels_assets_preview_update(struct panels_assets *ax)
         return;
     }
 
-    struct assets_tex tex = assets_db_preview_get(db, id);
-    if (!tex.tex) tex = assets_db_thumb_get(db, id, ax->viewport_gen);
-    ax->preview.tex = tex;
-
     uint32_t db_gen = assets_db_gen(db);
     if (ax->preview.meta_id != id || ax->preview.meta_gen != db_gen) {
         panels_assets_preview_format_meta(&info, &ax->preview.meta);
         ax->preview.meta_id = id;
         ax->preview.meta_gen = db_gen;
     }
+
+    struct assets_tex tex = assets_db_preview_get(db, id);
+    if (!tex.tex) tex = assets_db_thumb_get(db, id, ax->viewport_gen);
+    ax->preview.tex = tex;
+
+    ax->preview.end_cap_tex = (struct assets_tex) {0};
+    if (ax->preview.meta.end_cap.id) {
+        struct assets_tex ctex = assets_db_preview_get(db, ax->preview.meta.end_cap.id);
+        if (!ctex.tex) ctex = assets_db_thumb_get(db, ax->preview.meta.end_cap.id, 0U);
+        ax->preview.end_cap_tex = ctex;
+    }
+
     ax->preview.card_rect = panels_assets_preview_calc_card(
             ax, &info, &ax->preview.meta, &ax->preview.art_dim);
 }
@@ -232,6 +358,7 @@ static void panels_assets_preview_render_art(
         render_layer layer_fg,
         const struct panels_assets_preview_meta *meta,
         struct assets_tex tex,
+        struct assets_tex cap_tex,
         struct rect art_box)
 {
     render_rect(layer_bg, art_box, (struct render_rect_opts) {
@@ -240,8 +367,18 @@ static void panels_assets_preview_render_art(
         .stroke_width = 1.0f,
         .radius = ui_radius_ctrl,
     });
+
+    struct rect inner = ui_rect_inset(art_box, panels_assets_preview_art_border);
+    struct panels_assets_wall_art wall = {0};
+    if (tex.tex && meta->end_cap.id && panels_assets_wall_art_calc(
+            meta->w, meta->h, tex, meta->end_cap.w, meta->end_cap.h, cap_tex, &wall))
+    {
+        panels_assets_render_wall_art(layer_bg + 1, layer_fg, inner, &wall, true);
+        return;
+    }
+
     ui_widget_render_preview(layer_bg + 1, layer_fg, (struct ui_preview_render_opts) {
-        .box = ui_rect_inset(art_box, panels_assets_preview_art_border),
+        .box = inner,
         .tex = tex.tex,
         .uv = tex.uv,
         .src_w = meta->w ? meta->w : tex.w,
@@ -262,7 +399,7 @@ static void panels_assets_preview_render(struct panels_assets *ax)
     const struct panels_assets_preview_meta *meta = &ax->preview.meta;
 
     render_layer_push_max();
-    render_layer l = render_layer_push(4);
+    render_layer l = render_layer_push(5);
 
     render_rect(l, card, (struct render_rect_opts) {
         .fill = ui_st.bg.panel,
@@ -273,8 +410,10 @@ static void panels_assets_preview_render(struct panels_assets *ax)
 
     struct rect art_box = make_rect(
             card.x + ui_pad_panel.w, card.y + ui_pad_panel.h, art_dim.w, art_dim.h);
-    if (art_box.w > 0 && art_box.h > 0)
-        panels_assets_preview_render_art(l + 1, l + 3, meta, ax->preview.tex, art_box);
+    if (art_box.w > 0 && art_box.h > 0) {
+        panels_assets_preview_render_art(
+                l + 1, l + 3, meta, ax->preview.tex, ax->preview.end_cap_tex, art_box);
+    }
 
     unit tx = card.x + ui_pad_panel.w;
     unit tw = locus_max(card.w - ui_pad_panel.w * 2, (unit) 0);

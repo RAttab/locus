@@ -141,14 +141,15 @@ struct map_preset_def
     struct strbuf name;
     enum map_size_mode mode;
     uint32_t w, h;
-    enum map_paper_id paper;
-    enum map_paper_unit paper_unit;
-    double paper_w_in, paper_h_in;
-    double margin_in;
+    struct {
+        enum map_paper_id id;
+        enum map_paper_unit unit;
+        double w_in, h_in;
+        double margin_in;
+    } paper;
     enum map_grid_kind kind;
     enum map_unit unit;
-    double cell_scale;
-    double cell_in;
+    struct { double in, scale; } cell;
     uint32_t ppi;
     bool builtin;
 };
@@ -214,3 +215,27 @@ void map_preset_cfg_default(struct map_preset_cfg *out);
 [[nodiscard]] bool map_preset_cfg_save(const struct map_preset_cfg *, struct str path);
 [[nodiscard]] bool map_preset_cfg_save_mem(
         const struct map_preset_cfg *, struct strbuf *out);
+
+
+// -----------------------------------------------------------------------------
+// ~/.locus/locus.cfg (prefs ...) persistence
+// -----------------------------------------------------------------------------
+
+constexpr struct rgba map_default_highlight_tint = { 0x38, 0xBD, 0xF8, 0x73 }; // #38BDF873
+constexpr uint32_t map_prefs_gpu_cache_min_mb    = 64;
+constexpr uint32_t map_prefs_gpu_cache_def_mb    = 512;
+constexpr uint32_t map_prefs_gpu_cache_max_mb    = 8192;
+
+struct map_prefs_cfg
+{
+    struct rgba highlight_tint;
+    uint32_t gpu_cache_mb; // Clamped [64 .. 8192] MiB
+};
+
+void map_prefs_cfg_default(struct map_prefs_cfg *out);
+[[nodiscard]] bool map_prefs_cfg_load(struct map_prefs_cfg *out, struct str path);
+[[nodiscard]] bool map_prefs_cfg_load_mem(
+        struct map_prefs_cfg *out, struct str name, struct str src);
+[[nodiscard]] bool map_prefs_cfg_save(const struct map_prefs_cfg *, struct str path);
+[[nodiscard]] bool map_prefs_cfg_save_mem(
+        const struct map_prefs_cfg *, struct strbuf *out);
