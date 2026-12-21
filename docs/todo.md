@@ -20,13 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Areas — Abstract Multi-Ring Areas & Live Extrusions
 
-- **`[neon]` Session undo commands & live-audition pick modes (`session`, `panels/assets`)**:
-  - Implement `src/session/areas.c`, generalize link lookup for
-    `session_resolve_floor_border()`, extend `session/assets.c`
-    (`session_pick_area_op`, `session_pick_scatter_palette`,
-    `session_pick_toggle_asset`), `layers.c`, `entities.c`, and `panels/assets`
-    toggle-add palette mode, with `test/session/areas_test.c` & mutation
-    verification.
 - **`[neon]` Commands, multi-ring curve editing & Area rendering (`chrome`, `editor`)**:
   - Update `src/chrome/{cmds.toml,workspace.{h,c},debug_dump.c}` (`make cmds`),
     add `src/editor/render_areas.c` + `src/editor/curve_target.c` + portal snap

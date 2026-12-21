@@ -64,9 +64,11 @@ static struct
             enum session_pick_kind kind;
             uint64_t gen;
             map_id level_id;
+            map_id op_id;
             enum asset_kind ent_kind;
             map_id_arr entity_ids;
             asset_id asset_id;
+            asset_id initial_asset;
             struct strbuf uri;
             struct strbuf name;
             struct strbuf target_label;
@@ -74,6 +76,8 @@ static struct
             double scale;
             struct rgba tint;
             bool has_asset;
+            struct map_asset_ref linked_asset;
+            map_scatter_entry_arr palette;
         } pick;
     } assets;
 } sess = {0};
@@ -107,11 +111,8 @@ static void session_sync_gpu_budget(void)
 static bool session_entity_on_active_level(map_id id)
 {
     if (!sess.map || !id) return false;
-    map_id layer_id = map_entity_layer_id(sess.map, id);
-    if (!layer_id) return false;
-    const struct map_level *lvl = nullptr;
-    if (!map_layer_c(sess.map, layer_id, &lvl)) return false;
-    return lvl && lvl->id == sess.map->active_level;
+    if (map_entity_kind(sess.map, id) == map_kind_nil) return false;
+    return map_entity_level_id(sess.map, id) == sess.map->active_level;
 }
 
 static bool session_prune_selection_internal(void)
@@ -312,7 +313,7 @@ void session_close(void)
     if (!sess.init) return;
 
     assets_db_free(sess.assets.db);
-    arr_free(&sess.assets.pick.entity_ids);
+    session_pick_clear();
     strbuf_free(&sess.assets.pick.uri);
     strbuf_free(&sess.assets.pick.name);
     strbuf_free(&sess.assets.pick.target_label);

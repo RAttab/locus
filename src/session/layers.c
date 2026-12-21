@@ -24,6 +24,13 @@ static map_id session_find_slot_owner(
 // layers add / delete / move / rename
 // -----------------------------------------------------------------------------
 
+struct session_layer_area_op
+{
+    map_id area_id;
+    size_t op_ix;
+    struct map_area_op op;
+};
+
 struct session_hist_layer_op
 {
     bool is_del;
@@ -39,6 +46,7 @@ struct session_hist_layer_op
         map_path_arr paths;
         map_wall_arr walls;
         map_portal_arr portals;
+        arr(struct session_layer_area_op) area_ops;
     } saved;
 };
 
@@ -51,6 +59,8 @@ static void session_layer_ent_free(struct session_hist_layer_op *c)
     arr_free(&c->saved.walls);
     for (size_t i = 0; i < c->saved.portals.len; ++i) map_portal_free(&c->saved.portals.v[i]);
     arr_free(&c->saved.portals);
+    for (size_t i = 0; i < c->saved.area_ops.len; ++i) map_area_op_free(&c->saved.area_ops.v[i].op);
+    arr_free(&c->saved.area_ops);
 }
 
 static void session_layer_ent_snapshot(
@@ -70,6 +80,17 @@ static void session_layer_ent_snapshot(
     for (size_t i = 0; i < lvl->portals.len; ++i) {
         if (lvl->portals.v[i].layer_id == l->id)
             arr_push(&c->saved.portals, map_portal_clone(&lvl->portals.v[i]));
+    }
+    for (size_t i = 0; i < lvl->areas.len; ++i) {
+        const struct map_area *a = &lvl->areas.v[i];
+        for (size_t j = 0; j < a->ops.len; ++j) {
+            if (a->ops.v[j].layer_id != l->id) continue;
+            arr_push(&c->saved.area_ops, ((struct session_layer_area_op) {
+                .area_id = a->id,
+                .op_ix = j,
+                .op = map_area_op_clone(&a->ops.v[j]),
+            }));
+        }
     }
 }
 
@@ -97,6 +118,14 @@ static bool session_layer_restore_item(struct session_hist_layer_op *c, struct m
         }
         return false;
     }
+    if (kind == map_kind_area_op) {
+        for (size_t i = 0; i < c->saved.area_ops.len; ++i) {
+            const struct session_layer_area_op *s = &c->saved.area_ops.v[i];
+            if (s->op.id == id)
+                return map_restore_area_op(m, s->area_id, &s->op);
+        }
+        return false;
+    }
     return false;
 }
 
@@ -104,6 +133,12 @@ static bool session_layer_ent_restore(struct session_hist_layer_op *c, struct ma
 {
     for (size_t i = 0; i < c->saved.items.len; ++i) {
         if (!session_layer_restore_item(c, m, c->saved.items.v[i]))
+            return false;
+    }
+    // Restore exact op_ix Z-order in ascending op_ix order before re-attaching hosted portals.
+    for (size_t i = 0; i < c->saved.area_ops.len; ++i) {
+        const struct session_layer_area_op *s = &c->saved.area_ops.v[i];
+        if (!map_area_op_move(m, s->op.id, s->op_ix))
             return false;
     }
     for (size_t i = 0; i < c->saved.portals.len; ++i) {

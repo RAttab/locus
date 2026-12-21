@@ -120,19 +120,28 @@ enum session_pick_kind session_pick_kind(void);
 uint64_t session_pick_gen(void);
 bool session_pick_begin_level_bg(map_id level_id);
 bool session_pick_begin_entities(const map_id *ids, size_t len, enum asset_kind kind);
+bool session_pick_begin_area_op(map_id op_id, enum asset_kind kind);
+bool session_pick_begin_scatter_palette(map_id op_id);
 bool session_pick_preview_asset(asset_id);
+bool session_pick_toggle_asset(asset_id);
+bool session_pick_has_asset(asset_id);
+const struct map_scatter_entry *session_pick_palette(size_t *out_len);
 void session_pick_set_level_bg_props(double scale, struct rgba tint);
 bool session_pick_apply(void);
 void session_pick_cancel(void);
 map_id session_picking_level_bg(void);
 bool session_picking_entity(map_id entity_id);
+bool session_picking_area_op(map_id op_id);
 bool session_pick_preview(struct session_pick_preview *out);
 bool session_pick_level_bg_preview(map_id level_id, struct session_pick_preview *out);
 bool session_pick_entity_asset(map_id entity_id, struct map_asset_ref *out);
+bool session_pick_area_op_asset(
+        map_id op_id, struct map_asset_ref *out_asset, struct map_asset_ref *opt_out_linked);
 bool session_pick_active(void);
 struct str session_pick_target_label(void);
 bool session_pick_can_apply(void);
 bool session_resolve_wall_end(asset_id wall_aid, struct map_asset_ref *out);
+bool session_resolve_floor_border(asset_id floor_aid, struct map_asset_ref *out);
 
 
 // -----------------------------------------------------------------------------
@@ -207,3 +216,32 @@ bool session_set_active_layer(map_id layer_id);
 [[nodiscard]] bool session_set_entities_layer(
         const map_id *ids, size_t len, map_id layer_id);
 [[nodiscard]] bool session_del_entities(const map_id *ids, size_t len);
+
+
+// -----------------------------------------------------------------------------
+// area mutators
+// -----------------------------------------------------------------------------
+
+[[nodiscard]] map_id session_add_area(map_id level_id, const struct map_area *src);
+[[nodiscard]] bool session_set_area_props(map_id area_id, struct str name, bool roofed);
+[[nodiscard]] bool session_set_area_ring_curve(
+        map_id area_id, uint32_t ring_id, const struct map_curve *curve,
+        struct str label, uint64_t coalesce_key);
+[[nodiscard]] bool session_area_ring_insert_vert(
+        map_id area_id, uint32_t ring_id, uint32_t seg_ix, double seg_t, size_t *out_vert_ix);
+[[nodiscard]] bool session_area_ring_del_vert(
+        map_id area_id, uint32_t ring_id, size_t vert_ix);
+[[nodiscard]] enum map_area_bool_status session_area_apply_bool(
+        map_id area_id, const struct map_curve *operand, enum map_area_bool_op op);
+
+[[nodiscard]] map_id session_add_area_op(
+        map_id area_id, map_id layer_id, const struct map_area_op *src);
+[[nodiscard]] bool session_del_area_op(map_id op_id);
+[[nodiscard]] bool session_move_area_op(map_id op_id, size_t to_ix);
+[[nodiscard]] bool session_set_area_op_props(
+        map_id op_id, const struct map_area_op *val,
+        struct str label, uint64_t coalesce_key);
+[[nodiscard]] bool session_set_area_op_target(
+        map_id op_id, enum map_area_target_mode mode,
+        const uint32_t *ring_ids, size_t len, struct str label);
+[[nodiscard]] bool session_detach_area_op(map_id op_id, map_id_arr *opt_out_ids);

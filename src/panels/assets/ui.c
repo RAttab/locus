@@ -201,6 +201,7 @@ struct panels_assets
     struct
     {
         bool active;
+        enum session_pick_kind kind;
         uint64_t gen;
         asset_id initial_asset;
         struct strbuf hover_tip;
@@ -370,7 +371,7 @@ static void panels_assets_init_widgets(struct panels_assets *ax, struct ui_panel
             .str = ui_str_buf_new(64), .variant = ui_label_header,
             .id = "assets_pick_target");
     ax->ui.pick.sub = ui_label(
-            .text = "Click to preview \xc2\xb7 Esc cancels",
+            .str = ui_str_buf_new(64),
             .style = &ui_st.label.pick,
             .id = "assets_pick_sub");
     ax->ui.pick.cancel = ui_button(

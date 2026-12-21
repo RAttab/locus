@@ -64,6 +64,8 @@ enum session_pick_kind : uint8_t
     session_pick_nil = 0,
     session_pick_level_bg,
     session_pick_entity,
+    session_pick_area_op,         // Single asset pick for Floor/Wall/Path extrusion op
+    session_pick_scatter_palette, // Multi-asset toggle-add pick for Scatter extrusion op
 };
 static_assert(sizeof(enum session_pick_kind) == 1);
 
@@ -87,6 +89,7 @@ struct session_pick_preview
 {
     bool has_asset;
     asset_id asset_id;
+    asset_id initial_asset;
     struct str name;
     struct str uri;
     uint32_t w, h;

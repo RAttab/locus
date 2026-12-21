@@ -866,6 +866,7 @@ static void t_session_assets_and_pick(void)
 // -----------------------------------------------------------------------------
 
 #include "session/entities_test.c"
+#include "session/areas_test.c"
 
 static const struct test_case session_tests[] = {
     test_case(session_lifecycle_and_tools),
@@ -879,6 +880,9 @@ static const struct test_case session_tests[] = {
     test_case(session_entity_undo_and_cascade),
     test_case(session_entity_pick),
     test_case(session_curve_coalesce_portal_remap),
+    test_case(session_areas_crud_and_booleans),
+    test_case(session_areas_ops_detach_and_layers),
+    test_case(session_areas_pick_modes),
 };
 
 int main(int argc, char **argv)

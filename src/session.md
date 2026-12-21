@@ -15,18 +15,21 @@ dependencies (`test/session` links against `OBJECTS_NO_UI`).
 
 | File | Role |
 | :--- | :--- |
-| [`session.h`](session.h), [`session.c`](session.c) | Umbrella header and unity TU `#include`-ing `session/session.c`, `session/select.c`, `session/assets.c`, `session/hist.c`, `session/map.c`, `session/layers.c`, `session/entities.c`, `session/entity_props.c`, and `session/curves.c` (plus `assets/{cfg,index,assets}.h` privately in `session.c`). |
-| [`session/types.h`](session/types.h) | `enum session_tool` (`select..light`), `enum session_topic` bitmask (`map_meta`, `levels`, `layers`, `entities`, `history`, `tool`, `selection`, `assets`, `catalog`, `pick`, `viewport`, `cursor`, `presets`), `enum session_assets_ctx`, `enum session_pick_kind`, `struct session_tool_info`, `struct session_opts`, and `struct session_pick_preview`. |
+| [`session.h`](session.h), [`session.c`](session.c) | Umbrella header and unity TU `#include`-ing `session/session.c`, `session/select.c`, `session/assets.c`, `session/assets_pick.c`, `session/hist.c`, `session/map.c`, `session/layers.c`, `session/entities.c`, `session/entity_props.c`, `session/curves.c`, `session/areas.c`, and `session/area_ops.c` (plus `assets/{cfg,index,assets}.h` privately in `session.c`). |
+| [`session/types.h`](session/types.h) | `enum session_tool` (`select..light`), `enum session_topic` bitmask (`map_meta`, `levels`, `layers`, `entities`, `history`, `tool`, `selection`, `assets`, `catalog`, `pick`, `viewport`, `cursor`, `presets`), `enum session_assets_ctx`, `enum session_pick_kind` (`level_bg`, `entity`, `area_op`, `scatter_palette`), `struct session_tool_info`, `struct session_opts`, and `struct session_pick_preview`. |
 | [`session/session.h`](session/session.h) | Public `session_*` API and camera zoom constants (`session_base_px_per_cell = 64.0`, `default = 48.0`, `min = 4.0`, `max = 512.0`). |
-| [`session/session.c`](session/session.c) | Singleton lifecycle (`session_init()`/`close()`/`initialized()`), `session_emit()` topic fanout, unified `session_tool_info()` table, document reset, `~/.locus/locus.cfg` presets/default-layers/`(prefs ...)` load & save (`session_set_cfg_path()`, `session_upsert_preset()`, `session_apply_prefs()`, `session_prefs()`, `session_highlight_tint()`, `session_gpu_cache_mb()` synced to `assets_db_set_canvas_budget()`), viewport toggles, numeric camera (`zoom_step()`, `zoom_fit()`, `screen_to_world()`, `world_to_screen()`), and cursor tracking. |
-| [`session/select.c`](session/select.c) | Pure headless active-level entity selection (`session_select_{count,ids,is_selected,common_kind,clear,set,add,toggle}()`), deduplicating and auto-pruning across deletions/undo/level switches. |
-| [`session/assets.c`](session/assets.c) | Owns `struct assets_db *`, `session_tick()` (`assets_db_poll()` + `assets_db_gen()` change detection), `session_set_assets_db()`, `assets_ctx` / `default_kind` / `selected_asset`, `session_resolve_wall_end()`, and generalized live-audition picking (`session_pick_begin_level_bg()`, `session_pick_begin_entities()`, `preview_asset()`, `set_level_bg_props()`, `apply()`, `cancel()`, `session_pick_preview()`, `level_bg_preview()`, `entity_asset()`). |
+| [`session/session.c`](session/session.c) | Singleton lifecycle (`session_init()`/`close()`/`initialized()`), `session_emit()` topic fanout, unified `session_tool_info()` table, active-level entity checks (`session_entity_on_active_level()`), document reset, `~/.locus/locus.cfg` presets/default-layers/`(prefs ...)` load & save (`session_set_cfg_path()`, `session_upsert_preset()`, `session_apply_prefs()`, `session_prefs()`, `session_highlight_tint()`, `session_gpu_cache_mb()` synced to `assets_db_set_canvas_budget()`), viewport toggles, numeric camera (`zoom_step()`, `zoom_fit()`, `screen_to_world()`, `world_to_screen()`), and cursor tracking. |
+| [`session/select.c`](session/select.c) | Pure headless active-level entity selection (`session_select_{count,ids,is_selected,common_kind,clear,set,add,toggle}()`) including layer-independent Areas, deduplicating and auto-pruning across deletions/undo/level switches. |
+| [`session/assets.c`](session/assets.c) | Owns `struct assets_db *`, `session_tick()` (`assets_db_poll()` + `assets_db_gen()` change detection), `session_set_assets_db()`, `assets_ctx` / `default_kind` / `selected_asset`, `session_resolve_wall_end()`, and `session_resolve_floor_border()`. |
+| [`session/assets_pick.c`](session/assets_pick.c) | Generalized live-audition picking (`session_pick_begin_{level_bg,entities,area_op,scatter_palette}()`, `preview_asset()`, `toggle_asset()`, `has_asset()`, `palette()`, `set_level_bg_props()`, `apply()`, `cancel()`, `session_pick_preview()`, `level_bg_preview()`, `entity_asset()`, `area_op_asset()`), resolving `wall_end` and `material` border companions live. |
 | [`session/hist.c`](session/hist.c) | History plumbing (`session_push_hist()`, `session_post_hist()`) and navigation (`session_undo()`, `redo()`, `jump_hist()`, bookmarks, `coalesce_break()`). Contains no domain-specific mutators. |
 | [`session/map.c`](session/map.c) | Undoable map/grid/level mutators (`session_set_map_name()`, `set_grid_props()`, `resize_map()`, `add/del/move/rename_level()`, `set_level_bg()`, `set_active_level()`). |
-| [`session/layers.c`](session/layers.c) | Undoable layer CRUD & property mutators (`session_add/del/move/rename_layer()`, `set_layer_slot()`, `set_layer_height()`, `set_layer_visible/locked/printable()`, `set_active_layer()`), snapshotting and restoring layer entities on `session_del_layer()` + undo. |
-| [`session/entities.c`](session/entities.c) | Undoable entity lifecycle & batch ops: creation (`session_add_{path,wall,portal}()`), coalesced `session_move_entities()` (skipping hosted portals for bit-exact undo), `session_set_entities_layer()`, and cascade `session_del_entities()` (wall-before-portals restore). |
-| [`session/entity_props.c`](session/entity_props.c) | Coalescing batch property mutators (`session_set_{paths,walls,portals}_props()`, including portal host re-anchoring). |
+| [`session/layers.c`](session/layers.c) | Undoable layer CRUD & property mutators (`session_add/del/move/rename_layer()`, `set_layer_slot()`, `set_layer_height()`, `set_layer_visible/locked/printable()`, `set_active_layer()`), snapshotting and restoring layer entities, `area_op`s (in `op_ix` order), and hosted portals on `session_del_layer()` + undo. |
+| [`session/entities.c`](session/entities.c) | Undoable entity lifecycle & batch ops: creation (`session_add_{path,wall,portal}()`), coalesced `session_move_entities()` (Areas + Paths/Walls/freestanding Portals; skipping hosted portals & `area_op`s), `session_set_entities_layer()` (cascading wall & `wall_op` portals; skipping Areas), and cascade `session_del_entities()` (wall/area/`wall_op`-before-portals restore). |
+| [`session/entity_props.c`](session/entity_props.c) | Coalescing batch property mutators (`session_set_{paths,walls,portals}_props()`, including portal host re-anchoring onto walls and `wall_op`s). |
 | [`session/curves.c`](session/curves.c) | Undoable curve editing (`session_set_entity_curve()`, `session_set_walls_curve_flags()`, `session_curve_{insert,del}_vert()`) with hosted portal anchor remapping. |
+| [`session/areas.c`](session/areas.c) | Undoable Area commands: `session_add_area()`, `session_set_area_props()`, ring curve editing & vert insert/del (`session_set_area_ring_curve()`, `session_area_ring_{insert,del}_vert()`) with hosted portal remaps, and `session_area_apply_bool()` (with exact portal detach/re-attach snapshots). |
+| [`session/area_ops.c`](session/area_ops.c) | Undoable Area extrusion-op commands: `session_{add,del,move}_area_op()`, `session_set_area_op_{props,target}()`, and atomic `session_detach_area_op()` baking Wall/Path ops with portal re-anchoring. |
 
 ## File Split Rule
 
@@ -50,11 +53,13 @@ dependencies (`test/session` links against `OBJECTS_NO_UI`).
   `session_emit()`, bumping internal `map`/`hist`/`view` counters and invoking
   `on_change(topics, ctx)`. `session_set_cursor()` emits only
   `session_topic_cursor` when coordinates or `in_canvas` change.
-- **Single-undo live audition**: `session_pick_begin_level_bg()` and
-  `session_pick_begin_entities()` capture target state into an isolated draft
-  (`pick`) and switch `assets_ctx` to the target kind. Draft asset previews and
-  scale/tint adjustments emit `session_topic_pick` without touching `map` or
-  `hist_tree`; `session_pick_apply()` commits as one history entry (including
-  automatic `asset_link_wall_end` resolution for walls), and
+- **Single-undo live audition**: `session_pick_begin_level_bg()`,
+  `session_pick_begin_entities()`, `session_pick_begin_area_op()`, and
+  `session_pick_begin_scatter_palette()` capture target state into an isolated
+  draft (`pick`) and switch `assets_ctx` to the target kind. Draft asset
+  previews, scatter palette toggles, and scale/tint adjustments emit
+  `session_topic_pick` without touching `map` or `hist_tree`;
+  `session_pick_apply()` commits as one history entry (including automatic
+  `asset_link_wall_end` and `asset_link_material` border resolution), and
   `session_pick_cancel()` / target removal / level switches / tool switches
   revert cleanly.

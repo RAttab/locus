@@ -2702,6 +2702,93 @@ static void t_assets_tool_click_blurs_focus(void)
     panels_test_end();
 }
 
+static void t_assets_scatter_palette_pick(void)
+{
+    panels_test_begin();
+
+    locus_cleanup(assets_test_fixture_close) struct assets_test_fixture f = {0};
+    assets_test_fixture_build(&f);
+    assets_test_inject_fixture(&f, nullptr);
+
+    struct map *m = session_map();
+    map_id lvl0 = m->active_level;
+    map_id lyr0 = map_level_c(m, lvl0)->active_layer;
+
+    struct map_area area = map_area_default();
+    struct map_curve rect = {0};
+    require(map_area_shape_rect(make_pt(1, 1), make_pt(5, 5), &rect));
+    require(expect_ne(map_area_add_ring(&area, &rect), map_area_ring_nil));
+    map_curve_free(&rect);
+    struct map_area_op sop = map_area_op_default(map_area_op_scatter);
+    arr_push(&area.ops, sop);
+    area.ops.v[0].layer_id = lyr0;
+    map_id aid = session_add_area(lvl0, &area);
+    map_area_free(&area);
+    require(expect_ne(aid, map_id_nil));
+    map_id sop_id = map_area_get_c(m, aid)->ops.v[0].id;
+
+    chrome_show(chrome_view_assets);
+    engine_step();
+    struct ui_panel *ap = ui_focus_panel();
+    require_not_null(ap);
+
+    require(session_pick_begin_scatter_palette(sop_id));
+    engine_step();
+    require(expect_eq(chrome_slot(chrome_slot_right), chrome_view_assets));
+
+    struct ui_label *sub = (struct ui_label *) ui_layout_find_id(&ap->layout, str_lit("assets_pick_sub"));
+    struct ui_button *apply = (struct ui_button *) ui_layout_find_id(&ap->layout, str_lit("assets_pick_apply"));
+    struct ui_tile_grid *grid = (struct ui_tile_grid *) ui_layout_find_id(&ap->layout, str_lit("assets_grid"));
+    require_not_null(sub);
+    require_not_null(apply);
+    require_not_null(grid);
+
+    expect_str_eq(ui_str_str(&sub->str).str,
+            "Click to toggle in palette \xc2\xb7 Enter applies \xc2\xb7 Esc cancels");
+    expect(!apply->w.disabled);
+    require(expect_ge(grid->count, 1U));
+
+    struct rect r0 = ui_tile_grid_tile_rect(grid, 0);
+    require(expect(!rect_is_nil(r0)));
+    struct pos mid = make_pos(r0.x + r0.w / 2, r0.y + r0.h / 2);
+
+    // Single click toggles object into palette and renders "In Set" + check badge + picked.
+    ev_inject_mouse(mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect(session_pick_active());
+    expect(session_pick_has_asset(f.id_table));
+
+    struct ui_tile tile = {0};
+    require(grid->ops->tile_at(grid->ctx, 0, &tile));
+    expect(tile.picked);
+    expect_str_eq(tile.tag.str, "In Set");
+    expect_eq(tile.badges[0].icon, icon_check);
+
+    // Second fast click (double-click) must NOT auto-apply/exit pick mode.
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect(session_pick_active());
+    expect(!session_pick_has_asset(f.id_table));
+
+    // Toggle back on and click Apply.
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect(session_pick_has_asset(f.id_table));
+
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_pick_apply");
+    expect(!session_pick_active());
+    expect_eq(map_area_op_get_c(m, sop_id, nullptr)->scatter.palette.len, 1U);
+
+    panels_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -2726,4 +2813,5 @@ static const struct test_case assets_tests[] = {
     test_case(assets_layout_rebalance_and_readd),
     test_case(assets_round5_regressions),
     test_case(assets_tool_click_blurs_focus),
+    test_case(assets_scatter_palette_pick),
 };
