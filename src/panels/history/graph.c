@@ -97,8 +97,7 @@ static void panels_hist_walk_emit(
     *row = (struct panels_hist_row) {
         .id = info.id,
         .lane = f.my_lane,
-        .parent_lane = f.my_lane,
-        .parent_row = -1,
+        .parent = { .lane = f.my_lane, .row = -1 },
         .on_active_spine = f.on_spine,
         .is_current = info.is.current,
         .is_saved = info.is.saved,
@@ -111,14 +110,14 @@ static void panels_hist_walk_emit(
     if (info.is.current) g->current_row = (size_t) self_row;
 
     for (int32_t crow = f.child_head; crow >= 0; ) {
-        int32_t next_crow = g->rows.v[crow].parent_row;
-        g->rows.v[crow].parent_row = self_row;
-        g->rows.v[crow].parent_lane = f.my_lane;
+        int32_t next_crow = g->rows.v[crow].parent.row;
+        g->rows.v[crow].parent.row = self_row;
+        g->rows.v[crow].parent.lane = f.my_lane;
         crow = next_crow;
     }
 
     if (f.parent_frame >= 0) {
-        row->parent_row = w->stack.v[f.parent_frame].child_head;
+        row->parent.row = w->stack.v[f.parent_frame].child_head;
         w->stack.v[f.parent_frame].child_head = self_row;
     }
 }
@@ -215,20 +214,20 @@ static void panels_hist_graph_render_edge(
         render_layer layer, struct rect vp, const struct panels_hist_graph *g, size_t ix)
 {
     const struct panels_hist_row *row = &g->rows.v[ix];
-    if (row->parent_row < 0) return;
+    if (row->parent.row < 0) return;
 
     struct rgba col = row->on_active_spine ? ui_st.accent.fg : ui_st.fg.muted;
     float width = row->on_active_spine ? 2.0f : 1.5f;
 
     unit x0 = panels_hist_graph_lane_x(vp, panels_hist_graph_vis_lane(row->lane));
     unit y0 = vp.y - g->scroll.y.off + (unit) ix * ui_row_h + ui_row_h / 2;
-    unit x1 = panels_hist_graph_lane_x(vp, panels_hist_graph_vis_lane(row->parent_lane));
-    unit y1 = vp.y - g->scroll.y.off + (unit) row->parent_row * ui_row_h + ui_row_h / 2;
+    unit x1 = panels_hist_graph_lane_x(vp, panels_hist_graph_vis_lane(row->parent.lane));
+    unit y1 = vp.y - g->scroll.y.off + (unit) row->parent.row * ui_row_h + ui_row_h / 2;
 
     struct render_line_opts lopts = {
         .a_fg = col, .b_fg = col, .width = width, .cap = render_cap_round,
     };
-    if (x0 == x1 || (int32_t) ix + 1 == row->parent_row) {
+    if (x0 == x1 || (int32_t) ix + 1 == row->parent.row) {
         render_line(layer, (struct line) { make_pos(x0, y0), make_pos(x1, y1) }, lopts);
         return;
     }
@@ -330,8 +329,8 @@ static void panels_hist_graph_render(struct panels_history *hi)
             bool want_spine = (pass == 1);
             for (size_t i = 0; i < hi->graph.rows.len; ++i) {
                 const struct panels_hist_row *row = &hi->graph.rows.v[i];
-                if (row->on_active_spine != want_spine || row->parent_row < 0) continue;
-                if (i > last_vis || (size_t) row->parent_row < first_vis) continue;
+                if (row->on_active_spine != want_spine || row->parent.row < 0) continue;
+                if (i > last_vis || (size_t) row->parent.row < first_vis) continue;
                 panels_hist_graph_render_edge(layer_edge, vp, &hi->graph, i);
             }
         }

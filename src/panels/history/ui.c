@@ -27,8 +27,11 @@ struct panels_hist_row
 {
     hist_id id;
     uint32_t lane;
-    uint32_t parent_lane;
-    int32_t parent_row;
+    struct
+    {
+        uint32_t lane;
+        int32_t row;
+    } parent;
     bool on_active_spine;
     bool is_current;
     bool is_saved;
@@ -49,11 +52,13 @@ struct panels_hist_graph
 
 struct panels_history
 {
-    hist_id bm_target;
     hist_id ctx_node;
 
-    ui_node bm_wrap;
-    ui_node bm_list_node;
+    struct
+    {
+        hist_id target;
+        ui_node wrap, list_node;
+    } bm;
 
     struct panels_hist_graph graph;
 
@@ -61,10 +66,13 @@ struct panels_history
     {
         struct ui_panel *panel;
         struct ui_button undo, redo;
-        struct ui_input bm_input;
-        struct ui_button bm_add;
-        struct ui_section bm_sec;
-        struct ui_list bookmarks;
+        struct
+        {
+            struct ui_input in;
+            struct ui_button add;
+            struct ui_section sec;
+            struct ui_list list;
+        } bm;
         struct rect graph_rect;
     } ui;
 };
@@ -77,20 +85,24 @@ struct panels_history
 static void panels_history_init_widgets(struct panels_history *hi, struct ui_panel *panel)
 {
     *hi = (struct panels_history) {
-        .bm_wrap = ui_node_nil,
-        .bm_list_node = ui_node_nil,
+        .bm = {
+            .wrap = ui_node_nil,
+            .list_node = ui_node_nil,
+        },
         .graph = {
             .scroll = ui_scroll_new(ui_scroll_vert),
             .hover_row = SIZE_MAX,
         },
         .ui = {
-            .panel     = panel,
-            .undo      = ui_button(.text = "Undo", .icon = icon_undo, .id = "hist_undo", .tooltip = "Undo", .cmd = chrome_cmd_edit_undo),
-            .redo      = ui_button(.text = "Redo", .icon = icon_redo, .id = "hist_redo", .tooltip = "Redo", .cmd = chrome_cmd_edit_redo),
-            .bm_input  = ui_input(.placeholder = "Bookmark name...", .max_len = hist_label_max, .id = "hist_bm_input"),
-            .bm_add    = ui_button(.text = "Bookmark", .icon = icon_bookmark, .id = "hist_bm_add", .tooltip = "Add bookmark", .cmd = chrome_cmd_history_bookmark),
-            .bm_sec    = ui_section_w(.text = "Bookmarks", .open = true, .id = "hist_bm_sec"),
-            .bookmarks = ui_list(.id = "hist_bookmarks"),
+            .panel = panel,
+            .undo  = ui_button(.text = "Undo", .icon = icon_undo, .id = "hist_undo", .tooltip = "Undo", .cmd = chrome_cmd_edit_undo),
+            .redo  = ui_button(.text = "Redo", .icon = icon_redo, .id = "hist_redo", .tooltip = "Redo", .cmd = chrome_cmd_edit_redo),
+            .bm = {
+                .in   = ui_input(.placeholder = "Bookmark name...", .max_len = hist_label_max, .id = "hist_bm_input"),
+                .add  = ui_button(.text = "Bookmark", .icon = icon_bookmark, .id = "hist_bm_add", .tooltip = "Add bookmark", .cmd = chrome_cmd_history_bookmark),
+                .sec  = ui_section_w(.text = "Bookmarks", .open = true, .id = "hist_bm_sec"),
+                .list = ui_list(.id = "hist_bookmarks"),
+            },
         },
     };
     hi->graph.scroll.w.panel = panel;
@@ -106,13 +118,13 @@ static void panels_history_build_layout(struct panels_history *hi)
                 ui_item(&hi->ui.redo, .w = ui_grow(1));
             }
             ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
-                ui_item(&hi->ui.bm_input, .w = ui_grow(1));
-                ui_item(&hi->ui.bm_add);
+                ui_item(&hi->ui.bm.in, .w = ui_grow(1));
+                ui_item(&hi->ui.bm.add);
             }
-            ui_col(.w = ui_grow(1), .gap = ui_gap_xs, .hidden = true, .handle = &hi->bm_wrap) {
-                ui_section(&hi->ui.bm_sec, .w = ui_grow(1), .gap = ui_gap_xs) {
-                    hi->bm_list_node = ui_item(
-                            &hi->ui.bookmarks, .w = ui_grow(1), .h = ui_px(panels_hist_bm_max_h));
+            ui_col(.w = ui_grow(1), .gap = ui_gap_xs, .hidden = true, .handle = &hi->bm.wrap) {
+                ui_section(&hi->ui.bm.sec, .w = ui_grow(1), .gap = ui_gap_xs) {
+                    hi->bm.list_node = ui_item(
+                            &hi->ui.bm.list, .w = ui_grow(1), .h = ui_px(panels_hist_bm_max_h));
                 }
             }
             ui_rule();

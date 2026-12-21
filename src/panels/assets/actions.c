@@ -29,7 +29,7 @@ static void panels_assets_toggle_favorite(struct panels_assets *ax, asset_id id)
     struct assets_db *db = session_assets_db();
     (void) assets_db_toggle_favorite(db, id);
     ax->last_gen = assets_db_gen(db);
-    ax->query_dirty = true;
+    ax->dirty.query = true;
 }
 
 static void panels_assets_close_popups(struct panels_assets *ax)
@@ -62,11 +62,11 @@ static void panels_assets_jump_to(struct panels_assets *ax, asset_id target)
 
     if (!strbuf_empty(&ax->ui.search.buf)) {
         ui_input_clear(&ax->ui.search);
-        ax->ui_cfg_dirty = true;
+        ax->dirty.ui_cfg = true;
     }
     if (ax->query_opts.kind != asset_kind_nil && ax->query_opts.kind != info.kind) {
         ax->query_opts.kind = asset_kind_nil;
-        ax->ui_cfg_dirty = true;
+        ax->dirty.ui_cfg = true;
     }
     if (ax->packs.active.len
      && panels_assets_filter_find_active(&ax->packs, info.pack_id) == SIZE_MAX)
@@ -75,11 +75,11 @@ static void panels_assets_jump_to(struct panels_assets *ax, asset_id target)
         panels_assets_drop_blocking_tags(ax, target);
     if (ax->query_opts.favorites_only && !info.favorite) {
         ax->query_opts.favorites_only = false;
-        ax->ui_cfg_dirty = true;
+        ax->dirty.ui_cfg = true;
     }
     if (ax->query_opts.colorable_only && !(info.flags & asset_flag_colorable)) {
         ax->query_opts.colorable_only = false;
-        ax->ui_cfg_dirty = true;
+        ax->dirty.ui_cfg = true;
     }
 
     panels_assets_sync_filter_widgets(ax);
@@ -125,8 +125,8 @@ static void panels_assets_save_tags(struct panels_assets *ax)
     struct assets_db *db = session_assets_db();
     (void) assets_db_set_user_tags(db, ax->tags.target, parsed.v, parsed.len);
     ax->last_gen = assets_db_gen(db);
-    ax->query_dirty = true;
-    ax->packs_dirty = true;
+    ax->dirty.query = true;
+    ax->dirty.packs = true;
     ui_modal_close(&ax->ui.tags.modal);
 }
 
@@ -186,8 +186,8 @@ static void panels_assets_open_menu(struct panels_assets *ax, asset_id id)
     struct assets_info info = {0};
     if (!id || !assets_db_info(db, id, &info)) return;
 
-    ax->menu_asset = id;
-    ax->menu_links_len = 0;
+    ax->menu.asset = id;
+    ax->menu.links.len = 0;
 
     ui_menu_begin(ax->ui.panel, ax, ev_mouse_pos());
     ui_menu_cmd(chrome_cmd_assets_favorite, .checked = info.favorite);
@@ -207,10 +207,10 @@ static void panels_assets_open_menu(struct panels_assets *ax, asset_id id)
 
             if (!sep_added) { ui_menu_sep(); sep_added = true; }
             strbuf_setf(&lbl, "Jump to %.*s", str_fmt(tinfo.name));
-            ax->menu_links[ax->menu_links_len] = links[i].target;
-            ui_menu_item(panels_assets_menu_link_base + ax->menu_links_len,
+            ax->menu.links.v[ax->menu.links.len] = links[i].target;
+            ui_menu_item(panels_assets_menu_link_base + ax->menu.links.len,
                     .str = strbuf_str(&lbl), .icon = icon_link);
-            ax->menu_links_len++;
+            ax->menu.links.len++;
         }
     }
 
@@ -222,7 +222,7 @@ static void panels_assets_poll_menu(struct panels_assets *ax)
     uint64_t picked = ui_menu_poll(ax);
     if (!picked) return;
 
-    asset_id target = ax->menu_asset;
+    asset_id target = ax->menu.asset;
     if (picked == chrome_cmd_assets_favorite) {
         panels_assets_toggle_favorite(ax, target);
     }
@@ -230,7 +230,7 @@ static void panels_assets_poll_menu(struct panels_assets *ax)
         panels_assets_open_tags_modal(ax, target);
     }
     else if (picked >= panels_assets_menu_link_base &&
-             picked < panels_assets_menu_link_base + ax->menu_links_len) {
-        panels_assets_jump_to(ax, ax->menu_links[picked - panels_assets_menu_link_base]);
+             picked < panels_assets_menu_link_base + ax->menu.links.len) {
+        panels_assets_jump_to(ax, ax->menu.links.v[picked - panels_assets_menu_link_base]);
     }
 }

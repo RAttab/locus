@@ -129,13 +129,13 @@ static void panels_assets_run_query(struct panels_assets *ax)
 
     size_t shown = assets_db_result_count(&ax->res);
     ui_tile_grid_set_count(&ax->ui.grid, shown);
-    if (ax->preview.hover_id && assets_db_result_pos(&ax->res, ax->preview.hover_id) == SIZE_MAX)
+    if (ax->preview.hover.id && assets_db_result_pos(&ax->res, ax->preview.hover.id) == SIZE_MAX)
         panels_assets_preview_reset(ax);
     strbuf_setf(ui_set(&ax->ui.summary), "%zu / %u assets", shown, ax->res.total_active);
 
     panels_assets_refresh_relevant(ax);
 
-    ax->query_dirty = false;
+    ax->dirty.query = false;
     panels_assets_bump_vgen(ax);
 }
 
@@ -144,18 +144,18 @@ static void panels_assets_update_progress(struct panels_assets *ax)
     struct assets_progress p = assets_db_progress(session_assets_db());
     bool scanning = (p.state == assets_scan_running);
 
-    ui_node_visible(&ax->ui.panel->layout, ax->scan_row, scanning);
+    ui_node_visible(&ax->ui.panel->layout, ax->node.scan_row, scanning);
 
     if (scanning) {
         if (p.sources_total > 0) {
-            ui_progress_set_indeterminate(&ax->ui.scan_prog, false);
-            ui_progress_set(&ax->ui.scan_prog, (float) p.sources_done / (float) p.sources_total);
-            strbuf_setf(ui_set(&ax->ui.scan_lbl), "Scanning %u/%u\xe2\x80\xa6",
+            ui_progress_set_indeterminate(&ax->ui.scan.prog, false);
+            ui_progress_set(&ax->ui.scan.prog, (float) p.sources_done / (float) p.sources_total);
+            strbuf_setf(ui_set(&ax->ui.scan.lbl), "Scanning %u/%u\xe2\x80\xa6",
                     p.sources_done, p.sources_total);
         }
         else {
-            ui_progress_set_indeterminate(&ax->ui.scan_prog, true);
-            strbuf_setf(ui_set(&ax->ui.scan_lbl), "Scanning %u\xe2\x80\xa6", p.assets_done);
+            ui_progress_set_indeterminate(&ax->ui.scan.prog, true);
+            strbuf_setf(ui_set(&ax->ui.scan.lbl), "Scanning %u\xe2\x80\xa6", p.assets_done);
         }
     }
 
@@ -179,10 +179,10 @@ static void panels_assets_restore_ui_cfg(struct panels_assets *ax)
 {
     struct assets_db *db = session_assets_db();
     const struct assets_ui_cfg *ui = assets_cfg_ui_for(
-            assets_db_cfg(db), session_assets_ctx_name(ax->loaded_ctx));
+            assets_db_cfg(db), session_assets_ctx_name(ax->loaded.ctx));
     struct assets_ui_cfg fallback = {
-        .kind = ax->loaded_default_kind,
-        .wide_tiles = panels_assets_default_wide(ax->loaded_default_kind),
+        .kind = ax->loaded.default_kind,
+        .wide_tiles = panels_assets_default_wide(ax->loaded.default_kind),
         .fuzzy_threshold = assets_fuzzy_default,
     };
     if (!ui) ui = &fallback;
@@ -206,13 +206,13 @@ static void panels_assets_restore_ui_cfg(struct panels_assets *ax)
     panels_assets_filter_restore(ax, &ax->tags_f, &ax->ui.tags_f, &ui->tags);
     panels_assets_filter_restore(ax, &ax->packs, &ax->ui.packs, &ui->packs);
     panels_assets_update_title(ax);
-    ax->ui_cfg_dirty = false;
+    ax->dirty.ui_cfg = false;
 }
 
 static void panels_assets_flush_ui_cfg(struct panels_assets *ax, bool force)
 {
     struct assets_db *db = session_assets_db();
-    if (!db || !ax->ui_cfg_dirty || (!force && ui_capture_any())) return;
+    if (!db || !ax->dirty.ui_cfg || (!force && ui_capture_any())) return;
 
     locus_cleanup(assets_ui_cfg_free) struct assets_ui_cfg cfg = {
         .kind = ax->query_opts.kind,
@@ -225,9 +225,9 @@ static void panels_assets_flush_ui_cfg(struct panels_assets *ax, bool force)
     panels_assets_filter_capture(&ax->tags_f, &ax->ui.tags_f, &cfg.tags);
     panels_assets_filter_capture(&ax->packs, &ax->ui.packs, &cfg.packs);
 
-    assets_db_set_ui_profile(db, session_assets_ctx_name(ax->loaded_ctx), &cfg);
+    assets_db_set_ui_profile(db, session_assets_ctx_name(ax->loaded.ctx), &cfg);
     ax->last_gen = assets_db_gen(db);
-    ax->ui_cfg_dirty = false;
+    ax->dirty.ui_cfg = false;
 }
 
 static void panels_assets_refresh(struct panels_assets *ax)
@@ -236,7 +236,7 @@ static void panels_assets_refresh(struct panels_assets *ax)
     panels_assets_sync_filter_widgets(ax);
     panels_assets_sync_packs(ax);
     panels_assets_sync_tags(ax);
-    ax->packs_dirty = false;
+    ax->dirty.packs = false;
     panels_assets_run_query(ax);
     panels_assets_update_progress(ax);
 }
@@ -248,7 +248,7 @@ static void panels_assets_pick_reset(struct panels_assets *ax)
     ax->pick.initial_asset = asset_id_nil;
     if (ax->ui.panel) {
         ax->ui.panel->s = &ui_st.panel.docked;
-        ui_node_visible(&ax->ui.panel->layout, ax->pick_banner, false);
+        ui_node_visible(&ax->ui.panel->layout, ax->node.pick_banner, false);
     }
     ax->ui.grid.s = &ui_st.tile_grid;
 }
@@ -257,8 +257,8 @@ static bool panels_assets_sync_ctx(struct panels_assets *ax)
 {
     enum session_assets_ctx target_ctx = session_assets_ctx();
     enum asset_kind target_kind = session_assets_default_kind();
-    if (ax->loaded_ctx == target_ctx &&
-        ax->loaded_default_kind == target_kind)
+    if (ax->loaded.ctx == target_ctx &&
+        ax->loaded.default_kind == target_kind)
     {
         return false;
     }
@@ -266,8 +266,8 @@ static bool panels_assets_sync_ctx(struct panels_assets *ax)
     struct assets_db *db = session_assets_db();
     if (db) panels_assets_flush_ui_cfg(ax, true);
 
-    ax->loaded_ctx = target_ctx;
-    ax->loaded_default_kind = target_kind;
+    ax->loaded.ctx = target_ctx;
+    ax->loaded.default_kind = target_kind;
     ui_tile_grid_deselect(&ax->ui.grid);
     ui_scroll_to(&ax->ui.grid.scroll, 0, 0);
     ax->last_scroll_y = 0;
@@ -277,11 +277,11 @@ static bool panels_assets_sync_ctx(struct panels_assets *ax)
         panels_assets_refresh(ax);
     }
     else {
-        ax->query_opts.kind = ax->loaded_default_kind;
-        ax->wide_tiles = panels_assets_default_wide(ax->loaded_default_kind);
+        ax->query_opts.kind = ax->loaded.default_kind;
+        ax->wide_tiles = panels_assets_default_wide(ax->loaded.default_kind);
         ui_tile_grid_set_wide(&ax->ui.grid, ax->wide_tiles);
         panels_assets_sync_filter_widgets(ax);
-        ax->query_dirty = true;
+        ax->dirty.query = true;
     }
     return true;
 }
@@ -302,14 +302,14 @@ static void panels_assets_sync_pick(struct panels_assets *ax)
         ax->pick.gen = gen;
         ax->pick.initial_asset = prev.asset_id;
 
-        strbuf_set(ui_set(&ax->ui.pick_target), session_pick_target_label());
+        strbuf_set(ui_set(&ax->ui.pick.target), session_pick_target_label());
         ax->ui.panel->s = &ui_st.panel.docked_pick;
         ax->ui.grid.s = &ui_st.tile_grid_pick;
-        ui_node_visible(&ax->ui.panel->layout, ax->pick_banner, true);
+        ui_node_visible(&ax->ui.panel->layout, ax->node.pick_banner, true);
         panels_assets_preview_reset(ax);
     }
 
-    ui_widget_disabled(&ax->ui.pick_apply, !session_pick_can_apply());
+    ui_widget_disabled(&ax->ui.pick.apply, !session_pick_can_apply());
     if (prev.has_asset && prev.asset_id)
         (void) ui_tile_grid_select(&ax->ui.grid, prev.asset_id);
     else
@@ -324,8 +324,8 @@ static void panels_assets_sync_db_swap(struct panels_assets *ax)
 
     assets_query_res_free(&ax->res);
     ax->last_db = db;
-    ax->loaded_ctx = session_assets_ctx();
-    ax->loaded_default_kind = session_assets_default_kind();
+    ax->loaded.ctx = session_assets_ctx();
+    ax->loaded.default_kind = session_assets_default_kind();
 
     ui_input_clear(&ax->ui.search);
     panels_assets_restore_ui_cfg(ax);
@@ -351,10 +351,10 @@ static void panels_assets_init(struct chrome_view_state *state)
     struct panels_assets *ax = mem_alloc_t(ax);
     ax->last_db = session_assets_db();
     ax->viewport_gen = 1U;
-    ax->scan_row = ui_node_nil;
-    ax->pick_banner = ui_node_nil;
-    ax->loaded_ctx = session_assets_ctx();
-    ax->loaded_default_kind = session_assets_default_kind();
+    ax->node.scan_row = ui_node_nil;
+    ax->node.pick_banner = ui_node_nil;
+    ax->loaded.ctx = session_assets_ctx();
+    ax->loaded.default_kind = session_assets_default_kind();
 
     panels_assets_init_widgets(ax, panel);
     ax->ui.grid.ops = &panels_assets_grid_ops;
@@ -465,8 +465,8 @@ static void panels_assets_event_filters(struct panels_assets *ax)
 {
     (void) ui_input_poll(&ax->ui.search);
     if (!str_eq(strbuf_str(&ax->ui.search.buf), strbuf_str(&ax->search_last))) {
-        ax->query_dirty = true;
-        ax->ui_cfg_dirty = true;
+        ax->dirty.query = true;
+        ax->dirty.ui_cfg = true;
     }
 
     if (ui_button_event(&ax->ui.rescan)) panels_assets_rescan();
@@ -476,28 +476,28 @@ static void panels_assets_event_filters(struct panels_assets *ax)
         if (!ui_button_event(&ax->ui.kinds[i])) continue;
         if (ax->query_opts.kind != panels_assets_kind_btns[i].kind) {
             ax->query_opts.kind = panels_assets_kind_btns[i].kind;
-            ax->ui_cfg_dirty = true;
+            ax->dirty.ui_cfg = true;
         }
         panels_assets_sync_filter_widgets(ax);
-        ax->query_dirty = true;
+        ax->dirty.query = true;
     }
 
     if (ui_button_event(&ax->ui.fav_only)) {
         ax->query_opts.favorites_only = ui_button_checked(&ax->ui.fav_only);
-        ax->query_dirty = true;
-        ax->ui_cfg_dirty = true;
+        ax->dirty.query = true;
+        ax->dirty.ui_cfg = true;
     }
     if (ui_button_event(&ax->ui.color_only)) {
         ax->query_opts.colorable_only = ui_button_checked(&ax->ui.color_only);
-        ax->query_dirty = true;
-        ax->ui_cfg_dirty = true;
+        ax->dirty.query = true;
+        ax->dirty.ui_cfg = true;
     }
 
     if (ui_slider_event(&ax->ui.fuzzy)) {
         float thr = ui_slider_f32(&ax->ui.fuzzy) / 100.0f;
         ax->query_opts.fuzzy_threshold = locus_bound(thr, assets_fuzzy_min, 1.0f);
-        ax->query_dirty = true;
-        ax->ui_cfg_dirty = true;
+        ax->dirty.query = true;
+        ax->dirty.ui_cfg = true;
     }
 
     if (ui_slider_event(&ax->ui.tile_sz)) {
@@ -511,7 +511,7 @@ static void panels_assets_event_filters(struct panels_assets *ax)
     if (ui_button_event(&ax->ui.wide_tiles)) {
         ax->wide_tiles = ui_button_checked(&ax->ui.wide_tiles);
         ui_tile_grid_set_wide(&ax->ui.grid, ax->wide_tiles);
-        ax->ui_cfg_dirty = true;
+        ax->dirty.ui_cfg = true;
         panels_assets_bump_vgen(ax);
     }
 
@@ -545,8 +545,8 @@ static void panels_assets_event(void *state)
     (void) panels_assets_poll_db(ax);
     panels_assets_poll_menu(ax);
     if (ax->pick.active) {
-        if (ui_button_event(&ax->ui.pick_cancel)) session_pick_cancel();
-        else if (ui_button_event(&ax->ui.pick_apply)) (void) session_pick_apply();
+        if (ui_button_event(&ax->ui.pick.cancel)) session_pick_cancel();
+        else if (ui_button_event(&ax->ui.pick.apply)) (void) session_pick_apply();
     }
 
     panels_assets_event_filters(ax);
@@ -589,12 +589,12 @@ static void panels_assets_event(void *state)
 
     panels_assets_poll_cmds(ax);
 
-    if (ax->packs_dirty) {
+    if (ax->dirty.packs) {
         panels_assets_sync_packs(ax);
         panels_assets_sync_tags(ax);
-        ax->packs_dirty = false;
+        ax->dirty.packs = false;
     }
-    if (ax->query_dirty) panels_assets_run_query(ax);
+    if (ax->dirty.query) panels_assets_run_query(ax);
     panels_assets_flush_ui_cfg(ax, false);
     panels_assets_update_progress(ax);
     panels_assets_preview_update(ax);

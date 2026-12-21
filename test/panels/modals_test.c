@@ -731,11 +731,11 @@ static void t_modals_grid_form_chip_after_focused_input(void)
     render_clear();
 
     // Focus cell_in and poll once so was_focused latches, then click 0.5" chip.
-    ui_input_focus(&f.ui.cell_in);
+    ui_input_focus(&f.ui.cell.in);
     expect_eq(panels_grid_form_event(&f), panels_grid_ev_none);
-    expect(f.ui.cell_in.was_focused);
+    expect(f.ui.cell.in.was_focused);
 
-    struct rect chip_r = f.ui.cell_in_half.w.r;
+    struct rect chip_r = f.ui.cell.in_half.w.r;
     struct pos chip_mid = make_pos(chip_r.x + chip_r.w / 2, chip_r.y + chip_r.h / 2);
     ev_inject_mouse(chip_mid, true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
@@ -745,17 +745,17 @@ static void t_modals_grid_form_chip_after_focused_input(void)
     expect(ev & panels_grid_ev_cell_in);
     expect(ev & panels_grid_ev_discrete);
     expect(!(ev & panels_grid_ev_blur_in));
-    expect(!f.ui.cell_in.was_focused);
-    expect_ne(ui_focus_element(), &f.ui.cell_in.w);
+    expect(!f.ui.cell.in.was_focused);
+    expect_ne(ui_focus_element(), &f.ui.cell.in.w);
     ev_inject_reset();
     expect_eq(panels_grid_form_event(&f), panels_grid_ev_none);
 
     // Focus ppi and poll once so was_focused latches, then click 300 PPI chip.
-    ui_input_focus(&f.ui.ppi);
+    ui_input_focus(&f.ui.ppi.input);
     expect_eq(panels_grid_form_event(&f), panels_grid_ev_none);
-    expect(f.ui.ppi.was_focused);
+    expect(f.ui.ppi.input.was_focused);
 
-    struct rect ppi_r = f.ui.ppi_300.w.r;
+    struct rect ppi_r = f.ui.ppi.p300.w.r;
     struct pos ppi_mid = make_pos(ppi_r.x + ppi_r.w / 2, ppi_r.y + ppi_r.h / 2);
     ev_inject_mouse(ppi_mid, true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
@@ -765,8 +765,8 @@ static void t_modals_grid_form_chip_after_focused_input(void)
     expect(ev & panels_grid_ev_ppi);
     expect(ev & panels_grid_ev_discrete);
     expect(!(ev & panels_grid_ev_blur_ppi));
-    expect(!f.ui.ppi.was_focused);
-    expect_ne(ui_focus_element(), &f.ui.ppi.w);
+    expect(!f.ui.ppi.input.was_focused);
+    expect_ne(ui_focus_element(), &f.ui.ppi.input.w);
     ev_inject_reset();
     expect_eq(panels_grid_form_event(&f), panels_grid_ev_none);
 

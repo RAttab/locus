@@ -39,30 +39,44 @@ struct panels_grid_form
     struct panels_grid_form_opts opts;
     struct ui_layout_tree *tree;
     enum map_size_mode mode;
-    enum map_paper_unit paper_unit;
-    double paper_w_in, paper_h_in, margin_in;
     bool disabled;
-
-    ui_node node_grid;
-    ui_node node_print;
-    ui_node node_cell_in;
-    ui_node node_ppi_grid;
-    ui_node node_ppi_print;
 
     struct
     {
-        struct ui_button mode_grid, mode_print;
-        struct ui_input w, h;
-        struct ui_button swap;
+        enum map_paper_unit unit;
+        double w_in, h_in, margin_in;
+    } paper;
 
-        struct ui_dropdown paper, paper_unit;
-        struct ui_input paper_w, paper_h, margin;
-        struct ui_button paper_swap;
+    struct
+    {
+        ui_node grid, print, cell_in, ppi_grid, ppi_print;
+    } node;
+
+    struct
+    {
+        struct { struct ui_button grid, print; } mode;
+        struct { struct ui_input w, h; struct ui_button swap; } grid;
+
+        struct
+        {
+            struct ui_dropdown preset, unit;
+            struct ui_input w, h, margin;
+            struct ui_button swap;
+        } paper;
 
         struct ui_dropdown kind, unit;
-        struct ui_input cell_scale, cell_in, ppi;
-        struct ui_button cell_in_1, cell_in_half;
-        struct ui_button ppi_70, ppi_100, ppi_140, ppi_150, ppi_300;
+
+        struct
+        {
+            struct ui_input scale, in;
+            struct ui_button in_1, in_half;
+        } cell;
+
+        struct
+        {
+            struct ui_input input;
+            struct ui_button p70, p100, p140, p150, p300;
+        } ppi;
     } ui;
 };
 

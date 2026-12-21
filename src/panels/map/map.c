@@ -24,10 +24,10 @@ static bool panels_map_grid_dim_ok(const struct map_grid *g)
 static void panels_map_set_save_preset_open(struct panels_map *mp, bool open)
 {
     mp->save_preset_open = open;
-    ui_node_visible(&mp->ui.panel->layout, mp->node_save_preset, open);
+    ui_node_visible(&mp->ui.panel->layout, mp->node.save_preset, open);
     if (open) {
-        ui_input_set_end(&mp->ui.preset_name, "");
-        ui_input_focus(&mp->ui.preset_name);
+        ui_input_set_end(&mp->ui.preset.name, "");
+        ui_input_focus(&mp->ui.preset.name);
     }
 }
 
@@ -36,23 +36,23 @@ static bool panels_map_read_resize(
         int32_t *dl_out, int32_t *dt_out, int32_t *dr_out, int32_t *db_out)
 {
     int32_t dl = 0, dt = 0, dr = 0, db = 0;
-    if (!ui_input_get_i32(&mp->ui.d_left, &dl) ||
-        !ui_input_get_i32(&mp->ui.d_top, &dt) ||
-        !ui_input_get_i32(&mp->ui.d_right, &dr) ||
-        !ui_input_get_i32(&mp->ui.d_bottom, &db))
+    if (!ui_input_get_i32(&mp->ui.resize.left, &dl) ||
+        !ui_input_get_i32(&mp->ui.resize.top, &dt) ||
+        !ui_input_get_i32(&mp->ui.resize.right, &dr) ||
+        !ui_input_get_i32(&mp->ui.resize.bottom, &db))
     {
-        mp->ui.resize_preview.s = &ui_st.label.error;
-        strbuf_set_cstr(ui_set(&mp->ui.resize_preview), "Invalid delta");
-        ui_widget_disable(&mp->ui.resize_apply);
+        mp->ui.resize.preview.s = &ui_st.label.error;
+        strbuf_set_cstr(ui_set(&mp->ui.resize.preview), "Invalid delta");
+        ui_widget_disable(&mp->ui.resize.apply);
         return false;
     }
 
     int64_t nw = (int64_t) g->w + (int64_t) dl + (int64_t) dr;
     int64_t nh = (int64_t) g->h + (int64_t) dt + (int64_t) db;
     if (nw < 1 || nw > map_grid_max_dim || nh < 1 || nh > map_grid_max_dim) {
-        mp->ui.resize_preview.s = &ui_st.label.error;
-        strbuf_set_cstr(ui_set(&mp->ui.resize_preview), "Size must be 1..4096");
-        ui_widget_disable(&mp->ui.resize_apply);
+        mp->ui.resize.preview.s = &ui_st.label.error;
+        strbuf_set_cstr(ui_set(&mp->ui.resize.preview), "Size must be 1..4096");
+        ui_widget_disable(&mp->ui.resize.apply);
         return false;
     }
 
@@ -66,16 +66,16 @@ static bool panels_map_read_resize(
         const char *msg = (isfinite(dw) && isfinite(dh) && (dw < 1.0 || dh < 1.0))
             ? "Pixel size < 1"
             : "Pixel size exceeds 32768";
-        mp->ui.resize_preview.s = &ui_st.label.error;
-        strbuf_set_cstr(ui_set(&mp->ui.resize_preview), msg);
-        ui_widget_disable(&mp->ui.resize_apply);
+        mp->ui.resize.preview.s = &ui_st.label.error;
+        strbuf_set_cstr(ui_set(&mp->ui.resize.preview), msg);
+        ui_widget_disable(&mp->ui.resize.apply);
         return false;
     }
 
-    mp->ui.resize_preview.s = &ui_st.label.mono_sm;
-    strbuf_setf(ui_set(&mp->ui.resize_preview),
+    mp->ui.resize.preview.s = &ui_st.label.mono_sm;
+    strbuf_setf(ui_set(&mp->ui.resize.preview),
             "New: %u \xc3\x97 %u (%u \xc3\x97 %u px)", test.w, test.h, px_w, px_h);
-    ui_widget_disabled(&mp->ui.resize_apply, !dl && !dt && !dr && !db);
+    ui_widget_disabled(&mp->ui.resize.apply, !dl && !dt && !dr && !db);
 
     if (dl_out) *dl_out = dl;
     if (dt_out) *dt_out = dt;
@@ -86,10 +86,10 @@ static bool panels_map_read_resize(
 
 static void panels_map_reset_deltas(struct panels_map *mp, const struct map_grid *g)
 {
-    ui_input_set_end(&mp->ui.d_left, "0");
-    ui_input_set_end(&mp->ui.d_top, "0");
-    ui_input_set_end(&mp->ui.d_right, "0");
-    ui_input_set_end(&mp->ui.d_bottom, "0");
+    ui_input_set_end(&mp->ui.resize.left, "0");
+    ui_input_set_end(&mp->ui.resize.top, "0");
+    ui_input_set_end(&mp->ui.resize.right, "0");
+    ui_input_set_end(&mp->ui.resize.bottom, "0");
     (void) panels_map_read_resize(mp, g, nullptr, nullptr, nullptr, nullptr);
 }
 
@@ -103,26 +103,26 @@ static void panels_map_sync_state(struct panels_map *mp, bool force_inputs)
     else (void) ui_input_sync(&mp->ui.name, strbuf_str(&m->name));
 
     enum map_paper_unit phys_u = map_unit_system_paper_unit(session_unit_system());
-    bool unit_changed = (mp->grid_form.paper_unit != phys_u);
+    bool unit_changed = (mp->grid_form.paper.unit != phys_u);
     panels_grid_form_set_phys_unit(&mp->grid_form, phys_u);
 
     panels_grid_form_fmt_summary(g, map_size_print, phys_u, ui_set(&mp->ui.summary));
     (void) panels_map_read_resize(mp, g, nullptr, nullptr, nullptr, nullptr);
     panels_grid_form_sync_grid(&mp->grid_form, g, force_inputs || unit_changed);
 
-    (void) ui_dropdown_select(&mp->ui.line_style, (uint64_t) g->line + 1U);
-    ui_checkbox_set_checked(&mp->ui.grid_visible, g->visible);
-    if (!ui_color_is_open(&mp->ui.grid_color))
-        ui_color_set(&mp->ui.grid_color, g->color);
+    (void) ui_dropdown_select(&mp->ui.grid.line_style, (uint64_t) g->line + 1U);
+    ui_checkbox_set_checked(&mp->ui.grid.visible, g->visible);
+    if (!ui_color_is_open(&mp->ui.grid.color))
+        ui_color_set(&mp->ui.grid.color, g->color);
 
-    (void) ui_dropdown_select(&mp->ui.snap_div, (uint64_t) g->snap.div);
-    ui_checkbox_set_checked(&mp->ui.hex_center, (g->snap.hex & map_hex_snap_center) != 0);
-    ui_checkbox_set_checked(&mp->ui.hex_vertex, (g->snap.hex & map_hex_snap_vertex) != 0);
-    ui_checkbox_set_checked(&mp->ui.hex_edge,   (g->snap.hex & map_hex_snap_edge) != 0);
+    (void) ui_dropdown_select(&mp->ui.grid.snap_div, (uint64_t) g->snap.div);
+    ui_checkbox_set_checked(&mp->ui.grid.hex.center, (g->snap.hex & map_hex_snap_center) != 0);
+    ui_checkbox_set_checked(&mp->ui.grid.hex.vertex, (g->snap.hex & map_hex_snap_vertex) != 0);
+    ui_checkbox_set_checked(&mp->ui.grid.hex.edge,   (g->snap.hex & map_hex_snap_edge) != 0);
 
     bool is_sq = (g->kind == map_grid_square);
-    ui_node_visible(&mp->ui.panel->layout, mp->node_snap_sq, is_sq);
-    ui_node_visible(&mp->ui.panel->layout, mp->node_snap_hex, !is_sq);
+    ui_node_visible(&mp->ui.panel->layout, mp->node.snap_sq, is_sq);
+    ui_node_visible(&mp->ui.panel->layout, mp->node.snap_hex, !is_sq);
 }
 
 
@@ -132,7 +132,7 @@ static void panels_map_sync_state(struct panels_map *mp, bool force_inputs)
 
 static void panels_map_save_current_as_preset(struct panels_map *mp, const struct map *m)
 {
-    struct str name = ui_input_str(&mp->ui.preset_name);
+    struct str name = ui_input_str(&mp->ui.preset.name);
     if (!map_valid_name(name)) {
         chrome_log(st_warn, "Preset name required (1..128)");
         return;
@@ -146,7 +146,7 @@ static void panels_map_save_current_as_preset(struct panels_map *mp, const struc
         ? map_size_print : map_size_grid;
     locus_cleanup(map_preset_def_free) struct map_preset_def def =
         map_preset_def_from_grid(name, &m->grid, mode);
-    def.paper.unit = mp->grid_form.paper_unit;
+    def.paper.unit = mp->grid_form.paper.unit;
     if (!session_upsert_preset(&def)) {
         chrome_log(st_warn, "Unable to save preset");
         return;
@@ -170,35 +170,35 @@ static void panels_map_event_map_and_resize(struct panels_map *mp)
         ui_input_set_end_str(&mp->ui.name, strbuf_str(&m->name));
     }
 
-    if (ui_button_event(&mp->ui.save_preset))
+    if (ui_button_event(&mp->ui.preset.open))
         panels_map_set_save_preset_open(mp, !mp->save_preset_open);
 
     if (mp->save_preset_open) {
-        enum ui_input_ev pev = ui_input_poll(&mp->ui.preset_name);
-        struct str pnm = ui_input_str(&mp->ui.preset_name);
+        enum ui_input_ev pev = ui_input_poll(&mp->ui.preset.name);
+        struct str pnm = ui_input_str(&mp->ui.preset.name);
         bool pnm_ok = map_valid_name(pnm) && !map_preset_is_builtin_name(pnm);
-        ui_widget_disabled(&mp->ui.preset_save, !pnm_ok);
+        ui_widget_disabled(&mp->ui.preset.save, !pnm_ok);
 
-        if (ui_button_event(&mp->ui.preset_cancel) || (pev & ui_input_ev_cancelled))
+        if (ui_button_event(&mp->ui.preset.cancel) || (pev & ui_input_ev_cancelled))
             panels_map_set_save_preset_open(mp, false);
-        else if ((ui_button_event(&mp->ui.preset_save) || (pev & ui_input_ev_submitted)) && pnm_ok)
+        else if ((ui_button_event(&mp->ui.preset.save) || (pev & ui_input_ev_submitted)) && pnm_ok)
             panels_map_save_current_as_preset(mp, m);
     }
 
     bool sub_delta = false;
-    sub_delta |= ui_input_event(&mp->ui.d_left);
-    sub_delta |= ui_input_event(&mp->ui.d_top);
-    sub_delta |= ui_input_event(&mp->ui.d_right);
-    sub_delta |= ui_input_event(&mp->ui.d_bottom);
+    sub_delta |= ui_input_event(&mp->ui.resize.left);
+    sub_delta |= ui_input_event(&mp->ui.resize.top);
+    sub_delta |= ui_input_event(&mp->ui.resize.right);
+    sub_delta |= ui_input_event(&mp->ui.resize.bottom);
 
-    if (ui_button_event(&mp->ui.resize_reset)) {
+    if (ui_button_event(&mp->ui.resize.reset)) {
         panels_map_reset_deltas(mp, &m->grid);
         return;
     }
 
     int32_t dl = 0, dt = 0, dr = 0, db = 0;
     bool ok = panels_map_read_resize(mp, &m->grid, &dl, &dt, &dr, &db);
-    if ((ui_button_event(&mp->ui.resize_apply) || sub_delta) && ok && (dl || dt || dr || db)) {
+    if ((ui_button_event(&mp->ui.resize.apply) || sub_delta) && ok && (dl || dt || dr || db)) {
         if (session_resize_map(dl, dt, dr, db))
             panels_map_reset_deltas(mp, &m->grid);
     }
@@ -228,7 +228,7 @@ static void panels_map_event_grid_form(struct panels_map *mp, const struct map *
     }
     if (fev & panels_grid_ev_scale) {
         double scale = 0.0;
-        if (ui_input_get_f64(&gf->ui.cell_scale, &scale) && f64_is_pos(scale)) {
+        if (ui_input_get_f64(&gf->ui.cell.scale, &scale) && f64_is_pos(scale)) {
             struct map_grid g = m->grid;
             g.cell.scale = scale;
             (void) session_set_grid_props(&g, panels_map_ckey_scale);
@@ -253,7 +253,7 @@ static void panels_map_event_grid_form(struct panels_map *mp, const struct map *
     if (fev & panels_grid_ev_ppi) {
         uint32_t ppi = 0;
         bool committed = false;
-        if (ui_input_get_u32(&gf->ui.ppi, &ppi) &&
+        if (ui_input_get_u32(&gf->ui.ppi.input, &ppi) &&
             ppi >= map_grid_min_ppi && ppi <= map_grid_max_ppi)
         {
             struct map_grid test = m->grid;
@@ -279,29 +279,29 @@ static void panels_map_event_grid_form(struct panels_map *mp, const struct map *
 static void panels_map_event_display(struct panels_map *mp, const struct map *m)
 {
     struct map_grid g = m->grid;
-    if (ui_dropdown_event(&mp->ui.line_style)) {
-        uint64_t id = ui_dropdown_selected(&mp->ui.line_style);
+    if (ui_dropdown_event(&mp->ui.grid.line_style)) {
+        uint64_t id = ui_dropdown_selected(&mp->ui.grid.line_style);
         if (id > 0 && id <= map_grid_line_len) {
             g.line = (enum map_grid_line) (id - 1U);
             (void) session_set_grid_props(&g, 0);
         }
     }
-    if (ui_checkbox_event(&mp->ui.grid_visible)) {
+    if (ui_checkbox_event(&mp->ui.grid.visible)) {
         g = m->grid;
-        g.visible = ui_checkbox_checked(&mp->ui.grid_visible);
+        g.visible = ui_checkbox_checked(&mp->ui.grid.visible);
         (void) session_set_grid_props(&g, 0);
     }
 
-    enum ui_color_ev cev = ui_color_poll(&mp->ui.grid_color);
+    enum ui_color_ev cev = ui_color_poll(&mp->ui.grid.color);
     if (cev & ui_color_ev_changed) {
         g = m->grid;
-        g.color = ui_color_value(&mp->ui.grid_color);
+        g.color = ui_color_value(&mp->ui.grid.color);
         (void) session_set_grid_props(&g, panels_map_ckey_color);
     }
     if (cev & ui_color_ev_done) session_coalesce_break();
 
-    if (ui_dropdown_event(&mp->ui.snap_div)) {
-        uint64_t id = ui_dropdown_selected(&mp->ui.snap_div);
+    if (ui_dropdown_event(&mp->ui.grid.snap_div)) {
+        uint64_t id = ui_dropdown_selected(&mp->ui.grid.snap_div);
         if (id == map_snap_full || id == map_snap_half || id == map_snap_quarter) {
             g = m->grid;
             g.snap.div = (enum map_snap_div) id;
@@ -310,14 +310,14 @@ static void panels_map_event_display(struct panels_map *mp, const struct map *m)
     }
 
     bool hex_changed = false;
-    hex_changed |= ui_checkbox_event(&mp->ui.hex_center);
-    hex_changed |= ui_checkbox_event(&mp->ui.hex_vertex);
-    hex_changed |= ui_checkbox_event(&mp->ui.hex_edge);
+    hex_changed |= ui_checkbox_event(&mp->ui.grid.hex.center);
+    hex_changed |= ui_checkbox_event(&mp->ui.grid.hex.vertex);
+    hex_changed |= ui_checkbox_event(&mp->ui.grid.hex.edge);
     if (hex_changed) {
         enum map_hex_snap snap = map_hex_snap_nil;
-        if (ui_checkbox_checked(&mp->ui.hex_center)) snap |= map_hex_snap_center;
-        if (ui_checkbox_checked(&mp->ui.hex_vertex)) snap |= map_hex_snap_vertex;
-        if (ui_checkbox_checked(&mp->ui.hex_edge))   snap |= map_hex_snap_edge;
+        if (ui_checkbox_checked(&mp->ui.grid.hex.center)) snap |= map_hex_snap_center;
+        if (ui_checkbox_checked(&mp->ui.grid.hex.vertex)) snap |= map_hex_snap_vertex;
+        if (ui_checkbox_checked(&mp->ui.grid.hex.edge))   snap |= map_hex_snap_edge;
         g = m->grid;
         g.snap.hex = snap;
         (void) session_set_grid_props(&g, 0);

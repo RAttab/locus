@@ -31,10 +31,15 @@ struct panels_new_map
     struct
     {
         struct ui_scroll scroll;
-        struct ui_input name, preset_name;
-        struct ui_dropdown preset;
-        struct ui_button preset_update, preset_save_as, preset_manage;
-        struct ui_button preset_save, preset_cancel;
+        struct ui_input name;
+
+        struct
+        {
+            struct ui_dropdown dd;
+            struct ui_input name;
+            struct ui_button update, save_as, manage, save, cancel;
+        } preset;
+
         struct ui_label summary;
         struct ui_button cancel, create;
     } ui;
@@ -56,7 +61,7 @@ static const struct ui_modal_ops panels_new_map_modal_ops = {
 static const struct map_preset_def *panels_new_map_selected_user(
         const struct panels_new_map *nm)
 {
-    uint64_t sel = ui_dropdown_selected(&nm->ui.preset);
+    uint64_t sel = ui_dropdown_selected(&nm->ui.preset.dd);
     if (sel < panels_new_map_user_base) return nullptr;
     size_t ix = (size_t) (sel - panels_new_map_user_base);
     const struct map_preset_cfg *cfg = session_presets();
@@ -67,14 +72,14 @@ static const struct map_preset_def *panels_new_map_selected_user(
 static void panels_new_map_rebuild_presets(
         struct panels_new_map *nm, struct str select_name)
 {
-    ui_dropdown_clear(&nm->ui.preset);
+    ui_dropdown_clear(&nm->ui.preset.dd);
 
     uint64_t sel_id = 0;
     const struct map_preset_cfg *cfg = session_presets();
     for (size_t i = 0; i < cfg->user.len; ++i) {
         const struct map_preset_def *u = &cfg->user.v[i];
         uint64_t id = panels_new_map_user_base + (uint64_t) i;
-        ui_dropdown_add(&nm->ui.preset, (struct ui_dropdown_item) {
+        ui_dropdown_add(&nm->ui.preset.dd, (struct ui_dropdown_item) {
             .id = id, .str = strbuf_str(&u->name),
         });
         if (select_name.len && str_eq_ci(strbuf_str(&u->name), select_name))
@@ -86,19 +91,19 @@ static void panels_new_map_rebuild_presets(
     size_t n_builtin = map_preset_count();
     for (size_t i = 0; i < n_builtin; ++i) {
         const struct map_preset *p = map_preset_at(i);
-        ui_dropdown_add(&nm->ui.preset, (struct ui_dropdown_item) {
+        ui_dropdown_add(&nm->ui.preset.dd, (struct ui_dropdown_item) {
             .id = (uint64_t) p->id, .str = p->label,
         });
         if (!sel_id && def_b == p) sel_id = (uint64_t) p->id;
     }
 
     if (!sel_id) sel_id = (uint64_t) map_preset_default_for(cfg->units);
-    (void) ui_dropdown_select(&nm->ui.preset, sel_id);
+    (void) ui_dropdown_select(&nm->ui.preset.dd, sel_id);
 }
 
 static void panels_new_map_apply_selected_preset(struct panels_new_map *nm)
 {
-    uint64_t sel = ui_dropdown_selected(&nm->ui.preset);
+    uint64_t sel = ui_dropdown_selected(&nm->ui.preset.dd);
     const struct map_preset_def *u = panels_new_map_selected_user(nm);
     if (u) {
         panels_grid_form_load_preset(&nm->form, u);
@@ -140,8 +145,8 @@ static void panels_new_map_set_save_as_open(struct panels_new_map *nm, bool open
     ui_node_visible(ui_modal_layout(&nm->modal), nm->node_save_as, open);
     panels_new_map_fit_height(nm);
     if (open) {
-        ui_input_set_end(&nm->ui.preset_name, "");
-        ui_input_focus(&nm->ui.preset_name);
+        ui_input_set_end(&nm->ui.preset.name, "");
+        ui_input_focus(&nm->ui.preset.name);
     }
 }
 
@@ -163,15 +168,15 @@ static void panels_new_map_validate(struct panels_new_map *nm, struct map_grid *
     const struct map_preset_def *sel_u = panels_new_map_selected_user(nm);
     bool can_update = nm->form_valid && sel_u && !map_preset_def_eq(&cur, sel_u);
     bool can_save_as = nm->form_valid && session_presets()->user.len < map_max_user_presets;
-    ui_widget_disabled(&nm->ui.preset_update, !can_update);
-    ui_widget_disabled(&nm->ui.preset_save_as, !can_save_as);
+    ui_widget_disabled(&nm->ui.preset.update, !can_update);
+    ui_widget_disabled(&nm->ui.preset.save_as, !can_save_as);
 
     if (nm->save_as_open) {
-        struct str pnm = ui_input_str(&nm->ui.preset_name);
+        struct str pnm = ui_input_str(&nm->ui.preset.name);
         bool pnm_ok = nm->form_valid
             && map_valid_name(pnm)
             && !map_preset_is_builtin_name(pnm);
-        ui_widget_disabled(&nm->ui.preset_save, !pnm_ok);
+        ui_widget_disabled(&nm->ui.preset.save, !pnm_ok);
     }
 
     struct str name = ui_input_str(&nm->ui.name);
@@ -192,7 +197,7 @@ static void panels_new_map_validate(struct panels_new_map *nm, struct map_grid *
     }
     else {
         nm->ui.summary.s = &ui_st.label.mono_sm;
-        panels_grid_form_fmt_summary(&g, nm->form.mode, nm->form.paper_unit, ui_set(&nm->ui.summary));
+        panels_grid_form_fmt_summary(&g, nm->form.mode, nm->form.paper.unit, ui_set(&nm->ui.summary));
     }
     if (grid_out) *grid_out = g;
 }
@@ -287,18 +292,18 @@ static void panels_new_map_modal_event(struct ui_modal *m)
         panels_new_map_commit(nm);
         return;
     }
-    if (ui_button_event(&nm->ui.preset_manage)) {
+    if (ui_button_event(&nm->ui.preset.manage)) {
         chrome_hide(chrome_view_new_map);
         chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_presets);
         return;
     }
 
-    if (ui_dropdown_event(&nm->ui.preset)) {
+    if (ui_dropdown_event(&nm->ui.preset.dd)) {
         panels_new_map_apply_selected_preset(nm);
         panels_new_map_set_save_as_open(nm, false);
     }
 
-    if (ui_button_event(&nm->ui.preset_update)) {
+    if (ui_button_event(&nm->ui.preset.update)) {
         const struct map_preset_def *sel_u = panels_new_map_selected_user(nm);
         if (sel_u) {
             locus_cleanup(strbuf_free) struct strbuf pname = strbuf_clone(&sel_u->name);
@@ -306,19 +311,19 @@ static void panels_new_map_modal_event(struct ui_modal *m)
         }
     }
 
-    if (ui_button_event(&nm->ui.preset_save_as))
+    if (ui_button_event(&nm->ui.preset.save_as))
         panels_new_map_set_save_as_open(nm, !nm->save_as_open);
 
     if (nm->save_as_open) {
-        enum ui_input_ev pev = ui_input_poll(&nm->ui.preset_name);
+        enum ui_input_ev pev = ui_input_poll(&nm->ui.preset.name);
         if (pev & ui_input_ev_changed)
             nm->save_err = nullptr;
-        bool cancel_pnm = ui_button_event(&nm->ui.preset_cancel);
-        bool save_pnm = ui_button_event(&nm->ui.preset_save);
+        bool cancel_pnm = ui_button_event(&nm->ui.preset.cancel);
+        bool save_pnm = ui_button_event(&nm->ui.preset.save);
         if (cancel_pnm)
             panels_new_map_set_save_as_open(nm, false);
         else if (save_pnm || (pev & ui_input_ev_submitted))
-            panels_new_map_save_user_preset(nm, ui_input_str(&nm->ui.preset_name));
+            panels_new_map_save_user_preset(nm, ui_input_str(&nm->ui.preset.name));
     }
 
     bool sub = ui_input_event(&nm->ui.name);
@@ -345,19 +350,19 @@ static void panels_new_map_build_layout(struct panels_new_map *nm)
                     ui_field("Map Name", &nm->ui.name);
                     ui_text("Preset", .variant = ui_label_small);
                     ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
-                        ui_item(&nm->ui.preset, .w = ui_grow(1));
-                        ui_item(&nm->ui.preset_update,  .w = ui_px(ui_ctrl_h));
-                        ui_item(&nm->ui.preset_save_as, .w = ui_px(ui_ctrl_h));
-                        ui_item(&nm->ui.preset_manage,  .w = ui_px(ui_ctrl_h));
+                        ui_item(&nm->ui.preset.dd,      .w = ui_grow(1));
+                        ui_item(&nm->ui.preset.update,  .w = ui_px(ui_ctrl_h));
+                        ui_item(&nm->ui.preset.save_as, .w = ui_px(ui_ctrl_h));
+                        ui_item(&nm->ui.preset.manage,  .w = ui_px(ui_ctrl_h));
                     }
                 }
 
                 ui_form(panels_new_map_lbl_w, .hidden = true, .handle = &nm->node_save_as) {
                     ui_text("Save Preset", .variant = ui_label_small);
                     ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
-                        ui_item(&nm->ui.preset_name, .w = ui_grow(1));
-                        ui_item(&nm->ui.preset_save);
-                        ui_item(&nm->ui.preset_cancel, .w = ui_px(ui_ctrl_h));
+                        ui_item(&nm->ui.preset.name, .w = ui_grow(1));
+                        ui_item(&nm->ui.preset.save);
+                        ui_item(&nm->ui.preset.cancel, .w = ui_px(ui_ctrl_h));
                     }
                 }
 
@@ -417,18 +422,20 @@ static void panels_new_map_init(struct chrome_view_state *state)
                 .min_size = make_dim(panels_new_map_min_w, panels_new_map_min_h),
                 .closable = true, .resizable = true, .ops = &panels_new_map_modal_ops),
         .ui = {
-            .scroll         = ui_scroll_new(ui_scroll_vert),
-            .name           = ui_input(.placeholder = "Map name...", .max_len = map_name_max, .id = "name"),
-            .preset         = ui_dropdown(.id = "preset"),
-            .preset_update  = ui_button(.icon = icon_file_save, .variant = ui_btn_ghost, .id = "preset_update", .tooltip = "Update selected user preset"),
-            .preset_save_as = ui_button(.icon = icon_plus,      .variant = ui_btn_ghost, .id = "preset_save_as", .tooltip = "Save as new user preset"),
-            .preset_manage  = ui_button(.icon = icon_settings,  .variant = ui_btn_ghost, .id = "preset_manage", .tooltip = "Manage presets"),
-            .preset_name    = ui_input(.placeholder = "Preset name...", .max_len = map_name_max, .id = "preset_name"),
-            .preset_save    = ui_button(.text = "Save", .variant = ui_btn_primary, .id = "preset_save"),
-            .preset_cancel  = ui_button(.icon = icon_close, .variant = ui_btn_ghost, .id = "preset_cancel", .tooltip = "Cancel"),
-            .summary        = ui_label(.str = ui_str_buf_new(80), .variant = ui_label_mono_sm, .id = "summary"),
-            .cancel         = ui_button(.text = "Cancel", .id = "cancel"),
-            .create         = ui_button(.text = "Create", .variant = ui_btn_primary, .id = "create"),
+            .scroll  = ui_scroll_new(ui_scroll_vert),
+            .name    = ui_input(.placeholder = "Map name...", .max_len = map_name_max, .id = "name"),
+            .preset = {
+                .dd      = ui_dropdown(.id = "preset"),
+                .update  = ui_button(.icon = icon_file_save, .variant = ui_btn_ghost, .id = "preset_update", .tooltip = "Update selected user preset"),
+                .save_as = ui_button(.icon = icon_plus,      .variant = ui_btn_ghost, .id = "preset_save_as", .tooltip = "Save as new user preset"),
+                .manage  = ui_button(.icon = icon_settings,  .variant = ui_btn_ghost, .id = "preset_manage", .tooltip = "Manage presets"),
+                .name    = ui_input(.placeholder = "Preset name...", .max_len = map_name_max, .id = "preset_name"),
+                .save    = ui_button(.text = "Save", .variant = ui_btn_primary, .id = "preset_save"),
+                .cancel  = ui_button(.icon = icon_close, .variant = ui_btn_ghost, .id = "preset_cancel", .tooltip = "Cancel"),
+            },
+            .summary = ui_label(.str = ui_str_buf_new(80), .variant = ui_label_mono_sm, .id = "summary"),
+            .cancel  = ui_button(.text = "Cancel", .id = "cancel"),
+            .create  = ui_button(.text = "Create", .variant = ui_btn_primary, .id = "create"),
         },
     };
 

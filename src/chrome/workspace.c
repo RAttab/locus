@@ -44,8 +44,11 @@ static struct
     bool restore_tool_drawer;
     bool picking;
     bool curve_edit;
-    struct strbuf title_cache;
-    bool title_init;
+    struct
+    {
+        struct strbuf cache;
+        bool init;
+    } title;
 } chrome_ws = {0};
 
 const struct chrome_tool_ui_info *chrome_tool_ui_info(enum session_tool tool)
@@ -86,10 +89,10 @@ static void chrome_workspace_sync_title(void)
     strbuf_setf(&next, "%.*s%s \xe2\x80\x94 %.*s \xe2\x80\x94 Locus",
             str_fmt(map_name), dirty_mark, str_fmt(lvl_name));
 
-    if (!chrome_ws.title_init || !str_eq(strbuf_str(&next), strbuf_str(&chrome_ws.title_cache))) {
-        strbuf_set(&chrome_ws.title_cache, strbuf_str(&next));
-        chrome_ws.title_init = true;
-        engine_set_title(strbuf_cstr(&chrome_ws.title_cache));
+    if (!chrome_ws.title.init || !str_eq(strbuf_str(&next), strbuf_str(&chrome_ws.title.cache))) {
+        strbuf_set(&chrome_ws.title.cache, strbuf_str(&next));
+        chrome_ws.title.init = true;
+        engine_set_title(strbuf_cstr(&chrome_ws.title.cache));
     }
 }
 
@@ -146,7 +149,7 @@ void chrome_workspace_reset(void)
 
 void chrome_workspace_close(void)
 {
-    strbuf_free(&chrome_ws.title_cache);
+    strbuf_free(&chrome_ws.title.cache);
     chrome_ws = (typeof(chrome_ws)) {0};
 }
 

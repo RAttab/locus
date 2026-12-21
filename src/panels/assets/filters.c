@@ -124,7 +124,7 @@ static void panels_assets_filter_add_row(
 {
     const struct panels_assets_filter_item *it = &sec->items.v[i];
     bool fav = panels_assets_filter_is_fav(sec, strbuf_str(&it->key));
-    if (sec->fav_only && !fav) return;
+    if (sec->only.fav && !fav) return;
 
     struct strbuf *dst = ui_list_add_opts(
             &ui->list, (uint64_t) (i + 1U),
@@ -143,8 +143,8 @@ static bool panels_assets_filter_row_visible(
         bool active,
         size_t pass)
 {
-    if (sec->selected_only && !active) return false;
-    if (sec->relevant_only) {
+    if (sec->only.selected && !active) return false;
+    if (sec->only.relevant) {
         if (pass == 0 && !active) return false;
         if (pass == 1 && (active
             || strbuf_arr_find(&sec->relevant, strbuf_str(&it->key), sec->ci) == SIZE_MAX))
@@ -161,7 +161,7 @@ static void panels_assets_filter_rebuild(
     ui_list_rebuild(&ui->list, 0, true) {
         // When relevant_only is active, pin checked items at the top so an active
         // filter never silently vanishes when the main search or kind changes.
-        size_t passes = sec->relevant_only ? 2U : 1U;
+        size_t passes = sec->only.relevant ? 2U : 1U;
         for (size_t pass = 0; pass < passes; ++pass) {
             for (size_t i = 0; i < sec->items.len; ++i) {
                 const struct panels_assets_filter_item *it = &sec->items.v[i];
@@ -178,7 +178,7 @@ static void panels_assets_filter_apply_list_filter(
         struct panels_assets_filter_ui *ui)
 {
     bool now_filtered = !strbuf_empty(&ui->search.buf)
-        || sec->fav_only || sec->selected_only || sec->relevant_only;
+        || sec->only.fav || sec->only.selected || sec->only.relevant;
     if (!sec->list_filtered && now_filtered) {
         sec->scroll_saved = ui->list.scroll.y.off;
         sec->list_filtered = true;
@@ -206,8 +206,8 @@ static void panels_assets_filter_prune_active(
         if (panels_assets_filter_has_item(sec, strbuf_str(&sec->active.v[i - 1U])))
             continue;
         strbuf_arr_erase(&sec->active, i - 1U);
-        ax->query_dirty = true;
-        ax->ui_cfg_dirty = true;
+        ax->dirty.query = true;
+        ax->dirty.ui_cfg = true;
     }
 }
 
@@ -219,9 +219,9 @@ static void panels_assets_filter_clear_active(
 {
     if (!sec->active.len) return;
     strbuf_arr_clear(&sec->active);
-    if (sec->selected_only) {
+    if (sec->only.selected) {
         if (reset_selected_only) {
-            sec->selected_only = false;
+            sec->only.selected = false;
             ui_button_set_checked(&ui->selected, false);
             panels_assets_filter_apply_list_filter(sec, ui);
         }
@@ -233,8 +233,8 @@ static void panels_assets_filter_clear_active(
         panels_assets_filter_sync_icons(sec, ui);
     }
     panels_assets_filter_update_header(sec, ui);
-    ax->query_dirty = true;
-    ax->ui_cfg_dirty = true;
+    ax->dirty.query = true;
+    ax->dirty.ui_cfg = true;
 }
 
 
@@ -265,11 +265,11 @@ static void panels_assets_refresh_relevant_sec(
 
 static void panels_assets_refresh_relevant(struct panels_assets *ax)
 {
-    if (ax->packs.relevant_only) {
+    if (ax->packs.only.relevant) {
         panels_assets_refresh_relevant_sec(ax, &ax->packs);
         panels_assets_filter_rebuild(&ax->packs, &ax->ui.packs);
     }
-    if (ax->tags_f.relevant_only) {
+    if (ax->tags_f.only.relevant) {
         panels_assets_refresh_relevant_sec(ax, &ax->tags_f);
         panels_assets_filter_rebuild(&ax->tags_f, &ax->ui.tags_f);
     }
@@ -373,7 +373,7 @@ static void panels_assets_filter_set_h(
         struct panels_assets *ax, struct panels_assets_filter_sec *sec, unit h)
 {
     sec->list_h = h;
-    ui_node_set_h(&ax->ui.panel->layout, sec->list_node, ui_px(h));
+    ui_node_set_h(&ax->ui.panel->layout, sec->node.list, ui_px(h));
 }
 
 static bool panels_assets_filter_sync_open(
@@ -384,9 +384,9 @@ static bool panels_assets_filter_sync_open(
     bool open = ui_section_open(&ui->sec);
     if (open != sec->last_open) {
         sec->last_open = open;
-        ax->ui_cfg_dirty = true;
+        ax->dirty.ui_cfg = true;
     }
-    ui_node_visible(&ax->ui.panel->layout, sec->split_node, open);
+    ui_node_visible(&ax->ui.panel->layout, sec->node.split, open);
     return open;
 }
 
@@ -429,7 +429,7 @@ static void panels_assets_event_one_split(
     if (ui_splitter_event(&ui->split)) {
         panels_assets_filter_set_h(ax, sec, sec->list_h);
         panels_assets_bump_vgen(ax);
-        ax->ui_cfg_dirty = true;
+        ax->dirty.ui_cfg = true;
     }
 }
 
@@ -521,23 +521,23 @@ static void panels_assets_filter_event_toolbar(
     if (!str_eq(cur, strbuf_str(&sec->search_last))) {
         strbuf_set(&sec->search_last, cur);
         filter_changed = true;
-        ax->ui_cfg_dirty = true;
+        ax->dirty.ui_cfg = true;
     }
     if (ui_button_event(&ui->fav)) {
-        sec->fav_only = ui_button_checked(&ui->fav);
+        sec->only.fav = ui_button_checked(&ui->fav);
         filter_changed = true;
-        ax->ui_cfg_dirty = true;
+        ax->dirty.ui_cfg = true;
     }
     if (ui_button_event(&ui->selected)) {
-        sec->selected_only = ui_button_checked(&ui->selected);
+        sec->only.selected = ui_button_checked(&ui->selected);
         filter_changed = true;
-        ax->ui_cfg_dirty = true;
+        ax->dirty.ui_cfg = true;
     }
     if (ui_button_event(&ui->relevant)) {
-        sec->relevant_only = ui_button_checked(&ui->relevant);
-        if (sec->relevant_only) panels_assets_refresh_relevant_sec(ax, sec);
+        sec->only.relevant = ui_button_checked(&ui->relevant);
+        if (sec->only.relevant) panels_assets_refresh_relevant_sec(ax, sec);
         filter_changed = true;
-        ax->ui_cfg_dirty = true;
+        ax->dirty.ui_cfg = true;
     }
     if (filter_changed)
         panels_assets_filter_apply_list_filter(sec, ui);
@@ -561,7 +561,7 @@ static void panels_assets_filter_event(
     struct str fav_key = panels_assets_filter_key_at(sec, fav_hit);
     if (fav_key.len) {
         bool now_fav = panels_assets_filter_toggle_fav(ax, sec, fav_key);
-        if (sec->fav_only)
+        if (sec->only.fav)
             panels_assets_filter_rebuild(sec, ui);
         else
             ui_list_set_icon_right(&ui->list, fav_hit, now_fav ? icon_star : icon_nil, now_fav);
@@ -579,14 +579,14 @@ static void panels_assets_filter_event(
     if (now_active) arr_push(&sec->active, strbuf_from(key));
     else strbuf_arr_erase(&sec->active, found);
 
-    if (sec->selected_only)
+    if (sec->only.selected)
         panels_assets_filter_rebuild(sec, ui);
     else
         ui_list_set_icon(&ui->list, hit, now_active ? icon_check : icon_nil);
     if (clicked) ui_list_deselect(&ui->list);
     panels_assets_filter_update_header(sec, ui);
-    ax->query_dirty = true;
-    ax->ui_cfg_dirty = true;
+    ax->dirty.query = true;
+    ax->dirty.ui_cfg = true;
 }
 
 static void panels_assets_event_filter_sections(struct panels_assets *ax)
@@ -607,16 +607,14 @@ static void panels_assets_filter_reset(
     ui_input_clear(&ui->search);
     sec->scroll_saved = 0;
     sec->list_filtered = false;
-    sec->fav_only = false;
-    sec->selected_only = false;
-    sec->relevant_only = false;
+    sec->only = (typeof(sec->only)) {0};
     sec->last_open = false;
     ui_button_set_checked(&ui->fav, false);
     ui_button_set_checked(&ui->selected, false);
     ui_button_set_checked(&ui->relevant, false);
     panels_assets_filter_set_h(ax, sec, panels_assets_filter_list_h);
     ui_section_set_open(&ui->sec, false);
-    ui_node_visible(&ax->ui.panel->layout, sec->split_node, false);
+    ui_node_visible(&ax->ui.panel->layout, sec->node.split, false);
     ui_list_deselect(&ui->list);
     ui_scroll_to(&ui->list.scroll, 0, 0);
 }
@@ -636,19 +634,19 @@ static void panels_assets_filter_restore(
 
     sec->last_open = cfg->open;
     ui_section_set_open(&ui->sec, cfg->open);
-    ui_node_visible(&ax->ui.panel->layout, sec->split_node, cfg->open);
+    ui_node_visible(&ax->ui.panel->layout, sec->node.split, cfg->open);
 
     ui_input_set_end_str(&ui->search, strbuf_str(&cfg->search));
     strbuf_set(&sec->search_last, strbuf_str(&ui->search.buf));
 
-    sec->fav_only = cfg->fav_only;
-    sec->selected_only = cfg->selected_only;
-    sec->relevant_only = cfg->relevant_only;
+    sec->only.fav = cfg->fav_only;
+    sec->only.selected = cfg->selected_only;
+    sec->only.relevant = cfg->relevant_only;
     sec->list_filtered = !strbuf_empty(&sec->search_last)
-        || sec->fav_only || sec->selected_only || sec->relevant_only;
-    ui_button_set_checked(&ui->fav, sec->fav_only);
-    ui_button_set_checked(&ui->selected, sec->selected_only);
-    ui_button_set_checked(&ui->relevant, sec->relevant_only);
+        || sec->only.fav || sec->only.selected || sec->only.relevant;
+    ui_button_set_checked(&ui->fav, sec->only.fav);
+    ui_button_set_checked(&ui->selected, sec->only.selected);
+    ui_button_set_checked(&ui->relevant, sec->only.relevant);
 
     for (size_t i = 0; i < cfg->active.len; ++i) {
         struct str s = strbuf_str(&cfg->active.v[i]);
@@ -664,9 +662,9 @@ static void panels_assets_filter_capture(
     *out = (struct assets_filter_sec_cfg) {
         .open = ui_section_open(&ui->sec),
         .list_h = (sec->list_h != panels_assets_filter_list_h) ? sec->list_h : 0,
-        .fav_only = sec->fav_only,
-        .selected_only = sec->selected_only,
-        .relevant_only = sec->relevant_only,
+        .fav_only = sec->only.fav,
+        .selected_only = sec->only.selected,
+        .relevant_only = sec->only.relevant,
         .search = strbuf_clone(&ui->search.buf),
     };
     strbuf_arr_copy(&out->active, &sec->active);

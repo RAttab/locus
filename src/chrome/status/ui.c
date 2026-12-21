@@ -60,16 +60,21 @@ struct chrome_status_pop
     struct rect rect;
     struct rect anchor;
     struct ui_scroll scroll;
-    size_t hover_row;
-    enum chrome_status_pop_part hover_part;
+
+    struct
+    {
+        size_t row;
+        enum chrome_status_pop_part part;
+    } hover;
 };
 
 struct chrome_status
 {
-    struct ui_panel_style panel_style;
-    struct ui_button_style chip_style;
-    struct ui_button_style tog_style;
-    struct ui_button_style zoom_style;
+    struct
+    {
+        struct ui_panel_style panel;
+        struct ui_button_style chip, tog, zoom;
+    } style;
 
     struct
     {
@@ -79,8 +84,7 @@ struct chrome_status
         sys_ts deadline;
     } log;
 
-    struct chrome_status_pop level_pop;
-    struct chrome_status_pop layer_pop;
+    struct { struct chrome_status_pop level, layer; } pop;
 
     struct
     {
@@ -101,26 +105,26 @@ struct chrome_status
 
 static void chrome_status_init_styles(struct chrome_status *st)
 {
-    st->panel_style = ui_st.panel.menu;
-    st->panel_style.pad = make_dim(ui_gap_md, 1);
+    st->style.panel = ui_st.panel.menu;
+    st->style.panel.pad = make_dim(ui_gap_md, 1);
 
-    st->chip_style = ui_st.button.toolbar;
-    st->chip_style.height = chrome_status_btn_h;
-    st->chip_style.pad = make_dim(ui_gap_sm, 0);
-    st->chip_style.icon_px = 12;
-    st->chip_style.idle.font = ui_st.font.small;
-    st->chip_style.hover.font = ui_st.font.small;
-    st->chip_style.pressed.font = ui_st.font.small;
+    st->style.chip = ui_st.button.toolbar;
+    st->style.chip.height = chrome_status_btn_h;
+    st->style.chip.pad = make_dim(ui_gap_sm, 0);
+    st->style.chip.icon_px = 12;
+    st->style.chip.idle.font = ui_st.font.small;
+    st->style.chip.hover.font = ui_st.font.small;
+    st->style.chip.pressed.font = ui_st.font.small;
 
-    st->tog_style = ui_st.button.toolbar;
-    st->tog_style.height = chrome_status_btn_h;
-    st->tog_style.pad = dim_nil();
-    st->tog_style.icon_px = ui_icon_sm;
+    st->style.tog = ui_st.button.toolbar;
+    st->style.tog.height = chrome_status_btn_h;
+    st->style.tog.pad = dim_nil();
+    st->style.tog.icon_px = ui_icon_sm;
 
-    st->zoom_style = st->chip_style;
-    st->zoom_style.idle.font = ui_st.font.mono_sm;
-    st->zoom_style.hover.font = ui_st.font.mono_sm;
-    st->zoom_style.pressed.font = ui_st.font.mono_sm;
+    st->style.zoom = st->style.chip;
+    st->style.zoom.idle.font = ui_st.font.mono_sm;
+    st->style.zoom.hover.font = ui_st.font.mono_sm;
+    st->style.zoom.pressed.font = ui_st.font.mono_sm;
 }
 
 static void chrome_status_fmt_trunc(struct strbuf *dst, struct str s)
@@ -204,11 +208,11 @@ static void chrome_status_init_widgets(struct chrome_status *st, struct ui_panel
     st->ui.panel = panel;
     st->ui.level = ui_button(
             .str = ui_str_buf_new(40), .icon = icon_chevron_down,
-            .style = &st->chip_style, .id = "status_level",
+            .style = &st->style.chip, .id = "status_level",
             .tooltip = "Switch active level");
     st->ui.layer = ui_button(
             .str = ui_str_buf_new(40), .icon = icon_chevron_down,
-            .style = &st->chip_style, .id = "status_layer",
+            .style = &st->style.chip, .id = "status_layer",
             .tooltip = "Switch active layer");
     st->ui.coords = ui_label(
             .str = ui_str_v(8), .variant = ui_label_mono_sm,
@@ -218,14 +222,14 @@ static void chrome_status_init_widgets(struct chrome_status *st, struct ui_panel
     for (size_t i = 0; i < chrome_status_tog_len; ++i) {
         const struct chrome_status_tog_spec *sp = &chrome_status_tog_specs[i];
         st->ui.toggles[i] = ui_button(
-                .icon = sp->icon, .style = &st->tog_style,
+                .icon = sp->icon, .style = &st->style.tog,
                 .toggle = true, .id = sp->id,
                 .tooltip = sp->tooltip, .cmd = sp->cmd);
     }
 
     st->ui.zoom = ui_button(
             .str = ui_str_buf_new(12), .icon = icon_chevron_down,
-            .style = &st->zoom_style, .id = "status_zoom",
+            .style = &st->style.zoom, .id = "status_zoom",
             .tooltip = "Zoom level");
 }
 

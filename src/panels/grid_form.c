@@ -60,7 +60,7 @@ static bool panels_grid_paper_matches(
 
 static enum map_paper_id panels_grid_selected_paper(const struct panels_grid_form *f)
 {
-    uint64_t id = ui_dropdown_selected(&f->ui.paper);
+    uint64_t id = ui_dropdown_selected(&f->ui.paper.preset);
     if (id <= panels_grid_paper_id_custom) return map_paper_custom;
     uint64_t pid = id - panels_grid_paper_id_custom;
     return (pid < map_paper_len) ? (enum map_paper_id) pid : map_paper_custom;
@@ -69,56 +69,56 @@ static enum map_paper_id panels_grid_selected_paper(const struct panels_grid_for
 bool panels_grid_form_get_cell_in(struct panels_grid_form *f, double *out_in)
 {
     double v = 0.0;
-    if (!ui_input_get_f64(&f->ui.cell_in, &v) || !f64_is_pos(v)) return false;
-    *out_in = panels_grid_unit_to_in(v, f->paper_unit);
+    if (!ui_input_get_f64(&f->ui.cell.in, &v) || !f64_is_pos(v)) return false;
+    *out_in = panels_grid_unit_to_in(v, f->paper.unit);
     return f64_is_pos(*out_in);
 }
 
 static void panels_grid_form_set_cell_in(struct panels_grid_form *f, double cell_in)
 {
-    ui_input_setf(&f->ui.cell_in, "%.9g", panels_grid_in_to_unit(cell_in, f->paper_unit));
+    ui_input_setf(&f->ui.cell.in, "%.9g", panels_grid_in_to_unit(cell_in, f->paper.unit));
 }
 
 static void panels_grid_form_sync_chips(struct panels_grid_form *f)
 {
     double val = 0.0;
-    bool ok_in = ui_input_get_f64(&f->ui.cell_in, &val) && f64_is_pos(val);
-    if (f->paper_unit == map_paper_mm) {
-        ui_button_set_checked(&f->ui.cell_in_1,    ok_in && fabs(val - 25.0) < 1e-4);
-        ui_button_set_checked(&f->ui.cell_in_half, ok_in && fabs(val - 12.5) < 1e-4);
+    bool ok_in = ui_input_get_f64(&f->ui.cell.in, &val) && f64_is_pos(val);
+    if (f->paper.unit == map_paper_mm) {
+        ui_button_set_checked(&f->ui.cell.in_1,    ok_in && fabs(val - 25.0) < 1e-4);
+        ui_button_set_checked(&f->ui.cell.in_half, ok_in && fabs(val - 12.5) < 1e-4);
     }
     else {
-        ui_button_set_checked(&f->ui.cell_in_1,    ok_in && fabs(val - 1.0) < 1e-6);
-        ui_button_set_checked(&f->ui.cell_in_half, ok_in && fabs(val - 0.5) < 1e-6);
+        ui_button_set_checked(&f->ui.cell.in_1,    ok_in && fabs(val - 1.0) < 1e-6);
+        ui_button_set_checked(&f->ui.cell.in_half, ok_in && fabs(val - 0.5) < 1e-6);
     }
 
     uint32_t ppi = 0;
-    bool ok_ppi = ui_input_get_u32(&f->ui.ppi, &ppi);
+    bool ok_ppi = ui_input_get_u32(&f->ui.ppi.input, &ppi);
     if (f->opts.has_sizing) {
-        ui_button_set_checked(&f->ui.ppi_70,  ok_ppi && ppi == 70U);
-        ui_button_set_checked(&f->ui.ppi_100, ok_ppi && ppi == 100U);
-        ui_button_set_checked(&f->ui.ppi_140, ok_ppi && ppi == 140U);
+        ui_button_set_checked(&f->ui.ppi.p70,  ok_ppi && ppi == 70U);
+        ui_button_set_checked(&f->ui.ppi.p100, ok_ppi && ppi == 100U);
+        ui_button_set_checked(&f->ui.ppi.p140, ok_ppi && ppi == 140U);
     }
-    ui_button_set_checked(&f->ui.ppi_150, ok_ppi && ppi == 150U);
-    ui_button_set_checked(&f->ui.ppi_300, ok_ppi && ppi == 300U);
+    ui_button_set_checked(&f->ui.ppi.p150, ok_ppi && ppi == 150U);
+    ui_button_set_checked(&f->ui.ppi.p300, ok_ppi && ppi == 300U);
 }
 
 static void panels_grid_form_sync_unit_ui(struct panels_grid_form *f)
 {
     bool is_print = (!f->opts.has_sizing) || (f->mode == map_size_print);
-    bool is_mm = (f->paper_unit == map_paper_mm);
+    bool is_mm = (f->paper.unit == map_paper_mm);
     const char *len_u = is_mm ? "mm" : "in";
 
     if (f->opts.has_sizing) {
-        ui_input_set_suffix(&f->ui.paper_w, len_u);
-        ui_input_set_suffix(&f->ui.paper_h, len_u);
-        ui_input_set_suffix(&f->ui.margin,  len_u);
+        ui_input_set_suffix(&f->ui.paper.w,      len_u);
+        ui_input_set_suffix(&f->ui.paper.h,      len_u);
+        ui_input_set_suffix(&f->ui.paper.margin, len_u);
     }
-    ui_input_set_suffix(&f->ui.cell_in, len_u);
-    ui_input_set_suffix(&f->ui.ppi, is_print ? "PPI" : "px");
+    ui_input_set_suffix(&f->ui.cell.in, len_u);
+    ui_input_set_suffix(&f->ui.ppi.input, is_print ? "PPI" : "px");
 
-    strbuf_set_cstr(ui_set(&f->ui.cell_in_1),    is_mm ? "25mm"   : "1.0\"");
-    strbuf_set_cstr(ui_set(&f->ui.cell_in_half), is_mm ? "12.5mm" : "0.5\"");
+    strbuf_set_cstr(ui_set(&f->ui.cell.in_1),    is_mm ? "25mm"   : "1.0\"");
+    strbuf_set_cstr(ui_set(&f->ui.cell.in_half), is_mm ? "12.5mm" : "0.5\"");
     if (f->tree) ui_layout_tree_dirty(f->tree);
 }
 
@@ -127,14 +127,14 @@ static void panels_grid_form_sync_mode_ui(struct panels_grid_form *f)
     bool is_print = (!f->opts.has_sizing) || (f->mode == map_size_print);
 
     if (f->opts.has_sizing) {
-        ui_button_set_checked(&f->ui.mode_grid,  f->mode == map_size_grid);
-        ui_button_set_checked(&f->ui.mode_print, f->mode == map_size_print);
+        ui_button_set_checked(&f->ui.mode.grid,  f->mode == map_size_grid);
+        ui_button_set_checked(&f->ui.mode.print, f->mode == map_size_print);
         if (f->tree) {
-            ui_node_visible(f->tree, f->node_grid,  !is_print);
-            ui_node_visible(f->tree, f->node_print, is_print);
-            ui_node_visible(f->tree, f->node_cell_in, is_print);
-            ui_node_visible(f->tree, f->node_ppi_grid,  !is_print);
-            ui_node_visible(f->tree, f->node_ppi_print, is_print);
+            ui_node_visible(f->tree, f->node.grid,      !is_print);
+            ui_node_visible(f->tree, f->node.print,     is_print);
+            ui_node_visible(f->tree, f->node.cell_in,   is_print);
+            ui_node_visible(f->tree, f->node.ppi_grid,  !is_print);
+            ui_node_visible(f->tree, f->node.ppi_print, is_print);
         }
     }
     panels_grid_form_sync_unit_ui(f);
@@ -143,27 +143,27 @@ static void panels_grid_form_sync_mode_ui(struct panels_grid_form *f)
 
 void panels_grid_form_set_phys_unit(struct panels_grid_form *f, enum map_paper_unit u)
 {
-    if (f->paper_unit == u) return;
-    f->paper_unit = u;
+    if (f->paper.unit == u) return;
+    f->paper.unit = u;
     panels_grid_form_sync_unit_ui(f);
 }
 
 static void panels_grid_form_write_paper_inputs(struct panels_grid_form *f)
 {
-    ui_input_setf(&f->ui.paper_w, "%.9g", panels_grid_in_to_unit(f->paper_w_in, f->paper_unit));
-    ui_input_setf(&f->ui.paper_h, "%.9g", panels_grid_in_to_unit(f->paper_h_in, f->paper_unit));
-    ui_input_setf(&f->ui.margin,  "%.9g", panels_grid_in_to_unit(f->margin_in, f->paper_unit));
+    ui_input_setf(&f->ui.paper.w,      "%.9g", panels_grid_in_to_unit(f->paper.w_in,      f->paper.unit));
+    ui_input_setf(&f->ui.paper.h,      "%.9g", panels_grid_in_to_unit(f->paper.h_in,      f->paper.unit));
+    ui_input_setf(&f->ui.paper.margin, "%.9g", panels_grid_in_to_unit(f->paper.margin_in, f->paper.unit));
 }
 
 static void panels_grid_form_read_paper_inputs(struct panels_grid_form *f)
 {
     double pw = 0.0, ph = 0.0, m = 0.0;
-    if (ui_input_get_f64(&f->ui.paper_w, &pw) && f64_is_pos(pw))
-        f->paper_w_in = panels_grid_unit_to_in(pw, f->paper_unit);
-    if (ui_input_get_f64(&f->ui.paper_h, &ph) && f64_is_pos(ph))
-        f->paper_h_in = panels_grid_unit_to_in(ph, f->paper_unit);
-    if (ui_input_get_f64(&f->ui.margin, &m) && isfinite(m) && m >= 0.0)
-        f->margin_in = panels_grid_unit_to_in(m, f->paper_unit);
+    if (ui_input_get_f64(&f->ui.paper.w, &pw) && f64_is_pos(pw))
+        f->paper.w_in = panels_grid_unit_to_in(pw, f->paper.unit);
+    if (ui_input_get_f64(&f->ui.paper.h, &ph) && f64_is_pos(ph))
+        f->paper.h_in = panels_grid_unit_to_in(ph, f->paper.unit);
+    if (ui_input_get_f64(&f->ui.paper.margin, &m) && isfinite(m) && m >= 0.0)
+        f->paper.margin_in = panels_grid_unit_to_in(m, f->paper.unit);
 }
 
 
@@ -179,57 +179,64 @@ void panels_grid_form_init(struct panels_grid_form *f, struct panels_grid_form_o
     *f = (struct panels_grid_form) {
         .opts = opts,
         .mode = map_size_print,
-        .paper_unit = map_paper_in,
-        .paper_w_in = 24.0,
-        .paper_h_in = 36.0,
-        .margin_in = 0.0,
-        .node_grid = ui_node_nil,
-        .node_print = ui_node_nil,
-        .node_cell_in = ui_node_nil,
-        .node_ppi_grid = ui_node_nil,
-        .node_ppi_print = ui_node_nil,
+        .paper = {
+            .unit = map_paper_in,
+            .w_in = 24.0,
+            .h_in = 36.0,
+            .margin_in = 0.0,
+        },
+        .node = {
+            .grid = ui_node_nil,
+            .print = ui_node_nil,
+            .cell_in = ui_node_nil,
+            .ppi_grid = ui_node_nil,
+            .ppi_print = ui_node_nil,
+        },
         .ui = {
-            .kind         = ui_dropdown(.items = panels_grid_kind_items, .len = array_len(panels_grid_kind_items), .id = "grid_kind"),
-            .cell_scale   = ui_input(.mono = true, .max_len = 24, .id = "cell_scale"),
-            .unit         = ui_dropdown(.items = panels_grid_unit_items, .len = array_len(panels_grid_unit_items), .id = "unit"),
-            .cell_in_1    = ui_button(.str = ui_str_buf_new(8), .toggle = true, .id = "cell_in_1"),
-            .cell_in_half = ui_button(.str = ui_str_buf_new(8), .toggle = true, .id = "cell_in_half"),
-            .cell_in      = ui_input(.mono = true, .max_len = 24, .suffix = "in", .id = "cell_in"),
-
-            .ppi_150      = ui_button(.text = "150", .toggle = true, .id = "ppi_150", .tooltip = "150 PPI"),
-            .ppi_300      = ui_button(.text = "300", .toggle = true, .id = "ppi_300", .tooltip = "300 PPI"),
-            .ppi          = ui_input(.mono = true, .max_len = 8, .suffix = "PPI", .id = "ppi"),
+            .kind = ui_dropdown(.items = panels_grid_kind_items, .len = array_len(panels_grid_kind_items), .id = "grid_kind"),
+            .unit = ui_dropdown(.items = panels_grid_unit_items, .len = array_len(panels_grid_unit_items), .id = "unit"),
+            .cell = {
+                .scale   = ui_input(.mono = true, .max_len = 24, .id = "cell_scale"),
+                .in      = ui_input(.mono = true, .max_len = 24, .suffix = "in", .id = "cell_in"),
+                .in_1    = ui_button(.str = ui_str_buf_new(8), .toggle = true, .id = "cell_in_1"),
+                .in_half = ui_button(.str = ui_str_buf_new(8), .toggle = true, .id = "cell_in_half"),
+            },
+            .ppi = {
+                .input = ui_input(.mono = true, .max_len = 8, .suffix = "PPI", .id = "ppi"),
+                .p150  = ui_button(.text = "150", .toggle = true, .id = "ppi_150", .tooltip = "150 PPI"),
+                .p300  = ui_button(.text = "300", .toggle = true, .id = "ppi_300", .tooltip = "300 PPI"),
+            },
         },
     };
 
     if (!opts.has_sizing) return;
 
-    f->ui.mode_grid  = ui_button(.text = "Grid / VTT",    .icon = icon_grid,    .toggle = true, .id = "mode_grid");
-    f->ui.mode_print = ui_button(.text = "Print / Paper", .icon = icon_printer, .toggle = true, .id = "mode_print");
-    f->ui.w          = ui_input(.mono = true, .max_len = 8,  .id = "w");
-    f->ui.h          = ui_input(.mono = true, .max_len = 8,  .id = "h");
-    f->ui.swap       = ui_button(.icon = icon_swap, .variant = ui_btn_ghost, .id = "swap", .tooltip = "Swap width and height");
+    f->ui.mode.grid    = ui_button(.text = "Grid / VTT",    .icon = icon_grid,    .toggle = true, .id = "mode_grid");
+    f->ui.mode.print   = ui_button(.text = "Print / Paper", .icon = icon_printer, .toggle = true, .id = "mode_print");
+    f->ui.grid.w       = ui_input(.mono = true, .max_len = 8,  .id = "w");
+    f->ui.grid.h       = ui_input(.mono = true, .max_len = 8,  .id = "h");
+    f->ui.grid.swap    = ui_button(.icon = icon_swap, .variant = ui_btn_ghost, .id = "swap", .tooltip = "Swap width and height");
 
-    f->ui.paper      = ui_dropdown(.id = "paper");
-    f->ui.paper_unit = ui_dropdown(.items = panels_grid_paper_unit_items, .len = array_len(panels_grid_paper_unit_items), .id = "paper_unit");
-    f->ui.paper_w    = ui_input(.mono = true, .max_len = 16, .suffix = "in", .id = "paper_w");
-    f->ui.paper_h    = ui_input(.mono = true, .max_len = 16, .suffix = "in", .id = "paper_h");
-    f->ui.paper_swap = ui_button(.icon = icon_swap, .variant = ui_btn_ghost, .id = "paper_swap", .tooltip = "Swap portrait and landscape");
-    f->ui.margin     = ui_input(.mono = true, .max_len = 16, .suffix = "in", .id = "margin");
+    f->ui.paper.preset = ui_dropdown(.id = "paper");
+    f->ui.paper.unit   = ui_dropdown(.items = panels_grid_paper_unit_items, .len = array_len(panels_grid_paper_unit_items), .id = "paper_unit");
+    f->ui.paper.w      = ui_input(.mono = true, .max_len = 16, .suffix = "in", .id = "paper_w");
+    f->ui.paper.h      = ui_input(.mono = true, .max_len = 16, .suffix = "in", .id = "paper_h");
+    f->ui.paper.swap   = ui_button(.icon = icon_swap, .variant = ui_btn_ghost, .id = "paper_swap", .tooltip = "Swap portrait and landscape");
+    f->ui.paper.margin = ui_input(.mono = true, .max_len = 16, .suffix = "in", .id = "margin");
 
-    f->ui.ppi_70     = ui_button(.text = "70",  .toggle = true, .id = "ppi_70",  .tooltip = "70 px/cell");
-    f->ui.ppi_100    = ui_button(.text = "100", .toggle = true, .id = "ppi_100", .tooltip = "100 px/cell");
-    f->ui.ppi_140    = ui_button(.text = "140", .toggle = true, .id = "ppi_140", .tooltip = "140 px/cell");
+    f->ui.ppi.p70      = ui_button(.text = "70",  .toggle = true, .id = "ppi_70",  .tooltip = "70 px/cell");
+    f->ui.ppi.p100     = ui_button(.text = "100", .toggle = true, .id = "ppi_100", .tooltip = "100 px/cell");
+    f->ui.ppi.p140     = ui_button(.text = "140", .toggle = true, .id = "ppi_140", .tooltip = "140 px/cell");
 
     size_t n_papers = map_paper_count();
     for (size_t i = 0; i < n_papers; ++i) {
         const struct map_paper *p = map_paper_at(i);
-        ui_dropdown_add(&f->ui.paper, (struct ui_dropdown_item) {
+        ui_dropdown_add(&f->ui.paper.preset, (struct ui_dropdown_item) {
             .id = panels_grid_paper_id_custom + (uint64_t) p->id,
             .str = p->label,
         });
     }
-    ui_dropdown_add(&f->ui.paper, (struct ui_dropdown_item) {
+    ui_dropdown_add(&f->ui.paper.preset, (struct ui_dropdown_item) {
         .id = panels_grid_paper_id_custom, .text = "Custom",
     });
 }
@@ -239,37 +246,37 @@ static void panels_grid_form_build_sizing(struct panels_grid_form *f, unit lbl_w
     ui_form(lbl_w) {
         ui_text("Sizing", .variant = ui_label_small);
         ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
-            ui_item(&f->ui.mode_grid,  .w = ui_grow(1));
-            ui_item(&f->ui.mode_print, .w = ui_grow(1));
+            ui_item(&f->ui.mode.grid,  .w = ui_grow(1));
+            ui_item(&f->ui.mode.print, .w = ui_grow(1));
         }
     }
 
-    ui_form(lbl_w, .handle = &f->node_grid) {
+    ui_form(lbl_w, .handle = &f->node.grid) {
         ui_text("Width \xc3\x97 Height", .variant = ui_label_small);
         ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
             ui_text("W", .variant = ui_label_muted);
-            ui_item(&f->ui.w, .w = ui_grow(1));
-            ui_item(&f->ui.swap, .w = ui_px(ui_ctrl_h));
+            ui_item(&f->ui.grid.w, .w = ui_grow(1));
+            ui_item(&f->ui.grid.swap, .w = ui_px(ui_ctrl_h));
             ui_text("H", .variant = ui_label_muted);
-            ui_item(&f->ui.h, .w = ui_grow(1));
+            ui_item(&f->ui.grid.h, .w = ui_grow(1));
         }
     }
 
-    ui_form(lbl_w, .handle = &f->node_print) {
+    ui_form(lbl_w, .handle = &f->node.print) {
         ui_text("Paper", .variant = ui_label_small);
         ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
-            ui_item(&f->ui.paper, .w = ui_grow(1));
-            ui_item(&f->ui.paper_unit, .w = ui_px(58));
+            ui_item(&f->ui.paper.preset, .w = ui_grow(1));
+            ui_item(&f->ui.paper.unit, .w = ui_px(58));
         }
         ui_text("Paper Size", .variant = ui_label_small);
         ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
             ui_text("W", .variant = ui_label_muted);
-            ui_item(&f->ui.paper_w, .w = ui_grow(1));
-            ui_item(&f->ui.paper_swap, .w = ui_px(ui_ctrl_h));
+            ui_item(&f->ui.paper.w, .w = ui_grow(1));
+            ui_item(&f->ui.paper.swap, .w = ui_px(ui_ctrl_h));
             ui_text("H", .variant = ui_label_muted);
-            ui_item(&f->ui.paper_h, .w = ui_grow(1));
+            ui_item(&f->ui.paper.h, .w = ui_grow(1));
         }
-        ui_field("Margin", &f->ui.margin);
+        ui_field("Margin", &f->ui.paper.margin);
     }
 }
 
@@ -285,17 +292,17 @@ void panels_grid_form_build(
         ui_field("Grid Type", &f->ui.kind);
         ui_text("Cell Scale", .variant = ui_label_small);
         ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
-            ui_item(&f->ui.cell_scale, .w = ui_grow(1));
+            ui_item(&f->ui.cell.scale, .w = ui_grow(1));
             ui_item(&f->ui.unit, .w = ui_px(f->opts.unit_w));
         }
     }
 
-    ui_form(lbl_w, .handle = &f->node_cell_in) {
+    ui_form(lbl_w, .handle = &f->node.cell_in) {
         ui_text("Cell Size", .variant = ui_label_small);
         ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
-            ui_item(&f->ui.cell_in_1);
-            ui_item(&f->ui.cell_in_half);
-            ui_item(&f->ui.cell_in, .w = ui_grow(1));
+            ui_item(&f->ui.cell.in_1);
+            ui_item(&f->ui.cell.in_half);
+            ui_item(&f->ui.cell.in, .w = ui_grow(1));
         }
     }
 
@@ -303,17 +310,17 @@ void panels_grid_form_build(
         ui_text("Resolution", .variant = ui_label_small);
         ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
             if (f->opts.has_sizing) {
-                ui_row(.gap = ui_gap_xs, .align = ui_align_center, .handle = &f->node_ppi_grid) {
-                    ui_item(&f->ui.ppi_70);
-                    ui_item(&f->ui.ppi_100);
-                    ui_item(&f->ui.ppi_140);
+                ui_row(.gap = ui_gap_xs, .align = ui_align_center, .handle = &f->node.ppi_grid) {
+                    ui_item(&f->ui.ppi.p70);
+                    ui_item(&f->ui.ppi.p100);
+                    ui_item(&f->ui.ppi.p140);
                 }
             }
-            ui_row(.gap = ui_gap_xs, .align = ui_align_center, .handle = &f->node_ppi_print) {
-                ui_item(&f->ui.ppi_150);
-                ui_item(&f->ui.ppi_300);
+            ui_row(.gap = ui_gap_xs, .align = ui_align_center, .handle = &f->node.ppi_print) {
+                ui_item(&f->ui.ppi.p150);
+                ui_item(&f->ui.ppi.p300);
             }
-            ui_item(&f->ui.ppi, .w = ui_grow(1));
+            ui_item(&f->ui.ppi.input, .w = ui_grow(1));
         }
     }
 
@@ -324,30 +331,30 @@ void panels_grid_form_set_disabled(struct panels_grid_form *f, bool disabled)
 {
     f->disabled = disabled;
     if (f->opts.has_sizing) {
-        ui_widget_disabled(&f->ui.mode_grid,  disabled);
-        ui_widget_disabled(&f->ui.mode_print, disabled);
-        ui_widget_disabled(&f->ui.w,          disabled);
-        ui_widget_disabled(&f->ui.h,          disabled);
-        ui_widget_disabled(&f->ui.swap,       disabled);
-        ui_widget_disabled(&f->ui.paper,      disabled);
-        ui_widget_disabled(&f->ui.paper_unit, disabled);
-        ui_widget_disabled(&f->ui.paper_w,    disabled);
-        ui_widget_disabled(&f->ui.paper_h,    disabled);
-        ui_widget_disabled(&f->ui.paper_swap, disabled);
-        ui_widget_disabled(&f->ui.margin,     disabled);
-        ui_widget_disabled(&f->ui.ppi_70,     disabled);
-        ui_widget_disabled(&f->ui.ppi_100,    disabled);
-        ui_widget_disabled(&f->ui.ppi_140,    disabled);
+        ui_widget_disabled(&f->ui.mode.grid,    disabled);
+        ui_widget_disabled(&f->ui.mode.print,   disabled);
+        ui_widget_disabled(&f->ui.grid.w,       disabled);
+        ui_widget_disabled(&f->ui.grid.h,       disabled);
+        ui_widget_disabled(&f->ui.grid.swap,    disabled);
+        ui_widget_disabled(&f->ui.paper.preset, disabled);
+        ui_widget_disabled(&f->ui.paper.unit,   disabled);
+        ui_widget_disabled(&f->ui.paper.w,      disabled);
+        ui_widget_disabled(&f->ui.paper.h,      disabled);
+        ui_widget_disabled(&f->ui.paper.swap,   disabled);
+        ui_widget_disabled(&f->ui.paper.margin, disabled);
+        ui_widget_disabled(&f->ui.ppi.p70,      disabled);
+        ui_widget_disabled(&f->ui.ppi.p100,     disabled);
+        ui_widget_disabled(&f->ui.ppi.p140,     disabled);
     }
     ui_widget_disabled(&f->ui.kind,         disabled);
-    ui_widget_disabled(&f->ui.cell_scale,   disabled);
+    ui_widget_disabled(&f->ui.cell.scale,   disabled);
     ui_widget_disabled(&f->ui.unit,         disabled);
-    ui_widget_disabled(&f->ui.cell_in_1,    disabled);
-    ui_widget_disabled(&f->ui.cell_in_half, disabled);
-    ui_widget_disabled(&f->ui.cell_in,      disabled);
-    ui_widget_disabled(&f->ui.ppi_150,      disabled);
-    ui_widget_disabled(&f->ui.ppi_300,      disabled);
-    ui_widget_disabled(&f->ui.ppi,          disabled);
+    ui_widget_disabled(&f->ui.cell.in_1,    disabled);
+    ui_widget_disabled(&f->ui.cell.in_half, disabled);
+    ui_widget_disabled(&f->ui.cell.in,      disabled);
+    ui_widget_disabled(&f->ui.ppi.p150,     disabled);
+    ui_widget_disabled(&f->ui.ppi.p300,     disabled);
+    ui_widget_disabled(&f->ui.ppi.input,    disabled);
 }
 
 
@@ -360,27 +367,27 @@ void panels_grid_form_load_preset(
 {
     assert(f && p);
     f->mode = p->mode;
-    f->paper_unit = p->paper.unit;
-    f->paper_w_in = p->paper.w_in;
-    f->paper_h_in = p->paper.h_in;
-    f->margin_in = p->paper.margin_in;
+    f->paper.unit = p->paper.unit;
+    f->paper.w_in = p->paper.w_in;
+    f->paper.h_in = p->paper.h_in;
+    f->paper.margin_in = p->paper.margin_in;
 
     if (f->opts.has_sizing) {
-        ui_input_setf(&f->ui.w, "%u", p->w);
-        ui_input_setf(&f->ui.h, "%u", p->h);
+        ui_input_setf(&f->ui.grid.w, "%u", p->w);
+        ui_input_setf(&f->ui.grid.h, "%u", p->h);
         uint64_t pid = (p->paper.id == map_paper_custom)
             ? panels_grid_paper_id_custom
             : (panels_grid_paper_id_custom + (uint64_t) p->paper.id);
-        (void) ui_dropdown_select(&f->ui.paper, pid);
-        (void) ui_dropdown_select(&f->ui.paper_unit, (uint64_t) p->paper.unit + 1U);
+        (void) ui_dropdown_select(&f->ui.paper.preset, pid);
+        (void) ui_dropdown_select(&f->ui.paper.unit, (uint64_t) p->paper.unit + 1U);
         panels_grid_form_write_paper_inputs(f);
     }
 
     (void) ui_dropdown_select(&f->ui.kind, (uint64_t) p->kind + 1U);
     (void) ui_dropdown_select(&f->ui.unit, (uint64_t) p->unit + 1U);
-    ui_input_setf(&f->ui.cell_scale, "%.9g", p->cell.scale);
+    ui_input_setf(&f->ui.cell.scale, "%.9g", p->cell.scale);
     panels_grid_form_set_cell_in(f, p->cell.in);
-    ui_input_setf(&f->ui.ppi, "%u", p->ppi);
+    ui_input_setf(&f->ui.ppi.input, "%u", p->ppi);
 
     panels_grid_form_sync_mode_ui(f);
 }
@@ -393,15 +400,15 @@ void panels_grid_form_sync_grid(
     (void) ui_dropdown_select(&f->ui.unit, (uint64_t) g->unit + 1U);
 
     if (force_inputs) {
-        ui_input_setf(&f->ui.cell_scale, "%.9g", g->cell.scale);
+        ui_input_setf(&f->ui.cell.scale, "%.9g", g->cell.scale);
         panels_grid_form_set_cell_in(f, g->cell.in);
-        ui_input_setf(&f->ui.ppi, "%u", g->ppi);
+        ui_input_setf(&f->ui.ppi.input, "%u", g->ppi);
     }
     else {
-        (void) ui_input_syncf(&f->ui.cell_scale, "%.9g", g->cell.scale);
-        (void) ui_input_syncf(&f->ui.cell_in, "%.9g",
-                panels_grid_in_to_unit(g->cell.in, f->paper_unit));
-        (void) ui_input_syncf(&f->ui.ppi, "%u", g->ppi);
+        (void) ui_input_syncf(&f->ui.cell.scale, "%.9g", g->cell.scale);
+        (void) ui_input_syncf(&f->ui.cell.in, "%.9g",
+                panels_grid_in_to_unit(g->cell.in, f->paper.unit));
+        (void) ui_input_syncf(&f->ui.ppi.input, "%u", g->ppi);
     }
     panels_grid_form_sync_chips(f);
 }
@@ -410,11 +417,11 @@ void panels_grid_form_revert(
         struct panels_grid_form *f, const struct map_grid *g, uint32_t mask)
 {
     if (mask & panels_grid_ev_scale)
-        ui_input_setf(&f->ui.cell_scale, "%.9g", g->cell.scale);
+        ui_input_setf(&f->ui.cell.scale, "%.9g", g->cell.scale);
     if (mask & panels_grid_ev_cell_in)
         panels_grid_form_set_cell_in(f, g->cell.in);
     if (mask & panels_grid_ev_ppi)
-        ui_input_setf(&f->ui.ppi, "%u", g->ppi);
+        ui_input_setf(&f->ui.ppi.input, "%u", g->ppi);
     if (mask & (panels_grid_ev_cell_in | panels_grid_ev_ppi))
         panels_grid_form_sync_chips(f);
 }
@@ -423,13 +430,13 @@ static bool panels_grid_form_read_print(
         struct panels_grid_form *f, struct map_preset_def *p, const char **err_out)
 {
     double pw = 0.0, ph = 0.0, margin = 0.0, cell_in = 0.0;
-    if (!ui_input_get_f64(&f->ui.paper_w, &pw) || !f64_is_pos(pw) ||
-        !ui_input_get_f64(&f->ui.paper_h, &ph) || !f64_is_pos(ph))
+    if (!ui_input_get_f64(&f->ui.paper.w, &pw) || !f64_is_pos(pw) ||
+        !ui_input_get_f64(&f->ui.paper.h, &ph) || !f64_is_pos(ph))
     {
         if (err_out) *err_out = "Paper size must be > 0";
         return false;
     }
-    if (!ui_input_get_f64(&f->ui.margin, &margin) || !isfinite(margin) || margin < 0.0) {
+    if (!ui_input_get_f64(&f->ui.paper.margin, &margin) || !isfinite(margin) || margin < 0.0) {
         if (err_out) *err_out = "Margin must be >= 0";
         return false;
     }
@@ -438,14 +445,14 @@ static bool panels_grid_form_read_print(
         return false;
     }
 
-    double pw_in = panels_grid_unit_to_in(pw, f->paper_unit);
-    double ph_in = panels_grid_unit_to_in(ph, f->paper_unit);
-    double m_in  = panels_grid_unit_to_in(margin, f->paper_unit);
-    if (panels_grid_paper_matches(p->paper.id, f->paper_w_in, f->paper_h_in) &&
-        fabs(pw_in - f->paper_w_in) < 1e-3 && fabs(ph_in - f->paper_h_in) < 1e-3)
+    double pw_in = panels_grid_unit_to_in(pw, f->paper.unit);
+    double ph_in = panels_grid_unit_to_in(ph, f->paper.unit);
+    double m_in  = panels_grid_unit_to_in(margin, f->paper.unit);
+    if (panels_grid_paper_matches(p->paper.id, f->paper.w_in, f->paper.h_in) &&
+        fabs(pw_in - f->paper.w_in) < 1e-3 && fabs(ph_in - f->paper.h_in) < 1e-3)
     {
-        pw_in = f->paper_w_in;
-        ph_in = f->paper_h_in;
+        pw_in = f->paper.w_in;
+        ph_in = f->paper.h_in;
     }
 
     uint32_t cw = 0, ch = 0;
@@ -472,13 +479,13 @@ bool panels_grid_form_read_preset(
 
     uint32_t ppi = 0;
     double scale = 0.0;
-    if (!ui_input_get_u32(&f->ui.ppi, &ppi) ||
+    if (!ui_input_get_u32(&f->ui.ppi.input, &ppi) ||
         ppi < map_grid_min_ppi || ppi > map_grid_max_ppi)
     {
         if (err_out) *err_out = "Resolution must be 16..1200";
         return false;
     }
-    if (!ui_input_get_f64(&f->ui.cell_scale, &scale) || !f64_is_pos(scale)) {
+    if (!ui_input_get_f64(&f->ui.cell.scale, &scale) || !f64_is_pos(scale)) {
         if (err_out) *err_out = "Cell scale must be > 0";
         return false;
     }
@@ -494,10 +501,10 @@ bool panels_grid_form_read_preset(
         .mode = f->mode,
         .paper = {
             .id = panels_grid_selected_paper(f),
-            .unit = f->paper_unit,
-            .w_in = f->paper_w_in,
-            .h_in = f->paper_h_in,
-            .margin_in = f->margin_in,
+            .unit = f->paper.unit,
+            .w_in = f->paper.w_in,
+            .h_in = f->paper.h_in,
+            .margin_in = f->paper.margin_in,
         },
         .kind = kind,
         .unit = munit,
@@ -507,8 +514,8 @@ bool panels_grid_form_read_preset(
 
     if (f->mode == map_size_grid) {
         uint32_t w = 0, h = 0;
-        if (!ui_input_get_u32(&f->ui.w, &w) || w < 1 || w > map_grid_max_dim ||
-            !ui_input_get_u32(&f->ui.h, &h) || h < 1 || h > map_grid_max_dim)
+        if (!ui_input_get_u32(&f->ui.grid.w, &w) || w < 1 || w > map_grid_max_dim ||
+            !ui_input_get_u32(&f->ui.grid.h, &h) || h < 1 || h > map_grid_max_dim)
         {
             if (err_out) *err_out = "Size must be 1..4096 cells";
             return false;
@@ -617,9 +624,9 @@ static void panels_grid_form_switch_mode(
         double cin = map_grid_default_cell_in;
         (void) panels_grid_form_get_cell_in(f, &cin);
         uint32_t w = 0, h = 0;
-        if (map_paper_fit_cells(f->paper_w_in, f->paper_h_in, f->margin_in, cin, &w, &h)) {
-            ui_input_setf(&f->ui.w, "%u", w);
-            ui_input_setf(&f->ui.h, "%u", h);
+        if (map_paper_fit_cells(f->paper.w_in, f->paper.h_in, f->paper.margin_in, cin, &w, &h)) {
+            ui_input_setf(&f->ui.grid.w, "%u", w);
+            ui_input_setf(&f->ui.grid.h, "%u", h);
         }
     }
     else {
@@ -629,13 +636,13 @@ static void panels_grid_form_switch_mode(
             cin = map_grid_default_cell_in;
             panels_grid_form_set_cell_in(f, cin);
         }
-        if (ui_input_get_u32(&f->ui.w, &w) && w >= 1 && w <= map_grid_max_dim &&
-            ui_input_get_u32(&f->ui.h, &h) && h >= 1 && h <= map_grid_max_dim)
+        if (ui_input_get_u32(&f->ui.grid.w, &w) && w >= 1 && w <= map_grid_max_dim &&
+            ui_input_get_u32(&f->ui.grid.h, &h) && h >= 1 && h <= map_grid_max_dim)
         {
-            f->paper_w_in = (double) w * cin;
-            f->paper_h_in = (double) h * cin;
-            f->margin_in = 0.0;
-            (void) ui_dropdown_select(&f->ui.paper, panels_grid_paper_id_custom);
+            f->paper.w_in = (double) w * cin;
+            f->paper.h_in = (double) h * cin;
+            f->paper.margin_in = 0.0;
+            (void) ui_dropdown_select(&f->ui.paper.preset, panels_grid_paper_id_custom);
             panels_grid_form_write_paper_inputs(f);
         }
     }
@@ -653,18 +660,18 @@ static uint32_t panels_grid_form_event_print(struct panels_grid_form *f)
 {
     uint32_t ev = panels_grid_ev_none;
 
-    if (ui_dropdown_event(&f->ui.paper)) {
+    if (ui_dropdown_event(&f->ui.paper.preset)) {
         panels_grid_form_read_paper_inputs(f);
         enum map_paper_id pid = panels_grid_selected_paper(f);
         const struct map_paper *p = map_paper_get(pid);
         if (p) {
             double cin = map_grid_default_cell_in;
             bool had_cin = panels_grid_form_get_cell_in(f, &cin);
-            bool unit_changed = (f->paper_unit != p->unit);
-            f->paper_unit = p->unit;
-            f->paper_w_in = p->w_in;
-            f->paper_h_in = p->h_in;
-            (void) ui_dropdown_select(&f->ui.paper_unit, (uint64_t) p->unit + 1U);
+            bool unit_changed = (f->paper.unit != p->unit);
+            f->paper.unit = p->unit;
+            f->paper.w_in = p->w_in;
+            f->paper.h_in = p->h_in;
+            (void) ui_dropdown_select(&f->ui.paper.unit, (uint64_t) p->unit + 1U);
             panels_grid_form_write_paper_inputs(f);
             if (unit_changed) {
                 panels_grid_form_sync_unit_ui(f);
@@ -674,15 +681,15 @@ static uint32_t panels_grid_form_event_print(struct panels_grid_form *f)
         ev |= panels_grid_ev_changed;
     }
 
-    if (ui_dropdown_event(&f->ui.paper_unit)) {
+    if (ui_dropdown_event(&f->ui.paper.unit)) {
         panels_grid_form_read_paper_inputs(f);
         double cin = map_grid_default_cell_in;
         bool had_cin = panels_grid_form_get_cell_in(f, &cin);
-        uint64_t uid = ui_dropdown_selected(&f->ui.paper_unit);
+        uint64_t uid = ui_dropdown_selected(&f->ui.paper.unit);
         enum map_paper_unit next = (uid > 0 && uid <= map_paper_unit_len)
             ? (enum map_paper_unit) (uid - 1U) : map_paper_in;
-        if (next != f->paper_unit) {
-            f->paper_unit = next;
+        if (next != f->paper.unit) {
+            f->paper.unit = next;
             panels_grid_form_sync_unit_ui(f);
             panels_grid_form_write_paper_inputs(f);
             if (had_cin) panels_grid_form_set_cell_in(f, cin);
@@ -690,28 +697,28 @@ static uint32_t panels_grid_form_event_print(struct panels_grid_form *f)
         }
     }
 
-    if (ui_button_event(&f->ui.paper_swap)) {
+    if (ui_button_event(&f->ui.paper.swap)) {
         panels_grid_form_read_paper_inputs(f);
-        f->paper_h_in = locus_xchg(&f->paper_w_in, f->paper_h_in);
-        panels_grid_swap_inputs(&f->ui.paper_w, &f->ui.paper_h);
+        f->paper.h_in = locus_xchg(&f->paper.w_in, f->paper.h_in);
+        panels_grid_swap_inputs(&f->ui.paper.w, &f->ui.paper.h);
         ev |= panels_grid_ev_changed;
     }
 
-    ev |= panels_grid_form_poll_plain(&f->ui.paper_w);
-    ev |= panels_grid_form_poll_plain(&f->ui.paper_h);
-    ev |= panels_grid_form_poll_plain(&f->ui.margin);
+    ev |= panels_grid_form_poll_plain(&f->ui.paper.w);
+    ev |= panels_grid_form_poll_plain(&f->ui.paper.h);
+    ev |= panels_grid_form_poll_plain(&f->ui.paper.margin);
 
     double pw = 0.0, ph = 0.0;
-    if (ui_input_get_f64(&f->ui.paper_w, &pw) && f64_is_pos(pw) &&
-        ui_input_get_f64(&f->ui.paper_h, &ph) && f64_is_pos(ph))
+    if (ui_input_get_f64(&f->ui.paper.w, &pw) && f64_is_pos(pw) &&
+        ui_input_get_f64(&f->ui.paper.h, &ph) && f64_is_pos(ph))
     {
-        double pw_in = panels_grid_unit_to_in(pw, f->paper_unit);
-        double ph_in = panels_grid_unit_to_in(ph, f->paper_unit);
+        double pw_in = panels_grid_unit_to_in(pw, f->paper.unit);
+        double ph_in = panels_grid_unit_to_in(ph, f->paper.unit);
         enum map_paper_id pid = panels_grid_selected_paper(f);
         if (pid != map_paper_custom && !panels_grid_paper_matches(pid, pw_in, ph_in)) {
-            f->paper_w_in = pw_in;
-            f->paper_h_in = ph_in;
-            (void) ui_dropdown_select(&f->ui.paper, panels_grid_paper_id_custom);
+            f->paper.w_in = pw_in;
+            f->paper.h_in = ph_in;
+            (void) ui_dropdown_select(&f->ui.paper.preset, panels_grid_paper_id_custom);
         }
     }
     return ev;
@@ -721,22 +728,22 @@ static uint32_t panels_grid_form_event_sizing(struct panels_grid_form *f)
 {
     uint32_t ev = panels_grid_ev_none;
 
-    if (ui_button_event(&f->ui.mode_grid)) {
+    if (ui_button_event(&f->ui.mode.grid)) {
         panels_grid_form_switch_mode(f, map_size_grid);
         ev |= panels_grid_ev_changed;
     }
-    if (ui_button_event(&f->ui.mode_print)) {
+    if (ui_button_event(&f->ui.mode.print)) {
         panels_grid_form_switch_mode(f, map_size_print);
         ev |= panels_grid_ev_changed;
     }
 
     if (f->mode == map_size_grid) {
-        if (ui_button_event(&f->ui.swap)) {
-            panels_grid_swap_inputs(&f->ui.w, &f->ui.h);
+        if (ui_button_event(&f->ui.grid.swap)) {
+            panels_grid_swap_inputs(&f->ui.grid.w, &f->ui.grid.h);
             ev |= panels_grid_ev_changed;
         }
-        ev |= panels_grid_form_poll_plain(&f->ui.w);
-        ev |= panels_grid_form_poll_plain(&f->ui.h);
+        ev |= panels_grid_form_poll_plain(&f->ui.grid.w);
+        ev |= panels_grid_form_poll_plain(&f->ui.grid.h);
         return ev;
     }
 
@@ -746,16 +753,16 @@ static uint32_t panels_grid_form_event_sizing(struct panels_grid_form *f)
 static bool panels_grid_form_event_cell_chips(struct panels_grid_form *f)
 {
     bool chip = false;
-    if (ui_button_event(&f->ui.cell_in_1)) {
-        ui_input_set_end(&f->ui.cell_in, (f->paper_unit == map_paper_mm) ? "25" : "1");
+    if (ui_button_event(&f->ui.cell.in_1)) {
+        ui_input_set_end(&f->ui.cell.in, (f->paper.unit == map_paper_mm) ? "25" : "1");
         chip = true;
     }
-    if (ui_button_event(&f->ui.cell_in_half)) {
-        ui_input_set_end(&f->ui.cell_in, (f->paper_unit == map_paper_mm) ? "12.5" : "0.5");
+    if (ui_button_event(&f->ui.cell.in_half)) {
+        ui_input_set_end(&f->ui.cell.in, (f->paper.unit == map_paper_mm) ? "12.5" : "0.5");
         chip = true;
     }
-    if (chip && ui_focus_element() == &f->ui.cell_in.w)
-        ui_widget_deactivate(&f->ui.cell_in.w);
+    if (chip && ui_focus_element() == &f->ui.cell.in.w)
+        ui_widget_deactivate(&f->ui.cell.in.w);
     return chip;
 }
 
@@ -763,16 +770,16 @@ static bool panels_grid_form_event_ppi_chips(struct panels_grid_form *f, bool is
 {
     bool chip = false;
     if (f->opts.has_sizing && !is_print) {
-        if (ui_button_event(&f->ui.ppi_70))  { ui_input_set_end(&f->ui.ppi, "70");  chip = true; }
-        if (ui_button_event(&f->ui.ppi_100)) { ui_input_set_end(&f->ui.ppi, "100"); chip = true; }
-        if (ui_button_event(&f->ui.ppi_140)) { ui_input_set_end(&f->ui.ppi, "140"); chip = true; }
+        if (ui_button_event(&f->ui.ppi.p70))  { ui_input_set_end(&f->ui.ppi.input, "70");  chip = true; }
+        if (ui_button_event(&f->ui.ppi.p100)) { ui_input_set_end(&f->ui.ppi.input, "100"); chip = true; }
+        if (ui_button_event(&f->ui.ppi.p140)) { ui_input_set_end(&f->ui.ppi.input, "140"); chip = true; }
     }
     else {
-        if (ui_button_event(&f->ui.ppi_150)) { ui_input_set_end(&f->ui.ppi, "150"); chip = true; }
-        if (ui_button_event(&f->ui.ppi_300)) { ui_input_set_end(&f->ui.ppi, "300"); chip = true; }
+        if (ui_button_event(&f->ui.ppi.p150)) { ui_input_set_end(&f->ui.ppi.input, "150"); chip = true; }
+        if (ui_button_event(&f->ui.ppi.p300)) { ui_input_set_end(&f->ui.ppi.input, "300"); chip = true; }
     }
-    if (chip && ui_focus_element() == &f->ui.ppi.w)
-        ui_widget_deactivate(&f->ui.ppi.w);
+    if (chip && ui_focus_element() == &f->ui.ppi.input.w)
+        ui_widget_deactivate(&f->ui.ppi.input.w);
     return chip;
 }
 
@@ -797,11 +804,11 @@ uint32_t panels_grid_form_event(struct panels_grid_form *f)
     if (ppi_chip)
         ev |= panels_grid_ev_changed | panels_grid_ev_ppi | panels_grid_ev_discrete | panels_grid_ev_break_coal;
 
-    ev |= panels_grid_form_poll_input(&f->ui.cell_scale, panels_grid_ev_scale, panels_grid_ev_blur_scale);
+    ev |= panels_grid_form_poll_input(&f->ui.cell.scale, panels_grid_ev_scale, panels_grid_ev_blur_scale);
     if (is_print && !cell_chip)
-        ev |= panels_grid_form_poll_input(&f->ui.cell_in, panels_grid_ev_cell_in, panels_grid_ev_blur_in);
+        ev |= panels_grid_form_poll_input(&f->ui.cell.in, panels_grid_ev_cell_in, panels_grid_ev_blur_in);
     if (!ppi_chip)
-        ev |= panels_grid_form_poll_input(&f->ui.ppi, panels_grid_ev_ppi, panels_grid_ev_blur_ppi);
+        ev |= panels_grid_form_poll_input(&f->ui.ppi.input, panels_grid_ev_ppi, panels_grid_ev_blur_ppi);
 
     panels_grid_form_sync_chips(f);
     return ev;

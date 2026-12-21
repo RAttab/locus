@@ -59,16 +59,16 @@ static void panels_scene_sync_level_bg(
     }
 
     auto ui = &sc->ui.lvl;
-    chrome_asset_slot_set(&ui->bg_pick, aid, name, sub, mode);
-    ui_widget_disabled(&ui->bg_clear, !has_floor);
-    ui_slider_set(&ui->bg_scale, scale);
-    if (!ui_color_is_open(&ui->bg_tint))
-        ui_color_set(&ui->bg_tint, tint);
-    ui_checkbox_set_checked(&ui->blur_below, active->bg.blur_below);
-    ui_widget_disabled(&ui->blur_below, lvl_ix == 0);
+    chrome_asset_slot_set(&ui->bg.pick, aid, name, sub, mode);
+    ui_widget_disabled(&ui->bg.clear, !has_floor);
+    ui_slider_set(&ui->bg.scale, scale);
+    if (!ui_color_is_open(&ui->bg.tint))
+        ui_color_set(&ui->bg.tint, tint);
+    ui_checkbox_set_checked(&ui->bg.blur_below, active->bg.blur_below);
+    ui_widget_disabled(&ui->bg.blur_below, lvl_ix == 0);
 
-    ui_node_visible(&sc->ui.panel->layout, sc->node_bg_tex, has_floor);
-    ui_node_visible(&sc->ui.panel->layout, sc->node_bg_trans, !has_floor);
+    ui_node_visible(&sc->ui.panel->layout, sc->bg_node.tex, has_floor);
+    ui_node_visible(&sc->ui.panel->layout, sc->bg_node.trans, !has_floor);
 }
 
 static void panels_scene_sync_levels(struct panels_scene *sc)
@@ -78,13 +78,13 @@ static void panels_scene_sync_levels(struct panels_scene *sc)
 
     auto ui = &sc->ui.lvl;
     const struct map_level *active = map_active_level_c(m);
-    bool lvl_changed = (!active || active->id != sc->last_lvl_id);
+    bool lvl_changed = (!active || active->id != sc->last.lvl);
     if (lvl_changed && (ui_focus_element() == &ui->name.w || ui->name.was_focused)) {
-        map_id target = sc->foc_lvl_id ? sc->foc_lvl_id : sc->last_lvl_id;
+        map_id target = sc->foc.lvl ? sc->foc.lvl : sc->last.lvl;
         if (target && map_level_c(m, target))
             (void) session_rename_level(target, ui_input_str(&ui->name));
         ui_widget_deactivate(&ui->name.w);
-        sc->foc_lvl_id = map_id_nil;
+        sc->foc.lvl = map_id_nil;
         active = map_active_level_c(session_map());
     }
 
@@ -108,11 +108,11 @@ static void panels_scene_sync_levels(struct panels_scene *sc)
     ui_widget_disabled(&ui->up, !active || lvl_ix + 1U >= m->levels.len);
     ui_widget_disabled(&ui->down, !active || lvl_ix == 0);
 
-    if (!active) { sc->last_lvl_id = map_id_nil; return; }
+    if (!active) { sc->last.lvl = map_id_nil; return; }
 
     (void) ui_input_sync(&ui->name, strbuf_str(&active->name));
     panels_scene_sync_level_bg(sc, active, lvl_ix);
-    sc->last_lvl_id = active->id;
+    sc->last.lvl = active->id;
 }
 
 
@@ -127,24 +127,24 @@ static void panels_scene_poll_level_name(struct panels_scene *sc)
     if (!lvl) return;
 
     struct ui_input *in = &sc->ui.lvl.name;
-    if (ui_focus_element() == &in->w && !sc->foc_lvl_id)
-        sc->foc_lvl_id = lvl->id;
+    if (ui_focus_element() == &in->w && !sc->foc.lvl)
+        sc->foc.lvl = lvl->id;
 
     enum ui_input_ev ev = ui_input_poll(in);
     if (ev & (ui_input_ev_submitted | ui_input_ev_blurred)) {
-        map_id target = sc->foc_lvl_id ? sc->foc_lvl_id : lvl->id;
+        map_id target = sc->foc.lvl ? sc->foc.lvl : lvl->id;
         if (map_level_c(m, target))
             (void) session_rename_level(target, ui_input_str(in));
-        sc->foc_lvl_id = (ui_focus_element() == &in->w) ? lvl->id : map_id_nil;
+        sc->foc.lvl = (ui_focus_element() == &in->w) ? lvl->id : map_id_nil;
         lvl = map_active_level_c(session_map());
         if (lvl) ui_input_set_end_str(in, strbuf_str(&lvl->name));
     }
     else if (ev & ui_input_ev_cancelled) {
-        sc->foc_lvl_id = map_id_nil;
+        sc->foc.lvl = map_id_nil;
         ui_input_set_end_str(in, strbuf_str(&lvl->name));
     }
     else if (ui_focus_element() != &in->w) {
-        sc->foc_lvl_id = map_id_nil;
+        sc->foc.lvl = map_id_nil;
     }
 }
 
@@ -199,13 +199,13 @@ static void panels_scene_event_levels(struct panels_scene *sc)
     map_id lvl_id = lvl->id;
     auto ui = &sc->ui.lvl;
 
-    if (chrome_asset_slot_event(&ui->bg_pick)) {
+    if (chrome_asset_slot_event(&ui->bg.pick)) {
         if (session_picking_level_bg() == lvl_id) session_pick_cancel();
         else chrome_workspace_begin_level_bg_pick(lvl_id);
     }
 
     lvl = map_level_c(session_map(), lvl_id);
-    if (lvl && ui_button_event(&ui->bg_clear)) {
+    if (lvl && ui_button_event(&ui->bg.clear)) {
         if (session_picking_level_bg() == lvl_id) session_pick_cancel();
         lvl = map_level_c(session_map(), lvl_id);
         if (lvl) {
@@ -215,45 +215,45 @@ static void panels_scene_event_levels(struct panels_scene *sc)
     }
 
     lvl = map_level_c(session_map(), lvl_id);
-    enum ui_slider_ev sev = lvl ? ui_slider_poll(&ui->bg_scale) : ui_slider_ev_none;
+    enum ui_slider_ev sev = lvl ? ui_slider_poll(&ui->bg.scale) : ui_slider_ev_none;
     if (lvl && (sev & ui_slider_ev_changed)) {
         struct session_pick_preview prev = {0};
         if (session_pick_level_bg_preview(lvl_id, &prev)) {
-            session_pick_set_level_bg_props(ui_slider_value(&ui->bg_scale), prev.tint);
+            session_pick_set_level_bg_props(ui_slider_value(&ui->bg.scale), prev.tint);
         }
         else {
             (void) session_set_level_bg(
                     lvl_id, strbuf_str(&lvl->bg.asset.uri),
                     lvl->bg.asset.w, lvl->bg.asset.h,
-                    ui_slider_value(&ui->bg_scale), lvl->bg.tint,
+                    ui_slider_value(&ui->bg.scale), lvl->bg.tint,
                     lvl->bg.blur_below, panels_scene_ckey_bg_scale);
         }
     }
     if (sev & ui_slider_ev_done) session_coalesce_break();
 
     lvl = map_level_c(session_map(), lvl_id);
-    enum ui_color_ev cev = lvl ? ui_color_poll(&ui->bg_tint) : ui_color_ev_none;
+    enum ui_color_ev cev = lvl ? ui_color_poll(&ui->bg.tint) : ui_color_ev_none;
     if (lvl && (cev & ui_color_ev_changed)) {
         struct session_pick_preview prev = {0};
         if (session_pick_level_bg_preview(lvl_id, &prev)) {
-            session_pick_set_level_bg_props(prev.scale, ui_color_value(&ui->bg_tint));
+            session_pick_set_level_bg_props(prev.scale, ui_color_value(&ui->bg.tint));
         }
         else {
             (void) session_set_level_bg(
                     lvl_id, strbuf_str(&lvl->bg.asset.uri),
                     lvl->bg.asset.w, lvl->bg.asset.h,
-                    lvl->bg.scale, ui_color_value(&ui->bg_tint),
+                    lvl->bg.scale, ui_color_value(&ui->bg.tint),
                     lvl->bg.blur_below, panels_scene_ckey_bg_tint);
         }
     }
     if (cev & ui_color_ev_done) session_coalesce_break();
 
     lvl = map_level_c(session_map(), lvl_id);
-    if (lvl && ui_checkbox_event(&ui->blur_below)) {
+    if (lvl && ui_checkbox_event(&ui->bg.blur_below)) {
         (void) session_set_level_bg(
                 lvl_id, strbuf_str(&lvl->bg.asset.uri),
                 lvl->bg.asset.w, lvl->bg.asset.h,
                 lvl->bg.scale, lvl->bg.tint,
-                ui_checkbox_checked(&ui->blur_below), 0);
+                ui_checkbox_checked(&ui->bg.blur_below), 0);
     }
 }

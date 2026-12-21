@@ -76,13 +76,13 @@ static void panels_assets_libs_sync_root_ctrls(struct panels_assets *ax)
     size_t ix = sel ? (size_t) (sel - 1U) : SIZE_MAX;
 
     if (ix >= cfg->roots.len) {
-        strbuf_clear(&ax->libs.selected_root_id);
+        strbuf_clear(&ax->libs.sel.root);
         ui_widget_disable(&ax->ui.libs.remove);
         return;
     }
 
     const struct assets_root_cfg *r = &cfg->roots.v[ix];
-    strbuf_set(&ax->libs.selected_root_id, strbuf_str(&r->id));
+    strbuf_set(&ax->libs.sel.root, strbuf_str(&r->id));
     ui_widget_disabled(&ax->ui.libs.remove, r->implicit);
 
     (void) ui_dropdown_select(&ax->ui.libs.kind_dd, panels_assets_libs_kind_dd_id(r->default_kind));
@@ -96,11 +96,11 @@ static void panels_assets_libs_sync_pack_ctrls(struct panels_assets *ax)
     struct assets_pack_info p = {0};
 
     if (ix >= assets_db_pack_count(db) || !assets_db_pack_at(db, ix, &p)) {
-        strbuf_clear(&ax->libs.selected_pack_id);
+        strbuf_clear(&ax->libs.sel.pack);
         return;
     }
 
-    strbuf_set(&ax->libs.selected_pack_id, p.pack_id);
+    strbuf_set(&ax->libs.sel.pack, p.pack_id);
 }
 
 struct panels_assets_libs_root_sort
@@ -165,8 +165,8 @@ static void panels_assets_libs_refresh_roots(struct panels_assets *ax)
         strbuf_set(ui_table_cell(&ax->ui.libs.roots, row, 2),
                 panels_assets_libs_kind_label(r->default_kind));
 
-        if (!strbuf_empty(&ax->libs.selected_root_id) &&
-            str_eq(strbuf_str(&r->id), strbuf_str(&ax->libs.selected_root_id))) {
+        if (!strbuf_empty(&ax->libs.sel.root) &&
+            str_eq(strbuf_str(&r->id), strbuf_str(&ax->libs.sel.root))) {
             match = user;
         }
     }
@@ -264,8 +264,8 @@ static void panels_assets_libs_refresh_packs(struct panels_assets *ax)
                 p->author.len ? p->author : str_lit("\xe2\x80\x94"));
         strbuf_setf(ui_table_cell(&ax->ui.libs.packs, row, 3), "%u", p->entry_count);
 
-        if (!strbuf_empty(&ax->libs.selected_pack_id) &&
-            str_eq(p->pack_id, strbuf_str(&ax->libs.selected_pack_id))) {
+        if (!strbuf_empty(&ax->libs.sel.pack) &&
+            str_eq(p->pack_id, strbuf_str(&ax->libs.sel.pack))) {
             match = user;
         }
     }
@@ -324,12 +324,12 @@ static void panels_assets_libs_refresh_cache(struct panels_assets *ax)
     (void) file_fmt_size(dst, st.bytes);
     strbuf_fmt(dst, " \xc2\xb7 %zu file%s", st.files, st.files == 1 ? "" : "s");
     ui_widget_disabled(&ax->ui.libs.cache_clear, st.files == 0 && st.bytes == 0);
-    ax->libs.last_thumbs_gen = assets_db_progress(db).thumbs_gen;
+    ax->libs.last.thumbs_gen = assets_db_progress(db).thumbs_gen;
 }
 
 static void panels_assets_libs_refresh(struct panels_assets *ax)
 {
-    ax->libs.last_gen = assets_db_gen(session_assets_db());
+    ax->libs.last.gen = assets_db_gen(session_assets_db());
     panels_assets_libs_refresh_roots(ax);
     panels_assets_libs_refresh_packs(ax);
     panels_assets_libs_refresh_cache(ax);
@@ -340,8 +340,8 @@ static void panels_assets_libs_on_roots_changed(struct panels_assets *ax)
 {
     panels_assets_rescan();
     panels_assets_libs_refresh(ax);
-    ax->query_dirty = true;
-    ax->packs_dirty = true;
+    ax->dirty.query = true;
+    ax->dirty.packs = true;
 }
 
 static void panels_assets_libs_toggle_pack(struct panels_assets *ax, uint64_t user)
@@ -351,11 +351,11 @@ static void panels_assets_libs_toggle_pack(struct panels_assets *ax, uint64_t us
     struct assets_pack_info p = {0};
     if (ix >= assets_db_pack_count(db) || !assets_db_pack_at(db, ix, &p)) return;
 
-    strbuf_set(&ax->libs.selected_pack_id, p.pack_id);
+    strbuf_set(&ax->libs.sel.pack, p.pack_id);
     (void) assets_db_set_pack_disabled(db, p.pack_id, !p.disabled);
     ax->last_gen = assets_db_gen(db);
-    ax->query_dirty = true;
-    ax->packs_dirty = true;
+    ax->dirty.query = true;
+    ax->dirty.packs = true;
     panels_assets_libs_refresh(ax);
 }
 
@@ -374,7 +374,7 @@ static void panels_assets_libs_poll_folder(struct panels_assets *ax)
     enum asset_kind kind = panels_assets_libs_kind_from_dd(ui_dropdown_selected(&ax->ui.libs.kind_dd));
     if (assets_db_add_root(db, path, kind)) {
         struct str root_id = assets_db_find_root_by_path(db, path);
-        if (root_id.len) strbuf_set(&ax->libs.selected_root_id, root_id);
+        if (root_id.len) strbuf_set(&ax->libs.sel.root, root_id);
         panels_assets_libs_on_roots_changed(ax);
     }
 }
@@ -385,17 +385,17 @@ static void panels_assets_libs_event_roots(struct panels_assets *ax)
     if (ui_button_event(&ax->ui.libs.add))
         ui_file_dialog_open(ax->ui.libs.folder_dlg, nullptr, nullptr);
 
-    if (ui_button_event(&ax->ui.libs.remove) && !strbuf_empty(&ax->libs.selected_root_id)) {
-        if (assets_db_remove_root(db, strbuf_str(&ax->libs.selected_root_id))) {
-            strbuf_clear(&ax->libs.selected_root_id);
+    if (ui_button_event(&ax->ui.libs.remove) && !strbuf_empty(&ax->libs.sel.root)) {
+        if (assets_db_remove_root(db, strbuf_str(&ax->libs.sel.root))) {
+            strbuf_clear(&ax->libs.sel.root);
             panels_assets_libs_on_roots_changed(ax);
         }
     }
 
-    if (ui_dropdown_event(&ax->ui.libs.kind_dd) && !strbuf_empty(&ax->libs.selected_root_id)) {
+    if (ui_dropdown_event(&ax->ui.libs.kind_dd) && !strbuf_empty(&ax->libs.sel.root)) {
         enum asset_kind kind = panels_assets_libs_kind_from_dd(
                 ui_dropdown_selected(&ax->ui.libs.kind_dd));
-        if (assets_db_set_root_kind(db, strbuf_str(&ax->libs.selected_root_id), kind))
+        if (assets_db_set_root_kind(db, strbuf_str(&ax->libs.sel.root), kind))
             panels_assets_libs_on_roots_changed(ax);
     }
 
@@ -427,9 +427,9 @@ static void panels_assets_libs_modal_event(struct ui_modal *m)
     assert(&ax->ui.libs.modal == m);
 
     struct assets_db *db = session_assets_db();
-    if (panels_assets_poll_db(ax) || assets_db_gen(db) != ax->libs.last_gen)
+    if (panels_assets_poll_db(ax) || assets_db_gen(db) != ax->libs.last.gen)
         panels_assets_libs_refresh(ax);
-    if (assets_db_progress(db).thumbs_gen != ax->libs.last_thumbs_gen)
+    if (assets_db_progress(db).thumbs_gen != ax->libs.last.thumbs_gen)
         panels_assets_libs_refresh_cache(ax);
 
     panels_assets_libs_poll_folder(ax);
@@ -559,8 +559,8 @@ static void panels_assets_libs_free(struct panels_assets *ax)
     ui_file_dialog_free(ax->ui.libs.folder_dlg);
     ax->ui.libs.folder_dlg = nullptr;
     ui_modal_free(&ax->ui.libs.modal);
-    strbuf_free(&ax->libs.selected_root_id);
-    strbuf_free(&ax->libs.selected_pack_id);
+    strbuf_free(&ax->libs.sel.root);
+    strbuf_free(&ax->libs.sel.pack);
     strbuf_free(&ax->libs.pack_filter_last);
 }
 

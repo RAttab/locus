@@ -51,7 +51,7 @@ struct panels_showcase
         struct ui_tabs tabs;
 
         struct ui_scroll scroll_inspector;
-        struct ui_section sec_light, sec_export;
+        struct { struct ui_section light, export; } sec;
         struct ui_input name;
         struct ui_dropdown falloff;
         struct ui_slider radius, offset;
@@ -72,10 +72,10 @@ struct panels_showcase
         struct ui_label dialog_status;
 
         struct ui_dialog *confirm, *alert;
-        struct ui_file_dialog *file_open, *file_save, *file_folder;
+        struct { struct ui_file_dialog *open, *save, *folder; } file;
     } ui;
 
-    ui_node body_inspector, body_lists, body_dialogs, pane_palette;
+    struct { ui_node inspector, lists, dialogs, palette; } node;
     unit palette_h;
     uint64_t clicks;
     bool snap_grid;
@@ -191,7 +191,7 @@ static void panels_showcase_populate_tree(struct ui_tree *tree)
 
 static void panels_showcase_init_inspector_ui(struct panels_showcase *sc)
 {
-    sc->ui.sec_light = ui_section_w(.text = "Light Source", .open = true, .id = "sec_light");
+    sc->ui.sec.light = ui_section_w(.text = "Light Source", .open = true, .id = "sec_light");
     sc->ui.name = ui_input(.value = "Tavern Hearth", .placeholder = "Light name", .id = "name");
     sc->ui.falloff = ui_dropdown(
             .items = panels_showcase_falloffs, .len = array_len(panels_showcase_falloffs),
@@ -210,7 +210,7 @@ static void panels_showcase_init_inspector_ui(struct panels_showcase *sc)
             .tooltip = "Apply light parameters and increment counter");
     sc->ui.reset = ui_button(.text = "Reset", .id = "reset", .tooltip = "Restore default light parameters");
     sc->ui.bake = ui_button(.text = "Bake", .id = "bake");
-    sc->ui.sec_export = ui_section_w(.text = "Export", .open = true, .id = "sec_export");
+    sc->ui.sec.export = ui_section_w(.text = "Export", .open = true, .id = "sec_export");
     sc->ui.progress = ui_progress(.value = 0.64f, .id = "progress");
     sc->ui.busy = ui_button(.text = "Busy", .toggle = true, .id = "busy", .tooltip = "Toggle indeterminate progress");
     sc->ui.count = ui_label(.str = ui_str_v(panels_showcase_count_width), .variant = ui_label_mono, .id = "count");
@@ -236,23 +236,25 @@ static void panels_showcase_init_lists_dialogs_ui(struct panels_showcase *sc)
     sc->ui.confirm = ui_dialog_alloc_danger(
             "Delete Layer", "Remove the selected layer and its contents?", "Delete");
     sc->ui.alert = ui_dialog_alloc_alert("Export Complete", "Saved battlemap at 150 DPI.");
-    sc->ui.file_open = ui_file_dialog_alloc(
+    sc->ui.file.open = ui_file_dialog_alloc(
             .mode = ui_file_open,
             .filters = panels_showcase_filters,
             .filters_len = array_len(panels_showcase_filters));
-    sc->ui.file_save = ui_file_dialog_alloc(
+    sc->ui.file.save = ui_file_dialog_alloc(
             .mode = ui_file_save, .filename = "tavern.locus",
             .filters = panels_showcase_filters,
             .filters_len = array_len(panels_showcase_filters));
-    sc->ui.file_folder = ui_file_dialog_alloc(.mode = ui_file_folder);
+    sc->ui.file.folder = ui_file_dialog_alloc(.mode = ui_file_folder);
 }
 
 static void panels_showcase_init_widgets(struct panels_showcase *sc, struct ui_panel *panel)
 {
     *sc = (struct panels_showcase) {
         .ui = { .panel = panel, .tabs = ui_tabs(.id = "tabs"), .scroll_inspector = ui_scroll_new(ui_scroll_vert) },
-        .body_inspector = ui_node_nil, .body_lists = ui_node_nil,
-        .body_dialogs = ui_node_nil,   .pane_palette = ui_node_nil,
+        .node = {
+            .inspector = ui_node_nil, .lists = ui_node_nil,
+            .dialogs = ui_node_nil,   .palette = ui_node_nil,
+        },
         .palette_h = panels_showcase_palette_init, .clicks = 42, .snap_grid = true,
     };
 
@@ -273,8 +275,8 @@ static void panels_showcase_init_widgets(struct panels_showcase *sc, struct ui_p
 static void panels_showcase_build_inspector(struct panels_showcase *sc)
 {
     ui_col(.gap = ui_gap_md, .h = ui_grow(1),
-           .scroll = &sc->ui.scroll_inspector, .handle = &sc->body_inspector) {
-        ui_section(&sc->ui.sec_light, .gap = ui_gap_md) {
+           .scroll = &sc->ui.scroll_inspector, .handle = &sc->node.inspector) {
+        ui_section(&sc->ui.sec.light, .gap = ui_gap_md) {
             ui_form(ui_fit(), .gap = ui_gap_md) {
                 ui_field("Name",    &sc->ui.name);
                 ui_field("Falloff", &sc->ui.falloff);
@@ -293,7 +295,7 @@ static void panels_showcase_build_inspector(struct panels_showcase *sc)
             }
         }
         ui_rule();
-        ui_section(&sc->ui.sec_export, .gap = ui_gap_md) {
+        ui_section(&sc->ui.sec.export, .gap = ui_gap_md) {
             ui_row(.gap = ui_gap_md, .align = ui_align_center) {
                 ui_text("Progress", .variant = ui_label_muted);
                 ui_item(&sc->ui.progress, .w = ui_grow(1));
@@ -312,8 +314,8 @@ static void panels_showcase_build_inspector(struct panels_showcase *sc)
 
 static void panels_showcase_build_lists(struct panels_showcase *sc)
 {
-    ui_col(.gap = ui_gap_sm, .h = ui_grow(1), .hidden = true, .handle = &sc->body_lists) {
-        ui_col(.gap = ui_gap_sm, .h = ui_px(sc->palette_h), .handle = &sc->pane_palette) {
+    ui_col(.gap = ui_gap_sm, .h = ui_grow(1), .hidden = true, .handle = &sc->node.lists) {
+        ui_col(.gap = ui_gap_sm, .h = ui_px(sc->palette_h), .handle = &sc->node.palette) {
             ui_header("Palette");
             ui_item(&sc->ui.list, .w = ui_grow(1), .h = ui_grow(1));
         }
@@ -331,7 +333,7 @@ static void panels_showcase_build_dialogs(struct panels_showcase *sc)
         &sc->ui.open_menu, &sc->ui.open_confirm, &sc->ui.open_alert,
         &sc->ui.open_file, &sc->ui.save_file,    &sc->ui.pick_folder,
     };
-    ui_col(.gap = ui_gap_md, .h = ui_grow(1), .hidden = true, .handle = &sc->body_dialogs) {
+    ui_col(.gap = ui_gap_md, .h = ui_grow(1), .hidden = true, .handle = &sc->node.dialogs) {
         for (size_t i = 0; i < array_len(btns); ++i)
             ui_item(btns[i], .w = ui_grow(1));
         ui_item(&sc->ui.dialog_status, .w = ui_grow(1));

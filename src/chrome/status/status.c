@@ -30,8 +30,8 @@ enum chrome_status_zoom_id : uint64_t
 
 static void chrome_status_open_zoom_menu(struct chrome_status *st)
 {
-    chrome_status_pop_close(&st->level_pop);
-    chrome_status_pop_close(&st->layer_pop);
+    chrome_status_pop_close(&st->pop.level);
+    chrome_status_pop_close(&st->pop.layer);
 
     ui_menu_begin_anchored(st->ui.panel, st, st->ui.zoom.w.r, chrome_status_zoom_menu_w, true);
     ui_menu_cmd(chrome_cmd_editor_zoom_fit, .text = "Fit Map");
@@ -96,13 +96,13 @@ void chrome_status_init(struct chrome_view_state *state)
 
     struct chrome_status *st = mem_alloc_t(st);
     chrome_status_init_styles(st);
-    panel->s = &st->panel_style;
+    panel->s = &st->style.panel;
 
-    st->level_pop = (struct chrome_status_pop) {
+    st->pop.level = (struct chrome_status_pop) {
         .is_layer = false,
         .scroll = ui_scroll_new(ui_scroll_vert),
     };
-    st->layer_pop = (struct chrome_status_pop) {
+    st->pop.layer = (struct chrome_status_pop) {
         .is_layer = true,
         .scroll = ui_scroll_new(ui_scroll_vert),
     };
@@ -140,10 +140,10 @@ void chrome_status_init(struct chrome_view_state *state)
 static void chrome_status_free(void *state)
 {
     struct chrome_status *st = state;
-    chrome_status_pop_close(&st->level_pop);
-    chrome_status_pop_close(&st->layer_pop);
-    ui_scroll_free(&st->level_pop.scroll);
-    ui_scroll_free(&st->layer_pop.scroll);
+    chrome_status_pop_close(&st->pop.level);
+    chrome_status_pop_close(&st->pop.layer);
+    ui_scroll_free(&st->pop.level.scroll);
+    ui_scroll_free(&st->pop.layer.scroll);
     strbuf_free(&st->log.msg);
     ui_panel_free(st->ui.panel);
     mem_free(st);
@@ -152,8 +152,8 @@ static void chrome_status_free(void *state)
 static void chrome_status_hide(void *state)
 {
     struct chrome_status *st = state;
-    chrome_status_pop_close(&st->level_pop);
-    chrome_status_pop_close(&st->layer_pop);
+    chrome_status_pop_close(&st->pop.level);
+    chrome_status_pop_close(&st->pop.layer);
 }
 
 static void chrome_status_sync(void *state, uint32_t dirty)
@@ -183,9 +183,9 @@ static void chrome_status_event(void *state)
     chrome_status_poll_zoom_menu(st);
 
     if (ui_button_event(&st->ui.level))
-        chrome_status_pop_open(st, &st->level_pop, st->ui.level.w.r);
+        chrome_status_pop_open(st, &st->pop.level, st->ui.level.w.r);
     if (ui_button_event(&st->ui.layer))
-        chrome_status_pop_open(st, &st->layer_pop, st->ui.layer.w.r);
+        chrome_status_pop_open(st, &st->pop.layer, st->ui.layer.w.r);
 
     for (size_t i = 0; i < chrome_status_tog_len; ++i) {
         if (ui_button_event(&st->ui.toggles[i])) {
@@ -224,9 +224,9 @@ static struct rect chrome_status_elem(void *state, struct str elem)
 {
     const struct chrome_status *st = state;
     if (str_eq(elem, str_lit("level_popover")))
-        return st->level_pop.open ? st->level_pop.rect : rect_nil();
+        return st->pop.level.open ? st->pop.level.rect : rect_nil();
     if (str_eq(elem, str_lit("layer_popover")))
-        return st->layer_pop.open ? st->layer_pop.rect : rect_nil();
+        return st->pop.layer.open ? st->pop.layer.rect : rect_nil();
     if (str_eq(elem, str_lit("center")))
         return st->ui.center_rect;
     return rect_nil();
@@ -278,6 +278,6 @@ void chrome_status_close_popups(void)
 {
     if (!chrome_view_exists(chrome_view_status)) return;
     struct chrome_status *st = chrome_state(chrome_view_status);
-    chrome_status_pop_close(&st->level_pop);
-    chrome_status_pop_close(&st->layer_pop);
+    chrome_status_pop_close(&st->pop.level);
+    chrome_status_pop_close(&st->pop.layer);
 }

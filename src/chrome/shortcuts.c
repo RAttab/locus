@@ -51,8 +51,11 @@ struct chrome_shortcuts
         struct ui_button close;
     } ui;
 
-    ui_scope_t active_scopes[ui_scope_stack_cap];
-    size_t active_len;
+    struct
+    {
+        ui_scope_t v[ui_scope_stack_cap];
+        size_t len;
+    } active;
 
     ui_cmd_conflict_arr conflicts;
     struct strbuf last_filter;
@@ -105,8 +108,8 @@ static void chrome_shortcuts_fmt_key(const struct ui_cmd_info *info, struct strb
 
 static bool chrome_shortcuts_scope_is_active(const struct chrome_shortcuts *s, ui_scope_t scope)
 {
-    for (size_t i = 0; i < s->active_len; ++i)
-        if (s->active_scopes[i] == scope) return true;
+    for (size_t i = 0; i < s->active.len; ++i)
+        if (s->active.v[i] == scope) return true;
     return false;
 }
 
@@ -278,16 +281,16 @@ static void chrome_shortcuts_view_show(void *state)
     struct chrome_shortcuts *s = state;
     if (!s) return;
 
-    s->active_len = ui_scope_active_stack(s->active_scopes, array_len(s->active_scopes));
+    s->active.len = ui_scope_active_stack(s->active.v, array_len(s->active.v));
     const struct ui_panel *pp = s->modal.prev_focus.panel;
     if (pp && pp->visible && pp->scope != ui_scope_nil &&
-        s->active_len < array_len(s->active_scopes))
+        s->active.len < array_len(s->active.v))
     {
         const struct ui_scope_info *sp = ui_scope_info(pp->scope);
         if (sp && sp->kind == ui_scope_kind_panel &&
             !chrome_shortcuts_scope_is_active(s, pp->scope))
         {
-            s->active_scopes[s->active_len++] = pp->scope;
+            s->active.v[s->active.len++] = pp->scope;
         }
     }
 

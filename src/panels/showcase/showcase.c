@@ -43,9 +43,9 @@ static void panels_showcase_free(void *state)
     struct panels_showcase *sc = state;
     ui_dialog_free(sc->ui.confirm);
     ui_dialog_free(sc->ui.alert);
-    ui_file_dialog_free(sc->ui.file_open);
-    ui_file_dialog_free(sc->ui.file_save);
-    ui_file_dialog_free(sc->ui.file_folder);
+    ui_file_dialog_free(sc->ui.file.open);
+    ui_file_dialog_free(sc->ui.file.save);
+    ui_file_dialog_free(sc->ui.file.folder);
     ui_panel_free(sc->ui.panel);
     mem_free(sc);
 }
@@ -61,7 +61,7 @@ static void panels_showcase_show(void *state)
     panels_showcase_update(sc);
     if (!ui_overlay_blocks_panel(sc->ui.panel) &&
         ui_tabs_selected(&sc->ui.tabs) == panels_showcase_tab_inspector &&
-        sc->ui.sec_light.open)
+        sc->ui.sec.light.open)
     {
         ui_input_focus(&sc->ui.name);
     }
@@ -70,7 +70,7 @@ static void panels_showcase_show(void *state)
 static void panels_showcase_set_palette_h(struct panels_showcase *sc, unit h)
 {
     sc->palette_h = h;
-    ui_node_set_h(&sc->ui.panel->layout, sc->pane_palette, ui_px(h));
+    ui_node_set_h(&sc->ui.panel->layout, sc->node.palette, ui_px(h));
 }
 
 static void panels_showcase_hide(void *state)
@@ -78,9 +78,9 @@ static void panels_showcase_hide(void *state)
     struct panels_showcase *sc = state;
     ui_dialog_close(sc->ui.confirm);
     ui_dialog_close(sc->ui.alert);
-    ui_file_dialog_close(sc->ui.file_open);
-    ui_file_dialog_close(sc->ui.file_save);
-    ui_file_dialog_close(sc->ui.file_folder);
+    ui_file_dialog_close(sc->ui.file.open);
+    ui_file_dialog_close(sc->ui.file.save);
+    ui_file_dialog_close(sc->ui.file.folder);
     ui_scroll_to(&sc->ui.scroll_inspector, 0, 0);
     panels_showcase_set_palette_h(sc, panels_showcase_palette_init);
     ui_panel_resize(sc->ui.panel, make_dim(panels_showcase_width, 0));
@@ -95,9 +95,9 @@ static void panels_showcase_hide(void *state)
 static void panels_showcase_update_visibility(struct panels_showcase *sc)
 {
     uint64_t tab = ui_tabs_selected(&sc->ui.tabs);
-    ui_node_visible(&sc->ui.panel->layout, sc->body_inspector, tab == panels_showcase_tab_inspector);
-    ui_node_visible(&sc->ui.panel->layout, sc->body_lists, tab == panels_showcase_tab_lists);
-    ui_node_visible(&sc->ui.panel->layout, sc->body_dialogs, tab == panels_showcase_tab_dialogs);
+    ui_node_visible(&sc->ui.panel->layout, sc->node.inspector, tab == panels_showcase_tab_inspector);
+    ui_node_visible(&sc->ui.panel->layout, sc->node.lists, tab == panels_showcase_tab_lists);
+    ui_node_visible(&sc->ui.panel->layout, sc->node.dialogs, tab == panels_showcase_tab_dialogs);
 }
 
 static void panels_showcase_update(struct panels_showcase *sc)
@@ -202,9 +202,9 @@ static void panels_showcase_poll_modals(struct panels_showcase *sc)
     if (alert_res == ui_dialog_ok) panels_showcase_set_status(sc, "Alert: OK");
     else if (alert_res == ui_dialog_cancel) panels_showcase_set_status(sc, "Alert: Dismissed");
 
-    panels_showcase_poll_file_dialog(sc, sc->ui.file_open, "Open");
-    panels_showcase_poll_file_dialog(sc, sc->ui.file_save, "Save");
-    panels_showcase_poll_file_dialog(sc, sc->ui.file_folder, "Folder");
+    panels_showcase_poll_file_dialog(sc, sc->ui.file.open, "Open");
+    panels_showcase_poll_file_dialog(sc, sc->ui.file.save, "Save");
+    panels_showcase_poll_file_dialog(sc, sc->ui.file.folder, "Folder");
 }
 
 
@@ -261,9 +261,9 @@ static void panels_showcase_event_dialogs(struct panels_showcase *sc)
     if (ui_button_event(&sc->ui.open_menu))    panels_showcase_open_menu(sc, &sc->ui.open_menu.w.r, pos_nil());
     if (ui_button_event(&sc->ui.open_confirm)) ui_dialog_open(sc->ui.confirm);
     if (ui_button_event(&sc->ui.open_alert))   ui_dialog_open(sc->ui.alert);
-    if (ui_button_event(&sc->ui.open_file))    ui_file_dialog_open(sc->ui.file_open, nullptr, nullptr);
-    if (ui_button_event(&sc->ui.save_file))    ui_file_dialog_open(sc->ui.file_save, nullptr, "tavern.locus");
-    if (ui_button_event(&sc->ui.pick_folder))  ui_file_dialog_open(sc->ui.file_folder, nullptr, nullptr);
+    if (ui_button_event(&sc->ui.open_file))    ui_file_dialog_open(sc->ui.file.open, nullptr, nullptr);
+    if (ui_button_event(&sc->ui.save_file))    ui_file_dialog_open(sc->ui.file.save, nullptr, "tavern.locus");
+    if (ui_button_event(&sc->ui.pick_folder))  ui_file_dialog_open(sc->ui.file.folder, nullptr, nullptr);
 }
 
 static void panels_showcase_event(void *state)
@@ -298,7 +298,7 @@ static void panels_showcase_event(void *state)
 static const struct ui_file_dialog *panels_showcase_active_fd(const struct panels_showcase *sc)
 {
     const struct ui_file_dialog *const fds[] = {
-        sc->ui.file_open, sc->ui.file_save, sc->ui.file_folder,
+        sc->ui.file.open, sc->ui.file.save, sc->ui.file.folder,
     };
     for (size_t i = 0; i < array_len(fds); ++i) {
         if (ui_file_dialog_is_open(fds[i])) return fds[i];

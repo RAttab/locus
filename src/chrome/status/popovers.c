@@ -142,22 +142,22 @@ static void chrome_status_pop_event(void *ctx)
 
     struct pos mp = ev_mouse_pos();
     struct rect vp = ui_scroll_viewport(&pop->scroll);
-    pop->hover_row = SIZE_MAX;
-    pop->hover_part = chrome_status_part_body;
+    pop->hover.row = SIZE_MAX;
+    pop->hover.part = chrome_status_part_body;
 
     if (rect_contains(vp, mp)) {
         unit rel_y = mp.y - (vp.y - pop->scroll.y.off);
         if (rel_y >= 0) {
             size_t vis_ix = (size_t) (rel_y / ui_row_h);
             if (vis_ix < count) {
-                pop->hover_row = vis_ix;
+                pop->hover.row = vis_ix;
                 if (pop->is_layer) {
                     unit ry = vp.y - pop->scroll.y.off + (unit) vis_ix * ui_row_h;
                     struct rect row_r = make_rect(vp.x, ry, vp.w, ui_row_h);
                     struct rect eye_r = {0}, lock_r = {0};
                     chrome_status_layer_icon_rects(row_r, &eye_r, &lock_r);
-                    if (rect_contains(eye_r, mp)) pop->hover_part = chrome_status_part_eye;
-                    else if (rect_contains(lock_r, mp)) pop->hover_part = chrome_status_part_lock;
+                    if (rect_contains(eye_r, mp)) pop->hover.part = chrome_status_part_eye;
+                    else if (rect_contains(lock_r, mp)) pop->hover.part = chrome_status_part_lock;
                 }
             }
         }
@@ -165,11 +165,11 @@ static void chrome_status_pop_event(void *ctx)
 
     ev_foreach_button(ev) {
         if (ev->button != ev_button_left || ev->state != ev_state_down) continue;
-        if (!rect_contains(vp, mp) || pop->hover_row >= count) continue;
+        if (!rect_contains(vp, mp) || pop->hover.row >= count) continue;
 
         ev_consume_button(ev);
-        size_t doc_ix = count - 1U - pop->hover_row;
-        chrome_status_pop_click_row(pop, doc_ix, pop->hover_part);
+        size_t doc_ix = count - 1U - pop->hover.row;
+        chrome_status_pop_click_row(pop, doc_ix, pop->hover.part);
         break;
     }
 }
@@ -283,12 +283,12 @@ static void chrome_status_pop_render(void *ctx)
             if (y + ui_row_h <= vp.y || y >= vp.y + vp.h) continue;
             size_t doc_ix = count - 1U - vis_ix;
             struct rect row_r = make_rect(vp.x, y, vp.w, ui_row_h);
-            bool hover = (vis_ix == pop->hover_row);
+            bool hover = (vis_ix == pop->hover.row);
             if (!pop->is_layer)
                 chrome_status_pop_render_level_row(layer_row, layer_fg, m, doc_ix, row_r, hover);
             else if (lvl)
                 chrome_status_pop_render_layer_row(
-                        layer_row, layer_fg, lvl, doc_ix, row_r, hover, pop->hover_part);
+                        layer_row, layer_fg, lvl, doc_ix, row_r, hover, pop->hover.part);
         }
         render_clip_pop();
     }
@@ -308,13 +308,13 @@ static void chrome_status_pop_open(
         struct chrome_status *st, struct chrome_status_pop *pop, struct rect anchor)
 {
     if (pop->open) { chrome_status_pop_close(pop); return; }
-    chrome_status_pop_close(&st->level_pop);
-    chrome_status_pop_close(&st->layer_pop);
+    chrome_status_pop_close(&st->pop.level);
+    chrome_status_pop_close(&st->pop.layer);
     if (ui_menu_is_open(st)) ui_menu_close_popup();
 
     pop->anchor = anchor;
-    pop->hover_row = SIZE_MAX;
-    pop->hover_part = chrome_status_part_body;
+    pop->hover.row = SIZE_MAX;
+    pop->hover.part = chrome_status_part_body;
     ui_scroll_to(&pop->scroll, 0, 0);
     chrome_status_pop_layout(pop);
     if (rect_is_nil(pop->rect)) return;

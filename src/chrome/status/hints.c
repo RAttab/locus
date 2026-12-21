@@ -28,21 +28,20 @@ struct chrome_status_hint_tok
 
 struct chrome_status_hint_item
 {
-    struct chrome_status_hint_tok toks[chrome_status_hint_tok_cap];
-    size_t n_toks;
+    struct
+    {
+        struct chrome_status_hint_tok v[chrome_status_hint_tok_cap];
+        size_t len;
+    } toks;
+
     struct str action;
-    unit keys_w;
-    unit action_w;
-    unit total_w;
+    struct { unit keys, action, total; } w;
 };
 
 struct chrome_status_hint_palette
 {
-    struct rgba cap_bg;
-    struct rgba cap_border;
-    struct rgba key_fg;
-    struct rgba conn_fg;
-    struct rgba action_fg;
+    struct { struct rgba bg, border; } cap;
+    struct { struct rgba key, conn, action; } fg;
 };
 
 
@@ -111,15 +110,15 @@ static void chrome_status_hint_push_item(
 
     size_t lim = locus_min(n_toks, chrome_status_hint_tok_cap);
     for (size_t i = 0; i < lim; ++i) {
-        it->toks[i].tok = toks[i];
-        it->keys_w += chrome_status_hint_tok_width(&it->toks[i]);
+        it->toks.v[i].tok = toks[i];
+        it->w.keys += chrome_status_hint_tok_width(&it->toks.v[i]);
     }
-    it->n_toks = lim;
+    it->toks.len = lim;
 
-    if (action.len) it->action_w = font_measure(ui_st.font.caption, action).w;
-    it->total_w = it->keys_w + it->action_w
-        + ((it->keys_w > 0 && it->action_w > 0) ? chrome_status_hint_act_gap : 0);
-    if (it->total_w > 0) (*out_len)++;
+    if (action.len) it->w.action = font_measure(ui_st.font.caption, action).w;
+    it->w.total = it->w.keys + it->w.action
+        + ((it->w.keys > 0 && it->w.action > 0) ? chrome_status_hint_act_gap : 0);
+    if (it->w.total > 0) (*out_len)++;
 }
 
 static void chrome_status_hint_push_cmd(
@@ -208,12 +207,12 @@ static void chrome_status_render_hint_tok(
     case chrome_hint_tok_mouse: {
         ui_widget_render_icon(
                 fg_layer, tok->icon, icon_style_outline, box, x,
-                chrome_status_mouse_ico_px, pal->key_fg);
+                chrome_status_mouse_ico_px, pal->fg.key);
         if (tok->text.len) {
             chrome_status_render_hint_text(
                     fg_layer, ui_st.font.mono_sm, box,
                     x + chrome_status_mouse_ico_px + chrome_status_hint_tok_gap,
-                    tok->text, pal->key_fg);
+                    tok->text, pal->fg.key);
         }
         break;
     }
@@ -221,8 +220,8 @@ static void chrome_status_render_hint_tok(
         unit cap_h = locus_min(chrome_status_keycap_h, box.h);
         struct rect cap = make_rect(x, box.y + (box.h - cap_h) / 2, m->w, cap_h);
         render_rect(bg_layer, cap, (struct render_rect_opts) {
-            .fill = pal->cap_bg,
-            .stroke = pal->cap_border,
+            .fill = pal->cap.bg,
+            .stroke = pal->cap.border,
             .stroke_width = 1.0f,
             .radius = ui_radius_ctrl,
         });
@@ -234,25 +233,25 @@ static void chrome_status_render_hint_tok(
         if (tok->icon != icon_nil) {
             ui_widget_render_icon(
                     fg_layer, tok->icon, icon_style_outline, cap, cx,
-                    chrome_status_keycap_ico_px, pal->key_fg);
+                    chrome_status_keycap_ico_px, pal->fg.key);
             cx += chrome_status_keycap_ico_px + chrome_status_hint_tok_gap;
         }
         if (tok->text.len) {
             chrome_status_render_hint_text(
-                    fg_layer, ui_st.font.mono_sm, cap, cx, tok->text, pal->key_fg);
+                    fg_layer, ui_st.font.mono_sm, cap, cx, tok->text, pal->fg.key);
         }
         break;
     }
     case chrome_hint_tok_plus: {
         chrome_status_render_hint_text(
                 fg_layer, ui_st.font.caption, box,
-                x + chrome_status_hint_tok_gap, str_lit("+"), pal->conn_fg);
+                x + chrome_status_hint_tok_gap, str_lit("+"), pal->fg.conn);
         break;
     }
     case chrome_hint_tok_slash: {
         chrome_status_render_hint_text(
                 fg_layer, ui_st.font.caption, box,
-                x + chrome_status_hint_alt_gap, str_lit("/"), pal->conn_fg);
+                x + chrome_status_hint_alt_gap, str_lit("/"), pal->fg.conn);
         break;
     }
     }
@@ -275,7 +274,7 @@ static void chrome_status_render_hints(
     size_t fit_n = 0;
     unit total_w = 0;
     for (size_t i = 0; i < n; ++i) {
-        unit add = items[i].total_w + (fit_n > 0 ? chrome_status_hint_item_gap : 0);
+        unit add = items[i].w.total + (fit_n > 0 ? chrome_status_hint_item_gap : 0);
         if (fit_n > 0 && total_w + add > text_box.w) break;
         total_w += add;
         fit_n++;
@@ -283,18 +282,12 @@ static void chrome_status_render_hints(
 
     struct chrome_status_hint_palette pal = picking
         ? (struct chrome_status_hint_palette) {
-            .cap_bg = ui_st.pick.bg,
-            .cap_border = ui_st.pick.border_muted,
-            .key_fg = ui_st.pick.fg,
-            .conn_fg = ui_st.pick.border_muted,
-            .action_fg = ui_st.fg.base,
+            .cap = { .bg = ui_st.pick.bg, .border = ui_st.pick.border_muted },
+            .fg = { .key = ui_st.pick.fg, .conn = ui_st.pick.border_muted, .action = ui_st.fg.base },
         }
         : (struct chrome_status_hint_palette) {
-            .cap_bg = ui_st.bg.ctrl,
-            .cap_border = ui_st.border.strong,
-            .key_fg = ui_st.fg.strong,
-            .conn_fg = ui_st.fg.muted,
-            .action_fg = ui_st.fg.muted,
+            .cap = { .bg = ui_st.bg.ctrl, .border = ui_st.border.strong },
+            .fg = { .key = ui_st.fg.strong, .conn = ui_st.fg.muted, .action = ui_st.fg.muted },
         };
 
     render_clip_push(text_box);
@@ -304,15 +297,15 @@ static void chrome_status_render_hints(
         if (i > 0) x += chrome_status_hint_item_gap;
         const struct chrome_status_hint_item *it = &items[i];
 
-        for (size_t t = 0; t < it->n_toks; ++t) {
-            chrome_status_render_hint_tok(bg_layer, fg_layer, &it->toks[t], text_box, x, &pal);
-            x += it->toks[t].w;
+        for (size_t t = 0; t < it->toks.len; ++t) {
+            chrome_status_render_hint_tok(bg_layer, fg_layer, &it->toks.v[t], text_box, x, &pal);
+            x += it->toks.v[t].w;
         }
         if (it->action.len) {
-            if (it->keys_w > 0) x += chrome_status_hint_act_gap;
+            if (it->w.keys > 0) x += chrome_status_hint_act_gap;
             chrome_status_render_hint_text(
-                    fg_layer, ui_st.font.caption, text_box, x, it->action, pal.action_fg);
-            x += it->action_w;
+                    fg_layer, ui_st.font.caption, text_box, x, it->action, pal.fg.action);
+            x += it->w.action;
         }
     }
 

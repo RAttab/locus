@@ -35,42 +35,53 @@ struct panels_prefs
     struct ui_modal modal;
     struct panels_grid_form form;
 
-    struct map_preset_cfg draft_presets;
-    bool sel_preset_is_user;
-    size_t sel_preset_ix;
-    enum map_preset_id sel_builtin_id;
-    bool def_preset_is_user;
-    size_t def_preset_user_ix;
-    enum map_preset_id def_preset_builtin_id;
+    struct
+    {
+        struct map_preset_cfg presets;
+        map_layer_def_arr layers;
+        struct map_prefs_cfg prefs;
+    } draft;
 
-    map_layer_def_arr draft_layers;
-    struct map_prefs_cfg draft_prefs;
+    struct
+    {
+        bool is_user;
+        size_t user_ix;
+        enum map_preset_id builtin_id;
+    } sel_preset, def_preset;
+
     size_t sel_ix;
     bool valid;
     const char *save_err;
 
-    ui_node node_general;
-    ui_node node_presets;
-    ui_node node_layers;
+    struct { ui_node general, presets, layers; } node;
 
     struct
     {
         struct ui_tabs tabs;
 
-        struct ui_button units_imp, units_met;
-        struct ui_color hi_tint;
-        struct ui_slider gpu_cache;
+        struct
+        {
+            struct { struct ui_button imp, met; } units;
+            struct ui_color hi_tint;
+            struct ui_slider gpu_cache;
+        } general;
 
-        struct ui_button p_add, p_dup, p_del, p_def;
-        struct ui_list presets;
-        struct ui_label p_summary;
-        struct ui_input preset_name;
+        struct
+        {
+            struct ui_button add, dup, del, def;
+            struct ui_list list;
+            struct ui_label summary;
+            struct ui_input name;
+        } presets;
 
-        struct ui_button add, del, up, down, reset;
-        struct ui_list layers;
-        struct ui_input layer_name, layer_h;
-        struct ui_checkbox layer_inf, layer_print;
-        struct ui_dropdown layer_slot;
+        struct
+        {
+            struct ui_button add, del, up, down, reset;
+            struct ui_list list;
+            struct ui_input name, h;
+            struct ui_checkbox inf, print;
+            struct ui_dropdown slot;
+        } layers;
 
         struct ui_label error;
         struct ui_button cancel, apply;

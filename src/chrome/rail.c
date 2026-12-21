@@ -47,18 +47,21 @@ constexpr size_t chrome_rail_btn_count = 1U + session_tool_len + chrome_rail_dra
 struct chrome_rail
 {
     struct ui_panel_style style;
-    ui_node col_node;
-    ui_node btn_nodes[chrome_rail_btn_count];
-    unit cur_btn_h;
-    unit cur_gap;
+
+    struct
+    {
+        ui_node col;
+        ui_node btns[chrome_rail_btn_count];
+    } nodes;
+
+    struct { unit btn_h, gap; } cur;
 
     struct
     {
         struct ui_panel *panel;
         struct ui_button menu;
-        struct ui_sep sep_top;
+        struct { struct ui_sep top, bot; } sep;
         struct ui_button tools[session_tool_len];
-        struct ui_sep sep_bot;
         struct ui_button drawers[chrome_rail_drawer_len];
     } ui;
 };
@@ -137,8 +140,8 @@ static void chrome_rail_init_widgets(struct chrome_rail *rail, struct ui_panel *
     rail->ui.menu = ui_button(
             .icon = icon_menu, .variant = ui_btn_rail,
             .id = "menu_btn", .tooltip = "Locus Menu");
-    rail->ui.sep_top = ui_sep();
-    rail->ui.sep_bot = ui_sep();
+    rail->ui.sep.top = ui_sep();
+    rail->ui.sep.bot = ui_sep();
 
     for (size_t i = 0; i < session_tool_len; ++i) {
         const struct chrome_tool_ui_info *sp = chrome_tool_ui_info((enum session_tool) i);
@@ -162,21 +165,21 @@ static void chrome_rail_build_layout(struct chrome_rail *rail)
     size_t n = 0;
     ui_layout_build(rail->ui.panel) {
         ui_col(.gap = ui_gap_sm, .w = ui_grow(1), .h = ui_grow(1),
-               .align = ui_align_center, .handle = &rail->col_node) {
-            rail->btn_nodes[n++] = ui_item(
+               .align = ui_align_center, .handle = &rail->nodes.col) {
+            rail->nodes.btns[n++] = ui_item(
                     &rail->ui.menu, .w = ui_px(ui_rail_btn_sz), .h = ui_px(ui_rail_btn_sz));
-            ui_item(&rail->ui.sep_top, .w = ui_grow(1));
+            ui_item(&rail->ui.sep.top, .w = ui_grow(1));
 
             for (size_t i = 0; i < session_tool_len; ++i) {
-                rail->btn_nodes[n++] = ui_item(
+                rail->nodes.btns[n++] = ui_item(
                         &rail->ui.tools[i], .w = ui_px(ui_rail_btn_sz), .h = ui_px(ui_rail_btn_sz));
             }
 
             ui_spacer();
-            ui_item(&rail->ui.sep_bot, .w = ui_grow(1));
+            ui_item(&rail->ui.sep.bot, .w = ui_grow(1));
 
             for (size_t i = 0; i < chrome_rail_drawer_len; ++i) {
-                rail->btn_nodes[n++] = ui_item(
+                rail->nodes.btns[n++] = ui_item(
                         &rail->ui.drawers[i], .w = ui_px(ui_rail_btn_sz), .h = ui_px(ui_rail_btn_sz));
             }
         }
@@ -192,8 +195,8 @@ void chrome_rail_init(struct chrome_view_state *state)
     rail->style = ui_st.panel.menu;
     rail->style.pad = make_dim(ui_gap_sm, ui_gap_sm);
     panel->s = &rail->style;
-    rail->cur_btn_h = ui_rail_btn_sz;
-    rail->cur_gap = ui_gap_sm;
+    rail->cur.btn_h = ui_rail_btn_sz;
+    rail->cur.gap = ui_gap_sm;
 
     chrome_rail_init_widgets(rail, panel);
     chrome_rail_build_layout(rail);
@@ -222,24 +225,24 @@ static void chrome_rail_free(void *state)
 
 static void chrome_rail_apply_compact(struct chrome_rail *rail, unit btn_h, unit gap)
 {
-    if (btn_h == rail->cur_btn_h && gap == rail->cur_gap) return;
+    if (btn_h == rail->cur.btn_h && gap == rail->cur.gap) return;
 
     struct ui_layout_tree *tree = &rail->ui.panel->layout;
-    if (gap != rail->cur_gap && rail->col_node != ui_node_nil) {
-        ui_node_set_gap(tree, rail->col_node, gap);
-        rail->cur_gap = gap;
+    if (gap != rail->cur.gap && rail->nodes.col != ui_node_nil) {
+        ui_node_set_gap(tree, rail->nodes.col, gap);
+        rail->cur.gap = gap;
     }
 
-    if (btn_h != rail->cur_btn_h) {
+    if (btn_h != rail->cur.btn_h) {
         unit icon_px = (btn_h < 24) ? ui_icon_sm : ui_icon_md;
         for (size_t i = 0; i < chrome_rail_btn_count; ++i)
-            ui_node_set_h(tree, rail->btn_nodes[i], ui_px(btn_h));
+            ui_node_set_h(tree, rail->nodes.btns[i], ui_px(btn_h));
         rail->ui.menu.icon.px = icon_px;
         for (size_t i = 0; i < session_tool_len; ++i)
             rail->ui.tools[i].icon.px = icon_px;
         for (size_t i = 0; i < chrome_rail_drawer_len; ++i)
             rail->ui.drawers[i].icon.px = icon_px;
-        rail->cur_btn_h = btn_h;
+        rail->cur.btn_h = btn_h;
     }
 }
 

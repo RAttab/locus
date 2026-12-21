@@ -44,13 +44,13 @@ static void panels_scene_sync_layers(struct panels_scene *sc)
 
     auto ui = &sc->ui.lyr;
     struct str filter = str_trim(strbuf_str(&ui->filter.buf));
-    bool lyr_changed = (lvl->active_layer != sc->last_lyr_id);
+    bool lyr_changed = (lvl->active_layer != sc->last.lyr);
     if (lyr_changed && (ui_focus_element() == &ui->name.w || ui->name.was_focused)) {
-        map_id target = sc->foc_lyr_id ? sc->foc_lyr_id : sc->last_lyr_id;
+        map_id target = sc->foc.lyr ? sc->foc.lyr : sc->last.lyr;
         if (target && map_layer_c(m, target, nullptr))
             (void) session_rename_layer(target, ui_input_str(&ui->name));
         ui_widget_deactivate(&ui->name.w);
-        sc->foc_lyr_id = map_id_nil;
+        sc->foc.lyr = map_id_nil;
         lvl = map_active_level_c(session_map());
         if (!lvl) return;
     }
@@ -85,7 +85,7 @@ static void panels_scene_sync_layers(struct panels_scene *sc)
     ui_widget_disabled(&ui->up, !active || lyr_ix + 1U >= lvl->layers.len);
     ui_widget_disabled(&ui->down, !active || lyr_ix == 0);
 
-    if (!active) { sc->last_lyr_id = map_id_nil; return; }
+    if (!active) { sc->last.lyr = map_id_nil; return; }
 
     (void) ui_input_sync(&ui->name, strbuf_str(&active->name));
 
@@ -99,7 +99,7 @@ static void panels_scene_sync_layers(struct panels_scene *sc)
     ui_checkbox_set_checked(&ui->lock, active->locked);
     ui_checkbox_set_checked(&ui->print, active->printable);
     strbuf_set(&sc->filter_last, strbuf_str(&ui->filter.buf));
-    sc->last_lyr_id = lvl->active_layer;
+    sc->last.lyr = lvl->active_layer;
 }
 
 
@@ -115,25 +115,25 @@ static void panels_scene_poll_layer_name(struct panels_scene *sc)
     if (!l) return;
 
     struct ui_input *in = &sc->ui.lyr.name;
-    if (ui_focus_element() == &in->w && !sc->foc_lyr_id)
-        sc->foc_lyr_id = l->id;
+    if (ui_focus_element() == &in->w && !sc->foc.lyr)
+        sc->foc.lyr = l->id;
 
     enum ui_input_ev ev = ui_input_poll(in);
     if (ev & (ui_input_ev_submitted | ui_input_ev_blurred)) {
-        map_id target = sc->foc_lyr_id ? sc->foc_lyr_id : l->id;
+        map_id target = sc->foc.lyr ? sc->foc.lyr : l->id;
         if (map_layer_c(m, target, nullptr))
             (void) session_rename_layer(target, ui_input_str(in));
         lvl = map_active_level_c(session_map());
         l = lvl ? map_layer_c(session_map(), lvl->active_layer, nullptr) : nullptr;
-        sc->foc_lyr_id = (l && ui_focus_element() == &in->w) ? l->id : map_id_nil;
+        sc->foc.lyr = (l && ui_focus_element() == &in->w) ? l->id : map_id_nil;
         if (l) ui_input_set_end_str(in, strbuf_str(&l->name));
     }
     else if (ev & ui_input_ev_cancelled) {
-        sc->foc_lyr_id = map_id_nil;
+        sc->foc.lyr = map_id_nil;
         ui_input_set_end_str(in, strbuf_str(&l->name));
     }
     else if (ui_focus_element() != &in->w) {
-        sc->foc_lyr_id = map_id_nil;
+        sc->foc.lyr = map_id_nil;
     }
 }
 
@@ -243,8 +243,8 @@ static void panels_scene_init(struct chrome_view_state *state)
     struct panels_scene *sc = mem_alloc_t(sc);
     sc->last_map = session_map();
     sc->ui.panel = panel;
-    sc->node_bg_tex = ui_node_nil;
-    sc->node_bg_trans = ui_node_nil;
+    sc->bg_node.tex = ui_node_nil;
+    sc->bg_node.trans = ui_node_nil;
 
     panels_scene_init_level_widgets(sc);
     panels_scene_init_layer_widgets(sc);
@@ -293,18 +293,18 @@ static void panels_scene_hide(void *state)
     const struct map *m = session_map();
 
     if (ui_focus_element() == &sc->ui.lvl.name.w || sc->ui.lvl.name.was_focused) {
-        map_id target = sc->foc_lvl_id ? sc->foc_lvl_id : sc->last_lvl_id;
+        map_id target = sc->foc.lvl ? sc->foc.lvl : sc->last.lvl;
         if (m && target && map_level_c(m, target))
             (void) session_rename_level(target, ui_input_str(&sc->ui.lvl.name));
         ui_widget_deactivate(&sc->ui.lvl.name.w);
-        sc->foc_lvl_id = map_id_nil;
+        sc->foc.lvl = map_id_nil;
     }
     if (ui_focus_element() == &sc->ui.lyr.name.w || sc->ui.lyr.name.was_focused) {
-        map_id target = sc->foc_lyr_id ? sc->foc_lyr_id : sc->last_lyr_id;
+        map_id target = sc->foc.lyr ? sc->foc.lyr : sc->last.lyr;
         if (m && target && map_layer_c(m, target, nullptr))
             (void) session_rename_layer(target, ui_input_str(&sc->ui.lyr.name));
         ui_widget_deactivate(&sc->ui.lyr.name.w);
-        sc->foc_lyr_id = map_id_nil;
+        sc->foc.lyr = map_id_nil;
     }
 
     session_coalesce_break();
@@ -318,10 +318,8 @@ static void panels_scene_sync(void *state, uint32_t dirty)
         sc->last_map = cur;
         ui_widget_deactivate(&sc->ui.lvl.name.w);
         ui_widget_deactivate(&sc->ui.lyr.name.w);
-        sc->foc_lvl_id = map_id_nil;
-        sc->last_lvl_id = map_id_nil;
-        sc->foc_lyr_id = map_id_nil;
-        sc->last_lyr_id = map_id_nil;
+        sc->foc = (typeof(sc->foc)) {0};
+        sc->last = (typeof(sc->last)) {0};
         dirty |= session_topic_levels | session_topic_layers;
     }
     if (dirty & (session_topic_levels | session_topic_pick | session_topic_assets))

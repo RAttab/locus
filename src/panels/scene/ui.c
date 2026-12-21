@@ -36,14 +36,10 @@ static const struct ui_dropdown_item panels_scene_slot_items[map_layer_slots + 1
 struct panels_scene
 {
     const struct map *last_map;
-    map_id last_lvl_id;
-    map_id last_lyr_id;
-    map_id foc_lvl_id;
-    map_id foc_lyr_id;
+    struct { map_id lvl, lyr; } last, foc;
     struct strbuf filter_last;
 
-    ui_node node_bg_tex;
-    ui_node node_bg_trans;
+    struct { ui_node tex, trans; } bg_node;
 
     struct
     {
@@ -51,13 +47,17 @@ struct panels_scene
 
         struct
         {
-            struct ui_button add, up, down, del, bg_clear;
+            struct ui_button add, up, down, del;
             struct ui_list list;
             struct ui_input name;
-            struct chrome_asset_slot bg_pick;
-            struct ui_slider bg_scale;
-            struct ui_color bg_tint;
-            struct ui_checkbox blur_below;
+            struct
+            {
+                struct chrome_asset_slot pick;
+                struct ui_button clear;
+                struct ui_slider scale;
+                struct ui_color tint;
+                struct ui_checkbox blur_below;
+            } bg;
         } lvl;
 
         struct
@@ -80,19 +80,19 @@ struct panels_scene
 static void panels_scene_init_level_widgets(struct panels_scene *sc)
 {
     auto ui = &sc->ui.lvl;
-    ui->add        = ui_button(.icon = icon_plus, .id = "scene_lvl_add", .tooltip = "Add level");
-    ui->up         = ui_button(.icon = icon_chevron_up, .id = "scene_lvl_up", .tooltip = "Move level up");
-    ui->down       = ui_button(.icon = icon_chevron_down, .id = "scene_lvl_down", .tooltip = "Move level down");
-    ui->del        = ui_button(.icon = icon_trash, .id = "scene_lvl_del", .tooltip = "Delete level");
-    ui->list       = ui_list(.id = "scene_levels");
-    ui->name       = ui_input(.placeholder = "Level name...", .max_len = map_name_max, .id = "scene_lvl_name");
-    ui->bg_pick    = chrome_asset_slot(
+    ui->add           = ui_button(.icon = icon_plus, .id = "scene_lvl_add", .tooltip = "Add level");
+    ui->up            = ui_button(.icon = icon_chevron_up, .id = "scene_lvl_up", .tooltip = "Move level up");
+    ui->down          = ui_button(.icon = icon_chevron_down, .id = "scene_lvl_down", .tooltip = "Move level down");
+    ui->del           = ui_button(.icon = icon_trash, .id = "scene_lvl_del", .tooltip = "Delete level");
+    ui->list          = ui_list(.id = "scene_levels");
+    ui->name          = ui_input(.placeholder = "Level name...", .max_len = map_name_max, .id = "scene_lvl_name");
+    ui->bg.pick       = chrome_asset_slot(
             .kind = asset_kind_floor, .empty_checker = true,
             .id = "scene_lvl_bg_pick", .tooltip = "Click to audition floor textures in Assets");
-    ui->bg_clear   = ui_button(.icon = icon_close, .id = "scene_lvl_bg_clear", .tooltip = "Clear floor texture");
-    ui->bg_scale   = ui_slider(.value = 1.0, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .unit = "x", .id = "scene_lvl_bg_scale");
-    ui->bg_tint    = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .id = "scene_lvl_bg_tint");
-    ui->blur_below = ui_checkbox(.text = "Show & blur level below", .id = "scene_lvl_blur_below");
+    ui->bg.clear      = ui_button(.icon = icon_close, .id = "scene_lvl_bg_clear", .tooltip = "Clear floor texture");
+    ui->bg.scale      = ui_slider(.value = 1.0, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .unit = "x", .id = "scene_lvl_bg_scale");
+    ui->bg.tint       = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .id = "scene_lvl_bg_tint");
+    ui->bg.blur_below = ui_checkbox(.text = "Show & blur level below", .id = "scene_lvl_blur_below");
 }
 
 static void panels_scene_init_layer_widgets(struct panels_scene *sc)
@@ -131,16 +131,16 @@ static void panels_scene_build_levels_layout(struct panels_scene *sc)
         ui_field("Name", &ui->name);
         ui_text("Floor", .variant = ui_label_small);
         ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
-            ui_item(&ui->bg_pick, .w = ui_grow(1));
-            ui_item(&ui->bg_clear, .w = ui_px(ui_ctrl_h), .h = ui_px(chrome_asset_slot_h));
+            ui_item(&ui->bg.pick, .w = ui_grow(1));
+            ui_item(&ui->bg.clear, .w = ui_px(ui_ctrl_h), .h = ui_px(chrome_asset_slot_h));
         }
     }
-    ui_form(panels_scene_lbl_w, .gap_y = ui_gap_xs, .hidden = true, .handle = &sc->node_bg_tex) {
-        ui_field("Scale", &ui->bg_scale);
-        ui_field("Tint",  &ui->bg_tint);
+    ui_form(panels_scene_lbl_w, .gap_y = ui_gap_xs, .hidden = true, .handle = &sc->bg_node.tex) {
+        ui_field("Scale", &ui->bg.scale);
+        ui_field("Tint",  &ui->bg.tint);
     }
-    ui_row(.w = ui_grow(1), .align = ui_align_center, .handle = &sc->node_bg_trans) {
-        ui_item(&ui->blur_below);
+    ui_row(.w = ui_grow(1), .align = ui_align_center, .handle = &sc->bg_node.trans) {
+        ui_item(&ui->bg.blur_below);
     }
 }
 

@@ -71,13 +71,18 @@ struct panels_light
     } dirty;
 
     struct pt torch;
-    struct rect canvas_slot;
-    struct rect canvas;
-    struct dim canvas_px;
+    struct
+    {
+        struct rect slot, rect;
+        struct dim px;
+    } canvas;
 
     struct panels_light_scene sc;
-    struct poly vis_world;
-    struct path vis_path;
+    struct
+    {
+        struct poly world;
+        struct path path;
+    } vis;
 
     struct ui_layout_tree layout;
     ui_node bar_block;
@@ -144,7 +149,7 @@ static void panels_light_init(struct chrome_view_state *state)
             ui_spacer();
             ui_item(&lx->ui.status);
         }
-        ui_rect_slot(&lx->canvas_slot, .w = ui_grow(1.0f), .h = ui_grow(1.0f));
+        ui_rect_slot(&lx->canvas.slot, .w = ui_grow(1.0f), .h = ui_grow(1.0f));
     }
 
     panels_light_init_geom(&lx->sc);
@@ -171,8 +176,8 @@ static void panels_light_free(void *state)
     struct panels_light *lx = state;
 
     panels_light_scene_free(&lx->sc);
-    poly_free(&lx->vis_world);
-    path_free(&lx->vis_path);
+    poly_free(&lx->vis.world);
+    path_free(&lx->vis.path);
 
     ui_layout_free_widgets(&lx->layout);
     ui_layout_tree_free(&lx->layout);
@@ -211,7 +216,7 @@ static void panels_light_hide(void *state)
     struct panels_light *lx = state;
     lx->dragging = false;
     lx->laid_out = false;
-    lx->canvas = rect_nil();
+    lx->canvas.rect = rect_nil();
     ui_tooltip_unset();
 }
 
@@ -223,8 +228,8 @@ static void panels_light_hide(void *state)
 static struct pt panels_light_world_scale(const struct panels_light *lx)
 {
     return make_pt(
-            (double) lx->canvas.w / (double) panels_light_world_w,
-            (double) lx->canvas.h / (double) panels_light_world_h);
+            (double) lx->canvas.rect.w / (double) panels_light_world_w,
+            (double) lx->canvas.rect.h / (double) panels_light_world_h);
 }
 
 static struct render_proj panels_light_canvas_proj(const struct panels_light *lx)
@@ -232,8 +237,8 @@ static struct render_proj panels_light_canvas_proj(const struct panels_light *lx
     struct rect area = engine_area();
     struct pt sc = panels_light_world_scale(lx);
     return make_render_proj(
-            -((double) lx->canvas.x / sc.x),
-            -((double) lx->canvas.y / sc.y),
+            -((double) lx->canvas.rect.x / sc.x),
+            -((double) lx->canvas.rect.y / sc.y),
             (double) area.w / sc.x,
             (double) area.h / sc.y);
 }
@@ -265,14 +270,14 @@ static void panels_light_ensure_targets(
             .viewport = want_px, .area = world, .fmt = render_target_fmt_r8,
         });
         lx->sc.rl = render_light_alloc(panels_light_quality_opts(lx, want_px, world));
-        lx->canvas_px = want_px;
+        lx->canvas.px = want_px;
         lx->dirty.scene = lx->dirty.env = lx->dirty.dyn = true;
     }
-    else if (lx->canvas_px.w != want_px.w || lx->canvas_px.h != want_px.h) {
+    else if (lx->canvas.px.w != want_px.w || lx->canvas.px.h != want_px.h) {
         render_target_resize(lx->sc.albedo, want_px, alb_area);
         render_target_resize(lx->sc.roof_mask, want_px, world);
         render_light_resize(lx->sc.rl, want_px, world);
-        lx->canvas_px = want_px;
+        lx->canvas.px = want_px;
         lx->dirty.scene = lx->dirty.env = lx->dirty.dyn = true;
     }
 }
@@ -319,8 +324,8 @@ static void panels_light_sync_gl(struct panels_light *lx)
 {
     struct engine_scale sc = engine_scale();
     struct dim want_px = make_dim(
-            locus_max((unit) 1, (unit) lround((double) lx->canvas.w * sc.x)),
-            locus_max((unit) 1, (unit) lround((double) lx->canvas.h * sc.y)));
+            locus_max((unit) 1, (unit) lround((double) lx->canvas.rect.w * sc.x)),
+            locus_max((unit) 1, (unit) lround((double) lx->canvas.rect.h * sc.y)));
     struct rect world = make_rect(0, 0, panels_light_world_w, panels_light_world_h);
     struct rect alb_area = make_rect(
             0, 0, panels_light_world_w * panels_light_alb_scale, panels_light_world_h * panels_light_alb_scale);
@@ -350,8 +355,8 @@ static void panels_light_sync_gl(struct panels_light *lx)
 static struct pt panels_light_screen_to_world(const struct panels_light *lx, struct pos p)
 {
     struct pt sc = panels_light_world_scale(lx);
-    double wx = ((double) p.x - (double) lx->canvas.x) / sc.x;
-    double wy = ((double) p.y - (double) lx->canvas.y) / sc.y;
+    double wx = ((double) p.x - (double) lx->canvas.rect.x) / sc.x;
+    double wy = ((double) p.y - (double) lx->canvas.rect.y) / sc.y;
     return make_pt(
             locus_bound(wx, 0.5, (double) panels_light_world_w - 0.5),
             locus_bound(wy, 0.5, (double) panels_light_world_h - 0.5));
@@ -367,7 +372,7 @@ static void panels_light_set_torch(struct panels_light *lx, struct pt wp)
 
 static void panels_light_handle_drag(struct panels_light *lx)
 {
-    if (lx->canvas.w <= 0 || lx->canvas.h <= 0) return;
+    if (lx->canvas.rect.w <= 0 || lx->canvas.rect.h <= 0) return;
     if (ui_capture_any() || ui_overlay_blocks_panel(nullptr)) {
         lx->dragging = false;
         return;
@@ -375,7 +380,7 @@ static void panels_light_handle_drag(struct panels_light *lx)
 
     ev_foreach_button(ev) {
         if (ev->button != ev_button_left) continue;
-        if (ev->state == ev_state_down && ev_mouse_in(lx->canvas)) {
+        if (ev->state == ev_state_down && ev_mouse_in(lx->canvas.rect)) {
             lx->dragging = true;
             panels_light_set_torch(lx, panels_light_screen_to_world(lx, ev_mouse_pos()));
             ev_consume_button(ev);
@@ -450,30 +455,30 @@ static struct rect panels_light_fit_canvas(struct dim rem, struct pos origin)
 static void panels_light_render_vis(render_layer layer, struct panels_light *lx)
 {
     if (lx->dirty.vis) {
-        poly_clear(&lx->vis_world);
-        path_clear(&lx->vis_path);
+        poly_clear(&lx->vis.world);
+        path_clear(&lx->vis.path);
         bool ok = vis_poly(lx->torch, lx->sc.vis_segs.v, lx->sc.vis_segs.len, (struct vis_opts) {
             .bounds = make_bbox(0.0, 0.0, (double) panels_light_world_w, (double) panels_light_world_h),
             .max_radius = 15.0,
             .tol = 0.05,
-        }, &lx->vis_world);
-        if (!ok) poly_clear(&lx->vis_world);
-        if (lx->vis_world.rings.len) {
-            const struct poly_ring *ring = &lx->vis_world.rings.v[0];
-            path_add_pts(&lx->vis_path, lx->vis_world.verts.v + ring->off, ring->len);
-            lx->vis_path.closed = true;
+        }, &lx->vis.world);
+        if (!ok) poly_clear(&lx->vis.world);
+        if (lx->vis.world.rings.len) {
+            const struct poly_ring *ring = &lx->vis.world.rings.v[0];
+            path_add_pts(&lx->vis.path, lx->vis.world.verts.v + ring->off, ring->len);
+            lx->vis.path.closed = true;
         }
         lx->dirty.vis = false;
     }
-    if (!lx->vis_world.rings.len) return;
+    if (!lx->vis.world.rings.len) return;
 
     struct render_proj proj = panels_light_canvas_proj(lx);
     struct pt sc = panels_light_world_scale(lx);
-    render_poly(layer, &lx->vis_world, (struct render_poly_opts) {
+    render_poly(layer, &lx->vis.world, (struct render_poly_opts) {
         .color = make_rgba(255, 220, 90, 34),
         .area = proj,
     });
-    render_path(layer, &lx->vis_path, (struct render_path_opts) {
+    render_path(layer, &lx->vis.path, (struct render_path_opts) {
         .color = make_rgba(255, 236, 130, 195),
         .width = 1.5 / locus_min(sc.x, sc.y),
         .area = proj,
@@ -482,19 +487,19 @@ static void panels_light_render_vis(render_layer layer, struct panels_light *lx)
 
 static void panels_light_render_canvas(render_layer layer, struct panels_light *lx)
 {
-    if (lx->canvas.w <= 0 || lx->canvas.h <= 0) return;
+    if (lx->canvas.rect.w <= 0 || lx->canvas.rect.h <= 0) return;
 
     panels_light_sync_gl(lx);
-    render_light_composite(layer, lx->sc.rl, lx->sc.albedo, lx->canvas,
+    render_light_composite(layer, lx->sc.rl, lx->sc.albedo, lx->canvas.rect,
             (struct render_light_composite_opts) {0});
 
-    render_clip_push(lx->canvas);
+    render_clip_push(lx->canvas.rect);
     if (panels_light_on(lx, panels_light_btn_vis)) panels_light_render_vis(layer + 1, lx);
 
     struct pt sc = panels_light_world_scale(lx);
     struct pos tp = make_pos(
-            lx->canvas.x + (unit) lround(lx->torch.x * sc.x),
-            lx->canvas.y + (unit) lround(lx->torch.y * sc.y));
+            lx->canvas.rect.x + (unit) lround(lx->torch.x * sc.x),
+            lx->canvas.rect.y + (unit) lround(lx->torch.y * sc.y));
     render_circle(layer + 1, tp, 7.0, (struct render_circle_opts) {
         .center = make_rgba(255, 240, 180, 220),
         .stroke = make_rgba(40, 20, 8, 255),
@@ -502,7 +507,7 @@ static void panels_light_render_canvas(render_layer layer, struct panels_light *
     });
     render_clip_pop();
 
-    render_rect(layer + 1, lx->canvas, (struct render_rect_opts) {
+    render_rect(layer + 1, lx->canvas.rect, (struct render_rect_opts) {
         .stroke = ui_st.border.strong,
         .stroke_width = 1.0f,
     });
@@ -514,8 +519,8 @@ static void panels_light_render(void *state, struct rect area)
 
     ui_layout_solve(&lx->layout, area);
     struct rect bar_rect = ui_node_rect(&lx->layout, lx->bar_block);
-    struct rect box = ui_rect_inset(lx->canvas_slot, ui_pad_menu);
-    lx->canvas = panels_light_fit_canvas(rect_dim(box), rect_pos(box));
+    struct rect box = ui_rect_inset(lx->canvas.slot, ui_pad_menu);
+    lx->canvas.rect = panels_light_fit_canvas(rect_dim(box), rect_pos(box));
 
     render_layer l = render_layer_push(3);
     render_rect(l, area, (struct render_rect_opts) { .fill = ui_st.bg.canvas });
@@ -550,7 +555,7 @@ static struct rect panels_light_elem(void *state, struct str elem)
     if (w) return panels_light_bar_item_fits(lx, w) ? w->r : rect_nil();
 
     if (str_eq(elem, str_lit("canvas")))
-        return (lx->canvas.w > 0 && lx->canvas.h > 0) ? lx->canvas : rect_nil();
+        return (lx->canvas.rect.w > 0 && lx->canvas.rect.h > 0) ? lx->canvas.rect : rect_nil();
     return rect_nil();
 }
 
@@ -565,6 +570,6 @@ static void panels_light_elem_list(void *state, ui_id_arr *out)
     }
     if (panels_light_bar_item_fits(lx, &lx->ui.status))
         arr_push(out, lx->ui.status.w.id);
-    if (lx->canvas.w > 0 && lx->canvas.h > 0)
+    if (lx->canvas.rect.w > 0 && lx->canvas.rect.h > 0)
         arr_push(out, "canvas");
 }

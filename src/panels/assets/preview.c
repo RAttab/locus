@@ -23,11 +23,11 @@ constexpr size_t panels_assets_preview_link_show = 3;
 
 static void panels_assets_preview_meta_free(struct panels_assets_preview_meta *m)
 {
-    strbuf_free(&m->line_name);
-    strbuf_free(&m->line_dim);
-    strbuf_free(&m->line_pack);
-    strbuf_free(&m->line_tags);
-    strbuf_free(&m->line_links);
+    strbuf_free(&m->line.name);
+    strbuf_free(&m->line.dim);
+    strbuf_free(&m->line.pack);
+    strbuf_free(&m->line.tags);
+    strbuf_free(&m->line.links);
 }
 
 struct panels_assets_wall_art
@@ -143,44 +143,44 @@ static void panels_assets_preview_format_meta(
     m->w = info->w;
     m->h = info->h;
     m->end_cap = (typeof(m->end_cap)) {0};
-    strbuf_set(&m->line_name, info->name);
+    strbuf_set(&m->line.name, info->name);
     struct str kind_lbl = asset_kind_label(info->kind);
-    strbuf_setf(&m->line_dim, "%.*s \xc2\xb7 %u \xc3\x97 %u px",
+    strbuf_setf(&m->line.dim, "%.*s \xc2\xb7 %u \xc3\x97 %u px",
             str_fmt(kind_lbl), info->w, info->h);
 
     struct str pack = info->pack_name.len ? info->pack_name : info->pack_id;
     if (info->pack_author.len)
-        strbuf_setf(&m->line_pack, "%.*s \xc2\xb7 %.*s", str_fmt(pack), str_fmt(info->pack_author));
+        strbuf_setf(&m->line.pack, "%.*s \xc2\xb7 %.*s", str_fmt(pack), str_fmt(info->pack_author));
     else
-        strbuf_set(&m->line_pack, pack);
+        strbuf_set(&m->line.pack, pack);
 
     struct assets_db *db = session_assets_db();
     (void) panels_assets_resolve_wall_cap(db, info, &m->end_cap);
 
-    strbuf_clear(&m->line_tags);
+    strbuf_clear(&m->line.tags);
     struct str tags[panels_assets_preview_tag_show] = {0};
     size_t n_tags = assets_db_asset_tags(db, info->id, tags, array_len(tags), nullptr);
     size_t show_tags = locus_min(n_tags, panels_assets_preview_tag_show);
     for (size_t i = 0; i < show_tags; ++i) {
-        if (!strbuf_empty(&m->line_tags)) strbuf_append(&m->line_tags, str_lit(", "));
-        strbuf_fmt(&m->line_tags, "#%.*s", str_fmt(tags[i]));
+        if (!strbuf_empty(&m->line.tags)) strbuf_append(&m->line.tags, str_lit(", "));
+        strbuf_fmt(&m->line.tags, "#%.*s", str_fmt(tags[i]));
     }
     if (n_tags > show_tags)
-        strbuf_fmt(&m->line_tags, " (+%zu)", n_tags - show_tags);
+        strbuf_fmt(&m->line.tags, " (+%zu)", n_tags - show_tags);
 
-    strbuf_clear(&m->line_links);
+    strbuf_clear(&m->line.links);
     struct assets_link links[panels_assets_preview_link_show] = {0};
     size_t n_links = assets_db_links(db, info->id, links, array_len(links));
     size_t show_links = locus_min(n_links, panels_assets_preview_link_show);
     for (size_t i = 0; i < show_links; ++i) {
         struct assets_info tinfo = {0};
         if (!assets_db_info(db, links[i].target, &tinfo)) continue;
-        if (strbuf_empty(&m->line_links)) strbuf_set_cstr(&m->line_links, "Links: ");
-        else strbuf_append(&m->line_links, str_lit(", "));
-        strbuf_append(&m->line_links, tinfo.name);
+        if (strbuf_empty(&m->line.links)) strbuf_set_cstr(&m->line.links, "Links: ");
+        else strbuf_append(&m->line.links, str_lit(", "));
+        strbuf_append(&m->line.links, tinfo.name);
     }
-    if (n_links > show_links && !strbuf_empty(&m->line_links))
-        strbuf_fmt(&m->line_links, " (+%zu)", n_links - show_links);
+    if (n_links > show_links && !strbuf_empty(&m->line.links))
+        strbuf_fmt(&m->line.links, " (+%zu)", n_links - show_links);
 }
 
 
@@ -209,8 +209,8 @@ static unit panels_assets_preview_meta_h(const struct panels_assets_preview_meta
 
     unit h = ui_pad_panel.h * 2 + ui_gap_md
         + h_name + ui_gap_xs + h_small + ui_gap_xs + h_small;
-    if (!strbuf_empty(&meta->line_tags))  h += ui_gap_xs + h_cap;
-    if (!strbuf_empty(&meta->line_links)) h += ui_gap_xs + h_cap;
+    if (!strbuf_empty(&meta->line.tags))  h += ui_gap_xs + h_cap;
+    if (!strbuf_empty(&meta->line.links)) h += ui_gap_xs + h_cap;
     return h;
 }
 
@@ -269,7 +269,7 @@ static struct rect panels_assets_preview_calc_card(
     *art_box_out = make_dim(art_w, art_h);
 
     struct rect panel_r = ax->ui.panel->w.r;
-    struct rect tile_r = rect_is_nil(ax->preview.hover_rect) ? panel_r : ax->preview.hover_rect;
+    struct rect tile_r = rect_is_nil(ax->preview.hover.rect) ? panel_r : ax->preview.hover.rect;
     struct rect anchor = make_rect(
             panel_r.x - ui_gap_sm, tile_r.y,
             panel_r.w + ui_gap_sm, tile_r.h);
@@ -303,19 +303,19 @@ static void panels_assets_preview_update(struct panels_assets *ax)
     }
 
     sys_ts now = sys_now();
-    if (id != ax->preview.hover_id) {
-        ax->preview.hover_id = id;
-        ax->preview.hover_rect = tile_r;
-        ax->preview.hover_since = now;
+    if (id != ax->preview.hover.id) {
+        ax->preview.hover.id = id;
+        ax->preview.hover.rect = tile_r;
+        ax->preview.hover.since = now;
         ax->preview.active = false;
         ax->preview.card_rect = rect_nil();
         engine_wake_at(u64_saturate_add(now, panels_assets_hover_delay));
         return;
     }
 
-    ax->preview.hover_rect = tile_r;
+    ax->preview.hover.rect = tile_r;
     if (!ax->preview.active) {
-        if (engine_wake_pending(ax->preview.hover_since, panels_assets_hover_delay, now))
+        if (engine_wake_pending(ax->preview.hover.since, panels_assets_hover_delay, now))
             return;
         ax->preview.active = true;
     }
@@ -394,7 +394,7 @@ static void panels_assets_preview_render_art(
 static void panels_assets_preview_render(struct panels_assets *ax)
 {
     struct rect card = panels_assets_preview_rect(ax);
-    if (!ax->preview.hover_id || rect_is_nil(card)) return;
+    if (!ax->preview.hover.id || rect_is_nil(card)) return;
 
     struct dim art_dim = ax->preview.art_dim;
     const struct panels_assets_preview_meta *meta = &ax->preview.meta;
@@ -422,11 +422,11 @@ static void panels_assets_preview_render(struct panels_assets *ax)
     unit max_y = card.y + card.h - ui_pad_panel.h;
 
     struct { struct font_spec font; struct str text; struct rgba fg; } rows[5] = {
-        { ui_st.font.bold,    strbuf_str(&meta->line_name),  ui_st.fg.strong },
-        { ui_st.font.small,   strbuf_str(&meta->line_dim),   ui_st.fg.muted },
-        { ui_st.font.small,   strbuf_str(&meta->line_pack),  ui_st.fg.base },
-        { ui_st.font.caption, strbuf_str(&meta->line_tags),  ui_st.fg.muted },
-        { ui_st.font.caption, strbuf_str(&meta->line_links), ui_st.accent.fg },
+        { ui_st.font.bold,    strbuf_str(&meta->line.name),  ui_st.fg.strong },
+        { ui_st.font.small,   strbuf_str(&meta->line.dim),   ui_st.fg.muted },
+        { ui_st.font.small,   strbuf_str(&meta->line.pack),  ui_st.fg.base },
+        { ui_st.font.caption, strbuf_str(&meta->line.tags),  ui_st.fg.muted },
+        { ui_st.font.caption, strbuf_str(&meta->line.links), ui_st.accent.fg },
     };
     for (size_t i = 0; i < array_len(rows); ++i) {
         if (!rows[i].text.len || ty >= max_y) continue;
