@@ -540,7 +540,7 @@ static void t_assets_context_menu_tags_and_jump(void)
     ev_inject_button(ev_button_right, ev_state_up, ev_mods_nil);
     engine_step();
     struct rect sw_menu_r = chrome_elem_rect(chrome_view_assets, str_lit("menu"));
-    expect_eq(sw_menu_r.h, ui_st.menu.pad.h * 2 + ui_st.menu.row_h * 2);
+    expect_eq(sw_menu_r.h, ui_st.menu.pad.h * 2 + ui_st.menu.row.h * 2);
     panels_test_press_key(ev_key_escape, ev_mods_nil);
     expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("menu"))));
 
@@ -558,7 +558,7 @@ static void t_assets_context_menu_tags_and_jump(void)
     struct rect menu_r = chrome_elem_rect(chrome_view_assets, str_lit("menu"));
     require(expect_gt(menu_r.w, 0));
 
-    unit row1_y = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row_h + ui_st.menu.row_h / 2;
+    unit row1_y = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row.h + ui_st.menu.row.h / 2;
     ev_inject_mouse(make_pos(menu_r.x + menu_r.w / 2, row1_y), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     engine_step();
@@ -589,7 +589,7 @@ static void t_assets_context_menu_tags_and_jump(void)
     require(expect_gt(menu_r.w, 0));
 
     // Jump item is the last item (after separator).
-    unit jump_y = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row_h * 2 + ui_st.menu.sep_h + ui_st.menu.row_h / 2;
+    unit jump_y = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row.h * 2 + ui_st.menu.sep.h + ui_st.menu.row.h / 2;
     ev_inject_mouse(make_pos(menu_r.x + menu_r.w / 2, jump_y), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     engine_step();
@@ -777,7 +777,7 @@ static void t_assets_headless_render_and_preview(void)
     // the center and brown end caps on BOTH left and right halves in both views.
     struct rect scan_boxes[2] = {
         make_rect(wtile.x + ui_gap_xs, wtile.y + ui_gap_xs,
-                wtile.w - ui_gap_xs * 2, wtile.h - ui_st.tile_grid.label_h - ui_gap_xs * 2),
+                wtile.w - ui_gap_xs * 2, wtile.h - ui_st.tile_grid.label.h - ui_gap_xs * 2),
         make_rect(wpop.x + ui_pad_panel.w + 1, wpop.y + ui_pad_panel.h + 1,
                 wpop.w - ui_pad_panel.w * 2 - 2, 96),
     };
@@ -1115,8 +1115,8 @@ static void t_assets_tags_section_and_pack_search(void)
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
     expect(assets_db_is_favorite_tag(session_assets_db(), str_lit("grp_06")));
-    expect_eq(tag_list->entries.v[7].icon_right, icon_star);
-    expect(tag_list->entries.v[7].icon_right_accent);
+    expect_eq(tag_list->entries.v[7].icon_right.id, icon_star);
+    expect(tag_list->entries.v[7].icon_right.accent);
     expect_eq(tag_list->entries.v[7].icon, icon_check); // still selected!
     expect_eq(tag_list->scroll.y.off, scrolled_y);
 
@@ -1128,7 +1128,7 @@ static void t_assets_tags_section_and_pack_search(void)
     ev_inject_button(ev_button_right, ev_state_up, ev_mods_nil);
     engine_step();
     expect(assets_db_is_favorite_tag(session_assets_db(), str_lit("grp_07")));
-    expect_eq(tag_list->entries.v[8].icon_right, icon_star);
+    expect_eq(tag_list->entries.v[8].icon_right.id, icon_star);
 
     // Verify favorite_tags persisted to assets.cfg on disk.
     locus_cleanup(assets_cfg_free) struct assets_cfg reloaded = {0};
@@ -1220,7 +1220,7 @@ static void t_assets_tags_section_and_pack_search(void)
     engine_step();
     struct rect menu_r = chrome_elem_rect(chrome_view_assets, str_lit("menu"));
     require(expect_gt(menu_r.w, 0));
-    unit jump_y = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row_h * 2 + ui_st.menu.sep_h + ui_st.menu.row_h / 2;
+    unit jump_y = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row.h * 2 + ui_st.menu.sep.h + ui_st.menu.row.h / 2;
     ev_inject_mouse(make_pos(menu_r.x + menu_r.w / 2, jump_y), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     engine_step();
@@ -1246,7 +1246,7 @@ static void t_assets_tags_section_and_pack_search(void)
     engine_step();
     menu_r = chrome_elem_rect(chrome_view_assets, str_lit("menu"));
     require(expect_gt(menu_r.w, 0));
-    unit ctx_row1_y = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row_h + ui_st.menu.row_h / 2;
+    unit ctx_row1_y = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row.h + ui_st.menu.row.h / 2;
     ev_inject_mouse(make_pos(menu_r.x + menu_r.w / 2, ctx_row1_y), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     engine_step();
@@ -1376,7 +1376,7 @@ static void t_assets_many_catalog_tags_and_custom_tags(void)
     struct rect menu_r = chrome_elem_rect(chrome_view_assets, str_lit("menu"));
     require(expect_gt(menu_r.w, 0));
 
-    unit row1_y = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row_h + ui_st.menu.row_h / 2;
+    unit row1_y = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row.h + ui_st.menu.row.h / 2;
     ev_inject_mouse(make_pos(menu_r.x + menu_r.w / 2, row1_y), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     engine_step();
@@ -1418,7 +1418,7 @@ static void t_assets_many_catalog_tags_and_custom_tags(void)
     menu_r = chrome_elem_rect(chrome_view_assets, str_lit("menu"));
     require(expect_gt(menu_r.w, 0));
 
-    unit jump_y = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row_h * 2 + ui_st.menu.sep_h + ui_st.menu.row_h / 2;
+    unit jump_y = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row.h * 2 + ui_st.menu.sep.h + ui_st.menu.row.h / 2;
     ev_inject_mouse(make_pos(menu_r.x + menu_r.w / 2, jump_y), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     engine_step();
@@ -1518,7 +1518,7 @@ static void t_assets_packs_relevant_and_dual_open(void)
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
     expect(assets_db_is_favorite_pack(session_assets_db(), str_lit("core_pack")));
-    expect_eq(pack_list->entries.v[0].icon_right, icon_star);
+    expect_eq(pack_list->entries.v[0].icon_right.id, icon_star);
 
     ev_inject_mouse(make_pos(pack_vp.x + 24, pack_vp.y + pack_list->row_h * 2 + pack_list->row_h / 2), true);
     ev_inject_button(ev_button_right, ev_state_down, ev_mods_nil);
@@ -1786,8 +1786,8 @@ static void t_assets_libs_table_sorting(void)
 
     // 2. Packs open sorted by Pack name (col 1) asc with untitled checkbox col 0.
     require(expect_eq(packs->rows.len, 4U));
-    expect_str_eq(packs->cols[0].title, "");
-    expect(packs->cols[0].checkbox);
+    expect_str_eq(packs->cols.v[0].title, "");
+    expect(packs->cols.v[0].checkbox);
     for (size_t i = 0; i < packs->rows.len; ++i)
         expect_eq(packs->rows.v[i].icon, icon_nil);
     expect_eq(ui_table_sort_col(packs), 1U);
@@ -2396,10 +2396,8 @@ static void t_assets_layout_rebalance_and_readd(void)
     render_layer l = render_layer_push(2);
     ui_widget_render_preview(l, l + 1, (struct ui_preview_render_opts) {
         .box = tiny_box,
-        .checker = false,
-        .placeholder = icon_assets,
-        .placeholder_px = 32,
-        .placeholder_fg = rgba_white(),
+        .checker = { .on = false },
+        .placeholder = { .icon = icon_assets, .px = 32, .fg = rgba_white() },
     });
     render_layer_pop();
     render_target_end();

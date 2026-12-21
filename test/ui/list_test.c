@@ -22,7 +22,7 @@ static void t_list_add_and_clear(void)
     expect_eq(list.entries.len, 2);
     expect_eq(list.selected, 0);
     expect_eq(list.entries.v[1].icon, icon_folder);
-    expect_eq(list.entries.v[1].icon_right, icon_eye);
+    expect_eq(list.entries.v[1].icon_right.id, icon_eye);
 
     size_t old_cap = list.entries.cap;
     const char *old_buf = list.entries.v[0].str.str;
@@ -203,8 +203,8 @@ static void t_list_set_icon_preserves_scroll(void)
     expect_eq(list.scroll.y.off, off_before);
 
     ui_list_set_icon_right(&list, 10, icon_star, true);
-    expect_eq(list.entries.v[9].icon_right, icon_star);
-    expect(list.entries.v[9].icon_right_accent);
+    expect_eq(list.entries.v[9].icon_right.id, icon_star);
+    expect(list.entries.v[9].icon_right.accent);
     expect_eq(list.scroll.y.off, off_before);
 
     // Clicking the right-icon slot reports icon_right_id without triggering normal click.

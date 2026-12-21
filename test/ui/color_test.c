@@ -120,13 +120,13 @@ static void t_color_popover_sv_hue_alpha_drag(void)
     render_clear();
 
     const struct ui_color_style *s = c.s;
-    unit x0 = pop.x + s->pop_pad.w;
-    unit sv_y = pop.y + s->pop_pad.h;
-    unit hue_y = sv_y + s->pop_sv_h + ui_gap_md;
-    unit alpha_y = hue_y + s->pop_bar_h + ui_gap_md;
+    unit x0 = pop.x + s->pop.pad.w;
+    unit sv_y = pop.y + s->pop.pad.h;
+    unit hue_y = sv_y + s->pop.sv.h + ui_gap_md;
+    unit alpha_y = hue_y + s->pop.bar_h + ui_gap_md;
 
     // 1. Hue drag to ~0.333 (green) in the hue strip.
-    ev_inject_mouse(make_pos(x0 + s->pop_sv_w / 3, hue_y + s->pop_bar_h / 2), true);
+    ev_inject_mouse(make_pos(x0 + s->pop.sv.w / 3, hue_y + s->pop.bar_h / 2), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_overlay_event();
     expect(ui_capture_any());
@@ -140,11 +140,11 @@ static void t_color_popover_sv_hue_alpha_drag(void)
 
     // 2. SV drag to bottom-left (S=0, V=0 -> black) and verify hue is preserved!
     float saved_h = c.hsv.h;
-    ev_inject_mouse(make_pos(x0 + s->pop_sv_w / 2, sv_y + s->pop_sv_h / 2), true);
+    ev_inject_mouse(make_pos(x0 + s->pop.sv.w / 2, sv_y + s->pop.sv.h / 2), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_overlay_event();
     expect(ui_capture_any());
-    ev_inject_mouse(make_pos(x0, sv_y + s->pop_sv_h), true);
+    ev_inject_mouse(make_pos(x0, sv_y + s->pop.sv.h), true);
     ui_overlay_event();
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     ui_overlay_event();
@@ -154,7 +154,7 @@ static void t_color_popover_sv_hue_alpha_drag(void)
     expect_near(c.hsv.h, saved_h, 1e-4);
 
     // Drag SV back to top-right (S=1, V=1) -> recovers green hue cleanly.
-    ev_inject_mouse(make_pos(x0 + s->pop_sv_w, sv_y), true);
+    ev_inject_mouse(make_pos(x0 + s->pop.sv.w, sv_y), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_overlay_event();
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
@@ -163,7 +163,7 @@ static void t_color_popover_sv_hue_alpha_drag(void)
     expect_gt(ui_color_value(&c).g, 200);
 
     // 3. Alpha drag to middle (~128).
-    ev_inject_mouse(make_pos(x0 + s->pop_sv_w / 2, alpha_y + s->pop_bar_h / 2), true);
+    ev_inject_mouse(make_pos(x0 + s->pop.sv.w / 2, alpha_y + s->pop.bar_h / 2), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_overlay_event();
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
@@ -189,9 +189,9 @@ static void t_color_popover_sv_hue_alpha_drag(void)
     expect(ui_color_is_open(&c));
 
     struct rect pop2 = ui_color_popover_rect();
-    unit row_y = pop2.y + s->pop_pad.h + s->pop_sv_h + ui_gap_md
-        + s->pop_bar_h + ui_gap_md + s->pop_bar_h + ui_gap_md;
-    unit hex_x = pop2.x + s->pop_pad.w + s->swatch_sz + ui_gap_md + 20;
+    unit row_y = pop2.y + s->pop.pad.h + s->pop.sv.h + ui_gap_md
+        + s->pop.bar_h + ui_gap_md + s->pop.bar_h + ui_gap_md;
+    unit hex_x = pop2.x + s->pop.pad.w + s->swatch_sz + ui_gap_md + 20;
     ev_inject_mouse(make_pos(hex_x, row_y + s->swatch_sz / 2), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_overlay_event();
@@ -215,7 +215,7 @@ static void t_color_popover_sv_hue_alpha_drag(void)
 
     // Nudge R slider via inline click-edit on first slider in popover.
     unit sl_y = row_y + s->swatch_sz + ui_gap_md + ui_row_h / 2;
-    unit sl_x = pop2.x + s->pop_pad.w + 15;
+    unit sl_x = pop2.x + s->pop.pad.w + 15;
     ev_inject_mouse(make_pos(sl_x, sl_y), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_overlay_event();
@@ -261,12 +261,12 @@ static void t_color_presets_recent_and_clamp(void)
 
     // Compute preset slot 1 position (cyan #38BDF8FF) and click it.
     const struct ui_color_style *s = c1.s;
-    unit x0 = pop.x + s->pop_pad.w;
-    unit presets_y = pop.y + s->pop_pad.h + s->pop_sv_h + ui_gap_md
-        + s->pop_bar_h + ui_gap_md + s->pop_bar_h + ui_gap_md
+    unit x0 = pop.x + s->pop.pad.w;
+    unit presets_y = pop.y + s->pop.pad.h + s->pop.sv.h + ui_gap_md
+        + s->pop.bar_h + ui_gap_md + s->pop.bar_h + ui_gap_md
         + s->swatch_sz + ui_gap_md + ui_row_h + ui_gap_md;
-    unit slot1_x = x0 + s->pop_preset_sz + ui_gap_sm + s->pop_preset_sz / 2;
-    unit slot1_y = presets_y + s->pop_preset_sz / 2;
+    unit slot1_x = x0 + s->pop.preset_sz + ui_gap_sm + s->pop.preset_sz / 2;
+    unit slot1_y = presets_y + s->pop.preset_sz / 2;
 
     ev_inject_mouse(make_pos(slot1_x, slot1_y), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
@@ -287,8 +287,8 @@ static void t_color_presets_recent_and_clamp(void)
     c2.w.r = make_rect(50, 50, c2.w.size.w, c2.w.size.h);
     color_click_swatch(&c2);
     struct rect pop2 = ui_color_popover_rect();
-    unit rec_x = pop2.x + s->pop_pad.w + s->pop_preset_sz / 2;
-    unit rec_y = pop2.y + pop2.h - s->pop_pad.h - s->pop_preset_sz / 2;
+    unit rec_x = pop2.x + s->pop.pad.w + s->pop.preset_sz / 2;
+    unit rec_y = pop2.y + pop2.h - s->pop.pad.h - s->pop.preset_sz / 2;
 
     ev_inject_mouse(make_pos(rec_x, rec_y), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
@@ -313,7 +313,7 @@ static void t_color_popover_drag_capture_loss(void)
     expect(ui_color_is_open(&c));
 
     struct rect pop = ui_color_popover_rect();
-    struct pos sv_pt = make_pos(pop.x + c.s->pop_pad.w + 4, pop.y + c.s->pop_pad.h + 4);
+    struct pos sv_pt = make_pos(pop.x + c.s->pop.pad.w + 4, pop.y + c.s->pop.pad.h + 4);
     ev_inject_mouse(sv_pt, true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_overlay_event();
@@ -345,10 +345,10 @@ static void t_color_popover_close_releases_slider_capture(void)
     // Enter inline edit on the first popover channel slider and start a selection drag.
     struct rect pop = ui_color_popover_rect();
     const struct ui_color_style *s = c.s;
-    unit row_y = pop.y + s->pop_pad.h + s->pop_sv_h + ui_gap_md
-        + s->pop_bar_h + ui_gap_md + s->pop_bar_h + ui_gap_md;
+    unit row_y = pop.y + s->pop.pad.h + s->pop.sv.h + ui_gap_md
+        + s->pop.bar_h + ui_gap_md + s->pop.bar_h + ui_gap_md;
     unit sl_y = row_y + s->swatch_sz + ui_gap_md + ui_row_h / 2;
-    unit sl_x = pop.x + s->pop_pad.w + 15;
+    unit sl_x = pop.x + s->pop.pad.w + 15;
 
     ev_inject_mouse(make_pos(sl_x, sl_y), true);
     ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 1);
@@ -478,27 +478,27 @@ static struct pos color_fuzz_target_pos(struct test_fuzz *fz, struct color_fuzz_
     struct rect pop = ui_color_popover_rect();
     if (!rect_is_nil(pop) && test_fuzz_chance(fz, 3, 4)) {
         const struct ui_color_style *st = &ui_st.color;
-        unit x0 = pop.x + st->pop_pad.w;
-        unit sv_y = pop.y + st->pop_pad.h;
-        unit hue_y = sv_y + st->pop_sv_h + ui_gap_md;
-        unit alpha_y = hue_y + st->pop_bar_h + ui_gap_md;
+        unit x0 = pop.x + st->pop.pad.w;
+        unit sv_y = pop.y + st->pop.pad.h;
+        unit hue_y = sv_y + st->pop.sv.h + ui_gap_md;
+        unit alpha_y = hue_y + st->pop.bar_h + ui_gap_md;
 
         switch (test_fuzz_range(fz, 0, 5))
         {
         case 0: {
             return make_pos(
-                    x0 + (unit) test_fuzz_irange(fz, -4, st->pop_sv_w + 4),
-                    sv_y + (unit) test_fuzz_irange(fz, -4, st->pop_sv_h + 4));
+                    x0 + (unit) test_fuzz_irange(fz, -4, st->pop.sv.w + 4),
+                    sv_y + (unit) test_fuzz_irange(fz, -4, st->pop.sv.h + 4));
         }
         case 1: {
             return make_pos(
-                    x0 + (unit) test_fuzz_irange(fz, -4, st->pop_sv_w + 4),
-                    hue_y + st->pop_bar_h / 2);
+                    x0 + (unit) test_fuzz_irange(fz, -4, st->pop.sv.w + 4),
+                    hue_y + st->pop.bar_h / 2);
         }
         case 2: {
             return make_pos(
-                    x0 + (unit) test_fuzz_irange(fz, -4, st->pop_sv_w + 4),
-                    alpha_y + st->pop_bar_h / 2);
+                    x0 + (unit) test_fuzz_irange(fz, -4, st->pop.sv.w + 4),
+                    alpha_y + st->pop.bar_h / 2);
         }
         case 3: {
             // Hex input, sliders, presets, or recent rows anywhere inside popover.
@@ -730,15 +730,15 @@ static void t_color_poll_and_popover_done(void)
     expect(ui_color_is_open(&c));
     struct rect pop = ui_color_popover_rect();
     const struct ui_color_style *s = c.s;
-    unit x0 = pop.x + s->pop_pad.w;
-    unit sv_y = pop.y + s->pop_pad.h;
-    unit hue_y = sv_y + s->pop_sv_h + ui_gap_md;
-    unit alpha_y = hue_y + s->pop_bar_h + ui_gap_md;
-    unit row_y = alpha_y + s->pop_bar_h + ui_gap_md;
+    unit x0 = pop.x + s->pop.pad.w;
+    unit sv_y = pop.y + s->pop.pad.h;
+    unit hue_y = sv_y + s->pop.sv.h + ui_gap_md;
+    unit alpha_y = hue_y + s->pop.bar_h + ui_gap_md;
+    unit row_y = alpha_y + s->pop.bar_h + ui_gap_md;
     unit sl_y = row_y + s->swatch_sz + ui_gap_md;
     unit preset_y = sl_y + ui_row_h + ui_gap_md;
 
-    ev_inject_mouse(make_pos(x0 + s->pop_sv_w - 4, sv_y + 4), true);
+    ev_inject_mouse(make_pos(x0 + s->pop.sv.w - 4, sv_y + 4), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_overlay_event();
     expect_eq(ui_color_poll(&c), ui_color_ev_changed);
@@ -747,7 +747,7 @@ static void t_color_poll_and_popover_done(void)
     expect_eq(ui_color_poll(&c), ui_color_ev_done);
 
     // 3. Preset swatch click -> changed | done; clicking same color again -> none.
-    struct rect p0_r = make_rect(x0, preset_y, s->pop_preset_sz, s->pop_preset_sz);
+    struct rect p0_r = make_rect(x0, preset_y, s->pop.preset_sz, s->pop.preset_sz);
     ui_test_overlay_click(p0_r);
     expect_eq(ui_color_poll(&c), ui_color_ev_changed | ui_color_ev_done);
     ui_test_overlay_click(p0_r);
@@ -792,9 +792,9 @@ static void t_color_poll_and_popover_done(void)
 
     color_click_swatch(&c);
     pop = ui_color_popover_rect();
-    x0 = pop.x + s->pop_pad.w;
-    sv_y = pop.y + s->pop_pad.h;
-    ev_inject_mouse(make_pos(x0 + 2, sv_y + s->pop_sv_h - 2), true);
+    x0 = pop.x + s->pop.pad.w;
+    sv_y = pop.y + s->pop.pad.h;
+    ev_inject_mouse(make_pos(x0 + 2, sv_y + s->pop.sv.h - 2), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_overlay_event();
     expect_eq(ui_color_poll(&c), ui_color_ev_changed);
@@ -823,13 +823,13 @@ static void t_color_popover_escape_slider_no_stale_done(void)
 
     struct rect pop = ui_color_popover_rect();
     const struct ui_color_style *s = c1.s;
-    unit x0 = pop.x + s->pop_pad.w;
-    unit sv_y = pop.y + s->pop_pad.h;
-    unit hue_y = sv_y + s->pop_sv_h + ui_gap_md;
-    unit alpha_y = hue_y + s->pop_bar_h + ui_gap_md;
-    unit row_y = alpha_y + s->pop_bar_h + ui_gap_md;
+    unit x0 = pop.x + s->pop.pad.w;
+    unit sv_y = pop.y + s->pop.pad.h;
+    unit hue_y = sv_y + s->pop.sv.h + ui_gap_md;
+    unit alpha_y = hue_y + s->pop.bar_h + ui_gap_md;
+    unit row_y = alpha_y + s->pop.bar_h + ui_gap_md;
     unit sl_y = row_y + s->swatch_sz + ui_gap_md + ui_row_h / 2;
-    unit sl_w = (s->pop_sv_w - 3 * ui_gap_sm) / 4;
+    unit sl_w = (s->pop.sv.w - 3 * ui_gap_sm) / 4;
     unit r_x = x0 + sl_w / 2;
 
     // Start dragging R slider on c1, then dismiss via Escape before mouse-up.
@@ -852,10 +852,10 @@ static void t_color_popover_escape_slider_no_stale_done(void)
     expect_eq(ui_color_poll(&c2), ui_color_ev_none);
 
     struct rect pop2 = ui_color_popover_rect();
-    unit x0_2 = pop2.x + s->pop_pad.w;
-    unit sv_y_2 = pop2.y + s->pop_pad.h;
-    unit sl_y_2 = sv_y_2 + s->pop_sv_h + ui_gap_md + s->pop_bar_h + ui_gap_md
-        + s->pop_bar_h + ui_gap_md + s->swatch_sz + ui_gap_md + ui_row_h / 2;
+    unit x0_2 = pop2.x + s->pop.pad.w;
+    unit sv_y_2 = pop2.y + s->pop.pad.h;
+    unit sl_y_2 = sv_y_2 + s->pop.sv.h + ui_gap_md + s->pop.bar_h + ui_gap_md
+        + s->pop.bar_h + ui_gap_md + s->swatch_sz + ui_gap_md + ui_row_h / 2;
     unit g_x = x0_2 + sl_w + ui_gap_sm + sl_w / 2;
 
     ev_inject_mouse(make_pos(g_x, sl_y_2), true);
@@ -933,9 +933,9 @@ static void t_color_popover_reticle_and_units_gl(void)
 
     struct rect pop = ui_color_popover_rect();
     const struct ui_color_style *s = c.s;
-    unit sv_x = pop.x + s->pop_pad.w;
-    unit sv_y = pop.y + s->pop_pad.h;
-    unit ret_x = sv_x + (unit) lround((double) c.hsv.s * (double) s->pop_sv_w);
+    unit sv_x = pop.x + s->pop.pad.w;
+    unit sv_y = pop.y + s->pop.pad.h;
+    unit ret_x = sv_x + (unit) lround((double) c.hsv.s * (double) s->pop.sv.w);
 
     struct render_target *rt = render_target_alloc((struct render_target_opts) {
         .viewport = make_dim(360, 420),
@@ -950,7 +950,7 @@ static void t_color_popover_reticle_and_units_gl(void)
     require(!image_is_nil(img));
 
     // 1. Reticle ring must extend unclipped into the top popover padding above lo.sv.y.
-    struct rgba pop_bg = s->pop_bg;
+    struct rgba pop_bg = s->pop.bg;
     bool reticle_above_sv = false;
     for (unit dy = 2; dy <= 5; ++dy) {
         for (unit dx = -3; dx <= 3; ++dx) {
@@ -965,15 +965,15 @@ static void t_color_popover_reticle_and_units_gl(void)
     expect(reticle_above_sv);
 
     // 2. R slider (255) must render its right-aligned "R" unit glyph inside its inner right half.
-    unit hue_y = sv_y + s->pop_sv_h + ui_gap_md;
-    unit alpha_y = hue_y + s->pop_bar_h + ui_gap_md;
-    unit row_y = alpha_y + s->pop_bar_h + ui_gap_md;
+    unit hue_y = sv_y + s->pop.sv.h + ui_gap_md;
+    unit alpha_y = hue_y + s->pop.bar_h + ui_gap_md;
+    unit row_y = alpha_y + s->pop.bar_h + ui_gap_md;
     unit sl_y = row_y + s->swatch_sz + ui_gap_md;
-    unit sl_w = (s->pop_sv_w - 3 * ui_gap_sm) / 4;
+    unit sl_w = (s->pop.sv.w - 3 * ui_gap_sm) / 4;
     unit unit_x0 = sv_x + sl_w - ui_st.slider.pad.w - 9;
     unit unit_x1 = sv_x + sl_w - ui_st.slider.pad.w;
     bool unit_glyph_drawn = false;
-    struct rgba fill_bg = ui_st.slider.fill;
+    struct rgba fill_bg = ui_st.slider.fill.bg;
     for (unit y = sl_y + 4; y < sl_y + ui_row_h - 4; ++y) {
         for (unit x = unit_x0; x < unit_x1; ++x) {
             struct rgba px = *image_at(&img, (uint32_t) x, (uint32_t) y);

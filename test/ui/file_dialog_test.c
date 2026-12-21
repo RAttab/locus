@@ -85,7 +85,7 @@ static void t_file_dialog_open_sort_filter_and_select(void)
 
     // Directories sorted first (case-insensitive), then matching .locus files; dotfiles hidden.
     require(expect_eq(fd->files.rows.len, 4U));
-    expect_eq(fd->files.cols_len, 3U);
+    expect_eq(fd->files.cols.len, 3U);
     expect_str_eq(strbuf_cstr(&fd->files.rows.v[0].cells[0]), "AlphaDir");
     expect_str_eq(strbuf_cstr(&fd->files.rows.v[0].cells[1]), "");
     expect_eq(fd->files.rows.v[0].icon, icon_folder);
@@ -100,9 +100,9 @@ static void t_file_dialog_open_sort_filter_and_select(void)
     struct rect filter_r = ui_file_dialog_elem(fd, str_lit("filter"));
     require(!rect_is_nil(filter_r));
     ui_test_overlay_click(filter_r);
-    expect(ui_menu_is_open(&fd->filter));
+    expect(ui_menu_is_open(&fd->filter.dd));
     struct rect mr = ui_menu_rect(0);
-    unit row1_y = mr.y + ui_st.menu.pad.h + ui_st.menu.row_h + ui_st.menu.row_h / 2;
+    unit row1_y = mr.y + ui_st.menu.pad.h + ui_st.menu.row.h + ui_st.menu.row.h / 2;
     ui_test_overlay_click(make_rect(mr.x, row1_y - 4, mr.w, 8));
     expect(!ui_menu_is_open(nullptr));
     require(expect_eq(fd->files.rows.len, 5U));
@@ -167,20 +167,20 @@ static void t_file_dialog_save_overwrite_confirm(void)
     ui_test_overlay_click(ok_r);
     expect_eq(ui_file_dialog_event(fd), ui_dialog_none);
     expect(ui_file_dialog_is_open(fd));
-    expect(fd->awaiting_overwrite);
-    require_not_null(fd->overwrite);
-    expect(ui_dialog_is_open(fd->overwrite));
+    expect(fd->overwrite.awaiting);
+    require_not_null(fd->overwrite.dlg);
+    expect(ui_dialog_is_open(fd->overwrite.dlg));
 
     // Cancelling overwrite keeps file dialog open.
-    ui_test_overlay_click(ui_dialog_btn_rect(fd->overwrite, ui_dialog_cancel));
-    expect(!fd->awaiting_overwrite);
+    ui_test_overlay_click(ui_dialog_btn_rect(fd->overwrite.dlg, ui_dialog_cancel));
+    expect(!fd->overwrite.awaiting);
     expect(ui_file_dialog_is_open(fd));
     expect_eq(ui_file_dialog_event(fd), ui_dialog_none);
 
     // Clicking Save again -> confirming Overwrite completes immediately with ui_dialog_ok.
     ui_test_overlay_click(ok_r);
-    expect(fd->awaiting_overwrite);
-    ui_test_overlay_click(ui_dialog_btn_rect(fd->overwrite, ui_dialog_ok));
+    expect(fd->overwrite.awaiting);
+    ui_test_overlay_click(ui_dialog_btn_rect(fd->overwrite.dlg, ui_dialog_ok));
     expect(!ui_file_dialog_is_open(fd));
     expect_eq(ui_file_dialog_event(fd), ui_dialog_ok);
     expect(str_eq(
@@ -192,9 +192,9 @@ static void t_file_dialog_save_overwrite_confirm(void)
     ui_overlay_render();
     render_clear();
     ui_test_overlay_click(ui_file_dialog_elem(fd, str_lit("ok")));
-    expect(fd->awaiting_overwrite);
-    expect_str_eq(strbuf_cstr(&fd->overwrite_msg), "Overwrite existing file \"nested.locus\"?");
-    ui_test_overlay_click(ui_dialog_btn_rect(fd->overwrite, ui_dialog_ok));
+    expect(fd->overwrite.awaiting);
+    expect_str_eq(strbuf_cstr(&fd->overwrite.msg), "Overwrite existing file \"nested.locus\"?");
+    ui_test_overlay_click(ui_dialog_btn_rect(fd->overwrite.dlg, ui_dialog_ok));
     expect_eq(ui_file_dialog_event(fd), ui_dialog_ok);
     expect(str_eq(
             ui_file_dialog_path(fd),
@@ -205,7 +205,7 @@ static void t_file_dialog_save_overwrite_confirm(void)
     ui_overlay_render();
     render_clear();
     ui_test_overlay_click(ui_file_dialog_elem(fd, str_lit("ok")));
-    expect(!fd->awaiting_overwrite);
+    expect(!fd->overwrite.awaiting);
     expect_eq(ui_file_dialog_event(fd), ui_dialog_ok);
     expect(str_eq(
             ui_file_dialog_path(fd),
@@ -237,7 +237,7 @@ static void t_file_dialog_folder_and_nav(void)
     // Folder mode hides filename and filter widgets, uses 2 columns, and lists only directories.
     expect(rect_is_nil(ui_file_dialog_elem(fd, str_lit("filename"))));
     expect(rect_is_nil(ui_file_dialog_elem(fd, str_lit("filter"))));
-    expect_eq(fd->files.cols_len, 2U);
+    expect_eq(fd->files.cols.len, 2U);
     require(expect_eq(fd->files.rows.len, 2U));
 
     // Show Hidden toggle reveals .hidden_dir.
@@ -272,9 +272,9 @@ static void t_file_dialog_folder_and_nav(void)
     expect_str_eq(strbuf_cstr(&fd->cwd), strbuf_cstr(&sub));
 
     // Quick Places click on "Current" returns to init_dir (tmp.path).
-    for (size_t i = 0; i < fd->places_len; ++i) {
-        if (str_eq(strbuf_str(&fd->places_paths[i]), make_str_cstr(tmp.path))) {
-            ui_test_overlay_click(file_dialog_list_row_rect(&fd->places, i));
+    for (size_t i = 0; i < fd->places.len; ++i) {
+        if (str_eq(strbuf_str(&fd->places.paths[i]), make_str_cstr(tmp.path))) {
+            ui_test_overlay_click(file_dialog_list_row_rect(&fd->places.list, i));
             break;
         }
     }
@@ -301,11 +301,11 @@ static void t_file_dialog_mkdir_and_cancel(void)
 
     // New Folder inline bar creates directory on disk and selects it.
     ui_test_overlay_click(ui_file_dialog_elem(fd, str_lit("new_dir")));
-    expect(ui_node_is_visible(ui_modal_layout(&fd->modal), fd->mkdir_node));
+    expect(ui_node_is_visible(ui_modal_layout(&fd->modal), fd->mkdir.node));
     expect(!rect_is_nil(ui_file_dialog_elem(fd, str_lit("mkdir_name"))));
     file_dialog_type_str("CreatedSub");
     ui_test_overlay_click(ui_file_dialog_elem(fd, str_lit("mkdir_create")));
-    expect(!ui_node_is_visible(ui_modal_layout(&fd->modal), fd->mkdir_node));
+    expect(!ui_node_is_visible(ui_modal_layout(&fd->modal), fd->mkdir.node));
 
     file_dialog_join(&created, tmp.path, "CreatedSub");
     expect(path_is_dir(strbuf_str(&created)));
@@ -356,7 +356,7 @@ static void t_file_dialog_splitter_and_hidden_files(void)
     expect_eq(fd->files.rows.len, 7U);
 
     // Dragging splitter resizes Quick Places sidebar width.
-    unit orig_w = fd->places_w;
+    unit orig_w = fd->places.w;
     struct rect sr = ui_file_dialog_elem(fd, str_lit("split"));
     struct pos start = ui_test_rect_mid(sr);
     ev_inject_mouse(start, true);
@@ -366,11 +366,11 @@ static void t_file_dialog_splitter_and_hidden_files(void)
     ui_overlay_event();
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     ui_overlay_event();
-    expect_eq(fd->places_w, orig_w + 30);
+    expect_eq(fd->places.w, orig_w + 30);
 
     ui_overlay_render();
     render_clear();
-    expect_eq(fd->places.w.w, orig_w + 30);
+    expect_eq(fd->places.list.w.w, orig_w + 30);
 
     // Dragging file dialog bottom-right edge resizes it and persists across render.
     struct rect fdr = ui_file_dialog_rect(fd);
@@ -421,21 +421,21 @@ static void t_file_dialog_reopen_and_free_with_suboverlays(void)
 
     // Open filter dropdown menu, then reopen file dialog -> filter menu is closed.
     ui_test_overlay_click(ui_file_dialog_elem(fd, str_lit("filter")));
-    expect(ui_menu_is_open(&fd->filter));
+    expect(ui_menu_is_open(&fd->filter.dd));
     ui_file_dialog_open(fd, tmp.path, "alpha.locus");
-    expect(!ui_menu_is_open(&fd->filter));
+    expect(!ui_menu_is_open(&fd->filter.dd));
 
     // Trigger overwrite modal, then reopen file dialog -> overwrite modal is closed.
     ui_test_overlay_click(ui_file_dialog_elem(fd, str_lit("ok")));
-    require_not_null(fd->overwrite);
-    expect(ui_dialog_is_open(fd->overwrite));
+    require_not_null(fd->overwrite.dlg);
+    expect(ui_dialog_is_open(fd->overwrite.dlg));
     ui_file_dialog_open(fd, tmp.path, "alpha.locus");
-    expect(!ui_dialog_is_open(fd->overwrite));
-    expect(!fd->awaiting_overwrite);
+    expect(!ui_dialog_is_open(fd->overwrite.dlg));
+    expect(!fd->overwrite.awaiting);
 
     // Freeing while both file dialog and nested overwrite modal are open cleans up.
     ui_test_overlay_click(ui_file_dialog_elem(fd, str_lit("ok")));
-    expect(ui_dialog_is_open(fd->overwrite));
+    expect(ui_dialog_is_open(fd->overwrite.dlg));
     ui_file_dialog_free(fd);
     expect(!ui_overlay_active());
     ui_test_end();
@@ -459,7 +459,7 @@ static void t_file_dialog_validation_and_mkdir_escape(void)
     ui_test_overlay_click(ui_file_dialog_elem(fd, str_lit("ok")));
     expect_eq(ui_file_dialog_event(fd), ui_dialog_none);
     expect(ui_file_dialog_is_open(fd));
-    expect(!fd->awaiting_overwrite);
+    expect(!fd->overwrite.awaiting);
 
     // Nonexistent parent directory in save mode must not complete.
     ui_input_set(&fd->filename, "no_such_dir/out.locus");
@@ -477,12 +477,12 @@ static void t_file_dialog_validation_and_mkdir_escape(void)
 
     // Open inline mkdir bar, reject "..", Shift+Escape does not close dialog, Escape closes bar.
     ui_test_overlay_click(ui_file_dialog_elem(fd, str_lit("new_dir")));
-    expect(ui_node_is_visible(ui_modal_layout(&fd->modal), fd->mkdir_node));
+    expect(ui_node_is_visible(ui_modal_layout(&fd->modal), fd->mkdir.node));
     file_dialog_type_str("..");
     ui_test_overlay_click(ui_file_dialog_elem(fd, str_lit("mkdir_create")));
-    expect(ui_node_is_visible(ui_modal_layout(&fd->modal), fd->mkdir_node));
+    expect(ui_node_is_visible(ui_modal_layout(&fd->modal), fd->mkdir.node));
 
-    ui_focus_acquire(ui_modal_panel(&fd->modal), &fd->mkdir_ok.w);
+    ui_focus_acquire(ui_modal_panel(&fd->modal), &fd->mkdir.ok.w);
     ev_inject_key(ev_key_escape, ev_state_down, ev_mods_shift);
     ui_overlay_event();
     ev_inject_reset();
@@ -491,14 +491,14 @@ static void t_file_dialog_validation_and_mkdir_escape(void)
     ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
     ui_overlay_event();
     ev_inject_reset();
-    expect(!ui_node_is_visible(ui_modal_layout(&fd->modal), fd->mkdir_node));
+    expect(!ui_node_is_visible(ui_modal_layout(&fd->modal), fd->mkdir.node));
     expect(ui_file_dialog_is_open(fd));
 
     // mkdir_cancel button closes the inline bar cleanly.
     ui_test_overlay_click(ui_file_dialog_elem(fd, str_lit("new_dir")));
-    expect(ui_node_is_visible(ui_modal_layout(&fd->modal), fd->mkdir_node));
+    expect(ui_node_is_visible(ui_modal_layout(&fd->modal), fd->mkdir.node));
     ui_test_overlay_click(ui_file_dialog_elem(fd, str_lit("mkdir_cancel")));
-    expect(!ui_node_is_visible(ui_modal_layout(&fd->modal), fd->mkdir_node));
+    expect(!ui_node_is_visible(ui_modal_layout(&fd->modal), fd->mkdir.node));
 
     ui_file_dialog_close(fd);
     expect(!ui_file_dialog_is_open(fd));
@@ -720,7 +720,7 @@ static void file_dialog_fuzz_check_invariants(
     const struct ui_file_dialog *fd = s->fd;
     bool open = ui_file_dialog_is_open(fd);
     test_scope_push(loc, "mode=%u open=%d ovw=%d entries=%zu cwd=%s",
-                    fd->mode, open, fd->awaiting_overwrite,
+                    fd->mode, open, fd->overwrite.awaiting,
                     fd->entries.len, strbuf_cstr(&fd->cwd));
 
     ui_test_check_globals(loc);
@@ -747,16 +747,16 @@ static void file_dialog_fuzz_check_invariants(
         }
     }
 
-    if (fd->awaiting_overwrite) {
+    if (fd->overwrite.awaiting) {
         expect(open);
-        expect_not_null(fd->overwrite);
-        if (fd->overwrite) expect(ui_dialog_is_open(fd->overwrite));
+        expect_not_null(fd->overwrite.dlg);
+        if (fd->overwrite.dlg) expect(ui_dialog_is_open(fd->overwrite.dlg));
     }
 
     if (!open) {
-        expect(!fd->awaiting_overwrite);
-        expect(!ui_menu_is_open(&fd->filter));
-        if (fd->overwrite) expect(!ui_dialog_is_open(fd->overwrite));
+        expect(!fd->overwrite.awaiting);
+        expect(!ui_menu_is_open(&fd->filter.dd));
+        if (fd->overwrite.dlg) expect(!ui_dialog_is_open(fd->overwrite.dlg));
         if (s->bg_panel) {
             expect_eq(ui_focus_panel(), s->bg_panel);
             expect_eq(ui_focus_element(), &s->bg_btn.w);
@@ -800,11 +800,11 @@ static void file_dialog_fuzz_op_click(
     struct rect target = rect_nil();
     bool dbl = false;
 
-    if (fd->awaiting_overwrite && fd->overwrite && test_fuzz_chance(fz, 3, 4)) {
+    if (fd->overwrite.awaiting && fd->overwrite.dlg && test_fuzz_chance(fz, 3, 4)) {
         enum ui_dialog_res btn = test_fuzz_bool(fz) ? ui_dialog_ok : ui_dialog_cancel;
-        target = ui_dialog_btn_rect(fd->overwrite, btn);
+        target = ui_dialog_btn_rect(fd->overwrite.dlg, btn);
     }
-    else if (ui_menu_is_open(&fd->filter) && test_fuzz_chance(fz, 3, 4)) {
+    else if (ui_menu_is_open(&fd->filter.dd) && test_fuzz_chance(fz, 3, 4)) {
         struct rect mr = ui_menu_rect(0);
         if (!rect_is_nil(mr)) {
             unit y = mr.y + (unit) test_fuzz_irange(fz, 0, mr.h);
@@ -843,9 +843,9 @@ static void file_dialog_fuzz_op_click(
         }
         case 10: {
             // Click "Current" place entry pointing to tmp root.
-            for (size_t i = 0; i < fd->places_len; ++i) {
-                if (str_eq(strbuf_str(&fd->places_paths[i]), make_str_cstr(s->root))) {
-                    target = file_dialog_list_row_rect(&fd->places, i);
+            for (size_t i = 0; i < fd->places.len; ++i) {
+                if (str_eq(strbuf_str(&fd->places.paths[i]), make_str_cstr(s->root))) {
+                    target = file_dialog_list_row_rect(&fd->places.list, i);
                     break;
                 }
             }
@@ -853,7 +853,7 @@ static void file_dialog_fuzz_op_click(
         }
         case 11: { target = ui_file_dialog_elem(fd, str_lit("filename")); break; }
         case 12: {
-            size_t col = test_fuzz_index(fz, fd->files.cols_len);
+            size_t col = test_fuzz_index(fz, fd->files.cols.len);
             target = ui_table_header_rect(&fd->files, col);
             break;
         }
@@ -879,7 +879,7 @@ static void file_dialog_fuzz_op_drag(
         struct test_fuzz *fz, struct file_dialog_fuzz_state *s)
 {
     struct ui_file_dialog *fd = s->fd;
-    if (!ui_file_dialog_is_open(fd) || fd->awaiting_overwrite) return;
+    if (!ui_file_dialog_is_open(fd) || fd->overwrite.awaiting) return;
 
     struct pos start = {0};
     if (test_fuzz_bool(fz)) {
@@ -922,8 +922,8 @@ static void file_dialog_fuzz_op_key_text(
             "..", ".", "", "AlphaDir", "notes.txt",
         };
         const char *txt = names[test_fuzz_index(fz, array_len(names))];
-        if (ui_focus_element() == &fd->mkdir_in.w) {
-            ui_input_set(&fd->mkdir_in, txt);
+        if (ui_focus_element() == &fd->mkdir.in.w) {
+            ui_input_set(&fd->mkdir.in, txt);
         }
         else if (ui_focus_element() == &fd->path.w) {
             // Keep path edits within root or nonexistent so we never browse outside tmp.
@@ -944,7 +944,7 @@ static void file_dialog_fuzz_op_key_text(
             ? ev_mods_ctrl
             : (test_fuzz_chance(fz, 1, 5) ? ev_mods_shift : ev_mods_nil);
         // Avoid pressing Return on mkdir_in if cwd somehow left root.
-        if (key == ev_key_return && ui_focus_element() == &fd->mkdir_in.w
+        if (key == ev_key_return && ui_focus_element() == &fd->mkdir.in.w
                 && !file_dialog_fuzz_in_root(s))
             return;
 
@@ -986,7 +986,7 @@ static void file_dialog_fuzz_op_render(
         ui_test_check_render_flush(test_loc_here());
         expect(rect_eq(ui_file_dialog_rect(s->fd), r0));
         ui_test_check_measure(test_loc_here(), &s->fd->files.w);
-        ui_test_check_measure(test_loc_here(), &s->fd->places.w);
+        ui_test_check_measure(test_loc_here(), &s->fd->places.list.w);
         ui_test_check_measure(test_loc_here(), &s->fd->up.w);
         ui_test_check_measure(test_loc_here(), &s->fd->ok.w);
         ui_test_check_measure(test_loc_here(), &s->fd->path.w);

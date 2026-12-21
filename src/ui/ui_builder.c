@@ -103,7 +103,8 @@ static void ui_layout_detach_subtree(struct ui_layout_tree *tree, ui_node ix)
         ui_layout_detach_widget(&n->ref.scroll->w);
         n->ref.scroll = nullptr;
     }
-    n->id = n->swatch_id = n->popover_id = n->prefix = nullptr;
+    n->prefix = nullptr;
+    n->local = (typeof(n->local)) {0};
     n->mounted = (typeof(n->mounted)) {0};
     n->ref.rect = nullptr;
     n->tree.first = ui_node_nil;
@@ -282,18 +283,16 @@ ui_node ui_builder_item(void *elem, struct ui_item_opts opts)
 
     const char *prefix = ui_builder_active_prefix(tree, ui_builder_cur->stack[ui_builder_cur->depth - 1]);
     if (w->id && w->id[0] != '\0') {
-        n->id = (prefix && prefix[0] != '\0')
+        n->local.id = (prefix && prefix[0] != '\0')
             ? ui_layout_intern_cat(tree, make_str_cstr(prefix), make_str_cstr(w->id))
             : w->id;
     }
-    if (ui_widget_is_color(w) && n->id && n->id[0] != '\0') {
-        struct str nid = make_str_cstr(n->id);
-        n->swatch_id = ui_layout_intern_cat(tree, nid, str_lit(".swatch"));
-        n->popover_id = ui_layout_intern_cat(tree, nid, str_lit(".popover"));
+    if (ui_widget_is_color(w) && n->local.id && n->local.id[0] != '\0') {
+        struct str nid = make_str_cstr(n->local.id);
+        n->local.swatch = ui_layout_intern_cat(tree, nid, str_lit(".swatch"));
+        n->local.popover = ui_layout_intern_cat(tree, nid, str_lit(".popover"));
     }
-    n->mounted.id = n->id;
-    n->mounted.swatch = n->swatch_id;
-    n->mounted.popover = n->popover_id;
+    n->mounted = n->local;
     return ix;
 }
 

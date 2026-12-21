@@ -44,8 +44,11 @@ struct ui_dropdown
     struct ui_widget w;
     const struct ui_dropdown_style *s;
 
-    const struct ui_dropdown_item *items;
-    size_t len;
+    struct
+    {
+        const struct ui_dropdown_item *v;
+        size_t len;
+    } items;
     arr(struct ui_dropdown_dyn) dyn;
 
     uint64_t selected;

@@ -42,8 +42,11 @@ struct ui_color
     bool done;
 
     struct ui_input hex;
-    const struct rgba *presets;
-    size_t presets_len;
+    struct
+    {
+        const struct rgba *v;
+        size_t len;
+    } presets;
 };
 
 static_assert(offsetof(struct ui_color, w) == 0);

@@ -825,7 +825,7 @@ static void t_cmd_widget_menu_tooltip_integration(void)
     struct rect mr = ui_menu_rect(0);
     expect_gt(mr.w, 0);
 
-    unit row0_y = mr.y + ui_st.menu.pad.h + ui_st.menu.row_h / 2;
+    unit row0_y = mr.y + ui_st.menu.pad.h + ui_st.menu.row.h / 2;
     ev_inject_mouse(make_pos(mr.x + mr.w / 2, row0_y), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_overlay_event();

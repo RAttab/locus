@@ -30,18 +30,18 @@ static void ui_dialog_modal_event(struct ui_modal *m)
 {
     struct ui_dialog *d = (struct ui_dialog *) m;
 
-    for (size_t i = 0; i < d->btns_len; ++i) {
-        if (ui_button_event(&d->btns[i].btn)) {
-            d->result = d->btns[i].res;
+    for (size_t i = 0; i < d->btns.len; ++i) {
+        if (ui_button_event(&d->btns.v[i].btn)) {
+            d->result = d->btns.v[i].res;
             ui_modal_close(&d->modal);
             return;
         }
     }
     
-    for (size_t i = 0; i < d->btns_len; ++i) {
-        if (!d->btns[i].submit) continue;
-        if (ui_widget_active(&d->btns[i].btn.w) && ev_key_press(ev_key_return, ev_mods_nil)) {
-            d->result = d->btns[i].res;
+    for (size_t i = 0; i < d->btns.len; ++i) {
+        if (!d->btns.v[i].submit) continue;
+        if (ui_widget_active(&d->btns.v[i].btn.w) && ev_key_press(ev_key_return, ev_mods_nil)) {
+            d->result = d->btns.v[i].res;
             ui_modal_close(&d->modal);
             return;
         }
@@ -86,7 +86,7 @@ struct ui_dialog *ui_dialog_alloc_opts(struct ui_dialog_opts opts)
     for (size_t i = 0; i < ui_dialog_btn_cap && opts.btns[i].text; ++i) {
         const struct ui_dialog_btn *spec = &opts.btns[i];
         assert(spec->res != ui_dialog_none);
-        d->btns[d->btns_len++] = (typeof(d->btns[0])) {
+        d->btns.v[d->btns.len++] = (typeof(d->btns.v[0])) {
             .btn = ui_button(
                     .text = spec->text,
                     .variant = spec->variant,
@@ -103,8 +103,8 @@ struct ui_dialog *ui_dialog_alloc_opts(struct ui_dialog_opts opts)
             ui_spacer();
             ui_row(.w = ui_grow(1), .gap = d->s->btn_gap, .align = ui_align_center) {
                 ui_spacer();
-                for (size_t i = 0; i < d->btns_len; ++i)
-                    ui_item(&d->btns[i].btn);
+                for (size_t i = 0; i < d->btns.len; ++i)
+                    ui_item(&d->btns.v[i].btn);
             }
         }
     }
@@ -142,8 +142,8 @@ void ui_dialog_free(struct ui_dialog *d)
     ui_modal_free(&d->modal);
 
     ui_label_free(&d->msg);
-    for (size_t i = 0; i < d->btns_len; ++i)
-        ui_button_free(&d->btns[i].btn);
+    for (size_t i = 0; i < d->btns.len; ++i)
+        ui_button_free(&d->btns.v[i].btn);
     mem_free(d);
 }
 
@@ -198,9 +198,9 @@ struct rect ui_dialog_btn_rect(const struct ui_dialog *d, enum ui_dialog_res res
 {
     assert(d);
     if (!ui_modal_is_open(&d->modal) || res == ui_dialog_none) return rect_nil();
-    for (size_t i = 0; i < d->btns_len; ++i) {
-        if (d->btns[i].res == res)
-            return ui_widget_visible_rect(&d->btns[i].btn.w);
+    for (size_t i = 0; i < d->btns.len; ++i) {
+        if (d->btns.v[i].res == res)
+            return ui_widget_visible_rect(&d->btns.v[i].btn.w);
     }
     return rect_nil();
 }

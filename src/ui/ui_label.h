@@ -45,9 +45,12 @@ struct ui_label
     const struct ui_label_style *s;
     struct ui_str str;
 
-    enum icon_id icon;
-    enum icon_style icon_style;
-    unit icon_px;
+    struct
+    {
+        enum icon_id id;
+        enum icon_style style;
+        unit px;
+    } icon;
     enum ui_align align;
 };
 

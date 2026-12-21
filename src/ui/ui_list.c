@@ -77,7 +77,7 @@ static struct dim ui_list_intrinsic(const struct ui_list *list)
         unit w = pad_x * 2;
         if (icon_valid(e->icon)) w += icon_sz + ui_gap_sm;
         if (e->str.len) w += font_measure(list->s->idle.font, strbuf_str(&e->str)).w;
-        if (icon_valid(e->icon_right)) w += icon_sz + ui_gap_sm;
+        if (icon_valid(e->icon_right.id)) w += icon_sz + ui_gap_sm;
         max_w = locus_max(max_w, w);
     }
 
@@ -226,8 +226,8 @@ void ui_list_set_icon_right(struct ui_list *list, uint64_t user, enum icon_id ic
     assert(list);
     size_t idx = ui_list_find_index(list, user);
     if (idx == SIZE_MAX) return;
-    list->entries.v[idx].icon_right = icon;
-    list->entries.v[idx].icon_right_accent = accent;
+    list->entries.v[idx].icon_right.id = icon;
+    list->entries.v[idx].icon_right.accent = accent;
 }
 
 void ui_list_clear(struct ui_list *list)
@@ -247,8 +247,8 @@ struct strbuf *ui_list_add_opts(
     struct ui_list_entry *entry = arr_add(&list->entries);
     entry->user = user;
     entry->icon = opts.icon;
-    entry->icon_right = opts.icon_right;
-    entry->icon_right_accent = opts.icon_right_accent;
+    entry->icon_right.id = opts.icon_right;
+    entry->icon_right.accent = opts.icon_right_accent;
     entry->disabled = opts.disabled;
     strbuf_clear(&entry->str);
     ui_widget_dirty(list);
@@ -330,7 +330,7 @@ static uint64_t ui_list_handle_buttons(struct ui_list *list)
 
         ui_focus_acquire(list->w.panel, list);
         bool has_right = right_fits &&
-            (icon_valid(entry->icon_right) || icon_valid(list->hover_icon_right));
+            (icon_valid(entry->icon_right.id) || icon_valid(list->hover_icon_right));
         if (has_right && m.x >= right_hit_x) {
             list->icon_right_id = entry->user;
             continue;
@@ -442,10 +442,10 @@ static void ui_list_render_row(
         bg = list->s->hover.bg;
     }
 
-    enum icon_id icon_r = entry->icon_right;
-    enum icon_style icon_r_style = entry->icon_right_accent
+    enum icon_id icon_r = entry->icon_right.id;
+    enum icon_style icon_r_style = entry->icon_right.accent
         ? icon_style_filled : icon_style_outline;
-    struct rgba icon_r_tint = entry->icon_right_accent ? ui_st.primary.bg : fg;
+    struct rgba icon_r_tint = entry->icon_right.accent ? ui_st.primary.bg : fg;
     if (!icon_valid(icon_r) && hover && !entry->disabled && icon_valid(list->hover_icon_right)) {
         icon_r = list->hover_icon_right;
         icon_r_style = icon_style_outline;
@@ -460,11 +460,8 @@ static void ui_list_render_row(
         .bg = bg,
         .pad_x = ui_gap_md,
         .text_x = row_r.x + ui_gap_md,
-        .icon = entry->icon,
-        .icon_right = icon_r,
-        .icon_right_style = icon_r_style,
-        .icon_tint = fg,
-        .icon_right_tint = icon_r_tint,
+        .icon = { .id = entry->icon, .tint = fg },
+        .icon_right = { .id = icon_r, .style = icon_r_style, .tint = icon_r_tint },
         .text = strbuf_str(&entry->str),
     });
 }

@@ -15,14 +15,14 @@ static struct str ui_dropdown_item_str(const struct ui_dropdown_item *it)
 
 static size_t ui_dropdown_count(const struct ui_dropdown *dd)
 {
-    return dd->items ? dd->len : dd->dyn.len;
+    return dd->items.v ? dd->items.len : dd->dyn.len;
 }
 
 static struct ui_dropdown_item ui_dropdown_at(const struct ui_dropdown *dd, size_t ix)
 {
-    if (dd->items) {
-        assert(ix < dd->len);
-        return dd->items[ix];
+    if (dd->items.v) {
+        assert(ix < dd->items.len);
+        return dd->items.v[ix];
     }
 
     assert(ix < dd->dyn.len);
@@ -144,8 +144,7 @@ struct ui_dropdown ui_dropdown_new(struct ui_dropdown_opts opts)
 
     struct ui_dropdown dd = {
         .s = s,
-        .items = opts.items,
-        .len = opts.len,
+        .items = { .v = opts.items, .len = opts.len },
         .selected = opts.selected,
         .placeholder = opts.placeholder,
         .searchable = opts.searchable,
@@ -176,8 +175,7 @@ void ui_dropdown_clear(struct ui_dropdown *dd)
     assert(dd);
     if (ui_menu_is_open(dd)) ui_menu_close_popup();
 
-    dd->items = nullptr;
-    dd->len = 0;
+    dd->items = (typeof(dd->items)) {0};
     for (size_t i = 0; i < dd->dyn.len; ++i)
         strbuf_clear(&dd->dyn.v[i].text);
     arr_clear(&dd->dyn);
@@ -189,13 +187,11 @@ void ui_dropdown_add(struct ui_dropdown *dd, struct ui_dropdown_item item)
 {
     assert(dd && item.id != 0);
 
-    if (dd->items) {
-        const struct ui_dropdown_item *prev = dd->items;
-        size_t prev_len = dd->len;
-        dd->items = nullptr;
-        dd->len = 0;
-        for (size_t i = 0; i < prev_len; ++i)
-            ui_dropdown_push_dyn(dd, prev[i]);
+    if (dd->items.v) {
+        auto prev = dd->items;
+        dd->items = (typeof(dd->items)) {0};
+        for (size_t i = 0; i < prev.len; ++i)
+            ui_dropdown_push_dyn(dd, prev.v[i]);
     }
 
     ui_dropdown_push_dyn(dd, item);

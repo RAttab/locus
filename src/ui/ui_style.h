@@ -86,7 +86,8 @@ struct ui_tooltip_style
 
 struct ui_scroll_style
 {
-    struct rgba bg, thumb, thumb_hover;
+    struct rgba bg;
+    struct { struct rgba idle, hover; } thumb;
     unit width, min_thumb, pad;
     float radius;
 };
@@ -97,7 +98,9 @@ struct ui_input_style
     struct dim pad;
     float radius;
     struct font_spec font;
-    struct rgba fg, placeholder, bg, select, border, border_focus, disabled_fg, disabled_bg;
+    struct rgba fg, placeholder, bg, select;
+    struct { struct rgba idle, focus; } border;
+    struct { struct rgba fg, bg; } disabled;
     struct { struct rgba fg; sys_ts blink; } carret;
 };
 
@@ -114,13 +117,17 @@ struct ui_list_style
 
 struct ui_table_style
 {
-    unit row_h, header_h;
+    unit row_h;
     struct dim pad;
     float radius, row_radius;
-    struct font_spec header_font, mono_font;
-    struct rgba bg, border, sep;
-    struct rgba header_bg, header_hover, header_fg, header_active, sort_icon;
-    struct rgba fg_muted;
+    struct font_spec mono_font;
+    struct rgba bg, border, sep, fg_muted;
+    struct
+    {
+        unit h;
+        struct font_spec font;
+        struct rgba bg, hover, fg, active, sort_icon;
+    } header;
     struct ui_row_style idle, hover, selected, selected_hover;
 };
 
@@ -135,14 +142,17 @@ struct ui_tree_style
 
 struct ui_tile_grid_style
 {
-    unit tile_sz, gap, label_h, checker_sz, badge_sz, progress_h;
+    unit gap;
     struct dim pad;
-    float radius, border_w;
+    float radius;
     struct font_spec font;
-    struct rgba bg, border, border_focus;
-    struct rgba tile_bg, tile_hover, tile_sel, tile_border, tile_sel_border;
-    struct rgba checker_a, checker_b;
-    struct rgba label_fg, placeholder_fg, badge_bg, progress_fg;
+    struct rgba bg, placeholder_fg;
+    struct { float w; struct rgba idle, focus; } border;
+    struct { unit sz; struct rgba bg, hover, sel, border, sel_border; } tile;
+    struct { unit sz; struct rgba a, b; } checker;
+    struct { unit h; struct rgba fg; } label;
+    struct { unit sz; struct rgba bg; } badge;
+    struct { unit h; struct rgba fg; } progress;
 };
 
 struct ui_tabs_style
@@ -197,20 +207,24 @@ struct ui_slider_style
     unit height;
     struct dim pad;
     float radius;
-    struct font_spec font, unit_font;
-    struct rgba fg, unit_fg, bg, fill, fill_edge, border, border_hover, border_focus;
-    struct rgba disabled_fg, disabled_bg, disabled_fill;
+    struct font_spec font;
+    struct rgba fg, bg;
+    struct { struct font_spec font; struct rgba fg; } unit;
+    struct { struct rgba bg, edge; } fill;
+    struct { struct rgba idle, hover, focus; } border;
+    struct { struct rgba fg, bg, fill; } disabled;
 };
 
 struct ui_menu_style
 {
-    unit row_h, sep_h, icon_px, gap, min_w;
-    struct dim pad, row_pad;
-    float radius, row_radius;
+    unit icon_px, gap, min_w;
+    struct dim pad;
+    float radius;
     struct font_spec font, shortcut_font;
-    struct rgba bg, border, sep;
-    struct rgba fg, fg_hover, fg_disabled, fg_danger, fg_shortcut, fg_icon, check;
-    struct rgba row_hover;
+    struct rgba bg, border, check;
+    struct { unit h; struct dim pad; float radius; struct rgba hover; } row;
+    struct { unit h; struct rgba color; } sep;
+    struct { struct rgba base, hover, disabled, danger, shortcut, icon; } fg;
 };
 
 struct ui_dropdown_style
@@ -225,13 +239,19 @@ struct ui_dropdown_style
 
 struct ui_color_style
 {
-    unit swatch_sz, gap, checker_sz;
-    unit pop_sv_w, pop_sv_h, pop_bar_h, pop_preset_sz;
-    struct dim pop_pad;
-    float radius, pop_radius, preset_radius;
-    struct rgba border, border_hover, border_focus;
-    struct rgba pop_bg, pop_border, checker_a, checker_b;
-    struct rgba slot_empty_bg, slot_empty_border, reticle_outer, reticle_inner;
+    unit swatch_sz, gap;
+    float radius;
+    struct { struct rgba idle, hover, focus; } border;
+    struct { unit sz; struct rgba a, b; } checker;
+    struct
+    {
+        struct dim sv, pad;
+        unit bar_h, preset_sz;
+        float radius, preset_radius;
+        struct rgba bg, border;
+    } pop;
+    struct { struct rgba bg, border; } slot_empty;
+    struct { struct rgba outer, inner; } reticle;
 };
 
 struct ui_panel_style
@@ -248,7 +268,7 @@ struct ui_modal_style
 {
     struct ui_panel_style panel;
     struct dim default_size;
-    unit min_w, min_h;
+    struct dim min_size;
     unit max_margin;
 };
 
@@ -262,7 +282,7 @@ struct ui_file_dialog_style
 {
     struct dim default_size;
     struct dim min_size;
-    unit places_w, places_min, places_max;
+    struct { unit w, min, max; } places;
     unit row_h;
     unit gap, bar_gap;
 };

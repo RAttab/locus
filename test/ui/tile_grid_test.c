@@ -234,7 +234,7 @@ static void t_tile_grid_layout_select_scroll(void)
     expect_eq(grid.cols, 3U);
     struct rect sq0 = ui_tile_grid_tile_rect(&grid, 0);
     expect_eq(sq0.w, 64);
-    expect_eq(sq0.h, 64 + ui_st.tile_grid.label_h);
+    expect_eq(sq0.h, 64 + ui_st.tile_grid.label.h);
 
     ui_tile_grid_set_wide(&grid, true);
     ui_tile_grid_render(&grid);
@@ -244,7 +244,7 @@ static void t_tile_grid_layout_select_scroll(void)
     struct rect strip0 = ui_tile_grid_tile_rect(&grid, 0);
     struct rect strip1 = ui_tile_grid_tile_rect(&grid, 1);
     expect_eq(strip0.w, avail3);
-    expect_eq(strip0.h, 32 + ui_st.tile_grid.label_h); // 64 / 2 = 32
+    expect_eq(strip0.h, 32 + ui_st.tile_grid.label.h); // 64 / 2 = 32
     expect_eq(strip1.x, strip0.x);
     expect_eq(strip1.y, strip0.y + strip0.h + ui_st.tile_grid.gap);
 
@@ -252,12 +252,12 @@ static void t_tile_grid_layout_select_scroll(void)
     ui_tile_grid_set_tile_size(&grid, 88);
     ui_tile_grid_render(&grid);
     render_clear();
-    expect_eq(ui_tile_grid_tile_rect(&grid, 0).h, 44 + ui_st.tile_grid.label_h);
+    expect_eq(ui_tile_grid_tile_rect(&grid, 0).h, 44 + ui_st.tile_grid.label.h);
 
     ui_tile_grid_set_tile_size(&grid, 48);
     ui_tile_grid_render(&grid);
     render_clear();
-    expect_eq(ui_tile_grid_tile_rect(&grid, 0).h, 32 + ui_st.tile_grid.label_h);
+    expect_eq(ui_tile_grid_tile_rect(&grid, 0).h, 32 + ui_st.tile_grid.label.h);
 
     // Wider viewport still stays 1 full-width column.
     unit w4 = 4 * 64 + 3 * ui_st.tile_grid.gap + ui_st.tile_grid.pad.w * 2 + ui_scroll_track_w(&grid.scroll);
@@ -646,26 +646,26 @@ static void t_tile_grid_headless_pixels(void)
     struct rect gvp = ui_scroll_viewport(&grid.scroll);
     struct rgba prog_on = with_badges.px[(size_t) gvp.y * with_badges.w + (size_t) (gvp.x + gvp.w / 4)];
     struct rgba prog_off = with_badges.px[(size_t) gvp.y * with_badges.w + (size_t) (gvp.x + (gvp.w * 3) / 4)];
-    expect(tile_grid_rgba_near(prog_on, grid.s->progress_fg, 4));
-    expect(!tile_grid_rgba_near(prog_off, grid.s->progress_fg, 10));
+    expect(tile_grid_rgba_near(prog_on, grid.s->progress.fg, 4));
+    expect(!tile_grid_rgba_near(prog_off, grid.s->progress.fg, 10));
 
     // 3. Selected tile 0 border highlight vs unselected tile 1 border (midpoint of bottom edge).
     struct rgba sel_edge = with_badges.px[(size_t) (r0.y + r0.h - 1) * with_badges.w + (size_t) (r0.x + r0.w / 2)];
     struct rgba unsel_edge = with_badges.px[(size_t) (r1.y + r1.h - 1) * with_badges.w + (size_t) (r1.x + r1.w / 2)];
-    expect(tile_grid_rgba_near(sel_edge, grid.s->tile_sel_border, 4));
-    expect(tile_grid_rgba_near(unsel_edge, grid.s->tile_border, 4));
+    expect(tile_grid_rgba_near(sel_edge, grid.s->tile.sel_border, 4));
+    expect(tile_grid_rgba_near(unsel_edge, grid.s->tile.border, 4));
     expect(!tile_grid_rgba_near(sel_edge, unsel_edge, 6));
 
     // 4. Checkerboard cells in top-left of tile 1 preview (no_badges, clear of center placeholder).
-    unit lbl_h = locus_min(grid.s->label_h, r1.h);
+    unit lbl_h = locus_min(grid.s->label.h, r1.h);
     struct rect p1 = ui_rect_inset(make_rect(r1.x, r1.y, r1.w, r1.h - lbl_h), make_dim(ui_gap_xs, ui_gap_xs));
     unit cell = locus_max(
-            grid.s->checker_sz,
+            grid.s->checker.sz,
             (unit) u64_ceil_div((uint64_t) locus_max(p1.w, p1.h), 8));
     struct rgba ca = no_badges.px[(size_t) (p1.y + 2) * no_badges.w + (size_t) (p1.x + 2)];
     struct rgba cb = no_badges.px[(size_t) (p1.y + 2) * no_badges.w + (size_t) (p1.x + cell + 2)];
-    expect(tile_grid_rgba_near(ca, grid.s->checker_a, 4));
-    expect(tile_grid_rgba_near(cb, grid.s->checker_b, 4));
+    expect(tile_grid_rgba_near(ca, grid.s->checker.a, 4));
+    expect(tile_grid_rgba_near(cb, grid.s->checker.b, 4));
 
     // 5. Badge pills in top-right corner of tile 0 preview alter pixels vs no_badges.
     struct rect p0 = ui_rect_inset(make_rect(r0.x, r0.y, r0.w, r0.h - lbl_h), make_dim(ui_gap_xs, ui_gap_xs));

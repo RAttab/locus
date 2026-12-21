@@ -12,7 +12,7 @@ constexpr unit ui_tile_strip_min_h = 32;
 
 static unit ui_tile_grid_tile_h(const struct ui_tile_grid *grid)
 {
-    unit raw = grid->tile_size > 0 ? grid->tile_size : grid->s->tile_sz;
+    unit raw = grid->tile_size > 0 ? grid->tile_size : grid->s->tile.sz;
     raw = locus_max(raw, (unit) 1);
     if (grid->wide) return locus_max(raw / 2, ui_tile_strip_min_h);
     return raw;
@@ -33,7 +33,7 @@ static unit ui_tile_grid_cell_w(const struct ui_tile_grid *grid)
 
 static unit ui_tile_grid_cell_h(const struct ui_tile_grid *grid)
 {
-    return ui_tile_grid_tile_h(grid) + (grid->show_labels ? grid->s->label_h : 0);
+    return ui_tile_grid_tile_h(grid) + (grid->show_labels ? grid->s->label.h : 0);
 }
 
 static unit ui_tile_grid_pitch_x(const struct ui_tile_grid *grid)
@@ -60,14 +60,13 @@ static inline size_t ui_tile_grid_cols(const struct ui_tile_grid *grid)
 
 static void ui_tile_grid_clear_hover(struct ui_tile_grid *grid)
 {
-    grid->hovered = 0;
-    grid->hovered_rect = rect_nil();
+    grid->hover = (typeof(grid->hover)) { .rect = rect_nil() };
 }
 
 static void ui_tile_grid_clear_input(struct ui_tile_grid *grid)
 {
     ui_tile_grid_clear_hover(grid);
-    grid->context_press_id = 0;
+    grid->context.press_id = 0;
 }
 
 static uint64_t ui_tile_grid_id_at(const struct ui_tile_grid *grid, size_t idx)
@@ -315,14 +314,14 @@ bool ui_tile_grid_activated(const struct ui_tile_grid *grid)
 uint64_t ui_tile_grid_context_id(const struct ui_tile_grid *grid)
 {
     assert(grid);
-    return grid->context_id;
+    return grid->context.id;
 }
 
 uint64_t ui_tile_grid_hovered(const struct ui_tile_grid *grid, struct rect *rect_out)
 {
     assert(grid);
-    if (rect_out) *rect_out = grid->hovered_rect;
-    return grid->hovered;
+    if (rect_out) *rect_out = grid->hover.rect;
+    return grid->hover.id;
 }
 
 struct rect ui_tile_grid_tile_rect(const struct ui_tile_grid *grid, size_t index)
@@ -374,7 +373,7 @@ static uint64_t ui_tile_grid_handle_right(
         ui_focus_acquire(grid->w.panel, grid);
 
         uint64_t hit = ui_tile_grid_hit(grid, ev_mouse_pos(), nullptr);
-        grid->context_press_id = hit;
+        grid->context.press_id = hit;
         if (hit) ui_capture_set(grid, ev_button_right);
         return 0;
     }
@@ -382,8 +381,8 @@ static uint64_t ui_tile_grid_handle_right(
     if (ev->state != ev_state_up) return 0;
 
     if (ui_capture_is(grid) && ui_capture_button() == ev_button_right) {
-        uint64_t press_id = grid->context_press_id;
-        grid->context_press_id = 0;
+        uint64_t press_id = grid->context.press_id;
+        grid->context.press_id = 0;
         ui_capture_release(grid);
         ev_consume_button((struct ev_button *) ev);
 
@@ -391,7 +390,7 @@ static uint64_t ui_tile_grid_handle_right(
             ? ui_tile_grid_hit(grid, ev_mouse_pos(), nullptr) : 0;
         if (press_id && rel_id == press_id) {
             grid->selected = rel_id;
-            grid->context_id = rel_id;
+            grid->context.id = rel_id;
             return rel_id;
         }
         return 0;
@@ -509,7 +508,7 @@ uint64_t ui_tile_grid_event(struct ui_tile_grid *grid)
     assert(grid);
     grid->clicked = false;
     grid->activated = false;
-    grid->context_id = 0;
+    grid->context.id = 0;
 
     if (!ui_widget_active(grid)) {
         ui_tile_grid_clear_input(grid);
@@ -522,7 +521,7 @@ uint64_t ui_tile_grid_event(struct ui_tile_grid *grid)
 
     struct rect vp = ui_scroll_viewport(&grid->scroll);
     if (ui_widget_hover(grid) && ev_mouse_in(vp))
-        grid->hovered = ui_tile_grid_hit(grid, ev_mouse_pos(), &grid->hovered_rect);
+        grid->hover.id = ui_tile_grid_hit(grid, ev_mouse_pos(), &grid->hover.rect);
     else
         ui_tile_grid_clear_hover(grid);
 
@@ -543,7 +542,7 @@ static void ui_tile_grid_render_badges(
         const struct ui_tile *tile,
         const struct ui_tile_grid_style *s)
 {
-    unit icon_px = locus_min(s->badge_sz, locus_max(preview.w / 4, (unit) 8));
+    unit icon_px = locus_min(s->badge.sz, locus_max(preview.w / 4, (unit) 8));
     unit pill = icon_px + 4;
     if (pill > preview.w || pill > preview.h) return;
 
@@ -554,7 +553,7 @@ static void ui_tile_grid_render_badges(
         if (bx < preview.x) break;
 
         render_rect(layer_bg, make_rect(bx, preview.y, pill, pill), (struct render_rect_opts) {
-            .fill = s->badge_bg,
+            .fill = s->badge.bg,
             .radius = ui_radius_row,
         });
 
@@ -586,7 +585,7 @@ static void ui_tile_grid_render_tag(
 
     struct rect box = make_rect(preview.x + ui_gap_xs, preview.y + ui_gap_xs, pill_w, pill_h);
     render_rect(layer_bg, box, (struct render_rect_opts) {
-        .fill = s->badge_bg,
+        .fill = s->badge.bg,
         .stroke = ui_st.border.strong,
         .stroke_width = 1.0f,
         .radius = ui_radius_row,
@@ -605,7 +604,7 @@ static void ui_tile_grid_render_strip_footer(
     if (footer.w <= 0 || footer.h <= 0) return;
 
     unit right_x = footer.x + footer.w;
-    unit icon_px = locus_min(s->badge_sz, locus_max(footer.h - 2, (unit) 8));
+    unit icon_px = locus_min(s->badge.sz, locus_max(footer.h - 2, (unit) 8));
     for (size_t i = 0; i < ui_tile_badge_cap; ++i) {
         const struct ui_tile_badge *b = &tile->badges[i];
         if (!icon_valid(b->icon)) continue;
@@ -632,7 +631,7 @@ static void ui_tile_grid_render_strip_footer(
             unit py = footer.y + (footer.h - pill_h) / 2;
             struct rect box = make_rect(px, py, pill_w, pill_h);
             render_rect(layer_base + 4, box, (struct render_rect_opts) {
-                .fill = s->badge_bg,
+                .fill = s->badge.bg,
                 .stroke = ui_st.border.strong,
                 .stroke_width = 1.0f,
                 .radius = ui_radius_row,
@@ -646,7 +645,7 @@ static void ui_tile_grid_render_strip_footer(
 
     unit lbl_w = right_x - footer.x;
     if (tile->label.len && lbl_w > 0) {
-        struct rgba fg = selected ? ui_st.fg.strong : s->label_fg;
+        struct rgba fg = selected ? ui_st.fg.strong : s->label.fg;
         ui_widget_render_text_clipped(
                 layer_base + 2, s->font,
                 make_rect(footer.x, footer.y, lbl_w, footer.h),
@@ -671,14 +670,14 @@ static void ui_tile_grid_render_preview(
             .box = preview,
             .tex = tile->tex,
             .uv = tile->uv,
-            .src_w = tile->src_w,
-            .src_h = tile->src_h,
-            .checker = tile->checker,
-            .checker_sz = s->checker_sz,
-            .checker_a = s->checker_a,
-            .checker_b = s->checker_b,
-            .placeholder = tile->placeholder,
-            .placeholder_fg = s->placeholder_fg,
+            .src = { tile->src_w, tile->src_h },
+            .checker = {
+                .on = tile->checker,
+                .sz = s->checker.sz,
+                .a = s->checker.a,
+                .b = s->checker.b,
+            },
+            .placeholder = { .icon = tile->placeholder, .fg = s->placeholder_fg },
         });
     }
     if (overlay_meta) {
@@ -702,17 +701,17 @@ static void ui_tile_grid_render_tile(
     bool hovered = grid_hover && ev_mouse_in(tile_r);
 
     struct rgba border = selected
-        ? s->tile_sel_border
-        : ((hovered || tile.tag.len) ? ui_st.border.strong : s->tile_border);
+        ? s->tile.sel_border
+        : ((hovered || tile.tag.len) ? ui_st.border.strong : s->tile.border);
 
     render_rect(layer_base, tile_r, (struct render_rect_opts) {
-        .fill = selected ? s->tile_sel : (hovered ? s->tile_hover : s->tile_bg),
+        .fill = selected ? s->tile.sel : (hovered ? s->tile.hover : s->tile.bg),
         .stroke = border,
-        .stroke_width = s->border_w,
+        .stroke_width = s->border.w,
         .radius = s->radius,
     });
 
-    unit lbl_h = grid->show_labels ? locus_min(s->label_h, tile_r.h) : 0;
+    unit lbl_h = grid->show_labels ? locus_min(s->label.h, tile_r.h) : 0;
     bool footer_meta = grid->wide && lbl_h > 0;
     struct rect preview_box = make_rect(
             tile_r.x, tile_r.y, tile_r.w, locus_max(tile_r.h - lbl_h, (unit) 0));
@@ -729,7 +728,7 @@ static void ui_tile_grid_render_tile(
         struct rect lbl_r = make_rect(
                 tile_r.x + ui_gap_xs, tile_r.y + preview_box.h,
                 locus_max(tile_r.w - ui_gap_xs * 2, (unit) 0), lbl_h);
-        struct rgba fg = selected ? ui_st.fg.strong : s->label_fg;
+        struct rgba fg = selected ? ui_st.fg.strong : s->label.fg;
         ui_widget_render_text_clipped(layer_base + 2, s->font, lbl_r, tile.label, fg);
     }
 }
@@ -775,8 +774,8 @@ void ui_tile_grid_render(struct ui_tile_grid *grid)
 
     render_rect(layer_base, grid->w.r, (struct render_rect_opts) {
         .fill = s->bg,
-        .stroke = s->border,
-        .stroke_width = s->border_w,
+        .stroke = s->border.idle,
+        .stroke_width = s->border.w,
         .radius = s->radius,
     });
 
@@ -784,20 +783,20 @@ void ui_tile_grid_render(struct ui_tile_grid *grid)
     ui_tile_grid_render_rows(grid, layer_base, vp);
 
     if (grid->load_progress >= 0.0f && grid->load_progress < 1.0f &&
-        vp.w > 0 && vp.h > 0 && s->progress_h > 0) {
+        vp.w > 0 && vp.h > 0 && s->progress.h > 0) {
         unit bar_w = locus_bound(
                 (unit) llround((double) vp.w * (double) grid->load_progress),
                 (unit) 0, vp.w);
         if (bar_w > 0) {
-            struct rect bar_r = make_rect(vp.x, vp.y, bar_w, locus_min(s->progress_h, vp.h));
+            struct rect bar_r = make_rect(vp.x, vp.y, bar_w, locus_min(s->progress.h, vp.h));
             render_rect(layer_base + 5, bar_r,
-                    (struct render_rect_opts) { .fill = s->progress_fg });
+                    (struct render_rect_opts) { .fill = s->progress.fg });
         }
     }
 
     ui_scroll_render(&grid->scroll);
     if (ui_widget_active(&grid->w) && ui_focus_element() == &grid->w) {
-        struct rgba focus = rgba_is_nil(s->border_focus) ? ui_st.border.focus : s->border_focus;
+        struct rgba focus = rgba_is_nil(s->border.focus) ? ui_st.border.focus : s->border.focus;
         render_rect(layer_base + 5, grid->w.r, (struct render_rect_opts) {
             .stroke = focus,
             .stroke_width = 1.0f,

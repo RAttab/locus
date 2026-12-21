@@ -25,7 +25,7 @@ static void t_tree_add_and_query(void)
 
     expect(!ui_tree_at(&tree, root)->leaf);
     expect(!ui_tree_at(&tree, root)->open);
-    expect_eq(ui_tree_at(&tree, root)->icon, icon_folder);
+    expect_eq(ui_tree_at(&tree, root)->icon.id, icon_folder);
     expect(ui_tree_at(&tree, child)->leaf);
     expect_eq(ui_tree_at(&tree, child)->depth, 1);
     expect_eq(ui_tree_user(&tree, 20), child);
@@ -696,8 +696,8 @@ static void t_tree_clickable_icon(void)
     ev_inject_reset();
 
     // Hovering a clickable muted icon + right-aligned meta renders cleanly.
-    tree.nodes.v[1].icon = icon_eye_off;
-    tree.nodes.v[1].icon_muted = true;
+    tree.nodes.v[1].icon.id = icon_eye_off;
+    tree.nodes.v[1].icon.muted = true;
     strbuf_set_cstr(&tree.nodes.v[1].meta, "2.5");
     tree.nodes.v[0].icon_right = icon_printer_off;
     ev_inject_mouse(make_pos(icon_cx, vp_y + row_h + row_h / 2), true);

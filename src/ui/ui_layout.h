@@ -79,17 +79,13 @@ struct ui_node
     bool visible;
     bool owned;
 
-    const char *id;
-    const char *swatch_id;
-    const char *popover_id;
     const char *prefix;
-
     struct
     {
         const char *id;
         const char *swatch;
         const char *popover;
-    } mounted;
+    } local, mounted;
 
     struct
     {
@@ -135,8 +131,7 @@ struct ui_node
 struct ui_layout_tree
 {
     arr(struct ui_node) nodes;
-    struct ui_str_slab *id_slabs;
-    struct ui_str_slab *mount_slabs;
+    struct { struct ui_str_slab *id, *mount; } slabs;
     ui_node root;
     struct rect area;
     bool dirty;

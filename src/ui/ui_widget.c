@@ -272,7 +272,7 @@ void ui_widget_render_icon_text(render_layer layer, struct ui_icon_text_opts opt
 {
     if (opts.box.w <= 0 || opts.box.h <= 0) return;
 
-    bool has_icon = icon_valid(opts.icon) && opts.icon_px > 0;
+    bool has_icon = icon_valid(opts.icon.id) && opts.icon.px > 0;
     bool has_text = opts.text.len > 0;
     if (!has_icon && !has_text) return;
 
@@ -282,7 +282,7 @@ void ui_widget_render_icon_text(render_layer layer, struct ui_icon_text_opts opt
     unit text_w = has_text ? font_measure(opts.font, opts.text).w : 0;
     unit line_h = has_text ? font_metrics(opts.font).line_h : 0;
     unit gap = (has_icon && has_text) ? opts.gap : 0;
-    unit content_w = (has_icon ? opts.icon_px : 0) + gap + text_w;
+    unit content_w = (has_icon ? opts.icon.px : 0) + gap + text_w;
 
     unit x = inner.x;
     if (opts.align == ui_align_center)
@@ -291,14 +291,14 @@ void ui_widget_render_icon_text(render_layer layer, struct ui_icon_text_opts opt
         x = inner.x + locus_max(inner.w - content_w, (unit) 0);
 
     bool clipped = (content_w > inner.w) ||
-                   (has_icon && opts.icon_px > inner.h) ||
+                   (has_icon && opts.icon.px > inner.h) ||
                    (has_text && line_h > inner.h);
     if (clipped) render_clip_push(inner);
 
     if (has_icon) {
         ui_widget_render_icon(
-                layer, opts.icon, opts.icon_style, inner, x, opts.icon_px, opts.icon_tint);
-        x += opts.icon_px + gap;
+                layer, opts.icon.id, opts.icon.style, inner, x, opts.icon.px, opts.icon.tint);
+        x += opts.icon.px + gap;
     }
     if (has_text) {
         unit ty = inner.y + (inner.h - line_h) / 2;
@@ -328,44 +328,44 @@ void ui_widget_render_row(
     unit icon_px = ui_widget_row_icon_px(opts.row.h);
     unit right_x = opts.row.x + opts.row.w - opts.pad_x;
     unit icon_rx = 0;
-    if ((icon_valid(opts.icon_right) || opts.reserve_icon_right) &&
+    if ((icon_valid(opts.icon_right.id) || opts.icon_right.reserve) &&
         ui_widget_row_right_icon_x(opts.row, opts.pad_x, opts.text_x, icon_px, &icon_rx))
     {
-        if (icon_valid(opts.icon_right)) {
+        if (icon_valid(opts.icon_right.id)) {
             ui_widget_render_icon(
-                    layer_fg, opts.icon_right, opts.icon_right_style,
-                    opts.row, icon_rx, icon_px, opts.icon_right_tint);
+                    layer_fg, opts.icon_right.id, opts.icon_right.style,
+                    opts.row, icon_rx, icon_px, opts.icon_right.tint);
         }
         right_x = icon_rx - ui_gap_sm;
     }
 
-    if (icon_valid(opts.badge) && icon_px > 0 && right_x - icon_px >= opts.text_x) {
+    if (icon_valid(opts.badge.id) && icon_px > 0 && right_x - icon_px >= opts.text_x) {
         unit bx = right_x - icon_px;
-        struct rgba btint = rgba_is_nil(opts.badge_tint) ? opts.fg : opts.badge_tint;
+        struct rgba btint = rgba_is_nil(opts.badge.tint) ? opts.fg : opts.badge.tint;
         ui_widget_render_icon(
-                layer_fg, opts.badge, icon_style_outline,
+                layer_fg, opts.badge.id, icon_style_outline,
                 opts.row, bx, icon_px, btint);
         right_x = bx - ui_gap_sm;
     }
 
     unit tx = opts.text_x;
-    if (icon_valid(opts.icon) && icon_px > 0 && tx + icon_px <= right_x) {
+    if (icon_valid(opts.icon.id) && icon_px > 0 && tx + icon_px <= right_x) {
         ui_widget_render_icon(
-                layer_fg, opts.icon, icon_style_outline,
-                opts.row, tx, icon_px, opts.icon_tint);
+                layer_fg, opts.icon.id, icon_style_outline,
+                opts.row, tx, icon_px, opts.icon.tint);
         tx += icon_px + ui_gap_sm;
     }
 
-    if (opts.text_right.len && right_x > tx) {
-        struct font_spec rfont = opts.text_right_font.px > 0 ? opts.text_right_font : opts.font;
-        struct rgba rfg = rgba_is_nil(opts.text_right_fg) ? opts.fg : opts.text_right_fg;
-        unit rw = font_measure(rfont, opts.text_right).w;
+    if (opts.text_right.str.len && right_x > tx) {
+        struct font_spec rfont = opts.text_right.font.px > 0 ? opts.text_right.font : opts.font;
+        struct rgba rfg = rgba_is_nil(opts.text_right.fg) ? opts.fg : opts.text_right.fg;
+        unit rw = font_measure(rfont, opts.text_right.str).w;
         if (rw > 0 && tx + ui_gap_md + rw <= right_x) {
             unit rx = right_x - rw;
             ui_widget_render_text_clipped(
                     layer_fg, rfont,
                     make_rect(rx, opts.row.y, rw, opts.row.h),
-                    opts.text_right, rfg);
+                    opts.text_right.str, rfg);
             right_x = rx - ui_gap_md;
         }
     }
@@ -383,17 +383,17 @@ void ui_widget_render_preview(
 {
     if (opts.box.w <= 0 || opts.box.h <= 0) return;
 
-    if (opts.checker) {
-        unit base = opts.checker_sz > 0 ? opts.checker_sz : ui_st.tile_grid.checker_sz;
-        struct rgba a = rgba_is_nil(opts.checker_a) ? ui_st.tile_grid.checker_a : opts.checker_a;
-        struct rgba b = rgba_is_nil(opts.checker_b) ? ui_st.tile_grid.checker_b : opts.checker_b;
+    if (opts.checker.on) {
+        unit base = opts.checker.sz > 0 ? opts.checker.sz : ui_st.tile_grid.checker.sz;
+        struct rgba a = rgba_is_nil(opts.checker.a) ? ui_st.tile_grid.checker.a : opts.checker.a;
+        struct rgba b = rgba_is_nil(opts.checker.b) ? ui_st.tile_grid.checker.b : opts.checker.b;
         double area_cell = ceil(sqrt(((double) opts.box.w * (double) opts.box.h) / 64.0));
         unit cell = locus_max(base, (unit) area_cell);
         ui_widget_render_checker(layer_bg, opts.box, cell, a, b);
     }
 
     if (opts.tex) {
-        struct rect dst = ui_rect_fit_center(opts.box, opts.src_w, opts.src_h);
+        struct rect dst = ui_rect_fit_center(opts.box, opts.src.w, opts.src.h);
         struct uv uv = uv_is_nil(opts.uv) ? uv_top_down() : opts.uv;
         render_tex(layer_fg, opts.tex, dst, (struct render_tex_opts) {
             .tint = rgba_white(),
@@ -402,10 +402,10 @@ void ui_widget_render_preview(
         return;
     }
 
-    if (icon_valid(opts.placeholder)) {
+    if (icon_valid(opts.placeholder.icon)) {
         unit min_side = locus_min(opts.box.w, opts.box.h);
-        unit icon_px = opts.placeholder_px > 0
-            ? opts.placeholder_px
+        unit icon_px = opts.placeholder.px > 0
+            ? opts.placeholder.px
             : locus_bound(min_side / 2, (unit) 12, (unit) 32);
         icon_px = locus_min(icon_px, min_side);
         if (icon_px <= 0) return;
@@ -414,8 +414,8 @@ void ui_widget_render_preview(
                 opts.box.x + (opts.box.w - icon_px) / 2,
                 opts.box.y + (opts.box.h - icon_px) / 2,
                 icon_px, icon_px);
-        render_icon(layer_fg, opts.placeholder, ir, (struct render_icon_opts) {
-            .tint = icon_is_color(opts.placeholder) ? rgba_nil() : opts.placeholder_fg,
+        render_icon(layer_fg, opts.placeholder.icon, ir, (struct render_icon_opts) {
+            .tint = icon_is_color(opts.placeholder.icon) ? rgba_nil() : opts.placeholder.fg,
         });
     }
 }

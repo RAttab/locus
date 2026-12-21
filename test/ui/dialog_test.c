@@ -67,7 +67,7 @@ static void t_dialog_buttons_close_escape_and_return(void)
     ui_dialog_open(d);
     ev_inject_key(ev_key_tab, ev_state_down, ev_mods_nil);
     ui_overlay_event();
-    expect_eq(ui_focus_element(), &d->btns[0].btn.w);
+    expect_eq(ui_focus_element(), &d->btns.v[0].btn.w);
     ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
     ui_overlay_event();
     expect(!ui_dialog_is_open(d));
@@ -101,8 +101,8 @@ static void t_dialog_presets_and_edge_cases(void)
     // Danger preset uses danger style for OK button and returns ui_dialog_ok.
     struct ui_dialog *danger = ui_dialog_alloc_danger("Delete", "Remove item?", "Delete");
     require_not_null(danger);
-    expect_eq(danger->btns_len, 2);
-    expect_eq(danger->btns[1].btn.s, &ui_st.button.danger);
+    expect_eq(danger->btns.len, 2);
+    expect_eq(danger->btns.v[1].btn.s, &ui_st.button.danger);
     ui_dialog_open(danger);
     ui_test_overlay_click(ui_dialog_btn_rect(danger, ui_dialog_ok));
     expect_eq(ui_dialog_event(danger), ui_dialog_ok);
@@ -129,11 +129,11 @@ static void t_dialog_presets_and_edge_cases(void)
     // Null message + empty btns defaults to [OK]; disabled submit ignores Return.
     struct ui_dialog *bare = ui_dialog_alloc(.title = "Bare", .closable = false);
     require_not_null(bare);
-    expect_eq(bare->btns_len, 1);
+    expect_eq(bare->btns.len, 1);
     ui_dialog_open(bare);
     expect_null(ui_layout_find_id(ui_dialog_layout(bare), str_lit("message")));
     expect(rect_is_nil(ui_panel_close_rect(ui_dialog_panel(bare))));
-    ui_widget_disabled(&bare->btns[0].btn, true);
+    ui_widget_disabled(&bare->btns.v[0].btn, true);
     ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
     ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
     ev_inject_key(ev_key_escape, ev_state_down, ev_mods_shift);
@@ -143,7 +143,7 @@ static void t_dialog_presets_and_edge_cases(void)
     expect_eq(ui_dialog_event(bare), ui_dialog_none);
 
     // Re-enabling submit allows clicking OK, and free while open / nullptr cleans up.
-    ui_widget_disabled(&bare->btns[0].btn, false);
+    ui_widget_disabled(&bare->btns.v[0].btn, false);
     ui_test_overlay_click(ui_dialog_btn_rect(bare, ui_dialog_ok));
     expect_eq(ui_dialog_event(bare), ui_dialog_ok);
     ui_dialog_open(bare);
@@ -195,19 +195,19 @@ static void t_dialog_blocks_background_and_traps_focus(void)
     ev_inject_key(ev_key_tab, ev_state_down, ev_mods_nil);
     ui_overlay_event();
     expect_eq(ui_focus_panel(), ui_dialog_panel(d));
-    expect_eq(ui_focus_element(), &d->btns[0].btn.w);
+    expect_eq(ui_focus_element(), &d->btns.v[0].btn.w);
 
     ev_inject_key(ev_key_tab, ev_state_down, ev_mods_nil);
     ui_overlay_event();
-    expect_eq(ui_focus_element(), &d->btns[1].btn.w);
+    expect_eq(ui_focus_element(), &d->btns.v[1].btn.w);
 
     ev_inject_key(ev_key_tab, ev_state_down, ev_mods_nil);
     ui_overlay_event();
-    expect_eq(ui_focus_element(), &d->btns[0].btn.w);
+    expect_eq(ui_focus_element(), &d->btns.v[0].btn.w);
 
     ev_inject_key(ev_key_tab, ev_state_down, ev_mods_shift);
     ui_overlay_event();
-    expect_eq(ui_focus_element(), &d->btns[1].btn.w);
+    expect_eq(ui_focus_element(), &d->btns.v[1].btn.w);
 
     // Closing dialog restores previous panel and element focus.
     ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
@@ -242,7 +242,7 @@ static void t_dialog_nested(void)
             .closable = true);
     require_not_null(d1);
     ui_dialog_open(d1);
-    ui_focus_acquire(ui_dialog_panel(d1), &d1->btns[1].btn.w);
+    ui_focus_acquire(ui_dialog_panel(d1), &d1->btns.v[1].btn.w);
 
     struct ui_dialog *d2 = ui_dialog_alloc_confirm("Nested", "Overwrite?", "Overwrite");
     require_not_null(d2);
@@ -263,7 +263,7 @@ static void t_dialog_nested(void)
     expect_eq(ui_dialog_event(d2), ui_dialog_ok);
     expect(ui_dialog_is_open(d1));
     expect_eq(ui_focus_panel(), ui_dialog_panel(d1));
-    expect_eq(ui_focus_element(), &d1->btns[1].btn.w);
+    expect_eq(ui_focus_element(), &d1->btns.v[1].btn.w);
 
     ui_test_overlay_click(ui_dialog_btn_rect(d1, ui_dialog_ok));
     expect(!ui_dialog_is_open(d1));

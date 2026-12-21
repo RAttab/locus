@@ -234,11 +234,11 @@ static void chrome_rail_apply_compact(struct chrome_rail *rail, unit btn_h, unit
         unit icon_px = (btn_h < 24) ? ui_icon_sm : ui_icon_md;
         for (size_t i = 0; i < chrome_rail_btn_count; ++i)
             ui_node_set_h(tree, rail->btn_nodes[i], ui_px(btn_h));
-        rail->ui.menu.icon_px = icon_px;
+        rail->ui.menu.icon.px = icon_px;
         for (size_t i = 0; i < session_tool_len; ++i)
-            rail->ui.tools[i].icon_px = icon_px;
+            rail->ui.tools[i].icon.px = icon_px;
         for (size_t i = 0; i < chrome_rail_drawer_len; ++i)
-            rail->ui.drawers[i].icon_px = icon_px;
+            rail->ui.drawers[i].icon.px = icon_px;
         rail->cur_btn_h = btn_h;
     }
 }

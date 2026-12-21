@@ -360,7 +360,7 @@ static void ui_scroll_render_thumb(
     struct rect thumb = ui_scroll_thumb_rect(scroll, axis);
     bool active = (scroll->drag.axis == axis) || (hover && rect_contains(thumb, cursor));
     render_rect(layer, thumb, (struct render_rect_opts) {
-        .fill = active ? scroll->s->thumb_hover : scroll->s->thumb,
+        .fill = active ? scroll->s->thumb.hover : scroll->s->thumb.idle,
         .radius = scroll->s->radius,
     });
 }

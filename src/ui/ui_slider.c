@@ -410,7 +410,7 @@ static void ui_slider_render_fill(
     unit fill_w = (unit) lround((double) sl->w.w * t);
     if (fill_w <= 0) return;
 
-    struct rgba fill = sl->w.disabled ? sl->s->disabled_fill : sl->s->fill;
+    struct rgba fill = sl->w.disabled ? sl->s->disabled.fill : sl->s->fill.bg;
     render_clip_push(sl->w.r);
     render_rect(layer_fill, make_rect(sl->w.x, sl->w.y, fill_w, sl->w.h),
             (struct render_rect_opts) {
@@ -421,7 +421,7 @@ static void ui_slider_render_fill(
         render_rect(layer_edge,
                 make_rect(sl->w.x + 1, sl->w.y + sl->w.h - 2,
                         locus_min(fill_w, sl->w.w - 2), 2),
-                (struct render_rect_opts) { .fill = sl->s->fill_edge });
+                (struct render_rect_opts) { .fill = sl->s->fill.edge });
     }
     render_clip_pop();
 }
@@ -437,8 +437,8 @@ static void ui_slider_render_text(const struct ui_slider *sl, render_layer layer
     size_t len = ui_slider_fmt(sl, buf, sizeof(buf));
     struct str val_str = make_str(buf, len);
 
-    struct rgba fg = sl->w.disabled ? sl->s->disabled_fg : sl->s->fg;
-    struct rgba unit_fg = sl->w.disabled ? sl->s->disabled_fg : sl->s->unit_fg;
+    struct rgba fg = sl->w.disabled ? sl->s->disabled.fg : sl->s->fg;
+    struct rgba unit_fg = sl->w.disabled ? sl->s->disabled.fg : sl->s->unit.fg;
     bool has_unit = (sl->unit && sl->unit[0] != '\0');
     struct str unit_str = has_unit ? make_str_cstr(sl->unit) : str_nil();
 
@@ -454,12 +454,12 @@ static void ui_slider_render_text(const struct ui_slider *sl, render_layer layer
             (struct render_text_opts) { .fg = fg });
 
     if (has_unit) {
-        unit unit_w = font_measure(sl->s->unit_font, unit_str).w;
-        unit unit_h = font_metrics(sl->s->unit_font).line_h;
+        unit unit_w = font_measure(sl->s->unit.font, unit_str).w;
+        unit unit_h = font_metrics(sl->s->unit.font).line_h;
         unit unit_x = inner.x + inner.w - unit_w;
         unit unit_y = sl->w.y + (sl->w.h - unit_h) / 2;
         if (unit_x >= inner.x + val_w + ui_gap_sm) {
-            render_text(layer_fg, sl->s->unit_font, make_pos(unit_x, unit_y), unit_str,
+            render_text(layer_fg, sl->s->unit.font, make_pos(unit_x, unit_y), unit_str,
                     (struct render_text_opts) { .fg = unit_fg });
         }
     }
@@ -487,10 +487,10 @@ void ui_slider_render(struct ui_slider *sl)
     if (hover || ui_capture_is(&sl->w))
         engine_set_cursor(engine_cursor_hresize);
 
-    struct rgba bg = sl->w.disabled ? sl->s->disabled_bg : sl->s->bg;
+    struct rgba bg = sl->w.disabled ? sl->s->disabled.bg : sl->s->bg;
     struct rgba border = sl->w.disabled
-        ? sl->s->border
-        : (focused ? sl->s->border_focus : (hover ? sl->s->border_hover : sl->s->border));
+        ? sl->s->border.idle
+        : (focused ? sl->s->border.focus : (hover ? sl->s->border.hover : sl->s->border.idle));
 
     const render_layer layer_bg = render_layer_push(4);
     render_rect(layer_bg, sl->w.r, (struct render_rect_opts) {

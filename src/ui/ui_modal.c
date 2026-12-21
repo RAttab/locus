@@ -19,9 +19,9 @@ static struct rect ui_modal_center_rect(const struct ui_modal *m)
 {
     struct rect area = engine_area();
     unit w = ui_modal_clamp_axis(
-            m->panel->w.size.w, area.w, m->s->min_w, m->s->max_margin);
+            m->panel->w.size.w, area.w, m->s->min_size.w, m->s->max_margin);
     unit h = ui_modal_clamp_axis(
-            m->panel->w.size.h, area.h, m->s->min_h, m->s->max_margin);
+            m->panel->w.size.h, area.h, m->s->min_size.h, m->s->max_margin);
     return make_rect(area.x + (area.w - w) / 2, area.y + (area.h - h) / 2, w, h);
 }
 
@@ -125,8 +125,8 @@ struct ui_modal ui_modal_new(struct ui_modal_opts opts)
         ui_panel_set_resizable(panel, (struct ui_panel_resize_opts) {
             .edges = ui_panel_edge_all,
             .min = make_dim(
-                    opts.min_size.w > 0 ? opts.min_size.w : s->min_w,
-                    opts.min_size.h > 0 ? opts.min_size.h : s->min_h),
+                    opts.min_size.w > 0 ? opts.min_size.w : s->min_size.w,
+                    opts.min_size.h > 0 ? opts.min_size.h : s->min_size.h),
         });
     }
     ui_panel_hide(panel);

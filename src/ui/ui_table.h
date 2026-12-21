@@ -71,12 +71,18 @@ struct ui_table
     const struct ui_table_style *s;
     unit row_h, header_h;
 
-    struct ui_table_col cols[ui_table_col_cap];
-    size_t cols_len;
+    struct
+    {
+        struct ui_table_col v[ui_table_col_cap];
+        size_t len;
+    } cols;
 
-    size_t sort_col;
-    enum ui_table_sort_dir sort_dir;
-    bool sort_changed;
+    struct
+    {
+        size_t col;
+        enum ui_table_sort_dir dir;
+        bool changed;
+    } sort;
 
     struct ui_scroll scroll;
     arr(struct ui_table_row) rows;

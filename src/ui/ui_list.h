@@ -15,8 +15,7 @@ struct ui_list_entry
     struct strbuf str;
     uint64_t user;
     enum icon_id icon;
-    enum icon_id icon_right;
-    bool icon_right_accent;
+    struct { enum icon_id id; bool accent; } icon_right;
     bool disabled;
 };
 

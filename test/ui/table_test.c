@@ -57,7 +57,7 @@ static void t_table_add_clear_and_pool(void)
             .sort_dir = ui_table_sort_asc);
     expect(t.w.tabbable);
     expect_eq(t.row_h, ui_st.table.row_h);
-    expect_eq(t.header_h, ui_st.table.header_h);
+    expect_eq(t.header_h, ui_st.table.header.h);
     expect_eq(ui_table_sort_col(&t), 0U);
     expect_eq(ui_table_sort_dir(&t), ui_table_sort_asc);
 
@@ -260,7 +260,7 @@ static void table_fuzz_check_invariants(
 {
     const struct ui_table *t = &s->table;
     test_scope_push(loc, "rows=%zu cols=%zu sel=%lu sort=(%zu,%u)",
-                    t->rows.len, t->cols_len, t->selected, t->sort_col, t->sort_dir);
+                    t->rows.len, t->cols.len, t->selected, t->sort.col, t->sort.dir);
 
     ui_test_check_globals(loc);
 
@@ -278,10 +278,10 @@ static void table_fuzz_check_invariants(
         expect(!table_fuzz_is_disabled(s, t->selected));
     }
 
-    if (t->sort_dir == ui_table_sort_none)
-        expect_eq(t->sort_col, SIZE_MAX);
+    if (t->sort.dir == ui_table_sort_none)
+        expect_eq(t->sort.col, SIZE_MAX);
     else
-        expect_lt(t->sort_col, t->cols_len);
+        expect_lt(t->sort.col, t->cols.len);
 
     expect_eq(t->rows.len, s->shadow_len);
     size_t n = locus_min(t->rows.len, s->shadow_len);
@@ -315,7 +315,7 @@ static void table_fuzz_add_one(struct test_fuzz *fz, struct table_fuzz_state *s)
         ? ui_table_add_opts(&s->table, id, opts)
         : ui_table_add(&s->table, id);
 
-    for (size_t c = 0; c < s->table.cols_len; ++c) {
+    for (size_t c = 0; c < s->table.cols.len; ++c) {
         char buf[28] = {0};
         if (test_fuzz_chance(fz, 3, 4))
             test_fuzz_utf8(fz, buf, sizeof(buf), false);
@@ -369,7 +369,7 @@ static void table_fuzz_op_click(struct test_fuzz *fz, struct table_fuzz_state *s
     bool hit_hdr = false;
     size_t hdr_col = 0;
     if (test_fuzz_chance(fz, 1, 3)) {
-        hdr_col = test_fuzz_index(fz, t->cols_len);
+        hdr_col = test_fuzz_index(fz, t->cols.len);
         struct rect hr = ui_table_header_rect(t, hdr_col);
         if (!rect_is_nil(hr)) {
             p = ui_test_rect_mid(hr);
@@ -404,7 +404,7 @@ static void table_fuzz_op_click(struct test_fuzz *fz, struct table_fuzz_state *s
 
     if (hit_hdr) {
         expect_eq(ev, 0U);
-        if (t->cols[hdr_col].sortable) {
+        if (t->cols.v[hdr_col].sortable) {
             expect(ui_table_sort_changed(t));
             expect_eq(ui_table_sort_col(t), hdr_col);
             if (prev_col == hdr_col && prev_dir == ui_table_sort_asc)
@@ -513,7 +513,7 @@ static void table_fuzz_op_scroll_and_mutate(struct test_fuzz *fz, struct table_f
         break;
     }
     case 5: {
-        size_t col = test_fuzz_range(fz, 0, s->table.cols_len);
+        size_t col = test_fuzz_range(fz, 0, s->table.cols.len);
         enum ui_table_sort_dir dir = (enum ui_table_sort_dir) test_fuzz_range(fz, 0, 2);
         ui_table_set_sort(&s->table, col, dir);
         break;

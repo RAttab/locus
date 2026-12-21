@@ -69,10 +69,8 @@ struct ui_tile_grid
     bool show_labels;
 
     uint64_t selected;
-    uint64_t hovered;
-    struct rect hovered_rect;
-    uint64_t context_id;
-    uint64_t context_press_id;
+    struct { uint64_t id; struct rect rect; } hover;
+    struct { uint64_t id, press_id; } context;
     float load_progress; // < 0: hidden; 0..1: thin top-edge background loading bar
     bool clicked;
     bool activated;

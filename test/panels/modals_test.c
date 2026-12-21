@@ -52,7 +52,7 @@ static void t_modals_new_map(void)
     panels_test_click_elem(test_loc_here(), chrome_view_rail, "menu_btn");
     struct rect menu_r = chrome_elem_rect(chrome_view_rail, str_lit("menu"));
     require(expect_gt(menu_r.w, 0));
-    modals_click_pos(make_pos(menu_r.x + menu_r.w / 2, menu_r.y + ui_st.menu.pad.h + ui_st.menu.row_h / 2));
+    modals_click_pos(make_pos(menu_r.x + menu_r.w / 2, menu_r.y + ui_st.menu.pad.h + ui_st.menu.row.h / 2));
     require(expect(!rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("modal")))));
 
     struct ui_panel *mp = ui_focus_panel();
@@ -97,7 +97,7 @@ static void t_modals_new_map(void)
     panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_preset");
     struct rect dd_r = chrome_elem_rect(chrome_view_new_map, str_lit("menu"));
     require(expect_gt(dd_r.w, 0));
-    unit y_dungeon = dd_r.y + ui_st.menu.pad.h + 12 * ui_st.menu.row_h + ui_st.menu.row_h / 2;
+    unit y_dungeon = dd_r.y + ui_st.menu.pad.h + 12 * ui_st.menu.row.h + ui_st.menu.row.h / 2;
     modals_click_pos(make_pos(dd_r.x + dd_r.w / 2, y_dungeon));
     expect_str_eq(strbuf_cstr(&in_w->buf), "48");
     expect_str_eq(strbuf_cstr(&in_h->buf), "32");
@@ -188,8 +188,8 @@ static void t_modals_prefs(void)
     panels_test_click_elem(test_loc_here(), chrome_view_rail, "menu_btn");
     struct rect menu_r = chrome_elem_rect(chrome_view_rail, str_lit("menu"));
     require(expect_gt(menu_r.w, 0));
-    unit y_prefs = menu_r.y + ui_st.menu.pad.h + 5 * ui_st.menu.row_h + 2 * ui_st.menu.sep_h +
-                   ui_st.menu.row_h / 2;
+    unit y_prefs = menu_r.y + ui_st.menu.pad.h + 5 * ui_st.menu.row.h + 2 * ui_st.menu.sep.h +
+                   ui_st.menu.row.h / 2;
     modals_click_pos(make_pos(menu_r.x + menu_r.w / 2, y_prefs));
     require(expect(!rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("modal")))));
     require(expect(!rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("prefs_units_metric")))));
@@ -436,7 +436,7 @@ static void t_modals_prefs(void)
     panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_paper");
     struct rect pmr = chrome_elem_rect(chrome_view_new_map, str_lit("menu"));
     require(pmr.w > 0 && pmr.h > 0);
-    modals_click_pos(make_pos(pmr.x + pmr.w / 2, pmr.y + ui_st.menu.pad.h + ui_st.menu.row_h + ui_st.menu.row_h / 2));
+    modals_click_pos(make_pos(pmr.x + pmr.w / 2, pmr.y + ui_st.menu.pad.h + ui_st.menu.row.h + ui_st.menu.row.h / 2));
     struct ui_input *nm_m = (struct ui_input *) ui_layout_find_id(&nmp->layout, str_lit("new_map_margin"));
     require_not_null(nm_m);
     double mval = 0.0;

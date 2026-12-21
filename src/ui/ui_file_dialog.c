@@ -36,9 +36,9 @@ static struct str ui_file_dialog_cwd_join(struct ui_file_dialog *fd, struct str 
 
 static void ui_file_dialog_close_suboverlays(struct ui_file_dialog *fd)
 {
-    if (fd->overwrite) ui_dialog_close(fd->overwrite);
-    fd->awaiting_overwrite = false;
-    if (ui_menu_is_open(&fd->filter))
+    if (fd->overwrite.dlg) ui_dialog_close(fd->overwrite.dlg);
+    fd->overwrite.awaiting = false;
+    if (ui_menu_is_open(&fd->filter.dd))
         ui_menu_close_popup();
 }
 
@@ -48,14 +48,14 @@ static void ui_file_dialog_init_filters(
     if (!opts->filters || !opts->filters_len) return;
     for (size_t i = 0; i < opts->filters_len; ++i) {
         const struct ui_file_filter *f = &opts->filters[i];
-        struct strbuf *ext = arr_add(&fd->filter_exts);
+        struct strbuf *ext = arr_add(&fd->filter.exts);
         strbuf_set_cstr(ext, f->ext ? f->ext : "");
-        ui_dropdown_add(&fd->filter, (struct ui_dropdown_item) {
+        ui_dropdown_add(&fd->filter.dd, (struct ui_dropdown_item) {
             .id = (uint64_t) (i + 1),
             .text = f->label ? f->label : (f->ext ? f->ext : "All Files (*)"),
         });
     }
-    (void) ui_dropdown_select(&fd->filter, 1);
+    (void) ui_dropdown_select(&fd->filter.dd, 1);
 }
 
 static const struct { const char *title; const char *ok; } ui_file_mode_meta[] = {
@@ -69,8 +69,8 @@ static void ui_file_dialog_build_footer(struct ui_file_dialog *fd)
     ui_row(.w = ui_grow(1), .gap = fd->s->bar_gap, .align = ui_align_center) {
         if (fd->mode != ui_file_folder) {
             ui_item(&fd->filename, .w = ui_grow(1));
-            if (fd->filter_exts.len > 0)
-                ui_item(&fd->filter);
+            if (fd->filter.exts.len > 0)
+                ui_item(&fd->filter.dd);
         }
         else ui_spacer();
         ui_item(&fd->cancel);
@@ -92,14 +92,14 @@ static void ui_file_dialog_build_layout(struct ui_file_dialog *fd)
             }
 
             ui_row(.w = ui_grow(1), .gap = s->bar_gap, .align = ui_align_center,
-                   .hidden = true, .handle = &fd->mkdir_node) {
-                ui_item(&fd->mkdir_in, .w = ui_grow(1));
-                ui_item(&fd->mkdir_ok);
-                ui_item(&fd->mkdir_cancel);
+                   .hidden = true, .handle = &fd->mkdir.node) {
+                ui_item(&fd->mkdir.in, .w = ui_grow(1));
+                ui_item(&fd->mkdir.ok);
+                ui_item(&fd->mkdir.cancel);
             }
 
             ui_row(.w = ui_grow(1), .h = ui_grow(1), .gap = 0, .align = ui_align_stretch) {
-                ui_item(&fd->places, .w = ui_px(fd->places_w), .h = ui_grow(1));
+                ui_item(&fd->places.list, .w = ui_px(fd->places.w), .h = ui_grow(1));
                 ui_item(&fd->split, .h = ui_grow(1));
                 ui_item(&fd->files, .w = ui_grow(1), .h = ui_grow(1));
             }
@@ -112,40 +112,40 @@ static void ui_file_dialog_build_layout(struct ui_file_dialog *fd)
 static bool ui_file_dialog_mkdir_open(const struct ui_file_dialog *fd)
 {
     return fd->modal.panel &&
-        ui_node_is_visible(&fd->modal.panel->layout, fd->mkdir_node);
+        ui_node_is_visible(&fd->modal.panel->layout, fd->mkdir.node);
 }
 
 static void ui_file_dialog_set_mkdir(struct ui_file_dialog *fd, bool open)
 {
-    ui_node_visible(ui_modal_layout(&fd->modal), fd->mkdir_node, open);
+    ui_node_visible(ui_modal_layout(&fd->modal), fd->mkdir.node, open);
     if (ui_modal_is_open(&fd->modal)) {
         struct ui_panel *panel = ui_modal_panel(&fd->modal);
         ui_panel_solve(panel, panel->w.r);
     }
     if (open) {
-        ui_input_clear(&fd->mkdir_in);
-        ui_input_focus(&fd->mkdir_in);
+        ui_input_clear(&fd->mkdir.in);
+        ui_input_focus(&fd->mkdir.in);
     }
 }
 
 static void ui_file_dialog_add_place(
         struct ui_file_dialog *fd, const char *label, struct str path, enum icon_id icon)
 {
-    if (fd->places_len >= ui_file_places_cap) return;
+    if (fd->places.len >= ui_file_places_cap) return;
     if (!path_is_dir(path)) return;
 
-    size_t ix = fd->places_len++;
-    path_normalize(&fd->places_paths[ix], path);
+    size_t ix = fd->places.len++;
+    path_normalize(&fd->places.paths[ix], path);
     struct strbuf *sb = ui_list_add_opts(
-            &fd->places, (uint64_t) (ix + 1),
+            &fd->places.list, (uint64_t) (ix + 1),
             (struct ui_list_add_opts) { .icon = icon });
     strbuf_set_cstr(sb, label);
 }
 
 static void ui_file_dialog_sync_places(struct ui_file_dialog *fd)
 {
-    ui_list_clear(&fd->places);
-    fd->places_len = 0;
+    ui_list_clear(&fd->places.list);
+    fd->places.len = 0;
 
     struct str home = path_home();
     ui_file_dialog_add_place(fd, "Home", home, icon_roof);
@@ -162,10 +162,10 @@ static void ui_file_dialog_sync_places(struct ui_file_dialog *fd)
 
 static void ui_file_dialog_highlight_place(struct ui_file_dialog *fd)
 {
-    ui_list_deselect(&fd->places);
-    for (size_t i = 0; i < fd->places_len; ++i) {
-        if (str_eq(strbuf_str(&fd->places_paths[i]), strbuf_str(&fd->cwd))) {
-            (void) ui_list_select(&fd->places, (uint64_t) (i + 1));
+    ui_list_deselect(&fd->places.list);
+    for (size_t i = 0; i < fd->places.len; ++i) {
+        if (str_eq(strbuf_str(&fd->places.paths[i]), strbuf_str(&fd->cwd))) {
+            (void) ui_list_select(&fd->places.list, (uint64_t) (i + 1));
             break;
         }
     }
@@ -173,10 +173,10 @@ static void ui_file_dialog_highlight_place(struct ui_file_dialog *fd)
 
 static struct str ui_file_dialog_active_ext(const struct ui_file_dialog *fd)
 {
-    if (fd->mode == ui_file_folder || !fd->filter_exts.len) return str_nil();
-    uint64_t sel = ui_dropdown_selected(&fd->filter);
-    if (sel < 1 || sel > fd->filter_exts.len) return str_nil();
-    return strbuf_str(&fd->filter_exts.v[sel - 1]);
+    if (fd->mode == ui_file_folder || !fd->filter.exts.len) return str_nil();
+    uint64_t sel = ui_dropdown_selected(&fd->filter.dd);
+    if (sel < 1 || sel > fd->filter.exts.len) return str_nil();
+    return strbuf_str(&fd->filter.exts.v[sel - 1]);
 }
 
 static const struct ui_table_col ui_file_cols[] = {
@@ -373,21 +373,21 @@ static void ui_file_dialog_init_widgets(
     fd->path = ui_input(.placeholder = "Path", .mono = true, .id = "path");
     fd->new_dir = ui_button(.icon = icon_plus, .tooltip = "New Folder", .id = "new_dir");
     fd->hidden = ui_checkbox(.text = "Hidden", .checked = opts->show_hidden, .id = "hidden");
-    fd->mkdir_in = ui_input(.placeholder = "Folder name", .id = "mkdir_name");
-    fd->mkdir_ok = ui_button(.text = "Create", .variant = ui_btn_primary, .id = "mkdir_create");
-    fd->mkdir_cancel = ui_button(.text = "Cancel", .id = "mkdir_cancel");
-    fd->places = ui_list(.row_h = s->row_h, .id = "places");
+    fd->mkdir.in = ui_input(.placeholder = "Folder name", .id = "mkdir_name");
+    fd->mkdir.ok = ui_button(.text = "Create", .variant = ui_btn_primary, .id = "mkdir_create");
+    fd->mkdir.cancel = ui_button(.text = "Cancel", .id = "mkdir_cancel");
+    fd->places.list = ui_list(.row_h = s->row_h, .id = "places");
     fd->split = ui_splitter(
-            .dir = ui_dir_row, .target = &fd->places_w,
-            .min = s->places_min, .max = s->places_max,
-            .reset_val = s->places_w, .id = "split");
+            .dir = ui_dir_row, .target = &fd->places.w,
+            .min = s->places.min, .max = s->places.max,
+            .reset_val = s->places.w, .id = "split");
     fd->files = ui_table(
             .cols = folder ? ui_file_folder_cols : ui_file_cols,
             .cols_len = folder ? array_len(ui_file_folder_cols) : array_len(ui_file_cols),
             .sort_col = 0, .sort_dir = ui_table_sort_asc,
             .row_h = s->row_h, .id = "files");
     fd->filename = ui_input(.placeholder = "Filename", .value = opts->filename, .id = "filename");
-    fd->filter = ui_dropdown(.id = "filter");
+    fd->filter.dd = ui_dropdown(.id = "filter");
     fd->cancel = ui_button(.text = "Cancel", .id = "cancel");
     fd->ok = ui_button(
             .text = ui_file_mode_meta[opts->mode].ok, .variant = ui_btn_primary, .id = "ok");
@@ -415,8 +415,8 @@ struct ui_file_dialog *ui_file_dialog_alloc_opts(struct ui_file_dialog_opts opts
         .s = s,
         .mode = opts.mode,
         .show_hidden = opts.show_hidden,
-        .mkdir_node = ui_node_nil,
-        .places_w = s->places_w,
+        .mkdir = { .node = ui_node_nil },
+        .places = { .w = s->places.w },
     };
 
     ui_file_dialog_init_widgets(fd, &opts);
@@ -431,7 +431,7 @@ void ui_file_dialog_free(struct ui_file_dialog *fd)
 {
     if (!fd) return;
     ui_file_dialog_close(fd);
-    ui_dialog_free(fd->overwrite);
+    ui_dialog_free(fd->overwrite.dlg);
 
     if (fd->modal.panel)
         ui_layout_tree_clear(&fd->modal.panel->layout);
@@ -441,31 +441,31 @@ void ui_file_dialog_free(struct ui_file_dialog *fd)
     ui_button_free(&fd->new_dir);
     ui_button_free(&fd->ok);
     ui_button_free(&fd->cancel);
-    ui_button_free(&fd->mkdir_ok);
-    ui_button_free(&fd->mkdir_cancel);
+    ui_button_free(&fd->mkdir.ok);
+    ui_button_free(&fd->mkdir.cancel);
     ui_input_free(&fd->path);
     ui_input_free(&fd->filename);
-    ui_input_free(&fd->mkdir_in);
+    ui_input_free(&fd->mkdir.in);
     ui_checkbox_free(&fd->hidden);
     ui_splitter_free(&fd->split);
-    ui_list_free(&fd->places);
+    ui_list_free(&fd->places.list);
     ui_table_free(&fd->files);
-    ui_dropdown_free(&fd->filter);
+    ui_dropdown_free(&fd->filter.dd);
 
     strbuf_free(&fd->init_dir);
     strbuf_free(&fd->cwd);
     strbuf_free(&fd->result_path);
     strbuf_free(&fd->pending_path);
-    strbuf_free(&fd->overwrite_msg);
+    strbuf_free(&fd->overwrite.msg);
 
     dir_entry_arr_free(&fd->entries);
 
-    for (size_t i = 0; i < fd->filter_exts.cap; ++i)
-        strbuf_free(&fd->filter_exts.v[i]);
-    arr_free(&fd->filter_exts);
+    for (size_t i = 0; i < fd->filter.exts.cap; ++i)
+        strbuf_free(&fd->filter.exts.v[i]);
+    arr_free(&fd->filter.exts);
 
     for (size_t i = 0; i < ui_file_places_cap; ++i)
-        strbuf_free(&fd->places_paths[i]);
+        strbuf_free(&fd->places.paths[i]);
 
     mem_free(fd);
 }

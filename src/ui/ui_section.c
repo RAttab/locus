@@ -161,14 +161,16 @@ void ui_section_render(struct ui_section *sec)
         .box = sec->w.r,
         .pad = make_dim(sec->s->pad.w, 0),
         .align = ui_align_start,
-        .icon = sec->open ? icon_chevron_down : icon_chevron_right,
-        .icon_style = icon_style_outline,
-        .icon_px = sec->s->icon_px,
+        .icon = {
+            .id = sec->open ? icon_chevron_down : icon_chevron_right,
+            .style = icon_style_outline,
+            .px = sec->s->icon_px,
+            .tint = icon_fg,
+        },
         .gap = sec->s->gap,
         .font = sec->s->font,
         .text = ui_str_str(&sec->str),
         .fg = fg,
-        .icon_tint = icon_fg,
     });
 
     ui_widget_render_focus(layer_fg, sec, sec->s->radius);

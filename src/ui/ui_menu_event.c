@@ -10,7 +10,7 @@
 
 static void ui_menu_search_sync(void)
 {
-    strbuf_set(&ui_menu.search_prev, strbuf_str(&ui_menu.search.buf));
+    strbuf_set(&ui_menu.search.prev, strbuf_str(&ui_menu.search.in.buf));
     ui_menu_shrink_depth(1);
 
     struct ui_menu_pane *p = &ui_menu.panes.v[0];
@@ -25,7 +25,7 @@ static bool ui_menu_step_key(uint32_t pane_ix, uint16_t key, bool allow_home_end
 {
     struct ui_menu_pane *p = &ui_menu.panes.v[pane_ix];
     struct rect vp = ui_scroll_viewport(&p->scroll);
-    size_t page_rows = (size_t) locus_max(vp.h / ui_menu.s->row_h, (unit) 1);
+    size_t page_rows = (size_t) locus_max(vp.h / ui_menu.s->row.h, (unit) 1);
 
     uint32_t next = ui_menu_nil;
     switch (key)
@@ -54,7 +54,7 @@ static bool ui_menu_step_key(uint32_t pane_ix, uint16_t key, bool allow_home_end
 
 static void ui_menu_search_nav_keys(void)
 {
-    uint32_t pane_ix = ui_menu.open_panes[ui_menu.open_depth - 1];
+    uint32_t pane_ix = ui_menu.open.panes[ui_menu.open.depth - 1];
     ev_foreach_key(ev) {
         if (ev->state == ev_state_up || !ev_mods_eq(ev->mods, ev_mods_nil))
             continue;
@@ -71,14 +71,13 @@ static void ui_menu_search_nav_keys(void)
 static void ui_menu_overlay_dismiss(void *)
 {
     ui_menu_reset_open();
-    ui_menu.result_id = 0;
-    ui_menu.result_owner = nullptr;
+    ui_menu.result = (typeof(ui_menu.result)) {0};
 }
 
 static ssize_t ui_menu_pane_at(struct pos pos)
 {
-    for (size_t d = ui_menu.open_depth; d > 0; --d) {
-        uint32_t pane_ix = ui_menu.open_panes[d - 1];
+    for (size_t d = ui_menu.open.depth; d > 0; --d) {
+        uint32_t pane_ix = ui_menu.open.panes[d - 1];
         if (rect_contains(ui_menu.panes.v[pane_ix].rect, pos))
             return (ssize_t) (d - 1);
     }
@@ -101,29 +100,28 @@ static void ui_menu_activate_item(size_t depth, uint32_t ix)
         return;
     }
 
-    ui_menu.result_id = it->id;
-    ui_menu.result_owner = ui_menu.owner;
+    ui_menu.result = (typeof(ui_menu.result)) { .id = it->id, .owner = ui_menu.owner.ptr };
     ui_menu_close_popup();
 }
 
 static void ui_menu_update_hover(struct pos cursor, ssize_t hit_d)
 {
     if (hit_d < 0) {
-        uint32_t leaf = ui_menu.open_panes[ui_menu.open_depth - 1];
+        uint32_t leaf = ui_menu.open.panes[ui_menu.open.depth - 1];
         ui_menu.panes.v[leaf].hover_ix = ui_menu_nil;
         return;
     }
-    if (ui_menu.searchable && hit_d == 0 && rect_contains(ui_menu.search.w.r, cursor))
+    if (ui_menu.search.enabled && hit_d == 0 && rect_contains(ui_menu.search.in.w.r, cursor))
         return;
 
     size_t d = (size_t) hit_d;
-    uint32_t pane_ix = ui_menu.open_panes[d];
+    uint32_t pane_ix = ui_menu.open.panes[d];
     uint32_t ix = ui_menu_hit_item(pane_ix, cursor);
     ui_menu.panes.v[pane_ix].hover_ix = ix;
 
     if (ix != ui_menu_nil && ui_menu.items.v[ix].kind == ui_menu_item_sub) {
         uint32_t sub_ix = ui_menu.items.v[ix].sub_pane;
-        if (d + 1 >= ui_menu.open_depth || ui_menu.open_panes[d + 1] != sub_ix)
+        if (d + 1 >= ui_menu.open.depth || ui_menu.open.panes[d + 1] != sub_ix)
             (void) ui_menu_open_sub(d, ix, false);
     }
     else if (ix != ui_menu_nil) {
@@ -133,15 +131,15 @@ static void ui_menu_update_hover(struct pos cursor, ssize_t hit_d)
 
 static void ui_menu_event_mouse(void)
 {
-    if (ui_menu.searchable && ui_capture_is(&ui_menu.search.w)) return;
+    if (ui_menu.search.enabled && ui_capture_is(&ui_menu.search.in.w)) return;
 
     struct pos cursor = ev_mouse_pos();
     ssize_t hit_d = ui_menu_pane_at(cursor);
 
     bool scrolled = false;
     bool dragging = false;
-    for (size_t d = ui_menu.open_depth; d > 0; --d) {
-        struct ui_menu_pane *p = &ui_menu.panes.v[ui_menu.open_panes[d - 1]];
+    for (size_t d = ui_menu.open.depth; d > 0; --d) {
+        struct ui_menu_pane *p = &ui_menu.panes.v[ui_menu.open.panes[d - 1]];
         if (!ui_capture_is(&p->scroll.w) && (ssize_t) (d - 1) != hit_d) continue;
         if (ui_scroll_event(&p->scroll)) scrolled = true;
         if (ui_capture_is(&p->scroll.w)) dragging = true;
@@ -154,17 +152,17 @@ static void ui_menu_event_mouse(void)
         ui_menu_update_hover(cursor, hit_d);
 
     ev_foreach_button(ev) {
-        if (!ui_menu.open) break;
+        if (!ui_menu.open.active) break;
         if (ev->button != ev_button_left) continue;
         ssize_t d = ui_menu_pane_at(cursor);
         if (d < 0) continue;
-        if (ui_menu.searchable && d == 0 && rect_contains(ui_menu.search.w.r, cursor))
+        if (ui_menu.search.enabled && d == 0 && rect_contains(ui_menu.search.in.w.r, cursor))
             continue;
 
         ev_consume_button(ev);
         if (ev->state == ev_state_down) {
-            uint32_t ix = ui_menu_hit_item(ui_menu.open_panes[d], cursor);
-            ui_menu.panes.v[ui_menu.open_panes[d]].hover_ix = ix;
+            uint32_t ix = ui_menu_hit_item(ui_menu.open.panes[d], cursor);
+            ui_menu.panes.v[ui_menu.open.panes[d]].hover_ix = ix;
             ui_menu_activate_item((size_t) d, ix);
         }
     }
@@ -186,7 +184,7 @@ static void ui_menu_handle_key(size_t d, uint32_t pane_ix, const struct ev_key *
         break;
     }
     case ev_key_left: {
-        if (ui_menu.open_depth > 1) ui_menu_shrink_depth(ui_menu.open_depth - 1);
+        if (ui_menu.open.depth > 1) ui_menu_shrink_depth(ui_menu.open.depth - 1);
         ev_consume_key(ev);
         break;
     }
@@ -204,25 +202,25 @@ static void ui_menu_handle_key(size_t d, uint32_t pane_ix, const struct ev_key *
 static void ui_menu_event_keys(void)
 {
     ev_foreach_key(ev) {
-        if (!ui_menu.open) break;
+        if (!ui_menu.open.active) break;
         if (ev->state == ev_state_up) continue;
         if (!ev_mods_eq(ev->mods, ev_mods_nil)) continue;
 
-        size_t d = ui_menu.open_depth - 1;
-        ui_menu_handle_key(d, ui_menu.open_panes[d], ev);
+        size_t d = ui_menu.open.depth - 1;
+        ui_menu_handle_key(d, ui_menu.open.panes[d], ev);
     }
 }
 
 static void ui_menu_event_search(void)
 {
     ui_menu_search_nav_keys();
-    bool submitted = ui_input_event(&ui_menu.search);
-    if (!str_eq(strbuf_str(&ui_menu.search.buf), strbuf_str(&ui_menu.search_prev)))
+    bool submitted = ui_input_event(&ui_menu.search.in);
+    if (!str_eq(strbuf_str(&ui_menu.search.in.buf), strbuf_str(&ui_menu.search.prev)))
         ui_menu_search_sync();
 
     if (submitted) {
-        size_t d = ui_menu.open_depth - 1;
-        uint32_t pane_ix = ui_menu.open_panes[d];
+        size_t d = ui_menu.open.depth - 1;
+        uint32_t pane_ix = ui_menu.open.panes[d];
         struct ui_menu_pane *p = &ui_menu.panes.v[pane_ix];
         uint32_t ix = p->hover_ix;
         if (ix == ui_menu_nil || !ui_menu_item_visible(pane_ix, &ui_menu.items.v[ix]) ||
@@ -230,26 +228,26 @@ static void ui_menu_event_search(void)
             ix = ui_menu_step_selectable(pane_ix, ui_menu_nil, 1);
         }
         ui_menu_activate_item(d, ix);
-        if (!ui_menu.open) return;
+        if (!ui_menu.open.active) return;
     }
 
     ui_menu_event_mouse();
-    if (ui_menu.open && ui_menu.searchable && !ui_capture_any() &&
-        ui_focus_element() != &ui_menu.search) {
-        ui_input_focus(&ui_menu.search);
+    if (ui_menu.open.active && ui_menu.search.enabled && !ui_capture_any() &&
+        ui_focus_element() != &ui_menu.search.in) {
+        ui_input_focus(&ui_menu.search.in);
     }
 }
 
 static void ui_menu_overlay_event(void *)
 {
-    if (!ui_menu.open || !ui_menu.open_depth) return;
-    if (ui_menu.searchable) {
+    if (!ui_menu.open.active || !ui_menu.open.depth) return;
+    if (ui_menu.search.enabled) {
         ui_menu_event_search();
         return;
     }
 
     ui_menu_event_mouse();
-    if (ui_menu.open) ui_menu_event_keys();
+    if (ui_menu.open.active) ui_menu_event_keys();
 }
 
 static const struct ui_overlay_ops ui_menu_overlay_ops = {

@@ -59,12 +59,12 @@ static void t_workspace_rail_menu_tools_and_compact(void)
     require(expect_gt(menu_r.w, 0));
     expect_eq(menu_r.x, ui_rail_w);
 
-    unit y_open = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row_h + ui_st.menu.row_h / 2;
+    unit y_open = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row.h + ui_st.menu.row.h / 2;
     chrome_click_pos(make_pos(menu_r.x + menu_r.w / 2, y_open));
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_rail, str_lit("menu"))));
 
-    unit y_sc = menu_r.y + ui_st.menu.pad.h + 6 * ui_st.menu.row_h + 2 * ui_st.menu.sep_h +
-                ui_st.menu.row_h / 2;
+    unit y_sc = menu_r.y + ui_st.menu.pad.h + 6 * ui_st.menu.row.h + 2 * ui_st.menu.sep.h +
+                ui_st.menu.row.h / 2;
     chrome_click_pos(make_pos(menu_r.x + menu_r.w / 2, y_sc));
     expect(rect_is_nil(chrome_elem_rect(chrome_view_rail, str_lit("menu"))));
     expect(chrome_shortcuts_is_open());
@@ -232,8 +232,8 @@ static void t_workspace_status_popovers_hints_log_and_zoom(void)
     chrome_test_click_elem(test_loc_here(), chrome_view_status, "status_zoom");
     struct rect zm = chrome_elem_rect(chrome_view_status, str_lit("menu"));
     require(expect_gt(zm.w, 0));
-    unit y_200 = zm.y + ui_st.menu.pad.h + 4 * ui_st.menu.row_h + ui_st.menu.sep_h +
-                 ui_st.menu.row_h / 2;
+    unit y_200 = zm.y + ui_st.menu.pad.h + 4 * ui_st.menu.row.h + ui_st.menu.sep.h +
+                 ui_st.menu.row.h / 2;
     chrome_click_pos(make_pos(zm.x + zm.w / 2, y_200));
     expect_near(session_zoom(), 2.0, 0.001);
 

@@ -13,9 +13,13 @@ static struct ui_tooltip
     struct strbuf buf;
     struct rect rect;
 
-    struct pos last_cursor;
-    struct rect last_rect;
-    struct strbuf last_text;
+    struct
+    {
+        struct pos cursor;
+        struct rect rect;
+        struct strbuf text;
+    } last;
+
     sys_ts idle_since;
     sys_ts delay;
     bool shown;
@@ -29,7 +33,7 @@ void ui_tooltip_init(void)
 void ui_tooltip_close(void)
 {
     strbuf_free(&ui_tooltip.buf);
-    strbuf_free(&ui_tooltip.last_text);
+    strbuf_free(&ui_tooltip.last.text);
     ui_tooltip = (struct ui_tooltip) { .delay = ui_tooltip_delay_default };
 }
 
@@ -99,8 +103,8 @@ static void ui_tooltip_reset_idle(void)
 {
     ui_tooltip.shown = false;
     ui_tooltip.idle_since = 0;
-    ui_tooltip.last_rect = rect_nil();
-    strbuf_clear(&ui_tooltip.last_text);
+    ui_tooltip.last.rect = rect_nil();
+    strbuf_clear(&ui_tooltip.last.text);
 }
 
 constexpr unit ui_tooltip_move_slop = 4;
@@ -110,19 +114,19 @@ static bool ui_tooltip_ready(struct pos cursor, struct str text)
     sys_ts now = sys_now();
     bool moved = false;
     if (ui_tooltip.idle_since != 0) {
-        unit dx = cursor.x - ui_tooltip.last_cursor.x;
-        unit dy = cursor.y - ui_tooltip.last_cursor.y;
+        unit dx = cursor.x - ui_tooltip.last.cursor.x;
+        unit dy = cursor.y - ui_tooltip.last.cursor.y;
         moved = dx < -ui_tooltip_move_slop || dx > ui_tooltip_move_slop ||
                 dy < -ui_tooltip_move_slop || dy > ui_tooltip_move_slop;
     }
-    bool target_changed = !rect_eq(ui_tooltip.rect, ui_tooltip.last_rect)
-        || !str_eq(text, strbuf_str(&ui_tooltip.last_text));
+    bool target_changed = !rect_eq(ui_tooltip.rect, ui_tooltip.last.rect)
+        || !str_eq(text, strbuf_str(&ui_tooltip.last.text));
     bool active = ui_tooltip_user_active();
 
     if (ui_tooltip.idle_since == 0 || moved || target_changed || active) {
-        ui_tooltip.last_cursor = cursor;
-        ui_tooltip.last_rect = ui_tooltip.rect;
-        strbuf_set(&ui_tooltip.last_text, text);
+        ui_tooltip.last.cursor = cursor;
+        ui_tooltip.last.rect = ui_tooltip.rect;
+        strbuf_set(&ui_tooltip.last.text, text);
         ui_tooltip.idle_since = now;
         ui_tooltip.shown = false;
     }

@@ -65,12 +65,12 @@ static void t_style_defaults(void)
     expect_eq(ui_st.list.row_h, ui_row_h);
     expect_eq(ui_st.tree.row_h, ui_row_h);
     expect_eq(ui_st.tree.indent, 16);
-    expect_gt(ui_st.tile_grid.tile_sz, 0);
-    expect_gt(ui_st.tile_grid.checker_sz, 0);
-    expect(!rgba_is_nil(ui_st.tile_grid.tile_bg));
-    expect(!rgba_is_nil(ui_st.tile_grid.progress_fg));
-    expect(rgba_eq(ui_st.tile_grid_pick.tile_sel, ui_st.pick.bg));
-    expect(rgba_eq(ui_st.tile_grid_pick.tile_sel_border, ui_st.pick.border));
+    expect_gt(ui_st.tile_grid.tile.sz, 0);
+    expect_gt(ui_st.tile_grid.checker.sz, 0);
+    expect(!rgba_is_nil(ui_st.tile_grid.tile.bg));
+    expect(!rgba_is_nil(ui_st.tile_grid.progress.fg));
+    expect(rgba_eq(ui_st.tile_grid_pick.tile.sel, ui_st.pick.bg));
+    expect(rgba_eq(ui_st.tile_grid_pick.tile.sel_border, ui_st.pick.border));
 
     expect(font_spec_eq(ui_st.tabs.font, ui_st.font.small));
     expect(font_spec_eq(ui_st.tabs.bold, ui_st.font.header));
@@ -102,9 +102,9 @@ static void t_style_defaults(void)
 
     expect_eq(ui_st.slider.height, ui_ctrl_h);
     expect(font_spec_eq(ui_st.slider.font, ui_st.font.mono));
-    expect(font_spec_eq(ui_st.slider.unit_font, ui_st.font.mono_sm));
+    expect(font_spec_eq(ui_st.slider.unit.font, ui_st.font.mono_sm));
 
-    expect_eq(ui_st.menu.row_h, ui_row_h);
+    expect_eq(ui_st.menu.row.h, ui_row_h);
     expect(font_spec_eq(ui_st.menu.font, ui_st.font.small));
     expect(font_spec_eq(ui_st.menu.shortcut_font, ui_st.font.mono_sm));
 
@@ -112,15 +112,15 @@ static void t_style_defaults(void)
     expect(font_spec_eq(ui_st.dropdown.font, ui_st.font.base));
 
     expect_eq(ui_st.color.swatch_sz, ui_ctrl_h);
-    expect(!rgba_is_nil(ui_st.color.pop_bg));
+    expect(!rgba_is_nil(ui_st.color.pop.bg));
 
     expect_eq(ui_st.modal.panel.radius, ui_radius_popup);
     expect_gt(ui_st.modal.default_size.w, 0);
-    expect_gt(ui_st.modal.min_w, 0);
+    expect_gt(ui_st.modal.min_size.w, 0);
     expect_gt(ui_st.dialog.confirm_size.w, 0);
     expect_gt(ui_st.dialog.body_gap, 0);
     expect_gt(ui_st.file_dialog.default_size.w, 0);
-    expect_gt(ui_st.file_dialog.places_w, 0);
+    expect_gt(ui_st.file_dialog.places.w, 0);
 
     ui_test_end();
 }

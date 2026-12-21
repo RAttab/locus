@@ -104,7 +104,7 @@ static void t_dropdown_click_and_select(void)
     render_clear();
 
     // Click second item (Inverse Square, id 2).
-    unit row1_y = mr.y + ui_st.menu.pad.h + ui_st.menu.row_h + ui_st.menu.row_h / 2;
+    unit row1_y = mr.y + ui_st.menu.pad.h + ui_st.menu.row.h + ui_st.menu.row.h / 2;
     ev_inject_mouse(make_pos(mr.x + mr.w / 2, row1_y), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_overlay_event();
@@ -216,7 +216,7 @@ static void t_dropdown_tall_scroll_and_checked(void)
     ui_test_check_render_flush(test_loc_here());
 
     // Row above bottom row should be option 64 (auto-scroll placed 65 at bottom).
-    unit row_above_bot = mr.y + mr.h - ui_st.menu.pad.h - ui_st.menu.row_h - ui_st.menu.row_h / 2;
+    unit row_above_bot = mr.y + mr.h - ui_st.menu.pad.h - ui_st.menu.row.h - ui_st.menu.row.h / 2;
     ev_inject_mouse(make_pos(mr.x + 30, row_above_bot), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_overlay_event();
@@ -303,7 +303,7 @@ static void t_dropdown_searchable(void)
     expect(ui_menu_is_open(&dd));
     struct rect mr = ui_menu_rect(0);
     unit list_top = mr.y + ui_st.menu.pad.h + ui_st.input.base.height + ui_gap_xs;
-    ev_inject_mouse(make_pos(mr.x + mr.w / 2, list_top + ui_st.menu.row_h / 2), true);
+    ev_inject_mouse(make_pos(mr.x + mr.w / 2, list_top + ui_st.menu.row.h / 2), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_overlay_event();
     expect(!ui_menu_is_open(nullptr));

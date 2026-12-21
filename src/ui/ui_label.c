@@ -29,8 +29,8 @@ static const struct ui_label_style *ui_label_style_for(enum ui_label_variant v)
 
 static unit ui_label_icon_px(const struct ui_label *label)
 {
-    if (!icon_valid(label->icon)) return 0;
-    return label->icon_px > 0 ? label->icon_px : label->s->icon_px;
+    if (!icon_valid(label->icon.id)) return 0;
+    return label->icon.px > 0 ? label->icon.px : label->s->icon_px;
 }
 
 static struct dim ui_label_intrinsic(const struct ui_label *label)
@@ -87,9 +87,7 @@ struct ui_label ui_label_new(struct ui_label_opts opts)
     struct ui_label label = {
         .s = s,
         .str = str,
-        .icon = opts.icon,
-        .icon_style = opts.icon_style,
-        .icon_px = opts.icon_px,
+        .icon = { .id = opts.icon, .style = opts.icon_style, .px = opts.icon_px },
         .align = opts.align,
     };
 
@@ -125,14 +123,16 @@ void ui_label_render(struct ui_label *label)
     ui_widget_render_icon_text(layer_fg, (struct ui_icon_text_opts) {
         .box = label->w.r,
         .align = label->align,
-        .icon = label->icon,
-        .icon_style = label->icon_style,
-        .icon_px = ui_label_icon_px(label),
+        .icon = {
+            .id = label->icon.id,
+            .style = label->icon.style,
+            .px = ui_label_icon_px(label),
+            .tint = fg,
+        },
         .gap = label->s->gap,
         .font = label->s->font,
         .text = ui_str_str(&label->str),
         .fg = fg,
-        .icon_tint = fg,
     });
 
     render_layer_pop();

@@ -80,11 +80,14 @@ struct ui_dialog
 
     struct
     {
-        struct ui_button btn;
-        enum ui_dialog_res res;
-        bool submit;
-    } btns[ui_dialog_btn_cap];
-    size_t btns_len;
+        struct
+        {
+            struct ui_button btn;
+            enum ui_dialog_res res;
+            bool submit;
+        } v[ui_dialog_btn_cap];
+        size_t len;
+    } btns;
 
     enum ui_dialog_res result;
 };

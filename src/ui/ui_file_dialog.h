@@ -44,34 +44,48 @@ struct ui_file_dialog
     const struct ui_file_dialog_style *s;
     enum ui_file_mode mode;
     bool show_hidden;
-    bool awaiting_overwrite;
     enum ui_dialog_res result;
 
-    struct ui_dialog *overwrite;
-
     struct ui_button up, new_dir, ok, cancel;
-    struct ui_button mkdir_ok, mkdir_cancel;
-    struct ui_input path, filename, mkdir_in;
+    struct ui_input path, filename;
     struct ui_checkbox hidden;
     struct ui_splitter split;
-    struct ui_list places;
     struct ui_table files;
-    struct ui_dropdown filter;
 
-    ui_node mkdir_node;
-    unit places_w;
+    struct
+    {
+        struct ui_dialog *dlg;
+        bool awaiting;
+        struct strbuf msg;
+    } overwrite;
+
+    struct
+    {
+        struct ui_button ok, cancel;
+        struct ui_input in;
+        ui_node node;
+    } mkdir;
+
+    struct
+    {
+        struct ui_list list;
+        unit w;
+        struct strbuf paths[ui_file_places_cap];
+        size_t len;
+    } places;
+
+    struct
+    {
+        struct ui_dropdown dd;
+        arr(struct strbuf) exts;
+    } filter;
 
     struct strbuf init_dir;
     struct strbuf cwd;
     struct strbuf result_path;
     struct strbuf pending_path;
-    struct strbuf overwrite_msg;
 
     dir_entry_arr entries;
-    arr(struct strbuf) filter_exts;
-
-    struct strbuf places_paths[ui_file_places_cap];
-    size_t places_len;
 };
 
 static_assert(offsetof(struct ui_file_dialog, modal) == 0);

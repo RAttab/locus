@@ -225,10 +225,8 @@ static void ui_style_init_text_controls(struct ui_style *s)
         .placeholder = s->fg.muted,
         .bg = s->bg.well,
         .select = s->select.hover,
-        .border = s->border.base,
-        .border_focus = s->border.focus,
-        .disabled_fg = s->fg.disabled,
-        .disabled_bg = s->bg.ctrl_disabled,
+        .border = { .idle = s->border.base, .focus = s->border.focus },
+        .disabled = { .fg = s->fg.disabled, .bg = s->bg.ctrl_disabled },
         .carret = { .fg = s->accent.fg, .blink = ui_carret_blink },
     };
     s->input.mono = s->input.base;
@@ -298,18 +296,20 @@ static void ui_style_init_value_controls(struct ui_style *s)
         .pad = ui_pad_ctrl,
         .radius = ui_radius_ctrl,
         .font = s->font.mono,
-        .unit_font = s->font.mono_sm,
         .fg = s->fg.base,
-        .unit_fg = s->fg.muted,
         .bg = s->bg.well,
-        .fill = s->accent.bg,
-        .fill_edge = s->accent.border,
-        .border = s->border.base,
-        .border_hover = s->border.strong,
-        .border_focus = s->border.focus,
-        .disabled_fg = s->fg.disabled,
-        .disabled_bg = s->bg.ctrl_disabled,
-        .disabled_fill = s->bg.ctrl,
+        .unit = { .font = s->font.mono_sm, .fg = s->fg.muted },
+        .fill = { .bg = s->accent.bg, .edge = s->accent.border },
+        .border = {
+            .idle = s->border.base,
+            .hover = s->border.strong,
+            .focus = s->border.focus,
+        },
+        .disabled = {
+            .fg = s->fg.disabled,
+            .bg = s->bg.ctrl_disabled,
+            .fill = s->bg.ctrl,
+        },
     };
 }
 
@@ -335,21 +335,23 @@ static void ui_style_init_lists(struct ui_style *s)
 
     s->table = (struct ui_table_style) {
         .row_h = ui_row_h,
-        .header_h = ui_bar_h,
         .pad = ui_pad_well,
         .radius = ui_radius_ctrl,
         .row_radius = ui_radius_row,
-        .header_font = s->font.header,
         .mono_font = s->font.mono_sm,
         .bg = s->bg.well,
         .border = s->border.base,
         .sep = s->border.subtle,
-        .header_bg = s->bg.header,
-        .header_hover = s->bg.ctrl_hover,
-        .header_fg = s->fg.muted,
-        .header_active = s->fg.strong,
-        .sort_icon = s->accent.fg,
         .fg_muted = s->fg.muted,
+        .header = {
+            .h = ui_bar_h,
+            .font = s->font.header,
+            .bg = s->bg.header,
+            .hover = s->bg.ctrl_hover,
+            .fg = s->fg.muted,
+            .active = s->fg.strong,
+            .sort_icon = s->accent.fg,
+        },
         .idle = row_idle,
         .hover = row_hover,
         .selected = row_sel,
@@ -374,36 +376,34 @@ static void ui_style_init_lists(struct ui_style *s)
 static void ui_style_init_tile_grid(struct ui_style *s)
 {
     s->tile_grid = (struct ui_tile_grid_style) {
-        .tile_sz = 88,
         .gap = ui_gap_sm,
-        .label_h = 18,
-        .checker_sz = 8,
-        .badge_sz = ui_icon_sm,
-        .progress_h = 2,
         .pad = ui_pad_well,
         .radius = ui_radius_ctrl,
-        .border_w = 1.0f,
         .font = s->font.caption,
         .bg = s->bg.well,
-        .border = s->border.base,
-        .border_focus = s->border.focus,
-        .tile_bg = s->bg.panel,
-        .tile_hover = s->bg.ctrl_hover,
-        .tile_sel = s->select.bg,
-        .tile_border = s->border.base,
-        .tile_sel_border = s->accent.border,
-        .checker_a = s->bg.ctrl,
-        .checker_b = s->bg.well,
-        .label_fg = s->fg.base,
         .placeholder_fg = s->fg.muted,
-        .badge_bg = make_rgba(s->bg.canvas.r, s->bg.canvas.g, s->bg.canvas.b, 0xCC),
-        .progress_fg = s->accent.fg,
+        .border = { .w = 1.0f, .idle = s->border.base, .focus = s->border.focus },
+        .tile = {
+            .sz = 88,
+            .bg = s->bg.panel,
+            .hover = s->bg.ctrl_hover,
+            .sel = s->select.bg,
+            .border = s->border.base,
+            .sel_border = s->accent.border,
+        },
+        .checker = { .sz = 8, .a = s->bg.ctrl, .b = s->bg.well },
+        .label = { .h = 18, .fg = s->fg.base },
+        .badge = {
+            .sz = ui_icon_sm,
+            .bg = make_rgba(s->bg.canvas.r, s->bg.canvas.g, s->bg.canvas.b, 0xCC),
+        },
+        .progress = { .h = 2, .fg = s->accent.fg },
     };
 
     s->tile_grid_pick = s->tile_grid;
-    s->tile_grid_pick.border_focus = s->pick.border;
-    s->tile_grid_pick.tile_sel = s->pick.bg;
-    s->tile_grid_pick.tile_sel_border = s->pick.border;
+    s->tile_grid_pick.border.focus = s->pick.border;
+    s->tile_grid_pick.tile.sel = s->pick.bg;
+    s->tile_grid_pick.tile.sel_border = s->pick.border;
 }
 
 static void ui_style_init_nav(struct ui_style *s)
@@ -460,28 +460,31 @@ static void ui_style_init_nav(struct ui_style *s)
 static void ui_style_init_menus(struct ui_style *s)
 {
     s->menu = (struct ui_menu_style) {
-        .row_h = ui_row_h,
-        .sep_h = 9,
         .icon_px = ui_icon_sm,
         .gap = ui_gap_md,
         .min_w = 120,
         .pad = ui_pad_menu,
-        .row_pad = make_dim(ui_gap_md, 0),
         .radius = ui_radius_popup,
-        .row_radius = ui_radius_row,
         .font = s->font.small,
         .shortcut_font = s->font.mono_sm,
         .bg = s->bg.panel,
         .border = s->border.strong,
-        .sep = s->border.subtle,
-        .fg = s->fg.base,
-        .fg_hover = s->fg.strong,
-        .fg_disabled = s->fg.disabled,
-        .fg_danger = s->status.error,
-        .fg_shortcut = s->fg.muted,
-        .fg_icon = s->fg.muted,
         .check = s->accent.fg,
-        .row_hover = s->select.bg,
+        .row = {
+            .h = ui_row_h,
+            .pad = make_dim(ui_gap_md, 0),
+            .radius = ui_radius_row,
+            .hover = s->select.bg,
+        },
+        .sep = { .h = 9, .color = s->border.subtle },
+        .fg = {
+            .base = s->fg.base,
+            .hover = s->fg.strong,
+            .disabled = s->fg.disabled,
+            .danger = s->status.error,
+            .shortcut = s->fg.muted,
+            .icon = s->fg.muted,
+        },
     };
 
     s->dropdown = (struct ui_dropdown_style) {
@@ -525,26 +528,25 @@ static void ui_style_init_color(struct ui_style *s)
     s->color = (struct ui_color_style) {
         .swatch_sz = ui_ctrl_h,
         .gap = ui_gap_sm,
-        .checker_sz = 6,
-        .pop_sv_w = 220,
-        .pop_sv_h = 150,
-        .pop_bar_h = 14,
-        .pop_preset_sz = 21,
-        .pop_pad = ui_pad_panel,
         .radius = ui_radius_ctrl,
-        .pop_radius = ui_radius_popup,
-        .preset_radius = ui_radius_row,
-        .border = s->border.strong,
-        .border_hover = s->fg.muted,
-        .border_focus = s->border.focus,
-        .pop_bg = s->bg.panel,
-        .pop_border = s->border.strong,
-        .checker_a = s->bg.ctrl,
-        .checker_b = s->bg.well,
-        .slot_empty_bg = s->bg.well,
-        .slot_empty_border = s->border.subtle,
-        .reticle_outer = s->bg.canvas,
-        .reticle_inner = s->fg.strong,
+        .border = {
+            .idle = s->border.strong,
+            .hover = s->fg.muted,
+            .focus = s->border.focus,
+        },
+        .checker = { .sz = 6, .a = s->bg.ctrl, .b = s->bg.well },
+        .pop = {
+            .sv = make_dim(220, 150),
+            .pad = ui_pad_panel,
+            .bar_h = 14,
+            .preset_sz = 21,
+            .radius = ui_radius_popup,
+            .preset_radius = ui_radius_row,
+            .bg = s->bg.panel,
+            .border = s->border.strong,
+        },
+        .slot_empty = { .bg = s->bg.well, .border = s->border.subtle },
+        .reticle = { .outer = s->bg.canvas, .inner = s->fg.strong },
     };
 }
 
@@ -572,8 +574,7 @@ static void ui_style_init_chrome(struct ui_style *s)
 
     s->scroll = (struct ui_scroll_style) {
         .bg = rgba_nil(),
-        .thumb = s->bg.ctrl,
-        .thumb_hover = s->bg.ctrl_hover,
+        .thumb = { .idle = s->bg.ctrl, .hover = s->bg.ctrl_hover },
         .width = ui_scroll_w,
         .min_thumb = 24,
         .pad = 2,
@@ -629,8 +630,7 @@ static void ui_style_init_modal(struct ui_style *s)
     s->modal = (struct ui_modal_style) {
         .panel = s->panel.framed,
         .default_size = make_dim(420, 180),
-        .min_w = 180,
-        .min_h = 90,
+        .min_size = make_dim(180, 90),
         .max_margin = 32,
     };
     s->modal.panel.radius = ui_radius_popup;
@@ -646,9 +646,7 @@ static void ui_style_init_modal(struct ui_style *s)
     s->file_dialog = (struct ui_file_dialog_style) {
         .default_size = make_dim(680, 440),
         .min_size = make_dim(420, 260),
-        .places_w = 140,
-        .places_min = 90,
-        .places_max = 260,
+        .places = { .w = 140, .min = 90, .max = 260 },
         .row_h = ui_row_h,
         .gap = ui_gap_md,
         .bar_gap = ui_gap_sm,

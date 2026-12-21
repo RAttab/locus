@@ -44,9 +44,12 @@ struct ui_button
     const struct ui_button_style *s;
     struct ui_str str;
 
-    enum icon_id icon;
-    enum icon_id icon_active;
-    unit icon_px;
+    struct
+    {
+        enum icon_id idle;
+        enum icon_id active;
+        unit px;
+    } icon;
     enum ui_align align;
     bool toggle;
     bool checked;

@@ -310,7 +310,7 @@ static struct rect panels_showcase_elem_modal(const struct panels_showcase *sc, 
 {
     const struct ui_file_dialog *fd = panels_showcase_active_fd(sc);
     const struct ui_dialog *d = nullptr;
-    if (fd && fd->overwrite && ui_dialog_is_open(fd->overwrite)) d = fd->overwrite;
+    if (fd && fd->overwrite.dlg && ui_dialog_is_open(fd->overwrite.dlg)) d = fd->overwrite.dlg;
     else if (ui_dialog_is_open(sc->ui.confirm)) d = sc->ui.confirm;
     else if (ui_dialog_is_open(sc->ui.alert))   d = sc->ui.alert;
 

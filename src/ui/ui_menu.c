@@ -51,26 +51,42 @@ static struct
     arr(struct ui_menu_pane) panes;
 
     const struct ui_menu_style *s;
-    const void *owner;
-    struct ui_panel *owner_panel;
+    struct
+    {
+        const void *ptr;
+        struct ui_panel *panel;
+    } owner;
     struct rect anchor;
     unit min_w;
     bool below;
 
-    struct ui_input search;
-    struct strbuf search_prev;
-    bool searchable;
+    struct
+    {
+        struct ui_input in;
+        struct strbuf prev;
+        bool enabled;
+    } search;
     struct ui_focus_saved prev_focus;
 
-    bool building;
-    struct { uint32_t stack[ui_menu_depth_cap]; size_t depth; } build;
+    struct
+    {
+        bool active;
+        uint32_t stack[ui_menu_depth_cap];
+        size_t depth;
+    } build;
 
-    bool open;
-    uint32_t open_panes[ui_menu_depth_cap];
-    size_t open_depth;
+    struct
+    {
+        bool active;
+        uint32_t panes[ui_menu_depth_cap];
+        size_t depth;
+    } open;
 
-    uint64_t result_id;
-    const void *result_owner;
+    struct
+    {
+        uint64_t id;
+        const void *owner;
+    } result;
 } ui_menu = {0};
 
 
@@ -123,15 +139,15 @@ static uint32_t ui_menu_append_item(uint32_t pane_ix, enum ui_menu_item_kind kin
 
 static unit ui_menu_item_h(const struct ui_menu_style *s, const struct ui_menu_item *it)
 {
-    return it->kind == ui_menu_item_sep ? s->sep_h : s->row_h;
+    return it->kind == ui_menu_item_sep ? s->sep.h : s->row.h;
 }
 
 static bool ui_menu_item_visible(uint32_t pane_ix, const struct ui_menu_item *it)
 {
-    if (pane_ix != 0 || !ui_menu.searchable || strbuf_empty(&ui_menu.search.buf))
+    if (pane_ix != 0 || !ui_menu.search.enabled || strbuf_empty(&ui_menu.search.in.buf))
         return true;
     return it->kind != ui_menu_item_sep &&
-           str_contains_ci(strbuf_str(&it->text), strbuf_str(&ui_menu.search.buf));
+           str_contains_ci(strbuf_str(&it->text), strbuf_str(&ui_menu.search.in.buf));
 }
 
 static unit ui_menu_pane_content_h(uint32_t pane_ix)
@@ -185,7 +201,7 @@ static struct dim ui_menu_measure_pane(uint32_t pane_ix, unit min_w)
     p->trail_w = max_trail_w;
     p->content_h = total_h - s->pad.h * 2;
 
-    unit row_w = s->row_pad.w * 2 + max_label_w;
+    unit row_w = s->row.pad.w * 2 + max_label_w;
     if (has_lead) row_w += s->icon_px + s->gap;
     if (max_trail_w > 0) row_w += (s->gap * 2) + max_trail_w;
 
@@ -197,10 +213,10 @@ static struct rect ui_menu_pane_list_rect(uint32_t pane_ix, bool update_search)
 {
     const struct ui_menu_pane *p = &ui_menu.panes.v[pane_ix];
     struct rect inner = ui_rect_inset(p->rect, ui_menu.s->pad);
-    if (pane_ix == 0 && ui_menu.searchable) {
-        unit sh = locus_min(ui_menu.search.w.size.h, inner.h);
+    if (pane_ix == 0 && ui_menu.search.enabled) {
+        unit sh = locus_min(ui_menu.search.in.w.size.h, inner.h);
         if (update_search)
-            ui_menu.search.w.r = make_rect(inner.x, inner.y, inner.w, sh);
+            ui_menu.search.in.w.r = make_rect(inner.x, inner.y, inner.w, sh);
         unit used = locus_min(sh + ui_gap_xs, inner.h);
         inner = make_rect(inner.x, inner.y + used, inner.w, inner.h - used);
     }
@@ -215,8 +231,8 @@ static void ui_menu_layout_pane(
     struct dim d = ui_menu_measure_pane(pane_ix, min_w);
     struct rect area = engine_area();
 
-    bool has_search = (pane_ix == 0 && ui_menu.searchable);
-    unit search_h = has_search ? ui_menu.search.w.size.h : 0;
+    bool has_search = (pane_ix == 0 && ui_menu.search.enabled);
+    unit search_h = has_search ? ui_menu.search.in.w.size.h : 0;
     unit header_h = has_search ? (search_h + ui_gap_xs) : 0;
     d.h += header_h;
     if (has_search) d.w = locus_max(d.w, ui_menu_search_min_w);
@@ -243,7 +259,7 @@ static void ui_menu_layout_pane(
 
     p->rect = ui_rect_clamp_popup(anchor, make_dim(pane_w, pane_h), area, below);
     struct rect inner = ui_menu_pane_list_rect(pane_ix, true);
-    p->scroll.step = s->row_h * 2;
+    p->scroll.step = s->row.h * 2;
     ui_scroll_set_area(&p->scroll, inner, make_dim(inner.w, p->content_h));
 }
 
@@ -370,10 +386,10 @@ static uint32_t ui_menu_step_page(uint32_t pane_ix, uint32_t cur, int dir, size_
 
 static void ui_menu_shrink_depth(size_t target_depth)
 {
-    for (size_t d = target_depth; d < ui_menu.open_depth; ++d)
-        ui_widget_deactivate(&ui_menu.panes.v[ui_menu.open_panes[d]].scroll.w);
-    if (target_depth < ui_menu.open_depth)
-        ui_menu.open_depth = target_depth;
+    for (size_t d = target_depth; d < ui_menu.open.depth; ++d)
+        ui_widget_deactivate(&ui_menu.panes.v[ui_menu.open.panes[d]].scroll.w);
+    if (target_depth < ui_menu.open.depth)
+        ui_menu.open.depth = target_depth;
 }
 
 static bool ui_menu_open_sub(size_t parent_depth, uint32_t item_ix, bool select_first)
@@ -388,10 +404,10 @@ static bool ui_menu_open_sub(size_t parent_depth, uint32_t item_ix, bool select_
 
     ui_menu_shrink_depth(parent_depth + 1);
 
-    const struct ui_menu_pane *parent = &ui_menu.panes.v[ui_menu.open_panes[parent_depth]];
-    unit item_y = ui_menu_item_y(ui_menu.open_panes[parent_depth], item_ix);
+    const struct ui_menu_pane *parent = &ui_menu.panes.v[ui_menu.open.panes[parent_depth]];
+    unit item_y = ui_menu_item_y(ui_menu.open.panes[parent_depth], item_ix);
     struct rect anchor = make_rect(
-            parent->rect.x, item_y - ui_menu.s->pad.h, parent->rect.w, ui_menu.s->row_h);
+            parent->rect.x, item_y - ui_menu.s->pad.h, parent->rect.w, ui_menu.s->row.h);
 
     ui_scroll_to(&sub->scroll, 0, 0);
     ui_menu_layout_pane(it->sub_pane, anchor, ui_menu.s->min_w, false);
@@ -399,26 +415,25 @@ static bool ui_menu_open_sub(size_t parent_depth, uint32_t item_ix, bool select_
         ? ui_menu_step_selectable(it->sub_pane, ui_menu_nil, 1)
         : ui_menu_nil;
 
-    ui_menu.open_panes[parent_depth + 1] = it->sub_pane;
-    ui_menu.open_depth = parent_depth + 2;
+    ui_menu.open.panes[parent_depth + 1] = it->sub_pane;
+    ui_menu.open.depth = parent_depth + 2;
     return true;
 }
 
 static void ui_menu_reset_open(void)
 {
     ui_menu_free_panes();
-    ui_widget_deactivate(&ui_menu.search.w);
-    ui_focus_clear(&ui_menu.search);
+    ui_widget_deactivate(&ui_menu.search.in.w);
+    ui_focus_clear(&ui_menu.search.in);
     ui_focus_panel_release(&ui_menu.panel);
-    if (ui_widget_valid(&ui_menu.search.w))
-        ui_input_clear(&ui_menu.search);
-    strbuf_clear(&ui_menu.search_prev);
-    ui_menu.searchable = false;
-    ui_menu.open = false;
-    ui_menu.open_depth = 0;
-    ui_menu.building = false;
-    ui_menu.owner = nullptr;
-    ui_menu.owner_panel = nullptr;
+    if (ui_widget_valid(&ui_menu.search.in.w))
+        ui_input_clear(&ui_menu.search.in);
+    strbuf_clear(&ui_menu.search.prev);
+    ui_menu.search.enabled = false;
+    ui_menu.open.active = false;
+    ui_menu.open.depth = 0;
+    ui_menu.build.active = false;
+    ui_menu.owner = (typeof(ui_menu.owner)) {0};
     ui_focus_restore(&ui_menu.prev_focus);
 }
 
@@ -434,17 +449,17 @@ void ui_menu_init(void)
     ui_menu_close();
     ui_widget_init(&ui_menu.panel.w, dim_nil());
     ui_menu.panel.visible = true;
-    ui_menu.search = ui_input(.placeholder = "Search...");
-    ui_menu.search.w.panel = &ui_menu.panel;
-    ui_menu.search.w.tabbable = false;
+    ui_menu.search.in = ui_input(.placeholder = "Search...");
+    ui_menu.search.in.w.panel = &ui_menu.panel;
+    ui_menu.search.in.w.tabbable = false;
 }
 
 void ui_menu_close(void)
 {
     ui_menu.prev_focus = (typeof(ui_menu.prev_focus)) {0};
     ui_menu_close_popup();
-    ui_input_free(&ui_menu.search);
-    strbuf_free(&ui_menu.search_prev);
+    ui_input_free(&ui_menu.search.in);
+    strbuf_free(&ui_menu.search.prev);
     for (size_t i = 0; i < ui_menu.items.cap; ++i)
         strbuf_free(&ui_menu.items.v[i].text);
     arr_free(&ui_menu.items);
@@ -463,17 +478,15 @@ void ui_menu_begin_anchored(
     arr_clear(&ui_menu.panes);
 
     ui_menu.s = &ui_st.menu;
-    ui_menu.owner = owner;
-    ui_menu.owner_panel = panel;
+    ui_menu.owner = (typeof(ui_menu.owner)) { .ptr = owner, .panel = panel };
     ui_menu.anchor = anchor;
     ui_menu.min_w = min_w;
     ui_menu.below = below;
-    ui_menu.searchable = false;
-    ui_menu.building = true;
-    ui_menu.open = false;
-    ui_menu.open_depth = 0;
-    ui_menu.result_id = 0;
-    ui_menu.result_owner = nullptr;
+    ui_menu.search.enabled = false;
+    ui_menu.build.active = true;
+    ui_menu.open.active = false;
+    ui_menu.open.depth = 0;
+    ui_menu.result = (typeof(ui_menu.result)) {0};
 
     ui_menu.build.stack[0] = ui_menu_alloc_pane();
     ui_menu.build.depth = 1;
@@ -486,13 +499,13 @@ void ui_menu_begin(struct ui_panel *panel, const void *owner, struct pos pos)
 
 void ui_menu_set_searchable(bool searchable)
 {
-    assert(ui_menu.building && ui_menu.build.depth > 0);
-    ui_menu.searchable = searchable;
+    assert(ui_menu.build.active && ui_menu.build.depth > 0);
+    ui_menu.search.enabled = searchable;
 }
 
 void ui_menu_add(uint64_t id, struct ui_menu_item_opts opts)
 {
-    assert(ui_menu.building && ui_menu.build.depth > 0);
+    assert(ui_menu.build.active && ui_menu.build.depth > 0);
     assert(id != 0);
 
     uint32_t pane_ix = ui_menu.build.stack[ui_menu.build.depth - 1];
@@ -524,14 +537,14 @@ void ui_menu_cmd_opts(ui_cmd_t id, struct ui_menu_item_opts opts)
 
 void ui_menu_sep(void)
 {
-    assert(ui_menu.building && ui_menu.build.depth > 0);
+    assert(ui_menu.build.active && ui_menu.build.depth > 0);
     uint32_t pane_ix = ui_menu.build.stack[ui_menu.build.depth - 1];
     (void) ui_menu_append_item(pane_ix, ui_menu_item_sep);
 }
 
 bool ui_menu_sub_begin_str(struct str text, enum icon_id icon)
 {
-    assert(ui_menu.building && ui_menu.build.depth > 0);
+    assert(ui_menu.build.active && ui_menu.build.depth > 0);
     if (ui_menu.build.depth >= ui_menu_depth_cap) return false;
 
     uint32_t parent_ix = ui_menu.build.stack[ui_menu.build.depth - 1];
@@ -554,19 +567,18 @@ bool ui_menu_sub_begin(const char *text, enum icon_id icon)
 
 void ui_menu_sub_end(void)
 {
-    assert(ui_menu.building && ui_menu.build.depth > 1);
+    assert(ui_menu.build.active && ui_menu.build.depth > 1);
     ui_menu.build.depth--;
 }
 
 void ui_menu_open(void)
 {
-    assert(ui_menu.building && ui_menu.build.depth == 1);
-    ui_menu.building = false;
+    assert(ui_menu.build.active && ui_menu.build.depth == 1);
+    ui_menu.build.active = false;
 
     if (!ui_menu.panes.len || !ui_menu.panes.v[0].count) {
-        ui_menu.searchable = false;
-        ui_menu.owner = nullptr;
-        ui_menu.owner_panel = nullptr;
+        ui_menu.search.enabled = false;
+        ui_menu.owner = (typeof(ui_menu.owner)) {0};
         return;
     }
 
@@ -580,19 +592,19 @@ void ui_menu_open(void)
         }
     }
 
-    ui_menu.open_panes[0] = 0;
-    ui_menu.open_depth = 1;
-    ui_menu.open = ui_overlay_push(
+    ui_menu.open.panes[0] = 0;
+    ui_menu.open.depth = 1;
+    ui_menu.open.active = ui_overlay_push(
             ui_overlay_popup, &ui_menu_overlay_ops, &ui_menu, &ui_menu.panel);
 
-    if (!ui_menu.open) {
+    if (!ui_menu.open.active) {
         ui_menu_reset_open();
         return;
     }
 
-    if (ui_menu.searchable) {
+    if (ui_menu.search.enabled) {
         ui_focus_save(&ui_menu.prev_focus, &ui_menu.panel);
-        ui_input_focus(&ui_menu.search);
+        ui_input_focus(&ui_menu.search.in);
     }
 }
 
@@ -606,40 +618,39 @@ void ui_menu_close_popup(void)
 static void ui_menu_close_for_panel(struct ui_panel *panel)
 {
     if (!panel) return;
-    if (ui_menu.open && ui_menu.owner_panel == panel) {
+    if (ui_menu.open.active && ui_menu.owner.panel == panel) {
         if (ui_menu.prev_focus.panel == panel)
             ui_menu.prev_focus = (struct ui_focus_saved) {0};
         ui_menu_close_popup();
     }
-    else if (ui_menu.owner_panel == panel) {
-        ui_menu.owner_panel = nullptr;
+    else if (ui_menu.owner.panel == panel) {
+        ui_menu.owner.panel = nullptr;
     }
 }
 
 bool ui_menu_is_open(const void *owner)
 {
-    if (!ui_menu.open) return false;
-    return owner ? (ui_menu.owner == owner) : true;
+    if (!ui_menu.open.active) return false;
+    return owner ? (ui_menu.owner.ptr == owner) : true;
 }
 
 struct ui_panel *ui_menu_owner_panel(void)
 {
-    return ui_menu.open ? ui_menu.owner_panel : nullptr;
+    return ui_menu.open.active ? ui_menu.owner.panel : nullptr;
 }
 
 uint64_t ui_menu_poll(const void *owner)
 {
     assert(owner);
-    if (!ui_menu.result_id || ui_menu.result_owner != owner) return 0;
+    if (!ui_menu.result.id || ui_menu.result.owner != owner) return 0;
 
-    uint64_t id = ui_menu.result_id;
-    ui_menu.result_id = 0;
-    ui_menu.result_owner = nullptr;
+    uint64_t id = ui_menu.result.id;
+    ui_menu.result = (typeof(ui_menu.result)) {0};
     return id;
 }
 
 struct rect ui_menu_rect(size_t depth)
 {
-    if (!ui_menu.open || depth >= ui_menu.open_depth) return rect_nil();
-    return ui_menu.panes.v[ui_menu.open_panes[depth]].rect;
+    if (!ui_menu.open.active || depth >= ui_menu.open.depth) return rect_nil();
+    return ui_menu.panes.v[ui_menu.open.panes[depth]].rect;
 }

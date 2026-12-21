@@ -143,13 +143,17 @@ struct ui_icon_text_opts
     struct rect box;
     struct dim pad;
     enum ui_align align;
-    enum icon_id icon;
-    enum icon_style icon_style;
-    unit icon_px;
+    struct
+    {
+        enum icon_id id;
+        enum icon_style style;
+        unit px;
+        struct rgba tint;
+    } icon;
     unit gap;
     struct font_spec font;
     struct str text;
-    struct rgba fg, icon_tint;
+    struct rgba fg;
 };
 
 void ui_widget_render_icon_text(render_layer layer, struct ui_icon_text_opts opts);
@@ -162,14 +166,25 @@ struct ui_row_render_opts
     struct rgba fg, bg;
     unit pad_x;
     unit text_x;
-    enum icon_id icon, icon_right, badge;
-    enum icon_style icon_right_style;
-    struct rgba icon_tint, icon_right_tint, badge_tint;
-    bool reserve_icon_right;
+    struct
+    {
+        enum icon_id id;
+        struct rgba tint;
+    } icon, badge;
+    struct
+    {
+        enum icon_id id;
+        enum icon_style style;
+        struct rgba tint;
+        bool reserve;
+    } icon_right;
     struct str text;
-    struct str text_right;
-    struct font_spec text_right_font;
-    struct rgba text_right_fg;
+    struct
+    {
+        struct str str;
+        struct font_spec font;
+        struct rgba fg;
+    } text_right;
 };
 
 void ui_widget_render_row(
@@ -180,13 +195,19 @@ struct ui_preview_render_opts
     struct rect box;
     uint32_t tex;
     struct uv uv;
-    uint32_t src_w, src_h;
-    bool checker;
-    unit checker_sz;
-    struct rgba checker_a, checker_b;
-    enum icon_id placeholder;
-    unit placeholder_px;
-    struct rgba placeholder_fg;
+    struct { uint32_t w, h; } src;
+    struct
+    {
+        bool on;
+        unit sz;
+        struct rgba a, b;
+    } checker;
+    struct
+    {
+        enum icon_id icon;
+        unit px;
+        struct rgba fg;
+    } placeholder;
 };
 
 void ui_widget_render_preview(

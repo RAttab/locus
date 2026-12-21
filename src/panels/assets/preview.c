@@ -88,7 +88,7 @@ static void panels_assets_render_wall_art(
 {
     ui_widget_render_preview(layer_bg, layer_fg, (struct ui_preview_render_opts) {
         .box = box,
-        .checker = checker,
+        .checker = { .on = checker },
     });
 
     struct rect comp = ui_rect_fit_center(box, art->total_w, art->total_h);
@@ -381,12 +381,13 @@ static void panels_assets_preview_render_art(
         .box = inner,
         .tex = tex.tex,
         .uv = tex.uv,
-        .src_w = meta->w ? meta->w : tex.w,
-        .src_h = meta->h ? meta->h : tex.h,
-        .checker = true,
-        .placeholder = chrome_asset_kind_icon(meta->kind),
-        .placeholder_px = panels_assets_preview_placeholder_px,
-        .placeholder_fg = ui_st.fg.muted,
+        .src = { meta->w ? meta->w : tex.w, meta->h ? meta->h : tex.h },
+        .checker = { .on = true },
+        .placeholder = {
+            .icon = chrome_asset_kind_icon(meta->kind),
+            .px = panels_assets_preview_placeholder_px,
+            .fg = ui_st.fg.muted,
+        },
     });
 }
 

@@ -317,7 +317,7 @@ static struct pos widgets_fuzz_pick_pos(
             if (!rect_is_nil(sw)) return widgets_fuzz_rect_pt(fz, sw);
         }
         if (w == &s->table.w && test_fuzz_bool(fz)) {
-            size_t col = test_fuzz_index(fz, s->table.cols_len);
+            size_t col = test_fuzz_index(fz, s->table.cols.len);
             struct rect hr = ui_table_header_rect(&s->table, col);
             if (!rect_is_nil(hr)) return widgets_fuzz_rect_pt(fz, hr);
         }
@@ -745,7 +745,7 @@ static void widgets_fuzz_op_mutate_widgets(
     }
     case 3: {
         if (test_fuzz_bool(fz)) widgets_fuzz_populate_table(s);
-        else ui_table_set_sort(&s->table, test_fuzz_index(fz, s->table.cols_len),
+        else ui_table_set_sort(&s->table, test_fuzz_index(fz, s->table.cols.len),
                 (enum ui_table_sort_dir) test_fuzz_range(fz, 0, 2));
         break;
     }

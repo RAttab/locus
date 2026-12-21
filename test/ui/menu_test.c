@@ -32,9 +32,9 @@ static void menu_build_sample(const void *owner, struct pos pos, bool checked, b
 static struct pos menu_row_center(struct rect pane, size_t row_ix, size_t seps_before)
 {
     unit y = pane.y + ui_st.menu.pad.h
-        + (unit) row_ix * ui_st.menu.row_h
-        + (unit) seps_before * ui_st.menu.sep_h
-        + ui_st.menu.row_h / 2;
+        + (unit) row_ix * ui_st.menu.row.h
+        + (unit) seps_before * ui_st.menu.sep.h
+        + ui_st.menu.row.h / 2;
     return make_pos(pane.x + pane.w / 2, y);
 }
 
@@ -276,7 +276,7 @@ static void t_menu_scrollable_wheel_drag_and_keys(void)
     menu_build_tall(&owner, make_pos(40, 40), 80, SIZE_MAX);
     struct rect r0 = ui_menu_rect(0);
     expect_le(r0.h, 360);
-    expect_lt(r0.h, 80 * ui_st.menu.row_h);
+    expect_lt(r0.h, 80 * ui_st.menu.row.h);
     expect_eq(r0.w, r_short.w + ui_scroll_w + ui_st.scroll.pad * 2);
 
     ui_overlay_render();
@@ -288,7 +288,7 @@ static void t_menu_scrollable_wheel_drag_and_keys(void)
     ui_overlay_event();
     expect(ui_menu_is_open(&owner));
 
-    unit row0_y = r0.y + ui_st.menu.pad.h + ui_st.menu.row_h / 2;
+    unit row0_y = r0.y + ui_st.menu.pad.h + ui_st.menu.row.h / 2;
     ev_inject_mouse(make_pos(r0.x + 30, row0_y), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_overlay_event();
@@ -347,7 +347,7 @@ static void t_menu_scrollable_wheel_drag_and_keys(void)
     // Checked item (60) auto-scrolls into view on open (bottom row of viewport).
     menu_build_tall(&owner, make_pos(40, 40), 80, 59);
     r0 = ui_menu_rect(0);
-    unit bot_row_y = r0.y + r0.h - ui_st.menu.pad.h - ui_st.menu.row_h / 2;
+    unit bot_row_y = r0.y + r0.h - ui_st.menu.pad.h - ui_st.menu.row.h / 2;
     ev_inject_mouse(make_pos(r0.x + 30, bot_row_y), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_overlay_event();
@@ -482,11 +482,11 @@ static void t_menu_overlapping_submenu_zorder(void)
 
     // Sample inside the overlap on parent's hovered Row 0, right of submenu's "A" label.
     unit sx = ov.x + ov.w - ui_st.menu.pad.w - 4;
-    unit sy = r0.y + ui_st.menu.pad.h + ui_st.menu.row_h / 2;
+    unit sy = r0.y + ui_st.menu.pad.h + ui_st.menu.row.h / 2;
     require(expect(sx >= ov.x && sx < ov.x + ov.w && sy >= ov.y && sy < ov.y + ov.h));
     struct rgba px = img.px[(size_t) sy * img.w + (size_t) sx];
     struct rgba bg = ui_st.menu.bg;
-    struct rgba hov = ui_st.menu.row_hover;
+    struct rgba hov = ui_st.menu.row.hover;
     expect(!rgba_eq(bg, hov));
     expect_le(abs((int) px.r - (int) bg.r), 2);
     expect_le(abs((int) px.g - (int) bg.g), 2);
@@ -567,7 +567,7 @@ static void t_menu_searchable_filter_and_keys(void)
     ui_overlay_event();
     r0 = ui_menu_rect(0);
     unit list_top = r0.y + ui_st.menu.pad.h + ui_st.input.base.height + ui_gap_xs;
-    ev_inject_mouse(make_pos(r0.x + r0.w / 2, list_top + ui_st.menu.row_h / 2), true);
+    ev_inject_mouse(make_pos(r0.x + r0.w / 2, list_top + ui_st.menu.row.h / 2), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_overlay_event();
     expect(!ui_menu_is_open(nullptr));
@@ -578,7 +578,7 @@ static void t_menu_searchable_filter_and_keys(void)
     menu_type_str("zeta");
     r0 = ui_menu_rect(0);
     list_top = r0.y + ui_st.menu.pad.h + ui_st.input.base.height + ui_gap_xs;
-    ev_inject_mouse(make_pos(r0.x + r0.w / 2, list_top + ui_st.menu.row_h / 2), true);
+    ev_inject_mouse(make_pos(r0.x + r0.w / 2, list_top + ui_st.menu.row.h / 2), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ui_overlay_event();
     expect(!ui_menu_is_open(nullptr));
@@ -672,7 +672,7 @@ static void t_menu_searchable_drag_focus_and_submenu(void)
 
     r0 = ui_menu_rect(0);
     list_top = r0.y + ui_st.menu.pad.h + ui_st.input.base.height + ui_gap_xs;
-    ev_inject_mouse(make_pos(r0.x + r0.w / 2, list_top + ui_st.menu.row_h + ui_st.menu.row_h / 2), true);
+    ev_inject_mouse(make_pos(r0.x + r0.w / 2, list_top + ui_st.menu.row.h + ui_st.menu.row.h / 2), true);
     ui_overlay_event();
     expect_gt(ui_menu_rect(1).w, 0);
 

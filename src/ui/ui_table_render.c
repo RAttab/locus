@@ -39,13 +39,13 @@ static void ui_table_render_header_col(
         unit mx,
         unit icon_px)
 {
-    const struct ui_table_col *col = &table->cols[i];
-    bool active = (table->sort_col == i && table->sort_dir != ui_table_sort_none);
+    const struct ui_table_col *col = &table->cols.v[i];
+    bool active = (table->sort.col == i && table->sort.dir != ui_table_sort_none);
     bool hover = can_hover && col->sortable && mx >= cell.x && mx < cell.x + cell.w;
 
     if (hover) {
         render_rect(layer_bg, cell, (struct render_rect_opts) {
-            .fill = table->s->header_hover,
+            .fill = table->s->header.hover,
         });
     }
 
@@ -55,33 +55,33 @@ static void ui_table_render_header_col(
                 (struct render_rect_opts) { .fill = table->s->sep });
     }
 
-    struct rgba fg = (active || hover) ? table->s->header_active : table->s->header_fg;
+    struct rgba fg = (active || hover) ? table->s->header.active : table->s->header.fg;
     unit tx = cell.x + ui_gap_md;
     unit tr = cell.x + cell.w - ui_gap_md;
     struct str title = make_str_cstr(col->title);
 
     if (active && icon_px > 0) {
-        enum icon_id sort_ic = (table->sort_dir == ui_table_sort_asc)
+        enum icon_id sort_ic = (table->sort.dir == ui_table_sort_asc)
             ? icon_chevron_up
             : icon_chevron_down;
         if (!title.len && cell.w >= icon_px) {
             unit ix = cell.x + (cell.w - icon_px) / 2;
             ui_widget_render_icon(
                     layer_fg, sort_ic, icon_style_outline, cell, ix, icon_px,
-                    table->s->sort_icon);
+                    table->s->header.sort_icon);
         }
         else if (tr - tx > icon_px + ui_gap_xs) {
             unit ix = tr - icon_px;
             ui_widget_render_icon(
                     layer_fg, sort_ic, icon_style_outline, cell, ix, icon_px,
-                    table->s->sort_icon);
+                    table->s->header.sort_icon);
             tr = ix - ui_gap_xs;
         }
     }
 
     if (title.len && tr > tx) {
         ui_table_render_text_cell(
-                layer_fg, table->s->header_font,
+                layer_fg, table->s->header.font,
                 make_rect(tx, cell.y, tr - tx, cell.h),
                 title, fg, col->align);
     }
@@ -99,14 +99,14 @@ static void ui_table_render_header(
 
     render_clip_push(hdr);
     render_rect(layer_bg, hdr, (struct render_rect_opts) {
-        .fill = table->s->header_bg,
+        .fill = table->s->header.bg,
     });
 
     bool can_hover = ui_widget_hover(table) && ev_mouse_in(hdr);
     unit mx = ev_mouse_pos().x;
     unit icon_px = ui_widget_row_icon_px(hdr.h);
 
-    for (size_t i = 0; i < table->cols_len; ++i) {
+    for (size_t i = 0; i < table->cols.len; ++i) {
         if (cw[i] <= 0) continue;
         struct rect cell = make_rect(cx[i], hdr.y, cw[i], hdr.h);
         ui_table_render_header_col(
@@ -176,9 +176,9 @@ static void ui_table_render_row(
     unit mx = ev_mouse_pos().x;
     bool icon_drawn = false;
 
-    for (size_t i = 0; i < table->cols_len; ++i) {
+    for (size_t i = 0; i < table->cols.len; ++i) {
         if (cw[i] <= 0) continue;
-        const struct ui_table_col *col = &table->cols[i];
+        const struct ui_table_col *col = &table->cols.v[i];
 
         if (col->checkbox) {
             bool cell_hover = hover && mx >= cx[i] && mx < cx[i] + cw[i];

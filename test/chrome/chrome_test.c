@@ -894,9 +894,9 @@ static void t_chrome_color_popover_modal_and_tool_elem(void)
 
     // Clicking hex input inside the color popover focuses popover input, edits tint, and restores modal on Escape.
     const struct ui_color_style *cs = &ui_st.color;
-    unit row_y = pop.y + cs->pop_pad.h + cs->pop_sv_h + ui_gap_md
-        + cs->pop_bar_h + ui_gap_md + cs->pop_bar_h + ui_gap_md;
-    unit hex_x = pop.x + cs->pop_pad.w + cs->swatch_sz + ui_gap_md + 20;
+    unit row_y = pop.y + cs->pop.pad.h + cs->pop.sv.h + ui_gap_md
+        + cs->pop.bar_h + ui_gap_md + cs->pop.bar_h + ui_gap_md;
+    unit hex_x = pop.x + cs->pop.pad.w + cs->swatch_sz + ui_gap_md + 20;
     ev_inject_mouse(make_pos(hex_x, row_y + cs->swatch_sz / 2), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     engine_step();

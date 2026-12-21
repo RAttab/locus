@@ -40,7 +40,7 @@ static void tools_test_pick_dropdown(
     tools_test_click_elem(loc, view, elem, ev_mods_nil);
     struct rect mr = chrome_elem_rect(view, str_lit("menu"));
     require(expect_gt(mr.w, 0));
-    unit y = mr.y + ui_st.menu.pad.h + (unit) item_ix * ui_st.menu.row_h + ui_st.menu.row_h / 2;
+    unit y = mr.y + ui_st.menu.pad.h + (unit) item_ix * ui_st.menu.row.h + ui_st.menu.row.h / 2;
     tools_test_click_pos(make_pos(mr.x + mr.w / 2, y), ev_mods_nil, 1);
     test_scope_pop();
 }

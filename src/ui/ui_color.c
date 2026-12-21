@@ -21,8 +21,7 @@ enum ui_color_drag : uint8_t
 static struct
 {
     bool open;
-    bool dirty_commit;
-    bool dirty_done;
+    struct { bool commit, done; } dirty;
     enum ui_color_drag drag;
 
     struct ui_color *owner;
@@ -34,8 +33,11 @@ static struct
     struct ui_slider sliders[4];
     struct mesh mesh;
 
-    struct rgba recent[ui_color_recent_cap];
-    size_t recent_len;
+    struct
+    {
+        struct rgba v[ui_color_recent_cap];
+        size_t len;
+    } recent;
 } ui_color_pop = {0};
 
 static void ui_color_pop_open(struct ui_color *);
@@ -90,8 +92,8 @@ static void ui_color_sync_inputs(struct ui_color *c)
 static void ui_color_recent_push(struct rgba c)
 {
     size_t found = ui_color_recent_cap;
-    for (size_t i = 0; i < ui_color_pop.recent_len; ++i) {
-        if (rgba_eq(ui_color_pop.recent[i], c)) {
+    for (size_t i = 0; i < ui_color_pop.recent.len; ++i) {
+        if (rgba_eq(ui_color_pop.recent.v[i], c)) {
             found = i;
             break;
         }
@@ -99,13 +101,13 @@ static void ui_color_recent_push(struct rgba c)
 
     size_t limit = (found < ui_color_recent_cap)
         ? found
-        : locus_min(ui_color_pop.recent_len, ui_color_recent_cap - 1);
+        : locus_min(ui_color_pop.recent.len, ui_color_recent_cap - 1);
     for (size_t i = limit; i > 0; --i)
-        ui_color_pop.recent[i] = ui_color_pop.recent[i - 1];
+        ui_color_pop.recent.v[i] = ui_color_pop.recent.v[i - 1];
 
-    ui_color_pop.recent[0] = c;
-    if (found == ui_color_recent_cap && ui_color_pop.recent_len < ui_color_recent_cap)
-        ui_color_pop.recent_len++;
+    ui_color_pop.recent.v[0] = c;
+    if (found == ui_color_recent_cap && ui_color_pop.recent.len < ui_color_recent_cap)
+        ui_color_pop.recent.len++;
 }
 
 static void ui_color_apply(struct ui_color *c, struct rgba val, bool sync_hsv)
@@ -117,8 +119,8 @@ static void ui_color_apply(struct ui_color *c, struct rgba val, bool sync_hsv)
         c->value = val;
         c->changed = true;
         if (ui_color_pop.open && ui_color_pop.owner == c) {
-            ui_color_pop.dirty_commit = true;
-            ui_color_pop.dirty_done = true;
+            ui_color_pop.dirty.commit = true;
+            ui_color_pop.dirty.done = true;
         }
     }
     ui_color_sync_inputs(c);
@@ -193,7 +195,8 @@ static void ui_color_render_swatch(
     if (r.w <= 0 || r.h <= 0) return;
     if (color.a < 255 && r.w > 2 && r.h > 2) {
         struct rect inner = ui_rect_inset(r, make_dim(1, 1));
-        ui_widget_render_checker(layer_bg, inner, s->checker_sz, s->checker_a, s->checker_b);
+        ui_widget_render_checker(
+                layer_bg, inner, s->checker.sz, s->checker.a, s->checker.b);
     }
     render_rect(layer_fg, r, (struct render_rect_opts) {
         .fill = color,
@@ -277,8 +280,7 @@ struct ui_color ui_color_new(struct ui_color_opts opts)
         .hsv = hsv_from_rgb(val),
         .alpha = opts.alpha,
         .show_hex = opts.show_hex,
-        .presets = opts.presets,
-        .presets_len = opts.presets_len,
+        .presets = { .v = opts.presets, .len = opts.presets_len },
     };
 
     if (c.show_hex) {
@@ -405,7 +407,7 @@ void ui_color_render(struct ui_color *c)
 
     struct rgba border = c->w.disabled
         ? ui_st.border.subtle
-        : (focused || open ? s->border_focus : (hover ? s->border_hover : s->border));
+        : (focused || open ? s->border.focus : (hover ? s->border.hover : s->border.idle));
 
     const render_layer layer_bg = render_layer_push(2);
     ui_color_render_swatch(layer_bg, layer_bg + 1, s, sw, c->value, border, s->radius);

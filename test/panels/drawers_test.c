@@ -38,7 +38,7 @@ static void drawers_pick_dropdown(
     panels_test_click_elem(loc, view, elem);
     struct rect mr = chrome_elem_rect(view, str_lit("menu"));
     require(expect_gt(mr.w, 0));
-    unit y = mr.y + ui_st.menu.pad.h + (unit) item_ix * ui_st.menu.row_h + ui_st.menu.row_h / 2;
+    unit y = mr.y + ui_st.menu.pad.h + (unit) item_ix * ui_st.menu.row.h + ui_st.menu.row.h / 2;
     ev_inject_mouse(make_pos(mr.x + mr.w / 2, y), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     engine_step();
@@ -359,12 +359,12 @@ static void t_drawers_scene_levels_and_layers(void)
     drawers_click_pos(make_pos(eye_x, eye_y));
     expect_eq(lvl->active_layer, added_lyr);
     expect_eq(map_layer_c(m, other_lyr, nullptr)->visible, (bool) !other_vis0);
-    expect_eq(tree->nodes.v[target_row].icon, other_vis0 ? icon_eye_off : icon_eye);
-    expect_eq(tree->nodes.v[target_row].icon_muted, other_vis0);
+    expect_eq(tree->nodes.v[target_row].icon.id, other_vis0 ? icon_eye_off : icon_eye);
+    expect_eq(tree->nodes.v[target_row].icon.muted, other_vis0);
     drawers_click_pos(make_pos(eye_x, eye_y));
     expect_eq(lvl->active_layer, added_lyr);
     expect_eq(map_layer_c(m, other_lyr, nullptr)->visible, other_vis0);
-    expect_eq(tree->nodes.v[target_row].icon, other_vis0 ? icon_eye : icon_eye_off);
+    expect_eq(tree->nodes.v[target_row].icon.id, other_vis0 ? icon_eye : icon_eye_off);
 
     panels_test_click_elem(test_loc_here(), chrome_view_scene, "scene_lyr_del");
     expect_eq(lvl->layers.len, lyr_n0);
@@ -953,7 +953,7 @@ static void t_drawers_history_deep_and_menu(void)
 
     struct rect mr = chrome_elem_rect(chrome_view_history, str_lit("menu"));
     require(expect_gt(mr.w, 0));
-    drawers_click_pos(make_pos(mr.x + mr.w / 2, mr.y + ui_st.menu.pad.h + ui_st.menu.row_h / 2));
+    drawers_click_pos(make_pos(mr.x + mr.w / 2, mr.y + ui_st.menu.pad.h + ui_st.menu.row.h / 2));
     hist_id jumped = hist_current(h);
     expect_ne(jumped, tip_id);
 
@@ -968,7 +968,7 @@ static void t_drawers_history_deep_and_menu(void)
 
     mr = chrome_elem_rect(chrome_view_history, str_lit("menu"));
     require(expect_gt(mr.w, 0));
-    drawers_click_pos(make_pos(mr.x + mr.w / 2, mr.y + ui_st.menu.pad.h + ui_st.menu.row_h + ui_st.menu.row_h / 2));
+    drawers_click_pos(make_pos(mr.x + mr.w / 2, mr.y + ui_st.menu.pad.h + ui_st.menu.row.h + ui_st.menu.row.h / 2));
     drawers_type_str("tip_ctx");
     panels_test_press_key(ev_key_return, ev_mods_nil);
     expect_eq(hist_bookmark_count(h), 1U);
@@ -984,7 +984,7 @@ static void t_drawers_history_deep_and_menu(void)
 
     mr = chrome_elem_rect(chrome_view_history, str_lit("menu"));
     require(expect_gt(mr.w, 0));
-    drawers_click_pos(make_pos(mr.x + mr.w / 2, mr.y + ui_st.menu.pad.h + 2 * ui_st.menu.row_h + ui_st.menu.row_h / 2));
+    drawers_click_pos(make_pos(mr.x + mr.w / 2, mr.y + ui_st.menu.pad.h + 2 * ui_st.menu.row.h + ui_st.menu.row.h / 2));
     expect_eq(hist_bookmark_count(h), 0U);
     expect_eq(ui_list_selected(bm_list), 0U);
     expect_eq(bm_list->scroll.y.off, 0);

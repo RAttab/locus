@@ -225,13 +225,13 @@ void chrome_asset_slot_render(struct chrome_asset_slot *slot)
                 .box = inner,
                 .tex = tex.tex,
                 .uv = tex.uv,
-                .src_w = info.w ? info.w : tex.w,
-                .src_h = info.h ? info.h : tex.h,
-                .checker = slot->empty_checker || slot->asset != asset_id_nil,
-                .checker_sz = 6,
-                .placeholder = chrome_asset_kind_icon(slot->kind),
-                .placeholder_px = ui_icon_sm,
-                .placeholder_fg = ui_st.fg.muted,
+                .src = { info.w ? info.w : tex.w, info.h ? info.h : tex.h },
+                .checker = { .on = slot->empty_checker || slot->asset != asset_id_nil, .sz = 6 },
+                .placeholder = {
+                    .icon = chrome_asset_kind_icon(slot->kind),
+                    .px = ui_icon_sm,
+                    .fg = ui_st.fg.muted,
+                },
             });
         }
         tx = thumb_r.x + thumb_r.w + ui_gap_md;

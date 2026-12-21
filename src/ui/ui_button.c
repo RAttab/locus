@@ -25,12 +25,12 @@ static const struct ui_button_style *ui_button_style_for(enum ui_btn_variant v)
 static unit ui_button_icon_px(const struct ui_button *btn, enum icon_id icon)
 {
     if (!icon_valid(icon)) return 0;
-    return btn->icon_px > 0 ? btn->icon_px : btn->s->icon_px;
+    return btn->icon.px > 0 ? btn->icon.px : btn->s->icon_px;
 }
 
 static struct dim ui_button_intrinsic(const struct ui_button *btn)
 {
-    unit icon_sz = ui_button_icon_px(btn, btn->icon);
+    unit icon_sz = ui_button_icon_px(btn, btn->icon.idle);
     bool has_icon = icon_sz > 0;
     bool has_text = ui_str_has_content(&btn->str);
     const struct font_spec font = btn->s->idle.font;
@@ -89,9 +89,7 @@ struct ui_button ui_button_new(struct ui_button_opts opts)
     struct ui_button btn = {
         .s = s,
         .str = str,
-        .icon = opts.icon,
-        .icon_active = opts.icon_active,
-        .icon_px = opts.icon_px,
+        .icon = { .idle = opts.icon, .active = opts.icon_active, .px = opts.icon_px },
         .align = (opts.align != ui_align_start) ? opts.align : s->align,
         .toggle = opts.toggle,
         .checked = opts.toggle && opts.checked,
@@ -154,9 +152,9 @@ static void ui_button_render_content(
         const struct ui_button_state *bs,
         bool active_checked)
 {
-    enum icon_id icon = (active_checked && icon_valid(btn->icon_active))
-        ? btn->icon_active
-        : btn->icon;
+    enum icon_id icon = (active_checked && icon_valid(btn->icon.active))
+        ? btn->icon.active
+        : btn->icon.idle;
     unit icon_sz = ui_button_icon_px(btn, icon);
     struct str str = ui_str_str(&btn->str);
 
@@ -172,14 +170,16 @@ static void ui_button_render_content(
         .box = box,
         .pad = make_dim((str.len && btn->align != ui_align_center) ? btn->s->pad.w : 0, 0),
         .align = btn->align,
-        .icon = icon,
-        .icon_style = active_checked ? icon_style_filled : icon_style_outline,
-        .icon_px = icon_sz,
+        .icon = {
+            .id = icon,
+            .style = active_checked ? icon_style_filled : icon_style_outline,
+            .px = icon_sz,
+            .tint = bs->fg,
+        },
         .gap = btn->s->gap,
         .font = bs->font,
         .text = str,
         .fg = bs->fg,
-        .icon_tint = bs->fg,
     });
 }
 

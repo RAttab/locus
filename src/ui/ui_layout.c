@@ -76,7 +76,7 @@ static const char *ui_layout_slab_cat(
 static const char *ui_layout_intern_cat(
         struct ui_layout_tree *tree, struct str a, struct str b)
 {
-    return ui_layout_slab_cat(&tree->id_slabs, a, b);
+    return ui_layout_slab_cat(&tree->slabs.id, a, b);
 }
 
 static void ui_layout_sync_mount_node(
@@ -108,7 +108,7 @@ static void ui_layout_sync_mount(struct ui_layout_tree *tree)
     locus_cleanup(strbuf_free) struct strbuf pfx = {0};
     ui_layout_collect_host_prefix(tree, &pfx);
 
-    ui_str_slab_free_all(&tree->mount_slabs);
+    ui_str_slab_free_all(&tree->slabs.mount);
     if (tree->root != ui_node_nil && tree->nodes.len)
         ui_layout_sync_mount_node(tree, tree->root, panel, strbuf_str(&pfx));
 }
@@ -122,19 +122,20 @@ static void ui_layout_sync_mount_node(
 
     if (n->kind == ui_node_item && ui_widget_valid(n->ref.widget)) {
         n->ref.widget->panel = panel;
-        if (prefix.len && n->id && n->id[0] != '\0') {
-            n->mounted.id = ui_layout_slab_cat(&tree->mount_slabs, prefix, make_str_cstr(n->id));
-            n->mounted.swatch = (n->swatch_id && n->swatch_id[0] != '\0')
-                ? ui_layout_slab_cat(&tree->mount_slabs, prefix, make_str_cstr(n->swatch_id))
+        if (prefix.len && n->local.id && n->local.id[0] != '\0') {
+            n->mounted.id = ui_layout_slab_cat(
+                    &tree->slabs.mount, prefix, make_str_cstr(n->local.id));
+            n->mounted.swatch = (n->local.swatch && n->local.swatch[0] != '\0')
+                ? ui_layout_slab_cat(
+                        &tree->slabs.mount, prefix, make_str_cstr(n->local.swatch))
                 : nullptr;
-            n->mounted.popover = (n->popover_id && n->popover_id[0] != '\0')
-                ? ui_layout_slab_cat(&tree->mount_slabs, prefix, make_str_cstr(n->popover_id))
+            n->mounted.popover = (n->local.popover && n->local.popover[0] != '\0')
+                ? ui_layout_slab_cat(
+                        &tree->slabs.mount, prefix, make_str_cstr(n->local.popover))
                 : nullptr;
         }
         else {
-            n->mounted.id = n->id;
-            n->mounted.swatch = n->swatch_id;
-            n->mounted.popover = n->popover_id;
+            n->mounted = n->local;
         }
         return;
     }
@@ -217,8 +218,8 @@ void ui_layout_tree_free(struct ui_layout_tree *tree)
     if (!tree) return;
     ui_layout_tree_detach(tree);
     ui_layout_tree_clear(tree);
-    ui_str_slab_free_all(&tree->id_slabs);
-    ui_str_slab_free_all(&tree->mount_slabs);
+    ui_str_slab_free_all(&tree->slabs.id);
+    ui_str_slab_free_all(&tree->slabs.mount);
     arr_free(&tree->nodes);
     *tree = (struct ui_layout_tree) { .root = ui_node_nil, .host = { .node = ui_node_nil } };
 }
@@ -231,8 +232,8 @@ void ui_layout_tree_clear(struct ui_layout_tree *tree)
         ui_layout_detach_subtree(tree, tree->root);
     }
     arr_clear(&tree->nodes);
-    ui_str_slab_free_all(&tree->id_slabs);
-    ui_str_slab_free_all(&tree->mount_slabs);
+    ui_str_slab_free_all(&tree->slabs.id);
+    ui_str_slab_free_all(&tree->slabs.mount);
     tree->root = ui_node_nil;
     tree->area = rect_nil();
     ui_layout_tree_dirty(tree);
@@ -488,9 +489,9 @@ void ui_layout_render(struct ui_layout_tree *tree, struct rect area)
 
 static bool ui_node_matches_id(const struct ui_node *n, struct str id)
 {
-    return (n->id && str_eq(make_str_cstr(n->id), id)) ||
-           (n->swatch_id && str_eq(make_str_cstr(n->swatch_id), id)) ||
-           (n->popover_id && str_eq(make_str_cstr(n->popover_id), id));
+    return (n->local.id && str_eq(make_str_cstr(n->local.id), id)) ||
+           (n->local.swatch && str_eq(make_str_cstr(n->local.swatch), id)) ||
+           (n->local.popover && str_eq(make_str_cstr(n->local.popover), id));
 }
 
 static struct rect ui_layout_color_swatch_rect(const struct ui_widget *w)
@@ -611,9 +612,9 @@ struct rect ui_layout_elem_rect(const struct ui_layout_tree *tree, struct str id
 
     const struct ui_node *n = &hit_tree->nodes.v[ix];
     const struct ui_widget *w = n->ref.widget;
-    if (n->swatch_id && str_eq(make_str_cstr(n->swatch_id), local_id))
+    if (n->local.swatch && str_eq(make_str_cstr(n->local.swatch), local_id))
         return ui_layout_color_swatch_rect(w);
-    if (n->popover_id && str_eq(make_str_cstr(n->popover_id), local_id))
+    if (n->local.popover && str_eq(make_str_cstr(n->local.popover), local_id))
         return ui_node_is_visible(hit_tree, ix) ? ui_layout_color_popover_rect(w) : rect_nil();
     return ui_widget_visible_rect(w);
 }
@@ -686,7 +687,8 @@ static void ui_layout_free_node_widgets(struct ui_layout_tree *tree, ui_node ix)
         n->ref.scroll = nullptr;
         if (ui_widget_valid(&sc->w)) ui_scroll_free(sc);
     }
-    n->id = n->swatch_id = n->popover_id = n->prefix = nullptr;
+    n->prefix = nullptr;
+    n->local = (typeof(n->local)) {0};
     n->mounted = (typeof(n->mounted)) {0};
 }
 
@@ -702,12 +704,15 @@ void ui_layout_free_widgets(struct ui_layout_tree *tree)
 
 struct ui_focus_scan
 {
-    struct ui_widget *cur;
     struct ui_widget *first;
     struct ui_widget *last;
-    struct ui_widget *prev_of_cur;
-    struct ui_widget *next_of_cur;
-    bool seen_cur;
+    struct
+    {
+        struct ui_widget *w;
+        struct ui_widget *prev;
+        struct ui_widget *next;
+        bool seen;
+    } cur;
 };
 
 static void ui_layout_focus_walk(
@@ -721,10 +726,10 @@ static void ui_layout_focus_walk(
         if (w->disabled || !w->tabbable) return;
 
         if (!st->first) st->first = w;
-        if (st->seen_cur && !st->next_of_cur) st->next_of_cur = w;
-        if (w == st->cur) {
-            st->seen_cur = true;
-            st->prev_of_cur = st->last;
+        if (st->cur.seen && !st->cur.next) st->cur.next = w;
+        if (w == st->cur.w) {
+            st->cur.seen = true;
+            st->cur.prev = st->last;
         }
         st->last = w;
         return;
@@ -750,16 +755,16 @@ bool ui_layout_focus_cycle(
     *out = nullptr;
     if (!tree || tree->root == ui_node_nil || !tree->nodes.len) return false;
 
-    struct ui_focus_scan st = { .cur = cur };
+    struct ui_focus_scan st = { .cur.w = cur };
     ui_layout_focus_walk(tree, tree->root, &st);
     if (!st.first) return false;
 
-    if (!cur || !st.seen_cur)
+    if (!cur || !st.cur.seen)
         *out = reverse ? st.last : st.first;
     else if (!reverse)
-        *out = st.next_of_cur ? st.next_of_cur : st.first;
+        *out = st.cur.next ? st.cur.next : st.first;
     else
-        *out = st.prev_of_cur ? st.prev_of_cur : st.last;
+        *out = st.cur.prev ? st.cur.prev : st.last;
 
     return true;
 }

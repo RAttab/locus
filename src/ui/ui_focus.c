@@ -15,8 +15,11 @@ static struct
     struct ui_panel *panels;
     struct ui_panel *panel;
     struct ui_widget *element;
-    struct ui_widget *saved_elems[ui_focus_saved_cap];
-    size_t saved_elems_len;
+    struct
+    {
+        struct ui_widget *v[ui_focus_saved_cap];
+        size_t len;
+    } saved;
 } ui_focus = {0};
 
 void ui_focus_init(void)
@@ -41,7 +44,7 @@ void ui_focus_reset(void)
 {
     ui_focus.panel = nullptr;
     ui_focus.element = nullptr;
-    ui_focus.saved_elems_len = 0;
+    ui_focus.saved.len = 0;
     for (struct ui_panel *p = ui_focus.panels; p; p = p->link.next)
         p->focus = nullptr;
 }
@@ -273,18 +276,18 @@ void ui_focus_forget(void *elem)
 
     ui_focus_clear(w);
     size_t dst = 0;
-    for (size_t i = 0; i < ui_focus.saved_elems_len; ++i) {
-        if (ui_focus.saved_elems[i] != w)
-            ui_focus.saved_elems[dst++] = ui_focus.saved_elems[i];
+    for (size_t i = 0; i < ui_focus.saved.len; ++i) {
+        if (ui_focus.saved.v[i] != w)
+            ui_focus.saved.v[dst++] = ui_focus.saved.v[i];
     }
-    ui_focus.saved_elems_len = dst;
+    ui_focus.saved.len = dst;
 }
 
 static bool ui_focus_take_saved_elem(const struct ui_widget *elem)
 {
-    for (size_t i = ui_focus.saved_elems_len; i > 0; --i) {
-        if (ui_focus.saved_elems[i - 1] != elem) continue;
-        ui_focus.saved_elems[i - 1] = ui_focus.saved_elems[--ui_focus.saved_elems_len];
+    for (size_t i = ui_focus.saved.len; i > 0; --i) {
+        if (ui_focus.saved.v[i - 1] != elem) continue;
+        ui_focus.saved.v[i - 1] = ui_focus.saved.v[--ui_focus.saved.len];
         return true;
     }
     return false;
@@ -300,8 +303,8 @@ void ui_focus_save(struct ui_focus_saved *dst, const struct ui_panel *skip_panel
             .panel = cur_panel,
             .elem = cur_elem,
         };
-        if (!cur_panel && cur_elem && ui_focus.saved_elems_len < ui_focus_saved_cap)
-            ui_focus.saved_elems[ui_focus.saved_elems_len++] = cur_elem;
+        if (!cur_panel && cur_elem && ui_focus.saved.len < ui_focus_saved_cap)
+            ui_focus.saved.v[ui_focus.saved.len++] = cur_elem;
     }
 }
 

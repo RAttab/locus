@@ -12,13 +12,13 @@ static void ui_file_dialog_prompt_overwrite(struct ui_file_dialog *fd, struct st
 {
     path_normalize(&fd->pending_path, target);
     struct str base = path_base(strbuf_str(&fd->pending_path));
-    strbuf_setf(&fd->overwrite_msg, "Overwrite existing file \"%.*s\"?", str_fmt(base));
+    strbuf_setf(&fd->overwrite.msg, "Overwrite existing file \"%.*s\"?", str_fmt(base));
 
-    ui_dialog_free(fd->overwrite);
-    fd->overwrite = ui_dialog_alloc_confirm(
-            "Overwrite File", strbuf_cstr(&fd->overwrite_msg), "Overwrite");
-    ui_dialog_open(fd->overwrite);
-    fd->awaiting_overwrite = ui_dialog_is_open(fd->overwrite);
+    ui_dialog_free(fd->overwrite.dlg);
+    fd->overwrite.dlg = ui_dialog_alloc_confirm(
+            "Overwrite File", strbuf_cstr(&fd->overwrite.msg), "Overwrite");
+    ui_dialog_open(fd->overwrite.dlg);
+    fd->overwrite.awaiting = ui_dialog_is_open(fd->overwrite.dlg);
 }
 
 static void ui_file_dialog_confirm_folder(struct ui_file_dialog *fd)
@@ -79,7 +79,7 @@ static void ui_file_dialog_try_confirm(struct ui_file_dialog *fd)
 
 static void ui_file_dialog_try_mkdir(struct ui_file_dialog *fd)
 {
-    struct str trimmed = ui_file_input_str(&fd->mkdir_in);
+    struct str trimmed = ui_file_input_str(&fd->mkdir.in);
     if (!path_is_valid_name(trimmed)) return;
 
     if (!dir_create(ui_file_dialog_cwd_join(fd, trimmed))) return;
@@ -90,24 +90,24 @@ static void ui_file_dialog_try_mkdir(struct ui_file_dialog *fd)
 
 static void ui_file_dialog_poll_dropdown(struct ui_file_dialog *fd)
 {
-    if (fd->mode == ui_file_folder || !fd->filter_exts.len) return;
-    if (!ui_dropdown_event(&fd->filter)) return;
+    if (fd->mode == ui_file_folder || !fd->filter.exts.len) return;
+    if (!ui_dropdown_event(&fd->filter.dd)) return;
     ui_file_dialog_refresh(fd, str_nil());
 }
 
 static bool ui_file_dialog_poll_suboverlays(struct ui_file_dialog *fd)
 {
-    if (fd->awaiting_overwrite && fd->overwrite) {
-        enum ui_dialog_res ow = ui_dialog_event(fd->overwrite);
+    if (fd->overwrite.awaiting && fd->overwrite.dlg) {
+        enum ui_dialog_res ow = ui_dialog_event(fd->overwrite.dlg);
         if (ow == ui_dialog_ok) {
-            fd->awaiting_overwrite = false;
+            fd->overwrite.awaiting = false;
             ui_file_dialog_complete(fd, strbuf_str(&fd->pending_path));
             return true;
         }
         if (ow == ui_dialog_cancel)
-            fd->awaiting_overwrite = false;
+            fd->overwrite.awaiting = false;
     }
-    else if (ui_modal_is_open(&fd->modal) && !ui_menu_is_open(&fd->filter)) {
+    else if (ui_modal_is_open(&fd->modal) && !ui_menu_is_open(&fd->filter.dd)) {
         ui_file_dialog_poll_dropdown(fd);
     }
     return false;
@@ -118,17 +118,17 @@ static void ui_file_dialog_event_mkdir(struct ui_file_dialog *fd)
     if (!ui_file_dialog_mkdir_open(fd)) return;
 
     const struct ui_widget *foc = ui_focus_element();
-    bool foc_mkdir = foc == &fd->mkdir_in.w ||
-                     foc == &fd->mkdir_ok.w ||
-                     foc == &fd->mkdir_cancel.w;
-    if (ui_button_event(&fd->mkdir_cancel) ||
+    bool foc_mkdir = foc == &fd->mkdir.in.w ||
+                     foc == &fd->mkdir.ok.w ||
+                     foc == &fd->mkdir.cancel.w;
+    if (ui_button_event(&fd->mkdir.cancel) ||
         (foc_mkdir && ev_key_press(ev_key_escape, ev_mods_nil))) {
         ui_file_dialog_set_mkdir(fd, false);
         return;
     }
 
-    bool enter = ui_input_event(&fd->mkdir_in);
-    bool click = ui_button_event(&fd->mkdir_ok);
+    bool enter = ui_input_event(&fd->mkdir.in);
+    bool click = ui_button_event(&fd->mkdir.ok);
     if (enter || click) ui_file_dialog_try_mkdir(fd);
 }
 
@@ -164,12 +164,14 @@ static void ui_file_dialog_event_nav(struct ui_file_dialog *fd)
 
 static void ui_file_dialog_event_body(struct ui_file_dialog *fd)
 {
-    uint64_t place = ui_list_event(&fd->places);
-    if (place >= 1 && place <= fd->places_len)
-        ui_file_dialog_enter_dir(fd, strbuf_str(&fd->places_paths[place - 1]));
+    uint64_t place = ui_list_event(&fd->places.list);
+    if (place >= 1 && place <= fd->places.len)
+        ui_file_dialog_enter_dir(fd, strbuf_str(&fd->places.paths[place - 1]));
 
-    if (ui_splitter_event(&fd->split))
-        ui_node_set_w(ui_modal_layout(&fd->modal), fd->places.w.node, ui_px(fd->places_w));
+    if (ui_splitter_event(&fd->split)) {
+        ui_node_set_w(
+                ui_modal_layout(&fd->modal), fd->places.list.w.node, ui_px(fd->places.w));
+    }
 
     uint64_t ev = ui_table_event(&fd->files);
     if (ui_table_sort_changed(&fd->files)) {

@@ -37,7 +37,7 @@ static unit ui_tree_row_right_x(
     {
         right_x = icon_rx - ui_gap_sm;
     }
-    if (icon_valid(node->badge) && icon_px > 0 && right_x - icon_px >= tx)
+    if (icon_valid(node->badge.id) && icon_px > 0 && right_x - icon_px >= tx)
         right_x -= icon_px + ui_gap_sm;
     return right_x;
 }
@@ -48,7 +48,7 @@ static struct rect ui_tree_icon_rect(
         struct rect row_r,
         bool reserve_icon_right)
 {
-    if (node->thumb.tex != 0 || !icon_valid(node->icon)) return rect_nil();
+    if (node->thumb.tex != 0 || !icon_valid(node->icon.id)) return rect_nil();
     unit icon_px = ui_widget_row_icon_px(row_r.h);
     if (icon_px <= 0) return rect_nil();
 
@@ -136,10 +136,10 @@ static struct dim ui_tree_intrinsic(const struct ui_tree *tree)
         const struct ui_tree_node *n = &tree->nodes.v[i];
         unit w = pad_x * 2 + (unit) n->depth * tree->s->indent + toggle_w;
         if (n->thumb.tex != 0 && thumb_sz > 0) w += thumb_sz + ui_gap_sm;
-        else if (icon_valid(n->icon)) w += icon_sz + ui_gap_sm;
+        else if (icon_valid(n->icon.id)) w += icon_sz + ui_gap_sm;
         if (n->str.len) w += font_measure(tree->s->idle.font, strbuf_str(&n->str)).w;
         if (n->meta.len) w += font_measure(ui_st.font.mono_sm, strbuf_str(&n->meta)).w + ui_gap_md;
-        if (icon_valid(n->badge)) w += icon_sz + ui_gap_sm;
+        if (icon_valid(n->badge.id)) w += icon_sz + ui_gap_sm;
         if (icon_valid(n->icon_right)) w += icon_sz + ui_gap_sm;
         max_w = locus_max(max_w, w);
     }
@@ -312,13 +312,13 @@ void ui_tree_set_multi(struct ui_tree *tree, const uint64_t *ids, size_t len)
 uint64_t ui_tree_clicked(const struct ui_tree *tree)
 {
     assert(tree);
-    return tree->clicked_user;
+    return tree->click.user;
 }
 
 enum ev_mods ui_tree_click_mods(const struct ui_tree *tree)
 {
     assert(tree);
-    return tree->click_mods;
+    return tree->click.mods;
 }
 
 uint64_t ui_tree_icon_id(const struct ui_tree *tree)
@@ -393,14 +393,15 @@ struct strbuf *ui_tree_add_opts(
     struct ui_tree_node *node = arr_add(&tree->nodes);
     node->leaf = true;
     node->open = hset_test(tree->open, user);
-    node->icon_clickable = opts.icon_clickable;
-    node->icon_muted = opts.icon_muted;
     node->selected = opts.selected;
     node->depth = 0;
-    node->icon = opts.icon;
+    node->icon = (typeof(node->icon)) {
+        .id = opts.icon,
+        .clickable = opts.icon_clickable,
+        .muted = opts.icon_muted,
+    };
     node->icon_right = opts.icon_right;
-    node->badge = opts.badge;
-    node->badge_tint = opts.badge_tint;
+    node->badge = (typeof(node->badge)) { .id = opts.badge, .tint = opts.badge_tint };
     node->thumb = opts.thumb;
     node->user = user;
     node->parent = parent;
@@ -482,7 +483,7 @@ static uint64_t ui_tree_click_row(
 
     if (!node->user) return 0;
 
-    if (node->icon_clickable) {
+    if (node->icon.clickable) {
         struct rect row_r = make_rect(
                 vp.x, vp.y + (unit) row_ix * tree->row_h - tree->scroll.y.off,
                 vp.w, tree->row_h);
@@ -494,8 +495,7 @@ static uint64_t ui_tree_click_row(
     }
 
     tree->selected = node->user;
-    tree->clicked_user = node->user;
-    tree->click_mods = mods;
+    tree->click = (typeof(tree->click)) { .user = node->user, .mods = mods };
     hset_clear(tree->path);
     if (clicks >= 2) {
         if (!node->leaf) {
@@ -646,8 +646,7 @@ uint64_t ui_tree_event(struct ui_tree *tree)
     assert(tree);
     tree->activated = false;
     tree->icon_id = 0;
-    tree->clicked_user = 0;
-    tree->click_mods = ev_mods_nil;
+    tree->click = (typeof(tree->click)) {0};
     if (!ui_widget_active(tree)) return 0;
 
     ui_tree_sync_scroll(tree);
@@ -703,11 +702,11 @@ static void ui_tree_render_row(
         bg = tree->s->hover.bg;
     }
 
-    bool icon_hover = hover && node->icon_clickable &&
+    bool icon_hover = hover && node->icon.clickable &&
         rect_contains(ui_tree_icon_rect(tree, node, row_r, reserve_icon_right), ev_mouse_pos());
     struct rgba icon_tint = icon_hover
         ? ui_st.accent.fg
-        : (node->icon_muted ? ui_st.fg.muted : fg);
+        : (node->icon.muted ? ui_st.fg.muted : fg);
 
     unit x = row_r.x + ui_gap_md + (unit) node->depth * tree->s->indent;
     unit tx = x + ui_tree_toggle_w();
@@ -731,17 +730,19 @@ static void ui_tree_render_row(
         .bg = bg,
         .pad_x = ui_gap_md,
         .text_x = text_x,
-        .icon = (node->thumb.tex != 0) ? icon_nil : node->icon,
-        .icon_right = node->icon_right,
-        .badge = node->badge,
-        .icon_tint = icon_tint,
-        .icon_right_tint = fg,
-        .badge_tint = node->badge_tint,
-        .reserve_icon_right = reserve_icon_right,
+        .icon = { .id = (node->thumb.tex != 0) ? icon_nil : node->icon.id, .tint = icon_tint },
+        .badge = { .id = node->badge.id, .tint = node->badge.tint },
+        .icon_right = {
+            .id = node->icon_right,
+            .tint = fg,
+            .reserve = reserve_icon_right,
+        },
         .text = strbuf_str(&node->str),
-        .text_right = strbuf_str(&node->meta),
-        .text_right_font = ui_st.font.mono_sm,
-        .text_right_fg = ui_st.fg.muted,
+        .text_right = {
+            .str = strbuf_str(&node->meta),
+            .font = ui_st.font.mono_sm,
+            .fg = ui_st.fg.muted,
+        },
     });
 
     if (draw_thumb) {
@@ -750,9 +751,8 @@ static void ui_tree_render_row(
             .box = tbox,
             .tex = node->thumb.tex,
             .uv = node->thumb.uv,
-            .src_w = node->thumb.src_w,
-            .src_h = node->thumb.src_h,
-            .checker = node->thumb.checker,
+            .src = { node->thumb.src_w, node->thumb.src_h },
+            .checker = { .on = node->thumb.checker },
         });
     }
 

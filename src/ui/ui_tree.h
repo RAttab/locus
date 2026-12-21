@@ -24,14 +24,20 @@ struct ui_tree_thumb
 struct ui_tree_node
 {
     bool open, leaf;
-    bool icon_clickable;
-    bool icon_muted;
     bool selected;
     uint8_t depth;
-    enum icon_id icon;
+    struct
+    {
+        enum icon_id id;
+        bool clickable;
+        bool muted;
+    } icon;
     enum icon_id icon_right;
-    enum icon_id badge;
-    struct rgba badge_tint;
+    struct
+    {
+        enum icon_id id;
+        struct rgba tint;
+    } badge;
     struct ui_tree_thumb thumb;
     struct strbuf str;
     struct strbuf meta;
@@ -72,8 +78,7 @@ struct ui_tree
     arr(struct ui_tree_node) nodes;
 
     uint64_t selected;
-    uint64_t clicked_user;
-    enum ev_mods click_mods;
+    struct { uint64_t user; enum ev_mods mods; } click;
     uint64_t icon_id;
     bool activated;
     struct hset *open, *path, *multi_sel;

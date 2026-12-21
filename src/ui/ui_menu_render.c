@@ -18,8 +18,8 @@ static void ui_menu_render_leading(
 {
     if (it->radio) {
         struct pos c = make_pos(x + s->icon_px / 2, row.y + row.h / 2);
-        struct rgba ring = it->disabled ? s->fg_disabled : s->fg_icon;
-        struct rgba dot = it->disabled ? s->fg_disabled : s->check;
+        struct rgba ring = it->disabled ? s->fg.disabled : s->fg.icon;
+        struct rgba dot = it->disabled ? s->fg.disabled : s->check;
         render_circle(layer, c, 4.5, (struct render_circle_opts) {
             .stroke = it->checked ? dot : ring,
             .stroke_width = 1.0f,
@@ -30,15 +30,15 @@ static void ui_menu_render_leading(
     }
 
     if (it->checked) {
-        struct rgba tint = it->disabled ? s->fg_disabled : s->check;
+        struct rgba tint = it->disabled ? s->fg.disabled : s->check;
         ui_widget_render_icon(layer, icon_check, icon_style_outline, row, x, s->icon_px, tint);
         return;
     }
 
     if (icon_valid(it->icon)) {
         struct rgba tint = it->disabled
-            ? s->fg_disabled
-            : (it->danger ? s->fg_danger : fg);
+            ? s->fg.disabled
+            : (it->danger ? s->fg.danger : fg);
         ui_widget_render_icon(layer, it->icon, icon_style_outline, row, x, s->icon_px, tint);
     }
 }
@@ -52,7 +52,7 @@ static void ui_menu_render_trailing(
         bool hovered)
 {
     if (it->kind == ui_menu_item_sub) {
-        struct rgba tint = it->disabled ? s->fg_disabled : (hovered ? s->fg_hover : s->fg_icon);
+        struct rgba tint = it->disabled ? s->fg.disabled : (hovered ? s->fg.hover : s->fg.icon);
         ui_widget_render_icon(
                 layer, icon_chevron_right, icon_style_outline,
                 row_r, right_edge - s->icon_px, s->icon_px, tint);
@@ -65,7 +65,7 @@ static void ui_menu_render_trailing(
 
     struct str text = ui_shortcut_str(&sc);
     unit sc_w = font_measure(s->shortcut_font, text).w;
-    struct rgba sc_fg = it->disabled ? s->fg_disabled : s->fg_shortcut;
+    struct rgba sc_fg = it->disabled ? s->fg.disabled : s->fg.shortcut;
     ui_widget_render_text_clipped(
             layer, s->shortcut_font,
             make_rect(right_edge - sc_w, row_r.y, sc_w, row_r.h), text, sc_fg);
@@ -84,28 +84,28 @@ static void ui_menu_render_row(
     if (it->kind == ui_menu_item_sep) {
         unit ly = row_r.y + row_r.h / 2;
         render_rect(layer_bg, make_rect(row_r.x, ly, row_r.w, 1),
-                (struct render_rect_opts) { .fill = s->sep });
+                (struct render_rect_opts) { .fill = s->sep.color });
         return;
     }
 
     if (hovered) {
         render_rect(layer_bg, row_r, (struct render_rect_opts) {
-                    .fill = s->row_hover,
-                    .radius = s->row_radius
+                    .fill = s->row.hover,
+                    .radius = s->row.radius
                 });
     }
 
     struct rgba fg = it->disabled
-        ? s->fg_disabled
-        : (it->danger ? s->fg_danger : (hovered ? s->fg_hover : s->fg));
+        ? s->fg.disabled
+        : (it->danger ? s->fg.danger : (hovered ? s->fg.hover : s->fg.base));
 
-    unit x = row_r.x + s->row_pad.w;
+    unit x = row_r.x + s->row.pad.w;
     if (p->has_leading) {
-        ui_menu_render_leading(layer_fg, s, it, row_r, x, it->danger ? fg : s->fg_icon);
+        ui_menu_render_leading(layer_fg, s, it, row_r, x, it->danger ? fg : s->fg.icon);
         x += s->icon_px + s->gap;
     }
 
-    unit right_edge = row_r.x + row_r.w - s->row_pad.w;
+    unit right_edge = row_r.x + row_r.w - s->row.pad.w;
     ui_menu_render_trailing(layer_fg, s, it, row_r, right_edge, hovered);
 
     if (it->text.len) {
@@ -129,8 +129,8 @@ static void ui_menu_render_pane(uint32_t pane_ix)
         .radius = s->radius,
     });
 
-    if (pane_ix == 0 && ui_menu.searchable)
-        ui_input_render(&ui_menu.search);
+    if (pane_ix == 0 && ui_menu.search.enabled)
+        ui_input_render(&ui_menu.search.in);
 
     struct rect vp = ui_scroll_viewport(&p->scroll);
     if (vp.w > 0 && vp.h > 0) {
@@ -167,10 +167,10 @@ static void ui_menu_render_pane(uint32_t pane_ix)
 
 static void ui_menu_overlay_render(void *)
 {
-    if (!ui_menu.open || !ui_menu.open_depth) return;
-    for (size_t d = 0; d < ui_menu.open_depth; ++d) {
+    if (!ui_menu.open.active || !ui_menu.open.depth) return;
+    for (size_t d = 0; d < ui_menu.open.depth; ++d) {
         render_layer_push_max();
-        ui_menu_render_pane(ui_menu.open_panes[d]);
+        ui_menu_render_pane(ui_menu.open.panes[d]);
         render_layer_pop();
     }
 }

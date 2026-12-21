@@ -346,7 +346,7 @@ static void t_showcase_file_dialog_overwrite_and_filter(void)
     expect_gt(menu_r.w, 0);
     expect_gt(menu_r.h, 0);
 
-    unit row1_y = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row_h + ui_st.menu.row_h / 2;
+    unit row1_y = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row.h + ui_st.menu.row.h / 2;
     ev_inject_mouse(make_pos(menu_r.x + menu_r.w / 2, row1_y), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     engine_step();

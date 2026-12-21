@@ -735,9 +735,9 @@ void ui_input_render(struct ui_input *input)
     const render_layer layer_cursor = layer_bg + 3;
 
     bool focused = (ui_focus_element() == input) && ui_widget_active(input);
-    struct rgba bg = input->w.disabled ? input->s->disabled_bg : input->s->bg;
-    struct rgba fg = input->w.disabled ? input->s->disabled_fg : input->s->fg;
-    struct rgba border = focused ? input->s->border_focus : input->s->border;
+    struct rgba bg = input->w.disabled ? input->s->disabled.bg : input->s->bg;
+    struct rgba fg = input->w.disabled ? input->s->disabled.fg : input->s->fg;
+    struct rgba border = focused ? input->s->border.focus : input->s->border.idle;
 
     render_rect(layer_bg, input->w.r, (struct render_rect_opts) {
         .fill = bg,
@@ -772,7 +772,7 @@ void ui_input_render(struct ui_input *input)
     }
     else if (!ui_str_empty(&input->placeholder)) {
         struct rgba ph_fg = input->w.disabled
-            ? input->s->disabled_fg
+            ? input->s->disabled.fg
             : input->s->placeholder;
         ui_widget_render_text_clipped(
                 layer_fg, input->s->font, text_inner, ui_str_str(&input->placeholder), ph_fg);
@@ -780,7 +780,7 @@ void ui_input_render(struct ui_input *input)
 
     if (suf_res > 0) {
         struct rgba suf_fg = input->w.disabled
-            ? input->s->disabled_fg
+            ? input->s->disabled.fg
             : input->s->placeholder;
         unit suf_y = input->w.y + (input->w.h - suf_dim.h) / 2;
         render_clip_push(inner);

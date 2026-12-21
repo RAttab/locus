@@ -10,8 +10,11 @@
 static struct
 {
     struct strbuf buf;
-    ui_log_fn log_fn;
-    void *log_ctx;
+    struct
+    {
+        ui_log_fn fn;
+        void *ctx;
+    } log;
 } ui_clipboard = {0};
 
 void ui_clipboard_init(void)
@@ -22,14 +25,13 @@ void ui_clipboard_init(void)
 void ui_clipboard_close(void)
 {
     strbuf_free(&ui_clipboard.buf);
-    ui_clipboard.log_fn = nullptr;
-    ui_clipboard.log_ctx = nullptr;
+    ui_clipboard.log = (typeof(ui_clipboard.log)) {0};
 }
 
 void ui_set_log_fn(ui_log_fn fn, void *ctx)
 {
-    ui_clipboard.log_fn = fn;
-    ui_clipboard.log_ctx = ctx;
+    ui_clipboard.log.fn = fn;
+    ui_clipboard.log.ctx = ctx;
 }
 
 struct str ui_clipboard_get(void)
@@ -53,12 +55,12 @@ void ui_clipboard_copy(const char *src, size_t len)
     strbuf_set(&ui_clipboard.buf, make_str(src, len));
     if (engine_has_gl()) engine_clipboard_set(&ui_clipboard.buf);
 
-    if (ui_clipboard.log_fn) {
+    if (ui_clipboard.log.fn) {
         char msg[64] = {0};
         int n = snprintf(msg, sizeof(msg), "%zu characters copied", len);
         if (n > 0) {
             size_t msg_len = locus_min((size_t) n, sizeof(msg) - 1);
-            ui_clipboard.log_fn(make_str(msg, msg_len), ui_clipboard.log_ctx);
+            ui_clipboard.log.fn(make_str(msg, msg_len), ui_clipboard.log.ctx);
         }
     }
 }
