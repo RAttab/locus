@@ -252,6 +252,8 @@ static void editor_init_tools(void)
 {
     if (!editor_tool_ops_table[session_tool_select])
         editor_tool_ops_table[session_tool_select] = &editor_select_tool_ops;
+    if (!editor_tool_ops_table[session_tool_area])
+        editor_tool_ops_table[session_tool_area] = &editor_area_tool_ops;
     if (!editor_tool_ops_table[session_tool_path])
         editor_tool_ops_table[session_tool_path] = &editor_path_tool_ops;
     if (!editor_tool_ops_table[session_tool_wall])
@@ -341,6 +343,32 @@ struct str editor_uri_basename(struct str uri)
             return str_drop_head(uri, i);
     }
     return uri;
+}
+
+void editor_populate_layer_dropdown(
+        struct ui_dropdown *dd, const struct map_level *lvl,
+        bool include_scopes, bool disable_locked)
+{
+    ui_dropdown_clear(dd);
+    if (include_scopes) {
+        ui_dropdown_add(dd, (struct ui_dropdown_item) { .id = 1, .text = "All Layers" });
+        ui_dropdown_add(dd, (struct ui_dropdown_item) { .id = 2, .text = "Active Layer" });
+    }
+    if (!lvl) return;
+
+    locus_cleanup(strbuf_free) struct strbuf sb = {0};
+    for (size_t vis = 0; vis < lvl->layers.len; ++vis) {
+        const struct map_layer *l = &lvl->layers.v[lvl->layers.len - 1U - vis];
+        strbuf_clear(&sb);
+        if (l->slot > 0) strbuf_fmt(&sb, "[%u] ", l->slot == 10 ? 0U : l->slot);
+        strbuf_append(&sb, strbuf_str(&l->name));
+        ui_dropdown_add(dd, (struct ui_dropdown_item) {
+            .id = l->id,
+            .str = strbuf_str(&sb),
+            .icon = (disable_locked && l->locked) ? icon_lock : icon_nil,
+            .disabled = disable_locked && l->locked,
+        });
+    }
 }
 
 bool editor_layer_unlocked_visible(

@@ -18,19 +18,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Areas — Abstract Multi-Ring Areas & Live Extrusions
-
-- **`[neon]` `Area` (`A`) tool, `Select` (`V`) integration & visual stress capture (`editor`, `test`)**:
-  - Implement `src/editor/tools/{area.c,area_ops.c,area_canvas.c}` (`R`/`E`/
-    `C`/`F` shapes, `1`–`4` booleans, `S` smooth, `Alt+Drag` Subtract, Floor
-    linked border toggle/scale/flip, `[All | Pick]` targeting, scatter palette
-    strip, `Detach / Bake`), `Select (V)` `Areas` filter & top group,
-    `test/editor/area_tools_test.c`, linked material test assets in
-    `scripts/gen-test-assets.py`, and `test/chrome/captures/area_stress.cfg`
-    (`make visual`).
-
----
-
 ## Brush — Stacked Per-Layer Terrain Brush
 
 - **`[design]` Stacked `R8` terrain masks & GPU compositing (`map/brush`, `engine`)**:

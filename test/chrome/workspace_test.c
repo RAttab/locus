@@ -486,18 +486,26 @@ static void t_workspace_tools_drawers_and_assets_context(void)
     engine_step();
     expect_eq(chrome_slot(chrome_slot_left), chrome_view_tool);
 
-    // Switching tool via keyboard keeps chrome_view_tool open and activates Area's subtree.
+    // Switching tool via keyboard keeps chrome_view_tool open and activates Brush stub + Area subtree.
+    chrome_test_press_key('b', ev_mods_nil);
+    engine_step();
+    expect_eq(session_tool(), session_tool_brush);
+    expect_eq(session_assets_ctx(), session_assets_ctx_brush);
+    chrome_test_click_elem(test_loc_here(), chrome_view_tool, "panel");
+    struct ui_label *b_name = chrome_tool_label("brush.tool_name");
+    struct ui_label *b_sc = chrome_tool_label("brush.tool_shortcut");
+    require_not_null(b_name);
+    require_not_null(b_sc);
+    expect_str_eq(ui_str_str(&b_name->str).str, "Brush");
+    expect_str_eq(ui_str_str(&b_sc->str).str, "B");
+
     chrome_test_press_key('a', ev_mods_nil);
     engine_step();
     expect_eq(session_tool(), session_tool_area);
     expect_eq(session_assets_ctx(), session_assets_ctx_area);
     chrome_test_click_elem(test_loc_here(), chrome_view_tool, "panel");
-    struct ui_label *a_name = chrome_tool_label("area.tool_name");
-    struct ui_label *a_sc = chrome_tool_label("area.tool_shortcut");
-    require_not_null(a_name);
-    require_not_null(a_sc);
-    expect_str_eq(ui_str_str(&a_name->str).str, "Area");
-    expect_str_eq(ui_str_str(&a_sc->str).str, "A");
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("area.shape_rect"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("area.bool_new"))));
 
     // Per-tool filter profile isolation & persistence + resized width preservation.
     chrome_test_click_elem(test_loc_here(), chrome_view_assets, "assets_search");

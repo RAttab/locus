@@ -219,9 +219,17 @@ void editor_curve_draw_dashed(
 // -----------------------------------------------------------------------------
 
 extern const struct editor_tool_ops editor_select_tool_ops;
+extern const struct editor_tool_ops editor_area_tool_ops;
 extern const struct editor_tool_ops editor_path_tool_ops;
 extern const struct editor_tool_ops editor_wall_tool_ops;
 extern const struct editor_tool_ops editor_portal_tool_ops;
+
+void editor_area_focus_op(map_id op_id);
+void editor_area_pick_canvas_event(struct rect area);
+void editor_area_pick_canvas_render(render_layer base, struct rect area);
+void editor_populate_layer_dropdown(
+        struct ui_dropdown *dd, const struct map_level *lvl,
+        bool include_scopes, bool disable_locked);
 
 struct str editor_uri_basename(struct str uri);
 bool editor_layer_unlocked_visible(const struct map *m, map_id layer_id, bool require_visible);

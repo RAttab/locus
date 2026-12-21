@@ -95,6 +95,43 @@ def svg_mossy_cobble() -> tuple[int, int, str]:
     return 256, 256, svg_wrap(256, 256, "\n".join(parts))
 
 
+def svg_mossy_cobble_tile() -> tuple[int, int, str]:
+    # Directional ashlar/cobble grid with moss patches so floor rotation & tiling are crisp.
+    parts = ['<rect width="256" height="256" fill="#29352b"/>']
+    for row in range(4):
+        y = row * 64 + 3
+        offset = 32 if (row % 2) else 0
+        for col in range(-1, 5):
+            x = col * 64 + offset + 3
+            fill = "#4c5c4e" if ((row + col) % 2 == 0) else "#414f43"
+            parts.append(
+                f'<rect x="{x}" y="{y}" width="58" height="58" rx="8" '
+                f'fill="{fill}" stroke="#202a22" stroke-width="2"/>'
+                f'<line x1="{x + 6}" y1="{y + 6}" x2="{x + 52}" y2="{y + 6}" '
+                f'stroke="#6e836f" stroke-width="2" opacity="0.6"/>'
+            )
+    parts.append('<circle cx="58" cy="56" r="14" fill="#57824c" opacity="0.72"/>')
+    parts.append('<circle cx="186" cy="184" r="16" fill="#4c7443" opacity="0.68"/>')
+    return 256, 256, svg_wrap(256, 256, "\n".join(parts))
+
+
+def svg_mossy_cobble_border() -> tuple[int, int, str]:
+    # 512x128 asymmetric mossy stone curb strip paired with mossy_cobble_tile via asset_link_material.
+    parts = [
+        '<rect x="0" y="16" width="512" height="72" fill="#3a4a3c" opacity="0.92"/>',
+        '<rect x="0" y="10" width="512" height="14" fill="#789c5a"/>',
+        '<rect x="0" y="82" width="512" height="16" fill="#222b23"/>',
+    ]
+    for i in range(8):
+        x = i * 64
+        parts.append(
+            f'<rect x="{x + 3}" y="26" width="58" height="52" rx="6" fill="#5a6d5c" '
+            f'stroke="#232d24" stroke-width="2"/>'
+            f'<circle cx="{x + 20}" cy="24" r="7" fill="#68964e" opacity="0.85"/>'
+        )
+    return 512, 128, svg_wrap(512, 128, "\n".join(parts))
+
+
 def svg_basalt_floor() -> tuple[int, int, str]:
     parts = ['<rect width="256" height="256" fill="#21242b"/>']
     for row in range(4):
@@ -377,6 +414,7 @@ PACKS = [
             "tags": {
                 "stone": [
                     "textures/terrain/stone_flagstone.png",
+                    "textures/materials/mossy_cobble_tile.png",
                     "textures/paths/cobble_road.png",
                     "textures/walls/stone_masonry.png",
                 ],
@@ -394,6 +432,7 @@ PACKS = [
                 ],
                 "outdoor": [
                     "textures/terrain/mossy_cobble.png",
+                    "textures/materials/mossy_cobble_tile.png",
                     "textures/paths/cobble_road.png",
                     "textures/paths/river_stream.png",
                     "textures/portals/iron_gate.png",
@@ -409,6 +448,8 @@ PACKS = [
         "svgs": {
             "textures/terrain/stone_flagstone.png": svg_stone_flagstone,
             "textures/terrain/mossy_cobble.png": svg_mossy_cobble,
+            "textures/materials/mossy_cobble_tile.png": svg_mossy_cobble_tile,
+            "textures/materials/mossy_cobble_border.png": svg_mossy_cobble_border,
             "textures/paths/cobble_road.png": svg_cobble_road,
             "textures/paths/river_stream.png": svg_river_stream,
             "textures/paths/timber_catwalk.png": svg_timber_catwalk,
