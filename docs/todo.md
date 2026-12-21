@@ -20,26 +20,37 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Areas — Abstract Multi-Ring Areas & Live Extrusions
 
-- **`[design]` Parametric Area model & live extrusion pipeline (`map/area`)**:
-  - Spec multi-ring curved Area storage, boolean ops (`New`/`Union`/`Subtract`/
-    `Intersect` via `geom/bool`), ordered live extrusion stack (`Floor`,
-    `Wall`, `Path`, deterministic-seed `Scatter`), `Shift+Click` ring/island
-    targeting, `Interior / Roofed` `roof_mask` flag, and `Detach / Bake`.
-- **`[neon]` Area geometry, booleans & live extruders (`map/area`)**:
-  - Implement `src/map/area.{h,c}` for `Rect`/`Ellipse`/`Poly`/`Freehand`
-    creation, live regeneration of triangulated textured floors, perimeter
-    walls/paths (preserving anchored portals), seeded object scatter (density,
-    spread, jitter, perimeter-overlap), and `Detach / Bake`, with unit & fuzz
-    tests.
-- **`[neon]` `Area` (`A`) tool & extrusion inspector (`editor`)**:
-  - Implement context-smart `Area` UX (`S`/`E`/`L`/`F` shapes, `Shift+Drag`
-    Union, `Alt+Drag` Subtract, `Esc` deselect, immediate live handles),
-    Left Drawer extrusion list & per-operation inspector, and `Select` (`V`)
-    `Objects` tree integration.
-  - Add a visual stress-corpus capture script
-    (`test/chrome/captures/area_stress.cfg`, verified via `make visual`)
-    exercising multi-ring holes, Union/Subtract/Intersect corner cases, curved
-    perimeters with live floor/wall/path/portal extrusions, and dense scatter.
+- **`[hydrogen]` Style struct extraction & shared prep (`geom`, `map`, `ui`, `res/icons`)**:
+  - Expose `poly_classify()` in `src/geom/poly.{h,c}`, add `map_kind_area_op` in
+    `src/map/types.{h,c}`, add `bool picked` in `src/ui/ui_tile_grid.{h,c}`, add
+    `bool_intersect` icon to `res/icons/manifest.toml` (`make icons`), and
+    extract `struct map_path_style` / `struct map_wall_style` updating callers.
+- **`[neon]` Area domain model, shapes, booleans, extruders & scatter (`map`)**:
+  - Implement `src/map/area.{h,c}`, `area_shapes.c`, `area_bool.c`,
+    `area_extrude.c` (Floor + linked `asset_link_material` border, Wall + portal
+    split/caps/lights, Path, `Detach / Bake`), `area_scatter.c` (origin-anchored
+    spatial hash), `map_areas.c`, and hooks in `map.c`/`map_entities.c`/
+    `map_resize.c`, with `test/map/area_test.c` + `map_area_fuzz` & mutation
+    verification.
+- **`[neon]` Session undo commands & live-audition pick modes (`session`, `panels/assets`)**:
+  - Implement `src/session/areas.c`, generalize link lookup for
+    `session_resolve_floor_border()`, extend `session/assets.c`
+    (`session_pick_area_op`, `session_pick_scatter_palette`,
+    `session_pick_toggle_asset`), `layers.c`, `entities.c`, and `panels/assets`
+    toggle-add palette mode, with `test/session/areas_test.c` & mutation
+    verification.
+- **`[neon]` Commands, multi-ring curve editing & Area rendering (`chrome`, `editor`)**:
+  - Update `src/chrome/{cmds.toml,workspace.{h,c},debug_dump.c}` (`make cmds`),
+    add `src/editor/render_areas.c` + `src/editor/curve_target.c` + portal snap
+    on `wall_op` rings (`tools/portal.c`).
+- **`[neon]` `Area` (`A`) tool, `Select` (`V`) integration & visual stress capture (`editor`, `test`)**:
+  - Implement `src/editor/tools/{area.c,area_ops.c,area_canvas.c}` (`R`/`E`/
+    `C`/`F` shapes, `1`–`4` booleans, `S` smooth, `Alt+Drag` Subtract, Floor
+    linked border toggle/scale/flip, `[All | Pick]` targeting, scatter palette
+    strip, `Detach / Bake`), `Select (V)` `Areas` filter & top group,
+    `test/editor/area_tools_test.c`, linked material test assets in
+    `scripts/gen-test-assets.py`, and `test/chrome/captures/area_stress.cfg`
+    (`make visual`).
 
 ---
 
@@ -78,7 +89,8 @@ the stage section when empty). Tasks are tagged by execution tier (see
   - Add optional red-channel hue-replacement shader path in `engine`, implement
     `src/map/object.{h,c}` and `Object` tool (`Wheel`/`Shift+Wheel`/
     `Alt+Wheel`, H/V flip, tinting, Placement Variation jitter, multi-asset
-    stamp cycling).
+    stamp cycling), and enable Area Scatter `Detach / Bake` into standalone
+    `map_object`s.
 - **`[neon]` Groups & cross-map Prefab library (`map/prefab`, `assets`, `panels/assets`)**:
   - Implement `Ctrl+G`/`Ctrl+Shift+G` grouping and `~/.locus/prefabs/` save,
     thumbnail, and stamp loading for mixed Objects/Lights/Paths/Text, exposed
