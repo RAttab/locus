@@ -80,11 +80,17 @@ static bool session_apply_portal_snap(struct map *m, map_id id, const struct map
     return ok;
 }
 
-static bool session_apply_portal_snaps(struct map *m, const map_portal_arr *portals)
+static bool session_apply_portal_snaps(
+        struct map *m, const map_portal_arr *portals, const map_portal_arr *rollback)
 {
     for (size_t i = 0; i < portals->len; ++i) {
-        if (!session_apply_portal_snap(m, portals->v[i].id, &portals->v[i]))
+        if (!session_apply_portal_snap(m, portals->v[i].id, &portals->v[i])) {
+            if (rollback && rollback->len == portals->len) {
+                for (size_t j = i; j-- > 0;)
+                    (void) session_apply_portal_snap(m, rollback->v[j].id, &rollback->v[j]);
+            }
             return false;
+        }
     }
     return true;
 }

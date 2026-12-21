@@ -495,13 +495,9 @@ static void session_area_bool_snap_area(
         arr_copy(&dst->targets.v[i], &src->ops.v[i].target.ring_ids);
 }
 
-static bool session_hist_area_bool_set(
-        struct session_hist_area_bool *c, struct map *m, bool use_next)
+static void session_area_bool_apply_area_snap(
+        struct map_area *a, const struct session_area_bool_snap *s)
 {
-    struct map_area *a = map_area_get(m, c->area_id);
-    const struct session_area_bool_snap *s = use_next ? &c->next : &c->prev;
-    if (!a || a->ops.len != s->targets.len) return false;
-
     for (size_t i = 0; i < a->rings.len; ++i)
         map_curve_free(&a->rings.v[i].curve);
     arr_clear(&a->rings);
@@ -515,9 +511,29 @@ static bool session_hist_area_bool_set(
     a->next_ring_id = s->next_ring_id;
     for (size_t i = 0; i < a->ops.len; ++i)
         arr_copy(&a->ops.v[i].target.ring_ids, &s->targets.v[i]);
+}
 
-    if (!session_apply_portal_snaps(m, &s->portals)) return false;
-    return map_entity_sync_spatial(m, c->area_id);
+static bool session_hist_area_bool_set(
+        struct session_hist_area_bool *c, struct map *m, bool use_next)
+{
+    struct map_area *a = map_area_get(m, c->area_id);
+    const struct session_area_bool_snap *s = use_next ? &c->next : &c->prev;
+    const struct session_area_bool_snap *r = use_next ? &c->prev : &c->next;
+    if (!a || a->ops.len != s->targets.len || a->ops.len != r->targets.len)
+        return false;
+
+    session_area_bool_apply_area_snap(a, s);
+    if (!session_apply_portal_snaps(m, &s->portals, &r->portals)) {
+        session_area_bool_apply_area_snap(a, r);
+        return false;
+    }
+    if (!map_entity_sync_spatial(m, c->area_id)) {
+        (void) session_apply_portal_snaps(m, &r->portals, nullptr);
+        session_area_bool_apply_area_snap(a, r);
+        (void) map_entity_sync_spatial(m, c->area_id);
+        return false;
+    }
+    return true;
 }
 
 static bool session_hist_area_bool_apply(void *raw, void *doc)

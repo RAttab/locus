@@ -204,6 +204,20 @@ struct session_hist_area_op_props
     struct { map_portal_arr prev, next; } portals;
 };
 
+static void session_area_op_copy_state(
+        struct map_area_op *dst, const struct map_area_op *src)
+{
+    map_id saved_id = dst->id;
+    map_id saved_layer = dst->layer_id;
+    bvh_node saved_node = dst->spatial_node;
+
+    map_area_op_free(dst);
+    *dst = map_area_op_clone(src);
+    dst->id = saved_id;
+    dst->layer_id = saved_layer;
+    dst->spatial_node = saved_node;
+}
+
 static bool session_hist_area_op_props_set(
         struct session_hist_area_op_props *c, struct map *m, bool use_next)
 {
@@ -211,20 +225,23 @@ static bool session_hist_area_op_props_set(
     struct map_area_op *dst = map_area_op_get(m, c->op_id, &area);
     if (!dst || !area) return false;
 
-    map_id saved_id = dst->id;
-    map_id saved_layer = dst->layer_id;
-    bvh_node saved_node = dst->spatial_node;
-
-    map_area_op_free(dst);
-    *dst = map_area_op_clone(use_next ? &c->next : &c->prev);
-    dst->id = saved_id;
-    dst->layer_id = saved_layer;
-    dst->spatial_node = saved_node;
-
+    const struct map_area_op *target_op = use_next ? &c->next : &c->prev;
+    const struct map_area_op *revert_op = use_next ? &c->prev : &c->next;
     const map_portal_arr *portals = use_next ? &c->portals.next : &c->portals.prev;
-    if (!session_apply_portal_snaps(m, portals)) return false;
+    const map_portal_arr *revert_portals = use_next ? &c->portals.prev : &c->portals.next;
 
-    return map_entity_sync_spatial(m, c->op_id);
+    session_area_op_copy_state(dst, target_op);
+    if (!session_apply_portal_snaps(m, portals, revert_portals)) {
+        session_area_op_copy_state(dst, revert_op);
+        return false;
+    }
+    if (!map_entity_sync_spatial(m, c->op_id)) {
+        (void) session_apply_portal_snaps(m, revert_portals, nullptr);
+        session_area_op_copy_state(dst, revert_op);
+        (void) map_entity_sync_spatial(m, c->op_id);
+        return false;
+    }
+    return true;
 }
 
 static bool session_hist_area_op_props_apply(void *raw, void *doc)

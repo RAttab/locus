@@ -179,10 +179,13 @@ static void editor_view_sync(void *state, uint32_t dirty)
         editor_cancel_drags(ed);
         editor_set_curve_edit_entity(map_id_nil);
     }
+    bool tool_closed = chrome_slot(chrome_slot_left) != chrome_view_tool;
     uint32_t fwd = session_topic_tool | session_topic_assets | session_topic_selection;
-    if (chrome_slot(chrome_slot_left) != chrome_view_tool)
-        fwd |= session_topic_levels | session_topic_layers;
-    if (ed->active_tool != session_tool_select && (dirty & fwd))
+    if (tool_closed) fwd |= session_topic_levels | session_topic_layers;
+    bool run_sync = (ed->active_tool != session_tool_select && (dirty & fwd))
+        || (ed->active_tool == session_tool_select && tool_closed
+            && (dirty & (session_topic_levels | session_topic_layers)));
+    if (run_sync)
     {
         struct editor_tool_slot *slot = editor_active_slot(ed);
         if (slot->ops && slot->ops->sync) {

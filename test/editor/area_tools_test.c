@@ -633,5 +633,21 @@ static void t_editor_area_edge_cases(void)
     editor_test_press_key('a', ev_mods_ctrl);
     expect(session_is_selected(ptl_id));
 
+    // 7. Select curve edit clears on layer lock even when tool drawer is closed and ruler is active.
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.filter_area", ev_mods_nil);
+    session_select_set(&aid, 1);
+    engine_step();
+    tools_test_click_pos(editor_world_to_screen(make_pt(4.0, 2.0)), ev_mods_nil, 2);
+    expect_eq(editor_curve_edit_entity(), aid);
+    chrome_hide(chrome_view_tool);
+    session_set_ruler(true);
+    engine_step();
+    expect(session_set_layer_locked(wall_lyr, true));
+    engine_step();
+    expect_eq(editor_curve_edit_entity(), map_id_nil);
+    expect(!ui_scope_is_active(chrome_scope_editor_curve_edit));
+    session_set_ruler(false);
+    expect(session_set_layer_locked(wall_lyr, false));
+
     editor_test_end();
 }
