@@ -197,8 +197,8 @@
       <a href="#join-uv">2. Join UV Advance</a>
       <a href="#trapezoid-kink">3. Trapezoid v=0.5 Kink</a>
       <a href="#inner-clamp">4. Inner-Corner Clamping</a>
-      <a href="#taper-tip">5. Taper Tips &amp; Shadows</a>
-      <a href="#wall-flip">6. Wall v-Flip</a>
+      <a href="#taper-tip">5. Projective Taper Tips</a>
+      <a href="#wall-flip">6. Wall &amp; Path v-Flip</a>
       <a href="#draw-order">7. Draw Order &amp; Budgets</a>
       <a href="#limit-diag">8. Limit Warnings</a>
       <a href="#references">References</a>
@@ -914,76 +914,104 @@
   </section>
 
   <section id="taper-tip">
-    <h2>5. Asymmetric Triangle Taper Tips</h2>
+    <h2>5. Triangle Taper Seesaw &amp; Exact Projective <code>v</code> / <code>edge</code></h2>
     <div class="problem">
-      <div class="problem-title">Observed Bug</div>
+      <div class="problem-title">Observed Bugs (Collapsed Quad &rarr; Subdivided Seesaw)</div>
       <p>
-        When a path end used <code>Triangle</code> taper, the pointed tip had its texture crushed against one edge and
-        appeared lopsided whenever the texture had a centered feature (like a bright crack or border stripe).
+        Naive triangle tapers hit two compounding GPU interpolation failures:
+        (1) collapsing a 4-vertex quad to a tip made one triangle carry <code>v = 1.0, e = +1.0</code> at the tip, crushing the texture against one edge;
+        (2) slicing the taper into stacked affine trapezoids (even 6 or 32 slices) left a visible <strong>seesaw / sawtooth wave</strong> along border stripes
+        and stair shadows—because inside each 2-triangle trapezoid, linear screen-space interpolation bends every iso-<code>v</code> contour sharply across the
+        shared diagonal!
       </p>
     </div>
     <div class="intuition">
-      <div class="intuition-title">Core Fix</div>
+      <div class="intuition-title">Core Fix — Perspective-Correct Cross-Width Interpolation (<code>mesh_flag_proj_v</code>)</div>
       <p>
-        At a tapered tip (<code>end_w = 0</code>), both <code>end_l</code> and <code>end_r</code> collapse to <code>P&#x2081;</code>.
-        Emitting a 4-vertex quad kept one non-degenerate triangle <code>(sl, P&#x2081;, sr)</code> whose tip vertex carried the right-rail attributes
-        <code>(v = 1.0, e = +1.0)</code> instead of the center attributes <code>(v = 0.5, e = 0.0)</code>.
-        Detecting <code>start_w &#x2264; 0</code> or <code>end_w &#x2264; 0</code> and emitting a <strong>6-slice subdivided taper</strong>
-        (<code>path_extrude_emit_taper_tri()</code> at <code>t = {0.04, 0.12, 0.25, 0.45, 0.70, 1.0}</code>, centerline-split for <code>Center</code> alignment)
-        restores exact left/right symmetry <em>and</em> preserves the full <code>v &#x2208; [0, 1]</code> cross-ribbon gradient all the way to the pointed tip
-        (critical for growing one-sided stair shadows under <code>Align: Left</code> / <code>Right</code>).
+        Rather than fighting affine interpolation with CPU subdivision, treat a tapered ribbon as a <strong>projective trapezoid / triangle</strong> in
+        cross-width space (Heckbert &amp; Moreton, 1991). Each vertex carries a weight <code>q = w(s) / w<sub>full</sub> &#x2208; [0, 1]</code>
+        (<code>struct mesh_vert.q</code> &rarr; <code>gpu_mesh_vert.q</code> at <code>loc 4</code>).
+        <code>render_mesh_pack_vert()</code> pre-multiplies <code>vs_uv.y = v &#x00b7; q</code> and <code>vs_edge = edge &#x00b7; q</code>, and
+        <code>mesh.frag</code> divides both back out by <code>max(v_q, 1e&#x2212;5)</code> whenever <code>mesh_flag_proj_v</code> (bit 3, <code>8u</code>) is set.
+        At a zero-width tip, <code>q = 0</code> forces <code>v &#x00b7; q = 0</code> and <code>edge &#x00b7; q = 0</code> unambiguously, so a <strong>single triangle</strong>
+        (or two centerline-split triangles) produces mathematically exact straight iso-<code>v</code> rays converging to the tip—zero seesaw at any zoom level (verified at 800% zoom).
+        Intermediate tapered trapezoids use the exact same <code>q<sub>start</sub>, q<sub>end</sub></code> weights so contours stay straight across every diagonal too.
       </p>
     </div>
     <div class="syms">
       <div class="syms-title">Symbol Glossary</div>
       <table>
-        <tr><td>sl, sr</td><td>Full-width base vertices of the tapered end segment (<code>v = 0, e = &#x2212;1</code> and <code>v = 1, e = +1</code>).</td></tr>
-        <tr><td>P&#x2081;</td><td>Collapsed pointed tip vertex where taper width factor reaches 0.</td></tr>
-        <tr><td>v, e</td><td>Cross-ribbon texture coordinate (<code>v &#x2208; [0, 1]</code>) and signed anti-aliasing coordinate (<code>e &#x2208; [&#x2212;1, +1]</code>).</td></tr>
+        <tr><td>q</td><td>Per-vertex cross-width taper factor <code>w(s) / w<sub>full</sub> &#x2208; [0, 1]</code> (<code>0</code> at pointed tip, <code>1</code> at full width).</td></tr>
+        <tr><td>v&#x00b7;q, e&#x00b7;q</td><td>Pre-multiplied lateral texture coordinate and edge-AA coordinate packed in <code>render_mesh_pack_vert()</code>.</td></tr>
+        <tr><td>(&#x03b1;, &#x03b2;, &#x03b3;)</td><td>Barycentric coordinates inside triangle <code>(P<sub>tip</sub>, B<sub>L</sub>, B<sub>R</sub>)</code> with <code>&#x03b1; + &#x03b2; + &#x03b3; = 1</code>.</td></tr>
+        <tr><td>inv_q</td><td>Fragment un-premultiplication factor <code>1 / max(v_q, 1e&#x2212;5)</code>; outputs clamped to <code>v &#x2208; [0, 1]</code>, <code>edge &#x2208; [&#x2212;2, 2]</code> so 2&#x00d7;2 quad helper fragments outside the tip cannot blow up <code>fwidth(edge)</code>.</td></tr>
       </table>
     </div>
-    <div class="diagram"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 290" width="980" height="290" role="img" aria-label="Collapsed quad asymmetric taper tip vs symmetric 3-vertex tip">
-<defs>
-  <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#60a5fa"/>
-  </marker>
-  <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#34d399"/>
-  </marker>
-  <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#fbbf24"/>
-  </marker>
-  <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#ef4444"/>
-  </marker>
-</defs>
-<rect width="980" height="290" rx="10" fill="#0d1118" stroke="#2a3345"/>
-<rect x="16" y="16" width="464" height="258" rx="8" fill="#131924" stroke="#3b2630"/>
-<rect x="500" y="16" width="464" height="258" rx="8" fill="#131924" stroke="#1e3a34"/>
-<text x="32" y="42" fill="#f87171" font-family="ui-sans-serif,system-ui,sans-serif" font-size="14" font-weight="700">BROKEN: Collapsed 4-vert quad (tip at v = 1.0, edge = +1)</text>
-<text x="516" y="42" fill="#34d399" font-family="ui-sans-serif,system-ui,sans-serif" font-size="14" font-weight="700">FIXED: Symmetric 3-vert tip (tip at v = 0.5, edge = 0)</text>
-<polygon points="104.00,96.00 398.00,154.00 104.00,212.00" fill="rgba(239,68,68,0.12)" stroke="#f87171" stroke-width="1.6"/>
-<line x1="162.80" y1="107.60" x2="104.00" y2="119.20" stroke="rgba(96,165,250,0.6)" stroke-width="1.3"/>
-<line x1="251.00" y1="125.00" x2="104.00" y2="154.00" stroke="#fbbf24" stroke-width="2.6"/>
-<line x1="339.20" y1="142.40" x2="104.00" y2="188.80" stroke="rgba(96,165,250,0.6)" stroke-width="1.3"/>
-<circle cx="104.00" cy="96.00" r="3.5" fill="#e2e8f0"/>
-<text x="46.0" y="100.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">sl (v=0)</text>
-<circle cx="104.00" cy="212.00" r="3.5" fill="#e2e8f0"/>
-<text x="46.0" y="216.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">sr (v=1)</text>
-<circle cx="398.00" cy="154.00" r="4.5" fill="#f87171"/>
-<text x="302.0" y="128.0" fill="#f87171" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12" font-weight="600">P&#x2081; (v=1.0, e=+1)</text>
-<text x="50.0" y="254" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">All texture bands skew into the upper edge; edge AA breaks.</text>
-<polygon points="588.00,96.00 882.00,154.00 588.00,212.00" fill="rgba(52,211,153,0.12)" stroke="#34d399" stroke-width="1.6"/>
-<line x1="705.60" y1="119.20" x2="588.00" y2="119.20" stroke="rgba(96,165,250,0.6)" stroke-width="1.3"/>
-<line x1="882.00" y1="154.00" x2="588.00" y2="154.00" stroke="#fbbf24" stroke-width="2.6"/>
-<line x1="705.60" y1="188.80" x2="588.00" y2="188.80" stroke="rgba(96,165,250,0.6)" stroke-width="1.3"/>
-<circle cx="588.00" cy="96.00" r="3.5" fill="#e2e8f0"/>
-<text x="530.0" y="100.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">sl (v=0)</text>
-<circle cx="588.00" cy="212.00" r="3.5" fill="#e2e8f0"/>
-<text x="530.0" y="216.0" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">sr (v=1)</text>
-<circle cx="882.00" cy="154.00" r="4.5" fill="#34d399"/>
-<text x="786.0" y="128.0" fill="#34d399" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12" font-weight="600">P&#x2081; (v=0.5, e=0)</text>
-<text x="534.0" y="254" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">v = 0.5 runs straight down the spine to the pointed tip.</text>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mi>v</mi><mi>frag</mi></msub>
+          <mo>=</mo>
+          <mfrac>
+            <mrow><mi>&#x03b1;</mi><mo>&#x00b7;</mo><mn>0</mn><mo>+</mo><mi>&#x03b2;</mi><mo>&#x00b7;</mo><mo>(</mo><msub><mi>v</mi><mi>L</mi></msub><msub><mi>q</mi><mi>b</mi></msub><mo>)</mo><mo>+</mo><mi>&#x03b3;</mi><mo>&#x00b7;</mo><mo>(</mo><msub><mi>v</mi><mi>R</mi></msub><msub><mi>q</mi><mi>b</mi></msub><mo>)</mo></mrow>
+            <mrow><mi>&#x03b1;</mi><mo>&#x00b7;</mo><mn>0</mn><mo>+</mo><mo>(</mo><mi>&#x03b2;</mi><mo>+</mo><mi>&#x03b3;</mi><mo>)</mo><msub><mi>q</mi><mi>b</mi></msub></mrow>
+          </mfrac>
+          <mo>=</mo>
+          <mfrac>
+            <mrow><mi>&#x03b2;</mi><msub><mi>v</mi><mi>L</mi></msub><mo>+</mo><mi>&#x03b3;</mi><msub><mi>v</mi><mi>R</mi></msub></mrow>
+            <mrow><mi>&#x03b2;</mi><mo>+</mo><mi>&#x03b3;</mi></mrow>
+          </mfrac>
+        </mrow>
+      </math>
+      <div class="eq-note">Because <code>q<sub>b</sub></code> cancels and <code>&#x03b2; / (&#x03b2; + &#x03b3;)</code> depends only on the ray angle from <code>P<sub>tip</sub></code>, every iso-<code>v</code> contour (and every iso-<code>edge</code> line) is an exact straight line from the tip to the base.</div>
+    </div>
+    <div class="diagram"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 315" width="980" height="315" role="img" aria-label="Affine subdivided taper seesaw wave versus exact projective triangle interpolation">
+<rect width="980" height="315" rx="10" fill="#0d1118" stroke="#2a3345"/>
+<rect x="16" y="16" width="464" height="283" rx="8" fill="#131924" stroke="#3b2630"/>
+<rect x="500" y="16" width="464" height="283" rx="8" fill="#131924" stroke="#1e3a34"/>
+<text x="32" y="42" fill="#f87171" font-family="ui-sans-serif,system-ui,sans-serif" font-size="14" font-weight="700">BROKEN: Affine trapezoid slices &rarr; seesaw across diagonals</text>
+<text x="516" y="42" fill="#34d399" font-family="ui-sans-serif,system-ui,sans-serif" font-size="14" font-weight="700">FIXED: Projective (v&#x00b7;q, e&#x00b7;q, q) &rarr; exact straight rays</text>
+
+<!-- Left panel: subdivided affine slices with diagonals and sawtooth inner border -->
+<polygon points="62,164 422,86 422,242" fill="rgba(239,68,68,0.09)" stroke="#f87171" stroke-width="1.6"/>
+<!-- Vertical slice cuts at x = 152, 242, 332 -->
+<line x1="152" y1="144.5" x2="152" y2="183.5" stroke="#475569" stroke-width="1.1"/>
+<line x1="242" y1="125.0" x2="242" y2="203.0" stroke="#475569" stroke-width="1.1"/>
+<line x1="332" y1="105.5" x2="332" y2="222.5" stroke="#475569" stroke-width="1.1"/>
+<!-- Trapezoid diagonals causing slope discontinuity -->
+<line x1="152" y1="144.5" x2="242" y2="203.0" stroke="#64748b" stroke-width="1" stroke-dasharray="3 3"/>
+<line x1="242" y1="125.0" x2="332" y2="222.5" stroke="#64748b" stroke-width="1" stroke-dasharray="3 3"/>
+<line x1="332" y1="105.5" x2="422" y2="242.0" stroke="#64748b" stroke-width="1" stroke-dasharray="3 3"/>
+<!-- Ideal straight ray reference (faint) -->
+<line x1="62" y1="164" x2="422" y2="108" stroke="rgba(148,163,184,0.35)" stroke-width="1.1" stroke-dasharray="4 3"/>
+<line x1="62" y1="164" x2="422" y2="220" stroke="rgba(148,163,184,0.35)" stroke-width="1.1" stroke-dasharray="4 3"/>
+<!-- Seesaw iso-v = 0.15 contour (upper) & iso-v = 0.85 contour (lower) bending at each diagonal -->
+<polyline points="152,150.3 184,151.6 242,136.7 278,139.0 332,123.1 372,126.0 422,109.4" fill="none" stroke="#fbbf24" stroke-width="2.5"/>
+<polyline points="152,177.7 195,181.5 242,191.3 292,197.2 332,204.9 384,213.8 422,218.6" fill="none" stroke="#fbbf24" stroke-width="2.5"/>
+<circle cx="62" cy="164" r="4" fill="#f87171"/>
+<text x="36" y="190" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">Tip (w=0)</text>
+<text x="427" y="90" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">v=0</text>
+<text x="427" y="246" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">v=1</text>
+<text x="190" y="75" fill="#fbbf24" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">Affine iso-v bends at every diagonal (seesaw!)</text>
+<text x="32" y="276" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">More CPU slices only shrink the teeth; zoomed borders still zig-zag.</text>
+
+<!-- Right panel: 1 projective triangle (2 with centerline) with straight rays -->
+<polygon points="546,164 906,86 906,242" fill="rgba(52,211,153,0.10)" stroke="#34d399" stroke-width="1.6"/>
+<!-- Centerline (v = 0.5) -->
+<line x1="546" y1="164" x2="906" y2="164" stroke="rgba(96,165,250,0.85)" stroke-width="1.6" stroke-dasharray="5 3"/>
+<!-- Straight iso-v = 0.15 and 0.85 rays converging cleanly to tip -->
+<line x1="546" y1="164" x2="906" y2="109.4" stroke="#fbbf24" stroke-width="2.5"/>
+<line x1="546" y1="164" x2="906" y2="218.6" stroke="#fbbf24" stroke-width="2.5"/>
+<circle cx="546" cy="164" r="4.5" fill="#34d399"/>
+<circle cx="906" cy="86" r="3.5" fill="#e2e8f0"/>
+<circle cx="906" cy="242" r="3.5" fill="#e2e8f0"/>
+<text x="518" y="136" fill="#34d399" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">P&#x2080;: q = 0</text>
+<text x="518" y="151" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="10.5">(v&#x00b7;q=0, e&#x00b7;q=0)</text>
+<text x="842" y="76" fill="#cbd5e1" font-family="ui-monospace,monospace" font-size="10.5">B&#x2097;: q=q&#x2080;, v=0</text>
+<text x="842" y="259" fill="#cbd5e1" font-family="ui-monospace,monospace" font-size="10.5">B&#x1d63;: q=q&#x2080;, v=1</text>
+<text x="695" y="157" fill="#93c5fd" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11" font-weight="600">v = 0.5 (exact)</text>
+<text x="720" y="106" fill="#fde68a" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11" font-weight="600">iso-v straight ray</text>
+<text x="516" y="276" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">1&#x2013;2 triangles total; fragment divides by max(v_q, 1e&#x2212;5) &rarr; zero seesaw.</text>
 </svg></div>
   </section>
 
@@ -1132,13 +1160,13 @@
   </section>
 
   <section id="limit-diag">
-    <h2>8. Subdivided Growing Tapers &amp; Live Geometry Limit Diagnostics</h2>
+    <h2>8. Growing Stair Shadows &amp; Live Geometry Limit Diagnostics</h2>
     <div class="intuition">
       <div class="intuition-title">Why Warn Instead of Silently Deforming</div>
       <p>
         Once a curve bends tighter than its half-width (<code>R &lt; h<sub>w</sub></code>), parallel legs pass closer than <code>width</code>, or a sharp spike
         exceeds <code>miter_limit</code>, no non-overlapping 2D ribbon mathematically exists. Locus degrades gracefully and surfaces exact
-        per-chord diagnostics (<code>struct path_extrude_diag</code> &#x2192; <code>map_curve_flat.edge_limit</code>) directly on the live centerline
+        per-chord diagnostics (<code>struct path_extrude_diag</code> &#x2192; <code>map_curve_flat.edge.limit</code>) directly on the live centerline
         and in the Select panel:
       </p>
     </div>
@@ -1148,11 +1176,11 @@
       </thead>
       <tbody>
         <tr><td><strong style="color:#60a5fa;">OK (Blue)</strong></td><td>All inner rails &#x2264; 70% budget, miter ratio &#x2264; 75% limit, no overlap.</td><td>Standard blue centerline; no badge in Select.</td></tr>
-        <tr><td><strong style="color:#fbbf24;">Near Limit (Amber)</strong></td><td>Inner rail &gt; 70% budget, miter ratio &gt; 75% limit, or non-adjacent spacing &lt; 1.10&#x00d7;width.</td><td>Amber centerline segments + amber warning icon in Select Objects &amp; Inspector.</td></tr>
-        <tr><td><strong style="color:#f87171;">Over Limit (Red)</strong></td><td>Inner rail clipped (<code>scale_r &lt; 1</code>), miter fallback, 180&#x00b0; reversal, or ribbon self-overlap (&lt; 0.92&#x00d7;width).</td><td>Red centerline segments + red warning icon &amp; cause summary in Select Objects &amp; Inspector.</td></tr>
+        <tr><td><strong style="color:#fbbf24;">Near Limit (Amber)</strong></td><td>Inner rail &gt; 70% budget, miter ratio &gt; 75% limit, or non-adjacent spacing &lt; 1.10&#x00d7;width.</td><td>Amber centerline segments + amber warning icon in Select Objects, Inspector &amp; Path/Wall tool panel.</td></tr>
+        <tr><td><strong style="color:#f87171;">Over Limit (Red)</strong></td><td>Inner rail clipped (<code>scale_r &lt; 1</code>), miter fallback, 180&#x00b0; reversal, or ribbon self-overlap (&lt; 0.92&#x00d7;width).</td><td>Red centerline segments + red warning icon &amp; cause summary in Select Objects, Inspector &amp; Path/Wall tool panel.</td></tr>
       </tbody>
     </table>
-    <div class="diagram"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 360" width="980" height="360" role="img" aria-label="Subdivided 6-slice triangle taper and live canvas geometry limit warnings">
+    <div class="diagram"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 360" width="980" height="360" role="img" aria-label="Projective triangle growing stair shadow and live canvas geometry limit warnings">
 <defs>
   <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
     <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#60a5fa"/>
@@ -1170,24 +1198,21 @@
 <rect width="980" height="360" rx="10" fill="#0d1118" stroke="#2a3345"/>
 <rect x="16" y="16" width="464" height="328" rx="8" fill="#131924" stroke="#2a3345"/>
 <rect x="500" y="16" width="464" height="328" rx="8" fill="#131924" stroke="#2a3345"/>
-<text x="32" y="42" fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="14" font-weight="700">Subdivided 6-Slice Triangle Taper (Stair Shadow)</text>
+<text x="32" y="42" fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="14" font-weight="700">Projective Triangle Taper (One-Sided Stair Shadow)</text>
 <text x="516" y="42" fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="14" font-weight="700">Live Centerline &amp; Select Limit Diagnostics</text>
 <defs><linearGradient id="shgrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#60a5fa" stop-opacity="0.04"/><stop offset="65%" stop-color="#60a5fa" stop-opacity="0.40"/><stop offset="100%" stop-color="#60a5fa" stop-opacity="0.92"/></linearGradient></defs>
 <polygon points="55.00,260.00 435.00,110.00 435.00,260.00" fill="url(#shgrad)" stroke="#60a5fa" stroke-width="1.8"/>
-<line x1="70.2" y1="254.0" x2="70.2" y2="260.0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 3"/>
-<line x1="100.6" y1="242.0" x2="100.6" y2="260.0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 3"/>
-<line x1="150.0" y1="222.5" x2="150.0" y2="260.0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 3"/>
-<text x="140.0" y="276.0" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="10">t=0.25</text>
-<line x1="226.0" y1="192.5" x2="226.0" y2="260.0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 3"/>
-<text x="216.0" y="276.0" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="10">t=0.45</text>
-<line x1="321.0" y1="155.0" x2="321.0" y2="260.0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 3"/>
-<text x="311.0" y="276.0" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="10">t=0.70</text>
-<line x1="435.0" y1="110.0" x2="435.0" y2="260.0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 3"/>
-<text x="425.0" y="276.0" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="10">t=1.00</text>
-<text x="46" y="280" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Tip (w=0)</text>
-<text x="215" y="298" fill="#93c5fd" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">Anchor rail (v = 1.0 opaque)</text>
-<text x="140" y="125" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Growing outer rail (v = 0.0 soft fade)</text>
-<text x="32" y="328" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Every slice preserves full v &#x2208; [0..1] across width &#x2192; smooth growing shadow.</text>
+<line x1="55.00" y1="260.00" x2="435.00" y2="185.00" stroke="rgba(148,163,184,0.45)" stroke-width="1.2" stroke-dasharray="4 3"/>
+<line x1="55.00" y1="260.00" x2="435.00" y2="222.50" stroke="rgba(148,163,184,0.45)" stroke-width="1.2" stroke-dasharray="4 3"/>
+<circle cx="55.00" cy="260.00" r="4" fill="#34d399"/>
+<circle cx="435.00" cy="110.00" r="3.5" fill="#e2e8f0"/>
+<circle cx="435.00" cy="260.00" r="3.5" fill="#e2e8f0"/>
+<text x="42" y="282" fill="#34d399" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">Tip (q = 0)</text>
+<text x="385" y="98" fill="#cbd5e1" font-family="ui-monospace,monospace" font-size="10.5">q = 1, v = 0</text>
+<text x="385" y="280" fill="#cbd5e1" font-family="ui-monospace,monospace" font-size="10.5">q = 1, v = 1</text>
+<text x="180" y="298" fill="#93c5fd" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">Opaque shadow spine (Flip mirrors side)</text>
+<text x="128" y="132" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">Growing fade edge (exact projective v)</text>
+<text x="32" y="328" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5">1 projective triangle preserves full v &#x2208; [0..1] linearly with zero slicing.</text>
 <path d="M 540,115 L 610,115 L 675,120 L 725,145 L 735,175 L 695,200 L 635,210 L 595,235 L 615,265 L 695,275 L 810,275 L 915,275" fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="46" stroke-linecap="butt" stroke-linejoin="round"/>
 <line x1="540" y1="115" x2="610" y2="115" stroke="#60a5fa" stroke-width="2.2" stroke-linecap="round"/>
 <line x1="610" y1="115" x2="675" y2="120" stroke="#fbbf24" stroke-width="3.0" stroke-linecap="round"/>
@@ -1218,16 +1243,19 @@
         <tr><th style="width: 260px;">File / Function</th><th>Role</th></tr>
       </thead>
       <tbody>
-        <tr><td><code>src/geom/path.c</code> &middot; <code>path_seg_u()</code></td><td>Projected world-space <code>u</code> at sharp corners (<code>path_sharp_cos = 0.90</code>) vs. continuous ribbon <code>u</code> on smooth curves.</td></tr>
-        <tr><td><code>src/geom/path.c</code> &middot; <code>path_join_du()</code></td><td>Sequential <code>u_off</code> advancement across Round and Bevel outer joins (zero UV stealing).</td></tr>
-        <tr><td><code>src/geom/path.c</code> &middot; <code>path_extrude_plan_inner()</code></td><td>Symmetric per-segment inner-rail budget pre-pass preventing greedy corner starvation on closed loops &amp; tight curves.</td></tr>
-        <tr><td><code>src/geom/path.c</code> &middot; <code>path_join_clamp_inner()</code></td><td>Shared inner miter, bisected proportional <code>scale_r</code> clipping with <code>v<sub>eff</sub></code>, and 99% Miter rail budget trim.</td></tr>
-        <tr><td><code>src/geom/path.c</code> &middot; <code>path_extrude_emit_taper_tri()</code></td><td>6-slice subdivided triangle tapers (preserving full <code>v &#x2208; [0..1]</code> gradients for growing stair shadows) and centerline-split quads.</td></tr>
-        <tr><td><code>src/geom/path.c</code> &middot; <code>path_extrude_ring_append()</code></td><td>Deferred <code>path_join_draw</code> emission strictly in arc-length order + <code>path_extrude_check_overlap()</code> diagnostics.</td></tr>
-        <tr><td><code>src/editor/curve_render.c</code> &middot; <code>select_tree.c</code></td><td>Live blue/amber/red centerline limit overlay and Select Objects/Inspector warning badges.</td></tr>
-        <tr><td><code>test/geom/path_test.c</code> &middot; <code>ribbon_stress.cfg</code></td><td>Unit, sanitizer-fuzz, and 4-plate headless visual stress regressions.</td></tr>
+        <tr><td><code>src/geom/path_prep.c</code> &middot; <code>path_seg_u()</code></td><td>Projected world-space <code>u</code> at sharp corners (<code>path_sharp_cos = 0.90</code>) vs. continuous ribbon <code>u</code> on smooth curves.</td></tr>
+        <tr><td><code>src/geom/path_plan.c</code> &middot; <code>path_extrude_plan_inner()</code></td><td>Symmetric per-segment inner-rail budget pre-pass preventing greedy corner starvation on closed loops &amp; tight curves.</td></tr>
+        <tr><td><code>src/geom/path_join.c</code> &middot; <code>path_join_clamp_inner()</code></td><td>Sequential <code>u_off</code> advancement across Round/Bevel joins, shared inner miter, bisected proportional <code>scale_r</code> clipping with <code>v<sub>eff</sub></code>, and 99% Miter budget trim.</td></tr>
+        <tr><td><code>src/geom/path.c</code> &middot; <code>path_extrude_emit_taper_tri()</code></td><td>Exact projective triangle tapers (<code>q = 0</code> at tip, <code>q = q<sub>base</sub></code> at base) and per-end projective trapezoids + arc-length interleaved emission.</td></tr>
+        <tr><td><code>src/engine/render_mesh.c</code> &middot; <code>res/shaders/mesh.frag</code></td><td>Pre-multiplies <code>v &#x00b7; q</code> / <code>edge &#x00b7; q</code> into 28-byte <code>gpu_mesh_vert</code> and un-premultiplies under <code>mesh_flag_proj_v</code> (bit 3, <code>8u</code>).</td></tr>
+        <tr><td><code>src/editor/curve_render.c</code> &middot; <code>select_tree.c</code></td><td>Live blue/amber/red centerline limit overlay and Select Objects/Inspector/Tool panel warning badges.</td></tr>
+        <tr><td><code>test/geom/path_test.c</code> &middot; <code>curve_render_test.c</code> &middot; <code>ribbon_stress.cfg</code></td><td>Unit, sanitizer-fuzz, 800%-zoom projective triangle GL test, and 4-plate headless visual stress regressions.</td></tr>
       </tbody>
     </table>
+    <p style="font-size:13px; color:var(--muted); margin-top:10px;">
+      <strong>References:</strong>
+      P. S. Heckbert &amp; H. P. Moreton, <em>Interpolation for Polygon Texture Mapping and Shading</em>, State of the Art in Computer Graphics (1991).
+    </p>
   </section>
 
   <footer>
