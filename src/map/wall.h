@@ -36,17 +36,9 @@ struct map_light_wall
 };
 typedef arr(struct map_light_wall) map_light_wall_arr;
 
-struct map_wall
+struct map_wall_style
 {
-    map_id id;
-    map_id layer_id;
-    bvh_node spatial_node;
-    locus_pad(4);
-
-    struct strbuf name;
     struct map_asset_ref asset;
-    struct map_curve curve;
-
     double scale;        // Default 1.0 multiplier on natural asset size (h/256 cells); > 0
     double miter_limit;  // Default 4.0
     enum path_join join; // Default path_join_miter
@@ -54,7 +46,7 @@ struct map_wall
     struct rgba tint;    // Default rgba_white()
 
     struct {
-        struct map_asset_ref asset; // Auto-resolved asset_link_wall_end companion (empty if none)
+        struct map_asset_ref asset; // Auto-resolved asset_link_wall_end companion
         bool enabled;               // Default true
     } end_cap;
 
@@ -64,6 +56,18 @@ struct map_wall
         struct rgba tint; // Used when mode == map_wall_light_translucent
         double opacity;   // [0..1], default 0.5
     } light;
+};
+
+struct map_wall
+{
+    map_id id;
+    map_id layer_id;
+    bvh_node spatial_node;
+    locus_pad(4);
+
+    struct strbuf name;
+    struct map_curve curve;
+    struct map_wall_style style;
 };
 typedef arr(struct map_wall) map_wall_arr;
 
@@ -108,16 +112,29 @@ struct map_portal;
     return true;
 }
 
+[[nodiscard]] static inline double map_wall_style_thickness(const struct map_wall_style *s)
+{
+    assert(s);
+    return map_asset_natural_dim(s->asset.h, map_wall_fallback_thickness) * s->scale;
+}
+
 [[nodiscard]] static inline double map_wall_thickness(const struct map_wall *w)
 {
     assert(w);
-    return map_asset_natural_dim(w->asset.h, map_wall_fallback_thickness) * w->scale;
+    return map_wall_style_thickness(&w->style);
 }
+
+[[nodiscard]] struct map_wall_style map_wall_style_default(void);
+void map_wall_style_free(struct map_wall_style *);
+[[nodiscard]] struct map_wall_style map_wall_style_clone(const struct map_wall_style *);
+[[nodiscard]] bool map_wall_style_eq(
+        const struct map_wall_style *, const struct map_wall_style *);
+[[nodiscard]] bool map_wall_style_valid(const struct map_wall_style *);
 
 [[nodiscard]] struct map_wall map_wall_default(void);
 void map_wall_free(struct map_wall *);
 [[nodiscard]] struct map_wall map_wall_clone(const struct map_wall *);
-// Compares value fields (name, assets, curve, style/light), ignoring id/layer_id/spatial_node.
+// Compares value fields (name, curve, style), ignoring id/layer_id/spatial_node.
 [[nodiscard]] bool map_wall_eq(const struct map_wall *, const struct map_wall *);
 [[nodiscard]] bool map_wall_valid(const struct map_wall *);
 [[nodiscard]] struct bbox map_wall_bounds(const struct map_wall *);

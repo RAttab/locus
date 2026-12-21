@@ -40,6 +40,7 @@ enum map_kind : uint8_t
     map_kind_group,
     map_kind_text,
     map_kind_light,
+    map_kind_area_op,
     map_kind_len,
 };
 static_assert(sizeof(enum map_kind) == 1);

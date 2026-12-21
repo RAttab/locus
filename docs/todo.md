@@ -20,11 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Areas — Abstract Multi-Ring Areas & Live Extrusions
 
-- **`[hydrogen]` Style struct extraction & shared prep (`geom`, `map`, `ui`, `res/icons`)**:
-  - Expose `poly_classify()` in `src/geom/poly.{h,c}`, add `map_kind_area_op` in
-    `src/map/types.{h,c}`, add `bool picked` in `src/ui/ui_tile_grid.{h,c}`, add
-    `bool_intersect` icon to `res/icons/manifest.toml` (`make icons`), and
-    extract `struct map_path_style` / `struct map_wall_style` updating callers.
 - **`[neon]` Area domain model, shapes, booleans, extruders & scatter (`map`)**:
   - Implement `src/map/area.{h,c}`, `area_shapes.c`, `area_bool.c`,
     `area_extrude.c` (Floor + linked `asset_link_material` border, Wall + portal

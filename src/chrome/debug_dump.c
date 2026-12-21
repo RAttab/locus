@@ -102,24 +102,24 @@ static void chrome_debug_dump_entities(
     for (size_t i = 0; i < lvl->paths.len; ++i) {
         const struct map_path *p = &lvl->paths.v[i];
         double pw = map_path_width(p);
-        double tl = map_asset_tile_len(&p->asset, pw, p->scale);
-        rgba_fmt_hex(p->tint, &hex);
+        double tl = map_asset_tile_len(&p->style.asset, pw, p->style.scale);
+        rgba_fmt_hex(p->style.tint, &hex);
         strbuf_fmt(out,
                 "path id=0x%llx layer=0x%llx scale=%.3f w=%.4f tile_len=%.4f ml=%.2f "
                 "flip=%d join=%s tint=%s "
                 "start=(%s,%s,%.2f) end=(%s,%s,%.2f) asset=\"%s\" (%ux%u)\n",
                 (unsigned long long) p->id, (unsigned long long) p->layer_id,
-                p->scale, pw, tl, p->miter_limit,
-                (int) p->flip,
-                join_names[p->join <= path_join_round ? p->join : 0],
+                p->style.scale, pw, tl, p->style.miter_limit,
+                (int) p->style.flip,
+                join_names[p->style.join <= path_join_round ? p->style.join : 0],
                 strbuf_cstr(&hex),
-                end_names[p->ends.start.style <= path_end_triangle ? p->ends.start.style : 0],
-                taper_names[p->ends.start.mode <= path_taper_last_seg ? p->ends.start.mode : 0],
-                p->ends.start.len,
-                end_names[p->ends.end.style <= path_end_triangle ? p->ends.end.style : 0],
-                taper_names[p->ends.end.mode <= path_taper_last_seg ? p->ends.end.mode : 0],
-                p->ends.end.len,
-                strbuf_cstr(&p->asset.uri), p->asset.w, p->asset.h);
+                end_names[p->style.ends.start.style <= path_end_triangle ? p->style.ends.start.style : 0],
+                taper_names[p->style.ends.start.mode <= path_taper_last_seg ? p->style.ends.start.mode : 0],
+                p->style.ends.start.len,
+                end_names[p->style.ends.end.style <= path_end_triangle ? p->style.ends.end.style : 0],
+                taper_names[p->style.ends.end.mode <= path_taper_last_seg ? p->style.ends.end.mode : 0],
+                p->style.ends.end.len,
+                strbuf_cstr(&p->style.asset.uri), p->style.asset.w, p->style.asset.h);
         chrome_debug_dump_curve(out, &p->curve);
         mesh_clear(&mesh);
         if (map_path_build_mesh(p, 0.02, &mesh, nullptr))
@@ -129,21 +129,22 @@ static void chrome_debug_dump_entities(
     for (size_t i = 0; i < lvl->walls.len; ++i) {
         const struct map_wall *w = &lvl->walls.v[i];
         double wt = map_wall_thickness(w);
-        double tl = map_asset_tile_len(&w->asset, wt, w->scale);
-        rgba_fmt_hex(w->tint, &hex);
+        double tl = map_asset_tile_len(&w->style.asset, wt, w->style.scale);
+        rgba_fmt_hex(w->style.tint, &hex);
         strbuf_fmt(out,
                 "wall id=0x%llx layer=0x%llx scale=%.3f thick=%.4f tile_len=%.4f ml=%.2f "
                 "flip=%d caps=%d join=%s height=%s light=%s tint=%s "
                 "asset=\"%s\" (%ux%u) end_cap=\"%s\" (%ux%u)\n",
                 (unsigned long long) w->id, (unsigned long long) w->layer_id,
-                w->scale, wt, tl, w->miter_limit,
-                (int) w->flip, (int) w->end_cap.enabled,
-                join_names[w->join <= path_join_round ? w->join : 0],
-                wh_names[w->light.height <= map_wall_height_layer ? w->light.height : 0],
-                wlight_names[w->light.mode <= map_wall_light_none ? w->light.mode : 0],
+                w->style.scale, wt, tl, w->style.miter_limit,
+                (int) w->style.flip, (int) w->style.end_cap.enabled,
+                join_names[w->style.join <= path_join_round ? w->style.join : 0],
+                wh_names[w->style.light.height <= map_wall_height_layer ? w->style.light.height : 0],
+                wlight_names[w->style.light.mode <= map_wall_light_none ? w->style.light.mode : 0],
                 strbuf_cstr(&hex),
-                strbuf_cstr(&w->asset.uri), w->asset.w, w->asset.h,
-                strbuf_cstr(&w->end_cap.asset.uri), w->end_cap.asset.w, w->end_cap.asset.h);
+                strbuf_cstr(&w->style.asset.uri), w->style.asset.w, w->style.asset.h,
+                strbuf_cstr(&w->style.end_cap.asset.uri),
+                w->style.end_cap.asset.w, w->style.end_cap.asset.h);
         chrome_debug_dump_curve(out, &w->curve);
 
         arr_clear(&hosted);

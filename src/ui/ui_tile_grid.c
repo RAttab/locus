@@ -697,7 +697,7 @@ static void ui_tile_grid_render_tile(
     if (!grid->ops->tile_at(grid->ctx, idx, &tile) || !tile.id) return;
 
     const struct ui_tile_grid_style *s = grid->s;
-    bool selected = tile.id == grid->selected;
+    bool selected = tile.id == grid->selected || tile.picked;
     bool hovered = grid_hover && ev_mouse_in(tile_r);
 
     struct rgba border = selected

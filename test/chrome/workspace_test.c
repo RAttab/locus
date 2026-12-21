@@ -628,9 +628,9 @@ static void t_workspace_tools_drawers_and_assets_context(void)
     expect(!session_pick_active());
     expect(!ui_scope_is_active(chrome_scope_editor_pick));
     expect_eq(chrome_slot(chrome_slot_right), chrome_view_nil);
-    expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid)->asset.uri),
+    expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid)->style.asset.uri),
             "fs:default/textures/walls/stone_wall.png");
-    expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid)->end_cap.asset.uri),
+    expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid)->style.end_cap.asset.uri),
             "fs:default/textures/walls/stone_wall_end.png");
 
     // Switching tools resets Assets selection & scroll, and 'F' never mutates an off-context asset.

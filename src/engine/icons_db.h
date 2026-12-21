@@ -81,6 +81,7 @@ enum icon_id : uint16_t
     icon_fill,
     icon_bool_union,
     icon_bool_subtract,
+    icon_bool_intersect,
     icon_wall,
     icon_door,
     icon_stamp,

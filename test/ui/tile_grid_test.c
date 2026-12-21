@@ -18,6 +18,7 @@ struct tile_grid_test_ctx
     bool use_tex;
     bool use_badges;
     bool use_tag;
+    bool use_picked;
     uint32_t tex_id;
     uint32_t src_w, src_h;
 };
@@ -49,6 +50,7 @@ static bool tile_grid_test_tile_at(void *ctx, size_t index, struct ui_tile *out)
         .src_w = c->src_w,
         .src_h = c->src_h,
         .checker = c->use_checker,
+        .picked = c->use_picked && index == 1,
         .placeholder = icon_assets,
     };
 
@@ -679,6 +681,14 @@ static void t_tile_grid_headless_pixels(void)
     require(!image_is_nil(with_tag));
     struct rect tag_zone = make_rect(p0.x, p0.y, p0.w, p0.h / 2);
     expect_gt(tile_grid_count_diff(&with_tag, &no_badges, tag_zone, 4), 10U);
+
+    // 7. tile.picked renders tile 1 with selected border even when grid->selected != tile.id.
+    ctx.use_tag = false;
+    ctx.use_picked = true;
+    locus_cleanup(image_free) struct image with_picked = tile_grid_render_to_image(&grid, vp);
+    require(!image_is_nil(with_picked));
+    struct rgba picked_edge = with_picked.px[(size_t) (r1.y + r1.h - 1) * with_picked.w + (size_t) (r1.x + r1.w / 2)];
+    expect(tile_grid_rgba_near(picked_edge, grid.s->tile.sel_border, 4));
 
     ui_tile_grid_free(&grid);
     ui_close();

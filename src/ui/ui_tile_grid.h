@@ -28,6 +28,7 @@ struct ui_tile
     struct uv uv;           // uv_nil() -> uv_top_down()
     uint32_t src_w, src_h;  // Optional source dims for aspect-ratio fit inside cell
     bool checker;           // Draw transparency checkerboard behind preview texture
+    bool picked;            // Highlights tile as actively picked alongside grid->selected
     enum icon_id placeholder;
     struct ui_tile_badge badges[ui_tile_badge_cap];
 };

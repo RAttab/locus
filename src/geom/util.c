@@ -376,11 +376,13 @@ struct geom_ring_desc
 {
     struct bbox bounds;
     struct pt interior;
+    double signed_area;
     double abs_area;
     const void *pts;
     size_t stride;
     uint32_t len;
     uint32_t parent;
+    uint32_t depth;
     enum poly_ring_role role;
     bool valid;
     bool is_hole;
@@ -426,16 +428,22 @@ static void geom_ring_classify(
 {
     for (size_t i = 0; i < len; ++i) {
         rings[i].parent = geom_ring_nil;
+        rings[i].depth = 0;
         if (!rings[i].valid) continue;
-        if (rings[i].role == poly_ring_outer) { rings[i].is_hole = false; continue; }
-        if (rings[i].role == poly_ring_hole) { rings[i].is_hole = true; continue; }
+        if (!find_parents && rings[i].role != poly_ring_auto) {
+            rings[i].is_hole = (rings[i].role == poly_ring_hole);
+            continue;
+        }
 
         size_t depth = 0;
         for (size_t j = 0; j < len; ++j) {
             if (j == i || !rings[j].valid) continue;
             if (geom_ring_encloses(&rings[j], &rings[i])) depth++;
         }
-        rings[i].is_hole = (depth % 2) != 0;
+        rings[i].depth = (uint32_t) depth;
+        if (rings[i].role == poly_ring_outer)      rings[i].is_hole = false;
+        else if (rings[i].role == poly_ring_hole)  rings[i].is_hole = true;
+        else                                       rings[i].is_hole = (depth % 2) != 0;
     }
 
     if (!find_parents) return;

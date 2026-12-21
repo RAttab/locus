@@ -34,12 +34,17 @@ static struct path_end_opts map_path_resolve_end(
 
 
 // -----------------------------------------------------------------------------
-// path
+// style & path
 // -----------------------------------------------------------------------------
 
-struct map_path map_path_default(void)
+static bool map_path_end_eq(const struct path_end_opts *a, const struct path_end_opts *b)
 {
-    return (struct map_path) {
+    return a->style == b->style && a->mode == b->mode && a->len == b->len;
+}
+
+struct map_path_style map_path_style_default(void)
+{
+    return (struct map_path_style) {
         .scale = 1.0,
         .miter_limit = 4.0,
         .join = path_join_round,
@@ -47,24 +52,17 @@ struct map_path map_path_default(void)
     };
 }
 
-void map_path_free(struct map_path *p)
+void map_path_style_free(struct map_path_style *s)
 {
-    if (!p) return;
-    strbuf_free(&p->name);
-    map_asset_ref_free(&p->asset);
-    map_curve_free(&p->curve);
-    *p = (struct map_path) {0};
+    if (!s) return;
+    map_asset_ref_free(&s->asset);
+    *s = (struct map_path_style) {0};
 }
 
-struct map_path map_path_clone(const struct map_path *src)
+struct map_path_style map_path_style_clone(const struct map_path_style *src)
 {
     assert(src);
-    struct map_path dst = {
-        .id = src->id,
-        .layer_id = src->layer_id,
-        .spatial_node = src->spatial_node,
-        .name = strbuf_clone(&src->name),
-        .curve = map_curve_clone(&src->curve),
+    struct map_path_style dst = {
         .scale = src->scale,
         .miter_limit = src->miter_limit,
         .flip = src->flip,
@@ -76,17 +74,10 @@ struct map_path map_path_clone(const struct map_path *src)
     return dst;
 }
 
-static bool map_path_end_eq(const struct path_end_opts *a, const struct path_end_opts *b)
-{
-    return a->style == b->style && a->mode == b->mode && a->len == b->len;
-}
-
-bool map_path_eq(const struct map_path *a, const struct map_path *b)
+bool map_path_style_eq(const struct map_path_style *a, const struct map_path_style *b)
 {
     assert(a && b);
-    return str_eq(strbuf_str(&a->name), strbuf_str(&b->name))
-        && map_asset_ref_eq(&a->asset, &b->asset)
-        && map_curve_eq(&a->curve, &b->curve)
+    return map_asset_ref_eq(&a->asset, &b->asset)
         && a->scale == b->scale
         && a->miter_limit == b->miter_limit && a->flip == b->flip
         && a->join == b->join && rgba_eq(a->tint, b->tint)
@@ -94,29 +85,72 @@ bool map_path_eq(const struct map_path *a, const struct map_path *b)
         && map_path_end_eq(&a->ends.end, &b->ends.end);
 }
 
+bool map_path_style_valid(const struct map_path_style *s)
+{
+    if (!s) return false;
+    if (!map_asset_ref_valid(&s->asset)) return false;
+    if (!f64_is_pos(s->scale) || !f64_is_pos(s->miter_limit))
+        return false;
+    double width = map_path_style_width(s);
+    if (!f64_is_pos(width) || !f64_is_pos(map_asset_tile_len(&s->asset, width, s->scale)))
+        return false;
+    if (s->join > path_join_round)
+        return false;
+    if (!map_path_end_valid(&s->ends.start) || !map_path_end_valid(&s->ends.end))
+        return false;
+    return true;
+}
+
+struct map_path map_path_default(void)
+{
+    return (struct map_path) {
+        .style = map_path_style_default(),
+    };
+}
+
+void map_path_free(struct map_path *p)
+{
+    if (!p) return;
+    strbuf_free(&p->name);
+    map_path_style_free(&p->style);
+    map_curve_free(&p->curve);
+    *p = (struct map_path) {0};
+}
+
+struct map_path map_path_clone(const struct map_path *src)
+{
+    assert(src);
+    return (struct map_path) {
+        .id = src->id,
+        .layer_id = src->layer_id,
+        .spatial_node = src->spatial_node,
+        .name = strbuf_clone(&src->name),
+        .curve = map_curve_clone(&src->curve),
+        .style = map_path_style_clone(&src->style),
+    };
+}
+
+bool map_path_eq(const struct map_path *a, const struct map_path *b)
+{
+    assert(a && b);
+    return str_eq(strbuf_str(&a->name), strbuf_str(&b->name))
+        && map_curve_eq(&a->curve, &b->curve)
+        && map_path_style_eq(&a->style, &b->style);
+}
+
 bool map_path_valid(const struct map_path *p)
 {
     if (!p) return false;
     if (!map_valid_opt_name(strbuf_str(&p->name))) return false;
-    if (!map_asset_ref_valid(&p->asset)) return false;
     if (!map_curve_valid(&p->curve)) return false;
-    if (!f64_is_pos(p->scale) || !f64_is_pos(p->miter_limit))
-        return false;
-    double width = map_path_width(p);
-    if (!f64_is_pos(width) || !f64_is_pos(map_asset_tile_len(&p->asset, width, p->scale)))
-        return false;
-    if (p->join > path_join_round)
-        return false;
-    if (!map_path_end_valid(&p->ends.start) || !map_path_end_valid(&p->ends.end))
-        return false;
-    return true;
+    return map_path_style_valid(&p->style);
 }
 
 struct bbox map_path_bounds(const struct map_path *p)
 {
     if (!map_path_valid(p)) return bbox_nil();
 
-    double miter = map_join_miter_pad(p->join, p->miter_limit);
+    double miter = map_join_miter_pad(p->style.join, p->style.miter_limit);
     return map_curve_bounds(&p->curve, 0.5 * map_path_width(p) * miter);
 }
 
@@ -140,15 +174,15 @@ bool map_path_build_mesh(
         locus_cleanup(path_extrude_diag_free) struct path_extrude_diag diag = {0};
         struct path_extrude_opts opts = {
             .width = width,
-            .miter_limit = p->miter_limit,
+            .miter_limit = p->style.miter_limit,
             .tol = tol,
-            .tile_len = map_asset_tile_len(&p->asset, width, p->scale),
-            .join = p->join,
+            .tile_len = map_asset_tile_len(&p->style.asset, width, p->style.scale),
+            .join = p->style.join,
             .cap = path_cap_butt,
             .align = path_align_center,
-            .flip_v = p->flip,
-            .start = map_path_resolve_end(p->ends.start, &flat, 0),
-            .end = map_path_resolve_end(p->ends.end, &flat, last_seg),
+            .flip_v = p->style.flip,
+            .start = map_path_resolve_end(p->style.ends.start, &flat, 0),
+            .end = map_path_resolve_end(p->style.ends.end, &flat, last_seg),
             .diag = opt_flat ? &diag : nullptr,
         };
         path_extrude(&poly_path, out_mesh, opts);

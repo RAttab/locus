@@ -214,12 +214,12 @@ bool map_entity_curve_bounds_ok(
     if (kind == map_kind_path) {
         const struct map_path *p = map_path_get_c(m, id);
         if (!p) return false;
-        pad = 0.5 * map_path_width(p) * map_join_miter_pad(p->join, p->miter_limit);
+        pad = 0.5 * map_path_width(p) * map_join_miter_pad(p->style.join, p->style.miter_limit);
     }
     else if (kind == map_kind_wall) {
         const struct map_wall *w = map_wall_get_c(m, id);
         if (!w) return false;
-        pad = 0.5 * map_wall_thickness(w) * map_join_miter_pad(w->join, w->miter_limit);
+        pad = 0.5 * map_wall_thickness(w) * map_join_miter_pad(w->style.join, w->style.miter_limit);
     }
     else {
         return false;
@@ -234,11 +234,11 @@ const struct map_asset_ref *map_entity_asset_c(const struct map *m, map_id id)
     {
     case map_kind_path: {
         const struct map_path *p = map_path_get_c(m, id);
-        return p ? &p->asset : nullptr;
+        return p ? &p->style.asset : nullptr;
     }
     case map_kind_wall: {
         const struct map_wall *w = map_wall_get_c(m, id);
-        return w ? &w->asset : nullptr;
+        return w ? &w->style.asset : nullptr;
     }
     case map_kind_portal: {
         const struct map_portal *ptl = map_portal_get_c(m, id);

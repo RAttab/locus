@@ -207,7 +207,7 @@ static struct pt map_wall_last_tan(const struct pt *pts, size_t len)
 static void map_wall_emit_run_caps(
         const struct map_wall *w, const struct path *sub, map_wall_cap_arr *out_caps)
 {
-    if (!out_caps || !w->end_cap.enabled || sub->closed || sub->pts.len < 2) return;
+    if (!out_caps || !w->style.end_cap.enabled || sub->closed || sub->pts.len < 2) return;
 
     struct pt t0 = map_wall_first_tan(sub->pts.v, sub->pts.len);
     struct pt t1 = map_wall_last_tan(sub->pts.v, sub->pts.len);
@@ -300,12 +300,12 @@ static void map_wall_emit_portal_light(
 
 
 // -----------------------------------------------------------------------------
-// wall API
+// style & wall API
 // -----------------------------------------------------------------------------
 
-struct map_wall map_wall_default(void)
+struct map_wall_style map_wall_style_default(void)
 {
-    return (struct map_wall) {
+    return (struct map_wall_style) {
         .scale = 1.0,
         .miter_limit = 4.0,
         .join = path_join_miter,
@@ -320,25 +320,18 @@ struct map_wall map_wall_default(void)
     };
 }
 
-void map_wall_free(struct map_wall *w)
+void map_wall_style_free(struct map_wall_style *s)
 {
-    if (!w) return;
-    strbuf_free(&w->name);
-    map_asset_ref_free(&w->asset);
-    map_asset_ref_free(&w->end_cap.asset);
-    map_curve_free(&w->curve);
-    *w = (struct map_wall) {0};
+    if (!s) return;
+    map_asset_ref_free(&s->asset);
+    map_asset_ref_free(&s->end_cap.asset);
+    *s = (struct map_wall_style) {0};
 }
 
-struct map_wall map_wall_clone(const struct map_wall *src)
+struct map_wall_style map_wall_style_clone(const struct map_wall_style *src)
 {
     assert(src);
-    struct map_wall dst = {
-        .id = src->id,
-        .layer_id = src->layer_id,
-        .spatial_node = src->spatial_node,
-        .name = strbuf_clone(&src->name),
-        .curve = map_curve_clone(&src->curve),
+    struct map_wall_style dst = {
         .scale = src->scale,
         .miter_limit = src->miter_limit,
         .join = src->join,
@@ -352,13 +345,11 @@ struct map_wall map_wall_clone(const struct map_wall *src)
     return dst;
 }
 
-bool map_wall_eq(const struct map_wall *a, const struct map_wall *b)
+bool map_wall_style_eq(const struct map_wall_style *a, const struct map_wall_style *b)
 {
     assert(a && b);
-    return str_eq(strbuf_str(&a->name), strbuf_str(&b->name))
-        && map_asset_ref_eq(&a->asset, &b->asset)
+    return map_asset_ref_eq(&a->asset, &b->asset)
         && map_asset_ref_eq(&a->end_cap.asset, &b->end_cap.asset)
-        && map_curve_eq(&a->curve, &b->curve)
         && a->scale == b->scale
         && a->miter_limit == b->miter_limit
         && a->join == b->join && a->light.height == b->light.height
@@ -367,32 +358,75 @@ bool map_wall_eq(const struct map_wall *a, const struct map_wall *b)
         && rgba_eq(a->light.tint, b->light.tint) && a->light.opacity == b->light.opacity;
 }
 
+bool map_wall_style_valid(const struct map_wall_style *s)
+{
+    if (!s) return false;
+    if (!map_asset_ref_valid(&s->asset) || !map_asset_ref_valid(&s->end_cap.asset))
+        return false;
+    if (!f64_is_pos(s->scale) || !f64_is_pos(s->miter_limit))
+        return false;
+    double thick = map_wall_style_thickness(s);
+    if (!f64_is_pos(thick) || !f64_is_pos(map_asset_tile_len(&s->asset, thick, s->scale)))
+        return false;
+    if (s->join > path_join_round)
+        return false;
+    if (s->light.height > map_wall_height_layer || s->light.mode > map_wall_light_none)
+        return false;
+    if (!isfinite(s->light.opacity) || s->light.opacity < 0.0 || s->light.opacity > 1.0)
+        return false;
+    return true;
+}
+
+struct map_wall map_wall_default(void)
+{
+    return (struct map_wall) {
+        .style = map_wall_style_default(),
+    };
+}
+
+void map_wall_free(struct map_wall *w)
+{
+    if (!w) return;
+    strbuf_free(&w->name);
+    map_wall_style_free(&w->style);
+    map_curve_free(&w->curve);
+    *w = (struct map_wall) {0};
+}
+
+struct map_wall map_wall_clone(const struct map_wall *src)
+{
+    assert(src);
+    return (struct map_wall) {
+        .id = src->id,
+        .layer_id = src->layer_id,
+        .spatial_node = src->spatial_node,
+        .name = strbuf_clone(&src->name),
+        .curve = map_curve_clone(&src->curve),
+        .style = map_wall_style_clone(&src->style),
+    };
+}
+
+bool map_wall_eq(const struct map_wall *a, const struct map_wall *b)
+{
+    assert(a && b);
+    return str_eq(strbuf_str(&a->name), strbuf_str(&b->name))
+        && map_curve_eq(&a->curve, &b->curve)
+        && map_wall_style_eq(&a->style, &b->style);
+}
+
 bool map_wall_valid(const struct map_wall *w)
 {
     if (!w) return false;
     if (!map_valid_opt_name(strbuf_str(&w->name))) return false;
-    if (!map_asset_ref_valid(&w->asset) || !map_asset_ref_valid(&w->end_cap.asset))
-        return false;
     if (!map_curve_valid(&w->curve)) return false;
-    if (!f64_is_pos(w->scale) || !f64_is_pos(w->miter_limit))
-        return false;
-    double thick = map_wall_thickness(w);
-    if (!f64_is_pos(thick) || !f64_is_pos(map_asset_tile_len(&w->asset, thick, w->scale)))
-        return false;
-    if (w->join > path_join_round)
-        return false;
-    if (w->light.height > map_wall_height_layer || w->light.mode > map_wall_light_none)
-        return false;
-    if (!isfinite(w->light.opacity) || w->light.opacity < 0.0 || w->light.opacity > 1.0)
-        return false;
-    return true;
+    return map_wall_style_valid(&w->style);
 }
 
 struct bbox map_wall_bounds(const struct map_wall *w)
 {
     if (!map_wall_valid(w)) return bbox_nil();
 
-    double miter = map_join_miter_pad(w->join, w->miter_limit);
+    double miter = map_join_miter_pad(w->style.join, w->style.miter_limit);
     return map_curve_bounds(&w->curve, 0.5 * map_wall_thickness(w) * miter);
 }
 
@@ -458,13 +492,13 @@ bool map_wall_build_split(
         double thick = map_wall_thickness(w);
         struct path_extrude_opts opts = {
             .width = thick,
-            .miter_limit = w->miter_limit,
+            .miter_limit = w->style.miter_limit,
             .tol = tol,
-            .tile_len = map_asset_tile_len(&w->asset, thick, w->scale),
-            .join = w->join,
+            .tile_len = map_asset_tile_len(&w->style.asset, thick, w->style.scale),
+            .join = w->style.join,
             .cap = path_cap_butt,
             .align = path_align_center,
-            .flip_v = w->flip,
+            .flip_v = w->style.flip,
         };
 
         locus_cleanup(mesh_free) struct mesh scratch = {0};
@@ -500,7 +534,7 @@ void map_wall_extract_lights(
     if (!w || !out || !map_wall_valid(w)) return;
 
     float h = INFINITY;
-    if (w->light.height == map_wall_height_layer && !map_light_resolve_height(layer_shadow_h, &h))
+    if (w->style.light.height == map_wall_height_layer && !map_light_resolve_height(layer_shadow_h, &h))
         return;
 
     locus_cleanup(map_curve_flat_free) struct map_curve_flat flat = {0};
@@ -508,12 +542,12 @@ void map_wall_extract_lights(
     if (flat.pts.len < 2 || !f64_is_pos(flat.total_len)) return;
 
     locus_cleanup(arr_cleanup) pt_arr scratch = {0};
-    if (w->light.mode != map_wall_light_none) {
+    if (w->style.light.mode != map_wall_light_none) {
         struct rgba tint = {0};
         float op = 0.0f;
         if (map_light_resolve_style(
-                    w->light.mode == map_wall_light_translucent, w->light.tint,
-                    w->light.opacity, &tint, &op))
+                    w->style.light.mode == map_wall_light_translucent, w->style.light.tint,
+                    w->style.light.opacity, &tint, &op))
         {
             locus_cleanup(arr_cleanup) map_wall_span_arr cuts = {0};
             locus_cleanup(arr_cleanup) map_wall_span_arr runs = {0};

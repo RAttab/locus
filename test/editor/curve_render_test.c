@@ -634,8 +634,8 @@ static void t_editor_render_entities_and_highlight(void)
 
     // Entity 1: Path A on active layer lyr_a along y = 4.0 (256x256 -> natural 1.0 g at scale 1.0).
     struct map_path pa = map_path_default();
-    pa.scale = 1.0;
-    map_asset_ref_set(&pa.asset, u_path, 256, 256);
+    pa.style.scale = 1.0;
+    map_asset_ref_set(&pa.style.asset, u_path, 256, 256);
     map_curve_push(&pa.curve, make_pt(2.0, 4.0));
     map_curve_push(&pa.curve, make_pt(6.0, 4.0));
     map_id pid_a = session_add_path(lyr_a, &pa);
@@ -644,9 +644,9 @@ static void t_editor_render_entities_and_highlight(void)
 
     // Entity 2: Wall B on active layer lyr_a along y = 6.0 with end caps & anchored portal.
     struct map_wall wb = map_wall_default();
-    wb.scale = 0.8;
-    map_asset_ref_set(&wb.asset, u_wall, 256, 256);
-    map_asset_ref_set(&wb.end_cap.asset, u_end, 256, 256);
+    wb.style.scale = 0.8;
+    map_asset_ref_set(&wb.style.asset, u_wall, 256, 256);
+    map_asset_ref_set(&wb.style.end_cap.asset, u_end, 256, 256);
     map_curve_push(&wb.curve, make_pt(2.0, 6.0));
     map_curve_push(&wb.curve, make_pt(8.0, 6.0));
     map_id wid_b = session_add_wall(lyr_a, &wb);
@@ -665,8 +665,8 @@ static void t_editor_render_entities_and_highlight(void)
 
     // Entity 3: Path C on non-active layer lyr_b along y = 8.0.
     struct map_path pc = map_path_default();
-    pc.scale = 1.0;
-    map_asset_ref_set(&pc.asset, u_path, 256, 256);
+    pc.style.scale = 1.0;
+    map_asset_ref_set(&pc.style.asset, u_path, 256, 256);
     map_curve_push(&pc.curve, make_pt(2.0, 8.0));
     map_curve_push(&pc.curve, make_pt(6.0, 8.0));
     map_id pid_c = session_add_path(lyr_b, &pc);
@@ -686,7 +686,7 @@ static void t_editor_render_entities_and_highlight(void)
 
     // Also add a fallback (untextured) path to verify fallback rendering works cleanly.
     struct map_path p_fb = map_path_default();
-    p_fb.scale = 1.0;
+    p_fb.style.scale = 1.0;
     map_curve_push(&p_fb.curve, make_pt(8.0, 2.0));
     map_curve_push(&p_fb.curve, make_pt(10.0, 2.0));
     require(expect_ne(session_add_path(lyr_a, &p_fb), map_id_nil));
@@ -773,7 +773,7 @@ static void t_editor_render_entities_and_highlight(void)
     asset_id unlinked_wall = assets_uri_id(str_lit("fs:default/textures/walls/plain_wall.png"));
     struct map_wall *wb_mut = map_wall_get(m, wid_b);
     require_not_null(wb_mut);
-    expect_ne(wb_mut->end_cap.asset.asset_id, asset_id_nil);
+    expect_ne(wb_mut->style.end_cap.asset.asset_id, asset_id_nil);
     require(session_pick_begin_entities(&wid_b, 1, asset_kind_wall));
     expect(session_pick_preview_asset(unlinked_wall));
     engine_step();
@@ -794,9 +794,9 @@ static void t_editor_render_entities_and_highlight(void)
     //    must render RED on the +n_left (y = 9.75) side and GREEN on the -n_left (y = 10.25)
     //    side at BOTH start cap (x = 1.75) and end cap (x = 6.25), and invert cleanly when flipped.
     struct map_wall aw = map_wall_default();
-    aw.scale = 1.0;
-    map_asset_ref_set(&aw.asset, u_awall, 256, 256);
-    map_asset_ref_set(&aw.end_cap.asset, u_aend, 256, 256);
+    aw.style.scale = 1.0;
+    map_asset_ref_set(&aw.style.asset, u_awall, 256, 256);
+    map_asset_ref_set(&aw.style.end_cap.asset, u_aend, 256, 256);
     map_curve_push(&aw.curve, make_pt(2.0, 10.0));
     map_curve_push(&aw.curve, make_pt(6.0, 10.0));
     map_id wid_asym = session_add_wall(lyr_a, &aw);
@@ -822,7 +822,7 @@ static void t_editor_render_entities_and_highlight(void)
 
     // Flip Center wall: ribbon AND both caps must swap to green-top / red-bottom.
     struct map_wall aw_flip = map_wall_clone(map_wall_get_c(m, wid_asym));
-    aw_flip.flip = true;
+    aw_flip.style.flip = true;
     expect(session_set_walls_props(&wid_asym, 1, &aw_flip, str_lit("Flip Asym Wall"), 0));
     map_wall_free(&aw_flip);
     engine_step();
@@ -855,11 +855,11 @@ static void t_editor_render_entities_and_highlight(void)
         }
 
         struct map_path tp = map_path_default();
-        tp.scale = 2.0; // 1.0 cell full width
-        tp.ends.start = (struct path_end_opts) {
+        tp.style.scale = 2.0; // 1.0 cell full width
+        tp.style.ends.start = (struct path_end_opts) {
             .style = path_end_triangle, .mode = path_taper_last_seg,
         };
-        map_asset_ref_set(&tp.asset, uri_bord, 256, 128);
+        map_asset_ref_set(&tp.style.asset, uri_bord, 256, 128);
         map_curve_push(&tp.curve, make_pt(12.0, 2.0));
         map_curve_push(&tp.curve, make_pt(16.0, 2.0));
         map_id tid = session_add_path(lvl->active_layer, &tp);
@@ -868,10 +868,10 @@ static void t_editor_render_entities_and_highlight(void)
 
         // Z-bend Miter wall using top-red / bottom-green asym_wall texture at 1.5x scale.
         struct map_wall zw = map_wall_default();
-        zw.scale = 1.5;
-        zw.join = path_join_miter;
-        zw.end_cap.enabled = false;
-        map_asset_ref_set(&zw.asset, str_lit("fs:default/textures/walls/asym_wall.png"), 256, 256);
+        zw.style.scale = 1.5;
+        zw.style.join = path_join_miter;
+        zw.style.end_cap.enabled = false;
+        map_asset_ref_set(&zw.style.asset, str_lit("fs:default/textures/walls/asym_wall.png"), 256, 256);
         map_curve_push(&zw.curve, make_pt(11.0, 5.5));
         map_curve_push(&zw.curve, make_pt(15.375, 5.5));
         map_curve_push(&zw.curve, make_pt(14.125, 6.95));
@@ -954,8 +954,8 @@ static void t_editor_render_entities_and_highlight(void)
     // 7. Hosted portal still renders when host wall bbox is culled offscreen.
     {
         struct map_wall off_w = map_wall_default();
-        off_w.scale = 0.5;
-        map_asset_ref_set(&off_w.asset, u_wall, 256, 256);
+        off_w.style.scale = 0.5;
+        map_asset_ref_set(&off_w.style.asset, u_wall, 256, 256);
         map_curve_push(&off_w.curve, make_pt(1.0, 14.0));
         map_curve_push(&off_w.curve, make_pt(1.0, 18.0));
         map_id off_wid = session_add_wall(lyr_a, &off_w);
@@ -991,8 +991,8 @@ static void t_editor_render_entities_and_highlight(void)
     // 8. Portal tool cut preview suppresses uncut host wall behind preview opening.
     {
         struct map_wall cut_w = map_wall_default();
-        cut_w.scale = 3.0;
-        cut_w.tint = make_rgba(240, 60, 60, 255); // bright red untextured wall (0.75g -> +/-24px at 1x)
+        cut_w.style.scale = 3.0;
+        cut_w.style.tint = make_rgba(240, 60, 60, 255); // bright red untextured wall (0.75g -> +/-24px at 1x)
         map_curve_push(&cut_w.curve, make_pt(12.0, 18.0));
         map_curve_push(&cut_w.curve, make_pt(18.0, 18.0));
         map_id cut_wid = session_add_wall(lyr_a, &cut_w);

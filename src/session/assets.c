@@ -350,7 +350,7 @@ static bool session_pick_apply_paths(
         const struct map_path *cur = map_path_get_c(sess.map, ids->v[i]);
         if (!cur) continue;
         struct map_path next = map_path_clone(cur);
-        map_asset_ref_set(&next.asset, uri, w, h);
+        map_asset_ref_set(&next.style.asset, uri, w, h);
         arr_push(&valid, ids->v[i]);
         arr_push(&vals, next);
     }
@@ -373,8 +373,8 @@ static bool session_pick_apply_walls(
         const struct map_wall *cur = map_wall_get_c(sess.map, ids->v[i]);
         if (!cur) continue;
         struct map_wall next = map_wall_clone(cur);
-        map_asset_ref_set(&next.asset, uri, w, h);
-        map_asset_ref_copy(&next.end_cap.asset, &end_cap);
+        map_asset_ref_set(&next.style.asset, uri, w, h);
+        map_asset_ref_copy(&next.style.end_cap.asset, &end_cap);
         arr_push(&valid, ids->v[i]);
         arr_push(&vals, next);
     }

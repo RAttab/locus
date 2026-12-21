@@ -29,9 +29,24 @@ struct poly
     arr(struct poly_ring) rings;
 };
 
+constexpr uint32_t poly_ring_nil = UINT32_MAX;
+
+struct poly_ring_meta
+{
+    struct bbox bounds;
+    struct pt interior;
+    double signed_area; // > 0 CW (outer), < 0 CCW (hole) in Y-down
+    uint32_t parent;    // Smallest-area enclosing outer ring index, or poly_ring_nil
+    uint32_t depth;     // Even-odd nesting depth (0 = outer, 1 = hole, 2 = island-in-hole)
+    bool valid;
+    bool is_hole;
+};
+typedef arr(struct poly_ring_meta) poly_ring_meta_arr;
+
 void poly_free(struct poly *);
 void poly_clear(struct poly *);
 [[nodiscard]] struct poly poly_clone(const struct poly *);
+void poly_classify(const struct poly *, poly_ring_meta_arr *out);
 
 
 // -----------------------------------------------------------------------------

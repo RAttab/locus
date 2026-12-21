@@ -205,13 +205,13 @@ static struct str select_entity_display_name(
     {
     case map_kind_path: {
         const struct map_path *p = map_path_get_c(m, id);
-        if (p) { name = &p->name; ref = &p->asset; }
+        if (p) { name = &p->name; ref = &p->style.asset; }
         fallback = "Path";
         break;
     }
     case map_kind_wall: {
         const struct map_wall *w = map_wall_get_c(m, id);
-        if (w) { name = &w->name; ref = &w->asset; }
+        if (w) { name = &w->name; ref = &w->style.asset; }
         fallback = "Wall";
         break;
     }
