@@ -120,7 +120,7 @@ static bool map_area_floor_op_valid(const struct map_area_floor_op *f)
         return false;
     if (!map_asset_ref_valid(&f->border.asset) || !f64_is_pos(f->border.scale))
         return false;
-    double bw = map_asset_natural_dim(f->border.asset.h, map_path_fallback_width) * f->border.scale;
+    double bw = map_area_floor_border_width(f);
     return f64_is_pos(bw) && f64_is_pos(map_asset_tile_len(&f->border.asset, bw, f->border.scale));
 }
 
@@ -133,13 +133,18 @@ static bool map_area_scatter_op_valid(const struct map_area_scatter_op *s)
     if (!isfinite(s->spread) || s->spread < 0.0 || s->spread > 1.0) return false;
     if (!f64_is_pos(s->scale.min) || !f64_is_pos(s->scale.max) || s->scale.max < s->scale.min)
         return false;
-    if (!isfinite(s->rot.min) || !isfinite(s->rot.max) || s->rot.max < s->rot.min)
+    if (!isfinite(s->rot.min) || !isfinite(s->rot.max) ||
+        s->rot.max < s->rot.min || !isfinite(s->rot.max - s->rot.min))
         return false;
     if (!isfinite(s->margin)) return false;
 
     for (size_t i = 0; i < s->palette.len; ++i) {
         const struct map_scatter_entry *e = &s->palette.v[i];
         if (!map_asset_ref_valid(&e->asset) || !isfinite(e->weight) || e->weight < 0.0)
+            return false;
+        double w = map_asset_natural_dim(e->asset.w, 1.0) * s->scale.max;
+        double h = map_asset_natural_dim(e->asset.h, 1.0) * s->scale.max;
+        if (!f64_is_pos(w) || !f64_is_pos(h) || !isfinite(hypot(w, h)))
             return false;
     }
     return true;
@@ -248,8 +253,7 @@ static double map_area_op_pad(const struct map_area_op *op)
     case map_area_op_floor: {
         if (!op->floor.border.enabled || strbuf_empty(&op->floor.border.asset.uri))
             return 0.0;
-        return 0.5 * map_asset_natural_dim(op->floor.border.asset.h, map_path_fallback_width) *
-            op->floor.border.scale;
+        return 0.5 * map_area_floor_border_width(&op->floor);
     }
     case map_area_op_wall: {
         return 0.5 * map_wall_style_thickness(&op->wall) *
@@ -268,6 +272,7 @@ static double map_area_op_pad(const struct map_area_op *op)
                 double w = map_asset_natural_dim(a->w, 1.0) * op->scatter.scale.max;
                 double h = map_asset_natural_dim(a->h, 1.0) * op->scatter.scale.max;
                 double hd = 0.5 * hypot(w, h);
+                if (!isfinite(hd)) return INFINITY;
                 if (hd > max_hd) max_hd = hd;
             }
             if (!f64_is_pos(max_hd)) max_hd = 1.0;
@@ -297,7 +302,12 @@ struct bbox map_area_op_bounds(
         bb = any ? bbox_union(bb, rb) : rb;
         any = true;
     }
-    return any ? bb : bbox_nil();
+    if (any) return bb;
+
+    struct bbox abb = map_area_bounds(area);
+    if (!bbox_valid(abb)) return bbox_nil();
+    struct bbox pbb = bbox_pad(abb, pad);
+    return bbox_valid(pbb) ? pbb : bbox_nil();
 }
 
 
@@ -411,17 +421,36 @@ struct bbox map_area_bounds(const struct map_area *a)
     return any ? bb : bbox_nil();
 }
 
+static bool map_area_curve_can_shift(const struct map_curve *c, struct pt delta)
+{
+    for (size_t i = 0; i < c->pts.len; ++i) {
+        if (!pt_finite(pt_add(c->pts.v[i].pos, delta))) return false;
+    }
+    size_t seg_count = map_curve_seg_count(c);
+    for (size_t i = 0; i < seg_count; ++i) {
+        const struct map_curve_seg *s = &c->segs.v[i];
+        if (s->kind == map_seg_quad && !pt_finite(pt_add(s->c1, delta))) return false;
+        if (s->kind == map_seg_cubic &&
+            (!pt_finite(pt_add(s->c1, delta)) || !pt_finite(pt_add(s->c2, delta))))
+            return false;
+    }
+    return true;
+}
+
 bool map_area_shift(struct map_area *a, double dx, double dy)
 {
     if (!a || !f64_all_finite(dx, dy)) return false;
-    struct pt next_origin = pt_add(a->origin, make_pt(dx, dy));
+    struct pt delta = make_pt(dx, dy);
+    struct pt next_origin = pt_add(a->origin, delta);
     if (!pt_finite(next_origin)) return false;
 
     for (size_t i = 0; i < a->rings.len; ++i) {
-        if (map_curve_shift(&a->rings.v[i].curve, dx, dy)) continue;
-        for (size_t j = 0; j < i; ++j)
-            (void) map_curve_shift(&a->rings.v[j].curve, -dx, -dy);
-        return false;
+        if (!map_area_curve_can_shift(&a->rings.v[i].curve, delta))
+            return false;
+    }
+    for (size_t i = 0; i < a->rings.len; ++i) {
+        bool ok = map_curve_shift(&a->rings.v[i].curve, dx, dy);
+        assert(ok);
     }
     a->origin = next_origin;
     return true;
@@ -502,37 +531,35 @@ void map_area_geom_free(struct map_area_geom *g)
     *g = (struct map_area_geom) {0};
 }
 
-static struct bbox map_area_edge_bbox(struct pt a, struct pt b)
+static bool map_area_rings_intersect_edges(
+        const struct map_curve_flat *fa, const struct map_curve_flat *fb,
+        struct map_area_ring_geom *opt_ra, struct map_area_ring_geom *opt_rb)
 {
-    return make_bbox(
-            locus_min(a.x, b.x), locus_min(a.y, b.y),
-            locus_max(a.x, b.x), locus_max(a.y, b.y));
-}
+    if (!bbox_intersects(fa->bounds, fb->bounds)) return false;
+    size_t na = fa->edge.seg.len;
+    size_t nb = fb->edge.seg.len;
+    if (!na || !nb) return false;
 
-static void map_area_detect_ring_cross(
-        struct map_area_ring_geom *ra, struct map_area_ring_geom *rb)
-{
-    if (!bbox_intersects(ra->flat.bounds, rb->flat.bounds)) return;
-    size_t na = ra->flat.edge.seg.len;
-    size_t nb = rb->flat.edge.seg.len;
-    if (!na || !nb) return;
-
+    bool hit = false;
     for (size_t ea = 0; ea < na; ++ea) {
-        struct pt a0 = ra->flat.pts.v[ea];
-        struct pt a1 = ra->flat.pts.v[(ea + 1) % ra->flat.pts.len];
-        struct bbox ab = map_area_edge_bbox(a0, a1);
-        if (!bbox_intersects(ab, rb->flat.bounds)) continue;
+        struct pt a0 = fa->pts.v[ea];
+        struct pt a1 = fa->pts.v[(ea + 1) % fa->pts.len];
+        struct bbox ab = bbox_expand(bbox_from_pt(a0), a1);
+        if (!bbox_intersects(ab, fb->bounds)) continue;
 
         for (size_t eb = 0; eb < nb; ++eb) {
-            struct pt b0 = rb->flat.pts.v[eb];
-            struct pt b1 = rb->flat.pts.v[(eb + 1) % rb->flat.pts.len];
-            if (!bbox_intersects(ab, map_area_edge_bbox(b0, b1))) continue;
+            struct pt b0 = fb->pts.v[eb];
+            struct pt b1 = fb->pts.v[(eb + 1) % fb->pts.len];
+            if (!bbox_intersects(ab, bbox_expand(bbox_from_pt(b0), b1))) continue;
             if (!geom_segs_intersect(a0, a1, b0, b1)) continue;
 
-            arr_push(&ra->cross_hits, ra->flat.edge.seg.v[ea]);
-            arr_push(&rb->cross_hits, rb->flat.edge.seg.v[eb]);
+            hit = true;
+            if (!opt_ra && !opt_rb) return true;
+            if (opt_ra) arr_push(&opt_ra->cross_hits, fa->edge.seg.v[ea]);
+            if (opt_rb) arr_push(&opt_rb->cross_hits, fb->edge.seg.v[eb]);
         }
     }
+    return hit;
 }
 
 bool map_area_eval_geom(
@@ -573,8 +600,11 @@ bool map_area_eval_geom(
     }
 
     for (size_t i = 0; i < out->rings.len; ++i) {
-        for (size_t j = i + 1; j < out->rings.len; ++j)
-            map_area_detect_ring_cross(&out->rings.v[i], &out->rings.v[j]);
+        for (size_t j = i + 1; j < out->rings.len; ++j) {
+            (void) map_area_rings_intersect_edges(
+                    &out->rings.v[i].flat, &out->rings.v[j].flat,
+                    &out->rings.v[i], &out->rings.v[j]);
+        }
     }
 
     for (size_t i = 0; i < out->rings.len; ++i) {

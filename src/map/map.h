@@ -218,6 +218,9 @@ void map_layer_free(struct map_layer *);
 
 void map_wall_portals_collect(
         const struct map *, map_id host_id, map_portal_ref_arr *out);
+[[nodiscard]] bool map_resolve_portal_host(
+        const struct map *, const struct map_portal *,
+        struct map_wall *out_tmp, const struct map_wall **out_host);
 [[nodiscard]] bool map_entity_sync_spatial(struct map *, map_id id);
 [[nodiscard]] bool map_entity_set_layer(
         struct map *, map_id id, map_id new_layer_id);

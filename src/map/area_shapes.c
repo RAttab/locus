@@ -121,19 +121,6 @@ static void map_area_rdp_arc(
     }
 }
 
-static double map_area_pts_signed_area(const pt_arr *pts)
-{
-    if (pts->len < 3) return 0.0;
-    struct pt o = pts->v[0];
-    struct pt prev = pts->v[1];
-    double sum = 0.0;
-    for (size_t i = 1; i + 1 < pts->len; ++i) {
-        struct pt cur = pts->v[i + 1];
-        sum += pt_cross(pt_sub(prev, o), pt_sub(cur, o));
-        prev = cur;
-    }
-    return 0.5 * sum;
-}
 
 bool map_area_shape_freehand(
         const struct pt *pts, size_t len, double rdp_tol, struct map_curve *out)
@@ -192,7 +179,19 @@ bool map_area_shape_freehand(
         }
     }
 
-    double area = map_area_pts_signed_area(&simp);
+    double area = 0.0;
+    {
+        struct poly_ring simp_ring = {
+            .off = 0,
+            .len = (uint32_t) simp.len,
+            .role = poly_ring_auto,
+        };
+        struct poly simp_poly = {
+            .verts = { .v = simp.v, .len = simp.len, .cap = simp.len },
+            .rings = { .v = &simp_ring, .len = 1, .cap = 1 },
+        };
+        area = poly_ring_signed_area(&simp_poly, 0);
+    }
     if (!isfinite(area) || fabs(area) <= 1e-12) return false;
     if (area < 0.0) arr_reverse(&simp);
 
@@ -273,6 +272,7 @@ bool map_area_hit_island(
     for (size_t i = 0; i < geom->rings.len; ++i) {
         const struct map_area_ring_geom *rg = &geom->rings.v[i];
         if (rg->is_hole) continue;
+        if (i < geom->meta.len && !geom->meta.v[i].valid) continue;
         if (!map_area_ring_contains(geom, i, query)) continue;
 
         bool in_hole = false;
@@ -336,8 +336,7 @@ bool map_area_op_contains(
         if (map_area_hit_island(geom, query, &isl) && map_area_op_targets_ring(op, isl))
             return true;
         if (op->floor.border.enabled && !strbuf_empty(&op->floor.border.asset.uri)) {
-            double bw = map_asset_natural_dim(
-                    op->floor.border.asset.h, map_path_fallback_width) * op->floor.border.scale;
+            double bw = map_area_floor_border_width(&op->floor);
             return map_area_hit_targeted_outline(geom, op, query, 0.5 * bw + extra, true);
         }
         return extra > 0.0 && map_area_hit_targeted_outline(geom, op, query, extra, true);

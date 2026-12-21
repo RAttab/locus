@@ -74,8 +74,7 @@ bool map_area_build_floor(
     if (opt_out_border && op->floor.border.enabled &&
         !strbuf_empty(&op->floor.border.asset.uri))
     {
-        double bw = map_asset_natural_dim(
-                op->floor.border.asset.h, map_path_fallback_width) * op->floor.border.scale;
+        double bw = map_area_floor_border_width(&op->floor);
         struct path_extrude_opts bopts = {
             .width = bw,
             .miter_limit = 4.0,
@@ -126,7 +125,11 @@ bool map_area_build_wall(
         if (!map_wall_build_split(
                 &tmp, ring_portals.v, ring_portals.len, tol,
                 &scratch_mesh, out_caps ? &scratch_caps : nullptr, nullptr))
+        {
+            mesh_clear(out_mesh);
+            if (out_caps) arr_clear(out_caps);
             return false;
+        }
 
         map_area_mesh_append(out_mesh, &scratch_mesh);
         if (out_caps && scratch_caps.len > 0)
@@ -158,20 +161,22 @@ bool map_area_build_path(
             .curve = ring->curve,
             .style = op->path,
         };
-        if (!map_path_build_mesh(&tmp, tol, &scratch, nullptr)) return false;
+        if (!map_path_build_mesh(&tmp, tol, &scratch, nullptr)) {
+            mesh_clear(out);
+            return false;
+        }
         map_area_mesh_append(out, &scratch);
     }
     return true;
 }
 
 void map_area_wall_extract_lights(
-        const struct map_area *area, const struct map_area_geom *geom,
+        const struct map_area *area,
         const struct map_area_op *op, double layer_shadow_h,
         const struct map_portal *const *anchored, size_t anchored_len,
         double tol,
         map_light_wall_arr *out)
 {
-    (void) geom;
     if (!area || !op || !out || op->kind != map_area_op_wall || !map_area_op_valid(op))
         return;
 

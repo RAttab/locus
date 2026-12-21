@@ -39,17 +39,6 @@ static bool editor_area_op_hi(
     return layer_id == rc->lvl->active_layer;
 }
 
-static const struct map_area_ring_geom *editor_area_find_ring_geom(
-        const struct map_area_geom *geom, uint32_t ring_id)
-{
-    if (!geom || ring_id == map_area_ring_nil) return nullptr;
-    for (size_t i = 0; i < geom->rings.len; ++i) {
-        if (geom->rings.v[i].ring_id == ring_id)
-            return &geom->rings.v[i];
-    }
-    return nullptr;
-}
-
 
 // -----------------------------------------------------------------------------
 // area extrusion renderers (floor, wall, path, scatter)
@@ -86,8 +75,7 @@ static void editor_render_area_floor(
     if (!e->valid) return;
 
     double bpad = (eff->floor.border.enabled && !strbuf_empty(&eff->floor.border.asset.uri))
-        ? 0.5 * map_asset_natural_dim(eff->floor.border.asset.h, map_path_fallback_width) *
-          eff->floor.border.scale
+        ? 0.5 * map_area_floor_border_width(&eff->floor)
         : 0.0;
     if (!bbox_empty(rc->vis_world) &&
         !bbox_intersects(bbox_pad(geom->bounds, bpad), rc->vis_world))
@@ -203,7 +191,7 @@ static void editor_render_area_wall(
         const struct map_area_ring *ring = map_area_ring_find_c(area, ptl->host.ring);
         if (!ring) continue;
 
-        const struct map_area_ring_geom *rg = editor_area_find_ring_geom(geom, ring->id);
+        const struct map_area_ring_geom *rg = map_area_geom_find_ring(geom, ring->id);
         struct map_wall host_w = {
             .id = op->id,
             .layer_id = op->layer_id,
@@ -283,8 +271,8 @@ static void editor_draw_scatter_item(
             .tint = col,
             .uv = pt.tex.uv,
             .angle = (float) it->angle,
-            .flip_x = it->flip_x,
-            .flip_y = it->flip_y,
+            .flip_x = it->flip.x,
+            .flip_y = it->flip.y,
             .alpha_mask = alpha_mask,
         });
     }

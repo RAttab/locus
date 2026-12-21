@@ -169,7 +169,7 @@ struct map_area_scatter_item
     struct pt pos;
     double angle;
     double scale;
-    bool flip_x, flip_y;
+    struct { bool x, y; } flip;
 };
 typedef arr(struct map_area_scatter_item) map_area_scatter_item_arr;
 
@@ -210,6 +210,24 @@ struct map_area_bake_wall_result
 // -----------------------------------------------------------------------------
 // lifecycle, validation, & lookup
 // -----------------------------------------------------------------------------
+
+[[nodiscard]] static inline double map_area_floor_border_width(
+        const struct map_area_floor_op *f)
+{
+    assert(f);
+    return map_asset_natural_dim(f->border.asset.h, map_path_fallback_width) *
+        f->border.scale;
+}
+
+[[nodiscard]] static inline const struct map_area_ring_geom *map_area_geom_find_ring(
+        const struct map_area_geom *g, uint32_t ring_id)
+{
+    if (!g || ring_id == map_area_ring_nil) return nullptr;
+    for (size_t i = 0; i < g->rings.len; ++i) {
+        if (g->rings.v[i].ring_id == ring_id) return &g->rings.v[i];
+    }
+    return nullptr;
+}
 
 [[nodiscard]] struct map_area map_area_default(void);
 void map_area_free(struct map_area *);
@@ -309,7 +327,7 @@ void map_area_bool_result_free(struct map_area_bool_result *);
         map_area_scatter_item_arr *out);
 
 void map_area_wall_extract_lights(
-        const struct map_area *, const struct map_area_geom *,
+        const struct map_area *,
         const struct map_area_op *, double layer_shadow_h,
         const struct map_portal *const *anchored, size_t anchored_len,
         double tol,

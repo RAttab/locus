@@ -22,6 +22,7 @@
 #include "map/map.c"
 #include "map/map_entities.c"
 #include "map/map_areas.c"
+#include "map/map_validate.c"
 #include "map/map_cfg.c"
 #include "map/preset.c"
 #include "map/preset_cfg.c"

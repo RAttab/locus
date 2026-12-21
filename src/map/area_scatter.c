@@ -62,18 +62,21 @@ static bool map_scatter_accept_margin(
 {
     bool inside = poly_contains(poly, pos);
     if (margin == 0.0) return inside;
+    double margin2 = margin * margin;
     if (margin > 0.0) {
         if (!inside) return false;
-        return map_scatter_poly_dist2(poly, pos) >= margin * margin;
+        double d2 = map_scatter_poly_dist2(poly, pos);
+        return isfinite(margin2) ? (d2 >= margin2) : (sqrt(d2) >= margin);
     }
     if (inside) return true;
-    return map_scatter_poly_dist2(poly, pos) <= margin * margin;
+    double d2 = map_scatter_poly_dist2(poly, pos);
+    return isfinite(margin2) ? (d2 <= margin2) : (sqrt(d2) <= -margin);
 }
 
 static bool map_scatter_neighbor_clear(
         const struct htable *cells, const map_area_scatter_item_arr *items,
         int64_t cx, int64_t cy, int64_t cx0, int64_t cy0,
-        struct pt pos, double min_d2)
+        struct pt pos, double min_dist, double min_d2)
 {
     static const int64_t offs[4][2] = {
         { -1, -1 }, { 0, -1 }, { 1, -1 }, { -1, 0 },
@@ -85,7 +88,12 @@ static bool map_scatter_neighbor_clear(
         struct htable_ret hr = htable_get(
                 cells, map_scatter_grid_key(nx, ny, cx0, cy0));
         if (!hr.ok) continue;
-        if (pt_dist2(items->v[hr.value].pos, pos) < min_d2) return false;
+        struct pt prev = items->v[hr.value].pos;
+        double d2 = pt_dist2(prev, pos);
+        bool too_close = (isfinite(min_d2) && isfinite(d2))
+            ? (d2 < min_d2)
+            : (pt_dist(prev, pos) < min_dist);
+        if (too_close) return false;
     }
     return true;
 }
@@ -124,21 +132,50 @@ bool map_area_build_scatter(
     double step = 1.0 / sqrt(op->scatter.density);
     double pad = fmax(0.0, -op->scatter.margin);
     struct bbox qbb = bbox_pad(tbb, pad);
+    if (!bbox_valid(qbb)) return true;
 
     double span_x = qbb.x1 - qbb.x0;
     double span_y = qbb.y1 - qbb.y0;
+    if (!f64_all_finite(span_x, span_y)) return true;
+
+    double max_cells = (double) map_area_scatter_max_cells;
     double approx = (span_x / step + 3.0) * (span_y / step + 3.0);
-    if (!isfinite(approx) || approx > (double) map_area_scatter_max_cells) {
-        double scale = sqrt(approx / (double) map_area_scatter_max_cells);
-        if (!isfinite(scale) || scale < 1.0) scale = 1.0;
-        step *= scale;
+    if (!isfinite(approx))
+        step = fmax(step, fmax(span_x, span_y) / sqrt(max_cells));
+
+    for (;;) {
+        double cur = ((span_x / step) + 3.0) * ((span_y / step) + 3.0);
+        if (cur <= max_cells) break;
+        double next_step = isfinite(cur)
+            ? step * fmax(1.25, sqrt(cur / max_cells))
+            : step * 2.0;
+        if (!(next_step > step) || !isfinite(next_step)) return true;
+        step = next_step;
     }
 
-    int64_t cx0 = (int64_t) floor((qbb.x0 - area->origin.x) / step) - 1;
-    int64_t cx1 = (int64_t) floor((qbb.x1 - area->origin.x) / step) + 1;
-    int64_t cy0 = (int64_t) floor((qbb.y0 - area->origin.y) / step) - 1;
-    int64_t cy1 = (int64_t) floor((qbb.y1 - area->origin.y) / step) + 1;
+    double fx0 = floor((qbb.x0 - area->origin.x) / step);
+    double fx1 = floor((qbb.x1 - area->origin.x) / step);
+    double fy0 = floor((qbb.y0 - area->origin.y) / step);
+    double fy1 = floor((qbb.y1 - area->origin.y) / step);
+    if (!f64_all_finite(fx0, fx1, fy0, fy1)) return true;
+
+    // 2^62 keeps +-1 padding and key deltas strictly within int64_t without float-cast UB.
+    constexpr double cell_limit = 0x1.0p62;
+    if (fx0 < -cell_limit || fx1 > cell_limit ||
+        fy0 < -cell_limit || fy1 > cell_limit)
+        return true;
+
+    int64_t cx0 = (int64_t) fx0 - 1;
+    int64_t cx1 = (int64_t) fx1 + 1;
+    int64_t cy0 = (int64_t) fy0 - 1;
+    int64_t cy1 = (int64_t) fy1 + 1;
     if (cx1 < cx0 || cy1 < cy0) return true;
+    if ((fx1 - fx0) > (double) (UINT32_MAX - 4) ||
+        (fy1 - fy0) > (double) (UINT32_MAX - 4))
+        return true;
+    if (cx1 - cx0 > (int64_t) UINT32_MAX - 2 ||
+        cy1 - cy0 > (int64_t) UINT32_MAX - 2)
+        return true;
 
     double min_dist = step * 0.45 * (1.0 - 0.5 * (1.0 - op->scatter.spread));
     double min_d2 = min_dist * min_dist;
@@ -165,7 +202,8 @@ bool map_area_build_scatter(
 
             if (!map_scatter_accept_margin(&tpoly, pos, op->scatter.margin))
                 continue;
-            if (!map_scatter_neighbor_clear(&cells, out, cx, cy, cx0, cy0, pos, min_d2))
+            if (!map_scatter_neighbor_clear(
+                    &cells, out, cx, cy, cx0, cy0, pos, min_dist, min_d2))
                 continue;
 
             uint32_t asset_ix = map_scatter_pick_asset(
@@ -183,8 +221,7 @@ bool map_area_build_scatter(
                 .pos = pos,
                 .angle = angle,
                 .scale = scale,
-                .flip_x = flip_x,
-                .flip_y = flip_y,
+                .flip = { .x = flip_x, .y = flip_y },
             }));
             (void) htable_put(
                     &cells, map_scatter_grid_key(cx, cy, cx0, cy0), (uint64_t) item_ix);

@@ -50,12 +50,11 @@ const struct map_area_op *map_area_op_get_c(
 {
     assert(m);
     if (out_area) *out_area = nullptr;
-    size_t lvl_ix = 0, area_ix = 0, op_ix = 0;
-    if (!map_lookup_area_op_ix(m, id, &lvl_ix, &area_ix, &op_ix))
-        return nullptr;
-    const struct map_area *area = &m->levels.v[lvl_ix].areas.v[area_ix];
+    struct map_area_op_ix ix = {0};
+    if (!map_lookup_area_op_ix(m, id, &ix)) return nullptr;
+    const struct map_area *area = &m->levels.v[ix.lvl_ix].areas.v[ix.area_ix];
     if (out_area) *out_area = area;
-    return &area->ops.v[op_ix];
+    return &area->ops.v[ix.op_ix];
 }
 
 
@@ -75,6 +74,7 @@ static bool map_insert_area_common(
         struct map *m, size_t lvl_ix, struct map_area *copy)
 {
     struct map_level *lvl = &m->levels.v[lvl_ix];
+    if (lvl->areas.len >= UINT32_MAX || copy->ops.len >= (1ULL << 20)) return false;
     struct bbox abb = map_area_bounds(copy);
     if (!bbox_valid(abb)) return false;
 
@@ -121,10 +121,12 @@ static bool map_insert_area_common(
 map_id map_add_area(struct map *m, map_id level_id, const struct map_area *src)
 {
     assert(m);
-    if (!src || !map_area_valid(src)) return map_id_nil;
+    if (!src || src->ops.len >= (1ULL << 20) || !map_area_valid(src))
+        return map_id_nil;
 
     size_t lvl_ix = 0;
     if (!map_lookup_level_ix(m, level_id, &lvl_ix)) return map_id_nil;
+    if (m->levels.v[lvl_ix].areas.len >= UINT32_MAX) return map_id_nil;
 
     locus_cleanup(map_area_free) struct map_area copy = map_area_clone(src);
     copy.id = map_new_id(m, map_kind_area);
@@ -159,39 +161,46 @@ bool map_restore_area(struct map *m, map_id level_id, const struct map_area *src
     return map_insert_area_common(m, lvl_ix, &copy);
 }
 
+static map_id map_insert_area_op_common(
+        struct map *m, map_id area_id, struct map_area_op *copy, bool is_new)
+{
+    size_t lvl_ix = 0, area_ix = 0;
+    if (!map_lookup_entity_ix(m, area_id, map_kind_area, &lvl_ix, &area_ix))
+        return map_id_nil;
+
+    size_t dst_lvl = 0, dst_layer = 0;
+    if (!map_lookup_layer_ix(m, copy->layer_id, &dst_lvl, &dst_layer) || dst_lvl != lvl_ix)
+        return map_id_nil;
+
+    struct map_level *lvl = &m->levels.v[lvl_ix];
+    struct map_area *area = &lvl->areas.v[area_ix];
+    if (area_ix > UINT32_MAX || area->ops.len >= (1ULL << 20)) return map_id_nil;
+
+    struct bbox bb = map_area_op_bounds(area, copy);
+    if (!bbox_valid(bb)) return map_id_nil;
+
+    if (is_new) copy->id = map_new_id(m, map_kind_area_op);
+    copy->spatial_node = bvh_insert(&lvl->spatial, bb, copy->id);
+    if (copy->spatial_node == bvh_nil) return map_id_nil;
+
+    map_id id = copy->id;
+    size_t op_ix = area->ops.len;
+    arr_push(&area->ops, *copy);
+    *copy = (struct map_area_op) {0};
+    arr_push(&lvl->layers.v[dst_layer].items, id);
+    map_index_put(m, id, map_pack_area_op_ix(lvl_ix, area_ix, op_ix));
+    return id;
+}
+
 map_id map_add_area_op(
         struct map *m, map_id area_id, map_id layer_id, const struct map_area_op *src)
 {
     assert(m);
     if (!src || !map_area_op_valid(src)) return map_id_nil;
 
-    size_t lvl_ix = 0, area_ix = 0;
-    if (!map_lookup_entity_ix(m, area_id, map_kind_area, &lvl_ix, &area_ix))
-        return map_id_nil;
-
-    size_t dst_lvl = 0, dst_layer = 0;
-    if (!map_lookup_layer_ix(m, layer_id, &dst_lvl, &dst_layer) || dst_lvl != lvl_ix)
-        return map_id_nil;
-
-    struct map_level *lvl = &m->levels.v[lvl_ix];
-    struct map_area *area = &lvl->areas.v[area_ix];
-    struct bbox bb = map_area_op_bounds(area, src);
-    if (!bbox_valid(bb)) return map_id_nil;
-
-    struct map_area_op copy = map_area_op_clone(src);
-    copy.id = map_new_id(m, map_kind_area_op);
+    locus_cleanup(map_area_op_free) struct map_area_op copy = map_area_op_clone(src);
     copy.layer_id = layer_id;
-    copy.spatial_node = bvh_insert(&lvl->spatial, bb, copy.id);
-    if (copy.spatial_node == bvh_nil) {
-        map_area_op_free(&copy);
-        return map_id_nil;
-    }
-
-    size_t op_ix = area->ops.len;
-    arr_push(&area->ops, copy);
-    arr_push(&lvl->layers.v[dst_layer].items, copy.id);
-    map_index_put(m, copy.id, map_pack_area_op_ix(lvl_ix, area_ix, op_ix));
-    return copy.id;
+    return map_insert_area_op_common(m, area_id, &copy, true);
 }
 
 bool map_restore_area_op(
@@ -202,57 +211,34 @@ bool map_restore_area_op(
     if (htable_get(&m->id_index, src->id).ok) return false;
     if (!map_area_op_valid(src)) return false;
 
-    size_t lvl_ix = 0, area_ix = 0;
-    if (!map_lookup_entity_ix(m, area_id, map_kind_area, &lvl_ix, &area_ix))
-        return false;
-
-    size_t dst_lvl = 0, dst_layer = 0;
-    if (!map_lookup_layer_ix(m, src->layer_id, &dst_lvl, &dst_layer) || dst_lvl != lvl_ix)
-        return false;
-
-    struct map_level *lvl = &m->levels.v[lvl_ix];
-    struct map_area *area = &lvl->areas.v[area_ix];
-    struct bbox bb = map_area_op_bounds(area, src);
-    if (!bbox_valid(bb)) return false;
-
-    struct map_area_op copy = map_area_op_clone(src);
-    copy.spatial_node = bvh_insert(&lvl->spatial, bb, copy.id);
-    if (copy.spatial_node == bvh_nil) {
-        map_area_op_free(&copy);
-        return false;
-    }
-
-    size_t op_ix = area->ops.len;
-    arr_push(&area->ops, copy);
-    arr_push(&lvl->layers.v[dst_layer].items, copy.id);
-    map_index_put(m, copy.id, map_pack_area_op_ix(lvl_ix, area_ix, op_ix));
-    return true;
+    locus_cleanup(map_area_op_free) struct map_area_op copy = map_area_op_clone(src);
+    return map_insert_area_op_common(m, area_id, &copy, false) != map_id_nil;
 }
 
 bool map_del_area_op(struct map *m, map_id op_id)
 {
     assert(m);
-    size_t lvl_ix = 0, area_ix = 0, op_ix = 0;
-    if (!map_lookup_area_op_ix(m, op_id, &lvl_ix, &area_ix, &op_ix)) return false;
+    struct map_area_op_ix ix = {0};
+    if (!map_lookup_area_op_ix(m, op_id, &ix)) return false;
 
-    struct map_level *lvl = &m->levels.v[lvl_ix];
+    struct map_level *lvl = &m->levels.v[ix.lvl_ix];
     if (map_wall_has_portals(lvl, op_id)) return false;
 
-    struct map_area *area = &lvl->areas.v[area_ix];
-    struct map_area_op *op = &area->ops.v[op_ix];
+    struct map_area *area = &lvl->areas.v[ix.area_ix];
+    struct map_area_op *op = &area->ops.v[ix.op_ix];
 
     if (bvh_valid(&lvl->spatial, op->spatial_node))
         bvh_remove(&lvl->spatial, op->spatial_node);
 
     size_t lyr_lvl = 0, lyr_ix = 0;
     bool ok = map_lookup_layer_ix(m, op->layer_id, &lyr_lvl, &lyr_ix);
-    assert(ok && lyr_lvl == lvl_ix);
+    assert(ok && lyr_lvl == ix.lvl_ix);
     map_layer_remove_item(&lvl->layers.v[lyr_ix], op_id);
     (void) htable_del(&m->id_index, op_id);
 
     map_area_op_free(op);
-    arr_erase(&area->ops, op_ix);
-    map_reindex_area_ops(m, lvl_ix, area_ix, op_ix);
+    arr_erase(&area->ops, ix.op_ix);
+    map_reindex_area_ops(m, ix.lvl_ix, ix.area_ix, ix.op_ix);
     return true;
 }
 
@@ -291,21 +277,21 @@ static bool map_del_area_entity(struct map *m, map_id area_id)
 bool map_area_op_move(struct map *m, map_id op_id, size_t to_ix)
 {
     assert(m);
-    size_t lvl_ix = 0, area_ix = 0, from_ix = 0;
-    if (!map_lookup_area_op_ix(m, op_id, &lvl_ix, &area_ix, &from_ix)) return false;
+    struct map_area_op_ix ix = {0};
+    if (!map_lookup_area_op_ix(m, op_id, &ix)) return false;
 
-    struct map_level *lvl = &m->levels.v[lvl_ix];
-    struct map_area *area = &lvl->areas.v[area_ix];
+    struct map_level *lvl = &m->levels.v[ix.lvl_ix];
+    struct map_area *area = &lvl->areas.v[ix.area_ix];
     if (to_ix >= area->ops.len) to_ix = area->ops.len - 1;
-    if (from_ix == to_ix) return true;
+    if (ix.op_ix == to_ix) return true;
 
-    map_id layer_id = area->ops.v[from_ix].layer_id;
-    arr_move(&area->ops, from_ix, to_ix);
-    map_reindex_area_ops(m, lvl_ix, area_ix, locus_min(from_ix, to_ix));
+    map_id layer_id = area->ops.v[ix.op_ix].layer_id;
+    arr_move(&area->ops, ix.op_ix, to_ix);
+    map_reindex_area_ops(m, ix.lvl_ix, ix.area_ix, locus_min(ix.op_ix, to_ix));
 
     size_t lyr_lvl = 0, lyr_ix = 0;
     bool ok = map_lookup_layer_ix(m, layer_id, &lyr_lvl, &lyr_ix);
-    assert(ok && lyr_lvl == lvl_ix);
+    assert(ok && lyr_lvl == ix.lvl_ix);
 
     struct map_layer *layer = &lvl->layers.v[lyr_ix];
     locus_cleanup(arr_cleanup) arr(size_t) slots = {0};
@@ -349,12 +335,12 @@ static void map_sync_host_portals(
 
 static bool map_sync_area_op_spatial(struct map *m, map_id op_id)
 {
-    size_t lvl_ix = 0, area_ix = 0, op_ix = 0;
-    if (!map_lookup_area_op_ix(m, op_id, &lvl_ix, &area_ix, &op_ix)) return false;
+    struct map_area_op_ix ix = {0};
+    if (!map_lookup_area_op_ix(m, op_id, &ix)) return false;
 
-    struct map_level *lvl = &m->levels.v[lvl_ix];
-    const struct map_area *area = &lvl->areas.v[area_ix];
-    struct map_area_op *op = &lvl->areas.v[area_ix].ops.v[op_ix];
+    struct map_level *lvl = &m->levels.v[ix.lvl_ix];
+    const struct map_area *area = &lvl->areas.v[ix.area_ix];
+    struct map_area_op *op = &lvl->areas.v[ix.area_ix].ops.v[ix.op_ix];
 
     struct bbox bb = map_area_op_bounds(area, op);
     if (!bbox_valid(bb)) return false;
@@ -374,13 +360,19 @@ static bool map_sync_area_spatial(struct map *m, map_id area_id)
     struct map_area *area = &lvl->areas.v[area_ix];
     struct bbox bb = map_area_bounds(area);
     if (!bbox_valid(bb)) return false;
-    (void) bvh_update(&lvl->spatial, area->spatial_node, bb);
 
+    locus_cleanup(arr_cleanup) arr(struct bbox) obbs = {0};
+    arr_reserve(&obbs, area->ops.len);
+    for (size_t j = 0; j < area->ops.len; ++j) {
+        struct bbox obb = map_area_op_bounds(area, &area->ops.v[j]);
+        if (!bbox_valid(obb)) return false;
+        arr_push(&obbs, obb);
+    }
+
+    (void) bvh_update(&lvl->spatial, area->spatial_node, bb);
     for (size_t j = 0; j < area->ops.len; ++j) {
         struct map_area_op *op = &area->ops.v[j];
-        struct bbox obb = map_area_op_bounds(area, op);
-        if (bbox_valid(obb))
-            (void) bvh_update(&lvl->spatial, op->spatial_node, obb);
+        (void) bvh_update(&lvl->spatial, op->spatial_node, obbs.v[j]);
         if (op->kind == map_area_op_wall)
             map_sync_host_portals(m, lvl, op->id);
     }
@@ -390,20 +382,20 @@ static bool map_sync_area_spatial(struct map *m, map_id area_id)
 static bool map_set_area_op_layer(
         struct map *m, map_id op_id, map_id new_layer_id)
 {
-    size_t lvl_ix = 0, area_ix = 0, op_ix = 0;
-    if (!map_lookup_area_op_ix(m, op_id, &lvl_ix, &area_ix, &op_ix)) return false;
+    struct map_area_op_ix ix = {0};
+    if (!map_lookup_area_op_ix(m, op_id, &ix)) return false;
 
     size_t dst_lvl = 0, dst_layer = 0;
-    if (!map_lookup_layer_ix(m, new_layer_id, &dst_lvl, &dst_layer) || dst_lvl != lvl_ix)
+    if (!map_lookup_layer_ix(m, new_layer_id, &dst_lvl, &dst_layer) || dst_lvl != ix.lvl_ix)
         return false;
 
-    struct map_level *lvl = &m->levels.v[lvl_ix];
-    struct map_area_op *op = &lvl->areas.v[area_ix].ops.v[op_ix];
+    struct map_level *lvl = &m->levels.v[ix.lvl_ix];
+    struct map_area_op *op = &lvl->areas.v[ix.area_ix].ops.v[ix.op_ix];
     if (op->layer_id == new_layer_id) return true;
 
     size_t src_lvl = 0, src_layer = 0;
     bool ok = map_lookup_layer_ix(m, op->layer_id, &src_lvl, &src_layer);
-    assert(ok && src_lvl == lvl_ix);
+    assert(ok && src_lvl == ix.lvl_ix);
 
     map_layer_remove_item(&lvl->layers.v[src_layer], op_id);
     arr_push(&lvl->layers.v[dst_layer].items, op_id);
@@ -425,15 +417,17 @@ void map_host_portals_collect(
     assert(m && out);
     arr_clear(out);
 
-    size_t lvl_ix = 0, ent_ix = 0, area_ix = 0, op_ix = 0;
+    size_t lvl_ix = 0, ent_ix = 0;
+    struct map_area_op_ix op_ix = {0};
     enum map_kind hk = map_id_kind(host_id);
     if (hk == map_kind_wall) {
         if (!map_lookup_entity_ix(m, host_id, map_kind_wall, &lvl_ix, &ent_ix))
             return;
     }
     else if (hk == map_kind_area_op) {
-        if (!map_lookup_area_op_ix(m, host_id, &lvl_ix, &area_ix, &op_ix))
+        if (!map_lookup_area_op_ix(m, host_id, &op_ix))
             return;
+        lvl_ix = op_ix.lvl_ix;
     }
     else {
         return;
@@ -469,68 +463,4 @@ void map_area_portals_collect(
             }
         }
     }
-}
-
-static bool map_validate_bvh_area_leaf(
-        const struct map_level *lvl, bvh_node leaf, map_id id, enum map_kind kind)
-{
-    if (kind == map_kind_area) {
-        for (size_t i = 0; i < lvl->areas.len; ++i) {
-            if (lvl->areas.v[i].id == id)
-                return lvl->areas.v[i].spatial_node == leaf;
-        }
-        return false;
-    }
-    for (size_t i = 0; i < lvl->areas.len; ++i) {
-        const struct map_area *a = &lvl->areas.v[i];
-        for (size_t j = 0; j < a->ops.len; ++j) {
-            if (a->ops.v[j].id == id)
-                return a->ops.v[j].spatial_node == leaf;
-        }
-    }
-    return false;
-}
-
-static bool map_validate_level_areas(
-        const struct map *m, const struct map_level *lvl,
-        size_t lvl_ix, bool check_index,
-        struct htable *wall_op_map,
-        struct htable *seen_ids, struct htable *item_layers, size_t *out_ids)
-{
-    for (size_t i = 0; i < lvl->areas.len; ++i) {
-        const struct map_area *a = &lvl->areas.v[i];
-        if (!map_validate_entity_id(
-                m, a->id, map_kind_area, lvl_ix, i, check_index, seen_ids, out_ids))
-            return false;
-        if (!map_area_valid(a)) return false;
-        if (!bvh_valid(&lvl->spatial, a->spatial_node) ||
-            bvh_val(&lvl->spatial, a->spatial_node) != a->id)
-            return false;
-
-        for (size_t j = 0; j < a->ops.len; ++j) {
-            const struct map_area_op *op = &a->ops.v[j];
-            if (!map_valid_id(m, op->id, map_kind_area_op)) return false;
-            if (check_index) {
-                struct htable_ret r = htable_get(&m->id_index, op->id);
-                if (!r.ok || r.value != map_pack_area_op_ix(lvl_ix, i, j))
-                    return false;
-                if (out_ids) (*out_ids)++;
-            }
-            else {
-                if (htable_get(&m->id_index, op->id).ok) return false;
-                if (!htable_put(seen_ids, op->id, 1).ok) return false;
-            }
-            if (!map_area_op_valid(op) || !map_level_find_layer(lvl, op->layer_id))
-                return false;
-            if (!bvh_valid(&lvl->spatial, op->spatial_node) ||
-                bvh_val(&lvl->spatial, op->spatial_node) != op->id)
-                return false;
-            if (!htable_put(item_layers, op->id, op->layer_id).ok) return false;
-            if (op->kind == map_area_op_wall) {
-                if (!htable_put(wall_op_map, op->id, ((uint64_t) i << 32) | j).ok)
-                    return false;
-            }
-        }
-    }
-    return true;
 }

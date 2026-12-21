@@ -87,28 +87,6 @@ static struct map_curve map_area_curve_orient(const struct map_curve *src, bool 
     return dst;
 }
 
-static bool map_area_flat_rings_touch(
-        const struct map_curve_flat *fa, const struct map_curve_flat *fb)
-{
-    if (!bbox_intersects(fa->bounds, fb->bounds)) return false;
-    size_t na = fa->edge.seg.len;
-    size_t nb = fb->edge.seg.len;
-    for (size_t ea = 0; ea < na; ++ea) {
-        struct pt a0 = fa->pts.v[ea];
-        struct pt a1 = fa->pts.v[(ea + 1) % fa->pts.len];
-        struct bbox ab = map_area_edge_bbox(a0, a1);
-        if (!bbox_intersects(ab, fb->bounds)) continue;
-        for (size_t eb = 0; eb < nb; ++eb) {
-            struct pt b0 = fb->pts.v[eb];
-            struct pt b1 = fb->pts.v[(eb + 1) % fb->pts.len];
-            if (bbox_intersects(ab, map_area_edge_bbox(b0, b1)) &&
-                geom_segs_intersect(a0, a1, b0, b1))
-                return true;
-        }
-    }
-    return false;
-}
-
 static bool map_area_bool_build_comps(
         const struct map_area_geom *geom, map_area_bool_comp_arr *comps)
 {
@@ -162,7 +140,7 @@ static bool map_area_bool_mark_touched(
 
         for (size_t k = 0; k < c->ring_ixs.len; ++k) {
             const struct map_area_ring_geom *rg = &src_geom->rings.v[c->ring_ixs.v[k]];
-            if (map_area_flat_rings_touch(&rg->flat, op_flat)) {
+            if (map_area_rings_intersect_edges(&rg->flat, op_flat, nullptr, nullptr)) {
                 c->touches = true;
                 break;
             }
@@ -211,11 +189,11 @@ static uint32_t map_area_bool_push_group(
     return g_ix;
 }
 
-static void map_area_bool_emit_poly(
+static bool map_area_bool_emit_poly(
         const struct poly *poly, uint32_t group_ix,
         struct map_area *dst, map_area_bool_lineage_arr *lineage)
 {
-    if (!poly->rings.len) return;
+    if (!poly->rings.len) return true;
 
     locus_cleanup(arr_cleanup) poly_ring_meta_arr meta = {0};
     poly_classify(poly, &meta);
@@ -246,14 +224,14 @@ static void map_area_bool_emit_poly(
         if (curve.pts.len < 3) continue;
 
         uint32_t new_id = map_area_add_ring(dst, &curve);
-        if (new_id != map_area_ring_nil) {
-            arr_push(lineage, ((struct map_area_bool_lineage) {
-                .new_id = new_id,
-                .is_hole = meta.v[i].is_hole,
-                .group_ix = group_ix,
-            }));
-        }
+        if (new_id == map_area_ring_nil) return false;
+        arr_push(lineage, ((struct map_area_bool_lineage) {
+            .new_id = new_id,
+            .is_hole = meta.v[i].is_hole,
+            .group_ix = group_ix,
+        }));
     }
+    return true;
 }
 
 static bool map_area_bool_sub_fast_hole_ok(
@@ -262,7 +240,8 @@ static bool map_area_bool_sub_fast_hole_ok(
         const struct poly *op_poly,
         struct pt op_interior)
 {
-    if (c->touches) return false;
+    if (src_geom->has_error || c->touches) return false;
+    if (!bbox_contains_bbox(c->bounds, poly_bounds(op_poly))) return false;
     if (!poly_contains(&c->poly, op_interior)) return false;
 
     for (size_t k = 0; k < c->ring_ixs.len; ++k) {
@@ -275,29 +254,34 @@ static bool map_area_bool_sub_fast_hole_ok(
     return true;
 }
 
-static enum map_area_bool_status map_area_bool_exec(
-        const struct map_area *src,
-        const struct map_area_geom *src_geom,
-        const struct map_curve *op_cw,
-        const struct map_curve *op_ccw,
-        const struct poly *op_poly,
-        struct pt op_interior,
-        enum map_area_bool_op bool_op,
-        map_area_bool_comp_arr *comps,
-        struct map_area *dst,
-        map_area_bool_group_arr *groups,
-        map_area_bool_lineage_arr *lineage)
+struct map_area_bool_ctx
+{
+    const struct map_area *src;
+    const struct map_area_geom *src_geom;
+    const struct map_curve *op_cw;
+    const struct map_curve *op_ccw;
+    const struct poly *op_poly;
+    struct pt op_interior;
+    enum map_area_bool_op bool_op;
+    const map_area_bool_comp_arr *comps;
+    struct map_area *dst;
+    map_area_bool_group_arr *groups;
+    map_area_bool_lineage_arr *lineage;
+};
+
+static enum map_area_bool_status map_area_bool_exec(const struct map_area_bool_ctx *ctx)
 {
     locus_cleanup(poly_free) struct poly res = {0};
 
-    if (bool_op == map_area_bool_union) {
+    if (ctx->bool_op == map_area_bool_union || ctx->src_geom->has_error) {
         locus_cleanup(poly_free) struct poly touched_poly = {0};
         locus_cleanup(arr_cleanup) arr(const struct map_area_bool_comp *) touched_list = {0};
 
-        for (size_t i = 0; i < comps->len; ++i) {
-            const struct map_area_bool_comp *c = &comps->v[i];
+        for (size_t i = 0; i < ctx->comps->len; ++i) {
+            const struct map_area_bool_comp *c = &ctx->comps->v[i];
             if (!c->touched) {
-                map_area_bool_copy_comp_verbatim(src, c, dst);
+                if (ctx->bool_op != map_area_bool_intersect)
+                    map_area_bool_copy_comp_verbatim(ctx->src, c, ctx->dst);
                 continue;
             }
             arr_push(&touched_list, c);
@@ -308,51 +292,62 @@ static enum map_area_bool_status map_area_bool_exec(
         }
 
         if (!touched_list.len) {
-            (void) map_area_add_ring(dst, op_cw);
-            return map_area_bool_ok;
+            if (ctx->bool_op == map_area_bool_union) {
+                for (size_t i = 0; i < ctx->comps->len; ++i) {
+                    if (poly_contains(&ctx->comps->v[i].poly, ctx->op_interior))
+                        return map_area_bool_ok;
+                }
+                if (map_area_add_ring(ctx->dst, ctx->op_cw) == map_area_ring_nil)
+                    return map_area_bool_overflow;
+                return map_area_bool_ok;
+            }
+            return ctx->dst->rings.len ? map_area_bool_ok : map_area_bool_empty;
         }
 
-        if (!poly_bool(&touched_poly, op_poly, poly_bool_union, &res))
+        enum poly_bool_op g_op = (ctx->bool_op == map_area_bool_union) ? poly_bool_union
+            : (ctx->bool_op == map_area_bool_subtract) ? poly_bool_diff : poly_bool_intersect;
+        if (!poly_bool(&touched_poly, ctx->op_poly, g_op, &res))
             return map_area_bool_overflow;
         uint32_t g_ix = map_area_bool_push_group(
-                src_geom, touched_list.v, touched_list.len, groups);
-        map_area_bool_emit_poly(&res, g_ix, dst, lineage);
-        return dst->rings.len ? map_area_bool_ok : map_area_bool_empty;
-    }
-
-    for (size_t i = 0; i < comps->len; ++i) {
-        const struct map_area_bool_comp *c = &comps->v[i];
-        if (!c->touched) {
-            if (bool_op == map_area_bool_subtract)
-                map_area_bool_copy_comp_verbatim(src, c, dst);
-            continue;
-        }
-
-        if (bool_op == map_area_bool_subtract &&
-            map_area_bool_sub_fast_hole_ok(src_geom, c, op_poly, op_interior))
-        {
-            map_area_bool_copy_comp_verbatim(src, c, dst);
-            uint32_t hole_id = map_area_add_ring(dst, op_ccw);
-            if (hole_id != map_area_ring_nil) {
-                uint32_t g_ix = map_area_bool_push_group(src_geom, &c, 1, groups);
-                arr_push(lineage, ((struct map_area_bool_lineage) {
-                    .new_id = hole_id,
-                    .is_hole = true,
-                    .group_ix = g_ix,
-                }));
-            }
-            continue;
-        }
-
-        enum poly_bool_op g_op = (bool_op == map_area_bool_subtract)
-            ? poly_bool_diff : poly_bool_intersect;
-        if (!poly_bool(&c->poly, op_poly, g_op, &res))
+                ctx->src_geom, touched_list.v, touched_list.len, ctx->groups);
+        if (!map_area_bool_emit_poly(&res, g_ix, ctx->dst, ctx->lineage))
             return map_area_bool_overflow;
-        uint32_t g_ix = map_area_bool_push_group(src_geom, &c, 1, groups);
-        map_area_bool_emit_poly(&res, g_ix, dst, lineage);
+        return ctx->dst->rings.len ? map_area_bool_ok : map_area_bool_empty;
     }
 
-    return dst->rings.len ? map_area_bool_ok : map_area_bool_empty;
+    for (size_t i = 0; i < ctx->comps->len; ++i) {
+        const struct map_area_bool_comp *c = &ctx->comps->v[i];
+        if (!c->touched) {
+            if (ctx->bool_op == map_area_bool_subtract)
+                map_area_bool_copy_comp_verbatim(ctx->src, c, ctx->dst);
+            continue;
+        }
+
+        if (ctx->bool_op == map_area_bool_subtract &&
+            map_area_bool_sub_fast_hole_ok(ctx->src_geom, c, ctx->op_poly, ctx->op_interior))
+        {
+            map_area_bool_copy_comp_verbatim(ctx->src, c, ctx->dst);
+            uint32_t hole_id = map_area_add_ring(ctx->dst, ctx->op_ccw);
+            if (hole_id == map_area_ring_nil) return map_area_bool_overflow;
+            uint32_t g_ix = map_area_bool_push_group(ctx->src_geom, &c, 1, ctx->groups);
+            arr_push(ctx->lineage, ((struct map_area_bool_lineage) {
+                .new_id = hole_id,
+                .is_hole = true,
+                .group_ix = g_ix,
+            }));
+            continue;
+        }
+
+        enum poly_bool_op g_op = (ctx->bool_op == map_area_bool_subtract)
+            ? poly_bool_diff : poly_bool_intersect;
+        if (!poly_bool(&c->poly, ctx->op_poly, g_op, &res))
+            return map_area_bool_overflow;
+        uint32_t g_ix = map_area_bool_push_group(ctx->src_geom, &c, 1, ctx->groups);
+        if (!map_area_bool_emit_poly(&res, g_ix, ctx->dst, ctx->lineage))
+            return map_area_bool_overflow;
+    }
+
+    return ctx->dst->rings.len ? map_area_bool_ok : map_area_bool_empty;
 }
 
 static bool map_area_u32_in(const uint32_t *ids, size_t len, uint32_t id)
@@ -373,6 +368,12 @@ static bool map_area_any_u32_in(
     return false;
 }
 
+static void map_area_u32_push_uniq(map_area_bool_u32_arr *dst, uint32_t id)
+{
+    if (!map_area_u32_in(dst->v, dst->len, id))
+        arr_push(dst, id);
+}
+
 static void map_area_bool_inherit_targets(
         struct map_area *dst,
         const map_area_bool_group_arr *groups,
@@ -386,32 +387,23 @@ static void map_area_bool_inherit_targets(
 
         for (size_t k = 0; k < op->target.ring_ids.len; ++k) {
             uint32_t id = op->target.ring_ids.v[k];
-            if (map_area_ring_find_c(dst, id) &&
-                !map_area_u32_in(updated.v, updated.len, id))
-                arr_push(&updated, id);
+            if (map_area_ring_find_c(dst, id))
+                map_area_u32_push_uniq(&updated, id);
         }
 
         if (op->target.mode == map_area_target_pick) {
             bool is_surface = (op->kind == map_area_op_floor || op->kind == map_area_op_scatter);
             for (size_t k = 0; k < lineage->len; ++k) {
                 const struct map_area_bool_lineage *ln = &lineage->v[k];
+                if (is_surface && ln->is_hole) continue;
                 const struct map_area_bool_group *g = &groups->v[ln->group_ix];
-                if (is_surface) {
-                    if (!ln->is_hole &&
-                        map_area_any_u32_in(
-                                op->target.ring_ids.v, op->target.ring_ids.len,
-                                g->outer_ids.v, g->outer_ids.len))
-                    {
-                        if (!map_area_u32_in(updated.v, updated.len, ln->new_id))
-                            arr_push(&updated, ln->new_id);
-                    }
-                }
-                else if (map_area_any_u32_in(
+                const map_area_bool_u32_arr *src_ids =
+                    is_surface ? &g->outer_ids : &g->all_ids;
+                if (map_area_any_u32_in(
                         op->target.ring_ids.v, op->target.ring_ids.len,
-                        g->all_ids.v, g->all_ids.len))
+                        src_ids->v, src_ids->len))
                 {
-                    if (!map_area_u32_in(updated.v, updated.len, ln->new_id))
-                        arr_push(&updated, ln->new_id);
+                    map_area_u32_push_uniq(&updated, ln->new_id);
                 }
             }
         }
@@ -432,7 +424,7 @@ static const struct map_area_op *map_area_find_wall_op(
     return nullptr;
 }
 
-static void map_area_bool_remap_portals(
+static bool map_area_bool_remap_portals(
         const struct map_area *src,
         const struct map_area_geom *src_geom,
         const struct map_area *dst,
@@ -440,13 +432,14 @@ static void map_area_bool_remap_portals(
         double tol,
         map_area_portal_remap_arr *out)
 {
-    if (!hosted_portals || !hosted_len) return;
+    if (!hosted_portals || !hosted_len) return true;
 
     locus_cleanup(arr_cleanup) arr(struct map_curve_flat) next_flats = {0};
-    locus_cleanup(arr_cleanup) arr(bool) flat_ready = {0};
+    locus_cleanup(bits_free) struct bits flat_ready = {0};
     arr_resize(&next_flats, dst->rings.len);
-    arr_resize(&flat_ready, dst->rings.len);
+    bits_grow(&flat_ready, dst->rings.len);
 
+    bool ok = true;
     for (size_t i = 0; i < hosted_len; ++i) {
         const struct map_portal *p = hosted_portals[i];
         if (!p || p->host.id == map_id_nil) continue;
@@ -454,7 +447,7 @@ static void map_area_bool_remap_portals(
         size_t op_ix = 0;
         const struct map_area_op *src_op = map_area_find_wall_op(src, p->host.id, &op_ix);
         size_t ring_ix = map_area_ring_index(src, p->host.ring);
-        if (!src_op || ring_ix == SIZE_MAX) continue;
+        if (!src_op || ring_ix == SIZE_MAX) { ok = false; break; }
 
         struct map_wall tmp_wall = {
             .id = src_op->id,
@@ -463,8 +456,10 @@ static void map_area_bool_remap_portals(
             .style = src_op->wall,
         };
         struct map_portal_pose pose = {0};
-        if (!map_portal_pose_eval(p, &tmp_wall, &src_geom->rings.v[ring_ix].flat, &pose))
-            continue;
+        if (!map_portal_pose_eval(p, &tmp_wall, &src_geom->rings.v[ring_ix].flat, &pose)) {
+            ok = false;
+            break;
+        }
 
         const struct map_area_op *dst_op = &dst->ops.v[op_ix];
         if (map_area_ring_find_c(dst, p->host.ring) &&
@@ -481,28 +476,29 @@ static void map_area_bool_remap_portals(
         }
 
         double max_dist = fmax(0.25, map_wall_style_thickness(&src_op->wall));
-        double best_d2 = max_dist * max_dist;
+        double best_d = max_dist;
         uint32_t best_ring_id = map_area_ring_nil;
         struct map_curve_sample best_smp = {0};
 
         for (size_t r = 0; r < dst->rings.len; ++r) {
             uint32_t rid = dst->rings.v[r].id;
             if (!map_area_op_targets_ring(dst_op, rid)) continue;
-            if (!flat_ready.v[r]) {
+            if (!bits_has(&flat_ready, r)) {
                 if (!map_curve_flatten(&dst->rings.v[r].curve, tol, &next_flats.v[r]))
                     continue;
-                flat_ready.v[r] = true;
+                bits_set(&flat_ready, r);
             }
-            if (bbox_dist2(next_flats.v[r].bounds, pose.base_center) > best_d2)
+            if (bbox_dist(next_flats.v[r].bounds, pose.base_center) > best_d)
                 continue;
             struct map_curve_sample smp = {0};
             double d2 = INFINITY;
-            if (map_curve_closest(&next_flats.v[r], pose.base_center, &smp, &d2) &&
-                d2 <= best_d2)
-            {
-                best_d2 = d2;
-                best_ring_id = rid;
-                best_smp = smp;
+            if (map_curve_closest(&next_flats.v[r], pose.base_center, &smp, &d2)) {
+                double d = sqrt(d2);
+                if (d <= best_d) {
+                    best_d = d;
+                    best_ring_id = rid;
+                    best_smp = smp;
+                }
             }
         }
 
@@ -526,6 +522,7 @@ static void map_area_bool_remap_portals(
 
     for (size_t r = 0; r < next_flats.len; ++r)
         map_curve_flat_free(&next_flats.v[r]);
+    return ok;
 }
 
 
@@ -561,7 +558,9 @@ bool map_area_apply_bool(
     }
 
     locus_cleanup(map_curve_flat_free) struct map_curve_flat op_flat = {0};
-    if (!map_curve_flatten(operand, tol, &op_flat) || op_flat.pts.len < 3) {
+    if (!map_curve_flatten(operand, tol, &op_flat) ||
+        op_flat.pts.len < 3 || op_flat.self_hits.len > 0)
+    {
         out->status = map_area_bool_invalid;
         return false;
     }
@@ -613,9 +612,20 @@ bool map_area_apply_bool(
     locus_cleanup(map_area_bool_groups_free) map_area_bool_group_arr groups = {0};
     locus_cleanup(arr_cleanup) map_area_bool_lineage_arr lineage = {0};
 
-    enum map_area_bool_status st = map_area_bool_exec(
-            src, &src_geom, &op_cw, &op_ccw, &op_poly, op_meta.v[0].interior,
-            op, &comps, &out->next, &groups, &lineage);
+    struct map_area_bool_ctx ctx = {
+        .src = src,
+        .src_geom = &src_geom,
+        .op_cw = &op_cw,
+        .op_ccw = &op_ccw,
+        .op_poly = &op_poly,
+        .op_interior = op_meta.v[0].interior,
+        .bool_op = op,
+        .comps = &comps,
+        .dst = &out->next,
+        .groups = &groups,
+        .lineage = &lineage,
+    };
+    enum map_area_bool_status st = map_area_bool_exec(&ctx);
     if (st != map_area_bool_ok) {
         map_area_bool_result_free(out);
         out->status = st;
@@ -623,8 +633,13 @@ bool map_area_apply_bool(
     }
 
     map_area_bool_inherit_targets(&out->next, &groups, &lineage);
-    map_area_bool_remap_portals(
-            src, &src_geom, &out->next, hosted_portals, hosted_len, tol, &out->portal_maps);
+    if (!map_area_bool_remap_portals(
+            src, &src_geom, &out->next, hosted_portals, hosted_len, tol, &out->portal_maps))
+    {
+        map_area_bool_result_free(out);
+        out->status = map_area_bool_invalid;
+        return false;
+    }
     out->status = map_area_bool_ok;
     return true;
 }
