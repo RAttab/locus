@@ -80,6 +80,28 @@ static bool session_apply_portal_snap(struct map *m, map_id id, const struct map
     return ok;
 }
 
+static bool session_apply_portal_snaps(struct map *m, const map_portal_arr *portals)
+{
+    for (size_t i = 0; i < portals->len; ++i) {
+        if (!session_apply_portal_snap(m, portals->v[i].id, &portals->v[i]))
+            return false;
+    }
+    return true;
+}
+
+static struct map_portal session_portal_detach_clone(
+        const struct map_portal *src, struct pt pos, double angle)
+{
+    struct map_portal next = map_portal_clone(src);
+    next.host.id = map_id_nil;
+    next.host.ring = 0;
+    next.host.seg_ix = 0;
+    next.host.seg_t = 0.0;
+    next.pos = pos;
+    next.angle = angle;
+    return next;
+}
+
 static bool session_hist_props_set(struct session_hist_props *c, struct map *m, bool use_next)
 {
     for (size_t i = 0; i < c->len; ++i) {
@@ -275,7 +297,7 @@ static bool session_validate_portal_prop(
     struct map_wall host_tmp = {0};
     const struct map_wall *host = nullptr;
     if (probe.host.id != map_id_nil) {
-        if (!session_resolve_portal_host(&probe, &host_tmp, &host)) return false;
+        if (!map_resolve_portal_host(sess.map, &probe, &host_tmp, &host)) return false;
         const struct map_level *host_lvl = nullptr;
         if (!map_layer_c(sess.map, host->layer_id, &host_lvl) || host_lvl != cur_lvl)
             return false;

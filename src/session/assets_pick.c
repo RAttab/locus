@@ -5,25 +5,8 @@
 
 
 // -----------------------------------------------------------------------------
-// forward declarations & helpers
+// helpers
 // -----------------------------------------------------------------------------
-
-static bool session_push_level_bg(
-        map_id level_id, struct str uri, uint32_t w, uint32_t h,
-        double scale, struct rgba tint, bool blur_below, uint64_t coalesce_key,
-        bool emit_now, bool *changed_out);
-static bool session_push_paths_props(
-        const map_id *ids, size_t len, const struct map_path *vals,
-        struct str label, uint64_t coalesce_key, bool emit_now, bool *changed_out);
-static bool session_push_walls_props(
-        const map_id *ids, size_t len, const struct map_wall *vals,
-        struct str label, uint64_t coalesce_key, bool emit_now, bool *changed_out);
-static bool session_push_portals_props(
-        const map_id *ids, size_t len, const struct map_portal *vals,
-        struct str label, uint64_t coalesce_key, bool emit_now, bool *changed_out);
-static bool session_push_area_op_props(
-        map_id op_id, const struct map_area_op *val,
-        struct str label, uint64_t coalesce_key, bool emit_now, bool *changed_out);
 
 static uint32_t session_pick_begin_topics(void)
 {
@@ -278,23 +261,26 @@ bool session_pick_preview_asset(asset_id aid)
 bool session_pick_toggle_asset(asset_id aid)
 {
     assert(sess.init);
-    if (sess.assets.pick.kind != session_pick_scatter_palette || !sess.assets.db || !aid)
-        return false;
-
-    struct assets_info info = {0};
-    if (!assets_db_info(sess.assets.db, aid, &info) || info.kind != asset_kind_object)
+    if (sess.assets.pick.kind != session_pick_scatter_palette || !aid)
         return false;
 
     bool found = false;
-    for (size_t i = 0; i < sess.assets.pick.palette.len; ++i) {
+    for (size_t i = 0; i < sess.assets.pick.palette.len; ) {
         if (session_scatter_entry_aid(&sess.assets.pick.palette.v[i]) == aid) {
             map_asset_ref_free(&sess.assets.pick.palette.v[i].asset);
             arr_erase(&sess.assets.pick.palette, i);
             found = true;
-            break;
+        }
+        else {
+            ++i;
         }
     }
     if (!found) {
+        if (!sess.assets.db) return false;
+        struct assets_info info = {0};
+        if (!assets_db_info(sess.assets.db, aid, &info) || info.kind != asset_kind_object)
+            return false;
+
         struct map_scatter_entry e = { .weight = 1.0 };
         map_asset_ref_set(&e.asset, info.uri, info.w, info.h);
         arr_push(&sess.assets.pick.palette, e);

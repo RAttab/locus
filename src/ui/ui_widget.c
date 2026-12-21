@@ -251,6 +251,50 @@ void ui_widget_render_icon(
             });
 }
 
+static struct str ui_widget_join_ellipsis(
+        struct str s, size_t prefix_len, struct str ell,
+        char *stack_buf, size_t stack_cap, struct strbuf *heap_buf)
+{
+    size_t total = prefix_len + ell.len;
+    if (total <= stack_cap) {
+        if (prefix_len) memcpy(stack_buf, s.str, prefix_len);
+        memcpy(stack_buf + prefix_len, ell.str, ell.len);
+        return make_str(stack_buf, total);
+    }
+    strbuf_reserve(heap_buf, total);
+    strbuf_set(heap_buf, make_str(s.str, prefix_len));
+    strbuf_append(heap_buf, ell);
+    return strbuf_str(heap_buf);
+}
+
+static struct str ui_widget_trunc_ellipsis(
+        struct font_spec font, struct str s, unit max_w,
+        char *stack_buf, size_t stack_cap, struct strbuf *heap_buf)
+{
+    struct str ell = str_lit("\xe2\x80\xa6");
+    unit ell_w = font_measure(font, ell).w;
+    if (max_w <= ell_w) return ell;
+
+    size_t cut = locus_min(
+            font_hit_test(font, s, make_pos(max_w - ell_w, 0)), s.len);
+
+    while (cut > 0) {
+        struct str cand = ui_widget_join_ellipsis(
+                s, cut, ell, stack_buf, stack_cap, heap_buf);
+        if (font_measure(font, cand).w <= max_w) break;
+        cut = str_utf8_prev(s, cut);
+    }
+    while (cut < s.len) {
+        size_t next = str_utf8_next(s, cut);
+        struct str cand = ui_widget_join_ellipsis(
+                s, next, ell, stack_buf, stack_cap, heap_buf);
+        if (font_measure(font, cand).w > max_w) break;
+        cut = next;
+    }
+    return cut ? ui_widget_join_ellipsis(
+            s, cut, ell, stack_buf, stack_cap, heap_buf) : ell;
+}
+
 void ui_widget_render_text_clipped(
         render_layer layer,
         struct font_spec font,
@@ -259,11 +303,22 @@ void ui_widget_render_text_clipped(
         struct rgba fg)
 {
     if (!s.len || box.w <= 0 || box.h <= 0) return;
+
     unit line_h = font_metrics(font).line_h;
     unit ty = box.y + (box.h - line_h) / 2;
-    bool clipped = font_measure(font, s).w > box.w || line_h > box.h;
+    char stack_buf[256];
+    locus_cleanup(strbuf_free) struct strbuf heap_buf = {0};
+
+    struct str draw = s;
+    bool over_w = font_measure(font, s).w > box.w;
+    if (over_w) {
+        draw = ui_widget_trunc_ellipsis(
+                font, s, box.w, stack_buf, sizeof(stack_buf), &heap_buf);
+    }
+
+    bool clipped = (line_h > box.h) || (over_w && font_measure(font, draw).w > box.w);
     if (clipped) render_clip_push(box);
-    render_text(layer, font, make_pos(box.x, ty), s,
+    render_text(layer, font, make_pos(box.x, ty), draw,
             (struct render_text_opts) { .fg = fg });
     if (clipped) render_clip_pop();
 }

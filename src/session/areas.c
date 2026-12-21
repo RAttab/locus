@@ -269,6 +269,70 @@ static bool session_remap_ring_portals_closest(
     return true;
 }
 
+static bool session_validate_area_portal_bounds(
+        const struct map_area *area, const struct map_portal *ptl)
+{
+    if (!map_portal_valid(ptl)) return false;
+    if (ptl->host.id == map_id_nil)
+        return bbox_valid(map_portal_bounds(ptl, nullptr));
+
+    const struct map_area_op *op = nullptr;
+    for (size_t i = 0; i < area->ops.len; ++i) {
+        if (area->ops.v[i].id == ptl->host.id) { op = &area->ops.v[i]; break; }
+    }
+    if (!op || op->kind != map_area_op_wall || !map_area_op_targets_ring(op, ptl->host.ring))
+        return false;
+
+    const struct map_area_ring *ring = map_area_ring_find_c(area, ptl->host.ring);
+    if (!ring || ptl->host.seg_ix >= map_curve_seg_count(&ring->curve))
+        return false;
+
+    struct map_wall host_tmp = {
+        .id = op->id,
+        .layer_id = op->layer_id,
+        .curve = ring->curve,
+        .style = op->wall,
+    };
+    return bbox_valid(map_portal_bounds(ptl, &host_tmp));
+}
+
+static bool session_area_ring_validate_candidate(
+        const struct map_area *area,
+        uint32_t ring_id,
+        const struct map_curve *next_curve,
+        const session_portal_anchor_arr *next_portals)
+{
+    locus_cleanup(map_area_free) struct map_area probe = map_area_clone(area);
+    struct map_area_ring *pr = map_area_ring_find(&probe, ring_id);
+    if (!pr) return false;
+    map_curve_free(&pr->curve);
+    pr->curve = map_curve_clone(next_curve);
+
+    if (!map_area_valid(&probe) || !bbox_valid(map_area_bounds(&probe)))
+        return false;
+    for (size_t i = 0; i < probe.ops.len; ++i) {
+        if (!bbox_valid(map_area_op_bounds(&probe, &probe.ops.v[i])))
+            return false;
+    }
+
+    locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
+    for (size_t k = 0; k < probe.ops.len; ++k) {
+        if (probe.ops.v[k].kind != map_area_op_wall) continue;
+        map_host_portals_collect(sess.map, probe.ops.v[k].id, ring_id, &anchored);
+        for (size_t i = 0; i < anchored.len; ++i) {
+            struct map_portal p = *anchored.v[i];
+            size_t ix = session_find_portal_anchor(next_portals, p.id);
+            if (ix != SIZE_MAX) {
+                p.host.seg_ix = next_portals->v[ix].seg_ix;
+                p.host.seg_t = next_portals->v[ix].seg_t;
+            }
+            if (!session_validate_area_portal_bounds(&probe, &p))
+                return false;
+        }
+    }
+    return true;
+}
+
 bool session_set_area_ring_curve(
         map_id area_id, uint32_t ring_id, const struct map_curve *curve,
         struct str label, uint64_t coalesce_key)
@@ -285,7 +349,9 @@ bool session_set_area_ring_curve(
     c->ring_id = ring_id;
     c->prev = map_curve_clone(&ring->curve);
     c->next = map_curve_clone(curve);
-    if (!session_remap_ring_portals_closest(c, area, ring, true)) {
+    if (!session_remap_ring_portals_closest(c, area, ring, true) ||
+        !session_area_ring_validate_candidate(area, ring_id, &c->next, &c->portals.next))
+    {
         session_hist_area_ring_free(c);
         return false;
     }
@@ -334,6 +400,11 @@ bool session_area_ring_insert_vert(
         }
     }
 
+    if (!session_area_ring_validate_candidate(area, ring_id, &c->next, &c->portals.next)) {
+        session_hist_area_ring_free(c);
+        return false;
+    }
+
     if (!session_push_hist(
             &session_hist_area_ring_ops, c, str_lit("Insert Area Vertex"), 0, sizeof(*c),
             session_topic_entities | session_topic_history, true))
@@ -364,7 +435,9 @@ bool session_area_ring_del_vert(map_id area_id, uint32_t ring_id, size_t vert_ix
     c->ring_id = ring_id;
     c->prev = map_curve_clone(&ring->curve);
     c->next = next;
-    if (!session_remap_ring_portals_closest(c, area, ring, false)) {
+    if (!session_remap_ring_portals_closest(c, area, ring, false) ||
+        !session_area_ring_validate_candidate(area, ring_id, &c->next, &c->portals.next))
+    {
         session_hist_area_ring_free(c);
         return false;
     }
@@ -443,10 +516,7 @@ static bool session_hist_area_bool_set(
     for (size_t i = 0; i < a->ops.len; ++i)
         arr_copy(&a->ops.v[i].target.ring_ids, &s->targets.v[i]);
 
-    for (size_t i = 0; i < s->portals.len; ++i) {
-        if (!session_apply_portal_snap(m, s->portals.v[i].id, &s->portals.v[i]))
-            return false;
-    }
+    if (!session_apply_portal_snaps(m, &s->portals)) return false;
     return map_entity_sync_spatial(m, c->area_id);
 }
 
@@ -488,6 +558,13 @@ enum map_area_bool_status session_area_apply_bool(
     if (!map_area_apply_bool(area, operand, op, hosted.v, hosted.len, 0.0, &res))
         return res.status;
 
+    if (!map_area_valid(&res.next)) return map_area_bool_invalid;
+    if (!bbox_valid(map_area_bounds(&res.next))) return map_area_bool_overflow;
+    for (size_t i = 0; i < res.next.ops.len; ++i) {
+        if (!bbox_valid(map_area_op_bounds(&res.next, &res.next.ops.v[i])))
+            return map_area_bool_overflow;
+    }
+
     struct session_hist_area_bool *c = mem_alloc_t(c);
     c->area_id = area_id;
     session_area_bool_snap_area(&c->prev, area);
@@ -499,19 +576,20 @@ enum map_area_bool_status session_area_apply_bool(
         if (!cur_p) continue;
         arr_push(&c->prev.portals, map_portal_clone(cur_p));
 
-        struct map_portal next_p = map_portal_clone(cur_p);
+        struct map_portal next_p;
         if (pm->detached) {
-            next_p.host.id = map_id_nil;
-            next_p.host.ring = 0;
-            next_p.host.seg_ix = 0;
-            next_p.host.seg_t = 0.0;
-            next_p.pos = pm->detach.pos;
-            next_p.angle = pm->detach.angle;
+            next_p = session_portal_detach_clone(cur_p, pm->detach.pos, pm->detach.angle);
         }
         else {
+            next_p = map_portal_clone(cur_p);
             next_p.host.ring = pm->ring_id;
             next_p.host.seg_ix = pm->seg_ix;
             next_p.host.seg_t = pm->seg_t;
+        }
+        if (!session_validate_area_portal_bounds(&res.next, &next_p)) {
+            map_portal_free(&next_p);
+            session_hist_area_bool_free(c);
+            return map_area_bool_overflow;
         }
         arr_push(&c->next.portals, next_p);
     }

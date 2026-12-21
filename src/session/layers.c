@@ -24,12 +24,13 @@ static map_id session_find_slot_owner(
 // layers add / delete / move / rename
 // -----------------------------------------------------------------------------
 
-struct session_layer_area_op
+struct session_area_op_snap
 {
     map_id area_id;
     size_t op_ix;
     struct map_area_op op;
 };
+typedef arr(struct session_area_op_snap) session_area_op_snap_arr;
 
 struct session_hist_layer_op
 {
@@ -46,7 +47,7 @@ struct session_hist_layer_op
         map_path_arr paths;
         map_wall_arr walls;
         map_portal_arr portals;
-        arr(struct session_layer_area_op) area_ops;
+        session_area_op_snap_arr area_ops;
     } saved;
 };
 
@@ -85,7 +86,7 @@ static void session_layer_ent_snapshot(
         const struct map_area *a = &lvl->areas.v[i];
         for (size_t j = 0; j < a->ops.len; ++j) {
             if (a->ops.v[j].layer_id != l->id) continue;
-            arr_push(&c->saved.area_ops, ((struct session_layer_area_op) {
+            arr_push(&c->saved.area_ops, ((struct session_area_op_snap) {
                 .area_id = a->id,
                 .op_ix = j,
                 .op = map_area_op_clone(&a->ops.v[j]),
@@ -120,7 +121,7 @@ static bool session_layer_restore_item(struct session_hist_layer_op *c, struct m
     }
     if (kind == map_kind_area_op) {
         for (size_t i = 0; i < c->saved.area_ops.len; ++i) {
-            const struct session_layer_area_op *s = &c->saved.area_ops.v[i];
+            const struct session_area_op_snap *s = &c->saved.area_ops.v[i];
             if (s->op.id == id)
                 return map_restore_area_op(m, s->area_id, &s->op);
         }
@@ -137,7 +138,7 @@ static bool session_layer_ent_restore(struct session_hist_layer_op *c, struct ma
     }
     // Restore exact op_ix Z-order in ascending op_ix order before re-attaching hosted portals.
     for (size_t i = 0; i < c->saved.area_ops.len; ++i) {
-        const struct session_layer_area_op *s = &c->saved.area_ops.v[i];
+        const struct session_area_op_snap *s = &c->saved.area_ops.v[i];
         if (!map_area_op_move(m, s->op.id, s->op_ix))
             return false;
     }
@@ -182,6 +183,7 @@ static bool session_hist_layer_apply(void *raw, void *doc)
         if (!map_restore_layer(m, c->level_id, &c->saved.layer, c->at_ix)) return false;
         if (!session_layer_ent_restore(c, m)) {
             (void) map_del_layer(m, c->layer_id);
+            if (c->displaced.id) (void) map_layer_set_slot(m, c->displaced.id, c->displaced.slot);
             return false;
         }
         map_layer_free(&c->saved.layer);
@@ -201,9 +203,13 @@ static bool session_hist_layer_revert(void *raw, void *doc)
     struct map *m = doc;
 
     if (c->is_del) {
+        const struct map_level *lvl = map_level_c(m, c->level_id);
+        map_id displaced_id = lvl
+            ? session_find_slot_owner(lvl, c->saved.layer.slot, c->layer_id) : map_id_nil;
         if (!map_restore_layer(m, c->level_id, &c->saved.layer, c->at_ix)) return false;
         if (!session_layer_ent_restore(c, m)) {
             (void) map_del_layer(m, c->layer_id);
+            if (displaced_id) (void) map_layer_set_slot(m, displaced_id, c->saved.layer.slot);
             return false;
         }
         map_layer_free(&c->saved.layer);

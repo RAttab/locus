@@ -883,6 +883,7 @@ static const struct test_case session_tests[] = {
     test_case(session_areas_crud_and_booleans),
     test_case(session_areas_ops_detach_and_layers),
     test_case(session_areas_pick_modes),
+    test_case(session_areas_regressions),
 };
 
 int main(int argc, char **argv)

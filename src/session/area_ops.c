@@ -93,11 +93,18 @@ static bool session_hist_del_area_op_revert(void *raw, void *doc)
 {
     struct session_hist_del_area_op *c = raw;
     struct map *m = doc;
-    if (!map_restore_area_op(m, c->area_id, &c->op) ||
-        !map_area_op_move(m, c->op.id, c->op_ix))
+    if (!map_restore_area_op(m, c->area_id, &c->op)) return false;
+    if (!map_area_op_move(m, c->op.id, c->op_ix)) {
+        (void) map_del_area_op(m, c->op.id);
         return false;
+    }
     for (size_t i = 0; i < c->portals.len; ++i) {
-        if (!map_restore_portal(m, &c->portals.v[i])) return false;
+        if (!map_restore_portal(m, &c->portals.v[i])) {
+            for (size_t k = i; k > 0; --k)
+                (void) map_del_entity(m, c->portals.v[k - 1].id);
+            (void) map_del_area_op(m, c->op.id);
+            return false;
+        }
     }
     return true;
 }
@@ -194,6 +201,7 @@ struct session_hist_area_op_props
 {
     map_id op_id;
     struct map_area_op prev, next;
+    struct { map_portal_arr prev, next; } portals;
 };
 
 static bool session_hist_area_op_props_set(
@@ -213,9 +221,10 @@ static bool session_hist_area_op_props_set(
     dst->layer_id = saved_layer;
     dst->spatial_node = saved_node;
 
-    if (bbox_valid(map_area_op_bounds(area, dst)))
-        return map_entity_sync_spatial(m, c->op_id);
-    return true;
+    const map_portal_arr *portals = use_next ? &c->portals.next : &c->portals.prev;
+    if (!session_apply_portal_snaps(m, portals)) return false;
+
+    return map_entity_sync_spatial(m, c->op_id);
 }
 
 static bool session_hist_area_op_props_apply(void *raw, void *doc)
@@ -232,7 +241,8 @@ static bool session_hist_area_op_props_coalesce(void *prev_raw, void *next_raw)
 {
     struct session_hist_area_op_props *p = prev_raw;
     struct session_hist_area_op_props *n = next_raw;
-    if (p->op_id != n->op_id) return false;
+    if (p->op_id != n->op_id || p->portals.prev.len || n->portals.prev.len)
+        return false;
     map_area_op_free(&p->next);
     p->next = n->next;
     n->next = (struct map_area_op) {0};
@@ -244,6 +254,10 @@ static void session_hist_area_op_props_free(void *raw)
     struct session_hist_area_op_props *c = raw;
     map_area_op_free(&c->prev);
     map_area_op_free(&c->next);
+    for (size_t i = 0; i < c->portals.prev.len; ++i) map_portal_free(&c->portals.prev.v[i]);
+    for (size_t i = 0; i < c->portals.next.len; ++i) map_portal_free(&c->portals.next.v[i]);
+    arr_free(&c->portals.prev);
+    arr_free(&c->portals.next);
     mem_free(c);
 }
 
@@ -265,8 +279,7 @@ static bool session_push_area_op_props(
     const struct map_area_op *cur = map_area_op_get_c(sess.map, op_id, &area);
     if (!cur || !area || val->kind != cur->kind || !map_area_op_valid(val))
         return false;
-    if (val->target.mode == map_area_target_all &&
-        !bbox_valid(map_area_op_bounds(area, val)))
+    if (!bbox_valid(map_area_op_bounds(area, val)))
         return false;
     if (map_area_op_eq(cur, val)) return true;
 
@@ -277,6 +290,35 @@ static bool session_push_area_op_props(
     c->next.id = cur->id;
     c->next.layer_id = cur->layer_id;
     c->next.spatial_node = cur->spatial_node;
+
+    if (cur->kind == map_area_op_wall) {
+        locus_cleanup(arr_cleanup) map_portal_ref_arr hosted = {0};
+        map_host_portals_collect(sess.map, op_id, 0, &hosted);
+        for (size_t i = 0; i < hosted.len; ++i) {
+            const struct map_portal *ptl = hosted.v[i];
+            if (map_area_op_targets_ring(val, ptl->host.ring)) continue;
+
+            struct map_wall host_tmp = {0};
+            const struct map_wall *host = nullptr;
+            struct map_portal_pose pose = {0};
+            if (!map_resolve_portal_host(sess.map, ptl, &host_tmp, &host) ||
+                !map_portal_pose_eval(ptl, host, nullptr, &pose))
+            {
+                session_hist_area_op_props_free(c);
+                return false;
+            }
+
+            struct map_portal next_p = session_portal_detach_clone(
+                    ptl, pose.base_center, pose.angle);
+            if (!map_portal_valid(&next_p) || !bbox_valid(map_portal_bounds(&next_p, nullptr))) {
+                map_portal_free(&next_p);
+                session_hist_area_op_props_free(c);
+                return false;
+            }
+            arr_push(&c->portals.prev, map_portal_clone(ptl));
+            arr_push(&c->portals.next, next_p);
+        }
+    }
 
     struct str lbl = label.len ? label : str_lit("Edit Area Op");
     bool ok = session_push_hist(
@@ -308,13 +350,11 @@ bool session_set_area_op_target(
     for (size_t i = 0; i < len; ++i) {
         uint32_t rid = ring_ids[i];
         if (!map_area_ring_find_c(area, rid)) return false;
-        if (!map_area_op_targets_ring(&next, rid) || next.target.mode == map_area_target_all) {
-            bool dup = false;
-            for (size_t j = 0; j < next.target.ring_ids.len; ++j) {
-                if (next.target.ring_ids.v[j] == rid) { dup = true; break; }
-            }
-            if (!dup) arr_push(&next.target.ring_ids, rid);
+        bool dup = false;
+        for (size_t j = 0; j < next.target.ring_ids.len; ++j) {
+            if (next.target.ring_ids.v[j] == rid) { dup = true; break; }
         }
+        if (!dup) arr_push(&next.target.ring_ids, rid);
     }
     struct str lbl = label.len ? label : str_lit("Area Op Target");
     return session_push_area_op_props(op_id, &next, lbl, 0, true, nullptr);

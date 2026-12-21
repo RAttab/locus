@@ -921,6 +921,35 @@ static void t_widget_scroll_clipped_hit_reject(void)
     ui_test_end();
 }
 
+static void t_widget_render_text_clipped(void)
+{
+    ui_test_begin();
+
+    struct font_spec font = ui_st.font.base;
+    struct rgba fg = ui_st.fg.base;
+
+    render_layer layer = render_layer_push(1);
+
+    // Fitting text, ASCII overflow, UTF-8 multibyte overflow, tiny boxes, and >256-byte heap fallback.
+    ui_widget_render_text_clipped(layer, font, make_rect(0, 0, 200, 24), str_lit("Short"), fg);
+    ui_widget_render_text_clipped(layer, font, make_rect(0, 24, 48, 20),
+            str_lit("Long ASCII label that overflows"), fg);
+    ui_widget_render_text_clipped(layer, font, make_rect(0, 48, 48, 20),
+            str_lit("\xc3\x89" "clair \xe2\x80\x94 Caf\xc3\xa9 \xc2\xb7 \xce\xb1\xce\xb2\xce\xb3\xce\xb4"), fg);
+    ui_widget_render_text_clipped(layer, font, make_rect(0, 72, 2, 20), str_lit("Tiny"), fg);
+    ui_widget_render_text_clipped(layer, font, make_rect(0, 96, 1, 1), str_lit("Tiny"), fg);
+
+    char long_buf[320];
+    memset(long_buf, 'w', sizeof(long_buf));
+    struct str long_s = make_str(long_buf, sizeof(long_buf));
+    ui_widget_render_text_clipped(layer, font, make_rect(0, 120, 48, 20), long_s, fg);
+    ui_widget_render_text_clipped(layer, font, make_rect(0, 144, 1800, 20), long_s, fg);
+
+    render_layer_pop();
+    ui_test_check_render_flush(test_loc_here());
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -942,4 +971,5 @@ static const struct test_case widget_tests[] = {
     test_case(widget_render_all_focusable),
     test_case(widget_deactivate_and_str_resolve),
     test_case(widget_scroll_clipped_hit_reject),
+    test_case(widget_render_text_clipped),
 };

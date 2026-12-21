@@ -11,7 +11,6 @@
 #include "session/session.c"
 #include "session/select.c"
 #include "session/assets.c"
-#include "session/assets_pick.c"
 #include "session/hist.c"
 #include "session/map.c"
 #include "session/layers.c"
@@ -20,3 +19,4 @@
 #include "session/curves.c"
 #include "session/areas.c"
 #include "session/area_ops.c"
+#include "session/assets_pick.c"

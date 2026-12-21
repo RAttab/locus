@@ -140,39 +140,6 @@ map_id session_add_wall(map_id layer_id, const struct map_wall *src)
     return session_push_add_wall(layer_id, src, true);
 }
 
-static bool session_resolve_portal_host(
-        const struct map_portal *ptl,
-        struct map_wall *out_tmp,
-        const struct map_wall **out_host)
-{
-    *out_host = nullptr;
-    if (ptl->host.id == map_id_nil) return true;
-
-    enum map_kind hk = map_id_kind(ptl->host.id);
-    if (hk == map_kind_wall) {
-        const struct map_wall *w = map_wall_get_c(sess.map, ptl->host.id);
-        if (!w || ptl->host.seg_ix >= map_curve_seg_count(&w->curve)) return false;
-        *out_host = w;
-        return true;
-    }
-    if (hk == map_kind_area_op) {
-        const struct map_area *area = nullptr;
-        const struct map_area_op *op = map_area_op_get_c(sess.map, ptl->host.id, &area);
-        if (!op || op->kind != map_area_op_wall) return false;
-        const struct map_area_ring *ring = map_area_ring_find_c(area, ptl->host.ring);
-        if (!ring || ptl->host.seg_ix >= map_curve_seg_count(&ring->curve)) return false;
-        *out_tmp = (struct map_wall) {
-            .id = op->id,
-            .layer_id = op->layer_id,
-            .curve = ring->curve,
-            .style = op->wall,
-        };
-        *out_host = out_tmp;
-        return true;
-    }
-    return false;
-}
-
 map_id session_add_portal(map_id layer_id, const struct map_portal *src)
 {
     if (!sess.map || !src || !map_portal_valid(src)) return map_id_nil;
@@ -180,7 +147,7 @@ map_id session_add_portal(map_id layer_id, const struct map_portal *src)
     struct map_wall host_tmp = {0};
     const struct map_wall *host = nullptr;
     if (src->host.id != map_id_nil) {
-        if (!session_resolve_portal_host(src, &host_tmp, &host)) return map_id_nil;
+        if (!map_resolve_portal_host(sess.map, src, &host_tmp, &host)) return map_id_nil;
         layer_id = host->layer_id;
     }
     else if (!map_layer_c(sess.map, layer_id, nullptr)) {
@@ -507,14 +474,6 @@ bool session_set_entities_layer(const map_id *ids, size_t len, map_id layer_id)
             session_topic_entities | session_topic_history, true);
 }
 
-struct session_area_op_snap
-{
-    map_id area_id;
-    size_t op_ix;
-    struct map_area_op op;
-};
-typedef arr(struct session_area_op_snap) session_area_op_snap_arr;
-
 static int session_cmp_area_op_snap(const void *pa, const void *pb)
 {
     const struct session_area_op_snap *a = pa;
@@ -568,27 +527,37 @@ static bool session_hist_del_ents_revert(void *raw, void *doc)
 {
     struct session_hist_del_ents *c = raw;
     struct map *m = doc;
-    for (size_t i = 0; i < c->paths.len; ++i) {
-        if (!map_restore_path(m, &c->paths.v[i])) return false;
+    size_t n_paths = 0, n_walls = 0, n_areas = 0, n_ops = 0, n_portals = 0;
+
+    for (; n_paths < c->paths.len; ++n_paths) {
+        if (!map_restore_path(m, &c->paths.v[n_paths])) goto fail;
     }
-    for (size_t i = 0; i < c->walls.len; ++i) {
-        if (!map_restore_wall(m, &c->walls.v[i])) return false;
+    for (; n_walls < c->walls.len; ++n_walls) {
+        if (!map_restore_wall(m, &c->walls.v[n_walls])) goto fail;
     }
-    for (size_t i = 0; i < c->areas.len; ++i) {
-        if (!map_restore_area(m, c->level_id, &c->areas.v[i])) return false;
+    for (; n_areas < c->areas.len; ++n_areas) {
+        if (!map_restore_area(m, c->level_id, &c->areas.v[n_areas])) goto fail;
     }
-    for (size_t i = 0; i < c->ops.len; ++i) {
-        const struct session_area_op_snap *s = &c->ops.v[i];
-        if (!map_restore_area_op(m, s->area_id, &s->op) ||
-            !map_area_op_move(m, s->op.id, s->op_ix))
-        {
-            return false;
+    for (; n_ops < c->ops.len; ++n_ops) {
+        const struct session_area_op_snap *s = &c->ops.v[n_ops];
+        if (!map_restore_area_op(m, s->area_id, &s->op)) goto fail;
+        if (!map_area_op_move(m, s->op.id, s->op_ix)) {
+            n_ops++;
+            goto fail;
         }
     }
-    for (size_t i = 0; i < c->portals.len; ++i) {
-        if (!map_restore_portal(m, &c->portals.v[i])) return false;
+    for (; n_portals < c->portals.len; ++n_portals) {
+        if (!map_restore_portal(m, &c->portals.v[n_portals])) goto fail;
     }
     return true;
+
+fail:
+    for (size_t i = n_portals; i > 0; --i) (void) map_del_entity(m, c->portals.v[i - 1].id);
+    for (size_t i = n_ops; i > 0; --i) (void) map_del_entity(m, c->ops.v[i - 1].op.id);
+    for (size_t i = n_areas; i > 0; --i) (void) map_del_entity(m, c->areas.v[i - 1].id);
+    for (size_t i = n_walls; i > 0; --i) (void) map_del_entity(m, c->walls.v[i - 1].id);
+    for (size_t i = n_paths; i > 0; --i) (void) map_del_entity(m, c->paths.v[i - 1].id);
+    return false;
 }
 
 static void session_hist_del_ents_free(void *raw)
@@ -635,7 +604,12 @@ bool session_del_entities(const map_id *ids, size_t len)
         enum map_kind kind = map_entity_kind(sess.map, id);
         if (kind == map_kind_nil || !htable_put(&seen, id, 1).ok) continue;
 
-        if (!c->level_id) c->level_id = map_entity_level_id(sess.map, id);
+        map_id lvl_id = map_entity_level_id(sess.map, id);
+        if (!c->level_id) c->level_id = lvl_id;
+        else if (lvl_id != c->level_id) {
+            session_hist_del_ents_free(c);
+            return false;
+        }
         if (kind == map_kind_path) {
             arr_push(&c->paths, map_path_clone(map_path_get_c(sess.map, id)));
         }

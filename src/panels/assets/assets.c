@@ -305,8 +305,9 @@ static void panels_assets_sync_pick(struct panels_assets *ax)
     (void) session_pick_preview(&prev);
     uint64_t gen = session_pick_gen();
 
+    bool switched_mode = false;
     if (!ax->pick.active || ax->pick.gen != gen || ax->pick.kind != kind) {
-        bool switched_mode = !ax->pick.active || ax->pick.kind != kind;
+        switched_mode = !ax->pick.active || ax->pick.kind != kind;
         ax->pick.active = true;
         ax->pick.kind = kind;
         ax->pick.gen = gen;
@@ -326,8 +327,9 @@ static void panels_assets_sync_pick(struct panels_assets *ax)
     }
 
     ui_widget_disabled(&ax->ui.pick.apply, !session_pick_can_apply());
-    if (kind == session_pick_scatter_palette)
-        ui_tile_grid_deselect(&ax->ui.grid);
+    if (kind == session_pick_scatter_palette) {
+        if (switched_mode) ui_tile_grid_deselect(&ax->ui.grid);
+    }
     else if (prev.has_asset && prev.asset_id)
         (void) ui_tile_grid_select(&ax->ui.grid, prev.asset_id);
     else
@@ -570,6 +572,13 @@ static void panels_assets_event(void *state)
     panels_assets_event_filters(ax);
 
     bool scatter_pick = ax->pick.active && session_pick_kind() == session_pick_scatter_palette;
+    if (scatter_pick && ui_focus_element() == &ax->ui.grid.w &&
+        ev_key_press(ev_key_return, ev_mods_nil))
+    {
+        (void) session_pick_apply();
+        scatter_pick = false;
+    }
+
     uint64_t grid_ev = ui_tile_grid_event(&ax->ui.grid);
     if (ui_tile_grid_activated(&ax->ui.grid)) {
         asset_id sel = ui_tile_grid_selected(&ax->ui.grid);
@@ -578,8 +587,8 @@ static void panels_assets_event(void *state)
                 (void) session_pick_toggle_asset(sel);
             }
             else if (ax->pick.active) {
-                (void) session_pick_preview_asset(sel);
-                (void) session_pick_apply();
+                if (session_pick_preview_asset(sel))
+                    (void) session_pick_apply();
             }
             else {
                 session_set_selected_asset(sel);
@@ -587,10 +596,13 @@ static void panels_assets_event(void *state)
         }
     }
     else if (ax->pick.active && grid_ev && !ui_tile_grid_context_id(&ax->ui.grid)) {
-        if (scatter_pick)
-            (void) session_pick_toggle_asset((asset_id) grid_ev);
-        else
+        if (scatter_pick) {
+            if (ui_tile_grid_clicked(&ax->ui.grid))
+                (void) session_pick_toggle_asset((asset_id) grid_ev);
+        }
+        else {
             (void) session_pick_preview_asset((asset_id) grid_ev);
+        }
     }
     else if (!ax->pick.active && grid_ev) {
         session_set_selected_asset(panels_assets_selected(ax));

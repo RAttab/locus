@@ -464,7 +464,12 @@ static void t_session_areas_pick_modes(void)
     require(assets_db_scan_sync(db));
     session_set_assets_db(db);
 
-    // Direct helper check for session_resolve_floor_border
+    // Direct helper check for session_resolve_floor_border & plain wall without wall_end
+    session_test_write_png(test_loc_here(), strbuf_str(&root_p),
+            "textures/walls/plain_wall.png", make_rgba(90, 90, 100, 255));
+    require(assets_db_scan_sync(db));
+    asset_id id_plain_wall = assets_uri_id(str_lit("fs:default/textures/walls/plain_wall.png"));
+
     struct map_asset_ref border_ref = {0};
     expect(session_resolve_floor_border(id_marble, &border_ref));
     expect_eq(border_ref.asset_id, id_marble_border);
@@ -538,7 +543,7 @@ static void t_session_areas_pick_modes(void)
     expect_eq(map_area_op_get_c(m, fop_id, nullptr)->floor.asset.asset_id, id_marble);
     expect_eq(map_area_op_get_c(m, fop_id, nullptr)->floor.border.asset.asset_id, id_marble_border);
 
-    // 3. Wall area_op pick: rejects wall_end, resolves end_cap, cancel leaves unchanged
+    // 3. Wall area_op pick: rejects wall_end, resolves end_cap, clears end_cap on plain wall, cancel leaves unchanged
     expect(session_pick_begin_area_op(wop_id, asset_kind_wall));
     expect_eq(session_assets_ctx(), session_assets_ctx_wall);
     expect(!session_pick_preview_asset(id_wall_end));
@@ -546,6 +551,13 @@ static void t_session_areas_pick_modes(void)
     expect(session_pick_area_op_asset(wop_id, &live_a, &live_b));
     expect_eq(live_a.asset_id, id_wall);
     expect_eq(live_b.asset_id, id_wall_end);
+    map_asset_ref_free(&live_a);
+    map_asset_ref_free(&live_b);
+    expect(session_pick_preview_asset(id_plain_wall));
+    expect(session_pick_area_op_asset(wop_id, &live_a, &live_b));
+    expect_eq(live_a.asset_id, id_plain_wall);
+    expect_eq(live_b.asset_id, 0ULL);
+    expect(strbuf_empty(&live_b.uri));
     map_asset_ref_free(&live_a);
     map_asset_ref_free(&live_b);
     session_pick_cancel();
@@ -567,9 +579,14 @@ static void t_session_areas_pick_modes(void)
     expect_eq(session_assets_ctx(), session_assets_ctx_object);
     expect(session_pick_can_apply()); // Even when empty
 
+    uint64_t sg0 = session_pick_gen();
     expect(!session_pick_toggle_asset(id_path)); // Non-object rejected
+    expect_eq(session_pick_gen(), sg0);
     expect(session_pick_toggle_asset(id_chair));
+    uint64_t sg1 = session_pick_gen();
+    expect_gt(sg1, sg0);
     expect(session_pick_toggle_asset(id_table));
+    expect_gt(session_pick_gen(), sg1);
     expect(session_pick_has_asset(id_chair));
     expect(session_pick_has_asset(id_table));
     size_t plen = 0;
@@ -578,7 +595,9 @@ static void t_session_areas_pick_modes(void)
     expect_eq(plen, 2U);
 
     // Toggle remove chair
+    uint64_t sg2 = session_pick_gen();
     expect(session_pick_toggle_asset(id_chair));
+    expect_gt(session_pick_gen(), sg2);
     expect(!session_pick_has_asset(id_chair));
     expect(session_pick_has_asset(id_table));
     pal = session_pick_palette(&plen);
@@ -597,17 +616,32 @@ static void t_session_areas_pick_modes(void)
     expect_eq(hist_count(session_hist()), h_s0 + 1U);
     expect_eq(map_area_op_get_c(m, sop_id, nullptr)->scatter.palette.len, 2U);
 
-    // Empty palette apply clears palette cleanly
-    expect(session_pick_begin_scatter_palette(sop_id));
-    expect(session_pick_toggle_asset(id_chair));
-    expect(session_pick_toggle_asset(id_table));
-    expect(session_pick_can_apply());
-    expect(session_pick_apply());
-    expect_eq(map_area_op_get_c(m, sop_id, nullptr)->scatter.palette.len, 0U);
-    session_undo();
-    expect_eq(map_area_op_get_c(m, sop_id, nullptr)->scatter.palette.len, 2U);
+    // Preserve existing weights & allow toggling off stale/missing entries
+    struct map_area_op sop_w = map_area_op_clone(map_area_op_get_c(m, sop_id, nullptr));
+    require(expect_eq(sop_w.scatter.palette.len, 2U));
+    sop_w.scatter.palette.v[0].weight = 3.5;
+    struct map_scatter_entry stale_e = { .weight = 1.0 };
+    struct str stale_uri = str_lit("fs:default/textures/objects/deleted_prop.png");
+    map_asset_ref_set(&stale_e.asset, stale_uri, 32, 32);
+    arr_push(&sop_w.scatter.palette, stale_e);
+    expect(session_set_area_op_props(sop_id, &sop_w, str_lit("Weighted Palette"), 0));
+    map_area_op_free(&sop_w);
 
-    // 5. Auto-cancel on target deletion, level switch, and tool switch
+    asset_id id_stale = assets_uri_id(stale_uri);
+    asset_id id_missing = assets_uri_id(str_lit("fs:default/textures/objects/never_added.png"));
+    expect(session_pick_begin_scatter_palette(sop_id));
+    expect(session_pick_has_asset(id_stale));
+    expect(!session_pick_toggle_asset(id_missing));
+    expect(session_pick_toggle_asset(id_stale));
+    expect(!session_pick_has_asset(id_stale));
+    expect(session_pick_toggle_asset(id_table));
+    expect(session_pick_apply());
+    const struct map_area_op *sop_after = map_area_op_get_c(m, sop_id, nullptr);
+    require(expect_eq(sop_after->scatter.palette.len, 1U));
+    expect_eq(sop_after->scatter.palette.v[0].asset.asset_id, id_chair);
+    expect_near(sop_after->scatter.palette.v[0].weight, 3.5, 1e-9);
+
+    // 5. Auto-cancel on target deletion, level switch, off-level rejection, and tool switch
     expect(session_pick_begin_area_op(fop_id, asset_kind_floor));
     expect(session_pick_active());
     session_set_tool(session_tool_wall);
@@ -620,12 +654,225 @@ static void t_session_areas_pick_modes(void)
     expect(session_pick_active());
     expect(session_set_active_level(lvl1));
     expect(!session_pick_active());
+    expect(!session_pick_begin_area_op(fop_id, asset_kind_floor));
+    expect(!session_pick_begin_scatter_palette(sop_id));
 
     expect(session_set_active_level(lvl0));
     expect(session_pick_begin_area_op(pop_id, asset_kind_path));
     expect(session_pick_active());
     expect(session_del_area_op(pop_id));
     expect(!session_pick_active());
+
+    session_test_end(&log);
+}
+
+static void t_session_areas_regressions(void)
+{
+    struct session_test_log log = {0};
+    session_test_begin(&log, str_nil());
+
+    struct map *m = session_map();
+    map_id lvl0 = m->active_level;
+    const struct map_level *lvl = map_level_c(m, lvl0);
+    map_id lyr0 = lvl->layers.v[0].id;
+    map_id lyr1 = lvl->layers.v[1].id;
+
+    // 1. Empty pick-target (direct & via boolean subtract) + props sync + del/detach/undo.
+    struct map_area src = session_test_make_rect_area(
+            make_pt(2.0, 2.0), make_pt(8.0, 8.0), lyr0, lyr0);
+    struct map_curve isl2_c = {0};
+    require(map_area_shape_rect(make_pt(12.0, 2.0), make_pt(18.0, 8.0), &isl2_c));
+    uint32_t r2 = map_area_add_ring(&src, &isl2_c);
+    map_curve_free(&isl2_c);
+
+    map_id aid = session_add_area(lvl0, &src);
+    map_area_free(&src);
+    require(expect_ne(aid, map_id_nil));
+    uint32_t r1 = map_area_get_c(m, aid)->rings.v[0].id;
+    map_id fop_id = map_area_get_c(m, aid)->ops.v[0].id;
+    map_id wop_id = map_area_get_c(m, aid)->ops.v[1].id;
+
+    // Direct empty pick-target on fop_id + props edit + del_area_op + undo
+    expect(session_set_area_op_target(fop_id, map_area_target_pick, nullptr, 0, str_lit("Empty Pick")));
+    expect(map_validate(m));
+    struct map_area_op f_props = map_area_op_clone(map_area_op_get_c(m, fop_id, nullptr));
+    f_props.floor.scale = 2.0;
+    expect(session_set_area_op_props(fop_id, &f_props, str_lit("Empty Pick Props"), 0));
+    map_area_op_free(&f_props);
+    expect(map_validate(m));
+    expect(session_del_area_op(fop_id));
+    expect(map_validate(m));
+    session_undo();
+    expect(map_validate(m));
+
+    // Target wop_id exclusively to r2, then subtract r2 via boolean -> empty pick-target!
+    expect(session_set_area_op_target(wop_id, map_area_target_pick, &r2, 1, str_lit("Pick R2")));
+    struct map_curve wipe_r2 = {0};
+    require(map_area_shape_rect(make_pt(11.0, 1.0), make_pt(19.0, 9.0), &wipe_r2));
+    expect_eq(session_area_apply_bool(aid, &wipe_r2, map_area_bool_subtract), map_area_bool_ok);
+    map_curve_free(&wipe_r2);
+    expect_eq(map_area_op_get_c(m, wop_id, nullptr)->target.ring_ids.len, 0U);
+    expect(map_validate(m));
+
+    // Detach empty-pick wall_op -> 0 baked walls, deletes wop_id cleanly; undo restores!
+    map_id_arr baked_empty = {0};
+    expect(session_detach_area_op(wop_id, &baked_empty));
+    expect_eq(baked_empty.len, 0U);
+    expect_null(map_area_op_get_c(m, wop_id, nullptr));
+    expect(map_validate(m));
+    arr_free(&baked_empty);
+    session_undo();
+    expect_not_null(map_area_op_get_c(m, wop_id, nullptr));
+    expect(map_validate(m));
+
+    // del_entities(area) and del_layer(lyr0) with empty-pick ops + undo
+    expect(session_del_entities(&aid, 1));
+    expect(map_validate(m));
+    session_undo();
+    expect(map_validate(m));
+
+    expect(session_del_layer(lyr0));
+    expect(map_validate(m));
+    session_undo();
+    expect(map_validate(m));
+
+    // Undo back to clean all-target 2-island state before portal exclusion tests
+    session_undo(); // bool subtract r2
+    session_undo(); // Pick R2
+    expect_eq(map_area_get_c(m, aid)->rings.len, 2U);
+
+    // 2. Excluding a ring hosting a portal detaches portal cleanly to freestanding (+ undo/detach).
+    struct map_portal p1_src = session_test_make_area_portal(
+            wop_id, r1, 0, 0.5, str_lit("fs:d/door.png"));
+    map_id p1_id = session_add_portal(lyr0, &p1_src);
+    map_portal_free(&p1_src);
+    require(expect_ne(p1_id, map_id_nil));
+
+    // Exclude r1 by targeting only r2 via session_set_area_op_target()
+    expect(session_set_area_op_target(wop_id, map_area_target_pick, &r2, 1, str_lit("Exclude R1")));
+    const struct map_portal *p1_det = map_portal_get_c(m, p1_id);
+    require_not_null(p1_det);
+    expect_eq(p1_det->host.id, map_id_nil);
+    expect_eq(p1_det->host.ring, 0U);
+    expect(session_test_layer_has_item(m, lyr0, p1_id));
+    expect(map_validate(m));
+
+    // Undo restores hosted anchor on (wop_id, r1) and removes from layer->items
+    session_undo();
+    expect_eq(map_portal_get_c(m, p1_id)->host.id, wop_id);
+    expect_eq(map_portal_get_c(m, p1_id)->host.ring, r1);
+    expect(!session_test_layer_has_item(m, lyr0, p1_id));
+    expect(map_validate(m));
+
+    // Also test direct session_set_area_op_props() excluding r1 + subsequent detach_area_op()
+    struct map_area_op w_excl = map_area_op_clone(map_area_op_get_c(m, wop_id, nullptr));
+    w_excl.target.mode = map_area_target_pick;
+    arr_clear(&w_excl.target.ring_ids);
+    arr_push(&w_excl.target.ring_ids, r2);
+    expect(session_set_area_op_props(wop_id, &w_excl, str_lit("Exclude via Props"), 0));
+    map_area_op_free(&w_excl);
+    expect_eq(map_portal_get_c(m, p1_id)->host.id, map_id_nil);
+    expect(session_test_layer_has_item(m, lyr0, p1_id));
+    expect(map_validate(m));
+
+    map_id_arr det_walls = {0};
+    expect(session_detach_area_op(wop_id, &det_walls));
+    expect_eq(det_walls.len, 1U);
+    arr_free(&det_walls);
+    expect_not_null(map_portal_get_c(m, p1_id));
+    expect_eq(map_portal_get_c(m, p1_id)->host.id, map_id_nil);
+    expect(map_validate(m));
+    session_undo(); // detach
+    session_undo(); // Exclude via Props
+    expect_eq(map_portal_get_c(m, p1_id)->host.id, wop_id);
+    expect(map_validate(m));
+
+    // 3. Mixed-level session_del_entities() rejected without mutating sess.map or hist.
+    map_id lvl1 = session_add_level(str_lit("Upper"), 1);
+    require(expect_ne(lvl1, map_id_nil));
+    map_id lyr_up = map_level_c(m, lvl1)->active_layer;
+    struct map_path up_path = map_path_default();
+    map_curve_push(&up_path.curve, make_pt(1.0, 1.0));
+    map_curve_push(&up_path.curve, make_pt(3.0, 1.0));
+    map_id up_pid = session_add_path(lyr_up, &up_path);
+    map_path_free(&up_path);
+    require(expect_ne(up_pid, map_id_nil));
+    expect(session_set_active_level(lvl0));
+
+    size_t h_mix = hist_count(session_hist());
+    map_id mix_ids[2] = { aid, up_pid };
+    expect(!session_del_entities(mix_ids, 2));
+    expect_eq(hist_count(session_hist()), h_mix);
+    expect_not_null(map_area_get_c(m, aid));
+    expect_not_null(map_path_get_c(m, up_pid));
+    expect(map_validate(m));
+
+    // 4. Boolean portal remap onto a different surviving ring_id + ring_curve OOB remap.
+    // Union r1 [2..8]x[2..8] with [6..10]x[2..8] -> replaces r1 with new ring_id > r1,
+    // while p1 at (5, 2) on top edge remaps onto that new ring_id!
+    struct map_curve ext_c = {0};
+    require(map_area_shape_rect(make_pt(6.0, 2.0), make_pt(10.0, 8.0), &ext_c));
+    expect_eq(session_area_apply_bool(aid, &ext_c, map_area_bool_union), map_area_bool_ok);
+    map_curve_free(&ext_c);
+    uint32_t new_rid = map_portal_get_c(m, p1_id)->host.ring;
+    expect_eq(map_portal_get_c(m, p1_id)->host.id, wop_id);
+    expect_ne(new_rid, map_id_nil);
+    expect_ne(new_rid, r1);
+    expect(map_validate(m));
+
+    // Insert a vertex on new_rid and move p1 onto the last segment (seg_ix=4), then replace
+    // new_rid with a 4-segment rect via session_set_area_ring_curve() (only_oob=true).
+    size_t ins_v = 0;
+    expect(session_area_ring_insert_vert(aid, new_rid, 3, 0.5, &ins_v));
+    struct map_portal p1_move = map_portal_clone(map_portal_get_c(m, p1_id));
+    p1_move.host.seg_ix = 4;
+    p1_move.host.seg_t = 0.5;
+    expect(session_set_portals_props(&p1_id, 1, &p1_move, str_lit("Move Portal Seg"), 0));
+    map_portal_free(&p1_move);
+    expect_eq(map_portal_get_c(m, p1_id)->host.seg_ix, 4U);
+
+    struct map_curve rect4 = {0};
+    require(map_area_shape_rect(make_pt(2.0, 2.0), make_pt(10.0, 8.0), &rect4));
+    expect(session_set_area_ring_curve(aid, new_rid, &rect4, str_lit("Shrink Segs"), 0));
+    map_curve_free(&rect4);
+    expect_lt(map_portal_get_c(m, p1_id)->host.seg_ix, 4U);
+    expect(map_validate(m));
+    session_undo();
+    expect_eq(map_portal_get_c(m, p1_id)->host.seg_ix, 4U);
+    expect(map_validate(m));
+
+    // 5. session_del_layer() with multiple areas and cross-layer moved area_ops.
+    struct map_area src2 = session_test_make_rect_area(
+            make_pt(20.0, 2.0), make_pt(26.0, 8.0), lyr0, lyr1);
+    map_id aid2 = session_add_area(lvl0, &src2);
+    map_area_free(&src2);
+    require(expect_ne(aid2, map_id_nil));
+    map_id fop2_id = map_area_get_c(m, aid2)->ops.v[0].id;
+    map_id wop2_id = map_area_get_c(m, aid2)->ops.v[1].id;
+
+    // Move fop_id on area 1 to lyr1, keep wop_id on lyr0; area 2 has fop2(lyr0) & wop2(lyr1).
+    expect(session_set_entities_layer(&fop_id, 1, lyr1));
+    expect(session_del_layer(lyr0));
+    expect_null(map_layer_c(m, lyr0, nullptr));
+    expect_not_null(map_area_get_c(m, aid));
+    expect_not_null(map_area_get_c(m, aid2));
+    expect_eq(map_area_get_c(m, aid)->ops.len, 1U);
+    expect_eq(map_area_get_c(m, aid)->ops.v[0].id, fop_id);
+    expect_eq(map_area_get_c(m, aid2)->ops.len, 1U);
+    expect_eq(map_area_get_c(m, aid2)->ops.v[0].id, wop2_id);
+    expect_null(map_portal_get_c(m, p1_id));
+    expect(map_validate(m));
+
+    session_undo();
+    expect_not_null(map_layer_c(m, lyr0, nullptr));
+    expect_eq(map_area_get_c(m, aid)->ops.len, 2U);
+    expect_eq(map_area_get_c(m, aid)->ops.v[0].id, fop_id);
+    expect_eq(map_area_get_c(m, aid)->ops.v[1].id, wop_id);
+    expect_eq(map_area_get_c(m, aid2)->ops.len, 2U);
+    expect_eq(map_area_get_c(m, aid2)->ops.v[0].id, fop2_id);
+    expect_eq(map_area_get_c(m, aid2)->ops.v[1].id, wop2_id);
+    expect_not_null(map_portal_get_c(m, p1_id));
+    expect(map_validate(m));
 
     session_test_end(&log);
 }
