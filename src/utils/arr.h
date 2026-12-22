@@ -48,6 +48,7 @@ inline void arr_cleanup(void *raw)
 // -----------------------------------------------------------------------------
 
 #define arr(T) struct { T *v; size_t len, cap; }
+typedef arr(uint8_t) u8_arr;
 
 #define arr_empty(_a) ((_a)->len == 0)
 

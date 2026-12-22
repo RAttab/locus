@@ -44,13 +44,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Objects — Objects, Groups, Prefabs, Clipboard & Text
 
-- **`[neon]` Base64 helper, red-channel recoloring shader & dynamic system fonts (`utils`, `engine`)**:
-  - Add `src/utils/b64.{h,c}` (RFC 4648 encode/decode), Dungeondraft red-channel
-    hue-replacement path in `quad_tex.frag` / `render_tex_recolor` (keeping `gpu_quad`
-    at 64 bytes), widen `enum font_face` to `uint16_t` with wyhash glyph cache keys,
-    add lazy pure-C system font discovery (`src/engine/fonts_sys.c`), and add
-    alignment-aware multiline `render_text` / `font_{cursor,hit_test}_aligned()` with
-    unit & headless GL tests.
 - **`[neon]` `map` Objects, Cross-Layer Nested Groups, Text, Z-Order, Bundle & Prefabs (`map`)**:
   - Implement `src/map/{object,text,group,map_groups,bundle,prefab}.{h,c}`,
     `map_area_bake_scatter()`, `map_layer_reorder_items()`, `custom_color` on Area

@@ -31,6 +31,7 @@
 #include "utils/str_conv.c"
 #include "utils/str_f64.c"
 #include "utils/bits.c"
+#include "utils/b64.c"
 #include "utils/hset.c"
 #include "utils/color.c"
 #include "utils/image.c"

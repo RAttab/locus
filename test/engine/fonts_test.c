@@ -56,7 +56,7 @@ static void fonts_check_dynamic_face(
     test_scope_push(loc, "face=%u", face);
 
     expect_ge(face, font_face_len);
-    expect_lt(face, font_face_cap);
+    expect_lt(face, UINT16_MAX);
 
     struct font_spec spec = make_font(face, ref.px);
     struct font_metrics ref_m = font_metrics(ref);
@@ -367,11 +367,13 @@ static void t_fonts_load_mem(void)
     engine_test_end();
 }
 
-static void t_fonts_load_errors_and_cap(void)
+static void t_fonts_load_errors_and_dynamic(void)
 {
     engine_test_begin();
 
     const char *path = "res/font/IbmPlexSansRegular.otf";
+    struct font_spec ui = make_font(font_face_ui, 16);
+    const struct str probe = str_lit("iiii WWWW a\xC3\xA9\xE2\x82\xAC");
     static const uint8_t garbage[] = "not a valid opentype font";
 
     // Invalid memory & file inputs return font_face_nil and log diagnostics without aborting.
@@ -382,16 +384,194 @@ static void t_fonts_load_errors_and_cap(void)
     fonts_check_load_file_err(test_loc_here(), "", nullptr);
     fonts_check_load_file_err(test_loc_here(), "res/font/does_not_exist.otf", nullptr);
 
-    // Exhaust remaining slots up to font_face_cap and confirm clean rejection when full.
-    for (size_t id = (size_t) font_face_len; id < (size_t) font_face_cap; ++id) {
+    // Load > 16 dynamic faces cleanly to confirm the old static 16-face cap is gone.
+    enum font_face last = font_face_nil;
+    for (size_t i = 0; i < 24; ++i) {
         enum font_face extra = font_load_file(path);
-        expect_eq(extra, (enum font_face) id);
+        expect_eq(extra, (enum font_face) (font_face_len + i));
+        last = extra;
     }
-
-    fonts_check_load_file_err(test_loc_here(), path, "full");
-    fonts_check_load_mem_err(test_loc_here(), garbage, sizeof(garbage), "full");
+    expect_gt(last, 16U);
+    fonts_check_dynamic_face(test_loc_here(), last, ui, probe);
 
     engine_test_end();
+}
+
+static void t_fonts_aligned_cursor_and_hit_test(void)
+{
+    engine_test_begin();
+
+    const struct font_spec spec = make_font(font_face_mono, 16);
+    const struct font_metrics m = font_metrics(spec);
+    const struct str multi = str_lit("ab\nWWWWWW\nxy");
+    const struct dim box = font_measure(spec, multi);
+    const unit ab_w = font_measure(spec, str_lit("ab")).w;
+    const unit xy_w = font_measure(spec, str_lit("xy")).w;
+
+    // Left, center, and right line start x offsets for line 0 ("ab", width < box.w).
+    const struct
+    {
+        enum font_align align;
+        unit line0_x;
+    } cases[] = {
+        { font_align_left,   0 },
+        { font_align_center, (box.w - ab_w) / 2 },
+        { font_align_right,  box.w - ab_w },
+    };
+
+    for (size_t c = 0; c < array_len(cases); ++c) {
+        test_scope("align=%u", cases[c].align) {
+            enum font_align align = cases[c].align;
+            struct pos c0 = font_cursor_aligned(spec, multi, 0, align);
+            struct pos c2 = font_cursor_aligned(spec, multi, 2, align);
+            struct pos c3 = font_cursor_aligned(spec, multi, 3, align);
+            expect_near((double) c0.x, (double) cases[c].line0_x, 1.0);
+            expect_eq(c0.y, 0);
+            expect_near((double) c2.x, (double) (cases[c].line0_x + ab_w), 1.0);
+            expect_eq(c2.y, 0);
+            expect_eq(c3.x, 0);
+            expect_eq(c3.y, m.line_h);
+
+            // Round-trip every byte offset back through font_hit_test_aligned().
+            for (size_t off = 0; off <= multi.len; ++off) {
+                struct pos cur = font_cursor_aligned(spec, multi, off, align);
+                expect_eq(font_hit_test_aligned(spec, multi, cur, align), off);
+            }
+
+            // Clicking left of line 0 snaps to 0; clicking past line 0 snaps to '\n' (off 2).
+            expect_eq(font_hit_test_aligned(spec, multi, make_pos(-10, 0), align), 0);
+            expect_eq(font_hit_test_aligned(spec, multi, make_pos(box.w + 50, 0), align), 2);
+            expect_eq(font_hit_test_aligned(spec, multi, make_pos(0, 2 * m.line_h), align), 10);
+            expect_eq(font_hit_test_aligned(spec, multi, make_pos(box.w + 50, 2 * m.line_h), align), multi.len);
+
+            unit line2_x = align == font_align_left ? 0
+                : (align == font_align_center ? (box.w - xy_w) / 2 : (box.w - xy_w));
+            expect_near((double) font_cursor_aligned(spec, multi, 10, align).x, (double) line2_x, 1.0);
+        }
+    }
+
+    // Trailing newline empty line cursor shifts according to alignment.
+    const struct str trail = str_lit("WWWW\n");
+    struct dim tw = font_measure(spec, trail);
+    expect_eq(font_cursor_aligned(spec, trail, trail.len, font_align_left).x, 0);
+    expect_near((double) font_cursor_aligned(spec, trail, trail.len, font_align_center).x, (double) tw.w * 0.5, 1.0);
+    expect_eq(font_cursor_aligned(spec, trail, trail.len, font_align_right).x, tw.w);
+
+    engine_test_end();
+}
+
+static void fonts_bbox_of_white_pixels(
+        const struct image *img, struct rect *out, size_t *out_count)
+{
+    uint32_t min_x = img->w, min_y = img->h, max_x = 0, max_y = 0;
+    size_t count = 0;
+    for (uint32_t y = 0; y < img->h; ++y) {
+        for (uint32_t x = 0; x < img->w; ++x) {
+            struct rgba p = *image_at((struct image *) img, x, y);
+            if (p.r > 20 || p.g > 20 || p.b > 20) {
+                min_x = locus_min(min_x, x);
+                min_y = locus_min(min_y, y);
+                max_x = locus_max(max_x, x);
+                max_y = locus_max(max_y, y);
+                count++;
+            }
+        }
+    }
+    *out_count = count;
+    *out = count ? make_rect(min_x, min_y, (max_x - min_x) + 1, (max_y - min_y) + 1) : rect_nil();
+}
+
+static void t_fonts_render_aligned_centered_gl(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(256, 128),
+        .no_msaa = true,
+    })));
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(256, 128),
+        .fmt = render_target_fmt_srgb8,
+    });
+    require_not_null(rt);
+
+    const struct font_spec sdf = make_font_sdf(font_face_mono, 24);
+    const struct rgba white = rgba_white();
+
+    // 1. Centered + center-aligned multiline SDF text with halo centers around (128, 64).
+    render_target_begin(rt, rgba_black());
+    render_layer l = render_layer_push(1);
+    render_text(l, sdf, make_pos(128, 64), str_lit("MM\nMMMMMM"),
+            (struct render_text_opts) {
+                .fg = white,
+                .halo = make_rgba(20, 40, 220, 255),
+                .halo_width = 2.0f,
+                .align = font_align_center,
+                .centered = true,
+            });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image centered_img = render_target_read(rt);
+    require(!image_is_nil(centered_img));
+
+    struct rect bounds = {0};
+    size_t lit_px = 0;
+    fonts_bbox_of_white_pixels(&centered_img, &bounds, &lit_px);
+    expect_gt(lit_px, 40U);
+    double cx = (double) bounds.x + ((double) bounds.w * 0.5);
+    double cy = (double) bounds.y + ((double) bounds.h * 0.5);
+    expect_near(cx, 128.0, 4.0);
+    expect_near(cy, 64.0, 6.0);
+
+    // 2. Centered + 90-degree rotated SDF text still orbits around (128, 64).
+    render_target_begin(rt, rgba_black());
+    l = render_layer_push(1);
+    render_text(l, sdf, make_pos(128, 64), str_lit("MMMMMM"),
+            (struct render_text_opts) {
+                .fg = white,
+                .angle = f32_pi * 0.5f,
+                .align = font_align_center,
+                .centered = true,
+            });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image rot_img = render_target_read(rt);
+    require(!image_is_nil(rot_img));
+    struct rect rot_bounds = {0};
+    size_t rot_px = 0;
+    fonts_bbox_of_white_pixels(&rot_img, &rot_bounds, &rot_px);
+    expect_gt(rot_px, 40U);
+    expect_gt(rot_bounds.h, rot_bounds.w);
+    expect_near((double) rot_bounds.x + ((double) rot_bounds.w * 0.5), 128.0, 5.0);
+    expect_near((double) rot_bounds.y + ((double) rot_bounds.h * 0.5), 64.0, 5.0);
+
+    // 3. Right-aligned multiline text aligns line 0 ("M") to the right edge of line 1 ("MMMM").
+    render_target_begin(rt, rgba_black());
+    l = render_layer_push(1);
+    render_text(l, make_font(font_face_mono, 20), make_pos(20, 10), str_lit("M\nMMMM"),
+            (struct render_text_opts) {
+                .fg = white,
+                .align = font_align_right,
+            });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image right_img = render_target_read(rt);
+    require(!image_is_nil(right_img));
+    struct font_metrics m20 = font_metrics(make_font(font_face_mono, 20));
+    uint32_t line0_min_x = right_img.w;
+    for (uint32_t y = 10; y < (uint32_t) (10 + m20.line_h); ++y) {
+        for (uint32_t x = 0; x < right_img.w; ++x) {
+            if (image_at(&right_img, x, y)->r > 32)
+                line0_min_x = locus_min(line0_min_x, x);
+        }
+    }
+    expect_gt(line0_min_x, 20U + (uint32_t) (2 * m20.mono_w));
+
+    render_target_free(rt);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
 }
 
 static void t_fonts_freetype_sdf_scaling(void)
@@ -622,7 +802,9 @@ static const struct test_case fonts_tests[] = {
     test_case(fonts_freetype_faces_and_sizes),
     test_case(fonts_load_file),
     test_case(fonts_load_mem),
-    test_case(fonts_load_errors_and_cap),
+    test_case(fonts_load_errors_and_dynamic),
+    test_case(fonts_aligned_cursor_and_hit_test),
+    test_case(fonts_render_aligned_centered_gl),
     test_case(fonts_freetype_sdf_scaling),
     test_case(fonts_dpi_and_anisotropic_scale),
     test_case(fonts_oversized_glyph_and_recovery),

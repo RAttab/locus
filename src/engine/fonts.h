@@ -10,7 +10,7 @@
 // face
 // -----------------------------------------------------------------------------
 
-enum font_face : uint8_t
+enum font_face : uint16_t
 {
     font_face_nil = 0,
     font_face_ui,
@@ -21,8 +21,6 @@ enum font_face : uint8_t
     font_face_mono_italic,
     font_face_len,
 };
-
-constexpr enum font_face font_face_cap = 16;
 
 enum font_face font_load_mem(const uint8_t *data, size_t len);
 enum font_face font_load_file(const char *path);
@@ -36,6 +34,13 @@ enum font_mode : uint8_t
 {
     font_mode_raster = 0, // Hinted FreeType bitmap snapped to physical pixels
     font_mode_sdf,        // FreeType FT_RENDER_MODE_SDF for scaled/rotated map text
+};
+
+enum font_align : uint8_t
+{
+    font_align_left = 0,
+    font_align_center,
+    font_align_right,
 };
 
 struct font_spec
@@ -77,4 +82,40 @@ struct font_metrics
 struct font_metrics font_metrics(struct font_spec);
 struct dim font_measure(struct font_spec, struct str);
 struct pos font_cursor(struct font_spec, struct str, size_t byte_off);
+struct pos font_cursor_aligned(
+        struct font_spec, struct str, size_t byte_off, enum font_align);
 size_t font_hit_test(struct font_spec, struct str, struct pos);
+size_t font_hit_test_aligned(
+        struct font_spec, struct str, struct pos, enum font_align);
+
+
+// -----------------------------------------------------------------------------
+// system fonts
+// -----------------------------------------------------------------------------
+
+struct font_family_info
+{
+    struct str name; // Valid until font_sys_set_dirs() or engine/fonts teardown
+    size_t style_count;
+    bool embedded;
+};
+
+struct font_style_info
+{
+    struct str name; // Valid until font_sys_set_dirs() or engine/fonts teardown
+    struct str path; // Empty for embedded faces
+    enum font_face face; // font_face_nil until lazily resolved via font_sys_resolve()
+    bool bold, italic, embedded;
+};
+
+// Replaces font discovery directories and resets scanned state; dirs == nullptr
+// restores defaults (~/.local/share/fonts, ~/.fonts, /usr/local/share/fonts,
+// /usr/share/fonts).
+void font_sys_set_dirs(const struct str *dirs, size_t len);
+void font_sys_ensure(void);
+size_t font_sys_family_count(void);
+bool font_sys_family_at(size_t ix, struct font_family_info *out);
+bool font_sys_style_at(
+        size_t family_ix, size_t style_ix, struct font_style_info *out);
+enum font_face font_sys_resolve(
+        struct str family, struct str style, bool *opt_found);

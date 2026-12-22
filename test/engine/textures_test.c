@@ -372,6 +372,129 @@ static void t_textures_wrap_xy_pixel_gl(void)
 }
 
 
+static void t_textures_recolor_gl(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(64, 64),
+        .no_msaa = true,
+    })));
+
+    // 8x1 strip covering pure red, dark red, pink highlight, off-red, wood brown,
+    // green, neutral gray, and transparent red.
+    const struct rgba px_src[8] = {
+        make_rgba(255,   0,   0, 255), // [0] pure red -> full custom color
+        make_rgba(128,   0,   0, 255), // [1] dark red -> darker custom color
+        make_rgba(255, 160, 160, 255), // [2] pink highlight -> white highlight lift
+        make_rgba(255,  40,   0, 255), // [3] off-red (|g-b| = 0.157 > default 0.04)
+        make_rgba(140,  90,  50, 255), // [4] wood brown -> untouched
+        make_rgba(  0, 200,   0, 255), // [5] green -> untouched
+        make_rgba(128, 128, 128, 255), // [6] neutral gray -> untouched
+        make_rgba(255,   0,   0,   0), // [7] transparent -> background
+    };
+
+    locus_cleanup(image_free) struct image src = image_new(8, 1);
+    require(!image_is_nil(src));
+    for (uint32_t x = 0; x < 8; ++x)
+        *image_at(&src, x, 0) = px_src[x];
+
+    uint32_t tex = render_tex_alloc(&src, (struct render_tex_alloc_opts) {
+        .filter = render_filter_nearest,
+        .no_mipmaps = true,
+    });
+    require(expect_ne(tex, 0U));
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(64, 64),
+        .fmt = render_target_fmt_srgb8,
+    });
+    require_not_null(rt);
+
+    const struct rgba target_blue = make_rgba(40, 120, 220, 255);
+
+    // 1. Default Dungeondraft recolor thresholds.
+    render_target_begin(rt, rgba_black());
+    render_layer l = render_layer_push(1);
+    render_tex(l, tex, make_rect(0, 0, 64, 16), (struct render_tex_opts) {
+        .tint = rgba_white(),
+        .recolor = { .color = target_blue },
+    });
+    // 2. Recolor + multiplicative tint composition.
+    render_tex(l, tex, make_rect(0, 16, 64, 16), (struct render_tex_opts) {
+        .tint = make_rgba(255, 128, 128, 255),
+        .recolor = { .color = target_blue },
+    });
+    // 3. custom_color_overrides (higher min_redness + wider red_tolerance + min_saturation).
+    render_tex(l, tex, make_rect(0, 32, 64, 16), (struct render_tex_opts) {
+        .tint = rgba_white(),
+        .recolor = {
+            .color = target_blue,
+            .has_override = true,
+            .min_redness = 0.60f,
+            .red_tolerance = 0.25f,
+            .min_saturation = 0.50f,
+        },
+    });
+    // 4. alpha_mask = true overrides recolor.
+    const struct rgba mask_green = make_rgba(0, 210, 60, 255);
+    render_tex(l, tex, make_rect(0, 48, 64, 16), (struct render_tex_opts) {
+        .tint = mask_green,
+        .recolor = { .color = target_blue },
+        .alpha_mask = true,
+    });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image out = render_target_read(rt);
+    require(!image_is_nil(out));
+
+    // Row 0 (y = 8): default recolor (each texel is 8 px wide: x = 4, 12, 20, 28, 36, 44, 52, 60).
+    engine_check_px(test_loc_here(), &out, 4, 8, target_blue, 2);
+
+    struct rgba dark = *image_at(&out, 12, 8);
+    expect_gt(dark.b, dark.r);
+    expect_lt(dark.b, target_blue.b);
+    expect_gt(dark.b, 80);
+
+    struct rgba pink = *image_at(&out, 20, 8);
+    expect_gt(pink.r, 155);
+    expect_gt(pink.g, 180);
+    expect_gt(pink.b, 220);
+    expect_gt(pink.b, pink.r);
+
+    engine_check_px(test_loc_here(), &out, 28, 8, px_src[3], 2);
+    engine_check_px(test_loc_here(), &out, 36, 8, px_src[4], 2);
+    engine_check_px(test_loc_here(), &out, 44, 8, px_src[5], 2);
+    engine_check_px(test_loc_here(), &out, 52, 8, px_src[6], 2);
+    engine_check_px(test_loc_here(), &out, 60, 8, rgba_black(), 2);
+
+    // Row 1 (y = 24): tinted recolor attenuates green/blue relative to Row 0.
+    struct rgba tinted = *image_at(&out, 4, 24);
+    expect_near((double) tinted.r, (double) target_blue.r, 3.0);
+    expect_lt(tinted.g, target_blue.g / 2 + 15);
+    expect_lt(tinted.b, target_blue.b / 2 + 25);
+
+    // Row 2 (y = 40): custom overrides.
+    // Pure red [0] recolors; dark red [1] (redness ~0.50 < 0.60) & pink [2] (sat ~0.37 < 0.50)
+    // stay untouched; off-red [3] (|g-b| ~0.16 < 0.25) now recolors to blue!
+    engine_check_px(test_loc_here(), &out, 4, 40, target_blue, 2);
+    engine_check_px(test_loc_here(), &out, 12, 40, px_src[1], 2);
+    engine_check_px(test_loc_here(), &out, 20, 40, px_src[2], 2);
+    struct rgba off_red = *image_at(&out, 28, 40);
+    expect_gt(off_red.b, 150);
+    expect_lt(off_red.r, 120);
+
+    // Row 3 (y = 56): alpha_mask overrides recolor on opaque texels, keeps transparent black.
+    engine_check_px(test_loc_here(), &out, 4, 56, mask_green, 2);
+    engine_check_px(test_loc_here(), &out, 36, 56, mask_green, 2);
+    engine_check_px(test_loc_here(), &out, 60, 56, rgba_black(), 2);
+
+    render_target_free(rt);
+    render_tex_free(tex);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -382,4 +505,5 @@ static const struct test_case textures_tests[] = {
     test_case(textures_wrap_filter_mipmaps),
     test_case(textures_draw_and_free),
     test_case(textures_wrap_xy_pixel_gl),
+    test_case(textures_recolor_gl),
 };

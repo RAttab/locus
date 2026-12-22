@@ -91,6 +91,7 @@ static inline int avl_aug_cmp(
 
 #include "utils/arr_test.c"
 #include "utils/avl_test.c"
+#include "utils/b64_test.c"
 #include "utils/bits_test.c"
 #include "utils/color_test.c"
 #include "utils/config_test.c"
@@ -113,6 +114,7 @@ int main(int argc, char **argv)
     static const struct test_suite suites[] = {
         test_suite(arr),
         test_suite(avl),
+        test_suite(b64),
         test_suite(bits),
         test_suite(color),
         test_suite(config),
