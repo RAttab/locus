@@ -1,0 +1,566 @@
+/* select_objects_test.c
+   Rémi Attab (remi.attab@gmail.com), 22 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+
+// -----------------------------------------------------------------------------
+// helpers
+// -----------------------------------------------------------------------------
+
+static map_id sel_test_add_obj(
+        map_id layer_id, double x, double y, const char *name, const char *uri)
+{
+    struct map_object obj = map_object_default();
+    if (name) strbuf_set_cstr(&obj.name, name);
+    if (uri) map_asset_ref_set(&obj.asset, make_str_cstr(uri), 128, 128);
+    obj.pos = make_pt(x, y);
+    map_id id = session_add_object(layer_id, &obj);
+    map_object_free(&obj);
+    return id;
+}
+
+static map_id sel_test_add_text(map_id layer_id, double x, double y, const char *body)
+{
+    struct map_text txt = map_text_default();
+    strbuf_set_cstr(&txt.text, body);
+    txt.pos = make_pt(x, y);
+    txt.cached_dim.w = 2.0;
+    txt.cached_dim.h = 0.8;
+    map_id id = session_add_text(layer_id, &txt);
+    map_text_free(&txt);
+    return id;
+}
+
+
+// -----------------------------------------------------------------------------
+// 1. 7-bit Filters, Groups Tree Hierarchy, Ctrl+G/Shift+G & Isolation
+// -----------------------------------------------------------------------------
+
+static void t_editor_select_filters_groups_tree_and_isolation(void)
+{
+    tools_test_full_begin();
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(8.0, 8.0));
+    chrome_workspace_set_tool(session_tool_select, true);
+    engine_step();
+
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    map_id lyr_a = lvl->active_layer;
+    map_id lyr_b = editor_test_add_layer(lvl->id, "Upper Props", lvl->layers.len);
+    require(expect_ne(lyr_b, map_id_nil));
+    expect(session_set_active_layer(lyr_a));
+
+    map_id o_a = sel_test_add_obj(lyr_a, 3.0, 3.0, "Oak Barrel", nullptr);
+    map_id o_b = sel_test_add_obj(lyr_b, 4.0, 3.0, "Upper Crate", nullptr);
+    map_id o_free = sel_test_add_obj(lyr_a, 10.0, 3.0, "Loose Stool", nullptr);
+    map_id t_a = sel_test_add_text(lyr_a, 3.0, 6.0, "Tavern Sign");
+    map_id t_free = sel_test_add_text(lyr_a, 10.0, 6.0, "Hall Label");
+
+    struct map_wall w = map_wall_default();
+    strbuf_set_cstr(&w.name, "Stone Wall");
+    map_curve_push(&w.curve, make_pt(2.0, 10.0));
+    map_curve_push(&w.curve, make_pt(6.0, 10.0));
+    map_id wid = session_add_wall(lyr_a, &w);
+    map_wall_free(&w);
+    engine_step();
+
+    // 1. All 7 kind filters: Alt+Click Object / Text solos; canvas & tree respect them.
+    struct ui_panel *tp = ui_focus_panel();
+    if (!tp) {
+        tools_test_click_elem(test_loc_here(), chrome_view_tool, "panel", ev_mods_nil);
+        tp = ui_focus_panel();
+    }
+    require_not_null(tp);
+    struct ui_tree *tree = (struct ui_tree *) ui_layout_find_id(
+            &tp->layout, str_lit("select.select_tree"));
+    require_not_null(tree);
+
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.filter_object", ev_mods_alt);
+    expect_ne(ui_tree_user(tree, o_free), ui_tree_node_nil);
+    expect_eq(ui_tree_user(tree, t_free), ui_tree_node_nil);
+    expect_eq(ui_tree_user(tree, wid), ui_tree_node_nil);
+    tools_test_click_pos(editor_world_to_screen(make_pt(10.0, 6.0)), ev_mods_nil, 1);
+    expect_eq(session_select_count(), 0U);
+    tools_test_click_pos(editor_world_to_screen(make_pt(10.0, 3.0)), ev_mods_nil, 1);
+    expect_eq(session_select_count(), 1U);
+    expect_eq(session_select_ids()[0], o_free);
+
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.filter_text", ev_mods_alt);
+    expect_eq(ui_tree_user(tree, o_free), ui_tree_node_nil);
+    expect_ne(ui_tree_user(tree, t_free), ui_tree_node_nil);
+    tools_test_click_pos(editor_world_to_screen(make_pt(10.0, 6.0)), ev_mods_nil, 1);
+    expect_eq(session_select_count(), 1U);
+    expect_eq(session_select_ids()[0], t_free);
+
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.filter_reset", ev_mods_nil);
+    session_select_clear();
+    engine_step();
+
+    // 2. Group creation via Ctrl+G, nested child group, rename via Group Inspector,
+    //    and Groups tree hierarchy (without duplicating grouped items in Layers).
+    const map_id inner_ids[2] = { o_a, o_b };
+    session_select_set(inner_ids, 2);
+    engine_step();
+    editor_test_press_key('g', ev_mods_ctrl);
+    require(expect_eq(session_select_count(), 1U));
+    map_id child_gid = session_select_ids()[0];
+    expect_eq(map_id_kind(child_gid), map_kind_group);
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("select.group_name"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("select.group_ungroup"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("select.group_save_prefab"))));
+
+    struct ui_label *gm_lbl = (struct ui_label *) ui_layout_find_id(
+            &tp->layout, str_lit("select.group_members"));
+    require_not_null(gm_lbl);
+    expect_str_eq(ui_str_str(&gm_lbl->str).str, "2 items across 2 layers");
+
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.group_name", ev_mods_nil);
+    editor_test_press_key('a', ev_mods_ctrl);
+    tools_test_type_str("Inner Cluster");
+    editor_test_press_key(ev_key_return, ev_mods_nil);
+    expect_str_eq(strbuf_cstr(&map_group_get_c(m, child_gid)->name), "Inner Cluster");
+
+    const map_id outer_ids[2] = { child_gid, t_a };
+    session_select_set(outer_ids, 2);
+    engine_step();
+    editor_test_press_key('g', ev_mods_ctrl);
+    require(expect_eq(session_select_count(), 1U));
+    map_id parent_gid = session_select_ids()[0];
+    expect_eq(map_id_kind(parent_gid), map_kind_group);
+    expect(session_rename_group(parent_gid, str_lit("Tavern Corner")));
+
+    // Groups filter solo hides non-groups; Reset restores all; Groups tree shows hierarchy.
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.tab_objects", ev_mods_nil);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.filter_group", ev_mods_alt);
+    expect_ne(ui_tree_user(tree, parent_gid), ui_tree_node_nil);
+    expect_eq(ui_tree_user(tree, o_free), ui_tree_node_nil);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.filter_reset", ev_mods_nil);
+
+    ui_tree_node n_pg = ui_tree_user(tree, parent_gid);
+    ui_tree_node n_cg = ui_tree_user(tree, child_gid);
+    ui_tree_node n_oa = ui_tree_user(tree, o_a);
+    ui_tree_node n_ob = ui_tree_user(tree, o_b);
+    ui_tree_node n_ta = ui_tree_user(tree, t_a);
+    require(n_pg != ui_tree_node_nil && n_cg != ui_tree_node_nil &&
+            n_oa != ui_tree_node_nil && n_ob != ui_tree_node_nil &&
+            n_ta != ui_tree_node_nil);
+    ui_tree_node n_grp_hdr = ui_tree_at(tree, n_pg)->parent;
+    require(n_grp_hdr != ui_tree_node_nil);
+    expect_str_eq(strbuf_cstr(&ui_tree_at(tree, n_grp_hdr)->str), "Groups");
+    expect_eq(ui_tree_at(tree, n_cg)->parent, n_pg);
+    expect_eq(ui_tree_at(tree, n_oa)->parent, n_cg);
+    expect_eq(ui_tree_at(tree, n_ob)->parent, n_cg);
+    expect_eq(ui_tree_at(tree, n_ta)->parent, n_pg);
+    expect_gt(ui_tree_at(tree, n_oa)->meta.len, 0U);
+
+    // Direct member click in Groups tree selects leaf o_a immediately.
+    struct rect tr_r = chrome_elem_rect(chrome_view_tool, str_lit("select.select_tree"));
+    tools_test_click_pos(tools_test_tree_row_pos(tr_r, n_oa), ev_mods_nil, 1);
+    expect_eq(session_select_count(), 1U);
+    expect_eq(session_select_ids()[0], o_a);
+
+    // 3. Nested Group Edit Isolation:
+    //    Click o_a on canvas -> picks top group parent_gid;
+    //    Double-click parent_gid -> enters isolation (editor.group_edit scope);
+    //    Clicking outside item fails & pops stack; re-enter -> double-click child_gid -> Esc pops one level at a time.
+    session_select_clear();
+    tools_test_click_pos(editor_world_to_screen(make_pt(3.0, 3.0)), ev_mods_nil, 1);
+    expect_eq(session_select_count(), 1U);
+    expect_eq(session_select_ids()[0], parent_gid);
+
+    tools_test_dblclick_pos(editor_world_to_screen(make_pt(3.0, 3.0)), ev_mods_nil);
+    expect(chrome_workspace_group_edit());
+    expect(ui_scope_is_active(chrome_scope_editor_group_edit));
+    expect_eq(session_select_count(), 0U);
+
+    // Outside item (o_free) cannot be picked during isolation.
+    tools_test_click_pos(editor_world_to_screen(make_pt(10.0, 3.0)), ev_mods_nil, 1);
+    expect_eq(session_select_count(), 0U);
+
+    // Clicking empty space pops isolation.
+    tools_test_click_pos(editor_world_to_screen(make_pt(12.0, 12.0)), ev_mods_nil, 1);
+    expect(!chrome_workspace_group_edit());
+    expect(!ui_scope_is_active(chrome_scope_editor_group_edit));
+
+    // Re-enter parent_gid, click direct child t_a, then double-click child_gid -> pick o_b.
+    tools_test_dblclick_pos(editor_world_to_screen(make_pt(3.0, 6.0)), ev_mods_nil);
+    expect(chrome_workspace_group_edit());
+    tools_test_click_pos(editor_world_to_screen(make_pt(3.0, 6.0)), ev_mods_nil, 1);
+    expect_eq(session_select_count(), 1U);
+    expect_eq(session_select_ids()[0], t_a);
+
+    tools_test_click_pos(editor_world_to_screen(make_pt(3.0, 3.0)), ev_mods_nil, 1);
+    expect_eq(session_select_count(), 1U);
+    expect_eq(session_select_ids()[0], child_gid);
+
+    tools_test_dblclick_pos(editor_world_to_screen(make_pt(3.0, 3.0)), ev_mods_nil);
+    expect(chrome_workspace_group_edit());
+    expect_eq(session_select_count(), 0U);
+    tools_test_click_pos(editor_world_to_screen(make_pt(4.0, 3.0)), ev_mods_nil, 1);
+    expect_eq(session_select_count(), 1U);
+    expect_eq(session_select_ids()[0], o_b);
+
+    // 1st Esc pops child_gid back to parent_gid; Ctrl+A inside isolation selects direct children only;
+    // 2nd Esc exits parent_gid.
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(chrome_workspace_group_edit());
+    expect_eq(session_select_count(), 0U);
+    editor_test_press_key('a', ev_mods_ctrl);
+    expect_eq(session_select_count(), 2U);
+    expect(session_is_selected(child_gid));
+    expect(session_is_selected(t_a));
+    expect(!session_is_selected(o_free));
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(!chrome_workspace_group_edit());
+    expect(!ui_scope_is_active(chrome_scope_editor_group_edit));
+
+    // 4. Ungroup via Ctrl+Shift+G & Inspector Ungroup button.
+    session_select_set(&parent_gid, 1);
+    engine_step();
+    editor_test_press_key('g', ev_mods_ctrl | ev_mods_shift);
+    expect_null(map_group_get_c(m, parent_gid));
+    expect_eq(session_select_count(), 2U);
+
+    session_select_set(&child_gid, 1);
+    engine_step();
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.group_ungroup", ev_mods_nil);
+    expect_null(map_group_get_c(m, child_gid));
+    expect_eq(session_select_count(), 2U);
+
+    editor_test_end();
+}
+
+
+// -----------------------------------------------------------------------------
+// 2. OBB Transform Gizmo (Center/Alt Scale, Shift Rotate, Undo) & Z-Order
+// -----------------------------------------------------------------------------
+
+static void t_editor_select_obb_gizmo_and_zorder(void)
+{
+    editor_test_begin();
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(8.0, 8.0));
+    chrome_workspace_set_tool(session_tool_select, true);
+    engine_step();
+
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    // Object with 128x128 asset -> natural dim 0.5x0.5 (hw = 0.25, hh = 0.25).
+    map_id oid = sel_test_add_obj(lvl->active_layer, 6.0, 6.0, "Crate", "fs:mock/crate.png");
+    const struct map_object *obj = map_object_get_c(m, oid);
+    require_not_null(obj);
+    session_select_set(&oid, 1);
+    engine_step();
+
+    // 1. Corner drag uniform scale around center: (6.25, 6.25) -> (6.50, 6.50) doubles scale to 2.0x.
+    struct pos corner_br = editor_world_to_screen(make_pt(6.25, 6.25));
+    struct pos corner_br_2x = editor_world_to_screen(make_pt(6.50, 6.50));
+    editor_drag_at(ev_button_left, corner_br, corner_br_2x, ev_mods_nil);
+    obj = map_object_get_c(m, oid);
+    expect_near(obj->scale, 2.0, 1e-3);
+    expect_near(obj->pos.x, 6.0, 1e-6);
+    expect_near(obj->pos.y, 6.0, 1e-6);
+
+    // Single-step undo restores scale = 1.0.
+    session_undo();
+    obj = map_object_get_c(m, oid);
+    expect_near(obj->scale, 1.0, 1e-6);
+
+    // 2. Alt+Corner drag scales around opposite corner (5.75, 5.75):
+    //    dragging (6.25, 6.25) -> (6.75, 6.75) doubles scale to 2.0x and shifts center to (6.25, 6.25).
+    struct pos corner_br_alt = editor_world_to_screen(make_pt(6.75, 6.75));
+    editor_drag_at(ev_button_left, corner_br, corner_br_alt, ev_mods_alt);
+    obj = map_object_get_c(m, oid);
+    expect_near(obj->scale, 2.0, 1e-3);
+    expect_near(obj->pos.x, 6.25, 1e-3);
+    expect_near(obj->pos.y, 6.25, 1e-3);
+    session_undo();
+    obj = map_object_get_c(m, oid);
+    expect_near(obj->scale, 1.0, 1e-6);
+    expect_near(obj->pos.x, 6.0, 1e-6);
+
+    // 3. Rotation stem handle drag with Shift 15 deg snap:
+    //    Top edge at y = 6.0 - 0.25 = 5.75; stem is 22px above -> y = 5.75 - 22/64.
+    struct pos rot_handle = editor_world_to_screen(make_pt(6.0, 5.75 - 22.0 / 64.0));
+    // Drag to ~(7.0, 5.9) -> ~84 deg clockwise from -90 -> snaps to +90 deg!
+    struct pos rot_target = editor_world_to_screen(make_pt(7.0, 5.9));
+    editor_drag_at(ev_button_left, rot_handle, rot_target, ev_mods_shift);
+    obj = map_object_get_c(m, oid);
+    expect_near(obj->angle, M_PI_2, 1e-6);
+    session_undo();
+    expect_near(map_object_get_c(m, oid)->angle, 0.0, 1e-6);
+
+    // 4. Gizmo also operates on text, freestanding portal, and groups; skips locked entities.
+    map_id tid = sel_test_add_text(lvl->active_layer, 9.0, 6.0, "Room Title");
+    session_select_set(&tid, 1);
+    engine_step();
+    struct pos txt_rot = editor_world_to_screen(make_pt(9.0, 5.6 - 22.0 / 64.0));
+    editor_drag_at(ev_button_left, txt_rot, editor_world_to_screen(make_pt(10.0, 6.0)), ev_mods_shift);
+    expect_near(map_text_get_c(m, tid)->angle, M_PI_2, 1e-6);
+
+    struct map_portal fp = map_portal_default();
+    fp.pos = make_pt(12.0, 6.0);
+    map_id fpid = session_add_portal(lvl->active_layer, &fp);
+    map_portal_free(&fp);
+    session_select_set(&fpid, 1);
+    engine_step();
+    struct pos ptl_corner = editor_world_to_screen(make_pt(12.5, 6.125));
+    editor_drag_at(ev_button_left, ptl_corner, editor_world_to_screen(make_pt(13.0, 6.25)), ev_mods_nil);
+    expect_near(map_portal_get_c(m, fpid)->scale, 2.0, 1e-2);
+
+    // Locked layer disables OBB gizmo.
+    expect(session_set_layer_locked(lvl->active_layer, true));
+    engine_step();
+    editor_drag_at(ev_button_left, editor_world_to_screen(make_pt(13.0, 6.25)),
+                   editor_world_to_screen(make_pt(14.0, 6.50)), ev_mods_nil);
+    expect_near(map_portal_get_c(m, fpid)->scale, 2.0, 1e-2);
+    expect(session_set_layer_locked(lvl->active_layer, false));
+
+    // 5. Intra-layer Z-order commands (], [, Ctrl+], Ctrl+[) & Inspector Z-order buttons.
+    map_id o0 = sel_test_add_obj(lvl->active_layer, 4.0, 10.0, "Bottom", nullptr);
+    map_id o1 = sel_test_add_obj(lvl->active_layer, 4.0, 10.0, "Middle", nullptr);
+    map_id o2 = sel_test_add_obj(lvl->active_layer, 4.0, 10.0, "Top", nullptr);
+    const struct map_layer *lyr = map_active_layer(m);
+    size_t base_ix = lyr->items.len - 3U;
+    expect_eq(lyr->items.v[base_ix + 0], o0);
+    expect_eq(lyr->items.v[base_ix + 1], o1);
+    expect_eq(lyr->items.v[base_ix + 2], o2);
+
+    // Canvas pick hits topmost (o2).
+    tools_test_click_pos(editor_world_to_screen(make_pt(4.0, 10.0)), ev_mods_nil, 1);
+    expect_eq(session_select_ids()[0], o2);
+
+    // '[' sends o2 backward -> o0, o2, o1.
+    editor_test_press_key('[', ev_mods_nil);
+    expect_eq(lyr->items.v[base_ix + 0], o0);
+    expect_eq(lyr->items.v[base_ix + 1], o2);
+    expect_eq(lyr->items.v[base_ix + 2], o1);
+
+    // 'Ctrl+]' brings o0 to front -> o2, o1, o0; canvas pick now hits o0!
+    session_select_set(&o0, 1);
+    engine_step();
+    editor_test_press_key(']', ev_mods_ctrl);
+    expect_eq(lyr->items.v[base_ix + 0], o2);
+    expect_eq(lyr->items.v[base_ix + 1], o1);
+    expect_eq(lyr->items.v[base_ix + 2], o0);
+    tools_test_click_pos(editor_world_to_screen(make_pt(4.0, 10.0)), ev_mods_nil, 1);
+    expect_eq(session_select_ids()[0], o0);
+
+    // Inspector Z-order buttons: z_back sends o0 to layer index 0 -> o0 at front-of-back [0],
+    // then z_forward brings o2 forward past o1.
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.tab_inspector", ev_mods_nil);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.z_back", ev_mods_nil);
+    expect_eq(lyr->items.v[0], o0);
+    expect_eq(lyr->items.v[lyr->items.len - 2U], o2);
+    expect_eq(lyr->items.v[lyr->items.len - 1U], o1);
+
+    session_select_set(&o2, 1);
+    engine_step();
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.z_forward", ev_mods_nil);
+    expect_eq(lyr->items.v[0], o0);
+    expect_eq(lyr->items.v[lyr->items.len - 2U], o1);
+    expect_eq(lyr->items.v[lyr->items.len - 1U], o2);
+
+    session_undo();
+    expect_eq(lyr->items.v[lyr->items.len - 2U], o2);
+    expect_eq(lyr->items.v[lyr->items.len - 1U], o1);
+
+    editor_test_end();
+}
+
+
+// -----------------------------------------------------------------------------
+// 3. Universal Clipboard (Ctrl+C/X/V/D) & Save as Prefab Modal
+// -----------------------------------------------------------------------------
+
+static void t_editor_clipboard_and_save_prefab(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_prefab_modal_XXXXXX");
+    require(tmp.ok);
+
+    char root[PATH_MAX] = {0}, cfg[PATH_MAX] = {0}, cache[PATH_MAX] = {0};
+    char prefabs[PATH_MAX] = {0}, dir_obj[PATH_MAX] = {0}, crate_png[PATH_MAX] = {0};
+    test_join_path(root, sizeof(root), tmp.path, "root");
+    test_join_path(cfg, sizeof(cfg), tmp.path, "assets.cfg");
+    test_join_path(cache, sizeof(cache), tmp.path, "cache");
+    test_join_path(prefabs, sizeof(prefabs), tmp.path, "prefabs");
+    test_join_path(dir_obj, sizeof(dir_obj), root, "objects/props");
+    test_join_path(crate_png, sizeof(crate_png), dir_obj, "crate.png");
+    require(dir_create_all(make_str_cstr(dir_obj)));
+    require(dir_create_all(make_str_cstr(prefabs)));
+    obj_test_write_png_color(crate_png, 128, 128, make_rgba(150, 100, 70, 255));
+
+    editor_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(1280, 800),
+        .no_msaa = true,
+    });
+
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = make_str_cstr(cfg),
+        .cache_dir = make_str_cstr(cache),
+        .default_root = make_str_cstr(root),
+        .prefabs_dir = make_str_cstr(prefabs),
+    });
+    require_not_null(db);
+    require(assets_db_scan_sync(db));
+    session_set_assets_db(db);
+
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(8.0, 8.0));
+    chrome_workspace_set_tool(session_tool_select, true);
+    engine_step();
+
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    // Build mixed entities: Area, Wall + hosted Portal, Path, Group(2 Objects), Text.
+    struct map_area a = map_area_default();
+    struct map_curve rc = { .closed = true };
+    map_curve_push(&rc, make_pt(2.0, 2.0));
+    map_curve_push(&rc, make_pt(4.0, 2.0));
+    map_curve_push(&rc, make_pt(4.0, 4.0));
+    map_curve_push(&rc, make_pt(2.0, 4.0));
+    (void) map_area_add_ring(&a, &rc);
+    map_curve_free(&rc);
+    map_id aid = session_add_area(lvl->id, &a);
+    map_area_free(&a);
+
+    struct map_wall w = map_wall_default();
+    map_curve_push(&w.curve, make_pt(2.0, 6.0));
+    map_curve_push(&w.curve, make_pt(6.0, 6.0));
+    map_id wid = session_add_wall(lvl->active_layer, &w);
+    map_wall_free(&w);
+
+    struct map_portal ptl = map_portal_default();
+    ptl.host.id = wid;
+    ptl.host.seg.ix = 0;
+    ptl.host.seg.t = 0.5;
+    map_id pid_portal = session_add_portal(lvl->active_layer, &ptl);
+    map_portal_free(&ptl);
+
+    struct map_path p = map_path_default();
+    map_curve_push(&p.curve, make_pt(2.0, 8.0));
+    map_curve_push(&p.curve, make_pt(5.0, 8.0));
+    map_id pid_path = session_add_path(lvl->active_layer, &p);
+    map_path_free(&p);
+
+    map_id o1 = sel_test_add_obj(
+            lvl->active_layer, 3.0, 10.0, "Crate 1", "fs:default/objects/props/crate.png");
+    map_id o2 = sel_test_add_obj(
+            lvl->active_layer, 5.0, 10.0, "Crate 2", "fs:default/objects/props/crate.png");
+    map_id tid = sel_test_add_text(lvl->active_layer, 4.0, 11.5, "Guard Post");
+
+    const map_id grp_members[2] = { o1, o2 };
+    session_select_set(grp_members, 2);
+    map_id gid = session_group_selection(str_lit("Crates"), map_id_nil);
+    require(expect_ne(gid, map_id_nil));
+    engine_step();
+
+    // 1. Text-input focus guard: Ctrl+C/X/V/D while ui_input is focused must NOT mutate map.
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.search", ev_mods_nil);
+    tools_test_type_str("Crate");
+    expect(ui_focus_is_text_input());
+    editor_test_press_key('c', ev_mods_ctrl);
+    expect(!session_clipboard_has_data());
+    editor_test_press_key('d', ev_mods_ctrl);
+    expect_eq(lvl->objects.len, 2U);
+    editor_test_press_key('x', ev_mods_ctrl);
+    expect_eq(lvl->objects.len, 2U);
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    editor_test_press_key('a', ev_mods_ctrl);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.search", ev_mods_nil);
+    editor_test_press_key('a', ev_mods_ctrl);
+    editor_test_press_key(ev_key_backspace, ev_mods_nil);
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+
+    // 2. Universal Ctrl+C / Ctrl+V at snapped canvas cursor across all 6 entity classes.
+    const map_id all_sel[6] = { aid, wid, pid_portal, pid_path, gid, tid };
+    session_select_set(all_sel, 6);
+    engine_step();
+    editor_test_press_key('c', ev_mods_ctrl);
+    expect(session_clipboard_has_data());
+
+    ev_inject_mouse(editor_world_to_screen(make_pt(12.0, 10.0)), true);
+    engine_step();
+    editor_test_press_key('v', ev_mods_ctrl);
+    expect_eq(lvl->areas.len, 2U);
+    expect_eq(lvl->walls.len, 2U);
+    expect_eq(lvl->portals.len, 2U);
+    expect_eq(lvl->paths.len, 2U);
+    expect_eq(lvl->objects.len, 4U);
+    expect_eq(lvl->groups.len, 2U);
+    expect_eq(lvl->texts.len, 2U);
+    expect_eq(lvl->portals.v[1].host.id, lvl->walls.v[1].id);
+
+    // 3. Ctrl+D duplicates selection; Ctrl+X cuts and Ctrl+V pastes back.
+    session_select_set(&tid, 1);
+    engine_step();
+    editor_test_press_key('d', ev_mods_ctrl);
+    expect_eq(lvl->texts.len, 3U);
+    map_id dup_tid = lvl->texts.v[2].id;
+    expect_near(lvl->texts.v[2].pos.x, 4.5, 1e-9);
+
+    session_select_set(&dup_tid, 1);
+    engine_step();
+    editor_test_press_key('x', ev_mods_ctrl);
+    expect_eq(lvl->texts.len, 2U);
+    ev_inject_mouse(editor_world_to_screen(make_pt(11.0, 4.0)), true);
+    engine_step();
+    editor_test_press_key('v', ev_mods_ctrl);
+    expect_eq(lvl->texts.len, 3U);
+
+    // 4. Save as Prefab... modal -> writes into isolated temp prefabs_dir, encodes WebP thumb,
+    //    rescans assets_db, and stamps via Object (O) tool.
+    session_select_set(&gid, 1);
+    engine_step();
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.tab_inspector", ev_mods_nil);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.group_save_prefab", ev_mods_nil);
+
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("prefab_save_modal"))));
+    expect(ui_focus_is_text_input());
+    editor_test_press_key('a', ev_mods_ctrl);
+    tools_test_type_str("Guard Post");
+
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "prefab_tags", ev_mods_nil);
+    tools_test_type_str("tavern, wood");
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "prefab_save_ok", ev_mods_nil);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("prefab_save_modal"))));
+
+    char saved_path[PATH_MAX] = {0};
+    test_join_path(saved_path, sizeof(saved_path), prefabs, "guard_post.prefab");
+    require(expect(file_exists(make_str_cstr(saved_path))));
+
+    locus_cleanup(strbuf_free) struct strbuf prefab_src = {0};
+    require(file_read_all(make_str_cstr(saved_path), 1U << 20, &prefab_src));
+    locus_cleanup(arr_cleanup) u8_arr webp = {0};
+    expect(map_prefab_read_thumb_mem(str_lit("guard_post"), strbuf_str(&prefab_src), &webp));
+    expect_gt(webp.len, 0U);
+
+    asset_id pid_prefab = assets_uri_id(str_lit("prefab:guard_post"));
+    struct assets_info pinfo = {0};
+    require(expect(assets_db_info(db, pid_prefab, &pinfo)));
+    expect_eq(pinfo.kind, asset_kind_prefab);
+    expect(str_eq(pinfo.name, str_lit("Guard Post")));
+    expect(assets_db_has_tag(db, pid_prefab, str_lit("tavern")));
+    expect(assets_db_has_tag(db, pid_prefab, str_lit("wood")));
+
+    chrome_workspace_set_tool(session_tool_object, true);
+    session_set_selected_asset(pid_prefab);
+    engine_step();
+    size_t grps_before = lvl->groups.len;
+    size_t objs_before = lvl->objects.len;
+    tools_test_click_pos(editor_world_to_screen(make_pt(10.0, 8.0)), ev_mods_nil, 1);
+    expect_eq(lvl->groups.len, grps_before + 1U);
+    expect_eq(lvl->objects.len, objs_before + 2U);
+
+    editor_test_check_stderr(test_loc_here());
+    editor_test_headless_end();
+}

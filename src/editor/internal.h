@@ -185,6 +185,7 @@ struct pos editor_world_to_screen(struct pt world);
 
 bool editor_right_clicked(void);
 bool editor_left_released(void);
+bool editor_text_editing(void);
 bool editor_effective_snap(void);
 struct editor_snap_pt editor_snap_curve_pt(
         const struct map *m,

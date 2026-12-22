@@ -225,6 +225,12 @@ uint32_t assets_db_gen(const struct assets_db *db)
     return db->gen;
 }
 
+struct str assets_db_prefabs_dir(const struct assets_db *db)
+{
+    assert(db);
+    return strbuf_str(&db->paths.prefabs);
+}
+
 void assets_db_scan_async(struct assets_db *db)
 {
     assert(db);

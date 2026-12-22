@@ -279,6 +279,41 @@ static void chrome_debug_dump_entities(
                 strbuf_cstr(&ptl->asset.uri), ptl->asset.w, ptl->asset.h);
     }
 
+    for (size_t i = 0; i < lvl->objects.len; ++i) {
+        const struct map_object *o = &lvl->objects.v[i];
+        rgba_fmt_hex(o->tint, &hex);
+        strbuf_fmt(out,
+                "object id=0x%llx layer=0x%llx group=0x%llx pos=(%.4f,%.4f) "
+                "angle=%.4f scale=%.3f flip=(%d,%d) tint=%s asset=\"%s\" (%ux%u)\n",
+                (unsigned long long) o->id, (unsigned long long) o->layer_id,
+                (unsigned long long) o->group_id, o->pos.x, o->pos.y,
+                o->angle, o->scale, (int) o->flip.x, (int) o->flip.y,
+                strbuf_cstr(&hex), strbuf_cstr(&o->asset.uri), o->asset.w, o->asset.h);
+    }
+
+    for (size_t i = 0; i < lvl->texts.len; ++i) {
+        const struct map_text *t = &lvl->texts.v[i];
+        rgba_fmt_hex(t->color, &hex);
+        strbuf_fmt(out,
+                "text id=0x%llx layer=0x%llx group=0x%llx pos=(%.4f,%.4f) "
+                "angle=%.4f size=%.3f align=%.*s color=%s body=\"%.*s\"\n",
+                (unsigned long long) t->id, (unsigned long long) t->layer_id,
+                (unsigned long long) t->group_id, t->pos.x, t->pos.y,
+                t->angle, t->font.size, str_fmt(map_text_align_str(t->font.align)),
+                strbuf_cstr(&hex), str_fmt(str_head(strbuf_str(&t->text), 48)));
+    }
+
+    for (size_t i = 0; i < lvl->groups.len; ++i) {
+        const struct map_group *g = &lvl->groups.v[i];
+        strbuf_fmt(out,
+                "group id=0x%llx parent=0x%llx name=\"%s\" members=[",
+                (unsigned long long) g->id, (unsigned long long) g->group_id,
+                strbuf_cstr(&g->name));
+        for (size_t mi = 0; mi < g->members.len; ++mi)
+            strbuf_fmt(out, "%s0x%llx", mi ? "," : "", (unsigned long long) g->members.v[mi]);
+        strbuf_append(out, str_lit("]\n"));
+    }
+
     chrome_debug_dump_areas(out, lvl, &hex);
 }
 
@@ -403,12 +438,14 @@ static void chrome_workspace_debug_dump(void)
     if (lvl) {
         strbuf_fmt(&out,
                 "level: id=0x%llx name=\"%s\" active_layer=0x%llx "
-                "bg=\"%s\" (%ux%u scale=%.2f blur=%d) layers=%zu paths=%zu walls=%zu portals=%zu areas=%zu\n",
+                "bg=\"%s\" (%ux%u scale=%.2f blur=%d) layers=%zu paths=%zu walls=%zu "
+                "portals=%zu objects=%zu texts=%zu groups=%zu areas=%zu\n",
                 (unsigned long long) lvl->id, strbuf_cstr(&lvl->name),
                 (unsigned long long) lvl->active_layer,
                 strbuf_cstr(&lvl->bg.asset.uri), lvl->bg.asset.w, lvl->bg.asset.h,
                 lvl->bg.scale, (int) lvl->bg.blur_below,
-                lvl->layers.len, lvl->paths.len, lvl->walls.len, lvl->portals.len, lvl->areas.len);
+                lvl->layers.len, lvl->paths.len, lvl->walls.len, lvl->portals.len,
+                lvl->objects.len, lvl->texts.len, lvl->groups.len, lvl->areas.len);
 
         for (size_t i = 0; i < lvl->layers.len; ++i) {
             const struct map_layer *ly = &lvl->layers.v[i];

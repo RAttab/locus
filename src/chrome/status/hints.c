@@ -178,6 +178,11 @@ static size_t chrome_status_collect_hints(struct chrome_status_hint_item *out, b
         if (n_items > 0) return n_items;
     }
 
+    if (ui_scope_is_active(chrome_scope_editor_group_edit)) {
+        chrome_status_hint_push_cmd(chrome_cmd_group_edit_hint, out, &n_items);
+        if (n_items > 0) return n_items;
+    }
+
     ui_cmd_t cmds[chrome_status_hint_cap] = {0};
     size_t n_cmds = ui_cmd_active_hints(cmds, array_len(cmds));
     bool hide_area_hints = (session_tool() == session_tool_select && !chrome_workspace_area_bool());

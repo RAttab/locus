@@ -20,6 +20,11 @@ bool editor_right_clicked(void)
     return editor_active && editor_active->short_right_click;
 }
 
+bool editor_text_editing(void)
+{
+    return false;
+}
+
 void editor_set_curve_edit_target(map_id id, uint32_t ring_id)
 {
     if (editor_active) {
@@ -184,7 +189,7 @@ static void editor_view_sync(void *state, uint32_t dirty)
     if (tool_closed) fwd |= session_topic_levels | session_topic_layers;
     bool run_sync = (ed->active_tool != session_tool_select && (dirty & fwd))
         || (ed->active_tool == session_tool_select && tool_closed
-            && (dirty & (session_topic_levels | session_topic_layers)));
+            && (dirty & (session_topic_levels | session_topic_layers | session_topic_entities)));
     if (run_sync)
     {
         struct editor_tool_slot *slot = editor_active_slot(ed);
@@ -405,6 +410,17 @@ bool editor_entity_unlocked(const struct map *m, map_id id)
                 return true;
         }
         return false;
+    }
+    if (map_id_kind(id) == map_kind_group) {
+        if (map_entity_level_id(m, id) != m->active_level || !map_group_get_c(m, id))
+            return false;
+        locus_cleanup(arr_cleanup) map_id_arr leaves = {0};
+        map_group_collect_leaves(m, id, &leaves);
+        for (size_t i = 0; i < leaves.len; ++i) {
+            if (!editor_layer_unlocked_visible(m, map_entity_layer_id(m, leaves.v[i]), false))
+                return false;
+        }
+        return true;
     }
     return editor_layer_unlocked_visible(m, map_entity_layer_id(m, id), false);
 }

@@ -133,6 +133,7 @@ struct str assets_db_tag_at(const struct assets_db *, size_t ix);
 // -----------------------------------------------------------------------------
 
 const struct assets_cfg *assets_db_cfg(const struct assets_db *);
+struct str assets_db_prefabs_dir(const struct assets_db *);
 struct str assets_db_find_root_by_path(const struct assets_db *, struct str path);
 bool assets_db_add_root(struct assets_db *, struct str path, enum asset_kind default_kind);
 bool assets_db_remove_root(struct assets_db *, struct str id);

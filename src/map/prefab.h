@@ -11,6 +11,7 @@
 // -----------------------------------------------------------------------------
 
 constexpr uint32_t map_prefab_version = 1;
+constexpr uint32_t map_prefab_thumb_px = 256;
 constexpr size_t map_prefab_max_bytes = 16U << 20;
 
 struct map_prefab_meta

@@ -44,12 +44,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Objects — Objects, Groups, Prefabs, Clipboard & Text
 
-- **`[neon]` `Select` (`V`) OBB gizmo, Group Edit, Prefab Save, Z-Order & Copy/Cut/Paste/Duplicate (`editor`, `chrome`)**:
-  - Implement `src/editor/tools/select_gizmo.c` (4-corner uniform scale + top rotation
-    stem for Objects/Groups/Text/freestanding Portals), `prefab_modal.c` (offscreen
-    `256×256` WebP thumb capture), Group Edit isolation (`editor.group_edit`), `Items`
-    tree `Groups` hierarchy, `Ctrl+G`/`Ctrl+Shift+G`, `]`/`[`/`Ctrl+]`/`Ctrl+[`, and
-    universal `Ctrl+C`/`X`/`V`/`D` clipboard across all entity kinds, with tests.
 - **`[neon]` `Text` (`T`) tool, inline on-canvas editing & visual stress corpus (`editor`, `chrome`)**:
   - Implement `src/editor/tools/text.c` and `text_edit.c` (family/style pickers, size,
     rotation, alignment, color, SDF halo, optional box, inline on-canvas typing/caret/
