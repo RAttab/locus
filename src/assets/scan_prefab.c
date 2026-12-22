@@ -34,9 +34,10 @@ static struct reader *scan_prefab_open_mem(
     strbuf_clear(nbuf);
     if (name.len) strbuf_set(nbuf, name);
 
-    struct reader *in = config_read_mem(
-            cfg, nbuf->len ? strbuf_cstr(nbuf) : "<prefab>", src.str, src.len);
+    const char *cname = nbuf->len ? strbuf_cstr(nbuf) : "<prefab>";
+    struct reader *in = config_read_mem(cfg, cname, src.str, src.len);
     if (!in) return nullptr;
+    token_init_err(&in->tok, cname, src.str, src.len, nullptr, nullptr);
 
     struct str root = {0};
     if (!reader_next_form(in, &root) || !str_eq(root, str_lit("prefab")))
@@ -151,6 +152,7 @@ static bool assets_prefab_read_thumb_mem(
         else if (str_eq(key, str_lit("thumb"))) {
             locus_cleanup(strbuf_free) struct strbuf b64 = {0};
             if (!reader_str(in, &b64) || !reader_close(in)) return false;
+            arr_clear(&webp);
             if (!strbuf_empty(&b64) && !b64_decode(strbuf_str(&b64), &webp))
                 return false;
         }
@@ -175,7 +177,7 @@ static uint32_t scan_prefab_dim_px(double cells)
 {
     if (!isfinite(cells) || cells <= 0.0) return 1U;
     double px = cells * 256.0;
-    if (px >= 32768.0) return 32768U;
+    if (px >= (double) image_dim_max) return image_dim_max;
     long r = lround(px);
-    return (uint32_t) locus_bound(r, 1L, 32768L);
+    return (uint32_t) locus_bound(r, 1L, (long) image_dim_max);
 }

@@ -10,7 +10,9 @@
 
 static bool session_pick_targets_valid(void)
 {
-    if (sess.assets.pick.kind == session_pick_nil) return true;
+    if (sess.assets.pick.kind == session_pick_nil ||
+        sess.assets.pick.kind == session_pick_stamp_set)
+        return true;
     if (sess.assets.pick.kind == session_pick_level_bg) {
         return map_level_c(sess.map, sess.assets.pick.level_id) != nullptr
             && sess.map->active_level == sess.assets.pick.level_id;

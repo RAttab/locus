@@ -231,6 +231,7 @@ struct session_xform_snap
 struct session_xform_item
 {
     map_id id;
+    bool scale_host_offset;
     struct session_xform_snap prev, next;
 };
 
@@ -310,14 +311,14 @@ static bool session_xform_snap_apply(
 }
 
 static bool session_xform_scale_hosted_portal(
-        struct map *m, map_id id, double scale_factor)
+        struct map *m, map_id id, double scale_factor, bool scale_offset)
 {
     struct map_portal *ptl = map_portal_get(m, id);
     if (!ptl || ptl->host.id == map_id_nil) return false;
     if (scale_factor == 1.0) return true;
 
     double ns = ptl->scale * scale_factor;
-    double noff = ptl->host.offset * scale_factor;
+    double noff = scale_offset ? (ptl->host.offset * scale_factor) : ptl->host.offset;
     if (!f64_is_pos(ns) || !isfinite(noff)) return false;
 
     struct map_portal probe = map_portal_clone(ptl);
@@ -345,7 +346,8 @@ static bool session_xform_first_apply(struct session_hist_xform *c, struct map *
         if (map_id_kind(id) == map_kind_portal &&
             c->items.v[done].prev.portal.host.id != map_id_nil)
         {
-            ok = session_xform_scale_hosted_portal(m, id, c->scale_factor);
+            ok = session_xform_scale_hosted_portal(
+                    m, id, c->scale_factor, c->items.v[done].scale_host_offset);
         }
         else {
             ok = map_entity_transform(m, id, c->pivot, c->d_angle, c->scale_factor);
@@ -453,6 +455,7 @@ bool session_transform_entities(
 
     for (size_t i = 0; i < len; ++i) {
         if (map_entity_kind(sess.map, ids[i]) == map_kind_group) {
+            if (session_entity_locked(ids[i])) continue;
             map_group_collect_leaves(sess.map, ids[i], &leaves);
             for (size_t j = 0; j < leaves.len; ++j)
                 session_xform_collect_leaf(&seen, leaves.v[j], &non_portals, &portals);
@@ -485,6 +488,8 @@ bool session_transform_entities(
             session_hist_xform_free(c);
             return false;
         }
+        it.scale_host_offset = it.prev.portal.host.id != map_id_nil
+            && htable_get(&seen, it.prev.portal.host.id).ok;
         arr_push(&c->items, it);
     }
 
@@ -605,6 +610,7 @@ bool session_reorder_entities(
 
     for (size_t i = 0; i < len; ++i) {
         if (map_entity_kind(sess.map, ids[i]) == map_kind_group) {
+            if (session_entity_locked(ids[i])) continue;
             map_group_collect_leaves(sess.map, ids[i], &leaves);
             for (size_t j = 0; j < leaves.len; ++j)
                 session_zorder_push_leaf(&seen, &buckets, leaves.v[j]);

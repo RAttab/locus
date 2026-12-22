@@ -215,6 +215,5 @@ void session_sync_text_dim(map_id id, double w, double h)
 
     t->cached_dim.w = w;
     t->cached_dim.h = h;
-    if (map_entity_sync_spatial(sess.map, id))
-        session_emit(session_topic_entities);
+    (void) map_entity_sync_spatial(sess.map, id);
 }

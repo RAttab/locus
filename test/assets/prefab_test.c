@@ -229,7 +229,7 @@ static void t_prefab_db_thumb_query_rescan_delete(void)
     prefab_test_write(
             test_loc_here(), strbuf_str(&prefabs_dir), "altar.prefab",
             "Emerald Altar", "\"temple\" \"jade\"", 3.0, 2.0, &webp_green);
-    assets_db_rescan_prefabs(db);
+    require(assets_db_rescan_prefabs(db));
 
     require(assets_db_info(db, id_altar, &info));
     expect(str_eq(info.name, str_lit("Emerald Altar")));
@@ -259,6 +259,161 @@ static void t_prefab_db_thumb_query_rescan_delete(void)
     expect_eq(assets_db_result_id(&res, 0), id_nothumb);
 }
 
+static void t_prefab_rescan_same_size_recreate_and_corrupt(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_prefab_reg_XXXXXX");
+    require(dir.ok);
+
+    struct str tmp = make_str_cstr(dir.path);
+    locus_cleanup(strbuf_free) struct strbuf cfg_path = {0};
+    locus_cleanup(strbuf_free) struct strbuf cache_dir = {0};
+    locus_cleanup(strbuf_free) struct strbuf prefabs_dir = {0};
+    path_join(&cfg_path, tmp, str_lit("assets.cfg"));
+    path_join(&cache_dir, tmp, str_lit("cache"));
+    path_join(&prefabs_dir, tmp, str_lit("prefabs"));
+    require(dir_create_all(strbuf_str(&prefabs_dir)));
+
+    locus_cleanup(image_buf_free) struct image_buf webp_red =
+            cache_encode_solid(32, 32, make_rgba(220, 30, 30, 255), image_format_webp);
+    locus_cleanup(image_buf_free) struct image_buf webp_green =
+            cache_encode_solid(32, 32, make_rgba(30, 210, 40, 255), image_format_webp);
+    require(webp_red.data && webp_green.data);
+
+    locus_cleanup(cache_db_cleanup) struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = strbuf_str(&cfg_path),
+        .cache_dir = strbuf_str(&cache_dir),
+        .prefabs_dir = strbuf_str(&prefabs_dir),
+        .no_default_root = true,
+    });
+    require_not_null(db);
+
+    // 1. Same-size & same-mtime overwrite refreshes name/dim/tags via rescan_prefabs().
+    prefab_test_write(
+            test_loc_here(), strbuf_str(&prefabs_dir), "box.prefab",
+            "Box Alpha", "\"alpha\"", 2.0, 2.0, nullptr);
+    locus_cleanup(strbuf_free) struct strbuf box_path = {0};
+    path_join(&box_path, strbuf_str(&prefabs_dir), str_lit("box.prefab"));
+    struct stat st_first = {0};
+    require(expect_eq(stat(strbuf_cstr(&box_path), &st_first), 0));
+
+    require(assets_db_scan_sync(db));
+    asset_id id_box = assets_uri_id(str_lit("prefab:box"));
+    struct assets_info info = {0};
+    require(assets_db_info(db, id_box, &info));
+    expect(str_eq(info.name, str_lit("Box Alpha")));
+    expect_eq(info.w, 512U);
+    expect(assets_db_has_tag(db, id_box, str_lit("alpha")));
+
+    prefab_test_write(
+            test_loc_here(), strbuf_str(&prefabs_dir), "box.prefab",
+            "Box Omega", "\"omega\"", 3.0, 3.0, nullptr);
+    struct stat st_second = {0};
+    require(expect_eq(stat(strbuf_cstr(&box_path), &st_second), 0));
+    expect_eq(st_second.st_size, st_first.st_size);
+    struct timespec times[2] = { st_first.st_atim, st_first.st_mtim };
+    require(expect_eq(utimensat(AT_FDCWD, strbuf_cstr(&box_path), times, 0), 0));
+
+    require(assets_db_rescan_prefabs(db));
+    require(assets_db_info(db, id_box, &info));
+    expect(str_eq(info.name, str_lit("Box Omega")));
+    expect_eq(info.w, 768U);
+    expect_eq(info.h, 768U);
+    expect(assets_db_has_tag(db, id_box, str_lit("omega")));
+    expect(!assets_db_has_tag(db, id_box, str_lit("alpha")));
+
+    // 2. External delete -> scan -> recreate same slug -> rescan evicts orphaned disk thumb.
+    prefab_test_write(
+            test_loc_here(), strbuf_str(&prefabs_dir), "recreate.prefab",
+            "Recreated", "\"test\"", 1.0, 1.0, &webp_red);
+    require(assets_db_scan_sync(db));
+    asset_id id_rec = assets_uri_id(str_lit("prefab:recreate"));
+
+    locus_cleanup(image_free) struct image thumb = {0};
+    require(assets_db_decode_thumb_sync(db, id_rec, &thumb));
+    expect_gt(thumb.px[0].r, 180U);
+    expect_lt(thumb.px[0].g, 80U);
+    struct assets_tex tex = cache_wait_tex(db, id_rec, false, 1U);
+    expect_ne(tex.tex, 0U);
+
+    locus_cleanup(strbuf_free) struct strbuf rec_path = {0};
+    path_join(&rec_path, strbuf_str(&prefabs_dir), str_lit("recreate.prefab"));
+    require(file_remove(strbuf_str(&rec_path)));
+    require(assets_db_scan_sync(db));
+    expect(!assets_db_info(db, id_rec, &info));
+
+    prefab_test_write(
+            test_loc_here(), strbuf_str(&prefabs_dir), "recreate.prefab",
+            "Recreated", "\"test\"", 1.0, 1.0, &webp_green);
+    require(assets_db_rescan_prefabs(db));
+
+    image_free(&thumb);
+    require(assets_db_decode_thumb_sync(db, id_rec, &thumb));
+    expect_gt(thumb.px[0].g, 170U);
+    expect_lt(thumb.px[0].r, 80U);
+    tex = cache_wait_tex(db, id_rec, false, 2U);
+    expect_ne(tex.tex, 0U);
+
+    // 3. Corrupt .prefab cases & second empty (thumb "") fail silently with zero stderr.
+    locus_cleanup(strbuf_free) struct strbuf b64_red = {0};
+    b64_encode(webp_red.data, webp_red.len, &b64_red);
+
+    locus_cleanup(strbuf_free) struct strbuf dbl_thumb = {0};
+    strbuf_fmt(&dbl_thumb,
+            "(prefab (version 1) (name \"Dbl\") (dim 1.0 1.0)"
+            " (thumb \"%.*s\") (thumb \"\"))",
+            str_fmt(strbuf_str(&b64_red)));
+
+    static const char nul_name[] = "(prefab (version 1) (name \"Bad\0Name\") (dim 1.0 1.0))";
+    static const char nul_tag[] =
+        "(prefab (version 1) (name \"NulTag\") (tags \"ok\" \"ba\0d\") (dim 1.0 1.0))";
+
+    struct { const char *file; const char *data; size_t len; } cases[] = {
+        { "bad_b64.prefab", "(prefab (version 1) (name \"BadB64\") (dim 1.0 1.0) (thumb \"!!!bad!!!\"))", 0 },
+        { "dbl_thumb.prefab", strbuf_cstr(&dbl_thumb), dbl_thumb.len },
+        { "neg_dim.prefab", "(prefab (version 1) (name \"Neg\") (dim -1.0 2.0))", 0 },
+        { "nan_dim.prefab", "(prefab (version 1) (name \"Nan\") (dim nan 2.0))", 0 },
+        { "inf_dim.prefab", "(prefab (version 1) (name \"Inf\") (dim 1.0 inf))", 0 },
+        { "nul_name.prefab", nul_name, sizeof(nul_name) - 1U },
+        { "nul_tag.prefab", nul_tag, sizeof(nul_tag) - 1U },
+        { "trunc.prefab", "(prefab (version 1) (name \"Trunc\") (dim 1.0", 0 },
+        { "trail.prefab", "(prefab (version 1) (name \"Trail\") (dim 1.0 1.0)) extra", 0 },
+        { "bad_esc.prefab", "(prefab (version 1) (name \"\\q\") (dim 1.0 1.0))", 0 },
+    };
+
+    for (size_t i = 0; i < array_len(cases); ++i) {
+        locus_cleanup(strbuf_free) struct strbuf p = {0};
+        path_join(&p, strbuf_str(&prefabs_dir), make_str_cstr(cases[i].file));
+        size_t len = cases[i].len ? cases[i].len : strlen(cases[i].data);
+        test_write_file(test_loc_here(), strbuf_cstr(&p), cases[i].data, len);
+    }
+
+    char err[256] = {0};
+    test_stderr_clear();
+    require(assets_db_rescan_prefabs(db));
+
+    expect(!assets_db_info(db, assets_uri_id(str_lit("prefab:neg_dim")), &info));
+    expect(!assets_db_info(db, assets_uri_id(str_lit("prefab:nan_dim")), &info));
+    expect(!assets_db_info(db, assets_uri_id(str_lit("prefab:inf_dim")), &info));
+    expect(!assets_db_info(db, assets_uri_id(str_lit("prefab:nul_name")), &info));
+    expect(!assets_db_info(db, assets_uri_id(str_lit("prefab:trunc")), &info));
+    expect(!assets_db_info(db, assets_uri_id(str_lit("prefab:trail")), &info));
+    expect(!assets_db_info(db, assets_uri_id(str_lit("prefab:bad_esc")), &info));
+
+    asset_id id_nultag = assets_uri_id(str_lit("prefab:nul_tag"));
+    require(assets_db_info(db, id_nultag, &info));
+    expect(assets_db_has_tag(db, id_nultag, str_lit("ok")));
+    struct str tag_out[4] = {0};
+    expect_eq(assets_db_asset_tags(db, id_nultag, tag_out, 4, nullptr), 1U);
+
+    image_free(&thumb);
+    expect(!assets_db_decode_thumb_sync(db, assets_uri_id(str_lit("prefab:bad_b64")), &thumb));
+    expect(!assets_db_decode_thumb_sync(db, assets_uri_id(str_lit("prefab:dbl_thumb")), &thumb));
+    expect_eq(cache_wait_tex(db, assets_uri_id(str_lit("prefab:bad_b64")), false, 3U).tex, 0U);
+    expect_eq(cache_wait_tex(db, assets_uri_id(str_lit("prefab:dbl_thumb")), false, 4U).tex, 0U);
+    expect_eq(test_stderr_read(err, sizeof(err)), 0U);
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -267,4 +422,5 @@ static void t_prefab_db_thumb_query_rescan_delete(void)
 static const struct test_case prefab_tests[] = {
     test_case(prefab_scan_and_incremental),
     test_case(prefab_db_thumb_query_rescan_delete),
+    test_case(prefab_rescan_same_size_recreate_and_corrupt),
 };

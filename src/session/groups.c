@@ -75,14 +75,43 @@ static map_id session_push_add_group(
     return c->id;
 }
 
+static bool session_group_entity_in_set(const struct htable *set, map_id entity_id)
+{
+    if (htable_get(set, entity_id).ok) return true;
+    for (map_id cur = map_entity_group_id(sess.map, entity_id);
+         cur != map_id_nil;
+         cur = map_entity_group_id(sess.map, cur))
+    {
+        if (htable_get(set, cur).ok) return true;
+    }
+    return false;
+}
+
 static bool session_group_wall_in_set(
         const struct htable *set, map_id wall_id, map_id parent_group_id)
 {
-    if (htable_get(set, wall_id).ok) return true;
+    if (session_group_entity_in_set(set, wall_id)) return true;
     const struct map_wall *hw = map_wall_get_c(sess.map, wall_id);
     if (!hw || hw->group_id == map_id_nil) return false;
     return hw->group_id == parent_group_id ||
         map_entity_in_group(sess.map, parent_group_id, hw->group_id);
+}
+
+static bool session_group_wall_movable(
+        const struct htable *set, map_id wall_id, map_id parent_group_id)
+{
+    locus_cleanup(arr_cleanup) map_portal_ref_arr hosted = {0};
+    map_wall_portals_collect(sess.map, wall_id, &hosted);
+    for (size_t j = 0; j < hosted.len; ++j) {
+        const struct map_portal *ptl = hosted.v[j];
+        if (ptl->group_id == map_id_nil || ptl->group_id == parent_group_id)
+            continue;
+        if (parent_group_id != map_id_nil &&
+            map_entity_in_group(sess.map, parent_group_id, ptl->group_id))
+            continue;
+        if (!session_group_entity_in_set(set, ptl->id)) return false;
+    }
+    return true;
 }
 
 map_id session_group_selection(struct str name, map_id parent_group_id)
@@ -106,6 +135,20 @@ map_id session_group_selection(struct str name, map_id parent_group_id)
         if (map_entity_group_id(sess.map, id) != parent_group_id) continue;
         if (htable_put(&in_batch, id, 1).ok) arr_push(&raw, id);
     }
+
+    // Reject walls hosting portals in descendant groups not moving into the new group.
+    size_t write_ix = 0;
+    for (size_t i = 0; i < raw.len; ++i) {
+        map_id id = raw.v[i];
+        if (map_id_kind(id) == map_kind_wall &&
+            !session_group_wall_movable(&in_batch, id, parent_group_id))
+        {
+            (void) htable_del(&in_batch, id);
+            continue;
+        }
+        raw.v[write_ix++] = id;
+    }
+    raw.len = write_ix;
 
     // Hosted portals follow their host walls into the new group.
     locus_cleanup(arr_cleanup) map_portal_ref_arr hosted = {0};

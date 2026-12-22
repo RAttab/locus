@@ -119,7 +119,8 @@ static void editor_prefab_modal_submit(struct editor_prefab_modal *pm)
         return;
     }
 
-    if (db) assets_db_rescan_prefabs(db);
+    if (db && !assets_db_rescan_prefabs(db))
+        chrome_log(st_warn, "Saved prefab, but failed to refresh asset catalog");
     ui_modal_close(&pm->modal);
     chrome_log(st_info, "Saved prefab \"%.*s\"", str_fmt(name));
 }

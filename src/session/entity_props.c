@@ -27,12 +27,14 @@ static bool session_apply_path_snap(struct map *m, map_id id, const struct map_p
     if (!dst) return false;
     map_id saved_id = dst->id;
     map_id saved_layer = dst->layer_id;
+    map_id saved_group = dst->group_id;
     bvh_node saved_node = dst->spatial_node;
 
     map_path_free(dst);
     *dst = map_path_clone(src);
     dst->id = saved_id;
     dst->layer_id = saved_layer;
+    dst->group_id = saved_group;
     dst->spatial_node = saved_node;
     return map_entity_sync_spatial(m, id);
 }
@@ -43,12 +45,14 @@ static bool session_apply_wall_snap(struct map *m, map_id id, const struct map_w
     if (!dst) return false;
     map_id saved_id = dst->id;
     map_id saved_layer = dst->layer_id;
+    map_id saved_group = dst->group_id;
     bvh_node saved_node = dst->spatial_node;
 
     map_wall_free(dst);
     *dst = map_wall_clone(src);
     dst->id = saved_id;
     dst->layer_id = saved_layer;
+    dst->group_id = saved_group;
     dst->spatial_node = saved_node;
     return map_entity_sync_spatial(m, id);
 }
@@ -59,10 +63,12 @@ static bool session_apply_portal_snap(struct map *m, map_id id, const struct map
     if (!dst) return false;
     if (dst->host.id == src->host.id && dst->layer_id == src->layer_id) {
         map_id saved_id = dst->id;
+        map_id saved_group = dst->group_id;
         bvh_node saved_node = dst->spatial_node;
         map_portal_free(dst);
         *dst = map_portal_clone(src);
         dst->id = saved_id;
+        dst->group_id = saved_group;
         dst->spatial_node = saved_node;
         return map_entity_sync_spatial(m, id);
     }
@@ -70,6 +76,7 @@ static bool session_apply_portal_snap(struct map *m, map_id id, const struct map
     struct map_portal saved = map_portal_clone(dst);
     struct map_portal copy = map_portal_clone(src);
     copy.id = id;
+    copy.group_id = dst->group_id;
     bool ok = false;
     if (map_del_entity(m, id)) {
         ok = map_restore_portal(m, &copy);
@@ -225,7 +232,9 @@ static bool session_push_paths_props(
         const struct map_path *cur = map_path_get_c(sess.map, ids[i]);
         if (!cur || !htable_put(&seen, ids[i], 1).ok) return false;
         if (!map_path_valid(&vals[i]) || !bbox_valid(map_path_bounds(&vals[i]))) return false;
-        if (!map_path_eq(cur, &vals[i])) any_changed = true;
+        struct map_path probe = vals[i];
+        probe.group_id = cur->group_id;
+        if (!map_path_eq(cur, &probe)) any_changed = true;
     }
     if (!any_changed) return true;
 
@@ -241,6 +250,7 @@ static bool session_push_paths_props(
         c->next.paths[i] = map_path_clone(&vals[i]);
         c->next.paths[i].id = c->prev.paths[i].id;
         c->next.paths[i].layer_id = c->prev.paths[i].layer_id;
+        c->next.paths[i].group_id = c->prev.paths[i].group_id;
         c->next.paths[i].spatial_node = c->prev.paths[i].spatial_node;
     }
 
@@ -272,7 +282,9 @@ static bool session_push_walls_props(
         for (size_t j = 0; j < anchored.len; ++j) {
             if (anchored.v[j]->host.seg.ix >= segs) return false;
         }
-        if (!map_wall_eq(cur, &vals[i])) any_changed = true;
+        struct map_wall probe = vals[i];
+        probe.group_id = cur->group_id;
+        if (!map_wall_eq(cur, &probe)) any_changed = true;
     }
     if (!any_changed) return true;
 
@@ -288,6 +300,7 @@ static bool session_push_walls_props(
         c->next.walls[i] = map_wall_clone(&vals[i]);
         c->next.walls[i].id = c->prev.walls[i].id;
         c->next.walls[i].layer_id = c->prev.walls[i].layer_id;
+        c->next.walls[i].group_id = c->prev.walls[i].group_id;
         c->next.walls[i].spatial_node = c->prev.walls[i].spatial_node;
     }
 
@@ -308,6 +321,7 @@ static bool session_validate_portal_prop(
     if (!map_layer_c(sess.map, cur->layer_id, &cur_lvl)) return false;
 
     struct map_portal probe = *val;
+    probe.group_id = cur->group_id;
     struct map_wall host_tmp = {0};
     const struct map_wall *host = nullptr;
     if (probe.host.id != map_id_nil) {
@@ -355,6 +369,7 @@ static bool session_push_portals_props(
         c->prev.portals[i] = map_portal_clone(map_portal_get_c(sess.map, ids[i]));
         c->next.portals[i] = map_portal_clone(&vals[i]);
         c->next.portals[i].id = c->prev.portals[i].id;
+        c->next.portals[i].group_id = c->prev.portals[i].group_id;
         c->next.portals[i].spatial_node = c->prev.portals[i].spatial_node;
         if (c->next.portals[i].host.id != map_id_nil) {
             c->next.portals[i].layer_id =

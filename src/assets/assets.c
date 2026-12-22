@@ -254,12 +254,12 @@ void assets_db_scan_async(struct assets_db *db)
     job->worker = worker_spawn(assets_scan_worker, job);
 }
 
-bool assets_db_scan_sync(struct assets_db *db)
+static bool assets_db_scan_sync_with(struct assets_db *db, bool force_prefabs)
 {
     assert(db);
     assets_db_cancel_scan(db);
 
-    struct assets_scan_ctx ctx = {0};
+    struct assets_scan_ctx ctx = { .force_prefabs = force_prefabs };
     locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b = {0};
     const struct assets_catalog *prev = db->catalog.entries.len ? &db->catalog : nullptr;
 
@@ -280,15 +280,27 @@ bool assets_db_scan_sync(struct assets_db *db)
     return true;
 }
 
-void assets_db_rescan_prefabs(struct assets_db *db)
+bool assets_db_scan_sync(struct assets_db *db)
 {
-    assert(db);
+    return assets_db_scan_sync_with(db, false);
+}
+
+static void assets_db_evict_prefabs(struct assets_db *db)
+{
     for (uint32_t i = 0; i < db->catalog.entries.len; ++i) {
         const struct assets_entry_rec *e = &db->catalog.entries.v[i];
         if (e->kind == asset_kind_prefab)
             assets_cache_evict_id(&db->cache, e->id);
     }
-    (void) assets_db_scan_sync(db);
+}
+
+bool assets_db_rescan_prefabs(struct assets_db *db)
+{
+    assert(db);
+    assets_db_evict_prefabs(db);
+    if (!assets_db_scan_sync_with(db, true)) return false;
+    assets_db_evict_prefabs(db);
+    return true;
 }
 
 bool assets_db_delete_prefab(struct assets_db *db, asset_id id)
@@ -301,8 +313,17 @@ bool assets_db_delete_prefab(struct assets_db *db, asset_id id)
 
     locus_cleanup(strbuf_free) struct strbuf disk_path =
         strbuf_from(assets_catalog_str(&db->catalog, e->disk_path));
+    if (!path_has_ext(strbuf_str(&disk_path), str_lit("prefab"))) return false;
+
+    locus_cleanup(strbuf_free) struct strbuf real_prefabs = {0};
+    locus_cleanup(strbuf_free) struct strbuf real_disk = {0};
+    if (!path_realpath(&real_prefabs, strbuf_str(&db->paths.prefabs)) ||
+        !path_realpath(&real_disk, strbuf_str(&disk_path)))
+        return false;
+    if (!path_has_ext(strbuf_str(&real_disk), str_lit("prefab"))) return false;
+
     locus_cleanup(strbuf_free) struct strbuf rel = {0};
-    if (!path_rel(&rel, strbuf_str(&db->paths.prefabs), strbuf_str(&disk_path)))
+    if (!path_rel(&rel, strbuf_str(&real_prefabs), strbuf_str(&real_disk)))
         return false;
 
     struct str rs = strbuf_str(&rel);
@@ -312,8 +333,7 @@ bool assets_db_delete_prefab(struct assets_db *db, asset_id id)
 
     if (!file_remove(strbuf_str(&disk_path))) return false;
     assets_cache_evict_id(&db->cache, id);
-    assets_db_rescan_prefabs(db);
-    return true;
+    return assets_db_rescan_prefabs(db);
 }
 
 struct assets_progress assets_db_progress(const struct assets_db *db)

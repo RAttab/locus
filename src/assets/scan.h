@@ -16,6 +16,7 @@ struct assets_scan_ctx
     locus_atomic uint32_t assets_done;
     locus_atomic uint32_t packs_error;
     locus_atomic bool cancelled;
+    bool force_prefabs;
 };
 
 void assets_scan_cancel(struct assets_scan_ctx *ctx);

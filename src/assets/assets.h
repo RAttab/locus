@@ -78,7 +78,7 @@ uint32_t assets_db_gen(const struct assets_db *);
 // Scanning & progress
 void assets_db_scan_async(struct assets_db *);
 bool assets_db_scan_sync(struct assets_db *);
-void assets_db_rescan_prefabs(struct assets_db *);
+bool assets_db_rescan_prefabs(struct assets_db *);
 bool assets_db_delete_prefab(struct assets_db *, asset_id);
 struct assets_progress assets_db_progress(const struct assets_db *);
 

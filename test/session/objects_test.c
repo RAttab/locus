@@ -104,21 +104,47 @@ static void t_session_objects_and_text_props(void)
     session_redo();
     expect_near(map_text_get_c(m, tid)->font.size, 1.75, 1e-9);
 
-    // session_sync_text_dim updates cached_dim + spatial without pushing history;
-    // delta < 1e-6 emits zero topics.
+    // session_sync_text_dim updates cached_dim + spatial without pushing history
+    // or emitting session_topic_entities; invalid/NaN/Inf inputs are rejected cleanly.
     size_t h_before_sync = hist_count(session_hist());
     session_test_log_reset(&log);
     session_sync_text_dim(tid, 3.4, 1.2);
     expect_eq(hist_count(session_hist()), h_before_sync);
-    expect_eq(log.topics, session_topic_entities);
+    expect_eq(log.topics, session_topic_nil);
+    expect_eq(log.calls, 0U);
     expect_near(map_text_get_c(m, tid)->cached_dim.w, 3.4, 1e-9);
     expect_near(map_text_get_c(m, tid)->cached_dim.h, 1.2, 1e-9);
     expect(map_validate(m));
+
+    session_sync_text_dim(tid, -1.0, 2.0);
+    session_sync_text_dim(tid, NAN, 2.0);
+    session_sync_text_dim(tid, 2.0, INFINITY);
+    expect_near(map_text_get_c(m, tid)->cached_dim.w, 3.4, 1e-9);
+    expect_near(map_text_get_c(m, tid)->cached_dim.h, 1.2, 1e-9);
 
     session_test_log_reset(&log);
     session_sync_text_dim(tid, 3.4 + 1e-9, 1.2 - 1e-9);
     expect_eq(log.topics, session_topic_nil);
     expect_eq(log.calls, 0U);
+
+    // Invalid/NaN/Inf rejection on session_set_{objects,texts}_props()
+    o_edit.scale = 0.0;
+    expect(!session_set_objects_props(&oid, 1, &o_edit, str_nil(), 0));
+    o_edit.scale = NAN;
+    expect(!session_set_objects_props(&oid, 1, &o_edit, str_nil(), 0));
+    o_edit.scale = 1.0;
+    o_edit.pos.x = INFINITY;
+    expect(!session_set_objects_props(&oid, 1, &o_edit, str_nil(), 0));
+    expect_near(map_object_get_c(m, oid)->scale, 2.25, 1e-9);
+
+    t_edit.font.size = 0.0;
+    expect(!session_set_texts_props(&tid, 1, &t_edit, str_nil(), 0));
+    t_edit.font.size = NAN;
+    expect(!session_set_texts_props(&tid, 1, &t_edit, str_nil(), 0));
+    t_edit.font.size = 1.0;
+    t_edit.pos.y = INFINITY;
+    expect(!session_set_texts_props(&tid, 1, &t_edit, str_nil(), 0));
+    expect_near(map_text_get_c(m, tid)->font.size, 1.75, 1e-9);
 
     session_test_end(&log);
 }
@@ -213,6 +239,47 @@ static void t_session_transform_and_zorder(void)
     session_redo();
     expect_near(map_object_get_c(m, o1)->pos.y, 4.0, 1e-9);
     expect_near(map_portal_get_c(m, hpid)->scale, orig_hp_scale * 2.0, 1e-9);
+
+    // Mixed-lock group [o1 (lyr0), o3 (locked lyr1)] is skipped rigidly;
+    // standalone hosted portal with non-zero host.offset preserves offset when host wall
+    // isn't transformed, and scales offset when host wall IS transformed.
+    expect(session_set_layer_locked(lyr1, false));
+    map_id mix_sel[] = { o2, o3 };
+    session_select_set(mix_sel, 2);
+    map_id g_mixed = session_group_selection(str_lit("MixedLock"), map_id_nil);
+    require(expect_ne(g_mixed, map_id_nil));
+    expect(session_set_layer_locked(lyr1, true));
+
+    struct pt orig_o2 = map_object_get_c(m, o2)->pos;
+    struct pt orig_o3 = map_object_get_c(m, o3)->pos;
+    expect(!session_transform_entities(&g_mixed, 1, make_pt(0, 0), 0.5, 2.0, str_nil(), 0));
+    expect_near(map_object_get_c(m, o2)->pos.x, orig_o2.x, 1e-9);
+    expect_near(map_object_get_c(m, o3)->pos.x, orig_o3.x, 1e-9);
+    expect(map_validate(m));
+
+    locus_cleanup(map_portal_free) struct map_portal hpo_s =
+        session_test_make_hosted_portal(wid, 0, 0.5, str_lit("fs:d/door.png"));
+    hpo_s.host.offset = 0.25;
+    map_id hpo_id = session_add_portal(lyr2, &hpo_s);
+    require(expect_ne(hpo_id, map_id_nil));
+
+    double hpo_scale0 = map_portal_get_c(m, hpo_id)->scale;
+    expect(session_transform_entities(&hpo_id, 1, make_pt(0, 0), 0.0, 2.0, str_nil(), 0));
+    expect_near(map_portal_get_c(m, hpo_id)->scale, hpo_scale0 * 2.0, 1e-9);
+    expect_near(map_portal_get_c(m, hpo_id)->host.offset, 0.25, 1e-9);
+
+    map_id both_hp[] = { wid, hpo_id };
+    expect(session_transform_entities(both_hp, 2, make_pt(0, 0), 0.0, 2.0, str_nil(), 0));
+    expect_near(map_portal_get_c(m, hpo_id)->scale, hpo_scale0 * 4.0, 1e-9);
+    expect_near(map_portal_get_c(m, hpo_id)->host.offset, 0.5, 1e-9);
+    expect(map_validate(m));
+    session_undo();
+    session_undo();
+    expect(session_del_entities(&hpo_id, 1));
+    expect(session_set_layer_locked(lyr1, false));
+    session_select_set(&g_mixed, 1);
+    expect(session_ungroup_selection());
+    expect(session_set_layer_locked(lyr1, true));
 
     // Z-order across lyr0 items: [o1, o2, tid, pid, fpid]
     const struct map_layer *l0 = map_layer_c(m, lyr0, nullptr);
@@ -446,6 +513,65 @@ static void t_session_groups_prefab_delete_and_layers(void)
     expect_eq(map_entity_group_id(m, lo), lg);
     expect(map_validate(m));
 
+    // Group selection rejects splitting a wall from a hosted portal sitting in a child group;
+    // ungroup rejects splitting an intermediate group whose wall hosts a portal in a child group;
+    // grouping [g_sub_w, hp_outer] succeeds when g_sub_w holds the host wall.
+    locus_cleanup(map_wall_free) struct map_wall ws_s =
+        session_test_make_wall(make_pt(2.0, 8.0), make_pt(6.0, 8.0), str_lit("fs:d/ws.png"));
+    map_id ws = session_add_wall(lyr0, &ws_s);
+    require(ws);
+    locus_cleanup(map_portal_free) struct map_portal hpc_s =
+        session_test_make_hosted_portal(ws, 0, 0.3, str_lit("fs:d/hpc.png"));
+    locus_cleanup(map_portal_free) struct map_portal hpo_s =
+        session_test_make_hosted_portal(ws, 0, 0.7, str_lit("fs:d/hpo.png"));
+    map_id hpc = session_add_portal(lyr0, &hpc_s);
+    map_id hpo = session_add_portal(lyr0, &hpo_s);
+    require(hpc && hpo);
+
+    session_select_set((map_id[]) { ws, hpc, hpo }, 3);
+    map_id g_top = session_group_selection(str_lit("TopSplit"), map_id_nil);
+    require(g_top);
+    session_select_set((map_id[]) { hpc }, 1);
+    map_id g_child = session_group_selection(str_lit("ChildPortal"), g_top);
+    require(g_child);
+
+    // Grouping only [ws] under g_top would leave hpc in sibling g_child -> rejected cleanly.
+    session_select_set((map_id[]) { ws }, 1);
+    expect_eq(session_group_selection(str_lit("BadSplit"), g_top), map_id_nil);
+    expect_eq(map_entity_group_id(m, ws), g_top);
+    expect(map_validate(m));
+
+    // Wrap [ws, g_child] into non-root intermediate group g_mid under g_top, then test ungroup rejection.
+    session_select_set((map_id[]) { ws, g_child }, 2);
+    map_id g_mid = session_group_selection(str_lit("MidSplit"), g_top);
+    require(g_mid);
+    session_select_set((map_id[]) { g_mid }, 1);
+    expect(!session_ungroup_selection());
+    expect_not_null(map_group_get_c(m, g_mid));
+    expect(map_validate(m));
+
+    // Grouping [g_sub_w, hp2] where g_sub_w holds w2 and hp2 is at root level -> succeeds.
+    locus_cleanup(map_wall_free) struct map_wall w2_s =
+        session_test_make_wall(make_pt(2.0, 10.0), make_pt(6.0, 10.0), str_lit("fs:d/w2.png"));
+    map_id w2 = session_add_wall(lyr0, &w2_s);
+    require(w2);
+    session_select_set((map_id[]) { w2 }, 1);
+    map_id g_sub_w = session_group_selection(str_lit("WallSub"), map_id_nil);
+    require(g_sub_w);
+
+    locus_cleanup(map_portal_free) struct map_portal hp2_s =
+        session_test_make_hosted_portal(w2, 0, 0.5, str_lit("fs:d/hp2.png"));
+    map_id hp2 = session_add_portal(lyr0, &hp2_s);
+    require(hp2);
+    expect_eq(map_entity_group_id(m, hp2), map_id_nil);
+
+    session_select_set((map_id[]) { g_sub_w, hp2 }, 2);
+    map_id g_wrap = session_group_selection(str_lit("WrapSubAndPortal"), map_id_nil);
+    require(expect_ne(g_wrap, map_id_nil));
+    expect_eq(map_entity_group_id(m, g_sub_w), g_wrap);
+    expect_eq(map_entity_group_id(m, hp2), g_wrap);
+    expect(map_validate(m));
+
     session_test_end(&log);
 }
 
@@ -615,6 +741,45 @@ static void t_session_clipboard_all_kinds(void)
     expect_not_null(map_path_get_c(m, pid));
     expect_not_null(map_portal_get_c(m, fpid));
 
+    // Paste across session_reset_map() matches by layer_name rather than ABA-aliased level_id.
+    session_reset_map(nullptr);
+    struct map *m1 = session_map();
+    map_id old_lvl0 = m1->active_level;
+    struct map_layer_def c_def = {
+        .name = strbuf_from(str_lit("Custom Floor")),
+        .visible = true, .printable = true,
+    };
+    map_id old_custom_lyr = session_add_layer(
+            old_lvl0, &c_def, map_active_level_c(m1)->layers.len);
+    require(old_custom_lyr);
+    locus_cleanup(map_object_free) struct map_object c_obj_s =
+        session_test_make_obj(make_pt(3.0, 3.0), str_lit("CustomObj"), str_lit("fs:d/co.png"));
+    map_id c_obj = session_add_object(old_custom_lyr, &c_obj_s);
+    require(c_obj);
+    expect(session_clipboard_copy(&c_obj, 1));
+
+    session_reset_map(nullptr);
+    struct map *m2 = session_map();
+    expect_eq(m2->active_level, old_lvl0); // Verify numeric level_id collides (ABA)
+    struct map_layer_def spacer_def = {
+        .name = strbuf_from(str_lit("Spacer")),
+        .visible = true, .printable = true,
+    };
+    map_id spacer_lyr = session_add_layer(
+            m2->active_level, &spacer_def, map_active_level_c(m2)->layers.len);
+    map_id new_custom_lyr = session_add_layer(
+            m2->active_level, &c_def, map_active_level_c(m2)->layers.len);
+    map_layer_def_free(&spacer_def);
+    map_layer_def_free(&c_def);
+    require(spacer_lyr && new_custom_lyr);
+    expect_eq(spacer_lyr, old_custom_lyr); // Verify numeric layer_id also collides (ABA)
+    expect_ne(new_custom_lyr, old_custom_lyr);
+
+    expect(session_clipboard_paste(true, make_pt(4.0, 4.0)));
+    expect_eq(session_select_count(), 1U);
+    expect_eq(map_entity_layer_id(m2, session_select_ids()[0]), new_custom_lyr);
+    expect(map_validate(m2));
+
     session_test_end(&log);
 }
 
@@ -753,6 +918,103 @@ static void t_session_scatter_bake_and_object_pick(void)
     expect_eq(log.topics, session_topic_assets);
     (void) session_stamp_set_ids(&ss_len);
     expect_eq(ss_len, 0U);
+
+    // session_pick_begin_stamp_set() survives undo/redo/entity-add/level-switch cleanly.
+    expect(session_pick_begin_stamp_set());
+    expect_eq(session_pick_kind(), session_pick_stamp_set);
+    expect(session_pick_toggle_asset(id_barrel));
+    expect(session_pick_has_asset(id_barrel));
+
+    locus_cleanup(map_object_free) struct map_object extra_o_s =
+        session_test_make_obj(make_pt(1.0, 1.0), str_lit("Extra"), str_lit("fs:default/textures/objects/crate.png"));
+    map_id extra_o = session_add_object(lyr0, &extra_o_s);
+    require(extra_o);
+    expect_eq(session_pick_kind(), session_pick_stamp_set);
+    session_undo();
+    expect_eq(session_pick_kind(), session_pick_stamp_set);
+    session_redo();
+    expect_eq(session_pick_kind(), session_pick_stamp_set);
+
+    map_id lvl2 = session_add_level(str_lit("Floor2"), 1);
+    require(lvl2);
+    expect(session_set_active_level(lvl2));
+    expect_eq(session_pick_kind(), session_pick_stamp_set);
+    expect(session_pick_has_asset(id_barrel));
+
+    expect(session_pick_apply());
+    expect_eq(session_pick_kind(), session_pick_nil);
+    expect(session_stamp_set_has(id_barrel));
+
+    expect(session_pick_begin_stamp_set());
+    expect(session_pick_toggle_asset(id_crate));
+    expect(session_pick_has_asset(id_crate));
+    session_pick_cancel();
+    expect_eq(session_pick_kind(), session_pick_nil);
+    expect(!session_stamp_set_has(id_crate));
+    expect(session_stamp_set_has(id_barrel));
+
+    // session_set_{paths,walls,portals}_props() preserve group_id even when caller
+    // passes fresh structs with group_id = 0.
+    expect(session_set_active_level(lvl0));
+    locus_cleanup(map_path_free) struct map_path gp_s =
+        session_test_make_path(make_pt(1.0, 1.0), make_pt(4.0, 1.0), str_lit("fs:default/textures/objects/barrel.png"));
+    locus_cleanup(map_wall_free) struct map_wall gw_s =
+        session_test_make_wall(make_pt(1.0, 3.0), make_pt(4.0, 3.0), str_lit("fs:default/textures/objects/barrel.png"));
+    locus_cleanup(map_portal_free) struct map_portal gfp_s =
+        session_test_make_free_portal(make_pt(2.0, 4.0), str_lit("fs:default/textures/objects/crate.png"));
+    map_id g_path = session_add_path(lyr0, &gp_s);
+    map_id g_wall = session_add_wall(lyr0, &gw_s);
+    map_id g_ptl = session_add_portal(lyr0, &gfp_s);
+    require(g_path && g_wall && g_ptl);
+
+    session_select_set((map_id[]) { g_path, g_wall, g_ptl }, 3);
+    map_id prop_grp = session_group_selection(str_lit("PropGrp"), map_id_nil);
+    require(prop_grp);
+
+    size_t h_noop = hist_count(session_hist());
+    locus_cleanup(map_path_free) struct map_path p_edit = map_path_clone(map_path_get_c(m, g_path));
+    locus_cleanup(map_wall_free) struct map_wall w_edit = map_wall_clone(map_wall_get_c(m, g_wall));
+    locus_cleanup(map_portal_free) struct map_portal ptl_edit = map_portal_clone(map_portal_get_c(m, g_ptl));
+    p_edit.group_id = map_id_nil;
+    w_edit.group_id = map_id_nil;
+    ptl_edit.group_id = map_id_nil;
+
+    // Difference only in group_id -> no-op (no history entry)
+    expect(session_set_paths_props(&g_path, 1, &p_edit, str_nil(), 0));
+    expect(session_set_walls_props(&g_wall, 1, &w_edit, str_nil(), 0));
+    expect(session_set_portals_props(&g_ptl, 1, &ptl_edit, str_nil(), 0));
+    expect_eq(hist_count(session_hist()), h_noop);
+
+    // Real prop edits with group_id = 0 preserve group_id across apply/undo/redo
+    p_edit.style.scale = 1.75;
+    w_edit.style.scale = 1.35;
+    ptl_edit.scale = 1.5;
+    expect(session_set_paths_props(&g_path, 1, &p_edit, str_nil(), 0));
+    expect(session_set_walls_props(&g_wall, 1, &w_edit, str_nil(), 0));
+    expect(session_set_portals_props(&g_ptl, 1, &ptl_edit, str_nil(), 0));
+    expect_eq(map_entity_group_id(m, g_path), prop_grp);
+    expect_eq(map_entity_group_id(m, g_wall), prop_grp);
+    expect_eq(map_entity_group_id(m, g_ptl), prop_grp);
+    expect_near(map_path_get_c(m, g_path)->style.scale, 1.75, 1e-9);
+    expect_near(map_wall_get_c(m, g_wall)->style.scale, 1.35, 1e-9);
+    expect_near(map_portal_get_c(m, g_ptl)->scale, 1.5, 1e-9);
+    expect(map_validate(m));
+
+    session_undo();
+    session_undo();
+    session_undo();
+    expect_eq(map_entity_group_id(m, g_path), prop_grp);
+    expect_eq(map_entity_group_id(m, g_wall), prop_grp);
+    expect_eq(map_entity_group_id(m, g_ptl), prop_grp);
+    expect(map_validate(m));
+
+    session_redo();
+    session_redo();
+    session_redo();
+    expect_eq(map_entity_group_id(m, g_path), prop_grp);
+    expect_eq(map_entity_group_id(m, g_wall), prop_grp);
+    expect_eq(map_entity_group_id(m, g_ptl), prop_grp);
+    expect(map_validate(m));
 
     session_test_end(&log);
 }

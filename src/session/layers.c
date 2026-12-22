@@ -162,14 +162,30 @@ static bool session_layer_restore_item(struct session_hist_layer_op *c, struct m
     return false;
 }
 
-static bool session_layer_ent_restore(struct session_hist_layer_op *c, struct map *m)
+static void session_layer_rollback_pruned(
+        const struct session_hist_layer_op *c, struct map *m, size_t n_pruned)
 {
+    if (!n_pruned) return;
+    size_t start = c->saved.pruned_groups.len - n_pruned;
+    for (size_t i = start; i < c->saved.pruned_groups.len; ++i)
+        (void) map_del_entity(m, c->saved.pruned_groups.v[i].id);
+}
+
+static bool session_layer_ent_restore(
+        struct session_hist_layer_op *c, struct map *m, size_t *out_pruned)
+{
+    size_t n_pruned = 0;
     for (size_t i = c->saved.pruned_groups.len; i-- > 0; ) {
         locus_cleanup(map_group_free) struct map_group g =
             map_group_clone(&c->saved.pruned_groups.v[i]);
         arr_clear(&g.members);
-        if (!map_restore_group(m, c->level_id, &g)) return false;
+        if (!map_restore_group(m, c->level_id, &g)) {
+            if (out_pruned) *out_pruned = n_pruned;
+            return false;
+        }
+        n_pruned++;
     }
+    if (out_pruned) *out_pruned = n_pruned;
     for (size_t i = 0; i < c->saved.items.len; ++i) {
         if (!session_layer_restore_item(c, m, c->saved.items.v[i]))
             return false;
@@ -237,8 +253,13 @@ static bool session_layer_snapshot_and_del(
     session_layer_ent_snapshot(c, lvl, l);
     locus_cleanup(arr_cleanup) map_id_arr cand = {0};
     session_layer_collect_cand_groups(c, &cand);
+    if (!map_del_layer(m, c->layer_id)) {
+        map_layer_free(&c->saved.layer);
+        session_layer_ent_free(c);
+        c->saved.valid = false;
+        return false;
+    }
     c->saved.valid = true;
-    if (!map_del_layer(m, c->layer_id)) return false;
     session_layer_prune_empty_groups(m, &cand, &c->saved.pruned_groups);
     return true;
 }
@@ -267,8 +288,10 @@ static bool session_hist_layer_apply(void *raw, void *doc)
 
     if (c->saved.valid) {
         if (!map_restore_layer(m, c->level_id, &c->saved.layer, c->at_ix)) return false;
-        if (!session_layer_ent_restore(c, m)) {
+        size_t n_pruned = 0;
+        if (!session_layer_ent_restore(c, m, &n_pruned)) {
             (void) map_del_layer(m, c->layer_id);
+            session_layer_rollback_pruned(c, m, n_pruned);
             if (c->displaced.id) (void) map_layer_set_slot(m, c->displaced.id, c->displaced.slot);
             return false;
         }
@@ -293,8 +316,10 @@ static bool session_hist_layer_revert(void *raw, void *doc)
         map_id displaced_id = lvl
             ? session_find_slot_owner(lvl, c->saved.layer.slot, c->layer_id) : map_id_nil;
         if (!map_restore_layer(m, c->level_id, &c->saved.layer, c->at_ix)) return false;
-        if (!session_layer_ent_restore(c, m)) {
+        size_t n_pruned = 0;
+        if (!session_layer_ent_restore(c, m, &n_pruned)) {
             (void) map_del_layer(m, c->layer_id);
+            session_layer_rollback_pruned(c, m, n_pruned);
             if (displaced_id) (void) map_layer_set_slot(m, displaced_id, c->saved.layer.slot);
             return false;
         }

@@ -283,6 +283,7 @@ static void session_apply_reset_map(struct map *owned, bool emit_change)
     map_free(sess.map);
     sess.map = next_map;
     sess.hist = hist_alloc((struct hist_opts) { .root_label = str_lit("New Map") });
+    sess.clipboard.level_id = map_id_nil;
 
     uint32_t topics = session_topic_map_meta
         | session_topic_levels
