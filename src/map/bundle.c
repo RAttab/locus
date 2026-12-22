@@ -129,6 +129,16 @@ bool map_bundle_eq(const struct map_bundle *a, const struct map_bundle *b)
     return true;
 }
 
+static bool map_bundle_group_anc(
+        const struct map_bundle *b, uint32_t desc_g, uint32_t anc_g)
+{
+    for (uint32_t step = 0; desc_g != 0 && step < map_group_max_depth; ++step) {
+        if (desc_g == anc_g) return true;
+        desc_g = b->items.v[desc_g - 1].group_local_id;
+    }
+    return false;
+}
+
 static bool map_bundle_item_valid(
         const struct map_bundle *b, size_t idx)
 {
@@ -162,13 +172,21 @@ static bool map_bundle_item_valid(
     }
     case map_kind_portal: {
         if (!map_portal_valid(&it->portal)) return false;
-        if (it->host_local_id == 0)
-            return it->portal.host.id == map_id_nil;
+        if (it->portal.host.id != map_id_nil) return false;
+        if (it->host_local_id == 0) return true;
         if (it->host_local_id >= it->local_id) return false;
         const struct map_bundle_item *h = &b->items.v[it->host_local_id - 1];
-        if (h->kind == map_kind_wall)
+        if (h->kind == map_kind_wall) {
+            if (it->group_local_id != 0) {
+                if (h->group_local_id == 0) return false;
+                if (!map_bundle_group_anc(b, h->group_local_id, it->group_local_id) &&
+                    !map_bundle_group_anc(b, it->group_local_id, h->group_local_id))
+                    return false;
+            }
             return it->portal.host.seg.ix < map_curve_seg_count(&h->wall.curve);
+        }
         if (h->kind == map_kind_area) {
+            if (it->group_local_id != 0) return false;
             if (it->area_op_ix >= h->area.ops.len) return false;
             const struct map_area_op *op = &h->area.ops.v[it->area_op_ix];
             if (op->kind != map_area_op_wall) return false;
@@ -275,6 +293,15 @@ static void map_bundle_cap_ctx_free(struct map_bundle_cap_ctx *ctx)
     htable_free(&ctx->id_to_local);
 }
 
+static void map_bundle_cap_mark_wall_portals(
+        struct map_bundle_cap_ctx *ctx, map_id wall_id)
+{
+    for (size_t j = 0; j < ctx->lvl->portals.len; ++j) {
+        if (ctx->lvl->portals.v[j].host.id == wall_id)
+            (void) htable_put(&ctx->wanted, ctx->lvl->portals.v[j].id, 1);
+    }
+}
+
 static void map_bundle_cap_mark_group(
         struct map_bundle_cap_ctx *ctx, map_id group_id, uint32_t depth)
 {
@@ -286,15 +313,10 @@ static void map_bundle_cap_mark_group(
     for (size_t i = 0; i < g->members.len; ++i) {
         map_id mid = g->members.v[i];
         (void) htable_put(&ctx->wanted, mid, 1);
-        if (map_id_kind(mid) == map_kind_group) {
+        if (map_id_kind(mid) == map_kind_group)
             map_bundle_cap_mark_group(ctx, mid, depth + 1);
-        }
-        else if (map_id_kind(mid) == map_kind_wall) {
-            for (size_t j = 0; j < ctx->lvl->portals.len; ++j) {
-                if (ctx->lvl->portals.v[j].host.id == mid)
-                    (void) htable_put(&ctx->wanted, ctx->lvl->portals.v[j].id, 1);
-            }
-        }
+        else if (map_id_kind(mid) == map_kind_wall)
+            map_bundle_cap_mark_wall_portals(ctx, mid);
     }
 }
 
@@ -324,10 +346,7 @@ static bool map_bundle_cap_collect(
         }
         else if (kind == map_kind_wall) {
             (void) htable_put(&ctx->wanted, id, 1);
-            for (size_t j = 0; j < ctx->lvl->portals.len; ++j) {
-                if (ctx->lvl->portals.v[j].host.id == id)
-                    (void) htable_put(&ctx->wanted, ctx->lvl->portals.v[j].id, 1);
-            }
+            map_bundle_cap_mark_wall_portals(ctx, id);
         }
         else if (kind == map_kind_area) {
             (void) htable_put(&ctx->wanted, id, 1);
@@ -506,6 +525,8 @@ static bool map_bundle_cap_emit_hosted_portal(
         if (hr.ok) {
             it.host_local_id = (uint32_t) hr.value;
             it.portal.host.id = map_id_nil;
+            it.portal.pos = pt_nil();
+            it.portal.angle = 0.0;
             map_bundle_cap_push(ctx, p->id, it);
             return true;
         }
@@ -519,6 +540,8 @@ static bool map_bundle_cap_emit_hosted_portal(
                 it.host_local_id = (uint32_t) hr.value;
                 it.area_op_ix = (uint32_t) (op - area->ops.v);
                 it.portal.host.id = map_id_nil;
+                it.portal.pos = pt_nil();
+                it.portal.angle = 0.0;
                 map_bundle_cap_push(ctx, p->id, it);
                 return true;
             }
@@ -542,6 +565,15 @@ static bool map_bundle_cap_emit_hosted_portal(
     return true;
 }
 
+static void map_bundle_cap_union_bounds(
+        const struct map *m, map_id id, bool *any_bb, struct bbox *bb)
+{
+    struct bbox eb = map_entity_bounds(m, id);
+    if (!bbox_valid(eb)) return;
+    *bb = *any_bb ? bbox_union(*bb, eb) : eb;
+    *any_bb = true;
+}
+
 bool map_bundle_capture(
         const struct map *m, const map_id *ids, size_t len,
         bool include_areas, struct map_bundle *out)
@@ -563,10 +595,14 @@ bool map_bundle_capture(
             map_bundle_cap_emit_group(&ctx, g->id, 0);
     }
 
+    bool any_bb = false;
+    struct bbox bb = bbox_nil();
+
     for (size_t i = 0; i < ctx.lvl->areas.len; ++i) {
         const struct map_area *a = &ctx.lvl->areas.v[i];
-        if (htable_get(&ctx.wanted, a->id).ok)
-            map_bundle_cap_emit_area(&ctx, a);
+        if (!htable_get(&ctx.wanted, a->id).ok) continue;
+        map_bundle_cap_emit_area(&ctx, a);
+        map_bundle_cap_union_bounds(m, a->id, &any_bb, &bb);
     }
 
     for (size_t l = 0; l < ctx.lvl->layers.len; ++l) {
@@ -576,6 +612,7 @@ bool map_bundle_capture(
             if (!htable_get(&ctx.wanted, id).ok) continue;
             if (map_id_kind(id) == map_kind_area_op) continue;
             map_bundle_cap_emit_leaf(&ctx, id);
+            map_bundle_cap_union_bounds(m, id, &any_bb, &bb);
         }
     }
 
@@ -587,36 +624,17 @@ bool map_bundle_capture(
             map_bundle_free(out);
             return false;
         }
-    }
-
-    bool any_bb = false;
-    struct bbox bb = bbox_nil();
-    for (size_t i = 0; i < ctx.lvl->areas.len; ++i) {
-        if (!htable_get(&ctx.wanted, ctx.lvl->areas.v[i].id).ok) continue;
-        struct bbox eb = map_entity_bounds(m, ctx.lvl->areas.v[i].id);
-        if (bbox_valid(eb)) { bb = any_bb ? bbox_union(bb, eb) : eb; any_bb = true; }
-    }
-    for (size_t i = 0; i < ctx.lvl->layers.len; ++i) {
-        const struct map_layer *lyr = &ctx.lvl->layers.v[i];
-        for (size_t j = 0; j < lyr->items.len; ++j) {
-            map_id id = lyr->items.v[j];
-            if (map_id_kind(id) == map_kind_area_op || !htable_get(&ctx.wanted, id).ok)
-                continue;
-            struct bbox eb = map_entity_bounds(m, id);
-            if (bbox_valid(eb)) { bb = any_bb ? bbox_union(bb, eb) : eb; any_bb = true; }
-        }
-    }
-    for (size_t i = 0; i < ctx.lvl->portals.len; ++i) {
-        const struct map_portal *p = &ctx.lvl->portals.v[i];
-        if (p->host.id == map_id_nil || !htable_get(&ctx.wanted, p->id).ok) continue;
-        struct bbox eb = map_entity_bounds(m, p->id);
-        if (bbox_valid(eb)) { bb = any_bb ? bbox_union(bb, eb) : eb; any_bb = true; }
+        map_bundle_cap_union_bounds(m, p->id, &any_bb, &bb);
     }
 
     if (any_bb) {
         out->origin = bbox_center(bb);
         out->dim.w = bbox_w(bb);
         out->dim.h = bbox_h(bb);
+        if (!pt_finite(out->origin) || !isfinite(out->dim.w) || !isfinite(out->dim.h)) {
+            map_bundle_free(out);
+            return false;
+        }
     }
     return out->items.len > 0;
 }

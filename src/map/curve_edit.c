@@ -484,9 +484,17 @@ bool map_curve_transform(
 static struct pt map_curve_flip_pt(
         struct pt p, struct pt origin, bool flip_x, bool flip_y)
 {
-    return make_pt(
-            flip_x ? (2.0 * origin.x - p.x) : p.x,
-            flip_y ? (2.0 * origin.y - p.y) : p.y);
+    double x = p.x;
+    if (flip_x) {
+        double dx = p.x - origin.x;
+        x = isfinite(dx) ? (origin.x - dx) : NAN;
+    }
+    double y = p.y;
+    if (flip_y) {
+        double dy = p.y - origin.y;
+        y = isfinite(dy) ? (origin.y - dy) : NAN;
+    }
+    return make_pt(x, y);
 }
 
 bool map_curve_flip(

@@ -569,6 +569,7 @@ bool map_prefab_save(
     locus_cleanup(strbuf_free) struct strbuf buf = {0};
     if (!map_prefab_save_mem(bundle, thumb_webp, thumb_len, &buf))
         return false;
+    if (buf.len > map_prefab_max_bytes) return false;
 
     struct str parent = path_parent(path);
     if (parent.len && !dir_create_all(parent)) return false;

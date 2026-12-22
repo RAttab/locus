@@ -1031,6 +1031,7 @@ bool map_layer_set_items_order(
             return false;
     }
 
-    memcpy(layer->items.v, items, len * sizeof(items[0]));
+    if (items != layer->items.v)
+        memmove(layer->items.v, items, len * sizeof(items[0]));
     return true;
 }

@@ -117,5 +117,7 @@ size_t font_sys_family_count(void);
 bool font_sys_family_at(size_t ix, struct font_family_info *out);
 bool font_sys_style_at(
         size_t family_ix, size_t style_ix, struct font_style_info *out);
+size_t font_sys_pick_style_ix(
+        size_t family_ix, struct str style, bool prefer_bold);
 enum font_face font_sys_resolve(
         struct str family, struct str style, bool *opt_found);

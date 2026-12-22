@@ -3,10 +3,6 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-
-    return reader_ok(in) && reader_close(in);
-}
-
 static bool map_prefab_r_scatter_op(
         struct reader *in, struct str key, struct map_area_scatter_op *sc)
 {
@@ -103,6 +99,7 @@ static bool map_prefab_r_area_op_form(
     locus_cleanup(map_area_op_free) struct map_area_op op = {0};
     locus_cleanup(strbuf_free) struct strbuf layer_nm = {0};
     bool has_kind = false;
+    bool has_target = false;
     struct str key = {0};
 
     while (reader_next_form(in, &key)) {
@@ -127,6 +124,8 @@ static bool map_prefab_r_area_op_form(
             if (!map_prefab_r_str(in, map_name_max, &op.name)) return false;
         }
         else if (str_eq(key, str_lit("target"))) {
+            if (has_target) return false;
+            has_target = true;
             struct str tm = {0};
             if (!reader_sym(in, &tm)) return false;
             if (str_eq(tm, str_lit("all"))) op.target.mode = map_area_target_all;

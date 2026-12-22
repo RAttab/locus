@@ -494,6 +494,100 @@ static void t_textures_recolor_gl(void)
     engine_close();
 }
 
+static void t_textures_recolor_edge_cases_gl(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(32, 32),
+        .no_msaa = true,
+    })));
+
+    // 4x1 strip: near-white reddish, semi-transparent pure red, pure red, off-red.
+    const struct rgba px_src[4] = {
+        make_rgba(255, 252, 252, 255), // [0] sat ~0.0118 < 0.015 -> must NOT recolor
+        make_rgba(255,   0,   0, 128), // [1] semi-transparent source
+        make_rgba(255,   0,   0, 255), // [2] pure red (redness == 1.0)
+        make_rgba(255,  40,   0, 255), // [3] off-red (|g - b| ~0.157)
+    };
+
+    locus_cleanup(image_free) struct image src = image_new(4, 1);
+    require(!image_is_nil(src));
+    for (uint32_t x = 0; x < 4; ++x)
+        *image_at(&src, x, 0) = px_src[x];
+
+    uint32_t tex = render_tex_alloc(&src, (struct render_tex_alloc_opts) {
+        .filter = render_filter_nearest,
+        .no_mipmaps = true,
+    });
+    require(expect_ne(tex, 0U));
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(32, 32),
+        .fmt = render_target_fmt_srgb8,
+    });
+    require_not_null(rt);
+
+    const struct rgba target_blue = make_rgba(40, 120, 220, 255);
+    const struct rgba half_blue = make_rgba(40, 120, 220, 128);
+
+    render_target_begin(rt, rgba_black());
+    render_layer l = render_layer_push(1);
+    // Row 0 (y = 0..8): min_saturation = 0.015f keeps near-white reddish (255, 252, 252) untouched.
+    render_tex(l, tex, make_rect(0, 0, 32, 8), (struct render_tex_opts) {
+        .tint = rgba_white(),
+        .recolor = {
+            .color = target_blue,
+            .has_override = true,
+            .min_redness = 0.0f,
+            .red_tolerance = 0.04f,
+            .min_saturation = 0.015f,
+        },
+    });
+    // Row 1 (y = 8..16): semi-transparent source pixel & semi-transparent recolor.color.
+    render_tex(l, tex, make_rect(0, 8, 32, 8), (struct render_tex_opts) {
+        .tint = rgba_white(),
+        .recolor = { .color = half_blue },
+    });
+    // Row 2 (y = 16..24): +Inf min_redness clamps to 1.0 (unorm8 255), so pure red stays untouched.
+    render_tex(l, tex, make_rect(0, 16, 32, 8), (struct render_tex_opts) {
+        .tint = rgba_white(),
+        .recolor = {
+            .color = target_blue,
+            .has_override = true,
+            .min_redness = INFINITY,
+            .red_tolerance = 0.04f,
+            .min_saturation = 0.0f,
+        },
+    });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image out = render_target_read(rt);
+    require(!image_is_nil(out));
+
+    // Row 0 (y = 4): x = 4 is pixel [0] (255, 252, 252, 255) -> un-recolored (exact match)!
+    textures_check_rgba(test_loc_here(), *image_at(&out, 4, 4), px_src[0]);
+
+    // Row 1 (y = 12): x = 12 is pixel [1] (alpha 128) + half_blue (alpha 128) over black;
+    // x = 20 is pixel [2] (alpha 255) + half_blue (alpha 128) over black.
+    struct rgba semi = *image_at(&out, 12, 12);
+    expect_near((double) semi.r, 107.0, 4.0);
+    expect_near((double) semi.g, 42.0, 4.0);
+    expect_near((double) semi.b, 79.0, 4.0);
+
+    struct rgba semi_opaque_src = *image_at(&out, 20, 12);
+    expect_near((double) semi_opaque_src.r, 147.0, 4.0);
+    expect_near((double) semi_opaque_src.g, 60.0, 4.0);
+    expect_near((double) semi_opaque_src.b, 111.0, 4.0);
+
+    // Row 2 (y = 20): x = 20 is pixel [2] pure red -> un-recolored due to min_redness -> 1.0!
+    engine_check_px(test_loc_here(), &out, 20, 20, px_src[2], 2);
+
+    render_target_free(rt);
+    render_tex_free(tex);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -506,4 +600,5 @@ static const struct test_case textures_tests[] = {
     test_case(textures_draw_and_free),
     test_case(textures_wrap_xy_pixel_gl),
     test_case(textures_recolor_gl),
+    test_case(textures_recolor_edge_cases_gl),
 };

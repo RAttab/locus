@@ -175,13 +175,13 @@ static uint32_t map_group_subtree_height(
     return h;
 }
 
-static bool map_id_list_contains_wall(
-        const struct map *m, const map_id *ids, size_t len, map_id wall_id)
+static bool map_id_list_contains_entity(
+        const struct map *m, const map_id *ids, size_t len, map_id target_id)
 {
     for (size_t i = 0; i < len; ++i) {
-        if (ids[i] == wall_id) return true;
+        if (ids[i] == target_id) return true;
         if (map_id_kind(ids[i]) == map_kind_group &&
-            map_entity_in_group(m, wall_id, ids[i]))
+            map_entity_in_group(m, target_id, ids[i]))
             return true;
     }
     return false;
@@ -212,13 +212,25 @@ static bool map_validate_group_members(
             if (!ptl) return false;
             if (ptl->host.id != map_id_nil) {
                 if (map_id_kind(ptl->host.id) != map_kind_wall) return false;
-                bool in_batch = map_id_list_contains_wall(
+                bool in_batch = map_id_list_contains_entity(
                         m, member_ids, member_len, ptl->host.id);
                 const struct map_wall *hw = map_wall_get_c(m, ptl->host.id);
                 bool in_anc = hw && hw->group_id != map_id_nil &&
                     (hw->group_id == parent_group_id ||
                      map_entity_in_group(m, parent_group_id, hw->group_id));
                 if (!in_batch && !in_anc) return false;
+            }
+        }
+        else if (mk == map_kind_wall) {
+            locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
+            map_wall_portals_collect(m, mid, &anchored);
+            for (size_t j = 0; j < anchored.len; ++j) {
+                const struct map_portal *ptl = anchored.v[j];
+                if (ptl->group_id == map_id_nil) continue;
+                bool ok = ptl->group_id == parent_group_id
+                    || map_entity_in_group(m, parent_group_id, ptl->group_id)
+                    || map_id_list_contains_entity(m, member_ids, member_len, ptl->id);
+                if (!ok) return false;
             }
         }
     }
@@ -322,18 +334,16 @@ bool map_ungroup(struct map *m, map_id group_id)
     struct map_group *g = &lvl->groups.v[grp_ix];
     map_id parent_id = g->group_id;
 
-    // If ungrouping to root (parent_id == nil), disallow when a direct wall member
-    // hosts a portal sitting inside a descendant sub-group (would orphan portal in sub-group).
-    if (parent_id == map_id_nil) {
-        for (size_t i = 0; i < g->members.len; ++i) {
-            if (map_id_kind(g->members.v[i]) != map_kind_wall) continue;
-            map_id wid = g->members.v[i];
-            for (size_t j = 0; j < lvl->portals.len; ++j) {
-                const struct map_portal *ptl = &lvl->portals.v[j];
-                if (ptl->host.id != wid || ptl->group_id == map_id_nil) continue;
-                if (ptl->group_id != group_id && map_entity_in_group(m, ptl->id, group_id))
-                    return false;
-            }
+    // Disallow ungrouping any group where a direct wall member hosts a portal
+    // sitting inside a descendant sub-group (child sub-group must ungroup first).
+    for (size_t i = 0; i < g->members.len; ++i) {
+        if (map_id_kind(g->members.v[i]) != map_kind_wall) continue;
+        map_id wid = g->members.v[i];
+        for (size_t j = 0; j < lvl->portals.len; ++j) {
+            const struct map_portal *ptl = &lvl->portals.v[j];
+            if (ptl->host.id != wid || ptl->group_id == map_id_nil) continue;
+            if (ptl->group_id != group_id && map_entity_in_group(m, ptl->id, group_id))
+                return false;
         }
     }
 
@@ -370,7 +380,7 @@ bool map_ungroup(struct map *m, map_id group_id)
 // -----------------------------------------------------------------------------
 
 static bool map_entity_transform_leaf_ok(
-        const struct map *m, map_id id, struct pt pivot,
+        const struct map *m, map_id id, map_id group_id, struct pt pivot,
         double d_angle, double scale_factor)
 {
     switch (map_id_kind(id))
@@ -384,25 +394,32 @@ static bool map_entity_transform_leaf_ok(
     case map_kind_text: {
         const struct map_text *t = map_text_get_c(m, id);
         if (!t) return false;
-        struct map_text tmp = *t;
-        tmp.text = strbuf_from(strbuf_str(&t->text));
-        tmp.font.family = strbuf_from(strbuf_str(&t->font.family));
-        tmp.font.style = strbuf_from(strbuf_str(&t->font.style));
-        bool ok = map_text_transform(&tmp, pivot, d_angle, scale_factor);
-        map_text_free(&tmp);
-        return ok;
+        locus_cleanup(map_text_free) struct map_text tmp = map_text_clone(t);
+        return map_text_transform(&tmp, pivot, d_angle, scale_factor);
     }
     case map_kind_portal: {
         const struct map_portal *ptl = map_portal_get_c(m, id);
-        if (!ptl || ptl->host.id != map_id_nil) return false;
-        struct map_portal tmp = map_portal_clone(ptl);
-        bool ok = map_transform_pose(&tmp.pos, &tmp.angle, pivot, d_angle, scale_factor);
-        if (ok) {
+        if (!ptl) return false;
+        if (ptl->host.id != map_id_nil) {
+            if (group_id == map_id_nil) return false;
+            locus_cleanup(map_portal_free) struct map_portal tmp = map_portal_clone(ptl);
             tmp.scale *= scale_factor;
-            ok = map_portal_valid(&tmp) && bbox_valid(map_portal_bounds(&tmp, nullptr));
+            tmp.host.offset *= scale_factor;
+            if (!map_portal_valid(&tmp)) return false;
+            if (!map_entity_in_group(m, ptl->host.id, group_id)) {
+                struct map_wall host_tmp = {0};
+                const struct map_wall *host = nullptr;
+                if (!map_resolve_portal_host(m, &tmp, &host_tmp, &host) ||
+                    !bbox_valid(map_portal_bounds(&tmp, host)))
+                    return false;
+            }
+            return true;
         }
-        map_portal_free(&tmp);
-        return ok;
+        locus_cleanup(map_portal_free) struct map_portal tmp = map_portal_clone(ptl);
+        if (!map_transform_pose(&tmp.pos, &tmp.angle, pivot, d_angle, scale_factor))
+            return false;
+        tmp.scale *= scale_factor;
+        return map_portal_valid(&tmp) && bbox_valid(map_portal_bounds(&tmp, nullptr));
     }
     case map_kind_path: {
         const struct map_path *p = map_path_get_c(m, id);
@@ -421,7 +438,19 @@ static bool map_entity_transform_leaf_ok(
         locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
         map_wall_portals_collect(m, id, &anchored);
         for (size_t i = 0; i < anchored.len; ++i) {
-            if (!bbox_valid(map_portal_bounds(anchored.v[i], &tmp))) return false;
+            const struct map_portal *ptl = anchored.v[i];
+            if (group_id != map_id_nil && scale_factor != 1.0 &&
+                map_entity_in_group(m, ptl->id, group_id))
+            {
+                locus_cleanup(map_portal_free) struct map_portal p_tmp = map_portal_clone(ptl);
+                p_tmp.scale *= scale_factor;
+                p_tmp.host.offset *= scale_factor;
+                if (!map_portal_valid(&p_tmp) || !bbox_valid(map_portal_bounds(&p_tmp, &tmp)))
+                    return false;
+            }
+            else if (!bbox_valid(map_portal_bounds(ptl, &tmp))) {
+                return false;
+            }
         }
         return true;
     }
@@ -430,7 +459,7 @@ static bool map_entity_transform_leaf_ok(
 }
 
 static bool map_entity_transform_leaf_apply(
-        struct map *m, map_id id, struct pt pivot,
+        struct map *m, map_id id, map_id group_id, struct pt pivot,
         double d_angle, double scale_factor)
 {
     switch (map_id_kind(id))
@@ -447,7 +476,17 @@ static bool map_entity_transform_leaf_apply(
     }
     case map_kind_portal: {
         struct map_portal *ptl = map_portal_get(m, id);
-        if (!ptl || ptl->host.id != map_id_nil) return false;
+        if (!ptl) return false;
+        if (ptl->host.id != map_id_nil) {
+            if (group_id == map_id_nil) return false;
+            if (scale_factor == 1.0) return true;
+            double ns = ptl->scale * scale_factor;
+            double noff = ptl->host.offset * scale_factor;
+            if (!f64_is_pos(ns) || !isfinite(noff)) return false;
+            ptl->scale = ns;
+            ptl->host.offset = noff;
+            return map_entity_sync_spatial(m, id);
+        }
         struct pt pos = ptl->pos;
         double angle = ptl->angle;
         if (!map_transform_pose(&pos, &angle, pivot, d_angle, scale_factor)) return false;
@@ -484,9 +523,9 @@ bool map_entity_transform(
 
     enum map_kind kind = map_id_kind(id);
     if (kind != map_kind_group) {
-        if (!map_entity_transform_leaf_ok(m, id, pivot, d_angle, scale_factor))
+        if (!map_entity_transform_leaf_ok(m, id, map_id_nil, pivot, d_angle, scale_factor))
             return false;
-        return map_entity_transform_leaf_apply(m, id, pivot, d_angle, scale_factor);
+        return map_entity_transform_leaf_apply(m, id, map_id_nil, pivot, d_angle, scale_factor);
     }
 
     if (!map_group_get_c(m, id)) return false;
@@ -495,21 +534,22 @@ bool map_entity_transform(
     if (!leaves.len) return true;
 
     for (size_t i = 0; i < leaves.len; ++i) {
-        if (map_id_kind(leaves.v[i]) == map_kind_portal) {
-            const struct map_portal *ptl = map_portal_get_c(m, leaves.v[i]);
-            if (ptl && ptl->host.id != map_id_nil) continue;
-        }
-        if (!map_entity_transform_leaf_ok(m, leaves.v[i], pivot, d_angle, scale_factor))
+        if (!map_entity_transform_leaf_ok(m, leaves.v[i], id, pivot, d_angle, scale_factor))
             return false;
     }
 
+    // Apply non-portals (including walls) first, then portals so hosted portal
+    // BVH sync sees both the transformed wall curve and scaled portal size.
     for (size_t i = 0; i < leaves.len; ++i) {
-        if (map_id_kind(leaves.v[i]) == map_kind_portal) {
-            const struct map_portal *ptl = map_portal_get_c(m, leaves.v[i]);
-            if (ptl && ptl->host.id != map_id_nil) continue;
-        }
+        if (map_id_kind(leaves.v[i]) == map_kind_portal) continue;
         bool ok = map_entity_transform_leaf_apply(
-                m, leaves.v[i], pivot, d_angle, scale_factor);
+                m, leaves.v[i], id, pivot, d_angle, scale_factor);
+        assert(ok);
+    }
+    for (size_t i = 0; i < leaves.len; ++i) {
+        if (map_id_kind(leaves.v[i]) != map_kind_portal) continue;
+        bool ok = map_entity_transform_leaf_apply(
+                m, leaves.v[i], id, pivot, d_angle, scale_factor);
         assert(ok);
     }
     return true;

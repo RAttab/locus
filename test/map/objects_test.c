@@ -221,6 +221,7 @@ static void t_obj_groups_and_resize(void)
     locus_cleanup(map_portal_free) struct map_portal ptl = map_portal_default();
     ptl.host.id = wid;
     ptl.host.seg.t = 0.5;
+    ptl.host.offset = 0.25;
     map_id pid = map_add_portal(m, lyr_a, &ptl);
     require(oid && tid && wid && pid);
 
@@ -253,11 +254,13 @@ static void t_obj_groups_and_resize(void)
     // Non-empty group cannot be deleted directly via map_del_entity.
     expect(!map_del_entity(m, root_g));
 
-    // Hosted portal cannot be transformed directly; group transform moves wall & syncs portal.
+    // Hosted portal cannot be transformed directly; group transform moves wall & scales portal.
     expect(!map_entity_transform(m, pid, make_pt(0, 0), 0.1, 1.0));
     expect(map_entity_transform(m, root_g, make_pt(0, 0), 0.0, 2.0));
     expect_near(map_object_get_c(m, oid)->pos.x, 4.0, 1e-9);
     expect_near(map_wall_get_c(m, wid)->curve.pts.v[1].pos.x, 16.0, 1e-9);
+    expect_near(map_portal_get_c(m, pid)->scale, 2.0, 1e-9);
+    expect_near(map_portal_get_c(m, pid)->host.offset, 0.5, 1e-9);
     expect(map_validate(m));
 
     // Bit-exact resize undo across objects, texts, and groups.
@@ -312,6 +315,48 @@ static void t_obj_groups_and_resize(void)
     expect_eq(map_add_group(m, lvl->id, str_lit("TooDeepChild"), deepest, nullptr, 0),
               map_id_nil);
     expect(map_validate(m));
+
+    // Wall-in-child-group & non-root intermediate map_ungroup rejections:
+    // G_top -> G_mid -> [w2, G_in{p2}].
+    locus_cleanup(map_wall_free) struct map_wall w2 = map_wall_default();
+    w2.curve = obj_make_line(make_pt(20, 0), make_pt(26, 0));
+    map_id w2_id = map_add_wall(m, lyr_a, &w2);
+    locus_cleanup(map_portal_free) struct map_portal p2 = map_portal_default();
+    p2.host.id = w2_id;
+    p2.host.seg.t = 0.5;
+    map_id p2_id = map_add_portal(m, lyr_a, &p2);
+    require(w2_id && p2_id);
+
+    map_id g_in = map_add_group(m, lvl->id, str_lit("GIn"), map_id_nil, &p2_id, 1);
+    // Direct creation of GIn with p2 alone fails; wrap w2 + p2 in G_mid first, then split p2.
+    expect_eq(g_in, map_id_nil);
+    map_id mid_init[2] = { w2_id, p2_id };
+    map_id g_mid = map_add_group(m, lvl->id, str_lit("GMid"), map_id_nil, mid_init, 2);
+    map_id g_top = map_add_group(m, lvl->id, str_lit("GTop"), map_id_nil, &g_mid, 1);
+    g_in = map_add_group(m, lvl->id, str_lit("GIn"), g_mid, &p2_id, 1);
+    require(g_mid && g_top && g_in);
+
+    // Grouping w2 alone under g_mid while p2 sits in child g_in would orphan p2 into sibling branch.
+    expect_eq(map_add_group(m, lvl->id, str_lit("BadWallSplit"), g_mid, &w2_id, 1), map_id_nil);
+    // Ungrouping non-root intermediate g_mid while child g_in holds p2 must fail.
+    expect(!map_ungroup(m, g_mid));
+    expect(map_validate(m));
+    // Ungrouping g_in first, then g_mid succeeds cleanly.
+    expect(map_ungroup(m, g_in));
+    expect(map_ungroup(m, g_mid));
+    expect(map_validate(m));
+
+    // Extreme-coordinate flip: origin == p == 1e308 must not overflow 2*origin; opposite 1e308 rejects.
+    locus_cleanup(map_curve_free) struct map_curve extreme_c =
+        obj_make_line(make_pt(1e308, 1e308), make_pt(1e308 - 2.0, 1e308 - 3.0));
+    expect(map_curve_flip(&extreme_c, make_pt(1e308, 1e308), true, true));
+    expect(pt_eq(extreme_c.pts.v[0].pos, make_pt(1e308, 1e308)));
+    expect(pt_finite(extreme_c.pts.v[1].pos));
+
+    locus_cleanup(map_curve_free) struct map_curve ov_c =
+        obj_make_line(make_pt(-1e308, 0.0), make_pt(-1e308 + 1.0, 0.0));
+    expect(!map_curve_flip(&ov_c, make_pt(1e308, 0.0), true, false));
+    expect(pt_eq(ov_c.pts.v[0].pos, make_pt(-1e308, 0.0)));
 }
 
 
@@ -377,7 +422,8 @@ static void t_obj_zorder(void)
     expect_eq(l->items.v[3], ids[3]);
     expect(map_layer_set_items_order(m, lyr, orig, 4));
 
-    // Exact undo permutation restore & rejections.
+    // Exact undo permutation restore, self-alias, & rejections.
+    expect(map_layer_set_items_order(m, lyr, l->items.v, l->items.len));
     map_id bad_perm[4] = { ids[0], ids[0], ids[1], ids[2] };
     expect(!map_layer_set_items_order(m, lyr, bad_perm, 4));
     expect(!map_layer_set_items_order(m, lyr, orig, 3));
@@ -385,6 +431,29 @@ static void t_obj_zorder(void)
     expect(!map_layer_reorder_items(m, lyr, dup_sel, 2, map_zorder_front));
     expect(map_layer_set_items_order(m, lyr, orig, 4));
     for (int i = 0; i < 4; ++i) expect_eq(l->items.v[i], orig[i]);
+    expect(map_validate(m));
+
+    // > 64 items z-order reorder across multi-word bitset.
+    map_id lyr2 = map_active_level(m)->layers.v[1].id;
+    map_id many[70] = {0};
+    for (size_t i = 0; i < 70; ++i) {
+        locus_cleanup(map_object_free) struct map_object o = map_object_default();
+        o.pos = make_pt((double) i, 1.0);
+        many[i] = map_add_object(m, lyr2, &o);
+        require(expect_ne(many[i], map_id_nil));
+    }
+    const struct map_layer *l2 = map_layer_c(m, lyr2, nullptr);
+    map_id many_sel[3] = { many[69], many[0], many[65] };
+    expect(map_layer_reorder_items(m, lyr2, many_sel, 3, map_zorder_forward));
+    expect_eq(l2->items.v[0], many[1]);
+    expect_eq(l2->items.v[1], many[0]);
+    expect_eq(l2->items.v[65], many[66]);
+    expect_eq(l2->items.v[66], many[65]);
+    expect_eq(l2->items.v[69], many[69]);
+    expect(map_layer_reorder_items(m, lyr2, many_sel, 3, map_zorder_back));
+    expect_eq(l2->items.v[0], many[0]);
+    expect_eq(l2->items.v[1], many[65]);
+    expect_eq(l2->items.v[2], many[69]);
     expect(map_validate(m));
 }
 
@@ -434,6 +503,11 @@ static void t_obj_scatter_bake(void)
         expect(rgba_eq(baked.v[i].tint, op.scatter.tint));
         expect(rgba_eq(baked.v[i].custom_color, op.scatter.custom_color));
     }
+
+    // Subnormal scatter scale.min underflows half-dim to 0 -> must fail validation.
+    op.scatter.scale.min = DBL_TRUE_MIN;
+    op.scatter.scale.max = 1.0;
+    expect(!map_area_op_valid(&op));
 }
 
 

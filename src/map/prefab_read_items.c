@@ -153,6 +153,7 @@ static bool map_prefab_r_curve_segs(struct reader *in, struct map_curve *out)
 
 static bool map_prefab_r_curve(struct reader *in, struct map_curve *out)
 {
+    bool has_pts = false, has_segs = false;
     struct str key = {0};
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("closed"))) {
@@ -162,9 +163,13 @@ static bool map_prefab_r_curve(struct reader *in, struct map_curve *out)
             if (!reader_bool(in, &out->catmull_rom) || !reader_close(in)) return false;
         }
         else if (str_eq(key, str_lit("pts"))) {
+            if (has_pts) return false;
+            has_pts = true;
             if (!map_prefab_r_curve_pts(in, out)) return false;
         }
         else if (str_eq(key, str_lit("segs"))) {
+            if (has_segs) return false;
+            has_segs = true;
             if (!map_prefab_r_curve_segs(in, out)) return false;
         }
         else { return false; }
@@ -541,3 +546,5 @@ static bool map_prefab_r_path_or_wall(
         }
         else { return false; }
     }
+    return reader_ok(in) && reader_close(in);
+}

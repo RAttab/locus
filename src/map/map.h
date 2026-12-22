@@ -253,6 +253,8 @@ void map_wall_portals_collect(
 [[nodiscard]] bool map_entity_sync_spatial(struct map *, map_id id);
 [[nodiscard]] bool map_entity_set_layer(
         struct map *, map_id id, map_id new_layer_id);
+// Scales hosted portals' scale and host.offset proportionally when called on a
+// group (matching map_bundle_stamp); direct calls on a single hosted portal fail.
 [[nodiscard]] bool map_entity_transform(
         struct map *, map_id id, struct pt pivot, double d_angle, double scale_factor);
 

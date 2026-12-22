@@ -246,6 +246,34 @@ static void t_fonts_sys_discovery_dedup_and_resolve(void)
     expect_gt(m.line_h, 0);
     expect_gt(font_measure(make_font(bi_face, 16), str_lit("Test")).w, 0);
 
+    // font_sys_pick_style_ix(): OOB family, exact match, and prefer_bold tie-breaking.
+    expect_eq(font_sys_pick_style_ix(9999, str_lit("Regular"), true), SIZE_MAX);
+    size_t bold_ix = font_sys_pick_style_ix(0, str_lit("Bold Italic"), true);
+    size_t italic_ix = font_sys_pick_style_ix(0, str_lit("Bold Italic"), false);
+    struct font_style_info st_b = {0}, st_i = {0};
+    expect(font_sys_style_at(0, bold_ix, &st_b));
+    expect(font_sys_style_at(0, italic_ix, &st_i));
+    expect(str_eq(st_b.name, str_lit("Bold")));
+    expect(str_eq(st_i.name, str_lit("Italic")));
+
+    // Deleting a discovered font file before resolve caches load_failed (no repeat retries/stderr).
+    locus_cleanup(strbuf_free) struct strbuf del_path = {0};
+    path_join(&del_path, strbuf_str(&sys_dir), str_lit("zeta.otf"));
+    expect(file_remove(strbuf_str(&del_path)));
+
+    char err_buf[512] = {0};
+    test_stderr_clear();
+    found = true;
+    expect_eq(font_sys_resolve(str_lit("Zeta PlexMono"), str_lit("Regular"), &found), font_face_ui);
+    expect(!found);
+    expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+
+    test_stderr_clear();
+    found = true;
+    expect_eq(font_sys_resolve(str_lit("Zeta PlexMono"), str_lit("Regular"), &found), font_face_ui);
+    expect(!found);
+    expect_eq(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+
     font_sys_set_dirs(nullptr, 0);
     engine_test_end();
 }

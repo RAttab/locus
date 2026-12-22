@@ -684,6 +684,8 @@ struct dim font_measure(struct font_spec spec, struct str s)
 struct pos font_cursor_aligned(
         struct font_spec spec, struct str s, size_t byte_off, enum font_align align)
 {
+    if (!s.len) return make_pos(0, 0);
+
     struct font_pen pen = font_pen_init(spec);
     size_t clamped = locus_min(byte_off, s.len);
     if (!clamped && align == font_align_left) return make_pos(0, 0);

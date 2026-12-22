@@ -8,11 +8,6 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-static inline double map_scatter_rand01(struct rng *r)
-{
-    return (double) (rng_step(r) >> 11) * 0x1.0p-53;
-}
-
 static inline uint64_t map_scatter_grid_key(
         int64_t cx, int64_t cy, int64_t cx0, int64_t cy0)
 {
@@ -44,7 +39,7 @@ static double map_scatter_poly_dist(
 static uint32_t map_scatter_pick_asset(
         const map_scatter_entry_arr *palette, double total_w, struct rng *r)
 {
-    double target = map_scatter_rand01(r) * total_w;
+    double target = rng_f64(r) * total_w;
     double acc = 0.0;
     uint32_t last_pos = 0;
     for (size_t i = 0; i < palette->len; ++i) {
@@ -312,8 +307,8 @@ bool map_area_build_scatter(
             uint64_t h = hash_bytes(hash_init(), &key, sizeof(key));
             struct rng r = make_rng(h ? h : 1ULL);
 
-            double jx = (map_scatter_rand01(&r) * 2.0 - 1.0) * half_spread;
-            double jy = (map_scatter_rand01(&r) * 2.0 - 1.0) * half_spread;
+            double jx = (rng_f64(&r) * 2.0 - 1.0) * half_spread;
+            double jy = (rng_f64(&r) * 2.0 - 1.0) * half_spread;
             struct pt pos = make_pt(
                     area->origin.x + ((double) cx + 0.5 + jx) * grid.step,
                     area->origin.y + ((double) cy + 0.5 + jy) * grid.step);
@@ -333,11 +328,11 @@ bool map_area_build_scatter(
             uint32_t asset_ix = map_scatter_pick_asset(
                     &op->scatter.palette, total_w, &r);
             double scale = op->scatter.scale.min +
-                map_scatter_rand01(&r) * (op->scatter.scale.max - op->scatter.scale.min);
+                rng_f64(&r) * (op->scatter.scale.max - op->scatter.scale.min);
             double angle = op->scatter.rot.min +
-                map_scatter_rand01(&r) * (op->scatter.rot.max - op->scatter.rot.min);
-            bool flip_x = op->scatter.flip.h ? (map_scatter_rand01(&r) < 0.5) : false;
-            bool flip_y = op->scatter.flip.v ? (map_scatter_rand01(&r) < 0.5) : false;
+                rng_f64(&r) * (op->scatter.rot.max - op->scatter.rot.min);
+            bool flip_x = op->scatter.flip.h ? (rng_f64(&r) < 0.5) : false;
+            bool flip_y = op->scatter.flip.v ? (rng_f64(&r) < 0.5) : false;
 
             if (op->scatter.contain) {
                 const struct map_asset_ref *a = &op->scatter.palette.v[asset_ix].asset;

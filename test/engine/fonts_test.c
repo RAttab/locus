@@ -450,6 +450,24 @@ static void t_fonts_aligned_cursor_and_hit_test(void)
         }
     }
 
+    // Empty & nil strings are safe across all 3 alignments in cursor & hit_test.
+    const struct str empty_strs[] = { str_nil(), str_lit("") };
+    for (size_t e = 0; e < array_len(empty_strs); ++e) {
+        for (size_t c = 0; c < array_len(cases); ++c) {
+            enum font_align align = cases[c].align;
+            struct pos p0 = font_cursor_aligned(spec, empty_strs[e], 0, align);
+            struct pos p5 = font_cursor_aligned(spec, empty_strs[e], 5, align);
+            expect_eq(p0.x, 0);
+            expect_eq(p0.y, 0);
+            expect_eq(p5.x, 0);
+            expect_eq(p5.y, 0);
+            expect_eq(font_hit_test_aligned(spec, empty_strs[e], make_pos(0, 0), align), 0);
+            expect_eq(font_hit_test_aligned(spec, empty_strs[e], make_pos(-10, 0), align), 0);
+            expect_eq(font_hit_test_aligned(spec, empty_strs[e], make_pos(100, 0), align), 0);
+            expect_eq(font_hit_test_aligned(spec, empty_strs[e], make_pos(0, 50), align), 0);
+        }
+    }
+
     // Trailing newline empty line cursor shifts according to alignment.
     const struct str trail = str_lit("WWWW\n");
     struct dim tw = font_measure(spec, trail);

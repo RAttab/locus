@@ -67,9 +67,17 @@ void map_bundle_free(struct map_bundle *);
 [[nodiscard]] bool map_bundle_valid(const struct map_bundle *);
 [[nodiscard]] bool map_bundle_shift(struct map_bundle *, double dx, double dy);
 
+[[nodiscard]] bool map_bundle_xform_pt(
+        struct pt p, struct pt origin, struct map_bundle_stamp_opts opts,
+        double scale, double ca, double sa, struct pt *out);
+[[nodiscard]] bool map_bundle_xform_curve(
+        struct map_curve *c, struct pt origin, struct map_bundle_stamp_opts opts,
+        double scale);
+
 [[nodiscard]] bool map_bundle_capture(
         const struct map *, const map_id *ids, size_t len,
         bool include_areas, struct map_bundle *out);
+// Scales hosted portals' scale and host.offset proportionally (matching group map_entity_transform).
 [[nodiscard]] bool map_bundle_stamp(
         struct map *, const struct map_bundle *,
         struct map_bundle_stamp_opts,

@@ -38,13 +38,17 @@ static map_id map_bundle_resolve_layer(
     return fallback_id;
 }
 
-static bool map_bundle_xform_pt(
+bool map_bundle_xform_pt(
         struct pt p, struct pt origin, struct map_bundle_stamp_opts opts,
         double scale, double ca, double sa, struct pt *out)
 {
+    if (!out || !pt_finite(p) || !pt_finite(origin) || !pt_finite(opts.pos) ||
+        !f64_is_pos(scale) || !isfinite(ca) || !isfinite(sa))
+        return false;
+
     if (!opts.flip.x && !opts.flip.y && scale == 1.0 && opts.angle == 0.0) {
         if (pt_eq(origin, opts.pos)) { *out = p; return true; }
-        struct pt next = pt_add(p, pt_sub(opts.pos, origin));
+        struct pt next = pt_add(opts.pos, pt_sub(p, origin));
         if (!pt_finite(next)) return false;
         *out = next;
         return true;
@@ -61,14 +65,50 @@ static bool map_bundle_xform_pt(
     return true;
 }
 
-static bool map_bundle_xform_curve(
+bool map_bundle_xform_curve(
         struct map_curve *c, struct pt origin, struct map_bundle_stamp_opts opts,
         double scale)
 {
-    if (!map_curve_flip(c, origin, opts.flip.x, opts.flip.y)) return false;
-    struct pt d = pt_sub(opts.pos, origin);
-    if (!pt_finite(d) || !map_curve_shift(c, d.x, d.y)) return false;
-    return map_curve_transform(c, opts.pos, opts.angle, scale);
+    if (!map_curve_valid(c) || !pt_finite(origin) || !pt_finite(opts.pos) ||
+        !isfinite(opts.angle) || !f64_is_pos(scale))
+        return false;
+    if (!opts.flip.x && !opts.flip.y && scale == 1.0 && opts.angle == 0.0 &&
+        pt_eq(origin, opts.pos))
+        return true;
+
+    double ca = (opts.angle != 0.0) ? cos(opts.angle) : 1.0;
+    double sa = (opts.angle != 0.0) ? sin(opts.angle) : 0.0;
+    bool flip_odd = (opts.flip.x != opts.flip.y);
+
+    locus_cleanup(map_curve_free) struct map_curve copy = map_curve_clone(c);
+    for (size_t i = 0; i < copy.pts.len; ++i) {
+        if (!map_bundle_xform_pt(
+                copy.pts.v[i].pos, origin, opts, scale, ca, sa, &copy.pts.v[i].pos))
+            return false;
+        if (copy.pts.v[i].fillet > 0.0) {
+            double nf = copy.pts.v[i].fillet * scale;
+            if (!isfinite(nf) || nf < 0.0) return false;
+            copy.pts.v[i].fillet = nf;
+        }
+    }
+
+    size_t seg_count = map_curve_seg_count(&copy);
+    for (size_t i = 0; i < seg_count; ++i) {
+        struct map_curve_seg *s = &copy.segs.v[i];
+        if (s->kind == map_seg_bulge && flip_odd)
+            s->bulge = -s->bulge;
+        if ((s->kind == map_seg_quad || s->kind == map_seg_cubic) &&
+            !map_bundle_xform_pt(s->c1, origin, opts, scale, ca, sa, &s->c1))
+            return false;
+        if (s->kind == map_seg_cubic &&
+            !map_bundle_xform_pt(s->c2, origin, opts, scale, ca, sa, &s->c2))
+            return false;
+    }
+
+    map_curve_free(c);
+    *c = copy;
+    copy = (struct map_curve) {0};
+    return true;
 }
 
 static map_id map_bundle_stamp_leaf(
@@ -179,19 +219,28 @@ static map_id map_bundle_stamp_leaf(
 
 static void map_bundle_rollback(struct map *m, const map_id_arr *created)
 {
+    // Groups were pushed parent-before-child; reverse order ungroups children first.
     for (size_t i = created->len; i > 0; --i) {
         map_id id = created->v[i - 1];
-        if (map_id_kind(id) == map_kind_group) (void) map_ungroup(m, id);
+        if (map_id_kind(id) == map_kind_group) {
+            bool ok = map_ungroup(m, id);
+            assert(ok);
+        }
     }
     for (size_t i = created->len; i > 0; --i) {
         map_id id = created->v[i - 1];
-        if (map_id_kind(id) == map_kind_portal) (void) map_del_entity(m, id);
+        if (map_id_kind(id) == map_kind_portal) {
+            bool ok = map_del_entity(m, id);
+            assert(ok);
+        }
     }
     for (size_t i = created->len; i > 0; --i) {
         map_id id = created->v[i - 1];
         enum map_kind k = map_id_kind(id);
-        if (k != map_kind_group && k != map_kind_portal)
-            (void) map_del_entity(m, id);
+        if (k != map_kind_group && k != map_kind_portal) {
+            bool ok = map_del_entity(m, id);
+            assert(ok);
+        }
     }
 }
 
@@ -200,81 +249,108 @@ static bool map_bundle_stamp_groups(
         struct map_bundle_stamp_opts opts, map_id *new_ids, map_id_arr *created,
         map_id_arr *out_top)
 {
-    for (size_t idx = b->items.len; idx > 0; --idx) {
-        const struct map_bundle_item *it = &b->items.v[idx - 1];
+    size_t top_groupable_count = 0;
+    size_t first_top_groupable_ix = 0;
+    for (size_t i = 0; i < b->items.len; ++i) {
+        const struct map_bundle_item *it = &b->items.v[i];
+        if (it->group_local_id != 0 || it->kind == map_kind_area) continue;
+        if (it->kind == map_kind_portal && it->host_local_id != 0 &&
+            b->items.v[it->host_local_id - 1].kind == map_kind_area)
+            continue;
+        if (top_groupable_count == 0) first_top_groupable_ix = i;
+        top_groupable_count++;
+    }
+
+    bool single_root_group = (top_groupable_count == 1 &&
+                              b->items.v[first_top_groupable_ix].kind == map_kind_group);
+    map_id root_parent = opts.parent_group_id;
+    map_id wrap_id = map_id_nil;
+
+    if (opts.wrap_as_group && !single_root_group && top_groupable_count > 0) {
+        wrap_id = map_add_group(
+                m, lvl_id, strbuf_str(&b->name), opts.parent_group_id, nullptr, 0);
+        if (wrap_id == map_id_nil) return false;
+        arr_push(created, wrap_id);
+        root_parent = wrap_id;
+    }
+
+    // Create groups top-down (items are ordered parent_local_id < local_id).
+    for (size_t i = 0; i < b->items.len; ++i) {
+        const struct map_bundle_item *it = &b->items.v[i];
         if (it->kind != map_kind_group) continue;
 
-        locus_cleanup(arr_cleanup) map_id_arr mems = {0};
-        for (size_t k = 0; k < b->items.len; ++k) {
-            if (b->items.v[k].group_local_id == it->local_id)
-                arr_push(&mems, new_ids[b->items.v[k].local_id]);
-        }
+        map_id parent_gid = it->group_local_id
+            ? new_ids[it->group_local_id] : root_parent;
+        struct str gname = (opts.wrap_as_group && single_root_group &&
+                            it->group_local_id == 0 && !strbuf_empty(&b->name))
+            ? strbuf_str(&b->name) : strbuf_str(&it->group.name);
 
-        map_id gid = map_add_group(
-                m, lvl_id, strbuf_str(&it->group.name), map_id_nil, mems.v, mems.len);
+        map_id gid = map_add_group(m, lvl_id, gname, parent_gid, nullptr, 0);
         if (gid == map_id_nil) return false;
         new_ids[it->local_id] = gid;
         arr_push(created, gid);
     }
 
-    locus_cleanup(arr_cleanup) map_id_arr top_groupable = {0};
+    // Attach leaves to their resolved target groups.
     for (size_t i = 0; i < b->items.len; ++i) {
         const struct map_bundle_item *it = &b->items.v[i];
-        if (it->group_local_id != 0) continue;
-        map_id nid = new_ids[it->local_id];
-        if (it->kind == map_kind_area) {
-            arr_push(out_top, nid);
-            continue;
-        }
+        if (it->kind == map_kind_group || it->kind == map_kind_area) continue;
         if (it->kind == map_kind_portal && it->host_local_id != 0 &&
             b->items.v[it->host_local_id - 1].kind == map_kind_area)
             continue;
-        arr_push(&top_groupable, nid);
+
+        map_id target_gid = it->group_local_id
+            ? new_ids[it->group_local_id] : root_parent;
+        if (target_gid == map_id_nil) continue;
+
+        map_id nid = new_ids[it->local_id];
+        map_id *gp = map_entity_group_ptr(m, nid);
+        struct map_group *g = map_group_get(m, target_gid);
+        assert(gp && g);
+        *gp = target_gid;
+        map_group_members_push_unique(g, nid);
     }
 
-    bool single_root_group = (top_groupable.len == 1 &&
-                              map_id_kind(top_groupable.v[0]) == map_kind_group);
-    if (opts.wrap_as_group && single_root_group) {
-        if (!strbuf_empty(&b->name)) {
-            struct map_group *g = map_group_get(m, top_groupable.v[0]);
-            if (g) strbuf_set(&g->name, strbuf_str(&b->name));
-        }
-        arr_push(out_top, top_groupable.v[0]);
+    // Validate hosted-portal group invariants after all leaves have their group_id.
+    for (size_t i = 0; i < b->items.len; ++i) {
+        const struct map_bundle_item *it = &b->items.v[i];
+        if (it->kind != map_kind_portal || it->host_local_id == 0) continue;
+        const struct map_portal *ptl = map_portal_get_c(m, new_ids[it->local_id]);
+        if (!ptl || ptl->group_id == map_id_nil) continue;
+        if (!map_group_hosted_portal_ok(m, ptl, ptl->group_id)) return false;
     }
-    else if (opts.wrap_as_group && top_groupable.len > 0) {
-        map_id wrap_id = map_add_group(
-                m, lvl_id, strbuf_str(&b->name), map_id_nil,
-                top_groupable.v, top_groupable.len);
-        if (wrap_id == map_id_nil) return false;
-        arr_push(created, wrap_id);
+
+    // Sync created group BVHs bottom-up (children before parents), then parent chain once.
+    struct map_level *lvl = map_level(m, lvl_id);
+    assert(lvl);
+    for (size_t i = created->len; i > 0; --i) {
+        map_id id = created->v[i - 1];
+        if (map_id_kind(id) != map_kind_group) continue;
+        struct map_group *g = map_group_get(m, id);
+        if (!g) continue;
+        struct bbox bb = map_group_bounds(m, id);
+        if (bbox_valid(bb))
+            (void) bvh_update(&lvl->spatial, g->spatial_node, bb);
+    }
+    map_sync_group_chain_spatial(m, opts.parent_group_id);
+
+    for (size_t i = 0; i < b->items.len; ++i) {
+        const struct map_bundle_item *it = &b->items.v[i];
+        if (it->kind == map_kind_area)
+            arr_push(out_top, new_ids[it->local_id]);
+    }
+    if (wrap_id != map_id_nil) {
         arr_push(out_top, wrap_id);
     }
     else {
-        for (size_t i = 0; i < top_groupable.len; ++i)
-            arr_push(out_top, top_groupable.v[i]);
-    }
-
-    if (opts.parent_group_id != map_id_nil && top_groupable.len > 0) {
-        struct map_group *pg = map_group_get(m, opts.parent_group_id);
-        if (!pg) return false;
-        uint32_t pd = map_group_ancestor_depth(m, opts.parent_group_id);
-        for (size_t i = 0; i < out_top->len; ++i) {
-            map_id tid = out_top->v[i];
-            if (map_id_kind(tid) == map_kind_area) continue;
-            if (map_id_kind(tid) == map_kind_group) {
-                uint32_t sh = map_group_subtree_height(m, tid, 0);
-                if (pd + sh > map_group_max_depth) return false;
-            }
+        for (size_t i = 0; i < b->items.len; ++i) {
+            const struct map_bundle_item *it = &b->items.v[i];
+            if (it->group_local_id != 0 || it->kind == map_kind_area) continue;
+            if (it->kind == map_kind_portal && it->host_local_id != 0 &&
+                b->items.v[it->host_local_id - 1].kind == map_kind_area)
+                continue;
+            arr_push(out_top, new_ids[it->local_id]);
         }
-        for (size_t i = 0; i < out_top->len; ++i) {
-            map_id tid = out_top->v[i];
-            if (map_id_kind(tid) == map_kind_area) continue;
-            map_id *gp = map_entity_group_ptr(m, tid);
-            assert(gp);
-            *gp = opts.parent_group_id;
-            map_group_members_push_unique(pg, tid);
-        }
-        map_sync_group_chain_spatial(m, opts.parent_group_id);
     }
     return true;
 }

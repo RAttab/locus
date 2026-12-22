@@ -250,7 +250,7 @@ void render_ellipse(
 
 static inline uint8_t render_pack_unorm8(float v)
 {
-    float c = isfinite(v) ? locus_bound(v, 0.0f, 1.0f) : 0.0f;
+    float c = isnan(v) ? 0.0f : locus_bound(v, 0.0f, 1.0f);
     return (uint8_t) lroundf(c * 255.0f);
 }
 

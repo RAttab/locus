@@ -68,33 +68,35 @@ void main()
     if ((v_meta.w & tex_flag_recolor) != 0u && tex_col.a > 1e-4) {
         // Un-premultiply to straight linear RGB, then convert to straight sRGB
         // so redness detection and neutral-lift math match Dungeondraft packs.
-        vec3 straight_lin = clamp(tex_col.rgb / tex_col.a, 0.0, 1.0);
-        vec3 s = linear_to_srgb(straight_lin);
+        vec3 straight_lin = clamp(tex_col.rgb / tex_col.a, 0.0, 1.0); // [linear]
+        vec3 s = linear_to_srgb(straight_lin);                        // [sRGB, 0..1]
 
-        float min_red = float((v_meta.w >> 8u) & 0xFFu) / 255.0;  // [0..1]
-        float red_tol = float((v_meta.w >> 16u) & 0xFFu) / 255.0; // [0..1]
-        float min_sat = float((v_meta.w >> 24u) & 0xFFu) / 255.0; // [0..1]
+        // Unpack [0..1] thresholds packed in render_tex() (render_prim.c) at shifts 8u/16u/24u.
+        float min_red = float((v_meta.w >> 8u) & 0xFFu) / 255.0;      // [0..1]
+        float red_tol = float((v_meta.w >> 16u) & 0xFFu) / 255.0;     // [0..1]
+        float min_sat = float((v_meta.w >> 24u) & 0xFFu) / 255.0;     // [0..1]
 
-        float gb_max = max(s.g, s.b);
-        float gb_min = min(s.g, s.b);
-        float redness = s.r - gb_max;
-        float sat = (s.r > 1e-4) ? ((s.r - gb_min) / s.r) : 0.0;
+        float gb_max = max(s.g, s.b);                                 // [sRGB, 0..1]
+        float gb_min = min(s.g, s.b);                                 // [sRGB, 0..1]
+        float redness = s.r - gb_max;                                 // [0..1]
+        float sat = (s.r > 1e-4) ? ((s.r - gb_min) / s.r) : 0.0;      // [0..1]
 
-        // Soft 0.02 feathering avoids hard chroma banding at threshold edges.
-        float m_red = smoothstep(min_red, min_red + 0.02, redness);
-        float m_tol = 1.0 - smoothstep(red_tol, red_tol + 0.02, abs(s.g - s.b));
-        float m_sat = (min_sat > 0.0) ? smoothstep(min_sat - 0.02, min_sat, sat) : 1.0;
-        float m = m_red * m_tol * m_sat;
+        // Uniform [t, t + 0.02] feathering avoids hard chroma banding while keeping <= t un-recolored.
+        float m_red = smoothstep(min_red, min_red + 0.02, redness);                    // [0..1]
+        float m_tol = 1.0 - smoothstep(red_tol, red_tol + 0.02, abs(s.g - s.b));       // [0..1]
+        float m_sat = (min_sat > 0.0) ? smoothstep(min_sat, min_sat + 0.02, sat) : 1.0; // [0..1]
+        float m = m_red * m_tol * m_sat;                                               // [0..1]
 
-        vec3 custom_lin = (v_col1.a > 1e-4) ? clamp(v_col1.rgb / v_col1.a, 0.0, 1.0) : vec3(0.0);
-        vec3 custom_srgb = linear_to_srgb(custom_lin);
+        vec3 custom_lin = (v_col1.a > 1e-4) ? clamp(v_col1.rgb / v_col1.a, 0.0, 1.0) : vec3(0.0); // [linear]
+        vec3 custom_srgb = linear_to_srgb(custom_lin);                                            // [sRGB, 0..1]
 
-        float neutral = 0.5 * (s.g + s.b);
-        vec3 recolored_srgb = clamp(custom_srgb * max(s.r - neutral, 0.0) + vec3(neutral), 0.0, 1.0);
-        vec3 out_srgb = mix(s, recolored_srgb, m * v_col1.a);
+        // Preserve neutral gray luminance floor while scaling target color by excess red lift.
+        float neutral = 0.5 * (s.g + s.b);                                                           // [sRGB, 0..1]
+        vec3 recolored_srgb = clamp(custom_srgb * max(s.r - neutral, 0.0) + vec3(neutral), 0.0, 1.0); // [sRGB, 0..1]
+        vec3 out_srgb = mix(s, recolored_srgb, m * v_col1.a);                                        // [sRGB, 0..1]
 
-        vec4 recolored_premul = vec4(srgb_to_linear(out_srgb) * tex_col.a, tex_col.a);
-        fs_rgba = recolored_premul * tint;
+        vec4 recolored_premul = vec4(srgb_to_linear(out_srgb) * tex_col.a, tex_col.a); // [linear premul]
+        fs_rgba = recolored_premul * tint;                                             // [linear premul]
         return;
     }
 

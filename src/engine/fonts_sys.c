@@ -13,7 +13,7 @@ struct font_sys_style
     struct strbuf name;
     struct strbuf path;
     enum font_face face;
-    bool bold, italic, embedded;
+    bool bold, italic, embedded, load_failed;
 };
 
 struct font_sys_family
@@ -69,13 +69,12 @@ static size_t font_sys_find_family(
 {
     if (map) {
         struct htable_ret r = htable_get(map, str_hash_key_ci(name));
-        if (r.ok) {
-            size_t ix = (size_t) r.value;
-            if (ix < fonts_sys.families.len
-                    && str_eq_ci(strbuf_str(&fonts_sys.families.v[ix].name), name))
-            {
-                return ix;
-            }
+        if (!r.ok) return fonts_sys.families.len;
+        size_t ix = (size_t) r.value;
+        if (ix < fonts_sys.families.len
+                && str_eq_ci(strbuf_str(&fonts_sys.families.v[ix].name), name))
+        {
+            return ix;
         }
     }
 
@@ -346,15 +345,19 @@ static enum font_face font_sys_fallback_face(struct str style)
     return font_face_ui;
 }
 
-static struct font_sys_style *font_sys_pick_style(
-        struct font_sys_family *fam, struct str style)
+size_t font_sys_pick_style_ix(
+        size_t family_ix, struct str style, bool prefer_bold)
 {
-    if (!fam->styles.len) return nullptr;
+    font_sys_ensure();
+    if (family_ix >= fonts_sys.families.len) return SIZE_MAX;
+
+    const struct font_sys_family *fam = &fonts_sys.families.v[family_ix];
+    if (!fam->styles.len) return SIZE_MAX;
 
     if (style.len) {
         for (size_t i = 0; i < fam->styles.len; ++i) {
             if (str_eq_ci(strbuf_str(&fam->styles.v[i].name), style))
-                return &fam->styles.v[i];
+                return i;
         }
     }
 
@@ -366,15 +369,15 @@ static struct font_sys_style *font_sys_pick_style(
     for (size_t i = 0; i < fam->styles.len; ++i) {
         const struct font_sys_style *st = &fam->styles.v[i];
         int score = 0;
-        if (st->bold == want_bold) score += 2;
-        if (st->italic == want_italic) score += 2;
+        if (st->bold == want_bold) score += prefer_bold ? 4 : 3;
+        if (st->italic == want_italic) score += prefer_bold ? 3 : 4;
         if (!st->bold && !st->italic) score += 1;
         if (score > best_score) {
             best_score = score;
             best_ix = i;
         }
     }
-    return &fam->styles.v[best_ix];
+    return best_ix;
 }
 
 enum font_face font_sys_resolve(
@@ -385,16 +388,16 @@ enum font_face font_sys_resolve(
 
     if (family.len) {
         size_t fam_ix = font_sys_find_family(nullptr, family);
-        if (fam_ix < fonts_sys.families.len) {
-            struct font_sys_style *st =
-                font_sys_pick_style(&fonts_sys.families.v[fam_ix], style);
-            if (st) {
-                if (st->face == font_face_nil && st->path.len)
-                    st->face = font_load_file(strbuf_cstr(&st->path));
-                if (st->face != font_face_nil) {
-                    if (opt_found) *opt_found = true;
-                    return st->face;
-                }
+        size_t st_ix = font_sys_pick_style_ix(fam_ix, style, true);
+        if (st_ix != SIZE_MAX) {
+            struct font_sys_style *st = &fonts_sys.families.v[fam_ix].styles.v[st_ix];
+            if (st->face == font_face_nil && !st->load_failed && st->path.len) {
+                st->face = font_load_file(strbuf_cstr(&st->path));
+                st->load_failed = (st->face == font_face_nil);
+            }
+            if (st->face != font_face_nil) {
+                if (opt_found) *opt_found = true;
+                return st->face;
             }
         }
     }

@@ -414,10 +414,10 @@ static bool session_hist_stamp_apply(void *raw, void *doc)
         return true;
     }
 
-    // Restore groups outermost-first (reverse creation order), then leaves in creation order.
-    for (size_t i = c->snaps.len; i > 0; --i) {
-        if (c->snaps.v[i - 1].kind != map_kind_group) continue;
-        if (!session_stamp_restore_one(m, c->level_id, &c->snaps.v[i - 1]))
+    // Restore groups outermost-first (creation order), then leaves in creation order.
+    for (size_t i = 0; i < c->snaps.len; ++i) {
+        if (c->snaps.v[i].kind != map_kind_group) continue;
+        if (!session_stamp_restore_one(m, c->level_id, &c->snaps.v[i]))
             return false;
     }
     for (size_t i = 0; i < c->snaps.len; ++i) {
@@ -434,14 +434,14 @@ static bool session_hist_stamp_revert(void *raw, void *doc)
     struct map *m = doc;
 
     // Delete leaves in reverse creation order (hosted portals before host walls/areas),
-    // then groups in forward creation order (innermost before wrapper).
+    // then groups in reverse creation order (innermost before wrapper).
     for (size_t i = c->snaps.len; i > 0; --i) {
         if (c->snaps.v[i - 1].kind == map_kind_group) continue;
         if (!map_del_entity(m, c->snaps.v[i - 1].id)) return false;
     }
-    for (size_t i = 0; i < c->snaps.len; ++i) {
-        if (c->snaps.v[i].kind != map_kind_group) continue;
-        if (!map_del_entity(m, c->snaps.v[i].id)) return false;
+    for (size_t i = c->snaps.len; i > 0; --i) {
+        if (c->snaps.v[i - 1].kind != map_kind_group) continue;
+        if (!map_del_entity(m, c->snaps.v[i - 1].id)) return false;
     }
     return true;
 }

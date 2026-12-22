@@ -146,9 +146,12 @@ static bool map_area_scatter_op_valid(const struct map_area_scatter_op *s)
         const struct map_scatter_entry *e = &s->palette.v[i];
         if (!map_asset_ref_valid(&e->asset) || !isfinite(e->weight) || e->weight < 0.0)
             return false;
+        double min_hw = 0.5 * map_asset_natural_dim(e->asset.w, 1.0) * s->scale.min;
+        double min_hh = 0.5 * map_asset_natural_dim(e->asset.h, 1.0) * s->scale.min;
         double w = map_asset_natural_dim(e->asset.w, 1.0) * s->scale.max;
         double h = map_asset_natural_dim(e->asset.h, 1.0) * s->scale.max;
-        if (!f64_is_pos(w) || !f64_is_pos(h) || !isfinite(hypot(w, h)))
+        if (!f64_is_pos(min_hw) || !f64_is_pos(min_hh) ||
+            !f64_is_pos(w) || !f64_is_pos(h) || !isfinite(hypot(w, h)))
             return false;
     }
     return true;

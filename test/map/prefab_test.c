@@ -114,12 +114,24 @@ static void t_prefab_bundle_capture_and_stamp(void)
     expect_near(ptl_b.items.v[0].portal.pos.y, 7.9, 1e-9);
 
     // 2. Capture outer_g + area (include_areas = true), deduplicating overlapping selection.
+    // Inject stale NaN/Inf pose on hosted portals to verify capture resets unused pose fields.
+    struct map_portal *mut_wp = map_portal_get(m, wall_ptl);
+    require_not_null(mut_wp);
+    mut_wp->pos = make_pt(NAN, INFINITY);
+    mut_wp->angle = NAN;
+
     map_id cap_ids[3] = { outer_g, wall_ptl, aid };
     locus_cleanup(map_bundle_free) struct map_bundle b = {0};
     expect(map_bundle_capture(m, cap_ids, 3, true, &b));
     strbuf_set_cstr(&b.name, "Tavern Vignette");
     expect(map_bundle_valid(&b));
     expect_eq(b.items.len, 9UL); // outer_g, inner_g, area, obj, path, wall, text, wall_ptl, area_ptl
+    for (size_t i = 0; i < b.items.len; ++i) {
+        if (b.items.v[i].kind == map_kind_portal && b.items.v[i].host_local_id != 0) {
+            expect(pt_eq(b.items.v[i].portal.pos, pt_nil()));
+            expect_near(b.items.v[i].portal.angle, 0.0, 0.0);
+        }
+    }
 
     // 3. Stamp onto Level 2 whose "Low Props" tests alias fallback, flipped & rotated.
     map_id lvl2_id = map_add_level(m, str_lit("Level 2"), 1);
@@ -160,6 +172,124 @@ static void t_prefab_bundle_capture_and_stamp(void)
     }
     expect(saw_renamed_group);
     expect(saw_props_obj);
+
+    // 4. [G_outer{W, G_inner{P}}] capture + stamp + failed-stamp clean rollback.
+    locus_cleanup(prefab_cleanup_map) struct map *mn = map_alloc((struct map_opts) {0});
+    require_not_null(mn);
+    struct map_level *nlvl = map_active_level(mn);
+    map_id nlyr = nlvl->layers.v[6].id;
+
+    locus_cleanup(map_wall_free) struct map_wall nw = map_wall_default();
+    nw.curve = obj_make_line(make_pt(2.0, 2.0), make_pt(8.0, 2.0));
+    map_id nwid = map_add_wall(mn, nlyr, &nw);
+    locus_cleanup(map_portal_free) struct map_portal np = map_portal_default();
+    np.host.id = nwid;
+    np.host.seg.t = 0.5;
+    np.host.offset = 0.1;
+    map_id npid = map_add_portal(mn, nlyr, &np);
+    require(nwid && npid);
+    map_portal_get(mn, npid)->pos = make_pt(NAN, -INFINITY);
+    map_portal_get(mn, npid)->angle = INFINITY;
+
+    map_id ng_outer = map_add_group(mn, nlvl->id, str_lit("GOut"), map_id_nil,
+                                    (map_id[]) { nwid, npid }, 2);
+    map_id ng_inner = map_add_group(mn, nlvl->id, str_lit("GIn"), ng_outer, &npid, 1);
+    require(ng_outer && ng_inner);
+
+    locus_cleanup(map_bundle_free) struct map_bundle nested_b = {0};
+    expect(map_bundle_capture(mn, &ng_outer, 1, false, &nested_b));
+    expect(map_bundle_valid(&nested_b));
+
+    locus_cleanup(arr_cleanup) map_id_arr n_top = {0};
+    locus_cleanup(arr_cleanup) map_id_arr n_all = {0};
+    expect(map_bundle_stamp(mn, &nested_b, (struct map_bundle_stamp_opts) {
+        .pos = make_pt(20.0, 20.0),
+        .scale = 2.0,
+    }, &n_top, &n_all));
+    expect_eq(n_top.len, 1UL);
+    expect_eq(n_all.len, 4UL);
+    expect(map_validate(mn));
+    for (size_t i = 0; i < n_all.len; ++i) {
+        if (map_id_kind(n_all.v[i]) == map_kind_portal) {
+            const struct map_portal *sp = map_portal_get_c(mn, n_all.v[i]);
+            expect_near(sp->scale, 2.0, 1e-9);
+            expect_near(sp->host.offset, 0.2, 1e-9);
+            expect_ne(sp->group_id, n_top.v[0]);
+            expect(map_entity_in_group(mn, sp->id, n_top.v[0]));
+        }
+    }
+
+    // Stamp under depth-15 parent group: GOut succeeds at 16, GIn fails at 17 -> full rollback!
+    map_id chain = map_id_nil;
+    for (uint32_t d = 0; d < map_group_max_depth - 1; ++d) {
+        chain = map_add_group(mn, nlvl->id, str_lit("C"), chain, nullptr, 0);
+        require(expect_ne(chain, map_id_nil));
+    }
+    size_t prev_index_len = mn->id_index.len;
+    size_t prev_groups = nlvl->groups.len;
+    size_t prev_walls = nlvl->walls.len;
+    size_t prev_portals = nlvl->portals.len;
+    expect(!map_bundle_stamp(mn, &nested_b, (struct map_bundle_stamp_opts) {
+        .pos = make_pt(30.0, 30.0),
+        .parent_group_id = chain,
+    }, &n_top, &n_all));
+    expect_eq(n_top.len, 0UL);
+    expect_eq(n_all.len, 0UL);
+    expect_eq(mn->id_index.len, prev_index_len);
+    expect_eq(nlvl->groups.len, prev_groups);
+    expect_eq(nlvl->walls.len, prev_walls);
+    expect_eq(nlvl->portals.len, prev_portals);
+    expect(map_validate(mn));
+
+    // 5. Extreme-coordinate identity fast-path & +-1e308 dim overflow capture rejection.
+    struct pt xout = {0};
+    expect(map_bundle_xform_pt(
+            make_pt(1e308, 1e308), make_pt(1e308, 1e308),
+            (struct map_bundle_stamp_opts) { .pos = make_pt(-1e308, -1e308) },
+            1.0, 1.0, 0.0, &xout));
+    expect(pt_eq(xout, make_pt(-1e308, -1e308)));
+
+    locus_cleanup(prefab_cleanup_map) struct map *mov = map_alloc((struct map_opts) {0});
+    require_not_null(mov);
+    map_id olyr = map_active_level(mov)->layers.v[3].id;
+    locus_cleanup(map_object_free) struct map_object oa =
+        obj_make_sample(str_lit("A"), str_lit("p://a.png"), 256, 256, make_pt(-1e308, 0.0), 0.0, 1.0);
+    locus_cleanup(map_object_free) struct map_object ob =
+        obj_make_sample(str_lit("B"), str_lit("p://b.png"), 256, 256, make_pt(1e308, 0.0), 0.0, 1.0);
+    map_id ov_ids[2] = { map_add_object(mov, olyr, &oa), map_add_object(mov, olyr, &ob) };
+    require(ov_ids[0] && ov_ids[1]);
+    locus_cleanup(map_bundle_free) struct map_bundle ov_b = {0};
+    expect(!map_bundle_capture(mov, ov_ids, 2, false, &ov_b));
+    expect_eq(ov_b.items.len, 0UL);
+
+    // 6. Invalid portal-group bundle rejections.
+    // (a) Area-hosted portal inside a group.
+    locus_cleanup(map_bundle_free) struct map_bundle bad_area_ptl = map_bundle_clone(&b);
+    for (size_t i = 0; i < bad_area_ptl.items.len; ++i) {
+        if (bad_area_ptl.items.v[i].kind == map_kind_portal &&
+            bad_area_ptl.items.v[i].host_local_id != 0 &&
+            bad_area_ptl.items.v[bad_area_ptl.items.v[i].host_local_id - 1].kind == map_kind_area)
+        {
+            bad_area_ptl.items.v[i].group_local_id = 1;
+            break;
+        }
+    }
+    expect(!map_bundle_valid(&bad_area_ptl));
+
+    // (b) Wall-hosted portal with non-zero host.id when host_local_id != 0.
+    locus_cleanup(map_bundle_free) struct map_bundle bad_host_id = map_bundle_clone(&nested_b);
+    bad_host_id.items.v[3].portal.host.id = make_map_id(map_kind_wall, 1);
+    expect(!map_bundle_valid(&bad_host_id));
+
+    // (c) Wall-hosted portal grouped when host wall is ungrouped.
+    locus_cleanup(map_bundle_free) struct map_bundle bad_ungrp_wall = map_bundle_clone(&nested_b);
+    bad_ungrp_wall.items.v[2].group_local_id = 0; // wall ungrouped, portal still in group
+    expect(!map_bundle_valid(&bad_ungrp_wall));
+
+    // (d) Wall-hosted portal in sibling group of host wall.
+    locus_cleanup(map_bundle_free) struct map_bundle bad_sib = map_bundle_clone(&nested_b);
+    bad_sib.items.v[1].group_local_id = 0; // GIn now sibling of GOut!
+    expect(!map_bundle_valid(&bad_sib));
 }
 
 
@@ -246,6 +376,9 @@ static void t_prefab_save_load_probe(void)
         str_lit("(prefab (version 1) (name \"x\") (dim 1.0 1.0) (items))"),
         str_lit("(prefab (version 1) (name \"x\") (dim 1.0 1.0) (items (group (local-id 1) (group 1) (name \"g\"))))"),
         str_lit("(prefab (version 1) (name \"x\") (dim 1.0 1.0) (items (group (local-id 1) (group 0) (name \"g\"))))(extra)"),
+        str_lit("(prefab (version 1) (name \"x\") (dim 1.0 1.0) (items (path (local-id 1) (group 0) (layer \"L\") (name \"\") (curve (closed false) (catmull false) (pts (pt 0 0 0 false) (pt 1 0 0 false)) (pts (pt 2 0 0 false)) (segs (seg line) (seg line))) (style (asset \"\" 0 0) (scale 1) (miter-limit 4) (flip false) (join round) (tint \"#ffffffff\") (start none len 0) (end none len 0)))))"),
+        str_lit("(prefab (version 1) (name \"x\") (dim 1.0 1.0) (items (path (local-id 1) (group 0) (layer \"L\") (name \"\") (curve (closed false) (catmull false) (pts (pt 0 0 0 false) (pt 1 0 0 false)) (segs (seg line) (seg line)) (segs (seg line))) (style (asset \"\" 0 0) (scale 1) (miter-limit 4) (flip false) (join round) (tint \"#ffffffff\") (start none len 0) (end none len 0)))))"),
+        str_lit("(prefab (version 1) (name \"x\") (dim 1.0 1.0) (items (area (local-id 1) (name \"A\") (next-ring-id 2) (roofed false) (origin 0 0) (rings (ring (id 1) (curve (closed true) (catmull false) (pts (pt 0 0 0 false) (pt 1 0 0 false) (pt 0 1 0 false)) (segs (seg line) (seg line) (seg line))))) (ops (op (kind floor) (layer \"L\") (name \"\") (target all) (target all) (asset \"\" 0 0) (scale 1) (rotation 0) (tint \"#ffffffff\") (border (asset \"\" 0 0) (enabled false) (flip false) (scale 1)))))))"),
     };
     for (size_t i = 0; i < array_len(bad_inputs); ++i) {
         expect(!map_prefab_load_mem(str_lit("<bad>"), bad_inputs[i], &loaded));
