@@ -7,6 +7,8 @@
 #include "assets.h"
 
 #include "editor/internal.h"
+#include "editor/style.h"
+#include "editor/style.c"
 #include "editor/editor.c"
 #include "editor/canvas.c"
 #include "editor/curve_edit.c"

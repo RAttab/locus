@@ -241,7 +241,7 @@ static void t_assets_toggle_and_isolation(void)
     expect_eq(grid->cols, 4U);
 
     static const char *const elems[] = {
-        "assets_search", "assets_rescan", "assets_libs",
+        "assets_search", "assets_search_clear", "assets_rescan", "assets_libs",
         "assets_kind_all", "assets_kind_obj", "assets_kind_floor",
         "assets_kind_path", "assets_kind_wall", "assets_kind_portal", "assets_kind_light",
         "assets_fav", "assets_color", "assets_fuzzy", "assets_tile_size", "assets_wide",
@@ -329,11 +329,14 @@ static void t_assets_search_filters_and_tile_size(void)
     assets_test_type_str("@core_pack");
     expect_eq(grid->count, 2U);
 
-    // Clear search and test kind buttons.
-    panels_test_press_key('a', ev_mods_ctrl);
-    panels_test_press_key(ev_key_backspace, ev_mods_nil);
-    engine_step();
+    // Clear search via the clear button and test kind buttons.
+    struct ui_button *clr = (struct ui_button *)
+        ui_layout_find_id(&ap->layout, str_lit("assets_search_clear"));
+    require_not_null(clr);
+    expect(!clr->w.disabled);
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_search_clear");
     expect_eq(grid->count, 3U);
+    expect(clr->w.disabled);
 
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_floor");
     expect_eq(grid->count, 1U);
@@ -2835,7 +2838,8 @@ static void t_assets_pick_ux_regressions(void)
         ui_layout_find_id(&ap->layout, str_lit("assets_grid"));
     require_not_null(grid);
 
-    // 1. Double-clicking a wrong-kind tile in area_op pick mode must NOT apply/exit pick mode.
+    // 1. Single-click & double-click on a wrong-kind tile in area_op pick mode must restore
+    //    grid selection to the current preview's asset_id (or 0 when no preview asset exists).
     require(session_pick_begin_area_op(fop_id, asset_kind_floor));
     engine_step();
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_all");
@@ -2845,6 +2849,16 @@ static void t_assets_pick_ux_regressions(void)
     require(expect(!rect_is_nil(wr)));
     struct pos wmid = make_pos(wr.x + wr.w / 2, wr.y + wr.h / 2);
 
+    // 1a. Single-click wrong-kind tile restores grid selection back to f.id_floor.
+    ev_inject_mouse(wmid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect(session_pick_active());
+    expect_eq(ui_tile_grid_selected(grid), f.id_floor);
+
+    // 1b. Double-click wrong-kind tile does NOT apply/exit and restores grid selection.
     ev_inject_mouse(wmid, true);
     ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
     engine_step();
@@ -2852,14 +2866,37 @@ static void t_assets_pick_ux_regressions(void)
     engine_step();
     expect(session_pick_active());
     expect_eq(session_pick_kind(), session_pick_area_op);
+    expect_eq(ui_tile_grid_selected(grid), f.id_floor);
     struct session_pick_preview prev = {0};
     expect(session_pick_preview(&prev));
     expect_eq(prev.asset_id, f.id_floor);
     expect_eq(map_area_op_get_c(m, fop_id, nullptr)->floor.asset.asset_id, f.id_floor);
     session_pick_cancel();
 
+    // 1c. When area_op has no initial asset (!prev.has_asset), wrong-kind single-click restores 0.
+    struct map_area_op pop_empty = map_area_op_default(map_area_op_path);
+    map_id pop_empty_id = session_add_area_op(aid, lyr0, &pop_empty);
+    map_area_op_free(&pop_empty);
+    require(expect_ne(pop_empty_id, map_id_nil));
+    require(session_pick_begin_area_op(pop_empty_id, asset_kind_path));
+    engine_step();
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_all");
+    wrong_ix = grid->ops->index_of(grid->ctx, f.id_table);
+    require(wrong_ix != SIZE_MAX);
+    wr = ui_tile_grid_tile_rect(grid, wrong_ix);
+    require(expect(!rect_is_nil(wr)));
+    wmid = make_pos(wr.x + wr.w / 2, wr.y + wr.h / 2);
+    ev_inject_mouse(wmid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect(session_pick_active());
+    expect_eq(ui_tile_grid_selected(grid), 0ULL);
+    session_pick_cancel();
+
     // 2. Scatter palette: click toggles & keeps cursor; arrow keys navigate without toggling;
-    //    Space toggles focused tile; Enter applies palette and exits pick mode.
+    //    Space toggles focused tile; overlay blocks Return; Enter applies palette and exits.
     require(session_pick_begin_scatter_palette(sop_id));
     engine_step();
     require(expect_ge(grid->count, 2U));
@@ -2899,6 +2936,19 @@ static void t_assets_pick_ux_regressions(void)
     expect_eq(ui_tile_grid_selected(grid), id0);
     expect(session_pick_has_asset(id0));
     expect(session_pick_has_asset(id1));
+
+    // Opening a blocking popup overlay while grid is focused must block scatter_pick Return!
+    static const struct ui_overlay_ops ov_ops = {0};
+    struct ui_panel *ov_p = ui_panel_alloc_menu(make_dim(120, 80));
+    require_not_null(ov_p);
+    require(ui_overlay_push(ui_overlay_popup, &ov_ops, ov_p, ov_p));
+    expect(ui_overlay_blocks_panel(ap));
+    expect_eq(ui_focus_element(), &grid->w);
+    panels_test_press_key(ev_key_return, ev_mods_nil);
+    expect(session_pick_active());
+    expect_eq(map_area_op_get_c(m, sop_id, nullptr)->scatter.palette.len, 0U);
+    ui_overlay_pop(ov_p);
+    ui_panel_free(ov_p);
 
     panels_test_press_key(ev_key_return, ev_mods_nil);
     expect(!session_pick_active());

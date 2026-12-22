@@ -92,6 +92,16 @@ static bool editor_snap_visit(bvh_node, struct bbox, uint64_t val, void *raw)
         if (!editor_entity_unlocked(ctx->m, id)) return true;
         const struct map_area *area = map_area_get_c(ctx->m, id);
         if (!area) return true;
+        if (area->ops.len > 0) {
+            bool any_vis = false;
+            for (size_t i = 0; i < area->ops.len; ++i) {
+                if (editor_layer_unlocked_visible(ctx->m, area->ops.v[i].layer_id, true)) {
+                    any_vis = true;
+                    break;
+                }
+            }
+            if (!any_vis) return true;
+        }
         uint32_t skip_ring = (editor_curve_edit_entity() == id) ? editor_curve_edit_ring() : 0;
         for (size_t ri = 0; ri < area->rings.len; ++ri) {
             const struct map_area_ring *ring = &area->rings.v[ri];

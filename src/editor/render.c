@@ -54,19 +54,26 @@ static struct bbox editor_vis_world(const struct map *m, struct rect vis_frame)
             locus_min(world.x1, bounds.x1), locus_min(world.y1, bounds.y1));
 }
 
+static struct dim editor_pill_dim(const struct editor_pill_style *s, struct str text)
+{
+    struct dim td = font_measure(s->font, text);
+    return make_dim(td.w + s->pad.w * 2, td.h + s->pad.h * 2);
+}
+
 static void editor_draw_pill(
         render_layer layer_bg, render_layer layer_fg,
-        struct pos p, struct str text,
-        struct rgba fill, struct rgba stroke, struct rgba fg)
+        struct pos p, struct str text, const struct editor_pill_style *s)
 {
-    struct font_spec font = ui_st.font.mono_sm;
-    struct dim td = font_measure(font, text);
-    struct rect box = make_rect(p.x, p.y, td.w + ui_gap_md * 2, td.h + ui_gap_sm * 2);
+    struct dim d = editor_pill_dim(s, text);
+    struct rect box = make_rect(p.x, p.y, d.w, d.h);
     render_rect(layer_bg, box, (struct render_rect_opts) {
-        .fill = fill, .stroke = stroke, .stroke_width = 1.0f, .radius = ui_radius_ctrl,
+        .fill = s->bg,
+        .stroke = s->border.color,
+        .stroke_width = s->border.width,
+        .radius = s->radius,
     });
-    render_text(layer_fg, font, make_pos(box.x + ui_gap_md, box.y + ui_gap_sm), text,
-            (struct render_text_opts) { .fg = fg });
+    render_text(layer_fg, s->font, make_pos(box.x + s->pad.w, box.y + s->pad.h), text,
+            (struct render_text_opts) { .fg = s->fg });
 }
 
 
@@ -140,13 +147,14 @@ static void editor_draw_grid_mark(
         render_layer layer, const struct map_grid *g, struct pos p, unit arm)
 {
     if (g->line == map_grid_line_dots) {
-        render_rect(layer, make_rect(p.x - 1, p.y - 1, 2, 2),
+        unit sz = editor_st.canvas.grid.dot_sz;
+        render_rect(layer, make_rect(p.x - sz / 2, p.y - sz / 2, sz, sz),
                 (struct render_rect_opts) { .fill = g->color });
         return;
     }
 
     struct render_line_opts lopts = {
-        .a_fg = g->color, .width = 1.0f, .cap = render_cap_butt,
+        .a_fg = g->color, .width = editor_st.canvas.grid.width, .cap = render_cap_butt,
     };
     render_line(layer, (struct line) { make_pos(p.x - arm, p.y), make_pos(p.x + arm, p.y) }, lopts);
     render_line(layer, (struct line) { make_pos(p.x, p.y - arm), make_pos(p.x, p.y + arm) }, lopts);
@@ -156,7 +164,9 @@ static void editor_render_square_dashed(
         render_layer layer, const struct map_grid *g,
         int32_t c0, int32_t c1, int32_t r0, int32_t r1, int32_t sc0, int32_t sr0, int32_t step)
 {
-    struct render_line_opts lopts = { .a_fg = g->color, .width = 1.0f, .cap = render_cap_butt };
+    struct render_line_opts lopts = {
+        .a_fg = g->color, .width = editor_st.canvas.grid.width, .cap = render_cap_butt,
+    };
     double d0 = 0.2 * (double) step, d1 = 0.8 * (double) step;
     int32_t rc0 = (r0 / step) * step;
     int32_t cc0 = (c0 / step) * step;
@@ -198,7 +208,9 @@ static void editor_render_square_grid(
     int32_t sr0 = ((r0 + step - 1) / step) * step;
 
     if (g->line == map_grid_line_solid) {
-        struct render_line_opts lopts = { .a_fg = g->color, .width = 1.0f, .cap = render_cap_butt };
+        struct render_line_opts lopts = {
+            .a_fg = g->color, .width = editor_st.canvas.grid.width, .cap = render_cap_butt,
+        };
         for (int32_t c = sc0; c <= c1; c += step) {
             if (c == 0 || c == (int32_t) g->w) continue;
             struct pos a = editor_world_to_screen(make_pt((double) c, (double) r0));
@@ -233,15 +245,16 @@ static void editor_render_square_grid(
 static void editor_draw_hex_edge(
         render_layer layer, const struct map_grid *g, struct pt a_w, struct pt b_w)
 {
+    struct render_line_opts lopts = {
+        .a_fg = g->color, .width = editor_st.canvas.grid.width, .cap = render_cap_butt,
+    };
     if (g->line == map_grid_line_dashed) {
         struct pt da = pt_lerp(a_w, b_w, 0.2);
         struct pt db = pt_lerp(a_w, b_w, 0.8);
-        render_line(layer, (struct line) { editor_world_to_screen(da), editor_world_to_screen(db) },
-                (struct render_line_opts) { .a_fg = g->color, .width = 1.0f, .cap = render_cap_butt });
+        render_line(layer, (struct line) { editor_world_to_screen(da), editor_world_to_screen(db) }, lopts);
         return;
     }
-    render_line(layer, (struct line) { editor_world_to_screen(a_w), editor_world_to_screen(b_w) },
-            (struct render_line_opts) { .a_fg = g->color, .width = 1.0f, .cap = render_cap_butt });
+    render_line(layer, (struct line) { editor_world_to_screen(a_w), editor_world_to_screen(b_w) }, lopts);
 }
 
 static void editor_render_hex_grid(
@@ -303,7 +316,7 @@ static void editor_render_level(
     render_clip_push(ctx->vis_frame);
 
     if (fill_well)
-        render_rect(base, ctx->vis_frame, (struct render_rect_opts) { .fill = ui_st.bg.well });
+        render_rect(base, ctx->vis_frame, (struct render_rect_opts) { .fill = editor_st.canvas.well });
 
     if (bg_preview && bg_preview->has_asset) {
         (void) editor_render_bg_tex(
@@ -355,12 +368,14 @@ static void editor_render_below_blur(const struct editor_render_ctx *ctx, render
     }
     render_target_end();
 
-    render_target_blur(ctx->ed->blur.dst, ctx->ed->blur.dst, ctx->ed->blur.scratch, 4.0f);
+    render_target_blur(
+            ctx->ed->blur.dst, ctx->ed->blur.dst, ctx->ed->blur.scratch,
+            editor_st.canvas.blur.radius);
 
     if (render_target_tex(ctx->ed->blur.dst)) {
         render_clip_push(ctx->vis_frame);
         render_target_draw(layer, ctx->ed->blur.dst, ctx->area,
-                (struct render_tex_opts) { .tint = make_rgba(255, 255, 255, 140) });
+                (struct render_tex_opts) { .tint = editor_st.canvas.blur.tint });
         render_clip_pop();
     }
 }
@@ -376,16 +391,19 @@ static void editor_render_ruler(
 {
     if (!session_ruler() || !ed->ruler_drag.has_measure) return;
 
+    const typeof(editor_st.overlay.ruler) *rs = &editor_st.overlay.ruler;
     struct pos sa = editor_world_to_screen(ed->ruler_drag.start);
     struct pos sb = editor_world_to_screen(ed->ruler_drag.end);
     render_line(layer_bg, (struct line) { sa, sb }, (struct render_line_opts) {
-        .a_fg = ui_st.accent.fg, .width = 2.0f, .cap = render_cap_round,
+        .a_fg = rs->line.color, .width = rs->line.width, .cap = render_cap_round,
     });
     struct render_circle_opts copts = {
-        .center = ui_st.accent.fg, .stroke = ui_st.bg.canvas, .stroke_width = 1.5f,
+        .center = rs->end.fill,
+        .stroke = rs->end.stroke.color,
+        .stroke_width = rs->end.stroke.width,
     };
-    render_circle(layer_bg, sa, 4.0, copts);
-    render_circle(layer_bg, sb, 4.0, copts);
+    render_circle(layer_bg, sa, rs->end.radius, copts);
+    render_circle(layer_bg, sb, rs->end.radius, copts);
 
     double cells = pt_dist(ed->ruler_drag.start, ed->ruler_drag.end);
     double dist = cells * m->grid.cell.scale;
@@ -398,14 +416,11 @@ static void editor_render_ruler(
         strbuf_setf(&lbl, "%.1f %.*s \xc2\xb7 %.1f cells", dist, str_fmt(u), cells);
     }
 
-    struct dim td = font_measure(ui_st.font.mono_sm, strbuf_str(&lbl));
-    unit pw = td.w + ui_gap_md * 2;
-    unit ph = td.h + ui_gap_sm * 2;
+    struct dim pd = editor_pill_dim(&rs->pill, strbuf_str(&lbl));
     struct pos lp = make_pos(
-            locus_bound((sa.x + sb.x) / 2 + 8, area.x + 4, locus_max(area.x + 4, area.x + area.w - pw - 4)),
-            locus_bound((sa.y + sb.y) / 2 - ph - 8, area.y + 4, locus_max(area.y + 4, area.y + area.h - ph - 4)));
-    editor_draw_pill(layer_bg, layer_fg, lp, strbuf_str(&lbl),
-            ui_st.bg.panel, ui_st.accent.border, ui_st.fg.strong);
+            locus_bound((sa.x + sb.x) / 2 + 8, area.x + 4, locus_max(area.x + 4, area.x + area.w - pd.w - 4)),
+            locus_bound((sa.y + sb.y) / 2 - pd.h - 8, area.y + 4, locus_max(area.y + 4, area.y + area.h - pd.h - 4)));
+    editor_draw_pill(layer_bg, layer_fg, lp, strbuf_str(&lbl), &rs->pill);
 }
 
 static void editor_render_coords(
@@ -416,22 +431,22 @@ static void editor_render_coords(
     struct pos mp = ev_mouse_pos();
     if (chrome_point_occluded(mp) || !rect_contains(area, mp)) return;
 
-    struct render_line_opts copts = { .a_fg = ui_st.fg.muted, .width = 1.0f, .cap = render_cap_butt };
-    render_line(layer_bg, (struct line) { make_pos(mp.x - 8, mp.y), make_pos(mp.x + 8, mp.y) }, copts);
-    render_line(layer_bg, (struct line) { make_pos(mp.x, mp.y - 8), make_pos(mp.x, mp.y + 8) }, copts);
+    const typeof(editor_st.overlay.coords) *cs = &editor_st.overlay.coords;
+    struct render_line_opts copts = {
+        .a_fg = cs->cross.color, .width = cs->cross.width, .cap = render_cap_butt,
+    };
+    render_line(layer_bg, (struct line) { make_pos(mp.x - cs->arm, mp.y), make_pos(mp.x + cs->arm, mp.y) }, copts);
+    render_line(layer_bg, (struct line) { make_pos(mp.x, mp.y - cs->arm), make_pos(mp.x, mp.y + cs->arm) }, copts);
 
     struct map_cell cell = map_grid_pt_to_cell(&m->grid, editor_screen_to_world(mp));
     locus_cleanup(strbuf_free) struct strbuf buf = {0};
     map_grid_fmt_cell(cell, &buf);
 
-    struct dim td = font_measure(ui_st.font.mono_sm, strbuf_str(&buf));
-    unit pw = td.w + ui_gap_md * 2;
-    unit ph = td.h + ui_gap_sm * 2;
+    struct dim pd = editor_pill_dim(&cs->pill, strbuf_str(&buf));
     struct pos lp = make_pos(
-            locus_bound(mp.x + 12, area.x + 4, locus_max(area.x + 4, area.x + area.w - pw - 4)),
-            locus_bound(mp.y + 12, area.y + 4, locus_max(area.y + 4, area.y + area.h - ph - 4)));
-    editor_draw_pill(layer_bg, layer_fg, lp, strbuf_str(&buf),
-            ui_st.bg.panel, ui_st.border.base, ui_st.fg.base);
+            locus_bound(mp.x + 12, area.x + 4, locus_max(area.x + 4, area.x + area.w - pd.w - 4)),
+            locus_bound(mp.y + 12, area.y + 4, locus_max(area.y + 4, area.y + area.h - pd.h - 4)));
+    editor_draw_pill(layer_bg, layer_fg, lp, strbuf_str(&buf), &cs->pill);
 }
 
 static void editor_render_highlight(
@@ -441,15 +456,14 @@ static void editor_render_highlight(
     const struct map_layer *layer = map_active_layer((struct map *) m);
     if (!layer) return;
 
+    const struct editor_pill_style *ps = &editor_st.overlay.highlight.pill;
     locus_cleanup(strbuf_free) struct strbuf lbl = {0};
     strbuf_setf(&lbl, "Active: %.*s", str_fmt(strbuf_str(&layer->name)));
-    struct dim td = font_measure(ui_st.font.mono_sm, strbuf_str(&lbl));
-    unit pw = td.w + ui_gap_md * 2;
+    struct dim pd = editor_pill_dim(ps, strbuf_str(&lbl));
     struct pos lp = make_pos(
-            locus_max(area.x + 8, area.x + area.w - pw - 8),
+            locus_max(area.x + 8, area.x + area.w - pd.w - 8),
             area.y + 8);
-    editor_draw_pill(layer_bg, layer_fg, lp, strbuf_str(&lbl),
-            ui_st.accent.bg, ui_st.accent.border, ui_st.fg.strong);
+    editor_draw_pill(layer_bg, layer_fg, lp, strbuf_str(&lbl), ps);
 }
 
 void editor_canvas_render(struct editor *ed, struct rect area)
@@ -470,9 +484,9 @@ void editor_canvas_render(struct editor *ed, struct rect area)
     render_layer l = render_layer_push(2 + editor_level_layers + editor_tool_layers + 2);
     render_clip_push(area);
 
-    render_rect(l, area, (struct render_rect_opts) { .fill = ui_st.bg.canvas });
+    render_rect(l, area, (struct render_rect_opts) { .fill = editor_st.canvas.bg });
     if (vis_frame.w > 0 && vis_frame.h > 0)
-        render_rect(l, vis_frame, (struct render_rect_opts) { .fill = ui_st.bg.well });
+        render_rect(l, vis_frame, (struct render_rect_opts) { .fill = editor_st.canvas.well });
 
     const struct map_level *lvl = map_active_level_c(m);
     struct editor_render_ctx rctx = {
@@ -501,11 +515,13 @@ void editor_canvas_render(struct editor *ed, struct rect area)
     render_layer ov = tool_base + editor_tool_layers;
     if (frame.w > 0 && frame.h > 0) {
         struct rgba frame_col = picking_lvl
-            ? ui_st.pick.border
-            : (session_highlight_active() ? ui_st.accent.border : ui_st.border.strong);
+            ? editor_st.canvas.frame.pick
+            : (session_highlight_active()
+                ? editor_st.canvas.frame.active
+                : editor_st.canvas.frame.idle);
         render_rect(tool_base, frame, (struct render_rect_opts) {
             .stroke = frame_col,
-            .stroke_width = 1.0f,
+            .stroke_width = editor_st.canvas.frame.width,
         });
     }
 

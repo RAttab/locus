@@ -865,6 +865,154 @@ static void t_slider_numeric_readers(void)
     ui_test_end();
 }
 
+static void t_slider_log_scale(void)
+{
+    ui_test_begin();
+
+    // Log slider on [0.1, 10.0]: geometric midpoint is 1.0 (t = 0.5).
+    struct ui_slider sl = ui_slider(
+            .value = 1.0, .min = 0.1, .max = 10.0, .step = 0.05,
+            .precision = 2, .log = true, .unit = "x");
+    sl.w.r = make_rect(10, 10, 200, 22);
+    expect(sl.log);
+
+    // Dragging -50px (-25% of width) from 1.0 (t=0.5) moves to t=0.25 -> 10^-0.5 ~= 0.3162.
+    ev_inject_mouse(make_pos(110, 20), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_none);
+    ev_inject_reset();
+    ev_inject_mouse(make_pos(60, 20), true);
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_changed);
+    expect_near(ui_slider_value(&sl), sqrt(0.1), 1e-6);
+
+    // Dragging +50px (+25% of width) from start moves to t=0.75 -> 10^+0.5 ~= 3.1623.
+    ev_inject_mouse(make_pos(160, 20), true);
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_changed);
+    expect_near(ui_slider_value(&sl), sqrt(10.0), 1e-6);
+
+    // Dragging to exact left bound clamps cleanly to min.
+    ev_inject_mouse(make_pos(0, 20), true);
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_changed);
+    expect_near(ui_slider_value(&sl), 0.1, 1e-12);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_done);
+    ev_inject_reset();
+
+    // Shift fine drag scales log step by 0.1x.
+    ui_slider_set(&sl, 1.0);
+    ev_inject_mouse(make_pos(110, 20), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_shift);
+    (void) ui_slider_poll(&sl);
+    ev_inject_reset();
+    ev_inject_mouse(make_pos(60, 20), true); // -25% * 0.1 = -2.5% -> t = 0.475 -> 10^-0.05
+    expect_eq(ui_slider_poll(&sl), ui_slider_ev_changed);
+    expect_near(ui_slider_value(&sl), pow(10.0, -0.05), 1e-6);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_shift);
+    (void) ui_slider_poll(&sl);
+    ev_inject_reset();
+
+    // Non-positive min, equal bounds, NaN/Inf fall back cleanly to linear.
+    struct ui_slider bad0 = ui_slider(.value = 1.0, .min = 0.0, .max = 10.0, .log = true);
+    expect(!bad0.log);
+    ui_slider_free(&bad0);
+
+    struct ui_slider bad_neg = ui_slider(.value = 1.0, .min = -1.0, .max = 10.0, .log = true);
+    expect(!bad_neg.log);
+    expect(bad_neg.has_range);
+    ui_slider_free(&bad_neg);
+
+    struct ui_slider bad_eq = ui_slider(.value = 5.0, .min = 5.0, .max = 5.0, .log = true);
+    expect(!bad_eq.log);
+    expect(!bad_eq.has_range);
+    ui_slider_free(&bad_eq);
+
+    struct ui_slider bad_nan = ui_slider(.value = NAN, .min = NAN, .max = 10.0, .log = true);
+    expect(!bad_nan.log);
+    expect(!bad_nan.has_range);
+    expect(isfinite(ui_slider_value(&bad_nan)));
+    ui_slider_free(&bad_nan);
+
+    struct ui_slider bad_inf = ui_slider(.value = INFINITY, .min = 1.0, .max = INFINITY, .log = true);
+    expect(!bad_inf.log);
+    expect(!bad_inf.has_range);
+    expect(isfinite(ui_slider_value(&bad_inf)));
+    ui_slider_free(&bad_inf);
+
+    // Wide log slider [1e-6, 1e6]: arrow keys step smoothly across every decade in log space.
+    struct ui_slider wide = ui_slider(.value = 1e-6, .min = 1e-6, .max = 1e6, .log = true);
+    wide.w.r = make_rect(10, 40, 200, 22);
+    expect(wide.log);
+    ui_focus_acquire(nullptr, &wide.w);
+
+    ev_inject_key(ev_key_right, ev_state_down, ev_mods_nil);
+    expect_eq(ui_slider_poll(&wide), ui_slider_ev_changed | ui_slider_ev_done);
+    // 1/50 of 12 decades = 10^(-6 + 0.24) = 10^-5.76 (does NOT jump straight to 1e4!)
+    expect_near(ui_slider_value(&wide), pow(10.0, -5.76), 1e-10);
+    expect_lt(ui_slider_value(&wide), 1e-5);
+
+    // 24 more Right steps reach exact geometric midpoint 1.0 (t = 25/50 = 0.5).
+    for (int i = 0; i < 24; ++i) {
+        ev_inject_key(ev_key_right, ev_state_down, ev_mods_nil);
+        expect_eq(ui_slider_poll(&wide), ui_slider_ev_changed | ui_slider_ev_done);
+    }
+    expect_near(ui_slider_value(&wide), 1.0, 1e-9);
+
+    // Shift+Left takes 0.1x log step (t = 0.5 - 0.002 = 0.498 -> 10^-0.024).
+    ev_inject_key(ev_key_left, ev_state_down, ev_mods_shift);
+    expect_eq(ui_slider_poll(&wide), ui_slider_ev_changed | ui_slider_ev_done);
+    expect_near(ui_slider_value(&wide), pow(10.0, -0.024), 1e-9);
+
+    // Ctrl-drag on [1e-6, 1e6] snaps in log space without collapsing lower decades onto min!
+    ui_slider_set(&wide, 1e-4); // t = 2/12 = 1/6 ~= 0.1667
+    ev_inject_mouse(make_pos(110, 50), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_ctrl);
+    (void) ui_slider_poll(&wide);
+    ev_inject_reset();
+    // +10px / 200px = +0.05 -> t = 0.2167 -> snaps to 11/50 = 0.22 -> 10^(-6 + 12*0.22) = 10^-3.36
+    ev_inject_mouse(make_pos(120, 50), true);
+    expect_eq(ui_slider_poll(&wide), ui_slider_ev_changed);
+    expect_near(ui_slider_value(&wide), pow(10.0, -3.36), 1e-8);
+    expect_gt(ui_slider_value(&wide), 1e-4);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_ctrl);
+    (void) ui_slider_poll(&wide);
+    ev_inject_reset();
+    ui_slider_free(&wide);
+
+    // DBL_TRUE_MIN positive lower bound stays finite under log arrow keys & render.
+    struct ui_slider sub = ui_slider(.value = DBL_TRUE_MIN, .min = DBL_TRUE_MIN, .max = 1.0, .log = true);
+    sub.w.r = make_rect(10, 40, 200, 22);
+    expect(sub.log);
+    ui_focus_acquire(nullptr, &sub.w);
+    ev_inject_key(ev_key_right, ev_state_down, ev_mods_nil);
+    expect_eq(ui_slider_poll(&sub), ui_slider_ev_changed | ui_slider_ev_done);
+    expect(isfinite(ui_slider_value(&sub)));
+    expect_gt(ui_slider_value(&sub), DBL_TRUE_MIN);
+    expect_lt(ui_slider_value(&sub), 1.0);
+    ui_slider_render(&sub);
+    ui_slider_free(&sub);
+
+    // Extreme positive bounds (1e-300 .. 1e300) stay finite under render & drag.
+    struct ui_slider ext = ui_slider(.value = 1.0, .min = 1e-300, .max = 1e300, .log = true);
+    ext.w.r = make_rect(10, 40, 200, 22);
+    expect(ext.log);
+    ui_slider_render(&ext);
+    ev_inject_mouse(make_pos(110, 50), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_slider_poll(&ext);
+    ev_inject_reset();
+    ev_inject_mouse(make_pos(130, 50), true);
+    expect_eq(ui_slider_poll(&ext), ui_slider_ev_changed);
+    expect(isfinite(ui_slider_value(&ext)));
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_slider_poll(&ext);
+    ev_inject_reset();
+    ui_slider_free(&ext);
+
+    ui_slider_render(&sl);
+    ui_slider_free(&sl);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -879,5 +1027,6 @@ static const struct test_case slider_tests[] = {
     test_case(slider_edit_exit_releases_capture),
     test_case(slider_poll_done_signals),
     test_case(slider_numeric_readers),
+    test_case(slider_log_scale),
     test_fuzz_case(slider_fuzz),
 };

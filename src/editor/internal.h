@@ -36,8 +36,17 @@ struct editor_mesh_entry
     struct mesh border_mesh;
     struct map_curve_flat flat;
     map_wall_cap_arr caps;
-    struct map_area_geom area_geom;
     map_area_scatter_item_arr scatter;
+    bool valid;
+};
+
+struct editor_area_geom_entry
+{
+    map_id id;
+    uint64_t gen;
+    uint64_t frame_used;
+    double tol;
+    struct map_area_geom geom;
     bool valid;
 };
 
@@ -45,6 +54,11 @@ struct editor_mesh_cache
 {
     arr(struct editor_mesh_entry) entries;
     struct htable index; // map_id -> entry_ix + 1
+    struct
+    {
+        arr(struct editor_area_geom_entry) entries;
+        struct htable index; // area map_id -> entry_ix + 1
+    } area;
     uint64_t gen;
     uint64_t frame;
 };
@@ -55,8 +69,7 @@ struct editor
     enum session_tool active_tool;
     bool tool_entered;
     bool short_right_click;
-    map_id curve_edit_entity;
-    uint32_t curve_edit_ring;
+    struct { map_id entity; uint32_t ring; } curve_edit;
     map_id preview_wall_id;
     struct editor_tool_slot tools[session_tool_len];
     struct ui_panel *tool_panel;
@@ -224,9 +237,27 @@ extern const struct editor_tool_ops editor_path_tool_ops;
 extern const struct editor_tool_ops editor_wall_tool_ops;
 extern const struct editor_tool_ops editor_portal_tool_ops;
 
+static inline double editor_rad_to_deg(double rad, bool wrap_360)
+{
+    if (!wrap_360) return locus_bound(rad * (180.0 / M_PI), 0.0, 360.0);
+    double deg = fmod(rad * (180.0 / M_PI), 360.0);
+    if (deg < 0.0) deg += 360.0;
+    if (deg >= 360.0) deg = 0.0;
+    return deg;
+}
+
+static inline double editor_deg_to_rad(double deg)
+{
+    return locus_bound(deg, 0.0, 360.0) * (M_PI / 180.0);
+}
+
 void editor_area_focus_op(map_id op_id);
 void editor_area_pick_canvas_event(struct rect area);
 void editor_area_pick_canvas_render(render_layer base, struct rect area);
+void editor_area_bool_canvas_event(struct rect area);
+void editor_area_bool_canvas_render(render_layer base, struct rect area);
+void editor_area_bool_cancel_drag(void);
+bool editor_area_inspect_poll_cmds(struct editor_curve_edit *ce, bool *out_cancel);
 void editor_populate_layer_dropdown(
         struct ui_dropdown *dd, const struct map_level *lvl,
         bool include_scopes, bool disable_locked);
@@ -254,8 +285,7 @@ void editor_op_asset_slot_sync(
         struct chrome_asset_slot *slot,
         const char *kind_label,
         map_id op_id,
-        const struct map_asset_ref *cur_ref,
-        const struct map_asset_ref *default_ref);
+        const struct map_asset_ref *cur_ref);
 void editor_op_asset_slot_event(
         struct chrome_asset_slot *slot,
         enum asset_kind kind,

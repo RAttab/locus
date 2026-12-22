@@ -15,9 +15,12 @@ constexpr unit panels_scene_lbl_w         = 56;
 constexpr unit panels_scene_levels_h      = 102;
 constexpr unit panels_scene_tree_min_h    = 72;
 
-constexpr uint64_t panels_scene_ckey_bg_scale = 0x53434E01ULL;
-constexpr uint64_t panels_scene_ckey_bg_tint  = 0x53434E02ULL;
-constexpr uint64_t panels_scene_ckey_layer_h  = 0x53434E03ULL;
+enum panels_scene_ckey : uint64_t
+{
+    panels_scene_ckey_bg_scale = hist_ckey(session_ckey_ns_scene, 1),
+    panels_scene_ckey_bg_tint,
+    panels_scene_ckey_layer_h,
+};
 
 static const struct ui_dropdown_item panels_scene_slot_items[map_layer_slots + 1U] = {
     { .id = 1,  .text = "None" },
@@ -90,7 +93,7 @@ static void panels_scene_init_level_widgets(struct panels_scene *sc)
             .kind = asset_kind_floor, .empty_checker = true,
             .id = "scene_lvl_bg_pick", .tooltip = "Click to audition floor textures in Assets");
     ui->bg.clear      = ui_button(.icon = icon_close, .id = "scene_lvl_bg_clear", .tooltip = "Clear floor texture");
-    ui->bg.scale      = ui_slider(.value = 1.0, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .unit = "x", .id = "scene_lvl_bg_scale");
+    ui->bg.scale      = ui_slider(.value = 1.0, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .log = true, .unit = "x", .id = "scene_lvl_bg_scale");
     ui->bg.tint       = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .id = "scene_lvl_bg_tint");
     ui->bg.blur_below = ui_checkbox(.text = "Show & blur level below", .id = "scene_lvl_blur_below");
 }

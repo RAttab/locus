@@ -8,13 +8,17 @@
 // constants & tables
 // -----------------------------------------------------------------------------
 
-constexpr unit portal_tool_lbl_w        = 64;
-constexpr uint64_t portal_ckey_scale    = 0x50525401ULL;
-constexpr uint64_t portal_ckey_wtint    = 0x50525402ULL;
-constexpr uint64_t portal_ckey_wopacity = 0x50525403ULL;
-constexpr uint64_t portal_ckey_cut_w    = 0x50525404ULL;
-constexpr uint64_t portal_ckey_wall_off = 0x50525405ULL;
-constexpr uint64_t portal_ckey_angle    = 0x50525406ULL;
+constexpr unit portal_tool_lbl_w = 64;
+
+enum portal_ckey : uint64_t
+{
+    portal_ckey_scale = hist_ckey(session_ckey_ns_portal, 1),
+    portal_ckey_wtint,
+    portal_ckey_wopacity,
+    portal_ckey_cut_w,
+    portal_ckey_wall_off,
+    portal_ckey_angle,
+};
 
 static const struct ui_dropdown_item portal_light_items[] = {
     { .id = map_portal_closed + 1U, .text = "Closed" },
@@ -91,14 +95,6 @@ struct portal_tool
 // patch & commit helpers
 // -----------------------------------------------------------------------------
 
-static double portal_rad_to_deg(double rad)
-{
-    double deg = fmod(rad * (180.0 / M_PI), 360.0);
-    if (deg < 0.0) deg += 360.0;
-    if (deg >= 360.0) deg = 0.0;
-    return deg;
-}
-
 static void portal_tool_patch_struct(
         struct map_portal *dst, enum portal_patch_field field, const struct portal_tool *ptl)
 {
@@ -107,7 +103,7 @@ static void portal_tool_patch_struct(
     case portal_field_scale: { dst->scale = ui_slider_value(&ptl->ui.scale); break; }
     case portal_field_angle: {
         double deg = ui_slider_value(&ptl->ui.angle);
-        dst->angle = (deg >= 360.0 ? 0.0 : deg) * (M_PI / 180.0);
+        dst->angle = editor_deg_to_rad(deg >= 360.0 ? 0.0 : deg);
         break;
     }
     case portal_field_flipped:        { dst->flipped = ui_checkbox_checked(&ptl->ui.flipped); break; }
@@ -204,7 +200,7 @@ static void portal_tool_sync(void *ctx, uint32_t dirty)
 
     ui_slider_set(&ptl->ui.scale, locus_bound(src->scale, 0.1, 8.0));
     if (!ui_capture_is(&ptl->ui.angle.w))
-        ui_slider_set(&ptl->ui.angle, portal_rad_to_deg(disp_angle));
+        ui_slider_set(&ptl->ui.angle, editor_rad_to_deg(disp_angle, true));
     ui_checkbox_set_checked(&ptl->ui.flipped, src->flipped);
     ui_checkbox_set_checked(&ptl->ui.cut.wall, src->cut.enabled);
     ui_slider_set(&ptl->ui.cut.scale, locus_bound(src->cut.scale, 0.2, 2.0));
@@ -338,7 +334,7 @@ static void portal_tool_handle_wheel(struct portal_tool *ptl, bool snapped)
             ptl->defaults.angle = fmod(ptl->defaults.angle + ev->dy * step, 2.0 * M_PI);
             if (ptl->defaults.angle < 0.0) ptl->defaults.angle += 2.0 * M_PI;
             ptl->preview.angle = ptl->defaults.angle;
-            ui_slider_set(&ptl->ui.angle, portal_rad_to_deg(ptl->defaults.angle));
+            ui_slider_set(&ptl->ui.angle, editor_rad_to_deg(ptl->defaults.angle, true));
         }
         else {
             ptl->defaults.flipped = !ptl->defaults.flipped;
@@ -479,12 +475,7 @@ static void portal_tool_render_area_host(
         const struct map_area_ring *ring = &area_e->rings.v[i];
         if (!map_area_op_targets_ring(op, ring->id)) continue;
         map_host_portals_collect(m, op->id, ring->id, &ring_ptls);
-        struct map_wall hw = {
-            .id = op->id,
-            .layer_id = op->layer_id,
-            .curve = ring->curve,
-            .style = op->wall,
-        };
+        struct map_wall hw = map_area_op_wall_view(op, ring);
         if (ring->id == ptl->preview.host.ring) {
             arr_push(&ring_ptls, &ptl->preview);
             host_snapped = hw;
@@ -542,9 +533,9 @@ static void *portal_tool_init(enum session_tool)
         },
         .ui = {
             .asset = chrome_asset_slot(.kind = asset_kind_portal, .id = "asset", .tooltip = "Select or audition portal asset"),
-            .scale = ui_slider(.value = def.scale, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .unit = "x", .id = "scale"),
+            .scale = ui_slider(.value = def.scale, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .log = true, .unit = "x", .id = "scale"),
             .angle = ui_slider(
-                    .value = portal_rad_to_deg(def.angle), .min = 0.0, .max = 360.0,
+                    .value = editor_rad_to_deg(def.angle, true), .min = 0.0, .max = 360.0,
                     .step = 15.0, .precision = 0, .unit = "\xc2\xb0", .id = "angle",
                     .tooltip = "Freestanding portal rotation (scroll wheel while placing)"),
             .wall_offset = ui_slider(.value = def.host.offset, .min = -2.0, .max = 2.0, .step = 0.05, .precision = 2, .unit = " g", .id = "wall_offset"),
@@ -558,7 +549,7 @@ static void *portal_tool_init(enum session_tool)
                         .text = "Cut Wall", .checked = def.cut.enabled, .id = "cut_wall",
                         .tooltip = "Punch visual opening in host wall (off overlays perspective walls)",
                         .cmd = chrome_cmd_portal_cut_wall),
-                .scale = ui_slider(.value = def.cut.scale, .min = 0.2, .max = 2.0, .step = 0.05, .precision = 2, .unit = "x", .id = "cut_scale"),
+                .scale = ui_slider(.value = def.cut.scale, .min = 0.2, .max = 2.0, .step = 0.05, .precision = 2, .log = true, .unit = "x", .id = "cut_scale"),
             },
             .window = {
                 .tint = ui_color(.value = def.light.tint, .alpha = true, .show_hex = true, .id = "window_tint"),

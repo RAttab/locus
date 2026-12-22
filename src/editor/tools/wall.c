@@ -9,10 +9,14 @@
 // -----------------------------------------------------------------------------
 
 constexpr unit wall_tool_lbl_w = 64;
-constexpr uint64_t wall_ckey_scale     = 0x57414C02ULL;
-constexpr uint64_t wall_ckey_tint      = 0x57414C03ULL;
-constexpr uint64_t wall_ckey_ltint     = 0x57414C04ULL;
-constexpr uint64_t wall_ckey_lopacity  = 0x57414C05ULL;
+
+enum wall_ckey : uint64_t
+{
+    wall_ckey_scale = hist_ckey(session_ckey_ns_wall, 1),
+    wall_ckey_tint,
+    wall_ckey_ltint,
+    wall_ckey_lopacity,
+};
 
 static const struct ui_dropdown_item wall_height_items[] = {
     { .id = map_wall_height_infinite + 1U, .text = "Infinite" },
@@ -446,7 +450,7 @@ static void *wall_tool_init(enum session_tool)
             .variant = ui_label_warn, .id = "limit");
     wt->ui.scale = ui_slider(
             .value = wt->defaults.style.scale, .min = 0.1, .max = 8.0,
-            .step = 0.05, .precision = 2, .unit = "x", .id = "scale");
+            .step = 0.05, .precision = 2, .log = true, .unit = "x", .id = "scale");
     wt->ui.flip = ui_checkbox(
             .text = "Flip", .id = "flip",
             .tooltip = "Flip wall texture across centerline",

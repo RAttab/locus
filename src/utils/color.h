@@ -17,6 +17,7 @@ static inline struct rgba make_rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 }
 
 static inline struct rgba rgba_nil(void)       { return make_rgba(0x00, 0x00, 0x00, 0x00); }
+static inline struct rgba rgba_alpha(struct rgba c, uint8_t a) { return make_rgba(c.r, c.g, c.b, a); }
 static inline struct rgba rgba_gray_a(uint8_t v, uint8_t a) { return make_rgba(v, v, v, a); }
 static inline struct rgba rgba_gray(uint8_t v) { return rgba_gray_a(v, 0xFF); }
 static inline struct rgba rgba_white(void )    { return rgba_gray(0xFF); }

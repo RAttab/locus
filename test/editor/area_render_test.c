@@ -340,9 +340,13 @@ static void t_editor_area_headless_render(void)
     // Scatter region contains magenta crate pixels (r > 160, b > 160, g < 90).
     struct pos s0 = editor_world_to_screen(make_pt(9.0, 6.0));
     struct pos s1 = editor_world_to_screen(make_pt(13.0, 10.0));
+    int sy0 = locus_bound(s0.y, 0, (int) img_ops.h - 1);
+    int sy1 = locus_bound(s1.y, 0, (int) img_ops.h - 1);
+    int sx0 = locus_bound(s0.x, 0, (int) img_ops.w - 1);
+    int sx1 = locus_bound(s1.x, 0, (int) img_ops.w - 1);
     bool found_crate = false;
-    for (int y = s0.y; y <= s1.y && !found_crate; y += 4) {
-        for (int x = s0.x; x <= s1.x; x += 4) {
+    for (int y = sy0; y <= sy1 && !found_crate; y += 4) {
+        for (int x = sx0; x <= sx1; x += 4) {
             struct rgba px = *image_at(&img_ops, (uint32_t) x, (uint32_t) y);
             if (px.r > 160 && px.b > 160 && px.g < 90) { found_crate = true; break; }
         }
@@ -402,9 +406,13 @@ static void t_editor_area_headless_render(void)
     locus_cleanup(image_free) struct image img_pick_scat = engine_capture();
     struct pos es0 = editor_world_to_screen(make_pt(10.0, 2.5));
     struct pos es1 = editor_world_to_screen(make_pt(13.5, 5.5));
+    int esy0 = locus_bound(es0.y, 0, (int) img_pick_scat.h - 1);
+    int esy1 = locus_bound(es1.y, 0, (int) img_pick_scat.h - 1);
+    int esx0 = locus_bound(es0.x, 0, (int) img_pick_scat.w - 1);
+    int esx1 = locus_bound(es1.x, 0, (int) img_pick_scat.w - 1);
     bool found_pick_crate = false;
-    for (int y = es0.y; y <= es1.y && !found_pick_crate; y += 4) {
-        for (int x = es0.x; x <= es1.x; x += 4) {
+    for (int y = esy0; y <= esy1 && !found_pick_crate; y += 4) {
+        for (int x = esx0; x <= esx1; x += 4) {
             struct rgba px = *image_at(&img_pick_scat, (uint32_t) x, (uint32_t) y);
             if (px.r > 160 && px.b > 160 && px.g < 90) { found_pick_crate = true; break; }
         }
@@ -457,6 +465,22 @@ static void t_editor_area_headless_render(void)
     expect(saw_ring_stroke);
     expect(!saw_cyan_leak);
     chrome_workspace_set_area_pick(false);
+
+    // 7. Adding >16 area extrusions across mesh cache realloc boundaries (8 -> 16 -> 32)
+    //    must never invalidate the Area geometry pointer during rendering.
+    map_id stress_area = area_test_add_rect(lvl->id, make_pt(1.0, 6.0), make_pt(4.0, 9.0));
+    require(expect_ne(stress_area, map_id_nil));
+    const enum map_area_op_kind kinds[4] = {
+        map_area_op_floor, map_area_op_wall, map_area_op_path, map_area_op_scatter,
+    };
+    for (size_t i = 0; i < 18; ++i) {
+        struct map_area_op xop = map_area_op_default(kinds[i % 4]);
+        map_id xop_id = session_add_area_op(stress_area, lvl->active_layer, &xop);
+        map_area_op_free(&xop);
+        require(expect_ne(xop_id, map_id_nil));
+        engine_step();
+    }
+    expect_eq(glad_glGetError(), editor_gl_no_error);
 
     editor_test_check_stderr(test_loc_here());
     editor_test_headless_end();

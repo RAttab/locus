@@ -8,11 +8,15 @@
 // constants & tables
 // -----------------------------------------------------------------------------
 
-constexpr unit path_tool_lbl_w         = 56;
-constexpr uint64_t path_ckey_scale     = 0x50415402ULL;
-constexpr uint64_t path_ckey_tint      = 0x50415403ULL;
-constexpr uint64_t path_ckey_start_len = 0x50415404ULL;
-constexpr uint64_t path_ckey_end_len   = 0x50415405ULL;
+constexpr unit path_tool_lbl_w = 56;
+
+enum path_ckey : uint64_t
+{
+    path_ckey_scale = hist_ckey(session_ckey_ns_path, 1),
+    path_ckey_tint,
+    path_ckey_start_len,
+    path_ckey_end_len,
+};
 
 static const struct ui_dropdown_item path_join_items[] = {
     { .id = path_join_miter + 1U, .text = "Miter" },
@@ -455,7 +459,7 @@ static void *path_tool_init(enum session_tool)
         .ui = {
             .asset = chrome_asset_slot(.kind = asset_kind_path, .id = "asset", .tooltip = "Select or audition path texture"),
             .limit = ui_label(.str = ui_str_buf_new(48), .icon = icon_warn, .variant = ui_label_warn, .id = "limit"),
-            .scale = ui_slider(.value = def.style.scale, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .unit = "x", .id = "scale"),
+            .scale = ui_slider(.value = def.style.scale, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .log = true, .unit = "x", .id = "scale"),
             .join = ui_dropdown(.items = path_join_items, .len = array_len(path_join_items), .selected = def.style.join + 1U, .id = "join"),
             .tint = ui_color(.value = def.style.tint, .alpha = true, .show_hex = true, .id = "tint"),
             .flip = ui_checkbox(

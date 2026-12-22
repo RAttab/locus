@@ -8,12 +8,11 @@
 // helpers & canvas hit-testing
 // -----------------------------------------------------------------------------
 
-constexpr uint64_t select_coal_mask = (1ULL << 20) - 1ULL;
-static uint64_t select_coal_seq = 1;
+static uint32_t select_coal_seq = 1;
 
-static uint64_t select_next_ckey(uint64_t tag)
+static uint64_t select_next_ckey(void)
 {
-    return (tag << 20) | ((select_coal_seq++) & select_coal_mask);
+    return hist_ckey(session_ckey_ns_select, select_coal_seq++);
 }
 
 static void select_collect_unlocked_sel(const struct map *m, map_id_arr *out)
@@ -244,7 +243,10 @@ static bool select_marquee_visit(bvh_node, struct bbox, uint64_t val, void *raw)
         if (area->ops.len > 0) {
             bool any_vis = false;
             for (size_t i = 0; i < area->ops.len; ++i) {
-                if (editor_layer_unlocked_visible(ctx->m, area->ops.v[i].layer_id, true)) {
+                map_id lid = area->ops.v[i].layer_id;
+                if (select_tree_layer_in_scope(ctx->st, ctx->lvl, lid) &&
+                    editor_layer_unlocked_visible(ctx->m, lid, true))
+                {
                     any_vis = true;
                     break;
                 }
@@ -413,6 +415,25 @@ static void select_update_drag(
 // canvas commands, click & render
 // -----------------------------------------------------------------------------
 
+static void select_handle_cancel(struct select_tool *st)
+{
+    if (st->curve.mode != editor_curve_idle) {
+        if (st->curve.drag.active || st->curve.drag.pending)
+            editor_curve_cancel_drag(&st->curve);
+        else
+            editor_curve_clear(&st->curve);
+    }
+    else if (st->drag.kind != select_drag_none) {
+        if (st->drag.kind == select_drag_move || st->drag.kind == select_drag_portal)
+            session_coalesce_break();
+        st->drag.kind = select_drag_none;
+        st->drag.hit_id = map_id_nil;
+    }
+    else {
+        session_select_clear();
+    }
+}
+
 static void select_poll_canvas_cmds(struct select_tool *st, const struct map *m)
 {
     switch (ui_cmd_poll_scope(chrome_scope_editor_select))
@@ -440,21 +461,7 @@ static void select_poll_canvas_cmds(struct select_tool *st, const struct map *m)
         break;
     }
     case chrome_cmd_select_cancel: {
-        if (st->curve.mode != editor_curve_idle) {
-            if (st->curve.drag.active || st->curve.drag.pending)
-                editor_curve_cancel_drag(&st->curve);
-            else
-                editor_curve_clear(&st->curve);
-        }
-        else if (st->drag.kind != select_drag_none) {
-            if (st->drag.kind == select_drag_move || st->drag.kind == select_drag_portal)
-                session_coalesce_break();
-            st->drag.kind = select_drag_none;
-            st->drag.hit_id = map_id_nil;
-        }
-        else {
-            session_select_clear();
-        }
+        select_handle_cancel(st);
         break;
     }
     default: { break; }
@@ -539,7 +546,7 @@ static void select_canvas_click(
                 st->drag.start_px = mp;
                 st->drag.portal.id = hit;
                 st->drag.portal.angle = ptl->angle;
-                st->drag.ckey = select_next_ckey(select_ckey_portal);
+                st->drag.ckey = select_next_ckey();
                 st->drag.hist = session_hist() ? hist_current(session_hist()) : hist_id_nil;
                 return;
             }
@@ -549,7 +556,7 @@ static void select_canvas_click(
             st->drag.start_px = mp;
             st->drag.start_world = wp;
             st->drag.applied = pt_nil();
-            st->drag.ckey = select_next_ckey(select_ckey_move);
+            st->drag.ckey = select_next_ckey();
             st->drag.hist = session_hist() ? hist_current(session_hist()) : hist_id_nil;
             return;
         }
@@ -564,6 +571,15 @@ static void select_canvas_click(
     }
 }
 
+static void select_cancel_local_drag(struct select_tool *st)
+{
+    editor_curve_cancel_drag(&st->curve);
+    if (st->drag.kind == select_drag_move || st->drag.kind == select_drag_portal)
+        session_coalesce_break();
+    st->drag.kind = select_drag_none;
+    st->drag.hit_id = map_id_nil;
+}
+
 static void select_tool_canvas_event(void *ctx, struct rect area)
 {
     struct select_tool *st = ctx;
@@ -571,13 +587,32 @@ static void select_tool_canvas_event(void *ctx, struct rect area)
     if (!m) return;
 
     if (chrome_workspace_area_pick()) {
+        select_cancel_local_drag(st);
         editor_area_pick_canvas_event(area);
+        return;
+    }
+    if (chrome_workspace_area_bool()) {
+        select_cancel_local_drag(st);
+        if (st->curve.mode == editor_curve_edit) editor_curve_clear(&st->curve);
+        editor_area_bool_canvas_event(area);
         return;
     }
 
     if (st->curve.mode == editor_curve_edit) {
         if (!editor_curve_target_unlocked(m, &st->curve))
             editor_curve_clear(&st->curve);
+    }
+
+    if (chrome_workspace_area_inspect()) {
+        bool cancel = false;
+        if (editor_area_inspect_poll_cmds(&st->curve, &cancel)) {
+            if (chrome_workspace_area_bool() || chrome_workspace_area_pick()) {
+                select_cancel_local_drag(st);
+                if (st->curve.mode == editor_curve_edit) editor_curve_clear(&st->curve);
+            }
+            if (cancel) select_handle_cancel(st);
+            return;
+        }
     }
 
     select_poll_canvas_cmds(st, m);
@@ -605,6 +640,10 @@ static void select_tool_canvas_render(void *ctx, render_layer base, struct rect 
         editor_area_pick_canvas_render(base, area);
         return;
     }
+    if (chrome_workspace_area_bool()) {
+        editor_area_bool_canvas_render(base, area);
+        return;
+    }
 
     if (st->curve.mode == editor_curve_edit) editor_curve_render(&st->curve, base, area);
     if (st->drag.kind != select_drag_marquee) return;
@@ -615,17 +654,18 @@ static void select_tool_canvas_render(void *ctx, render_layer base, struct rect 
     struct pos s0 = editor_world_to_screen(tl), s1 = editor_world_to_screen(br);
     struct rect mr = make_rect(s0.x, s0.y, s1.x - s0.x, s1.y - s0.y);
 
+    const typeof(editor_st.select.marquee) *ms = &editor_st.select.marquee;
     render_clip_push(area);
     if (mr.w > 0 && mr.h > 0) {
         render_rect(base, mr, (struct render_rect_opts) {
-            .fill = make_rgba(ui_st.accent.fg.r, ui_st.accent.fg.g, ui_st.accent.fg.b, 28),
+            .fill = ms->fill,
         });
     }
     double ppc = editor_px_per_cell();
     struct pt tr = make_pt(br.x, tl.y), bl = make_pt(tl.x, br.y);
-    editor_curve_draw_dashed(base + 1, tl, tr, ui_st.accent.fg, 1.5f, ppc);
-    editor_curve_draw_dashed(base + 1, tr, br, ui_st.accent.fg, 1.5f, ppc);
-    editor_curve_draw_dashed(base + 1, br, bl, ui_st.accent.fg, 1.5f, ppc);
-    editor_curve_draw_dashed(base + 1, bl, tl, ui_st.accent.fg, 1.5f, ppc);
+    editor_curve_draw_dashed(base + 1, tl, tr, ms->border.color, ms->border.width, ppc);
+    editor_curve_draw_dashed(base + 1, tr, br, ms->border.color, ms->border.width, ppc);
+    editor_curve_draw_dashed(base + 1, br, bl, ms->border.color, ms->border.width, ppc);
+    editor_curve_draw_dashed(base + 1, bl, tl, ms->border.color, ms->border.width, ppc);
     render_clip_pop();
 }

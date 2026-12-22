@@ -357,14 +357,18 @@ struct rect ui_node_clip_rect(
 {
     if (!tree || ix == ui_node_nil || r.w <= 0 || r.h <= 0) return rect_nil();
 
+    bool self = true;
     while (tree && ix != ui_node_nil) {
         assert(ix < tree->nodes.len);
         const struct ui_node *n = &tree->nodes.v[ix];
         if (!n->visible) return rect_nil();
-        if (n->ref.scroll) {
+        // A container's own ui_scroll widget owns the track outside its viewport;
+        // only clip against strict ancestor scroll containers.
+        if (!self && n->ref.scroll) {
             r = rect_intersect(r, ui_scroll_viewport(n->ref.scroll));
             if (rect_is_nil(r)) return rect_nil();
         }
+        self = false;
         ui_node next = n->tree.parent;
         if (next == ui_node_nil && tree->host.tree) {
             ix = tree->host.node;

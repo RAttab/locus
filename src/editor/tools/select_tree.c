@@ -16,9 +16,6 @@ constexpr uint64_t select_layer_active = 2;
 
 constexpr uint64_t select_tree_areas_group = (0xFFULL << 56) | 1ULL;
 
-constexpr uint64_t select_ckey_portal = 0x53454C01ULL;
-constexpr uint64_t select_ckey_move   = 0x53454C02ULL;
-
 enum select_kind_bit : uint8_t
 {
     select_kind_path   = 1U << 0,
@@ -47,7 +44,7 @@ struct select_tool
     const struct map *last_map;
     struct hset *seen_nodes;
     map_id last_tree_anchor;
-    size_t shown_count;
+    struct { size_t items, ops; } shown;
     size_t last_tab_sel_count;
 
     struct
@@ -214,6 +211,23 @@ static struct str select_entity_display_name(
     }
 }
 
+static void select_entity_format_name(
+        const struct map *m, struct assets_db *db, map_id id, struct strbuf *out)
+{
+    if (map_id_kind(id) == map_kind_area_op) {
+        const struct map_area_op *op = map_area_op_get_c(m, id, nullptr);
+        if (op && strbuf_empty(&op->name) &&
+            op->kind == map_area_op_scatter && op->scatter.palette.len > 1)
+        {
+            struct str first = select_asset_or_fallback(
+                    db, nullptr, &op->scatter.palette.v[0].asset, area_op_kind_label(op->kind));
+            strbuf_setf(out, "%.*s +%zu", str_fmt(first), op->scatter.palette.len - 1U);
+            return;
+        }
+    }
+    strbuf_set(out, select_entity_display_name(m, db, id));
+}
+
 static struct ui_tree_thumb select_ref_thumb(
         struct assets_db *db, const struct map_asset_ref *ref)
 {
@@ -258,7 +272,10 @@ static void select_tree_ctx_free(struct select_tree_ctx *ctx)
 static bool select_tree_matches_query(
         const struct map *m, struct assets_db *db, map_id id, struct str query)
 {
-    return !query.len || str_contains_ci(select_entity_display_name(m, db, id), query);
+    if (!query.len) return true;
+    locus_cleanup(strbuf_free) struct strbuf name = {0};
+    select_entity_format_name(m, db, id, &name);
+    return str_contains_ci(strbuf_str(&name), query);
 }
 
 static bool select_tree_item_matches(const struct select_tree_ctx *ctx, map_id id)
@@ -396,8 +413,8 @@ static ui_tree_node select_tree_add_entity(
         .badge_tint = badge_tint,
         .thumb = select_entity_thumb(ctx->m, ctx->db, id),
     });
-    strbuf_set(sb, select_entity_display_name(ctx->m, ctx->db, id));
-    ctx->st->shown_count++;
+    select_entity_format_name(ctx->m, ctx->db, id, sb);
+    ctx->st->shown.items++;
     return ix;
 }
 
@@ -436,22 +453,22 @@ static void select_tree_sync_areas(struct select_tree_ctx *ctx)
                     .badge = has_err ? icon_error : icon_nil,
                     .badge_tint = has_err ? ui_st.status.error : rgba_nil(),
                 });
-        strbuf_set(asb, select_entity_display_name(ctx->m, ctx->db, area->id));
-        st->shown_count++;
+        select_entity_format_name(ctx->m, ctx->db, area->id, asb);
+        st->shown.items++;
 
         for (size_t k = 0; k < area->ops.len; ++k) {
             const struct map_area_op *op = &area->ops.v[k];
             if (!select_tree_area_op_matches(ctx, op, area_name_hit))
                 continue;
-            const struct map_layer *lyr = map_layer_c(ctx->m, op->layer_id, nullptr);
             ui_tree_node op_node = ui_tree_index(&st->ui.tree);
             struct strbuf *osb = ui_tree_add_opts(&st->ui.tree, area_node, op->id,
                     (struct ui_tree_add_opts) {
                         .icon = area_op_kind_icon(op->kind),
+                        .icon_right = area_op_kind_icon(op->kind),
                         .thumb = select_entity_thumb(ctx->m, ctx->db, op->id),
-                        .meta = lyr ? strbuf_cstr(&lyr->name) : nullptr,
                     });
-            strbuf_set(osb, select_entity_display_name(ctx->m, ctx->db, op->id));
+            select_entity_format_name(ctx->m, ctx->db, op->id, osb);
+            st->shown.ops++;
 
             if (!select_tree_collect_host_portals(ctx, op->id, true)) continue;
             select_tree_ensure_open(st, op->id);
@@ -535,7 +552,7 @@ static void select_tree_sync(struct select_tool *st)
     if (!lvl) return;
 
     strbuf_set(&st->search_last, strbuf_str(&st->ui.search.buf));
-    st->shown_count = 0;
+    st->shown = (typeof(st->shown)) {0};
 
     uint64_t single_sel = (session_select_count() == 1) ? session_select_ids()[0] : 0;
     locus_cleanup(select_tree_ctx_free) struct select_tree_ctx ctx = {
@@ -553,8 +570,15 @@ static void select_tree_sync(struct select_tool *st)
     }
 
     ui_tree_set_multi(&st->ui.tree, session_select_ids(), session_select_count());
-    strbuf_setf(ui_set(&st->ui.count_lbl), "%zu shown \xc2\xb7 %zu sel",
-            st->shown_count, session_select_count());
+    if (st->shown.ops > 0) {
+        strbuf_setf(ui_set(&st->ui.count_lbl), "%zu (+%zu op%s) \xc2\xb7 %zu sel",
+                st->shown.items, st->shown.ops, st->shown.ops == 1 ? "" : "s",
+                session_select_count());
+    }
+    else {
+        strbuf_setf(ui_set(&st->ui.count_lbl), "%zu shown \xc2\xb7 %zu sel",
+                st->shown.items, session_select_count());
+    }
     ui_widget_disabled(&st->ui.sel_clear, session_select_count() == 0);
 }
 

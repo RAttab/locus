@@ -172,10 +172,10 @@ static void chrome_debug_dump_area_op(
     case map_area_op_scatter: {
         rgba_fmt_hex(op->scatter.tint, hex);
         strbuf_fmt(out,
-                " seed=0x%llx density=%.3f spread=%.3f margin=%.3f"
+                " seed=0x%llx density=%.3f spread=%.3f margin=%.3f contain=%d"
                 " scale=(%.2f..%.2f) rot=(%.2f..%.2f) flip=(%d,%d) tint=%s palette=%zu\n",
                 (unsigned long long) op->scatter.seed, op->scatter.density,
-                op->scatter.spread, op->scatter.margin,
+                op->scatter.spread, op->scatter.margin, (int) op->scatter.contain,
                 op->scatter.scale.min, op->scatter.scale.max,
                 op->scatter.rot.min, op->scatter.rot.max,
                 (int) op->scatter.flip.h, (int) op->scatter.flip.v,

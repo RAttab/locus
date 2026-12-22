@@ -8,11 +8,11 @@
 // curve comparison & entity helpers
 // -----------------------------------------------------------------------------
 
-static uint64_t editor_curve_coal_seq = 1;
+static uint32_t editor_curve_coal_seq = 1;
 
-static uint64_t editor_curve_next_coalesce_key(map_id entity_id)
+static uint64_t editor_curve_next_coalesce_key(void)
 {
-    return (entity_id << 20) | ((editor_curve_coal_seq++) & ((1ULL << 20) - 1ULL));
+    return hist_ckey(session_ckey_ns_curve, editor_curve_coal_seq++);
 }
 
 static void editor_curve_reflatten(struct editor_curve_edit *ce)
@@ -782,7 +782,7 @@ static void editor_curve_edit_click(struct editor_curve_edit *ce)
         ce->drag.start_px = ev_mouse_pos();
         ce->active = ce->hover;
         ce->last_hist = session_hist() ? hist_current(session_hist()) : hist_id_nil;
-        ce->drag.coalesce_key = editor_curve_next_coalesce_key(ce->entity_id);
+        ce->drag.coalesce_key = editor_curve_next_coalesce_key();
         return;
     }
 }

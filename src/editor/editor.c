@@ -23,8 +23,8 @@ bool editor_right_clicked(void)
 void editor_set_curve_edit_target(map_id id, uint32_t ring_id)
 {
     if (editor_active) {
-        editor_active->curve_edit_entity = id;
-        editor_active->curve_edit_ring = id ? ring_id : 0;
+        editor_active->curve_edit.entity = id;
+        editor_active->curve_edit.ring = id ? ring_id : 0;
     }
     chrome_workspace_set_curve_edit(id != map_id_nil);
 }
@@ -36,12 +36,12 @@ void editor_set_curve_edit_entity(map_id id)
 
 map_id editor_curve_edit_entity(void)
 {
-    return editor_active ? editor_active->curve_edit_entity : map_id_nil;
+    return editor_active ? editor_active->curve_edit.entity : map_id_nil;
 }
 
 uint32_t editor_curve_edit_ring(void)
 {
-    return editor_active ? editor_active->curve_edit_ring : 0;
+    return editor_active ? editor_active->curve_edit.ring : 0;
 }
 
 void editor_set_portal_preview_wall(map_id id)
@@ -271,6 +271,7 @@ static void editor_init_tools(void)
 
 void editor_register(void)
 {
+    editor_style_init();
     editor_init_tools();
     struct editor *ed = editor_alloc();
     editor_active = ed;
@@ -539,26 +540,19 @@ void editor_op_asset_slot_sync(
         struct chrome_asset_slot *slot,
         const char *kind_label,
         map_id op_id,
-        const struct map_asset_ref *cur_ref,
-        const struct map_asset_ref *default_ref)
+        const struct map_asset_ref *cur_ref)
 {
-    assert(slot && kind_label);
+    assert(slot && kind_label && op_id != map_id_nil);
     struct assets_db *db = session_assets_db();
     const struct map *m = session_map();
 
-    ui_widget_disabled(&slot->w, op_id != map_id_nil && !editor_entity_unlocked(m, op_id));
-
-    if (op_id != map_id_nil) {
-        if (session_picking_area_op(op_id)) {
-            editor_asset_slot_set_pick_preview(slot, kind_label);
-            return;
-        }
-        const struct map_asset_ref *ref = cur_ref ? cur_ref : (m ? map_entity_asset_c(m, op_id) : nullptr);
-        editor_asset_slot_set_ref(slot, db, kind_label, ref, true);
+    ui_widget_disabled(&slot->w, !editor_entity_unlocked(m, op_id));
+    if (session_picking_area_op(op_id)) {
+        editor_asset_slot_set_pick_preview(slot, kind_label);
         return;
     }
-
-    editor_asset_slot_sync_default(slot, db, kind_label, default_ref);
+    const struct map_asset_ref *ref = cur_ref ? cur_ref : (m ? map_entity_asset_c(m, op_id) : nullptr);
+    editor_asset_slot_set_ref(slot, db, kind_label, ref, true);
 }
 
 void editor_op_asset_slot_event(

@@ -13,7 +13,6 @@ static void area_free_op_rows(area_op_row_arr *rows)
     for (size_t i = 0; i < rows->len; ++i) {
         struct area_op_row *r = rows->v[i];
         ui_button_free(&r->select);
-        ui_label_free(&r->layer);
         ui_label_free(&r->target);
         ui_button_free(&r->up);
         ui_button_free(&r->down);
@@ -25,11 +24,11 @@ static void area_free_op_rows(area_op_row_arr *rows)
 
 static void area_clear_op_rows(struct area_tool *at)
 {
-    if (at->nodes.ops_list != ui_node_nil) {
-        ui_layout_rebuild(&at->layout, at->nodes.ops_list) {}
+    if (at->nodes.op.list != ui_node_nil) {
+        ui_layout_rebuild(&at->layout, at->nodes.op.list) {}
     }
-    area_free_op_rows(&at->op_rows);
-    strbuf_clear(&at->ops_sig);
+    area_free_op_rows(&at->ops.rows);
+    strbuf_clear(&at->ops.sig);
 }
 
 static void area_sync_ops_list(
@@ -40,14 +39,14 @@ static void area_sync_ops_list(
         bool area_unlocked)
 {
     if (!area || !area->ops.len) {
-        if (!str_eq(strbuf_str(&at->ops_sig), str_lit("empty"))) {
-            area_op_row_arr old = at->op_rows;
-            at->op_rows = (area_op_row_arr) {0};
-            ui_layout_rebuild(&at->layout, at->nodes.ops_list) {
-                ui_item(&at->ui.ops_empty, .w = ui_grow(1));
+        if (!str_eq(strbuf_str(&at->ops.sig), str_lit("empty"))) {
+            area_op_row_arr old = at->ops.rows;
+            at->ops.rows = (area_op_row_arr) {0};
+            ui_layout_rebuild(&at->layout, at->nodes.op.list) {
+                ui_item(&at->ui.ops.empty, .w = ui_grow(1));
             }
             area_free_op_rows(&old);
-            strbuf_set_cstr(&at->ops_sig, "empty");
+            strbuf_set_cstr(&at->ops.sig, "empty");
         }
         return;
     }
@@ -55,7 +54,7 @@ static void area_sync_ops_list(
     locus_cleanup(strbuf_free) struct strbuf sig = {0};
     strbuf_fmt(&sig, "a=%llx:op=%llx:r=%zu:u=%d",
             (unsigned long long) area->id,
-            (unsigned long long) at->active_op_id,
+            (unsigned long long) at->active.op,
             geom ? geom->rings.len : area->rings.len,
             (int) area_unlocked);
     for (size_t i = 0; i < area->ops.len; ++i) {
@@ -75,21 +74,22 @@ static void area_sync_ops_list(
                 str_fmt(strbuf_str(&op->name)));
     }
 
-    if (str_eq(strbuf_str(&sig), strbuf_str(&at->ops_sig))) return;
+    if (str_eq(strbuf_str(&sig), strbuf_str(&at->ops.sig))) return;
 
-    area_op_row_arr old = at->op_rows;
-    at->op_rows = (area_op_row_arr) {0};
-    arr_reserve(&at->op_rows, area->ops.len);
+    area_op_row_arr old = at->ops.rows;
+    at->ops.rows = (area_op_row_arr) {0};
+    arr_reserve(&at->ops.rows, area->ops.len);
 
-    ui_layout_rebuild(&at->layout, at->nodes.ops_list) {
+    ui_layout_rebuild(&at->layout, at->nodes.op.list) {
         for (size_t i = 0; i < area->ops.len; ++i) {
             const struct map_area_op *op = &area->ops.v[i];
             struct area_op_row *r = mem_alloc_t(r);
             r->op_id = op->id;
-            snprintf(r->id_sel,  sizeof(r->id_sel),  "op_%zu", i);
-            snprintf(r->id_up,   sizeof(r->id_up),   "op_up_%zu", i);
-            snprintf(r->id_down, sizeof(r->id_down), "op_down_%zu", i);
-            snprintf(r->id_del,  sizeof(r->id_del),  "op_del_%zu", i);
+            r->row = ui_node_nil;
+            snprintf(r->id.sel,  sizeof(r->id.sel),  "op_%zu", i);
+            snprintf(r->id.up,   sizeof(r->id.up),   "op_up_%zu", i);
+            snprintf(r->id.down, sizeof(r->id.down), "op_down_%zu", i);
+            snprintf(r->id.del,  sizeof(r->id.del),  "op_del_%zu", i);
 
             struct str op_name = !strbuf_empty(&op->name)
                 ? strbuf_str(&op->name)
@@ -97,67 +97,60 @@ static void area_sync_ops_list(
             const struct map_layer *lyr = m ? map_layer_c(m, op->layer_id, nullptr) : nullptr;
             struct str lyr_name = lyr ? strbuf_str(&lyr->name) : str_lit("Layer");
             bool op_unlocked = editor_entity_unlocked(m, op->id);
-            bool active = (op->id == at->active_op_id);
+            bool active = (op->id == at->active.op);
 
             size_t tot = 0;
             size_t inc = area_op_target_counts(geom, op, &tot);
-            struct ui_str tstr = ui_str_buf_new(24);
+            struct ui_str tstr = ui_str_buf_new(40);
             if (op->target.mode == map_area_target_all)
-                strbuf_set_cstr(&tstr.buf, "All");
+                strbuf_setf(&tstr.buf, "%.*s \xc2\xb7 All", str_fmt(lyr_name));
             else
-                strbuf_setf(&tstr.buf, "%zu/%zu", inc, tot);
+                strbuf_setf(&tstr.buf, "%.*s \xc2\xb7 %zu/%zu", str_fmt(lyr_name), inc, tot);
 
             r->select = ui_button(
                     .str = area_ui_str_copy(op_name),
                     .icon = area_op_kind_icon(op->kind),
-                    .variant = ui_btn_ghost,
-                    .align = ui_align_start,
-                    .id = r->id_sel);
-            r->layer = ui_label(
-                    .str = area_ui_str_copy(lyr_name),
-                    .variant = ui_label_caption);
+                    .icon_px = ui_icon_sm,
+                    .style = &ui_st.button.bare,
+                    .id = r->id.sel);
+            r->select.align = ui_align_start;
             r->target = ui_label(
                     .str = tstr,
+                    .align = ui_align_end,
                     .variant = ui_label_caption);
             r->up = ui_button(
-                    .icon = icon_chevron_up, .variant = ui_btn_ghost,
-                    .id = r->id_up, .tooltip = "Move extrusion up");
+                    .icon = icon_chevron_up, .icon_px = 12, .variant = ui_btn_toolbar,
+                    .id = r->id.up, .tooltip = "Move extrusion up");
             r->down = ui_button(
-                    .icon = icon_chevron_down, .variant = ui_btn_ghost,
-                    .id = r->id_down, .tooltip = "Move extrusion down");
+                    .icon = icon_chevron_down, .icon_px = 12, .variant = ui_btn_toolbar,
+                    .id = r->id.down, .tooltip = "Move extrusion down");
             r->del = ui_button(
-                    .icon = icon_trash, .variant = ui_btn_ghost,
-                    .id = r->id_del, .tooltip = "Delete extrusion");
+                    .icon = icon_trash, .icon_px = 12, .variant = ui_btn_toolbar,
+                    .id = r->id.del, .tooltip = "Delete extrusion");
 
             ui_widget_disabled(&r->up, !area_unlocked || i == 0);
             ui_widget_disabled(&r->down, !area_unlocked || i + 1 >= area->ops.len);
             ui_widget_disabled(&r->del, !op_unlocked);
 
-            arr_push(&at->op_rows, r);
+            arr_push(&at->ops.rows, r);
 
-            ui_col(.w = ui_grow(1), .gap = 0, .pad = make_dim(4, 3),
-                   .bg = active ? ui_st.select.bg : ui_st.bg.well,
-                   .border = active ? ui_st.accent.border : ui_st.border.subtle,
-                   .radius = ui_radius_row)
+            ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .pad = make_dim(2, 1),
+                   .align = ui_align_center,
+                   .bg = active ? ui_st.select.bg : rgba_nil(),
+                   .border = active ? ui_st.accent.border : rgba_nil(),
+                   .radius = ui_radius_row,
+                   .handle = &r->row)
             {
-                ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
-                    ui_item(&r->select, .w = ui_grow(1));
-                    ui_item(&r->up);
-                    ui_item(&r->down);
-                    ui_item(&r->del);
-                }
-                ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .pad = make_dim(4, 0),
-                       .align = ui_align_center)
-                {
-                    ui_item(&r->layer);
-                    ui_spacer();
-                    ui_item(&r->target);
-                }
+                ui_item(&r->select);
+                ui_item(&r->target, .w = ui_grow(1));
+                ui_item(&r->up, .w = ui_px(18));
+                ui_item(&r->down, .w = ui_px(18));
+                ui_item(&r->del, .w = ui_px(18));
             }
         }
     }
     area_free_op_rows(&old);
-    strbuf_set(&at->ops_sig, strbuf_str(&sig));
+    strbuf_set(&at->ops.sig, strbuf_str(&sig));
 }
 
 
@@ -174,10 +167,10 @@ static void area_tool_init_header_widgets(struct area_tool *at)
         const char *id;
         const char *tip;
     } shape_specs[area_shape_len] = {
-        [area_shape_rect]     = { icon_rect,   chrome_cmd_area_shape_rect,     "shape_rect",     "Rectangle (R)" },
-        [area_shape_ellipse]  = { icon_circle, chrome_cmd_area_shape_ellipse,  "shape_ellipse",  "Ellipse (E)" },
-        [area_shape_curve]    = { icon_curve,  chrome_cmd_area_shape_curve,    "shape_curve",    "Curve / Polygon (C)" },
-        [area_shape_freehand] = { icon_brush,  chrome_cmd_area_shape_freehand, "shape_freehand", "Freehand (F)" },
+        [area_shape_rect]     = { icon_rect,   chrome_cmd_area_shape_rect,     "shape_rect",     "Rectangle" },
+        [area_shape_ellipse]  = { icon_circle, chrome_cmd_area_shape_ellipse,  "shape_ellipse",  "Ellipse" },
+        [area_shape_curve]    = { icon_curve,  chrome_cmd_area_shape_curve,    "shape_curve",    "Curve / Polygon" },
+        [area_shape_freehand] = { icon_brush,  chrome_cmd_area_shape_freehand, "shape_freehand", "Freehand" },
     };
     static const struct
     {
@@ -186,36 +179,43 @@ static void area_tool_init_header_widgets(struct area_tool *at)
         const char *id;
         const char *tip;
     } bool_specs[area_bool_len] = {
-        [area_bool_new]       = { icon_polygon,        chrome_cmd_area_bool_new,       "bool_new",       "New Area (1)" },
-        [area_bool_union]     = { icon_bool_union,     chrome_cmd_area_bool_union,     "bool_union",     "Union (2)" },
-        [area_bool_subtract]  = { icon_bool_subtract,  chrome_cmd_area_bool_subtract,  "bool_subtract",  "Subtract (3)" },
-        [area_bool_intersect] = { icon_bool_intersect, chrome_cmd_area_bool_intersect, "bool_intersect", "Intersect (4)" },
+        [area_bool_new]       = { icon_polygon,        chrome_cmd_area_bool_new,       "bool_new",       "New Area" },
+        [area_bool_union]     = { icon_bool_union,     chrome_cmd_area_bool_union,     "bool_union",     "Union" },
+        [area_bool_subtract]  = { icon_bool_subtract,  chrome_cmd_area_bool_subtract,  "bool_subtract",  "Subtract" },
+        [area_bool_intersect] = { icon_bool_intersect, chrome_cmd_area_bool_intersect, "bool_intersect", "Intersect" },
     };
-    static const struct { const char *text, *id, *tip; } add_specs[map_area_op_len] = {
-        [map_area_op_floor]   = { "+ Floor",   "add_floor",   "Add Floor extrusion (Floor layer)" },
-        [map_area_op_wall]    = { "+ Wall",    "add_wall",    "Add Wall extrusion (Walls layer)" },
-        [map_area_op_path]    = { "+ Path",    "add_path",    "Add Path extrusion (Ground layer)" },
-        [map_area_op_scatter] = { "+ Scatter", "add_scatter", "Add Scatter extrusion (Low Props layer)" },
+    static const struct
+    {
+        enum icon_id icon;
+        const char *id;
+        const char *tip;
+    } add_specs[map_area_op_len] = {
+        [map_area_op_floor]   = { icon_rect,  "add_floor",   "Add Floor extrusion (Floor layer)" },
+        [map_area_op_wall]    = { icon_wall,  "add_wall",    "Add Wall extrusion (Walls layer)" },
+        [map_area_op_path]    = { icon_curve, "add_path",    "Add Path extrusion (Ground layer)" },
+        [map_area_op_scatter] = { icon_stamp, "add_scatter", "Add Scatter extrusion (Low Props layer)" },
     };
 
     for (size_t i = 0; i < area_shape_len; ++i) {
         at->ui.shape[i] = ui_button(
-                .icon = shape_specs[i].icon, .toggle = true, .checked = (i == 0),
+                .icon = shape_specs[i].icon, .icon_px = ui_icon_sm,
+                .variant = ui_btn_toolbar, .toggle = true, .checked = (i == 0),
                 .id = shape_specs[i].id, .tooltip = shape_specs[i].tip,
                 .cmd = shape_specs[i].cmd);
     }
     for (size_t i = 0; i < area_bool_len; ++i) {
         at->ui.bool_btn[i] = ui_button(
-                .icon = bool_specs[i].icon, .toggle = true, .checked = (i == 0),
+                .icon = bool_specs[i].icon, .icon_px = ui_icon_sm,
+                .variant = ui_btn_toolbar, .toggle = true, .checked = (i == 0),
                 .id = bool_specs[i].id, .tooltip = bool_specs[i].tip,
                 .cmd = bool_specs[i].cmd);
     }
     at->ui.empty_hint = ui_label(
-            .text = "Draw a shape to create an Area.",
+            .str = ui_str_buf_new(64),
             .variant = ui_label_muted, .id = "empty_hint");
     at->ui.name = ui_input(.placeholder = "Area name...", .id = "area_name");
     at->ui.roofed = ui_button(
-            .text = "Interior", .icon = icon_roof, .toggle = true,
+            .text = "Roof", .icon = icon_roof, .toggle = true,
             .id = "area_roofed", .tooltip = "Interior / Roofed area (ceiling mask)");
     at->ui.summary = ui_label(
             .str = ui_str_buf_new(40), .variant = ui_label_caption, .id = "area_summary");
@@ -224,44 +224,54 @@ static void area_tool_init_header_widgets(struct area_tool *at)
             .variant = ui_label_error, .id = "area_error");
     for (size_t i = 0; i < map_area_op_len; ++i) {
         at->ui.add[i] = ui_button(
-                .text = add_specs[i].text, .id = add_specs[i].id,
+                .icon = add_specs[i].icon, .icon_px = ui_icon_sm,
+                .variant = ui_btn_toolbar, .id = add_specs[i].id,
                 .tooltip = add_specs[i].tip);
     }
-    at->ui.ops_empty = ui_label(
-            .text = "No extrusions — add Floor, Wall, Path, or Scatter.",
+    at->ui.ops.count = ui_label(
+            .str = ui_str_buf_new(24), .variant = ui_label_caption, .id = "ops_count");
+    at->ui.ops.empty = ui_label(
+            .text = "No extrusions yet.",
             .variant = ui_label_muted, .id = "ops_empty");
+    at->ui.ops.scroll = ui_scroll_new(ui_scroll_vert);
 }
 
 static void area_ops_init_widgets(struct area_tool *at)
 {
+    at->ui.op_hdr.title = ui_label(
+            .str = ui_str_buf_new(32), .icon = icon_rect,
+            .variant = ui_label_header, .id = "op_title");
     at->ui.op_hdr.layer = ui_dropdown(.id = "op_layer");
-    at->ui.op_hdr.target_all = ui_button(
-            .text = "All", .toggle = true, .id = "op_target_all",
+    at->ui.op_hdr.target.all = ui_button(
+            .text = "All", .variant = ui_btn_toolbar, .toggle = true,
+            .id = "op_target_all",
             .tooltip = "Apply extrusion to all islands / rings");
-    at->ui.op_hdr.target_pick = ui_button(
-            .str = ui_str_buf_new(24), .toggle = true, .id = "op_target_pick",
+    at->ui.op_hdr.target.pick = ui_button(
+            .str = ui_str_buf_new(24), .variant = ui_btn_toolbar, .toggle = true,
+            .id = "op_target_pick",
             .tooltip = "Pick specific islands / rings on canvas");
     at->ui.op_hdr.bake = ui_button(
-            .text = "Detach / Bake", .icon = icon_export, .id = "op_bake",
-            .tooltip = "Convert extrusion into standalone editable entities");
+            .text = "Bake", .icon = icon_export, .icon_px = ui_icon_sm,
+            .variant = ui_btn_toolbar, .id = "op_bake",
+            .tooltip = "Detach / Bake extrusion into standalone editable entities");
 
     at->ui.floor.asset = chrome_asset_slot(
             .kind = asset_kind_floor, .id = "floor_asset",
             .tooltip = "Select or audition floor texture");
     at->ui.floor.scale = ui_slider(
             .value = 1.0, .min = 0.1, .max = 8.0, .step = 0.05,
-            .precision = 2, .unit = "x", .id = "floor_scale");
+            .precision = 2, .log = true, .unit = "x", .id = "floor_scale");
     at->ui.floor.rot = ui_slider(
             .value = 0.0, .min = 0.0, .max = 360.0, .step = 15.0,
             .precision = 0, .unit = "\xc2\xb0", .id = "floor_rot");
     at->ui.floor.tint = ui_color(
             .value = rgba_white(), .alpha = true, .show_hex = true, .id = "floor_tint");
-    at->ui.floor.border = ui_checkbox(.text = "Border", .checked = true, .id = "floor_border");
-    at->ui.floor.border_name = ui_label(.str = ui_str_buf_new(48), .variant = ui_label_muted, .id = "floor_border_name");
-    at->ui.floor.border_scale = ui_slider(
+    at->ui.floor.border.enabled = ui_checkbox(.text = "Border", .checked = true, .id = "floor_border");
+    at->ui.floor.border.name = ui_label(.str = ui_str_buf_new(48), .variant = ui_label_small, .id = "floor_border_name");
+    at->ui.floor.border.scale = ui_slider(
             .value = 1.0, .min = 0.1, .max = 8.0, .step = 0.05,
-            .precision = 2, .unit = "x", .id = "floor_border_scale");
-    at->ui.floor.border_flip = ui_checkbox(
+            .precision = 2, .log = true, .unit = "x", .id = "floor_border_scale");
+    at->ui.floor.border.flip = ui_checkbox(
             .text = "Flip", .id = "floor_border_flip",
             .tooltip = "Flip linked border orientation");
 
@@ -270,14 +280,14 @@ static void area_ops_init_widgets(struct area_tool *at)
             .tooltip = "Select or audition wall texture");
     at->ui.wall.scale = ui_slider(
             .value = 1.0, .min = 0.1, .max = 8.0, .step = 0.05,
-            .precision = 2, .unit = "x", .id = "wall_scale");
+            .precision = 2, .log = true, .unit = "x", .id = "wall_scale");
     at->ui.wall.flip = ui_checkbox(.text = "Flip", .id = "wall_flip");
     at->ui.wall.end_caps = ui_checkbox(.text = "End Caps", .checked = true, .id = "wall_end_caps");
     at->ui.wall.join = ui_dropdown(.items = path_join_items, .len = array_len(path_join_items), .selected = 1, .id = "wall_join");
     at->ui.wall.height = ui_dropdown(.items = wall_height_items, .len = array_len(wall_height_items), .selected = 1, .id = "wall_height");
-    at->ui.wall.light = ui_dropdown(.items = wall_light_items, .len = array_len(wall_light_items), .selected = 1, .id = "wall_light");
-    at->ui.wall.light_tint = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .id = "wall_light_tint");
-    at->ui.wall.light_opacity = ui_slider(.value = 0.5, .min = 0.0, .max = 1.0, .step = 0.05, .precision = 2, .id = "wall_light_opacity");
+    at->ui.wall.light.mode = ui_dropdown(.items = wall_light_items, .len = array_len(wall_light_items), .selected = 1, .id = "wall_light");
+    at->ui.wall.light.tint = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .id = "wall_light_tint");
+    at->ui.wall.light.opacity = ui_slider(.value = 0.5, .min = 0.0, .max = 1.0, .step = 0.05, .precision = 2, .id = "wall_light_opacity");
     at->ui.wall.tint = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .id = "wall_tint");
 
     at->ui.path.asset = chrome_asset_slot(
@@ -285,27 +295,28 @@ static void area_ops_init_widgets(struct area_tool *at)
             .tooltip = "Select or audition path texture");
     at->ui.path.scale = ui_slider(
             .value = 1.0, .min = 0.1, .max = 8.0, .step = 0.05,
-            .precision = 2, .unit = "x", .id = "path_scale");
+            .precision = 2, .log = true, .unit = "x", .id = "path_scale");
     at->ui.path.join = ui_dropdown(.items = path_join_items, .len = array_len(path_join_items), .selected = 1, .id = "path_join");
     at->ui.path.tint = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .id = "path_tint");
     at->ui.path.flip = ui_checkbox(.text = "Flip", .id = "path_flip");
 
-    at->ui.scatter.pal_empty = ui_label(.text = "Empty palette — add objects.", .variant = ui_label_muted, .id = "pal_empty");
-    at->ui.scatter.edit_palette = ui_button(
-            .text = "+ Edit Palette", .icon = icon_plus, .toggle = true,
+    at->ui.scatter.pal.empty = ui_label(.text = "Empty palette — add objects.", .variant = ui_label_muted, .id = "pal_empty");
+    at->ui.scatter.pal.edit = ui_button(
+            .text = "Edit Palette", .icon = icon_plus, .toggle = true,
             .id = "scatter_edit_palette", .tooltip = "Toggle objects in scatter palette");
     at->ui.scatter.seed = ui_input(.mono = true, .id = "scatter_seed");
     at->ui.scatter.reroll = ui_button(.icon = icon_refresh, .id = "scatter_reroll", .tooltip = "Reroll seed");
-    at->ui.scatter.density = ui_slider(.value = 0.5, .min = map_area_scatter_min_density, .max = map_area_scatter_max_density, .step = 0.05, .precision = 2, .id = "scatter_density");
+    at->ui.scatter.density = ui_slider(.value = 0.5, .min = map_area_scatter_min_density, .max = map_area_scatter_max_density, .step = 0.05, .precision = 2, .log = true, .id = "scatter_density");
     at->ui.scatter.spread = ui_slider(.value = 0.85, .min = 0.0, .max = 1.0, .step = 0.05, .precision = 2, .id = "scatter_spread");
-    at->ui.scatter.scale.min = ui_slider(.value = 0.85, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .unit = "x", .id = "scatter_scale_min");
-    at->ui.scatter.scale.max = ui_slider(.value = 1.15, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .unit = "x", .id = "scatter_scale_max");
+    at->ui.scatter.scale.min = ui_slider(.value = 0.85, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .log = true, .unit = "x", .id = "scatter_scale_min");
+    at->ui.scatter.scale.max = ui_slider(.value = 1.15, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .log = true, .unit = "x", .id = "scatter_scale_max");
     at->ui.scatter.rot.min = ui_slider(.value = 0.0, .min = 0.0, .max = 360.0, .step = 15.0, .precision = 0, .unit = "\xc2\xb0", .id = "scatter_rot_min");
     at->ui.scatter.rot.max = ui_slider(.value = 360.0, .min = 0.0, .max = 360.0, .step = 15.0, .precision = 0, .unit = "\xc2\xb0", .id = "scatter_rot_max");
     at->ui.scatter.flip.h = ui_checkbox(.text = "Flip H", .id = "scatter_flip_h");
     at->ui.scatter.flip.v = ui_checkbox(.text = "Flip V", .id = "scatter_flip_v");
     at->ui.scatter.tint = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .id = "scatter_tint");
     at->ui.scatter.margin = ui_slider(.value = 0.0, .min = -2.0, .max = 2.0, .step = 0.05, .precision = 2, .unit = " g", .id = "scatter_margin");
+    at->ui.scatter.contain = ui_checkbox(.text = "Keep Inside", .checked = true, .id = "scatter_contain");
 }
 
 
@@ -315,41 +326,59 @@ static void area_ops_init_widgets(struct area_tool *at)
 
 static void area_ops_build_inspector(struct area_tool *at)
 {
-    ui_col(.gap = ui_gap_sm, .w = ui_grow(1), .hidden = true, .handle = &at->nodes.op_header) {
+    ui_col(.gap = ui_gap_sm, .w = ui_grow(1), .hidden = true, .handle = &at->nodes.op.header) {
+        ui_rule(.pad = ui_gap_lg);
+        ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .pad = make_dim(8, 3),
+               .align = ui_align_center,
+               .bg = ui_st.bg.header, .border = ui_st.border.subtle,
+               .radius = ui_radius_ctrl)
+        {
+            ui_item(&at->ui.op_hdr.title);
+            ui_spacer();
+            at->nodes.op.bake = ui_item(&at->ui.op_hdr.bake);
+        }
         ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) { ui_field("Layer", &at->ui.op_hdr.layer); }
         ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
             ui_text("Target", .variant = ui_label_small);
             ui_spacer();
-            ui_item(&at->ui.op_hdr.target_all);
-            ui_item(&at->ui.op_hdr.target_pick);
-        }
-        ui_row(.w = ui_grow(1), .hidden = true, .handle = &at->nodes.op_bake) {
-            ui_item(&at->ui.op_hdr.bake, .w = ui_grow(1));
+            ui_row(.gap = ui_gap_xs, .pad = make_dim(2, 2), .align = ui_align_center,
+                   .bg = ui_st.bg.well, .border = ui_st.border.base,
+                   .radius = ui_radius_ctrl)
+            {
+                ui_item(&at->ui.op_hdr.target.all);
+                ui_item(&at->ui.op_hdr.target.pick);
+            }
         }
     }
 
-    ui_col(.gap = ui_gap_sm, .w = ui_grow(1), .hidden = true, .handle = &at->nodes.floor) {
+    ui_col(.gap = ui_gap_sm, .w = ui_grow(1), .hidden = true, .handle = &at->nodes.floor.root) {
         ui_item(&at->ui.floor.asset, .w = ui_grow(1));
         ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) {
             ui_field("Scale", &at->ui.floor.scale);
-            ui_field("Rot",   &at->ui.floor.rot);
+            ui_field("Angle", &at->ui.floor.rot);
             ui_field("Tint",  &at->ui.floor.tint);
         }
-        ui_rule();
-        ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
-            ui_item(&at->ui.floor.border);
-            ui_spacer();
-            ui_item(&at->ui.floor.border_name);
-        }
-        ui_col(.gap = ui_gap_xs, .w = ui_grow(1), .hidden = true, .handle = &at->nodes.floor_border_ctrls) {
-            ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) {
-                ui_field("B.Scale", &at->ui.floor.border_scale);
+        ui_col(.gap = ui_gap_xs, .w = ui_grow(1), .hidden = true,
+               .handle = &at->nodes.floor.border.sec)
+        {
+            ui_rule();
+            ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
+                ui_item(&at->ui.floor.border.enabled);
+                ui_spacer();
+                ui_item(&at->ui.floor.border.name);
             }
-            ui_row(.w = ui_grow(1)) { ui_item(&at->ui.floor.border_flip); }
+            ui_col(.gap = ui_gap_xs, .w = ui_grow(1), .hidden = true,
+                   .handle = &at->nodes.floor.border.ctrls)
+            {
+                ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) {
+                    ui_field("Scale", &at->ui.floor.border.scale);
+                }
+                ui_row(.w = ui_grow(1)) { ui_item(&at->ui.floor.border.flip); }
+            }
         }
     }
 
-    ui_col(.gap = ui_gap_sm, .w = ui_grow(1), .hidden = true, .handle = &at->nodes.wall) {
+    ui_col(.gap = ui_gap_sm, .w = ui_grow(1), .hidden = true, .handle = &at->nodes.wall.root) {
         ui_item(&at->ui.wall.asset, .w = ui_grow(1));
         ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) { ui_field("Scale", &at->ui.wall.scale); }
         ui_row(.w = ui_grow(1), .gap = ui_gap_md, .align = ui_align_center) {
@@ -359,11 +388,11 @@ static void area_ops_build_inspector(struct area_tool *at)
         ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) {
             ui_field("Join",   &at->ui.wall.join);
             ui_field("Height", &at->ui.wall.height);
-            ui_field("Light",  &at->ui.wall.light);
+            ui_field("Light",  &at->ui.wall.light.mode);
         }
-        ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs, .hidden = true, .handle = &at->nodes.wall_light_trans) {
-            ui_field("L.Tint",  &at->ui.wall.light_tint);
-            ui_field("Opacity", &at->ui.wall.light_opacity);
+        ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs, .hidden = true, .handle = &at->nodes.wall.light_trans) {
+            ui_field("L.Tint",  &at->ui.wall.light.tint);
+            ui_field("Opacity", &at->ui.wall.light.opacity);
         }
         ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) { ui_field("Tint", &at->ui.wall.tint); }
     }
@@ -378,21 +407,21 @@ static void area_ops_build_inspector(struct area_tool *at)
         ui_row(.w = ui_grow(1)) { ui_item(&at->ui.path.flip); }
     }
 
-    ui_col(.gap = ui_gap_sm, .w = ui_grow(1), .hidden = true, .handle = &at->nodes.scatter) {
-        ui_col(.gap = ui_gap_xs, .w = ui_grow(1), .handle = &at->nodes.scatter_palette) {}
-        ui_item(&at->ui.scatter.edit_palette, .w = ui_grow(1));
+    ui_col(.gap = ui_gap_sm, .w = ui_grow(1), .hidden = true, .handle = &at->nodes.scatter.root) {
+        ui_col(.gap = ui_gap_xs, .w = ui_grow(1), .handle = &at->nodes.scatter.palette) {}
+        ui_item(&at->ui.scatter.pal.edit, .w = ui_grow(1));
         ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
             ui_text("Seed", .variant = ui_label_small);
             ui_item(&at->ui.scatter.seed, .w = ui_grow(1));
             ui_item(&at->ui.scatter.reroll);
         }
         ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) {
-            ui_field("Density", &at->ui.scatter.density);
-            ui_field("Spread",  &at->ui.scatter.spread);
-            ui_field("S.Min",   &at->ui.scatter.scale.min);
-            ui_field("S.Max",   &at->ui.scatter.scale.max);
-            ui_field("R.Min",   &at->ui.scatter.rot.min);
-            ui_field("R.Max",   &at->ui.scatter.rot.max);
+            ui_field("Density",   &at->ui.scatter.density);
+            ui_field("Spread",    &at->ui.scatter.spread);
+            ui_field("Scale Min", &at->ui.scatter.scale.min);
+            ui_field("Scale Max", &at->ui.scatter.scale.max);
+            ui_field("Angle Min", &at->ui.scatter.rot.min);
+            ui_field("Angle Max", &at->ui.scatter.rot.max);
         }
         ui_row(.w = ui_grow(1), .gap = ui_gap_md, .align = ui_align_center) {
             ui_item(&at->ui.scatter.flip.h);
@@ -402,6 +431,7 @@ static void area_ops_build_inspector(struct area_tool *at)
             ui_field("Tint",   &at->ui.scatter.tint);
             ui_field("Margin", &at->ui.scatter.margin);
         }
+        ui_row(.w = ui_grow(1)) { ui_item(&at->ui.scatter.contain); }
     }
 }
 
@@ -413,20 +443,32 @@ static void area_tool_build_layout(struct area_tool *at)
     ui_layout_tree_init(&at->layout, nullptr);
     ui_layout_build_tree(&at->layout) {
         ui_col(.gap = ui_gap_sm, .w = ui_grow(1)) {
-            ui_col(.gap = ui_gap_xs, .w = ui_grow(1), .handle = &at->nodes.create_strip) {
+            ui_col(.gap = ui_gap_sm, .w = ui_grow(1), .handle = &at->nodes.create_strip) {
+                ui_header("Reshape");
                 ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
                     ui_text("Shape", .variant = ui_label_small);
                     ui_spacer();
-                    for (size_t i = 0; i < area_shape_len; ++i)
-                        ui_item(&at->ui.shape[i]);
+                    ui_row(.gap = ui_gap_xs, .pad = make_dim(2, 2), .align = ui_align_center,
+                           .bg = ui_st.bg.well, .border = ui_st.border.base,
+                           .radius = ui_radius_ctrl)
+                    {
+                        for (size_t i = 0; i < area_shape_len; ++i)
+                            ui_item(&at->ui.shape[i]);
+                    }
                 }
                 ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
-                    ui_text("Bool", .variant = ui_label_small);
+                    ui_text("Boolean", .variant = ui_label_small);
                     ui_spacer();
-                    for (size_t i = 0; i < area_bool_len; ++i)
-                        ui_item(&at->ui.bool_btn[i]);
+                    ui_row(.gap = ui_gap_xs, .pad = make_dim(2, 2), .align = ui_align_center,
+                           .bg = ui_st.bg.well, .border = ui_st.border.base,
+                           .radius = ui_radius_ctrl)
+                    {
+                        at->nodes.bool_new = ui_item(&at->ui.bool_btn[area_bool_new]);
+                        for (size_t i = area_bool_union; i < area_bool_len; ++i)
+                            ui_item(&at->ui.bool_btn[i]);
+                    }
                 }
-                ui_rule();
+                ui_rule(.pad = ui_gap_lg);
             }
 
             ui_row(.w = ui_grow(1), .handle = &at->nodes.empty_hint) {
@@ -434,29 +476,45 @@ static void area_tool_build_layout(struct area_tool *at)
             }
 
             ui_col(.gap = ui_gap_sm, .w = ui_grow(1), .hidden = true,
-                   .handle = &at->nodes.area_props)
+                   .handle = &at->nodes.area.props)
             {
-                ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) {
-                    ui_field("Name", &at->ui.name);
-                }
                 ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
-                    ui_item(&at->ui.roofed);
+                    ui_header("Area");
                     ui_spacer();
                     ui_item(&at->ui.summary);
                 }
-                ui_row(.w = ui_grow(1), .hidden = true, .handle = &at->nodes.area_error) {
+                ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
+                    ui_item(&at->ui.name, .w = ui_grow(1));
+                    ui_item(&at->ui.roofed);
+                }
+                ui_row(.w = ui_grow(1), .hidden = true, .handle = &at->nodes.area.error) {
                     ui_item(&at->ui.error, .w = ui_grow(1));
                 }
-                ui_rule();
-                ui_grid(2, .w = ui_grow(1), .gap = ui_gap_xs, .gap_y = ui_gap_xs,
-                        .cols = { ui_grow(1), ui_grow(1) })
-                {
-                    for (size_t i = 0; i < map_area_op_len; ++i)
-                        ui_item(&at->ui.add[i], .w = ui_grow(1));
+
+                ui_rule(.pad = ui_gap_lg);
+
+                ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
+                    ui_header("Extrusions");
+                    ui_spacer();
+                    ui_item(&at->ui.ops.count);
                 }
-                ui_header("Extrusions");
-                ui_col(.gap = ui_gap_xs, .w = ui_grow(1), .handle = &at->nodes.ops_list) {}
-                ui_rule();
+                ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
+                    ui_text("Add", .variant = ui_label_small);
+                    ui_spacer();
+                    ui_row(.gap = ui_gap_xs, .pad = make_dim(2, 2), .align = ui_align_center,
+                           .bg = ui_st.bg.well, .border = ui_st.border.base,
+                           .radius = ui_radius_ctrl)
+                    {
+                        for (size_t i = 0; i < map_area_op_len; ++i)
+                            ui_item(&at->ui.add[i]);
+                    }
+                }
+                ui_col(.w = ui_grow(1),
+                       .h = ui_len_clamp(ui_fit(), 0, area_ops_list_max_h),
+                       .gap = ui_gap_xs, .pad = make_dim(3, 3),
+                       .bg = ui_st.bg.well, .border = ui_st.border.base,
+                       .radius = ui_radius_ctrl, .scroll = &at->ui.ops.scroll,
+                       .handle = &at->nodes.op.list) {}
                 area_ops_build_inspector(at);
             }
         }

@@ -132,6 +132,7 @@ static void panels_assets_run_query(struct panels_assets *ax)
     opts.tags_len = tag_views.len;
     assets_query(session_assets_db(), opts, &ax->res);
     strbuf_set(&ax->search_last, opts.text);
+    ui_widget_disabled(&ax->ui.search_clear, strbuf_empty(&ax->ui.search.buf));
 
     size_t shown = assets_db_result_count(&ax->res);
     ui_tile_grid_set_count(&ax->ui.grid, shown);
@@ -209,6 +210,7 @@ static void panels_assets_restore_ui_cfg(struct panels_assets *ax)
     ui_slider_set(&ax->ui.fuzzy, round((double) fuzzy * 100.0));
     ui_input_set_end_str(&ax->ui.search, strbuf_str(&ui->search));
     strbuf_set(&ax->search_last, strbuf_str(&ax->ui.search.buf));
+    ui_widget_disabled(&ax->ui.search_clear, strbuf_empty(&ax->ui.search.buf));
     panels_assets_filter_restore(ax, &ax->tags_f, &ax->ui.tags_f, &ui->tags);
     panels_assets_filter_restore(ax, &ax->packs, &ax->ui.packs, &ui->packs);
     panels_assets_update_title(ax);
@@ -485,6 +487,14 @@ static void panels_assets_event_filters(struct panels_assets *ax)
 {
     (void) ui_input_poll(&ax->ui.search);
     if (!str_eq(strbuf_str(&ax->ui.search.buf), strbuf_str(&ax->search_last))) {
+        ui_widget_disabled(&ax->ui.search_clear, strbuf_empty(&ax->ui.search.buf));
+        ax->dirty.query = true;
+        ax->dirty.ui_cfg = true;
+    }
+
+    if (ui_button_event(&ax->ui.search_clear)) {
+        ui_input_clear(&ax->ui.search);
+        ui_widget_disabled(&ax->ui.search_clear, true);
         ax->dirty.query = true;
         ax->dirty.ui_cfg = true;
     }
@@ -558,6 +568,15 @@ static void panels_assets_poll_cmds(struct panels_assets *ax)
     }
 }
 
+static void panels_assets_pick_restore_sel(struct panels_assets *ax)
+{
+    struct session_pick_preview prev = {0};
+    if (session_pick_preview(&prev) && prev.has_asset && prev.asset_id)
+        (void) ui_tile_grid_select(&ax->ui.grid, prev.asset_id);
+    else
+        ui_tile_grid_deselect(&ax->ui.grid);
+}
+
 static void panels_assets_event(void *state)
 {
     struct panels_assets *ax = state;
@@ -572,7 +591,8 @@ static void panels_assets_event(void *state)
     panels_assets_event_filters(ax);
 
     bool scatter_pick = ax->pick.active && session_pick_kind() == session_pick_scatter_palette;
-    if (scatter_pick && ui_focus_element() == &ax->ui.grid.w &&
+    if (scatter_pick && !ui_overlay_blocks_panel(ax->ui.panel) &&
+        ui_focus_element() == &ax->ui.grid.w &&
         ev_key_press(ev_key_return, ev_mods_nil))
     {
         (void) session_pick_apply();
@@ -589,6 +609,8 @@ static void panels_assets_event(void *state)
             else if (ax->pick.active) {
                 if (session_pick_preview_asset(sel))
                     (void) session_pick_apply();
+                else
+                    panels_assets_pick_restore_sel(ax);
             }
             else {
                 session_set_selected_asset(sel);
@@ -600,8 +622,8 @@ static void panels_assets_event(void *state)
             if (ui_tile_grid_clicked(&ax->ui.grid))
                 (void) session_pick_toggle_asset((asset_id) grid_ev);
         }
-        else {
-            (void) session_pick_preview_asset((asset_id) grid_ev);
+        else if (!session_pick_preview_asset((asset_id) grid_ev)) {
+            panels_assets_pick_restore_sel(ax);
         }
     }
     else if (!ax->pick.active && grid_ev) {

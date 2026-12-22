@@ -191,7 +191,7 @@ static void select_sync_inspector_header(struct select_tool *st)
 static void select_switch_tab(struct select_tool *st, uint64_t tab)
 {
     if (ui_tabs_selected(&st->ui.tabs) == tab) return;
-    if (tab != select_tab_inspector) chrome_workspace_set_area_pick(false);
+    if (tab != select_tab_inspector) chrome_workspace_clear_area_modes();
     ui_tabs_select(&st->ui.tabs, tab);
     select_sync_tabs(st);
     select_sync_inspector_header(st);
@@ -212,6 +212,16 @@ static void select_tool_sync(void *ctx, uint32_t)
     }
     if (chrome_workspace_area_pick() && session_select_common_kind() != map_kind_area)
         chrome_workspace_set_area_pick(false);
+    if (chrome_workspace_area_bool() &&
+        (session_select_count() != 1 || session_select_common_kind() != map_kind_area))
+    {
+        chrome_workspace_set_area_bool(false);
+    }
+    if (chrome_workspace_area_inspect() &&
+        (session_select_count() != 1 || session_select_common_kind() != map_kind_area))
+    {
+        chrome_workspace_set_area_inspect(false);
+    }
 
     select_sync_filters(st);
     select_sync_tabs(st);
@@ -311,7 +321,7 @@ static void select_tool_panel_event(void *ctx)
 
     if (ui_tabs_event(&st->ui.tabs) == ui_tabs_ev_select) {
         if (ui_tabs_selected(&st->ui.tabs) != select_tab_inspector)
-            chrome_workspace_set_area_pick(false);
+            chrome_workspace_clear_area_modes();
         select_sync_tabs(st);
         select_sync_inspector_header(st);
     }
@@ -396,7 +406,7 @@ static void *select_tool_init(enum session_tool)
     st->ui.search = ui_input(.placeholder = "Search objects...", .id = "search", .tooltip = "Search objects (Ctrl+F)");
     st->ui.sel_all = ui_button(.text = "Select All", .id = "select_all");
     st->ui.sel_clear = ui_button(.text = "Clear", .id = "select_clear");
-    st->ui.count_lbl = ui_label(.str = ui_str_buf_new(32), .variant = ui_label_caption, .id = "objects_count");
+    st->ui.count_lbl = ui_label(.str = ui_str_buf_new(48), .variant = ui_label_caption, .id = "objects_count");
     st->ui.tree = ui_tree(.multi_select = true, .id = "select_tree");
 
     ui_layout_tree_init(&st->layout, nullptr);
@@ -473,11 +483,8 @@ static struct ui_layout_tree *select_tool_layout(void *ctx)
 static void select_tool_cancel_drag(void *ctx)
 {
     struct select_tool *st = ctx;
-    editor_curve_cancel_drag(&st->curve);
-    if (st->drag.kind == select_drag_move || st->drag.kind == select_drag_portal)
-        session_coalesce_break();
-    st->drag.kind = select_drag_none;
-    st->drag.hit_id = map_id_nil;
+    select_cancel_local_drag(st);
+    editor_area_bool_cancel_drag();
 }
 
 static void select_tool_exit(void *ctx)
@@ -485,7 +492,7 @@ static void select_tool_exit(void *ctx)
     struct select_tool *st = ctx;
     editor_curve_clear(&st->curve);
     select_tool_cancel_drag(st);
-    chrome_workspace_set_area_pick(false);
+    chrome_workspace_clear_area_modes();
 }
 
 const struct editor_tool_ops editor_select_tool_ops = {
