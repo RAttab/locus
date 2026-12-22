@@ -463,24 +463,25 @@ static void t_shortcuts_modal_conflicts_custom_and_hierarchy(void)
 
     // Conflicts tab shows conflicting commands plus the built-in cross-scope shadow groups
     // (G: editor.toggle_grid/showcase.snap; Ctrl+F: select/scene/assets.search;
-    //  Delete: select/showcase.delete).
+    //  Shift+F: object.flip_v/assets.favorite; Delete: select/showcase.delete).
     chrome_test_click_elem(test_loc_here(), chrome_view_shortcuts, "tab_conflicts");
-    expect_eq(table->rows.len, 9U);
+    expect_eq(table->rows.len, 11U);
     expect_not_null(shortcuts_find_row(table, chrome_cmd_file_save));
     expect_not_null(shortcuts_find_row(table, chrome_cmd_view_showcase));
     expect_not_null(shortcuts_find_row(table, chrome_cmd_editor_toggle_grid));
     expect_not_null(shortcuts_find_row(table, chrome_cmd_showcase_snap));
+    expect_not_null(shortcuts_find_row(table, chrome_cmd_assets_favorite));
+    expect_not_null(shortcuts_find_row(table, chrome_cmd_object_flip_v));
     expect_null(shortcuts_find_row(table, chrome_cmd_view_light));
-    expect_null(shortcuts_find_row(table, chrome_cmd_assets_favorite));
     expect_null(shortcuts_find_row(table, chrome_cmd_wall_flip));
-    expect_str_eq(ui_str_str(&summary->str).str, "9 shortcuts \xc2\xb7 1 conflict");
+    expect_str_eq(ui_str_str(&summary->str).str, "11 shortcuts \xc2\xb7 1 conflict");
 
     // Live gen bump updates the open modal on next frame without reopening.
     ui_cmd_reset_binding(chrome_cmd_view_showcase);
     engine_step();
-    expect_eq(table->rows.len, 7U);
+    expect_eq(table->rows.len, 9U);
     expect_eq(summary->s, &ui_st.label.muted);
-    expect_str_eq(ui_str_str(&summary->str).str, "7 shortcuts");
+    expect_str_eq(ui_str_str(&summary->str).str, "9 shortcuts");
 
     chrome_hide(chrome_view_shortcuts);
     expect(!chrome_shortcuts_is_open());

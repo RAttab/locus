@@ -315,6 +315,8 @@ static void area_ops_init_widgets(struct area_tool *at)
     at->ui.scatter.flip.h = ui_checkbox(.text = "Flip H", .id = "scatter_flip_h");
     at->ui.scatter.flip.v = ui_checkbox(.text = "Flip V", .id = "scatter_flip_v");
     at->ui.scatter.tint = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .id = "scatter_tint");
+    at->ui.scatter.custom_color = ui_color(
+            .value = rgba_nil(), .alpha = true, .show_hex = true, .id = "scatter_custom_color");
     at->ui.scatter.margin = ui_slider(.value = 0.0, .min = -2.0, .max = 2.0, .step = 0.05, .precision = 2, .unit = " g", .id = "scatter_margin");
     at->ui.scatter.contain = ui_checkbox(.text = "Keep Inside", .checked = true, .id = "scatter_contain");
 }
@@ -430,6 +432,11 @@ static void area_ops_build_inspector(struct area_tool *at)
         ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) {
             ui_field("Tint",   &at->ui.scatter.tint);
             ui_field("Margin", &at->ui.scatter.margin);
+        }
+        ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs, .hidden = true,
+                .handle = &at->nodes.scatter.custom_color)
+        {
+            ui_field("Custom Color", &at->ui.scatter.custom_color);
         }
         ui_row(.w = ui_grow(1)) { ui_item(&at->ui.scatter.contain); }
     }

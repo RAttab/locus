@@ -237,6 +237,7 @@ extern const struct editor_tool_ops editor_area_tool_ops;
 extern const struct editor_tool_ops editor_path_tool_ops;
 extern const struct editor_tool_ops editor_wall_tool_ops;
 extern const struct editor_tool_ops editor_portal_tool_ops;
+extern const struct editor_tool_ops editor_object_tool_ops;
 
 static inline double editor_rad_to_deg(double rad, bool wrap_360)
 {
@@ -341,6 +342,15 @@ void editor_curve_limit_sync(
         ui_node node,
         struct ui_label *lbl,
         struct editor_curve_limit *cache);
+struct editor_render_ctx;
+
+struct render_tex_recolor editor_build_recolor(
+        struct assets_db *, const struct map_asset_ref *, struct rgba custom_color);
+void editor_render_object_one(
+        const struct editor_render_ctx *, const struct map_object *, bool draw_hi);
+void editor_render_text_one(
+        const struct editor_render_ctx *, const struct map_text *,
+        bool draw_hi, map_id skip_id);
 void editor_draw_path_preview(
         render_layer base, const struct map_path *, bool self_intersect_hi,
         struct map_curve_flat *opt_flat);
@@ -350,6 +360,11 @@ void editor_draw_wall_preview(
         struct map_curve_flat *opt_flat);
 void editor_draw_portal_preview(
         render_layer base, const struct map_portal *, const struct map_wall *opt_host);
+void editor_draw_object_preview(render_layer base, const struct map_object *);
+void editor_draw_bundle_preview(
+        render_layer base, const struct map_bundle *, struct map_bundle_stamp_opts);
+[[nodiscard]] struct image editor_render_bundle_thumb(
+        const struct map_bundle *, uint32_t size_px);
 
 
 // -----------------------------------------------------------------------------
@@ -389,7 +404,27 @@ struct editor_render_ctx
     } hi;
 
     bool draw_overlays;
+    bool use_proj_px;
 };
+
+struct editor_render_ctx editor_preview_render_ctx(render_layer base);
+struct pt editor_ctx_world_to_screen_pt(const struct editor_render_ctx *, struct pt world);
+struct rect editor_ctx_quad_rect(
+        const struct editor_render_ctx *, struct pt center_w, double w_world, double h_world);
+void editor_render_portal_ctx(
+        const struct editor_render_ctx *, const struct map_portal *,
+        const struct map_wall *opt_host, const struct map_curve_flat *opt_host_flat,
+        bool hi_entity);
+void editor_draw_path_preview_ctx(
+        const struct editor_render_ctx *, const struct map_path *, bool self_intersect_hi,
+        struct map_curve_flat *opt_flat);
+void editor_draw_wall_preview_ctx(
+        const struct editor_render_ctx *, const struct map_wall *,
+        const struct map_portal *const *anchored, size_t n,
+        struct map_curve_flat *opt_flat);
+void editor_render_area_op_direct(
+        const struct editor_render_ctx *, const struct map_area *,
+        const struct map_area_geom *, const struct map_area_op *, map_id layer_id);
 
 void editor_canvas_event(struct editor *);
 void editor_canvas_render(struct editor *, struct rect area);

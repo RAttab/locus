@@ -20,14 +20,15 @@ constexpr unit panels_assets_tile_sz_w = 84;
 constexpr unit panels_assets_filter_list_h = 160;
 constexpr unit panels_assets_filter_list_min_h = 72;
 constexpr unit panels_assets_filter_list_max_h = 560;
-// Height reserved for panel header/padding + 3 top filter rows + summary + minimum tile grid.
-constexpr unit panels_assets_filter_base_reserve = 310;
+// Height reserved for panel header/padding + 4 top filter rows (2-row kind grid) + summary + minimum tile grid.
+constexpr unit panels_assets_filter_base_reserve = 326;
 constexpr unit panels_assets_pick_banner_reserve = 60;
 // Height per collapsible filter section chrome: splitter + section header + search row + gaps.
 constexpr unit panels_assets_filter_sec_chrome = 52;
 constexpr size_t panels_assets_link_cap = 8;
 constexpr uint64_t panels_assets_menu_tags = 0x1001ULL;
-constexpr uint64_t panels_assets_menu_link_base = 0x1002ULL;
+constexpr uint64_t panels_assets_menu_delete_prefab = 0x1002ULL;
+constexpr uint64_t panels_assets_menu_link_base = 0x1003ULL;
 
 struct panels_assets_kind_btn
 {
@@ -40,6 +41,7 @@ struct panels_assets_kind_btn
 static const struct panels_assets_kind_btn panels_assets_kind_btns[] = {
     { asset_kind_nil,    "All",    "assets_kind_all",    "Show all asset kinds" },
     { asset_kind_object, "Obj",    "assets_kind_obj",    "Filter objects" },
+    { asset_kind_prefab, "Prefab", "assets_kind_prefab", "Filter prefabs" },
     { asset_kind_floor,  "Floor",  "assets_kind_floor",  "Filter floors" },
     { asset_kind_path,   "Path",   "assets_kind_path",   "Filter paths" },
     { asset_kind_wall,   "Wall",   "assets_kind_wall",   "Filter walls" },
@@ -166,6 +168,11 @@ struct panels_assets
 
         struct
         {
+            struct ui_dialog *dlg;
+        } del_prefab;
+
+        struct
+        {
             struct ui_button btn;
             struct ui_modal modal;
             struct ui_file_dialog *folder_dlg;
@@ -216,6 +223,11 @@ struct panels_assets
 
     struct
     {
+        asset_id target;
+    } del_prefab;
+
+    struct
+    {
         struct { struct strbuf root, pack; } sel;
         struct strbuf pack_filter_last;
         struct { uint32_t gen, thumbs_gen; } last;
@@ -258,6 +270,7 @@ static const char *panels_assets_title_for_kind(enum asset_kind kind)
     switch (kind)
     {
     case asset_kind_object: { return "Assets \xc2\xb7 Objects"; }
+    case asset_kind_prefab: { return "Assets \xc2\xb7 Prefabs"; }
     case asset_kind_floor:  { return "Assets \xc2\xb7 Floors"; }
     case asset_kind_path:   { return "Assets \xc2\xb7 Paths"; }
     case asset_kind_wall:   { return "Assets \xc2\xb7 Walls"; }
@@ -484,7 +497,9 @@ static void panels_assets_build_layout(struct panels_assets *ax)
                 ui_item(&ax->ui.rescan);
                 ui_item(&ax->ui.libs.btn);
             }
-            ui_row(.gap = ui_gap_xs, .w = ui_grow(1), .align = ui_align_center) {
+            ui_grid(4, .gap = ui_gap_xs, .w = ui_grow(1),
+                    .cols = { ui_grow(1), ui_grow(1), ui_grow(1), ui_grow(1) })
+            {
                 for (size_t i = 0; i < array_len(panels_assets_kind_btns); ++i)
                     ui_item(&ax->ui.kinds[i], .w = ui_grow(1));
             }

@@ -32,11 +32,12 @@ static void editor_style_init_canvas(struct editor_style *s)
     };
 
     s->untex = (typeof(s->untex)) {
-        .path    = make_rgba(0x8A, 0x95, 0xA5, 0xCC),
-        .wall    = make_rgba(0xC8, 0xCE, 0xD8, 0xFF),
-        .portal  = make_rgba(0x3B, 0x42, 0x52, 0xDC),
-        .floor   = make_rgba(0x62, 0x72, 0x84, 0x88),
-        .scatter = make_rgba(0x8A, 0x95, 0xA5, 0xCC),
+        .path         = make_rgba(0x8A, 0x95, 0xA5, 0xCC),
+        .wall         = make_rgba(0xC8, 0xCE, 0xD8, 0xFF),
+        .portal       = make_rgba(0x3B, 0x42, 0x52, 0xDC),
+        .floor        = make_rgba(0x62, 0x72, 0x84, 0x88),
+        .scatter      = make_rgba(0x8A, 0x95, 0xA5, 0xCC),
+        .custom_color = make_rgba(192, 72, 56, 255),
     };
 
     s->portal = (typeof(s->portal)) {

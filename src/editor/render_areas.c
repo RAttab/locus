@@ -249,6 +249,7 @@ static void editor_render_area_path(
 struct editor_scatter_pal_tex
 {
     struct assets_tex tex;
+    struct render_tex_recolor recolor;
     struct { double w, h; } world;
 };
 
@@ -261,8 +262,11 @@ static void editor_draw_scatter_item(
         bool alpha_mask)
 {
     if (pt.tex.tex != 0) {
+        struct render_tex_recolor recolor = alpha_mask
+            ? (struct render_tex_recolor) {0} : pt.recolor;
         render_tex(layer, pt.tex.tex, dst, (struct render_tex_opts) {
             .tint = col,
+            .recolor = recolor,
             .uv = pt.tex.uv,
             .angle = (float) it->angle,
             .flip_x = it->flip.x,
@@ -275,6 +279,55 @@ static void editor_draw_scatter_item(
             .fill = col,
             .angle = (float) it->angle,
         });
+    }
+}
+
+static void editor_render_scatter_items(
+        const struct editor_render_ctx *rc,
+        const struct map_area_op *op,
+        const map_area_scatter_item_arr *items,
+        bool draw_hi)
+{
+    if (!items->len || !op->scatter.palette.len) return;
+
+    struct assets_db *db = session_assets_db();
+    locus_cleanup(arr_cleanup) arr(struct editor_scatter_pal_tex) ptex = {0};
+    arr_resize(&ptex, op->scatter.palette.len);
+    for (size_t i = 0; i < op->scatter.palette.len; ++i) {
+        const struct map_asset_ref *aref = &op->scatter.palette.v[i].asset;
+        struct assets_tex tex = editor_ent_tex(aref);
+        ptex.v[i] = (struct editor_scatter_pal_tex) {
+            .tex = tex,
+            .recolor = editor_build_recolor(db, aref, op->scatter.custom_color),
+            .world = {
+                .w = map_asset_natural_dim(aref->w ? aref->w : tex.w, 1.0),
+                .h = map_asset_natural_dim(aref->h ? aref->h : tex.h, 1.0),
+            },
+        };
+    }
+
+    struct rgba hcol = (draw_hi && rc->hi.tint.a > 0)
+        ? editor_compose_hi_alpha(rc->hi.tint, op->scatter.tint.a) : rgba_nil();
+
+    for (size_t i = 0; i < items->len; ++i) {
+        const struct map_area_scatter_item *it = &items->v[i];
+        if (it->asset_ix >= ptex.len) continue;
+        struct editor_scatter_pal_tex pt = ptex.v[it->asset_ix];
+        double ww = pt.world.w * it->scale;
+        double hh = pt.world.h * it->scale;
+        if (!bbox_empty(rc->vis.world)) {
+            double r = 0.5 * hypot(ww, hh);
+            struct bbox ib = make_bbox(
+                    it->pos.x - r, it->pos.y - r, it->pos.x + r, it->pos.y + r);
+            if (!bbox_intersects(ib, rc->vis.world)) continue;
+        }
+
+        struct rect dst = editor_ctx_quad_rect(rc, it->pos, ww, hh);
+        struct rgba col = (pt.tex.tex == 0 && rgba_eq(op->scatter.tint, rgba_white()))
+            ? editor_st.untex.scatter : op->scatter.tint;
+        editor_draw_scatter_item(rc->layers.base, pt, dst, it, col, false);
+        if (hcol.a > 0)
+            editor_draw_scatter_item(rc->layers.hi, pt, dst, it, hcol, pt.tex.tex != 0);
     }
 }
 
@@ -308,44 +361,67 @@ static void editor_render_area_scatter(
         e->pick_gen = pgen;
         e->tol = rc->tol;
     }
-    if (!e->valid || !e->scatter.len || !eff->scatter.palette.len) return;
+    if (!e->valid) return;
+    editor_render_scatter_items(rc, eff, &e->scatter, draw_hi);
+}
 
-    locus_cleanup(arr_cleanup) arr(struct editor_scatter_pal_tex) ptex = {0};
-    arr_resize(&ptex, eff->scatter.palette.len);
-    for (size_t i = 0; i < eff->scatter.palette.len; ++i) {
-        const struct map_asset_ref *aref = &eff->scatter.palette.v[i].asset;
-        struct assets_tex tex = editor_ent_tex(aref);
-        ptex.v[i] = (struct editor_scatter_pal_tex) {
-            .tex = tex,
-            .world = {
-                .w = map_asset_natural_dim(aref->w ? aref->w : tex.w, 1.0),
-                .h = map_asset_natural_dim(aref->h ? aref->h : tex.h, 1.0),
-            },
-        };
-    }
+void editor_render_area_op_direct(
+        const struct editor_render_ctx *rc,
+        const struct map_area *area,
+        const struct map_area_geom *geom,
+        const struct map_area_op *op,
+        map_id layer_id)
+{
+    if (!rc || !area || !geom || !op) return;
+    (void) layer_id;
 
-    struct rgba hcol = (draw_hi && rc->hi.tint.a > 0)
-        ? editor_compose_hi_alpha(rc->hi.tint, eff->scatter.tint.a) : rgba_nil();
-
-    for (size_t i = 0; i < e->scatter.len; ++i) {
-        const struct map_area_scatter_item *it = &e->scatter.v[i];
-        if (it->asset_ix >= ptex.len) continue;
-        struct editor_scatter_pal_tex pt = ptex.v[it->asset_ix];
-        double ww = pt.world.w * it->scale;
-        double hh = pt.world.h * it->scale;
-        if (!bbox_empty(rc->vis.world)) {
-            double r = 0.5 * hypot(ww, hh);
-            struct bbox ib = make_bbox(
-                    it->pos.x - r, it->pos.y - r, it->pos.x + r, it->pos.y + r);
-            if (!bbox_intersects(ib, rc->vis.world)) continue;
+    switch (op->kind)
+    {
+    case map_area_op_floor: {
+        locus_cleanup(mesh_free) struct mesh fill = {0};
+        locus_cleanup(mesh_free) struct mesh border = {0};
+        if (!map_area_build_floor(area, geom, op, rc->tol, &fill, &border)) return;
+        if (fill.elems.len) {
+            editor_render_mesh(
+                    rc, &fill, editor_ent_tex(&op->floor.asset),
+                    op->floor.tint, editor_st.untex.floor, false, false);
         }
-
-        struct rect dst = editor_world_quad_rect(it->pos, ww, hh, rc->ppc);
-        struct rgba col = (pt.tex.tex == 0 && rgba_eq(eff->scatter.tint, rgba_white()))
-            ? editor_st.untex.scatter : eff->scatter.tint;
-        editor_draw_scatter_item(rc->layers.base, pt, dst, it, col, false);
-        if (hcol.a > 0)
-            editor_draw_scatter_item(rc->layers.hi, pt, dst, it, hcol, pt.tex.tex != 0);
+        if (border.elems.len) {
+            editor_render_mesh(
+                    rc, &border, editor_ent_tex(&op->floor.border.asset),
+                    op->floor.tint, editor_st.untex.path, true, false);
+        }
+        break;
+    }
+    case map_area_op_wall: {
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        locus_cleanup(arr_cleanup) map_wall_cap_arr caps = {0};
+        if (!map_area_build_wall(area, geom, op, nullptr, 0, rc->tol, &mesh, &caps))
+            return;
+        struct map_wall tmp_w = map_area_op_wall_view(op, nullptr);
+        editor_render_mesh(
+                rc, &mesh, editor_ent_tex(&op->wall.asset),
+                op->wall.tint, editor_st.untex.wall, true, false);
+        editor_render_wall_caps(
+                rc, &tmp_w, &op->wall.end_cap.asset,
+                editor_ent_tex(&op->wall.end_cap.asset), &caps, false);
+        break;
+    }
+    case map_area_op_path: {
+        locus_cleanup(mesh_free) struct mesh mesh = {0};
+        if (!map_area_build_path(area, geom, op, rc->tol, &mesh)) return;
+        editor_render_mesh(
+                rc, &mesh, editor_ent_tex(&op->path.asset),
+                op->path.tint, editor_st.untex.path, true, false);
+        break;
+    }
+    case map_area_op_scatter: {
+        locus_cleanup(arr_cleanup) map_area_scatter_item_arr items = {0};
+        if (!map_area_build_scatter(area, geom, op, &items)) return;
+        editor_render_scatter_items(rc, op, &items, false);
+        break;
+    }
+    default: { break; }
     }
 }
 

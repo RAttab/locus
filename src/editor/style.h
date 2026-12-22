@@ -104,7 +104,7 @@ struct editor_style
 
     struct
     {
-        struct rgba path, wall, portal, floor, scatter;
+        struct rgba path, wall, portal, floor, scatter, custom_color;
     } untex;
 
     struct

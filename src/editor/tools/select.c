@@ -28,6 +28,17 @@ static struct bbox select_entity_bounds(const struct map *m, map_id id)
         (void) map_resolve_portal_host(m, ptl, &host_tmp, &host);
         return map_portal_bounds(ptl, host);
     }
+    case map_kind_object: {
+        const struct map_object *o = map_object_get_c(m, id);
+        return o ? map_object_bounds(o) : bbox_nil();
+    }
+    case map_kind_text: {
+        const struct map_text *t = map_text_get_c(m, id);
+        return t ? map_text_bounds(t) : bbox_nil();
+    }
+    case map_kind_group: {
+        return map_group_bounds(m, id);
+    }
     case map_kind_area: {
         const struct map_area *a = map_area_get_c(m, id);
         return a ? map_area_bounds(a) : bbox_nil();
@@ -142,7 +153,7 @@ static void select_sync_inspector_header(struct select_tool *st)
     const struct map_level *lvl = m ? map_active_level_c(m) : nullptr;
     const map_id *ids = session_select_ids();
 
-    size_t np = 0, nw = 0, nd = 0, na = 0, non_hosted = 0, unlocked_non_hosted = 0;
+    size_t np = 0, nw = 0, nd = 0, no = 0, na = 0, non_hosted = 0, unlocked_non_hosted = 0;
     map_id common_lyr = map_id_nil;
     bool mixed_lyr = false;
 
@@ -151,6 +162,7 @@ static void select_sync_inspector_header(struct select_tool *st)
         if (k == map_kind_path) np++;
         else if (k == map_kind_wall) nw++;
         else if (k == map_kind_portal) nd++;
+        else if (k == map_kind_object) no++;
         else if (k == map_kind_area) na++;
         if (!m || k == map_kind_area) continue;
 
@@ -170,6 +182,7 @@ static void select_sync_inspector_header(struct select_tool *st)
     if (np == n) strbuf_setf(ui_set(&st->ui.insp.summary), "%zu Path%s", n, n == 1 ? "" : "s");
     else if (nw == n) strbuf_setf(ui_set(&st->ui.insp.summary), "%zu Wall%s", n, n == 1 ? "" : "s");
     else if (nd == n) strbuf_setf(ui_set(&st->ui.insp.summary), "%zu Portal%s", n, n == 1 ? "" : "s");
+    else if (no == n) strbuf_setf(ui_set(&st->ui.insp.summary), "%zu Object%s", n, n == 1 ? "" : "s");
     else if (na == n) strbuf_setf(ui_set(&st->ui.insp.summary), "%zu Area%s", n, n == 1 ? "" : "s");
     else strbuf_setf(ui_set(&st->ui.insp.summary), "%zu items", n);
 
@@ -241,6 +254,7 @@ static enum session_tool select_tool_inspect_tool(const void *ctx)
     case map_kind_path:   { return session_tool_path; }
     case map_kind_wall:   { return session_tool_wall; }
     case map_kind_portal: { return session_tool_portal; }
+    case map_kind_object: { return session_tool_object; }
     default:              { return session_tool_select; }
     }
 }

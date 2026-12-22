@@ -8,7 +8,7 @@
 // constants & tool state
 // -----------------------------------------------------------------------------
 
-constexpr unit area_tool_lbl_w = 68;
+constexpr unit area_tool_lbl_w = 78;
 constexpr unit area_ops_list_max_h = 128;
 
 enum area_shape_mode : uint8_t
@@ -94,7 +94,7 @@ struct area_tool
         } floor;
         struct { ui_node root, light_trans; } wall;
         ui_node path;
-        struct { ui_node root, palette; } scatter;
+        struct { ui_node root, palette, custom_color; } scatter;
     } nodes;
 
     struct
@@ -161,7 +161,7 @@ struct area_tool
             struct ui_slider density, spread;
             struct { struct ui_slider min, max; } scale, rot;
             struct { struct ui_checkbox h, v; } flip;
-            struct ui_color tint;
+            struct ui_color tint, custom_color;
             struct ui_slider margin;
             struct ui_checkbox contain;
         } scatter;

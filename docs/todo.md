@@ -44,12 +44,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Objects — Objects, Groups, Prefabs, Clipboard & Text
 
-- **`[neon]` `Object` (`O`) tool & `panels/assets` Prefabs + `Ctrl+Click` stamp cycling (`panels`, `editor`, `chrome`)**:
-  - Implement `src/editor/tools/object.c` and `src/editor/render_objects.c` (click
-    stamp, drag aim/scale, `Wheel`/`Shift+Wheel`/`Alt+Wheel`, H/V flip, `tint` +
-    `custom_color`, Placement Variation jitter, `Ctrl+Click` stamp set, Prefab stamping),
-    wire colorable Scatter recoloring, and add `Prefab` filter + `Delete Prefab` in
-    `panels/assets`.
 - **`[neon]` `Select` (`V`) OBB gizmo, Group Edit, Prefab Save, Z-Order & Copy/Cut/Paste/Duplicate (`editor`, `chrome`)**:
   - Implement `src/editor/tools/select_gizmo.c` (4-corner uniform scale + top rotation
     stem for Objects/Groups/Text/freestanding Portals), `prefab_modal.c` (offscreen

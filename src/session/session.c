@@ -78,6 +78,7 @@ static struct
             bool has_asset;
             struct map_asset_ref linked_asset;
             map_scatter_entry_arr palette;
+            arr(asset_id) stamp_set;
         } pick;
     } assets;
 

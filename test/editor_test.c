@@ -1050,6 +1050,7 @@ static void t_editor_focus_and_space_pan(void)
 #include "editor/tools_test.c"
 #include "editor/area_render_test.c"
 #include "editor/area_tools_test.c"
+#include "editor/object_tool_test.c"
 
 
 // -----------------------------------------------------------------------------
@@ -1081,6 +1082,9 @@ static const struct test_case editor_tests[] = {
     test_case(editor_area_ops_border_pick_bake_and_scatter),
     test_case(editor_area_select_integration),
     test_case(editor_area_edge_cases),
+    test_case(editor_object_tool_workflow),
+    test_case(editor_area_scatter_color_and_bake),
+    test_case(editor_objects_and_text_headless_render),
 };
 
 int main(int argc, char **argv)

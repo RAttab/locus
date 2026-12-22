@@ -267,6 +267,8 @@ static void editor_init_tools(void)
         editor_tool_ops_table[session_tool_wall] = &editor_wall_tool_ops;
     if (!editor_tool_ops_table[session_tool_portal])
         editor_tool_ops_table[session_tool_portal] = &editor_portal_tool_ops;
+    if (!editor_tool_ops_table[session_tool_object])
+        editor_tool_ops_table[session_tool_object] = &editor_object_tool_ops;
 }
 
 void editor_register(void)

@@ -47,12 +47,20 @@ static bool panels_assets_tile_at(void *ctx, size_t index, struct ui_tile *out)
     struct assets_info info = {0};
     if (!assets_db_info(db, id, &info)) return false;
 
-    bool in_scatter = (session_pick_kind() == session_pick_scatter_palette && session_pick_has_asset(id));
+    enum session_pick_kind pkind = session_pick_kind();
+    bool in_pick_set = (pkind == session_pick_scatter_palette ||
+                        pkind == session_pick_stamp_set)
+        && session_pick_has_asset(id);
+    bool in_stamp_set = !ax->pick.active
+        && session_tool() == session_tool_object
+        && session_stamp_set_has(id);
+    bool in_set = in_pick_set || in_stamp_set;
+
     struct assets_tex tex = assets_db_thumb_get(db, id, ax->viewport_gen);
     *out = (struct ui_tile) {
         .id = id,
         .label = info.name,
-        .tag = in_scatter
+        .tag = in_set
             ? str_lit("In Set")
             : ((ax->pick.active && ax->pick.initial_asset && id == ax->pick.initial_asset)
                 ? str_lit("Current") : str_nil()),
@@ -61,12 +69,12 @@ static bool panels_assets_tile_at(void *ctx, size_t index, struct ui_tile *out)
         .src_w = info.w,
         .src_h = info.h,
         .checker = true,
-        .picked = in_scatter,
+        .picked = in_set,
         .placeholder = chrome_asset_kind_icon(info.kind),
     };
 
     size_t b = 0;
-    if (in_scatter)
+    if (in_set)
         out->badges[b++] = (struct ui_tile_badge) { icon_check, icon_style_outline, ui_st.pick.fg };
     if (b < ui_tile_badge_cap && info.favorite)
         out->badges[b++] = (struct ui_tile_badge) { icon_star, icon_style_filled, ui_st.primary.bg };
@@ -307,19 +315,22 @@ static void panels_assets_sync_pick(struct panels_assets *ax)
     (void) session_pick_preview(&prev);
     uint64_t gen = session_pick_gen();
 
+    bool multi_pick = (kind == session_pick_scatter_palette || kind == session_pick_stamp_set);
     bool switched_mode = false;
     if (!ax->pick.active || ax->pick.gen != gen || ax->pick.kind != kind) {
         switched_mode = !ax->pick.active || ax->pick.kind != kind;
         ax->pick.active = true;
         ax->pick.kind = kind;
         ax->pick.gen = gen;
-        ax->pick.initial_asset = (kind == session_pick_scatter_palette) ? asset_id_nil : prev.initial_asset;
+        ax->pick.initial_asset = multi_pick ? asset_id_nil : prev.initial_asset;
 
         strbuf_set(ui_set(&ax->ui.pick.target), session_pick_target_label());
-        strbuf_set_cstr(ui_set(&ax->ui.pick.sub),
-                kind == session_pick_scatter_palette
-                    ? "Click to toggle in palette \xc2\xb7 Enter applies \xc2\xb7 Esc cancels"
-                    : "Click to preview \xc2\xb7 Esc cancels");
+        const char *sub_txt = "Click to preview \xc2\xb7 Esc cancels";
+        if (kind == session_pick_scatter_palette)
+            sub_txt = "Click to toggle in palette \xc2\xb7 Enter applies \xc2\xb7 Esc cancels";
+        else if (kind == session_pick_stamp_set)
+            sub_txt = "Click to toggle in stamp set \xc2\xb7 Enter applies \xc2\xb7 Esc cancels";
+        strbuf_set_cstr(ui_set(&ax->ui.pick.sub), sub_txt);
         if (switched_mode) {
             ax->ui.panel->s = &ui_st.panel.docked_pick;
             ax->ui.grid.s = &ui_st.tile_grid.pick;
@@ -329,7 +340,7 @@ static void panels_assets_sync_pick(struct panels_assets *ax)
     }
 
     ui_widget_disabled(&ax->ui.pick.apply, !session_pick_can_apply());
-    if (kind == session_pick_scatter_palette) {
+    if (multi_pick) {
         if (switched_mode) ui_tile_grid_deselect(&ax->ui.grid);
     }
     else if (prev.has_asset && prev.asset_id)
@@ -383,6 +394,7 @@ static void panels_assets_init(struct chrome_view_state *state)
     ax->ui.grid.ctx = ax;
     panels_assets_libs_init(ax);
     panels_assets_tags_init(ax);
+    panels_assets_del_prefab_init(ax);
     panels_assets_build_layout(ax);
     panels_assets_restore_ui_cfg(ax);
     panels_assets_sync_tile_size(ax);
@@ -418,6 +430,7 @@ static void panels_assets_free(void *state)
     panels_assets_preview_reset(ax);
     panels_assets_libs_free(ax);
     ui_modal_free(&ax->ui.tags.modal);
+    ui_dialog_free(ax->ui.del_prefab.dlg);
     assets_query_res_free(&ax->res);
     strbuf_free(&ax->search_last);
     strbuf_free(&ax->pick.hover_tip);
@@ -582,6 +595,7 @@ static void panels_assets_event(void *state)
     struct panels_assets *ax = state;
 
     (void) panels_assets_poll_db(ax);
+    panels_assets_poll_del_prefab(ax);
     panels_assets_poll_menu(ax);
     if (ax->pick.active) {
         if (ui_button_event(&ax->ui.pick.cancel)) session_pick_cancel();
@@ -590,48 +604,29 @@ static void panels_assets_event(void *state)
 
     panels_assets_event_filters(ax);
 
-    bool scatter_pick = ax->pick.active && session_pick_kind() == session_pick_scatter_palette;
-    if (scatter_pick && !ui_overlay_blocks_panel(ax->ui.panel) &&
+    enum session_pick_kind pkind = session_pick_kind();
+    bool multi_pick = ax->pick.active &&
+        (pkind == session_pick_scatter_palette || pkind == session_pick_stamp_set);
+    if (multi_pick && !ui_overlay_blocks_panel(ax->ui.panel) &&
         ui_focus_element() == &ax->ui.grid.w &&
         ev_key_press(ev_key_return, ev_mods_nil))
     {
         (void) session_pick_apply();
-        scatter_pick = false;
     }
 
     uint64_t grid_ev = ui_tile_grid_event(&ax->ui.grid);
-    if (ui_tile_grid_activated(&ax->ui.grid)) {
-        asset_id sel = ui_tile_grid_selected(&ax->ui.grid);
-        if (sel) {
-            if (scatter_pick) {
-                (void) session_pick_toggle_asset(sel);
-            }
-            else if (ax->pick.active) {
-                if (session_pick_preview_asset(sel))
-                    (void) session_pick_apply();
-                else
-                    panels_assets_pick_restore_sel(ax);
-            }
-            else {
-                session_set_selected_asset(sel);
-            }
-        }
-    }
-    else if (ax->pick.active && grid_ev && !ui_tile_grid_context_id(&ax->ui.grid)) {
-        if (scatter_pick) {
-            if (ui_tile_grid_clicked(&ax->ui.grid))
-                (void) session_pick_toggle_asset((asset_id) grid_ev);
-        }
-        else if (!session_pick_preview_asset((asset_id) grid_ev)) {
-            panels_assets_pick_restore_sel(ax);
-        }
-    }
-    else if (!ax->pick.active && grid_ev) {
-        session_set_selected_asset(panels_assets_selected(ax));
+    bool clicked = ui_tile_grid_clicked(&ax->ui.grid);
+    bool activated = ui_tile_grid_activated(&ax->ui.grid);
+    asset_id ctx_id = ui_tile_grid_context_id(&ax->ui.grid);
+    if (activated || (grid_ev && !ctx_id)) {
+        asset_id target = (activated || ax->pick.active)
+            ? (asset_id) (activated ? ui_tile_grid_selected(&ax->ui.grid) : grid_ev)
+            : panels_assets_selected(ax);
+        panels_assets_handle_grid_click(ax, target, clicked, activated);
     }
 
     if (!ax->pick.active &&
-        ui_tile_grid_clicked(&ax->ui.grid) &&
+        clicked &&
         chrome_slot(chrome_slot_back) == chrome_view_editor &&
         session_tool() != session_tool_select)
     {
@@ -643,7 +638,6 @@ static void panels_assets_event(void *state)
         panels_assets_bump_vgen(ax);
     }
 
-    asset_id ctx_id = ui_tile_grid_context_id(&ax->ui.grid);
     if (ctx_id) panels_assets_open_menu(ax, ctx_id);
 
     panels_assets_poll_cmds(ax);
@@ -680,6 +674,11 @@ static struct rect panels_assets_elem(void *state, struct str elem)
     struct rect r = ui_modal_elem(&ax->ui.tags.modal, elem);
     if (!rect_is_nil(r)) return r;
 
+    if (ax->ui.del_prefab.dlg && ui_dialog_is_open(ax->ui.del_prefab.dlg)) {
+        r = ui_modal_elem(&ax->ui.del_prefab.dlg->modal, elem);
+        if (!rect_is_nil(r)) return r;
+    }
+
     if (panels_assets_libs_is_open(ax)) {
         r = panels_assets_libs_elem(ax, elem);
         if (!rect_is_nil(r)) return r;
@@ -694,5 +693,7 @@ static void panels_assets_elem_list(void *state, ui_id_arr *out)
     struct rect pr = panels_assets_preview_rect(ax);
     if (pr.w > 0 && pr.h > 0) arr_push(out, "preview_popover");
     ui_modal_list_ids(&ax->ui.tags.modal, out);
+    if (ax->ui.del_prefab.dlg && ui_dialog_is_open(ax->ui.del_prefab.dlg))
+        ui_modal_list_ids(&ax->ui.del_prefab.dlg->modal, out);
     panels_assets_libs_elem_list(ax, out);
 }

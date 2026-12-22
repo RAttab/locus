@@ -66,6 +66,7 @@ enum session_pick_kind : uint8_t
     session_pick_entity,
     session_pick_area_op,         // Single asset pick for Floor/Wall/Path extrusion op
     session_pick_scatter_palette, // Multi-asset toggle-add pick for Scatter extrusion op
+    session_pick_stamp_set,       // Multi-asset toggle-add pick for Object tool stamp set
 };
 static_assert(sizeof(enum session_pick_kind) == 1);
 

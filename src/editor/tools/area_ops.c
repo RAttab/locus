@@ -27,6 +27,7 @@ enum area_op_ckey : uint64_t
     area_op_ckey_srmin,
     area_op_ckey_srmax,
     area_op_ckey_stint,
+    area_op_ckey_sccolor,
     area_op_ckey_smargin,
     area_op_ckey_palw,
 };
@@ -223,6 +224,22 @@ static void area_ops_sync_path(
     ui_checkbox_set_checked(&at->ui.path.flip, op->path.flip);
 }
 
+static bool area_ops_scatter_has_colorable(const struct map_area_op *op)
+{
+    struct assets_db *db = session_assets_db();
+    if (!db || !op || op->kind != map_area_op_scatter) return false;
+    for (size_t i = 0; i < op->scatter.palette.len; ++i) {
+        const struct map_asset_ref *aref = &op->scatter.palette.v[i].asset;
+        asset_id aid = aref->asset_id
+            ? aref->asset_id
+            : (strbuf_empty(&aref->uri) ? asset_id_nil : assets_uri_id(strbuf_str(&aref->uri)));
+        struct assets_info info = {0};
+        if (aid && assets_db_info(db, aid, &info) && (info.flags & asset_flag_colorable))
+            return true;
+    }
+    return false;
+}
+
 static void area_ops_sync_scatter(
         struct area_tool *at, const struct map_area_op *op, bool unlocked)
 {
@@ -248,6 +265,7 @@ static void area_ops_sync_scatter(
     ui_widget_disabled(&at->ui.scatter.flip.h, !unlocked);
     ui_widget_disabled(&at->ui.scatter.flip.v, !unlocked);
     ui_widget_disabled(&at->ui.scatter.tint, !unlocked);
+    ui_widget_disabled(&at->ui.scatter.custom_color, !unlocked);
     ui_widget_disabled(&at->ui.scatter.margin, !unlocked);
     ui_widget_disabled(&at->ui.scatter.contain, !unlocked);
 
@@ -264,6 +282,10 @@ static void area_ops_sync_scatter(
     ui_checkbox_set_checked(&at->ui.scatter.flip.v, op->scatter.flip.v);
     if (!ui_color_is_open(&at->ui.scatter.tint))
         ui_color_set(&at->ui.scatter.tint, op->scatter.tint);
+    if (!ui_color_is_open(&at->ui.scatter.custom_color))
+        ui_color_set(&at->ui.scatter.custom_color, op->scatter.custom_color);
+    ui_node_visible(&at->layout, at->nodes.scatter.custom_color,
+            area_ops_scatter_has_colorable(op));
     ui_slider_set(&at->ui.scatter.margin, locus_bound(op->scatter.margin, -2.0, 2.0));
     ui_checkbox_set_checked(&at->ui.scatter.contain, op->scatter.contain);
 }
@@ -316,9 +338,13 @@ static void area_ops_sync(
     ui_widget_disabled(&at->ui.op_hdr.target.all, !unlocked);
     ui_widget_disabled(&at->ui.op_hdr.target.pick, !unlocked);
 
-    bool can_bake = (op->kind == map_area_op_wall || op->kind == map_area_op_path);
+    bool can_bake = (op->kind == map_area_op_wall ||
+                     op->kind == map_area_op_path ||
+                     op->kind == map_area_op_scatter);
+    bool bake_enabled = unlocked &&
+        (op->kind != map_area_op_scatter || op->scatter.palette.len > 0);
     ui_node_visible(&at->layout, at->nodes.op.bake, can_bake);
-    ui_widget_disabled(&at->ui.op_hdr.bake, !unlocked || !can_bake);
+    ui_widget_disabled(&at->ui.op_hdr.bake, !bake_enabled);
 
     ui_node_visible(&at->layout, at->nodes.floor.root,   op->kind == map_area_op_floor);
     ui_node_visible(&at->layout, at->nodes.wall.root,    op->kind == map_area_op_wall);
@@ -577,6 +603,14 @@ static void area_ops_scatter_event(
         (void) session_set_area_op_props(op->id, next, str_lit("Edit Scatter Tint"), area_op_ckey_stint);
     }
     if (cev & ui_color_ev_done) session_coalesce_break();
+
+    enum ui_color_ev ccev = ui_color_poll(&at->ui.scatter.custom_color);
+    if (ccev & ui_color_ev_changed) {
+        next->scatter.custom_color = ui_color_value(&at->ui.scatter.custom_color);
+        (void) session_set_area_op_props(
+                op->id, next, str_lit("Edit Scatter Custom Color"), area_op_ckey_sccolor);
+    }
+    if (ccev & ui_color_ev_done) session_coalesce_break();
 }
 
 static void area_ops_panel_event(struct area_tool *at, const struct map *m)
@@ -609,9 +643,15 @@ static void area_ops_panel_event(struct area_tool *at, const struct map *m)
     if (ui_button_event(&at->ui.op_hdr.bake)) {
         chrome_workspace_set_area_pick(false);
         if (session_picking_area_op(op->id)) session_pick_cancel();
+        enum map_area_op_kind kind = op->kind;
         locus_cleanup(arr_cleanup) map_id_arr baked = {0};
-        if (session_detach_area_op(op->id, &baked) && baked.len)
+        if (session_detach_area_op(op->id, &baked) && baked.len) {
             session_select_set(baked.v, baked.len);
+            if (kind == map_area_op_scatter)
+                chrome_log(st_info, "Baked scatter into object group");
+            else
+                chrome_log(st_info, "Baked %s extrusion", area_op_kind_label(kind));
+        }
         return;
     }
 

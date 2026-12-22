@@ -29,6 +29,7 @@ static void session_pick_clear(void)
     for (size_t i = 0; i < sess.assets.pick.palette.len; ++i)
         map_asset_ref_free(&sess.assets.pick.palette.v[i].asset);
     arr_free(&sess.assets.pick.palette);
+    arr_free(&sess.assets.pick.stamp_set);
 }
 
 static const struct str session_assets_ctx_names[session_assets_ctx_len] = {

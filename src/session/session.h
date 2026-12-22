@@ -122,6 +122,7 @@ bool session_pick_begin_level_bg(map_id level_id);
 bool session_pick_begin_entities(const map_id *ids, size_t len, enum asset_kind kind);
 bool session_pick_begin_area_op(map_id op_id, enum asset_kind kind);
 bool session_pick_begin_scatter_palette(map_id op_id);
+bool session_pick_begin_stamp_set(void);
 bool session_pick_preview_asset(asset_id);
 bool session_pick_toggle_asset(asset_id);
 bool session_pick_has_asset(asset_id);

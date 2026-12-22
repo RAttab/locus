@@ -372,6 +372,7 @@ constexpr unsigned int panels_gl_no_error = 0U;
 #include "panels/drawers_test.c"
 #include "panels/modals_test.c"
 #include "panels/showcase_light_test.c"
+#include "panels/prefab_test.c"
 
 
 // -----------------------------------------------------------------------------
@@ -382,6 +383,7 @@ int main(int argc, char **argv)
 {
     static const struct test_suite suites[] = {
         test_suite(assets),
+        test_suite(prefab),
         test_suite(drawers),
         test_suite(modals),
         test_suite(showcase_light),

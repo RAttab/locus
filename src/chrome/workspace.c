@@ -360,6 +360,14 @@ bool chrome_workspace_begin_scatter_palette_pick(map_id op_id)
     return true;
 }
 
+bool chrome_workspace_begin_stamp_set_pick(void)
+{
+    bool was_picking = chrome_workspace_prepare_pick();
+    if (!session_pick_begin_stamp_set()) return false;
+    if (was_picking) chrome_workspace_sync_assets();
+    return true;
+}
+
 
 // -----------------------------------------------------------------------------
 // synchronous slot & session change handlers

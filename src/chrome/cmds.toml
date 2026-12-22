@@ -158,8 +158,11 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "portal.hint_flip"  = { label = "Adjust Portal", kind = "hint", icon = "rotate", hint = "{mouse_wheel}: Rotate/Flip · Alt+{mouse_wheel}: Scale" }
 
 [cmds."editor.object"]
-"object.hint_place" = { label = "Place Object",  kind = "hint", icon = "stamp",  hint = "{mouse_left}: Place · {mouse_left:Drag}: Rotate/Scale" }
-"object.hint_mod"   = { label = "Adjust Object", kind = "hint", icon = "rotate", hint = "{mouse_wheel}: Rotate · {key_shift}: Scale" }
+"object.flip_h"     = { label = "Flip Horizontal", kind = "toggle", icon = "flip_h", shortcut = "F" }
+"object.flip_v"     = { label = "Flip Vertical",   kind = "toggle", icon = "flip_v", shortcut = "Shift+F" }
+"object.reroll"     = { label = "Reroll Variation",                 icon = "refresh", shortcut = "R" }
+"object.hint_place" = { label = "Place Object",    kind = "hint",   icon = "stamp",  hint = "{mouse_left}: Place · {mouse_left:Drag}: Aim/Scale" }
+"object.hint_mod"   = { label = "Adjust Object",   kind = "hint",   icon = "rotate", hint = "{mouse_wheel}: Rotate · {key_shift}+{mouse_wheel}: Fine · Alt+{mouse_wheel}: Scale" }
 
 [cmds."editor.text"]
 "text.hint_place" = { label = "Place Label", kind = "hint", icon = "text",    hint = "{mouse_left}: New Label · {mouse_left:2×}: Edit" }
