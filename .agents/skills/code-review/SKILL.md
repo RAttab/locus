@@ -22,7 +22,7 @@ Pre-gate review runs as **parallel `pro` tracks** over `master..<stage>` so corr
 - **Concurrency, lifecycle, rollback & re-entrancy**: Check lazy/global init and teardown ordering and locking; check undo/revert paths for ABA slot/handle aliasing and partial-rollback atomicity; check callback/hook lists for mutation or removal during iteration.
 - **Container contracts**:
   - `htable` and `hset` never receive key `0` (`assert(key)`).
-  - `vec*`, `ring*`, and `hset` return pointers are always captured on mutating calls.
+  - `hset` return pointers are always captured on mutating calls.
   - `arr(T)` / `strbuf` / `bits` / `mem_alloc*` ownership is paired with cleanup/free on every path (including early error returns).
   - `htable`/`hset` lookups keyed by 64-bit `wyhash` (`str_hash_key()` / `str_hash_key_ci()`) intentionally assume collision-free keys at Locus's scale (see `src/utils/hash.h`); do **not** flag omitted string-equality collision fallbacks.
 - **Control flow bugs**: Watch for accidental short-circuiting of side-effectful calls (`if (a_event() || b_event())`), missing `break`s, or stale state across reset/re-init cycles.
@@ -73,7 +73,7 @@ Do **not** rely on memory of what utilities exist. Before reading `git diff mast
 ### 1. Diff Inventory & Internal Library Reuse
 Explicitly inventory every new container, scratch buffer, flag/mask array, tree/map/set, parser, math/float/bit helper, string builder, allocator, or file/I/O loop introduced in the diff, and cross-check each against `src/utils.md`, `src/common.h`, and sibling modules. Flag concrete anti-patterns:
 - **Bool / flag arrays**: `arr(uint8_t)`, `arr(bool)`, `bool *`, or manual byte-flag arrays → replace with `struct bits` (`utils/bits.h`).
-- **Containers & algorithms**: hand-rolled trees, hash maps/sets, rings, growable string buffers, sorting/dedup loops, or raw `malloc`/`realloc` → replace with `avlx.h`, `htable`, `hset`, `ring*`, `str`/`strbuf`, `arr_sort`/`arr_unique`, `mem_*`.
+- **Containers & algorithms**: hand-rolled trees, hash maps/sets, growable string buffers, sorting/dedup loops, or raw `malloc`/`realloc` → replace with `avlx.h`, `htable`, `hset`, `arr(T)`, `str`/`strbuf`, `arr_sort`/`arr_unique`, `mem_*`.
 - **Strings (`char *` / `const char *`)**: audit every new `char *` / `const char *` field, parameter, and return value for replacement with `struct str` (non-owning slice) or `struct strbuf` (owned/mutable buffer); flag raw C-strings whenever callers re-measure with `strlen`/`make_str_cstr*` or duplicate into heap buffers outside C/OS FFI boundaries or literal-only opts.
 - **Finite domain sets as `enum`s**: flag internal `struct str` / `struct strbuf` / `const char *` discriminants representing a closed set of internal states or contexts—replace with a fixed-width `enum` and map to strings only at persistence, CLI, or script boundaries.
 - **Build-time structured tokens over runtime text matching**: flag runtime string-splitting or keyword-matching heuristics used to infer icons, keycaps, badges, or semantics from display text—use explicit structured markup/tokens validated at build time (like `{<icon>}` in `cmds.toml` via `scripts/update-cmds.py`).

@@ -343,20 +343,6 @@ static void t_str_hex(void)
 
 static void t_str_char_predicates(void)
 {
-    expect(str_is_number('-'));
-    expect(str_is_number('x'));
-    expect(str_is_number('0'));
-    expect(str_is_number('9'));
-    expect(str_is_number('a'));
-    expect(str_is_number('F'));
-    expect(!str_is_number('g'));
-    expect(!str_is_number('+'));
-
-    expect(str_is_vowel('a'));
-    expect(str_is_vowel('Y'));
-    expect(!str_is_vowel('b'));
-    expect(!str_is_vowel('Z'));
-
     expect(str_is_upper_case('A'));
     expect(str_is_upper_case('Z'));
     expect(!str_is_upper_case('a'));
@@ -702,39 +688,6 @@ static void t_str_utox(void)
     expect_str_eq(strbuf_cstr(&buf), "1AF,01AF");
 }
 
-static void str_check_atod_case(
-        struct test_loc loc, struct str src, size_t exp_read, int64_t exp_val)
-{
-    test_scope_push(loc, "len=%zu", src.len);
-    int64_t dst = -999;
-    size_t read = str_atod(src, &dst);
-    expect_eq(read, exp_read);
-    expect_eq(dst, exp_val);
-    test_scope_pop();
-}
-
-static void str_check_atox_case(
-        struct test_loc loc, struct str src, size_t exp_read, uint64_t exp_val)
-{
-    test_scope_push(loc, "len=%zu", src.len);
-    uint64_t dst = 0xDEAD;
-    size_t read = str_atox(src, &dst);
-    expect_eq(read, exp_read);
-    expect_eq(dst, exp_val);
-    test_scope_pop();
-}
-
-static void str_check_atou_case(
-        struct test_loc loc, struct str src, size_t exp_read, uint64_t exp_val)
-{
-    test_scope_push(loc, "len=%zu", src.len);
-    uint64_t dst = 0xDEAD;
-    size_t read = str_atou(src, &dst);
-    expect_eq(read, exp_read);
-    expect_eq(dst, exp_val);
-    test_scope_pop();
-}
-
 static void str_check_parse_i64_case(
         struct test_loc loc, struct str src, bool exp_ok, int64_t exp_val)
 {
@@ -763,54 +716,6 @@ static void str_check_parse_hex_case(
     expect_eq(str_parse_hex(src, &dst), exp_ok);
     expect_eq(dst, exp_ok ? exp_val : 0ULL);
     test_scope_pop();
-}
-
-static void t_str_atod(void)
-{
-    str_check_atod_case(test_loc_here(), str_lit(""), 0, 0);
-    str_check_atod_case(test_loc_here(), str_nil(), 0, 0);
-    str_check_atod_case(test_loc_here(), str_lit("0"), 1, 0);
-    str_check_atod_case(test_loc_here(), str_lit("-0"), 2, 0);
-    str_check_atod_case(test_loc_here(), str_lit("12345"), 5, 12345);
-    str_check_atod_case(test_loc_here(), str_lit("-42xyz"), 3, -42);
-    str_check_atod_case(test_loc_here(), str_lit("-"), 0, 0);
-    str_check_atod_case(test_loc_here(), str_lit("-abc"), 0, 0);
-    str_check_atod_case(test_loc_here(), str_lit("abc"), 0, 0);
-    str_check_atod_case(test_loc_here(), str_lit("9223372036854775807"), 19, INT64_MAX);
-    str_check_atod_case(test_loc_here(), str_lit("-9223372036854775808"), 20, INT64_MIN);
-}
-
-static void t_str_atox(void)
-{
-    str_check_atox_case(test_loc_here(), str_lit(""), 0, 0);
-    str_check_atox_case(test_loc_here(), str_nil(), 0, 0);
-    str_check_atox_case(test_loc_here(), str_lit("0"), 1, 0);
-    str_check_atox_case(test_loc_here(), str_lit("deadbeef"), 8, 0xdeadbeefULL);
-    str_check_atox_case(test_loc_here(), str_lit("DEADBEEF"), 8, 0xdeadbeefULL);
-    str_check_atox_case(test_loc_here(), str_lit("0x1a"), 4, 0x1aULL);
-    str_check_atox_case(test_loc_here(), str_lit("0x0"), 3, 0ULL);
-    str_check_atox_case(test_loc_here(), str_lit("0x"), 0, 0ULL);
-    str_check_atox_case(test_loc_here(), str_lit("0xzz"), 0, 0ULL);
-    str_check_atox_case(test_loc_here(), str_head(str_lit("0x1a2b"), 4), 4, 0x1aULL);
-    str_check_atox_case(test_loc_here(), str_lit("zz"), 0, 0ULL);
-    str_check_atox_case(test_loc_here(), str_lit("0xffffffffffffffff"), 18, UINT64_MAX);
-}
-
-static void t_str_atou(void)
-{
-    str_check_atou_case(test_loc_here(), str_lit(""), 0, 0);
-    str_check_atou_case(test_loc_here(), str_nil(), 0, 0);
-    str_check_atou_case(test_loc_here(), str_lit("0"), 1, 0);
-    str_check_atou_case(test_loc_here(), str_lit("9876"), 4, 9876);
-    str_check_atou_case(test_loc_here(), str_lit("123abc"), 3, 123);
-    str_check_atou_case(test_loc_here(), str_lit("-5"), 0, 0);
-    str_check_atou_case(test_loc_here(), str_lit("abc"), 0, 0);
-    str_check_atou_case(test_loc_here(), str_lit("0x1a"), 4, 0x1aULL);
-    str_check_atou_case(test_loc_here(), str_lit("0xdeadbeef!"), 10, 0xdeadbeefULL);
-    str_check_atou_case(test_loc_here(), str_lit("0x0"), 3, 0ULL);
-    str_check_atou_case(test_loc_here(), str_lit("0x"), 0, 0ULL);
-    str_check_atou_case(test_loc_here(), str_lit("0xzz"), 0, 0ULL);
-    str_check_atou_case(test_loc_here(), str_lit("18446744073709551615"), 20, UINT64_MAX);
 }
 
 static void t_str_parse_i64(void)
@@ -1044,7 +949,7 @@ static void t_str_fmt_f64(void)
         }
     }
 
-    // strbuf_f64 returns pointer to appended float (matching strbuf_fmt / strbuf_scaled_f).
+    // strbuf_f64 returns pointer to appended float (matching strbuf_fmt).
     locus_cleanup(strbuf_free) struct strbuf sb = {0};
     const char *f0 = strbuf_f64(&sb, 0.1);
     expect_eq(f0, sb.str);
@@ -1062,84 +967,7 @@ static void t_str_fmt_f64(void)
 
 
 // -----------------------------------------------------------------------------
-// scaled formatting
-// -----------------------------------------------------------------------------
-
-static void str_check_scaled_case(struct test_loc loc, uint64_t val, const char *exp)
-{
-    test_scope_push(loc, "val=%lu", val);
-    char dst[16] = {0};
-    size_t n = str_scaled(val, dst, sizeof(dst));
-    expect_eq(n, str_scaled_len);
-    expect_str_eq(dst, exp);
-    for (size_t i = 0; i < str_scaled_len; ++i)
-        expect_f(dst[i] >= ' ' && dst[i] <= '~', "non-printable dst[%zu]=0x%02x", i, (uint8_t) dst[i]);
-    test_scope_pop();
-}
-
-static void str_check_scaled_f_case(struct test_loc loc, double val, const char *exp)
-{
-    test_scope_push(loc, "val=%g", val);
-    char dst[32] = {0};
-    size_t n = str_scaled_f(val, dst, sizeof(dst));
-    expect_eq(n, strlen(exp));
-    expect_str_eq(dst, exp);
-    test_scope_pop();
-}
-
-static void t_str_scaled(void)
-{
-    str_check_scaled_case(test_loc_here(), 0ULL, "  0 ");
-    str_check_scaled_case(test_loc_here(), 7ULL, "  7 ");
-    str_check_scaled_case(test_loc_here(), 42ULL, " 42 ");
-    str_check_scaled_case(test_loc_here(), 999ULL, "999 ");
-    str_check_scaled_case(test_loc_here(), 1000ULL, "  1K");
-    str_check_scaled_case(test_loc_here(), 12345ULL, " 12K");
-    str_check_scaled_case(test_loc_here(), 999999ULL, "999K");
-    str_check_scaled_case(test_loc_here(), 1000000ULL, "  1M");
-    str_check_scaled_case(test_loc_here(), 1000000000ULL, "  1G");
-    str_check_scaled_case(test_loc_here(), 1000000000000ULL, "  1?");
-    str_check_scaled_case(test_loc_here(), 1000000000000000ULL, "  1?");
-    str_check_scaled_case(test_loc_here(), 1000000000000000000ULL, "  1?");
-    str_check_scaled_case(test_loc_here(), (uint64_t) INT64_MAX, "  9?");
-    str_check_scaled_case(test_loc_here(), (uint64_t) INT64_MIN, "  9?");
-    str_check_scaled_case(test_loc_here(), UINT64_MAX, " 18?");
-
-    locus_cleanup(strbuf_free) struct strbuf buf = {0};
-    expect_str_eq(strbuf_scaled(&buf, 2500), "  2K");
-}
-
-static void t_str_scaled_f(void)
-{
-    str_check_scaled_f_case(test_loc_here(), 0.0, "  0.00 ");
-    str_check_scaled_f_case(test_loc_here(), 1e-18, "  1.00?");
-    str_check_scaled_f_case(test_loc_here(), 1e-9, "  1.00n");
-    str_check_scaled_f_case(test_loc_here(), 1e-6, "  1.00u");
-    str_check_scaled_f_case(test_loc_here(), 1e-3, "  1.00m");
-    str_check_scaled_f_case(test_loc_here(), 0.5, "500.00m");
-    str_check_scaled_f_case(test_loc_here(), 1.0, "  1.00 ");
-    str_check_scaled_f_case(test_loc_here(), 1500.0, "  1.50K");
-    str_check_scaled_f_case(test_loc_here(), 1e6, "  1.00M");
-    str_check_scaled_f_case(test_loc_here(), 1e9, "  1.00G");
-    str_check_scaled_f_case(test_loc_here(), 1e12, "  1.00?");
-    str_check_scaled_f_case(test_loc_here(), 1e15, "  1.00?");
-    str_check_scaled_f_case(test_loc_here(), INFINITY, "   inf?");
-
-    // Clamping on truncation in str_scaled_f
-    char small[4] = {0};
-    expect_eq(str_scaled_f(1500.0, nullptr, 0), 0U);
-    expect_eq(str_scaled_f(1500.0, small, 1), 0U);
-    expect_str_eq(small, "");
-    expect_eq(str_scaled_f(1500.0, small, sizeof(small)), 3U);
-    expect_str_eq(small, "  1");
-
-    locus_cleanup(strbuf_free) struct strbuf buf = {0};
-    expect_str_eq(strbuf_scaled_f(&buf, 1500.0), "  1.50K");
-}
-
-
-// -----------------------------------------------------------------------------
-// keycode, rowcol, & utf8
+// keycode & utf8
 // -----------------------------------------------------------------------------
 
 static void str_check_keycode_shift_case(
@@ -1186,43 +1014,6 @@ static void t_str_keycode_shift_ops(void)
     str_check_keycode_shift_case(test_loc_here(), 127, 127);
     str_check_keycode_shift_case(test_loc_here(), 200, 200);
     str_check_keycode_shift_case(test_loc_here(), 255, 255);
-}
-
-static void t_str_rowcol(void)
-{
-    struct rowcol rc = rowcol_from_str(str_nil());
-    expect_eq(rc.row, 0U);
-    expect_eq(rc.col, 0U);
-
-    rc = rowcol_from_str(str_lit(""));
-    expect_eq(rc.row, 0U);
-    expect_eq(rc.col, 0U);
-
-    rc = rowcol_from_str(str_lit("hello"));
-    expect_eq(rc.row, 0U);
-    expect_eq(rc.col, 5U);
-
-    rc = rowcol_from_str(str_lit("a\nbc"));
-    expect_eq(rc.row, 1U);
-    expect_eq(rc.col, 2U);
-
-    rc = rowcol_from_str(str_lit("a\nb\n"));
-    expect_eq(rc.row, 2U);
-    expect_eq(rc.col, 0U);
-
-    struct rowcol sum1 = rowcol_add(make_rowcol(2, 5), make_rowcol(0, 3));
-    expect_eq(sum1.row, 2U);
-    expect_eq(sum1.col, 8U);
-
-    struct rowcol sum2 = rowcol_add(make_rowcol(2, 5), make_rowcol(1, 3));
-    expect_eq(sum2.row, 3U);
-    expect_eq(sum2.col, 3U);
-
-    expect_eq(rowcol_cmp(make_rowcol(1, 2), make_rowcol(1, 2)), 0);
-    expect_lt(rowcol_cmp(make_rowcol(1, 2), make_rowcol(1, 3)), 0);
-    expect_gt(rowcol_cmp(make_rowcol(1, 3), make_rowcol(1, 2)), 0);
-    expect_lt(rowcol_cmp(make_rowcol(1, 9), make_rowcol(2, 0)), 0);
-    expect_gt(rowcol_cmp(make_rowcol(2, 0), make_rowcol(1, 9)), 0);
 }
 
 static void t_str_utf8_codec(void)
@@ -1356,25 +1147,8 @@ static void str_fuzz_check_bounds(struct str base, struct str res)
 
 static void str_fuzz_check_num_parsers(struct str sub)
 {
-    int64_t dv = 0;
-    size_t dr = str_atod(sub, &dv);
-    expect_le(dr, sub.len);
-    if (!dr) expect_eq(dv, 0);
-
-    uint64_t uv = 0;
-    size_t ur = str_atou(sub, &uv);
-    expect_le(ur, sub.len);
-    if (!ur) expect_eq(uv, 0ULL);
-
-    uint64_t xv = 0;
-    size_t xr = str_atox(sub, &xv);
-    expect_le(xr, sub.len);
-    if (!xr) expect_eq(xv, 0ULL);
-
     int64_t pi = 0;
     if (str_parse_i64(sub, &pi)) {
-        expect_eq(dr, sub.len);
-        expect_eq(dv, pi);
         char tmp[32] = {0};
         int n = snprintf(tmp, sizeof(tmp), "%ld", pi);
         expect_gt(n, 0);
@@ -1388,8 +1162,6 @@ static void str_fuzz_check_num_parsers(struct str sub)
 
     uint64_t pu = 0;
     if (str_parse_u64(sub, &pu)) {
-        expect_eq(ur, sub.len);
-        expect_eq(uv, pu);
         char tmp[32] = {0};
         expect_eq(str_utoa(pu, tmp, 20), 20U);
         uint64_t pu2 = 0;
@@ -1402,8 +1174,6 @@ static void str_fuzz_check_num_parsers(struct str sub)
 
     uint64_t px = 0;
     if (str_parse_hex(sub, &px)) {
-        expect_eq(xr, sub.len);
-        expect_eq(xv, px);
         char tmp[32] = {0};
         expect_eq(str_utox(px, tmp, 16), 16U);
         uint64_t px2 = 0;
@@ -1515,7 +1285,7 @@ static void str_fuzz_check_slice_and_cmp(struct str s, size_t p0, size_t p1)
     str_fuzz_check_cmp_and_find(s, str_sub(s, p0, p1 % 7));
 }
 
-static void str_fuzz_check_hash_rowcol(struct str s, size_t p0, char lead)
+static void str_fuzz_check_hash_misc(struct str s, size_t p0, char lead)
 {
     expect_eq(str_hash(s), str_hash_seed(hash_init(), s));
     expect_eq(str_hash(s), str_hash(s));
@@ -1536,17 +1306,6 @@ static void str_fuzz_check_hash_rowcol(struct str s, size_t p0, char lead)
 
     char shifted = str_keycode_shift((unsigned char) lead);
     if (lead >= 'a' && lead <= 'z') expect_eq(shifted, lead - 'a' + 'A');
-
-    if (s.len < UINT16_MAX) {
-        struct rowcol full = rowcol_from_str(s);
-        struct rowcol a = rowcol_from_str(str_head(s, p0));
-        struct rowcol b = rowcol_from_str(str_drop_head(s, p0));
-        struct rowcol sum = rowcol_add(a, b);
-        expect_eq(full.row, sum.row);
-        expect_eq(full.col, sum.col);
-        expect_eq(rowcol_cmp(full, full), 0);
-        expect_eq(rowcol_cmp(a, b), -rowcol_cmp(b, a));
-    }
 }
 
 static void str_fuzz_check_cut(struct str s, char delim, struct str sdelim)
@@ -1873,7 +1632,7 @@ static void str_fuzz_one(const uint8_t *data, size_t len)
     char lead = len ? (char) data[0] : ':';
 
     str_fuzz_check_slice_and_cmp(s, p0, p1);
-    str_fuzz_check_hash_rowcol(s, p0, lead);
+    str_fuzz_check_hash_misc(s, p0, lead);
     str_fuzz_check_split_and_iter(s, lead);
     str_fuzz_check_num_parsers(s);
     if (p0 > 0 && p0 < len) str_fuzz_check_num_parsers(str_drop_head(s, p0));
@@ -1881,7 +1640,7 @@ static void str_fuzz_one(const uint8_t *data, size_t len)
     str_fuzz_check_strbuf(s, p0, p1, len ? (char) data[0] : 'a');
 }
 
-static void str_fuzz_scaled(struct test_fuzz *fz)
+static void str_fuzz_nums(struct test_fuzz *fz)
 {
     uint64_t uval = test_fuzz_edge_u64(fz);
     char num_buf[64] = {0};
@@ -1915,20 +1674,6 @@ static void str_fuzz_scaled(struct test_fuzz *fz)
     expect(str_parse_f64(make_str(num_buf, (size_t) fn), &parsed_f));
     expect(isfinite(parsed_f));
     expect_eq(parsed_f, f_in);
-
-    char sc_buf[16] = {0};
-    expect_eq(str_scaled(uval, sc_buf, sizeof(sc_buf)), str_scaled_len);
-    for (size_t i = 0; i < str_scaled_len; ++i)
-        expect(sc_buf[i] >= ' ' && sc_buf[i] <= '~');
-
-    double fval = test_fuzz_bool(fz)
-        ? test_fuzz_f64(fz, 0.0, 1e12)
-        : test_fuzz_f64(fz, 0.0, 1e-6);
-    char sf_buf[32] = {0};
-    size_t sfn = str_scaled_f(fval, sf_buf, sizeof(sf_buf));
-    expect_gt(sfn, 0U);
-    expect_lt(sfn, sizeof(sf_buf));
-    expect_eq(sf_buf[sfn], '\0');
 }
 
 static size_t str_fuzz_gen_input(struct test_fuzz *fz, uint8_t *buf, size_t cap)
@@ -1997,7 +1742,7 @@ static void t_str_fuzz(void)
             continue;
         }
 
-        str_fuzz_scaled(&fz);
+        str_fuzz_nums(&fz);
 
         uint8_t buf[512] = {0};
         len = str_fuzz_gen_input(&fz, buf, sizeof(buf));
@@ -2272,18 +2017,12 @@ static const struct test_case str_tests[] = {
     test_case(str_strbuf_fmt_setf),
     test_case(str_utoa),
     test_case(str_utox),
-    test_case(str_atod),
-    test_case(str_atox),
-    test_case(str_atou),
     test_case(str_parse_i64),
     test_case(str_parse_u64),
     test_case(str_parse_hex),
     test_case(str_parse_f64),
     test_case(str_fmt_f64),
-    test_case(str_scaled),
-    test_case(str_scaled_f),
     test_case(str_keycode_shift_ops),
-    test_case(str_rowcol),
     test_case(str_utf8_codec),
     test_case(str_utf8_step),
     test_case(str_utf8_trunc),

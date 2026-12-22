@@ -278,7 +278,7 @@ static void t_config_writer_growth(void)
 
     struct file_info fi = {0};
     expect(file_stat(make_str_cstr(path), &fi));
-    expect_gt(fi.size, 3 * sys_page_len);
+    expect_gt(fi.size, 3 * 4096U);
     expect(!file_exists(make_str_cstr(bak_path)));
 
     locus_cleanup(config_close) struct config r = {0};
@@ -2198,7 +2198,7 @@ static void config_fuzz_iter_disk(
     if (large) {
         struct file_info fi = {0};
         expect(file_stat(make_str_cstr(path), &fi));
-        expect_gt(fi.size, sys_page_len);
+        expect_gt(fi.size, 4096U);
     }
 
     locus_cleanup(config_close) struct config rcfg = {0};

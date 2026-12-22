@@ -17,9 +17,6 @@ extern inline bool str_empty(struct str s);
 extern inline bool str_has_char(struct str s, char c);
 extern inline size_t str_utf8_len(uint32_t cp);
 
-extern inline int rowcol_cmp(struct rowcol lhs, struct rowcol rhs);
-extern inline struct rowcol make_rowcol(uint16_t row, uint16_t col);
-
 
 // -----------------------------------------------------------------------------
 // str
@@ -555,32 +552,4 @@ struct str str_utf8_trunc(struct str s, size_t max_bytes)
         }
     }
     return make_str(s.str, max_bytes);
-}
-
-
-// -----------------------------------------------------------------------------
-// rowcol
-// -----------------------------------------------------------------------------
-
-struct rowcol rowcol_from_str(struct str s)
-{
-    struct rowcol rc = {0};
-    if (!s.len) return rc;
-
-    size_t ix = s.len - 1;
-    for (; ix < s.len; --ix, ++rc.col)
-        if (unlikely(s.str[ix] == '\n')) break;
-
-    for (; ix < s.len; --ix)
-        if (unlikely(s.str[ix] == '\n')) rc.row++;
-
-    return rc;
-}
-
-struct rowcol rowcol_add(struct rowcol lhs, struct rowcol rhs)
-{
-    return (struct rowcol) {
-        .row = (uint16_t) (lhs.row + rhs.row),
-        .col = (uint16_t) (rhs.row ? rhs.col : lhs.col + rhs.col),
-    };
 }

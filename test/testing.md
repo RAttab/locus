@@ -96,8 +96,7 @@ in `build/test/<mod>` (or `build/san/test/<mod>` under sanitizers) linked agains
   - Registers every component suite with `test_suite(<comp>)` inside
     `static const struct test_suite suites[]` in `main()`.
 - **Component suite (`test/<mod>/<comp>_test.c`)**:
-  - Contains no `#include`s (except parameterized X-test headers such as
-    [`vecx_test.h`](utils/vecx_test.h)) and no `main()`.
+  - Contains no `#include`s (except parameterized X-test headers) and no `main()`.
   - Namespaces every `static` helper, helper `struct`/`enum`/`constexpr`, and
     file-local `#define` by `<comp>_*`, and prefixes every test case function
     with `t_<comp>_*` (so `test_case(<comp>_foo)` / `test_fuzz_case(<comp>_foo)`

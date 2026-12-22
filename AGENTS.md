@@ -72,7 +72,7 @@ Read only what your task requires:
 - [`src/session.md`](src/session.md) — Pure headless workspace state hub (`map`, `hist_tree`, presets/default layers, `assets_db` + `pick` draft, tool metadata, camera/toggles/cursor, and `session_topic_*` emission).
 - [`src/ui.md`](src/ui.md) — Retained-state widget toolkit with declarative `ui_layout` tree, overlay stack, `ui_scope`/`ui_cmd` dispatch & remapping, `ui_str`, focus, and `ui_st` styles.
 - [`src/engine.md`](src/engine.md) — GLFW windowed/headless EGL lifecycle, GL 4.5 DSA SSBO quad/mesh renderer (`render_target`), GPU 2D lighting/shadows (`render_light`), hybrid raster/SDF FreeType atlas, embedded HiDPI UI icon atlas (`icons`/`render_icon`), one-shot `worker` threads & priority `worker_pool`.
-- [`src/utils.md`](src/utils.md) — `arr`, `vec*`, `ring*`, `avlx`, `htable`, `hset`, `bits`, `config`/`token`, `json`, `fs`, `mfile`/`mread`, `str`, `image`, `color`, `rng`, `err`.
+- [`src/utils.md`](src/utils.md) — `arr`, `avlx`, `htable`, `hset`, `bits`, `config`/`token`, `json`, `fs`, `mfile`/`mread`, `str`, `image`, `color`, `rng`, `err`.
 
 ## Common Commands
 
@@ -128,8 +128,8 @@ make clean                  # Wipe and recreate build/
    macros in `src/common.h`.
 3. **Container contracts**:
    - `htable` and `hset` forbid key `0` (`assert(key)`).
-   - `vec*`, `ring*`, and `hset` reallocate in place (`vals[]` flexible array
-     member); **always capture returned pointers** (`v = vec64_append(v, x)`).
+   - `hset` reallocates in place (`vals[]` flexible array member); **always
+     capture returned pointers** (`set = hset_put(set, key)`).
    - `arr(T)` (`{0}` valid empty) manages `{ v, len, cap }`; `arr_cleanup` /
      `arr_free()` frees and resets to `{0}`.
 4. **Render layers & clips**: Every `render_*` call must use a layer `<

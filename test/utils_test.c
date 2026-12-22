@@ -99,11 +99,9 @@ static inline int avl_aug_cmp(
 #include "utils/htable_test.c"
 #include "utils/image_test.c"
 #include "utils/json_test.c"
-#include "utils/ring_test.c"
 #include "utils/rng_test.c"
 #include "utils/str_test.c"
 #include "utils/token_test.c"
-#include "utils/vec_test.c"
 
 
 // -----------------------------------------------------------------------------
@@ -123,11 +121,9 @@ int main(int argc, char **argv)
         test_suite(htable),
         test_suite(image),
         test_suite(json),
-        test_suite(ring),
         test_suite(rng),
         test_suite(str),
         test_suite(token),
-        test_suite(vec),
     };
 
     return test_main(argc, argv, suites, array_len(suites));

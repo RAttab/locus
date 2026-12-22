@@ -58,7 +58,7 @@ SKIP_FILES = frozenset({
 
 # Parameterized X-macro headers (included repeatedly; exempt from #pragma once,
 # file banners, unity_include, and no_ifdef_in_func).
-X_HEADERS = frozenset({"src/utils/vecx.h", "src/utils/ringx.h", "src/utils/avlx.h"})
+X_HEADERS = frozenset({"src/utils/avlx.h"})
 
 # Submodule files allowed to contain direct #include directives (unity_include).
 UNITY_INCLUDE_ALLOW = frozenset({"src/locus/main.c"}) | X_HEADERS
@@ -136,7 +136,7 @@ PP_DIRECTIVE_RE = re.compile(r"^#\s*([a-z]+)\b")
 # Matches allowed '#pragma once' directives in _check_pp_token().
 PRAGMA_ONCE_RE = re.compile(r"^#\s*pragma\s+once\b")
 # Matches allowed X-macro template instantiations inside submodule files.
-XHEADER_INC_RE = re.compile(r'"utils/(vecx|ringx|avlx)\.h"')
+XHEADER_INC_RE = re.compile(r'"utils/avlx\.h"')
 
 # C23 lexer pattern. Matched left-to-right; horizontal whitespace between tokens
 # is skipped automatically by the regex engine (sym excludes \s).

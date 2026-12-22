@@ -201,17 +201,6 @@ static void t_bits_align(void)
     expect(!align_up(SIZE_MAX, 8, &out));
 }
 
-static void t_bits_align_cache(void)
-{
-    expect_eq(align_cache(0), 0ULL);
-    expect_eq(align_cache(1), 64ULL);
-    expect_eq(align_cache(63), 64ULL);
-    expect_eq(align_cache(64), 64ULL);
-    expect_eq(align_cache(65), 128ULL);
-    expect_eq(align_cache(128), 128ULL);
-    expect_eq(align_cache(129), 192ULL);
-}
-
 static void t_bits_saturate_add(void)
 {
     expect_eq(u8_saturate_add(0, 0), 0ULL);
@@ -414,7 +403,6 @@ static void bits_check_flip_case(struct test_loc loc, size_t len)
     bits_flip(&bits);
     bits_check_model(loc, &bits, exp_flip, len);
     expect(bits_eq(&bits, &manual));
-    expect_eq(bits_hash(&bits, 0), bits_hash(&manual, 0));
 
     bits_flip(&bits);
     bits_check_model(loc, &bits, exp_orig, len);
@@ -574,54 +562,6 @@ static void t_bits_contains(void)
     bits_free(&lhs);
 }
 
-static void t_bits_hash(void)
-{
-    struct bits a, b;
-    bits_init(&a);
-    bits_init(&b);
-
-    bits_grow(&a, 100);
-    bits_set(&a, 0);
-    bits_set(&a, 10);
-    bits_set(&a, 65);
-
-    bits_copy(&b, &a);
-    expect_eq(bits_hash(&a, 123), bits_hash(&b, 123));
-    bits_set(&b, 66);
-    expect_ne(bits_hash(&a, 123), bits_hash(&b, 123));
-
-    bits_free(&b);
-    bits_free(&a);
-}
-
-static void t_bits_dump(void)
-{
-    struct bits a;
-    bits_init(&a);
-
-    char buf[64];
-    size_t n = bits_dump(&a, buf, sizeof(buf));
-    expect_str_eq(buf, "{ }");
-    expect_eq(n, 3ULL);
-
-    bits_grow(&a, 100);
-    bits_set(&a, 0);
-    bits_set(&a, 10);
-    bits_set(&a, 65);
-
-    n = bits_dump(&a, buf, sizeof(buf));
-    expect_str_eq(buf, "{ 00 0a 41 }");
-    expect_eq(n, 12ULL);
-
-    // Truncation-safe small buffer.
-    char tiny[5];
-    n = bits_dump(&a, tiny, sizeof(tiny));
-    expect_eq(n, 12ULL);
-    expect_str_eq(tiny, "{ 00");
-
-    bits_free(&a);
-}
-
 static size_t bits_fuzz_pick_len(struct test_fuzz *fz)
 {
     static constexpr size_t edge_lens[] = {
@@ -680,7 +620,6 @@ struct bits_fuzz_state
     bool models[2][bits_fuzz_max_len];
     size_t lens[2];
     size_t step;
-    hash_val hash_seed;
 };
 
 static void bits_fuzz_check_tail_zero(struct test_loc loc, const struct bits *b)
@@ -694,18 +633,14 @@ static void bits_fuzz_check_tail_zero(struct test_loc loc, const struct bits *b)
     test_scope_pop();
 }
 
-static void bits_fuzz_check_hash_and_dump(
-        struct test_loc loc, const struct bits *a, hash_val seed)
+static void bits_fuzz_check_self_ops(
+        struct test_loc loc, const struct bits *a)
 {
     test_scope_push(loc, "len=%zu", a->len);
-
-    hash_val h1 = bits_hash(a, seed);
-    expect_eq(bits_hash(a, seed), h1);
 
     struct bits tmp;
     bits_init(&tmp);
     bits_copy(&tmp, a);
-    expect_eq(bits_hash(&tmp, seed), h1);
 
     bits_flip(&tmp);
     bits_fuzz_check_tail_zero(loc, &tmp);
@@ -713,7 +648,6 @@ static void bits_fuzz_check_hash_and_dump(
     bits_flip(&tmp);
     bits_fuzz_check_tail_zero(loc, &tmp);
     expect(bits_eq(&tmp, a));
-    expect_eq(bits_hash(&tmp, seed), h1);
 
     expect(bits_contains(a, a));
     bits_intersect(&tmp, &tmp);
@@ -723,24 +657,6 @@ static void bits_fuzz_check_hash_and_dump(
     expect_eq(tmp.len, a->len);
     expect_eq(bits_count(&tmp), 0ULL);
     bits_free(&tmp);
-
-    char full[1280] = {0};
-    size_t full_len = bits_dump(a, full, sizeof(full));
-    expect_lt(full_len, sizeof(full));
-    expect_eq(strnlen(full, sizeof(full)), full_len);
-    expect_ge(full_len, 3ULL);
-    expect(full[0] == '{' && full[1] == ' ' && full[full_len - 1] == '}');
-    expect_eq(bits_dump(a, nullptr, 0), full_len);
-
-    char c1[1] = { 'x' };
-    expect_eq(bits_dump(a, c1, sizeof(c1)), full_len);
-    expect_eq(c1[0], '\0');
-
-    char c4[4] = {0};
-    expect_eq(bits_dump(a, c4, sizeof(c4)), full_len);
-    size_t copied = locus_min(full_len, sizeof(c4) - 1);
-    expect_eq(strnlen(c4, sizeof(c4)), copied);
-    expect_mem_eq(c4, full, copied);
 
     test_scope_pop();
 }
@@ -831,12 +747,6 @@ static void bits_fuzz_check_math(
     else if (clamp_v > hi) expect_eq(cl, hi);
     else expect_eq(cl, clamp_v);
 
-    size_t sz = (x <= SIZE_MAX - 64) ? x : (SIZE_MAX - 64);
-    size_t al = align_cache(sz);
-    expect_eq(al % 64, 0ULL);
-    expect_ge(al, sz);
-    expect_lt(al - sz, 64ULL);
-
     uint64_t sum = 0;
     bool ov = ckd_add(&sum, x, y);
     expect_eq(u8_saturate_add(x, y), (ov || sum > UINT8_MAX) ? UINT8_MAX : (uint8_t) sum);
@@ -859,7 +769,6 @@ static void bits_fuzz_check_scalars(struct test_fuzz *fz)
     uint64_t sy = test_fuzz_range(fz, 1, 1024);
     bits_fuzz_check_bitops(test_loc_here(), sx);
     bits_fuzz_check_math(test_loc_here(), sx, sy, test_fuzz_irange(fz, -2048, 2048));
-    expect_eq(align_cache(0), 0ULL);
 }
 
 static void bits_fuzz_check_invariants(
@@ -874,8 +783,8 @@ static void bits_fuzz_check_invariants(
                          &s->sets[1], s->models[1], s->lens[1]);
 
     if ((s->step % 8) == 0) {
-        bits_fuzz_check_hash_and_dump(loc, &s->sets[0], s->hash_seed);
-        bits_fuzz_check_hash_and_dump(loc, &s->sets[1], s->hash_seed);
+        bits_fuzz_check_self_ops(loc, &s->sets[0]);
+        bits_fuzz_check_self_ops(loc, &s->sets[1]);
     }
     s->step++;
 }
@@ -1035,7 +944,7 @@ static void t_bits_fuzz(void)
         test_stderr_clear();
         bits_fuzz_check_scalars(&fz);
 
-        struct bits_fuzz_state s = { .hash_seed = test_fuzz_u64(&fz) };
+        struct bits_fuzz_state s = {0};
         bits_init(&s.sets[0]);
         bits_init(&s.sets[1]);
 
@@ -1046,8 +955,8 @@ static void t_bits_fuzz(void)
 
         test_fuzz_steps(&fz, &s, ops, 16, 64, bits_fuzz_check_invariants);
 
-        bits_fuzz_check_hash_and_dump(test_loc_here(), &s.sets[0], s.hash_seed);
-        bits_fuzz_check_hash_and_dump(test_loc_here(), &s.sets[1], s.hash_seed);
+        bits_fuzz_check_self_ops(test_loc_here(), &s.sets[0]);
+        bits_fuzz_check_self_ops(test_loc_here(), &s.sets[1]);
         bits_fuzz_check_freed_and_reuse(test_loc_here(), &s.sets[1]);
         bits_fuzz_check_freed_and_reuse(test_loc_here(), &s.sets[0]);
 
@@ -1071,7 +980,6 @@ static const struct test_case bits_tests[] = {
     test_case(bits_ceil_div),
     test_case(bits_i64_clamp),
     test_case(bits_align),
-    test_case(bits_align_cache),
     test_case(bits_saturate_add),
     test_case(bits_init_free),
     test_case(bits_set_unset_del),
@@ -1084,7 +992,5 @@ static const struct test_case bits_tests[] = {
     test_case(bits_intersect),
     test_case(bits_minus),
     test_case(bits_contains),
-    test_case(bits_hash),
-    test_case(bits_dump),
     test_fuzz_case(bits_fuzz),
 };

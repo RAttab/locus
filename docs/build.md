@@ -148,7 +148,7 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | :--- | :--- | :--- |
 | `PREFIX` | `build` | Output directory for objects, processed resources, archives, and binaries. |
 | `TEST` | `utils geom map assets session ui chrome panels editor engine` | Space-separated list of module suites (`test/<name>_test.c`) run by `test`, `san`, `valgrind`, `fuzz*`, and `afl-build`. |
-| `TEST_ARGS` | *(empty)* | Extra CLI flags passed to test binaries (e.g., `make TEST_ARGS="-s ring -k basics" test-utils`). |
+| `TEST_ARGS` | *(empty)* | Extra CLI flags passed to test binaries (e.g., `make TEST_ARGS="-s arr -k basics" test-utils`). |
 | `FUZZ_ITERS` | `2000` | Iteration count passed via `FUZZ_ARGS` (`--iters $(FUZZ_ITERS)`). |
 | `FUZZ_ARGS` | `--fuzz --seed random --iters $(FUZZ_ITERS)` | Flags passed to test binaries by `fuzz` and `fuzz-san` targets. |
 | `AFL_CC` | `afl-gcc-fast` | Compiler wrapper used for `afl-*` builds. |

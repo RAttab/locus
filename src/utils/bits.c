@@ -24,7 +24,6 @@ extern int64_t i64_clamp(int64_t, int64_t, int64_t);
 extern bool is_aligned(size_t, size_t);
 extern bool is_aligned_ptr(const void *, size_t);
 extern bool align_up(size_t, size_t, size_t *);
-extern size_t align_cache(size_t);
 extern uint8_t u8_saturate_add(uint64_t, uint64_t);
 extern uint16_t u16_saturate_add(uint64_t, uint64_t);
 extern uint32_t u32_saturate_add(uint64_t, uint64_t);
@@ -77,39 +76,4 @@ void bits_grow(struct bits *bits, size_t len)
         bits->len = len;
         bits_array(bits)[0] = copy;
     }
-}
-
-hash_val bits_hash(const struct bits *bits, hash_val hash)
-{
-    hash = hash_value(hash, bits->len);
-
-    const uint64_t *end = bits_array_c(bits) + u64_ceil_div(bits->len, 64);
-    for (const uint64_t *it = bits_array_c(bits); it < end; ++it)
-        hash = hash_value(hash, *it);
-
-    return hash;
-
-}
-
-size_t bits_dump(const struct bits *bits, char *start, size_t len)
-{
-    size_t pos = 0;
-    int n = snprintf(start, len, "{ ");
-    if (n > 0) pos += (size_t) n;
-
-    for (size_t ix = bits_next(bits, 0);
-         ix < bits->len; ix = bits_next(bits, ix + 1))
-    {
-        char *dst = pos < len ? start + pos : nullptr;
-        size_t rem = pos < len ? len - pos : 0;
-        n = snprintf(dst, rem, "%02zx ", ix);
-        if (n > 0) pos += (size_t) n;
-    }
-
-    char *dst = pos < len ? start + pos : nullptr;
-    size_t rem = pos < len ? len - pos : 0;
-    n = snprintf(dst, rem, "}");
-    if (n > 0) pos += (size_t) n;
-
-    return pos;
 }

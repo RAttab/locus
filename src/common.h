@@ -32,10 +32,6 @@
 #define locus_cleanup(fn) [[gnu::cleanup(fn)]]
 
 
-constexpr size_t sys_cache_line_len = 64;
-constexpr size_t sys_page_len = 4096;
-
-
 // -----------------------------------------------------------------------------
 // macro utils
 // -----------------------------------------------------------------------------

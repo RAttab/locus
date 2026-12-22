@@ -25,8 +25,6 @@
 #include "utils/bits.h"
 #include "utils/htable.h"
 #include "utils/hset.h"
-#include "utils/vec.h"
-#include "utils/ring.h"
 #include "utils/token.h"
 #include "utils/config.h"
 #include "utils/json.h"

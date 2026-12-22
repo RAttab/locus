@@ -225,17 +225,6 @@ constexpr size_t str_f64_cap = 32;
 size_t str_fmt_f64(double val, char *dst, size_t len);
 const char *strbuf_f64(struct strbuf *, double val);
 
-constexpr size_t str_scaled_len = 4;
-size_t str_scaled(uint64_t val, char *dst, size_t len);
-size_t str_scaled_f(double val, char *dst, size_t len);
-const char *strbuf_scaled(struct strbuf *, uint64_t val);
-const char *strbuf_scaled_f(struct strbuf *, double val);
-
-// prefix parsers (return bytes consumed for token/lexer)
-size_t str_atod(struct str src, int64_t *dst);
-size_t str_atou(struct str src, uint64_t *dst);
-size_t str_atox(struct str src, uint64_t *dst);
-
 // strict full-string parsers (reject trailing chars and overflow)
 [[nodiscard]] bool str_parse_i64(struct str src, int64_t *dst);
 [[nodiscard]] bool str_parse_u64(struct str src, uint64_t *dst);
@@ -254,31 +243,6 @@ inline uint8_t str_charhex(char val)
     if (val >= 'A' && val <= 'F') return 10 + (val - 'A');
     if (val >= 'a' && val <= 'f') return 10 + (val - 'a');
     return 0xFF;
-}
-
-inline bool str_is_number(char c)
-{
-    switch (c)
-    {
-    case '-': case 'x':
-    case '0'...'9':
-    case 'a'...'f':
-    case 'A'...'F':
-        return true;
-
-    default: return false;
-    }
-}
-
-inline bool str_is_vowel(char c)
-{
-    switch (c)
-    {
-    case 'a': case 'e': case 'i': case 'o': case 'u': case 'y':
-    case 'A': case 'E': case 'I': case 'O': case 'U': case 'Y':
-        return true;
-    default: return false;
-    }
 }
 
 inline bool str_is_upper_case(char c) { return c >= 'A' && c <= 'Z'; }
@@ -330,25 +294,3 @@ size_t str_utf8_next(struct str s, size_t pos);
 [[nodiscard]] struct str str_utf8_trunc(struct str s, size_t max_bytes);
 size_t strbuf_push_utf8(struct strbuf *, uint32_t cp);
 size_t strbuf_insert_utf8(struct strbuf *, size_t pos, uint32_t cp);
-
-
-// -----------------------------------------------------------------------------
-// rowcol
-// -----------------------------------------------------------------------------
-
-struct rowcol { uint16_t row, col; };
-
-[[nodiscard]] struct rowcol rowcol_from_str(struct str);
-[[nodiscard]] struct rowcol rowcol_add(struct rowcol, struct rowcol);
-
-[[nodiscard]] inline int rowcol_cmp(struct rowcol lhs, struct rowcol rhs)
-{
-    if (lhs.row != rhs.row) return lhs.row < rhs.row ? -1 : 1;
-    if (lhs.col != rhs.col) return lhs.col < rhs.col ? -1 : 1;
-    return 0;
-}
-
-[[nodiscard]] inline struct rowcol make_rowcol(uint16_t row, uint16_t col)
-{
-    return (struct rowcol) { .row = row, .col = col };
-}

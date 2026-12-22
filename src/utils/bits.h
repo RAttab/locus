@@ -69,11 +69,6 @@ inline bool align_up(size_t val, size_t align, size_t *out)
     return !ckd_add(out, val, pad);
 }
 
-inline size_t align_cache(size_t sz)
-{
-    return sz ? ((((sz - 1) >> 6) + 1) << 6) : 0;
-}
-
 inline uint8_t u8_saturate_add(uint64_t val, uint64_t add)
 {
     uint8_t out = 0;
@@ -142,9 +137,6 @@ inline void bits_free(struct bits *bits)
 }
 
 void bits_grow(struct bits *, size_t);
-hash_val bits_hash(const struct bits *, hash_val);
-
-size_t bits_dump(const struct bits *bits, char *dst, size_t len);
 
 inline void bits_clear(struct bits *bits)
 {
