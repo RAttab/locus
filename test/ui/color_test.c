@@ -265,8 +265,8 @@ static void t_color_presets_recent_and_clamp(void)
     unit presets_y = pop.y + s->pop.pad.h + s->pop.sv.h + ui_gap_md
         + s->pop.bar_h + ui_gap_md + s->pop.bar_h + ui_gap_md
         + s->swatch_sz + ui_gap_md + ui_row_h + ui_gap_md;
-    unit slot1_x = x0 + s->pop.preset_sz + ui_gap_sm + s->pop.preset_sz / 2;
-    unit slot1_y = presets_y + s->pop.preset_sz / 2;
+    unit slot1_x = x0 + s->pop.preset.sz + ui_gap_sm + s->pop.preset.sz / 2;
+    unit slot1_y = presets_y + s->pop.preset.sz / 2;
 
     ev_inject_mouse(make_pos(slot1_x, slot1_y), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
@@ -287,8 +287,8 @@ static void t_color_presets_recent_and_clamp(void)
     c2.w.r = make_rect(50, 50, c2.w.size.w, c2.w.size.h);
     color_click_swatch(&c2);
     struct rect pop2 = ui_color_popover_rect();
-    unit rec_x = pop2.x + s->pop.pad.w + s->pop.preset_sz / 2;
-    unit rec_y = pop2.y + pop2.h - s->pop.pad.h - s->pop.preset_sz / 2;
+    unit rec_x = pop2.x + s->pop.pad.w + s->pop.preset.sz / 2;
+    unit rec_y = pop2.y + pop2.h - s->pop.pad.h - s->pop.preset.sz / 2;
 
     ev_inject_mouse(make_pos(rec_x, rec_y), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
@@ -747,7 +747,7 @@ static void t_color_poll_and_popover_done(void)
     expect_eq(ui_color_poll(&c), ui_color_ev_done);
 
     // 3. Preset swatch click -> changed | done; clicking same color again -> none.
-    struct rect p0_r = make_rect(x0, preset_y, s->pop.preset_sz, s->pop.preset_sz);
+    struct rect p0_r = make_rect(x0, preset_y, s->pop.preset.sz, s->pop.preset.sz);
     ui_test_overlay_click(p0_r);
     expect_eq(ui_color_poll(&c), ui_color_ev_changed | ui_color_ev_done);
     ui_test_overlay_click(p0_r);

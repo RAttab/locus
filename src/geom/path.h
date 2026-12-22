@@ -130,4 +130,4 @@ struct path_extrude_opts
     struct path_extrude_diag *diag; // Optional limit diagnostics output (nullptr = disabled)
 };
 
-void path_extrude(const struct path *, struct mesh *out, struct path_extrude_opts);
+void path_extrude(const struct path *, struct path_extrude_opts, struct mesh *out);

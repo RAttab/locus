@@ -18,7 +18,7 @@ static void editor_style_init_canvas(struct editor_style *s)
         .frame = {
             .idle = ui_st.border.strong,
             .active = ui_st.accent.border,
-            .pick = ui_st.pick.border,
+            .pick = ui_st.pick.border.base,
             .width = editor_stroke_hairline,
         },
         .grid = {

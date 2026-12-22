@@ -292,8 +292,8 @@ static void assets_scan_link_range(
     for (uint32_t i = 0; i < entry_count; ++i) {
         if (adj[i].len) {
             struct assets_entry_rec *e = &b->entries.v[entry_start + i];
-            e->link_off = (uint32_t) b->links.len;
-            e->link_len = (uint32_t) adj[i].len;
+            e->links.off = (uint32_t) b->links.len;
+            e->links.len = (uint32_t) adj[i].len;
             arr_append(&b->links, adj[i].v, adj[i].len);
         }
         arr_free(&adj[i]);

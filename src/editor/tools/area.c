@@ -508,7 +508,7 @@ static bool area_op_rows_event(struct area_tool *at)
             if (r->row != ui_node_nil) {
                 at->layout.nodes.v[r->row].box.bg = active
                     ? (hov ? ui_st.select.hover : ui_st.select.bg)
-                    : (hov ? ui_st.bg.ctrl_hover : rgba_nil());
+                    : (hov ? ui_st.bg.ctrl.hover : rgba_nil());
             }
             engine_redraw();
         }
@@ -711,11 +711,15 @@ const struct editor_tool_ops editor_area_tool_ops = {
     .exit            = area_tool_exit,
     .layout          = area_tool_layout,
     .sync            = area_tool_sync,
-    .panel_event     = area_tool_panel_event,
-    .panel_elem      = area_tool_panel_elem,
-    .panel_elem_list = area_tool_panel_elem_list,
-    .canvas_event    = area_canvas_event,
-    .canvas_render   = area_canvas_render,
+    .panel = {
+        .event     = area_tool_panel_event,
+        .elem      = area_tool_panel_elem,
+        .elem_list = area_tool_panel_elem_list,
+    },
+    .canvas = {
+        .event     = area_canvas_event,
+        .render    = area_canvas_render,
+    },
     .cancel_drag     = area_canvas_cancel_drag,
     .set_inspect     = area_tool_set_inspect,
     .debug_dump      = area_canvas_debug_dump,

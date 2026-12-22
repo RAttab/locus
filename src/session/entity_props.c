@@ -109,8 +109,8 @@ static struct map_portal session_portal_detach_clone(
     struct map_portal next = map_portal_clone(src);
     next.host.id = map_id_nil;
     next.host.ring = 0;
-    next.host.seg_ix = 0;
-    next.host.seg_t = 0.0;
+    next.host.seg.ix = 0;
+    next.host.seg.t = 0.0;
     next.pos = pos;
     next.angle = angle;
     return next;
@@ -270,7 +270,7 @@ static bool session_push_walls_props(
         size_t segs = map_curve_seg_count(&vals[i].curve);
         map_wall_portals_collect(sess.map, ids[i], &anchored);
         for (size_t j = 0; j < anchored.len; ++j) {
-            if (anchored.v[j]->host.seg_ix >= segs) return false;
+            if (anchored.v[j]->host.seg.ix >= segs) return false;
         }
         if (!map_wall_eq(cur, &vals[i])) any_changed = true;
     }

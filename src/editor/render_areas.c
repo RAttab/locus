@@ -117,8 +117,8 @@ static void editor_render_area_floor(
     double bpad = (eff->floor.border.enabled && !strbuf_empty(&eff->floor.border.asset.uri))
         ? 0.5 * map_area_floor_border_width(&eff->floor)
         : 0.0;
-    if (!bbox_empty(rc->vis_world) &&
-        !bbox_intersects(bbox_pad(geom->bounds, bpad), rc->vis_world))
+    if (!bbox_empty(rc->vis.world) &&
+        !bbox_intersects(bbox_pad(geom->bounds, bpad), rc->vis.world))
     {
         return;
     }
@@ -174,8 +174,8 @@ static void editor_render_area_wall(
 
     double pad = map_wall_style_thickness(&eff->wall) *
         locus_max(eff->wall.miter_limit, 1.0) + 1.0;
-    bool vis = bbox_empty(rc->vis_world) ||
-        bbox_intersects(bbox_pad(geom->bounds, pad), rc->vis_world);
+    bool vis = bbox_empty(rc->vis.world) ||
+        bbox_intersects(bbox_pad(geom->bounds, pad), rc->vis.world);
 
     bool suppress_wall = (op->id == rc->ed->preview_wall_id);
     if (e->valid && vis && !suppress_wall) {
@@ -195,10 +195,10 @@ static void editor_render_area_wall(
 
         const struct map_area_ring_geom *rg = map_area_geom_find_ring(geom, ring->id);
         struct map_wall host_w = map_area_op_wall_view(eff, ring);
-        if (!vis && !bbox_empty(rc->vis_world)) {
+        if (!vis && !bbox_empty(rc->vis.world)) {
             double ppad = fmax(map_portal_width(ptl), 1.0);
             struct bbox pb = map_portal_bounds(ptl, &host_w);
-            if (!bbox_empty(pb) && !bbox_intersects(bbox_pad(pb, ppad), rc->vis_world))
+            if (!bbox_empty(pb) && !bbox_intersects(bbox_pad(pb, ppad), rc->vis.world))
                 continue;
         }
         bool hi_ptl = editor_render_hi_entity(rc, layer_id, ptl->id);
@@ -235,8 +235,8 @@ static void editor_render_area_path(
 
     double pad = map_path_style_width(&eff->path) *
         locus_max(eff->path.miter_limit, 1.0) + 1.0;
-    if (!bbox_empty(rc->vis_world) &&
-        !bbox_intersects(bbox_pad(geom->bounds, pad), rc->vis_world))
+    if (!bbox_empty(rc->vis.world) &&
+        !bbox_intersects(bbox_pad(geom->bounds, pad), rc->vis.world))
     {
         return;
     }
@@ -333,11 +333,11 @@ static void editor_render_area_scatter(
         struct editor_scatter_pal_tex pt = ptex.v[it->asset_ix];
         double ww = pt.world.w * it->scale;
         double hh = pt.world.h * it->scale;
-        if (!bbox_empty(rc->vis_world)) {
+        if (!bbox_empty(rc->vis.world)) {
             double r = 0.5 * hypot(ww, hh);
             struct bbox ib = make_bbox(
                     it->pos.x - r, it->pos.y - r, it->pos.x + r, it->pos.y + r);
-            if (!bbox_intersects(ib, rc->vis_world)) continue;
+            if (!bbox_intersects(ib, rc->vis.world)) continue;
         }
 
         struct rect dst = editor_world_quad_rect(it->pos, ww, hh, rc->ppc);
@@ -386,7 +386,7 @@ static void editor_render_area_overlay(
 
     const struct map_area_geom *geom = editor_cache_area_geom(rc->ed, area, rc->tol);
     if (!geom) return;
-    if (!bbox_empty(rc->vis_world) && !bbox_intersects(geom->bounds, rc->vis_world))
+    if (!bbox_empty(rc->vis.world) && !bbox_intersects(geom->bounds, rc->vis.world))
         return;
 
     const typeof(editor_st.area.empty.idle) *es = selected

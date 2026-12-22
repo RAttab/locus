@@ -93,16 +93,16 @@ static void light_gl_query_locs(struct render_light *rl)
 
     GLuint pa = shader_get(shader_light_accum)->id;
     rl->locs.accum.pass_mode = glGetUniformLocation(pa, "u_pass_mode");
-    rl->locs.accum.light_base = glGetUniformLocation(pa, "u_light_base");
-    rl->locs.accum.light_vp = glGetUniformLocation(pa, "u_light_vp");
+    rl->locs.accum.light.base = glGetUniformLocation(pa, "u_light_base");
+    rl->locs.accum.light.vp = glGetUniformLocation(pa, "u_light_vp");
     rl->locs.accum.world_rect = glGetUniformLocation(pa, "u_world_rect");
     rl->locs.accum.pad_rect = glGetUniformLocation(pa, "u_pad_rect");
     rl->locs.accum.roof_rect = glGetUniformLocation(pa, "u_roof_rect");
-    rl->locs.accum.amb_out = glGetUniformLocation(pa, "u_amb_out");
-    rl->locs.accum.amb_in = glGetUniformLocation(pa, "u_amb_in");
-    rl->locs.accum.sun_col = glGetUniformLocation(pa, "u_sun_col");
-    rl->locs.accum.sun_dir = glGetUniformLocation(pa, "u_sun_dir");
-    rl->locs.accum.sun_slice = glGetUniformLocation(pa, "u_sun_slice");
+    rl->locs.accum.amb.out = glGetUniformLocation(pa, "u_amb_out");
+    rl->locs.accum.amb.in = glGetUniformLocation(pa, "u_amb_in");
+    rl->locs.accum.sun.col = glGetUniformLocation(pa, "u_sun_col");
+    rl->locs.accum.sun.dir = glGetUniformLocation(pa, "u_sun_dir");
+    rl->locs.accum.sun.slice = glGetUniformLocation(pa, "u_sun_slice");
     rl->locs.accum.flags = glGetUniformLocation(pa, "u_flags");
     rl->locs.accum.march_cfg = glGetUniformLocation(pa, "u_march_cfg");
 }
@@ -377,7 +377,7 @@ static void light_gl_bind_accum_common(struct render_light *rl)
     glUseProgram(shader_get(shader_light_accum)->id);
     glBindVertexArray(rl->fs_vao);
 
-    glUniform2f(rl->locs.accum.light_vp, (float) rl->vp.light.w, (float) rl->vp.light.h);
+    glUniform2f(rl->locs.accum.light.vp, (float) rl->vp.light.w, (float) rl->vp.light.h);
     glUniform4f(
             rl->locs.accum.world_rect, 0.0f, 0.0f,
             (float) rl->opts.world_area.w, (float) rl->opts.world_area.h);
@@ -414,16 +414,16 @@ static void light_gl_bind_accum_common(struct render_light *rl)
     rgba_to_linear_premul(rl->env.sun.color, sun_col);
 
     float ai = rl->env.ambient.intensity;
-    glUniform4f(rl->locs.accum.amb_out, amb_out[0] * ai, amb_out[1] * ai, amb_out[2] * ai, 1.0f);
-    glUniform4f(rl->locs.accum.amb_in, amb_in[0] * ai, amb_in[1] * ai, amb_in[2] * ai, 1.0f);
+    glUniform4f(rl->locs.accum.amb.out, amb_out[0] * ai, amb_out[1] * ai, amb_out[2] * ai, 1.0f);
+    glUniform4f(rl->locs.accum.amb.in, amb_in[0] * ai, amb_in[1] * ai, amb_in[2] * ai, 1.0f);
 
     float si = rl->env.sun.intensity;
-    glUniform4f(rl->locs.accum.sun_col, sun_col[0] * si, sun_col[1] * si, sun_col[2] * si, 1.0f);
+    glUniform4f(rl->locs.accum.sun.col, sun_col[0] * si, sun_col[1] * si, sun_col[2] * si, 1.0f);
     glUniform4f(
-            rl->locs.accum.sun_dir,
+            rl->locs.accum.sun.dir,
             -cosf(rl->env.sun.azimuth), -sinf(rl->env.sun.azimuth),
             tanf(rl->env.sun.elevation), tanf(rl->env.sun.angular_radius));
-    glUniform2ui(rl->locs.accum.sun_slice, rl->gpu.sun_walls.off, rl->gpu.sun_walls.cnt);
+    glUniform2ui(rl->locs.accum.sun.slice, rl->gpu.sun_walls.off, rl->gpu.sun_walls.cnt);
 
     glBindTextureUnit(0, rl->height.tex);
     glBindTextureUnit(4, rl->ao.tex);
@@ -466,7 +466,7 @@ static void light_gl_run_static_additive(struct render_light *rl)
 
     if (rl->gpu.static_cnt) {
         glUniform1i(rl->locs.accum.pass_mode, light_pass_local);
-        glUniform1ui(rl->locs.accum.light_base, 0u);
+        glUniform1ui(rl->locs.accum.light.base, 0u);
         glDrawArraysInstanced(GL_TRIANGLES, 0, 6, (GLsizei) rl->gpu.static_cnt);
     }
 }
@@ -498,6 +498,6 @@ static void light_gl_run_dyn(struct render_light *rl)
     light_gl_begin_accum(rl);
     light_gl_enable_add_blend();
     glUniform1i(rl->locs.accum.pass_mode, light_pass_local);
-    glUniform1ui(rl->locs.accum.light_base, rl->gpu.static_cnt);
+    glUniform1ui(rl->locs.accum.light.base, rl->gpu.static_cnt);
     glDrawArraysInstanced(GL_TRIANGLES, 0, 6, (GLsizei) rl->gpu.dyn_cnt);
 }

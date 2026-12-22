@@ -24,8 +24,8 @@ enum image_format : uint8_t
 struct image
 {
     uint32_t w, h;
-    uint32_t dpi_x, dpi_y; // 0 = unspecified; print DPI from/to pHYs or JFIF
-    struct rgba *px;       // Top-down tightly packed w * h RGBA pixels
+    struct { uint32_t x, y; } dpi; // 0 = unspecified; print DPI from/to pHYs or JFIF
+    struct rgba *px;               // Top-down tightly packed w * h RGBA pixels
 };
 
 struct image_buf
@@ -46,7 +46,7 @@ struct image_info
 {
     enum image_format format;
     uint32_t w, h;
-    uint32_t dpi_x, dpi_y;
+    struct { uint32_t x, y; } dpi;
 };
 
 

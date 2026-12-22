@@ -213,7 +213,7 @@ static const struct ui_widget_ops ui_tile_grid_ops = {
 
 struct ui_tile_grid ui_tile_grid_new(struct ui_tile_grid_opts opts)
 {
-    const struct ui_tile_grid_style *s = opts.style ? opts.style : &ui_st.tile_grid;
+    const struct ui_tile_grid_style *s = opts.style ? opts.style : &ui_st.tile_grid.base;
     assert(s);
 
     struct ui_tile_grid grid = {
@@ -701,11 +701,11 @@ static void ui_tile_grid_render_tile(
     bool hovered = grid_hover && ev_mouse_in(tile_r);
 
     struct rgba border = selected
-        ? s->tile.sel_border
+        ? s->tile.sel.border
         : ((hovered || tile.tag.len) ? ui_st.border.strong : s->tile.border);
 
     render_rect(layer_base, tile_r, (struct render_rect_opts) {
-        .fill = selected ? s->tile.sel : (hovered ? s->tile.hover : s->tile.bg),
+        .fill = selected ? s->tile.sel.bg : (hovered ? s->tile.hover : s->tile.bg),
         .stroke = border,
         .stroke_width = s->border.w,
         .radius = s->radius,

@@ -53,7 +53,7 @@ static bool window_cfg_read_form(struct reader *in, struct engine_window_cfg *ou
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("monitor"))) {
             struct str mon = {0};
-            if (!reader_sym_or_str(in, &mon, &scratch) || !reader_close(in)) return false;
+            if (!reader_sym_or_str(in, &scratch, &mon) || !reader_close(in)) return false;
             strbuf_set(&out->monitor, mon);
         }
         else if (str_eq(key, str_lit("x"))) {

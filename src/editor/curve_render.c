@@ -277,9 +277,9 @@ static void editor_curve_render_handles(
         struct pos p0 = editor_world_to_screen(ce->draft.pts.v[i].pos);
         struct pos p1 = editor_world_to_screen(ce->draft.pts.v[(i + 1) % n].pos);
         bool h1_hi = (ce->hover.kind == editor_curve_hit_handle &&
-                      ce->hover.seg_ix == i && ce->hover.handle_ix == 1) ||
+                      ce->hover.seg.ix == i && ce->hover.handle_ix == 1) ||
                      (ce->active.kind == editor_curve_hit_handle &&
-                      ce->active.seg_ix == i && ce->active.handle_ix == 1);
+                      ce->active.seg.ix == i && ce->active.handle_ix == 1);
         editor_curve_draw_handle(base, base + 2, p0, editor_world_to_screen(seg->c1), h1_hi);
 
         if (seg->kind == map_seg_quad) {
@@ -289,9 +289,9 @@ static void editor_curve_render_handles(
         }
         else {
             bool h2_hi = (ce->hover.kind == editor_curve_hit_handle &&
-                          ce->hover.seg_ix == i && ce->hover.handle_ix == 2) ||
+                          ce->hover.seg.ix == i && ce->hover.handle_ix == 2) ||
                          (ce->active.kind == editor_curve_hit_handle &&
-                          ce->active.seg_ix == i && ce->active.handle_ix == 2);
+                          ce->active.seg.ix == i && ce->active.handle_ix == 2);
             editor_curve_draw_handle(base, base + 2, p1, editor_world_to_screen(seg->c2), h2_hi);
         }
     }
@@ -335,10 +335,10 @@ static bool editor_curve_edge_is_focused(
         const struct editor_curve_edit *ce, uint32_t seg_ix)
 {
     if ((ce->hover.kind == editor_curve_hit_mid || ce->hover.kind == editor_curve_hit_edge) &&
-        ce->hover.seg_ix == seg_ix)
+        ce->hover.seg.ix == seg_ix)
         return true;
     if ((ce->active.kind == editor_curve_hit_mid || ce->active.kind == editor_curve_hit_edge) &&
-        ce->active.seg_ix == seg_ix)
+        ce->active.seg.ix == seg_ix)
         return true;
     return false;
 }
@@ -370,8 +370,8 @@ static void editor_curve_render_midpoints(
             continue;
         }
         struct pos mp = editor_world_to_screen(smp.pos);
-        bool hi = (ce->hover.kind == editor_curve_hit_mid && ce->hover.seg_ix == i) ||
-                  (ce->active.kind == editor_curve_hit_mid && ce->active.seg_ix == i);
+        bool hi = (ce->hover.kind == editor_curve_hit_mid && ce->hover.seg.ix == i) ||
+                  (ce->active.kind == editor_curve_hit_mid && ce->active.seg.ix == i);
         const struct editor_mid_state *st = hi ? &ms->hover : (focused ? &ms->focused : &ms->idle);
         if (st->halo.half > 0) {
             unit halo = st->halo.half;
@@ -443,7 +443,7 @@ static void editor_curve_render_verts_and_snap(
 
     bool show_snap = (ce->mode == editor_curve_draw) ||
         (ce->mode == editor_curve_edit && ce->drag.active && ce->active.kind == editor_curve_hit_vert);
-    if (show_snap) editor_curve_draw_snap_pt(base + 2, ce->hover_snap);
+    if (show_snap) editor_curve_draw_snap_pt(base + 2, ce->snap);
 }
 
 void editor_curve_render(

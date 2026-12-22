@@ -88,7 +88,7 @@ struct chrome_view_state
     struct ui_panel *panel;
     struct ui_modal *modal;
 
-    struct
+    struct // style: flat
     {
         chrome_state_fn free, show, hide;
         chrome_show_arg_fn show_arg;

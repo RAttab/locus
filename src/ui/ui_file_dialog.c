@@ -353,8 +353,8 @@ static void ui_file_dialog_enter_dir(struct ui_file_dialog *fd, struct str dir)
 
 static void ui_file_dialog_complete(struct ui_file_dialog *fd, struct str path)
 {
-    path_normalize(&fd->result_path, path);
-    fd->result = ui_dialog_ok;
+    path_normalize(&fd->result.path, path);
+    fd->result.code = ui_dialog_ok;
     ui_modal_close(&fd->modal);
 }
 
@@ -454,7 +454,7 @@ void ui_file_dialog_free(struct ui_file_dialog *fd)
 
     strbuf_free(&fd->init_dir);
     strbuf_free(&fd->cwd);
-    strbuf_free(&fd->result_path);
+    strbuf_free(&fd->result.path);
     strbuf_free(&fd->pending_path);
     strbuf_free(&fd->overwrite.msg);
 
@@ -477,8 +477,8 @@ void ui_file_dialog_open(
 
     ui_file_dialog_close_suboverlays(fd);
 
-    fd->result = ui_dialog_none;
-    strbuf_clear(&fd->result_path);
+    fd->result.code = ui_dialog_none;
+    strbuf_clear(&fd->result.path);
     ui_file_dialog_set_mkdir(fd, false);
 
     struct str dir_s = make_str_cstr(dir);
@@ -504,8 +504,8 @@ void ui_file_dialog_close(struct ui_file_dialog *fd)
 {
     assert(fd);
     ui_file_dialog_close_suboverlays(fd);
-    fd->result = ui_dialog_none;
-    strbuf_clear(&fd->result_path);
+    fd->result.code = ui_dialog_none;
+    strbuf_clear(&fd->result.path);
     ui_modal_close(&fd->modal);
 }
 
@@ -518,7 +518,7 @@ bool ui_file_dialog_is_open(const struct ui_file_dialog *fd)
 struct str ui_file_dialog_path(const struct ui_file_dialog *fd)
 {
     assert(fd);
-    return strbuf_str(&fd->result_path);
+    return strbuf_str(&fd->result.path);
 }
 
 struct rect ui_file_dialog_rect(const struct ui_file_dialog *fd)

@@ -91,7 +91,7 @@ struct ui_node
     {
         struct ui_len w, h;
         enum ui_align align;
-        unit gap, gap_y;
+        struct { unit x, y; } gap;
         struct dim pad;
         struct rgba bg, border;
         float radius;

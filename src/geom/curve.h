@@ -28,16 +28,19 @@ void curve_ellipse(
         pt_arr *out, struct pt center, double rx, double ry, double angle, double tol);
 
 // Exact splitters at arbitrary t in (0, 1) for interactive mid-curve editing.
+struct curve_bulge_parts { struct pt mid; double a, b; };
+struct curve_quad_parts { struct pt a1, mid, b1; };
+struct curve_cubic_parts { struct pt a1, a2, mid, b1, b2; };
+
 void curve_bulge_split(
         struct pt p0, struct pt p1, double bulge, double t,
-        struct pt *out_mid, double *out_bulge_a, double *out_bulge_b);
+        struct curve_bulge_parts *out);
 void curve_quad_split(
         struct pt p0, struct pt p1, struct pt p2, double t,
-        struct pt *out_a1, struct pt *out_mid, struct pt *out_b1);
+        struct curve_quad_parts *out);
 void curve_cubic_split(
         struct pt p0, struct pt c1, struct pt c2, struct pt p3, double t,
-        struct pt *out_a1, struct pt *out_a2, struct pt *out_mid,
-        struct pt *out_b1, struct pt *out_b2);
+        struct curve_cubic_parts *out);
 
 // Computes quadratic off-curve control P1 from an on-curve midpoint drag B(0.5) = mid.
 static inline struct pt curve_quad_from_midpoint(

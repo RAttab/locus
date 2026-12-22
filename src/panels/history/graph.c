@@ -317,7 +317,7 @@ static void panels_hist_graph_render(struct panels_history *hi)
             bool hover = (i == hi->graph.hover_row);
             struct rgba rbg = row->is_current
                 ? (hover ? ui_st.select.hover : ui_st.select.bg)
-                : (hover ? ui_st.bg.ctrl_hover : rgba_nil());
+                : (hover ? ui_st.bg.ctrl.hover : rgba_nil());
             if (!rgba_is_nil(rbg)) {
                 render_rect(layer_row, row_r, (struct render_rect_opts) {
                     .fill = rbg, .radius = ui_radius_row,

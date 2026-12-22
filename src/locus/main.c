@@ -33,9 +33,8 @@ struct args
     uint32_t dpi;
     const char *script;
     const char *eval;
-    const char *shot;
     const char *assets_dir;
-    const char *shot_dir;
+    struct { const char *path, *dir; } shot;
 };
 
 
@@ -177,13 +176,13 @@ static struct args parse_args(int argc, char *const argv[])
         }
         case 'o': {
             if (!optarg || !optarg[0]) usage(1, "empty --shot path");
-            args.shot = optarg;
+            args.shot.path = optarg;
             args.headless = true;
             break;
         }
         case cli_opt_shot_dir: {
             if (!optarg || !optarg[0]) usage(1, "empty --shot-dir path");
-            args.shot_dir = optarg;
+            args.shot.dir = optarg;
             args.headless = true;
             break;
         }
@@ -237,7 +236,7 @@ static int run_headless(const struct args *args)
 
     struct chrome_script_opts script_opts = {
         .default_dpi = args->dpi,
-        .shot_dir = args->shot_dir ? make_str_cstr(args->shot_dir) : str_nil(),
+        .shot_dir = args->shot.dir ? make_str_cstr(args->shot.dir) : str_nil(),
     };
 
     constexpr size_t eval_max = 1024 * 1024;
@@ -252,12 +251,12 @@ static int run_headless(const struct args *args)
         else ok = chrome_script_run_mem_opts("<eval>", args->eval, eval_len, script_opts);
     }
 
-    if (ok && args->shot) {
+    if (ok && args->shot.path) {
         engine_step();
         chrome_drain_assets();
         locus_cleanup(image_free) struct image img = engine_capture();
         ok = !image_is_nil(img) && image_save_opts(
-                &img, make_str_cstr(args->shot), (struct image_opts) { .dpi = args->dpi });
+                &img, make_str_cstr(args->shot.path), (struct image_opts) { .dpi = args->dpi });
     }
 
     locus_chrome_close();

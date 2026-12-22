@@ -72,8 +72,7 @@ struct panels_assets_filter_sec
     strbuf_arr relevant;
     struct strbuf search_last;
     unit scroll_saved;
-    unit list_h;
-    bool list_filtered;
+    struct { unit h; bool filtered; } list;
     struct { bool fav, selected, relevant; } only;
     bool last_open;
     struct { ui_node split, list; } node;
@@ -115,8 +114,7 @@ struct panels_assets
     struct assets_query_res res;
     struct strbuf search_last;
 
-    struct panels_assets_filter_sec packs;
-    struct panels_assets_filter_sec tags_f;
+    struct { struct panels_assets_filter_sec packs, tags; } filter;
 
     uint32_t last_gen;
     uint32_t viewport_gen;
@@ -144,13 +142,12 @@ struct panels_assets
             struct ui_label target, sub;
             struct ui_button cancel, apply;
         } pick;
-        struct ui_input search;
-        struct ui_button search_clear, rescan, libs_btn;
+        struct { struct ui_input input; struct ui_button clear; } search;
+        struct ui_button rescan;
         struct ui_button kinds[array_len(panels_assets_kind_btns)];
         struct ui_button fav_only, color_only, wide_tiles;
         struct ui_slider fuzzy, tile_sz;
-        struct panels_assets_filter_ui packs;
-        struct panels_assets_filter_ui tags_f;
+        struct { struct panels_assets_filter_ui packs, tags; } filter;
         struct
         {
             struct ui_progress prog;
@@ -169,11 +166,13 @@ struct panels_assets
 
         struct
         {
+            struct ui_button btn;
             struct ui_modal modal;
             struct ui_file_dialog *folder_dlg;
-            struct ui_label cache_info, status;
+            struct { struct ui_label info; struct ui_button clear; } cache;
+            struct ui_label status;
             struct ui_dropdown kind_dd;
-            struct ui_button add, remove, cache_clear, rescan, close;
+            struct ui_button add, remove, rescan, close;
             struct ui_input pack_filter;
             struct ui_table roots, packs;
             struct ui_progress prog;
@@ -193,9 +192,12 @@ struct panels_assets
         struct dim art_dim;
         struct assets_tex tex;
         struct assets_tex end_cap_tex;
-        asset_id meta_id;
-        uint32_t meta_gen;
-        struct panels_assets_preview_meta meta;
+        struct
+        {
+            asset_id id;
+            uint32_t gen;
+            struct panels_assets_preview_meta data;
+        } meta;
     } preview;
 
     struct
@@ -302,12 +304,12 @@ static void panels_assets_init_filter_ui(
         .title = sp->title,
         .is_packs = sp->is_packs,
         .ci = sp->ci,
-        .list_h = panels_assets_filter_list_h,
+        .list = { .h = panels_assets_filter_list_h },
         .node = { .split = ui_node_nil, .list = ui_node_nil },
     };
     ui->split = ui_splitter(
             .dir = ui_dir_col,
-            .target = &sec->list_h,
+            .target = &sec->list.h,
             .min = panels_assets_filter_list_min_h,
             .max = panels_assets_filter_list_max_h,
             .reset_val = panels_assets_filter_list_h,
@@ -384,18 +386,18 @@ static void panels_assets_init_widgets(struct panels_assets *ax, struct ui_panel
             .id = "assets_pick_apply",
             .tooltip = "Apply previewed asset",
             .cmd = chrome_cmd_pick_apply);
-    ax->ui.search = ui_input(
+    ax->ui.search.input = ui_input(
             .placeholder = "Search (#tag, @pack, -exclude)",
             .id = "assets_search",
             .tooltip = "Filter assets (Ctrl+F)");
-    ax->ui.search_clear = ui_button(
+    ax->ui.search.clear = ui_button(
             .icon = icon_close, .id = "assets_search_clear",
             .tooltip = "Clear search");
-    ui_widget_disabled(&ax->ui.search_clear, true);
+    ui_widget_disabled(&ax->ui.search.clear, true);
     ax->ui.rescan = ui_button(
             .icon = icon_refresh, .id = "assets_rescan",
             .tooltip = "Rescan asset libraries", .cmd = chrome_cmd_assets_rescan);
-    ax->ui.libs_btn = ui_button(
+    ax->ui.libs.btn = ui_button(
             .icon = icon_settings, .id = "assets_libs",
             .tooltip = "Libraries & Packs", .cmd = chrome_cmd_assets_libraries);
 
@@ -428,8 +430,8 @@ static void panels_assets_init_widgets(struct panels_assets *ax, struct ui_panel
             .id = "assets_wide",
             .tooltip = "Strip view (full-width rows for paths & walls)");
 
-    panels_assets_init_filter_ui(&ax->packs, &ax->ui.packs, &panels_assets_packs_spec);
-    panels_assets_init_filter_ui(&ax->tags_f, &ax->ui.tags_f, &panels_assets_tags_spec);
+    panels_assets_init_filter_ui(&ax->filter.packs, &ax->ui.filter.packs, &panels_assets_packs_spec);
+    panels_assets_init_filter_ui(&ax->filter.tags, &ax->ui.filter.tags, &panels_assets_tags_spec);
 
     ax->ui.scan.prog = ui_progress(.id = "assets_scan_prog");
     ax->ui.scan.lbl = ui_label(
@@ -453,7 +455,7 @@ static void panels_assets_build_filter_sec(
             ui_item(&ui->relevant);
             ui_item(&ui->clear);
         }
-        sec->node.list = ui_item(&ui->list, .w = ui_grow(1), .h = ui_px(sec->list_h));
+        sec->node.list = ui_item(&ui->list, .w = ui_grow(1), .h = ui_px(sec->list.h));
     }
 }
 
@@ -464,7 +466,7 @@ static void panels_assets_build_layout(struct panels_assets *ax)
             ui_col(.w = ui_grow(1), .gap = 0, .hidden = true, .handle = &ax->node.pick_banner) {
                 ui_row(.gap = ui_gap_sm, .w = ui_grow(1), .align = ui_align_center,
                        .pad = make_dim(ui_pad_ctrl.w, ui_gap_md),
-                       .bg = ui_st.pick.bg, .border = ui_st.pick.border_muted,
+                       .bg = ui_st.pick.bg, .border = ui_st.pick.border.muted,
                        .radius = ui_radius_ctrl)
                 {
                     ui_col(.w = ui_grow(1), .gap = 0) {
@@ -477,10 +479,10 @@ static void panels_assets_build_layout(struct panels_assets *ax)
                 ui_rule(.pad = ui_gap_md);
             }
             ui_row(.gap = ui_gap_xs, .w = ui_grow(1), .align = ui_align_center) {
-                ui_item(&ax->ui.search, .w = ui_grow(1));
-                ui_item(&ax->ui.search_clear);
+                ui_item(&ax->ui.search.input, .w = ui_grow(1));
+                ui_item(&ax->ui.search.clear);
                 ui_item(&ax->ui.rescan);
-                ui_item(&ax->ui.libs_btn);
+                ui_item(&ax->ui.libs.btn);
             }
             ui_row(.gap = ui_gap_xs, .w = ui_grow(1), .align = ui_align_center) {
                 for (size_t i = 0; i < array_len(panels_assets_kind_btns); ++i)
@@ -500,11 +502,11 @@ static void panels_assets_build_layout(struct panels_assets *ax)
                 ui_item(&ax->ui.scan.lbl);
             }
             ui_item(&ax->ui.grid, .w = ui_grow(1), .h = ui_grow(1));
-            panels_assets_build_filter_sec(&ax->tags_f, &ax->ui.tags_f);
-            panels_assets_build_filter_sec(&ax->packs, &ax->ui.packs);
+            panels_assets_build_filter_sec(&ax->filter.tags, &ax->ui.filter.tags);
+            panels_assets_build_filter_sec(&ax->filter.packs, &ax->ui.filter.packs);
             ui_item(&ax->ui.summary, .w = ui_grow(1));
         }
     }
-    ui_node_visible(&ax->ui.panel->layout, ax->tags_f.node.split, false);
-    ui_node_visible(&ax->ui.panel->layout, ax->packs.node.split, false);
+    ui_node_visible(&ax->ui.panel->layout, ax->filter.tags.node.split, false);
+    ui_node_visible(&ax->ui.panel->layout, ax->filter.packs.node.split, false);
 }

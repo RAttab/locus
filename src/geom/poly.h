@@ -86,7 +86,7 @@ bool poly_contains(const struct poly *, struct pt);
 
 // Strokes all resolved outer (CW) & hole (CCW) rings as closed loops into out.
 void poly_extrude_rings(
-        const struct poly *, struct mesh *out, struct path_extrude_opts);
+        const struct poly *, struct path_extrude_opts, struct mesh *out);
 
 // Clears out and triangulates all outer/island components with holes.
 // Returns true iff at least one valid triangle was produced.

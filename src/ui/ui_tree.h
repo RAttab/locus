@@ -28,11 +28,14 @@ struct ui_tree_node
     uint8_t depth;
     struct
     {
-        enum icon_id id;
-        bool clickable;
-        bool muted;
+        struct
+        {
+            enum icon_id id;
+            bool clickable;
+            bool muted;
+        } left;
+        enum icon_id right;
     } icon;
-    enum icon_id icon_right;
     struct
     {
         enum icon_id id;
@@ -72,7 +75,6 @@ struct ui_tree
     struct ui_widget w;
     const struct ui_tree_style *s;
     unit row_h;
-    bool multi_select;
 
     struct ui_scroll scroll;
     arr(struct ui_tree_node) nodes;
@@ -81,7 +83,8 @@ struct ui_tree
     struct { uint64_t user; enum ev_mods mods; } click;
     uint64_t icon_id;
     bool activated;
-    struct hset *open, *path, *multi_sel;
+    struct hset *open, *path;
+    struct { bool enabled; struct hset *set; } multi;
 };
 
 static_assert(offsetof(struct ui_tree, w) == 0);

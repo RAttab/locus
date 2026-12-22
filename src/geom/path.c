@@ -339,8 +339,8 @@ static struct path_extrude_opts path_norm_opts(struct path_extrude_opts opts)
 // Maps stroke alignment into signed offsets along +n_left (left, v=0, edge=-1)
 // and -n_left (right, v=1, edge=+1), plus centerline pivot (center.v, center.edge).
 static void path_init_ctx(
-        struct path_extrude_ctx *ctx, struct mesh *out,
-        bool closed, struct path_extrude_opts opts)
+        struct path_extrude_ctx *ctx, bool closed,
+        struct path_extrude_opts opts, struct mesh *out)
 {
     *ctx = (struct path_extrude_ctx) {
         .out = out,
@@ -575,7 +575,7 @@ static void path_join_emit_draw(
 // Rolls back out atomically on vertex-budget or non-finite overflow.
 static void path_extrude_ring_append(
         const struct pt *pts, size_t len, bool closed,
-        struct mesh *out, struct path_extrude_opts opts)
+        struct path_extrude_opts opts, struct mesh *out)
 {
     if (!out || !pts || !len || !f64_is_pos(opts.width)) return;
     if (!geom_pts_finite(pts, len)) return;
@@ -598,7 +598,7 @@ static void path_extrude_ring_append(
     size_t base_elems = out->elems.len;
 
     struct path_extrude_ctx ctx = {0};
-    path_init_ctx(&ctx, out, closed, opts);
+    path_init_ctx(&ctx, closed, opts, out);
 
     if (clean.len == 1) {
         if (!closed) path_extrude_single(&ctx, clean.v[0]);
@@ -656,7 +656,7 @@ static void path_extrude_ring_append(
 }
 
 void path_extrude(
-        const struct path *path, struct mesh *out, struct path_extrude_opts opts)
+        const struct path *path, struct path_extrude_opts opts, struct mesh *out)
 {
     if (opts.diag) {
         opts.diag->worst = path_limit_ok;
@@ -666,5 +666,5 @@ void path_extrude(
     if (!out) return;
     mesh_clear(out);
     if (!path || !path->pts.len) return;
-    path_extrude_ring_append(path->pts.v, path->pts.len, path->closed, out, opts);
+    path_extrude_ring_append(path->pts.v, path->pts.len, path->closed, opts, out);
 }

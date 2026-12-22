@@ -103,7 +103,8 @@ static void panels_prefs_update_preset_summary(struct panels_prefs *pr)
 {
     struct map_grid g = {0};
     const char *err = nullptr;
-    if (panels_grid_form_read_preset(&pr->form, nullptr, &g, &err)) {
+    if (panels_grid_form_read_preset(
+            &pr->form, (struct panels_grid_form_out) { .grid = &g, .err = &err })) {
         pr->ui.presets.summary.s = &ui_st.label.mono_sm;
         panels_grid_form_fmt_summary(
                 &g, pr->form.mode, pr->form.paper.unit, ui_set(&pr->ui.presets.summary));
@@ -277,7 +278,8 @@ static void panels_prefs_event_preset_fields(struct panels_prefs *pr)
     if (fev & panels_grid_ev_changed) pr->save_err = nullptr;
 
     struct map_preset_def cur = {0};
-    if (panels_grid_form_read_preset(&pr->form, &cur, nullptr, nullptr) &&
+    if (panels_grid_form_read_preset(
+                &pr->form, (struct panels_grid_form_out) { .preset = &cur }) &&
         !map_preset_def_eq(&cur, u))
     {
         cur.name = u->name;
@@ -320,7 +322,8 @@ static const char *panels_prefs_validate_presets(struct panels_prefs *pr)
 {
     if (panels_prefs_selected_user(pr)) {
         const char *ferr = nullptr;
-        if (!panels_grid_form_read_preset(&pr->form, nullptr, nullptr, &ferr))
+        if (!panels_grid_form_read_preset(
+                &pr->form, (struct panels_grid_form_out) { .err = &ferr }))
             return ferr ? ferr : "Invalid preset settings";
     }
 

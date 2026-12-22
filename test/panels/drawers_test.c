@@ -359,12 +359,12 @@ static void t_drawers_scene_levels_and_layers(void)
     drawers_click_pos(make_pos(eye_x, eye_y));
     expect_eq(lvl->active_layer, added_lyr);
     expect_eq(map_layer_c(m, other_lyr, nullptr)->visible, (bool) !other_vis0);
-    expect_eq(tree->nodes.v[target_row].icon.id, other_vis0 ? icon_eye_off : icon_eye);
-    expect_eq(tree->nodes.v[target_row].icon.muted, other_vis0);
+    expect_eq(tree->nodes.v[target_row].icon.left.id, other_vis0 ? icon_eye_off : icon_eye);
+    expect_eq(tree->nodes.v[target_row].icon.left.muted, other_vis0);
     drawers_click_pos(make_pos(eye_x, eye_y));
     expect_eq(lvl->active_layer, added_lyr);
     expect_eq(map_layer_c(m, other_lyr, nullptr)->visible, other_vis0);
-    expect_eq(tree->nodes.v[target_row].icon.id, other_vis0 ? icon_eye : icon_eye_off);
+    expect_eq(tree->nodes.v[target_row].icon.left.id, other_vis0 ? icon_eye : icon_eye_off);
 
     panels_test_click_elem(test_loc_here(), chrome_view_scene, "scene_lyr_del");
     expect_eq(lvl->layers.len, lyr_n0);

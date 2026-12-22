@@ -23,7 +23,7 @@ struct json_parser
     struct json_doc *doc;
     const char *it, *end;
     size_t row, col;
-    uint32_t key_off, key_len;
+    struct { uint32_t off, len; } key;
     bool has_key;
     json_node_t stack[json_depth_max];
     size_t depth;
@@ -100,8 +100,8 @@ static json_node_t json_node_new(struct json_parser *p, enum json_type type)
     struct json_val *parent = &p->doc->nodes.v[p->stack[p->depth - 1]];
     if (parent->type == json_obj) {
         assert(p->has_key);
-        v->key_off = p->key_off;
-        v->key_len = p->key_len;
+        v->key.off = p->key.off;
+        v->key.len = p->key.len;
         p->has_key = false;
     }
     if (parent->first == json_node_nil) parent->first = id;
@@ -308,7 +308,7 @@ static bool json_parse_key(struct json_parser *p)
 {
     json_skip_ws(p);
     if (json_peek(p) != '"') return json_fail(p, p->row, p->col, "expected object key");
-    if (!json_parse_str_raw(p, &p->key_off, &p->key_len)) return false;
+    if (!json_parse_str_raw(p, &p->key.off, &p->key.len)) return false;
 
     json_skip_ws(p);
     if (json_peek(p) != ':') return json_fail(p, p->row, p->col, "expected ':'");

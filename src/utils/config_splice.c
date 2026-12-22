@@ -109,8 +109,8 @@ static size_t config_splice_skip_eol(struct str src, size_t pos, size_t limit)
 }
 
 static void config_splice_adjust_removed_span(
-        struct str src, size_t cursor, struct strbuf *out,
-        size_t *start_io, size_t *end_io, size_t limit)
+        struct str src, size_t cursor, size_t limit,
+        size_t *start_io, size_t *end_io, struct strbuf *out)
 {
     size_t ls = *start_io;
     while (ls > cursor && config_splice_is_hspace(src.str[ls - 1]))
@@ -175,7 +175,7 @@ static void config_splice_emit(
         }
 
         size_t limit = (i + 1 < n_spans) ? spans[i + 1].start : src.len;
-        config_splice_adjust_removed_span(src, cursor, out, &s, &e, limit);
+        config_splice_adjust_removed_span(src, cursor, limit, &s, &e, out);
         if (s > cursor) strbuf_append(out, str_slice(src, cursor, s));
         cursor = e;
     }

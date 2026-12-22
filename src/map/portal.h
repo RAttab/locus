@@ -29,11 +29,10 @@ struct map_portal
     struct map_asset_ref asset;
 
     struct {
-        map_id id;       // map_id_nil -> freestanding; else wall (or future area) id
-        uint32_t ring;   // 0 for standalone walls; ring index for future Areas
-        uint32_t seg_ix; // Host curve logical segment index
-        double seg_t;    // Normalized [0, 1] along host segment
-        double offset;   // Lateral offset along host wall normal [cells], default 0.0
+        map_id id;              // map_id_nil -> freestanding; else wall (or future area) id
+        uint32_t ring;          // 0 for standalone walls; ring index for future Areas
+        struct map_seg_pos seg; // Host curve logical segment index and normalized [0, 1] t
+        double offset;          // Lateral offset along host wall normal [cells], default 0.0
     } host;
 
     struct pt pos; // Freestanding world center (ignored when hosted)

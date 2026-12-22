@@ -73,9 +73,9 @@ texture LRU caches (depends on `common`, `utils`, and `engine`).
   full section bounds, alignment, and `payload_hash` validation (`assets_idx_open_mem()`
   mirrors from aligned `owned` memory).
 - Builds in-memory acceleration structures on open: `by_id` (`asset_id ->
-  entry_ix + 1`), `pack_by_id`, lowercase `tag_by_name`, inverted CSR
-  `tag_index.{ranges,postings}`, and overlaid `struct bits pack_disabled`
-  flags (never mutating mapped bytes).
+  entry_ix + 1`), `pack_idx.{by_id,disabled}` (overlaid `struct bits` flags,
+  never mutating mapped bytes), and `tag_idx.{by_name,ranges,postings}`
+  (lowercase tag hash + inverted CSR index).
 
 ### 4. Config Persistence & Ranked Search (`cfg.{h,c}`, `cfg_ui.c`, `query.c`)
 - `~/.locus/assets.cfg` persists `tile_size`, `roots` (preserving the implicit
@@ -91,7 +91,7 @@ texture LRU caches (depends on `common`, `utils`, and `engine`).
   `asset_flag_wall_end` companions while keeping `assets_db_info()` and
   `assets_db_links()` unfiltered), multi-tag union (OR) filters (`opts.tag`
   and/or `opts.tags` / `opts.tags_len`), plus whitespace-separated `-exclude`,
-  `#tag`, `@pack`, and plain tokens, seeding candidates from CSR `tag_index.postings`
+  `#tag`, `@pack`, and plain tokens, seeding candidates from CSR `tag_idx.postings`
   when any tag filter is active.
 - `assets_db_matching_packs()` and `assets_db_matching_tags()` run the same
   filter pipeline to return the deduplicated `pack_id`s or catalog + custom user

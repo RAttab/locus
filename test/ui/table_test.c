@@ -56,7 +56,7 @@ static void t_table_add_clear_and_pool(void)
             .sort_col = 0,
             .sort_dir = ui_table_sort_asc);
     expect(t.w.tabbable);
-    expect_eq(t.row_h, ui_st.table.row_h);
+    expect_eq(t.row_h, ui_st.table.row.h);
     expect_eq(t.header_h, ui_st.table.header.h);
     expect_eq(ui_table_sort_col(&t), 0U);
     expect_eq(ui_table_sort_dir(&t), ui_table_sort_asc);

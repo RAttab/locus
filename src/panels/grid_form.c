@@ -133,8 +133,8 @@ static void panels_grid_form_sync_mode_ui(struct panels_grid_form *f)
             ui_node_visible(f->tree, f->node.grid,      !is_print);
             ui_node_visible(f->tree, f->node.print,     is_print);
             ui_node_visible(f->tree, f->node.cell_in,   is_print);
-            ui_node_visible(f->tree, f->node.ppi_grid,  !is_print);
-            ui_node_visible(f->tree, f->node.ppi_print, is_print);
+            ui_node_visible(f->tree, f->node.ppi.grid,  !is_print);
+            ui_node_visible(f->tree, f->node.ppi.print, is_print);
         }
     }
     panels_grid_form_sync_unit_ui(f);
@@ -189,8 +189,7 @@ void panels_grid_form_init(struct panels_grid_form *f, struct panels_grid_form_o
             .grid = ui_node_nil,
             .print = ui_node_nil,
             .cell_in = ui_node_nil,
-            .ppi_grid = ui_node_nil,
-            .ppi_print = ui_node_nil,
+            .ppi = { .grid = ui_node_nil, .print = ui_node_nil },
         },
         .ui = {
             .kind = ui_dropdown(.items = panels_grid_kind_items, .len = array_len(panels_grid_kind_items), .id = "grid_kind"),
@@ -310,13 +309,13 @@ void panels_grid_form_build(
         ui_text("Resolution", .variant = ui_label_small);
         ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
             if (f->opts.has_sizing) {
-                ui_row(.gap = ui_gap_xs, .align = ui_align_center, .handle = &f->node.ppi_grid) {
+                ui_row(.gap = ui_gap_xs, .align = ui_align_center, .handle = &f->node.ppi.grid) {
                     ui_item(&f->ui.ppi.p70);
                     ui_item(&f->ui.ppi.p100);
                     ui_item(&f->ui.ppi.p140);
                 }
             }
-            ui_row(.gap = ui_gap_xs, .align = ui_align_center, .handle = &f->node.ppi_print) {
+            ui_row(.gap = ui_gap_xs, .align = ui_align_center, .handle = &f->node.ppi.print) {
                 ui_item(&f->ui.ppi.p150);
                 ui_item(&f->ui.ppi.p300);
             }
@@ -470,23 +469,21 @@ static bool panels_grid_form_read_print(
 }
 
 bool panels_grid_form_read_preset(
-        struct panels_grid_form *f,
-        struct map_preset_def *out, struct map_grid *grid_out,
-        const char **err_out)
+        struct panels_grid_form *f, struct panels_grid_form_out out)
 {
     assert(f);
-    if (err_out) *err_out = nullptr;
+    if (out.err) *out.err = nullptr;
 
     uint32_t ppi = 0;
     double scale = 0.0;
     if (!ui_input_get_u32(&f->ui.ppi.input, &ppi) ||
         ppi < map_grid_min_ppi || ppi > map_grid_max_ppi)
     {
-        if (err_out) *err_out = "Resolution must be 16..1200";
+        if (out.err) *out.err = "Resolution must be 16..1200";
         return false;
     }
     if (!ui_input_get_f64(&f->ui.cell.scale, &scale) || !f64_is_pos(scale)) {
-        if (err_out) *err_out = "Cell scale must be > 0";
+        if (out.err) *out.err = "Cell scale must be > 0";
         return false;
     }
 
@@ -517,7 +514,7 @@ bool panels_grid_form_read_preset(
         if (!ui_input_get_u32(&f->ui.grid.w, &w) || w < 1 || w > map_grid_max_dim ||
             !ui_input_get_u32(&f->ui.grid.h, &h) || h < 1 || h > map_grid_max_dim)
         {
-            if (err_out) *err_out = "Size must be 1..4096 cells";
+            if (out.err) *out.err = "Size must be 1..4096 cells";
             return false;
         }
         p.w = w;
@@ -527,7 +524,7 @@ bool panels_grid_form_read_preset(
         p.paper.h_in = (double) p.h;
         p.paper.margin_in = 0.0;
     }
-    else if (!panels_grid_form_read_print(f, &p, err_out)) {
+    else if (!panels_grid_form_read_print(f, &p, out.err)) {
         return false;
     }
 
@@ -542,12 +539,12 @@ bool panels_grid_form_read_preset(
 
     uint32_t px_w = 0, px_h = 0;
     if (!map_grid_valid(&g) || !map_grid_pixel_dim(&g, &px_w, &px_h)) {
-        if (err_out) *err_out = "Pixel size exceeds 32768";
+        if (out.err) *out.err = "Pixel size exceeds 32768";
         return false;
     }
 
-    if (out) *out = p;
-    if (grid_out) *grid_out = g;
+    if (out.preset) *out.preset = p;
+    if (out.grid) *out.grid = g;
     return true;
 }
 

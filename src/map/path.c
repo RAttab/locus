@@ -156,7 +156,7 @@ struct bbox map_path_bounds(const struct map_path *p)
 
 bool map_path_build_mesh(
         const struct map_path *p, double tol,
-        struct mesh *out_mesh, struct map_curve_flat *opt_flat)
+        struct mesh *out_mesh, struct map_curve_flat *opt_out_flat)
 {
     if (!p || !out_mesh || !map_path_valid(p)) return false;
     mesh_clear(out_mesh);
@@ -183,15 +183,15 @@ bool map_path_build_mesh(
             .flip_v = p->style.flip,
             .start = map_path_resolve_end(p->style.ends.start, &flat, 0),
             .end = map_path_resolve_end(p->style.ends.end, &flat, last_seg),
-            .diag = opt_flat ? &diag : nullptr,
+            .diag = opt_out_flat ? &diag : nullptr,
         };
-        path_extrude(&poly_path, out_mesh, opts);
-        if (opt_flat) map_curve_flat_merge_diag(&flat, nullptr, &diag);
+        path_extrude(&poly_path, opts, out_mesh);
+        if (opt_out_flat) map_curve_flat_merge_diag(&flat, nullptr, &diag);
     }
 
-    if (opt_flat) {
-        map_curve_flat_free(opt_flat);
-        *opt_flat = flat;
+    if (opt_out_flat) {
+        map_curve_flat_free(opt_out_flat);
+        *opt_out_flat = flat;
         flat = (struct map_curve_flat) {0};
     }
     return true;

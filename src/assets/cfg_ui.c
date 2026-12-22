@@ -170,9 +170,9 @@ static bool assets_cfg_read_ui_profile(struct reader *in, struct assets_cfg *cfg
 
 static bool assets_cfg_read_ui_profiles(struct reader *in, struct assets_cfg *cfg)
 {
-    for (size_t i = 0; i < cfg->ui_profiles.len; ++i)
-        assets_ui_profile_free(&cfg->ui_profiles.v[i]);
-    arr_clear(&cfg->ui_profiles);
+    for (size_t i = 0; i < cfg->profiles.len; ++i)
+        assets_ui_profile_free(&cfg->profiles.v[i]);
+    arr_clear(&cfg->profiles);
 
     struct str key = {0};
     while (reader_next_form(in, &key)) {
@@ -259,12 +259,12 @@ static void assets_cfg_write_ui(struct writer *w, const struct assets_ui_cfg *ui
 static void assets_cfg_write_ui_profiles(
         struct writer *w, const struct assets_cfg *cfg)
 {
-    if (!cfg->ui_profiles.len) return;
+    if (!cfg->profiles.len) return;
 
     writer_open_nl(w);
     writer_sym_cstr(w, "ui-profiles");
-    for (size_t i = 0; i < cfg->ui_profiles.len; ++i) {
-        const struct assets_ui_profile *p = &cfg->ui_profiles.v[i];
+    for (size_t i = 0; i < cfg->profiles.len; ++i) {
+        const struct assets_ui_profile *p = &cfg->profiles.v[i];
         writer_open_nl(w);
         writer_sym_cstr(w, "profile");
         writer_str(w, strbuf_str(&p->context));

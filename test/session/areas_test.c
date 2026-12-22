@@ -44,8 +44,8 @@ static struct map_portal session_test_make_area_portal(
     struct map_portal p = map_portal_default();
     p.host.id = wall_op_id;
     p.host.ring = ring_id;
-    p.host.seg_ix = seg_ix;
-    p.host.seg_t = seg_t;
+    p.host.seg.ix = seg_ix;
+    p.host.seg.t = seg_t;
     if (uri.len) map_asset_ref_set(&p.asset, uri, 64, 32);
     return p;
 }
@@ -149,19 +149,19 @@ static void t_session_areas_crud_and_booleans(void)
     expect(session_area_ring_insert_vert(aid0, ring0, 0, 0.25, &ins_ix));
     expect_eq(ins_ix, 1U);
     expect_eq(map_area_get_c(m, aid0)->rings.v[0].curve.pts.len, 5U);
-    expect_eq(map_portal_get_c(m, hpid)->host.seg_ix, 1U);
-    expect_near(map_portal_get_c(m, hpid)->host.seg_t, 1.0 / 3.0, 1e-9);
+    expect_eq(map_portal_get_c(m, hpid)->host.seg.ix, 1U);
+    expect_near(map_portal_get_c(m, hpid)->host.seg.t, 1.0 / 3.0, 1e-9);
 
     // Delete inserted vertex -> remaps back to (0, 0.5).
     expect(session_area_ring_del_vert(aid0, ring0, ins_ix));
     expect_eq(map_area_get_c(m, aid0)->rings.v[0].curve.pts.len, 4U);
-    expect_eq(map_portal_get_c(m, hpid)->host.seg_ix, 0U);
-    expect_near(map_portal_get_c(m, hpid)->host.seg_t, 0.5, 1e-9);
+    expect_eq(map_portal_get_c(m, hpid)->host.seg.ix, 0U);
+    expect_near(map_portal_get_c(m, hpid)->host.seg.t, 0.5, 1e-9);
     session_undo();
-    expect_eq(map_portal_get_c(m, hpid)->host.seg_ix, 1U);
+    expect_eq(map_portal_get_c(m, hpid)->host.seg.ix, 1U);
     session_undo();
-    expect_eq(map_portal_get_c(m, hpid)->host.seg_ix, 0U);
-    expect_near(map_portal_get_c(m, hpid)->host.seg_t, 0.5, 1e-9);
+    expect_eq(map_portal_get_c(m, hpid)->host.seg.ix, 0U);
+    expect_near(map_portal_get_c(m, hpid)->host.seg.t, 0.5, 1e-9);
 
     // Forbid deleting below 3 verts.
     expect(session_area_ring_del_vert(aid0, ring0, 3));
@@ -867,20 +867,20 @@ static void t_session_areas_regressions(void)
     size_t ins_v = 0;
     expect(session_area_ring_insert_vert(aid, new_rid, 3, 0.5, &ins_v));
     struct map_portal p1_move = map_portal_clone(map_portal_get_c(m, p1_id));
-    p1_move.host.seg_ix = 4;
-    p1_move.host.seg_t = 0.5;
+    p1_move.host.seg.ix = 4;
+    p1_move.host.seg.t = 0.5;
     expect(session_set_portals_props(&p1_id, 1, &p1_move, str_lit("Move Portal Seg"), 0));
     map_portal_free(&p1_move);
-    expect_eq(map_portal_get_c(m, p1_id)->host.seg_ix, 4U);
+    expect_eq(map_portal_get_c(m, p1_id)->host.seg.ix, 4U);
 
     struct map_curve rect4 = {0};
     require(map_area_shape_rect(make_pt(2.0, 2.0), make_pt(10.0, 8.0), &rect4));
     expect(session_set_area_ring_curve(aid, new_rid, &rect4, str_lit("Shrink Segs"), 0));
     map_curve_free(&rect4);
-    expect_lt(map_portal_get_c(m, p1_id)->host.seg_ix, 4U);
+    expect_lt(map_portal_get_c(m, p1_id)->host.seg.ix, 4U);
     expect(map_validate(m));
     session_undo();
-    expect_eq(map_portal_get_c(m, p1_id)->host.seg_ix, 4U);
+    expect_eq(map_portal_get_c(m, p1_id)->host.seg.ix, 4U);
     expect(map_validate(m));
 
     // 5. session_del_layer() with multiple areas and cross-layer moved area_ops.
@@ -1127,14 +1127,14 @@ static void t_session_areas_regressions(void)
         require(ra_id != map_id_nil && rb_id2 != map_id_nil);
 
         expect(session_area_ring_insert_vert(op_aid, op_r2, 0, 0.25, nullptr));
-        uint32_t post_seg = map_portal_get_c(m, ra_id)->host.seg_ix;
-        double post_t = map_portal_get_c(m, ra_id)->host.seg_t;
+        uint32_t post_seg = map_portal_get_c(m, ra_id)->host.seg.ix;
+        double post_t = map_portal_get_c(m, ra_id)->host.seg.t;
         expect_eq(post_seg, 1U);
         require(map_del_entity(m, rb_id2));
         expect(!hist_undo(h, m));
         expect_eq(map_area_ring_find_c(map_area_get_c(m, op_aid), op_r2)->curve.pts.len, 5U);
-        expect_eq(map_portal_get_c(m, ra_id)->host.seg_ix, post_seg);
-        expect_near(map_portal_get_c(m, ra_id)->host.seg_t, post_t, 1e-12);
+        expect_eq(map_portal_get_c(m, ra_id)->host.seg.ix, post_seg);
+        expect_near(map_portal_get_c(m, ra_id)->host.seg.t, post_t, 1e-12);
         expect(map_validate(m));
 
         // 8d. Move entities rollback: move 2 paths, delete 2nd, undo fails & rolls back 1st cleanly.

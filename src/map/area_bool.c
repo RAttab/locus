@@ -791,8 +791,8 @@ static bool map_area_bool_remap_portals(
                 .detached = false,
                 .host = {
                     .ring = p->host.ring,
-                    .seg_ix = p->host.seg_ix,
-                    .seg_t = p->host.seg_t,
+                    .seg.ix = p->host.seg.ix,
+                    .seg.t = p->host.seg.t,
                 },
             }));
             continue;
@@ -809,8 +809,8 @@ static bool map_area_bool_remap_portals(
                 .detached = false,
                 .host = {
                     .ring = best_ring_id,
-                    .seg_ix = best_smp.seg_ix,
-                    .seg_t = best_smp.seg_t,
+                    .seg.ix = best_smp.seg.ix,
+                    .seg.t = best_smp.seg.t,
                 },
             }));
         }

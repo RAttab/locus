@@ -131,7 +131,7 @@ static void mcurve_check_roundtrip(
         double bt = locus_bound(seg_t, 0.0, 1.0);
         if (bt > 0.0 && bt < 1.0) {
             if (fmin(bt, 1.0 - bt) * seg_len > 4.0 * s_ulp) {
-                expect_eq(samp.seg_ix, seg_ix);
+                expect_eq(samp.seg.ix, seg_ix);
                 // seg_to_arc -> eval_arc passes a single cumulative double s, so
                 // an edge of arc length edge_ds and span edge_dt incurs up to
                 // 0.5 * ulp(s) * (edge_dt / edge_ds) quantization error.
@@ -147,17 +147,17 @@ static void mcurve_check_roundtrip(
                 double t_eps = (edge_ds > 0.0)
                     ? (1e-7 + 4.0 * s_ulp * (edge_dt / edge_ds))
                     : (1e-7 + edge_dt);
-                expect_near(samp.seg_t, bt, t_eps);
+                expect_near(samp.seg.t, bt, t_eps);
             }
         }
         else if (bt == 0.0) {
-            expect((samp.seg_ix == seg_ix && fabs(samp.seg_t) <= 1e-9) ||
-                   (seg_ix > 0 && samp.seg_ix == seg_ix - 1 &&
-                    fabs(samp.seg_t - 1.0) <= 1e-9));
+            expect((samp.seg.ix == seg_ix && fabs(samp.seg.t) <= 1e-9) ||
+                   (seg_ix > 0 && samp.seg.ix == seg_ix - 1 &&
+                    fabs(samp.seg.t - 1.0) <= 1e-9));
         }
         else {
-            expect((samp.seg_ix == seg_ix && fabs(samp.seg_t - 1.0) <= 1e-9) ||
-                   (samp.seg_ix == seg_ix + 1 && fabs(samp.seg_t) <= 1e-9));
+            expect((samp.seg.ix == seg_ix && fabs(samp.seg.t - 1.0) <= 1e-9) ||
+                   (samp.seg.ix == seg_ix + 1 && fabs(samp.seg.t) <= 1e-9));
         }
     }
 
@@ -535,8 +535,8 @@ static void t_map_curve_queries(void)
     expect_near(d2, 16.0, 1e-12);
     mcurve_check_pt_near(test_loc_here(), hit.pos, make_pt(6.0, 0.0), 1e-12);
     mcurve_check_pt_near(test_loc_here(), hit.tan, make_pt(1.0, 0.0), 1e-12);
-    expect_eq(hit.seg_ix, 0U);
-    expect_near(hit.seg_t, 0.5, 1e-12);
+    expect_eq(hit.seg.ix, 0U);
+    expect_near(hit.seg.t, 0.5, 1e-12);
 
     // Invalid inputs & clamping.
     double out_s = 0.0;

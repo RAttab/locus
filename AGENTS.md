@@ -94,8 +94,8 @@ make afl-build              # Build AFL++ instrumented test binaries (afl-gcc-fa
 make afl-<mod> CASE=<case>  # Launch afl-fuzz campaign for a fuzz case
 make analyze                # Run gcc -fanalyzer -fsyntax-only across src/ and test/
 make check                  # Full pre-review gate: cmds-check, style-check, all, san, valgrind, and analyze
-make style-check            # Run hard docs/style.md checks across src/ (scripts/check-style.py --hard)
-make style-audit            # Audit changed/new src/ files for struct_grouping, out_params, and hard style rules
+make style-check            # Run all docs/style.md checks across src/ (scripts/check-style.py)
+make style-audit            # Run all docs/style.md checks on changed/new src/ files (--changed)
 make TEST="<mods>" check    # Scoped check for small/localized changes (skips untouched suites)
 make shaders                # Validate GLSL 450 shaders with glslang
 make icons-fetch            # Fetch pinned upstream icon packs into res/icons/upstream/

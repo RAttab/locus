@@ -11,8 +11,7 @@
 struct session_portal_anchor
 {
     map_id id;
-    uint32_t seg_ix;
-    double seg_t;
+    struct map_seg_pos seg;
 };
 typedef arr(struct session_portal_anchor) session_portal_anchor_arr;
 
@@ -45,8 +44,8 @@ static bool session_hist_curve_set(
     for (size_t i = 0; i < portals_len; ++i) {
         struct map_portal *ptl = map_portal_get(m, portals[i].id);
         if (!ptl) return false;
-        ptl->host.seg_ix = portals[i].seg_ix;
-        ptl->host.seg_t = portals[i].seg_t;
+        ptl->host.seg.ix = portals[i].seg.ix;
+        ptl->host.seg.t = portals[i].seg.t;
     }
     return map_entity_sync_spatial(m, id);
 }
@@ -139,7 +138,7 @@ static bool session_remap_wall_portals_closest(
         size_t new_segs = map_curve_seg_count(&c->next);
         bool any_oob = false;
         for (size_t i = 0; i < anchored.len; ++i) {
-            if (anchored.v[i]->host.seg_ix >= new_segs) { any_oob = true; break; }
+            if (anchored.v[i]->host.seg.ix >= new_segs) { any_oob = true; break; }
         }
         if (!any_oob) return true;
     }
@@ -153,11 +152,11 @@ static bool session_remap_wall_portals_closest(
         if (!map_portal_pose_eval(ptl, w, nullptr, &pose)) return false;
 
         arr_push(&c->portals.prev, ((struct session_portal_anchor) {
-            ptl->id, ptl->host.seg_ix, ptl->host.seg_t }));
+            ptl->id, ptl->host.seg }));
         struct map_portal tmp = *ptl;
         map_portal_remap_delete(&tmp, &new_flat, pose.base_center);
         arr_push(&c->portals.next, ((struct session_portal_anchor) {
-            ptl->id, tmp.host.seg_ix, tmp.host.seg_t }));
+            ptl->id, tmp.host.seg }));
     }
     return true;
 }
@@ -267,11 +266,11 @@ bool session_curve_insert_vert(
         for (size_t i = 0; i < anchored.len; ++i) {
             const struct map_portal *ptl = anchored.v[i];
             arr_push(&c->portals.prev, ((struct session_portal_anchor) {
-                ptl->id, ptl->host.seg_ix, ptl->host.seg_t }));
+                ptl->id, ptl->host.seg }));
             struct map_portal tmp = *ptl;
             map_portal_remap_insert(&tmp, seg_ix, seg_t);
             arr_push(&c->portals.next, ((struct session_portal_anchor) {
-                ptl->id, tmp.host.seg_ix, tmp.host.seg_t }));
+                ptl->id, tmp.host.seg }));
         }
     }
 

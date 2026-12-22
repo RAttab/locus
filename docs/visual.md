@@ -54,10 +54,10 @@ renderer ([`res/res.md`](../res/res.md)).
 | `bg.well` | `#121419` | Recessed inputs, sliders, lists, trees, progress tracks |
 | `bg.panel` | `#191C22` | Docked panels, modals, context menus, popovers |
 | `bg.header` | `#1E222A` | Toolbars, panel titlebars, tab strips, status bar |
-| `bg.ctrl` | `#242933` | Idle buttons, dropdown triggers, scrollbar thumb |
-| `bg.ctrl_hover` | `#2D3340` | Hovered buttons, triggers, list/tree rows |
-| `bg.ctrl_pressed` | `#1C2028` | Pressed buttons and active drags |
-| `bg.ctrl_disabled` | `#1D2129` | Disabled interactive controls |
+| `bg.ctrl.base` | `#242933` | Idle buttons, dropdown triggers, scrollbar thumb |
+| `bg.ctrl.hover` | `#2D3340` | Hovered buttons, triggers, list/tree rows |
+| `bg.ctrl.pressed` | `#1C2028` | Pressed buttons and active drags |
+| `bg.ctrl.disabled` | `#1D2129` | Disabled interactive controls |
 | `bg.backdrop` | `#0000008C` | Modal dimming scrim (~55% black) |
 | `border.subtle` | `#242933` | Hairline dividers inside panels and menus |
 | `border.base` | `#2E3440` | Default `1px` border on panels, inputs, buttons |
@@ -84,8 +84,8 @@ renderer ([`res/res.md`](../res/res.md)).
 | `pick.fg` | `#F0B443` | Warm amber ink for live-audition picking subtitles, banner hints, and status bar hints |
 | `pick.bg` | `#332512` | Warm amber tint for picking asset slots, pick banner surface, and selected picking tiles |
 | `pick.hover` | `#402E17` | Hovered picking asset slot / tile fill |
-| `pick.border` | `#E5A028` | `1px` amber border on picking asset slots, Assets drawer (`panel.docked_pick`), selected pick tile (`tile_grid_pick`), and canvas map frame |
-| `pick.border_muted` | `#80581D` | Muted amber hairline framing the Assets pick banner |
+| `pick.border.base` | `#E5A028` | `1px` amber border on picking asset slots, Assets drawer (`panel.docked_pick`), selected pick tile (`tile_grid.pick`), and canvas map frame |
+| `pick.border.muted` | `#80581D` | Muted amber hairline framing the Assets pick banner |
 | `status.ok` | `#4ADE80` | Success indicator |
 | `status.warn` | `#E5A028` | Non-fatal warnings |
 | `status.error` | `#EB6B6B` | Validation errors, destructive menu items (`Delete`) |

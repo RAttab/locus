@@ -240,9 +240,8 @@ static bool session_hist_area_ring_set(struct session_hist_area_ring *c, struct 
         struct map_portal *ptl = map_portal_get(m, anchors->v[i].id);
         if (!ptl) goto fail;
         arr_push(&saved_portals, ((struct session_portal_anchor) {
-            ptl->id, ptl->host.seg_ix, ptl->host.seg_t }));
-        ptl->host.seg_ix = anchors->v[i].seg_ix;
-        ptl->host.seg_t = anchors->v[i].seg_t;
+            ptl->id, ptl->host.seg }));
+        ptl->host.seg = anchors->v[i].seg;
     }
     if (!map_entity_sync_spatial(m, c->area_id)) goto fail;
 
@@ -255,8 +254,8 @@ fail:
     for (size_t i = saved_portals.len; i-- > 0; ) {
         struct map_portal *ptl = map_portal_get(m, saved_portals.v[i].id);
         if (ptl) {
-            ptl->host.seg_ix = saved_portals.v[i].seg_ix;
-            ptl->host.seg_t = saved_portals.v[i].seg_t;
+            ptl->host.seg.ix = saved_portals.v[i].seg.ix;
+            ptl->host.seg.t = saved_portals.v[i].seg.t;
         }
     }
     (void) map_entity_sync_spatial(m, c->area_id);
@@ -343,7 +342,7 @@ static bool session_remap_ring_portals_closest(
         if (only_oob) {
             bool any_oob = false;
             for (size_t i = 0; i < anchored.len; ++i) {
-                if (anchored.v[i]->host.seg_ix >= new_segs) { any_oob = true; break; }
+                if (anchored.v[i]->host.seg.ix >= new_segs) { any_oob = true; break; }
             }
             if (!any_oob) continue;
         }
@@ -362,11 +361,11 @@ static bool session_remap_ring_portals_closest(
             if (!map_portal_pose_eval(ptl, &tmp_wall, &old_flat, &pose)) return false;
 
             arr_push(&c->portals.prev, ((struct session_portal_anchor) {
-                ptl->id, ptl->host.seg_ix, ptl->host.seg_t }));
+                ptl->id, ptl->host.seg }));
             struct map_portal tmp = *ptl;
             map_portal_remap_delete(&tmp, &new_flat, pose.base_center);
             arr_push(&c->portals.next, ((struct session_portal_anchor) {
-                ptl->id, tmp.host.seg_ix, tmp.host.seg_t }));
+                ptl->id, tmp.host.seg }));
         }
     }
     return true;
@@ -387,7 +386,7 @@ static bool session_validate_area_portal_bounds(
         return false;
 
     const struct map_area_ring *ring = map_area_ring_find_c(area, ptl->host.ring);
-    if (!ring || ptl->host.seg_ix >= map_curve_seg_count(&ring->curve))
+    if (!ring || ptl->host.seg.ix >= map_curve_seg_count(&ring->curve))
         return false;
 
     struct map_wall host_tmp = map_area_op_wall_view(op, ring);
@@ -421,8 +420,8 @@ static bool session_area_ring_validate_candidate(
             struct map_portal p = *anchored.v[i];
             size_t ix = session_find_portal_anchor(next_portals, p.id);
             if (ix != SIZE_MAX) {
-                p.host.seg_ix = next_portals->v[ix].seg_ix;
-                p.host.seg_t = next_portals->v[ix].seg_t;
+                p.host.seg.ix = next_portals->v[ix].seg.ix;
+                p.host.seg.t = next_portals->v[ix].seg.t;
             }
             if (!session_validate_area_portal_bounds(&probe, &p))
                 return false;
@@ -490,11 +489,11 @@ bool session_area_ring_insert_vert(
         for (size_t i = 0; i < anchored.len; ++i) {
             const struct map_portal *ptl = anchored.v[i];
             arr_push(&c->portals.prev, ((struct session_portal_anchor) {
-                ptl->id, ptl->host.seg_ix, ptl->host.seg_t }));
+                ptl->id, ptl->host.seg }));
             struct map_portal tmp = *ptl;
             map_portal_remap_insert(&tmp, seg_ix, seg_t);
             arr_push(&c->portals.next, ((struct session_portal_anchor) {
-                ptl->id, tmp.host.seg_ix, tmp.host.seg_t }));
+                ptl->id, tmp.host.seg }));
         }
     }
 
@@ -724,8 +723,8 @@ enum map_area_bool_status session_area_apply_bool(
         else {
             next_p = map_portal_clone(cur_p);
             next_p.host.ring = pm->host.ring;
-            next_p.host.seg_ix = pm->host.seg_ix;
-            next_p.host.seg_t = pm->host.seg_t;
+            next_p.host.seg.ix = pm->host.seg.ix;
+            next_p.host.seg.t = pm->host.seg.t;
         }
         if (!session_validate_area_portal_bounds(&res.next, &next_p)) {
             map_portal_free(&next_p);

@@ -123,7 +123,7 @@ void editor_curve_cancel_drag(struct editor_curve_edit *ce)
     bool was_dragging = ce->drag.active;
     ce->drag.pending = false;
     ce->drag.active = false;
-    ce->hover_snap = (struct editor_snap_pt) {0};
+    ce->snap = (struct editor_snap_pt) {0};
     if (was_dragging && session_initialized())
         session_coalesce_break();
     if (session_initialized() && !editor_curve_sync_entity(ce))
@@ -172,13 +172,13 @@ bool editor_curve_del_selected_vert(struct editor_curve_edit *ce)
     // Pressing Delete/Backspace while hovering, selecting, or dragging a Bezier
     // handle removes the Bezier curve on that segment (straightens it to a line).
     if ((ce->drag.active || ce->drag.pending) && ce->active.kind == editor_curve_hit_handle)
-        return editor_curve_del_handle(ce, ce->active.seg_ix);
+        return editor_curve_del_handle(ce, ce->active.seg.ix);
     if (ce->drag.active || ce->drag.pending) return false;
 
     if (ce->hover.kind == editor_curve_hit_handle)
-        return editor_curve_del_handle(ce, ce->hover.seg_ix);
+        return editor_curve_del_handle(ce, ce->hover.seg.ix);
     if (ce->active.kind == editor_curve_hit_handle)
-        return editor_curve_del_handle(ce, ce->active.seg_ix);
+        return editor_curve_del_handle(ce, ce->active.seg.ix);
 
     size_t v_ix = SIZE_MAX;
     if (ce->active.kind == editor_curve_hit_vert) v_ix = ce->active.vert_ix;
@@ -391,15 +391,15 @@ static void editor_curve_draw_event(
         pt_dist(raw_world, ce->draft.pts.v[0].pos) * ppc <= 10.0)
     {
         ce->draw.close_hover = true;
-        ce->hover_snap = (struct editor_snap_pt) {
+        ce->snap = (struct editor_snap_pt) {
             .world = ce->draft.pts.v[0].pos, .snapped_vert = true,
         };
         ce->draw.cursor_world = ce->draft.pts.v[0].pos;
     }
     else {
         ce->draw.close_hover = false;
-        ce->hover_snap = editor_snap_curve_pt(m, raw_world, map_id_nil, SIZE_MAX, ppc);
-        ce->draw.cursor_world = ce->hover_snap.world;
+        ce->snap = editor_snap_curve_pt(m, raw_world, map_id_nil, SIZE_MAX, ppc);
+        ce->draw.cursor_world = ce->snap.world;
     }
 
     if (ce->draw.pulling) {
@@ -432,7 +432,7 @@ static struct editor_curve_hit editor_curve_hit_handles(
             best_d2 = d1;
             best = (struct editor_curve_hit) {
                 .kind = editor_curve_hit_handle,
-                .seg_ix = (uint32_t) i, .handle_ix = 1, .world = seg->c1,
+                .seg.ix = (uint32_t) i, .handle_ix = 1, .world = seg->c1,
             };
         }
         if (seg->kind == map_seg_cubic) {
@@ -441,7 +441,7 @@ static struct editor_curve_hit editor_curve_hit_handles(
                 best_d2 = d2;
                 best = (struct editor_curve_hit) {
                     .kind = editor_curve_hit_handle,
-                    .seg_ix = (uint32_t) i, .handle_ix = 2, .world = seg->c2,
+                    .seg.ix = (uint32_t) i, .handle_ix = 2, .world = seg->c2,
                 };
             }
         }
@@ -508,7 +508,7 @@ static struct editor_curve_hit editor_curve_hit_mids(
         if (d2 <= best_d2) {
             best_d2 = d2;
             best = (struct editor_curve_hit) {
-                .kind = editor_curve_hit_mid, .seg_ix = (uint32_t) i, .seg_t = 0.5,
+                .kind = editor_curve_hit_mid, .seg.ix = (uint32_t) i, .seg.t = 0.5,
                 .world = smp.pos,
             };
         }
@@ -540,8 +540,8 @@ static struct editor_curve_hit editor_curve_hit_test(
         if (map_curve_closest(&ce->flat, raw_world, &smp, &d2) && sqrt(d2) * ppc <= 6.0) {
             return (struct editor_curve_hit) {
                 .kind = editor_curve_hit_edge,
-                .seg_ix = smp.seg_ix,
-                .seg_t = smp.seg_t,
+                .seg.ix = smp.seg.ix,
+                .seg.t = smp.seg.t,
                 .world = smp.pos,
             };
         }
@@ -633,14 +633,14 @@ static void editor_curve_apply_drag(
         struct editor_curve_edit *ce, const struct map *m, struct pt raw_world, double ppc)
 {
     struct str label = str_lit("Edit Curve");
-    ce->hover_snap = (struct editor_snap_pt) {0};
+    ce->snap = (struct editor_snap_pt) {0};
 
     switch (ce->active.kind)
     {
     case editor_curve_hit_vert: {
         struct editor_snap_pt sp = editor_snap_curve_pt(
                 m, raw_world, ce->entity_id, ce->active.vert_ix, ppc);
-        ce->hover_snap = sp;
+        ce->snap = sp;
         map_curve_move_vert(&ce->draft, ce->active.vert_ix, sp.world);
         label = str_lit("Move Vertex");
         break;
@@ -664,27 +664,27 @@ static void editor_curve_apply_drag(
     }
     case editor_curve_hit_mid: {
         size_t n = ce->draft.pts.len;
-        struct pt p0 = ce->draft.pts.v[ce->active.seg_ix].pos;
-        struct pt p1 = ce->draft.pts.v[(ce->active.seg_ix + 1) % n].pos;
+        struct pt p0 = ce->draft.pts.v[ce->active.seg.ix].pos;
+        struct pt p1 = ce->draft.pts.v[(ce->active.seg.ix + 1) % n].pos;
         struct pt d = pt_sub(p1, p0);
         double len = pt_len(d);
         if (len <= 1e-9) return;
         struct pt n_left = pt_perp_left(pt_scale(d, 1.0 / len));
         double bulge = editor_curve_snap_bulge(
                 m, pt_mid(p0, p1), n_left, len, raw_world, ppc);
-        map_curve_set_bulge(&ce->draft, ce->active.seg_ix, bulge);
+        map_curve_set_bulge(&ce->draft, ce->active.seg.ix, bulge);
         label = str_lit("Bulge Segment");
         break;
     }
     case editor_curve_hit_edge: {
-        map_curve_bend_cubic(&ce->draft, ce->active.seg_ix, ce->active.seg_t, raw_world);
+        map_curve_bend_cubic(&ce->draft, ce->active.seg.ix, ce->active.seg.t, raw_world);
         label = str_lit("Bend Curve");
         break;
     }
     case editor_curve_hit_handle: {
         struct pt pos = editor_curve_snap_handle(
-                &ce->draft, ce->active.seg_ix, ce->active.handle_ix, raw_world);
-        map_curve_move_handle(&ce->draft, ce->active.seg_ix, ce->active.handle_ix, pos, true);
+                &ce->draft, ce->active.seg.ix, ce->active.handle_ix, raw_world);
+        map_curve_move_handle(&ce->draft, ce->active.seg.ix, ce->active.handle_ix, pos, true);
         label = str_lit("Edit Handle");
         break;
     }
@@ -741,9 +741,9 @@ static void editor_curve_edit_dblclick(struct editor_curve_edit *ce)
         break;
     }
     case editor_curve_hit_mid: {
-        map_curve_reset_seg(&ce->draft, ce->hover.seg_ix);
+        map_curve_reset_seg(&ce->draft, ce->hover.seg.ix);
         struct editor_curve_hit next = {
-            .kind = editor_curve_hit_edge, .seg_ix = ce->hover.seg_ix,
+            .kind = editor_curve_hit_edge, .seg.ix = ce->hover.seg.ix,
         };
         (void) editor_curve_commit(ce, str_lit("Straighten Segment"), next, false);
         break;
@@ -751,7 +751,7 @@ static void editor_curve_edit_dblclick(struct editor_curve_edit *ce)
     case editor_curve_hit_edge: {
         size_t new_v = 0;
         if (editor_curve_target_insert(
-                ce, ce->hover.seg_ix, ce->hover.seg_t, &new_v))
+                ce, ce->hover.seg.ix, ce->hover.seg.t, &new_v))
         {
             (void) editor_curve_sync_entity(ce);
             ce->active = (struct editor_curve_hit) {
@@ -837,7 +837,7 @@ static void editor_curve_edit_event(
         if (editor_left_released()) {
             if (ce->drag.active) {
                 ce->drag.active = false;
-                ce->hover_snap = (struct editor_snap_pt) {0};
+                ce->snap = (struct editor_snap_pt) {0};
                 session_coalesce_break();
             }
             ce->drag.pending = false;

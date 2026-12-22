@@ -745,14 +745,10 @@ static void bvh_near_visit_leaf(
 }
 
 bool bvh_query_nearest(
-        const struct bvh *b, struct pt p, double max_dist,
-        bvh_node *out_node, struct bbox *out_box, uint64_t *out_val, double *out_dist2)
+        const struct bvh *b, struct pt p, double max_dist, struct bvh_hit *out)
 {
     assert(b);
-    if (out_node) *out_node = bvh_nil;
-    if (out_box) *out_box = bbox_nil();
-    if (out_val) *out_val = 0;
-    if (out_dist2) *out_dist2 = 0.0;
+    if (out) *out = (struct bvh_hit) { .node = bvh_nil, .box = bbox_nil() };
 
     if (b->root == bvh_nil || !pt_finite(p) || isnan(max_dist)) return false;
 
@@ -787,9 +783,13 @@ bool bvh_query_nearest(
     }
 
     if (!s.found) return false;
-    if (out_node) *out_node = s.best.node;
-    if (out_box) *out_box = s.best.box;
-    if (out_val) *out_val = s.best.val;
-    if (out_dist2) *out_dist2 = s.best.d2;
+    if (out) {
+        *out = (struct bvh_hit) {
+            .node = s.best.node,
+            .box = s.best.box,
+            .val = s.best.val,
+            .dist2 = s.best.d2,
+        };
+    }
     return true;
 }

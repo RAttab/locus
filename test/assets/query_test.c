@@ -111,8 +111,7 @@ static void query_test_build_env(struct query_test_env *env)
             .name = assets_builder_add_str(&b, make_str_cstr(specs[i].name)),
             .rel_path = assets_builder_add_str(&b, make_str_cstr(specs[i].rel)),
             .pack_ix = specs[i].pack_ix,
-            .tag_off = tag_off,
-            .tag_len = tag_len,
+            .tags = { .off = tag_off, .len = tag_len },
             .kind = specs[i].kind,
             .flags = specs[i].flags,
         });
@@ -543,7 +542,7 @@ static void t_query_empty_postings_and_dup_pack_id(void)
     require(assets_idx_open_mem(blob1.str, blob1.len, &cat1));
     expect_eq(cat1.tags.len, 1U);
     expect_eq(cat1.asset_tags.len, 0U);
-    expect_null(cat1.tag_index.postings.v);
+    expect_null(cat1.tag_idx.postings.v);
 
     locus_cleanup(assets_query_res_free) struct assets_query_res res = {0};
     assets_catalog_query(&cat1, nullptr, (struct assets_query_opts) {
@@ -589,7 +588,7 @@ static void t_query_empty_postings_and_dup_pack_id(void)
     require(assets_idx_encode(&b2, &blob2));
     locus_cleanup(assets_catalog_free) struct assets_catalog cat2 = {0};
     require(assets_idx_open_mem(blob2.str, blob2.len, &cat2));
-    expect(cat2.has_dup_packs);
+    expect(cat2.pack_idx.has_dups);
 
     assets_catalog_query(&cat2, nullptr, (struct assets_query_opts) {
         .pack_id = str_lit("dup_pack"),
@@ -608,8 +607,8 @@ static void t_query_empty_postings_and_dup_pack_id(void)
     struct assets_pack_rec *packs_mut = (struct assets_pack_rec *) cat2.packs.v;
     packs_mut[0].entry_count = UINT32_MAX;
     packs_mut[1].entry_count = cat2.entries.len + 1U;
-    bits_grow(&cat2.pack_disabled, cat2.packs.len);
-    bits_set(&cat2.pack_disabled, 1U);
+    bits_grow(&cat2.pack_idx.disabled, cat2.packs.len);
+    bits_set(&cat2.pack_idx.disabled, 1U);
     assets_catalog_query(&cat2, nullptr, (struct assets_query_opts) {0}, &res);
     expect_eq(res.total_active, 1U);
 }

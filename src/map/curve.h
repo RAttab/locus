@@ -68,13 +68,18 @@ struct map_curve_flat
     } limit;
 };
 
+struct map_seg_pos
+{
+    uint32_t ix;
+    double t;
+};
+
 struct map_curve_sample
 {
     struct pt pos;
     struct pt tan;     // Unit forward tangent
     double arc_s;
-    uint32_t seg_ix;
-    double seg_t;
+    struct map_seg_pos seg;
 };
 
 

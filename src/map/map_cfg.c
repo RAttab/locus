@@ -143,7 +143,7 @@ static bool map_cfg_read_shadow_h(struct reader *in, double *out_h)
 }
 
 static bool map_cfg_read_layer(
-        struct reader *in, struct map_layer_def *out, uint32_t *used_slots)
+        struct reader *in, uint32_t *used_slots, struct map_layer_def *out)
 {
     *out = (struct map_layer_def) { .visible = true, .printable = true };
     locus_cleanup(strbuf_free) struct strbuf scratch = {0};
@@ -152,7 +152,7 @@ static bool map_cfg_read_layer(
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("name"))) {
             struct str s = {0};
-            if (!reader_str_view(in, &s, &scratch) || !reader_close(in)) return false;
+            if (!reader_str_view(in, &scratch, &s) || !reader_close(in)) return false;
             if (!s.len || str_has_char(s, '\0')) {
                 reader_err(in, "invalid layer name");
                 return false;
@@ -209,7 +209,7 @@ static bool map_cfg_read_layers_form(
                 return false;
             }
             locus_cleanup(map_layer_def_free) struct map_layer_def def = {0};
-            if (!map_cfg_read_layer(in, &def, &used_slots)) return false;
+            if (!map_cfg_read_layer(in, &used_slots, &def)) return false;
             arr_push(out, def);
             def = (struct map_layer_def) {0};
         }

@@ -32,7 +32,7 @@ static_assert(sizeof(enum json_type) == 1);
 struct json_val
 {
     enum json_type type;
-    uint32_t key_off, key_len; // Non-zero when child of json_obj
+    struct { uint32_t off, len; } key; // Non-zero when child of json_obj
     uint32_t first, last;      // Child range (json_arr / json_obj)
     uint32_t next;             // Next sibling in parent
     uint32_t len;              // Element/member count (arr/obj) or str byte len

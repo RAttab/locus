@@ -108,10 +108,8 @@ static void t_editor_area_curve_edit_and_wall_snap(void)
     require(expect_ne(fop_id, map_id_nil));
 
     // Snap misses when only Floor op exists.
-    map_id snap_id = map_id_nil;
-    uint32_t snap_ring = 0;
-    struct map_curve_sample smp = {0};
-    expect(!editor_find_wall_snap(m, make_pt(12.0, 2.05), 0.5, &snap_id, &snap_ring, &smp));
+    struct editor_wall_snap snap = {0};
+    expect(!editor_find_wall_snap(m, make_pt(12.0, 2.05), 0.5, &snap));
 
     // Add Wall op -> editor_find_wall_snap returns wop_id and rect_ring.
     struct map_area_op wop = map_area_op_default(map_area_op_wall);
@@ -119,15 +117,15 @@ static void t_editor_area_curve_edit_and_wall_snap(void)
     map_area_op_free(&wop);
     require(expect_ne(wop_id, map_id_nil));
 
-    expect(editor_find_wall_snap(m, make_pt(12.0, 2.05), 0.5, &snap_id, &snap_ring, &smp));
-    expect_eq(snap_id, wop_id);
-    expect_eq(snap_ring, rect_ring);
-    expect_near(smp.pos.x, 12.0, 1e-6);
-    expect_near(smp.pos.y, 2.0, 1e-6);
+    expect(editor_find_wall_snap(m, make_pt(12.0, 2.05), 0.5, &snap));
+    expect_eq(snap.wall_id, wop_id);
+    expect_eq(snap.ring_id, rect_ring);
+    expect_near(snap.smp.pos.x, 12.0, 1e-6);
+    expect_near(snap.smp.pos.y, 2.0, 1e-6);
 
     // Locked layer excludes Area Wall op from wall snap.
     expect(session_set_layer_locked(lvl->active_layer, true));
-    expect(!editor_find_wall_snap(m, make_pt(12.0, 2.05), 0.5, &snap_id, &snap_ring, &smp));
+    expect(!editor_find_wall_snap(m, make_pt(12.0, 2.05), 0.5, &snap));
     expect(session_set_layer_locked(lvl->active_layer, false));
 
     // Portal tool places a portal onto the Area Wall op ring.
@@ -284,8 +282,8 @@ static void t_editor_area_headless_render(void)
     struct map_portal ptl = map_portal_default();
     ptl.host.id = wop_id;
     ptl.host.ring = wall_ring;
-    ptl.host.seg_ix = 0;
-    ptl.host.seg_t = 0.5;
+    ptl.host.seg.ix = 0;
+    ptl.host.seg.t = 0.5;
     ptl.cut.enabled = true;
     require(expect_ne(session_add_portal(lvl->active_layer, &ptl), map_id_nil));
     map_portal_free(&ptl);

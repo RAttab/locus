@@ -54,10 +54,10 @@ bool assets_db_info(
         .flags = e->flags,
         .favorite = hset_test(db->cfg.fav.set, e->id),
         .color_override = {
-            .enabled = p->color_enabled != 0,
-            .min_redness = p->color_min_redness,
-            .red_tolerance = p->color_red_tolerance,
-            .min_saturation = p->color_min_saturation,
+            .enabled = p->has_color != 0,
+            .min_redness = p->color.min_redness,
+            .red_tolerance = p->color.red_tolerance,
+            .min_saturation = p->color.min_saturation,
         },
     };
     return true;
@@ -66,7 +66,7 @@ bool assets_db_info(
 static bool assets_entry_has_tag(
         const struct assets_catalog *cat, const struct assets_entry_rec *e, struct str tag)
 {
-    for (uint32_t i = 0; i < e->tag_len; ++i) {
+    for (uint32_t i = 0; i < e->tags.len; ++i) {
         if (str_eq_ci(assets_catalog_entry_tag(cat, e, i), tag)) return true;
     }
     return false;
@@ -74,7 +74,7 @@ static bool assets_entry_has_tag(
 
 static size_t assets_append_user_tags(
         const struct assets_db *db, const struct assets_entry_rec *e, asset_id id,
-        size_t start, struct str *out, size_t cap, bool *user_flags_out)
+        size_t start, struct str *out, size_t cap, bool *out_user_flags)
 {
     struct htable_ret r = htable_get(&db->cfg.user_tags.map, id);
     if (!r.ok) return start;
@@ -86,7 +86,7 @@ static size_t assets_append_user_tags(
         if (assets_entry_has_tag(&db->catalog, e, t)) continue;
         if (total < cap) {
             out[total] = t;
-            if (user_flags_out) user_flags_out[total] = true;
+            if (out_user_flags) out_user_flags[total] = true;
         }
         total++;
     }
@@ -122,7 +122,7 @@ size_t assets_db_user_tags(
 
 size_t assets_db_asset_tags(
         const struct assets_db *db, asset_id id,
-        struct str *out, size_t cap, bool *user_flags_out)
+        struct str *out, size_t cap, bool *out_user_flags)
 {
     assert(db);
     assert(out || !cap);
@@ -130,15 +130,15 @@ size_t assets_db_asset_tags(
     if (!e) return 0;
 
     size_t total = 0;
-    for (uint32_t i = 0; i < e->tag_len; ++i) {
+    for (uint32_t i = 0; i < e->tags.len; ++i) {
         struct str t = assets_catalog_entry_tag(&db->catalog, e, i);
         if (total < cap) {
             out[total] = t;
-            if (user_flags_out) user_flags_out[total] = false;
+            if (out_user_flags) out_user_flags[total] = false;
         }
         total++;
     }
-    return assets_append_user_tags(db, e, id, total, out, cap, user_flags_out);
+    return assets_append_user_tags(db, e, id, total, out, cap, out_user_flags);
 }
 
 size_t assets_db_links(
@@ -149,10 +149,10 @@ size_t assets_db_links(
     const struct assets_entry_rec *e = assets_catalog_find(&db->catalog, id);
     if (!e) return 0;
 
-    size_t copy_n = locus_min((size_t) e->link_len, cap);
+    size_t copy_n = locus_min((size_t) e->links.len, cap);
     if (copy_n)
-        memcpy(out, &db->catalog.links.v[e->link_off], copy_n * sizeof(*out));
-    return e->link_len;
+        memcpy(out, &db->catalog.links.v[e->links.off], copy_n * sizeof(*out));
+    return e->links.len;
 }
 
 size_t assets_db_pack_count(const struct assets_db *db)
@@ -251,8 +251,8 @@ static void assets_make_root_id(
 
 static bool assets_db_persist_cfg(const struct assets_db *db)
 {
-    if (strbuf_empty(&db->cfg_path)) return true;
-    return assets_cfg_save(&db->cfg, strbuf_str(&db->cfg_path));
+    if (strbuf_empty(&db->paths.cfg)) return true;
+    return assets_cfg_save(&db->cfg, strbuf_str(&db->paths.cfg));
 }
 
 static bool assets_db_touch_cfg(struct assets_db *db)

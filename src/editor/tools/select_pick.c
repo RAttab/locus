@@ -271,19 +271,16 @@ static void select_portal_drag_step(
     if (!cur) return;
 
     double snap_r = (ppc > 0.0) ? locus_max(18.0 / ppc, 0.5) : 0.5;
-    map_id wall_id = map_id_nil;
-    uint32_t ring_id = 0;
-    struct map_curve_sample smp = {0};
+    struct editor_wall_snap snap = {0};
     bool snap_wall = !ev_mods_has(ev_mods(), ev_mods_alt) &&
-        editor_find_wall_snap(m, wp, snap_r, &wall_id, &ring_id, &smp);
+        editor_find_wall_snap(m, wp, snap_r, &snap);
 
     struct map_portal next = map_portal_clone(cur);
     if (snap_wall) {
-        next.host.id = wall_id;
-        next.host.ring = ring_id;
-        next.host.seg_ix = smp.seg_ix;
-        next.host.seg_t = smp.seg_t;
-        map_id host_lyr = map_entity_layer_id(m, wall_id);
+        next.host.id = snap.wall_id;
+        next.host.ring = snap.ring_id;
+        next.host.seg = snap.smp.seg;
+        map_id host_lyr = map_entity_layer_id(m, snap.wall_id);
         if (host_lyr != map_id_nil) next.layer_id = host_lyr;
         (void) session_set_portals_props(
                 &st->drag.portal.id, 1, &next, str_lit("Slide Portal"), st->drag.ckey);
@@ -301,8 +298,8 @@ static void select_portal_drag_step(
         }
         next.host.id = map_id_nil;
         next.host.ring = 0;
-        next.host.seg_ix = 0;
-        next.host.seg_t = 0.0;
+        next.host.seg.ix = 0;
+        next.host.seg.t = 0.0;
         next.pos = editor_effective_snap() ? map_grid_snap(&m->grid, wp) : wp;
         next.angle = st->drag.portal.angle;
         (void) session_set_portals_props(
@@ -324,8 +321,8 @@ static bool select_move_unlocked_sel(
 
 static void select_finish_marquee(struct select_tool *st, const struct map *m, struct pos mp)
 {
-    double dx = (double) mp.x - (double) st->drag.start_px.x;
-    double dy = (double) mp.y - (double) st->drag.start_px.y;
+    double dx = (double) mp.x - (double) st->drag.start.px.x;
+    double dy = (double) mp.y - (double) st->drag.start.px.y;
     if ((dx * dx + dy * dy) <= 16.0) {
         if (!st->drag.shift) session_select_clear();
         return;
@@ -334,7 +331,7 @@ static void select_finish_marquee(struct select_tool *st, const struct map *m, s
     const struct map_level *lvl = map_active_level_c(m);
     if (!lvl) return;
 
-    struct pt a = st->drag.start_world;
+    struct pt a = st->drag.start.world;
     struct pt b = st->drag.cur_world;
     struct select_marquee_ctx ctx = {
         .st = st, .m = m, .lvl = lvl,
@@ -369,8 +366,8 @@ static void select_update_drag(
     }
 
     struct pt wp = editor_screen_to_world(mp);
-    double dx = (double) mp.x - (double) st->drag.start_px.x;
-    double dy = (double) mp.y - (double) st->drag.start_px.y;
+    double dx = (double) mp.x - (double) st->drag.start.px.x;
+    double dy = (double) mp.y - (double) st->drag.start.px.y;
     bool moved = (dx * dx + dy * dy) > 16.0;
 
     if (st->drag.kind == select_drag_pending_move && moved)
@@ -378,8 +375,8 @@ static void select_update_drag(
 
     if (st->drag.kind == select_drag_move) {
         struct pt d = editor_effective_snap()
-            ? pt_sub(map_grid_snap(&m->grid, wp), map_grid_snap(&m->grid, st->drag.start_world))
-            : pt_sub(wp, st->drag.start_world);
+            ? pt_sub(map_grid_snap(&m->grid, wp), map_grid_snap(&m->grid, st->drag.start.world))
+            : pt_sub(wp, st->drag.start.world);
         double sdx = d.x - st->drag.applied.x;
         double sdy = d.y - st->drag.applied.y;
         if ((sdx != 0.0 || sdy != 0.0) &&
@@ -543,7 +540,7 @@ static void select_canvas_click(
                 ? map_portal_get_c(m, hit) : nullptr;
             if (ptl && ptl->host.id != map_id_nil) {
                 st->drag.kind = select_drag_portal;
-                st->drag.start_px = mp;
+                st->drag.start.px = mp;
                 st->drag.portal.id = hit;
                 st->drag.portal.angle = ptl->angle;
                 st->drag.ckey = select_next_ckey();
@@ -553,8 +550,8 @@ static void select_canvas_click(
 
             st->drag.kind = select_drag_pending_move;
             st->drag.hit_id = hit;
-            st->drag.start_px = mp;
-            st->drag.start_world = wp;
+            st->drag.start.px = mp;
+            st->drag.start.world = wp;
             st->drag.applied = pt_nil();
             st->drag.ckey = select_next_ckey();
             st->drag.hist = session_hist() ? hist_current(session_hist()) : hist_id_nil;
@@ -562,8 +559,8 @@ static void select_canvas_click(
         }
 
         st->drag.kind = select_drag_marquee;
-        st->drag.start_px = mp;
-        st->drag.start_world = wp;
+        st->drag.start.px = mp;
+        st->drag.start.world = wp;
         st->drag.cur_world = wp;
         st->drag.shift = ev_mods_has(ev->mods, ev_mods_shift);
         st->drag.hist = session_hist() ? hist_current(session_hist()) : hist_id_nil;
@@ -648,7 +645,7 @@ static void select_tool_canvas_render(void *ctx, render_layer base, struct rect 
     if (st->curve.mode == editor_curve_edit) editor_curve_render(&st->curve, base, area);
     if (st->drag.kind != select_drag_marquee) return;
 
-    struct pt a = st->drag.start_world, b = st->drag.cur_world;
+    struct pt a = st->drag.start.world, b = st->drag.cur_world;
     struct pt tl = make_pt(locus_min(a.x, b.x), locus_min(a.y, b.y));
     struct pt br = make_pt(locus_max(a.x, b.x), locus_max(a.y, b.y));
     struct pos s0 = editor_world_to_screen(tl), s1 = editor_world_to_screen(br);

@@ -182,7 +182,7 @@ static void chrome_status_pop_render_level_row(
     bool active = (lvl->id == m->active_level);
 
     struct rgba bg = active ? (hover ? ui_st.select.hover : ui_st.select.bg)
-                            : (hover ? ui_st.bg.ctrl_hover : rgba_nil());
+                            : (hover ? ui_st.bg.ctrl.hover : rgba_nil());
     if (!rgba_is_nil(bg))
         render_rect(layer_bg, row_r, (struct render_rect_opts) { .fill = bg, .radius = ui_radius_row });
 
@@ -210,7 +210,7 @@ static void chrome_status_pop_render_layer_row(
     bool active = (l->id == lvl->active_layer);
 
     struct rgba bg = active ? (hover ? ui_st.select.hover : ui_st.select.bg)
-                            : (hover ? ui_st.bg.ctrl_hover : rgba_nil());
+                            : (hover ? ui_st.bg.ctrl.hover : rgba_nil());
     if (!rgba_is_nil(bg))
         render_rect(layer_bg, row_r, (struct render_rect_opts) { .fill = bg, .radius = ui_radius_row });
 
@@ -238,9 +238,9 @@ static void chrome_status_pop_render_layer_row(
     bool eye_hov = hover && hover_part == chrome_status_part_eye;
     bool lock_hov = hover && hover_part == chrome_status_part_lock;
     if (eye_hov)
-        render_rect(layer_bg, eye_r, (struct render_rect_opts) { .fill = ui_st.bg.ctrl, .radius = ui_radius_row });
+        render_rect(layer_bg, eye_r, (struct render_rect_opts) { .fill = ui_st.bg.ctrl.base, .radius = ui_radius_row });
     if (lock_hov)
-        render_rect(layer_bg, lock_r, (struct render_rect_opts) { .fill = ui_st.bg.ctrl, .radius = ui_radius_row });
+        render_rect(layer_bg, lock_r, (struct render_rect_opts) { .fill = ui_st.bg.ctrl.base, .radius = ui_radius_row });
 
     struct rgba eye_fg = eye_hov ? ui_st.fg.strong
         : (l->visible ? ui_st.fg.base : ui_st.fg.disabled);

@@ -116,7 +116,7 @@ bool assets_db_info(const struct assets_db *, asset_id, struct assets_info *out)
 bool assets_db_has_tag(const struct assets_db *, asset_id, struct str tag);
 size_t assets_db_user_tags(const struct assets_db *, asset_id, struct str *out, size_t cap);
 size_t assets_db_asset_tags(
-        const struct assets_db *, asset_id, struct str *out, size_t cap, bool *user_flags_out);
+        const struct assets_db *, asset_id, struct str *out, size_t cap, bool *out_user_flags);
 size_t assets_db_links(
         const struct assets_db *, asset_id, struct assets_link *out, size_t cap);
 size_t assets_db_pack_count(const struct assets_db *);

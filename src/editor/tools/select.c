@@ -404,8 +404,8 @@ static void *select_tool_init(enum session_tool)
     strbuf_set_cstr(ui_tabs_add(&st->ui.tabs, select_tab_inspector), "Inspector");
     ui_tabs_select(&st->ui.tabs, select_tab_objects);
     st->ui.search = ui_input(.placeholder = "Search objects...", .id = "search", .tooltip = "Search objects (Ctrl+F)");
-    st->ui.sel_all = ui_button(.text = "Select All", .id = "select_all");
-    st->ui.sel_clear = ui_button(.text = "Clear", .id = "select_clear");
+    st->ui.sel.all = ui_button(.text = "Select All", .id = "select_all");
+    st->ui.sel.clear = ui_button(.text = "Clear", .id = "select_clear");
     st->ui.count_lbl = ui_label(.str = ui_str_buf_new(48), .variant = ui_label_caption, .id = "objects_count");
     st->ui.tree = ui_tree(.multi_select = true, .id = "select_tree");
 
@@ -423,8 +423,8 @@ static void *select_tool_init(enum session_tool)
             ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm, .handle = &st->nodes.objects) {
                 ui_item(&st->ui.search, .w = ui_grow(1));
                 ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
-                    ui_item(&st->ui.sel_all);
-                    ui_item(&st->ui.sel_clear);
+                    ui_item(&st->ui.sel.all);
+                    ui_item(&st->ui.sel.clear);
                     ui_spacer();
                     ui_item(&st->ui.count_lbl);
                 }
@@ -506,11 +506,15 @@ const struct editor_tool_ops editor_select_tool_ops = {
     .exit            = select_tool_exit,
     .layout          = select_tool_layout,
     .sync            = select_tool_sync,
-    .panel_event     = select_tool_panel_event,
-    .panel_elem      = select_tool_panel_elem,
-    .panel_elem_list = select_tool_panel_elem_list,
-    .canvas_event    = select_tool_canvas_event,
-    .canvas_render   = select_tool_canvas_render,
+    .panel = {
+        .event     = select_tool_panel_event,
+        .elem      = select_tool_panel_elem,
+        .elem_list = select_tool_panel_elem_list,
+    },
+    .canvas = {
+        .event     = select_tool_canvas_event,
+        .render    = select_tool_canvas_render,
+    },
     .cancel_drag     = select_tool_cancel_drag,
     .inspect_tool    = select_tool_inspect_tool,
 };

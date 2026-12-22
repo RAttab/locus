@@ -191,7 +191,7 @@ static void editor_wheel_tool_canvas_event(void *ctx, struct rect area)
 static const struct editor_tool_ops editor_wheel_tool_ops = {
     .init = editor_wheel_tool_init,
     .free = editor_wheel_tool_free,
-    .canvas_event = editor_wheel_tool_canvas_event,
+    .canvas = { .event = editor_wheel_tool_canvas_event },
 };
 
 static void t_editor_camera_pan_and_zoom(void)
@@ -733,11 +733,15 @@ static const struct editor_tool_ops editor_spy_wall_ops = {
     .exit = editor_spy_exit,
     .layout = editor_spy_layout,
     .sync = editor_spy_sync,
-    .panel_event = editor_spy_panel_event,
-    .panel_elem = editor_spy_panel_elem,
-    .panel_elem_list = editor_spy_panel_elem_list,
-    .canvas_event = editor_spy_canvas_event,
-    .canvas_render = editor_spy_canvas_render,
+    .panel = {
+        .event = editor_spy_panel_event,
+        .elem = editor_spy_panel_elem,
+        .elem_list = editor_spy_panel_elem_list,
+    },
+    .canvas = {
+        .event = editor_spy_canvas_event,
+        .render = editor_spy_canvas_render,
+    },
     .set_inspect = editor_spy_set_inspect,
 };
 
@@ -749,7 +753,7 @@ static const struct editor_tool_ops editor_spy_area_ops = {
     .exit = editor_spy_exit,
     .layout = editor_spy_layout,
     .sync = editor_spy_sync,
-    .panel_event = editor_spy_panel_event,
+    .panel = { .event = editor_spy_panel_event },
 };
 
 struct editor_mock_history

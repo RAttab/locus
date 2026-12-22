@@ -126,14 +126,18 @@ static inline bool vis_bbox_strict_contains(struct bbox b, struct pt p)
            p.y > b.y0 && p.y < b.y1;
 }
 
+struct vis_cone
+{
+    bool active;
+    struct pt umin, umax;
+};
+
 static bool vis_validate_inputs(
         struct pt origin,
         const struct vis_seg *segs,
         size_t len,
         struct vis_opts opts,
-        bool *out_use_cone,
-        struct pt *out_umin,
-        struct pt *out_umax)
+        struct vis_cone *out)
 {
     if (!pt_finite(origin)) return false;
     if (len > 0 && !segs) return false;
@@ -150,9 +154,11 @@ static bool vis_validate_inputs(
             return false;
     }
 
-    *out_use_cone = false;
-    *out_umin = make_pt(1.0, 0.0);
-    *out_umax = make_pt(1.0, 0.0);
+    *out = (struct vis_cone) {
+        .active = false,
+        .umin = make_pt(1.0, 0.0),
+        .umax = make_pt(1.0, 0.0),
+    };
 
     if (opts.spread > 0.0 && opts.spread < M_PI) {
         double a_min = opts.dir - opts.spread;
@@ -170,9 +176,9 @@ static bool vis_validate_inputs(
             return true;
         }
 
-        *out_use_cone = true;
-        *out_umin = u0;
-        *out_umax = u1;
+        out->active = true;
+        out->umin = u0;
+        out->umax = u1;
     }
     return true;
 }

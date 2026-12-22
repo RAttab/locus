@@ -40,8 +40,8 @@ static void t_style_defaults(void)
     expect(!rgba_is_nil(ui_st.label.pick.fg));
     expect(!rgba_is_nil(ui_st.pick.bg));
     expect(!rgba_is_nil(ui_st.pick.hover));
-    expect(!rgba_is_nil(ui_st.pick.border));
-    expect(!rgba_is_nil(ui_st.pick.border_muted));
+    expect(!rgba_is_nil(ui_st.pick.border.base));
+    expect(!rgba_is_nil(ui_st.pick.border.muted));
     expect(!rgba_is_nil(ui_st.pick.fg));
 
     expect_eq(ui_st.button.base.height, ui_ctrl_h);
@@ -62,15 +62,15 @@ static void t_style_defaults(void)
     expect(!rgba_is_nil(ui_st.tooltip.bg));
 
     expect_eq(ui_st.scroll.width, 6);
-    expect_eq(ui_st.list.row_h, ui_row_h);
-    expect_eq(ui_st.tree.row_h, ui_row_h);
+    expect_eq(ui_st.list.row.h, ui_row_h);
+    expect_eq(ui_st.tree.row.h, ui_row_h);
     expect_eq(ui_st.tree.indent, 16);
-    expect_gt(ui_st.tile_grid.tile.sz, 0);
-    expect_gt(ui_st.tile_grid.checker.sz, 0);
-    expect(!rgba_is_nil(ui_st.tile_grid.tile.bg));
-    expect(!rgba_is_nil(ui_st.tile_grid.progress.fg));
-    expect(rgba_eq(ui_st.tile_grid_pick.tile.sel, ui_st.pick.bg));
-    expect(rgba_eq(ui_st.tile_grid_pick.tile.sel_border, ui_st.pick.border));
+    expect_gt(ui_st.tile_grid.base.tile.sz, 0);
+    expect_gt(ui_st.tile_grid.base.checker.sz, 0);
+    expect(!rgba_is_nil(ui_st.tile_grid.base.tile.bg));
+    expect(!rgba_is_nil(ui_st.tile_grid.base.progress.fg));
+    expect(rgba_eq(ui_st.tile_grid.pick.tile.sel.bg, ui_st.pick.bg));
+    expect(rgba_eq(ui_st.tile_grid.pick.tile.sel.border, ui_st.pick.border.base));
 
     expect(font_spec_eq(ui_st.tabs.font, ui_st.font.small));
     expect(font_spec_eq(ui_st.tabs.bold, ui_st.font.header));
@@ -78,7 +78,7 @@ static void t_style_defaults(void)
 
     expect(font_spec_eq(ui_st.panel.docked.head.font, ui_st.font.header));
     expect_eq(ui_st.panel.docked.radius, 0.0f);
-    expect(rgba_eq(ui_st.panel.docked_pick.border, ui_st.pick.border));
+    expect(rgba_eq(ui_st.panel.docked_pick.border, ui_st.pick.border.base));
     expect_eq(ui_st.panel.framed.radius, ui_radius_panel);
     expect_gt(ui_st.panel.docked.pad.w, 0);
 

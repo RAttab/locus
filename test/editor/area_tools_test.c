@@ -461,8 +461,8 @@ static void t_editor_area_select_integration(void)
     struct map_portal ptl = map_portal_default();
     ptl.host.id = wall_op_id;
     ptl.host.ring = ring_id;
-    ptl.host.seg_ix = 0;
-    ptl.host.seg_t = 0.5;
+    ptl.host.seg.ix = 0;
+    ptl.host.seg.t = 0.5;
     strbuf_set_cstr(&ptl.name, "Courtyard Door");
     map_id ptl_id = session_add_portal(map_area_op_get_c(m, wall_op_id, nullptr)->layer_id, &ptl);
     map_portal_free(&ptl);
@@ -768,8 +768,8 @@ static void t_editor_area_edge_cases(void)
     struct map_portal ptl = map_portal_default();
     ptl.host.id = wop_id;
     ptl.host.ring = ring_id;
-    ptl.host.seg_ix = 0;
-    ptl.host.seg_t = 0.5;
+    ptl.host.seg.ix = 0;
+    ptl.host.seg.t = 0.5;
     strbuf_set_cstr(&ptl.name, "Wall Gate");
     map_id ptl_id = session_add_portal(wall_lyr, &ptl);
     map_portal_free(&ptl);

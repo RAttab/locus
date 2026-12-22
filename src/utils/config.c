@@ -231,7 +231,7 @@ bool reader_str(struct reader *in, struct strbuf *out)
     return true;
 }
 
-bool reader_str_view(struct reader *in, struct str *out, struct strbuf *scratch)
+bool reader_str_view(struct reader *in, struct strbuf *scratch, struct str *out)
 {
     if (!reader_ok(in)) return false;
 
@@ -248,11 +248,11 @@ bool reader_str_view(struct reader *in, struct str *out, struct strbuf *scratch)
     return true;
 }
 
-bool reader_sym_or_str(struct reader *in, struct str *out, struct strbuf *scratch)
+bool reader_sym_or_str(struct reader *in, struct strbuf *scratch, struct str *out)
 {
     if (!reader_ok(in)) return false;
     if (reader_peek(in) == token_string)
-        return reader_str_view(in, out, scratch);
+        return reader_str_view(in, scratch, out);
     return reader_sym(in, out);
 }
 
@@ -307,7 +307,7 @@ void reader_err(struct reader *in, const char *msg)
 void reader_errf(struct reader *in, const char *fmt, ...)
 {
     in->tok.ok = false;
-    if (!in->tok.err_fn) return;
+    if (!in->tok.err.fn) return;
 
     char msg[256] = {0};
     va_list args;
@@ -315,7 +315,7 @@ void reader_errf(struct reader *in, const char *fmt, ...)
     vsnprintf(msg, sizeof(msg), fmt, args);
     va_end(args);
 
-    in->tok.err_fn(in->tok.err_ctx, &in->tok, msg);
+    in->tok.err.fn(in->tok.err.ctx, &in->tok, msg);
 }
 
 

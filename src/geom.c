@@ -28,7 +28,7 @@ struct bool_tree_val
 {
     uint32_t seg;
     int32_t da, db;
-    int32_t sub_da, sub_db;
+    struct { int32_t da, db; } sub;
 };
 struct bool_sweep_ctx
 {

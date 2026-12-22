@@ -1990,9 +1990,9 @@ static void t_render_poly_and_path_gl(void)
     path_push(&p_right, make_pt(112.0, 100.0));
 
     locus_cleanup(mesh_free) struct mesh pm_right = {0};
-    path_extrude(&p_right, &pm_right, (struct path_extrude_opts) {
+    path_extrude(&p_right, (struct path_extrude_opts) {
         .width = 12.0, .align = path_align_right,
-    });
+    }, &pm_right);
 
     render_target_begin(rt_path, bg);
     render_layer lp = render_layer_push(1);

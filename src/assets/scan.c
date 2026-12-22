@@ -98,7 +98,7 @@ static void scan_copy_cached_entry(
 
     uint32_t tag_off = (uint32_t) out->asset_tags.len;
     uint32_t tag_len = 0;
-    for (uint32_t k = 0; k < pe->tag_len; ++k) {
+    for (uint32_t k = 0; k < pe->tags.len; ++k) {
         uint32_t tix = assets_builder_intern_tag(out, assets_catalog_entry_tag(prev, pe, k));
         if (tix != UINT32_MAX) {
             arr_push(&out->asset_tags, tix);
@@ -107,8 +107,8 @@ static void scan_copy_cached_entry(
     }
 
     uint32_t link_off = (uint32_t) out->links.len;
-    if (pe->link_len)
-        arr_append(&out->links, &prev->links.v[pe->link_off], pe->link_len);
+    if (pe->links.len)
+        arr_append(&out->links, &prev->links.v[pe->links.off], pe->links.len);
 
     struct assets_entry_rec rec = {
         .id = pe->id,
@@ -116,15 +116,12 @@ static void scan_copy_cached_entry(
         .name = assets_builder_add_str(out, assets_catalog_str(prev, pe->name)),
         .rel_path = assets_builder_add_str(out, assets_catalog_str(prev, pe->rel_path)),
         .disk_path = assets_builder_add_str(out, assets_catalog_str(prev, pe->disk_path)),
-        .pck_off = pe->pck_off,
-        .pck_size = pe->pck_size,
+        .pck = pe->pck,
         .pack_ix = new_pack_ix,
         .w = pe->w,
         .h = pe->h,
-        .tag_off = tag_off,
-        .tag_len = tag_len,
-        .link_off = pe->link_len ? link_off : 0U,
-        .link_len = pe->link_len,
+        .tags = { .off = tag_off, .len = tag_len },
+        .links = { .off = pe->links.len ? link_off : 0U, .len = pe->links.len },
         .kind = pe->kind,
         .flags = pe->flags,
     };
@@ -145,18 +142,16 @@ static void scan_copy_cached_pack(
         .author = assets_builder_add_str(out, assets_catalog_str(prev, pp->author)),
         .version = assets_builder_add_str(out, assets_catalog_str(prev, pp->version)),
         .disk_path = assets_builder_add_str(out, assets_catalog_str(prev, pp->disk_path)),
-        .color_min_redness = pp->color_min_redness,
-        .color_red_tolerance = pp->color_red_tolerance,
-        .color_min_saturation = pp->color_min_saturation,
+        .color = pp->color,
         .root_ix = root_ix,
-        .color_enabled = pp->color_enabled,
+        .has_color = pp->has_color,
         .is_pack_file = 1U,
     };
 
     uint32_t entry_start = (uint32_t) out->entries.len;
     uint32_t copied = 0;
-    for (uint32_t i = 0; i < ps->entry_count; ++i) {
-        const struct assets_entry_rec *pe = &prev->entries.v[ps->entry_start + i];
+    for (uint32_t i = 0; i < ps->entries.count; ++i) {
+        const struct assets_entry_rec *pe = &prev->entries.v[ps->entries.start + i];
         if (hset_test(st->seen_ids, pe->id)) continue;
         st->seen_ids = hset_put(st->seen_ids, pe->id);
         scan_copy_cached_entry(st, pe, pack_ix);
@@ -170,8 +165,7 @@ static void scan_copy_cached_pack(
         .size = ps->size,
         .mtime = ps->mtime,
         .pack_ix = pack_ix,
-        .entry_start = entry_start,
-        .entry_count = copied,
+        .entries = { .start = entry_start, .count = copied },
         .is_pack_file = 1U,
     });
 
@@ -215,13 +209,11 @@ static uint32_t scan_emit_entry(struct scan_state *st, struct scan_entry_args a)
         .name = assets_builder_add_str(st->out, path_stem(a.rel)),
         .rel_path = assets_builder_add_str(st->out, a.rel),
         .disk_path = assets_builder_add_str(st->out, a.disk_path),
-        .pck_off = a.pck.off,
-        .pck_size = a.pck.size,
+        .pck = { .off = a.pck.off, .size = a.pck.size },
         .pack_ix = a.pack_ix,
         .w = a.w,
         .h = a.h,
-        .tag_off = a.tag.off,
-        .tag_len = a.tag.len,
+        .tags = { .off = a.tag.off, .len = a.tag.len },
         .kind = a.kind,
         .flags = a.flags,
     });
@@ -323,12 +315,14 @@ static void scan_record_pack(
         .author = assets_builder_add_str(st->out, strbuf_str(&hdr->author)),
         .version = assets_builder_add_str(st->out, strbuf_str(&hdr->version)),
         .disk_path = assets_builder_add_str(st->out, disk_path),
-        .color_min_redness = hdr->color.min_redness,
-        .color_red_tolerance = hdr->color.red_tolerance,
-        .color_min_saturation = hdr->color.min_saturation,
+        .color = {
+            .min_redness = hdr->color.min_redness,
+            .red_tolerance = hdr->color.red_tolerance,
+            .min_saturation = hdr->color.min_saturation,
+        },
         .root_ix = root_ix,
         .entry_count = entry_count,
-        .color_enabled = hdr->color.enabled ? 1U : 0U,
+        .has_color = hdr->color.enabled ? 1U : 0U,
         .is_pack_file = 1U,
     });
     arr_push(&st->out->sources, (struct assets_source_stamp) {
@@ -336,8 +330,7 @@ static void scan_record_pack(
         .size = size,
         .mtime = mtime,
         .pack_ix = pack_ix,
-        .entry_start = entry_start,
-        .entry_count = entry_count,
+        .entries = { .start = entry_start, .count = entry_count },
         .is_pack_file = 1U,
     });
     scan_add_sources_done(st->ctx, 1U);
@@ -467,8 +460,8 @@ static void scan_probe_loose_dims(
 {
     const struct assets_source_stamp *ps =
         scan_find_prev_source(st, strbuf_str(&item->path), false);
-    if (ps && ps->size == item->size && ps->mtime == item->mtime && ps->entry_count == 1U) {
-        const struct assets_entry_rec *pe = &st->prev->entries.v[ps->entry_start];
+    if (ps && ps->size == item->size && ps->mtime == item->mtime && ps->entries.count == 1U) {
+        const struct assets_entry_rec *pe = &st->prev->entries.v[ps->entries.start];
         *w_out = pe->w;
         *h_out = pe->h;
         return;
@@ -545,7 +538,7 @@ static bool scan_process_loose_item(
     arr_push(&st->out->sources, (struct assets_source_stamp) {
         .path = assets_builder_add_str(st->out, strbuf_str(&it->path)),
         .size = it->size, .mtime = it->mtime, .pack_ix = *pack_ix,
-        .entry_start = entry_ix, .entry_count = 1U, .is_pack_file = 0U,
+        .entries = { .start = entry_ix, .count = 1U }, .is_pack_file = 0U,
     });
     scan_add_sources_done(st->ctx, 1U);
     return true;

@@ -138,8 +138,7 @@ struct image image_downscale_exact(
 
     struct image dst = image_new(dst_w, dst_h);
     if (image_is_nil(dst)) return (struct image) {0};
-    dst.dpi_x = src->dpi_x;
-    dst.dpi_y = src->dpi_y;
+    dst.dpi = src->dpi;
 
     float *tmp = mem_array_alloc_t(*tmp, (size_t) dst_w * src->h * 4);
     float *row_acc = mem_array_alloc_t(*row_acc, (size_t) dst_w * 4);

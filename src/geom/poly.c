@@ -358,7 +358,7 @@ bool poly_contains(const struct poly *poly, struct pt p)
 // hole winding before delegating to path_extrude_ring_append() so n_left
 // consistently points outward on outer walls and inward into holes.
 void poly_extrude_rings(
-        const struct poly *poly, struct mesh *out, struct path_extrude_opts opts)
+        const struct poly *poly, struct path_extrude_opts opts, struct mesh *out)
 {
     if (!out) return;
     mesh_clear(out);
@@ -382,13 +382,13 @@ void poly_extrude_rings(
         }
 
         if (!flip) {
-            path_extrude_ring_append(pts, r.len, true, out, opts);
+            path_extrude_ring_append(pts, r.len, true, opts, out);
             continue;
         }
 
         arr_clear(&rev);
         arr_append(&rev, pts, r.len);
         arr_reverse(&rev);
-        path_extrude_ring_append(rev.v, rev.len, true, out, opts);
+        path_extrude_ring_append(rev.v, rev.len, true, opts, out);
     }
 }

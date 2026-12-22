@@ -119,7 +119,7 @@ static bool chrome_script_read_pos(struct chrome_script_ctx *ctx, struct reader 
 
     locus_cleanup(strbuf_free) struct strbuf scratch = {0};
     struct str target = {0};
-    if (!reader_sym_or_str(in, &target, &scratch)) return false;
+    if (!reader_sym_or_str(in, &scratch, &target)) return false;
 
     struct str_split split = str_cut_char(target, '.');
     struct str view_str = split.ok ? split.head : target;
@@ -190,7 +190,7 @@ static bool chrome_script_read_key(struct reader *in, uint16_t *out)
     if (reader_peek(in) == token_string) {
         locus_cleanup(strbuf_free) struct strbuf scratch = {0};
         struct str s = {0};
-        if (!reader_str_view(in, &s, &scratch)) return false;
+        if (!reader_str_view(in, &scratch, &s)) return false;
 
         unsigned char c = s.len == 1 ? (unsigned char) s.str[0] : 0;
         if (s.len != 1 || c < 32 || c > 126) {
@@ -287,7 +287,7 @@ static bool chrome_script_cmd_text(struct chrome_script_ctx *ctx, struct reader 
 {
     locus_cleanup(strbuf_free) struct strbuf scratch = {0};
     struct str text = {0};
-    if (!reader_str_view(in, &text, &scratch) || !reader_close(in))
+    if (!reader_str_view(in, &scratch, &text) || !reader_close(in))
         return false;
 
     chrome_script_ensure_frame0(ctx);
@@ -556,7 +556,7 @@ static bool chrome_script_cmd_load(struct chrome_script_ctx *, struct reader *in
 {
     locus_cleanup(strbuf_free) struct strbuf scratch = {0};
     struct str path = {0};
-    if (!reader_str_view(in, &path, &scratch) || !reader_close(in))
+    if (!reader_str_view(in, &scratch, &path) || !reader_close(in))
         return false;
 
     reader_err(in, "map loading is not implemented yet");

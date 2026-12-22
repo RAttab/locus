@@ -145,7 +145,7 @@ static void chrome_asset_slot_colors(
         struct rgba *sub_out)
 {
     if (slot->w.disabled) {
-        *bg_out = ui_st.bg.ctrl_disabled;
+        *bg_out = ui_st.bg.ctrl.disabled;
         *border_out = ui_st.border.subtle;
         *name_out = ui_st.fg.disabled;
         *sub_out = ui_st.fg.disabled;
@@ -156,7 +156,7 @@ static void chrome_asset_slot_colors(
     {
     case chrome_asset_slot_picking: {
         *bg_out = down ? ui_st.pick.bg : (hover ? ui_st.pick.hover : ui_st.pick.bg);
-        *border_out = ui_st.pick.border;
+        *border_out = ui_st.pick.border.base;
         *name_out = ui_st.fg.strong;
         *sub_out = ui_st.pick.fg;
         return;
@@ -169,7 +169,7 @@ static void chrome_asset_slot_colors(
         return;
     }
     default: {
-        *bg_out = down ? ui_st.bg.ctrl_pressed : (hover ? ui_st.bg.ctrl_hover : ui_st.bg.ctrl);
+        *bg_out = down ? ui_st.bg.ctrl.pressed : (hover ? ui_st.bg.ctrl.hover : ui_st.bg.ctrl.base);
         *border_out = hover ? ui_st.border.strong : ui_st.border.base;
         *name_out = (slot->asset || hover) ? ui_st.fg.strong : ui_st.fg.base;
         *sub_out = ui_st.fg.muted;

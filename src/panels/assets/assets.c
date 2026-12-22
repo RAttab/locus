@@ -122,8 +122,8 @@ static void panels_assets_run_query(struct panels_assets *ax)
 {
     locus_cleanup(arr_cleanup) str_arr pack_views = {0};
     locus_cleanup(arr_cleanup) str_arr tag_views = {0};
-    panels_assets_str_views(&ax->packs.active, &pack_views);
-    panels_assets_str_views(&ax->tags_f.active, &tag_views);
+    panels_assets_str_views(&ax->filter.packs.active, &pack_views);
+    panels_assets_str_views(&ax->filter.tags.active, &tag_views);
 
     struct assets_query_opts opts = panels_assets_base_query_opts(ax);
     opts.packs = pack_views.v;
@@ -132,7 +132,7 @@ static void panels_assets_run_query(struct panels_assets *ax)
     opts.tags_len = tag_views.len;
     assets_query(session_assets_db(), opts, &ax->res);
     strbuf_set(&ax->search_last, opts.text);
-    ui_widget_disabled(&ax->ui.search_clear, strbuf_empty(&ax->ui.search.buf));
+    ui_widget_disabled(&ax->ui.search.clear, strbuf_empty(&ax->ui.search.input.buf));
 
     size_t shown = assets_db_result_count(&ax->res);
     ui_tile_grid_set_count(&ax->ui.grid, shown);
@@ -208,11 +208,11 @@ static void panels_assets_restore_ui_cfg(struct panels_assets *ax)
     ax->wide_tiles = ui->wide_tiles;
     ui_tile_grid_set_wide(&ax->ui.grid, ax->wide_tiles);
     ui_slider_set(&ax->ui.fuzzy, round((double) fuzzy * 100.0));
-    ui_input_set_end_str(&ax->ui.search, strbuf_str(&ui->search));
-    strbuf_set(&ax->search_last, strbuf_str(&ax->ui.search.buf));
-    ui_widget_disabled(&ax->ui.search_clear, strbuf_empty(&ax->ui.search.buf));
-    panels_assets_filter_restore(ax, &ax->tags_f, &ax->ui.tags_f, &ui->tags);
-    panels_assets_filter_restore(ax, &ax->packs, &ax->ui.packs, &ui->packs);
+    ui_input_set_end_str(&ax->ui.search.input, strbuf_str(&ui->search));
+    strbuf_set(&ax->search_last, strbuf_str(&ax->ui.search.input.buf));
+    ui_widget_disabled(&ax->ui.search.clear, strbuf_empty(&ax->ui.search.input.buf));
+    panels_assets_filter_restore(ax, &ax->filter.tags, &ax->ui.filter.tags, &ui->tags);
+    panels_assets_filter_restore(ax, &ax->filter.packs, &ax->ui.filter.packs, &ui->packs);
     panels_assets_update_title(ax);
     ax->dirty.ui_cfg = false;
 }
@@ -228,10 +228,10 @@ static void panels_assets_flush_ui_cfg(struct panels_assets *ax, bool force)
         .colorable_only = ax->query_opts.colorable_only,
         .wide_tiles = ax->wide_tiles,
         .fuzzy_threshold = ax->query_opts.fuzzy_threshold,
-        .search = strbuf_clone(&ax->ui.search.buf),
+        .search = strbuf_clone(&ax->ui.search.input.buf),
     };
-    panels_assets_filter_capture(&ax->tags_f, &ax->ui.tags_f, &cfg.tags);
-    panels_assets_filter_capture(&ax->packs, &ax->ui.packs, &cfg.packs);
+    panels_assets_filter_capture(&ax->filter.tags, &ax->ui.filter.tags, &cfg.tags);
+    panels_assets_filter_capture(&ax->filter.packs, &ax->ui.filter.packs, &cfg.packs);
 
     assets_db_set_ui_profile(db, session_assets_ctx_name(ax->loaded.ctx), &cfg);
     ax->last_gen = assets_db_gen(db);
@@ -259,7 +259,7 @@ static void panels_assets_pick_reset(struct panels_assets *ax)
         ax->ui.panel->s = &ui_st.panel.docked;
         ui_node_visible(&ax->ui.panel->layout, ax->node.pick_banner, false);
     }
-    ax->ui.grid.s = &ui_st.tile_grid;
+    ax->ui.grid.s = &ui_st.tile_grid.base;
 }
 
 static bool panels_assets_sync_ctx(struct panels_assets *ax)
@@ -322,7 +322,7 @@ static void panels_assets_sync_pick(struct panels_assets *ax)
                     : "Click to preview \xc2\xb7 Esc cancels");
         if (switched_mode) {
             ax->ui.panel->s = &ui_st.panel.docked_pick;
-            ax->ui.grid.s = &ui_st.tile_grid_pick;
+            ax->ui.grid.s = &ui_st.tile_grid.pick;
             ui_node_visible(&ax->ui.panel->layout, ax->node.pick_banner, true);
             panels_assets_preview_reset(ax);
         }
@@ -349,7 +349,7 @@ static void panels_assets_sync_db_swap(struct panels_assets *ax)
     ax->loaded.ctx = session_assets_ctx();
     ax->loaded.default_kind = session_assets_default_kind();
 
-    ui_input_clear(&ax->ui.search);
+    ui_input_clear(&ax->ui.search.input);
     panels_assets_restore_ui_cfg(ax);
     ui_tile_grid_deselect(&ax->ui.grid);
     ui_scroll_to(&ax->ui.grid.scroll, 0, 0);
@@ -421,8 +421,8 @@ static void panels_assets_free(void *state)
     assets_query_res_free(&ax->res);
     strbuf_free(&ax->search_last);
     strbuf_free(&ax->pick.hover_tip);
-    panels_assets_filter_free(&ax->packs);
-    panels_assets_filter_free(&ax->tags_f);
+    panels_assets_filter_free(&ax->filter.packs);
+    panels_assets_filter_free(&ax->filter.tags);
     ui_panel_free(ax->ui.panel);
     mem_free(ax);
 }
@@ -485,22 +485,22 @@ static void panels_assets_sync(void *state, uint32_t dirty)
 
 static void panels_assets_event_filters(struct panels_assets *ax)
 {
-    (void) ui_input_poll(&ax->ui.search);
-    if (!str_eq(strbuf_str(&ax->ui.search.buf), strbuf_str(&ax->search_last))) {
-        ui_widget_disabled(&ax->ui.search_clear, strbuf_empty(&ax->ui.search.buf));
+    (void) ui_input_poll(&ax->ui.search.input);
+    if (!str_eq(strbuf_str(&ax->ui.search.input.buf), strbuf_str(&ax->search_last))) {
+        ui_widget_disabled(&ax->ui.search.clear, strbuf_empty(&ax->ui.search.input.buf));
         ax->dirty.query = true;
         ax->dirty.ui_cfg = true;
     }
 
-    if (ui_button_event(&ax->ui.search_clear)) {
-        ui_input_clear(&ax->ui.search);
-        ui_widget_disabled(&ax->ui.search_clear, true);
+    if (ui_button_event(&ax->ui.search.clear)) {
+        ui_input_clear(&ax->ui.search.input);
+        ui_widget_disabled(&ax->ui.search.clear, true);
         ax->dirty.query = true;
         ax->dirty.ui_cfg = true;
     }
 
     if (ui_button_event(&ax->ui.rescan)) panels_assets_rescan();
-    if (ui_button_event(&ax->ui.libs_btn)) panels_assets_libs_open(ax);
+    if (ui_button_event(&ax->ui.libs.btn)) panels_assets_libs_open(ax);
 
     for (size_t i = 0; i < array_len(ax->ui.kinds); ++i) {
         if (!ui_button_event(&ax->ui.kinds[i])) continue;
@@ -554,8 +554,8 @@ static void panels_assets_poll_cmds(struct panels_assets *ax)
     switch (cmd)
     {
     case chrome_cmd_assets_search: {
-        ui_input_focus(&ax->ui.search);
-        ui_input_select_all(&ax->ui.search);
+        ui_input_focus(&ax->ui.search.input);
+        ui_input_select_all(&ax->ui.search.input);
         break;
     }
     case chrome_cmd_assets_libraries: { panels_assets_libs_open(ax); break; }

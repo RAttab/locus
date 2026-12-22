@@ -13,15 +13,15 @@ static void panels_prefs_sync_layer_btns(struct panels_prefs *pr)
     size_t n = pr->draft.layers.len;
     ui_widget_disabled(&pr->ui.layers.add, n >= map_max_layers);
     ui_widget_disabled(&pr->ui.layers.del, n <= 1U);
-    ui_widget_disabled(&pr->ui.layers.up, pr->sel_ix + 1U >= n);
-    ui_widget_disabled(&pr->ui.layers.down, pr->sel_ix == 0);
+    ui_widget_disabled(&pr->ui.layers.up, pr->layer_ix + 1U >= n);
+    ui_widget_disabled(&pr->ui.layers.down, pr->layer_ix == 0);
 }
 
 static void panels_prefs_rebuild_list(struct panels_prefs *pr, bool keep_scroll)
 {
-    if (pr->sel_ix >= pr->draft.layers.len)
-        pr->sel_ix = pr->draft.layers.len ? (pr->draft.layers.len - 1U) : 0;
-    uint64_t sel_id = pr->draft.layers.len ? (uint64_t) (pr->sel_ix + 1U) : 0;
+    if (pr->layer_ix >= pr->draft.layers.len)
+        pr->layer_ix = pr->draft.layers.len ? (pr->draft.layers.len - 1U) : 0;
+    uint64_t sel_id = pr->draft.layers.len ? (uint64_t) (pr->layer_ix + 1U) : 0;
 
     ui_list_rebuild(&pr->ui.layers.list, sel_id, keep_scroll) {
         for (size_t vis = 0; vis < pr->draft.layers.len; ++vis) {
@@ -48,8 +48,8 @@ static void panels_prefs_rebuild_list(struct panels_prefs *pr, bool keep_scroll)
 
 static void panels_prefs_load_layer_fields(struct panels_prefs *pr)
 {
-    if (pr->sel_ix >= pr->draft.layers.len) return;
-    const struct map_layer_def *d = &pr->draft.layers.v[pr->sel_ix];
+    if (pr->layer_ix >= pr->draft.layers.len) return;
+    const struct map_layer_def *d = &pr->draft.layers.v[pr->layer_ix];
 
     ui_input_set_end_str(&pr->ui.layers.name, strbuf_str(&d->name));
     bool inf = isinf(d->shadow_h);
@@ -72,7 +72,7 @@ static void panels_prefs_load_layer_fields(struct panels_prefs *pr)
 static void panels_prefs_add_layer(struct panels_prefs *pr)
 {
     if (pr->draft.layers.len >= map_max_layers) return;
-    size_t ins = pr->draft.layers.len ? (pr->sel_ix + 1U) : 0;
+    size_t ins = pr->draft.layers.len ? (pr->layer_ix + 1U) : 0;
 
     struct map_layer_def added = {
         .name = strbuf_from(str_lit("New Layer")),
@@ -83,17 +83,17 @@ static void panels_prefs_add_layer(struct panels_prefs *pr)
         .printable = true,
     };
     arr_insert(&pr->draft.layers, ins, added);
-    pr->sel_ix = ins;
+    pr->layer_ix = ins;
     panels_prefs_rebuild_list(pr, false);
     panels_prefs_load_layer_fields(pr);
 }
 
 static void panels_prefs_del_layer(struct panels_prefs *pr)
 {
-    if (pr->draft.layers.len <= 1U || pr->sel_ix >= pr->draft.layers.len) return;
-    map_layer_def_free(&pr->draft.layers.v[pr->sel_ix]);
-    arr_erase(&pr->draft.layers, pr->sel_ix);
-    if (pr->sel_ix >= pr->draft.layers.len) pr->sel_ix = pr->draft.layers.len - 1U;
+    if (pr->draft.layers.len <= 1U || pr->layer_ix >= pr->draft.layers.len) return;
+    map_layer_def_free(&pr->draft.layers.v[pr->layer_ix]);
+    arr_erase(&pr->draft.layers, pr->layer_ix);
+    if (pr->layer_ix >= pr->draft.layers.len) pr->layer_ix = pr->draft.layers.len - 1U;
     panels_prefs_rebuild_list(pr, false);
     panels_prefs_load_layer_fields(pr);
 }
@@ -101,13 +101,13 @@ static void panels_prefs_del_layer(struct panels_prefs *pr)
 static void panels_prefs_move_layer(struct panels_prefs *pr, int dir)
 {
     size_t n = pr->draft.layers.len;
-    if (dir > 0 && pr->sel_ix + 1U < n) {
-        arr_move(&pr->draft.layers, pr->sel_ix, pr->sel_ix + 1U);
-        pr->sel_ix++;
+    if (dir > 0 && pr->layer_ix + 1U < n) {
+        arr_move(&pr->draft.layers, pr->layer_ix, pr->layer_ix + 1U);
+        pr->layer_ix++;
     }
-    else if (dir < 0 && pr->sel_ix > 0) {
-        arr_move(&pr->draft.layers, pr->sel_ix, pr->sel_ix - 1U);
-        pr->sel_ix--;
+    else if (dir < 0 && pr->layer_ix > 0) {
+        arr_move(&pr->draft.layers, pr->layer_ix, pr->layer_ix - 1U);
+        pr->layer_ix--;
     }
     panels_prefs_rebuild_list(pr, false);
     panels_prefs_load_layer_fields(pr);
@@ -115,8 +115,8 @@ static void panels_prefs_move_layer(struct panels_prefs *pr, int dir)
 
 static void panels_prefs_event_layer_fields(struct panels_prefs *pr)
 {
-    if (pr->sel_ix >= pr->draft.layers.len) return;
-    struct map_layer_def *d = &pr->draft.layers.v[pr->sel_ix];
+    if (pr->layer_ix >= pr->draft.layers.len) return;
+    struct map_layer_def *d = &pr->draft.layers.v[pr->layer_ix];
     bool list_dirty = false;
 
     enum ui_input_ev nev = ui_input_poll(&pr->ui.layers.name);
@@ -162,7 +162,7 @@ static void panels_prefs_event_layer_fields(struct panels_prefs *pr)
         uint8_t slot = (sid > 0 && sid <= map_layer_slots + 1U) ? (uint8_t) (sid - 1U) : 0;
         if (slot > 0) {
             for (size_t i = 0; i < pr->draft.layers.len; ++i)
-                if (i != pr->sel_ix && pr->draft.layers.v[i].slot == slot)
+                if (i != pr->layer_ix && pr->draft.layers.v[i].slot == slot)
                     pr->draft.layers.v[i].slot = 0;
         }
         d->slot = slot;
@@ -187,7 +187,7 @@ static void panels_prefs_event_layers(struct panels_prefs *pr)
     if (ui_button_event(&pr->ui.layers.reset)) {
         pr->save_err = nullptr;
         map_layer_cfg_default(&pr->draft.layers);
-        pr->sel_ix = pr->draft.layers.len ? (pr->draft.layers.len - 1U) : 0;
+        pr->layer_ix = pr->draft.layers.len ? (pr->draft.layers.len - 1U) : 0;
         panels_prefs_rebuild_list(pr, false);
         panels_prefs_load_layer_fields(pr);
     }
@@ -195,7 +195,7 @@ static void panels_prefs_event_layers(struct panels_prefs *pr)
     uint64_t sel = ui_list_event(&pr->ui.layers.list);
     if (sel > 0 && sel <= pr->draft.layers.len) {
         pr->save_err = nullptr;
-        pr->sel_ix = (size_t) (sel - 1U);
+        pr->layer_ix = (size_t) (sel - 1U);
         panels_prefs_load_layer_fields(pr);
     }
     panels_prefs_event_layer_fields(pr);
@@ -214,7 +214,7 @@ static const char *panels_prefs_validate_layers(struct panels_prefs *pr)
             return "Layer height must be >= 0 or infinite";
     }
 
-    if (pr->sel_ix < pr->draft.layers.len && !ui_checkbox_checked(&pr->ui.layers.inf)) {
+    if (pr->layer_ix < pr->draft.layers.len && !ui_checkbox_checked(&pr->ui.layers.inf)) {
         double lh = 0.0;
         if (!ui_input_get_f64(&pr->ui.layers.h, &lh) || !isfinite(lh) || lh < 0.0)
             return "Layer height must be >= 0";
@@ -224,7 +224,7 @@ static const char *panels_prefs_validate_layers(struct panels_prefs *pr)
 
 static void panels_prefs_open_layers(struct panels_prefs *pr)
 {
-    pr->sel_ix = pr->draft.layers.len ? (pr->draft.layers.len - 1U) : 0;
+    pr->layer_ix = pr->draft.layers.len ? (pr->draft.layers.len - 1U) : 0;
     panels_prefs_rebuild_list(pr, false);
     panels_prefs_load_layer_fields(pr);
 }

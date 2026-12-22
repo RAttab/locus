@@ -743,7 +743,7 @@ static void layout_fuzz_check_siblings(
         const struct ui_layout_tree *tree, const struct ui_node *n)
 {
     if (n->kind != ui_node_col && n->kind != ui_node_row) return;
-    if (n->box.gap < 0) return;
+    if (n->box.gap.x < 0) return;
 
     bool is_row = (n->kind == ui_node_row);
     bool has_prev = false;
@@ -757,7 +757,7 @@ static void layout_fuzz_check_siblings(
         unit sz = is_row ? cn->out.rect.w : cn->out.rect.h;
         if (has_prev) {
             unit next_cursor = 0;
-            if (!ckd_add(&next_cursor, prev_end, n->box.gap))
+            if (!ckd_add(&next_cursor, prev_end, n->box.gap.x))
                 expect_ge(pos, prev_end);
         }
         has_prev = !ckd_add(&prev_end, pos, sz);
@@ -1370,7 +1370,7 @@ static void t_layout_box_bg_and_border_render(void)
 
     ui_layout_build_tree(&tree) {
         ui_col(.handle = &box, .pad = make_dim(8, 8),
-                .bg = ui_st.pick.bg, .border = ui_st.pick.border, .radius = 0) {
+                .bg = ui_st.pick.bg, .border = ui_st.pick.border.base, .radius = 0) {
             ui_item(&lbl, .h = ui_px(20));
         }
     }
@@ -1395,9 +1395,9 @@ static void t_layout_box_bg_and_border_render(void)
     struct rgba bpx = img.px[10 * img.w + 60];
     struct rgba ipx = img.px[42 * img.w + 14];
     struct rgba opx = img.px[2 * img.w + 2];
-    expect_le(abs((int) bpx.r - (int) ui_st.pick.border.r), 4);
-    expect_le(abs((int) bpx.g - (int) ui_st.pick.border.g), 4);
-    expect_le(abs((int) bpx.b - (int) ui_st.pick.border.b), 4);
+    expect_le(abs((int) bpx.r - (int) ui_st.pick.border.base.r), 4);
+    expect_le(abs((int) bpx.g - (int) ui_st.pick.border.base.g), 4);
+    expect_le(abs((int) bpx.b - (int) ui_st.pick.border.base.b), 4);
     expect_gt(ipx.r, opx.r + 4);
 
     ui_label_free(&lbl);

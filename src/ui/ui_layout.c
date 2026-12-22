@@ -330,7 +330,7 @@ void ui_node_set_gap(struct ui_layout_tree *tree, ui_node ix, unit gap)
 {
     if (!tree || ix == ui_node_nil) return;
     assert(ix < tree->nodes.len);
-    tree->nodes.v[ix].box.gap = gap;
+    tree->nodes.v[ix].box.gap.x = gap;
     ui_layout_tree_dirty(tree);
 }
 

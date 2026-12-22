@@ -72,7 +72,7 @@ static unit ui_len_resolve_measure(struct ui_len len, unit intrinsic, unit avail
 
 static void ui_layout_dist_lock_clamped(
         const struct ui_len *lens, size_t count, size_t grow_count,
-        unit *rem, unit *out_sizes, struct bits *locked)
+        unit *rem, struct bits *locked, unit *out_sizes)
 {
     // Iteratively freeze grow tracks that violate min/max clamps against a
     // pass-consistent (rem_snap, weight_sum) snapshot before distributing space.
@@ -123,7 +123,7 @@ static void ui_layout_dist_lock_clamped(
 
 static void ui_layout_dist_assign(
         const struct ui_len *lens, size_t count, unit rem,
-        unit *out_sizes, const struct bits *locked)
+        const struct bits *locked, unit *out_sizes)
 {
     double weight_sum = 0.0;
     for (size_t i = 0; i < count; ++i) {
@@ -176,8 +176,8 @@ static void ui_layout_distribute(
     if (!grow_count) return;
 
     unit rem = locus_max(avail - fixed_sum, (unit) 0);
-    ui_layout_dist_lock_clamped(lens, count, grow_count, &rem, out_sizes, locked);
-    ui_layout_dist_assign(lens, count, rem, out_sizes, locked);
+    ui_layout_dist_lock_clamped(lens, count, grow_count, &rem, locked, out_sizes);
+    ui_layout_dist_assign(lens, count, rem, locked, out_sizes);
 }
 
 static unit ui_align_pos(unit start, unit avail, unit sz, enum ui_align align)
@@ -235,7 +235,7 @@ static void ui_grid_apply_spans(
         const struct ui_layout_tree *tree, const struct ui_node *n,
         uint8_t ncols, unit col_w[ui_grid_max_cols])
 {
-    unit gap_x = n->box.gap;
+    unit gap_x = n->box.gap.x;
     ui_node row_head = n->tree.first;
 
     while (row_head != ui_node_nil) {
@@ -296,8 +296,8 @@ static struct dim ui_layout_measure_grid(
     uint8_t ncols = n->grid.ncols;
     assert(ncols >= 1 && ncols <= ui_grid_max_cols);
 
-    unit gap_x = n->box.gap;
-    unit gap_y = n->box.gap_y ? n->box.gap_y : n->box.gap;
+    unit gap_x = n->box.gap.x;
+    unit gap_y = n->box.gap.y ? n->box.gap.y : n->box.gap.x;
 
     ui_node_foreach_visible_child(tree, n, c) {
         (void) ui_layout_measure(tree, c, inner_avail);
@@ -337,7 +337,7 @@ static struct dim ui_layout_measure_linear(
         max_cross = locus_max(max_cross, is_row ? cd.h : cd.w);
     }
 
-    if (vis > 1) sum_main += (unit) (vis - 1) * n->box.gap;
+    if (vis > 1) sum_main += (unit) (vis - 1) * n->box.gap.x;
     if (!vis) return dim_nil();
 
     return make_dim(
@@ -469,7 +469,7 @@ static void ui_layout_linear_place(
         cn->out.rect = is_row
             ? make_rect(cursor, cross_pos, main_sz, cross_sz)
             : make_rect(cross_pos, cursor, cross_sz, main_sz);
-        cursor += main_sz + n->box.gap;
+        cursor += main_sz + n->box.gap.x;
     }
 
     // Recurse after finishing scratch usage so child calls never alias sizes[].
@@ -496,7 +496,7 @@ static void ui_layout_arrange_linear(
 
     struct rect in = ui_layout_apply_scroll(n, rect, n->out.content);
     unit avail_main = is_row ? in.w : in.h;
-    unit gaps = vis > 1 ? (unit) (vis - 1) * n->box.gap : 0;
+    unit gaps = vis > 1 ? (unit) (vis - 1) * n->box.gap.x : 0;
     unit dist_avail = locus_max(avail_main - gaps, (unit) 0);
 
     arr_resize(&ui_layout_scratch.sizes, vis);
@@ -554,7 +554,7 @@ static void ui_grid_arrange_row(
         }
 
         uint8_t span = ui_grid_span(cn, ncols);
-        unit cell_w = (unit) (span - 1) * n->box.gap;
+        unit cell_w = (unit) (span - 1) * n->box.gap.x;
         for (uint8_t k = 0; k < span; ++k) cell_w += col_w[col + k];
 
         struct rect cell = make_rect(col_x[col], cur_y, cell_w, row_h);
@@ -571,8 +571,8 @@ static void ui_layout_arrange_grid(
     uint8_t ncols = n->grid.ncols;
     assert(ncols >= 1 && ncols <= ui_grid_max_cols);
 
-    unit gap_x = n->box.gap;
-    unit gap_y = n->box.gap_y ? n->box.gap_y : n->box.gap;
+    unit gap_x = n->box.gap.x;
+    unit gap_y = n->box.gap.y ? n->box.gap.y : n->box.gap.x;
 
     unit col_intrinsic[ui_grid_max_cols];
     ui_grid_measure_cols(tree, n, ncols, col_intrinsic, nullptr, nullptr);

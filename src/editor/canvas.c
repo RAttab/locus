@@ -295,8 +295,7 @@ static void editor_start_pan(struct editor *ed, enum ev_button_code btn, struct 
     ed->pan = (typeof(ed->pan)) {
         .pending = true,
         .btn = btn,
-        .start_px = mp,
-        .start_center = session_cam_center(),
+        .start = { .px = mp, .center = session_cam_center() },
     };
 }
 
@@ -330,8 +329,8 @@ static void editor_handle_button_up(
 {
     if ((ed->pan.pending || ed->pan.active) && ev->button == ed->pan.btn) {
         if (ed->pan.pending && !ed->pan.active && ev->button == ev_button_right) {
-            double dx = (double) mp.x - (double) ed->pan.start_px.x;
-            double dy = (double) mp.y - (double) ed->pan.start_px.y;
+            double dx = (double) mp.x - (double) ed->pan.start.px.x;
+            double dy = (double) mp.y - (double) ed->pan.start.px.y;
             if ((dx * dx + dy * dy) <= (double) (editor_pan_thresh * editor_pan_thresh)) {
                 ed->short_right_click = true;
                 ed->ruler_drag = (typeof(ed->ruler_drag)) {0};
@@ -373,8 +372,8 @@ static void editor_update_drags(struct editor *ed)
             ed->pan.active = false;
         }
         else {
-            double dx = (double) mp.x - (double) ed->pan.start_px.x;
-            double dy = (double) mp.y - (double) ed->pan.start_px.y;
+            double dx = (double) mp.x - (double) ed->pan.start.px.x;
+            double dy = (double) mp.y - (double) ed->pan.start.px.y;
             if (ed->pan.pending && (dx * dx + dy * dy) > (double) (editor_pan_thresh * editor_pan_thresh)) {
                 ed->pan.pending = false;
                 ed->pan.active = true;
@@ -382,8 +381,8 @@ static void editor_update_drags(struct editor *ed)
             if (ed->pan.active) {
                 double s = editor_px_per_cell();
                 session_set_cam_center(make_pt(
-                        ed->pan.start_center.x - dx / s,
-                        ed->pan.start_center.y - dy / s));
+                        ed->pan.start.center.x - dx / s,
+                        ed->pan.start.center.y - dy / s));
                 engine_redraw();
             }
         }
@@ -446,8 +445,8 @@ void editor_canvas_event(struct editor *ed)
 
     if (!ed->pan.active && !ed->ruler_drag.active && !session_ruler()) {
         struct editor_tool_slot *slot = editor_active_slot(ed);
-        if (slot->ops && slot->ops->canvas_event)
-            slot->ops->canvas_event(slot->state, area);
+        if (slot->ops && slot->ops->canvas.event)
+            slot->ops->canvas.event(slot->state, area);
     }
 
     editor_handle_wheel(area);

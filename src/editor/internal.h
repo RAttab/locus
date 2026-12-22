@@ -67,21 +67,23 @@ struct editor
 {
     uint8_t refs;
     enum session_tool active_tool;
-    bool tool_entered;
     bool short_right_click;
     struct { map_id entity; uint32_t ring; } curve_edit;
     map_id preview_wall_id;
     struct editor_tool_slot tools[session_tool_len];
-    struct ui_panel *tool_panel;
-    ui_node tool_nodes[session_tool_len];
+    struct
+    {
+        bool entered;
+        struct ui_panel *panel;
+        ui_node nodes[session_tool_len];
+    } tool;
 
     struct
     {
         bool pending;
         bool active;
         enum ev_button_code btn;
-        struct pos start_px;
-        struct pt start_center;
+        struct { struct pos px; struct pt center; } start;
     } pan;
 
     struct
@@ -134,9 +136,8 @@ struct editor_curve_hit
 {
     enum editor_curve_hit_kind kind;
     size_t vert_ix;
-    uint32_t seg_ix;
+    struct map_seg_pos seg;
     uint8_t handle_ix; // 1 or 2
-    double seg_t;
     struct pt world;
 };
 
@@ -159,7 +160,7 @@ struct editor_curve_edit
         bool close_hover;
     } draw;
 
-    struct editor_snap_pt hover_snap;
+    struct editor_snap_pt snap;
     struct editor_curve_hit hover;
     struct editor_curve_hit active;
 
@@ -296,13 +297,18 @@ bool editor_poll_tool_asset(
         asset_id *last_sel,
         struct map_asset_ref *dst_ref,
         struct map_asset_ref *opt_wall_end);
+struct editor_wall_snap
+{
+    map_id wall_id;
+    uint32_t ring_id;
+    struct map_curve_sample smp;
+};
+
 bool editor_find_wall_snap(
         const struct map *m,
         struct pt world,
         double rad_world,
-        map_id *out_wall_id,
-        uint32_t *opt_ring_id,
-        struct map_curve_sample *out_smp);
+        struct editor_wall_snap *out);
 bool editor_curve_tool_canvas_event(
         struct editor_curve_edit *ce,
         struct rect area,
@@ -363,8 +369,7 @@ struct editor_render_ctx
     const struct map_level *lvl;
 
     struct rect area;
-    struct rect vis_frame;
-    struct bbox vis_world;
+    struct { struct rect frame; struct bbox world; } vis;
     struct render_proj world_proj;
     double ppc;
     double tol;

@@ -57,7 +57,7 @@ struct assets_cfg
 {
     unit tile_size;
     struct assets_ui_cfg ui;                  // Default "" profile -> serialized as (ui ...)
-    arr(struct assets_ui_profile) ui_profiles; // Serialized as (ui-profiles ...)
+    arr(struct assets_ui_profile) profiles; // Serialized as (ui-profiles ...)
     arr(struct assets_root_cfg) roots;
     strbuf_arr disabled_packs;
     struct

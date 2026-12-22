@@ -67,4 +67,4 @@ void map_path_free(struct map_path *);
 [[nodiscard]] struct bbox map_path_bounds(const struct map_path *);
 [[nodiscard]] bool map_path_build_mesh(
         const struct map_path *, double tol,
-        struct mesh *out_mesh, struct map_curve_flat *opt_flat);
+        struct mesh *out_mesh, struct map_curve_flat *opt_out_flat);

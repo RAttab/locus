@@ -251,8 +251,10 @@ static void light_cull_pack_src(struct render_light *rl, const struct render_lig
         .pos_z_rs = { fx, fy, s->z, s->source_radius },
         .rad_core_k = { s->radius, s->core_radius, s->falloff, s->halo_falloff },
         .dir_spread_soft = { cosf(s->angle), sinf(s->angle), s->spread, s->cone_soft },
-        .col_center = { c_lin[0] * k, c_lin[1] * k, c_lin[2] * k, 0.0f },
-        .col_edge = { e_lin[0] * k, e_lin[1] * k, e_lin[2] * k, 0.0f },
+        .col = {
+            .center = { c_lin[0] * k, c_lin[1] * k, c_lin[2] * k, 0.0f },
+            .edge = { e_lin[0] * k, e_lin[1] * k, e_lin[2] * k, 0.0f },
+        },
         .wall_slice = { wall_off, wall_cnt, 0u, 0u },
     }));
 }

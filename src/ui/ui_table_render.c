@@ -168,7 +168,7 @@ static void ui_table_render_row(
     if (st.bg.a) {
         render_rect(layer_bg, row_r, (struct render_rect_opts) {
             .fill = st.bg,
-            .radius = table->s->row_radius,
+            .radius = table->s->row.radius,
         });
     }
 

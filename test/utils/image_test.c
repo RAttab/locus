@@ -12,8 +12,8 @@ static struct image image_test_make_pattern(
 {
     struct image img = image_new(w, h);
     if (!expect(!image_is_nil(img))) return (struct image) {0};
-    img.dpi_x = dpi_x;
-    img.dpi_y = dpi_y;
+    img.dpi.x = dpi_x;
+    img.dpi.y = dpi_y;
 
     for (uint32_t y = 0; y < h; ++y) {
         for (uint32_t x = 0; x < w; ++x) {
@@ -56,8 +56,8 @@ static void image_check_exact(
     require(!image_is_nil(*got));
     expect_eq(got->w, exp->w);
     expect_eq(got->h, exp->h);
-    expect_eq(got->dpi_x, exp_dpi_x);
-    expect_eq(got->dpi_y, exp_dpi_y);
+    expect_eq(got->dpi.x, exp_dpi_x);
+    expect_eq(got->dpi.y, exp_dpi_y);
 
     if (got->w == exp->w && got->h == exp->h) {
         for (uint32_t y = 0; y < exp->h; ++y) {
@@ -90,8 +90,8 @@ static void image_check_near(
     require(!image_is_nil(*got));
     expect_eq(got->w, exp->w);
     expect_eq(got->h, exp->h);
-    expect_eq(got->dpi_x, exp_dpi_x);
-    expect_eq(got->dpi_y, exp_dpi_y);
+    expect_eq(got->dpi.x, exp_dpi_x);
+    expect_eq(got->dpi.y, exp_dpi_y);
 
     if (got->w == exp->w && got->h == exp->h) {
         for (uint32_t y = 0; y < exp->h; ++y) {
@@ -169,14 +169,14 @@ static void t_image_lifecycle(void)
     require(!image_is_nil(img));
     expect_eq(img.w, 4U);
     expect_eq(img.h, 3U);
-    expect_eq(img.dpi_x, 0U);
-    expect_eq(img.dpi_y, 0U);
+    expect_eq(img.dpi.x, 0U);
+    expect_eq(img.dpi.y, 0U);
     image_check_rgba_eq(test_loc_here(), *image_at(&img, 0, 0), rgba_nil());
     image_check_rgba_eq(test_loc_here(), *image_at(&img, 3, 2), rgba_nil());
 
     *image_at(&img, 2, 1) = make_rgba(11, 22, 33, 44);
-    img.dpi_x = 300;
-    img.dpi_y = 150;
+    img.dpi.x = 300;
+    img.dpi.y = 150;
     image_check_rgba_eq(test_loc_here(), img.px[1 * 4 + 2], make_rgba(11, 22, 33, 44));
 
     // Clone copies pixels and metadata independently.
@@ -419,8 +419,8 @@ static void t_image_png_roundtrip(void)
     }
 
     // 3. Unspecified DPI stays 0.
-    src.dpi_x = 0;
-    src.dpi_y = 0;
+    src.dpi.x = 0;
+    src.dpi.y = 0;
     locus_cleanup(image_buf_free) struct image_buf buf_zero =
             image_encode(&src, (struct image_opts) { .format = image_format_png });
     require_not_null(buf_zero.data);
@@ -533,8 +533,8 @@ static void t_image_jpeg_roundtrip(void)
 {
     locus_cleanup(image_free) struct image src = image_new(16, 16);
     require(!image_is_nil(src));
-    src.dpi_x = 72;
-    src.dpi_y = 72;
+    src.dpi.x = 72;
+    src.dpi.y = 72;
 
     for (uint32_t y = 0; y < src.h; ++y) {
         for (uint32_t x = 0; x < src.w; ++x)
@@ -821,8 +821,8 @@ static void image_check_probe_ok(
     expect_eq(info.format, exp_fmt);
     expect_eq(info.w, exp_w);
     expect_eq(info.h, exp_h);
-    expect_eq(info.dpi_x, exp_dpi_x);
-    expect_eq(info.dpi_y, exp_dpi_y);
+    expect_eq(info.dpi.x, exp_dpi_x);
+    expect_eq(info.dpi.y, exp_dpi_y);
     char err_buf[128] = {0};
     expect_eq(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
     test_scope_pop();
@@ -837,15 +837,15 @@ static void image_check_probe_fail(
         .format = image_format_png,
         .w = 123,
         .h = 456,
-        .dpi_x = 300,
-        .dpi_y = 300,
+        .dpi.x = 300,
+        .dpi.y = 300,
     };
     expect(!image_probe(data, len, &info));
     expect_eq(info.format, image_format_nil);
     expect_eq(info.w, 0U);
     expect_eq(info.h, 0U);
-    expect_eq(info.dpi_x, 0U);
-    expect_eq(info.dpi_y, 0U);
+    expect_eq(info.dpi.x, 0U);
+    expect_eq(info.dpi.y, 0U);
     char err_buf[128] = {0};
     expect_eq(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
     test_scope_pop();
@@ -1017,8 +1017,8 @@ static void t_image_downscale(void)
     // 3. Non-integer scale ratios preserve solid colors & DPI cleanly.
     locus_cleanup(image_free) struct image solid_15x9 = image_new(15, 9);
     require(!image_is_nil(solid_15x9));
-    solid_15x9.dpi_x = 144;
-    solid_15x9.dpi_y = 288;
+    solid_15x9.dpi.x = 144;
+    solid_15x9.dpi.y = 288;
     struct rgba tint = make_rgba(120, 180, 75, 200);
     for (size_t i = 0; i < (size_t) solid_15x9.w * solid_15x9.h; ++i)
         solid_15x9.px[i] = tint;
@@ -1027,8 +1027,8 @@ static void t_image_downscale(void)
     require(!image_is_nil(dst_4x3));
     expect_eq(dst_4x3.w, 4U);
     expect_eq(dst_4x3.h, 3U);
-    expect_eq(dst_4x3.dpi_x, 144U);
-    expect_eq(dst_4x3.dpi_y, 288U);
+    expect_eq(dst_4x3.dpi.x, 144U);
+    expect_eq(dst_4x3.dpi.y, 288U);
     for (size_t i = 0; i < (size_t) dst_4x3.w * dst_4x3.h; ++i)
         image_check_rgba_eq(test_loc_here(), dst_4x3.px[i], tint);
 
@@ -1038,8 +1038,8 @@ static void t_image_downscale(void)
     require(!image_is_nil(dst_33x17));
     expect_eq(dst_33x17.w, 33U);
     expect_eq(dst_33x17.h, 17U);
-    expect_eq(dst_33x17.dpi_x, 300U);
-    expect_eq(dst_33x17.dpi_y, 300U);
+    expect_eq(dst_33x17.dpi.x, 300U);
+    expect_eq(dst_33x17.dpi.y, 300U);
 
     // 4. All-transparent pixels with non-zero RGB normalize to rgba_nil().
     locus_cleanup(image_free) struct image trans_src = image_new(4, 4);
@@ -1109,8 +1109,8 @@ static void image_fuzz_check_clone_and_flip(struct image *img)
     require(!image_is_nil(copy));
     expect_eq(copy.w, img->w);
     expect_eq(copy.h, img->h);
-    expect_eq(copy.dpi_x, img->dpi_x);
-    expect_eq(copy.dpi_y, img->dpi_y);
+    expect_eq(copy.dpi.x, img->dpi.x);
+    expect_eq(copy.dpi.y, img->dpi.y);
     expect_mem_eq(copy.px, img->px, count * sizeof(struct rgba));
 
     image_flip_y(&copy);
@@ -1138,8 +1138,8 @@ static void image_fuzz_check_clone_and_flip(struct image *img)
     image_free(&copy);
     expect_eq(copy.w, 0U);
     expect_eq(copy.h, 0U);
-    expect_eq(copy.dpi_x, 0U);
-    expect_eq(copy.dpi_y, 0U);
+    expect_eq(copy.dpi.x, 0U);
+    expect_eq(copy.dpi.y, 0U);
     expect_null(copy.px);
 }
 
@@ -1153,8 +1153,8 @@ static void image_fuzz_one(const uint8_t *data, size_t len)
         expect_eq(info.format, image_format_nil);
         expect_eq(info.w, 0U);
         expect_eq(info.h, 0U);
-        expect_eq(info.dpi_x, 0U);
-        expect_eq(info.dpi_y, 0U);
+        expect_eq(info.dpi.x, 0U);
+        expect_eq(info.dpi.y, 0U);
     }
 
     locus_cleanup(image_free) struct image img = image_decode(data, len);
@@ -1190,15 +1190,15 @@ static void image_fuzz_one(const uint8_t *data, size_t len)
         image_free(&img);
         expect_eq(img.w, 0U);
         expect_eq(img.h, 0U);
-        expect_eq(img.dpi_x, 0U);
-        expect_eq(img.dpi_y, 0U);
+        expect_eq(img.dpi.x, 0U);
+        expect_eq(img.dpi.y, 0U);
         expect_null(img.px);
     }
     else {
         expect_eq(img.w, 0U);
         expect_eq(img.h, 0U);
-        expect_eq(img.dpi_x, 0U);
-        expect_eq(img.dpi_y, 0U);
+        expect_eq(img.dpi.x, 0U);
+        expect_eq(img.dpi.y, 0U);
         expect_null(img.px);
         expect_gt(err_len, 0U);
     }
@@ -1235,8 +1235,8 @@ static void image_fuzz_check_roundtrip(struct test_fuzz *fz)
     require(!image_is_nil(src));
 
     static constexpr uint32_t dpis[] = { 0, 72, 150, 300 };
-    src.dpi_x = dpis[test_fuzz_index(fz, array_len(dpis))];
-    src.dpi_y = dpis[test_fuzz_index(fz, array_len(dpis))];
+    src.dpi.x = dpis[test_fuzz_index(fz, array_len(dpis))];
+    src.dpi.y = dpis[test_fuzz_index(fz, array_len(dpis))];
 
     for (size_t i = 0; i < (size_t) w * h; ++i) {
         uint8_t r = (uint8_t) test_fuzz_range(fz, 0, 255);

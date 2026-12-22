@@ -12,7 +12,7 @@ static bool map_preset_read_grid_kind(struct reader *in, enum map_grid_kind *out
 {
     locus_cleanup(strbuf_free) struct strbuf scratch = {0};
     struct str s = {0};
-    if (!reader_sym_or_str(in, &s, &scratch) || !reader_close(in)) return false;
+    if (!reader_sym_or_str(in, &scratch, &s) || !reader_close(in)) return false;
 
     for (enum map_grid_kind k = 0; k < map_grid_kind_len; ++k) {
         if (str_eq_ci(s, map_grid_kind_str(k))) {
@@ -28,7 +28,7 @@ static bool map_preset_read_unit(struct reader *in, enum map_unit *out)
 {
     locus_cleanup(strbuf_free) struct strbuf scratch = {0};
     struct str s = {0};
-    if (!reader_sym_or_str(in, &s, &scratch) || !reader_close(in)) return false;
+    if (!reader_sym_or_str(in, &scratch, &s) || !reader_close(in)) return false;
 
     for (enum map_unit u = 0; u < map_unit_len; ++u) {
         if (str_eq_ci(s, map_unit_str(u))) {
@@ -44,7 +44,7 @@ static bool map_preset_read_size_mode(struct reader *in, enum map_size_mode *out
 {
     locus_cleanup(strbuf_free) struct strbuf scratch = {0};
     struct str s = {0};
-    if (!reader_sym_or_str(in, &s, &scratch) || !reader_close(in)) return false;
+    if (!reader_sym_or_str(in, &scratch, &s) || !reader_close(in)) return false;
 
     for (enum map_size_mode m = 0; m < map_size_mode_len; ++m) {
         if (str_eq_ci(s, map_size_mode_str(m))) {
@@ -60,7 +60,7 @@ static bool map_preset_read_paper_unit(struct reader *in, enum map_paper_unit *o
 {
     locus_cleanup(strbuf_free) struct strbuf scratch = {0};
     struct str s = {0};
-    if (!reader_sym_or_str(in, &s, &scratch) || !reader_close(in)) return false;
+    if (!reader_sym_or_str(in, &scratch, &s) || !reader_close(in)) return false;
 
     for (enum map_paper_unit u = 0; u < map_paper_unit_len; ++u) {
         if (str_eq_ci(s, map_paper_unit_str(u))) {
@@ -76,7 +76,7 @@ static bool map_preset_read_paper(struct reader *in, enum map_paper_id *out)
 {
     locus_cleanup(strbuf_free) struct strbuf scratch = {0};
     struct str s = {0};
-    if (!reader_sym_or_str(in, &s, &scratch) || !reader_close(in)) return false;
+    if (!reader_sym_or_str(in, &scratch, &s) || !reader_close(in)) return false;
 
     if (str_eq_ci(s, str_lit("custom"))) {
         *out = map_paper_custom;
@@ -95,7 +95,7 @@ static bool map_preset_read_unit_system(struct reader *in, enum map_unit_system 
 {
     locus_cleanup(strbuf_free) struct strbuf scratch = {0};
     struct str s = {0};
-    if (!reader_sym_or_str(in, &s, &scratch) || !reader_close(in)) return false;
+    if (!reader_sym_or_str(in, &scratch, &s) || !reader_close(in)) return false;
 
     for (enum map_unit_system u = 0; u < map_unit_system_len; ++u) {
         if (str_eq_ci(s, map_unit_system_str(u))) {
@@ -125,7 +125,7 @@ static bool map_preset_read_name(
 {
     locus_cleanup(strbuf_free) struct strbuf scratch = {0};
     struct str s = {0};
-    if (!reader_str_view(in, &s, &scratch) || !reader_close(in)) return false;
+    if (!reader_str_view(in, &scratch, &s) || !reader_close(in)) return false;
     struct str trimmed = str_trim(s);
     if (!trimmed.len || str_has_char(trimmed, '\0')) {
         reader_err(in, err_msg);
@@ -497,7 +497,7 @@ static bool map_prefs_read_form(struct reader *in, struct map_prefs_cfg *out)
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("highlight-tint"))) {
             struct str s = {0};
-            if (!reader_str_view(in, &s, &scratch) || !reader_close(in)) return false;
+            if (!reader_str_view(in, &scratch, &s) || !reader_close(in)) return false;
             if (!rgba_parse_hex(s, &out->highlight_tint)) {
                 reader_errf(in, "invalid highlight-tint '%.*s'", str_fmt_n(s, 64));
                 return false;

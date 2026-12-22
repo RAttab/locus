@@ -236,38 +236,38 @@ static void t_tile_grid_layout_select_scroll(void)
     expect_eq(grid.cols, 3U);
     struct rect sq0 = ui_tile_grid_tile_rect(&grid, 0);
     expect_eq(sq0.w, 64);
-    expect_eq(sq0.h, 64 + ui_st.tile_grid.label.h);
+    expect_eq(sq0.h, 64 + ui_st.tile_grid.base.label.h);
 
     ui_tile_grid_set_wide(&grid, true);
     ui_tile_grid_render(&grid);
     render_clear();
     expect_eq(grid.cols, 1U);
-    unit avail3 = w3 - ui_st.tile_grid.pad.w * 2 - ui_scroll_track_w(&grid.scroll);
+    unit avail3 = w3 - ui_st.tile_grid.base.pad.w * 2 - ui_scroll_track_w(&grid.scroll);
     struct rect strip0 = ui_tile_grid_tile_rect(&grid, 0);
     struct rect strip1 = ui_tile_grid_tile_rect(&grid, 1);
     expect_eq(strip0.w, avail3);
-    expect_eq(strip0.h, 32 + ui_st.tile_grid.label.h); // 64 / 2 = 32
+    expect_eq(strip0.h, 32 + ui_st.tile_grid.base.label.h); // 64 / 2 = 32
     expect_eq(strip1.x, strip0.x);
-    expect_eq(strip1.y, strip0.y + strip0.h + ui_st.tile_grid.gap);
+    expect_eq(strip1.y, strip0.y + strip0.h + ui_st.tile_grid.base.gap);
 
     // Larger tile_size scales strip height (88 / 2 = 44); smaller clamps to 32 px floor.
     ui_tile_grid_set_tile_size(&grid, 88);
     ui_tile_grid_render(&grid);
     render_clear();
-    expect_eq(ui_tile_grid_tile_rect(&grid, 0).h, 44 + ui_st.tile_grid.label.h);
+    expect_eq(ui_tile_grid_tile_rect(&grid, 0).h, 44 + ui_st.tile_grid.base.label.h);
 
     ui_tile_grid_set_tile_size(&grid, 48);
     ui_tile_grid_render(&grid);
     render_clear();
-    expect_eq(ui_tile_grid_tile_rect(&grid, 0).h, 32 + ui_st.tile_grid.label.h);
+    expect_eq(ui_tile_grid_tile_rect(&grid, 0).h, 32 + ui_st.tile_grid.base.label.h);
 
     // Wider viewport still stays 1 full-width column.
-    unit w4 = 4 * 64 + 3 * ui_st.tile_grid.gap + ui_st.tile_grid.pad.w * 2 + ui_scroll_track_w(&grid.scroll);
+    unit w4 = 4 * 64 + 3 * ui_st.tile_grid.base.gap + ui_st.tile_grid.base.pad.w * 2 + ui_scroll_track_w(&grid.scroll);
     grid.w.r = make_rect(10, 20, w4, 180);
     ui_tile_grid_render(&grid);
     render_clear();
     expect_eq(grid.cols, 1U);
-    unit avail4 = w4 - ui_st.tile_grid.pad.w * 2 - ui_scroll_track_w(&grid.scroll);
+    unit avail4 = w4 - ui_st.tile_grid.base.pad.w * 2 - ui_scroll_track_w(&grid.scroll);
     expect_eq(ui_tile_grid_tile_rect(&grid, 0).w, avail4);
 
     // Narrow viewport stays clamped cleanly to available width.
@@ -654,7 +654,7 @@ static void t_tile_grid_headless_pixels(void)
     // 3. Selected tile 0 border highlight vs unselected tile 1 border (midpoint of bottom edge).
     struct rgba sel_edge = with_badges.px[(size_t) (r0.y + r0.h - 1) * with_badges.w + (size_t) (r0.x + r0.w / 2)];
     struct rgba unsel_edge = with_badges.px[(size_t) (r1.y + r1.h - 1) * with_badges.w + (size_t) (r1.x + r1.w / 2)];
-    expect(tile_grid_rgba_near(sel_edge, grid.s->tile.sel_border, 4));
+    expect(tile_grid_rgba_near(sel_edge, grid.s->tile.sel.border, 4));
     expect(tile_grid_rgba_near(unsel_edge, grid.s->tile.border, 4));
     expect(!tile_grid_rgba_near(sel_edge, unsel_edge, 6));
 
@@ -688,7 +688,7 @@ static void t_tile_grid_headless_pixels(void)
     locus_cleanup(image_free) struct image with_picked = tile_grid_render_to_image(&grid, vp);
     require(!image_is_nil(with_picked));
     struct rgba picked_edge = with_picked.px[(size_t) (r1.y + r1.h - 1) * with_picked.w + (size_t) (r1.x + r1.w / 2)];
-    expect(tile_grid_rgba_near(picked_edge, grid.s->tile.sel_border, 4));
+    expect(tile_grid_rgba_near(picked_edge, grid.s->tile.sel.border, 4));
 
     ui_tile_grid_free(&grid);
     ui_close();

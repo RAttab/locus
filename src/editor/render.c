@@ -311,24 +311,24 @@ static void editor_render_level(
         bool fill_well,
         const struct session_pick_preview *bg_preview)
 {
-    if (ctx->vis_frame.w <= 0 || ctx->vis_frame.h <= 0) return;
+    if (ctx->vis.frame.w <= 0 || ctx->vis.frame.h <= 0) return;
 
-    render_clip_push(ctx->vis_frame);
+    render_clip_push(ctx->vis.frame);
 
     if (fill_well)
-        render_rect(base, ctx->vis_frame, (struct render_rect_opts) { .fill = editor_st.canvas.well });
+        render_rect(base, ctx->vis.frame, (struct render_rect_opts) { .fill = editor_st.canvas.well });
 
     if (bg_preview && bg_preview->has_asset) {
         (void) editor_render_bg_tex(
                 base + 1, bg_preview->asset_id, bg_preview->uri,
                 bg_preview->w, bg_preview->h, bg_preview->scale, bg_preview->tint,
-                ctx->vis_world);
+                ctx->vis.world);
     }
     else if (ctx->lvl) {
         (void) editor_render_bg_tex(
                 base + 1, ctx->lvl->bg.asset.asset_id, strbuf_str(&ctx->lvl->bg.asset.uri),
                 ctx->lvl->bg.asset.w, ctx->lvl->bg.asset.h, ctx->lvl->bg.scale, ctx->lvl->bg.tint,
-                ctx->vis_world);
+                ctx->vis.world);
     }
 
     if (ctx->lvl) {
@@ -340,7 +340,7 @@ static void editor_render_level(
     }
 
     if (session_grid() && ctx->m->grid.visible)
-        editor_render_grid(base + 4, &ctx->m->grid, ctx->vis_world);
+        editor_render_grid(base + 4, &ctx->m->grid, ctx->vis.world);
 
     render_clip_pop();
 }
@@ -350,7 +350,7 @@ static void editor_render_below_blur(const struct editor_render_ctx *ctx, render
     const struct map_level *lvl = ctx->lvl;
     size_t lvl_ix = lvl ? map_level_index(ctx->m, lvl->id) : SIZE_MAX;
     if (!lvl || !strbuf_empty(&lvl->bg.asset.uri) || !lvl->bg.blur_below ||
-        lvl_ix == 0 || lvl_ix == SIZE_MAX || ctx->vis_frame.w <= 0 || ctx->vis_frame.h <= 0)
+        lvl_ix == 0 || lvl_ix == SIZE_MAX || ctx->vis.frame.w <= 0 || ctx->vis.frame.h <= 0)
     {
         return;
     }
@@ -373,7 +373,7 @@ static void editor_render_below_blur(const struct editor_render_ctx *ctx, render
             editor_st.canvas.blur.radius);
 
     if (render_target_tex(ctx->ed->blur.dst)) {
-        render_clip_push(ctx->vis_frame);
+        render_clip_push(ctx->vis.frame);
         render_target_draw(layer, ctx->ed->blur.dst, ctx->area,
                 (struct render_tex_opts) { .tint = editor_st.canvas.blur.tint });
         render_clip_pop();
@@ -494,8 +494,7 @@ void editor_canvas_render(struct editor *ed, struct rect area)
         .m = m,
         .lvl = lvl,
         .area = area,
-        .vis_frame = vis_frame,
-        .vis_world = vis_world,
+        .vis = { .frame = vis_frame, .world = vis_world },
         .draw_overlays = true,
     };
     struct session_pick_preview bg_prev = {0};
@@ -509,8 +508,8 @@ void editor_canvas_render(struct editor *ed, struct rect area)
 
     render_layer tool_base = l + 2 + editor_level_layers;
     struct editor_tool_slot *slot = editor_active_slot(ed);
-    if (slot->ops && slot->ops->canvas_render)
-        slot->ops->canvas_render(slot->state, tool_base, area);
+    if (slot->ops && slot->ops->canvas.render)
+        slot->ops->canvas.render(slot->state, tool_base, area);
 
     render_layer ov = tool_base + editor_tool_layers;
     if (frame.w > 0 && frame.h > 0) {

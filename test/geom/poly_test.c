@@ -442,11 +442,11 @@ static void t_poly_extrude_rings(void)
     locus_cleanup(mesh_free) struct mesh mesh = {0};
     arr_push(&mesh.verts, (struct mesh_vert) { .x = 999.0, .y = 999.0 }); // Must be cleared
 
-    poly_extrude_rings(&p, &mesh, (struct path_extrude_opts) {
+    poly_extrude_rings(&p, (struct path_extrude_opts) {
         .width = 5.0,
         .align = path_align_left,
         .join = path_join_miter,
-    });
+    }, &mesh);
     poly_check_extrude_valid(test_loc_here(), &mesh);
     expect_eq(mesh.elems.len, 48U); // 4 outer segs + 4 hole segs = 8 * 2 tris = 16 tris
 
@@ -495,9 +495,9 @@ static void t_poly_many_rings(void)
     expect_near(poly_area(&p), 6000.0, 1e-6);
 
     locus_cleanup(mesh_free) struct mesh extrude = {0};
-    poly_extrude_rings(&p, &extrude, (struct path_extrude_opts) {
+    poly_extrude_rings(&p, (struct path_extrude_opts) {
         .width = 2.0, .align = path_align_center, .join = path_join_miter,
-    });
+    }, &extrude);
     poly_check_extrude_valid(test_loc_here(), &extrude);
     expect_eq(extrude.elems.len, 40U * 48U);
 

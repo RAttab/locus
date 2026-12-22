@@ -56,7 +56,7 @@ bool map_portal_eq(const struct map_portal *a, const struct map_portal *b)
         && map_asset_ref_eq(&a->asset, &b->asset)
         && a->layer_id == b->layer_id
         && a->host.id == b->host.id && a->host.ring == b->host.ring
-        && a->host.seg_ix == b->host.seg_ix && a->host.seg_t == b->host.seg_t
+        && a->host.seg.ix == b->host.seg.ix && a->host.seg.t == b->host.seg.t
         && a->host.offset == b->host.offset
         && pt_eq(a->pos, b->pos) && a->angle == b->angle && a->scale == b->scale
         && a->flipped == b->flipped
@@ -83,7 +83,7 @@ bool map_portal_valid(const struct map_portal *p)
     if (p->host.id == map_id_nil)
         return pt_finite(p->pos) && isfinite(p->angle);
 
-    return isfinite(p->host.seg_t) && p->host.seg_t >= 0.0 && p->host.seg_t <= 1.0;
+    return isfinite(p->host.seg.t) && p->host.seg.t >= 0.0 && p->host.seg.t <= 1.0;
 }
 
 static bool map_portal_pose_hosted(
@@ -93,7 +93,7 @@ static bool map_portal_pose_hosted(
         struct map_portal_pose *out)
 {
     double c = 0.0;
-    if (!map_curve_seg_to_arc(flat, p->host.seg_ix, p->host.seg_t, &c)) return false;
+    if (!map_curve_seg_to_arc(flat, p->host.seg.ix, p->host.seg.t, &c)) return false;
 
     struct map_curve_sample smp_c = {0};
     if (!map_curve_eval_arc(flat, c, &smp_c)) return false;
@@ -191,19 +191,19 @@ void map_portal_remap_insert(
 {
     if (!p || p->host.id == map_id_nil || !isfinite(split_t)) return;
     split_t = locus_bound(split_t, 0.0, 1.0);
-    if (p->host.seg_ix > ins_seg) {
-        p->host.seg_ix++;
+    if (p->host.seg.ix > ins_seg) {
+        p->host.seg.ix++;
         return;
     }
-    if (p->host.seg_ix != ins_seg) return;
+    if (p->host.seg.ix != ins_seg) return;
 
-    if (p->host.seg_t <= split_t && split_t > 1e-9) {
-        p->host.seg_t = locus_bound(p->host.seg_t / split_t, 0.0, 1.0);
+    if (p->host.seg.t <= split_t && split_t > 1e-9) {
+        p->host.seg.t = locus_bound(p->host.seg.t / split_t, 0.0, 1.0);
     }
     else {
-        p->host.seg_ix++;
-        p->host.seg_t = (1.0 - split_t > 1e-9)
-            ? locus_bound((p->host.seg_t - split_t) / (1.0 - split_t), 0.0, 1.0)
+        p->host.seg.ix++;
+        p->host.seg.t = (1.0 - split_t > 1e-9)
+            ? locus_bound((p->host.seg.t - split_t) / (1.0 - split_t), 0.0, 1.0)
             : 0.0;
     }
 }
@@ -215,8 +215,8 @@ void map_portal_remap_delete(
 
     struct map_curve_sample s = {0};
     if (!map_curve_closest(new_flat, old_world_pos, &s, nullptr)) return;
-    p->host.seg_ix = s.seg_ix;
-    p->host.seg_t = s.seg_t;
+    p->host.seg.ix = s.seg.ix;
+    p->host.seg.t = s.seg.t;
 }
 
 void map_portal_extract_freestanding_light(

@@ -370,7 +370,8 @@ struct f64_bounds
 {
     uint64_t vr, vp, vm;
     int32_t e10;
-    bool vr_tz, vm_tz, accept_bounds;
+    struct { bool vr, vm; } tz;
+    bool accept_bounds;
 };
 
 struct f64_dec { uint64_t digits; int32_t exp; };
@@ -422,8 +423,8 @@ static struct f64_bounds f64_bounds_pos_e2(
     // (needed for exact decimal-boundary tie detection; see algos/ryu.html#trimming).
     if (q <= 21) {
         uint32_t uq = (uint32_t) q;
-        if (mv % 5ULL == 0) b.vr_tz = f64_multiple_of_pow5(mv, uq);
-        else if (accept_bounds) b.vm_tz = f64_multiple_of_pow5(mm, uq);
+        if (mv % 5ULL == 0) b.tz.vr = f64_multiple_of_pow5(mv, uq);
+        else if (accept_bounds) b.tz.vm = f64_multiple_of_pow5(mm, uq);
         else b.vp -= f64_multiple_of_pow5(mp, uq) ? 1ULL : 0ULL;
     }
     return b;
@@ -446,18 +447,18 @@ static struct f64_bounds f64_bounds_neg_e2(
         .accept_bounds = accept_bounds,
     };
     if (q <= 1) {
-        b.vr_tz = true;
-        if (accept_bounds) b.vm_tz = (mm_shift == 1);
+        b.tz.vr = true;
+        if (accept_bounds) b.tz.vm = (mm_shift == 1);
         else b.vp -= 1ULL;
     }
     // mv has at most 55 bits; q < 63 bounds exact 2^(q - 1) trailing-zero checks.
     else if (q < 63) {
-        b.vr_tz = f64_multiple_of_pow2(mv, (uint32_t) (q - 1));
+        b.tz.vr = f64_multiple_of_pow2(mv, (uint32_t) (q - 1));
     }
     return b;
 }
 
-// Boundary-aware trimming: tracks exact decimal-boundary flags (vr_tz, vm_tz) so
+// Boundary-aware trimming: tracks exact decimal-boundary flags (tz.vr, tz.vm) so
 // halfway ties break round-to-even (algos/ryu.html#trimming).
 static struct f64_dec f64_round_trailing(struct f64_bounds b)
 {
@@ -465,8 +466,8 @@ static struct f64_dec f64_round_trailing(struct f64_bounds b)
 
     while (b.vp / 10ULL > b.vm / 10ULL) {
         uint64_t vr_d = b.vr / 10ULL, vm_d = b.vm / 10ULL;
-        b.vm_tz &= (b.vm - vm_d * 10ULL == 0);
-        b.vr_tz &= (last == 0);
+        b.tz.vm &= (b.vm - vm_d * 10ULL == 0);
+        b.tz.vr &= (last == 0);
         last = (uint32_t) (b.vr - vr_d * 10ULL);
         b.vr = vr_d;
         b.vp /= 10ULL;
@@ -474,11 +475,11 @@ static struct f64_dec f64_round_trailing(struct f64_bounds b)
         removed++;
     }
 
-    while (b.vm_tz) {
+    while (b.tz.vm) {
         uint64_t vm_d = b.vm / 10ULL;
         if (b.vm - vm_d * 10ULL != 0) break;
         uint64_t vr_d = b.vr / 10ULL;
-        b.vr_tz &= (last == 0);
+        b.tz.vr &= (last == 0);
         last = (uint32_t) (b.vr - vr_d * 10ULL);
         b.vr = vr_d;
         b.vp /= 10ULL;
@@ -486,8 +487,8 @@ static struct f64_dec f64_round_trailing(struct f64_bounds b)
         removed++;
     }
 
-    if (b.vr_tz && last == 5 && (b.vr & 1ULL) == 0) last = 4;
-    bool up = (b.vr == b.vm && (!b.accept_bounds || !b.vm_tz)) || last >= 5;
+    if (b.tz.vr && last == 5 && (b.vr & 1ULL) == 0) last = 4;
+    bool up = (b.vr == b.vm && (!b.accept_bounds || !b.tz.vm)) || last >= 5;
     return (struct f64_dec) { .digits = b.vr + (up ? 1ULL : 0ULL), .exp = b.e10 + (int32_t) removed };
 }
 
@@ -594,7 +595,7 @@ static size_t f64_format_finite(
     struct f64_bounds b = (e2 >= 0)
         ? f64_bounds_pos_e2(mv, mp, mm, e2, accept_bounds)
         : f64_bounds_neg_e2(mv, mp, mm, e2, accept_bounds, mm_shift);
-    struct f64_dec dec = (b.vm_tz || b.vr_tz) ? f64_round_trailing(b) : f64_round_general(b);
+    struct f64_dec dec = (b.tz.vm || b.tz.vr) ? f64_round_trailing(b) : f64_round_general(b);
 
     uint32_t olen = f64_decimal_len(dec.digits);
     char dig[24] = {0};

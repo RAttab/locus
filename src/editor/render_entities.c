@@ -239,7 +239,8 @@ static struct editor_mesh_entry *editor_ensure_entity_entry(
         struct map_wall eff = *wall;
         eff.style.asset = *eff_ref;
         e->valid = map_wall_build_split(
-                &eff, cut_ptls, anchored.len, tol, &e->mesh, &e->caps, &e->flat);
+                &eff, cut_ptls, anchored.len, tol,
+                (struct map_wall_out) { .mesh = &e->mesh, .caps = &e->caps, .flat = &e->flat });
         map_asset_ref_free(&pick_ref);
     }
 
@@ -479,8 +480,8 @@ static void editor_render_path_item(
     eff.style.asset = *eff_ref;
 
     double pad = map_path_width(&eff) * locus_max(path->style.miter_limit, 1.0);
-    if (!bbox_empty(ctx->vis_world) &&
-        !bbox_intersects(bbox_pad(e->flat.bounds, pad), ctx->vis_world))
+    if (!bbox_empty(ctx->vis.world) &&
+        !bbox_intersects(bbox_pad(e->flat.bounds, pad), ctx->vis.world))
     {
         map_asset_ref_free(&pick_ref);
         return;
@@ -560,8 +561,8 @@ static void editor_render_wall_item(
     struct editor_mesh_entry *e = editor_ensure_entity_entry(ctx->ed, ctx->m, wall->id, ctx->tol);
 
     double pad = map_wall_thickness(&eff) * locus_max(wall->style.miter_limit, 1.0) + 1.0;
-    bool vis = !e || bbox_empty(ctx->vis_world) ||
-               bbox_intersects(bbox_pad(e->flat.bounds, pad), ctx->vis_world);
+    bool vis = !e || bbox_empty(ctx->vis.world) ||
+               bbox_intersects(bbox_pad(e->flat.bounds, pad), ctx->vis.world);
 
     // When Portal tool previews a wall-cutting portal on this host, suppress the
     // uncut wall geometry so the portal preview's split wall does not double-draw.
@@ -587,10 +588,10 @@ static void editor_render_wall_item(
     const struct map_curve_flat *host_flat = e ? &e->flat : nullptr;
     for (size_t pi = 0; pi < anchored.len; ++pi) {
         const struct map_portal *ptl = anchored.v[pi];
-        if (!vis && !bbox_empty(ctx->vis_world)) {
+        if (!vis && !bbox_empty(ctx->vis.world)) {
             double ppad = fmax(map_portal_width(ptl), 1.0);
             struct bbox pb = map_portal_bounds(ptl, &eff);
-            if (!bbox_empty(pb) && !bbox_intersects(bbox_pad(pb, ppad), ctx->vis_world))
+            if (!bbox_empty(pb) && !bbox_intersects(bbox_pad(pb, ppad), ctx->vis.world))
                 continue;
         }
         bool hi_ptl = editor_render_hi_entity(ctx, layer_id, ptl->id);
@@ -634,10 +635,10 @@ void editor_render_entities(const struct editor_render_ctx *ctx)
             else if (kind == map_kind_portal) {
                 const struct map_portal *ptl = map_portal_get_c(rc.m, id);
                 if (!ptl) continue;
-                if (!bbox_empty(rc.vis_world)) {
+                if (!bbox_empty(rc.vis.world)) {
                     double pad = fmax(map_portal_width(ptl), 1.0);
                     struct bbox pb = map_portal_bounds(ptl, nullptr);
-                    if (!bbox_empty(pb) && !bbox_intersects(bbox_pad(pb, pad), rc.vis_world))
+                    if (!bbox_empty(pb) && !bbox_intersects(bbox_pad(pb, pad), rc.vis.world))
                         continue;
                 }
                 editor_render_portal_one(&rc, ptl, nullptr, nullptr, hi_ent);
@@ -706,7 +707,9 @@ void editor_draw_wall_preview(
     locus_cleanup(mesh_free) struct mesh mesh = {0};
     locus_cleanup(arr_cleanup) map_wall_cap_arr caps = {0};
     locus_cleanup(map_curve_flat_free) struct map_curve_flat flat = {0};
-    if (!map_wall_build_split(wall, anchored, n, ctx.tol, &mesh, &caps, opt_flat ? &flat : nullptr))
+    if (!map_wall_build_split(
+            wall, anchored, n, ctx.tol,
+            (struct map_wall_out) { .mesh = &mesh, .caps = &caps, .flat = opt_flat ? &flat : nullptr }))
         return;
 
     editor_render_mesh(

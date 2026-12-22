@@ -63,7 +63,7 @@ static void tools_test_set_slider(
 static struct pos tools_test_tree_row_pos(struct rect tree_r, size_t row_ix)
 {
     struct rect vp = ui_rect_inset(tree_r, ui_st.tree.pad);
-    return make_pos(vp.x + vp.w / 2, vp.y + (unit) row_ix * ui_st.tree.row_h + ui_st.tree.row_h / 2);
+    return make_pos(vp.x + vp.w / 2, vp.y + (unit) row_ix * ui_st.tree.row.h + ui_st.tree.row.h / 2);
 }
 
 static void tools_test_full_begin(void)
@@ -450,8 +450,8 @@ static void t_editor_select_filters_tree_and_inspector(void)
 
     struct map_portal ptl = map_portal_default();
     ptl.host.id = wid1;
-    ptl.host.seg_ix = 0;
-    ptl.host.seg_t = 0.5;
+    ptl.host.seg.ix = 0;
+    ptl.host.seg.t = 0.5;
     strbuf_set_cstr(&ptl.name, "Oak Door");
     map_id d1 = session_add_portal(lyr_a, &ptl);
     map_portal_free(&ptl);
@@ -632,8 +632,8 @@ static void t_editor_select_canvas_interactions(void)
 
     struct map_portal ptl = map_portal_default();
     ptl.host.id = wid1;
-    ptl.host.seg_ix = 0;
-    ptl.host.seg_t = 0.25;
+    ptl.host.seg.ix = 0;
+    ptl.host.seg.t = 0.25;
     map_id did = session_add_portal(lvl->active_layer, &ptl);
     map_portal_free(&ptl);
     engine_step();
@@ -658,7 +658,7 @@ static void t_editor_select_canvas_interactions(void)
     expect_near(mw1->curve.pts.v[0].pos.x, 3.0, 1e-9);
     expect_near(mw1->curve.pts.v[0].pos.y, 5.0, 1e-9);
     expect_eq(md1->host.id, wid1);
-    expect_near(md1->host.seg_t, 0.25, 1e-9);
+    expect_near(md1->host.seg.t, 0.25, 1e-9);
 
     // 2. Single hosted portal drag: slide on w1 -> re-anchor to w2 -> detach to freestanding.
     tools_test_click_pos(editor_world_to_screen(make_pt(4.5, 5.0)), ev_mods_nil, 1);
@@ -671,7 +671,7 @@ static void t_editor_select_canvas_interactions(void)
             editor_world_to_screen(make_pt(6.0, 5.0)),
             ev_mods_nil);
     expect_eq(md1->host.id, wid1);
-    expect_near(md1->host.seg_t, 0.5, 1e-6);
+    expect_near(md1->host.seg.t, 0.5, 1e-6);
 
     editor_drag_at(
             ev_button_left,
@@ -679,7 +679,7 @@ static void t_editor_select_canvas_interactions(void)
             editor_world_to_screen(make_pt(5.0, 8.0)),
             ev_mods_nil);
     expect_eq(md1->host.id, wid2);
-    expect_near(md1->host.seg_t, 0.5, 1e-6);
+    expect_near(md1->host.seg.t, 0.5, 1e-6);
 
     editor_drag_at(
             ev_button_left,

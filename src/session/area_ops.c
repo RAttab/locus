@@ -450,8 +450,8 @@ static bool session_detach_wall_op_tx(
             struct map_portal np = map_portal_clone(cur_p);
             np.host.id = baked_ids->v[bp->wall_ix];
             np.host.ring = 0;
-            np.host.seg_ix = bp->seg_ix;
-            np.host.seg_t = bp->seg_t;
+            np.host.seg.ix = bp->seg.ix;
+            np.host.seg.t = bp->seg.t;
             arr_push(&pids, bp->portal_id);
             arr_push(&pvals, np);
         }

@@ -107,9 +107,9 @@ static bool assets_idx_validate_tables(const struct assets_catalog *cat, size_t 
          || !assets_idx_valid_ref(p->version, pool_len)
          || !assets_idx_valid_ref(p->disk_path, pool_len))
             return false;
-        if (!isfinite(p->color_min_redness)
-         || !isfinite(p->color_red_tolerance)
-         || !isfinite(p->color_min_saturation))
+        if (!isfinite(p->color.min_redness)
+         || !isfinite(p->color.red_tolerance)
+         || !isfinite(p->color.min_saturation))
             return false;
         if (p->entry_count > cat->entries.len) return false;
     }
@@ -118,7 +118,7 @@ static bool assets_idx_validate_tables(const struct assets_catalog *cat, size_t 
         const struct assets_source_stamp *s = &cat->sources.v[i];
         if (!assets_idx_valid_ref(s->path, pool_len)) return false;
         if (s->pack_ix >= cat->packs.len) return false;
-        if (s->entry_start > cat->entries.len || s->entry_count > cat->entries.len - s->entry_start)
+        if (s->entries.start > cat->entries.len || s->entries.count > cat->entries.len - s->entries.start)
             return false;
     }
 
@@ -148,18 +148,18 @@ static bool assets_idx_validate_tables(const struct assets_catalog *cat, size_t 
         if (e->pack_ix >= cat->packs.len || e->kind >= asset_kind_len) return false;
         pack_counts.v[e->pack_ix]++;
 
-        if (e->tag_off > cat->asset_tags.len || e->tag_len > cat->asset_tags.len - e->tag_off)
+        if (e->tags.off > cat->asset_tags.len || e->tags.len > cat->asset_tags.len - e->tags.off)
             return false;
-        if (ckd_add(&total_tag_refs, total_tag_refs, e->tag_len)
+        if (ckd_add(&total_tag_refs, total_tag_refs, e->tags.len)
          || total_tag_refs > cat->asset_tags.len)
             return false;
         uint32_t stamp = i + 1U;
-        for (uint32_t k = 0; k < e->tag_len; ++k) {
-            uint32_t tid = cat->asset_tags.v[e->tag_off + k];
+        for (uint32_t k = 0; k < e->tags.len; ++k) {
+            uint32_t tid = cat->asset_tags.v[e->tags.off + k];
             if (tag_seen.v[tid] == stamp) return false;
             tag_seen.v[tid] = stamp;
         }
-        if (e->link_off > cat->links.len || e->link_len > cat->links.len - e->link_off)
+        if (e->links.off > cat->links.len || e->links.len > cat->links.len - e->links.off)
             return false;
     }
 
@@ -179,40 +179,40 @@ static bool assets_idx_build_indexes(struct assets_catalog *cat, size_t total_ta
         if (!htable_put(&cat->by_id, e->id, (uint64_t) i + 1U).ok) return false;
     }
 
-    if (cat->packs.len) htable_reserve(&cat->pack_by_id, cat->packs.len);
+    if (cat->packs.len) htable_reserve(&cat->pack_idx.by_id, cat->packs.len);
     for (uint32_t i = 0; i < cat->packs.len; ++i) {
         struct str pid = assets_catalog_str(cat, cat->packs.v[i].pack_id);
-        if (!htable_put(&cat->pack_by_id, str_hash_key(pid), (uint64_t) i + 1U).ok)
-            cat->has_dup_packs = true;
+        if (!htable_put(&cat->pack_idx.by_id, str_hash_key(pid), (uint64_t) i + 1U).ok)
+            cat->pack_idx.has_dups = true;
     }
 
-    if (cat->tags.len) htable_reserve(&cat->tag_by_name, cat->tags.len);
+    if (cat->tags.len) htable_reserve(&cat->tag_idx.by_name, cat->tags.len);
     for (uint32_t i = 0; i < cat->tags.len; ++i) {
         struct str tname = assets_catalog_str(cat, cat->tags.v[i]);
-        (void) htable_put(&cat->tag_by_name, str_hash_key_ci(tname), (uint64_t) i + 1U);
+        (void) htable_put(&cat->tag_idx.by_name, str_hash_key_ci(tname), (uint64_t) i + 1U);
     }
 
-    arr_resize(&cat->tag_index.ranges, cat->tags.len);
+    arr_resize(&cat->tag_idx.ranges, cat->tags.len);
     for (uint32_t i = 0; i < cat->entries.len; ++i) {
         const struct assets_entry_rec *e = &cat->entries.v[i];
-        for (uint32_t k = 0; k < e->tag_len; ++k)
-            cat->tag_index.ranges.v[cat->asset_tags.v[e->tag_off + k]].len++;
+        for (uint32_t k = 0; k < e->tags.len; ++k)
+            cat->tag_idx.ranges.v[cat->asset_tags.v[e->tags.off + k]].len++;
     }
 
     uint32_t cursor = 0;
     for (uint32_t i = 0; i < cat->tags.len; ++i) {
-        uint32_t count = cat->tag_index.ranges.v[i].len;
-        cat->tag_index.ranges.v[i].off = cursor;
-        cat->tag_index.ranges.v[i].len = 0;
+        uint32_t count = cat->tag_idx.ranges.v[i].len;
+        cat->tag_idx.ranges.v[i].off = cursor;
+        cat->tag_idx.ranges.v[i].len = 0;
         cursor += count;
     }
 
-    arr_resize(&cat->tag_index.postings, total_tag_refs);
+    arr_resize(&cat->tag_idx.postings, total_tag_refs);
     for (uint32_t i = 0; i < cat->entries.len; ++i) {
         const struct assets_entry_rec *e = &cat->entries.v[i];
-        for (uint32_t k = 0; k < e->tag_len; ++k) {
-            struct assets_range *r = &cat->tag_index.ranges.v[cat->asset_tags.v[e->tag_off + k]];
-            cat->tag_index.postings.v[r->off + r->len++] = i;
+        for (uint32_t k = 0; k < e->tags.len; ++k) {
+            struct assets_range *r = &cat->tag_idx.ranges.v[cat->asset_tags.v[e->tags.off + k]];
+            cat->tag_idx.postings.v[r->off + r->len++] = i;
         }
     }
 
@@ -241,11 +241,11 @@ void assets_catalog_free(struct assets_catalog *cat)
     mfile_close(&cat->map);
     strbuf_free(&cat->owned);
     htable_free(&cat->by_id);
-    htable_free(&cat->pack_by_id);
-    htable_free(&cat->tag_by_name);
-    arr_free(&cat->tag_index.ranges);
-    arr_free(&cat->tag_index.postings);
-    bits_free(&cat->pack_disabled);
+    htable_free(&cat->pack_idx.by_id);
+    htable_free(&cat->tag_idx.by_name);
+    arr_free(&cat->tag_idx.ranges);
+    arr_free(&cat->tag_idx.postings);
+    bits_free(&cat->pack_idx.disabled);
     *cat = (struct assets_catalog) {0};
 }
 
@@ -268,14 +268,14 @@ void assets_catalog_apply_cfg(
         struct assets_catalog *cat, const struct assets_cfg *cfg)
 {
     assert(cat);
-    bits_free(&cat->pack_disabled);
+    bits_free(&cat->pack_idx.disabled);
     if (!cat->packs.len || !cfg || !cfg->disabled_packs.len) return;
 
-    bits_grow(&cat->pack_disabled, cat->packs.len);
+    bits_grow(&cat->pack_idx.disabled, cat->packs.len);
     for (uint32_t i = 0; i < cat->packs.len; ++i) {
         struct str pid = assets_catalog_str(cat, cat->packs.v[i].pack_id);
         if (assets_cfg_is_pack_disabled(cfg, pid))
-            bits_set(&cat->pack_disabled, i);
+            bits_set(&cat->pack_idx.disabled, i);
     }
 }
 
@@ -334,7 +334,7 @@ uint32_t assets_catalog_find_pack(
         const struct assets_catalog *cat, struct str pack_id)
 {
     assert(cat);
-    struct htable_ret r = htable_get(&cat->pack_by_id, str_hash_key(pack_id));
+    struct htable_ret r = htable_get(&cat->pack_idx.by_id, str_hash_key(pack_id));
     return r.ok ? (uint32_t) (r.value - 1U) : UINT32_MAX;
 }
 
@@ -342,7 +342,7 @@ uint32_t assets_catalog_find_tag(
         const struct assets_catalog *cat, struct str tag)
 {
     assert(cat);
-    struct htable_ret r = htable_get(&cat->tag_by_name, str_hash_key_ci(tag));
+    struct htable_ret r = htable_get(&cat->tag_idx.by_name, str_hash_key_ci(tag));
     return r.ok ? (uint32_t) (r.value - 1U) : UINT32_MAX;
 }
 

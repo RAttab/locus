@@ -86,10 +86,17 @@ size_t bvh_query_bbox(const struct bvh *, struct bbox area, bvh_visit_fn cb, voi
 size_t bvh_query_radius(
         const struct bvh *, struct pt center, double radius, bvh_visit_fn cb, void *ctx);
 
+struct bvh_hit
+{
+    bvh_node node;
+    struct bbox box;
+    uint64_t val;
+    double dist2;
+};
+
 // Closest leaf within max_dist (INFINITY / <0 -> unbounded; 0.0 -> containing only).
 [[nodiscard]] bool bvh_query_nearest(
-        const struct bvh *, struct pt p, double max_dist,
-        bvh_node *out_node, struct bbox *out_box, uint64_t *out_val, double *out_dist2);
+        const struct bvh *, struct pt p, double max_dist, struct bvh_hit *out);
 
 // Verifies pool freelist, parent links, union boxes, tight containment, and
 // height balance (|left.h - right.h| <= 1) across the entire tree.

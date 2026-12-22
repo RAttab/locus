@@ -43,13 +43,13 @@ static void panels_assets_close_popups(struct panels_assets *ax)
 
 static void panels_assets_drop_blocking_tags(struct panels_assets *ax, asset_id target)
 {
-    if (!ax->tags_f.active.len) return;
+    if (!ax->filter.tags.active.len) return;
     struct assets_db *db = session_assets_db();
-    for (size_t i = 0; i < ax->tags_f.active.len; ++i) {
-        if (assets_db_has_tag(db, target, strbuf_str(&ax->tags_f.active.v[i])))
+    for (size_t i = 0; i < ax->filter.tags.active.len; ++i) {
+        if (assets_db_has_tag(db, target, strbuf_str(&ax->filter.tags.active.v[i])))
             return;
     }
-    panels_assets_filter_clear_active(ax, &ax->tags_f, &ax->ui.tags_f, false);
+    panels_assets_filter_clear_active(ax, &ax->filter.tags, &ax->ui.filter.tags, false);
 }
 
 static void panels_assets_jump_to(struct panels_assets *ax, asset_id target)
@@ -60,18 +60,18 @@ static void panels_assets_jump_to(struct panels_assets *ax, asset_id target)
     struct assets_info info = {0};
     if (!assets_db_info(session_assets_db(), target, &info)) return;
 
-    if (!strbuf_empty(&ax->ui.search.buf)) {
-        ui_input_clear(&ax->ui.search);
+    if (!strbuf_empty(&ax->ui.search.input.buf)) {
+        ui_input_clear(&ax->ui.search.input);
         ax->dirty.ui_cfg = true;
     }
     if (ax->query_opts.kind != asset_kind_nil && ax->query_opts.kind != info.kind) {
         ax->query_opts.kind = asset_kind_nil;
         ax->dirty.ui_cfg = true;
     }
-    if (ax->packs.active.len
-     && panels_assets_filter_find_active(&ax->packs, info.pack.id) == SIZE_MAX)
-        panels_assets_filter_clear_active(ax, &ax->packs, &ax->ui.packs, false);
-    if (ax->tags_f.active.len)
+    if (ax->filter.packs.active.len
+     && panels_assets_filter_find_active(&ax->filter.packs, info.pack.id) == SIZE_MAX)
+        panels_assets_filter_clear_active(ax, &ax->filter.packs, &ax->ui.filter.packs, false);
+    if (ax->filter.tags.active.len)
         panels_assets_drop_blocking_tags(ax, target);
     if (ax->query_opts.favorites_only && !info.favorite) {
         ax->query_opts.favorites_only = false;

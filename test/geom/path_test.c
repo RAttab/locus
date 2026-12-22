@@ -218,10 +218,10 @@ static void t_path_extrude_straight_and_align(void)
     locus_cleanup(mesh_free) struct mesh mesh = {0};
 
     // Center alignment, butt cap: centerline-split quad (6 verts, 4 tris), area = L * w, u = L / tile_len.
-    path_extrude(&p, &mesh, (struct path_extrude_opts) {
+    path_extrude(&p, (struct path_extrude_opts) {
         .width = 10.0,
         .tile_len = 25.0,
-    });
+    }, &mesh);
     path_check_mesh_valid(test_loc_here(), &mesh, true);
     expect(mesh.edge_aa);
     expect_eq(mesh.verts.len, 6U);
@@ -244,10 +244,10 @@ static void t_path_extrude_straight_and_align(void)
     }
 
     // One-sided left alignment (+n_left = -Y on +X segment): right rail strictly on y == 0.
-    path_extrude(&p, &mesh, (struct path_extrude_opts) {
+    path_extrude(&p, (struct path_extrude_opts) {
         .width = 12.0,
         .align = path_align_left,
-    });
+    }, &mesh);
     path_check_mesh_valid(test_loc_here(), &mesh, true);
     expect_near(path_signed_area(&mesh), 1200.0, 1e-9);
     bb = path_extrude_bounds(&mesh);
@@ -259,10 +259,10 @@ static void t_path_extrude_straight_and_align(void)
     }
 
     // One-sided right alignment (-n_left = +Y on +X segment): left rail strictly on y == 0.
-    path_extrude(&p, &mesh, (struct path_extrude_opts) {
+    path_extrude(&p, (struct path_extrude_opts) {
         .width = 12.0,
         .align = path_align_right,
-    });
+    }, &mesh);
     path_check_mesh_valid(test_loc_here(), &mesh, true);
     expect_near(path_signed_area(&mesh), 1200.0, 1e-9);
     bb = path_extrude_bounds(&mesh);
@@ -275,11 +275,11 @@ static void t_path_extrude_straight_and_align(void)
 
     // One-sided alignment around a 90-deg corner.
     path_push(&p, make_pt(100.0, 100.0));
-    path_extrude(&p, &mesh, (struct path_extrude_opts) {
+    path_extrude(&p, (struct path_extrude_opts) {
         .width = 12.0,
         .align = path_align_left,
         .join = path_join_miter,
-    });
+    }, &mesh);
     path_check_mesh_valid(test_loc_here(), &mesh, true);
     bb = path_extrude_bounds(&mesh);
     expect_near(bb.x0, 0.0, 1e-12);
@@ -300,10 +300,10 @@ static void t_path_extrude_joins(void)
         locus_cleanup(mesh_free) struct mesh mesh = {0};
 
         // Miter: exact outer corner (110, -10) and inner corner (90, +10), 2 centerline-split trapezoids (8 tris).
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 20.0,
             .join = path_join_miter,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         expect_eq(mesh.elems.len, 24U);
         expect_near(path_signed_area(&mesh), 4000.0, 1e-9);
@@ -313,31 +313,31 @@ static void t_path_extrude_joins(void)
 
         // Bevel: 13 tris (2 centerline-split trapezoids + 4 split inner wedge tris + 1 outer bevel tri,
         // missing area 0.5*10*10 = 50).
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 20.0,
             .join = path_join_bevel,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         expect_eq(mesh.elems.len, 39U);
         expect_near(path_signed_area(&mesh), 3950.0, 1e-9);
 
         // Round: outer quarter circle of radius 10 around (100, 0), area ~= 4000 - 100 + 25*pi.
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 20.0,
             .tol = 0.05,
             .join = path_join_round,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         double exp_round = 3900.0 + 0.25 * M_PI * 100.0;
         expect_near(path_signed_area(&mesh), exp_round, 2.0);
 
         // Round join with left align: center vertex at (100, 0) must get flush edge == +1.0f.
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 20.0,
             .tol = 0.25,
             .join = path_join_round,
             .align = path_align_left,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         bool saw_flush_center = false;
         for (size_t i = 0; i < mesh.verts.len; ++i) {
@@ -360,19 +360,19 @@ static void t_path_extrude_joins(void)
         locus_cleanup(mesh_free) struct mesh m_bev = {0};
         locus_cleanup(mesh_free) struct mesh m_hi = {0};
 
-        path_extrude(&p, &m_def, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 10.0,
             .join = path_join_miter,
-        });
-        path_extrude(&p, &m_bev, (struct path_extrude_opts) {
+        }, &m_def);
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 10.0,
             .join = path_join_bevel,
-        });
-        path_extrude(&p, &m_hi, (struct path_extrude_opts) {
+        }, &m_bev);
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 10.0,
             .miter_limit = 8.0,
             .join = path_join_miter,
-        });
+        }, &m_hi);
 
         path_check_mesh_valid(test_loc_here(), &m_def, true);
         path_check_mesh_valid(test_loc_here(), &m_hi, true);
@@ -391,10 +391,10 @@ static void t_path_extrude_joins(void)
         path_push(&p, make_pt(0.0, 8.0));
 
         locus_cleanup(mesh_free) struct mesh mesh = {0};
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 20.0,
             .join = path_join_bevel,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         bool saw_center_p1 = false;
         bool saw_clipped_in = false;
@@ -425,11 +425,11 @@ static void t_path_extrude_caps(void)
 
         locus_cleanup(mesh_free) struct mesh mesh = {0};
 
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 20.0,
             .tile_len = 20.0,
             .cap = path_cap_square,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         struct bbox bb = path_extrude_bounds(&mesh);
         expect_near(bb.x0, -10.0, 1e-12);
@@ -446,11 +446,11 @@ static void t_path_extrude_caps(void)
         expect_near(u_max, 5.5, 1e-6);
 
         // Round cap: semicircle rim vertices all have edge == +1.0f and exact radius 0.5*w.
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 20.0,
             .tol = 0.05,
             .cap = path_cap_round,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         expect_near(path_signed_area(&mesh), 2000.0 + M_PI * 100.0, 2.5);
 
@@ -477,11 +477,11 @@ static void t_path_extrude_caps(void)
         expect_gt(cap_rims, 8U);
 
         // One-sided left align round cap centers at midpoint (0, -10) and (100, -10).
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 20.0,
             .cap = path_cap_round,
             .align = path_align_left,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         bool saw_left_mid = false;
         for (size_t i = 0; i < mesh.verts.len; ++i) {
@@ -499,28 +499,28 @@ static void t_path_extrude_caps(void)
         locus_cleanup(mesh_free) struct mesh mesh = {0};
 
         // Butt cap -> empty.
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 16.0,
             .cap = path_cap_butt,
-        });
+        }, &mesh);
         expect_eq(mesh.verts.len, 0U);
         expect_eq(mesh.elems.len, 0U);
 
         // Closed 1-point path -> empty even with round cap.
         p.closed = true;
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 16.0,
             .cap = path_cap_round,
-        });
+        }, &mesh);
         expect_eq(mesh.verts.len, 0U);
         p.closed = false;
 
         // Square cap -> 16x16 quad centered at (50, 60).
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 16.0,
             .tile_len = 8.0,
             .cap = path_cap_square,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         expect_eq(mesh.verts.len, 4U);
         expect_eq(mesh.elems.len, 6U);
@@ -532,11 +532,11 @@ static void t_path_extrude_caps(void)
         expect_near(bb.y1, 68.0, 1e-12);
 
         // Round cap -> circle fan radius 8, center edge=0 u=0.5 v=0.5, all rim edge=+1.
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 16.0,
             .tol = 0.05,
             .cap = path_cap_round,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         expect_near(path_signed_area(&mesh), M_PI * 64.0, 2.0);
         expect_near(mesh.verts.v[0].edge, 0.0, 1e-6);
@@ -563,12 +563,12 @@ static void t_path_extrude_closed_and_degenerate(void)
         path_push(&p, make_pt(0.0, 0.0));
 
         locus_cleanup(mesh_free) struct mesh mesh = {0};
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 10.0,
             .tile_len = 50.0,
             .join = path_join_miter,
             .cap = path_cap_round, // Ignored on closed paths.
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         expect_eq(mesh.elems.len, 48U); // 4 mitered trapezoidal segments * 4 tris (centerline-split)
         expect_near(path_signed_area(&mesh), 3000.0, 1e-9);
@@ -593,11 +593,11 @@ static void t_path_extrude_closed_and_degenerate(void)
         expect(p.closed);
 
         locus_cleanup(mesh_free) struct mesh mesh = {0};
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 8.0,
             .join = path_join_round,
             .align = path_align_left,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         expect_gt(mesh.verts.len, 0U);
         expect_gt(path_signed_area(&mesh), 0.0);
@@ -606,25 +606,25 @@ static void t_path_extrude_closed_and_degenerate(void)
     // Invalid inputs & degeneracies (180-deg reversal, duplicate points, non-finite).
     {
         locus_cleanup(mesh_free) struct mesh mesh = {0};
-        path_extrude(nullptr, &mesh, (struct path_extrude_opts) { .width = 10.0 });
+        path_extrude(nullptr, (struct path_extrude_opts) { .width = 10.0 }, &mesh);
         expect_eq(mesh.verts.len, 0U);
 
         locus_cleanup(path_free) struct path p = {0};
-        path_extrude(&p, &mesh, (struct path_extrude_opts) { .width = 10.0 });
+        path_extrude(&p, (struct path_extrude_opts) { .width = 10.0 }, &mesh);
         expect_eq(mesh.verts.len, 0U);
 
         path_push(&p, make_pt(0.0, 0.0));
         path_push(&p, make_pt(50.0, 0.0));
-        path_extrude(&p, &mesh, (struct path_extrude_opts) { .width = 0.0 });
+        path_extrude(&p, (struct path_extrude_opts) { .width = 0.0 }, &mesh);
         expect_eq(mesh.verts.len, 0U);
-        path_extrude(&p, &mesh, (struct path_extrude_opts) { .width = -5.0 });
+        path_extrude(&p, (struct path_extrude_opts) { .width = -5.0 }, &mesh);
         expect_eq(mesh.verts.len, 0U);
-        path_extrude(&p, &mesh, (struct path_extrude_opts) { .width = NAN });
+        path_extrude(&p, (struct path_extrude_opts) { .width = NAN }, &mesh);
         expect_eq(mesh.verts.len, 0U);
 
         // Manually injected non-finite coordinate clears output cleanly.
         arr_push(&p.pts, make_pt(INFINITY, 0.0));
-        path_extrude(&p, &mesh, (struct path_extrude_opts) { .width = 10.0 });
+        path_extrude(&p, (struct path_extrude_opts) { .width = 10.0 }, &mesh);
         expect_eq(mesh.verts.len, 0U);
 
         // 180-degree reversal & consecutive duplicates.
@@ -639,10 +639,10 @@ static void t_path_extrude_closed_and_degenerate(void)
             path_join_miter, path_join_bevel, path_join_round,
         };
         for (size_t i = 0; i < array_len(joins); ++i) {
-            path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            path_extrude(&p, (struct path_extrude_opts) {
                 .width = 10.0,
                 .join = joins[i],
-            });
+            }, &mesh);
             path_check_mesh_valid(test_loc_here(), &mesh, true);
             expect_gt(mesh.verts.len, 0U);
         }
@@ -652,10 +652,10 @@ static void t_path_extrude_closed_and_degenerate(void)
         p.closed = true;
         path_push(&p, make_pt(0.0, 0.0));
         path_push(&p, make_pt(50.0, 0.0));
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 10.0,
             .join = path_join_round,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         expect_gt(mesh.verts.len, 0U);
     }
@@ -700,7 +700,7 @@ static void path_check_joins_aligns(
             opts.align = aligns[a];
             if (vary_cap) opts.cap = caps[a];
 
-            path_extrude(p, &mesh, opts);
+            path_extrude(p, opts, &mesh);
             expect_gt(mesh.verts.len, 0U);
             path_check_mesh_valid(loc, &mesh, true);
             path_check_nonneg_orient(loc, &mesh);
@@ -759,12 +759,12 @@ static void t_path_extrude_ubend(void)
         path_push(&p, make_pt(14.0, 6.0));
 
         locus_cleanup(mesh_free) struct mesh mesh = {0};
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 16.0,
             .tol = 0.25,
             .join = path_join_miter,
             .start = { .style = path_end_triangle, .len = 6.0 },
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         path_check_nonneg_orient(test_loc_here(), &mesh);
         expect_gt(path_signed_area(&mesh), 0.0);
@@ -780,11 +780,11 @@ static void t_path_extrude_budget_rollback(void)
             path_push(&p, make_pt((double) i * 10.0, (i & 1) ? 10.0 : 0.0));
 
         locus_cleanup(mesh_free) struct mesh mesh = {0};
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 20.0,
             .tol = 1e-4,
             .join = path_join_round,
-        });
+        }, &mesh);
         expect_eq(mesh.verts.len, 0U);
         expect_eq(mesh.elems.len, 0U);
         expect(!mesh.edge_aa);
@@ -797,10 +797,10 @@ static void t_path_extrude_budget_rollback(void)
         poly_add_rect(&poly, 0.0, 0.0, 40.0, 40.0, poly_ring_outer);
 
         locus_cleanup(mesh_free) struct mesh base = {0};
-        poly_extrude_rings(&poly, &base, (struct path_extrude_opts) {
+        poly_extrude_rings(&poly, (struct path_extrude_opts) {
             .width = 4.0,
             .join = path_join_miter,
-        });
+        }, &base);
         require(expect_gt(base.verts.len, 0U));
         require(expect_gt(base.elems.len, 0U));
 
@@ -816,10 +816,10 @@ static void t_path_extrude_budget_rollback(void)
         poly_add_ring(&poly, ring1.v, ring1.len, poly_ring_outer);
 
         locus_cleanup(mesh_free) struct mesh mesh = {0};
-        poly_extrude_rings(&poly, &mesh, (struct path_extrude_opts) {
+        poly_extrude_rings(&poly, (struct path_extrude_opts) {
             .width = 4.0,
             .join = path_join_miter,
-        });
+        }, &mesh);
         expect_eq(mesh.verts.len, base.verts.len);
         expect_eq(mesh.elems.len, base.elems.len);
         expect(mesh.edge_aa);
@@ -839,13 +839,13 @@ static void t_path_extrude_precision_regression(void)
         path_push(&p, make_pt(-1e5, 1e5));
 
         locus_cleanup(mesh_free) struct mesh mesh = {0};
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 3.4e-11,
             .tol = 1.0,
             .tile_len = 1.0,
             .cap = path_cap_round,
             .align = aligns[i],
-        });
+        }, &mesh);
         expect_gt(mesh.verts.len, 0U);
         path_check_mesh_valid(test_loc_here(), &mesh, false);
         for (size_t v = 0; v < mesh.verts.len; ++v) {
@@ -862,11 +862,11 @@ static void t_path_extrude_precision_regression(void)
         path_push(&p, make_pt(1e5 + 1.0, 1e5 + 1.0));
 
         locus_cleanup(mesh_free) struct mesh mesh = {0};
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 1e-9,
             .join = path_join_miter,
             .cap = path_cap_round,
-        });
+        }, &mesh);
         expect_gt(mesh.verts.len, 0U);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
     }
@@ -920,12 +920,12 @@ static void t_path_extrude_flip_v(void)
         locus_cleanup(mesh_free) struct mesh m_flip = {0};
 
         for (size_t i = 0; i < array_len(aligns); ++i) {
-            path_extrude(&p, &m_norm, (struct path_extrude_opts) {
+            path_extrude(&p, (struct path_extrude_opts) {
                 .width = 12.0, .tile_len = 25.0, .align = aligns[i],
-            });
-            path_extrude(&p, &m_flip, (struct path_extrude_opts) {
+            }, &m_norm);
+            path_extrude(&p, (struct path_extrude_opts) {
                 .width = 12.0, .tile_len = 25.0, .align = aligns[i], .flip_v = true,
-            });
+            }, &m_flip);
             path_check_mesh_valid(test_loc_here(), &m_flip, true);
             require(expect_eq(m_flip.verts.len, m_norm.verts.len));
             for (size_t k = 0; k < m_norm.verts.len; ++k) {
@@ -950,15 +950,15 @@ static void t_path_extrude_flip_v(void)
         locus_cleanup(mesh_free) struct mesh m_norm = {0};
         locus_cleanup(mesh_free) struct mesh m_flip = {0};
 
-        path_extrude(&p, &m_norm, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 16.0, .tol = 0.25,
             .join = path_join_round, .cap = path_cap_round, .align = path_align_left,
-        });
-        path_extrude(&p, &m_flip, (struct path_extrude_opts) {
+        }, &m_norm);
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 16.0, .tol = 0.25,
             .join = path_join_round, .cap = path_cap_round, .align = path_align_left,
             .flip_v = true,
-        });
+        }, &m_flip);
         path_check_mesh_valid(test_loc_here(), &m_flip, true);
         require(expect_eq(m_flip.verts.len, m_norm.verts.len));
         for (size_t k = 0; k < m_norm.verts.len; ++k) {
@@ -968,12 +968,12 @@ static void t_path_extrude_flip_v(void)
         }
 
         p.closed = true;
-        path_extrude(&p, &m_norm, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 10.0, .join = path_join_bevel,
-        });
-        path_extrude(&p, &m_flip, (struct path_extrude_opts) {
+        }, &m_norm);
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 10.0, .join = path_join_bevel, .flip_v = true,
-        });
+        }, &m_flip);
         path_check_mesh_valid(test_loc_here(), &m_flip, true);
         require(expect_eq(m_flip.verts.len, m_norm.verts.len));
         for (size_t k = 0; k < m_norm.verts.len; ++k)
@@ -990,9 +990,9 @@ static void t_path_extrude_taper_fade(void)
         locus_cleanup(path_free) struct path p = {0};
         path_push(&p, make_pt(0.0, 0.0));
         path_push(&p, make_pt(100.0, 0.0));
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 20.0, .cap = path_cap_round,
-        });
+        }, &mesh);
         for (size_t i = 0; i < mesh.verts.len; ++i)
             expect(rgba_is_nil(mesh.verts.v[i].color));
     }
@@ -1004,10 +1004,10 @@ static void t_path_extrude_taper_fade(void)
         path_push(&p, make_pt(0.0, 0.0));
         path_push(&p, make_pt(100.0, 0.0));
 
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 20.0, .tol = 0.25, .cap = path_cap_round,
             .start = { .style = path_end_fade, .mode = path_taper_len, .len = 25.0 },
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         struct bbox bb = path_extrude_bounds(&mesh);
         expect_near(bb.x0, 0.0, 1e-12);     // Forced butt at start
@@ -1037,10 +1037,10 @@ static void t_path_extrude_taper_fade(void)
         path_push(&p, make_pt(0.0, 0.0));
         path_push(&p, make_pt(100.0, 0.0));
 
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 20.0, .cap = path_cap_square,
             .end = { .style = path_end_fade, .mode = path_taper_len, .len = 0.0 },
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         struct bbox bb = path_extrude_bounds(&mesh);
         expect_near(bb.x0, -10.0, 1e-12); // Start square cap preserved
@@ -1068,11 +1068,11 @@ static void t_path_extrude_taper_fade(void)
         path_push(&p, make_pt(0.0, 0.0));
         path_push(&p, make_pt(100.0, 0.0));
 
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 10.0,
             .start = { .style = path_end_fade, .mode = path_taper_len, .len = 90.0 },
             .end = { .style = path_end_fade, .mode = path_taper_len, .len = 60.0 },
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         expect_eq(mesh.verts.len, 12U); // 2 centerline-split segments at x = 60
         size_t peak_n = 0;
@@ -1096,11 +1096,11 @@ static void t_path_extrude_taper_fade(void)
         path_push(&p, make_pt(80.0, 0.0));
         path_push(&p, make_pt(100.0, 0.0));
 
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 10.0,
             .start = { .style = path_end_fade, .mode = path_taper_last_seg },
             .end = { .style = path_end_fade, .mode = path_taper_last_seg },
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         for (size_t i = 0; i < mesh.verts.len; ++i) {
             struct mesh_vert v = mesh.verts.v[i];
@@ -1115,10 +1115,10 @@ static void t_path_extrude_taper_fade(void)
         path_push(&p, make_pt(0.0, 0.0));
         path_push(&p, make_pt(20.0, 0.0));
         path_push(&p, make_pt(20.0, 40.0));
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 8.0, .tol = 0.25, .join = path_join_round,
             .start = { .style = path_end_fade, .mode = path_taper_len, .len = 40.0 },
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         size_t mid_alpha = 0;
         for (size_t i = 0; i < mesh.verts.len; ++i) {
@@ -1141,12 +1141,12 @@ static void t_path_extrude_taper_fade(void)
         path_push(&p, make_pt(0.0, 40.0));
 
         locus_cleanup(mesh_free) struct mesh ref = {0};
-        path_extrude(&p, &ref, (struct path_extrude_opts) { .width = 10.0 });
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) { .width = 10.0 }, &ref);
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 10.0,
             .start = { .style = path_end_fade, .len = 20.0 },
             .end = { .style = path_end_triangle, .len = 20.0 },
-        });
+        }, &mesh);
         expect_eq(mesh.verts.len, ref.verts.len);
         expect_eq(mesh.elems.len, ref.elems.len);
         expect_near(path_signed_area(&mesh), path_signed_area(&ref), 1e-9);
@@ -1160,11 +1160,11 @@ static void t_path_extrude_taper_fade(void)
         path_push(&p, make_pt(0.0, 0.0));
         path_push(&p, make_pt(90.0, 0.0));
 
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 10.0,
             .start = { .style = path_end_fade, .mode = path_taper_len, .len = 1e308 },
             .end = { .style = path_end_fade, .mode = path_taper_len, .len = 5e307 },
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         expect_eq(mesh.verts.len, 12U); // Split at x = 60 (2 centerline-split quads)
         size_t peak_n = 0;
@@ -1187,11 +1187,11 @@ static void t_path_extrude_taper_fade(void)
         path_push(&p, make_pt(1e15, 0.0));
         path_push(&p, make_pt(1e15, 0.05));
 
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 1.0,
             .join = path_join_bevel,
             .end = { .style = path_end_fade, .mode = path_taper_len, .len = 0.025 },
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
 
         size_t split_n = 0, end_n = 0, corner_n = 0;
@@ -1228,10 +1228,10 @@ static void t_path_extrude_taper_triangle(void)
         path_push(&p, make_pt(100.0, 0.0));
 
         // Center: area = 0.5 * 25 * 20 + 75 * 20 = 1750; forced butt start, square end.
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 20.0, .cap = path_cap_square,
             .start = { .style = path_end_triangle, .mode = path_taper_len, .len = 25.0 },
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         expect_near(path_signed_area(&mesh), 1750.0 + 200.0, 1e-9); // +200 from end square cap
         struct bbox bb = path_extrude_bounds(&mesh);
@@ -1245,10 +1245,10 @@ static void t_path_extrude_taper_triangle(void)
         }
 
         // Left align: right rail anchored on y == 0; left rail reaches y == -20 at x == 25.
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 20.0, .align = path_align_left,
             .start = { .style = path_end_triangle, .mode = path_taper_len, .len = 25.0 },
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         expect_near(path_signed_area(&mesh), 1750.0, 1e-9);
         bb = path_extrude_bounds(&mesh);
@@ -1259,10 +1259,10 @@ static void t_path_extrude_taper_triangle(void)
         }
 
         // Right align: left rail anchored on y == 0; right rail reaches y == +20 at x == 25.
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 20.0, .align = path_align_right,
             .start = { .style = path_end_triangle, .mode = path_taper_len, .len = 25.0 },
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         expect_near(path_signed_area(&mesh), 1750.0, 1e-9);
         bb = path_extrude_bounds(&mesh);
@@ -1279,11 +1279,11 @@ static void t_path_extrude_taper_triangle(void)
         path_push(&p, make_pt(0.0, 0.0));
         path_push(&p, make_pt(100.0, 0.0));
 
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 20.0,
             .start = { .style = path_end_triangle, .len = 75.0 },
             .end = { .style = path_end_triangle, .len = 75.0 },
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         expect_near(path_signed_area(&mesh), 1000.0, 1e-9);
         for (size_t i = 0; i < mesh.verts.len; ++i) {
@@ -1315,10 +1315,10 @@ static void t_path_extrude_taper_triangle(void)
     {
         locus_cleanup(path_free) struct path p = {0};
         path_push(&p, make_pt(10.0, 20.0));
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 16.0, .cap = path_cap_round,
             .start = { .style = path_end_triangle },
-        });
+        }, &mesh);
         expect_eq(mesh.verts.len, 0U);
         expect_eq(mesh.elems.len, 0U);
     }
@@ -1330,11 +1330,11 @@ static void t_path_extrude_taper_triangle(void)
         path_push(&p, make_pt(100000.0, 0.0));
         path_push(&p, make_pt(100000.0, 1e-6));
 
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 76.0, .cap = path_cap_round,
             .start = { .style = path_end_triangle, .mode = path_taper_len, .len = 38.0 },
             .end = { .style = path_end_triangle, .mode = path_taper_last_seg },
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         expect_gt(mesh.verts.len, 4U);
         expect_near(path_signed_area(&mesh), 0.5 * 1e-6 * 76.0, 1e-10);
@@ -1343,11 +1343,11 @@ static void t_path_extrude_taper_triangle(void)
         path_clear(&p);
         path_push(&p, make_pt(-460.78431372549022, -460.78431372548403));
         path_push(&p, make_pt(-460.78431372549022, -460.78431372549022));
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 4.0, .join = path_join_round, .cap = path_cap_round,
             .start = { .style = path_end_triangle, .mode = path_taper_last_seg },
             .end = { .style = path_end_triangle, .mode = path_taper_last_seg },
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         expect_gt(mesh.verts.len, 4U);
         expect_gt(path_signed_area(&mesh), 0.0);
@@ -1356,11 +1356,11 @@ static void t_path_extrude_taper_triangle(void)
         path_clear(&p);
         path_push(&p, make_pt(0.0, 0.0));
         path_push(&p, make_pt(10.0, 0.0));
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 1.0,
             .start = { .style = path_end_triangle, .mode = path_taper_len, .len = 1e-14 },
             .end = { .style = path_end_triangle, .mode = path_taper_len, .len = 1e-14 },
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         expect_gt(mesh.verts.len, 4U);
         expect_near(path_signed_area(&mesh), 10.0, 1e-9);
@@ -1576,7 +1576,7 @@ static void path_fuzz_poly_rings(struct test_fuzz *fz, struct mesh *mesh,
     arr_push(&mesh->elems, 0U);
     mesh->edge_aa = true;
 
-    poly_extrude_rings(&poly, mesh, opts);
+    poly_extrude_rings(&poly, opts, mesh);
     path_check_mesh_valid(test_loc_here(), mesh, true);
     if (!f64_is_pos(opts.width)) {
         expect(mesh->verts.len == 0U && mesh->elems.len == 0U && !mesh->edge_aa);
@@ -1671,7 +1671,7 @@ static void path_fuzz_one(struct test_fuzz *fz, struct path *p, struct mesh *mes
     arr_push(&mesh->elems, 0U);
     mesh->edge_aa = true;
 
-    path_extrude(p, mesh, opts);
+    path_extrude(p, opts, mesh);
 
     bool expect_empty = !f64_is_pos(opts.width) || !all_finite || !p->pts.len;
     size_t distinct_n = (!expect_empty) ? path_fuzz_distinct_count(p, opts.width) : 0;
@@ -1727,13 +1727,13 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
         path_push(&p, make_pt(4.0, 4.0));
 
         locus_cleanup(mesh_free) struct mesh mesh = {0};
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 1.0,
             .tile_len = 1.0,
             .tol = 0.005,
             .join = path_join_round,
             .align = path_align_center,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
 
         float arc_u_min = 1e9f;
@@ -1763,12 +1763,12 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
         expect_gt(interior_ok, 2U);
 
         // Bevel join outer chord also spans non-zero u (chord len sqrt(0.5) ~= 0.7071).
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 1.0,
             .tile_len = 1.0,
             .join = path_join_bevel,
             .align = path_align_center,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         float bev_u_min = 1e9f;
         float bev_u_max = -1e9f;
@@ -1795,13 +1795,13 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
         path_push(&p, make_pt(7.0, 5.0));
 
         locus_cleanup(mesh_free) struct mesh mesh = {0};
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 2.0,
             .tile_len = 6.0,
             .tol = 0.005,
             .join = path_join_round,
             .align = path_align_center,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
 
         // Segments and joins are emitted strictly in arc-length order:
@@ -1854,12 +1854,12 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
 
         double tile_len = 4.0;
         locus_cleanup(mesh_free) struct mesh mesh = {0};
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 2.0,
             .tile_len = tile_len,
             .join = path_join_miter,
             .align = path_align_center,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
 
         // 5 trapezoidal miter segments * 6 verts = 30 verts; verify every segment's u gradient.
@@ -1895,14 +1895,14 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
         enum path_join joins[] = { path_join_miter, path_join_bevel, path_join_round };
         for (size_t j = 0; j < array_len(joins); ++j) {
             locus_cleanup(mesh_free) struct mesh mesh = {0};
-            path_extrude(&p1, &mesh, (struct path_extrude_opts) {
+            path_extrude(&p1, (struct path_extrude_opts) {
                 .width = w,
                 .tile_len = tl,
                 .miter_limit = 4.0,
                 .tol = 0.02,
                 .join = joins[j],
                 .align = path_align_center,
-            });
+            }, &mesh);
             path_check_mesh_valid(test_loc_here(), &mesh, true);
 
             // Inner miter m_in sits ~13g back from P1=(50,13); verify wedge vertices at m_in
@@ -1929,14 +1929,14 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
 
         locus_cleanup(mesh_free) struct mesh m_miter = {0};
         locus_cleanup(mesh_free) struct mesh m_bevel = {0};
-        path_extrude(&p2, &m_miter, (struct path_extrude_opts) {
+        path_extrude(&p2, (struct path_extrude_opts) {
             .width = w, .tile_len = tl, .miter_limit = 4.0,
             .join = path_join_miter, .align = path_align_center,
-        });
-        path_extrude(&p2, &m_bevel, (struct path_extrude_opts) {
+        }, &m_miter);
+        path_extrude(&p2, (struct path_extrude_opts) {
             .width = w, .tile_len = tl, .miter_limit = 4.0,
             .join = path_join_bevel, .align = path_align_center,
-        });
+        }, &m_bevel);
         path_check_mesh_valid(test_loc_here(), &m_miter, true);
         path_check_mesh_valid(test_loc_here(), &m_bevel, true);
         expect_eq(m_miter.elems.len, m_bevel.elems.len);
@@ -1957,13 +1957,13 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
         require(p.pts.len > 10U);
 
         locus_cleanup(mesh_free) struct mesh mesh = {0};
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 3.0,
             .tile_len = 6.0,
             .tol = 0.02,
             .join = path_join_round,
             .align = path_align_center,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
 
         bool saw_clipped_inner = false;
@@ -1982,13 +1982,13 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
         path_push(&p, make_pt(6.0, 0.0));
 
         locus_cleanup(mesh_free) struct mesh mesh = {0};
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 2.0,
             .tile_len = 2.0,
             .align = path_align_center,
             .start = { .style = path_end_triangle, .mode = path_taper_len, .len = 1.5 },
             .end   = { .style = path_end_triangle, .mode = path_taper_len, .len = 1.5 },
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
 
         bool saw_start_tip = false, saw_end_tip = false;
@@ -2021,11 +2021,11 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
         path_add_pts(&p, tri_pts, array_len(tri_pts));
 
         locus_cleanup(mesh_free) struct mesh mesh = {0};
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 0.8,
             .join = path_join_miter,
             .align = path_align_center,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         size_t center_verts = 0;
         for (size_t i = 0; i < mesh.verts.len; ++i) {
@@ -2050,11 +2050,11 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
 
         locus_cleanup(mesh_free) struct mesh mesh = {0};
         // Center with width=3.6 (hw=1.8 > 2.5/2): inner miter collides on short side.
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 3.6,
             .join = path_join_miter,
             .align = path_align_center,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         // No inner rail vertex (v == 1.0) should collapse onto centerline corners.
         for (size_t i = 0; i < mesh.verts.len; ++i) {
@@ -2067,11 +2067,11 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
 
         // One-sided Right with width=3.6 on same short closed loop: every segment
         // must survive with positive area (4 segments * 2 tris = 24 elems).
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 3.6,
             .join = path_join_miter,
             .align = path_align_right,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         expect_eq(mesh.elems.len, 24U);
         for (size_t t = 0; t + 2 < mesh.elems.len; t += 3) {
@@ -2095,11 +2095,11 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
         path_add_pts(&p, sq, array_len(sq));
 
         locus_cleanup(mesh_free) struct mesh mesh = {0};
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 1.5,
             .join = path_join_miter,
             .align = path_align_center,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
 
         // Every inner corner vertex (inside [0,1]^2) must sit symmetrically at the same
@@ -2140,12 +2140,12 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
         enum path_join joins[] = { path_join_bevel, path_join_round };
         for (size_t j = 0; j < array_len(joins); ++j) {
             locus_cleanup(mesh_free) struct mesh mesh = {0};
-            path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            path_extrude(&p, (struct path_extrude_opts) {
                 .width = 1.5,
                 .tol = 0.05,
                 .join = joins[j],
                 .align = path_align_center,
-            });
+            }, &mesh);
             path_check_mesh_valid(test_loc_here(), &mesh, true);
             // Inner ears from the short middle connector (y = 1.5) must stay inside [0, 3].
             for (size_t i = 0; i < mesh.verts.len; ++i) {
@@ -2165,12 +2165,12 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
         path_push(&p, make_pt(10.0, 10.0));
 
         locus_cleanup(mesh_free) struct mesh mesh = {0};
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 2.0,
             .tol = 0.05,
             .join = path_join_round,
             .align = path_align_center,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         // Seg 0 has x in [0..10], y in [-1..1] (first 4 tris); seg 1 reaches y == 10 (last 4 tris).
         size_t first_seg1_tri = SIZE_MAX;
@@ -2199,11 +2199,11 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
         enum path_align aligns[] = { path_align_left, path_align_right };
         for (size_t a = 0; a < array_len(aligns); ++a) {
             locus_cleanup(mesh_free) struct mesh mesh = {0};
-            path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            path_extrude(&p, (struct path_extrude_opts) {
                 .width = 4.0,
                 .align = aligns[a],
                 .start = { .style = path_end_triangle, .mode = path_taper_last_seg },
-            });
+            }, &mesh);
             path_check_mesh_valid(test_loc_here(), &mesh, true);
             expect(mesh.proj_v);
             expect_eq(mesh.verts.len, 3U);
@@ -2238,9 +2238,9 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
         path_push(&clean, make_pt(0.0, 0.0));
         path_push(&clean, make_pt(10.0, 0.0));
         path_push(&clean, make_pt(10.0, 10.0));
-        path_extrude(&clean, &mesh, (struct path_extrude_opts) {
+        path_extrude(&clean, (struct path_extrude_opts) {
             .width = 2.0, .join = path_join_miter, .diag = &diag,
-        });
+        }, &mesh);
         expect_eq(diag.worst, path_limit_ok);
         expect_eq(diag.flags, path_limit_flag_none);
         expect_eq(diag.seg_level.len, 2U);
@@ -2253,9 +2253,9 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
         path_push(&warn_sq, make_pt(2.0, 0.0));
         path_push(&warn_sq, make_pt(2.0, 2.0));
         path_push(&warn_sq, make_pt(0.0, 2.0));
-        path_extrude(&warn_sq, &mesh, (struct path_extrude_opts) {
+        path_extrude(&warn_sq, (struct path_extrude_opts) {
             .width = 1.5, .join = path_join_miter, .diag = &diag,
-        });
+        }, &mesh);
         expect_eq(diag.worst, path_limit_warn);
         expect((diag.flags & path_limit_flag_tight_inner) != 0);
 
@@ -2265,9 +2265,9 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
         path_push(&over_sq, make_pt(1.0, 0.0));
         path_push(&over_sq, make_pt(1.0, 1.0));
         path_push(&over_sq, make_pt(0.0, 1.0));
-        path_extrude(&over_sq, &mesh, (struct path_extrude_opts) {
+        path_extrude(&over_sq, (struct path_extrude_opts) {
             .width = 1.5, .join = path_join_miter, .diag = &diag,
-        });
+        }, &mesh);
         expect_eq(diag.worst, path_limit_over);
         expect((diag.flags & path_limit_flag_tight_inner) != 0);
 
@@ -2277,9 +2277,9 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
         path_push(&spike, make_pt(0.0, 0.0));
         path_push(&spike, make_pt(20.0, 0.0));
         path_push(&spike, make_pt(20.0 - 20.0 * cos(ang), 20.0 * sin(ang)));
-        path_extrude(&spike, &mesh, (struct path_extrude_opts) {
+        path_extrude(&spike, (struct path_extrude_opts) {
             .width = 1.0, .miter_limit = 4.0, .join = path_join_miter, .diag = &diag,
-        });
+        }, &mesh);
         expect_eq(diag.worst, path_limit_over);
         expect((diag.flags & path_limit_flag_miter_limit) != 0);
 
@@ -2289,9 +2289,9 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
         path_push(&overlap, make_pt(8.0, 0.0));
         path_push(&overlap, make_pt(8.0, 0.8));
         path_push(&overlap, make_pt(0.0, 0.8));
-        path_extrude(&overlap, &mesh, (struct path_extrude_opts) {
+        path_extrude(&overlap, (struct path_extrude_opts) {
             .width = 1.5, .join = path_join_round, .diag = &diag,
-        });
+        }, &mesh);
         expect_eq(diag.worst, path_limit_over);
         expect((diag.flags & path_limit_flag_overlap) != 0);
         expect_eq(diag.seg_level.v[0], path_limit_over);
@@ -2309,13 +2309,13 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
         path_add_pts(&p, tri, array_len(tri));
 
         locus_cleanup(mesh_free) struct mesh mesh = {0};
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 1.0,
             .tile_len = 1.0,
             .tol = 0.05,
             .join = path_join_round,
             .align = path_align_center,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         for (size_t i = 0; i < mesh.verts.len; ++i)
             expect_ge(mesh.verts.v[i].u, -1e-5f);
@@ -2334,13 +2334,13 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
         locus_cleanup(path_free) struct path p = {0};
         path_catmull_rom(&p, ctrl, array_len(ctrl), false, 0.01);
         locus_cleanup(mesh_free) struct mesh mesh = {0};
-        path_extrude(&p, &mesh, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 1.0,
             .tile_len = 1.0,
             .tol = 0.01,
             .join = path_join_round,
             .align = path_align_center,
-        });
+        }, &mesh);
         path_check_mesh_valid(test_loc_here(), &mesh, true);
         for (size_t i = 0; i < mesh.verts.len; ++i) {
             struct pt vp = mesh_vert_pt(mesh.verts.v[i]);
@@ -2370,9 +2370,9 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
             path_push(&p, make_pt(0.0, 0.5 * s));
             locus_cleanup(mesh_free) struct mesh mesh = {0};
             locus_cleanup(path_extrude_diag_free) struct path_extrude_diag diag = {0};
-            path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            path_extrude(&p, (struct path_extrude_opts) {
                 .width = s, .tile_len = s, .join = path_join_round, .diag = &diag,
-            });
+            }, &mesh);
             expect_eq(diag.worst, path_limit_over);
             expect((diag.flags & path_limit_flag_overlap) != 0);
         }
@@ -2388,9 +2388,9 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
             path_push(&p, make_pt(0.0, 0.5 * s));
             locus_cleanup(mesh_free) struct mesh mesh = {0};
             locus_cleanup(path_extrude_diag_free) struct path_extrude_diag diag = {0};
-            path_extrude(&p, &mesh, (struct path_extrude_opts) {
+            path_extrude(&p, (struct path_extrude_opts) {
                 .width = s, .tile_len = 1.0, .join = path_join_round, .diag = &diag,
-            });
+            }, &mesh);
             expect_eq(diag.worst, path_limit_over);
             expect((diag.flags & path_limit_flag_overlap) != 0);
         }
@@ -2403,9 +2403,9 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
         path_push(&huge, make_pt(-1e307, 1e307));
         locus_cleanup(mesh_free) struct mesh mesh = {0};
         locus_cleanup(path_extrude_diag_free) struct path_extrude_diag diag = {0};
-        path_extrude(&huge, &mesh, (struct path_extrude_opts) {
+        path_extrude(&huge, (struct path_extrude_opts) {
             .width = 1e307, .tile_len = 1e307, .join = path_join_miter, .diag = &diag,
-        });
+        }, &mesh);
         for (size_t i = 0; i < mesh.verts.len; ++i)
             expect(pt_finite(mesh_vert_pt(mesh.verts.v[i])));
     }
@@ -2423,12 +2423,12 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
 
         locus_cleanup(mesh_free) struct mesh m_miter = {0}, m_bevel = {0};
         locus_cleanup(path_extrude_diag_free) struct path_extrude_diag diag = {0};
-        path_extrude(&p, &m_miter, (struct path_extrude_opts) {
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 1.5, .tile_len = 1.0, .join = path_join_miter, .diag = &diag,
-        });
-        path_extrude(&p, &m_bevel, (struct path_extrude_opts) {
+        }, &m_miter);
+        path_extrude(&p, (struct path_extrude_opts) {
             .width = 1.5, .tile_len = 1.0, .join = path_join_bevel,
-        });
+        }, &m_bevel);
         path_check_mesh_valid(test_loc_here(), &m_miter, true);
         expect_eq(diag.worst, path_limit_over);
         expect((diag.flags & path_limit_flag_miter_limit) != 0);
@@ -2440,10 +2440,10 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
         path_push(&tap, make_pt(0.0, 0.0));
         path_push(&tap, make_pt(4.0, 0.0));
         locus_cleanup(mesh_free) struct mesh m_tap = {0};
-        path_extrude(&tap, &m_tap, (struct path_extrude_opts) {
+        path_extrude(&tap, (struct path_extrude_opts) {
             .width = 1.0, .tile_len = 1.0,
             .start = { .style = path_end_triangle, .mode = path_taper_last_seg },
-        });
+        }, &m_tap);
         path_check_mesh_valid(test_loc_here(), &m_tap, true);
         expect(m_tap.proj_v);
         expect_eq(m_tap.verts.len, 4U);
@@ -2459,11 +2459,11 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
         path_push(&sub_ulp, make_pt(-100000.0, 100000.0));
         path_push(&sub_ulp, make_pt(-499.99999254531326, 17.64705963003621));
         path_push(&sub_ulp, make_pt(1e-6, -1e-6));
-        path_extrude(&sub_ulp, &m_tap, (struct path_extrude_opts) {
+        path_extrude(&sub_ulp, (struct path_extrude_opts) {
             .width = 4.2632564145606011e-14,
             .join = path_join_miter,
             .start = { .style = path_end_triangle, .mode = path_taper_last_seg },
-        });
+        }, &m_tap);
         path_check_mesh_valid(test_loc_here(), &m_tap, true);
         expect_ge(path_signed_area(&m_tap), -1e-9);
     }

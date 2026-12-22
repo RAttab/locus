@@ -177,33 +177,36 @@ bool map_curve_insert_vert(
         {
         case map_seg_line: { break; }
         case map_seg_bulge: {
-            double ba = 0.0, bb = 0.0;
-            curve_bulge_split(p0, p1, seg.bulge, t, &mid, &ba, &bb);
-            if (!pt_finite(mid) || !isfinite(ba) || !isfinite(bb)) return false;
-            left = (fabs(ba) < 1e-6)
+            struct curve_bulge_parts sp = {0};
+            curve_bulge_split(p0, p1, seg.bulge, t, &sp);
+            mid = sp.mid;
+            if (!pt_finite(mid) || !isfinite(sp.a) || !isfinite(sp.b)) return false;
+            left = (fabs(sp.a) < 1e-6)
                 ? (struct map_curve_seg) { .kind = map_seg_line }
-                : (struct map_curve_seg) { .kind = map_seg_bulge, .bulge = ba };
-            right = (fabs(bb) < 1e-6)
+                : (struct map_curve_seg) { .kind = map_seg_bulge, .bulge = sp.a };
+            right = (fabs(sp.b) < 1e-6)
                 ? (struct map_curve_seg) { .kind = map_seg_line }
-                : (struct map_curve_seg) { .kind = map_seg_bulge, .bulge = bb };
+                : (struct map_curve_seg) { .kind = map_seg_bulge, .bulge = sp.b };
             break;
         }
         case map_seg_quad: {
-            struct pt a1 = {0}, b1 = {0};
-            curve_quad_split(p0, seg.c1, p1, t, &a1, &mid, &b1);
-            if (!pt_finite(a1) || !pt_finite(mid) || !pt_finite(b1)) return false;
-            left = (struct map_curve_seg) { .kind = map_seg_quad, .c1 = a1 };
-            right = (struct map_curve_seg) { .kind = map_seg_quad, .c1 = b1 };
+            struct curve_quad_parts sp = {0};
+            curve_quad_split(p0, seg.c1, p1, t, &sp);
+            mid = sp.mid;
+            if (!pt_finite(sp.a1) || !pt_finite(mid) || !pt_finite(sp.b1)) return false;
+            left = (struct map_curve_seg) { .kind = map_seg_quad, .c1 = sp.a1 };
+            right = (struct map_curve_seg) { .kind = map_seg_quad, .c1 = sp.b1 };
             break;
         }
         case map_seg_cubic: {
-            struct pt a1 = {0}, a2 = {0}, b1 = {0}, b2 = {0};
-            curve_cubic_split(p0, seg.c1, seg.c2, p1, t, &a1, &a2, &mid, &b1, &b2);
-            if (!pt_finite(a1) || !pt_finite(a2) || !pt_finite(mid) ||
-                !pt_finite(b1) || !pt_finite(b2))
+            struct curve_cubic_parts sp = {0};
+            curve_cubic_split(p0, seg.c1, seg.c2, p1, t, &sp);
+            mid = sp.mid;
+            if (!pt_finite(sp.a1) || !pt_finite(sp.a2) || !pt_finite(mid) ||
+                !pt_finite(sp.b1) || !pt_finite(sp.b2))
                 return false;
-            left = (struct map_curve_seg) { .kind = map_seg_cubic, .c1 = a1, .c2 = a2 };
-            right = (struct map_curve_seg) { .kind = map_seg_cubic, .c1 = b1, .c2 = b2 };
+            left = (struct map_curve_seg) { .kind = map_seg_cubic, .c1 = sp.a1, .c2 = sp.a2 };
+            right = (struct map_curve_seg) { .kind = map_seg_cubic, .c1 = sp.b1, .c2 = sp.b2 };
             break;
         }
         default: { assert(false); }

@@ -81,12 +81,12 @@ static void bool_tree_aug_vals(
         const struct bool_tree_val *l,
         const struct bool_tree_val *r)
 {
-    v->sub_da = v->da + (l ? l->sub_da : 0) + (r ? r->sub_da : 0);
-    v->sub_db = v->db + (l ? l->sub_db : 0) + (r ? r->sub_db : 0);
+    v->sub.da = v->da + (l ? l->sub.da : 0) + (r ? r->sub.da : 0);
+    v->sub.db = v->db + (l ? l->sub.db : 0) + (r ? r->sub.db : 0);
 }
 
 // Sums winding deltas strictly above node u (smaller Y in Y-down) in O(log n)
-// using augmented subtree totals sub_da/sub_db.
+// using augmented subtree totals sub.da/sub.db.
 static void bool_tree_above_wind(
         const struct bool_tree *t, uint32_t u, int32_t *out_a, int32_t *out_b)
 {
@@ -94,8 +94,8 @@ static void bool_tree_above_wind(
     const struct bool_tree_node *n = bool_tree_cnode(t, u);
     assert(n);
     const struct bool_tree_node *nl = bool_tree_cnode(t, n->left);
-    int32_t wa = nl ? nl->val.sub_da : 0;
-    int32_t wb = nl ? nl->val.sub_db : 0;
+    int32_t wa = nl ? nl->val.sub.da : 0;
+    int32_t wb = nl ? nl->val.sub.db : 0;
 
     uint32_t cur = u;
     uint32_t p = n->parent;
@@ -104,8 +104,8 @@ static void bool_tree_above_wind(
         assert(pn);
         if (cur == pn->right) {
             const struct bool_tree_node *pnl = bool_tree_cnode(t, pn->left);
-            wa += pn->val.da + (pnl ? pnl->val.sub_da : 0);
-            wb += pn->val.db + (pnl ? pnl->val.sub_db : 0);
+            wa += pn->val.da + (pnl ? pnl->val.sub.da : 0);
+            wb += pn->val.db + (pnl ? pnl->val.sub.db : 0);
         }
         cur = p;
         p = pn->parent;
@@ -136,8 +136,8 @@ static void bool_tree_wind_at_y2(
 
         if (num2 < (bool_i128) y_mid2 * dx) {
             const struct bool_tree_node *nl = bool_tree_cnode(t, n->left);
-            wa += n->val.da + (nl ? nl->val.sub_da : 0);
-            wb += n->val.db + (nl ? nl->val.sub_db : 0);
+            wa += n->val.da + (nl ? nl->val.sub.da : 0);
+            wb += n->val.db + (nl ? nl->val.sub.db : 0);
             cur = n->right;
         }
         else cur = n->left;

@@ -21,9 +21,7 @@ struct assets_scan_job
 
 struct assets_db
 {
-    struct strbuf cfg_path;
-    struct strbuf cache_dir;
-    struct strbuf default_root;
+    struct { struct strbuf cfg, cache, default_root; } paths;
     struct assets_cfg cfg;
     struct assets_catalog catalog;
     struct assets_cache cache;
@@ -146,25 +144,25 @@ struct assets_db *assets_db_alloc(struct assets_db_opts opts)
 
     bool allow_defaults = !opts.no_default_root;
     assets_resolve_opt_path(
-            opts.cfg_path, str_lit(".locus/assets.cfg"), allow_defaults, &db->cfg_path);
+            opts.cfg_path, str_lit(".locus/assets.cfg"), allow_defaults, &db->paths.cfg);
     assets_resolve_opt_path(
-            opts.cache_dir, str_lit(".locus/cache"), allow_defaults, &db->cache_dir);
+            opts.cache_dir, str_lit(".locus/cache"), allow_defaults, &db->paths.cache);
     assets_resolve_opt_path(
-            opts.default_root, str_lit(".locus/assets"), allow_defaults, &db->default_root);
+            opts.default_root, str_lit(".locus/assets"), allow_defaults, &db->paths.default_root);
 
-    assets_cfg_init(&db->cfg, strbuf_str(&db->default_root));
-    if (!strbuf_empty(&db->cfg_path) && file_exists(strbuf_str(&db->cfg_path)))
-        (void) assets_cfg_load(&db->cfg, strbuf_str(&db->cfg_path));
+    assets_cfg_init(&db->cfg, strbuf_str(&db->paths.default_root));
+    if (!strbuf_empty(&db->paths.cfg) && file_exists(strbuf_str(&db->paths.cfg)))
+        (void) assets_cfg_load(&db->cfg, strbuf_str(&db->paths.cfg));
 
-    if (!strbuf_empty(&db->cache_dir)) {
+    if (!strbuf_empty(&db->paths.cache)) {
         locus_cleanup(strbuf_free) struct strbuf idx_path = {0};
-        path_join(&idx_path, strbuf_str(&db->cache_dir), str_lit("assets.idx"));
+        path_join(&idx_path, strbuf_str(&db->paths.cache), str_lit("assets.idx"));
         if (file_exists(strbuf_str(&idx_path)))
             (void) assets_idx_open(strbuf_str(&idx_path), &db->catalog);
     }
 
     assets_catalog_apply_cfg(&db->catalog, &db->cfg);
-    assets_cache_init(&db->cache, strbuf_str(&db->cache_dir), &opts);
+    assets_cache_init(&db->cache, strbuf_str(&db->paths.cache), &opts);
     return db;
 }
 
@@ -175,9 +173,9 @@ void assets_db_free(struct assets_db *db)
     assets_cache_free(&db->cache);
     assets_catalog_free(&db->catalog);
     assets_cfg_free(&db->cfg);
-    strbuf_free(&db->cfg_path);
-    strbuf_free(&db->cache_dir);
-    strbuf_free(&db->default_root);
+    strbuf_free(&db->paths.cfg);
+    strbuf_free(&db->paths.cache);
+    strbuf_free(&db->paths.default_root);
     mem_free(db);
 }
 
@@ -227,12 +225,12 @@ void assets_db_scan_async(struct assets_db *db)
 
     struct assets_scan_job *job = mem_alloc_t(job);
     assets_clone_scan_cfg(&job->cfg, &db->cfg);
-    if (!strbuf_empty(&db->cache_dir))
-        strbuf_set(&job->cache_dir, strbuf_str(&db->cache_dir));
+    if (!strbuf_empty(&db->paths.cache))
+        strbuf_set(&job->cache_dir, strbuf_str(&db->paths.cache));
 
     if (db->catalog.entries.len > 0) {
-        if (!mfile_is_nil(db->catalog.map) && !strbuf_empty(&db->cache_dir))
-            path_join(&job->prev.idx_path, strbuf_str(&db->cache_dir), str_lit("assets.idx"));
+        if (!mfile_is_nil(db->catalog.map) && !strbuf_empty(&db->paths.cache))
+            path_join(&job->prev.idx_path, strbuf_str(&db->paths.cache), str_lit("assets.idx"));
         else if (!strbuf_empty(&db->catalog.owned))
             job->prev.blob = strbuf_clone(&db->catalog.owned);
     }
@@ -252,7 +250,7 @@ bool assets_db_scan_sync(struct assets_db *db)
 
     bool ok = assets_scan_build(&db->cfg, prev, &ctx, &b);
     struct assets_catalog next = {0};
-    if (ok) ok = assets_build_catalog(&b, strbuf_str(&db->cache_dir), &next);
+    if (ok) ok = assets_build_catalog(&b, strbuf_str(&db->paths.cache), &next);
 
     assets_record_scan_stats(
             &db->last_scan, &ctx, ok ? assets_scan_idle : assets_scan_error);
@@ -288,7 +286,7 @@ static struct cache_src assets_db_cache_src(
     return (struct cache_src) {
         .id = id,
         .disk_path = assets_catalog_str(&db->catalog, e->disk_path),
-        .pck = { .off = e->pck_off, .size = e->pck_size },
+        .pck = { .off = e->pck.off, .size = e->pck.size },
         .kind = e->kind,
         .flags = e->flags,
         .w = e->w,
@@ -354,7 +352,7 @@ bool assets_db_decode_thumb_sync(
     struct cache_src src = assets_db_cache_src(db, id, e);
     bool saved = false;
     bool ok = assets_cache_decode_thumb_sync(
-            strbuf_str(&db->cache_dir), &src, out, &saved);
+            strbuf_str(&db->paths.cache), &src, out, &saved);
     if (saved) atomic_fetch_add_explicit(&db->cache.thumbs.gen, 1U, memory_order_relaxed);
     return ok;
 }

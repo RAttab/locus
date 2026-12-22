@@ -121,8 +121,8 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make icons` | Depends on per-source fetch stamps, rasterizes `res/icons/manifest.toml` into `res/icons/atlas.webp`, regenerates `src/engine/icons_db.{h,c}`, and writes `build/icons/preview.png`. |
 | `make cmds` | Validates [`src/chrome/cmds.toml`](../src/chrome/cmds.toml) via [`scripts/update-cmds.py`](../scripts/update-cmds.py) and regenerates `src/chrome/cmd_db.{h,c}`. |
 | `make cmds-check` | Verifies [`src/chrome/cmd_db.{h,c}`](../src/chrome/cmd_db.h) match `src/chrome/cmds.toml` without writing. |
-| `make style-check` | Runs [`scripts/check-style.py`](../scripts/check-style.py) `--hard` (11 zero-false-positive `docs/style.md` checks across `src/`). |
-| `make style-audit` | Runs [`scripts/check-style.py`](../scripts/check-style.py) `--changed` (all 13 rules including `struct_grouping` and `out_params` on modified/untracked `src/` files). |
+| `make style-check` | Runs [`scripts/check-style.py`](../scripts/check-style.py) across `src/` (all 13 `docs/style.md` rules including `struct_grouping` and `out_params`). |
+| `make style-audit` | Runs [`scripts/check-style.py`](../scripts/check-style.py) `--changed` (all 13 rules on modified/untracked `src/` files). |
 | `make test` | Build and execute test suites listed in `$(TEST)` (default: `utils geom map assets session ui chrome panels editor engine`). |
 | `make test-<name>` | Build and run a single module test binary `build/test/<name>` (e.g., `make test-utils`). |
 | `make san` | Build and execute `$(TEST)` suites under ASan + UBSan (`build/san/test/`). |

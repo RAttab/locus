@@ -455,9 +455,9 @@ void ui_widget_render_preview(
     if (opts.box.w <= 0 || opts.box.h <= 0) return;
 
     if (opts.checker.on) {
-        unit base = opts.checker.sz > 0 ? opts.checker.sz : ui_st.tile_grid.checker.sz;
-        struct rgba a = rgba_is_nil(opts.checker.a) ? ui_st.tile_grid.checker.a : opts.checker.a;
-        struct rgba b = rgba_is_nil(opts.checker.b) ? ui_st.tile_grid.checker.b : opts.checker.b;
+        unit base = opts.checker.sz > 0 ? opts.checker.sz : ui_st.tile_grid.base.checker.sz;
+        struct rgba a = rgba_is_nil(opts.checker.a) ? ui_st.tile_grid.base.checker.a : opts.checker.a;
+        struct rgba b = rgba_is_nil(opts.checker.b) ? ui_st.tile_grid.base.checker.b : opts.checker.b;
         double area_cell = ceil(sqrt(((double) opts.box.w * (double) opts.box.h) / 64.0));
         unit cell = locus_max(base, (unit) area_cell);
         ui_widget_render_checker(layer_bg, opts.box, cell, a, b);

@@ -103,7 +103,7 @@ static void map_wall_collect_cuts(
         if (!f64_is_pos(pw)) continue;
 
         double c = 0.0;
-        if (!map_curve_seg_to_arc(flat, p->host.seg_ix, p->host.seg_t, &c)) continue;
+        if (!map_curve_seg_to_arc(flat, p->host.seg.ix, p->host.seg.t, &c)) continue;
 
         struct map_wall_span spans[2] = {0};
         size_t n = map_wall_wrap_spans(flat, c, pw, spans);
@@ -232,7 +232,7 @@ static void map_wall_extrude_run(
 {
     if (sub->pts.len < 2) return;
 
-    path_extrude(sub, scratch, opts);
+    path_extrude(sub, opts, scratch);
     if (scratch->elems.len > 0) {
         uint32_t base_v = (uint32_t) out_mesh->verts.len;
         arr_append(&out_mesh->verts, scratch->verts.v, scratch->verts.len);
@@ -283,7 +283,7 @@ static void map_wall_emit_portal_light(
         return;
 
     double c = 0.0;
-    if (!map_curve_seg_to_arc(flat, p->host.seg_ix, p->host.seg_t, &c)) return;
+    if (!map_curve_seg_to_arc(flat, p->host.seg.ix, p->host.seg.t, &c)) return;
 
     if (flat->closed && pw >= flat->total_len) {
         map_wall_emit_light_poly(&flat->pts, true, height, tint, op, out);
@@ -472,13 +472,11 @@ bool map_wall_build_split(
         const struct map_wall *w,
         const struct map_portal *const *anchored, size_t anchored_len,
         double tol,
-        struct mesh *out_mesh,
-        map_wall_cap_arr *out_caps,
-        struct map_curve_flat *opt_flat)
+        struct map_wall_out out)
 {
-    if (!w || !out_mesh || !map_wall_valid(w)) return false;
-    mesh_clear(out_mesh);
-    if (out_caps) arr_clear(out_caps);
+    if (!w || !out.mesh || !map_wall_valid(w)) return false;
+    mesh_clear(out.mesh);
+    if (out.caps) arr_clear(out.caps);
 
     locus_cleanup(map_curve_flat_free) struct map_curve_flat flat = {0};
     if (!map_curve_flatten(&w->curve, tol, &flat)) return false;
@@ -508,17 +506,17 @@ bool map_wall_build_split(
             .w = w,
             .opts = opts,
             .scratch = &scratch,
-            .out_mesh = out_mesh,
-            .out_caps = out_caps,
-            .opt_flat = opt_flat ? &flat : nullptr,
+            .out_mesh = out.mesh,
+            .out_caps = out.caps,
+            .opt_flat = out.flat ? &flat : nullptr,
             .diag = &diag,
         };
         map_wall_visit_runs(&flat, &runs, &run_pts, map_wall_build_run_cb, &ctx);
     }
 
-    if (opt_flat) {
-        map_curve_flat_free(opt_flat);
-        *opt_flat = flat;
+    if (out.flat) {
+        map_curve_flat_free(out.flat);
+        *out.flat = flat;
         flat = (struct map_curve_flat) {0};
     }
     return true;

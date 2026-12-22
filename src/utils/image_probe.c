@@ -35,8 +35,8 @@ static bool image_probe_png(const uint8_t *b, size_t len, struct image_info *out
             const uint8_t *unit = nullptr;
             if (mread_u32_be(&r, &px) && mread_u32_be(&r, &py) &&
                 (unit = mread_ptr(&r, 1)) && *unit == PNG_RESOLUTION_METER) {
-                out->dpi_x = image_ppm_to_dpi(px);
-                out->dpi_y = image_ppm_to_dpi(py);
+                out->dpi.x = image_ppm_to_dpi(px);
+                out->dpi.y = image_ppm_to_dpi(py);
             }
             break;
         }
@@ -80,7 +80,7 @@ static bool image_probe_jpeg(const uint8_t *b, size_t len, struct image_info *ou
     if (w <= 0 || h <= 0 || !image_calc_bytes((uint32_t) w, (uint32_t) h, nullptr))
         goto out;
 
-    image_jpeg_read_dpi(tj, &out->dpi_x, &out->dpi_y);
+    image_jpeg_read_dpi(tj, &out->dpi.x, &out->dpi.y);
 
     out->format = image_format_jpeg;
     out->w = (uint32_t) w;

@@ -206,7 +206,7 @@ struct ui_table ui_table_new(struct ui_table_opts opts)
     assert(s);
     assert(opts.cols && opts.cols_len > 0 && opts.cols_len <= ui_table_col_cap);
 
-    unit row_h = opts.row_h > 0 ? opts.row_h : s->row_h;
+    unit row_h = opts.row_h > 0 ? opts.row_h : s->row.h;
     unit header_h = opts.header_h > 0 ? opts.header_h : s->header.h;
 
     struct ui_table table = {

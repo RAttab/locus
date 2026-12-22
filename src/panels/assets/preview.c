@@ -190,7 +190,7 @@ static void panels_assets_preview_format_meta(
 
 static void panels_assets_preview_reset(struct panels_assets *ax)
 {
-    panels_assets_preview_meta_free(&ax->preview.meta);
+    panels_assets_preview_meta_free(&ax->preview.meta.data);
     ax->preview = (typeof(ax->preview)) {0};
 }
 
@@ -327,10 +327,10 @@ static void panels_assets_preview_update(struct panels_assets *ax)
     }
 
     uint32_t db_gen = assets_db_gen(db);
-    if (ax->preview.meta_id != id || ax->preview.meta_gen != db_gen) {
-        panels_assets_preview_format_meta(&info, &ax->preview.meta);
-        ax->preview.meta_id = id;
-        ax->preview.meta_gen = db_gen;
+    if (ax->preview.meta.id != id || ax->preview.meta.gen != db_gen) {
+        panels_assets_preview_format_meta(&info, &ax->preview.meta.data);
+        ax->preview.meta.id = id;
+        ax->preview.meta.gen = db_gen;
     }
 
     struct assets_tex tex = assets_db_preview_get(db, id);
@@ -338,14 +338,14 @@ static void panels_assets_preview_update(struct panels_assets *ax)
     ax->preview.tex = tex;
 
     ax->preview.end_cap_tex = (struct assets_tex) {0};
-    if (ax->preview.meta.end_cap.id) {
-        struct assets_tex ctex = assets_db_preview_get(db, ax->preview.meta.end_cap.id);
-        if (!ctex.tex) ctex = assets_db_thumb_get(db, ax->preview.meta.end_cap.id, 0U);
+    if (ax->preview.meta.data.end_cap.id) {
+        struct assets_tex ctex = assets_db_preview_get(db, ax->preview.meta.data.end_cap.id);
+        if (!ctex.tex) ctex = assets_db_thumb_get(db, ax->preview.meta.data.end_cap.id, 0U);
         ax->preview.end_cap_tex = ctex;
     }
 
     ax->preview.card_rect = panels_assets_preview_calc_card(
-            ax, &info, &ax->preview.meta, &ax->preview.art_dim);
+            ax, &info, &ax->preview.meta.data, &ax->preview.art_dim);
 }
 
 
@@ -397,7 +397,7 @@ static void panels_assets_preview_render(struct panels_assets *ax)
     if (!ax->preview.hover.id || rect_is_nil(card)) return;
 
     struct dim art_dim = ax->preview.art_dim;
-    const struct panels_assets_preview_meta *meta = &ax->preview.meta;
+    const struct panels_assets_preview_meta *meta = &ax->preview.meta.data;
 
     render_layer_push_max();
     render_layer l = render_layer_push(5);

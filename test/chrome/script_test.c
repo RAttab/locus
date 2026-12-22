@@ -500,10 +500,10 @@ static void t_script_headless_shots(void)
 
     expect_eq(img1.w, 320U);
     expect_eq(img1.h, 200U);
-    expect_eq(img3.dpi_x, 300U);
-    expect_eq(img3.dpi_y, 300U);
-    expect_eq(img4.dpi_x, 144U);
-    expect_eq(img4.dpi_y, 144U);
+    expect_eq(img3.dpi.x, 300U);
+    expect_eq(img3.dpi.y, 300U);
+    expect_eq(img4.dpi.x, 144U);
+    expect_eq(img4.dpi.y, 144U);
     expect_eq(img5.w, 320U);
     expect_eq(img5.h, 200U);
 

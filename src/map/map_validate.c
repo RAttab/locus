@@ -189,7 +189,7 @@ static bool map_validate_level_portals(struct map_validate_ctx *ctx)
             if (!wr.ok) return false;
             const struct map_wall *host = &lvl->walls.v[wr.value];
             if (ptl->layer_id != host->layer_id) return false;
-            if (ptl->host.seg_ix >= map_curve_seg_count(&host->curve)) return false;
+            if (ptl->host.seg.ix >= map_curve_seg_count(&host->curve)) return false;
         }
         else if (hk == map_kind_area_op) {
             struct htable_ret wr = htable_get(&ctx->hosts.wall_op, ptl->host.id);
@@ -201,7 +201,7 @@ static bool map_validate_level_portals(struct map_validate_ctx *ctx)
             if (ptl->layer_id != op->layer_id) return false;
             if (!map_area_op_targets_ring(op, ptl->host.ring)) return false;
             const struct map_area_ring *ring = map_area_ring_find_c(area, ptl->host.ring);
-            if (!ring || ptl->host.seg_ix >= map_curve_seg_count(&ring->curve)) return false;
+            if (!ring || ptl->host.seg.ix >= map_curve_seg_count(&ring->curve)) return false;
         }
         else {
             return false;

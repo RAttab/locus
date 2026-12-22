@@ -194,8 +194,8 @@ ui_node ui_builder_push(
     n->box.align = opts.align;
     n->box.w = opts.w;
     n->box.h = opts.h;
-    n->box.gap = opts.gap;
-    n->box.gap_y = opts.gap_y;
+    n->box.gap.x = opts.gap;
+    n->box.gap.y = opts.gap_y;
     n->box.pad = opts.pad;
     n->box.bg = opts.bg;
     n->box.border = opts.border;

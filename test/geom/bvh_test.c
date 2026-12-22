@@ -88,15 +88,12 @@ static void t_bvh_empty_and_lifecycle(void)
     expect_eq(bvh_query_bbox(&b, make_bbox(-1, -1, 1, 1), nullptr, nullptr), 0UL);
     expect_eq(bvh_query_radius(&b, make_pt(0.0, 0.0), 10.0, nullptr, nullptr), 0UL);
 
-    bvh_node out_n = 99;
-    struct bbox out_b = make_bbox(1, 2, 3, 4);
-    uint64_t out_v = 77;
-    double out_d2 = 123.0;
-    expect(!bvh_query_nearest(&b, make_pt(0, 0), INFINITY, &out_n, &out_b, &out_v, &out_d2));
-    expect_eq(out_n, bvh_nil);
-    expect(bbox_is_nil(out_b));
-    expect_eq(out_v, 0ULL);
-    expect_near(out_d2, 0.0, 0.0);
+    struct bvh_hit out = { .node = 99, .box = make_bbox(1, 2, 3, 4), .val = 77, .dist2 = 123.0 };
+    expect(!bvh_query_nearest(&b, make_pt(0, 0), INFINITY, &out));
+    expect_eq(out.node, bvh_nil);
+    expect(bbox_is_nil(out.box));
+    expect_eq(out.val, 0ULL);
+    expect_near(out.dist2, 0.0, 0.0);
 
     bvh_clear(&b);
     expect(bvh_validate(&b));
@@ -178,7 +175,7 @@ static void t_bvh_update_fat_and_tight(void)
     expect_eq(bvh_query_bbox(&b, make_bbox(9.8, 9.8, 10.05, 12.0), nullptr, nullptr), 0UL);
     expect_eq(bvh_query_radius(&b, make_pt(9.9, 12.0), 0.15, nullptr, nullptr), 0UL);
     expect_eq(bvh_query_radius(&b, make_pt(9.9, 12.0), 0.25, nullptr, nullptr), 1UL);
-    expect(!bvh_query_nearest(&b, make_pt(9.9, 12.0), 0.0, nullptr, nullptr, nullptr, nullptr));
+    expect(!bvh_query_nearest(&b, make_pt(9.9, 12.0), 0.0, nullptr));
 
     // Macro jump outside fat margin triggers reinsert + 2.0*disp velocity margin.
     struct bbox r2 = make_bbox(20.0, 10.0, 24.0, 14.0);
@@ -272,31 +269,28 @@ static void t_bvh_queries_and_nearest(void)
     arr_free(&col.hits);
 
     // Nearest queries across max_dist modes and nullptr optional outs.
-    bvh_node out_n = 0;
-    struct bbox out_b = {0};
-    uint64_t out_v = 0;
-    double out_d2 = 0.0;
+    struct bvh_hit out = {0};
 
-    expect(bvh_query_nearest(&b, make_pt(3.0, 3.0), 0.0, &out_n, &out_b, &out_v, &out_d2));
-    expect(out_n == n1 || out_n == n2);
-    expect_near(out_d2, 0.0, 0.0);
+    expect(bvh_query_nearest(&b, make_pt(3.0, 3.0), 0.0, &out));
+    expect(out.node == n1 || out.node == n2);
+    expect_near(out.dist2, 0.0, 0.0);
 
-    expect(!bvh_query_nearest(&b, make_pt(8.0, 1.0), 0.0, &out_n, &out_b, &out_v, &out_d2));
-    expect_eq(out_n, bvh_nil);
-    expect_eq(out_v, 0ULL);
+    expect(!bvh_query_nearest(&b, make_pt(8.0, 1.0), 0.0, &out));
+    expect_eq(out.node, bvh_nil);
+    expect_eq(out.val, 0ULL);
 
-    expect(!bvh_query_nearest(&b, make_pt(8.0, 1.0), 1.99, nullptr, nullptr, nullptr, nullptr));
-    expect(bvh_query_nearest(&b, make_pt(8.0, 1.0), 2.0, &out_n, &out_b, &out_v, &out_d2));
-    expect_eq(out_n, n3);
-    expect_eq(out_v, 103ULL);
-    expect_near(out_d2, 4.0, 1e-12);
+    expect(!bvh_query_nearest(&b, make_pt(8.0, 1.0), 1.99, nullptr));
+    expect(bvh_query_nearest(&b, make_pt(8.0, 1.0), 2.0, &out));
+    expect_eq(out.node, n3);
+    expect_eq(out.val, 103ULL);
+    expect_near(out.dist2, 4.0, 1e-12);
 
-    expect(bvh_query_nearest(&b, make_pt(8.0, 1.0), -1.0, &out_n, nullptr, nullptr, &out_d2));
-    expect_eq(out_n, n3);
-    expect_near(out_d2, 4.0, 1e-12);
+    expect(bvh_query_nearest(&b, make_pt(8.0, 1.0), -1.0, &out));
+    expect_eq(out.node, n3);
+    expect_near(out.dist2, 4.0, 1e-12);
 
-    expect(!bvh_query_nearest(&b, make_pt(8.0, 1.0), NAN, &out_n, &out_b, &out_v, &out_d2));
-    expect_eq(out_n, bvh_nil);
+    expect(!bvh_query_nearest(&b, make_pt(8.0, 1.0), NAN, &out));
+    expect_eq(out.node, bvh_nil);
 }
 
 static void t_bvh_extreme_radius_and_nearest(void)
@@ -329,23 +323,21 @@ static void t_bvh_extreme_radius_and_nearest(void)
         }
         (void) n200;
 
-        bvh_node got_n = bvh_nil;
-        uint64_t got_v = 0;
-        double got_d2 = 0.0;
-        expect(bvh_query_nearest(&b, make_pt(0.0, 0.0), INFINITY, &got_n, nullptr, &got_v, &got_d2));
-        expect_eq(got_n, n160);
-        expect_eq(got_v, 160ULL);
-        expect(isinf(got_d2) && got_d2 > 0.0);
+        struct bvh_hit got = {0};
+        expect(bvh_query_nearest(&b, make_pt(0.0, 0.0), INFINITY, &got));
+        expect_eq(got.node, n160);
+        expect_eq(got.val, 160ULL);
+        expect(isinf(got.dist2) && got.dist2 > 0.0);
 
-        expect(bvh_query_nearest(&b, make_pt(0.0, 0.0), 1e180, &got_n, nullptr, &got_v, &got_d2));
-        expect_eq(got_n, n160);
-        expect(!bvh_query_nearest(&b, make_pt(0.0, 0.0), 1e150, &got_n, nullptr, &got_v, &got_d2));
+        expect(bvh_query_nearest(&b, make_pt(0.0, 0.0), 1e180, &got));
+        expect_eq(got.node, n160);
+        expect(!bvh_query_nearest(&b, make_pt(0.0, 0.0), 1e150, &got));
 
         // Finite distance leaf always beats overflowed +INFINITY leaves.
         bvh_node nfin = bvh_insert(&b, make_bbox(10.0, 0.0, 10.0, 0.0), 10);
-        expect(bvh_query_nearest(&b, make_pt(0.0, 0.0), INFINITY, &got_n, nullptr, &got_v, &got_d2));
-        expect_eq(got_n, nfin);
-        expect_near(got_d2, 100.0, 1e-12);
+        expect(bvh_query_nearest(&b, make_pt(0.0, 0.0), INFINITY, &got));
+        expect_eq(got.node, nfin);
+        expect_near(got.dist2, 100.0, 1e-12);
     }
 
     // Subnormal r^2 boundary in bvh_query_radius (r = 2.7e-162 -> r^2 < DBL_MIN).
@@ -375,19 +367,17 @@ static void t_bvh_extreme_radius_and_nearest(void)
         }
         (void) n_far;
 
-        bvh_node got_n = bvh_nil;
-        uint64_t got_v = 0;
-        double got_d2 = 1.0;
-        expect(bvh_query_nearest(&b, make_pt(0.0, 0.0), INFINITY, &got_n, nullptr, &got_v, &got_d2));
-        expect_eq(got_n, n_near);
-        expect_eq(got_v, 2ULL);
-        expect_near(got_d2, 0.0, 0.0);
+        struct bvh_hit got = { .dist2 = 1.0 };
+        expect(bvh_query_nearest(&b, make_pt(0.0, 0.0), INFINITY, &got));
+        expect_eq(got.node, n_near);
+        expect_eq(got.val, 2ULL);
+        expect_near(got.dist2, 0.0, 0.0);
 
         bvh_node n_zero = bvh_insert(&b, make_bbox(0.0, 0.0, 0.0, 0.0), 99);
-        expect(bvh_query_nearest(&b, make_pt(0.0, 0.0), INFINITY, &got_n, nullptr, &got_v, &got_d2));
-        expect_eq(got_n, n_zero);
-        expect_eq(got_v, 99ULL);
-        expect_near(got_d2, 0.0, 0.0);
+        expect(bvh_query_nearest(&b, make_pt(0.0, 0.0), INFINITY, &got));
+        expect_eq(got.node, n_zero);
+        expect_eq(got.val, 99ULL);
+        expect_near(got.dist2, 0.0, 0.0);
     }
 
     // Huge opposite-sign dx overflow: p=(-1e308, 0) with leaves at +1e308 vs +1.5e308.
@@ -405,14 +395,12 @@ static void t_bvh_extreme_radius_and_nearest(void)
         }
         (void) n15;
 
-        bvh_node got_n = bvh_nil;
-        uint64_t got_v = 0;
-        double got_d2 = 0.0;
-        expect(bvh_query_nearest(&b, make_pt(-1.0e308, 0.0), INFINITY, &got_n, nullptr, &got_v, &got_d2));
-        expect_eq(got_n, n1);
-        expect_eq(got_v, 10ULL);
-        expect(isinf(got_d2) && got_d2 > 0.0);
-        expect(!bvh_query_nearest(&b, make_pt(-1.0e308, 0.0), DBL_MAX, &got_n, nullptr, &got_v, &got_d2));
+        struct bvh_hit got = {0};
+        expect(bvh_query_nearest(&b, make_pt(-1.0e308, 0.0), INFINITY, &got));
+        expect_eq(got.node, n1);
+        expect_eq(got.val, 10ULL);
+        expect(isinf(got.dist2) && got.dist2 > 0.0);
+        expect(!bvh_query_nearest(&b, make_pt(-1.0e308, 0.0), DBL_MAX, &got));
     }
 }
 
@@ -670,17 +658,14 @@ static void bvh_fuzz_op_query_nearest(struct test_fuzz *fz, struct bvh_fuzz_stat
         }
     }
 
-    bvh_node got_n = 0;
-    struct bbox got_b = {0};
-    uint64_t got_v = 0;
-    double got_d2 = 0.0;
-    bool got_found = bvh_query_nearest(&s->bvh, p, max_d, &got_n, &got_b, &got_v, &got_d2);
+    struct bvh_hit got = {0};
+    bool got_found = bvh_query_nearest(&s->bvh, p, max_d, &got);
     expect_eq(got_found, exp_found);
     if (exp_found && got_found) {
-        expect_near(got_d2, exp_d2, 1e-12 * locus_max(1.0, exp_d2));
-        expect(bvh_valid(&s->bvh, got_n));
-        expect_eq(bvh_val(&s->bvh, got_n), got_v);
-        bvh_check_box_eq(test_loc_here(), got_b, bvh_bbox(&s->bvh, got_n));
+        expect_near(got.dist2, exp_d2, 1e-12 * locus_max(1.0, exp_d2));
+        expect(bvh_valid(&s->bvh, got.node));
+        expect_eq(bvh_val(&s->bvh, got.node), got.val);
+        bvh_check_box_eq(test_loc_here(), got.box, bvh_bbox(&s->bvh, got.node));
     }
 }
 
@@ -717,11 +702,10 @@ static void bvh_fuzz_op_extreme(struct test_fuzz *fz, struct bvh_fuzz_state *)
         if (d < best_d) best_d = d;
     }
 
-    bvh_node got_n = bvh_nil;
-    struct bbox got_box = {0};
-    expect(bvh_query_nearest(&b, q, -1.0, &got_n, &got_box, nullptr, nullptr));
-    expect(bvh_valid(&b, got_n));
-    expect_eq(bbox_dist(got_box, q), best_d);
+    struct bvh_hit hit = {0};
+    expect(bvh_query_nearest(&b, q, -1.0, &hit));
+    expect(bvh_valid(&b, hit.node));
+    expect_eq(bbox_dist(hit.box, q), best_d);
 
     double rad = test_fuzz_f64(fz, 0.1, 2.5) * scale;
     struct bvh_test_collect got = {0};

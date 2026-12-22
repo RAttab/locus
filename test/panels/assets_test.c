@@ -780,7 +780,7 @@ static void t_assets_headless_render_and_preview(void)
     // the center and brown end caps on BOTH left and right halves in both views.
     struct rect scan_boxes[2] = {
         make_rect(wtile.x + ui_gap_xs, wtile.y + ui_gap_xs,
-                wtile.w - ui_gap_xs * 2, wtile.h - ui_st.tile_grid.label.h - ui_gap_xs * 2),
+                wtile.w - ui_gap_xs * 2, wtile.h - ui_st.tile_grid.base.label.h - ui_gap_xs * 2),
         make_rect(wpop.x + ui_pad_panel.w + 1, wpop.y + ui_pad_panel.h + 1,
                 wpop.w - ui_pad_panel.w * 2 - 2, 96),
     };
@@ -1036,14 +1036,14 @@ static void t_assets_tags_section_and_pack_search(void)
     // Toggle "grp_06" (index 7) and "grp_07" (index 8) -> both on lamp.png -> 1 asset.
     assets_test_click_list_row(tag_list, 7);
     expect_eq(tag_list->scroll.y.off, scrolled_y);
-    expect_eq(tag_list->entries.v[7].icon, icon_check);
+    expect_eq(tag_list->entries.v[7].icon.left, icon_check);
     expect_str_eq(ui_str_str(&tags_sec->str).str, "Tags (1)");
     expect(!tags_clear->w.disabled);
     expect_eq(grid->count, 1U);
 
     assets_test_click_list_row(tag_list, 8);
     expect_eq(tag_list->scroll.y.off, scrolled_y);
-    expect_eq(tag_list->entries.v[8].icon, icon_check);
+    expect_eq(tag_list->entries.v[8].icon.left, icon_check);
     expect_str_eq(ui_str_str(&tags_sec->str).str, "Tags (2)");
     expect_eq(grid->count, 1U);
 
@@ -1093,7 +1093,7 @@ static void t_assets_tags_section_and_pack_search(void)
 
     // Toggle "masonry" while grp_06 + grp_07 are active -> union adds walls -> 3 hits (lamp + cave_wall + stone_wall).
     assets_test_click_list_row(tag_list, 0);
-    expect_eq(tag_list->entries.v[0].icon, icon_check);
+    expect_eq(tag_list->entries.v[0].icon.left, icon_check);
     expect_str_eq(ui_str_str(&tags_sec->str).str, "Tags (3)");
     expect_eq(grid->count, 3U);
 
@@ -1118,9 +1118,9 @@ static void t_assets_tags_section_and_pack_search(void)
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
     expect(assets_db_is_favorite_tag(session_assets_db(), str_lit("grp_06")));
-    expect_eq(tag_list->entries.v[7].icon_right.id, icon_star);
-    expect(tag_list->entries.v[7].icon_right.accent);
-    expect_eq(tag_list->entries.v[7].icon, icon_check); // still selected!
+    expect_eq(tag_list->entries.v[7].icon.right.id, icon_star);
+    expect(tag_list->entries.v[7].icon.right.accent);
+    expect_eq(tag_list->entries.v[7].icon.left, icon_check); // still selected!
     expect_eq(tag_list->scroll.y.off, scrolled_y);
 
     // Right-click row 8 ("grp_07") to favorite it as well.
@@ -1131,7 +1131,7 @@ static void t_assets_tags_section_and_pack_search(void)
     ev_inject_button(ev_button_right, ev_state_up, ev_mods_nil);
     engine_step();
     expect(assets_db_is_favorite_tag(session_assets_db(), str_lit("grp_07")));
-    expect_eq(tag_list->entries.v[8].icon_right.id, icon_star);
+    expect_eq(tag_list->entries.v[8].icon.right.id, icon_star);
 
     // Verify favorite_tags persisted to assets.cfg on disk.
     locus_cleanup(assets_cfg_free) struct assets_cfg reloaded = {0};
@@ -1194,9 +1194,9 @@ static void t_assets_tags_section_and_pack_search(void)
     expect_eq(tag_list->scroll.y.off, scrolled_y);
     expect_str_eq(ui_str_str(&tags_sec->str).str, "Tags");
     expect(tags_clear->w.disabled);
-    expect_eq(tag_list->entries.v[7].icon, icon_nil);
-    expect_eq(tag_list->entries.v[8].icon, icon_nil);
-    expect_eq(tag_list->entries.v[15].icon, icon_nil);
+    expect_eq(tag_list->entries.v[7].icon.left, icon_nil);
+    expect_eq(tag_list->entries.v[8].icon.left, icon_nil);
+    expect_eq(tag_list->entries.v[15].icon.left, icon_nil);
     expect_eq(grid->count, 6U);
 
     // Keyboard nav: Down moves selection without toggling; Space toggles selected tag.
@@ -1230,7 +1230,7 @@ static void t_assets_tags_section_and_pack_search(void)
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
     expect_str_eq(ui_str_str(&tags_sec->str).str, "Tags");
-    expect_eq(tag_list->entries.v[0].icon, icon_nil);
+    expect_eq(tag_list->entries.v[0].icon.left, icon_nil);
     expect_eq(ui_tile_grid_selected(grid), cave_floor_id);
     expect_eq(grid->count, 6U);
 
@@ -1430,7 +1430,7 @@ static void t_assets_many_catalog_tags_and_custom_tags(void)
 
     expect_eq(ui_tile_grid_selected(grid), floor_id);
     expect_str_eq(ui_str_str(&tags_sec->str).str, "Tags (1)");
-    expect_eq(tag_list->entries.v[0].icon, icon_check);
+    expect_eq(tag_list->entries.v[0].icon.left, icon_check);
 
     panels_test_end();
 }
@@ -1521,7 +1521,7 @@ static void t_assets_packs_relevant_and_dual_open(void)
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
     expect(assets_db_is_favorite_pack(session_assets_db(), str_lit("core_pack")));
-    expect_eq(pack_list->entries.v[0].icon_right.id, icon_star);
+    expect_eq(pack_list->entries.v[0].icon.right.id, icon_star);
 
     ev_inject_mouse(make_pos(pack_vp.x + 24, pack_vp.y + pack_list->row_h * 2 + pack_list->row_h / 2), true);
     ev_inject_button(ev_button_right, ev_state_down, ev_mods_nil);
@@ -1573,7 +1573,7 @@ static void t_assets_packs_relevant_and_dual_open(void)
     expect(tags_sec->active);
     expect(!tags_clear->w.disabled);
     require(expect_eq(tag_list->entries.len, 2U));
-    expect_eq(tag_list->entries.v[0].icon, icon_check);
+    expect_eq(tag_list->entries.v[0].icon.left, icon_check);
     expect_str_eq(strbuf_cstr(&tag_list->entries.v[1].str), "wood");
 
     // Switching to Kind "Obj" leaves "masonry" with 0 matches while "wood" matches:
@@ -1583,9 +1583,9 @@ static void t_assets_packs_relevant_and_dual_open(void)
     expect_eq(grid->count, 0U);
     require(expect_eq(tag_list->entries.len, 2U));
     expect_str_eq(strbuf_cstr(&tag_list->entries.v[0].str), "masonry");
-    expect_eq(tag_list->entries.v[0].icon, icon_check);
+    expect_eq(tag_list->entries.v[0].icon.left, icon_check);
     expect_str_eq(strbuf_cstr(&tag_list->entries.v[1].str), "wood");
-    expect_eq(tag_list->entries.v[1].icon, icon_nil);
+    expect_eq(tag_list->entries.v[1].icon.left, icon_nil);
 
     // Unchecking pinned "masonry" restores matching Obj assets, drops non-relevant
     // "masonry" from the relevant list, and clears the active section highlight.
@@ -1617,7 +1617,7 @@ static void t_assets_packs_relevant_and_dual_open(void)
     // Toggling Zeta Pack does NOT hide it from relevant packs.
     assets_test_click_list_row(pack_list, 0);
     require(expect_eq(pack_list->entries.len, 1U));
-    expect_eq(pack_list->entries.v[0].icon, icon_check);
+    expect_eq(pack_list->entries.v[0].icon.left, icon_check);
 
     panels_test_end();
 }
@@ -2058,7 +2058,7 @@ static void t_assets_ui_state_persistence(void)
     expect_str_eq(ui_str_str(&packs_sec->str).str, "Packs (1)");
     require(expect_eq(pack_list->entries.len, 1U));
     expect_str_eq(strbuf_cstr(&pack_list->entries.v[0].str), "Core Pack");
-    expect_eq(pack_list->entries.v[0].icon, icon_check);
+    expect_eq(pack_list->entries.v[0].icon.left, icon_check);
 
     // 5. Verify startup safety with a truly empty cache dir (no assets.idx yet) -> active tags/packs
     //    must NOT be pruned before scan finishes!

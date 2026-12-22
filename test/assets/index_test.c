@@ -33,12 +33,10 @@ static void index_build_sample(struct assets_catalog_builder *b)
         .author = assets_builder_add_str(b, str_lit("Locus")),
         .version = assets_builder_add_str(b, str_lit("1.0")),
         .disk_path = assets_builder_add_str(b, str_lit("/packs/dungeon.dungeondraft_pack")),
-        .color_min_redness = 0.25f,
-        .color_red_tolerance = 0.1f,
-        .color_min_saturation = 0.2f,
+        .color = { .min_redness = 0.25f, .red_tolerance = 0.1f, .min_saturation = 0.2f },
         .root_ix = 0,
         .entry_count = 2,
-        .color_enabled = 1,
+        .has_color = 1,
         .is_pack_file = 1,
     };
     struct assets_pack_rec p1 = {
@@ -87,15 +85,12 @@ static void index_build_sample(struct assets_catalog_builder *b)
         .name = assets_builder_add_str(b, str_lit("stone_wall")),
         .rel_path = assets_builder_add_str(b, str_lit("textures/walls/stone_wall.png")),
         .disk_path = assets_builder_add_str(b, str_lit("/packs/dungeon.dungeondraft_pack")),
-        .pck_off = 1024,
-        .pck_size = 4096,
+        .pck = { .off = 1024, .size = 4096 },
         .pack_ix = 0,
         .w = 256,
         .h = 64,
-        .tag_off = 0,
-        .tag_len = 2,
-        .link_off = 0,
-        .link_len = 1,
+        .tags = { .off = 0, .len = 2 },
+        .links = { .off = 0, .len = 1 },
         .kind = asset_kind_wall,
         .flags = asset_flag_from_pack | asset_flag_colorable,
     };
@@ -105,15 +100,12 @@ static void index_build_sample(struct assets_catalog_builder *b)
         .name = assets_builder_add_str(b, str_lit("stone_wall_end")),
         .rel_path = assets_builder_add_str(b, str_lit("textures/walls/stone_wall_end.png")),
         .disk_path = assets_builder_add_str(b, str_lit("/packs/dungeon.dungeondraft_pack")),
-        .pck_off = 5120,
-        .pck_size = 1024,
+        .pck = { .off = 5120, .size = 1024 },
         .pack_ix = 0,
         .w = 64,
         .h = 64,
-        .tag_off = 2,
-        .tag_len = 1,
-        .link_off = 1,
-        .link_len = 1,
+        .tags = { .off = 2, .len = 1 },
+        .links = { .off = 1, .len = 1 },
         .kind = asset_kind_wall,
         .flags = asset_flag_from_pack | asset_flag_wall_end,
     };
@@ -126,8 +118,7 @@ static void index_build_sample(struct assets_catalog_builder *b)
         .pack_ix = 1,
         .w = 128,
         .h = 128,
-        .tag_off = 3,
-        .tag_len = 2,
+        .tags = { .off = 3, .len = 2 },
         .kind = asset_kind_object,
         .flags = asset_flag_nil,
     };
@@ -140,8 +131,7 @@ static void index_build_sample(struct assets_catalog_builder *b)
         .size = 65536,
         .mtime = 1700000000,
         .pack_ix = 0,
-        .entry_start = 0,
-        .entry_count = 2,
+        .entries = { .start = 0, .count = 2 },
         .is_pack_file = 1,
     });
     arr_push(&b->sources, (struct assets_source_stamp) {
@@ -149,8 +139,7 @@ static void index_build_sample(struct assets_catalog_builder *b)
         .size = 2048,
         .mtime = 1700000123,
         .pack_ix = 1,
-        .entry_start = 2,
-        .entry_count = 1,
+        .entries = { .start = 2, .count = 1 },
         .is_pack_file = 0,
     });
 }
@@ -189,22 +178,22 @@ static void index_check_catalog(struct test_loc loc, const struct assets_catalog
     expect_eq(t_wood, 2U);
     expect_eq(assets_catalog_find_tag(cat, str_lit("nope")), UINT32_MAX);
 
-    struct assets_range rw = cat->tag_index.ranges.v[t_wall];
+    struct assets_range rw = cat->tag_idx.ranges.v[t_wall];
     expect_eq(rw.len, 2U);
     require(rw.len == 2U);
-    expect_eq(cat->tag_index.postings.v[rw.off + 0], 0U);
-    expect_eq(cat->tag_index.postings.v[rw.off + 1], 1U);
+    expect_eq(cat->tag_idx.postings.v[rw.off + 0], 0U);
+    expect_eq(cat->tag_idx.postings.v[rw.off + 1], 1U);
 
-    struct assets_range rs = cat->tag_index.ranges.v[t_stone];
+    struct assets_range rs = cat->tag_idx.ranges.v[t_stone];
     expect_eq(rs.len, 2U);
     require(rs.len == 2U);
-    expect_eq(cat->tag_index.postings.v[rs.off + 0], 0U);
-    expect_eq(cat->tag_index.postings.v[rs.off + 1], 2U);
+    expect_eq(cat->tag_idx.postings.v[rs.off + 0], 0U);
+    expect_eq(cat->tag_idx.postings.v[rs.off + 1], 2U);
 
-    struct assets_range rwd = cat->tag_index.ranges.v[t_wood];
+    struct assets_range rwd = cat->tag_idx.ranges.v[t_wood];
     expect_eq(rwd.len, 1U);
     require(rwd.len == 1U);
-    expect_eq(cat->tag_index.postings.v[rwd.off], 2U);
+    expect_eq(cat->tag_idx.postings.v[rwd.off], 2U);
 
     test_scope_pop();
 }
@@ -408,24 +397,24 @@ static void t_index_validation_errors(void)
     memcpy(&hdr, mut.str, sizeof(hdr));
     uint32_t *atags_dup = (uint32_t *) (mut.str + hdr.asset_tags.off);
     entries = (struct assets_entry_rec *) (mut.str + hdr.entries.off);
-    require(expect_ge(entries[0].tag_len, 2U));
-    atags_dup[entries[0].tag_off + 1U] = atags_dup[entries[0].tag_off];
+    require(expect_ge(entries[0].tags.len, 2U));
+    atags_dup[entries[0].tags.off + 1U] = atags_dup[entries[0].tags.off];
     index_rehash_blob(&mut);
     index_check_invalid_blob(test_loc_here(), "entry_dup_tag", mut.str, mut.len);
 
     strbuf_set(&mut, strbuf_str(&base));
     memcpy(&hdr, mut.str, sizeof(hdr));
     entries = (struct assets_entry_rec *) (mut.str + hdr.entries.off);
-    entries[0].tag_off = UINT32_MAX;
-    entries[0].tag_len = 2U;
+    entries[0].tags.off = UINT32_MAX;
+    entries[0].tags.len = 2U;
     index_rehash_blob(&mut);
     index_check_invalid_blob(test_loc_here(), "tag_slice_overflow", mut.str, mut.len);
 
     strbuf_set(&mut, strbuf_str(&base));
     memcpy(&hdr, mut.str, sizeof(hdr));
     entries = (struct assets_entry_rec *) (mut.str + hdr.entries.off);
-    entries[2].tag_off = 0U;
-    entries[2].tag_len = hdr.asset_tags.len; // sum(tag_len) > asset_tags.len
+    entries[2].tags.off = 0U;
+    entries[2].tags.len = hdr.asset_tags.len; // sum(tag_len) > asset_tags.len
     index_rehash_blob(&mut);
     index_check_invalid_blob(test_loc_here(), "tag_refs_oom_guard", mut.str, mut.len);
 
@@ -453,8 +442,8 @@ static void t_index_validation_errors(void)
     strbuf_set(&mut, strbuf_str(&base));
     memcpy(&hdr, mut.str, sizeof(hdr));
     struct assets_source_stamp *srcs = (struct assets_source_stamp *) (mut.str + hdr.sources.off);
-    srcs[0].entry_start = hdr.entries.len;
-    srcs[0].entry_count = 1U;
+    srcs[0].entries.start = hdr.entries.len;
+    srcs[0].entries.count = 1U;
     index_rehash_blob(&mut);
     index_check_invalid_blob(test_loc_here(), "source_entries_oob", mut.str, mut.len);
 
@@ -467,9 +456,9 @@ static void t_index_validation_errors(void)
         strbuf_set(&mut, strbuf_str(&base));
         memcpy(&hdr, mut.str, sizeof(hdr));
         struct assets_pack_rec *packs = (struct assets_pack_rec *) (mut.str + hdr.packs.off);
-        if (bad_floats[i].field == 0) packs[0].color_min_redness = bad_floats[i].val;
-        else if (bad_floats[i].field == 1) packs[0].color_red_tolerance = bad_floats[i].val;
-        else packs[0].color_min_saturation = bad_floats[i].val;
+        if (bad_floats[i].field == 0) packs[0].color.min_redness = bad_floats[i].val;
+        else if (bad_floats[i].field == 1) packs[0].color.red_tolerance = bad_floats[i].val;
+        else packs[0].color.min_saturation = bad_floats[i].val;
         index_rehash_blob(&mut);
         index_check_invalid_blob(test_loc_here(), bad_floats[i].label, mut.str, mut.len);
     }
@@ -516,11 +505,11 @@ static void index_fuzz_check_bytes(
     }
 
     for (uint32_t t = 0; t < cat.tags.len; ++t) {
-        struct assets_range r = cat.tag_index.ranges.v[t];
-        expect_le(r.off, cat.tag_index.postings.len);
-        expect_le(r.len, cat.tag_index.postings.len - r.off);
+        struct assets_range r = cat.tag_idx.ranges.v[t];
+        expect_le(r.off, cat.tag_idx.postings.len);
+        expect_le(r.len, cat.tag_idx.postings.len - r.off);
         for (uint32_t k = 0; k < r.len; ++k)
-            expect_lt(cat.tag_index.postings.v[r.off + k], cat.entries.len);
+            expect_lt(cat.tag_idx.postings.v[r.off + k], cat.entries.len);
     }
 
     locus_cleanup(assets_query_res_free) struct assets_query_res qres = {0};
@@ -585,10 +574,8 @@ static void index_fuzz_synth(struct test_fuzz *fz, struct strbuf *out)
             .uri = assets_builder_add_str(&b, make_str_cstr(uri)),
             .name = assets_builder_add_str(&b, str_lit("item")),
             .pack_ix = pix,
-            .tag_off = tag_off,
-            .tag_len = tag_len,
-            .link_off = link_off,
-            .link_len = link_len,
+            .tags = { .off = tag_off, .len = tag_len },
+            .links = { .off = link_off, .len = link_len },
             .kind = (uint8_t) test_fuzz_range(fz, 0, asset_kind_len - 1U),
         });
     }
@@ -597,8 +584,7 @@ static void index_fuzz_synth(struct test_fuzz *fz, struct strbuf *out)
         arr_push(&b.sources, (struct assets_source_stamp) {
             .path = assets_builder_add_str(&b, str_lit("/packs/p0.dungeondraft_pack")),
             .pack_ix = 0,
-            .entry_start = 0,
-            .entry_count = (uint32_t) n_entries,
+            .entries = { .start = 0, .count = (uint32_t) n_entries },
         });
     }
 

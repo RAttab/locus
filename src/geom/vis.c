@@ -1012,23 +1012,22 @@ bool vis_poly(
     if (!out) return false;
     poly_clear(out);
 
-    bool use_cone = false;
-    struct pt u_min = pt_nil(), u_max = pt_nil();
-    if (!vis_validate_inputs(origin, segs, len, opts, &use_cone, &u_min, &u_max))
+    struct vis_cone cone = {0};
+    if (!vis_validate_inputs(origin, segs, len, opts, &cone))
         return false;
 
-    if (vis_tiny_cone(use_cone, opts) ||
-        (use_cone && opts.spread < 0.5 * M_PI && vis_cross128(u_min, u_max) <= 0)) {
+    if (vis_tiny_cone(cone.active, opts) ||
+        (cone.active && opts.spread < 0.5 * M_PI && vis_cross128(cone.umin, cone.umax) <= 0)) {
         return true;
     }
 
     locus_cleanup(arr_cleanup) vis_seg_w_arr work = {0};
-    if (!vis_prepare_segments(origin, segs, len, opts, u_min, &work))
+    if (!vis_prepare_segments(origin, segs, len, opts, cone.umin, &work))
         return false;
 
     locus_cleanup(arr_cleanup) pt_arr raw_pts = {0};
-    if (!vis_run_sweep(&work, use_cone, u_min, u_max, &raw_pts))
-        return vis_tiny_cone(use_cone, opts);
+    if (!vis_run_sweep(&work, cone.active, cone.umin, cone.umax, &raw_pts))
+        return vis_tiny_cone(cone.active, opts);
 
-    return vis_finalize_poly(origin, opts, use_cone, &raw_pts, out);
+    return vis_finalize_poly(origin, opts, cone.active, &raw_pts, out);
 }

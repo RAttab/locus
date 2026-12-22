@@ -171,8 +171,10 @@ static void editor_curve_spy_canvas_render(void *ctx, render_layer base, struct 
 static const struct editor_tool_ops editor_curve_spy_ops = {
     .init = editor_curve_spy_init,
     .free = editor_curve_spy_free,
-    .canvas_event = editor_curve_spy_canvas_event,
-    .canvas_render = editor_curve_spy_canvas_render,
+    .canvas = {
+        .event  = editor_curve_spy_canvas_event,
+        .render = editor_curve_spy_canvas_render,
+    },
 };
 
 static void editor_curve_move_and_step(struct pos p)
@@ -655,8 +657,8 @@ static void t_editor_render_entities_and_highlight(void)
 
     struct map_portal ptl = map_portal_default();
     ptl.host.id = wid_b;
-    ptl.host.seg_ix = 0;
-    ptl.host.seg_t = 0.5;
+    ptl.host.seg.ix = 0;
+    ptl.host.seg.t = 0.5;
     ptl.scale = 1.2;
     map_asset_ref_set(&ptl.asset, u_door, 256, 256);
     map_id ptl_id = session_add_portal(lyr_a, &ptl);
@@ -965,8 +967,8 @@ static void t_editor_render_entities_and_highlight(void)
         // Wall goes (1,14)->(1,18), dir=(0,1), left normal=(1,0); offset=+7.0 puts portal at (8,16).
         struct map_portal off_p = map_portal_default();
         off_p.host.id = off_wid;
-        off_p.host.seg_ix = 0;
-        off_p.host.seg_t = 0.5;
+        off_p.host.seg.ix = 0;
+        off_p.host.seg.t = 0.5;
         off_p.host.offset = 7.0;
         off_p.scale = 1.2;
         map_id off_pid = session_add_portal(lyr_a, &off_p);

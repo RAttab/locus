@@ -87,7 +87,7 @@ bool map_area_build_floor(
             .align = path_align_center,
             .flip_v = op->floor.border.flip,
         };
-        poly_extrude_rings(&tpoly, opt_out_border, bopts);
+        poly_extrude_rings(&tpoly, bopts, opt_out_border);
     }
     return true;
 }
@@ -120,7 +120,10 @@ bool map_area_build_wall(
                 op->id, ring->id, anchored, anchored_len, &ring_portals);
         if (!map_wall_build_split(
                 &tmp, ring_portals.v, ring_portals.len, tol,
-                &scratch_mesh, out_caps ? &scratch_caps : nullptr, nullptr))
+                (struct map_wall_out) {
+                    .mesh = &scratch_mesh,
+                    .caps = out_caps ? &scratch_caps : nullptr,
+                }))
         {
             mesh_clear(out_mesh);
             if (out_caps) arr_clear(out_caps);
@@ -235,8 +238,8 @@ bool map_area_bake_wall(
             arr_push(&out->portals, ((struct map_area_bake_portal) {
                 .portal_id = p->id,
                 .wall_ix = wall_ix,
-                .seg_ix = p->host.seg_ix,
-                .seg_t = p->host.seg_t,
+                .seg.ix = p->host.seg.ix,
+                .seg.t = p->host.seg.t,
             }));
         }
     }

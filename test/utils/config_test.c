@@ -225,7 +225,7 @@ static void t_config_write_mem_roundtrip(void)
     expect(reader_open(in) && reader_expect(in, "maximized") &&
            reader_bool(in, &max) && reader_close(in));
     expect(reader_open(in) && reader_expect(in, "monitor") &&
-           reader_str_view(in, &mon, &scratch) && reader_close(in));
+           reader_str_view(in, &scratch, &mon) && reader_close(in));
     expect(reader_close(in) && reader_close(in));
     expect(reader_peek_eof(in));
     expect(reader_ok(in));
@@ -606,11 +606,11 @@ static void t_config_reader_skip_and_try(void)
             expect(reader_i64(in, &opt));
         }
         else if (str_eq(key, str_lit("after"))) {
-            expect(reader_sym_or_str(in, &s1, &scratch));
+            expect(reader_sym_or_str(in, &scratch, &s1));
             expect(str_eq(s1, str_lit("hello")));
             // Unescaped string view points directly into source buffer (zero alloc).
             expect(s1.str >= content && s1.str < content + sizeof(content));
-            expect(reader_str_view(in, &s2, &scratch));
+            expect(reader_str_view(in, &scratch, &s2));
             expect(str_eq(s2, str_lit("esc\n")));
         }
         else {
@@ -634,15 +634,15 @@ static void t_config_reader_skip_and_try(void)
     expect(reader_open(ss));
 
     struct str sv = {0};
-    expect(reader_sym_or_str(ss, &sv, &scratch));
+    expect(reader_sym_or_str(ss, &scratch, &sv));
     expect(str_eq(sv, str_lit("sym")));
     expect(sv.str >= sym_str_src && sv.str < sym_str_src + sizeof(sym_str_src));
 
-    expect(reader_sym_or_str(ss, &sv, &scratch));
+    expect(reader_sym_or_str(ss, &scratch, &sv));
     expect(str_eq(sv, str_lit("plain")));
     expect(sv.str >= sym_str_src && sv.str < sym_str_src + sizeof(sym_str_src));
 
-    expect(reader_sym_or_str(ss, &sv, &scratch));
+    expect(reader_sym_or_str(ss, &scratch, &sv));
     expect(str_eq(sv, str_lit("esc\t")));
 
     int64_t iv = -1;
@@ -1036,8 +1036,8 @@ static void t_config_parse_errors_and_latching(void)
     expect(!reader_bool(in, &bv));
     expect(!reader_sym(in, &sv));
     expect(!reader_str(in, &sb));
-    expect(!reader_str_view(in, &sv, &sb));
-    expect(!reader_sym_or_str(in, &sv, &sb));
+    expect(!reader_str_view(in, &sb, &sv));
+    expect(!reader_sym_or_str(in, &sb, &sv));
     expect(!reader_expect(in, "42"));
     expect(!reader_table(in, nullptr, 0, &uv));
     expect_eq(in->tok.it, stopped_it);
@@ -1051,7 +1051,7 @@ static void t_config_parse_errors_and_latching(void)
             locus_cleanup(config_close) struct config c = {0};
             struct reader *r = config_read_mem(&c, "b_ss", bad_sym_str[i], strlen(bad_sym_str[i]));
             if (expect_not_null(r)) {
-                expect(!reader_sym_or_str(r, &sv, &sb));
+                expect(!reader_sym_or_str(r, &sb, &sv));
                 expect(!reader_ok(r));
             }
         }
@@ -1065,7 +1065,7 @@ static void t_config_parse_errors_and_latching(void)
             struct reader *r = config_read_mem(
                     &c, "b_sv", bad_str_view[i], strlen(bad_str_view[i]));
             if (expect_not_null(r)) {
-                expect(!reader_str_view(r, &sv, &sb));
+                expect(!reader_str_view(r, &sb, &sv));
                 expect(!reader_ok(r));
             }
         }
@@ -1424,8 +1424,8 @@ static void config_fuzz_check_latched(struct reader *in)
     expect(!reader_bool(in, &bv));
     expect(!reader_sym(in, &sv));
     expect(!reader_str(in, &sb));
-    expect(!reader_str_view(in, &sv, &sb));
-    expect(!reader_sym_or_str(in, &sv, &sb));
+    expect(!reader_str_view(in, &sb, &sv));
+    expect(!reader_sym_or_str(in, &sb, &sv));
     expect(!reader_expect(in, "k"));
     expect(!reader_expect_str(in, str_lit("k")));
     expect(!reader_table(in, nullptr, 0, &uv));
@@ -1456,7 +1456,7 @@ static void config_fuzz_walk_atom(
         else if ((step & 7) == 4) {
             struct str sv = {0};
             locus_cleanup(strbuf_free) struct strbuf sb = {0};
-            if (reader_sym_or_str(in, &sv, &sb)) expect(token_is_symbol(sv));
+            if (reader_sym_or_str(in, &sb, &sv)) expect(token_is_symbol(sv));
         }
         else {
             struct str sym = {0};
@@ -1491,11 +1491,11 @@ static void config_fuzz_walk_atom(
         locus_cleanup(strbuf_free) struct strbuf s = {0};
         if ((step & 3) == 0) {
             struct str sv = {0};
-            (void) reader_str_view(in, &sv, &s);
+            (void) reader_str_view(in, &s, &sv);
         }
         else if ((step & 3) == 1) {
             struct str sv = {0};
-            (void) reader_sym_or_str(in, &sv, &s);
+            (void) reader_sym_or_str(in, &s, &sv);
         }
         else if (reader_str(in, &s)) {
             expect_eq(strbuf_cstr(&s)[s.len], '\0');
@@ -1745,12 +1745,12 @@ static void config_fuzz_verify_str(
     }
     else if ((idx % 3) == 1) {
         struct str sv = {0};
-        expect(reader_str_view(in, &sv, &sb));
+        expect(reader_str_view(in, &sb, &sv));
         expect(str_eq(sv, exp));
     }
     else {
         struct str sv = {0};
-        expect(reader_sym_or_str(in, &sv, &sb));
+        expect(reader_sym_or_str(in, &sb, &sv));
         expect(str_eq(sv, exp));
     }
 }
@@ -1792,7 +1792,7 @@ static void config_fuzz_verify_node(
         struct str exp = make_str(node->sym, node->sym_len);
         struct str got = {0};
         locus_cleanup(strbuf_free) struct strbuf sb = {0};
-        if (idx & 1) expect(reader_sym_or_str(in, &got, &sb));
+        if (idx & 1) expect(reader_sym_or_str(in, &sb, &got));
         else expect(reader_sym(in, &got));
         expect(str_eq(got, exp));
         break;

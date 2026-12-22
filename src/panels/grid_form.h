@@ -49,7 +49,8 @@ struct panels_grid_form
 
     struct
     {
-        ui_node grid, print, cell_in, ppi_grid, ppi_print;
+        ui_node grid, print, cell_in;
+        struct { ui_node grid, print; } ppi;
     } node;
 
     struct
@@ -91,10 +92,15 @@ void panels_grid_form_load_preset(struct panels_grid_form *, const struct map_pr
 void panels_grid_form_sync_grid(struct panels_grid_form *, const struct map_grid *, bool force_inputs);
 void panels_grid_form_revert(struct panels_grid_form *, const struct map_grid *, uint32_t mask);
 
+struct panels_grid_form_out
+{
+    struct map_preset_def *preset;
+    struct map_grid *grid;
+    const char **err;
+};
+
 bool panels_grid_form_read_preset(
-        struct panels_grid_form *,
-        struct map_preset_def *out, struct map_grid *grid_out,
-        const char **err_out);
+        struct panels_grid_form *, struct panels_grid_form_out out);
 void panels_grid_form_fmt_summary(
         const struct map_grid *, enum map_size_mode,
         enum map_paper_unit, struct strbuf *out);

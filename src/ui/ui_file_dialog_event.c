@@ -204,8 +204,8 @@ static void ui_file_dialog_event_body(struct ui_file_dialog *fd)
 static void ui_file_dialog_cancel(struct ui_file_dialog *fd, bool close_modal)
 {
     ui_file_dialog_close_suboverlays(fd);
-    strbuf_clear(&fd->result_path);
-    fd->result = ui_dialog_cancel;
+    strbuf_clear(&fd->result.path);
+    fd->result.code = ui_dialog_cancel;
     if (close_modal) ui_modal_close(&fd->modal);
 }
 
@@ -249,7 +249,7 @@ enum ui_dialog_res ui_file_dialog_event(struct ui_file_dialog *fd)
 
     (void) ui_file_dialog_poll_suboverlays(fd);
 
-    enum ui_dialog_res res = fd->result;
-    fd->result = ui_dialog_none;
+    enum ui_dialog_res res = fd->result.code;
+    fd->result.code = ui_dialog_none;
     return res;
 }

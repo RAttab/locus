@@ -108,18 +108,18 @@ struct ui_row_style { struct font_spec font; struct rgba fg, bg; };
 
 struct ui_list_style
 {
-    unit row_h;
+    struct { unit h; float radius; } row;
     struct dim pad;
-    float radius, row_radius;
+    float radius;
     struct rgba bg, border;
     struct ui_row_style idle, hover, selected, selected_hover;
 };
 
 struct ui_table_style
 {
-    unit row_h;
+    struct { unit h; float radius; } row;
     struct dim pad;
-    float radius, row_radius;
+    float radius;
     struct font_spec mono_font;
     struct rgba bg, border, sep, fg_muted;
     struct
@@ -133,9 +133,10 @@ struct ui_table_style
 
 struct ui_tree_style
 {
-    unit row_h, indent;
+    struct { unit h; float radius; } row;
+    unit indent;
     struct dim pad;
-    float radius, row_radius;
+    float radius;
     struct rgba bg, border;
     struct ui_row_style idle, hover, selected, selected_hover;
 };
@@ -148,7 +149,12 @@ struct ui_tile_grid_style
     struct font_spec font;
     struct rgba bg, placeholder_fg;
     struct { float w; struct rgba idle, focus; } border;
-    struct { unit sz; struct rgba bg, hover, sel, border, sel_border; } tile;
+    struct
+    {
+        unit sz;
+        struct rgba bg, hover, border;
+        struct { struct rgba bg, border; } sel;
+    } tile;
     struct { unit sz; struct rgba a, b; } checker;
     struct { unit h; struct rgba fg; } label;
     struct { unit sz; struct rgba bg; } badge;
@@ -160,7 +166,8 @@ struct ui_tabs_style
     unit height;
     struct dim pad;
     struct font_spec font, bold;
-    struct rgba bg, fg, fg_active, border, hover, pressed, accent;
+    struct rgba bg, border, hover, pressed, accent;
+    struct { struct rgba base, active; } fg;
 };
 
 struct ui_checkbox_style
@@ -246,8 +253,9 @@ struct ui_color_style
     struct
     {
         struct dim sv, pad;
-        unit bar_h, preset_sz;
-        float radius, preset_radius;
+        unit bar_h;
+        float radius;
+        struct { unit sz; float radius; } preset;
         struct rgba bg, border;
     } pop;
     struct { struct rgba bg, border; } slot_empty;
@@ -297,7 +305,7 @@ extern struct ui_style
     struct
     {
         struct rgba canvas, well, panel, header;
-        struct rgba ctrl, ctrl_hover, ctrl_pressed, ctrl_disabled;
+        struct { struct rgba base, hover, pressed, disabled; } ctrl;
         struct rgba backdrop;
     } bg;
     
@@ -307,12 +315,12 @@ extern struct ui_style
     struct { struct rgba bg, hover; } select;
     struct { struct rgba bg, hover, border; } primary;
     struct { struct rgba ok, warn, error; } status;
-    struct { struct rgba fg, bg, hover, border, border_muted; } pick;
+    struct { struct rgba fg, bg, hover; struct { struct rgba base, muted; } border; } pick;
     struct { struct rgba bg, border; } danger;
 
-    struct { struct font_spec base, bold, small, header, caption, mono, mono_sm; } font;
+    struct { struct font_spec base, bold, small, header, caption, mono, mono_sm; } font; // style: flat
 
-    struct
+    struct // style: flat
     {
         struct ui_label_style base, bold, muted, small, header, caption;
         struct ui_label_style mono, mono_sm;
@@ -328,7 +336,7 @@ extern struct ui_style
     struct ui_list_style list;
     struct ui_table_style table;
     struct ui_tree_style tree;
-    struct ui_tile_grid_style tile_grid, tile_grid_pick;
+    struct { struct ui_tile_grid_style base, pick; } tile_grid;
     struct ui_tabs_style tabs;
     struct ui_checkbox_style checkbox;
     struct ui_sep_style sep;

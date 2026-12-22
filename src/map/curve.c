@@ -309,9 +309,11 @@ static void map_curve_init_fillet_arc(
     struct pt dir_in = pt_scale(fv->in.dir, -1.0);
     double sweep = atan2(pt_cross(dir_in, fv->out.dir), pt_dot(dir_in, fv->out.dir));
     double bulge = tan(sweep * 0.25);
-    curve_bulge_split(
-            fv->in.t, fv->out.t, bulge, 0.5,
-            &fv->t_mid, &fv->bulge.a, &fv->bulge.b);
+    struct curve_bulge_parts split = {0};
+    curve_bulge_split(fv->in.t, fv->out.t, bulge, 0.5, &split);
+    fv->t_mid = split.mid;
+    fv->bulge.a = split.a;
+    fv->bulge.b = split.b;
 }
 
 static void map_curve_solve_fillets(
@@ -492,8 +494,8 @@ static struct pt map_curve_catmull_handle(
 }
 
 static bool map_curve_flatten_catmull(
-        const struct map_curve *c, double tol, struct map_curve_flat *out,
-        pt_arr *tmp, map_curve_f64_arr *cum)
+        const struct map_curve *c, double tol,
+        pt_arr *tmp, map_curve_f64_arr *cum, struct map_curve_flat *out)
 {
     size_t n = c->pts.len;
     size_t seg_count = map_curve_seg_count(c);
@@ -540,7 +542,7 @@ static bool map_curve_flatten_catmull(
 static bool map_curve_flatten_seg(
         const struct map_curve *c, size_t seg_ix, double tol,
         const struct map_curve_fillet_vert *verts,
-        struct map_curve_flat *out, pt_arr *tmp, map_curve_f64_arr *cum)
+        pt_arr *tmp, map_curve_f64_arr *cum, struct map_curve_flat *out)
 {
     size_t n = c->pts.len;
     size_t a = seg_ix;
@@ -748,7 +750,7 @@ bool map_curve_flatten(
 
     bool ok = true;
     if (c->catmull_rom) {
-        ok = map_curve_flatten_catmull(c, tol, out, &tmp, &cum);
+        ok = map_curve_flatten_catmull(c, tol, &tmp, &cum, out);
     }
     else {
         locus_cleanup(arr_cleanup) arr(struct map_curve_fillet_vert) verts = {0};
@@ -762,7 +764,7 @@ bool map_curve_flatten(
         arr_push(&out->arc_s, 0.0);
 
         for (size_t i = 0; i < seg_count && ok; ++i)
-            ok = map_curve_flatten_seg(c, i, tol, verts.v, out, &tmp, &cum);
+            ok = map_curve_flatten_seg(c, i, tol, verts.v, &tmp, &cum, out);
     }
 
     if (ok) ok = map_curve_close_flat(out, seg_count);

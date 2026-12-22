@@ -547,7 +547,7 @@ static void ui_panel_render_titlebar(
     bool down = ui_capture_is(&panel->w) && panel->drag.mode == ui_panel_drag_close && hover;
     if (down || hover) {
         render_rect(layer_bg, panel->close, (struct render_rect_opts) {
-            .fill = down ? ui_st.bg.ctrl_pressed : ui_st.bg.ctrl_hover,
+            .fill = down ? ui_st.bg.ctrl.pressed : ui_st.bg.ctrl.hover,
             .radius = ui_radius_ctrl,
         });
     }

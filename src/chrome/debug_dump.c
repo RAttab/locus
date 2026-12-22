@@ -247,7 +247,9 @@ static void chrome_debug_dump_entities(
         map_wall_portals_collect(m, w->id, &hosted);
         mesh_clear(&mesh);
         arr_clear(&caps);
-        if (map_wall_build_split(w, hosted.v, hosted.len, 0.02, &mesh, &caps, nullptr)) {
+        if (map_wall_build_split(
+                w, hosted.v, hosted.len, 0.02,
+                (struct map_wall_out) { .mesh = &mesh, .caps = &caps })) {
             chrome_debug_dump_mesh(out, &mesh);
             if (caps.len) {
                 strbuf_fmt(out, "  caps (%zu):", caps.len);
@@ -270,7 +272,7 @@ static void chrome_debug_dump_entities(
                 "off=%.3f light=%s asset=\"%s\" (%ux%u)\n",
                 (unsigned long long) ptl->id, (unsigned long long) ptl->layer_id,
                 (unsigned long long) ptl->host.id, ptl->host.ring,
-                ptl->host.seg_ix, ptl->host.seg_t,
+                ptl->host.seg.ix, ptl->host.seg.t,
                 ptl->pos.x, ptl->pos.y, ptl->angle, ptl->scale, map_portal_width(ptl),
                 (int) ptl->flipped, (int) ptl->cut.enabled, ptl->cut.scale, ptl->host.offset,
                 plight_names[ptl->light.state <= map_portal_window ? ptl->light.state : 0],

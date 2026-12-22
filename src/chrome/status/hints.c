@@ -300,11 +300,11 @@ static void chrome_status_render_hints(
 
     struct chrome_status_hint_palette pal = picking
         ? (struct chrome_status_hint_palette) {
-            .cap = { .bg = ui_st.pick.bg, .border = ui_st.pick.border_muted },
-            .fg = { .key = ui_st.pick.fg, .conn = ui_st.pick.border_muted, .action = ui_st.fg.base },
+            .cap = { .bg = ui_st.pick.bg, .border = ui_st.pick.border.muted },
+            .fg = { .key = ui_st.pick.fg, .conn = ui_st.pick.border.muted, .action = ui_st.fg.base },
         }
         : (struct chrome_status_hint_palette) {
-            .cap = { .bg = ui_st.bg.ctrl, .border = ui_st.border.strong },
+            .cap = { .bg = ui_st.bg.ctrl.base, .border = ui_st.border.strong },
             .fg = { .key = ui_st.fg.strong, .conn = ui_st.fg.muted, .action = ui_st.fg.muted },
         };
 

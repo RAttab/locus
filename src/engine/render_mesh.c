@@ -166,7 +166,7 @@ void render_path(render_layer layer, const struct path *path, struct render_path
     struct render_xform xf = {0};
     if (!render_xform_init(opts.area, &xf)) return;
 
-    path_extrude(path, &render.scratch, (struct path_extrude_opts) {
+    path_extrude(path, (struct path_extrude_opts) {
         .width = opts.width,
         .miter_limit = opts.miter_limit,
         .tol = opts.tol,
@@ -174,7 +174,7 @@ void render_path(render_layer layer, const struct path *path, struct render_path
         .join = opts.join,
         .cap = opts.cap,
         .align = opts.align,
-    });
+    }, &render.scratch);
     render_mesh(layer, &render.scratch, (struct render_mesh_opts) {
         .color = opts.color,
         .tex = opts.tex,

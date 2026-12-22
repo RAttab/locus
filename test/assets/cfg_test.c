@@ -500,7 +500,7 @@ static void t_cfg_ui_profiles_roundtrip_and_db(void)
     brush_ui.favorites_only = true;
     assets_cfg_set_ui_for(&cfg, str_lit("brush"), &brush_ui);
     assets_cfg_set_ui_for(&cfg, str_lit("area"), assets_cfg_ui_for(&cfg, str_lit("area")));
-    expect_eq(cfg.ui_profiles.len, 2U);
+    expect_eq(cfg.profiles.len, 2U);
 
     locus_cleanup(strbuf_free) struct strbuf saved = {0};
     require(assets_cfg_save_mem(&cfg, &saved));
@@ -514,7 +514,7 @@ static void t_cfg_ui_profiles_roundtrip_and_db(void)
 
     expect_eq(loaded.ui.kind, asset_kind_object);
     expect_str_eq(strbuf_cstr(&loaded.ui.search), "barrel");
-    expect_eq(loaded.ui_profiles.len, 2U);
+    expect_eq(loaded.profiles.len, 2U);
 
     const struct assets_ui_cfg *l_area = assets_cfg_ui_for(&loaded, str_lit("area"));
     require_not_null(l_area);
@@ -549,7 +549,7 @@ static void t_cfg_ui_profiles_roundtrip_and_db(void)
     require(assets_cfg_load_mem(&leg_cfg, str_lit("legacy"), make_str_cstr(legacy)));
     expect_eq(leg_cfg.ui.kind, asset_kind_wall);
     expect(leg_cfg.ui.favorites_only);
-    expect_eq(leg_cfg.ui_profiles.len, 0U);
+    expect_eq(leg_cfg.profiles.len, 0U);
     expect_null(assets_cfg_ui_for(&leg_cfg, str_lit("wall")));
 
     // Malformed (ui-profiles ...) cases fail cleanly.

@@ -139,13 +139,18 @@ void map_wall_free(struct map_wall *);
 [[nodiscard]] bool map_wall_valid(const struct map_wall *);
 [[nodiscard]] struct bbox map_wall_bounds(const struct map_wall *);
 
+struct map_wall_out
+{
+    struct mesh *mesh;
+    map_wall_cap_arr *caps;
+    struct map_curve_flat *flat;
+};
+
 [[nodiscard]] bool map_wall_build_split(
         const struct map_wall *,
         const struct map_portal *const *anchored, size_t anchored_len,
         double tol,
-        struct mesh *out_mesh,
-        map_wall_cap_arr *out_caps,
-        struct map_curve_flat *opt_flat);
+        struct map_wall_out out);
 
 void map_wall_extract_lights(
         const struct map_wall *,

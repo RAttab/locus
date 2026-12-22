@@ -621,33 +621,29 @@ static void t_curve_splitters(void)
 
             for (size_t ti = 0; ti < array_len(ts); ++ti) {
                 double t = ts[ti];
-                struct pt mid = {0};
-                double ba = 0.0;
-                double bb = 0.0;
-                curve_bulge_split(p0, p1, b, t, &mid, &ba, &bb);
+                struct curve_bulge_parts sp = {0};
+                curve_bulge_split(p0, p1, b, t, &sp);
 
                 locus_cleanup(arr_cleanup) pt_arr halves = {0};
-                curve_bulge_to(&halves, p0, mid, ba, 0.1);
-                curve_bulge_to(&halves, mid, p1, bb, 0.1);
+                curve_bulge_to(&halves, p0, sp.mid, sp.a, 0.1);
+                curve_bulge_to(&halves, sp.mid, p1, sp.b, 0.1);
                 curve_check_split_equiv(test_loc_here(), p0, &whole, &halves, 0.1);
             }
         }
 
-        // Clamped t <= 0, t >= 1, and nullptr output pointers.
-        struct pt mid = {0};
-        double ba = 0.0;
-        double bb = 0.0;
-        curve_bulge_split(p0, p1, 0.6, -0.5, &mid, &ba, &bb);
-        expect(pt_eq(mid, p0));
-        expect_near(ba, 0.0, 0.0);
-        expect_near(bb, 0.6, 1e-12);
+        // Clamped t <= 0, t >= 1, and nullptr output pointer.
+        struct curve_bulge_parts sp = {0};
+        curve_bulge_split(p0, p1, 0.6, -0.5, &sp);
+        expect(pt_eq(sp.mid, p0));
+        expect_near(sp.a, 0.0, 0.0);
+        expect_near(sp.b, 0.6, 1e-12);
 
-        curve_bulge_split(p0, p1, 0.6, 1.5, &mid, &ba, &bb);
-        expect(pt_eq(mid, p1));
-        expect_near(ba, 0.6, 1e-12);
-        expect_near(bb, 0.0, 0.0);
+        curve_bulge_split(p0, p1, 0.6, 1.5, &sp);
+        expect(pt_eq(sp.mid, p1));
+        expect_near(sp.a, 0.6, 1e-12);
+        expect_near(sp.b, 0.0, 0.0);
 
-        curve_bulge_split(p0, p1, 0.6, 0.5, nullptr, nullptr, nullptr);
+        curve_bulge_split(p0, p1, 0.6, 0.5, nullptr);
     }
 
     // Quadratic splitter.
@@ -660,35 +656,35 @@ static void t_curve_splitters(void)
 
         for (size_t ti = 0; ti < array_len(ts); ++ti) {
             double t = ts[ti];
-            struct pt a1, mid, b1;
-            curve_quad_split(p0, p1, p2, t, &a1, &mid, &b1);
+            struct curve_quad_parts sp = {0};
+            curve_quad_split(p0, p1, p2, t, &sp);
 
             struct pt eval_mid = curve_eval_quad(p0, p1, p2, t);
-            expect_near(mid.x, eval_mid.x, 1e-11);
-            expect_near(mid.y, eval_mid.y, 1e-11);
+            expect_near(sp.mid.x, eval_mid.x, 1e-11);
+            expect_near(sp.mid.y, eval_mid.y, 1e-11);
 
-            struct pt eval_l = curve_eval_quad(p0, a1, mid, 0.4);
+            struct pt eval_l = curve_eval_quad(p0, sp.a1, sp.mid, 0.4);
             struct pt orig_l = curve_eval_quad(p0, p1, p2, 0.4 * t);
             expect_near(eval_l.x, orig_l.x, 1e-11);
             expect_near(eval_l.y, orig_l.y, 1e-11);
 
-            struct pt eval_r = curve_eval_quad(mid, b1, p2, 0.6);
+            struct pt eval_r = curve_eval_quad(sp.mid, sp.b1, p2, 0.6);
             struct pt orig_r = curve_eval_quad(p0, p1, p2, t + 0.6 * (1.0 - t));
             expect_near(eval_r.x, orig_r.x, 1e-11);
             expect_near(eval_r.y, orig_r.y, 1e-11);
 
             locus_cleanup(arr_cleanup) pt_arr halves = {0};
-            curve_quad_to(&halves, p0, a1, mid, 0.1);
-            curve_quad_to(&halves, mid, b1, p2, 0.1);
+            curve_quad_to(&halves, p0, sp.a1, sp.mid, 0.1);
+            curve_quad_to(&halves, sp.mid, sp.b1, p2, 0.1);
             curve_check_split_equiv(test_loc_here(), p0, &whole, &halves, 0.1);
         }
 
-        struct pt a1, mid, b1;
-        curve_quad_split(p0, p1, p2, -1.0, &a1, &mid, &b1);
-        expect(pt_eq(mid, p0));
-        curve_quad_split(p0, p1, p2, 2.0, &a1, &mid, &b1);
-        expect(pt_eq(mid, p2));
-        curve_quad_split(p0, p1, p2, 0.5, nullptr, nullptr, nullptr);
+        struct curve_quad_parts sp = {0};
+        curve_quad_split(p0, p1, p2, -1.0, &sp);
+        expect(pt_eq(sp.mid, p0));
+        curve_quad_split(p0, p1, p2, 2.0, &sp);
+        expect(pt_eq(sp.mid, p2));
+        curve_quad_split(p0, p1, p2, 0.5, nullptr);
     }
 
     // Cubic splitter.
@@ -702,35 +698,35 @@ static void t_curve_splitters(void)
 
         for (size_t ti = 0; ti < array_len(ts); ++ti) {
             double t = ts[ti];
-            struct pt a1, a2, mid, b1, b2;
-            curve_cubic_split(p0, c1, c2, p3, t, &a1, &a2, &mid, &b1, &b2);
+            struct curve_cubic_parts sp = {0};
+            curve_cubic_split(p0, c1, c2, p3, t, &sp);
 
             struct pt eval_mid = curve_eval_cubic(p0, c1, c2, p3, t);
-            expect_near(mid.x, eval_mid.x, 1e-11);
-            expect_near(mid.y, eval_mid.y, 1e-11);
+            expect_near(sp.mid.x, eval_mid.x, 1e-11);
+            expect_near(sp.mid.y, eval_mid.y, 1e-11);
 
-            struct pt eval_l = curve_eval_cubic(p0, a1, a2, mid, 0.35);
+            struct pt eval_l = curve_eval_cubic(p0, sp.a1, sp.a2, sp.mid, 0.35);
             struct pt orig_l = curve_eval_cubic(p0, c1, c2, p3, 0.35 * t);
             expect_near(eval_l.x, orig_l.x, 1e-11);
             expect_near(eval_l.y, orig_l.y, 1e-11);
 
-            struct pt eval_r = curve_eval_cubic(mid, b1, b2, p3, 0.7);
+            struct pt eval_r = curve_eval_cubic(sp.mid, sp.b1, sp.b2, p3, 0.7);
             struct pt orig_r = curve_eval_cubic(p0, c1, c2, p3, t + 0.7 * (1.0 - t));
             expect_near(eval_r.x, orig_r.x, 1e-11);
             expect_near(eval_r.y, orig_r.y, 1e-11);
 
             locus_cleanup(arr_cleanup) pt_arr halves = {0};
-            curve_cubic_to(&halves, p0, a1, a2, mid, 0.1);
-            curve_cubic_to(&halves, mid, b1, b2, p3, 0.1);
+            curve_cubic_to(&halves, p0, sp.a1, sp.a2, sp.mid, 0.1);
+            curve_cubic_to(&halves, sp.mid, sp.b1, sp.b2, p3, 0.1);
             curve_check_split_equiv(test_loc_here(), p0, &whole, &halves, 0.4);
         }
 
-        struct pt a1, a2, mid, b1, b2;
-        curve_cubic_split(p0, c1, c2, p3, 0.0, &a1, &a2, &mid, &b1, &b2);
-        expect(pt_eq(mid, p0));
-        curve_cubic_split(p0, c1, c2, p3, 1.0, &a1, &a2, &mid, &b1, &b2);
-        expect(pt_eq(mid, p3));
-        curve_cubic_split(p0, c1, c2, p3, 0.5, nullptr, nullptr, nullptr, nullptr, nullptr);
+        struct curve_cubic_parts sp = {0};
+        curve_cubic_split(p0, c1, c2, p3, 0.0, &sp);
+        expect(pt_eq(sp.mid, p0));
+        curve_cubic_split(p0, c1, c2, p3, 1.0, &sp);
+        expect(pt_eq(sp.mid, p3));
+        curve_cubic_split(p0, c1, c2, p3, 0.5, nullptr);
     }
 }
 
@@ -770,15 +766,15 @@ static void t_curve_non_finite_noop(void)
     curve_cubic_to(nullptr, ok, ok, ok, ok, 0.25);
     curve_ellipse(nullptr, ok, 10.0, 10.0, 0.0, 0.25);
 
-    struct pt mid = sentinel;
-    double ba = 7.0;
-    double bb = 8.0;
-    curve_bulge_split(bad_nan, ok, 0.5, 0.5, &mid, &ba, &bb);
-    curve_quad_split(ok, bad_inf, ok, 0.5, nullptr, &mid, nullptr);
-    curve_cubic_split(ok, ok, ok, ok, NAN, nullptr, nullptr, &mid, nullptr, nullptr);
-    expect(pt_eq(mid, sentinel));
-    expect_near(ba, 7.0, 0.0);
-    expect_near(bb, 8.0, 0.0);
+    struct curve_bulge_parts bsp = { .mid = sentinel, .a = 7.0, .b = 8.0 };
+    struct curve_quad_parts qsp = { .mid = sentinel };
+    struct curve_cubic_parts csp = { .mid = sentinel };
+    curve_bulge_split(bad_nan, ok, 0.5, 0.5, &bsp);
+    curve_quad_split(ok, bad_inf, ok, 0.5, &qsp);
+    curve_cubic_split(ok, ok, ok, ok, NAN, &csp);
+    expect(pt_eq(bsp.mid, sentinel) && pt_eq(qsp.mid, sentinel) && pt_eq(csp.mid, sentinel));
+    expect_near(bsp.a, 7.0, 0.0);
+    expect_near(bsp.b, 8.0, 0.0);
 
     expect_eq(out.len, 1U);
     expect(pt_eq(out.v[0], sentinel));
@@ -832,22 +828,21 @@ static void curve_fuzz_check_bulge_split(
         const pt_arr *whole, pt_arr *halves)
 {
     struct pt sentinel = make_pt(42.0, 43.0);
-    struct pt mid = sentinel;
-    double ba = 7.0, bb = 8.0;
-    curve_bulge_split(p0, p1, bulge, t, nullptr, nullptr, nullptr);
-    curve_bulge_split(p0, p1, bulge, t, &mid, &ba, &bb);
+    struct curve_bulge_parts sp = { .mid = sentinel, .a = 7.0, .b = 8.0 };
+    curve_bulge_split(p0, p1, bulge, t, nullptr);
+    curve_bulge_split(p0, p1, bulge, t, &sp);
     if (!isfinite(t)) {
-        expect(pt_eq(mid, sentinel) && ba == 7.0 && bb == 8.0);
+        expect(pt_eq(sp.mid, sentinel) && sp.a == 7.0 && sp.b == 8.0);
         return;
     }
 
-    expect(pt_finite(mid) && isfinite(ba) && isfinite(bb));
-    if (t <= 0.0) expect(pt_eq(mid, p0) && ba == 0.0);
-    if (t >= 1.0) expect(pt_eq(mid, p1) && bb == 0.0);
+    expect(pt_finite(sp.mid) && isfinite(sp.a) && isfinite(sp.b));
+    if (t <= 0.0) expect(pt_eq(sp.mid, p0) && sp.a == 0.0);
+    if (t >= 1.0) expect(pt_eq(sp.mid, p1) && sp.b == 0.0);
 
     arr_clear(halves);
-    curve_bulge_to(halves, p0, mid, ba, tol);
-    curve_bulge_to(halves, mid, p1, bb, tol);
+    curve_bulge_to(halves, p0, sp.mid, sp.a, tol);
+    curve_bulge_to(halves, sp.mid, p1, sp.b, tol);
     curve_check_all_finite(test_loc_here(), halves->v, halves->len);
     if (halves->len) curve_check_last(test_loc_here(), halves, p1);
     if (whole->len < 1024U) {
@@ -897,26 +892,26 @@ static void curve_fuzz_check_quad_split(
         const pt_arr *whole, pt_arr *halves)
 {
     struct pt sentinel = make_pt(42.0, 43.0);
-    struct pt a1 = sentinel, mid = sentinel, b1 = sentinel;
-    curve_quad_split(p0, p1, p2, t, nullptr, nullptr, nullptr);
-    curve_quad_split(p0, p1, p2, t, &a1, &mid, &b1);
+    struct curve_quad_parts sp = { .a1 = sentinel, .mid = sentinel, .b1 = sentinel };
+    curve_quad_split(p0, p1, p2, t, nullptr);
+    curve_quad_split(p0, p1, p2, t, &sp);
     if (!isfinite(t)) {
-        expect(pt_eq(a1, sentinel) && pt_eq(mid, sentinel) && pt_eq(b1, sentinel));
+        expect(pt_eq(sp.a1, sentinel) && pt_eq(sp.mid, sentinel) && pt_eq(sp.b1, sentinel));
         return;
     }
 
-    expect(pt_finite(a1) && pt_finite(mid) && pt_finite(b1));
+    expect(pt_finite(sp.a1) && pt_finite(sp.mid) && pt_finite(sp.b1));
     struct pt ctrl[3] = { p0, p1, p2 };
     double scale = curve_coord_scale_pts(ctrl, 3);
     double tc = locus_bound(t, 0.0, 1.0);
     struct pt eval_mid = curve_eval_quad(p0, p1, p2, tc);
-    expect_near(mid.x, eval_mid.x, locus_max(1e-11, scale * 1e-12));
-    expect_near(mid.y, eval_mid.y, locus_max(1e-11, scale * 1e-12));
+    expect_near(sp.mid.x, eval_mid.x, locus_max(1e-11, scale * 1e-12));
+    expect_near(sp.mid.y, eval_mid.y, locus_max(1e-11, scale * 1e-12));
 
     arr_clear(halves);
-    curve_quad_to(halves, p0, a1, mid, tol);
-    curve_check_last(test_loc_here(), halves, mid);
-    curve_quad_to(halves, mid, b1, p2, tol);
+    curve_quad_to(halves, p0, sp.a1, sp.mid, tol);
+    curve_check_last(test_loc_here(), halves, sp.mid);
+    curve_quad_to(halves, sp.mid, sp.b1, p2, tol);
     curve_check_last(test_loc_here(), halves, p2);
     double eff_tol = tol <= 0.0 ? geom_default_tol : tol;
     if (!curve_quad_clamped(p0, p1, p2, eff_tol, 0)) {
@@ -962,27 +957,29 @@ static void curve_fuzz_check_cubic_split(
         const pt_arr *whole, pt_arr *halves)
 {
     struct pt sentinel = make_pt(42.0, 43.0);
-    struct pt a1 = sentinel, a2 = sentinel, mid = sentinel, b1 = sentinel, b2 = sentinel;
-    curve_cubic_split(p0, c1, c2, p3, t, nullptr, nullptr, nullptr, nullptr, nullptr);
-    curve_cubic_split(p0, c1, c2, p3, t, &a1, &a2, &mid, &b1, &b2);
+    struct curve_cubic_parts sp = {
+        .a1 = sentinel, .a2 = sentinel, .mid = sentinel, .b1 = sentinel, .b2 = sentinel,
+    };
+    curve_cubic_split(p0, c1, c2, p3, t, nullptr);
+    curve_cubic_split(p0, c1, c2, p3, t, &sp);
     if (!isfinite(t)) {
-        expect(pt_eq(mid, sentinel) && pt_eq(a1, sentinel) && pt_eq(b2, sentinel));
+        expect(pt_eq(sp.mid, sentinel) && pt_eq(sp.a1, sentinel) && pt_eq(sp.b2, sentinel));
         return;
     }
 
-    expect(pt_finite(a1) && pt_finite(a2) && pt_finite(mid) &&
-           pt_finite(b1) && pt_finite(b2));
+    expect(pt_finite(sp.a1) && pt_finite(sp.a2) && pt_finite(sp.mid) &&
+           pt_finite(sp.b1) && pt_finite(sp.b2));
     struct pt ctrl[4] = { p0, c1, c2, p3 };
     double scale = curve_coord_scale_pts(ctrl, 4);
     double tc = locus_bound(t, 0.0, 1.0);
     struct pt eval_mid = curve_eval_cubic(p0, c1, c2, p3, tc);
-    expect_near(mid.x, eval_mid.x, locus_max(1e-11, scale * 1e-12));
-    expect_near(mid.y, eval_mid.y, locus_max(1e-11, scale * 1e-12));
+    expect_near(sp.mid.x, eval_mid.x, locus_max(1e-11, scale * 1e-12));
+    expect_near(sp.mid.y, eval_mid.y, locus_max(1e-11, scale * 1e-12));
 
     arr_clear(halves);
-    curve_cubic_to(halves, p0, a1, a2, mid, tol);
-    curve_check_last(test_loc_here(), halves, mid);
-    curve_cubic_to(halves, mid, b1, b2, p3, tol);
+    curve_cubic_to(halves, p0, sp.a1, sp.a2, sp.mid, tol);
+    curve_check_last(test_loc_here(), halves, sp.mid);
+    curve_cubic_to(halves, sp.mid, sp.b1, sp.b2, p3, tol);
     curve_check_last(test_loc_here(), halves, p3);
     double eff_tol = tol <= 0.0 ? geom_default_tol : tol;
     if (!curve_cubic_clamped(p0, c1, c2, p3, eff_tol, 0)) {

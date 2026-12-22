@@ -86,8 +86,11 @@ struct assets_cache
     } thumbs;
 
     // Main-thread-only tracking sets (no locking needed)
-    struct hset *inflight[cache_tier_len];
-    struct hset *inflight_thumb_bg; // viewport_gen == 0U thumb requests (survive viewport_gen bumps)
+    struct
+    {
+        struct hset *tier[cache_tier_len];
+        struct hset *thumb_bg; // viewport_gen == 0U thumb requests (survive viewport_gen bumps)
+    } inflight;
     struct hset *failed[cache_tier_len];
 };
 
@@ -538,20 +541,20 @@ static void cache_set_viewport_gen(struct assets_cache *c, uint32_t vgen)
     c->main_viewport_gen = vgen;
     atomic_store_explicit(&c->thumbs.state, cache_thumbs_pack(vgen, 0U), memory_order_release);
     c->thumbs.total = 0;
-    hset_clear(c->inflight[cache_tier_thumb]);
+    hset_clear(c->inflight.tier[cache_tier_thumb]);
     worker_pool_filter(c->pool, worker_prio_normal, cache_job_keep_vgen, &vgen);
 }
 
 static void cache_clear_tracking(struct assets_cache *c)
 {
     for (size_t i = 0; i < cache_tier_len; ++i) {
-        hset_free(c->inflight[i]);
-        c->inflight[i] = nullptr;
+        hset_free(c->inflight.tier[i]);
+        c->inflight.tier[i] = nullptr;
         hset_free(c->failed[i]);
         c->failed[i] = nullptr;
     }
-    hset_free(c->inflight_thumb_bg);
-    c->inflight_thumb_bg = nullptr;
+    hset_free(c->inflight.thumb_bg);
+    c->inflight.thumb_bg = nullptr;
     atomic_store_explicit(&c->thumbs.state,
             cache_thumbs_pack(c->main_viewport_gen, 0U), memory_order_release);
     c->thumbs.total = 0;
@@ -611,9 +614,9 @@ static void assets_cache_reset_failed(struct assets_cache *c)
 
 static bool assets_cache_pending(const struct assets_cache *c)
 {
-    if (c->inflight_thumb_bg && c->inflight_thumb_bg->len > 0) return true;
+    if (c->inflight.thumb_bg && c->inflight.thumb_bg->len > 0) return true;
     for (size_t i = 0; i < cache_tier_len; ++i) {
-        if (c->inflight[i] && c->inflight[i]->len > 0) return true;
+        if (c->inflight.tier[i] && c->inflight.tier[i]->len > 0) return true;
     }
     return false;
 }
@@ -633,9 +636,9 @@ static void assets_cache_poll(struct assets_cache *c)
         }
 
         if (res->tier == cache_tier_thumb && res->viewport_gen == 0U)
-            (void) hset_del(c->inflight_thumb_bg, res->id);
+            (void) hset_del(c->inflight.thumb_bg, res->id);
         else
-            (void) hset_del(c->inflight[res->tier], res->id);
+            (void) hset_del(c->inflight.tier[res->tier], res->id);
 
         if (image_is_nil(res->img)) {
             assert(res->id != asset_id_nil);
@@ -653,8 +656,8 @@ static void assets_cache_poll(struct assets_cache *c)
     }
 
     bool more = worker_pool_pending(c->pool) > 0;
-    size_t inflight_n = c->inflight[cache_tier_thumb]
-        ? c->inflight[cache_tier_thumb]->len : 0U;
+    size_t inflight_n = c->inflight.tier[cache_tier_thumb]
+        ? c->inflight.tier[cache_tier_thumb]->len : 0U;
     if (c->thumbs.total > 0 && inflight_n == 0U && !more) {
         atomic_store_explicit(&c->thumbs.state,
                 cache_thumbs_pack(c->main_viewport_gen, 0U), memory_order_release);
@@ -680,22 +683,22 @@ static bool assets_cache_enqueue(
 
     if (tier == cache_tier_thumb) {
         cache_set_viewport_gen(c, viewport_gen);
-        if (hset_test(c->inflight[cache_tier_thumb], src->id) ||
-            hset_test(c->inflight_thumb_bg, src->id))
+        if (hset_test(c->inflight.tier[cache_tier_thumb], src->id) ||
+            hset_test(c->inflight.thumb_bg, src->id))
         {
             return true;
         }
         if (viewport_gen == 0U) {
-            c->inflight_thumb_bg = hset_put(c->inflight_thumb_bg, src->id);
+            c->inflight.thumb_bg = hset_put(c->inflight.thumb_bg, src->id);
         }
         else {
-            c->inflight[cache_tier_thumb] = hset_put(c->inflight[cache_tier_thumb], src->id);
+            c->inflight.tier[cache_tier_thumb] = hset_put(c->inflight.tier[cache_tier_thumb], src->id);
             c->thumbs.total++;
         }
     }
     else {
-        if (hset_test(c->inflight[tier], src->id)) return true;
-        c->inflight[tier] = hset_put(c->inflight[tier], src->id);
+        if (hset_test(c->inflight.tier[tier], src->id)) return true;
+        c->inflight.tier[tier] = hset_put(c->inflight.tier[tier], src->id);
     }
 
     struct cache_job *job = mem_alloc_t(job);
@@ -752,9 +755,9 @@ static bool assets_cache_clear_thumbs(struct assets_cache *c)
 
 static bool assets_cache_decode_thumb_sync(
         struct str cache_dir, const struct cache_src *src,
-        struct image *out, bool *saved_out)
+        struct image *out, bool *out_saved)
 {
     assert(out);
-    *out = cache_decode_thumb(cache_dir, src, saved_out);
+    *out = cache_decode_thumb(cache_dir, src, out_saved);
     return !image_is_nil(*out);
 }

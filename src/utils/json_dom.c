@@ -161,8 +161,8 @@ struct str json_key(const struct json_doc *doc, json_node_t member)
 {
     if (!doc || member >= doc->nodes.len) return str_nil();
     const struct json_val *v = &doc->nodes.v[member];
-    if (!v->key_len) return str_nil();
-    return json_pool_str(doc, v->key_off, v->key_len);
+    if (!v->key.len) return str_nil();
+    return json_pool_str(doc, v->key.off, v->key.len);
 }
 
 json_node_t json_arr_at(const struct json_doc *doc, json_node_t arr, size_t idx)

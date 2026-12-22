@@ -152,8 +152,7 @@ void token_init_err(
         .it = ptr,
         .end = ptr + len,
         .ok = true,
-        .err_fn = fn,
-        .err_ctx = ctx,
+        .err = { .fn = fn, .ctx = ctx },
     };
 }
 
@@ -448,13 +447,13 @@ struct token *token_expect(struct tokenizer *tok, struct token *token, enum toke
 void token_err(struct tokenizer *tok, const char *msg)
 {
     tok->ok = false;
-    if (tok->err_fn) tok->err_fn(tok->err_ctx, tok, msg);
+    if (tok->err.fn) tok->err.fn(tok->err.ctx, tok, msg);
 }
 
 void token_errf(struct tokenizer *tok, const char *fmt, ...)
 {
     tok->ok = false;
-    if (!tok->err_fn) return;
+    if (!tok->err.fn) return;
 
     char msg[256] = {0};
     va_list args;
@@ -462,5 +461,5 @@ void token_errf(struct tokenizer *tok, const char *fmt, ...)
     vsnprintf(msg, sizeof(msg), fmt, args);
     va_end(args);
 
-    tok->err_fn(tok->err_ctx, tok, msg);
+    tok->err.fn(tok->err.ctx, tok, msg);
 }

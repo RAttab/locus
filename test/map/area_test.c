@@ -76,8 +76,8 @@ static struct map_portal area_make_hosted_portal(
     map_asset_ref_set(&p.asset, str_lit("pack://portals/door.png"), 256, 64);
     p.host.id = host_id;
     p.host.ring = ring_id;
-    p.host.seg_ix = seg_ix;
-    p.host.seg_t = seg_t;
+    p.host.seg.ix = seg_ix;
+    p.host.seg.t = seg_t;
     return p;
 }
 
@@ -469,12 +469,12 @@ static void t_area_booleans(void)
 
     // Apply remaps to portals, then run second cut removing x >= 25 (destroys p3's edge at x=30)
     p2.host.ring = mid.portal_maps.v[1].host.ring;
-    p2.host.seg_ix = mid.portal_maps.v[1].host.seg_ix;
-    p2.host.seg_t = mid.portal_maps.v[1].host.seg_t;
+    p2.host.seg.ix = mid.portal_maps.v[1].host.seg.ix;
+    p2.host.seg.t = mid.portal_maps.v[1].host.seg.t;
     expect(!mid.portal_maps.v[2].detached);
     p3.host.ring = mid.portal_maps.v[2].host.ring;
-    p3.host.seg_ix = mid.portal_maps.v[2].host.seg_ix;
-    p3.host.seg_t = mid.portal_maps.v[2].host.seg_t;
+    p3.host.seg.ix = mid.portal_maps.v[2].host.seg.ix;
+    p3.host.seg.t = mid.portal_maps.v[2].host.seg.t;
     expect(map_area_apply_bool(&mid.next, &cut2, map_area_bool_subtract, portals, 3, 0.02, &res));
     expect(!res.portal_maps.v[0].detached && res.portal_maps.v[0].host.ring == r_ell);
     expect(res.portal_maps.v[2].detached);
@@ -919,8 +919,8 @@ static void t_area_extruders_and_bake(void)
     require(expect_eq(wbake.portals.len, 1UL));
     expect_eq(wbake.portals.v[0].portal_id, p.id);
     expect_eq(wbake.portals.v[0].wall_ix, 0U);
-    expect_eq(wbake.portals.v[0].seg_ix, 0U);
-    expect_near(wbake.portals.v[0].seg_t, 0.5, 0.0);
+    expect_eq(wbake.portals.v[0].seg.ix, 0U);
+    expect_near(wbake.portals.v[0].seg.t, 0.5, 0.0);
     map_area_op_free(&wop);
     map_portal_free(&p);
 
@@ -1764,8 +1764,8 @@ static void area_fuzz_op_bool(struct test_fuzz *fz, struct area_fuzz_state *s)
             struct map_portal copy = map_portal_clone(ptl);
             copy.host.id = map_id_nil;
             copy.host.ring = 0;
-            copy.host.seg_ix = 0;
-            copy.host.seg_t = 0.0;
+            copy.host.seg.ix = 0;
+            copy.host.seg.t = 0.0;
             copy.pos = pm->detach.pos;
             copy.angle = pm->detach.angle;
             map_id lyr = copy.layer_id;
@@ -1775,8 +1775,8 @@ static void area_fuzz_op_bool(struct test_fuzz *fz, struct area_fuzz_state *s)
         }
         else {
             ptl->host.ring = pm->host.ring;
-            ptl->host.seg_ix = pm->host.seg_ix;
-            ptl->host.seg_t = pm->host.seg_t;
+            ptl->host.seg.ix = pm->host.seg.ix;
+            ptl->host.seg.t = pm->host.seg.t;
         }
     }
     expect(map_entity_sync_spatial(s->m, a->id));

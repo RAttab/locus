@@ -167,7 +167,7 @@ static void t_map_wall_split_and_caps(void)
     locus_cleanup(arr_cleanup) map_wall_cap_arr caps = {0};
 
     // 0 portals on open wall -> 1 run, 2 caps.
-    expect(map_wall_build_split(&w, nullptr, 0, 0.02, &mesh, &caps, nullptr));
+    expect(map_wall_build_split(&w, nullptr, 0, 0.02, (struct map_wall_out) { .mesh = &mesh, .caps = &caps }));
     ent_check_mesh_finite(test_loc_here(), &mesh);
     expect(mesh.edge_aa);
     expect_eq(caps.len, 2UL);
@@ -180,7 +180,7 @@ static void t_map_wall_split_and_caps(void)
     // Flip mirrors V across the centered wall while caps stay on the centerline (y == 0).
     for (int f = 0; f < 2; ++f) {
         w.style.flip = (f != 0);
-        expect(map_wall_build_split(&w, nullptr, 0, 0.02, &mesh, &caps, nullptr));
+        expect(map_wall_build_split(&w, nullptr, 0, 0.02, (struct map_wall_out) { .mesh = &mesh, .caps = &caps }));
         expect_eq(caps.len, 2UL);
         expect_near(caps.v[0].pos.y, 0.0, 1e-9);
         expect_near(caps.v[1].pos.y, 0.0, 1e-9);
@@ -201,24 +201,24 @@ static void t_map_wall_split_and_caps(void)
     locus_cleanup(map_portal_free) struct map_portal p1 = map_portal_default();
     locus_cleanup(map_portal_free) struct map_portal p2 = map_portal_default();
     p1.host.id = w.id;
-    p1.host.seg_ix = 0;
-    p1.host.seg_t = 0.3;
+    p1.host.seg.ix = 0;
+    p1.host.seg.t = 0.3;
     p1.scale = 2.0; // Untextured fallback width 1.0 * 2.0 = 2.0 -> [2, 4]
     p2.host.id = w.id;
-    p2.host.seg_ix = 0;
-    p2.host.seg_t = 0.45;
+    p2.host.seg.ix = 0;
+    p2.host.seg.t = 0.45;
     p2.scale = 2.0; // [3.5, 5.5] -> merged [2, 5.5]
     const struct map_portal *ptrs[2] = { &p1, &p2 };
-    expect(map_wall_build_split(&w, ptrs, 2, 0.02, &mesh, &caps, nullptr));
+    expect(map_wall_build_split(&w, ptrs, 2, 0.02, (struct map_wall_out) { .mesh = &mesh, .caps = &caps }));
     ent_check_mesh_finite(test_loc_here(), &mesh);
     expect_eq(caps.len, 4UL);
     expect_near(caps.v[1].pos.x, 2.0, 1e-9);
     expect_near(caps.v[2].pos.x, 5.5, 1e-9);
 
     // Portal covering whole wall -> empty mesh, 0 caps.
-    p1.host.seg_t = 0.5;
+    p1.host.seg.t = 0.5;
     p1.scale = 20.0;
-    expect(map_wall_build_split(&w, &ptrs[0], 1, 0.02, &mesh, &caps, nullptr));
+    expect(map_wall_build_split(&w, &ptrs[0], 1, 0.02, (struct map_wall_out) { .mesh = &mesh, .caps = &caps }));
     expect_eq(mesh.elems.len, 0UL);
     expect_eq(caps.len, 0UL);
 
@@ -229,17 +229,17 @@ static void t_map_wall_split_and_caps(void)
     loop.curve = ent_make_line_curve(sq, 4, true);
 
     // 0 portals on closed loop -> 1 closed loop, 0 end caps.
-    expect(map_wall_build_split(&loop, nullptr, 0, 0.02, &mesh, &caps, nullptr));
+    expect(map_wall_build_split(&loop, nullptr, 0, 0.02, (struct map_wall_out) { .mesh = &mesh, .caps = &caps }));
     ent_check_mesh_finite(test_loc_here(), &mesh);
     expect_gt(mesh.elems.len, 0UL);
     expect_eq(caps.len, 0UL);
 
     // 1 portal on seg 1 -> seam-stitched across vertex 0=(0,0) -> ONLY 2 caps, 0 caps at (0,0).
     p1.host.id = loop.id;
-    p1.host.seg_ix = 1;
-    p1.host.seg_t = 0.5; // arc s = 6.0, cutout [5.0, 7.0]
+    p1.host.seg.ix = 1;
+    p1.host.seg.t = 0.5; // arc s = 6.0, cutout [5.0, 7.0]
     p1.scale = 2.0;
-    expect(map_wall_build_split(&loop, &ptrs[0], 1, 0.02, &mesh, &caps, nullptr));
+    expect(map_wall_build_split(&loop, &ptrs[0], 1, 0.02, (struct map_wall_out) { .mesh = &mesh, .caps = &caps }));
     ent_check_mesh_finite(test_loc_here(), &mesh);
     expect_eq(caps.len, 2UL);
     // Watertight single-run miter join around (0,0) -> 5 centerline-split trapezoidal segments = 60 indices,
@@ -259,10 +259,10 @@ static void t_map_wall_split_and_caps(void)
     expect_near(caps.v[1].pos.y, 1.0, 1e-9);
 
     // Portal straddling vertex 0 -> cuts [15, 16] and [0, 1] -> 1 open run [1, 15], 2 caps.
-    p1.host.seg_ix = 0;
-    p1.host.seg_t = 0.0;
+    p1.host.seg.ix = 0;
+    p1.host.seg.t = 0.0;
     p1.scale = 2.0;
-    expect(map_wall_build_split(&loop, &ptrs[0], 1, 0.02, &mesh, &caps, nullptr));
+    expect(map_wall_build_split(&loop, &ptrs[0], 1, 0.02, (struct map_wall_out) { .mesh = &mesh, .caps = &caps }));
     ent_check_mesh_finite(test_loc_here(), &mesh);
     expect_eq(caps.len, 2UL);
     expect_near(caps.v[0].pos.x, 1.0, 1e-9);
@@ -271,20 +271,20 @@ static void t_map_wall_split_and_caps(void)
     expect_near(caps.v[1].pos.y, 1.0, 1e-9);
 
     // 2 portals away from seam -> stitched run across (0,0) + middle run -> 4 caps.
-    p1.host.seg_ix = 1;
-    p1.host.seg_t = 0.5;
+    p1.host.seg.ix = 1;
+    p1.host.seg.t = 0.5;
     p1.scale = 2.0;
     p2.host.id = loop.id;
-    p2.host.seg_ix = 3;
-    p2.host.seg_t = 0.5;
+    p2.host.seg.ix = 3;
+    p2.host.seg.t = 0.5;
     p2.scale = 2.0;
-    expect(map_wall_build_split(&loop, ptrs, 2, 0.02, &mesh, &caps, nullptr));
+    expect(map_wall_build_split(&loop, ptrs, 2, 0.02, (struct map_wall_out) { .mesh = &mesh, .caps = &caps }));
     expect_eq(caps.len, 4UL);
     for (size_t i = 0; i < caps.len; ++i)
         expect_gt(pt_dist(caps.v[i].pos, make_pt(0, 0)), 0.5);
 
     loop.style.end_cap.enabled = false;
-    expect(map_wall_build_split(&loop, ptrs, 2, 0.02, &mesh, &caps, nullptr));
+    expect(map_wall_build_split(&loop, ptrs, 2, 0.02, (struct map_wall_out) { .mesh = &mesh, .caps = &caps }));
     expect_eq(caps.len, 0UL);
 }
 
@@ -302,8 +302,8 @@ static void t_map_wall_and_portal_lights(void)
 
     locus_cleanup(map_portal_free) struct map_portal p = map_portal_default();
     p.host.id = w.id;
-    p.host.seg_ix = 0;
-    p.host.seg_t = 0.5;
+    p.host.seg.ix = 0;
+    p.host.seg.t = 0.5;
     p.scale = 2.0; // [4, 6]
     const struct map_portal *ptrs[1] = { &p };
 
@@ -411,7 +411,7 @@ static void t_map_wall_and_portal_lights(void)
     w.style.light.mode = map_wall_light_opaque;
     w.style.light.height = map_wall_height_infinite;
     w.style.end_cap.enabled = true;
-    expect(map_wall_build_split(&w, ptrs, 1, 0.02, &mesh, &caps, nullptr));
+    expect(map_wall_build_split(&w, ptrs, 1, 0.02, (struct map_wall_out) { .mesh = &mesh, .caps = &caps }));
     expect_eq(caps.len, 2UL); // Only the 2 outer endpoints; no interior portal cut caps.
     arr_clear(&lights);
     map_wall_extract_lights(&w, 0.0, ptrs, 1, 0.02, &lights);
@@ -420,7 +420,7 @@ static void t_map_wall_and_portal_lights(void)
     // cut_scale shrinks/widens only the visual wall cutout without changing portal width.
     p.cut.enabled = true;
     p.cut.scale = 0.5;
-    expect(map_wall_build_split(&w, ptrs, 1, 0.02, &mesh, &caps, nullptr));
+    expect(map_wall_build_split(&w, ptrs, 1, 0.02, (struct map_wall_out) { .mesh = &mesh, .caps = &caps }));
     expect_eq(caps.len, 4UL);
     expect_near(caps.v[1].pos.x, 4.5, 1e-6); // 5.0 - 0.5*(2.0*0.5)
     expect_near(caps.v[2].pos.x, 5.5, 1e-6); // 5.0 + 0.5*(2.0*0.5)
@@ -439,14 +439,14 @@ static void t_map_wall_and_portal_lights(void)
 
         locus_cleanup(map_portal_free) struct map_portal bp = map_portal_default();
         bp.host.id = bw.id;
-        bp.host.seg_ix = 2;
-        bp.host.seg_t = 0.9999999999;
+        bp.host.seg.ix = 2;
+        bp.host.seg.t = 0.9999999999;
         bp.scale = 0.2;
         bp.cut.enabled = true;
         const struct map_portal *bptrs[1] = { &bp };
 
         locus_cleanup(map_curve_flat_free) struct map_curve_flat bflat = {0};
-        expect(map_wall_build_split(&bw, bptrs, 1, 0.02, &mesh, &caps, &bflat));
+        expect(map_wall_build_split(&bw, bptrs, 1, 0.02, (struct map_wall_out) { .mesh = &mesh, .caps = &caps, .flat = &bflat }));
         ent_check_mesh_finite(test_loc_here(), &mesh);
     }
 
@@ -494,8 +494,8 @@ static void t_map_portal_pose_and_remap(void)
 
     locus_cleanup(map_portal_free) struct map_portal hp = map_portal_default();
     hp.host.id = w.id;
-    hp.host.seg_ix = 0;
-    hp.host.seg_t = 0.4; // world (4, 0)
+    hp.host.seg.ix = 0;
+    hp.host.seg.t = 0.4; // world (4, 0)
     hp.scale = 1.0;
 
     // Untextured hosted portal falls back to host wall thickness; textured preserves natural aspect.
@@ -527,7 +527,7 @@ static void t_map_portal_pose_and_remap(void)
     expect(map_curve_insert_vert(&w.curve, 0, 0.6, &ins_ix));
     map_portal_remap_insert(&hp, 0, 0.6);
     expect(map_portal_pose_eval(&hp, &w, nullptr, &pose));
-    expect_eq(hp.host.seg_ix, 0U);
+    expect_eq(hp.host.seg.ix, 0U);
     expect_near(pose.base_center.x, 4.0, 1e-9);
 
     // Delete inserted vertex -> remap_delete restores position near (4, 0).
@@ -548,8 +548,8 @@ static void t_map_portal_pose_and_remap(void)
 
         locus_cleanup(map_portal_free) struct map_portal lp = map_portal_default();
         lp.host.id = loop.id;
-        lp.host.seg_ix = 0;
-        lp.host.seg_t = 0.5;
+        lp.host.seg.ix = 0;
+        lp.host.seg.t = 0.5;
         lp.scale = 24.0; // > perimeter 16.0
         expect(map_portal_pose_eval(&lp, &loop, nullptr, &pose));
         expect_near(pose.angle, 0.0, 1e-9);
@@ -559,21 +559,21 @@ static void t_map_portal_pose_and_remap(void)
     {
         locus_cleanup(map_portal_free) struct map_portal rp = map_portal_default();
         rp.host.id = w.id;
-        rp.host.seg_ix = 0;
-        rp.host.seg_t = 0.4;
+        rp.host.seg.ix = 0;
+        rp.host.seg.t = 0.4;
         map_portal_remap_insert(&rp, 0, NAN);
-        expect_eq(rp.host.seg_ix, 0U);
-        expect_near(rp.host.seg_t, 0.4, 0.0);
+        expect_eq(rp.host.seg.ix, 0U);
+        expect_near(rp.host.seg.t, 0.4, 0.0);
 
         map_portal_remap_insert(&rp, 0, -0.5); // Clamps to 0.0 -> right half
-        expect_eq(rp.host.seg_ix, 1U);
-        expect_near(rp.host.seg_t, 0.4, 1e-9);
+        expect_eq(rp.host.seg.ix, 1U);
+        expect_near(rp.host.seg.t, 0.4, 1e-9);
 
-        rp.host.seg_ix = 0;
-        rp.host.seg_t = 0.4;
+        rp.host.seg.ix = 0;
+        rp.host.seg.t = 0.4;
         map_portal_remap_insert(&rp, 0, 1.5); // Clamps to 1.0 -> left half
-        expect_eq(rp.host.seg_ix, 0U);
-        expect_near(rp.host.seg_t, 0.4, 1e-9);
+        expect_eq(rp.host.seg.ix, 0U);
+        expect_near(rp.host.seg.t, 0.4, 1e-9);
     }
 }
 
@@ -617,8 +617,8 @@ static void t_map_entities_crud_and_resize(void)
 
     locus_cleanup(map_portal_free) struct map_portal hp_src = map_portal_default();
     hp_src.host.id = wid1;
-    hp_src.host.seg_ix = 0;
-    hp_src.host.seg_t = 0.5;
+    hp_src.host.seg.ix = 0;
+    hp_src.host.seg.t = 0.5;
     map_id hpid = map_add_portal(m, lyr1, &hp_src); // Synced to host lyr0
     expect_ne(hpid, map_id_nil);
     expect_eq(map_entity_layer_id(m, hpid), lyr0);
@@ -869,8 +869,8 @@ static void t_map_wall_split_fuzz(void)
         for (size_t i = 0; i < n_portals; ++i) {
             locus_cleanup(map_portal_free) struct map_portal p = map_portal_default();
             p.host.id = wid;
-            p.host.seg_ix = (uint32_t) test_fuzz_index(&fz, segs);
-            p.host.seg_t = test_fuzz_f64(&fz, 0.0, 1.0);
+            p.host.seg.ix = (uint32_t) test_fuzz_index(&fz, segs);
+            p.host.seg.t = test_fuzz_f64(&fz, 0.0, 1.0);
             p.scale = test_fuzz_chance(&fz, 1, 5)
                 ? test_fuzz_f64(&fz, 20.0, 100.0)
                 : test_fuzz_f64(&fz, 0.1, 4.0);
@@ -919,7 +919,7 @@ static void t_map_wall_split_fuzz(void)
         locus_cleanup(mesh_free) struct mesh mesh = {0};
         locus_cleanup(arr_cleanup) map_wall_cap_arr caps = {0};
         locus_cleanup(map_curve_flat_free) struct map_curve_flat flat = {0};
-        expect(map_wall_build_split(mw, anchored.v, anchored.len, 0.02, &mesh, &caps, &flat));
+        expect(map_wall_build_split(mw, anchored.v, anchored.len, 0.02, (struct map_wall_out) { .mesh = &mesh, .caps = &caps, .flat = &flat }));
         ent_check_mesh_finite(test_loc_here(), &mesh);
 
         for (size_t i = 0; i < caps.len; ++i) {

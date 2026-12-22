@@ -58,8 +58,8 @@ struct select_tool
     struct
     {
         enum select_drag_kind kind;
-        struct pos start_px;
-        struct pt start_world, cur_world, applied;
+        struct { struct pos px; struct pt world; } start;
+        struct pt cur_world, applied;
         bool shift;
         uint64_t ckey;
         hist_id hist;
@@ -78,7 +78,7 @@ struct select_tool
         struct ui_tabs tabs;
 
         struct ui_input search;
-        struct ui_button sel_all, sel_clear;
+        struct { struct ui_button all, clear; } sel;
         struct ui_label count_lbl;
         struct ui_tree tree;
 
@@ -579,7 +579,7 @@ static void select_tree_sync(struct select_tool *st)
         strbuf_setf(ui_set(&st->ui.count_lbl), "%zu shown \xc2\xb7 %zu sel",
                 st->shown.items, session_select_count());
     }
-    ui_widget_disabled(&st->ui.sel_clear, session_select_count() == 0);
+    ui_widget_disabled(&st->ui.sel.clear, session_select_count() == 0);
 }
 
 
@@ -651,13 +651,13 @@ static void select_tree_event(struct select_tool *st)
         select_tree_sync(st);
 
     const struct map *m = session_map();
-    if (ui_button_event(&st->ui.sel_all)) {
+    if (ui_button_event(&st->ui.sel.all)) {
         locus_cleanup(arr_cleanup) map_id_arr ids = {0};
         struct str query = str_trim(strbuf_str(&st->ui.search.buf));
         select_tree_collect_filtered_unlocked(st, m, map_id_nil, query, &ids);
         session_select_set(ids.v, ids.len);
     }
-    if (ui_button_event(&st->ui.sel_clear))
+    if (ui_button_event(&st->ui.sel.clear))
         session_select_clear();
 
     uint64_t key_or_btn = ui_tree_event(&st->ui.tree);

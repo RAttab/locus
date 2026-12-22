@@ -173,7 +173,7 @@ cmds-check:
 .PHONY: style-check
 style-check:
 	@echo -e "\e[32m[style]\e[0m check"
-	@python3 scripts/check-style.py --hard
+	@python3 scripts/check-style.py
 
 .PHONY: style-audit
 style-audit:

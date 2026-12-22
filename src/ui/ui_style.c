@@ -16,10 +16,10 @@ static void ui_style_init_rgba(struct ui_style *s)
     s->bg.well = make_rgba(0x12, 0x14, 0x19, 0xFF);
     s->bg.panel = make_rgba(0x19, 0x1C, 0x22, 0xFF);
     s->bg.header = make_rgba(0x1E, 0x22, 0x2A, 0xFF);
-    s->bg.ctrl = make_rgba(0x24, 0x29, 0x33, 0xFF);
-    s->bg.ctrl_hover = make_rgba(0x2D, 0x33, 0x40, 0xFF);
-    s->bg.ctrl_pressed = make_rgba(0x1C, 0x20, 0x28, 0xFF);
-    s->bg.ctrl_disabled = make_rgba(0x1D, 0x21, 0x29, 0xFF);
+    s->bg.ctrl.base = make_rgba(0x24, 0x29, 0x33, 0xFF);
+    s->bg.ctrl.hover = make_rgba(0x2D, 0x33, 0x40, 0xFF);
+    s->bg.ctrl.pressed = make_rgba(0x1C, 0x20, 0x28, 0xFF);
+    s->bg.ctrl.disabled = make_rgba(0x1D, 0x21, 0x29, 0xFF);
     s->bg.backdrop = make_rgba(0x00, 0x00, 0x00, 0x8C);
 
     s->border.subtle = make_rgba(0x24, 0x29, 0x33, 0xFF);
@@ -51,8 +51,8 @@ static void ui_style_init_rgba(struct ui_style *s)
     s->pick.fg = make_rgba(0xF0, 0xB4, 0x43, 0xFF);
     s->pick.bg = make_rgba(0x2A, 0x22, 0x15, 0xFF);
     s->pick.hover = make_rgba(0x34, 0x2A, 0x1A, 0xFF);
-    s->pick.border = make_rgba(0xE5, 0xA0, 0x28, 0xFF);
-    s->pick.border_muted = make_rgba(0xA8, 0x76, 0x24, 0xFF);
+    s->pick.border.base = make_rgba(0xE5, 0xA0, 0x28, 0xFF);
+    s->pick.border.muted = make_rgba(0xA8, 0x76, 0x24, 0xFF);
 
     s->danger.bg = make_rgba(0x3A, 0x1D, 0x22, 0xFF);
     s->danger.border = make_rgba(0x8C, 0x34, 0x3A, 0xFF);
@@ -128,25 +128,25 @@ static void ui_style_init_buttons(struct ui_style *s)
         .idle = {
             .font = s->font.base,
             .fg = s->fg.base,
-            .bg = s->bg.ctrl,
+            .bg = s->bg.ctrl.base,
             .border = s->border.base,
         },
         .hover = {
             .font = s->font.base,
             .fg = s->fg.strong,
-            .bg = s->bg.ctrl_hover,
+            .bg = s->bg.ctrl.hover,
             .border = s->border.strong,
         },
         .pressed = {
             .font = s->font.base,
             .fg = s->fg.base,
-            .bg = s->bg.ctrl_pressed,
+            .bg = s->bg.ctrl.pressed,
             .border = s->border.base,
         },
         .disabled = {
             .font = s->font.base,
             .fg = s->fg.disabled,
-            .bg = s->bg.ctrl_disabled,
+            .bg = s->bg.ctrl.disabled,
             .border = s->border.subtle,
         },
     };
@@ -178,7 +178,7 @@ static void ui_style_init_buttons(struct ui_style *s)
     s->button.danger.hover.bg = s->danger.bg;
     s->button.danger.hover.border = s->status.error;
     s->button.danger.pressed.fg = s->status.error;
-    s->button.danger.pressed.bg = s->bg.ctrl_pressed;
+    s->button.danger.pressed.bg = s->bg.ctrl.pressed;
     s->button.danger.pressed.border = s->danger.border;
 
     s->button.active = s->button.base;
@@ -234,7 +234,7 @@ static void ui_style_init_text_controls(struct ui_style *s)
         .bg = s->bg.well,
         .select = s->select.hover,
         .border = { .idle = s->border.base, .focus = s->border.focus },
-        .disabled = { .fg = s->fg.disabled, .bg = s->bg.ctrl_disabled },
+        .disabled = { .fg = s->fg.disabled, .bg = s->bg.ctrl.disabled },
         .carret = { .fg = s->accent.fg, .blink = ui_carret_blink },
     };
     s->input.mono = s->input.base;
@@ -260,7 +260,7 @@ static void ui_style_init_text_controls(struct ui_style *s)
         },
         .disabled = {
             .fg = s->fg.disabled,
-            .bg = s->bg.ctrl_disabled,
+            .bg = s->bg.ctrl.disabled,
             .border = s->border.subtle,
             .check = s->fg.disabled,
         },
@@ -315,8 +315,8 @@ static void ui_style_init_value_controls(struct ui_style *s)
         },
         .disabled = {
             .fg = s->fg.disabled,
-            .bg = s->bg.ctrl_disabled,
-            .fill = s->bg.ctrl,
+            .bg = s->bg.ctrl.disabled,
+            .fill = s->bg.ctrl.base,
         },
     };
 }
@@ -324,15 +324,14 @@ static void ui_style_init_value_controls(struct ui_style *s)
 static void ui_style_init_lists(struct ui_style *s)
 {
     struct ui_row_style row_idle = { .font = s->font.small, .fg = s->fg.base, .bg = rgba_nil() };
-    struct ui_row_style row_hover = { .font = s->font.small, .fg = s->fg.strong, .bg = s->bg.ctrl_hover };
+    struct ui_row_style row_hover = { .font = s->font.small, .fg = s->fg.strong, .bg = s->bg.ctrl.hover };
     struct ui_row_style row_sel = { .font = s->font.small, .fg = s->fg.strong, .bg = s->select.bg };
     struct ui_row_style row_sel_hover = { .font = s->font.small, .fg = s->fg.strong, .bg = s->select.hover };
 
     s->list = (struct ui_list_style) {
-        .row_h = ui_row_h,
+        .row = { .h = ui_row_h, .radius = ui_radius_row },
         .pad = ui_pad_well,
         .radius = ui_radius_ctrl,
-        .row_radius = ui_radius_row,
         .bg = s->bg.well,
         .border = s->border.base,
         .idle = row_idle,
@@ -342,10 +341,9 @@ static void ui_style_init_lists(struct ui_style *s)
     };
 
     s->table = (struct ui_table_style) {
-        .row_h = ui_row_h,
+        .row = { .h = ui_row_h, .radius = ui_radius_row },
         .pad = ui_pad_well,
         .radius = ui_radius_ctrl,
-        .row_radius = ui_radius_row,
         .mono_font = s->font.mono_sm,
         .bg = s->bg.well,
         .border = s->border.base,
@@ -355,7 +353,7 @@ static void ui_style_init_lists(struct ui_style *s)
             .h = ui_bar_h,
             .font = s->font.header,
             .bg = s->bg.header,
-            .hover = s->bg.ctrl_hover,
+            .hover = s->bg.ctrl.hover,
             .fg = s->fg.muted,
             .active = s->fg.strong,
             .sort_icon = s->accent.fg,
@@ -367,11 +365,10 @@ static void ui_style_init_lists(struct ui_style *s)
     };
 
     s->tree = (struct ui_tree_style) {
-        .row_h = ui_row_h,
+        .row = { .h = ui_row_h, .radius = ui_radius_row },
         .indent = 16,
         .pad = ui_pad_well,
         .radius = ui_radius_ctrl,
-        .row_radius = ui_radius_row,
         .bg = s->bg.well,
         .border = s->border.base,
         .idle = row_idle,
@@ -383,7 +380,7 @@ static void ui_style_init_lists(struct ui_style *s)
 
 static void ui_style_init_tile_grid(struct ui_style *s)
 {
-    s->tile_grid = (struct ui_tile_grid_style) {
+    s->tile_grid.base = (struct ui_tile_grid_style) {
         .gap = ui_gap_sm,
         .pad = ui_pad_well,
         .radius = ui_radius_ctrl,
@@ -394,12 +391,11 @@ static void ui_style_init_tile_grid(struct ui_style *s)
         .tile = {
             .sz = 88,
             .bg = s->bg.panel,
-            .hover = s->bg.ctrl_hover,
-            .sel = s->select.bg,
+            .hover = s->bg.ctrl.hover,
+            .sel = { .bg = s->select.bg, .border = s->accent.border },
             .border = s->border.base,
-            .sel_border = s->accent.border,
         },
-        .checker = { .sz = 8, .a = s->bg.ctrl, .b = s->bg.well },
+        .checker = { .sz = 8, .a = s->bg.ctrl.base, .b = s->bg.well },
         .label = { .h = 18, .fg = s->fg.base },
         .badge = {
             .sz = ui_icon_sm,
@@ -408,10 +404,10 @@ static void ui_style_init_tile_grid(struct ui_style *s)
         .progress = { .h = 2, .fg = s->accent.fg },
     };
 
-    s->tile_grid_pick = s->tile_grid;
-    s->tile_grid_pick.border.focus = s->pick.border;
-    s->tile_grid_pick.tile.sel = s->pick.bg;
-    s->tile_grid_pick.tile.sel_border = s->pick.border;
+    s->tile_grid.pick = s->tile_grid.base;
+    s->tile_grid.pick.border.focus = s->pick.border.base;
+    s->tile_grid.pick.tile.sel.bg = s->pick.bg;
+    s->tile_grid.pick.tile.sel.border = s->pick.border.base;
 }
 
 static void ui_style_init_nav(struct ui_style *s)
@@ -422,11 +418,10 @@ static void ui_style_init_nav(struct ui_style *s)
         .font = s->font.small,
         .bold = s->font.header,
         .bg = s->bg.header,
-        .fg = s->fg.muted,
-        .fg_active = s->fg.strong,
+        .fg = { .base = s->fg.muted, .active = s->fg.strong },
         .border = s->border.base,
-        .hover = s->bg.ctrl_hover,
-        .pressed = s->bg.ctrl_pressed,
+        .hover = s->bg.ctrl.hover,
+        .pressed = s->bg.ctrl.pressed,
         .accent = s->accent.fg,
     };
 
@@ -444,12 +439,12 @@ static void ui_style_init_nav(struct ui_style *s)
         },
         .hover = {
             .fg = s->fg.strong,
-            .bg = s->bg.ctrl_hover,
+            .bg = s->bg.ctrl.hover,
             .icon = s->fg.strong,
         },
         .pressed = {
             .fg = s->fg.base,
-            .bg = s->bg.ctrl_pressed,
+            .bg = s->bg.ctrl.pressed,
             .icon = s->fg.base,
         },
         .active = {
@@ -506,25 +501,25 @@ static void ui_style_init_menus(struct ui_style *s)
         .placeholder = s->fg.muted,
         .idle = {
             .fg = s->fg.base,
-            .bg = s->bg.ctrl,
+            .bg = s->bg.ctrl.base,
             .border = s->border.base,
             .chevron = s->fg.muted,
         },
         .hover = {
             .fg = s->fg.strong,
-            .bg = s->bg.ctrl_hover,
+            .bg = s->bg.ctrl.hover,
             .border = s->border.strong,
             .chevron = s->fg.strong,
         },
         .open = {
             .fg = s->fg.strong,
-            .bg = s->bg.ctrl_pressed,
+            .bg = s->bg.ctrl.pressed,
             .border = s->border.focus,
             .chevron = s->accent.fg,
         },
         .disabled = {
             .fg = s->fg.disabled,
-            .bg = s->bg.ctrl_disabled,
+            .bg = s->bg.ctrl.disabled,
             .border = s->border.subtle,
             .chevron = s->fg.disabled,
         },
@@ -542,14 +537,13 @@ static void ui_style_init_color(struct ui_style *s)
             .hover = s->fg.muted,
             .focus = s->border.focus,
         },
-        .checker = { .sz = 6, .a = s->bg.ctrl, .b = s->bg.well },
+        .checker = { .sz = 6, .a = s->bg.ctrl.base, .b = s->bg.well },
         .pop = {
             .sv = make_dim(220, 150),
             .pad = ui_pad_panel,
             .bar_h = 14,
-            .preset_sz = 21,
             .radius = ui_radius_popup,
-            .preset_radius = ui_radius_row,
+            .preset = { .sz = 21, .radius = ui_radius_row },
             .bg = s->bg.panel,
             .border = s->border.strong,
         },
@@ -582,7 +576,7 @@ static void ui_style_init_chrome(struct ui_style *s)
 
     s->scroll = (struct ui_scroll_style) {
         .bg = rgba_nil(),
-        .thumb = { .idle = s->bg.ctrl, .hover = s->bg.ctrl_hover },
+        .thumb = { .idle = s->bg.ctrl.base, .hover = s->bg.ctrl.hover },
         .width = ui_scroll_w,
         .min_thumb = 24,
         .pad = 2,
@@ -616,8 +610,8 @@ static void ui_style_init_chrome(struct ui_style *s)
     };
 
     s->panel.docked_pick = s->panel.docked;
-    s->panel.docked_pick.border = s->pick.border;
-    s->panel.docked_pick.resize.hover = s->pick.border;
+    s->panel.docked_pick.border = s->pick.border.base;
+    s->panel.docked_pick.resize.hover = s->pick.border.base;
     s->panel.docked_pick.resize.drag = s->pick.fg;
 
     s->panel.framed = s->panel.docked;

@@ -319,11 +319,11 @@ static void panels_assets_libs_refresh_cache(struct panels_assets *ax)
 {
     struct assets_db *db = session_assets_db();
     struct assets_cache_stats st = assets_db_thumb_cache_stats(db);
-    struct strbuf *dst = ui_set(&ax->ui.libs.cache_info);
+    struct strbuf *dst = ui_set(&ax->ui.libs.cache.info);
     strbuf_clear(dst);
     (void) file_fmt_size(dst, st.bytes);
     strbuf_fmt(dst, " \xc2\xb7 %zu file%s", st.files, st.files == 1 ? "" : "s");
-    ui_widget_disabled(&ax->ui.libs.cache_clear, st.files == 0 && st.bytes == 0);
+    ui_widget_disabled(&ax->ui.libs.cache.clear, st.files == 0 && st.bytes == 0);
     ax->libs.last.thumbs_gen = assets_db_progress(db).thumbs.gen;
 }
 
@@ -439,7 +439,7 @@ static void panels_assets_libs_modal_event(struct ui_modal *m)
         return;
     }
     if (ui_button_event(&ax->ui.libs.rescan)) panels_assets_rescan();
-    if (ui_button_event(&ax->ui.libs.cache_clear)) {
+    if (ui_button_event(&ax->ui.libs.cache.clear)) {
         bool ok = assets_db_thumb_cache_clear(db);
         panels_assets_bump_vgen(ax);
         panels_assets_libs_refresh_cache(ax);
@@ -497,9 +497,9 @@ static void panels_assets_libs_init_widgets(struct panels_assets *ax)
             .sort_col = 1,
             .sort_dir = ui_table_sort_asc,
             .id = "libs_packs");
-    ax->ui.libs.cache_info = ui_label(
+    ax->ui.libs.cache.info = ui_label(
             .str = ui_str_buf_new(64), .variant = ui_label_muted, .id = "libs_cache_info");
-    ax->ui.libs.cache_clear = ui_button(
+    ax->ui.libs.cache.clear = ui_button(
             .text = "Clear Cache",
             .icon = icon_trash,
             .variant = ui_btn_danger,
@@ -534,8 +534,8 @@ static void panels_assets_libs_build_layout(struct panels_assets *ax)
             ui_rule();
             ui_row(.gap = ui_gap_sm, .w = ui_grow(1), .align = ui_align_center) {
                 ui_header("Thumbnail Cache");
-                ui_item(&ax->ui.libs.cache_info, .w = ui_grow(1));
-                ui_item(&ax->ui.libs.cache_clear);
+                ui_item(&ax->ui.libs.cache.info, .w = ui_grow(1));
+                ui_item(&ax->ui.libs.cache.clear);
             }
             ui_rule();
             ui_row(.gap = ui_gap_sm, .w = ui_grow(1), .align = ui_align_center) {

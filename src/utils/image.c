@@ -98,8 +98,7 @@ struct image image_clone(const struct image *src)
     struct image dst = image_new(src->w, src->h);
     if (image_is_nil(dst)) return (struct image) {0};
 
-    dst.dpi_x = src->dpi_x;
-    dst.dpi_y = src->dpi_y;
+    dst.dpi = src->dpi;
     memcpy(dst.px, src->px, (size_t) src->w * src->h * sizeof(struct rgba));
     return dst;
 }
@@ -205,7 +204,7 @@ struct image_png_dec
 struct image_png_enc
 {
     const struct image *img;
-    uint32_t dpi_x, dpi_y;
+    struct { uint32_t x, y; } dpi;
     png_structp png;
     png_infop info;
     png_bytep *rows;
@@ -312,8 +311,8 @@ static bool image_png_dec_run(struct image_png_dec *ctx)
     int unit_type = 0;
     if (png_get_pHYs(ctx->png, ctx->info, &ppm_x, &ppm_y, &unit_type) &&
         unit_type == PNG_RESOLUTION_METER) {
-        ctx->img.dpi_x = image_ppm_to_dpi(ppm_x);
-        ctx->img.dpi_y = image_ppm_to_dpi(ppm_y);
+        ctx->img.dpi.x = image_ppm_to_dpi(ppm_x);
+        ctx->img.dpi.y = image_ppm_to_dpi(ppm_y);
     }
 
     ctx->rows = image_png_alloc_rows(&ctx->img);
@@ -392,9 +391,9 @@ static bool image_png_enc_run(struct image_png_enc *ctx)
     png_set_IHDR(ctx->png, ctx->info, ctx->img->w, ctx->img->h, 8, PNG_COLOR_TYPE_RGBA,
                  PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
 
-    if (ctx->dpi_x > 0 && ctx->dpi_y > 0) {
-        png_set_pHYs(ctx->png, ctx->info, image_dpi_to_ppm(ctx->dpi_x),
-                     image_dpi_to_ppm(ctx->dpi_y), PNG_RESOLUTION_METER);
+    if (ctx->dpi.x > 0 && ctx->dpi.y > 0) {
+        png_set_pHYs(ctx->png, ctx->info, image_dpi_to_ppm(ctx->dpi.x),
+                     image_dpi_to_ppm(ctx->dpi.y), PNG_RESOLUTION_METER);
     }
 
     png_write_info(ctx->png, ctx->info);
@@ -412,8 +411,7 @@ static struct image_buf image_encode_png(
 {
     struct image_png_enc ctx = {
         .img = img,
-        .dpi_x = dpi_x,
-        .dpi_y = dpi_y,
+        .dpi = { dpi_x, dpi_y },
     };
 
     ctx.png = png_create_write_struct(
@@ -544,7 +542,7 @@ static struct image image_decode_jpeg(const void *data, size_t len)
         goto out;
     }
 
-    image_jpeg_read_dpi(tj, &img.dpi_x, &img.dpi_y);
+    image_jpeg_read_dpi(tj, &img.dpi.x, &img.dpi.y);
 
 out:
     tj3Destroy(tj);
@@ -643,8 +641,8 @@ struct image_buf image_encode(const struct image *img, struct image_opts opts)
     }
 
     enum image_format fmt = opts.format ? opts.format : image_format_png;
-    uint32_t dpi_x = opts.dpi ? opts.dpi : img->dpi_x;
-    uint32_t dpi_y = opts.dpi ? opts.dpi : img->dpi_y;
+    uint32_t dpi_x = opts.dpi ? opts.dpi : img->dpi.x;
+    uint32_t dpi_y = opts.dpi ? opts.dpi : img->dpi.y;
     if (dpi_x && !dpi_y) dpi_y = dpi_x;
     if (dpi_y && !dpi_x) dpi_x = dpi_y;
 

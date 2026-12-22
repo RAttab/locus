@@ -50,12 +50,10 @@ struct assets_pack_rec
     struct assets_str_ref author;
     struct assets_str_ref version;
     struct assets_str_ref disk_path;
-    float color_min_redness;
-    float color_red_tolerance;
-    float color_min_saturation;
+    struct { float min_redness, red_tolerance, min_saturation; } color;
     uint32_t root_ix;
     uint32_t entry_count;
-    uint8_t color_enabled;
+    uint8_t has_color;
     uint8_t is_pack_file;
     locus_pad(2);
 };
@@ -67,7 +65,7 @@ struct assets_source_stamp
     uint64_t size;
     int64_t mtime;
     uint32_t pack_ix;
-    uint32_t entry_start, entry_count;
+    struct { uint32_t start, count; } entries;
     uint8_t is_pack_file;
     locus_pad(3);
 };
@@ -80,11 +78,10 @@ struct assets_entry_rec
     struct assets_str_ref name;     // Display stem
     struct assets_str_ref rel_path; // Pack/root-relative path
     struct assets_str_ref disk_path;
-    uint64_t pck_off, pck_size;     // 0 when loose file
+    struct { uint64_t off, size; } pck; // 0 when loose file
     uint32_t pack_ix;
     uint32_t w, h;
-    uint32_t tag_off, tag_len;
-    uint32_t link_off, link_len;
+    struct { uint32_t off, len; } tags, links;
     enum asset_kind kind;
     enum asset_flags flags;
     locus_pad(2);
@@ -114,14 +111,18 @@ struct assets_catalog
 
     // Runtime acceleration indexes & overlays (in-memory only)
     struct htable by_id;                  // asset_id -> entry_ix + 1
-    struct htable pack_by_id;             // pack_id str_hash -> pack_ix + 1
-    struct htable tag_by_name;            // lowercase tag str_hash -> tag_ix + 1
-    struct {
+    struct
+    {
+        struct htable by_id;              // pack_id str_hash -> pack_ix + 1
+        struct bits disabled;             // Overlaid from assets.cfg (no mmap writes)
+        bool has_dups;                    // True when multiple packs share a pack_id or hash
+    } pack_idx;
+    struct
+    {
+        struct htable by_name;            // lowercase tag str_hash -> tag_ix + 1
         arr(struct assets_range) ranges;  // tag_ix -> range in postings
         arr(uint32_t) postings;           // entry indices per tag
-    } tag_index;                          // Inverted CSR index
-    struct bits pack_disabled;            // Overlaid from assets.cfg (no mmap writes)
-    bool has_dup_packs;                   // True when multiple packs share a pack_id or hash
+    } tag_idx;                            // Inverted CSR index
 };
 
 // Mutable builder used during scanning before emitting a binary assets.idx image
@@ -172,14 +173,14 @@ void assets_catalog_apply_cfg(struct assets_catalog *, const struct assets_cfg *
 [[nodiscard]] static inline bool assets_catalog_pack_disabled(
         const struct assets_catalog *cat, uint32_t pix)
 {
-    return cat && bits_has(&cat->pack_disabled, pix);
+    return cat && bits_has(&cat->pack_idx.disabled, pix);
 }
 
 [[nodiscard]] static inline struct str assets_catalog_entry_tag(
         const struct assets_catalog *cat, const struct assets_entry_rec *e, uint32_t ix)
 {
-    assert(cat && e && ix < e->tag_len);
-    return assets_catalog_str(cat, cat->tags.v[cat->asset_tags.v[e->tag_off + ix]]);
+    assert(cat && e && ix < e->tags.len);
+    return assets_catalog_str(cat, cat->tags.v[cat->asset_tags.v[e->tags.off + ix]]);
 }
 
 [[nodiscard]] const struct assets_entry_rec *assets_catalog_find(

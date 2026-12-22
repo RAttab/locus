@@ -20,8 +20,8 @@ static struct image_buf scan_test_encode_img(
 static bool scan_test_has_tag(
         const struct assets_catalog *cat, const struct assets_entry_rec *e, struct str tag)
 {
-    for (uint32_t i = 0; i < e->tag_len; ++i) {
-        struct str t = assets_catalog_str(cat, cat->tags.v[cat->asset_tags.v[e->tag_off + i]]);
+    for (uint32_t i = 0; i < e->tags.len; ++i) {
+        struct str t = assets_catalog_str(cat, cat->tags.v[cat->asset_tags.v[e->tags.off + i]]);
         if (str_eq_ci(t, tag)) return true;
     }
     return false;
@@ -31,8 +31,8 @@ static bool scan_test_has_link(
         const struct assets_catalog *cat, const struct assets_entry_rec *e,
         asset_id target, enum asset_link_kind kind)
 {
-    for (uint32_t i = 0; i < e->link_len; ++i) {
-        const struct assets_link *l = &cat->links.v[e->link_off + i];
+    for (uint32_t i = 0; i < e->links.len; ++i) {
+        const struct assets_link *l = &cat->links.v[e->links.off + i];
         if (l->target == target && l->kind == kind) return true;
     }
     return false;
@@ -209,10 +209,10 @@ static void t_scan_packs_and_links(void)
     expect(str_eq(assets_catalog_str(&cat, cat.packs.v[pix_a].name), str_lit("Alpha Essentials")));
     expect(str_eq(assets_catalog_str(&cat, cat.packs.v[pix_a].author), str_lit("Cartographer")));
     expect(str_eq(assets_catalog_str(&cat, cat.packs.v[pix_a].version), str_lit("2.1")));
-    expect_eq(cat.packs.v[pix_a].color_enabled, 1U);
-    expect_near(cat.packs.v[pix_a].color_min_redness, 0.3f, 1e-4f);
-    expect_near(cat.packs.v[pix_a].color_red_tolerance, 0.15f, 1e-4f);
-    expect_near(cat.packs.v[pix_a].color_min_saturation, 0.25f, 1e-4f);
+    expect_eq(cat.packs.v[pix_a].has_color, 1U);
+    expect_near(cat.packs.v[pix_a].color.min_redness, 0.3f, 1e-4f);
+    expect_near(cat.packs.v[pix_a].color.red_tolerance, 0.15f, 1e-4f);
+    expect_near(cat.packs.v[pix_a].color.min_saturation, 0.25f, 1e-4f);
 
     // Ignored / skipped entries must be absent
     expect_null(assets_catalog_find(&cat, assets_uri_id(str_lit("dd:alpha_pack/preview.png"))));
@@ -258,7 +258,7 @@ static void t_scan_packs_and_links(void)
     const struct assets_entry_rec *chair =
             assets_catalog_find(&cat, assets_uri_id(str_lit("dd:alpha_pack/textures/objects/chair.png")));
     require_not_null(chair);
-    expect_eq(chair->tag_len, 2U);
+    expect_eq(chair->tags.len, 2U);
     expect(scan_test_has_tag(&cat, chair, str_lit("furniture")));
     expect(scan_test_has_tag(&cat, chair, str_lit("tavern")));
 
@@ -276,7 +276,7 @@ static void t_scan_packs_and_links(void)
     const struct assets_entry_rec *top_brick =
             assets_catalog_find(&cat, assets_uri_id(str_lit("dd:alpha_pack/textures/walls/brick_wall.png")));
     require_not_null(top_brick);
-    expect_eq(top_brick->link_len, 0U); // sub/brick_wall_end matched sub/brick_wall only
+    expect_eq(top_brick->links.len, 0U); // sub/brick_wall_end matched sub/brick_wall only
 
     scan_check_bilink(test_loc_here(), &cat,
             str_lit("dd:alpha_pack/textures/caves/ice_floor.png"),
@@ -287,7 +287,7 @@ static void t_scan_packs_and_links(void)
     const struct assets_entry_rec *lava_floor =
             assets_catalog_find(&cat, assets_uri_id(str_lit("dd:alpha_pack/textures/caves/lava/floor.png")));
     require_not_null(lava_floor);
-    expect_eq(lava_floor->link_len, 1U); // Did NOT link to crypt/wall.png
+    expect_eq(lava_floor->links.len, 1U); // Did NOT link to crypt/wall.png
 
     scan_check_bilink(test_loc_here(), &cat,
             str_lit("dd:alpha_pack/textures/materials/marble.png"),
@@ -304,9 +304,9 @@ static void t_scan_packs_and_links(void)
     const struct assets_entry_rec *b_mat =
             assets_catalog_find(&cat, assets_uri_id(str_lit("dd:beta_stem/textures/materials/marble_border.png")));
     require(b_wall && b_cave && b_mat);
-    expect_eq(b_wall->link_len, 0U);
-    expect_eq(b_cave->link_len, 0U);
-    expect_eq(b_mat->link_len, 0U);
+    expect_eq(b_wall->links.len, 0U);
+    expect_eq(b_cave->links.len, 0U);
+    expect_eq(b_mat->links.len, 0U);
 }
 
 
@@ -391,7 +391,7 @@ static void t_scan_loose_and_incremental(void)
     const struct assets_entry_rec *barrel =
             assets_catalog_find(&cat1, assets_uri_id(str_lit("fs:default/furniture/tavern/barrel.png")));
     require_not_null(barrel);
-    expect_eq(barrel->tag_len, 2U);
+    expect_eq(barrel->tags.len, 2U);
     expect(scan_test_has_tag(&cat1, barrel, str_lit("furniture")));
     expect(scan_test_has_tag(&cat1, barrel, str_lit("tavern")));
 
@@ -490,7 +490,7 @@ static void t_scan_tag_sets_pool_growth(void)
     const struct assets_entry_rec *relic = assets_catalog_find(
             &cat, assets_uri_id(str_lit("dd:pool_pack/textures/objects/relic.png")));
     require_not_null(relic);
-    expect_eq(relic->tag_len, 5U);
+    expect_eq(relic->tags.len, 5U);
     expect(scan_test_has_tag(&cat, relic, str_lit("set_key_alpha_00")));
     expect(scan_test_has_tag(&cat, relic, str_lit("set_key_alpha_07")));
     expect(scan_test_has_tag(&cat, relic, str_lit("set_key_beta_15")));
@@ -683,9 +683,9 @@ static void t_scan_wall_end_suffix_link(void)
     require_not_null(wall_e);
     require_not_null(end_e);
     expect_ne(end_e->flags & asset_flag_wall_end, 0U);
-    expect_eq(wall_e->link_len, 1U);
-    expect_eq(cat.links.v[wall_e->link_off].kind, asset_link_wall_end);
-    expect_eq(cat.links.v[wall_e->link_off].target, end_id);
+    expect_eq(wall_e->links.len, 1U);
+    expect_eq(cat.links.v[wall_e->links.off].kind, asset_link_wall_end);
+    expect_eq(cat.links.v[wall_e->links.off].target, end_id);
 }
 
 

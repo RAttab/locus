@@ -96,7 +96,7 @@ static void editor_sync_active_tool(struct editor *ed)
     if (ed->active_tool == next) return;
 
     struct editor_tool_slot *old_slot = editor_active_slot(ed);
-    if (ed->tool_entered && old_slot->ops && old_slot->ops->exit)
+    if (ed->tool.entered && old_slot->ops && old_slot->ops->exit)
         old_slot->ops->exit(old_slot->state);
     if (old_slot->ops && old_slot->ops->set_inspect)
         old_slot->ops->set_inspect(old_slot->state, nullptr, 0);
@@ -110,7 +110,7 @@ static void editor_sync_active_tool(struct editor *ed)
     struct editor_tool_slot *new_slot = editor_active_slot(ed);
     if (new_slot->ops && new_slot->ops->set_inspect)
         new_slot->ops->set_inspect(new_slot->state, nullptr, 0);
-    if (ed->tool_entered && new_slot->ops && new_slot->ops->enter)
+    if (ed->tool.entered && new_slot->ops && new_slot->ops->enter)
         new_slot->ops->enter(new_slot->state);
 }
 
@@ -122,10 +122,10 @@ static void editor_sync_active_tool(struct editor *ed)
 static void editor_view_free(void *state)
 {
     struct editor *ed = state;
-    if (ed->tool_entered) {
+    if (ed->tool.entered) {
         struct editor_tool_slot *slot = editor_active_slot(ed);
         if (slot->ops && slot->ops->exit) slot->ops->exit(slot->state);
-        ed->tool_entered = false;
+        ed->tool.entered = false;
     }
     if (editor_active == ed) {
         editor_set_curve_edit_entity(map_id_nil);
@@ -147,8 +147,8 @@ static void editor_view_show(void *state)
     editor_set_curve_edit_entity(map_id_nil);
     ed->preview_wall_id = map_id_nil;
     editor_sync_active_tool(ed);
-    if (!ed->tool_entered) {
-        ed->tool_entered = true;
+    if (!ed->tool.entered) {
+        ed->tool.entered = true;
         struct editor_tool_slot *slot = editor_active_slot(ed);
         if (slot->ops && slot->ops->enter) slot->ops->enter(slot->state);
     }
@@ -163,10 +163,10 @@ static void editor_view_hide(void *state)
     ed->short_right_click = false;
     editor_set_curve_edit_entity(map_id_nil);
     ed->preview_wall_id = map_id_nil;
-    if (ed->tool_entered) {
+    if (ed->tool.entered) {
         struct editor_tool_slot *slot = editor_active_slot(ed);
         if (slot->ops && slot->ops->exit) slot->ops->exit(slot->state);
-        ed->tool_entered = false;
+        ed->tool.entered = false;
     }
 }
 
@@ -243,7 +243,7 @@ static struct editor *editor_alloc(void)
     ed->refs = 2;
     ed->active_tool = session_tool();
     for (size_t i = 0; i < session_tool_len; ++i)
-        ed->tool_nodes[i] = ui_node_nil;
+        ed->tool.nodes[i] = ui_node_nil;
 
     for (enum session_tool t = 0; t < session_tool_len; ++t) {
         const struct editor_tool_ops *ops = editor_ops_for(t);
@@ -320,11 +320,11 @@ void editor_set_tool_ops(enum session_tool tool, const struct editor_tool_ops *o
     struct editor_tool_slot *slot = &ed->tools[tool];
     const struct editor_tool_ops *next_ops = editor_ops_for(tool);
 
-    if (ed->tool_entered && ed->active_tool == tool && slot->ops && slot->ops->exit)
+    if (ed->tool.entered && ed->active_tool == tool && slot->ops && slot->ops->exit)
         slot->ops->exit(slot->state);
 
-    if (ed->tool_panel && ed->tool_nodes[tool] != ui_node_nil)
-        ui_layout_set_sublayout(&ed->tool_panel->layout, ed->tool_nodes[tool], nullptr);
+    if (ed->tool.panel && ed->tool.nodes[tool] != ui_node_nil)
+        ui_layout_set_sublayout(&ed->tool.panel->layout, ed->tool.nodes[tool], nullptr);
 
     if (slot->ops && slot->ops->free && slot->state)
         slot->ops->free(slot->state);
@@ -335,7 +335,7 @@ void editor_set_tool_ops(enum session_tool tool, const struct editor_tool_ops *o
 
     if (next_ops->sync)
         next_ops->sync(slot->state, session_topic_all | chrome_topic_cmds);
-    if (ed->tool_entered && ed->active_tool == tool && next_ops->enter)
+    if (ed->tool.entered && ed->active_tool == tool && next_ops->enter)
         next_ops->enter(slot->state);
 }
 
@@ -689,9 +689,7 @@ bool editor_find_wall_snap(
         const struct map *m,
         struct pt world,
         double rad_world,
-        map_id *out_wall_id,
-        uint32_t *opt_ring_id,
-        struct map_curve_sample *out_smp)
+        struct editor_wall_snap *out)
 {
     if (!m || !pt_finite(world) || !f64_is_pos(rad_world)) return false;
     const struct map_level *lvl = map_active_level_c(m);
@@ -706,9 +704,13 @@ bool editor_find_wall_snap(
     (void) bvh_query_radius(&lvl->spatial, world, rad_world, editor_wall_snap_visit, &ctx);
     if (!ctx.found) return false;
 
-    if (out_wall_id) *out_wall_id = ctx.wall_id;
-    if (opt_ring_id) *opt_ring_id = ctx.ring_id;
-    if (out_smp)     *out_smp = ctx.smp;
+    if (out) {
+        *out = (struct editor_wall_snap) {
+            .wall_id = ctx.wall_id,
+            .ring_id = ctx.ring_id,
+            .smp = ctx.smp,
+        };
+    }
     return true;
 }
 

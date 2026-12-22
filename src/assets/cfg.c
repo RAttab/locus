@@ -169,7 +169,7 @@ static bool assets_cfg_read_kind(
 {
     locus_cleanup(strbuf_free) struct strbuf scratch = {0};
     struct str kind_str = {0};
-    if (!reader_sym_or_str(in, &kind_str, &scratch) || !reader_close(in))
+    if (!reader_sym_or_str(in, &scratch, &kind_str) || !reader_close(in))
         return false;
 
     enum asset_kind kind = asset_kind_parse(kind_str);
@@ -461,9 +461,9 @@ void assets_cfg_free(struct assets_cfg *cfg)
 
     htable_free(&cfg->user_tags.map);
     assets_ui_cfg_free(&cfg->ui);
-    for (size_t i = 0; i < cfg->ui_profiles.len; ++i)
-        assets_ui_profile_free(&cfg->ui_profiles.v[i]);
-    arr_free(&cfg->ui_profiles);
+    for (size_t i = 0; i < cfg->profiles.len; ++i)
+        assets_ui_profile_free(&cfg->profiles.v[i]);
+    arr_free(&cfg->profiles);
     *cfg = (struct assets_cfg) {0};
 }
 
@@ -614,9 +614,9 @@ const struct assets_ui_cfg *assets_cfg_ui_for(
 {
     assert(cfg);
     if (!context.len) return &cfg->ui;
-    for (size_t i = 0; i < cfg->ui_profiles.len; ++i) {
-        if (str_eq(strbuf_str(&cfg->ui_profiles.v[i].context), context))
-            return &cfg->ui_profiles.v[i].ui;
+    for (size_t i = 0; i < cfg->profiles.len; ++i) {
+        if (str_eq(strbuf_str(&cfg->profiles.v[i].context), context))
+            return &cfg->profiles.v[i].ui;
     }
     return nullptr;
 }
@@ -631,14 +631,14 @@ void assets_cfg_set_ui_for(
     }
     assert(!str_has_char(context, '\0'));
 
-    for (size_t i = 0; i < cfg->ui_profiles.len; ++i) {
-        if (str_eq(strbuf_str(&cfg->ui_profiles.v[i].context), context)) {
-            assets_ui_cfg_copy(&cfg->ui_profiles.v[i].ui, ui);
+    for (size_t i = 0; i < cfg->profiles.len; ++i) {
+        if (str_eq(strbuf_str(&cfg->profiles.v[i].context), context)) {
+            assets_ui_cfg_copy(&cfg->profiles.v[i].ui, ui);
             return;
         }
     }
 
     struct assets_ui_profile entry = { .context = strbuf_from(context) };
     assets_ui_cfg_copy(&entry.ui, ui);
-    arr_push(&cfg->ui_profiles, entry);
+    arr_push(&cfg->profiles, entry);
 }

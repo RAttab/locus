@@ -78,8 +78,11 @@ struct tokenizer
     bool ok;
     bool comments;
 
-    token_err_fn err_fn;
-    void *err_ctx;
+    struct
+    {
+        token_err_fn fn;
+        void *ctx;
+    } err;
 };
 
 void token_init(struct tokenizer *, const char *name, const char *src, size_t len);

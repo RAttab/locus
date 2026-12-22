@@ -44,7 +44,12 @@ struct ui_file_dialog
     const struct ui_file_dialog_style *s;
     enum ui_file_mode mode;
     bool show_hidden;
-    enum ui_dialog_res result;
+
+    struct
+    {
+        enum ui_dialog_res code;
+        struct strbuf path;
+    } result;
 
     struct ui_button up, new_dir, ok, cancel;
     struct ui_input path, filename;
@@ -82,7 +87,6 @@ struct ui_file_dialog
 
     struct strbuf init_dir;
     struct strbuf cwd;
-    struct strbuf result_path;
     struct strbuf pending_path;
 
     dir_entry_arr entries;

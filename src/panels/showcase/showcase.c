@@ -237,7 +237,7 @@ static void panels_showcase_event_inspector(struct panels_showcase *sc)
         else ui_progress_set(&sc->ui.progress, 0.64f);
     }
 
-    if (ui_link_event(&sc->ui.reset_link)) {
+    if (ui_link_event(&sc->ui.link_reset)) {
         sc->clicks = 0;
         panels_showcase_update(sc);
         chrome_log(st_info, "showcase reset");

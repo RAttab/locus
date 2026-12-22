@@ -49,7 +49,7 @@ struct panels_prefs
         enum map_preset_id builtin_id;
     } sel_preset, def_preset;
 
-    size_t sel_ix;
+    size_t layer_ix;
     bool valid;
     const char *save_err;
 

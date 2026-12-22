@@ -178,7 +178,7 @@ struct map_area_portal_remap
 {
     map_id portal_id;
     bool detached;
-    struct { uint32_t ring, seg_ix; double seg_t; } host;
+    struct { uint32_t ring; struct map_seg_pos seg; } host;
     struct { struct pt pos; double angle; } detach;
 };
 typedef arr(struct map_area_portal_remap) map_area_portal_remap_arr;
@@ -194,8 +194,7 @@ struct map_area_bake_portal
 {
     map_id portal_id;
     uint32_t wall_ix;
-    uint32_t seg_ix;
-    double seg_t;
+    struct map_seg_pos seg;
 };
 typedef arr(struct map_area_bake_portal) map_area_bake_portal_arr;
 

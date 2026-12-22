@@ -416,7 +416,7 @@ bool map_resolve_portal_host(
     enum map_kind hk = map_id_kind(ptl->host.id);
     if (hk == map_kind_wall) {
         const struct map_wall *w = map_wall_get_c(m, ptl->host.id);
-        if (!w || ptl->host.seg_ix >= map_curve_seg_count(&w->curve)) return false;
+        if (!w || ptl->host.seg.ix >= map_curve_seg_count(&w->curve)) return false;
         *out_host = w;
         return true;
     }
@@ -426,7 +426,7 @@ bool map_resolve_portal_host(
         if (!op || op->kind != map_area_op_wall) return false;
         if (!map_area_op_targets_ring(op, ptl->host.ring)) return false;
         const struct map_area_ring *ring = map_area_ring_find_c(area, ptl->host.ring);
-        if (!ring || ptl->host.seg_ix >= map_curve_seg_count(&ring->curve)) return false;
+        if (!ring || ptl->host.seg.ix >= map_curve_seg_count(&ring->curve)) return false;
         *out_tmp = map_area_op_wall_view(op, ring);
         *out_host = out_tmp;
         return true;

@@ -13,7 +13,7 @@ static void t_list_add_and_clear(void)
 
     struct ui_list list = ui_list();
     expect(list.w.tabbable);
-    expect_eq(list.row_h, ui_st.list.row_h);
+    expect_eq(list.row_h, ui_st.list.row.h);
 
     strbuf_set_cstr(ui_list_add(&list, 10), "alpha");
     strbuf_set_cstr(ui_list_add_opts(&list, 20,
@@ -21,8 +21,8 @@ static void t_list_add_and_clear(void)
             "beta");
     expect_eq(list.entries.len, 2);
     expect_eq(list.selected, 0);
-    expect_eq(list.entries.v[1].icon, icon_folder);
-    expect_eq(list.entries.v[1].icon_right.id, icon_eye);
+    expect_eq(list.entries.v[1].icon.left, icon_folder);
+    expect_eq(list.entries.v[1].icon.right.id, icon_eye);
 
     size_t old_cap = list.entries.cap;
     const char *old_buf = list.entries.v[0].str.str;
@@ -35,7 +35,7 @@ static void t_list_add_and_clear(void)
     strbuf_set_cstr(reused, "gamma");
     expect_eq(reused->str, old_buf);
     expect_eq(list.entries.len, 1);
-    expect_eq(list.entries.v[0].icon, icon_nil);
+    expect_eq(list.entries.v[0].icon.left, icon_nil);
 
     ui_list_free(&list);
     expect_null(list.entries.v);
@@ -195,16 +195,16 @@ static void t_list_set_icon_preserves_scroll(void)
     require(expect_gt(off_before, 0));
 
     ui_list_set_icon(&list, 10, icon_check);
-    expect_eq(list.entries.v[9].icon, icon_check);
+    expect_eq(list.entries.v[9].icon.left, icon_check);
     expect_eq(list.scroll.y.off, off_before);
 
     ui_list_set_icon(&list, 10, icon_nil);
-    expect_eq(list.entries.v[9].icon, icon_nil);
+    expect_eq(list.entries.v[9].icon.left, icon_nil);
     expect_eq(list.scroll.y.off, off_before);
 
     ui_list_set_icon_right(&list, 10, icon_star, true);
-    expect_eq(list.entries.v[9].icon_right.id, icon_star);
-    expect(list.entries.v[9].icon_right.accent);
+    expect_eq(list.entries.v[9].icon.right.id, icon_star);
+    expect(list.entries.v[9].icon.right.accent);
     expect_eq(list.scroll.y.off, off_before);
 
     // Clicking the right-icon slot reports icon_right_id without triggering normal click.

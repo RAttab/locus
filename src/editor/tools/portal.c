@@ -411,25 +411,22 @@ static void portal_tool_canvas_event(void *ctx, struct rect area)
     bool try_wall = ptl->snap_to_walls && !ev_mods_has(ev_mods(), ev_mods_alt);
     double r = (ppc > 0.0) ? locus_max(18.0 / ppc, 0.5) : 0.5;
 
-    map_id wall_id = map_id_nil;
-    uint32_t ring_id = 0;
-    struct map_curve_sample smp = {0};
-    bool snapped = try_wall && editor_find_wall_snap(m, wp, r, &wall_id, &ring_id, &smp);
+    struct editor_wall_snap snap = {0};
+    bool snapped = try_wall && editor_find_wall_snap(m, wp, r, &snap);
 
     map_portal_free(&ptl->preview);
     ptl->preview = map_portal_clone(&ptl->defaults);
     ptl->has_hover = true;
     if (snapped) {
-        ptl->preview.host.id = wall_id;
-        ptl->preview.host.ring = ring_id;
-        ptl->preview.host.seg_ix = smp.seg_ix;
-        ptl->preview.host.seg_t = smp.seg_t;
+        ptl->preview.host.id = snap.wall_id;
+        ptl->preview.host.ring = snap.ring_id;
+        ptl->preview.host.seg = snap.smp.seg;
     }
     else {
         ptl->preview.pos = editor_effective_snap() ? map_grid_snap(&m->grid, wp) : wp;
     }
     editor_set_portal_preview_wall(
-            (snapped && ptl->preview.cut.enabled) ? wall_id : map_id_nil);
+            (snapped && ptl->preview.cut.enabled) ? snap.wall_id : map_id_nil);
 
     portal_tool_handle_wheel(ptl, snapped);
 
@@ -443,7 +440,7 @@ static void portal_tool_canvas_event(void *ctx, struct rect area)
             if (!map_resolve_portal_host(m, &ptl->preview, &host_tmp, &host)) return;
             map_curve_flat_free(&ptl->drag.flat);
             if (!map_curve_flatten(&host->curve, editor_curve_tol(ppc), &ptl->drag.flat) ||
-                !map_curve_seg_to_arc(&ptl->drag.flat, smp.seg_ix, smp.seg_t, &ptl->drag.arc_s))
+                !map_curve_seg_to_arc(&ptl->drag.flat, snap.smp.seg.ix, snap.smp.seg.t, &ptl->drag.arc_s))
             {
                 map_curve_flat_free(&ptl->drag.flat);
                 return;
@@ -660,9 +657,8 @@ const struct editor_tool_ops editor_portal_tool_ops = {
     .exit          = portal_tool_exit,
     .layout        = portal_tool_layout,
     .sync          = portal_tool_sync,
-    .panel_event   = portal_tool_panel_event,
-    .canvas_event  = portal_tool_canvas_event,
-    .canvas_render = portal_tool_canvas_render,
+    .panel  = { .event = portal_tool_panel_event },
+    .canvas = { .event = portal_tool_canvas_event, .render = portal_tool_canvas_render },
     .cancel_drag   = portal_tool_cancel_drag,
     .set_inspect   = portal_tool_set_inspect,
 };

@@ -42,8 +42,8 @@ struct reader
 [[nodiscard]] bool reader_bool(struct reader *, bool *out);
 [[nodiscard]] bool reader_sym(struct reader *, struct str *out);
 [[nodiscard]] bool reader_str(struct reader *, struct strbuf *out);
-[[nodiscard]] bool reader_str_view(struct reader *, struct str *out, struct strbuf *scratch);
-[[nodiscard]] bool reader_sym_or_str(struct reader *, struct str *out, struct strbuf *scratch);
+[[nodiscard]] bool reader_str_view(struct reader *, struct strbuf *scratch, struct str *out);
+[[nodiscard]] bool reader_sym_or_str(struct reader *, struct strbuf *scratch, struct str *out);
 
 [[nodiscard]] bool reader_expect(struct reader *, const char *key);
 [[nodiscard]] bool reader_expect_str(struct reader *, struct str key);

@@ -41,8 +41,8 @@ static struct map_curve_sample map_curve_sample_edge(
         .pos = pos,
         .tan = tan,
         .arc_s = arc_s,
-        .seg_ix = f->edge.seg.v[edge_ix],
-        .seg_t = f->edge.t0.v[edge_ix] +
+        .seg.ix = f->edge.seg.v[edge_ix],
+        .seg.t = f->edge.t0.v[edge_ix] +
             frac * (f->edge.t1.v[edge_ix] - f->edge.t0.v[edge_ix]),
     };
 }

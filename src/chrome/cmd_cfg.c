@@ -227,10 +227,10 @@ static bool chrome_cmd_cfg_chord_tok(
 }
 
 static bool chrome_cmd_cfg_parse_chord(
-        struct reader *in, struct str name, struct ui_shortcut *out, bool *valid_out)
+        struct reader *in, struct str name, struct ui_shortcut *out, bool *out_valid)
 {
     *out = ui_shortcut_nil();
-    *valid_out = false;
+    *out_valid = false;
 
     enum ev_mods mods = ev_mods_nil;
     uint16_t key = 0;
@@ -238,7 +238,7 @@ static bool chrome_cmd_cfg_parse_chord(
 
     while (reader_more(in)) {
         struct str tok = {0};
-        if (!reader_sym_or_str(in, &tok, &scratch)) return false;
+        if (!reader_sym_or_str(in, &scratch, &tok)) return false;
         if (!chrome_cmd_cfg_chord_tok(tok, name, &mods, &key))
             return reader_skip_rest(in) && reader_close(in);
     }
@@ -255,7 +255,7 @@ static bool chrome_cmd_cfg_parse_chord(
         return true;
     }
 
-    *valid_out = true;
+    *out_valid = true;
     return true;
 }
 
@@ -272,7 +272,7 @@ static bool chrome_cmd_cfg_read_name(
 
     locus_cleanup(strbuf_free) struct strbuf scratch = {0};
     struct str name = {0};
-    if (!reader_sym_or_str(in, &name, &scratch)) return false;
+    if (!reader_sym_or_str(in, &scratch, &name)) return false;
 
     if (!name.len || name.len >= ui_cmd_str_max || str_has_char(name, '\0')) {
         chrome_log(st_warn, "invalid command name in (%s)", op);

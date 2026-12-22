@@ -440,7 +440,7 @@ static void ui_tabs_render_nav(
     ui_widget_render_icon(
             l + 2, icon, icon_style_outline, rect,
             rect.x + (rect.w - icon_sz) / 2, icon_sz,
-            hover ? ui->s->fg_active : ui->s->fg);
+            hover ? ui->s->fg.active : ui->s->fg.base);
 }
 
 static void ui_tabs_render_tab(
@@ -461,8 +461,8 @@ static void ui_tabs_render_tab(
 
     struct font_spec font = selected ? ui->s->bold : ui->s->font;
     struct rgba fg = selected
-        ? ui->s->fg_active
-        : (!rgba_is_nil(tab->fg) ? tab->fg : (tab_hover ? ui->s->fg_active : ui->s->fg));
+        ? ui->s->fg.active
+        : (!rgba_is_nil(tab->fg) ? tab->fg : (tab_hover ? ui->s->fg.active : ui->s->fg.base));
 
     if (tab->str.len) {
         unit avail_w = locus_max(
@@ -479,7 +479,7 @@ static void ui_tabs_render_tab(
             ui_widget_render_icon(
                     l + 2, icon_close, icon_style_outline, rect,
                     close_r.x, close_r.w,
-                    close_hover ? ui->s->fg_active : ui->s->fg);
+                    close_hover ? ui->s->fg.active : ui->s->fg.base);
         }
     }
 

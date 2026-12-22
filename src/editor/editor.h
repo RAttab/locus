@@ -19,11 +19,17 @@ struct editor_tool_ops
     void (*exit)(void *tool);
     struct ui_layout_tree *(*layout)(void *tool);
     void (*sync)(void *tool, uint32_t dirty);
-    void (*panel_event)(void *tool);
-    struct rect (*panel_elem)(void *tool, struct str elem);
-    void (*panel_elem_list)(void *tool, ui_id_arr *out);
-    void (*canvas_event)(void *tool, struct rect area);
-    void (*canvas_render)(void *tool, render_layer base, struct rect area);
+    struct
+    {
+        void (*event)(void *tool);
+        struct rect (*elem)(void *tool, struct str elem);
+        void (*elem_list)(void *tool, ui_id_arr *out);
+    } panel;
+    struct
+    {
+        void (*event)(void *tool, struct rect area);
+        void (*render)(void *tool, render_layer base, struct rect area);
+    } canvas;
     void (*cancel_drag)(void *tool);
     // Implemented by Select: returns session_tool_{path,wall,portal} when Inspector shows
     // homogeneous editable entities, else session_tool_select.

@@ -43,8 +43,7 @@ struct gpu_light
     float pos_z_rs[4];
     float rad_core_k[4];
     float dir_spread_soft[4];
-    float col_center[4];
-    float col_edge[4];
+    struct { float center[4], edge[4]; } col;
     uint32_t wall_slice[4];
 };
 static_assert(sizeof(struct gpu_light) == 96);
@@ -129,8 +128,10 @@ struct render_light
         struct { GLint light_vp, world_rect, pad_rect, ao_params, wall_count, has_objs; } ao;
         struct
         {
-            GLint pass_mode, light_base, light_vp, world_rect, pad_rect, roof_rect;
-            GLint amb_out, amb_in, sun_col, sun_dir, sun_slice, flags, march_cfg;
+            GLint pass_mode, world_rect, pad_rect, roof_rect, flags, march_cfg;
+            struct { GLint base, vp; } light;
+            struct { GLint out, in; } amb;
+            struct { GLint col, dir, slice; } sun;
         } accum;
     } locs;
 };

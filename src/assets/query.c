@@ -110,7 +110,7 @@ static uint32_t query_score_tags(
         const struct assets_user_tag_cfg *utags, struct str needle)
 {
     uint32_t best = 0;
-    for (uint32_t k = 0; k < e->tag_len && best < 1200U; ++k)
+    for (uint32_t k = 0; k < e->tags.len && best < 1200U; ++k)
         best = query_score_tag_one(assets_catalog_entry_tag(cat, e, k), needle, best);
 
     if (!utags || best >= 1200U) return best;
@@ -190,7 +190,7 @@ static float query_best_tag_osa_sim(
         const struct query_tok *tok, float threshold)
 {
     float best = 0.0f;
-    for (uint32_t k = 0; k < e->tag_len; ++k) {
+    for (uint32_t k = 0; k < e->tags.len; ++k) {
         float s = query_word_osa_sim(
                 assets_catalog_entry_tag(cat, e, k), tok->val, tok->mask, threshold);
         if (s > best) best = s;
@@ -393,8 +393,8 @@ static bool query_collect_tag_candidates(
 {
     uint32_t tag_ix = assets_catalog_find_tag(cat, tag);
     if (tag_ix != UINT32_MAX) {
-        struct assets_range r = cat->tag_index.ranges.v[tag_ix];
-        if (r.len) arr_append(cand, &cat->tag_index.postings.v[r.off], r.len);
+        struct assets_range r = cat->tag_idx.ranges.v[tag_ix];
+        if (r.len) arr_append(cand, &cat->tag_idx.postings.v[r.off], r.len);
     }
 
     if (!cfg || !cfg->user_tags.list.len) return false;
@@ -451,7 +451,7 @@ static bool query_add_pack_bit(
         const struct assets_catalog *cat, struct str pack_id, struct bits *mask)
 {
     if (str_empty(pack_id)) return false;
-    if (cat->has_dup_packs) {
+    if (cat->pack_idx.has_dups) {
         for (uint32_t i = 0; i < cat->packs.len; ++i) {
             if (str_eq(assets_catalog_str(cat, cat->packs.v[i].pack_id), pack_id)
              && !assets_catalog_pack_disabled(cat, i))
@@ -575,7 +575,7 @@ void assets_catalog_matching_packs(
 
     for (size_t ix = bits_next(&seen, 0); ix < cat->packs.len; ix = bits_next(&seen, ix + 1U)) {
         struct str pid = assets_catalog_str(cat, cat->packs.v[ix].pack_id);
-        if (cat->has_dup_packs) (void) strbuf_arr_push_unique(out, pid, false);
+        if (cat->pack_idx.has_dups) (void) strbuf_arr_push_unique(out, pid, false);
         else arr_push(out, strbuf_from(pid));
     }
 }
@@ -598,8 +598,8 @@ void assets_catalog_matching_tags(
 
     for (size_t i = 0; i < hits.len; ++i) {
         const struct assets_entry_rec *e = &cat->entries.v[hits.v[i].ix];
-        for (uint32_t k = 0; k < e->tag_len; ++k)
-            bits_set(&seen, cat->asset_tags.v[e->tag_off + k]);
+        for (uint32_t k = 0; k < e->tags.len; ++k)
+            bits_set(&seen, cat->asset_tags.v[e->tags.off + k]);
 
         const struct assets_user_tag_cfg *utags = query_user_tags(cfg, e->id);
         if (!utags) continue;

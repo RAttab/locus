@@ -61,7 +61,7 @@ struct panels_showcase
         struct ui_label count;
         struct ui_progress progress;
         struct ui_button busy, menu_btn;
-        struct ui_link reset_link;
+        struct ui_link link_reset;
 
         struct ui_list list;
         struct ui_splitter split;
@@ -214,7 +214,7 @@ static void panels_showcase_init_inspector_ui(struct panels_showcase *sc)
     sc->ui.progress = ui_progress(.value = 0.64f, .id = "progress");
     sc->ui.busy = ui_button(.text = "Busy", .toggle = true, .id = "busy", .tooltip = "Toggle indeterminate progress");
     sc->ui.count = ui_label(.str = ui_str_v(panels_showcase_count_width), .variant = ui_label_mono, .id = "count");
-    sc->ui.reset_link = ui_link(.text = "Reset", .id = "reset_link", .tooltip = "Reset counter to zero");
+    sc->ui.link_reset = ui_link(.text = "Reset", .id = "reset_link", .tooltip = "Reset counter to zero");
     sc->ui.menu_btn = ui_button(.text = "Menu", .icon = icon_menu, .id = "menu_btn", .tooltip = "Open showcase context menu");
 }
 
@@ -305,7 +305,7 @@ static void panels_showcase_build_inspector(struct panels_showcase *sc)
                 ui_text("Clicks:", .variant = ui_label_muted);
                 ui_item(&sc->ui.count);
                 ui_spacer();
-                ui_item(&sc->ui.reset_link);
+                ui_item(&sc->ui.link_reset);
                 ui_item(&sc->ui.menu_btn);
             }
         }
