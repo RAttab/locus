@@ -42,33 +42,47 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Props — Objects, Groups, Prefabs & Text
+## Objects — Objects, Groups, Prefabs, Clipboard & Text
 
-- **`[design]` Objects, red-channel tinting, Prefabs & dynamic system fonts (`map`, `engine`, `assets`)**:
-  - Spec Object transforms/variation, Dungeondraft red-channel custom-color
-    recoloring (`asset_flag_colorable` + `custom_color_overrides`), in-map
-    Groups (`Ctrl+G`) and `~/.locus/prefabs/` stamped-copy Prefabs, and
-    dynamic lazy system font scanning in `engine/fonts`.
-- **`[neon]` Red-channel recoloring & `Object` (`O`) tool (`engine`, `map/object`, `editor`)**:
-  - Add optional red-channel hue-replacement shader path in `engine`, implement
-    `src/map/object.{h,c}` and `Object` tool (`Wheel`/`Shift+Wheel`/
-    `Alt+Wheel`, H/V flip, tinting, Placement Variation jitter, multi-asset
-    stamp cycling), and enable Area Scatter `Detach / Bake` into standalone
-    `map_object`s.
-- **`[neon]` Groups & cross-map Prefab library (`map/prefab`, `assets`, `panels/assets`)**:
-  - Implement `Ctrl+G`/`Ctrl+Shift+G` grouping and `~/.locus/prefabs/` save,
-    thumbnail, and stamp loading for mixed Objects/Lights/Paths/Text, exposed
-    via a `Prefabs` filter in `panels/assets` (`chrome_view_assets`).
-- **`[neon]` Dynamic system fonts & `Text` (`T`) tool (`engine/fonts`, `map/text`, `editor`)**:
-  - Grow `engine/fonts` face storage dynamically with lazy directory scanning
-    (`/usr/share/fonts`, `/usr/local/share/fonts`, `~/.local/share/fonts`,
-    `~/.fonts`), and implement `Text` authoring (world-space size, rotation,
-    alignment, color, SDF halo, optional box, non-print GM layer support).
-  - Add a visual stress-corpus capture script
-    (`test/chrome/captures/props_stress.cfg`, verified via `make visual`)
-    covering red-channel recoloring edge cases, extreme Object
-    scales/rotations/flips, grouped/prefab stamps, and rotated/multiline/haloed
-    Text at `1x` & `2x`.
+- **`[hydrogen]` Unify `Object` & `Select -> Items` nomenclature (`map`, `editor`, `chrome`, `docs`)**:
+  - Rename default height-class layers `Low/Mid/Tall Props` → `Low/Mid/Tall Objects`
+    (with `"Low Props"` fallback lookup in Area Scatter for existing user configs),
+    rename the `Select (V)` all-entities tree tab `Objects` → `Items` (`Search items...`,
+    `Focus Items Search`), and align `docs/` & `editor/tools/stub.c` copy to `Objects`.
+- **`[neon]` Base64 helper, red-channel recoloring shader & dynamic system fonts (`utils`, `engine`)**:
+  - Add `src/utils/b64.{h,c}` (RFC 4648 encode/decode), Dungeondraft red-channel
+    hue-replacement path in `quad_tex.frag` / `render_tex_recolor` (keeping `gpu_quad`
+    at 64 bytes), widen `enum font_face` to `uint16_t` with wyhash glyph cache keys,
+    add lazy pure-C system font discovery (`src/engine/fonts_sys.c`), and add
+    alignment-aware multiline `render_text` / `font_{cursor,hit_test}_aligned()` with
+    unit & headless GL tests.
+- **`[neon]` `map` Objects, Cross-Layer Nested Groups, Text, Z-Order, Bundle & Prefabs (`map`)**:
+  - Implement `src/map/{object,text,group,map_groups,bundle,prefab}.{h,c}`,
+    `map_area_bake_scatter()`, `map_layer_reorder_items()`, `custom_color` on Area
+    Scatter, full `map_validate()` / `map_hist_resize()` integration, and deterministic
+    + fuzz (`map_objects_fuzz`, `map_prefab_fuzz`) tests.
+- **`[neon]` `assets` Prefab indexing & `session` Objects/Groups/Text/Clipboard/Bake (`assets`, `session`)**:
+  - Add `asset_kind_prefab`, `src/assets/scan_prefab.c` (zero `map` dependency),
+    embedded base64 WebP thumb decode in `assets/cache.c`, `assets_db_delete_prefab()` /
+    `rescan_prefabs()`, `src/session/{objects,groups,text,clipboard}.c`, `Object` tool
+    stamp-set state, and Area Scatter `Bake` into a `map_group`, with unit tests.
+- **`[neon]` `Object` (`O`) tool & `panels/assets` Prefabs + `Ctrl+Click` stamp cycling (`panels`, `editor`, `chrome`)**:
+  - Implement `src/editor/tools/object.c` and `src/editor/render_objects.c` (click
+    stamp, drag aim/scale, `Wheel`/`Shift+Wheel`/`Alt+Wheel`, H/V flip, `tint` +
+    `custom_color`, Placement Variation jitter, `Ctrl+Click` stamp set, Prefab stamping),
+    wire colorable Scatter recoloring, and add `Prefab` filter + `Delete Prefab` in
+    `panels/assets`.
+- **`[neon]` `Select` (`V`) OBB gizmo, Group Edit, Prefab Save, Z-Order & Copy/Cut/Paste/Duplicate (`editor`, `chrome`)**:
+  - Implement `src/editor/tools/select_gizmo.c` (4-corner uniform scale + top rotation
+    stem for Objects/Groups/Text/freestanding Portals), `prefab_modal.c` (offscreen
+    `256×256` WebP thumb capture), Group Edit isolation (`editor.group_edit`), `Items`
+    tree `Groups` hierarchy, `Ctrl+G`/`Ctrl+Shift+G`, `]`/`[`/`Ctrl+]`/`Ctrl+[`, and
+    universal `Ctrl+C`/`X`/`V`/`D` clipboard across all entity kinds, with tests.
+- **`[neon]` `Text` (`T`) tool, inline on-canvas editing & visual stress corpus (`editor`, `chrome`)**:
+  - Implement `src/editor/tools/text.c` and `text_edit.c` (family/style pickers, size,
+    rotation, alignment, color, SDF halo, optional box, inline on-canvas typing/caret/
+    selection, subtle dashed frame on `!layer->printable` layers), plus
+    `test/chrome/captures/objects_stress.cfg` (`make visual` at `1x` & `2x`).
 
 ---
 
