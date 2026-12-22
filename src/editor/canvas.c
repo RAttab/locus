@@ -492,12 +492,16 @@ void editor_canvas_event(struct editor *ed)
     if (!ed->pan.active && !ed->ruler_drag.active && !session_ruler()) {
         if (editor_text_editing()) {
             enum chrome_view left_v = chrome_slot(chrome_slot_left);
-            if (ui_focus_is_text_input() || ui_overlay_has_modal() ||
+            const struct ui_widget *fw = ui_focus_element();
+            bool in_text_content = fw && fw->id && strcmp(fw->id, "text_content") == 0;
+            if (session_pick_active() ||
+                (ui_focus_is_text_input() && !in_text_content) ||
+                ui_overlay_has_modal() ||
                 (left_v != chrome_view_nil && left_v != chrome_view_tool))
             {
                 editor_text_edit_commit();
             }
-            else {
+            else if (!in_text_content) {
                 editor_text_edit_event(area);
             }
         }

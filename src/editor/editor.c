@@ -186,6 +186,8 @@ static void editor_view_sync(void *state, uint32_t dirty)
     }
     if (dirty & (session_topic_entities | session_topic_layers | session_topic_history))
         editor_text_edit_cancel_if_missing();
+    if ((dirty & session_topic_pick) && session_pick_active())
+        editor_text_edit_commit();
     bool tool_closed = chrome_slot(chrome_slot_left) != chrome_view_tool;
     uint32_t fwd = session_topic_tool | session_topic_assets | session_topic_selection;
     if (tool_closed) fwd |= session_topic_levels | session_topic_layers;
@@ -362,6 +364,19 @@ struct str editor_uri_basename(struct str uri)
             return str_drop_head(uri, i);
     }
     return uri;
+}
+
+struct str editor_utf8_prefix_cp(struct str s, size_t max_cps, bool *out_trunc)
+{
+    const char *it = s.str;
+    const char *end = s.str + s.len;
+    size_t n = 0;
+    while (it < end && n < max_cps) {
+        (void) str_utf8_decode(&it, end);
+        n++;
+    }
+    if (out_trunc) *out_trunc = (it < end);
+    return make_str(s.str, (size_t) (it - s.str));
 }
 
 void editor_populate_layer_dropdown(

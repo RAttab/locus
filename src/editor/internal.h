@@ -68,12 +68,12 @@ struct editor_text_edit
     bool active;
     map_id entity_id;
     bool is_new;
+    hist_id add_hist;
     struct strbuf buf;
     struct strbuf orig;
     size_t caret;
     size_t anchor;
     bool dragging;
-    uint64_t create_ckey;
     sys_ts blink_t0;
 };
 
@@ -195,6 +195,7 @@ struct editor_curve_edit
 
 struct rect editor_canvas_rect(void);
 double editor_px_per_cell(void);
+unit editor_clamp_screen_px(double v);
 struct pt editor_screen_to_world(struct pos);
 struct pos editor_world_to_screen(struct pt world);
 
@@ -291,6 +292,7 @@ void editor_populate_layer_dropdown(
         bool include_scopes, bool disable_locked);
 
 struct str editor_uri_basename(struct str uri);
+struct str editor_utf8_prefix_cp(struct str s, size_t max_cps, bool *out_trunc);
 struct str editor_resolve_asset_label(
         struct assets_db *db, const struct map_asset_ref *ref, asset_id *out_aid);
 bool editor_layer_unlocked_visible(const struct map *m, map_id layer_id, bool require_visible);
@@ -370,8 +372,13 @@ void editor_curve_limit_sync(
         struct editor_curve_limit *cache);
 struct editor_render_ctx;
 
+bool editor_ref_is_colorable(
+        struct assets_db *, const struct map_asset_ref *, struct assets_info *opt_out);
 struct render_tex_recolor editor_build_recolor(
         struct assets_db *, const struct map_asset_ref *, struct rgba custom_color);
+struct font_spec editor_text_font_spec(const struct map_text *, double ppc);
+void editor_text_measure_world(
+        const struct map_text *, struct str, double *out_w, double *out_h);
 void editor_render_object_one(
         const struct editor_render_ctx *, const struct map_object *, bool draw_hi);
 void editor_render_text_one(
@@ -433,6 +440,11 @@ struct editor_render_ctx
     bool use_proj_px;
 };
 
+static inline uint8_t editor_scale_alpha(uint8_t a, uint8_t mul)
+{
+    return (mul == 255) ? a : (uint8_t) (((uint32_t) a * (uint32_t) mul + 127U) / 255U);
+}
+
 struct editor_render_ctx editor_preview_render_ctx(render_layer base);
 struct pt editor_ctx_world_to_screen_pt(const struct editor_render_ctx *, struct pt world);
 struct rect editor_ctx_quad_rect(
@@ -440,7 +452,7 @@ struct rect editor_ctx_quad_rect(
 void editor_render_portal_ctx(
         const struct editor_render_ctx *, const struct map_portal *,
         const struct map_wall *opt_host, const struct map_curve_flat *opt_host_flat,
-        bool hi_entity);
+        bool hi_entity, uint8_t alpha_mul);
 void editor_draw_path_preview_ctx(
         const struct editor_render_ctx *, const struct map_path *, bool self_intersect_hi,
         struct map_curve_flat *opt_flat);

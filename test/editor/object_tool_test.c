@@ -242,8 +242,13 @@ static void t_editor_object_tool_workflow(void)
     expect_eq(set_len, 0U);
     expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.set_count"))));
 
-    // 6. Prefab stamping: Custom Color & Tint hidden, stamps a map_group with 2 objects.
+    // 6. Prefab -> Stamp Set -> Clear round-trip must reload prefab cleanly (no broken prefab: object),
+    //    and stamping prefab must hide Custom Color & Tint and produce a map_group with 2 objects.
     session_set_selected_asset(id_prefab);
+    engine_step();
+    session_stamp_set_set(pair, 2);
+    engine_step();
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "object.set_clear", ev_mods_nil);
     engine_step();
     expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.custom_color"))));
     expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.tint"))));

@@ -218,6 +218,45 @@ static void t_editor_select_filters_groups_tree_and_isolation(void)
     expect(!chrome_workspace_group_edit());
     expect(!ui_scope_is_active(chrome_scope_editor_group_edit));
 
+    // Group Inspector foc_group_name must clear when switching G1 -> non-group -> G2.
+    map_id g1_a = sel_test_add_obj(lvl->active_layer, 12.0, 10.0, "G1A", nullptr);
+    map_id g1_b = sel_test_add_obj(lvl->active_layer, 13.0, 10.0, "G1B", nullptr);
+    map_id g2_a = sel_test_add_obj(lvl->active_layer, 12.0, 12.0, "G2A", nullptr);
+    map_id g2_b = sel_test_add_obj(lvl->active_layer, 13.0, 12.0, "G2B", nullptr);
+    const map_id g1_ids[2] = { g1_a, g1_b };
+    const map_id g2_ids[2] = { g2_a, g2_b };
+    session_select_set(g1_ids, 2);
+    map_id g1_id = session_group_selection(str_lit("Group One"), map_id_nil);
+    session_select_set(g2_ids, 2);
+    map_id g2_id = session_group_selection(str_lit("Group Two"), map_id_nil);
+    require(g1_id != map_id_nil && g2_id != map_id_nil);
+
+    session_select_set(&g1_id, 1);
+    engine_step();
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.tab_inspector", ev_mods_nil);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.group_name", ev_mods_nil);
+    session_select_set(&o_free, 1);
+    engine_step();
+    session_select_set(&g2_id, 1);
+    engine_step();
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.group_name", ev_mods_nil);
+    editor_test_press_key('a', ev_mods_ctrl);
+    tools_test_type_str("Group Two Renamed");
+    editor_test_press_key(ev_key_return, ev_mods_nil);
+    expect_str_eq(strbuf_cstr(&map_group_get_c(m, g1_id)->name), "Group One");
+    expect_str_eq(strbuf_cstr(&map_group_get_c(m, g2_id)->name), "Group Two Renamed");
+
+    // Shift+double-click must NOT enter group or text edit mode.
+    session_select_clear();
+    engine_step();
+    struct pos g1_pos = editor_world_to_screen(make_pt(12.0, 10.0));
+    ev_inject_mouse(g1_pos, true);
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_shift, 2);
+    engine_step();
+    ev_inject_button_clicks(ev_button_left, ev_state_up, ev_mods_shift, 2);
+    engine_step();
+    expect(!chrome_workspace_group_edit());
+
     // 4. Ungroup via Ctrl+Shift+G & Inspector Ungroup button.
     session_select_set(&parent_gid, 1);
     engine_step();
@@ -230,6 +269,45 @@ static void t_editor_select_filters_groups_tree_and_isolation(void)
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.group_ungroup", ev_mods_nil);
     expect_null(map_group_get_c(m, child_gid));
     expect_eq(session_select_count(), 2U);
+
+    // 5. select_prune_group_stack() prunes reparented nested group at i > 0.
+    map_id rn_a = sel_test_add_obj(lvl->active_layer, 5.0, 12.0, "RNa", nullptr);
+    map_id rn_b = sel_test_add_obj(lvl->active_layer, 6.0, 12.0, "RNb", nullptr);
+    session_select_set(&rn_a, 1);
+    map_id rn_child = session_group_selection(str_lit("RN Child"), map_id_nil);
+    const map_id rn_outer_ids[2] = { rn_child, rn_b };
+    session_select_set(rn_outer_ids, 2);
+    map_id rn_parent = session_group_selection(str_lit("RN Parent"), map_id_nil);
+    require(rn_child != map_id_nil && rn_parent != map_id_nil);
+    session_select_clear();
+    engine_step();
+
+    tools_test_dblclick_pos(editor_world_to_screen(make_pt(6.0, 12.0)), ev_mods_nil);
+    expect(chrome_workspace_group_edit());
+    tools_test_dblclick_pos(editor_world_to_screen(make_pt(5.0, 12.0)), ev_mods_nil);
+    expect(chrome_workspace_group_edit());
+
+    struct map_group *pg_mut = map_group_get(m, rn_parent);
+    struct map_group *cg_mut = map_group_get(m, rn_child);
+    require(pg_mut && cg_mut);
+    for (size_t i = 0; i < pg_mut->members.len; ++i) {
+        if (pg_mut->members.v[i] == rn_child) {
+            arr_erase(&pg_mut->members, i);
+            break;
+        }
+    }
+    cg_mut->group_id = map_id_nil;
+    // Emit session_topic_selection (with non-empty -> empty or layer toggle) so select_tool_sync prunes.
+    session_select_set(&rn_a, 1);
+    engine_step();
+    session_select_clear();
+    engine_step();
+    expect(chrome_workspace_group_edit());
+    editor_test_press_key('a', ev_mods_ctrl);
+    expect_eq(session_select_count(), 1U);
+    expect_eq(session_select_ids()[0], rn_b);
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(!chrome_workspace_group_edit());
 
     editor_test_end();
 }
@@ -313,6 +391,40 @@ static void t_editor_select_obb_gizmo_and_zorder(void)
     struct pos ptl_corner = editor_world_to_screen(make_pt(12.5, 6.125));
     editor_drag_at(ev_button_left, ptl_corner, editor_world_to_screen(make_pt(13.0, 6.25)), ev_mods_nil);
     expect_near(map_portal_get_c(m, fpid)->scale, 2.0, 1e-2);
+
+    // Clamped text gizmo scale must not drift on drag-back after hitting map_text_max_size.
+    session_set_zoom(0.15);
+    session_set_cam_center(make_pt(8.0, 8.0));
+    struct map_text big_t = map_text_default();
+    strbuf_set_cstr(&big_t.text, "Clamp");
+    big_t.pos = make_pt(6.0, 6.0);
+    big_t.font.size = 16.0;
+    map_id big_tid = session_add_text(lvl->active_layer, &big_t);
+    map_text_free(&big_t);
+    require(expect_ne(big_tid, map_id_nil));
+    session_select_set(&big_tid, 1);
+    engine_step();
+
+    double tw = 0.0, th = 0.0;
+    require(map_text_box_size(map_text_get_c(m, big_tid), &tw, &th));
+    double hx = 0.5 * tw, hy = 0.5 * th;
+    // Drag bottom-right corner to 4.0x (clamps to 2.0x = 32.0), then back to 2.5x
+    // (must remain 32.0 without shrinking!), then back to 1.5x (24.0).
+    ev_inject_mouse(editor_world_to_screen(make_pt(6.0 + hx, 6.0 + hy)), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(editor_world_to_screen(make_pt(6.0 + 4.0 * hx, 6.0 + 4.0 * hy)), true);
+    engine_step();
+    expect_near(map_text_get_c(m, big_tid)->font.size, 32.0, 1e-3);
+    ev_inject_mouse(editor_world_to_screen(make_pt(6.0 + 2.5 * hx, 6.0 + 2.5 * hy)), true);
+    engine_step();
+    expect_near(map_text_get_c(m, big_tid)->font.size, 32.0, 1e-3);
+    ev_inject_mouse(editor_world_to_screen(make_pt(6.0 + 1.5 * hx, 6.0 + 1.5 * hy)), true);
+    engine_step();
+    expect_near(map_text_get_c(m, big_tid)->font.size, 24.0, 0.1);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    session_set_zoom(1.0);
 
     // Locked layer disables OBB gizmo.
     expect(session_set_layer_locked(lvl->active_layer, true));
@@ -560,6 +672,27 @@ static void t_editor_clipboard_and_save_prefab(void)
     tools_test_click_pos(editor_world_to_screen(make_pt(10.0, 8.0)), ev_mods_nil, 1);
     expect_eq(lvl->groups.len, grps_before + 1U);
     expect_eq(lvl->objects.len, objs_before + 2U);
+
+    // 5. Slug collision appends _2 without overwriting existing guard_post.prefab.
+    chrome_workspace_set_tool(session_tool_select, true);
+    session_select_set(&gid, 1);
+    engine_step();
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.tab_inspector", ev_mods_nil);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.group_save_prefab", ev_mods_nil);
+    editor_test_press_key('a', ev_mods_ctrl);
+    tools_test_type_str("Guard Post!");
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "prefab_save_ok", ev_mods_nil);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("prefab_save_modal"))));
+
+    char saved_path_2[PATH_MAX] = {0};
+    test_join_path(saved_path_2, sizeof(saved_path_2), prefabs, "guard_post_2.prefab");
+    require(expect(file_exists(make_str_cstr(saved_path))));
+    require(expect(file_exists(make_str_cstr(saved_path_2))));
+    expect(assets_db_info(db, pid_prefab, &pinfo));
+    expect(str_eq(pinfo.name, str_lit("Guard Post")));
+    asset_id pid_prefab_2 = assets_uri_id(str_lit("prefab:guard_post_2"));
+    expect(assets_db_info(db, pid_prefab_2, &pinfo));
+    expect(str_eq(pinfo.name, str_lit("Guard Post!")));
 
     editor_test_check_stderr(test_loc_here());
     editor_test_headless_end();

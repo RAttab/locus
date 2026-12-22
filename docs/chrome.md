@@ -120,19 +120,23 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
     badge (`[1]`–`[9]`, `[0]`), shadow height readout (`1.0`, `∞`, omitted when
     `0.0`), visibility eye, lock toggle, and print/export toggle.
 - **Select (`V`) — Selection Filters & `Items | Inspector` tabs**:
-  - **Pinned Selection Filters (top)**: Kind icon toggles (`Path`, `Wall`,
-    `Portal`, `Area`, with `Alt+Click` to solo) and `Layer` scope dropdown
-    governing both canvas picking/marquee and the `Items` tree.
+  - **Pinned Selection Filters (top)**: 7 kind icon toggles (`Path`, `Wall`,
+    `Portal`, `Area`, `Object`, `Group`, `Text`, with `Alt+Click` to solo) and
+    `Layer` scope dropdown governing both canvas picking/marquee and the
+    `Items` tree.
   - **`Items` tab**: Searchable `Areas` top group (Area → Extrusions → nested
-    hosted Portals) plus Layer → Entity (+ nested hosted Portal) `ui_tree` with
-    `16×16` asset thumbnails, kind badges, `Ctrl`/`Shift` multi-select,
-    double-click to inspect & center, and clicking a Layer row to bulk-select
-    its filtered unlocked items (clicking `Areas` selects matching unlocked Areas).
-  - **`Inspector` tab**: Shared header strip (summary, Layer move, Delete,
-    clickable kind chips on mixed selection) plus zero-duplication reuse of the
-    matching tool's controls (`Area`, `Path`, `Wall`, `Portal`, including
-    warm-amber live audition asset swapping) for single and homogeneous
-    multi-selects.
+    hosted Portals) and `Groups` top group (hierarchical Group → nested
+    Group/members with compact layer tags) plus Layer → Entity (+ nested hosted
+    Portal) `ui_tree` with `16×16` asset thumbnails, kind badges,
+    `Ctrl`/`Shift` multi-select, double-click to inspect & center, and clicking
+    a Layer/`Areas`/`Groups` header row to bulk-select matching unlocked items.
+  - **`Inspector` tab**: Shared header strip (summary, Layer move, Z-order
+    `Back`/`Backward`/`Forward`/`Front`, Delete, clickable kind chips on mixed
+    selection), `Group` inspector (`Name`, member summary, `Ungroup`, and
+    `Save as Prefab...` modal), plus zero-duplication reuse of the matching
+    tool's controls (`Area`, `Path`, `Wall`, `Portal`, `Object`, `Text`,
+    including warm-amber live audition asset swapping) for single and
+    homogeneous multi-selects.
 
 ### Lighting Drawer (`L`) & On-Canvas Light Gizmo
 

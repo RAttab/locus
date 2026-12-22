@@ -229,12 +229,7 @@ static bool area_ops_scatter_has_colorable(const struct map_area_op *op)
     struct assets_db *db = session_assets_db();
     if (!db || !op || op->kind != map_area_op_scatter) return false;
     for (size_t i = 0; i < op->scatter.palette.len; ++i) {
-        const struct map_asset_ref *aref = &op->scatter.palette.v[i].asset;
-        asset_id aid = aref->asset_id
-            ? aref->asset_id
-            : (strbuf_empty(&aref->uri) ? asset_id_nil : assets_uri_id(strbuf_str(&aref->uri)));
-        struct assets_info info = {0};
-        if (aid && assets_db_info(db, aid, &info) && (info.flags & asset_flag_colorable))
+        if (editor_ref_is_colorable(db, &op->scatter.palette.v[i].asset, nullptr))
             return true;
     }
     return false;

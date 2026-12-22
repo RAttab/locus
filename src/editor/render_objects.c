@@ -8,17 +8,28 @@
 // recolor & object rendering
 // -----------------------------------------------------------------------------
 
-struct render_tex_recolor editor_build_recolor(
-        struct assets_db *db, const struct map_asset_ref *aref, struct rgba custom_color)
+bool editor_ref_is_colorable(
+        struct assets_db *db, const struct map_asset_ref *aref, struct assets_info *opt_out)
 {
-    if (!db || !aref || custom_color.a == 0) return (struct render_tex_recolor) {0};
+    if (!db || !aref) return false;
     asset_id aid = aref->asset_id
         ? aref->asset_id
         : (strbuf_empty(&aref->uri) ? asset_id_nil : assets_uri_id(strbuf_str(&aref->uri)));
-    if (!aid) return (struct render_tex_recolor) {0};
+    if (!aid) return false;
 
     struct assets_info info = {0};
     if (!assets_db_info(db, aid, &info) || !(info.flags & asset_flag_colorable))
+        return false;
+    if (opt_out) *opt_out = info;
+    return true;
+}
+
+struct render_tex_recolor editor_build_recolor(
+        struct assets_db *db, const struct map_asset_ref *aref, struct rgba custom_color)
+{
+    if (custom_color.a == 0) return (struct render_tex_recolor) {0};
+    struct assets_info info = {0};
+    if (!editor_ref_is_colorable(db, aref, &info))
         return (struct render_tex_recolor) {0};
 
     struct render_tex_recolor out = { .color = custom_color };
@@ -141,6 +152,30 @@ static void editor_text_draw_dashed_obb(
         editor_curve_draw_dashed(rc->layers.ov, c[i], c[(i + 1U) % 4U], col, width, rc->ppc);
 }
 
+struct font_spec editor_text_font_spec(const struct map_text *txt, double ppc)
+{
+    assert(txt);
+    enum font_face face = font_sys_resolve(
+            strbuf_str(&txt->font.family), strbuf_str(&txt->font.style), nullptr);
+    uint16_t draw_px = (uint16_t) lround(locus_bound(txt->font.size * ppc, 1.0, 2048.0));
+    return make_font_sdf(face, draw_px);
+}
+
+void editor_text_measure_world(
+        const struct map_text *txt, struct str s, double *out_w, double *out_h)
+{
+    assert(txt && out_w && out_h);
+    enum font_face face = font_sys_resolve(
+            strbuf_str(&txt->font.family), strbuf_str(&txt->font.style), nullptr);
+    constexpr uint16_t ref_px = 48;
+    struct dim d_ref = font_measure(make_font_sdf(face, ref_px), s);
+
+    *out_w = s.len
+        ? fmax(((double) d_ref.w / (double) ref_px) * txt->font.size, 0.05 * txt->font.size)
+        : 0.5 * txt->font.size;
+    *out_h = fmax(((double) d_ref.h / (double) ref_px) * txt->font.size, txt->font.size);
+}
+
 void editor_render_text_one(
         const struct editor_render_ctx *rc, const struct map_text *txt,
         bool draw_hi, map_id skip_id)
@@ -148,16 +183,9 @@ void editor_render_text_one(
     if (!rc || !txt || (skip_id != map_id_nil && txt->id == skip_id)) return;
     if (!f64_is_pos(txt->font.size) || !f64_is_pos(rc->ppc)) return;
 
-    enum font_face face = font_sys_resolve(
-            strbuf_str(&txt->font.family), strbuf_str(&txt->font.style), nullptr);
-    constexpr uint16_t ref_px = 48;
     struct str s = strbuf_str(&txt->text);
-    struct dim d_ref = font_measure(make_font_sdf(face, ref_px), s);
-
-    double world_w = s.len
-        ? fmax(((double) d_ref.w / (double) ref_px) * txt->font.size, 0.05 * txt->font.size)
-        : 0.5 * txt->font.size;
-    double world_h = fmax(((double) d_ref.h / (double) ref_px) * txt->font.size, txt->font.size);
+    double world_w = 0.0, world_h = 0.0;
+    editor_text_measure_world(txt, s, &world_w, &world_h);
 
     if (txt->id != map_id_nil && !rc->use_proj_px && s.len > 0)
         session_sync_text_dim(txt->id, world_w, world_h);
@@ -174,7 +202,7 @@ void editor_render_text_one(
     struct rect box_dst = editor_ctx_quad_rect(rc, txt->pos, box_w, box_h);
     struct pt sp = editor_ctx_world_to_screen_pt(rc, txt->pos);
     struct pos spos = make_pos(editor_clamp_screen_px(sp.x), editor_clamp_screen_px(sp.y));
-    uint16_t draw_px = (uint16_t) locus_bound(lround(txt->font.size * rc->ppc), 1L, 2048L);
+    struct font_spec spec = editor_text_font_spec(txt, rc->ppc);
     enum font_align align = (enum font_align) txt->font.align;
 
     if (txt->box.enabled) {
@@ -190,7 +218,7 @@ void editor_render_text_one(
     if (s.len > 0) {
         float halo_w = txt->halo.enabled
             ? (float) (txt->halo.width * txt->font.size * rc->ppc) : 0.0f;
-        render_text(rc->layers.base, make_font_sdf(face, draw_px), spos, s,
+        render_text(rc->layers.base, spec, spos, s,
                 (struct render_text_opts) {
                     .fg = txt->color,
                     .halo = txt->halo.enabled ? txt->halo.color : rgba_nil(),
@@ -222,7 +250,7 @@ void editor_render_text_one(
         else if (s.len > 0) {
             struct rgba hcol = editor_compose_hi_alpha(rc->hi.tint, txt->color.a);
             if (hcol.a > 0) {
-                render_text(rc->layers.hi, make_font_sdf(face, draw_px), spos, s,
+                render_text(rc->layers.hi, spec, spos, s,
                         (struct render_text_opts) {
                             .fg = hcol,
                             .angle = (float) txt->angle,
@@ -247,35 +275,6 @@ void editor_render_text_one(
 // object & bundle previews + offscreen bundle thumbnail
 // -----------------------------------------------------------------------------
 
-static uint8_t editor_scale_alpha(uint8_t a, uint8_t mul)
-{
-    return (mul == 255) ? a : (uint8_t) (((uint32_t) a * (uint32_t) mul + 127U) / 255U);
-}
-
-static struct pt editor_bundle_xform_pt(
-        struct pt p, struct pt origin, struct map_bundle_stamp_opts opts,
-        double scale, double ca, double sa)
-{
-    if (!opts.flip.x && !opts.flip.y && scale == 1.0 && opts.angle == 0.0)
-        return pt_add(p, pt_sub(opts.pos, origin));
-
-    struct pt r = pt_sub(p, origin);
-    if (opts.flip.x) r.x = -r.x;
-    if (opts.flip.y) r.y = -r.y;
-    r = pt_scale(r, scale);
-    if (opts.angle != 0.0) r = pt_rot(r, ca, sa);
-    return pt_add(opts.pos, r);
-}
-
-static bool editor_bundle_xform_curve(
-        struct map_curve *c, struct pt origin, struct map_bundle_stamp_opts opts, double scale)
-{
-    if (!map_curve_flip(c, origin, opts.flip.x, opts.flip.y)) return false;
-    struct pt d = pt_sub(opts.pos, origin);
-    if (!pt_finite(d) || !map_curve_shift(c, d.x, d.y)) return false;
-    return map_curve_transform(c, opts.pos, opts.angle, scale);
-}
-
 static void editor_bundle_xform_portal(
         struct map_portal *p, const struct map_bundle *b,
         struct map_bundle_stamp_opts opts, double scale, double ca, double sa,
@@ -283,7 +282,7 @@ static void editor_bundle_xform_portal(
 {
     p->scale *= scale;
     if (!hosted) {
-        p->pos = editor_bundle_xform_pt(p->pos, b->origin, opts, scale, ca, sa);
+        (void) map_bundle_xform_pt(p->pos, b->origin, opts, scale, ca, sa, &p->pos);
         if (opts.flip.x) { p->angle = f64_pi - p->angle; p->flipped = !p->flipped; }
         if (opts.flip.y) { p->angle = -p->angle; p->flipped = !p->flipped; }
         p->angle += opts.angle;
@@ -295,7 +294,7 @@ static void editor_bundle_xform_portal(
             p->flipped = !p->flipped;
         }
     }
-    (void) alpha_mul;
+    p->light.tint.a = editor_scale_alpha(p->light.tint.a, alpha_mul);
 }
 
 static void editor_bundle_render_hosted_wall_portals(
@@ -312,7 +311,7 @@ static void editor_bundle_render_hosted_wall_portals(
             continue;
         locus_cleanup(map_portal_free) struct map_portal p = map_portal_clone(&pj->portal);
         editor_bundle_xform_portal(&p, b, opts, scale, ca, sa, true, alpha_mul);
-        editor_render_portal_ctx(rc, &p, host_w, nullptr, false);
+        editor_render_portal_ctx(rc, &p, host_w, nullptr, false, alpha_mul);
     }
 }
 
@@ -322,9 +321,10 @@ static void editor_bundle_render_area(
         double scale, double ca, double sa, uint8_t alpha_mul)
 {
     locus_cleanup(map_area_free) struct map_area a = map_area_clone(&it->area);
-    a.origin = editor_bundle_xform_pt(a.origin, b->origin, opts, scale, ca, sa);
+    if (!map_bundle_xform_pt(a.origin, b->origin, opts, scale, ca, sa, &a.origin))
+        return;
     for (size_t r = 0; r < a.rings.len; ++r) {
-        if (!editor_bundle_xform_curve(&a.rings.v[r].curve, b->origin, opts, scale))
+        if (!map_bundle_xform_curve(&a.rings.v[r].curve, b->origin, opts, scale))
             return;
     }
 
@@ -384,7 +384,7 @@ static void editor_bundle_render_items(
         {
         case map_kind_object: {
             locus_cleanup(map_object_free) struct map_object o = map_object_clone(&it->object);
-            o.pos = editor_bundle_xform_pt(o.pos, b->origin, opts, scale, ca, sa);
+            if (!map_bundle_xform_pt(o.pos, b->origin, opts, scale, ca, sa, &o.pos)) break;
             o.scale *= scale;
             if (opts.flip.x) { o.angle = -o.angle; o.flip.x = !o.flip.x; }
             if (opts.flip.y) { o.angle = -o.angle; o.flip.y = !o.flip.y; }
@@ -395,7 +395,7 @@ static void editor_bundle_render_items(
         }
         case map_kind_text: {
             locus_cleanup(map_text_free) struct map_text t = map_text_clone(&it->text);
-            t.pos = editor_bundle_xform_pt(t.pos, b->origin, opts, scale, ca, sa);
+            if (!map_bundle_xform_pt(t.pos, b->origin, opts, scale, ca, sa, &t.pos)) break;
             double nsz = locus_bound(t.font.size * scale, map_text_min_size, map_text_max_size);
             double ratio = nsz / t.font.size;
             t.font.size = nsz;
@@ -410,7 +410,7 @@ static void editor_bundle_render_items(
         }
         case map_kind_path: {
             locus_cleanup(map_path_free) struct map_path p = map_path_clone(&it->path);
-            if (!editor_bundle_xform_curve(&p.curve, b->origin, opts, scale)) break;
+            if (!map_bundle_xform_curve(&p.curve, b->origin, opts, scale)) break;
             if (flip_odd) p.style.flip = !p.style.flip;
             p.style.tint.a = editor_scale_alpha(p.style.tint.a, alpha_mul);
             editor_draw_path_preview_ctx(rc, &p, false, nullptr);
@@ -418,7 +418,7 @@ static void editor_bundle_render_items(
         }
         case map_kind_wall: {
             locus_cleanup(map_wall_free) struct map_wall w = map_wall_clone(&it->wall);
-            if (!editor_bundle_xform_curve(&w.curve, b->origin, opts, scale)) break;
+            if (!map_bundle_xform_curve(&w.curve, b->origin, opts, scale)) break;
             if (flip_odd) w.style.flip = !w.style.flip;
             w.style.tint.a = editor_scale_alpha(w.style.tint.a, alpha_mul);
             locus_cleanup(arr_cleanup) map_portal_arr p_clones = {0};
@@ -434,7 +434,7 @@ static void editor_bundle_render_items(
                 arr_push(&anchored, &p_clones.v[j]);
             editor_draw_wall_preview_ctx(rc, &w, anchored.v, anchored.len, nullptr);
             for (size_t j = 0; j < p_clones.len; ++j) {
-                editor_render_portal_ctx(rc, &p_clones.v[j], &w, nullptr, false);
+                editor_render_portal_ctx(rc, &p_clones.v[j], &w, nullptr, false, alpha_mul);
                 map_portal_free(&p_clones.v[j]);
             }
             break;
@@ -443,7 +443,7 @@ static void editor_bundle_render_items(
             if (it->host_local_id != 0) break;
             locus_cleanup(map_portal_free) struct map_portal p = map_portal_clone(&it->portal);
             editor_bundle_xform_portal(&p, b, opts, scale, ca, sa, false, alpha_mul);
-            editor_render_portal_ctx(rc, &p, nullptr, nullptr, false);
+            editor_render_portal_ctx(rc, &p, nullptr, nullptr, false, alpha_mul);
             break;
         }
         case map_kind_area: {

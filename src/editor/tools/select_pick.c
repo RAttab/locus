@@ -280,7 +280,7 @@ static bool select_marquee_visit(bvh_node, struct bbox, uint64_t val, void *raw)
         return true;
 
     map_id target = select_resolve_pick_id(ctx->st, ctx->m, id);
-    if (target) select_marquee_try_add(ctx, select_entity_bounds(ctx->m, id), target);
+    if (target) select_marquee_try_add(ctx, map_entity_bounds(ctx->m, id), target);
     return true;
 }
 
@@ -606,7 +606,10 @@ static void select_canvas_click(
         map_id hit = select_pick_at(st, m, wp, ppc);
         if (st->curve.mode == editor_curve_edit) editor_curve_clear(&st->curve);
 
-        if (hit && ev->clicks >= 2) {
+        if (hit && ev->clicks >= 2 &&
+            !ev_mods_has(ev->mods, ev_mods_shift) &&
+            !ev_mods_has(ev_mods(), ev_mods_shift))
+        {
             enum map_kind hk = map_id_kind(hit);
             if (hk == map_kind_group || hk == map_kind_path ||
                 hk == map_kind_wall || hk == map_kind_area ||

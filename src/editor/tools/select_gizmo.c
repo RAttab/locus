@@ -103,7 +103,7 @@ static bool select_gizmo_compute_obb(
         struct bbox bb = bbox_nil();
         bool any = false;
         for (size_t i = 0; i < n; ++i) {
-            struct bbox eb = select_entity_bounds(m, ids[i]);
+            struct bbox eb = map_entity_bounds(m, ids[i]);
             if (!bbox_valid(eb) || bbox_empty(eb)) continue;
             bb = any ? bbox_union(bb, eb) : eb;
             any = true;
@@ -175,26 +175,76 @@ static void select_gizmo_cancel(struct select_tool *st)
     st->gizmo.hover_part = 0;
 }
 
+static void select_gizmo_compute_scale_bounds(
+        const struct map *m, double *out_lo, double *out_hi)
+{
+    double lo = select_gizmo_min_scale;
+    double hi = select_gizmo_max_scale;
+
+    locus_cleanup(arr_cleanup) map_id_arr unlocked = {0};
+    select_collect_unlocked_sel(m, &unlocked);
+
+    locus_cleanup(arr_cleanup) map_id_arr leaves = {0};
+    for (size_t i = 0; i < unlocked.len; ++i) {
+        map_id id = unlocked.v[i];
+        arr_clear(&leaves);
+        if (map_id_kind(id) == map_kind_group)
+            map_group_collect_leaves(m, id, &leaves);
+        else
+            arr_push(&leaves, id);
+
+        for (size_t j = 0; j < leaves.len; ++j) {
+            map_id lid = leaves.v[j];
+            enum map_kind k = map_id_kind(lid);
+            if (k == map_kind_text) {
+                const struct map_text *t = map_text_get_c(m, lid);
+                if (t && f64_is_pos(t->font.size)) {
+                    lo = fmax(lo, fmin(1.0, map_text_min_size / t->font.size));
+                    hi = fmin(hi, fmax(1.0, map_text_max_size / t->font.size));
+                }
+            }
+            else if (k == map_kind_object) {
+                const struct map_object *o = map_object_get_c(m, lid);
+                if (o && f64_is_pos(o->scale)) {
+                    lo = fmax(lo, fmin(1.0, 0.1 / o->scale));
+                    hi = fmin(hi, fmax(1.0, 8.0 / o->scale));
+                }
+            }
+        }
+    }
+    *out_lo = lo;
+    *out_hi = fmax(lo, hi);
+}
+
+static bool select_gizmo_apply(
+        struct select_tool *st, const struct map *m,
+        double d_angle, double scale_factor, struct str label)
+{
+    locus_cleanup(arr_cleanup) map_id_arr unlocked = {0};
+    select_collect_unlocked_sel(m, &unlocked);
+    if (!unlocked.len) return false;
+
+    if (!session_transform_entities(
+            unlocked.v, unlocked.len, st->gizmo.pivot,
+            d_angle, scale_factor, label, st->gizmo.ckey))
+        return false;
+
+    st->gizmo.hist = session_hist() ? hist_current(session_hist()) : hist_id_nil;
+    return true;
+}
+
 static void select_gizmo_step_scale(struct select_tool *st, const struct map *m, struct pos mp)
 {
     struct pt wp = editor_screen_to_world(mp);
     double proj = pt_dot(pt_sub(wp, st->gizmo.pivot), st->gizmo.diag_dir);
     double target_scale = locus_bound(
-            proj / st->gizmo.start_dist, select_gizmo_min_scale, select_gizmo_max_scale);
+            proj / st->gizmo.start_dist,
+            st->gizmo.scale_limit.lo, st->gizmo.scale_limit.hi);
     double step_scale = target_scale / st->gizmo.applied.scale;
     if (fabs(step_scale - 1.0) <= 1e-6) return;
 
-    locus_cleanup(arr_cleanup) map_id_arr unlocked = {0};
-    select_collect_unlocked_sel(m, &unlocked);
-    if (!unlocked.len) return;
-
-    if (session_transform_entities(
-            unlocked.v, unlocked.len, st->gizmo.pivot,
-            0.0, step_scale, str_lit("Scale Selection"), st->gizmo.ckey))
-    {
+    if (select_gizmo_apply(st, m, 0.0, step_scale, str_lit("Scale Selection")))
         st->gizmo.applied.scale = target_scale;
-        st->gizmo.hist = session_hist() ? hist_current(session_hist()) : hist_id_nil;
-    }
 }
 
 static void select_gizmo_step_rotate(struct select_tool *st, const struct map *m, struct pos mp)
@@ -218,17 +268,8 @@ static void select_gizmo_step_rotate(struct select_tool *st, const struct map *m
     double delta = target_da - st->gizmo.applied.da;
     if (fabs(delta) <= 1e-6) return;
 
-    locus_cleanup(arr_cleanup) map_id_arr unlocked = {0};
-    select_collect_unlocked_sel(m, &unlocked);
-    if (!unlocked.len) return;
-
-    if (session_transform_entities(
-            unlocked.v, unlocked.len, st->gizmo.pivot,
-            delta, 1.0, str_lit("Rotate Selection"), st->gizmo.ckey))
-    {
+    if (select_gizmo_apply(st, m, delta, 1.0, str_lit("Rotate Selection")))
         st->gizmo.applied.da = target_da;
-        st->gizmo.hist = session_hist() ? hist_current(session_hist()) : hist_id_nil;
-    }
 }
 
 static void select_gizmo_update_drag(struct select_tool *st, const struct map *m, struct pos mp)
@@ -290,7 +331,6 @@ static bool select_gizmo_event(struct select_tool *st, const struct map *m, stru
             st->gizmo.prev_mouse_ang = ang;
             st->gizmo.raw_da = 0.0;
             st->gizmo.applied.da = 0.0;
-            st->gizmo.base_angle = obb.angle;
         }
         else {
             uint8_t corner = (uint8_t) (part - 1U);
@@ -307,6 +347,8 @@ static bool select_gizmo_event(struct select_tool *st, const struct map *m, stru
             st->gizmo.diag_dir = pt_scale(diff, 1.0 / dist);
             st->gizmo.start_dist = dist;
             st->gizmo.applied.scale = 1.0;
+            select_gizmo_compute_scale_bounds(
+                    m, &st->gizmo.scale_limit.lo, &st->gizmo.scale_limit.hi);
         }
         return true;
     }

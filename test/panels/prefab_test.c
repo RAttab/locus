@@ -129,7 +129,7 @@ static void t_assets_prefab_filter_delete_and_stamp_set(void)
     expect_le(r_flr.x + r_flr.w, ap_r.x + ap_r.w);
     expect_le(r_lgt.x + r_lgt.w, ap_r.x + ap_r.w);
 
-    // 2. Prefab filter button filters to prefabs only and updates title.
+    // 2. Prefab filter button filters to prefabs only and updates title; tile_0 matches tile 0 rect.
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_prefab");
     expect_eq(grid->count, 1U);
     struct ui_tile ptile = {0};
@@ -137,12 +137,16 @@ static void t_assets_prefab_filter_delete_and_stamp_set(void)
     expect_eq((asset_id) ptile.id, id_camp);
     expect_str_eq(ui_str_str(&ap->title).str, "Assets \xc2\xb7 Prefabs");
 
-    // 3. Delete Prefab... opens confirmation modal; Cancel keeps it; Delete removes from disk & DB.
+    struct rect t0_r = chrome_elem_rect(chrome_view_assets, str_lit("tile_0"));
+    struct rect pr = ui_tile_grid_tile_rect(grid, 0);
+    require(expect(!rect_is_nil(pr) && !rect_is_nil(t0_r)));
+    expect(rect_eq(t0_r, pr));
+
+    // 3. Delete Prefab... opens confirmation modal; Cancel keeps it; Delete failure logs error;
+    //    Delete removes from disk & DB.
     session_set_selected_asset(id_camp);
     engine_step();
 
-    struct rect pr = ui_tile_grid_tile_rect(grid, 0);
-    require(expect(!rect_is_nil(pr)));
     struct pos pmid = make_pos(pr.x + pr.w / 2, pr.y + pr.h / 2);
     ev_inject_mouse(pmid, true);
     ev_inject_button(ev_button_right, ev_state_down, ev_mods_nil);
@@ -166,6 +170,48 @@ static void t_assets_prefab_filter_delete_and_stamp_set(void)
     expect(!ui_overlay_has_modal());
     expect_eq(grid->count, 1U);
     expect_eq(session_selected_asset(), id_camp);
+
+    // Unlinking a separate prefab before confirming Delete exercises assets_db_delete_prefab() failure log.
+    prefab_test_write_prefab(
+            test_loc_here(), strbuf_str(&prefabs), "ghost.prefab", "Ghost");
+    require(assets_db_rescan_prefabs(db));
+    engine_step();
+    asset_id id_ghost = assets_uri_id(str_lit("prefab:ghost"));
+    size_t ix_ghost = grid->ops->index_of(grid->ctx, id_ghost);
+    require(ix_ghost != SIZE_MAX);
+    struct rect gr = ui_tile_grid_tile_rect(grid, ix_ghost);
+    struct pos gmid = make_pos(gr.x + gr.w / 2, gr.y + gr.h / 2);
+
+    ev_inject_mouse(gmid, true);
+    ev_inject_button(ev_button_right, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_right, ev_state_up, ev_mods_nil);
+    engine_step();
+    menu_r = chrome_elem_rect(chrome_view_assets, str_lit("menu"));
+    del_y = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row.h * 2 +
+        ui_st.menu.sep.h + ui_st.menu.row.h / 2;
+    ev_inject_mouse(make_pos(menu_r.x + menu_r.w / 2, del_y), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+
+    locus_cleanup(strbuf_free) struct strbuf ghost_path = {0};
+    path_join(&ghost_path, strbuf_str(&prefabs), str_lit("ghost.prefab"));
+    expect(file_remove(strbuf_str(&ghost_path)));
+    test_stderr_clear();
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "ok");
+    char err_buf[512] = {0};
+    size_t err_n = test_stderr_read(err_buf, sizeof(err_buf));
+    expect_gt(err_n, 0U);
+    expect(str_contains_ci(make_str(err_buf, err_n), str_lit("Failed to delete prefab")));
+    test_stderr_clear();
+
+    // Now delete camp.prefab cleanly.
+    require(assets_db_rescan_prefabs(db));
+    engine_step();
+    pr = ui_tile_grid_tile_rect(grid, 0);
+    pmid = make_pos(pr.x + pr.w / 2, pr.y + pr.h / 2);
 
     ev_inject_mouse(pmid, true);
     ev_inject_button(ev_button_right, ev_state_down, ev_mods_nil);

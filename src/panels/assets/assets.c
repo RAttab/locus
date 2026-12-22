@@ -668,6 +668,9 @@ static struct rect panels_assets_elem(void *state, struct str elem)
 {
     const struct panels_assets *ax = state;
 
+    if (str_eq(elem, str_lit("tile_0")))
+        return ui_tile_grid_tile_rect(&ax->ui.grid, 0);
+
     if (str_eq(elem, str_lit("preview_popover")))
         return panels_assets_preview_rect(ax);
 
@@ -690,6 +693,8 @@ static struct rect panels_assets_elem(void *state, struct str elem)
 static void panels_assets_elem_list(void *state, ui_id_arr *out)
 {
     struct panels_assets *ax = state;
+    struct rect t0 = ui_tile_grid_tile_rect(&ax->ui.grid, 0);
+    if (!rect_is_nil(t0)) arr_push(out, "tile_0");
     struct rect pr = panels_assets_preview_rect(ax);
     if (pr.w > 0 && pr.h > 0) arr_push(out, "preview_popover");
     ui_modal_list_ids(&ax->ui.tags.modal, out);

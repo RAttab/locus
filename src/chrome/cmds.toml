@@ -123,7 +123,7 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "select.z_front"    = { label = "Bring to Front",              icon = "chevron_up",   shortcut = "Ctrl+]" }
 "select.z_back"     = { label = "Send to Back",                icon = "chevron_down", shortcut = "Ctrl+[" }
 "select.hint_pick"  = { label = "Select / Box Select", kind = "hint", icon = "select", hint = "{mouse_left} / {mouse_left:Drag}: Select · {key_shift}+{mouse_left}: Multi-Select" }
-"select.hint_edit"  = { label = "Edit Area / Path / Wall", kind = "hint", icon = "curve",  hint = "{mouse_left:2×}: Edit Area/Path/Wall · Del: Delete" }
+"select.hint_edit"  = { label = "Edit Area / Path / Wall", kind = "hint", icon = "curve",  hint = "{mouse_left:2×}: Edit Shape/Text/Group · Del: Delete" }
 "select.hint_move"  = { label = "Nudge / Transform",   kind = "hint", icon = "move",   hint = "{mouse_wheel}: Zoom · {key_arrows}: Nudge" }
 
 [cmds."editor.area"]

@@ -66,7 +66,9 @@ the build pipeline).
     premultiplied RGBA.
   - `quad_tex` (`quad.vert` + `quad_tex.frag`): SSBO-backed textured quads
     sampling premultiplied `sampler2D u_tex` (`binding = 0`) multiplied by linear
-    tint `v_col0`.
+    tint `v_col0`, supporting `tex_flag_alpha_mask` (`v_col0 * tex.a`) and
+    `tex_flag_recolor` (Dungeondraft sRGB red-channel replacement toward
+    `v_col1` using packed unorm8 thresholds in `v_meta.w` bits `8..31`).
   - `quad_font` (`quad.vert` + `quad_font.frag`): SSBO-backed hybrid raster/SDF
     glyph quads sampling the `2048x2048` `GL_R8` atlas (`binding = 0`).
     `v_aux1.z < 0.5` samples hinted grayscale coverage; `v_aux1.z >= 0.5` renders

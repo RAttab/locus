@@ -145,38 +145,12 @@ static void text_tool_ensure_families(struct text_tool *tt)
     }
 }
 
-static size_t text_tool_pick_style_ix(
-        size_t fam_ix, struct str want_style, bool use_flags,
-        bool want_bold, bool want_italic, bool prefer_bold)
+static struct str text_tool_style_query(bool bold, bool italic)
 {
-    struct font_family_info fam = {0};
-    if (!font_sys_family_at(fam_ix, &fam) || !fam.style_count) return SIZE_MAX;
-
-    if (!use_flags && want_style.len) {
-        for (size_t i = 0; i < fam.style_count; ++i) {
-            struct font_style_info st = {0};
-            if (font_sys_style_at(fam_ix, i, &st) && str_eq_ci(st.name, want_style))
-                return i;
-        }
-        want_bold = str_contains_ci(want_style, str_lit("bold"));
-        want_italic = str_contains_ci(want_style, str_lit("italic"));
-    }
-
-    size_t best_ix = 0;
-    int best_score = -1;
-    for (size_t i = 0; i < fam.style_count; ++i) {
-        struct font_style_info st = {0};
-        if (!font_sys_style_at(fam_ix, i, &st)) continue;
-        int score = 0;
-        if (st.bold == want_bold) score += prefer_bold ? 4 : 3;
-        if (st.italic == want_italic) score += prefer_bold ? 3 : 4;
-        if (!st.bold && !st.italic) score += 1;
-        if (score > best_score) {
-            best_score = score;
-            best_ix = i;
-        }
-    }
-    return best_ix;
+    if (bold && italic) return str_lit("Bold Italic");
+    if (bold) return str_lit("Bold");
+    if (italic) return str_lit("Italic");
+    return str_nil();
 }
 
 static void text_tool_sync_font_controls(
@@ -223,8 +197,7 @@ static void text_tool_sync_font_controls(
         has_italic |= st.italic;
     }
 
-    size_t st_ix = text_tool_pick_style_ix(
-            fam_ix, strbuf_str(&src->font.style), false, false, false, true);
+    size_t st_ix = font_sys_pick_style_ix(fam_ix, strbuf_str(&src->font.style), true);
     struct font_style_info cur_st = {0};
     if (st_ix != SIZE_MAX) {
         (void) ui_dropdown_select(&tt->ui.style, (uint64_t) st_ix + 1U);
@@ -296,7 +269,19 @@ static void text_tool_apply_field(
         struct str label, uint64_t ckey, struct str opt_family, struct str opt_style)
 {
     if (!tt->inspect.active) {
-        text_tool_patch_struct(&tt->defaults, field, tt, opt_family, opt_style);
+        if (field != text_field_content)
+            text_tool_patch_struct(&tt->defaults, field, tt, opt_family, opt_style);
+        if (!editor_text_editing()) return;
+
+        const struct map *m = session_map();
+        map_id edit_id = editor_text_edit_entity();
+        if (!m || !editor_entity_unlocked(m, edit_id)) return;
+        const struct map_text *cur = map_text_get_c(m, edit_id);
+        if (!cur) return;
+
+        locus_cleanup(map_text_free) struct map_text next = map_text_clone(cur);
+        text_tool_patch_struct(&next, field, tt, opt_family, opt_style);
+        (void) session_set_texts_props(&edit_id, 1, &next, label, ckey);
         return;
     }
 
@@ -345,6 +330,7 @@ static void text_tool_sync(void *ctx, uint32_t)
     struct text_tool *tt = ctx;
     const struct map *m = session_map();
 
+    map_id edit_id = editor_text_editing() ? editor_text_edit_entity() : map_id_nil;
     const struct map_text *src = &tt->defaults;
     if (tt->inspect.active && m) {
         for (size_t i = 0; i < tt->inspect.ids.len; ++i) {
@@ -352,16 +338,27 @@ static void text_tool_sync(void *ctx, uint32_t)
             if (t) { src = t; break; }
         }
     }
+    else if (edit_id != map_id_nil && m) {
+        const struct map_text *t = map_text_get_c(m, edit_id);
+        if (t) src = t;
+    }
 
     bool locked = tt->inspect.active &&
         !editor_any_unlocked(m, tt->inspect.ids.v, tt->inspect.ids.len);
 
-    struct str content_str = (editor_text_editing() && editor_text_edit_entity() == src->id &&
-                              src->id != map_id_nil)
+    struct str content_str = (edit_id != map_id_nil && edit_id == src->id)
         ? editor_text_edit_draft()
         : strbuf_str(&src->text);
-    (void) ui_input_sync(&tt->ui.content, content_str);
-    ui_widget_disabled(&tt->ui.content, locked);
+    bool multiline = str_has_char(content_str, '\n');
+    if (multiline) {
+        (void) ui_input_sync_cstr(
+                &tt->ui.content, "(Multiline \xe2\x80\x94 double-click on canvas)");
+        ui_widget_disabled(&tt->ui.content, true);
+    }
+    else {
+        (void) ui_input_sync(&tt->ui.content, content_str);
+        ui_widget_disabled(&tt->ui.content, locked);
+    }
 
     text_tool_sync_font_controls(tt, src, locked);
 
@@ -425,10 +422,10 @@ static void text_tool_handle_font_events(struct text_tool *tt)
             size_t fam_ix = (size_t) (sel_id - 1U);
             struct font_family_info fam = {0};
             if (font_sys_family_at(fam_ix, &fam)) {
-                size_t st_ix = text_tool_pick_style_ix(
-                        fam_ix, str_nil(), true,
+                struct str q = text_tool_style_query(
                         ui_button_checked(&tt->ui.bold),
-                        ui_button_checked(&tt->ui.italic), true);
+                        ui_button_checked(&tt->ui.italic));
+                size_t st_ix = font_sys_pick_style_ix(fam_ix, q, true);
                 struct font_style_info st = {0};
                 struct str st_name = (st_ix != SIZE_MAX && font_sys_style_at(fam_ix, st_ix, &st))
                     ? st.name : str_lit("Regular");
@@ -460,10 +457,10 @@ static void text_tool_handle_font_events(struct text_tool *tt)
         uint64_t fam_id = ui_dropdown_selected(&tt->ui.family);
         if (fam_id > 0) {
             size_t fam_ix = (size_t) (fam_id - 1U);
-            size_t st_ix = text_tool_pick_style_ix(
-                    fam_ix, str_nil(), true,
+            struct str q = text_tool_style_query(
                     ui_button_checked(&tt->ui.bold),
-                    ui_button_checked(&tt->ui.italic), bold_ev);
+                    ui_button_checked(&tt->ui.italic));
+            size_t st_ix = font_sys_pick_style_ix(fam_ix, q, bold_ev);
             struct font_style_info st = {0};
             if (st_ix != SIZE_MAX && font_sys_style_at(fam_ix, st_ix, &st)) {
                 text_tool_apply_field(
@@ -475,23 +472,30 @@ static void text_tool_handle_font_events(struct text_tool *tt)
     }
 }
 
+static void text_poll_slider(
+        struct text_tool *tt, struct ui_slider *sl,
+        enum text_patch_field field, struct str label, uint64_t ckey)
+{
+    enum ui_slider_ev ev = ui_slider_poll(sl);
+    if (ev & ui_slider_ev_changed)
+        text_tool_apply_field(tt, field, label, ckey, str_nil(), str_nil());
+    if (ev & ui_slider_ev_done) session_coalesce_break();
+}
+
+static void text_poll_color(
+        struct text_tool *tt, struct ui_color *col,
+        enum text_patch_field field, struct str label, uint64_t ckey)
+{
+    enum ui_color_ev ev = ui_color_poll(col);
+    if (ev & ui_color_ev_changed)
+        text_tool_apply_field(tt, field, label, ckey, str_nil(), str_nil());
+    if (ev & ui_color_ev_done) session_coalesce_break();
+}
+
 static void text_tool_handle_style_events(struct text_tool *tt)
 {
-    enum ui_slider_ev sev = ui_slider_poll(&tt->ui.size);
-    if (sev & ui_slider_ev_changed) {
-        text_tool_apply_field(
-                tt, text_field_size, str_lit("Edit Text Size"),
-                text_ckey_size, str_nil(), str_nil());
-    }
-    if (sev & ui_slider_ev_done) session_coalesce_break();
-
-    enum ui_slider_ev aev = ui_slider_poll(&tt->ui.angle);
-    if (aev & ui_slider_ev_changed) {
-        text_tool_apply_field(
-                tt, text_field_angle, str_lit("Edit Text Angle"),
-                text_ckey_angle, str_nil(), str_nil());
-    }
-    if (aev & ui_slider_ev_done) session_coalesce_break();
+    text_poll_slider(tt, &tt->ui.size, text_field_size, str_lit("Edit Text Size"), text_ckey_size);
+    text_poll_slider(tt, &tt->ui.angle, text_field_angle, str_lit("Edit Text Angle"), text_ckey_angle);
 
     bool al = ui_button_event(&tt->ui.align.left);
     bool ac = ui_button_event(&tt->ui.align.center);
@@ -505,13 +509,7 @@ static void text_tool_handle_style_events(struct text_tool *tt)
                 0, str_nil(), str_nil());
     }
 
-    enum ui_color_ev cev = ui_color_poll(&tt->ui.color);
-    if (cev & ui_color_ev_changed) {
-        text_tool_apply_field(
-                tt, text_field_color, str_lit("Edit Text Color"),
-                text_ckey_color, str_nil(), str_nil());
-    }
-    if (cev & ui_color_ev_done) session_coalesce_break();
+    text_poll_color(tt, &tt->ui.color, text_field_color, str_lit("Edit Text Color"), text_ckey_color);
 }
 
 static void text_tool_handle_halo_box_events(struct text_tool *tt)
@@ -523,21 +521,12 @@ static void text_tool_handle_halo_box_events(struct text_tool *tt)
         text_tool_sync(tt, 0);
     }
 
-    enum ui_color_ev hcev = ui_color_poll(&tt->ui.halo.color);
-    if (hcev & ui_color_ev_changed) {
-        text_tool_apply_field(
-                tt, text_field_halo_color, str_lit("Edit Halo Color"),
-                text_ckey_halo_color, str_nil(), str_nil());
-    }
-    if (hcev & ui_color_ev_done) session_coalesce_break();
-
-    enum ui_slider_ev hwev = ui_slider_poll(&tt->ui.halo.width);
-    if (hwev & ui_slider_ev_changed) {
-        text_tool_apply_field(
-                tt, text_field_halo_width, str_lit("Edit Halo Width"),
-                text_ckey_halo_width, str_nil(), str_nil());
-    }
-    if (hwev & ui_slider_ev_done) session_coalesce_break();
+    text_poll_color(
+            tt, &tt->ui.halo.color, text_field_halo_color,
+            str_lit("Edit Halo Color"), text_ckey_halo_color);
+    text_poll_slider(
+            tt, &tt->ui.halo.width, text_field_halo_width,
+            str_lit("Edit Halo Width"), text_ckey_halo_width);
 
     if (ui_checkbox_event(&tt->ui.box.on)) {
         text_tool_apply_field(
@@ -546,45 +535,37 @@ static void text_tool_handle_halo_box_events(struct text_tool *tt)
         text_tool_sync(tt, 0);
     }
 
-    enum ui_color_ev bfev = ui_color_poll(&tt->ui.box.fill);
-    if (bfev & ui_color_ev_changed) {
-        text_tool_apply_field(
-                tt, text_field_box_fill, str_lit("Edit Box Fill"),
-                text_ckey_box_fill, str_nil(), str_nil());
-    }
-    if (bfev & ui_color_ev_done) session_coalesce_break();
+    text_poll_color(
+            tt, &tt->ui.box.fill, text_field_box_fill,
+            str_lit("Edit Box Fill"), text_ckey_box_fill);
+    text_poll_color(
+            tt, &tt->ui.box.border.color, text_field_box_border,
+            str_lit("Edit Box Border"), text_ckey_box_border);
+    text_poll_slider(
+            tt, &tt->ui.box.border.width, text_field_box_border_w,
+            str_lit("Edit Box Border Width"), text_ckey_box_border_w);
+    text_poll_slider(
+            tt, &tt->ui.box.pad, text_field_box_pad,
+            str_lit("Edit Box Padding"), text_ckey_box_pad);
+    text_poll_slider(
+            tt, &tt->ui.box.radius, text_field_box_radius,
+            str_lit("Edit Box Radius"), text_ckey_box_radius);
+}
 
-    enum ui_color_ev bcev = ui_color_poll(&tt->ui.box.border.color);
-    if (bcev & ui_color_ev_changed) {
-        text_tool_apply_field(
-                tt, text_field_box_border, str_lit("Edit Box Border"),
-                text_ckey_box_border, str_nil(), str_nil());
+static bool text_tool_content_is_multiline(const struct text_tool *tt, map_id target_id)
+{
+    if (tt->ui.content.w.disabled) return true;
+    const struct map *m = session_map();
+    if (!m) return false;
+    if (tt->inspect.active) {
+        for (size_t i = 0; i < tt->inspect.ids.len; ++i) {
+            const struct map_text *t = map_text_get_c(m, tt->inspect.ids.v[i]);
+            if (t && str_has_char(strbuf_str(&t->text), '\n')) return true;
+        }
+        return false;
     }
-    if (bcev & ui_color_ev_done) session_coalesce_break();
-
-    enum ui_slider_ev bwev = ui_slider_poll(&tt->ui.box.border.width);
-    if (bwev & ui_slider_ev_changed) {
-        text_tool_apply_field(
-                tt, text_field_box_border_w, str_lit("Edit Box Border Width"),
-                text_ckey_box_border_w, str_nil(), str_nil());
-    }
-    if (bwev & ui_slider_ev_done) session_coalesce_break();
-
-    enum ui_slider_ev bpev = ui_slider_poll(&tt->ui.box.pad);
-    if (bpev & ui_slider_ev_changed) {
-        text_tool_apply_field(
-                tt, text_field_box_pad, str_lit("Edit Box Padding"),
-                text_ckey_box_pad, str_nil(), str_nil());
-    }
-    if (bpev & ui_slider_ev_done) session_coalesce_break();
-
-    enum ui_slider_ev brev = ui_slider_poll(&tt->ui.box.radius);
-    if (brev & ui_slider_ev_changed) {
-        text_tool_apply_field(
-                tt, text_field_box_radius, str_lit("Edit Box Radius"),
-                text_ckey_box_radius, str_nil(), str_nil());
-    }
-    if (brev & ui_slider_ev_done) session_coalesce_break();
+    const struct map_text *cur = target_id ? map_text_get_c(m, target_id) : nullptr;
+    return cur && str_has_char(strbuf_str(&cur->text), '\n');
 }
 
 static void text_tool_panel_event(void *ctx)
@@ -593,12 +574,17 @@ static void text_tool_panel_event(void *ctx)
 
     enum ui_input_ev cev = ui_input_poll(&tt->ui.content);
     if (cev & ui_input_ev_changed) {
-        text_tool_apply_field(
-                tt, text_field_content, str_lit("Edit Text"),
-                text_ckey_content, str_nil(), str_nil());
-        if (tt->inspect.active && tt->inspect.ids.len == 1) {
-            editor_text_edit_sync_from_panel(
-                    tt->inspect.ids.v[0], strbuf_str(&tt->ui.content.buf));
+        map_id target_id = (tt->inspect.active && tt->inspect.ids.len == 1)
+            ? tt->inspect.ids.v[0]
+            : (editor_text_editing() ? editor_text_edit_entity() : map_id_nil);
+        if (!text_tool_content_is_multiline(tt, target_id)) {
+            text_tool_apply_field(
+                    tt, text_field_content, str_lit("Edit Text"),
+                    text_ckey_content, str_nil(), str_nil());
+            if (target_id != map_id_nil) {
+                editor_text_edit_sync_from_panel(
+                        target_id, strbuf_str(&tt->ui.content.buf));
+            }
         }
     }
     if (cev & (ui_input_ev_submitted | ui_input_ev_blurred))
@@ -731,7 +717,7 @@ static void text_tool_init_widgets(struct text_tool *tt, struct map_text def)
             .id = "text_halo_color");
     tt->ui.halo.width = ui_slider(
             .value = def.halo.width, .min = 0.0, .max = 0.35, .step = 0.01,
-            .precision = 2, .id = "text_halo_width");
+            .precision = 2, .unit = " em", .id = "text_halo_width");
 
     tt->ui.box.on = ui_checkbox(
             .text = "Box", .checked = def.box.enabled, .id = "text_box");
@@ -743,13 +729,13 @@ static void text_tool_init_widgets(struct text_tool *tt, struct map_text def)
             .id = "text_box_border");
     tt->ui.box.border.width = ui_slider(
             .value = def.box.border_w, .min = 0.0, .max = 0.2, .step = 0.01,
-            .precision = 2, .id = "text_box_border_w");
+            .precision = 2, .unit = " g", .id = "text_box_border_w");
     tt->ui.box.pad = ui_slider(
             .value = def.box.padding, .min = 0.0, .max = 1.0, .step = 0.05,
-            .precision = 2, .id = "text_box_pad");
+            .precision = 2, .unit = " em", .id = "text_box_pad");
     tt->ui.box.radius = ui_slider(
             .value = def.box.radius, .min = 0.0, .max = 0.5, .step = 0.02,
-            .precision = 2, .id = "text_box_radius");
+            .precision = 2, .unit = " g", .id = "text_box_radius");
 
     tt->ui.nonprint = ui_label(
             .text = "Non-print layer", .icon = icon_printer_off,

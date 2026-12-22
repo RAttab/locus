@@ -1092,6 +1092,7 @@ static const struct test_case editor_tests[] = {
     test_case(editor_clipboard_and_save_prefab),
     test_case(editor_text_tool_inline_editing),
     test_case(editor_text_inspector_and_select_edit),
+    test_case(editor_text_regressions),
 };
 
 int main(int argc, char **argv)

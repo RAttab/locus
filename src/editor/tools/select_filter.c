@@ -94,8 +94,9 @@ struct select_tool
         uint8_t active_corner;
         struct pt pivot, diag_dir;
         double start_dist;
-        double prev_mouse_ang, raw_da, base_angle;
+        double prev_mouse_ang, raw_da;
         struct { double da, scale; } applied;
+        struct { double lo, hi; } scale_limit;
         uint64_t ckey;
         hist_id hist;
     } gizmo;
@@ -145,45 +146,6 @@ static void select_sync_filters(struct select_tool *);
 // -----------------------------------------------------------------------------
 // filter, bounds & entity metadata helpers
 // -----------------------------------------------------------------------------
-
-static struct bbox select_entity_bounds(const struct map *m, map_id id)
-{
-    switch (map_id_kind(id))
-    {
-    case map_kind_path: {
-        const struct map_path *p = map_path_get_c(m, id);
-        return p ? map_path_bounds(p) : bbox_nil();
-    }
-    case map_kind_wall: {
-        const struct map_wall *w = map_wall_get_c(m, id);
-        return w ? map_wall_bounds(w) : bbox_nil();
-    }
-    case map_kind_portal: {
-        const struct map_portal *ptl = map_portal_get_c(m, id);
-        if (!ptl) return bbox_nil();
-        struct map_wall host_tmp = {0};
-        const struct map_wall *host = nullptr;
-        (void) map_resolve_portal_host(m, ptl, &host_tmp, &host);
-        return map_portal_bounds(ptl, host);
-    }
-    case map_kind_object: {
-        const struct map_object *o = map_object_get_c(m, id);
-        return o ? map_object_bounds(o) : bbox_nil();
-    }
-    case map_kind_text: {
-        const struct map_text *t = map_text_get_c(m, id);
-        return t ? map_text_bounds(t) : bbox_nil();
-    }
-    case map_kind_group: {
-        return map_group_bounds(m, id);
-    }
-    case map_kind_area: {
-        const struct map_area *a = map_area_get_c(m, id);
-        return a ? map_area_bounds(a) : bbox_nil();
-    }
-    default: { return bbox_nil(); }
-    }
-}
 
 static void select_collect_unlocked_sel(const struct map *m, map_id_arr *out)
 {
@@ -311,22 +273,19 @@ static void select_format_text_label(const struct map_text *t, struct strbuf *ou
 
     constexpr size_t max_chars = 28;
     struct str src = strbuf_str(&t->text);
+    const char *it = src.str;
+    const char *end = src.str + src.len;
     size_t n = 0;
-    for (size_t i = 0; i < src.len; ) {
-        char ch = src.str[i];
-        if (ch == '\r' || ch == '\n') {
-            if (n >= max_chars) { strbuf_append_cstr(out, "..."); return; }
-            strbuf_push(out, ' ');
-            i++;
-            n++;
-            continue;
+    while (it < end) {
+        if (n >= max_chars) {
+            strbuf_append_cstr(out, "...");
+            return;
         }
-        size_t adv = 1;
-        while (i + adv < src.len && ((unsigned char) src.str[i + adv] & 0xC0U) == 0x80U)
-            adv++;
-        if (n >= max_chars) { strbuf_append_cstr(out, "..."); return; }
-        strbuf_append(out, make_str(src.str + i, adv));
-        i += adv;
+        uint32_t cp = str_utf8_decode(&it, end);
+        if (cp == '\r' || cp == '\n')
+            strbuf_push(out, ' ');
+        else
+            (void) strbuf_push_utf8(out, cp);
         n++;
     }
 }

@@ -234,3 +234,129 @@ static void t_editor_text_inspector_and_select_edit(void)
     editor_test_end();
     font_sys_set_dirs(nullptr, 0);
 }
+
+
+// -----------------------------------------------------------------------------
+// 3. Text regressions: text_content focus retention, multiline preservation,
+//    clean single-undo empty add, UTF-8 caret/edit, begin(same_id) & pick commit
+// -----------------------------------------------------------------------------
+
+static void t_editor_text_regressions(void)
+{
+    const struct str empty_dir = {0};
+    font_sys_set_dirs(&empty_dir, 0);
+
+    editor_test_begin();
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(8.0, 8.0));
+    chrome_workspace_set_tool(session_tool_text, true);
+    engine_step();
+
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    // 1. Clicking text.text_content while inline-editing a brand-new empty label
+    //    must keep the label alive and sync live into the canvas draft.
+    tools_test_click_pos(editor_world_to_screen(make_pt(5.0, 5.0)), ev_mods_nil, 1);
+    require(expect_eq(lvl->texts.len, 1U));
+    map_id tid = lvl->texts.v[0].id;
+    expect(editor_text_editing());
+
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "text.text_content", ev_mods_nil);
+    expect(editor_text_editing());
+    expect_eq(lvl->texts.len, 1U);
+    tools_test_type_str("Tavern Sign");
+    expect(editor_text_editing());
+    expect_str_eq(editor_text_edit_draft().str, "Tavern Sign");
+
+    // Re-calling editor_text_edit_begin(same_id, ...) preserves uncommitted draft & is_new.
+    tools_test_click_pos(editor_world_to_screen(make_pt(5.0, 5.0)), ev_mods_nil, 1);
+    expect(editor_text_editing());
+    editor_test_press_key(ev_key_end, ev_mods_nil);
+    text_test_type_with_keys("!");
+    editor_text_edit_begin(tid, false, false, pt_nil());
+    expect_str_eq(editor_text_edit_draft().str, "Tavern Sign!");
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(!editor_text_editing());
+    expect_str_eq(strbuf_cstr(&map_text_get_c(m, tid)->text), "Tavern Sign!");
+
+    // 2. Empty new-label Esc undoes cleanly without pushing a Delete entry that resurrects it.
+    hist_id h_before = hist_current(session_hist());
+    tools_test_click_pos(editor_world_to_screen(make_pt(9.0, 9.0)), ev_mods_nil, 1);
+    require(expect_eq(lvl->texts.len, 2U));
+    expect_ne(hist_current(session_hist()), h_before);
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(!editor_text_editing());
+    expect_eq(lvl->texts.len, 1U);
+    expect_eq(hist_current(session_hist()), h_before);
+    session_undo();
+    // Undoing from h_before reverts the earlier Edit Text on tid, never resurrecting the deleted label!
+    expect_eq(lvl->texts.len, 1U);
+    session_redo();
+
+    // 3. UTF-8 multi-byte caret, Backspace, Delete, Ctrl+A, Ctrl+X, Ctrl+V.
+    tools_test_click_pos(editor_world_to_screen(make_pt(7.0, 7.0)), ev_mods_nil, 1);
+    require(expect_eq(lvl->texts.len, 2U));
+    map_id utid = lvl->texts.v[1].id;
+    text_test_type_with_keys("A");
+    ev_inject_text(0x00E9U);  // 'é' (2 bytes)
+    engine_step();
+    ev_inject_text(0x1F600U); // '😀' (4 bytes)
+    engine_step();
+    text_test_type_with_keys("Z");
+    expect_str_eq(editor_text_edit_draft().str, "A\xc3\xa9\xf0\x9f\x98\x80Z");
+
+    editor_test_press_key(ev_key_left, ev_mods_nil);
+    editor_test_press_key(ev_key_left, ev_mods_nil);
+    editor_test_press_key(ev_key_backspace, ev_mods_nil);
+    expect_str_eq(editor_text_edit_draft().str, "A\xf0\x9f\x98\x80Z");
+    editor_test_press_key(ev_key_delete, ev_mods_nil);
+    expect_str_eq(editor_text_edit_draft().str, "AZ");
+
+    editor_test_press_key('a', ev_mods_ctrl);
+    editor_test_press_key('x', ev_mods_ctrl);
+    expect_str_eq(editor_text_edit_draft().str, "");
+    editor_test_press_key('v', ev_mods_ctrl);
+    expect_str_eq(editor_text_edit_draft().str, "AZ");
+    editor_test_press_key(ev_key_return, ev_mods_nil);
+    text_test_type_with_keys("Line2");
+    editor_test_press_key(ev_key_return, ev_mods_ctrl);
+    expect_str_eq(strbuf_cstr(&map_text_get_c(m, utid)->text), "AZ\nLine2");
+
+    // 4. Multiline label in Select -> Inspector disables text.text_content and preserves '\n'.
+    chrome_workspace_set_tool(session_tool_select, true);
+    session_select_set(&utid, 1);
+    engine_step();
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.tab_inspector", ev_mods_nil);
+
+    struct ui_panel *tp = ui_focus_panel();
+    if (!tp) {
+        tools_test_click_elem(test_loc_here(), chrome_view_tool, "panel", ev_mods_nil);
+        tp = ui_focus_panel();
+    }
+    require_not_null(tp);
+    struct ui_input *content_in = (struct ui_input *) ui_layout_find_id(
+            &tp->layout, str_lit("text.text_content"));
+    require_not_null(content_in);
+    expect(content_in->w.disabled);
+    tools_test_set_slider(test_loc_here(), chrome_view_tool, "text.text_size", "1.5");
+    expect_str_eq(strbuf_cstr(&map_text_get_c(m, utid)->text), "AZ\nLine2");
+
+    // 5. Starting pick mode while inline-editing auto-commits and does not deadlock Esc.
+    tools_test_dblclick_pos(editor_world_to_screen(make_pt(5.0, 5.0)), ev_mods_nil);
+    expect(editor_text_editing());
+    map_id oid = session_add_object(lvl->active_layer, &(struct map_object) {
+        .pos = make_pt(12.0, 12.0), .scale = 1.0, .tint = rgba_white(),
+    });
+    require(expect_ne(oid, map_id_nil));
+    chrome_workspace_begin_entity_pick(&oid, 1, asset_kind_object);
+    engine_step();
+    expect(!editor_text_editing());
+    expect(session_pick_active());
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(!session_pick_active());
+
+    editor_test_end();
+    font_sys_set_dirs(nullptr, 0);
+}

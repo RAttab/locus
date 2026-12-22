@@ -174,7 +174,7 @@ Driven by `engine/light`'s HDR 2D shadow/AO pipeline, configured per Level:
 
 Foundational subsystems are complete and covered by isolated unit, sanitizer,
 Valgrind, analyzer, and fuzz/AFL suites (`test/*_test.c`): `utils` (containers,
-`config`/`token`, `json`, `image`, `str` + deterministic Ryū `str_f64` I/O,
+`b64`, `config`/`token`, `json`, `image`, `str` + deterministic Ryū `str_f64` I/O,
 `color`, `fs`, `rng`), `geom` (dynamic `bvh`, curves, path extrusion, multi-ring
 polygons, earcut triangulation, exact Martinez-Rueda-Feito booleans, CPU
 visibility polygons), `map` (`double` grid-cell world space, square/hex grid
@@ -184,8 +184,8 @@ math & 13 print/VTT presets, multi-level/layer document model with 10-slot
 v1/v2 reader, `.dungeondraft_pack` & loose scanner, `mmap` `assets.idx`, ranked
 search, companion links, sharded WebP cache, GPU LRU), `engine` (GLFW +
 headless EGL, OpenGL 4.5 DSA SSBO quad/mesh renderer, nested `render_target`
-FBOs, GPU 2D HDR `render_light` shadows/AO, hybrid raster/SDF FreeType atlas,
-embedded HiDPI UI icons, worker threads/pools), `ui` (retained layout DSL,
+FBOs, GPU 2D HDR `render_light` shadows/AO, hybrid raster/SDF FreeType atlas
+with dynamic system font discovery, embedded HiDPI UI icons, worker threads/pools), `ui` (retained layout DSL,
 widgets, overlays, scoped command/keybinding engine), `session` (headless
 workspace state hub, topic notifications, camera/pick/preset management),
 `chrome` (slot manager, `cmds.toml` manifest, `?` shortcut modal, workspace chrome

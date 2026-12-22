@@ -202,7 +202,7 @@ static void editor_render_area_wall(
                 continue;
         }
         bool hi_ptl = editor_render_hi_entity(rc, layer_id, ptl->id);
-        editor_render_portal_one(rc, ptl, &host_w, rg ? &rg->flat : nullptr, hi_ptl);
+        editor_render_portal_one(rc, ptl, &host_w, rg ? &rg->flat : nullptr, hi_ptl, 255);
     }
 }
 

@@ -116,25 +116,11 @@ struct object_tool
 // helpers, variation roll & asset queries
 // -----------------------------------------------------------------------------
 
-static double object_rng_unit(struct rng *r)
-{
-    return (double) (rng_step(r) >> 11) * (1.0 / 9007199254740992.0);
-}
-
 static bool object_asset_is_colorable(struct assets_db *db, asset_id aid)
 {
     if (!db || !aid) return false;
     struct assets_info info = {0};
     return assets_db_info(db, aid, &info) && (info.flags & asset_flag_colorable);
-}
-
-static bool object_ref_is_colorable(struct assets_db *db, const struct map_asset_ref *ref)
-{
-    if (!db || !ref) return false;
-    asset_id aid = ref->asset_id
-        ? ref->asset_id
-        : (strbuf_empty(&ref->uri) ? asset_id_nil : assets_uri_id(strbuf_str(&ref->uri)));
-    return object_asset_is_colorable(db, aid);
 }
 
 static void object_clear_prefab(struct object_tool *ot)
@@ -168,7 +154,7 @@ static void object_tool_roll_next(struct object_tool *ot, bool advance_cycle)
     if (ot->var.rot.rand) {
         double dmin = locus_min(ot->var.rot.min, ot->var.rot.max);
         double dmax = locus_max(ot->var.rot.min, ot->var.rot.max);
-        double deg = dmin + object_rng_unit(&ot->next.rng) * (dmax - dmin);
+        double deg = dmin + rng_f64(&ot->next.rng) * (dmax - dmin);
         ot->next.angle = editor_deg_to_rad(fmod(deg, 360.0));
     }
     else {
@@ -178,7 +164,7 @@ static void object_tool_roll_next(struct object_tool *ot, bool advance_cycle)
     if (ot->var.scale.rand) {
         double smin = locus_min(ot->var.scale.min, ot->var.scale.max);
         double smax = locus_max(ot->var.scale.min, ot->var.scale.max);
-        double factor = smin + object_rng_unit(&ot->next.rng) * (smax - smin);
+        double factor = smin + rng_f64(&ot->next.rng) * (smax - smin);
         ot->next.scale = locus_bound(ot->defaults.scale * factor, 0.1, 8.0);
     }
     else {
@@ -208,6 +194,7 @@ static void object_tool_sync_creation_asset(struct object_tool *ot)
 
     if (set_len > 0) {
         object_clear_prefab(ot);
+        ot->last_asset_sel = asset_id_nil;
         if (object_tool_stamp_set_changed(ot, set_ids, set_len)) {
             ot->next.cycle_ix = 0;
             object_tool_roll_next(ot, false);
@@ -250,6 +237,7 @@ static void object_tool_sync_creation_asset(struct object_tool *ot)
         if (!db || !assets_db_info(db, ot->prefab.id, &info) || info.kind != asset_kind_prefab) {
             object_clear_prefab(ot);
             map_asset_ref_clear(&ot->defaults.asset);
+            ot->last_asset_sel = asset_id_nil;
             set_cleared = true;
         }
     }
@@ -332,7 +320,7 @@ static bool object_tool_show_custom_color(const struct object_tool *ot, const st
             struct map_asset_ref pick_ref = {0};
             const struct map_asset_ref *eff = session_pick_entity_asset(obj->id, &pick_ref)
                 ? &pick_ref : &obj->asset;
-            bool col = object_ref_is_colorable(db, eff);
+            bool col = editor_ref_is_colorable(db, eff, nullptr);
             map_asset_ref_free(&pick_ref);
             if (col) return true;
         }
@@ -349,7 +337,7 @@ static bool object_tool_show_custom_color(const struct object_tool *ot, const st
     }
 
     if (ot->prefab.valid) return false;
-    return object_ref_is_colorable(db, &ot->defaults.asset);
+    return editor_ref_is_colorable(db, &ot->defaults.asset, nullptr);
 }
 
 static void object_tool_sync_creation_slot(struct object_tool *ot)
@@ -468,6 +456,44 @@ static void object_tool_sync(void *ctx, uint32_t dirty)
 // panel events
 // -----------------------------------------------------------------------------
 
+static void object_poll_slider(
+        struct object_tool *ot, struct ui_slider *sl,
+        enum object_patch_field field, struct str label, uint64_t ckey)
+{
+    enum ui_slider_ev ev = ui_slider_poll(sl);
+    if (ev & ui_slider_ev_changed)
+        object_tool_apply_field(ot, field, label, ckey);
+    if (ev & ui_slider_ev_done) session_coalesce_break();
+}
+
+static void object_poll_color(
+        struct object_tool *ot, struct ui_color *col,
+        enum object_patch_field field, struct str label, uint64_t ckey)
+{
+    enum ui_color_ev ev = ui_color_poll(col);
+    if (ev & ui_color_ev_changed)
+        object_tool_apply_field(ot, field, label, ckey);
+    if (ev & ui_color_ev_done) session_coalesce_break();
+}
+
+static bool object_poll_range(
+        struct ui_slider *sl_min, struct ui_slider *sl_max,
+        double *min_v, double *max_v)
+{
+    bool changed = false;
+    if (ui_slider_poll(sl_min) & ui_slider_ev_changed) {
+        *min_v = ui_slider_value(sl_min);
+        if (*max_v < *min_v) *max_v = *min_v;
+        changed = true;
+    }
+    if (ui_slider_poll(sl_max) & ui_slider_ev_changed) {
+        *max_v = ui_slider_value(sl_max);
+        if (*min_v > *max_v) *min_v = *max_v;
+        changed = true;
+    }
+    return changed;
+}
+
 static void object_tool_panel_var_event(struct object_tool *ot)
 {
     bool reroll = false;
@@ -488,26 +514,10 @@ static void object_tool_panel_var_event(struct object_tool *ot)
         reroll = true;
     }
 
-    if (ui_slider_poll(&ot->ui.var.rot.min) & ui_slider_ev_changed) {
-        ot->var.rot.min = ui_slider_value(&ot->ui.var.rot.min);
-        if (ot->var.rot.max < ot->var.rot.min) ot->var.rot.max = ot->var.rot.min;
-        reroll = true;
-    }
-    if (ui_slider_poll(&ot->ui.var.rot.max) & ui_slider_ev_changed) {
-        ot->var.rot.max = ui_slider_value(&ot->ui.var.rot.max);
-        if (ot->var.rot.min > ot->var.rot.max) ot->var.rot.min = ot->var.rot.max;
-        reroll = true;
-    }
-    if (ui_slider_poll(&ot->ui.var.scale.min) & ui_slider_ev_changed) {
-        ot->var.scale.min = ui_slider_value(&ot->ui.var.scale.min);
-        if (ot->var.scale.max < ot->var.scale.min) ot->var.scale.max = ot->var.scale.min;
-        reroll = true;
-    }
-    if (ui_slider_poll(&ot->ui.var.scale.max) & ui_slider_ev_changed) {
-        ot->var.scale.max = ui_slider_value(&ot->ui.var.scale.max);
-        if (ot->var.scale.min > ot->var.scale.max) ot->var.scale.min = ot->var.scale.max;
-        reroll = true;
-    }
+    reroll |= object_poll_range(
+            &ot->ui.var.rot.min, &ot->ui.var.rot.max, &ot->var.rot.min, &ot->var.rot.max);
+    reroll |= object_poll_range(
+            &ot->ui.var.scale.min, &ot->ui.var.scale.max, &ot->var.scale.min, &ot->var.scale.max);
     if (ui_button_event(&ot->ui.var.reroll)) reroll = true;
 
     if (reroll) {
@@ -524,30 +534,16 @@ static void object_tool_panel_event(void *ctx)
             &ot->ui.asset, asset_kind_object,
             ot->inspect.active, ot->inspect.ids.v, ot->inspect.ids.len);
 
-    enum ui_slider_ev sev = ui_slider_poll(&ot->ui.scale);
-    if (sev & ui_slider_ev_changed)
-        object_tool_apply_field(ot, object_field_scale, str_lit("Edit Object Scale"), object_ckey_scale);
-    if (sev & ui_slider_ev_done) session_coalesce_break();
-
-    enum ui_slider_ev aev = ui_slider_poll(&ot->ui.angle);
-    if (aev & ui_slider_ev_changed)
-        object_tool_apply_field(ot, object_field_angle, str_lit("Edit Object Angle"), object_ckey_angle);
-    if (aev & ui_slider_ev_done) session_coalesce_break();
+    object_poll_slider(ot, &ot->ui.scale, object_field_scale, str_lit("Edit Object Scale"), object_ckey_scale);
+    object_poll_slider(ot, &ot->ui.angle, object_field_angle, str_lit("Edit Object Angle"), object_ckey_angle);
 
     if (ui_checkbox_event(&ot->ui.flip.h))
         object_tool_apply_field(ot, object_field_flip_h, str_lit("Flip Object Horizontal"), 0);
     if (ui_checkbox_event(&ot->ui.flip.v))
         object_tool_apply_field(ot, object_field_flip_v, str_lit("Flip Object Vertical"), 0);
 
-    enum ui_color_ev tev = ui_color_poll(&ot->ui.tint);
-    if (tev & ui_color_ev_changed)
-        object_tool_apply_field(ot, object_field_tint, str_lit("Edit Object Tint"), object_ckey_tint);
-    if (tev & ui_color_ev_done) session_coalesce_break();
-
-    enum ui_color_ev cev = ui_color_poll(&ot->ui.custom_color);
-    if (cev & ui_color_ev_changed)
-        object_tool_apply_field(ot, object_field_custom_color, str_lit("Edit Custom Color"), object_ckey_custom_color);
-    if (cev & ui_color_ev_done) session_coalesce_break();
+    object_poll_color(ot, &ot->ui.tint, object_field_tint, str_lit("Edit Object Tint"), object_ckey_tint);
+    object_poll_color(ot, &ot->ui.custom_color, object_field_custom_color, str_lit("Edit Custom Color"), object_ckey_custom_color);
 
     if (ot->inspect.active) return;
 
@@ -648,6 +644,24 @@ static double object_tool_base_radius(const struct object_tool *ot)
     return 0.5 * fmax(fmax(nw, nh), 1.0);
 }
 
+static struct map_object object_tool_build_stamp_obj(
+        const struct object_tool *ot, struct pt pos, double angle, double scale)
+{
+    struct map_object obj = map_object_clone(&ot->defaults);
+    struct assets_db *db = session_assets_db();
+    if (ot->next.asset != asset_id_nil && db) {
+        struct assets_info info = {0};
+        if (assets_db_info(db, ot->next.asset, &info) && info.kind == asset_kind_object)
+            map_asset_ref_set(&obj.asset, info.uri, info.w, info.h);
+    }
+    obj.pos = pos;
+    obj.angle = angle;
+    obj.scale = scale;
+    obj.flip.x = ot->next.flip.x;
+    obj.flip.y = ot->next.flip.y;
+    return obj;
+}
+
 static void object_tool_commit_stamp(struct object_tool *ot, map_id layer_id)
 {
     size_t set_len = 0;
@@ -667,19 +681,8 @@ static void object_tool_commit_stamp(struct object_tool *ot, map_id layer_id)
         return;
     }
 
-    struct map_object obj = map_object_clone(&ot->defaults);
-    struct assets_db *db = session_assets_db();
-    if (ot->next.asset != asset_id_nil && db) {
-        struct assets_info info = {0};
-        if (assets_db_info(db, ot->next.asset, &info) && info.kind == asset_kind_object)
-            map_asset_ref_set(&obj.asset, info.uri, info.w, info.h);
-    }
-    obj.pos = ot->drag.center_w;
-    obj.angle = ot->drag.angle;
-    obj.scale = ot->drag.scale;
-    obj.flip.x = ot->next.flip.x;
-    obj.flip.y = ot->next.flip.y;
-
+    struct map_object obj = object_tool_build_stamp_obj(
+            ot, ot->drag.center_w, ot->drag.angle, ot->drag.scale);
     map_id id = session_add_object(layer_id, &obj);
     map_object_free(&obj);
     if (id != map_id_nil) session_select_set(&id, 1);
@@ -799,18 +802,7 @@ static void object_tool_canvas_render(void *ctx, render_layer base, struct rect 
         editor_draw_bundle_preview(base, &ot->prefab.bundle, opts);
     }
     else if (ot->prefab.id == asset_id_nil || set_len > 0) {
-        struct map_object ghost = map_object_clone(&ot->defaults);
-        struct assets_db *db = session_assets_db();
-        if (ot->next.asset != asset_id_nil && db) {
-            struct assets_info info = {0};
-            if (assets_db_info(db, ot->next.asset, &info) && info.kind == asset_kind_object)
-                map_asset_ref_set(&ghost.asset, info.uri, info.w, info.h);
-        }
-        ghost.pos = pos;
-        ghost.angle = angle;
-        ghost.scale = scale;
-        ghost.flip.x = ot->next.flip.x;
-        ghost.flip.y = ot->next.flip.y;
+        struct map_object ghost = object_tool_build_stamp_obj(ot, pos, angle, scale);
         editor_draw_object_preview(base, &ghost);
         map_object_free(&ghost);
     }

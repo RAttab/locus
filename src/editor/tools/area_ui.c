@@ -101,11 +101,18 @@ static void area_sync_ops_list(
 
             size_t tot = 0;
             size_t inc = area_op_target_counts(geom, op, &tot);
+            bool trunc = false;
+            struct str lyr_pfx = editor_utf8_prefix_cp(lyr_name, 8, &trunc);
+            if (trunc) lyr_pfx = editor_utf8_prefix_cp(lyr_name, 7, nullptr);
             struct ui_str tstr = ui_str_buf_new(40);
-            if (op->target.mode == map_area_target_all)
-                strbuf_setf(&tstr.buf, "%.*s \xc2\xb7 All", str_fmt(lyr_name));
-            else
-                strbuf_setf(&tstr.buf, "%.*s \xc2\xb7 %zu/%zu", str_fmt(lyr_name), inc, tot);
+            if (op->target.mode == map_area_target_all) {
+                strbuf_setf(&tstr.buf, "%.*s%s \xc2\xb7 All",
+                        str_fmt(lyr_pfx), trunc ? "\xe2\x80\xa6" : "");
+            }
+            else {
+                strbuf_setf(&tstr.buf, "%.*s%s \xc2\xb7 %zu/%zu",
+                        str_fmt(lyr_pfx), trunc ? "\xe2\x80\xa6" : "", inc, tot);
+            }
 
             r->select = ui_button(
                     .str = area_ui_str_copy(op_name),

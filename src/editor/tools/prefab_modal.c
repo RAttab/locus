@@ -103,6 +103,11 @@ static void editor_prefab_modal_submit(struct editor_prefab_modal *pm)
     editor_prefab_slug(name, &slug);
     strbuf_setf(&file_name, "%.*s.prefab", str_fmt(strbuf_str(&slug)));
     path_join(&path, dir, strbuf_str(&file_name));
+    for (uint32_t suffix = 2; file_exists(strbuf_str(&path)); ++suffix) {
+        strbuf_setf(&file_name, "%.*s_%u.prefab", str_fmt(strbuf_str(&slug)), suffix);
+        strbuf_clear(&path);
+        path_join(&path, dir, strbuf_str(&file_name));
+    }
 
     locus_cleanup(image_free) struct image thumb =
         editor_render_bundle_thumb(&bundle, map_prefab_thumb_px);

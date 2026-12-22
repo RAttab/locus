@@ -8,13 +8,6 @@
 // helpers & geometry
 // -----------------------------------------------------------------------------
 
-static uint32_t text_edit_coal_seq = 1;
-
-static uint64_t text_edit_next_ckey(void)
-{
-    return hist_ckey(session_ckey_ns_text, text_edit_coal_seq++);
-}
-
 static struct editor_text_edit *text_edit_get(void)
 {
     return editor_active ? &editor_active->text_edit : nullptr;
@@ -86,36 +79,12 @@ static bool text_edit_insert_str(struct editor_text_edit *te, struct str s)
     return changed;
 }
 
-static struct font_spec text_edit_font_spec(const struct map_text *txt, double ppc)
-{
-    enum font_face face = font_sys_resolve(
-            strbuf_str(&txt->font.family), strbuf_str(&txt->font.style), nullptr);
-    uint16_t draw_px = (uint16_t) locus_bound(lround(txt->font.size * ppc), 1L, 2048L);
-    return make_font_sdf(face, draw_px);
-}
-
-static void text_edit_measure_world(
-        const struct editor_text_edit *te, const struct map_text *txt,
-        double *out_w, double *out_h)
-{
-    enum font_face face = font_sys_resolve(
-            strbuf_str(&txt->font.family), strbuf_str(&txt->font.style), nullptr);
-    constexpr uint16_t ref_px = 48;
-    struct str s = strbuf_str(&te->buf);
-    struct dim d_ref = font_measure(make_font_sdf(face, ref_px), s);
-
-    *out_w = s.len
-        ? fmax(((double) d_ref.w / (double) ref_px) * txt->font.size, 0.05 * txt->font.size)
-        : 0.5 * txt->font.size;
-    *out_h = fmax(((double) d_ref.h / (double) ref_px) * txt->font.size, txt->font.size);
-}
-
 static bool text_edit_box_contains(
         const struct editor_text_edit *te, const struct map_text *txt,
         struct pt world, double ppc)
 {
     double w = 0.0, h = 0.0;
-    text_edit_measure_world(te, txt, &w, &h);
+    editor_text_measure_world(txt, strbuf_str(&te->buf), &w, &h);
     double pad2 = txt->box.enabled ? (2.0 * txt->box.padding * txt->font.size) : 0.0;
     double hit_w = fmax(w + pad2, 0.5 * txt->font.size);
     double hit_h = fmax(h + pad2, txt->font.size);
@@ -129,7 +98,7 @@ static size_t text_edit_hit_caret(
 {
     if (!f64_is_pos(ppc)) return te->buf.len;
 
-    struct font_spec spec = text_edit_font_spec(txt, ppc);
+    struct font_spec spec = editor_text_font_spec(txt, ppc);
     struct str s = strbuf_str(&te->buf);
     struct dim box_px = font_measure(spec, s);
     struct pt sp = session_world_to_screen_pt(txt->pos);
@@ -142,7 +111,7 @@ static size_t text_edit_hit_caret(
     double ly = (-dx * sa + dy * ca) + 0.5 * (double) box_px.h;
 
     return font_hit_test_aligned(
-            spec, s, make_pos((unit) lround(lx), (unit) lround(ly)),
+            spec, s, make_pos(editor_clamp_screen_px(lx), editor_clamp_screen_px(ly)),
             (enum font_align) txt->font.align);
 }
 
@@ -179,15 +148,28 @@ void editor_text_edit_begin(
     const struct map_text *txt = map_text_get_c(m, entity_id);
     if (!txt) return;
 
-    if (te->active && te->entity_id != entity_id)
+    if (te->active && te->entity_id == entity_id) {
+        ui_focus_reset();
+        te->dragging = false;
+        te->blink_t0 = sys_now();
+        if (has_click_world) {
+            size_t pos = text_edit_hit_caret(te, txt, click_world, editor_px_per_cell());
+            te->caret = pos;
+            te->anchor = pos;
+        }
+        engine_redraw();
+        return;
+    }
+
+    if (te->active)
         editor_text_edit_commit();
 
     ui_focus_reset();
     te->active = true;
     te->entity_id = entity_id;
     te->is_new = is_new;
+    te->add_hist = (is_new && session_hist()) ? hist_current(session_hist()) : hist_id_nil;
     te->dragging = false;
-    te->create_ckey = is_new ? text_edit_next_ckey() : 0;
     te->blink_t0 = sys_now();
 
     strbuf_set(&te->buf, strbuf_str(&txt->text));
@@ -215,10 +197,12 @@ void editor_text_edit_commit(void)
 
     map_id id = te->entity_id;
     bool is_new = te->is_new;
-    uint64_t ckey = te->create_ckey;
+    hist_id add_hist = te->add_hist;
 
     te->active = false;
     te->entity_id = map_id_nil;
+    te->is_new = false;
+    te->add_hist = hist_id_nil;
     te->dragging = false;
     chrome_workspace_set_text_edit(false);
 
@@ -227,14 +211,21 @@ void editor_text_edit_commit(void)
     const struct map_layer *lyr = cur ? map_layer_c(m, cur->layer_id, nullptr) : nullptr;
     if (cur && lyr && !lyr->locked) {
         if (is_new && strbuf_empty(&te->buf)) {
-            (void) session_del_entities(&id, 1);
+            if (add_hist != hist_id_nil && session_hist() &&
+                hist_current(session_hist()) == add_hist)
+            {
+                session_undo();
+            }
+            else {
+                (void) session_del_entities(&id, 1);
+            }
         }
         else if (!str_eq(strbuf_str(&te->buf), strbuf_str(&te->orig))) {
             struct map_text next = map_text_clone(cur);
             strbuf_set(&next.text, strbuf_str(&te->buf));
             next.cached_dim = (typeof(next.cached_dim)) {0};
             (void) session_set_texts_props(
-                    &id, 1, &next, str_lit("Edit Text"), is_new ? ckey : 0);
+                    &id, 1, &next, str_lit("Edit Text"), 0);
             map_text_free(&next);
             session_coalesce_break();
         }
@@ -256,6 +247,8 @@ void editor_text_edit_cancel_if_missing(void)
 
     te->active = false;
     te->entity_id = map_id_nil;
+    te->is_new = false;
+    te->add_hist = hist_id_nil;
     te->dragging = false;
     chrome_workspace_set_text_edit(false);
     text_edit_notify_tool();
@@ -345,7 +338,7 @@ static void text_edit_move_vert(
     double ppc = editor_px_per_cell();
     if (!f64_is_pos(ppc)) return;
 
-    struct font_spec spec = text_edit_font_spec(txt, ppc);
+    struct font_spec spec = editor_text_font_spec(txt, ppc);
     struct font_metrics fm = font_metrics(spec);
     struct str s = strbuf_str(&te->buf);
     enum font_align align = (enum font_align) txt->font.align;
@@ -458,6 +451,7 @@ static void text_edit_handle_mouse(
             return;
         }
 
+        ui_focus_reset();
         size_t pos = text_edit_hit_caret(te, txt, wp, ppc);
         te->caret = pos;
         if (!ev_mods_has(ev->mods, ev_mods_shift)) te->anchor = pos;
@@ -481,12 +475,14 @@ void editor_text_edit_event(struct rect area)
     }
 
     bool mutated = false;
+    bool moved = false;
     bool done = false;
 
     ev_foreach_key(ev) {
         if (ev->state == ev_state_up) continue;
+        size_t prev_caret = te->caret, prev_anchor = te->anchor;
         mutated |= text_edit_handle_key(te, txt, ev, &done);
-        te->blink_t0 = sys_now();
+        if (te->caret != prev_caret || te->anchor != prev_anchor) moved = true;
         if (done) {
             editor_text_edit_commit();
             return;
@@ -499,7 +495,10 @@ void editor_text_edit_event(struct rect area)
     }
 
     if (mutated) text_edit_notify_tool();
-    engine_redraw();
+    if (mutated || moved) {
+        te->blink_t0 = sys_now();
+        engine_redraw();
+    }
 
     text_edit_handle_mouse(te, txt, area, editor_px_per_cell());
 }
@@ -548,8 +547,8 @@ static void text_edit_render_selection(
                     (double) p0.y + 0.5 * (double) h_px,
                     ca, sa);
             struct rect r = make_rect(
-                    (unit) llround(c.x - 0.5 * (double) w_px),
-                    (unit) llround(c.y - 0.5 * (double) h_px),
+                    editor_clamp_screen_px(c.x - 0.5 * (double) w_px),
+                    editor_clamp_screen_px(c.y - 0.5 * (double) h_px),
                     w_px, h_px);
             render_rect(layer, r, (struct render_rect_opts) {
                 .fill = ui_st.input.base.select,
@@ -584,8 +583,8 @@ static void text_edit_render_caret(
             sp, box_px, (double) cp.x, (double) (cp.y + fm.line_h), ca, sa);
 
     render_line(layer, (struct line) {
-        make_pos((unit) llround(p_top.x), (unit) llround(p_top.y)),
-        make_pos((unit) llround(p_bot.x), (unit) llround(p_bot.y)),
+        make_pos(editor_clamp_screen_px(p_top.x), editor_clamp_screen_px(p_top.y)),
+        make_pos(editor_clamp_screen_px(p_bot.x), editor_clamp_screen_px(p_bot.y)),
     }, (struct render_line_opts) {
         .a_fg = ui_st.input.base.carret.fg,
         .width = editor_stroke_base,
@@ -606,7 +605,7 @@ void editor_text_edit_render(render_layer base, struct rect area)
     if (!f64_is_pos(ppc)) return;
 
     double world_w = 0.0, world_h = 0.0;
-    text_edit_measure_world(te, txt, &world_w, &world_h);
+    editor_text_measure_world(txt, strbuf_str(&te->buf), &world_w, &world_h);
     double pad2 = txt->box.enabled ? (2.0 * txt->box.padding * txt->font.size) : 0.0;
     double box_w = world_w + pad2;
     double box_h = world_h + pad2;
@@ -617,8 +616,8 @@ void editor_text_edit_render(render_layer base, struct rect area)
             &rc, txt->pos, fmax(box_w, 0.5 * txt->font.size), fmax(box_h, txt->font.size));
 
     struct pt sp = session_world_to_screen_pt(txt->pos);
-    struct pos spos = make_pos((unit) llround(sp.x), (unit) llround(sp.y));
-    struct font_spec spec = text_edit_font_spec(txt, ppc);
+    struct pos spos = make_pos(editor_clamp_screen_px(sp.x), editor_clamp_screen_px(sp.y));
+    struct font_spec spec = editor_text_font_spec(txt, ppc);
     struct str s = strbuf_str(&te->buf);
     struct dim box_px = font_measure(spec, s);
     enum font_align align = (enum font_align) txt->font.align;

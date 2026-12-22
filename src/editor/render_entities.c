@@ -120,7 +120,7 @@ static struct rgba editor_compose_hi_alpha(struct rgba hi, uint8_t ent_alpha)
     return hi;
 }
 
-static unit editor_clamp_screen_px(double v)
+unit editor_clamp_screen_px(double v)
 {
     if (!isfinite(v)) return 0;
     return (unit) llround(locus_bound(v, -1e8, 1e8));
@@ -389,7 +389,8 @@ static void editor_render_portal_one(
         const struct map_portal *ptl,
         const struct map_wall *opt_host,
         const struct map_curve_flat *opt_host_flat,
-        bool hi_entity)
+        bool hi_entity,
+        uint8_t alpha_mul)
 {
     struct map_asset_ref pick_ref = {0};
     const struct map_asset_ref *eff_ref = nullptr;
@@ -412,16 +413,20 @@ static void editor_render_portal_one(
     const typeof(editor_st.portal) *ps = &editor_st.portal;
     if (tex.tex != 0) {
         render_tex(ctx->layers.base, tex.tex, dst, (struct render_tex_opts) {
-            .tint = rgba_white(),
+            .tint = rgba_alpha(rgba_white(), alpha_mul),
             .uv = tex.uv,
             .angle = (float) pose.angle,
             .flip_y = ptl->flipped,
         });
     }
     else {
+        struct rgba fill = editor_st.untex.portal;
+        struct rgba stroke = ps->fallback.color;
+        fill.a = editor_scale_alpha(fill.a, alpha_mul);
+        stroke.a = editor_scale_alpha(stroke.a, alpha_mul);
         render_rect(ctx->layers.base, dst, (struct render_rect_opts) {
-            .fill = editor_st.untex.portal,
-            .stroke = ps->fallback.color,
+            .fill = fill,
+            .stroke = stroke,
             .stroke_width = ps->fallback.width,
             .radius = ps->radius,
             .angle = (float) pose.angle,
@@ -607,7 +612,7 @@ static void editor_render_wall_item(
                 continue;
         }
         bool hi_ptl = editor_render_hi_entity(ctx, layer_id, ptl->id);
-        editor_render_portal_one(ctx, ptl, &eff, host_flat, hi_ptl);
+        editor_render_portal_one(ctx, ptl, &eff, host_flat, hi_ptl, 255);
     }
 
     map_asset_ref_free(&pick_ref);
@@ -653,7 +658,7 @@ void editor_render_entities(const struct editor_render_ctx *ctx)
                     if (!bbox_empty(pb) && !bbox_intersects(bbox_pad(pb, pad), rc.vis.world))
                         continue;
                 }
-                editor_render_portal_one(&rc, ptl, nullptr, nullptr, hi_ent);
+                editor_render_portal_one(&rc, ptl, nullptr, nullptr, hi_ent, 255);
             }
             else if (kind == map_kind_object) {
                 const struct map_object *obj = map_object_get_c(rc.m, id);
@@ -686,9 +691,9 @@ void editor_render_entities(const struct editor_render_ctx *ctx)
 void editor_render_portal_ctx(
         const struct editor_render_ctx *ctx, const struct map_portal *ptl,
         const struct map_wall *opt_host, const struct map_curve_flat *opt_host_flat,
-        bool hi_entity)
+        bool hi_entity, uint8_t alpha_mul)
 {
-    editor_render_portal_one(ctx, ptl, opt_host, opt_host_flat, hi_entity);
+    editor_render_portal_one(ctx, ptl, opt_host, opt_host_flat, hi_entity, alpha_mul);
 }
 
 struct editor_render_ctx editor_preview_render_ctx(render_layer base)
@@ -782,5 +787,5 @@ void editor_draw_portal_preview(
 {
     if (!ptl || !map_portal_valid(ptl)) return;
     struct editor_render_ctx ctx = editor_preview_render_ctx(base);
-    editor_render_portal_one(&ctx, ptl, opt_host, nullptr, false);
+    editor_render_portal_one(&ctx, ptl, opt_host, nullptr, false, 255);
 }

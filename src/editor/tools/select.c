@@ -49,7 +49,9 @@ static void select_prune_group_stack(struct select_tool *st, const struct map *m
     else if (m) {
         for (size_t i = 0; i < st->group_stack.len; ++i) {
             map_id gid = st->group_stack.v[i];
-            if (!map_group_get_c(m, gid) || map_entity_level_id(m, gid) != cur_lvl) {
+            if (!map_group_get_c(m, gid) || map_entity_level_id(m, gid) != cur_lvl ||
+                (i > 0 && map_entity_group_id(m, gid) != st->group_stack.v[i - 1U]))
+            {
                 st->group_stack.len = i;
                 break;
             }
@@ -165,7 +167,10 @@ static void select_sync_group_inspector(
 {
     bool show = (common_kind == map_kind_group);
     ui_node_visible(&st->layout, st->nodes.insp.group.root, show);
-    if (!show) return;
+    if (!show) {
+        st->foc_group_name = map_id_nil;
+        return;
+    }
 
     bool single = (n == 1);
     ui_node_visible(&st->layout, st->nodes.insp.group.name, single);
@@ -173,13 +178,19 @@ static void select_sync_group_inspector(
 
     const struct map_group *g = single ? map_group_get_c(m, ids[0]) : nullptr;
     if (single && g) {
-        if (ui_focus_element() == &st->ui.group.name.w && !st->foc_group_name)
-            st->foc_group_name = g->id;
-        else if (ui_focus_element() != &st->ui.group.name.w)
+        if (ui_focus_element() == &st->ui.group.name.w) {
+            if (!st->foc_group_name) st->foc_group_name = g->id;
+        }
+        else {
+            st->foc_group_name = map_id_nil;
             (void) ui_input_sync(&st->ui.group.name, strbuf_str(&g->name));
+        }
         bool unlocked = editor_entity_unlocked(m, g->id);
         ui_widget_disabled(&st->ui.group.name, !unlocked);
         ui_widget_disabled(&st->ui.group.save_prefab, g->members.len == 0);
+    }
+    else {
+        st->foc_group_name = map_id_nil;
     }
 
     locus_cleanup(htable_free) struct htable seen_leaves = {0};

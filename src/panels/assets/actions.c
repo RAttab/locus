@@ -239,6 +239,8 @@ static void panels_assets_open_del_prefab(struct panels_assets *ax, asset_id tar
         return;
 
     ax->del_prefab.target = target;
+    strbuf_setf(ui_set(&ax->ui.del_prefab.dlg->msg),
+            "Permanently delete \"%.*s\" from disk?", str_fmt(info.name));
     panels_assets_preview_reset(ax);
     ui_dialog_open(ax->ui.del_prefab.dlg);
 }
@@ -265,6 +267,12 @@ static void panels_assets_poll_del_prefab(struct panels_assets *ax)
                 chrome_log(st_info, "Deleted prefab %.*s", str_fmt(strbuf_str(&name)));
             else
                 chrome_log(st_info, "Deleted prefab");
+        }
+        else {
+            if (!strbuf_empty(&name))
+                chrome_log(st_error, "Failed to delete prefab %.*s", str_fmt(strbuf_str(&name)));
+            else
+                chrome_log(st_error, "Failed to delete prefab");
         }
     }
     ax->del_prefab.target = asset_id_nil;
@@ -335,6 +343,11 @@ static void panels_assets_handle_grid_click(
                 (void) session_pick_apply();
             else
                 panels_assets_pick_restore_sel(ax);
+        }
+        else if (session_tool() == session_tool_object &&
+                 ev_mods_has(ev_mods(), ev_mods_ctrl))
+        {
+            panels_assets_toggle_object_stamp_set(id);
         }
         else {
             if (session_tool() == session_tool_object) session_stamp_set_clear();

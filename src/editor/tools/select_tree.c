@@ -220,13 +220,22 @@ static ui_tree_node select_tree_add_entity(
     struct rgba badge_tint = (lim == path_limit_over) ? ui_st.status.error
         : ((lim == path_limit_warn) ? ui_st.status.warn : rgba_nil());
 
-    char meta_buf[20] = {0};
+    char meta_buf[32] = {0};
     const char *meta = nullptr;
     if (layer_meta) {
         const struct map_layer *lyr = map_layer_c(
                 ctx->m, map_entity_layer_id(ctx->m, id), nullptr);
         if (lyr) {
-            snprintf(meta_buf, sizeof(meta_buf), "%.12s", strbuf_cstr(&lyr->name));
+            if (lyr->slot > 0) {
+                snprintf(meta_buf, sizeof(meta_buf), "[%u]",
+                        lyr->slot == 10 ? 0U : lyr->slot);
+            }
+            else {
+                bool trunc = false;
+                struct str pfx = editor_utf8_prefix_cp(strbuf_str(&lyr->name), 6, &trunc);
+                snprintf(meta_buf, sizeof(meta_buf), "%.*s%s",
+                        str_fmt(pfx), trunc ? "\xe2\x80\xa6" : "");
+            }
             meta = meta_buf;
         }
     }
@@ -481,7 +490,7 @@ static void select_tree_activate_entity(struct select_tool *st, map_id ent_id)
 
     const struct map *m = session_map();
     if (!m) return;
-    struct bbox eb = select_entity_bounds(m, ent_id);
+    struct bbox eb = map_entity_bounds(m, ent_id);
     if (bbox_empty(eb)) return;
 
     struct rect area = editor_canvas_rect();
