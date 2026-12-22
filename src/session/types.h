@@ -81,6 +81,9 @@ enum session_ckey_ns : uint32_t
     session_ckey_ns_path,
     session_ckey_ns_wall,
     session_ckey_ns_portal,
+    session_ckey_ns_object,
+    session_ckey_ns_text,
+    session_ckey_ns_group,
 };
 static_assert(sizeof(enum session_ckey_ns) == 4);
 

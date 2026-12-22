@@ -14,6 +14,7 @@ struct assets_scan_job
     struct assets_scan_ctx ctx;
     struct assets_cfg cfg;
     struct strbuf cache_dir;
+    struct strbuf prefabs_dir;
     struct { struct strbuf idx_path, blob; } prev;
     struct assets_catalog result;
     bool ok;
@@ -21,7 +22,7 @@ struct assets_scan_job
 
 struct assets_db
 {
-    struct { struct strbuf cfg, cache, default_root; } paths;
+    struct { struct strbuf cfg, cache, default_root, prefabs; } paths;
     struct assets_cfg cfg;
     struct assets_catalog catalog;
     struct assets_cache cache;
@@ -51,6 +52,7 @@ static void assets_scan_job_free(struct assets_scan_job *job)
     worker_free(job->worker);
     assets_cfg_free(&job->cfg);
     strbuf_free(&job->cache_dir);
+    strbuf_free(&job->prefabs_dir);
     strbuf_free(&job->prev.idx_path);
     strbuf_free(&job->prev.blob);
     assets_catalog_free(&job->result);
@@ -86,7 +88,9 @@ static void assets_scan_worker(struct worker *, void *raw)
         (void) assets_idx_open_mem(job->prev.blob.str, job->prev.blob.len, &prev);
 
     locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b = {0};
-    bool ok = assets_scan_build(&job->cfg, prev.entries.len ? &prev : nullptr, &job->ctx, &b);
+    bool ok = assets_scan_build(
+            &job->cfg, strbuf_str(&job->prefabs_dir),
+            prev.entries.len ? &prev : nullptr, &job->ctx, &b);
     if (ok) ok = assets_build_catalog(&b, strbuf_str(&job->cache_dir), &job->result);
     job->ok = ok;
 }
@@ -149,6 +153,8 @@ struct assets_db *assets_db_alloc(struct assets_db_opts opts)
             opts.cache_dir, str_lit(".locus/cache"), allow_defaults, &db->paths.cache);
     assets_resolve_opt_path(
             opts.default_root, str_lit(".locus/assets"), allow_defaults, &db->paths.default_root);
+    assets_resolve_opt_path(
+            opts.prefabs_dir, str_lit(".locus/prefabs"), allow_defaults, &db->paths.prefabs);
 
     assets_cfg_init(&db->cfg, strbuf_str(&db->paths.default_root));
     if (!strbuf_empty(&db->paths.cfg) && file_exists(strbuf_str(&db->paths.cfg)))
@@ -176,6 +182,7 @@ void assets_db_free(struct assets_db *db)
     strbuf_free(&db->paths.cfg);
     strbuf_free(&db->paths.cache);
     strbuf_free(&db->paths.default_root);
+    strbuf_free(&db->paths.prefabs);
     mem_free(db);
 }
 
@@ -227,6 +234,8 @@ void assets_db_scan_async(struct assets_db *db)
     assets_clone_scan_cfg(&job->cfg, &db->cfg);
     if (!strbuf_empty(&db->paths.cache))
         strbuf_set(&job->cache_dir, strbuf_str(&db->paths.cache));
+    if (!strbuf_empty(&db->paths.prefabs))
+        strbuf_set(&job->prefabs_dir, strbuf_str(&db->paths.prefabs));
 
     if (db->catalog.entries.len > 0) {
         if (!mfile_is_nil(db->catalog.map) && !strbuf_empty(&db->paths.cache))
@@ -248,7 +257,8 @@ bool assets_db_scan_sync(struct assets_db *db)
     locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b = {0};
     const struct assets_catalog *prev = db->catalog.entries.len ? &db->catalog : nullptr;
 
-    bool ok = assets_scan_build(&db->cfg, prev, &ctx, &b);
+    bool ok = assets_scan_build(
+            &db->cfg, strbuf_str(&db->paths.prefabs), prev, &ctx, &b);
     struct assets_catalog next = {0};
     if (ok) ok = assets_build_catalog(&b, strbuf_str(&db->paths.cache), &next);
 
@@ -261,6 +271,42 @@ bool assets_db_scan_sync(struct assets_db *db)
     }
 
     assets_db_commit_catalog(db, next);
+    return true;
+}
+
+void assets_db_rescan_prefabs(struct assets_db *db)
+{
+    assert(db);
+    for (uint32_t i = 0; i < db->catalog.entries.len; ++i) {
+        const struct assets_entry_rec *e = &db->catalog.entries.v[i];
+        if (e->kind == asset_kind_prefab)
+            assets_cache_evict_id(&db->cache, e->id);
+    }
+    (void) assets_db_scan_sync(db);
+}
+
+bool assets_db_delete_prefab(struct assets_db *db, asset_id id)
+{
+    assert(db);
+    if (id == asset_id_nil || strbuf_empty(&db->paths.prefabs)) return false;
+
+    const struct assets_entry_rec *e = assets_catalog_find(&db->catalog, id);
+    if (!e || e->kind != asset_kind_prefab) return false;
+
+    locus_cleanup(strbuf_free) struct strbuf disk_path =
+        strbuf_from(assets_catalog_str(&db->catalog, e->disk_path));
+    locus_cleanup(strbuf_free) struct strbuf rel = {0};
+    if (!path_rel(&rel, strbuf_str(&db->paths.prefabs), strbuf_str(&disk_path)))
+        return false;
+
+    struct str rs = strbuf_str(&rel);
+    if (!rs.len || str_eq(rs, str_lit(".")) || str_eq(rs, str_lit("..")) ||
+        str_starts_with(rs, str_lit("../")) || path_is_abs(rs))
+        return false;
+
+    if (!file_remove(strbuf_str(&disk_path))) return false;
+    assets_cache_evict_id(&db->cache, id);
+    assets_db_rescan_prefabs(db);
     return true;
 }
 

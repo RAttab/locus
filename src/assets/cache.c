@@ -150,17 +150,26 @@ static struct image cache_decode_scaled(
     locus_cleanup(mfile_close) struct mfile mf = mfile_open(src->disk_path);
     if (mfile_is_nil(mf)) return (struct image) {0};
 
-    const void *data = mf.ptr;
-    size_t len = mf.len;
-    if (src->flags & asset_flag_from_pack) {
-        if (src->pck.size > mf.len || src->pck.off > mf.len - src->pck.size ||
-            src->pck.size > file_read_default_max)
+    locus_cleanup(image_free) struct image img = {0};
+    if (src->kind == asset_kind_prefab) {
+        locus_cleanup(arr_cleanup) u8_arr webp = {0};
+        if (!assets_prefab_read_thumb_mem(src->disk_path, mfile_str(mf), &webp) || !webp.len)
             return (struct image) {0};
-        data = mf.ptr + src->pck.off;
-        len = (size_t) src->pck.size;
+        img = image_decode(webp.v, webp.len);
+    }
+    else {
+        const void *data = mf.ptr;
+        size_t len = mf.len;
+        if (src->flags & asset_flag_from_pack) {
+            if (src->pck.size > mf.len || src->pck.off > mf.len - src->pck.size ||
+                src->pck.size > file_read_default_max)
+                return (struct image) {0};
+            data = mf.ptr + src->pck.off;
+            len = (size_t) src->pck.size;
+        }
+        img = image_decode(data, len);
     }
 
-    locus_cleanup(image_free) struct image img = image_decode(data, len);
     if (image_is_nil(img)) return (struct image) {0};
     if (img.w <= max_w && img.h <= max_h) {
         struct image out = img;
@@ -349,6 +358,22 @@ static void cache_lru_evict_tail(struct cache_lru *lru)
     lru->bytes.used -= victim->bytes;
     lru->len--;
     mem_free(victim);
+}
+
+static void cache_lru_evict_id(struct cache_lru *lru, asset_id id)
+{
+    if (id == asset_id_nil) return;
+    struct htable_ret r = htable_get(&lru->map, id);
+    if (!r.ok) return;
+
+    struct cache_lru_node *n = (struct cache_lru_node *) (uintptr_t) r.value;
+    cache_lru_unlink(lru, n);
+    (void) htable_del(&lru->map, id);
+    render_tex_free(n->tex);
+    assert(lru->bytes.used >= n->bytes);
+    lru->bytes.used -= n->bytes;
+    lru->len--;
+    mem_free(n);
 }
 
 static void cache_lru_trim(struct cache_lru *lru, size_t min_len)
@@ -609,6 +634,39 @@ static void assets_cache_reset_failed(struct assets_cache *c)
     for (size_t i = 0; i < cache_tier_len; ++i) {
         hset_free(c->failed[i]);
         c->failed[i] = nullptr;
+    }
+}
+
+static bool cache_id_inflight(const struct assets_cache *c, asset_id id)
+{
+    if (id == asset_id_nil) return false;
+    if (c->inflight.thumb_bg && hset_test(c->inflight.thumb_bg, id)) return true;
+    for (size_t i = 0; i < cache_tier_len; ++i) {
+        if (c->inflight.tier[i] && hset_test(c->inflight.tier[i], id)) return true;
+    }
+    return false;
+}
+
+static void assets_cache_evict_id(struct assets_cache *c, asset_id id)
+{
+    if (id == asset_id_nil) return;
+    if (cache_id_inflight(c, id)) {
+        worker_pool_stop(c->pool);
+        cache_clear_tracking(c);
+    }
+
+    cache_lru_evict_id(&c->lru.thumbs, id);
+    cache_lru_evict_id(&c->lru.previews, id);
+    cache_lru_evict_id(&c->lru.canvas, id);
+    for (size_t i = 0; i < cache_tier_len; ++i) {
+        if (c->failed[i]) (void) hset_del(c->failed[i], id);
+    }
+
+    locus_cleanup(strbuf_free) struct strbuf cpath = {0};
+    if (cache_thumb_path(strbuf_str(&c->cache_dir), id, &cpath) &&
+        file_remove(strbuf_str(&cpath)))
+    {
+        atomic_fetch_add_explicit(&c->thumbs.gen, 1U, memory_order_relaxed);
     }
 }
 

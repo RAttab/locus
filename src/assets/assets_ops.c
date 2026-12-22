@@ -43,6 +43,7 @@ bool assets_db_info(
         .uri = assets_catalog_str(&db->catalog, e->uri),
         .name = assets_catalog_str(&db->catalog, e->name),
         .rel_path = assets_catalog_str(&db->catalog, e->rel_path),
+        .disk_path = assets_catalog_str(&db->catalog, e->disk_path),
         .pack = {
             .id = assets_catalog_str(&db->catalog, p->pack_id),
             .name = assets_catalog_str(&db->catalog, p->name),

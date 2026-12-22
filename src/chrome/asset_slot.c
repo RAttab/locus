@@ -22,6 +22,7 @@ enum icon_id chrome_asset_kind_icon(enum asset_kind kind)
     case asset_kind_wall:   { return icon_wall; }
     case asset_kind_portal: { return icon_door; }
     case asset_kind_light:  { return icon_light; }
+    case asset_kind_prefab: { return icon_folder; }
     default:                { return icon_assets; }
     }
 }

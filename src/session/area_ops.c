@@ -484,22 +484,70 @@ static bool session_detach_path_op_tx(
     return session_push_del_area_op(op->id, false);
 }
 
+static bool session_detach_scatter_op_tx(
+        const struct map_area *area, const struct map_area_op *op,
+        map_id_arr *baked_ids)
+{
+    locus_cleanup(map_area_geom_free) struct map_area_geom geom = {0};
+    if (!map_area_eval_geom(area, 0.0, &geom)) return false;
+
+    map_object_arr objs = {0};
+    bool ok = map_area_bake_scatter(area, &geom, op, &objs);
+    if (!ok || !objs.len) {
+        for (size_t i = 0; i < objs.len; ++i) map_object_free(&objs.v[i]);
+        arr_free(&objs);
+        return false;
+    }
+
+    locus_cleanup(arr_cleanup) map_id_arr obj_ids = {0};
+    arr_reserve(&obj_ids, objs.len);
+    for (size_t i = 0; i < objs.len; ++i) {
+        map_id oid = session_push_add_object(op->layer_id, &objs.v[i], false);
+        if (!oid) {
+            for (size_t k = 0; k < objs.len; ++k) map_object_free(&objs.v[k]);
+            arr_free(&objs);
+            return false;
+        }
+        arr_push(&obj_ids, oid);
+    }
+    for (size_t k = 0; k < objs.len; ++k) map_object_free(&objs.v[k]);
+    arr_free(&objs);
+
+    map_id lvl_id = map_entity_level_id(sess.map, area->id);
+    struct str gname = strbuf_empty(&op->name)
+        ? str_lit("Scatter") : strbuf_str(&op->name);
+    map_id gid = session_push_add_group(
+            lvl_id, gname, map_id_nil, obj_ids.v, obj_ids.len, false);
+    if (!gid) return false;
+
+    if (!session_push_del_area_op(op->id, false)) return false;
+    arr_push(baked_ids, gid);
+    return true;
+}
+
 bool session_detach_area_op(map_id op_id, map_id_arr *opt_out_ids)
 {
     if (!sess.map || !sess.hist) return false;
     const struct map_area *area = nullptr;
     const struct map_area_op *op = map_area_op_get_c(sess.map, op_id, &area);
     if (!op || !area) return false;
-    if (op->kind != map_area_op_wall && op->kind != map_area_op_path) return false;
+    if (op->kind != map_area_op_wall && op->kind != map_area_op_path &&
+        op->kind != map_area_op_scatter)
+        return false;
 
-    struct str lbl = (op->kind == map_area_op_wall)
-        ? str_lit("Detach Wall Op") : str_lit("Detach Path Op");
+    enum map_area_op_kind kind = op->kind;
+    struct str lbl = (kind == map_area_op_wall) ? str_lit("Detach Wall Op")
+        : (kind == map_area_op_path ? str_lit("Detach Path Op") : str_lit("Detach Scatter Op"));
     hist_tx_begin(sess.hist, lbl);
 
     locus_cleanup(arr_cleanup) map_id_arr baked_ids = {0};
-    bool ok = (op->kind == map_area_op_wall)
-        ? session_detach_wall_op_tx(area, op, &baked_ids)
-        : session_detach_path_op_tx(area, op, &baked_ids);
+    bool ok = false;
+    if (kind == map_area_op_wall)
+        ok = session_detach_wall_op_tx(area, op, &baked_ids);
+    else if (kind == map_area_op_path)
+        ok = session_detach_path_op_tx(area, op, &baked_ids);
+    else
+        ok = session_detach_scatter_op_tx(area, op, &baked_ids);
 
     if (!ok) {
         hist_tx_abort(sess.hist, sess.map);
@@ -511,6 +559,13 @@ bool session_detach_area_op(map_id op_id, map_id_arr *opt_out_ids)
         arr_clear(opt_out_ids);
         arr_append(opt_out_ids, baked_ids.v, baked_ids.len);
     }
-    session_post_hist(session_topic_entities | session_topic_history);
+
+    uint32_t topics = session_topic_entities | session_topic_history;
+    if (kind == map_area_op_scatter && baked_ids.len) {
+        arr_clear(&sess.sel);
+        arr_append(&sess.sel, baked_ids.v, baked_ids.len);
+        topics |= session_topic_selection;
+    }
+    session_post_hist(topics);
     return true;
 }

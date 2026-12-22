@@ -137,6 +137,7 @@ static void pck_test_write_v1(
 #include "assets/cfg_test.c"
 #include "assets/index_test.c"
 #include "assets/pck_test.c"
+#include "assets/prefab_test.c"
 #include "assets/query_test.c"
 #include "assets/scan_test.c"
 
@@ -147,6 +148,7 @@ int main(int argc, char **argv)
         test_suite(cfg),
         test_suite(index),
         test_suite(pck),
+        test_suite(prefab),
         test_suite(query),
         test_suite(scan),
     };

@@ -49,6 +49,7 @@ struct session_pick_meta
 static const struct session_pick_meta *session_pick_entity_meta(enum asset_kind kind)
 {
     static const struct session_pick_meta table[] = {
+        [asset_kind_object] = { map_kind_object, session_assets_ctx_object, "Object", "Objects" },
         [asset_kind_path]   = { map_kind_path,   session_assets_ctx_path,   "Path",   "Paths"   },
         [asset_kind_wall]   = { map_kind_wall,   session_assets_ctx_wall,   "Wall",   "Walls"   },
         [asset_kind_portal] = { map_kind_portal, session_assets_ctx_portal, "Portal", "Portals" },
@@ -301,6 +302,26 @@ void session_pick_set_level_bg_props(double scale, struct rgba tint)
     session_emit(session_topic_pick);
 }
 
+static bool session_pick_apply_objects(
+        const map_id_arr *ids, struct str uri, uint32_t w, uint32_t h, bool *changed)
+{
+    locus_cleanup(arr_cleanup) map_id_arr valid = {0};
+    locus_cleanup(arr_cleanup) map_object_arr vals = {0};
+    for (size_t i = 0; i < ids->len; ++i) {
+        const struct map_object *cur = map_object_get_c(sess.map, ids->v[i]);
+        if (!cur) continue;
+        struct map_object next = map_object_clone(cur);
+        map_asset_ref_set(&next.asset, uri, w, h);
+        arr_push(&valid, ids->v[i]);
+        arr_push(&vals, next);
+    }
+    bool ok = valid.len
+        && session_push_objects_props(
+                valid.v, valid.len, vals.v, str_lit("Change Object Asset"), 0, false, changed);
+    for (size_t i = 0; i < vals.len; ++i) map_object_free(&vals.v[i]);
+    return ok;
+}
+
 static bool session_pick_apply_paths(
         const map_id_arr *ids, struct str uri, uint32_t w, uint32_t h, bool *changed)
 {
@@ -456,7 +477,12 @@ bool session_pick_apply(void)
     else if (sess.map) {
         struct str u = strbuf_str(&sess.assets.pick.uri);
         enum asset_kind ent_kind = sess.assets.pick.ent_kind;
-        if (ent_kind == asset_kind_path) {
+        if (ent_kind == asset_kind_object) {
+            ok = session_pick_apply_objects(
+                    &sess.assets.pick.entity_ids, u,
+                    sess.assets.pick.w, sess.assets.pick.h, &changed);
+        }
+        else if (ent_kind == asset_kind_path) {
             ok = session_pick_apply_paths(
                     &sess.assets.pick.entity_ids, u,
                     sess.assets.pick.w, sess.assets.pick.h, &changed);

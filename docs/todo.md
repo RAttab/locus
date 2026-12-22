@@ -44,11 +44,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Objects — Objects, Groups, Prefabs, Clipboard & Text
 
-- **`[neon]` `assets` Prefab indexing & `session` Objects/Groups/Text/Clipboard/Bake (`assets`, `session`)**:
-  - Add `asset_kind_prefab`, `src/assets/scan_prefab.c` (zero `map` dependency),
-    embedded base64 WebP thumb decode in `assets/cache.c`, `assets_db_delete_prefab()` /
-    `rescan_prefabs()`, `src/session/{objects,groups,text,clipboard}.c`, `Object` tool
-    stamp-set state, and Area Scatter `Bake` into a `map_group`, with unit tests.
 - **`[neon]` `Object` (`O`) tool & `panels/assets` Prefabs + `Ctrl+Click` stamp cycling (`panels`, `editor`, `chrome`)**:
   - Implement `src/editor/tools/object.c` and `src/editor/render_objects.c` (click
     stamp, drag aim/scale, `Wheel`/`Shift+Wheel`/`Alt+Wheel`, H/V flip, `tint` +

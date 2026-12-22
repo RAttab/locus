@@ -192,7 +192,7 @@ static void t_scan_packs_and_links(void)
 
     struct assets_scan_ctx sctx = {0};
     locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b = {0};
-    require(assets_scan_build(&cfg, nullptr, &sctx, &b));
+    require(assets_scan_build(&cfg, str_nil(), nullptr, &sctx, &b));
     expect_eq(sctx.packs_error, 1U);
     expect_eq(sctx.sources.done, 3U);
     expect_eq(sctx.sources.total, 3U);
@@ -368,7 +368,7 @@ static void t_scan_loose_and_incremental(void)
     });
 
     locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b1 = {0};
-    require(assets_scan_build(&cfg, nullptr, nullptr, &b1));
+    require(assets_scan_build(&cfg, str_nil(), nullptr, nullptr, &b1));
     locus_cleanup(strbuf_free) struct strbuf blob1 = {0};
     require(assets_idx_encode(&b1, &blob1));
     locus_cleanup(assets_catalog_free) struct assets_catalog cat1 = {0};
@@ -416,7 +416,7 @@ static void t_scan_loose_and_incremental(void)
 
     struct assets_scan_ctx sctx2 = {0};
     locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b2 = {0};
-    require(assets_scan_build(&cfg, &cat1, &sctx2, &b2));
+    require(assets_scan_build(&cfg, str_nil(), &cat1, &sctx2, &b2));
     expect_eq(sctx2.packs_error, 0U);
     expect_eq(b2.entries.len, cat1.entries.len);
 
@@ -433,7 +433,7 @@ static void t_scan_loose_and_incremental(void)
     struct assets_scan_ctx cancel_ctx = {0};
     assets_scan_cancel(&cancel_ctx);
     locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder bc = {0};
-    expect(!assets_scan_build(&cfg, nullptr, &cancel_ctx, &bc));
+    expect(!assets_scan_build(&cfg, str_nil(), nullptr, &cancel_ctx, &bc));
     expect_eq(bc.entries.len, 0U);
 }
 
@@ -481,7 +481,7 @@ static void t_scan_tag_sets_pool_growth(void)
     assets_cfg_init(&cfg, make_str_cstr(dir.path));
 
     locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b = {0};
-    require(assets_scan_build(&cfg, nullptr, nullptr, &b));
+    require(assets_scan_build(&cfg, str_nil(), nullptr, nullptr, &b));
     locus_cleanup(strbuf_free) struct strbuf blob = {0};
     require(assets_idx_encode(&b, &blob));
     locus_cleanup(assets_catalog_free) struct assets_catalog cat = {0};
@@ -531,7 +531,7 @@ static void t_scan_pack_json_slashes(void)
     assets_cfg_init(&cfg, make_str_cstr(dir.path));
 
     locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b = {0};
-    require(assets_scan_build(&cfg, nullptr, nullptr, &b));
+    require(assets_scan_build(&cfg, str_nil(), nullptr, nullptr, &b));
     locus_cleanup(strbuf_free) struct strbuf blob = {0};
     require(assets_idx_encode(&b, &blob));
     locus_cleanup(assets_catalog_free) struct assets_catalog cat = {0};
@@ -606,7 +606,7 @@ static void t_scan_long_paths_uri(void)
     assets_cfg_init(&cfg, make_str_cstr(dir.path));
 
     locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b = {0};
-    require(assets_scan_build(&cfg, nullptr, nullptr, &b));
+    require(assets_scan_build(&cfg, str_nil(), nullptr, nullptr, &b));
     locus_cleanup(strbuf_free) struct strbuf blob = {0};
     require(assets_idx_encode(&b, &blob));
     locus_cleanup(assets_catalog_free) struct assets_catalog cat = {0};
@@ -670,7 +670,7 @@ static void t_scan_wall_end_suffix_link(void)
     assets_cfg_init(&cfg, make_str_cstr(dir.path));
 
     locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b = {0};
-    require(assets_scan_build(&cfg, nullptr, nullptr, &b));
+    require(assets_scan_build(&cfg, str_nil(), nullptr, nullptr, &b));
     locus_cleanup(strbuf_free) struct strbuf blob = {0};
     require(assets_idx_encode(&b, &blob));
     locus_cleanup(assets_catalog_free) struct assets_catalog cat = {0};

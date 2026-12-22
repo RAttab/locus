@@ -43,6 +43,7 @@ enum asset_kind : uint8_t
     asset_kind_wall,
     asset_kind_portal,
     asset_kind_light,
+    asset_kind_prefab,
     asset_kind_len,
 };
 static_assert(sizeof(enum asset_kind) == 1);
@@ -92,6 +93,7 @@ struct assets_db_opts
     struct str cfg_path;     // nullptr -> ~/.locus/assets.cfg (unless no_default_root)
     struct str cache_dir;    // nullptr -> ~/.locus/cache (unless no_default_root)
     struct str default_root; // nullptr -> ~/.locus/assets
+    struct str prefabs_dir;  // nullptr -> ~/.locus/prefabs (unless no_default_root)
     bool no_default_root;    // true for isolated headless/test DBs
     struct
     {

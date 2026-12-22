@@ -1,0 +1,270 @@
+/* prefab_test.c
+   Rémi Attab (remi.attab@gmail.com), 22 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+
+// -----------------------------------------------------------------------------
+// helpers
+// -----------------------------------------------------------------------------
+
+static bool prefab_test_has_tag(
+        const struct assets_catalog *cat, const struct assets_entry_rec *e, struct str tag)
+{
+    for (uint32_t i = 0; i < e->tags.len; ++i) {
+        if (str_eq_ci(assets_catalog_entry_tag(cat, e, i), tag)) return true;
+    }
+    return false;
+}
+
+static void prefab_test_write(
+        struct test_loc loc, struct str dir, const char *filename,
+        const char *name, const char *tags_sexpr,
+        double dim_w, double dim_h,
+        const struct image_buf *opt_webp)
+{
+    locus_cleanup(strbuf_free) struct strbuf b64 = {0};
+    if (opt_webp && opt_webp->data && opt_webp->len)
+        b64_encode(opt_webp->data, opt_webp->len, &b64);
+
+    locus_cleanup(strbuf_free) struct strbuf body = {0};
+    strbuf_fmt(&body,
+            "(prefab\n"
+            "  (version 1)\n");
+    if (name)
+        strbuf_fmt(&body, "  (name \"%s\")\n", name);
+    if (tags_sexpr)
+        strbuf_fmt(&body, "  (tags %s)\n", tags_sexpr);
+    strbuf_fmt(&body, "  (dim %.4f %.4f)\n", dim_w, dim_h);
+    if (!strbuf_empty(&b64))
+        strbuf_fmt(&body, "  (thumb \"%.*s\")\n", str_fmt(strbuf_str(&b64)));
+    strbuf_append(&body, str_lit(
+            "  (items\n"
+            "    (object (local-id 1) (group 0) (layer \"Mid Objects\") (name \"Table\")\n"
+            "      (asset \"fs:d/table.png\" 256 256) (pos 1.0 2.0) (angle 0.0) (scale 1.0)\n"
+            "      (flip false false) (tint \"#ffffffff\") (custom-color \"#00000000\"))))\n"));
+
+    locus_cleanup(strbuf_free) struct strbuf full = {0};
+    path_join(&full, dir, make_str_cstr(filename));
+    require(dir_create_all(path_parent(strbuf_str(&full))));
+    test_write_file(loc, strbuf_cstr(&full), body.str, body.len);
+}
+
+
+// -----------------------------------------------------------------------------
+// tests: prefab scan, incremental reuse, query, thumb decode, rescan & delete
+// -----------------------------------------------------------------------------
+
+static void t_prefab_scan_and_incremental(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_prefab_scan_XXXXXX");
+    require(dir.ok);
+
+    struct str tmp = make_str_cstr(dir.path);
+    locus_cleanup(strbuf_free) struct strbuf prefabs_dir = {0};
+    path_join(&prefabs_dir, tmp, str_lit("prefabs"));
+    require(dir_create_all(strbuf_str(&prefabs_dir)));
+
+    locus_cleanup(image_buf_free) struct image_buf webp_a =
+            cache_encode_solid(32, 32, make_rgba(220, 40, 40, 255), image_format_webp);
+    require(webp_a.data);
+
+    prefab_test_write(
+            test_loc_here(), strbuf_str(&prefabs_dir), "tavern_booth.prefab",
+            "Tavern Booth", "\"tavern\" \"furniture\"", 2.5, 1.5, &webp_a);
+    prefab_test_write(
+            test_loc_here(), strbuf_str(&prefabs_dir), "campfire.prefab",
+            "", "\"outdoor\" \"fire\"", 0.0, 200.0, nullptr);
+    locus_cleanup(strbuf_free) struct strbuf bad_path = {0};
+    path_join(&bad_path, strbuf_str(&prefabs_dir), str_lit("broken.prefab"));
+    test_write_file(test_loc_here(), strbuf_cstr(&bad_path), "(prefab (version 99))", 21);
+
+    struct assets_cfg cfg = {0};
+    assets_cfg_init(&cfg, str_nil());
+
+    struct assets_scan_ctx sctx = {0};
+    locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b1 = {0};
+    require(assets_scan_build(&cfg, strbuf_str(&prefabs_dir), nullptr, &sctx, &b1));
+    expect_eq(sctx.sources.total, 3U);
+    expect_eq(sctx.sources.done, 3U);
+    expect_eq(sctx.assets_done, 2U);
+
+    locus_cleanup(strbuf_free) struct strbuf blob1 = {0};
+    require(assets_idx_encode(&b1, &blob1));
+    locus_cleanup(assets_catalog_free) struct assets_catalog cat1 = {0};
+    require(assets_idx_open_mem(blob1.str, blob1.len, &cat1));
+
+    require(expect_eq(cat1.packs.len, 1U));
+    expect(str_eq(assets_catalog_str(&cat1, cat1.packs.v[0].pack_id), str_lit("prefabs")));
+    expect(str_eq(assets_catalog_str(&cat1, cat1.packs.v[0].name), str_lit("Prefabs")));
+    expect_eq(cat1.packs.v[0].is_pack_file, 0U);
+    expect_eq(cat1.packs.v[0].entry_count, 2U);
+
+    asset_id id_booth = assets_uri_id(str_lit("prefab:tavern_booth"));
+    const struct assets_entry_rec *eb = assets_catalog_find(&cat1, id_booth);
+    require_not_null(eb);
+    expect_eq(eb->kind, asset_kind_prefab);
+    expect(str_eq(assets_catalog_str(&cat1, eb->name), str_lit("Tavern Booth")));
+    expect(str_eq(assets_catalog_str(&cat1, eb->rel_path), str_lit("tavern_booth.prefab")));
+    expect_eq(eb->w, 640U);
+    expect_eq(eb->h, 384U);
+    expect_eq(eb->tags.len, 2U);
+    expect(prefab_test_has_tag(&cat1, eb, str_lit("tavern")));
+    expect(prefab_test_has_tag(&cat1, eb, str_lit("furniture")));
+
+    // Empty name falls back to <stem>; dim clamps to [1..32768].
+    asset_id id_camp = assets_uri_id(str_lit("prefab:campfire"));
+    const struct assets_entry_rec *ec = assets_catalog_find(&cat1, id_camp);
+    require_not_null(ec);
+    expect(str_eq(assets_catalog_str(&cat1, ec->name), str_lit("campfire")));
+    expect_eq(ec->w, 1U);
+    expect_eq(ec->h, 32768U);
+
+    // Incremental rescan reuses unchanged entries verbatim (including name, dims, tags).
+    locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b2 = {0};
+    require(assets_scan_build(&cfg, strbuf_str(&prefabs_dir), &cat1, nullptr, &b2));
+    locus_cleanup(strbuf_free) struct strbuf blob2 = {0};
+    require(assets_idx_encode(&b2, &blob2));
+    locus_cleanup(assets_catalog_free) struct assets_catalog cat2 = {0};
+    require(assets_idx_open_mem(blob2.str, blob2.len, &cat2));
+
+    const struct assets_entry_rec *eb2 = assets_catalog_find(&cat2, id_booth);
+    require_not_null(eb2);
+    expect(str_eq(assets_catalog_str(&cat2, eb2->name), str_lit("Tavern Booth")));
+    expect_eq(eb2->w, 640U);
+    expect_eq(eb2->h, 384U);
+    expect(prefab_test_has_tag(&cat2, eb2, str_lit("tavern")));
+
+    assets_cfg_free(&cfg);
+}
+
+static void t_prefab_db_thumb_query_rescan_delete(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_prefab_db_XXXXXX");
+    require(dir.ok);
+
+    struct str tmp = make_str_cstr(dir.path);
+    locus_cleanup(strbuf_free) struct strbuf cfg_path = {0};
+    locus_cleanup(strbuf_free) struct strbuf cache_dir = {0};
+    locus_cleanup(strbuf_free) struct strbuf root_dir = {0};
+    locus_cleanup(strbuf_free) struct strbuf prefabs_dir = {0};
+    path_join(&cfg_path, tmp, str_lit("assets.cfg"));
+    path_join(&cache_dir, tmp, str_lit("cache"));
+    path_join(&root_dir, tmp, str_lit("library"));
+    path_join(&prefabs_dir, tmp, str_lit("prefabs"));
+    require(dir_create_all(strbuf_str(&root_dir)));
+    require(dir_create_all(strbuf_str(&prefabs_dir)));
+
+    locus_cleanup(image_buf_free) struct image_buf loose_png =
+            cache_encode_solid(16, 16, make_rgba(80, 120, 200, 255), image_format_png);
+    locus_cleanup(image_buf_free) struct image_buf webp_red =
+            cache_encode_solid(32, 32, make_rgba(220, 30, 30, 255), image_format_webp);
+    locus_cleanup(image_buf_free) struct image_buf webp_green =
+            cache_encode_solid(32, 32, make_rgba(30, 210, 40, 255), image_format_webp);
+    require(loose_png.data && webp_red.data && webp_green.data);
+
+    cache_write_img_file(test_loc_here(), strbuf_str(&root_dir), "crate.png", &loose_png);
+    prefab_test_write(
+            test_loc_here(), strbuf_str(&prefabs_dir), "altar.prefab",
+            "Stone Altar", "\"temple\" \"stone\"", 2.0, 2.0, &webp_red);
+    prefab_test_write(
+            test_loc_here(), strbuf_str(&prefabs_dir), "nothumb.prefab",
+            "Empty Thumb", "\"misc\"", 1.0, 1.0, nullptr);
+
+    locus_cleanup(cache_db_cleanup) struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = strbuf_str(&cfg_path),
+        .cache_dir = strbuf_str(&cache_dir),
+        .default_root = strbuf_str(&root_dir),
+        .prefabs_dir = strbuf_str(&prefabs_dir),
+        .no_default_root = true,
+    });
+    require_not_null(db);
+    require(assets_db_scan_sync(db));
+
+    asset_id id_altar = assets_uri_id(str_lit("prefab:altar"));
+    asset_id id_nothumb = assets_uri_id(str_lit("prefab:nothumb"));
+    asset_id id_crate = assets_uri_id(str_lit("fs:default/crate.png"));
+
+    // Query by kind, tag, pack & search text
+    locus_cleanup(assets_query_res_free) struct assets_query_res res = {0};
+    assets_query(db, (struct assets_query_opts) { .kind = asset_kind_prefab }, &res);
+    expect_eq(assets_db_result_count(&res), 2U);
+
+    assets_query(db, (struct assets_query_opts) {
+        .kind = asset_kind_prefab,
+        .text = str_lit("#temple @prefabs Altar"),
+    }, &res);
+    expect_eq(assets_db_result_count(&res), 1U);
+    expect_eq(assets_db_result_id(&res, 0), id_altar);
+
+    // assets_db_info populates disk_path
+    struct assets_info info = {0};
+    require(assets_db_info(db, id_altar, &info));
+    expect_eq(info.kind, asset_kind_prefab);
+    expect(str_ends_with(info.disk_path, str_lit("altar.prefab")));
+    expect(file_exists(info.disk_path));
+
+    // Sync & async embedded base64 WebP thumb decode
+    locus_cleanup(image_free) struct image thumb = {0};
+    require(assets_db_decode_thumb_sync(db, id_altar, &thumb));
+    expect_eq(thumb.w, 32U);
+    expect_eq(thumb.h, 32U);
+    expect_gt(thumb.px[0].r, 180U);
+    expect_lt(thumb.px[0].g, 80U);
+
+    struct assets_tex tex = cache_wait_tex(db, id_altar, false, 1U);
+    expect_ne(tex.tex, 0U);
+    expect(!tex.pending);
+
+    // Missing thumb fails cleanly without crashing
+    locus_cleanup(image_free) struct image bad_thumb = {0};
+    expect(!assets_db_decode_thumb_sync(db, id_nothumb, &bad_thumb));
+    struct assets_tex no_tex = cache_wait_tex(db, id_nothumb, false, 1U);
+    expect_eq(no_tex.tex, 0U);
+    expect(!no_tex.pending);
+
+    // Overwrite prefab with new green thumb & rescan -> stale disk/GPU thumb evicted
+    prefab_test_write(
+            test_loc_here(), strbuf_str(&prefabs_dir), "altar.prefab",
+            "Emerald Altar", "\"temple\" \"jade\"", 3.0, 2.0, &webp_green);
+    assets_db_rescan_prefabs(db);
+
+    require(assets_db_info(db, id_altar, &info));
+    expect(str_eq(info.name, str_lit("Emerald Altar")));
+    expect_eq(info.w, 768U);
+    expect(assets_db_has_tag(db, id_altar, str_lit("jade")));
+
+    image_free(&thumb);
+    require(assets_db_decode_thumb_sync(db, id_altar, &thumb));
+    expect_gt(thumb.px[0].g, 170U);
+    expect_lt(thumb.px[0].r, 80U);
+
+    tex = cache_wait_tex(db, id_altar, false, 2U);
+    expect_ne(tex.tex, 0U);
+    expect(!tex.pending);
+
+    // Delete validation & execution
+    expect(!assets_db_delete_prefab(db, asset_id_nil));
+    expect(!assets_db_delete_prefab(db, id_crate));
+    locus_cleanup(strbuf_free) struct strbuf altar_disk = strbuf_from(info.disk_path);
+    expect(assets_db_delete_prefab(db, id_altar));
+    expect(!file_exists(strbuf_str(&altar_disk)));
+    expect(!assets_db_info(db, id_altar, &info));
+    expect(!assets_db_delete_prefab(db, id_altar));
+
+    assets_query(db, (struct assets_query_opts) { .kind = asset_kind_prefab }, &res);
+    expect_eq(assets_db_result_count(&res), 1U);
+    expect_eq(assets_db_result_id(&res, 0), id_nothumb);
+}
+
+
+// -----------------------------------------------------------------------------
+// suite
+// -----------------------------------------------------------------------------
+
+static const struct test_case prefab_tests[] = {
+    test_case(prefab_scan_and_incremental),
+    test_case(prefab_db_thumb_query_rescan_delete),
+};

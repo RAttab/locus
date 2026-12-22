@@ -1,0 +1,649 @@
+/* objects.c
+   Rémi Attab (remi.attab@gmail.com), 22 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+
+// -----------------------------------------------------------------------------
+// add object & edit object props
+// -----------------------------------------------------------------------------
+
+struct session_hist_add_object
+{
+    map_id layer_id, id;
+    bool has_id;
+    struct map_object snap;
+};
+
+static bool session_hist_add_object_apply(void *raw, void *doc)
+{
+    struct session_hist_add_object *c = raw;
+    struct map *m = doc;
+    if (c->has_id) return map_restore_object(m, &c->snap);
+
+    c->id = map_add_object(m, c->layer_id, &c->snap);
+    if (!c->id) return false;
+    map_object_free(&c->snap);
+    c->snap = map_object_clone(map_object_get_c(m, c->id));
+    c->has_id = true;
+    return true;
+}
+
+static bool session_hist_add_object_revert(void *raw, void *doc)
+{
+    struct session_hist_add_object *c = raw;
+    return map_del_entity(doc, c->id);
+}
+
+static void session_hist_add_object_free(void *raw)
+{
+    struct session_hist_add_object *c = raw;
+    map_object_free(&c->snap);
+    mem_free(c);
+}
+
+static size_t session_hist_add_object_size(const void *raw)
+{
+    const struct session_hist_add_object *c = raw;
+    return sizeof(*c) + c->snap.name.cap + c->snap.asset.uri.cap;
+}
+
+static const struct hist_ops session_hist_add_object_ops = {
+    .apply = session_hist_add_object_apply,
+    .revert = session_hist_add_object_revert,
+    .free = session_hist_add_object_free,
+    .size_bytes = session_hist_add_object_size,
+};
+
+static map_id session_push_add_object(
+        map_id layer_id, const struct map_object *src, bool emit_now)
+{
+    if (!sess.map || !src || !map_object_valid(src)) return map_id_nil;
+    if (!map_layer_c(sess.map, layer_id, nullptr) || !bbox_valid(map_object_bounds(src)))
+        return map_id_nil;
+
+    struct session_hist_add_object *c = mem_alloc_t(c);
+    c->layer_id = layer_id;
+    c->snap = map_object_clone(src);
+    if (!session_push_hist(
+            &session_hist_add_object_ops, c, str_lit("Add Object"), 0, sizeof(*c),
+            session_topic_entities | session_topic_history, emit_now))
+    {
+        return map_id_nil;
+    }
+    return c->id;
+}
+
+map_id session_add_object(map_id layer_id, const struct map_object *src)
+{
+    return session_push_add_object(layer_id, src, true);
+}
+
+struct session_hist_objects_props
+{
+    size_t len;
+    map_id *ids;
+    struct { struct map_object *prev, *next; } snaps;
+};
+
+static bool session_apply_object_snap(
+        struct map *m, map_id id, const struct map_object *src)
+{
+    struct map_object *dst = map_object_get(m, id);
+    if (!dst) return false;
+    map_id saved_id = dst->id;
+    map_id saved_layer = dst->layer_id;
+    map_id saved_group = dst->group_id;
+    bvh_node saved_node = dst->spatial_node;
+
+    map_object_free(dst);
+    *dst = map_object_clone(src);
+    dst->id = saved_id;
+    dst->layer_id = saved_layer;
+    dst->group_id = saved_group;
+    dst->spatial_node = saved_node;
+    return map_entity_sync_spatial(m, id);
+}
+
+static bool session_hist_objects_props_set(
+        struct session_hist_objects_props *c, struct map *m, bool use_next)
+{
+    const struct map_object *src = use_next ? c->snaps.next : c->snaps.prev;
+    for (size_t i = 0; i < c->len; ++i) {
+        if (!session_apply_object_snap(m, c->ids[i], &src[i])) return false;
+    }
+    return true;
+}
+
+static bool session_hist_objects_props_apply(void *raw, void *doc)
+{
+    return session_hist_objects_props_set(raw, doc, true);
+}
+
+static bool session_hist_objects_props_revert(void *raw, void *doc)
+{
+    return session_hist_objects_props_set(raw, doc, false);
+}
+
+static bool session_hist_objects_props_coalesce(void *prev_raw, void *next_raw)
+{
+    struct session_hist_objects_props *p = prev_raw;
+    struct session_hist_objects_props *n = next_raw;
+    if (p->len != n->len) return false;
+    if (memcmp(p->ids, n->ids, p->len * sizeof(*p->ids)) != 0) return false;
+
+    for (size_t i = 0; i < p->len; ++i) map_object_free(&p->snaps.next[i]);
+    mem_free(p->snaps.next);
+    p->snaps.next = n->snaps.next;
+    n->snaps.next = nullptr;
+    return true;
+}
+
+static void session_hist_objects_props_free(void *raw)
+{
+    struct session_hist_objects_props *c = raw;
+    for (size_t i = 0; i < c->len; ++i) {
+        if (c->snaps.prev) map_object_free(&c->snaps.prev[i]);
+        if (c->snaps.next) map_object_free(&c->snaps.next[i]);
+    }
+    mem_free(c->snaps.prev);
+    mem_free(c->snaps.next);
+    mem_free(c->ids);
+    mem_free(c);
+}
+
+static const struct hist_ops session_hist_objects_props_ops = {
+    .apply = session_hist_objects_props_apply,
+    .revert = session_hist_objects_props_revert,
+    .coalesce = session_hist_objects_props_coalesce,
+    .free = session_hist_objects_props_free,
+};
+
+static bool session_push_objects_props(
+        const map_id *ids, size_t len, const struct map_object *vals,
+        struct str label, uint64_t coalesce_key, bool emit_now, bool *changed_out)
+{
+    if (changed_out) *changed_out = false;
+    if (!sess.map || !ids || !vals || !len) return false;
+
+    locus_cleanup(htable_free) struct htable seen = {0};
+    bool any_changed = false;
+    for (size_t i = 0; i < len; ++i) {
+        const struct map_object *cur = map_object_get_c(sess.map, ids[i]);
+        if (!cur || !htable_put(&seen, ids[i], 1).ok) return false;
+        if (!map_object_valid(&vals[i]) || !bbox_valid(map_object_bounds(&vals[i])))
+            return false;
+        locus_cleanup(map_object_free) struct map_object probe = map_object_clone(&vals[i]);
+        probe.layer_id = cur->layer_id;
+        probe.group_id = cur->group_id;
+        if (!map_object_eq(cur, &probe)) any_changed = true;
+    }
+    if (!any_changed) return true;
+
+    struct session_hist_objects_props *c = mem_alloc_t(c);
+    c->len = len;
+    c->ids = mem_array_alloc_t(*c->ids, len);
+    c->snaps.prev = mem_array_alloc_t(*c->snaps.prev, len);
+    c->snaps.next = mem_array_alloc_t(*c->snaps.next, len);
+    for (size_t i = 0; i < len; ++i) {
+        c->ids[i] = ids[i];
+        c->snaps.prev[i] = map_object_clone(map_object_get_c(sess.map, ids[i]));
+        c->snaps.next[i] = map_object_clone(&vals[i]);
+        c->snaps.next[i].id = c->snaps.prev[i].id;
+        c->snaps.next[i].layer_id = c->snaps.prev[i].layer_id;
+        c->snaps.next[i].group_id = c->snaps.prev[i].group_id;
+        c->snaps.next[i].spatial_node = c->snaps.prev[i].spatial_node;
+    }
+
+    struct str lbl = label.len ? label : str_lit("Edit Objects");
+    bool ok = session_push_hist(
+            &session_hist_objects_props_ops, c, lbl, coalesce_key,
+            sizeof(*c) + len * 2 * sizeof(*c->snaps.prev),
+            session_topic_entities | session_topic_history, emit_now);
+    if (ok && changed_out) *changed_out = true;
+    return ok;
+}
+
+bool session_set_objects_props(
+        const map_id *ids, size_t len, const struct map_object *vals,
+        struct str label, uint64_t coalesce_key)
+{
+    return session_push_objects_props(ids, len, vals, label, coalesce_key, true, nullptr);
+}
+
+
+// -----------------------------------------------------------------------------
+// transform entities (rotate / scale)
+// -----------------------------------------------------------------------------
+
+struct session_xform_snap
+{
+    union
+    {
+        struct map_object object;
+        struct map_text text;
+        struct map_portal portal;
+        struct map_path path;
+        struct map_wall wall;
+    };
+};
+
+struct session_xform_item
+{
+    map_id id;
+    struct session_xform_snap prev, next;
+};
+
+struct session_hist_xform
+{
+    struct pt pivot;
+    double d_angle;
+    double scale_factor;
+    bool applied_once;
+    arr(struct session_xform_item) items;
+};
+
+static void session_xform_snap_free(enum map_kind kind, struct session_xform_snap *s)
+{
+    switch (kind)
+    {
+    case map_kind_object: { map_object_free(&s->object); break; }
+    case map_kind_text:   { map_text_free(&s->text); break; }
+    case map_kind_portal: { map_portal_free(&s->portal); break; }
+    case map_kind_path:   { map_path_free(&s->path); break; }
+    case map_kind_wall:   { map_wall_free(&s->wall); break; }
+    default:              { break; }
+    }
+}
+
+static bool session_xform_snap_capture(
+        const struct map *m, map_id id, struct session_xform_snap *out)
+{
+    switch (map_id_kind(id))
+    {
+    case map_kind_object: {
+        const struct map_object *o = map_object_get_c(m, id);
+        if (!o) return false;
+        out->object = map_object_clone(o);
+        return true;
+    }
+    case map_kind_text: {
+        const struct map_text *t = map_text_get_c(m, id);
+        if (!t) return false;
+        out->text = map_text_clone(t);
+        return true;
+    }
+    case map_kind_portal: {
+        const struct map_portal *p = map_portal_get_c(m, id);
+        if (!p) return false;
+        out->portal = map_portal_clone(p);
+        return true;
+    }
+    case map_kind_path: {
+        const struct map_path *p = map_path_get_c(m, id);
+        if (!p) return false;
+        out->path = map_path_clone(p);
+        return true;
+    }
+    case map_kind_wall: {
+        const struct map_wall *w = map_wall_get_c(m, id);
+        if (!w) return false;
+        out->wall = map_wall_clone(w);
+        return true;
+    }
+    default: { return false; }
+    }
+}
+
+static bool session_xform_snap_apply(
+        struct map *m, map_id id, const struct session_xform_snap *src)
+{
+    switch (map_id_kind(id))
+    {
+    case map_kind_object: { return session_apply_object_snap(m, id, &src->object); }
+    case map_kind_text:   { return session_apply_text_snap(m, id, &src->text); }
+    case map_kind_portal: { return session_apply_portal_snap(m, id, &src->portal); }
+    case map_kind_path:   { return session_apply_path_snap(m, id, &src->path); }
+    case map_kind_wall:   { return session_apply_wall_snap(m, id, &src->wall); }
+    default:              { return false; }
+    }
+}
+
+static bool session_xform_scale_hosted_portal(
+        struct map *m, map_id id, double scale_factor)
+{
+    struct map_portal *ptl = map_portal_get(m, id);
+    if (!ptl || ptl->host.id == map_id_nil) return false;
+    if (scale_factor == 1.0) return true;
+
+    double ns = ptl->scale * scale_factor;
+    double noff = ptl->host.offset * scale_factor;
+    if (!f64_is_pos(ns) || !isfinite(noff)) return false;
+
+    struct map_portal probe = map_portal_clone(ptl);
+    probe.scale = ns;
+    probe.host.offset = noff;
+    struct map_wall host_tmp = {0};
+    const struct map_wall *host = nullptr;
+    bool ok = map_portal_valid(&probe)
+        && map_resolve_portal_host(m, &probe, &host_tmp, &host)
+        && bbox_valid(map_portal_bounds(&probe, host));
+    map_portal_free(&probe);
+    if (!ok) return false;
+
+    ptl->scale = ns;
+    ptl->host.offset = noff;
+    return map_entity_sync_spatial(m, id);
+}
+
+static bool session_xform_first_apply(struct session_hist_xform *c, struct map *m)
+{
+    size_t done = 0;
+    for (; done < c->items.len; ++done) {
+        map_id id = c->items.v[done].id;
+        bool ok = false;
+        if (map_id_kind(id) == map_kind_portal &&
+            c->items.v[done].prev.portal.host.id != map_id_nil)
+        {
+            ok = session_xform_scale_hosted_portal(m, id, c->scale_factor);
+        }
+        else {
+            ok = map_entity_transform(m, id, c->pivot, c->d_angle, c->scale_factor);
+        }
+        if (!ok) {
+            for (size_t j = done; j-- > 0; )
+                (void) session_xform_snap_apply(m, c->items.v[j].id, &c->items.v[j].prev);
+            return false;
+        }
+    }
+
+    for (size_t i = 0; i < c->items.len; ++i) {
+        bool ok = session_xform_snap_capture(m, c->items.v[i].id, &c->items.v[i].next);
+        assert(ok);
+    }
+    c->applied_once = true;
+    return true;
+}
+
+static bool session_hist_xform_apply(void *raw, void *doc)
+{
+    struct session_hist_xform *c = raw;
+    if (!c->applied_once) return session_xform_first_apply(c, doc);
+    for (size_t i = 0; i < c->items.len; ++i) {
+        if (!session_xform_snap_apply(doc, c->items.v[i].id, &c->items.v[i].next))
+            return false;
+    }
+    return true;
+}
+
+static bool session_hist_xform_revert(void *raw, void *doc)
+{
+    struct session_hist_xform *c = raw;
+    for (size_t i = 0; i < c->items.len; ++i) {
+        if (!session_xform_snap_apply(doc, c->items.v[i].id, &c->items.v[i].prev))
+            return false;
+    }
+    return true;
+}
+
+static bool session_hist_xform_coalesce(void *prev_raw, void *next_raw)
+{
+    struct session_hist_xform *p = prev_raw;
+    struct session_hist_xform *n = next_raw;
+    if (p->items.len != n->items.len) return false;
+    for (size_t i = 0; i < p->items.len; ++i) {
+        if (p->items.v[i].id != n->items.v[i].id) return false;
+    }
+    for (size_t i = 0; i < p->items.len; ++i) {
+        enum map_kind kind = map_id_kind(p->items.v[i].id);
+        session_xform_snap_free(kind, &p->items.v[i].next);
+        p->items.v[i].next = n->items.v[i].next;
+        n->items.v[i].next = (struct session_xform_snap) {0};
+    }
+    return true;
+}
+
+static void session_hist_xform_free(void *raw)
+{
+    struct session_hist_xform *c = raw;
+    for (size_t i = 0; i < c->items.len; ++i) {
+        enum map_kind kind = map_id_kind(c->items.v[i].id);
+        session_xform_snap_free(kind, &c->items.v[i].prev);
+        if (c->applied_once) session_xform_snap_free(kind, &c->items.v[i].next);
+    }
+    arr_free(&c->items);
+    mem_free(c);
+}
+
+static const struct hist_ops session_hist_xform_ops = {
+    .apply = session_hist_xform_apply,
+    .revert = session_hist_xform_revert,
+    .coalesce = session_hist_xform_coalesce,
+    .free = session_hist_xform_free,
+};
+
+static bool session_xform_leaf_supported(enum map_kind kind)
+{
+    return kind == map_kind_object || kind == map_kind_text ||
+        kind == map_kind_portal || kind == map_kind_path || kind == map_kind_wall;
+}
+
+static void session_xform_collect_leaf(
+        struct htable *seen, map_id id, map_id_arr *non_portals, map_id_arr *portals)
+{
+    enum map_kind kind = map_entity_kind(sess.map, id);
+    if (!session_xform_leaf_supported(kind) || session_entity_locked(id)) return;
+    if (!htable_put(seen, id, 1).ok) return;
+    arr_push(kind == map_kind_portal ? portals : non_portals, id);
+}
+
+bool session_transform_entities(
+        const map_id *ids, size_t len, struct pt pivot,
+        double d_angle, double scale_factor,
+        struct str label, uint64_t coalesce_key)
+{
+    if (!sess.map || !ids || !len ||
+        !pt_finite(pivot) || !isfinite(d_angle) || !f64_is_pos(scale_factor))
+        return false;
+
+    locus_cleanup(htable_free) struct htable seen = {0};
+    locus_cleanup(arr_cleanup) map_id_arr leaves = {0};
+    locus_cleanup(arr_cleanup) map_id_arr non_portals = {0};
+    locus_cleanup(arr_cleanup) map_id_arr portals = {0};
+
+    for (size_t i = 0; i < len; ++i) {
+        if (map_entity_kind(sess.map, ids[i]) == map_kind_group) {
+            map_group_collect_leaves(sess.map, ids[i], &leaves);
+            for (size_t j = 0; j < leaves.len; ++j)
+                session_xform_collect_leaf(&seen, leaves.v[j], &non_portals, &portals);
+        }
+        else {
+            session_xform_collect_leaf(&seen, ids[i], &non_portals, &portals);
+        }
+    }
+
+    if (!non_portals.len && !portals.len) return false;
+    if (d_angle == 0.0 && scale_factor == 1.0) return true;
+
+    struct session_hist_xform *c = mem_alloc_t(c);
+    c->pivot = pivot;
+    c->d_angle = d_angle;
+    c->scale_factor = scale_factor;
+    arr_reserve(&c->items, non_portals.len + portals.len);
+
+    for (size_t i = 0; i < non_portals.len; ++i) {
+        struct session_xform_item it = { .id = non_portals.v[i] };
+        if (!session_xform_snap_capture(sess.map, it.id, &it.prev)) {
+            session_hist_xform_free(c);
+            return false;
+        }
+        arr_push(&c->items, it);
+    }
+    for (size_t i = 0; i < portals.len; ++i) {
+        struct session_xform_item it = { .id = portals.v[i] };
+        if (!session_xform_snap_capture(sess.map, it.id, &it.prev)) {
+            session_hist_xform_free(c);
+            return false;
+        }
+        arr_push(&c->items, it);
+    }
+
+    struct str lbl = label.len ? label : str_lit("Transform Entities");
+    return session_push_hist(
+            &session_hist_xform_ops, c, lbl, coalesce_key,
+            sizeof(*c) + c->items.len * sizeof(*c->items.v),
+            session_topic_entities | session_topic_history, true);
+}
+
+
+// -----------------------------------------------------------------------------
+// intra-layer Z-order
+// -----------------------------------------------------------------------------
+
+struct session_zorder_layer
+{
+    map_id layer_id;
+    map_id_arr prev, next;
+};
+
+struct session_hist_zorder
+{
+    arr(struct session_zorder_layer) layers;
+};
+
+static bool session_hist_zorder_set(
+        struct session_hist_zorder *c, struct map *m, bool use_next)
+{
+    for (size_t i = 0; i < c->layers.len; ++i) {
+        const struct session_zorder_layer *l = &c->layers.v[i];
+        const map_id_arr *items = use_next ? &l->next : &l->prev;
+        if (!map_layer_set_items_order(m, l->layer_id, items->v, items->len))
+            return false;
+    }
+    return true;
+}
+
+static bool session_hist_zorder_apply(void *raw, void *doc)
+{
+    return session_hist_zorder_set(raw, doc, true);
+}
+
+static bool session_hist_zorder_revert(void *raw, void *doc)
+{
+    return session_hist_zorder_set(raw, doc, false);
+}
+
+static void session_hist_zorder_free(void *raw)
+{
+    struct session_hist_zorder *c = raw;
+    for (size_t i = 0; i < c->layers.len; ++i) {
+        arr_free(&c->layers.v[i].prev);
+        arr_free(&c->layers.v[i].next);
+    }
+    arr_free(&c->layers);
+    mem_free(c);
+}
+
+static const struct hist_ops session_hist_zorder_ops = {
+    .apply = session_hist_zorder_apply,
+    .revert = session_hist_zorder_revert,
+    .free = session_hist_zorder_free,
+};
+
+struct session_zorder_bucket
+{
+    map_id layer_id;
+    map_id_arr ids;
+};
+typedef arr(struct session_zorder_bucket) session_zorder_bucket_arr;
+
+static void session_zorder_push_leaf(
+        struct htable *seen, session_zorder_bucket_arr *buckets, map_id id)
+{
+    enum map_kind kind = map_entity_kind(sess.map, id);
+    if (kind == map_kind_nil || kind == map_kind_area) return;
+    if (kind == map_kind_portal) {
+        const struct map_portal *ptl = map_portal_get_c(sess.map, id);
+        if (!ptl || ptl->host.id != map_id_nil) return;
+    }
+    if (session_entity_locked(id)) return;
+    if (!htable_put(seen, id, 1).ok) return;
+
+    map_id lid = map_entity_layer_id(sess.map, id);
+    if (!lid) return;
+    for (size_t i = 0; i < buckets->len; ++i) {
+        if (buckets->v[i].layer_id == lid) {
+            arr_push(&buckets->v[i].ids, id);
+            return;
+        }
+    }
+    struct session_zorder_bucket b = { .layer_id = lid };
+    arr_push(&b.ids, id);
+    arr_push(buckets, b);
+}
+
+static struct str session_zorder_label(enum map_zorder_op op)
+{
+    switch (op)
+    {
+    case map_zorder_forward:  { return str_lit("Bring Forward"); }
+    case map_zorder_backward: { return str_lit("Send Backward"); }
+    case map_zorder_front:    { return str_lit("Bring to Front"); }
+    case map_zorder_back:     { return str_lit("Send to Back"); }
+    default:                  { return str_lit("Reorder Z-Order"); }
+    }
+}
+
+bool session_reorder_entities(
+        const map_id *ids, size_t len, enum map_zorder_op op)
+{
+    if (!sess.map || !ids || !len || op > map_zorder_back) return false;
+
+    locus_cleanup(htable_free) struct htable seen = {0};
+    locus_cleanup(arr_cleanup) map_id_arr leaves = {0};
+    session_zorder_bucket_arr buckets = {0};
+
+    for (size_t i = 0; i < len; ++i) {
+        if (map_entity_kind(sess.map, ids[i]) == map_kind_group) {
+            map_group_collect_leaves(sess.map, ids[i], &leaves);
+            for (size_t j = 0; j < leaves.len; ++j)
+                session_zorder_push_leaf(&seen, &buckets, leaves.v[j]);
+        }
+        else {
+            session_zorder_push_leaf(&seen, &buckets, ids[i]);
+        }
+    }
+
+    struct session_hist_zorder *c = mem_alloc_t(c);
+    for (size_t i = 0; i < buckets.len; ++i) {
+        const struct map_layer *l = map_layer_c(sess.map, buckets.v[i].layer_id, nullptr);
+        if (!l) continue;
+        locus_cleanup(arr_cleanup) map_id_arr prev = {0};
+        arr_copy(&prev, &l->items);
+        if (!map_layer_reorder_items(
+                sess.map, buckets.v[i].layer_id,
+                buckets.v[i].ids.v, buckets.v[i].ids.len, op))
+            continue;
+
+        struct session_zorder_layer zl = { .layer_id = buckets.v[i].layer_id };
+        arr_copy(&zl.next, &l->items);
+        zl.prev = prev;
+        prev = (map_id_arr) {0};
+        (void) map_layer_set_items_order(
+                sess.map, zl.layer_id, zl.prev.v, zl.prev.len);
+        arr_push(&c->layers, zl);
+    }
+
+    for (size_t i = 0; i < buckets.len; ++i) arr_free(&buckets.v[i].ids);
+    arr_free(&buckets);
+
+    if (!c->layers.len) {
+        session_hist_zorder_free(c);
+        return false;
+    }
+
+    return session_push_hist(
+            &session_hist_zorder_ops, c, session_zorder_label(op), 0,
+            sizeof(*c) + c->layers.len * sizeof(*c->layers.v),
+            session_topic_entities | session_topic_history, true);
+}
