@@ -57,9 +57,18 @@ struct map_layer
     bool visible;
     bool locked;
     bool printable;
-    map_id_arr items; // Bottom-to-top Z-order (paths, walls, freestanding portals)
+    map_id_arr items; // Bottom-to-top Z-order (paths, walls, freestanding portals, objects, texts, area_ops)
 };
 typedef arr(struct map_layer) map_layer_arr;
+
+enum map_zorder_op : uint8_t
+{
+    map_zorder_forward = 0,
+    map_zorder_backward,
+    map_zorder_front,
+    map_zorder_back,
+};
+static_assert(sizeof(enum map_zorder_op) == 1);
 
 struct map_level
 {
@@ -80,6 +89,9 @@ struct map_level
     map_path_arr paths;
     map_wall_arr walls;
     map_portal_arr portals;
+    map_object_arr objects;
+    map_text_arr texts;
+    map_group_arr groups;
     map_area_arr areas;
 };
 typedef arr(struct map_level) map_level_arr;
@@ -200,11 +212,18 @@ void map_layer_free(struct map_layer *);
 [[nodiscard]] const struct map_wall *map_wall_get_c(const struct map *, map_id id);
 [[nodiscard]] struct map_portal *map_portal_get(struct map *, map_id id);
 [[nodiscard]] const struct map_portal *map_portal_get_c(const struct map *, map_id id);
+[[nodiscard]] struct map_object *map_object_get(struct map *, map_id id);
+[[nodiscard]] const struct map_object *map_object_get_c(const struct map *, map_id id);
+[[nodiscard]] struct map_text *map_text_get(struct map *, map_id id);
+[[nodiscard]] const struct map_text *map_text_get_c(const struct map *, map_id id);
+[[nodiscard]] struct map_group *map_group_get(struct map *, map_id id);
+[[nodiscard]] const struct map_group *map_group_get_c(const struct map *, map_id id);
 [[nodiscard]] struct map_curve *map_entity_curve(struct map *, map_id id);
 [[nodiscard]] const struct map_curve *map_entity_curve_c(const struct map *, map_id id);
 [[nodiscard]] bool map_entity_curve_bounds_ok(
         const struct map *, map_id id, const struct map_curve *);
 [[nodiscard]] const struct map_asset_ref *map_entity_asset_c(const struct map *, map_id id);
+[[nodiscard]] struct bbox map_entity_bounds(const struct map *, map_id id);
 
 [[nodiscard]] map_id map_add_path(
         struct map *, map_id layer_id, const struct map_path *src);
@@ -212,12 +231,18 @@ void map_layer_free(struct map_layer *);
         struct map *, map_id layer_id, const struct map_wall *src);
 [[nodiscard]] map_id map_add_portal(
         struct map *, map_id layer_id, const struct map_portal *src);
+[[nodiscard]] map_id map_add_object(
+        struct map *, map_id layer_id, const struct map_object *src);
+[[nodiscard]] map_id map_add_text(
+        struct map *, map_id layer_id, const struct map_text *src);
 
 [[nodiscard]] bool map_restore_path(struct map *, const struct map_path *src);
 [[nodiscard]] bool map_restore_wall(struct map *, const struct map_wall *src);
 [[nodiscard]] bool map_restore_portal(struct map *, const struct map_portal *src);
+[[nodiscard]] bool map_restore_object(struct map *, const struct map_object *src);
+[[nodiscard]] bool map_restore_text(struct map *, const struct map_text *src);
 
-// Returns false if deleting a wall that still has anchored portals.
+// Returns false if deleting a wall that still has anchored portals or a non-empty group.
 [[nodiscard]] bool map_del_entity(struct map *, map_id id);
 
 void map_wall_portals_collect(
@@ -228,6 +253,27 @@ void map_wall_portals_collect(
 [[nodiscard]] bool map_entity_sync_spatial(struct map *, map_id id);
 [[nodiscard]] bool map_entity_set_layer(
         struct map *, map_id id, map_id new_layer_id);
+[[nodiscard]] bool map_entity_transform(
+        struct map *, map_id id, struct pt pivot, double d_angle, double scale_factor);
+
+// Intra-layer Z-order manipulation & exact undo permutation restore.
+[[nodiscard]] bool map_layer_reorder_items(
+        struct map *, map_id layer_id, const map_id *ids, size_t len, enum map_zorder_op);
+[[nodiscard]] bool map_layer_set_items_order(
+        struct map *, map_id layer_id, const map_id *items, size_t len);
+
+// Cross-layer nested groups (<= map_group_max_depth).
+[[nodiscard]] map_id map_entity_group_id(const struct map *, map_id id);
+[[nodiscard]] map_id map_entity_top_group(const struct map *, map_id id);
+[[nodiscard]] bool map_entity_in_group(const struct map *, map_id id, map_id group_id);
+void map_group_collect_leaves(const struct map *, map_id group_id, map_id_arr *out);
+[[nodiscard]] struct bbox map_group_bounds(const struct map *, map_id group_id);
+[[nodiscard]] map_id map_add_group(
+        struct map *, map_id level_id, struct str name,
+        map_id parent_group_id, const map_id *member_ids, size_t member_len);
+[[nodiscard]] bool map_restore_group(
+        struct map *, map_id level_id, const struct map_group *src);
+[[nodiscard]] bool map_ungroup(struct map *, map_id group_id);
 
 void map_level_extract_lights(
         const struct map_level *, bool printable_only, double tol,

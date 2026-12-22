@@ -44,11 +44,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Objects — Objects, Groups, Prefabs, Clipboard & Text
 
-- **`[neon]` `map` Objects, Cross-Layer Nested Groups, Text, Z-Order, Bundle & Prefabs (`map`)**:
-  - Implement `src/map/{object,text,group,map_groups,bundle,prefab}.{h,c}`,
-    `map_area_bake_scatter()`, `map_layer_reorder_items()`, `custom_color` on Area
-    Scatter, full `map_validate()` / `map_hist_resize()` integration, and deterministic
-    + fuzz (`map_objects_fuzz`, `map_prefab_fuzz`) tests.
 - **`[neon]` `assets` Prefab indexing & `session` Objects/Groups/Text/Clipboard/Bake (`assets`, `session`)**:
   - Add `asset_kind_prefab`, `src/assets/scan_prefab.c` (zero `map` dependency),
     embedded base64 WebP thumb decode in `assets/cache.c`, `assets_db_delete_prefab()` /

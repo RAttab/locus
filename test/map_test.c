@@ -21,6 +21,8 @@
 #include "map/grid_test.c"
 #include "map/history_test.c"
 #include "map/map_test.c"
+#include "map/objects_test.c"
+#include "map/prefab_test.c"
 
 
 // -----------------------------------------------------------------------------
@@ -36,6 +38,8 @@ int main(int argc, char **argv)
         test_suite(grid),
         test_suite(history),
         test_suite(map),
+        test_suite(objects),
+        test_suite(prefab),
     };
 
     return test_main(argc, argv, suites, array_len(suites));

@@ -35,6 +35,7 @@ struct map_portal map_portal_clone(const struct map_portal *src)
     struct map_portal dst = {
         .id = src->id,
         .layer_id = src->layer_id,
+        .group_id = src->group_id,
         .spatial_node = src->spatial_node,
         .name = strbuf_clone(&src->name),
         .host = src->host,
@@ -54,7 +55,7 @@ bool map_portal_eq(const struct map_portal *a, const struct map_portal *b)
     assert(a && b);
     return str_eq(strbuf_str(&a->name), strbuf_str(&b->name))
         && map_asset_ref_eq(&a->asset, &b->asset)
-        && a->layer_id == b->layer_id
+        && a->layer_id == b->layer_id && a->group_id == b->group_id
         && a->host.id == b->host.id && a->host.ring == b->host.ring
         && a->host.seg.ix == b->host.seg.ix && a->host.seg.t == b->host.seg.t
         && a->host.offset == b->host.offset
@@ -173,17 +174,8 @@ struct bbox map_portal_bounds(
         const struct map_portal *p, const struct map_wall *opt_host)
 {
     struct map_portal_pose pose = {0};
-    if (!map_portal_pose_eval(p, opt_host, nullptr, &pose)) return bbox_nil();
-
-    double hw = 0.5 * pose.width;
-    double ht = 0.5 * pose.thickness;
-    double ca = fabs(cos(pose.angle));
-    double sa = fabs(sin(pose.angle));
-    double rx = hw * ca + ht * sa;
-    double ry = hw * sa + ht * ca;
-    return make_bbox(
-            pose.center.x - rx, pose.center.y - ry,
-            pose.center.x + rx, pose.center.y + ry);
+    if (!map_portal_pose_eval(p, opt_host, nullptr, &pose)) return map_bbox_invalid();
+    return map_obb_bounds(pose.center, pose.width, pose.thickness, pose.angle);
 }
 
 void map_portal_remap_insert(

@@ -78,6 +78,10 @@ static void map_shift_level_entities(struct map_level *lvl, double dx, double dy
         if (ptl->host.id == map_id_nil)
             ptl->pos = pt_add(ptl->pos, delta);
     }
+    for (size_t i = 0; i < lvl->objects.len; ++i)
+        lvl->objects.v[i].pos = pt_add(lvl->objects.v[i].pos, delta);
+    for (size_t i = 0; i < lvl->texts.len; ++i)
+        lvl->texts.v[i].pos = pt_add(lvl->texts.v[i].pos, delta);
 }
 
 static bool map_shift_all_levels(struct map *m, double dx, double dy)
@@ -133,7 +137,7 @@ struct map_resize_curve_snap
     uint32_t seg_len;
 };
 
-struct map_resize_portal_snap
+struct map_resize_pos_snap
 {
     map_id id;
     struct pt pos;
@@ -158,7 +162,9 @@ struct map_resize_lvl
     map_id level_id;
     map_resize_box_arr boxes;
     arr(struct map_resize_curve_snap) curves;
-    arr(struct map_resize_portal_snap) portals;
+    arr(struct map_resize_pos_snap) portals;
+    arr(struct map_resize_pos_snap) objects;
+    arr(struct map_resize_pos_snap) texts;
     arr(struct map_resize_area_snap) areas;
     arr(struct map_resize_area_curve_snap) area_curves;
     pt_arr pts;
@@ -232,6 +238,14 @@ static void map_resize_restore_level_snap(
         if (ptl && ptl->host.id == map_id_nil)
             ptl->pos = snap->portals.v[j].pos;
     }
+    for (size_t j = 0; j < snap->objects.len; ++j) {
+        struct map_object *obj = map_object_get(m, snap->objects.v[j].id);
+        if (obj) obj->pos = snap->objects.v[j].pos;
+    }
+    for (size_t j = 0; j < snap->texts.len; ++j) {
+        struct map_text *txt = map_text_get(m, snap->texts.v[j].id);
+        if (txt) txt->pos = snap->texts.v[j].pos;
+    }
 }
 
 static bool map_resize_cmd_revert(void *raw, void *doc)
@@ -270,6 +284,8 @@ static void map_resize_cmd_free(void *raw)
         arr_free(&c->levels.v[i].boxes);
         arr_free(&c->levels.v[i].curves);
         arr_free(&c->levels.v[i].portals);
+        arr_free(&c->levels.v[i].objects);
+        arr_free(&c->levels.v[i].texts);
         arr_free(&c->levels.v[i].areas);
         arr_free(&c->levels.v[i].area_curves);
         arr_free(&c->levels.v[i].pts);
@@ -287,6 +303,8 @@ static size_t map_resize_cmd_bytes(const void *raw)
         total += l->boxes.cap * sizeof(l->boxes.v[0]);
         total += l->curves.cap * sizeof(l->curves.v[0]);
         total += l->portals.cap * sizeof(l->portals.v[0]);
+        total += l->objects.cap * sizeof(l->objects.v[0]);
+        total += l->texts.cap * sizeof(l->texts.v[0]);
         total += l->areas.cap * sizeof(l->areas.v[0]);
         total += l->area_curves.cap * sizeof(l->area_curves.v[0]);
         total += l->pts.cap * sizeof(l->pts.v[0]);
@@ -368,9 +386,23 @@ static struct map_resize_lvl map_resize_snapshot_level(const struct map_level *l
     for (size_t i = 0; i < lvl->portals.len; ++i) {
         const struct map_portal *ptl = &lvl->portals.v[i];
         if (ptl->host.id != map_id_nil) continue;
-        arr_push(&snap.portals, ((struct map_resize_portal_snap) {
+        arr_push(&snap.portals, ((struct map_resize_pos_snap) {
             .id = ptl->id,
             .pos = ptl->pos,
+        }));
+    }
+    arr_reserve(&snap.objects, lvl->objects.len);
+    for (size_t i = 0; i < lvl->objects.len; ++i) {
+        arr_push(&snap.objects, ((struct map_resize_pos_snap) {
+            .id = lvl->objects.v[i].id,
+            .pos = lvl->objects.v[i].pos,
+        }));
+    }
+    arr_reserve(&snap.texts, lvl->texts.len);
+    for (size_t i = 0; i < lvl->texts.len; ++i) {
+        arr_push(&snap.texts, ((struct map_resize_pos_snap) {
+            .id = lvl->texts.v[i].id,
+            .pos = lvl->texts.v[i].pos,
         }));
     }
     return snap;

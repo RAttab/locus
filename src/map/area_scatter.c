@@ -363,3 +363,33 @@ bool map_area_build_scatter(
     }
     return true;
 }
+
+bool map_area_bake_scatter(
+        const struct map_area *area, const struct map_area_geom *geom,
+        const struct map_area_op *op, map_object_arr *out)
+{
+    if (!out) return false;
+    for (size_t i = 0; i < out->len; ++i)
+        map_object_free(&out->v[i]);
+    arr_clear(out);
+
+    locus_cleanup(arr_cleanup) map_area_scatter_item_arr items = {0};
+    if (!map_area_build_scatter(area, geom, op, &items)) return false;
+
+    arr_reserve(out, items.len);
+    for (size_t i = 0; i < items.len; ++i) {
+        const struct map_area_scatter_item *it = &items.v[i];
+        struct map_object obj = map_object_default();
+        obj.layer_id = op->layer_id;
+        map_asset_ref_copy(&obj.asset, &op->scatter.palette.v[it->asset_ix].asset);
+        obj.pos = it->pos;
+        obj.angle = it->angle;
+        obj.scale = it->scale;
+        obj.flip.x = it->flip.x;
+        obj.flip.y = it->flip.y;
+        obj.tint = op->scatter.tint;
+        obj.custom_color = op->scatter.custom_color;
+        arr_push(out, obj);
+    }
+    return true;
+}

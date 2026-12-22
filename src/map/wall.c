@@ -399,6 +399,7 @@ struct map_wall map_wall_clone(const struct map_wall *src)
     return (struct map_wall) {
         .id = src->id,
         .layer_id = src->layer_id,
+        .group_id = src->group_id,
         .spatial_node = src->spatial_node,
         .name = strbuf_clone(&src->name),
         .curve = map_curve_clone(&src->curve),
@@ -409,7 +410,8 @@ struct map_wall map_wall_clone(const struct map_wall *src)
 bool map_wall_eq(const struct map_wall *a, const struct map_wall *b)
 {
     assert(a && b);
-    return str_eq(strbuf_str(&a->name), strbuf_str(&b->name))
+    return a->group_id == b->group_id
+        && str_eq(strbuf_str(&a->name), strbuf_str(&b->name))
         && map_curve_eq(&a->curve, &b->curve)
         && map_wall_style_eq(&a->style, &b->style);
 }

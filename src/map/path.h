@@ -25,6 +25,7 @@ struct map_path
 {
     map_id id;
     map_id layer_id;
+    map_id group_id;
     bvh_node spatial_node;
     locus_pad(4);
 
@@ -61,7 +62,7 @@ void map_path_style_free(struct map_path_style *);
 [[nodiscard]] struct map_path map_path_default(void);
 void map_path_free(struct map_path *);
 [[nodiscard]] struct map_path map_path_clone(const struct map_path *);
-// Compares value fields (name, curve, style), ignoring id/layer_id/spatial_node.
+// Compares value fields (group_id, name, curve, style), ignoring id/layer_id/spatial_node.
 [[nodiscard]] bool map_path_eq(const struct map_path *, const struct map_path *);
 [[nodiscard]] bool map_path_valid(const struct map_path *);
 [[nodiscard]] struct bbox map_path_bounds(const struct map_path *);

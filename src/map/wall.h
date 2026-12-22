@@ -62,6 +62,7 @@ struct map_wall
 {
     map_id id;
     map_id layer_id;
+    map_id group_id;
     bvh_node spatial_node;
     locus_pad(4);
 
@@ -134,7 +135,7 @@ void map_wall_style_free(struct map_wall_style *);
 [[nodiscard]] struct map_wall map_wall_default(void);
 void map_wall_free(struct map_wall *);
 [[nodiscard]] struct map_wall map_wall_clone(const struct map_wall *);
-// Compares value fields (name, curve, style), ignoring id/layer_id/spatial_node.
+// Compares value fields (group_id, name, curve, style), ignoring id/layer_id/spatial_node.
 [[nodiscard]] bool map_wall_eq(const struct map_wall *, const struct map_wall *);
 [[nodiscard]] bool map_wall_valid(const struct map_wall *);
 [[nodiscard]] struct bbox map_wall_bounds(const struct map_wall *);

@@ -22,6 +22,7 @@ struct map_portal
 {
     map_id id;
     map_id layer_id; // Synced to host->layer_id whenever host.id != map_id_nil
+    map_id group_id;
     bvh_node spatial_node;
     locus_pad(4);
 
@@ -85,7 +86,7 @@ struct map_portal_pose
 [[nodiscard]] struct map_portal map_portal_default(void);
 void map_portal_free(struct map_portal *);
 [[nodiscard]] struct map_portal map_portal_clone(const struct map_portal *);
-// Compares value fields (including layer_id and host anchor), ignoring id/spatial_node.
+// Compares value fields (layer_id, group_id, and host anchor), ignoring id/spatial_node.
 [[nodiscard]] bool map_portal_eq(const struct map_portal *, const struct map_portal *);
 [[nodiscard]] bool map_portal_valid(const struct map_portal *);
 
