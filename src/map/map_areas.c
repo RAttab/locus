@@ -74,7 +74,8 @@ static bool map_insert_area_common(
         struct map *m, size_t lvl_ix, struct map_area *copy)
 {
     struct map_level *lvl = &m->levels.v[lvl_ix];
-    if (lvl->areas.len >= UINT32_MAX || copy->ops.len >= (1ULL << 20)) return false;
+    if (lvl->areas.len >= map_area_op_area_mask || copy->ops.len > map_area_op_ix_mask)
+        return false;
     struct bbox abb = map_area_bounds(copy);
     if (!bbox_valid(abb)) return false;
 
@@ -121,12 +122,12 @@ static bool map_insert_area_common(
 map_id map_add_area(struct map *m, map_id level_id, const struct map_area *src)
 {
     assert(m);
-    if (!src || src->ops.len >= (1ULL << 20) || !map_area_valid(src))
+    if (!src || src->ops.len > map_area_op_ix_mask || !map_area_valid(src))
         return map_id_nil;
 
     size_t lvl_ix = 0;
     if (!map_lookup_level_ix(m, level_id, &lvl_ix)) return map_id_nil;
-    if (m->levels.v[lvl_ix].areas.len >= UINT32_MAX) return map_id_nil;
+    if (m->levels.v[lvl_ix].areas.len >= map_area_op_area_mask) return map_id_nil;
 
     locus_cleanup(map_area_free) struct map_area copy = map_area_clone(src);
     copy.id = map_new_id(m, map_kind_area);
@@ -174,7 +175,8 @@ static map_id map_insert_area_op_common(
 
     struct map_level *lvl = &m->levels.v[lvl_ix];
     struct map_area *area = &lvl->areas.v[area_ix];
-    if (area_ix > UINT32_MAX || area->ops.len >= (1ULL << 20)) return map_id_nil;
+    if (area_ix > map_area_op_area_mask || area->ops.len > map_area_op_ix_mask)
+        return map_id_nil;
 
     struct bbox bb = map_area_op_bounds(area, copy);
     if (!bbox_valid(bb)) return map_id_nil;

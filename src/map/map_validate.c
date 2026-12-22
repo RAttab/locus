@@ -15,8 +15,7 @@ struct map_validate_ctx
     size_t lvl_ix;
     bool check_index;
     struct htable seen_ids;
-    struct htable wall_map;
-    struct htable wall_op_map;
+    struct { struct htable wall, wall_op; } hosts;
     struct htable item_layers;
     size_t *out_ids;
 };
@@ -24,8 +23,8 @@ struct map_validate_ctx
 static void map_validate_ctx_free(struct map_validate_ctx *ctx)
 {
     htable_free(&ctx->seen_ids);
-    htable_free(&ctx->wall_map);
-    htable_free(&ctx->wall_op_map);
+    htable_free(&ctx->hosts.wall);
+    htable_free(&ctx->hosts.wall_op);
     htable_free(&ctx->item_layers);
 }
 
@@ -139,6 +138,8 @@ static bool map_validate_level_areas(struct map_validate_ctx *ctx)
             const struct map_area_op *op = &a->ops.v[j];
             if (!map_valid_id(m, op->id, map_kind_area_op)) return false;
             if (ctx->check_index) {
+                if (i > map_area_op_area_mask || j > map_area_op_ix_mask)
+                    return false;
                 struct htable_ret r = htable_get(&m->id_index, op->id);
                 if (!r.ok || r.value != map_pack_area_op_ix(ctx->lvl_ix, i, j))
                     return false;
@@ -155,7 +156,7 @@ static bool map_validate_level_areas(struct map_validate_ctx *ctx)
                 return false;
             if (!htable_put(&ctx->item_layers, op->id, op->layer_id).ok) return false;
             if (op->kind == map_area_op_wall) {
-                if (!htable_put(&ctx->wall_op_map, op->id, ((uint64_t) i << 32) | j).ok)
+                if (!htable_put(&ctx->hosts.wall_op, op->id, ((uint64_t) i << 32) | j).ok)
                     return false;
             }
         }
@@ -184,14 +185,14 @@ static bool map_validate_level_portals(struct map_validate_ctx *ctx)
 
         enum map_kind hk = map_id_kind(ptl->host.id);
         if (hk == map_kind_wall) {
-            struct htable_ret wr = htable_get(&ctx->wall_map, ptl->host.id);
+            struct htable_ret wr = htable_get(&ctx->hosts.wall, ptl->host.id);
             if (!wr.ok) return false;
             const struct map_wall *host = &lvl->walls.v[wr.value];
             if (ptl->layer_id != host->layer_id) return false;
             if (ptl->host.seg_ix >= map_curve_seg_count(&host->curve)) return false;
         }
         else if (hk == map_kind_area_op) {
-            struct htable_ret wr = htable_get(&ctx->wall_op_map, ptl->host.id);
+            struct htable_ret wr = htable_get(&ctx->hosts.wall_op, ptl->host.id);
             if (!wr.ok) return false;
             size_t area_ix = (size_t) u64_top(wr.value);
             size_t op_ix = (size_t) u64_bot(wr.value);
@@ -254,7 +255,7 @@ static bool map_validate_level_entities(
         if (!bvh_valid(&lvl->spatial, w->spatial_node) ||
             bvh_val(&lvl->spatial, w->spatial_node) != w->id)
             return false;
-        if (!htable_put(&ctx.wall_map, w->id, i).ok) return false;
+        if (!htable_put(&ctx.hosts.wall, w->id, i).ok) return false;
         if (!htable_put(&ctx.item_layers, w->id, w->layer_id).ok) return false;
     }
 

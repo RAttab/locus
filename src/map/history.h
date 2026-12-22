@@ -16,6 +16,10 @@ constexpr hist_id hist_id_nil = 0;
 constexpr size_t hist_default_max_bytes = 256ULL * 1024ULL * 1024ULL;
 constexpr size_t hist_label_max = 128;
 
+// Build a non-zero undo-coalescing key from a unique 32-bit namespace and local ID.
+#define hist_ckey(ns, id) \
+    ((((uint64_t) (uint32_t) (ns)) << 32) | ((uint64_t) (uint32_t) (id)))
+
 struct hist_ops
 {
     bool (*apply)(void *cmd, void *doc);

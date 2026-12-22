@@ -40,13 +40,15 @@ static uint64_t map_pack_layer_ix(size_t lvl_ix, size_t layer_ix)
     return ((uint64_t) lvl_ix << 32) | ((uint64_t) layer_ix + 1ULL);
 }
 
-static_assert(map_max_levels <= (1U << 12));
+static_assert(map_max_levels <= (1U << (64 - map_area_op_lvl_shift)));
 static uint64_t map_pack_area_op_ix(size_t lvl_ix, size_t area_ix, size_t op_ix)
 {
     assert(lvl_ix < map_max_levels);
-    assert(area_ix <= UINT32_MAX);
-    assert(op_ix < (1ULL << 20));
-    return ((uint64_t) lvl_ix << 52) | ((uint64_t) area_ix << 20) | (uint64_t) op_ix;
+    assert(area_ix <= map_area_op_area_mask);
+    assert(op_ix <= map_area_op_ix_mask);
+    return ((uint64_t) lvl_ix << map_area_op_lvl_shift) |
+           ((uint64_t) area_ix << map_area_op_area_shift) |
+           (uint64_t) op_ix;
 }
 
 static bool map_valid_id(const struct map *m, map_id id, enum map_kind kind);

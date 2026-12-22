@@ -39,9 +39,9 @@ static bool map_lookup_area_op_ix(
     struct htable_ret r = htable_get(&m->id_index, id);
     if (!r.ok) return false;
 
-    size_t lvl_ix = (size_t) (r.value >> 52);
-    size_t area_ix = (size_t) ((r.value >> 20) & 0xFFFFFFFFULL);
-    size_t op_ix = (size_t) (r.value & ((1ULL << 20) - 1ULL));
+    size_t lvl_ix = (size_t) (r.value >> map_area_op_lvl_shift);
+    size_t area_ix = (size_t) ((r.value >> map_area_op_area_shift) & map_area_op_area_mask);
+    size_t op_ix = (size_t) (r.value & map_area_op_ix_mask);
     assert(lvl_ix < m->levels.len);
     assert(area_ix < m->levels.v[lvl_ix].areas.len);
     assert(op_ix < m->levels.v[lvl_ix].areas.v[area_ix].ops.len);
@@ -192,7 +192,7 @@ map_id map_entity_level_id(const struct map *m, map_id id)
     struct htable_ret r = htable_get(&m->id_index, id);
     if (!r.ok) return map_id_nil;
     size_t lvl_ix = (kind == map_kind_area_op)
-        ? (size_t) (r.value >> 52)
+        ? (size_t) (r.value >> map_area_op_lvl_shift)
         : (size_t) u64_top(r.value);
     assert(lvl_ix < m->levels.len);
     return m->levels.v[lvl_ix].id;
@@ -427,12 +427,7 @@ bool map_resolve_portal_host(
         if (!map_area_op_targets_ring(op, ptl->host.ring)) return false;
         const struct map_area_ring *ring = map_area_ring_find_c(area, ptl->host.ring);
         if (!ring || ptl->host.seg_ix >= map_curve_seg_count(&ring->curve)) return false;
-        *out_tmp = (struct map_wall) {
-            .id = op->id,
-            .layer_id = op->layer_id,
-            .curve = ring->curve,
-            .style = op->wall,
-        };
+        *out_tmp = map_area_op_wall_view(op, ring);
         *out_host = out_tmp;
         return true;
     }

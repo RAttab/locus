@@ -212,41 +212,77 @@ struct session_hist_move_ents
     arr(struct session_move_item) items;
 };
 
+static bool session_area_op_bounds_ok(
+        const struct map_area *area, const struct map_area_op *op)
+{
+    struct bbox abb = map_area_bounds(area);
+    if (!bbox_valid(abb)) return false;
+    struct bbox obb = map_area_op_bounds(area, op);
+    if (!bbox_valid(obb)) return false;
+    if (bbox_is_nil(obb) && (op->kind != map_area_op_floor || !bbox_is_nil(abb)))
+        return false;
+    return true;
+}
+
+static bool session_move_item_apply(
+        struct map *m, const struct session_move_item *it, bool use_next)
+{
+    enum map_kind kind = map_id_kind(it->id);
+    if (kind == map_kind_path) {
+        struct map_path *p = map_path_get(m, it->id);
+        if (!p) return false;
+        map_curve_free(&p->curve);
+        p->curve = map_curve_clone(use_next ? &it->next.curve : &it->prev.curve);
+        return true;
+    }
+    if (kind == map_kind_wall) {
+        struct map_wall *w = map_wall_get(m, it->id);
+        if (!w) return false;
+        map_curve_free(&w->curve);
+        w->curve = map_curve_clone(use_next ? &it->next.curve : &it->prev.curve);
+        return true;
+    }
+    if (kind == map_kind_area) {
+        struct map_area *a = map_area_get(m, it->id);
+        const struct session_move_area *src = use_next ? &it->next.area : &it->prev.area;
+        if (!a || a->rings.len != src->curves.len) return false;
+        a->origin = src->origin;
+        for (size_t k = 0; k < a->rings.len; ++k) {
+            map_curve_free(&a->rings.v[k].curve);
+            a->rings.v[k].curve = map_curve_clone(&src->curves.v[k]);
+        }
+        return true;
+    }
+
+    struct map_portal *ptl = map_portal_get(m, it->id);
+    if (!ptl) return false;
+    ptl->pos = use_next ? it->next.pos : it->prev.pos;
+    return true;
+}
+
 static bool session_hist_move_ents_set(struct session_hist_move_ents *c, struct map *m, bool use_next)
 {
+    size_t rollback_n = 0;
     for (size_t i = 0; i < c->items.len; ++i) {
         const struct session_move_item *it = &c->items.v[i];
-        enum map_kind kind = map_id_kind(it->id);
-        if (kind == map_kind_path) {
-            struct map_path *p = map_path_get(m, it->id);
-            if (!p) return false;
-            map_curve_free(&p->curve);
-            p->curve = map_curve_clone(use_next ? &it->next.curve : &it->prev.curve);
+        if (!session_move_item_apply(m, it, use_next)) {
+            rollback_n = i;
+            goto fail;
         }
-        else if (kind == map_kind_wall) {
-            struct map_wall *w = map_wall_get(m, it->id);
-            if (!w) return false;
-            map_curve_free(&w->curve);
-            w->curve = map_curve_clone(use_next ? &it->next.curve : &it->prev.curve);
+        if (!map_entity_sync_spatial(m, it->id)) {
+            rollback_n = i + 1;
+            goto fail;
         }
-        else if (kind == map_kind_area) {
-            struct map_area *a = map_area_get(m, it->id);
-            const struct session_move_area *src = use_next ? &it->next.area : &it->prev.area;
-            if (!a || a->rings.len != src->curves.len) return false;
-            a->origin = src->origin;
-            for (size_t k = 0; k < a->rings.len; ++k) {
-                map_curve_free(&a->rings.v[k].curve);
-                a->rings.v[k].curve = map_curve_clone(&src->curves.v[k]);
-            }
-        }
-        else {
-            struct map_portal *ptl = map_portal_get(m, it->id);
-            if (!ptl) return false;
-            ptl->pos = use_next ? it->next.pos : it->prev.pos;
-        }
-        if (!map_entity_sync_spatial(m, it->id)) return false;
     }
     return true;
+
+fail:
+    for (size_t j = rollback_n; j-- > 0; ) {
+        const struct session_move_item *it = &c->items.v[j];
+        if (session_move_item_apply(m, it, !use_next))
+            (void) map_entity_sync_spatial(m, it->id);
+    }
+    return false;
 }
 
 static bool session_hist_move_ents_apply(void *raw, void *doc)
@@ -336,6 +372,30 @@ bool session_move_entities(
             if (!map_area_shift(&shifted, dx, dy) || !bbox_valid(map_area_bounds(&shifted))) {
                 session_hist_move_ents_free(c);
                 return false;
+            }
+            locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
+            for (size_t k = 0; k < shifted.ops.len; ++k) {
+                const struct map_area_op *op = &shifted.ops.v[k];
+                if (!session_area_op_bounds_ok(&shifted, op)) {
+                    session_hist_move_ents_free(c);
+                    return false;
+                }
+                if (op->kind != map_area_op_wall) continue;
+                map_host_portals_collect(sess.map, op->id, 0, &anchored);
+                for (size_t j = 0; j < anchored.len; ++j) {
+                    const struct map_portal *ptl = anchored.v[j];
+                    const struct map_area_ring *ring =
+                        map_area_ring_find_c(&shifted, ptl->host.ring);
+                    if (!ring) {
+                        session_hist_move_ents_free(c);
+                        return false;
+                    }
+                    struct map_wall wall_view = map_area_op_wall_view(op, ring);
+                    if (!bbox_valid(map_portal_bounds(ptl, &wall_view))) {
+                        session_hist_move_ents_free(c);
+                        return false;
+                    }
+                }
             }
             arr_push(&c->items, ((struct session_move_item) {
                 .id = id,

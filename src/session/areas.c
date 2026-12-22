@@ -5,6 +5,69 @@
 
 
 // -----------------------------------------------------------------------------
+// heap byte accounting helpers
+// -----------------------------------------------------------------------------
+
+static size_t session_curve_heap_bytes(const struct map_curve *c)
+{
+    return c->pts.len * sizeof(*c->pts.v) + c->segs.len * sizeof(*c->segs.v);
+}
+
+static size_t session_portal_heap_bytes(const struct map_portal *p)
+{
+    return p->name.len + p->asset.uri.len;
+}
+
+static size_t session_portals_arr_heap_bytes(const map_portal_arr *ps)
+{
+    size_t bytes = ps->len * sizeof(*ps->v);
+    for (size_t i = 0; i < ps->len; ++i)
+        bytes += session_portal_heap_bytes(&ps->v[i]);
+    return bytes;
+}
+
+static size_t session_area_op_heap_bytes(const struct map_area_op *op)
+{
+    size_t bytes = op->name.len + op->target.ring_ids.len * sizeof(*op->target.ring_ids.v);
+    switch (op->kind)
+    {
+    case map_area_op_floor: {
+        bytes += op->floor.asset.uri.len + op->floor.border.asset.uri.len;
+        break;
+    }
+    case map_area_op_wall: {
+        bytes += op->wall.asset.uri.len + op->wall.end_cap.asset.uri.len;
+        break;
+    }
+    case map_area_op_path: {
+        bytes += op->path.asset.uri.len;
+        break;
+    }
+    case map_area_op_scatter: {
+        bytes += op->scatter.palette.len * sizeof(*op->scatter.palette.v);
+        for (size_t i = 0; i < op->scatter.palette.len; ++i)
+            bytes += op->scatter.palette.v[i].asset.uri.len;
+        break;
+    }
+    default: { break; }
+    }
+    return bytes;
+}
+
+static size_t session_area_heap_bytes(const struct map_area *a)
+{
+    size_t bytes = a->name.len
+        + a->rings.len * sizeof(*a->rings.v)
+        + a->ops.len * sizeof(*a->ops.v);
+    for (size_t i = 0; i < a->rings.len; ++i)
+        bytes += session_curve_heap_bytes(&a->rings.v[i].curve);
+    for (size_t i = 0; i < a->ops.len; ++i)
+        bytes += session_area_op_heap_bytes(&a->ops.v[i]);
+    return bytes;
+}
+
+
+// -----------------------------------------------------------------------------
 // area add & props
 // -----------------------------------------------------------------------------
 
@@ -43,10 +106,17 @@ static void session_hist_add_area_free(void *raw)
     mem_free(c);
 }
 
+static size_t session_hist_add_area_size(const void *raw)
+{
+    const struct session_hist_add_area *c = raw;
+    return sizeof(*c) + session_area_heap_bytes(&c->snap);
+}
+
 static const struct hist_ops session_hist_add_area_ops = {
     .apply = session_hist_add_area_apply,
     .revert = session_hist_add_area_revert,
     .free = session_hist_add_area_free,
+    .size_bytes = session_hist_add_area_size,
 };
 
 map_id session_add_area(map_id level_id, const struct map_area *src)
@@ -59,7 +129,7 @@ map_id session_add_area(map_id level_id, const struct map_area *src)
         const struct map_level *op_lvl = nullptr;
         if (!map_layer_c(sess.map, src->ops.v[i].layer_id, &op_lvl) || op_lvl->id != level_id)
             return map_id_nil;
-        if (!bbox_valid(map_area_op_bounds(src, &src->ops.v[i])))
+        if (!session_area_op_bounds_ok(src, &src->ops.v[i]))
             return map_id_nil;
     }
 
@@ -108,10 +178,17 @@ static void session_hist_area_props_free(void *raw)
     mem_free(c);
 }
 
+static size_t session_hist_area_props_size(const void *raw)
+{
+    const struct session_hist_area_props *c = raw;
+    return sizeof(*c) + c->prev.name.len + c->next.name.len;
+}
+
 static const struct hist_ops session_hist_area_props_ops = {
     .apply = session_hist_area_props_apply,
     .revert = session_hist_area_props_revert,
     .free = session_hist_area_props_free,
+    .size_bytes = session_hist_area_props_size,
 };
 
 bool session_set_area_props(map_id area_id, struct str name, bool roofed)
@@ -152,17 +229,38 @@ static bool session_hist_area_ring_set(struct session_hist_area_ring *c, struct 
     struct map_area_ring *r = map_area_ring_find(a, c->ring_id);
     if (!r) return false;
 
-    map_curve_free(&r->curve);
+    const session_portal_anchor_arr *anchors = use_next ? &c->portals.next : &c->portals.prev;
+    locus_cleanup(arr_cleanup) session_portal_anchor_arr saved_portals = {0};
+    arr_reserve(&saved_portals, anchors->len);
+
+    struct map_curve saved_curve = r->curve;
     r->curve = map_curve_clone(use_next ? &c->next : &c->prev);
 
-    const session_portal_anchor_arr *anchors = use_next ? &c->portals.next : &c->portals.prev;
     for (size_t i = 0; i < anchors->len; ++i) {
         struct map_portal *ptl = map_portal_get(m, anchors->v[i].id);
-        if (!ptl) return false;
+        if (!ptl) goto fail;
+        arr_push(&saved_portals, ((struct session_portal_anchor) {
+            ptl->id, ptl->host.seg_ix, ptl->host.seg_t }));
         ptl->host.seg_ix = anchors->v[i].seg_ix;
         ptl->host.seg_t = anchors->v[i].seg_t;
     }
-    return map_entity_sync_spatial(m, c->area_id);
+    if (!map_entity_sync_spatial(m, c->area_id)) goto fail;
+
+    map_curve_free(&saved_curve);
+    return true;
+
+fail:
+    map_curve_free(&r->curve);
+    r->curve = saved_curve;
+    for (size_t i = saved_portals.len; i-- > 0; ) {
+        struct map_portal *ptl = map_portal_get(m, saved_portals.v[i].id);
+        if (ptl) {
+            ptl->host.seg_ix = saved_portals.v[i].seg_ix;
+            ptl->host.seg_t = saved_portals.v[i].seg_t;
+        }
+    }
+    (void) map_entity_sync_spatial(m, c->area_id);
+    return false;
 }
 
 static bool session_hist_area_ring_apply(void *raw, void *doc)
@@ -207,11 +305,21 @@ static void session_hist_area_ring_free(void *raw)
     mem_free(c);
 }
 
+static size_t session_hist_area_ring_size(const void *raw)
+{
+    const struct session_hist_area_ring *c = raw;
+    return sizeof(*c)
+        + session_curve_heap_bytes(&c->prev)
+        + session_curve_heap_bytes(&c->next)
+        + (c->portals.prev.len + c->portals.next.len) * sizeof(*c->portals.prev.v);
+}
+
 static const struct hist_ops session_hist_area_ring_ops = {
     .apply = session_hist_area_ring_apply,
     .revert = session_hist_area_ring_revert,
     .coalesce = session_hist_area_ring_coalesce,
     .free = session_hist_area_ring_free,
+    .size_bytes = session_hist_area_ring_size,
 };
 
 static bool session_remap_ring_portals_closest(
@@ -247,12 +355,7 @@ static bool session_remap_ring_portals_closest(
             flats_ready = true;
         }
 
-        struct map_wall tmp_wall = {
-            .id = op->id,
-            .layer_id = op->layer_id,
-            .curve = ring->curve,
-            .style = op->wall,
-        };
+        struct map_wall tmp_wall = map_area_op_wall_view(op, ring);
         for (size_t i = 0; i < anchored.len; ++i) {
             const struct map_portal *ptl = anchored.v[i];
             struct map_portal_pose pose = {0};
@@ -287,12 +390,7 @@ static bool session_validate_area_portal_bounds(
     if (!ring || ptl->host.seg_ix >= map_curve_seg_count(&ring->curve))
         return false;
 
-    struct map_wall host_tmp = {
-        .id = op->id,
-        .layer_id = op->layer_id,
-        .curve = ring->curve,
-        .style = op->wall,
-    };
+    struct map_wall host_tmp = map_area_op_wall_view(op, ring);
     return bbox_valid(map_portal_bounds(ptl, &host_tmp));
 }
 
@@ -311,7 +409,7 @@ static bool session_area_ring_validate_candidate(
     if (!map_area_valid(&probe) || !bbox_valid(map_area_bounds(&probe)))
         return false;
     for (size_t i = 0; i < probe.ops.len; ++i) {
-        if (!bbox_valid(map_area_op_bounds(&probe, &probe.ops.v[i])))
+        if (!session_area_op_bounds_ok(&probe, &probe.ops.v[i]))
             return false;
     }
 
@@ -513,23 +611,41 @@ static void session_area_bool_apply_area_snap(
         arr_copy(&a->ops.v[i].target.ring_ids, &s->targets.v[i]);
 }
 
+static size_t session_area_bool_snap_bytes(const struct session_area_bool_snap *s)
+{
+    size_t bytes = s->rings.len * sizeof(*s->rings.v)
+        + s->targets.len * sizeof(*s->targets.v)
+        + session_portals_arr_heap_bytes(&s->portals);
+    for (size_t i = 0; i < s->rings.len; ++i)
+        bytes += session_curve_heap_bytes(&s->rings.v[i].curve);
+    for (size_t i = 0; i < s->targets.len; ++i)
+        bytes += s->targets.v[i].len * sizeof(*s->targets.v[i].v);
+    return bytes;
+}
+
 static bool session_hist_area_bool_set(
         struct session_hist_area_bool *c, struct map *m, bool use_next)
 {
     struct map_area *a = map_area_get(m, c->area_id);
     const struct session_area_bool_snap *s = use_next ? &c->next : &c->prev;
     const struct session_area_bool_snap *r = use_next ? &c->prev : &c->next;
-    if (!a || a->ops.len != s->targets.len || a->ops.len != r->targets.len)
+    if (!a || a->ops.len != s->targets.len || a->ops.len != r->targets.len ||
+        s->portals.len != r->portals.len)
+    {
         return false;
+    }
 
     session_area_bool_apply_area_snap(a, s);
-    if (!session_apply_portal_snaps(m, &s->portals, &r->portals)) {
+    size_t applied = 0;
+    if (!session_apply_portal_snaps(m, &s->portals, &applied)) {
         session_area_bool_apply_area_snap(a, r);
+        session_rollback_portal_snaps(m, &r->portals, applied);
+        (void) map_entity_sync_spatial(m, c->area_id);
         return false;
     }
     if (!map_entity_sync_spatial(m, c->area_id)) {
-        (void) session_apply_portal_snaps(m, &r->portals, nullptr);
         session_area_bool_apply_area_snap(a, r);
+        session_rollback_portal_snaps(m, &r->portals, r->portals.len);
         (void) map_entity_sync_spatial(m, c->area_id);
         return false;
     }
@@ -554,10 +670,19 @@ static void session_hist_area_bool_free(void *raw)
     mem_free(c);
 }
 
+static size_t session_hist_area_bool_size(const void *raw)
+{
+    const struct session_hist_area_bool *c = raw;
+    return sizeof(*c)
+        + session_area_bool_snap_bytes(&c->prev)
+        + session_area_bool_snap_bytes(&c->next);
+}
+
 static const struct hist_ops session_hist_area_bool_ops = {
     .apply = session_hist_area_bool_apply,
     .revert = session_hist_area_bool_revert,
     .free = session_hist_area_bool_free,
+    .size_bytes = session_hist_area_bool_size,
 };
 
 enum map_area_bool_status session_area_apply_bool(
@@ -577,7 +702,7 @@ enum map_area_bool_status session_area_apply_bool(
     if (!map_area_valid(&res.next)) return map_area_bool_invalid;
     if (!bbox_valid(map_area_bounds(&res.next))) return map_area_bool_overflow;
     for (size_t i = 0; i < res.next.ops.len; ++i) {
-        if (!bbox_valid(map_area_op_bounds(&res.next, &res.next.ops.v[i])))
+        if (!session_area_op_bounds_ok(&res.next, &res.next.ops.v[i]))
             return map_area_bool_overflow;
     }
 
@@ -598,9 +723,9 @@ enum map_area_bool_status session_area_apply_bool(
         }
         else {
             next_p = map_portal_clone(cur_p);
-            next_p.host.ring = pm->ring_id;
-            next_p.host.seg_ix = pm->seg_ix;
-            next_p.host.seg_t = pm->seg_t;
+            next_p.host.ring = pm->host.ring;
+            next_p.host.seg_ix = pm->host.seg_ix;
+            next_p.host.seg_t = pm->host.seg_t;
         }
         if (!session_validate_area_portal_bounds(&res.next, &next_p)) {
             map_portal_free(&next_p);

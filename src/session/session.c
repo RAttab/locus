@@ -10,7 +10,7 @@
 
 static const struct session_tool_info session_tools[session_tool_len] = {
     [session_tool_select] = { session_assets_ctx_nil,    asset_kind_nil    },
-    [session_tool_area]   = { session_assets_ctx_area,   asset_kind_floor  },
+    [session_tool_area]   = { session_assets_ctx_nil,    asset_kind_nil    },
     [session_tool_brush]  = { session_assets_ctx_brush,  asset_kind_floor  },
     [session_tool_path]   = { session_assets_ctx_path,   asset_kind_path   },
     [session_tool_wall]   = { session_assets_ctx_wall,   asset_kind_wall   },

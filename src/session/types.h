@@ -69,6 +69,21 @@ enum session_pick_kind : uint8_t
 };
 static_assert(sizeof(enum session_pick_kind) == 1);
 
+// Globally unique upper-32-bit namespaces for hist_ckey(ns, local_id).
+enum session_ckey_ns : uint32_t
+{
+    session_ckey_ns_nil = 0,
+    session_ckey_ns_map,
+    session_ckey_ns_scene,
+    session_ckey_ns_select,
+    session_ckey_ns_curve,
+    session_ckey_ns_area,
+    session_ckey_ns_path,
+    session_ckey_ns_wall,
+    session_ckey_ns_portal,
+};
+static_assert(sizeof(enum session_ckey_ns) == 4);
+
 struct session_tool_info
 {
     enum session_assets_ctx assets_ctx;

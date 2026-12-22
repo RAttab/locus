@@ -233,19 +233,18 @@ bool map_area_hit_outline(
     if (opt_out_sample) *opt_out_sample = (struct map_curve_sample) {0};
     if (!geom || !pt_finite(query) || !isfinite(tol) || tol < 0.0) return false;
 
-    double tol2 = tol * tol;
-    double best_d2 = tol2;
+    double best_d = tol;
     uint32_t best_id = map_area_ring_nil;
     struct map_curve_sample best_smp = {0};
 
     for (size_t i = 0; i < geom->rings.len; ++i) {
         const struct map_area_ring_geom *rg = &geom->rings.v[i];
-        if (bbox_dist2(rg->flat.bounds, query) > best_d2) continue;
+        if (bbox_dist(rg->flat.bounds, query) > best_d) continue;
         struct map_curve_sample smp = {0};
-        double d2 = INFINITY;
-        if (!map_curve_closest(&rg->flat, query, &smp, &d2)) continue;
-        if (d2 <= best_d2) {
-            best_d2 = d2;
+        if (!map_curve_closest(&rg->flat, query, &smp, nullptr)) continue;
+        double d = pt_dist(smp.pos, query);
+        if (d <= best_d) {
+            best_d = d;
             best_id = rg->ring_id;
             best_smp = smp;
         }
@@ -306,17 +305,17 @@ static bool map_area_hit_targeted_outline(
         const struct map_area_geom *geom, const struct map_area_op *op,
         struct pt query, double tol, bool by_island)
 {
-    if (!f64_is_pos(tol) && tol != 0.0) return false;
-    double tol2 = tol * tol;
+    if (!isfinite(tol) || tol < 0.0) return false;
 
     for (size_t i = 0; i < geom->rings.len; ++i) {
         const struct map_area_ring_geom *rg = &geom->rings.v[i];
         uint32_t key = by_island ? rg->island_id : rg->ring_id;
         if (!map_area_op_targets_ring(op, key)) continue;
-        if (bbox_dist2(rg->flat.bounds, query) > tol2) continue;
+        if (bbox_dist(rg->flat.bounds, query) > tol) continue;
 
-        double d2 = INFINITY;
-        if (map_curve_closest(&rg->flat, query, nullptr, &d2) && d2 <= tol2)
+        struct map_curve_sample smp = {0};
+        if (map_curve_closest(&rg->flat, query, &smp, nullptr) &&
+            pt_dist(smp.pos, query) <= tol)
             return true;
     }
     return false;

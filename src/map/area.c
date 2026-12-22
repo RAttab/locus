@@ -25,6 +25,7 @@ static struct map_area_scatter_op map_area_scatter_op_default(void)
         .spread = 0.85,
         .scale = { .min = 0.85, .max = 1.15 },
         .rot = { .min = 0.0, .max = 2.0 * M_PI },
+        .contain = true,
         .tint = rgba_white(),
     };
 }
@@ -68,6 +69,7 @@ static struct map_area_scatter_op map_area_scatter_op_clone(const struct map_are
         .scale = src->scale,
         .rot = src->rot,
         .flip = src->flip,
+        .contain = src->contain,
         .tint = src->tint,
         .margin = src->margin,
     };
@@ -99,6 +101,7 @@ static bool map_area_scatter_op_eq(
         a->scale.min != b->scale.min || a->scale.max != b->scale.max ||
         a->rot.min != b->rot.min || a->rot.max != b->rot.max ||
         a->flip.h != b->flip.h || a->flip.v != b->flip.v ||
+        a->contain != b->contain ||
         !rgba_eq(a->tint, b->tint) || a->margin != b->margin ||
         a->palette.len != b->palette.len)
         return false;
@@ -277,37 +280,52 @@ static double map_area_op_pad(const struct map_area_op *op)
             }
             if (!f64_is_pos(max_hd)) max_hd = 1.0;
         }
+        if (op->scatter.contain) {
+            if (op->scatter.margin >= 0.0) return 0.0;
+            return fmin(max_hd, -op->scatter.margin * M_SQRT2);
+        }
         return fmax(0.0, -op->scatter.margin) + max_hd;
     }
     default: { return 0.0; }
     }
 }
 
+static inline struct bbox map_area_bbox_invalid(void)
+{
+    return make_bbox(NAN, NAN, NAN, NAN);
+}
+
 struct bbox map_area_op_bounds(
         const struct map_area *area, const struct map_area_op *op)
 {
     if (!area || !op || !map_area_valid(area) || !map_area_op_valid(op))
-        return bbox_nil();
+        return map_area_bbox_invalid();
 
     double pad = map_area_op_pad(op);
-    if (!isfinite(pad)) return bbox_nil();
+    if (!isfinite(pad)) return map_area_bbox_invalid();
 
-    bool any = false;
-    struct bbox bb = bbox_nil();
-    for (size_t i = 0; i < area->rings.len; ++i) {
-        const struct map_area_ring *ring = &area->rings.v[i];
-        if (!map_area_op_targets_ring(op, ring->id)) continue;
-        struct bbox rb = map_curve_bounds(&ring->curve, pad);
-        if (!bbox_valid(rb)) return bbox_nil();
-        bb = any ? bbox_union(bb, rb) : rb;
-        any = true;
+    // Floor/Scatter Pick ops conservatively union all area rings so has_error
+    // protruding holes never extend outside the BVH bbox.
+    bool per_ring = (op->kind == map_area_op_wall || op->kind == map_area_op_path) &&
+        op->target.mode == map_area_target_pick;
+    if (per_ring) {
+        bool any = false;
+        struct bbox bb = bbox_nil();
+        for (size_t i = 0; i < area->rings.len; ++i) {
+            const struct map_area_ring *ring = &area->rings.v[i];
+            if (!map_area_op_targets_ring(op, ring->id)) continue;
+            struct bbox rb = map_curve_bounds(&ring->curve, pad);
+            if (!bbox_valid(rb)) return map_area_bbox_invalid();
+            bb = any ? bbox_union(bb, rb) : rb;
+            any = true;
+        }
+        if (any) return bb;
     }
-    if (any) return bb;
 
     struct bbox abb = map_area_bounds(area);
-    if (!bbox_valid(abb)) return bbox_nil();
+    if (!bbox_valid(abb)) return map_area_bbox_invalid();
     struct bbox pbb = bbox_pad(abb, pad);
-    return bbox_valid(pbb) ? pbb : bbox_nil();
+    return bbox_valid(pbb) ? pbb : map_area_bbox_invalid();
 }
 
 
@@ -408,17 +426,17 @@ bool map_area_valid(const struct map_area *a)
 
 struct bbox map_area_bounds(const struct map_area *a)
 {
-    if (!map_area_valid(a)) return bbox_nil();
+    if (!map_area_valid(a)) return map_area_bbox_invalid();
 
     bool any = false;
     struct bbox bb = bbox_nil();
     for (size_t i = 0; i < a->rings.len; ++i) {
         struct bbox rb = map_curve_bounds(&a->rings.v[i].curve, 0.0);
-        if (!bbox_valid(rb)) return bbox_nil();
+        if (!bbox_valid(rb)) return map_area_bbox_invalid();
         bb = any ? bbox_union(bb, rb) : rb;
         any = true;
     }
-    return any ? bb : bbox_nil();
+    return any ? bb : map_area_bbox_invalid();
 }
 
 static bool map_area_curve_can_shift(const struct map_curve *c, struct pt delta)

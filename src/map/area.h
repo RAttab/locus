@@ -94,8 +94,9 @@ struct map_area_scatter_op
     struct { double min, max; } scale; // Default { 0.85, 1.15 } (min > 0, max >= min)
     struct { double min, max; } rot;   // [rad], default { 0.0, 2*M_PI }
     struct { bool h, v; } flip;        // Random H/V flip toggles
+    bool contain;                      // Keep full rotated object bounds inside perimeter (default true)
     struct rgba tint;                  // Default rgba_white()
-    double margin;                     // Perimeter margin [cells]: >0 inset, <0 overhang, 0 inside
+    double margin;                     // Perimeter margin [cells]: >0 inset, <0 overlap/overhang, 0 flush
 };
 
 struct map_area_op
@@ -177,9 +178,7 @@ struct map_area_portal_remap
 {
     map_id portal_id;
     bool detached;
-    uint32_t ring_id;
-    uint32_t seg_ix;
-    double seg_t;
+    struct { uint32_t ring, seg_ix; double seg_t; } host;
     struct { struct pt pos; double angle; } detach;
 };
 typedef arr(struct map_area_portal_remap) map_area_portal_remap_arr;
@@ -227,6 +226,20 @@ struct map_area_bake_wall_result
         if (g->rings.v[i].ring_id == ring_id) return &g->rings.v[i];
     }
     return nullptr;
+}
+
+// Non-owning read-only view over an area wall op and optional ring; never free.
+[[nodiscard]] static inline struct map_wall map_area_op_wall_view(
+        const struct map_area_op *op, const struct map_area_ring *opt_ring)
+{
+    assert(op && op->kind == map_area_op_wall);
+    struct map_wall w = {
+        .id = op->id,
+        .layer_id = op->layer_id,
+        .style = op->wall,
+    };
+    if (opt_ring) w.curve = opt_ring->curve;
+    return w;
 }
 
 [[nodiscard]] struct map_area map_area_default(void);

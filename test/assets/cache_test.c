@@ -1051,6 +1051,18 @@ static void t_cache_canvas_headless_gl_wrap(void)
         strbuf_setf(&u, "fs:%.*s/%s", str_fmt(rid), cases[i].rel);
         ids[i] = assets_uri_id(strbuf_str(&u));
 
+        // Thumbnail fallback used while canvas textures decode must match wrap modes
+        // (especially GL_REPEAT on floor tiles so tiled polygons don't streak for 1 frame).
+        struct assets_tex th = cache_wait_tex(db, ids[i], false, 1U);
+        require(!th.pending && th.tex != 0U);
+        GLint tws = 0, twt = 0;
+        glBindTexture(GL_TEXTURE_2D, th.tex);
+        glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, &tws);
+        glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, &twt);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        expect_eq(tws, cases[i].wrap_s);
+        expect_eq(twt, cases[i].wrap_t);
+
         struct assets_tex tex = cache_wait_canvas(db, ids[i]);
         require(!tex.pending && tex.tex != 0U);
         expect(glIsTexture(tex.tex) == GL_TRUE);

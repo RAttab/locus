@@ -521,6 +521,39 @@ static void t_poly_many_rings(void)
 }
 
 
+static void t_poly_pt_seg_dist(void)
+{
+    // Normal scale: interior projection, endpoints, on-segment, and degenerate segment.
+    expect_near(geom_pt_seg_dist(make_pt(5.0, 3.0), make_pt(0.0, 0.0), make_pt(10.0, 0.0)), 3.0, 1e-12);
+    expect_near(geom_pt_seg_dist(make_pt(-3.0, 4.0), make_pt(0.0, 0.0), make_pt(10.0, 0.0)), 5.0, 1e-12);
+    expect_near(geom_pt_seg_dist(make_pt(13.0, -4.0), make_pt(0.0, 0.0), make_pt(10.0, 0.0)), 5.0, 1e-12);
+    expect_near(geom_pt_seg_dist(make_pt(5.0, 0.0), make_pt(0.0, 0.0), make_pt(10.0, 0.0)), 0.0, 0.0);
+    expect_near(geom_pt_seg_dist(make_pt(4.0, 0.0), make_pt(0.0, 0.0), make_pt(10.0, 0.0)), 0.0, 1e-12);
+    expect_near(geom_pt_seg_dist(make_pt(3.0, 4.0), make_pt(0.0, 0.0), make_pt(0.0, 0.0)), 5.0, 1e-12);
+
+    // Sub-1e-162 tiny scale (1e-200): must not underflow to 0.
+    double tiny = 1e-200;
+    double d_tiny = geom_pt_seg_dist(
+            make_pt(0.5 * tiny, tiny), make_pt(0.0, 0.0), make_pt(tiny, 0.0));
+    expect_near(d_tiny, tiny, 1e-212);
+    double d_tiny_end = geom_pt_seg_dist(
+            make_pt(-3.0 * tiny, 4.0 * tiny), make_pt(0.0, 0.0), make_pt(tiny, 0.0));
+    expect_near(d_tiny_end, 5.0 * tiny, 1e-211);
+
+    // Above-1.34e154 huge scale (1e155): must not overflow to INFINITY.
+    double huge = 1e155;
+    double d_huge = geom_pt_seg_dist(
+            make_pt(0.5 * huge, huge), make_pt(0.0, 0.0), make_pt(huge, 0.0));
+    expect_near(d_huge, huge, 1e143);
+    double d_huge_end = geom_pt_seg_dist(
+            make_pt(-3.0 * huge, 4.0 * huge), make_pt(0.0, 0.0), make_pt(huge, 0.0));
+    expect_near(d_huge_end, 5.0 * huge, 1e144);
+
+    // Non-finite inputs return NaN.
+    expect(isnan(geom_pt_seg_dist(make_pt(NAN, 0.0), make_pt(0.0, 0.0), make_pt(1.0, 0.0))));
+    expect(isnan(geom_pt_seg_dist(make_pt(0.0, 0.0), make_pt(INFINITY, 0.0), make_pt(1.0, 0.0))));
+}
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -533,4 +566,5 @@ static const struct test_case poly_tests[] = {
     test_case(poly_contains),
     test_case(poly_extrude_rings),
     test_case(poly_many_rings),
+    test_case(poly_pt_seg_dist),
 };

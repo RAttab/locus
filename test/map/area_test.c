@@ -153,7 +153,18 @@ static void t_area_lifecycle_and_ops(void)
 
     struct bbox sb = map_area_op_bounds(&a, &a.ops.v[3]);
     double hd = 0.5 * hypot(0.5 * 1.15, 0.5 * 1.15);
-    expect_near(sb.x0, 2.0 - (0.5 + hd), 1e-9);
+    expect(a.ops.v[3].scatter.contain);
+    expect_near(sb.x0, 2.0 - fmin(hd, 0.5 * M_SQRT2), 1e-9);
+    a.ops.v[3].scatter.margin = 0.0;
+    struct bbox sb_flush = map_area_op_bounds(&a, &a.ops.v[3]);
+    expect_near(sb_flush.x0, 2.0, 1e-9);
+    a.ops.v[3].scatter.margin = -0.5;
+    a.ops.v[3].scatter.contain = false;
+    struct bbox sb_free = map_area_op_bounds(&a, &a.ops.v[3]);
+    expect_near(sb_free.x0, 2.0 - (0.5 + hd), 1e-9);
+    expect(!map_area_eq(&a, &b));
+    a.ops.v[3].scatter.contain = true;
+    expect(map_area_eq(&a, &b));
 
     // Target toggle & Pick
     expect(map_area_op_targets_ring(&a.ops.v[0], r1));
@@ -165,6 +176,25 @@ static void t_area_lifecycle_and_ops(void)
     expect(!map_area_op_targets_ring(&a.ops.v[0], r1));
     struct bbox fb_empty_pick = map_area_op_bounds(&a, &a.ops.v[0]);
     expect(bbox_eq(fb_empty_pick, fb));
+
+    // Floor/Scatter Pick conservatively unions all rings so protruding has_error holes stay inside BVH.
+    locus_cleanup(map_area_free) struct map_area h_area = area_make_box(0.0, 0.0, 10.0, 10.0);
+    locus_cleanup(map_curve_free) struct map_curve protrude = area_make_rect(6.0, 2.0, 16.0, 8.0);
+    (void) map_area_add_ring(&h_area, &protrude);
+    struct map_area_op hfop = map_area_op_default(map_area_op_floor);
+    hfop.target.mode = map_area_target_pick;
+    map_area_op_toggle_target(&hfop, 1U);
+    struct bbox hfb = map_area_op_bounds(&h_area, &hfop);
+    expect_ge(hfb.x1, 16.0 - 1e-9);
+    map_area_op_free(&hfop);
+
+    // Overflowing pad returns an explicitly invalid bbox (not bbox_nil() which passes bbox_valid).
+    locus_cleanup(map_area_free) struct map_area ovf_area = area_make_box(1e308, 0.0, 1.1e308, 1.0);
+    struct map_area_op ovf = map_area_op_default(map_area_op_scatter);
+    ovf.scatter.contain = false;
+    ovf.scatter.margin = -1e308;
+    expect(!bbox_valid(map_area_op_bounds(&ovf_area, &ovf)));
+    map_area_op_free(&ovf);
 
     // Shift
     expect(map_area_shift(&b, 4.0, -2.0));
@@ -302,6 +332,22 @@ static void t_area_shapes_and_eval(void)
     map_area_op_toggle_target(&wop, r_hole);
     expect(map_area_op_contains(&geom, &wop, make_pt(4.3, 10.0), 0.05));
     expect(!map_area_op_contains(&geom, &wop, make_pt(0.0, 10.0), 0.05));
+
+    // Huge tol >= 1.34e154 must NOT match far finite points via INFINITY <= INFINITY.
+    expect(!map_area_hit_outline(&geom, make_pt(1e200, 0.0), 1e155, &hit_ring, nullptr));
+    expect(map_area_hit_outline(&geom, make_pt(0.5e155, 5.0), 1e155, &hit_ring, nullptr));
+    expect(!map_area_op_contains(&geom, &wop, make_pt(1e200, 0.0), 1e155));
+    expect(map_area_op_contains(&geom, &wop, make_pt(0.5e155, 5.0), 1e155));
+
+    // Huge box where query is inside bbox (bbox_dist == 0) but far from edges (> tol):
+    locus_cleanup(map_area_free) struct map_area huge_box = area_make_box(0.0, 0.0, 1e200, 1e200);
+    locus_cleanup(map_area_geom_free) struct map_area_geom hgeom = {0};
+    expect(map_area_eval_geom(&huge_box, 1e196, &hgeom));
+    struct map_area_op w_all = map_area_op_default(map_area_op_wall);
+    map_asset_ref_set(&w_all.wall.asset, str_lit("pack://w.png"), 256, 256);
+    expect(!map_area_hit_outline(&hgeom, make_pt(5e199, 5e199), 1e155, &hit_ring, nullptr));
+    expect(!map_area_op_contains(&hgeom, &w_all, make_pt(5e199, 5e199), 1e155));
+    map_area_op_free(&w_all);
     map_area_op_free(&wop);
 
     // Roof poly extracts all islands + holes
@@ -389,8 +435,8 @@ static void t_area_booleans(void)
     expect_eq(res.next.ops.v[0].target.ring_ids.len, 1UL);
     expect_eq(res.next.ops.v[0].target.ring_ids.v[0], r_rect);
     require(expect_eq(res.portal_maps.len, 3UL));
-    expect(!res.portal_maps.v[0].detached && res.portal_maps.v[0].ring_id == r_ell);
-    expect(!res.portal_maps.v[1].detached && res.portal_maps.v[1].ring_id == r_rect);
+    expect(!res.portal_maps.v[0].detached && res.portal_maps.v[0].host.ring == r_ell);
+    expect(!res.portal_maps.v[1].detached && res.portal_maps.v[1].host.ring == r_rect);
 
     // 2. Strictly-contained Subtract hole fast-path preserves exact parametric cubic curve
     locus_cleanup(map_curve_free) struct map_curve inner_ell = {0};
@@ -418,19 +464,19 @@ static void t_area_booleans(void)
     expect_eq(mid.next.ops.v[0].target.ring_ids.len, 1UL);
     expect_eq(mid.next.ops.v[0].target.ring_ids.v[0], mid.next.rings.v[1].id);
     // p1 untouched, p2 re-anchored near (20.15, 5), p3 still at x=30
-    expect(!mid.portal_maps.v[0].detached && mid.portal_maps.v[0].ring_id == r_ell);
-    expect(!mid.portal_maps.v[1].detached && mid.portal_maps.v[1].ring_id == mid.next.rings.v[1].id);
+    expect(!mid.portal_maps.v[0].detached && mid.portal_maps.v[0].host.ring == r_ell);
+    expect(!mid.portal_maps.v[1].detached && mid.portal_maps.v[1].host.ring == mid.next.rings.v[1].id);
 
     // Apply remaps to portals, then run second cut removing x >= 25 (destroys p3's edge at x=30)
-    p2.host.ring = mid.portal_maps.v[1].ring_id;
-    p2.host.seg_ix = mid.portal_maps.v[1].seg_ix;
-    p2.host.seg_t = mid.portal_maps.v[1].seg_t;
+    p2.host.ring = mid.portal_maps.v[1].host.ring;
+    p2.host.seg_ix = mid.portal_maps.v[1].host.seg_ix;
+    p2.host.seg_t = mid.portal_maps.v[1].host.seg_t;
     expect(!mid.portal_maps.v[2].detached);
-    p3.host.ring = mid.portal_maps.v[2].ring_id;
-    p3.host.seg_ix = mid.portal_maps.v[2].seg_ix;
-    p3.host.seg_t = mid.portal_maps.v[2].seg_t;
+    p3.host.ring = mid.portal_maps.v[2].host.ring;
+    p3.host.seg_ix = mid.portal_maps.v[2].host.seg_ix;
+    p3.host.seg_t = mid.portal_maps.v[2].host.seg_t;
     expect(map_area_apply_bool(&mid.next, &cut2, map_area_bool_subtract, portals, 3, 0.02, &res));
-    expect(!res.portal_maps.v[0].detached && res.portal_maps.v[0].ring_id == r_ell);
+    expect(!res.portal_maps.v[0].detached && res.portal_maps.v[0].host.ring == r_ell);
     expect(res.portal_maps.v[2].detached);
     expect_near(res.portal_maps.v[2].detach.pos.x, 30.0, 1e-6);
     expect_near(res.portal_maps.v[2].detach.pos.y, 5.0, 1e-6);
@@ -528,6 +574,31 @@ static void t_area_bool_regressions(void)
         map_portal_free(&p);
     }
 
+    // 5b. Huge wall.scale portal re-anchor when 1.34e154 < dist <= max_dist (must NOT detach)
+    {
+        locus_cleanup(map_area_free) struct map_area far_a = area_make_box(0.0, 0.0, 1e150, 1e150);
+        locus_cleanup(map_curve_free) struct map_curve far_r2 =
+            area_make_rect(2e154, 0.0, 2e154 + 1e150, 1e150);
+        uint32_t r2 = map_area_add_ring(&far_a, &far_r2);
+        struct map_area_op wop = map_area_op_default(map_area_op_wall);
+        wop.id = make_map_id(map_kind_area_op, 82);
+        map_asset_ref_set(&wop.wall.asset, str_lit("pack://w.png"), 256, 256);
+        wop.wall.scale = 3e154; // max_dist = 3e154; dist from (2e154, 0.5e150) to r1 ~= 2e154
+        arr_push(&far_a.ops, wop);
+
+        struct map_portal p = area_make_hosted_portal(wop.id, r2, 3, 0.5);
+        p.id = make_map_id(map_kind_portal, 83);
+        const struct map_portal *ptrs[1] = { &p };
+
+        locus_cleanup(map_curve_free) struct map_curve wipe =
+            area_make_rect(1.9e154, -0.5e150, 2.1e154, 1.5e150);
+        expect(map_area_apply_bool(&far_a, &wipe, map_area_bool_subtract, ptrs, 1, 1e147, &res));
+        require(expect_eq(res.portal_maps.len, 1UL));
+        expect(!res.portal_maps.v[0].detached);
+        expect_eq(res.portal_maps.v[0].host.ring, 1U);
+        map_portal_free(&p);
+    }
+
     // 6. Island-merging Union with Pick inherits merged ring
     {
         locus_cleanup(map_area_free) struct map_area two = area_make_box(0, 0, 10, 10);
@@ -611,6 +682,162 @@ static void t_area_bool_regressions(void)
 
         map_portal_free(&p_top);
         map_portal_free(&p_left);
+    }
+
+    // 9. Per-ring Pick target consistency: untouched holes preserve exact ring_id + curve,
+    //    outer/hole Pick walls never cross-contaminate, and brand-new holes are only in All ops.
+    {
+        locus_cleanup(map_area_free) struct map_area a = area_make_box(0, 0, 20, 20);
+        uint32_t r_outer = a.rings.v[0].id;
+        locus_cleanup(map_curve_free) struct map_curve ell_hole = {0};
+        expect(map_area_shape_ellipse(make_pt(6, 6), make_pt(12, 12), &ell_hole));
+        uint32_t r_hole = map_area_add_ring(&a, &ell_hole);
+
+        struct map_area_op w_outer = map_area_op_default(map_area_op_wall);
+        w_outer.target.mode = map_area_target_pick;
+        map_area_op_toggle_target(&w_outer, r_outer);
+        arr_push(&a.ops, w_outer);
+
+        struct map_area_op w_hole = map_area_op_default(map_area_op_wall);
+        w_hole.target.mode = map_area_target_pick;
+        map_area_op_toggle_target(&w_hole, r_hole);
+        arr_push(&a.ops, w_hole);
+
+        struct map_area_op w_all = map_area_op_default(map_area_op_wall);
+        arr_push(&a.ops, w_all);
+
+        struct map_area_op f_outer = map_area_op_default(map_area_op_floor);
+        f_outer.target.mode = map_area_target_pick;
+        map_area_op_toggle_target(&f_outer, r_outer);
+        arr_push(&a.ops, f_outer);
+
+        // 9a. Union alcove onto outer wall (untouched circular hole stays verbatim!)
+        locus_cleanup(map_curve_free) struct map_curve alcove = area_make_rect(18, 4, 26, 14);
+        locus_cleanup(map_area_bool_result_free) struct map_area_bool_result r1 = {0};
+        expect(map_area_apply_bool(&a, &alcove, map_area_bool_union, nullptr, 0, 0.02, &r1));
+        require(expect_eq(r1.next.rings.len, 2UL));
+
+        const struct map_area_ring *hole_after = map_area_ring_find_c(&r1.next, r_hole);
+        require_not_null(hole_after);
+        expect_eq(hole_after->curve.segs.v[0].kind, map_seg_cubic); // Smooth curve preserved!
+
+        uint32_t new_outer = (r1.next.rings.v[0].id == r_hole)
+            ? r1.next.rings.v[1].id : r1.next.rings.v[0].id;
+        expect_ne(new_outer, r_outer);
+
+        // w_outer tracks ONLY new_outer; w_hole tracks ONLY r_hole; f_outer tracks ONLY new_outer.
+        require(expect_eq(r1.next.ops.v[0].target.ring_ids.len, 1UL));
+        expect_eq(r1.next.ops.v[0].target.ring_ids.v[0], new_outer);
+        require(expect_eq(r1.next.ops.v[1].target.ring_ids.len, 1UL));
+        expect_eq(r1.next.ops.v[1].target.ring_ids.v[0], r_hole);
+        expect_eq(r1.next.ops.v[2].target.mode, map_area_target_all);
+        require(expect_eq(r1.next.ops.v[3].target.ring_ids.len, 1UL));
+        expect_eq(r1.next.ops.v[3].target.ring_ids.v[0], new_outer);
+
+        // 9b. Subtract brand-new hole inside island -> NOT picked by w_outer or w_hole!
+        locus_cleanup(map_curve_free) struct map_curve hole2 = area_make_rect(14, 14, 17, 17);
+        locus_cleanup(map_area_bool_result_free) struct map_area_bool_result r2 = {0};
+        expect(map_area_apply_bool(&r1.next, &hole2, map_area_bool_subtract, nullptr, 0, 0.02, &r2));
+        require(expect_eq(r2.next.rings.len, 3UL));
+        require(expect_eq(r2.next.ops.v[0].target.ring_ids.len, 1UL));
+        expect_eq(r2.next.ops.v[0].target.ring_ids.v[0], new_outer);
+        require(expect_eq(r2.next.ops.v[1].target.ring_ids.len, 1UL));
+        expect_eq(r2.next.ops.v[1].target.ring_ids.v[0], r_hole);
+
+        // 9c. Enlarge picked hole r_hole via Subtract -> outer preserved, w_hole tracks enlarged hole.
+        locus_cleanup(map_curve_free) struct map_curve big_hole = area_make_rect(4, 4, 13, 13);
+        locus_cleanup(map_area_bool_result_free) struct map_area_bool_result r3 = {0};
+        expect(map_area_apply_bool(&r2.next, &big_hole, map_area_bool_subtract, nullptr, 0, 0.02, &r3));
+        require(expect_eq(r3.next.rings.len, 3UL));
+        expect_not_null(map_area_ring_find_c(&r3.next, new_outer));
+        require(expect_eq(r3.next.ops.v[0].target.ring_ids.len, 1UL));
+        expect_eq(r3.next.ops.v[0].target.ring_ids.v[0], new_outer);
+        require(expect_eq(r3.next.ops.v[1].target.ring_ids.len, 1UL));
+        uint32_t big_hole_id = r3.next.ops.v[1].target.ring_ids.v[0];
+        expect_ne(big_hole_id, new_outer);
+        expect_ne(big_hole_id, r_hole);
+
+        // 9d. Union filling in the picked hole completely -> w_hole drops to 0 (never jumps to outer).
+        locus_cleanup(map_curve_free) struct map_curve fill_hole = area_make_rect(3, 3, 13.5, 13.5);
+        locus_cleanup(map_area_bool_result_free) struct map_area_bool_result r4 = {0};
+        expect(map_area_apply_bool(&r3.next, &fill_hole, map_area_bool_union, nullptr, 0, 0.02, &r4));
+        require(expect_eq(r4.next.rings.len, 2UL));
+        require(expect_eq(r4.next.ops.v[0].target.ring_ids.len, 1UL));
+        expect_eq(r4.next.ops.v[0].target.ring_ids.v[0], new_outer);
+        expect_eq(r4.next.ops.v[1].target.ring_ids.len, 0UL);
+    }
+
+    // 10. Sub-1e-4 boolean trim must NOT silently preserve the unmodified source ring,
+    //     while untouched elliptic islands/holes still preserve exact ring_id + cubic curve.
+    {
+        locus_cleanup(map_area_free) struct map_area box = area_make_box(0.0, 0.0, 10.0, 10.0);
+        locus_cleanup(map_curve_free) struct map_curve trim =
+            area_make_rect(9.99995, 0.0, 10.0, 10.0);
+        expect(map_area_apply_bool(&box, &trim, map_area_bool_subtract, nullptr, 0, 0.02, &res));
+        expect_eq(res.status, map_area_bool_ok);
+        require(expect_eq(res.next.rings.len, 1UL));
+        expect_ne(res.next.rings.v[0].id, 1U);
+        struct bbox bb = map_area_bounds(&res.next);
+        expect_near(bb.x1, 9.99995, 1e-6);
+
+        // Sub-1e-4 Union enclosing box by 5e-5 also emits expanded boundary (not old box).
+        locus_cleanup(map_curve_free) struct map_curve grow =
+            area_make_rect(-5e-5, -5e-5, 10.00005, 10.00005);
+        expect(map_area_apply_bool(&box, &grow, map_area_bool_union, nullptr, 0, 0.02, &res));
+        expect_eq(res.status, map_area_bool_ok);
+        require(expect_eq(res.next.rings.len, 1UL));
+        expect_ne(res.next.rings.v[0].id, 1U);
+        expect_near(map_area_bounds(&res.next).x1, 10.00005, 1e-6);
+
+        // Sub-1e-4 Intersect strictly inside box by 5e-5 trims boundary (not old box).
+        locus_cleanup(map_curve_free) struct map_curve shrink =
+            area_make_rect(5e-5, 5e-5, 9.99995, 9.99995);
+        expect(map_area_apply_bool(&box, &shrink, map_area_bool_intersect, nullptr, 0, 0.02, &res));
+        expect_eq(res.status, map_area_bool_ok);
+        require(expect_eq(res.next.rings.len, 1UL));
+        expect_ne(res.next.rings.v[0].id, 1U);
+        expect_near(map_area_bounds(&res.next).x1, 9.99995, 1e-6);
+
+        // Intersect completely enclosing an elliptic island preserves exact ring_id + cubic curve.
+        locus_cleanup(map_area_free) struct map_area ea = map_area_default();
+        locus_cleanup(map_curve_free) struct map_curve ec = {0};
+        expect(map_area_shape_ellipse(make_pt(2.0, 2.0), make_pt(8.0, 8.0), &ec));
+        uint32_t re = map_area_add_ring(&ea, &ec);
+        locus_cleanup(map_curve_free) struct map_curve outer_clip =
+            area_make_rect(0.0, 0.0, 10.0, 10.0);
+        expect(map_area_apply_bool(&ea, &outer_clip, map_area_bool_intersect, nullptr, 0, 0.02, &res));
+        require(expect_eq(res.next.rings.len, 1UL));
+        expect_eq(res.next.rings.v[0].id, re);
+        expect_eq(res.next.rings.v[0].curve.segs.v[0].kind, map_seg_cubic);
+    }
+
+    // 11. Duplicate coincident source rings on has_error area preserve R1 and map R2 -> R1
+    //     so Pick-mode wall & floor ops targeting R2 keep their target.
+    {
+        locus_cleanup(map_area_free) struct map_area dup = area_make_box(0.0, 0.0, 10.0, 10.0);
+        locus_cleanup(map_curve_free) struct map_curve r2c = area_make_rect(0.0, 0.0, 10.0, 10.0);
+        uint32_t r1 = dup.rings.v[0].id;
+        uint32_t r2 = map_area_add_ring(&dup, &r2c);
+
+        struct map_area_op w_r2 = map_area_op_default(map_area_op_wall);
+        w_r2.target.mode = map_area_target_pick;
+        map_area_op_toggle_target(&w_r2, r2);
+        arr_push(&dup.ops, w_r2);
+
+        struct map_area_op f_r2 = map_area_op_default(map_area_op_floor);
+        f_r2.target.mode = map_area_target_pick;
+        map_area_op_toggle_target(&f_r2, r2);
+        arr_push(&dup.ops, f_r2);
+
+        locus_cleanup(map_curve_free) struct map_curve hole = area_make_rect(3.0, 3.0, 7.0, 7.0);
+        expect(map_area_apply_bool(&dup, &hole, map_area_bool_subtract, nullptr, 0, 0.02, &res));
+        expect_eq(res.status, map_area_bool_ok);
+        require(expect_eq(res.next.rings.len, 2UL));
+        expect_not_null(map_area_ring_find_c(&res.next, r1));
+        require(expect_eq(res.next.ops.v[0].target.ring_ids.len, 1UL));
+        expect_eq(res.next.ops.v[0].target.ring_ids.v[0], r1);
+        require(expect_eq(res.next.ops.v[1].target.ring_ids.len, 1UL));
+        expect_eq(res.next.ops.v[1].target.ring_ids.v[0], r1);
     }
 }
 
@@ -713,6 +940,29 @@ static void t_area_extruders_and_bake(void)
     expect_eq(pbake.len, 1UL);
     expect_eq(pbake.v[0].curve.pts.len, 4UL);
     map_area_op_free(&pop);
+
+    // Degenerate 3-collinear-point floor ring skips border extrusion cleanly
+    {
+        locus_cleanup(map_area_free) struct map_area degen = map_area_default();
+        locus_cleanup(map_curve_free) struct map_curve col = { .closed = true };
+        map_curve_push(&col, make_pt(0.0, 0.0));
+        map_curve_push(&col, make_pt(5.0, 0.0));
+        map_curve_push(&col, make_pt(10.0, 0.0));
+        expect_ne(map_area_add_ring(&degen, &col), map_area_ring_nil);
+
+        locus_cleanup(map_area_geom_free) struct map_area_geom dgeom = {0};
+        expect(map_area_eval_geom(&degen, 0.02, &dgeom));
+
+        struct map_area_op dfop = map_area_op_default(map_area_op_floor);
+        map_asset_ref_set(&dfop.floor.asset, str_lit("pack://floors/tile.png"), 256, 256);
+        map_asset_ref_set(&dfop.floor.border.asset, str_lit("pack://paths/trim.png"), 256, 128);
+        dfop.floor.border.enabled = true;
+
+        expect(map_area_build_floor(&degen, &dgeom, &dfop, 0.02, &fill, &border));
+        expect_eq(fill.elems.len, 0UL);
+        expect_eq(border.elems.len, 0UL);
+        map_area_op_free(&dfop);
+    }
 }
 
 
@@ -790,7 +1040,8 @@ static void t_area_scatter(void)
         }
     }
 
-    // Positive inset margin keeps all items >= margin inside
+    // Positive inset margin keeps all items >= margin inside (center-based mode)
+    sop.scatter.contain = false;
     sop.scatter.margin = 2.0;
     expect(map_area_build_scatter(&a, &geom, &sop, &items1));
     expect_gt(items1.len, 0UL);
@@ -918,6 +1169,290 @@ static void t_area_scatter(void)
     }
     expect(saw_fx && saw_fy);
 
+    // Extreme linear margins: +1e155, -1e155, and sub-1e-162 (1e-200)
+    {
+        sop.target.mode = map_area_target_all;
+        arr_clear(&sop.target.ring_ids);
+        sop.scatter.density = 1.0;
+        sop.scatter.spread = 0.0;
+
+        // +1e155 inset on [0..1e156]^2: every item must be >= 1e155 from all edges.
+        locus_cleanup(map_area_free) struct map_area big_in =
+            area_make_box(0.0, 0.0, 1e156, 1e156);
+        locus_cleanup(map_area_geom_free) struct map_area_geom big_in_g = {0};
+        expect(map_area_eval_geom(&big_in, 1e152, &big_in_g));
+        sop.scatter.margin = 1e155;
+        expect(map_area_build_scatter(&big_in, &big_in_g, &sop, &items1));
+        expect_gt(items1.len, 0UL);
+        for (size_t i = 0; i < items1.len; ++i) {
+            struct pt p = items1.v[i].pos;
+            expect_ge(p.x, 1e155 * (1.0 - 1e-9));
+            expect_le(p.x, 9e155 * (1.0 + 1e-9));
+            expect_ge(p.y, 1e155 * (1.0 - 1e-9));
+            expect_le(p.y, 9e155 * (1.0 + 1e-9));
+        }
+
+        // -1e155 overhang on [0..1e155]^2: accepts outside items in (1.34e154..1e155]
+        // and rejects outside corner items > 1e155 away.
+        locus_cleanup(map_area_free) struct map_area big_out =
+            area_make_box(0.0, 0.0, 1e155, 1e155);
+        locus_cleanup(map_area_geom_free) struct map_area_geom big_out_g = {0};
+        expect(map_area_eval_geom(&big_out, 1e151, &big_out_g));
+        sop.scatter.margin = -1e155;
+        expect(map_area_build_scatter(&big_out, &big_out_g, &sop, &items1));
+        expect_gt(items1.len, 0UL);
+        struct bbox big_out_bb = make_bbox(0.0, 0.0, 1e155, 1e155);
+        bool saw_far_out = false;
+        for (size_t i = 0; i < items1.len; ++i) {
+            double bd = bbox_dist(big_out_bb, items1.v[i].pos);
+            expect_le(bd, 1e155 * (1.0 + 1e-9));
+            if (bd > 2e154) saw_far_out = true;
+        }
+        expect(saw_far_out);
+
+        // 1e-200 inset/overhang at origin: (0, 0) lies exactly 0.5e-200 or 2e-200 from x-edge.
+        // With spread = 0, density = 1 (step = 1), origin = (-0.5, -0.5), cell (0, 0) lands on (0, 0).
+        locus_cleanup(map_area_free) struct map_area tiny_in =
+            area_make_box(-0.5e-200, -10.0, 10.0, 10.0);
+        tiny_in.origin = make_pt(-0.5, -0.5);
+        locus_cleanup(map_area_geom_free) struct map_area_geom tiny_in_g = {0};
+        expect(map_area_eval_geom(&tiny_in, 0.02, &tiny_in_g));
+        sop.scatter.margin = 1e-200;
+        expect(map_area_build_scatter(&tiny_in, &tiny_in_g, &sop, &items1));
+        for (size_t i = 0; i < items1.len; ++i)
+            expect(!(fabs(items1.v[i].pos.x) == 0.0 && fabs(items1.v[i].pos.y) == 0.0));
+
+        locus_cleanup(map_area_free) struct map_area tiny_out_rej =
+            area_make_box(2e-200, -10.0, 10.0, 10.0);
+        tiny_out_rej.origin = make_pt(-0.5, -0.5);
+        locus_cleanup(map_area_geom_free) struct map_area_geom tiny_out_rej_g = {0};
+        expect(map_area_eval_geom(&tiny_out_rej, 0.02, &tiny_out_rej_g));
+        sop.scatter.margin = -1e-200;
+        expect(map_area_build_scatter(&tiny_out_rej, &tiny_out_rej_g, &sop, &items1));
+        for (size_t i = 0; i < items1.len; ++i)
+            expect(!(fabs(items1.v[i].pos.x) == 0.0 && fabs(items1.v[i].pos.y) == 0.0));
+
+        locus_cleanup(map_area_free) struct map_area tiny_out_acc =
+            area_make_box(0.5e-200, -10.0, 10.0, 10.0);
+        tiny_out_acc.origin = make_pt(-0.5, -0.5);
+        locus_cleanup(map_area_geom_free) struct map_area_geom tiny_out_acc_g = {0};
+        expect(map_area_eval_geom(&tiny_out_acc, 0.02, &tiny_out_acc_g));
+        sop.scatter.margin = -1e-200;
+        expect(map_area_build_scatter(&tiny_out_acc, &tiny_out_acc_g, &sop, &items1));
+        bool saw_origin = false;
+        for (size_t i = 0; i < items1.len; ++i) {
+            if (fabs(items1.v[i].pos.x) == 0.0 && fabs(items1.v[i].pos.y) == 0.0)
+                saw_origin = true;
+        }
+        expect(saw_origin);
+    }
+
+    map_area_op_free(&sop);
+}
+
+static void t_area_scatter_contain(void)
+{
+    // 1. Mixed palette sizes (0.25x0.25 vs 2.0x2.0) on [0..12]^2: every rotated
+    // corner stays strictly inside; small items reach close to walls while large items stay inset.
+    locus_cleanup(map_area_free) struct map_area a = area_make_box(0.0, 0.0, 12.0, 12.0);
+    locus_cleanup(map_area_geom_free) struct map_area_geom geom = {0};
+    expect(map_area_eval_geom(&a, 0.02, &geom));
+
+    struct map_area_op sop = map_area_op_default(map_area_op_scatter);
+    expect(sop.scatter.contain);
+    struct map_scatter_entry small_e = { .weight = 1.0 };
+    struct map_scatter_entry large_e = { .weight = 1.0 };
+    map_asset_ref_set(&small_e.asset, str_lit("pack://obj/pebble.png"), 64, 64);
+    map_asset_ref_set(&large_e.asset, str_lit("pack://obj/boulder.png"), 512, 512);
+    arr_push(&sop.scatter.palette, small_e);
+    arr_push(&sop.scatter.palette, large_e);
+    sop.scatter.density = 3.0;
+    sop.scatter.scale.min = 1.0;
+    sop.scatter.scale.max = 1.0;
+
+    locus_cleanup(arr_cleanup) map_area_scatter_item_arr items = {0};
+    expect(map_area_build_scatter(&a, &geom, &sop, &items));
+    expect_gt(items.len, 20UL);
+
+    bool saw_small_near_edge = false;
+    bool saw_large = false;
+    for (size_t i = 0; i < items.len; ++i) {
+        const struct map_area_scatter_item *it = &items.v[i];
+        const struct map_asset_ref *ar = &sop.scatter.palette.v[it->asset_ix].asset;
+        double hw = 0.5 * map_asset_natural_dim(ar->w, 1.0) * it->scale;
+        double hh = 0.5 * map_asset_natural_dim(ar->h, 1.0) * it->scale;
+        double c = cos(it->angle);
+        double s = sin(it->angle);
+        double ex = fabs(c) * hw + fabs(s) * hh;
+        double ey = fabs(s) * hw + fabs(c) * hh;
+        expect_ge(it->pos.x - ex, -1e-9);
+        expect_le(it->pos.x + ex, 12.0 + 1e-9);
+        expect_ge(it->pos.y - ey, -1e-9);
+        expect_le(it->pos.y + ey, 12.0 + 1e-9);
+        if (it->asset_ix == 0 &&
+            (it->pos.x < 0.8 || it->pos.x > 11.2 || it->pos.y < 0.8 || it->pos.y > 11.2))
+            saw_small_near_edge = true;
+        if (it->asset_ix == 1) saw_large = true;
+    }
+    expect(saw_small_near_edge);
+    expect(saw_large);
+
+    // 2. Rotated long/thin prop (4.0 x 0.5) in a 6.0 x 1.2 horizontal corridor:
+    // fits at angle=0, rejected at angle=pi/2.
+    locus_cleanup(map_area_free) struct map_area corr = area_make_box(0.0, 0.0, 6.0, 1.2);
+    locus_cleanup(map_area_geom_free) struct map_area_geom cgeom = {0};
+    expect(map_area_eval_geom(&corr, 0.02, &cgeom));
+
+    struct map_area_op long_op = map_area_op_default(map_area_op_scatter);
+    struct map_scatter_entry beam = { .weight = 1.0 };
+    map_asset_ref_set(&beam.asset, str_lit("pack://obj/beam.png"), 1024, 128);
+    arr_push(&long_op.scatter.palette, beam);
+    long_op.scatter.density = 4.0;
+    long_op.scatter.scale.min = 1.0;
+    long_op.scatter.scale.max = 1.0;
+    long_op.scatter.rot.min = 0.0;
+    long_op.scatter.rot.max = 0.0;
+    expect(map_area_build_scatter(&corr, &cgeom, &long_op, &items));
+    expect_gt(items.len, 0UL);
+    for (size_t i = 0; i < items.len; ++i) {
+        expect_ge(items.v[i].pos.x, 2.0 - 1e-9);
+        expect_le(items.v[i].pos.x, 4.0 + 1e-9);
+        expect_ge(items.v[i].pos.y, 0.25 - 1e-9);
+        expect_le(items.v[i].pos.y, 0.95 + 1e-9);
+    }
+
+    long_op.scatter.rot.min = 0.5 * M_PI;
+    long_op.scatter.rot.max = 0.5 * M_PI;
+    expect(map_area_build_scatter(&corr, &cgeom, &long_op, &items));
+    expect_eq(items.len, 0UL);
+
+    // 3. Single-axis collapse under negative margin: 4.0 x 0.5 beam at angle=0 with
+    // margin=-0.5 -> ehw=1.5, ehh=0.0 fits inside a narrow 6.0 x 0.3 slit.
+    locus_cleanup(map_area_free) struct map_area slit = area_make_box(0.0, 0.0, 6.0, 0.3);
+    locus_cleanup(map_area_geom_free) struct map_area_geom slgeom = {0};
+    expect(map_area_eval_geom(&slit, 0.02, &slgeom));
+    long_op.scatter.rot.min = 0.0;
+    long_op.scatter.rot.max = 0.0;
+    long_op.scatter.margin = 0.0;
+    expect(map_area_build_scatter(&slit, &slgeom, &long_op, &items));
+    expect_eq(items.len, 0UL);
+    long_op.scatter.margin = -0.5;
+    expect(map_area_build_scatter(&slit, &slgeom, &long_op, &items));
+    expect_gt(items.len, 0UL);
+    for (size_t i = 0; i < items.len; ++i) {
+        expect_ge(items.v[i].pos.x, 1.5 - 1e-9);
+        expect_le(items.v[i].pos.x, 4.5 + 1e-9);
+        expect_ge(items.v[i].pos.y, 0.0);
+        expect_le(items.v[i].pos.y, 0.3);
+    }
+    map_area_op_free(&long_op);
+
+    // 4. Small hole strictly inside a large 4x4 prop's OBB must reject the placement.
+    locus_cleanup(map_area_free) struct map_area holed = area_make_box(0.0, 0.0, 10.0, 10.0);
+    locus_cleanup(map_curve_free) struct map_curve hole = area_make_rect(4.75, 4.75, 5.25, 5.25);
+    expect_ne(map_area_add_ring(&holed, &hole), map_area_ring_nil);
+    holed.origin = make_pt(4.5, 4.5); // spread=0, density=1 -> cell (0,0) lands on (5.0, 5.0)
+    locus_cleanup(map_area_geom_free) struct map_area_geom hgeom = {0};
+    expect(map_area_eval_geom(&holed, 0.02, &hgeom));
+
+    struct map_area_op big_op = map_area_op_default(map_area_op_scatter);
+    struct map_scatter_entry huge_e = { .weight = 1.0 };
+    map_asset_ref_set(&huge_e.asset, str_lit("pack://obj/table.png"), 1024, 1024); // 4x4
+    arr_push(&big_op.scatter.palette, huge_e);
+    big_op.scatter.density = 1.0;
+    big_op.scatter.spread = 0.0;
+    big_op.scatter.scale.min = 1.0;
+    big_op.scatter.scale.max = 1.0;
+    big_op.scatter.rot.min = 0.0;
+    big_op.scatter.rot.max = 0.0;
+    expect(map_area_build_scatter(&holed, &hgeom, &big_op, &items));
+    for (size_t i = 0; i < items.len; ++i) {
+        // Any 4x4 axis-aligned box touching [4.75..5.25]^2 must have been rejected.
+        struct bbox ib = make_bbox(
+                items.v[i].pos.x - 2.0, items.v[i].pos.y - 2.0,
+                items.v[i].pos.x + 2.0, items.v[i].pos.y + 2.0);
+        expect(!bbox_intersects(ib, make_bbox(4.75, 4.75, 5.25, 5.25)));
+    }
+    map_area_op_free(&big_op);
+
+    // 5. Concave L-shape: reflex corner (5, 5) poking into an OBB edge rejects the item.
+    locus_cleanup(map_area_free) struct map_area lshape = map_area_default();
+    locus_cleanup(map_curve_free) struct map_curve lcurve = { .closed = true };
+    struct pt lpts[] = {
+        { 0.0, 0.0 }, { 10.0, 0.0 }, { 10.0, 5.0 },
+        { 5.0, 5.0 }, { 5.0, 10.0 }, { 0.0, 10.0 },
+    };
+    for (size_t i = 0; i < array_len(lpts); ++i) {
+        arr_push(&lcurve.pts, ((struct map_curve_pt) { .pos = lpts[i] }));
+        arr_push(&lcurve.segs, ((struct map_curve_seg) { .kind = map_seg_line }));
+    }
+    expect_ne(map_area_add_ring(&lshape, &lcurve), map_area_ring_nil);
+    locus_cleanup(map_area_geom_free) struct map_area_geom lgeom = {0};
+    expect(map_area_eval_geom(&lshape, 0.02, &lgeom));
+
+    struct map_area_op l_op = map_area_op_default(map_area_op_scatter);
+    struct map_scatter_entry sq2 = { .weight = 1.0 };
+    map_asset_ref_set(&sq2.asset, str_lit("pack://obj/crate2.png"), 512, 512); // 2x2
+    arr_push(&l_op.scatter.palette, sq2);
+    l_op.scatter.density = 3.0;
+    l_op.scatter.scale.min = 1.0;
+    l_op.scatter.scale.max = 1.0;
+    l_op.scatter.rot.min = 0.0;
+    l_op.scatter.rot.max = 0.0;
+    expect(map_area_build_scatter(&lshape, &lgeom, &l_op, &items));
+    expect_gt(items.len, 0UL);
+    struct bbox cutout = make_bbox(5.0, 5.0, 10.0, 10.0);
+    for (size_t i = 0; i < items.len; ++i) {
+        struct bbox ib = make_bbox(
+                items.v[i].pos.x - 1.0, items.v[i].pos.y - 1.0,
+                items.v[i].pos.x + 1.0, items.v[i].pos.y + 1.0);
+        // No 2x2 box may enter the [5..10]^2 notch.
+        expect(!(ib.x1 > cutout.x0 + 1e-9 && ib.y1 > cutout.y0 + 1e-9));
+    }
+
+    // 6. Positive and negative margin composition with contain=true (2x2 prop on [0..12]^2):
+    // +0.5 margin -> effective half-extent 1.5; -0.4 margin -> effective half-extent 0.6 (overlap allowed, center stays inside).
+    l_op.scatter.margin = 0.5;
+    expect(map_area_build_scatter(&a, &geom, &l_op, &items));
+    expect_gt(items.len, 0UL);
+    for (size_t i = 0; i < items.len; ++i) {
+        expect_ge(items.v[i].pos.x, 1.5 - 1e-9);
+        expect_le(items.v[i].pos.x, 10.5 + 1e-9);
+        expect_ge(items.v[i].pos.y, 1.5 - 1e-9);
+        expect_le(items.v[i].pos.y, 10.5 + 1e-9);
+    }
+
+    l_op.scatter.margin = -0.4;
+    expect(map_area_build_scatter(&a, &geom, &l_op, &items));
+    expect_gt(items.len, 0UL);
+    bool saw_overlap_band = false;
+    for (size_t i = 0; i < items.len; ++i) {
+        struct pt p = items.v[i].pos;
+        expect_ge(p.x, 0.6 - 1e-9);
+        expect_le(p.x, 11.4 + 1e-9);
+        expect_ge(p.y, 0.6 - 1e-9);
+        expect_le(p.y, 11.4 + 1e-9);
+        if (p.x < 1.0 || p.x > 11.0 || p.y < 1.0 || p.y > 11.0)
+            saw_overlap_band = true;
+    }
+    expect(saw_overlap_band);
+
+    // 7. Extreme margins under contain=true: +DBL_MAX -> 0 items, -DBL_MAX -> centers inside cleanly.
+    l_op.scatter.margin = DBL_MAX;
+    expect(map_area_build_scatter(&a, &geom, &l_op, &items));
+    expect_eq(items.len, 0UL);
+
+    l_op.scatter.margin = -DBL_MAX;
+    expect(map_area_build_scatter(&a, &geom, &l_op, &items));
+    expect_gt(items.len, 0UL);
+    for (size_t i = 0; i < items.len; ++i) {
+        expect_ge(items.v[i].pos.x, 0.0);
+        expect_le(items.v[i].pos.x, 12.0);
+        expect_ge(items.v[i].pos.y, 0.0);
+        expect_le(items.v[i].pos.y, 12.0);
+    }
+
+    map_area_op_free(&l_op);
     map_area_op_free(&sop);
 }
 
@@ -1239,9 +1774,9 @@ static void area_fuzz_op_bool(struct test_fuzz *fz, struct area_fuzz_state *s)
             map_portal_free(&copy);
         }
         else {
-            ptl->host.ring = pm->ring_id;
-            ptl->host.seg_ix = pm->seg_ix;
-            ptl->host.seg_t = pm->seg_t;
+            ptl->host.ring = pm->host.ring;
+            ptl->host.seg_ix = pm->host.seg_ix;
+            ptl->host.seg_t = pm->host.seg_t;
         }
     }
     expect(map_entity_sync_spatial(s->m, a->id));
@@ -1300,6 +1835,7 @@ static void area_fuzz_op_add_op(struct test_fuzz *fz, struct area_fuzz_state *s)
         op.scatter.scale.max = op.scatter.scale.min + test_fuzz_f64(fz, 0.0, 1.0);
         op.scatter.flip.h = test_fuzz_bool(fz);
         op.scatter.flip.v = test_fuzz_bool(fz);
+        op.scatter.contain = test_fuzz_bool(fz);
     }
 
     map_id lyr = s->layers[test_fuzz_index(fz, 3)];
@@ -1484,6 +2020,7 @@ static const struct test_case area_tests[] = {
     test_case(area_bool_regressions),
     test_case(area_extruders_and_bake),
     test_case(area_scatter),
+    test_case(area_scatter_contain),
     test_case(area_document_integration),
     test_fuzz_case(map_area_fuzz),
 };

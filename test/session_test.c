@@ -117,7 +117,7 @@ static void t_session_lifecycle_and_tools(void)
     for (enum session_tool t = 0; t < session_tool_len; ++t) {
         const struct session_tool_info *info = session_tool_info(t);
         expect_not_null(info);
-        bool backed = (t != session_tool_select && t != session_tool_text);
+        bool backed = (t != session_tool_select && t != session_tool_area && t != session_tool_text);
         expect_eq(session_tool_is_asset_backed(t), backed);
         expect_eq((bool) (info->assets_kind != asset_kind_nil), backed);
     }

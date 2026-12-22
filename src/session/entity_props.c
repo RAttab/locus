@@ -81,18 +81,26 @@ static bool session_apply_portal_snap(struct map *m, map_id id, const struct map
 }
 
 static bool session_apply_portal_snaps(
-        struct map *m, const map_portal_arr *portals, const map_portal_arr *rollback)
+        struct map *m, const map_portal_arr *portals, size_t *out_applied)
 {
+    size_t applied = 0;
     for (size_t i = 0; i < portals->len; ++i) {
         if (!session_apply_portal_snap(m, portals->v[i].id, &portals->v[i])) {
-            if (rollback && rollback->len == portals->len) {
-                for (size_t j = i; j-- > 0;)
-                    (void) session_apply_portal_snap(m, rollback->v[j].id, &rollback->v[j]);
-            }
+            if (out_applied) *out_applied = applied;
             return false;
         }
+        applied++;
     }
+    if (out_applied) *out_applied = applied;
     return true;
+}
+
+static void session_rollback_portal_snaps(
+        struct map *m, const map_portal_arr *revert_portals, size_t count)
+{
+    size_t n = locus_min(count, revert_portals->len);
+    for (size_t i = n; i-- > 0; )
+        (void) session_apply_portal_snap(m, revert_portals->v[i].id, &revert_portals->v[i]);
 }
 
 static struct map_portal session_portal_detach_clone(

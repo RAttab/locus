@@ -663,6 +663,48 @@ static void t_session_areas_pick_modes(void)
     expect(session_del_area_op(pop_id));
     expect(!session_pick_active());
 
+    // 6. session_pick_apply() preserves scatter palette draft on apply failure (invalid bounds)
+    //    and clears pick state when the target op no longer exists.
+    {
+        struct image big_img = image_new(256, 256);
+        for (uint32_t i = 0; i < 256U * 256U; ++i) big_img.px[i] = make_rgba(90, 120, 150, 255);
+        locus_cleanup(image_buf_free) struct image_buf big_png =
+            image_encode(&big_img, (struct image_opts) { .format = image_format_png });
+        image_free(&big_img);
+        require(big_png.data != nullptr && big_png.len > 0);
+        locus_cleanup(strbuf_free) struct strbuf big_path = {0};
+        path_join(&big_path, strbuf_str(&root_p), str_lit("textures/objects/huge_statue.png"));
+        test_write_file(test_loc_here(), strbuf_cstr(&big_path), big_png.data, big_png.len);
+        require(assets_db_scan_sync(db));
+        asset_id id_big = assets_uri_id(str_lit("fs:default/textures/objects/huge_statue.png"));
+
+        struct map_area_op sop_ovf = map_area_op_default(map_area_op_scatter);
+        sop_ovf.scatter.scale.min = 1.0;
+        sop_ovf.scatter.scale.max = 1.5e308;
+        map_id sop_ovf_id = session_add_area_op(aid, lyr0, &sop_ovf);
+        map_area_op_free(&sop_ovf);
+        require(expect_ne(sop_ovf_id, map_id_nil));
+
+        expect(session_pick_begin_scatter_palette(sop_ovf_id));
+        expect(session_pick_toggle_asset(id_big));
+        expect(session_pick_has_asset(id_big));
+
+        // hypot(1.5e308, 1.5e308) overflows to Inf -> apply fails, draft stays intact!
+        expect(!session_pick_apply());
+        expect(session_pick_active());
+        expect_eq(session_pick_kind(), session_pick_scatter_palette);
+        expect(session_pick_has_asset(id_big));
+        size_t draft_len = 0;
+        expect_not_null(session_pick_palette(&draft_len));
+        expect_eq(draft_len, 1U);
+        expect_eq(map_area_op_get_c(m, sop_ovf_id, nullptr)->scatter.palette.len, 0U);
+
+        // If target op disappears underneath, session_pick_apply() fails AND clears pick state.
+        require(map_del_area_op(m, sop_ovf_id));
+        expect(!session_pick_apply());
+        expect(!session_pick_active());
+    }
+
     session_test_end(&log);
 }
 
@@ -873,6 +915,246 @@ static void t_session_areas_regressions(void)
     expect_eq(map_area_get_c(m, aid2)->ops.v[1].id, wop2_id);
     expect_not_null(map_portal_get_c(m, p1_id));
     expect(map_validate(m));
+
+    // 6. session_move_entities() overflow rejection on wide op bounds & hosted portal bounds,
+    //    plus session_set_area_op_props() rejecting wall style changes that overflow portal bounds.
+    {
+        struct map_path p_mv = map_path_default();
+        map_curve_push(&p_mv.curve, make_pt(1.0, 1.0));
+        map_curve_push(&p_mv.curve, make_pt(4.0, 1.0));
+        map_id pmv_id = session_add_path(lyr0, &p_mv);
+        map_path_free(&p_mv);
+        require(expect_ne(pmv_id, map_id_nil));
+
+        struct map_area wide_src = session_test_make_rect_area(
+                make_pt(0.0, 0.0), make_pt(10.0, 10.0), map_id_nil, lyr0);
+        map_asset_ref_set(&wide_src.ops.v[0].wall.asset, str_lit("fs:d/w.png"), 256, 256);
+        wide_src.ops.v[0].wall.join = path_join_bevel;
+        wide_src.ops.v[0].wall.scale = 1.0e308; // thickness = 1e308, pad = 0.5e308
+        map_id aid_wide = session_add_area(lvl0, &wide_src);
+        map_area_free(&wide_src);
+        require(expect_ne(aid_wide, map_id_nil));
+
+        // Shift by dx=1.5e308: area bounds finite, op bounds overflow (1.5e308 + 0.5e308 = Inf).
+        size_t h_mv0 = hist_count(session_hist());
+        map_id mv_ids[2] = { pmv_id, aid_wide };
+        expect(!session_move_entities(mv_ids, 2, 1.5e308, 0.0, 0));
+        expect_eq(hist_count(session_hist()), h_mv0);
+        expect_near(map_path_get_c(m, pmv_id)->curve.pts.v[0].pos.x, 1.0, 1e-9);
+        expect_near(map_area_get_c(m, aid_wide)->origin.x, 0.0, 1e-9);
+        expect(map_validate(m));
+
+        // Hosted portal bounds validation on shifted rings AND wall style edits.
+        struct map_area ptl_area = session_test_make_rect_area(
+                make_pt(0.0, 0.0), make_pt(10.0, 10.0), map_id_nil, lyr0);
+        map_asset_ref_set(&ptl_area.ops.v[0].wall.asset, str_lit("fs:d/w.png"), 256, 256);
+        ptl_area.ops.v[0].wall.join = path_join_bevel;
+        ptl_area.ops.v[0].wall.scale = 1.0;
+        map_id aid_ptl = session_add_area(lvl0, &ptl_area);
+        map_area_free(&ptl_area);
+        require(expect_ne(aid_ptl, map_id_nil));
+        uint32_t rid_ptl = map_area_get_c(m, aid_ptl)->rings.v[0].id;
+        map_id wop_ptl = map_area_get_c(m, aid_ptl)->ops.v[0].id;
+
+        struct map_portal off_ptl = session_test_make_area_portal(wop_ptl, rid_ptl, 0, 0.5, str_nil());
+        off_ptl.host.offset = -1.65e308; // seg 0 n_left=(0,-1) -> center.y = +1.65e308
+        map_id off_pid = session_add_portal(lyr0, &off_ptl);
+        map_portal_free(&off_ptl);
+        require(expect_ne(off_pid, map_id_nil));
+
+        // Moving area by dy=+0.4e308 keeps area/op bounds finite but overflows portal center.y!
+        size_t h_mv1 = hist_count(session_hist());
+        map_id mv_ptl_ids[2] = { pmv_id, aid_ptl };
+        expect(!session_move_entities(mv_ptl_ids, 2, 0.0, 0.4e308, 0));
+        expect_eq(hist_count(session_hist()), h_mv1);
+        expect_near(map_path_get_c(m, pmv_id)->curve.pts.v[0].pos.y, 1.0, 1e-9);
+        expect_near(map_area_get_c(m, aid_ptl)->origin.y, 0.0, 1e-9);
+        expect(map_validate(m));
+
+        // Widening wall style keeps op bounds finite (pad=0.25e308) but overflows untextured
+        // portal bounds (1.65e308 + 0.25e308 = 1.90e308 = Inf)!
+        struct map_area_op w_wide = map_area_op_clone(map_area_op_get_c(m, wop_ptl, nullptr));
+        w_wide.wall.scale = 0.5e308;
+        expect(!session_set_area_op_props(wop_ptl, &w_wide, str_lit("Overflow Wall"), 0));
+        map_area_op_free(&w_wide);
+        expect_near(map_area_op_get_c(m, wop_ptl, nullptr)->wall.scale, 1.0, 1e-9);
+        expect(map_validate(m));
+    }
+
+    // 7. .size_bytes accounting on area & area-op history commands.
+    {
+        struct hist_tree *h = session_hist();
+        struct hist_node_info info = {0};
+
+        // Add area with named ops + URIs
+        struct map_area sa = session_test_make_rect_area(
+                make_pt(30.0, 2.0), make_pt(36.0, 8.0), lyr0, lyr0);
+        strbuf_set_cstr(&sa.name, "Sanctuary of the Long Memory Name");
+        map_id sa_id = session_add_area(lvl0, &sa);
+        map_area_free(&sa);
+        require(expect_ne(sa_id, map_id_nil));
+        require(hist_node_info(h, hist_current(h), &info));
+        expect_gt(info.mem_bytes, 400U);
+
+        // Area props rename accounts for both prev and next names
+        expect(session_set_area_props(sa_id, str_lit("Updated Sanctuary Name With Extra Bytes"), false));
+        require(hist_node_info(h, hist_current(h), &info));
+        expect_gt(info.mem_bytes, 100U);
+
+        // Ring curve edit accounts for prev + next curve pts & segs
+        uint32_t sa_r0 = map_area_get_c(m, sa_id)->rings.v[0].id;
+        expect(session_area_ring_insert_vert(sa_id, sa_r0, 0, 0.5, nullptr));
+        require(hist_node_info(h, hist_current(h), &info));
+        expect_gt(info.mem_bytes, 300U);
+
+        // Area boolean accounts for prev + next rings/targets/portals
+        struct map_curve sa_u = {0};
+        require(map_area_shape_rect(make_pt(34.0, 2.0), make_pt(40.0, 8.0), &sa_u));
+        expect_eq(session_area_apply_bool(sa_id, &sa_u, map_area_bool_union), map_area_bool_ok);
+        map_curve_free(&sa_u);
+        require(hist_node_info(h, hist_current(h), &info));
+        expect_gt(info.mem_bytes, 400U);
+
+        // Add scatter op with 8 palette entries + long URIs
+        struct map_area_op sop = map_area_op_default(map_area_op_scatter);
+        for (int i = 0; i < 8; ++i) {
+            struct map_scatter_entry e = { .weight = 1.0 };
+            map_asset_ref_set(&e.asset,
+                    str_lit("fs:default/textures/objects/long_scatter_prop_asset_name.png"), 64, 64);
+            arr_push(&sop.scatter.palette, e);
+        }
+        map_id sop_id = session_add_area_op(sa_id, lyr0, &sop);
+        require(expect_ne(sop_id, map_id_nil));
+        require(hist_node_info(h, hist_current(h), &info));
+        size_t add_op_bytes = info.mem_bytes;
+        expect_gt(add_op_bytes, 700U);
+
+        // Edit op props accounts for both prev and next scatter palettes
+        sop.scatter.density = 2.0;
+        expect(session_set_area_op_props(sop_id, &sop, str_lit("Scatter Density"), 0));
+        map_area_op_free(&sop);
+        require(hist_node_info(h, hist_current(h), &info));
+        expect_gt(info.mem_bytes, add_op_bytes + 400U);
+
+        // Delete op accounts for op + hosted portal
+        map_id sa_wop = map_area_get_c(m, sa_id)->ops.v[1].id;
+        uint32_t sa_r1 = map_area_get_c(m, sa_id)->rings.v[0].id;
+        struct map_portal sa_p = session_test_make_area_portal(
+                sa_wop, sa_r1, 0, 0.5, str_lit("fs:default/textures/portals/ornate_iron_gate.png"));
+        strbuf_set_cstr(&sa_p.name, "North Gate Portal");
+        require(expect_ne(session_add_portal(lyr0, &sa_p), map_id_nil));
+        map_portal_free(&sa_p);
+        expect(session_del_area_op(sa_wop));
+        require(hist_node_info(h, hist_current(h), &info));
+        expect_gt(info.mem_bytes, 300U);
+    }
+
+    // 8. Rollback consistency on partial failure in area bool, area op props, ring edit & move.
+    {
+        struct hist_tree *h = session_hist();
+
+        // 8a. Area boolean rollback: restore area rings FIRST, then restore applied portals.
+        struct map_area rb_src = session_test_make_rect_area(
+                make_pt(50.0, 2.0), make_pt(60.0, 10.0), map_id_nil, lyr0);
+        map_id rb_aid = session_add_area(lvl0, &rb_src);
+        map_area_free(&rb_src);
+        require(expect_ne(rb_aid, map_id_nil));
+        uint32_t rb_r0 = map_area_get_c(m, rb_aid)->rings.v[0].id;
+        map_id rb_wop = map_area_get_c(m, rb_aid)->ops.v[0].id;
+
+        struct map_portal pa_s = session_test_make_area_portal(rb_wop, rb_r0, 0, 0.3, str_lit("fs:d/a.png"));
+        struct map_portal pb_s = session_test_make_area_portal(rb_wop, rb_r0, 0, 0.7, str_lit("fs:d/b.png"));
+        map_id pa_id = session_add_portal(lyr0, &pa_s);
+        map_id pb_id = session_add_portal(lyr0, &pb_s);
+        map_portal_free(&pa_s);
+        map_portal_free(&pb_s);
+        require(pa_id != map_id_nil && pb_id != map_id_nil);
+
+        struct map_curve cut = {0};
+        require(map_area_shape_rect(make_pt(51.0, 1.0), make_pt(59.0, 5.0), &cut));
+        expect_eq(session_area_apply_bool(rb_aid, &cut, map_area_bool_subtract), map_area_bool_ok);
+        map_curve_free(&cut);
+        expect_eq(map_portal_get_c(m, pa_id)->host.id, map_id_nil);
+        expect_eq(map_portal_get_c(m, pb_id)->host.id, map_id_nil);
+        uint32_t post_bool_ring = map_area_get_c(m, rb_aid)->rings.v[0].id;
+
+        // Remove pb_id directly so hist_undo applies area snap + pa_id, then fails on pb_id!
+        require(map_del_entity(m, pb_id));
+        expect(!hist_undo(h, m));
+        expect_eq(map_area_get_c(m, rb_aid)->rings.v[0].id, post_bool_ring);
+        expect_eq(map_portal_get_c(m, pa_id)->host.id, map_id_nil);
+        expect(session_test_layer_has_item(m, lyr0, pa_id));
+        expect(map_validate(m));
+
+        // 8b. Area op props rollback: exclude ring hosting 2 portals, delete 2nd, undo fails cleanly.
+        struct map_area op_src = session_test_make_rect_area(
+                make_pt(70.0, 2.0), make_pt(76.0, 8.0), map_id_nil, lyr0);
+        struct map_curve op_r2c = {0};
+        require(map_area_shape_rect(make_pt(80.0, 2.0), make_pt(86.0, 8.0), &op_r2c));
+        uint32_t op_r2 = map_area_add_ring(&op_src, &op_r2c);
+        map_curve_free(&op_r2c);
+        map_id op_aid = session_add_area(lvl0, &op_src);
+        map_area_free(&op_src);
+        require(expect_ne(op_aid, map_id_nil));
+        uint32_t op_r1 = map_area_get_c(m, op_aid)->rings.v[0].id;
+        map_id op_wop = map_area_get_c(m, op_aid)->ops.v[0].id;
+
+        struct map_portal qa_s = session_test_make_area_portal(op_wop, op_r1, 0, 0.3, str_lit("fs:d/a.png"));
+        struct map_portal qb_s = session_test_make_area_portal(op_wop, op_r1, 0, 0.7, str_lit("fs:d/b.png"));
+        map_id qa_id = session_add_portal(lyr0, &qa_s);
+        map_id qb_id = session_add_portal(lyr0, &qb_s);
+        map_portal_free(&qa_s);
+        map_portal_free(&qb_s);
+        require(qa_id != map_id_nil && qb_id != map_id_nil);
+
+        expect(session_set_area_op_target(op_wop, map_area_target_pick, &op_r2, 1, str_lit("Only R2")));
+        expect_eq(map_portal_get_c(m, qa_id)->host.id, map_id_nil);
+        expect_eq(map_portal_get_c(m, qb_id)->host.id, map_id_nil);
+        require(map_del_entity(m, qb_id));
+        expect(!hist_undo(h, m));
+        expect_eq(map_area_op_get_c(m, op_wop, nullptr)->target.mode, map_area_target_pick);
+        expect_eq(map_portal_get_c(m, qa_id)->host.id, map_id_nil);
+        expect(session_test_layer_has_item(m, lyr0, qa_id));
+        expect(map_validate(m));
+
+        // 8c. Area ring edit rollback: insert vertex remapping 2 portals, delete 2nd, undo fails cleanly.
+        struct map_portal ra_s = session_test_make_area_portal(op_wop, op_r2, 0, 0.6, str_lit("fs:d/a.png"));
+        struct map_portal rb_s2 = session_test_make_area_portal(op_wop, op_r2, 0, 0.8, str_lit("fs:d/b.png"));
+        map_id ra_id = session_add_portal(lyr0, &ra_s);
+        map_id rb_id2 = session_add_portal(lyr0, &rb_s2);
+        map_portal_free(&ra_s);
+        map_portal_free(&rb_s2);
+        require(ra_id != map_id_nil && rb_id2 != map_id_nil);
+
+        expect(session_area_ring_insert_vert(op_aid, op_r2, 0, 0.25, nullptr));
+        uint32_t post_seg = map_portal_get_c(m, ra_id)->host.seg_ix;
+        double post_t = map_portal_get_c(m, ra_id)->host.seg_t;
+        expect_eq(post_seg, 1U);
+        require(map_del_entity(m, rb_id2));
+        expect(!hist_undo(h, m));
+        expect_eq(map_area_ring_find_c(map_area_get_c(m, op_aid), op_r2)->curve.pts.len, 5U);
+        expect_eq(map_portal_get_c(m, ra_id)->host.seg_ix, post_seg);
+        expect_near(map_portal_get_c(m, ra_id)->host.seg_t, post_t, 1e-12);
+        expect(map_validate(m));
+
+        // 8d. Move entities rollback: move 2 paths, delete 2nd, undo fails & rolls back 1st cleanly.
+        struct map_path ma_p = map_path_default();
+        map_curve_push(&ma_p.curve, make_pt(1.0, 2.0));
+        map_curve_push(&ma_p.curve, make_pt(4.0, 2.0));
+        map_id ma_id = session_add_path(lyr0, &ma_p);
+        map_id mb_id = session_add_path(lyr0, &ma_p);
+        map_path_free(&ma_p);
+        require(ma_id != map_id_nil && mb_id != map_id_nil);
+
+        map_id m2[2] = { ma_id, mb_id };
+        expect(session_move_entities(m2, 2, 5.0, 3.0, 0));
+        expect_near(map_path_get_c(m, ma_id)->curve.pts.v[0].pos.x, 6.0, 1e-9);
+        require(map_del_entity(m, mb_id));
+        expect(!hist_undo(h, m));
+        expect_near(map_path_get_c(m, ma_id)->curve.pts.v[0].pos.x, 6.0, 1e-9);
+        expect_near(map_path_get_c(m, ma_id)->curve.pts.v[0].pos.y, 5.0, 1e-9);
+        expect(map_validate(m));
+    }
 
     session_test_end(&log);
 }

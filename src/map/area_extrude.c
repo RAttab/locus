@@ -11,6 +11,7 @@
 static void map_area_mesh_append(struct mesh *dst, const struct mesh *src)
 {
     if (!src->elems.len) return;
+    assert(dst->verts.len + src->verts.len <= UINT32_MAX);
     uint32_t base_v = (uint32_t) dst->verts.len;
     arr_append(&dst->verts, src->verts.v, src->verts.len);
     arr_reserve(&dst->elems, dst->elems.len + src->elems.len);
@@ -71,7 +72,7 @@ bool map_area_build_floor(
         mesh_clear(out_fill);
     }
 
-    if (opt_out_border && op->floor.border.enabled &&
+    if (opt_out_border && out_fill->elems.len > 0 && op->floor.border.enabled &&
         !strbuf_empty(&op->floor.border.asset.uri))
     {
         double bw = map_area_floor_border_width(&op->floor);
@@ -114,12 +115,7 @@ bool map_area_build_wall(
         const struct map_area_ring *ring = &area->rings.v[i];
         if (!map_area_op_targets_ring(op, ring->id)) continue;
 
-        struct map_wall tmp = {
-            .id = op->id,
-            .layer_id = op->layer_id,
-            .curve = ring->curve,
-            .style = op->wall,
-        };
+        struct map_wall tmp = map_area_op_wall_view(op, ring);
         map_area_collect_ring_portals(
                 op->id, ring->id, anchored, anchored_len, &ring_portals);
         if (!map_wall_build_split(
@@ -177,7 +173,8 @@ void map_area_wall_extract_lights(
         double tol,
         map_light_wall_arr *out)
 {
-    if (!area || !op || !out || op->kind != map_area_op_wall || !map_area_op_valid(op))
+    if (!area || !op || !out || op->kind != map_area_op_wall ||
+        !map_area_valid(area) || !map_area_op_valid(op) || !isfinite(tol))
         return;
 
     locus_cleanup(arr_cleanup) map_portal_ref_arr ring_portals = {0};
@@ -185,12 +182,7 @@ void map_area_wall_extract_lights(
         const struct map_area_ring *ring = &area->rings.v[i];
         if (!map_area_op_targets_ring(op, ring->id)) continue;
 
-        struct map_wall tmp = {
-            .id = op->id,
-            .layer_id = op->layer_id,
-            .curve = ring->curve,
-            .style = op->wall,
-        };
+        struct map_wall tmp = map_area_op_wall_view(op, ring);
         map_area_collect_ring_portals(
                 op->id, ring->id, anchored, anchored_len, &ring_portals);
         map_wall_extract_lights(

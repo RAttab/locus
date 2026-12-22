@@ -13,6 +13,10 @@
 constexpr size_t map_max_layers = 64;
 constexpr size_t map_max_levels = 32;
 constexpr uint8_t map_layer_slots = 10; // 1..9 = Alt+1..9, 10 = Alt+0
+constexpr unsigned map_area_op_lvl_shift = 52;
+constexpr unsigned map_area_op_area_shift = 20;
+constexpr uint64_t map_area_op_ix_mask = (1ULL << map_area_op_area_shift) - 1ULL;
+constexpr uint64_t map_area_op_area_mask = UINT32_MAX;
 
 struct map_layer_def
 {
