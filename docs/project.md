@@ -11,7 +11,7 @@ and [`docs/todo.md`](todo.md) for the staged implementation roadmap.
 ## Goals & Design Pillars
 
 - **Purpose-built TTRPG authoring**: Core primitives map directly to tabletop
-  needs—parametric rooms/areas, blended terrain, walls/portals, props, labels,
+  needs—parametric rooms/areas, blended terrain, walls/portals, objects, labels,
   and 2D height-aware lighting—rather than generic vector/photo editing.
 - **Vertical-first, tactile workflow**: Compact left icon rail, full-height
   overlay drawers, keyboard-centric UI switching, and mouse-centric canvas
@@ -195,5 +195,5 @@ profiles, `new_map`/`prefs` modals with `Highlight Tint` & VRAM cache cap,
 `showcase`, `light` sandbox), and `editor` (map canvas, shared left tool-options
 & reused Inspector drawer, shared direct curve handle draw/edit, and working
 `Select`, `Area`, `Path`, `Wall`, and `Portal` tools). Next stages implement
-terrain brush, props/text, level lighting, persistence, and print export
+terrain brush, objects/text, level lighting, persistence, and print export
 (see [`docs/todo.md`](todo.md)).

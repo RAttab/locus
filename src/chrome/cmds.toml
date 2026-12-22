@@ -105,7 +105,7 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "editor.hint_zoom"     = { label = "Zoom to Cursor",         category = "Viewport", icon = "zoom_in",   kind = "hint", hint = "Ctrl+{mouse_wheel}: Zoom" }
 
 [cmds."editor.select"]
-"select.search"     = { label = "Focus Objects Search",        icon = "search", shortcut = "Ctrl+F" }
+"select.search"     = { label = "Focus Items Search",        icon = "search", shortcut = "Ctrl+F" }
 "select.select_all" = { label = "Select All Visible",          icon = "select", shortcut = "Ctrl+A" }
 "select.delete"     = { label = "Delete Selection",            icon = "trash",  shortcut = "Delete" }
 "select.cancel"     = { label = "Clear Selection / Exit Edit", icon = "close",  shortcut = "Escape" }

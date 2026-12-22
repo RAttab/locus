@@ -675,7 +675,7 @@ static const struct ui_cmd_spec chrome_builtin_cmds[chrome_cmd_builtin_len] = {
     },
     [chrome_cmd_select_search] = {
         .name     = str_lit("select.search"),
-        .label    = str_lit("Focus Objects Search"),
+        .label    = str_lit("Focus Items Search"),
         .category = str_lit("Select"),
         .icon     = icon_search,
         .scope    = chrome_scope_editor_select,

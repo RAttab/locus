@@ -143,7 +143,7 @@ static void t_editor_area_shapes_booleans_and_layers(void)
     expect_eq(a2->ops.v[0].layer_id, map_level_find_layer_by_name(lvl, str_lit("Floor"), map_id_nil));
     expect_eq(a2->ops.v[1].layer_id, map_level_find_layer_by_name(lvl, str_lit("Walls"), map_id_nil));
     expect_eq(a2->ops.v[2].layer_id, map_level_find_layer_by_name(lvl, str_lit("Ground"), map_id_nil));
-    expect_eq(a2->ops.v[3].layer_id, map_level_find_layer_by_name(lvl, str_lit("Low Props"), map_id_nil));
+    expect_eq(a2->ops.v[3].layer_id, map_level_find_layer_by_name(lvl, str_lit("Low Objects"), map_id_nil));
 
     // Delete Floor layer (cascades op[0]) -> "+ Floor" falls back to active_layer cleanly.
     map_id floor_lid = map_level_find_layer_by_name(lvl, str_lit("Floor"), map_id_nil);

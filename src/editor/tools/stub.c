@@ -32,10 +32,10 @@ static const char *const editor_stub_descs[session_tool_len] = {
     [session_tool_portal] =
         "Doors, windows, and wall\n"
         "openings arrive in the\n"
-        "Props milestone.",
+        "Objects milestone.",
     [session_tool_object] =
         "Stamp objects and prefabs\n"
-        "arrive in the Props\n"
+        "arrive in the Objects\n"
         "milestone.",
     [session_tool_text] =
         "Map annotations and labels\n"

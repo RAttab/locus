@@ -386,7 +386,7 @@ static void *select_tool_init(enum session_tool)
             },
             .tabs = ui_tabs(.id = "tabs"),
             .insp = {
-                .empty = ui_label(.text = "Click an item on the canvas or pick from Objects.", .variant = ui_label_muted, .id = "insp_empty"),
+                .empty = ui_label(.text = "Click an item on the canvas or pick from Items.", .variant = ui_label_muted, .id = "insp_empty"),
                 .summary = ui_label(.str = ui_str_buf_new(32), .variant = ui_label_bold, .id = "insp_summary"),
                 .limit = ui_label(.str = ui_str_buf_new(48), .icon = icon_warn, .variant = ui_label_warn, .id = "insp_limit"),
                 .layer = ui_dropdown(.placeholder = "Mixed layers...", .id = "insp_layer"),
@@ -400,10 +400,10 @@ static void *select_tool_init(enum session_tool)
             },
         },
     };
-    strbuf_set_cstr(ui_tabs_add(&st->ui.tabs, select_tab_objects), "Objects");
+    strbuf_set_cstr(ui_tabs_add(&st->ui.tabs, select_tab_objects), "Items");
     strbuf_set_cstr(ui_tabs_add(&st->ui.tabs, select_tab_inspector), "Inspector");
     ui_tabs_select(&st->ui.tabs, select_tab_objects);
-    st->ui.search = ui_input(.placeholder = "Search objects...", .id = "search", .tooltip = "Search objects (Ctrl+F)");
+    st->ui.search = ui_input(.placeholder = "Search items...", .id = "search", .tooltip = "Search items (Ctrl+F)");
     st->ui.sel.all = ui_button(.text = "Select All", .id = "select_all");
     st->ui.sel.clear = ui_button(.text = "Clear", .id = "select_clear");
     st->ui.count_lbl = ui_label(.str = ui_str_buf_new(48), .variant = ui_label_caption, .id = "objects_count");

@@ -57,13 +57,13 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
 | Group | Item | Key | Action |
 | :--- | :--- | :--- | :--- |
 | **App** | **Locus Menu (`≡`)** | — | Dropdown: New (`Ctrl+N`), Open (`Ctrl+O`), Save (`Ctrl+S`), Save As (`Ctrl+Shift+S`), Export (`Ctrl+E`), Preferences & Presets, Shortcuts (`?`), Quit. |
-| **Tools** | **Select / Edit** | `V` | Pinned Selection Filters (Kind + Layer scope), searchable `Objects` tree (`Areas` top group + Layer hierarchy, `16×16` thumbs, Layer bulk-select) & `Inspector` (reusing active entity tool controls, including in-place Area boolean reshaping), canvas pick/marquee/move/portal-slide, and double-click curve edit (`Area`, `Wall`, `Path`). |
+| **Tools** | **Select / Edit** | `V` | Pinned Selection Filters (Kind + Layer scope), searchable `Items` tree (`Areas` top group + Layer hierarchy, `16×16` thumbs, Layer bulk-select) & `Inspector` (reusing active entity tool controls, including in-place Area boolean reshaping), canvas pick/marquee/move/portal-slide, and double-click curve edit (`Area`, `Wall`, `Path`). |
 | | **Area** | `A` | Abstract multi-ring shape creation (`R` Rect, `E` Ellipse, `C` Curve/Poly, `F` Freehand), booleans (`1`–`4`, auto-switching to `Union` after creating an Area, `Alt+Drag` Subtract), curve editing, and live extrusions/scatters (`[All \| Pick]` ring/island targeting). |
 | | **Terrain Brush** | `B` | Stacked per-layer `R8` soft-mask floor brush (`floor` assets). |
 | | **Path** | `P` | Direct textured polyline/curve paths (`path` assets). |
 | | **Wall** | `W` | Direct top-down or perspective walls (`wall` assets). |
 | | **Portal** | `D` | Non-destructive wall-splitting doors & windows (`portal` assets). |
-| | **Object** | `O` | Prop/furniture stamps, variation jitter, and Prefabs (`object` / `prefab` assets). |
+| | **Object** | `O` | Object/furniture stamps, variation jitter, and Prefabs (`object` / `prefab` assets). |
 | | **Text** | `T` | World-space labels & callouts using system/embedded fonts. |
 | | **Lighting** | `L` | Level ambiance, Sun/Moon, light sources (`light` assets), and Layer shadow heights. |
 | **Drawers** | **Map & Grid** | `M` | Map name, summary & `Save as Preset`, 4-edge expand/crop (grid cells), harmonized Grid & Scale controls (`Grid Type`, cell scale/unit, physical cell size `1.0"`/`0.5"` or `25mm`/`12.5mm` per global Imperial/Metric unit setting, `150`/`300` PPI), line style/color, snap divisions. |
@@ -110,7 +110,7 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
 
 ## Key Panel Designs
 
-### Unified Scene Drawer (`Y`) & Select Objects (`V`)
+### Unified Scene Drawer (`Y`) & Select Items (`V`)
 
 - **Scene (`Y`) — Levels & Layers**:
   - **Levels section (top)**: Ordered list of levels (add, remove, reorder),
@@ -119,11 +119,11 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
   - **Layers section (main)**: Ordered **Layer** rows displaying shortcut
     badge (`[1]`–`[9]`, `[0]`), shadow height readout (`1.0`, `∞`, omitted when
     `0.0`), visibility eye, lock toggle, and print/export toggle.
-- **Select (`V`) — Selection Filters & `Objects | Inspector` tabs**:
+- **Select (`V`) — Selection Filters & `Items | Inspector` tabs**:
   - **Pinned Selection Filters (top)**: Kind icon toggles (`Path`, `Wall`,
     `Portal`, `Area`, with `Alt+Click` to solo) and `Layer` scope dropdown
-    governing both canvas picking/marquee and the `Objects` tree.
-  - **`Objects` tab**: Searchable `Areas` top group (Area → Extrusions → nested
+    governing both canvas picking/marquee and the `Items` tree.
+  - **`Items` tab**: Searchable `Areas` top group (Area → Extrusions → nested
     hosted Portals) plus Layer → Entity (+ nested hosted Portal) `ui_tree` with
     `16×16` asset thumbnails, kind badges, `Ctrl`/`Shift` multi-select,
     double-click to inspect & center, and clicking a Layer row to bulk-select

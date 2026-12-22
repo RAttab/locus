@@ -422,7 +422,7 @@ static void area_add_extrusion(struct area_tool *at, enum map_area_op_kind kind)
         [map_area_op_floor]   = str_lit("Floor"),
         [map_area_op_wall]    = str_lit("Walls"),
         [map_area_op_path]    = str_lit("Ground"),
-        [map_area_op_scatter] = str_lit("Low Props"),
+        [map_area_op_scatter] = str_lit("Low Objects"),
     };
 
     const struct map *m = session_map();
@@ -431,7 +431,14 @@ static void area_add_extrusion(struct area_tool *at, enum map_area_op_kind kind)
     if (!area || !lvl) return;
 
     map_id target_lyr = map_level_find_layer_by_name(
-            lvl, default_layers[kind], lvl->active_layer);
+            lvl, default_layers[kind], map_id_nil);
+    if (target_lyr == map_id_nil && kind == map_area_op_scatter) {
+        target_lyr = map_level_find_layer_by_name(
+                lvl, str_lit("Low Props"), map_id_nil);
+    }
+    if (target_lyr == map_id_nil) {
+        target_lyr = lvl->active_layer;
+    }
     const struct map_layer *lyr = map_layer_c(m, target_lyr, nullptr);
     if (!lyr || lyr->locked) {
         chrome_log(st_warn, "Target layer is locked");

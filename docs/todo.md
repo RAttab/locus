@@ -44,11 +44,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Objects — Objects, Groups, Prefabs, Clipboard & Text
 
-- **`[hydrogen]` Unify `Object` & `Select -> Items` nomenclature (`map`, `editor`, `chrome`, `docs`)**:
-  - Rename default height-class layers `Low/Mid/Tall Props` → `Low/Mid/Tall Objects`
-    (with `"Low Props"` fallback lookup in Area Scatter for existing user configs),
-    rename the `Select (V)` all-entities tree tab `Objects` → `Items` (`Search items...`,
-    `Focus Items Search`), and align `docs/` & `editor/tools/stub.c` copy to `Objects`.
 - **`[neon]` Base64 helper, red-channel recoloring shader & dynamic system fonts (`utils`, `engine`)**:
   - Add `src/utils/b64.{h,c}` (RFC 4648 encode/decode), Dungeondraft red-channel
     hue-replacement path in `quad_tex.frag` / `render_tex_recolor` (keeping `gpu_quad`

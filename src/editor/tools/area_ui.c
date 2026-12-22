@@ -193,7 +193,7 @@ static void area_tool_init_header_widgets(struct area_tool *at)
         [map_area_op_floor]   = { icon_rect,  "add_floor",   "Add Floor extrusion (Floor layer)" },
         [map_area_op_wall]    = { icon_wall,  "add_wall",    "Add Wall extrusion (Walls layer)" },
         [map_area_op_path]    = { icon_curve, "add_path",    "Add Path extrusion (Ground layer)" },
-        [map_area_op_scatter] = { icon_stamp, "add_scatter", "Add Scatter extrusion (Low Props layer)" },
+        [map_area_op_scatter] = { icon_stamp, "add_scatter", "Add Scatter extrusion (Low Objects layer)" },
     };
 
     for (size_t i = 0; i < area_shape_len; ++i) {
