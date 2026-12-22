@@ -1,4 +1,4 @@
-# C & Make Style Guide
+# Code Style Guide
 
 Locus targets **Linux (`_GNU_SOURCE`) on x86-64** compiled exclusively with
 **GCC** using the latest GNU C standard (`-std=gnu2x` / `-std=gnu23` / `-std=gnu2y`).
@@ -104,7 +104,10 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
   comments (`// 1.`, `// 2.`)—especially during bug or fuzz hardening—extract
   each phase into a named `static` helper instead of commenting blocks inline.
 - **Function signatures & parameter lists**:
-  - Always place output parameters (`*out*`) **last** in the parameter list.
+  - Always place output parameters (`*out*`) **last** in the parameter list, and
+    reserve the `out` / `out_*` prefix strictly for actual output parameters
+    (use `cand_*`, `res_*`, or `dst_*` for read-only inputs representing a
+    candidate or resulting buffer/polygon).
   - When a function produces **3 or more outputs**, write them into a single
     output struct pointer (`struct <name> *out`) rather than flat `*out_*`
     parameters.
@@ -310,6 +313,80 @@ canonical commenting and structure reference for every new or edited shader:
 - Keep recipes quiet (`@`) and print uniform colored step tags:
   `@echo -e "\e[32m[build]\e[0m $@"`.
 - Generate header dependencies via `-MMD -MP` and `-include $(wildcard $(PREFIX)/obj/*.d)`.
+
+## Python Script Style (`scripts/*.py`)
+
+Repository automation scripts (`scripts/*.py`) follow the same structural rigor
+as Locus's C code—self-contained, strictly typed, cleanly decomposed, and loud
+on invalid inputs.
+
+- **Runtime & dependencies**: Target **Python 3.14+**, **stdlib only** (zero
+  third-party `pip` dependencies; invoke external tools such as `git`,
+  `rsvg-convert`, or `magick` explicitly via `subprocess.run`). Start every
+  script with `#!/usr/bin/env python3` and a concise module docstring (purpose
+  and `Usage:`). Python 3.14 evaluates annotations lazily by default (PEP 649),
+  so do not add `from __future__ import annotations`.
+- **File structure & section banners**:
+  - Group imports in alphabetical stdlib order; no unused imports.
+  - Organize each script top-to-bottom: constants & compiled regexes →
+    `@dataclass` types → pure helpers → domain phases (discovery, parsing,
+    processing, rendering/emission) → CLI `main()`.
+  - Separate logical sections with 80-column dashed banners matching C and
+    `Makefile`:
+    ```python
+    # -----------------------------------------------------------------------------
+    # section_name
+    # -----------------------------------------------------------------------------
+    ```
+- **Naming & typing**:
+  - Use `snake_case` for functions, methods, and variables, `PascalCase` for
+    classes/dataclasses, `UPPER_SNAKE_CASE` for module-level constants and
+    compiled `re.Pattern` objects, and a leading `_` for script-internal helpers.
+  - Annotate **every** function parameter, return type, and non-trivial
+    collection using modern built-in syntax (`list[T]`, `dict[K, V]`,
+    `tuple[...]`, `T | None`; never legacy `typing.List`/`Optional`). Avoid bare
+    `dict` or `list` annotations (`dict[str, object]`).
+  - Model structured specs, keys, and multi-field records with
+    `@dataclass(frozen=True, slots=True)` (and `@dataclass(slots=True)` for
+    mutable context/accumulator structs) instead of untyped nested dicts or
+    4+ element anonymous tuples.
+  - Use immutable `frozenset` and `tuple` for module-level lookup tables and
+    constant collections. Precompile module-level `re.Pattern` constants instead
+    of passing pattern strings inside loops.
+- **Formatting, control flow, & decomposition**:
+  - 4-space indentation, no tabs, target ~100 columns.
+  - Target focused functions **`<= ~60` lines** and nesting **`<= 3` levels**;
+    invert guards for flat early `return` / `continue`. Extract HTML/C template
+    constants, per-phase renderers, and multi-step helpers so `main()` stays a
+    concise CLI coordinator, and break monolithic `if`/`elif` dispatch blobs
+    into small named rule helpers.
+  - **Document constants, functions, & complex regexes**: Comment every
+    top-level constant, allowlist, regex, and lookup table with what it
+    represents and which rule/stage consumes it. Give every top-level function
+    a concise docstring explaining its purpose, invariants, and heuristics.
+    Write multi-branch regexes with `re.VERBOSE` and an inline comment on each
+    branch.
+  - Bundle **4+ shared sibling parameters** (especially mutable registries or
+    per-file state) into a `@dataclass(slots=True)` context object.
+  - Prefer `pathlib.Path` over `os.path.*` string manipulation.
+- **I/O, subprocesses, & error handling**:
+  - Pass explicit `encoding="utf-8"` on every text read/write.
+  - Write persistent generated files and cache stamps **atomically** (write to
+    a sibling temporary file, then `os.replace()`).
+  - Never call `subprocess.run(..., shell=True)`. Pass explicit argv lists and
+    report contextual errors containing the failing command/target and stderr.
+  - Use one consistent CLI error path per script—either a typed
+    `die(msg: str, code: int = 1) -> NoReturn` helper or a module exception
+    caught cleanly in `main()`—never mix `sys.exit(...)`, `die(...)`, and raw
+    `RuntimeError` tracebacks for expected user/tool errors.
+  - Expose `def main() -> int:` returning explicit exit codes (`0` success, `1`
+    check/runtime failure, `2` usage/invalid arguments) and invoke it via:
+    ```python
+    if __name__ == "__main__":
+        raise SystemExit(main())
+    ```
+  - Validate CLI arguments, git refs, external tools, and manifest fields
+    upfront; fail loudly instead of silently returning empty results.
 
 ---
 

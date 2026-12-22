@@ -5,3 +5,7 @@
 build
 debug
 res/icons/upstream
+__pycache__/
+/core
+core.*
+vgcore.*

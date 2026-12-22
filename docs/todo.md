@@ -183,6 +183,14 @@ the stage section when empty). Tasks are tagged by execution tier (see
 - **VTT export (`map/export`)**: Export Universal VTT (`.dd2vtt`) and
   FoundryVTT packages carrying rendered map images alongside wall occluders,
   portals, light sources, and grid metadata.
+- **Chrome copy & terminology audit (`docs/visual.md`, `chrome`, `panels`, `editor`)**:
+  Audit all user-facing UI labels, tooltips, menus, hints, placeholders, and
+  status messages across `src/{chrome,panels,editor}/` and
+  [`src/chrome/cmds.toml`](../src/chrome/cmds.toml) to replace cryptic
+  abbreviations, jargon, and inconsistent phrasing with clear, plain terms, and
+  expand the UI copy guidelines in [`docs/visual.md`](visual.md) (plus
+  [`docs/chrome.md`](chrome.md) where relevant) with a canonical terminology
+  reference to keep future chrome consistent.
 - **Code formatting guidelines (`docs/style.md`)**: Audit and expand the
   formatting rules in [`docs/style.md`](style.md) (wrapping, spacing, alignment,
   bracing, declarations, comments, and GLSL formatting) and run a consistency

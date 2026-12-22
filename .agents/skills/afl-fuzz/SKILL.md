@@ -102,15 +102,18 @@ When asked to run a time-boxed AFL++ fuzz-fix loop (for example, 1–2 hours, op
      4. Verify fixes on the affected module(s) (`make TEST="<mods>" test san valgrind fuzz-san`), then remove fixed crash files from `build/afl/out/<case>/default/crashes/` and rebuild the affected `afl-build` targets before starting the next round.
    - If a round is 100% clean, skip the rebuild and immediately launch the next `AFL_AUTORESUME=1` round for the remaining budget.
 5. **Final gate & summary**:
-   - Remove stray `core.*` files (`rm -f core.*`).
+   - Remove stray core dumps (`rm -f core core.* vgcore.*`).
    - If any code was modified during the campaign, run `make check && make fuzz-san` (scoped to `TEST="<mods>"` if fixes were localized to a single module, or full `make check` if cross-cutting).
    - Report a concise table of per-case stats (`execs_done`, `execs_per_sec`, `corpus_count`, `bitmap_cvg`, `crashes`, `hangs`) plus all bugs fixed and regression tests added.
 
 ## Cleanup & Verification
 
-- Because `core_pattern=core` writes `core.<pid>` in the working directory on any `SIGABRT`, remove stray core files before checking status or committing:
+- Because `core_pattern=core` writes `core` / `core.<pid>` on `SIGABRT` and
+  Valgrind writes `vgcore.<pid>` on aborts/timeouts, always remove stray core
+  files once you finish inspecting them (and before checking status or
+  committing):
   ```sh
-  rm -f core.*
+  rm -f core core.* vgcore.*
   ```
 - Run the full verification gate after any fixes:
   ```sh

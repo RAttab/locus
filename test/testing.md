@@ -175,7 +175,7 @@ int main(int argc, char **argv)
   - `--no-fuzz`: Skip `test_fuzz_case(...)` cases.
   - `--seed <u64|random>`: Set root PRNG seed (decimal, `0x...` hex, or `random` via `getrandom()`). Default: fixed `test_fuzz_default_seed`.
   - `--iters <n>`: Override each fuzz loop's default iteration count verbatim (`n >= 1`).
-  - `--timeout <ms>`: Set per-case and per-fuzz-iteration watchdog limit in milliseconds (`0` disables; default: `5000`; `make valgrind` passes `--timeout 30000` via `VALGRIND_TEST_ARGS`). Disabled under `--afl`.
+  - `--timeout <ms>`: Set per-case and per-fuzz-iteration watchdog limit in milliseconds (`0` disables; default: `5000`; `make valgrind` passes `--timeout 90000` via `VALGRIND_TEST_ARGS`). Disabled under `--afl`.
   - `--input <path>`: Replay a raw byte input file (e.g., an AFL++ crash artifact) through a fuzz case for 1 iteration with full `[FAIL]` diagnostics.
   - `--afl`: Run a single matched fuzz case in AFL++ persistent mode (`__AFL_INIT()` + `__AFL_LOOP(10000)`), aborting immediately on assertion failure (requires `build/afl/test/<mod>`).
   - Examples: `make TEST_ARGS="-s htable" test-utils`, `make TEST_ARGS="-s str -k parse" test-utils`, or `make TEST_ARGS="-x rng_dist_uni" san-utils`.
@@ -206,7 +206,7 @@ int main(int argc, char **argv)
 - Every non-AFL test case (and each `test_fuzz_next()` iteration inside fuzz
   cases, plus setup/teardown outside `test_fuzz_next()`) is monitored by a lazy
   background watchdog thread (`--timeout <ms>`, default `5000` ms; `make valgrind`
-  passes `--timeout 30000` via `VALGRIND_TEST_ARGS`; disabled with `--timeout 0`
+  passes `--timeout 90000` via `VALGRIND_TEST_ARGS`; disabled with `--timeout 0`
   and never spawned under `--afl`). If a test case or a `test_fuzz_next()`
   iteration exceeds the limit, the watchdog prints the failing case (plus
   iteration and seed/input if inside `test_fuzz_next()`) and reproducer command

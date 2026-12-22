@@ -57,8 +57,8 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
 | Group | Item | Key | Action |
 | :--- | :--- | :--- | :--- |
 | **App** | **Locus Menu (`≡`)** | — | Dropdown: New (`Ctrl+N`), Open (`Ctrl+O`), Save (`Ctrl+S`), Save As (`Ctrl+Shift+S`), Export (`Ctrl+E`), Preferences & Presets, Shortcuts (`?`), Quit. |
-| **Tools** | **Select / Edit** | `V` | Pinned Selection Filters (Kind + Layer scope), searchable `Objects` tree (`Areas` top group + Layer hierarchy, `16×16` thumbs, Layer bulk-select) & `Inspector` (reusing active entity tool controls), canvas pick/marquee/move/portal-slide, and double-click curve edit (`Area`, `Wall`, `Path`). |
-| | **Area** | `A` | Abstract multi-ring shape creation (`R` Rect, `E` Ellipse, `C` Curve/Poly, `F` Freehand), booleans (`1`–`4`, `Alt+Drag` Subtract), curve editing, and live extrusions/scatters (`[All \| Pick]` ring/island targeting). |
+| **Tools** | **Select / Edit** | `V` | Pinned Selection Filters (Kind + Layer scope), searchable `Objects` tree (`Areas` top group + Layer hierarchy, `16×16` thumbs, Layer bulk-select) & `Inspector` (reusing active entity tool controls, including in-place Area boolean reshaping), canvas pick/marquee/move/portal-slide, and double-click curve edit (`Area`, `Wall`, `Path`). |
+| | **Area** | `A` | Abstract multi-ring shape creation (`R` Rect, `E` Ellipse, `C` Curve/Poly, `F` Freehand), booleans (`1`–`4`, auto-switching to `Union` after creating an Area, `Alt+Drag` Subtract), curve editing, and live extrusions/scatters (`[All \| Pick]` ring/island targeting). |
 | | **Terrain Brush** | `B` | Stacked per-layer `R8` soft-mask floor brush (`floor` assets). |
 | | **Path** | `P` | Direct textured polyline/curve paths (`path` assets). |
 | | **Wall** | `W` | Direct top-down or perspective walls (`wall` assets). |
@@ -179,9 +179,12 @@ Bookmarks** for quick A/B layout comparisons.
 - **Context-smart `Area` (`A`)**: Shape sub-keys (`R` Rect, `E` Ellipse, `C`
   Curve / Poly, `F` Freehand) and Boolean mode (`1` New, `2` Union, `3`
   Subtract, `4` Intersect, plus `Alt+Drag` momentary Subtract and `Shift`
-  grid-snap invert). After drawing in `New` mode, the Area stays selected with
-  live handles immediately draggable; `Esc` cancels an active drag, exits ring
-  editing, or deselects so the next drag starts a fresh Area.
+  grid-snap invert). After drawing in `New` mode, the Area stays selected and
+  switches to `Union` so the next drag immediately reshapes it, while clicking
+  any ring edge enters direct curve editing (and `Select -> Inspector` also
+  exposes in-place `Union`/`Subtract`/`Intersect` reshaping for a single
+  selected Area). `Esc` cancels an active drag, exits ring editing, or
+  deselects and resets to `New`.
 - **Direct Curve Handles** (shared across Areas, Walls, and Paths—zero curve
   sub-modes):
   - **Vertex dot**: Drag to move; `Delete`/`Backspace` removes; double-click

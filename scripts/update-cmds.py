@@ -5,16 +5,22 @@ Usage:
     python3 scripts/update-cmds.py [--manifest PATH] [--header PATH] [--source PATH] [--check]
 """
 
-from __future__ import annotations
-
 import argparse
 import heapq
+import os
 import re
 import sys
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NoReturn
 
+
+# -----------------------------------------------------------------------------
+# config & tables
+# -----------------------------------------------------------------------------
+
+# Repository root and default manifest, output, and cross-validation paths.
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MANIFEST = ROOT / "src/chrome/cmds.toml"
 DEFAULT_HEADER = ROOT / "src/chrome/cmd_db.h"
@@ -22,12 +28,21 @@ DEFAULT_SOURCE = ROOT / "src/chrome/cmd_db.c"
 ICONS_MANIFEST = ROOT / "res/icons/manifest.toml"
 CHROME_HEADER = ROOT / "src/chrome/chrome.h"
 
+# Dotted scope/command identifier pattern (e.g. 'area.rect') used by _check_ident().
 IDENT_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")
+# Plain snake_case identifier pattern for icon names in _parse_cmd() and _hint_parse_atom().
 SNAKE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+# Extracts the body and enum members of 'enum chrome_view' from src/chrome/chrome.h.
+CHROME_VIEW_ENUM_RE = re.compile(r"enum\s+chrome_view\s*:\s*\w+\s*\{([^}]*)\}")
+CHROME_VIEW_ENTRY_RE = re.compile(r"\bchrome_view_([a-z][a-z0-9_]*)\b")
 
+# Maximum UTF-8 byte length (excl. NUL) for manifest strings; matches ui_cmd_str_max.
 STR_MAX = 1024
+# Maximum nested mode-scope ancestor chain validated by _validate_scope_hierarchy().
 MAX_MODE_DEPTH = 5
 
+# Valid manifest enum values, allowed table keys, and reserved C identifier suffixes
+# validated during scope and command parsing (_parse_scope, _parse_cmd).
 SCOPE_KINDS = frozenset({"global", "canvas", "mode", "panel"})
 CMD_KINDS = frozenset({"action", "toggle", "hint"})
 SCOPE_FIELDS = frozenset({"label", "kind", "parent", "view"})
@@ -37,10 +52,13 @@ CMD_FIELDS = frozenset(
 RESERVED_SCOPE_SLUGS = frozenset({"nil", "len", "builtin_len", "stack_cap", "str_max"})
 RESERVED_CMD_SLUGS = frozenset({"nil", "len", "builtin_len", "action", "toggle", "hint"})
 
+# Modifier bitflags mirrored onto ev_mods_* constants by shortcut_parse() and c_mods().
 MOD_ALT = 1 << 0
 MOD_CTRL = 1 << 1
 MOD_SHIFT = 1 << 2
+MOD_BITS: dict[str, int] = {"ctrl": MOD_CTRL, "alt": MOD_ALT, "shift": MOD_SHIFT}
 
+# Manifest key aliases mapped to C ev_key_* enum names by _parse_key_token().
 SPECIAL_KEYS: dict[str, str] = {
     "space": "ev_key_space",
     "esc": "ev_key_escape",
@@ -69,54 +87,17 @@ SPECIAL_KEYS: dict[str, str] = {
     **{f"f{i}": f"ev_key_f{i}" for i in range(1, 13)},
 }
 
-# Mirrors str_keycode_shift() in src/utils/str.c.
+# US-layout Shift folding table used by shortcut_norm() (mirrors str_keycode_shift()
+# in src/utils/str.c) so Shift+punctuation folds to the shifted symbol.
 US_SHIFT_MAP: dict[str, str] = {
-    "`": "~",
-    "1": "!",
-    "2": "@",
-    "3": "#",
-    "4": "$",
-    "5": "%",
-    "6": "^",
-    "7": "&",
-    "8": "*",
-    "9": "(",
-    "0": ")",
-    "-": "_",
-    "=": "+",
-    "[": "{",
-    "]": "}",
-    ";": ":",
-    ",": "<",
-    ".": ">",
-    "/": "?",
-    "\\": "|",
-    "'": '"',
+    "`": "~", "1": "!", "2": "@", "3": "#", "4": "$", "5": "%", "6": "^",
+    "7": "&", "8": "*", "9": "(", "0": ")", "-": "_", "=": "+", "[": "{",
+    "]": "}", ";": ":", ",": "<", ".": ">", "/": "?", "\\": "|", "'": '"',
 }
-
 SHIFTED_PUNCT = frozenset(US_SHIFT_MAP.values())
 
-
-@dataclass(frozen=True)
-class ScopeSpec:
-    name: str
-    slug: str
-    label: str
-    kind: str
-    parent: str | None
-    view: str
-
-
-@dataclass(frozen=True)
-class Shortcut:
-    key: str
-    mods: int
-
-    @property
-    def is_nil(self) -> bool:
-        return not self.key and self.mods == 0
-
-
+# Bare prose words rejected in status hints by _hint_parse_atom(), paired with
+# the explicit '{icon}' macro that should be used instead.
 HINT_BARE_ICON_WORDS: dict[str, str] = {
     "click": "{mouse_left}",
     "drag": "{mouse_left:Drag}",
@@ -136,6 +117,8 @@ HINT_BARE_ICON_WORDS: dict[str, str] = {
     "arrows": "{key_arrows}",
 }
 
+# Plain-text fallback labels for special keycap icons used by _hint_tok_plain()
+# when building searchable/accessible hint strings.
 HINT_ICON_PLAIN: dict[str, str] = {
     "key_space": "Space",
     "key_shift": "Shift",
@@ -144,20 +127,46 @@ HINT_ICON_PLAIN: dict[str, str] = {
 }
 
 
-@dataclass(frozen=True)
+# -----------------------------------------------------------------------------
+# types
+# -----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class ScopeSpec:
+    name: str
+    slug: str
+    label: str
+    kind: str
+    parent: str | None
+    view: str
+
+
+@dataclass(frozen=True, slots=True)
+class Shortcut:
+    key: str
+    mods: int
+
+    @property
+    def is_nil(self) -> bool:
+        """Return True if no key or modifier is bound."""
+        return not self.key and self.mods == 0
+
+
+@dataclass(frozen=True, slots=True)
 class HintTok:
     kind: str  # "keycap" | "mouse" | "plus" | "slash"
     icon: str  # "nil" or icon name in res/icons/manifest.toml
     text: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class HintItem:
     toks: tuple[HintTok, ...]
     action: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CmdSpec:
     name: str
     slug: str
@@ -173,12 +182,41 @@ class CmdSpec:
     hint_items: tuple[HintItem, ...] = ()
 
 
-def die(msg: str) -> None:
+@dataclass(slots=True)
+class _ScopeRegistry:
+    valid_views: frozenset[str]
+    slug_to_name: dict[str, str] = field(default_factory=dict)
+    used_views: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class _CmdRegistry:
+    valid_icons: frozenset[str] | None
+    name_to_scope: dict[str, str] = field(default_factory=dict)
+    slug_to_name: dict[str, str] = field(default_factory=dict)
+    seen_shortcuts: dict[tuple[str, str, int], str] = field(default_factory=dict)
+
+
+# -----------------------------------------------------------------------------
+# helpers & external lookups
+# -----------------------------------------------------------------------------
+
+
+def die(msg: str, code: int = 1) -> NoReturn:
+    """Print `msg` to stderr and exit immediately with `code`."""
     print(f"error: {msg}", file=sys.stderr)
-    sys.exit(1)
+    raise SystemExit(code)
 
 
-def load_valid_icons() -> set[str] | None:
+def _atomic_write_text(dst: Path, text: str) -> None:
+    """Write UTF-8 `text` to `dst` atomically via a sibling temp file and os.replace()."""
+    tmp = dst.with_name(f".{dst.name}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, dst)
+
+
+def load_valid_icons() -> frozenset[str] | None:
+    """Load declared icon names from res/icons/manifest.toml for cross-validation."""
     if not ICONS_MANIFEST.is_file():
         return None
     try:
@@ -189,27 +227,27 @@ def load_valid_icons() -> set[str] | None:
     icons = data.get("icons", {})
     if not isinstance(icons, dict):
         die(f"{ICONS_MANIFEST}: [icons] must be a table")
-    return set(icons.keys())
+    return frozenset(icons.keys())
 
 
-def load_valid_views() -> set[str]:
+def load_valid_views() -> frozenset[str]:
+    """Parse `enum chrome_view` members from src/chrome/chrome.h for scope view validation."""
     if not CHROME_HEADER.is_file():
         die(f"chrome header not found: {CHROME_HEADER}")
     text = CHROME_HEADER.read_text(encoding="utf-8")
-    m = re.search(r"enum\s+chrome_view\s*:\s*\w+\s*\{([^}]*)\}", text)
+    m = CHROME_VIEW_ENUM_RE.search(text)
     if not m:
         die(f"failed to parse enum chrome_view from {CHROME_HEADER}")
-    views = {
-        sym
-        for sym in re.findall(r"\bchrome_view_([a-z][a-z0-9_]*)\b", m.group(1))
-        if sym != "len"
-    }
+    views = frozenset(
+        sym for sym in CHROME_VIEW_ENTRY_RE.findall(m.group(1)) if sym != "len"
+    )
     if not views:
         die(f"no chrome_view entries found in {CHROME_HEADER}")
     return views
 
 
 def _check_str_bounds(val: str, ctx: str) -> str:
+    """Ensure manifest string `val` has no embedded NULs and fits within STR_MAX bytes."""
     if "\0" in val:
         die(f"{ctx} must not contain NUL bytes")
     if len(val.encode("utf-8")) >= STR_MAX:
@@ -217,7 +255,8 @@ def _check_str_bounds(val: str, ctx: str) -> str:
     return val
 
 
-def _require_str(raw: dict, key: str, ctx: str, *, allow_empty: bool = False) -> str:
+def _require_str(raw: dict[str, object], key: str, ctx: str, *, allow_empty: bool = False) -> str:
+    """Extract and bounds-check a required string field from TOML table `raw`."""
     val = raw.get(key)
     if not isinstance(val, str):
         die(f"{ctx}.{key} must be a string")
@@ -226,7 +265,8 @@ def _require_str(raw: dict, key: str, ctx: str, *, allow_empty: bool = False) ->
     return _check_str_bounds(val, f"{ctx}.{key}")
 
 
-def _optional_str(raw: dict, key: str, default: str, ctx: str) -> str:
+def _optional_str(raw: dict[str, object], key: str, default: str, ctx: str) -> str:
+    """Extract and bounds-check an optional string field from TOML table `raw`."""
     if key not in raw:
         return default
     val = raw[key]
@@ -235,7 +275,8 @@ def _optional_str(raw: dict, key: str, default: str, ctx: str) -> str:
     return _check_str_bounds(val, f"{ctx}.{key}")
 
 
-def _optional_bool(raw: dict, key: str, default: bool, ctx: str) -> bool:
+def _optional_bool(raw: dict[str, object], key: str, default: bool, ctx: str) -> bool:
+    """Extract an optional boolean field from TOML table `raw`, rejecting non-booleans."""
     if key not in raw:
         return default
     val = raw[key]
@@ -245,18 +286,23 @@ def _optional_bool(raw: dict, key: str, default: bool, ctx: str) -> bool:
 
 
 def _check_ident(name: str, what: str, reserved: frozenset[str], bad_prefixes: tuple[str, ...]) -> str:
+    """Validate dotted identifier `name` and return its C enum suffix slug ('.' -> '_')."""
     _check_str_bounds(name, f"{what} '{name}'")
     if not IDENT_RE.match(name):
-        die(
-            f"invalid {what} name '{name}': must match [a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*"
-        )
+        die(f"invalid {what} name '{name}': must match [a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*")
     slug = name.replace(".", "_")
     if slug in reserved or slug.startswith(bad_prefixes):
         die(f"{what} '{name}' maps to reserved C identifier suffix '{slug}'")
     return slug
 
 
+# -----------------------------------------------------------------------------
+# shortcut parsing
+# -----------------------------------------------------------------------------
+
+
 def shortcut_norm(key: str, mods: int) -> Shortcut:
+    """Normalize key case and fold lone Shift+punctuation using US_SHIFT_MAP."""
     if not key:
         return Shortcut("", 0)
     mods &= MOD_CTRL | MOD_ALT | MOD_SHIFT
@@ -279,6 +325,7 @@ def shortcut_norm(key: str, mods: int) -> Shortcut:
 
 
 def _parse_key_token(rem: str, raw: str, ctx: str) -> str:
+    """Validate the base key token (printable ASCII char or SPECIAL_KEYS alias)."""
     if len(rem) == 1:
         code = ord(rem)
         if code < 33 or code > 126:
@@ -292,10 +339,10 @@ def _parse_key_token(rem: str, raw: str, ctx: str) -> str:
 
 
 def shortcut_parse(raw: str, ctx: str) -> Shortcut:
+    """Parse a shortcut chord string (e.g. 'Ctrl+Shift+Z') into a normalized Shortcut."""
     if not raw:
         die(f"{ctx}: empty shortcut")
 
-    mod_bits = {"ctrl": MOD_CTRL, "alt": MOD_ALT, "shift": MOD_SHIFT}
     mods = 0
     rem = raw
     while len(rem) > 1:
@@ -305,9 +352,9 @@ def shortcut_parse(raw: str, ctx: str) -> Shortcut:
         if plus == 0:
             die(f"{ctx}: invalid shortcut '{raw}'")
         tok = rem[:plus].lower()
-        if tok not in mod_bits:
+        if tok not in MOD_BITS:
             die(f"{ctx}: unsupported modifier '{rem[:plus]}' in shortcut '{raw}'")
-        bit = mod_bits[tok]
+        bit = MOD_BITS[tok]
         if mods & bit:
             die(f"{ctx}: duplicate modifier '{rem[:plus]}' in shortcut '{raw}'")
         mods |= bit
@@ -318,7 +365,13 @@ def shortcut_parse(raw: str, ctx: str) -> Shortcut:
     return shortcut_norm(_parse_key_token(rem, raw, ctx), mods)
 
 
+# -----------------------------------------------------------------------------
+# scope parsing
+# -----------------------------------------------------------------------------
+
+
 def _topo_sort_scopes(scopes: list[ScopeSpec]) -> list[ScopeSpec]:
+    """Topologically sort scopes (parents before children) preserving declaration order on ties."""
     order = {s.name: idx for idx, s in enumerate(scopes)}
     children: dict[str, list[ScopeSpec]] = {s.name: [] for s in scopes}
     for s in scopes[1:]:
@@ -340,22 +393,16 @@ def _topo_sort_scopes(scopes: list[ScopeSpec]) -> list[ScopeSpec]:
     return sorted_scopes
 
 
-def _parse_scope(
-    name: str,
-    raw: object,
-    valid_views: set[str],
-    slug_to_name: dict[str, str],
-    used_views: dict[str, str],
-) -> ScopeSpec:
+def _parse_scope(name: str, raw: object, reg: _ScopeRegistry) -> ScopeSpec:
+    """Validate and parse a single [scopes.<name>] table, checking slug and view uniqueness."""
     slug = _check_ident(name, "scope", RESERVED_SCOPE_SLUGS, ("kind_",))
-    if slug in slug_to_name:
-        die(f"scope '{name}' collides with '{slug_to_name[slug]}' on C identifier chrome_scope_{slug}")
-    slug_to_name[slug] = name
+    if slug in reg.slug_to_name:
+        die(f"scope '{name}' collides with '{reg.slug_to_name[slug]}' on C identifier chrome_scope_{slug}")
+    reg.slug_to_name[slug] = name
 
     if not isinstance(raw, dict):
         die(f"scopes.{name} must be a table (quote dotted keys if needed)")
-    unknown = set(raw.keys()) - SCOPE_FIELDS
-    if unknown:
+    if unknown := set(raw) - SCOPE_FIELDS:
         die(f"scopes.{name} has unknown field(s): {', '.join(sorted(unknown))}")
 
     label = _require_str(raw, "label", f"scopes.{name}")
@@ -364,8 +411,8 @@ def _parse_scope(
         die(f"scopes.{name}.kind must be one of {sorted(SCOPE_KINDS)} (got '{kind}')")
 
     view = _optional_str(raw, "view", "nil", f"scopes.{name}")
-    if view not in valid_views:
-        die(f"scopes.{name}.view '{view}' is not a valid chrome_view (expected one of {sorted(valid_views)})")
+    if view not in reg.valid_views:
+        die(f"scopes.{name}.view '{view}' is not a valid chrome_view (expected one of {sorted(reg.valid_views)})")
 
     if name == "global":
         if kind != "global":
@@ -387,14 +434,15 @@ def _parse_scope(
             die(f"scopes.{name}: kind='{kind}' must have parent 'global' (got '{parent}')")
 
     if view != "nil":
-        if view in used_views:
-            die(f"view '{view}' is already owned by scope '{used_views[view]}' (duplicate on '{name}')")
-        used_views[view] = name
+        if view in reg.used_views:
+            die(f"view '{view}' is already owned by scope '{reg.used_views[view]}' (duplicate on '{name}')")
+        reg.used_views[view] = name
 
     return ScopeSpec(name=name, slug=slug, label=label, kind=kind, parent=parent, view=view)
 
 
 def _validate_scope_hierarchy(sorted_scopes: list[ScopeSpec], by_name: dict[str, ScopeSpec]) -> None:
+    """Enforce MAX_MODE_DEPTH and reject mode scopes nested underneath panel scopes."""
     for spec in sorted_scopes:
         if spec.kind != "mode":
             continue
@@ -410,23 +458,16 @@ def _validate_scope_hierarchy(sorted_scopes: list[ScopeSpec], by_name: dict[str,
             die(f"scopes.{spec.name}: mode cannot have panel scope '{cur.name}' as ancestor")
 
 
-def parse_scopes(raw_scopes: object, valid_views: set[str]) -> list[ScopeSpec]:
+def parse_scopes(raw_scopes: object, valid_views: frozenset[str]) -> list[ScopeSpec]:
+    """Parse, validate, and topologically sort the [scopes] manifest table."""
     if not isinstance(raw_scopes, dict) or not raw_scopes:
         die("manifest must define a non-empty [scopes] table")
-
-    keys = list(raw_scopes.keys())
-    if keys[0] != "global":
+    if next(iter(raw_scopes)) != "global":
         die("'global' scope must exist and be the first entry in [scopes]")
 
-    scopes: list[ScopeSpec] = []
-    by_name: dict[str, ScopeSpec] = {}
-    slug_to_name: dict[str, str] = {}
-    used_views: dict[str, str] = {}
-
-    for name, raw in raw_scopes.items():
-        spec = _parse_scope(name, raw, valid_views, slug_to_name, used_views)
-        scopes.append(spec)
-        by_name[name] = spec
+    reg = _ScopeRegistry(valid_views=valid_views)
+    scopes = [_parse_scope(name, raw, reg) for name, raw in raw_scopes.items()]
+    by_name = {s.name: s for s in scopes}
 
     for spec in scopes:
         if spec.parent is not None and spec.parent not in by_name:
@@ -437,7 +478,13 @@ def parse_scopes(raw_scopes: object, valid_views: set[str]) -> list[ScopeSpec]:
     return sorted_scopes
 
 
+# -----------------------------------------------------------------------------
+# hint parsing
+# -----------------------------------------------------------------------------
+
+
 def _hint_find_top_level(s: str, needle: str, ctx: str) -> int:
+    """Find first occurrence of `needle` outside `{...}` macros, rejecting unbalanced braces."""
     depth = 0
     for i, ch in enumerate(s):
         if ch == "{":
@@ -455,7 +502,8 @@ def _hint_find_top_level(s: str, needle: str, ctx: str) -> int:
     return -1
 
 
-def _hint_parse_atom(atom: str, valid_icons: set[str] | None, ctx: str) -> HintTok:
+def _hint_parse_atom(atom: str, valid_icons: frozenset[str] | None, ctx: str) -> HintTok:
+    """Parse one hint keycap/icon atom ('{icon[:text]}' or literal label), rejecting bare icon words."""
     if atom.startswith("{"):
         if not atom.endswith("}") or "{" in atom[1:-1] or "}" in atom[1:-1]:
             die(f"{ctx}: malformed icon macro '{atom}' (expected '{{icon}}' or '{{icon:text}}')")
@@ -475,13 +523,13 @@ def _hint_parse_atom(atom: str, valid_icons: set[str] | None, ctx: str) -> HintT
 
     if "{" in atom or "}" in atom:
         die(f"{ctx}: malformed braces in hint token '{atom}'")
-    suggestion = HINT_BARE_ICON_WORDS.get(atom.lower())
-    if suggestion:
+    if suggestion := HINT_BARE_ICON_WORDS.get(atom.lower()):
         die(f"{ctx}: bare hint word '{atom}' must use explicit icon macro '{suggestion}'")
     return HintTok(kind="keycap", icon="nil", text=atom)
 
 
-def _hint_tokenize_keys(keys: str, valid_icons: set[str] | None, ctx: str) -> tuple[HintTok, ...]:
+def _hint_tokenize_keys(keys: str, valid_icons: frozenset[str] | None, ctx: str) -> tuple[HintTok, ...]:
+    """Tokenize a hint key expression split by top-level '+' and '/' operators."""
     toks: list[HintTok] = []
     depth = 0
     start = 0
@@ -508,11 +556,8 @@ def _hint_tokenize_keys(keys: str, valid_icons: set[str] | None, ctx: str) -> tu
         toks.append(_hint_parse_atom(atom, valid_icons, ctx))
         expect_atom = False
 
-        if ch == "+":
-            toks.append(HintTok(kind="plus", icon="nil", text=""))
-            expect_atom = True
-        elif ch == "/":
-            toks.append(HintTok(kind="slash", icon="nil", text=""))
+        if ch in ("+", "/"):
+            toks.append(HintTok(kind="plus" if ch == "+" else "slash", icon="nil", text=""))
             expect_atom = True
         start = i + 1
 
@@ -524,6 +569,7 @@ def _hint_tokenize_keys(keys: str, valid_icons: set[str] | None, ctx: str) -> tu
 
 
 def _hint_tok_plain(tok: HintTok) -> str:
+    """Render one HintTok into its plain-text fallback string."""
     if tok.kind == "plus":
         return "+"
     if tok.kind == "slash":
@@ -531,28 +577,20 @@ def _hint_tok_plain(tok: HintTok) -> str:
     if tok.icon == "nil":
         return tok.text
     if tok.icon == "mouse_left":
-        if not tok.text:
-            return "Click"
-        if tok.text == "Drag":
-            return "Left-Drag"
-        if tok.text == "2×":
-            return "Dbl-Click"
-        return f"Left-{tok.text}"
+        return {"": "Click", "Drag": "Left-Drag", "2×": "Dbl-Click"}.get(tok.text, f"Left-{tok.text}")
     if tok.icon == "mouse_right":
-        if not tok.text:
-            return "Right-Click"
-        return f"Right-{tok.text}"
+        return f"Right-{tok.text}" if tok.text else "Right-Click"
     if tok.icon == "mouse_wheel":
         return f"Wheel {tok.text}" if tok.text else "Wheel"
-    if tok.icon in HINT_ICON_PLAIN:
-        base = HINT_ICON_PLAIN[tok.icon]
+    if base := HINT_ICON_PLAIN.get(tok.icon):
         return f"{base} {tok.text}" if tok.text else base
-    return tok.text if tok.text else tok.icon
+    return tok.text or tok.icon
 
 
 def parse_hint(
-    raw_hint: str, label: str, valid_icons: set[str] | None, ctx: str
+    raw_hint: str, label: str, valid_icons: frozenset[str] | None, ctx: str
 ) -> tuple[str, tuple[HintItem, ...]]:
+    """Parse a '·'-delimited status hint into (plain_text, HintItem tuple)."""
     items: list[HintItem] = []
     plain_parts: list[str] = []
 
@@ -570,9 +608,7 @@ def parse_hint(
                 die(f"{ctx}: braces are not allowed in hint action '{action}'")
             has_explicit_action = True
         else:
-            keys_raw = seg
-            action = label
-            has_explicit_action = False
+            keys_raw, action, has_explicit_action = seg, label, False
 
         toks = _hint_tokenize_keys(keys_raw, valid_icons, ctx)
         items.append(HintItem(toks=toks, action=action))
@@ -585,15 +621,21 @@ def parse_hint(
     return plain, tuple(items)
 
 
+# -----------------------------------------------------------------------------
+# command parsing
+# -----------------------------------------------------------------------------
+
+
 def _parse_cmd_shortcut(
-    raw: dict,
+    raw: dict[str, object],
     kind: str,
     fixed: bool,
     repeat: bool,
     label: str,
-    valid_icons: set[str] | None,
+    valid_icons: frozenset[str] | None,
     ctx: str,
 ) -> tuple[Shortcut, str, tuple[HintItem, ...], str]:
+    """Validate and parse either a command's shortcut chord or its kind='hint' spec."""
     sc_raw = _optional_str(raw, "shortcut", "", ctx)
     hint_raw = _optional_str(raw, "hint", "", ctx)
     if kind == "hint":
@@ -612,32 +654,24 @@ def _parse_cmd_shortcut(
     return sc, "", (), sc_raw
 
 
-def _parse_cmd(
-    scope_spec: ScopeSpec,
-    name: str,
-    raw: object,
-    valid_icons: set[str] | None,
-    name_to_scope: dict[str, str],
-    slug_to_name: dict[str, str],
-    seen_shortcuts: dict[tuple[str, str, int], str],
-) -> CmdSpec:
+def _parse_cmd(scope_spec: ScopeSpec, name: str, raw: object, reg: _CmdRegistry) -> CmdSpec:
+    """Validate and parse a single command table under [cmds.<scope>], enforcing unique names/chords."""
     ctx = f"cmds.{scope_spec.name}.{name}"
     if not isinstance(raw, dict) or any(isinstance(v, dict) for v in raw.values()):
         die(f"{ctx}: must be a flat command table (quote dotted command names)")
     if "scope" in raw:
         die(f"{ctx}: redundant 'scope' field (already grouped under [cmds.{scope_spec.name}])")
-    unknown = set(raw.keys()) - CMD_FIELDS
-    if unknown:
+    if unknown := set(raw) - CMD_FIELDS:
         die(f"{ctx} has unknown field(s): {', '.join(sorted(unknown))}")
 
-    if name in name_to_scope:
-        die(f"duplicate command '{name}' in scopes '{name_to_scope[name]}' and '{scope_spec.name}'")
-    name_to_scope[name] = scope_spec.name
+    if name in reg.name_to_scope:
+        die(f"duplicate command '{name}' in scopes '{reg.name_to_scope[name]}' and '{scope_spec.name}'")
+    reg.name_to_scope[name] = scope_spec.name
 
     slug = _check_ident(name, "command", RESERVED_CMD_SLUGS, ("flag_", "conflict_"))
-    if slug in slug_to_name:
-        die(f"command '{name}' collides with '{slug_to_name[slug]}' on C identifier chrome_cmd_{slug}")
-    slug_to_name[slug] = name
+    if slug in reg.slug_to_name:
+        die(f"command '{name}' collides with '{reg.slug_to_name[slug]}' on C identifier chrome_cmd_{slug}")
+    reg.slug_to_name[slug] = name
 
     label = _require_str(raw, "label", ctx)
     category = _optional_str(raw, "category", scope_spec.label, ctx)
@@ -654,20 +688,20 @@ def _parse_cmd(
     icon = _optional_str(raw, "icon", "nil", ctx)
     if not SNAKE_RE.match(icon) or icon == "len":
         die(f"{ctx}.icon '{icon}' must be a valid snake_case icon name")
-    if icon != "nil" and valid_icons is not None and icon not in valid_icons:
+    if icon != "nil" and reg.valid_icons is not None and icon not in reg.valid_icons:
         die(f"{ctx}.icon '{icon}' is not defined in res/icons/manifest.toml")
 
     sc, hint, hint_items, sc_raw = _parse_cmd_shortcut(
-        raw, kind, fixed, repeat, label, valid_icons, ctx
+        raw, kind, fixed, repeat, label, reg.valid_icons, ctx
     )
     if not sc.is_nil:
         sc_key = (scope_spec.name, sc.key, sc.mods)
-        if sc_key in seen_shortcuts:
+        if sc_key in reg.seen_shortcuts:
             die(
                 f"duplicate shortcut '{sc_raw}' in scope '{scope_spec.name}' "
-                f"for commands '{seen_shortcuts[sc_key]}' and '{name}'"
+                f"for commands '{reg.seen_shortcuts[sc_key]}' and '{name}'"
             )
-        seen_shortcuts[sc_key] = name
+        reg.seen_shortcuts[sc_key] = name
 
     return CmdSpec(
         name=name, slug=slug, label=label, category=category, scope=scope_spec.name,
@@ -677,33 +711,22 @@ def _parse_cmd(
 
 
 def parse_cmds(
-    raw_cmds: object, scopes_by_name: dict[str, ScopeSpec], valid_icons: set[str] | None
+    raw_cmds: object, scopes_by_name: dict[str, ScopeSpec], valid_icons: frozenset[str] | None
 ) -> list[CmdSpec]:
+    """Parse and validate all [cmds.<scope>] tables from the command manifest."""
     if not isinstance(raw_cmds, dict) or not raw_cmds:
         die("manifest must define non-empty [cmds.<scope>] tables")
 
+    reg = _CmdRegistry(valid_icons=valid_icons)
     cmds: list[CmdSpec] = []
-    name_to_scope: dict[str, str] = {}
-    slug_to_name: dict[str, str] = {}
-    seen_shortcuts: dict[tuple[str, str, int], str] = {}
-
     for scope_name, scope_cmds in raw_cmds.items():
         if scope_name not in scopes_by_name:
-            die(
-                f"cmds.{scope_name}: unknown scope "
-                "(quote dotted scopes like [cmds.\"area.square\"])"
-            )
+            die(f"cmds.{scope_name}: unknown scope (quote dotted scopes like [cmds.\"area.square\"])")
         if not isinstance(scope_cmds, dict):
             die(f"cmds.{scope_name} must be a table of commands")
-
         scope_spec = scopes_by_name[scope_name]
         for name, raw in scope_cmds.items():
-            cmds.append(
-                _parse_cmd(
-                    scope_spec, name, raw, valid_icons,
-                    name_to_scope, slug_to_name, seen_shortcuts,
-                )
-            )
+            cmds.append(_parse_cmd(scope_spec, name, raw, reg))
 
     if not cmds:
         die("manifest defines no commands")
@@ -711,6 +734,7 @@ def parse_cmds(
 
 
 def load_manifest(path: Path) -> tuple[list[ScopeSpec], list[CmdSpec]]:
+    """Load src/chrome/cmds.toml and cross-validate scopes, views, icons, and commands."""
     if not path.is_file():
         die(f"manifest not found: {path}")
 
@@ -720,8 +744,7 @@ def load_manifest(path: Path) -> tuple[list[ScopeSpec], list[CmdSpec]]:
     except tomllib.TOMLDecodeError as exc:
         die(f"failed to parse {path}: {exc}")
 
-    unknown_top = set(data.keys()) - {"scopes", "cmds"}
-    if unknown_top:
+    if unknown_top := set(data) - {"scopes", "cmds"}:
         die(f"{path}: unexpected top-level section(s): {', '.join(sorted(unknown_top))}")
 
     valid_views = load_valid_views()
@@ -731,19 +754,26 @@ def load_manifest(path: Path) -> tuple[list[ScopeSpec], list[CmdSpec]]:
     return scopes, cmds
 
 
+# -----------------------------------------------------------------------------
+# c code emission
+# -----------------------------------------------------------------------------
+
+# Character escape table used by c_str() when emitting C string literals.
+C_ESCAPES: dict[str, str] = {
+    "\\": "\\\\",
+    '"': '\\"',
+    "\n": "\\n",
+    "\r": "\\r",
+    "\t": "\\t",
+}
+
+
 def c_str(val: str) -> str:
+    """Format `val` as a double-quoted, escaped C string literal."""
     out = ['"']
     for ch in val:
-        if ch == "\\":
-            out.append("\\\\")
-        elif ch == '"':
-            out.append('\\"')
-        elif ch == "\n":
-            out.append("\\n")
-        elif ch == "\r":
-            out.append("\\r")
-        elif ch == "\t":
-            out.append("\\t")
+        if esc := C_ESCAPES.get(ch):
+            out.append(esc)
         elif ord(ch) < 32 or ord(ch) == 127:
             out.append(f"\\x{ord(ch):02x}")
         else:
@@ -753,10 +783,12 @@ def c_str(val: str) -> str:
 
 
 def c_str_lit(val: str) -> str:
+    """Wrap `val` in Locus's `str_lit("...")` C initializer macro."""
     return f"str_lit({c_str(val)})"
 
 
 def c_key(key: str) -> str:
+    """Format a normalized shortcut key as a C character literal or `ev_key_*` enumerator."""
     if len(key) > 1:
         return key
     if key == "\\":
@@ -767,17 +799,17 @@ def c_key(key: str) -> str:
 
 
 def c_mods(mods: int) -> str:
-    bits: list[str] = []
-    if mods & MOD_CTRL:
-        bits.append("ev_mods_ctrl")
-    if mods & MOD_ALT:
-        bits.append("ev_mods_alt")
-    if mods & MOD_SHIFT:
-        bits.append("ev_mods_shift")
+    """Format modifier bitmask `mods` as a bitwise OR of `ev_mods_*` flags (or `ev_mods_nil`)."""
+    bits = [
+        name
+        for bit, name in ((MOD_CTRL, "ev_mods_ctrl"), (MOD_ALT, "ev_mods_alt"), (MOD_SHIFT, "ev_mods_shift"))
+        if mods & bit
+    ]
     return " | ".join(bits) if bits else "ev_mods_nil"
 
 
 def c_flags(cmd: CmdSpec) -> str:
+    """Format command behavior flags as a bitwise OR of `ui_cmd_flag_*` (or `ui_cmd_flag_nil`)."""
     flags: list[str] = []
     if cmd.repeat:
         flags.append("ui_cmd_flag_repeat")
@@ -787,6 +819,7 @@ def c_flags(cmd: CmdSpec) -> str:
 
 
 def render_header(scopes: list[ScopeSpec], cmds: list[CmdSpec]) -> str:
+    """Render the full contents of generated src/chrome/cmd_db.h."""
     lines = [
         "/* cmd_db.h",
         "   Rémi Attab (remi.attab@gmail.com), 11 Dec 2026",
@@ -860,25 +893,9 @@ def render_header(scopes: list[ScopeSpec], cmds: list[CmdSpec]) -> str:
     return "\n".join(lines)
 
 
-def render_source(scopes: list[ScopeSpec], cmds: list[CmdSpec]) -> str:
-    scope_slugs = {s.name: s.slug for s in scopes}
-
-    lines = [
-        "/* cmd_db.c",
-        "   Rémi Attab (remi.attab@gmail.com), 11 Dec 2026",
-        "   FreeBSD-style copyright and disclaimer apply",
-        "*/",
-        "",
-        "// Generated by scripts/update-cmds.py from src/chrome/cmds.toml. Do not edit.",
-        "",
-        "",
-        "// -----------------------------------------------------------------------------",
-        "// builtins",
-        "// -----------------------------------------------------------------------------",
-        "",
-        "static const struct ui_scope_spec chrome_builtin_scopes[chrome_scope_builtin_len] = {",
-    ]
-
+def _render_scopes(scopes: list[ScopeSpec], scope_slugs: dict[str, str]) -> list[str]:
+    """Emit C initializers for `chrome_builtin_scopes` and `chrome_builtin_scope_views`."""
+    lines = ["static const struct ui_scope_spec chrome_builtin_scopes[chrome_scope_builtin_len] = {"]
     for s in scopes:
         parent_expr = f"chrome_scope_{scope_slugs[s.parent]}" if s.parent is not None else "chrome_scope_nil"
         lines += [
@@ -889,7 +906,6 @@ def render_source(scopes: list[ScopeSpec], cmds: list[CmdSpec]) -> str:
             f"        .parent = {parent_expr},",
             "    },",
         ]
-
     lines += [
         "};",
         "",
@@ -897,9 +913,13 @@ def render_source(scopes: list[ScopeSpec], cmds: list[CmdSpec]) -> str:
         *[f"    [chrome_scope_{s.slug}] = chrome_view_{s.view}," for s in scopes],
         "};",
         "",
-        "static const struct ui_cmd_spec chrome_builtin_cmds[chrome_cmd_builtin_len] = {",
     ]
+    return lines
 
+
+def _render_cmds(cmds: list[CmdSpec], scope_slugs: dict[str, str]) -> list[str]:
+    """Emit C initializers for the `chrome_builtin_cmds` table."""
+    lines = ["static const struct ui_cmd_spec chrome_builtin_cmds[chrome_cmd_builtin_len] = {"]
     for c in cmds:
         sc_expr = (
             "{ 0 }"
@@ -919,9 +939,12 @@ def render_source(scopes: list[ScopeSpec], cmds: list[CmdSpec]) -> str:
             f"        .shortcut = {sc_expr},",
             "    },",
         ]
-
     lines += ["};", ""]
+    return lines
 
+
+def _render_hints(cmds: list[CmdSpec]) -> list[str]:
+    """Emit flattened hint token, item, and per-command span tables."""
     all_toks: list[HintTok] = []
     all_items: list[tuple[int, int, str]] = []
     cmd_spans: list[tuple[str, int, int]] = []
@@ -935,7 +958,7 @@ def render_source(scopes: list[ScopeSpec], cmds: list[CmdSpec]) -> str:
             all_items.append((tok_off, len(item.toks), item.action))
         cmd_spans.append((c.slug, item_off, len(c.hint_items)))
 
-    lines += ["static const struct chrome_hint_tok chrome_builtin_hint_toks[] = {"]
+    lines = ["static const struct chrome_hint_tok chrome_builtin_hint_toks[] = {"]
     for tok in all_toks:
         fields = [f".kind = chrome_hint_tok_{tok.kind}"]
         if tok.icon != "nil":
@@ -952,10 +975,39 @@ def render_source(scopes: list[ScopeSpec], cmds: list[CmdSpec]) -> str:
     for slug, item_off, item_len in cmd_spans:
         lines.append(f"    [chrome_cmd_{slug}] = {{ .item_off = {item_off}, .item_len = {item_len} }},")
     lines += ["};", ""]
+    return lines
+
+
+def render_source(scopes: list[ScopeSpec], cmds: list[CmdSpec]) -> str:
+    """Render the full contents of generated src/chrome/cmd_db.c."""
+    scope_slugs = {s.name: s.slug for s in scopes}
+    lines = [
+        "/* cmd_db.c",
+        "   Rémi Attab (remi.attab@gmail.com), 11 Dec 2026",
+        "   FreeBSD-style copyright and disclaimer apply",
+        "*/",
+        "",
+        "// Generated by scripts/update-cmds.py from src/chrome/cmds.toml. Do not edit.",
+        "",
+        "",
+        "// -----------------------------------------------------------------------------",
+        "// builtins",
+        "// -----------------------------------------------------------------------------",
+        "",
+        *_render_scopes(scopes, scope_slugs),
+        *_render_cmds(cmds, scope_slugs),
+        *_render_hints(cmds),
+    ]
     return "\n".join(lines)
 
 
+# -----------------------------------------------------------------------------
+# cli
+# -----------------------------------------------------------------------------
+
+
 def _display_path(path: Path) -> str:
+    """Format `path` relative to ROOT when inside the repo, for concise diagnostics."""
     try:
         return path.resolve().relative_to(ROOT).as_posix()
     except ValueError:
@@ -963,6 +1015,7 @@ def _display_path(path: Path) -> str:
 
 
 def check_outputs(header: Path, source: Path, header_text: str, source_text: str) -> None:
+    """Verify existing generated C files match the rendered manifest without modifying disk."""
     stale: list[str] = []
     for path, expected in ((header, header_text), (source, source_text)):
         if not path.is_file():
@@ -974,7 +1027,8 @@ def check_outputs(header: Path, source: Path, header_text: str, source_text: str
         die(f"generated command tables are out of date ({', '.join(stale)}); run 'make cmds'")
 
 
-def main() -> None:
+def main() -> int:
+    """Parse CLI flags and either verify (`--check`) or atomically regenerate cmd_db.{h,c}."""
     parser = argparse.ArgumentParser(
         description="Generate built-in UX scope & command C tables from cmds.toml."
     )
@@ -994,17 +1048,18 @@ def main() -> None:
 
     if args.check:
         check_outputs(args.header, args.source, header_text, source_text)
-        return
+        return 0
 
     args.header.parent.mkdir(parents=True, exist_ok=True)
     args.source.parent.mkdir(parents=True, exist_ok=True)
-    args.header.write_text(header_text, encoding="utf-8")
-    args.source.write_text(source_text, encoding="utf-8")
+    _atomic_write_text(args.header, header_text)
+    _atomic_write_text(args.source, source_text)
     print(
         f"[cmds] generated {len(scopes)} scopes, {len(cmds)} cmds -> "
         f"{_display_path(args.header)}, {_display_path(args.source)}"
     )
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

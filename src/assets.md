@@ -117,8 +117,9 @@ texture LRU caches (depends on `common`, `utils`, and `engine`).
   (`assets_preview_max_px`) without disk caching; canvas textures
   (`assets_db_tex_get()`) keep native resolution up to `4096px`
   (`assets_canvas_max_px`) without disk caching, upload with kind-derived GL
-  wrap modes (`floor -> repeat/repeat`, `path`/`wall -> repeat/clamp`, others
-  `clamp/clamp`), and return any already-cached thumbnail with `.pending = true`
+  wrap modes (`floor -> repeat/repeat` on both canvas textures and thumbnails,
+  `path`/`wall -> repeat/clamp` on canvas textures, others `clamp/clamp`), and
+  return any already-cached thumbnail with `.pending = true`
   while decoding. `assets_db_thumb_cache_stats()` reports disk usage (`bytes`,
   `files`) under `<cache_dir>/thumbs`, and `assets_db_thumb_cache_clear()` stops
   decode workers, flushes queued/GPU thumbnails (preserving `previews` and

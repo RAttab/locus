@@ -16,10 +16,11 @@ lighting remain the visual focus.
   must communicate state, hierarchy, or affordance. If removing an element loses
   no information, cut it.
 - **No per-view style overrides**: Views reference shared presets and tokens in
-  `ui_st` ([`src/ui/ui_style.c`](../src/ui/ui_style.c)); never hardcode ad-hoc
-  RGBA literals for UI chrome in `src/{chrome,panels,editor}/` (map-canvas scene overlays such as
-  visibility polygons, light sources, and torch markers in `panels/light/light.c` are
-  scene artwork rather than UI chrome).
+  `ui_st` ([`src/ui/ui_style.c`](../src/ui/ui_style.c)), and editor canvas
+  renderers reference `editor_st` ([`src/editor/style.c`](../src/editor/style.c));
+  never hardcode ad-hoc RGBA literals or magic stroke widths in
+  `src/{chrome,panels,editor}/` (scene artwork such as lighting markers in
+  `panels/light/light.c` is outside UI chrome).
 - **Explicit units (Imperial / Metric, keep PPI)**: Every non-grid-cell physical
   or world measurement in UI controls displays explicit units following the
   global `Imperial`/`Metric` preference (`Preferences → General`), except image
@@ -37,7 +38,7 @@ All UI components and views must pass this audit before merging:
 | **Purple/aurora monoculture & glassmorphism** | No indigo/violet SaaS gradients, ambient radial glows, frosted blurs, or drop-shadow glow rings. Depth comes from stepped flat surfaces and `1px` borders. |
 | **Cardception & fingernail borders** | Never nest bordered cards inside cards or add decorative accent bars on card edges. Separate inspector sections with `ui_sep_section()` (`1px` hairline + `ui_st.sep.section_pad` vertical breathing room). |
 | **Icon & emoji clutter** | Never use Unicode emojis in UI copy. Do not attach decorative icons to every label or section heading—use icons only where they speed recognition (toolbars, menus, layer flags, file types). |
-| **Performative copy & context leakage** | Keep labels, tooltips, and status text literal and terse (`Cast shadows`, `Export PNG`). Never write marketing copy or leak implementation details (`GPU-accelerated`, `OpenGL 4.5`) into UI chrome. |
+| **Performative copy, jargon & cryptic abbreviations** | Keep labels, tooltips, and status text literal, plain, and self-explanatory (`Angle` not `Rot`, `Cast shadows`, `Export PNG`). Never write marketing copy, leak implementation details (`GPU-accelerated`, `OpenGL 4.5`), expose internal data-model jargon (`No linked border`), or manually repeat `(K)` shortcut suffixes on `.cmd`-bound tooltips. |
 | **Second-order "tasteful AI" tropes** | No warm oatmeal/paper themes, editorial serifs, or terracotta/sage indie-SaaS styling. |
 
 ## Color System (`ui_st.rgba`)
@@ -191,6 +192,29 @@ without visually competing with textures or lighting:
   Assets drawer border/banner, selected tile, and status-bar hints to warm amber
   (`pick.*`) so the two modes are unmistakable at a glance.
 
+### Editor Canvas Style Tokens (`editor_st`)
+
+Canvas-space fallbacks, gizmos, overlays, and selection washes live in the
+module-private `editor_st` singleton ([`src/editor/style.h`](../src/editor/style.h),
+[`src/editor/style.c`](../src/editor/style.c)), initialized from `ui_st` in
+`editor_register()`:
+
+- **Untextured fallback palette (`editor_st.untex`)**: neutral blue-slate fills
+  so untextured drafts remain legible over `bg.well` without clashing with
+  selection blue or warning amber:
+  `floor` (`#62728488`), `path` (`#8A95A5CC`), `scatter` (`#8A95A5CC`),
+  `wall` (`#C8CED8FF`), and `portal` (`#3B4252DC`).
+- **Translucent alpha tiers**:
+  - Wash fills: `editor_wash_subtle` (`20`), `editor_wash_base` (`34`),
+    `editor_wash_strong` (`56`).
+  - Secondary strokes & dark casings: `editor_alpha_dim` (`120`),
+    `editor_alpha_mid` (`160`), `editor_alpha_strong` (`190`),
+    `editor_alpha_casing` (`215`).
+- **Stroke width scale (DIP)**: `hairline` (`1.0`), `thin` (`1.2`), `base`
+  (`1.5`), `em` (`1.8`), `active` (`2.2`), and `heavy` (`2.8`), paired with
+  dark `bg.canvas` casings/halos on active curve centerlines, tangent arms,
+  vertices, handles, and fillets.
+
 ## Layout Rhythm, Form Alignment & Density Limits
 
 - **Container bounds & zero overflow**: Every button, chip, slider, dropdown,
@@ -206,8 +230,13 @@ without visually competing with textures or lighting:
   side). Never stack adjacent `1px` borders or nest bordered cards inside cards.
 - **Scrollbar clearance & empty states**: Scrollable lists, trees, and tile
   grids reserve `ui_scroll_track_w()` up front so scrollbars never overlap
-  trailing icons, badges, or values. Empty states use muted body copy (`fg.muted`)
-  with clear next-action phrasing (never blank black voids).
+  trailing icons, badges, or values, and cap dynamic list heights inside a
+  scrollable container with full-row click + hover highlight up to trailing
+  action buttons. Empty states use muted body copy (`fg.muted`) with clear
+  next-action phrasing (never blank black voids).
+- **Scale & multiplier sliders**: Any slider whose range spans `< 1.0` to
+  `> 1.0` (e.g., `0.1..8.0` texture/object scale) uses `.log = true` so values
+  below `1.0` are not cramped against the left edge.
 - **Modal & dialog footers**: Right-align primary CTAs (`primary.bg`) with
   `Cancel` immediately to their left; isolate destructive actions (`danger.*`)
   away from the primary button.
