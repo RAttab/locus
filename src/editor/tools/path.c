@@ -8,11 +8,15 @@
 // constants & tables
 // -----------------------------------------------------------------------------
 
-constexpr unit path_tool_lbl_w         = 56;
-constexpr uint64_t path_ckey_scale     = 0x50415402ULL;
-constexpr uint64_t path_ckey_tint      = 0x50415403ULL;
-constexpr uint64_t path_ckey_start_len = 0x50415404ULL;
-constexpr uint64_t path_ckey_end_len   = 0x50415405ULL;
+constexpr unit path_tool_lbl_w = 56;
+
+enum path_ckey : uint64_t
+{
+    path_ckey_scale = hist_ckey(session_ckey_ns_path, 1),
+    path_ckey_tint,
+    path_ckey_start_len,
+    path_ckey_end_len,
+};
 
 static const struct ui_dropdown_item path_join_items[] = {
     { .id = path_join_miter + 1U, .text = "Miter" },
@@ -96,10 +100,10 @@ static void path_tool_patch_struct(
 {
     switch (field)
     {
-    case path_field_scale:       { dst->scale = ui_slider_value(&pt->ui.scale); break; }
-    case path_field_flip:        { dst->flip = ui_checkbox_checked(&pt->ui.flip); break; }
-    case path_field_join:        { dst->join = (enum path_join) (ui_dropdown_selected(&pt->ui.join) - 1U); break; }
-    case path_field_tint:        { dst->tint = ui_color_value(&pt->ui.tint); break; }
+    case path_field_scale:       { dst->style.scale = ui_slider_value(&pt->ui.scale); break; }
+    case path_field_flip:        { dst->style.flip = ui_checkbox_checked(&pt->ui.flip); break; }
+    case path_field_join:        { dst->style.join = (enum path_join) (ui_dropdown_selected(&pt->ui.join) - 1U); break; }
+    case path_field_tint:        { dst->style.tint = ui_color_value(&pt->ui.tint); break; }
     case path_field_closed: {
         bool on = ui_checkbox_checked(&pt->ui.closed);
         if (dst->curve.pts.len >= 2) (void) map_curve_set_closed(&dst->curve, on);
@@ -112,12 +116,12 @@ static void path_tool_patch_struct(
         else dst->curve.catmull_rom = on;
         break;
     }
-    case path_field_start_style: { dst->ends.start.style = (enum path_end_style) (ui_dropdown_selected(&pt->ui.start.style) - 1U); break; }
-    case path_field_start_mode:  { dst->ends.start.mode = (enum path_taper_mode) (ui_dropdown_selected(&pt->ui.start.mode) - 1U); break; }
-    case path_field_start_len:   { dst->ends.start.len = ui_slider_value(&pt->ui.start.len); break; }
-    case path_field_end_style:   { dst->ends.end.style = (enum path_end_style) (ui_dropdown_selected(&pt->ui.end.style) - 1U); break; }
-    case path_field_end_mode:    { dst->ends.end.mode = (enum path_taper_mode) (ui_dropdown_selected(&pt->ui.end.mode) - 1U); break; }
-    case path_field_end_len:     { dst->ends.end.len = ui_slider_value(&pt->ui.end.len); break; }
+    case path_field_start_style: { dst->style.ends.start.style = (enum path_end_style) (ui_dropdown_selected(&pt->ui.start.style) - 1U); break; }
+    case path_field_start_mode:  { dst->style.ends.start.mode = (enum path_taper_mode) (ui_dropdown_selected(&pt->ui.start.mode) - 1U); break; }
+    case path_field_start_len:   { dst->style.ends.start.len = ui_slider_value(&pt->ui.start.len); break; }
+    case path_field_end_style:   { dst->style.ends.end.style = (enum path_end_style) (ui_dropdown_selected(&pt->ui.end.style) - 1U); break; }
+    case path_field_end_mode:    { dst->style.ends.end.mode = (enum path_taper_mode) (ui_dropdown_selected(&pt->ui.end.mode) - 1U); break; }
+    case path_field_end_len:     { dst->style.ends.end.len = ui_slider_value(&pt->ui.end.len); break; }
     }
 }
 
@@ -186,27 +190,27 @@ static void path_tool_apply_field(
 
 static void path_tool_sync_widgets(struct path_tool *pt, const struct map_path *src)
 {
-    ui_slider_set(&pt->ui.scale, locus_bound(src->scale, 0.1, 8.0));
-    ui_checkbox_set_checked(&pt->ui.flip, src->flip);
-    (void) ui_dropdown_select(&pt->ui.join, (uint64_t) src->join + 1U);
+    ui_slider_set(&pt->ui.scale, locus_bound(src->style.scale, 0.1, 8.0));
+    ui_checkbox_set_checked(&pt->ui.flip, src->style.flip);
+    (void) ui_dropdown_select(&pt->ui.join, (uint64_t) src->style.join + 1U);
     if (!ui_color_is_open(&pt->ui.tint))
-        ui_color_set(&pt->ui.tint, src->tint);
+        ui_color_set(&pt->ui.tint, src->style.tint);
     ui_checkbox_set_checked(&pt->ui.closed, src->curve.closed);
     ui_checkbox_set_checked(&pt->ui.catmull, src->curve.catmull_rom);
 
-    (void) ui_dropdown_select(&pt->ui.start.style, (uint64_t) src->ends.start.style + 1U);
-    (void) ui_dropdown_select(&pt->ui.start.mode, (uint64_t) src->ends.start.mode + 1U);
-    ui_slider_set(&pt->ui.start.len, locus_bound(src->ends.start.len, 0.0, 8.0));
-    (void) ui_dropdown_select(&pt->ui.end.style, (uint64_t) src->ends.end.style + 1U);
-    (void) ui_dropdown_select(&pt->ui.end.mode, (uint64_t) src->ends.end.mode + 1U);
-    ui_slider_set(&pt->ui.end.len, locus_bound(src->ends.end.len, 0.0, 8.0));
+    (void) ui_dropdown_select(&pt->ui.start.style, (uint64_t) src->style.ends.start.style + 1U);
+    (void) ui_dropdown_select(&pt->ui.start.mode, (uint64_t) src->style.ends.start.mode + 1U);
+    ui_slider_set(&pt->ui.start.len, locus_bound(src->style.ends.start.len, 0.0, 8.0));
+    (void) ui_dropdown_select(&pt->ui.end.style, (uint64_t) src->style.ends.end.style + 1U);
+    (void) ui_dropdown_select(&pt->ui.end.mode, (uint64_t) src->style.ends.end.mode + 1U);
+    ui_slider_set(&pt->ui.end.len, locus_bound(src->style.ends.end.len, 0.0, 8.0));
 
-    bool s_on = (src->ends.start.style != path_end_none);
-    bool e_on = (src->ends.end.style != path_end_none);
+    bool s_on = (src->style.ends.start.style != path_end_none);
+    bool e_on = (src->style.ends.end.style != path_end_none);
     ui_node_visible(&pt->layout, pt->nodes.start.mode, s_on);
-    ui_node_visible(&pt->layout, pt->nodes.start.len, s_on && src->ends.start.mode == path_taper_len);
+    ui_node_visible(&pt->layout, pt->nodes.start.len, s_on && src->style.ends.start.mode == path_taper_len);
     ui_node_visible(&pt->layout, pt->nodes.end.mode, e_on);
-    ui_node_visible(&pt->layout, pt->nodes.end.len, e_on && src->ends.end.mode == path_taper_len);
+    ui_node_visible(&pt->layout, pt->nodes.end.len, e_on && src->style.ends.end.mode == path_taper_len);
     ui_layout_tree_dirty(&pt->layout);
 }
 
@@ -218,7 +222,7 @@ static void path_tool_sync(void *ctx, uint32_t dirty)
     if (!pt->inspect.active && (dirty & (session_topic_assets | session_topic_selection))) {
         if (editor_poll_tool_asset(
                 session_tool_path, asset_kind_path,
-                &pt->last_asset_sel, &pt->defaults.asset, nullptr) &&
+                &pt->last_asset_sel, &pt->defaults.style.asset, nullptr) &&
             pt->curve.mode == editor_curve_edit)
         {
             editor_curve_clear(&pt->curve);
@@ -240,7 +244,7 @@ static void path_tool_sync(void *ctx, uint32_t dirty)
     editor_asset_slot_sync(
             &pt->ui.asset, "Path",
             pt->inspect.active, pt->inspect.ids.v, pt->inspect.ids.len,
-            &pt->defaults.asset);
+            &pt->defaults.style.asset);
     bool locked = pt->inspect.active && !editor_any_unlocked(m, pt->inspect.ids.v, pt->inspect.ids.len);
     bool ends_off = locked || src->curve.closed;
     ui_widget_disabled(&pt->ui.scale, locked);
@@ -455,9 +459,9 @@ static void *path_tool_init(enum session_tool)
         .ui = {
             .asset = chrome_asset_slot(.kind = asset_kind_path, .id = "asset", .tooltip = "Select or audition path texture"),
             .limit = ui_label(.str = ui_str_buf_new(48), .icon = icon_warn, .variant = ui_label_warn, .id = "limit"),
-            .scale = ui_slider(.value = def.scale, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .unit = "x", .id = "scale"),
-            .join = ui_dropdown(.items = path_join_items, .len = array_len(path_join_items), .selected = def.join + 1U, .id = "join"),
-            .tint = ui_color(.value = def.tint, .alpha = true, .show_hex = true, .id = "tint"),
+            .scale = ui_slider(.value = def.style.scale, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .log = true, .unit = "x", .id = "scale"),
+            .join = ui_dropdown(.items = path_join_items, .len = array_len(path_join_items), .selected = def.style.join + 1U, .id = "join"),
+            .tint = ui_color(.value = def.style.tint, .alpha = true, .show_hex = true, .id = "tint"),
             .flip = ui_checkbox(
                     .text = "Flip", .id = "flip",
                     .tooltip = "Flip path texture across centerline",
@@ -591,9 +595,9 @@ static void path_tool_debug_dump(const void *raw, struct strbuf *out)
             mode_names[pt->curve.mode <= editor_curve_edit ? pt->curve.mode : 0],
             (unsigned long long) pt->curve.entity_id, (int) pt->inspect.active,
             pt->curve.draft.pts.len, (int) pt->curve.draft.closed,
-            (int) pt->curve.draft.catmull_rom, d->scale, (int) d->flip,
-            join_names[d->join <= path_join_round ? d->join : 0],
-            strbuf_cstr(&d->asset.uri), d->asset.w, d->asset.h);
+            (int) pt->curve.draft.catmull_rom, d->style.scale, (int) d->style.flip,
+            join_names[d->style.join <= path_join_round ? d->style.join : 0],
+            strbuf_cstr(&d->style.asset.uri), d->style.asset.w, d->style.asset.h);
     for (size_t i = 0; i < pt->curve.draft.pts.len; ++i) {
         const struct map_curve_pt *p = &pt->curve.draft.pts.v[i];
         strbuf_fmt(out, "  draft_v[%zu]=(%.4f, %.4f) fillet=%.4f smooth=%d\n",

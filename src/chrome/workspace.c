@@ -44,6 +44,7 @@ static struct
     bool restore_tool_drawer;
     bool picking;
     bool curve_edit;
+    struct { bool pick, bool_mode, inspect; } area;
     struct
     {
         struct strbuf cache;
@@ -70,8 +71,18 @@ static void chrome_workspace_sync_scopes(void)
     ui_scope_set_mode(session_ruler()
             ? chrome_scope_editor_ruler
             : chrome_workspace_tools[session_tool()].scope);
-    if (!session_ruler() && chrome_ws.curve_edit)
+    if (!session_ruler() && (chrome_ws.area.bool_mode || chrome_ws.area.inspect) &&
+        !chrome_ws.area.pick && !session_pick_active())
+    {
+        ui_scope_push(chrome_scope_editor_area);
+    }
+    if (!session_ruler() && chrome_ws.curve_edit && !chrome_ws.area.pick &&
+        !chrome_ws.area.bool_mode && !session_pick_active())
+    {
         ui_scope_push(chrome_scope_editor_curve_edit);
+    }
+    if (!session_ruler() && chrome_ws.area.pick)
+        ui_scope_push(chrome_scope_editor_area_pick);
     if (session_pick_active()) ui_scope_push(chrome_scope_editor_pick);
 }
 
@@ -144,6 +155,7 @@ void chrome_workspace_reset(void)
     chrome_ws.picking = false;
     chrome_ws.curve_edit = false;
     session_pick_cancel();
+    chrome_workspace_clear_area_modes();
     chrome_workspace_sync_title();
 }
 
@@ -177,6 +189,7 @@ void chrome_workspace_set_tool(enum session_tool tool, bool from_rail_click)
     assert(tool < session_tool_len);
 
     enum session_tool prev = session_tool();
+    if (prev != tool) chrome_ws.area.pick = false;
     session_set_tool(tool);
 
     if (from_rail_click && chrome_view_exists(chrome_view_tool)) {
@@ -204,6 +217,58 @@ void chrome_workspace_set_curve_edit(bool active)
     chrome_ws.curve_edit = active;
     chrome_workspace_sync_scopes();
     engine_redraw();
+}
+
+bool chrome_workspace_area_pick(void)
+{
+    return chrome_ws.area.pick;
+}
+
+void chrome_workspace_set_area_pick(bool active)
+{
+    if (active) session_pick_cancel();
+    if (chrome_ws.area.pick == active && (!active || !chrome_ws.area.bool_mode)) return;
+    chrome_ws.area.pick = active;
+    if (active) chrome_ws.area.bool_mode = false;
+    chrome_workspace_sync_scopes();
+    engine_redraw();
+}
+
+bool chrome_workspace_area_bool(void)
+{
+    return chrome_ws.area.bool_mode;
+}
+
+void chrome_workspace_set_area_bool(bool active)
+{
+    if (active) session_pick_cancel();
+    if (chrome_ws.area.bool_mode == active && (!active || !chrome_ws.area.pick)) return;
+    chrome_ws.area.bool_mode = active;
+    if (active) chrome_ws.area.pick = false;
+    chrome_workspace_sync_scopes();
+    engine_redraw();
+}
+
+bool chrome_workspace_area_inspect(void)
+{
+    return chrome_ws.area.inspect;
+}
+
+void chrome_workspace_set_area_inspect(bool active)
+{
+    if (chrome_ws.area.inspect == active) return;
+    chrome_ws.area.inspect = active;
+    chrome_workspace_sync_scopes();
+}
+
+void chrome_workspace_clear_area_modes(void)
+{
+    bool had_visual = chrome_ws.area.pick || chrome_ws.area.bool_mode;
+    chrome_ws.area.pick = false;
+    chrome_ws.area.bool_mode = false;
+    chrome_ws.area.inspect = false;
+    chrome_workspace_sync_scopes();
+    if (had_visual) engine_redraw();
 }
 
 void chrome_workspace_toggle_left(enum chrome_view drawer_view)
@@ -275,6 +340,26 @@ void chrome_workspace_begin_entity_pick(
         chrome_workspace_sync_assets();
 }
 
+bool chrome_workspace_begin_area_op_pick(map_id op_id, enum asset_kind kind)
+{
+    bool was_picking = chrome_workspace_prepare_pick();
+    if (!session_pick_begin_area_op(op_id, kind)) return false;
+    chrome_workspace_set_area_pick(false);
+    chrome_workspace_set_area_bool(false);
+    if (was_picking) chrome_workspace_sync_assets();
+    return true;
+}
+
+bool chrome_workspace_begin_scatter_palette_pick(map_id op_id)
+{
+    bool was_picking = chrome_workspace_prepare_pick();
+    if (!session_pick_begin_scatter_palette(op_id)) return false;
+    chrome_workspace_set_area_pick(false);
+    chrome_workspace_set_area_bool(false);
+    if (was_picking) chrome_workspace_sync_assets();
+    return true;
+}
+
 
 // -----------------------------------------------------------------------------
 // synchronous slot & session change handlers
@@ -310,8 +395,11 @@ void chrome_workspace_on_slot_change(
         if (old_view == chrome_view_editor) {
             chrome_ws.curve_edit = false;
             session_pick_cancel();
+            chrome_workspace_clear_area_modes();
         }
-        chrome_workspace_sync_scopes();
+        else {
+            chrome_workspace_sync_scopes();
+        }
         if (new_view == chrome_view_editor) {
             chrome_workspace_sync_title();
             if (old_view != chrome_view_nil) chrome_workspace_sync_assets();
@@ -327,8 +415,13 @@ void chrome_workspace_on_session_change(uint32_t topics)
     if (topics & title_mask)
         chrome_workspace_sync_title();
 
-    if (topics & (session_topic_tool | session_topic_pick | session_topic_viewport)) {
-        if (topics & session_topic_tool) chrome_ws.curve_edit = false;
+    if (topics & (session_topic_tool | session_topic_levels |
+                  session_topic_pick | session_topic_viewport))
+    {
+        if (topics & (session_topic_tool | session_topic_levels)) {
+            chrome_ws.curve_edit = false;
+            chrome_workspace_clear_area_modes();
+        }
         bool now_picking = session_pick_active();
         bool pick_changed = (now_picking != chrome_ws.picking);
         chrome_ws.picking = now_picking;

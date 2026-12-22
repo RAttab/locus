@@ -514,7 +514,6 @@ static struct render_tex_alloc_opts cache_upload_opts(
     if (tier == cache_tier_preview) return (struct render_tex_alloc_opts) {0};
     switch (kind) {
     case asset_kind_floor:
-        if (tier != cache_tier_canvas) return (struct render_tex_alloc_opts) {0};
         return (struct render_tex_alloc_opts) {
             .wrap_x = render_wrap_repeat,
             .wrap_y = render_wrap_repeat,

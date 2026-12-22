@@ -27,7 +27,8 @@ Read only what your task requires:
 - **Build & dependencies**: [`docs/build.md`](docs/build.md) — Make targets,
   system libs (`glfw3`, `opengl`, `egl`, `freetype2`, `libpng`, `libwebp`,
   `libturbojpeg`), and C23 `#embed` asset baking.
-- **C & Make conventions**: [`docs/style.md`](docs/style.md) — Naming, bracing,
+- **Code style conventions**: [`docs/style.md`](docs/style.md) — C23, GLSL,
+  Makefile, and Python (`scripts/*.py`) conventions, naming, bracing,
   allocator/container idioms, and recommended C23/GCC extensions.
 - **Visual language**: [`docs/visual.md`](docs/visual.md) — Dark drafting-table
   palette, typography, spacing/radii, interaction states, and LLM UI anti-patterns.
@@ -92,7 +93,9 @@ make fuzz-list              # List fuzz cases across TEST modules
 make afl-build              # Build AFL++ instrumented test binaries (afl-gcc-fast)
 make afl-<mod> CASE=<case>  # Launch afl-fuzz campaign for a fuzz case
 make analyze                # Run gcc -fanalyzer -fsyntax-only across src/ and test/
-make check                  # Full pre-review gate: cmds-check, all, san, valgrind, and analyze
+make check                  # Full pre-review gate: cmds-check, style-check, all, san, valgrind, and analyze
+make style-check            # Run hard docs/style.md checks across src/ (scripts/check-style.py --hard)
+make style-audit            # Audit changed/new src/ files for struct_grouping, out_params, and hard style rules
 make TEST="<mods>" check    # Scoped check for small/localized changes (skips untouched suites)
 make shaders                # Validate GLSL 450 shaders with glslang
 make icons-fetch            # Fetch pinned upstream icon packs into res/icons/upstream/
@@ -101,7 +104,7 @@ make cmds                   # Regenerate src/chrome/cmd_db.{h,c} from src/chrome
 make visual                 # Run delta-checked headless visual review + HTML gallery
 make visual-assets          # Generate synthetic SVG test asset packs in build/visual/assets/
 make clean                  # Wipe and recreate build/
-./scripts/check-docs.sh     # Verify all relative Markdown links in docs & skills
+./scripts/check-docs.py     # Verify all relative Markdown links in docs & skills
 ```
 
 ## Critical Invariants
@@ -210,3 +213,7 @@ make clean                  # Wipe and recreate build/
 - **Surgical cleanup of `debug/` artifacts**: When cleaning up `debug/`
   screenshots or `F12` dumps after investigating an issue, delete only the exact
   filenames you actually inspected and processed—never wildcard-wipe `debug/*`.
+- **Automatic cleanup of core dumps (`core`, `core.*`, `vgcore.*`)**: Always
+  remove any `core`, `core.*`, and `vgcore.*` files produced by crashes,
+  Valgrind aborts/timeouts, or fuzzing runs once you finish inspecting or
+  resolving them—never leave core dumps behind in the workspace.

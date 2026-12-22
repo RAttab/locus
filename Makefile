@@ -91,7 +91,11 @@ VALGRIND_FLAGS := $(VALGRIND_FLAGS) --track-origins=yes
 VALGRIND_FLAGS := $(VALGRIND_FLAGS) --trace-children=yes
 VALGRIND_FLAGS := $(VALGRIND_FLAGS) --error-exitcode=1
 VALGRIND_FLAGS := $(VALGRIND_FLAGS) --suppressions=locus.supp
-VALGRIND_TEST_ARGS ?= --timeout 30000
+VALGRIND_TEST_ARGS ?= --timeout 90000
+
+VG_LD_SO := /usr/lib/ld-linux-x86-64.so.2
+VG_DEBUGINFO := $(PREFIX)/vg/debuginfo
+VG_LD_DEBUG := $(VG_DEBUGINFO)/usr/lib/ld-linux-x86-64.so.2.debug
 
 OBJECTS_LOCUS := common utils geom map assets session ui chrome panels editor engine
 OBJECTS_NO_ENGINE := common utils geom
@@ -165,6 +169,16 @@ cmds:
 cmds-check:
 	@echo -e "\e[32m[cmds]\e[0m check"
 	@python3 scripts/update-cmds.py --check
+
+.PHONY: style-check
+style-check:
+	@echo -e "\e[32m[style]\e[0m check"
+	@python3 scripts/check-style.py --hard
+
+.PHONY: style-audit
+style-audit:
+	@echo -e "\e[32m[style]\e[0m audit"
+	@python3 scripts/check-style.py --changed
 
 
 # -----------------------------------------------------------------------------
@@ -255,14 +269,36 @@ test: $(foreach test,$(TEST),test-$(test))
 # valgrind
 # -----------------------------------------------------------------------------
 
-valgrind-%: $(PREFIX)/vg/test/%
+# Cache only ld.so debuginfo (required by Valgrind on stripped-glibc distros like
+# Arch) so Valgrind can run with --enable-debuginfod=no and skip downloading or
+# parsing huge Mesa/LLVM DWARF files on every headless EGL test.
+$(VG_DEBUGINFO)/.ready: $(wildcard $(VG_LD_SO))
+	@mkdir -p $(VG_DEBUGINFO)/usr/lib
+	@rm -f $(VG_LD_DEBUG)
+	@if command -v debuginfod-find >/dev/null 2>&1; then \
+		dbg=$$(debuginfod-find debuginfo $(VG_LD_SO) 2>/dev/null || true); \
+		if [ -n "$$dbg" ] && [ -f "$$dbg" ]; then \
+			ln -sf "$$dbg" $(VG_LD_DEBUG); \
+		fi; \
+	fi
+	@touch $@
+
+valgrind-%: $(PREFIX)/vg/test/% $(VG_DEBUGINFO)/.ready
 	@echo -e "\e[32m[test]\e[0m $@"
-	@valgrind $(VALGRIND_FLAGS) $< $(VALGRIND_TEST_ARGS) $(TEST_ARGS)
+	@vg_dbg=""; \
+	if [ -f $(VG_LD_DEBUG) ]; then \
+		vg_dbg="--enable-debuginfod=no --extra-debuginfo-path=$(VG_DEBUGINFO)"; \
+	fi; \
+	valgrind $$vg_dbg $(VALGRIND_FLAGS) $< $(VALGRIND_TEST_ARGS) $(TEST_ARGS)
 
 .PHONY: valgrind-run
-valgrind-run: $(PREFIX)/vg/locus
+valgrind-run: $(PREFIX)/vg/locus $(VG_DEBUGINFO)/.ready
 	@echo -e "\e[32m[run]\e[0m $@"
-	@valgrind $(VALGRIND_FLAGS) $(PREFIX)/vg/locus
+	@vg_dbg=""; \
+	if [ -f $(VG_LD_DEBUG) ]; then \
+		vg_dbg="--enable-debuginfod=no --extra-debuginfo-path=$(VG_DEBUGINFO)"; \
+	fi; \
+	valgrind $$vg_dbg $(VALGRIND_FLAGS) $(PREFIX)/vg/locus
 
 .PHONY: valgrind
 valgrind: $(foreach test,$(TEST),valgrind-$(test))
@@ -358,7 +394,7 @@ $(PREFIX)/analyze/%.ok: %.c
 analyze: $(ANALYZE_STAMPS)
 
 .PHONY: check
-check: cmds-check all san valgrind analyze
+check: cmds-check style-check all san valgrind analyze
 
 
 # -----------------------------------------------------------------------------

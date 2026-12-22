@@ -84,15 +84,135 @@ static void chrome_debug_dump_mesh(struct strbuf *out, const struct mesh *mesh)
             bb.x0, bb.y0, bb.x1, bb.y1);
 }
 
+static const char *const chrome_dump_join_names[]   = { "miter", "bevel", "round" };
+static const char *const chrome_dump_end_names[]    = { "none", "fade", "triangle" };
+static const char *const chrome_dump_taper_names[]  = { "len", "last_seg" };
+static const char *const chrome_dump_wlight_names[] = { "opaque", "translucent", "none" };
+static const char *const chrome_dump_wh_names[]     = { "infinite", "layer" };
+
+static void chrome_debug_dump_wall_style(
+        struct strbuf *out, const struct map_wall_style *ws, struct strbuf *hex)
+{
+    rgba_fmt_hex(ws->tint, hex);
+    strbuf_fmt(out,
+            " ml=%.2f flip=%d caps=%d join=%s height=%s light=%s tint=%s"
+            " asset=\"%s\" (%ux%u) end_cap=\"%s\" (%ux%u)\n",
+            ws->miter_limit, (int) ws->flip, (int) ws->end_cap.enabled,
+            chrome_dump_join_names[ws->join <= path_join_round ? ws->join : 0],
+            chrome_dump_wh_names[ws->light.height <= map_wall_height_layer ? ws->light.height : 0],
+            chrome_dump_wlight_names[ws->light.mode <= map_wall_light_none ? ws->light.mode : 0],
+            strbuf_cstr(hex),
+            strbuf_cstr(&ws->asset.uri), ws->asset.w, ws->asset.h,
+            strbuf_cstr(&ws->end_cap.asset.uri),
+            ws->end_cap.asset.w, ws->end_cap.asset.h);
+}
+
+static void chrome_debug_dump_path_style(
+        struct strbuf *out, const struct map_path_style *ps, struct strbuf *hex)
+{
+    rgba_fmt_hex(ps->tint, hex);
+    strbuf_fmt(out,
+            " ml=%.2f flip=%d join=%s tint=%s"
+            " start=(%s,%s,%.2f) end=(%s,%s,%.2f) asset=\"%s\" (%ux%u)\n",
+            ps->miter_limit, (int) ps->flip,
+            chrome_dump_join_names[ps->join <= path_join_round ? ps->join : 0],
+            strbuf_cstr(hex),
+            chrome_dump_end_names[ps->ends.start.style <= path_end_triangle ? ps->ends.start.style : 0],
+            chrome_dump_taper_names[ps->ends.start.mode <= path_taper_last_seg ? ps->ends.start.mode : 0],
+            ps->ends.start.len,
+            chrome_dump_end_names[ps->ends.end.style <= path_end_triangle ? ps->ends.end.style : 0],
+            chrome_dump_taper_names[ps->ends.end.mode <= path_taper_last_seg ? ps->ends.end.mode : 0],
+            ps->ends.end.len,
+            strbuf_cstr(&ps->asset.uri), ps->asset.w, ps->asset.h);
+}
+
+static void chrome_debug_dump_area_op(
+        struct strbuf *out, const struct map_area_op *op, struct strbuf *hex)
+{
+    static const char *const op_names[] = { "floor", "wall", "path", "scatter" };
+
+    strbuf_fmt(out,
+            "  op id=0x%llx kind=%s layer=0x%llx name=\"%s\" target=%s",
+            (unsigned long long) op->id,
+            op_names[op->kind < array_len(op_names) ? op->kind : 0],
+            (unsigned long long) op->layer_id,
+            strbuf_cstr(&op->name),
+            op->target.mode == map_area_target_pick ? "pick" : "all");
+    if (op->target.mode == map_area_target_pick) {
+        strbuf_append(out, str_lit("["));
+        for (size_t i = 0; i < op->target.ring_ids.len; ++i)
+            strbuf_fmt(out, "%s%u", i ? "," : "", op->target.ring_ids.v[i]);
+        strbuf_append(out, str_lit("]"));
+    }
+
+    switch (op->kind)
+    {
+    case map_area_op_floor: {
+        rgba_fmt_hex(op->floor.tint, hex);
+        strbuf_fmt(out,
+                " scale=%.3f rot=%.3f tint=%s asset=\"%s\" (%ux%u)"
+                " border=(on=%d flip=%d scale=%.3f asset=\"%s\" (%ux%u))\n",
+                op->floor.scale, op->floor.rotation, strbuf_cstr(hex),
+                strbuf_cstr(&op->floor.asset.uri), op->floor.asset.w, op->floor.asset.h,
+                (int) op->floor.border.enabled, (int) op->floor.border.flip,
+                op->floor.border.scale, strbuf_cstr(&op->floor.border.asset.uri),
+                op->floor.border.asset.w, op->floor.border.asset.h);
+        break;
+    }
+    case map_area_op_wall: {
+        strbuf_fmt(out, " scale=%.3f", op->wall.scale);
+        chrome_debug_dump_wall_style(out, &op->wall, hex);
+        break;
+    }
+    case map_area_op_path: {
+        strbuf_fmt(out, " scale=%.3f", op->path.scale);
+        chrome_debug_dump_path_style(out, &op->path, hex);
+        break;
+    }
+    case map_area_op_scatter: {
+        rgba_fmt_hex(op->scatter.tint, hex);
+        strbuf_fmt(out,
+                " seed=0x%llx density=%.3f spread=%.3f margin=%.3f contain=%d"
+                " scale=(%.2f..%.2f) rot=(%.2f..%.2f) flip=(%d,%d) tint=%s palette=%zu\n",
+                (unsigned long long) op->scatter.seed, op->scatter.density,
+                op->scatter.spread, op->scatter.margin, (int) op->scatter.contain,
+                op->scatter.scale.min, op->scatter.scale.max,
+                op->scatter.rot.min, op->scatter.rot.max,
+                (int) op->scatter.flip.h, (int) op->scatter.flip.v,
+                strbuf_cstr(hex), op->scatter.palette.len);
+        for (size_t i = 0; i < op->scatter.palette.len; ++i) {
+            const struct map_scatter_entry *pe = &op->scatter.palette.v[i];
+            strbuf_fmt(out, "    pal[%zu] w=%.3f asset=\"%s\" (%ux%u)\n",
+                    i, pe->weight, strbuf_cstr(&pe->asset.uri), pe->asset.w, pe->asset.h);
+        }
+        break;
+    }
+    default: { strbuf_append(out, str_lit("\n")); break; }
+    }
+}
+
+static void chrome_debug_dump_areas(
+        struct strbuf *out, const struct map_level *lvl, struct strbuf *hex)
+{
+    for (size_t i = 0; i < lvl->areas.len; ++i) {
+        const struct map_area *a = &lvl->areas.v[i];
+        strbuf_fmt(out,
+                "area id=0x%llx name=\"%s\" origin=(%.4f,%.4f) roofed=%d rings=%zu ops=%zu\n",
+                (unsigned long long) a->id, strbuf_cstr(&a->name),
+                a->origin.x, a->origin.y, (int) a->roofed, a->rings.len, a->ops.len);
+        for (size_t ri = 0; ri < a->rings.len; ++ri) {
+            strbuf_fmt(out, "  ring id=%u\n", a->rings.v[ri].id);
+            chrome_debug_dump_curve(out, &a->rings.v[ri].curve);
+        }
+        for (size_t oi = 0; oi < a->ops.len; ++oi)
+            chrome_debug_dump_area_op(out, &a->ops.v[oi], hex);
+    }
+}
+
 static void chrome_debug_dump_entities(
         struct strbuf *out, const struct map *m, const struct map_level *lvl)
 {
-    static const char *join_names[]   = { "miter", "bevel", "round" };
-    static const char *end_names[]    = { "none", "fade", "triangle" };
-    static const char *taper_names[]  = { "len", "last_seg" };
-    static const char *plight_names[] = { "closed", "open", "window" };
-    static const char *wlight_names[] = { "opaque", "translucent", "none" };
-    static const char *wh_names[]     = { "infinite", "layer" };
+    static const char *const plight_names[] = { "closed", "open", "window" };
 
     locus_cleanup(mesh_free) struct mesh mesh = {0};
     locus_cleanup(arr_cleanup) map_wall_cap_arr caps = {0};
@@ -102,24 +222,11 @@ static void chrome_debug_dump_entities(
     for (size_t i = 0; i < lvl->paths.len; ++i) {
         const struct map_path *p = &lvl->paths.v[i];
         double pw = map_path_width(p);
-        double tl = map_asset_tile_len(&p->asset, pw, p->scale);
-        rgba_fmt_hex(p->tint, &hex);
-        strbuf_fmt(out,
-                "path id=0x%llx layer=0x%llx scale=%.3f w=%.4f tile_len=%.4f ml=%.2f "
-                "flip=%d join=%s tint=%s "
-                "start=(%s,%s,%.2f) end=(%s,%s,%.2f) asset=\"%s\" (%ux%u)\n",
+        double tl = map_asset_tile_len(&p->style.asset, pw, p->style.scale);
+        strbuf_fmt(out, "path id=0x%llx layer=0x%llx scale=%.3f w=%.4f tile_len=%.4f",
                 (unsigned long long) p->id, (unsigned long long) p->layer_id,
-                p->scale, pw, tl, p->miter_limit,
-                (int) p->flip,
-                join_names[p->join <= path_join_round ? p->join : 0],
-                strbuf_cstr(&hex),
-                end_names[p->ends.start.style <= path_end_triangle ? p->ends.start.style : 0],
-                taper_names[p->ends.start.mode <= path_taper_last_seg ? p->ends.start.mode : 0],
-                p->ends.start.len,
-                end_names[p->ends.end.style <= path_end_triangle ? p->ends.end.style : 0],
-                taper_names[p->ends.end.mode <= path_taper_last_seg ? p->ends.end.mode : 0],
-                p->ends.end.len,
-                strbuf_cstr(&p->asset.uri), p->asset.w, p->asset.h);
+                p->style.scale, pw, tl);
+        chrome_debug_dump_path_style(out, &p->style, &hex);
         chrome_debug_dump_curve(out, &p->curve);
         mesh_clear(&mesh);
         if (map_path_build_mesh(p, 0.02, &mesh, nullptr))
@@ -129,21 +236,11 @@ static void chrome_debug_dump_entities(
     for (size_t i = 0; i < lvl->walls.len; ++i) {
         const struct map_wall *w = &lvl->walls.v[i];
         double wt = map_wall_thickness(w);
-        double tl = map_asset_tile_len(&w->asset, wt, w->scale);
-        rgba_fmt_hex(w->tint, &hex);
-        strbuf_fmt(out,
-                "wall id=0x%llx layer=0x%llx scale=%.3f thick=%.4f tile_len=%.4f ml=%.2f "
-                "flip=%d caps=%d join=%s height=%s light=%s tint=%s "
-                "asset=\"%s\" (%ux%u) end_cap=\"%s\" (%ux%u)\n",
+        double tl = map_asset_tile_len(&w->style.asset, wt, w->style.scale);
+        strbuf_fmt(out, "wall id=0x%llx layer=0x%llx scale=%.3f thick=%.4f tile_len=%.4f",
                 (unsigned long long) w->id, (unsigned long long) w->layer_id,
-                w->scale, wt, tl, w->miter_limit,
-                (int) w->flip, (int) w->end_cap.enabled,
-                join_names[w->join <= path_join_round ? w->join : 0],
-                wh_names[w->light.height <= map_wall_height_layer ? w->light.height : 0],
-                wlight_names[w->light.mode <= map_wall_light_none ? w->light.mode : 0],
-                strbuf_cstr(&hex),
-                strbuf_cstr(&w->asset.uri), w->asset.w, w->asset.h,
-                strbuf_cstr(&w->end_cap.asset.uri), w->end_cap.asset.w, w->end_cap.asset.h);
+                w->style.scale, wt, tl);
+        chrome_debug_dump_wall_style(out, &w->style, &hex);
         chrome_debug_dump_curve(out, &w->curve);
 
         arr_clear(&hosted);
@@ -168,16 +265,19 @@ static void chrome_debug_dump_entities(
     for (size_t i = 0; i < lvl->portals.len; ++i) {
         const struct map_portal *ptl = &lvl->portals.v[i];
         strbuf_fmt(out,
-                "portal id=0x%llx layer=0x%llx host=0x%llx seg=(%u,%.4f) "
+                "portal id=0x%llx layer=0x%llx host=0x%llx ring=%u seg=(%u,%.4f) "
                 "pos=(%.4f,%.4f) angle=%.4f scale=%.3f w=%.4f flip=%d cut=%d cut_s=%.3f "
                 "off=%.3f light=%s asset=\"%s\" (%ux%u)\n",
                 (unsigned long long) ptl->id, (unsigned long long) ptl->layer_id,
-                (unsigned long long) ptl->host.id, ptl->host.seg_ix, ptl->host.seg_t,
+                (unsigned long long) ptl->host.id, ptl->host.ring,
+                ptl->host.seg_ix, ptl->host.seg_t,
                 ptl->pos.x, ptl->pos.y, ptl->angle, ptl->scale, map_portal_width(ptl),
                 (int) ptl->flipped, (int) ptl->cut.enabled, ptl->cut.scale, ptl->host.offset,
                 plight_names[ptl->light.state <= map_portal_window ? ptl->light.state : 0],
                 strbuf_cstr(&ptl->asset.uri), ptl->asset.w, ptl->asset.h);
     }
+
+    chrome_debug_dump_areas(out, lvl, &hex);
 }
 
 
@@ -301,12 +401,12 @@ static void chrome_workspace_debug_dump(void)
     if (lvl) {
         strbuf_fmt(&out,
                 "level: id=0x%llx name=\"%s\" active_layer=0x%llx "
-                "bg=\"%s\" (%ux%u scale=%.2f blur=%d) layers=%zu paths=%zu walls=%zu portals=%zu\n",
+                "bg=\"%s\" (%ux%u scale=%.2f blur=%d) layers=%zu paths=%zu walls=%zu portals=%zu areas=%zu\n",
                 (unsigned long long) lvl->id, strbuf_cstr(&lvl->name),
                 (unsigned long long) lvl->active_layer,
                 strbuf_cstr(&lvl->bg.asset.uri), lvl->bg.asset.w, lvl->bg.asset.h,
                 lvl->bg.scale, (int) lvl->bg.blur_below,
-                lvl->layers.len, lvl->paths.len, lvl->walls.len, lvl->portals.len);
+                lvl->layers.len, lvl->paths.len, lvl->walls.len, lvl->portals.len, lvl->areas.len);
 
         for (size_t i = 0; i < lvl->layers.len; ++i) {
             const struct map_layer *ly = &lvl->layers.v[i];

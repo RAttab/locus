@@ -29,3 +29,4 @@ When revisiting a settled decision, write a new ADR and mark the old record
 | [ADR-0015](0015-workspace-chrome-profiles-and-ux-layout.md) | 2026-12-15 | Workspace Chrome, Per-Tool Asset Filter Profiles & `src/chrome/` View Layout | Accepted | — |
 | [ADR-0016](0016-ux-module-split-session-hub-and-ui-ergonomics.md) | 2026-12-17 | 4-Layer UX Module Split, Headless `session` Hub & `ui` Ergonomics | Accepted | — |
 | [ADR-0017](0017-curves-paths-walls-portals-and-select.md) | 2026-12-18 | Direct Curve Handles, Unified Path/Wall/Portal Geometry & Select Inspector Split | Accepted | — |
+| [ADR-0018](0018-parametric-areas-and-extrusions.md) | 2026-12-21 | Parametric Multi-Ring Areas, Live Extrusions & Scatter | Accepted | — |

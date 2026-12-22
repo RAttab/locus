@@ -117,7 +117,7 @@ static void t_session_lifecycle_and_tools(void)
     for (enum session_tool t = 0; t < session_tool_len; ++t) {
         const struct session_tool_info *info = session_tool_info(t);
         expect_not_null(info);
-        bool backed = (t != session_tool_select && t != session_tool_text);
+        bool backed = (t != session_tool_select && t != session_tool_area && t != session_tool_text);
         expect_eq(session_tool_is_asset_backed(t), backed);
         expect_eq((bool) (info->assets_kind != asset_kind_nil), backed);
     }
@@ -866,6 +866,7 @@ static void t_session_assets_and_pick(void)
 // -----------------------------------------------------------------------------
 
 #include "session/entities_test.c"
+#include "session/areas_test.c"
 
 static const struct test_case session_tests[] = {
     test_case(session_lifecycle_and_tools),
@@ -879,6 +880,10 @@ static const struct test_case session_tests[] = {
     test_case(session_entity_undo_and_cascade),
     test_case(session_entity_pick),
     test_case(session_curve_coalesce_portal_remap),
+    test_case(session_areas_crud_and_booleans),
+    test_case(session_areas_ops_detach_and_layers),
+    test_case(session_areas_pick_modes),
+    test_case(session_areas_regressions),
 };
 
 int main(int argc, char **argv)

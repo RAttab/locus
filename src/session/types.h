@@ -64,8 +64,25 @@ enum session_pick_kind : uint8_t
     session_pick_nil = 0,
     session_pick_level_bg,
     session_pick_entity,
+    session_pick_area_op,         // Single asset pick for Floor/Wall/Path extrusion op
+    session_pick_scatter_palette, // Multi-asset toggle-add pick for Scatter extrusion op
 };
 static_assert(sizeof(enum session_pick_kind) == 1);
+
+// Globally unique upper-32-bit namespaces for hist_ckey(ns, local_id).
+enum session_ckey_ns : uint32_t
+{
+    session_ckey_ns_nil = 0,
+    session_ckey_ns_map,
+    session_ckey_ns_scene,
+    session_ckey_ns_select,
+    session_ckey_ns_curve,
+    session_ckey_ns_area,
+    session_ckey_ns_path,
+    session_ckey_ns_wall,
+    session_ckey_ns_portal,
+};
+static_assert(sizeof(enum session_ckey_ns) == 4);
 
 struct session_tool_info
 {
@@ -87,6 +104,7 @@ struct session_pick_preview
 {
     bool has_asset;
     asset_id asset_id;
+    asset_id initial_asset;
     struct str name;
     struct str uri;
     uint32_t w, h;

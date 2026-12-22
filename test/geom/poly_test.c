@@ -250,6 +250,138 @@ static void t_poly_areas_and_bounds(void)
     }
 }
 
+static void t_poly_classify(void)
+{
+    // Null / empty / pre-populated out clearing.
+    {
+        locus_cleanup(arr_cleanup) poly_ring_meta_arr meta = {0};
+        arr_push(&meta, ((struct poly_ring_meta) { .valid = true, .depth = 9 }));
+        poly_classify(nullptr, &meta);
+        expect_eq(meta.len, 0U);
+
+        struct poly empty = {0};
+        arr_push(&meta, ((struct poly_ring_meta) { .valid = true }));
+        poly_classify(&empty, &meta);
+        expect_eq(meta.len, 0U);
+        poly_classify(&empty, nullptr);
+    }
+
+    // Single outer ring.
+    {
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_rect(&p, 10.0, 20.0, 100.0, 50.0, poly_ring_auto);
+
+        locus_cleanup(arr_cleanup) poly_ring_meta_arr meta = {0};
+        poly_classify(&p, &meta);
+        require(expect_eq(meta.len, 1U));
+        expect(meta.v[0].valid);
+        expect(!meta.v[0].is_hole);
+        expect_eq(meta.v[0].depth, 0U);
+        expect_eq(meta.v[0].parent, poly_ring_nil);
+        expect_near(meta.v[0].signed_area, 5000.0, 1e-9);
+        expect(bbox_eq(meta.v[0].bounds, make_bbox(10.0, 20.0, 110.0, 70.0)));
+        expect(bbox_contains(meta.v[0].bounds, meta.v[0].interior));
+        expect(poly_contains(&p, meta.v[0].interior));
+    }
+
+    // Outer + CCW hole (poly_ring_auto).
+    {
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_rect(&p, 0.0, 0.0, 100.0, 100.0, poly_ring_auto);
+        static const struct pt ccw[] = {
+            { 20.0, 20.0 }, { 20.0, 80.0 }, { 80.0, 80.0 }, { 80.0, 20.0 },
+        };
+        poly_add_ring(&p, ccw, array_len(ccw), poly_ring_auto);
+
+        locus_cleanup(arr_cleanup) poly_ring_meta_arr meta = {0};
+        poly_classify(&p, &meta);
+        require(expect_eq(meta.len, 2U));
+
+        expect(meta.v[0].valid);
+        expect(!meta.v[0].is_hole);
+        expect_eq(meta.v[0].depth, 0U);
+        expect_eq(meta.v[0].parent, poly_ring_nil);
+        expect_near(meta.v[0].signed_area, 10000.0, 1e-9);
+
+        expect(meta.v[1].valid);
+        expect(meta.v[1].is_hole);
+        expect_eq(meta.v[1].depth, 1U);
+        expect_eq(meta.v[1].parent, 0U);
+        expect_near(meta.v[1].signed_area, -3600.0, 1e-9);
+        expect(bbox_contains(meta.v[1].bounds, meta.v[1].interior));
+    }
+
+    // Outer + hole + nested island-in-hole + hole-in-island (poly_ring_auto, out-of-order insertion).
+    {
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_rect(&p, 45.0, 45.0, 10.0, 10.0, poly_ring_auto); // 0: hole in island (depth 3)
+        poly_add_rect(&p, 0.0, 0.0, 100.0, 100.0, poly_ring_auto); // 1: outer (depth 0)
+        poly_add_rect(&p, 40.0, 40.0, 20.0, 20.0, poly_ring_auto); // 2: island (depth 2)
+        poly_add_rect(&p, 20.0, 20.0, 60.0, 60.0, poly_ring_auto); // 3: hole (depth 1)
+
+        locus_cleanup(arr_cleanup) poly_ring_meta_arr meta = {0};
+        poly_classify(&p, &meta);
+        require(expect_eq(meta.len, 4U));
+
+        expect(meta.v[1].valid && !meta.v[1].is_hole);
+        expect_eq(meta.v[1].depth, 0U);
+        expect_eq(meta.v[1].parent, poly_ring_nil);
+
+        expect(meta.v[3].valid && meta.v[3].is_hole);
+        expect_eq(meta.v[3].depth, 1U);
+        expect_eq(meta.v[3].parent, 1U);
+
+        expect(meta.v[2].valid && !meta.v[2].is_hole);
+        expect_eq(meta.v[2].depth, 2U);
+        expect_eq(meta.v[2].parent, poly_ring_nil);
+
+        expect(meta.v[0].valid && meta.v[0].is_hole);
+        expect_eq(meta.v[0].depth, 3U);
+        expect_eq(meta.v[0].parent, 2U); // Smallest-area enclosing outer/island ring is 2, not 1
+    }
+
+    // Explicit roles override even-odd parity while preserving depth, parent, and invalid markers.
+    {
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_rect(&p, 0.0, 0.0, 100.0, 100.0, poly_ring_outer);   // 0: outer (depth 0)
+        poly_add_rect(&p, 10.0, 10.0, 30.0, 30.0, poly_ring_outer);  // 1: nested explicit outer (depth 1, !is_hole)
+        poly_add_rect(&p, 50.0, 10.0, 40.0, 80.0, poly_ring_hole);   // 2: explicit hole (depth 1, parent 0)
+        poly_add_rect(&p, 60.0, 20.0, 20.0, 20.0, poly_ring_outer);  // 3: explicit island (depth 2, !is_hole)
+        poly_add_rect(&p, 200.0, 0.0, 30.0, 30.0, poly_ring_hole);   // 4: uncontained hole (depth 0, is_hole, nil parent)
+        poly_begin_ring(&p, poly_ring_auto);                         // 5: empty/invalid ring
+        poly_push(&p, make_pt(0.0, 0.0));
+        poly_push(&p, make_pt(1.0, 0.0));
+
+        locus_cleanup(arr_cleanup) poly_ring_meta_arr meta = {0};
+        poly_classify(&p, &meta);
+        require(expect_eq(meta.len, 6U));
+
+        expect(meta.v[0].valid && !meta.v[0].is_hole && meta.v[0].depth == 0U);
+        expect_eq(meta.v[0].parent, poly_ring_nil);
+
+        expect(meta.v[1].valid && !meta.v[1].is_hole);
+        expect_eq(meta.v[1].depth, 1U);
+        expect_eq(meta.v[1].parent, poly_ring_nil);
+
+        expect(meta.v[2].valid && meta.v[2].is_hole);
+        expect_eq(meta.v[2].depth, 1U);
+        expect_eq(meta.v[2].parent, 0U);
+
+        expect(meta.v[3].valid && !meta.v[3].is_hole);
+        expect_eq(meta.v[3].depth, 2U);
+        expect_eq(meta.v[3].parent, poly_ring_nil);
+
+        expect(meta.v[4].valid && meta.v[4].is_hole);
+        expect_eq(meta.v[4].depth, 0U);
+        expect_eq(meta.v[4].parent, poly_ring_nil);
+
+        expect(!meta.v[5].valid);
+        expect(!meta.v[5].is_hole);
+        expect_eq(meta.v[5].depth, 0U);
+        expect_eq(meta.v[5].parent, poly_ring_nil);
+    }
+}
+
 static void t_poly_contains(void)
 {
     // Nested outer -> hole -> island (auto roles).
@@ -389,6 +521,39 @@ static void t_poly_many_rings(void)
 }
 
 
+static void t_poly_pt_seg_dist(void)
+{
+    // Normal scale: interior projection, endpoints, on-segment, and degenerate segment.
+    expect_near(geom_pt_seg_dist(make_pt(5.0, 3.0), make_pt(0.0, 0.0), make_pt(10.0, 0.0)), 3.0, 1e-12);
+    expect_near(geom_pt_seg_dist(make_pt(-3.0, 4.0), make_pt(0.0, 0.0), make_pt(10.0, 0.0)), 5.0, 1e-12);
+    expect_near(geom_pt_seg_dist(make_pt(13.0, -4.0), make_pt(0.0, 0.0), make_pt(10.0, 0.0)), 5.0, 1e-12);
+    expect_near(geom_pt_seg_dist(make_pt(5.0, 0.0), make_pt(0.0, 0.0), make_pt(10.0, 0.0)), 0.0, 0.0);
+    expect_near(geom_pt_seg_dist(make_pt(4.0, 0.0), make_pt(0.0, 0.0), make_pt(10.0, 0.0)), 0.0, 1e-12);
+    expect_near(geom_pt_seg_dist(make_pt(3.0, 4.0), make_pt(0.0, 0.0), make_pt(0.0, 0.0)), 5.0, 1e-12);
+
+    // Sub-1e-162 tiny scale (1e-200): must not underflow to 0.
+    double tiny = 1e-200;
+    double d_tiny = geom_pt_seg_dist(
+            make_pt(0.5 * tiny, tiny), make_pt(0.0, 0.0), make_pt(tiny, 0.0));
+    expect_near(d_tiny, tiny, 1e-212);
+    double d_tiny_end = geom_pt_seg_dist(
+            make_pt(-3.0 * tiny, 4.0 * tiny), make_pt(0.0, 0.0), make_pt(tiny, 0.0));
+    expect_near(d_tiny_end, 5.0 * tiny, 1e-211);
+
+    // Above-1.34e154 huge scale (1e155): must not overflow to INFINITY.
+    double huge = 1e155;
+    double d_huge = geom_pt_seg_dist(
+            make_pt(0.5 * huge, huge), make_pt(0.0, 0.0), make_pt(huge, 0.0));
+    expect_near(d_huge, huge, 1e143);
+    double d_huge_end = geom_pt_seg_dist(
+            make_pt(-3.0 * huge, 4.0 * huge), make_pt(0.0, 0.0), make_pt(huge, 0.0));
+    expect_near(d_huge_end, 5.0 * huge, 1e144);
+
+    // Non-finite inputs return NaN.
+    expect(isnan(geom_pt_seg_dist(make_pt(NAN, 0.0), make_pt(0.0, 0.0), make_pt(1.0, 0.0))));
+    expect(isnan(geom_pt_seg_dist(make_pt(0.0, 0.0), make_pt(INFINITY, 0.0), make_pt(1.0, 0.0))));
+}
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -397,7 +562,9 @@ static const struct test_case poly_tests[] = {
     test_case(poly_lifecycle_and_clone),
     test_case(poly_builders),
     test_case(poly_areas_and_bounds),
+    test_case(poly_classify),
     test_case(poly_contains),
     test_case(poly_extrude_rings),
     test_case(poly_many_rings),
+    test_case(poly_pt_seg_dist),
 };

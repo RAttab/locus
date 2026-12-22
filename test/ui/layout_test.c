@@ -1725,6 +1725,66 @@ static void t_layout_composable_sublayout(void)
     ui_test_end();
 }
 
+static void t_layout_scroll_track_and_thumb_click(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_menu(make_dim(220, 200));
+    struct ui_scroll outer = ui_scroll_new(ui_scroll_vert);
+    struct ui_scroll inner = ui_scroll_new(ui_scroll_vert);
+    struct ui_button rows[10];
+    for (size_t i = 0; i < array_len(rows); ++i)
+        rows[i] = ui_button(.text = "Row");
+
+    ui_layout_build(p) {
+        ui_col(.w = ui_grow(1), .h = ui_grow(1), .scroll = &outer) {
+            ui_col(.w = ui_grow(1), .h = ui_len_clamp(ui_fit(), 0, 80), .scroll = &inner) {
+                for (size_t i = 0; i < array_len(rows); ++i)
+                    ui_item(&rows[i], .w = ui_grow(1));
+            }
+        }
+    }
+
+    struct rect area = make_rect(0, 0, 220, 200);
+    ui_panel_render(p, area);
+    require(inner.y.show);
+    expect_eq(inner.y.off, 0);
+
+    // Scrollbar track sits to the right of inner's viewport and MUST remain hoverable/clickable.
+    struct rect vr = ui_widget_visible_rect(&inner.w);
+    expect_eq(vr.w, inner.w.w);
+    unit track_x = inner.w.x + inner.w.w - 3;
+
+    // Clicking the lower track jumps down.
+    ev_inject_mouse(make_pos(track_x, inner.w.y + inner.w.h - 4), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ui_layout_scroll_event(&p->layout);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    ui_layout_scroll_event(&p->layout);
+    ev_inject_reset();
+    expect_gt(inner.y.off, 0);
+
+    // Dragging the thumb back up to the top scrolls back to 0.
+    ui_scroll_to(&inner, 0, ui_scroll_max_y(&inner));
+    ui_panel_render(p, area);
+    unit before = inner.y.off;
+    require(expect_gt(before, 0));
+    ev_inject_mouse(make_pos(track_x, inner.w.y + inner.w.h - 4), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ui_layout_scroll_event(&p->layout);
+    expect(ui_capture_is(&inner.w));
+    ev_inject_reset();
+    ev_inject_mouse(make_pos(track_x, inner.w.y + 2), true);
+    ui_layout_scroll_event(&p->layout);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    ui_layout_scroll_event(&p->layout);
+    ev_inject_reset();
+    expect_lt(inner.y.off, before);
+
+    ui_panel_free(p);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -1743,5 +1803,6 @@ static const struct test_case layout_tests[] = {
     test_case(layout_prefix_slabs_and_color_sub_ids),
     test_case(layout_owned_leaves_form_and_field),
     test_case(layout_composable_sublayout),
+    test_case(layout_scroll_track_and_thumb_click),
     test_fuzz_case(layout_fuzz),
 };

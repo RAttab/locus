@@ -161,6 +161,17 @@ static size_t chrome_status_collect_hints(struct chrome_status_hint_item *out, b
         *picking_out = false;
     }
 
+    if (ui_scope_is_active(chrome_scope_editor_area_pick)) {
+        chrome_status_hint_push_cmd(chrome_cmd_area_pick_hint, out, &n_items);
+        if (n_items > 0) return n_items;
+    }
+
+    if (!session_ruler() && chrome_workspace_area_bool()) {
+        chrome_status_hint_push_cmd(chrome_cmd_area_hint_draw, out, &n_items);
+        chrome_status_hint_push_cmd(chrome_cmd_area_hint_bool, out, &n_items);
+        if (n_items > 0) return n_items;
+    }
+
     if (ui_scope_is_active(chrome_scope_editor_curve_edit)) {
         chrome_status_hint_push_cmd(chrome_cmd_curve_edit_hint_pts, out, &n_items);
         chrome_status_hint_push_cmd(chrome_cmd_curve_edit_hint_curve, out, &n_items);
@@ -169,8 +180,15 @@ static size_t chrome_status_collect_hints(struct chrome_status_hint_item *out, b
 
     ui_cmd_t cmds[chrome_status_hint_cap] = {0};
     size_t n_cmds = ui_cmd_active_hints(cmds, array_len(cmds));
-    for (size_t i = 0; i < n_cmds && n_items < chrome_status_hint_item_cap; ++i)
+    bool hide_area_hints = (session_tool() == session_tool_select && !chrome_workspace_area_bool());
+    for (size_t i = 0; i < n_cmds && n_items < chrome_status_hint_item_cap; ++i) {
+        if (hide_area_hints &&
+            (cmds[i] == chrome_cmd_area_hint_draw || cmds[i] == chrome_cmd_area_hint_bool))
+        {
+            continue;
+        }
         chrome_status_hint_push_cmd(cmds[i], out, &n_items);
+    }
     return n_items;
 }
 

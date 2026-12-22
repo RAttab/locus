@@ -1,0 +1,878 @@
+#!/usr/bin/env python3
+"""check-style.py — Mechanical C23 style checker for Locus (docs/style.md).
+
+Usage:
+    python3 scripts/check-style.py [OPTIONS] [PATHS...]
+
+Hard rules (--hard):
+  tabs              no tab characters in C files
+  banner            4-line file header with filename + FreeBSD comment
+  pragma_once       #pragma once in headers (never #ifndef guards)
+  unity_include     no #include inside src/<mod>/*.{h,c}
+  no_raw_compiler   no __attribute__, __builtin_*, or non-once #pragma outside common.h/bits.h
+  no_null           no NULL token (use nullptr)
+  fixed_enum        named enums declare ': <type>'; no anonymous enum constants
+  no_unbounded_api  no strlen/strcpy/strcat/sprintf/malloc/calloc/realloc/free or arr(bool)
+  no_ifdef_in_func  no #ifdef/#ifndef/#if inside function/block bodies
+  snake_case        struct/enum names in snake_case
+  no_chrome_rgb     no hardcoded numeric make_rgba(...) in src/{chrome,panels,editor}/
+
+Structural rules (default / --changed):
+  struct_grouping   flat prefixed/suffixed fields that belong in nested anonymous structs
+  out_params        *out* params must be last; < 3 separate *out* params
+
+Opt-out comments:
+  // style: flat         allow flat fields inside a struct scope
+  // style: scene-color  allow canvas/artwork RGBA literal in chrome/panels/editor
+  // style: ignore       suppress a specific line finding
+"""
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+# -----------------------------------------------------------------------------
+# rules & allowlists
+# -----------------------------------------------------------------------------
+
+# Rule partitions used by check_file() to skip unneeded passes and by --hard.
+TEXT_RULES = frozenset({"tabs", "banner", "pragma_once"})
+TOKEN_RULES = frozenset({
+    "unity_include", "no_raw_compiler", "no_null", "fixed_enum",
+    "no_unbounded_api", "no_ifdef_in_func", "snake_case", "no_chrome_rgb",
+})
+HARD_RULES = TEXT_RULES | TOKEN_RULES
+STRUCTURAL_RULES = frozenset({"struct_grouping", "out_params"})
+ALL_RULES = HARD_RULES | STRUCTURAL_RULES
+
+# Third-party trees and generated tables excluded entirely by should_skip().
+SKIP_DIRS = ("src/engine/glad/",)
+SKIP_FILES = frozenset({
+    "src/chrome/cmd_db.h", "src/chrome/cmd_db.c",
+    "src/engine/icons_db.h", "src/engine/icons_db.c",
+})
+
+# Parameterized X-macro headers (included repeatedly; exempt from #pragma once,
+# file banners, unity_include, and no_ifdef_in_func).
+X_HEADERS = frozenset({"src/utils/vecx.h", "src/utils/ringx.h", "src/utils/avlx.h"})
+
+# Submodule files allowed to contain direct #include directives (unity_include).
+UNITY_INCLUDE_ALLOW = frozenset({"src/locus/main.c"}) | X_HEADERS
+
+# Low-level files permitted to wrap raw __attribute__, __builtin_*, and #pragma
+# directives (no_raw_compiler).
+RAW_COMPILER_ALLOW = frozenset({
+    "src/common.h", "src/common.c", "src/utils/bits.h", "src/utils/thread.h",
+})
+
+# Low-level allocator/string/OS modules permitted to call raw libc string and
+# heap functions directly (no_unbounded_api).
+UNBOUNDED_API_ALLOW = frozenset({
+    "src/common.h", "src/common.c", "src/utils/err.c",
+    "src/utils/fs.c", "src/utils/fs_path.c",
+    "src/utils/str.h", "src/utils/str.c", "src/utils/str_f64.c", "src/utils/str_fmt.c",
+    "src/utils/strbuf.h", "src/utils/strbuf.c",
+})
+
+# UI paths exempted from no_chrome_rgb (physical light presets & editor style tokens).
+CHROME_RGB_EXEMPT_PREFIXES = ("src/panels/light/", "src/editor/style.c")
+
+# Pure white/black RGB triples permitted in UI make_rgba() calls for alpha tints
+# and dark overlays (no_chrome_rgb).
+WHITE_BLACK_RGB = frozenset({("255", "255", "255"), ("0", "0", "0"), ("0xff", "0xff", "0xff")})
+
+# C23 keywords ignored when identifying declarator names in struct fields and
+# function parameter lists (extract_struct_fields, parse_param_info, check_out_params).
+C_KEYWORDS = frozenset("""
+    auto bool break case char const constexpr continue default do double else
+    enum extern false float for goto if inline int long nullptr register
+    restrict return short signed sizeof static static_assert struct switch
+    thread_local true typedef typeof typeof_unqual union unsigned void volatile
+    while alignas alignof _Generic _Atomic
+""".split())
+
+# Raw libc string and heap calls disallowed outside UNBOUNDED_API_ALLOW (no_unbounded_api).
+UNBOUNDED_FUNCS = frozenset("strlen strcpy strcat sprintf malloc calloc realloc free".split())
+
+# Parameter names allowed immediately after a mutable *out* buffer (out_params).
+TRAILING_OUT_COMPANIONS = frozenset({"cap", "len", "max", "size", "out_cap", "out_len", "..."})
+
+# Suffixes forming idiomatic 2-field C slice/index pairs (e.g. buf + buf_len)
+# that struct_grouping ignores via _is_slice_pair().
+SLICE_PAIR_SUFFIXES = ("_len", "_cap", "_count", "_ix", "_size", "_bytes", "_off")
+
+# Ordinary qualifier prefixes that do not imply a sub-object group on their own
+# in analyze_struct_fields() unless paired into a compound prefix.
+GENERIC_PREFIXES = frozenset("""
+    is has can use show no do need want allow keep skip force auto opt cur last
+    old new first next prev min max num def default raw tmp saved pending active
+    focused hovered clicked pressed checked selected disabled visible hidden
+    locked open closed valid dirty fresh empty full any all total base own self
+    parent child root top bot bottom left right up down src dst in out from to
+    a b c d x y z w h u v s t n k p q r
+""".split())
+
+# Paired prefixes (requires >= 2 shared stems) and suffixes (requires >= 1 shared
+# stem) flagged as symmetric anonymous-struct candidates by _symmetric_groups().
+SYMMETRIC_PREFIX_PAIRS = (
+    ("prev_", "next_"), ("min_", "max_"), ("start_", "end_"),
+    ("in_", "out_"), ("from_", "to_"), ("lo_", "hi_"), ("src_", "dst_"),
+)
+SYMMETRIC_SUFFIX_PAIRS = (
+    ("_l", "_r"), ("_w", "_px"), ("_min", "_max"),
+    ("_prev", "_next"), ("_start", "_end"), ("_in", "_out"),
+)
+
+# Inline opt-out tag parser: matches '// style: flat, ignore' in _record_tags().
+TAG_RE = re.compile(r"style:\s*([a-z0-9_,-]+)")
+# Traditional '#ifndef GUARD' header-guard detector in check_text_rules().
+IFNDEF_RE = re.compile(r"^\s*#ifndef\s+([A-Za-z_][A-Za-z0-9_]*)\s*$")
+# Extracts the directive keyword (e.g. 'include', 'pragma', 'ifdef') in _check_pp_token().
+PP_DIRECTIVE_RE = re.compile(r"^#\s*([a-z]+)\b")
+# Matches allowed '#pragma once' directives in _check_pp_token().
+PRAGMA_ONCE_RE = re.compile(r"^#\s*pragma\s+once\b")
+# Matches allowed X-macro template instantiations inside submodule files.
+XHEADER_INC_RE = re.compile(r'"utils/(vecx|ringx|avlx)\.h"')
+
+# C23 lexer pattern. Matched left-to-right; horizontal whitespace between tokens
+# is skipped automatically by the regex engine (sym excludes \s).
+TOKEN_RE = re.compile(
+    r"""
+    (?P<pp>   ^[ \t]*\#(?:\\\r?\n|[^\n])*)                         # preprocessor directive (including \ continuations)
+    | (?P<nl> \n)                                                  # newline (counted for accurate line numbers)
+    | (?P<lcom> //[^\n]*)                                          # single-line comment (scanned for // style: tags)
+    | (?P<bcom> /\*[\s\S]*?(?:\*/|$))                              # block comment (scanned for /* style: */ tags)
+    | (?P<str>  "(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*') # string or char literal (treated as opaque)
+    | (?P<id>   [A-Za-z_][A-Za-z0-9_]*)                            # identifier or keyword
+    | (?P<num>  [0-9][A-Za-z0-9_.']*)                              # numeric literal (hex, float, C23 ' digit sep)
+    | (?P<sym>  \.\.\.|\[\[|\]\]|::|->|==|!=|<=|>=|&&|\|\||[^\s])  # multi-char ops/C23 attrs or single punctuation
+    """,
+    re.MULTILINE | re.VERBOSE,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Tok:
+    kind: str  # 'id', 'num', 'sym', 'str', 'pp'
+    val: str
+    line: int
+
+
+@dataclass(frozen=True, slots=True)
+class Finding:
+    path: str
+    line: int
+    rule: str
+    msg: str
+
+
+@dataclass(slots=True)
+class FileCtx:
+    rel: str
+    tags: dict[int, set[str]]
+    findings: list[Finding] = field(default_factory=list)
+
+    def has_tag(self, line: int, tag: str) -> bool:
+        """Return True if `line` has opt-out `tag` or the blanket 'ignore' tag."""
+        line_tags = self.tags.get(line)
+        return bool(line_tags and (tag in line_tags or "ignore" in line_tags))
+
+    def emit(self, line: int, rule: str, msg: str, *, tag: str | None = None) -> None:
+        """Record a finding on `line` unless suppressed by `rule`, `tag`, or 'ignore'."""
+        if self.has_tag(line, rule) or (tag is not None and self.has_tag(line, tag)):
+            return
+        self.findings.append(Finding(self.rel, line, rule, msg))
+
+
+# -----------------------------------------------------------------------------
+# file discovery
+# -----------------------------------------------------------------------------
+
+
+def norm_rel(path: str | Path) -> str:
+    """Normalize `path` to a POSIX relative path without a leading './'."""
+    return Path(path).as_posix().removeprefix("./")
+
+
+def should_skip(rel: str) -> bool:
+    """Return True for third-party or generated C files excluded from style checks."""
+    return rel in SKIP_FILES or rel.startswith(SKIP_DIRS)
+
+
+def collect_files(paths: list[str]) -> list[str]:
+    """Expand CLI file/directory arguments into sorted, deduplicated C/header paths."""
+    seen: set[str] = set()
+    out: list[str] = []
+
+    def add(rel: str) -> None:
+        if rel.endswith((".h", ".c")) and not should_skip(rel) and rel not in seen:
+            seen.add(rel)
+            out.append(rel)
+
+    for p in paths or ["src"]:
+        path = Path(p)
+        if path.is_file():
+            add(norm_rel(path))
+        elif path.is_dir():
+            for root, dirs, files in os.walk(path):
+                dirs[:] = [d for d in sorted(dirs) if not d.startswith(".")]
+                for name in sorted(files):
+                    if not name.startswith("."):
+                        add(norm_rel(Path(root, name)))
+    return out
+
+
+def collect_changed_files(base: str) -> list[str]:
+    """Return modified and untracked src/**/*.{h,c} files relative to `base`."""
+    files: set[str] = set()
+    cmds = (
+        ["git", "diff", "--name-only", "--diff-filter=ACMR", base, "--", "src"],
+        ["git", "ls-files", "--others", "--exclude-standard", "--", "src"],
+    )
+    for cmd in cmds:
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if res.returncode != 0:
+            raise RuntimeError(res.stderr.strip() or f"command failed: {' '.join(cmd)}")
+        for ln in res.stdout.splitlines():
+            rel = norm_rel(ln.strip())
+            if rel.endswith((".h", ".c")) and Path(rel).is_file() and not should_skip(rel):
+                files.add(rel)
+    return sorted(files)
+
+
+# -----------------------------------------------------------------------------
+# c23 lexer & token helpers
+# -----------------------------------------------------------------------------
+
+
+def _record_tags(tags: dict[int, set[str]], text: str, line: int) -> None:
+    """Extract comma-separated 'style: ...' opt-out tags from a comment into `tags[line]`."""
+    m = TAG_RE.search(text)
+    if not m:
+        return
+    bucket = tags.setdefault(line, set())
+    for part in m.group(1).split(","):
+        if part := part.strip():
+            bucket.add(part)
+
+
+def tokenize(src: str) -> tuple[list[Tok], dict[int, set[str]]]:
+    """Lex C source into tokens and per-line style opt-out tags."""
+    toks: list[Tok] = []
+    tags: dict[int, set[str]] = {}
+    line = 1
+
+    for m in TOKEN_RE.finditer(src):
+        kind = m.lastgroup
+        val = m.group()
+        if kind == "nl":
+            line += 1
+            continue
+        if kind == "lcom":
+            _record_tags(tags, val, line)
+            continue
+        if kind == "bcom":
+            _record_tags(tags, val, line)
+            line += val.count("\n")
+            continue
+        if kind == "pp":
+            for offset, sub in enumerate(val.splitlines()):
+                if "//" in sub or "/*" in sub:
+                    _record_tags(tags, sub, line + offset)
+            toks.append(Tok("pp", val.strip(), line))
+            line += val.count("\n")
+            continue
+        if kind == "str":
+            toks.append(Tok("str", val[0], line))
+            line += val.count("\n")
+            continue
+        assert kind is not None
+        toks.append(Tok(kind, val, line))
+
+    return toks, tags
+
+
+def skip_balanced(toks: list[Tok], i: int, open_s: str, close_s: str) -> int:
+    """Starting at toks[i] == open_s, return index right after matching close_s."""
+    depth = 0
+    for j in range(i, len(toks)):
+        if toks[j].kind == "sym":
+            if toks[j].val == open_s:
+                depth += 1
+            elif toks[j].val == close_s:
+                depth -= 1
+                if depth == 0:
+                    return j + 1
+    return len(toks)
+
+
+def split_top_level(toks: list[Tok]) -> list[list[Tok]]:
+    """Split tokens on top-level commas outside (), [], and [[...]]."""
+    parts: list[list[Tok]] = [[]]
+    depth = 0
+    for tk in toks:
+        if tk.kind == "sym":
+            if tk.val in ("(", "[", "[["):
+                depth += 1
+            elif tk.val in (")", "]", "]]"):
+                depth = max(0, depth - 1)
+            elif tk.val == "," and depth == 0:
+                parts.append([])
+                continue
+        parts[-1].append(tk)
+    return parts
+
+
+# -----------------------------------------------------------------------------
+# line & header checks
+# -----------------------------------------------------------------------------
+
+
+def check_text_rules(ctx: FileCtx, src: str) -> None:
+    """Check raw line-based rules: no tabs, 4-line FreeBSD banner, and #pragma once."""
+    lines = src.splitlines()
+
+    # Report at most one tab finding per file to keep output concise.
+    for idx, ln in enumerate(lines, 1):
+        if "\t" in ln:
+            before = len(ctx.findings)
+            ctx.emit(idx, "tabs", "tab character in C source (use 4 spaces)")
+            if len(ctx.findings) > before:
+                break
+
+    # Verify the standard 4-line filename + FreeBSD copyright header.
+    if ctx.rel not in X_HEADERS and lines:
+        base = Path(ctx.rel).name
+        if not (lines[0].startswith(f"/* {base}") and "FreeBSD-style copyright" in "\n".join(lines[:5])):
+            ctx.emit(1, "banner", f"missing standard 4-line FreeBSD header banner for {base}")
+
+    # Headers must use '#pragma once' and never traditional '#ifndef FOO / #define FOO' guards.
+    if ctx.rel.endswith(".h") and ctx.rel not in X_HEADERS:
+        if not any(ln.strip() == "#pragma once" for ln in lines):
+            ctx.emit(1, "pragma_once", "header missing '#pragma once'")
+        for idx in range(min(30, len(lines) - 1)):
+            m = IFNDEF_RE.match(lines[idx])
+            if m and re.match(rf"^\s*#define\s+{re.escape(m.group(1))}\b", lines[idx + 1]):
+                ctx.emit(idx + 1, "pragma_once", f"use '#pragma once' instead of #ifndef {m.group(1)}")
+                break
+
+
+# -----------------------------------------------------------------------------
+# token-level checks
+# -----------------------------------------------------------------------------
+
+
+def _check_pp_token(ctx: FileCtx, tok: Tok, depth: int, is_subfile: bool) -> None:
+    """Check preprocessor rules: centralized unity includes, raw #pragma, and nested #ifdef."""
+    text = tok.val
+    m = PP_DIRECTIVE_RE.match(text)
+    directive = m.group(1) if m else ""
+
+    if directive == "include" and is_subfile and ctx.rel not in UNITY_INCLUDE_ALLOW:
+        if not XHEADER_INC_RE.search(text):
+            ctx.emit(tok.line, "unity_include", f"no #include inside submodule file ({text})")
+    if directive == "pragma" and not PRAGMA_ONCE_RE.match(text) and ctx.rel not in RAW_COMPILER_ALLOW:
+        ctx.emit(tok.line, "no_raw_compiler", f"raw #pragma outside common.h ({text})")
+    if directive in ("ifdef", "ifndef", "if") and depth >= 1 and ctx.rel not in X_HEADERS:
+        ctx.emit(tok.line, "no_ifdef_in_func", f"{text} inside function/block body (isolate to top-level helper)")
+
+
+def _check_unbounded_api(ctx: FileCtx, toks: list[Tok], i: int) -> None:
+    """Flag raw libc string/allocator calls (outside member access) and arr(bool)."""
+    t = toks[i]
+    n = len(toks)
+    prev = toks[i - 1] if i > 0 else None
+    nxt = toks[i + 1] if i + 1 < n else None
+
+    if (
+        ctx.rel not in UNBOUNDED_API_ALLOW
+        and t.val in UNBOUNDED_FUNCS
+        and nxt and nxt.kind == "sym" and nxt.val == "("
+        and not (prev and prev.kind == "sym" and prev.val in (".", "->"))
+    ):
+        ctx.emit(t.line, "no_unbounded_api", f"avoid raw {t.val}(); use bounded str/mem_* helpers")
+    elif (
+        t.val == "arr" and i + 3 < n
+        and toks[i + 1].val == "(" and toks[i + 2].kind == "id"
+        and toks[i + 2].val == "bool" and toks[i + 3].val == ")"
+    ):
+        ctx.emit(t.line, "no_unbounded_api", "use struct bits instead of arr(bool)")
+
+
+def _check_enum_decl(ctx: FileCtx, toks: list[Tok], i: int) -> None:
+    """Flag anonymous enums, named enums missing ': <type>', and non-snake_case enum tags."""
+    t = toks[i]
+    n = len(toks)
+    if i + 1 >= n:
+        return
+    nxt = toks[i + 1]
+
+    if nxt.kind == "sym" and nxt.val == "{":
+        ctx.emit(t.line, "fixed_enum", "anonymous enum (use constexpr for constants)")
+        return
+    if nxt.kind != "id":
+        return
+
+    if i + 2 < n and toks[i + 2].kind == "sym" and toks[i + 2].val == "{":
+        ctx.emit(t.line, "fixed_enum", f"enum {nxt.val} missing fixed underlying type (': uint8_t' etc.)")
+    if any(c.isupper() for c in nxt.val):
+        ctx.emit(t.line, "snake_case", f"enum {nxt.val} is not snake_case")
+
+
+def _check_make_rgba(ctx: FileCtx, toks: list[Tok], i: int) -> None:
+    """Flag hardcoded numeric make_rgba(r, g, b, a) colors in UI code (white/black tints allowed)."""
+    t = toks[i]
+    if i + 1 >= len(toks) or toks[i + 1].val != "(":
+        return
+    end_p = skip_balanced(toks, i + 1, "(", ")")
+    args = split_top_level(toks[i + 2 : end_p - 1])
+    if len(args) != 4 or not args[0] or args[0][0].kind != "num":
+        return
+
+    rgb = tuple(a[0].val.lower() if len(a) == 1 and a[0].kind == "num" else None for a in args[:3])
+    if rgb not in WHITE_BLACK_RGB:
+        ctx.emit(
+            t.line, "no_chrome_rgb",
+            "hardcoded make_rgba() literal in UI view (use ui_st.* / editor_st.* token or '// style: scene-color')",
+            tag="scene-color",
+        )
+
+
+def _check_id_token(ctx: FileCtx, toks: list[Tok], i: int, is_chrome_ui: bool) -> None:
+    """Dispatch identifier-triggered style rules (outside [[...]] attributes)."""
+    t = toks[i]
+
+    if t.val == "NULL":
+        ctx.emit(t.line, "no_null", "use nullptr instead of NULL")
+    elif ctx.rel not in RAW_COMPILER_ALLOW and (
+        t.val in ("__attribute__", "__attribute") or t.val.startswith("__builtin_")
+    ):
+        ctx.emit(t.line, "no_raw_compiler", f"raw {t.val} in module code (wrap in src/common.h or use C23 [[...]])")
+    elif t.val in UNBOUNDED_FUNCS or t.val == "arr":
+        _check_unbounded_api(ctx, toks, i)
+    elif t.val == "enum":
+        _check_enum_decl(ctx, toks, i)
+    elif t.val == "struct" and i + 1 < len(toks) and toks[i + 1].kind == "id":
+        if any(c.isupper() for c in toks[i + 1].val):
+            ctx.emit(t.line, "snake_case", f"struct {toks[i + 1].val} is not snake_case")
+    elif is_chrome_ui and t.val == "make_rgba":
+        _check_make_rgba(ctx, toks, i)
+
+
+def check_token_rules(ctx: FileCtx, toks: list[Tok]) -> None:
+    """Walk file tokens, tracking brace and C23 [[...]] attribute depth for token rules."""
+    parts = ctx.rel.split("/")
+    is_subfile = len(parts) >= 3 and parts[0] == "src"
+    is_chrome_ui = (
+        len(parts) >= 2 and parts[0] == "src" and parts[1] in ("chrome", "panels", "editor")
+        and not ctx.rel.startswith(CHROME_RGB_EXEMPT_PREFIXES)
+    )
+
+    depth = 0
+    attr_depth = 0
+    for i, t in enumerate(toks):
+        if t.kind == "pp":
+            _check_pp_token(ctx, t, depth, is_subfile)
+        elif t.kind == "sym":
+            if t.val == "{":
+                depth += 1
+            elif t.val == "}":
+                depth = max(0, depth - 1)
+            elif t.val == "[[":
+                attr_depth += 1
+            elif t.val == "]]":
+                attr_depth = max(0, attr_depth - 1)
+        elif t.kind == "id" and attr_depth == 0:
+            _check_id_token(ctx, toks, i, is_chrome_ui)
+
+
+# -----------------------------------------------------------------------------
+# struct field grouping
+# -----------------------------------------------------------------------------
+
+
+def extract_struct_fields(stmt: list[Tok]) -> list[tuple[str, int]]:
+    """Extract declarator field names from a single struct member statement."""
+    if not stmt or (stmt[0].kind == "id" and stmt[0].val in ("static_assert", "locus_pad")):
+        return []
+
+    fields: list[tuple[str, int]] = []
+    for part in split_top_level(stmt):
+        # Strip trailing bitfield width ': N'
+        colon = next((k for k, tk in enumerate(part) if tk.kind == "sym" and tk.val == ":"), len(part))
+        clean = part[:colon]
+        if not clean:
+            continue
+
+        # Function pointer: 'ret (*name)(args)'
+        fn_field = next(
+            (
+                (clean[k + 2].val, clean[k + 2].line)
+                for k in range(len(clean) - 2)
+                if clean[k].val == "(" and clean[k + 1].val == "*"
+                and clean[k + 2].kind == "id" and clean[k + 2].val not in C_KEYWORDS
+            ),
+            None,
+        )
+        if fn_field is not None:
+            fields.append(fn_field)
+            continue
+
+        # Regular declarator: last non-keyword id at paren/bracket depth 0
+        cand: tuple[str, int] | None = None
+        depth = 0
+        for tk in clean:
+            if tk.kind == "sym":
+                if tk.val in ("(", "[", "[["):
+                    depth += 1
+                elif tk.val in (")", "]", "]]"):
+                    depth = max(0, depth - 1)
+            elif tk.kind == "id" and depth == 0 and tk.val not in C_KEYWORDS:
+                cand = (tk.val, tk.line)
+        if cand is not None:
+            fields.append(cand)
+    return fields
+
+
+def _is_slice_pair(prefix: str, grp: list[str]) -> bool:
+    """Return True for idiomatic 2-field pointer+length/cap pairs like (buf, buf_len)."""
+    if len(grp) != 2:
+        return False
+    a, b = sorted(grp)
+    return a == prefix and any(b == prefix + suf for suf in SLICE_PAIR_SUFFIXES)
+
+
+def _symmetric_groups(
+    names: list[str],
+    pairs: tuple[tuple[str, str], ...],
+    *,
+    is_prefix: bool,
+    min_stems: int,
+) -> list[list[str]]:
+    """Find field groups forming symmetric prefix or suffix pairs (e.g. start_*/end_* or *_l/*_r)."""
+    groups: list[list[str]] = []
+    for a, b in pairs:
+        if is_prefix:
+            stems_a = {s for nm in names if (s := nm.removeprefix(a)) and s != nm}
+            stems_b = {s for nm in names if (s := nm.removeprefix(b)) and s != nm}
+            both = sorted(stems_a & stems_b)
+            if len(both) >= min_stems:
+                groups.append(sorted([a + s for s in both] + [b + s for s in both]))
+        else:
+            stems_a = {s for nm in names if (s := nm.removesuffix(a)) and s != nm}
+            stems_b = {s for nm in names if (s := nm.removesuffix(b)) and s != nm}
+            both = sorted(stems_a & stems_b)
+            if len(both) >= min_stems:
+                groups.append(sorted([s + a for s in both] + [s + b for s in both]))
+    return groups
+
+
+def analyze_struct_fields(
+    ctx: FileCtx, struct_name: str, struct_line: int, fields: list[tuple[str, int]],
+) -> None:
+    """Flag flat prefixed or symmetric fields that belong in nested anonymous structs.
+
+    Skips caller-facing `*_opts` structs, idiomatic slice pairs (`foo` + `foo_len`),
+    and 2-field clusters inside tiny (< 5 field) POD structs.
+    """
+    if len(fields) < 2 or struct_name.split(".")[0].endswith("_opts"):
+        return
+
+    names = [f for f, _ in fields]
+    name_set = set(names)
+    reported: set[tuple[str, ...]] = set()
+    covered: set[str] = set()
+
+    # 1. Shared prefix clusters (including bare base + prefixed sibling)
+    prefix_groups: dict[str, set[str]] = {}
+    for nm in names:
+        parts = nm.split("_")
+        if len(parts) < 2:
+            continue
+        if parts[0] not in GENERIC_PREFIXES:
+            prefix_groups.setdefault(parts[0], set()).add(nm)
+        if len(parts) >= 3 and (parts[0] not in GENERIC_PREFIXES or parts[1] not in GENERIC_PREFIXES):
+            prefix_groups.setdefault(f"{parts[0]}_{parts[1]}", set()).add(nm)
+
+    for p, grp in prefix_groups.items():
+        if p in name_set:
+            grp.add(p)
+
+    candidates = [
+        (p, sorted(grp))
+        for p, grp in prefix_groups.items()
+        if len(grp) >= 2 and not _is_slice_pair(p, sorted(grp))
+    ]
+    candidates.sort(key=lambda kv: (-len(kv[1]), -len(kv[0]), kv[0]))
+
+    for p, grp in candidates:
+        if (len(grp) < 3 and len(fields) < 5) or set(grp).issubset(covered):
+            continue
+        covered.update(grp)
+        key = tuple(grp)
+        if key not in reported:
+            reported.add(key)
+            ctx.emit(
+                struct_line, "struct_grouping",
+                f"struct {struct_name}: fields {', '.join(grp)} share prefix '{p}_' — group into anonymous struct",
+            )
+
+    # 2. Symmetric prefix & suffix pairs
+    sym_groups = (
+        _symmetric_groups(names, SYMMETRIC_PREFIX_PAIRS, is_prefix=True, min_stems=2)
+        + _symmetric_groups(names, SYMMETRIC_SUFFIX_PAIRS, is_prefix=False, min_stems=1)
+    )
+    for grp in sym_groups:
+        key = tuple(grp)
+        if key not in reported and not set(grp).issubset(covered):
+            reported.add(key)
+            ctx.emit(
+                struct_line, "struct_grouping",
+                f"struct {struct_name}: symmetric fields {', '.join(grp)} — group into anonymous struct",
+            )
+
+
+def _match_aggregate_open(toks: list[Tok], i: int) -> tuple[str, int] | None:
+    """If toks[i] starts 'struct/union [tag] {', return (tag_or_anon, brace_ix)."""
+    n = len(toks)
+    j = i + 1
+    name = "<anon>"
+    if j < n and toks[j].kind == "id":
+        name = toks[j].val
+        j += 1
+    if j < n and toks[j].kind == "sym" and toks[j].val == "{":
+        return name, j
+    return None
+
+
+def parse_struct_body(
+    ctx: FileCtx, toks: list[Tok], i: int, struct_name: str, struct_line: int,
+) -> int:
+    """Parse from '{' to matching '}', checking direct fields & recursing on nested structs."""
+    assert toks[i].kind == "sym" and toks[i].val == "{"
+    open_line = toks[i].line
+    i += 1
+    n = len(toks)
+    fields: list[tuple[str, int]] = []
+    stmt: list[Tok] = []
+
+    while i < n:
+        t = toks[i]
+        if t.kind == "pp":
+            i += 1
+            continue
+        if t.kind == "sym" and t.val == "}":
+            fields.extend(extract_struct_fields(stmt))
+            if not any(ctx.has_tag(ln, "flat") for ln in (struct_line, open_line, t.line)):
+                analyze_struct_fields(ctx, struct_name, struct_line, fields)
+            return i + 1
+        if t.kind == "id" and t.val in ("struct", "union"):
+            if match := _match_aggregate_open(toks, i):
+                sub_name, brace_ix = match
+                if t.val == "struct":
+                    after = skip_balanced(toks, brace_ix, "{", "}")
+                    if sub_name == "<anon>" and after < n and toks[after].kind == "id":
+                        sub_name = f"{struct_name}.{toks[after].val}"
+                    i = parse_struct_body(ctx, toks, brace_ix, sub_name, t.line)
+                else:
+                    i = skip_balanced(toks, brace_ix, "{", "}")
+                continue
+        if t.kind == "sym" and t.val == ";":
+            fields.extend(extract_struct_fields(stmt))
+            stmt = []
+            i += 1
+            continue
+        stmt.append(t)
+        i += 1
+
+    return n
+
+
+def check_structs(ctx: FileCtx, toks: list[Tok]) -> None:
+    """Locate struct definitions (skipping compound literals) and audit their field layouts."""
+    i = 0
+    n = len(toks)
+    while i < n:
+        t = toks[i]
+        if t.kind == "id" and t.val == "struct":
+            if match := _match_aggregate_open(toks, i):
+                name, brace_ix = match
+                prev = toks[i - 1] if i > 0 else None
+                if prev and prev.kind == "sym" and prev.val == "(":
+                    i = skip_balanced(toks, brace_ix, "{", "}")
+                else:
+                    i = parse_struct_body(ctx, toks, brace_ix, name, t.line)
+                continue
+        i += 1
+
+
+# -----------------------------------------------------------------------------
+# function out-parameter checks
+# -----------------------------------------------------------------------------
+
+
+def parse_param_info(param: list[Tok]) -> tuple[str, bool]:
+    """Return (param_name, is_mutable_pointer) for a single parameter token slice."""
+    if len(param) == 1 and param[0].kind == "sym" and param[0].val == "...":
+        return "...", False
+
+    pname = ""
+    ptr_count = 0
+    const_before_first_ptr = False
+    depth = 0
+    for tk in param:
+        if tk.kind == "sym":
+            if tk.val == "(":
+                depth += 1
+            elif tk.val == ")":
+                depth = max(0, depth - 1)
+            elif tk.val == "*" and depth == 0:
+                ptr_count += 1
+        elif tk.kind == "id" and depth == 0:
+            if tk.val == "const" and ptr_count == 0:
+                const_before_first_ptr = True
+            elif tk.val not in C_KEYWORDS:
+                pname = tk.val
+
+    # 'const T **out' is a mutable output pointer-to-const; only 'const T *' is read-only.
+    return pname, ptr_count >= 2 or (ptr_count == 1 and not const_before_first_ptr)
+
+
+def _check_fn_params(ctx: FileCtx, fn_name: str, fn_line: int, param_toks: list[Tok]) -> None:
+    """Verify mutable *out* parameters appear last and number fewer than 3.
+
+    Allows param 0 named `out` (destination sink) and one immediately following
+    length/capacity/variadic companion (`cap`, `len`, `max`, `size`, `...`).
+    """
+    out_indices: list[int] = []
+    non_out_after_out = False
+
+    for idx, p in enumerate(split_top_level(param_toks)):
+        pname, is_mut_ptr = parse_param_info(p)
+        if is_mut_ptr and (pname == "out" or pname.startswith(("out_", "opt_out_"))):
+            # Param 0 'out' is an idiomatic writer/destination sink (e.g. strbuf/arr builders)
+            if idx == 0 and pname == "out":
+                continue
+            out_indices.append(idx)
+        elif out_indices:
+            if pname in TRAILING_OUT_COMPANIONS and idx == out_indices[-1] + 1:
+                continue
+            non_out_after_out = True
+
+    if non_out_after_out:
+        ctx.emit(fn_line, "out_params", f"{fn_name}(): *out* parameter must be placed last")
+    if len(out_indices) >= 3:
+        ctx.emit(
+            fn_line, "out_params",
+            f"{fn_name}(): {len(out_indices)} flat *out* parameters (bundle >= 3 outputs into a struct)",
+        )
+
+
+def check_out_params(ctx: FileCtx, toks: list[Tok]) -> None:
+    """Check top-level function declarations/definitions for *out* param rules."""
+    n = len(toks)
+    depth = 0
+    i = 0
+    while i < n:
+        t = toks[i]
+        if t.kind == "sym":
+            if t.val == "{":
+                depth += 1
+            elif t.val == "}":
+                depth = max(0, depth - 1)
+            i += 1
+            continue
+
+        if depth == 0 and t.kind == "id" and t.val not in C_KEYWORDS and i + 1 < n and toks[i + 1].val == "(":
+            prev = toks[i - 1] if i > 0 else None
+            if not (prev and prev.kind == "sym" and prev.val in ("(", "[[", "::")):
+                end_p = skip_balanced(toks, i + 1, "(", ")")
+                if end_p < n and toks[end_p].kind == "sym" and toks[end_p].val in ("{", ";"):
+                    _check_fn_params(ctx, t.val, t.line, toks[i + 2 : end_p - 1])
+                    i = end_p
+                    continue
+        i += 1
+
+
+# -----------------------------------------------------------------------------
+# runner & cli
+# -----------------------------------------------------------------------------
+
+
+def check_file(rel: str, rules: frozenset[str]) -> list[Finding]:
+    """Read, lex, and run the requested rule phases on a single C/header file."""
+    try:
+        src = Path(rel).read_text(encoding="utf-8")
+    except OSError as exc:
+        return [Finding(rel, 1, "io", str(exc))]
+
+    toks, tags = tokenize(src)
+    ctx = FileCtx(rel, tags)
+
+    if rules & TEXT_RULES:
+        check_text_rules(ctx, src)
+    if rules & TOKEN_RULES:
+        check_token_rules(ctx, toks)
+    if "struct_grouping" in rules:
+        check_structs(ctx, toks)
+    if "out_params" in rules:
+        check_out_params(ctx, toks)
+
+    return [f for f in ctx.findings if f.rule in rules]
+
+
+def resolve_rules(args: argparse.Namespace) -> frozenset[str]:
+    """Resolve and validate the active rule set from --rules / --hard CLI flags."""
+    if not args.rules:
+        return HARD_RULES if args.hard else ALL_RULES
+    requested = frozenset(r.strip() for r in args.rules.split(",") if r.strip())
+    if unknown := sorted(requested - ALL_RULES):
+        valid = ", ".join(sorted(ALL_RULES))
+        raise ValueError(f"unknown rule(s): {', '.join(unknown)} (valid: {valid})")
+    return requested
+
+
+def main() -> int:
+    """Parse CLI arguments, run checks across target files, and report findings."""
+    ap = argparse.ArgumentParser(description="Locus C23 style checker (docs/style.md)")
+    ap.add_argument("paths", nargs="*", help="Files or directories to check (default: src)")
+    ap.add_argument("--hard", action="store_true", help="Run only zero-false-positive hard rules")
+    ap.add_argument(
+        "--changed", nargs="?", const="master", metavar="REF",
+        help="Check only modified/untracked src files vs git REF (default: master)",
+    )
+    ap.add_argument("--rules", help="Comma-separated subset of rules to run")
+    ap.add_argument("--summary", action="store_true", help="Print per-rule hit counts")
+    args = ap.parse_args()
+
+    try:
+        rules = resolve_rules(args)
+        files = collect_changed_files(args.changed) if args.changed is not None else collect_files(args.paths)
+    except (ValueError, RuntimeError) as exc:
+        print(f"check-style.py: {exc}", file=sys.stderr)
+        return 2
+
+    all_findings: list[Finding] = []
+    for rel in files:
+        all_findings.extend(check_file(rel, rules))
+
+    counts: dict[str, int] = {}
+    for f in all_findings:
+        counts[f.rule] = counts.get(f.rule, 0) + 1
+        if not args.summary:
+            print(f"{f.path}:{f.line}: [{f.rule}] {f.msg}")
+
+    if args.summary:
+        for rule, cnt in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
+            print(f"{cnt:4d}  {rule}")
+        print(f"{len(all_findings):4d}  TOTAL ({len(files)} files)")
+
+    return 1 if all_findings else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

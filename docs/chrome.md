@@ -57,8 +57,8 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
 | Group | Item | Key | Action |
 | :--- | :--- | :--- | :--- |
 | **App** | **Locus Menu (`≡`)** | — | Dropdown: New (`Ctrl+N`), Open (`Ctrl+O`), Save (`Ctrl+S`), Save As (`Ctrl+Shift+S`), Export (`Ctrl+E`), Preferences & Presets, Shortcuts (`?`), Quit. |
-| **Tools** | **Select / Edit** | `V` | Pinned Selection Filters (Kind + Layer scope), searchable `Objects` tree (`16×16` thumbs, Layer bulk-select) & `Inspector` (reusing active entity tool controls), canvas pick/marquee/move/portal-slide, and double-click curve edit. |
-| | **Area** | `A` | Abstract multi-ring shape creation, booleans, curve editing, and live extrusions/scatters. |
+| **Tools** | **Select / Edit** | `V` | Pinned Selection Filters (Kind + Layer scope), searchable `Objects` tree (`Areas` top group + Layer hierarchy, `16×16` thumbs, Layer bulk-select) & `Inspector` (reusing active entity tool controls, including in-place Area boolean reshaping), canvas pick/marquee/move/portal-slide, and double-click curve edit (`Area`, `Wall`, `Path`). |
+| | **Area** | `A` | Abstract multi-ring shape creation (`R` Rect, `E` Ellipse, `C` Curve/Poly, `F` Freehand), booleans (`1`–`4`, auto-switching to `Union` after creating an Area, `Alt+Drag` Subtract), curve editing, and live extrusions/scatters (`[All \| Pick]` ring/island targeting). |
 | | **Terrain Brush** | `B` | Stacked per-layer `R8` soft-mask floor brush (`floor` assets). |
 | | **Path** | `P` | Direct textured polyline/curve paths (`path` assets). |
 | | **Wall** | `W` | Direct top-down or perspective walls (`wall` assets). |
@@ -121,16 +121,18 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
     `0.0`), visibility eye, lock toggle, and print/export toggle.
 - **Select (`V`) — Selection Filters & `Objects | Inspector` tabs**:
   - **Pinned Selection Filters (top)**: Kind icon toggles (`Path`, `Wall`,
-    `Portal`, with `Alt+Click` to solo) and `Layer` scope dropdown governing
-    both canvas picking/marquee and the `Objects` tree.
-  - **`Objects` tab**: Searchable Layer → Entity (+ nested hosted Portal)
-    `ui_tree` with `16×16` asset thumbnails, kind badges, `Ctrl`/`Shift`
-    multi-select, double-click to inspect & center, and clicking a Layer row to
-    bulk-select its filtered unlocked items.
+    `Portal`, `Area`, with `Alt+Click` to solo) and `Layer` scope dropdown
+    governing both canvas picking/marquee and the `Objects` tree.
+  - **`Objects` tab**: Searchable `Areas` top group (Area → Extrusions → nested
+    hosted Portals) plus Layer → Entity (+ nested hosted Portal) `ui_tree` with
+    `16×16` asset thumbnails, kind badges, `Ctrl`/`Shift` multi-select,
+    double-click to inspect & center, and clicking a Layer row to bulk-select
+    its filtered unlocked items (clicking `Areas` selects matching unlocked Areas).
   - **`Inspector` tab**: Shared header strip (summary, Layer move, Delete,
     clickable kind chips on mixed selection) plus zero-duplication reuse of the
-    matching tool's controls (`Path`, `Wall`, `Portal`, including warm-amber
-    live audition asset swapping) for single and homogeneous multi-selects.
+    matching tool's controls (`Area`, `Path`, `Wall`, `Portal`, including
+    warm-amber live audition asset swapping) for single and homogeneous
+    multi-selects.
 
 ### Lighting Drawer (`L`) & On-Canvas Light Gizmo
 
@@ -168,17 +170,21 @@ Bookmarks** for quick A/B layout comparisons.
 - **Universal `Select` (`V`)**: Click selects any unlocked item passing active
   Selection Filters (marquee drag multi-selects; arrow keys nudge; `Ctrl+A`
   selects all filtered unlocked entities); dragging a single hosted portal slides
-  or re-anchors it (`Alt` detaches freestanding); double-click on a Wall or Path
-  enters direct node/curve editing.
+  or re-anchors it (`Alt` detaches freestanding); double-click on an Area, Wall,
+  or Path enters direct node/curve editing.
 - **Immediate post-draw handles (`Path` `P`, `Wall` `W`)**: After finishing a
   curve, the created entity stays selected with live handles immediately
   draggable; clicking empty space starts a new curve, while `Esc` exits live
   editing.
-- **Context-smart `Area` (`A`)**: Shape sub-keys (`S` Rect, `E` Ellipse, `L`
-  Poly, `F` Freehand) and Boolean mode (`New`, `Union`, `Subtract`,
-  `Intersect`, plus `Shift+Drag` Union and `Alt+Drag` Subtract). After drawing,
-  the Area stays selected with live handles immediately draggable; `Esc`
-  deselects so the next drag starts a fresh Area.
+- **Context-smart `Area` (`A`)**: Shape sub-keys (`R` Rect, `E` Ellipse, `C`
+  Curve / Poly, `F` Freehand) and Boolean mode (`1` New, `2` Union, `3`
+  Subtract, `4` Intersect, plus `Alt+Drag` momentary Subtract and `Shift`
+  grid-snap invert). After drawing in `New` mode, the Area stays selected and
+  switches to `Union` so the next drag immediately reshapes it, while clicking
+  any ring edge enters direct curve editing (and `Select -> Inspector` also
+  exposes in-place `Union`/`Subtract`/`Intersect` reshaping for a single
+  selected Area). `Esc` cancels an active drag, exits ring editing, or
+  deselects and resets to `New`.
 - **Direct Curve Handles** (shared across Areas, Walls, and Paths—zero curve
   sub-modes):
   - **Vertex dot**: Drag to move; `Delete`/`Backspace` removes; double-click
@@ -213,7 +219,9 @@ surface in the `?` Shortcuts modal, and are user-remappable in
 | `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Brush` | Radius / Softness / Strength. |
 | `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Light` | Height (`0.25g`) / Fine height (`0.05g`) / Radius. |
 | `Alt+1`..`Alt+9`, `Alt+0` | Global | Switch active Layer by shortcut slot. |
-| `Alt+Drag` | `Brush` / `Area` | Momentary Erase (`Brush`) / Subtract (`Area`). |
+| `R` / `E` / `C` / `F` | `Area` | Switch shape mode: `Rect` / `Ellipse` / `Curve` / `Freehand` (`S` toggles Auto-Smooth). |
+| `1` / `2` / `3` / `4` | `Area` | Switch boolean mode: `New` / `Union` / `Subtract` / `Intersect`. |
+| `Alt+Drag` | `Brush` / `Area` | Momentary Erase (`Brush`) / Subtract (`Area`) (`Shift` inverts grid snap). |
 | `Ctrl+Z` / `Ctrl+Shift+Z` (`Ctrl+Y`) | Global | Undo / Redo along active history branch. |
 | `Ctrl+G` / `Ctrl+Shift+G` | `Select` | Group / Ungroup selection. |
 | `?` | Global | Open Shortcuts & Controls reference modal. |

@@ -921,6 +921,126 @@ static void t_widget_scroll_clipped_hit_reject(void)
     ui_test_end();
 }
 
+static size_t widget_count_bright_pixels(const struct image *img, struct rect r)
+{
+    size_t count = 0;
+    unit x0 = locus_max(r.x, (unit) 0);
+    unit y0 = locus_max(r.y, (unit) 0);
+    unit x1 = locus_min(r.x + r.w, (unit) img->w);
+    unit y1 = locus_min(r.y + r.h, (unit) img->h);
+    for (unit y = y0; y < y1; ++y) {
+        for (unit x = x0; x < x1; ++x) {
+            struct rgba p = img->px[(size_t) y * img->w + (size_t) x];
+            if (p.r > 20 || p.g > 20 || p.b > 20) count++;
+        }
+    }
+    return count;
+}
+
+static bool widget_render_clipped_to_target(
+        struct render_target *rt, struct font_spec font, struct rect box, struct str s,
+        struct image *out)
+{
+    render_target_begin(rt, rgba_black());
+    render_layer layer = render_layer_push(1);
+    ui_widget_render_text_clipped(layer, font, box, s, rgba_white());
+    render_layer_pop();
+    render_target_end();
+    *out = render_target_read(rt);
+    return !image_is_nil(*out);
+}
+
+static void t_widget_render_text_clipped(void)
+{
+    ui_test_begin();
+
+    // Shared bare button style has transparent bg/border on idle, hover, pressed, disabled.
+    expect(rgba_is_nil(ui_st.button.bare.idle.bg));
+    expect(rgba_is_nil(ui_st.button.bare.idle.border));
+    expect(rgba_is_nil(ui_st.button.bare.hover.bg));
+    expect(rgba_is_nil(ui_st.button.bare.hover.border));
+    expect(rgba_is_nil(ui_st.button.bare.pressed.bg));
+    expect(rgba_is_nil(ui_st.button.bare.pressed.border));
+    expect(rgba_is_nil(ui_st.button.bare.disabled.bg));
+    expect(rgba_is_nil(ui_st.button.bare.disabled.border));
+
+    struct font_spec font = ui_st.font.base;
+    struct rgba fg = ui_st.fg.base;
+
+    render_layer layer = render_layer_push(1);
+
+    // Fitting text, ASCII overflow, UTF-8 multibyte overflow, embedded newline, tiny boxes,
+    // and >256-byte heap fallback.
+    ui_widget_render_text_clipped(layer, font, make_rect(0, 0, 200, 24), str_lit("Short"), fg);
+    ui_widget_render_text_clipped(layer, font, make_rect(0, 24, 48, 20),
+            str_lit("Long ASCII label that overflows"), fg);
+    ui_widget_render_text_clipped(layer, font, make_rect(0, 48, 48, 20),
+            str_lit("\xc3\x89" "clair \xe2\x80\x94 Caf\xc3\xa9 \xc2\xb7 \xce\xb1\xce\xb2\xce\xb3\xce\xb4"), fg);
+    ui_widget_render_text_clipped(layer, font, make_rect(0, 72, 2, 20), str_lit("Tiny"), fg);
+    ui_widget_render_text_clipped(layer, font, make_rect(0, 96, 1, 1), str_lit("Tiny"), fg);
+    ui_widget_render_text_clipped(layer, font, make_rect(0, 112, 80, 20),
+            str_lit("Line1\nVery long second line overflowing"), fg);
+    ui_widget_render_text_clipped(layer, font, make_rect(0, 136, 120, 20),
+            str_lit("Hi\nLine2"), fg);
+
+    char long_buf[320];
+    memset(long_buf, 'w', sizeof(long_buf));
+    struct str long_s = make_str(long_buf, sizeof(long_buf));
+    ui_widget_render_text_clipped(layer, font, make_rect(0, 160, 48, 20), long_s, fg);
+    ui_widget_render_text_clipped(layer, font, make_rect(0, 184, 1800, 20), long_s, fg);
+
+    render_layer_pop();
+    ui_test_check_render_flush(test_loc_here());
+    ui_test_end();
+
+    // Headless GL pixel verification:
+    // 1) Truncation growth stops at '\n' (never leaks second line below box).
+    // 2) Multi-line text that fits horizontally still clips vertically via draw_dim.h > box.h.
+    // 3) Box narrower than ellipsis clips horizontally via draw_dim.w > box.w.
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(200, 80),
+        .no_msaa = true,
+    })));
+    ui_init();
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(200, 80),
+        .fmt = render_target_fmt_srgb8,
+    });
+    require_not_null(rt);
+
+    struct font_spec gl_font = ui_st.font.base;
+    unit lh = font_metrics(gl_font).line_h;
+    struct rect box_nl = make_rect(10, 10, 80, lh + 4);
+    struct rect below_nl = make_rect(0, box_nl.y + box_nl.h + 2, 200, 80 - (box_nl.y + box_nl.h + 2));
+
+    // Case 1: Overflowing multiline string -> stops at '\n' and draws "Alpha..." on line 1 only.
+    locus_cleanup(image_free) struct image img_nl = {0};
+    require(widget_render_clipped_to_target(
+            rt, gl_font, box_nl, str_lit("Alpha\nMMMMMMMMMMMMMMMMMMMM"), &img_nl));
+    expect_gt(widget_count_bright_pixels(&img_nl, box_nl), 0U);
+    expect_eq(widget_count_bright_pixels(&img_nl, below_nl), 0U);
+
+    // Case 2: Narrow multiline string fitting box_nl.w -> draw_dim.h > box_nl.h clips line 2!
+    locus_cleanup(image_free) struct image img_ml = {0};
+    require(widget_render_clipped_to_target(
+            rt, gl_font, box_nl, str_lit("Hi\nMMMM"), &img_ml));
+    expect_gt(widget_count_bright_pixels(&img_ml, box_nl), 0U);
+    expect_eq(widget_count_bright_pixels(&img_ml, below_nl), 0U);
+
+    // Case 3: Tiny box narrower than ellipsis clips horizontally to box.
+    struct rect box_tiny = make_rect(10, 10, 4, lh + 4);
+    struct rect right_tiny = make_rect(box_tiny.x + box_tiny.w + 1, 0, 180, 80);
+    locus_cleanup(image_free) struct image img_tiny = {0};
+    require(widget_render_clipped_to_target(
+            rt, gl_font, box_tiny, str_lit("Overflow"), &img_tiny));
+    expect_eq(widget_count_bright_pixels(&img_tiny, right_tiny), 0U);
+
+    render_target_free(rt);
+    ui_close();
+    engine_close();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -942,4 +1062,5 @@ static const struct test_case widget_tests[] = {
     test_case(widget_render_all_focusable),
     test_case(widget_deactivate_and_str_resolve),
     test_case(widget_scroll_clipped_hit_reject),
+    test_case(widget_render_text_clipped),
 };

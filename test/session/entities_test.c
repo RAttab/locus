@@ -20,7 +20,7 @@ static struct map_path session_test_make_path(struct pt a, struct pt b, struct s
 {
     struct map_path p = map_path_default();
     p.curve = session_test_line_curve(a, b);
-    if (uri.len) map_asset_ref_set(&p.asset, uri, 32, 32);
+    if (uri.len) map_asset_ref_set(&p.style.asset, uri, 32, 32);
     return p;
 }
 
@@ -28,7 +28,7 @@ static struct map_wall session_test_make_wall(struct pt a, struct pt b, struct s
 {
     struct map_wall w = map_wall_default();
     w.curve = session_test_line_curve(a, b);
-    if (uri.len) map_asset_ref_set(&w.asset, uri, 32, 32);
+    if (uri.len) map_asset_ref_set(&w.style.asset, uri, 32, 32);
     return w;
 }
 
@@ -350,13 +350,13 @@ static void t_session_entity_undo_and_cascade(void)
 
     // 3. Batch props preserve untouched fields + portal slide/re-anchor.
     struct map_wall w_vals[1] = { map_wall_clone(map_wall_get_c(m, wid)) };
-    w_vals[0].scale = 1.75;
-    w_vals[0].light.mode = map_wall_light_translucent;
+    w_vals[0].style.scale = 1.75;
+    w_vals[0].style.light.mode = map_wall_light_translucent;
     expect(session_set_walls_props(&wid, 1, w_vals, str_lit("Wall Props"), 0));
     map_wall_free(&w_vals[0]);
-    expect_near(map_wall_get_c(m, wid)->scale, 1.75, 1e-9);
-    expect_eq(map_wall_get_c(m, wid)->light.mode, map_wall_light_translucent);
-    expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid)->asset.uri), "fs:d/w.png");
+    expect_near(map_wall_get_c(m, wid)->style.scale, 1.75, 1e-9);
+    expect_eq(map_wall_get_c(m, wid)->style.light.mode, map_wall_light_translucent);
+    expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid)->style.asset.uri), "fs:d/w.png");
 
     // Re-anchor freestanding fpid onto wid in batch props, then undo back to freestanding.
     struct map_portal p_vals[1] = { map_portal_clone(map_portal_get_c(m, fpid)) };
@@ -539,7 +539,7 @@ static void t_session_entity_pick(void)
     expect(!session_pick_entity_asset(pid_a, &prev_ref));
     map_asset_ref_free(&prev_ref);
     expect_eq(hist_count(session_hist()), h0);
-    expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid_b)->asset.uri), "");
+    expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid_b)->style.asset.uri), "");
 
     // Apply commits across BOTH walls in 1 atomic undo step + resolves wall_end companion!
     session_test_log_reset(&log);
@@ -550,20 +550,20 @@ static void t_session_entity_pick(void)
     expect_eq(log.topics,
             session_topic_pick | session_topic_assets
             | session_topic_entities | session_topic_history);
-    expect_eq(map_wall_get_c(m, wid_a)->asset.asset_id, id_brick);
-    expect_eq(map_wall_get_c(m, wid_a)->end_cap.asset.asset_id, id_brick_end);
-    expect_eq(map_wall_get_c(m, wid_b)->asset.asset_id, id_brick);
-    expect_eq(map_wall_get_c(m, wid_b)->end_cap.asset.asset_id, id_brick_end);
+    expect_eq(map_wall_get_c(m, wid_a)->style.asset.asset_id, id_brick);
+    expect_eq(map_wall_get_c(m, wid_a)->style.end_cap.asset.asset_id, id_brick_end);
+    expect_eq(map_wall_get_c(m, wid_b)->style.asset.asset_id, id_brick);
+    expect_eq(map_wall_get_c(m, wid_b)->style.end_cap.asset.asset_id, id_brick_end);
 
     // Switching to plain_wall clears stale end_cap; undo restores brick + brick_end.
     expect(session_pick_begin_entities(walls, 2, asset_kind_wall));
     expect(session_pick_preview_asset(id_plain));
     expect(session_pick_apply());
-    expect_eq(map_wall_get_c(m, wid_a)->asset.asset_id, id_plain);
-    expect_eq(map_wall_get_c(m, wid_a)->end_cap.asset.asset_id, 0ULL);
+    expect_eq(map_wall_get_c(m, wid_a)->style.asset.asset_id, id_plain);
+    expect_eq(map_wall_get_c(m, wid_a)->style.end_cap.asset.asset_id, 0ULL);
     session_undo();
-    expect_eq(map_wall_get_c(m, wid_a)->asset.asset_id, id_brick);
-    expect_eq(map_wall_get_c(m, wid_a)->end_cap.asset.asset_id, id_brick_end);
+    expect_eq(map_wall_get_c(m, wid_a)->style.asset.asset_id, id_brick);
+    expect_eq(map_wall_get_c(m, wid_a)->style.end_cap.asset.asset_id, id_brick_end);
 
     // Auto-cancel when target entity disappears (del_entities) or tool changes.
     expect(session_pick_begin_entities(&wid_a, 1, asset_kind_wall));

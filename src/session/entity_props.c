@@ -80,6 +80,42 @@ static bool session_apply_portal_snap(struct map *m, map_id id, const struct map
     return ok;
 }
 
+static bool session_apply_portal_snaps(
+        struct map *m, const map_portal_arr *portals, size_t *out_applied)
+{
+    size_t applied = 0;
+    for (size_t i = 0; i < portals->len; ++i) {
+        if (!session_apply_portal_snap(m, portals->v[i].id, &portals->v[i])) {
+            if (out_applied) *out_applied = applied;
+            return false;
+        }
+        applied++;
+    }
+    if (out_applied) *out_applied = applied;
+    return true;
+}
+
+static void session_rollback_portal_snaps(
+        struct map *m, const map_portal_arr *revert_portals, size_t count)
+{
+    size_t n = locus_min(count, revert_portals->len);
+    for (size_t i = n; i-- > 0; )
+        (void) session_apply_portal_snap(m, revert_portals->v[i].id, &revert_portals->v[i]);
+}
+
+static struct map_portal session_portal_detach_clone(
+        const struct map_portal *src, struct pt pos, double angle)
+{
+    struct map_portal next = map_portal_clone(src);
+    next.host.id = map_id_nil;
+    next.host.ring = 0;
+    next.host.seg_ix = 0;
+    next.host.seg_t = 0.0;
+    next.pos = pos;
+    next.angle = angle;
+    return next;
+}
+
 static bool session_hist_props_set(struct session_hist_props *c, struct map *m, bool use_next)
 {
     for (size_t i = 0; i < c->len; ++i) {
@@ -272,10 +308,10 @@ static bool session_validate_portal_prop(
     if (!map_layer_c(sess.map, cur->layer_id, &cur_lvl)) return false;
 
     struct map_portal probe = *val;
+    struct map_wall host_tmp = {0};
     const struct map_wall *host = nullptr;
     if (probe.host.id != map_id_nil) {
-        host = map_wall_get_c(sess.map, probe.host.id);
-        if (!host || probe.host.seg_ix >= map_curve_seg_count(&host->curve)) return false;
+        if (!map_resolve_portal_host(sess.map, &probe, &host_tmp, &host)) return false;
         const struct map_level *host_lvl = nullptr;
         if (!map_layer_c(sess.map, host->layer_id, &host_lvl) || host_lvl != cur_lvl)
             return false;
@@ -322,7 +358,7 @@ static bool session_push_portals_props(
         c->next.portals[i].spatial_node = c->prev.portals[i].spatial_node;
         if (c->next.portals[i].host.id != map_id_nil) {
             c->next.portals[i].layer_id =
-                map_wall_get_c(sess.map, c->next.portals[i].host.id)->layer_id;
+                map_entity_layer_id(sess.map, c->next.portals[i].host.id);
         }
         else if (!c->next.portals[i].layer_id) {
             c->next.portals[i].layer_id = c->prev.portals[i].layer_id;

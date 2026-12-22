@@ -13,10 +13,13 @@ constexpr unit panels_map_min_w     = 244;
 constexpr unit panels_map_max_w     = 420;
 constexpr unit panels_map_lbl_w     = 76;
 
-constexpr uint64_t panels_map_ckey_ppi     = 0x4D415001ULL;
-constexpr uint64_t panels_map_ckey_scale   = 0x4D415002ULL;
-constexpr uint64_t panels_map_ckey_cell_in = 0x4D415003ULL;
-constexpr uint64_t panels_map_ckey_color   = 0x4D415004ULL;
+enum panels_map_ckey : uint64_t
+{
+    panels_map_ckey_ppi = hist_ckey(session_ckey_ns_map, 1),
+    panels_map_ckey_scale,
+    panels_map_ckey_cell_in,
+    panels_map_ckey_color,
+};
 
 static const struct ui_dropdown_item panels_map_line_items[map_grid_line_len] = {
     [map_grid_line_solid]     = { .id = map_grid_line_solid + 1U,     .text = "Solid"     },

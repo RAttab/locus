@@ -227,7 +227,8 @@ double poly_signed_area(const struct poly *poly)
     return isfinite(sum) ? sum : 0.0;
 }
 
-static void poly_classify_meta(const struct poly *poly, struct geom_ring_buf *meta)
+static void poly_classify_meta(
+        const struct poly *poly, bool find_parents, struct geom_ring_buf *meta)
 {
     size_t n = poly->rings.len;
     geom_ring_buf_init(meta, n);
@@ -241,9 +242,10 @@ static void poly_classify_meta(const struct poly *poly, struct geom_ring_buf *me
         const struct pt *pts = poly->verts.v + r.off;
         meta->v[i] = (struct geom_ring_desc) {
             .bounds = bbox_from_pts(pts, r.len),
-            .interior = (r.role == poly_ring_auto)
+            .interior = (find_parents || r.role == poly_ring_auto)
                 ? geom_ring_interior_pt_stride(pts, sizeof(pts[0]), r.len, false)
                 : pt_nil(),
+            .signed_area = area,
             .abs_area = fabs(area),
             .pts = pts,
             .stride = sizeof(pts[0]),
@@ -253,7 +255,40 @@ static void poly_classify_meta(const struct poly *poly, struct geom_ring_buf *me
         };
     }
 
-    geom_ring_classify(meta->v, meta->len, false);
+    geom_ring_classify(meta->v, meta->len, find_parents);
+}
+
+void poly_classify(const struct poly *poly, poly_ring_meta_arr *out)
+{
+    static_assert(poly_ring_nil == geom_ring_nil);
+    if (!out) return;
+    arr_clear(out);
+    if (!poly || !poly->rings.len) return;
+
+    locus_cleanup(geom_ring_buf_free) struct geom_ring_buf meta = {0};
+    poly_classify_meta(poly, true, &meta);
+
+    arr_reserve(out, poly->rings.len);
+    for (size_t i = 0; i < poly->rings.len; ++i) {
+        const struct geom_ring_desc *d = &meta.v[i];
+        if (!d->valid) {
+            arr_push(out, ((struct poly_ring_meta) {
+                .bounds = bbox_nil(),
+                .interior = pt_nil(),
+                .parent = poly_ring_nil,
+            }));
+            continue;
+        }
+        arr_push(out, ((struct poly_ring_meta) {
+            .bounds = d->bounds,
+            .interior = d->interior,
+            .signed_area = d->signed_area,
+            .parent = d->parent,
+            .depth = d->depth,
+            .valid = true,
+            .is_hole = d->is_hole,
+        }));
+    }
 }
 
 double poly_area(const struct poly *poly)
@@ -261,7 +296,7 @@ double poly_area(const struct poly *poly)
     if (!poly || !poly->rings.len) return 0.0;
 
     locus_cleanup(geom_ring_buf_free) struct geom_ring_buf meta = {0};
-    poly_classify_meta(poly, &meta);
+    poly_classify_meta(poly, false, &meta);
 
     double total = 0.0;
     for (size_t i = 0; i < poly->rings.len; ++i) {
@@ -330,7 +365,7 @@ void poly_extrude_rings(
     if (!poly || !poly->rings.len || !f64_is_pos(opts.width)) return;
 
     locus_cleanup(geom_ring_buf_free) struct geom_ring_buf meta = {0};
-    poly_classify_meta(poly, &meta);
+    poly_classify_meta(poly, false, &meta);
 
     locus_cleanup(arr_cleanup) pt_arr rev = {0};
     for (size_t i = 0; i < poly->rings.len; ++i) {

@@ -1,0 +1,438 @@
+/* render_areas.c
+   Rémi Attab (remi.attab@gmail.com), 21 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+
+// -----------------------------------------------------------------------------
+// area geometry cache
+// -----------------------------------------------------------------------------
+
+static struct editor_area_geom_entry *editor_area_cache_slot(
+        struct editor_mesh_cache *c, map_id id, double tol, bool *out_fresh)
+{
+    struct htable_ret r = htable_get(&c->area.index, id);
+    struct editor_area_geom_entry *e = nullptr;
+
+    if (r.ok) {
+        size_t ix = (size_t) (r.value - 1U);
+        e = &c->area.entries.v[ix];
+        if (e->gen == c->gen && fabs(e->tol - tol) <= 0.25 * e->tol && e->valid) {
+            e->frame_used = c->frame;
+            *out_fresh = true;
+            return e;
+        }
+        *out_fresh = false;
+        e->frame_used = c->frame;
+        return e;
+    }
+
+    size_t ix = c->area.entries.len;
+    if (ix < editor_mesh_cache_cap) {
+        e = arr_add(&c->area.entries);
+    }
+    else {
+        size_t oldest_ix = 0;
+        for (size_t i = 1; i < c->area.entries.len; ++i) {
+            if (c->area.entries.v[i].frame_used < c->area.entries.v[oldest_ix].frame_used)
+                oldest_ix = i;
+        }
+        ix = oldest_ix;
+        e = &c->area.entries.v[ix];
+        if (e->id) (void) htable_del(&c->area.index, e->id);
+        map_area_geom_free(&e->geom);
+        *e = (struct editor_area_geom_entry) {0};
+    }
+
+    e->id = id;
+    (void) htable_put(&c->area.index, id, (uint64_t) ix + 1U);
+    e->frame_used = c->frame;
+    *out_fresh = false;
+    return e;
+}
+
+const struct map_area_geom *editor_cache_area_geom(
+        struct editor *ed, const struct map_area *area, double tol)
+{
+    if (!ed || !area || !area->id) return nullptr;
+
+    bool fresh = false;
+    struct editor_area_geom_entry *e = editor_area_cache_slot(
+            &ed->cache, area->id, tol, &fresh);
+    if (!fresh) {
+        e->valid = map_area_eval_geom(area, tol, &e->geom);
+        e->gen = ed->cache.gen;
+        e->tol = tol;
+    }
+    return e->valid ? &e->geom : nullptr;
+}
+
+static bool editor_area_op_hi(
+        const struct editor_render_ctx *rc,
+        const struct map_area *area,
+        const struct map_area_op *op,
+        map_id layer_id)
+{
+    if (!rc->draw_overlays || !rc->hi.active) return false;
+    if (rc->hi.has_sel)
+        return session_is_selected(area->id) || session_is_selected(op->id);
+    return layer_id == rc->lvl->active_layer;
+}
+
+
+// -----------------------------------------------------------------------------
+// area extrusion renderers (floor, wall, path, scatter)
+// -----------------------------------------------------------------------------
+
+static void editor_render_area_floor(
+        const struct editor_render_ctx *rc,
+        const struct map_area *area,
+        const struct map_area_geom *geom,
+        const struct map_area_op *op,
+        bool draw_hi)
+{
+    locus_cleanup(map_asset_ref_free) struct map_asset_ref pick_asset = {0};
+    locus_cleanup(map_asset_ref_free) struct map_asset_ref pick_linked = {0};
+    struct map_area_op eff_buf = *op;
+    const struct map_area_op *eff = op;
+    if (session_pick_area_op_asset(op->id, &pick_asset, &pick_linked)) {
+        eff_buf.floor.asset = pick_asset;
+        eff_buf.floor.border.asset = pick_linked;
+        eff = &eff_buf;
+    }
+
+    uint64_t pgen = session_pick_gen();
+    bool fresh = false;
+    struct editor_mesh_entry *e = editor_mesh_cache_slot(
+            &rc->ed->cache, op->id, rc->tol, pgen, &fresh);
+    if (!fresh) {
+        e->valid = map_area_build_floor(
+                area, geom, eff, rc->tol, &e->mesh, &e->border_mesh);
+        e->gen = rc->ed->cache.gen;
+        e->pick_gen = pgen;
+        e->tol = rc->tol;
+    }
+    if (!e->valid) return;
+
+    double bpad = (eff->floor.border.enabled && !strbuf_empty(&eff->floor.border.asset.uri))
+        ? 0.5 * map_area_floor_border_width(&eff->floor)
+        : 0.0;
+    if (!bbox_empty(rc->vis_world) &&
+        !bbox_intersects(bbox_pad(geom->bounds, bpad), rc->vis_world))
+    {
+        return;
+    }
+
+    if (e->mesh.elems.len > 0) {
+        struct assets_tex tex = editor_ent_tex(&eff->floor.asset);
+        editor_render_mesh(
+                rc, &e->mesh, tex, eff->floor.tint, editor_st.untex.floor, false, draw_hi);
+    }
+
+    if (e->border_mesh.elems.len > 0) {
+        struct assets_tex btex = editor_ent_tex(&eff->floor.border.asset);
+        editor_render_mesh(
+                rc, &e->border_mesh, btex, eff->floor.tint, editor_st.untex.path, true, draw_hi);
+    }
+}
+
+static void editor_render_area_wall(
+        const struct editor_render_ctx *rc,
+        const struct map_area *area,
+        const struct map_area_geom *geom,
+        const struct map_area_op *op,
+        map_id layer_id,
+        bool draw_hi)
+{
+    locus_cleanup(map_asset_ref_free) struct map_asset_ref pick_asset = {0};
+    locus_cleanup(map_asset_ref_free) struct map_asset_ref pick_linked = {0};
+    struct map_area_op eff_buf = *op;
+    const struct map_area_op *eff = op;
+    if (session_pick_area_op_asset(op->id, &pick_asset, &pick_linked)) {
+        eff_buf.wall.asset = pick_asset;
+        eff_buf.wall.end_cap.asset = pick_linked;
+        eff = &eff_buf;
+    }
+
+    locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
+    map_host_portals_collect(rc->m, op->id, 0, &anchored);
+
+    uint64_t pgen = session_pick_gen();
+    bool fresh = false;
+    struct editor_mesh_entry *e = editor_mesh_cache_slot(
+            &rc->ed->cache, op->id, rc->tol, pgen, &fresh);
+    if (!fresh) {
+        locus_cleanup(editor_pick_portals_free) struct editor_pick_portals pp = {0};
+        const struct map_portal *const *cut_ptls =
+                editor_resolve_anchored_pick_portals(&anchored, &pp);
+        e->valid = map_area_build_wall(
+                area, geom, eff, cut_ptls, anchored.len, rc->tol, &e->mesh, &e->caps);
+        e->gen = rc->ed->cache.gen;
+        e->pick_gen = pgen;
+        e->tol = rc->tol;
+    }
+
+    double pad = map_wall_style_thickness(&eff->wall) *
+        locus_max(eff->wall.miter_limit, 1.0) + 1.0;
+    bool vis = bbox_empty(rc->vis_world) ||
+        bbox_intersects(bbox_pad(geom->bounds, pad), rc->vis_world);
+
+    bool suppress_wall = (op->id == rc->ed->preview_wall_id);
+    if (e->valid && vis && !suppress_wall) {
+        struct assets_tex tex = editor_ent_tex(&eff->wall.asset);
+        struct assets_tex cap_tex = editor_ent_tex(&eff->wall.end_cap.asset);
+        struct map_wall tmp_w = map_area_op_wall_view(eff, nullptr);
+        editor_render_mesh(
+                rc, &e->mesh, tex, eff->wall.tint, editor_st.untex.wall, true, draw_hi);
+        editor_render_wall_caps(
+                rc, &tmp_w, &eff->wall.end_cap.asset, cap_tex, &e->caps, draw_hi);
+    }
+
+    for (size_t pi = 0; pi < anchored.len; ++pi) {
+        const struct map_portal *ptl = anchored.v[pi];
+        const struct map_area_ring *ring = map_area_ring_find_c(area, ptl->host.ring);
+        if (!ring) continue;
+
+        const struct map_area_ring_geom *rg = map_area_geom_find_ring(geom, ring->id);
+        struct map_wall host_w = map_area_op_wall_view(eff, ring);
+        if (!vis && !bbox_empty(rc->vis_world)) {
+            double ppad = fmax(map_portal_width(ptl), 1.0);
+            struct bbox pb = map_portal_bounds(ptl, &host_w);
+            if (!bbox_empty(pb) && !bbox_intersects(bbox_pad(pb, ppad), rc->vis_world))
+                continue;
+        }
+        bool hi_ptl = editor_render_hi_entity(rc, layer_id, ptl->id);
+        editor_render_portal_one(rc, ptl, &host_w, rg ? &rg->flat : nullptr, hi_ptl);
+    }
+}
+
+static void editor_render_area_path(
+        const struct editor_render_ctx *rc,
+        const struct map_area *area,
+        const struct map_area_geom *geom,
+        const struct map_area_op *op,
+        bool draw_hi)
+{
+    locus_cleanup(map_asset_ref_free) struct map_asset_ref pick_asset = {0};
+    struct map_area_op eff_buf = *op;
+    const struct map_area_op *eff = op;
+    if (session_pick_area_op_asset(op->id, &pick_asset, nullptr)) {
+        eff_buf.path.asset = pick_asset;
+        eff = &eff_buf;
+    }
+
+    uint64_t pgen = session_pick_gen();
+    bool fresh = false;
+    struct editor_mesh_entry *e = editor_mesh_cache_slot(
+            &rc->ed->cache, op->id, rc->tol, pgen, &fresh);
+    if (!fresh) {
+        e->valid = map_area_build_path(area, geom, eff, rc->tol, &e->mesh);
+        e->gen = rc->ed->cache.gen;
+        e->pick_gen = pgen;
+        e->tol = rc->tol;
+    }
+    if (!e->valid || !e->mesh.elems.len) return;
+
+    double pad = map_path_style_width(&eff->path) *
+        locus_max(eff->path.miter_limit, 1.0) + 1.0;
+    if (!bbox_empty(rc->vis_world) &&
+        !bbox_intersects(bbox_pad(geom->bounds, pad), rc->vis_world))
+    {
+        return;
+    }
+
+    struct assets_tex tex = editor_ent_tex(&eff->path.asset);
+    editor_render_mesh(
+            rc, &e->mesh, tex, eff->path.tint, editor_st.untex.path, true, draw_hi);
+}
+
+struct editor_scatter_pal_tex
+{
+    struct assets_tex tex;
+    struct { double w, h; } world;
+};
+
+static void editor_draw_scatter_item(
+        render_layer layer,
+        struct editor_scatter_pal_tex pt,
+        struct rect dst,
+        const struct map_area_scatter_item *it,
+        struct rgba col,
+        bool alpha_mask)
+{
+    if (pt.tex.tex != 0) {
+        render_tex(layer, pt.tex.tex, dst, (struct render_tex_opts) {
+            .tint = col,
+            .uv = pt.tex.uv,
+            .angle = (float) it->angle,
+            .flip_x = it->flip.x,
+            .flip_y = it->flip.y,
+            .alpha_mask = alpha_mask,
+        });
+    }
+    else {
+        render_rect(layer, dst, (struct render_rect_opts) {
+            .fill = col,
+            .angle = (float) it->angle,
+        });
+    }
+}
+
+static void editor_render_area_scatter(
+        const struct editor_render_ctx *rc,
+        const struct map_area *area,
+        const struct map_area_geom *geom,
+        const struct map_area_op *op,
+        bool draw_hi)
+{
+    struct map_area_op eff_buf = *op;
+    const struct map_area_op *eff = op;
+    if (session_picking_area_op(op->id) &&
+        session_pick_kind() == session_pick_scatter_palette)
+    {
+        size_t pal_len = 0;
+        const struct map_scatter_entry *pal = session_pick_palette(&pal_len);
+        eff_buf.scatter.palette.v = (struct map_scatter_entry *) pal;
+        eff_buf.scatter.palette.len = pal_len;
+        eff_buf.scatter.palette.cap = pal_len;
+        eff = &eff_buf;
+    }
+
+    uint64_t pgen = session_pick_gen();
+    bool fresh = false;
+    struct editor_mesh_entry *e = editor_mesh_cache_slot(
+            &rc->ed->cache, op->id, rc->tol, pgen, &fresh);
+    if (!fresh) {
+        e->valid = map_area_build_scatter(area, geom, eff, &e->scatter);
+        e->gen = rc->ed->cache.gen;
+        e->pick_gen = pgen;
+        e->tol = rc->tol;
+    }
+    if (!e->valid || !e->scatter.len || !eff->scatter.palette.len) return;
+
+    locus_cleanup(arr_cleanup) arr(struct editor_scatter_pal_tex) ptex = {0};
+    arr_resize(&ptex, eff->scatter.palette.len);
+    for (size_t i = 0; i < eff->scatter.palette.len; ++i) {
+        const struct map_asset_ref *aref = &eff->scatter.palette.v[i].asset;
+        struct assets_tex tex = editor_ent_tex(aref);
+        ptex.v[i] = (struct editor_scatter_pal_tex) {
+            .tex = tex,
+            .world = {
+                .w = map_asset_natural_dim(aref->w ? aref->w : tex.w, 1.0),
+                .h = map_asset_natural_dim(aref->h ? aref->h : tex.h, 1.0),
+            },
+        };
+    }
+
+    struct rgba hcol = (draw_hi && rc->hi.tint.a > 0)
+        ? editor_compose_hi_alpha(rc->hi.tint, eff->scatter.tint.a) : rgba_nil();
+
+    for (size_t i = 0; i < e->scatter.len; ++i) {
+        const struct map_area_scatter_item *it = &e->scatter.v[i];
+        if (it->asset_ix >= ptex.len) continue;
+        struct editor_scatter_pal_tex pt = ptex.v[it->asset_ix];
+        double ww = pt.world.w * it->scale;
+        double hh = pt.world.h * it->scale;
+        if (!bbox_empty(rc->vis_world)) {
+            double r = 0.5 * hypot(ww, hh);
+            struct bbox ib = make_bbox(
+                    it->pos.x - r, it->pos.y - r, it->pos.x + r, it->pos.y + r);
+            if (!bbox_intersects(ib, rc->vis_world)) continue;
+        }
+
+        struct rect dst = editor_world_quad_rect(it->pos, ww, hh, rc->ppc);
+        struct rgba col = (pt.tex.tex == 0 && rgba_eq(eff->scatter.tint, rgba_white()))
+            ? editor_st.untex.scatter : eff->scatter.tint;
+        editor_draw_scatter_item(rc->layers.base, pt, dst, it, col, false);
+        if (hcol.a > 0)
+            editor_draw_scatter_item(rc->layers.hi, pt, dst, it, hcol, pt.tex.tex != 0);
+    }
+}
+
+void editor_render_area_op(
+        const struct editor_render_ctx *rc,
+        const struct map_area *area,
+        const struct map_area_op *op,
+        map_id layer_id)
+{
+    if (!rc || !area || !op) return;
+    const struct map_area_geom *geom = editor_cache_area_geom(rc->ed, area, rc->tol);
+    if (!geom) return;
+
+    bool draw_hi = editor_area_op_hi(rc, area, op, layer_id);
+    switch (op->kind)
+    {
+    case map_area_op_floor:   { editor_render_area_floor(rc, area, geom, op, draw_hi); break; }
+    case map_area_op_wall:    { editor_render_area_wall(rc, area, geom, op, layer_id, draw_hi); break; }
+    case map_area_op_path:    { editor_render_area_path(rc, area, geom, op, draw_hi); break; }
+    case map_area_op_scatter: { editor_render_area_scatter(rc, area, geom, op, draw_hi); break; }
+    default:                  { break; }
+    }
+}
+
+
+// -----------------------------------------------------------------------------
+// empty & selected area wireframe overlays
+// -----------------------------------------------------------------------------
+
+static void editor_render_area_overlay(
+        const struct editor_render_ctx *rc,
+        const struct map_area *area,
+        struct poly *clean_poly)
+{
+    bool is_empty = (area->ops.len == 0);
+    bool selected = session_is_selected(area->id);
+    if (!is_empty && !selected) return;
+
+    const struct map_area_geom *geom = editor_cache_area_geom(rc->ed, area, rc->tol);
+    if (!geom) return;
+    if (!bbox_empty(rc->vis_world) && !bbox_intersects(geom->bounds, rc->vis_world))
+        return;
+
+    const typeof(editor_st.area.empty.idle) *es = selected
+        ? &editor_st.area.empty.sel : &editor_st.area.empty.idle;
+
+    if (is_empty) {
+        const struct poly *fill_poly = &geom->poly;
+        if (geom->has_error)
+            fill_poly = map_area_roof_poly(geom, clean_poly) ? clean_poly : nullptr;
+        if (fill_poly && fill_poly->rings.len > 0) {
+            render_poly(rc->layers.base, fill_poly, (struct render_poly_opts) {
+                .color = es->wash, .area = rc->world_proj,
+            });
+            if (rc->hi.active && rc->hi.has_sel && selected && rc->hi.tint.a > 0) {
+                render_poly(rc->layers.hi, fill_poly, (struct render_poly_opts) {
+                    .color = rc->hi.tint, .area = rc->world_proj,
+                });
+            }
+        }
+    }
+
+    if ((selected && chrome_workspace_area_pick()) || area->id == rc->ed->curve_edit.entity)
+        return;
+
+    for (size_t ri = 0; ri < geom->rings.len; ++ri) {
+        const struct map_area_ring_geom *rg = &geom->rings.v[ri];
+        if (is_empty && !selected) {
+            editor_curve_draw_ring_outline(
+                    rc->layers.ov, &rg->flat, es->line.color, es->line.width, rc->ppc);
+        }
+        else {
+            editor_draw_flat_centerline_ex(
+                    rc->layers.ov, rc->layers.ov, &rg->flat, &rg->flat,
+                    rg->cross_hits.v, rg->cross_hits.len, es->line.color, es->line.width);
+        }
+    }
+}
+
+void editor_render_empty_areas(const struct editor_render_ctx *rc)
+{
+    if (!rc || !rc->ed || !rc->m || !rc->lvl || !rc->draw_overlays) return;
+
+    enum session_tool tool = session_tool();
+    if (tool != session_tool_area && tool != session_tool_select) return;
+
+    locus_cleanup(poly_free) struct poly clean_poly = {0};
+    for (size_t i = 0; i < rc->lvl->areas.len; ++i)
+        editor_render_area_overlay(rc, &rc->lvl->areas.v[i], &clean_poly);
+}

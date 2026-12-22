@@ -18,31 +18,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Areas — Abstract Multi-Ring Areas & Live Extrusions
-
-- **`[design]` Parametric Area model & live extrusion pipeline (`map/area`)**:
-  - Spec multi-ring curved Area storage, boolean ops (`New`/`Union`/`Subtract`/
-    `Intersect` via `geom/bool`), ordered live extrusion stack (`Floor`,
-    `Wall`, `Path`, deterministic-seed `Scatter`), `Shift+Click` ring/island
-    targeting, `Interior / Roofed` `roof_mask` flag, and `Detach / Bake`.
-- **`[neon]` Area geometry, booleans & live extruders (`map/area`)**:
-  - Implement `src/map/area.{h,c}` for `Rect`/`Ellipse`/`Poly`/`Freehand`
-    creation, live regeneration of triangulated textured floors, perimeter
-    walls/paths (preserving anchored portals), seeded object scatter (density,
-    spread, jitter, perimeter-overlap), and `Detach / Bake`, with unit & fuzz
-    tests.
-- **`[neon]` `Area` (`A`) tool & extrusion inspector (`editor`)**:
-  - Implement context-smart `Area` UX (`S`/`E`/`L`/`F` shapes, `Shift+Drag`
-    Union, `Alt+Drag` Subtract, `Esc` deselect, immediate live handles),
-    Left Drawer extrusion list & per-operation inspector, and `Select` (`V`)
-    `Objects` tree integration.
-  - Add a visual stress-corpus capture script
-    (`test/chrome/captures/area_stress.cfg`, verified via `make visual`)
-    exercising multi-ring holes, Union/Subtract/Intersect corner cases, curved
-    perimeters with live floor/wall/path/portal extrusions, and dense scatter.
-
----
-
 ## Brush — Stacked Per-Layer Terrain Brush
 
 - **`[design]` Stacked `R8` terrain masks & GPU compositing (`map/brush`, `engine`)**:
@@ -78,7 +53,8 @@ the stage section when empty). Tasks are tagged by execution tier (see
   - Add optional red-channel hue-replacement shader path in `engine`, implement
     `src/map/object.{h,c}` and `Object` tool (`Wheel`/`Shift+Wheel`/
     `Alt+Wheel`, H/V flip, tinting, Placement Variation jitter, multi-asset
-    stamp cycling).
+    stamp cycling), and enable Area Scatter `Detach / Bake` into standalone
+    `map_object`s.
 - **`[neon]` Groups & cross-map Prefab library (`map/prefab`, `assets`, `panels/assets`)**:
   - Implement `Ctrl+G`/`Ctrl+Shift+G` grouping and `~/.locus/prefabs/` save,
     thumbnail, and stamp loading for mixed Objects/Lights/Paths/Text, exposed
@@ -207,6 +183,14 @@ the stage section when empty). Tasks are tagged by execution tier (see
 - **VTT export (`map/export`)**: Export Universal VTT (`.dd2vtt`) and
   FoundryVTT packages carrying rendered map images alongside wall occluders,
   portals, light sources, and grid metadata.
+- **Chrome copy & terminology audit (`docs/visual.md`, `chrome`, `panels`, `editor`)**:
+  Audit all user-facing UI labels, tooltips, menus, hints, placeholders, and
+  status messages across `src/{chrome,panels,editor}/` and
+  [`src/chrome/cmds.toml`](../src/chrome/cmds.toml) to replace cryptic
+  abbreviations, jargon, and inconsistent phrasing with clear, plain terms, and
+  expand the UI copy guidelines in [`docs/visual.md`](visual.md) (plus
+  [`docs/chrome.md`](chrome.md) where relevant) with a canonical terminology
+  reference to keep future chrome consistent.
 - **Code formatting guidelines (`docs/style.md`)**: Audit and expand the
   formatting rules in [`docs/style.md`](style.md) (wrapping, spacing, alignment,
   bracing, declarations, comments, and GLSL formatting) and run a consistency

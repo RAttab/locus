@@ -16,6 +16,12 @@ static bool session_pick_targets_valid(void)
             && sess.map->active_level == sess.assets.pick.level_id;
     }
     if (sess.map->active_level != sess.assets.pick.level_id) return false;
+    if (sess.assets.pick.kind == session_pick_area_op ||
+        sess.assets.pick.kind == session_pick_scatter_palette)
+    {
+        return session_entity_on_active_level(sess.assets.pick.op_id)
+            && map_area_op_get_c(sess.map, sess.assets.pick.op_id, nullptr) != nullptr;
+    }
     for (size_t i = 0; i < sess.assets.pick.entity_ids.len; ++i) {
         if (!session_entity_on_active_level(sess.assets.pick.entity_ids.v[i]))
             return false;

@@ -23,6 +23,7 @@ struct ui_slider_opts
     double min, max;
     double step;
     uint8_t precision;
+    bool log;
     const char *unit;
     const struct ui_slider_style *style;
     const char *id;
@@ -38,6 +39,7 @@ struct ui_slider
     double min, max, step;
     uint8_t precision;
     bool has_range;
+    bool log;
     const char *unit;
 
     bool editing;

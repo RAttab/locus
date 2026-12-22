@@ -106,6 +106,7 @@ eraser = "tabler:outline/eraser"
 fill = "tabler:outline/droplet"
 bool_union = "tabler:outline/layers-union"
 bool_subtract = "tabler:outline/layers-difference"
+bool_intersect = "tabler:outline/layers-intersect"
 
 # TTRPG map elements (walls, doors, props, text, lighting)
 wall = "tabler:outline/wall"

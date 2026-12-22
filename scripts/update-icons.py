@@ -7,8 +7,6 @@ Usage:
     python3 scripts/update-icons.py build                   # Fetch if needed, rasterize, pack, emit C
 """
 
-from __future__ import annotations
-
 import argparse
 import concurrent.futures
 import hashlib
@@ -25,23 +23,40 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NoReturn
 
+
+# -----------------------------------------------------------------------------
+# config & types
+# -----------------------------------------------------------------------------
+
+# Repository root and default icon manifest/source directories.
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_PATH = ROOT / "res/icons/manifest.toml"
 UPSTREAM_DIR = ROOT / "res/icons/upstream"
 CUSTOM_DIR = ROOT / "res/icons/custom"
 
+# Default SVG XML namespace registered so ElementTree preserves unprefixed tags.
 SVG_NS = "http://www.w3.org/2000/svg"
 ET.register_namespace("", SVG_NS)
 
+# Variant indices mirroring enum icon_style in src/engine/icons_db.h.
 STYLE_OUTLINE = 0
 STYLE_FILLED = 1
-ATLAS_DIM_MAX = 32768  # Matches utils/image.h image_dim_max
+# Maximum atlas width/height in pixels (matches image_dim_max in src/utils/image.h).
+ATLAS_DIM_MAX = 32768
+# Enum suffixes reserved by icon_nil / icon_len in generated icons_db.h.
 RESERVED_ICON_NAMES = frozenset({"nil", "len"})
+# SVG stroke/fill attribute values left untouched by normalize_svg() recoloring.
 NON_PAINT_VALUES = frozenset({"", "none", "transparent"})
 
+# Manifest validation patterns used by _parse_sources() and _parse_icon().
+SOURCE_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+ICON_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
-@dataclass(frozen=True)
+
+@dataclass(frozen=True, slots=True)
 class SourceSpec:
     name: str
     version: str
@@ -51,7 +66,7 @@ class SourceSpec:
     root: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class IconSpec:
     name: str
     src: str
@@ -60,7 +75,7 @@ class IconSpec:
     stroke_width: float | None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class AtlasSpec:
     buckets: tuple[int, ...]
     padding: int
@@ -72,12 +87,42 @@ class AtlasSpec:
     preview: Path
 
 
-def die(msg: str) -> None:
+@dataclass(frozen=True, slots=True)
+class TileKey:
+    icon_idx: int
+    style: int
+    bucket_idx: int
+
+
+@dataclass(frozen=True, slots=True)
+class RasterTask:
+    key: TileKey
+    icon: IconSpec
+    src_path: Path
+    px: int
+    stroke_width: float
+
+
+# -----------------------------------------------------------------------------
+# helpers & manifest loading
+# -----------------------------------------------------------------------------
+
+
+def die(msg: str, code: int = 1) -> NoReturn:
+    """Print `msg` to stderr and exit immediately with `code`."""
     print(f"error: {msg}", file=sys.stderr)
-    sys.exit(1)
+    raise SystemExit(code)
+
+
+def _atomic_write_text(dst: Path, text: str) -> None:
+    """Write UTF-8 `text` to `dst` atomically via a sibling temp file and os.replace()."""
+    tmp = dst.with_name(f".{dst.name}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, dst)
 
 
 def require_tool(name: str) -> str:
+    """Locate required external executable `name` on PATH or abort via die()."""
     path = shutil.which(name)
     if not path:
         die(f"required tool '{name}' not found in PATH")
@@ -85,13 +130,18 @@ def require_tool(name: str) -> str:
 
 
 def _validate_stroke_width(val: float, label: str) -> float:
+    """Ensure a manifest SVG stroke_width value is positive and finite."""
     if not math.isfinite(val) or val <= 0.0:
         die(f"{label} must be a positive finite number (got {val})")
     return val
 
 
-def _parse_atlas(raw: dict) -> AtlasSpec:
-    buckets = tuple(int(b) for b in raw.get("buckets", [16, 24, 32, 48, 64]))
+def _parse_atlas(raw: dict[str, object]) -> AtlasSpec:
+    """Validate and parse the [atlas] manifest table into an immutable AtlasSpec."""
+    raw_buckets = raw.get("buckets", [16, 24, 32, 48, 64])
+    if not isinstance(raw_buckets, list):
+        die("atlas.buckets must be a list of integers")
+    buckets = tuple(int(b) for b in raw_buckets)
     if not buckets or list(buckets) != sorted(set(buckets)) or buckets[0] <= 0 or buckets[-1] > 65535:
         die("atlas.buckets must be strictly ascending integers in 1..65535")
 
@@ -108,22 +158,23 @@ def _parse_atlas(raw: dict) -> AtlasSpec:
         padding=padding,
         stroke_width=stroke_width,
         filled_stroke_width=filled_stroke_width,
-        output=ROOT / raw.get("output", "res/icons/atlas.webp"),
-        header=ROOT / raw.get("header", "src/engine/icons_db.h"),
-        source=ROOT / raw.get("source", "src/engine/icons_db.c"),
-        preview=ROOT / raw.get("preview", "build/icons/preview.png"),
+        output=ROOT / str(raw.get("output", "res/icons/atlas.webp")),
+        header=ROOT / str(raw.get("header", "src/engine/icons_db.h")),
+        source=ROOT / str(raw.get("source", "src/engine/icons_db.c")),
+        preview=ROOT / str(raw.get("preview", "build/icons/preview.png")),
     )
 
 
-def _parse_sources(raw_sources: dict) -> dict[str, SourceSpec]:
-    source_re = re.compile(r"^[a-z][a-z0-9_-]*$")
-    sha_re = re.compile(r"^[0-9a-f]{64}$")
+def _parse_sources(raw_sources: dict[str, object]) -> dict[str, SourceSpec]:
+    """Validate and parse pinned upstream [sources.*] archive definitions."""
     sources: dict[str, SourceSpec] = {}
     for name, raw in raw_sources.items():
-        if not source_re.match(name):
+        if not SOURCE_NAME_RE.match(name):
             die(f"invalid source name '{name}': must match [a-z][a-z0-9_-]*")
+        if not isinstance(raw, dict):
+            die(f"sources.{name} must be a table")
         sha256 = str(raw.get("sha256", "")).lower()
-        if not sha_re.match(sha256):
+        if not SHA256_RE.match(sha256):
             die(f"source '{name}' sha256 must be a 64-char hex digest")
         strip = int(raw.get("strip", 0))
         if strip < 0:
@@ -140,8 +191,8 @@ def _parse_sources(raw_sources: dict) -> dict[str, SourceSpec]:
 
 
 def _parse_icon(name: str, raw: object) -> IconSpec:
-    ident_re = re.compile(r"^[a-z][a-z0-9_]*$")
-    if not ident_re.match(name) or name in RESERVED_ICON_NAMES:
+    """Validate and parse a single [icons] entry (string shorthand or table)."""
+    if not ICON_NAME_RE.match(name) or name in RESERVED_ICON_NAMES:
         die(f"invalid icon name '{name}': must match snake_case and not be reserved (nil/len)")
     if isinstance(raw, str):
         return IconSpec(name=name, src=raw, filled=None, color=False, stroke_width=None)
@@ -163,6 +214,7 @@ def _parse_icon(name: str, raw: object) -> IconSpec:
 
 
 def load_manifest(path: Path) -> tuple[AtlasSpec, dict[str, SourceSpec], list[IconSpec]]:
+    """Load and validate res/icons/manifest.toml into (atlas, sources, icons)."""
     if not path.is_file():
         die(f"manifest not found: {path}")
 
@@ -174,19 +226,21 @@ def load_manifest(path: Path) -> tuple[AtlasSpec, dict[str, SourceSpec], list[Ic
     icons = [_parse_icon(name, raw) for name, raw in data.get("icons", {}).items()]
     if not icons:
         die("manifest defines no icons")
-
     return atlas, sources, icons
 
 
-def stamp_stem(spec: SourceSpec) -> str:
-    return f"{spec.name}.{spec.sha256}"
+# -----------------------------------------------------------------------------
+# upstream fetch & path resolution
+# -----------------------------------------------------------------------------
 
 
 def stamp_path(spec: SourceSpec) -> Path:
-    return UPSTREAM_DIR / f"{stamp_stem(spec)}.stamp"
+    """Return the upstream fetch stamp path '<source>.<sha256>.stamp' for Make deps."""
+    return UPSTREAM_DIR / f"{spec.name}.{spec.sha256}.stamp"
 
 
 def sha256_file(path: Path) -> str:
+    """Stream `path` in 1 MiB chunks and return its hex SHA-256 digest."""
     h = hashlib.sha256()
     with path.open("rb") as f:
         while chunk := f.read(1 << 20):
@@ -195,6 +249,7 @@ def sha256_file(path: Path) -> str:
 
 
 def safe_extract_tar(tar_path: Path, dst_dir: Path, strip: int) -> None:
+    """Extract regular files from `tar_path` with `strip` leading components, rejecting path traversal."""
     dst_resolved = dst_dir.resolve()
     with tarfile.open(tar_path, "r:*") as tf:
         for member in tf.getmembers():
@@ -218,9 +273,9 @@ def safe_extract_tar(tar_path: Path, dst_dir: Path, strip: int) -> None:
 
 
 def fetch_source(spec: SourceSpec, force: bool = False) -> None:
+    """Download, SHA-256 verify, and atomically extract a pinned upstream icon pack."""
     dst_dir = UPSTREAM_DIR / spec.name
     stamp = stamp_path(spec)
-
     if not force and stamp.is_file() and dst_dir.is_dir():
         return
 
@@ -253,13 +308,13 @@ def fetch_source(spec: SourceSpec, force: bool = False) -> None:
         if dst_dir.exists():
             os.replace(dst_dir, backup_dir)
         os.replace(stage_dir, dst_dir)
-
-        stamp.write_text(f"{spec.version} strip={spec.strip}\n", encoding="utf-8")
+        _atomic_write_text(stamp, f"{spec.version} strip={spec.strip}\n")
 
 
 def resolve_ref(
     ref: str, icon_name: str, sources: dict[str, SourceSpec], required: bool = True
 ) -> Path | None:
+    """Resolve '<source>:<path>' or 'custom:<path>' to a confined file path under its root."""
     if ":" not in ref:
         die(f"icon '{icon_name}' ref '{ref}' must be '<source>:<path>' or 'custom:<path>'")
     source_name, rel = ref.split(":", 1)
@@ -290,6 +345,7 @@ def resolve_ref(
 
 
 def resolve_icon_paths(icon: IconSpec, sources: dict[str, SourceSpec]) -> tuple[Path, Path | None]:
+    """Resolve an icon's outline path and explicit or auto-paired filled variant path."""
     outline_path = resolve_ref(icon.src, icon.name, sources, required=True)
     assert outline_path is not None
 
@@ -299,13 +355,35 @@ def resolve_icon_paths(icon: IconSpec, sources: dict[str, SourceSpec]) -> tuple[
     elif icon.filled is None:
         source_name, rel = icon.src.split(":", 1)
         if source_name != "custom" and rel.startswith("outline/"):
-            candidate = f"{source_name}:filled/{rel[len('outline/'):]}"
+            candidate = f"{source_name}:filled/{rel.removeprefix('outline/')}"
             filled_path = resolve_ref(candidate, icon.name, sources, required=False)
 
     return outline_path, filled_path
 
 
+def _ensure_sources(icons: list[IconSpec], sources: dict[str, SourceSpec]) -> None:
+    """Fetch any upstream icon packs referenced by `icons` that are not yet cached."""
+    needed: set[str] = set()
+    for icon in icons:
+        for ref in (icon.src, icon.filled if isinstance(icon.filled, str) else None):
+            if ref and ":" in ref:
+                sname = ref.split(":", 1)[0]
+                if sname != "custom":
+                    needed.add(sname)
+
+    for sname in sorted(needed):
+        if sname not in sources:
+            die(f"manifest references unknown source '{sname}'")
+        fetch_source(sources[sname], force=False)
+
+
+# -----------------------------------------------------------------------------
+# svg normalization & rasterization
+# -----------------------------------------------------------------------------
+
+
 def _is_recolorable(val: str | None) -> bool:
+    """Return True if an SVG stroke/fill paint value should be rewritten to pure white."""
     if val is None:
         return False
     low = val.strip().lower()
@@ -313,18 +391,19 @@ def _is_recolorable(val: str | None) -> bool:
 
 
 def _parse_style(style: str) -> dict[str, str]:
+    """Parse an inline SVG CSS 'style' attribute into lowercase property->value pairs."""
     props: dict[str, str] = {}
     for item in style.split(";"):
         if ":" not in item:
             continue
         k, v = item.split(":", 1)
-        key = k.strip().lower()
-        if key:
+        if key := k.strip().lower():
             props[key] = v.strip()
     return props
 
 
 def _rewrite_style(style: str, sw_str: str) -> str:
+    """Rewrite inline SVG CSS stroke/fill to #ffffff and stroke-width to `sw_str`."""
     parts: list[str] = []
     for item in style.split(";"):
         if ":" not in item:
@@ -341,6 +420,7 @@ def _rewrite_style(style: str, sw_str: str) -> str:
 
 
 def normalize_svg(svg_bytes: bytes, stroke_width: float) -> bytes:
+    """Recolor a monochrome SVG to pure white (#ffffff) and normalize stroke widths for tinting."""
     root = ET.fromstring(svg_bytes)
     sw_str = f"{stroke_width:g}"
 
@@ -369,91 +449,119 @@ def normalize_svg(svg_bytes: bytes, stroke_width: float) -> bytes:
 
 
 def _run_tool(cmd: list[str], label: str, data: bytes | None = None) -> bytes:
-    try:
-        res = subprocess.run(
-            cmd, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True
-        )
-        return res.stdout
-    except subprocess.CalledProcessError as exc:
-        err = exc.stderr.decode("utf-8", errors="replace").strip()
-        die(f"{label} failed ({cmd[0]} exit {exc.returncode}): {err}")
-        raise AssertionError("unreachable")
+    """Run an external CLI tool with optional stdin bytes and return stdout or die()."""
+    res = subprocess.run(cmd, input=data, capture_output=True, check=False)
+    if res.returncode != 0:
+        err = res.stderr.decode("utf-8", errors="replace").strip()
+        die(f"{label} failed ({cmd[0]} exit {res.returncode}): {err}")
+    return res.stdout
 
 
-def rasterize_one(
-    icon: IconSpec,
-    src_path: Path,
-    px: int,
-    stroke_width: float,
-    rsvg_bin: str,
-    magick_bin: str,
-) -> bytes:
+def rasterize_one(task: RasterTask, rsvg_bin: str, magick_bin: str) -> bytes:
+    """Rasterize one SVG or bitmap icon task into tightly packed `px`x`px` RGBA8 bytes."""
+    px = task.px
     magick_tail = [
-        "-background",
-        "none",
-        "-gravity",
-        "center",
-        "-extent",
-        f"{px}x{px}",
-        "-alpha",
-        "on",
-        "-depth",
-        "8",
+        "-background", "none",
+        "-gravity", "center",
+        "-extent", f"{px}x{px}",
+        "-alpha", "on",
+        "-depth", "8",
         "rgba:-",
     ]
 
-    if src_path.suffix.lower() == ".svg":
-        svg_bytes = src_path.read_bytes()
-        if not icon.color:
-            svg_bytes = normalize_svg(svg_bytes, stroke_width)
+    if task.src_path.suffix.lower() == ".svg":
+        svg_bytes = task.src_path.read_bytes()
+        if not task.icon.color:
+            svg_bytes = normalize_svg(svg_bytes, task.stroke_width)
         png_bytes = _run_tool(
             [rsvg_bin, "-w", str(px), "-h", str(px), "--keep-aspect-ratio", "-f", "png"],
-            f"rasterize '{icon.name}' @ {px}px",
+            f"rasterize '{task.icon.name}' @ {px}px",
             data=svg_bytes,
         )
         raw = _run_tool(
             [magick_bin, "png:-", *magick_tail],
-            f"convert '{icon.name}' @ {px}px",
+            f"convert '{task.icon.name}' @ {px}px",
             data=png_bytes,
         )
     else:
         # Premultiply alpha via linear RGB around Lanczos resize to avoid dark fringe bleed.
         cmd = [
-            magick_bin,
-            f"{src_path}[0]",
-            "-alpha",
-            "on",
-            "-colorspace",
-            "RGB",
-            "-filter",
-            "Lanczos",
-            "-resize",
-            f"{px}x{px}",
-            "-colorspace",
-            "sRGB",
+            magick_bin, f"{task.src_path}[0]",
+            "-alpha", "on",
+            "-colorspace", "RGB",
+            "-filter", "Lanczos",
+            "-resize", f"{px}x{px}",
+            "-colorspace", "sRGB",
         ]
-        if not icon.color:
+        if not task.icon.color:
             cmd += ["-channel", "RGB", "-evaluate", "set", "100%", "+channel"]
-        cmd += magick_tail
-        raw = _run_tool(cmd, f"resize '{icon.name}' @ {px}px")
+        raw = _run_tool(cmd + magick_tail, f"resize '{task.icon.name}' @ {px}px")
 
     expected_len = px * px * 4
     if len(raw) != expected_len:
-        die(f"rasterized '{icon.name}' @ {px}px produced {len(raw)} bytes (expected {expected_len})")
+        die(
+            f"rasterized '{task.icon.name}' @ {px}px produced "
+            f"{len(raw)} bytes (expected {expected_len})"
+        )
     return raw
 
 
+def _rasterize_tiles(
+    atlas: AtlasSpec,
+    icons: list[IconSpec],
+    resolved: list[tuple[Path, Path | None]],
+    rsvg_bin: str,
+    magick_bin: str,
+) -> tuple[list[bool], list[RasterTask], dict[TileKey, bytes]]:
+    """Expand icons across styles and size buckets and rasterize all tiles in parallel."""
+    tasks: list[RasterTask] = []
+    has_filled: list[bool] = []
+
+    for idx, (outline_path, filled_path) in enumerate(resolved):
+        icon = icons[idx]
+        synth_filled = (
+            filled_path is None
+            and icon.filled is not False
+            and not icon.color
+            and outline_path.suffix.lower() == ".svg"
+        )
+        has_filled.append(filled_path is not None or synth_filled)
+        outline_sw = icon.stroke_width if icon.stroke_width is not None else atlas.stroke_width
+
+        for b_idx, px in enumerate(atlas.buckets):
+            tasks.append(RasterTask(TileKey(idx, STYLE_OUTLINE, b_idx), icon, outline_path, px, outline_sw))
+            if filled_path is not None:
+                tasks.append(RasterTask(TileKey(idx, STYLE_FILLED, b_idx), icon, filled_path, px, outline_sw))
+            elif synth_filled:
+                tasks.append(
+                    RasterTask(TileKey(idx, STYLE_FILLED, b_idx), icon, outline_path, px, atlas.filled_stroke_width)
+                )
+
+    rasters: dict[TileKey, bytes] = {}
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        futs = {pool.submit(rasterize_one, t, rsvg_bin, magick_bin): t.key for t in tasks}
+        for fut in concurrent.futures.as_completed(futs):
+            rasters[futs[fut]] = fut.result()
+
+    return has_filled, tasks, rasters
+
+
+# -----------------------------------------------------------------------------
+# atlas packing & preview
+# -----------------------------------------------------------------------------
+
+
 def pack_atlas(
-    tiles: list[tuple[int, int, int, int]],
+    tasks: list[RasterTask],
     pad: int,
-) -> tuple[int, int, dict[tuple[int, int, int], tuple[int, int]]]:
-    # tiles: list of (icon_idx, style_idx, b_idx, px)
-    ordered = sorted(tiles, key=lambda t: (-t[3], t[0], t[1]))
-    max_tile_w = max(px for _, _, _, px in ordered) + 2 * pad
+) -> tuple[int, int, dict[TileKey, tuple[int, int]]]:
+    """Shelf-pack tiles descending by size into a power-of-two width atlas with `pad` gutters."""
+    ordered = sorted(tasks, key=lambda t: (-t.px, t.key.icon_idx, t.key.style))
+    max_tile_w = max(t.px for t in ordered) + 2 * pad
     if max_tile_w > ATLAS_DIM_MAX:
         die(f"single icon tile width {max_tile_w} exceeds max atlas dim {ATLAS_DIM_MAX}")
 
-    total_area = sum((px + pad) * (px + pad) for _, _, _, px in ordered)
+    total_area = sum((t.px + pad) * (t.px + pad) for t in ordered)
     # Pick a power-of-two width leaving ~15% shelf-packing slack for roughly square proportions.
     target_w = 256
     while target_w < max_tile_w and target_w < ATLAS_DIM_MAX:
@@ -463,18 +571,18 @@ def pack_atlas(
     if max_tile_w > target_w:
         die(f"tile width {max_tile_w} exceeds packed atlas width {target_w}")
 
-    coords: dict[tuple[int, int, int], tuple[int, int]] = {}
+    coords: dict[TileKey, tuple[int, int]] = {}
     x = pad
     y = pad
     shelf_h = 0
-    for icon_idx, style_idx, b_idx, px in ordered:
-        if x + px + pad > target_w:
+    for t in ordered:
+        if x + t.px + pad > target_w:
             x = pad
             y += shelf_h + pad
             shelf_h = 0
-        coords[(icon_idx, style_idx, b_idx)] = (x, y)
-        x += px + pad
-        shelf_h = max(shelf_h, px)
+        coords[t.key] = (x, y)
+        x += t.px + pad
+        shelf_h = max(shelf_h, t.px)
 
     atlas_h = ((y + shelf_h + pad + 15) // 16) * 16
     if atlas_h > ATLAS_DIM_MAX:
@@ -483,6 +591,7 @@ def pack_atlas(
 
 
 def blit_rgba(dst: bytearray, dst_w: int, src: bytes, x: int, y: int, px: int) -> None:
+    """Copy a `px`x`px` RGBA8 tile into `dst` (stride `dst_w` pixels) at (`x`, `y`)."""
     row_bytes = px * 4
     for row in range(px):
         src_off = row * row_bytes
@@ -491,6 +600,7 @@ def blit_rgba(dst: bytearray, dst_w: int, src: bytes, x: int, y: int, px: int) -
 
 
 def alpha_over_rgba(dst: bytearray, dst_w: int, src: bytes, ox: int, oy: int, px: int) -> None:
+    """Composite a `px`x`px` straight-alpha RGBA8 tile onto opaque `dst` at (`ox`, `oy`)."""
     for row in range(px):
         for col in range(px):
             soff = (row * px + col) * 4
@@ -510,9 +620,10 @@ def write_preview(
     icons: list[IconSpec],
     has_filled: list[bool],
     buckets: tuple[int, ...],
-    rasters: dict[tuple[int, int, int], bytes],
+    rasters: dict[TileKey, bytes],
     magick_bin: str,
 ) -> None:
+    """Render a checkerboard contact sheet (outline + filled side by side) to `preview_path`."""
     b_idx = buckets.index(32) if 32 in buckets else len(buckets) // 2
     px = buckets[b_idx]
     cell_w = px * 2 + 20
@@ -527,19 +638,18 @@ def write_preview(
         cy = ry // cell_h
         for rx in range(w):
             cx = rx // cell_w
-            bg = (0x24, 0x24, 0x2C, 0xFF) if (cx + cy) % 2 == 0 else (0x1C, 0x1C, 0x22, 0xFF)
+            bg = b"\x24\x24\x2c\xff" if (cx + cy) % 2 == 0 else b"\x1c\x1c\x22\xff"
             off = (ry * w + rx) * 4
-            buf[off : off + 4] = bytes(bg)
+            buf[off : off + 4] = bg
 
     for idx in range(len(icons)):
         cx = idx % cols
         cy = idx // cols
         oy = cy * cell_h + (cell_h - px) // 2
         ox_out = cx * cell_w + 6
-        ox_fill = ox_out + px + 8
-        alpha_over_rgba(buf, w, rasters[(idx, STYLE_OUTLINE, b_idx)], ox_out, oy, px)
+        alpha_over_rgba(buf, w, rasters[TileKey(idx, STYLE_OUTLINE, b_idx)], ox_out, oy, px)
         if has_filled[idx]:
-            alpha_over_rgba(buf, w, rasters[(idx, STYLE_FILLED, b_idx)], ox_fill, oy, px)
+            alpha_over_rgba(buf, w, rasters[TileKey(idx, STYLE_FILLED, b_idx)], ox_out + px + 8, oy, px)
 
     preview_path.parent.mkdir(parents=True, exist_ok=True)
     _run_tool(
@@ -549,7 +659,13 @@ def write_preview(
     )
 
 
+# -----------------------------------------------------------------------------
+# c code emission
+# -----------------------------------------------------------------------------
+
+
 def emit_header(atlas: AtlasSpec, icons: list[IconSpec]) -> None:
+    """Generate and atomically write src/engine/icons_db.h with icon enums and bucket table."""
     lines = [
         "/* icons_db.h",
         "   Rémi Attab (remi.attab@gmail.com), 08 Dec 2026",
@@ -585,7 +701,7 @@ def emit_header(atlas: AtlasSpec, icons: list[IconSpec]) -> None:
         + " };",
         "",
     ]
-    atlas.header.write_text("\n".join(lines), encoding="utf-8")
+    _atomic_write_text(atlas.header, "\n".join(lines))
 
 
 def emit_source(
@@ -594,13 +710,14 @@ def emit_source(
     has_filled: list[bool],
     atlas_w: int,
     atlas_h: int,
-    coords: dict[tuple[int, int, int], tuple[int, int]],
+    coords: dict[TileKey, tuple[int, int]],
 ) -> None:
+    """Generate and atomically write src/engine/icons_db.c with #embed atlas and UV lookup table."""
     rel_atlas = atlas.output.relative_to(ROOT).as_posix()
 
     def fmt_pos_row(idx: int, style_idx: int) -> str:
         return ", ".join(
-            f"{{ {coords[(idx, style_idx, b_idx)][0]}, {coords[(idx, style_idx, b_idx)][1]} }}"
+            f"{{ {coords[TileKey(idx, style_idx, b_idx)][0]}, {coords[TileKey(idx, style_idx, b_idx)][1]} }}"
             for b_idx in range(len(atlas.buckets))
         )
 
@@ -650,78 +767,22 @@ def emit_source(
         lines.append(f"        [icon_style_filled]  = {{ {fmt_pos_row(idx, fill_style)} }},")
         lines.append("    } },")
     lines += ["};", ""]
-    atlas.source.write_text("\n".join(lines), encoding="utf-8")
+    _atomic_write_text(atlas.source, "\n".join(lines))
 
 
-def _ensure_sources(icons: list[IconSpec], sources: dict[str, SourceSpec]) -> None:
-    needed: set[str] = set()
-    for icon in icons:
-        for ref in (icon.src, icon.filled if isinstance(icon.filled, str) else None):
-            if ref and ":" in ref:
-                sname = ref.split(":", 1)[0]
-                if sname != "custom":
-                    needed.add(sname)
-
-    for sname in sorted(needed):
-        if sname not in sources:
-            die(f"manifest references unknown source '{sname}'")
-        fetch_source(sources[sname], force=False)
-
-
-def _rasterize_tiles(
-    atlas: AtlasSpec,
-    icons: list[IconSpec],
-    resolved: list[tuple[Path, Path | None]],
-    rsvg_bin: str,
-    magick_bin: str,
-) -> tuple[list[bool], list[tuple[int, int, int, int]], dict[tuple[int, int, int], bytes]]:
-    tasks: list[tuple[int, int, int, IconSpec, Path, int, float]] = []
-    tiles: list[tuple[int, int, int, int]] = []
-    has_filled: list[bool] = []
-    for idx, (outline_path, filled_path) in enumerate(resolved):
-        icon = icons[idx]
-        synth_filled = (
-            filled_path is None
-            and icon.filled is not False
-            and not icon.color
-            and outline_path.suffix.lower() == ".svg"
-        )
-        icon_has_filled = filled_path is not None or synth_filled
-        has_filled.append(icon_has_filled)
-
-        outline_sw = icon.stroke_width if icon.stroke_width is not None else atlas.stroke_width
-        for b_idx, px in enumerate(atlas.buckets):
-            tasks.append((idx, STYLE_OUTLINE, b_idx, icon, outline_path, px, outline_sw))
-            tiles.append((idx, STYLE_OUTLINE, b_idx, px))
-            if filled_path is not None:
-                tasks.append((idx, STYLE_FILLED, b_idx, icon, filled_path, px, outline_sw))
-                tiles.append((idx, STYLE_FILLED, b_idx, px))
-            elif synth_filled:
-                tasks.append(
-                    (idx, STYLE_FILLED, b_idx, icon, outline_path, px, atlas.filled_stroke_width)
-                )
-                tiles.append((idx, STYLE_FILLED, b_idx, px))
-
-    rasters: dict[tuple[int, int, int], bytes] = {}
-    with concurrent.futures.ThreadPoolExecutor() as pool:
-        futs = {
-            pool.submit(
-                rasterize_one, icon, src_path, px, sw, rsvg_bin, magick_bin
-            ): (idx, style_idx, b_idx)
-            for idx, style_idx, b_idx, icon, src_path, px, sw in tasks
-        }
-        for fut in concurrent.futures.as_completed(futs):
-            rasters[futs[fut]] = fut.result()
-
-    return has_filled, tiles, rasters
+# -----------------------------------------------------------------------------
+# commands & cli
+# -----------------------------------------------------------------------------
 
 
 def cmd_stamps(sources: dict[str, SourceSpec]) -> None:
+    """Print relative stamp paths for all manifest sources (consumed by Makefile `icons` deps)."""
     for spec in sources.values():
         print(stamp_path(spec).relative_to(ROOT).as_posix())
 
 
 def cmd_fetch(sources: dict[str, SourceSpec], source: str | None, force: bool) -> None:
+    """Fetch either one named upstream source or all sources declared in manifest.toml."""
     if source is not None:
         if source not in sources:
             die(f"unknown source '{source}'")
@@ -732,31 +793,28 @@ def cmd_fetch(sources: dict[str, SourceSpec], source: str | None, force: bool) -
 
 
 def cmd_build(atlas: AtlasSpec, sources: dict[str, SourceSpec], icons: list[IconSpec]) -> None:
+    """Ensure upstream packs, rasterize/pack lossless WebP atlas, write preview, and emit C tables."""
     rsvg_bin = require_tool("rsvg-convert")
     magick_bin = require_tool("magick")
 
     _ensure_sources(icons, sources)
     resolved = [resolve_icon_paths(icon, sources) for icon in icons]
 
-    has_filled, tiles, rasters = _rasterize_tiles(atlas, icons, resolved, rsvg_bin, magick_bin)
-    atlas_w, atlas_h, coords = pack_atlas(tiles, atlas.padding)
+    has_filled, tasks, rasters = _rasterize_tiles(atlas, icons, resolved, rsvg_bin, magick_bin)
+    atlas_w, atlas_h, coords = pack_atlas(tasks, atlas.padding)
     canvas = bytearray(atlas_w * atlas_h * 4)
-    for (idx, style_idx, b_idx), (x, y) in coords.items():
-        blit_rgba(canvas, atlas_w, rasters[(idx, style_idx, b_idx)], x, y, atlas.buckets[b_idx])
+    for key, (x, y) in coords.items():
+        blit_rgba(canvas, atlas_w, rasters[key], x, y, atlas.buckets[key.bucket_idx])
 
     atlas.output.parent.mkdir(parents=True, exist_ok=True)
     _run_tool(
         [
             magick_bin,
-            "-size",
-            f"{atlas_w}x{atlas_h}",
-            "-depth",
-            "8",
+            "-size", f"{atlas_w}x{atlas_h}",
+            "-depth", "8",
             "rgba:-",
-            "-define",
-            "webp:lossless=true",
-            "-define",
-            "webp:method=6",
+            "-define", "webp:lossless=true",
+            "-define", "webp:method=6",
             f"WEBP:{atlas.output}",
         ],
         "encode atlas",
@@ -776,7 +834,8 @@ def cmd_build(atlas: AtlasSpec, sources: dict[str, SourceSpec], icons: list[Icon
     )
 
 
-def main() -> None:
+def main() -> int:
+    """Parse CLI subcommand (`stamps`, `fetch`, `build`) and dispatch."""
     parser = argparse.ArgumentParser(description="Fetch upstream icons and bake Locus icon atlas.")
     parser.add_argument("cmd", nargs="?", default="build", choices=("stamps", "fetch", "build"))
     parser.add_argument("--source", default=None, help="Fetch only the named manifest source")
@@ -790,7 +849,8 @@ def main() -> None:
         cmd_fetch(sources, source=args.source, force=args.force)
     else:
         cmd_build(atlas, sources, icons)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

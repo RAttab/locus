@@ -9,10 +9,14 @@
 // -----------------------------------------------------------------------------
 
 constexpr unit wall_tool_lbl_w = 64;
-constexpr uint64_t wall_ckey_scale     = 0x57414C02ULL;
-constexpr uint64_t wall_ckey_tint      = 0x57414C03ULL;
-constexpr uint64_t wall_ckey_ltint     = 0x57414C04ULL;
-constexpr uint64_t wall_ckey_lopacity  = 0x57414C05ULL;
+
+enum wall_ckey : uint64_t
+{
+    wall_ckey_scale = hist_ckey(session_ckey_ns_wall, 1),
+    wall_ckey_tint,
+    wall_ckey_ltint,
+    wall_ckey_lopacity,
+};
 
 static const struct ui_dropdown_item wall_height_items[] = {
     { .id = map_wall_height_infinite + 1U, .text = "Infinite" },
@@ -89,23 +93,23 @@ static void wall_tool_patch_struct(
 {
     switch (field)
     {
-    case wall_field_scale:         { dst->scale = ui_slider_value(&wt->ui.scale); break; }
-    case wall_field_flip:          { dst->flip = ui_checkbox_checked(&wt->ui.flip); break; }
+    case wall_field_scale:         { dst->style.scale = ui_slider_value(&wt->ui.scale); break; }
+    case wall_field_flip:          { dst->style.flip = ui_checkbox_checked(&wt->ui.flip); break; }
     case wall_field_join: {
-        dst->join = (enum path_join) (ui_dropdown_selected(&wt->ui.join) - 1U);
+        dst->style.join = (enum path_join) (ui_dropdown_selected(&wt->ui.join) - 1U);
         break;
     }
     case wall_field_height: {
-        dst->light.height = (enum map_wall_height) (ui_dropdown_selected(&wt->ui.light.height) - 1U);
+        dst->style.light.height = (enum map_wall_height) (ui_dropdown_selected(&wt->ui.light.height) - 1U);
         break;
     }
     case wall_field_light: {
-        dst->light.mode = (enum map_wall_light) (ui_dropdown_selected(&wt->ui.light.mode) - 1U);
+        dst->style.light.mode = (enum map_wall_light) (ui_dropdown_selected(&wt->ui.light.mode) - 1U);
         break;
     }
-    case wall_field_light_tint:    { dst->light.tint = ui_color_value(&wt->ui.light.tint); break; }
-    case wall_field_light_opacity: { dst->light.opacity = ui_slider_value(&wt->ui.light.opacity); break; }
-    case wall_field_end_caps:      { dst->end_cap.enabled = ui_checkbox_checked(&wt->ui.end_caps); break; }
+    case wall_field_light_tint:    { dst->style.light.tint = ui_color_value(&wt->ui.light.tint); break; }
+    case wall_field_light_opacity: { dst->style.light.opacity = ui_slider_value(&wt->ui.light.opacity); break; }
+    case wall_field_end_caps:      { dst->style.end_cap.enabled = ui_checkbox_checked(&wt->ui.end_caps); break; }
     case wall_field_closed: {
         bool on = ui_checkbox_checked(&wt->ui.closed);
         if (dst->curve.pts.len >= 2) (void) map_curve_set_closed(&dst->curve, on);
@@ -118,7 +122,7 @@ static void wall_tool_patch_struct(
         else dst->curve.catmull_rom = on;
         break;
     }
-    case wall_field_tint:          { dst->tint = ui_color_value(&wt->ui.tint); break; }
+    case wall_field_tint:          { dst->style.tint = ui_color_value(&wt->ui.tint); break; }
     }
 }
 
@@ -192,24 +196,24 @@ static void wall_tool_apply_field(
 
 static void wall_tool_sync_widgets(struct wall_tool *wt, const struct map_wall *src)
 {
-    ui_slider_set(&wt->ui.scale, locus_bound(src->scale, 0.1, 8.0));
-    ui_checkbox_set_checked(&wt->ui.flip, src->flip);
-    (void) ui_dropdown_select(&wt->ui.join, (uint64_t) src->join + 1U);
-    (void) ui_dropdown_select(&wt->ui.light.height, (uint64_t) src->light.height + 1U);
-    (void) ui_dropdown_select(&wt->ui.light.mode, (uint64_t) src->light.mode + 1U);
+    ui_slider_set(&wt->ui.scale, locus_bound(src->style.scale, 0.1, 8.0));
+    ui_checkbox_set_checked(&wt->ui.flip, src->style.flip);
+    (void) ui_dropdown_select(&wt->ui.join, (uint64_t) src->style.join + 1U);
+    (void) ui_dropdown_select(&wt->ui.light.height, (uint64_t) src->style.light.height + 1U);
+    (void) ui_dropdown_select(&wt->ui.light.mode, (uint64_t) src->style.light.mode + 1U);
 
     if (!ui_color_is_open(&wt->ui.light.tint))
-        ui_color_set(&wt->ui.light.tint, src->light.tint);
-    ui_slider_set(&wt->ui.light.opacity, locus_bound(src->light.opacity, 0.0, 1.0));
-    ui_checkbox_set_checked(&wt->ui.end_caps, src->end_cap.enabled);
+        ui_color_set(&wt->ui.light.tint, src->style.light.tint);
+    ui_slider_set(&wt->ui.light.opacity, locus_bound(src->style.light.opacity, 0.0, 1.0));
+    ui_checkbox_set_checked(&wt->ui.end_caps, src->style.end_cap.enabled);
     ui_checkbox_set_checked(&wt->ui.closed, src->curve.closed);
     ui_checkbox_set_checked(&wt->ui.catmull, src->curve.catmull_rom);
     if (!ui_color_is_open(&wt->ui.tint))
-        ui_color_set(&wt->ui.tint, src->tint);
+        ui_color_set(&wt->ui.tint, src->style.tint);
 
     ui_node_visible(
             &wt->layout, wt->nodes.light_trans,
-            src->light.mode == map_wall_light_translucent);
+            src->style.light.mode == map_wall_light_translucent);
     ui_layout_tree_dirty(&wt->layout);
 }
 
@@ -221,7 +225,7 @@ static void wall_tool_sync(void *ctx, uint32_t dirty)
     if (!wt->inspect.active && (dirty & (session_topic_assets | session_topic_selection))) {
         if (editor_poll_tool_asset(
                 session_tool_wall, asset_kind_wall,
-                &wt->last_asset_sel, &wt->defaults.asset, &wt->defaults.end_cap.asset) &&
+                &wt->last_asset_sel, &wt->defaults.style.asset, &wt->defaults.style.end_cap.asset) &&
             wt->curve.mode == editor_curve_edit)
         {
             editor_curve_clear(&wt->curve);
@@ -243,7 +247,7 @@ static void wall_tool_sync(void *ctx, uint32_t dirty)
     editor_asset_slot_sync(
             &wt->ui.asset, "Wall",
             wt->inspect.active, wt->inspect.ids.v, wt->inspect.ids.len,
-            &wt->defaults.asset);
+            &wt->defaults.style.asset);
     bool locked = wt->inspect.active && !editor_any_unlocked(m, wt->inspect.ids.v, wt->inspect.ids.len);
     ui_widget_disabled(&wt->ui.scale, locked);
     ui_widget_disabled(&wt->ui.flip, locked);
@@ -445,28 +449,28 @@ static void *wall_tool_init(enum session_tool)
             .str = ui_str_buf_new(48), .icon = icon_warn,
             .variant = ui_label_warn, .id = "limit");
     wt->ui.scale = ui_slider(
-            .value = wt->defaults.scale, .min = 0.1, .max = 8.0,
-            .step = 0.05, .precision = 2, .unit = "x", .id = "scale");
+            .value = wt->defaults.style.scale, .min = 0.1, .max = 8.0,
+            .step = 0.05, .precision = 2, .log = true, .unit = "x", .id = "scale");
     wt->ui.flip = ui_checkbox(
             .text = "Flip", .id = "flip",
             .tooltip = "Flip wall texture across centerline",
             .cmd = chrome_cmd_wall_flip);
     wt->ui.join = ui_dropdown(
             .items = path_join_items, .len = array_len(path_join_items),
-            .selected = wt->defaults.join + 1U, .id = "join");
+            .selected = wt->defaults.style.join + 1U, .id = "join");
     wt->ui.light.height = ui_dropdown(
             .items = wall_height_items, .len = array_len(wall_height_items),
-            .selected = wt->defaults.light.height + 1U, .id = "height");
+            .selected = wt->defaults.style.light.height + 1U, .id = "height");
     wt->ui.light.mode = ui_dropdown(
             .items = wall_light_items, .len = array_len(wall_light_items),
-            .selected = wt->defaults.light.mode + 1U, .id = "light");
+            .selected = wt->defaults.style.light.mode + 1U, .id = "light");
     wt->ui.light.tint = ui_color(
-            .value = wt->defaults.light.tint, .alpha = true, .show_hex = true, .id = "light_tint");
+            .value = wt->defaults.style.light.tint, .alpha = true, .show_hex = true, .id = "light_tint");
     wt->ui.light.opacity = ui_slider(
-            .value = wt->defaults.light.opacity, .min = 0.0, .max = 1.0,
+            .value = wt->defaults.style.light.opacity, .min = 0.0, .max = 1.0,
             .step = 0.05, .precision = 2, .id = "light_opacity");
     wt->ui.end_caps = ui_checkbox(
-            .text = "End Caps", .checked = wt->defaults.end_cap.enabled, .id = "end_caps",
+            .text = "End Caps", .checked = wt->defaults.style.end_cap.enabled, .id = "end_caps",
             .tooltip = "Draw end caps on open wall ends",
             .cmd = chrome_cmd_wall_end_caps);
     wt->ui.closed = ui_checkbox(
@@ -478,7 +482,7 @@ static void *wall_tool_init(enum session_tool)
             .tooltip = "Automatically smooth curve through all points",
             .cmd = chrome_cmd_wall_auto_smooth);
     wt->ui.tint = ui_color(
-            .value = wt->defaults.tint, .alpha = true, .show_hex = true, .id = "tint");
+            .value = wt->defaults.style.tint, .alpha = true, .show_hex = true, .id = "tint");
 
     ui_layout_tree_init(&wt->layout, nullptr);
     ui_layout_build_tree(&wt->layout) {
@@ -588,10 +592,10 @@ static void wall_tool_debug_dump(const void *raw, struct strbuf *out)
             mode_names[wt->curve.mode <= editor_curve_edit ? wt->curve.mode : 0],
             (unsigned long long) wt->curve.entity_id, (int) wt->inspect.active,
             wt->curve.draft.pts.len, (int) wt->curve.draft.closed,
-            (int) wt->curve.draft.catmull_rom, d->scale,
-            (int) d->flip, (int) d->end_cap.enabled,
-            join_names[d->join <= path_join_round ? d->join : 0],
-            strbuf_cstr(&d->asset.uri), d->asset.w, d->asset.h);
+            (int) wt->curve.draft.catmull_rom, d->style.scale,
+            (int) d->style.flip, (int) d->style.end_cap.enabled,
+            join_names[d->style.join <= path_join_round ? d->style.join : 0],
+            strbuf_cstr(&d->style.asset.uri), d->style.asset.w, d->style.asset.h);
     for (size_t i = 0; i < wt->curve.draft.pts.len; ++i) {
         const struct map_curve_pt *p = &wt->curve.draft.pts.v[i];
         strbuf_fmt(out, "  draft_v[%zu]=(%.4f, %.4f) fillet=%.4f smooth=%d\n",

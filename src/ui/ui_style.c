@@ -198,6 +198,14 @@ static void ui_style_init_buttons(struct ui_style *s)
     s->button.toolbar.pad = make_dim(ui_gap_md, ui_gap_xs);
     s->button.toolbar.icon_px = ui_icon_md;
 
+    s->button.bare = s->button.toolbar;
+    s->button.bare.idle.bg = rgba_nil();
+    s->button.bare.idle.border = rgba_nil();
+    s->button.bare.hover.bg = rgba_nil();
+    s->button.bare.hover.border = rgba_nil();
+    s->button.bare.pressed.bg = rgba_nil();
+    s->button.bare.pressed.border = rgba_nil();
+
     s->button.rail = s->button.ghost;
     s->button.rail.height = ui_rail_btn_sz;
     s->button.rail.pad = dim_nil();

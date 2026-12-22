@@ -5,3 +5,33 @@
    obj:*/libgallium-*.so
    obj:*/libgallium-*.so
 }
+
+{
+   mesa_libgallium_dl_init_leak
+   Memcheck:Leak
+   match-leak-kinds: possible
+   fun:malloc
+   obj:*/libgallium-*.so
+   ...
+   fun:_dl_init
+}
+
+{
+   libglvnd_dispatch_init_leak
+   Memcheck:Leak
+   match-leak-kinds: possible
+   fun:malloc
+   obj:*/libGLdispatch.so*
+   fun:__glDispatch*
+}
+
+{
+   glibc_dlopen_find_object_leak
+   Memcheck:Leak
+   match-leak-kinds: possible
+   fun:malloc
+   ...
+   fun:_dlfo_mappings_segment_allocate
+   ...
+   fun:_dl_open
+}

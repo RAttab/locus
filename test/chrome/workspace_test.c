@@ -91,11 +91,12 @@ static void t_workspace_rail_menu_tools_and_compact(void)
     chrome_test_click_elem(test_loc_here(), chrome_view_rail, "tool_area");
     expect_eq(chrome_slot(chrome_slot_left), chrome_view_tool);
 
-    // 3. Bottom drawer_assets button toggles Assets drawer cleanly.
-    chrome_test_click_elem(test_loc_here(), chrome_view_rail, "drawer_assets");
+    // 3. Bottom drawer_assets button toggles Assets drawer cleanly (Area hides Assets by default).
     expect_eq(chrome_slot(chrome_slot_right), chrome_view_nil);
     chrome_test_click_elem(test_loc_here(), chrome_view_rail, "drawer_assets");
     expect_eq(chrome_slot(chrome_slot_right), chrome_view_assets);
+    chrome_test_click_elem(test_loc_here(), chrome_view_rail, "drawer_assets");
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_nil);
 
     // 4. Compact height adaptation at 640x400 fits all 14 buttons without clipping.
     engine_test_resize(make_rect(0, 0, 640, 400));
@@ -356,13 +357,91 @@ static void t_workspace_status_hints_centered_and_icons(void)
     engine_step();
     expect(ui_scope_is_active(chrome_scope_editor_curve_edit));
 
+    // 1c. area_pick suppresses curve_edit and renders exclusive centered hint (no draw/pan hints leaking).
+    struct map *m = session_map();
+    struct map_level *lvl = m ? map_active_level(m) : nullptr;
+    require_not_null(lvl);
+    struct map_area a = map_area_default();
+    struct map_curve rc = {0};
+    require(map_area_shape_rect(make_pt(1.0, 1.0), make_pt(4.0, 4.0), &rc));
+    require(expect_ne(map_area_add_ring(&a, &rc), map_area_ring_nil));
+    map_curve_free(&rc);
+    map_id aid = session_add_area(lvl->id, &a);
+    map_area_free(&a);
+    require(expect_ne(aid, map_id_nil));
+    struct map_area_op fop = map_area_op_default(map_area_op_floor);
+    require(expect_ne(session_add_area_op(aid, lvl->active_layer, &fop), map_id_nil));
+    map_area_op_free(&fop);
+
+    chrome_workspace_set_tool(session_tool_area, false);
+    session_select_set(&aid, 1);
+    engine_step();
+    chrome_workspace_set_curve_edit(true);
+    chrome_workspace_set_area_pick(true);
+    engine_step();
+    expect(ui_scope_is_active(chrome_scope_editor_area_pick));
+    expect(!ui_scope_is_active(chrome_scope_editor_curve_edit));
+    locus_cleanup(image_free) struct image img_ap = engine_capture();
+    require(!image_is_nil(img_ap));
+    workspace_scan_status_center(&img_ap, center, &min_x, &max_x, &bright, &muted, &amber);
+    expect_lt(min_x, max_x);
+    left_pad = min_x - center.x;
+    right_pad = (center.x + center.w - 1) - max_x;
+    expect_le(labs(left_pad - right_pad), 6);
+    expect_lt(max_x - min_x, 300);
+    expect_gt(bright, 20U);
+    expect_gt(muted, 20U);
+    expect_eq(amber, 0U);
+    chrome_workspace_set_area_pick(false);
+    engine_step();
+    expect(ui_scope_is_active(chrome_scope_editor_curve_edit));
+
+    // 1d. Ruler hints take precedence over Area boolean hints when both are active.
+    chrome_workspace_set_tool(session_tool_select, false);
+    session_select_set(&aid, 1);
+    engine_step();
+    chrome_workspace_set_area_bool(true);
+    engine_step();
+    expect(chrome_workspace_area_bool());
+    locus_cleanup(image_free) struct image img_ab = engine_capture();
+    require(!image_is_nil(img_ab));
+
+    session_set_ruler(true);
+    engine_step();
+    expect(chrome_workspace_area_bool());
+    locus_cleanup(image_free) struct image img_ab_ruler = engine_capture();
+    require(!image_is_nil(img_ab_ruler));
+
+    chrome_workspace_set_area_bool(false);
+    engine_step();
+    locus_cleanup(image_free) struct image img_ruler_only = engine_capture();
+    require(!image_is_nil(img_ruler_only));
+
+    bool ab_vs_ruler_diff = false;
+    bool ruler_matches = true;
+    for (unit y = center.y + 1; y < center.y + center.h - 1; ++y) {
+        for (unit x = center.x; x < center.x + center.w; ++x) {
+            struct rgba pa = *image_at(&img_ab, (uint32_t) x, (uint32_t) y);
+            struct rgba pb = *image_at(&img_ab_ruler, (uint32_t) x, (uint32_t) y);
+            struct rgba pc = *image_at(&img_ruler_only, (uint32_t) x, (uint32_t) y);
+            if (!rgba_eq(pa, pb)) ab_vs_ruler_diff = true;
+            if (!rgba_eq(pb, pc)) ruler_matches = false;
+        }
+    }
+    expect(ab_vs_ruler_diff);
+    expect(ruler_matches);
+    session_set_ruler(false);
+    chrome_workspace_set_tool(session_tool_area, false);
+    chrome_workspace_set_curve_edit(true);
+    engine_step();
+
     // 2. Live-audition picking renders centered warm-amber shortcut badges & white action text.
     chrome_test_press_key('y', ev_mods_nil);
     engine_step();
     chrome_test_click_elem(test_loc_here(), chrome_view_scene, "scene_lvl_bg_pick");
     engine_step();
     expect(ui_scope_is_active(chrome_scope_editor_pick));
-    expect(ui_scope_is_active(chrome_scope_editor_curve_edit));
+    expect(!ui_scope_is_active(chrome_scope_editor_curve_edit));
     center = chrome_elem_rect(chrome_view_status, str_lit("center"));
 
     locus_cleanup(image_free) struct image img_pick = engine_capture();
@@ -486,18 +565,32 @@ static void t_workspace_tools_drawers_and_assets_context(void)
     engine_step();
     expect_eq(chrome_slot(chrome_slot_left), chrome_view_tool);
 
-    // Switching tool via keyboard keeps chrome_view_tool open and activates Area's subtree.
+    // Switching tool via keyboard keeps chrome_view_tool open and activates Brush stub + Area subtree.
+    chrome_test_press_key('b', ev_mods_nil);
+    engine_step();
+    expect_eq(session_tool(), session_tool_brush);
+    expect_eq(session_assets_ctx(), session_assets_ctx_brush);
+    chrome_test_click_elem(test_loc_here(), chrome_view_tool, "panel");
+    struct ui_label *b_name = chrome_tool_label("brush.tool_name");
+    struct ui_label *b_sc = chrome_tool_label("brush.tool_shortcut");
+    require_not_null(b_name);
+    require_not_null(b_sc);
+    expect_str_eq(ui_str_str(&b_name->str).str, "Brush");
+    expect_str_eq(ui_str_str(&b_sc->str).str, "B");
+
     chrome_test_press_key('a', ev_mods_nil);
     engine_step();
     expect_eq(session_tool(), session_tool_area);
-    expect_eq(session_assets_ctx(), session_assets_ctx_area);
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_nil);
     chrome_test_click_elem(test_loc_here(), chrome_view_tool, "panel");
-    struct ui_label *a_name = chrome_tool_label("area.tool_name");
-    struct ui_label *a_sc = chrome_tool_label("area.tool_shortcut");
-    require_not_null(a_name);
-    require_not_null(a_sc);
-    expect_str_eq(ui_str_str(&a_name->str).str, "Area");
-    expect_str_eq(ui_str_str(&a_sc->str).str, "A");
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("area.shape_rect"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("area.bool_new"))));
+
+    // Switch to asset-backed Brush tool to verify per-tool filter profile & resize persistence.
+    chrome_test_press_key('b', ev_mods_nil);
+    engine_step();
+    expect_eq(session_assets_ctx(), session_assets_ctx_brush);
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_assets);
 
     // Per-tool filter profile isolation & persistence + resized width preservation.
     chrome_test_click_elem(test_loc_here(), chrome_view_assets, "assets_search");
@@ -541,12 +634,12 @@ static void t_workspace_tools_drawers_and_assets_context(void)
     expect_eq(grid->count, 1U); // stone_wall (stone_wall_end hidden)
     expect_eq(chrome_elem_rect(chrome_view_assets, str_lit("panel")).w, ap_resized.w);
 
-    // Switch to Select -> Assets auto-hides; back to Area -> restores width & filters!
+    // Switch to Select -> Assets auto-hides; back to Brush -> restores width & filters!
     chrome_test_press_key('v', ev_mods_nil);
     expect_eq(chrome_slot(chrome_slot_right), chrome_view_nil);
     expect_eq(chrome_workspace_assets_pin(), chrome_assets_pin_auto);
 
-    chrome_test_press_key('a', ev_mods_nil);
+    chrome_test_press_key('b', ev_mods_nil);
     engine_step();
     expect_eq(chrome_slot(chrome_slot_right), chrome_view_assets);
     expect_eq(chrome_elem_rect(chrome_view_assets, str_lit("panel")).w, ap_resized.w);
@@ -557,7 +650,7 @@ static void t_workspace_tools_drawers_and_assets_context(void)
     chrome_test_press_key('x', ev_mods_nil);
     expect_eq(chrome_slot(chrome_slot_right), chrome_view_nil);
     expect_eq(chrome_workspace_assets_pin(), chrome_assets_pin_closed);
-    chrome_test_press_key('b', ev_mods_nil);
+    chrome_test_press_key('w', ev_mods_nil);
     expect_eq(chrome_slot(chrome_slot_right), chrome_view_nil);
 
     chrome_test_click_elem(test_loc_here(), chrome_view_rail, "drawer_assets");
@@ -628,9 +721,9 @@ static void t_workspace_tools_drawers_and_assets_context(void)
     expect(!session_pick_active());
     expect(!ui_scope_is_active(chrome_scope_editor_pick));
     expect_eq(chrome_slot(chrome_slot_right), chrome_view_nil);
-    expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid)->asset.uri),
+    expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid)->style.asset.uri),
             "fs:default/textures/walls/stone_wall.png");
-    expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid)->end_cap.asset.uri),
+    expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid)->style.end_cap.asset.uri),
             "fs:default/textures/walls/stone_wall_end.png");
 
     // Switching tools resets Assets selection & scroll, and 'F' never mutates an off-context asset.
@@ -652,9 +745,9 @@ static void t_workspace_tools_drawers_and_assets_context(void)
     engine_step();
     expect_gt(grid->scroll.y.off, 0);
 
-    chrome_test_press_key('a', ev_mods_nil);
+    chrome_test_press_key('b', ev_mods_nil);
     engine_step();
-    expect_eq(session_assets_ctx(), session_assets_ctx_area);
+    expect_eq(session_assets_ctx(), session_assets_ctx_brush);
     expect_eq(session_selected_asset(), asset_id_nil);
     expect_eq(ui_tile_grid_selected(grid), 0U);
     expect_eq(grid->scroll.y.off, 0);
@@ -671,6 +764,115 @@ static void t_workspace_tools_drawers_and_assets_context(void)
     chrome_test_end();
 }
 
+static void t_workspace_area_pick_and_op_pick(void)
+{
+    static struct chrome_ws_asset_fixture f = {0};
+    chrome_ws_test_begin();
+    chrome_ws_asset_fixture_reset(&f, false);
+    engine_step();
+
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    struct map_area area = map_area_default();
+    struct map_curve ring = {0};
+    require(map_area_shape_rect(make_pt(2.0, 2.0), make_pt(6.0, 6.0), &ring));
+    require(expect_ne(map_area_add_ring(&area, &ring), map_area_ring_nil));
+    map_curve_free(&ring);
+    map_id aid = session_add_area(lvl->id, &area);
+    map_area_free(&area);
+    require(expect_ne(aid, map_id_nil));
+
+    struct map_area_op fop = map_area_op_default(map_area_op_floor);
+    map_id fop_id = session_add_area_op(aid, lvl->active_layer, &fop);
+    map_area_op_free(&fop);
+    struct map_area_op sop = map_area_op_default(map_area_op_scatter);
+    map_id sop_id = session_add_area_op(aid, lvl->active_layer, &sop);
+    map_area_op_free(&sop);
+    require(expect_ne(fop_id, map_id_nil));
+    require(expect_ne(sop_id, map_id_nil));
+
+    // 1. area_pick scope pushes below editor.pick, suppresses curve_edit, and emits exclusive hint.
+    chrome_workspace_set_tool(session_tool_area, false);
+    expect(!chrome_workspace_area_pick());
+    chrome_workspace_set_curve_edit(true);
+    expect(ui_scope_is_active(chrome_scope_editor_curve_edit));
+    chrome_workspace_set_area_pick(true);
+    expect(chrome_workspace_area_pick());
+    expect(ui_scope_is_active(chrome_scope_editor_area_pick));
+    expect(!ui_scope_is_active(chrome_scope_editor_curve_edit));
+
+    // Failed begin_area_op_pick / scatter_palette_pick never clobbers an active area_pick.
+    expect(!chrome_workspace_begin_area_op_pick(map_id_nil, asset_kind_floor));
+    expect(chrome_workspace_area_pick());
+    expect(!chrome_workspace_begin_scatter_palette_pick(map_id_nil));
+    expect(chrome_workspace_area_pick());
+
+    // Beginning area_op pick cancels active area_pick, opens Assets, and pushes editor.pick.
+    expect(chrome_workspace_begin_area_op_pick(fop_id, asset_kind_floor));
+    expect(!chrome_workspace_area_pick());
+    expect(!ui_scope_is_active(chrome_scope_editor_area_pick));
+    expect(session_pick_active());
+    expect(ui_scope_is_active(chrome_scope_editor_pick));
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_assets);
+    session_pick_cancel();
+    expect(ui_scope_is_active(chrome_scope_editor_curve_edit));
+    chrome_workspace_set_curve_edit(false);
+
+    chrome_workspace_set_area_pick(true);
+    expect(chrome_workspace_begin_scatter_palette_pick(sop_id));
+    expect(!chrome_workspace_area_pick());
+    expect(session_pick_active());
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_assets);
+
+    // Entering area_pick or area_bool cancels active asset audition pick.
+    chrome_workspace_set_area_pick(true);
+    expect(!session_pick_active());
+    expect(chrome_workspace_area_pick());
+    expect(chrome_workspace_begin_area_op_pick(fop_id, asset_kind_floor));
+    expect(session_pick_active());
+    chrome_workspace_set_area_bool(true);
+    expect(!session_pick_active());
+    expect(chrome_workspace_area_bool());
+    chrome_workspace_set_area_bool(false);
+
+    // chrome_workspace_reset() clears area_pick/area_bool/area_inspect and re-syncs scopes.
+    chrome_workspace_set_tool(session_tool_select, false);
+    chrome_workspace_set_area_inspect(true);
+    chrome_workspace_set_area_bool(true);
+    expect(chrome_workspace_area_inspect());
+    expect(chrome_workspace_area_bool());
+    expect(ui_scope_is_active(chrome_scope_editor_area));
+    chrome_workspace_reset();
+    expect(!chrome_workspace_area_pick());
+    expect(!chrome_workspace_area_bool());
+    expect(!chrome_workspace_area_inspect());
+    expect(!ui_scope_is_active(chrome_scope_editor_area));
+
+    // Switching tools clears area_pick automatically.
+    chrome_workspace_set_tool(session_tool_area, false);
+    chrome_workspace_set_area_pick(true);
+    chrome_workspace_set_tool(session_tool_select, false);
+    expect(!chrome_workspace_area_pick());
+    expect(!ui_scope_is_active(chrome_scope_editor_area_pick));
+
+    // Switching levels clears area_pick automatically.
+    chrome_workspace_set_tool(session_tool_area, false);
+    chrome_workspace_set_area_pick(true);
+    map_id lvl2 = session_add_level(str_lit("Upper"), 1);
+    require(expect_ne(lvl2, map_id_nil));
+    expect(!chrome_workspace_area_pick());
+
+    // Leaving editor clears area_pick automatically.
+    chrome_workspace_set_area_pick(true);
+    chrome_show(chrome_view_light);
+    expect(!chrome_workspace_area_pick());
+
+    chrome_ws_asset_fixture_close(&f);
+    chrome_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -682,4 +884,5 @@ static const struct test_case workspace_tests[] = {
     test_case(workspace_status_popovers_hints_log_and_zoom),
     test_case(workspace_status_hints_centered_and_icons),
     test_case(workspace_tools_drawers_and_assets_context),
+    test_case(workspace_area_pick_and_op_pick),
 };

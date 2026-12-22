@@ -364,11 +364,119 @@ static void panels_hist_graph_open_menu(
     ui_menu_open();
 }
 
+static hist_id panels_hist_graph_step_spine(
+        const struct hist_tree *h, int dir, size_t count)
+{
+    hist_id id = hist_current(h);
+    if (id == hist_id_nil || !count) return id;
+
+    for (size_t i = 0; i < count; ++i) {
+        struct hist_node_info info = {0};
+        if (!hist_node_info(h, id, &info)) break;
+        hist_id next = (dir > 0) ? info.parent : info.children.active;
+        if (next == hist_id_nil) break;
+        id = next;
+    }
+    return id;
+}
+
+static hist_id panels_hist_graph_step_branch(const struct hist_tree *h, int dir)
+{
+    hist_id cur = hist_current(h);
+    if (cur == hist_id_nil) return hist_id_nil;
+
+    struct hist_node_info info = {0};
+    if (!hist_node_info(h, cur, &info) || info.parent == hist_id_nil)
+        return hist_id_nil;
+
+    struct hist_node_info pinfo = {0};
+    if (!hist_node_info(h, info.parent, &pinfo) || pinfo.children.count <= 1U)
+        return hist_id_nil;
+
+    locus_cleanup(arr_cleanup) arr(hist_id) raw = {0};
+    arr_resize(&raw, pinfo.children.count);
+    size_t got = hist_children(h, info.parent, raw.v, raw.len);
+    if (got <= 1U) return hist_id_nil;
+
+    locus_cleanup(arr_cleanup) arr(hist_id) lanes = {0};
+    arr_reserve(&lanes, got);
+    if (pinfo.children.active != hist_id_nil)
+        arr_push(&lanes, pinfo.children.active);
+    for (size_t i = got; i-- > 0; ) {
+        if (raw.v[i] != pinfo.children.active)
+            arr_push(&lanes, raw.v[i]);
+    }
+    if (lanes.len <= 1U) return hist_id_nil;
+
+    size_t ix = SIZE_MAX;
+    for (size_t i = 0; i < lanes.len; ++i) {
+        if (lanes.v[i] == cur) { ix = i; break; }
+    }
+    if (ix == SIZE_MAX) return hist_id_nil;
+
+    size_t next = (dir > 0) ? ((ix + 1U) % lanes.len) : ((ix + lanes.len - 1U) % lanes.len);
+    return lanes.v[next];
+}
+
+static void panels_hist_graph_handle_keys(struct panels_history *hi)
+{
+    const struct hist_tree *h = session_hist();
+    if (!h || !hi->graph.rows.len || ui_overlay_blocks_panel(hi->ui.panel)) return;
+
+    const struct ui_widget *foc = ui_focus_element();
+    if (foc && ui_widget_active(foc) && (foc->text_input || foc->nav_keys))
+        return;
+
+    struct rect vp = ui_scroll_viewport(&hi->graph.scroll);
+    size_t page_rows = (size_t) locus_max(vp.h / ui_row_h, (unit) 1);
+    size_t n = hi->graph.rows.len;
+    hist_id cur = hist_current(h);
+
+    ev_foreach_key(ev) {
+        if (ev->state == ev_state_up || (ev->mods & ui_shortcut_mod_mask)) continue;
+
+        if (ev->c == ev_key_left || ev->c == ev_key_right) {
+            hist_id target = panels_hist_graph_step_branch(h, ev->c == ev_key_right ? 1 : -1);
+            if (target != hist_id_nil && target != cur) {
+                ev_consume_key(ev);
+                session_jump_hist(target);
+                break;
+            }
+            continue;
+        }
+
+        hist_id target = hist_id_nil;
+        switch (ev->c)
+        {
+        case ev_key_up:        { target = panels_hist_graph_step_spine(h, -1, 1U); break; }
+        case ev_key_down:      { target = panels_hist_graph_step_spine(h,  1, 1U); break; }
+        case ev_key_page_up:   { target = panels_hist_graph_step_spine(h, -1, page_rows); break; }
+        case ev_key_page_down: { target = panels_hist_graph_step_spine(h,  1, page_rows); break; }
+        case ev_key_home:      { target = panels_hist_graph_step_spine(h, -1, n); break; }
+        case ev_key_end:       { target = panels_hist_graph_step_spine(h,  1, n); break; }
+        default:               { continue; }
+        }
+
+        ev_consume_key(ev);
+        if (target != hist_id_nil && target != cur) {
+            session_jump_hist(target);
+            break;
+        }
+        if (hi->graph.current_row < n) {
+            ui_scroll_ensure_visible(
+                    &hi->graph.scroll,
+                    (unit) hi->graph.current_row * ui_row_h, ui_row_h, true);
+        }
+    }
+}
+
 static void panels_hist_graph_event(struct panels_history *hi)
 {
     panels_hist_graph_sync_scroll(hi);
     if (ui_scroll_event(&hi->graph.scroll)) ev_consume_all_scroll();
     if (ui_capture_any()) return;
+
+    panels_hist_graph_handle_keys(hi);
 
     struct rect vp = ui_scroll_viewport(&hi->graph.scroll);
     struct pos mp = ev_mouse_pos();
@@ -389,12 +497,14 @@ static void panels_hist_graph_event(struct panels_history *hi)
         if (ev->button == ev_button_left) {
             hist_id target = hi->graph.rows.v[hi->graph.hover_row].id;
             ev_consume_button(ev);
+            ui_focus_clear(ui_focus_element());
             session_jump_hist(target);
             break;
         }
         if (ev->button == ev_button_right) {
             const struct panels_hist_row *row = &hi->graph.rows.v[hi->graph.hover_row];
             ev_consume_button(ev);
+            ui_focus_clear(ui_focus_element());
             panels_hist_graph_open_menu(hi, row, mp);
             break;
         }

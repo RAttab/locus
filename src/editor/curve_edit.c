@@ -8,11 +8,11 @@
 // curve comparison & entity helpers
 // -----------------------------------------------------------------------------
 
-static uint64_t editor_curve_coal_seq = 1;
+static uint32_t editor_curve_coal_seq = 1;
 
-static uint64_t editor_curve_next_coalesce_key(map_id entity_id)
+static uint64_t editor_curve_next_coalesce_key(void)
 {
-    return (entity_id << 20) | ((editor_curve_coal_seq++) & ((1ULL << 20) - 1ULL));
+    return hist_ckey(session_ckey_ns_curve, editor_curve_coal_seq++);
 }
 
 static void editor_curve_reflatten(struct editor_curve_edit *ce)
@@ -24,7 +24,7 @@ static void editor_curve_reflatten(struct editor_curve_edit *ce)
 
 static bool editor_curve_sync_entity(struct editor_curve_edit *ce)
 {
-    const struct map_curve *src = map_entity_curve_c(session_map(), ce->entity_id);
+    const struct map_curve *src = editor_curve_target_get(ce);
     if (!src) return false;
     if (!map_curve_eq(&ce->draft, src)) {
         map_curve_free(&ce->draft);
@@ -98,7 +98,7 @@ void editor_curve_clear(struct editor_curve_edit *ce)
 {
     if (!ce) return;
     if (ce->entity_id && editor_curve_edit_entity() == ce->entity_id)
-        editor_set_curve_edit_entity(map_id_nil);
+        editor_set_curve_edit_target(map_id_nil, 0);
     if (ce->drag.active && session_initialized())
         session_coalesce_break();
     map_curve_free(&ce->draft);
@@ -135,7 +135,7 @@ static bool editor_curve_commit(
         struct editor_curve_edit *ce, struct str label,
         struct editor_curve_hit next_active, bool clear_hover)
 {
-    if (session_set_entity_curve(ce->entity_id, &ce->draft, label, 0)) {
+    if (editor_curve_target_commit(ce, &ce->draft, label, 0)) {
         (void) editor_curve_sync_entity(ce);
         editor_curve_reflatten(ce);
         ce->active = next_active;
@@ -166,7 +166,7 @@ bool editor_curve_del_selected_vert(struct editor_curve_edit *ce)
 {
     if (!ce || ce->mode != editor_curve_edit) return false;
     const struct map *m = session_map();
-    if (!m || !editor_layer_unlocked_visible(m, map_entity_layer_id(m, ce->entity_id), true))
+    if (!m || !editor_curve_target_unlocked(m, ce))
         return false;
 
     // Pressing Delete/Backspace while hovering, selecting, or dragging a Bezier
@@ -183,9 +183,10 @@ bool editor_curve_del_selected_vert(struct editor_curve_edit *ce)
     size_t v_ix = SIZE_MAX;
     if (ce->active.kind == editor_curve_hit_vert) v_ix = ce->active.vert_ix;
     else if (ce->hover.kind == editor_curve_hit_vert) v_ix = ce->hover.vert_ix;
-    if (v_ix >= ce->draft.pts.len || ce->draft.pts.len <= 2) return false;
+    if (v_ix >= ce->draft.pts.len || ce->draft.pts.len <= editor_curve_target_min_pts(ce))
+        return false;
 
-    if (session_curve_del_vert(ce->entity_id, v_ix)) {
+    if (editor_curve_target_del(ce, v_ix)) {
         (void) editor_curve_sync_entity(ce);
         ce->active = (struct editor_curve_hit) {0};
         ce->hover = (struct editor_curve_hit) {0};
@@ -690,11 +691,11 @@ static void editor_curve_apply_drag(
     default: { return; }
     }
 
-    if (!session_set_entity_curve(ce->entity_id, &ce->draft, label, ce->drag.coalesce_key) ||
+    if (!editor_curve_target_commit(ce, &ce->draft, label, ce->drag.coalesce_key) ||
         !editor_curve_sync_entity(ce))
     {
         editor_curve_cancel_drag(ce);
-        if (!map_entity_curve_c(session_map(), ce->entity_id))
+        if (!editor_curve_target_get(ce))
             editor_curve_clear(ce);
         return;
     }
@@ -749,8 +750,8 @@ static void editor_curve_edit_dblclick(struct editor_curve_edit *ce)
     }
     case editor_curve_hit_edge: {
         size_t new_v = 0;
-        if (session_curve_insert_vert(
-                ce->entity_id, ce->hover.seg_ix, ce->hover.seg_t, &new_v))
+        if (editor_curve_target_insert(
+                ce, ce->hover.seg_ix, ce->hover.seg_t, &new_v))
         {
             (void) editor_curve_sync_entity(ce);
             ce->active = (struct editor_curve_hit) {
@@ -781,7 +782,7 @@ static void editor_curve_edit_click(struct editor_curve_edit *ce)
         ce->drag.start_px = ev_mouse_pos();
         ce->active = ce->hover;
         ce->last_hist = session_hist() ? hist_current(session_hist()) : hist_id_nil;
-        ce->drag.coalesce_key = editor_curve_next_coalesce_key(ce->entity_id);
+        ce->drag.coalesce_key = editor_curve_next_coalesce_key();
         return;
     }
 }

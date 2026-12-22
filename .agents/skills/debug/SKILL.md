@@ -72,7 +72,8 @@ speculative patches on algorithmic or invariant failures.
   1. The exact original failing reproducer (fuzz seed / `--input` file).
   2. Extended randomized fuzzing on the affected suite (`make TEST=<mod> fuzz-san FUZZ_ITERS=10000`).
   3. Full static & sanitizer checks (`make all san analyze`, `make shaders` if GLSL changed, and `make valgrind-<mod>`).
-- Remove any temporary debug prints and stray `core.*` dumps before finishing.
+- Remove any temporary debug prints and stray `core`, `core.*`, and `vgcore.*`
+  dumps once you finish inspecting or resolving them.
 - When cleaning up user-supplied `debug/` screenshots or `F12` dumps
   (`debug/debug_*.{png,txt}`), remove **only** the exact files you inspected and
   resolved—never wipe the whole `debug/` directory.

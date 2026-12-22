@@ -585,6 +585,21 @@ static bool vis_test_ray_in_cw_sector(struct pt dir, struct pt a, struct pt b)
     return !(c2 < 0 && c1 < 0);
 }
 
+static bool vis_test_ray_collapses_half_ulp(struct pt origin, struct pt dir, double t)
+{
+    if (pt_eq(pt_madd(origin, dir, t), origin)) return true;
+    double dx = dir.x * t;
+    double dy = dir.y * t;
+    double hx = 0.5 * fabs(
+            nextafter(origin.x, dx >= 0.0 ? INFINITY : -INFINITY) - origin.x);
+    double hy = 0.5 * fabs(
+            nextafter(origin.y, dy >= 0.0 ? INFINITY : -INFINITY) - origin.y);
+    // Allow the closed 0.5-ULP tie boundary: at an odd-LSB origin, double
+    // rounding of a noded split point can push a boundary-wall intercept from
+    // 0.5*ulp + eps (rounding UP to origin + 1 ULP) below 0.5*ulp (onto origin).
+    return fabs(dx) <= hx && fabs(dy) <= hy;
+}
+
 static bool vis_test_collapsed_cone_edge(
         struct pt origin,
         struct pt dir,
@@ -596,7 +611,7 @@ static bool vis_test_collapsed_cone_edge(
 {
     struct pt u_bound = make_pt(cos(bound_ang), sin(bound_ang));
     double t_bound = vis_test_brute_ray(origin, u_bound, all_segs, all_len);
-    if (!isfinite(t_bound) || !pt_eq(pt_madd(origin, u_bound, t_bound), origin))
+    if (!isfinite(t_bound) || !vis_test_ray_collapses_half_ulp(origin, u_bound, t_bound))
         return false;
     return is_umin
         ? vis_test_ray_in_cw_sector(dir, u_bound, b_rel)
@@ -1870,6 +1885,33 @@ static void t_vis_reg_world_ulp_collapse(void)
     expect(vis_poly(orig62, segs62, array_len(segs62), opts62, &out62));
     expect_eq(out62.rings.len, 0U);
     expect(vis_test_world_collapsed(orig62, segs62, array_len(segs62), opts62, true));
+
+    // AFL++ vis_fuzz (id:000004): minimized 3-segment cone at odd-LSB origin
+    // 0x1.cc7716e3f971dp+28 (ulp = 0x1p-24). Seg 1 (0.354 ULP from origin)
+    // crosses +u_min at 0.5*ulp + 1.8e-24 (rounding UP to origin + 1 ULP on the
+    // un-split segment), while splitting seg 1 at the nearest-double crossing
+    // with seg 0 shifts the +u_min intercept by -2.265e-16 across the 0.5-ULP
+    // tie so raw_pts[0] rounds down onto origin and is stripped cleanly.
+    struct pt orig_tie = make_pt(482832750.24839956, 482832750.24839956);
+    struct vis_opts opts_tie = {
+        .bounds = make_bbox(
+                482832657.66947031, 482832619.81583053,
+                482832880.67977208, 482832866.91506624),
+        .dir = M_PI,
+        .spread = 0.5 * M_PI,
+        .tol = 0.5,
+    };
+    struct vis_seg segs_tie[] = {
+        { make_pt(482832745.43035614, 482832745.43207216),
+          make_pt(482832744.95428193, 482832744.95413888) },
+        { make_pt(482832755.54251719, 482832755.54251719),
+          make_pt(482832744.95428193, 482832744.95428199) },
+        { make_pt(482832796.71898776, 482832796.71898776),
+          make_pt(482832606.1307525, 482832606.13075238) },
+    };
+    vis_check_reg_case(test_loc_here(), orig_tie, segs_tie, array_len(segs_tie), opts_tie);
+    expect(vis_test_ray_collapses_half_ulp(orig_tie, make_pt(0.0, 1.0), 0x1p-25));
+    expect(!vis_test_ray_collapses_half_ulp(orig_tie, make_pt(0.0, 1.0), 0x1p-24));
 }
 
 static void t_vis_reg_world_quant_star(void)

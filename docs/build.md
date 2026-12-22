@@ -91,6 +91,11 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
    `$(PREFIX)/test/<name>` (`test-<name>.o`, `test.o`, `liblocus.a`).
 2. **Valgrind build (`$(PREFIX)/vg/`)**: Uses `VG_CFLAGS` (`CFLAGS` +
    `-march=x86-64-v3`, capping SIMD below AVX-512 for Valgrind's VEX decoder).
+   When `debuginfod-find` is available, `$(PREFIX)/vg/debuginfo/.ready` caches
+   only `ld-linux-x86-64.so.2`'s debuginfo so Valgrind runs with
+   `--enable-debuginfod=no --extra-debuginfo-path=$(PREFIX)/vg/debuginfo`
+   (avoiding multi-hundred-MB Mesa/LLVM DWARF fetches/parses on headless EGL
+   tests).
 3. **Sanitizer build (`$(PREFIX)/san/`)**: Uses `SAN_CFLAGS` (`BASE_CFLAGS` +
    `-O1 -fsanitize=address,undefined -fno-omit-frame-pointer
    -fno-sanitize-recover=all`).
@@ -116,11 +121,13 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make icons` | Depends on per-source fetch stamps, rasterizes `res/icons/manifest.toml` into `res/icons/atlas.webp`, regenerates `src/engine/icons_db.{h,c}`, and writes `build/icons/preview.png`. |
 | `make cmds` | Validates [`src/chrome/cmds.toml`](../src/chrome/cmds.toml) via [`scripts/update-cmds.py`](../scripts/update-cmds.py) and regenerates `src/chrome/cmd_db.{h,c}`. |
 | `make cmds-check` | Verifies [`src/chrome/cmd_db.{h,c}`](../src/chrome/cmd_db.h) match `src/chrome/cmds.toml` without writing. |
+| `make style-check` | Runs [`scripts/check-style.py`](../scripts/check-style.py) `--hard` (11 zero-false-positive `docs/style.md` checks across `src/`). |
+| `make style-audit` | Runs [`scripts/check-style.py`](../scripts/check-style.py) `--changed` (all 13 rules including `struct_grouping` and `out_params` on modified/untracked `src/` files). |
 | `make test` | Build and execute test suites listed in `$(TEST)` (default: `utils geom map assets session ui chrome panels editor engine`). |
 | `make test-<name>` | Build and run a single module test binary `build/test/<name>` (e.g., `make test-utils`). |
 | `make san` | Build and execute `$(TEST)` suites under ASan + UBSan (`build/san/test/`). |
 | `make san-<name>` | Build and run a single sanitizer test binary `build/san/test/<name>`. |
-| `make valgrind` | Run `$(TEST)` suites under Valgrind leak/origin checks using `locus.supp` and `$(VALGRIND_TEST_ARGS)` (`--timeout 30000`). |
+| `make valgrind` | Run `$(TEST)` suites under Valgrind leak/origin checks using `locus.supp` and `$(VALGRIND_TEST_ARGS)` (`--timeout 90000`). |
 | `make valgrind-<name>` | Run a single module test binary under Valgrind with `$(VALGRIND_TEST_ARGS)` (e.g., `make valgrind-utils`). |
 | `make valgrind-run` | Run `build/vg/locus` under Valgrind. |
 | `make fuzz` | Run all fuzz cases across `$(TEST)` using `$(FUZZ_ARGS)` (`--fuzz --seed random --iters $(FUZZ_ITERS)`). |
@@ -132,7 +139,7 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make afl-setup` | Run `sudo sysctl -w kernel.core_pattern=core` once per reboot for `afl-fuzz`. |
 | `make afl-<name> CASE=<case>` | Launch `afl-fuzz` persistent mode on `<case>` in `build/afl/test/<name>` (seeds from `test/corpus/<CASE>/` if present, `LIBGL_ALWAYS_SOFTWARE=1` via `AFL_ENV`, and `-t $(AFL_TIMEOUT)`). |
 | `make analyze` | Run `gcc -fanalyzer -fsyntax-only` over all top-level `src/`, `test/test.c`, and `test/*_test.c` TUs. |
-| `make check` | Aggregate pre-review gate running `cmds-check`, `all`, `san`, `valgrind`, and `analyze`. |
+| `make check` | Aggregate pre-review gate running `cmds-check`, `style-check`, `all`, `san`, `valgrind`, and `analyze`. |
 | `make clean` | Delete `$(PREFIX)/` and recreate build directories. |
 
 ### Configuration Variables
@@ -156,4 +163,4 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `VG_CFLAGS` | *(see `Makefile`)* | Valgrind build flags (`CFLAGS` + `-march=x86-64-v3`). |
 | `AFL_CFLAGS` | `$(SAN_CFLAGS)` | Compiler/linker flags for AFL++ instrumented builds. |
 | `VALGRIND_FLAGS` | *(see `Makefile`)* | Extra flags prepended to Valgrind invocations. |
-| `VALGRIND_TEST_ARGS` | `--timeout 30000` | Extra CLI flags passed to test binaries by `valgrind-%` targets. |
+| `VALGRIND_TEST_ARGS` | `--timeout 90000` | Extra CLI flags passed to test binaries by `valgrind-%` targets. |

@@ -5,9 +5,10 @@ Rasterizes geometric SVGs via rsvg-convert and packs them into two Godot PCK v1
 (.dungeondraft_pack) archives under the output directory (default:
 build/visual/assets). Cached by a SHA-256 stamp of this script so repeated runs
 are instantaneous.
-"""
 
-from __future__ import annotations
+Usage:
+    python3 scripts/gen-test-assets.py [OUT_DIR] [--force]
+"""
 
 import argparse
 import concurrent.futures
@@ -18,10 +19,38 @@ import shutil
 import struct
 import subprocess
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 
-PCK_MAGIC = 0x43504447  # "GDPC"
+# -----------------------------------------------------------------------------
+# config & types
+# -----------------------------------------------------------------------------
+
+# Godot 3 PCK v1 archive header magic ("GDPC", little-endian) used by make_pck_v1().
+PCK_MAGIC = 0x43504447
+
+# Callable returning (width_px, height_px, svg_xml) for one synthetic texture.
+SvgGenerator = Callable[[], tuple[int, int, str]]
+
+
+class AssetGenError(Exception):
+    """Expected operational error during synthetic asset generation."""
+
+
+@dataclass(frozen=True, slots=True)
+class PackSpec:
+    filename: str
+    pack_json: dict[str, str]
+    tags: dict[str, object]
+    meta_files: dict[str, bytes]
+    svgs: dict[str, SvgGenerator]
+
+
+# -----------------------------------------------------------------------------
+# pck archive & file helpers
+# -----------------------------------------------------------------------------
 
 
 def make_pck_v1(entries: list[tuple[str, bytes]]) -> bytes:
@@ -52,7 +81,25 @@ def make_pck_v1(entries: list[tuple[str, bytes]]) -> bytes:
     return bytes(out)
 
 
+def _atomic_write_bytes(dst: Path, data: bytes) -> None:
+    """Write `data` to `dst` atomically via a sibling temp file and os.replace()."""
+    tmp = dst.with_name(f".{dst.name}.tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, dst)
+
+
+def _atomic_write_text(dst: Path, text: str) -> None:
+    """Write UTF-8 `text` to `dst` atomically via _atomic_write_bytes()."""
+    _atomic_write_bytes(dst, text.encode("utf-8"))
+
+
+# -----------------------------------------------------------------------------
+# svg generators
+# -----------------------------------------------------------------------------
+
+
 def svg_wrap(w: int, h: int, body: str) -> str:
+    """Wrap SVG markup elements in a root <svg> document with `w`x`h` viewBox."""
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" '
         f'width="{w}" height="{h}" viewBox="0 0 {w} {h}">\n'
@@ -61,6 +108,7 @@ def svg_wrap(w: int, h: int, body: str) -> str:
 
 
 def svg_stone_flagstone() -> tuple[int, int, str]:
+    """Generate a 256x256 stone flagstone terrain tile."""
     rects = ['<rect width="256" height="256" fill="#3a3f47"/>']
     stones = [
         (4, 4, 120, 60, "#4e545e"), (128, 4, 124, 60, "#495059"),
@@ -79,6 +127,7 @@ def svg_stone_flagstone() -> tuple[int, int, str]:
 
 
 def svg_mossy_cobble() -> tuple[int, int, str]:
+    """Generate a 256x256 mossy cobblestone terrain tile."""
     parts = ['<rect width="256" height="256" fill="#2d3830"/>']
     for row in range(4):
         y = row * 64 + 4
@@ -95,7 +144,45 @@ def svg_mossy_cobble() -> tuple[int, int, str]:
     return 256, 256, svg_wrap(256, 256, "\n".join(parts))
 
 
+def svg_mossy_cobble_tile() -> tuple[int, int, str]:
+    """Generate a 256x256 directional mossy ashlar floor tile for rotation and tiling tests."""
+    parts = ['<rect width="256" height="256" fill="#29352b"/>']
+    for row in range(4):
+        y = row * 64 + 3
+        offset = 32 if (row % 2) else 0
+        for col in range(-1, 5):
+            x = col * 64 + offset + 3
+            fill = "#4c5c4e" if ((row + col) % 2 == 0) else "#414f43"
+            parts.append(
+                f'<rect x="{x}" y="{y}" width="58" height="58" rx="8" '
+                f'fill="{fill}" stroke="#202a22" stroke-width="2"/>'
+                f'<line x1="{x + 6}" y1="{y + 6}" x2="{x + 52}" y2="{y + 6}" '
+                f'stroke="#6e836f" stroke-width="2" opacity="0.6"/>'
+            )
+    parts.append('<circle cx="58" cy="56" r="14" fill="#57824c" opacity="0.72"/>')
+    parts.append('<circle cx="186" cy="184" r="16" fill="#4c7443" opacity="0.68"/>')
+    return 256, 256, svg_wrap(256, 256, "\n".join(parts))
+
+
+def svg_mossy_cobble_border() -> tuple[int, int, str]:
+    """Generate a 512x128 asymmetric mossy stone curb strip linked to mossy_cobble_tile."""
+    parts = [
+        '<rect x="0" y="16" width="512" height="72" fill="#3a4a3c" opacity="0.92"/>',
+        '<rect x="0" y="10" width="512" height="14" fill="#789c5a"/>',
+        '<rect x="0" y="82" width="512" height="16" fill="#222b23"/>',
+    ]
+    for i in range(8):
+        x = i * 64
+        parts.append(
+            f'<rect x="{x + 3}" y="26" width="58" height="52" rx="6" fill="#5a6d5c" '
+            f'stroke="#232d24" stroke-width="2"/>'
+            f'<circle cx="{x + 20}" cy="24" r="7" fill="#68964e" opacity="0.85"/>'
+        )
+    return 512, 128, svg_wrap(512, 128, "\n".join(parts))
+
+
 def svg_basalt_floor() -> tuple[int, int, str]:
+    """Generate a 256x256 octagonal dark basalt dungeon floor tile."""
     parts = ['<rect width="256" height="256" fill="#21242b"/>']
     for row in range(4):
         for col in range(4):
@@ -111,7 +198,7 @@ def svg_basalt_floor() -> tuple[int, int, str]:
 
 
 def svg_cobble_road() -> tuple[int, int, str]:
-    # Asymmetric top/bottom curb + directional chevron stones so flip_v and tapers read clearly.
+    """Generate a 256x128 directional cobble road ribbon (asymmetric curbs for flip/taper tests)."""
     parts = [
         '<rect x="0" y="10" width="256" height="108" fill="#6b5d4d"/>',
         '<rect x="0" y="10" width="256" height="14" fill="#4a3f34"/>',
@@ -128,6 +215,7 @@ def svg_cobble_road() -> tuple[int, int, str]:
 
 
 def svg_river_stream() -> tuple[int, int, str]:
+    """Generate a 256x128 stylized river stream path ribbon."""
     parts = [
         '<rect x="0" y="12" width="256" height="104" fill="#2a6285" opacity="0.92"/>',
         '<rect x="0" y="12" width="256" height="12" fill="#5b7a8a" opacity="0.7"/>',
@@ -139,6 +227,7 @@ def svg_river_stream() -> tuple[int, int, str]:
 
 
 def svg_lava_crack() -> tuple[int, int, str]:
+    """Generate a 256x128 glowing magma fissure path ribbon."""
     parts = [
         '<rect x="0" y="16" width="256" height="96" fill="#271d1d"/>',
         '<path d="M0 64 Q48 44 96 64 T192 64 T256 64" fill="none" stroke="#d94e1f" stroke-width="28"/>',
@@ -149,8 +238,7 @@ def svg_lava_crack() -> tuple[int, int, str]:
 
 
 def svg_timber_catwalk() -> tuple[int, int, str]:
-    # Opaque catwalk centered in v=[0.25..0.75] with transparent outer margins + periodic planks
-    # so corner UV smearing and inner-join clamping regressions are immediately visible.
+    """Generate a 256x256 centered timber catwalk with transparent outer margins for join UV tests."""
     parts = [
         '<rect x="0" y="64" width="256" height="128" fill="#4f4034"/>',
         '<rect x="0" y="64" width="256" height="16" fill="#c9a14a" stroke="#36281c" stroke-width="2"/>',
@@ -168,8 +256,7 @@ def svg_timber_catwalk() -> tuple[int, int, str]:
 
 
 def svg_wall_shadow() -> tuple[int, int, str]:
-    # Soft one-sided drop shadow (opaque dark along v=1 / y=192 fading to transparent at v=0 / y=0)
-    # for testing Align: Left / Align: Right + Flip growing stair shadows with Triangle tapers.
+    """Generate a 256x192 one-sided gradient drop-shadow ribbon for align/flip/taper tests."""
     body = """
     <defs>
       <linearGradient id="sh" x1="0" y1="0" x2="0" y2="1">
@@ -185,14 +272,16 @@ def svg_wall_shadow() -> tuple[int, int, str]:
 
 
 def svg_stone_masonry() -> tuple[int, int, str]:
-    # Asymmetric top sunlit bevel (v=0) vs dark underside (v=1) so start/end cap parity is visible.
+    """Generate a 256x64 stone masonry wall strip with asymmetric top bevel for cap-parity tests."""
     parts = [
         '<rect x="0" y="6" width="256" height="52" fill="#3a3e46"/>',
         '<rect x="0" y="6" width="256" height="8" fill="#c2a778"/>',
         '<rect x="0" y="52" width="256" height="6" fill="#20232a"/>',
     ]
-    blocks = [(2, 16, 60, 16), (66, 16, 72, 16), (142, 16, 58, 16), (204, 16, 50, 16),
-              (2, 34, 40, 16), (46, 34, 68, 16), (118, 34, 68, 16), (190, 34, 64, 16)]
+    blocks = [
+        (2, 16, 60, 16), (66, 16, 72, 16), (142, 16, 58, 16), (204, 16, 50, 16),
+        (2, 34, 40, 16), (46, 34, 68, 16), (118, 34, 68, 16), (190, 34, 64, 16),
+    ]
     for x, y, w, h in blocks:
         parts.append(
             f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="2" fill="#7d8491" '
@@ -204,7 +293,7 @@ def svg_stone_masonry() -> tuple[int, int, str]:
 
 
 def svg_stone_masonry_end() -> tuple[int, int, str]:
-    # Matches stone_masonry top bevel (v=0) and dark underside (v=1) for asymmetric cap verification.
+    """Generate a 64x64 matching end-cap texture for stone_masonry."""
     body = """
     <rect x="6" y="6" width="52" height="52" rx="6" fill="#6f7682" stroke="#2c3038" stroke-width="4"/>
     <rect x="8" y="6" width="48" height="9" rx="3" fill="#c2a778"/>
@@ -215,7 +304,7 @@ def svg_stone_masonry_end() -> tuple[int, int, str]:
 
 
 def svg_timber_wall() -> tuple[int, int, str]:
-    # Red-dominant tintable wall ("type": "custom_color") so tint modulation is unmistakable.
+    """Generate a 256x64 red-dominant tintable timber wall ('type': 'custom_color')."""
     parts = [
         '<rect x="0" y="8" width="256" height="48" fill="#8a2a24"/>',
         '<rect x="0" y="8" width="256" height="6" fill="#5e1b17"/>',
@@ -232,6 +321,7 @@ def svg_timber_wall() -> tuple[int, int, str]:
 
 
 def svg_obsidian_wall() -> tuple[int, int, str]:
+    """Generate a 256x64 dark faceted obsidian dungeon wall strip."""
     parts = [
         '<rect x="0" y="6" width="256" height="52" fill="#1b1826"/>',
         '<rect x="0" y="6" width="256" height="6" fill="#0f0d16"/>',
@@ -247,8 +337,7 @@ def svg_obsidian_wall() -> tuple[int, int, str]:
 
 
 def svg_vault_wall() -> tuple[int, int, str]:
-    # Tall perspective wall: opaque masonry in top half v=[0..0.5], transparent bottom half v=[0.5..1]
-    # so short-edge inner-miter pinches, Flip V-mirroring, and non-cutting portals read clearly.
+    """Generate a 256x384 half-transparent tall perspective wall for miter/flip/portal tests."""
     parts = [
         '<rect x="0" y="6" width="256" height="186" fill="#4c4752"/>',
         '<rect x="0" y="6" width="256" height="20" fill="#a85560" stroke="#2c1d24" stroke-width="3"/>',
@@ -264,6 +353,7 @@ def svg_vault_wall() -> tuple[int, int, str]:
 
 
 def svg_obsidian_wall_end() -> tuple[int, int, str]:
+    """Generate a 64x64 hexagonal end-cap texture for obsidian_wall."""
     body = """
     <polygon points="32,4 60,20 60,44 32,60 4,44 4,20" fill="#322d47" stroke="#13101d" stroke-width="4"/>
     <polygon points="32,14 48,24 48,40 32,50 16,40 16,24" fill="#59507d"/>
@@ -273,6 +363,7 @@ def svg_obsidian_wall_end() -> tuple[int, int, str]:
 
 
 def svg_oak_door() -> tuple[int, int, str]:
+    """Generate a 256x96 wooden oak door portal sprite."""
     body = """
     <rect x="8" y="16" width="240" height="64" rx="6" fill="#7c4f2b" stroke="#3c2412" stroke-width="6"/>
     <line x1="32" y1="32" x2="224" y2="32" stroke="#996439" stroke-width="4"/>
@@ -285,6 +376,7 @@ def svg_oak_door() -> tuple[int, int, str]:
 
 
 def svg_iron_gate() -> tuple[int, int, str]:
+    """Generate a 256x96 barred iron gate portal sprite."""
     bars = [
         '<rect x="8" y="32" width="240" height="32" rx="4" fill="#343b45" stroke="#181c22" stroke-width="5"/>'
     ]
@@ -294,6 +386,7 @@ def svg_iron_gate() -> tuple[int, int, str]:
 
 
 def svg_arched_window() -> tuple[int, int, str]:
+    """Generate a 256x96 glazed arched window portal sprite."""
     body = """
     <rect x="8" y="20" width="240" height="56" rx="6" fill="#525a66" stroke="#252930" stroke-width="6"/>
     <rect x="28" y="32" width="200" height="32" rx="4" fill="#6cc8f5" stroke="#2d5f78" stroke-width="4"/>
@@ -305,6 +398,7 @@ def svg_arched_window() -> tuple[int, int, str]:
 
 
 def svg_rune_door() -> tuple[int, int, str]:
+    """Generate a 256x96 cyan-inscribed rune door portal sprite."""
     body = """
     <rect x="8" y="16" width="240" height="64" rx="6" fill="#313344" stroke="#151620" stroke-width="6"/>
     <rect x="32" y="28" width="192" height="40" rx="4" fill="#232534" stroke="#4e5270" stroke-width="3"/>
@@ -315,6 +409,7 @@ def svg_rune_door() -> tuple[int, int, str]:
 
 
 def svg_wooden_table() -> tuple[int, int, str]:
+    """Generate a 192x128 top-down wooden table object sprite."""
     body = """
     <rect x="14" y="18" width="164" height="92" rx="6" fill="#000000" opacity="0.28"/>
     <rect x="10" y="14" width="164" height="92" rx="6" fill="#8b5a34" stroke="#3e2412" stroke-width="4"/>
@@ -329,6 +424,7 @@ def svg_wooden_table() -> tuple[int, int, str]:
 
 
 def svg_iron_brazier() -> tuple[int, int, str]:
+    """Generate a 128x128 lit iron brazier object sprite."""
     body = """
     <circle cx="64" cy="64" r="46" fill="#2f343d" stroke="#15181d" stroke-width="5"/>
     <circle cx="64" cy="64" r="34" fill="#4f2216"/>
@@ -340,6 +436,7 @@ def svg_iron_brazier() -> tuple[int, int, str]:
 
 
 def svg_stone_pillar() -> tuple[int, int, str]:
+    """Generate a 128x128 round stone pillar object sprite."""
     body = """
     <circle cx="66" cy="68" r="46" fill="#000000" opacity="0.28"/>
     <circle cx="64" cy="64" r="44" fill="#7c8492" stroke="#323740" stroke-width="4"/>
@@ -350,6 +447,7 @@ def svg_stone_pillar() -> tuple[int, int, str]:
 
 
 def svg_warm_torch() -> tuple[int, int, str]:
+    """Generate a 128x128 radial warm torch light-cookie sprite."""
     body = """
     <defs>
       <radialGradient id="g" cx="50%" cy="50%" r="50%">
@@ -364,19 +462,25 @@ def svg_warm_torch() -> tuple[int, int, str]:
     return 128, 128, svg_wrap(128, 128, body)
 
 
-PACKS = [
-    {
-        "filename": "locus_studio.dungeondraft_pack",
-        "pack_json": {
+# -----------------------------------------------------------------------------
+# pack definitions
+# -----------------------------------------------------------------------------
+
+# Synthetic .dungeondraft_pack archives built by build_assets() for visual captures.
+PACKS: tuple[PackSpec, ...] = (
+    PackSpec(
+        filename="locus_studio.dungeondraft_pack",
+        pack_json={
             "id": "locus.studio",
             "name": "Locus Studio",
             "author": "Locus Visual Suite",
             "version": "1.0",
         },
-        "tags": {
+        tags={
             "tags": {
                 "stone": [
                     "textures/terrain/stone_flagstone.png",
+                    "textures/materials/mossy_cobble_tile.png",
                     "textures/paths/cobble_road.png",
                     "textures/walls/stone_masonry.png",
                 ],
@@ -394,6 +498,7 @@ PACKS = [
                 ],
                 "outdoor": [
                     "textures/terrain/mossy_cobble.png",
+                    "textures/materials/mossy_cobble_tile.png",
                     "textures/paths/cobble_road.png",
                     "textures/paths/river_stream.png",
                     "textures/portals/iron_gate.png",
@@ -401,14 +506,16 @@ PACKS = [
             },
             "sets": {},
         },
-        "meta_files": {
+        meta_files={
             "data/walls/timber_wall.dungeondraft_wall": json.dumps(
                 {"path": "textures/walls/timber_wall.png", "type": "custom_color"}
             ).encode("utf-8"),
         },
-        "svgs": {
+        svgs={
             "textures/terrain/stone_flagstone.png": svg_stone_flagstone,
             "textures/terrain/mossy_cobble.png": svg_mossy_cobble,
+            "textures/materials/mossy_cobble_tile.png": svg_mossy_cobble_tile,
+            "textures/materials/mossy_cobble_border.png": svg_mossy_cobble_border,
             "textures/paths/cobble_road.png": svg_cobble_road,
             "textures/paths/river_stream.png": svg_river_stream,
             "textures/paths/timber_catwalk.png": svg_timber_catwalk,
@@ -424,16 +531,16 @@ PACKS = [
             "textures/objects/iron_brazier.png": svg_iron_brazier,
             "textures/lights/warm_torch.png": svg_warm_torch,
         },
-    },
-    {
-        "filename": "dungeon_pack.dungeondraft_pack",
-        "pack_json": {
+    ),
+    PackSpec(
+        filename="dungeon_pack.dungeondraft_pack",
+        pack_json={
             "id": "locus.dungeon",
             "name": "Dungeon Pack",
             "author": "Locus Visual Suite",
             "version": "1.0",
         },
-        "tags": {
+        tags={
             "tags": {
                 "dungeon": [
                     "textures/terrain/basalt_floor.png",
@@ -453,8 +560,8 @@ PACKS = [
             },
             "sets": {},
         },
-        "meta_files": {},
-        "svgs": {
+        meta_files={},
+        svgs={
             "textures/terrain/basalt_floor.png": svg_basalt_floor,
             "textures/paths/lava_crack.png": svg_lava_crack,
             "textures/walls/obsidian_wall.png": svg_obsidian_wall,
@@ -462,32 +569,73 @@ PACKS = [
             "textures/portals/rune_door.png": svg_rune_door,
             "textures/objects/stone_pillar.png": svg_stone_pillar,
         },
-    },
-]
+    ),
+)
+
+
+# -----------------------------------------------------------------------------
+# rasterization & build
+# -----------------------------------------------------------------------------
 
 
 def rasterize_svg(w: int, h: int, svg_src: str) -> bytes:
+    """Rasterize `svg_src` to a `w`x`h` PNG byte buffer via rsvg-convert."""
     proc = subprocess.run(
         ["rsvg-convert", "-w", str(w), "-h", str(h), "-f", "png"],
         input=svg_src.encode("utf-8"),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
         check=False,
     )
     if proc.returncode != 0 or not proc.stdout:
         err = proc.stderr.decode("utf-8", errors="replace").strip()
-        raise RuntimeError(f"rsvg-convert failed: {err}")
+        raise AssetGenError(f"rsvg-convert failed: {err}")
     return proc.stdout
 
 
 def script_digest() -> str:
+    """Return the SHA-256 hex digest of this script for incremental stamp checks."""
     return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 
+def _rasterize_all_svgs() -> dict[tuple[int, str], bytes]:
+    """Rasterize every SVG across all PACKS in parallel and return {(pack_ix, rel_path): png}."""
+    jobs: list[tuple[int, str, int, int, str]] = [
+        (pack_ix, rel_path, *fn())
+        for pack_ix, pack in enumerate(PACKS)
+        for rel_path, fn in pack.svgs.items()
+    ]
+    rendered: dict[tuple[int, str], bytes] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 2)) as ex:
+        fut_map = {
+            ex.submit(rasterize_svg, w, h, svg): (pack_ix, rel_path)
+            for pack_ix, rel_path, w, h, svg in jobs
+        }
+        for fut in concurrent.futures.as_completed(fut_map):
+            rendered[fut_map[fut]] = fut.result()
+    return rendered
+
+
+def _write_pack(
+    out_dir: Path,
+    pack_ix: int,
+    pack: PackSpec,
+    rendered: dict[tuple[int, str], bytes],
+) -> None:
+    """Assemble metadata, tags, and rasterized PNGs into one atomic PCK v1 file."""
+    entries: list[tuple[str, bytes]] = [
+        ("pack.json", json.dumps(pack.pack_json, indent=2).encode("utf-8")),
+        ("data/default.dungeondraft_tags", json.dumps(pack.tags, indent=2).encode("utf-8")),
+        *sorted(pack.meta_files.items()),
+        *((rel_path, rendered[(pack_ix, rel_path)]) for rel_path in sorted(pack.svgs)),
+    ]
+    _atomic_write_bytes(out_dir / pack.filename, make_pck_v1(entries))
+
+
 def build_assets(out_dir: Path, force: bool = False) -> None:
+    """Build all synthetic asset packs into `out_dir` unless the SHA-256 stamp is current."""
     stamp_path = out_dir / ".stamp"
     digest = script_digest()
-    expected_packs = [out_dir / p["filename"] for p in PACKS]
+    expected_packs = [out_dir / p.filename for p in PACKS]
     if (
         not force
         and stamp_path.is_file()
@@ -497,49 +645,22 @@ def build_assets(out_dir: Path, force: bool = False) -> None:
         return
 
     if not shutil.which("rsvg-convert"):
-        sys.exit("error: rsvg-convert is required to build test assets (install librsvg)")
+        raise AssetGenError("rsvg-convert is required to build test assets (install librsvg)")
 
     out_dir.mkdir(parents=True, exist_ok=True)
-
-    # Rasterize all SVGs in parallel for fast generation.
-    jobs: list[tuple[int, str, int, int, str]] = []
+    rendered = _rasterize_all_svgs()
     for pack_ix, pack in enumerate(PACKS):
-        for rel_path, fn in pack["svgs"].items():
-            w, h, svg = fn()
-            jobs.append((pack_ix, rel_path, w, h, svg))
+        _write_pack(out_dir, pack_ix, pack, rendered)
+    _atomic_write_text(stamp_path, digest + "\n")
 
-    rendered: dict[tuple[int, str], bytes] = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 2)) as ex:
-        fut_map = {
-            ex.submit(rasterize_svg, w, h, svg): (pack_ix, rel_path)
-            for pack_ix, rel_path, w, h, svg in jobs
-        }
-        for fut in concurrent.futures.as_completed(fut_map):
-            rendered[fut_map[fut]] = fut.result()
 
-    for pack_ix, pack in enumerate(PACKS):
-        entries: list[tuple[str, bytes]] = [
-            ("pack.json", json.dumps(pack["pack_json"], indent=2).encode("utf-8")),
-            (
-                "data/default.dungeondraft_tags",
-                json.dumps(pack["tags"], indent=2).encode("utf-8"),
-            ),
-        ]
-        for rel_path, raw in sorted(pack["meta_files"].items()):
-            entries.append((rel_path, raw))
-        for rel_path in sorted(pack["svgs"].keys()):
-            entries.append((rel_path, rendered[(pack_ix, rel_path)]))
-
-        pck_bytes = make_pck_v1(entries)
-        dst = out_dir / pack["filename"]
-        tmp = dst.with_suffix(".tmp")
-        tmp.write_bytes(pck_bytes)
-        os.replace(tmp, dst)
-
-    stamp_path.write_text(digest + "\n", encoding="utf-8")
+# -----------------------------------------------------------------------------
+# cli
+# -----------------------------------------------------------------------------
 
 
 def main() -> int:
+    """Parse CLI arguments and generate synthetic test asset packs."""
     ap = argparse.ArgumentParser(description="Generate synthetic SVG test asset packs.")
     ap.add_argument(
         "out_dir",
@@ -549,7 +670,12 @@ def main() -> int:
     )
     ap.add_argument("--force", action="store_true", help="Rebuild even if stamp matches")
     args = ap.parse_args()
-    build_assets(Path(args.out_dir), force=args.force)
+
+    try:
+        build_assets(Path(args.out_dir), force=args.force)
+    except AssetGenError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 

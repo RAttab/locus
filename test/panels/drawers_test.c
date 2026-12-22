@@ -496,6 +496,73 @@ static void t_drawers_history_branching_and_bookmarks(void)
     panels_test_press_key(ev_key_escape, ev_mods_nil);
     expect(rect_is_nil(chrome_elem_rect(chrome_view_history, str_lit("menu"))));
 
+    // Arrow/Home/End keys step along active spine without branch ping-pong; Left/Right switch siblings.
+    expect_eq(hist_current(h), attic_id);
+    panels_test_press_key(ev_key_down, ev_mods_nil);
+    expect_str_eq(strbuf_cstr(&map_level_c(m, lvl2)->name), "L2");
+    panels_test_press_key(ev_key_up, ev_mods_nil);
+    expect_eq(hist_current(h), attic_id);
+
+    panels_test_press_key(ev_key_right, ev_mods_nil);
+    expect_str_eq(strbuf_cstr(&map_level_c(m, lvl2)->name), "Roof");
+    panels_test_press_key(ev_key_left, ev_mods_nil);
+    expect_eq(hist_current(h), attic_id);
+
+    panels_test_press_key(ev_key_end, ev_mods_nil);
+    expect_eq(hist_current(h), hist_root(h));
+    panels_test_press_key(ev_key_home, ev_mods_nil);
+    expect_eq(hist_current(h), attic_id);
+
+    // Focused bookmark text input does not lose arrow keys to graph; clicking graph restores arrow nav.
+    panels_test_press_key('b', ev_mods_ctrl);
+    expect_eq(ui_focus_element(), &bm_in->w);
+    panels_test_press_key(ev_key_down, ev_mods_nil);
+    expect_eq(hist_current(h), attic_id);
+    panels_test_click_elem(test_loc_here(), chrome_view_history, "hist_row.0");
+    panels_test_press_key(ev_key_down, ev_mods_nil);
+    expect_str_eq(strbuf_cstr(&map_level_c(m, lvl2)->name), "L2");
+
+    // 3-branch sibling Left/Right visual lane order + PageUp/PageDown along active spine.
+    // From L2 (parent of Roof and Attic), add a 3rd newest sibling branch "Tower":
+    // Chronological hist_children order is [Roof (oldest), Attic (middle), Tower (newest)].
+    // Visual lane order while on Tower is [Tower (lane 0), Attic (lane 1), Roof (lane 2)].
+    expect_str_eq(strbuf_cstr(&map_level_c(m, lvl2)->name), "L2");
+    expect(session_rename_level(lvl2, str_lit("Tower")));
+    engine_step();
+    hist_id tower_id = hist_current(h);
+    expect_ne(tower_id, attic_id);
+
+    // Right from Tower (lane 0) must step to Attic (lane 1), NOT Roof (lane 2)!
+    panels_test_press_key(ev_key_right, ev_mods_nil);
+    expect_eq(hist_current(h), attic_id);
+    expect_str_eq(strbuf_cstr(&map_level_c(m, lvl2)->name), "Attic");
+
+    // Return to Tower, then Left from Tower (lane 0) must wrap to Roof (lane 2)!
+    session_jump_hist(tower_id);
+    engine_step();
+    panels_test_press_key(ev_key_left, ev_mods_nil);
+    expect_str_eq(strbuf_cstr(&map_level_c(m, lvl2)->name), "Roof");
+
+    // PageDown / PageUp step along active spine by viewport page_rows.
+    session_jump_hist(tower_id);
+    map_id lyr0 = m->levels.v[0].layers.v[0].id;
+    for (int i = 0; i < 45; ++i)
+        require(session_set_layer_visible(lyr0, (i & 1) != 0));
+    engine_step();
+    hist_id long_tip = hist_current(h);
+    struct hist_node_info tip_info = {0};
+    require(hist_node_info(h, long_tip, &tip_info));
+
+    panels_test_press_key(ev_key_page_down, ev_mods_nil);
+    hist_id after_pgdn = hist_current(h);
+    struct hist_node_info pgdn_info = {0};
+    require(hist_node_info(h, after_pgdn, &pgdn_info));
+    expect_lt(pgdn_info.depth, tip_info.depth - 1U);
+    expect_gt(pgdn_info.depth, 0U);
+
+    panels_test_press_key(ev_key_page_up, ev_mods_nil);
+    expect_eq(hist_current(h), long_tip);
+
     expect(map_validate(m));
     expect(hist_validate(h));
 

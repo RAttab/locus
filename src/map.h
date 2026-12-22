@@ -16,5 +16,6 @@
 #include "map/path.h"
 #include "map/wall.h"
 #include "map/portal.h"
+#include "map/area.h"
 #include "map/history.h"
 #include "map/map.h"

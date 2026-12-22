@@ -319,7 +319,7 @@ extern struct ui_style
         struct ui_label_style ok, warn, error, pick;
     } label;
     
-    struct { struct ui_button_style base, primary, ghost, danger, active, toolbar, rail; } button;
+    struct { struct ui_button_style base, primary, ghost, danger, active, toolbar, bare, rail; } button;
     struct { struct ui_input_style base, mono; } input;
 
     struct ui_link_style link;

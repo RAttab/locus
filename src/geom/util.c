@@ -183,6 +183,37 @@ bool geom_segs_intersect(
     return false;
 }
 
+double geom_pt_seg_dist(struct pt p, struct pt a, struct pt b)
+{
+    if (!pt_finite(p) || !pt_finite(a) || !pt_finite(b)) return NAN;
+
+    int shift = 0;
+    double abx = b.x - a.x;
+    double aby = b.y - a.y;
+    double apx = p.x - a.x;
+    double apy = p.y - a.y;
+    if (!f64_all_finite(abx, aby, apx, apy)) {
+        shift = 1;
+        abx = 0.5 * b.x - 0.5 * a.x;
+        aby = 0.5 * b.y - 0.5 * a.y;
+        apx = 0.5 * p.x - 0.5 * a.x;
+        apy = 0.5 * p.y - 0.5 * a.y;
+    }
+
+    double m = fmax(fmax(fabs(abx), fabs(aby)), fmax(fabs(apx), fabs(apy)));
+    if (!isfinite(m)) return INFINITY;
+    if (m == 0.0) return 0.0;
+
+    int exp = 0;
+    (void) frexp(m, &exp);
+    struct pt ab_s = make_pt(ldexp(abx, -exp), ldexp(aby, -exp));
+    struct pt ap_s = make_pt(ldexp(apx, -exp), ldexp(apy, -exp));
+    double l2 = pt_dot(ab_s, ab_s);
+    double t = (l2 > 0.0) ? locus_bound(pt_dot(ap_s, ab_s) / l2, 0.0, 1.0) : 0.0;
+    struct pt d = pt_sub(ap_s, pt_scale(ab_s, t));
+    return ldexp(hypot(d.x, d.y), exp + shift);
+}
+
 static bool geom_pt_in_tri_cw(
         struct pt a, struct pt b, struct pt c, struct pt p)
 {
@@ -376,11 +407,13 @@ struct geom_ring_desc
 {
     struct bbox bounds;
     struct pt interior;
+    double signed_area;
     double abs_area;
     const void *pts;
     size_t stride;
     uint32_t len;
     uint32_t parent;
+    uint32_t depth;
     enum poly_ring_role role;
     bool valid;
     bool is_hole;
@@ -426,16 +459,22 @@ static void geom_ring_classify(
 {
     for (size_t i = 0; i < len; ++i) {
         rings[i].parent = geom_ring_nil;
+        rings[i].depth = 0;
         if (!rings[i].valid) continue;
-        if (rings[i].role == poly_ring_outer) { rings[i].is_hole = false; continue; }
-        if (rings[i].role == poly_ring_hole) { rings[i].is_hole = true; continue; }
+        if (!find_parents && rings[i].role != poly_ring_auto) {
+            rings[i].is_hole = (rings[i].role == poly_ring_hole);
+            continue;
+        }
 
         size_t depth = 0;
         for (size_t j = 0; j < len; ++j) {
             if (j == i || !rings[j].valid) continue;
             if (geom_ring_encloses(&rings[j], &rings[i])) depth++;
         }
-        rings[i].is_hole = (depth % 2) != 0;
+        rings[i].depth = (uint32_t) depth;
+        if (rings[i].role == poly_ring_outer)      rings[i].is_hole = false;
+        else if (rings[i].role == poly_ring_hole)  rings[i].is_hole = true;
+        else                                       rings[i].is_hole = (depth % 2) != 0;
     }
 
     if (!find_parents) return;

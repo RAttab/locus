@@ -241,7 +241,7 @@ static void t_assets_toggle_and_isolation(void)
     expect_eq(grid->cols, 4U);
 
     static const char *const elems[] = {
-        "assets_search", "assets_rescan", "assets_libs",
+        "assets_search", "assets_search_clear", "assets_rescan", "assets_libs",
         "assets_kind_all", "assets_kind_obj", "assets_kind_floor",
         "assets_kind_path", "assets_kind_wall", "assets_kind_portal", "assets_kind_light",
         "assets_fav", "assets_color", "assets_fuzzy", "assets_tile_size", "assets_wide",
@@ -329,11 +329,14 @@ static void t_assets_search_filters_and_tile_size(void)
     assets_test_type_str("@core_pack");
     expect_eq(grid->count, 2U);
 
-    // Clear search and test kind buttons.
-    panels_test_press_key('a', ev_mods_ctrl);
-    panels_test_press_key(ev_key_backspace, ev_mods_nil);
-    engine_step();
+    // Clear search via the clear button and test kind buttons.
+    struct ui_button *clr = (struct ui_button *)
+        ui_layout_find_id(&ap->layout, str_lit("assets_search_clear"));
+    require_not_null(clr);
+    expect(!clr->w.disabled);
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_search_clear");
     expect_eq(grid->count, 3U);
+    expect(clr->w.disabled);
 
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_floor");
     expect_eq(grid->count, 1U);
@@ -2702,6 +2705,258 @@ static void t_assets_tool_click_blurs_focus(void)
     panels_test_end();
 }
 
+static void t_assets_scatter_palette_pick(void)
+{
+    panels_test_begin();
+
+    locus_cleanup(assets_test_fixture_close) struct assets_test_fixture f = {0};
+    assets_test_fixture_build(&f);
+    assets_test_inject_fixture(&f, nullptr);
+
+    struct map *m = session_map();
+    map_id lvl0 = m->active_level;
+    map_id lyr0 = map_level_c(m, lvl0)->active_layer;
+
+    struct map_area area = map_area_default();
+    struct map_curve rect = {0};
+    require(map_area_shape_rect(make_pt(1, 1), make_pt(5, 5), &rect));
+    require(expect_ne(map_area_add_ring(&area, &rect), map_area_ring_nil));
+    map_curve_free(&rect);
+    struct map_area_op sop = map_area_op_default(map_area_op_scatter);
+    arr_push(&area.ops, sop);
+    area.ops.v[0].layer_id = lyr0;
+    map_id aid = session_add_area(lvl0, &area);
+    map_area_free(&area);
+    require(expect_ne(aid, map_id_nil));
+    map_id sop_id = map_area_get_c(m, aid)->ops.v[0].id;
+
+    chrome_show(chrome_view_assets);
+    engine_step();
+    struct ui_panel *ap = ui_focus_panel();
+    require_not_null(ap);
+
+    require(session_pick_begin_scatter_palette(sop_id));
+    engine_step();
+    require(expect_eq(chrome_slot(chrome_slot_right), chrome_view_assets));
+
+    struct ui_label *sub = (struct ui_label *) ui_layout_find_id(&ap->layout, str_lit("assets_pick_sub"));
+    struct ui_button *apply = (struct ui_button *) ui_layout_find_id(&ap->layout, str_lit("assets_pick_apply"));
+    struct ui_tile_grid *grid = (struct ui_tile_grid *) ui_layout_find_id(&ap->layout, str_lit("assets_grid"));
+    require_not_null(sub);
+    require_not_null(apply);
+    require_not_null(grid);
+
+    expect_str_eq(ui_str_str(&sub->str).str,
+            "Click to toggle in palette \xc2\xb7 Enter applies \xc2\xb7 Esc cancels");
+    expect(!apply->w.disabled);
+    require(expect_ge(grid->count, 1U));
+
+    struct rect r0 = ui_tile_grid_tile_rect(grid, 0);
+    require(expect(!rect_is_nil(r0)));
+    struct pos mid = make_pos(r0.x + r0.w / 2, r0.y + r0.h / 2);
+
+    // Single click toggles object into palette and renders "In Set" + check badge + picked.
+    ev_inject_mouse(mid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect(session_pick_active());
+    expect(session_pick_has_asset(f.id_table));
+
+    struct ui_tile tile = {0};
+    require(grid->ops->tile_at(grid->ctx, 0, &tile));
+    expect(tile.picked);
+    expect_str_eq(tile.tag.str, "In Set");
+    expect_eq(tile.badges[0].icon, icon_check);
+
+    // Second fast click (double-click) must NOT auto-apply/exit pick mode.
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect(session_pick_active());
+    expect(!session_pick_has_asset(f.id_table));
+
+    // Toggle back on and click Apply.
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect(session_pick_has_asset(f.id_table));
+
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_pick_apply");
+    expect(!session_pick_active());
+    expect_eq(map_area_op_get_c(m, sop_id, nullptr)->scatter.palette.len, 1U);
+
+    panels_test_end();
+}
+
+static void t_assets_pick_ux_regressions(void)
+{
+    panels_test_begin();
+
+    locus_cleanup(assets_test_fixture_close) struct assets_test_fixture f = {0};
+    assets_test_fixture_build(&f);
+
+    // Add a second object so scatter keyboard navigation steps across two tiles.
+    locus_cleanup(image_buf_free) struct image_buf obj_png =
+            assets_test_encode_png(24, 24, make_rgba(80, 160, 200, 255));
+    assets_test_write_img(test_loc_here(), strbuf_str(&f.root_main),
+            "textures/objects/barrel.png", &obj_png);
+    asset_id id_barrel = assets_uri_id(str_lit("fs:default/textures/objects/barrel.png"));
+
+    assets_test_inject_fixture(&f, nullptr);
+
+    struct map *m = session_map();
+    map_id lvl0 = m->active_level;
+    map_id lyr0 = map_level_c(m, lvl0)->active_layer;
+
+    struct map_area area = map_area_default();
+    struct map_curve rect = {0};
+    require(map_area_shape_rect(make_pt(1, 1), make_pt(5, 5), &rect));
+    require(expect_ne(map_area_add_ring(&area, &rect), map_area_ring_nil));
+    map_curve_free(&rect);
+    struct map_area_op fop = map_area_op_default(map_area_op_floor);
+    fop.layer_id = lyr0;
+    map_asset_ref_set(&fop.floor.asset, str_lit("fs:default/textures/terrain/cobble_floor.png"), 128, 128);
+    arr_push(&area.ops, fop);
+    struct map_area_op sop = map_area_op_default(map_area_op_scatter);
+    sop.layer_id = lyr0;
+    arr_push(&area.ops, sop);
+    map_id aid = session_add_area(lvl0, &area);
+    map_area_free(&area);
+    require(expect_ne(aid, map_id_nil));
+    map_id fop_id = map_area_get_c(m, aid)->ops.v[0].id;
+    map_id sop_id = map_area_get_c(m, aid)->ops.v[1].id;
+
+    chrome_show(chrome_view_assets);
+    engine_step();
+    struct ui_panel *ap = ui_focus_panel();
+    require_not_null(ap);
+    struct ui_tile_grid *grid = (struct ui_tile_grid *)
+        ui_layout_find_id(&ap->layout, str_lit("assets_grid"));
+    require_not_null(grid);
+
+    // 1. Single-click & double-click on a wrong-kind tile in area_op pick mode must restore
+    //    grid selection to the current preview's asset_id (or 0 when no preview asset exists).
+    require(session_pick_begin_area_op(fop_id, asset_kind_floor));
+    engine_step();
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_all");
+    size_t wrong_ix = grid->ops->index_of(grid->ctx, f.id_table);
+    require(wrong_ix != SIZE_MAX);
+    struct rect wr = ui_tile_grid_tile_rect(grid, wrong_ix);
+    require(expect(!rect_is_nil(wr)));
+    struct pos wmid = make_pos(wr.x + wr.w / 2, wr.y + wr.h / 2);
+
+    // 1a. Single-click wrong-kind tile restores grid selection back to f.id_floor.
+    ev_inject_mouse(wmid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect(session_pick_active());
+    expect_eq(ui_tile_grid_selected(grid), f.id_floor);
+
+    // 1b. Double-click wrong-kind tile does NOT apply/exit and restores grid selection.
+    ev_inject_mouse(wmid, true);
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect(session_pick_active());
+    expect_eq(session_pick_kind(), session_pick_area_op);
+    expect_eq(ui_tile_grid_selected(grid), f.id_floor);
+    struct session_pick_preview prev = {0};
+    expect(session_pick_preview(&prev));
+    expect_eq(prev.asset_id, f.id_floor);
+    expect_eq(map_area_op_get_c(m, fop_id, nullptr)->floor.asset.asset_id, f.id_floor);
+    session_pick_cancel();
+
+    // 1c. When area_op has no initial asset (!prev.has_asset), wrong-kind single-click restores 0.
+    struct map_area_op pop_empty = map_area_op_default(map_area_op_path);
+    map_id pop_empty_id = session_add_area_op(aid, lyr0, &pop_empty);
+    map_area_op_free(&pop_empty);
+    require(expect_ne(pop_empty_id, map_id_nil));
+    require(session_pick_begin_area_op(pop_empty_id, asset_kind_path));
+    engine_step();
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_all");
+    wrong_ix = grid->ops->index_of(grid->ctx, f.id_table);
+    require(wrong_ix != SIZE_MAX);
+    wr = ui_tile_grid_tile_rect(grid, wrong_ix);
+    require(expect(!rect_is_nil(wr)));
+    wmid = make_pos(wr.x + wr.w / 2, wr.y + wr.h / 2);
+    ev_inject_mouse(wmid, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect(session_pick_active());
+    expect_eq(ui_tile_grid_selected(grid), 0ULL);
+    session_pick_cancel();
+
+    // 2. Scatter palette: click toggles & keeps cursor; arrow keys navigate without toggling;
+    //    Space toggles focused tile; overlay blocks Return; Enter applies palette and exits.
+    require(session_pick_begin_scatter_palette(sop_id));
+    engine_step();
+    require(expect_ge(grid->count, 2U));
+
+    struct ui_tile t0 = {0};
+    struct ui_tile t1 = {0};
+    require(grid->ops->tile_at(grid->ctx, 0, &t0));
+    require(grid->ops->tile_at(grid->ctx, 1, &t1));
+    asset_id id0 = (asset_id) t0.id;
+    asset_id id1 = (asset_id) t1.id;
+    expect(id0 != id1 && (id0 == id_barrel || id1 == id_barrel));
+
+    struct rect r0 = ui_tile_grid_tile_rect(grid, 0);
+    require(expect(!rect_is_nil(r0)));
+    ev_inject_mouse(make_pos(r0.x + r0.w / 2, r0.y + r0.h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+
+    expect(session_pick_active());
+    expect(session_pick_has_asset(id0));
+    expect_eq(ui_tile_grid_selected(grid), id0);
+    expect_eq(ui_focus_element(), &grid->w);
+
+    panels_test_press_key(ev_key_right, ev_mods_nil);
+    expect(session_pick_active());
+    expect_eq(ui_tile_grid_selected(grid), id1);
+    expect(!session_pick_has_asset(id1));
+
+    panels_test_press_key(ev_key_space, ev_mods_nil);
+    expect(session_pick_active());
+    expect(session_pick_has_asset(id1));
+    expect_eq(ui_tile_grid_selected(grid), id1);
+
+    panels_test_press_key(ev_key_left, ev_mods_nil);
+    expect_eq(ui_tile_grid_selected(grid), id0);
+    expect(session_pick_has_asset(id0));
+    expect(session_pick_has_asset(id1));
+
+    // Opening a blocking popup overlay while grid is focused must block scatter_pick Return!
+    static const struct ui_overlay_ops ov_ops = {0};
+    struct ui_panel *ov_p = ui_panel_alloc_menu(make_dim(120, 80));
+    require_not_null(ov_p);
+    require(ui_overlay_push(ui_overlay_popup, &ov_ops, ov_p, ov_p));
+    expect(ui_overlay_blocks_panel(ap));
+    expect_eq(ui_focus_element(), &grid->w);
+    panels_test_press_key(ev_key_return, ev_mods_nil);
+    expect(session_pick_active());
+    expect_eq(map_area_op_get_c(m, sop_id, nullptr)->scatter.palette.len, 0U);
+    ui_overlay_pop(ov_p);
+    ui_panel_free(ov_p);
+
+    panels_test_press_key(ev_key_return, ev_mods_nil);
+    expect(!session_pick_active());
+    expect_eq(map_area_op_get_c(m, sop_id, nullptr)->scatter.palette.len, 2U);
+
+    panels_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -2726,4 +2981,6 @@ static const struct test_case assets_tests[] = {
     test_case(assets_layout_rebalance_and_readd),
     test_case(assets_round5_regressions),
     test_case(assets_tool_click_blurs_focus),
+    test_case(assets_scatter_palette_pick),
+    test_case(assets_pick_ux_regressions),
 };

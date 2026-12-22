@@ -69,6 +69,8 @@ static void map_shift_level_entities(struct map_level *lvl, double dx, double dy
         (void) map_curve_shift(&lvl->paths.v[i].curve, dx, dy);
     for (size_t i = 0; i < lvl->walls.len; ++i)
         (void) map_curve_shift(&lvl->walls.v[i].curve, dx, dy);
+    for (size_t i = 0; i < lvl->areas.len; ++i)
+        (void) map_area_shift(&lvl->areas.v[i], dx, dy);
 
     struct pt delta = make_pt(dx, dy);
     for (size_t i = 0; i < lvl->portals.len; ++i) {
@@ -137,12 +139,28 @@ struct map_resize_portal_snap
     struct pt pos;
 };
 
+struct map_resize_area_snap
+{
+    map_id id;
+    struct pt origin;
+};
+
+struct map_resize_area_curve_snap
+{
+    map_id area_id;
+    uint32_t ring_id;
+    uint32_t seg_len;
+    struct { uint32_t off, len; } pt;
+};
+
 struct map_resize_lvl
 {
     map_id level_id;
     map_resize_box_arr boxes;
     arr(struct map_resize_curve_snap) curves;
     arr(struct map_resize_portal_snap) portals;
+    arr(struct map_resize_area_snap) areas;
+    arr(struct map_resize_area_curve_snap) area_curves;
     pt_arr pts;
 };
 
@@ -161,6 +179,19 @@ static bool map_resize_cmd_apply(void *raw, void *doc)
             c->delta.left, c->delta.top, c->delta.right, c->delta.bottom);
 }
 
+static void map_resize_restore_curve_pts(
+        struct map_curve *cv, const struct pt *src, uint32_t pt_len, uint32_t seg_len)
+{
+    if (!cv || cv->pts.len != pt_len || cv->segs.len != seg_len) return;
+    for (size_t k = 0; k < pt_len; ++k)
+        cv->pts.v[k].pos = src[k];
+    const struct pt *seg_src = src + pt_len;
+    for (size_t k = 0; k < seg_len; ++k) {
+        cv->segs.v[k].c1 = seg_src[k * 2];
+        cv->segs.v[k].c2 = seg_src[k * 2 + 1];
+    }
+}
+
 static void map_resize_restore_level_snap(
         struct map *m, struct map_level *lvl, const struct map_resize_lvl *snap)
 {
@@ -176,17 +207,23 @@ static void map_resize_restore_level_snap(
 
     for (size_t j = 0; j < snap->curves.len; ++j) {
         const struct map_resize_curve_snap *cs = &snap->curves.v[j];
-        struct map_curve *cv = map_entity_curve(m, cs->id);
-        if (!cv || cv->pts.len != cs->pt.len || cv->segs.len != cs->seg_len)
-            continue;
+        map_resize_restore_curve_pts(
+                map_entity_curve(m, cs->id), &snap->pts.v[cs->pt.off],
+                cs->pt.len, cs->seg_len);
+    }
 
-        const struct pt *src = &snap->pts.v[cs->pt.off];
-        for (size_t k = 0; k < cs->pt.len; ++k)
-            cv->pts.v[k].pos = src[k];
-        const struct pt *seg_src = src + cs->pt.len;
-        for (size_t k = 0; k < cs->seg_len; ++k) {
-            cv->segs.v[k].c1 = seg_src[k * 2];
-            cv->segs.v[k].c2 = seg_src[k * 2 + 1];
+    for (size_t j = 0; j < snap->areas.len; ++j) {
+        struct map_area *area = map_area_get(m, snap->areas.v[j].id);
+        if (area) area->origin = snap->areas.v[j].origin;
+    }
+    for (size_t j = 0; j < snap->area_curves.len; ++j) {
+        const struct map_resize_area_curve_snap *acs = &snap->area_curves.v[j];
+        struct map_area *area = map_area_get(m, acs->area_id);
+        struct map_area_ring *ring = area ? map_area_ring_find(area, acs->ring_id) : nullptr;
+        if (ring) {
+            map_resize_restore_curve_pts(
+                    &ring->curve, &snap->pts.v[acs->pt.off],
+                    acs->pt.len, acs->seg_len);
         }
     }
 
@@ -233,6 +270,8 @@ static void map_resize_cmd_free(void *raw)
         arr_free(&c->levels.v[i].boxes);
         arr_free(&c->levels.v[i].curves);
         arr_free(&c->levels.v[i].portals);
+        arr_free(&c->levels.v[i].areas);
+        arr_free(&c->levels.v[i].area_curves);
         arr_free(&c->levels.v[i].pts);
     }
     arr_free(&c->levels);
@@ -248,6 +287,8 @@ static size_t map_resize_cmd_bytes(const void *raw)
         total += l->boxes.cap * sizeof(l->boxes.v[0]);
         total += l->curves.cap * sizeof(l->curves.v[0]);
         total += l->portals.cap * sizeof(l->portals.v[0]);
+        total += l->areas.cap * sizeof(l->areas.v[0]);
+        total += l->area_curves.cap * sizeof(l->area_curves.v[0]);
         total += l->pts.cap * sizeof(l->pts.v[0]);
     }
     return total;
@@ -260,8 +301,8 @@ static const struct hist_ops map_resize_hist_ops = {
     .size_bytes = map_resize_cmd_bytes,
 };
 
-static void map_resize_snap_curve(
-        struct map_resize_lvl *snap, map_id id, const struct map_curve *cv)
+static uint32_t map_resize_push_curve_pts(
+        struct map_resize_lvl *snap, const struct map_curve *cv)
 {
     uint32_t off = (uint32_t) snap->pts.len;
     arr_reserve(&snap->pts, snap->pts.len + cv->pts.len + cv->segs.len * 2);
@@ -271,6 +312,13 @@ static void map_resize_snap_curve(
         arr_push(&snap->pts, cv->segs.v[i].c1);
         arr_push(&snap->pts, cv->segs.v[i].c2);
     }
+    return off;
+}
+
+static void map_resize_snap_curve(
+        struct map_resize_lvl *snap, map_id id, const struct map_curve *cv)
+{
+    uint32_t off = map_resize_push_curve_pts(snap, cv);
     arr_push(&snap->curves, ((struct map_resize_curve_snap) {
         .id = id,
         .pt = { .off = off, .len = (uint32_t) cv->pts.len },
@@ -297,6 +345,25 @@ static struct map_resize_lvl map_resize_snapshot_level(const struct map_level *l
         map_resize_snap_curve(&snap, lvl->paths.v[i].id, &lvl->paths.v[i].curve);
     for (size_t i = 0; i < lvl->walls.len; ++i)
         map_resize_snap_curve(&snap, lvl->walls.v[i].id, &lvl->walls.v[i].curve);
+
+    arr_reserve(&snap.areas, lvl->areas.len);
+    for (size_t i = 0; i < lvl->areas.len; ++i) {
+        const struct map_area *area = &lvl->areas.v[i];
+        arr_push(&snap.areas, ((struct map_resize_area_snap) {
+            .id = area->id,
+            .origin = area->origin,
+        }));
+        for (size_t r = 0; r < area->rings.len; ++r) {
+            const struct map_area_ring *ring = &area->rings.v[r];
+            uint32_t off = map_resize_push_curve_pts(&snap, &ring->curve);
+            arr_push(&snap.area_curves, ((struct map_resize_area_curve_snap) {
+                .area_id = area->id,
+                .ring_id = ring->id,
+                .seg_len = (uint32_t) ring->curve.segs.len,
+                .pt = { .off = off, .len = (uint32_t) ring->curve.pts.len },
+            }));
+        }
+    }
 
     for (size_t i = 0; i < lvl->portals.len; ++i) {
         const struct map_portal *ptl = &lvl->portals.v[i];

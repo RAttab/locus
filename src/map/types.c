@@ -10,22 +10,22 @@
 
 struct str map_kind_str(enum map_kind kind)
 {
-    switch (kind)
-    {
-    case map_kind_nil:    { return str_lit("nil"); }
-    case map_kind_level:  { return str_lit("level"); }
-    case map_kind_layer:  { return str_lit("layer"); }
-    case map_kind_area:   { return str_lit("area"); }
-    case map_kind_brush:  { return str_lit("brush"); }
-    case map_kind_path:   { return str_lit("path"); }
-    case map_kind_wall:   { return str_lit("wall"); }
-    case map_kind_portal: { return str_lit("portal"); }
-    case map_kind_object: { return str_lit("object"); }
-    case map_kind_group:  { return str_lit("group"); }
-    case map_kind_text:   { return str_lit("text"); }
-    case map_kind_light:  { return str_lit("light"); }
-    default:              { return str_lit("?"); }
-    }
+    static const struct str names[map_kind_len] = {
+        [map_kind_nil]     = str_lit("nil"),
+        [map_kind_level]   = str_lit("level"),
+        [map_kind_layer]   = str_lit("layer"),
+        [map_kind_area]    = str_lit("area"),
+        [map_kind_brush]   = str_lit("brush"),
+        [map_kind_path]    = str_lit("path"),
+        [map_kind_wall]    = str_lit("wall"),
+        [map_kind_portal]  = str_lit("portal"),
+        [map_kind_object]  = str_lit("object"),
+        [map_kind_group]   = str_lit("group"),
+        [map_kind_text]    = str_lit("text"),
+        [map_kind_light]   = str_lit("light"),
+        [map_kind_area_op] = str_lit("area_op"),
+    };
+    return kind < map_kind_len ? names[kind] : str_lit("?");
 }
 
 enum map_kind map_kind_parse(struct str s)

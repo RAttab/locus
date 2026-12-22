@@ -22,7 +22,7 @@ constexpr unit panels_assets_filter_list_min_h = 72;
 constexpr unit panels_assets_filter_list_max_h = 560;
 // Height reserved for panel header/padding + 3 top filter rows + summary + minimum tile grid.
 constexpr unit panels_assets_filter_base_reserve = 310;
-constexpr unit panels_assets_pick_banner_reserve = 46;
+constexpr unit panels_assets_pick_banner_reserve = 60;
 // Height per collapsible filter section chrome: splitter + section header + search row + gaps.
 constexpr unit panels_assets_filter_sec_chrome = 52;
 constexpr size_t panels_assets_link_cap = 8;
@@ -145,7 +145,7 @@ struct panels_assets
             struct ui_button cancel, apply;
         } pick;
         struct ui_input search;
-        struct ui_button rescan, libs_btn;
+        struct ui_button search_clear, rescan, libs_btn;
         struct ui_button kinds[array_len(panels_assets_kind_btns)];
         struct ui_button fav_only, color_only, wide_tiles;
         struct ui_slider fuzzy, tile_sz;
@@ -201,6 +201,7 @@ struct panels_assets
     struct
     {
         bool active;
+        enum session_pick_kind kind;
         uint64_t gen;
         asset_id initial_asset;
         struct strbuf hover_tip;
@@ -370,7 +371,7 @@ static void panels_assets_init_widgets(struct panels_assets *ax, struct ui_panel
             .str = ui_str_buf_new(64), .variant = ui_label_header,
             .id = "assets_pick_target");
     ax->ui.pick.sub = ui_label(
-            .text = "Click to preview \xc2\xb7 Esc cancels",
+            .str = ui_str_buf_new(64),
             .style = &ui_st.label.pick,
             .id = "assets_pick_sub");
     ax->ui.pick.cancel = ui_button(
@@ -387,6 +388,10 @@ static void panels_assets_init_widgets(struct panels_assets *ax, struct ui_panel
             .placeholder = "Search (#tag, @pack, -exclude)",
             .id = "assets_search",
             .tooltip = "Filter assets (Ctrl+F)");
+    ax->ui.search_clear = ui_button(
+            .icon = icon_close, .id = "assets_search_clear",
+            .tooltip = "Clear search");
+    ui_widget_disabled(&ax->ui.search_clear, true);
     ax->ui.rescan = ui_button(
             .icon = icon_refresh, .id = "assets_rescan",
             .tooltip = "Rescan asset libraries", .cmd = chrome_cmd_assets_rescan);
@@ -456,20 +461,24 @@ static void panels_assets_build_layout(struct panels_assets *ax)
 {
     ui_layout_build(ax->ui.panel) {
         ui_col(.gap = ui_gap_sm, .w = ui_grow(1), .h = ui_grow(1)) {
-            ui_row(.gap = ui_gap_sm, .w = ui_grow(1), .align = ui_align_center,
-                   .pad = make_dim(ui_pad_ctrl.w, ui_gap_md),
-                   .bg = ui_st.pick.bg, .border = ui_st.pick.border_muted,
-                   .radius = ui_radius_ctrl,
-                   .hidden = true, .handle = &ax->node.pick_banner) {
-                ui_col(.w = ui_grow(1), .gap = 0) {
-                    ui_item(&ax->ui.pick.target, .w = ui_grow(1));
-                    ui_item(&ax->ui.pick.sub, .w = ui_grow(1));
+            ui_col(.w = ui_grow(1), .gap = 0, .hidden = true, .handle = &ax->node.pick_banner) {
+                ui_row(.gap = ui_gap_sm, .w = ui_grow(1), .align = ui_align_center,
+                       .pad = make_dim(ui_pad_ctrl.w, ui_gap_md),
+                       .bg = ui_st.pick.bg, .border = ui_st.pick.border_muted,
+                       .radius = ui_radius_ctrl)
+                {
+                    ui_col(.w = ui_grow(1), .gap = 0) {
+                        ui_item(&ax->ui.pick.target, .w = ui_grow(1));
+                        ui_item(&ax->ui.pick.sub, .w = ui_grow(1));
+                    }
+                    ui_item(&ax->ui.pick.cancel);
+                    ui_item(&ax->ui.pick.apply);
                 }
-                ui_item(&ax->ui.pick.cancel);
-                ui_item(&ax->ui.pick.apply);
+                ui_rule(.pad = ui_gap_md);
             }
             ui_row(.gap = ui_gap_xs, .w = ui_grow(1), .align = ui_align_center) {
                 ui_item(&ax->ui.search, .w = ui_grow(1));
+                ui_item(&ax->ui.search_clear);
                 ui_item(&ax->ui.rescan);
                 ui_item(&ax->ui.libs_btn);
             }

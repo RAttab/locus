@@ -1,6 +1,6 @@
 ---
 name: sync-docs
-description: Keeps all Locus markdown documentation and workspace skills synchronized with code changes using a change-to-docs matrix, stale-reference greps, and automated relative-link verification (`scripts/check-docs.sh`). Use before finishing any checkpoint, during `code-review`, or whenever files, APIs, build targets, shaders, views, or skills change.
+description: Keeps all Locus markdown documentation and workspace skills synchronized with code changes using a change-to-docs matrix, stale-reference greps, and automated relative-link verification (`scripts/check-docs.py`). Use before finishing any checkpoint, during `code-review`, or whenever files, APIs, build targets, shaders, views, or skills change.
 ---
 
 # Sync Docs
@@ -30,7 +30,7 @@ Check every row that matches `git diff --stat master` (or your current commit):
    ```
 2. **Verify every relative Markdown link resolves**:
    ```sh
-   ./scripts/check-docs.sh
+   ./scripts/check-docs.py
    ```
    Must exit `0` with no broken link errors.
 3. **Check `docs/copy.md` compliance**:

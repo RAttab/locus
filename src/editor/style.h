@@ -1,0 +1,223 @@
+/* style.h
+   Rémi Attab (remi.attab@gmail.com), 22 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+#pragma once
+
+
+// -----------------------------------------------------------------------------
+// alpha tiers & stroke width scale
+// -----------------------------------------------------------------------------
+
+constexpr uint8_t editor_wash_subtle = 20;
+constexpr uint8_t editor_wash_base   = 34;
+constexpr uint8_t editor_wash_strong = 56;
+
+constexpr uint8_t editor_alpha_dim    = 120;
+constexpr uint8_t editor_alpha_mid    = 160;
+constexpr uint8_t editor_alpha_strong = 190;
+constexpr uint8_t editor_alpha_casing = 215;
+
+constexpr float editor_stroke_hairline = 1.0f;
+constexpr float editor_stroke_thin     = 1.2f;
+constexpr float editor_stroke_base     = 1.5f;
+constexpr float editor_stroke_em       = 1.8f;
+constexpr float editor_stroke_active   = 2.2f;
+constexpr float editor_stroke_heavy    = 2.8f;
+
+
+// -----------------------------------------------------------------------------
+// primitive style structs
+// -----------------------------------------------------------------------------
+
+struct editor_stroke_style
+{
+    struct rgba color;
+    float width;
+};
+
+struct editor_pill_style
+{
+    struct font_spec font;
+    struct dim pad;
+    struct rgba bg, fg;
+    struct editor_stroke_style border;
+    float radius;
+};
+
+struct editor_dot_style
+{
+    double radius;
+    float inner_r;
+    struct rgba fill;
+    struct editor_stroke_style stroke;
+};
+
+struct editor_box_style
+{
+    unit half;
+    struct rgba fill;
+    struct editor_stroke_style stroke;
+    float radius;
+};
+
+struct editor_handle_state
+{
+    struct rgba arm;
+    struct { double radius; struct rgba fill; } halo;
+    struct editor_dot_style dot;
+};
+
+struct editor_fillet_state
+{
+    struct { double radius; float inner_r; struct rgba fill; } halo;
+    struct editor_dot_style ring;
+};
+
+struct editor_vert_state
+{
+    struct { unit half; float radius; struct rgba fill; } halo;
+    struct editor_box_style box;
+};
+
+struct editor_mid_state
+{
+    struct { unit half; struct rgba fill; } halo;
+    struct editor_box_style box;
+};
+
+
+// -----------------------------------------------------------------------------
+// editor style singleton
+// -----------------------------------------------------------------------------
+
+struct editor_style
+{
+    struct
+    {
+        struct rgba bg, well;
+        struct { struct rgba idle, active, pick; float width; } frame;
+        struct { float width; unit dot_sz; } grid;
+        struct { float radius; struct rgba tint; } blur;
+    } canvas;
+
+    struct
+    {
+        struct rgba path, wall, portal, floor, scatter;
+    } untex;
+
+    struct
+    {
+        float radius;
+        struct editor_stroke_style fallback, sel;
+        struct
+        {
+            unit min_w, h;
+            float radius;
+            struct editor_stroke_style border;
+            struct { struct rgba open, window, closed; } state;
+        } badge;
+    } portal;
+
+    struct
+    {
+        struct editor_stroke_style centerline;
+        struct
+        {
+            struct rgba fill;
+            struct editor_stroke_style border;
+        } marquee;
+    } select;
+
+    struct
+    {
+        double step_px, duty;
+    } dash;
+
+    struct
+    {
+        struct
+        {
+            struct editor_stroke_style casing, active, sibling, preview;
+        } line;
+        struct
+        {
+            struct editor_stroke_style warn, over;
+        } limit;
+        struct
+        {
+            struct editor_stroke_style casing, quad_tan;
+            float arm_w;
+            struct editor_handle_state idle, hover;
+        } handle;
+        struct
+        {
+            struct editor_stroke_style ghost;
+            struct editor_fillet_state idle, hover;
+        } fillet;
+        struct
+        {
+            double hide_edge_px;
+            struct editor_mid_state idle, focused, hover;
+        } mid;
+        struct
+        {
+            struct editor_vert_state idle, hover;
+        } vert;
+        struct
+        {
+            struct editor_dot_style vert, grid, close;
+        } snap;
+    } curve;
+
+    struct
+    {
+        struct
+        {
+            struct { struct rgba wash; struct editor_stroke_style line; } idle, sel;
+        } empty;
+        struct
+        {
+            struct rgba add, sub, isect;
+            uint8_t wash_alpha;
+            float outline_w;
+            struct { uint8_t alpha; float width; } close;
+        } preview;
+        struct
+        {
+            struct
+            {
+                struct { struct rgba fill; struct editor_stroke_style edge; } inc, exc;
+                struct editor_stroke_style hover;
+            } island;
+            struct
+            {
+                struct editor_stroke_style inc, exc, hover;
+            } ring;
+        } pick;
+    } area;
+
+    struct
+    {
+        struct
+        {
+            struct editor_stroke_style line;
+            struct editor_dot_style end;
+            struct editor_pill_style pill;
+        } ruler;
+        struct
+        {
+            unit arm;
+            struct editor_stroke_style cross;
+            struct editor_pill_style pill;
+        } coords;
+        struct
+        {
+            struct editor_pill_style pill;
+        } highlight;
+    } overlay;
+};
+
+static struct editor_style editor_st;
+static void editor_style_init(void);

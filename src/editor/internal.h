@@ -33,8 +33,20 @@ struct editor_mesh_entry
     uint64_t frame_used;
     double tol;
     struct mesh mesh;
+    struct mesh border_mesh;
     struct map_curve_flat flat;
     map_wall_cap_arr caps;
+    map_area_scatter_item_arr scatter;
+    bool valid;
+};
+
+struct editor_area_geom_entry
+{
+    map_id id;
+    uint64_t gen;
+    uint64_t frame_used;
+    double tol;
+    struct map_area_geom geom;
     bool valid;
 };
 
@@ -42,6 +54,11 @@ struct editor_mesh_cache
 {
     arr(struct editor_mesh_entry) entries;
     struct htable index; // map_id -> entry_ix + 1
+    struct
+    {
+        arr(struct editor_area_geom_entry) entries;
+        struct htable index; // area map_id -> entry_ix + 1
+    } area;
     uint64_t gen;
     uint64_t frame;
 };
@@ -52,7 +69,7 @@ struct editor
     enum session_tool active_tool;
     bool tool_entered;
     bool short_right_click;
-    map_id curve_edit_entity;
+    struct { map_id entity; uint32_t ring; } curve_edit;
     map_id preview_wall_id;
     struct editor_tool_slot tools[session_tool_len];
     struct ui_panel *tool_panel;
@@ -127,6 +144,7 @@ struct editor_curve_edit
 {
     enum editor_curve_mode mode;
     map_id entity_id;
+    uint32_t ring_id;
     struct map_curve draft;
     struct map_curve_flat flat;
     hist_id last_hist;
@@ -185,6 +203,17 @@ void editor_curve_start_draw(
 void editor_curve_set_draft_flags(
         struct editor_curve_edit *, bool closed, bool catmull_rom);
 bool editor_curve_bind_entity(struct editor_curve_edit *, map_id id);
+bool editor_curve_bind_area_ring(
+        struct editor_curve_edit *, map_id area_id, uint32_t ring_id);
+const struct map_curve *editor_curve_target_get(const struct editor_curve_edit *);
+bool editor_curve_target_unlocked(const struct map *, const struct editor_curve_edit *);
+size_t editor_curve_target_min_pts(const struct editor_curve_edit *);
+bool editor_curve_target_commit(
+        struct editor_curve_edit *, const struct map_curve *,
+        struct str label, uint64_t coalesce_key);
+bool editor_curve_target_insert(
+        struct editor_curve_edit *, uint32_t seg_ix, double seg_t, size_t *out_vert_ix);
+bool editor_curve_target_del(struct editor_curve_edit *, size_t vert_ix);
 void editor_curve_clear(struct editor_curve_edit *);
 void editor_curve_cancel_drag(struct editor_curve_edit *);
 bool editor_curve_del_selected_vert(struct editor_curve_edit *);
@@ -203,11 +232,39 @@ void editor_curve_draw_dashed(
 // -----------------------------------------------------------------------------
 
 extern const struct editor_tool_ops editor_select_tool_ops;
+extern const struct editor_tool_ops editor_area_tool_ops;
 extern const struct editor_tool_ops editor_path_tool_ops;
 extern const struct editor_tool_ops editor_wall_tool_ops;
 extern const struct editor_tool_ops editor_portal_tool_ops;
 
+static inline double editor_rad_to_deg(double rad, bool wrap_360)
+{
+    if (!wrap_360) return locus_bound(rad * (180.0 / M_PI), 0.0, 360.0);
+    double deg = fmod(rad * (180.0 / M_PI), 360.0);
+    if (deg < 0.0) deg += 360.0;
+    if (deg >= 360.0) deg = 0.0;
+    return deg;
+}
+
+static inline double editor_deg_to_rad(double deg)
+{
+    return locus_bound(deg, 0.0, 360.0) * (M_PI / 180.0);
+}
+
+void editor_area_focus_op(map_id op_id);
+void editor_area_pick_canvas_event(struct rect area);
+void editor_area_pick_canvas_render(render_layer base, struct rect area);
+void editor_area_bool_canvas_event(struct rect area);
+void editor_area_bool_canvas_render(render_layer base, struct rect area);
+void editor_area_bool_cancel_drag(void);
+bool editor_area_inspect_poll_cmds(struct editor_curve_edit *ce, bool *out_cancel);
+void editor_populate_layer_dropdown(
+        struct ui_dropdown *dd, const struct map_level *lvl,
+        bool include_scopes, bool disable_locked);
+
 struct str editor_uri_basename(struct str uri);
+struct str editor_resolve_asset_label(
+        struct assets_db *db, const struct map_asset_ref *ref, asset_id *out_aid);
 bool editor_layer_unlocked_visible(const struct map *m, map_id layer_id, bool require_visible);
 bool editor_entity_unlocked(const struct map *m, map_id id);
 bool editor_any_unlocked(const struct map *m, const map_id *ids, size_t len);
@@ -224,6 +281,15 @@ void editor_asset_slot_event(
         bool inspecting,
         const map_id *ids,
         size_t len);
+void editor_op_asset_slot_sync(
+        struct chrome_asset_slot *slot,
+        const char *kind_label,
+        map_id op_id,
+        const struct map_asset_ref *cur_ref);
+void editor_op_asset_slot_event(
+        struct chrome_asset_slot *slot,
+        enum asset_kind kind,
+        map_id op_id);
 bool editor_poll_tool_asset(
         enum session_tool tool,
         enum asset_kind kind,
@@ -235,6 +301,7 @@ bool editor_find_wall_snap(
         struct pt world,
         double rad_world,
         map_id *out_wall_id,
+        uint32_t *opt_ring_id,
         struct map_curve_sample *out_smp);
 bool editor_curve_tool_canvas_event(
         struct editor_curve_edit *ce,
@@ -284,7 +351,9 @@ void editor_draw_portal_preview(
 // -----------------------------------------------------------------------------
 
 void editor_set_curve_edit_entity(map_id id);
+void editor_set_curve_edit_target(map_id id, uint32_t ring_id);
 map_id editor_curve_edit_entity(void);
+uint32_t editor_curve_edit_ring(void);
 void editor_set_portal_preview_wall(map_id id);
 
 struct editor_render_ctx
@@ -325,3 +394,9 @@ void editor_mesh_cache_invalidate(struct editor_mesh_cache *);
 struct render_proj editor_world_proj(struct rect area);
 double editor_curve_tol(double px_per_cell);
 void editor_render_entities(const struct editor_render_ctx *ctx);
+const struct map_area_geom *editor_cache_area_geom(
+        struct editor *, const struct map_area *, double tol);
+void editor_render_area_op(
+        const struct editor_render_ctx *, const struct map_area *,
+        const struct map_area_op *, map_id layer_id);
+void editor_render_empty_areas(const struct editor_render_ctx *);

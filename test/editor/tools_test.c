@@ -128,35 +128,35 @@ static void t_editor_path_tool_workflow(void)
 
     // Edit Scale, Flip, Start Fade / Last Segment, End Triangle -> updates live entity.
     tools_test_set_slider(test_loc_here(), chrome_view_tool, "path.scale", "1.5");
-    expect_near(p->scale, 1.5, 1e-9);
+    expect_near(p->style.scale, 1.5, 1e-9);
 
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "path.flip", ev_mods_nil);
-    expect(p->flip);
+    expect(p->style.flip);
     editor_test_press_key('f', ev_mods_nil);
-    expect(!p->flip);
+    expect(!p->style.flip);
 
     expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("path.start_len"))));
     tools_test_pick_dropdown(test_loc_here(), chrome_view_tool, "path.start_style", 1); // Fade
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("path.start_len"))));
-    expect_eq(p->ends.start.style, path_end_fade);
+    expect_eq(p->style.ends.start.style, path_end_fade);
 
     tools_test_pick_dropdown(test_loc_here(), chrome_view_tool, "path.start_mode", 1); // Last Segment
     expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("path.start_len"))));
-    expect_eq(p->ends.start.mode, path_taper_last_seg);
+    expect_eq(p->style.ends.start.mode, path_taper_last_seg);
 
     tools_test_pick_dropdown(test_loc_here(), chrome_view_tool, "path.start_mode", 0); // Length
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("path.start_len"))));
     tools_test_set_slider(test_loc_here(), chrome_view_tool, "path.start_len", "2.0");
-    expect_near(p->ends.start.len, 2.0, 1e-9);
+    expect_near(p->style.ends.start.len, 2.0, 1e-9);
 
     tools_test_pick_dropdown(test_loc_here(), chrome_view_tool, "path.end_style", 2); // Triangle
-    expect_eq(p->ends.end.style, path_end_triangle);
+    expect_eq(p->style.ends.end.style, path_end_triangle);
 
     // Undo / Redo reverts and restores property edits cleanly.
     session_undo();
-    expect_eq(p->ends.end.style, path_end_none);
+    expect_eq(p->style.ends.end.style, path_end_none);
     session_redo();
-    expect_eq(p->ends.end.style, path_end_triangle);
+    expect_eq(p->style.ends.end.style, path_end_triangle);
 
     // Locked active layer prevents committing a new path.
     expect(session_set_layer_locked(lvl->active_layer, true));
@@ -226,29 +226,29 @@ static void t_editor_wall_tool_workflow(void)
     map_id wid = lvl->walls.v[0].id;
     const struct map_wall *w = map_wall_get_c(m, wid);
     require_not_null(w);
-    expect_str_eq(strbuf_cstr(&w->asset.uri), "fs:default/textures/walls/cobble_wall.png");
-    expect_str_eq(strbuf_cstr(&w->end_cap.asset.uri), "fs:default/textures/walls/cobble_wall_end.png");
+    expect_str_eq(strbuf_cstr(&w->style.asset.uri), "fs:default/textures/walls/cobble_wall.png");
+    expect_str_eq(strbuf_cstr(&w->style.end_cap.asset.uri), "fs:default/textures/walls/cobble_wall_end.png");
     expect_eq(editor_curve_edit_entity(), wid);
 
     // Flip, Join, Height, Light (Translucent reveals light_tint / light_opacity) + Undo/Redo.
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "wall.flip", ev_mods_nil);
-    expect(w->flip);
+    expect(w->style.flip);
     tools_test_pick_dropdown(test_loc_here(), chrome_view_tool, "wall.join", 2); // Round
-    expect_eq(w->join, path_join_round);
+    expect_eq(w->style.join, path_join_round);
     tools_test_pick_dropdown(test_loc_here(), chrome_view_tool, "wall.height", 1); // Layer
-    expect_eq(w->light.height, map_wall_height_layer);
+    expect_eq(w->style.light.height, map_wall_height_layer);
 
     expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("wall.light_opacity"))));
     tools_test_pick_dropdown(test_loc_here(), chrome_view_tool, "wall.light", 1); // Translucent
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("wall.light_opacity"))));
-    expect_eq(w->light.mode, map_wall_light_translucent);
+    expect_eq(w->style.light.mode, map_wall_light_translucent);
     tools_test_set_slider(test_loc_here(), chrome_view_tool, "wall.light_opacity", "0.25");
-    expect_near(w->light.opacity, 0.25, 1e-9);
+    expect_near(w->style.light.opacity, 0.25, 1e-9);
 
     session_undo();
-    expect_near(w->light.opacity, 0.5, 1e-9);
+    expect_near(w->style.light.opacity, 0.5, 1e-9);
     session_redo();
-    expect_near(w->light.opacity, 0.25, 1e-9);
+    expect_near(w->style.light.opacity, 0.25, 1e-9);
 
     // Clean straight wall hides wall.limit; sharp hairpin in Wall tool reveals wall.limit.
     expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("wall.limit"))));
@@ -423,17 +423,17 @@ static void t_editor_select_filters_tree_and_inspector(void)
     map_path_free(&pa);
 
     struct map_wall w1 = map_wall_default();
-    w1.scale = 0.8;
+    w1.style.scale = 0.8;
     strbuf_set_cstr(&w1.name, "North Wall");
-    map_asset_ref_set(&w1.asset, str_lit("fs:default/textures/walls/brick_a.png"), 64, 64);
+    map_asset_ref_set(&w1.style.asset, str_lit("fs:default/textures/walls/brick_a.png"), 64, 64);
     map_curve_push(&w1.curve, make_pt(2.0, 4.0));
     map_curve_push(&w1.curve, make_pt(8.0, 4.0));
     map_id wid1 = session_add_wall(lyr_a, &w1);
     map_wall_free(&w1);
 
     struct map_wall w2 = map_wall_default();
-    w2.scale = 1.6;
-    w2.join = path_join_round;
+    w2.style.scale = 1.6;
+    w2.style.join = path_join_round;
     strbuf_set_cstr(&w2.name, "South Wall");
     map_curve_push(&w2.curve, make_pt(2.0, 6.0));
     map_curve_push(&w2.curve, make_pt(8.0, 6.0));
@@ -441,7 +441,7 @@ static void t_editor_select_filters_tree_and_inspector(void)
     map_wall_free(&w2);
 
     struct map_wall w3 = map_wall_default();
-    w3.scale = 2.4;
+    w3.style.scale = 2.4;
     strbuf_set_cstr(&w3.name, "High Wall");
     map_curve_push(&w3.curve, make_pt(2.0, 8.0));
     map_curve_push(&w3.curve, make_pt(8.0, 8.0));
@@ -529,12 +529,12 @@ static void t_editor_select_filters_tree_and_inspector(void)
 
     // Edit Join -> Bevel across all 3 walls: preserves each wall's own scale (0.8, 1.6, 2.4).
     tools_test_pick_dropdown(test_loc_here(), chrome_view_tool, "wall.join", 1);
-    expect_eq(map_wall_get_c(m, wid1)->join, path_join_bevel);
-    expect_eq(map_wall_get_c(m, wid2)->join, path_join_bevel);
-    expect_eq(map_wall_get_c(m, wid3)->join, path_join_bevel);
-    expect_near(map_wall_get_c(m, wid1)->scale, 0.8, 1e-9);
-    expect_near(map_wall_get_c(m, wid2)->scale, 1.6, 1e-9);
-    expect_near(map_wall_get_c(m, wid3)->scale, 2.4, 1e-9);
+    expect_eq(map_wall_get_c(m, wid1)->style.join, path_join_bevel);
+    expect_eq(map_wall_get_c(m, wid2)->style.join, path_join_bevel);
+    expect_eq(map_wall_get_c(m, wid3)->style.join, path_join_bevel);
+    expect_near(map_wall_get_c(m, wid1)->style.scale, 0.8, 1e-9);
+    expect_near(map_wall_get_c(m, wid2)->style.scale, 1.6, 1e-9);
+    expect_near(map_wall_get_c(m, wid3)->style.scale, 2.4, 1e-9);
 
     // 3. Warm-amber live audition entity asset swap across all 3 walls via chrome_asset_slot.
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "wall.asset", ev_mods_nil);
@@ -545,9 +545,9 @@ static void t_editor_select_filters_tree_and_inspector(void)
     asset_id stone_aid = assets_uri_id(str_lit("fs:default/textures/walls/stone_b.png"));
     expect(session_pick_preview_asset(stone_aid));
     expect(session_pick_apply());
-    expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid1)->asset.uri), "fs:default/textures/walls/stone_b.png");
-    expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid2)->asset.uri), "fs:default/textures/walls/stone_b.png");
-    expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid3)->asset.uri), "fs:default/textures/walls/stone_b.png");
+    expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid1)->style.asset.uri), "fs:default/textures/walls/stone_b.png");
+    expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid2)->style.asset.uri), "fs:default/textures/walls/stone_b.png");
+    expect_str_eq(strbuf_cstr(&map_wall_get_c(m, wid3)->style.asset.uri), "fs:default/textures/walls/stone_b.png");
 
     // 3b. Multi-wall closed/auto-smooth toggle commits as 1 atomic undo step.
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "wall.closed", ev_mods_nil);
@@ -806,7 +806,7 @@ static void t_editor_drawer_hide_reset_and_hidden_asset_sync(void)
     editor_test_press_key(ev_key_return, ev_mods_nil);
     require(expect_eq(lvl->walls.len, 3U));
     expect_str_eq(
-            strbuf_cstr(&lvl->walls.v[2].asset.uri),
+            strbuf_cstr(&lvl->walls.v[2].style.asset.uri),
             "fs:default/textures/walls/slate_wall.png");
 
     // Re-opening chrome_view_tool while Select is on Inspector re-binds inspection cleanly.
@@ -948,7 +948,7 @@ static void t_editor_select_curve_edit_cmds_and_locked(void)
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "wall.asset", ev_mods_nil);
     expect(!session_pick_active());
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "wall.flip", ev_mods_nil);
-    expect(!map_wall_get_c(m, wl_id)->flip);
+    expect(!map_wall_get_c(m, wl_id)->style.flip);
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.insp_delete", ev_mods_nil);
     expect_not_null(map_wall_get_c(m, wl_id));
 
@@ -1089,8 +1089,8 @@ static void t_editor_tool_toggle_shortcuts(void)
     map_id wid = lvl->walls.v[0].id;
     const struct map_wall *mw = map_wall_get_c(m, wid);
     require_not_null(mw);
-    expect(mw->flip);
-    expect(!mw->end_cap.enabled);
+    expect(mw->style.flip);
+    expect(!mw->style.end_cap.enabled);
     expect(mw->curve.closed);
     expect(mw->curve.catmull_rom);
 
@@ -1103,8 +1103,8 @@ static void t_editor_tool_toggle_shortcuts(void)
     editor_test_press_key('s', ev_mods_nil);
 
     mw = map_wall_get_c(m, wid);
-    expect(!mw->flip);
-    expect(mw->end_cap.enabled);
+    expect(!mw->style.flip);
+    expect(mw->style.end_cap.enabled);
     expect(!mw->curve.closed);
     expect(!mw->curve.catmull_rom);
 
@@ -1191,7 +1191,7 @@ static void t_editor_tool_toggle_shortcuts(void)
     session_select_set(&wid, 1);
     engine_step();
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.tab_inspector", ev_mods_nil);
-    struct rgba tint_before = map_wall_get_c(m, wid)->tint;
+    struct rgba tint_before = map_wall_get_c(m, wid)->style.tint;
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "wall.tint.swatch", ev_mods_nil);
     require(expect(ui_color_is_open(nullptr)));
 
@@ -1203,13 +1203,13 @@ static void t_editor_tool_toggle_shortcuts(void)
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     engine_step();
     expect(ui_color_is_open(nullptr));
-    struct rgba tint_live_1 = map_wall_get_c(m, wid)->tint;
+    struct rgba tint_live_1 = map_wall_get_c(m, wid)->style.tint;
     expect(!rgba_eq(tint_live_1, tint_before));
 
     ev_inject_mouse(sv_b, true);
     engine_step();
     expect(ui_color_is_open(nullptr));
-    struct rgba tint_live_2 = map_wall_get_c(m, wid)->tint;
+    struct rgba tint_live_2 = map_wall_get_c(m, wid)->style.tint;
     expect(!rgba_eq(tint_live_2, tint_live_1));
 
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
@@ -1219,7 +1219,7 @@ static void t_editor_tool_toggle_shortcuts(void)
 
     // Coalesced drag reverts in 1 atomic undo step.
     session_undo();
-    expect(rgba_eq(map_wall_get_c(m, wid)->tint, tint_before));
+    expect(rgba_eq(map_wall_get_c(m, wid)->style.tint, tint_before));
 
     // 6. Closing a drawn path with a pulled cubic handle preserves map_seg_cubic.
     chrome_workspace_set_tool(session_tool_path, true);

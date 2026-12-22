@@ -61,17 +61,20 @@ struct editor_snap_ctx
     struct { bool found; double d2; struct pt pt; } best;
 };
 
-static bool editor_snap_visit(bvh_node, struct bbox, uint64_t val, void *raw)
+static void editor_snap_visit_curve(
+        struct editor_snap_ctx *ctx,
+        map_id id,
+        uint32_t ring_id,
+        uint32_t skip_ring_id,
+        const struct map_curve *curve)
 {
-    struct editor_snap_ctx *ctx = raw;
-    map_id id = (map_id) val;
-    const struct map_curve *curve = map_entity_curve_c(ctx->m, id);
-    if (!curve) return true;
-    if (!editor_layer_unlocked_visible(ctx->m, map_entity_layer_id(ctx->m, id), true))
-        return true;
-
     for (size_t i = 0; i < curve->pts.len; ++i) {
-        if (id == ctx->skip.entity_id && i == ctx->skip.vert_ix) continue;
+        if (id == ctx->skip.entity_id &&
+            (skip_ring_id == 0 || ring_id == skip_ring_id) &&
+            i == ctx->skip.vert_ix)
+        {
+            continue;
+        }
         double d2 = pt_dist2(ctx->world, curve->pts.v[i].pos);
         if (!ctx->best.found ? (d2 <= ctx->best.d2) : (d2 < ctx->best.d2)) {
             ctx->best.d2 = d2;
@@ -79,6 +82,40 @@ static bool editor_snap_visit(bvh_node, struct bbox, uint64_t val, void *raw)
             ctx->best.found = true;
         }
     }
+}
+
+static bool editor_snap_visit(bvh_node, struct bbox, uint64_t val, void *raw)
+{
+    struct editor_snap_ctx *ctx = raw;
+    map_id id = (map_id) val;
+    if (map_id_kind(id) == map_kind_area) {
+        if (!editor_entity_unlocked(ctx->m, id)) return true;
+        const struct map_area *area = map_area_get_c(ctx->m, id);
+        if (!area) return true;
+        if (area->ops.len > 0) {
+            bool any_vis = false;
+            for (size_t i = 0; i < area->ops.len; ++i) {
+                if (editor_layer_unlocked_visible(ctx->m, area->ops.v[i].layer_id, true)) {
+                    any_vis = true;
+                    break;
+                }
+            }
+            if (!any_vis) return true;
+        }
+        uint32_t skip_ring = (editor_curve_edit_entity() == id) ? editor_curve_edit_ring() : 0;
+        for (size_t ri = 0; ri < area->rings.len; ++ri) {
+            const struct map_area_ring *ring = &area->rings.v[ri];
+            editor_snap_visit_curve(ctx, id, ring->id, skip_ring, &ring->curve);
+        }
+        return true;
+    }
+
+    const struct map_curve *curve = map_entity_curve_c(ctx->m, id);
+    if (!curve) return true;
+    if (!editor_layer_unlocked_visible(ctx->m, map_entity_layer_id(ctx->m, id), true))
+        return true;
+
+    editor_snap_visit_curve(ctx, id, 0, 0, curve);
     return true;
 }
 

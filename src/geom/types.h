@@ -213,6 +213,7 @@ static inline struct bbox bbox_from_pts(const struct pt *pts, size_t len)
 
 bool geom_segs_strict_cross(struct pt a, struct pt b, struct pt c, struct pt d);
 bool geom_segs_intersect(struct pt a, struct pt b, struct pt c, struct pt d);
+double geom_pt_seg_dist(struct pt p, struct pt a, struct pt b);
 
 static inline double geom_pt_seg_dist2(struct pt p, struct pt a, struct pt b)
 {

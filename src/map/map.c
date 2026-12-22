@@ -40,6 +40,17 @@ static uint64_t map_pack_layer_ix(size_t lvl_ix, size_t layer_ix)
     return ((uint64_t) lvl_ix << 32) | ((uint64_t) layer_ix + 1ULL);
 }
 
+static_assert(map_max_levels <= (1U << (64 - map_area_op_lvl_shift)));
+static uint64_t map_pack_area_op_ix(size_t lvl_ix, size_t area_ix, size_t op_ix)
+{
+    assert(lvl_ix < map_max_levels);
+    assert(area_ix <= map_area_op_area_mask);
+    assert(op_ix <= map_area_op_ix_mask);
+    return ((uint64_t) lvl_ix << map_area_op_lvl_shift) |
+           ((uint64_t) area_ix << map_area_op_area_shift) |
+           (uint64_t) op_ix;
+}
+
 static bool map_valid_id(const struct map *m, map_id id, enum map_kind kind);
 static bool map_valid_layer_fields(
         const struct map *m, const struct map_layer *layer, uint32_t *slot_mask);
@@ -86,6 +97,9 @@ void map_level_free(struct map_level *lvl)
     for (size_t i = 0; i < lvl->portals.len; ++i)
         map_portal_free(&lvl->portals.v[i]);
     arr_free(&lvl->portals);
+    for (size_t i = 0; i < lvl->areas.len; ++i)
+        map_area_free(&lvl->areas.v[i]);
+    arr_free(&lvl->areas);
     for (size_t i = 0; i < lvl->layers.len; ++i)
         map_layer_free(&lvl->layers.v[i]);
     arr_free(&lvl->layers);
@@ -677,59 +691,4 @@ static bool map_valid_layer_fields(
     if (layer->slot > map_layer_slots) return false;
     if (layer->slot > 0 && !map_claim_slot(slot_mask, layer->slot)) return false;
     return true;
-}
-
-static bool map_validate_layer(
-        const struct map *m, const struct map_layer *layer,
-        size_t lvl_ix, size_t layer_ix, uint32_t *slot_mask)
-{
-    if (!map_valid_layer_fields(m, layer, slot_mask)) return false;
-
-    struct htable_ret r = htable_get(&m->id_index, layer->id);
-    return r.ok && r.value == map_pack_layer_ix(lvl_ix, layer_ix);
-}
-
-static bool map_validate_level(
-        const struct map *m, const struct map_level *lvl,
-        size_t lvl_ix, size_t *out_ids)
-{
-    if (!map_valid_id(m, lvl->id, map_kind_level)) return false;
-    if (!map_valid_name(strbuf_str(&lvl->name))) return false;
-    if (!f64_is_pos(lvl->bg.scale)) return false;
-    if (lvl->layers.len < 1 || lvl->layers.len > map_max_layers) return false;
-    if (!bvh_validate(&lvl->spatial)) return false;
-
-    struct htable_ret r = htable_get(&m->id_index, lvl->id);
-    if (!r.ok || r.value != map_pack_level_ix(lvl_ix)) return false;
-    (*out_ids)++;
-
-    uint32_t slot_mask = 0;
-    bool found_active = false;
-    for (size_t j = 0; j < lvl->layers.len; ++j) {
-        if (!map_validate_layer(m, &lvl->layers.v[j], lvl_ix, j, &slot_mask))
-            return false;
-        if (lvl->layers.v[j].id == lvl->active_layer)
-            found_active = true;
-        (*out_ids)++;
-    }
-    if (!found_active) return false;
-    return map_validate_level_entities(m, lvl, lvl_ix, true, out_ids);
-}
-
-bool map_validate(const struct map *m)
-{
-    if (!m) return false;
-    if (!map_grid_valid(&m->grid)) return false;
-    if (m->levels.len < 1 || m->levels.len > map_max_levels) return false;
-    if (m->next_id_seq == 0 || m->next_id_seq > map_id_seq_mask + 1) return false;
-
-    size_t expected_ids = 0;
-    bool found_active_lvl = false;
-    for (size_t i = 0; i < m->levels.len; ++i) {
-        if (!map_validate_level(m, &m->levels.v[i], i, &expected_ids))
-            return false;
-        if (m->levels.v[i].id == m->active_level)
-            found_active_lvl = true;
-    }
-    return found_active_lvl && m->id_index.len == expected_ids;
 }

@@ -11,6 +11,7 @@
 static constexpr unit ui_slider_drag_threshold = 3;
 static constexpr size_t ui_slider_default_cols = 12;
 static constexpr double ui_slider_default_steps = 100.0;
+static constexpr double ui_slider_log_steps = 50.0;
 static constexpr double ui_slider_drag_px_per_step = 2.0;
 
 static double ui_slider_half_span(double min, double max)
@@ -25,9 +26,55 @@ static double ui_slider_clamp(const struct ui_slider *sl, double val)
     return val;
 }
 
+static double ui_slider_to_norm(const struct ui_slider *sl, double val)
+{
+    if (!sl->has_range || !isfinite(val)) return 0.0;
+    if (val <= sl->min) return 0.0;
+    if (val >= sl->max) return 1.0;
+
+    if (sl->log) {
+        double lo = log(sl->min);
+        double span = log(sl->max) - lo;
+        if (!f64_is_pos(span)) return 0.0;
+        double t = (log(val) - lo) / span;
+        return isfinite(t) ? locus_bound(t, 0.0, 1.0) : 0.0;
+    }
+
+    double half_span = ui_slider_half_span(sl->min, sl->max);
+    double t = f64_is_pos(half_span)
+        ? (val * 0.5 - sl->min * 0.5) / half_span
+        : 0.0;
+    return isfinite(t) ? locus_bound(t, 0.0, 1.0) : 0.0;
+}
+
+static double ui_slider_from_norm(const struct ui_slider *sl, double t)
+{
+    if (!sl->has_range || !isfinite(t)) return sl->value;
+    if (t <= 0.0) return sl->min;
+    if (t >= 1.0) return sl->max;
+
+    if (sl->log) {
+        double lo = log(sl->min);
+        double span = log(sl->max) - lo;
+        double v = exp(lo + t * span);
+        return isfinite(v) ? ui_slider_clamp(sl, v) : sl->max;
+    }
+
+    double half_span = ui_slider_half_span(sl->min, sl->max);
+    double v = sl->min + t * half_span;
+    if (isfinite(v)) v += t * half_span;
+    return isfinite(v) ? ui_slider_clamp(sl, v) : sl->max;
+}
+
 static double ui_slider_snap(const struct ui_slider *sl, double val)
 {
-    if (!f64_is_pos(sl->step) || !isfinite(val)) return val;
+    if (!isfinite(val)) return val;
+    if (sl->has_range && sl->log) {
+        double t = ui_slider_to_norm(sl, val);
+        double snapped_t = round(t * ui_slider_log_steps) / ui_slider_log_steps;
+        return ui_slider_from_norm(sl, snapped_t);
+    }
+    if (!f64_is_pos(sl->step)) return val;
     double base = sl->has_range ? sl->min : 0.0;
     double half_diff = val * 0.5 - base * 0.5;
     double half_step = sl->step * 0.5;
@@ -177,7 +224,13 @@ static bool ui_slider_event_drag(struct ui_slider *sl)
 
     double scale = (sl->drag.mods & ev_mods_shift) ? 0.1 : 1.0;
     double next = sl->drag.start_val;
-    if (sl->has_range) {
+    if (sl->has_range && sl->log) {
+        unit span = locus_max(sl->w.w, (unit) 1);
+        double start_t = ui_slider_to_norm(sl, sl->drag.start_val);
+        double next_t = start_t + ((double) dx / (double) span) * scale;
+        next = ui_slider_from_norm(sl, next_t);
+    }
+    else if (sl->has_range) {
         unit span = locus_max(sl->w.w, (unit) 1);
         double half_span = ui_slider_half_span(sl->min, sl->max);
         double half_delta = ((double) dx / (double) span) * half_span * scale;
@@ -209,7 +262,15 @@ static bool ui_slider_event_keys(struct ui_slider *sl)
 
         double dir = (ev->c == ev_key_right) ? 1.0 : -1.0;
         double mult = ev_mods_has(ev->mods, ev_mods_shift) ? 0.1 : 1.0;
-        double next = ui_slider_clamp(sl, sl->value + dir * sl->step * mult);
+        double next = sl->value;
+        if (sl->has_range && sl->log) {
+            double t = ui_slider_to_norm(sl, sl->value);
+            double dt = (1.0 / ui_slider_log_steps) * mult;
+            next = ui_slider_from_norm(sl, t + dir * dt);
+        }
+        else {
+            next = ui_slider_clamp(sl, sl->value + dir * sl->step * mult);
+        }
         ev_consume_key(ev);
 
         if (next != sl->value) {
@@ -238,6 +299,9 @@ struct ui_slider ui_slider_new(struct ui_slider_opts opts)
         ? opts.step
         : (bounded ? f64_pos_or(half_span / (ui_slider_default_steps * 0.5), DBL_TRUE_MIN) : 1.0);
 
+    bool is_log = bounded && opts.log && f64_is_pos(min) && f64_is_pos(max)
+        && f64_is_pos(log(max) - log(min));
+
     struct ui_slider sl = {
         .w = make_ui_widget(ui_slider_default_dim(s)),
         .s = s,
@@ -246,6 +310,7 @@ struct ui_slider ui_slider_new(struct ui_slider_opts opts)
         .step = step,
         .precision = opts.precision,
         .has_range = bounded,
+        .log = is_log,
         .unit = opts.unit,
         .edit = ui_input(.mono = true, .max_len = 64),
     };
@@ -401,12 +466,7 @@ static void ui_slider_render_fill(
 {
     if (!sl->has_range) return;
 
-    double half_span = ui_slider_half_span(sl->min, sl->max);
-    double t = f64_is_pos(half_span)
-        ? (sl->value * 0.5 - sl->min * 0.5) / half_span
-        : 0.0;
-    if (!isfinite(t)) t = 0.0;
-    t = locus_bound(t, 0.0, 1.0);
+    double t = ui_slider_to_norm(sl, sl->value);
     unit fill_w = (unit) lround((double) sl->w.w * t);
     if (fill_w <= 0) return;
 
