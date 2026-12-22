@@ -24,6 +24,8 @@
 #include "editor/tools/wall.c"
 #include "editor/tools/portal.c"
 #include "editor/tools/object.c"
+#include "editor/tools/text_edit.c"
+#include "editor/tools/text.c"
 #include "editor/tools/area.c"
 #include "editor/tools/area_ops.c"
 #include "editor/tools/area_ui.c"

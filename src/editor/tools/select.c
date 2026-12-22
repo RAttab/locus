@@ -307,6 +307,11 @@ static void select_tool_sync(void *ctx, uint32_t)
          !editor_curve_target_unlocked(m, &st->curve)))
         editor_curve_clear(&st->curve);
 
+    if (editor_text_editing() &&
+        (session_select_count() != 1 || session_select_ids()[0] != editor_text_edit_entity() ||
+         ui_tabs_selected(&st->ui.tabs) != select_tab_inspector))
+        editor_text_edit_commit();
+
     if (chrome_workspace_area_pick() && session_select_common_kind() != map_kind_area)
         chrome_workspace_set_area_pick(false);
     if (chrome_workspace_area_bool() &&
@@ -335,6 +340,7 @@ static enum session_tool select_tool_inspect_tool(const void *ctx)
     case map_kind_wall:   { return session_tool_wall; }
     case map_kind_portal: { return session_tool_portal; }
     case map_kind_object: { return session_tool_object; }
+    case map_kind_text:   { return session_tool_text; }
     default:              { return session_tool_select; }
     }
 }
@@ -453,8 +459,10 @@ static void select_tool_panel_event(void *ctx)
     select_filter_event(st);
 
     if (ui_tabs_event(&st->ui.tabs) == ui_tabs_ev_select) {
-        if (ui_tabs_selected(&st->ui.tabs) != select_tab_inspector)
+        if (ui_tabs_selected(&st->ui.tabs) != select_tab_inspector) {
             chrome_workspace_clear_area_modes();
+            editor_text_edit_commit();
+        }
         select_sync_tabs(st);
         select_sync_inspector_header(st);
     }

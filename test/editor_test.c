@@ -1052,6 +1052,7 @@ static void t_editor_focus_and_space_pan(void)
 #include "editor/area_tools_test.c"
 #include "editor/object_tool_test.c"
 #include "editor/select_objects_test.c"
+#include "editor/text_tool_test.c"
 
 
 // -----------------------------------------------------------------------------
@@ -1089,6 +1090,8 @@ static const struct test_case editor_tests[] = {
     test_case(editor_select_filters_groups_tree_and_isolation),
     test_case(editor_select_obb_gizmo_and_zorder),
     test_case(editor_clipboard_and_save_prefab),
+    test_case(editor_text_tool_inline_editing),
+    test_case(editor_text_inspector_and_select_edit),
 };
 
 int main(int argc, char **argv)

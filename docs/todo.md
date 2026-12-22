@@ -42,16 +42,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Objects — Objects, Groups, Prefabs, Clipboard & Text
-
-- **`[neon]` `Text` (`T`) tool, inline on-canvas editing & visual stress corpus (`editor`, `chrome`)**:
-  - Implement `src/editor/tools/text.c` and `text_edit.c` (family/style pickers, size,
-    rotation, alignment, color, SDF halo, optional box, inline on-canvas typing/caret/
-    selection, subtle dashed frame on `!layer->printable` layers), plus
-    `test/chrome/captures/objects_stress.cfg` (`make visual` at `1x` & `2x`).
-
----
-
 ## Lighting — Level Lighting, Roof Masks & Elevation Gizmo
 
 - **`[design]` Map-to-`render_light` sync, cookies & elevation gizmo (`map/light`, `engine/light`, `chrome`)**:

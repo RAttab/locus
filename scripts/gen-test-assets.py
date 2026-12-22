@@ -446,6 +446,37 @@ def svg_stone_pillar() -> tuple[int, int, str]:
     return 128, 128, svg_wrap(128, 128, body)
 
 
+def svg_velvet_chair() -> tuple[int, int, str]:
+    """Generate a 128x128 wooden armchair with pure red-channel colorable cushion."""
+    body = """
+    <rect x="24" y="24" width="84" height="86" rx="10" fill="#000000" opacity="0.26"/>
+    <rect x="20" y="18" width="88" height="90" rx="10" fill="#6b4426" stroke="#331e0e" stroke-width="4"/>
+    <rect x="32" y="34" width="64" height="58" rx="6" fill="#d80000" stroke="#7a0000" stroke-width="3"/>
+    <rect x="38" y="40" width="52" height="44" rx="4" fill="#ff0000"/>
+    <path d="M40 44 L88 44" stroke="#ff5555" stroke-width="4" stroke-linecap="round"/>
+    <rect x="18" y="16" width="92" height="20" rx="6" fill="#7c502d" stroke="#331e0e" stroke-width="4"/>
+    <rect x="24" y="20" width="80" height="10" rx="3" fill="#b80000"/>
+    <rect x="14" y="36" width="16" height="56" rx="5" fill="#7c502d" stroke="#331e0e" stroke-width="3.5"/>
+    <rect x="98" y="36" width="16" height="56" rx="5" fill="#7c502d" stroke="#331e0e" stroke-width="3.5"/>
+    """
+    return 128, 128, svg_wrap(128, 128, body)
+
+
+def svg_heraldic_banner() -> tuple[int, int, str]:
+    """Generate a 128x192 hanging banner with pure red-channel colorable cloth."""
+    body = """
+    <polygon points="28,34 108,34 108,152 68,182 28,152" fill="#000000" opacity="0.26"/>
+    <rect x="12" y="16" width="104" height="12" rx="5" fill="#8b6628" stroke="#3d2b0d" stroke-width="3"/>
+    <circle cx="12" cy="22" r="7" fill="#d4a843" stroke="#3d2b0d" stroke-width="2.5"/>
+    <circle cx="116" cy="22" r="7" fill="#d4a843" stroke="#3d2b0d" stroke-width="2.5"/>
+    <polygon points="24,28 104,28 104,148 64,178 24,148" fill="#cc0000" stroke="#2c241b" stroke-width="4"/>
+    <polygon points="34,36 94,36 94,142 64,168 34,142" fill="#ff0000"/>
+    <polygon points="54,36 74,36 74,158 64,166 54,158" fill="#ff4848"/>
+    <polygon points="64,58 78,86 64,114 50,86" fill="#d4a843" stroke="#5a4010" stroke-width="2.5"/>
+    """
+    return 128, 192, svg_wrap(128, 192, body)
+
+
 def svg_warm_torch() -> tuple[int, int, str]:
     """Generate a 128x128 radial warm torch light-cookie sprite."""
     body = """
@@ -488,6 +519,7 @@ PACKS: tuple[PackSpec, ...] = (
                     "textures/walls/timber_wall.png",
                     "textures/portals/oak_door.png",
                     "textures/objects/wooden_table.png",
+                    "textures/objects/colorable/velvet_chair.png",
                 ],
                 "water": ["textures/paths/river_stream.png"],
                 "interior": [
@@ -495,6 +527,8 @@ PACKS: tuple[PackSpec, ...] = (
                     "textures/portals/arched_window.png",
                     "textures/objects/wooden_table.png",
                     "textures/objects/iron_brazier.png",
+                    "textures/objects/colorable/velvet_chair.png",
+                    "textures/objects/colorable/heraldic_banner.png",
                 ],
                 "outdoor": [
                     "textures/terrain/mossy_cobble.png",
@@ -529,6 +563,8 @@ PACKS: tuple[PackSpec, ...] = (
             "textures/portals/arched_window.png": svg_arched_window,
             "textures/objects/wooden_table.png": svg_wooden_table,
             "textures/objects/iron_brazier.png": svg_iron_brazier,
+            "textures/objects/colorable/velvet_chair.png": svg_velvet_chair,
+            "textures/objects/colorable/heraldic_banner.png": svg_heraldic_banner,
             "textures/lights/warm_torch.png": svg_warm_torch,
         },
     ),

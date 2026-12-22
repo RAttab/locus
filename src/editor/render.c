@@ -510,6 +510,7 @@ void editor_canvas_render(struct editor *ed, struct rect area)
     struct editor_tool_slot *slot = editor_active_slot(ed);
     if (slot->ops && slot->ops->canvas.render)
         slot->ops->canvas.render(slot->state, tool_base, area);
+    editor_text_edit_render(tool_base, area);
 
     render_layer ov = tool_base + editor_tool_layers;
     if (frame.w > 0 && frame.h > 0) {

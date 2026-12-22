@@ -37,6 +37,7 @@ enum chrome_scope_id : uint16_t
     chrome_scope_editor_ruler,
     chrome_scope_editor_curve_edit,
     chrome_scope_editor_group_edit,
+    chrome_scope_editor_text_edit,
     chrome_scope_editor_pick,
     chrome_scope_builtin_len,
 };
@@ -160,6 +161,7 @@ enum chrome_cmd_id : uint32_t
     chrome_cmd_curve_edit_hint_pts,
     chrome_cmd_curve_edit_hint_curve,
     chrome_cmd_group_edit_hint,
+    chrome_cmd_text_edit_hint,
     chrome_cmd_pick_apply,
     chrome_cmd_pick_cancel,
     chrome_cmd_pick_hint,

@@ -104,6 +104,18 @@ static void t_shortcuts_builtin_seeding(void)
     expect_eq(stack[1], chrome_scope_editor);
     expect_eq(stack[2], chrome_scope_editor_select);
 
+    // editor.text_edit scope & hint command integration.
+    chrome_workspace_set_text_edit(true);
+    expect(chrome_workspace_text_edit());
+    expect(ui_scope_is_active(chrome_scope_editor_text_edit));
+    ui_cmd_t hints[4] = {0};
+    size_t n_hints = ui_cmd_active_hints(hints, array_len(hints));
+    expect_gt(n_hints, 0U);
+    expect_eq(hints[0], chrome_cmd_text_edit_hint);
+    chrome_workspace_set_text_edit(false);
+    expect(!chrome_workspace_text_edit());
+    expect(!ui_scope_is_active(chrome_scope_editor_text_edit));
+
     chrome_test_end();
 }
 

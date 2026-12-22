@@ -194,6 +194,6 @@ workspace state hub, topic notifications, camera/pick/preset management),
 profiles, `new_map`/`prefs` modals with `Highlight Tint` & VRAM cache cap,
 `showcase`, `light` sandbox), and `editor` (map canvas, shared left tool-options
 & reused Inspector drawer, shared direct curve handle draw/edit, and working
-`Select`, `Area`, `Path`, `Wall`, and `Portal` tools). Next stages implement
-terrain brush, objects/text, level lighting, persistence, and print export
+`Select`, `Area`, `Path`, `Wall`, `Portal`, `Object`, and `Text` tools). Next stages implement
+terrain brush, level lighting, persistence, and print export
 (see [`docs/todo.md`](todo.md)).

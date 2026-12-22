@@ -570,6 +570,12 @@ static void select_enter_double_click(
         (void) editor_curve_bind_entity(&st->curve, hit);
         return;
     }
+    if (hk == map_kind_text) {
+        session_select_set(&hit, 1);
+        select_switch_tab(st, select_tab_inspector);
+        editor_text_edit_begin(hit, false, true, wp);
+        return;
+    }
     if (hk == map_kind_area) {
         const struct map_area *area = map_area_get_c(m, hit);
         const struct map_area_geom *geom = (editor_active && area)
@@ -603,7 +609,8 @@ static void select_canvas_click(
         if (hit && ev->clicks >= 2) {
             enum map_kind hk = map_id_kind(hit);
             if (hk == map_kind_group || hk == map_kind_path ||
-                hk == map_kind_wall || hk == map_kind_area)
+                hk == map_kind_wall || hk == map_kind_area ||
+                hk == map_kind_text)
             {
                 select_enter_double_click(st, m, hit, wp, ppc);
                 return;

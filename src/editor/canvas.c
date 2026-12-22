@@ -309,12 +309,14 @@ static void editor_poll_cmds(struct editor *ed)
 
 static bool editor_space_pan_allowed(void)
 {
-    return ev_space_down() && !ui_focus_is_text_input() && !ui_overlay_active();
+    return ev_space_down() && !ui_focus_is_text_input() &&
+        !editor_text_editing() && !ui_overlay_active();
 }
 
 static void editor_consume_pan_key(void)
 {
-    if (ui_focus_is_text_input() || ui_overlay_active()) return;
+    if (ui_focus_is_text_input() || editor_text_editing() || ui_overlay_active())
+        return;
     if (chrome_point_occluded(ev_mouse_pos())) return;
 
     ev_foreach_key(ev) {
@@ -481,13 +483,29 @@ void editor_canvas_event(struct editor *ed)
     editor_sync_cursor();
 
     struct pos mp = ev_mouse_pos();
-    if (!chrome_point_occluded(mp) && rect_contains(area, mp))
-        engine_set_cursor(session_ruler() ? engine_cursor_crosshair : engine_cursor_arrow);
+    if (!chrome_point_occluded(mp) && rect_contains(area, mp)) {
+        engine_set_cursor(session_ruler()
+                ? engine_cursor_crosshair
+                : (editor_text_editing() ? engine_cursor_ibeam : engine_cursor_arrow));
+    }
 
     if (!ed->pan.active && !ed->ruler_drag.active && !session_ruler()) {
-        struct editor_tool_slot *slot = editor_active_slot(ed);
-        if (slot->ops && slot->ops->canvas.event)
-            slot->ops->canvas.event(slot->state, area);
+        if (editor_text_editing()) {
+            enum chrome_view left_v = chrome_slot(chrome_slot_left);
+            if (ui_focus_is_text_input() || ui_overlay_has_modal() ||
+                (left_v != chrome_view_nil && left_v != chrome_view_tool))
+            {
+                editor_text_edit_commit();
+            }
+            else {
+                editor_text_edit_event(area);
+            }
+        }
+        else {
+            struct editor_tool_slot *slot = editor_active_slot(ed);
+            if (slot->ops && slot->ops->canvas.event)
+                slot->ops->canvas.event(slot->state, area);
+        }
     }
 
     editor_handle_wheel(area);

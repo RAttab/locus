@@ -43,6 +43,8 @@ void chrome_workspace_set_tool(enum session_tool, bool from_rail_click);
 void chrome_workspace_set_curve_edit(bool active);
 bool chrome_workspace_group_edit(void);
 void chrome_workspace_set_group_edit(bool active);
+bool chrome_workspace_text_edit(void);
+void chrome_workspace_set_text_edit(bool active);
 bool chrome_workspace_area_pick(void);
 void chrome_workspace_set_area_pick(bool active);
 bool chrome_workspace_area_bool(void);

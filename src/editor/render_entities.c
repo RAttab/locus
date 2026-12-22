@@ -661,7 +661,10 @@ void editor_render_entities(const struct editor_render_ctx *ctx)
             }
             else if (kind == map_kind_text) {
                 const struct map_text *txt = map_text_get_c(rc.m, id);
-                if (txt) editor_render_text_one(&rc, txt, hi_ent, map_id_nil);
+                if (txt) {
+                    map_id skip = rc.draw_overlays ? editor_text_edit_entity() : map_id_nil;
+                    editor_render_text_one(&rc, txt, hi_ent, skip);
+                }
             }
             else if (kind == map_kind_area_op) {
                 const struct map_area *area = nullptr;

@@ -143,6 +143,12 @@ static const struct ui_scope_spec chrome_builtin_scopes[chrome_scope_builtin_len
         .kind   = ui_scope_kind_mode,
         .parent = chrome_scope_editor,
     },
+    [chrome_scope_editor_text_edit] = {
+        .name   = str_lit("editor.text_edit"),
+        .label  = str_lit("Edit Text"),
+        .kind   = ui_scope_kind_mode,
+        .parent = chrome_scope_editor,
+    },
     [chrome_scope_editor_pick] = {
         .name   = str_lit("editor.pick"),
         .label  = str_lit("Asset Picker"),
@@ -174,6 +180,7 @@ static const enum chrome_view chrome_builtin_scope_views[chrome_scope_builtin_le
     [chrome_scope_editor_ruler] = chrome_view_nil,
     [chrome_scope_editor_curve_edit] = chrome_view_nil,
     [chrome_scope_editor_group_edit] = chrome_view_nil,
+    [chrome_scope_editor_text_edit] = chrome_view_nil,
     [chrome_scope_editor_pick] = chrome_view_nil,
 };
 
@@ -1334,6 +1341,17 @@ static const struct ui_cmd_spec chrome_builtin_cmds[chrome_cmd_builtin_len] = {
         .flags    = ui_cmd_flag_nil,
         .shortcut = { 0 },
     },
+    [chrome_cmd_text_edit_hint] = {
+        .name     = str_lit("text_edit.hint"),
+        .label    = str_lit("Edit Label"),
+        .category = str_lit("Edit Text"),
+        .hint     = str_lit("Enter: Newline · Ctrl+Enter / Esc: Done"),
+        .icon     = icon_text,
+        .scope    = chrome_scope_editor_text_edit,
+        .kind     = ui_cmd_hint,
+        .flags    = ui_cmd_flag_nil,
+        .shortcut = { 0 },
+    },
     [chrome_cmd_pick_apply] = {
         .name     = str_lit("pick.apply"),
         .label    = str_lit("Apply Asset"),
@@ -1647,6 +1665,12 @@ static const struct chrome_hint_tok chrome_builtin_hint_toks[] = {
     { .kind = chrome_hint_tok_mouse, .icon = icon_mouse_left },
     { .kind = chrome_hint_tok_mouse, .icon = icon_mouse_left, .text = str_lit("2×") },
     { .kind = chrome_hint_tok_keycap, .text = str_lit("Esc") },
+    { .kind = chrome_hint_tok_keycap, .icon = icon_key_enter },
+    { .kind = chrome_hint_tok_keycap, .text = str_lit("Ctrl") },
+    { .kind = chrome_hint_tok_plus },
+    { .kind = chrome_hint_tok_keycap, .icon = icon_key_enter },
+    { .kind = chrome_hint_tok_slash },
+    { .kind = chrome_hint_tok_keycap, .text = str_lit("Esc") },
     { .kind = chrome_hint_tok_mouse, .icon = icon_mouse_left },
     { .kind = chrome_hint_tok_slash },
     { .kind = chrome_hint_tok_keycap, .icon = icon_key_arrows },
@@ -1718,10 +1742,12 @@ static const struct chrome_hint_item_spec chrome_builtin_hint_items[] = {
     { .tok_off = 85, .tok_len = 1, .action = str_lit("Pick Member") },
     { .tok_off = 86, .tok_len = 1, .action = str_lit("Enter Nested / Edit") },
     { .tok_off = 87, .tok_len = 1, .action = str_lit("Exit Group") },
-    { .tok_off = 88, .tok_len = 3, .action = str_lit("Preview") },
-    { .tok_off = 91, .tok_len = 3, .action = str_lit("Apply") },
-    { .tok_off = 94, .tok_len = 1, .action = str_lit("Cancel") },
-    { .tok_off = 95, .tok_len = 1, .action = str_lit("Move Torch") },
+    { .tok_off = 88, .tok_len = 1, .action = str_lit("Newline") },
+    { .tok_off = 89, .tok_len = 5, .action = str_lit("Done") },
+    { .tok_off = 94, .tok_len = 3, .action = str_lit("Preview") },
+    { .tok_off = 97, .tok_len = 3, .action = str_lit("Apply") },
+    { .tok_off = 100, .tok_len = 1, .action = str_lit("Cancel") },
+    { .tok_off = 101, .tok_len = 1, .action = str_lit("Move Torch") },
 };
 
 static const struct chrome_hint_span chrome_builtin_hint_spans[chrome_cmd_builtin_len] = {
@@ -1751,6 +1777,7 @@ static const struct chrome_hint_span chrome_builtin_hint_spans[chrome_cmd_builti
     [chrome_cmd_curve_edit_hint_pts] = { .item_off = 51, .item_len = 3 },
     [chrome_cmd_curve_edit_hint_curve] = { .item_off = 54, .item_len = 3 },
     [chrome_cmd_group_edit_hint] = { .item_off = 57, .item_len = 3 },
-    [chrome_cmd_pick_hint] = { .item_off = 60, .item_len = 3 },
-    [chrome_cmd_light_move_torch] = { .item_off = 63, .item_len = 1 },
+    [chrome_cmd_text_edit_hint] = { .item_off = 60, .item_len = 2 },
+    [chrome_cmd_pick_hint] = { .item_off = 62, .item_len = 3 },
+    [chrome_cmd_light_move_torch] = { .item_off = 65, .item_len = 1 },
 };

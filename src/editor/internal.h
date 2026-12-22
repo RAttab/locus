@@ -63,6 +63,20 @@ struct editor_mesh_cache
     uint64_t frame;
 };
 
+struct editor_text_edit
+{
+    bool active;
+    map_id entity_id;
+    bool is_new;
+    struct strbuf buf;
+    struct strbuf orig;
+    size_t caret;
+    size_t anchor;
+    bool dragging;
+    uint64_t create_ckey;
+    sys_ts blink_t0;
+};
+
 struct editor
 {
     uint8_t refs;
@@ -70,6 +84,7 @@ struct editor
     bool short_right_click;
     struct { map_id entity; uint32_t ring; } curve_edit;
     map_id preview_wall_id;
+    struct editor_text_edit text_edit;
     struct editor_tool_slot tools[session_tool_len];
     struct
     {
@@ -186,6 +201,15 @@ struct pos editor_world_to_screen(struct pt world);
 bool editor_right_clicked(void);
 bool editor_left_released(void);
 bool editor_text_editing(void);
+map_id editor_text_edit_entity(void);
+struct str editor_text_edit_draft(void);
+void editor_text_edit_begin(
+        map_id entity_id, bool is_new, bool has_click_world, struct pt click_world);
+void editor_text_edit_commit(void);
+void editor_text_edit_cancel_if_missing(void);
+void editor_text_edit_event(struct rect area);
+void editor_text_edit_render(render_layer base, struct rect area);
+void editor_text_edit_sync_from_panel(map_id entity_id, struct str text);
 bool editor_effective_snap(void);
 struct editor_snap_pt editor_snap_curve_pt(
         const struct map *m,
@@ -239,6 +263,7 @@ extern const struct editor_tool_ops editor_path_tool_ops;
 extern const struct editor_tool_ops editor_wall_tool_ops;
 extern const struct editor_tool_ops editor_portal_tool_ops;
 extern const struct editor_tool_ops editor_object_tool_ops;
+extern const struct editor_tool_ops editor_text_tool_ops;
 
 static inline double editor_rad_to_deg(double rad, bool wrap_360)
 {

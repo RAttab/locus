@@ -45,6 +45,7 @@ static struct
     bool picking;
     bool curve_edit;
     bool group_edit;
+    bool text_edit;
     struct { bool pick, bool_mode, inspect; } area;
     struct
     {
@@ -81,6 +82,11 @@ static void chrome_workspace_sync_scopes(void)
         !chrome_ws.area.bool_mode && !session_pick_active())
     {
         ui_scope_push(chrome_scope_editor_group_edit);
+    }
+    if (!session_ruler() && chrome_ws.text_edit && !chrome_ws.area.pick &&
+        !chrome_ws.area.bool_mode && !session_pick_active())
+    {
+        ui_scope_push(chrome_scope_editor_text_edit);
     }
     if (!session_ruler() && chrome_ws.curve_edit && !chrome_ws.area.pick &&
         !chrome_ws.area.bool_mode && !session_pick_active())
@@ -161,6 +167,7 @@ void chrome_workspace_reset(void)
     chrome_ws.picking = false;
     chrome_ws.curve_edit = false;
     chrome_ws.group_edit = false;
+    chrome_ws.text_edit = false;
     session_pick_cancel();
     chrome_workspace_clear_area_modes();
     chrome_workspace_sync_title();
@@ -199,6 +206,7 @@ void chrome_workspace_set_tool(enum session_tool tool, bool from_rail_click)
     if (prev != tool) {
         chrome_ws.area.pick = false;
         chrome_ws.group_edit = false;
+        chrome_ws.text_edit = false;
     }
     session_set_tool(tool);
 
@@ -238,6 +246,19 @@ void chrome_workspace_set_group_edit(bool active)
 {
     if (chrome_ws.group_edit == active) return;
     chrome_ws.group_edit = active;
+    chrome_workspace_sync_scopes();
+    engine_redraw();
+}
+
+bool chrome_workspace_text_edit(void)
+{
+    return chrome_ws.text_edit;
+}
+
+void chrome_workspace_set_text_edit(bool active)
+{
+    if (chrome_ws.text_edit == active) return;
+    chrome_ws.text_edit = active;
     chrome_workspace_sync_scopes();
     engine_redraw();
 }
@@ -426,6 +447,7 @@ void chrome_workspace_on_slot_change(
         if (old_view == chrome_view_editor) {
             chrome_ws.curve_edit = false;
             chrome_ws.group_edit = false;
+            chrome_ws.text_edit = false;
             session_pick_cancel();
             chrome_workspace_clear_area_modes();
         }
@@ -453,6 +475,7 @@ void chrome_workspace_on_session_change(uint32_t topics)
         if (topics & (session_topic_tool | session_topic_levels)) {
             chrome_ws.curve_edit = false;
             chrome_ws.group_edit = false;
+            chrome_ws.text_edit = false;
             chrome_workspace_clear_area_modes();
         }
         bool now_picking = session_pick_active();

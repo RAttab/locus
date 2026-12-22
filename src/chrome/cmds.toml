@@ -45,6 +45,7 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "editor.ruler"      = { label = "Ruler",        kind = "mode", parent = "editor" }
 "editor.curve_edit" = { label = "Edit Curve",   kind = "mode", parent = "editor" }
 "editor.group_edit" = { label = "Edit Group",   kind = "mode", parent = "editor" }
+"editor.text_edit"  = { label = "Edit Text",    kind = "mode", parent = "editor" }
 "editor.pick"       = { label = "Asset Picker", kind = "mode", parent = "editor" }
 
 [cmds.global]
@@ -194,6 +195,9 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 
 [cmds."editor.group_edit"]
 "group_edit.hint" = { label = "Edit Group Members", kind = "hint", icon = "folder_open", hint = "{mouse_left}: Pick Member · {mouse_left:2×}: Enter Nested / Edit · Esc: Exit Group" }
+
+[cmds."editor.text_edit"]
+"text_edit.hint" = { label = "Edit Label", kind = "hint", icon = "text", hint = "{key_enter}: Newline · Ctrl+{key_enter} / Esc: Done" }
 
 [cmds."editor.pick"]
 "pick.apply"  = { label = "Apply Asset", icon = "check",  shortcut = "Return" }

@@ -171,7 +171,10 @@ Bookmarks** for quick A/B layout comparisons.
   Selection Filters (marquee drag multi-selects; arrow keys nudge; `Ctrl+A`
   selects all filtered unlocked entities); dragging a single hosted portal slides
   or re-anchors it (`Alt` detaches freestanding); double-click on an Area, Wall,
-  or Path enters direct node/curve editing.
+  or Path enters direct node/curve editing, double-click on a Group enters
+  nested group isolation (`editor.group_edit`), and double-click on a Text
+  label enters inline on-canvas editing (`editor.text_edit`: `Enter` newline,
+  `Ctrl+Enter` / `Esc` / click-outside commits).
 - **Immediate post-draw handles (`Path` `P`, `Wall` `W`)**: After finishing a
   curve, the created entity stays selected with live handles immediately
   draggable; clicking empty space starts a new curve, while `Esc` exits live
