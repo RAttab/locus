@@ -118,7 +118,7 @@ static void t_session_lifecycle_and_tools(void)
         const struct session_tool_info *info = session_tool_info(t);
         expect_not_null(info);
         bool backed = (t != session_tool_select && t != session_tool_area && t != session_tool_text);
-        bool auto_open = (t != session_tool_select && t != session_tool_text && t != session_tool_light);
+        bool auto_open = backed && (t != session_tool_light);
         expect_eq(session_tool_is_asset_backed(t), backed);
         expect_eq((bool) (info->assets_kind != asset_kind_nil), backed);
         expect_eq(info->auto_open_assets, auto_open);

@@ -495,18 +495,26 @@ vec3 eval_radial_intensity(gpu_light l, float d)
     return l.col_center.rgb * t;
 }
 
-// Samples RGB light cookie modulation in [0..1] across the light's oriented
-// [-radius, +radius]^2 square centered at `l.pos_z_rs.xy` [world].
-vec3 sample_cookie(gpu_light l, vec2 p)
+// Evaluates rotated, bounds-clipped RGB cookie texture modulation [linear premul]
+// at [world] position `p`. Uses analytic `textureGrad()` so mipmapped cookies
+// remain well-defined inside non-uniform light-radius / bounds branches (GLSL 4.50 §8.9).
+vec3 sample_cookie(gpu_light l, vec2 p, vec2 px_world)
 {
     if ((u_flags & flag_cookie) == 0u) return vec3(1.0);
-    vec2 rel = p - l.pos_z_rs.xy;
-    vec2 dir = l.dir_spread_soft.xy;
-    vec2 local = vec2(dot(rel, dir), -dir.y * rel.x + dir.x * rel.y);
-    vec2 t = local / (2.0 * max(l.rad_core_k.x, 1e-4)) + 0.5;
+    vec2 rel = p - l.pos_z_rs.xy;    // [world] offset from light center (Y-down)
+    vec2 dir = l.dir_spread_soft.xy; // unit (cos(angle), sin(angle))
+    // Inverse rotation into light-local frame (Y-down).
+    vec2 local = vec2(dot(rel, dir), -dir.y * rel.x + dir.x * rel.y); // [world]
+    float inv_d = 0.5 / max(l.rad_core_k.x, 1e-4); // [1/world] avoids 2*r overflow
+    vec2 t = local * inv_d + 0.5;                  // [0..1] normalized cookie square
+    // Return 0 outside [0, 1]^2 so non-black border texels never smear under CLAMP_TO_EDGE.
     if (any(lessThan(t, vec2(0.0))) || any(greaterThan(t, vec2(1.0)))) return vec3(0.0);
-    vec2 cuv = mix(l.cookie_uv.xy, l.cookie_uv.zw, t);
-    return texture(u_cookie_tex, cuv).rgb;
+    vec2 uv_span = l.cookie_uv.zw - l.cookie_uv.xy; // [uv]
+    vec2 cuv = l.cookie_uv.xy + t * uv_span;        // [uv]
+    // Analytic screen-space UV Jacobian (d/dx_px -> +px_world.x, d/dy_px -> -px_world.y).
+    vec2 grad_x = vec2(dir.x, -dir.y) * (px_world.x * inv_d) * uv_span;
+    vec2 grad_y = vec2(dir.y,  dir.x) * (-px_world.y * inv_d) * uv_span;
+    return textureGrad(u_cookie_tex, cuv, grad_x, grad_y).rgb;
 }
 
 // Evaluates [0..1] spotlight angular beam feather mask for unit vector
@@ -563,7 +571,7 @@ vec4 eval_sun_pass(vec2 p, float delta_s)
 }
 
 // Pass 3c (additive): evaluates one instanced local point/spotlight `v_light_idx`.
-vec4 eval_local_pass(vec2 p, float delta_px, float delta_s)
+vec4 eval_local_pass(vec2 p, vec2 px_world, float delta_px, float delta_s)
 {
     gpu_light l = lights[v_light_idx];
     vec2 to_light = l.pos_z_rs.xy - p;              // [world]
@@ -572,7 +580,7 @@ vec4 eval_local_pass(vec2 p, float delta_px, float delta_s)
 
     // Light center itself (d ~ 0) receives full unoccluded core radiance modulated by cookie.
     vec3 i_rad = eval_radial_intensity(l, d);       // [linear HDR]
-    i_rad *= sample_cookie(l, p);
+    i_rad *= sample_cookie(l, p, px_world);
     if (d <= 1e-4) return vec4(i_rad, 0.0);
 
     vec2 d_hat = to_light / d;                      // unit vector toward light
@@ -624,5 +632,5 @@ void main()
         return;
     }
 
-    fs_hdr = eval_local_pass(p, delta_px, delta_s);
+    fs_hdr = eval_local_pass(p, px_world, delta_px, delta_s);
 }

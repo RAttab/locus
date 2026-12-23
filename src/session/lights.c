@@ -162,8 +162,13 @@ static bool session_hist_lights_props_set(
         struct session_hist_lights_props *c, struct map *m, bool use_next)
 {
     const struct map_light *src = use_next ? c->snaps.next : c->snaps.prev;
+    const struct map_light *rollback = use_next ? c->snaps.prev : c->snaps.next;
     for (size_t i = 0; i < c->len; ++i) {
-        if (!session_apply_light_snap(m, c->ids[i], &src[i])) return false;
+        if (!session_apply_light_snap(m, c->ids[i], &src[i])) {
+            for (size_t j = i; j-- > 0; )
+                (void) session_apply_light_snap(m, c->ids[j], &rollback[j]);
+            return false;
+        }
     }
     return true;
 }
@@ -205,11 +210,25 @@ static void session_hist_lights_props_free(void *raw)
     mem_free(c);
 }
 
+static size_t session_hist_lights_props_size(const void *raw)
+{
+    const struct session_hist_lights_props *c = raw;
+    size_t extra = c->len * (sizeof(*c->ids) + 2U * sizeof(*c->snaps.prev));
+    for (size_t i = 0; i < c->len; ++i) {
+        if (c->snaps.prev)
+            extra += c->snaps.prev[i].name.cap + c->snaps.prev[i].cookie.uri.cap;
+        if (c->snaps.next)
+            extra += c->snaps.next[i].name.cap + c->snaps.next[i].cookie.uri.cap;
+    }
+    return sizeof(*c) + extra;
+}
+
 static const struct hist_ops session_hist_lights_props_ops = {
     .apply = session_hist_lights_props_apply,
     .revert = session_hist_lights_props_revert,
     .coalesce = session_hist_lights_props_coalesce,
     .free = session_hist_lights_props_free,
+    .size_bytes = session_hist_lights_props_size,
 };
 
 static bool session_push_lights_props(

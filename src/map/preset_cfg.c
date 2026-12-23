@@ -498,11 +498,6 @@ static uint32_t map_prefs_clamp_gpu_mb(uint64_t mb)
             (uint64_t) map_prefs_gpu_cache_max_mb);
 }
 
-static float map_prefs_snap_light_scale(double v)
-{
-    return (v < 0.75) ? map_prefs_light_scale_half : map_prefs_light_scale_def;
-}
-
 void map_prefs_cfg_default(struct map_prefs_cfg *out)
 {
     assert(out);
@@ -621,9 +616,7 @@ bool map_prefs_cfg_save_mem(const struct map_prefs_cfg *cfg, struct strbuf *out)
     struct writer *w = config_write_mem(&c, out);
     if (!w) return false;
 
-    float light_scale = f32_is_pos(cfg->light_scale)
-        ? map_prefs_snap_light_scale((double) cfg->light_scale)
-        : map_prefs_light_scale_def;
+    float light_scale = map_prefs_snap_light_scale((double) cfg->light_scale);
 
     writer_open_form(w, "prefs");
     map_cfg_write_rgba(w, "highlight-tint", cfg->highlight_tint);

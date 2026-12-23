@@ -57,38 +57,9 @@ bool map_light_kind_parse(struct str s, enum map_light_kind *out)
 
 struct map_light_env map_light_env_default(void)
 {
-    // Matches the built-in "Day" lighting preset.
-    return (struct map_light_env) {
-        .ambient = {
-            .out = {
-                .enabled = true,
-                .color = make_rgba(128, 152, 188, 255),
-                .intensity = 0.55f,
-            },
-            .in = {
-                .enabled = true,
-                .color = make_rgba(48, 38, 34, 255),
-                .intensity = 0.30f,
-            },
-        },
-        .sun = {
-            .enabled = true,
-            .color = make_rgba(255, 246, 224, 255),
-            .intensity = 1.35f,
-            .azimuth = 0.55f,
-            .elevation = 0.85f,
-            .softness = 0.04f,
-        },
-        .shadows = {
-            .hard_walls = false,
-            .obj_shadows = true,
-        },
-        .ao = {
-            .enabled = true,
-            .radius = 0.85f,
-            .strength = 0.45f,
-        },
-    };
+    const struct map_light_preset *p = map_light_preset_get(map_light_preset_default_id);
+    assert(p);
+    return p->env;
 }
 
 bool map_light_env_eq(

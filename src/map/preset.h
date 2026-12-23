@@ -320,6 +320,12 @@ struct map_prefs_cfg
     float light_scale;     // 0.5f or 1.0f
 };
 
+static inline float map_prefs_snap_light_scale(double v)
+{
+    if (!f64_is_pos(v)) return map_prefs_light_scale_def;
+    return (v < 0.75) ? map_prefs_light_scale_half : map_prefs_light_scale_def;
+}
+
 void map_prefs_cfg_default(struct map_prefs_cfg *out);
 [[nodiscard]] bool map_prefs_cfg_load(struct map_prefs_cfg *out, struct str path);
 [[nodiscard]] bool map_prefs_cfg_load_mem(

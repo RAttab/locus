@@ -318,32 +318,74 @@ static void panels_prefs_set_default_light_preset(struct panels_prefs *pr)
     panels_prefs_rebuild_light_list(pr, true);
 }
 
-static void panels_prefs_event_light_amb(
-        struct panels_prefs *pr, struct ui_checkbox *on, struct ui_color *col,
+static bool panels_prefs_event_light_amb(
+        struct ui_checkbox *on, struct ui_color *col,
         struct ui_slider *intensity, struct map_light_amb *dst)
 {
+    bool changed = false;
     if (ui_checkbox_event(on)) {
-        pr->save_err = nullptr;
         dst->enabled = ui_checkbox_checked(on);
+        changed = true;
     }
     if (ui_color_event(col)) {
-        pr->save_err = nullptr;
         dst->color = ui_color_value(col);
+        changed = true;
     }
     if (ui_slider_event(intensity)) {
-        pr->save_err = nullptr;
         dst->intensity = ui_slider_f32(intensity);
+        changed = true;
     }
+    return changed;
 }
 
-static void panels_prefs_event_light_fields(struct panels_prefs *pr)
+static bool panels_prefs_event_light_sun(
+        struct panels_prefs *pr, struct map_light_env *env)
+{
+    bool changed = false;
+    auto sun = &pr->ui.lights.sun;
+    if (ui_checkbox_event(&sun->on)) {
+        env->sun.enabled = ui_checkbox_checked(&sun->on);
+        changed = true;
+    }
+    if (ui_color_event(&sun->color)) {
+        env->sun.color = ui_color_value(&sun->color);
+        changed = true;
+    }
+    if (ui_slider_event(&sun->intensity)) {
+        env->sun.intensity = ui_slider_f32(&sun->intensity);
+        changed = true;
+    }
+    if (ui_slider_event(&sun->azimuth)) {
+        double deg = ui_slider_value(&sun->azimuth);
+        if (deg >= 360.0) {
+            deg = 0.0;
+            ui_slider_set(&sun->azimuth, 0.0);
+        }
+        env->sun.azimuth = panels_prefs_light_deg_to_rad(deg);
+        changed = true;
+    }
+    if (ui_slider_event(&sun->elevation)) {
+        env->sun.elevation = panels_prefs_light_deg_to_rad(
+                locus_bound(ui_slider_value(&sun->elevation), 5.0, 89.0));
+        changed = true;
+    }
+    if (ui_slider_event(&sun->softness)) {
+        env->sun.softness = panels_prefs_light_deg_to_rad(
+                locus_bound(ui_slider_value(&sun->softness), 0.0, 25.0));
+        changed = true;
+    }
+    return changed;
+}
+
+static bool panels_prefs_event_light_fields(struct panels_prefs *pr)
 {
     struct map_light_preset_def *u = panels_prefs_selected_user_light(pr);
-    if (!u) return;
+    if (!u) return false;
 
+    bool changed = false;
     auto ui = &pr->ui.lights;
     enum ui_input_ev nev = ui_input_poll(&ui->name);
-    if (nev & ui_input_ev_changed) pr->save_err = nullptr;
+    if (nev & ui_input_ev_changed) changed = true;
     struct str nstr = ui_input_str(&ui->name);
     if (!str_eq(strbuf_str(&u->name), nstr)) {
         strbuf_set(&u->name, str_utf8_trunc(nstr, map_name_max));
@@ -352,85 +394,60 @@ static void panels_prefs_event_light_fields(struct panels_prefs *pr)
         panels_prefs_rebuild_light_list(pr, true);
     }
 
-    panels_prefs_event_light_amb(
-            pr, &ui->amb.out.on, &ui->amb.out.color, &ui->amb.out.intensity,
+    changed |= panels_prefs_event_light_amb(
+            &ui->amb.out.on, &ui->amb.out.color, &ui->amb.out.intensity,
             &u->env.ambient.out);
-    panels_prefs_event_light_amb(
-            pr, &ui->amb.in.on, &ui->amb.in.color, &ui->amb.in.intensity,
+    changed |= panels_prefs_event_light_amb(
+            &ui->amb.in.on, &ui->amb.in.color, &ui->amb.in.intensity,
             &u->env.ambient.in);
-
-    if (ui_checkbox_event(&ui->sun.on)) {
-        pr->save_err = nullptr;
-        u->env.sun.enabled = ui_checkbox_checked(&ui->sun.on);
-    }
-    if (ui_color_event(&ui->sun.color)) {
-        pr->save_err = nullptr;
-        u->env.sun.color = ui_color_value(&ui->sun.color);
-    }
-    if (ui_slider_event(&ui->sun.intensity)) {
-        pr->save_err = nullptr;
-        u->env.sun.intensity = ui_slider_f32(&ui->sun.intensity);
-    }
-    if (ui_slider_event(&ui->sun.azimuth)) {
-        pr->save_err = nullptr;
-        double deg = ui_slider_value(&ui->sun.azimuth);
-        u->env.sun.azimuth = panels_prefs_light_deg_to_rad(deg >= 360.0 ? 0.0 : deg);
-    }
-    if (ui_slider_event(&ui->sun.elevation)) {
-        pr->save_err = nullptr;
-        u->env.sun.elevation = panels_prefs_light_deg_to_rad(
-                locus_bound(ui_slider_value(&ui->sun.elevation), 5.0, 89.0));
-    }
-    if (ui_slider_event(&ui->sun.softness)) {
-        pr->save_err = nullptr;
-        u->env.sun.softness = panels_prefs_light_deg_to_rad(
-                locus_bound(ui_slider_value(&ui->sun.softness), 0.0, 25.0));
-    }
+    changed |= panels_prefs_event_light_sun(pr, &u->env);
 
     if (ui_checkbox_event(&ui->shadows.hard_walls)) {
-        pr->save_err = nullptr;
         u->env.shadows.hard_walls = ui_checkbox_checked(&ui->shadows.hard_walls);
+        changed = true;
     }
     if (ui_checkbox_event(&ui->shadows.obj_shadows)) {
-        pr->save_err = nullptr;
         u->env.shadows.obj_shadows = ui_checkbox_checked(&ui->shadows.obj_shadows);
+        changed = true;
     }
     if (ui_checkbox_event(&ui->ao.on)) {
-        pr->save_err = nullptr;
         u->env.ao.enabled = ui_checkbox_checked(&ui->ao.on);
+        changed = true;
     }
     if (ui_slider_event(&ui->ao.radius)) {
-        pr->save_err = nullptr;
         u->env.ao.radius = ui_slider_f32(&ui->ao.radius);
+        changed = true;
     }
     if (ui_slider_event(&ui->ao.strength)) {
-        pr->save_err = nullptr;
         u->env.ao.strength = ui_slider_f32(&ui->ao.strength);
+        changed = true;
     }
+    return changed;
 }
 
 static void panels_prefs_event_lights(struct panels_prefs *pr)
 {
+    bool changed = false;
     if (ui_button_event(&pr->ui.lights.add)) {
-        pr->save_err = nullptr;
         panels_prefs_add_light_preset(pr, false);
+        changed = true;
     }
     if (ui_button_event(&pr->ui.lights.dup)) {
-        pr->save_err = nullptr;
         panels_prefs_add_light_preset(pr, true);
+        changed = true;
     }
     if (ui_button_event(&pr->ui.lights.del)) {
-        pr->save_err = nullptr;
         panels_prefs_del_light_preset(pr);
+        changed = true;
     }
     if (ui_button_event(&pr->ui.lights.def)) {
-        pr->save_err = nullptr;
         panels_prefs_set_default_light_preset(pr);
+        changed = true;
     }
 
     uint64_t sel = ui_list_event(&pr->ui.lights.list);
     if (sel > 0) {
-        pr->save_err = nullptr;
+        changed = true;
         if (sel >= panels_prefs_builtin_base) {
             uint64_t bid = sel - panels_prefs_builtin_base;
             if (bid > map_light_preset_nil && bid < map_light_preset_len) {
@@ -445,7 +462,8 @@ static void panels_prefs_event_lights(struct panels_prefs *pr)
             panels_prefs_load_light_fields(pr);
         }
     }
-    panels_prefs_event_light_fields(pr);
+    if (panels_prefs_event_light_fields(pr)) changed = true;
+    if (changed) pr->save_err = nullptr;
 }
 
 static const char *panels_prefs_validate_lights(const struct panels_prefs *pr)

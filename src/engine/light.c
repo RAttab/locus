@@ -225,17 +225,6 @@ struct render_light *render_light_alloc(struct render_light_opts opts)
     return rl;
 }
 
-static bool light_f64_eq(double a, double b)
-{
-    return fabs(a - b) <= 1e-9 * fmax(1.0, fabs(a));
-}
-
-static bool light_proj_eq(struct render_proj a, struct render_proj b)
-{
-    return light_f64_eq(a.x, b.x) && light_f64_eq(a.y, b.y) &&
-           light_f64_eq(a.w, b.w) && light_f64_eq(a.h, b.h);
-}
-
 void render_light_resize(
         struct render_light *rl, struct dim viewport, struct render_proj world_area)
 {
@@ -247,17 +236,17 @@ void render_light_resize(
         world_area = make_render_proj(0.0, 0.0, (double) viewport.w, (double) viewport.h);
     assert(f64_all_finite(world_area.x, world_area.y));
     assert(f64_is_pos(world_area.w) && f64_is_pos(world_area.h));
+    assert(f32_is_pos((float) world_area.w) && f32_is_pos((float) world_area.h));
 
     if (rl->opts.viewport.w == viewport.w &&
         rl->opts.viewport.h == viewport.h &&
-        light_proj_eq(rl->opts.world_area, world_area))
+        render_proj_eq(rl->opts.world_area, world_area))
     {
         return;
     }
 
     bool vp_changed = (rl->opts.viewport.w != viewport.w || rl->opts.viewport.h != viewport.h);
-    bool area_dim_changed = (!light_f64_eq(rl->opts.world_area.w, world_area.w) ||
-                             !light_f64_eq(rl->opts.world_area.h, world_area.h));
+    bool area_dim_changed = !render_proj_dim_eq(rl->opts.world_area, world_area);
 
     rl->opts.viewport = viewport;
     rl->opts.world_area = world_area;

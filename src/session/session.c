@@ -10,7 +10,7 @@
 
 static const struct session_tool_info session_tools[session_tool_len] = {
     [session_tool_select] = { session_assets_ctx_nil,    asset_kind_nil,    false },
-    [session_tool_area]   = { session_assets_ctx_nil,    asset_kind_nil,    true  },
+    [session_tool_area]   = { session_assets_ctx_nil,    asset_kind_nil,    false },
     [session_tool_brush]  = { session_assets_ctx_brush,  asset_kind_floor,  true  },
     [session_tool_path]   = { session_assets_ctx_path,   asset_kind_path,   true  },
     [session_tool_wall]   = { session_assets_ctx_wall,   asset_kind_wall,   true  },
@@ -261,22 +261,32 @@ static bool session_save_cfg_forms(struct session_cfg_forms forms)
     return true;
 }
 
-static bool session_save_cfg(void)
+static bool session_save_cfg_with(
+        const struct map_preset_cfg *presets,
+        const map_layer_def_arr *default_layers,
+        const struct map_prefs_cfg *prefs,
+        const struct map_light_preset_cfg *light_presets)
 {
     locus_cleanup(strbuf_free) struct strbuf presets_form = {0};
     locus_cleanup(strbuf_free) struct strbuf layers_form = {0};
     locus_cleanup(strbuf_free) struct strbuf prefs_form = {0};
     locus_cleanup(strbuf_free) struct strbuf light_presets_form = {0};
-    if (!map_preset_cfg_save_mem(&sess.presets, &presets_form)) return false;
-    if (!map_layer_cfg_save_mem(&sess.default_layers, &layers_form)) return false;
-    if (!map_prefs_cfg_save_mem(&sess.prefs, &prefs_form)) return false;
-    if (!map_light_preset_cfg_save_mem(&sess.light_presets, &light_presets_form)) return false;
+    if (!map_preset_cfg_save_mem(presets, &presets_form)) return false;
+    if (!map_layer_cfg_save_mem(default_layers, &layers_form)) return false;
+    if (!map_prefs_cfg_save_mem(prefs, &prefs_form)) return false;
+    if (!map_light_preset_cfg_save_mem(light_presets, &light_presets_form)) return false;
     return session_save_cfg_forms((struct session_cfg_forms) {
         .presets = strbuf_str(&presets_form),
         .layers = strbuf_str(&layers_form),
         .prefs = strbuf_str(&prefs_form),
         .light_presets = strbuf_str(&light_presets_form),
     });
+}
+
+static bool session_save_cfg(void)
+{
+    return session_save_cfg_with(
+            &sess.presets, &sess.default_layers, &sess.prefs, &sess.light_presets);
 }
 
 static struct map *session_alloc_default_map(void)
@@ -506,8 +516,16 @@ bool session_upsert_light_preset(const struct map_light_preset_def *def)
 {
     assert(sess.init);
     if (!def) return false;
-    if (!map_light_preset_cfg_upsert(&sess.light_presets, def)) return false;
-    (void) session_save_cfg();
+
+    locus_cleanup(map_light_preset_cfg_free) struct map_light_preset_cfg next = {0};
+    map_light_preset_cfg_copy(&next, &sess.light_presets);
+    if (!map_light_preset_cfg_upsert(&next, def)) return false;
+    if (!session_save_cfg_with(&sess.presets, &sess.default_layers, &sess.prefs, &next))
+        return false;
+
+    map_light_preset_cfg_free(&sess.light_presets);
+    sess.light_presets = next;
+    next = (struct map_light_preset_cfg) {0};
     session_emit(session_topic_presets);
     return true;
 }
@@ -524,31 +542,14 @@ bool session_apply_prefs(
 
     struct map_prefs_cfg next_prefs = prefs ? *prefs : sess.prefs;
     next_prefs.gpu_cache_mb = session_clamp_gpu_mb(next_prefs.gpu_cache_mb);
-    next_prefs.light_scale = f32_is_pos(next_prefs.light_scale)
-        ? ((next_prefs.light_scale < 0.75f) ? map_prefs_light_scale_half : map_prefs_light_scale_def)
-        : map_prefs_light_scale_def;
+    next_prefs.light_scale = map_prefs_snap_light_scale((double) next_prefs.light_scale);
     bool light_scale_changed = (next_prefs.light_scale != sess.prefs.light_scale);
 
     locus_cleanup(map_layer_def_arr_free) map_layer_def_arr norm_layers = {0};
     map_layer_def_arr_copy(&norm_layers, eff_layers);
 
-    locus_cleanup(strbuf_free) struct strbuf presets_form = {0};
-    locus_cleanup(strbuf_free) struct strbuf layers_form = {0};
-    locus_cleanup(strbuf_free) struct strbuf prefs_form = {0};
-    locus_cleanup(strbuf_free) struct strbuf light_presets_form = {0};
-    if (!map_preset_cfg_save_mem(eff_presets, &presets_form)) return false;
-    if (!map_layer_cfg_save_mem(&norm_layers, &layers_form)) return false;
-    if (!map_prefs_cfg_save_mem(&next_prefs, &prefs_form)) return false;
-    if (!map_light_preset_cfg_save_mem(eff_light, &light_presets_form)) return false;
-    if (!session_save_cfg_forms((struct session_cfg_forms) {
-            .presets = strbuf_str(&presets_form),
-            .layers = strbuf_str(&layers_form),
-            .prefs = strbuf_str(&prefs_form),
-            .light_presets = strbuf_str(&light_presets_form),
-        }))
-    {
+    if (!session_save_cfg_with(eff_presets, &norm_layers, &next_prefs, eff_light))
         return false;
-    }
 
     if (presets) map_preset_cfg_copy(&sess.presets, presets);
     if (default_layers) {

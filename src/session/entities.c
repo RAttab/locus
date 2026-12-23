@@ -519,13 +519,18 @@ bool session_move_entities(
         return saw_valid;
     }
 
-    uint32_t topics = session_topic_entities | session_topic_history;
+    bool moved_non_light = false;
+    bool moved_light = false;
     for (size_t i = 0; i < c->items.len; ++i) {
-        if (map_id_kind(c->items.v[i].id) == map_kind_light) {
-            topics |= session_topic_lights;
-            break;
-        }
+        if (map_id_kind(c->items.v[i].id) == map_kind_light)
+            moved_light = true;
+        else
+            moved_non_light = true;
     }
+
+    uint32_t topics = session_topic_history;
+    if (moved_non_light) topics |= session_topic_entities;
+    if (moved_light) topics |= session_topic_lights;
 
     struct str lbl = c->items.len == 1 ? str_lit("Move Entity") : str_lit("Move Entities");
     return session_push_hist(

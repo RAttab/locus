@@ -164,3 +164,21 @@ static inline bool render_proj_is_nil(struct render_proj p)
 {
     return p.x == 0.0 && p.y == 0.0 && p.w == 0.0 && p.h == 0.0;
 }
+
+static inline bool render_proj_dim_eq(struct render_proj a, struct render_proj b)
+{
+    return fabs(a.w - b.w) <= 1e-9 * fmax(fabs(a.w), fabs(b.w))
+        && fabs(a.h - b.h) <= 1e-9 * fmax(fabs(a.h), fabs(b.h));
+}
+
+static inline bool render_proj_eq(struct render_proj a, struct render_proj b)
+{
+    if (!render_proj_dim_eq(a, b)) return false;
+    double tol_x = fmax(
+            1e-9 * fmax(fabs(a.w), fabs(b.w)),
+            16.0 * DBL_EPSILON * fmax(fabs(a.x), fabs(b.x)));
+    double tol_y = fmax(
+            1e-9 * fmax(fabs(a.h), fabs(b.h)),
+            16.0 * DBL_EPSILON * fmax(fabs(a.y), fabs(b.y)));
+    return fabs(a.x - b.x) <= tol_x && fabs(a.y - b.y) <= tol_y;
+}

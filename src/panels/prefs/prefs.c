@@ -16,7 +16,8 @@ static void panels_prefs_sync_units_ui(struct panels_prefs *pr)
 
 static void panels_prefs_sync_light_scale_ui(struct panels_prefs *pr)
 {
-    bool is_half = pr->draft.prefs.light_scale < 0.75f;
+    bool is_half = map_prefs_snap_light_scale((double) pr->draft.prefs.light_scale)
+        == map_prefs_light_scale_half;
     ui_button_set_checked(&pr->ui.general.light_scale.full, !is_half);
     ui_button_set_checked(&pr->ui.general.light_scale.half, is_half);
 }
@@ -216,6 +217,7 @@ static void panels_prefs_show_arg(void *state, uint64_t tab_id)
     panels_prefs_open_lights(pr);
 
     pr->draft.prefs = *session_prefs();
+    pr->draft.prefs.light_scale = map_prefs_snap_light_scale((double) pr->draft.prefs.light_scale);
     ui_color_set(&pr->ui.general.hi_tint, pr->draft.prefs.highlight_tint);
     ui_slider_set(&pr->ui.general.gpu_cache, (double) pr->draft.prefs.gpu_cache_mb);
     panels_prefs_sync_light_scale_ui(pr);
@@ -329,18 +331,18 @@ static void panels_prefs_init(struct chrome_view_state *state)
                     .out = {
                         .on        = ui_checkbox(.text = "On", .id = "light_out_on"),
                         .color     = ui_color(.alpha = false, .show_hex = true, .id = "light_out_color"),
-                        .intensity = ui_slider(.min = 0.0, .max = 4.0, .step = 0.05, .precision = 2, .id = "light_out_intensity"),
+                        .intensity = ui_slider(.min = 0.0, .max = (double) map_light_max_intensity, .step = 0.05, .precision = 2, .id = "light_out_intensity"),
                     },
                     .in = {
                         .on        = ui_checkbox(.text = "On", .id = "light_in_on"),
                         .color     = ui_color(.alpha = false, .show_hex = true, .id = "light_in_color"),
-                        .intensity = ui_slider(.min = 0.0, .max = 4.0, .step = 0.05, .precision = 2, .id = "light_in_intensity"),
+                        .intensity = ui_slider(.min = 0.0, .max = (double) map_light_max_intensity, .step = 0.05, .precision = 2, .id = "light_in_intensity"),
                     },
                 },
                 .sun = {
                     .on        = ui_checkbox(.text = "On", .id = "light_sun_on"),
                     .color     = ui_color(.alpha = false, .show_hex = true, .id = "light_sun_color"),
-                    .intensity = ui_slider(.min = 0.0, .max = 4.0, .step = 0.05, .precision = 2, .id = "light_sun_intensity"),
+                    .intensity = ui_slider(.min = 0.0, .max = (double) map_light_max_intensity, .step = 0.05, .precision = 2, .id = "light_sun_intensity"),
                     .azimuth   = ui_slider(.min = 0.0, .max = 360.0, .step = 1.0, .precision = 0, .unit = "\xc2\xb0", .id = "light_sun_azimuth"),
                     .elevation = ui_slider(.min = 5.0, .max = 89.0, .step = 1.0, .precision = 0, .unit = "\xc2\xb0", .id = "light_sun_elevation"),
                     .softness  = ui_slider(.min = 0.0, .max = 25.0, .step = 0.5, .precision = 1, .unit = "\xc2\xb0", .id = "light_sun_softness"),

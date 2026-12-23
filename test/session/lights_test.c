@@ -124,17 +124,32 @@ static void t_session_lights_and_level_env(void)
     // session_set_entities_layer skips map_kind_light cleanly.
     expect(session_set_entities_layer(&lid1, 1, lyr0));
 
-    // session_move_entities moves light and emits session_topic_lights.
+    // session_move_entities moves light and emits session_topic_lights without session_topic_entities.
     struct pt orig_p1 = map_light_get_c(m, lid1)->pos;
     session_test_log_reset(&log);
     expect(session_move_entities(&lid1, 1, 1.5, -0.5, 911));
     expect(session_move_entities(&lid1, 1, 0.5, 1.5, 911));
-    expect_eq(log.topics, session_topic_entities | session_topic_lights | session_topic_history);
+    expect_eq(log.topics, session_topic_lights | session_topic_history);
     expect_near(map_light_get_c(m, lid1)->pos.x, orig_p1.x + 2.0, 1e-9);
     expect_near(map_light_get_c(m, lid1)->pos.y, orig_p1.y + 1.0, 1e-9);
     expect(map_validate(m));
     session_undo();
     expect_near(map_light_get_c(m, lid1)->pos.x, orig_p1.x, 1e-9);
+
+    // Mixed move (non-light + light) emits both session_topic_entities and session_topic_lights.
+    expect(session_set_layer_locked(lyr0, false));
+    locus_cleanup(map_object_free) struct map_object mix_obj = map_object_default();
+    mix_obj.pos = make_pt(3.0, 3.0);
+    map_id mix_oid = session_add_object(lyr0, &mix_obj);
+    require(expect_ne(mix_oid, map_id_nil));
+    map_id mix_ids[2] = { mix_oid, lid1 };
+    session_test_log_reset(&log);
+    expect(session_move_entities(mix_ids, 2, 1.0, 0.5, 912));
+    expect_eq(log.topics,
+            session_topic_entities | session_topic_lights | session_topic_history);
+    session_undo();
+    expect(session_del_entities(&mix_oid, 1));
+    expect(session_set_layer_locked(lyr0, true));
 
     // session_transform_entities transforms light even with all layers locked!
     session_test_log_reset(&log);
@@ -348,6 +363,75 @@ static void t_session_light_cookie_pick_and_presets(void)
     expect(map_light_env_eq(
             &map_level_c(session_map(), session_map()->active_level)->lighting,
             &lp.env));
+
+    // 3. light_scale snap boundaries via session_apply_prefs & map_prefs_snap_light_scale.
+    expect_near((double) map_prefs_snap_light_scale(0.74), 0.5, 1e-6);
+    expect_near((double) map_prefs_snap_light_scale(0.75), 1.0, 1e-6);
+    expect_near((double) map_prefs_snap_light_scale(0.0), 1.0, 1e-6);
+    expect_near((double) map_prefs_snap_light_scale(-1.0), 1.0, 1e-6);
+    expect_near((double) map_prefs_snap_light_scale(NAN), 1.0, 1e-6);
+
+    struct map_prefs_cfg snap_prefs = *session_prefs();
+    snap_prefs.light_scale = 0.74f;
+    expect(session_apply_prefs(nullptr, nullptr, &snap_prefs, nullptr));
+    expect_near((double) session_light_scale(), 0.5, 1e-6);
+    snap_prefs.light_scale = 0.75f;
+    expect(session_apply_prefs(nullptr, nullptr, &snap_prefs, nullptr));
+    expect_near((double) session_light_scale(), 1.0, 1e-6);
+    snap_prefs.light_scale = -1.0f;
+    expect(session_apply_prefs(nullptr, nullptr, &snap_prefs, nullptr));
+    expect_near((double) session_light_scale(), 1.0, 1e-6);
+
+    // 4. Multi-light props edit partial rollback & size_bytes accounting.
+    m = session_map();
+    lvl0 = m->active_level;
+    locus_cleanup(map_light_free) struct map_light la_s =
+        session_test_make_light(make_pt(2.0, 2.0), map_light_point, str_nil());
+    locus_cleanup(map_light_free) struct map_light lb_s =
+        session_test_make_light(make_pt(4.0, 2.0), map_light_point, str_nil());
+    map_id la = session_add_light(lvl0, &la_s);
+    map_id lb = session_add_light(lvl0, &lb_s);
+    require(la != map_id_nil && lb != map_id_nil);
+
+    locus_cleanup(map_light_free) struct map_light na =
+        map_light_clone(map_light_get_c(m, la));
+    locus_cleanup(map_light_free) struct map_light nb =
+        map_light_clone(map_light_get_c(m, lb));
+    na.intensity = 4.5f;
+    strbuf_set_cstr(&na.name, "0123456789abcdef0123456789abcdef0123456789abcdef");
+    nb.intensity = 5.5f;
+    struct map_light next_ab[2] = { na, nb };
+    map_id pair[2] = { la, lb };
+    expect(session_set_lights_props(pair, 2, next_ab, str_lit("Pair"), 0));
+    expect_near((double) map_light_get_c(m, la)->intensity, 4.5, 1e-6);
+    expect_near((double) map_light_get_c(m, lb)->intensity, 5.5, 1e-6);
+
+    struct hist_node_info hinfo = {0};
+    expect(hist_node_info(session_hist(), hist_current(session_hist()), &hinfo));
+    expect_ge(hinfo.mem_bytes, 2U * sizeof(struct map_light) + na.name.cap);
+
+    // Delete lb directly so undo fails at item 1 and must roll back item 0 (la) to next (4.5f).
+    expect(map_del_entity(m, lb));
+    expect(!hist_undo(session_hist(), m));
+    expect_near((double) map_light_get_c(m, la)->intensity, 4.5, 1e-6);
+    expect(map_validate(m));
+
+    // 5. session_upsert_light_preset save-failure atomicity (does not mutate memory on save error).
+    session_set_cfg_path(make_str_cstr(tmp.path)); // Directory path fails config_splice/write
+    test_stderr_clear();
+    size_t prev_lp_cnt = session_light_presets()->user.len;
+    locus_cleanup(map_light_preset_def_free) struct map_light_preset_def fail_lp =
+        map_light_preset_def_from_builtin(map_light_preset_dawn);
+    strbuf_set_cstr(&fail_lp.name, "Should Not Persist");
+    fail_lp.builtin = false;
+    session_test_log_reset(&log);
+    test_stderr_clear();
+    expect(!session_upsert_light_preset(&fail_lp));
+    test_stderr_clear();
+    expect_eq(session_light_presets()->user.len, prev_lp_cnt);
+    expect_null(map_light_preset_cfg_find_user_c(
+            session_light_presets(), str_lit("Should Not Persist")));
+    expect_eq(log.calls, 0U);
 
     session_test_end(&log);
 }

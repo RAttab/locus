@@ -406,9 +406,12 @@ static void t_light_bundle_and_prefab_v2(void)
     // Version 1 prefab still loads cleanly for backward compatibility.
     static const struct str v1_prefab = str_lit(
         "(prefab (version 1) (name \"Legacy\") (dim 1.0 1.0) "
-        "(items (group (local-id 1) (group 0) (name \"G\"))))");
+        "(items (group (local-id 1) (group 0) (name \"G\")) "
+        "(object (local-id 2) (group 1) (layer \"Objects\") "
+        "(asset \"pack://obj/crate.png\" 64 64) (pos 0.5 0.5))))");
     expect(map_prefab_load_mem(str_lit("<v1>"), v1_prefab, &loaded));
-    expect_eq(loaded.items.len, 1UL);
+    expect_eq(loaded.items.len, 2UL);
+    expect_eq(loaded.items.v[1].kind, map_kind_object);
 
     // Malformed (light ...) rejections.
     test_stderr_clear();

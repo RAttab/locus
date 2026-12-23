@@ -862,7 +862,10 @@ static void t_modals_prefs_lights(void)
     struct ui_checkbox *hard_walls = (struct ui_checkbox *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_hard_walls"));
     struct ui_checkbox *ao_on = (struct ui_checkbox *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_ao_on"));
     struct ui_slider *sun_elev = (struct ui_slider *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_sun_elevation"));
+    struct ui_slider *sun_az = (struct ui_slider *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_sun_azimuth"));
     struct ui_slider *out_int = (struct ui_slider *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_out_intensity"));
+    struct ui_slider *in_int = (struct ui_slider *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_in_intensity"));
+    struct ui_slider *sun_int = (struct ui_slider *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_sun_intensity"));
     require_not_null(llist);
     require_not_null(lname);
     require_not_null(bdel);
@@ -873,7 +876,14 @@ static void t_modals_prefs_lights(void)
     require_not_null(hard_walls);
     require_not_null(ao_on);
     require_not_null(sun_elev);
+    require_not_null(sun_az);
     require_not_null(out_int);
+    require_not_null(in_int);
+    require_not_null(sun_int);
+
+    expect_near(out_int->max, (double) map_light_max_intensity, 1e-6);
+    expect_near(in_int->max, (double) map_light_max_intensity, 1e-6);
+    expect_near(sun_int->max, (double) map_light_max_intensity, 1e-6);
 
     // 5 built-ins are listed, read-only, and Day is initially default.
     expect_eq(llist->entries.len, map_light_preset_count());
@@ -903,22 +913,39 @@ static void t_modals_prefs_lights(void)
     modals_replace_input(chrome_view_prefs, "prefs_light_name", "Moonlit Cavern");
     expect(!bapply->w.disabled);
 
-    // Toggle sliders & checkboxes including scrolled Contact AO section at bottom.
+    // Toggle sliders & checkboxes (intensity up to 8.0, 360->0 deg azimuth wrap, Contact AO).
     panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_out_on");
     struct rect out_r = chrome_elem_rect(chrome_view_prefs, str_lit("prefs_light_out_intensity"));
     require(expect_gt(out_r.w, 0));
     ev_inject_mouse(make_pos(out_r.x + 8, out_r.y + out_r.h / 2), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     engine_step();
-    ev_inject_mouse(make_pos(out_r.x + out_r.w - 8, out_r.y + out_r.h / 2), true);
+    ev_inject_mouse(make_pos(out_r.x + out_r.w - 4, out_r.y + out_r.h / 2), true);
     engine_step();
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
-    expect_gt(ui_slider_value(out_int), 2.0);
+    expect_gt(ui_slider_value(out_int), 6.0);
 
-    // Scroll right-hand pane down so Contact AO widgets are in view.
+    // Scroll right-hand pane slightly down so Sun Azimuth is in view, drag to max (360° -> 0°).
     ev_inject_mouse(make_pos(out_r.x + out_r.w / 2, out_r.y + out_r.h / 2), true);
-    for (int i = 0; i < 6; ++i)
+    for (int i = 0; i < 3; ++i)
+        ev_inject_scroll(0.0, -4.0);
+    engine_step();
+
+    struct rect az_r = chrome_elem_rect(chrome_view_prefs, str_lit("prefs_light_sun_azimuth"));
+    require(expect_gt(az_r.w, 0));
+    ev_inject_mouse(make_pos(az_r.x + 8, az_r.y + az_r.h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(make_pos(az_r.x + az_r.w + 16, az_r.y + az_r.h / 2), true);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_near(ui_slider_value(sun_az), 0.0, 1e-6);
+
+    // Scroll right-hand pane further down so Contact AO widgets are in view.
+    ev_inject_mouse(make_pos(az_r.x + az_r.w / 2, az_r.y + az_r.h / 2), true);
+    for (int i = 0; i < 4; ++i)
         ev_inject_scroll(0.0, -4.0);
     engine_step();
     panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_ao_on");
@@ -942,6 +969,7 @@ static void t_modals_prefs_lights(void)
     expect_eq(session_light_presets()->user.len, 1U);
     expect_str_eq(strbuf_cstr(&session_light_presets()->default_name), "Moonlit Cavern");
     expect_near(session_light_presets()->user.v[0].env.ambient.out.intensity, saved_out_int, 0.05);
+    expect_near((double) session_light_presets()->user.v[0].env.sun.azimuth, 0.0, 1e-6);
     expect_eq(session_light_presets()->user.v[0].env.ao.enabled, saved_ao);
 
     locus_cleanup(map_light_preset_cfg_free) struct map_light_preset_cfg loaded = {0};
@@ -950,6 +978,7 @@ static void t_modals_prefs_lights(void)
     expect_str_eq(strbuf_cstr(&loaded.default_name), "Moonlit Cavern");
     expect_str_eq(strbuf_cstr(&loaded.user.v[0].name), "Moonlit Cavern");
     expect_near(loaded.user.v[0].env.ambient.out.intensity, saved_out_int, 0.05);
+    expect_near((double) loaded.user.v[0].env.sun.azimuth, 0.0, 1e-6);
     expect_eq(loaded.user.v[0].env.ao.enabled, saved_ao);
 
     // Newly added level picks up the new default lighting preset!
@@ -959,6 +988,17 @@ static void t_modals_prefs_lights(void)
     require_not_null(ul);
     expect_near(ul->lighting.ambient.out.intensity, saved_out_int, 0.05);
     expect_eq(ul->lighting.ao.enabled, saved_ao);
+
+    // Cancel discards draft light_scale & light_presets changes.
+    chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_general);
+    engine_step();
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_scale_half");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_tab_lights");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_add");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_cancel");
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("modal"))));
+    expect_near(session_light_scale(), map_prefs_light_scale_def, 1e-6);
+    expect_eq(session_light_presets()->user.len, 1U);
 
     panels_test_end();
 }

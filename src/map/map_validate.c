@@ -359,7 +359,8 @@ static bool map_validate_level_lights(struct map_validate_ctx *ctx)
 
         struct bbox eb = map_light_bounds(l);
         struct bbox nb = lvl->spatial.pool.v[l->spatial_node].tight;
-        double tol = 1e-9 * fmax(1.0, fmax(bbox_max_abs(eb), bbox_max_abs(nb)));
+        double tol = fmax(
+                1e-12, 16.0 * DBL_EPSILON * fmax(1.0, fmax(bbox_max_abs(eb), bbox_max_abs(nb))));
         if (fabs(nb.x0 - eb.x0) > tol || fabs(nb.y0 - eb.y0) > tol ||
             fabs(nb.x1 - eb.x1) > tol || fabs(nb.y1 - eb.y1) > tol)
             return false;

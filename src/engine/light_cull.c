@@ -23,6 +23,7 @@ static struct render_light_opts light_sanitize_opts(struct render_light_opts opt
         opts.world_area = make_render_proj(0.0, 0.0, (double) opts.viewport.w, (double) opts.viewport.h);
     assert(f64_all_finite(opts.world_area.x, opts.world_area.y));
     assert(f64_is_pos(opts.world_area.w) && f64_is_pos(opts.world_area.h));
+    assert(f32_is_pos((float) opts.world_area.w) && f32_is_pos((float) opts.world_area.h));
 
     opts.scale = locus_bound(f32_pos_or(opts.scale, 1.0f), 0.05f, 2.0f);
     opts.overscan = f32_pos_or(opts.overscan, 0.0f);
@@ -33,7 +34,7 @@ static struct render_light_opts light_sanitize_opts(struct render_light_opts opt
 
 static float light_sanitize_amb_intensity(float v)
 {
-    return (isfinite(v) && v >= 0.0f) ? v : 0.0f;
+    return (isfinite(v) && v > 0.0f) ? v : 0.0f;
 }
 
 static struct render_light_env light_sanitize_env(struct render_light_env env)
@@ -43,6 +44,7 @@ static struct render_light_env light_sanitize_env(struct render_light_env env)
     if (env.roof_mask && !render_proj_is_nil(env.roof_area)) {
         assert(f64_all_finite(env.roof_area.x, env.roof_area.y));
         assert(f64_is_pos(env.roof_area.w) && f64_is_pos(env.roof_area.h));
+        assert(f32_is_pos((float) env.roof_area.w) && f32_is_pos((float) env.roof_area.h));
     }
     env.sun.intensity = f32_pos_or(env.sun.intensity, 1.0f);
     env.sun.azimuth = f32_finite_or(env.sun.azimuth, 0.0f);

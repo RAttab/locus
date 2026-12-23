@@ -1288,7 +1288,7 @@ static void t_light_cookie_modulation(void)
     expect_gt(r_bot.r, 150);
     expect_lt(r_bot.g, 10);
 
-    // Sub-UV bottom-right tile (magenta: R>150, B>150, G<10) with nil UV fallback vs explicit sub-UV.
+    // Sub-UV bottom-right tile (magenta: R>150, B>150, G<10).
     render_light_srcs_clear(rl);
     render_light_walls_clear(rl);
     render_light_add(rl, (struct render_light_src) {
@@ -1451,8 +1451,8 @@ static void t_light_subpixel_proj_and_resize(void)
     expect_lt(pa.y, world.y);
     expect_gt(pa.w, world.w);
     expect_gt(pa.h, world.h);
-    expect(light_f64_eq(pa.x + pa.w * 0.5, world.x + world.w * 0.5));
-    expect(light_f64_eq(pa.y + pa.h * 0.5, world.y + world.h * 0.5));
+    expect_near(pa.x + pa.w * 0.5, world.x + world.w * 0.5, 1e-9);
+    expect_near(pa.y + pa.h * 0.5, world.y + world.h * 0.5, 1e-9);
 
     // 2. Fractional roof_area, obj_tex, and obj_layer.
     render_light_set_env(rl, (struct render_light_env) {
@@ -1502,9 +1502,117 @@ static void t_light_subpixel_proj_and_resize(void)
     expect_eq(rl->height.tex, prev_h);
     expect_eq(rl->accum.tex, prev_a);
 
+    // 4. 0.5-unit pan at large origin (1LL << 30) triggers resize without FBO reallocation,
+    //    while 1e-10 sub-ULP pan at 1LL << 30 stays a no-op.
+    struct render_proj far_world = make_render_proj(
+            (double) (1LL << 30), (double) (1LL << 30), 64.0, 64.0);
+    render_light_resize(rl, vp, far_world);
+    GLuint far_h = rl->height.tex;
+    GLuint far_a = rl->accum.tex;
+    rl->dirty.static_pass = false;
+
+    render_light_resize(rl, vp, make_render_proj(
+            far_world.x + 1e-10, far_world.y, far_world.w, far_world.h));
+    expect(!rl->dirty.static_pass);
+
+    render_light_resize(rl, vp, make_render_proj(
+            far_world.x + 0.5, far_world.y, far_world.w, far_world.h));
+    expect(rl->dirty.static_pass);
+    expect_eq(rl->height.tex, far_h);
+    expect_eq(rl->accum.tex, far_a);
+
+    // 5. Sub-unit zoom (1e-10 -> 1e-9) triggers dimension change & FBO realloc.
+    struct render_proj tiny = make_render_proj(0.0, 0.0, 1e-10, 1e-10);
+    render_light_resize(rl, vp, tiny);
+    expect(rl->vp.height.w == vp.w || rl->vp.height.w > vp.w);
+    rl->dirty.static_pass = false;
+    render_light_resize(rl, vp, make_render_proj(0.0, 0.0, 1e-9, 1e-9));
+    expect(rl->dirty.static_pass);
+
+    // 6. Zero overscan skips pad computation cleanly, and -0.0f ambient normalizes to +0.0f.
+    expect_eq(light_sanitize_amb_intensity(-0.0f), 0.0f);
+    expect(!signbit(light_sanitize_amb_intensity(-0.0f)));
+
+    render_light_set_quality(rl, (struct render_light_opts) { .overscan = 0.0f });
+    expect_eq(render_light_height_viewport(rl).w, vp.w);
+    expect_eq(render_light_height_viewport(rl).h, vp.h);
+
     render_tex_free(solid_spr);
     render_target_free(layer_rt);
     render_target_free(roof);
+    render_light_free(rl);
+    render_target_free(albedo);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_light_cookie_mipmapped_and_edges(void)
+{
+    const struct dim vp = make_dim(128, 128);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    // 64x64 mipmapped cookie (linear + full mip chain) with bright red left, green right,
+    // and white outer border frame. Minified onto radius=12 -> exercises textureGrad mip selection.
+    locus_cleanup(image_free) struct image cimg = image_new(64, 64);
+    require(!image_is_nil(cimg));
+    for (uint32_t y = 0; y < 64; ++y) {
+        for (uint32_t x = 0; x < 64; ++x) {
+            bool border = (x < 4 || x >= 60 || y < 4 || y >= 60);
+            *image_at(&cimg, x, y) = border
+                ? rgba_white()
+                : ((x < 32) ? make_rgba(255, 0, 0, 255) : make_rgba(0, 255, 0, 255));
+        }
+    }
+    uint32_t mip_cookie = render_tex_alloc(&cimg, (struct render_tex_alloc_opts) {
+        .filter = render_filter_linear,
+        .no_mipmaps = false,
+    });
+    require(mip_cookie != 0U);
+
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    struct render_light *rl = render_light_alloc((struct render_light_opts) {
+        .viewport = vp,
+        .world_area = render_proj_rect(make_rect(0, 0, 128, 128)),
+        .disable_contact_ao = true,
+    });
+    require_not_null(rl);
+
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = { .out = { .color = rgba_black() } },
+    });
+
+    // Rotated by pi/4: local -X (red) points (-1, -1)/sqrt(2), local +X (green) points (+1, +1)/sqrt(2).
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(64.0, 64.0),
+        .z = 8.0f,
+        .radius = 12.0f,
+        .angle = f32_pi * 0.25f,
+        .falloff = 0.2f,
+        .center = rgba_white(),
+        .cookie = { .tex = mip_cookie },
+    });
+
+    locus_cleanup(image_free) struct image img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+
+    // Inside circle along rotated -X (59, 59): red dominates; along +X (69, 69): green dominates.
+    struct rgba p_neg = *image_at(&img, 59, 59);
+    expect_gt(p_neg.r, 140);
+    expect_lt(p_neg.g, 40);
+    struct rgba p_pos = *image_at(&img, 69, 69);
+    expect_gt(p_pos.g, 140);
+    expect_lt(p_pos.r, 40);
+
+    // Outside circular edge (d > 12) stays black even inside the rotated square corner (64+10, 64-10 -> d=14.1).
+    engine_check_px(test_loc_here(), &img, 74, 54, rgba_black(), 1);
+    engine_check_px(test_loc_here(), &img, 54, 74, rgba_black(), 1);
+    // Cardinal edge outside circle (d = 14 > 12) stays black (no CLAMP_TO_EDGE border smear).
+    engine_check_px(test_loc_here(), &img, 78, 64, rgba_black(), 1);
+    engine_check_px(test_loc_here(), &img, 64, 78, rgba_black(), 1);
+
+    render_tex_free(mip_cookie);
     render_light_free(rl);
     render_target_free(albedo);
     expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
@@ -1679,6 +1787,7 @@ static const struct test_case light_tests[] = {
     test_case(light_obj_tex_transforms_alpha_cut_and_opacity),
     test_case(light_non_gl_stub),
     test_case(light_cookie_modulation),
+    test_case(light_cookie_mipmapped_and_edges),
     test_case(light_multi_cookie_sorting),
     test_case(light_subpixel_proj_and_resize),
     test_case(light_ambient_independent_intensity),

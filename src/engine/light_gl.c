@@ -146,14 +146,17 @@ static void light_gl_compute_dims(struct render_light *rl)
     double px_per_y = (double) lh / rl->opts.world_area.h;
 
     // Align overscan border to exact height-buffer texel boundaries around world_area.
-    double max_pad_x = floor((double) (tex_cap - lw) * 0.5);
-    double max_pad_y = floor((double) (tex_cap - lh) * 0.5);
-    double raw_pad_x = ceil((double) rl->opts.overscan * px_per_x);
-    double raw_pad_y = ceil((double) rl->opts.overscan * px_per_y);
-    unit pad_px_x = (unit) locus_bound(f64_finite_or(raw_pad_x, max_pad_x), 0.0, max_pad_x);
-    unit pad_px_y = (unit) locus_bound(f64_finite_or(raw_pad_y, max_pad_y), 0.0, max_pad_y);
-    double pad_wx = (double) pad_px_x / px_per_x;
-    double pad_wy = (double) pad_px_y / px_per_y;
+    unit pad_px_x = 0, pad_px_y = 0;
+    if (rl->opts.overscan > 0.0f) {
+        double max_pad_x = floor((double) (tex_cap - lw) * 0.5);
+        double max_pad_y = floor((double) (tex_cap - lh) * 0.5);
+        double raw_pad_x = ceil((double) rl->opts.overscan * px_per_x);
+        double raw_pad_y = ceil((double) rl->opts.overscan * px_per_y);
+        pad_px_x = (unit) locus_bound(f64_finite_or(raw_pad_x, max_pad_x), 0.0, max_pad_x);
+        pad_px_y = (unit) locus_bound(f64_finite_or(raw_pad_y, max_pad_y), 0.0, max_pad_y);
+    }
+    double pad_wx = pad_px_x ? ((double) pad_px_x / px_per_x) : 0.0;
+    double pad_wy = pad_px_y ? ((double) pad_px_y / px_per_y) : 0.0;
 
     rl->vp.height = make_dim(lw + 2 * pad_px_x, lh + 2 * pad_px_y);
     rl->pad_rect = make_render_proj(
@@ -373,10 +376,32 @@ static void light_gl_run_ao(struct render_light *rl)
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
+static bool light_gl_roof_rect(const struct render_light *rl, float out[4])
+{
+    const struct render_target *roof = rl->env.roof_mask;
+    if (!roof) return false;
+    struct render_proj ra = render_proj_is_nil(rl->env.roof_area)
+        ? render_proj_rect(render_target_area(roof))
+        : rl->env.roof_area;
+    float rx = (float) (ra.x - rl->opts.world_area.x);
+    float ry = (float) (ra.y - rl->opts.world_area.y);
+    float rw = (float) ra.w;
+    float rh = (float) ra.h;
+    if (!f64_all_finite(rx, ry) || !f32_is_pos(rw) || !f32_is_pos(rh))
+        return false;
+    if (out) {
+        out[0] = rx;
+        out[1] = ry;
+        out[2] = rw;
+        out[3] = rh;
+    }
+    return true;
+}
+
 static uint32_t light_gl_accum_flags(const struct render_light *rl)
 {
     uint32_t flags = 0;
-    if (rl->env.roof_mask) flags |= light_accum_flag_roof;
+    if (light_gl_roof_rect(rl, nullptr)) flags |= light_accum_flag_roof;
     if (rl->opts.disable_obj_shadows || !rl->cache.has_objs)
         flags |= light_accum_flag_no_objs;
     if (rl->opts.hard_wall_shadows)
@@ -398,18 +423,13 @@ static void light_gl_bind_accum_common(struct render_light *rl)
             (float) rl->pad_rect.x, (float) rl->pad_rect.y,
             (float) rl->pad_rect.w, (float) rl->pad_rect.h);
 
-    const struct render_target *roof = rl->env.roof_mask;
     uint32_t flags = light_gl_accum_flags(rl);
-    if (roof) {
-        struct render_proj ra = render_proj_is_nil(rl->env.roof_area)
-            ? render_proj_rect(render_target_area(roof))
-            : rl->env.roof_area;
+    float roof_rect[4] = {0};
+    if (light_gl_roof_rect(rl, roof_rect)) {
         glUniform4f(
                 rl->locs.accum.roof_rect,
-                (float) (ra.x - rl->opts.world_area.x),
-                (float) (ra.y - rl->opts.world_area.y),
-                (float) ra.w, (float) ra.h);
-        glBindTextureUnit(5, render_target_tex(roof));
+                roof_rect[0], roof_rect[1], roof_rect[2], roof_rect[3]);
+        glBindTextureUnit(5, render_target_tex(rl->env.roof_mask));
     }
 
     glUniform1ui(rl->locs.accum.flags, flags);
