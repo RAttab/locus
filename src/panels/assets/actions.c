@@ -14,6 +14,7 @@ constexpr unit panels_assets_tags_min_w = 280;
 constexpr unit panels_assets_tags_min_h = 136;
 
 static void panels_assets_run_query(struct panels_assets *);
+static void panels_assets_pick_restore_sel(struct panels_assets *);
 
 static asset_id panels_assets_selected(const struct panels_assets *ax)
 {
@@ -37,6 +38,7 @@ static void panels_assets_close_popups(struct panels_assets *ax)
     if (ui_menu_is_open(ax) || ui_menu_is_open(&ax->ui.libs.kind_dd))
         ui_menu_close_popup();
     ui_modal_close(&ax->ui.tags.modal);
+    if (ax->ui.del_prefab.dlg) ui_dialog_close(ax->ui.del_prefab.dlg);
     panels_assets_libs_close(ax);
     panels_assets_preview_reset(ax);
 }
@@ -214,7 +216,66 @@ static void panels_assets_open_menu(struct panels_assets *ax, asset_id id)
         }
     }
 
+    if (info.kind == asset_kind_prefab) {
+        ui_menu_sep();
+        ui_menu_item(panels_assets_menu_delete_prefab,
+                .text = "Delete Prefab...", .icon = icon_trash, .danger = true);
+    }
+
     ui_menu_open();
+}
+
+static void panels_assets_del_prefab_init(struct panels_assets *ax)
+{
+    ax->ui.del_prefab.dlg = ui_dialog_alloc_danger(
+            "Delete Prefab", "Permanently delete this prefab from disk?", "Delete");
+}
+
+static void panels_assets_open_del_prefab(struct panels_assets *ax, asset_id target)
+{
+    struct assets_db *db = session_assets_db();
+    struct assets_info info = {0};
+    if (!target || !db || !assets_db_info(db, target, &info) || info.kind != asset_kind_prefab)
+        return;
+
+    ax->del_prefab.target = target;
+    strbuf_setf(ui_set(&ax->ui.del_prefab.dlg->msg),
+            "Permanently delete \"%.*s\" from disk?", str_fmt(info.name));
+    panels_assets_preview_reset(ax);
+    ui_dialog_open(ax->ui.del_prefab.dlg);
+}
+
+static void panels_assets_poll_del_prefab(struct panels_assets *ax)
+{
+    if (!ax->ui.del_prefab.dlg) return;
+    enum ui_dialog_res res = ui_dialog_event(ax->ui.del_prefab.dlg);
+    if (res == ui_dialog_none) return;
+
+    if (res == ui_dialog_ok && ax->del_prefab.target) {
+        struct assets_db *db = session_assets_db();
+        struct assets_info info = {0};
+        locus_cleanup(strbuf_free) struct strbuf name = {0};
+        if (db && assets_db_info(db, ax->del_prefab.target, &info))
+            strbuf_set(&name, info.name);
+        if (db && assets_db_delete_prefab(db, ax->del_prefab.target)) {
+            ax->last_gen = assets_db_gen(db);
+            ax->dirty.query = true;
+            ax->dirty.packs = true;
+            if (session_selected_asset() == ax->del_prefab.target)
+                session_set_selected_asset(asset_id_nil);
+            if (!strbuf_empty(&name))
+                chrome_log(st_info, "Deleted prefab %.*s", str_fmt(strbuf_str(&name)));
+            else
+                chrome_log(st_info, "Deleted prefab");
+        }
+        else {
+            if (!strbuf_empty(&name))
+                chrome_log(st_error, "Failed to delete prefab %.*s", str_fmt(strbuf_str(&name)));
+            else
+                chrome_log(st_error, "Failed to delete prefab");
+        }
+    }
+    ax->del_prefab.target = asset_id_nil;
 }
 
 static void panels_assets_poll_menu(struct panels_assets *ax)
@@ -229,8 +290,91 @@ static void panels_assets_poll_menu(struct panels_assets *ax)
     else if (picked == panels_assets_menu_tags) {
         panels_assets_open_tags_modal(ax, target);
     }
+    else if (picked == panels_assets_menu_delete_prefab) {
+        panels_assets_open_del_prefab(ax, target);
+    }
     else if (picked >= panels_assets_menu_link_base &&
              picked < panels_assets_menu_link_base + ax->menu.links.len) {
         panels_assets_jump_to(ax, ax->menu.links.v[picked - panels_assets_menu_link_base]);
     }
+}
+
+static void panels_assets_toggle_object_stamp_set(asset_id id)
+{
+    struct assets_db *db = session_assets_db();
+    struct assets_info info = {0};
+    if (!db || !id || !assets_db_info(db, id, &info)) return;
+
+    if (info.kind != asset_kind_object) {
+        session_stamp_set_clear();
+        session_set_selected_asset(id);
+        return;
+    }
+
+    size_t set_len = 0;
+    (void) session_stamp_set_ids(&set_len);
+    if (set_len == 0) {
+        asset_id cur = session_selected_asset();
+        struct assets_info cur_info = {0};
+        if (cur && cur != id &&
+            assets_db_info(db, cur, &cur_info) &&
+            cur_info.kind == asset_kind_object)
+        {
+            (void) session_stamp_set_toggle(cur);
+        }
+    }
+    (void) session_stamp_set_toggle(id);
+}
+
+static void panels_assets_handle_grid_click(
+        struct panels_assets *ax, asset_id id, bool clicked, bool activated)
+{
+    enum session_pick_kind pkind = session_pick_kind();
+    bool multi_pick = ax->pick.active &&
+        (pkind == session_pick_scatter_palette || pkind == session_pick_stamp_set);
+
+    if (activated) {
+        if (!id) return;
+        if (multi_pick) {
+            (void) session_pick_toggle_asset(id);
+        }
+        else if (ax->pick.active) {
+            if (session_pick_preview_asset(id))
+                (void) session_pick_apply();
+            else
+                panels_assets_pick_restore_sel(ax);
+        }
+        else if (session_tool() == session_tool_object &&
+                 ev_mods_has(ev_mods(), ev_mods_ctrl))
+        {
+            panels_assets_toggle_object_stamp_set(id);
+        }
+        else {
+            if (session_tool() == session_tool_object) session_stamp_set_clear();
+            session_set_selected_asset(id);
+        }
+        return;
+    }
+
+    if (ax->pick.active) {
+        if (multi_pick) {
+            if (clicked) (void) session_pick_toggle_asset(id);
+        }
+        else if (!session_pick_preview_asset(id)) {
+            panels_assets_pick_restore_sel(ax);
+        }
+        return;
+    }
+
+    if (session_tool() == session_tool_object && id) {
+        if (clicked && ev_mods_has(ev_mods(), ev_mods_ctrl))
+            panels_assets_toggle_object_stamp_set(id);
+        else {
+            session_stamp_set_clear();
+            session_set_selected_asset(id);
+        }
+        return;
+    }
+
+    session_set_selected_asset(id);
 }

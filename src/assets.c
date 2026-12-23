@@ -15,6 +15,7 @@
 #include "assets/index.c"
 #include "assets/scan_link.c"
 #include "assets/scan_pack.c"
+#include "assets/scan_prefab.c"
 #include "assets/scan.c"
 #include "assets/query.c"
 #include "assets/cache.c"

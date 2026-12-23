@@ -120,17 +120,28 @@ static struct rgba editor_compose_hi_alpha(struct rgba hi, uint8_t ent_alpha)
     return hi;
 }
 
-static unit editor_clamp_screen_px(double v)
+unit editor_clamp_screen_px(double v)
 {
     if (!isfinite(v)) return 0;
     return (unit) llround(locus_bound(v, -1e8, 1e8));
 }
 
-static struct rect editor_world_quad_rect(
-        struct pt center_w, double w_world, double h_world, double ppc)
+struct pt editor_ctx_world_to_screen_pt(const struct editor_render_ctx *rc, struct pt world)
 {
+    if (rc && rc->use_proj_px) {
+        return make_pt(
+                (world.x - rc->world_proj.x) * rc->ppc,
+                (world.y - rc->world_proj.y) * rc->ppc);
+    }
+    return session_world_to_screen_pt(world);
+}
+
+struct rect editor_ctx_quad_rect(
+        const struct editor_render_ctx *rc, struct pt center_w, double w_world, double h_world)
+{
+    double ppc = rc ? rc->ppc : editor_px_per_cell();
     if (!pt_finite(center_w) || !f64_is_pos(ppc)) return rect_nil();
-    struct pt c = session_world_to_screen_pt(center_w);
+    struct pt c = editor_ctx_world_to_screen_pt(rc, center_w);
     if (!pt_finite(c)) return rect_nil();
     double w_px = fmax(w_world * ppc, 1.0);
     double h_px = fmax(h_world * ppc, 1.0);
@@ -142,14 +153,15 @@ static struct rect editor_world_quad_rect(
 }
 
 static struct rect editor_cap_rect(
+        const struct editor_render_ctx *ctx,
         const struct map_wall *wall, const struct map_asset_ref *cap_ref,
-        struct assets_tex cap_tex, struct map_wall_cap cap, double ppc)
+        struct assets_tex cap_tex, struct map_wall_cap cap)
 {
     uint32_t cw = cap_ref->w ? cap_ref->w : cap_tex.w;
     uint32_t ch = cap_ref->h ? cap_ref->h : cap_tex.h;
     double w_world = map_asset_natural_dim(cw, map_wall_fallback_thickness) * wall->style.scale;
     double h_world = map_asset_natural_dim(ch, map_wall_fallback_thickness) * wall->style.scale;
-    return editor_world_quad_rect(cap.pos, w_world, h_world, ppc);
+    return editor_ctx_quad_rect(ctx, cap.pos, w_world, h_world);
 }
 
 static void editor_resolve_entity_asset(
@@ -377,7 +389,8 @@ static void editor_render_portal_one(
         const struct map_portal *ptl,
         const struct map_wall *opt_host,
         const struct map_curve_flat *opt_host_flat,
-        bool hi_entity)
+        bool hi_entity,
+        uint8_t alpha_mul)
 {
     struct map_asset_ref pick_ref = {0};
     const struct map_asset_ref *eff_ref = nullptr;
@@ -395,21 +408,25 @@ static void editor_render_portal_one(
         return;
     }
 
-    struct rect dst = editor_world_quad_rect(pose.center, pose.width, pose.thickness, ctx->ppc);
+    struct rect dst = editor_ctx_quad_rect(ctx, pose.center, pose.width, pose.thickness);
 
     const typeof(editor_st.portal) *ps = &editor_st.portal;
     if (tex.tex != 0) {
         render_tex(ctx->layers.base, tex.tex, dst, (struct render_tex_opts) {
-            .tint = rgba_white(),
+            .tint = rgba_alpha(rgba_white(), alpha_mul),
             .uv = tex.uv,
             .angle = (float) pose.angle,
             .flip_y = ptl->flipped,
         });
     }
     else {
+        struct rgba fill = editor_st.untex.portal;
+        struct rgba stroke = ps->fallback.color;
+        fill.a = editor_scale_alpha(fill.a, alpha_mul);
+        stroke.a = editor_scale_alpha(stroke.a, alpha_mul);
         render_rect(ctx->layers.base, dst, (struct render_rect_opts) {
-            .fill = editor_st.untex.portal,
-            .stroke = ps->fallback.color,
+            .fill = fill,
+            .stroke = stroke,
             .stroke_width = ps->fallback.width,
             .radius = ps->radius,
             .angle = (float) pose.angle,
@@ -517,7 +534,7 @@ static void editor_render_wall_caps(
         ? editor_compose_hi_alpha(ctx->hi.tint, wall->style.tint.a) : rgba_nil();
 
     for (size_t i = 0; i < caps->len; ++i) {
-        struct rect dst = editor_cap_rect(wall, cap_ref, cap_tex, caps->v[i], ctx->ppc);
+        struct rect dst = editor_cap_rect(ctx, wall, cap_ref, cap_tex, caps->v[i]);
         // Start caps rotate by +pi to face -t0; flip_y preserves cross-wall V parity.
         bool cap_flip_y = flip_v ^ caps->v[i].start_cap;
         render_tex(ctx->layers.base, cap_tex.tex, dst, (struct render_tex_opts) {
@@ -595,7 +612,7 @@ static void editor_render_wall_item(
                 continue;
         }
         bool hi_ptl = editor_render_hi_entity(ctx, layer_id, ptl->id);
-        editor_render_portal_one(ctx, ptl, &eff, host_flat, hi_ptl);
+        editor_render_portal_one(ctx, ptl, &eff, host_flat, hi_ptl, 255);
     }
 
     map_asset_ref_free(&pick_ref);
@@ -641,7 +658,18 @@ void editor_render_entities(const struct editor_render_ctx *ctx)
                     if (!bbox_empty(pb) && !bbox_intersects(bbox_pad(pb, pad), rc.vis.world))
                         continue;
                 }
-                editor_render_portal_one(&rc, ptl, nullptr, nullptr, hi_ent);
+                editor_render_portal_one(&rc, ptl, nullptr, nullptr, hi_ent, 255);
+            }
+            else if (kind == map_kind_object) {
+                const struct map_object *obj = map_object_get_c(rc.m, id);
+                if (obj) editor_render_object_one(&rc, obj, hi_ent);
+            }
+            else if (kind == map_kind_text) {
+                const struct map_text *txt = map_text_get_c(rc.m, id);
+                if (txt) {
+                    map_id skip = rc.draw_overlays ? editor_text_edit_entity() : map_id_nil;
+                    editor_render_text_one(&rc, txt, hi_ent, skip);
+                }
             }
             else if (kind == map_kind_area_op) {
                 const struct map_area *area = nullptr;
@@ -660,7 +688,15 @@ void editor_render_entities(const struct editor_render_ctx *ctx)
 // tool preview helpers
 // -----------------------------------------------------------------------------
 
-static struct editor_render_ctx editor_preview_render_ctx(render_layer base)
+void editor_render_portal_ctx(
+        const struct editor_render_ctx *ctx, const struct map_portal *ptl,
+        const struct map_wall *opt_host, const struct map_curve_flat *opt_host_flat,
+        bool hi_entity, uint8_t alpha_mul)
+{
+    editor_render_portal_one(ctx, ptl, opt_host, opt_host_flat, hi_entity, alpha_mul);
+}
+
+struct editor_render_ctx editor_preview_render_ctx(render_layer base)
 {
     double ppc = editor_px_per_cell();
     return (struct editor_render_ctx) {
@@ -671,23 +707,64 @@ static struct editor_render_ctx editor_preview_render_ctx(render_layer base)
     };
 }
 
+void editor_draw_path_preview_ctx(
+        const struct editor_render_ctx *ctx, const struct map_path *path,
+        bool self_intersect_hi, struct map_curve_flat *opt_flat)
+{
+    if (!ctx || !path || !map_path_valid(path)) return;
+
+    locus_cleanup(mesh_free) struct mesh mesh = {0};
+    locus_cleanup(map_curve_flat_free) struct map_curve_flat flat = {0};
+    if (!map_path_build_mesh(path, ctx->tol, &mesh, &flat)) return;
+
+    editor_render_mesh(
+            ctx, &mesh, editor_ent_tex(&path->style.asset), path->style.tint,
+            editor_st.untex.path, true, false);
+
+    if (self_intersect_hi && !opt_flat && !ctx->use_proj_px &&
+        flat.limit.level != path_limit_ok)
+    {
+        editor_draw_flat_limits(ctx->layers.base + 1, &flat, &flat);
+    }
+
+    if (opt_flat) {
+        map_curve_flat_free(opt_flat);
+        *opt_flat = flat;
+        flat = (struct map_curve_flat) {0};
+    }
+}
+
 void editor_draw_path_preview(
         render_layer base, const struct map_path *path, bool self_intersect_hi,
         struct map_curve_flat *opt_flat)
 {
-    if (!path || !map_path_valid(path)) return;
-
     struct editor_render_ctx ctx = editor_preview_render_ctx(base);
+    editor_draw_path_preview_ctx(&ctx, path, self_intersect_hi, opt_flat);
+}
+
+void editor_draw_wall_preview_ctx(
+        const struct editor_render_ctx *ctx, const struct map_wall *wall,
+        const struct map_portal *const *anchored, size_t n,
+        struct map_curve_flat *opt_flat)
+{
+    if (!ctx || !wall || !map_wall_valid(wall)) return;
+
     locus_cleanup(mesh_free) struct mesh mesh = {0};
+    locus_cleanup(arr_cleanup) map_wall_cap_arr caps = {0};
     locus_cleanup(map_curve_flat_free) struct map_curve_flat flat = {0};
-    if (!map_path_build_mesh(path, ctx.tol, &mesh, &flat)) return;
+    if (!map_wall_build_split(
+            wall, anchored, n, ctx->tol,
+            (struct map_wall_out) {
+                .mesh = &mesh, .caps = &caps, .flat = opt_flat ? &flat : nullptr,
+            }))
+        return;
 
     editor_render_mesh(
-            &ctx, &mesh, editor_ent_tex(&path->style.asset), path->style.tint,
-            editor_st.untex.path, true, false);
+            ctx, &mesh, editor_ent_tex(&wall->style.asset), wall->style.tint,
+            editor_st.untex.wall, true, false);
 
-    if (self_intersect_hi && !opt_flat && flat.limit.level != path_limit_ok)
-        editor_draw_flat_limits(base + 1, &flat, &flat);
+    struct assets_tex cap_tex = editor_ent_tex(&wall->style.end_cap.asset);
+    editor_render_wall_caps(ctx, wall, &wall->style.end_cap.asset, cap_tex, &caps, false);
 
     if (opt_flat) {
         map_curve_flat_free(opt_flat);
@@ -701,29 +778,8 @@ void editor_draw_wall_preview(
         const struct map_portal *const *anchored, size_t n,
         struct map_curve_flat *opt_flat)
 {
-    if (!wall || !map_wall_valid(wall)) return;
-
     struct editor_render_ctx ctx = editor_preview_render_ctx(base);
-    locus_cleanup(mesh_free) struct mesh mesh = {0};
-    locus_cleanup(arr_cleanup) map_wall_cap_arr caps = {0};
-    locus_cleanup(map_curve_flat_free) struct map_curve_flat flat = {0};
-    if (!map_wall_build_split(
-            wall, anchored, n, ctx.tol,
-            (struct map_wall_out) { .mesh = &mesh, .caps = &caps, .flat = opt_flat ? &flat : nullptr }))
-        return;
-
-    editor_render_mesh(
-            &ctx, &mesh, editor_ent_tex(&wall->style.asset), wall->style.tint,
-            editor_st.untex.wall, true, false);
-
-    struct assets_tex cap_tex = editor_ent_tex(&wall->style.end_cap.asset);
-    editor_render_wall_caps(&ctx, wall, &wall->style.end_cap.asset, cap_tex, &caps, false);
-
-    if (opt_flat) {
-        map_curve_flat_free(opt_flat);
-        *opt_flat = flat;
-        flat = (struct map_curve_flat) {0};
-    }
+    editor_draw_wall_preview_ctx(&ctx, wall, anchored, n, opt_flat);
 }
 
 void editor_draw_portal_preview(
@@ -731,5 +787,5 @@ void editor_draw_portal_preview(
 {
     if (!ptl || !map_portal_valid(ptl)) return;
     struct editor_render_ctx ctx = editor_preview_render_ctx(base);
-    editor_render_portal_one(&ctx, ptl, opt_host, nullptr, false);
+    editor_render_portal_one(&ctx, ptl, opt_host, nullptr, false, 255);
 }

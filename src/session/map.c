@@ -403,7 +403,7 @@ bool session_set_active_level(map_id level_id)
     uint32_t topics = session_topic_levels | session_topic_layers;
     if (session_prune_selection_internal())
         topics |= session_topic_selection;
-    if (sess.assets.pick.kind != session_pick_nil) {
+    if (!session_pick_targets_valid()) {
         session_pick_clear();
         session_restore_tool_assets_ctx();
         topics |= session_topic_pick | session_topic_assets;

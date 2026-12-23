@@ -23,12 +23,19 @@ constexpr uint16_t font_sdf_px = 48;
 // FreeType's default SDF spread radius in pixels (maps [-8, +8] px -> [0, 1]).
 constexpr float font_sdf_spread = 8.0f;
 
-// Max cached physical pixel dimension (12-bit field in font_glyph_key()).
+// Max cached physical pixel dimension.
 constexpr uint16_t font_cache_px_max = (1U << 12) - 1;
 
 struct font_cache_px
 {
     uint16_t x, y;
+};
+
+struct font_face_slot
+{
+    FT_Face face;
+    struct font_cache_px px;
+    uint8_t *owned;
 };
 
 struct font_glyph
@@ -46,10 +53,7 @@ static struct
     {
         bool init;
         FT_Library lib;
-        size_t len;
-        FT_Face faces[font_face_cap];
-        struct font_cache_px px[font_face_cap];
-        uint8_t *owned[font_face_cap];
+        arr(struct font_face_slot) faces;
     } ft;
 
     struct
@@ -67,9 +71,7 @@ static struct
     } glyphs;
 } fonts = {0};
 
-static_assert(font_face_len <= font_face_cap);
-static_assert(font_face_cap <= 16);
-
+static void fonts_sys_close(void);
 
 // Converts a FreeType 26.6 fixed-point value (1/64 px units) to pixels.
 static inline double ft_26_6_to_px(FT_Pos v)
@@ -138,28 +140,33 @@ static const struct font_asset fonts_assets[font_face_len] = {
 // keys
 // -----------------------------------------------------------------------------
 
-// Packs a glyph cache lookup into a 51-bit non-zero key (htable forbids 0):
-//   [50:47] face (1..15, guarantees non-zero)
-//   [46:45] mode (raster / sdf)
-//   [44:33] cache_px.x (1..4095)
-//   [32:21] cache_px.y (1..4095)
-//   [20:0]  Unicode codepoint (0..0x10FFFF)
+// Hashes a glyph cache tuple into a non-zero 64-bit wyhash key (htable forbids 0).
 static inline uint64_t font_glyph_key(
         enum font_face face, enum font_mode mode,
         struct font_cache_px cache_px, uint32_t cp)
 {
-    assert(face > font_face_nil && face < fonts.ft.len);
-    assert(face < font_face_cap);
+    assert(face > font_face_nil && face < fonts.ft.faces.len);
     assert(mode <= font_mode_sdf);
     assert(cache_px.x >= 1 && cache_px.x <= font_cache_px_max);
     assert(cache_px.y >= 1 && cache_px.y <= font_cache_px_max);
     assert(cp <= 0x1FFFFFU);
 
-    return ((uint64_t) face << 47)
-         | ((uint64_t) mode << 45)
-         | ((uint64_t) cache_px.x << 33)
-         | ((uint64_t) cache_px.y << 21)
-         | (uint64_t) cp;
+    struct [[gnu::packed]]
+    {
+        uint16_t face;
+        uint16_t px_x, px_y;
+        uint8_t mode;
+        uint32_t cp;
+    } key_data = {
+        .face = (uint16_t) face,
+        .px_x = cache_px.x,
+        .px_y = cache_px.y,
+        .mode = (uint8_t) mode,
+        .cp = cp,
+    };
+
+    hash_val h = hash_value(hash_init(), key_data);
+    return h ? (uint64_t) h : 1ULL;
 }
 
 
@@ -207,6 +214,9 @@ static void fonts_ensure_ft(void)
     if (fonts.ft.init) return;
 
     ft_err(FT_Init_FreeType(&fonts.ft.lib));
+    arr_reserve(&fonts.ft.faces, font_face_len);
+    arr_resize(&fonts.ft.faces, font_face_len);
+
     for (enum font_face f = 1; f < font_face_len; ++f) {
         const struct font_asset *asset = &fonts_assets[f];
         assert(asset->data && asset->len);
@@ -216,10 +226,9 @@ static void fonts_ensure_ft(void)
             .memory_base = asset->data,
             .memory_size = (FT_Long) asset->len,
         };
-        ft_err(FT_Open_Face(fonts.ft.lib, &args, 0, &fonts.ft.faces[f]));
-        assert(FT_IS_SCALABLE(fonts.ft.faces[f]));
+        ft_err(FT_Open_Face(fonts.ft.lib, &args, 0, &fonts.ft.faces.v[f].face));
+        assert(FT_IS_SCALABLE(fonts.ft.faces.v[f].face));
     }
-    fonts.ft.len = font_face_len;
 
     fonts.atlas.shelf.x = font_atlas_pad;
     fonts.atlas.shelf.y = font_atlas_pad;
@@ -268,6 +277,8 @@ static void fonts_init(void)
 
 static void fonts_close(void)
 {
+    fonts_sys_close();
+
     if (fonts.atlas.tex && engine_has_gl())
         glDeleteTextures(1, &fonts.atlas.tex);
 
@@ -275,10 +286,11 @@ static void fonts_close(void)
     arr_free(&fonts.glyphs.list);
     arr_free(&fonts.atlas.scratch);
 
-    for (size_t f = 1; f < fonts.ft.len; ++f) {
-        if (fonts.ft.faces[f]) FT_Done_Face(fonts.ft.faces[f]);
-        mem_free(fonts.ft.owned[f]);
+    for (size_t f = 1; f < fonts.ft.faces.len; ++f) {
+        if (fonts.ft.faces.v[f].face) FT_Done_Face(fonts.ft.faces.v[f].face);
+        mem_free(fonts.ft.faces.v[f].owned);
     }
+    arr_free(&fonts.ft.faces);
     if (fonts.ft.lib) FT_Done_FreeType(fonts.ft.lib);
 
     fonts = (typeof(fonts)) {0};
@@ -287,9 +299,9 @@ static void fonts_close(void)
 static bool fonts_can_load(const char *label)
 {
     fonts_ensure_ft();
-    if (fonts.ft.len >= font_face_cap) {
-        errf("font face table full (%zu/%zu) loading '%s'",
-                fonts.ft.len, (size_t) font_face_cap, label);
+    if (fonts.ft.faces.len >= UINT16_MAX) {
+        errf("font face table full (%zu/%u) loading '%s'",
+                fonts.ft.faces.len, (unsigned) UINT16_MAX, label);
         return false;
     }
     return true;
@@ -312,10 +324,11 @@ static enum font_face fonts_register_face(
         return font_face_nil;
     }
 
-    size_t id = fonts.ft.len++;
-    fonts.ft.faces[id] = face;
-    fonts.ft.owned[id] = owned;
-    fonts.ft.px[id] = (struct font_cache_px) {0};
+    size_t id = fonts.ft.faces.len;
+    arr_push(&fonts.ft.faces, ((struct font_face_slot) {
+        .face = face,
+        .owned = owned,
+    }));
     return (enum font_face) id;
 }
 
@@ -355,10 +368,10 @@ enum font_face font_load_file(const char *path)
 
 static void fonts_set_px(enum font_face face, struct font_cache_px cache_px)
 {
-    if (fonts.ft.px[face].x == cache_px.x && fonts.ft.px[face].y == cache_px.y)
-        return;
-    ft_err(FT_Set_Pixel_Sizes(fonts.ft.faces[face], cache_px.x, cache_px.y));
-    fonts.ft.px[face] = cache_px;
+    struct font_face_slot *slot = &fonts.ft.faces.v[face];
+    if (slot->px.x == cache_px.x && slot->px.y == cache_px.y) return;
+    ft_err(FT_Set_Pixel_Sizes(slot->face, cache_px.x, cache_px.y));
+    slot->px = cache_px;
 }
 
 // Copies a FreeType grayscale bitmap into a tightly packed top-down scratch
@@ -397,14 +410,14 @@ static const struct font_glyph *fonts_glyph(struct font_spec spec, uint32_t cp)
     assert(spec.face > font_face_nil);
     assert(spec.px > 0);
     fonts_ensure_ft();
-    assert(spec.face < fonts.ft.len);
+    assert(spec.face < fonts.ft.faces.len);
 
     struct font_cache_px cache_px = fonts_cache_px(spec);
     uint64_t key = font_glyph_key(spec.face, spec.mode, cache_px, cp);
     struct htable_ret cached = htable_get(&fonts.glyphs.map, key);
     if (cached.ok) return arr_at(&fonts.glyphs.list, cached.value);
 
-    FT_Face face = fonts.ft.faces[spec.face];
+    FT_Face face = fonts.ft.faces.v[spec.face].face;
     fonts_set_px(spec.face, cache_px);
 
     FT_UInt gid = FT_Get_Char_Index(face, cp);
@@ -416,17 +429,19 @@ static const struct font_glyph *fonts_glyph(struct font_spec spec, uint32_t cp)
             key = notdef_key;
         }
     }
-    ft_err(FT_Load_Glyph(face, gid, FT_LOAD_DEFAULT));
+    FT_Int32 load_flags = (spec.mode == font_mode_sdf)
+        ? FT_LOAD_NO_HINTING : FT_LOAD_DEFAULT;
+    ft_err(FT_Load_Glyph(face, gid, load_flags));
     FT_GlyphSlot slot = face->glyph;
 
     if (spec.mode == font_mode_sdf) {
-        // Direct outline-to-SDF fails on some non-outline/composite glyphs;
-        // fall back to bitmap rasterization followed by bitmap-to-SDF (bsdf).
-        FT_Error sdf_err = FT_Render_Glyph(slot, FT_RENDER_MODE_SDF);
-        if (sdf_err) {
-            ft_err(FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL));
-            ft_err(FT_Render_Glyph(slot, FT_RENDER_MODE_SDF));
-        }
+        // Always rasterize via FT_RENDER_MODE_NORMAL first, then run FreeType's
+        // bitmap-to-SDF (bsdf) pass. FreeType's direct outline-to-SDF renderer
+        // produces interior sign inversions on overlapping TrueType/VF contours
+        // (e.g. Roboto, Adwaita, Cantarell), whereas NORMAL -> SDF preserves
+        // subpixel AA edges with zero contour-overlap artifacts.
+        ft_err(FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL));
+        ft_err(FT_Render_Glyph(slot, FT_RENDER_MODE_SDF));
     }
     else {
         ft_err(FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL));
@@ -497,7 +512,7 @@ static double fonts_kern(struct font_spec spec, uint32_t prev_gid, uint32_t gid)
 {
     if (!prev_gid || !gid) return 0.0;
 
-    FT_Face face = fonts.ft.faces[spec.face];
+    FT_Face face = fonts.ft.faces.v[spec.face].face;
     if (!FT_HAS_KERNING(face)) return 0.0;
 
     fonts_set_px(spec.face, fonts_cache_px(spec));
@@ -517,12 +532,12 @@ struct font_metrics font_metrics(struct font_spec spec)
     assert(spec.face > font_face_nil);
     assert(spec.px > 0);
     fonts_ensure_ft();
-    assert(spec.face < fonts.ft.len);
+    assert(spec.face < fonts.ft.faces.len);
 
     struct font_cache_px cache_px = fonts_cache_px(spec);
     fonts_set_px(spec.face, cache_px);
 
-    FT_Face face = fonts.ft.faces[spec.face];
+    FT_Face face = fonts.ft.faces.v[spec.face].face;
     double y_scale = spec.mode == font_mode_raster
         ? (1.0 / (double) fonts_scale().y)
         : ((double) spec.px / (double) font_sdf_px);
@@ -555,7 +570,7 @@ struct font_metrics font_metrics(struct font_spec spec)
 }
 
 // Shared pen state for UTF-8 glyph lookup, kerning, and line stepping
-// across font_measure(), font_cursor(), font_hit_test(), and render_text*().
+// across font_measure(), font_cursor*(), font_hit_test*(), and render_text().
 struct font_pen
 {
     struct font_spec spec;
@@ -575,13 +590,6 @@ static struct font_pen font_pen_init(struct font_spec spec)
         .metrics = m,
         .adv_scale = fonts_advance_scale(spec),
     };
-}
-
-static void font_pen_newline(struct font_pen *pen)
-{
-    pen->x = 0.0;
-    pen->y += pen->metrics.line_h;
-    pen->has_prev = false;
 }
 
 // Resolves the glyph for cp, applies kerning against the previous glyph onto
@@ -609,76 +617,164 @@ static void font_pen_advance(struct font_pen *pen, uint32_t cp)
     if (font_pen_step(pen, cp, &adv)) pen->x += adv;
 }
 
-struct dim font_measure(struct font_spec spec, struct str s)
+static inline double font_align_offset(
+        enum font_align align, double box_w, double line_w)
 {
-    struct font_pen pen = font_pen_init(spec);
-    if (!s.len) return make_dim(0, pen.metrics.line_h);
+    switch (align)
+    {
+    case font_align_center: { return 0.5 * (box_w - line_w); }
+    case font_align_right:  { return box_w - line_w; }
+    default:                { return 0.0; }
+    }
+}
 
-    double max_w = 0.0;
-
-    const char *it = s.str;
-    const char *end = s.str + s.len;
+static double font_line_width(
+        struct font_spec spec, double adv_scale, struct str line)
+{
+    struct font_pen pen = { .spec = spec, .adv_scale = adv_scale };
+    const char *it = line.str;
+    const char *end = line.str + line.len;
     while (it < end) {
         uint32_t cp = str_utf8_decode(&it, end);
-        if (cp == '\n') {
-            max_w = locus_max(max_w, pen.x);
-            font_pen_newline(&pen);
-            continue;
-        }
         if (!str_is_ctrl(cp)) font_pen_advance(&pen, cp);
     }
+    return pen.x;
+}
 
-    max_w = locus_max(max_w, pen.x);
-    return make_dim((unit) lround(max_w), pen.y + pen.metrics.line_h);
+static void font_box_size(
+        struct font_spec spec,
+        struct font_metrics m,
+        double adv_scale,
+        struct str s,
+        double *out_w,
+        double *out_h)
+{
+    if (!s.len) {
+        if (out_w) *out_w = 0.0;
+        if (out_h) *out_h = (double) m.line_h;
+        return;
+    }
+
+    double max_w = 0.0;
+    size_t lines = 0;
+    const char *line_start = s.str;
+    const char *end = s.str + s.len;
+
+    for (;;) {
+        const char *nl = memchr(line_start, '\n', (size_t) (end - line_start));
+        const char *line_end = nl ? nl : end;
+        double lw = font_line_width(
+                spec, adv_scale, make_str(line_start, (size_t) (line_end - line_start)));
+        max_w = locus_max(max_w, lw);
+        lines++;
+        if (!nl) break;
+        line_start = nl + 1;
+    }
+
+    if (out_w) *out_w = max_w;
+    if (out_h) *out_h = (double) ((unit) lines * m.line_h);
+}
+
+struct dim font_measure(struct font_spec spec, struct str s)
+{
+    struct font_metrics m = font_metrics(spec);
+    double w = 0.0, h = 0.0;
+    font_box_size(spec, m, fonts_advance_scale(spec), s, &w, &h);
+    return make_dim((unit) lround(w), (unit) lround(h));
+}
+
+struct pos font_cursor_aligned(
+        struct font_spec spec, struct str s, size_t byte_off, enum font_align align)
+{
+    if (!s.len) return make_pos(0, 0);
+
+    struct font_pen pen = font_pen_init(spec);
+    size_t clamped = locus_min(byte_off, s.len);
+    if (!clamped && align == font_align_left) return make_pos(0, 0);
+
+    double box_w = 0.0;
+    if (align != font_align_left && s.len)
+        font_box_size(spec, pen.metrics, pen.adv_scale, s, &box_w, nullptr);
+
+    const char *target = s.str + clamped;
+    const char *end = s.str + s.len;
+    const char *line_start = s.str;
+
+    for (;;) {
+        const char *nl = line_start < end
+            ? memchr(line_start, '\n', (size_t) (end - line_start))
+            : nullptr;
+        const char *line_end = nl ? nl : end;
+
+        if (target > line_end) {
+            pen.y += pen.metrics.line_h;
+            line_start = nl + 1;
+            continue;
+        }
+
+        if (align != font_align_left) {
+            struct str line = make_str(line_start, (size_t) (line_end - line_start));
+            pen.x = font_align_offset(align, box_w, font_line_width(spec, pen.adv_scale, line));
+        }
+
+        const char *it = line_start;
+        while (it < target) {
+            const char *next = it;
+            uint32_t cp = str_utf8_decode(&next, line_end);
+            // If byte_off lands mid-codepoint, stop before that incomplete glyph.
+            if (next > target) break;
+            it = next;
+            if (!str_is_ctrl(cp)) font_pen_advance(&pen, cp);
+        }
+        return make_pos((unit) lround(pen.x), pen.y);
+    }
 }
 
 struct pos font_cursor(struct font_spec spec, struct str s, size_t byte_off)
 {
-    struct font_pen pen = font_pen_init(spec);
-
-    size_t clamped = locus_min(byte_off, s.len);
-    if (!clamped) return make_pos(0, 0);
-
-    const char *it = s.str;
-    const char *target = s.str + clamped;
-    const char *end = s.str + s.len;
-    while (it < target) {
-        const char *next = it;
-        uint32_t cp = str_utf8_decode(&next, end);
-        // If byte_off lands mid-codepoint, stop before that incomplete glyph.
-        if (next > target) break;
-        it = next;
-        if (cp == '\n') {
-            font_pen_newline(&pen);
-            continue;
-        }
-        if (!str_is_ctrl(cp)) font_pen_advance(&pen, cp);
-    }
-
-    return make_pos((unit) lround(pen.x), pen.y);
+    return font_cursor_aligned(spec, s, byte_off, font_align_left);
 }
 
-size_t font_hit_test(struct font_spec spec, struct str s, struct pos pos)
+size_t font_hit_test_aligned(
+        struct font_spec spec, struct str s, struct pos pos, enum font_align align)
 {
     struct font_pen pen = font_pen_init(spec);
     if (!s.len || pos.y < 0) return 0;
 
     size_t target_line = (size_t) (pos.y / pen.metrics.line_h);
     size_t line = 0;
-
-    const char *it = s.str;
+    const char *line_start = s.str;
     const char *end = s.str + s.len;
-    while (line < target_line && it < end) {
-        uint32_t cp = str_utf8_decode(&it, end);
-        if (cp == '\n') line++;
-    }
-    if (line < target_line) return s.len;
-    if (pos.x <= 0) return (size_t) (it - s.str);
 
-    while (it < end) {
+    while (line < target_line) {
+        const char *nl = line_start < end
+            ? memchr(line_start, '\n', (size_t) (end - line_start))
+            : nullptr;
+        if (!nl) return s.len;
+        line_start = nl + 1;
+        line++;
+    }
+
+    const char *nl = line_start < end
+        ? memchr(line_start, '\n', (size_t) (end - line_start))
+        : nullptr;
+    const char *line_end = nl ? nl : end;
+
+    double line_x = 0.0;
+    if (align != font_align_left) {
+        double box_w = 0.0;
+        font_box_size(spec, pen.metrics, pen.adv_scale, s, &box_w, nullptr);
+        struct str line_s = make_str(line_start, (size_t) (line_end - line_start));
+        line_x = font_align_offset(align, box_w, font_line_width(spec, pen.adv_scale, line_s));
+    }
+
+    if ((double) pos.x <= line_x) return (size_t) (line_start - s.str);
+
+    pen.x = line_x;
+    const char *it = line_start;
+    while (it < line_end) {
         const char *char_start = it;
-        uint32_t cp = str_utf8_decode(&it, end);
-        if (cp == '\n') return (size_t) (char_start - s.str);
+        uint32_t cp = str_utf8_decode(&it, line_end);
         if (str_is_ctrl(cp)) continue;
 
         double adv = 0.0;
@@ -691,7 +787,12 @@ size_t font_hit_test(struct font_spec spec, struct str s, struct pos pos)
         pen.x += adv;
     }
 
-    return s.len;
+    return (size_t) (line_end - s.str);
+}
+
+size_t font_hit_test(struct font_spec spec, struct str s, struct pos pos)
+{
+    return font_hit_test_aligned(spec, s, pos, font_align_left);
 }
 
 #undef ft_err

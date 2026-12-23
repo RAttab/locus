@@ -74,9 +74,19 @@ struct render_circle_opts
     struct render_proj area;
 };
 
+struct render_tex_recolor
+{
+    struct rgba color;     // a == 0 disables red-channel replacement
+    bool has_override;     // false -> Dungeondraft defaults (0.10, 0.04, 0.00)
+    float min_redness;     // [0..1]
+    float red_tolerance;   // [0..1]
+    float min_saturation;  // [0..1]
+};
+
 struct render_tex_opts
 {
     struct rgba tint;
+    struct render_tex_recolor recolor;
     struct uv uv;
     float angle;
     struct pos pivot;
@@ -175,6 +185,8 @@ struct render_text_opts
 {
     struct rgba fg, halo;
     float halo_width, angle;
+    enum font_align align;
+    bool centered;
     enum render_blend blend;
     struct render_proj area;
 };

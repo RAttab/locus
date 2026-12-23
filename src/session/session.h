@@ -122,6 +122,7 @@ bool session_pick_begin_level_bg(map_id level_id);
 bool session_pick_begin_entities(const map_id *ids, size_t len, enum asset_kind kind);
 bool session_pick_begin_area_op(map_id op_id, enum asset_kind kind);
 bool session_pick_begin_scatter_palette(map_id op_id);
+bool session_pick_begin_stamp_set(void);
 bool session_pick_preview_asset(asset_id);
 bool session_pick_toggle_asset(asset_id);
 bool session_pick_has_asset(asset_id);
@@ -142,6 +143,12 @@ struct str session_pick_target_label(void);
 bool session_pick_can_apply(void);
 bool session_resolve_wall_end(asset_id wall_aid, struct map_asset_ref *out);
 bool session_resolve_floor_border(asset_id floor_aid, struct map_asset_ref *out);
+
+bool session_stamp_set_toggle(asset_id);
+void session_stamp_set_clear(void);
+bool session_stamp_set_has(asset_id);
+const asset_id *session_stamp_set_ids(size_t *out_len);
+void session_stamp_set_set(const asset_id *ids, size_t len);
 
 
 // -----------------------------------------------------------------------------
@@ -189,6 +196,8 @@ bool session_set_active_layer(map_id layer_id);
 [[nodiscard]] map_id session_add_path(map_id layer_id, const struct map_path *);
 [[nodiscard]] map_id session_add_wall(map_id layer_id, const struct map_wall *);
 [[nodiscard]] map_id session_add_portal(map_id layer_id, const struct map_portal *);
+[[nodiscard]] map_id session_add_object(map_id layer_id, const struct map_object *);
+[[nodiscard]] map_id session_add_text(map_id layer_id, const struct map_text *);
 
 [[nodiscard]] bool session_set_entity_curve(
         map_id id, const struct map_curve *, struct str label, uint64_t coalesce_key);
@@ -210,12 +219,45 @@ bool session_set_active_layer(map_id layer_id);
 [[nodiscard]] bool session_set_portals_props(
         const map_id *ids, size_t len, const struct map_portal *vals,
         struct str label, uint64_t coalesce_key);
+[[nodiscard]] bool session_set_objects_props(
+        const map_id *ids, size_t len, const struct map_object *vals,
+        struct str label, uint64_t coalesce_key);
+[[nodiscard]] bool session_set_texts_props(
+        const map_id *ids, size_t len, const struct map_text *vals,
+        struct str label, uint64_t coalesce_key);
+void session_sync_text_dim(map_id id, double w, double h);
 
 [[nodiscard]] bool session_move_entities(
         const map_id *ids, size_t len, double dx, double dy, uint64_t coalesce_key);
+[[nodiscard]] bool session_transform_entities(
+        const map_id *ids, size_t len, struct pt pivot,
+        double d_angle, double scale_factor,
+        struct str label, uint64_t coalesce_key);
+[[nodiscard]] bool session_reorder_entities(
+        const map_id *ids, size_t len, enum map_zorder_op);
 [[nodiscard]] bool session_set_entities_layer(
         const map_id *ids, size_t len, map_id layer_id);
+bool session_entity_is_movable_layer_item(const struct map *, map_id);
+[[nodiscard]] bool session_move_entities_to_layer_pos(
+        const map_id *ids, size_t len, map_id target_layer_id, size_t insert_ix);
 [[nodiscard]] bool session_del_entities(const map_id *ids, size_t len);
+
+
+// -----------------------------------------------------------------------------
+// groups, prefabs & clipboard
+// -----------------------------------------------------------------------------
+
+[[nodiscard]] map_id session_group_selection(struct str name, map_id parent_group_id);
+[[nodiscard]] bool session_ungroup_selection(void);
+[[nodiscard]] bool session_rename_group(map_id group_id, struct str name);
+[[nodiscard]] map_id session_stamp_prefab(
+        const struct map_bundle *, struct map_bundle_stamp_opts);
+
+[[nodiscard]] bool session_clipboard_copy(const map_id *ids, size_t len);
+[[nodiscard]] bool session_clipboard_cut(const map_id *ids, size_t len);
+[[nodiscard]] bool session_clipboard_paste(bool has_world_pos, struct pt world_pos);
+[[nodiscard]] bool session_clipboard_duplicate(const map_id *ids, size_t len);
+[[nodiscard]] bool session_clipboard_has_data(void);
 
 
 // -----------------------------------------------------------------------------

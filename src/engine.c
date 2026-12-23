@@ -40,6 +40,7 @@ static void headless_close(void);
 #include "engine/shaders.c"
 #include "engine/textures.c"
 #include "engine/fonts.c"
+#include "engine/fonts_sys.c"
 #include "engine/icons_db.c"
 #include "engine/icons.c"
 #include "engine/render.c"

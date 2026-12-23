@@ -139,6 +139,12 @@ struct ui_tree_style
     float radius;
     struct rgba bg, border;
     struct ui_row_style idle, hover, selected, selected_hover;
+    struct
+    {
+        struct { unit inset, h; struct rgba color; } line;
+        struct { unit w, h; float radius; } cap;
+        struct { struct rgba fill, border; float stroke_w; } into;
+    } drop;
 };
 
 struct ui_tile_grid_style

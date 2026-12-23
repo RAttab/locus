@@ -16,6 +16,7 @@ Hard rules (--hard):
   no_ifdef_in_func  no #ifdef/#ifndef/#if inside function/block bodies
   snake_case        struct/enum names in snake_case
   no_chrome_rgb     no hardcoded numeric make_rgba(...) in src/{chrome,panels,editor}/
+  editor_style      canvas renderers in src/editor/ use editor_st (no raw ui_st/tier/static rgba_alpha)
 
 Structural rules (default / --changed):
   struct_grouping   flat prefixed/suffixed fields that belong in nested anonymous structs
@@ -44,6 +45,7 @@ TEXT_RULES = frozenset({"tabs", "banner", "pragma_once"})
 TOKEN_RULES = frozenset({
     "unity_include", "no_raw_compiler", "no_null", "fixed_enum",
     "no_unbounded_api", "no_ifdef_in_func", "snake_case", "no_chrome_rgb",
+    "editor_style",
 })
 HARD_RULES = TEXT_RULES | TOKEN_RULES
 STRUCTURAL_RULES = frozenset({"struct_grouping", "out_params"})
@@ -80,6 +82,15 @@ UNBOUNDED_API_ALLOW = frozenset({
 
 # UI paths exempted from no_chrome_rgb (physical light presets & editor style tokens).
 CHROME_RGB_EXEMPT_PREFIXES = ("src/panels/light/", "src/editor/style.c")
+
+# Editor files permitted to define and assemble editor_st from ui_st / tier constants.
+EDITOR_STYLE_FILES = frozenset({"src/editor/style.h", "src/editor/style.c"})
+
+# Editor tier constant prefixes reserved for src/editor/style.{h,c} (editor_style).
+EDITOR_STYLE_TIER_PREFIXES = ("editor_wash_", "editor_alpha_", "editor_stroke_")
+
+# Parameter type names identifying canvas rendering functions in src/editor/ (editor_style).
+EDITOR_CANVAS_RENDER_TYPES = frozenset({"render_layer", "editor_render_ctx"})
 
 # Pure white/black RGB triples permitted in UI make_rgba() calls for alpha tints
 # and dark overlays (no_chrome_rgb).
@@ -442,7 +453,62 @@ def _check_make_rgba(ctx: FileCtx, toks: list[Tok], i: int) -> None:
         )
 
 
-def _check_id_token(ctx: FileCtx, toks: list[Tok], i: int, is_chrome_ui: bool) -> None:
+def _check_editor_rgba_alpha(ctx: FileCtx, toks: list[Tok], i: int) -> None:
+    """Flag static numeric rgba_alpha(col, alpha) in src/editor/ outside style.c."""
+    t = toks[i]
+    if i + 1 >= len(toks) or toks[i + 1].val != "(":
+        return
+    end_p = skip_balanced(toks, i + 1, "(", ")")
+    args = split_top_level(toks[i + 2 : end_p - 1])
+    if len(args) != 2 or not args[1]:
+        return
+
+    if len(args[1]) == 1 and args[1][0].kind == "num":
+        ctx.emit(
+            t.line, "editor_style",
+            "static rgba_alpha() outside src/editor/style.c (define token in editor_st)",
+            tag="scene-color",
+        )
+
+
+def _check_editor_canvas_renderers(ctx: FileCtx, toks: list[Tok]) -> None:
+    """Flag direct ui_st.* reads inside canvas render functions in src/editor/."""
+    n = len(toks)
+    depth = 0
+    i = 0
+    while i < n:
+        t = toks[i]
+        if t.kind == "sym":
+            if t.val == "{":
+                depth += 1
+            elif t.val == "}":
+                depth = max(0, depth - 1)
+            i += 1
+            continue
+
+        if depth == 0 and t.kind == "id" and t.val not in C_KEYWORDS and i + 1 < n and toks[i + 1].val == "(":
+            prev = toks[i - 1] if i > 0 else None
+            if not (prev and prev.kind == "sym" and prev.val in ("(", "[[", "::")):
+                end_p = skip_balanced(toks, i + 1, "(", ")")
+                if end_p < n and toks[end_p].kind == "sym" and toks[end_p].val == "{":
+                    param_ids = {tk.val for tk in toks[i + 2 : end_p - 1] if tk.kind == "id"}
+                    end_body = skip_balanced(toks, end_p, "{", "}")
+                    if param_ids & EDITOR_CANVAS_RENDER_TYPES:
+                        for tk in toks[end_p + 1 : end_body - 1]:
+                            if tk.kind == "id" and tk.val == "ui_st":
+                                ctx.emit(
+                                    tk.line, "editor_style",
+                                    f"direct ui_st.* in canvas renderer {t.val}() "
+                                    "(add token to editor_st in src/editor/style.{h,c})",
+                                )
+                    i = end_body
+                    continue
+        i += 1
+
+
+def _check_id_token(
+    ctx: FileCtx, toks: list[Tok], i: int, is_chrome_ui: bool, is_editor_nonstyle: bool
+) -> None:
     """Dispatch identifier-triggered style rules (outside [[...]] attributes)."""
     t = toks[i]
 
@@ -462,6 +528,15 @@ def _check_id_token(ctx: FileCtx, toks: list[Tok], i: int, is_chrome_ui: bool) -
     elif is_chrome_ui and t.val == "make_rgba":
         _check_make_rgba(ctx, toks, i)
 
+    if is_editor_nonstyle:
+        if t.val == "rgba_alpha":
+            _check_editor_rgba_alpha(ctx, toks, i)
+        elif t.val != "editor_stroke_style" and t.val.startswith(EDITOR_STYLE_TIER_PREFIXES):
+            ctx.emit(
+                t.line, "editor_style",
+                f"raw style tier constant '{t.val}' outside src/editor/style.c (define token in editor_st)",
+            )
+
 
 def check_token_rules(ctx: FileCtx, toks: list[Tok]) -> None:
     """Walk file tokens, tracking brace and C23 [[...]] attribute depth for token rules."""
@@ -470,6 +545,10 @@ def check_token_rules(ctx: FileCtx, toks: list[Tok]) -> None:
     is_chrome_ui = (
         len(parts) >= 2 and parts[0] == "src" and parts[1] in ("chrome", "panels", "editor")
         and not ctx.rel.startswith(CHROME_RGB_EXEMPT_PREFIXES)
+    )
+    is_editor_nonstyle = (
+        len(parts) >= 2 and parts[0] == "src" and parts[1] == "editor"
+        and ctx.rel not in EDITOR_STYLE_FILES
     )
 
     depth = 0
@@ -487,7 +566,10 @@ def check_token_rules(ctx: FileCtx, toks: list[Tok]) -> None:
             elif t.val == "]]":
                 attr_depth = max(0, attr_depth - 1)
         elif t.kind == "id" and attr_depth == 0:
-            _check_id_token(ctx, toks, i, is_chrome_ui)
+            _check_id_token(ctx, toks, i, is_chrome_ui, is_editor_nonstyle)
+
+    if is_editor_nonstyle:
+        _check_editor_canvas_renderers(ctx, toks)
 
 
 # -----------------------------------------------------------------------------

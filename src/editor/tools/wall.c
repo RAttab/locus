@@ -71,7 +71,8 @@ struct wall_tool
         struct ui_label limit;
         struct ui_slider scale;
         struct ui_dropdown join;
-        struct ui_checkbox flip, end_caps, closed, catmull;
+        struct ui_button flip;
+        struct ui_checkbox end_caps, closed, catmull;
         struct ui_color tint;
 
         struct
@@ -94,7 +95,7 @@ static void wall_tool_patch_struct(
     switch (field)
     {
     case wall_field_scale:         { dst->style.scale = ui_slider_value(&wt->ui.scale); break; }
-    case wall_field_flip:          { dst->style.flip = ui_checkbox_checked(&wt->ui.flip); break; }
+    case wall_field_flip:          { dst->style.flip = ui_button_checked(&wt->ui.flip); break; }
     case wall_field_join: {
         dst->style.join = (enum path_join) (ui_dropdown_selected(&wt->ui.join) - 1U);
         break;
@@ -197,7 +198,7 @@ static void wall_tool_apply_field(
 static void wall_tool_sync_widgets(struct wall_tool *wt, const struct map_wall *src)
 {
     ui_slider_set(&wt->ui.scale, locus_bound(src->style.scale, 0.1, 8.0));
-    ui_checkbox_set_checked(&wt->ui.flip, src->style.flip);
+    ui_button_set_checked(&wt->ui.flip, src->style.flip);
     (void) ui_dropdown_select(&wt->ui.join, (uint64_t) src->style.join + 1U);
     (void) ui_dropdown_select(&wt->ui.light.height, (uint64_t) src->style.light.height + 1U);
     (void) ui_dropdown_select(&wt->ui.light.mode, (uint64_t) src->style.light.mode + 1U);
@@ -284,7 +285,7 @@ static void wall_tool_panel_event(void *ctx)
         wall_tool_apply_field(wt, wall_field_scale, str_lit("Edit Wall Scale"), wall_ckey_scale);
     if (sev & ui_slider_ev_done) session_coalesce_break();
 
-    if (ui_checkbox_event(&wt->ui.flip))
+    if (ui_button_event(&wt->ui.flip))
         wall_tool_apply_field(wt, wall_field_flip, str_lit("Flip Wall"), 0);
     if (ui_dropdown_event(&wt->ui.join))
         wall_tool_apply_field(wt, wall_field_join, str_lit("Edit Wall Join"), 0);
@@ -338,7 +339,8 @@ static void wall_tool_poll_cmds(struct wall_tool *wt)
     switch (cmd)
     {
     case chrome_cmd_wall_flip: {
-        wall_tool_toggle_cb(wt, &wt->ui.flip, wall_field_flip, str_lit("Flip Wall"));
+        ui_button_set_checked(&wt->ui.flip, !ui_button_checked(&wt->ui.flip));
+        wall_tool_apply_field(wt, wall_field_flip, str_lit("Flip Wall"), 0);
         break;
     }
     case chrome_cmd_wall_end_caps: {
@@ -451,8 +453,9 @@ static void *wall_tool_init(enum session_tool)
     wt->ui.scale = ui_slider(
             .value = wt->defaults.style.scale, .min = 0.1, .max = 8.0,
             .step = 0.05, .precision = 2, .log = true, .unit = "x", .id = "scale");
-    wt->ui.flip = ui_checkbox(
-            .text = "Flip", .id = "flip",
+    wt->ui.flip = ui_button(
+            .text = "Flip", .icon = icon_flip_h,
+            .toggle = true, .id = "flip",
             .tooltip = "Flip wall texture across centerline",
             .cmd = chrome_cmd_wall_flip);
     wt->ui.join = ui_dropdown(
@@ -550,7 +553,7 @@ static void wall_tool_cancel_drag(void *ctx)
 
 static void wall_tool_set_cmds(struct wall_tool *wt, bool enabled)
 {
-    ui_widget_set_cmd(&wt->ui.flip,     enabled ? chrome_cmd_wall_flip        : ui_cmd_nil);
+    ui_widget_set_cmd(&wt->ui.flip,     enabled ? chrome_cmd_wall_flip        : chrome_cmd_select_flip_h);
     ui_widget_set_cmd(&wt->ui.end_caps, enabled ? chrome_cmd_wall_end_caps    : ui_cmd_nil);
     ui_widget_set_cmd(&wt->ui.closed,   enabled ? chrome_cmd_wall_closed      : ui_cmd_nil);
     ui_widget_set_cmd(&wt->ui.catmull,  enabled ? chrome_cmd_wall_auto_smooth : ui_cmd_nil);

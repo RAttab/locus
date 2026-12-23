@@ -1007,6 +1007,163 @@ static void t_tree_thumb_and_multi_select(void)
 }
 
 
+static void t_tree_drag_drop(void)
+{
+    ui_test_begin();
+
+    struct ui_tree tree = ui_tree(.draggable = true, .id = "drag_tree");
+    tree.w.r = make_rect(0, 0, 220, 160);
+
+    ui_tree_node n_dir = ui_tree_index(&tree);
+    strbuf_set_cstr(ui_tree_add(&tree, ui_tree_node_nil, 10), "Folder");
+    strbuf_set_cstr(ui_tree_add(&tree, n_dir, 11), "Child");
+    strbuf_set_cstr(ui_tree_add(&tree, ui_tree_node_nil, 20), "Item A");
+    strbuf_set_cstr(ui_tree_add(&tree, ui_tree_node_nil, 30), "Item B");
+    ui_tree_at(&tree, n_dir)->open = true;
+    tree.open = hset_put(tree.open, 10);
+
+    ui_tree_render(&tree);
+    render_clear();
+
+    unit row_h = tree.row_h;
+    unit vp_x = tree.w.x + tree.s->pad.w;
+    unit vp_y = tree.w.y + tree.s->pad.h;
+    unit cx = vp_x + 80;
+
+    // 1. <= 4px click preserves normal selection without emitting drop.
+    ev_inject_mouse(make_pos(cx, vp_y + 2 * row_h + row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_tree_event(&tree), 0U);
+    expect(tree.drag.pending);
+    expect(!tree.drag.active);
+    expect(ui_capture_is(&tree.w));
+
+    ev_inject_mouse(make_pos(cx + 2, vp_y + 2 * row_h + row_h / 2 + 1), true);
+    expect_eq(ui_tree_event(&tree), 0U);
+    expect(tree.drag.pending);
+    expect(!tree.drag.active);
+
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_tree_event(&tree), 20U);
+    expect_eq(ui_tree_selected(&tree), 20U);
+    expect_eq(ui_tree_clicked(&tree), 20U);
+    expect(!ui_capture_is(&tree.w));
+    struct ui_tree_drop drop = {0};
+    expect(!ui_tree_dropped(&tree, &drop));
+    ev_inject_reset();
+
+    // 2. Drag Item B (row 3) to top 25% of Item A (row 2) -> drop_before.
+    ev_inject_mouse(make_pos(cx, vp_y + 3 * row_h + row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_tree_event(&tree), 0U);
+    ev_inject_mouse(make_pos(cx, vp_y + 2 * row_h + 2), true);
+    expect_eq(ui_tree_event(&tree), 0U);
+    expect(tree.drag.active);
+    expect_eq(tree.drag.pos, ui_tree_drop_before);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_tree_event(&tree), 0U);
+    expect_eq(ui_tree_clicked(&tree), 0U);
+    expect(ui_tree_dropped(&tree, &drop));
+    expect_eq(drop.src_user, 30U);
+    expect_eq(drop.dst_user, 20U);
+    expect_eq(drop.pos, ui_tree_drop_before);
+    expect_eq(ui_tree_selected(&tree), 20U);
+    ev_inject_reset();
+
+    // Next event clears latched drop.
+    expect_eq(ui_tree_event(&tree), 0U);
+    expect(!ui_tree_dropped(&tree, &drop));
+
+    // 3. Drag Item A (row 2) to middle 50% of container Folder (row 0) -> drop_into.
+    ev_inject_mouse(make_pos(cx, vp_y + 2 * row_h + row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_tree_event(&tree);
+    ev_inject_mouse(make_pos(cx, vp_y + row_h / 2), true);
+    (void) ui_tree_event(&tree);
+    expect(tree.drag.active);
+    expect_eq(tree.drag.pos, ui_tree_drop_into);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_tree_event(&tree);
+    expect(ui_tree_dropped(&tree, &drop));
+    expect_eq(drop.src_user, 20U);
+    expect_eq(drop.dst_user, 10U);
+    expect_eq(drop.pos, ui_tree_drop_into);
+    ev_inject_reset();
+
+    // 4. Drag Item A (row 2) to bottom 25% of Item B (row 3) -> drop_after.
+    ev_inject_mouse(make_pos(cx, vp_y + 2 * row_h + row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_tree_event(&tree);
+    ev_inject_mouse(make_pos(cx, vp_y + 3 * row_h + row_h - 2), true);
+    (void) ui_tree_event(&tree);
+    expect(tree.drag.active);
+    expect_eq(tree.drag.pos, ui_tree_drop_after);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_tree_event(&tree);
+    expect(ui_tree_dropped(&tree, &drop));
+    expect_eq(drop.src_user, 20U);
+    expect_eq(drop.dst_user, 30U);
+    expect_eq(drop.pos, ui_tree_drop_after);
+    ev_inject_reset();
+
+    // 5. Escape mid-drag cancels cleanly and suppresses drop on release.
+    ev_inject_mouse(make_pos(cx, vp_y + 2 * row_h + row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_tree_event(&tree);
+    ev_inject_mouse(make_pos(cx, vp_y + 3 * row_h + row_h - 2), true);
+    (void) ui_tree_event(&tree);
+    expect(tree.drag.active);
+    ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
+    (void) ui_tree_event(&tree);
+    expect(!tree.drag.active);
+    expect(!tree.drag.pending);
+    expect(!ui_capture_is(&tree.w));
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_tree_event(&tree);
+    expect(!ui_tree_dropped(&tree, &drop));
+    ev_inject_reset();
+
+    // 6. External capture release (e.g. overlay push) resets drag cleanly instead of freezing.
+    ev_inject_mouse(make_pos(cx, vp_y + 2 * row_h + row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_tree_event(&tree);
+    ev_inject_mouse(make_pos(cx, vp_y + 3 * row_h + row_h - 2), true);
+    (void) ui_tree_event(&tree);
+    expect(tree.drag.active);
+    ui_capture_release(&tree.w);
+    (void) ui_tree_event(&tree);
+    expect(!tree.drag.active);
+    expect(!tree.drag.pending);
+    expect_eq(tree.drag.dst_node, ui_tree_node_nil);
+    ev_inject_reset();
+
+    // 7. Key navigation is ignored during active drag; mid-drag rebuild removing src cancels drag.
+    ev_inject_mouse(make_pos(cx, vp_y + 2 * row_h + row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_tree_event(&tree);
+    ev_inject_mouse(make_pos(cx, vp_y + 3 * row_h + row_h - 2), true);
+    (void) ui_tree_event(&tree);
+    expect(tree.drag.active);
+    uint64_t sel_before_key = ui_tree_selected(&tree);
+    ev_inject_key(ev_key_down, ev_state_down, ev_mods_nil);
+    expect_eq(ui_tree_event(&tree), 0U);
+    expect_eq(ui_tree_selected(&tree), sel_before_key);
+    expect(!ui_tree_activated(&tree));
+
+    ui_tree_clear(&tree);
+    strbuf_set_cstr(ui_tree_add(&tree, ui_tree_node_nil, 10U), "Folder");
+    strbuf_set_cstr(ui_tree_add(&tree, 0, 30U), "Item B");
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_tree_event(&tree);
+    expect(!tree.drag.active);
+    expect(!ui_tree_dropped(&tree, &drop));
+    ev_inject_reset();
+
+    ui_tree_free(&tree);
+    ui_test_end();
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -1020,5 +1177,6 @@ static const struct test_case tree_tests[] = {
     test_case(tree_clickable_icon),
     test_case(tree_rebuild_guard),
     test_case(tree_thumb_and_multi_select),
+    test_case(tree_drag_drop),
     test_fuzz_case(tree_fuzz),
 };

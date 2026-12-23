@@ -95,7 +95,10 @@ struct map_area_scatter_op
     struct { double min, max; } rot;   // [rad], default { 0.0, 2*M_PI }
     struct { bool h, v; } flip;        // Random H/V flip toggles
     bool contain;                      // Keep full rotated object bounds inside perimeter (default true)
+    locus_pad(3);
     struct rgba tint;                  // Default rgba_white()
+    struct rgba custom_color;          // Default {0} (disabled)
+    locus_pad(4);
     double margin;                     // Perimeter margin [cells]: >0 inset, <0 overlap/overhang, 0 flush
 };
 
@@ -352,3 +355,6 @@ void map_area_bake_wall_result_free(struct map_area_bake_wall_result *);
         struct map_area_bake_wall_result *out);
 [[nodiscard]] bool map_area_bake_path(
         const struct map_area *, const struct map_area_op *, map_path_arr *out);
+[[nodiscard]] bool map_area_bake_scatter(
+        const struct map_area *, const struct map_area_geom *,
+        const struct map_area_op *, map_object_arr *out);

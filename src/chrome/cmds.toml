@@ -44,6 +44,8 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "editor.light"  = { label = "Light",  kind = "mode", parent = "editor" }
 "editor.ruler"      = { label = "Ruler",        kind = "mode", parent = "editor" }
 "editor.curve_edit" = { label = "Edit Curve",   kind = "mode", parent = "editor" }
+"editor.group_edit" = { label = "Edit Group",   kind = "mode", parent = "editor" }
+"editor.text_edit"  = { label = "Edit Text",    kind = "mode", parent = "editor" }
 "editor.pick"       = { label = "Asset Picker", kind = "mode", parent = "editor" }
 
 [cmds.global]
@@ -68,6 +70,11 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "view.scene"        = { label = "Toggle Scene Drawer",   category = "View",     icon = "layers",    kind = "toggle", shortcut = "Y" }
 "view.history"      = { label = "Toggle History Drawer", category = "View",     icon = "history",   kind = "toggle", shortcut = "H" }
 "history.bookmark"  = { label = "Add Bookmark",          category = "History",  icon = "bookmark",  shortcut = "Ctrl+B" }
+
+"edit.copy"         = { label = "Copy Selection",        category = "Edit",     icon = "copy",      shortcut = "Ctrl+C" }
+"edit.cut"          = { label = "Cut Selection",         category = "Edit",     icon = "copy",      shortcut = "Ctrl+X" }
+"edit.paste"        = { label = "Paste",                 category = "Edit",     icon = "paste",     shortcut = "Ctrl+V" }
+"edit.duplicate"    = { label = "Duplicate Selection",   category = "Edit",     icon = "copy",      shortcut = "Ctrl+D" }
 
 "tool.select"       = { label = "Select Tool",           category = "Tools",    icon = "select",    kind = "toggle", shortcut = "V" }
 "tool.area"         = { label = "Area Tool",             category = "Tools",    icon = "polygon",   kind = "toggle", shortcut = "A" }
@@ -105,12 +112,20 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "editor.hint_zoom"     = { label = "Zoom to Cursor",         category = "Viewport", icon = "zoom_in",   kind = "hint", hint = "Ctrl+{mouse_wheel}: Zoom" }
 
 [cmds."editor.select"]
-"select.search"     = { label = "Focus Objects Search",        icon = "search", shortcut = "Ctrl+F" }
-"select.select_all" = { label = "Select All Visible",          icon = "select", shortcut = "Ctrl+A" }
-"select.delete"     = { label = "Delete Selection",            icon = "trash",  shortcut = "Delete" }
-"select.cancel"     = { label = "Clear Selection / Exit Edit", icon = "close",  shortcut = "Escape" }
+"select.search"     = { label = "Focus Items Search",        icon = "search",       shortcut = "Ctrl+F" }
+"select.select_all" = { label = "Select All Visible",          icon = "select",       shortcut = "Ctrl+A" }
+"select.delete"     = { label = "Delete Selection",            icon = "trash",        shortcut = "Delete" }
+"select.cancel"     = { label = "Clear Selection / Exit Edit", icon = "close",        shortcut = "Escape" }
+"select.group"      = { label = "Group Selection",             icon = "folder",       shortcut = "Ctrl+G" }
+"select.ungroup"    = { label = "Ungroup Selection",           icon = "folder_open",  shortcut = "Ctrl+Shift+G" }
+"select.z_forward"  = { label = "Bring Forward",               icon = "stack_forward",  shortcut = "]" }
+"select.z_backward" = { label = "Send Backward",               icon = "stack_backward", shortcut = "[" }
+"select.z_front"    = { label = "Bring to Front",              icon = "stack_front",    shortcut = "Ctrl+]" }
+"select.z_back"     = { label = "Send to Back",                icon = "stack_back",     shortcut = "Ctrl+[" }
+"select.flip_h"     = { label = "Flip Horizontal",             icon = "flip_h",         shortcut = "F" }
+"select.flip_v"     = { label = "Flip Vertical",               icon = "flip_v",         shortcut = "Shift+F" }
 "select.hint_pick"  = { label = "Select / Box Select", kind = "hint", icon = "select", hint = "{mouse_left} / {mouse_left:Drag}: Select · {key_shift}+{mouse_left}: Multi-Select" }
-"select.hint_edit"  = { label = "Edit Area / Path / Wall", kind = "hint", icon = "curve",  hint = "{mouse_left:2×}: Edit Area/Path/Wall · Del: Delete" }
+"select.hint_edit"  = { label = "Edit Area / Path / Wall", kind = "hint", icon = "curve",  hint = "{mouse_left:2×}: Edit Shape/Text/Group · Del: Delete" }
 "select.hint_move"  = { label = "Nudge / Transform",   kind = "hint", icon = "move",   hint = "{mouse_wheel}: Zoom · {key_arrows}: Nudge" }
 
 [cmds."editor.area"]
@@ -158,8 +173,11 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "portal.hint_flip"  = { label = "Adjust Portal", kind = "hint", icon = "rotate", hint = "{mouse_wheel}: Rotate/Flip · Alt+{mouse_wheel}: Scale" }
 
 [cmds."editor.object"]
-"object.hint_place" = { label = "Place Object",  kind = "hint", icon = "stamp",  hint = "{mouse_left}: Place · {mouse_left:Drag}: Rotate/Scale" }
-"object.hint_mod"   = { label = "Adjust Object", kind = "hint", icon = "rotate", hint = "{mouse_wheel}: Rotate · {key_shift}: Scale" }
+"object.flip_h"     = { label = "Flip Horizontal", kind = "toggle", icon = "flip_h", shortcut = "F" }
+"object.flip_v"     = { label = "Flip Vertical",   kind = "toggle", icon = "flip_v", shortcut = "Shift+F" }
+"object.reroll"     = { label = "Reroll Variation",                 icon = "refresh", shortcut = "R" }
+"object.hint_place" = { label = "Place Object",    kind = "hint",   icon = "stamp",  hint = "{mouse_left}: Place · {mouse_left:Drag}: Aim/Scale" }
+"object.hint_mod"   = { label = "Adjust Object",   kind = "hint",   icon = "rotate", hint = "{mouse_wheel}: Rotate · {key_shift}+{mouse_wheel}: Fine · Alt+{mouse_wheel}: Scale" }
 
 [cmds."editor.text"]
 "text.hint_place" = { label = "Place Label", kind = "hint", icon = "text",    hint = "{mouse_left}: New Label · {mouse_left:2×}: Edit" }
@@ -176,6 +194,12 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 [cmds."editor.curve_edit"]
 "curve_edit.hint_pts"   = { label = "Edit Points & Edges", kind = "hint", icon = "curve", hint = "{mouse_left:2×}: Add Point (Edge) · {mouse_left:Drag}: Move / Bend · Del: Remove Point / Bezier" }
 "curve_edit.hint_curve" = { label = "Smooth / Straighten", kind = "hint", icon = "curve", hint = "{mouse_left:2×}: Smooth (Point) · {mouse_left:2×}: Straighten (Mid) · Esc: Done" }
+
+[cmds."editor.group_edit"]
+"group_edit.hint" = { label = "Edit Group Members", kind = "hint", icon = "folder_open", hint = "{mouse_left}: Pick Member · {mouse_left:2×}: Enter Nested / Edit · Esc: Exit Group" }
+
+[cmds."editor.text_edit"]
+"text_edit.hint" = { label = "Edit Label", kind = "hint", icon = "text", hint = "{key_enter}: Newline · Ctrl+{key_enter} / Esc: Done" }
 
 [cmds."editor.pick"]
 "pick.apply"  = { label = "Apply Asset", icon = "check",  shortcut = "Return" }

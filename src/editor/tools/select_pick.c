@@ -15,23 +15,39 @@ static uint64_t select_next_ckey(void)
     return hist_ckey(session_ckey_ns_select, select_coal_seq++);
 }
 
-static void select_collect_unlocked_sel(const struct map *m, map_id_arr *out)
+static map_id select_active_group(const struct select_tool *st)
 {
-    if (!m) return;
-    size_t n = session_select_count();
-    const map_id *ids = session_select_ids();
-    for (size_t i = 0; i < n; ++i) {
-        if (editor_entity_unlocked(m, ids[i])) arr_push(out, ids[i]);
-    }
+    return st->group_stack.len ? st->group_stack.v[st->group_stack.len - 1U] : map_id_nil;
 }
 
-static void select_delete_unlocked_sel(const struct map *m)
+static void select_set_group_stack_len(struct select_tool *st, size_t len)
 {
-    if (!m || !session_select_count()) return;
-    locus_cleanup(arr_cleanup) map_id_arr unlocked = {0};
-    select_collect_unlocked_sel(m, &unlocked);
-    if (unlocked.len)
-        (void) session_del_entities(unlocked.v, unlocked.len);
+    st->group_stack.len = len;
+    chrome_workspace_set_group_edit(st->group_stack.len > 0);
+}
+
+static map_id select_resolve_pick_id(
+        const struct select_tool *st, const struct map *m, map_id raw_id)
+{
+    if (!raw_id) return map_id_nil;
+    map_id active_gid = select_active_group(st);
+
+    if (active_gid == map_id_nil) {
+        map_id top_gid = map_entity_top_group(m, raw_id);
+        if (top_gid != map_id_nil)
+            return editor_select_passes_filter(st, m, top_gid) ? top_gid : map_id_nil;
+        return editor_select_passes_filter(st, m, raw_id) ? raw_id : map_id_nil;
+    }
+
+    map_id cur = raw_id;
+    for (uint32_t step = 0; step < map_group_max_depth; ++step) {
+        map_id parent = map_entity_group_id(m, cur);
+        if (parent == active_gid)
+            return editor_select_passes_filter(st, m, cur) ? cur : map_id_nil;
+        if (parent == map_id_nil) return map_id_nil;
+        cur = parent;
+    }
+    return map_id_nil;
 }
 
 static bool select_hit_portal(
@@ -70,11 +86,8 @@ static map_id select_pick_layer_portals(
         enum map_kind kind = map_id_kind(id);
         if (kind == map_kind_portal) {
             const struct map_portal *ptl = map_portal_get_c(m, id);
-            if (ptl && editor_select_passes_filter(st, m, id) &&
-                select_hit_portal(ptl, nullptr, world, tol_w))
-            {
-                return id;
-            }
+            map_id target = ptl ? select_resolve_pick_id(st, m, id) : map_id_nil;
+            if (target && select_hit_portal(ptl, nullptr, world, tol_w)) return target;
         }
         else if (kind == map_kind_wall) {
             const struct map_wall *w = map_wall_get_c(m, id);
@@ -83,11 +96,8 @@ static map_id select_pick_layer_portals(
             map_wall_portals_collect(m, id, &anchored);
             for (size_t pi = anchored.len; pi > 0; --pi) {
                 const struct map_portal *ptl = anchored.v[pi - 1U];
-                if (editor_select_passes_filter(st, m, ptl->id) &&
-                    select_hit_portal(ptl, w, world, tol_w))
-                {
-                    return ptl->id;
-                }
+                map_id target = select_resolve_pick_id(st, m, ptl->id);
+                if (target && select_hit_portal(ptl, w, world, tol_w)) return target;
             }
         }
         else if (kind == map_kind_area_op) {
@@ -98,14 +108,13 @@ static map_id select_pick_layer_portals(
             map_host_portals_collect(m, op->id, 0, &anchored);
             for (size_t pi = anchored.len; pi > 0; --pi) {
                 const struct map_portal *ptl = anchored.v[pi - 1U];
-                if (!editor_select_passes_filter(st, m, ptl->id)) continue;
+                map_id target = select_resolve_pick_id(st, m, ptl->id);
+                if (!target) continue;
                 struct map_wall host_tmp = {0};
                 const struct map_wall *host = nullptr;
                 if (map_resolve_portal_host(m, ptl, &host_tmp, &host) &&
                     select_hit_portal(ptl, host, world, tol_w))
-                {
-                    return ptl->id;
-                }
+                    return target;
             }
         }
     }
@@ -118,37 +127,46 @@ static map_id select_pick_layer_items(
         struct pt world, double ppc, double tol_w)
 {
     double tol = editor_curve_tol(ppc);
+    bool at_root = (select_active_group(st) == map_id_nil);
+
     for (size_t ii = lyr->items.len; ii > 0; --ii) {
         map_id id = lyr->items.v[ii - 1U];
         enum map_kind kind = map_id_kind(id);
-        if (kind == map_kind_wall) {
-            if (!editor_select_passes_filter(st, m, id)) continue;
-            const struct map_wall *w = map_wall_get_c(m, id);
-            if (w && select_hit_curve_strip(
-                    &w->curve, map_wall_thickness(w), world, ppc, tol_w))
-            {
-                return id;
-            }
-        }
-        else if (kind == map_kind_path) {
-            if (!editor_select_passes_filter(st, m, id)) continue;
-            const struct map_path *p = map_path_get_c(m, id);
-            if (p && select_hit_curve_strip(&p->curve, map_path_width(p), world, ppc, tol_w))
-                return id;
-        }
-        else if (kind == map_kind_area_op) {
-            if ((st->kind_mask & select_kind_area) == 0 ||
+
+        if (kind == map_kind_area_op) {
+            if (!at_root || (st->kind_mask & select_kind_area) == 0 ||
                 !select_tree_layer_in_scope(st, lvl, lyr->id))
-            {
                 continue;
-            }
             const struct map_area *area = nullptr;
             const struct map_area_op *op = map_area_op_get_c(m, id, &area);
             if (!op || !area) continue;
             const struct map_area_geom *geom = editor_active
                 ? editor_cache_area_geom(editor_active, area, tol) : nullptr;
-            if (geom && map_area_op_contains(geom, op, world, tol_w))
-                return area->id;
+            if (geom && map_area_op_contains(geom, op, world, tol_w)) return area->id;
+            continue;
+        }
+
+        map_id target = select_resolve_pick_id(st, m, id);
+        if (!target) continue;
+
+        if (kind == map_kind_wall) {
+            const struct map_wall *w = map_wall_get_c(m, id);
+            if (w && select_hit_curve_strip(
+                    &w->curve, map_wall_thickness(w), world, ppc, tol_w))
+                return target;
+        }
+        else if (kind == map_kind_path) {
+            const struct map_path *p = map_path_get_c(m, id);
+            if (p && select_hit_curve_strip(&p->curve, map_path_width(p), world, ppc, tol_w))
+                return target;
+        }
+        else if (kind == map_kind_object) {
+            const struct map_object *obj = map_object_get_c(m, id);
+            if (obj && map_object_contains(obj, world, tol_w)) return target;
+        }
+        else if (kind == map_kind_text) {
+            const struct map_text *txt = map_text_get_c(m, id);
+            if (txt && map_text_contains(txt, world, tol_w)) return target;
         }
     }
     return map_id_nil;
@@ -163,7 +181,8 @@ static map_id select_pick_at(
 
     for (size_t li = lvl->layers.len; li > 0; --li) {
         const struct map_layer *lyr = &lvl->layers.v[li - 1U];
-        if (!lyr->visible || lyr->locked) continue;
+        if (!lyr->visible || lyr->locked || !select_tree_layer_in_scope(st, lvl, lyr->id))
+            continue;
 
         map_id hit = select_pick_layer_portals(st, m, lyr, world, tol_w);
         if (hit) return hit;
@@ -171,7 +190,9 @@ static map_id select_pick_at(
         if (hit) return hit;
     }
 
-    if ((st->kind_mask & select_kind_area) != 0 && st->layer_scope == select_layer_all) {
+    if (select_active_group(st) == map_id_nil &&
+        (st->kind_mask & select_kind_area) != 0 && st->layer_scope == select_layer_all)
+    {
         double tol = editor_curve_tol(ppc);
         for (size_t ai = lvl->areas.len; ai > 0; --ai) {
             const struct map_area *area = &lvl->areas.v[ai - 1U];
@@ -181,9 +202,7 @@ static map_id select_pick_at(
             if (!geom) continue;
             if (map_area_hit_outline(geom, world, tol_w, nullptr, nullptr) ||
                 map_area_hit_island(geom, world, nullptr))
-            {
                 return area->id;
-            }
         }
     }
     return map_id_nil;
@@ -209,9 +228,7 @@ static void select_marquee_try_add(
 {
     if (!bbox_empty(b) && bbox_intersects(b, ctx->box) &&
         htable_put(&ctx->seen, target_id, 1).ok)
-    {
         arr_push(&ctx->hits, target_id);
-    }
 }
 
 static bool select_marquee_visit(bvh_node, struct bbox, uint64_t val, void *raw)
@@ -219,25 +236,25 @@ static bool select_marquee_visit(bvh_node, struct bbox, uint64_t val, void *raw)
     struct select_marquee_ctx *ctx = raw;
     map_id id = (map_id) val;
     enum map_kind kind = map_id_kind(id);
+    if (kind == map_kind_group) return true;
 
+    bool at_root = (select_active_group(ctx->st) == map_id_nil);
     if (kind == map_kind_area_op) {
-        if ((ctx->st->kind_mask & select_kind_area) == 0) return true;
+        if (!at_root || (ctx->st->kind_mask & select_kind_area) == 0) return true;
         map_id lid = map_entity_layer_id(ctx->m, id);
         if (!editor_layer_unlocked_visible(ctx->m, lid, true) ||
             !select_tree_layer_in_scope(ctx->st, ctx->lvl, lid))
-        {
             return true;
-        }
         const struct map_area *area = nullptr;
         const struct map_area_op *op = map_area_op_get_c(ctx->m, id, &area);
         if (op && area) select_marquee_try_add(ctx, map_area_op_bounds(area, op), area->id);
         return true;
     }
 
-    if (!editor_select_passes_filter(ctx->st, ctx->m, id)) return true;
-
     if (kind == map_kind_area) {
-        if (!editor_entity_unlocked(ctx->m, id)) return true;
+        if (!at_root || !editor_select_passes_filter(ctx->st, ctx->m, id) ||
+            !editor_entity_unlocked(ctx->m, id))
+            return true;
         const struct map_area *area = map_area_get_c(ctx->m, id);
         if (!area) return true;
         if (area->ops.len > 0) {
@@ -257,10 +274,13 @@ static bool select_marquee_visit(bvh_node, struct bbox, uint64_t val, void *raw)
         return true;
     }
 
-    if (!editor_layer_unlocked_visible(ctx->m, map_entity_layer_id(ctx->m, id), true))
+    map_id lid = map_entity_layer_id(ctx->m, id);
+    if (!editor_layer_unlocked_visible(ctx->m, lid, true) ||
+        !select_tree_layer_in_scope(ctx->st, ctx->lvl, lid))
         return true;
 
-    select_marquee_try_add(ctx, select_entity_bounds(ctx->m, id), id);
+    map_id target = select_resolve_pick_id(ctx->st, ctx->m, id);
+    if (target) select_marquee_try_add(ctx, map_entity_bounds(ctx->m, id), target);
     return true;
 }
 
@@ -292,9 +312,7 @@ static void select_portal_drag_step(
             struct map_portal_pose pose = {0};
             if (map_resolve_portal_host(m, cur, &host_tmp, &host) &&
                 map_portal_pose_eval(cur, host, nullptr, &pose))
-            {
                 st->drag.portal.angle = pose.angle;
-            }
         }
         next.host.id = map_id_nil;
         next.host.ring = 0;
@@ -324,7 +342,11 @@ static void select_finish_marquee(struct select_tool *st, const struct map *m, s
     double dx = (double) mp.x - (double) st->drag.start.px.x;
     double dy = (double) mp.y - (double) st->drag.start.px.y;
     if ((dx * dx + dy * dy) <= 16.0) {
-        if (!st->drag.shift) session_select_clear();
+        if (!st->drag.shift) {
+            if (st->group_stack.len > 0)
+                select_set_group_stack_len(st, st->group_stack.len - 1U);
+            session_select_clear();
+        }
         return;
     }
 
@@ -414,26 +436,115 @@ static void select_update_drag(
 
 static void select_handle_cancel(struct select_tool *st)
 {
-    if (st->curve.mode != editor_curve_idle) {
+    if (st->drag.kind != select_drag_none || select_gizmo_dragging(st)) {
+        if (st->drag.kind == select_drag_move || st->drag.kind == select_drag_portal)
+            session_coalesce_break();
+        st->drag.kind = select_drag_none;
+        st->drag.hit_id = map_id_nil;
+        select_gizmo_cancel(st);
+    }
+    else if (st->curve.mode != editor_curve_idle) {
         if (st->curve.drag.active || st->curve.drag.pending)
             editor_curve_cancel_drag(&st->curve);
         else
             editor_curve_clear(&st->curve);
     }
-    else if (st->drag.kind != select_drag_none) {
-        if (st->drag.kind == select_drag_move || st->drag.kind == select_drag_portal)
-            session_coalesce_break();
-        st->drag.kind = select_drag_none;
-        st->drag.hit_id = map_id_nil;
+    else if (st->group_stack.len > 0) {
+        select_set_group_stack_len(st, st->group_stack.len - 1U);
+        session_select_clear();
     }
     else {
         session_select_clear();
     }
 }
 
+static void select_collect_active_group_unlocked(
+        const struct select_tool *st, const struct map *m, map_id active_gid, map_id_arr *out)
+{
+    const struct map_group *g = map_group_get_c(m, active_gid);
+    if (!g) return;
+    for (size_t i = 0; i < g->members.len; ++i) {
+        map_id mid = g->members.v[i];
+        if (editor_select_passes_filter(st, m, mid) && editor_entity_unlocked(m, mid))
+            arr_push(out, mid);
+    }
+}
+
+static void select_flip_selection(const struct map *m, bool vertical)
+{
+    size_t n = session_select_count();
+    const map_id *ids = session_select_ids();
+    if (!m || !ids || !n) return;
+
+    locus_cleanup(arr_cleanup) map_id_arr obj_ids = {0}, path_ids = {0}, wall_ids = {0}, ptl_ids = {0};
+    locus_cleanup(arr_cleanup) map_object_arr objs = {0};
+    locus_cleanup(arr_cleanup) map_path_arr paths = {0};
+    locus_cleanup(arr_cleanup) map_wall_arr walls = {0};
+    locus_cleanup(arr_cleanup) map_portal_arr ptls = {0};
+
+    for (size_t i = 0; i < n; ++i) {
+        map_id id = ids[i];
+        if (!editor_entity_unlocked(m, id)) continue;
+        enum map_kind k = map_id_kind(id);
+        if (k == map_kind_object) {
+            const struct map_object *cur = map_object_get_c(m, id);
+            if (!cur) continue;
+            struct map_object next = map_object_clone(cur);
+            if (vertical) next.flip.y = !next.flip.y;
+            else next.flip.x = !next.flip.x;
+            arr_push(&obj_ids, id);
+            arr_push(&objs, next);
+        }
+        else if (!vertical && k == map_kind_path) {
+            const struct map_path *cur = map_path_get_c(m, id);
+            if (!cur) continue;
+            struct map_path next = map_path_clone(cur);
+            next.style.flip = !next.style.flip;
+            arr_push(&path_ids, id);
+            arr_push(&paths, next);
+        }
+        else if (!vertical && k == map_kind_wall) {
+            const struct map_wall *cur = map_wall_get_c(m, id);
+            if (!cur) continue;
+            struct map_wall next = map_wall_clone(cur);
+            next.style.flip = !next.style.flip;
+            arr_push(&wall_ids, id);
+            arr_push(&walls, next);
+        }
+        else if (!vertical && k == map_kind_portal) {
+            const struct map_portal *cur = map_portal_get_c(m, id);
+            if (!cur) continue;
+            struct map_portal next = map_portal_clone(cur);
+            next.flipped = !next.flipped;
+            arr_push(&ptl_ids, id);
+            arr_push(&ptls, next);
+        }
+    }
+
+    if (obj_ids.len) {
+        (void) session_set_objects_props(
+                obj_ids.v, obj_ids.len, objs.v,
+                vertical ? str_lit("Flip Object Vertical") : str_lit("Flip Object Horizontal"), 0);
+    }
+    if (path_ids.len)
+        (void) session_set_paths_props(path_ids.v, path_ids.len, paths.v, str_lit("Flip Path"), 0);
+    if (wall_ids.len)
+        (void) session_set_walls_props(wall_ids.v, wall_ids.len, walls.v, str_lit("Flip Wall"), 0);
+    if (ptl_ids.len)
+        (void) session_set_portals_props(ptl_ids.v, ptl_ids.len, ptls.v, str_lit("Flip Portal"), 0);
+
+    for (size_t i = 0; i < objs.len; ++i) map_object_free(&objs.v[i]);
+    for (size_t i = 0; i < paths.len; ++i) map_path_free(&paths.v[i]);
+    for (size_t i = 0; i < walls.len; ++i) map_wall_free(&walls.v[i]);
+    for (size_t i = 0; i < ptls.len; ++i) map_portal_free(&ptls.v[i]);
+}
+
 static void select_poll_canvas_cmds(struct select_tool *st, const struct map *m)
 {
-    switch (ui_cmd_poll_scope(chrome_scope_editor_select))
+    ui_cmd_t cmd = ui_cmd_poll_scope(chrome_scope_editor_select);
+    if (!cmd) return;
+
+    switch (cmd)
     {
     case chrome_cmd_select_search: {
         if (chrome_slot(chrome_slot_left) != chrome_view_tool)
@@ -444,7 +555,11 @@ static void select_poll_canvas_cmds(struct select_tool *st, const struct map *m)
     case chrome_cmd_select_select_all: {
         if (ui_focus_is_text_input()) break;
         locus_cleanup(arr_cleanup) map_id_arr ids = {0};
-        select_tree_collect_filtered_unlocked(st, m, map_id_nil, str_nil(), &ids);
+        map_id active_gid = select_active_group(st);
+        if (active_gid != map_id_nil)
+            select_collect_active_group_unlocked(st, m, active_gid, &ids);
+        else
+            select_tree_collect_filtered_unlocked(st, m, map_id_nil, str_nil(), &ids);
         session_select_set(ids.v, ids.len);
         break;
     }
@@ -461,6 +576,35 @@ static void select_poll_canvas_cmds(struct select_tool *st, const struct map *m)
         select_handle_cancel(st);
         break;
     }
+    case chrome_cmd_select_group: {
+        if (ui_focus_is_text_input() || !session_select_count()) break;
+        map_id gid = session_group_selection(str_lit("Group"), select_active_group(st));
+        if (gid != map_id_nil) select_switch_tab(st, select_tab_inspector);
+        break;
+    }
+    case chrome_cmd_select_ungroup: {
+        if (ui_focus_is_text_input() || !session_select_count()) break;
+        (void) session_ungroup_selection();
+        break;
+    }
+    case chrome_cmd_select_z_forward:
+    case chrome_cmd_select_z_backward:
+    case chrome_cmd_select_z_front:
+    case chrome_cmd_select_z_back: {
+        if (ui_focus_is_text_input() || !session_select_count()) break;
+        static_assert(chrome_cmd_select_z_backward - chrome_cmd_select_z_forward == map_zorder_backward);
+        static_assert(chrome_cmd_select_z_front - chrome_cmd_select_z_forward == map_zorder_front);
+        static_assert(chrome_cmd_select_z_back - chrome_cmd_select_z_forward == map_zorder_back);
+        enum map_zorder_op op = (enum map_zorder_op) (cmd - chrome_cmd_select_z_forward);
+        (void) session_reorder_entities(session_select_ids(), session_select_count(), op);
+        break;
+    }
+    case chrome_cmd_select_flip_h:
+    case chrome_cmd_select_flip_v: {
+        if (ui_focus_is_text_input() || !session_select_count()) break;
+        select_flip_selection(m, cmd == chrome_cmd_select_flip_v);
+        break;
+    }
     default: { break; }
     }
 }
@@ -469,9 +613,7 @@ static void select_handle_nudge_keys(const struct map *m)
 {
     if (ui_focus_is_text_input() || ui_overlay_active() ||
         !editor_any_unlocked(m, session_select_ids(), session_select_count()))
-    {
         return;
-    }
 
     double step = editor_effective_snap()
         ? (1.0 / (double) locus_max(m->grid.snap.div, (uint8_t) 1))
@@ -487,6 +629,47 @@ static void select_handle_nudge_keys(const struct map *m)
     }
 }
 
+static void select_enter_double_click(
+        struct select_tool *st, const struct map *m, map_id hit, struct pt wp, double ppc)
+{
+    enum map_kind hk = map_id_kind(hit);
+    if (hk == map_kind_group) {
+        arr_push(&st->group_stack, hit);
+        chrome_workspace_set_group_edit(true);
+        session_select_clear();
+        return;
+    }
+    if (hk == map_kind_path || hk == map_kind_wall) {
+        session_select_set(&hit, 1);
+        select_switch_tab(st, select_tab_inspector);
+        (void) editor_curve_bind_entity(&st->curve, hit);
+        return;
+    }
+    if (hk == map_kind_text) {
+        session_select_set(&hit, 1);
+        select_switch_tab(st, select_tab_inspector);
+        editor_text_edit_begin(hit, false, true, wp);
+        return;
+    }
+    if (hk == map_kind_area) {
+        const struct map_area *area = map_area_get_c(m, hit);
+        const struct map_area_geom *geom = (editor_active && area)
+            ? editor_cache_area_geom(editor_active, area, editor_curve_tol(ppc)) : nullptr;
+        uint32_t ring_id = map_area_ring_nil;
+        if (geom &&
+            !map_area_hit_outline(geom, wp, locus_max(12.0 / ppc, 0.25), &ring_id, nullptr))
+        {
+            (void) map_area_hit_island(geom, wp, &ring_id);
+        }
+        if (ring_id == map_area_ring_nil && area && area->rings.len)
+            ring_id = area->rings.v[0].id;
+        session_select_set(&hit, 1);
+        select_switch_tab(st, select_tab_inspector);
+        if (ring_id != map_area_ring_nil)
+            (void) editor_curve_bind_area_ring(&st->curve, hit, ring_id);
+    }
+}
+
 static void select_canvas_click(
         struct select_tool *st, const struct map *m, struct pos mp, double ppc)
 {
@@ -498,30 +681,16 @@ static void select_canvas_click(
         map_id hit = select_pick_at(st, m, wp, ppc);
         if (st->curve.mode == editor_curve_edit) editor_curve_clear(&st->curve);
 
-        if (hit && ev->clicks >= 2) {
+        if (hit && ev->clicks >= 2 &&
+            !ev_mods_has(ev->mods, ev_mods_shift) &&
+            !ev_mods_has(ev_mods(), ev_mods_shift))
+        {
             enum map_kind hk = map_id_kind(hit);
-            if (hk == map_kind_path || hk == map_kind_wall) {
-                session_select_set(&hit, 1);
-                select_switch_tab(st, select_tab_inspector);
-                (void) editor_curve_bind_entity(&st->curve, hit);
-                return;
-            }
-            if (hk == map_kind_area) {
-                const struct map_area *area = map_area_get_c(m, hit);
-                const struct map_area_geom *geom = (editor_active && area)
-                    ? editor_cache_area_geom(editor_active, area, editor_curve_tol(ppc)) : nullptr;
-                uint32_t ring_id = map_area_ring_nil;
-                if (geom &&
-                    !map_area_hit_outline(geom, wp, locus_max(12.0 / ppc, 0.25), &ring_id, nullptr))
-                {
-                    (void) map_area_hit_island(geom, wp, &ring_id);
-                }
-                if (ring_id == map_area_ring_nil && area && area->rings.len)
-                    ring_id = area->rings.v[0].id;
-                session_select_set(&hit, 1);
-                select_switch_tab(st, select_tab_inspector);
-                if (ring_id != map_area_ring_nil)
-                    (void) editor_curve_bind_area_ring(&st->curve, hit, ring_id);
+            if (hk == map_kind_group || hk == map_kind_path ||
+                hk == map_kind_wall || hk == map_kind_area ||
+                hk == map_kind_text)
+            {
+                select_enter_double_click(st, m, hit, wp, ppc);
                 return;
             }
         }
@@ -571,6 +740,7 @@ static void select_canvas_click(
 static void select_cancel_local_drag(struct select_tool *st)
 {
     editor_curve_cancel_drag(&st->curve);
+    select_gizmo_cancel(st);
     if (st->drag.kind == select_drag_move || st->drag.kind == select_drag_portal)
         session_coalesce_break();
     st->drag.kind = select_drag_none;
@@ -595,10 +765,9 @@ static void select_tool_canvas_event(void *ctx, struct rect area)
         return;
     }
 
-    if (st->curve.mode == editor_curve_edit) {
-        if (!editor_curve_target_unlocked(m, &st->curve))
-            editor_curve_clear(&st->curve);
-    }
+    if (st->curve.mode == editor_curve_edit &&
+        !editor_curve_target_unlocked(m, &st->curve))
+        editor_curve_clear(&st->curve);
 
     if (chrome_workspace_area_inspect()) {
         bool cancel = false;
@@ -620,6 +789,9 @@ static void select_tool_canvas_event(void *ctx, struct rect area)
         if (can) { editor_curve_clear(&st->curve); return; }
         if (st->curve.drag.active || st->curve.drag.pending) return;
     }
+    else if (select_gizmo_event(st, m, area)) {
+        return;
+    }
 
     struct pos mp = ev_mouse_pos();
     double ppc = editor_px_per_cell();
@@ -628,6 +800,32 @@ static void select_tool_canvas_event(void *ctx, struct rect area)
 
     if (!ui_capture_any() && !chrome_point_occluded(mp) && rect_contains(area, mp))
         select_canvas_click(st, m, mp, ppc);
+}
+
+static void select_render_group_isolation(
+        const struct select_tool *st, const struct map *m,
+        render_layer base, struct rect area)
+{
+    map_id active_gid = select_active_group(st);
+    if (active_gid == map_id_nil || !m) return;
+
+    struct bbox gb = map_group_bounds(m, active_gid);
+    double ppc = editor_px_per_cell();
+    if (!bbox_valid(gb) || bbox_empty(gb) || !f64_is_pos(ppc)) return;
+
+    const typeof(editor_st.select.group_edit) *ge = &editor_st.select.group_edit;
+    double pad = ge->pad / ppc;
+    struct pt tl = make_pt(gb.x0 - pad, gb.y0 - pad);
+    struct pt tr = make_pt(gb.x1 + pad, gb.y0 - pad);
+    struct pt br = make_pt(gb.x1 + pad, gb.y1 + pad);
+    struct pt bl = make_pt(gb.x0 - pad, gb.y1 + pad);
+
+    render_clip_push(area);
+    editor_curve_draw_dashed(base, tl, tr, ge->frame.color, ge->frame.width, ppc);
+    editor_curve_draw_dashed(base, tr, br, ge->frame.color, ge->frame.width, ppc);
+    editor_curve_draw_dashed(base, br, bl, ge->frame.color, ge->frame.width, ppc);
+    editor_curve_draw_dashed(base, bl, tl, ge->frame.color, ge->frame.width, ppc);
+    render_clip_pop();
 }
 
 static void select_tool_canvas_render(void *ctx, render_layer base, struct rect area)
@@ -642,7 +840,12 @@ static void select_tool_canvas_render(void *ctx, render_layer base, struct rect 
         return;
     }
 
+    const struct map *m = session_map();
+    select_render_group_isolation(st, m, base, area);
+
     if (st->curve.mode == editor_curve_edit) editor_curve_render(&st->curve, base, area);
+    else select_gizmo_render(st, m, base, area);
+
     if (st->drag.kind != select_drag_marquee) return;
 
     struct pt a = st->drag.start.world, b = st->drag.cur_world;
@@ -653,11 +856,9 @@ static void select_tool_canvas_render(void *ctx, render_layer base, struct rect 
 
     const typeof(editor_st.select.marquee) *ms = &editor_st.select.marquee;
     render_clip_push(area);
-    if (mr.w > 0 && mr.h > 0) {
-        render_rect(base, mr, (struct render_rect_opts) {
-            .fill = ms->fill,
-        });
-    }
+    if (mr.w > 0 && mr.h > 0)
+        render_rect(base, mr, (struct render_rect_opts) { .fill = ms->fill });
+
     double ppc = editor_px_per_cell();
     struct pt tr = make_pt(br.x, tl.y), bl = make_pt(tl.x, br.y);
     editor_curve_draw_dashed(base + 1, tl, tr, ms->border.color, ms->border.width, ppc);

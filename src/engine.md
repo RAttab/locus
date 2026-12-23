@@ -19,13 +19,14 @@ textures, and worker threads & priority pools.
 | [`engine/events.h`](engine/events.h) / [`.c`](engine/events.c) | Per-frame 256-event consumptive input queue (`ev_key`, `ev_text`, `ev_button`, fractional `ev_scroll` with `mods`), live `ev_mods()`, pre-consumption activity latch (`ev_had_activity()`), mouse delta/DPI projection, and `ev_inject_*` synthetic event API (`ev_inject_clear()`, `ev_inject_reset()`, `ev_inject_mods()`). |
 | [`engine/shaders.c`](engine/shaders.c) | Embeds (`#embed`), compiles, and links GLSL 450 shader programs (`quad_prim`, `quad_tex`, `quad_font`, `mesh`, `light_height`, `light_mip`, `light_ao`, `light_accum`, `light_composite`, `blur`) in `shaders_init()`. |
 | [`engine/textures.c`](engine/textures.c) | Allocates premultiplied mipmapped `GL_TEXTURE_2D`s (`GL_SRGB8_ALPHA8` or `GL_RGBA8`) from `struct image` via OpenGL 4.5 DSA in `render_tex_alloc()` / `render_tex_free()`. |
-| [`engine/fonts.h`](engine/fonts.h) / [`.c`](engine/fonts.c) | FreeType face loader (`#embed` + `font_load_mem()`/`font_load_file()`), hybrid `GL_R8` raster + `FT_RENDER_MODE_SDF` shelf-packed `2048x2048` atlas, and UTF-8 measurement/cursor/hit-test API. |
+| [`engine/fonts.h`](engine/fonts.h) / [`.c`](engine/fonts.c) | FreeType face loader (`#embed` + dynamic `arr(struct font_face_slot)` via `font_load_mem()`/`font_load_file()`), hybrid `GL_R8` raster + `FT_RENDER_MODE_SDF` shelf-packed `2048x2048` atlas with 64-bit wyhash glyph keys, and alignment-aware UTF-8 measurement/cursor/hit-test API (`font_align`, `font_cursor_aligned()`, `font_hit_test_aligned()`). |
+| [`engine/fonts_sys.c`](engine/fonts_sys.c) | Lazy system font discovery (`dir_walk()` over `~/.local/share/fonts`, `~/.fonts`, `/usr/local/share/fonts`, `/usr/share/fonts`, or `font_sys_set_dirs()`), zero-FD FreeType metadata probing, deduplication/sorting (embedded IBM Plex pinned first), and on-demand `font_sys_resolve()` face loading. |
 | [`engine/icons_db.h`](engine/icons_db.h) / [`.c`](engine/icons_db.c) | Generated (`make icons`) `enum icon_id`, `enum icon_style` (`outline`/`filled`), physical bucket table (`{16, 24, 32, 48, 64}` px), tile coordinates, and `#embed "res/icons/atlas.webp"`. |
 | [`engine/icons.h`](engine/icons.h) / [`.c`](engine/icons.c) | Embedded UI icon atlas lifecycle (`icons_init()`/`icons_close()`), HiDPI bucket selection (`icon_bucket_for()`), sprite/style lookup (`icon_lookup()`, `icon_has_style()`, `icon_is_color()`), and name lookup (`icon_name()`, `icon_find()`). |
 | [`engine/render.h`](engine/render.h) / [`.c`](engine/render.c) | Pass/layer/clip/projection stacks (`render_pass_cap = 4`), blend modes (`render_blend`), and OpenGL 4.5 DSA SSBO quad + VBO/EBO mesh upload/flush. |
-| [`engine/render_prim.c`](engine/render_prim.c) | Analytic SDF quad primitives (`render_rect`, `render_line`, `render_circle`, `render_ellipse`), textured quads (`render_tex`), and DPI-scaled UI icons (`render_icon`). |
+| [`engine/render_prim.c`](engine/render_prim.c) | Analytic SDF quad primitives (`render_rect`, `render_line`, `render_circle`, `render_ellipse`), textured quads (`render_tex` with optional `render_tex_recolor`), and DPI-scaled UI icons (`render_icon`). |
 | [`engine/render_mesh.c`](engine/render_mesh.c) | Unified [`geom`](geom.md) triangle mesh staging (`render_mesh`) and immediate `render_poly` / `render_path` helpers. |
-| [`engine/render_text.c`](engine/render_text.c) | Raster pixel-snapped and rotated/haloed SDF text quad emission (`render_text`). |
+| [`engine/render_text.c`](engine/render_text.c) | Raster pixel-snapped and rotated/haloed SDF text quad emission (`render_text` with `align` & `centered` box layout). |
 | [`engine/render_target.c`](engine/render_target.c) | Nested offscreen MSAA/resolve FBOs (`render_target_fmt` + optional stencil), linear/sRGB readback (`render_target_read`), compositing (`render_target_draw`), and separable Gaussian blur (`render_target_blur`; see [`../algos/blur.html`](../algos/blur.html)). |
 | [`engine/light.h`](engine/light.h), [`light_gl.c`](engine/light_gl.c), [`light_cull.c`](engine/light_cull.c), [`light.c`](engine/light.c) | Reusable `render_light` GPU 2D lighting/shadow pipeline: padded `GL_RG16F` height buffer + `2x2 max()` mip pyramid, cached `GL_R8` contact AO, `std430` culled wall/light SSBOs, `GL_RGBA16F` HDR accumulation, and soft-shoulder `render_light_composite()`. |
 | [`engine/threads.h`](engine/threads.h) / [`.c`](engine/threads.c) | All Locus threading primitives: one-shot `worker` threads (`worker_spawn`/`join`/`free`/`cancel`) and persistent priority-queued `worker_pool` (`worker_pool_alloc`/`push`/`filter`/`poll`/`pending`/`stop`/`free`) with automatic `engine_redraw()` wakeups. |
@@ -102,25 +103,36 @@ textures, and worker threads & priority pools.
   `ev_inject_mouse()`, `ev_inject_key()`, `ev_inject_text()`,
   `ev_inject_button()`, `ev_inject_scroll()`, and `ev_inject_mods()`.
 
-### 3. Hybrid Raster & SDF Font Atlas (`fonts.h`, `fonts.c`)
+### 3. Hybrid Raster & SDF Font Atlas & System Fonts (`fonts.h`, `fonts.c`, `fonts_sys.c`)
 - Embeds (`#embed`) IBM Plex Sans Regular, Bold, and Italic `.otf` faces into
   `font_face_ui{,_bold,_italic}` and IBM Plex Mono Regular, Bold, and Italic
   `.otf` faces into `font_face_mono{,_bold,_italic}`.
-- Supports runtime loading of up to `font_face_cap` (`16`) total scalable
-  faces via `font_load_mem()` (copies caller buffer) and `font_load_file()`,
-  returning `font_face_nil` and logging via `errf` on invalid/non-scalable input
-  or capacity exhaustion.
+- Widens `enum font_face` to `uint16_t` backed by a dynamic `arr(struct
+  font_face_slot)` (up to `UINT16_MAX - 1` faces) via `font_load_mem()` (copies
+  caller buffer) and `font_load_file()`, returning `font_face_nil` and logging
+  via `errf` on invalid/non-scalable input.
 - Lazily initializes FreeType and shelf-packs glyphs into a single `2048x2048`
-  `GL_R8` atlas texture (uploaded when `engine_has_gl()` is true; skipped in
-  non-GL mock tests (`!engine_has_gl()`, e.g. `engine_test_init()`) while
-  retaining glyph metrics and atlas UVs).
+  `GL_R8` atlas texture keyed by 64-bit wyhash over `(face, px_x, px_y, mode,
+  cp)` (uploaded when `engine_has_gl()` is true; skipped in non-GL mock tests
+  while retaining glyph metrics and atlas UVs).
 - `font_mode_raster` rasterizes hinted bitmaps scaled by `engine_scale()`;
-  `font_mode_sdf` renders `FT_RENDER_MODE_SDF` at `font_sdf_px` (`48`) and
-  scales advances/quads proportionally to `spec.px`.
-- Provides `font_metrics()`, `font_measure()`, `font_cursor()`, and
-  `font_hit_test()` with multi-line support, UTF-8 decoding (invalid sequences
-  yield `U+FFFD`), and kerning against real FreeType faces in windowed,
-  headless EGL, and non-GL mock test runs.
+  `font_mode_sdf` loads unhinted outlines (`FT_LOAD_NO_HINTING`) and renders
+  `FT_RENDER_MODE_NORMAL` → `FT_RENDER_MODE_SDF` (`bsdf`) at `font_sdf_px`
+  (`48`)—avoiding overlapping-contour sign inversions—scaling advances/quads
+  proportionally to `spec.px`.
+- Provides `font_metrics()`, `font_measure()`, `font_cursor()`,
+  `font_cursor_aligned()`, `font_hit_test()`, and `font_hit_test_aligned()` with
+  `enum font_align` (`left`/`center`/`right`), multi-line support, UTF-8 decoding
+  (invalid sequences yield `U+FFFD`), and kerning against real FreeType faces in
+  windowed, headless EGL, and non-GL mock test runs.
+- `fonts_sys.c` provides zero-startup-cost lazy font discovery (`font_sys_ensure()`,
+  `font_sys_set_dirs()`, `font_sys_family_count()`, `font_sys_family_at()`,
+  `font_sys_style_at()`, `font_sys_resolve()`): seeds embedded IBM Plex Sans &
+  Mono pinned first, walks `.ttf`/`.otf` files via `dir_walk()`, probes family/style
+  metadata without keeping open FDs, deduplicates case-insensitively (embedded >
+  user > system), sorts non-embedded families and per-family styles (`Regular`,
+  `Bold`, `Italic`, `Bold Italic`, alphabetical), and lazily loads `FT_Face` on
+  `font_sys_resolve()` with `font_face_ui*` fallback when missing.
 
 ### 4. Embedded UI Icon Atlas (`icons.h`, `icons.c`, `icons_db.{h,c}`)
 - Embeds (`#embed`) a pre-packed lossless WebP atlas (`res/icons/atlas.webp`,
@@ -182,8 +194,10 @@ textures, and worker threads & priority pools.
     `GL_RGBA8` with `.linear_color`) with independent `.wrap_x`/`.wrap_y`
     (`clamp`, `repeat`, `mirror`) and filter (`linear`, `nearest`) via OpenGL
     4.5 DSA; `render_tex()` emits tinted, flippable, pivot-rotatable, optionally
-    alpha-masked (`alpha_mask`) textured quads (`uv_top_down()` for CPU uploads,
-    `uv_fbo()` for FBOs).
+    alpha-masked (`alpha_mask`) or Dungeondraft red-channel recolored
+    (`render_tex_recolor` packing target `color` in `meta.y` and thresholds in
+    `meta.w` bits `8..31` for `quad_tex.frag`) textured quads (`uv_top_down()` for
+    CPU uploads, `uv_fbo()` for FBOs).
   - `render_mesh()` streams unified [`geom`](geom.md) `struct mesh` geometry
     directly into GPU vertex/element buffers using the mesh's baked vertex UVs,
     fallback/modulating `opts.color` (`rgba_mul` when vertex colors are present),
@@ -195,7 +209,8 @@ textures, and worker threads & priority pools.
     extrude into internal `render.scratch` (freed in `render_close()`) and
     delegate to `render_mesh()`.
 - **Text (`render_text.c`)**: `render_text()` emits `quad_font` quads with
-  physical pixel-snapping for unrotated raster glyphs (`font_mode_raster`) and
+  physical pixel-snapping for unrotated raster glyphs (`font_mode_raster`),
+  multiline alignment (`align`) and centered box rotation (`centered`), and
   optional rotation and SDF halo distance (`opts.halo`, `opts.halo_width`) for
   `font_mode_sdf`.
 - **Offscreen render targets (`render_target.c`)**: `render_target_alloc()` /
@@ -248,5 +263,5 @@ textures, and worker threads & priority pools.
 - [`test/engine_test.c`](../test/engine_test.c) includes `src/engine.c` directly
   for white-box testing of static renderer/event/loop state across
   [`test/engine/`](../test/engine/) (`types`, `events`, `headless`, `icons`, `light`, `render`,
-  `textures`, `fonts`, `threads`, `window_cfg`), executed via `make test-engine`,
+  `textures`, `fonts`, `fonts_sys`, `threads`, `window_cfg`), executed via `make test-engine`,
   `make san-engine`, and `make valgrind-engine`.

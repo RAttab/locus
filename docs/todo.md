@@ -42,36 +42,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Props — Objects, Groups, Prefabs & Text
-
-- **`[design]` Objects, red-channel tinting, Prefabs & dynamic system fonts (`map`, `engine`, `assets`)**:
-  - Spec Object transforms/variation, Dungeondraft red-channel custom-color
-    recoloring (`asset_flag_colorable` + `custom_color_overrides`), in-map
-    Groups (`Ctrl+G`) and `~/.locus/prefabs/` stamped-copy Prefabs, and
-    dynamic lazy system font scanning in `engine/fonts`.
-- **`[neon]` Red-channel recoloring & `Object` (`O`) tool (`engine`, `map/object`, `editor`)**:
-  - Add optional red-channel hue-replacement shader path in `engine`, implement
-    `src/map/object.{h,c}` and `Object` tool (`Wheel`/`Shift+Wheel`/
-    `Alt+Wheel`, H/V flip, tinting, Placement Variation jitter, multi-asset
-    stamp cycling), and enable Area Scatter `Detach / Bake` into standalone
-    `map_object`s.
-- **`[neon]` Groups & cross-map Prefab library (`map/prefab`, `assets`, `panels/assets`)**:
-  - Implement `Ctrl+G`/`Ctrl+Shift+G` grouping and `~/.locus/prefabs/` save,
-    thumbnail, and stamp loading for mixed Objects/Lights/Paths/Text, exposed
-    via a `Prefabs` filter in `panels/assets` (`chrome_view_assets`).
-- **`[neon]` Dynamic system fonts & `Text` (`T`) tool (`engine/fonts`, `map/text`, `editor`)**:
-  - Grow `engine/fonts` face storage dynamically with lazy directory scanning
-    (`/usr/share/fonts`, `/usr/local/share/fonts`, `~/.local/share/fonts`,
-    `~/.fonts`), and implement `Text` authoring (world-space size, rotation,
-    alignment, color, SDF halo, optional box, non-print GM layer support).
-  - Add a visual stress-corpus capture script
-    (`test/chrome/captures/props_stress.cfg`, verified via `make visual`)
-    covering red-channel recoloring edge cases, extreme Object
-    scales/rotations/flips, grouped/prefab stamps, and rotated/multiline/haloed
-    Text at `1x` & `2x`.
-
----
-
 ## Lighting — Level Lighting, Roof Masks & Elevation Gizmo
 
 - **`[design]` Map-to-`render_light` sync, cookies & elevation gizmo (`map/light`, `engine/light`, `chrome`)**:
@@ -102,16 +72,26 @@ the stage section when empty). Tasks are tagged by execution tier (see
     IEEE-754 floats, base64 lossless WebP `R8` masks, canonical asset URIs +
     cached `(w, h)` non-destructive missing-pack placeholders, and optional
     deduplicated `(embedded-assets ...)` payload table for portable maps),
-    unifying map serialization with the `F12` debug dump in
-    [`src/chrome/debug_dump.c`](../src/chrome/debug_dump.c) so only one map
-    serializer is maintained, plus `~/.locus/locus.cfg` `(session ...)` form,
-    `~/.locus/autosave/` crash recovery, and multi-sheet print tiling.
+    unifying map and entity serialization with both the `.prefab` codec in
+    [`src/map/prefab.c`](../src/map/prefab.c) /
+    [`src/map/prefab_read.c`](../src/map/prefab_read.c) /
+    [`src/map/prefab_read_items.c`](../src/map/prefab_read_items.c) and the
+    `F12` debug dump in
+    [`src/chrome/debug_dump.c`](../src/chrome/debug_dump.c) so only one
+    canonical entity serializer/deserializer is maintained, plus
+    `~/.locus/locus.cfg` `(session ...)` form, `~/.locus/autosave/` crash
+    recovery, and multi-sheet print tiling.
 - **`[neon]` Atomic `.locus` save/load, embedded-asset fallback & missing-asset resilience (`map/io`, `chrome`)**:
   - Implement `src/map/io.{h,c}` using `utils/config` +
-    `file_write_atomic()`, loading embedded asset payloads automatically as a
-    map-scoped fallback when local packs are absent, non-destructive missing-
-    pack placeholders + Scene warnings, and cross-OS float round-trip +
-    `map_io_fuzz` tests.
+    `file_write_atomic()`, taking over and factoring out the entity S-expr
+    serialization/deserialization already implemented in
+    [`src/map/prefab.c`](../src/map/prefab.c) /
+    [`src/map/prefab_read.c`](../src/map/prefab_read.c) /
+    [`src/map/prefab_read_items.c`](../src/map/prefab_read_items.c) so `.locus`
+    maps and `.prefab` files share one entity codec, loading embedded asset
+    payloads automatically as a map-scoped fallback when local packs are absent,
+    non-destructive missing-pack placeholders + Scene warnings, and cross-OS
+    float round-trip + `map_io_fuzz` tests.
   - Hijack/replace the map and entity dump in `chrome_workspace_debug_dump()`
     ([`src/chrome/debug_dump.c`](../src/chrome/debug_dump.c)) with the `map/io`
     `.locus` serializer (retaining only transient camera/tool-draft/mesh
@@ -168,6 +148,29 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
+## Polish — First-Time User UI Critique & Ergonomics
+
+- **`[design]` Novice-user UX critique across all views, icons & workflows (`chrome`, `panels`, `editor`, `docs/visual.md`)**:
+  - Walk through every drawer, modal, toolbar, status bar, context menu, and
+    creation/editing workflow across `src/{chrome,panels,editor}/` and
+    [`src/chrome/cmds.toml`](../src/chrome/cmds.toml) from the perspective of a
+    first-time user with no prior knowledge of Locus internals.
+  - Identify confusing or jargon-heavy wording, cryptic abbreviations,
+    inconsistent terminology, ambiguous or weak icons
+    ([`res/icons/manifest.toml`](../res/icons/manifest.toml)), hidden or overly
+    complex multi-step workflows, and missing visual affordances or empty-state
+    guidance.
+  - Settle concrete copy, icon, and workflow simplification specs and expand
+    [`docs/visual.md`](visual.md) (and [`docs/chrome.md`](chrome.md) where
+    relevant) with a canonical terminology reference.
+- **`[neon]` Apply UI copy, icon & workflow simplifications (`res/icons`, `chrome`, `panels`, `editor`)**:
+  - Implement approved wording, tooltip, menu, hint, icon, and ergonomic
+    workflow fixes across `src/{chrome,panels,editor}/`, regenerate
+    `res/icons/atlas.webp` / `src/chrome/cmd_db.{h,c}`, and verify all affected
+    visual captures via `make visual`.
+
+---
+
 ## Backlog
 
 - **Icons for remaining keyboard and mouse shortcuts & hints (`res/icons`, `ui`, `chrome`)**:
@@ -183,14 +186,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 - **VTT export (`map/export`)**: Export Universal VTT (`.dd2vtt`) and
   FoundryVTT packages carrying rendered map images alongside wall occluders,
   portals, light sources, and grid metadata.
-- **Chrome copy & terminology audit (`docs/visual.md`, `chrome`, `panels`, `editor`)**:
-  Audit all user-facing UI labels, tooltips, menus, hints, placeholders, and
-  status messages across `src/{chrome,panels,editor}/` and
-  [`src/chrome/cmds.toml`](../src/chrome/cmds.toml) to replace cryptic
-  abbreviations, jargon, and inconsistent phrasing with clear, plain terms, and
-  expand the UI copy guidelines in [`docs/visual.md`](visual.md) (plus
-  [`docs/chrome.md`](chrome.md) where relevant) with a canonical terminology
-  reference to keep future chrome consistent.
 - **Code formatting guidelines (`docs/style.md`)**: Audit and expand the
   formatting rules in [`docs/style.md`](style.md) (wrapping, spacing, alignment,
   bracing, declarations, comments, and GLSL formatting) and run a consistency

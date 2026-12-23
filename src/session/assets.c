@@ -29,6 +29,7 @@ static void session_pick_clear(void)
     for (size_t i = 0; i < sess.assets.pick.palette.len; ++i)
         map_asset_ref_free(&sess.assets.pick.palette.v[i].asset);
     arr_free(&sess.assets.pick.palette);
+    arr_free(&sess.assets.pick.stamp_set);
 }
 
 static const struct str session_assets_ctx_names[session_assets_ctx_len] = {
@@ -189,4 +190,74 @@ bool session_resolve_wall_end(asset_id wall_aid, struct map_asset_ref *out)
 bool session_resolve_floor_border(asset_id floor_aid, struct map_asset_ref *out)
 {
     return session_resolve_link(floor_aid, asset_link_material, asset_kind_path, out);
+}
+
+
+// -----------------------------------------------------------------------------
+// stamp set
+// -----------------------------------------------------------------------------
+
+bool session_stamp_set_toggle(asset_id id)
+{
+    assert(sess.init);
+    if (id == asset_id_nil) return false;
+
+    for (size_t i = 0; i < sess.stamp_set.len; ++i) {
+        if (sess.stamp_set.v[i] == id) {
+            arr_erase(&sess.stamp_set, i);
+            session_emit(session_topic_assets);
+            return false;
+        }
+    }
+
+    arr_push(&sess.stamp_set, id);
+    session_emit(session_topic_assets);
+    return true;
+}
+
+void session_stamp_set_clear(void)
+{
+    assert(sess.init);
+    if (!sess.stamp_set.len) return;
+    arr_clear(&sess.stamp_set);
+    session_emit(session_topic_assets);
+}
+
+bool session_stamp_set_has(asset_id id)
+{
+    if (id == asset_id_nil) return false;
+    for (size_t i = 0; i < sess.stamp_set.len; ++i) {
+        if (sess.stamp_set.v[i] == id) return true;
+    }
+    return false;
+}
+
+const asset_id *session_stamp_set_ids(size_t *out_len)
+{
+    if (out_len) *out_len = sess.stamp_set.len;
+    return sess.stamp_set.v;
+}
+
+void session_stamp_set_set(const asset_id *ids, size_t len)
+{
+    assert(sess.init);
+    if (len && !ids) return;
+
+    locus_cleanup(htable_free) struct htable seen = {0};
+    locus_cleanup(arr_cleanup) arr(asset_id) next = {0};
+    for (size_t i = 0; i < len; ++i) {
+        asset_id id = ids[i];
+        if (id == asset_id_nil || !htable_put(&seen, id, 1).ok) continue;
+        arr_push(&next, id);
+    }
+
+    if (next.len == sess.stamp_set.len &&
+        (!next.len || memcmp(next.v, sess.stamp_set.v, next.len * sizeof(*next.v)) == 0))
+    {
+        return;
+    }
+
+    arr_clear(&sess.stamp_set);
+    arr_append(&sess.stamp_set, next.v, next.len);
+    session_emit(session_topic_assets);
 }

@@ -123,6 +123,7 @@ struct map_path map_path_clone(const struct map_path *src)
     return (struct map_path) {
         .id = src->id,
         .layer_id = src->layer_id,
+        .group_id = src->group_id,
         .spatial_node = src->spatial_node,
         .name = strbuf_clone(&src->name),
         .curve = map_curve_clone(&src->curve),
@@ -133,7 +134,8 @@ struct map_path map_path_clone(const struct map_path *src)
 bool map_path_eq(const struct map_path *a, const struct map_path *b)
 {
     assert(a && b);
-    return str_eq(strbuf_str(&a->name), strbuf_str(&b->name))
+    return a->group_id == b->group_id
+        && str_eq(strbuf_str(&a->name), strbuf_str(&b->name))
         && map_curve_eq(&a->curve, &b->curve)
         && map_path_style_eq(&a->style, &b->style);
 }

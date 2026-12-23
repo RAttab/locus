@@ -23,6 +23,7 @@
 #include "utils/mfile.h"
 #include "utils/image.h"
 #include "utils/bits.h"
+#include "utils/b64.h"
 #include "utils/htable.h"
 #include "utils/hset.h"
 #include "utils/token.h"

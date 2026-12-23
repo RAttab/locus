@@ -53,6 +53,7 @@ static void t_pck_types(void)
     pck_check_kind_case(test_loc_here(), asset_kind_wall, str_lit("wall"), str_lit("Wall"));
     pck_check_kind_case(test_loc_here(), asset_kind_portal, str_lit("portal"), str_lit("Portal"));
     pck_check_kind_case(test_loc_here(), asset_kind_light, str_lit("light"), str_lit("Light"));
+    pck_check_kind_case(test_loc_here(), asset_kind_prefab, str_lit("prefab"), str_lit("Prefab"));
     pck_check_kind_case(test_loc_here(), asset_kind_len, str_lit("?"), str_lit("?"));
 
     expect_eq(asset_kind_parse(str_lit("Floor")), asset_kind_floor);

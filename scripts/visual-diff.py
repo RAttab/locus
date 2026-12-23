@@ -35,7 +35,7 @@ from pathlib import Path
 # -----------------------------------------------------------------------------
 
 # Capture script stems also rendered at 2x HiDPI by default (--hidpi-scripts).
-DEFAULT_HIDPI_SCRIPTS = ("workspace", "curves")
+DEFAULT_HIDPI_SCRIPTS = ("workspace", "curves", "objects_stress")
 # Canonical status categories emitted in manifest.json, report.html, and stdout.
 SHOT_STATUSES = ("new", "changed", "deleted", "unchanged")
 # 8-byte PNG file header signature checked by png_dims().

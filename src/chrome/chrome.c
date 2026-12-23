@@ -340,7 +340,8 @@ void chrome_event(void)
     ui_overlay_event();
     if (ui_overlay_has_modal()) return;
 
-    (void) ui_cmd_dispatch();
+    if (!ui_scope_is_active(chrome_scope_editor_text_edit))
+        (void) ui_cmd_dispatch();
 
     chrome_event_view(chrome_view_rail);
     chrome_event_view(chrome_view_status);

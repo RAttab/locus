@@ -428,3 +428,108 @@ void map_curve_reset_seg(struct map_curve *c, uint32_t seg_ix)
     if (!c || seg_ix >= map_curve_seg_count(c)) return;
     c->segs.v[seg_ix] = (struct map_curve_seg) { .kind = map_seg_line };
 }
+
+static bool map_curve_pt_transform(
+        struct pt *p, struct pt pivot, double ca, double sa, bool rot, double scale)
+{
+    struct pt rel = pt_sub(*p, pivot);
+    if (!pt_finite(rel)) return false;
+    if (rot) rel = pt_rot(rel, ca, sa);
+    struct pt next = pt_madd(pivot, rel, scale);
+    if (!pt_finite(next)) return false;
+    *p = next;
+    return true;
+}
+
+bool map_curve_transform(
+        struct map_curve *c, struct pt pivot, double d_angle, double scale_factor)
+{
+    if (!map_curve_valid(c) || !pt_finite(pivot) ||
+        !isfinite(d_angle) || !f64_is_pos(scale_factor))
+        return false;
+    if (d_angle == 0.0 && scale_factor == 1.0) return true;
+
+    bool rot = (d_angle != 0.0);
+    double ca = rot ? cos(d_angle) : 1.0;
+    double sa = rot ? sin(d_angle) : 0.0;
+
+    locus_cleanup(map_curve_free) struct map_curve copy = map_curve_clone(c);
+    for (size_t i = 0; i < copy.pts.len; ++i) {
+        if (!map_curve_pt_transform(&copy.pts.v[i].pos, pivot, ca, sa, rot, scale_factor))
+            return false;
+        if (copy.pts.v[i].fillet > 0.0) {
+            double nf = copy.pts.v[i].fillet * scale_factor;
+            if (!isfinite(nf) || nf < 0.0) return false;
+            copy.pts.v[i].fillet = nf;
+        }
+    }
+
+    size_t seg_count = map_curve_seg_count(&copy);
+    for (size_t i = 0; i < seg_count; ++i) {
+        struct map_curve_seg *s = &copy.segs.v[i];
+        if ((s->kind == map_seg_quad || s->kind == map_seg_cubic) &&
+            !map_curve_pt_transform(&s->c1, pivot, ca, sa, rot, scale_factor))
+            return false;
+        if (s->kind == map_seg_cubic &&
+            !map_curve_pt_transform(&s->c2, pivot, ca, sa, rot, scale_factor))
+            return false;
+    }
+
+    map_curve_free(c);
+    *c = copy;
+    copy = (struct map_curve) {0};
+    return true;
+}
+
+static struct pt map_curve_flip_pt(
+        struct pt p, struct pt origin, bool flip_x, bool flip_y)
+{
+    double x = p.x;
+    if (flip_x) {
+        double dx = p.x - origin.x;
+        x = isfinite(dx) ? (origin.x - dx) : NAN;
+    }
+    double y = p.y;
+    if (flip_y) {
+        double dy = p.y - origin.y;
+        y = isfinite(dy) ? (origin.y - dy) : NAN;
+    }
+    return make_pt(x, y);
+}
+
+bool map_curve_flip(
+        struct map_curve *c, struct pt origin, bool flip_x, bool flip_y)
+{
+    if (!map_curve_valid(c) || !pt_finite(origin)) return false;
+    if (!flip_x && !flip_y) return true;
+
+    locus_cleanup(map_curve_free) struct map_curve copy = map_curve_clone(c);
+    for (size_t i = 0; i < copy.pts.len; ++i) {
+        struct pt p = map_curve_flip_pt(copy.pts.v[i].pos, origin, flip_x, flip_y);
+        if (!pt_finite(p)) return false;
+        copy.pts.v[i].pos = p;
+    }
+
+    bool flip_odd = (flip_x != flip_y);
+    size_t seg_count = map_curve_seg_count(&copy);
+    for (size_t i = 0; i < seg_count; ++i) {
+        struct map_curve_seg *s = &copy.segs.v[i];
+        if (s->kind == map_seg_bulge && flip_odd)
+            s->bulge = -s->bulge;
+        if (s->kind == map_seg_quad || s->kind == map_seg_cubic) {
+            struct pt c1 = map_curve_flip_pt(s->c1, origin, flip_x, flip_y);
+            if (!pt_finite(c1)) return false;
+            s->c1 = c1;
+        }
+        if (s->kind == map_seg_cubic) {
+            struct pt c2 = map_curve_flip_pt(s->c2, origin, flip_x, flip_y);
+            if (!pt_finite(c2)) return false;
+            s->c2 = c2;
+        }
+    }
+
+    map_curve_free(c);
+    *c = copy;
+    copy = (struct map_curve) {0};
+    return true;
+}

@@ -77,6 +77,8 @@ static void editor_release(struct editor *ed)
         if (ops && ops->free && ed->tools[i].state)
             ops->free(ed->tools[i].state);
     }
+    strbuf_free(&ed->text_edit.buf);
+    strbuf_free(&ed->text_edit.orig);
     mem_free(ed);
 }
 
@@ -95,6 +97,7 @@ static void editor_sync_active_tool(struct editor *ed)
     enum session_tool next = session_tool();
     if (ed->active_tool == next) return;
 
+    editor_text_edit_commit();
     struct editor_tool_slot *old_slot = editor_active_slot(ed);
     if (ed->tool.entered && old_slot->ops && old_slot->ops->exit)
         old_slot->ops->exit(old_slot->state);
@@ -158,6 +161,7 @@ static void editor_view_show(void *state)
 static void editor_view_hide(void *state)
 {
     struct editor *ed = state;
+    editor_text_edit_commit();
     ed->pan = (typeof(ed->pan)) {0};
     ed->ruler_drag.active = false;
     ed->short_right_click = false;
@@ -176,15 +180,20 @@ static void editor_view_sync(void *state, uint32_t dirty)
     if (dirty & session_topic_tool)
         editor_sync_active_tool(ed);
     if (dirty & session_topic_levels) {
+        editor_text_edit_commit();
         editor_cancel_drags(ed);
         editor_set_curve_edit_entity(map_id_nil);
     }
+    if (dirty & (session_topic_entities | session_topic_layers | session_topic_history))
+        editor_text_edit_cancel_if_missing();
+    if ((dirty & session_topic_pick) && session_pick_active())
+        editor_text_edit_commit();
     bool tool_closed = chrome_slot(chrome_slot_left) != chrome_view_tool;
     uint32_t fwd = session_topic_tool | session_topic_assets | session_topic_selection;
     if (tool_closed) fwd |= session_topic_levels | session_topic_layers;
     bool run_sync = (ed->active_tool != session_tool_select && (dirty & fwd))
         || (ed->active_tool == session_tool_select && tool_closed
-            && (dirty & (session_topic_levels | session_topic_layers)));
+            && (dirty & (session_topic_levels | session_topic_layers | session_topic_entities)));
     if (run_sync)
     {
         struct editor_tool_slot *slot = editor_active_slot(ed);
@@ -267,6 +276,10 @@ static void editor_init_tools(void)
         editor_tool_ops_table[session_tool_wall] = &editor_wall_tool_ops;
     if (!editor_tool_ops_table[session_tool_portal])
         editor_tool_ops_table[session_tool_portal] = &editor_portal_tool_ops;
+    if (!editor_tool_ops_table[session_tool_object])
+        editor_tool_ops_table[session_tool_object] = &editor_object_tool_ops;
+    if (!editor_tool_ops_table[session_tool_text])
+        editor_tool_ops_table[session_tool_text] = &editor_text_tool_ops;
 }
 
 void editor_register(void)
@@ -353,6 +366,19 @@ struct str editor_uri_basename(struct str uri)
     return uri;
 }
 
+struct str editor_utf8_prefix_cp(struct str s, size_t max_cps, bool *out_trunc)
+{
+    const char *it = s.str;
+    const char *end = s.str + s.len;
+    size_t n = 0;
+    while (it < end && n < max_cps) {
+        (void) str_utf8_decode(&it, end);
+        n++;
+    }
+    if (out_trunc) *out_trunc = (it < end);
+    return make_str(s.str, (size_t) (it - s.str));
+}
+
 void editor_populate_layer_dropdown(
         struct ui_dropdown *dd, const struct map_level *lvl,
         bool include_scopes, bool disable_locked)
@@ -403,6 +429,17 @@ bool editor_entity_unlocked(const struct map *m, map_id id)
                 return true;
         }
         return false;
+    }
+    if (map_id_kind(id) == map_kind_group) {
+        if (map_entity_level_id(m, id) != m->active_level || !map_group_get_c(m, id))
+            return false;
+        locus_cleanup(arr_cleanup) map_id_arr leaves = {0};
+        map_group_collect_leaves(m, id, &leaves);
+        for (size_t i = 0; i < leaves.len; ++i) {
+            if (!editor_layer_unlocked_visible(m, map_entity_layer_id(m, leaves.v[i]), false))
+                return false;
+        }
+        return true;
     }
     return editor_layer_unlocked_visible(m, map_entity_layer_id(m, id), false);
 }

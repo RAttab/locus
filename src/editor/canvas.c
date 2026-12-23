@@ -181,6 +181,50 @@ static void editor_activate_slot(uint8_t slot)
     }
 }
 
+static void editor_handle_clipboard_cmd(struct editor *ed, ui_cmd_t cmd)
+{
+    if (ui_focus_is_text_input() || editor_text_editing()) return;
+
+    if (cmd == chrome_cmd_edit_paste) {
+        if (!session_clipboard_has_data()) return;
+        editor_cancel_drags(ed);
+        bool in_canvas = false;
+        struct pt cursor = session_cursor_world(&in_canvas);
+        const struct map *m = session_map();
+        if (in_canvas && m) {
+            struct pt pos = editor_effective_snap() ? map_grid_snap(&m->grid, cursor) : cursor;
+            (void) session_clipboard_paste(true, pos);
+        }
+        else {
+            (void) session_clipboard_paste(false, make_pt(0, 0));
+        }
+        return;
+    }
+
+    size_t n = session_select_count();
+    if (!n) return;
+
+    switch (cmd)
+    {
+    case chrome_cmd_edit_copy: {
+        if (session_clipboard_copy(session_select_ids(), n))
+            chrome_log(st_info, "Copied %zu %s", n, n == 1 ? "item" : "items");
+        break;
+    }
+    case chrome_cmd_edit_cut: {
+        editor_cancel_drags(ed);
+        (void) session_clipboard_cut(session_select_ids(), n);
+        break;
+    }
+    case chrome_cmd_edit_duplicate: {
+        editor_cancel_drags(ed);
+        (void) session_clipboard_duplicate(session_select_ids(), n);
+        break;
+    }
+    default: { break; }
+    }
+}
+
 static void editor_poll_cmds(struct editor *ed)
 {
     if (ui_cmd_poll(chrome_cmd_edit_undo)) {
@@ -262,18 +306,24 @@ static void editor_poll_cmds(struct editor *ed)
     }
     case chrome_cmd_editor_toggle_coords: { session_set_coords_on_cursor(!session_coords_on_cursor()); break; }
     case chrome_cmd_editor_toggle_hi:     { session_set_highlight_active(!session_highlight_active()); break; }
+    case chrome_cmd_edit_copy:
+    case chrome_cmd_edit_cut:
+    case chrome_cmd_edit_paste:
+    case chrome_cmd_edit_duplicate:       { editor_handle_clipboard_cmd(ed, cmd); break; }
     default: { break; }
     }
 }
 
 static bool editor_space_pan_allowed(void)
 {
-    return ev_space_down() && !ui_focus_is_text_input() && !ui_overlay_active();
+    return ev_space_down() && !ui_focus_is_text_input() &&
+        !editor_text_editing() && !ui_overlay_active();
 }
 
 static void editor_consume_pan_key(void)
 {
-    if (ui_focus_is_text_input() || ui_overlay_active()) return;
+    if (ui_focus_is_text_input() || editor_text_editing() || ui_overlay_active())
+        return;
     if (chrome_point_occluded(ev_mouse_pos())) return;
 
     ev_foreach_key(ev) {
@@ -440,13 +490,33 @@ void editor_canvas_event(struct editor *ed)
     editor_sync_cursor();
 
     struct pos mp = ev_mouse_pos();
-    if (!chrome_point_occluded(mp) && rect_contains(area, mp))
-        engine_set_cursor(session_ruler() ? engine_cursor_crosshair : engine_cursor_arrow);
+    if (!chrome_point_occluded(mp) && rect_contains(area, mp)) {
+        engine_set_cursor(session_ruler()
+                ? engine_cursor_crosshair
+                : (editor_text_editing() ? engine_cursor_ibeam : engine_cursor_arrow));
+    }
 
     if (!ed->pan.active && !ed->ruler_drag.active && !session_ruler()) {
-        struct editor_tool_slot *slot = editor_active_slot(ed);
-        if (slot->ops && slot->ops->canvas.event)
-            slot->ops->canvas.event(slot->state, area);
+        if (editor_text_editing()) {
+            enum chrome_view left_v = chrome_slot(chrome_slot_left);
+            const struct ui_widget *fw = ui_focus_element();
+            bool in_text_content = fw && fw->id && strcmp(fw->id, "text_content") == 0;
+            if (session_pick_active() ||
+                (ui_focus_is_text_input() && !in_text_content) ||
+                ui_overlay_has_modal() ||
+                (left_v != chrome_view_nil && left_v != chrome_view_tool))
+            {
+                editor_text_edit_commit();
+            }
+            else if (!in_text_content) {
+                editor_text_edit_event(area);
+            }
+        }
+        else {
+            struct editor_tool_slot *slot = editor_active_slot(ed);
+            if (slot->ops && slot->ops->canvas.event)
+                slot->ops->canvas.event(slot->state, area);
+        }
     }
 
     editor_handle_wheel(area);

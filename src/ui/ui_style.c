@@ -375,6 +375,11 @@ static void ui_style_init_lists(struct ui_style *s)
         .hover = row_hover,
         .selected = row_sel,
         .selected_hover = row_sel_hover,
+        .drop = {
+            .line = { .inset = 2, .h = 2, .color = s->accent.fg },
+            .cap  = { .w = 4, .h = 3, .radius = 1.5f },
+            .into = { .fill = s->accent.bg, .border = s->accent.border, .stroke_w = 1.0f },
+        },
     };
 }
 

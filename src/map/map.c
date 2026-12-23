@@ -97,6 +97,15 @@ void map_level_free(struct map_level *lvl)
     for (size_t i = 0; i < lvl->portals.len; ++i)
         map_portal_free(&lvl->portals.v[i]);
     arr_free(&lvl->portals);
+    for (size_t i = 0; i < lvl->objects.len; ++i)
+        map_object_free(&lvl->objects.v[i]);
+    arr_free(&lvl->objects);
+    for (size_t i = 0; i < lvl->texts.len; ++i)
+        map_text_free(&lvl->texts.v[i]);
+    arr_free(&lvl->texts);
+    for (size_t i = 0; i < lvl->groups.len; ++i)
+        map_group_free(&lvl->groups.v[i]);
+    arr_free(&lvl->groups);
     for (size_t i = 0; i < lvl->areas.len; ++i)
         map_area_free(&lvl->areas.v[i]);
     arr_free(&lvl->areas);

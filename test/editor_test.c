@@ -14,6 +14,10 @@
 #include "chrome.h"
 #include "panels.h"
 #include "editor.h"
+#include "editor/text_edit.h"
+#include "editor/curve.h"
+#include "editor/palette_ui.h"
+#include "editor/render.h"
 #include "editor/internal.h"
 
 
@@ -1050,6 +1054,9 @@ static void t_editor_focus_and_space_pan(void)
 #include "editor/tools_test.c"
 #include "editor/area_render_test.c"
 #include "editor/area_tools_test.c"
+#include "editor/object_tool_test.c"
+#include "editor/select_objects_test.c"
+#include "editor/text_tool_test.c"
 
 
 // -----------------------------------------------------------------------------
@@ -1081,6 +1088,17 @@ static const struct test_case editor_tests[] = {
     test_case(editor_area_ops_border_pick_bake_and_scatter),
     test_case(editor_area_select_integration),
     test_case(editor_area_edge_cases),
+    test_case(editor_object_tool_workflow),
+    test_case(editor_area_scatter_color_and_bake),
+    test_case(editor_objects_and_text_headless_render),
+    test_case(editor_select_filters_groups_tree_and_isolation),
+    test_case(editor_select_obb_gizmo_and_zorder),
+    test_case(editor_select_tree_drag_drop),
+    test_case(editor_tab_cycle_smoke),
+    test_case(editor_clipboard_and_save_prefab),
+    test_case(editor_text_tool_inline_editing),
+    test_case(editor_text_inspector_and_select_edit),
+    test_case(editor_text_regressions),
 };
 
 int main(int argc, char **argv)

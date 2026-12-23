@@ -49,6 +49,7 @@ struct session_pick_meta
 static const struct session_pick_meta *session_pick_entity_meta(enum asset_kind kind)
 {
     static const struct session_pick_meta table[] = {
+        [asset_kind_object] = { map_kind_object, session_assets_ctx_object, "Object", "Objects" },
         [asset_kind_path]   = { map_kind_path,   session_assets_ctx_path,   "Path",   "Paths"   },
         [asset_kind_wall]   = { map_kind_wall,   session_assets_ctx_wall,   "Wall",   "Walls"   },
         [asset_kind_portal] = { map_kind_portal, session_assets_ctx_portal, "Portal", "Portals" },
@@ -215,6 +216,27 @@ bool session_pick_begin_scatter_palette(map_id op_id)
     return true;
 }
 
+bool session_pick_begin_stamp_set(void)
+{
+    assert(sess.init);
+
+    uint32_t topics = session_pick_begin_topics();
+    session_pick_clear();
+    sess.assets.pick.kind = session_pick_stamp_set;
+    sess.assets.pick.gen++;
+    sess.assets.pick.ent_kind = asset_kind_object;
+
+    if (sess.stamp_set.len) {
+        arr_reserve(&sess.assets.pick.stamp_set, sess.stamp_set.len);
+        arr_append(&sess.assets.pick.stamp_set, sess.stamp_set.v, sess.stamp_set.len);
+    }
+    strbuf_set_cstr(&sess.assets.pick.target_label, "Object \xc2\xb7 Stamp Set");
+
+    session_assign_assets_ctx(session_assets_ctx_object, asset_kind_object);
+    session_emit(topics);
+    return true;
+}
+
 
 // -----------------------------------------------------------------------------
 // preview, toggle, apply & cancel
@@ -224,7 +246,9 @@ bool session_pick_preview_asset(asset_id aid)
 {
     assert(sess.init);
     enum session_pick_kind kind = sess.assets.pick.kind;
-    if (kind == session_pick_nil || kind == session_pick_scatter_palette ||
+    if (kind == session_pick_nil ||
+        kind == session_pick_scatter_palette ||
+        kind == session_pick_stamp_set ||
         !sess.assets.db || !aid)
     {
         return false;
@@ -258,10 +282,34 @@ bool session_pick_preview_asset(asset_id aid)
     return true;
 }
 
+static bool session_pick_toggle_stamp_set(asset_id aid)
+{
+    for (size_t i = 0; i < sess.assets.pick.stamp_set.len; ++i) {
+        if (sess.assets.pick.stamp_set.v[i] == aid) {
+            arr_erase(&sess.assets.pick.stamp_set, i);
+            sess.assets.pick.gen++;
+            session_emit(session_topic_pick);
+            return true;
+        }
+    }
+    if (!sess.assets.db) return false;
+    struct assets_info info = {0};
+    if (!assets_db_info(sess.assets.db, aid, &info) || info.kind != asset_kind_object)
+        return false;
+
+    arr_push(&sess.assets.pick.stamp_set, aid);
+    sess.assets.pick.gen++;
+    session_emit(session_topic_pick);
+    return true;
+}
+
 bool session_pick_toggle_asset(asset_id aid)
 {
     assert(sess.init);
-    if (sess.assets.pick.kind != session_pick_scatter_palette || !aid)
+    if (!aid) return false;
+    if (sess.assets.pick.kind == session_pick_stamp_set)
+        return session_pick_toggle_stamp_set(aid);
+    if (sess.assets.pick.kind != session_pick_scatter_palette)
         return false;
 
     bool found = false;
@@ -299,6 +347,26 @@ void session_pick_set_level_bg_props(double scale, struct rgba tint)
     sess.assets.pick.scale = locus_bound(scale, 0.1, 8.0);
     sess.assets.pick.tint = tint;
     session_emit(session_topic_pick);
+}
+
+static bool session_pick_apply_objects(
+        const map_id_arr *ids, struct str uri, uint32_t w, uint32_t h, bool *changed)
+{
+    locus_cleanup(arr_cleanup) map_id_arr valid = {0};
+    locus_cleanup(arr_cleanup) map_object_arr vals = {0};
+    for (size_t i = 0; i < ids->len; ++i) {
+        const struct map_object *cur = map_object_get_c(sess.map, ids->v[i]);
+        if (!cur) continue;
+        struct map_object next = map_object_clone(cur);
+        map_asset_ref_set(&next.asset, uri, w, h);
+        arr_push(&valid, ids->v[i]);
+        arr_push(&vals, next);
+    }
+    bool ok = valid.len
+        && session_push_objects_props(
+                valid.v, valid.len, vals.v, str_lit("Change Object Asset"), 0, false, changed);
+    for (size_t i = 0; i < vals.len; ++i) map_object_free(&vals.v[i]);
+    return ok;
 }
 
 static bool session_pick_apply_paths(
@@ -453,10 +521,20 @@ bool session_pick_apply(void)
                 sess.assets.pick.op_id, &sess.assets.pick.palette, &changed);
         if (changed) topics |= session_topic_entities | session_topic_history;
     }
+    else if (kind == session_pick_stamp_set) {
+        session_stamp_set_set(
+                sess.assets.pick.stamp_set.v, sess.assets.pick.stamp_set.len);
+        ok = true;
+    }
     else if (sess.map) {
         struct str u = strbuf_str(&sess.assets.pick.uri);
         enum asset_kind ent_kind = sess.assets.pick.ent_kind;
-        if (ent_kind == asset_kind_path) {
+        if (ent_kind == asset_kind_object) {
+            ok = session_pick_apply_objects(
+                    &sess.assets.pick.entity_ids, u,
+                    sess.assets.pick.w, sess.assets.pick.h, &changed);
+        }
+        else if (ent_kind == asset_kind_path) {
             ok = session_pick_apply_paths(
                     &sess.assets.pick.entity_ids, u,
                     sess.assets.pick.w, sess.assets.pick.h, &changed);
@@ -533,7 +611,14 @@ bool session_picking_area_op(map_id op_id)
 
 bool session_pick_has_asset(asset_id aid)
 {
-    if (sess.assets.pick.kind != session_pick_scatter_palette || !aid) return false;
+    if (!aid) return false;
+    if (sess.assets.pick.kind == session_pick_stamp_set) {
+        for (size_t i = 0; i < sess.assets.pick.stamp_set.len; ++i) {
+            if (sess.assets.pick.stamp_set.v[i] == aid) return true;
+        }
+        return false;
+    }
+    if (sess.assets.pick.kind != session_pick_scatter_palette) return false;
     for (size_t i = 0; i < sess.assets.pick.palette.len; ++i) {
         if (session_scatter_entry_aid(&sess.assets.pick.palette.v[i]) == aid)
             return true;
@@ -631,6 +716,8 @@ struct str session_pick_target_label(void)
 bool session_pick_can_apply(void)
 {
     if (sess.assets.pick.kind == session_pick_nil) return false;
-    if (sess.assets.pick.kind == session_pick_scatter_palette) return true;
+    if (sess.assets.pick.kind == session_pick_scatter_palette ||
+        sess.assets.pick.kind == session_pick_stamp_set)
+        return true;
     return sess.assets.pick.has_asset;
 }

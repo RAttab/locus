@@ -78,8 +78,16 @@ static struct
             bool has_asset;
             struct map_asset_ref linked_asset;
             map_scatter_entry_arr palette;
+            arr(asset_id) stamp_set;
         } pick;
     } assets;
+
+    struct
+    {
+        struct map_bundle bundle;
+        map_id level_id;
+    } clipboard;
+    arr(asset_id) stamp_set;
 } sess = {0};
 
 static void session_pick_clear(void);
@@ -113,6 +121,27 @@ static bool session_entity_on_active_level(map_id id)
     if (!sess.map || !id) return false;
     if (map_entity_kind(sess.map, id) == map_kind_nil) return false;
     return map_entity_level_id(sess.map, id) == sess.map->active_level;
+}
+
+static bool session_entity_locked(map_id id)
+{
+    if (!sess.map || !id) return true;
+    enum map_kind kind = map_entity_kind(sess.map, id);
+    if (kind == map_kind_nil) return true;
+    if (kind == map_kind_area) return false;
+    if (kind == map_kind_group) {
+        locus_cleanup(arr_cleanup) map_id_arr leaves = {0};
+        map_group_collect_leaves(sess.map, id, &leaves);
+        for (size_t i = 0; i < leaves.len; ++i) {
+            const struct map_layer *l = map_layer_c(
+                    sess.map, map_entity_layer_id(sess.map, leaves.v[i]), nullptr);
+            if (!l || l->locked) return true;
+        }
+        return false;
+    }
+    const struct map_layer *l = map_layer_c(
+            sess.map, map_entity_layer_id(sess.map, id), nullptr);
+    return !l || l->locked;
 }
 
 static bool session_prune_selection_internal(void)
@@ -254,6 +283,7 @@ static void session_apply_reset_map(struct map *owned, bool emit_change)
     map_free(sess.map);
     sess.map = next_map;
     sess.hist = hist_alloc((struct hist_opts) { .root_label = str_lit("New Map") });
+    sess.clipboard.level_id = map_id_nil;
 
     uint32_t topics = session_topic_map_meta
         | session_topic_levels
@@ -318,6 +348,8 @@ void session_close(void)
     strbuf_free(&sess.assets.pick.name);
     strbuf_free(&sess.assets.pick.target_label);
     arr_free(&sess.sel);
+    map_bundle_free(&sess.clipboard.bundle);
+    arr_free(&sess.stamp_set);
     hist_free(sess.hist);
     map_free(sess.map);
     map_preset_cfg_free(&sess.presets);

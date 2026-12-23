@@ -73,7 +73,8 @@ struct portal_tool
     {
         struct chrome_asset_slot asset;
         struct ui_slider scale, angle, wall_offset;
-        struct ui_checkbox flipped, snap_to_walls;
+        struct ui_button flipped;
+        struct ui_checkbox snap_to_walls;
         struct ui_dropdown light;
 
         struct
@@ -106,7 +107,7 @@ static void portal_tool_patch_struct(
         dst->angle = editor_deg_to_rad(deg >= 360.0 ? 0.0 : deg);
         break;
     }
-    case portal_field_flipped:        { dst->flipped = ui_checkbox_checked(&ptl->ui.flipped); break; }
+    case portal_field_flipped:        { dst->flipped = ui_button_checked(&ptl->ui.flipped); break; }
     case portal_field_cut_wall:       { dst->cut.enabled = ui_checkbox_checked(&ptl->ui.cut.wall); break; }
     case portal_field_cut_scale:      { dst->cut.scale = ui_slider_value(&ptl->ui.cut.scale); break; }
     case portal_field_wall_offset:    { dst->host.offset = ui_slider_value(&ptl->ui.wall_offset); break; }
@@ -201,7 +202,7 @@ static void portal_tool_sync(void *ctx, uint32_t dirty)
     ui_slider_set(&ptl->ui.scale, locus_bound(src->scale, 0.1, 8.0));
     if (!ui_capture_is(&ptl->ui.angle.w))
         ui_slider_set(&ptl->ui.angle, editor_rad_to_deg(disp_angle, true));
-    ui_checkbox_set_checked(&ptl->ui.flipped, src->flipped);
+    ui_button_set_checked(&ptl->ui.flipped, src->flipped);
     ui_checkbox_set_checked(&ptl->ui.cut.wall, src->cut.enabled);
     ui_slider_set(&ptl->ui.cut.scale, locus_bound(src->cut.scale, 0.2, 2.0));
     ui_slider_set(&ptl->ui.wall_offset, locus_bound(src->host.offset, -2.0, 2.0));
@@ -240,7 +241,7 @@ static void portal_tool_panel_event(void *ctx)
         portal_tool_apply_field(ptl, portal_field_angle, str_lit("Edit Portal Angle"), portal_ckey_angle);
     if (aev & ui_slider_ev_done) session_coalesce_break();
 
-    if (ui_checkbox_event(&ptl->ui.flipped))
+    if (ui_button_event(&ptl->ui.flipped))
         portal_tool_apply_field(ptl, portal_field_flipped, str_lit("Flip Portal"), 0);
 
     if (ui_checkbox_event(&ptl->ui.cut.wall)) {
@@ -284,7 +285,7 @@ static void portal_tool_handle_keys(struct portal_tool *ptl)
     case chrome_cmd_portal_flip: {
         ptl->defaults.flipped = !ptl->defaults.flipped;
         ptl->preview.flipped = ptl->defaults.flipped;
-        ui_checkbox_set_checked(&ptl->ui.flipped, ptl->defaults.flipped);
+        ui_button_set_checked(&ptl->ui.flipped, ptl->defaults.flipped);
         break;
     }
     case chrome_cmd_portal_cut_wall: {
@@ -339,7 +340,7 @@ static void portal_tool_handle_wheel(struct portal_tool *ptl, bool snapped)
         else {
             ptl->defaults.flipped = !ptl->defaults.flipped;
             ptl->preview.flipped = ptl->defaults.flipped;
-            ui_checkbox_set_checked(&ptl->ui.flipped, ptl->defaults.flipped);
+            ui_button_set_checked(&ptl->ui.flipped, ptl->defaults.flipped);
         }
         ev_consume_scroll(ev);
     }
@@ -536,8 +537,9 @@ static void *portal_tool_init(enum session_tool)
                     .step = 15.0, .precision = 0, .unit = "\xc2\xb0", .id = "angle",
                     .tooltip = "Freestanding portal rotation (scroll wheel while placing)"),
             .wall_offset = ui_slider(.value = def.host.offset, .min = -2.0, .max = 2.0, .step = 0.05, .precision = 2, .unit = " g", .id = "wall_offset"),
-            .flipped = ui_checkbox(
-                    .text = "Flip", .id = "flipped",
+            .flipped = ui_button(
+                    .text = "Flip", .icon = icon_flip_h,
+                    .toggle = true, .id = "flipped",
                     .tooltip = "Flip portal orientation",
                     .cmd = chrome_cmd_portal_flip),
             .light = ui_dropdown(.items = portal_light_items, .len = array_len(portal_light_items), .selected = def.light.state + 1U, .id = "light"),
@@ -622,7 +624,7 @@ static void portal_tool_exit(void *ctx)
 
 static void portal_tool_set_cmds(struct portal_tool *ptl, bool enabled)
 {
-    ui_widget_set_cmd(&ptl->ui.flipped,       enabled ? chrome_cmd_portal_flip       : ui_cmd_nil);
+    ui_widget_set_cmd(&ptl->ui.flipped,       enabled ? chrome_cmd_portal_flip       : chrome_cmd_select_flip_h);
     ui_widget_set_cmd(&ptl->ui.cut.wall,      enabled ? chrome_cmd_portal_cut_wall   : ui_cmd_nil);
     ui_widget_set_cmd(&ptl->ui.snap_to_walls, enabled ? chrome_cmd_portal_snap_walls : ui_cmd_nil);
 }

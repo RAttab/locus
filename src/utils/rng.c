@@ -56,6 +56,11 @@ bool rng_prob(struct rng *rng, double prob)
     return rng_step(rng) <= (uint64_t) (prob * rng_max());
 }
 
+double rng_f64(struct rng *rng)
+{
+    return (double) (rng_step(rng) >> 11) * 0x1.0p-53;
+}
+
 uint64_t rng_uni(struct rng *rng, uint64_t min, uint64_t max)
 {
     assert(min < max);

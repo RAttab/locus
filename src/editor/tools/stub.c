@@ -9,38 +9,10 @@
 // -----------------------------------------------------------------------------
 
 static const char *const editor_stub_descs[session_tool_len] = {
-    [session_tool_select] =
-        "Select, move, or inspect items.\n"
-        "Drag on canvas to box-select\n"
-        "in upcoming drawing stages.",
-    [session_tool_area] =
-        "Parametric floor areas and\n"
-        "boolean unions arrive in the\n"
-        "Areas milestone.",
     [session_tool_brush] =
         "Terrain texture painting and\n"
         "blending arrive in the\n"
         "Brush milestone.",
-    [session_tool_path] =
-        "Variable-width paths and\n"
-        "curves arrive in the\n"
-        "Curves milestone.",
-    [session_tool_wall] =
-        "Wall chains and shadow\n"
-        "blockers arrive in the\n"
-        "Curves milestone.",
-    [session_tool_portal] =
-        "Doors, windows, and wall\n"
-        "openings arrive in the\n"
-        "Props milestone.",
-    [session_tool_object] =
-        "Stamp objects and prefabs\n"
-        "arrive in the Props\n"
-        "milestone.",
-    [session_tool_text] =
-        "Map annotations and labels\n"
-        "arrive in the Text\n"
-        "milestone.",
     [session_tool_light] =
         "Point and directional lights\n"
         "arrive in the Lighting\n"
@@ -81,7 +53,7 @@ static void *editor_stub_init(enum session_tool tool)
                     .variant = ui_label_mono_sm,
                     .id = "tool_shortcut"),
             .desc = ui_label(
-                    .text = editor_stub_descs[tool],
+                    .text = editor_stub_descs[tool] ? editor_stub_descs[tool] : "Tool unavailable.",
                     .variant = ui_label_muted,
                     .id = "tool_desc"),
         },

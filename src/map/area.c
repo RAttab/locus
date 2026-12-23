@@ -71,6 +71,7 @@ static struct map_area_scatter_op map_area_scatter_op_clone(const struct map_are
         .flip = src->flip,
         .contain = src->contain,
         .tint = src->tint,
+        .custom_color = src->custom_color,
         .margin = src->margin,
     };
     arr_reserve(&dst.palette, src->palette.len);
@@ -102,8 +103,8 @@ static bool map_area_scatter_op_eq(
         a->rot.min != b->rot.min || a->rot.max != b->rot.max ||
         a->flip.h != b->flip.h || a->flip.v != b->flip.v ||
         a->contain != b->contain ||
-        !rgba_eq(a->tint, b->tint) || a->margin != b->margin ||
-        a->palette.len != b->palette.len)
+        !rgba_eq(a->tint, b->tint) || !rgba_eq(a->custom_color, b->custom_color) ||
+        a->margin != b->margin || a->palette.len != b->palette.len)
         return false;
 
     for (size_t i = 0; i < a->palette.len; ++i) {
@@ -145,9 +146,12 @@ static bool map_area_scatter_op_valid(const struct map_area_scatter_op *s)
         const struct map_scatter_entry *e = &s->palette.v[i];
         if (!map_asset_ref_valid(&e->asset) || !isfinite(e->weight) || e->weight < 0.0)
             return false;
+        double min_hw = 0.5 * map_asset_natural_dim(e->asset.w, 1.0) * s->scale.min;
+        double min_hh = 0.5 * map_asset_natural_dim(e->asset.h, 1.0) * s->scale.min;
         double w = map_asset_natural_dim(e->asset.w, 1.0) * s->scale.max;
         double h = map_asset_natural_dim(e->asset.h, 1.0) * s->scale.max;
-        if (!f64_is_pos(w) || !f64_is_pos(h) || !isfinite(hypot(w, h)))
+        if (!f64_is_pos(min_hw) || !f64_is_pos(min_hh) ||
+            !f64_is_pos(w) || !f64_is_pos(h) || !isfinite(hypot(w, h)))
             return false;
     }
     return true;

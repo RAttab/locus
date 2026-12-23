@@ -33,6 +33,7 @@ struct assets_info
     struct str uri;
     struct str name;
     struct str rel_path;
+    struct str disk_path;
     struct { struct str id, name, author; } pack;
     uint32_t w, h;
     enum asset_kind kind;
@@ -77,6 +78,8 @@ uint32_t assets_db_gen(const struct assets_db *);
 // Scanning & progress
 void assets_db_scan_async(struct assets_db *);
 bool assets_db_scan_sync(struct assets_db *);
+bool assets_db_rescan_prefabs(struct assets_db *);
+bool assets_db_delete_prefab(struct assets_db *, asset_id);
 struct assets_progress assets_db_progress(const struct assets_db *);
 
 
@@ -130,6 +133,7 @@ struct str assets_db_tag_at(const struct assets_db *, size_t ix);
 // -----------------------------------------------------------------------------
 
 const struct assets_cfg *assets_db_cfg(const struct assets_db *);
+struct str assets_db_prefabs_dir(const struct assets_db *);
 struct str assets_db_find_root_by_path(const struct assets_db *, struct str path);
 bool assets_db_add_root(struct assets_db *, struct str path, enum asset_kind default_kind);
 bool assets_db_remove_root(struct assets_db *, struct str id);

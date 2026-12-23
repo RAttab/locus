@@ -29,6 +29,7 @@ struct str asset_kind_str(enum asset_kind kind)
     case asset_kind_wall:   { return str_lit("wall"); }
     case asset_kind_portal: { return str_lit("portal"); }
     case asset_kind_light:  { return str_lit("light"); }
+    case asset_kind_prefab: { return str_lit("prefab"); }
     default:                { return str_lit("?"); }
     }
 }
@@ -44,6 +45,7 @@ struct str asset_kind_label(enum asset_kind kind)
     case asset_kind_wall:   { return str_lit("Wall"); }
     case asset_kind_portal: { return str_lit("Portal"); }
     case asset_kind_light:  { return str_lit("Light"); }
+    case asset_kind_prefab: { return str_lit("Prefab"); }
     default:                { return str_lit("?"); }
     }
 }

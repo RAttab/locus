@@ -248,8 +248,15 @@ void render_ellipse(
     render_push_quad(layer, render_cmd_quad_prim, opts.blend, 0, &q);
 }
 
+static inline uint8_t render_pack_unorm8(float v)
+{
+    float c = isnan(v) ? 0.0f : locus_bound(v, 0.0f, 1.0f);
+    return (uint8_t) lroundf(c * 255.0f);
+}
+
 // Emits an unpadded textured quad (stamps, sprites, or resolved FBOs) with
-// optional tint, UV sub-rect, X/Y flip, and rotation around center or pivot.
+// optional tint, Dungeondraft red-channel recolor, UV sub-rect, X/Y flip, and
+// rotation around center or pivot.
 void render_tex(render_layer layer, uint32_t tex, struct rect dst, struct render_tex_opts opts)
 {
     assert(tex);
@@ -279,16 +286,33 @@ void render_tex(render_layer layer, uint32_t tex, struct rect dst, struct render
     if (opts.flip_x) uv.u0 = locus_xchg(&uv.u1, uv.u0);
     if (opts.flip_y) uv.v0 = locus_xchg(&uv.v1, uv.v0);
 
+    bool recolor_active = !opts.alpha_mask && opts.recolor.color.a > 0;
+    uint32_t flags = opts.alpha_mask ? 1u : 0u;
+    if (recolor_active) {
+        float min_red = opts.recolor.has_override ? opts.recolor.min_redness : 0.10f;
+        float red_tol = opts.recolor.has_override ? opts.recolor.red_tolerance : 0.04f;
+        float min_sat = opts.recolor.has_override ? opts.recolor.min_saturation : 0.00f;
+        flags |= 2u
+            | ((uint32_t) render_pack_unorm8(min_red) << 8)
+            | ((uint32_t) render_pack_unorm8(red_tol) << 16)
+            | ((uint32_t) render_pack_unorm8(min_sat) << 24);
+    }
+
     // Packing for quad_tex.frag (render_quad_tex == 0 -> unpadded in quad.vert):
     //   rect = (cx, cy, half_w, half_h)
     //   aux0 = (u0, v0, u1, v1)
     //   aux1 = (cos_a, sin_a, 0, 0)
-    //   meta = (tint_rgba, 0, render_quad_tex, tex_flags)
+    //   meta = (tint_rgba, recolor_rgba, render_quad_tex, tex_flags)
     struct gpu_quad q = {
         .rect = { (float) center.x, (float) center.y, (float) half.x, (float) half.y },
         .aux0 = { uv.u0, uv.v0, uv.u1, uv.v1 },
         .aux1 = { cos_a, sin_a, 0.0f, 0.0f },
-        .meta = { rgba_pack(tint), 0u, render_quad_tex, opts.alpha_mask ? 1u : 0u },
+        .meta = {
+            rgba_pack(tint),
+            recolor_active ? rgba_pack(opts.recolor.color) : 0u,
+            render_quad_tex,
+            flags,
+        },
     };
     render_push_quad(layer, render_cmd_quad_tex, opts.blend, (GLuint) tex, &q);
 }

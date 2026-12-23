@@ -239,6 +239,25 @@ static void t_rng_prob_rate(void)
     }
 }
 
+static void t_rng_f64(void)
+{
+    struct rng a = make_rng(12345);
+    struct rng b = make_rng(12345);
+
+    double sum = 0.0;
+    constexpr size_t samples = 100000;
+    for (size_t i = 0; i < samples; ++i) {
+        double va = rng_f64(&a);
+        double vb = rng_f64(&b);
+        expect_eq_f(va, vb, "step=%zu", i);
+        expect_ge(va, 0.0);
+        expect_lt(va, 1.0);
+        sum += va;
+    }
+
+    expect_near(sum / (double) samples, 0.5, 0.01);
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -251,4 +270,5 @@ static const struct test_case rng_tests[] = {
     test_case(rng_determinism),
     test_case(rng_bounds),
     test_case(rng_prob_rate),
+    test_case(rng_f64),
 };

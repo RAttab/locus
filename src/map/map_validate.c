@@ -17,6 +17,7 @@ struct map_validate_ctx
     struct htable seen_ids;
     struct { struct htable wall, wall_op; } hosts;
     struct htable item_layers;
+    struct htable group_by_id;
     size_t *out_ids;
 };
 
@@ -26,6 +27,7 @@ static void map_validate_ctx_free(struct map_validate_ctx *ctx)
     htable_free(&ctx->hosts.wall);
     htable_free(&ctx->hosts.wall_op);
     htable_free(&ctx->item_layers);
+    htable_free(&ctx->group_by_id);
 }
 
 static bool map_validate_entity_id(
@@ -85,6 +87,27 @@ static bool map_validate_bvh_leaf_entity(
         for (size_t i = 0; i < lvl->portals.len; ++i) {
             if (lvl->portals.v[i].id == id)
                 return lvl->portals.v[i].spatial_node == leaf;
+        }
+        return false;
+    }
+    if (kind == map_kind_object) {
+        for (size_t i = 0; i < lvl->objects.len; ++i) {
+            if (lvl->objects.v[i].id == id)
+                return lvl->objects.v[i].spatial_node == leaf;
+        }
+        return false;
+    }
+    if (kind == map_kind_text) {
+        for (size_t i = 0; i < lvl->texts.len; ++i) {
+            if (lvl->texts.v[i].id == id)
+                return lvl->texts.v[i].spatial_node == leaf;
+        }
+        return false;
+    }
+    if (kind == map_kind_group) {
+        for (size_t i = 0; i < lvl->groups.len; ++i) {
+            if (lvl->groups.v[i].id == id)
+                return lvl->groups.v[i].spatial_node == leaf;
         }
         return false;
     }
@@ -164,6 +187,97 @@ static bool map_validate_level_areas(struct map_validate_ctx *ctx)
     return true;
 }
 
+static bool map_validate_group_anc(
+        const struct map_level *lvl, const struct htable *group_by_id,
+        map_id start_group_id, map_id target_group_id)
+{
+    map_id cur = start_group_id;
+    for (uint32_t step = 0; cur != map_id_nil && step < map_group_max_depth; ++step) {
+        if (cur == target_group_id) return true;
+        struct htable_ret gr = htable_get(group_by_id, cur);
+        if (!gr.ok) return false;
+        cur = lvl->groups.v[gr.value].group_id;
+    }
+    return false;
+}
+
+static bool map_validate_member_parent(
+        const struct htable *expected_parent, map_id id, map_id actual_group_id,
+        size_t *matched)
+{
+    struct htable_ret r = htable_get(expected_parent, id);
+    if (actual_group_id == map_id_nil) return !r.ok;
+    if (!r.ok || r.value != actual_group_id) return false;
+    (*matched)++;
+    return true;
+}
+
+static bool map_validate_level_groups(struct map_validate_ctx *ctx)
+{
+    const struct map_level *lvl = ctx->lvl;
+    locus_cleanup(htable_free) struct htable expected_parent = {0};
+
+    for (size_t i = 0; i < lvl->groups.len; ++i) {
+        const struct map_group *g = &lvl->groups.v[i];
+        if (!map_validate_entity_id(ctx, g->id, map_kind_group, i))
+            return false;
+        if (!map_group_valid(g)) return false;
+        if (!bvh_valid(&lvl->spatial, g->spatial_node) ||
+            bvh_val(&lvl->spatial, g->spatial_node) != g->id)
+            return false;
+        if (!htable_put(&ctx->group_by_id, g->id, i).ok) return false;
+
+        for (size_t j = 0; j < g->members.len; ++j) {
+            if (!htable_put(&expected_parent, g->members.v[j], g->id).ok)
+                return false;
+        }
+    }
+
+    for (size_t i = 0; i < lvl->groups.len; ++i) {
+        map_id cur = lvl->groups.v[i].id;
+        uint32_t depth = 0;
+        while (cur != map_id_nil) {
+            if (++depth > map_group_max_depth) return false;
+            struct htable_ret gr = htable_get(&ctx->group_by_id, cur);
+            if (!gr.ok) return false;
+            cur = lvl->groups.v[gr.value].group_id;
+        }
+    }
+
+    size_t matched = 0;
+    for (size_t i = 0; i < lvl->paths.len; ++i) {
+        if (!map_validate_member_parent(
+                &expected_parent, lvl->paths.v[i].id, lvl->paths.v[i].group_id, &matched))
+            return false;
+    }
+    for (size_t i = 0; i < lvl->walls.len; ++i) {
+        if (!map_validate_member_parent(
+                &expected_parent, lvl->walls.v[i].id, lvl->walls.v[i].group_id, &matched))
+            return false;
+    }
+    for (size_t i = 0; i < lvl->portals.len; ++i) {
+        if (!map_validate_member_parent(
+                &expected_parent, lvl->portals.v[i].id, lvl->portals.v[i].group_id, &matched))
+            return false;
+    }
+    for (size_t i = 0; i < lvl->objects.len; ++i) {
+        if (!map_validate_member_parent(
+                &expected_parent, lvl->objects.v[i].id, lvl->objects.v[i].group_id, &matched))
+            return false;
+    }
+    for (size_t i = 0; i < lvl->texts.len; ++i) {
+        if (!map_validate_member_parent(
+                &expected_parent, lvl->texts.v[i].id, lvl->texts.v[i].group_id, &matched))
+            return false;
+    }
+    for (size_t i = 0; i < lvl->groups.len; ++i) {
+        if (!map_validate_member_parent(
+                &expected_parent, lvl->groups.v[i].id, lvl->groups.v[i].group_id, &matched))
+            return false;
+    }
+    return matched == expected_parent.len;
+}
+
 static bool map_validate_level_portals(struct map_validate_ctx *ctx)
 {
     const struct map_level *lvl = ctx->lvl;
@@ -190,8 +304,17 @@ static bool map_validate_level_portals(struct map_validate_ctx *ctx)
             const struct map_wall *host = &lvl->walls.v[wr.value];
             if (ptl->layer_id != host->layer_id) return false;
             if (ptl->host.seg.ix >= map_curve_seg_count(&host->curve)) return false;
+            if (ptl->group_id != map_id_nil) {
+                if (host->group_id == map_id_nil) return false;
+                bool ok = map_validate_group_anc(
+                              lvl, &ctx->group_by_id, host->group_id, ptl->group_id) ||
+                          map_validate_group_anc(
+                              lvl, &ctx->group_by_id, ptl->group_id, host->group_id);
+                if (!ok) return false;
+            }
         }
         else if (hk == map_kind_area_op) {
+            if (ptl->group_id != map_id_nil) return false;
             struct htable_ret wr = htable_get(&ctx->hosts.wall_op, ptl->host.id);
             if (!wr.ok) return false;
             size_t area_ix = (size_t) u64_top(wr.value);
@@ -214,7 +337,9 @@ static bool map_validate_level_entities(
         const struct map *m, const struct map_level *lvl,
         size_t lvl_ix, bool check_index, size_t *out_ids)
 {
-    if (!lvl->paths.len && !lvl->walls.len && !lvl->portals.len && !lvl->areas.len) {
+    if (!lvl->paths.len && !lvl->walls.len && !lvl->portals.len &&
+        !lvl->objects.len && !lvl->texts.len && !lvl->groups.len && !lvl->areas.len)
+    {
         for (size_t j = 0; j < lvl->layers.len; ++j) {
             if (lvl->layers.v[j].items.len) return false;
         }
@@ -259,6 +384,29 @@ static bool map_validate_level_entities(
         if (!htable_put(&ctx.item_layers, w->id, w->layer_id).ok) return false;
     }
 
+    for (size_t i = 0; i < lvl->objects.len; ++i) {
+        const struct map_object *o = &lvl->objects.v[i];
+        if (!map_validate_entity_id(&ctx, o->id, map_kind_object, i))
+            return false;
+        if (!map_object_valid(o) || !map_level_find_layer(lvl, o->layer_id)) return false;
+        if (!bvh_valid(&lvl->spatial, o->spatial_node) ||
+            bvh_val(&lvl->spatial, o->spatial_node) != o->id)
+            return false;
+        if (!htable_put(&ctx.item_layers, o->id, o->layer_id).ok) return false;
+    }
+
+    for (size_t i = 0; i < lvl->texts.len; ++i) {
+        const struct map_text *t = &lvl->texts.v[i];
+        if (!map_validate_entity_id(&ctx, t->id, map_kind_text, i))
+            return false;
+        if (!map_text_valid(t) || !map_level_find_layer(lvl, t->layer_id)) return false;
+        if (!bvh_valid(&lvl->spatial, t->spatial_node) ||
+            bvh_val(&lvl->spatial, t->spatial_node) != t->id)
+            return false;
+        if (!htable_put(&ctx.item_layers, t->id, t->layer_id).ok) return false;
+    }
+
+    if (!map_validate_level_groups(&ctx)) return false;
     if (!map_validate_level_areas(&ctx)) return false;
     if (!map_validate_level_portals(&ctx)) return false;
     if (!map_validate_layer_items(&ctx)) return false;

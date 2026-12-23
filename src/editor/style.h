@@ -104,7 +104,7 @@ struct editor_style
 
     struct
     {
-        struct rgba path, wall, portal, floor, scatter;
+        struct rgba path, wall, portal, floor, scatter, custom_color;
     } untex;
 
     struct
@@ -122,13 +122,56 @@ struct editor_style
 
     struct
     {
-        struct editor_stroke_style centerline;
+        struct editor_stroke_style centerline, outline;
         struct
         {
             struct rgba fill;
             struct editor_stroke_style border;
         } marquee;
+        struct
+        {
+            double pad;
+            struct editor_stroke_style frame;
+        } group_edit;
+        struct
+        {
+            double min_half;
+            struct { struct editor_box_style idle, hover; } corner;
+            struct
+            {
+                double stem;
+                struct editor_dot_style idle, hover;
+            } rot;
+            struct
+            {
+                double min_r;
+                struct editor_stroke_style ring;
+                struct
+                {
+                    struct { double cardinal, diagonal, minor; } in;
+                    struct { double idle, active; } out;
+                } tick;
+                struct editor_stroke_style active, cardinal, diagonal, minor;
+            } snap;
+        } gizmo;
     } select;
+
+    struct
+    {
+        struct editor_stroke_style fallback;
+        struct
+        {
+            uint8_t alpha;
+            struct editor_stroke_style outline;
+        } preview;
+    } object;
+
+    struct
+    {
+        struct editor_stroke_style nonprint, edit_frame, caret;
+        struct rgba select;
+        sys_ts blink;
+    } text;
 
     struct
     {

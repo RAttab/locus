@@ -30,3 +30,4 @@ When revisiting a settled decision, write a new ADR and mark the old record
 | [ADR-0016](0016-ux-module-split-session-hub-and-ui-ergonomics.md) | 2026-12-17 | 4-Layer UX Module Split, Headless `session` Hub & `ui` Ergonomics | Accepted | — |
 | [ADR-0017](0017-curves-paths-walls-portals-and-select.md) | 2026-12-18 | Direct Curve Handles, Unified Path/Wall/Portal Geometry & Select Inspector Split | Accepted | — |
 | [ADR-0018](0018-parametric-areas-and-extrusions.md) | 2026-12-21 | Parametric Multi-Ring Areas, Live Extrusions & Scatter | Accepted | — |
+| [ADR-0019](0019-objects-groups-prefabs-and-text.md) | 2026-12-22 | Objects, Red-Channel Recoloring, Cross-Layer Groups, Prefabs, Universal Clipboard & System Fonts | Accepted | — |

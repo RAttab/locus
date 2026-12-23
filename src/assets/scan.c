@@ -183,7 +183,7 @@ typedef arr(uint32_t) scan_u32_arr;
 struct scan_entry_args
 {
     asset_id id;
-    struct str uri, rel, disk_path;
+    struct str uri, name, rel, disk_path;
     struct { uint64_t off, size; } pck;
     uint32_t pack_ix, w, h;
     struct { uint32_t off, len; } tag;
@@ -202,11 +202,12 @@ static void scan_build_uri(
 
 static uint32_t scan_emit_entry(struct scan_state *st, struct scan_entry_args a)
 {
+    struct str name = a.name.len ? a.name : path_stem(a.rel);
     uint32_t entry_ix = (uint32_t) st->out->entries.len;
     arr_push(&st->out->entries, (struct assets_entry_rec) {
         .id = a.id,
         .uri = assets_builder_add_str(st->out, a.uri),
-        .name = assets_builder_add_str(st->out, path_stem(a.rel)),
+        .name = assets_builder_add_str(st->out, name),
         .rel_path = assets_builder_add_str(st->out, a.rel),
         .disk_path = assets_builder_add_str(st->out, a.disk_path),
         .pck = { .off = a.pck.off, .size = a.pck.size },
@@ -397,6 +398,7 @@ struct scan_walk_ctx
     uint32_t root_ix;
     scan_file_item_arr *packs;
     scan_file_item_arr *loose;
+    scan_file_item_arr *prefabs;
 };
 
 static void scan_file_items_free(scan_file_item_arr *items)
@@ -423,8 +425,15 @@ static enum dir_walk_ctrl scan_walk_cb(const struct dir_walk_entry *e, void *raw
     if (e->info.is_dir || !e->info.is_file) return dir_walk_continue;
 
     scan_file_item_arr *dst = nullptr;
-    if (path_has_ext(e->name, str_lit("dungeondraft_pack"))) dst = wc->packs;
-    else if (image_detect_ext(e->name) != image_format_nil) dst = wc->loose;
+    if (wc->prefabs) {
+        if (path_has_ext(e->name, str_lit("prefab"))) dst = wc->prefabs;
+    }
+    else if (path_has_ext(e->name, str_lit("dungeondraft_pack"))) {
+        dst = wc->packs;
+    }
+    else if (image_detect_ext(e->name) != image_format_nil) {
+        dst = wc->loose;
+    }
     if (!dst) return dir_walk_continue;
 
     struct scan_file_item item = {
@@ -576,6 +585,139 @@ static bool scan_process_loose_root(
 
 
 // -----------------------------------------------------------------------------
+// prefab scanning
+// -----------------------------------------------------------------------------
+
+static uint32_t scan_ensure_prefab_pack(
+        struct scan_state *st, uint32_t pack_ix, struct str prefabs_dir)
+{
+    if (pack_ix != UINT32_MAX) return pack_ix;
+    uint32_t ix = (uint32_t) st->out->packs.len;
+    arr_push(&st->out->packs, (struct assets_pack_rec) {
+        .pack_id = assets_builder_add_str(st->out, str_lit("prefabs")),
+        .name = assets_builder_add_str(st->out, str_lit("Prefabs")),
+        .disk_path = assets_builder_add_str(st->out, prefabs_dir),
+        .root_ix = UINT32_MAX,
+        .is_pack_file = 0U,
+    });
+    return ix;
+}
+
+static bool scan_try_cached_prefab(
+        struct scan_state *st, const struct scan_file_item *it,
+        struct str prefabs_dir, uint32_t *pack_ix, bool *handled)
+{
+    *handled = false;
+    struct str disk_path = strbuf_str(&it->path);
+    const struct assets_source_stamp *ps = scan_find_prev_source(st, disk_path, false);
+    if (!ps || ps->size != it->size || ps->mtime != it->mtime || ps->entries.count != 1U)
+        return false;
+
+    const struct assets_entry_rec *pe = &st->prev->entries.v[ps->entries.start];
+    if (pe->kind != asset_kind_prefab) return false;
+
+    *handled = true;
+    if (hset_test(st->seen_ids, pe->id)) {
+        scan_add_sources_done(st->ctx, 1U);
+        return false;
+    }
+
+    st->seen_ids = hset_put(st->seen_ids, pe->id);
+    *pack_ix = scan_ensure_prefab_pack(st, *pack_ix, prefabs_dir);
+    uint32_t entry_ix = (uint32_t) st->out->entries.len;
+    scan_copy_cached_entry(st, pe, *pack_ix);
+    arr_push(&st->out->sources, (struct assets_source_stamp) {
+        .path = assets_builder_add_str(st->out, disk_path),
+        .size = it->size, .mtime = it->mtime, .pack_ix = *pack_ix,
+        .entries = { .start = entry_ix, .count = 1U }, .is_pack_file = 0U,
+    });
+    scan_add_assets_done(st->ctx, 1U);
+    scan_add_sources_done(st->ctx, 1U);
+    return true;
+}
+
+static void scan_append_prefab_tags(
+        struct assets_catalog_builder *out, const strbuf_arr *tags,
+        uint32_t *tag_off_out, uint32_t *tag_len_out)
+{
+    *tag_off_out = (uint32_t) out->asset_tags.len;
+    *tag_len_out = 0;
+    if (!tags->len) return;
+
+    locus_cleanup(arr_cleanup) scan_u32_arr added = {0};
+    for (size_t i = 0; i < tags->len; ++i)
+        scan_push_unique_tag(out, &added, strbuf_str(&tags->v[i]), tag_len_out);
+}
+
+static bool scan_process_prefab_item(
+        struct scan_state *st, const struct scan_file_item *it,
+        struct str prefabs_dir, uint32_t *pack_ix, struct strbuf *uri)
+{
+    bool cached = false;
+    bool added = !(st->ctx && st->ctx->force_prefabs)
+        && scan_try_cached_prefab(st, it, prefabs_dir, pack_ix, &cached);
+    if (cached) return added;
+
+    struct str disk_path = strbuf_str(&it->path);
+    locus_cleanup(mfile_close) struct mfile mf = mfile_open(disk_path);
+    locus_cleanup(scan_prefab_meta_free) struct scan_prefab_meta meta = {0};
+    if (mfile_is_nil(mf) || !scan_prefab_probe_mem(disk_path, mfile_str(mf), &meta)) {
+        scan_add_sources_done(st->ctx, 1U);
+        return false;
+    }
+
+    struct str rel = strbuf_str(&it->rel_path);
+    struct str stem = path_stem(rel);
+    strbuf_set(uri, str_lit("prefab:"));
+    strbuf_append(uri, stem);
+    asset_id id = assets_uri_id(strbuf_str(uri));
+    if (hset_test(st->seen_ids, id)) {
+        scan_add_sources_done(st->ctx, 1U);
+        return false;
+    }
+
+    st->seen_ids = hset_put(st->seen_ids, id);
+    *pack_ix = scan_ensure_prefab_pack(st, *pack_ix, prefabs_dir);
+
+    uint32_t tag_off = 0, tag_len = 0;
+    scan_append_prefab_tags(st->out, &meta.tags, &tag_off, &tag_len);
+    struct str name = strbuf_empty(&meta.name) ? stem : strbuf_str(&meta.name);
+    uint32_t entry_ix = scan_emit_entry(st, (struct scan_entry_args) {
+        .id = id, .uri = strbuf_str(uri), .name = name, .rel = rel,
+        .disk_path = disk_path, .pack_ix = *pack_ix,
+        .w = scan_prefab_dim_px(meta.dim.w), .h = scan_prefab_dim_px(meta.dim.h),
+        .tag = { .off = tag_off, .len = tag_len },
+        .kind = asset_kind_prefab, .flags = asset_flag_nil,
+    });
+    arr_push(&st->out->sources, (struct assets_source_stamp) {
+        .path = assets_builder_add_str(st->out, disk_path),
+        .size = it->size, .mtime = it->mtime, .pack_ix = *pack_ix,
+        .entries = { .start = entry_ix, .count = 1U }, .is_pack_file = 0U,
+    });
+    scan_add_sources_done(st->ctx, 1U);
+    return true;
+}
+
+static bool scan_process_prefabs(
+        struct scan_state *st, const struct scan_file_item *items, size_t count,
+        struct str prefabs_dir)
+{
+    uint32_t pack_ix = UINT32_MAX;
+    uint32_t added = 0;
+    locus_cleanup(strbuf_free) struct strbuf uri = {0};
+
+    for (size_t i = 0; i < count; ++i) {
+        if (scan_cancelled(st->ctx)) return false;
+        if (scan_process_prefab_item(st, &items[i], prefabs_dir, &pack_ix, &uri))
+            added++;
+    }
+    if (pack_ix != UINT32_MAX)
+        st->out->packs.v[pack_ix].entry_count = added;
+    return true;
+}
+
+
+// -----------------------------------------------------------------------------
 // public scan entrypoint
 // -----------------------------------------------------------------------------
 
@@ -595,9 +737,11 @@ static void scan_init_ctx(struct assets_scan_ctx *ctx)
 }
 
 static bool scan_collect_roots(
-        const struct assets_cfg *cfg, struct assets_scan_ctx *ctx,
-        strbuf_arr *root_paths,
-        scan_file_item_arr *packs, scan_file_item_arr *loose)
+        const struct assets_cfg *cfg, struct str prefabs_dir,
+        struct assets_scan_ctx *ctx, strbuf_arr *root_paths,
+        struct strbuf *norm_prefabs,
+        scan_file_item_arr *packs, scan_file_item_arr *loose,
+        scan_file_item_arr *prefabs)
 {
     arr_resize(root_paths, cfg->roots.len);
     for (size_t i = 0; i < cfg->roots.len; ++i) {
@@ -621,10 +765,27 @@ static bool scan_collect_roots(
         if (scan_cancelled(ctx)) return false;
     }
 
+    if (!str_empty(prefabs_dir)) {
+        if (assets_norm_root_path(prefabs_dir, norm_prefabs)) {
+            struct str pdir = strbuf_str(norm_prefabs);
+            if (path_is_dir(pdir)) {
+                struct scan_walk_ctx wc = {
+                    .scan_ctx = ctx, .root_ix = UINT32_MAX,
+                    .prefabs = prefabs,
+                };
+                (void) dir_walk(
+                        pdir, (struct dir_walk_opts) { .show_hidden = false, .max_depth = 1U },
+                        scan_walk_cb, &wc);
+                if (scan_cancelled(ctx)) return false;
+            }
+        }
+    }
+
     arr_sort(packs, scan_file_item_cmp);
     arr_sort(loose, scan_file_item_cmp);
+    arr_sort(prefabs, scan_file_item_cmp);
     if (ctx) {
-        uint32_t total = (uint32_t) (packs->len + loose->len);
+        uint32_t total = (uint32_t) (packs->len + loose->len + prefabs->len);
         atomic_store_explicit(&ctx->sources.total, total, memory_order_relaxed);
     }
     return true;
@@ -632,6 +793,7 @@ static bool scan_collect_roots(
 
 bool assets_scan_build(
         const struct assets_cfg *cfg,
+        struct str prefabs_dir,
         const struct assets_catalog *prev,
         struct assets_scan_ctx *ctx,
         struct assets_catalog_builder *out)
@@ -642,9 +804,13 @@ bool assets_scan_build(
 
     locus_cleanup(scan_file_items_free) scan_file_item_arr packs = {0};
     locus_cleanup(scan_file_items_free) scan_file_item_arr loose = {0};
+    locus_cleanup(scan_file_items_free) scan_file_item_arr prefabs = {0};
     locus_cleanup(strbuf_arr_free) strbuf_arr root_paths = {0};
+    locus_cleanup(strbuf_free) struct strbuf norm_prefabs = {0};
 
-    bool ok = scan_collect_roots(cfg, ctx, &root_paths, &packs, &loose);
+    bool ok = scan_collect_roots(
+            cfg, prefabs_dir, ctx, &root_paths, &norm_prefabs,
+            &packs, &loose, &prefabs);
     struct scan_state st = { .cfg = cfg, .prev = prev, .ctx = ctx, .out = out };
     if (ok) scan_prev_build(&st);
 
@@ -663,6 +829,9 @@ bool assets_scan_build(
                 &st, &loose.v[pos], end - pos, rix, strbuf_str(&root_paths.v[rix]));
         pos = end;
     }
+
+    if (ok && prefabs.len > 0)
+        ok = scan_process_prefabs(&st, prefabs.v, prefabs.len, strbuf_str(&norm_prefabs));
 
     hset_free(st.seen_ids);
     htable_free(&st.prev_sources);
