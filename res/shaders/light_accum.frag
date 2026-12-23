@@ -30,7 +30,7 @@ struct gpu_wall
     vec4 tint;       // [linear RGB] wall glass transmittance (0 = solid opaque)
 };
 
-// Matches struct gpu_light in src/engine/light.c (96 bytes, std430).
+// Matches struct gpu_light in src/engine/light.c (112 bytes, std430).
 struct gpu_light
 {
     vec4 pos_z_rs;        // (rel_x [world], rel_y [world], z [world], source_radius [world])
@@ -38,6 +38,7 @@ struct gpu_light
     vec4 dir_spread_soft; // (cos_angle, sin_angle, spread [rad], cone_soft [rad])
     vec4 col_center;      // [linear HDR] (r, g, b, 0) center radiance * intensity
     vec4 col_edge;        // [linear HDR] (r, g, b, 0) rim/halo radiance * intensity
+    vec4 cookie_uv;       // [uv] (u0, v0, u1, v1) sub-rect in u_cookie_tex
     uvec4 wall_slice;     // (wall_offset, wall_count, 0, 0) slice into wall_idx[]
 };
 
@@ -59,6 +60,7 @@ layout(std430, binding = 3) readonly buffer light_buf
 layout(binding = 0) uniform sampler2D u_height_tex; // GL_RG16F: mip pyramid (height [world], opacity [0..1])
 layout(binding = 4) uniform sampler2D u_ao_tex;     // GL_R8: Pass 2 contact AO [0..1]
 layout(binding = 5) uniform sampler2D u_roof_tex;   // GL_R8: optional roof mask [0..1] (0 = outdoors, 1 = indoors)
+layout(binding = 6) uniform sampler2D u_cookie_tex; // optional RGB cookie texture for local lights
 
 uniform int u_pass_mode;   // matches enum light_pass_mode in src/engine/light.c
 uniform vec2 u_light_vp;   // [px] lightmap FBO dimensions
@@ -86,6 +88,7 @@ const int pass_local   = 2; // light_pass_local
 const uint flag_roof_mask = 1u; // light_accum_flag_roof
 const uint flag_no_objs   = 2u; // light_accum_flag_no_objs
 const uint flag_hard_wall = 4u; // light_accum_flag_hard_wall
+const uint flag_cookie    = 8u; // light_accum_flag_cookie
 const uint wall_flag_inf  = 1u; // light_wall_flag_inf
 
 
@@ -492,6 +495,20 @@ vec3 eval_radial_intensity(gpu_light l, float d)
     return l.col_center.rgb * t;
 }
 
+// Samples RGB light cookie modulation in [0..1] across the light's oriented
+// [-radius, +radius]^2 square centered at `l.pos_z_rs.xy` [world].
+vec3 sample_cookie(gpu_light l, vec2 p)
+{
+    if ((u_flags & flag_cookie) == 0u) return vec3(1.0);
+    vec2 rel = p - l.pos_z_rs.xy;
+    vec2 dir = l.dir_spread_soft.xy;
+    vec2 local = vec2(dot(rel, dir), -dir.y * rel.x + dir.x * rel.y);
+    vec2 t = local / (2.0 * max(l.rad_core_k.x, 1e-4)) + 0.5;
+    if (any(lessThan(t, vec2(0.0))) || any(greaterThan(t, vec2(1.0)))) return vec3(0.0);
+    vec2 cuv = mix(l.cookie_uv.xy, l.cookie_uv.zw, t);
+    return texture(u_cookie_tex, cuv).rgb;
+}
+
 // Evaluates [0..1] spotlight angular beam feather mask for unit vector
 // `d_from_light` pointing from light center toward P (Section 3.3).
 // Returns 1.0 for omnidirectional point lights (spread <= 0).
@@ -553,8 +570,9 @@ vec4 eval_local_pass(vec2 p, float delta_px, float delta_s)
     float d = length(to_light);                     // [world] horizontal distance
     if (d > l.rad_core_k.x) return vec4(0.0);
 
-    // Light center itself (d ~ 0) receives full unoccluded core radiance.
+    // Light center itself (d ~ 0) receives full unoccluded core radiance modulated by cookie.
     vec3 i_rad = eval_radial_intensity(l, d);       // [linear HDR]
+    i_rad *= sample_cookie(l, p);
     if (d <= 1e-4) return vec4(i_rad, 0.0);
 
     vec2 d_hat = to_light / d;                      // unit vector toward light

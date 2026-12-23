@@ -43,6 +43,7 @@ static void light_gl_restore(struct light_gl_saved *st)
     glBindTextureUnit(0, 0);
     glBindTextureUnit(4, 0);
     glBindTextureUnit(5, 0);
+    glBindTextureUnit(6, 0);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, 0);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, 0);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, 0);
@@ -141,8 +142,8 @@ static void light_gl_compute_dims(struct render_light *rl)
     unit lh = (unit) locus_bound(round((double) rl->opts.viewport.h * rl->opts.scale), 1.0, max_dim);
     rl->vp.light = make_dim(lw, lh);
 
-    double px_per_x = (double) lw / (double) rl->opts.world_area.w;
-    double px_per_y = (double) lh / (double) rl->opts.world_area.h;
+    double px_per_x = (double) lw / rl->opts.world_area.w;
+    double px_per_y = (double) lh / rl->opts.world_area.h;
 
     // Align overscan border to exact height-buffer texel boundaries around world_area.
     double max_pad_x = floor((double) (tex_cap - lw) * 0.5);
@@ -157,8 +158,8 @@ static void light_gl_compute_dims(struct render_light *rl)
     rl->vp.height = make_dim(lw + 2 * pad_px_x, lh + 2 * pad_px_y);
     rl->pad_rect = make_render_proj(
             -pad_wx, -pad_wy,
-            (double) rl->opts.world_area.w + 2.0 * pad_wx,
-            (double) rl->opts.world_area.h + 2.0 * pad_wy);
+            rl->opts.world_area.w + 2.0 * pad_wx,
+            rl->opts.world_area.h + 2.0 * pad_wy);
 }
 
 static void light_gl_init_targets(struct render_light *rl)
@@ -372,6 +373,17 @@ static void light_gl_run_ao(struct render_light *rl)
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
+static uint32_t light_gl_accum_flags(const struct render_light *rl)
+{
+    uint32_t flags = 0;
+    if (rl->env.roof_mask) flags |= light_accum_flag_roof;
+    if (rl->opts.disable_obj_shadows || !rl->cache.has_objs)
+        flags |= light_accum_flag_no_objs;
+    if (rl->opts.hard_wall_shadows)
+        flags |= light_accum_flag_hard_wall;
+    return flags;
+}
+
 static void light_gl_bind_accum_common(struct render_light *rl)
 {
     glUseProgram(shader_get(shader_light_accum)->id);
@@ -387,21 +399,18 @@ static void light_gl_bind_accum_common(struct render_light *rl)
             (float) rl->pad_rect.w, (float) rl->pad_rect.h);
 
     const struct render_target *roof = rl->env.roof_mask;
-    uint32_t flags = 0;
+    uint32_t flags = light_gl_accum_flags(rl);
     if (roof) {
-        flags |= light_accum_flag_roof;
-        struct rect ra = render_target_area(roof);
+        struct render_proj ra = render_proj_is_nil(rl->env.roof_area)
+            ? render_proj_rect(render_target_area(roof))
+            : rl->env.roof_area;
         glUniform4f(
                 rl->locs.accum.roof_rect,
-                (float) ((double) ra.x - (double) rl->opts.world_area.x),
-                (float) ((double) ra.y - (double) rl->opts.world_area.y),
+                (float) (ra.x - rl->opts.world_area.x),
+                (float) (ra.y - rl->opts.world_area.y),
                 (float) ra.w, (float) ra.h);
         glBindTextureUnit(5, render_target_tex(roof));
     }
-    if (rl->opts.disable_obj_shadows || !rl->cache.has_objs)
-        flags |= light_accum_flag_no_objs;
-    if (rl->opts.hard_wall_shadows)
-        flags |= light_accum_flag_hard_wall;
 
     glUniform1ui(rl->locs.accum.flags, flags);
     glUniform2i(
@@ -409,13 +418,18 @@ static void light_gl_bind_accum_common(struct render_light *rl)
             (GLint) rl->opts.max_march_steps, rl->height.levels - 1);
 
     float amb_out[4] = {0}, amb_in[4] = {0}, sun_col[4] = {0};
-    rgba_to_linear_premul(rl->env.ambient.out, amb_out);
-    rgba_to_linear_premul(rl->env.ambient.in, amb_in);
+    rgba_to_linear_premul(rl->env.ambient.out.color, amb_out);
+    rgba_to_linear_premul(rl->env.ambient.in.color, amb_in);
     rgba_to_linear_premul(rl->env.sun.color, sun_col);
 
-    float ai = rl->env.ambient.intensity;
-    glUniform4f(rl->locs.accum.amb.out, amb_out[0] * ai, amb_out[1] * ai, amb_out[2] * ai, 1.0f);
-    glUniform4f(rl->locs.accum.amb.in, amb_in[0] * ai, amb_in[1] * ai, amb_in[2] * ai, 1.0f);
+    float ai_out = rl->env.ambient.out.intensity;
+    float ai_in = rl->env.ambient.in.intensity;
+    glUniform4f(
+            rl->locs.accum.amb.out,
+            amb_out[0] * ai_out, amb_out[1] * ai_out, amb_out[2] * ai_out, 1.0f);
+    glUniform4f(
+            rl->locs.accum.amb.in,
+            amb_in[0] * ai_in, amb_in[1] * ai_in, amb_in[2] * ai_in, 1.0f);
 
     float si = rl->env.sun.intensity;
     glUniform4f(rl->locs.accum.sun.col, sun_col[0] * si, sun_col[1] * si, sun_col[2] * si, 1.0f);
@@ -430,6 +444,43 @@ static void light_gl_bind_accum_common(struct render_light *rl)
     if (rl->gpu.walls.len) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, rl->ssbo.walls.id);
     if (rl->gpu.wall_idx.len) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, rl->ssbo.wall_idx.id);
     if (rl->gpu.lights.len) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, rl->ssbo.lights.id);
+}
+
+static void light_gl_draw_local_runs(
+        struct render_light *rl, uint32_t base, uint32_t count)
+{
+    if (!count) return;
+    assert((size_t) base + count <= rl->gpu.light_cookie_tex.len);
+
+    uint32_t base_flags = light_gl_accum_flags(rl);
+    uint32_t cur_flags = base_flags;
+    GLuint bound_tex = 0;
+
+    glUniform1i(rl->locs.accum.pass_mode, light_pass_local);
+
+    uint32_t i = 0;
+    while (i < count) {
+        uint32_t tex = rl->gpu.light_cookie_tex.v[base + i];
+        uint32_t run_len = 1;
+        while (i + run_len < count && rl->gpu.light_cookie_tex.v[base + i + run_len] == tex)
+            run_len++;
+
+        uint32_t want_flags = tex ? (base_flags | light_accum_flag_cookie) : base_flags;
+        if (want_flags != cur_flags) {
+            glUniform1ui(rl->locs.accum.flags, want_flags);
+            cur_flags = want_flags;
+        }
+        if (tex && tex != bound_tex) {
+            glBindTextureUnit(6, (GLuint) tex);
+            bound_tex = (GLuint) tex;
+        }
+        glUniform1ui(rl->locs.accum.light.base, base + i);
+        glDrawArraysInstanced(GL_TRIANGLES, 0, 6, (GLsizei) run_len);
+        i += run_len;
+    }
+
+    if (cur_flags != base_flags)
+        glUniform1ui(rl->locs.accum.flags, base_flags);
 }
 
 static void light_gl_begin_accum(struct render_light *rl)
@@ -464,11 +515,7 @@ static void light_gl_run_static_additive(struct render_light *rl)
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
 
-    if (rl->gpu.static_cnt) {
-        glUniform1i(rl->locs.accum.pass_mode, light_pass_local);
-        glUniform1ui(rl->locs.accum.light.base, 0u);
-        glDrawArraysInstanced(GL_TRIANGLES, 0, 6, (GLsizei) rl->gpu.static_cnt);
-    }
+    light_gl_draw_local_runs(rl, 0u, rl->gpu.static_cnt);
 }
 
 static void light_gl_run_static(struct render_light *rl)
@@ -497,7 +544,5 @@ static void light_gl_run_dyn(struct render_light *rl)
     locus_cleanup(light_gl_restore) struct light_gl_saved saved = light_gl_save();
     light_gl_begin_accum(rl);
     light_gl_enable_add_blend();
-    glUniform1i(rl->locs.accum.pass_mode, light_pass_local);
-    glUniform1ui(rl->locs.accum.light.base, rl->gpu.static_cnt);
-    glDrawArraysInstanced(GL_TRIANGLES, 0, 6, (GLsizei) rl->gpu.dyn_cnt);
+    light_gl_draw_local_runs(rl, rl->gpu.static_cnt, rl->gpu.dyn_cnt);
 }

@@ -44,8 +44,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Lighting — Level Lighting, Roof Masks & Elevation Gizmo
 
-- **`[neon]` `engine/light` cookies, sub-pixel `render_proj`, ambient split & `INFINITY` heights (`engine/light`, `panels/light`)**:
-  - Upgrade `render_light` world regions (`world_area`, `roof_area`, `obj_tex`/`obj_layer`) to `double` `struct render_proj`, split outdoor/indoor ambient intensity (`0.0f` strictly black), clamp positive `INFINITY` heights to `65000.0f`, add sorted-run GL 4.5 core shadowed cookie sampling (`binding = 6`, `cookie_uv` in 112-byte `gpu_light`), expose `render_light_height_viewport()`/`pad_area()`, and update `panels/light` + `test/engine/light_test.c`.
 - **`[neon]` `map/light`, Lighting Presets, `light_scale` & Group/Bundle/Prefab v2 (`map`)**:
   - Implement `src/map/light.{h,c}`, `map_lights.c`, and `light_preset.c` (5 built-ins `Dawn`/`Day`/`Dusk`/`Night`/`Dungeon` + 64 user presets persisted as `(light-presets ...)` and `light_scale` in `(prefs ...)`), wire level-scoped `map_light` into `map_group`, `map_bundle`, `map_prefab` (`version 2`, v1-compatible), `map_hist_resize()`, and `map_validate()`, with unit tests.
 - **`[neon]` Undoable lighting APIs, config splice, `cmds.toml` & Preferences tab (`session`, `chrome`, `panels/prefs`)**:

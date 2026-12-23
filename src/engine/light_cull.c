@@ -19,9 +19,10 @@ static struct render_light_opts light_sanitize_opts(struct render_light_opts opt
     assert(opts.viewport.w > 0 && opts.viewport.h > 0);
     assert(opts.viewport.w <= INT32_MAX && opts.viewport.h <= INT32_MAX);
 
-    if (rect_is_nil(opts.world_area))
-        opts.world_area = make_rect(0, 0, opts.viewport.w, opts.viewport.h);
-    assert(opts.world_area.w > 0 && opts.world_area.h > 0);
+    if (render_proj_is_nil(opts.world_area))
+        opts.world_area = make_render_proj(0.0, 0.0, (double) opts.viewport.w, (double) opts.viewport.h);
+    assert(f64_all_finite(opts.world_area.x, opts.world_area.y));
+    assert(f64_is_pos(opts.world_area.w) && f64_is_pos(opts.world_area.h));
 
     opts.scale = locus_bound(f32_pos_or(opts.scale, 1.0f), 0.05f, 2.0f);
     opts.overscan = f32_pos_or(opts.overscan, 0.0f);
@@ -30,9 +31,19 @@ static struct render_light_opts light_sanitize_opts(struct render_light_opts opt
     return opts;
 }
 
+static float light_sanitize_amb_intensity(float v)
+{
+    return (isfinite(v) && v >= 0.0f) ? v : 0.0f;
+}
+
 static struct render_light_env light_sanitize_env(struct render_light_env env)
 {
-    env.ambient.intensity = f32_pos_or(env.ambient.intensity, 1.0f);
+    env.ambient.out.intensity = light_sanitize_amb_intensity(env.ambient.out.intensity);
+    env.ambient.in.intensity = light_sanitize_amb_intensity(env.ambient.in.intensity);
+    if (env.roof_mask && !render_proj_is_nil(env.roof_area)) {
+        assert(f64_all_finite(env.roof_area.x, env.roof_area.y));
+        assert(f64_is_pos(env.roof_area.w) && f64_is_pos(env.roof_area.h));
+    }
     env.sun.intensity = f32_pos_or(env.sun.intensity, 1.0f);
     env.sun.azimuth = f32_finite_or(env.sun.azimuth, 0.0f);
     // Clamp strictly below pi/2 because f32_pi * 0.5f rounds above pi/2 in float32 (negative tanf).
@@ -81,6 +92,14 @@ static bool light_sanitize_src(struct render_light_src in, struct render_light_s
         : 0.0f;
     if (rgba_is_nil(in.edge)) in.edge = in.center;
     in.intensity = f32_pos_or(in.intensity, 1.0f);
+    if (in.cookie.tex) {
+        if (uv_is_nil(in.cookie.uv)) in.cookie.uv = uv_top_down();
+        if (!f64_all_finite(in.cookie.uv.u0, in.cookie.uv.v0, in.cookie.uv.u1, in.cookie.uv.v1))
+            return false;
+    }
+    else {
+        in.cookie.uv = uv_nil();
+    }
     *out = in;
     return true;
 }
@@ -156,8 +175,8 @@ static double light_pt_seg_dist2(struct pt p, struct pt a, struct pt b)
 static void light_pack_walls(struct render_light *rl)
 {
     arr_clear(&rl->gpu.walls);
-    double ox = (double) rl->opts.world_area.x;
-    double oy = (double) rl->opts.world_area.y;
+    double ox = rl->opts.world_area.x;
+    double oy = rl->opts.world_area.y;
 
     for (size_t i = 0; i < rl->walls.len; ++i) {
         const struct render_light_wall *w = &rl->walls.v[i];
@@ -196,8 +215,8 @@ static void light_cull_sun_walls(struct render_light *rl)
     struct pt d = make_pt(
             -(double) cosf(rl->env.sun.azimuth), -(double) sinf(rl->env.sun.azimuth));
     struct pt center = make_pt(
-            0.5 * (double) rl->opts.world_area.w, 0.5 * (double) rl->opts.world_area.h);
-    double half_diag = 0.5 * hypot((double) rl->opts.world_area.w, (double) rl->opts.world_area.h);
+            0.5 * rl->opts.world_area.w, 0.5 * rl->opts.world_area.h);
+    double half_diag = 0.5 * hypot(rl->opts.world_area.w, rl->opts.world_area.h);
 
     for (size_t i = 0; i < rl->gpu.walls.len; ++i) {
         const struct gpu_wall *w = &rl->gpu.walls.v[i];
@@ -212,16 +231,16 @@ static void light_cull_sun_walls(struct render_light *rl)
 
 static void light_cull_pack_src(struct render_light *rl, const struct render_light_src *s)
 {
-    double ox = (double) rl->opts.world_area.x;
-    double oy = (double) rl->opts.world_area.y;
+    double ox = rl->opts.world_area.x;
+    double oy = rl->opts.world_area.y;
     double lx = s->pos.x - ox;
     double ly = s->pos.y - oy;
     float fx = (float) lx;
     float fy = (float) ly;
     if (!f64_all_finite(fx, fy, s->radius)) return;
 
-    double ww = (double) rl->opts.world_area.w;
-    double wh = (double) rl->opts.world_area.h;
+    double ww = rl->opts.world_area.w;
+    double wh = rl->opts.world_area.h;
 
     bool visible = (lx + s->radius >= 0.0 && lx - s->radius <= ww &&
                     ly + s->radius >= 0.0 && ly - s->radius <= wh);
@@ -255,20 +274,54 @@ static void light_cull_pack_src(struct render_light *rl, const struct render_lig
             .center = { c_lin[0] * k, c_lin[1] * k, c_lin[2] * k, 0.0f },
             .edge = { e_lin[0] * k, e_lin[1] * k, e_lin[2] * k, 0.0f },
         },
+        .cookie_uv = { s->cookie.uv.u0, s->cookie.uv.v0, s->cookie.uv.u1, s->cookie.uv.v1 },
         .wall_slice = { wall_off, wall_cnt, 0u, 0u },
     }));
+    arr_push(&rl->gpu.light_cookie_tex, s->cookie.tex);
+}
+
+struct light_sort_ctx
+{
+    const struct render_light_src *srcs;
+};
+
+static int light_cmp_cookie_idx(const void *a, const void *b, void *raw)
+{
+    uint32_t ia = *(const uint32_t *) a;
+    uint32_t ib = *(const uint32_t *) b;
+    const struct light_sort_ctx *ctx = raw;
+    uint32_t ta = ctx->srcs[ia].cookie.tex;
+    uint32_t tb = ctx->srcs[ib].cookie.tex;
+    if (ta != tb) return (ta < tb) ? -1 : 1;
+    return (ia < ib) ? -1 : (ia > ib ? 1 : 0);
+}
+
+static void light_cull_pack_list(
+        struct render_light *rl, const struct render_light_src *srcs, size_t len)
+{
+    if (!len) return;
+
+    arr_clear(&rl->gpu.sort_idx);
+    arr_reserve(&rl->gpu.sort_idx, len);
+    for (size_t i = 0; i < len; ++i)
+        arr_push(&rl->gpu.sort_idx, (uint32_t) i);
+
+    struct light_sort_ctx ctx = { .srcs = srcs };
+    arr_sort_r(&rl->gpu.sort_idx, light_cmp_cookie_idx, &ctx);
+
+    for (size_t i = 0; i < rl->gpu.sort_idx.len; ++i)
+        light_cull_pack_src(rl, &srcs[rl->gpu.sort_idx.v[i]]);
 }
 
 static void light_cull_and_pack_all(struct render_light *rl)
 {
     arr_clear(&rl->gpu.wall_idx);
     arr_clear(&rl->gpu.lights);
+    arr_clear(&rl->gpu.light_cookie_tex);
 
     light_cull_sun_walls(rl);
-    for (size_t i = 0; i < rl->statics.len; ++i)
-        light_cull_pack_src(rl, &rl->statics.v[i]);
+    light_cull_pack_list(rl, rl->statics.v, rl->statics.len);
     rl->gpu.static_cnt = (uint32_t) rl->gpu.lights.len;
-    for (size_t i = 0; i < rl->dyns.len; ++i)
-        light_cull_pack_src(rl, &rl->dyns.v[i]);
+    light_cull_pack_list(rl, rl->dyns.v, rl->dyns.len);
     rl->gpu.dyn_cnt = (uint32_t) rl->gpu.lights.len - rl->gpu.static_cnt;
 }
