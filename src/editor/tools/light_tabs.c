@@ -54,7 +54,7 @@ static void light_amb_init_widgets(struct light_tool *lt)
 static void light_amb_build_layout(struct light_tool *lt)
 {
     auto ui = &lt->ui.amb;
-    ui_col(.gap = ui_gap_sm, .w = ui_grow(1), .h = ui_grow(1),
+    ui_col(.gap = ui_gap_xs, .w = ui_grow(1), .h = ui_grow(1),
            .hidden = true, .scroll = &ui->scroll, .handle = &lt->nodes.ambiance)
     {
         ui_form(light_tool_lbl_w, .gap_y = ui_gap_xs) {
