@@ -44,24 +44,14 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Lighting — Level Lighting, Roof Masks & Elevation Gizmo
 
-- **`[design]` Map-to-`render_light` sync, cookies & elevation gizmo (`map/light`, `engine/light`, `chrome`)**:
-  - Spec level ambiance/Sun state, Area `roof_mask` pass, height-class layer
-    object/wall occlusion stamping, portal splits, optional `light`-kind cookie
-    overlays, and on-canvas light gizmo ergonomics.
-- **`[neon]` Live `render_light` scene sync & light cookies (`map/light`, `engine/light`)**:
-  - Wire per-level static/dynamic `render_light` solving into `chrome_view_editor`,
-    stamp height-class layers & Area `roof_mask`, support `light`-kind cookie
-    overlays, and connect the bottom-bar Lighting toggle.
-- **`[neon]` `Lighting` (`L`) drawer & on-canvas elevation stem gizmo (`editor`)**:
-  - Build the 3-part Lighting drawer (`Sources`, `Ambiance`, and live `Layer
-    Heights` sliders) plus the on-canvas gizmo (ground crosshair `⊕`,
-    radius/core rings, cone aim/spread handles, vertical elevation stem & bulb
-    `⊙` with `z` badge, `Wheel`/`Shift+Wheel`/`Alt+Wheel` scrubbing).
-  - Add a visual stress-corpus capture script
-    (`test/chrome/captures/lighting_stress.cfg`, verified via `make visual`)
-    covering multi-layer height occlusion, `roof_mask` interiors,
-    opaque/translucent walls, open/closed/window portals, grazing shadows,
-    light cookies, and overlapping colored lights.
+- **`[neon]` `engine/light` cookies, sub-pixel `render_proj`, ambient split & `INFINITY` heights (`engine/light`, `panels/light`)**:
+  - Upgrade `render_light` world regions (`world_area`, `roof_area`, `obj_tex`/`obj_layer`) to `double` `struct render_proj`, split outdoor/indoor ambient intensity (`0.0f` strictly black), clamp positive `INFINITY` heights to `65000.0f`, add sorted-run GL 4.5 core shadowed cookie sampling (`binding = 6`, `cookie_uv` in 112-byte `gpu_light`), expose `render_light_height_viewport()`/`pad_area()`, and update `panels/light` + `test/engine/light_test.c`.
+- **`[neon]` `map/light`, Lighting Presets, `light_scale` & Group/Bundle/Prefab v2 (`map`)**:
+  - Implement `src/map/light.{h,c}`, `map_lights.c`, and `light_preset.c` (5 built-ins `Dawn`/`Day`/`Dusk`/`Night`/`Dungeon` + 64 user presets persisted as `(light-presets ...)` and `light_scale` in `(prefs ...)`), wire level-scoped `map_light` into `map_group`, `map_bundle`, `map_prefab` (`version 2`, v1-compatible), `map_hist_resize()`, and `map_validate()`, with unit tests.
+- **`[neon]` Undoable lighting APIs, config splice, `cmds.toml` & Preferences tab (`session`, `chrome`, `panels/prefs`)**:
+  - Add `session_topic_lights`, `session_ckey_ns_light`, `auto_open_assets` (`false` on `session_tool_light`), auto-enable Lighting toggle on entering `L`, `src/session/lights.c`, layer-less light unlocking, `asset_kind_light` live-audition pick, `Preferences -> General` `light_scale` (`1.0x`/`0.5x`), `Preferences -> Lighting Presets` (`src/panels/prefs/lights.c`), and updated `cmds.toml` hints (`make cmds`).
+- **`[neon]` Live `render_light` sync, `Lighting (L)` drawer, elevation gizmo & `Select (V)` (`editor`)**:
+  - Implement `src/editor/render_light.c` (lit/unlit compositing split, padded `RGBA8` `h_scratch` Pass 1 height stamping for all non-wall/portal/text art on visible printable `shadow_h > 0` layers, `Area.roofed` `roof_mask`, `editor_set_dyn_light()` drag caching), 3-tab `Lighting (L)` drawer (`Sources`/`Ambiance`/`Layer Heights`), on-canvas elevation stem gizmo (`⊕`/`⊙`/`z`/rings/cone handles, click-place/drag-size-aim, zoom-preserving modifier-wheel scrubbing), full `Select (V)` integration (8th kind filter, `Lights` tree group, standalone `Sources` Inspector, marker visibility), unit tests, and `test/chrome/captures/lighting_stress.cfg` (`make visual`).
 
 ---
 
