@@ -85,12 +85,14 @@ struct map_level
     map_layer_arr layers;    // Bottom-to-top Z-order (>= 1 layer)
     map_id active_layer;
     struct bvh spatial;      // World-space struct bbox -> entity map_id
+    struct map_light_env lighting;
 
     map_path_arr paths;
     map_wall_arr walls;
     map_portal_arr portals;
     map_object_arr objects;
     map_text_arr texts;
+    map_light_arr lights;
     map_group_arr groups;
     map_area_arr areas;
 };
@@ -216,6 +218,8 @@ void map_layer_free(struct map_layer *);
 [[nodiscard]] const struct map_object *map_object_get_c(const struct map *, map_id id);
 [[nodiscard]] struct map_text *map_text_get(struct map *, map_id id);
 [[nodiscard]] const struct map_text *map_text_get_c(const struct map *, map_id id);
+[[nodiscard]] struct map_light *map_light_get(struct map *, map_id id);
+[[nodiscard]] const struct map_light *map_light_get_c(const struct map *, map_id id);
 [[nodiscard]] struct map_group *map_group_get(struct map *, map_id id);
 [[nodiscard]] const struct map_group *map_group_get_c(const struct map *, map_id id);
 [[nodiscard]] struct map_curve *map_entity_curve(struct map *, map_id id);
@@ -235,12 +239,18 @@ void map_layer_free(struct map_layer *);
         struct map *, map_id layer_id, const struct map_object *src);
 [[nodiscard]] map_id map_add_text(
         struct map *, map_id layer_id, const struct map_text *src);
+[[nodiscard]] map_id map_add_light(
+        struct map *, map_id level_id, const struct map_light *src);
 
 [[nodiscard]] bool map_restore_path(struct map *, const struct map_path *src);
 [[nodiscard]] bool map_restore_wall(struct map *, const struct map_wall *src);
 [[nodiscard]] bool map_restore_portal(struct map *, const struct map_portal *src);
 [[nodiscard]] bool map_restore_object(struct map *, const struct map_object *src);
 [[nodiscard]] bool map_restore_text(struct map *, const struct map_text *src);
+[[nodiscard]] bool map_restore_light(
+        struct map *, map_id level_id, const struct map_light *src);
+[[nodiscard]] bool map_level_set_lighting(
+        struct map *, map_id level_id, const struct map_light_env *env);
 
 // Returns false if deleting a wall that still has anchored portals or a non-empty group.
 [[nodiscard]] bool map_del_entity(struct map *, map_id id);

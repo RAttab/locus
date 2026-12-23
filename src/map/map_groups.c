@@ -108,6 +108,10 @@ struct bbox map_entity_bounds(const struct map *m, map_id id)
         const struct map_text *t = map_text_get_c(m, id);
         return t ? map_text_bounds(t) : bbox_nil();
     }
+    case map_kind_light: {
+        const struct map_light *l = map_light_get_c(m, id);
+        return l ? map_light_bounds(l) : bbox_nil();
+    }
     case map_kind_group: { return map_group_bounds(m, id); }
     case map_kind_area: {
         const struct map_area *a = map_area_get_c(m, id);
@@ -397,6 +401,12 @@ static bool map_entity_transform_leaf_ok(
         locus_cleanup(map_text_free) struct map_text tmp = map_text_clone(t);
         return map_text_transform(&tmp, pivot, d_angle, scale_factor);
     }
+    case map_kind_light: {
+        const struct map_light *l = map_light_get_c(m, id);
+        if (!l) return false;
+        locus_cleanup(map_light_free) struct map_light tmp = map_light_clone(l);
+        return map_light_transform(&tmp, pivot, d_angle, scale_factor);
+    }
     case map_kind_portal: {
         const struct map_portal *ptl = map_portal_get_c(m, id);
         if (!ptl) return false;
@@ -472,6 +482,11 @@ static bool map_entity_transform_leaf_apply(
     case map_kind_text: {
         struct map_text *t = map_text_get(m, id);
         if (!t || !map_text_transform(t, pivot, d_angle, scale_factor)) return false;
+        return map_entity_sync_spatial(m, id);
+    }
+    case map_kind_light: {
+        struct map_light *l = map_light_get(m, id);
+        if (!l || !map_light_transform(l, pivot, d_angle, scale_factor)) return false;
         return map_entity_sync_spatial(m, id);
     }
     case map_kind_portal: {

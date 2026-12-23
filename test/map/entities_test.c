@@ -739,19 +739,23 @@ static void t_map_prefs_cfg(void)
     map_prefs_cfg_default(&cfg);
     expect(rgba_eq(cfg.highlight_tint, map_default_highlight_tint));
     expect_eq(cfg.gpu_cache_mb, map_prefs_gpu_cache_def_mb);
+    expect_near((double) cfg.light_scale, (double) map_prefs_light_scale_def, 1e-6);
 
     // Save/load round-trip and clamping.
     cfg.highlight_tint = make_rgba(0x12, 0x34, 0x56, 0x78);
     cfg.gpu_cache_mb = 16384; // Clamped to 8192
+    cfg.light_scale = map_prefs_light_scale_half;
     locus_cleanup(strbuf_free) struct strbuf saved = {0};
     expect(map_prefs_cfg_save_mem(&cfg, &saved));
     expect(str_contains(strbuf_str(&saved), str_lit("#12345678")));
     expect(str_contains(strbuf_str(&saved), str_lit("(gpu-cache-mb 8192)")));
+    expect(str_contains(strbuf_str(&saved), str_lit("(light-scale 0.5)")));
 
     struct map_prefs_cfg loaded = {0};
     expect(map_prefs_cfg_load_mem(&loaded, str_lit("<mem>"), strbuf_str(&saved)));
     expect(rgba_eq(loaded.highlight_tint, cfg.highlight_tint));
     expect_eq(loaded.gpu_cache_mb, 8192U);
+    expect_near((double) loaded.light_scale, (double) map_prefs_light_scale_half, 1e-6);
 
     // Missing (prefs ...) returns true with defaults; unknown fields ignored.
     expect(map_prefs_cfg_load_mem(&loaded, str_lit("<other>"),
@@ -782,6 +786,7 @@ static void t_map_prefs_cfg(void)
     expect(str_contains(strbuf_str(&disk), str_lit("(window (w 1024))")));
     expect(map_prefs_cfg_load(&loaded, path_str));
     expect_eq(loaded.gpu_cache_mb, 8192U);
+    expect_near((double) loaded.light_scale, (double) map_prefs_light_scale_half, 1e-6);
 }
 
 

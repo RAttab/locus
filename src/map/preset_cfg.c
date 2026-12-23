@@ -469,8 +469,27 @@ bool map_preset_cfg_save(const struct map_preset_cfg *cfg, struct str path)
 
 
 // -----------------------------------------------------------------------------
-// (prefs ...) codec
+// (prefs ...) codec & shared config helpers
 // -----------------------------------------------------------------------------
+
+static bool map_cfg_read_rgba(
+        struct reader *in, struct strbuf *scratch, const char *field, struct rgba *out)
+{
+    struct str s = {0};
+    if (!reader_str_view(in, scratch, &s) || !reader_close(in)) return false;
+    if (!rgba_parse_hex(s, out)) {
+        reader_errf(in, "invalid %s '%.*s'", field, str_fmt_n(s, 64));
+        return false;
+    }
+    return true;
+}
+
+static void map_cfg_write_rgba(struct writer *w, const char *key, struct rgba c)
+{
+    locus_cleanup(strbuf_free) struct strbuf hex = {0};
+    rgba_fmt_hex(c, &hex);
+    writer_field_str(w, key, strbuf_str(&hex));
+}
 
 static uint32_t map_prefs_clamp_gpu_mb(uint64_t mb)
 {
@@ -479,12 +498,18 @@ static uint32_t map_prefs_clamp_gpu_mb(uint64_t mb)
             (uint64_t) map_prefs_gpu_cache_max_mb);
 }
 
+static float map_prefs_snap_light_scale(double v)
+{
+    return (v < 0.75) ? map_prefs_light_scale_half : map_prefs_light_scale_def;
+}
+
 void map_prefs_cfg_default(struct map_prefs_cfg *out)
 {
     assert(out);
     *out = (struct map_prefs_cfg) {
         .highlight_tint = map_default_highlight_tint,
         .gpu_cache_mb = map_prefs_gpu_cache_def_mb,
+        .light_scale = map_prefs_light_scale_def,
     };
 }
 
@@ -496,17 +521,22 @@ static bool map_prefs_read_form(struct reader *in, struct map_prefs_cfg *out)
 
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("highlight-tint"))) {
-            struct str s = {0};
-            if (!reader_str_view(in, &scratch, &s) || !reader_close(in)) return false;
-            if (!rgba_parse_hex(s, &out->highlight_tint)) {
-                reader_errf(in, "invalid highlight-tint '%.*s'", str_fmt_n(s, 64));
+            if (!map_cfg_read_rgba(in, &scratch, "highlight-tint", &out->highlight_tint))
                 return false;
-            }
         }
         else if (str_eq(key, str_lit("gpu-cache-mb"))) {
             uint64_t v = 0;
             if (!reader_u64(in, &v) || !reader_close(in)) return false;
             out->gpu_cache_mb = map_prefs_clamp_gpu_mb(v);
+        }
+        else if (str_eq(key, str_lit("light-scale"))) {
+            double v = 0.0;
+            if (!reader_f64(in, &v) || !reader_close(in)) return false;
+            if (!f64_is_pos(v)) {
+                reader_errf(in, "invalid light-scale %g", v);
+                return false;
+            }
+            out->light_scale = map_prefs_snap_light_scale(v);
         }
         else if (!reader_skip_rest(in) || !reader_close(in)) {
             return false;
@@ -591,12 +621,14 @@ bool map_prefs_cfg_save_mem(const struct map_prefs_cfg *cfg, struct strbuf *out)
     struct writer *w = config_write_mem(&c, out);
     if (!w) return false;
 
-    locus_cleanup(strbuf_free) struct strbuf hex = {0};
-    rgba_fmt_hex(cfg->highlight_tint, &hex);
+    float light_scale = f32_is_pos(cfg->light_scale)
+        ? map_prefs_snap_light_scale((double) cfg->light_scale)
+        : map_prefs_light_scale_def;
 
     writer_open_form(w, "prefs");
-    writer_field_str(w, "highlight-tint", strbuf_str(&hex));
+    map_cfg_write_rgba(w, "highlight-tint", cfg->highlight_tint);
     writer_field_u64(w, "gpu-cache-mb", map_prefs_clamp_gpu_mb(cfg->gpu_cache_mb));
+    writer_field_f64(w, "light-scale", (double) light_scale);
     writer_close(w);
     return config_commit(&c);
 }

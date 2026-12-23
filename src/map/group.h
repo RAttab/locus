@@ -32,7 +32,8 @@ typedef arr(struct map_group) map_group_arr;
     case map_kind_portal:
     case map_kind_object:
     case map_kind_group:
-    case map_kind_text: { return true; }
+    case map_kind_text:
+    case map_kind_light: { return true; }
     default:            { return false; }
     }
 }

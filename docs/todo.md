@@ -44,8 +44,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Lighting — Level Lighting, Roof Masks & Elevation Gizmo
 
-- **`[neon]` `map/light`, Lighting Presets, `light_scale` & Group/Bundle/Prefab v2 (`map`)**:
-  - Implement `src/map/light.{h,c}`, `map_lights.c`, and `light_preset.c` (5 built-ins `Dawn`/`Day`/`Dusk`/`Night`/`Dungeon` + 64 user presets persisted as `(light-presets ...)` and `light_scale` in `(prefs ...)`), wire level-scoped `map_light` into `map_group`, `map_bundle`, `map_prefab` (`version 2`, v1-compatible), `map_hist_resize()`, and `map_validate()`, with unit tests.
 - **`[neon]` Undoable lighting APIs, config splice, `cmds.toml` & Preferences tab (`session`, `chrome`, `panels/prefs`)**:
   - Add `session_topic_lights`, `session_ckey_ns_light`, `auto_open_assets` (`false` on `session_tool_light`), auto-enable Lighting toggle on entering `L`, `src/session/lights.c`, layer-less light unlocking, `asset_kind_light` live-audition pick, `Preferences -> General` `light_scale` (`1.0x`/`0.5x`), `Preferences -> Lighting Presets` (`src/panels/prefs/lights.c`), and updated `cmds.toml` hints (`make cmds`).
 - **`[neon]` Live `render_light` sync, `Lighting (L)` drawer, elevation gizmo & `Select (V)` (`editor`)**:

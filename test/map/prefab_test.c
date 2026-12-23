@@ -366,10 +366,10 @@ static void t_prefab_save_load_probe(void)
     }, nullptr, nullptr));
     expect(map_validate(m));
 
-    // Rejections: version > 1, version 0, unknown field, bad thumb b64, trailing form.
+    // Rejections: version > map_prefab_version, version 0, unknown field, bad thumb b64, trailing form.
     test_stderr_clear();
     static const struct str bad_inputs[] = {
-        str_lit("(prefab (version 2) (name \"x\") (dim 1.0 1.0) (items (group (local-id 1) (group 0) (name \"g\"))))"),
+        str_lit("(prefab (version 3) (name \"x\") (dim 1.0 1.0) (items (group (local-id 1) (group 0) (name \"g\"))))"),
         str_lit("(prefab (version 0) (name \"x\") (dim 1.0 1.0) (items (group (local-id 1) (group 0) (name \"g\"))))"),
         str_lit("(prefab (version 1) (name \"x\") (dim 1.0 1.0) (unknown 1) (items (group (local-id 1) (group 0) (name \"g\"))))"),
         str_lit("(prefab (version 1) (name \"x\") (dim 1.0 1.0) (thumb \"***\") (items (group (local-id 1) (group 0) (name \"g\"))))"),
