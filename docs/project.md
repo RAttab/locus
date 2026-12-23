@@ -131,9 +131,9 @@ Driven by `engine/light`'s HDR 2D shadow/AO pipeline, configured per Level:
   `roof_mask`), directional Sun/Moon (enabled, azimuth, elevation, intensity,
   softness/falloff, tint), soft vs. hard shadow toggle, and contact AO.
 - **Sources** (`light` assets): Not bound to a layer; each light carries its own
-  explicit world height `z`, point or cone geometry (angle, spread), radius,
-  core radius, source softness, intensity, tint, and optional light cookie
-  overlay.
+  explicit world height `z`, point or cone geometry (angle, spread, cone soft),
+  radius, core radius, source softness, intensity, tint (plus optional rim
+  tint), and optional light cookie overlay.
 - **Layer shadow heights**: All layer heights are exposed directly in the
   Lighting drawer alongside light/sun controls for one-place live shadow tuning.
 
@@ -180,20 +180,21 @@ polygons, earcut triangulation, exact Martinez-Rueda-Feito booleans, CPU
 visibility polygons), `map` (`double` grid-cell world space, square/hex grid
 math & 13 print/VTT presets, multi-level/layer document model with 10-slot
 `~/.locus/locus.cfg` `(default-layers ...)` persistence and non-destructive
-4-edge resize, and branching undo/redo `history` tree), `assets` (Godot PCK
+4-edge resize, level lighting + 5 built-in / `(light-presets ...)` presets,
+`prefab` v2 with lights, and branching undo/redo `history` tree), `assets` (Godot PCK
 v1/v2 reader, `.dungeondraft_pack` & loose scanner, `mmap` `assets.idx`, ranked
 search, companion links, sharded WebP cache, GPU LRU), `engine` (GLFW +
 headless EGL, OpenGL 4.5 DSA SSBO quad/mesh renderer, nested `render_target`
-FBOs, GPU 2D HDR `render_light` shadows/AO, hybrid raster/SDF FreeType atlas
+FBOs, GPU 2D HDR `render_light` shadows/AO + rotated cookies, hybrid raster/SDF FreeType atlas
 with dynamic system font discovery, embedded HiDPI UI icons, worker threads/pools), `ui` (retained layout DSL,
 widgets, overlays, scoped command/keybinding engine), `session` (headless
-workspace state hub, topic notifications, camera/pick/preset management),
+workspace state hub, topic notifications, camera/pick/preset/lighting management),
 `chrome` (slot manager, `cmds.toml` manifest, `?` shortcut modal, workspace chrome
 `chrome_rail`/`chrome_status`, `chrome_workspace` coordination, `chrome_script` automation),
 `panels` (`map`/`scene`/`history` drawers, `assets` browser with per-tool filter
-profiles, `new_map`/`prefs` modals with `Highlight Tint` & VRAM cache cap,
-`showcase`, `light` sandbox), and `editor` (map canvas, shared left tool-options
-& reused Inspector drawer, shared direct curve handle draw/edit, and working
-`Select`, `Area`, `Path`, `Wall`, `Portal`, `Object`, and `Text` tools). Next stages implement
-terrain brush, level lighting, persistence, and print export
+profiles, `new_map`/`prefs` modals with `Highlight Tint`, VRAM cache cap,
+`Lightmap Scale`, & `Lighting Presets`, `showcase`, `light` sandbox), and `editor` (map canvas with live `render_light` sync, `Area.roofed` `roof_mask` & multi-layer height occlusion, shared left tool-options
+& reused Inspector drawer, shared direct curve handle draw/edit, on-canvas elevation stem gizmo, and working
+`Select`, `Area`, `Path`, `Wall`, `Portal`, `Object`, `Text`, and `Light` tools). Next stages implement
+terrain brush, persistence, guides, and print export
 (see [`docs/todo.md`](todo.md)).

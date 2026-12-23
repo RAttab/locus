@@ -249,13 +249,7 @@ static bool select_marquee_visit(bvh_node, struct bbox, uint64_t val, void *raw)
     bool at_root = (select_active_group(ctx->st) == map_id_nil);
     if (kind == map_kind_area_op) {
         if (!at_root || (ctx->st->kind_mask & select_kind_area) == 0) return true;
-        if (kind == map_kind_light) {
-        map_id target = select_resolve_pick_id(ctx->st, ctx->m, id);
-        if (target) select_marquee_try_add(ctx, map_entity_bounds(ctx->m, id), target);
-        return true;
-    }
-
-    map_id lid = map_entity_layer_id(ctx->m, id);
+        map_id lid = map_entity_layer_id(ctx->m, id);
         if (!editor_layer_unlocked_visible(ctx->m, lid, true) ||
             !select_tree_layer_in_scope(ctx->st, ctx->lvl, lid))
             return true;

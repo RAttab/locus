@@ -87,8 +87,9 @@ the build pipeline).
     height-buffer and wall-base contact AO into cached `GL_R8`.
   - `light_accum` (`light_accum.vert` + `light_accum.frag`): Pass 3 `GL_RGBA16F`
     HDR accumulation (ambient*AO with optional `R8` `roof_mask`, global sun, and
-    instanced local point/cone lights with SSBO walls at `binding = 1..3` and
-    coarse-to-fine mip raymarching).
+    instanced local point/cone lights with SSBO walls at `binding = 1..3`,
+    optional rotated RGB cookie textures via `u_cookie_tex` at `binding = 6`,
+    and coarse-to-fine mip raymarching).
   - `light_composite` (`quad.vert` + `light_composite.frag`): Pass 4 HDR
     compositing (`albedo * exposure * E_HDR`) with max-channel identity-knee
     rational soft-shoulder tone mapping preserving premultiplied alpha.

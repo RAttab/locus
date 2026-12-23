@@ -42,13 +42,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Lighting — Level Lighting, Roof Masks & Elevation Gizmo
-
-- **`[neon]` Live `render_light` sync, `Lighting (L)` drawer, elevation gizmo & `Select (V)` (`editor`)**:
-  - Implement `src/editor/render_light.c` (lit/unlit compositing split, padded `RGBA8` `h_scratch` Pass 1 height stamping for all non-wall/portal/text art on visible printable `shadow_h > 0` layers, `Area.roofed` `roof_mask`, `editor_set_dyn_light()` drag caching), 3-tab `Lighting (L)` drawer (`Sources`/`Ambiance`/`Layer Heights`), on-canvas elevation stem gizmo (`⊕`/`⊙`/`z`/rings/cone handles, click-place/drag-size-aim, zoom-preserving modifier-wheel scrubbing), full `Select (V)` integration (8th kind filter, `Lights` tree group, standalone `Sources` Inspector, marker visibility), unit tests, and `test/chrome/captures/lighting_stress.cfg` (`make visual`).
-
----
-
 ## Persist — `.locus` Files, Session Restore & Print Export
 
 - **`[design]` `.locus` S-expr schema, portable asset bundling, session restore & export (`map/io`, `chrome`)**:
