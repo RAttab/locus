@@ -23,18 +23,18 @@ static void light_amb_init_widgets(struct light_tool *lt)
             .out = {
                 .on        = ui_checkbox(.text = "On", .checked = env.ambient.out.enabled, .id = "light_amb_out_on"),
                 .color     = ui_color(.value = env.ambient.out.color, .alpha = false, .show_hex = true, .id = "light_amb_out_color"),
-                .intensity = ui_slider(.value = env.ambient.out.intensity, .min = 0.0, .max = 4.0, .step = 0.05, .precision = 2, .id = "light_amb_out_intensity"),
+                .intensity = ui_slider(.value = env.ambient.out.intensity, .min = 0.0, .max = (double) map_light_max_intensity, .step = 0.05, .precision = 2, .id = "light_amb_out_intensity"),
             },
             .in = {
                 .on        = ui_checkbox(.text = "On", .checked = env.ambient.in.enabled, .id = "light_amb_in_on"),
                 .color     = ui_color(.value = env.ambient.in.color, .alpha = false, .show_hex = true, .id = "light_amb_in_color"),
-                .intensity = ui_slider(.value = env.ambient.in.intensity, .min = 0.0, .max = 4.0, .step = 0.05, .precision = 2, .id = "light_amb_in_intensity"),
+                .intensity = ui_slider(.value = env.ambient.in.intensity, .min = 0.0, .max = (double) map_light_max_intensity, .step = 0.05, .precision = 2, .id = "light_amb_in_intensity"),
             },
         },
         .sun = {
             .on        = ui_checkbox(.text = "On", .checked = env.sun.enabled, .id = "light_sun_on"),
             .color     = ui_color(.value = env.sun.color, .alpha = false, .show_hex = true, .id = "light_sun_color"),
-            .intensity = ui_slider(.value = env.sun.intensity, .min = 0.0, .max = 4.0, .step = 0.05, .precision = 2, .id = "light_sun_intensity"),
+            .intensity = ui_slider(.value = env.sun.intensity, .min = 0.0, .max = (double) map_light_max_intensity, .step = 0.05, .precision = 2, .id = "light_sun_intensity"),
             .azimuth   = ui_slider(.value = editor_rad_to_deg(env.sun.azimuth, true), .min = 0.0, .max = 360.0, .step = 1.0, .precision = 0, .unit = "\xc2\xb0", .id = "light_sun_azimuth"),
             .elevation = ui_slider(.value = locus_bound(editor_rad_to_deg(env.sun.elevation, false), 5.0, 89.0), .min = 5.0, .max = 89.0, .step = 1.0, .precision = 0, .unit = "\xc2\xb0", .id = "light_sun_elevation"),
             .softness  = ui_slider(.value = locus_bound(editor_rad_to_deg(env.sun.softness, false), 0.0, 25.0), .min = 0.0, .max = 25.0, .step = 0.5, .precision = 1, .unit = "\xc2\xb0", .id = "light_sun_softness"),
@@ -188,39 +188,92 @@ static void light_amb_sync(struct light_tool *lt, const struct map_level *lvl)
         ui_slider_set(&ui->ao.strength, (double) env->ao.strength);
 }
 
-static bool light_amb_poll_slider(
-        struct ui_slider *sl, map_id lvl_id, struct map_light_env *env,
-        float *dst, bool is_rad, double min_deg, double max_deg,
+struct light_amb_ctx
+{
+    map_id lvl_id;
+    struct map_light_env env;
+};
+
+static void light_amb_poll_checkbox(
+        struct ui_checkbox *cb, struct light_amb_ctx *ctx, bool *dst, struct str label)
+{
+    if (!ui_checkbox_event(cb)) return;
+    *dst = ui_checkbox_checked(cb);
+    (void) session_set_level_lighting(ctx->lvl_id, &ctx->env, label, 0);
+}
+
+static void light_amb_poll_slider(
+        struct ui_slider *sl, struct light_amb_ctx *ctx,
+        float *dst, struct str label, uint64_t ckey)
+{
+    enum ui_slider_ev ev = ui_slider_poll(sl);
+    if (ev & ui_slider_ev_changed) {
+        *dst = ui_slider_f32(sl);
+        (void) session_set_level_lighting(ctx->lvl_id, &ctx->env, label, ckey);
+    }
+    if (ev & ui_slider_ev_done) session_coalesce_break();
+}
+
+static void light_amb_poll_angle(
+        struct ui_slider *sl, struct light_amb_ctx *ctx,
+        float *dst, double min_deg, double max_deg,
         struct str label, uint64_t ckey)
 {
     enum ui_slider_ev ev = ui_slider_poll(sl);
     if (ev & ui_slider_ev_changed) {
         double v = ui_slider_value(sl);
-        if (is_rad) {
-            if (max_deg >= 360.0 && v >= 360.0) v = 0.0;
-            v = locus_bound(v, min_deg, max_deg);
-            *dst = (float) (v * (M_PI / 180.0));
-        }
-        else {
-            *dst = (float) v;
-        }
-        (void) session_set_level_lighting(lvl_id, env, label, ckey);
+        if (max_deg >= 360.0 && v >= 360.0) v = 0.0;
+        *dst = (float) editor_deg_to_rad(locus_bound(v, min_deg, max_deg));
+        (void) session_set_level_lighting(ctx->lvl_id, &ctx->env, label, ckey);
     }
     if (ev & ui_slider_ev_done) session_coalesce_break();
-    return ev != ui_slider_ev_none;
 }
 
-static bool light_amb_poll_color(
-        struct ui_color *col, map_id lvl_id, struct map_light_env *env,
+static void light_amb_poll_color(
+        struct ui_color *col, struct light_amb_ctx *ctx,
         struct rgba *dst, struct str label, uint64_t ckey)
 {
     enum ui_color_ev ev = ui_color_poll(col);
     if (ev & ui_color_ev_changed) {
         *dst = ui_color_value(col);
-        (void) session_set_level_lighting(lvl_id, env, label, ckey);
+        (void) session_set_level_lighting(ctx->lvl_id, &ctx->env, label, ckey);
     }
     if (ev & ui_color_ev_done) session_coalesce_break();
-    return ev != ui_color_ev_none;
+}
+
+static void light_amb_apply_preset(struct light_tool *lt, map_id lvl_id)
+{
+    uint64_t sel = ui_dropdown_selected(&lt->ui.amb.preset.list);
+    const struct map_light_env *next = nullptr;
+    if (sel > 0 && sel < map_light_preset_len) {
+        const struct map_light_preset *b = map_light_preset_get((enum map_light_preset_id) sel);
+        if (b) next = &b->env;
+    }
+    else if (sel >= 1000ULL) {
+        size_t ix = (size_t) (sel - 1000ULL);
+        const struct map_light_preset_cfg *cfg = session_light_presets();
+        if (cfg && ix < cfg->user.len) next = &cfg->user.v[ix].env;
+    }
+    if (next)
+        (void) session_set_level_lighting(lvl_id, next, str_lit("Apply Lighting Preset"), 0);
+}
+
+static void light_amb_save_preset(struct light_tool *lt, const struct map_level *lvl)
+{
+    struct str nm = str_trim(ui_input_str(&lt->ui.amb.preset.name));
+    if (!map_valid_name(nm) || map_light_preset_is_builtin_name(nm)) return;
+
+    struct map_light_preset_def def = {
+        .name = strbuf_from(nm),
+        .env = lvl->lighting,
+    };
+    if (session_upsert_light_preset(&def)) {
+        chrome_log(st_info, "Saved lighting preset \"%.*s\"", str_fmt(nm));
+        ui_input_set_str(&lt->ui.amb.preset.name, str_nil());
+        light_amb_sync_presets(lt, &lvl->lighting);
+        light_amb_sync_save_btn(lt);
+    }
+    map_light_preset_def_free(&def);
 }
 
 static void light_amb_event(struct light_tool *lt)
@@ -230,110 +283,36 @@ static void light_amb_event(struct light_tool *lt)
     if (!lvl) return;
 
     auto ui = &lt->ui.amb;
-    if (ui_dropdown_event(&ui->preset.list)) {
-        uint64_t sel = ui_dropdown_selected(&ui->preset.list);
-        const struct map_light_env *next = nullptr;
-        if (sel > 0 && sel < map_light_preset_len) {
-            const struct map_light_preset *b = map_light_preset_get((enum map_light_preset_id) sel);
-            if (b) next = &b->env;
-        }
-        else if (sel >= 1000ULL) {
-            size_t ix = (size_t) (sel - 1000ULL);
-            const struct map_light_preset_cfg *cfg = session_light_presets();
-            if (cfg && ix < cfg->user.len) next = &cfg->user.v[ix].env;
-        }
-        if (next)
-            (void) session_set_level_lighting(lvl->id, next, str_lit("Apply Lighting Preset"), 0);
-        return;
-    }
-
+    if (ui_dropdown_event(&ui->preset.list))
+        light_amb_apply_preset(lt, lvl->id);
     if (ui_input_poll(&ui->preset.name) & ui_input_ev_changed)
         light_amb_sync_save_btn(lt);
-
-    if (ui_button_event(&ui->preset.save)) {
-        struct str nm = str_trim(ui_input_str(&ui->preset.name));
-        if (map_valid_name(nm) && !map_light_preset_is_builtin_name(nm)) {
-            struct map_light_preset_def def = {
-                .name = strbuf_from(nm),
-                .env = lvl->lighting,
-            };
-            if (session_upsert_light_preset(&def)) {
-                chrome_log(st_info, "Saved lighting preset \"%.*s\"", str_fmt(nm));
-                ui_input_set_str(&ui->preset.name, str_nil());
-                light_amb_sync_presets(lt, &lvl->lighting);
-                light_amb_sync_save_btn(lt);
-            }
-            map_light_preset_def_free(&def);
-        }
-        return;
-    }
-
-    if (ui_button_event(&ui->preset.manage)) {
+    if (ui_button_event(&ui->preset.save))
+        light_amb_save_preset(lt, lvl);
+    if (ui_button_event(&ui->preset.manage))
         chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_light_presets);
-        return;
-    }
 
-    struct map_light_env env = lvl->lighting;
-    if (ui_checkbox_event(&ui->amb.out.on)) {
-        env.ambient.out.enabled = ui_checkbox_checked(&ui->amb.out.on);
-        (void) session_set_level_lighting(lvl->id, &env, str_lit("Outdoor Ambient"), 0);
-    }
-    (void) light_amb_poll_color(
-            &ui->amb.out.color, lvl->id, &env, &env.ambient.out.color,
-            str_lit("Outdoor Ambient Color"), light_ckey_amb_out_col);
-    (void) light_amb_poll_slider(
-            &ui->amb.out.intensity, lvl->id, &env, &env.ambient.out.intensity,
-            false, 0.0, 4.0, str_lit("Outdoor Brightness"), light_ckey_amb_out_int);
+    struct light_amb_ctx ctx = { .lvl_id = lvl->id, .env = lvl->lighting };
+    light_amb_poll_checkbox(&ui->amb.out.on, &ctx, &ctx.env.ambient.out.enabled, str_lit("Outdoor Ambient"));
+    light_amb_poll_color(&ui->amb.out.color, &ctx, &ctx.env.ambient.out.color, str_lit("Outdoor Ambient Color"), light_ckey_amb_out_col);
+    light_amb_poll_slider(&ui->amb.out.intensity, &ctx, &ctx.env.ambient.out.intensity, str_lit("Outdoor Brightness"), light_ckey_amb_out_int);
 
-    if (ui_checkbox_event(&ui->amb.in.on)) {
-        env.ambient.in.enabled = ui_checkbox_checked(&ui->amb.in.on);
-        (void) session_set_level_lighting(lvl->id, &env, str_lit("Indoor Ambient"), 0);
-    }
-    (void) light_amb_poll_color(
-            &ui->amb.in.color, lvl->id, &env, &env.ambient.in.color,
-            str_lit("Indoor Ambient Color"), light_ckey_amb_in_col);
-    (void) light_amb_poll_slider(
-            &ui->amb.in.intensity, lvl->id, &env, &env.ambient.in.intensity,
-            false, 0.0, 4.0, str_lit("Indoor Brightness"), light_ckey_amb_in_int);
+    light_amb_poll_checkbox(&ui->amb.in.on, &ctx, &ctx.env.ambient.in.enabled, str_lit("Indoor Ambient"));
+    light_amb_poll_color(&ui->amb.in.color, &ctx, &ctx.env.ambient.in.color, str_lit("Indoor Ambient Color"), light_ckey_amb_in_col);
+    light_amb_poll_slider(&ui->amb.in.intensity, &ctx, &ctx.env.ambient.in.intensity, str_lit("Indoor Brightness"), light_ckey_amb_in_int);
 
-    if (ui_checkbox_event(&ui->sun.on)) {
-        env.sun.enabled = ui_checkbox_checked(&ui->sun.on);
-        (void) session_set_level_lighting(lvl->id, &env, str_lit("Toggle Sun"), 0);
-    }
-    (void) light_amb_poll_color(
-            &ui->sun.color, lvl->id, &env, &env.sun.color,
-            str_lit("Sun Color"), light_ckey_sun_col);
-    (void) light_amb_poll_slider(
-            &ui->sun.intensity, lvl->id, &env, &env.sun.intensity,
-            false, 0.0, 4.0, str_lit("Sun Intensity"), light_ckey_sun_int);
-    (void) light_amb_poll_slider(
-            &ui->sun.azimuth, lvl->id, &env, &env.sun.azimuth,
-            true, 0.0, 360.0, str_lit("Sun Azimuth"), light_ckey_sun_az);
-    (void) light_amb_poll_slider(
-            &ui->sun.elevation, lvl->id, &env, &env.sun.elevation,
-            true, 5.0, 89.0, str_lit("Sun Elevation"), light_ckey_sun_el);
-    (void) light_amb_poll_slider(
-            &ui->sun.softness, lvl->id, &env, &env.sun.softness,
-            true, 0.0, 25.0, str_lit("Sun Softness"), light_ckey_sun_soft);
+    light_amb_poll_checkbox(&ui->sun.on, &ctx, &ctx.env.sun.enabled, str_lit("Toggle Sun"));
+    light_amb_poll_color(&ui->sun.color, &ctx, &ctx.env.sun.color, str_lit("Sun Color"), light_ckey_sun_col);
+    light_amb_poll_slider(&ui->sun.intensity, &ctx, &ctx.env.sun.intensity, str_lit("Sun Intensity"), light_ckey_sun_int);
+    light_amb_poll_angle(&ui->sun.azimuth, &ctx, &ctx.env.sun.azimuth, 0.0, 360.0, str_lit("Sun Azimuth"), light_ckey_sun_az);
+    light_amb_poll_angle(&ui->sun.elevation, &ctx, &ctx.env.sun.elevation, 5.0, 89.0, str_lit("Sun Elevation"), light_ckey_sun_el);
+    light_amb_poll_angle(&ui->sun.softness, &ctx, &ctx.env.sun.softness, 0.0, 25.0, str_lit("Sun Softness"), light_ckey_sun_soft);
 
-    if (ui_checkbox_event(&ui->shadows.hard_walls)) {
-        env.shadows.hard_walls = ui_checkbox_checked(&ui->shadows.hard_walls);
-        (void) session_set_level_lighting(lvl->id, &env, str_lit("Hard Walls"), 0);
-    }
-    if (ui_checkbox_event(&ui->shadows.obj_shadows)) {
-        env.shadows.obj_shadows = ui_checkbox_checked(&ui->shadows.obj_shadows);
-        (void) session_set_level_lighting(lvl->id, &env, str_lit("Object Shadows"), 0);
-    }
-    if (ui_checkbox_event(&ui->ao.on)) {
-        env.ao.enabled = ui_checkbox_checked(&ui->ao.on);
-        (void) session_set_level_lighting(lvl->id, &env, str_lit("Contact AO"), 0);
-    }
-    (void) light_amb_poll_slider(
-            &ui->ao.radius, lvl->id, &env, &env.ao.radius,
-            false, 0.0, 4.0, str_lit("AO Radius"), light_ckey_ao_rad);
-    (void) light_amb_poll_slider(
-            &ui->ao.strength, lvl->id, &env, &env.ao.strength,
-            false, 0.0, 1.0, str_lit("AO Strength"), light_ckey_ao_str);
+    light_amb_poll_checkbox(&ui->shadows.hard_walls, &ctx, &ctx.env.shadows.hard_walls, str_lit("Hard Walls"));
+    light_amb_poll_checkbox(&ui->shadows.obj_shadows, &ctx, &ctx.env.shadows.obj_shadows, str_lit("Object Shadows"));
+    light_amb_poll_checkbox(&ui->ao.on, &ctx, &ctx.env.ao.enabled, str_lit("Contact AO"));
+    light_amb_poll_slider(&ui->ao.radius, &ctx, &ctx.env.ao.radius, str_lit("AO Radius"), light_ckey_ao_rad);
+    light_amb_poll_slider(&ui->ao.strength, &ctx, &ctx.env.ao.strength, str_lit("AO Strength"), light_ckey_ao_str);
 }
 
 
@@ -467,7 +446,7 @@ static void light_heights_event(struct light_tool *lt)
 
         enum ui_slider_ev hev = ui_slider_poll(&r->h);
         if (hev & ui_slider_ev_changed) {
-            uint64_t ckey = hist_ckey(session_ckey_ns_light, light_ckey_layer_base + (uint32_t) i);
+            uint64_t ckey = light_ckey_layer_base + (uint32_t) i;
             (void) session_set_layer_height(r->layer_id, ui_slider_value(&r->h), ckey);
         }
         if (hev & ui_slider_ev_done) session_coalesce_break();
@@ -482,15 +461,16 @@ static void light_heights_event(struct light_tool *lt)
 static void light_src_init_widgets(struct light_tool *lt, const struct map_light *def)
 {
     lt->ui.src = (typeof(lt->ui.src)) {
+        .scroll = ui_scroll_new(ui_scroll_vert),
         .kind = {
             .point = ui_button(.text = "Point", .variant = ui_btn_toolbar, .toggle = true, .checked = true, .id = "light_kind_point"),
             .cone  = ui_button(.text = "Cone",  .variant = ui_btn_toolbar, .toggle = true, .id = "light_kind_cone"),
         },
         .enabled   = ui_checkbox(.text = "Enabled", .checked = def->enabled, .id = "light_enabled"),
         .z         = ui_slider(.value = def->z, .min = 0.0, .max = (double) map_light_max_z, .step = 0.1, .precision = 2, .unit = "g", .id = "light_z"),
-        .radius    = ui_slider(.value = def->radius.outer, .min = (double) map_light_min_radius, .max = 32.0, .step = 0.1, .precision = 2, .unit = "g", .id = "light_radius"),
-        .core      = ui_slider(.value = def->radius.core, .min = 0.0, .max = 32.0, .step = 0.1, .precision = 2, .unit = "g", .id = "light_core"),
-        .intensity = ui_slider(.value = def->intensity, .min = 0.0, .max = 6.0, .step = 0.05, .precision = 2, .id = "light_intensity"),
+        .radius    = ui_slider(.value = def->radius.outer, .min = (double) map_light_min_radius, .max = (double) map_light_max_radius, .step = 0.1, .precision = 2, .unit = "g", .id = "light_radius"),
+        .core      = ui_slider(.value = def->radius.core, .min = 0.0, .max = (double) map_light_max_radius, .step = 0.1, .precision = 2, .unit = "g", .id = "light_core"),
+        .intensity = ui_slider(.value = def->intensity, .min = 0.0, .max = (double) map_light_max_intensity, .step = 0.05, .precision = 2, .id = "light_intensity"),
         .softness  = ui_slider(.value = def->radius.source, .min = 0.0, .max = 3.0, .step = 0.05, .precision = 2, .unit = "g", .id = "light_softness"),
         .color     = ui_color(.value = def->color.center, .alpha = false, .show_hex = true, .id = "light_color"),
         .edge      = {
@@ -517,7 +497,9 @@ static void light_tool_build_layout(struct light_tool *lt)
                 ui_item(&lt->ui.tabs, .w = ui_grow(1));
             }
 
-            ui_col(.gap = ui_gap_sm, .w = ui_grow(1), .handle = &lt->nodes.sources) {
+            ui_col(.gap = ui_gap_sm, .w = ui_grow(1), .h = ui_grow(1),
+                   .scroll = &s->scroll, .handle = &lt->nodes.sources)
+            {
                 ui_row(.w = ui_grow(1), .gap = 2, .pad = make_dim(2, 2), .align = ui_align_center,
                        .bg = ui_st.bg.well, .border = ui_st.border.base, .radius = ui_radius_ctrl)
                 {
@@ -533,10 +515,10 @@ static void light_tool_build_layout(struct light_tool *lt)
                     ui_field("Softness",  &s->softness);
                     ui_field("Color",     &s->color);
                 }
-                ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center,
+                ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center,
                        .hidden = true, .handle = &lt->nodes.edge_row)
                 {
-                    ui_item(&s->edge.on);
+                    ui_item(&s->edge.on, .w = ui_px(light_tool_lbl_w));
                     ui_item(&s->edge.col, .w = ui_grow(1));
                 }
                 ui_form(light_tool_lbl_w, .gap_y = ui_gap_xs, .hidden = true,
@@ -597,13 +579,15 @@ static void light_src_sync(
     if (!ui_capture_is(&s->z.w))
         ui_slider_set(&s->z, locus_bound((double) src->z, 0.0, (double) map_light_max_z));
     if (!ui_capture_is(&s->radius.w))
-        ui_slider_set(&s->radius, locus_bound((double) src->radius.outer, (double) map_light_min_radius, 32.0));
+        ui_slider_set(&s->radius, locus_bound(
+                (double) src->radius.outer,
+                (double) map_light_min_radius, (double) map_light_max_radius));
 
-    s->core.max = locus_max(0.0, (double) src->radius.outer - 0.05);
+    s->core.max = (double) light_max_core(src->radius.outer);
     if (!ui_capture_is(&s->core.w))
         ui_slider_set(&s->core, locus_bound((double) src->radius.core, 0.0, s->core.max));
     if (!ui_capture_is(&s->intensity.w))
-        ui_slider_set(&s->intensity, locus_bound((double) src->intensity, 0.0, 6.0));
+        ui_slider_set(&s->intensity, locus_bound((double) src->intensity, 0.0, (double) map_light_max_intensity));
     if (!ui_capture_is(&s->softness.w))
         ui_slider_set(&s->softness, locus_bound((double) src->radius.source, 0.0, 3.0));
 

@@ -662,7 +662,8 @@ static void editor_render_entity_item(
     else if (kind == map_kind_text) {
         const struct map_text *txt = map_text_get_c(rc->m, id);
         if (txt) {
-            map_id skip = rc->draw_overlays ? editor_text_edit_entity() : map_id_nil;
+            map_id skip = (rc->draw_overlays || rc->pass == editor_ent_lit_albedo)
+                ? editor_text_edit_entity() : map_id_nil;
             editor_render_text_one(rc, txt, hi_ent, skip);
         }
     }

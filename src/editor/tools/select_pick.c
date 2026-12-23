@@ -450,12 +450,16 @@ static void select_update_drag(
 
 static void select_handle_cancel(struct select_tool *st)
 {
-    if (st->drag.kind != select_drag_none || select_gizmo_dragging(st)) {
+    if (st->drag.kind != select_drag_none ||
+        select_gizmo_dragging(st) ||
+        editor_light_gizmo_dragging())
+    {
         if (st->drag.kind == select_drag_move || st->drag.kind == select_drag_portal)
             session_coalesce_break();
         st->drag.kind = select_drag_none;
         st->drag.hit_id = map_id_nil;
         select_gizmo_cancel(st);
+        editor_light_gizmo_cancel();
     }
     else if (st->curve.mode != editor_curve_idle) {
         if (st->curve.drag.active || st->curve.drag.pending)
@@ -804,7 +808,7 @@ static void select_tool_canvas_event(void *ctx, struct rect area)
         if (can) { editor_curve_clear(&st->curve); return; }
         if (st->curve.drag.active || st->curve.drag.pending) return;
     }
-    else if (editor_light_gizmo_event(area)) {
+    else if (st->drag.kind == select_drag_none && editor_light_gizmo_event(area)) {
         editor_light_handle_wheel(area);
         return;
     }

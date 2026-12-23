@@ -224,7 +224,7 @@ surface in the `?` Shortcuts modal, and are user-remappable in
 | :--- | :--- | :--- |
 | `Space+Left-Drag` or `Right-Drag` (`> 4px`) | Canvas (all tools) | Pan viewport. (Short right-click `≤ 4px` cancels active draw or opens context menu.) |
 | `Ctrl+Wheel`, `+` / `-`, `Ctrl+0` | Canvas (all tools) | Zoom to cursor / step zoom / fit map to viewport. |
-| `Wheel` (bare) | `Select`, `Area`, `Wall`, `Path`, `Text` | Zoom to cursor. |
+| `Wheel` (bare) | `Select`, `Area`, `Wall`, `Path`, `Text`, `Light` | Zoom to cursor. |
 | `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Portal` | Freestanding: rotate `±15°` / fine rotate `±1°` / adjust scale (`±0.1`). Wall-snapped: flip orientation / adjust scale. (`F` flips, `C` toggles Cut Wall, `S` toggles Snap to Walls, idle `Esc` returns to Select.) |
 | `;` / `G` / `Shift+L` / `U` / `Shift+C` / `Shift+H` | Canvas (all tools) | Toggle status-bar options: Grid Snap, Grid, Lighting, Ruler, Cursor Coords, Highlight Selection / Active Layer. |
 | `C` / `S` / `F` / `E` | `Path`, `Wall` | Toggle `Closed` (`C`), `Auto-Smooth` (`S`); on `Wall` also `Flip` (`F`) and `End Caps` (`E`). |

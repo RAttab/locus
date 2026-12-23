@@ -1104,6 +1104,8 @@ static const struct test_case editor_tests[] = {
     test_case(editor_light_canvas_gizmo_and_zoom_preservation),
     test_case(editor_light_select_integration_and_clipboard),
     test_case(editor_light_headless_render),
+    test_case(editor_light_interaction_regressions),
+    test_case(editor_light_headless_regressions),
 };
 
 int main(int argc, char **argv)

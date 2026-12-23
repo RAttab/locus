@@ -70,10 +70,28 @@ static void editor_light_on_session_change(struct editor *ed, uint32_t dirty)
     }
 
     if (dirty & session_topic_lights) {
+        const struct map *m = session_map();
+        const struct map_level *lvl = m ? map_active_level_c(m) : nullptr;
         rt->dirty.env = true;
         rt->dirty.quality = true;
-        if (rt->dyn_light_id != map_id_nil) rt->dirty.dyn = true;
-        else rt->dirty.statics = true;
+
+        if (rt->dyn_light_id != map_id_nil &&
+            (!m || !lvl || !map_light_get_c(m, rt->dyn_light_id) ||
+             map_entity_level_id(m, rt->dyn_light_id) != lvl->id))
+        {
+            rt->dyn_light_id = map_id_nil;
+            rt->dirty.statics = true;
+            rt->dirty.dyn = true;
+        }
+        else if (rt->dyn_light_id == map_id_nil || !lvl ||
+                 lvl->lights.len != rt->last.lights_len)
+        {
+            rt->dirty.statics = true;
+            rt->dirty.dyn = true;
+        }
+        else {
+            rt->dirty.dyn = true;
+        }
     }
 
     if ((dirty & session_topic_viewport) && session_light_scale() != rt->last.scale)
@@ -95,12 +113,6 @@ static struct render_proj editor_light_cam_world(struct rect area)
 // -----------------------------------------------------------------------------
 // domain sync helpers
 // -----------------------------------------------------------------------------
-
-static bool editor_light_proj_eq(struct render_proj a, struct render_proj b)
-{
-    return fabs(a.x - b.x) <= 1e-9 && fabs(a.y - b.y) <= 1e-9 &&
-           fabs(a.w - b.w) <= 1e-9 && fabs(a.h - b.h) <= 1e-9;
-}
 
 static struct render_light_opts editor_light_make_opts(
         const struct map_level *lvl, struct dim vp, struct render_proj cam_world, float scale)
@@ -141,6 +153,7 @@ static void editor_light_ensure_targets(
         rt->last.cam_world = cam_world;
         rt->last.scale = scale;
         rt->last.lvl_id = lvl->id;
+        rt->last.lights_len = lvl->lights.len;
         rt->last.obj_shadows = lvl->lighting.shadows.obj_shadows;
         editor_light_dirty_all(rt);
         return;
@@ -148,6 +161,7 @@ static void editor_light_ensure_targets(
 
     if (lvl->id != rt->last.lvl_id) {
         rt->last.lvl_id = lvl->id;
+        rt->last.lights_len = lvl->lights.len;
         rt->dyn_light_id = map_id_nil;
         editor_light_dirty_all(rt);
     }
@@ -158,7 +172,7 @@ static void editor_light_ensure_targets(
 
     bool vp_changed = (rt->last.vp.w != want_px.w || rt->last.vp.h != want_px.h ||
                        !rect_eq(rt->last.area, area));
-    bool cam_changed = !editor_light_proj_eq(rt->last.cam_world, cam_world);
+    bool cam_changed = !render_proj_eq(rt->last.cam_world, cam_world);
 
     if (vp_changed) {
         render_target_resize(rt->albedo, want_px, area);
@@ -172,6 +186,14 @@ static void editor_light_ensure_targets(
         rt->dirty.roof = true;
         rt->dirty.heights = true;
         rt->dirty.env = true;
+    }
+    if (cam_changed) {
+        double ppc = editor_px_per_cell();
+        if (!f64_is_pos(rt->last.wall_ppc) ||
+            fabs(ppc - rt->last.wall_ppc) > 0.25 * rt->last.wall_ppc)
+        {
+            rt->dirty.walls = true;
+        }
     }
     if (fabsf(scale - rt->last.scale) > 1e-6f) {
         rt->last.scale = scale;
@@ -211,7 +233,8 @@ static void editor_light_sync_walls(
         struct editor_light_rt *rt, const struct map_level *lvl)
 {
     locus_cleanup(arr_cleanup) map_light_wall_arr walls = {0};
-    double tol = editor_curve_tol(editor_px_per_cell());
+    double ppc = editor_px_per_cell();
+    double tol = editor_curve_tol(ppc);
     map_level_extract_lights(lvl, true, tol, &walls);
 
     render_light_walls_clear(rt->rl);
@@ -226,6 +249,7 @@ static void editor_light_sync_walls(
             .bleed = w->bleed,
         });
     }
+    rt->last.wall_ppc = ppc;
     rt->dirty.walls = false;
 }
 
@@ -348,13 +372,6 @@ static void editor_light_sync_env(
     rt->dirty.env = false;
 }
 
-static uint64_t editor_light_hash_mix(uint64_t h, uint64_t v)
-{
-    h ^= v;
-    h *= 0x9E3779B97F4A7C15ULL;
-    return h ^ (h >> 30);
-}
-
 static struct assets_tex editor_light_resolve_cookie(
         const struct map_light *l, uint64_t *hash, bool *pending)
 {
@@ -371,11 +388,14 @@ static struct assets_tex editor_light_resolve_cookie(
 
     struct assets_tex tex = assets_db_tex_get(db, aid);
     if (!tex.tex) tex = assets_db_thumb_get(db, aid, 0U);
-    if (tex.pending) *pending = true;
+    if (pending && tex.pending) *pending = true;
 
-    *hash = editor_light_hash_mix(*hash, l->id);
-    *hash = editor_light_hash_mix(*hash, aid);
-    *hash = editor_light_hash_mix(*hash, tex.tex);
+    if (hash) {
+        *hash = hash_value(*hash, l->id);
+        *hash = hash_value(*hash, aid);
+        *hash = hash_value(*hash, tex.tex);
+        *hash = hash_value(*hash, tex.uv);
+    }
     return tex;
 }
 
@@ -403,28 +423,32 @@ static struct render_light_src editor_light_make_src(
 static void editor_light_sync_sources(
         struct editor_light_rt *rt, const struct map_level *lvl)
 {
-    uint64_t cookie_hash = 0;
-    bool pending = false;
+    uint64_t cookie_hash = hash_init();
+    bool any_pending = false;
+
+    // Scan every lit frame so GPU LRU evictions and async uploads invalidate both buckets.
+    for (size_t i = 0; i < lvl->lights.len; ++i) {
+        const struct map_light *l = &lvl->lights.v[i];
+        if (!l->enabled || !(l->intensity > 0.0f)) continue;
+        (void) editor_light_resolve_cookie(l, &cookie_hash, &any_pending);
+    }
 
     bool rebuild_statics = rt->dirty.statics;
     bool rebuild_dyn = rt->dirty.dyn;
-
-    if (!rebuild_statics && !rebuild_dyn && !rt->last.pending_cookies) return;
-
-    if (!rebuild_statics && !rebuild_dyn && rt->last.pending_cookies) {
-        for (size_t i = 0; i < lvl->lights.len; ++i) {
-            const struct map_light *l = &lvl->lights.v[i];
-            if (l->enabled && l->intensity > 0.0f)
-                (void) editor_light_resolve_cookie(l, &cookie_hash, &pending);
-        }
-        if (cookie_hash == rt->last.cookie_hash && pending == rt->last.pending_cookies)
-            return;
+    if (cookie_hash != rt->last.cookie_hash || any_pending != rt->last.pending_cookies) {
         rebuild_statics = true;
         rebuild_dyn = true;
+        rt->last.cookie_hash = cookie_hash;
+        rt->last.pending_cookies = any_pending;
     }
 
-    cookie_hash = 0;
-    pending = false;
+    rt->last.lights_len = lvl->lights.len;
+
+    if (!rebuild_statics && !rebuild_dyn) {
+        if (any_pending) engine_redraw();
+        return;
+    }
+
     if (rebuild_statics) render_light_srcs_clear(rt->rl);
     if (rebuild_dyn)     render_light_dyn_clear(rt->rl);
 
@@ -432,19 +456,16 @@ static void editor_light_sync_sources(
         const struct map_light *l = &lvl->lights.v[i];
         if (!l->enabled || !(l->intensity > 0.0f)) continue;
         bool is_dyn = (l->id == rt->dyn_light_id);
-        struct assets_tex cookie = editor_light_resolve_cookie(l, &cookie_hash, &pending);
+        if ((is_dyn && !rebuild_dyn) || (!is_dyn && !rebuild_statics)) continue;
 
-        if (is_dyn && rebuild_dyn)
-            render_light_dyn_add(rt->rl, editor_light_make_src(l, cookie));
-        else if (!is_dyn && rebuild_statics)
-            render_light_add(rt->rl, editor_light_make_src(l, cookie));
+        struct assets_tex cookie = editor_light_resolve_cookie(l, nullptr, nullptr);
+        if (is_dyn) render_light_dyn_add(rt->rl, editor_light_make_src(l, cookie));
+        else        render_light_add(rt->rl, editor_light_make_src(l, cookie));
     }
 
-    rt->last.cookie_hash = cookie_hash;
-    rt->last.pending_cookies = pending;
     rt->dirty.statics = false;
     rt->dirty.dyn = false;
-    if (pending) engine_redraw();
+    if (any_pending) engine_redraw();
 }
 
 static void editor_light_sync(

@@ -61,12 +61,11 @@ static void light_src_patch(
         dst->radius.outer = (float) locus_bound(
                 ui_slider_value(&s->radius),
                 (double) map_light_min_radius, (double) map_light_max_radius);
-        if (dst->radius.core >= dst->radius.outer)
-            dst->radius.core = fmaxf(0.0f, dst->radius.outer - 0.05f);
+        light_clamp_core(dst);
         break;
     }
     case light_field_core: {
-        float max_c = fmaxf(0.0f, dst->radius.outer - 0.05f);
+        float max_c = light_max_core(dst->radius.outer);
         dst->radius.core = (float) locus_bound(ui_slider_value(&s->core), 0.0, (double) max_c);
         break;
     }
@@ -96,7 +95,7 @@ static void light_src_patch(
     }
     case light_field_spread: {
         dst->cone.spread = (float) locus_bound(
-                ui_slider_value(&s->spread) * (M_PI / 180.0),
+                editor_deg_to_rad(ui_slider_value(&s->spread)),
                 light_gizmo_min_cone, light_gizmo_max_cone);
         if (dst->cone.soft > dst->cone.spread)
             dst->cone.soft = dst->cone.spread;
@@ -104,7 +103,7 @@ static void light_src_patch(
     }
     case light_field_cone_soft: {
         dst->cone.soft = (float) locus_bound(
-                ui_slider_value(&s->cone_soft) * (M_PI / 180.0),
+                editor_deg_to_rad(ui_slider_value(&s->cone_soft)),
                 0.0, (double) dst->cone.spread);
         break;
     }
@@ -149,8 +148,9 @@ static void light_src_clear_cookie(struct light_tool *lt)
         session_pick_cancel();
 
     if (!targets.len) {
+        asset_id prev = editor_ref_aid(&lt->defaults.cookie);
         map_asset_ref_clear(&lt->defaults.cookie);
-        if (lt->last_asset_sel == editor_ref_aid(&lt->defaults.cookie))
+        if (lt->last_asset_sel == prev)
             lt->last_asset_sel = asset_id_nil;
         light_tool_sync(lt, 0);
         return;
@@ -196,6 +196,10 @@ static void light_tool_sync(void *ctx, uint32_t dirty)
 
     locus_cleanup(arr_cleanup) map_id_arr targets = {0};
     light_tool_collect_targets(lt, m, &targets);
+
+    map_id dyn = editor_dyn_light();
+    if (dyn != map_id_nil && (targets.len != 1 || targets.v[0] != dyn))
+        editor_set_dyn_light(map_id_nil);
 
     if (!targets.len && (dirty & (session_topic_assets | session_topic_selection))) {
         (void) editor_poll_tool_asset(
@@ -256,18 +260,12 @@ static void light_src_event(struct light_tool *lt)
     light_tool_collect_targets(lt, m, &targets);
 
     auto s = &lt->ui.src;
-    if (ui_button_event(&s->kind.point)) {
+    if (ui_button_event(&s->kind.point))
         light_src_apply(lt, light_field_kind_point, str_lit("Set Point Light"), 0);
-        return;
-    }
-    if (ui_button_event(&s->kind.cone)) {
+    if (ui_button_event(&s->kind.cone))
         light_src_apply(lt, light_field_kind_cone, str_lit("Set Cone Light"), 0);
-        return;
-    }
-    if (ui_checkbox_event(&s->enabled)) {
+    if (ui_checkbox_event(&s->enabled))
         light_src_apply(lt, light_field_enabled, str_lit("Toggle Light"), 0);
-        return;
-    }
 
     light_src_poll_slider(lt, &s->z, light_field_z, str_lit("Light Height"), light_ckey_z, &targets);
     light_src_poll_slider(lt, &s->radius, light_field_radius, str_lit("Light Radius"), light_ckey_radius, &targets);
@@ -295,6 +293,7 @@ static void light_tool_panel_event(void *ctx)
 {
     struct light_tool *lt = ctx;
     if (!lt->inspect.active && ui_tabs_event(&lt->ui.tabs) == ui_tabs_ev_select) {
+        editor_set_dyn_light(map_id_nil);
         if (chrome_view_exists(chrome_view_tool)) {
             struct ui_panel *p = ((struct editor_tool_panel *) chrome_state(chrome_view_tool))->panel;
             ui_color_close_for_panel(p);
@@ -400,8 +399,7 @@ static void light_tool_update_create_drag(
         struct map_light next = map_light_clone(cur);
         next.radius.outer = (float) locus_bound(
                 dist, (double) map_light_min_radius, (double) map_light_max_radius);
-        if (next.radius.core >= next.radius.outer)
-            next.radius.core = fmaxf(0.0f, next.radius.outer - 0.05f);
+        light_clamp_core(&next);
         if (next.kind == map_light_cone && dist > 1e-6) {
             double ang = atan2(d.y, d.x);
             if (ang < 0.0) ang += 2.0 * M_PI;
@@ -530,20 +528,6 @@ static void light_tool_free(void *ctx)
     struct light_tool *lt = ctx;
     if (!lt) return;
     light_heights_clear(lt);
-    if (lt->nodes.heights.list != ui_node_nil &&
-        lt->nodes.heights.list < lt->layout.nodes.len &&
-        lt->layout.nodes.v[lt->nodes.heights.list].ref.scroll == &lt->ui.heights.scroll)
-    {
-        lt->layout.nodes.v[lt->nodes.heights.list].ref.scroll = nullptr;
-    }
-    if (lt->nodes.ambiance != ui_node_nil &&
-        lt->nodes.ambiance < lt->layout.nodes.len &&
-        lt->layout.nodes.v[lt->nodes.ambiance].ref.scroll == &lt->ui.amb.scroll)
-    {
-        lt->layout.nodes.v[lt->nodes.ambiance].ref.scroll = nullptr;
-    }
-    if (ui_widget_valid(&lt->ui.heights.scroll.w)) ui_scroll_free(&lt->ui.heights.scroll);
-    if (ui_widget_valid(&lt->ui.amb.scroll.w))     ui_scroll_free(&lt->ui.amb.scroll);
     strbuf_free(&lt->ui.heights.sig);
     map_light_free(&lt->defaults);
     arr_free(&lt->inspect.ids);
@@ -567,9 +551,9 @@ static void light_tool_cancel_drag(void *ctx)
     struct light_tool *lt = ctx;
     if (lt->create_drag.active) {
         session_coalesce_break();
-        editor_set_dyn_light(map_id_nil);
         lt->create_drag.active = false;
     }
+    editor_set_dyn_light(map_id_nil);
     editor_light_gizmo_cancel();
 }
 
@@ -582,10 +566,15 @@ static void light_tool_set_inspect(void *ctx, const map_id *ids, size_t len)
 {
     struct light_tool *lt = ctx;
     if (!ids || !len) {
+        if (lt->inspect.active)
+            editor_set_dyn_light(map_id_nil);
         lt->inspect.active = false;
         arr_clear(&lt->inspect.ids);
         return;
     }
+    map_id dyn = editor_dyn_light();
+    if (dyn != map_id_nil && (len != 1 || ids[0] != dyn))
+        editor_set_dyn_light(map_id_nil);
     lt->inspect.active = true;
     lt->create_drag.active = false;
     arr_clear(&lt->inspect.ids);

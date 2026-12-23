@@ -41,7 +41,7 @@ enum light_ckey : uint64_t
     light_ckey_ao_str,
     light_ckey_wheel_z,
     light_ckey_wheel_rad,
-    light_ckey_layer_base = 100,
+    light_ckey_layer_base = hist_ckey(session_ckey_ns_light, 100),
 };
 
 struct light_height_row
@@ -92,6 +92,7 @@ struct light_tool
 
         struct
         {
+            struct ui_scroll scroll;
             struct { struct ui_button point, cone; } kind;
             struct ui_checkbox enabled;
             struct ui_slider z, radius, core, intensity, softness;
@@ -145,8 +146,19 @@ struct light_tool
     } ui;
 };
 
+static inline float light_max_core(float outer)
+{
+    return fmaxf(0.0f, outer - 0.05f);
+}
+
+static inline void light_clamp_core(struct map_light *l)
+{
+    if (l->radius.core >= l->radius.outer)
+        l->radius.core = light_max_core(l->radius.outer);
+}
+
+bool editor_light_gizmo_dragging(void);
 static void light_tool_sync(void *ctx, uint32_t dirty);
-static uint64_t light_tool_next_ckey(struct light_tool *);
 static bool light_gizmo_event_ex(struct rect area, bool allow_ground);
 static void light_gizmo_start_xy(map_id id, struct pos mp);
 static map_id light_pick_marker_at(const struct map *m, struct pt world, double ppc);

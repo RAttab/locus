@@ -146,7 +146,6 @@ static void editor_style_init_canvas(struct editor_style *s)
         .step_px = 8.0,
         .duty = 0.55,
     };
-    s->light.tabs.pad = make_dim(ui_gap_sm, ui_gap_sm);
 }
 
 static void editor_style_init_curve(struct editor_style *s)
@@ -279,7 +278,6 @@ static void editor_style_init_curve(struct editor_style *s)
             },
         },
     };
-    s->light.tabs.pad = make_dim(ui_gap_sm, ui_gap_sm);
 }
 
 static void editor_style_init_area(struct editor_style *s)
@@ -328,7 +326,6 @@ static void editor_style_init_area(struct editor_style *s)
             },
         },
     };
-    s->light.tabs.pad = make_dim(ui_gap_sm, ui_gap_sm);
 }
 
 static void editor_style_init_overlay(struct editor_style *s)

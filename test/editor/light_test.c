@@ -503,3 +503,308 @@ static void t_editor_light_headless_render(void)
     editor_test_check_stderr(test_loc_here());
     editor_test_headless_end();
 }
+
+
+// -----------------------------------------------------------------------------
+// 5. Interaction regressions (cookie clear, radius 64, Esc cancel, z=0, dyn)
+// -----------------------------------------------------------------------------
+
+static void t_editor_light_interaction_regressions(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_light_int_XXXXXX");
+    require(tmp.ok);
+
+    char root[PATH_MAX] = {0}, cfg[PATH_MAX] = {0}, cache[PATH_MAX] = {0};
+    test_join_path(root, sizeof(root), tmp.path, "root");
+    test_join_path(cfg, sizeof(cfg), tmp.path, "assets.cfg");
+    test_join_path(cache, sizeof(cache), tmp.path, "cache");
+    area_test_write_tex(root, "textures/lights/torch_cookie.png", 64, make_rgba(255, 220, 140, 255));
+
+    tools_test_full_begin();
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = make_str_cstr(cfg),
+        .cache_dir = make_str_cstr(cache),
+        .default_root = make_str_cstr(root),
+    });
+    require_not_null(db);
+    require(assets_db_scan_sync(db));
+    session_set_assets_db(db);
+
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(8.0, 8.0));
+    chrome_workspace_set_tool(session_tool_light, true);
+    engine_step();
+
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    // 1. Clear cookie default then re-select the same cookie asset -> re-binds cleanly.
+    asset_id cookie_aid = assets_uri_id(str_lit("fs:default/textures/lights/torch_cookie.png"));
+    require(expect_ne(cookie_aid, asset_id_nil));
+    session_set_selected_asset(cookie_aid);
+    engine_step();
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_cookie_clear", ev_mods_nil);
+    session_set_selected_asset(asset_id_nil);
+    engine_step();
+    session_set_selected_asset(cookie_aid);
+    engine_step();
+
+    // Place a light with the re-bound default cookie and verify cookie URI stuck.
+    tools_test_click_pos(editor_world_to_screen(make_pt(5.0, 5.0)), ev_mods_nil, 1);
+    require(expect_eq(lvl->lights.len, 1U));
+    map_id lid1 = lvl->lights.v[0].id;
+    const struct map_light *l1 = map_light_get_c(m, lid1);
+    require_not_null(l1);
+    expect_str_eq(strbuf_cstr(&l1->cookie.uri), "fs:default/textures/lights/torch_cookie.png");
+
+    // 2. Radius up to 64.0 preserved cleanly in Sources slider.
+    tools_test_set_slider(test_loc_here(), chrome_view_tool, "light.light_radius", "64.0");
+    expect_near(l1->radius.outer, 64.0f, 1e-4f);
+    session_select_clear();
+    engine_step();
+    session_select_set(&lid1, 1);
+    engine_step();
+    expect_near(l1->radius.outer, 64.0f, 1e-4f);
+
+    // 3. Switching tabs in Light (L) clears active dyn_light_id.
+    editor_set_dyn_light(lid1);
+    expect_eq(editor_dyn_light(), lid1);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.tab_ambiance", ev_mods_nil);
+    expect_eq(editor_dyn_light(), map_id_nil);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.tab_sources", ev_mods_nil);
+
+    // 4. z == 0 light: dragging center moves XY; dragging z badge raises z.
+    struct map_light z0_def = map_light_default(map_light_point);
+    z0_def.pos = make_pt(9.0, 6.0);
+    z0_def.z = 0.0f;
+    map_id lid2 = session_add_light(lvl->id, &z0_def);
+    map_light_free(&z0_def);
+    require(expect_ne(lid2, map_id_nil));
+    const struct map_light *l2 = map_light_get_c(m, lid2);
+    require_not_null(l2);
+
+    // Changing inspect selection clears stale dyn_light_id.
+    chrome_workspace_set_tool(session_tool_select, true);
+    session_select_clear();
+    engine_step();
+    tools_test_click_pos(editor_world_to_screen(l1->pos), ev_mods_nil, 1);
+    require(expect_eq(session_select_count(), 1U));
+    expect_eq(session_select_ids()[0], lid1);
+    editor_set_dyn_light(lid1);
+    expect_eq(editor_dyn_light(), lid1);
+    session_select_set(&lid2, 1);
+    engine_step();
+    expect_eq(editor_dyn_light(), map_id_nil);
+
+    // Drag center crosshair (+) -> moves XY while keeping z == 0.0.
+    light_test_drag_checked_dyn(
+            editor_world_to_screen(l2->pos),
+            editor_world_to_screen(make_pt(10.0, 6.0)),
+            lid2);
+    expect_near(l2->pos.x, 10.0, 1e-6);
+    expect_near(l2->pos.y, 6.0, 1e-6);
+    expect_near(l2->z, 0.0f, 1e-6f);
+
+    // Drag z: 0.00 pill upward -> raises z while preserving XY.
+    struct pos gs = editor_world_to_screen(l2->pos);
+    struct pos pill_mid = make_pos(gs.x + 28, gs.y);
+    light_test_drag_checked_dyn(pill_mid, make_pos(pill_mid.x, pill_mid.y - 24), lid2);
+    expect_gt(l2->z, 0.5f);
+    expect_near(l2->pos.x, 10.0, 1e-6);
+    expect_near(l2->pos.y, 6.0, 1e-6);
+
+    // 5. Esc in Select (V) mid light-gizmo drag cancels drag WITHOUT clearing selection.
+    double ppc = editor_px_per_cell();
+    struct pos bulb_px = make_pos(gs.x, gs.y - (unit) llround((double) l2->z * ppc * 0.5));
+    ev_inject_mouse(bulb_px, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(make_pos(bulb_px.x, bulb_px.y - 20), true);
+    engine_step();
+    expect(editor_light_gizmo_dragging());
+    expect_eq(editor_dyn_light(), lid2);
+
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(!editor_light_gizmo_dragging());
+    expect_eq(editor_dyn_light(), map_id_nil);
+    expect_eq(session_select_count(), 1U);
+    expect_eq(session_select_ids()[0], lid2);
+
+    editor_test_end();
+}
+
+
+// -----------------------------------------------------------------------------
+// 6. Headless-GL regressions (LRU eviction, async cookie, dyn+add, text edit)
+// -----------------------------------------------------------------------------
+
+static void t_editor_light_headless_regressions(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_light_hreg_XXXXXX");
+    require(tmp.ok);
+
+    char root[PATH_MAX] = {0}, cfg[PATH_MAX] = {0}, cache[PATH_MAX] = {0};
+    test_join_path(root, sizeof(root), tmp.path, "root");
+    test_join_path(cfg, sizeof(cfg), tmp.path, "assets.cfg");
+    test_join_path(cache, sizeof(cache), tmp.path, "cache");
+
+    area_test_write_tex(root, "textures/terrain/dark_floor.png", 32, make_rgba(160, 160, 160, 255));
+    area_test_write_tex(root, "textures/lights/cookie_a.png", 256, make_rgba(30, 255, 30, 255));
+    area_test_write_tex(root, "textures/objects/evict_0.png", 512, make_rgba(100, 100, 100, 255));
+
+    editor_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(800, 600),
+        .no_msaa = true,
+    });
+    test_stderr_clear();
+
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = make_str_cstr(cfg),
+        .cache_dir = make_str_cstr(cache),
+        .default_root = make_str_cstr(root),
+    });
+    require_not_null(db);
+    require(assets_db_scan_sync(db));
+    assets_db_set_canvas_budget(db, 300U * 1024U);
+    session_set_assets_db(db);
+
+    area_test_drain_tex(db, "fs:default/textures/terrain/dark_floor.png");
+
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    session_set_grid(false);
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(8.0, 6.0));
+    chrome_workspace_set_tool(session_tool_select, false);
+
+    struct map_light_env env = map_light_env_default();
+    env.ambient.out = (struct map_light_amb) { .enabled = true, .color = make_rgba(15, 15, 20, 255), .intensity = 0.05f };
+    env.sun.enabled = false;
+    expect(session_set_level_lighting(lvl->id, &env, str_lit("Dark"), 0));
+
+    map_id floor_area = area_test_add_rect(lvl->id, make_pt(1.0, 1.0), make_pt(15.0, 11.0));
+    require(expect_ne(floor_area, map_id_nil));
+    struct map_area_op fop = map_area_op_default(map_area_op_floor);
+    map_asset_ref_set(&fop.floor.asset, str_lit("fs:default/textures/terrain/dark_floor.png"), 32, 32);
+    expect_ne(session_add_area_op(floor_area, lvl->active_layer, &fop), map_id_nil);
+    map_area_op_free(&fop);
+
+    // 1. Async cookie completion while dyn_light_id is active rebuilds both buckets.
+    struct map_light l_static = map_light_default(map_light_point);
+    l_static.pos = make_pt(4.0, 6.0);
+    l_static.radius.outer = 5.0f;
+    l_static.intensity = 1.2f;
+    l_static.color.center = rgba_white();
+    map_asset_ref_set(&l_static.cookie, str_lit("fs:default/textures/lights/cookie_a.png"), 256, 256);
+    map_id sid = session_add_light(lvl->id, &l_static);
+    map_light_free(&l_static);
+    require(expect_ne(sid, map_id_nil));
+
+    struct map_light l_dyn = map_light_default(map_light_point);
+    l_dyn.pos = make_pt(12.0, 6.0);
+    l_dyn.radius.outer = 4.0f;
+    l_dyn.intensity = 2.0f;
+    map_id did = session_add_light(lvl->id, &l_dyn);
+    map_light_free(&l_dyn);
+    require(expect_ne(did, map_id_nil));
+
+    session_set_lighting(true);
+    editor_set_dyn_light(did);
+    engine_step();
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+
+    area_test_drain_tex(db, "fs:default/textures/lights/cookie_a.png");
+    engine_step();
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    {
+        locus_cleanup(image_free) struct image loaded_img = engine_capture();
+        struct rgba px = light_test_sample(&loaded_img, editor_world_to_screen(make_pt(4.8, 6.0)));
+        expect_gt((uint32_t) px.g, (uint32_t) px.r + 30U);
+    }
+
+    // 2. Evict cookie texture via 512x512 GPU LRU pressure while lighting stays enabled,
+    //    then re-drain cookie and confirm no GL errors and green cookie lighting returns.
+    area_test_drain_tex(db, "fs:default/textures/objects/evict_0.png");
+    engine_step();
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+
+    area_test_drain_tex(db, "fs:default/textures/lights/cookie_a.png");
+    engine_step();
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    {
+        locus_cleanup(image_free) struct image reload_img = engine_capture();
+        struct rgba px = light_test_sample(&reload_img, editor_world_to_screen(make_pt(4.8, 6.0)));
+        expect_gt((uint32_t) px.g, (uint32_t) px.r + 30U);
+    }
+
+    // 3. Adding a new light while dyn_light_id is active still updates statics,
+    //    and dragging dyn light moves its illumination cleanly.
+    struct map_light l_added = map_light_default(map_light_point);
+    l_added.pos = make_pt(8.0, 9.0);
+    l_added.radius.outer = 3.0f;
+    l_added.intensity = 3.0f;
+    l_added.color.center = make_rgba(80, 240, 120, 255);
+    map_id aid = session_add_light(lvl->id, &l_added);
+    map_light_free(&l_added);
+    require(expect_ne(aid, map_id_nil));
+    expect(session_move_entities(&did, 1, 0.0, -2.0, 0));
+    engine_step();
+    {
+        locus_cleanup(image_free) struct image added_img = engine_capture();
+        struct rgba add_px = light_test_sample(&added_img, editor_world_to_screen(make_pt(8.0, 9.0)));
+        expect_gt((uint32_t) add_px.g, 80U);
+    }
+    editor_set_dyn_light(map_id_nil);
+
+    // 4. Inline editing printable text while lit skips old text in lit_albedo pass.
+    struct map_text txt = map_text_default();
+    txt.pos = make_pt(8.0, 3.0);
+    txt.font.size = 1.0;
+    txt.color = make_rgba(240, 40, 40, 255);
+    strbuf_set_cstr(&txt.text, "MMMM");
+    map_id tid = session_add_text(lvl->active_layer, &txt);
+    map_text_free(&txt);
+    require(expect_ne(tid, map_id_nil));
+
+    struct map_light l_txt = map_light_default(map_light_point);
+    l_txt.pos = make_pt(8.0, 3.0);
+    l_txt.radius.outer = 4.0f;
+    l_txt.intensity = 3.0f;
+    l_txt.color.center = rgba_white();
+    expect_ne(session_add_light(lvl->id, &l_txt), map_id_nil);
+    map_light_free(&l_txt);
+    engine_step();
+
+    chrome_workspace_set_tool(session_tool_text, false);
+    engine_step();
+
+    editor_text_edit_begin(tid, false, true, make_pt(8.0, 3.0));
+    expect(editor_text_editing());
+    editor_test_press_key('a', ev_mods_ctrl);
+    editor_test_press_key(ev_key_backspace, ev_mods_nil);
+    expect(editor_text_editing());
+    expect_str_eq(editor_text_edit_draft().str, "");
+    engine_step();
+    {
+        locus_cleanup(image_free) struct image edit_img = engine_capture();
+        struct pos tp = editor_world_to_screen(make_pt(8.0, 3.0));
+        bool any_red = false;
+        for (unit dy = 0; dy <= 40; ++dy) {
+            for (unit dx = 0; dx <= 80; ++dx) {
+                struct rgba p = light_test_sample(&edit_img, make_pos(tp.x + dx, tp.y + dy));
+                if (p.r > p.g + 40 && p.r > p.b + 40) any_red = true;
+            }
+        }
+        expect(!any_red);
+    }
+
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    editor_test_check_stderr(test_loc_here());
+    editor_test_headless_end();
+}

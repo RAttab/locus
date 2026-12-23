@@ -44,6 +44,8 @@ struct editor_light_rt
         struct render_proj cam_world;
         struct dim vp;
         float scale;
+        double wall_ppc;
+        size_t lights_len;
         bool obj_shadows;
         uint64_t cookie_hash;
         bool pending_cookies;
@@ -131,6 +133,7 @@ extern const struct editor_tool_ops editor_light_tool_ops;
 void editor_light_render_markers(render_layer base, struct rect area);
 void editor_light_gizmo_render(render_layer base, struct rect area);
 bool editor_light_gizmo_event(struct rect area);
+bool editor_light_gizmo_dragging(void);
 void editor_light_gizmo_cancel(void);
 void editor_light_handle_wheel(struct rect area);
 
