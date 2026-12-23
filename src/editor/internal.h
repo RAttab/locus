@@ -18,6 +18,38 @@ struct editor_tool_slot
     void *state;
 };
 
+struct editor_light_rt
+{
+    struct render_target *albedo;
+    struct render_target *roof_mask;
+    struct render_target *h_scratch;
+    struct render_light *rl;
+
+    map_id dyn_light_id;
+    struct
+    {
+        bool walls;
+        bool heights;
+        bool roof;
+        bool env;
+        bool quality;
+        bool statics;
+        bool dyn;
+    } dirty;
+
+    struct
+    {
+        map_id lvl_id;
+        struct rect area;
+        struct render_proj cam_world;
+        struct dim vp;
+        float scale;
+        bool obj_shadows;
+        uint64_t cookie_hash;
+        bool pending_cookies;
+    } last;
+};
+
 struct editor
 {
     uint8_t refs;
@@ -56,6 +88,7 @@ struct editor
         struct dim vp;
     } blur;
 
+    struct editor_light_rt light;
     struct editor_mesh_cache cache;
 };
 
@@ -93,6 +126,13 @@ extern const struct editor_tool_ops editor_wall_tool_ops;
 extern const struct editor_tool_ops editor_portal_tool_ops;
 extern const struct editor_tool_ops editor_object_tool_ops;
 extern const struct editor_tool_ops editor_text_tool_ops;
+extern const struct editor_tool_ops editor_light_tool_ops;
+
+void editor_light_render_markers(render_layer base, struct rect area);
+void editor_light_gizmo_render(render_layer base, struct rect area);
+bool editor_light_gizmo_event(struct rect area);
+void editor_light_gizmo_cancel(void);
+void editor_light_handle_wheel(struct rect area);
 
 static inline double editor_rad_to_deg(double rad, bool wrap_360)
 {

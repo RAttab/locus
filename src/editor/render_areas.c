@@ -323,9 +323,11 @@ static void editor_render_scatter_items(
         }
 
         struct rect dst = editor_ctx_quad_rect(rc, it->pos, ww, hh);
-        struct rgba col = (pt.tex.tex == 0 && rgba_eq(op->scatter.tint, rgba_white()))
-            ? editor_st.untex.scatter : op->scatter.tint;
-        editor_draw_scatter_item(rc->layers.base, pt, dst, it, col, false);
+        if (!rc->skip_base) {
+            struct rgba col = (pt.tex.tex == 0 && rgba_eq(op->scatter.tint, rgba_white()))
+                ? editor_st.untex.scatter : op->scatter.tint;
+            editor_draw_scatter_item(rc->layers.base, pt, dst, it, col, false);
+        }
         if (hcol.a > 0)
             editor_draw_scatter_item(rc->layers.hi, pt, dst, it, hcol, pt.tex.tex != 0);
     }

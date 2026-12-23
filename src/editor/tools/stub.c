@@ -13,10 +13,6 @@ static const char *const editor_stub_descs[session_tool_len] = {
         "Terrain texture painting and\n"
         "blending arrive in the\n"
         "Brush milestone.",
-    [session_tool_light] =
-        "Point and directional lights\n"
-        "arrive in the Lighting\n"
-        "milestone.",
 };
 
 struct editor_stub_tool

@@ -10,6 +10,7 @@
 
 static void editor_tool_panel_init(struct chrome_view_state *, struct editor *);
 static void editor_tool_panel_mount_slot(struct editor *, enum session_tool);
+static void editor_light_on_session_change(struct editor *, uint32_t dirty);
 static const struct editor_tool_ops editor_stub_tool_ops;
 
 static const struct editor_tool_ops *editor_tool_ops_table[session_tool_len] = {0};
@@ -87,6 +88,8 @@ static void editor_cancel_drags(struct editor *ed)
     if (!ed) return;
     ed->pan = (typeof(ed->pan)) {0};
     ed->ruler_drag.active = false;
+    editor_set_dyn_light(map_id_nil);
+    editor_light_gizmo_cancel();
     struct editor_tool_slot *slot = editor_active_slot(ed);
     if (slot->ops && slot->ops->cancel_drag)
         slot->ops->cancel_drag(slot->state);
@@ -136,6 +139,8 @@ static void editor_view_free(void *state)
         editor_active = nullptr;
     }
     memset(editor_tool_ops_table, 0, sizeof(editor_tool_ops_table));
+    editor_light_gizmo_cancel();
+    editor_light_free(ed);
     editor_blur_free(ed);
     editor_mesh_cache_free(ed);
     editor_release(ed);
@@ -172,11 +177,14 @@ static void editor_view_hide(void *state)
         if (slot->ops && slot->ops->exit) slot->ops->exit(slot->state);
         ed->tool.entered = false;
     }
+    editor_set_dyn_light(map_id_nil);
+    editor_light_gizmo_cancel();
 }
 
 static void editor_view_sync(void *state, uint32_t dirty)
 {
     struct editor *ed = state;
+    editor_light_on_session_change(ed, dirty);
     if (dirty & session_topic_tool)
         editor_sync_active_tool(ed);
     if (dirty & session_topic_levels) {
@@ -190,10 +198,11 @@ static void editor_view_sync(void *state, uint32_t dirty)
         editor_text_edit_commit();
     bool tool_closed = chrome_slot(chrome_slot_left) != chrome_view_tool;
     uint32_t fwd = session_topic_tool | session_topic_assets | session_topic_selection;
-    if (tool_closed) fwd |= session_topic_levels | session_topic_layers;
+    if (tool_closed) fwd |= session_topic_levels | session_topic_layers | session_topic_lights;
     bool run_sync = (ed->active_tool != session_tool_select && (dirty & fwd))
         || (ed->active_tool == session_tool_select && tool_closed
-            && (dirty & (session_topic_levels | session_topic_layers | session_topic_entities)));
+            && (dirty & (session_topic_levels | session_topic_layers |
+                          session_topic_entities | session_topic_lights)));
     if (run_sync)
     {
         struct editor_tool_slot *slot = editor_active_slot(ed);
@@ -280,6 +289,8 @@ static void editor_init_tools(void)
         editor_tool_ops_table[session_tool_object] = &editor_object_tool_ops;
     if (!editor_tool_ops_table[session_tool_text])
         editor_tool_ops_table[session_tool_text] = &editor_text_tool_ops;
+    if (!editor_tool_ops_table[session_tool_light])
+        editor_tool_ops_table[session_tool_light] = &editor_light_tool_ops;
 }
 
 void editor_register(void)
@@ -302,7 +313,8 @@ void editor_register(void)
             | session_topic_entities
             | session_topic_history
             | session_topic_selection
-            | session_topic_assets,
+            | session_topic_assets
+            | session_topic_lights,
         .default_back = true,
         .fn = {
             .free = editor_view_free,

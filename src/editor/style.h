@@ -260,6 +260,35 @@ struct editor_style
             struct editor_pill_style pill;
         } highlight;
     } overlay;
+
+    struct
+    {
+        struct ui_tabs_style tabs;
+        struct
+        {
+            double dot_r;
+            struct { double r; struct editor_stroke_style idle, sel; } ring;
+            struct { double arm; struct editor_stroke_style line; } cross;
+            uint8_t muted_alpha;
+        } marker;
+        struct
+        {
+            double z_px_per_cell;
+            double tick_half_px;
+            struct editor_stroke_style line, tick;
+        } stem;
+        struct
+        {
+            struct editor_dot_style idle, hover;
+            struct editor_pill_style z_pill;
+        } bulb;
+        struct
+        {
+            struct editor_stroke_style radius, core;
+            struct { struct rgba fill; struct editor_stroke_style outline; } cone;
+            struct editor_dot_style idle, hover;
+        } gizmo;
+    } light;
 };
 
 static struct editor_style editor_st;

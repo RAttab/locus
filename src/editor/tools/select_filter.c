@@ -16,6 +16,7 @@ constexpr uint64_t select_layer_active = 2;
 
 constexpr uint64_t select_tree_areas_group  = (0xFFULL << 56) | 1ULL;
 constexpr uint64_t select_tree_groups_group = (0xFFULL << 56) | 2ULL;
+constexpr uint64_t select_tree_lights_group = (0xFFULL << 56) | 3ULL;
 
 enum select_kind_bit : uint8_t
 {
@@ -26,7 +27,8 @@ enum select_kind_bit : uint8_t
     select_kind_object = 1U << 4,
     select_kind_group  = 1U << 5,
     select_kind_text   = 1U << 6,
-    select_kind_all    = (1U << 7) - 1U,
+    select_kind_light  = 1U << 7,
+    select_kind_all    = 0xFFU,
 };
 
 enum select_drag_kind : uint8_t
@@ -107,7 +109,7 @@ struct select_tool
         struct
         {
             struct ui_section sec;
-            struct ui_button kinds[7], reset;
+            struct ui_button kinds[8], reset;
             struct ui_dropdown layer;
         } filter;
 
@@ -135,7 +137,7 @@ struct select_tool
 
         struct
         {
-            struct ui_button paths, walls, portals, areas, objects, groups, texts;
+            struct ui_button paths, walls, portals, areas, objects, groups, texts, lights;
         } chips;
     } ui;
 };
@@ -183,6 +185,7 @@ static bool select_group_in_layer_scope(
     locus_cleanup(arr_cleanup) map_id_arr leaves = {0};
     map_group_collect_leaves(m, gid, &leaves);
     for (size_t i = 0; i < leaves.len; ++i) {
+        if (map_id_kind(leaves.v[i]) == map_kind_light) return true;
         if (select_tree_layer_in_scope(st, lvl, map_entity_layer_id(m, leaves.v[i])))
             return true;
     }
@@ -218,6 +221,11 @@ static bool editor_select_passes_filter(
         return select_group_in_layer_scope(st, m, lvl, id);
     }
 
+    if (kind == map_kind_light) {
+        return (st->kind_mask & select_kind_light) != 0 &&
+               map_entity_level_id(m, id) == lvl->id;
+    }
+
     enum select_kind_bit bit = 0;
     switch (kind)
     {
@@ -248,6 +256,7 @@ static enum icon_id select_kind_icon(enum map_kind kind)
     case map_kind_object: { return icon_stamp; }
     case map_kind_group:  { return icon_folder; }
     case map_kind_text:   { return icon_text; }
+    case map_kind_light:  { return icon_light; }
     default:              { return icon_select; }
     }
 }
@@ -316,6 +325,10 @@ static struct str select_entity_display_name(
     case map_kind_group: {
         const struct map_group *g = map_group_get_c(m, id);
         return (g && !strbuf_empty(&g->name)) ? strbuf_str(&g->name) : str_lit("Group");
+    }
+    case map_kind_light: {
+        const struct map_light *l = map_light_get_c(m, id);
+        return select_asset_or_fallback(db, l ? &l->name : nullptr, l ? &l->cookie : nullptr, "Light");
     }
     case map_kind_area: {
         const struct map_area *a = map_area_get_c(m, id);

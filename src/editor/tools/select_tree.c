@@ -129,9 +129,10 @@ static bool select_tree_group_matches(
             if (select_tree_group_matches(ctx, mid, depth + 1, false)) return true;
             continue;
         }
-        map_id lid = map_entity_layer_id(ctx->m, mid);
-        if (select_tree_layer_in_scope(ctx->st, ctx->lvl, lid) &&
-            select_tree_matches_query(ctx->m, ctx->db, mid, ctx->query))
+        bool in_scope = (map_id_kind(mid) == map_kind_light)
+            ? true
+            : select_tree_layer_in_scope(ctx->st, ctx->lvl, map_entity_layer_id(ctx->m, mid));
+        if (in_scope && select_tree_matches_query(ctx->m, ctx->db, mid, ctx->query))
             return true;
     }
     return false;
@@ -160,6 +161,17 @@ static void select_tree_collect_top_groups(struct select_tree_ctx *ctx, map_id_a
     }
 }
 
+static void select_tree_collect_lights(struct select_tree_ctx *ctx, map_id_arr *out)
+{
+    if (!ctx->lvl || !(ctx->st->kind_mask & select_kind_light)) return;
+    for (size_t i = 0; i < ctx->lvl->lights.len; ++i) {
+        const struct map_light *l = &ctx->lvl->lights.v[i];
+        if (l->group_id != map_id_nil) continue;
+        if (select_tree_matches_query(ctx->m, ctx->db, l->id, ctx->query))
+            arr_push(out, l->id);
+    }
+}
+
 static void select_tree_collect_filtered_unlocked(
         struct select_tool *st, const struct map *m,
         map_id only_layer, struct str query, map_id_arr *out)
@@ -175,6 +187,7 @@ static void select_tree_collect_filtered_unlocked(
     if (!only_layer) {
         select_tree_collect_areas(&ctx, out);
         select_tree_collect_top_groups(&ctx, out);
+        select_tree_collect_lights(&ctx, out);
     }
 
     for (size_t li = 0; li < lvl->layers.len; ++li) {
@@ -341,10 +354,12 @@ static void select_tree_add_group_rec(
             select_tree_add_group_rec(ctx, gnode, mid, depth + 1, hit);
             continue;
         }
-        map_id lid = map_entity_layer_id(ctx->m, mid);
-        if (!select_tree_layer_in_scope(ctx->st, ctx->lvl, lid)) continue;
+        bool is_light = (map_id_kind(mid) == map_kind_light);
+        if (!is_light &&
+            !select_tree_layer_in_scope(ctx->st, ctx->lvl, map_entity_layer_id(ctx->m, mid)))
+            continue;
         if (!hit && !select_tree_matches_query(ctx->m, ctx->db, mid, ctx->query)) continue;
-        (void) select_tree_add_entity(ctx, gnode, mid, true);
+        (void) select_tree_add_entity(ctx, gnode, mid, !is_light);
     }
 }
 
@@ -369,6 +384,30 @@ static void select_tree_sync_groups(struct select_tree_ctx *ctx)
 
     for (size_t i = 0; i < matches.len; ++i)
         select_tree_add_group_rec(ctx, top_node, matches.v[i], 0, false);
+}
+
+static void select_tree_sync_lights(struct select_tree_ctx *ctx)
+{
+    struct select_tool *st = ctx->st;
+    if ((st->kind_mask & select_kind_light) == 0 || !ctx->lvl->lights.len) return;
+
+    locus_cleanup(arr_cleanup) map_id_arr matches = {0};
+    for (size_t i = 0; i < ctx->lvl->lights.len; ++i) {
+        const struct map_light *l = &ctx->lvl->lights.v[i];
+        if (l->group_id == map_id_nil &&
+            select_tree_matches_query(ctx->m, ctx->db, l->id, ctx->query))
+            arr_push(&matches, l->id);
+    }
+    if (!matches.len) return;
+
+    select_tree_ensure_open(st, select_tree_lights_group);
+    ui_tree_node top_node = ui_tree_index(&st->ui.tree);
+    struct strbuf *sb = ui_tree_add_opts(&st->ui.tree, ui_tree_node_nil, select_tree_lights_group,
+            (struct ui_tree_add_opts) { .icon = icon_light });
+    strbuf_set_cstr(sb, "Lights");
+
+    for (size_t i = 0; i < matches.len; ++i)
+        (void) select_tree_add_entity(ctx, top_node, matches.v[i], false);
 }
 
 static bool select_tree_layer_has_matches(
@@ -459,6 +498,7 @@ static void select_tree_sync(struct select_tool *st)
     ui_tree_rebuild(&st->ui.tree, single_sel, true) {
         select_tree_sync_areas(&ctx);
         select_tree_sync_groups(&ctx);
+        select_tree_sync_lights(&ctx);
         for (size_t vis = 0; vis < lvl->layers.len; ++vis) {
             const struct map_layer *lyr = &lvl->layers.v[lvl->layers.len - 1U - vis];
             select_tree_sync_layer(&ctx, lyr);
@@ -551,8 +591,9 @@ static void select_tree_handle_header_click(
         .query = str_trim(strbuf_str(&st->ui.search.buf)),
     };
     locus_cleanup(arr_cleanup) map_id_arr ids = {0};
-    if (raw_id == select_tree_areas_group) select_tree_collect_areas(&ctx, &ids);
+    if (raw_id == select_tree_areas_group)       select_tree_collect_areas(&ctx, &ids);
     else if (raw_id == select_tree_groups_group) select_tree_collect_top_groups(&ctx, &ids);
+    else if (raw_id == select_tree_lights_group) select_tree_collect_lights(&ctx, &ids);
     else select_tree_collect_filtered_unlocked(st, m, (map_id) raw_id, ctx.query, &ids);
     session_select_set(ids.v, ids.len);
     st->last_tree_anchor = map_id_nil;
@@ -563,7 +604,8 @@ static void select_tree_collect_drag_ids(
 {
     if (!m || !src_user ||
         src_user == select_tree_areas_group ||
-        src_user == select_tree_groups_group)
+        src_user == select_tree_groups_group ||
+        src_user == select_tree_lights_group)
         return;
 
     map_id src_id = (map_id) src_user;
@@ -594,7 +636,8 @@ static bool select_tree_resolve_drop_target(
 {
     if (!m || !drop.dst_user ||
         drop.dst_user == select_tree_areas_group ||
-        drop.dst_user == select_tree_groups_group)
+        drop.dst_user == select_tree_groups_group ||
+        drop.dst_user == select_tree_lights_group)
         return false;
 
     map_id dst_id = (map_id) drop.dst_user;
@@ -670,7 +713,7 @@ static void select_tree_event(struct select_tool *st)
 
     if (clicked) {
         if (clicked == select_tree_areas_group || clicked == select_tree_groups_group ||
-            map_id_kind((map_id) clicked) == map_kind_layer)
+            clicked == select_tree_lights_group || map_id_kind((map_id) clicked) == map_kind_layer)
         {
             select_tree_handle_header_click(st, m, clicked);
             return;
@@ -700,6 +743,7 @@ static void select_tree_event(struct select_tool *st)
 
     if (key_or_btn && key_or_btn != select_tree_areas_group &&
         key_or_btn != select_tree_groups_group &&
+        key_or_btn != select_tree_lights_group &&
         map_id_kind((map_id) key_or_btn) != map_kind_layer)
     {
         map_id raw_id = (map_id) key_or_btn;
