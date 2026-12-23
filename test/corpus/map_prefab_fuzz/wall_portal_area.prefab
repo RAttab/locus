@@ -1,0 +1,128 @@
+(prefab
+  (version 1)
+  (name "Wall And Area")
+  (tags "stone")
+  (dim 6.0 6.0)
+  (items
+    (path
+      (local-id 1)
+      (group 0)
+      (layer "Paths")
+      (name "Trail")
+      (curve
+        (closed false)
+        (catmull false)
+        (pts
+          (pt -2.0 0.0 0.0 false)
+          (pt 2.0 0.0 0.2 true))
+        (segs
+          (seg quad 0.0 1.0)))
+      (style
+        (asset "p://trail.png" 256 128)
+        (scale 1.0)
+        (miter-limit 4.0)
+        (flip false)
+        (join round)
+        (tint "#ffffffff")
+        (start fade len 0.5)
+        (end triangle last-seg 0.25)))
+    (wall
+      (local-id 2)
+      (group 0)
+      (layer "Walls")
+      (name "Stone Wall")
+      (curve
+        (closed false)
+        (catmull false)
+        (pts
+          (pt -2.0 -1.0 0.0 false)
+          (pt 2.0 -1.0 0.0 false))
+        (segs
+          (seg line)))
+      (style
+        (asset "p://wall.png" 256 64)
+        (scale 1.0)
+        (miter-limit 4.0)
+        (join miter)
+        (flip false)
+        (tint "#ffffffff")
+        (end-cap
+          (asset "p://cap.png" 64 64)
+          (enabled true))
+        (light
+          (height infinite)
+          (mode opaque)
+          (tint "#ffffffff")
+          (opacity 1.0))))
+    (portal
+      (local-id 3)
+      (group 0)
+      (host 2 0)
+      (layer "Walls")
+      (name "Door")
+      (asset "p://door.png" 128 64)
+      (ring 0)
+      (seg 0 0.5)
+      (offset 0.0)
+      (pos 0.0 -1.0)
+      (angle 0.0)
+      (scale 1.0)
+      (flipped false)
+      (cut true 1.0)
+      (light closed "#ffffffff" 1.0))
+    (area
+      (local-id 4)
+      (name "Room")
+      (next-ring-id 2)
+      (roofed false)
+      (origin 0.0 0.0)
+      (rings
+        (ring
+          (id 1)
+          (curve
+            (closed true)
+            (catmull false)
+            (pts
+              (pt -1.0 -1.0 0.0 false)
+              (pt 1.0 -1.0 0.0 false)
+              (pt 1.0 1.0 0.0 false)
+              (pt -1.0 1.0 0.0 false))
+            (segs
+              (seg line)
+              (seg line)
+              (seg line)
+              (seg line)))))
+      (ops
+        (op
+          (kind floor)
+          (layer "Floor")
+          (name "Stone")
+          (target all)
+          (asset "p://floor.png" 256 256)
+          (scale 1.0)
+          (rotation 0.0)
+          (tint "#ffffffff")
+          (border
+            (asset "p://border.png" 256 64)
+            (enabled true)
+            (flip false)
+            (scale 1.0)))
+        (op
+          (kind scatter)
+          (layer "Objects")
+          (name "Pebbles")
+          (target pick 1)
+          (palette
+            (entry
+              (asset "p://rock.png" 64 64)
+              (weight 1.0)))
+          (seed 42)
+          (density 1.0)
+          (spread 0.5)
+          (scale 0.8 1.2)
+          (rot 0.0 6.28)
+          (flip true true)
+          (contain true)
+          (tint "#ffffffff")
+          (custom-color "#c04838ff")
+          (margin 0.1))))))

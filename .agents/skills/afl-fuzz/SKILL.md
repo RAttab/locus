@@ -51,7 +51,7 @@ Run coverage-guided AFL++ campaigns (`afl-gcc-fast` + ASan + UBSan) against Locu
 - **Filesystem temp dirs**: Open `test_tmp_dir_open()` lazily inside `while (test_fuzz_next(&fz))` when `!dir.ok` so each persistent child owns and cleans up its own directory.
 - **Populated UI fixtures**: Seed interactive/UI fuzzers with realistic non-empty backing data (e.g., lazily built synthetic asset packs + `mmap` `assets.idx`, populated map/layers) restored cheaply per iteration so AFL++ exercises real rendering, selection, and mutation paths instead of empty-state early returns.
 - **Deterministic per-input work**: Never gate work on persistent-loop `fz.iter` (e.g., `(fz.iter % 4) == 0`) in AFL/input mode—different runs of the same input during calibration will hit different code paths and tank AFL++ stability. Guard PRNG-only extras like `engine_capture()` with `fz.mode == test_fuzz_mode_prng`.
-- **Seeds**: Add structured seed files under `test/corpus/<case>/` for parsers or binary decoders so AFL++ starts with valid syntax coverage (checked-in corpora exist for `fs_fuzz`, `image_fuzz`, `json_fuzz`, `config_fuzz`, `token_fuzz`, `assets_pck_fuzz`, `assets_idx_fuzz`, and `script_fuzz`).
+- **Seeds**: Add structured seed files under `test/corpus/<case>/` for parsers or binary decoders so AFL++ starts with valid syntax coverage (checked-in corpora exist for `b64_fuzz`, `fs_fuzz`, `image_fuzz`, `json_fuzz`, `config_fuzz`, `token_fuzz`, `map_cfg_fuzz`, `map_prefab_fuzz`, `assets_pck_fuzz`, `assets_idx_fuzz`, and `script_fuzz`).
 
 ## Collecting Stats & Triaging Crashes
 
