@@ -44,8 +44,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Lighting — Level Lighting, Roof Masks & Elevation Gizmo
 
-- **`[neon]` Undoable lighting APIs, config splice, `cmds.toml` & Preferences tab (`session`, `chrome`, `panels/prefs`)**:
-  - Add `session_topic_lights`, `session_ckey_ns_light`, `auto_open_assets` (`false` on `session_tool_light`), auto-enable Lighting toggle on entering `L`, `src/session/lights.c`, layer-less light unlocking, `asset_kind_light` live-audition pick, `Preferences -> General` `light_scale` (`1.0x`/`0.5x`), `Preferences -> Lighting Presets` (`src/panels/prefs/lights.c`), and updated `cmds.toml` hints (`make cmds`).
 - **`[neon]` Live `render_light` sync, `Lighting (L)` drawer, elevation gizmo & `Select (V)` (`editor`)**:
   - Implement `src/editor/render_light.c` (lit/unlit compositing split, padded `RGBA8` `h_scratch` Pass 1 height stamping for all non-wall/portal/text art on visible printable `shadow_h > 0` layers, `Area.roofed` `roof_mask`, `editor_set_dyn_light()` drag caching), 3-tab `Lighting (L)` drawer (`Sources`/`Ambiance`/`Layer Heights`), on-canvas elevation stem gizmo (`⊕`/`⊙`/`z`/rings/cone handles, click-place/drag-size-aim, zoom-preserving modifier-wheel scrubbing), full `Select (V)` integration (8th kind filter, `Lights` tree group, standalone `Sources` Inspector, marker visibility), unit tests, and `test/chrome/captures/lighting_stress.cfg` (`make visual`).
 

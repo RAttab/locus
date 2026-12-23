@@ -14,6 +14,13 @@ static void panels_prefs_sync_units_ui(struct panels_prefs *pr)
     ui_button_set_checked(&pr->ui.general.units.met, pr->draft.presets.units == map_units_metric);
 }
 
+static void panels_prefs_sync_light_scale_ui(struct panels_prefs *pr)
+{
+    bool is_half = pr->draft.prefs.light_scale < 0.75f;
+    ui_button_set_checked(&pr->ui.general.light_scale.full, !is_half);
+    ui_button_set_checked(&pr->ui.general.light_scale.half, is_half);
+}
+
 static void panels_prefs_sync_tabs(struct panels_prefs *pr)
 {
     uint64_t tab = ui_tabs_selected(&pr->ui.tabs);
@@ -21,12 +28,14 @@ static void panels_prefs_sync_tabs(struct panels_prefs *pr)
     ui_node_visible(tree, pr->node.general, tab == chrome_prefs_tab_general);
     ui_node_visible(tree, pr->node.presets, tab == chrome_prefs_tab_presets);
     ui_node_visible(tree, pr->node.layers, tab == chrome_prefs_tab_layers);
+    ui_node_visible(tree, pr->node.lights, tab == chrome_prefs_tab_light_presets);
 }
 
 static void panels_prefs_validate(struct panels_prefs *pr)
 {
     const char *err = panels_prefs_validate_presets(pr);
     if (!err) err = panels_prefs_validate_layers(pr);
+    if (!err) err = panels_prefs_validate_lights(pr);
 
     pr->valid = (err == nullptr);
     const char *shown = err ? err : pr->save_err;
@@ -50,6 +59,21 @@ static void panels_prefs_event_general(struct panels_prefs *pr)
         panels_prefs_sync_units_ui(pr);
         panels_prefs_on_units_changed(pr);
     }
+
+    bool ls_changed = false;
+    if (ui_button_event(&pr->ui.general.light_scale.full)) {
+        pr->draft.prefs.light_scale = map_prefs_light_scale_def;
+        ls_changed = true;
+    }
+    if (ui_button_event(&pr->ui.general.light_scale.half)) {
+        pr->draft.prefs.light_scale = map_prefs_light_scale_half;
+        ls_changed = true;
+    }
+    if (ls_changed) {
+        pr->save_err = nullptr;
+        panels_prefs_sync_light_scale_ui(pr);
+    }
+
     if (ui_color_event(&pr->ui.general.hi_tint)) {
         pr->save_err = nullptr;
         pr->draft.prefs.highlight_tint = ui_color_value(&pr->ui.general.hi_tint);
@@ -72,7 +96,16 @@ static void panels_prefs_apply(struct panels_prefs *pr)
     }
     panels_prefs_sync_default_name(pr);
 
-    if (!session_apply_prefs(&pr->draft.presets, &pr->draft.layers, &pr->draft.prefs)) {
+    for (size_t i = 0; i < pr->draft.light_presets.user.len; ++i) {
+        struct str trimmed = str_trim(strbuf_str(&pr->draft.light_presets.user.v[i].name));
+        strbuf_set(&pr->draft.light_presets.user.v[i].name, trimmed);
+    }
+    panels_prefs_sync_light_default_name(pr);
+
+    if (!session_apply_prefs(
+            &pr->draft.presets, &pr->draft.layers,
+            &pr->draft.prefs, &pr->draft.light_presets))
+    {
         pr->save_err = "Failed to save preferences";
         panels_prefs_validate(pr);
         return;
@@ -90,13 +123,15 @@ static void panels_prefs_modal_event(struct ui_modal *m)
 
     if (ui_tabs_event(&pr->ui.tabs) == ui_tabs_ev_select) {
         pr->save_err = nullptr;
+        ui_color_close_for_panel(ui_modal_panel(&pr->modal));
         panels_prefs_sync_tabs(pr);
     }
 
     uint64_t cur_tab = ui_tabs_selected(&pr->ui.tabs);
-    if (cur_tab == chrome_prefs_tab_general)      panels_prefs_event_general(pr);
-    else if (cur_tab == chrome_prefs_tab_presets) panels_prefs_event_presets(pr);
-    else                                      panels_prefs_event_layers(pr);
+    if (cur_tab == chrome_prefs_tab_general)            panels_prefs_event_general(pr);
+    else if (cur_tab == chrome_prefs_tab_presets)       panels_prefs_event_presets(pr);
+    else if (cur_tab == chrome_prefs_tab_layers)        panels_prefs_event_layers(pr);
+    else if (cur_tab == chrome_prefs_tab_light_presets) panels_prefs_event_lights(pr);
 
     panels_prefs_validate(pr);
 }
@@ -129,6 +164,11 @@ static void panels_prefs_build_layout(struct panels_prefs *pr)
                     ui_item(&pr->ui.general.hi_tint, .w = ui_grow(1));
                     ui_text("Texture Cache", .variant = ui_label_small);
                     ui_item(&pr->ui.general.gpu_cache, .w = ui_grow(1));
+                    ui_text("Lightmap Scale", .variant = ui_label_small);
+                    ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
+                        ui_item(&pr->ui.general.light_scale.full, .w = ui_grow(1));
+                        ui_item(&pr->ui.general.light_scale.half, .w = ui_grow(1));
+                    }
                 }
                 ui_text("Print sizes use in/mm; drawing tools use grid cells; resolution stays in PPI.",
                         .variant = ui_label_muted);
@@ -137,6 +177,7 @@ static void panels_prefs_build_layout(struct panels_prefs *pr)
 
             panels_prefs_build_presets_tab(pr, panel);
             panels_prefs_build_layers_tab(pr);
+            panels_prefs_build_lights_tab(pr);
 
             ui_rule();
             ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
@@ -154,6 +195,7 @@ static void panels_prefs_free(void *state)
     struct panels_prefs *pr = state;
     ui_modal_free(&pr->modal);
     map_preset_cfg_free(&pr->draft.presets);
+    map_light_preset_cfg_free(&pr->draft.light_presets);
     map_layer_def_arr_free(&pr->draft.layers);
     mem_free(pr);
 }
@@ -170,11 +212,15 @@ static void panels_prefs_show_arg(void *state, uint64_t tab_id)
     map_layer_def_arr_copy(&pr->draft.layers, session_default_layers());
     panels_prefs_open_layers(pr);
 
+    map_light_preset_cfg_copy(&pr->draft.light_presets, session_light_presets());
+    panels_prefs_open_lights(pr);
+
     pr->draft.prefs = *session_prefs();
     ui_color_set(&pr->ui.general.hi_tint, pr->draft.prefs.highlight_tint);
     ui_slider_set(&pr->ui.general.gpu_cache, (double) pr->draft.prefs.gpu_cache_mb);
+    panels_prefs_sync_light_scale_ui(pr);
 
-    if (tab_id < chrome_prefs_tab_general || tab_id > chrome_prefs_tab_layers)
+    if (tab_id < chrome_prefs_tab_general || tab_id > chrome_prefs_tab_light_presets)
         tab_id = chrome_prefs_tab_general;
     ui_tabs_select(&pr->ui.tabs, tab_id);
     panels_prefs_sync_tabs(pr);
@@ -190,6 +236,8 @@ static struct rect panels_prefs_elem(void *state, struct str elem)
         return ui_tabs_tab_rect(&pr->ui.tabs, chrome_prefs_tab_presets);
     if (str_eq(elem, str_lit("prefs_tab_layers")))
         return ui_tabs_tab_rect(&pr->ui.tabs, chrome_prefs_tab_layers);
+    if (str_eq(elem, str_lit("prefs_tab_lights")))
+        return ui_tabs_tab_rect(&pr->ui.tabs, chrome_prefs_tab_light_presets);
     return rect_nil();
 }
 
@@ -201,9 +249,10 @@ static void panels_prefs_elem_list(void *state, ui_id_arr *out)
         const char *id;
         enum chrome_prefs_tab tab;
     } tabs[] = {
-        { "prefs_tab_general", chrome_prefs_tab_general },
-        { "prefs_tab_presets", chrome_prefs_tab_presets },
-        { "prefs_tab_layers",  chrome_prefs_tab_layers  },
+        { "prefs_tab_general", chrome_prefs_tab_general       },
+        { "prefs_tab_presets", chrome_prefs_tab_presets       },
+        { "prefs_tab_layers",  chrome_prefs_tab_layers        },
+        { "prefs_tab_lights",  chrome_prefs_tab_light_presets },
     };
     for (size_t i = 0; i < array_len(tabs); ++i) {
         struct rect r = ui_tabs_tab_rect(&pr->ui.tabs, tabs[i].tab);
@@ -216,10 +265,12 @@ static void panels_prefs_init(struct chrome_view_state *state)
     struct panels_prefs *pr = mem_alloc_t(pr);
     *pr = (struct panels_prefs) {
         .sel_preset = { .builtin_id = map_preset_default_id },
+        .light = { .sel = { .builtin_id = map_light_preset_default_id } },
         .node = {
             .general = ui_node_nil,
             .presets = ui_node_nil,
             .layers = ui_node_nil,
+            .lights = ui_node_nil,
         },
         .modal = ui_modal(
                 .title = "Preferences & Presets", .id = "prefs",
@@ -232,6 +283,10 @@ static void panels_prefs_init(struct chrome_view_state *state)
                 .units = {
                     .imp = ui_button(.text = "Imperial (in, ft)", .toggle = true, .id = "units_imperial"),
                     .met = ui_button(.text = "Metric (mm, m)",    .toggle = true, .id = "units_metric"),
+                },
+                .light_scale = {
+                    .full = ui_button(.text = "1.0x", .toggle = true, .id = "light_scale_1"),
+                    .half = ui_button(.text = "0.5x", .toggle = true, .id = "light_scale_half"),
                 },
                 .hi_tint   = ui_color(.value = map_default_highlight_tint, .alpha = true, .show_hex = true, .id = "hi_tint"),
                 .gpu_cache = ui_slider(
@@ -262,6 +317,44 @@ static void panels_prefs_init(struct chrome_view_state *state)
                 .slot  = ui_dropdown(.items = panels_prefs_slot_items, .len = array_len(panels_prefs_slot_items), .id = "layer_slot"),
                 .print = ui_checkbox(.text = "Printable", .id = "layer_printable"),
             },
+            .lights = {
+                .add    = ui_button(.text = "New", .icon = icon_plus, .id = "light_add", .tooltip = "Create new user lighting preset"),
+                .dup    = ui_button(.text = "Duplicate", .icon = icon_copy, .id = "light_dup", .tooltip = "Duplicate selected lighting preset"),
+                .del    = ui_button(.text = "Delete", .icon = icon_trash, .id = "light_del", .tooltip = "Delete selected user lighting preset"),
+                .def    = ui_button(.text = "Set Default", .icon = icon_star, .id = "light_default", .tooltip = "Use selected preset for new levels"),
+                .list   = ui_list(.id = "lights_list"),
+                .scroll = ui_scroll_new(ui_scroll_vert),
+                .name   = ui_input(.max_len = map_name_max, .id = "light_name"),
+                .amb = {
+                    .out = {
+                        .on        = ui_checkbox(.text = "On", .id = "light_out_on"),
+                        .color     = ui_color(.alpha = false, .show_hex = true, .id = "light_out_color"),
+                        .intensity = ui_slider(.min = 0.0, .max = 4.0, .step = 0.05, .precision = 2, .id = "light_out_intensity"),
+                    },
+                    .in = {
+                        .on        = ui_checkbox(.text = "On", .id = "light_in_on"),
+                        .color     = ui_color(.alpha = false, .show_hex = true, .id = "light_in_color"),
+                        .intensity = ui_slider(.min = 0.0, .max = 4.0, .step = 0.05, .precision = 2, .id = "light_in_intensity"),
+                    },
+                },
+                .sun = {
+                    .on        = ui_checkbox(.text = "On", .id = "light_sun_on"),
+                    .color     = ui_color(.alpha = false, .show_hex = true, .id = "light_sun_color"),
+                    .intensity = ui_slider(.min = 0.0, .max = 4.0, .step = 0.05, .precision = 2, .id = "light_sun_intensity"),
+                    .azimuth   = ui_slider(.min = 0.0, .max = 360.0, .step = 1.0, .precision = 0, .unit = "\xc2\xb0", .id = "light_sun_azimuth"),
+                    .elevation = ui_slider(.min = 5.0, .max = 89.0, .step = 1.0, .precision = 0, .unit = "\xc2\xb0", .id = "light_sun_elevation"),
+                    .softness  = ui_slider(.min = 0.0, .max = 25.0, .step = 0.5, .precision = 1, .unit = "\xc2\xb0", .id = "light_sun_softness"),
+                },
+                .shadows = {
+                    .hard_walls  = ui_checkbox(.text = "Hard Walls", .id = "light_hard_walls"),
+                    .obj_shadows = ui_checkbox(.text = "Object Shadows", .id = "light_obj_shadows"),
+                },
+                .ao = {
+                    .on       = ui_checkbox(.text = "On", .id = "light_ao_on"),
+                    .radius   = ui_slider(.min = 0.0, .max = 4.0, .step = 0.05, .precision = 2, .id = "light_ao_radius"),
+                    .strength = ui_slider(.min = 0.0, .max = 1.0, .step = 0.05, .precision = 2, .id = "light_ao_strength"),
+                },
+            },
             .error  = ui_label(.str = ui_str_buf_new(64), .variant = ui_label_error, .id = "error"),
             .cancel = ui_button(.text = "Cancel", .id = "cancel"),
             .apply  = ui_button(.text = "Apply", .variant = ui_btn_primary, .id = "apply"),
@@ -277,6 +370,7 @@ static void panels_prefs_init(struct chrome_view_state *state)
     strbuf_set_cstr(ui_tabs_add(&pr->ui.tabs, chrome_prefs_tab_general), "General");
     strbuf_set_cstr(ui_tabs_add(&pr->ui.tabs, chrome_prefs_tab_presets), "Map Presets");
     strbuf_set_cstr(ui_tabs_add(&pr->ui.tabs, chrome_prefs_tab_layers), "Default Layers");
+    strbuf_set_cstr(ui_tabs_add(&pr->ui.tabs, chrome_prefs_tab_light_presets), "Lighting Presets");
     ui_tabs_select(&pr->ui.tabs, chrome_prefs_tab_general);
 
     panels_prefs_build_layout(pr);

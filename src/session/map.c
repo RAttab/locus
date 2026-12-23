@@ -113,9 +113,16 @@ bool session_resize_map(int32_t d_left, int32_t d_top, int32_t d_right, int32_t 
     if (!sess.map || !sess.hist) return false;
     if (!d_left && !d_top && !d_right && !d_bottom) return true;
 
+    bool has_lights = false;
+    for (size_t i = 0; i < sess.map->levels.len; ++i) {
+        if (sess.map->levels.v[i].lights.len > 0) { has_lights = true; break; }
+    }
+
     hist_id id = map_hist_resize(sess.map, sess.hist, d_left, d_top, d_right, d_bottom);
     if (!id) return false;
-    session_post_hist(session_topic_map_meta | session_topic_entities | session_topic_history);
+    uint32_t topics = session_topic_map_meta | session_topic_entities | session_topic_history;
+    if (has_lights) topics |= session_topic_lights;
+    session_post_hist(topics);
     return true;
 }
 
@@ -130,6 +137,7 @@ struct session_hist_level_op
     map_id level_id, prev_active;
     size_t at_ix;
     struct strbuf name;
+    struct map_light_env init_lighting;
     struct map_level saved;
     bool has_saved;
 };
@@ -154,6 +162,7 @@ static bool session_hist_level_apply(void *raw, void *doc)
     else {
         c->level_id = map_add_level(m, strbuf_str(&c->name), c->at_ix);
         if (!c->level_id) return false;
+        (void) map_level_set_lighting(m, c->level_id, &c->init_lighting);
     }
     m->active_level = c->level_id;
     return true;
@@ -204,10 +213,13 @@ map_id session_add_level(struct str name, size_t at_ix)
     if (!sess.map || !map_valid_name(name) || sess.map->levels.len >= map_max_levels)
         return map_id_nil;
 
+    locus_cleanup(map_light_preset_def_free) struct map_light_preset_def ldef =
+        map_light_preset_cfg_resolve_default(&sess.light_presets);
     struct session_hist_level_op *c = mem_alloc_t(c);
     *c = (struct session_hist_level_op) {
         .at_ix = locus_min(at_ix, sess.map->levels.len),
         .name = strbuf_from(name),
+        .init_lighting = ldef.env,
     };
     if (!session_push_hist(
             &session_hist_level_ops, c, str_lit("Add Level"), 0, sizeof(*c),

@@ -38,6 +38,7 @@ struct panels_prefs
     struct
     {
         struct map_preset_cfg presets;
+        struct map_light_preset_cfg light_presets;
         map_layer_def_arr layers;
         struct map_prefs_cfg prefs;
     } draft;
@@ -49,11 +50,21 @@ struct panels_prefs
         enum map_preset_id builtin_id;
     } sel_preset, def_preset;
 
+    struct
+    {
+        struct
+        {
+            bool is_user;
+            size_t user_ix;
+            enum map_light_preset_id builtin_id;
+        } sel, def;
+    } light;
+
     size_t layer_ix;
     bool valid;
     const char *save_err;
 
-    struct { ui_node general, presets, layers; } node;
+    struct { ui_node general, presets, layers, lights; } node;
 
     struct
     {
@@ -62,6 +73,7 @@ struct panels_prefs
         struct
         {
             struct { struct ui_button imp, met; } units;
+            struct { struct ui_button full, half; } light_scale;
             struct ui_color hi_tint;
             struct ui_slider gpu_cache;
         } general;
@@ -82,6 +94,35 @@ struct panels_prefs
             struct ui_checkbox inf, print;
             struct ui_dropdown slot;
         } layers;
+
+        struct
+        {
+            struct ui_button add, dup, del, def;
+            struct ui_list list;
+            struct ui_scroll scroll;
+            struct ui_input name;
+            struct
+            {
+                struct
+                {
+                    struct ui_checkbox on;
+                    struct ui_color color;
+                    struct ui_slider intensity;
+                } out, in;
+            } amb;
+            struct
+            {
+                struct ui_checkbox on;
+                struct ui_color color;
+                struct ui_slider intensity, azimuth, elevation, softness;
+            } sun;
+            struct { struct ui_checkbox hard_walls, obj_shadows; } shadows;
+            struct
+            {
+                struct ui_checkbox on;
+                struct ui_slider radius, strength;
+            } ao;
+        } lights;
 
         struct ui_label error;
         struct ui_button cancel, apply;

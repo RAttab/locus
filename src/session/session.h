@@ -39,13 +39,16 @@ void session_set_cfg_path(struct str path);
 
 enum map_unit_system session_unit_system(void);
 const struct map_preset_cfg *session_presets(void);
+const struct map_light_preset_cfg *session_light_presets(void);
 const struct map_prefs_cfg *session_prefs(void);
 struct rgba session_highlight_tint(void);
 uint32_t session_gpu_cache_mb(void);
+float session_light_scale(void);
 bool session_upsert_preset(const struct map_preset_def *);
+bool session_upsert_light_preset(const struct map_light_preset_def *);
 bool session_apply_prefs(
         const struct map_preset_cfg *, const map_layer_def_arr *,
-        const struct map_prefs_cfg *);
+        const struct map_prefs_cfg *, const struct map_light_preset_cfg *);
 const map_layer_def_arr *session_default_layers(void);
 
 
@@ -198,6 +201,7 @@ bool session_set_active_layer(map_id layer_id);
 [[nodiscard]] map_id session_add_portal(map_id layer_id, const struct map_portal *);
 [[nodiscard]] map_id session_add_object(map_id layer_id, const struct map_object *);
 [[nodiscard]] map_id session_add_text(map_id layer_id, const struct map_text *);
+[[nodiscard]] map_id session_add_light(map_id level_id, const struct map_light *);
 
 [[nodiscard]] bool session_set_entity_curve(
         map_id id, const struct map_curve *, struct str label, uint64_t coalesce_key);
@@ -226,6 +230,12 @@ bool session_set_active_layer(map_id layer_id);
         const map_id *ids, size_t len, const struct map_text *vals,
         struct str label, uint64_t coalesce_key);
 void session_sync_text_dim(map_id id, double w, double h);
+[[nodiscard]] bool session_set_level_lighting(
+        map_id level_id, const struct map_light_env *env,
+        struct str label, uint64_t coalesce_key);
+[[nodiscard]] bool session_set_lights_props(
+        const map_id *ids, size_t len, const struct map_light *vals,
+        struct str label, uint64_t coalesce_key);
 
 [[nodiscard]] bool session_move_entities(
         const map_id *ids, size_t len, double dx, double dy, uint64_t coalesce_key);

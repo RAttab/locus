@@ -62,13 +62,15 @@ static bool session_stamp_and_select(
         struct str label)
 {
     locus_cleanup(arr_cleanup) map_id_arr top_ids = {0};
-    if (!session_push_stamp_bundle(bundle, opts, label, &top_ids))
+    bool has_lights = false;
+    if (!session_push_stamp_bundle(bundle, opts, label, &top_ids, &has_lights))
         return false;
 
     arr_clear(&sess.sel);
     arr_append(&sess.sel, top_ids.v, top_ids.len);
     session_post_hist(
-            session_topic_entities | session_topic_history | session_topic_selection);
+            session_topic_entities | session_topic_history | session_topic_selection |
+            (has_lights ? session_topic_lights : 0));
     return true;
 }
 

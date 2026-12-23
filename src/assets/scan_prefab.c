@@ -8,7 +8,7 @@
 // prefab header & thumbnail parsing (zero map.h dependency)
 // -----------------------------------------------------------------------------
 
-constexpr uint32_t scan_prefab_version = 1;
+constexpr uint32_t scan_prefab_version = 2;
 
 struct scan_prefab_meta
 {

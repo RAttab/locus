@@ -419,6 +419,8 @@ bool editor_layer_unlocked_visible(
 bool editor_entity_unlocked(const struct map *m, map_id id)
 {
     if (!m || !id) return false;
+    if (map_id_kind(id) == map_kind_light)
+        return map_entity_level_id(m, id) == m->active_level;
     if (map_id_kind(id) == map_kind_area) {
         if (map_entity_level_id(m, id) != m->active_level) return false;
         const struct map_area *area = map_area_get_c(m, id);
@@ -436,6 +438,7 @@ bool editor_entity_unlocked(const struct map *m, map_id id)
         locus_cleanup(arr_cleanup) map_id_arr leaves = {0};
         map_group_collect_leaves(m, id, &leaves);
         for (size_t i = 0; i < leaves.len; ++i) {
+            if (map_id_kind(leaves.v[i]) == map_kind_light) continue;
             if (!editor_layer_unlocked_visible(m, map_entity_layer_id(m, leaves.v[i]), false))
                 return false;
         }

@@ -114,6 +114,21 @@ static bool session_group_wall_movable(
     return true;
 }
 
+static bool session_ids_contain_light(const map_id *ids, size_t len)
+{
+    locus_cleanup(arr_cleanup) map_id_arr leaves = {0};
+    for (size_t i = 0; i < len; ++i) {
+        enum map_kind k = map_entity_kind(sess.map, ids[i]);
+        if (k == map_kind_light) return true;
+        if (k != map_kind_group) continue;
+        map_group_collect_leaves(sess.map, ids[i], &leaves);
+        for (size_t j = 0; j < leaves.len; ++j) {
+            if (map_id_kind(leaves.v[j]) == map_kind_light) return true;
+        }
+    }
+    return false;
+}
+
 map_id session_group_selection(struct str name, map_id parent_group_id)
 {
     if (!sess.map || !sess.sel.len || !map_valid_opt_name(name)) return map_id_nil;
@@ -178,6 +193,7 @@ map_id session_group_selection(struct str name, map_id parent_group_id)
     }
 
     if (!members.len) return map_id_nil;
+    bool has_lights = session_ids_contain_light(members.v, members.len);
     map_id gid = session_push_add_group(
             sess.map->active_level, name, parent_group_id,
             members.v, members.len, false);
@@ -186,7 +202,8 @@ map_id session_group_selection(struct str name, map_id parent_group_id)
     arr_clear(&sess.sel);
     arr_push(&sess.sel, gid);
     session_post_hist(
-            session_topic_entities | session_topic_history | session_topic_selection);
+            session_topic_entities | session_topic_history | session_topic_selection |
+            (has_lights ? session_topic_lights : 0));
     return gid;
 }
 
@@ -294,8 +311,10 @@ bool session_ungroup_selection(void)
         if (session_entity_on_active_level(children.v[i]))
             arr_push(&sess.sel, children.v[i]);
     }
+    bool has_lights = session_ids_contain_light(sess.sel.v, sess.sel.len);
     session_post_hist(
-            session_topic_entities | session_topic_history | session_topic_selection);
+            session_topic_entities | session_topic_history | session_topic_selection |
+            (has_lights ? session_topic_lights : 0));
     return true;
 }
 
@@ -369,6 +388,7 @@ struct session_stamp_snap
     {
         struct map_object object;
         struct map_text text;
+        struct map_light light;
         struct map_path path;
         struct map_wall wall;
         struct map_portal portal;
@@ -394,6 +414,7 @@ static void session_stamp_snap_free(struct session_stamp_snap *s)
     {
     case map_kind_object: { map_object_free(&s->object); break; }
     case map_kind_text:   { map_text_free(&s->text); break; }
+    case map_kind_light:  { map_light_free(&s->light); break; }
     case map_kind_path:   { map_path_free(&s->path); break; }
     case map_kind_wall:   { map_wall_free(&s->wall); break; }
     case map_kind_portal: { map_portal_free(&s->portal); break; }
@@ -412,6 +433,7 @@ static bool session_stamp_capture_one(
     {
     case map_kind_object: { out->object = map_object_clone(map_object_get_c(m, id)); return true; }
     case map_kind_text:   { out->text = map_text_clone(map_text_get_c(m, id)); return true; }
+    case map_kind_light:  { out->light = map_light_clone(map_light_get_c(m, id)); return true; }
     case map_kind_path:   { out->path = map_path_clone(map_path_get_c(m, id)); return true; }
     case map_kind_wall:   { out->wall = map_wall_clone(map_wall_get_c(m, id)); return true; }
     case map_kind_portal: { out->portal = map_portal_clone(map_portal_get_c(m, id)); return true; }
@@ -428,6 +450,7 @@ static bool session_stamp_restore_one(
     {
     case map_kind_object: { return map_restore_object(m, &s->object); }
     case map_kind_text:   { return map_restore_text(m, &s->text); }
+    case map_kind_light:  { return map_restore_light(m, level_id, &s->light); }
     case map_kind_path:   { return map_restore_path(m, &s->path); }
     case map_kind_wall:   { return map_restore_wall(m, &s->wall); }
     case map_kind_portal: { return map_restore_portal(m, &s->portal); }
@@ -509,7 +532,7 @@ static const struct hist_ops session_hist_stamp_ops = {
 
 static bool session_push_stamp_bundle(
         const struct map_bundle *bundle, struct map_bundle_stamp_opts opts,
-        struct str label, map_id_arr *out_top_ids)
+        struct str label, map_id_arr *out_top_ids, bool *out_has_lights)
 {
     if (!sess.map || !bundle || !map_bundle_valid(bundle)) return false;
 
@@ -523,6 +546,13 @@ static bool session_push_stamp_bundle(
     {
         return false;
     }
+    if (out_has_lights) {
+        bool has_lights = false;
+        for (size_t i = 0; i < c->snaps.len; ++i) {
+            if (c->snaps.v[i].kind == map_kind_light) { has_lights = true; break; }
+        }
+        *out_has_lights = has_lights;
+    }
     if (out_top_ids) {
         arr_clear(out_top_ids);
         arr_append(out_top_ids, c->top_ids.v, c->top_ids.len);
@@ -535,7 +565,9 @@ map_id session_stamp_prefab(
 {
     opts.wrap_as_group = true;
     locus_cleanup(arr_cleanup) map_id_arr top_ids = {0};
-    if (!session_push_stamp_bundle(bundle, opts, str_lit("Stamp Prefab"), &top_ids))
+    bool has_lights = false;
+    if (!session_push_stamp_bundle(
+            bundle, opts, str_lit("Stamp Prefab"), &top_ids, &has_lights))
         return map_id_nil;
 
     map_id group_id = map_id_nil;
@@ -553,6 +585,7 @@ map_id session_stamp_prefab(
         arr_append(&sess.sel, top_ids.v, top_ids.len);
 
     session_post_hist(
-            session_topic_entities | session_topic_history | session_topic_selection);
+            session_topic_entities | session_topic_history | session_topic_selection |
+            (has_lights ? session_topic_lights : 0));
     return group_id;
 }

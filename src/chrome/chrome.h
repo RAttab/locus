@@ -58,9 +58,10 @@ static_assert(sizeof(enum chrome_topic) == 4);
 
 enum chrome_prefs_tab : uint64_t
 {
-    chrome_prefs_tab_general = 1,
-    chrome_prefs_tab_presets = 2,
-    chrome_prefs_tab_layers  = 3,
+    chrome_prefs_tab_general       = 1,
+    chrome_prefs_tab_presets       = 2,
+    chrome_prefs_tab_layers        = 3,
+    chrome_prefs_tab_light_presets = 4,
 };
 
 const char *chrome_view_str(enum chrome_view);

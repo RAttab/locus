@@ -53,6 +53,7 @@ static const struct session_pick_meta *session_pick_entity_meta(enum asset_kind 
         [asset_kind_path]   = { map_kind_path,   session_assets_ctx_path,   "Path",   "Paths"   },
         [asset_kind_wall]   = { map_kind_wall,   session_assets_ctx_wall,   "Wall",   "Walls"   },
         [asset_kind_portal] = { map_kind_portal, session_assets_ctx_portal, "Portal", "Portals" },
+        [asset_kind_light]  = { map_kind_light,  session_assets_ctx_light,  "Light",  "Lights"  },
     };
     if (kind >= array_len(table) || table[kind].map_kind == map_kind_nil) return nullptr;
     return &table[kind];
@@ -246,6 +247,20 @@ bool session_pick_preview_asset(asset_id aid)
 {
     assert(sess.init);
     enum session_pick_kind kind = sess.assets.pick.kind;
+    if (kind == session_pick_entity &&
+        sess.assets.pick.ent_kind == asset_kind_light &&
+        aid == asset_id_nil)
+    {
+        sess.assets.pick.asset_id = asset_id_nil;
+        strbuf_clear(&sess.assets.pick.uri);
+        strbuf_clear(&sess.assets.pick.name);
+        sess.assets.pick.w = 0;
+        sess.assets.pick.h = 0;
+        sess.assets.pick.has_asset = true;
+        sess.assets.pick.gen++;
+        session_emit(session_topic_pick);
+        return true;
+    }
     if (kind == session_pick_nil ||
         kind == session_pick_scatter_palette ||
         kind == session_pick_stamp_set ||
@@ -433,6 +448,26 @@ static bool session_pick_apply_portals(
     return ok;
 }
 
+static bool session_pick_apply_lights(
+        const map_id_arr *ids, struct str uri, uint32_t w, uint32_t h, bool *changed)
+{
+    locus_cleanup(arr_cleanup) map_id_arr valid = {0};
+    locus_cleanup(arr_cleanup) map_light_arr vals = {0};
+    for (size_t i = 0; i < ids->len; ++i) {
+        const struct map_light *cur = map_light_get_c(sess.map, ids->v[i]);
+        if (!cur) continue;
+        struct map_light next = map_light_clone(cur);
+        map_asset_ref_set(&next.cookie, uri, w, h);
+        arr_push(&valid, ids->v[i]);
+        arr_push(&vals, next);
+    }
+    bool ok = valid.len
+        && session_push_lights_props(
+                valid.v, valid.len, vals.v, str_lit("Change Light Cookie"), 0, false, changed);
+    for (size_t i = 0; i < vals.len; ++i) map_light_free(&vals.v[i]);
+    return ok;
+}
+
 static bool session_pick_apply_area_op(
         map_id op_id, struct str uri, uint32_t w, uint32_t h,
         const struct map_asset_ref *linked, bool *changed)
@@ -549,7 +584,14 @@ bool session_pick_apply(void)
                     &sess.assets.pick.entity_ids, u,
                     sess.assets.pick.w, sess.assets.pick.h, &changed);
         }
-        if (changed) topics |= session_topic_entities | session_topic_history;
+        else if (ent_kind == asset_kind_light) {
+            ok = session_pick_apply_lights(
+                    &sess.assets.pick.entity_ids, u,
+                    sess.assets.pick.w, sess.assets.pick.h, &changed);
+            if (changed) topics |= session_topic_lights | session_topic_history;
+        }
+        if (ent_kind != asset_kind_light && changed)
+            topics |= session_topic_entities | session_topic_history;
     }
 
     if (ok || !sess.map || !session_pick_targets_valid()) {
