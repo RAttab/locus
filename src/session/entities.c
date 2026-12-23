@@ -508,10 +508,12 @@ bool session_move_entities(
 // -----------------------------------------------------------------------------
 
 struct session_layer_move_item { map_id id, prev_layer; };
+struct session_layer_order_snap { map_id layer_id; map_id_arr items; };
 struct session_hist_ents_layer
 {
     map_id next_layer;
     arr(struct session_layer_move_item) items;
+    arr(struct session_layer_order_snap) prev_orders;
 };
 
 static bool session_hist_ents_layer_apply(void *raw, void *doc)
@@ -530,6 +532,11 @@ static bool session_hist_ents_layer_revert(void *raw, void *doc)
         if (!map_entity_set_layer(doc, c->items.v[i - 1].id, c->items.v[i - 1].prev_layer))
             return false;
     }
+    for (size_t i = 0; i < c->prev_orders.len; ++i) {
+        const struct session_layer_order_snap *s = &c->prev_orders.v[i];
+        if (!map_layer_set_items_order(doc, s->layer_id, s->items.v, s->items.len))
+            return false;
+    }
     return true;
 }
 
@@ -537,6 +544,9 @@ static void session_hist_ents_layer_free(void *raw)
 {
     struct session_hist_ents_layer *c = raw;
     arr_free(&c->items);
+    for (size_t i = 0; i < c->prev_orders.len; ++i)
+        arr_free(&c->prev_orders.v[i].items);
+    arr_free(&c->prev_orders);
     mem_free(c);
 }
 
@@ -546,13 +556,15 @@ static const struct hist_ops session_hist_ents_layer_ops = {
     .free = session_hist_ents_layer_free,
 };
 
-bool session_set_entities_layer(const map_id *ids, size_t len, map_id layer_id)
+static bool session_push_entities_layer(
+        const map_id *ids, size_t len, map_id layer_id, bool emit_now)
 {
     if (!sess.map || !ids || !len) return false;
     const struct map_level *dst_lvl = nullptr;
     if (!map_layer_c(sess.map, layer_id, &dst_lvl)) return false;
 
     locus_cleanup(htable_free) struct htable seen = {0};
+    locus_cleanup(htable_free) struct htable seen_layers = {0};
     struct session_hist_ents_layer *c = mem_alloc_t(c);
     c->next_layer = layer_id;
     bool saw_valid = false;
@@ -572,12 +584,19 @@ bool session_set_entities_layer(const map_id *ids, size_t len, map_id layer_id)
 
         map_id cur_layer = map_entity_layer_id(sess.map, id);
         const struct map_level *src_lvl = nullptr;
-        if (!map_layer_c(sess.map, cur_layer, &src_lvl) || src_lvl != dst_lvl) {
+        const struct map_layer *src_lyr = map_layer_c(sess.map, cur_layer, &src_lvl);
+        if (!src_lyr || src_lvl != dst_lvl) {
             session_hist_ents_layer_free(c);
             return false;
         }
-        if (cur_layer != layer_id)
+        if (cur_layer != layer_id) {
             arr_push(&c->items, ((struct session_layer_move_item) { id, cur_layer }));
+            if (htable_put(&seen_layers, cur_layer, 1).ok) {
+                struct session_layer_order_snap snap = { .layer_id = cur_layer };
+                arr_copy(&snap.items, &src_lyr->items);
+                arr_push(&c->prev_orders, snap);
+            }
+        }
     }
 
     if (!saw_valid || !c->items.len) {
@@ -585,10 +604,21 @@ bool session_set_entities_layer(const map_id *ids, size_t len, map_id layer_id)
         return saw_valid;
     }
 
+    size_t mem_bytes = sizeof(*c)
+        + c->items.len * sizeof(*c->items.v)
+        + c->prev_orders.len * sizeof(*c->prev_orders.v);
+    for (size_t i = 0; i < c->prev_orders.len; ++i)
+        mem_bytes += c->prev_orders.v[i].items.len * sizeof(*c->prev_orders.v[i].items.v);
+
     return session_push_hist(
             &session_hist_ents_layer_ops, c, str_lit("Move to Layer"), 0,
-            sizeof(*c) + c->items.len * sizeof(*c->items.v),
-            session_topic_entities | session_topic_history, true);
+            mem_bytes,
+            session_topic_entities | session_topic_history, emit_now);
+}
+
+bool session_set_entities_layer(const map_id *ids, size_t len, map_id layer_id)
+{
+    return session_push_entities_layer(ids, len, layer_id, true);
 }
 
 static int session_cmp_area_op_snap(const void *pa, const void *pb)

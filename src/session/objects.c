@@ -648,8 +648,133 @@ bool session_reorder_entities(
         return false;
     }
 
+    size_t mem_bytes = sizeof(*c) + c->layers.len * sizeof(*c->layers.v);
+    for (size_t i = 0; i < c->layers.len; ++i)
+        mem_bytes += (c->layers.v[i].prev.len + c->layers.v[i].next.len) * sizeof(map_id);
+
     return session_push_hist(
             &session_hist_zorder_ops, c, session_zorder_label(op), 0,
-            sizeof(*c) + c->layers.len * sizeof(*c->layers.v),
+            mem_bytes,
             session_topic_entities | session_topic_history, true);
+}
+
+bool session_entity_is_movable_layer_item(const struct map *m, map_id id)
+{
+    if (!m || !id) return false;
+    enum map_kind kind = map_entity_kind(m, id);
+    if (kind == map_kind_path || kind == map_kind_wall ||
+        kind == map_kind_object || kind == map_kind_text)
+        return true;
+    if (kind == map_kind_portal) {
+        const struct map_portal *ptl = map_portal_get_c(m, id);
+        return ptl && ptl->host.id == map_id_nil;
+    }
+    return false;
+}
+
+static bool session_push_layer_place_order(
+        map_id target_layer_id,
+        const map_id_arr *moved,
+        const struct htable *moved_set,
+        size_t insert_ix,
+        bool *out_changed)
+{
+    *out_changed = false;
+    const struct map_layer *l = map_layer_c(sess.map, target_layer_id, nullptr);
+    if (!l) return false;
+
+    size_t raw_ix = locus_min(insert_ix, l->items.len);
+    size_t removed_below = 0;
+    locus_cleanup(arr_cleanup) map_id_arr remaining = {0};
+    arr_reserve(&remaining, l->items.len);
+
+    for (size_t i = 0; i < l->items.len; ++i) {
+        map_id id = l->items.v[i];
+        if (htable_get(moved_set, id).ok) {
+            if (i < raw_ix) removed_below++;
+            continue;
+        }
+        arr_push(&remaining, id);
+    }
+
+    size_t adj_ix = raw_ix - removed_below;
+    map_id_arr next = {0};
+    arr_reserve(&next, remaining.len + moved->len);
+    for (size_t i = 0; i < adj_ix; ++i) arr_push(&next, remaining.v[i]);
+    for (size_t i = 0; i < moved->len; ++i) arr_push(&next, moved->v[i]);
+    for (size_t i = adj_ix; i < remaining.len; ++i) arr_push(&next, remaining.v[i]);
+
+    if (next.len == l->items.len &&
+        memcmp(next.v, l->items.v, next.len * sizeof(next.v[0])) == 0)
+    {
+        arr_free(&next);
+        return true;
+    }
+
+    struct session_zorder_layer zl = { .layer_id = target_layer_id, .next = next };
+    arr_copy(&zl.prev, &l->items);
+
+    struct session_hist_zorder *c = mem_alloc_t(c);
+    arr_push(&c->layers, zl);
+    size_t mem_bytes = sizeof(*c) + sizeof(*c->layers.v)
+        + (zl.prev.len + zl.next.len) * sizeof(map_id);
+    if (!session_push_hist(
+            &session_hist_zorder_ops, c, str_lit("Reorder Z-Order"), 0,
+            mem_bytes, 0, false))
+        return false;
+
+    *out_changed = true;
+    return true;
+}
+
+bool session_move_entities_to_layer_pos(
+        const map_id *ids, size_t len, map_id target_layer_id, size_t insert_ix)
+{
+    if (!sess.map || !sess.hist || !ids || !len) return false;
+    const struct map_level *dst_lvl = nullptr;
+    const struct map_layer *dst_lyr = map_layer_c(sess.map, target_layer_id, &dst_lvl);
+    if (!dst_lyr || !dst_lvl || dst_lvl->id != sess.map->active_level || dst_lyr->locked)
+        return false;
+
+    locus_cleanup(htable_free) struct htable moved_set = {0};
+    locus_cleanup(arr_cleanup) map_id_arr moved = {0};
+    locus_cleanup(arr_cleanup) map_id_arr need_layer = {0};
+
+    for (size_t i = 0; i < len; ++i) {
+        map_id id = ids[i];
+        if (!session_entity_on_active_level(id) ||
+            !session_entity_is_movable_layer_item(sess.map, id) ||
+            session_entity_locked(id))
+            continue;
+        if (!htable_put(&moved_set, id, 1).ok) continue;
+        arr_push(&moved, id);
+        if (map_entity_layer_id(sess.map, id) != target_layer_id)
+            arr_push(&need_layer, id);
+    }
+    if (!moved.len) return false;
+
+    struct str lbl = need_layer.len
+        ? str_lit("Move to Layer") : str_lit("Reorder Z-Order");
+    hist_tx_begin(sess.hist, lbl);
+
+    if (need_layer.len &&
+        !session_push_entities_layer(need_layer.v, need_layer.len, target_layer_id, false))
+    {
+        hist_tx_abort(sess.hist, sess.map);
+        return false;
+    }
+
+    bool order_changed = false;
+    if (!session_push_layer_place_order(
+            target_layer_id, &moved, &moved_set, insert_ix, &order_changed))
+    {
+        hist_tx_abort(sess.hist, sess.map);
+        return false;
+    }
+
+    bool any_changed = (need_layer.len > 0) || order_changed;
+    if (!hist_tx_end(sess.hist, 0) || !any_changed) return false;
+
+    session_post_hist(session_topic_entities | session_topic_history);
+    return true;
 }

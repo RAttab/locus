@@ -61,11 +61,27 @@ struct ui_tree_add_opts
     const char *meta;
 };
 
+enum ui_tree_drop_pos : uint8_t
+{
+    ui_tree_drop_none = 0,
+    ui_tree_drop_before,
+    ui_tree_drop_into,
+    ui_tree_drop_after,
+};
+
+struct ui_tree_drop
+{
+    uint64_t src_user;
+    uint64_t dst_user;
+    enum ui_tree_drop_pos pos;
+};
+
 struct ui_tree_opts
 {
     const struct ui_tree_style *style;
     unit row_h;
     bool multi_select;
+    bool draggable;
     const char *id;
     const char *tooltip;
 };
@@ -85,6 +101,16 @@ struct ui_tree
     bool activated;
     struct hset *open, *path;
     struct { bool enabled; struct hset *set; } multi;
+
+    struct
+    {
+        bool enabled, pending, active;
+        uint64_t src_user;
+        struct pos start;
+        ui_tree_node dst_node;
+        enum ui_tree_drop_pos pos;
+        struct ui_tree_drop dropped;
+    } drag;
 };
 
 static_assert(offsetof(struct ui_tree, w) == 0);
@@ -105,6 +131,7 @@ uint64_t ui_tree_clicked(const struct ui_tree *);
 enum ev_mods ui_tree_click_mods(const struct ui_tree *);
 uint64_t ui_tree_icon_id(const struct ui_tree *);
 bool ui_tree_activated(const struct ui_tree *);
+bool ui_tree_dropped(const struct ui_tree *, struct ui_tree_drop *out);
 size_t ui_tree_collect_range(
         const struct ui_tree *, uint64_t a_user, uint64_t b_user,
         uint64_t *out, size_t cap);

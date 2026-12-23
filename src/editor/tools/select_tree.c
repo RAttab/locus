@@ -376,8 +376,8 @@ static bool select_tree_layer_has_matches(
 {
     bool show_area_ptls = (ctx->st->kind_mask & select_kind_area) == 0 &&
                           (ctx->st->kind_mask & select_kind_portal) != 0;
-    for (size_t ii = 0; ii < lyr->items.len; ++ii) {
-        map_id id = lyr->items.v[ii];
+    for (size_t ii = lyr->items.len; ii > 0; --ii) {
+        map_id id = lyr->items.v[ii - 1U];
         if (map_entity_group_id(ctx->m, id) == map_id_nil &&
             select_tree_item_matches(ctx, id))
             return true;
@@ -414,8 +414,8 @@ static void select_tree_sync_layer(
 
     bool show_area_ptls = (st->kind_mask & select_kind_area) == 0 &&
                           (st->kind_mask & select_kind_portal) != 0;
-    for (size_t ii = 0; ii < lyr->items.len; ++ii) {
-        map_id id = lyr->items.v[ii];
+    for (size_t ii = lyr->items.len; ii > 0; --ii) {
+        map_id id = lyr->items.v[ii - 1U];
         bool ungrouped = (map_entity_group_id(ctx->m, id) == map_id_nil);
         bool show_item = ungrouped && select_tree_item_matches(ctx, id);
         ui_tree_node item_node = show_item
@@ -558,6 +558,91 @@ static void select_tree_handle_header_click(
     st->last_tree_anchor = map_id_nil;
 }
 
+static void select_tree_collect_drag_ids(
+        const struct map *m, uint64_t src_user, map_id_arr *out)
+{
+    if (!m || !src_user ||
+        src_user == select_tree_areas_group ||
+        src_user == select_tree_groups_group)
+        return;
+
+    map_id src_id = (map_id) src_user;
+    if (map_id_kind(src_id) == map_kind_layer) return;
+
+    if (session_is_selected(src_id)) {
+        const struct map_level *lvl = map_active_level_c(m);
+        if (!lvl) return;
+        for (size_t li = 0; li < lvl->layers.len; ++li) {
+            const struct map_layer *lyr = &lvl->layers.v[li];
+            if (lyr->locked) continue;
+            for (size_t ii = 0; ii < lyr->items.len; ++ii) {
+                map_id id = lyr->items.v[ii];
+                if (session_is_selected(id) && session_entity_is_movable_layer_item(m, id))
+                    arr_push(out, id);
+            }
+        }
+        return;
+    }
+
+    if (session_entity_is_movable_layer_item(m, src_id) && editor_entity_unlocked(m, src_id))
+        arr_push(out, src_id);
+}
+
+static bool select_tree_resolve_drop_target(
+        const struct map *m, struct ui_tree_drop drop,
+        map_id *out_layer_id, size_t *out_insert_ix)
+{
+    if (!m || !drop.dst_user ||
+        drop.dst_user == select_tree_areas_group ||
+        drop.dst_user == select_tree_groups_group)
+        return false;
+
+    map_id dst_id = (map_id) drop.dst_user;
+    if (map_id_kind(dst_id) == map_kind_layer) {
+        const struct map_layer *lyr = map_layer_c(m, dst_id, nullptr);
+        if (!lyr) return false;
+        if (lyr->locked) { chrome_log(st_warn, "Target layer is locked"); return false; }
+        *out_layer_id = dst_id;
+        *out_insert_ix = SIZE_MAX;
+        return true;
+    }
+
+    if (drop.pos == ui_tree_drop_into) return false;
+    if (map_entity_group_id(m, dst_id) != map_id_nil) return false;
+    enum map_kind dk = map_id_kind(dst_id);
+    if (dk == map_kind_area || dk == map_kind_area_op || dk == map_kind_group)
+        return false;
+
+    map_id lid = map_entity_layer_id(m, dst_id);
+    const struct map_layer *lyr = lid ? map_layer_c(m, lid, nullptr) : nullptr;
+    if (!lyr) return false;
+    if (lyr->locked) { chrome_log(st_warn, "Target layer is locked"); return false; }
+
+    for (size_t di = 0; di < lyr->items.len; ++di) {
+        if (lyr->items.v[di] != dst_id) continue;
+        *out_layer_id = lid;
+        *out_insert_ix = (drop.pos == ui_tree_drop_before) ? (di + 1U) : di;
+        return true;
+    }
+    return false;
+}
+
+static void select_tree_handle_drop(
+        const struct map *m, struct ui_tree_drop drop)
+{
+    locus_cleanup(arr_cleanup) map_id_arr drag_ids = {0};
+    select_tree_collect_drag_ids(m, drop.src_user, &drag_ids);
+    if (!drag_ids.len) return;
+
+    map_id target_layer_id = map_id_nil;
+    size_t insert_ix = 0;
+    if (!select_tree_resolve_drop_target(m, drop, &target_layer_id, &insert_ix))
+        return;
+
+    (void) session_move_entities_to_layer_pos(
+            drag_ids.v, drag_ids.len, target_layer_id, insert_ix);
+}
+
 static void select_tree_event(struct select_tool *st)
 {
     (void) ui_input_poll(&st->ui.search);
@@ -574,6 +659,11 @@ static void select_tree_event(struct select_tool *st)
     if (ui_button_event(&st->ui.sel.clear)) session_select_clear();
 
     uint64_t key_or_btn = ui_tree_event(&st->ui.tree);
+    struct ui_tree_drop drop = {0};
+    if (ui_tree_dropped(&st->ui.tree, &drop)) {
+        select_tree_handle_drop(m, drop);
+        return;
+    }
     uint64_t clicked = ui_tree_clicked(&st->ui.tree);
     enum ev_mods mods = ui_tree_click_mods(&st->ui.tree);
     bool activated = ui_tree_activated(&st->ui.tree);

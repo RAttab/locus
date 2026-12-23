@@ -41,16 +41,6 @@ struct area_op_row
 };
 typedef arr(struct area_op_row *) area_op_row_arr;
 
-struct area_pal_row
-{
-    size_t ix;
-    struct { char weight[24], del[24]; } id;
-    struct ui_label name;
-    struct ui_slider weight;
-    struct ui_button del;
-};
-typedef arr(struct area_pal_row *) area_pal_row_arr;
-
 struct area_tool
 {
     struct ui_layout_tree layout;
@@ -80,7 +70,7 @@ struct area_tool
     uint32_t pick_hover_id;
 
     struct { area_op_row_arr rows; struct strbuf sig; } ops;
-    struct { area_pal_row_arr rows; struct strbuf sig; } pal;
+    struct editor_palette_ui pal;
 
     struct
     {
@@ -94,7 +84,7 @@ struct area_tool
         } floor;
         struct { ui_node root, light_trans; } wall;
         ui_node path;
-        struct { ui_node root, palette, custom_color; } scatter;
+        struct { ui_node root, palette; } scatter;
     } nodes;
 
     struct
@@ -123,7 +113,8 @@ struct area_tool
             struct ui_color tint;
             struct
             {
-                struct ui_checkbox enabled, flip;
+                struct ui_checkbox enabled;
+                struct ui_button flip;
                 struct ui_label name;
                 struct ui_slider scale;
             } border;
@@ -133,7 +124,8 @@ struct area_tool
         {
             struct chrome_asset_slot asset;
             struct ui_slider scale;
-            struct ui_checkbox flip, end_caps;
+            struct ui_button flip;
+            struct ui_checkbox end_caps;
             struct ui_dropdown join, height;
             struct
             {
@@ -150,25 +142,22 @@ struct area_tool
             struct ui_slider scale;
             struct ui_dropdown join;
             struct ui_color tint;
-            struct ui_checkbox flip;
+            struct ui_button flip;
         } path;
 
         struct
         {
-            struct { struct ui_label empty; struct ui_button edit; } pal;
+            struct { struct ui_button edit; } pal;
             struct ui_input seed;
             struct ui_button reroll;
             struct ui_slider density, spread;
-            struct { struct ui_slider min, max; } scale, rot;
-            struct { struct ui_checkbox h, v; } flip;
-            struct ui_color tint, custom_color;
+            struct editor_scatter_ui params;
             struct ui_slider margin;
             struct ui_checkbox contain;
         } scatter;
     } ui;
 };
 
-static void area_ops_clear_palette(struct area_tool *);
 static void area_ops_sync(struct area_tool *, const struct map *, const struct map_area *, const struct map_area_geom *);
 static void area_ops_panel_event(struct area_tool *, const struct map *);
 static void area_clear_op_rows(struct area_tool *);
@@ -255,13 +244,6 @@ static size_t area_op_target_counts(
     }
     if (out_total) *out_total = total;
     return inc;
-}
-
-static struct ui_str area_ui_str_copy(struct str s)
-{
-    struct ui_str out = ui_str_buf_new(s.len + 1U);
-    strbuf_set(&out.buf, s);
-    return out;
 }
 
 
@@ -636,9 +618,8 @@ static void area_tool_free(void *ctx)
     arr_free(&at->drag.freehand);
     editor_curve_edit_free(&at->curve);
     area_clear_op_rows(at);
-    area_ops_clear_palette(at);
+    editor_palette_ui_free(&at->pal, &at->layout, at->nodes.scatter.palette);
     strbuf_free(&at->ops.sig);
-    strbuf_free(&at->pal.sig);
     arr_free(&at->inspect.ids);
     ui_layout_free_widgets(&at->layout);
     ui_layout_tree_free(&at->layout);

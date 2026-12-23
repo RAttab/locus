@@ -1360,6 +1360,136 @@ static void t_drawers_scene_floor_audition(void)
 
 
 // -----------------------------------------------------------------------------
+// Tab-cycling smoke test across all panels drawers & modals
+// -----------------------------------------------------------------------------
+
+static void drawers_focus_panel_title(struct test_loc loc, enum chrome_view view)
+{
+    test_scope_push(loc, "focus_panel=%s", chrome_view_str(view));
+    struct rect pr = chrome_elem_rect(view, str_lit("panel"));
+    require(expect_gt(pr.w, 0));
+    require(expect_gt(pr.h, 0));
+    drawers_click_pos(make_pos(pr.x + 16, pr.y + 12));
+    require_not_null(ui_focus_panel());
+    test_scope_pop();
+}
+
+static void drawers_check_tab_cycle(
+        struct test_loc loc, const char *label, size_t min_expected)
+{
+    test_scope_push(loc, "tab_cycle=%s", label);
+    struct ui_panel *fp = ui_focus_panel();
+    require_not_null(fp);
+    expect(fp->visible);
+
+    if (!ui_focus_element())
+        panels_test_press_key(ev_key_tab, ev_mods_nil);
+
+    struct ui_widget *first = ui_focus_element();
+    require_not_null(first);
+    expect_eq(ui_focus_panel(), fp);
+    expect(ui_widget_valid(first));
+    expect(ui_widget_active(first));
+    expect(!first->disabled);
+    expect(first->tabbable);
+    expect_eq(first->panel, fp);
+
+    locus_cleanup(arr_cleanup) arr(struct ui_widget *) fwd = {0};
+    arr_push(&fwd, first);
+
+    constexpr size_t cap = 128;
+    bool wrapped = false;
+    for (size_t step = 0; step < cap; ++step) {
+        panels_test_press_key(ev_key_tab, ev_mods_nil);
+        struct ui_widget *cur = ui_focus_element();
+        require_not_null(cur);
+        expect_eq(ui_focus_panel(), fp);
+        expect(ui_widget_valid(cur));
+        expect(ui_widget_active(cur));
+        expect(!cur->disabled);
+        expect(cur->tabbable);
+        expect_eq(cur->panel, fp);
+
+        if (cur == first) {
+            wrapped = true;
+            break;
+        }
+        for (size_t i = 0; i < fwd.len; ++i)
+            expect_ne(cur, fwd.v[i]);
+        arr_push(&fwd, cur);
+    }
+    require(expect(wrapped));
+    expect_ge(fwd.len, min_expected);
+
+    for (size_t k = 0; k < fwd.len; ++k) {
+        panels_test_press_key(ev_key_tab, ev_mods_shift);
+        expect_eq(ui_focus_panel(), fp);
+        expect_eq(ui_focus_element(), fwd.v[fwd.len - 1U - k]);
+    }
+
+    test_scope_pop();
+}
+
+static void t_drawers_tab_cycle_smoke(void)
+{
+    panels_test_begin();
+    engine_step();
+    expect(session_set_map_name(str_lit("Tab Smoke Map")));
+    engine_step();
+
+    // All dockable drawers.
+    static const struct { enum chrome_view view; const char *name; size_t min_n; } drawers[] = {
+        { chrome_view_map,      "map",      8 },
+        { chrome_view_scene,    "scene",    6 },
+        { chrome_view_history,  "history",  3 },
+        { chrome_view_assets,   "assets",   8 },
+        { chrome_view_showcase, "showcase", 8 },
+    };
+    for (size_t i = 0; i < array_len(drawers); ++i) {
+        chrome_show(drawers[i].view);
+        engine_step();
+        drawers_focus_panel_title(test_loc_here(), drawers[i].view);
+        drawers_check_tab_cycle(test_loc_here(), drawers[i].name, drawers[i].min_n);
+        chrome_hide(drawers[i].view);
+        engine_step();
+    }
+
+    // New Map modal: Print mode and Grid mode.
+    chrome_show(chrome_view_new_map);
+    engine_step();
+    require(expect(ui_overlay_has_modal()));
+    drawers_check_tab_cycle(test_loc_here(), "new_map.print", 8);
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_mode_grid");
+    drawers_check_tab_cycle(test_loc_here(), "new_map.grid", 8);
+    panels_test_press_key(ev_key_escape, ev_mods_nil);
+    require(expect(!ui_overlay_has_modal()));
+
+    // Preferences modal: General, Map Presets, and Default Layers tabs.
+    chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_general);
+    engine_step();
+    require(expect(ui_overlay_has_modal()));
+    drawers_check_tab_cycle(test_loc_here(), "prefs.general", 4);
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_tab_presets");
+    drawers_check_tab_cycle(test_loc_here(), "prefs.presets", 5);
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_tab_layers");
+    drawers_check_tab_cycle(test_loc_here(), "prefs.layers", 5);
+    panels_test_press_key(ev_key_escape, ev_mods_nil);
+    require(expect(!ui_overlay_has_modal()));
+
+    // Shortcuts modal.
+    chrome_show(chrome_view_shortcuts);
+    engine_step();
+    require(expect(ui_overlay_has_modal()));
+    drawers_check_tab_cycle(test_loc_here(), "shortcuts", 2);
+    panels_test_press_key(ev_key_escape, ev_mods_nil);
+    require(expect(!ui_overlay_has_modal()));
+
+    panels_test_check_state(test_loc_here());
+    panels_test_end();
+}
+
+
+// -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
 
@@ -1374,4 +1504,5 @@ static const struct test_case drawers_tests[] = {
     test_case(drawers_scene_new_map_stale_rename),
     test_case(drawers_history_deep_and_menu),
     test_case(drawers_history_scroll_current_into_view),
+    test_case(drawers_tab_cycle_smoke),
 };

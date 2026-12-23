@@ -116,8 +116,10 @@ textures, and worker threads & priority pools.
   cp)` (uploaded when `engine_has_gl()` is true; skipped in non-GL mock tests
   while retaining glyph metrics and atlas UVs).
 - `font_mode_raster` rasterizes hinted bitmaps scaled by `engine_scale()`;
-  `font_mode_sdf` renders `FT_RENDER_MODE_SDF` at `font_sdf_px` (`48`) and
-  scales advances/quads proportionally to `spec.px`.
+  `font_mode_sdf` loads unhinted outlines (`FT_LOAD_NO_HINTING`) and renders
+  `FT_RENDER_MODE_NORMAL` → `FT_RENDER_MODE_SDF` (`bsdf`) at `font_sdf_px`
+  (`48`)—avoiding overlapping-contour sign inversions—scaling advances/quads
+  proportionally to `spec.px`.
 - Provides `font_metrics()`, `font_measure()`, `font_cursor()`,
   `font_cursor_aligned()`, `font_hit_test()`, and `font_hit_test_aligned()` with
   `enum font_align` (`left`/`center`/`right`), multi-line support, UTF-8 decoding

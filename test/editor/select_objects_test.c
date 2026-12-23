@@ -363,23 +363,47 @@ static void t_editor_select_obb_gizmo_and_zorder(void)
     expect_near(obj->scale, 1.0, 1e-6);
     expect_near(obj->pos.x, 6.0, 1e-6);
 
-    // 3. Rotation stem handle drag with Shift 15 deg snap:
+    // 3. Rotation stem handle drag snaps to 15 deg major angles when Grid Snap is ON;
+    //    Shift momentarily disables snap for free rotation.
     //    Top edge at y = 6.0 - 0.25 = 5.75; stem is 22px above -> y = 5.75 - 22/64.
+    session_set_snap(true);
     struct pos rot_handle = editor_world_to_screen(make_pt(6.0, 5.75 - 22.0 / 64.0));
     // Drag to ~(7.0, 5.9) -> ~84 deg clockwise from -90 -> snaps to +90 deg!
     struct pos rot_target = editor_world_to_screen(make_pt(7.0, 5.9));
-    editor_drag_at(ev_button_left, rot_handle, rot_target, ev_mods_shift);
+    editor_drag_at(ev_button_left, rot_handle, rot_target, ev_mods_nil);
     obj = map_object_get_c(m, oid);
     expect_near(obj->angle, M_PI_2, 1e-6);
     session_undo();
     expect_near(map_object_get_c(m, oid)->angle, 0.0, 1e-6);
+
+    // Off-grid starting angle (7 deg) snaps onto exact absolute 90 deg (not 97 deg) when snap is ON.
+    struct map_object tilted = map_object_clone(map_object_get_c(m, oid));
+    tilted.angle = 7.0 * (M_PI / 180.0);
+    require(expect(session_set_objects_props(&oid, 1, &tilted, str_lit("Tilt"), 0)));
+    map_object_free(&tilted);
+    engine_step();
+    struct pt top_u = make_pt(sin(7.0 * (M_PI / 180.0)), -cos(7.0 * (M_PI / 180.0)));
+    struct pos tilt_rot = editor_world_to_screen(
+            pt_add(make_pt(6.0, 6.0), pt_scale(top_u, 0.25 + 22.0 / 64.0)));
+    editor_drag_at(ev_button_left, tilt_rot, rot_target, ev_mods_nil);
+    expect_near(map_object_get_c(m, oid)->angle, M_PI_2, 1e-6);
+    session_undo();
+    session_undo();
+    expect_near(map_object_get_c(m, oid)->angle, 0.0, 1e-6);
+
+    // Holding Shift with Grid Snap ON bypasses 15 deg snap (free ~84 deg rotation).
+    editor_drag_at(ev_button_left, rot_handle, rot_target, ev_mods_shift);
+    double free_ang = map_object_get_c(m, oid)->angle;
+    expect_gt(free_ang, 1.35);
+    expect_lt(free_ang, M_PI_2 - 0.05);
+    session_undo();
 
     // 4. Gizmo also operates on text, freestanding portal, and groups; skips locked entities.
     map_id tid = sel_test_add_text(lvl->active_layer, 9.0, 6.0, "Room Title");
     session_select_set(&tid, 1);
     engine_step();
     struct pos txt_rot = editor_world_to_screen(make_pt(9.0, 5.6 - 22.0 / 64.0));
-    editor_drag_at(ev_button_left, txt_rot, editor_world_to_screen(make_pt(10.0, 6.0)), ev_mods_shift);
+    editor_drag_at(ev_button_left, txt_rot, editor_world_to_screen(make_pt(10.0, 6.0)), ev_mods_nil);
     expect_near(map_text_get_c(m, tid)->angle, M_PI_2, 1e-6);
 
     struct map_portal fp = map_portal_default();
@@ -696,4 +720,335 @@ static void t_editor_clipboard_and_save_prefab(void)
 
     editor_test_check_stderr(test_loc_here());
     editor_test_headless_end();
+}
+
+
+// -----------------------------------------------------------------------------
+// 4. Items Tree Drag-and-Drop (Intra-Layer Z-Order & Cross-Layer)
+// -----------------------------------------------------------------------------
+
+static size_t sel_test_tree_vis_row(const struct ui_tree *tree, uint64_t user)
+{
+    size_t row = 0;
+    for (ui_tree_node it = 0; it != ui_tree_node_nil; ) {
+        if (tree->nodes.v[it].user == user) return row;
+        const struct ui_tree_node *n = &tree->nodes.v[it];
+        it++;
+        if (!n->open) {
+            while (it < tree->nodes.len && tree->nodes.v[it].depth > n->depth) it++;
+        }
+        if (it >= tree->nodes.len) break;
+        row++;
+    }
+    return SIZE_MAX;
+}
+
+static void sel_test_tree_drag(
+        struct rect tree_r, size_t src_row, size_t dst_row, unit dst_y_off)
+{
+    struct rect vp = ui_rect_inset(tree_r, ui_st.tree.pad);
+    unit row_h = ui_st.tree.row.h;
+    struct pos p_src = make_pos(vp.x + vp.w / 2, vp.y + (unit) src_row * row_h + row_h / 2);
+    struct pos p_dst = make_pos(vp.x + vp.w / 2, vp.y + (unit) dst_row * row_h + dst_y_off);
+
+    ev_inject_mouse(p_src, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(p_dst, true);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+}
+
+static void t_editor_select_tree_drag_drop(void)
+{
+    tools_test_full_begin();
+    chrome_workspace_set_tool(session_tool_select, true);
+    engine_step();
+
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    map_id lyr_a = lvl->active_layer;
+    map_id lyr_b = editor_test_add_layer(lvl->id, "Upper Items", lvl->layers.len);
+    require(expect_ne(lyr_b, map_id_nil));
+    expect(session_set_active_layer(lyr_a));
+
+    map_id a0 = sel_test_add_obj(lyr_a, 2.0, 2.0, "Alpha", nullptr);
+    map_id a1 = sel_test_add_obj(lyr_a, 4.0, 2.0, "Beta", nullptr);
+    map_id a2 = sel_test_add_obj(lyr_a, 6.0, 2.0, "Gamma", nullptr);
+    map_id b0 = sel_test_add_obj(lyr_b, 8.0, 2.0, "Delta", nullptr);
+    require(a0 && a1 && a2 && b0);
+    engine_step();
+
+    struct ui_panel *tp = ui_focus_panel();
+    if (!tp) {
+        tools_test_click_elem(test_loc_here(), chrome_view_tool, "panel", ev_mods_nil);
+        tp = ui_focus_panel();
+    }
+    require_not_null(tp);
+    struct ui_tree *tree = (struct ui_tree *) ui_layout_find_id(
+            &tp->layout, str_lit("select.select_tree"));
+    require_not_null(tree);
+
+    const struct map_layer *la = map_layer_c(m, lyr_a, nullptr);
+    const struct map_layer *lb = map_layer_c(m, lyr_b, nullptr);
+    require(la && lb);
+    require(la->items.len == 3U && la->items.v[0] == a0 && la->items.v[1] == a1 && la->items.v[2] == a2);
+
+    // Tree lists items top-to-bottom: a2 above a1 above a0.
+    size_t r_a0 = sel_test_tree_vis_row(tree, a0);
+    size_t r_a1 = sel_test_tree_vis_row(tree, a1);
+    size_t r_a2 = sel_test_tree_vis_row(tree, a2);
+    require(r_a2 < r_a1 && r_a1 < r_a0);
+
+    struct rect tr_r = chrome_elem_rect(chrome_view_tool, str_lit("select.select_tree"));
+    unit row_h = tree->row_h;
+
+    // 1. Same-layer drag a0 (bottom) before a2 (top) -> [a1, a2, a0], 1-step undo.
+    size_t h0 = hist_count(session_hist());
+    sel_test_tree_drag(tr_r, r_a0, r_a2, 2);
+    expect_eq(hist_count(session_hist()), h0 + 1U);
+    expect_eq(la->items.v[0], a1);
+    expect_eq(la->items.v[1], a2);
+    expect_eq(la->items.v[2], a0);
+
+    session_undo();
+    engine_step();
+    expect_eq(la->items.v[0], a0);
+    expect_eq(la->items.v[1], a1);
+    expect_eq(la->items.v[2], a2);
+
+    // 2. Same-layer drag a2 (top) after a1 -> [a0, a2, a1].
+    sel_test_tree_drag(tr_r, sel_test_tree_vis_row(tree, a2), sel_test_tree_vis_row(tree, a1), row_h - 2);
+    expect_eq(la->items.v[0], a0);
+    expect_eq(la->items.v[1], a2);
+    expect_eq(la->items.v[2], a1);
+
+    // 3. Cross-layer drag a2 onto lyr_b row -> moves a2 to top of lyr_b, 1-step undo.
+    size_t h2 = hist_count(session_hist());
+    sel_test_tree_drag(tr_r, sel_test_tree_vis_row(tree, a2), sel_test_tree_vis_row(tree, lyr_b), row_h / 2);
+    expect_eq(hist_count(session_hist()), h2 + 1U);
+    expect_eq(map_entity_layer_id(m, a2), lyr_b);
+    expect_eq(lb->items.len, 2U);
+    expect_eq(lb->items.v[0], b0);
+    expect_eq(lb->items.v[1], a2);
+
+    session_undo();
+    engine_step();
+    expect_eq(map_entity_layer_id(m, a2), lyr_a);
+    expect_eq(lb->items.len, 1U);
+
+    // 4. Cross-layer drag b0 before a1 on lyr_a -> moves to exact Z-order slot above a1 in 1 undo step!
+    size_t h3 = hist_count(session_hist());
+    sel_test_tree_drag(tr_r, sel_test_tree_vis_row(tree, b0), sel_test_tree_vis_row(tree, a1), 2);
+    expect_eq(hist_count(session_hist()), h3 + 1U);
+    expect_eq(map_entity_layer_id(m, b0), lyr_a);
+    expect_eq(lb->items.len, 0U);
+    require(expect_eq(la->items.len, 4U));
+    expect_eq(la->items.v[0], a0);
+    expect_eq(la->items.v[1], a2);
+    expect_eq(la->items.v[2], a1);
+    expect_eq(la->items.v[3], b0);
+
+    session_undo();
+    engine_step();
+    expect_eq(map_entity_layer_id(m, b0), lyr_b);
+    expect_eq(lb->items.len, 1U);
+    expect_eq(la->items.len, 3U);
+
+    // 5. Multi-select drag [a1, a0] (selected in reverse Z-order) after b0 -> preserves [a0, a1] bottom-to-top!
+    const map_id msel[2] = { a1, a0 };
+    session_select_set(msel, 2);
+    engine_step();
+    sel_test_tree_drag(tr_r, sel_test_tree_vis_row(tree, a0), sel_test_tree_vis_row(tree, b0), row_h - 2);
+    expect_eq(map_entity_layer_id(m, a0), lyr_b);
+    expect_eq(map_entity_layer_id(m, a1), lyr_b);
+    require(expect_eq(lb->items.len, 3U));
+    expect_eq(lb->items.v[0], a0);
+    expect_eq(lb->items.v[1], a1);
+    expect_eq(lb->items.v[2], b0);
+
+    // 6. Drag onto a locked target layer logs a warning and leaves items untouched.
+    expect(session_set_layer_locked(lyr_a, true));
+    engine_step();
+    test_stderr_clear();
+    sel_test_tree_drag(tr_r, sel_test_tree_vis_row(tree, b0), sel_test_tree_vis_row(tree, lyr_a), row_h / 2);
+    expect_eq(map_entity_layer_id(m, b0), lyr_b);
+    expect_gt(test_stderr_read(nullptr, 0), 0U);
+    expect(session_set_layer_locked(lyr_a, false));
+
+    editor_test_end();
+}
+
+
+// -----------------------------------------------------------------------------
+// 5. Tab-cycling smoke test across all editor tool drawers & prefab modal
+// -----------------------------------------------------------------------------
+
+static void editor_focus_panel_title(struct test_loc loc, enum chrome_view view)
+{
+    test_scope_push(loc, "focus_panel=%s", chrome_view_str(view));
+    struct rect pr = chrome_elem_rect(view, str_lit("panel"));
+    require(expect_gt(pr.w, 0));
+    require(expect_gt(pr.h, 0));
+    ev_inject_mouse(make_pos(pr.x + 16, pr.y + 12), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    require_not_null(ui_focus_panel());
+    test_scope_pop();
+}
+
+static void editor_check_tab_cycle(
+        struct test_loc loc, const char *label, size_t min_expected, size_t *opt_out_count)
+{
+    test_scope_push(loc, "tab_cycle=%s", label);
+    struct ui_panel *fp = ui_focus_panel();
+    require_not_null(fp);
+    expect(fp->visible);
+
+    if (!ui_focus_element())
+        editor_test_press_key(ev_key_tab, ev_mods_nil);
+
+    struct ui_widget *first = ui_focus_element();
+    require_not_null(first);
+    expect_eq(ui_focus_panel(), fp);
+    expect(ui_widget_valid(first));
+    expect(ui_widget_active(first));
+    expect(!first->disabled);
+    expect(first->tabbable);
+    expect_eq(first->panel, fp);
+
+    locus_cleanup(arr_cleanup) arr(struct ui_widget *) fwd = {0};
+    arr_push(&fwd, first);
+
+    constexpr size_t cap = 128;
+    bool wrapped = false;
+    for (size_t step = 0; step < cap; ++step) {
+        editor_test_press_key(ev_key_tab, ev_mods_nil);
+        struct ui_widget *cur = ui_focus_element();
+        require_not_null(cur);
+        expect_eq(ui_focus_panel(), fp);
+        expect(ui_widget_valid(cur));
+        expect(ui_widget_active(cur));
+        expect(!cur->disabled);
+        expect(cur->tabbable);
+        expect_eq(cur->panel, fp);
+
+        if (cur == first) {
+            wrapped = true;
+            break;
+        }
+        for (size_t i = 0; i < fwd.len; ++i)
+            expect_ne(cur, fwd.v[i]);
+        arr_push(&fwd, cur);
+    }
+    require(expect(wrapped));
+    expect_ge(fwd.len, min_expected);
+
+    // Reverse Shift+Tab must walk the exact same ring backwards and land on first.
+    for (size_t k = 0; k < fwd.len; ++k) {
+        editor_test_press_key(ev_key_tab, ev_mods_shift);
+        expect_eq(ui_focus_panel(), fp);
+        expect_eq(ui_focus_element(), fwd.v[fwd.len - 1U - k]);
+    }
+
+    if (opt_out_count) *opt_out_count = fwd.len;
+    test_scope_pop();
+}
+
+static void t_editor_tab_cycle_smoke(void)
+{
+    tools_test_full_begin();
+    chrome_workspace_set_tool(session_tool_select, true);
+    engine_step();
+
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+    map_id lyr = lvl->active_layer;
+
+    // Select (Items tab): expanded Filters (default) vs collapsed Filters.
+    editor_focus_panel_title(test_loc_here(), chrome_view_tool);
+    size_t n_sel_expanded = 0, n_sel_collapsed = 0;
+    editor_check_tab_cycle(test_loc_here(), "select.items.expanded", 10, &n_sel_expanded);
+
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.filter_sec", ev_mods_nil);
+    editor_focus_panel_title(test_loc_here(), chrome_view_tool);
+    editor_check_tab_cycle(test_loc_here(), "select.items.collapsed", 4, &n_sel_collapsed);
+    expect_lt(n_sel_collapsed, n_sel_expanded);
+
+    // Select (Inspector tab): Object, Text, Group + Save as Prefab modal.
+    map_id oid = sel_test_add_obj(lyr, 4.0, 4.0, "Chair", nullptr);
+    map_id tid = sel_test_add_text(lyr, 6.0, 4.0, "Note");
+    require(expect_ne(oid, map_id_nil));
+    require(expect_ne(tid, map_id_nil));
+
+    session_select_set(&oid, 1);
+    engine_step();
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.tab_inspector", ev_mods_nil);
+    editor_focus_panel_title(test_loc_here(), chrome_view_tool);
+    editor_check_tab_cycle(test_loc_here(), "select.inspector.object", 8, nullptr);
+
+    session_select_set(&tid, 1);
+    engine_step();
+    editor_focus_panel_title(test_loc_here(), chrome_view_tool);
+    editor_check_tab_cycle(test_loc_here(), "select.inspector.text", 10, nullptr);
+
+    const map_id gmembers[2] = { oid, tid };
+    session_select_set(gmembers, 2);
+    map_id gid = session_group_selection(str_lit("Desk Set"), map_id_nil);
+    require(expect_ne(gid, map_id_nil));
+    session_select_set(&gid, 1);
+    engine_step();
+    editor_focus_panel_title(test_loc_here(), chrome_view_tool);
+    editor_check_tab_cycle(test_loc_here(), "select.inspector.group", 6, nullptr);
+
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.group_save_prefab", ev_mods_nil);
+    require(expect(ui_overlay_has_modal()));
+    editor_check_tab_cycle(test_loc_here(), "prefab_save_modal", 4, nullptr);
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    require(expect(!ui_overlay_has_modal()));
+    session_select_clear();
+
+    // Creation tools: Area, Path, Wall, Portal.
+    static const struct { enum session_tool tool; const char *name; size_t min_n; } tools[] = {
+        { session_tool_area,   "area",   6 },
+        { session_tool_path,   "path",   6 },
+        { session_tool_wall,   "wall",   6 },
+        { session_tool_portal, "portal", 6 },
+    };
+    for (size_t i = 0; i < array_len(tools); ++i) {
+        chrome_workspace_set_tool(tools[i].tool, true);
+        engine_step();
+        editor_focus_panel_title(test_loc_here(), chrome_view_tool);
+        editor_check_tab_cycle(test_loc_here(), tools[i].name, tools[i].min_n, nullptr);
+    }
+
+    // Object tool: Single mode vs Variation mode.
+    chrome_workspace_set_tool(session_tool_object, true);
+    engine_step();
+    editor_focus_panel_title(test_loc_here(), chrome_view_tool);
+    editor_check_tab_cycle(test_loc_here(), "object.single", 5, nullptr);
+
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "object.mode_variation", ev_mods_nil);
+    editor_focus_panel_title(test_loc_here(), chrome_view_tool);
+    editor_check_tab_cycle(test_loc_here(), "object.variation", 8, nullptr);
+
+    // Text tool: default vs Box expanded.
+    chrome_workspace_set_tool(session_tool_text, true);
+    engine_step();
+    editor_focus_panel_title(test_loc_here(), chrome_view_tool);
+    size_t n_text_base = 0, n_text_box = 0;
+    editor_check_tab_cycle(test_loc_here(), "text.base", 8, &n_text_base);
+
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "text.text_box", ev_mods_nil);
+    editor_focus_panel_title(test_loc_here(), chrome_view_tool);
+    editor_check_tab_cycle(test_loc_here(), "text.box", 12, &n_text_box);
+    expect_gt(n_text_box, n_text_base);
+
+    editor_test_end();
 }

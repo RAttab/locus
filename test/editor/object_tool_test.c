@@ -141,13 +141,15 @@ static void t_editor_object_tool_workflow(void)
     struct map_level *lvl = map_active_level(m);
     require_not_null(lvl);
 
-    // 1. Custom Color visibility: hidden for non-colorable crate, visible for colorable banner.
+    // 1. Color controls: Tint always shown on objects; Custom Color also shown for colorable assets.
     session_set_selected_asset(id_crate);
     engine_step();
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.tint"))));
     expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.custom_color"))));
 
     session_set_selected_asset(id_red);
     engine_step();
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.tint"))));
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.custom_color"))));
 
     // 2. Click stamp, Flip (F / Shift+F), Wheel (+/-15 deg), Shift+Wheel (+/-1 deg), Alt+Wheel (+/-0.1x).
@@ -177,10 +179,11 @@ static void t_editor_object_tool_workflow(void)
     expect_near(o1->angle, 17.0 * (M_PI / 180.0), 1e-6);
     expect_near(o1->scale, 1.5, 1e-6);
 
-    // 3. Drag aim/scale (> 4px) with Shift 15 deg snap.
+    // 3. Drag aim/scale (> 4px) snaps to 15 deg major angles when Grid Snap is ON.
+    session_set_snap(true);
     struct pos drag_a = editor_world_to_screen(make_pt(8.0, 8.0));
     struct pos drag_b = editor_world_to_screen(make_pt(10.0, 9.8)); // atan2(1.8, 2.0) ~ 42 deg -> snaps to 45 deg
-    editor_drag_at(ev_button_left, drag_a, drag_b, ev_mods_shift);
+    editor_drag_at(ev_button_left, drag_a, drag_b, ev_mods_nil);
     require(expect_eq(lvl->objects.len, 3U));
     const struct map_object *o2 = &lvl->objects.v[2];
     expect_near(o2->pos.x, 8.0, 1e-9);
@@ -188,12 +191,21 @@ static void t_editor_object_tool_workflow(void)
     expect_near(o2->angle, M_PI / 4.0, 1e-6);
     expect_gt(o2->scale, 1.5);
 
-    // 4. Placement Variation & R reroll.
+    // 4. Variation mode (explicit switch works even for 1 asset, hides single controls, R rerolls).
     editor_test_press_key('f', ev_mods_nil);
     editor_test_press_key('f', ev_mods_shift);
-    tools_test_click_elem(test_loc_here(), chrome_view_tool, "object.var_sec", ev_mods_nil);
-    tools_test_click_elem(test_loc_here(), chrome_view_tool, "object.var_rot_rand", ev_mods_nil);
-    tools_test_click_elem(test_loc_here(), chrome_view_tool, "object.var_scale_rand", ev_mods_nil);
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.mode_single"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.mode_variation"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.var_scale_min"))));
+
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "object.mode_variation", ev_mods_nil);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.asset"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.scale"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.set_pal_del_0"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.set_pal_weight_0"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.var_scale_min"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.var_tint"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.var_custom_color"))));
 
     editor_test_press_key('r', ev_mods_nil);
     tools_test_click_pos(editor_world_to_screen(make_pt(5.0, 6.0)), ev_mods_nil, 1);
@@ -205,16 +217,31 @@ static void t_editor_object_tool_workflow(void)
     expect(lvl->objects.v[4].angle != lvl->objects.v[3].angle ||
            lvl->objects.v[4].scale != lvl->objects.v[3].scale);
 
-    // Turn variation back off for deterministic stamp cycling check.
-    tools_test_click_elem(test_loc_here(), chrome_view_tool, "object.var_rot_rand", ev_mods_nil);
-    tools_test_click_elem(test_loc_here(), chrome_view_tool, "object.var_scale_rand", ev_mods_nil);
+    // Clicking already-active Variation stays in Variation; switching back to Single restores
+    // single-item controls, and clicking already-active Single stays checked.
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "object.mode_variation", ev_mods_nil);
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.var_scale_min"))));
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "object.mode_single", ev_mods_nil);
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.asset"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.scale"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.var_scale_min"))));
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "object.mode_single", ev_mods_nil);
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.asset"))));
 
-    // 5. Multi-asset Stamp Set cycling (Sequential + Random + Clear).
+    // 5. Multi-asset Stamp Set auto-enters Variation mode: Sequential hides weights, Random shows
+    //    shared weighted palette rows, removing down to 1 stays in Variation, and Clear returns to Single.
     const asset_id pair[2] = { id_crate, id_red };
     session_stamp_set_set(pair, 2);
     engine_step();
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.asset"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.scale"))));
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.set_count"))));
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.set_order"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.set_pal_del_0"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.set_pal_del_1"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.set_pal_weight_0"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.var_tint"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.var_custom_color"))));
 
     tools_test_click_pos(editor_world_to_screen(make_pt(4.0, 2.0)), ev_mods_nil, 1);
     tools_test_click_pos(editor_world_to_screen(make_pt(5.0, 2.0)), ev_mods_nil, 1);
@@ -224,8 +251,18 @@ static void t_editor_object_tool_workflow(void)
     expect_eq(lvl->objects.v[6].asset.asset_id, id_red);
     expect_eq(lvl->objects.v[7].asset.asset_id, id_crate);
 
-    // Switch to Random cycling and stamp a run; verify both assets appear.
+    // Switching Order to Random reveals weight sliders; zeroing weight on entry 0 picks only id_red.
     tools_test_pick_dropdown(test_loc_here(), chrome_view_tool, "object.set_order", 1);
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.set_pal_weight_0"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.set_pal_weight_1"))));
+    tools_test_set_slider(test_loc_here(), chrome_view_tool, "object.set_pal_weight_0", "0.0");
+    for (int i = 0; i < 6; ++i) {
+        tools_test_click_pos(editor_world_to_screen(make_pt(4.0 + 0.25 * i, 9.0)), ev_mods_nil, 1);
+        expect_eq(lvl->objects.v[lvl->objects.len - 1U].asset.asset_id, id_red);
+    }
+
+    // Restore weight on entry 0; verify Random mode produces both assets.
+    tools_test_set_slider(test_loc_here(), chrome_view_tool, "object.set_pal_weight_0", "1.0");
     bool seen_c = false, seen_r = false;
     for (int i = 0; i < 16; ++i) {
         tools_test_click_pos(editor_world_to_screen(make_pt(4.0 + 0.25 * i, 10.0)), ev_mods_nil, 1);
@@ -235,20 +272,53 @@ static void t_editor_object_tool_workflow(void)
     }
     expect(seen_c && seen_r);
 
-    // Clear stamp set via UI button.
-    tools_test_click_elem(test_loc_here(), chrome_view_tool, "object.set_clear", ev_mods_nil);
+    // Removing entry 0 via set_pal_del_0 shrinks set to 1 item and stays in Variation mode;
+    // removing the final item (1 -> 0) stays in Variation mode showing the empty palette hint.
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "object.set_pal_del_0", ev_mods_nil);
     size_t set_len = 99;
+    const asset_id *rem_ids = session_stamp_set_ids(&set_len);
+    require(expect_eq(set_len, 1U));
+    expect_eq(rem_ids[0], id_red);
+    expect_eq(session_selected_asset(), id_red);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.asset"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.var_scale_min"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.set_pal_weight_0"))));
+
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "object.set_pal_del_0", ev_mods_nil);
+    set_len = 99;
     (void) session_stamp_set_ids(&set_len);
     expect_eq(set_len, 0U);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.asset"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.set_pal_empty"))));
+
+    // Single-item stamp set (e.g. Ctrl+Click from prefab/empty) enters Variation cleanly.
+    session_set_selected_asset(id_prefab);
+    engine_step();
+    session_stamp_set_set(&id_crate, 1);
+    engine_step();
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.asset"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.var_scale_min"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.set_pal_del_0"))));
+
+    // Re-add pair and clear stamp set via UI button -> returns to Single mode.
+    session_stamp_set_set(pair, 2);
+    engine_step();
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "object.set_clear", ev_mods_nil);
+    set_len = 99;
+    (void) session_stamp_set_ids(&set_len);
+    expect_eq(set_len, 0U);
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.asset"))));
     expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.set_count"))));
 
-    // 6. Prefab -> Stamp Set -> Clear round-trip must reload prefab cleanly (no broken prefab: object),
-    //    and stamping prefab must hide Custom Color & Tint and produce a map_group with 2 objects.
+    // 6. Prefab -> Stamp Set -> Clear round-trip: re-selecting prefab returns cleanly to Single mode,
+    //    hides Tint & Custom Color, and stamping prefab produces a map_group with 2 objects.
     session_set_selected_asset(id_prefab);
     engine_step();
     session_stamp_set_set(pair, 2);
     engine_step();
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "object.set_clear", ev_mods_nil);
+    engine_step();
+    session_set_selected_asset(id_prefab);
     engine_step();
     expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.custom_color"))));
     expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.tint"))));
@@ -261,14 +331,18 @@ static void t_editor_object_tool_workflow(void)
     expect_eq(session_select_count(), 1U);
     expect_eq(map_id_kind(session_select_ids()[0]), map_kind_group);
 
-    // 7. Select Inspector delegation for map_kind_object + undo/redo + live audition pick.
+    // 7. Select Inspector delegation for map_kind_object: no mode switch / Variation pane,
+    //    only direct object properties + undo/redo.
     map_id insp_id = lvl->objects.v[0].id;
     chrome_workspace_set_tool(session_tool_select, true);
     session_select_set(&insp_id, 1);
     engine_step();
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.tab_inspector", ev_mods_nil);
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.scale"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.mode_single"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.mode_variation"))));
     expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.edit_set"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.var_scale_min"))));
 
     tools_test_set_slider(test_loc_here(), chrome_view_tool, "object.scale", "2.5");
     expect_near(map_object_get_c(m, insp_id)->scale, 2.5, 1e-6);
@@ -276,6 +350,19 @@ static void t_editor_object_tool_workflow(void)
     expect_near(map_object_get_c(m, insp_id)->scale, 1.0, 1e-6);
     session_redo();
     expect_near(map_object_get_c(m, insp_id)->scale, 2.5, 1e-6);
+
+    // F and Shift+F flip selected object(s) directly in Select mode with undo/redo.
+    bool orig_fx = map_object_get_c(m, insp_id)->flip.x;
+    bool orig_fy = map_object_get_c(m, insp_id)->flip.y;
+    editor_test_press_key('f', ev_mods_nil);
+    expect_eq(map_object_get_c(m, insp_id)->flip.x, (bool) (!orig_fx));
+    expect_eq(map_object_get_c(m, insp_id)->flip.y, orig_fy);
+    editor_test_press_key('f', ev_mods_shift);
+    expect_eq(map_object_get_c(m, insp_id)->flip.y, (bool) (!orig_fy));
+    session_undo();
+    expect_eq(map_object_get_c(m, insp_id)->flip.y, orig_fy);
+    session_undo();
+    expect_eq(map_object_get_c(m, insp_id)->flip.x, orig_fx);
 
     // 8. Locked / hidden active layer warns and skips stamp; Esc returns to Select when idle.
     chrome_workspace_set_tool(session_tool_object, true);
@@ -342,11 +429,12 @@ static void t_editor_area_scatter_color_and_bake(void)
     struct pos tp_pos = {0};
     require(chrome_elem_pos(chrome_view_tool, str_lit("panel"), &tp_pos));
     editor_scroll_at(tp_pos, -12.0, ev_mods_nil);
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("area.scatter_tint"))));
     expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("area.scatter_custom_color"))));
     editor_scroll_at(tp_pos, 12.0, ev_mods_nil);
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("area.op_bake"))));
 
-    // Adding a colorable palette entry reveals Custom Color.
+    // Adding a colorable palette entry reveals Custom Color alongside Tint.
     struct map_area_op next_op = map_area_op_clone(map_area_op_get_c(m, sop_id, nullptr));
     struct map_scatter_entry e2 = { .weight = 1.0 };
     map_asset_ref_set(&e2.asset, str_lit("fs:default/objects/colorable/banner.png"), 128, 128);
@@ -355,6 +443,7 @@ static void t_editor_area_scatter_color_and_bake(void)
     map_area_op_free(&next_op);
     engine_step();
     editor_scroll_at(tp_pos, -12.0, ev_mods_nil);
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("area.scatter_tint"))));
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("area.scatter_custom_color"))));
     editor_scroll_at(tp_pos, 12.0, ev_mods_nil);
 

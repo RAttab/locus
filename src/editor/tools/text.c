@@ -351,12 +351,13 @@ static void text_tool_sync(void *ctx, uint32_t)
         : strbuf_str(&src->text);
     bool multiline = str_has_char(content_str, '\n');
     if (multiline) {
-        (void) ui_input_sync_cstr(
-                &tt->ui.content, "(Multiline \xe2\x80\x94 double-click on canvas)");
+        (void) ui_input_sync_cstr(&tt->ui.content, "(Multiline)");
+        tt->ui.content.w.tooltip = ui_str_c("Multiline text \xe2\x80\x94 double-click on canvas to edit");
         ui_widget_disabled(&tt->ui.content, true);
     }
     else {
         (void) ui_input_sync(&tt->ui.content, content_str);
+        tt->ui.content.w.tooltip = ui_str_nil();
         ui_widget_disabled(&tt->ui.content, locked);
     }
 

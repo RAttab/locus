@@ -112,6 +112,8 @@ enum chrome_cmd_id : uint32_t
     chrome_cmd_select_z_backward,
     chrome_cmd_select_z_front,
     chrome_cmd_select_z_back,
+    chrome_cmd_select_flip_h,
+    chrome_cmd_select_flip_v,
     chrome_cmd_select_hint_pick,
     chrome_cmd_select_hint_edit,
     chrome_cmd_select_hint_move,

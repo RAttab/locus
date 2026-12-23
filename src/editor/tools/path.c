@@ -85,7 +85,8 @@ struct path_tool
         struct ui_slider scale;
         struct ui_dropdown join;
         struct ui_color tint;
-        struct ui_checkbox flip, closed, catmull;
+        struct ui_button flip;
+        struct ui_checkbox closed, catmull;
         struct path_end_ui start, end;
     } ui;
 };
@@ -101,7 +102,7 @@ static void path_tool_patch_struct(
     switch (field)
     {
     case path_field_scale:       { dst->style.scale = ui_slider_value(&pt->ui.scale); break; }
-    case path_field_flip:        { dst->style.flip = ui_checkbox_checked(&pt->ui.flip); break; }
+    case path_field_flip:        { dst->style.flip = ui_button_checked(&pt->ui.flip); break; }
     case path_field_join:        { dst->style.join = (enum path_join) (ui_dropdown_selected(&pt->ui.join) - 1U); break; }
     case path_field_tint:        { dst->style.tint = ui_color_value(&pt->ui.tint); break; }
     case path_field_closed: {
@@ -191,7 +192,7 @@ static void path_tool_apply_field(
 static void path_tool_sync_widgets(struct path_tool *pt, const struct map_path *src)
 {
     ui_slider_set(&pt->ui.scale, locus_bound(src->style.scale, 0.1, 8.0));
-    ui_checkbox_set_checked(&pt->ui.flip, src->style.flip);
+    ui_button_set_checked(&pt->ui.flip, src->style.flip);
     (void) ui_dropdown_select(&pt->ui.join, (uint64_t) src->style.join + 1U);
     if (!ui_color_is_open(&pt->ui.tint))
         ui_color_set(&pt->ui.tint, src->style.tint);
@@ -305,7 +306,7 @@ static void path_tool_panel_event(void *ctx)
         path_tool_apply_field(pt, path_field_scale, str_lit("Edit Path Scale"), path_ckey_scale);
     if (sev & ui_slider_ev_done) session_coalesce_break();
 
-    if (ui_checkbox_event(&pt->ui.flip))
+    if (ui_button_event(&pt->ui.flip))
         path_tool_apply_field(pt, path_field_flip, str_lit("Flip Path"), 0);
     if (ui_dropdown_event(&pt->ui.join))
         path_tool_apply_field(pt, path_field_join, str_lit("Edit Path Join"), 0);
@@ -351,7 +352,8 @@ static void path_tool_poll_cmds(struct path_tool *pt)
     switch (cmd)
     {
     case chrome_cmd_path_flip: {
-        path_tool_toggle_cb(pt, &pt->ui.flip, path_field_flip, str_lit("Flip Path"));
+        ui_button_set_checked(&pt->ui.flip, !ui_button_checked(&pt->ui.flip));
+        path_tool_apply_field(pt, path_field_flip, str_lit("Flip Path"), 0);
         break;
     }
     case chrome_cmd_path_closed: {
@@ -462,8 +464,9 @@ static void *path_tool_init(enum session_tool)
             .scale = ui_slider(.value = def.style.scale, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .log = true, .unit = "x", .id = "scale"),
             .join = ui_dropdown(.items = path_join_items, .len = array_len(path_join_items), .selected = def.style.join + 1U, .id = "join"),
             .tint = ui_color(.value = def.style.tint, .alpha = true, .show_hex = true, .id = "tint"),
-            .flip = ui_checkbox(
-                    .text = "Flip", .id = "flip",
+            .flip = ui_button(
+                    .text = "Flip", .icon = icon_flip_h,
+                    .toggle = true, .id = "flip",
                     .tooltip = "Flip path texture across centerline",
                     .cmd = chrome_cmd_path_flip),
             .closed = ui_checkbox(
@@ -555,7 +558,7 @@ static void path_tool_cancel_drag(void *ctx) { editor_curve_cancel_drag(&((struc
 
 static void path_tool_set_cmds(struct path_tool *pt, bool enabled)
 {
-    ui_widget_set_cmd(&pt->ui.flip,    enabled ? chrome_cmd_path_flip        : ui_cmd_nil);
+    ui_widget_set_cmd(&pt->ui.flip,    enabled ? chrome_cmd_path_flip        : chrome_cmd_select_flip_h);
     ui_widget_set_cmd(&pt->ui.closed,  enabled ? chrome_cmd_path_closed      : ui_cmd_nil);
     ui_widget_set_cmd(&pt->ui.catmull, enabled ? chrome_cmd_path_auto_smooth : ui_cmd_nil);
 }

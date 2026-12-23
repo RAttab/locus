@@ -811,6 +811,79 @@ static void t_fonts_notdef_shared(void)
 // suite
 // -----------------------------------------------------------------------------
 
+static void fonts_check_sdf_solid_interior(enum font_face face_id, const char *sample)
+{
+    const struct font_spec sdf_spec = make_font_sdf(face_id, font_sdf_px);
+    FT_Face face = fonts.ft.faces.v[face_id].face;
+
+    bool seen[128] = {0};
+    for (const char *p = sample; *p; ++p) {
+        uint32_t cp = (unsigned char) *p;
+        if (cp >= 128U || seen[cp]) continue;
+        seen[cp] = true;
+        size_t before_len = fonts.glyphs.list.len;
+        const struct font_glyph *g = fonts_glyph(sdf_spec, cp);
+        require_not_null(g);
+        if (!g->bmp.w || !g->bmp.h) continue;
+        require(expect_eq(fonts.glyphs.list.len, before_len + 1U));
+
+        // Re-fetch the exact SDF bitmap that fonts_glyph() uploaded (scratch holds
+        // the latest uploaded glyph rows tightly packed as bmp.w * bmp.h).
+        size_t s_len = (size_t) g->bmp.w * (size_t) g->bmp.h;
+        uint8_t *sdf_copy = mem_array_alloc_t(*sdf_copy, s_len);
+        memcpy(sdf_copy, fonts.atlas.scratch.v, s_len);
+
+        fonts_set_px(face_id, (struct font_cache_px) { font_sdf_px, font_sdf_px });
+        FT_UInt gid = FT_Get_Char_Index(face, cp);
+        require(expect_eq(FT_Load_Glyph(face, gid, FT_LOAD_NO_HINTING), 0));
+        require(expect_eq(FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL), 0));
+        const FT_Bitmap *nb = &face->glyph->bitmap;
+        int32_t nl = face->glyph->bitmap_left;
+        int32_t nt = face->glyph->bitmap_top;
+
+        size_t flipped = 0;
+        for (uint32_t y = 0; y < nb->rows; ++y) {
+            const uint8_t *row = (nb->pitch >= 0)
+                ? (nb->buffer + (ptrdiff_t) y * nb->pitch)
+                : (nb->buffer + (ptrdiff_t) (nb->rows - 1U - y) * (-nb->pitch));
+            for (uint32_t x = 0; x < nb->width; ++x) {
+                if (row[x] < 245U) continue;
+                int32_t sx = (int32_t) x + (nl - g->bearing.x);
+                int32_t sy = (int32_t) y + (g->bearing.y - nt);
+                if (sx < 0 || sy < 0 ||
+                    (uint32_t) sx >= g->bmp.w || (uint32_t) sy >= g->bmp.h)
+                    continue;
+                if (sdf_copy[(size_t) sy * g->bmp.w + (size_t) sx] < 120U)
+                    flipped++;
+            }
+        }
+        mem_free(sdf_copy);
+        expect_eq(flipped, 0U);
+    }
+}
+
+static void t_fonts_sdf_no_overlap_artifacts(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(256, 128),
+        .no_msaa = true,
+    })));
+    fonts_init();
+
+    const char *sample = "In the land of great monsters and diseases.";
+    fonts_check_sdf_solid_interior(font_face_ui, sample);
+    fonts_check_sdf_solid_interior(font_face_ui_italic, sample);
+
+    const char *roboto = "/usr/share/fonts/TTF/RobotoCondensed-Italic.ttf";
+    if (file_exists(make_str_cstr(roboto))) {
+        enum font_face rf = font_load_file(roboto);
+        require(expect_ne(rf, font_face_nil));
+        fonts_check_sdf_solid_interior(rf, sample);
+    }
+
+    engine_close();
+}
+
 static const struct test_case fonts_tests[] = {
     test_case(fonts_metrics),
     test_case(fonts_measure),
@@ -823,6 +896,7 @@ static const struct test_case fonts_tests[] = {
     test_case(fonts_load_errors_and_dynamic),
     test_case(fonts_aligned_cursor_and_hit_test),
     test_case(fonts_render_aligned_centered_gl),
+    test_case(fonts_sdf_no_overlap_artifacts),
     test_case(fonts_freetype_sdf_scaling),
     test_case(fonts_dpi_and_anisotropic_scale),
     test_case(fonts_oversized_glyph_and_recovery),

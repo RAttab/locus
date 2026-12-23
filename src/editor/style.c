@@ -59,10 +59,87 @@ static void editor_style_init_canvas(struct editor_style *s)
 
     s->select = (typeof(s->select)) {
         .centerline = { .color = ui_st.accent.fg, .width = editor_stroke_base },
+        .outline    = { .color = ui_st.accent.fg, .width = editor_stroke_base },
         .marquee = {
             .fill = rgba_alpha(ui_st.accent.fg, editor_wash_base),
             .border = { .color = ui_st.accent.fg, .width = editor_stroke_base },
         },
+        .group_edit = {
+            .pad = 4.0,
+            .frame = {
+                .color = rgba_alpha(ui_st.accent.fg, editor_alpha_mid),
+                .width = editor_stroke_thin,
+            },
+        },
+        .gizmo = {
+            .min_half = 8.0,
+            .corner = {
+                .idle = {
+                    .half = 3,
+                    .fill = ui_st.fg.strong,
+                    .stroke = { .color = ui_st.accent.fg, .width = editor_stroke_em },
+                    .radius = 1.0f,
+                },
+                .hover = {
+                    .half = 3,
+                    .fill = ui_st.primary.bg,
+                    .stroke = { .color = ui_st.fg.strong, .width = editor_stroke_em },
+                    .radius = 1.0f,
+                },
+            },
+            .rot = {
+                .stem = 22.0,
+                .idle = {
+                    .radius = 4.0,
+                    .inner_r = 1.4f,
+                    .fill = ui_st.bg.panel,
+                    .stroke = { .color = ui_st.accent.fg, .width = editor_stroke_em },
+                },
+                .hover = {
+                    .radius = 4.0,
+                    .inner_r = 1.4f,
+                    .fill = ui_st.primary.bg,
+                    .stroke = { .color = ui_st.fg.strong, .width = editor_stroke_em },
+                },
+            },
+            .snap = {
+                .min_r = 12.0,
+                .ring = {
+                    .color = rgba_alpha(ui_st.accent.fg, editor_wash_strong),
+                    .width = editor_stroke_hairline,
+                },
+                .tick = {
+                    .in  = { .cardinal = 7.0, .diagonal = 5.0, .minor = 3.0 },
+                    .out = { .idle = 1.0, .active = 3.0 },
+                },
+                .active   = { .color = ui_st.fg.strong, .width = editor_stroke_active },
+                .cardinal = { .color = rgba_alpha(ui_st.accent.fg, editor_alpha_strong), .width = editor_stroke_base },
+                .diagonal = { .color = rgba_alpha(ui_st.accent.fg, editor_alpha_mid),    .width = editor_stroke_hairline },
+                .minor    = { .color = rgba_alpha(ui_st.accent.fg, editor_alpha_dim),    .width = editor_stroke_hairline },
+            },
+        },
+    };
+
+    s->object = (typeof(s->object)) {
+        .fallback = { .color = ui_st.border.strong, .width = editor_stroke_base },
+        .preview = {
+            .alpha = 180,
+            .outline = {
+                .color = rgba_alpha(ui_st.accent.fg, editor_alpha_strong),
+                .width = editor_stroke_base,
+            },
+        },
+    };
+
+    s->text = (typeof(s->text)) {
+        .nonprint = {
+            .color = rgba_alpha(ui_st.fg.muted, editor_alpha_dim),
+            .width = editor_stroke_hairline,
+        },
+        .edit_frame = { .color = ui_st.accent.border,       .width = editor_stroke_base },
+        .caret      = { .color = ui_st.input.base.carret.fg, .width = editor_stroke_base },
+        .select     = ui_st.input.base.select,
+        .blink      = ui_st.input.base.carret.blink,
     };
 
     s->dash = (typeof(s->dash)) {

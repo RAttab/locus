@@ -429,17 +429,19 @@ static const struct font_glyph *fonts_glyph(struct font_spec spec, uint32_t cp)
             key = notdef_key;
         }
     }
-    ft_err(FT_Load_Glyph(face, gid, FT_LOAD_DEFAULT));
+    FT_Int32 load_flags = (spec.mode == font_mode_sdf)
+        ? FT_LOAD_NO_HINTING : FT_LOAD_DEFAULT;
+    ft_err(FT_Load_Glyph(face, gid, load_flags));
     FT_GlyphSlot slot = face->glyph;
 
     if (spec.mode == font_mode_sdf) {
-        // Direct outline-to-SDF fails on some non-outline/composite glyphs;
-        // fall back to bitmap rasterization followed by bitmap-to-SDF (bsdf).
-        FT_Error sdf_err = FT_Render_Glyph(slot, FT_RENDER_MODE_SDF);
-        if (sdf_err) {
-            ft_err(FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL));
-            ft_err(FT_Render_Glyph(slot, FT_RENDER_MODE_SDF));
-        }
+        // Always rasterize via FT_RENDER_MODE_NORMAL first, then run FreeType's
+        // bitmap-to-SDF (bsdf) pass. FreeType's direct outline-to-SDF renderer
+        // produces interior sign inversions on overlapping TrueType/VF contours
+        // (e.g. Roboto, Adwaita, Cantarell), whereas NORMAL -> SDF preserves
+        // subpixel AA edges with zero contour-overlap artifacts.
+        ft_err(FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL));
+        ft_err(FT_Render_Glyph(slot, FT_RENDER_MODE_SDF));
     }
     else {
         ft_err(FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL));

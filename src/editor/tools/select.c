@@ -81,6 +81,7 @@ static void select_sync_filters(struct select_tool *st)
     }
 
     bool active_filter = (st->kind_mask != select_kind_all) || (st->layer_scope != select_layer_all);
+    ui_section_set_active(&st->ui.filter.sec, active_filter);
     ui_widget_disabled(&st->ui.filter.reset, !active_filter);
 }
 
@@ -525,6 +526,8 @@ static void select_tool_panel_event(void *ctx)
 static void select_tool_init_widgets(struct select_tool *st)
 {
     st->ui.filter = (typeof(st->ui.filter)) {
+        .sec = ui_section_w(.text = "Filters", .open = true, .id = "filter_sec",
+                .tooltip = "Show/hide selection filters"),
         .kinds = {
             ui_button(.icon = icon_curve,   .toggle = true, .checked = true, .id = "filter_path",   .tooltip = "Filter Paths (Alt+Click to solo)"),
             ui_button(.icon = icon_wall,    .toggle = true, .checked = true, .id = "filter_wall",   .tooltip = "Filter Walls (Alt+Click to solo)"),
@@ -534,7 +537,8 @@ static void select_tool_init_widgets(struct select_tool *st)
             ui_button(.icon = icon_folder,  .toggle = true, .checked = true, .id = "filter_group",  .tooltip = "Filter Groups (Alt+Click to solo)"),
             ui_button(.icon = icon_text,    .toggle = true, .checked = true, .id = "filter_text",   .tooltip = "Filter Texts (Alt+Click to solo)"),
         },
-        .reset = ui_button(.text = "Reset", .variant = ui_btn_ghost, .id = "filter_reset"),
+        .reset = ui_button(.text = "Reset", .variant = ui_btn_ghost, .id = "filter_reset",
+                .tooltip = "Reset selection filters"),
         .layer = ui_dropdown(.id = "filter_layer"),
     };
     st->ui.tabs = ui_tabs(.id = "tabs");
@@ -546,7 +550,7 @@ static void select_tool_init_widgets(struct select_tool *st)
     st->ui.sel.all = ui_button(.text = "Select All", .id = "select_all");
     st->ui.sel.clear = ui_button(.text = "Clear", .id = "select_clear");
     st->ui.count_lbl = ui_label(.str = ui_str_buf_new(48), .variant = ui_label_caption, .id = "objects_count");
-    st->ui.tree = ui_tree(.multi_select = true, .id = "select_tree");
+    st->ui.tree = ui_tree(.multi_select = true, .draggable = true, .id = "select_tree");
 
     st->ui.insp = (typeof(st->ui.insp)) {
         .empty   = ui_label(.text = "Click an item on the canvas or pick from Items.", .variant = ui_label_muted, .id = "insp_empty"),
@@ -555,10 +559,10 @@ static void select_tool_init_widgets(struct select_tool *st)
         .layer   = ui_dropdown(.placeholder = "Mixed layers...", .id = "insp_layer"),
         .del     = ui_button(.icon = icon_trash, .variant = ui_btn_danger, .id = "insp_delete", .tooltip = "Delete selection (Delete)"),
         .zorder  = {
-            .back     = ui_button(.text = "Back",  .icon = icon_chevron_down, .id = "z_back",     .tooltip = "Send to Back (Ctrl+[)"),
-            .backward = ui_button(.icon = icon_chevron_down,                  .id = "z_backward", .tooltip = "Send Backward ([)"),
-            .forward  = ui_button(.icon = icon_chevron_up,                    .id = "z_forward",  .tooltip = "Bring Forward (])"),
-            .front    = ui_button(.text = "Front", .icon = icon_chevron_up,   .id = "z_front",    .tooltip = "Bring to Front (Ctrl+])"),
+            .back     = ui_button(.icon = icon_stack_back,     .id = "z_back",     .tooltip = "Send to Back (Ctrl+[)"),
+            .backward = ui_button(.icon = icon_stack_backward, .id = "z_backward", .tooltip = "Send Backward ([)"),
+            .forward  = ui_button(.icon = icon_stack_forward,  .id = "z_forward",  .tooltip = "Bring Forward (])"),
+            .front    = ui_button(.icon = icon_stack_front,    .id = "z_front",    .tooltip = "Bring to Front (Ctrl+])"),
         },
     };
     st->ui.group = (typeof(st->ui.group)) {
@@ -583,17 +587,20 @@ static void select_tool_build_layout(struct select_tool *st)
     ui_layout_tree_init(&st->layout, nullptr);
     ui_layout_build_tree(&st->layout) {
         ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm) {
-            ui_col(.w = ui_grow(1), .gap = ui_gap_xs) {
+            ui_col(.w = ui_grow(1), .gap = ui_gap_sm) {
                 ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
-                    for (size_t i = 0; i < 4; ++i) ui_item(&st->ui.filter.kinds[i]);
-                    ui_spacer();
+                    ui_item(&st->ui.filter.sec, .w = ui_grow(1));
                     ui_item(&st->ui.filter.reset);
                 }
-                ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
-                    for (size_t i = 4; i < 7; ++i) ui_item(&st->ui.filter.kinds[i]);
+                ui_col(.w = ui_grow(1), .gap = ui_gap_md, .handle = &st->ui.filter.sec.content) {
+                    ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
+                        for (size_t i = 0; i < 7; ++i)
+                            ui_item(&st->ui.filter.kinds[i], .w = ui_grow(1));
+                    }
+                    ui_form(44, .gap_y = ui_gap_xs) { ui_field("Layer", &st->ui.filter.layer); }
                 }
             }
-            ui_form(44, .gap_y = ui_gap_xs) { ui_field("Layer", &st->ui.filter.layer); }
+            ui_rule(.pad = ui_gap_md);
             ui_item(&st->ui.tabs, .w = ui_grow(1));
 
             ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm, .handle = &st->nodes.objects) {
@@ -623,6 +630,8 @@ static void select_tool_build_layout(struct select_tool *st)
                     ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center,
                            .hidden = true, .handle = &st->nodes.insp.zorder)
                     {
+                        ui_text("Order", .variant = ui_label_small);
+                        ui_spacer();
                         ui_item(&st->ui.insp.zorder.back);
                         ui_item(&st->ui.insp.zorder.backward);
                         ui_item(&st->ui.insp.zorder.forward);

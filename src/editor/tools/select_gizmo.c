@@ -8,12 +8,8 @@
 // OBB computation & handle geometry
 // -----------------------------------------------------------------------------
 
-constexpr double select_gizmo_min_half_px  = 8.0;
-constexpr double select_gizmo_rot_stem_px  = 22.0;
 constexpr double select_gizmo_corner_hit_r = 7.0;
 constexpr double select_gizmo_rot_hit_r    = 8.0;
-constexpr unit   select_gizmo_corner_half  = 3;
-constexpr double select_gizmo_rot_radius   = 4.0;
 constexpr double select_gizmo_min_scale    = 0.05;
 constexpr double select_gizmo_max_scale    = 20.0;
 
@@ -57,7 +53,8 @@ static bool select_gizmo_compute_obb(
         if (!select_gizmo_entity_eligible(m, ids[i])) return false;
     }
 
-    double min_h = select_gizmo_min_half_px / ppc;
+    const typeof(editor_st.select.gizmo) *gs = &editor_st.select.gizmo;
+    double min_h = gs->min_half / ppc;
     struct pt center = pt_nil();
     double hw = 0.0, hh = 0.0, angle = 0.0;
 
@@ -134,7 +131,7 @@ static bool select_gizmo_compute_obb(
             pt_add(pt_sub(center, dx), dy),
         },
         .top_mid = pt_sub(center, dy),
-        .rot_pos = pt_sub(pt_sub(center, dy), pt_scale(uy, select_gizmo_rot_stem_px / ppc)),
+        .rot_pos = pt_sub(pt_sub(center, dy), pt_scale(uy, gs->rot.stem / ppc)),
     };
     return true;
 }
@@ -260,9 +257,9 @@ static void select_gizmo_step_rotate(struct select_tool *st, const struct map *m
     st->gizmo.raw_da += step;
 
     double target_da = st->gizmo.raw_da;
-    if (ev_mods_has(ev_mods(), ev_mods_shift)) {
-        constexpr double snap_rad = M_PI / 12.0;
-        target_da = round(target_da / snap_rad) * snap_rad;
+    if (editor_effective_snap()) {
+        double snapped = round((st->gizmo.base_angle + target_da) / editor_rot_snap_rad) * editor_rot_snap_rad;
+        target_da = snapped - st->gizmo.base_angle;
     }
 
     double delta = target_da - st->gizmo.applied.da;
@@ -328,6 +325,7 @@ static bool select_gizmo_event(struct select_tool *st, const struct map *m, stru
             double ang = atan2(d.y, d.x);
             st->gizmo.drag_kind = select_gizmo_rotate;
             st->gizmo.pivot = obb.center;
+            st->gizmo.base_angle = obb.angle;
             st->gizmo.prev_mouse_ang = ang;
             st->gizmo.raw_da = 0.0;
             st->gizmo.applied.da = 0.0;
@@ -386,6 +384,54 @@ static void select_gizmo_render_pill(
     editor_draw_pill(layer_bg, layer_fg, lp, strbuf_str(&lbl), ps);
 }
 
+static void select_gizmo_render_rot_snaps(
+        const struct select_tool *st, const struct select_gizmo_obb *obb,
+        render_layer layer)
+{
+    if (st->gizmo.drag_kind != select_gizmo_rotate || !editor_effective_snap()) return;
+
+    const typeof(editor_st.select.gizmo.snap) *ss = &editor_st.select.gizmo.snap;
+    struct pos sc = editor_world_to_screen(obb->center);
+    struct pos sr = editor_world_to_screen(obb->rot_pos);
+    double r_px = hypot((double) (sr.x - sc.x), (double) (sr.y - sc.y));
+    if (r_px < ss->min_r) return;
+
+    render_circle(layer, sc, r_px, (struct render_circle_opts) {
+        .stroke = ss->ring.color,
+        .stroke_width = ss->ring.width,
+    });
+
+    double cur_deg = editor_rad_to_deg(st->gizmo.base_angle + st->gizmo.applied.da, true);
+    long cur_ix = lround(cur_deg / 15.0) % 24L;
+    if (cur_ix < 0) cur_ix += 24L;
+
+    for (long i = 0; i < 24L; ++i) {
+        // Stem points up (-90 deg) at angle == 0; align ticks with the handle orbit.
+        double rad = ((double) i * editor_rot_snap_rad) - M_PI_2;
+        double ux = cos(rad), uy = sin(rad);
+        bool cardinal = (i % 6L) == 0;
+        bool diagonal = (i % 3L) == 0 && !cardinal;
+        bool active = (i == cur_ix);
+        double tick_in = cardinal ? ss->tick.in.cardinal
+            : (diagonal ? ss->tick.in.diagonal : ss->tick.in.minor);
+        double tick_out = active ? ss->tick.out.active : ss->tick.out.idle;
+
+        struct pos p0 = make_pos(
+                sc.x + (unit) lround(ux * (r_px - tick_in)),
+                sc.y + (unit) lround(uy * (r_px - tick_in)));
+        struct pos p1 = make_pos(
+                sc.x + (unit) lround(ux * (r_px + tick_out)),
+                sc.y + (unit) lround(uy * (r_px + tick_out)));
+        struct editor_stroke_style ts = active ? ss->active
+            : (cardinal ? ss->cardinal : (diagonal ? ss->diagonal : ss->minor));
+        render_line(layer, (struct line) { p0, p1 }, (struct render_line_opts) {
+            .a_fg = ts.color,
+            .width = ts.width,
+            .cap = render_cap_round,
+        });
+    }
+}
+
 static void select_gizmo_render(
         const struct select_tool *st, const struct map *m, render_layer base, struct rect area)
 {
@@ -393,7 +439,10 @@ static void select_gizmo_render(
     struct select_gizmo_obb obb = {0};
     if (!select_gizmo_compute_obb(st, m, ppc, &obb)) return;
 
+    const typeof(editor_st.select.gizmo) *gs = &editor_st.select.gizmo;
+
     render_clip_push(area);
+    select_gizmo_render_rot_snaps(st, &obb, base);
 
     struct pos sc[4] = {0};
     for (size_t i = 0; i < 4; ++i) sc[i] = editor_world_to_screen(obb.corners[i]);
@@ -401,8 +450,8 @@ static void select_gizmo_render(
     struct pos srot = editor_world_to_screen(obb.rot_pos);
 
     struct render_line_opts lopts = {
-        .a_fg = editor_st.portal.sel.color,
-        .width = editor_st.portal.sel.width,
+        .a_fg = editor_st.select.outline.color,
+        .width = editor_st.select.outline.width,
         .cap = render_cap_butt,
     };
     for (size_t i = 0; i < 4; ++i)
@@ -412,27 +461,29 @@ static void select_gizmo_render(
     for (size_t i = 0; i < 4; ++i) {
         bool hot = (st->gizmo.hover_part == i + 1U) ||
             (st->gizmo.drag_kind == select_gizmo_scale && st->gizmo.active_corner == i);
+        const struct editor_box_style *cs = hot ? &gs->corner.hover : &gs->corner.idle;
         struct rect cr = make_rect(
-                sc[i].x - select_gizmo_corner_half,
-                sc[i].y - select_gizmo_corner_half,
-                select_gizmo_corner_half * 2 + 1,
-                select_gizmo_corner_half * 2 + 1);
+                sc[i].x - cs->half,
+                sc[i].y - cs->half,
+                cs->half * 2 + 1,
+                cs->half * 2 + 1);
         render_rect(base + 1, cr, (struct render_rect_opts) {
-            .fill = hot ? ui_st.primary.bg : ui_st.fg.strong,
-            .stroke = hot ? ui_st.fg.strong : editor_st.portal.sel.color,
-            .stroke_width = editor_stroke_em,
-            .radius = 1.0f,
+            .fill = cs->fill,
+            .stroke = cs->stroke.color,
+            .stroke_width = cs->stroke.width,
+            .radius = cs->radius,
         });
     }
 
     bool rot_hot = (st->gizmo.hover_part == 5U) || (st->gizmo.drag_kind == select_gizmo_rotate);
-    render_circle(base + 1, srot, select_gizmo_rot_radius, (struct render_circle_opts) {
-        .center = rot_hot ? ui_st.primary.bg : ui_st.bg.panel,
-        .stroke = rot_hot ? ui_st.fg.strong : editor_st.portal.sel.color,
-        .stroke_width = editor_stroke_em,
+    const struct editor_dot_style *rs = rot_hot ? &gs->rot.hover : &gs->rot.idle;
+    render_circle(base + 1, srot, rs->radius, (struct render_circle_opts) {
+        .center = rs->fill,
+        .stroke = rs->stroke.color,
+        .stroke_width = rs->stroke.width,
     });
-    render_circle(base + 2, srot, 1.4, (struct render_circle_opts) {
-        .center = rot_hot ? ui_st.fg.strong : editor_st.portal.sel.color,
+    render_circle(base + 2, srot, rs->inner_r, (struct render_circle_opts) {
+        .center = rs->stroke.color,
     });
 
     select_gizmo_render_pill(st, base + 1, base + 2, area);

@@ -237,6 +237,9 @@ void session_sync_text_dim(map_id id, double w, double h);
         const map_id *ids, size_t len, enum map_zorder_op);
 [[nodiscard]] bool session_set_entities_layer(
         const map_id *ids, size_t len, map_id layer_id);
+bool session_entity_is_movable_layer_item(const struct map *, map_id);
+[[nodiscard]] bool session_move_entities_to_layer_pos(
+        const map_id *ids, size_t len, map_id target_layer_id, size_t insert_ix);
 [[nodiscard]] bool session_del_entities(const map_id *ids, size_t len);
 
 

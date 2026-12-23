@@ -36,10 +36,10 @@ the build pipeline).
 - **Manifest & regeneration**: [`res/icons/manifest.toml`](icons/manifest.toml)
   declares pinned upstream sources, defaults (`buckets = [16, 24, 32, 48, 64]`,
   `padding = 2`, `stroke_width = 1.5`, `filled_stroke_width = 2.0`), and the
-  curated `95`-icon roster (`icon_len = 96`, including `bool_intersect`, `assets`, `star`,
+  curated `99`-icon roster (`icon_len = 100`, including `bool_intersect`, `assets`, `star`,
   `palette`, `link`, `refresh`, `tag`, `rows`, `map`, `history`, `bookmark`,
-  `crosshair`, `focus`, `printer`, `printer_off`, `swap`, `mouse_{left,right,wheel}`,
-  `key_{arrows,enter,space,shift}`). Run `make icons` (`scripts/update-icons.py`) to fetch
+  `crosshair`, `focus`, `printer`, `printer_off`, `swap`, `stack_{back,backward,forward,front}`,
+  `mouse_{left,right,wheel}`, `key_{arrows,enter,space,shift}`). Run `make icons` (`scripts/update-icons.py`) to fetch
   missing upstream packs, rasterize all `outline` + paired `filled` variants
   (using native Tabler `filled/` SVGs when present and synthesizing bold
   `filled_stroke_width` variants for stroke-only mono SVGs) across all 5

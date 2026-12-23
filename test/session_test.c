@@ -887,6 +887,7 @@ static const struct test_case session_tests[] = {
     test_case(session_areas_regressions),
     test_case(session_objects_and_text_props),
     test_case(session_transform_and_zorder),
+    test_case(session_move_entities_to_layer_pos),
     test_case(session_groups_prefab_delete_and_layers),
     test_case(session_clipboard_all_kinds),
     test_case(session_scatter_bake_and_object_pick),

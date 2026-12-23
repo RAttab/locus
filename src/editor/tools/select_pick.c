@@ -470,6 +470,75 @@ static void select_collect_active_group_unlocked(
     }
 }
 
+static void select_flip_selection(const struct map *m, bool vertical)
+{
+    size_t n = session_select_count();
+    const map_id *ids = session_select_ids();
+    if (!m || !ids || !n) return;
+
+    locus_cleanup(arr_cleanup) map_id_arr obj_ids = {0}, path_ids = {0}, wall_ids = {0}, ptl_ids = {0};
+    locus_cleanup(arr_cleanup) map_object_arr objs = {0};
+    locus_cleanup(arr_cleanup) map_path_arr paths = {0};
+    locus_cleanup(arr_cleanup) map_wall_arr walls = {0};
+    locus_cleanup(arr_cleanup) map_portal_arr ptls = {0};
+
+    for (size_t i = 0; i < n; ++i) {
+        map_id id = ids[i];
+        if (!editor_entity_unlocked(m, id)) continue;
+        enum map_kind k = map_id_kind(id);
+        if (k == map_kind_object) {
+            const struct map_object *cur = map_object_get_c(m, id);
+            if (!cur) continue;
+            struct map_object next = map_object_clone(cur);
+            if (vertical) next.flip.y = !next.flip.y;
+            else next.flip.x = !next.flip.x;
+            arr_push(&obj_ids, id);
+            arr_push(&objs, next);
+        }
+        else if (!vertical && k == map_kind_path) {
+            const struct map_path *cur = map_path_get_c(m, id);
+            if (!cur) continue;
+            struct map_path next = map_path_clone(cur);
+            next.style.flip = !next.style.flip;
+            arr_push(&path_ids, id);
+            arr_push(&paths, next);
+        }
+        else if (!vertical && k == map_kind_wall) {
+            const struct map_wall *cur = map_wall_get_c(m, id);
+            if (!cur) continue;
+            struct map_wall next = map_wall_clone(cur);
+            next.style.flip = !next.style.flip;
+            arr_push(&wall_ids, id);
+            arr_push(&walls, next);
+        }
+        else if (!vertical && k == map_kind_portal) {
+            const struct map_portal *cur = map_portal_get_c(m, id);
+            if (!cur) continue;
+            struct map_portal next = map_portal_clone(cur);
+            next.flipped = !next.flipped;
+            arr_push(&ptl_ids, id);
+            arr_push(&ptls, next);
+        }
+    }
+
+    if (obj_ids.len) {
+        (void) session_set_objects_props(
+                obj_ids.v, obj_ids.len, objs.v,
+                vertical ? str_lit("Flip Object Vertical") : str_lit("Flip Object Horizontal"), 0);
+    }
+    if (path_ids.len)
+        (void) session_set_paths_props(path_ids.v, path_ids.len, paths.v, str_lit("Flip Path"), 0);
+    if (wall_ids.len)
+        (void) session_set_walls_props(wall_ids.v, wall_ids.len, walls.v, str_lit("Flip Wall"), 0);
+    if (ptl_ids.len)
+        (void) session_set_portals_props(ptl_ids.v, ptl_ids.len, ptls.v, str_lit("Flip Portal"), 0);
+
+    for (size_t i = 0; i < objs.len; ++i) map_object_free(&objs.v[i]);
+    for (size_t i = 0; i < paths.len; ++i) map_path_free(&paths.v[i]);
+    for (size_t i = 0; i < walls.len; ++i) map_wall_free(&walls.v[i]);
+    for (size_t i = 0; i < ptls.len; ++i) map_portal_free(&ptls.v[i]);
+}
+
 static void select_poll_canvas_cmds(struct select_tool *st, const struct map *m)
 {
     ui_cmd_t cmd = ui_cmd_poll_scope(chrome_scope_editor_select);
@@ -528,6 +597,12 @@ static void select_poll_canvas_cmds(struct select_tool *st, const struct map *m)
         static_assert(chrome_cmd_select_z_back - chrome_cmd_select_z_forward == map_zorder_back);
         enum map_zorder_op op = (enum map_zorder_op) (cmd - chrome_cmd_select_z_forward);
         (void) session_reorder_entities(session_select_ids(), session_select_count(), op);
+        break;
+    }
+    case chrome_cmd_select_flip_h:
+    case chrome_cmd_select_flip_v: {
+        if (ui_focus_is_text_input() || !session_select_count()) break;
+        select_flip_selection(m, cmd == chrome_cmd_select_flip_v);
         break;
     }
     default: { break; }
@@ -738,18 +813,18 @@ static void select_render_group_isolation(
     double ppc = editor_px_per_cell();
     if (!bbox_valid(gb) || bbox_empty(gb) || !f64_is_pos(ppc)) return;
 
-    double pad = 4.0 / ppc;
+    const typeof(editor_st.select.group_edit) *ge = &editor_st.select.group_edit;
+    double pad = ge->pad / ppc;
     struct pt tl = make_pt(gb.x0 - pad, gb.y0 - pad);
     struct pt tr = make_pt(gb.x1 + pad, gb.y0 - pad);
     struct pt br = make_pt(gb.x1 + pad, gb.y1 + pad);
     struct pt bl = make_pt(gb.x0 - pad, gb.y1 + pad);
-    struct rgba col = rgba_alpha(editor_st.select.marquee.border.color, editor_alpha_mid);
 
     render_clip_push(area);
-    editor_curve_draw_dashed(base, tl, tr, col, editor_stroke_thin, ppc);
-    editor_curve_draw_dashed(base, tr, br, col, editor_stroke_thin, ppc);
-    editor_curve_draw_dashed(base, br, bl, col, editor_stroke_thin, ppc);
-    editor_curve_draw_dashed(base, bl, tl, col, editor_stroke_thin, ppc);
+    editor_curve_draw_dashed(base, tl, tr, ge->frame.color, ge->frame.width, ppc);
+    editor_curve_draw_dashed(base, tr, br, ge->frame.color, ge->frame.width, ppc);
+    editor_curve_draw_dashed(base, br, bl, ge->frame.color, ge->frame.width, ppc);
+    editor_curve_draw_dashed(base, bl, tl, ge->frame.color, ge->frame.width, ppc);
     render_clip_pop();
 }
 

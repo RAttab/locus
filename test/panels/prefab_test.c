@@ -114,19 +114,22 @@ static void t_assets_prefab_filter_delete_and_stamp_set(void)
     asset_id id_camp = assets_uri_id(str_lit("prefab:camp"));
     expect_ne(id_camp, asset_id_nil);
 
-    // 1. 2x4 kind grid fits inside minimum 280px drawer width without overflow/clipping.
+    // 1. Single-row 8-icon kind bar fits inside minimum 280px drawer width without overflow/clipping.
     ui_panel_resize(ap, make_dim(280, ap->w.h));
     engine_step();
     struct rect ap_r = ap->w.r;
+    struct rect r_all = chrome_elem_rect(chrome_view_assets, str_lit("assets_kind_all"));
     struct rect r_obj = chrome_elem_rect(chrome_view_assets, str_lit("assets_kind_obj"));
     struct rect r_pre = chrome_elem_rect(chrome_view_assets, str_lit("assets_kind_prefab"));
     struct rect r_flr = chrome_elem_rect(chrome_view_assets, str_lit("assets_kind_floor"));
     struct rect r_lgt = chrome_elem_rect(chrome_view_assets, str_lit("assets_kind_light"));
     expect_gt(r_pre.w, 0);
-    expect_eq(r_pre.y, r_obj.y);
-    expect_eq(r_flr.y, r_obj.y);
-    expect_gt(r_lgt.y, r_obj.y);
-    expect_le(r_flr.x + r_flr.w, ap_r.x + ap_r.w);
+    expect_eq(r_obj.y, r_all.y);
+    expect_eq(r_pre.y, r_all.y);
+    expect_eq(r_flr.y, r_all.y);
+    expect_eq(r_lgt.y, r_all.y);
+    expect_lt(r_all.x, r_obj.x);
+    expect_lt(r_flr.x, r_lgt.x);
     expect_le(r_lgt.x + r_lgt.w, ap_r.x + ap_r.w);
 
     // 2. Prefab filter button filters to prefabs only and updates title; tile_0 matches tile 0 rect.

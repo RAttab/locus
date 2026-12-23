@@ -160,9 +160,21 @@ static void ui_tree_op_render(struct ui_widget *w)
     ui_tree_render((struct ui_tree *) w);
 }
 
+static void ui_tree_drag_reset(struct ui_tree *tree)
+{
+    tree->drag.pending = false;
+    tree->drag.active = false;
+    tree->drag.src_user = 0;
+    tree->drag.start = pos_nil();
+    tree->drag.dst_node = ui_tree_node_nil;
+    tree->drag.pos = ui_tree_drop_none;
+}
+
 static void ui_tree_op_deactivate(struct ui_widget *w)
 {
     struct ui_tree *tree = (struct ui_tree *) w;
+    ui_capture_release(&tree->w);
+    ui_tree_drag_reset(tree);
     ui_widget_deactivate(&tree->scroll.w);
 }
 
@@ -200,6 +212,7 @@ struct ui_tree ui_tree_new(struct ui_tree_opts opts)
         .s = s,
         .row_h = row_h,
         .multi = { .enabled = opts.multi_select },
+        .drag = { .enabled = opts.draggable, .dst_node = ui_tree_node_nil },
         .scroll = ui_scroll_new(ui_scroll_vert),
     };
     tree.scroll.step = row_h;
@@ -333,6 +346,14 @@ bool ui_tree_activated(const struct ui_tree *tree)
     return tree->activated;
 }
 
+bool ui_tree_dropped(const struct ui_tree *tree, struct ui_tree_drop *out)
+{
+    assert(tree);
+    if (tree->drag.dropped.pos == ui_tree_drop_none) return false;
+    if (out) *out = tree->drag.dropped;
+    return true;
+}
+
 size_t ui_tree_collect_range(
         const struct ui_tree *tree, uint64_t a_user, uint64_t b_user,
         uint64_t *out, size_t cap)
@@ -373,6 +394,8 @@ void ui_tree_clear(struct ui_tree *tree)
         strbuf_clear(&tree->nodes.v[i].meta);
     }
     arr_clear(&tree->nodes);
+    tree->drag.dst_node = ui_tree_node_nil;
+    tree->drag.pos = ui_tree_drop_none;
     ui_widget_dirty(tree);
 }
 
@@ -462,28 +485,29 @@ void ui_tree_rebuild_end(struct ui_tree_rebuild_guard *g)
 // event
 // -----------------------------------------------------------------------------
 
-static uint64_t ui_tree_click_row(
-        struct ui_tree *tree, struct rect vp, struct pos cursor, uint8_t clicks, enum ev_mods mods)
+static bool ui_tree_hit_row(
+        struct ui_tree *tree, struct rect vp, struct pos cursor,
+        size_t *out_row_ix, struct ui_tree_node **out_node)
 {
     unit rel_y = (cursor.y - vp.y) + tree->scroll.y.off;
-    if (rel_y < 0) return 0;
+    if (rel_y < 0 || tree->row_h <= 0) return false;
 
     size_t row_ix = (size_t) (rel_y / tree->row_h);
     ui_tree_node index = ui_tree_row(tree, row_ix);
-    if (index == ui_tree_node_nil) return 0;
+    if (index == ui_tree_node_nil) return false;
 
     struct ui_tree_node *node = &tree->nodes.v[index];
     unit rel_x = cursor.x - (vp.x + ui_gap_md);
     unit indent_x = (unit) node->depth * tree->s->indent;
-    if (rel_x < indent_x) return 0;
+    if (rel_x < indent_x) return false;
 
     if (!node->leaf && rel_x < indent_x + ui_tree_toggle_w()) {
         ui_tree_set_open(tree, node, !node->open);
         ui_widget_dirty(tree);
-        return 0;
+        return false;
     }
 
-    if (!node->user) return 0;
+    if (!node->user) return false;
 
     if (node->icon.left.clickable) {
         struct rect row_r = make_rect(
@@ -492,9 +516,21 @@ static uint64_t ui_tree_click_row(
         bool reserve_right = ui_tree_has_icon_right(tree);
         if (rect_contains(ui_tree_icon_rect(tree, node, row_r, reserve_right), cursor)) {
             tree->icon_id = node->user;
-            return 0;
+            return false;
         }
     }
+
+    *out_row_ix = row_ix;
+    *out_node = node;
+    return true;
+}
+
+static uint64_t ui_tree_click_row(
+        struct ui_tree *tree, struct rect vp, struct pos cursor, uint8_t clicks, enum ev_mods mods)
+{
+    size_t row_ix = 0;
+    struct ui_tree_node *node = nullptr;
+    if (!ui_tree_hit_row(tree, vp, cursor, &row_ix, &node)) return 0;
 
     tree->selected = node->user;
     tree->click = (typeof(tree->click)) { .user = node->user, .mods = mods };
@@ -509,26 +545,171 @@ static uint64_t ui_tree_click_row(
     return node->user;
 }
 
+static void ui_tree_drag_cancel(struct ui_tree *tree)
+{
+    ui_capture_release(&tree->w);
+    ui_tree_drag_reset(tree);
+    ui_widget_dirty(tree);
+}
+
+static void ui_tree_drag_target(struct ui_tree *tree, struct rect vp, struct pos mp)
+{
+    if (tree->scroll.y.content > vp.h && tree->row_h > 0) {
+        unit edge = locus_max((unit) 1, tree->row_h / 2);
+        unit step = locus_max((unit) 1, tree->row_h / 4);
+        if (mp.y < vp.y + edge)
+            ui_scroll_to(&tree->scroll, tree->scroll.x.off, tree->scroll.y.off - step);
+        else if (mp.y > vp.y + vp.h - edge)
+            ui_scroll_to(&tree->scroll, tree->scroll.x.off, tree->scroll.y.off + step);
+    }
+
+    size_t vis_n = ui_tree_visible_count(tree);
+    unit content_bot = vp.y + (unit) vis_n * tree->row_h - tree->scroll.y.off - 1;
+    unit max_y = locus_min(vp.y + vp.h - 1, content_bot);
+    if (!vis_n || tree->row_h <= 0 || vp.h <= 0 || max_y < vp.y) {
+        tree->drag.dst_node = ui_tree_node_nil;
+        tree->drag.pos = ui_tree_drop_none;
+        return;
+    }
+
+    unit cy = locus_bound(mp.y, vp.y, max_y);
+    unit rel_y = (cy - vp.y) + tree->scroll.y.off;
+    size_t row_ix = locus_min((size_t) (rel_y / tree->row_h), vis_n - 1U);
+    ui_tree_node dst = ui_tree_row(tree, row_ix);
+    if (dst == ui_tree_node_nil || tree->nodes.v[dst].user == tree->drag.src_user) {
+        tree->drag.dst_node = ui_tree_node_nil;
+        tree->drag.pos = ui_tree_drop_none;
+        return;
+    }
+
+    unit in_row = rel_y - (unit) row_ix * tree->row_h;
+    enum ui_tree_drop_pos pos = ui_tree_drop_none;
+    if (in_row * 4 < tree->row_h) pos = ui_tree_drop_before;
+    else if (in_row * 4 >= tree->row_h * 3) pos = ui_tree_drop_after;
+    else if (!tree->nodes.v[dst].leaf) pos = ui_tree_drop_into;
+    else pos = (in_row * 2 < tree->row_h) ? ui_tree_drop_before : ui_tree_drop_after;
+
+    tree->drag.dst_node = dst;
+    tree->drag.pos = pos;
+}
+
+static void ui_tree_drag_update(struct ui_tree *tree, struct rect vp)
+{
+    if (!tree->drag.enabled) return;
+    if (!tree->drag.pending && !tree->drag.active) return;
+
+    if (!ui_capture_is(&tree->w)) {
+        ui_tree_drag_reset(tree);
+        ui_widget_dirty(tree);
+        return;
+    }
+
+    if (ui_tree_user(tree, tree->drag.src_user) == ui_tree_node_nil) {
+        ui_tree_drag_cancel(tree);
+        return;
+    }
+
+    ev_foreach_key(ev) {
+        if (ev->c == ev_key_escape && ev->state == ev_state_down) {
+            ev_consume_key(ev);
+            ui_tree_drag_cancel(tree);
+            return;
+        }
+    }
+
+    struct pos mp = ev_mouse_pos();
+    if (tree->drag.pending) {
+        double dx = (double) (mp.x - tree->drag.start.x);
+        double dy = (double) (mp.y - tree->drag.start.y);
+        if (hypot(dx, dy) > 4.0) {
+            tree->drag.active = true;
+            tree->drag.pending = false;
+        }
+    }
+
+    if (tree->drag.active) {
+        ui_tree_drag_target(tree, vp, mp);
+        ui_widget_dirty(tree);
+    }
+}
+
+static uint64_t ui_tree_drag_release(
+        struct ui_tree *tree, struct rect vp, uint8_t clicks, enum ev_mods mods)
+{
+    struct pos start = tree->drag.start;
+    bool was_active = tree->drag.active;
+    bool was_pending = tree->drag.pending;
+    uint64_t src_user = tree->drag.src_user;
+    ui_tree_node dst_node = tree->drag.dst_node;
+    enum ui_tree_drop_pos drop_pos = tree->drag.pos;
+
+    ui_capture_release(&tree->w);
+    ui_tree_drag_reset(tree);
+    ui_widget_dirty(tree);
+
+    if (ui_tree_user(tree, src_user) == ui_tree_node_nil) return 0;
+
+    if (was_active) {
+        if (dst_node != ui_tree_node_nil && dst_node < tree->nodes.len &&
+            drop_pos != ui_tree_drop_none)
+        {
+            uint64_t dst_user = tree->nodes.v[dst_node].user;
+            if (dst_user && dst_user != src_user)
+                tree->drag.dropped = (struct ui_tree_drop) { src_user, dst_user, drop_pos };
+        }
+        return 0;
+    }
+
+    if (was_pending) {
+        size_t hit_row = 0;
+        struct ui_tree_node *hit_node = nullptr;
+        if (ui_tree_hit_row(tree, vp, start, &hit_row, &hit_node) &&
+            hit_node->user == src_user)
+            return ui_tree_click_row(tree, vp, start, clicks, mods);
+    }
+    return 0;
+}
+
 static uint64_t ui_tree_handle_buttons(struct ui_tree *tree)
 {
     uint64_t ret = 0;
     struct rect vp = ui_scroll_viewport(&tree->scroll);
+    ui_tree_drag_update(tree, vp);
 
     ev_foreach_button(ev) {
         if (ev->button != ev_button_left) continue;
-        if (!ui_widget_hover(tree) || !ev_mouse_in(vp)) continue;
-
         if (ev->state == ev_state_up) {
-            ev_consume_button(ev);
+            if (tree->drag.enabled && ui_capture_is(&tree->w)) {
+                ev_consume_button(ev);
+                uint64_t sel = ui_tree_drag_release(tree, vp, ev->clicks, ev->mods);
+                if (sel) ret = sel;
+                continue;
+            }
+            if (ui_widget_hover(tree) && ev_mouse_in(vp)) ev_consume_button(ev);
             continue;
         }
-        if (ev->state != ev_state_down) continue;
+        if (!ui_widget_hover(tree) || !ev_mouse_in(vp) || ev->state != ev_state_down)
+            continue;
 
         ev_consume_button(ev);
         ui_focus_acquire(tree->w.panel, tree);
 
-        uint64_t sel = ui_tree_click_row(tree, vp, ev_mouse_pos(), ev->clicks, ev->mods);
-        if (sel) ret = sel;
+        if (!tree->drag.enabled) {
+            uint64_t sel = ui_tree_click_row(tree, vp, ev_mouse_pos(), ev->clicks, ev->mods);
+            if (sel) ret = sel;
+            continue;
+        }
+
+        size_t row_ix = 0;
+        struct ui_tree_node *node = nullptr;
+        struct pos mp = ev_mouse_pos();
+        if (ui_tree_hit_row(tree, vp, mp, &row_ix, &node)) {
+            ui_tree_drag_reset(tree);
+            tree->drag.pending = true;
+            tree->drag.src_user = node->user;
+            tree->drag.start = mp;
+            ui_capture_set(&tree->w, ev_button_left);
+        }
     }
 
     return ret;
@@ -623,7 +804,9 @@ static bool ui_tree_handle_key(
 
 static uint64_t ui_tree_handle_keys(struct ui_tree *tree)
 {
-    if (ui_focus_element() != tree || !tree->nodes.len) return 0;
+    if (ui_focus_element() != tree || !tree->nodes.len ||
+        tree->drag.pending || tree->drag.active)
+        return 0;
 
     uint64_t ret = 0;
     size_t vis_n = ui_tree_visible_count(tree);
@@ -649,6 +832,7 @@ uint64_t ui_tree_event(struct ui_tree *tree)
     tree->activated = false;
     tree->icon_id = 0;
     tree->click = (typeof(tree->click)) {0};
+    tree->drag.dropped = (struct ui_tree_drop) {0};
     if (!ui_widget_active(tree)) return 0;
 
     ui_tree_sync_scroll(tree);
@@ -766,6 +950,28 @@ static void ui_tree_render_row(
     }
 }
 
+static void ui_tree_render_drop_line(
+        const struct ui_tree_style *s, render_layer layer_fg,
+        struct rect drop_r, enum ui_tree_drop_pos pos)
+{
+    unit x = drop_r.x + s->drop.line.inset;
+    unit w = drop_r.w - s->drop.line.inset * 2;
+    unit h = s->drop.line.h;
+    if (pos == ui_tree_drop_before) {
+        render_rect(layer_fg, make_rect(x, drop_r.y, w, h),
+                    (struct render_rect_opts) { .fill = s->drop.line.color });
+        render_rect(layer_fg, make_rect(x, drop_r.y, s->drop.cap.w, s->drop.cap.h),
+                    (struct render_rect_opts) {
+                        .fill = s->drop.line.color,
+                        .radius = s->drop.cap.radius,
+                    });
+    }
+    else if (pos == ui_tree_drop_after) {
+        render_rect(layer_fg, make_rect(x, drop_r.y + drop_r.h - h, w, h),
+                    (struct render_rect_opts) { .fill = s->drop.line.color });
+    }
+}
+
 void ui_tree_render(struct ui_tree *tree)
 {
     assert(tree);
@@ -788,6 +994,11 @@ void ui_tree_render(struct ui_tree *tree)
     struct rect vp = ui_scroll_viewport(&tree->scroll);
     if (vp.w > 0 && vp.h > 0 && tree->nodes.len) {
         bool has_icon_right = ui_tree_has_icon_right(tree);
+        bool dragging = tree->drag.active && ui_capture_is(&tree->w);
+        bool has_drop = dragging &&
+                        tree->drag.dst_node != ui_tree_node_nil &&
+                        tree->drag.pos != ui_tree_drop_none;
+        struct rect drop_r = rect_nil();
 
         bool tree_hover = ui_widget_hover(tree) && ev_mouse_in(vp);
         size_t first = (size_t) (tree->scroll.y.off / tree->row_h);
@@ -801,14 +1012,27 @@ void ui_tree_render(struct ui_tree *tree)
             bool selected = node->selected || (tree->multi.enabled
                 ? (tree->multi.set && hset_test(tree->multi.set, node->user))
                 : (node->user == tree->selected || hset_test(tree->path, index + 1)));
-            bool row_hover = tree_hover && ev_mouse_in(row_r);
+            bool row_hover = !dragging && tree_hover && ev_mouse_in(row_r);
 
             ui_tree_render_row(
                     tree, layer_bg, layer_fg, node, row_r,
                     selected, row_hover, has_icon_right);
+            if (has_drop && index == tree->drag.dst_node) {
+                drop_r = row_r;
+                if (tree->drag.pos == ui_tree_drop_into) {
+                    render_rect(layer_bg, row_r, (struct render_rect_opts) {
+                        .fill = tree->s->drop.into.fill,
+                        .stroke = tree->s->drop.into.border,
+                        .stroke_width = tree->s->drop.into.stroke_w,
+                        .radius = tree->s->row.radius,
+                    });
+                }
+            }
             y0 += tree->row_h;
             index = ui_tree_next(tree, index);
         }
+        if (has_drop && !rect_is_nil(drop_r))
+            ui_tree_render_drop_line(tree->s, layer_fg, drop_r, tree->drag.pos);
         render_clip_pop();
     }
 

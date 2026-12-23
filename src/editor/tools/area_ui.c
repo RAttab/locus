@@ -115,7 +115,7 @@ static void area_sync_ops_list(
             }
 
             r->select = ui_button(
-                    .str = area_ui_str_copy(op_name),
+                    .str = editor_ui_str_copy(op_name),
                     .icon = area_op_kind_icon(op->kind),
                     .icon_px = ui_icon_sm,
                     .style = &ui_st.button.bare,
@@ -278,8 +278,9 @@ static void area_ops_init_widgets(struct area_tool *at)
     at->ui.floor.border.scale = ui_slider(
             .value = 1.0, .min = 0.1, .max = 8.0, .step = 0.05,
             .precision = 2, .log = true, .unit = "x", .id = "floor_border_scale");
-    at->ui.floor.border.flip = ui_checkbox(
-            .text = "Flip", .id = "floor_border_flip",
+    at->ui.floor.border.flip = ui_button(
+            .text = "Flip", .icon = icon_flip_h,
+            .toggle = true, .id = "floor_border_flip",
             .tooltip = "Flip linked border orientation");
 
     at->ui.wall.asset = chrome_asset_slot(
@@ -288,7 +289,10 @@ static void area_ops_init_widgets(struct area_tool *at)
     at->ui.wall.scale = ui_slider(
             .value = 1.0, .min = 0.1, .max = 8.0, .step = 0.05,
             .precision = 2, .log = true, .unit = "x", .id = "wall_scale");
-    at->ui.wall.flip = ui_checkbox(.text = "Flip", .id = "wall_flip");
+    at->ui.wall.flip = ui_button(
+            .text = "Flip", .icon = icon_flip_h,
+            .toggle = true, .id = "wall_flip",
+            .tooltip = "Flip wall texture across centerline");
     at->ui.wall.end_caps = ui_checkbox(.text = "End Caps", .checked = true, .id = "wall_end_caps");
     at->ui.wall.join = ui_dropdown(.items = path_join_items, .len = array_len(path_join_items), .selected = 1, .id = "wall_join");
     at->ui.wall.height = ui_dropdown(.items = wall_height_items, .len = array_len(wall_height_items), .selected = 1, .id = "wall_height");
@@ -305,9 +309,12 @@ static void area_ops_init_widgets(struct area_tool *at)
             .precision = 2, .log = true, .unit = "x", .id = "path_scale");
     at->ui.path.join = ui_dropdown(.items = path_join_items, .len = array_len(path_join_items), .selected = 1, .id = "path_join");
     at->ui.path.tint = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .id = "path_tint");
-    at->ui.path.flip = ui_checkbox(.text = "Flip", .id = "path_flip");
+    at->ui.path.flip = ui_button(
+            .text = "Flip", .icon = icon_flip_h,
+            .toggle = true, .id = "path_flip",
+            .tooltip = "Flip path texture across centerline");
 
-    at->ui.scatter.pal.empty = ui_label(.text = "Empty palette — add objects.", .variant = ui_label_muted, .id = "pal_empty");
+    editor_palette_ui_init(&at->pal, "Empty palette — add objects.", "pal_");
     at->ui.scatter.pal.edit = ui_button(
             .text = "Edit Palette", .icon = icon_plus, .toggle = true,
             .id = "scatter_edit_palette", .tooltip = "Toggle objects in scatter palette");
@@ -315,15 +322,7 @@ static void area_ops_init_widgets(struct area_tool *at)
     at->ui.scatter.reroll = ui_button(.icon = icon_refresh, .id = "scatter_reroll", .tooltip = "Reroll seed");
     at->ui.scatter.density = ui_slider(.value = 0.5, .min = map_area_scatter_min_density, .max = map_area_scatter_max_density, .step = 0.05, .precision = 2, .log = true, .id = "scatter_density");
     at->ui.scatter.spread = ui_slider(.value = 0.85, .min = 0.0, .max = 1.0, .step = 0.05, .precision = 2, .id = "scatter_spread");
-    at->ui.scatter.scale.min = ui_slider(.value = 0.85, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .log = true, .unit = "x", .id = "scatter_scale_min");
-    at->ui.scatter.scale.max = ui_slider(.value = 1.15, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .log = true, .unit = "x", .id = "scatter_scale_max");
-    at->ui.scatter.rot.min = ui_slider(.value = 0.0, .min = 0.0, .max = 360.0, .step = 15.0, .precision = 0, .unit = "\xc2\xb0", .id = "scatter_rot_min");
-    at->ui.scatter.rot.max = ui_slider(.value = 360.0, .min = 0.0, .max = 360.0, .step = 15.0, .precision = 0, .unit = "\xc2\xb0", .id = "scatter_rot_max");
-    at->ui.scatter.flip.h = ui_checkbox(.text = "Flip H", .id = "scatter_flip_h");
-    at->ui.scatter.flip.v = ui_checkbox(.text = "Flip V", .id = "scatter_flip_v");
-    at->ui.scatter.tint = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .id = "scatter_tint");
-    at->ui.scatter.custom_color = ui_color(
-            .value = rgba_nil(), .alpha = true, .show_hex = true, .id = "scatter_custom_color");
+    editor_scatter_ui_init(&at->ui.scatter.params, "scatter_");
     at->ui.scatter.margin = ui_slider(.value = 0.0, .min = -2.0, .max = 2.0, .step = 0.05, .precision = 2, .unit = " g", .id = "scatter_margin");
     at->ui.scatter.contain = ui_checkbox(.text = "Keep Inside", .checked = true, .id = "scatter_contain");
 }
@@ -417,7 +416,7 @@ static void area_ops_build_inspector(struct area_tool *at)
     }
 
     ui_col(.gap = ui_gap_sm, .w = ui_grow(1), .hidden = true, .handle = &at->nodes.scatter.root) {
-        ui_col(.gap = ui_gap_xs, .w = ui_grow(1), .handle = &at->nodes.scatter.palette) {}
+        editor_palette_ui_build_well(&at->pal, false, &at->nodes.scatter.palette);
         ui_item(&at->ui.scatter.pal.edit, .w = ui_grow(1));
         ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
             ui_text("Seed", .variant = ui_label_small);
@@ -425,25 +424,12 @@ static void area_ops_build_inspector(struct area_tool *at)
             ui_item(&at->ui.scatter.reroll);
         }
         ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) {
-            ui_field("Density",   &at->ui.scatter.density);
-            ui_field("Spread",    &at->ui.scatter.spread);
-            ui_field("Scale Min", &at->ui.scatter.scale.min);
-            ui_field("Scale Max", &at->ui.scatter.scale.max);
-            ui_field("Angle Min", &at->ui.scatter.rot.min);
-            ui_field("Angle Max", &at->ui.scatter.rot.max);
+            ui_field("Density", &at->ui.scatter.density);
+            ui_field("Spread",  &at->ui.scatter.spread);
         }
-        ui_row(.w = ui_grow(1), .gap = ui_gap_md, .align = ui_align_center) {
-            ui_item(&at->ui.scatter.flip.h);
-            ui_item(&at->ui.scatter.flip.v);
-        }
+        editor_scatter_ui_build(&at->ui.scatter.params, area_tool_lbl_w);
         ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) {
-            ui_field("Tint",   &at->ui.scatter.tint);
             ui_field("Margin", &at->ui.scatter.margin);
-        }
-        ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs, .hidden = true,
-                .handle = &at->nodes.scatter.custom_color)
-        {
-            ui_field("Custom Color", &at->ui.scatter.custom_color);
         }
         ui_row(.w = ui_grow(1)) { ui_item(&at->ui.scatter.contain); }
     }

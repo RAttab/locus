@@ -20,8 +20,8 @@ constexpr unit panels_assets_tile_sz_w = 84;
 constexpr unit panels_assets_filter_list_h = 160;
 constexpr unit panels_assets_filter_list_min_h = 72;
 constexpr unit panels_assets_filter_list_max_h = 560;
-// Height reserved for panel header/padding + 4 top filter rows (2-row kind grid) + summary + minimum tile grid.
-constexpr unit panels_assets_filter_base_reserve = 326;
+// Height reserved for panel header/padding + 3 top filter rows + summary + minimum tile grid.
+constexpr unit panels_assets_filter_base_reserve = 310;
 constexpr unit panels_assets_pick_banner_reserve = 60;
 // Height per collapsible filter section chrome: splitter + section header + search row + gaps.
 constexpr unit panels_assets_filter_sec_chrome = 52;
@@ -33,20 +33,19 @@ constexpr uint64_t panels_assets_menu_link_base = 0x1003ULL;
 struct panels_assets_kind_btn
 {
     enum asset_kind kind;
-    const char *label;
     const char *id;
     const char *tooltip;
 };
 
 static const struct panels_assets_kind_btn panels_assets_kind_btns[] = {
-    { asset_kind_nil,    "All",    "assets_kind_all",    "Show all asset kinds" },
-    { asset_kind_object, "Obj",    "assets_kind_obj",    "Filter objects" },
-    { asset_kind_prefab, "Prefab", "assets_kind_prefab", "Filter prefabs" },
-    { asset_kind_floor,  "Floor",  "assets_kind_floor",  "Filter floors" },
-    { asset_kind_path,   "Path",   "assets_kind_path",   "Filter paths" },
-    { asset_kind_wall,   "Wall",   "assets_kind_wall",   "Filter walls" },
-    { asset_kind_portal, "Portal", "assets_kind_portal", "Filter portals" },
-    { asset_kind_light,  "Light",  "assets_kind_light",  "Filter lights" },
+    { asset_kind_nil,    "assets_kind_all",    "All assets" },
+    { asset_kind_object, "assets_kind_obj",    "Filter objects" },
+    { asset_kind_prefab, "assets_kind_prefab", "Filter prefabs" },
+    { asset_kind_floor,  "assets_kind_floor",  "Filter floors" },
+    { asset_kind_path,   "assets_kind_path",   "Filter paths" },
+    { asset_kind_wall,   "assets_kind_wall",   "Filter walls" },
+    { asset_kind_portal, "assets_kind_portal", "Filter portals" },
+    { asset_kind_light,  "assets_kind_light",  "Filter lights" },
 };
 
 struct panels_assets_filter_item
@@ -417,7 +416,8 @@ static void panels_assets_init_widgets(struct panels_assets *ax, struct ui_panel
     for (size_t i = 0; i < array_len(panels_assets_kind_btns); ++i) {
         const struct panels_assets_kind_btn *k = &panels_assets_kind_btns[i];
         ax->ui.kinds[i] = ui_button(
-                .text = k->label, .toggle = true, .checked = (k->kind == asset_kind_nil),
+                .icon = chrome_asset_kind_icon(k->kind),
+                .toggle = true, .checked = (k->kind == asset_kind_nil),
                 .id = k->id, .tooltip = k->tooltip);
     }
 
@@ -497,9 +497,7 @@ static void panels_assets_build_layout(struct panels_assets *ax)
                 ui_item(&ax->ui.rescan);
                 ui_item(&ax->ui.libs.btn);
             }
-            ui_grid(4, .gap = ui_gap_xs, .w = ui_grow(1),
-                    .cols = { ui_grow(1), ui_grow(1), ui_grow(1), ui_grow(1) })
-            {
+            ui_row(.gap = ui_gap_xs, .w = ui_grow(1), .align = ui_align_center) {
                 for (size_t i = 0; i < array_len(panels_assets_kind_btns); ++i)
                     ui_item(&ax->ui.kinds[i], .w = ui_grow(1));
             }

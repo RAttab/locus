@@ -181,6 +181,50 @@ static void editor_activate_slot(uint8_t slot)
     }
 }
 
+static void editor_handle_clipboard_cmd(struct editor *ed, ui_cmd_t cmd)
+{
+    if (ui_focus_is_text_input() || editor_text_editing()) return;
+
+    if (cmd == chrome_cmd_edit_paste) {
+        if (!session_clipboard_has_data()) return;
+        editor_cancel_drags(ed);
+        bool in_canvas = false;
+        struct pt cursor = session_cursor_world(&in_canvas);
+        const struct map *m = session_map();
+        if (in_canvas && m) {
+            struct pt pos = editor_effective_snap() ? map_grid_snap(&m->grid, cursor) : cursor;
+            (void) session_clipboard_paste(true, pos);
+        }
+        else {
+            (void) session_clipboard_paste(false, make_pt(0, 0));
+        }
+        return;
+    }
+
+    size_t n = session_select_count();
+    if (!n) return;
+
+    switch (cmd)
+    {
+    case chrome_cmd_edit_copy: {
+        if (session_clipboard_copy(session_select_ids(), n))
+            chrome_log(st_info, "Copied %zu %s", n, n == 1 ? "item" : "items");
+        break;
+    }
+    case chrome_cmd_edit_cut: {
+        editor_cancel_drags(ed);
+        (void) session_clipboard_cut(session_select_ids(), n);
+        break;
+    }
+    case chrome_cmd_edit_duplicate: {
+        editor_cancel_drags(ed);
+        (void) session_clipboard_duplicate(session_select_ids(), n);
+        break;
+    }
+    default: { break; }
+    }
+}
+
 static void editor_poll_cmds(struct editor *ed)
 {
     if (ui_cmd_poll(chrome_cmd_edit_undo)) {
@@ -262,47 +306,10 @@ static void editor_poll_cmds(struct editor *ed)
     }
     case chrome_cmd_editor_toggle_coords: { session_set_coords_on_cursor(!session_coords_on_cursor()); break; }
     case chrome_cmd_editor_toggle_hi:     { session_set_highlight_active(!session_highlight_active()); break; }
-    case chrome_cmd_edit_copy: {
-        if (ui_focus_is_text_input() || editor_text_editing()) break;
-        size_t n = session_select_count();
-        if (n > 0 && session_clipboard_copy(session_select_ids(), n))
-            chrome_log(st_info, "Copied %zu %s", n, n == 1 ? "item" : "items");
-        break;
-    }
-    case chrome_cmd_edit_cut: {
-        if (ui_focus_is_text_input() || editor_text_editing()) break;
-        size_t n = session_select_count();
-        if (n > 0) {
-            editor_cancel_drags(ed);
-            (void) session_clipboard_cut(session_select_ids(), n);
-        }
-        break;
-    }
-    case chrome_cmd_edit_paste: {
-        if (ui_focus_is_text_input() || editor_text_editing()) break;
-        if (!session_clipboard_has_data()) break;
-        editor_cancel_drags(ed);
-        bool in_canvas = false;
-        struct pt cursor = session_cursor_world(&in_canvas);
-        const struct map *m = session_map();
-        if (in_canvas && m) {
-            struct pt pos = editor_effective_snap() ? map_grid_snap(&m->grid, cursor) : cursor;
-            (void) session_clipboard_paste(true, pos);
-        }
-        else {
-            (void) session_clipboard_paste(false, make_pt(0, 0));
-        }
-        break;
-    }
-    case chrome_cmd_edit_duplicate: {
-        if (ui_focus_is_text_input() || editor_text_editing()) break;
-        size_t n = session_select_count();
-        if (n > 0) {
-            editor_cancel_drags(ed);
-            (void) session_clipboard_duplicate(session_select_ids(), n);
-        }
-        break;
-    }
+    case chrome_cmd_edit_copy:
+    case chrome_cmd_edit_cut:
+    case chrome_cmd_edit_paste:
+    case chrome_cmd_edit_duplicate:       { editor_handle_clipboard_cmd(ed, cmd); break; }
     default: { break; }
     }
 }

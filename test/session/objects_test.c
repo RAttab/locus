@@ -1018,3 +1018,112 @@ static void t_session_scatter_bake_and_object_pick(void)
 
     session_test_end(&log);
 }
+
+
+// -----------------------------------------------------------------------------
+// tests: cross-layer & exact Z-order move
+// -----------------------------------------------------------------------------
+
+static void t_session_move_entities_to_layer_pos(void)
+{
+    struct session_test_log log = {0};
+    session_test_begin(&log, str_nil());
+
+    struct map *m = session_map();
+    const struct map_level *lvl = map_active_level_c(m);
+    map_id lyr0 = lvl->layers.v[0].id;
+    map_id lyr1 = lvl->layers.v[1].id;
+    map_id lyr2 = lvl->layers.v[2].id;
+
+    locus_cleanup(map_object_free) struct map_object o1_s =
+        session_test_make_obj(make_pt(1.0, 1.0), str_lit("O1"), str_lit("fs:d/o1.png"));
+    locus_cleanup(map_object_free) struct map_object o2_s =
+        session_test_make_obj(make_pt(2.0, 1.0), str_lit("O2"), str_lit("fs:d/o2.png"));
+    locus_cleanup(map_path_free) struct map_path p1_s =
+        session_test_make_path(make_pt(1.0, 2.0), make_pt(4.0, 2.0), str_lit("fs:d/p1.png"));
+    locus_cleanup(map_wall_free) struct map_wall w1_s =
+        session_test_make_wall(make_pt(1.0, 3.0), make_pt(4.0, 3.0), str_lit("fs:d/w1.png"));
+    locus_cleanup(map_object_free) struct map_object o3_s =
+        session_test_make_obj(make_pt(3.0, 1.0), str_lit("O3"), str_lit("fs:d/o3.png"));
+
+    map_id o1 = session_add_object(lyr0, &o1_s);
+    map_id o2 = session_add_object(lyr0, &o2_s);
+    map_id p1 = session_add_path(lyr0, &p1_s);
+    map_id w1 = session_add_wall(lyr1, &w1_s);
+    map_id o3 = session_add_object(lyr1, &o3_s);
+    require(o1 && o2 && p1 && w1 && o3);
+
+    locus_cleanup(map_portal_free) struct map_portal hp_s =
+        session_test_make_hosted_portal(w1, 0, 0.5, str_lit("fs:d/door.png"));
+    map_id hp = session_add_portal(lyr1, &hp_s);
+    require(hp);
+
+    const struct map_layer *l0 = map_layer_c(m, lyr0, nullptr);
+    const struct map_layer *l1 = map_layer_c(m, lyr1, nullptr);
+    require(session_test_layer_order_eq(l0, (map_id[]) { o1, o2, p1 }, 3));
+    require(session_test_layer_order_eq(l1, (map_id[]) { w1, o3 }, 2));
+
+    // 1. Same-layer reorder: move o1 (at 0) to insert_ix = 2 -> [o2, o1, p1], 1-step undo.
+    size_t h0 = hist_count(session_hist());
+    expect(session_move_entities_to_layer_pos(&o1, 1, lyr0, 2));
+    expect_eq(hist_count(session_hist()), h0 + 1U);
+    expect(session_test_layer_order_eq(l0, (map_id[]) { o2, o1, p1 }, 3));
+    session_undo();
+    expect(session_test_layer_order_eq(l0, (map_id[]) { o1, o2, p1 }, 3));
+    session_redo();
+    expect(session_test_layer_order_eq(l0, (map_id[]) { o2, o1, p1 }, 3));
+
+    // 2. Cross-layer move to exact slot: move [w1, o3] from lyr1 onto lyr0 at insert_ix = 1
+    //    -> [o2, w1, o3, o1, p1], cascading hosted portal hp, in ONE history step!
+    size_t h1 = hist_count(session_hist());
+    map_id cross_ids[] = { w1, o3, hp };
+    expect(session_move_entities_to_layer_pos(cross_ids, 3, lyr0, 1));
+    expect_eq(hist_count(session_hist()), h1 + 1U);
+    expect_eq(map_entity_layer_id(m, w1), lyr0);
+    expect_eq(map_entity_layer_id(m, o3), lyr0);
+    expect_eq(map_entity_layer_id(m, hp), lyr0);
+    expect_eq(l1->items.len, 0U);
+    expect(session_test_layer_order_eq(l0, (map_id[]) { o2, w1, o3, o1, p1 }, 5));
+    expect(map_validate(m));
+
+    session_undo();
+    expect_eq(map_entity_layer_id(m, w1), lyr1);
+    expect_eq(map_entity_layer_id(m, o3), lyr1);
+    expect_eq(map_entity_layer_id(m, hp), lyr1);
+    expect(session_test_layer_order_eq(l0, (map_id[]) { o2, o1, p1 }, 3));
+    expect(session_test_layer_order_eq(l1, (map_id[]) { w1, o3 }, 2));
+    expect(map_validate(m));
+
+    session_redo();
+    expect(session_test_layer_order_eq(l0, (map_id[]) { o2, w1, o3, o1, p1 }, 5));
+    expect_eq(map_entity_layer_id(m, hp), lyr0);
+
+    // 3. Cross-layer move to top (SIZE_MAX), partial extraction undo, no-op, locked source/target.
+    expect(session_move_entities_to_layer_pos((map_id[]) { o2, p1 }, 2, lyr1, SIZE_MAX));
+    expect(session_test_layer_order_eq(l1, (map_id[]) { o2, p1 }, 2));
+    expect(session_test_layer_order_eq(l0, (map_id[]) { w1, o3, o1 }, 3));
+
+    // Partial extraction of middle item o3 from lyr0 -> lyr1, then undo restores [w1, o3, o1].
+    expect(session_move_entities_to_layer_pos(&o3, 1, lyr1, 1));
+    expect(session_test_layer_order_eq(l1, (map_id[]) { o2, o3, p1 }, 3));
+    expect(session_test_layer_order_eq(l0, (map_id[]) { w1, o1 }, 2));
+    session_undo();
+    expect(session_test_layer_order_eq(l0, (map_id[]) { w1, o3, o1 }, 3));
+    expect(session_test_layer_order_eq(l1, (map_id[]) { o2, p1 }, 2));
+
+    // No-op same-layer reorder returns false and does not push a history node.
+    size_t h_noop = hist_count(session_hist());
+    expect(!session_move_entities_to_layer_pos(&o3, 1, lyr0, 1));
+    expect_eq(hist_count(session_hist()), h_noop);
+
+    // Locked target and locked source rejection.
+    expect(session_set_layer_locked(lyr2, true));
+    expect(!session_move_entities_to_layer_pos(&o1, 1, lyr2, 0));
+    expect(session_set_layer_locked(lyr2, false));
+    expect(session_set_layer_locked(lyr0, true));
+    expect(!session_move_entities_to_layer_pos(&o1, 1, lyr2, 0));
+    expect(session_set_layer_locked(lyr0, false));
+    expect(!session_move_entities_to_layer_pos(&hp, 1, lyr2, 0));
+
+    session_test_end(&log);
+}

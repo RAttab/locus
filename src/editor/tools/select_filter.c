@@ -94,6 +94,7 @@ struct select_tool
         uint8_t active_corner;
         struct pt pivot, diag_dir;
         double start_dist;
+        double base_angle;
         double prev_mouse_ang, raw_da;
         struct { double da, scale; } applied;
         struct { double lo, hi; } scale_limit;
@@ -105,6 +106,7 @@ struct select_tool
     {
         struct
         {
+            struct ui_section sec;
             struct ui_button kinds[7], reset;
             struct ui_dropdown layer;
         } filter;

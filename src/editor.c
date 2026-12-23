@@ -6,6 +6,10 @@
 #include "editor.h"
 #include "assets.h"
 
+#include "editor/text_edit.h"
+#include "editor/curve.h"
+#include "editor/palette_ui.h"
+#include "editor/render.h"
 #include "editor/internal.h"
 #include "editor/style.h"
 #include "editor/style.c"
@@ -19,6 +23,7 @@
 #include "editor/render_areas.c"
 #include "editor/render_objects.c"
 #include "editor/tool_panel.c"
+#include "editor/palette_ui.c"
 #include "editor/tools/stub.c"
 #include "editor/tools/path.c"
 #include "editor/tools/wall.c"

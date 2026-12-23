@@ -14,6 +14,10 @@
 #include "chrome.h"
 #include "panels.h"
 #include "editor.h"
+#include "editor/text_edit.h"
+#include "editor/curve.h"
+#include "editor/palette_ui.h"
+#include "editor/render.h"
 #include "editor/internal.h"
 
 
@@ -1089,6 +1093,8 @@ static const struct test_case editor_tests[] = {
     test_case(editor_objects_and_text_headless_render),
     test_case(editor_select_filters_groups_tree_and_isolation),
     test_case(editor_select_obb_gizmo_and_zorder),
+    test_case(editor_select_tree_drag_drop),
+    test_case(editor_tab_cycle_smoke),
     test_case(editor_clipboard_and_save_prefab),
     test_case(editor_text_tool_inline_editing),
     test_case(editor_text_inspector_and_select_edit),

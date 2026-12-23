@@ -735,7 +735,7 @@ static void t_workspace_tools_drawers_and_assets_context(void)
     expect_eq(ui_tile_grid_selected(grid), f.id_wall);
     expect_eq(session_selected_asset(), f.id_wall);
 
-    engine_test_resize(make_rect(0, 0, 1280, 300));
+    engine_test_resize(make_rect(0, 0, 1280, 260));
     engine_step();
     ui_tile_grid_set_tile_size(grid, 160);
     engine_step();

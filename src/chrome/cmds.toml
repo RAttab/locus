@@ -118,10 +118,12 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "select.cancel"     = { label = "Clear Selection / Exit Edit", icon = "close",        shortcut = "Escape" }
 "select.group"      = { label = "Group Selection",             icon = "folder",       shortcut = "Ctrl+G" }
 "select.ungroup"    = { label = "Ungroup Selection",           icon = "folder_open",  shortcut = "Ctrl+Shift+G" }
-"select.z_forward"  = { label = "Bring Forward",               icon = "chevron_up",   shortcut = "]" }
-"select.z_backward" = { label = "Send Backward",               icon = "chevron_down", shortcut = "[" }
-"select.z_front"    = { label = "Bring to Front",              icon = "chevron_up",   shortcut = "Ctrl+]" }
-"select.z_back"     = { label = "Send to Back",                icon = "chevron_down", shortcut = "Ctrl+[" }
+"select.z_forward"  = { label = "Bring Forward",               icon = "stack_forward",  shortcut = "]" }
+"select.z_backward" = { label = "Send Backward",               icon = "stack_backward", shortcut = "[" }
+"select.z_front"    = { label = "Bring to Front",              icon = "stack_front",    shortcut = "Ctrl+]" }
+"select.z_back"     = { label = "Send to Back",                icon = "stack_back",     shortcut = "Ctrl+[" }
+"select.flip_h"     = { label = "Flip Horizontal",             icon = "flip_h",         shortcut = "F" }
+"select.flip_v"     = { label = "Flip Vertical",               icon = "flip_v",         shortcut = "Shift+F" }
 "select.hint_pick"  = { label = "Select / Box Select", kind = "hint", icon = "select", hint = "{mouse_left} / {mouse_left:Drag}: Select · {key_shift}+{mouse_left}: Multi-Select" }
 "select.hint_edit"  = { label = "Edit Area / Path / Wall", kind = "hint", icon = "curve",  hint = "{mouse_left:2×}: Edit Shape/Text/Group · Del: Delete" }
 "select.hint_move"  = { label = "Nudge / Transform",   kind = "hint", icon = "move",   hint = "{mouse_wheel}: Zoom · {key_arrows}: Nudge" }

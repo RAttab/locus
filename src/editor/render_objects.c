@@ -8,20 +8,21 @@
 // recolor & object rendering
 // -----------------------------------------------------------------------------
 
-bool editor_ref_is_colorable(
-        struct assets_db *db, const struct map_asset_ref *aref, struct assets_info *opt_out)
+bool editor_asset_is_colorable(
+        struct assets_db *db, asset_id aid, struct assets_info *opt_out)
 {
-    if (!db || !aref) return false;
-    asset_id aid = aref->asset_id
-        ? aref->asset_id
-        : (strbuf_empty(&aref->uri) ? asset_id_nil : assets_uri_id(strbuf_str(&aref->uri)));
-    if (!aid) return false;
-
+    if (!db || !aid) return false;
     struct assets_info info = {0};
     if (!assets_db_info(db, aid, &info) || !(info.flags & asset_flag_colorable))
         return false;
     if (opt_out) *opt_out = info;
     return true;
+}
+
+bool editor_ref_is_colorable(
+        struct assets_db *db, const struct map_asset_ref *aref, struct assets_info *opt_out)
+{
+    return editor_asset_is_colorable(db, editor_ref_aid(aref), opt_out);
 }
 
 struct render_tex_recolor editor_build_recolor(
@@ -85,8 +86,8 @@ void editor_render_object_one(
             ? editor_st.untex.scatter : eff.tint;
         render_rect(rc->layers.base, dst, (struct render_rect_opts) {
             .fill = col,
-            .stroke = editor_st.portal.fallback.color,
-            .stroke_width = editor_st.portal.fallback.width,
+            .stroke = editor_st.object.fallback.color,
+            .stroke_width = editor_st.object.fallback.width,
             .angle = (float) eff.angle,
         });
     }
@@ -115,8 +116,8 @@ void editor_render_object_one(
 
     if (rc->draw_overlays && eff.id != map_id_nil && session_is_selected(eff.id)) {
         render_rect(rc->layers.ov, dst, (struct render_rect_opts) {
-            .stroke = editor_st.portal.sel.color,
-            .stroke_width = editor_st.portal.sel.width,
+            .stroke = editor_st.select.outline.color,
+            .stroke_width = editor_st.select.outline.width,
             .angle = (float) eff.angle,
         });
     }
@@ -146,8 +147,8 @@ static void editor_text_draw_dashed_obb(
         pt_add(center, pt_add(pt_scale(ux,  hw), pt_scale(uy,  hh))),
         pt_add(center, pt_add(pt_scale(ux, -hw), pt_scale(uy,  hh))),
     };
-    struct rgba col = editor_st.curve.fillet.ghost.color;
-    float width = editor_st.curve.fillet.ghost.width;
+    struct rgba col = editor_st.text.nonprint.color;
+    float width = editor_st.text.nonprint.width;
     for (size_t i = 0; i < 4; ++i)
         editor_curve_draw_dashed(rc->layers.ov, c[i], c[(i + 1U) % 4U], col, width, rc->ppc);
 }
@@ -263,8 +264,8 @@ void editor_render_text_one(
 
     if (rc->draw_overlays && txt->id != map_id_nil && session_is_selected(txt->id)) {
         render_rect(rc->layers.ov, box_dst, (struct render_rect_opts) {
-            .stroke = editor_st.portal.sel.color,
-            .stroke_width = editor_st.portal.sel.width,
+            .stroke = editor_st.select.outline.color,
+            .stroke_width = editor_st.select.outline.width,
             .angle = (float) txt->angle,
         });
     }
@@ -458,17 +459,18 @@ static void editor_bundle_render_items(
 void editor_draw_object_preview(render_layer base, const struct map_object *obj)
 {
     if (!obj || !map_object_valid(obj)) return;
+    const typeof(editor_st.object.preview) *ps = &editor_st.object.preview;
     struct editor_render_ctx rc = editor_preview_render_ctx(base);
     struct map_object ghost = *obj;
     ghost.id = map_id_nil;
-    ghost.tint.a = editor_scale_alpha(ghost.tint.a, 180);
+    ghost.tint.a = editor_scale_alpha(ghost.tint.a, ps->alpha);
     editor_render_object_one(&rc, &ghost, false);
 
     struct rect obb = editor_ctx_quad_rect(
             &rc, obj->pos, map_object_width(obj), map_object_height(obj));
     render_rect(base + 1, obb, (struct render_rect_opts) {
-        .stroke = editor_st.curve.line.preview.color,
-        .stroke_width = editor_st.curve.line.preview.width,
+        .stroke = ps->outline.color,
+        .stroke_width = ps->outline.width,
         .angle = (float) obj->angle,
     });
 }
@@ -480,16 +482,17 @@ void editor_draw_bundle_preview(
     if (!bundle || !map_bundle_valid(bundle) || !pt_finite(opts.pos) || !isfinite(opts.angle))
         return;
 
+    const typeof(editor_st.object.preview) *ps = &editor_st.object.preview;
     struct editor_render_ctx rc = editor_preview_render_ctx(base);
-    editor_bundle_render_items(&rc, bundle, opts, 180);
+    editor_bundle_render_items(&rc, bundle, opts, ps->alpha);
 
     double scale = (opts.scale == 0.0) ? 1.0 : opts.scale;
     double bw = fmax(bundle->dim.w * scale, 0.25);
     double bh = fmax(bundle->dim.h * scale, 0.25);
     struct rect obb = editor_ctx_quad_rect(&rc, opts.pos, bw, bh);
     render_rect(base + 1, obb, (struct render_rect_opts) {
-        .stroke = editor_st.curve.line.preview.color,
-        .stroke_width = editor_st.curve.line.preview.width,
+        .stroke = ps->outline.color,
+        .stroke_width = ps->outline.width,
         .angle = (float) opts.angle,
     });
 }

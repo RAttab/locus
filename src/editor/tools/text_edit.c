@@ -551,7 +551,7 @@ static void text_edit_render_selection(
                     editor_clamp_screen_px(c.y - 0.5 * (double) h_px),
                     w_px, h_px);
             render_rect(layer, r, (struct render_rect_opts) {
-                .fill = ui_st.input.base.select,
+                .fill = editor_st.text.select,
                 .angle = (float) angle,
             });
         }
@@ -566,7 +566,7 @@ static void text_edit_render_caret(
         struct pt sp, struct str s, size_t caret,
         enum font_align align, double ca, double sa, sys_ts blink_t0)
 {
-    sys_ts blink = ui_st.input.base.carret.blink;
+    sys_ts blink = editor_st.text.blink;
     if (blink > 0) {
         sys_ts now = sys_now();
         sys_ts dt = (now >= blink_t0) ? (now - blink_t0) : 0;
@@ -586,8 +586,8 @@ static void text_edit_render_caret(
         make_pos(editor_clamp_screen_px(p_top.x), editor_clamp_screen_px(p_top.y)),
         make_pos(editor_clamp_screen_px(p_bot.x), editor_clamp_screen_px(p_bot.y)),
     }, (struct render_line_opts) {
-        .a_fg = ui_st.input.base.carret.fg,
-        .width = editor_stroke_base,
+        .a_fg = editor_st.text.caret.color,
+        .width = editor_st.text.caret.width,
         .cap = render_cap_butt,
     });
 }
@@ -640,8 +640,8 @@ void editor_text_edit_render(render_layer base, struct rect area)
     text_edit_render_selection(base + 1, spec, box_px, sp, s, lo, hi, align, txt->angle, ca, sa);
 
     render_rect(base + 1, edit_dst, (struct render_rect_opts) {
-        .stroke = ui_st.accent.border,
-        .stroke_width = editor_stroke_base,
+        .stroke = editor_st.text.edit_frame.color,
+        .stroke_width = editor_st.text.edit_frame.width,
         .angle = (float) txt->angle,
     });
 

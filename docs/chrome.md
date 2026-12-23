@@ -57,7 +57,7 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
 | Group | Item | Key | Action |
 | :--- | :--- | :--- | :--- |
 | **App** | **Locus Menu (`≡`)** | — | Dropdown: New (`Ctrl+N`), Open (`Ctrl+O`), Save (`Ctrl+S`), Save As (`Ctrl+Shift+S`), Export (`Ctrl+E`), Preferences & Presets, Shortcuts (`?`), Quit. |
-| **Tools** | **Select / Edit** | `V` | Pinned Selection Filters (Kind + Layer scope), searchable `Items` tree (`Areas` top group + Layer hierarchy, `16×16` thumbs, Layer bulk-select) & `Inspector` (reusing active entity tool controls, including in-place Area boolean reshaping), canvas pick/marquee/move/portal-slide, and double-click curve edit (`Area`, `Wall`, `Path`). |
+| **Tools** | **Select / Edit** | `V` | Collapsible Selection Filters (Kind + Layer scope), searchable `Items` tree (`Areas` & `Groups` top groups + Layer hierarchy, `16×16` thumbs, Layer bulk-select, cross-layer/Z-order drag-and-drop) & `Inspector` (reusing active entity tool controls, including in-place Area boolean reshaping), canvas pick/marquee/move/portal-slide, and double-click curve/text/group edit. |
 | | **Area** | `A` | Abstract multi-ring shape creation (`R` Rect, `E` Ellipse, `C` Curve/Poly, `F` Freehand), booleans (`1`–`4`, auto-switching to `Union` after creating an Area, `Alt+Drag` Subtract), curve editing, and live extrusions/scatters (`[All \| Pick]` ring/island targeting). |
 | | **Terrain Brush** | `B` | Stacked per-layer `R8` soft-mask floor brush (`floor` assets). |
 | | **Path** | `P` | Direct textured polyline/curve paths (`path` assets). |
@@ -120,10 +120,10 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
     badge (`[1]`–`[9]`, `[0]`), shadow height readout (`1.0`, `∞`, omitted when
     `0.0`), visibility eye, lock toggle, and print/export toggle.
 - **Select (`V`) — Selection Filters & `Items | Inspector` tabs**:
-  - **Pinned Selection Filters (top)**: 7 kind icon toggles (`Path`, `Wall`,
-    `Portal`, `Area`, `Object`, `Group`, `Text`, with `Alt+Click` to solo) and
-    `Layer` scope dropdown governing both canvas picking/marquee and the
-    `Items` tree.
+  - **Collapsible Selection Filters (top)**: `Filters` section with 7 kind icon
+    toggles (`Path`, `Wall`, `Portal`, `Area`, `Object`, `Group`, `Text`, with
+    `Alt+Click` to solo), `Reset` button, and `Layer` scope dropdown governing
+    both canvas picking/marquee and the `Items` tree.
   - **`Items` tab**: Searchable `Areas` top group (Area → Extrusions → nested
     hosted Portals) and `Groups` top group (hierarchical Group → nested
     Group/members with compact layer tags) plus Layer → Entity (+ nested hosted
@@ -131,8 +131,8 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
     `Ctrl`/`Shift` multi-select, double-click to inspect & center, and clicking
     a Layer/`Areas`/`Groups` header row to bulk-select matching unlocked items.
   - **`Inspector` tab**: Shared header strip (summary, Layer move, Z-order
-    `Back`/`Backward`/`Forward`/`Front`, Delete, clickable kind chips on mixed
-    selection), `Group` inspector (`Name`, member summary, `Ungroup`, and
+    `Order` icon row `stack_{back,backward,forward,front}`, Delete, clickable
+    kind chips on mixed selection), `Group` inspector (`Name`, member summary, `Ungroup`, and
     `Save as Prefab...` modal), plus zero-duplication reuse of the matching
     tool's controls (`Area`, `Path`, `Wall`, `Portal`, `Object`, `Text`,
     including warm-amber live audition asset swapping) for single and
