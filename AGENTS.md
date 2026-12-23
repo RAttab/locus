@@ -183,6 +183,14 @@ make clean                  # Wipe and recreate build/
 - **Documentation & backlog**: Load [`sync-docs`](.agents/skills/sync-docs/SKILL.md)
   for doc/skill sync and [`backlog`](.agents/skills/backlog/SKILL.md) for adding
   or promoting TODOs and IDEAs.
+- **Retrospective & `/learn` escalation**: Whenever `/learn` runs (especially
+  before merging a stage), classify every reusable correction into the highest
+  practical enforcement layer in order: (1) low-noise mechanical rule in
+  [`scripts/check-style.py`](scripts/check-style.py), (2) reusable test/smoke
+  invariant in `test/` + [`new-test`](.agents/skills/new-test/SKILL.md) /
+  [`new-view`](.agents/skills/new-view/SKILL.md), (3) narrow skill or guide
+  ([`docs/style.md`](docs/style.md), [`docs/visual.md`](docs/visual.md),
+  `.agents/skills/*`), and (4) `AGENTS.md` only for universal guardrails.
 
 ## Engineering Posture
 
@@ -207,9 +215,10 @@ make clean                  # Wipe and recreate build/
   early returns, widened tolerances, or suppressed warnings; assert internal
   invariants loudly and verify production code before loosening a test.
 - **Pause on real ambiguity or failed loops**: Ask before coding when an
-  ambiguity materially changes architecture or public APIs; if two debugging
-  attempts fail to cleanly resolve a bug, stop patching and re-derive from
-  first principles.
+  ambiguity materially changes architecture, public APIs, or UI workflows
+  (restate intent in your own words and sketch a quick HTML/SVG mock before
+  reworking a panel or mode switch); if two debugging attempts fail to cleanly
+  resolve a bug, stop patching and re-derive from first principles.
 - **Surgical cleanup of `debug/` artifacts**: When cleaning up `debug/`
   screenshots or `F12` dumps after investigating an issue, delete only the exact
   filenames you actually inspected and processed—never wildcard-wipe `debug/*`.

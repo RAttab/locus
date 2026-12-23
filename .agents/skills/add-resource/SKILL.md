@@ -58,6 +58,11 @@ Bake runtime assets under `res/` into `.rodata` via C23 `#embed` (`--embed-dir=.
 ### Option C: Add or Update a UI Icon (`res/icons/`)
 
 1. Edit [`res/icons/manifest.toml`](../../../res/icons/manifest.toml) under `[icons]`:
+   - **Prefer upstream Tabler icons over custom SVGs**: always search
+     `res/icons/upstream/tabler/icons/outline/` first to keep stroke weight and
+     visual language consistent. Reserve `res/icons/custom/` for brand emblems
+     or Locus-specific glyphs with no Tabler equivalent (e.g., mouse/keycap
+     diagrams).
    - Upstream Tabler icon (auto-pairs `outline/` + `filled/` when Tabler ships a filled glyph):
      ```toml
      my_tool = "tabler:outline/<tabler-name>"

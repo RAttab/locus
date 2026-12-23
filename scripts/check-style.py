@@ -21,10 +21,12 @@ Hard rules (--hard):
 Structural rules (default / --changed):
   struct_grouping   flat prefixed/suffixed fields that belong in nested anonymous structs
   out_params        *out* params must be last; < 3 separate *out* params
+  header_size       non-X-macro header exceeds 400 lines (split by subsystem)
 
 Opt-out comments:
   // style: flat         allow flat fields inside a struct scope
   // style: scene-color  allow canvas/artwork RGBA literal in chrome/panels/editor
+  // style: large-header allow header exceeding 400 lines
   // style: ignore       suppress a specific line finding
 """
 
@@ -48,7 +50,7 @@ TOKEN_RULES = frozenset({
     "editor_style",
 })
 HARD_RULES = TEXT_RULES | TOKEN_RULES
-STRUCTURAL_RULES = frozenset({"struct_grouping", "out_params"})
+STRUCTURAL_RULES = frozenset({"struct_grouping", "out_params", "header_size"})
 ALL_RULES = HARD_RULES | STRUCTURAL_RULES
 
 # Third-party trees and generated tables excluded entirely by should_skip().
@@ -91,6 +93,9 @@ EDITOR_STYLE_TIER_PREFIXES = ("editor_wash_", "editor_alpha_", "editor_stroke_")
 
 # Parameter type names identifying canvas rendering functions in src/editor/ (editor_style).
 EDITOR_CANVAS_RENDER_TYPES = frozenset({"render_layer", "editor_render_ctx"})
+
+# Maximum line count for non-X-macro headers before flagging a subsystem split (header_size).
+HEADER_MAX_LINES = 400
 
 # Pure white/black RGB triples permitted in UI make_rgba() calls for alpha tints
 # and dark overlays (no_chrome_rgb).
@@ -341,6 +346,22 @@ def split_top_level(toks: list[Tok]) -> list[list[Tok]]:
 # -----------------------------------------------------------------------------
 # line & header checks
 # -----------------------------------------------------------------------------
+
+
+def check_header_size(ctx: FileCtx, src: str) -> None:
+    """Flag oversized non-X-macro headers (> HEADER_MAX_LINES) that should split by subsystem."""
+    if not ctx.rel.endswith(".h") or ctx.rel in X_HEADERS:
+        return
+    line_count = len(src.splitlines())
+    if line_count <= HEADER_MAX_LINES:
+        return
+    if any("large-header" in ctx.tags.get(ln, ()) for ln in range(1, 11)):
+        return
+    ctx.emit(
+        1, "header_size",
+        f"header has {line_count} lines (limit {HEADER_MAX_LINES}; split by subsystem or add '// style: large-header')",
+        tag="large-header",
+    )
 
 
 def check_text_rules(ctx: FileCtx, src: str) -> None:
@@ -903,6 +924,8 @@ def check_file(rel: str, rules: frozenset[str]) -> list[Finding]:
         check_structs(ctx, toks)
     if "out_params" in rules:
         check_out_params(ctx, toks)
+    if "header_size" in rules:
+        check_header_size(ctx, src)
 
     return [f for f in ctx.findings if f.rule in rules]
 

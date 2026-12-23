@@ -70,6 +70,10 @@ git reset master
 
 ### 6. Restore Atomic Commits & Merge (`--no-ff`)
 After human approval:
+0. *(When human review surfaced non-trivial corrections or friction)*: Offer or
+   run `/learn` following the escalation ladder in `AGENTS.md`
+   (`scripts/check-style.py` → reusable tests → skills/docs → `AGENTS.md`) so
+   fixes harden future stages before merging.
 1. Clean any stray `core`, `core.*`, and `vgcore.*`, inspect `git status -s -u` first, and stage only stage-owned paths (never blindly `git add -A` over untracked user-local files such as `docs/vision.md` or editor lock/autosave files `.#*` / `#*#` / `*~`). Then inspect `git diff --cached <stage>-draft` so new stage files are tracked and manual editor tweaks made during review are never clobbered:
    - **If diff is empty**: restore the atomic commits cleanly via `git reset --hard <stage>-draft`.
    - **If user (or post-gate edits) changed files**: fold that diff into the corresponding atomic commit(s) on `<stage>-draft` (or append a clean `<Stage>: ...` commit if distinct), point `<stage>` to the updated tip, and re-run verification (`make TEST="<mods>" check` for localized edits, or full `make check` for cross-cutting edits).

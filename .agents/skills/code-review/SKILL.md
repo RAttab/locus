@@ -111,6 +111,7 @@ Runs in parallel during pre-gate review (and can also be invoked standalone on d
   - Flag functions `> ~60` lines or control-flow nesting `> 3` levels **only** when extraction or early returns measurably simplify control flow without adding parameter-passing ceremony (e.g., passing 4+ pointers or inventing a single-use context struct). Exempt flat `switch` dispatch tables, declarative config/UI builders, and linear init/teardown sequences unless they have deep nesting or repeated blocks.
   - Flag numbered step comments (`// 1.`, `// 2.`) or repeated inline idioms only when they map to cohesive named `static` helpers with narrow signatures.
   - Flag single `.c` files `> ~700` lines only when they split into distinct cohesive phases with narrow seams (few cross-file forward declarations), not solely for nudging past the line threshold.
+  - Flag bloated multi-line `case` blocks inside large `switch` dispatchers and multi-step math/branch blocks inlined inside GLSL `main()` when extracting a named helper keeps the dispatcher/entry point flat and scannable.
 
 ### 2. File Organization & Symbol Placement
 - Audit every split component (`<stem>.c` + `<stem>_<part>.c`) in the unity TU to verify types, helpers, and public entry points live in the file that logically owns them rather than wherever `#include` order happened to expose them:

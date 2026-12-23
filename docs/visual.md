@@ -244,6 +244,15 @@ module-private `editor_st` singleton ([`src/editor/style.h`](../src/editor/style
   than 3–4 compact buttons/chips in one narrow drawer row (`<= 280px`), and use
   pills/badges only for genuine active state (e.g. `Current`, `Active: <Layer>`,
   colorable icon) rather than static decoration.
+- **Mode switches vs. tabs**: Use a recessed segmented toggle bar (`ui_row` in
+  `bg.well` + `border.base` containing `ui_btn_toolbar` toggles) for mutually
+  exclusive tool modes (e.g., `Single` | `Variation`)—never `ui_tabs` for mode
+  switches, and keep advanced modes opt-in so the common single-item workflow
+  stays uncluttered.
+- **Single-line icon filter/action bars**: Keep related compact icon toggles
+  (`Select` kind filters, `Assets` kind filters, `Order` stack buttons) on a
+  single row (`ui_icon_md` = `16px` for `ui_btn_toolbar` icons so glyphs sample
+  1:1) with a `ui_rule()` separating header filter blocks from `ui_tabs` below.
 
 ## Text Integrity, Contrast & Truncation
 

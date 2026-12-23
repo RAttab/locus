@@ -107,6 +107,7 @@ And add `panels_example_init` to `panels_register()` in `src/panels.c`.
   - Visibility transitions (`chrome_show`, `chrome_show_slot`, `chrome_hide`, `chrome_toggle`, `chrome_reset`, and slot eviction if dockable).
   - `chrome_elem_rect()` and `chrome_elem_pos()` after `engine_step()` (non-empty laid-out bounds inside `panel`, `rect_nil()` / `false` when hidden or unknown).
   - Widget interaction via `chrome_script_run_mem()` (`(click left (pos <view>.<elem>))`).
+  - Register any new drawer, modal, or editor tool view in the Tab-cycling smoke tests (`drawers_tab_cycle_smoke` in `test/panels/drawers_test.c` or `editor_tab_cycle_smoke` in `test/editor/select_objects_test.c`) to verify forward `Tab`, reverse `Shift+Tab`, focus containment, and dynamic show/hide transitions.
 - Update the Files table and view inventory in `src/panels.md` (or `src/chrome.md`).
 
 ## Verification
