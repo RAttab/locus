@@ -18,6 +18,7 @@ static bool map_is_entity_kind(enum map_kind kind)
     return kind == map_kind_path || kind == map_kind_wall ||
         kind == map_kind_portal || kind == map_kind_object ||
         kind == map_kind_group || kind == map_kind_text ||
+        kind == map_kind_light ||
         kind == map_kind_area || kind == map_kind_area_op;
 }
 
@@ -35,9 +36,11 @@ static bool map_set_area_op_layer(struct map *m, map_id op_id, map_id new_layer_
 
 static bool map_del_object_entity(struct map *m, map_id id);
 static bool map_del_text_entity(struct map *m, map_id id);
+static bool map_del_light_entity(struct map *m, map_id id);
 static bool map_del_group_entity(struct map *m, map_id id);
 static bool map_sync_object_spatial(struct map *m, map_id id);
 static bool map_sync_text_spatial(struct map *m, map_id id);
+static bool map_sync_light_spatial(struct map *m, map_id id);
 static bool map_sync_group_spatial(struct map *m, map_id id);
 static void map_sync_group_chain_spatial(struct map *m, map_id group_id);
 static bool map_set_object_layer(struct map *m, map_id id, map_id new_layer_id);
@@ -103,6 +106,8 @@ static void map_reindex_entities(struct map *m, size_t lvl_ix)
         map_index_put(m, lvl->objects.v[i].id, map_pack_entity_ix(lvl_ix, i));
     for (size_t i = 0; i < lvl->texts.len; ++i)
         map_index_put(m, lvl->texts.v[i].id, map_pack_entity_ix(lvl_ix, i));
+    for (size_t i = 0; i < lvl->lights.len; ++i)
+        map_index_put(m, lvl->lights.v[i].id, map_pack_entity_ix(lvl_ix, i));
     for (size_t i = 0; i < lvl->groups.len; ++i)
         map_index_put(m, lvl->groups.v[i].id, map_pack_entity_ix(lvl_ix, i));
     for (size_t i = 0; i < lvl->areas.len; ++i) {
@@ -125,6 +130,8 @@ static void map_unindex_entities(struct map *m, const struct map_level *lvl)
         (void) htable_del(&m->id_index, lvl->objects.v[i].id);
     for (size_t i = 0; i < lvl->texts.len; ++i)
         (void) htable_del(&m->id_index, lvl->texts.v[i].id);
+    for (size_t i = 0; i < lvl->lights.len; ++i)
+        (void) htable_del(&m->id_index, lvl->lights.v[i].id);
     for (size_t i = 0; i < lvl->groups.len; ++i)
         (void) htable_del(&m->id_index, lvl->groups.v[i].id);
     for (size_t i = 0; i < lvl->areas.len; ++i) {
@@ -390,6 +397,10 @@ const struct map_asset_ref *map_entity_asset_c(const struct map *m, map_id id)
         const struct map_object *obj = map_object_get_c(m, id);
         return obj ? &obj->asset : nullptr;
     }
+    case map_kind_light: {
+        const struct map_light *l = map_light_get_c(m, id);
+        return l ? &l->cookie : nullptr;
+    }
     case map_kind_area_op: {
         const struct map_area_op *op = map_area_op_get_c(m, id, nullptr);
         if (!op) return nullptr;
@@ -645,6 +656,7 @@ bool map_del_entity(struct map *m, map_id id)
     if (kind == map_kind_area_op) return map_del_area_op(m, id);
     if (kind == map_kind_object) return map_del_object_entity(m, id);
     if (kind == map_kind_text) return map_del_text_entity(m, id);
+    if (kind == map_kind_light) return map_del_light_entity(m, id);
     if (kind == map_kind_group) return map_del_group_entity(m, id);
 
     size_t lvl_ix = 0, ent_ix = 0;
@@ -745,6 +757,7 @@ bool map_entity_sync_spatial(struct map *m, map_id id)
     if (kind == map_kind_area_op) return map_sync_area_op_spatial(m, id);
     if (kind == map_kind_object) return map_sync_object_spatial(m, id);
     if (kind == map_kind_text) return map_sync_text_spatial(m, id);
+    if (kind == map_kind_light) return map_sync_light_spatial(m, id);
     if (kind == map_kind_group) return map_sync_group_spatial(m, id);
 
     size_t lvl_ix = 0, ent_ix = 0;
@@ -795,7 +808,8 @@ bool map_entity_set_layer(struct map *m, map_id id, map_id new_layer_id)
 {
     assert(m);
     enum map_kind kind = map_id_kind(id);
-    if (!map_is_entity_kind(kind) || kind == map_kind_area || kind == map_kind_group)
+    if (!map_is_entity_kind(kind) || kind == map_kind_area ||
+        kind == map_kind_group || kind == map_kind_light)
         return false;
     if (kind == map_kind_area_op) return map_set_area_op_layer(m, id, new_layer_id);
     if (kind == map_kind_object) return map_set_object_layer(m, id, new_layer_id);

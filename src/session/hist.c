@@ -75,6 +75,7 @@ static constexpr uint32_t session_hist_nav_topics =
     | session_topic_levels
     | session_topic_layers
     | session_topic_entities
+    | session_topic_lights
     | session_topic_history;
 
 void session_undo(void)

@@ -265,6 +265,12 @@ static bool session_move_item_apply(
         t->pos = use_next ? it->next.pos : it->prev.pos;
         return true;
     }
+    if (kind == map_kind_light) {
+        struct map_light *l = map_light_get(m, it->id);
+        if (!l) return false;
+        l->pos = use_next ? it->next.pos : it->prev.pos;
+        return true;
+    }
 
     struct map_portal *ptl = map_portal_get(m, it->id);
     if (!ptl) return false;
@@ -317,7 +323,9 @@ static bool session_hist_move_ents_coalesce(void *prev_raw, void *next_raw)
     }
     for (size_t i = 0; i < p->items.len; ++i) {
         enum map_kind kind = map_id_kind(p->items.v[i].id);
-        if (kind == map_kind_portal || kind == map_kind_object || kind == map_kind_text) {
+        if (kind == map_kind_portal || kind == map_kind_object ||
+            kind == map_kind_text || kind == map_kind_light)
+        {
             p->items.v[i].next.pos = n->items.v[i].next.pos;
         }
         else if (kind == map_kind_area) {
@@ -343,7 +351,9 @@ static void session_hist_move_ents_free(void *raw)
             session_move_area_free(&c->items.v[i].prev.area);
             session_move_area_free(&c->items.v[i].next.area);
         }
-        else if (kind != map_kind_portal && kind != map_kind_object && kind != map_kind_text) {
+        else if (kind != map_kind_portal && kind != map_kind_object &&
+                 kind != map_kind_text && kind != map_kind_light)
+        {
             map_curve_free(&c->items.v[i].prev.curve);
             map_curve_free(&c->items.v[i].next.curve);
         }
@@ -447,6 +457,20 @@ static bool session_move_collect_leaf(
         return true;
     }
 
+    if (kind == map_kind_light) {
+        const struct map_light *l = map_light_get_c(sess.map, id);
+        if (!l) return true;
+        struct pt next_pos = pt_add(l->pos, make_pt(dx, dy));
+        struct map_light probe = *l;
+        probe.pos = next_pos;
+        if (!pt_finite(next_pos) || !bbox_valid(map_light_bounds(&probe)))
+            return false;
+        arr_push(&c->items, ((struct session_move_item) {
+            .id = id, .prev.pos = l->pos, .next.pos = next_pos,
+        }));
+        return true;
+    }
+
     const struct map_curve *cur = map_entity_curve_c(sess.map, id);
     struct map_curve shifted = map_curve_clone(cur);
     if (!map_curve_shift(&shifted, dx, dy) ||
@@ -495,11 +519,24 @@ bool session_move_entities(
         return saw_valid;
     }
 
+    bool moved_non_light = false;
+    bool moved_light = false;
+    for (size_t i = 0; i < c->items.len; ++i) {
+        if (map_id_kind(c->items.v[i].id) == map_kind_light)
+            moved_light = true;
+        else
+            moved_non_light = true;
+    }
+
+    uint32_t topics = session_topic_history;
+    if (moved_non_light) topics |= session_topic_entities;
+    if (moved_light) topics |= session_topic_lights;
+
     struct str lbl = c->items.len == 1 ? str_lit("Move Entity") : str_lit("Move Entities");
     return session_push_hist(
             &session_hist_move_ents_ops, c, lbl, coalesce_key,
             sizeof(*c) + c->items.len * sizeof(*c->items.v),
-            session_topic_entities | session_topic_history, true);
+            topics, true);
 }
 
 
@@ -576,7 +613,8 @@ static bool session_push_entities_layer(
         saw_valid = true;
         if (!htable_put(&seen, id, 1).ok) continue;
 
-        if (kind == map_kind_area || kind == map_kind_group) continue;
+        if (kind == map_kind_area || kind == map_kind_group || kind == map_kind_light)
+            continue;
         if (kind == map_kind_portal) {
             const struct map_portal *ptl = map_portal_get_c(sess.map, id);
             if (!ptl || ptl->host.id != map_id_nil) continue;
@@ -654,6 +692,7 @@ struct session_hist_del_ents
     map_portal_arr portals;
     map_object_arr objects;
     map_text_arr texts;
+    map_light_arr lights;
     map_area_arr areas;
     session_area_op_snap_arr ops;
     session_del_group_arr groups;
@@ -705,6 +744,9 @@ static bool session_hist_del_ents_apply(void *raw, void *doc)
     for (size_t i = 0; i < c->texts.len; ++i) {
         if (!map_del_entity(m, c->texts.v[i].id)) return false;
     }
+    for (size_t i = 0; i < c->lights.len; ++i) {
+        if (!map_del_entity(m, c->lights.v[i].id)) return false;
+    }
     for (size_t i = c->groups.len; i > 0; --i) {
         if (!map_del_entity(m, c->groups.v[i - 1].group.id)) return false;
     }
@@ -727,7 +769,7 @@ static bool session_hist_del_ents_revert(void *raw, void *doc)
     struct session_hist_del_ents *c = raw;
     struct map *m = doc;
     size_t n_pruned = 0, n_groups = 0;
-    size_t n_paths = 0, n_walls = 0, n_objs = 0, n_texts = 0;
+    size_t n_paths = 0, n_walls = 0, n_objs = 0, n_texts = 0, n_lights = 0;
     size_t n_areas = 0, n_ops = 0, n_portals = 0;
 
     for (; n_pruned < c->pruned_groups.len; ++n_pruned) {
@@ -752,6 +794,9 @@ static bool session_hist_del_ents_revert(void *raw, void *doc)
     for (; n_texts < c->texts.len; ++n_texts) {
         if (!map_restore_text(m, &c->texts.v[n_texts])) goto fail;
     }
+    for (; n_lights < c->lights.len; ++n_lights) {
+        if (!map_restore_light(m, c->level_id, &c->lights.v[n_lights])) goto fail;
+    }
     for (; n_areas < c->areas.len; ++n_areas) {
         if (!map_restore_area(m, c->level_id, &c->areas.v[n_areas])) goto fail;
     }
@@ -772,6 +817,7 @@ fail:
     for (size_t i = n_portals; i > 0; --i) (void) map_del_entity(m, c->portals.v[i - 1].id);
     for (size_t i = n_ops; i > 0; --i) (void) map_del_entity(m, c->ops.v[i - 1].op.id);
     for (size_t i = n_areas; i > 0; --i) (void) map_del_entity(m, c->areas.v[i - 1].id);
+    for (size_t i = n_lights; i > 0; --i) (void) map_del_entity(m, c->lights.v[i - 1].id);
     for (size_t i = n_texts; i > 0; --i) (void) map_del_entity(m, c->texts.v[i - 1].id);
     for (size_t i = n_objs; i > 0; --i) (void) map_del_entity(m, c->objects.v[i - 1].id);
     for (size_t i = n_walls; i > 0; --i) (void) map_del_entity(m, c->walls.v[i - 1].id);
@@ -793,6 +839,7 @@ static void session_hist_del_ents_free(void *raw)
     for (size_t i = 0; i < c->portals.len; ++i) map_portal_free(&c->portals.v[i]);
     for (size_t i = 0; i < c->objects.len; ++i) map_object_free(&c->objects.v[i]);
     for (size_t i = 0; i < c->texts.len; ++i) map_text_free(&c->texts.v[i]);
+    for (size_t i = 0; i < c->lights.len; ++i) map_light_free(&c->lights.v[i]);
     for (size_t i = 0; i < c->areas.len; ++i) map_area_free(&c->areas.v[i]);
     for (size_t i = 0; i < c->ops.len; ++i) map_area_op_free(&c->ops.v[i].op);
     for (size_t i = 0; i < c->groups.len; ++i) map_group_free(&c->groups.v[i].group);
@@ -803,6 +850,7 @@ static void session_hist_del_ents_free(void *raw)
     arr_free(&c->portals);
     arr_free(&c->objects);
     arr_free(&c->texts);
+    arr_free(&c->lights);
     arr_free(&c->areas);
     arr_free(&c->ops);
     arr_free(&c->groups);
@@ -847,6 +895,9 @@ static bool session_del_collect_one(
     }
     else if (kind == map_kind_text) {
         arr_push(&c->texts, map_text_clone(map_text_get_c(sess.map, id)));
+    }
+    else if (kind == map_kind_light) {
+        arr_push(&c->lights, map_light_clone(map_light_get_c(sess.map, id)));
     }
     else if (kind == map_kind_area) {
         arr_push(&c->areas, map_area_clone(map_area_get_c(sess.map, id)));
@@ -951,11 +1002,15 @@ bool session_del_entities(const map_id *ids, size_t len)
     session_del_collect_pruned_groups(c, &seen);
 
     size_t total = c->paths.len + c->walls.len + c->portals.len
-        + c->objects.len + c->texts.len + c->areas.len + c->ops.len + c->groups.len;
+        + c->objects.len + c->texts.len + c->lights.len
+        + c->areas.len + c->ops.len + c->groups.len;
     if (!total) {
         session_hist_del_ents_free(c);
         return false;
     }
+
+    uint32_t topics = session_topic_entities | session_topic_history;
+    if (c->lights.len > 0) topics |= session_topic_lights;
 
     struct str lbl = total == 1 ? str_lit("Delete Entity") : str_lit("Delete Entities");
     return session_push_hist(
@@ -965,9 +1020,10 @@ bool session_del_entities(const map_id *ids, size_t len)
                 + c->portals.len * sizeof(*c->portals.v)
                 + c->objects.len * sizeof(*c->objects.v)
                 + c->texts.len * sizeof(*c->texts.v)
+                + c->lights.len * sizeof(*c->lights.v)
                 + c->areas.len * sizeof(*c->areas.v)
                 + c->ops.len * sizeof(*c->ops.v)
                 + c->groups.len * sizeof(*c->groups.v)
                 + c->pruned_groups.len * sizeof(*c->pruned_groups.v),
-            session_topic_entities | session_topic_history, true);
+            topics, true);
 }

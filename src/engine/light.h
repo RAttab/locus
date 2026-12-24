@@ -14,33 +14,44 @@ struct render_light;
 
 struct render_light_opts
 {
-    struct dim viewport;      // Output physical pixel dimensions (> 0)
-    struct rect world_area;   // Visible camera world rect [x0, x1] x [y0, y1]
-    float scale;              // 0 -> 1.0f (e.g. 1.0f crisp, 0.5f fast, 0.25f software GL)
-    float overscan;           // World-space margin M_pad around world_area for off-screen props
-    float alpha_cut;          // 0 -> 0.2f silhouette alpha cutoff
-    bool disable_obj_shadows; // Quality knob: skip Pass 1 height-buffer raymarching
-    bool disable_contact_ao;  // Quality knob: skip Pass 2 contact AO (clear to ambient)
-    bool hard_wall_shadows;   // Quality knob: single-ray wall check instead of 64-bit penumbra
-    uint16_t max_march_steps; // 0 -> 32 (caps mip-accelerated raymarch iterations)
+    struct dim viewport;          // Output physical pixel dimensions (> 0)
+    struct render_proj world_area; // Visible camera world rect [x0, y0, w, h]
+    float scale;                  // 0 -> 1.0f (e.g. 1.0f crisp, 0.5f fast, 0.25f software GL)
+    float overscan;               // World-space margin M_pad around world_area for off-screen props
+    float alpha_cut;              // 0 -> 0.2f silhouette alpha cutoff (applied during Pass 1 obj_* stamping)
+    bool disable_obj_shadows;     // Quality knob: skip Pass 1 height-buffer raymarching
+    bool disable_contact_ao;      // Quality knob: skip Pass 2 contact AO (clear to ambient)
+    bool hard_wall_shadows;       // Quality knob: single-ray wall check instead of 32-column penumbra
+    bool crisp_obj_alpha;         // Quality knob: smoothstep-ramp blurred sprite alpha to solid (Pass 1 stamp time)
+    bool soft_obj_shadows;        // Quality knob: 5-ray IGN-jittered horizontal object penumbra
+    bool denoise_shadows;         // Quality knob: 2-pass joint bilateral blur on HDR lightmap
+    uint16_t max_march_steps;     // 0 -> 64 (caps mip-accelerated raymarch iterations)
 };
 
-struct render_light_env
+struct render_light_amb
+{
+    struct rgba color;
+    float intensity;
+};
+
+struct render_light_env // style: flat
 {
     struct
     {
-        struct rgba out; // Linearized outdoor ambient (used everywhere if roof_mask == nullptr)
-        struct rgba in;  // Linearized indoor ambient (where roof_mask == 1)
-        float intensity; // 0 -> 1.0f
+        struct render_light_amb out; // Linearized outdoor ambient (used everywhere if roof_mask == nullptr)
+        struct render_light_amb in;  // Linearized indoor ambient (where roof_mask == 1)
     } ambient;
 
     const struct render_target *roof_mask; // Optional R8 target: 0 = outdoors, 1 = indoors
+    struct render_proj roof_area;          // World rect for roof_mask (nil -> render_target_area)
+    float roof_height;                     // > 0 (clamped <= 65000): casts roof-plane sun shadow at z = roof_height (0 = mask-only)
 
     struct
     {
         bool on;
         struct rgba color;
-        float intensity;
+        float intensity;      // Radiance multiplier (>= 0; 0 = off)
+        float indoor_atten;   // [0..1] indoor attenuation under roof_mask (0 = full pass-through, 1 = blocked)
         float azimuth;        // Radians in Y-down XY plane (direction sunlight travels)
         float elevation;      // Radians in (0, pi/2] above floor
         float angular_radius; // Radians (0 -> crisp sun; ~0.02..0.07 soft outdoor shadows)
@@ -48,8 +59,8 @@ struct render_light_env
 
     struct
     {
-        float radius;   // World-space contact AO reach R_ao (0 -> 16.0f)
-        float strength; // Max ambient darkening k_ao in [0, 1] (0 -> 0.45f)
+        float radius;   // World-space contact AO reach R_ao in [0, 65000] (0 = off)
+        float strength; // Max ambient darkening k_ao in [0, 1] (0 = off)
     } ao;
 };
 
@@ -60,6 +71,13 @@ struct render_light_wall
     struct rgba tint;  // RGB transmission color T_glass (default black = solid opaque)
     float opacity;     // <= 0 -> 1.0f (alpha_w; < 1 for foliage/translucent barriers)
     float bleed;       // Per-wall light-bleed bias b_wall in world units
+};
+
+enum render_light_band_scope : uint8_t
+{
+    render_light_bands_all     = 0,
+    render_light_bands_indoors = 1,
+    render_light_bands_lights  = 2,
 };
 
 struct render_light_src
@@ -75,12 +93,20 @@ struct render_light_src
     float cone_soft;          // Angular edge feather gamma_soft (radians)
     struct rgba center, edge; // Center & bright-rim colors (nil edge -> matches center)
     float intensity;          // Radiance multiplier (0 -> 1.0f)
+    uint8_t style_bands;      // 0 = off, 2..6 = per-light stylized light bands
+    float band_soft;          // [0..1] transition softness between bands
+    struct { uint32_t tex; struct uv uv; } cookie; // Optional RGB cookie texture (0 = none)
 };
 
-struct render_light_composite_opts
+struct render_light_composite_opts // style: flat
 {
-    float exposure;      // 0 -> 1.0f
-    float shoulder_knee; // 0 -> 0.80f (1.0f = raw clamp / exact identity on [0, 1])
+    float exposure;                      // 0 -> 1.0f
+    float shoulder_knee;                 // 0 -> 0.80f (1.0f = raw clamp / exact identity on [0, 1])
+    float shadow_desat;                  // [0..1], default 0.0f (Purkinje cool desaturation in shadows)
+    float shadow_floor;                  // [0..0.5], default 0.0f (minimum irradiance floor in shadows)
+    float band_soft;                     // [0..1], default 0.0f (crisp) .. 1.0f (soft watercolor)
+    uint8_t style_bands;                 // 0 = off, 2..6 = soft-stepped cel/watercolor light bands
+    enum render_light_band_scope scope;  // all / indoors / lights
 };
 
 
@@ -91,8 +117,10 @@ struct render_light_composite_opts
 void render_light_free(struct render_light *);
 locus_alloc(render_light_free)
 struct render_light *render_light_alloc(struct render_light_opts);
-void render_light_resize(struct render_light *, struct dim viewport, struct rect world_area);
+void render_light_resize(struct render_light *, struct dim viewport, struct render_proj world_area);
 void render_light_set_quality(struct render_light *, struct render_light_opts);
+struct dim render_light_height_viewport(const struct render_light *);
+struct render_proj render_light_pad_area(const struct render_light *);
 
 
 // -----------------------------------------------------------------------------
@@ -113,13 +141,13 @@ void render_light_wall_poly(
 // Pass 1 object height stamping (order-independent GL_MAX)
 void render_light_objs_clear(struct render_light *);
 void render_light_obj_tex(
-        struct render_light *, uint32_t tex, struct rect dst,
+        struct render_light *, uint32_t tex, struct render_proj dst,
         struct render_tex_opts tex_opts, float height, float opacity);
 void render_light_obj_poly(
         struct render_light *, const struct poly *, float height, float opacity);
 void render_light_obj_layer(
         struct render_light *, const struct render_target *rgba_layer,
-        float height, float opacity);
+        struct render_proj dst, float height, float opacity);
 
 // Static lights (baked into static_lightmap) vs. dynamic lights (e.g. dragged torch)
 void render_light_srcs_clear(struct render_light *);

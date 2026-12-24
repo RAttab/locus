@@ -10,6 +10,7 @@
 
 static void editor_tool_panel_init(struct chrome_view_state *, struct editor *);
 static void editor_tool_panel_mount_slot(struct editor *, enum session_tool);
+static void editor_light_on_session_change(struct editor *, uint32_t dirty);
 static const struct editor_tool_ops editor_stub_tool_ops;
 
 static const struct editor_tool_ops *editor_tool_ops_table[session_tool_len] = {0};
@@ -44,9 +45,9 @@ uint32_t editor_curve_edit_ring(void)
     return editor_active ? editor_active->curve_edit.ring : 0;
 }
 
-void editor_set_portal_preview_wall(map_id id)
+void editor_set_portal_preview(const struct map_portal *ptl)
 {
-    if (editor_active) editor_active->preview_wall_id = id;
+    if (editor_active) editor_active->preview_portal = ptl;
 }
 
 void editor_render_invalidate(void)
@@ -87,6 +88,8 @@ static void editor_cancel_drags(struct editor *ed)
     if (!ed) return;
     ed->pan = (typeof(ed->pan)) {0};
     ed->ruler_drag.active = false;
+    editor_set_dyn_light(map_id_nil);
+    editor_light_gizmo_cancel();
     struct editor_tool_slot *slot = editor_active_slot(ed);
     if (slot->ops && slot->ops->cancel_drag)
         slot->ops->cancel_drag(slot->state);
@@ -107,7 +110,7 @@ static void editor_sync_active_tool(struct editor *ed)
     ed->ruler_drag.active = false;
     ed->short_right_click = false;
     editor_set_curve_edit_entity(map_id_nil);
-    ed->preview_wall_id = map_id_nil;
+    ed->preview_portal = nullptr;
     ed->active_tool = next;
 
     struct editor_tool_slot *new_slot = editor_active_slot(ed);
@@ -132,10 +135,12 @@ static void editor_view_free(void *state)
     }
     if (editor_active == ed) {
         editor_set_curve_edit_entity(map_id_nil);
-        ed->preview_wall_id = map_id_nil;
+        ed->preview_portal = nullptr;
         editor_active = nullptr;
     }
     memset(editor_tool_ops_table, 0, sizeof(editor_tool_ops_table));
+    editor_light_gizmo_cancel();
+    editor_light_free(ed);
     editor_blur_free(ed);
     editor_mesh_cache_free(ed);
     editor_release(ed);
@@ -148,7 +153,7 @@ static void editor_view_show(void *state)
     ed->ruler_drag.active = false;
     ed->short_right_click = false;
     editor_set_curve_edit_entity(map_id_nil);
-    ed->preview_wall_id = map_id_nil;
+    ed->preview_portal = nullptr;
     editor_sync_active_tool(ed);
     if (!ed->tool.entered) {
         ed->tool.entered = true;
@@ -166,17 +171,20 @@ static void editor_view_hide(void *state)
     ed->ruler_drag.active = false;
     ed->short_right_click = false;
     editor_set_curve_edit_entity(map_id_nil);
-    ed->preview_wall_id = map_id_nil;
+    ed->preview_portal = nullptr;
     if (ed->tool.entered) {
         struct editor_tool_slot *slot = editor_active_slot(ed);
         if (slot->ops && slot->ops->exit) slot->ops->exit(slot->state);
         ed->tool.entered = false;
     }
+    editor_set_dyn_light(map_id_nil);
+    editor_light_gizmo_cancel();
 }
 
 static void editor_view_sync(void *state, uint32_t dirty)
 {
     struct editor *ed = state;
+    editor_light_on_session_change(ed, dirty);
     if (dirty & session_topic_tool)
         editor_sync_active_tool(ed);
     if (dirty & session_topic_levels) {
@@ -190,10 +198,11 @@ static void editor_view_sync(void *state, uint32_t dirty)
         editor_text_edit_commit();
     bool tool_closed = chrome_slot(chrome_slot_left) != chrome_view_tool;
     uint32_t fwd = session_topic_tool | session_topic_assets | session_topic_selection;
-    if (tool_closed) fwd |= session_topic_levels | session_topic_layers;
+    if (tool_closed) fwd |= session_topic_levels | session_topic_layers | session_topic_lights;
     bool run_sync = (ed->active_tool != session_tool_select && (dirty & fwd))
         || (ed->active_tool == session_tool_select && tool_closed
-            && (dirty & (session_topic_levels | session_topic_layers | session_topic_entities)));
+            && (dirty & (session_topic_levels | session_topic_layers |
+                          session_topic_entities | session_topic_lights)));
     if (run_sync)
     {
         struct editor_tool_slot *slot = editor_active_slot(ed);
@@ -280,6 +289,8 @@ static void editor_init_tools(void)
         editor_tool_ops_table[session_tool_object] = &editor_object_tool_ops;
     if (!editor_tool_ops_table[session_tool_text])
         editor_tool_ops_table[session_tool_text] = &editor_text_tool_ops;
+    if (!editor_tool_ops_table[session_tool_light])
+        editor_tool_ops_table[session_tool_light] = &editor_light_tool_ops;
 }
 
 void editor_register(void)
@@ -302,7 +313,8 @@ void editor_register(void)
             | session_topic_entities
             | session_topic_history
             | session_topic_selection
-            | session_topic_assets,
+            | session_topic_assets
+            | session_topic_lights,
         .default_back = true,
         .fn = {
             .free = editor_view_free,
@@ -419,6 +431,8 @@ bool editor_layer_unlocked_visible(
 bool editor_entity_unlocked(const struct map *m, map_id id)
 {
     if (!m || !id) return false;
+    if (map_id_kind(id) == map_kind_light)
+        return map_entity_level_id(m, id) == m->active_level;
     if (map_id_kind(id) == map_kind_area) {
         if (map_entity_level_id(m, id) != m->active_level) return false;
         const struct map_area *area = map_area_get_c(m, id);
@@ -436,6 +450,7 @@ bool editor_entity_unlocked(const struct map *m, map_id id)
         locus_cleanup(arr_cleanup) map_id_arr leaves = {0};
         map_group_collect_leaves(m, id, &leaves);
         for (size_t i = 0; i < leaves.len; ++i) {
+            if (map_id_kind(leaves.v[i]) == map_kind_light) continue;
             if (!editor_layer_unlocked_visible(m, map_entity_layer_id(m, leaves.v[i]), false))
                 return false;
         }
@@ -652,7 +667,9 @@ bool editor_poll_tool_asset(
     struct assets_db *db = session_assets_db();
     struct assets_info info = {0};
     if (!sel || !db || session_pick_active() || session_tool() != tool) return false;
-    if (!assets_db_info(db, sel, &info) || info.kind != kind) return false;
+    uint32_t mask = session_asset_kind_mask(kind);
+    if (!assets_db_info(db, sel, &info) || (mask && !(mask & asset_kind_bit(info.kind))))
+        return false;
 
     map_asset_ref_set(dst_ref, info.uri, info.w, info.h);
     if (opt_wall_end && !session_resolve_wall_end(sel, opt_wall_end))
@@ -660,20 +677,53 @@ bool editor_poll_tool_asset(
     return true;
 }
 
+struct editor_wall_snap_order
+{
+    size_t layer_ix;
+    size_t item_ix;
+};
+
 struct editor_wall_snap_ctx
 {
     const struct map *m;
+    const struct map_level *lvl;
     struct pt world;
     double tol;
-    double best_d2;
+    double max_d2;
+    struct {
+        double d2;
+        struct editor_wall_snap_order z;
+    } best;
     map_id wall_id;
     uint32_t ring_id;
     struct map_curve_sample smp;
     bool found;
 };
 
+static struct editor_wall_snap_order editor_wall_snap_z(
+        const struct map_level *lvl, map_id layer_id, map_id host_id)
+{
+    for (size_t li = 0; li < lvl->layers.len; ++li) {
+        const struct map_layer *l = &lvl->layers.v[li];
+        if (l->id != layer_id) continue;
+        for (size_t ii = 0; ii < l->items.len; ++ii) {
+            if (l->items.v[ii] == host_id)
+                return (struct editor_wall_snap_order) { .layer_ix = li, .item_ix = ii };
+        }
+        return (struct editor_wall_snap_order) { .layer_ix = li, .item_ix = 0 };
+    }
+    return (struct editor_wall_snap_order) {0};
+}
+
+static bool editor_wall_snap_above(
+        struct editor_wall_snap_order a, struct editor_wall_snap_order b)
+{
+    return a.layer_ix != b.layer_ix ? (a.layer_ix > b.layer_ix) : (a.item_ix > b.item_ix);
+}
+
 static void editor_wall_snap_curve(
         struct editor_wall_snap_ctx *ctx,
+        map_id layer_id,
         map_id host_id,
         uint32_t ring_id,
         const struct map_curve *curve)
@@ -685,8 +735,25 @@ static void editor_wall_snap_curve(
     double d2 = INFINITY;
     if (!map_curve_closest(&flat, ctx->world, &smp, &d2)) return;
 
-    if (!ctx->found ? (d2 <= ctx->best_d2) : (d2 < ctx->best_d2)) {
-        ctx->best_d2 = d2;
+    constexpr double tie_eps = 1e-9;
+    bool take = false;
+    struct editor_wall_snap_order z = {0};
+    if (!ctx->found) {
+        take = (d2 <= ctx->best.d2);
+        if (take) z = editor_wall_snap_z(ctx->lvl, layer_id, host_id);
+    }
+    else if (d2 + tie_eps < ctx->best.d2) {
+        take = true;
+        z = editor_wall_snap_z(ctx->lvl, layer_id, host_id);
+    }
+    else if (d2 <= ctx->max_d2 && fabs(d2 - ctx->best.d2) <= tie_eps) {
+        z = editor_wall_snap_z(ctx->lvl, layer_id, host_id);
+        take = editor_wall_snap_above(z, ctx->best.z);
+    }
+
+    if (take) {
+        ctx->best.d2 = d2;
+        ctx->best.z = z;
         ctx->wall_id = host_id;
         ctx->ring_id = ring_id;
         ctx->smp = smp;
@@ -703,7 +770,7 @@ static bool editor_wall_snap_visit(bvh_node, struct bbox, uint64_t val, void *ra
         const struct map_wall *w = map_wall_get_c(ctx->m, id);
         if (!w || !editor_layer_unlocked_visible(ctx->m, w->layer_id, true))
             return true;
-        editor_wall_snap_curve(ctx, id, 0, &w->curve);
+        editor_wall_snap_curve(ctx, w->layer_id, id, 0, &w->curve);
         return true;
     }
     if (kind == map_kind_area_op) {
@@ -715,7 +782,7 @@ static bool editor_wall_snap_visit(bvh_node, struct bbox, uint64_t val, void *ra
         for (size_t i = 0; i < area->rings.len; ++i) {
             const struct map_area_ring *ring = &area->rings.v[i];
             if (!map_area_op_targets_ring(op, ring->id)) continue;
-            editor_wall_snap_curve(ctx, op->id, ring->id, &ring->curve);
+            editor_wall_snap_curve(ctx, op->layer_id, op->id, ring->id, &ring->curve);
         }
         return true;
     }
@@ -732,11 +799,14 @@ bool editor_find_wall_snap(
     const struct map_level *lvl = map_active_level_c(m);
     if (!lvl) return false;
 
+    double max_d2 = rad_world * rad_world;
     struct editor_wall_snap_ctx ctx = {
         .m = m,
+        .lvl = lvl,
         .world = world,
         .tol = editor_curve_tol(editor_px_per_cell()),
-        .best_d2 = rad_world * rad_world,
+        .max_d2 = max_d2,
+        .best = { .d2 = max_d2 },
     };
     (void) bvh_query_radius(&lvl->spatial, world, rad_world, editor_wall_snap_visit, &ctx);
     if (!ctx.found) return false;

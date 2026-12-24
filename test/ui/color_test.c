@@ -993,6 +993,114 @@ static void t_color_popover_reticle_and_units_gl(void)
     engine_close();
 }
 
+static struct rect color_test_preset_rect(
+        const struct ui_color *c, struct rect pop, size_t ix)
+{
+    const struct ui_color_style *s = c->s;
+    unit x0 = pop.x + s->pop.pad.w;
+    unit y0 = pop.y + s->pop.pad.h + s->pop.sv.h + ui_gap_md + s->pop.bar_h + ui_gap_md;
+    if (c->alpha) y0 += s->pop.bar_h + ui_gap_md;
+    y0 += s->swatch_sz + ui_gap_md + ui_row_h + ui_gap_md;
+
+    constexpr size_t cols = 8;
+    size_t col = ix % cols;
+    size_t row = ix / cols;
+    return make_rect(
+            x0 + (unit) col * (s->pop.preset.sz + ui_gap_sm),
+            y0 + (unit) row * (s->pop.preset.sz + ui_gap_sm),
+            s->pop.preset.sz, s->pop.preset.sz);
+}
+
+static void t_color_palette_presets(void)
+{
+    ui_test_begin();
+
+    size_t len = 99;
+    expect_eq(ui_color_palette_get(ui_color_palette_none, &len), nullptr);
+    expect_eq(len, 0U);
+
+    const struct rgba *gen = ui_color_palette_get(ui_color_palette_generic, &len);
+    require_not_null(gen);
+    expect_eq(len, 16U);
+    expect(rgba_eq(gen[0], make_rgba(0xFF, 0xFF, 0xFF, 0xFF)));
+    expect(rgba_eq(gen[15], make_rgba(0xA8, 0x4B, 0x8C, 0xFF)));
+
+    const struct rgba *light = ui_color_palette_get(ui_color_palette_light, &len);
+    require_not_null(light);
+    expect_eq(len, 16U);
+    expect(rgba_eq(light[0], make_rgba(0xFF, 0xAE, 0x42, 0xFF)));
+    expect(rgba_eq(light[15], make_rgba(0xFF, 0x38, 0x38, 0xFF)));
+    expect_eq(ui_color_palette_get(ui_color_palette_light, nullptr), light);
+
+    // 1. Light palette: 2 rows x 8, row 1 + row 2 swatch selection.
+    struct ui_color c_light = ui_color(
+            .value = make_rgba(0x10, 0x20, 0x30, 0xFF),
+            .alpha = false,
+            .palette = ui_color_palette_light);
+    expect_eq(c_light.presets.v, light);
+    expect_eq(c_light.presets.len, 16U);
+    c_light.w.r = make_rect(40, 40, c_light.w.size.w, c_light.w.size.h);
+
+    color_click_swatch(&c_light);
+    require(expect(ui_color_is_open(&c_light)));
+    struct rect pop_l = ui_color_popover_rect();
+    ui_overlay_render();
+    expect_eq(render_layer_push(1), 0);
+    render_layer_pop();
+    render_clear();
+
+    ui_test_overlay_click(color_test_preset_rect(&c_light, pop_l, 2));
+    expect_eq(ui_color_poll(&c_light), ui_color_ev_changed | ui_color_ev_done);
+    expect(rgba_eq(ui_color_value(&c_light), light[2]));
+
+    ui_test_overlay_click(color_test_preset_rect(&c_light, pop_l, 11));
+    expect_eq(ui_color_poll(&c_light), ui_color_ev_changed | ui_color_ev_done);
+    expect(rgba_eq(ui_color_value(&c_light), light[11]));
+
+    ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    expect(!ui_color_is_open(nullptr));
+
+    // 2. Generic palette (with alpha): 2 rows x 8, row 1 + row 2 swatch selection.
+    struct ui_color c_gen = ui_color(
+            .value = make_rgba(0x10, 0x20, 0x30, 0x80),
+            .alpha = true,
+            .palette = ui_color_palette_generic);
+    expect_eq(c_gen.presets.v, gen);
+    expect_eq(c_gen.presets.len, 16U);
+    c_gen.w.r = make_rect(120, 40, c_gen.w.size.w, c_gen.w.size.h);
+
+    color_click_swatch(&c_gen);
+    require(expect(ui_color_is_open(&c_gen)));
+    struct rect pop_g = ui_color_popover_rect();
+    ui_overlay_render();
+    expect_eq(render_layer_push(1), 0);
+    render_layer_pop();
+    render_clear();
+
+    ui_test_overlay_click(color_test_preset_rect(&c_gen, pop_g, 1));
+    expect_eq(ui_color_poll(&c_gen), ui_color_ev_changed | ui_color_ev_done);
+    expect(rgba_eq(ui_color_value(&c_gen), gen[1]));
+
+    ui_test_overlay_click(color_test_preset_rect(&c_gen, pop_g, 13));
+    expect_eq(ui_color_poll(&c_gen), ui_color_ev_changed | ui_color_ev_done);
+    expect(rgba_eq(ui_color_value(&c_gen), gen[13]));
+
+    // 3. Explicit .presets takes precedence over .palette.
+    struct ui_color c_ovr = ui_color(
+            .value = make_rgba(0x10, 0x20, 0x30, 0xFF),
+            .palette = ui_color_palette_light,
+            .presets = color_test_presets,
+            .presets_len = array_len(color_test_presets));
+    expect_eq(c_ovr.presets.v, color_test_presets);
+    expect_eq(c_ovr.presets.len, array_len(color_test_presets));
+
+    ui_color_free(&c_ovr);
+    ui_color_free(&c_gen);
+    ui_color_free(&c_light);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -1008,5 +1116,6 @@ static const struct test_case color_tests[] = {
     test_case(color_popover_escape_slider_no_stale_done),
     test_case(color_deactivate_clears_hex_focus),
     test_case(color_popover_reticle_and_units_gl),
+    test_case(color_palette_presets),
     test_fuzz_case(color_fuzz),
 };

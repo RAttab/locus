@@ -194,8 +194,10 @@ static void t_modals_prefs(void)
     require(expect(!rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("modal")))));
     require(expect(!rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("prefs_units_metric")))));
 
-    // Switch global unit system to Metric and adjust Highlight Tint & Texture Cache on General tab.
+    // Switch global unit system to Metric and adjust Highlight Tint, Texture Cache, Lightmap Scale.
     panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_units_metric");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_scale_half");
+    expect_near(session_light_scale(), map_prefs_light_scale_def, 1e-6); // draft until Apply
 
     struct rect tint_r = chrome_elem_rect(chrome_view_prefs, str_lit("prefs_hi_tint.swatch"));
     struct rect cache_r = chrome_elem_rect(chrome_view_prefs, str_lit("prefs_gpu_cache"));
@@ -340,6 +342,7 @@ static void t_modals_prefs(void)
     expect_eq(session_default_layers()->len, 11U);
     expect(rgba_eq(session_highlight_tint(), picked_tint));
     expect_eq(session_gpu_cache_mb(), picked_cache);
+    expect_near(session_light_scale(), map_prefs_light_scale_half, 1e-6);
 
     // Verify saved config file reloads identically.
     locus_cleanup(map_preset_cfg_free) struct map_preset_cfg loaded_presets = {0};
@@ -350,6 +353,7 @@ static void t_modals_prefs(void)
     expect(map_prefs_cfg_load(&loaded_prefs, make_str_cstr(cfg_file)));
     expect(rgba_eq(loaded_prefs.highlight_tint, picked_tint));
     expect_eq(loaded_prefs.gpu_cache_mb, picked_cache);
+    expect_near(loaded_prefs.light_scale, map_prefs_light_scale_half, 1e-6);
     expect_eq(loaded_presets.units, map_units_metric);
     expect_eq(loaded_presets.user.len, 1U);
     expect_str_eq(strbuf_cstr(&loaded_presets.default_name), "Campaign VTT");
@@ -816,6 +820,267 @@ static void t_modals_prefs_save_failure_stays_open(void)
     panels_test_end();
 }
 
+static void t_modals_prefs_lights(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_panels_prefs_lights_XXXXXX");
+    require(tmp.ok);
+
+    char cfg_file[PATH_MAX] = {0};
+    test_join_path(cfg_file, sizeof(cfg_file), tmp.path, "locus.cfg");
+
+    panels_test_begin();
+    session_set_cfg_path(make_str_cstr(cfg_file));
+    engine_step();
+
+    // General tab Lightmap Scale switches cleanly 1.0x -> 0.5x -> 1.0x and saves.
+    chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_general);
+    engine_step();
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_scale_half");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_apply");
+    expect_near(session_light_scale(), map_prefs_light_scale_half, 1e-6);
+
+    chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_general);
+    engine_step();
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_scale_1");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_apply");
+    expect_near(session_light_scale(), map_prefs_light_scale_def, 1e-6);
+
+    // Open Lighting Presets tab directly.
+    chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_light_presets);
+    engine_step();
+    struct ui_panel *pp = ui_focus_panel();
+    require_not_null(pp);
+
+    struct ui_list *llist = (struct ui_list *) ui_layout_find_id(&pp->layout, str_lit("prefs_lights_list"));
+    struct ui_input *lname = (struct ui_input *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_name"));
+    struct ui_button *bdel = (struct ui_button *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_del"));
+    struct ui_button *bdup = (struct ui_button *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_dup"));
+    struct ui_button *bdef = (struct ui_button *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_default"));
+    struct ui_button *bapply = (struct ui_button *) ui_layout_find_id(&pp->layout, str_lit("prefs_apply"));
+    struct ui_checkbox *sun_on = (struct ui_checkbox *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_sun_on"));
+    struct ui_checkbox *hard_walls = (struct ui_checkbox *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_hard_walls"));
+    struct ui_checkbox *obj_shadows = (struct ui_checkbox *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_obj_shadows"));
+    struct ui_checkbox *smooth_objs = (struct ui_checkbox *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_smooth_objs"));
+    struct ui_checkbox *soft_objs = (struct ui_checkbox *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_soft_objs"));
+    struct ui_checkbox *denoise = (struct ui_checkbox *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_denoise"));
+    struct ui_checkbox *ao_on = (struct ui_checkbox *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_ao_on"));
+    struct ui_slider *sun_elev = (struct ui_slider *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_sun_elevation"));
+    struct ui_slider *sun_az = (struct ui_slider *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_sun_azimuth"));
+    struct ui_slider *sun_soft = (struct ui_slider *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_sun_softness"));
+    struct ui_slider *out_int = (struct ui_slider *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_out_intensity"));
+    struct ui_slider *in_int = (struct ui_slider *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_in_intensity"));
+    struct ui_slider *sun_int = (struct ui_slider *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_sun_intensity"));
+    struct ui_slider *grade_exp = (struct ui_slider *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_exposure"));
+    struct ui_slider *grade_knee = (struct ui_slider *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_knee"));
+    struct ui_slider *grade_desat = (struct ui_slider *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_shadow_desat"));
+    struct ui_slider *grade_floor = (struct ui_slider *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_shadow_floor"));
+    struct ui_dropdown *grade_bands = (struct ui_dropdown *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_style_bands"));
+    struct ui_dropdown *grade_scope = (struct ui_dropdown *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_band_scope"));
+    struct ui_slider *grade_soft = (struct ui_slider *) ui_layout_find_id(&pp->layout, str_lit("prefs_light_band_soft"));
+    require_not_null(llist);
+    require_not_null(lname);
+    require_not_null(bdel);
+    require_not_null(bdup);
+    require_not_null(bdef);
+    require_not_null(bapply);
+    require_not_null(sun_on);
+    require_not_null(hard_walls);
+    require_not_null(obj_shadows);
+    require_not_null(smooth_objs);
+    require_not_null(soft_objs);
+    require_not_null(denoise);
+    require_not_null(ao_on);
+    require_not_null(sun_elev);
+    require_not_null(sun_az);
+    require_not_null(sun_soft);
+    require_not_null(out_int);
+    require_not_null(in_int);
+    require_not_null(sun_int);
+    require_not_null(grade_exp);
+    require_not_null(grade_knee);
+    require_not_null(grade_desat);
+    require_not_null(grade_floor);
+    require_not_null(grade_bands);
+    require_not_null(grade_scope);
+    require_not_null(grade_soft);
+
+    expect_near(out_int->max, (double) map_light_max_intensity, 1e-6);
+    expect_near(in_int->max, (double) map_light_max_intensity, 1e-6);
+    expect_near(sun_int->max, (double) map_light_max_intensity, 1e-6);
+    expect_near(sun_soft->max, 45.0, 1e-6);
+
+    // 5 built-ins are listed, read-only, and Day is initially default.
+    expect_eq(llist->entries.len, map_light_preset_count());
+    expect(lname->w.disabled);
+    expect(bdel->w.disabled);
+    expect(sun_on->w.disabled);
+    expect(smooth_objs->w.disabled);
+    expect(soft_objs->w.disabled);
+    expect(denoise->w.disabled);
+    expect(grade_exp->w.disabled);
+    expect(grade_knee->w.disabled);
+    expect(grade_desat->w.disabled);
+    expect(grade_floor->w.disabled);
+    expect(grade_bands->w.disabled);
+    expect(!bdup->w.disabled);
+    expect(bdef->w.disabled); // already default
+
+    // Selecting Night enables Set Default but keeps inputs disabled.
+    struct rect lr = chrome_elem_rect(chrome_view_prefs, str_lit("prefs_lights_list"));
+    modals_click_pos(make_pos(lr.x + 24, lr.y + ui_pad_well.h + 3 * llist->row_h + llist->row_h / 2));
+    expect_str_eq(strbuf_cstr(&lname->buf), "Night");
+    expect(lname->w.disabled);
+    expect(!bdef->w.disabled);
+
+    // Duplicate Night -> edits enabled; test name collision / empty validation.
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_dup");
+    expect_eq(llist->entries.len, map_light_preset_count() + 1U);
+    expect(!lname->w.disabled);
+    expect(!bdel->w.disabled);
+
+    modals_replace_input(chrome_view_prefs, "prefs_light_name", "Dawn");
+    expect(bapply->w.disabled);
+    modals_replace_input(chrome_view_prefs, "prefs_light_name", "");
+    expect(bapply->w.disabled);
+    modals_replace_input(chrome_view_prefs, "prefs_light_name", "Moonlit Cavern");
+    expect(!bapply->w.disabled);
+
+    // Toggle sliders & checkboxes (intensity up to 8.0, 360->0 deg azimuth wrap, Contact AO).
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_out_on");
+    struct rect out_r = chrome_elem_rect(chrome_view_prefs, str_lit("prefs_light_out_intensity"));
+    require(expect_gt(out_r.w, 0));
+    ev_inject_mouse(make_pos(out_r.x + 8, out_r.y + out_r.h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(make_pos(out_r.x + out_r.w - 4, out_r.y + out_r.h / 2), true);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_gt(ui_slider_value(out_int), 6.0);
+
+    // Scroll right-hand pane slightly down so Sun Azimuth is in view, drag to max (360° -> 0°).
+    ev_inject_mouse(make_pos(out_r.x + out_r.w / 2, out_r.y + out_r.h / 2), true);
+    for (int i = 0; i < 3; ++i)
+        ev_inject_scroll(0.0, -4.0);
+    engine_step();
+
+    struct rect az_r = chrome_elem_rect(chrome_view_prefs, str_lit("prefs_light_sun_azimuth"));
+    require(expect_gt(az_r.w, 0));
+    ev_inject_mouse(make_pos(az_r.x + 8, az_r.y + az_r.h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(make_pos(az_r.x + az_r.w + 16, az_r.y + az_r.h / 2), true);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_near(ui_slider_value(sun_az), 0.0, 1e-6);
+
+    // Scroll right-hand pane further down so Shadows & Contact AO widgets are in view.
+    ev_inject_mouse(make_pos(az_r.x + az_r.w / 2, az_r.y + az_r.h / 2), true);
+    for (int i = 0; i < 2; ++i)
+        ev_inject_scroll(0.0, -4.0);
+    engine_step();
+    expect(!smooth_objs->w.disabled);
+    expect(!soft_objs->w.disabled);
+    expect(!denoise->w.disabled);
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_smooth_objs");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_soft_objs");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_denoise");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_obj_shadows");
+    expect(smooth_objs->w.disabled);
+    expect(soft_objs->w.disabled);
+    expect(!denoise->w.disabled);
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_obj_shadows");
+    expect(!smooth_objs->w.disabled);
+    expect(!soft_objs->w.disabled);
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_ao_on");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_default");
+
+    // Scroll down to Tone & Style and pick 3 Bands.
+    struct rect ao_r = chrome_elem_rect(chrome_view_prefs, str_lit("prefs_light_ao_on"));
+    require(expect_gt(ao_r.w, 0));
+    ev_inject_mouse(make_pos(ao_r.x + 8, ao_r.y + ao_r.h / 2), true);
+    for (int i = 0; i < 8; ++i)
+        ev_inject_scroll(0.0, -4.0);
+    engine_step();
+    expect(!grade_exp->w.disabled);
+    expect(!grade_bands->w.disabled);
+    expect(grade_scope->w.disabled);
+    expect(!grade_soft->w.disabled);
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_style_bands");
+    struct rect bm = chrome_elem_rect(chrome_view_prefs, str_lit("menu"));
+    require(expect_gt(bm.w, 0));
+    // Index 2 ("3 Bands"): row 0 = Off, row 1 = 2 Bands, row 2 = 3 Bands.
+    modals_click_pos(make_pos(bm.x + 24, bm.y + 8 + 2 * 24 + 12));
+    expect_eq(ui_dropdown_selected(grade_bands), 3U);
+    expect(!grade_scope->w.disabled);
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_band_scope");
+    struct rect sm = chrome_elem_rect(chrome_view_prefs, str_lit("menu"));
+    require(expect_gt(sm.w, 0));
+    // Index 1 ("Indoors"): row 0 = All, row 1 = Indoors, row 2 = Local Lights.
+    modals_click_pos(make_pos(sm.x + 24, sm.y + 8 + 1 * 24 + 12));
+    expect_eq(ui_dropdown_selected(grade_scope), 2U);
+
+    // Add a second user preset and delete it cleanly; check duplicate name conflict too.
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_add");
+    expect_eq(llist->entries.len, map_light_preset_count() + 2U);
+    modals_replace_input(chrome_view_prefs, "prefs_light_name", "Moonlit Cavern");
+    expect(bapply->w.disabled);
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_del");
+    expect_eq(llist->entries.len, map_light_preset_count() + 1U);
+    expect(!bapply->w.disabled);
+
+    // Apply and verify session + cfg persistence round-trip.
+    double saved_out_int = ui_slider_value(out_int);
+    bool saved_ao = ui_checkbox_checked(ao_on);
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_apply");
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("modal"))));
+
+    expect_eq(session_light_presets()->user.len, 1U);
+    expect_str_eq(strbuf_cstr(&session_light_presets()->default_name), "Moonlit Cavern");
+    expect_near(session_light_presets()->user.v[0].env.ambient.out.intensity, saved_out_int, 0.05);
+    expect_near((double) session_light_presets()->user.v[0].env.sun.azimuth, 0.0, 1e-6);
+    expect_eq(session_light_presets()->user.v[0].env.ao.enabled, saved_ao);
+    expect(!session_light_presets()->user.v[0].env.shadows.smooth_obj_edges);
+    expect(!session_light_presets()->user.v[0].env.shadows.soft_obj_shadows);
+    expect(session_light_presets()->user.v[0].env.shadows.denoise_shadows);
+    expect_eq(session_light_presets()->user.v[0].env.grade.bands, 3U);
+    expect_eq(session_light_presets()->user.v[0].env.grade.scope, map_light_bands_indoors);
+
+    locus_cleanup(map_light_preset_cfg_free) struct map_light_preset_cfg loaded = {0};
+    expect(map_light_preset_cfg_load(&loaded, make_str_cstr(cfg_file)));
+    expect_eq(loaded.user.len, 1U);
+    expect_str_eq(strbuf_cstr(&loaded.default_name), "Moonlit Cavern");
+    expect_str_eq(strbuf_cstr(&loaded.user.v[0].name), "Moonlit Cavern");
+    expect_near(loaded.user.v[0].env.ambient.out.intensity, saved_out_int, 0.05);
+    expect_near((double) loaded.user.v[0].env.sun.azimuth, 0.0, 1e-6);
+    expect_eq(loaded.user.v[0].env.ao.enabled, saved_ao);
+    expect_eq(loaded.user.v[0].env.grade.bands, 3U);
+
+    // Newly added level picks up the new default lighting preset!
+    map_id new_lvl = session_add_level(str_lit("Underdark"), -1);
+    require(expect_ne(new_lvl, map_id_nil));
+    const struct map_level *ul = map_level_c(session_map(), new_lvl);
+    require_not_null(ul);
+    expect_near(ul->lighting.ambient.out.intensity, saved_out_int, 0.05);
+    expect_eq(ul->lighting.ao.enabled, saved_ao);
+    expect_eq(ul->lighting.grade.bands, 3U);
+
+    // Cancel discards draft light_scale & light_presets changes.
+    chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_general);
+    engine_step();
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_scale_half");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_tab_lights");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_add");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_cancel");
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("modal"))));
+    expect_near(session_light_scale(), map_prefs_light_scale_def, 1e-6);
+    expect_eq(session_light_presets()->user.len, 1U);
+
+    panels_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -829,4 +1094,5 @@ static const struct test_case modals_tests[] = {
     test_case(modals_grid_form_id_prefix),
     test_case(modals_grid_form_chip_after_focused_input),
     test_case(modals_prefs_save_failure_stays_open),
+    test_case(modals_prefs_lights),
 };

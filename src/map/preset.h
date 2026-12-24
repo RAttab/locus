@@ -218,6 +218,91 @@ void map_preset_cfg_default(struct map_preset_cfg *out);
 
 
 // -----------------------------------------------------------------------------
+// ~/.locus/locus.cfg (light-presets ...) persistence
+// -----------------------------------------------------------------------------
+
+constexpr size_t map_max_user_light_presets = 64;
+
+enum map_light_preset_id : uint8_t
+{
+    map_light_preset_nil = 0,
+    map_light_preset_dawn,
+    map_light_preset_day,
+    map_light_preset_dusk,
+    map_light_preset_night,
+    map_light_preset_dungeon,
+    map_light_preset_len,
+};
+static_assert(sizeof(enum map_light_preset_id) == 1);
+
+constexpr enum map_light_preset_id map_light_preset_default_id = map_light_preset_day;
+
+struct map_light_preset
+{
+    enum map_light_preset_id id;
+    struct str key;
+    struct str label;
+    struct map_light_env env;
+};
+
+struct map_light_preset_def
+{
+    struct strbuf name;
+    struct map_light_env env;
+    bool builtin;
+    locus_pad(3);
+};
+typedef arr(struct map_light_preset_def) map_light_preset_def_arr;
+
+struct map_light_preset_cfg
+{
+    struct strbuf default_name; // Matches a user preset name or built-in label/key
+    map_light_preset_def_arr user;
+};
+
+size_t map_light_preset_count(void);
+const struct map_light_preset *map_light_preset_get(enum map_light_preset_id);
+const struct map_light_preset *map_light_preset_at(size_t ix);
+const struct map_light_preset *map_light_preset_find(struct str key);
+const struct map_light_preset *map_light_preset_find_any(struct str name_or_key);
+
+void map_light_preset_def_free(struct map_light_preset_def *);
+void map_light_preset_def_arr_free(map_light_preset_def_arr *);
+[[nodiscard]] struct map_light_preset_def map_light_preset_def_clone(
+        const struct map_light_preset_def *);
+[[nodiscard]] struct map_light_preset_def map_light_preset_def_from_builtin(
+        enum map_light_preset_id);
+[[nodiscard]] bool map_light_preset_def_valid(const struct map_light_preset_def *);
+[[nodiscard]] bool map_light_preset_def_eq(
+        const struct map_light_preset_def *a, const struct map_light_preset_def *b);
+[[nodiscard]] bool map_light_preset_is_builtin_name(struct str name);
+
+void map_light_preset_cfg_free(struct map_light_preset_cfg *);
+void map_light_preset_cfg_copy(
+        struct map_light_preset_cfg *dst, const struct map_light_preset_cfg *src);
+void map_light_preset_cfg_default(struct map_light_preset_cfg *out);
+[[nodiscard]] struct map_light_preset_def *map_light_preset_cfg_find_user(
+        struct map_light_preset_cfg *, struct str name);
+[[nodiscard]] const struct map_light_preset_def *map_light_preset_cfg_find_user_c(
+        const struct map_light_preset_cfg *, struct str name);
+[[nodiscard]] struct map_light_preset_def map_light_preset_cfg_resolve_default(
+        const struct map_light_preset_cfg *);
+[[nodiscard]] bool map_light_preset_cfg_upsert(
+        struct map_light_preset_cfg *, const struct map_light_preset_def *);
+[[nodiscard]] bool map_light_preset_cfg_remove(
+        struct map_light_preset_cfg *, struct str name);
+
+[[nodiscard]] bool map_light_preset_cfg_load(
+        struct map_light_preset_cfg *out, struct str path);
+[[nodiscard]] bool map_light_preset_cfg_load_mem(
+        struct map_light_preset_cfg *out, struct str name, struct str src);
+[[nodiscard]] bool map_light_preset_cfg_save(
+        const struct map_light_preset_cfg *, struct str path);
+[[nodiscard]] bool map_light_preset_cfg_save_mem(
+        const struct map_light_preset_cfg *, struct strbuf *out);
+
+
+// -----------------------------------------------------------------------------
 // ~/.locus/locus.cfg (prefs ...) persistence
 // -----------------------------------------------------------------------------
 
@@ -225,12 +310,21 @@ constexpr struct rgba map_default_highlight_tint = { 0x38, 0xBD, 0xF8, 0x73 }; /
 constexpr uint32_t map_prefs_gpu_cache_min_mb    = 64;
 constexpr uint32_t map_prefs_gpu_cache_def_mb    = 512;
 constexpr uint32_t map_prefs_gpu_cache_max_mb    = 8192;
+constexpr float map_prefs_light_scale_def        = 1.0f;
+constexpr float map_prefs_light_scale_half       = 0.5f;
 
 struct map_prefs_cfg
 {
     struct rgba highlight_tint;
     uint32_t gpu_cache_mb; // Clamped [64 .. 8192] MiB
+    float light_scale;     // 0.5f or 1.0f
 };
+
+static inline float map_prefs_snap_light_scale(double v)
+{
+    if (!f64_is_pos(v)) return map_prefs_light_scale_def;
+    return (v < 0.75) ? map_prefs_light_scale_half : map_prefs_light_scale_def;
+}
 
 void map_prefs_cfg_default(struct map_prefs_cfg *out);
 [[nodiscard]] bool map_prefs_cfg_load(struct map_prefs_cfg *out, struct str path);

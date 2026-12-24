@@ -26,6 +26,7 @@
 #include "panels/prefs/ui.c"
 #include "panels/prefs/presets.c"
 #include "panels/prefs/layers.c"
+#include "panels/prefs/lights.c"
 #include "panels/prefs/prefs.c"
 #include "panels/showcase/ui.c"
 #include "panels/showcase/showcase.c"

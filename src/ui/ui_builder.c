@@ -218,6 +218,7 @@ ui_node ui_builder_push(
     if (opts.scroll) ui_layout_attach_widget(&opts.scroll->w, b->tree, ix);
 
     ui_layout_append_child(b->tree, b->stack[b->depth - 1], ix);
+    b->help_col[b->depth] = false;
     b->stack[b->depth++] = ix;
 
     if (opts.handle) *opts.handle = ix;
@@ -361,6 +362,15 @@ ui_node ui_builder_text(struct ui_label_opts opts)
     return ix;
 }
 
+ui_node ui_builder_help(struct ui_help_opts opts)
+{
+    struct ui_help *help = mem_alloc_t(help);
+    *help = ui_help_new(opts);
+    ui_node ix = ui_builder_item(help, (struct ui_item_opts) { .align = ui_align_center });
+    ui_builder_cur->tree->nodes.v[ix].owned = true;
+    return ix;
+}
+
 ui_node ui_builder_rule(struct ui_sep_opts opts)
 {
     struct ui_sep *sep = mem_alloc_t(sep);
@@ -382,7 +392,9 @@ ui_node ui_builder_form_push(struct ui_len lbl_w, struct ui_box_opts opts)
     if (!opts.align) opts.align = ui_align_center;
     opts.cols[0] = lbl_w;
     opts.cols[1] = ui_grow(1);
-    return ui_builder_push(ui_node_grid, 2, opts);
+    ui_node ix = ui_builder_push(ui_node_grid, 2, opts);
+    ui_builder_cur->help_col[ui_builder_cur->depth - 1] = opts.help_col;
+    return ix;
 }
 
 ui_node ui_builder_field(const char *label, void *elem, struct ui_item_opts opts)
@@ -393,5 +405,36 @@ ui_node ui_builder_field(const char *label, void *elem, struct ui_item_opts opts
     });
     if (opts.w.kind == ui_len_fit && opts.w.px == 0 && opts.w.min == 0 && opts.w.max == 0)
         opts.w = ui_grow(1);
-    return ui_builder_item(elem, opts);
+
+    struct ui_builder *b = ui_builder_cur;
+    bool has_help = opts.help && opts.help[0] != '\0';
+    bool reserve_help = b->help_col[b->depth - 1];
+    if (!has_help && !reserve_help)
+        return ui_builder_item(elem, opts);
+
+    const char *help = opts.help;
+    uint8_t span = opts.col_span;
+    opts.help = nullptr;
+    opts.col_span = 0;
+
+    ui_node row = ui_builder_push(ui_node_row, 0, (struct ui_box_opts) {
+        .w = ui_grow(1),
+        .gap = ui_gap_xs,
+        .align = ui_align_center,
+    });
+    b->tree->nodes.v[row].grid.span = span;
+
+    ui_node ix = ui_builder_item(elem, opts);
+    if (has_help) {
+        ui_builder_help((struct ui_help_opts) { .text = help });
+    }
+    else {
+        ui_node pad = ui_builder_push(ui_node_row, 0, (struct ui_box_opts) {
+            .w = ui_px(ui_help_box_px),
+            .h = ui_px(1),
+        });
+        ui_builder_pop(pad);
+    }
+    ui_builder_pop(row);
+    return ix;
 }

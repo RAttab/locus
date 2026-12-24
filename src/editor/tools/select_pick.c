@@ -179,6 +179,14 @@ static map_id select_pick_at(
     if (!lvl || ppc <= 0.0) return map_id_nil;
     double tol_w = 8.0 / ppc;
 
+    if ((st->kind_mask & select_kind_light) != 0) {
+        for (size_t i = lvl->lights.len; i > 0; --i) {
+            const struct map_light *l = &lvl->lights.v[i - 1U];
+            map_id target = select_resolve_pick_id(st, m, l->id);
+            if (target && map_light_contains(l, world, tol_w)) return target;
+        }
+    }
+
     for (size_t li = lvl->layers.len; li > 0; --li) {
         const struct map_layer *lyr = &lvl->layers.v[li - 1U];
         if (!lyr->visible || lyr->locked || !select_tree_layer_in_scope(st, lvl, lyr->id))
@@ -271,6 +279,12 @@ static bool select_marquee_visit(bvh_node, struct bbox, uint64_t val, void *raw)
             if (!any_vis) return true;
         }
         select_marquee_try_add(ctx, map_area_bounds(area), area->id);
+        return true;
+    }
+
+    if (kind == map_kind_light) {
+        map_id target = select_resolve_pick_id(ctx->st, ctx->m, id);
+        if (target) select_marquee_try_add(ctx, map_entity_bounds(ctx->m, id), target);
         return true;
     }
 
@@ -436,12 +450,16 @@ static void select_update_drag(
 
 static void select_handle_cancel(struct select_tool *st)
 {
-    if (st->drag.kind != select_drag_none || select_gizmo_dragging(st)) {
+    if (st->drag.kind != select_drag_none ||
+        select_gizmo_dragging(st) ||
+        editor_light_gizmo_dragging())
+    {
         if (st->drag.kind == select_drag_move || st->drag.kind == select_drag_portal)
             session_coalesce_break();
         st->drag.kind = select_drag_none;
         st->drag.hit_id = map_id_nil;
         select_gizmo_cancel(st);
+        editor_light_gizmo_cancel();
     }
     else if (st->curve.mode != editor_curve_idle) {
         if (st->curve.drag.active || st->curve.drag.pending)
@@ -741,6 +759,7 @@ static void select_cancel_local_drag(struct select_tool *st)
 {
     editor_curve_cancel_drag(&st->curve);
     select_gizmo_cancel(st);
+    editor_light_gizmo_cancel();
     if (st->drag.kind == select_drag_move || st->drag.kind == select_drag_portal)
         session_coalesce_break();
     st->drag.kind = select_drag_none;
@@ -789,9 +808,15 @@ static void select_tool_canvas_event(void *ctx, struct rect area)
         if (can) { editor_curve_clear(&st->curve); return; }
         if (st->curve.drag.active || st->curve.drag.pending) return;
     }
+    else if (st->drag.kind == select_drag_none && editor_light_gizmo_event(area)) {
+        editor_light_handle_wheel(area);
+        return;
+    }
     else if (select_gizmo_event(st, m, area)) {
         return;
     }
+
+    editor_light_handle_wheel(area);
 
     struct pos mp = ev_mouse_pos();
     double ppc = editor_px_per_cell();
@@ -842,9 +867,20 @@ static void select_tool_canvas_render(void *ctx, render_layer base, struct rect 
 
     const struct map *m = session_map();
     select_render_group_isolation(st, m, base, area);
+    if (st->kind_mask & select_kind_light)
+        editor_light_render_markers(base, area);
 
-    if (st->curve.mode == editor_curve_edit) editor_curve_render(&st->curve, base, area);
-    else select_gizmo_render(st, m, base, area);
+    if (st->curve.mode == editor_curve_edit) {
+        editor_curve_render(&st->curve, base, area);
+    }
+    else if (session_select_count() == 1 &&
+             map_id_kind(session_select_ids()[0]) == map_kind_light)
+    {
+        editor_light_gizmo_render(base, area);
+    }
+    else {
+        select_gizmo_render(st, m, base, area);
+    }
 
     if (st->drag.kind != select_drag_marquee) return;
 

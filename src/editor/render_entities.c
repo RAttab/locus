@@ -359,11 +359,13 @@ static void editor_render_mesh(
         bool draw_hi)
 {
     if (!mesh || !mesh->elems.len) return;
-    struct rgba col = (tex.tex == 0 && rgba_eq(tint, rgba_white()))
-        ? untextured_default : tint;
-    render_mesh(ctx->layers.base, mesh, (struct render_mesh_opts) {
-        .color = col, .tex = tex.tex, .edge_aa = edge_aa, .area = ctx->world_proj,
-    });
+    if (!ctx->skip_base) {
+        struct rgba col = (tex.tex == 0 && rgba_eq(tint, rgba_white()))
+            ? untextured_default : tint;
+        render_mesh(ctx->layers.base, mesh, (struct render_mesh_opts) {
+            .color = col, .tex = tex.tex, .edge_aa = edge_aa, .area = ctx->world_proj,
+        });
+    }
 
     if (draw_hi && ctx->hi.tint.a > 0) {
         struct rgba hcol = editor_compose_hi_alpha(ctx->hi.tint, tint.a);
@@ -411,26 +413,28 @@ static void editor_render_portal_one(
     struct rect dst = editor_ctx_quad_rect(ctx, pose.center, pose.width, pose.thickness);
 
     const typeof(editor_st.portal) *ps = &editor_st.portal;
-    if (tex.tex != 0) {
-        render_tex(ctx->layers.base, tex.tex, dst, (struct render_tex_opts) {
-            .tint = rgba_alpha(rgba_white(), alpha_mul),
-            .uv = tex.uv,
-            .angle = (float) pose.angle,
-            .flip_y = ptl->flipped,
-        });
-    }
-    else {
-        struct rgba fill = editor_st.untex.portal;
-        struct rgba stroke = ps->fallback.color;
-        fill.a = editor_scale_alpha(fill.a, alpha_mul);
-        stroke.a = editor_scale_alpha(stroke.a, alpha_mul);
-        render_rect(ctx->layers.base, dst, (struct render_rect_opts) {
-            .fill = fill,
-            .stroke = stroke,
-            .stroke_width = ps->fallback.width,
-            .radius = ps->radius,
-            .angle = (float) pose.angle,
-        });
+    if (!ctx->skip_base) {
+        if (tex.tex != 0) {
+            render_tex(ctx->layers.base, tex.tex, dst, (struct render_tex_opts) {
+                .tint = rgba_alpha(rgba_white(), alpha_mul),
+                .uv = tex.uv,
+                .angle = (float) pose.angle,
+                .flip_y = ptl->flipped,
+            });
+        }
+        else {
+            struct rgba fill = editor_st.untex.portal;
+            struct rgba stroke = ps->fallback.color;
+            fill.a = editor_scale_alpha(fill.a, alpha_mul);
+            stroke.a = editor_scale_alpha(stroke.a, alpha_mul);
+            render_rect(ctx->layers.base, dst, (struct render_rect_opts) {
+                .fill = fill,
+                .stroke = stroke,
+                .stroke_width = ps->fallback.width,
+                .radius = ps->radius,
+                .angle = (float) pose.angle,
+            });
+        }
     }
 
     if (ctx->draw_overlays && hi_entity && ctx->hi.tint.a > 0) {
@@ -537,12 +541,14 @@ static void editor_render_wall_caps(
         struct rect dst = editor_cap_rect(ctx, wall, cap_ref, cap_tex, caps->v[i]);
         // Start caps rotate by +pi to face -t0; flip_y preserves cross-wall V parity.
         bool cap_flip_y = flip_v ^ caps->v[i].start_cap;
-        render_tex(ctx->layers.base, cap_tex.tex, dst, (struct render_tex_opts) {
-            .tint = wall->style.tint,
-            .uv = cap_tex.uv,
-            .angle = (float) caps->v[i].angle,
-            .flip_y = cap_flip_y,
-        });
+        if (!ctx->skip_base) {
+            render_tex(ctx->layers.base, cap_tex.tex, dst, (struct render_tex_opts) {
+                .tint = wall->style.tint,
+                .uv = cap_tex.uv,
+                .angle = (float) caps->v[i].angle,
+                .flip_y = cap_flip_y,
+            });
+        }
         if (hcol.a > 0) {
             render_tex(ctx->layers.hi, cap_tex.tex, dst, (struct render_tex_opts) {
                 .tint = hcol,
@@ -581,17 +587,40 @@ static void editor_render_wall_item(
     bool vis = !e || bbox_empty(ctx->vis.world) ||
                bbox_intersects(bbox_pad(e->flat.bounds, pad), ctx->vis.world);
 
-    // When Portal tool previews a wall-cutting portal on this host, suppress the
-    // uncut wall geometry so the portal preview's split wall does not double-draw.
-    bool suppress_wall = (wall->id == ctx->ed->preview_wall_id);
-    if (e && vis && !suppress_wall) {
+    // When Portal tool previews a wall-cutting portal on this host, split the
+    // wall in-place so lighting, layer Z-order, and existing portals stay intact.
+    const struct map_portal *prev = ctx->ed->preview_portal;
+    bool preview_cut = prev && prev->cut.enabled && prev->host.id == wall->id;
+    if (e && vis) {
         struct assets_tex tex = editor_ent_tex(eff_ref);
         struct assets_tex cap_tex = editor_ent_tex(eff_cap);
         bool hi_wall = ctx->draw_overlays && editor_render_hi_entity(ctx, layer_id, wall->id);
 
-        editor_render_mesh(
-                ctx, &e->mesh, tex, wall->style.tint, editor_st.untex.wall, true, hi_wall);
-        editor_render_wall_caps(ctx, &eff, eff_cap, cap_tex, &e->caps, hi_wall);
+        if (preview_cut) {
+            if (!ctx->skip_base || (hi_wall && ctx->hi.tint.a > 0)) {
+                locus_cleanup(mesh_free) struct mesh split_mesh = {0};
+                locus_cleanup(arr_cleanup) map_wall_cap_arr split_caps = {0};
+                locus_cleanup(arr_cleanup) map_portal_ref_arr cut_ptls = {0};
+                arr_reserve(&cut_ptls, anchored.len + 1U);
+                if (anchored.len) arr_append(&cut_ptls, anchored.v, anchored.len);
+                arr_push(&cut_ptls, prev);
+                if (map_wall_build_split(
+                        &eff, cut_ptls.v, cut_ptls.len, ctx->tol,
+                        (struct map_wall_out) { .mesh = &split_mesh, .caps = &split_caps }))
+                {
+                    editor_render_mesh(
+                            ctx, &split_mesh, tex, wall->style.tint,
+                            editor_st.untex.wall, true, hi_wall);
+                    editor_render_wall_caps(
+                            ctx, &eff, eff_cap, cap_tex, &split_caps, hi_wall);
+                }
+            }
+        }
+        else {
+            editor_render_mesh(
+                    ctx, &e->mesh, tex, wall->style.tint, editor_st.untex.wall, true, hi_wall);
+            editor_render_wall_caps(ctx, &eff, eff_cap, cap_tex, &e->caps, hi_wall);
+        }
 
         if (ctx->draw_overlays && session_is_selected(wall->id) &&
             wall->id != ctx->ed->curve_edit.entity)
@@ -619,15 +648,70 @@ static void editor_render_wall_item(
     map_asset_ref_free(&pick_cap);
 }
 
+static void editor_render_entity_item(
+        const struct editor_render_ctx *rc, const struct map_layer *layer, map_id id)
+{
+    enum map_kind kind = map_id_kind(id);
+    if (rc->pass == editor_ent_heights_only &&
+        (kind == map_kind_wall || kind == map_kind_portal || kind == map_kind_text))
+    {
+        return;
+    }
+
+    bool hi_ent = editor_render_hi_entity(rc, layer->id, id);
+    if (kind == map_kind_path) {
+        const struct map_path *p = map_path_get_c(rc->m, id);
+        if (p) editor_render_path_item(rc, p, hi_ent);
+    }
+    else if (kind == map_kind_wall) {
+        const struct map_wall *w = map_wall_get_c(rc->m, id);
+        if (w) editor_render_wall_item(rc, w, layer->id);
+    }
+    else if (kind == map_kind_portal) {
+        const struct map_portal *ptl = map_portal_get_c(rc->m, id);
+        if (!ptl) return;
+        if (!bbox_empty(rc->vis.world)) {
+            double pad = fmax(map_portal_width(ptl), 1.0);
+            struct bbox pb = map_portal_bounds(ptl, nullptr);
+            if (!bbox_empty(pb) && !bbox_intersects(bbox_pad(pb, pad), rc->vis.world))
+                return;
+        }
+        editor_render_portal_one(rc, ptl, nullptr, nullptr, hi_ent, 255);
+    }
+    else if (kind == map_kind_object) {
+        const struct map_object *obj = map_object_get_c(rc->m, id);
+        if (obj) editor_render_object_one(rc, obj, hi_ent);
+    }
+    else if (kind == map_kind_text) {
+        const struct map_text *txt = map_text_get_c(rc->m, id);
+        if (txt) {
+            map_id skip = (rc->draw_overlays || rc->pass == editor_ent_lit_albedo)
+                ? editor_text_edit_entity() : map_id_nil;
+            editor_render_text_one(rc, txt, hi_ent, skip);
+        }
+    }
+    else if (kind == map_kind_area_op) {
+        const struct map_area *area = nullptr;
+        const struct map_area_op *op = map_area_op_get_c(rc->m, id, &area);
+        if (!op || !area) return;
+        if (rc->pass == editor_ent_heights_only && op->kind == map_area_op_wall) return;
+        editor_render_area_op(rc, area, op, layer->id);
+    }
+}
+
 void editor_render_entities(const struct editor_render_ctx *ctx)
 {
     if (!ctx || !ctx->ed || !ctx->m || !ctx->lvl) return;
 
     struct editor_render_ctx rc = *ctx;
     rc.ed->cache.frame++;
-    rc.ppc = editor_px_per_cell();
-    rc.tol = editor_curve_tol(rc.ppc);
-    rc.world_proj = editor_world_proj(rc.area);
+    if (!rc.use_proj_px) {
+        rc.ppc = editor_px_per_cell();
+        rc.tol = editor_curve_tol(rc.ppc);
+        rc.world_proj = editor_world_proj(rc.area);
+    }
+    if (rc.pass == editor_ent_lit_albedo || rc.pass == editor_ent_heights_only)
+        rc.draw_overlays = false;
     rc.hi.active = rc.draw_overlays && session_highlight_active();
     rc.hi.has_sel = session_select_count() > 0;
     rc.hi.tint = rc.hi.active ? session_highlight_tint() : rgba_nil();
@@ -635,50 +719,15 @@ void editor_render_entities(const struct editor_render_ctx *ctx)
     for (size_t li = 0; li < rc.lvl->layers.len; ++li) {
         const struct map_layer *layer = &rc.lvl->layers.v[li];
         if (!layer->visible) continue;
+        if (rc.pass == editor_ent_lit_albedo && !layer->printable) continue;
+        if (rc.pass == editor_ent_heights_only && layer->id != rc.only_layer_id) continue;
+        rc.skip_base = (rc.pass == editor_ent_unlit_screen && layer->printable);
 
-        for (size_t ii = 0; ii < layer->items.len; ++ii) {
-            map_id id = layer->items.v[ii];
-            enum map_kind kind = map_id_kind(id);
-            bool hi_ent = editor_render_hi_entity(&rc, layer->id, id);
-
-            if (kind == map_kind_path) {
-                const struct map_path *p = map_path_get_c(rc.m, id);
-                if (p) editor_render_path_item(&rc, p, hi_ent);
-            }
-            else if (kind == map_kind_wall) {
-                const struct map_wall *w = map_wall_get_c(rc.m, id);
-                if (w) editor_render_wall_item(&rc, w, layer->id);
-            }
-            else if (kind == map_kind_portal) {
-                const struct map_portal *ptl = map_portal_get_c(rc.m, id);
-                if (!ptl) continue;
-                if (!bbox_empty(rc.vis.world)) {
-                    double pad = fmax(map_portal_width(ptl), 1.0);
-                    struct bbox pb = map_portal_bounds(ptl, nullptr);
-                    if (!bbox_empty(pb) && !bbox_intersects(bbox_pad(pb, pad), rc.vis.world))
-                        continue;
-                }
-                editor_render_portal_one(&rc, ptl, nullptr, nullptr, hi_ent, 255);
-            }
-            else if (kind == map_kind_object) {
-                const struct map_object *obj = map_object_get_c(rc.m, id);
-                if (obj) editor_render_object_one(&rc, obj, hi_ent);
-            }
-            else if (kind == map_kind_text) {
-                const struct map_text *txt = map_text_get_c(rc.m, id);
-                if (txt) {
-                    map_id skip = rc.draw_overlays ? editor_text_edit_entity() : map_id_nil;
-                    editor_render_text_one(&rc, txt, hi_ent, skip);
-                }
-            }
-            else if (kind == map_kind_area_op) {
-                const struct map_area *area = nullptr;
-                const struct map_area_op *op = map_area_op_get_c(rc.m, id, &area);
-                if (op && area) editor_render_area_op(&rc, area, op, layer->id);
-            }
-        }
+        for (size_t ii = 0; ii < layer->items.len; ++ii)
+            editor_render_entity_item(&rc, layer, layer->items.v[ii]);
     }
 
+    rc.skip_base = false;
     if (rc.draw_overlays)
         editor_render_empty_areas(&rc);
 }

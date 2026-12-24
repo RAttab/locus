@@ -1057,6 +1057,7 @@ static void t_editor_focus_and_space_pan(void)
 #include "editor/object_tool_test.c"
 #include "editor/select_objects_test.c"
 #include "editor/text_tool_test.c"
+#include "editor/light_test.c"
 
 
 // -----------------------------------------------------------------------------
@@ -1076,6 +1077,7 @@ static const struct test_case editor_tests[] = {
     test_case(editor_path_tool_workflow),
     test_case(editor_wall_tool_workflow),
     test_case(editor_portal_tool_workflow),
+    test_case(editor_portal_object_asset),
     test_case(editor_select_filters_tree_and_inspector),
     test_case(editor_select_canvas_interactions),
     test_case(editor_drawer_hide_reset_and_hidden_asset_sync),
@@ -1099,6 +1101,13 @@ static const struct test_case editor_tests[] = {
     test_case(editor_text_tool_inline_editing),
     test_case(editor_text_inspector_and_select_edit),
     test_case(editor_text_regressions),
+    test_case(editor_light_tool_tabs_and_ambiance),
+    test_case(editor_light_canvas_gizmo_and_zoom_preservation),
+    test_case(editor_light_select_integration_and_clipboard),
+    test_case(editor_light_headless_render),
+    test_case(editor_light_interaction_regressions),
+    test_case(editor_light_headless_regressions),
+    test_case(editor_light_roof_zoom_invariant),
 };
 
 int main(int argc, char **argv)

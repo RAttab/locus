@@ -231,6 +231,7 @@ static bool map_prefab_r_items(struct reader *in, struct map_bundle *out)
         bool ok = false;
         if (str_eq(key, str_lit("object"))) { ok = map_prefab_r_object(in, &it); }
         else if (str_eq(key, str_lit("text"))) { ok = map_prefab_r_text(in, &it); }
+        else if (str_eq(key, str_lit("light"))) { ok = map_prefab_r_light(in, &it); }
         else if (str_eq(key, str_lit("portal"))) { ok = map_prefab_r_portal(in, &it); }
         else if (str_eq(key, str_lit("path"))) { ok = map_prefab_r_path_or_wall(in, map_kind_path, &it); }
         else if (str_eq(key, str_lit("wall"))) { ok = map_prefab_r_path_or_wall(in, map_kind_wall, &it); }

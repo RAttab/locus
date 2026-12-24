@@ -363,6 +363,75 @@ static void editor_style_init_overlay(struct editor_style *s)
     s->overlay.highlight.pill.fg = ui_st.fg.strong;
 }
 
+static void editor_style_init_light(struct editor_style *s)
+{
+    s->light = (typeof(s->light)) {
+        .tabs = ui_st.tabs,
+        .marker = {
+            .dot_r = 4.5,
+            .ring = {
+                .r = 9.0,
+                .idle = { .color = ui_st.status.warn, .width = editor_stroke_base },
+                .sel  = { .color = ui_st.accent.fg,   .width = editor_stroke_active },
+            },
+            .cross = {
+                .arm = 6.0,
+                .line = { .color = rgba_alpha(ui_st.fg.strong, editor_alpha_strong), .width = editor_stroke_thin },
+            },
+            .muted_alpha = editor_alpha_dim,
+        },
+        .stem = {
+            .z_px_per_cell = 0.5,
+            .tick_half_px = 4.0,
+            .line = { .color = rgba_alpha(ui_st.status.warn, editor_alpha_strong), .width = editor_stroke_base },
+            .tick = { .color = rgba_alpha(ui_st.fg.muted, editor_alpha_mid), .width = editor_stroke_hairline },
+        },
+        .bulb = {
+            .idle = {
+                .radius = 6.5,
+                .inner_r = 2.2f,
+                .fill = ui_st.bg.panel,
+                .stroke = { .color = ui_st.status.warn, .width = editor_stroke_em },
+            },
+            .hover = {
+                .radius = 7.5,
+                .inner_r = 2.5f,
+                .fill = ui_st.primary.bg,
+                .stroke = { .color = ui_st.fg.strong, .width = editor_stroke_em },
+            },
+            .z_pill = {
+                .font = ui_st.font.mono_sm,
+                .pad = make_dim(ui_gap_sm, ui_gap_xs),
+                .bg = ui_st.bg.panel,
+                .fg = ui_st.fg.strong,
+                .border = { .color = ui_st.status.warn, .width = editor_stroke_hairline },
+                .radius = ui_radius_ctrl,
+            },
+        },
+        .gizmo = {
+            .radius = { .color = rgba_alpha(ui_st.status.warn, editor_alpha_mid), .width = editor_stroke_thin },
+            .core   = { .color = rgba_alpha(ui_st.accent.fg, editor_alpha_dim),   .width = editor_stroke_hairline },
+            .cone = {
+                .fill = rgba_alpha(ui_st.status.warn, editor_wash_subtle),
+                .outline = { .color = rgba_alpha(ui_st.status.warn, editor_alpha_mid), .width = editor_stroke_thin },
+            },
+            .idle = {
+                .radius = 5.0,
+                .inner_r = 1.6f,
+                .fill = ui_st.bg.panel,
+                .stroke = { .color = ui_st.accent.fg, .width = editor_stroke_em },
+            },
+            .hover = {
+                .radius = 6.0,
+                .inner_r = 2.0f,
+                .fill = ui_st.primary.bg,
+                .stroke = { .color = ui_st.fg.strong, .width = editor_stroke_em },
+            },
+        },
+    };
+    s->light.tabs.pad = make_dim(ui_gap_sm, ui_gap_sm);
+}
+
 static void editor_style_init(void)
 {
     struct editor_style *s = &editor_st;
@@ -372,4 +441,5 @@ static void editor_style_init(void)
     editor_style_init_curve(s);
     editor_style_init_area(s);
     editor_style_init_overlay(s);
+    editor_style_init_light(s);
 }

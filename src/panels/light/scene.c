@@ -252,7 +252,7 @@ static void panels_light_sync_scene(struct panels_light_scene *sc)
     render_light_obj_poly(sc->rl, &sc->barrel, 1.1f, 1.0f);
     render_light_obj_poly(sc->rl, &sc->table, 0.7f, 1.0f);
     if (sc->tree_tex) {
-        render_light_obj_tex(sc->rl, sc->tree_tex, panels_light_tree_dst,
+        render_light_obj_tex(sc->rl, sc->tree_tex, render_proj_rect(panels_light_tree_dst),
                 (struct render_tex_opts) {0}, 2.6f, 0.85f);
     }
 

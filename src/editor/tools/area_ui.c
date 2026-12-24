@@ -272,7 +272,8 @@ static void area_ops_init_widgets(struct area_tool *at)
             .value = 0.0, .min = 0.0, .max = 360.0, .step = 15.0,
             .precision = 0, .unit = "\xc2\xb0", .id = "floor_rot");
     at->ui.floor.tint = ui_color(
-            .value = rgba_white(), .alpha = true, .show_hex = true, .id = "floor_tint");
+            .value = rgba_white(), .alpha = true, .show_hex = true,
+            .palette = ui_color_palette_generic, .id = "floor_tint");
     at->ui.floor.border.enabled = ui_checkbox(.text = "Border", .checked = true, .id = "floor_border");
     at->ui.floor.border.name = ui_label(.str = ui_str_buf_new(48), .variant = ui_label_small, .id = "floor_border_name");
     at->ui.floor.border.scale = ui_slider(
@@ -295,11 +296,11 @@ static void area_ops_init_widgets(struct area_tool *at)
             .tooltip = "Flip wall texture across centerline");
     at->ui.wall.end_caps = ui_checkbox(.text = "End Caps", .checked = true, .id = "wall_end_caps");
     at->ui.wall.join = ui_dropdown(.items = path_join_items, .len = array_len(path_join_items), .selected = 1, .id = "wall_join");
-    at->ui.wall.height = ui_dropdown(.items = wall_height_items, .len = array_len(wall_height_items), .selected = 1, .id = "wall_height");
+    at->ui.wall.height = ui_dropdown(.items = wall_height_items, .len = array_len(wall_height_items), .selected = map_wall_height_layer + 1U, .id = "wall_height");
     at->ui.wall.light.mode = ui_dropdown(.items = wall_light_items, .len = array_len(wall_light_items), .selected = 1, .id = "wall_light");
-    at->ui.wall.light.tint = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .id = "wall_light_tint");
+    at->ui.wall.light.tint = ui_color(.value = rgba_white(), .alpha = false, .show_hex = true, .palette = ui_color_palette_light, .id = "wall_light_tint");
     at->ui.wall.light.opacity = ui_slider(.value = 0.5, .min = 0.0, .max = 1.0, .step = 0.05, .precision = 2, .id = "wall_light_opacity");
-    at->ui.wall.tint = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .id = "wall_tint");
+    at->ui.wall.tint = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .palette = ui_color_palette_generic, .id = "wall_tint");
 
     at->ui.path.asset = chrome_asset_slot(
             .kind = asset_kind_path, .id = "path_asset",
@@ -308,7 +309,7 @@ static void area_ops_init_widgets(struct area_tool *at)
             .value = 1.0, .min = 0.1, .max = 8.0, .step = 0.05,
             .precision = 2, .log = true, .unit = "x", .id = "path_scale");
     at->ui.path.join = ui_dropdown(.items = path_join_items, .len = array_len(path_join_items), .selected = 1, .id = "path_join");
-    at->ui.path.tint = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .id = "path_tint");
+    at->ui.path.tint = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .palette = ui_color_palette_generic, .id = "path_tint");
     at->ui.path.flip = ui_button(
             .text = "Flip", .icon = icon_flip_h,
             .toggle = true, .id = "path_flip",

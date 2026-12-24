@@ -326,13 +326,14 @@
 
     <a class="card" href="lighting.html">
       <h2>2D Lighting, Visibility &amp; Shadows</h2>
-      <p>2.5D top-down light transport, CPU angular-sweep visibility polygons (<code>geom/vis</code>), GPU culled wall SSBO occlusion with 64-bit soft penumbras, finite heights &amp; stained glass, <code>RG16F</code> height-buffer raymarching with max-height mip pyramids &amp; overscan, contact AO, and max-channel identity-knee HDR tone mapping.</p>
+      <p>2.5D top-down light transport, CPU angular-sweep visibility polygons (<code>geom/vis</code>), GPU culled wall SSBO occlusion with 32-column continuous penumbras, finite heights, roof-plane sun blocking &amp; stained glass, <code>RG16F</code> height-buffer raymarching with silhouette smoothing &amp; 5-ray soft object penumbras, contact AO, separable joint bilateral denoise, mood grading, and visual bug postmortems.</p>
       <div class="tags">
         <span class="tag">geom/vis</span>
         <span class="tag">engine/light</span>
-        <span class="tag">Penumbras</span>
-        <span class="tag">Height Mips</span>
-        <span class="tag">HDR Tone Map</span>
+        <span class="tag">32-Col Walls</span>
+        <span class="tag">5-Ray Soft Objs</span>
+        <span class="tag">Bilateral &amp; Mood</span>
+        <span class="tag">Postmortems</span>
       </div>
     </a>
 

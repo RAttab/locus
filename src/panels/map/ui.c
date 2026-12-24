@@ -108,7 +108,7 @@ static void panels_map_init_widgets(struct panels_map *mp, struct ui_panel *pane
             .grid = {
                 .line_style = ui_dropdown(.items = panels_map_line_items, .len = array_len(panels_map_line_items), .id = "map_line_style"),
                 .visible    = ui_checkbox(.text = "Show Grid", .id = "map_grid_visible"),
-                .color      = ui_color(.alpha = true, .show_hex = true, .id = "map_grid_color"),
+                .color      = ui_color(.alpha = true, .show_hex = true, .palette = ui_color_palette_generic, .id = "map_grid_color"),
                 .snap_div   = ui_dropdown(.items = panels_map_snap_items, .len = array_len(panels_map_snap_items), .id = "map_snap_div"),
                 .hex = {
                     .center = ui_checkbox(.text = "Center", .id = "map_hex_center"),

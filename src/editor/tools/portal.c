@@ -311,7 +311,7 @@ static void portal_tool_handle_keys(struct portal_tool *ptl)
             if (ptl->drag.active) {
                 ptl->drag.active = false;
                 map_curve_flat_free(&ptl->drag.flat);
-                editor_set_portal_preview_wall(map_id_nil);
+                editor_set_portal_preview(nullptr);
             }
             else {
                 chrome_workspace_set_tool(session_tool_select, false);
@@ -358,10 +358,10 @@ static void portal_tool_drag_update(
     {
         ptl->drag.active = false;
         map_curve_flat_free(&ptl->drag.flat);
-        editor_set_portal_preview_wall(map_id_nil);
+        editor_set_portal_preview(nullptr);
         return;
     }
-    editor_set_portal_preview_wall(ptl->preview.cut.enabled ? host->id : map_id_nil);
+    editor_set_portal_preview(ptl->preview.cut.enabled ? &ptl->preview : nullptr);
 
     double dx = (double) mp.x - (double) ptl->drag.start_px.x;
     double dy = (double) mp.y - (double) ptl->drag.start_px.y;
@@ -385,7 +385,7 @@ static void portal_tool_drag_update(
         if (id != map_id_nil) session_select_set(&id, 1);
         ptl->drag.active = false;
         map_curve_flat_free(&ptl->drag.flat);
-        editor_set_portal_preview_wall(map_id_nil);
+        editor_set_portal_preview(nullptr);
     }
 }
 
@@ -404,7 +404,7 @@ static void portal_tool_canvas_event(void *ctx, struct rect area)
     if (ptl->drag.active) { portal_tool_drag_update(ptl, m, mp); return; }
     if (!in_area) {
         ptl->has_hover = false;
-        editor_set_portal_preview_wall(map_id_nil);
+        editor_set_portal_preview(nullptr);
         return;
     }
 
@@ -426,8 +426,8 @@ static void portal_tool_canvas_event(void *ctx, struct rect area)
     else {
         ptl->preview.pos = editor_effective_snap() ? map_grid_snap(&m->grid, wp) : wp;
     }
-    editor_set_portal_preview_wall(
-            (snapped && ptl->preview.cut.enabled) ? snap.wall_id : map_id_nil);
+    editor_set_portal_preview(
+            (snapped && ptl->preview.cut.enabled) ? &ptl->preview : nullptr);
 
     portal_tool_handle_wheel(ptl, snapped);
 
@@ -460,30 +460,6 @@ static void portal_tool_canvas_event(void *ctx, struct rect area)
     }
 }
 
-static void portal_tool_render_area_host(
-        const struct portal_tool *ptl, const struct map *m, render_layer base)
-{
-    const struct map_area *area_e = nullptr;
-    const struct map_area_op *op = map_area_op_get_c(m, ptl->preview.host.id, &area_e);
-    if (!op || !area_e || op->kind != map_area_op_wall) return;
-
-    locus_cleanup(arr_cleanup) map_portal_ref_arr ring_ptls = {0};
-    struct map_wall host_snapped = {0};
-    for (size_t i = 0; i < area_e->rings.len; ++i) {
-        const struct map_area_ring *ring = &area_e->rings.v[i];
-        if (!map_area_op_targets_ring(op, ring->id)) continue;
-        map_host_portals_collect(m, op->id, ring->id, &ring_ptls);
-        struct map_wall hw = map_area_op_wall_view(op, ring);
-        if (ring->id == ptl->preview.host.ring) {
-            arr_push(&ring_ptls, &ptl->preview);
-            host_snapped = hw;
-        }
-        editor_draw_wall_preview(base, &hw, ring_ptls.v, ring_ptls.len, nullptr);
-    }
-    if (host_snapped.id != map_id_nil)
-        editor_draw_portal_preview(base + 1, &ptl->preview, &host_snapped);
-}
-
 static void portal_tool_canvas_render(void *ctx, render_layer base, struct rect area)
 {
     struct portal_tool *ptl = ctx;
@@ -491,24 +467,15 @@ static void portal_tool_canvas_render(void *ctx, render_layer base, struct rect 
     if (ptl->inspect.active || !ptl->has_hover || !m) return;
 
     render_clip_push(area);
-    if (ptl->preview.host.id != map_id_nil) {
-        if (map_id_kind(ptl->preview.host.id) == map_kind_area_op) {
-            portal_tool_render_area_host(ptl, m, base);
-        }
-        else {
-            const struct map_wall *host = map_wall_get_c(m, ptl->preview.host.id);
-            if (host) {
-                locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
-                map_wall_portals_collect(m, host->id, &anchored);
-                arr_push(&anchored, &ptl->preview);
-                editor_draw_wall_preview(base, host, anchored.v, anchored.len, nullptr);
-                editor_draw_portal_preview(base + 1, &ptl->preview, host);
-            }
-        }
+    struct map_wall host_tmp = {0};
+    const struct map_wall *host = nullptr;
+    if (ptl->preview.host.id != map_id_nil &&
+        !map_resolve_portal_host(m, &ptl->preview, &host_tmp, &host))
+    {
+        render_clip_pop();
+        return;
     }
-    else {
-        editor_draw_portal_preview(base, &ptl->preview, nullptr);
-    }
+    editor_draw_portal_preview(base, &ptl->preview, host);
     render_clip_pop();
 }
 
@@ -551,7 +518,7 @@ static void *portal_tool_init(enum session_tool)
                 .scale = ui_slider(.value = def.cut.scale, .min = 0.2, .max = 2.0, .step = 0.05, .precision = 2, .log = true, .unit = "x", .id = "cut_scale"),
             },
             .window = {
-                .tint = ui_color(.value = def.light.tint, .alpha = true, .show_hex = true, .id = "window_tint"),
+                .tint = ui_color(.value = def.light.tint, .alpha = false, .show_hex = true, .palette = ui_color_palette_light, .id = "window_tint"),
                 .opacity = ui_slider(.value = def.light.opacity, .min = 0.0, .max = 1.0, .step = 0.05, .precision = 2, .id = "window_opacity"),
             },
             .snap_to_walls = ui_checkbox(
@@ -593,6 +560,7 @@ static void portal_tool_free(void *ctx)
 {
     struct portal_tool *ptl = ctx;
     if (!ptl) return;
+    editor_set_portal_preview(nullptr);
     map_portal_free(&ptl->defaults);
     map_portal_free(&ptl->preview);
     map_curve_flat_free(&ptl->drag.flat);
@@ -612,7 +580,7 @@ static void portal_tool_cancel_drag(void *ctx)
     struct portal_tool *ptl = ctx;
     ptl->drag.active = false;
     map_curve_flat_free(&ptl->drag.flat);
-    editor_set_portal_preview_wall(map_id_nil);
+    editor_set_portal_preview(nullptr);
 }
 
 static void portal_tool_exit(void *ctx)
@@ -643,7 +611,7 @@ static void portal_tool_set_inspect(void *ctx, const map_id *ids, size_t len)
     ptl->has_hover = false;
     ptl->drag.active = false;
     map_curve_flat_free(&ptl->drag.flat);
-    editor_set_portal_preview_wall(map_id_nil);
+    editor_set_portal_preview(nullptr);
     arr_clear(&ptl->inspect.ids);
     arr_append(&ptl->inspect.ids, ids, len);
 }

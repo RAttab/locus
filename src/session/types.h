@@ -41,7 +41,8 @@ enum session_topic : uint32_t
     session_topic_viewport  = 1U << 10,
     session_topic_cursor    = 1U << 11,
     session_topic_presets   = 1U << 12,
-    session_topic_all       = (1U << 13) - 1U,
+    session_topic_lights    = 1U << 13,
+    session_topic_all       = (1U << 14) - 1U,
 };
 static_assert(sizeof(enum session_topic) == 4);
 
@@ -85,6 +86,7 @@ enum session_ckey_ns : uint32_t
     session_ckey_ns_object,
     session_ckey_ns_text,
     session_ckey_ns_group,
+    session_ckey_ns_light,
 };
 static_assert(sizeof(enum session_ckey_ns) == 4);
 
@@ -92,6 +94,7 @@ struct session_tool_info
 {
     enum session_assets_ctx assets_ctx;
     enum asset_kind assets_kind;
+    bool auto_open_assets;
 };
 
 struct session_opts

@@ -42,29 +42,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Lighting — Level Lighting, Roof Masks & Elevation Gizmo
-
-- **`[design]` Map-to-`render_light` sync, cookies & elevation gizmo (`map/light`, `engine/light`, `chrome`)**:
-  - Spec level ambiance/Sun state, Area `roof_mask` pass, height-class layer
-    object/wall occlusion stamping, portal splits, optional `light`-kind cookie
-    overlays, and on-canvas light gizmo ergonomics.
-- **`[neon]` Live `render_light` scene sync & light cookies (`map/light`, `engine/light`)**:
-  - Wire per-level static/dynamic `render_light` solving into `chrome_view_editor`,
-    stamp height-class layers & Area `roof_mask`, support `light`-kind cookie
-    overlays, and connect the bottom-bar Lighting toggle.
-- **`[neon]` `Lighting` (`L`) drawer & on-canvas elevation stem gizmo (`editor`)**:
-  - Build the 3-part Lighting drawer (`Sources`, `Ambiance`, and live `Layer
-    Heights` sliders) plus the on-canvas gizmo (ground crosshair `⊕`,
-    radius/core rings, cone aim/spread handles, vertical elevation stem & bulb
-    `⊙` with `z` badge, `Wheel`/`Shift+Wheel`/`Alt+Wheel` scrubbing).
-  - Add a visual stress-corpus capture script
-    (`test/chrome/captures/lighting_stress.cfg`, verified via `make visual`)
-    covering multi-layer height occlusion, `roof_mask` interiors,
-    opaque/translucent walls, open/closed/window portals, grazing shadows,
-    light cookies, and overlapping colored lights.
-
----
-
 ## Persist — `.locus` Files, Session Restore & Print Export
 
 - **`[design]` `.locus` S-expr schema, portable asset bundling, session restore & export (`map/io`, `chrome`)**:
@@ -168,6 +145,16 @@ the stage section when empty). Tasks are tagged by execution tier (see
     workflow fixes across `src/{chrome,panels,editor}/`, regenerate
     `res/icons/atlas.webp` / `src/chrome/cmd_db.{h,c}`, and verify all affected
     visual captures via `make visual`.
+- **`[neon]` Roll out `?` help tooltips across all drawers & modals (`ui`, `panels`, `editor`, `chrome`)**:
+  - Add multi-line `ui_field(..., .help = ...)` / `ui_help(...)` tooltips
+    ([`src/ui/ui_help.h`](../src/ui/ui_help.h),
+    [`src/ui/ui_builder.h`](../src/ui/ui_builder.h)) to all remaining tool
+    drawers (`Select`, `Area`, `Path`, `Wall`, `Portal`, `Object`, `Text`,
+    `Terrain Brush`, `Guides`), side drawers (`Map`, `Scene`, `History`,
+    `Assets`), and modals (`New Map`, `Preferences`, `Export`), matching the
+    concise plain-language style established in the `Lighting` drawer.
+  - Verify layout alignment and zero label/control clipping at `1x` & `2x`
+    across `make visual`.
 
 ---
 

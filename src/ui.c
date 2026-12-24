@@ -26,6 +26,7 @@
 #include "ui/ui_focus.c"
 #include "ui/ui_style.c"
 #include "ui/ui_label.c"
+#include "ui/ui_help.c"
 #include "ui/ui_link.c"
 #include "ui/ui_button.c"
 #include "ui/ui_input.c"

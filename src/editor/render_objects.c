@@ -71,25 +71,27 @@ void editor_render_object_one(
     struct render_tex_recolor recolor = editor_build_recolor(
             session_assets_db(), eff_ref, eff.custom_color);
 
-    if (tex.tex != 0) {
-        render_tex(rc->layers.base, tex.tex, dst, (struct render_tex_opts) {
-            .tint = eff.tint,
-            .recolor = recolor,
-            .uv = tex.uv,
-            .angle = (float) eff.angle,
-            .flip_x = eff.flip.x,
-            .flip_y = eff.flip.y,
-        });
-    }
-    else {
-        struct rgba col = rgba_eq(eff.tint, rgba_white())
-            ? editor_st.untex.scatter : eff.tint;
-        render_rect(rc->layers.base, dst, (struct render_rect_opts) {
-            .fill = col,
-            .stroke = editor_st.object.fallback.color,
-            .stroke_width = editor_st.object.fallback.width,
-            .angle = (float) eff.angle,
-        });
+    if (!rc->skip_base) {
+        if (tex.tex != 0) {
+            render_tex(rc->layers.base, tex.tex, dst, (struct render_tex_opts) {
+                .tint = eff.tint,
+                .recolor = recolor,
+                .uv = tex.uv,
+                .angle = (float) eff.angle,
+                .flip_x = eff.flip.x,
+                .flip_y = eff.flip.y,
+            });
+        }
+        else {
+            struct rgba col = rgba_eq(eff.tint, rgba_white())
+                ? editor_st.untex.scatter : eff.tint;
+            render_rect(rc->layers.base, dst, (struct render_rect_opts) {
+                .fill = col,
+                .stroke = editor_st.object.fallback.color,
+                .stroke_width = editor_st.object.fallback.width,
+                .angle = (float) eff.angle,
+            });
+        }
     }
 
     if (rc->draw_overlays && draw_hi && rc->hi.tint.a > 0) {
@@ -206,7 +208,7 @@ void editor_render_text_one(
     struct font_spec spec = editor_text_font_spec(txt, rc->ppc);
     enum font_align align = (enum font_align) txt->font.align;
 
-    if (txt->box.enabled) {
+    if (!rc->skip_base && txt->box.enabled) {
         render_rect(rc->layers.base, box_dst, (struct render_rect_opts) {
             .fill = txt->box.fill,
             .stroke = txt->box.border,
@@ -216,7 +218,7 @@ void editor_render_text_one(
         });
     }
 
-    if (s.len > 0) {
+    if (!rc->skip_base && s.len > 0) {
         float halo_w = txt->halo.enabled
             ? (float) (txt->halo.width * txt->font.size * rc->ppc) : 0.0f;
         render_text(rc->layers.base, spec, spos, s,
@@ -515,6 +517,7 @@ static struct bbox editor_bundle_tight_bounds(const struct map_bundle *bundle)
             break;
         }
         case map_kind_area:   { ib = map_area_bounds(&it->area); break; }
+        case map_kind_light:  { ib = map_light_bounds(&it->light); break; }
         default:              { break; }
         }
         if (bbox_valid(ib) && !bbox_empty(ib)) {

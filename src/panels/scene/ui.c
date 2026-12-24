@@ -94,7 +94,7 @@ static void panels_scene_init_level_widgets(struct panels_scene *sc)
             .id = "scene_lvl_bg_pick", .tooltip = "Click to audition floor textures in Assets");
     ui->bg.clear      = ui_button(.icon = icon_close, .id = "scene_lvl_bg_clear", .tooltip = "Clear floor texture");
     ui->bg.scale      = ui_slider(.value = 1.0, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .log = true, .unit = "x", .id = "scene_lvl_bg_scale");
-    ui->bg.tint       = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .id = "scene_lvl_bg_tint");
+    ui->bg.tint       = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .palette = ui_color_palette_generic, .id = "scene_lvl_bg_tint");
     ui->bg.blur_below = ui_checkbox(.text = "Show & blur level below", .id = "scene_lvl_blur_below");
 }
 

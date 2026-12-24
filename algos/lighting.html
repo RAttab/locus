@@ -231,8 +231,9 @@
       <a href="#sec2-vis">2. CPU Visibility Polygons</a>
       <a href="#sec3-walls">3. GPU Wall Occlusion &amp; Penumbras</a>
       <a href="#sec4-objects">4. Object Height-Buffer Shadows</a>
-      <a href="#sec5-ao-hdr">5. Contact AO &amp; HDR Tone Mapping</a>
+      <a href="#sec5-ao-hdr">5. Contact AO, Denoise &amp; Mood Grading</a>
       <a href="#sec6-spec">6. Locus API &amp; File Spec</a>
+      <a href="#sec7-postmortems">7. Lighting Bugs &amp; Postmortems</a>
       <a href="#references">References</a>
     </nav>
   </header>
@@ -690,6 +691,14 @@
         <math><msub><mi>C</mi><mi>center</mi></msub><mo>&#x22C5;</mo><msup><mrow><mo>(</mo><mn>1</mn><mo>&#x2212;</mo><mi>d</mi><mo>/</mo><msub><mi>R</mi><mi>out</mi></msub><mo>)</mo></mrow><msub><mi>k</mi><mi>core</mi></msub></msup></math>.
         Spotlight cones additionally multiply by a smooth angular edge mask across beam half-angle
         <code>spread</code> (detailed in <a href="#sec3-cone" style="color: var(--accent);">Section 3.3</a>).
+        Locus exposes three named <code>map_light_falloff</code> exponent profiles:
+        <strong>Smooth</strong> (<code>k<sub>core</sub> = 1.1, k<sub>halo</sub> = 2.0</code>, default),
+        <strong>Tabletop</strong> (<code>0.25, 0.60</code> — crisp D&amp;D bright/dim rings), and
+        <strong>Sharp</strong> (<code>1.80, 3.20</code> — focused lantern hot-spot).
+        Local lights may also bind a rotated RGB <strong>cookie texture</strong>
+        (<code>sample_cookie()</code> in <code>light_accum.frag</code>), sampled with an analytic
+        screen-space Jacobian via <code>textureGrad()</code> so mipmapped cookies stay artifact-free
+        inside non-uniform radius/bounds branches.
       </div>
     </div>
 
@@ -765,7 +774,11 @@
         </tr>
         <tr>
           <td><math><msub><mi>M</mi><mi>roof</mi></msub><mo>(</mo><mi>P</mi><mo>)</mo></math></td>
-          <td>Optional indoor / roof mask in <math><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>]</mo></math> (rendered into an <code>R8</code> target via normal <code>render_poly()</code>): <math><mn>0</mn></math> = open sky (outdoors), <math><mn>1</mn></math> = roofed interior (blocks direct sun and switches to indoor ambient).</td>
+          <td>Optional indoor / roof mask in <math><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>]</mo></math> (rendered lazily into an <code>R8</code> target over the world-space union bbox of roofed areas padded by <code>0.5 g</code>, capped at <code>2048 px</code>, via <code>render_poly()</code>): <math><mn>0</mn></math> = open sky (outdoors), <math><mn>1</mn></math> = roofed interior (suppresses direct sun and switches to indoor ambient).</td>
+        </tr>
+        <tr>
+          <td><math><msub><mi>V</mi><mi>roof</mi></msub><mo>(</mo><mi>P</mi><mo>)</mo></math></td>
+          <td>Roof-plane sun visibility in <math><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>]</mo></math> (<code>eval_roof_sun_vis()</code>): projects the sun ray from <math><mo>(</mo><mi>P</mi><mo>,</mo><msub><mi>z</mi><mi>recv</mi></msub><mo>)</mo></math> onto horizontal roof plane <math><mi>z</mi><mo>=</mo><msub><mi>h</mi><mi>roof</mi></msub></math> with a 5-tap IGN-rotated sun-disc filter over <math><msub><mi>M</mi><mi>roof</mi></msub></math>, casting finite building roof shadows and blocking sunbeams from passing through a roofed room out a shadowed window.</td>
         </tr>
         <tr>
           <td><math><mi>AO</mi><mo>(</mo><mi>P</mi><mo>)</mo></math></td>
@@ -801,7 +814,7 @@
           <mo>=</mo>
           <msub><mi>C</mi><mi>amb</mi></msub><mo>&#x22C5;</mo><mi>AO</mi><mo>(</mo><mi>P</mi><mo>)</mo>
           <mo>+</mo>
-          <msub><mi>C</mi><mi>sun</mi></msub><mo>&#x22C5;</mo><mo>(</mo><mn>1</mn><mo>&#x2212;</mo><msub><mi>M</mi><mi>roof</mi></msub><mo>(</mo><mi>P</mi><mo>)</mo><mo>)</mo><mo>&#x22C5;</mo><msub><mi>T</mi><mi>wall,sun</mi></msub><mo>(</mo><mi>P</mi><mo>)</mo><mo>&#x22C5;</mo><msub><mi>V</mi><mi>obj,sun</mi></msub><mo>(</mo><mi>P</mi><mo>)</mo>
+          <msub><mi>C</mi><mi>sun</mi></msub><mo>&#x22C5;</mo><mo>(</mo><mn>1</mn><mo>&#x2212;</mo><msub><mi>M</mi><mi>roof</mi></msub><mo>(</mo><mi>P</mi><mo>)</mo><mo>)</mo><mo>&#x22C5;</mo><msub><mi>V</mi><mi>roof</mi></msub><mo>(</mo><mi>P</mi><mo>)</mo><mo>&#x22C5;</mo><msub><mi>T</mi><mi>wall,sun</mi></msub><mo>(</mo><mi>P</mi><mo>)</mo><mo>&#x22C5;</mo><msub><mi>V</mi><mi>obj,sun</mi></msub><mo>(</mo><mi>P</mi><mo>)</mo>
           <mo>+</mo>
           <munderover><mo>&#x2211;</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>N</mi></munderover>
           <msub><mi>I</mi><mi>i</mi></msub><mo>(</mo><mi>P</mi><mo>)</mo><mo>&#x22C5;</mo><msub><mi>T</mi><mrow><mi>wall</mi><mo>,</mo><mi>i</mi></mrow></msub><mo>(</mo><mi>P</mi><mo>)</mo><mo>&#x22C5;</mo><msub><mi>V</mi><mrow><mi>obj</mi><mo>,</mo><mi>i</mi></mrow></msub><mo>(</mo><mi>P</mi><mo>)</mo>
@@ -896,35 +909,38 @@
         <text x="30" y="227" fill="#64748b" font-size="10.5">pos, z, r<tspan dy="2" font-size="8">s</tspan><tspan dy="-2">, R</tspan><tspan dy="2" font-size="8">core</tspan><tspan dy="-2">/R</tspan><tspan dy="2" font-size="8">out</tspan><tspan dy="-2">, color</tspan></text>
 
         <!-- Pass 1: Object Height FBO -->
-        <rect x="242" y="18" width="194" height="72" rx="8" fill="#172436" stroke="#60a5fa" stroke-width="1.5"/>
-        <text x="254" y="39" fill="#f8fafc" font-size="12.5" font-weight="700">Pass 1: Height Buffer</text>
-        <text x="254" y="56" fill="#93c5fd" font-size="11">RG16F (height, opacity)</text>
-        <text x="254" y="71" fill="#94a3b8" font-size="10.5">GL_MAX blend + overscan pad</text>
+        <rect x="242" y="18" width="194" height="76" rx="8" fill="#172436" stroke="#60a5fa" stroke-width="1.5"/>
+        <text x="254" y="37" fill="#f8fafc" font-size="12.5" font-weight="700">Pass 1: Height Buffer</text>
+        <text x="254" y="53" fill="#93c5fd" font-size="11">RG16F (height, opacity)</text>
+        <text x="254" y="68" fill="#94a3b8" font-size="10.2">GL_MAX + overscan + opt. blur</text>
         <text x="254" y="83" fill="#34d399" font-size="10">+ max-height mip pyramid</text>
 
         <!-- Pass 2: Ambient + Contact AO -->
         <rect x="242" y="108" width="194" height="58" rx="8" fill="#172436" stroke="#34d399" stroke-width="1.4"/>
-        <text x="254" y="129" fill="#f8fafc" font-size="12.5" font-weight="700">Pass 2: Ambient + AO</text>
-        <text x="254" y="146" fill="#94a3b8" font-size="11">Height-aware contact AO</text>
-        <text x="254" y="159" fill="#64748b" font-size="10.5">Initializes HDR lightmap</text>
+        <text x="254" y="129" fill="#f8fafc" font-size="12.5" font-weight="700">Pass 2: Contact AO</text>
+        <text x="254" y="146" fill="#94a3b8" font-size="11">Height + wall HBAO (R8)</text>
+        <text x="254" y="159" fill="#64748b" font-size="10.5">Cached across light edits</text>
 
         <!-- Pass 3: Directional + Local Lights -->
-        <rect x="478" y="52" width="218" height="122" rx="8" fill="#1b2233" stroke="#fbbf24" stroke-width="1.6"/>
-        <text x="490" y="74" fill="#fbbf24" font-size="13" font-weight="700">Pass 3: Light Accumulation</text>
-        <text x="490" y="93" fill="#e2e8f0" font-size="11.5">&#x2022; Global Sun (fullscreen)</text>
-        <text x="490" y="110" fill="#e2e8f0" font-size="11.5">&#x2022; Point / Cone (bounding quads)</text>
-        <text x="490" y="129" fill="#93c5fd" font-size="11">Wall SSBO + Height Raymarch</text>
-        <text x="490" y="146" fill="#94a3b8" font-size="10.5">Additive blend (GL_ONE, GL_ONE)</text>
-        <text x="490" y="162" fill="#34d399" font-size="10.5">&#x2192; HDR Lightmap (RGBA16F)</text>
+        <rect x="476" y="24" width="222" height="148" rx="8" fill="#1b2233" stroke="#fbbf24" stroke-width="1.6"/>
+        <text x="488" y="45" fill="#fbbf24" font-size="12.8" font-weight="700">Pass 3: HDR Accumulation</text>
+        <text x="488" y="64" fill="#e2e8f0" font-size="11.2">&#x2022; Ambient &#x00D7; AO + Sun (V<tspan dy="2" font-size="8">roof</tspan><tspan dy="-2">)</tspan></text>
+        <text x="488" y="81" fill="#e2e8f0" font-size="11.2">&#x2022; Local Point/Cone + Cookies</text>
+        <text x="488" y="99" fill="#93c5fd" font-size="10.8">32-col Walls + 5-ray Obj March</text>
+        <text x="488" y="116" fill="#94a3b8" font-size="10.5">Additive RGBA16F + static cache</text>
+        <line x1="488" y1="126" x2="686" y2="126" stroke="#334155" stroke-dasharray="3 2"/>
+        <text x="488" y="143" fill="#c084fc" font-size="11" font-weight="600">Pass 3b (opt.): Joint Bilateral</text>
+        <text x="488" y="159" fill="#94a3b8" font-size="10.2">H/V edge-stopped HDR denoise</text>
 
         <!-- Pass 4: Composite & Tone Map -->
-        <rect x="740" y="52" width="222" height="122" rx="8" fill="#1b2826" stroke="#34d399" stroke-width="1.6"/>
-        <text x="752" y="74" fill="#34d399" font-size="13" font-weight="700">Pass 4: HDR Composite</text>
-        <text x="752" y="94" fill="#e2e8f0" font-size="11.5">Scene Albedo &#x00D7; Lightmap</text>
-        <text x="752" y="113" fill="#94a3b8" font-size="11">Identity &#x2264; 1.0 (exact sRGB)</text>
-        <text x="752" y="130" fill="#94a3b8" font-size="11">Soft-shoulder roll-off &gt; 1.0</text>
-        <text x="752" y="147" fill="#94a3b8" font-size="11">Optional 0.5&#x00D7; &#x2192; 1.0&#x00D7; upsample</text>
-        <text x="752" y="164" fill="#cbd5e1" font-size="10.5">&#x2192; Final SRGB8_ALPHA8 Target</text>
+        <rect x="740" y="24" width="222" height="148" rx="8" fill="#1b2826" stroke="#34d399" stroke-width="1.6"/>
+        <text x="752" y="45" fill="#34d399" font-size="12.8" font-weight="700">Pass 4: Composite &amp; Mood</text>
+        <text x="752" y="65" fill="#e2e8f0" font-size="11.2">Shadow Floor + Exposure</text>
+        <text x="752" y="83" fill="#94a3b8" font-size="11">Optional Style Bands (2..6)</text>
+        <text x="752" y="101" fill="#94a3b8" font-size="11">Albedo &#x00D7; HDR + Soft Shoulder</text>
+        <text x="752" y="119" fill="#94a3b8" font-size="11">Shadow Desat (Purkinje cool)</text>
+        <text x="752" y="137" fill="#94a3b8" font-size="10.5">Optional 0.5&#x00D7; &#x2192; 1.0&#x00D7; upsample</text>
+        <text x="752" y="159" fill="#cbd5e1" font-size="10.5">&#x2192; Final SRGB8_ALPHA8 Target</text>
 
         <!-- Scene Albedo input at bottom right -->
         <rect x="740" y="196" width="222" height="44" rx="8" fill="#161f2e" stroke="#334155"/>
@@ -1467,7 +1483,7 @@
       sees hundreds of walls).
     </p>
 
-    <h3 id="sec3-penumbra">3.1 Projected-Emitter Interval &amp; 64-Bit Coverage Mask</h3>
+    <h3 id="sec3-penumbra">3.1 Projected-Emitter Interval &amp; 32-Column Continuous Occlusion</h3>
     <p>
       To compute how much of light <math><mi>L</mi></math> is blocked by a wall segment
       <math><mi>A</mi><mo>&#x2192;</mo><mi>B</mi></math> as seen from receiver pixel
@@ -1559,15 +1575,21 @@
     </div>
 
     <p>
-      <strong>Why we combine walls with a 64-bit emitter mask (<code>uvec2 vis_bits</code>) instead of multiplying scalars:</strong>
+      <strong>Why we combine walls with a 32-column continuous emitter occlusion &amp; tint buffer (<code>col_occ[32]</code>, <code>col_tint[32]</code>) instead of multiplying scalars:</strong>
       If two opaque walls meet at a shared corner <code>C</code> projecting right onto the middle of
       the bulb (<code>u = 0</code>), wall 1 blocks <code>[-1, 0]</code> (50%) and wall 2 blocks
       <code>[0, +1]</code> (50%). Naively multiplying <code>(1 &#x2212; 0.5) &#x00D7; (1 &#x2212; 0.5) = 0.25</code>
-      would leak a bright 25% seam through every wall joint! Representing the bulb as 64 equal-area
-      circular-disk slices in a <code>uvec2</code> bitmask solves this in 4 integer ops: wall 1
-      clears bits <code>0..31</code>, wall 2 clears bits <code>32..63</code>, leaving
-      <code>vis_bits == (0, 0)</code> (exact 0% leak), overlapping walls are idempotent (zero
-      double-darkening), and a tiny screen-space dither removes any 1/64 banding.
+      would leak a bright 25% seam through every wall joint, and multiplying a global scalar tint
+      <code>mix(1, glass, cov_w)</code> would dilute colored windows with un-tinted white along
+      opaque penumbra edges. Sampling the emitter bar across 32 IGN-jittered columns
+      <code>col_occ[k] &#x2208; [0, 1]</code> and <code>col_tint[k] &#x2208; [0, 1]<sup>3</sup></code>
+      solves both cleanly for infinite and finite-height walls: wall 1 fills columns <code>0..15</code>,
+      wall 2 fills columns <code>16..31</code>, opaque walls take <code>max(col_occ[k], s_z)</code>
+      and tinted/translucent walls multiply <code>col_tint[k] *= mix(1, glass, s_z * op)</code>
+      at exact ray-wall intersection <code>x_k</code> (preventing double-darkening, corner notches,
+      and white/peach window penumbra fringes). Both arrays initialize lazily so opaque-only scenes
+      skip tint work, and a fast early-out exits immediately when a full-height opaque wall spans
+      <code>[-1, +1]</code>.
     </p>
 
     <div class="diagram" id="fig-wall-penumbra">
@@ -1587,7 +1609,7 @@
         <rect x="548" y="14" width="418" height="317" rx="8" fill="#131924" stroke="#263042"/>
 
         <text x="28" y="36" fill="#f8fafc" font-size="13.2" font-weight="700">A. Projecting Wall A&#x2032;&#x2192;B&#x2032; onto Emitter Bar (x = d<tspan dy="2" font-size="9.5">L</tspan><tspan dy="-2">)</tspan></text>
-        <text x="562" y="36" fill="#f8fafc" font-size="13.2" font-weight="700">B. Emitter Bitmask Prevents Joint Leaks</text>
+        <text x="562" y="36" fill="#f8fafc" font-size="13.2" font-weight="700">B. 32-Column Occlusion Prevents Joint Leaks</text>
 
         <!-- ==================== LEFT PANEL ==================== -->
         <!-- P at (74, 180), L at (444, 180), d_L = 370, r_s = 56 (y in [124, 236]) -->
@@ -1646,11 +1668,11 @@
         <text x="90" y="86" fill="#94a3b8" font-size="10.5">Blocked interval clipped to [u(A&#x2032;), +1]</text>
 
         <!-- ==================== RIGHT PANEL ==================== -->
-        <!-- Shared corner explanation with 16 visual bit cells representing 64-bit uvec2 -->
+        <!-- Shared corner explanation with 16 visual column cells representing 32-column col_occ[32] -->
         <text x="564" y="64" fill="#cbd5e1" font-size="11.5">Two walls meeting at corner C (u<tspan dy="2" font-size="8.5">C</tspan><tspan dy="-2"> = 0):</tspan></text>
 
         <!-- Row 1: Initial all lit (16 cells of width 20, x=564..884) -->
-        <text x="564" y="90" fill="#94a3b8" font-size="10.5">Start: vis_bits = all 1s (100% lit)</text>
+        <text x="564" y="90" fill="#94a3b8" font-size="10.5">Start: col_occ[0..31] = 0.0 (100% lit)</text>
         <g transform="translate(564, 98)">
           <rect x="0"   y="0" width="21" height="20" rx="2" fill="#fbbf24" fill-opacity="0.75" stroke="#0d1118"/>
           <rect x="23"  y="0" width="21" height="20" rx="2" fill="#fbbf24" fill-opacity="0.75" stroke="#0d1118"/>
@@ -1671,8 +1693,8 @@
           <line x1="183" y1="-4" x2="183" y2="24" stroke="#34d399" stroke-width="1.5" stroke-dasharray="2 2"/>
         </g>
 
-        <!-- Row 2: After Wall 1 clears [-1, 0] -->
-        <text x="564" y="142" fill="#60a5fa" font-size="10.5">After W<tspan dy="2" font-size="8">1</tspan><tspan dy="-2"> clears [-1, 0]: 50% lit</tspan></text>
+        <!-- Row 2: After Wall 1 covers [-1, 0] -->
+        <text x="564" y="142" fill="#60a5fa" font-size="10.5">After W<tspan dy="2" font-size="8">1</tspan><tspan dy="-2"> covers [-1, 0]: 50% lit</tspan></text>
         <g transform="translate(564, 150)">
           <rect x="0"   y="0" width="21" height="20" rx="2" fill="#1e293b" stroke="#334155"/>
           <rect x="23"  y="0" width="21" height="20" rx="2" fill="#1e293b" stroke="#334155"/>
@@ -1693,8 +1715,8 @@
           <line x1="183" y1="-4" x2="183" y2="24" stroke="#34d399" stroke-width="1.5" stroke-dasharray="2 2"/>
         </g>
 
-        <!-- Row 3: After Wall 2 clears [0, +1] -->
-        <text x="564" y="194" fill="#c084fc" font-size="10.5">After W<tspan dy="2" font-size="8">2</tspan><tspan dy="-2"> clears [0, +1]: 0% lit (exact!)</tspan></text>
+        <!-- Row 3: After Wall 2 covers [0, +1] -->
+        <text x="564" y="194" fill="#c084fc" font-size="10.5">After W<tspan dy="2" font-size="8">2</tspan><tspan dy="-2"> covers [0, +1]: 0% lit (exact!)</tspan></text>
         <g transform="translate(564, 202)">
           <rect x="0"   y="0" width="21" height="20" rx="2" fill="#1e293b" stroke="#334155"/>
           <rect x="23"  y="0" width="21" height="20" rx="2" fill="#1e293b" stroke="#334155"/>
@@ -1717,9 +1739,9 @@
 
         <!-- Comparison box -->
         <rect x="564" y="242" width="384" height="72" rx="7" fill="#0f1520" stroke="#263042"/>
-        <text x="576" y="264" fill="#34d399" font-size="11.5" font-weight="700">&#x2713; 64-bit mask: bitCount(0) / 64 = 0.00 (no leak!)</text>
+        <text x="576" y="264" fill="#34d399" font-size="11.5" font-weight="700">&#x2713; 32-column union: 1 &#x2212; sum(col_occ) / 32 = 0.00 (no leak!)</text>
         <text x="576" y="284" fill="#ef4444" font-size="11">&#x2717; Naive scalar multiply: 0.5 &#x00D7; 0.5 = 0.25 (bright seam)</text>
-        <text x="576" y="302" fill="#94a3b8" font-size="10.5">Bonus: early-out loop as soon as vis_bits == uvec2(0)</text>
+        <text x="576" y="302" fill="#94a3b8" font-size="10.5">Bonus: early-out on full-height opaque wall spanning [-1, +1]</text>
       </svg>
     </div>
 
@@ -1760,12 +1782,12 @@
           <td>Wall RGB transmission color in <math><msup><mrow><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>]</mo></mrow><mn>3</mn></msup></math> and opacity in <math><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>]</mo></math> (solid stone: <math><msub><mi>T</mi><mi>glass</mi></msub><mo>=</mo><mn>0</mn><mo>,</mo><msub><mi>&#x03B1;</mi><mi>w</mi></msub><mo>=</mo><mn>1</mn></math>).</td>
         </tr>
         <tr>
-          <td><code>vis_bits</code>, <code>bitCount64</code></td>
-          <td>64-bit emitter visibility mask (<code>uvec2</code>, initialized to all <code>1</code>s) cleared by opaque full-height walls; <code>bitCount64(vis_bits)</code> counts the remaining lit bits in <code>0..64</code>.</td>
+          <td><code>col_occ[32]</code></td>
+          <td>Lazily initialized 32-column opaque occlusion buffer (<code>float[32]</code>, initialized to <code>0.0</code>) updated by opaque walls via <code>max(col_occ[k], s_z)</code> at exact column hit distance <code>x_k</code>.</td>
         </tr>
         <tr>
-          <td><math><msub><mi>T</mi><mi>tint</mi></msub></math></td>
-          <td>Running RGB transmittance product (initialized to <math><mo>(</mo><mn>1</mn><mo>,</mo><mn>1</mn><mo>,</mo><mn>1</mn><mo>)</mo></math>) accumulated across any tinted, translucent, or soft-tip walls.</td>
+          <td><code>col_tint[32]</code></td>
+          <td>Lazily initialized 32-column RGB glass transmittance buffer (<code>vec3[32]</code>, initialized to <code>vec3(1.0)</code>) multiplied per covered column by tinted/translucent walls via <code>mix(1, T_glass, s_z * alpha_w)</code> so adjacent opaque walls never dilute chroma with white; combined per-column as <math><mfrac><mn>1</mn><mn>32</mn></mfrac><mo>&#x2211;</mo><mo>(</mo><mn>1</mn><mo>&#x2212;</mo><msub><mi>col_occ</mi><mi>k</mi></msub><mo>)</mo><mo>&#x22C5;</mo><msub><mi>col_tint</mi><mi>k</mi></msub></math>.</td>
         </tr>
         <tr>
           <td><math><mi>clamp</mi><mo>(</mo><mi>x</mi><mo>,</mo><mi>a</mi><mo>,</mo><mi>b</mi><mo>)</mo></math></td>
@@ -1820,11 +1842,24 @@
           <mo>=</mo>
           <mi>smoothstep</mi><mo>(</mo><msub><mi>z</mi><mi>ray</mi></msub><mo>&#x2212;</mo><mi>&#x0394;</mi><msub><mi>z</mi><mi>pen</mi></msub><mo>,</mo><msub><mi>z</mi><mi>ray</mi></msub><mo>+</mo><mi>&#x0394;</mi><msub><mi>z</mi><mi>pen</mi></msub><mo>,</mo><msub><mi>h</mi><mi>w</mi></msub><mo>)</mo>
         </math>.
-        When a wall is fully opaque and <math><msub><mi>s</mi><mi>z</mi></msub><mo>=</mo><mn>1</mn></math>, it clears bits directly in <code>vis_bits</code>.
-        When a wall is tinted/translucent or right inside its soft shadow tip (<math><mn>0</mn><mo>&lt;</mo><msub><mi>s</mi><mi>z</mi></msub><mo>&lt;</mo><mn>1</mn></math>),
-        it multiplies RGB transmittance <math><msub><mi>T</mi><mi>tint</mi></msub></math> by
-        <math><mi>mix</mi><mo>(</mo><mo>(</mo><mn>1</mn><mo>,</mo><mn>1</mn><mo>,</mo><mn>1</mn><mo>)</mo><mo>,</mo><msub><mi>T</mi><mi>glass</mi></msub><mo>,</mo><msub><mi>cov</mi><mi>w</mi></msub><mo>&#x22C5;</mo><msub><mi>s</mi><mi>z</mi></msub><mo>&#x22C5;</mo><msub><mi>&#x03B1;</mi><mi>w</mi></msub><mo>)</mo></math>,
-        giving final <math><msub><mi>T</mi><mi>wall</mi></msub><mo>=</mo><mo>(</mo><mi>bitCount64</mi><mo>(</mo><mi>vis_bits</mi><mo>)</mo><mo>/</mo><mn>64</mn><mo>)</mo><mo>&#x22C5;</mo><msub><mi>T</mi><mi>tint</mi></msub></math>.
+        In soft mode, both opaque and tinted/translucent walls (infinite or finite-height) evaluate each
+        covered column ray at exact segment distance <math><msub><mi>x</mi><mi>k</mi></msub></math>:
+        opaque walls update <code>col_occ[k] = max(col_occ[k], s_z)</code> (uniting finite and
+        full-height walls seamlessly without corner notches), and tinted/translucent walls multiply
+        <code>col_tint[k] *= mix(vec3(1.0), T_glass, s_z * alpha_w)</code> (preventing un-tinted
+        white dilution along opaque/window penumbra seams). Combining per column gives
+        <math><msub><mi>T</mi><mi>wall</mi></msub><mo>=</mo><mfrac><mn>1</mn><mn>32</mn></mfrac><mo>&#x2211;</mo><mi>max</mi><mo>(</mo><mn>1</mn><mo>&#x2212;</mo><msub><mi>col_occ</mi><mi>k</mi></msub><mo>,</mo><mn>0</mn><mo>)</mo><mo>&#x22C5;</mo><msub><mi>col_tint</mi><mi>k</mi></msub></math>,
+        falling back to a scalar sum when no tinted walls are hit and single-ray <code>hard_tint</code>
+        when <code>hard_wall_shadows</code> is active.
+        For translucent windows with user tint <math><mi>C</mi></math> and opacity
+        <math><mi>a</mi><mo>&#x2208;</mo><mo>(</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>]</mo></math>,
+        the editor maps both into a continuous effective glass transmittance
+        <math><msub><mi>T</mi><mi>glass</mi></msub><mo>=</mo><mo>(</mo><mn>1</mn><mo>+</mo><mo>(</mo><mi>C</mi><mo>&#x2212;</mo><mn>1</mn><mo>)</mo><mi>a</mi><mo>)</mo><mo>(</mo><mn>1</mn><mo>&#x2212;</mo><mi>a</mi><mo>)</mo></math>
+        (<code>editor_light_scale_glass()</code>) with <math><msub><mi>&#x03B1;</mi><mi>w</mi></msub><mo>=</mo><mn>1</mn></math>,
+        ensuring clear glass (<math><mi>a</mi><mo>&#x2192;</mo><mn>0</mn></math>) transmits 100% white,
+        opaque glass (<math><mi>a</mi><mo>&#x2192;</mo><mn>1</mn></math>) blocks completely, and intermediate
+        panes both tint <em>and</em> attenuate pass-through shafts (see
+        <a href="#sec7-window-opacity" style="color: var(--accent);">Section 7.4</a>).
       </div>
     </div>
 
@@ -1969,16 +2004,29 @@
       </div>
     </div>
     <div class="callout-amber">
-      <strong>Indoors vs. Outdoors (Optional Roof Mask <code>M<sub>roof</sub></code>):</strong>
+      <strong>Indoors vs. Outdoors &amp; Roof-Plane Sunlight Blocking (<code>M<sub>roof</sub></code> &amp; <code>V<sub>roof</sub></code>):</strong>
       Because top-down battlemaps show building interiors in cutaway view alongside sunlit exteriors,
-      an optional <code>R8</code> mask target (drawn with ordinary <code>render_poly()</code> room
-      shapes) marks roofed areas (<code>M<sub>roof</sub> = 1</code>) vs. open sky
-      (<code>M<sub>roof</sub> = 0</code>). Multiplying the sun pass by
-      <code>(1 &#x2212; M<sub>roof</sub>(P))</code> keeps sunlight out of roofed interiors (and
-      skips wall/object sun shadow work completely on indoor pixels!), while Pass 2 can also blend
-      distinct outdoor vs. indoor ambient colors
-      (<code>mix(C<sub>amb,out</sub>, C<sub>amb,in</sub>, M<sub>roof</sub>)</code>) — e.g. bright
-      sky-blue ambient in a courtyard right next to a dark torchlit tavern.
+      an optional <code>R8</code> mask target (drawn lazily over the world-space union bbox of all
+      roofed areas padded by <code>0.5 g</code> at <code>64 px/cell</code>, aspect-preserving and
+      capped at <code>2048 px</code>, with <code>render_poly()</code> room shapes) marks roofed areas
+      (<code>M<sub>roof</sub> = 1</code>) vs. open sky (<code>M<sub>roof</sub> = 0</code>), keeping
+      long low-elevation roof sun rays invariant across camera zoom and pan. Pass 3a blends outdoor
+      vs. indoor ambient colors (<code>mix(C<sub>amb,out</sub>, C<sub>amb,in</sub>, M<sub>roof</sub>)</code>).
+      In mask-only mode (<code>roof_height == 0</code>), multiplying the sun pass by
+      <code>(1 &#x2212; M<sub>roof</sub>(P))</code> keeps all sunlight off indoor floors. When
+      <code>roof_height &gt; 0</code> (derived in the editor by <code>editor_light_roof_height()</code>
+      from roofed areas' visible <code>Layer</code>-height wall ops, fallback <code>3.0 g</code>),
+      <code>eval_sun_pass()</code> treats the roof as a true 3D horizontal plane at
+      <code>z = u_roof_h</code>: <code>eval_roof_sun_vis()</code> projects the sun ray up to
+      <code>z = u_roof_h</code> at distance <code>s<sub>roof</sub> = (u_roof_h &#x2212; z<sub>recv</sub>) / tan(&#x03B8;)</code>
+      and samples <code>M<sub>roof</sub></code> with a 5-tap IGN-rotated sun-disc filter
+      (radius <code>0.7 &#x00D7; s<sub>roof</sub> &#x00D7; tan(&#x03B2;<sub>sun</sub>)</code>), letting
+      low-angle sunbeams stream indoors through sunny-side windows/open doors up to
+      <code>s<sub>roof</sub></code> (attenuated indoors by <code>1 &#x2212; sun.indoor_atten</code>
+      via <code>u_sun_col.a</code>, with solid <code>w_h &gt;= u_roof_h</code> perimeter walls sealed
+      watertight against the roof edge for indoor receivers), casting soft finite outdoor roof
+      shadows, and preventing sunbeams from diving through a roofed room out a shadowed window
+      (<a href="#sec7-roof-sun" style="color: var(--accent);">Section 7.3</a>).
     </div>
   </section>
 
@@ -2064,11 +2112,17 @@
         <code>(h<sub>obj</sub>, alpha &#x00D7; &#x03C1;<sub>obj</sub>)</code>.
       </li>
       <li>
-        <strong>Pre-rendered RGBA layer adapter (convenience):</strong> If a map layer has already
-        been drawn into an ordinary RGBA <code>render_target</code> at a single uniform height
-        <code>h<sub>layer</sub></code>, one fullscreen blit copies
-        <code>(h<sub>layer</sub> &#x00D7; step(&#x03B1;<sub>cut</sub>, alpha), alpha)</code>
-        straight into the height buffer with <code>GL_MAX</code> blending — zero extra prop draws.
+        <strong>Pre-rendered RGBA layer adapter + optional silhouette smoothing:</strong> When
+        rendering map layers at a uniform layer height <code>h<sub>layer</sub></code>, Locus draws
+        each shadow-casting layer into an offscreen <code>RGBA8</code> scratch target and blits
+        <code>(h<sub>layer</sub>, alpha &#x00D7; &#x03C1;)</code> into the height buffer via
+        <code>GL_MAX</code>. When <code>smooth_obj_edges</code> (<code>crisp_obj_alpha</code>) is
+        enabled, the scratch target first runs a separable Gaussian blur
+        (<code>r<sub>blur</sub> = clamp(0.025 &#x00D7; h<sub>ppc</sub>, 1.5, 8.0) px</code>), and
+        <code>light_height.frag</code> solidifies the blurred silhouette via
+        <code>smoothstep(&#x03B1;<sub>cut</sub>, min(&#x03B1;<sub>cut</sub> + 0.18, 1.0), alpha)</code>
+        with <code>&#x03B1;<sub>cut</sub> = 0.50</code> — turning jagged brush or pixel-art fringes
+        into clean organic cast shadows (<a href="#sec7-silhouette" style="color: var(--accent);">Section 7.5</a>).
       </li>
     </ul>
 
@@ -2455,7 +2509,7 @@
 
     <h3 id="sec4-jitter-dither">4.4 Visual Deep-Dive: Jitter &amp; Dither (Why They Fix Banding)</h3>
     <p>
-      Both raymarching (Section 4.2) and the 64-bit wall penumbra mask (Section 3.1) turn smooth
+      Both raymarching (Section 4.2) and the 32-column wall penumbra buffer (Section 3.1) turn smooth
       reality into discrete steps. Without care, discrete steps line up across neighboring pixels
       and form ugly stripes called <strong>banding</strong>. <strong>Jitter</strong> and
       <strong>dither</strong> eliminate banding using a single 3-line deterministic screen-space
@@ -2704,13 +2758,48 @@
         <text x="514" y="308" fill="#94a3b8" font-size="10.4">Zoomed 6&#x00D7; above so you can see the pattern; at 1&#x00D7; screen pixels your eye blends it seamlessly.</text>
       </svg>
     </div>
+
+    <h3 id="sec4-soft-objs">4.5 5-Ray Horizontal Object Penumbras (<code>soft_obj_shadows</code>)</h3>
+    <p>
+      A single raymarch along <math><mover><mi>d</mi><mo>^</mo></mover></math> widens the penumbra
+      <em>vertically</em> at a prop's shadow tip via <math><mi>&#x0394;</mi><msub><mi>z</mi><mi>pen</mi></msub></math>,
+      but leaves the <em>left and right flanks</em> of an object's shadow crisp. When
+      <code>soft_obj_shadows</code> (<code>flag_soft_objs</code>, enabled by default across all
+      built-in lighting presets) is active and the emitter has angular width
+      <code>horiz_slope &gt; 1e-4</code>, <code>eval_obj_visibility()</code> averages 5 stratified,
+      IGN-jittered horizontal rays fanned across the emitter width:
+    </p>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mi>u</mi><mi>k</mi></msub><mo>=</mo><mo>&#x2212;</mo><mn>1</mn><mo>+</mo><mn>2</mn><mo>&#x22C5;</mo><mfrac><mrow><mi>k</mi><mo>+</mo><msub><mi>j</mi><mn>2</mn></msub></mrow><mn>5</mn></mfrac>
+          <mspace width="1.1em"/>
+          <mi>lat</mi><mo>=</mo><msub><mi>u</mi><mi>k</mi></msub><mo>&#x22C5;</mo><msub><mi>m</mi><mi>horiz</mi></msub>
+          <mspace width="1.1em"/>
+          <msub><mover><mi>r</mi><mo>^</mo></mover><mi>k</mi></msub><mo>=</mo><mfrac><mrow><mover><mi>d</mi><mo>^</mo></mover><mo>+</mo><mi>lat</mi><mo>&#x22C5;</mo><msub><mover><mi>d</mi><mo>^</mo></mover><mo>&#x22A5;</mo></msub></mrow><msqrt><mn>1</mn><mo>+</mo><msup><mi>lat</mi><mn>2</mn></msup></msqrt></mfrac>
+        </mrow>
+      </math>
+      <div class="eq-note">
+        Here <math><msub><mi>j</mi><mn>2</mn></msub><mo>=</mo><mi>ign</mi><mo>(</mo><mi>px</mi><mo>+</mo><mo>(</mo><mn>17</mn><mo>,</mo><mn>31</mn><mo>)</mo><mo>)</mo></math>
+        is decorrelated from the step-start jitter. For local lights, each angled ray rescales its
+        march limit <math><msub><mi>s</mi><mi>lim,k</mi></msub><mo>=</mo><mi>d</mi><mo>&#x22C5;</mo><msqrt><mn>1</mn><mo>+</mo><msup><mi>lat</mi><mn>2</mn></msup></msqrt></math>
+        and vertical slope <math><msub><mi>slope</mi><mi>k</mi></msub><mo>=</mo><mi>slope</mi><mo>/</mo><msqrt><mn>1</mn><mo>+</mo><msup><mi>lat</mi><mn>2</mn></msup></msqrt></math>
+        so all 5 rays land on the exact transverse emitter bar at height <math><msub><mi>l</mi><mi>z</mi></msub></math>.
+        Crucially, local lights clamp
+        <math><msub><mi>m</mi><mi>horiz</mi></msub><mo>=</mo><mi>min</mi><mo>(</mo><msub><mi>r</mi><mi>s</mi></msub><mo>/</mo><mi>d</mi><mo>,</mo><mn>0.70</mn><mo>)</mo></math>
+        so huge emitters (<math><msub><mi>r</mi><mi>s</mi></msub><mo>&gt;</mo><mi>d</mi></math>) never
+        spray rays sideways past the light into unrelated props
+        (<a href="#sec7-pinwheel" style="color: var(--accent);">Section 7.2</a>), whereas the
+        global sun uses its exact angular tangent <math><msub><mi>m</mi><mi>horiz</mi></msub><mo>=</mo><mi>tan</mi><mo>(</mo><msub><mi>&#x03B2;</mi><mi>sun</mi></msub><mo>)</mo></math>.
+      </div>
+    </div>
   </section>
 
   <!-- ===================================================================== -->
   <!-- SECTION 5                                                             -->
   <!-- ===================================================================== -->
   <section id="sec5-ao-hdr">
-    <h2>5. Contact AO, HDR Accumulation &amp; Soft-Shoulder Tone Mapping (<code>AO(P)</code> &amp; Pass 4)</h2>
+    <h2>5. Contact AO, Bilateral Denoise, Mood Grading &amp; Soft-Shoulder Tone Mapping</h2>
 
     <div class="intuition">
       <div class="intuition-title">Intuition</div>
@@ -2948,14 +3037,81 @@
       </svg>
     </div>
 
-    <h3 id="sec5-tonemap">5.2 Pass 4 — HDR Compositing &amp; Identity-Knee Soft Shoulder</h3>
+    <h3 id="sec5-denoise">5.2 Pass 3b — Optional Separable Joint Bilateral Denoise (<code>light_denoise.frag</code>)</h3>
     <p>
-      After Pass 3 accumulates all lights additively into the <code>RGBA16F</code> lightmap (via
-      one fullscreen sun draw + one instanced <code>glDrawArraysInstanced</code> call for all
-      <code>N</code> local light bounding quads), Pass 4 multiplies the map's linear albedo by the
-      exposed HDR lightmap and maps values above knee <math><mi>k</mi></math> smoothly into
-      displayable <math><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>]</mo></math>:
+      Wide 5-ray object penumbras and 32-column IGN-jittered wall edges can leave faint high-frequency
+      dither grain in soft shadows. When <code>denoise_shadows</code> is enabled, Pass 3b runs a
+      <strong>2-pass separable joint bilateral filter</strong> (horizontal <code>(1, 0)</code> then
+      vertical <code>(0, 1)</code>, radius <code>r</code> in lightmap pixels) over the
+      <code>RGBA16F</code> HDR lightmap before compositing — smoothing dither grain while stopping
+      cleanly at real geometric edges:
     </p>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mi>w</mi><mi>i</mi></msub>
+          <mo>=</mo>
+          <mi>exp</mi><mo>(</mo><mo>&#x2212;</mo><mfrac><msup><mi>i</mi><mn>2</mn></msup><mrow><mn>2</mn><msubsup><mi>&#x03C3;</mi><mi>s</mi><mn>2</mn></msubsup></mrow></mfrac><mo>)</mo>
+          <mo>&#x22C5;</mo>
+          <mi>exp</mi><mo>(</mo><mo>&#x2212;</mo><mfrac><mrow><mi>&#x0394;</mi><msubsup><mi>L</mi><mi>i</mi><mn>2</mn></msubsup></mrow><mrow><mn>2</mn><msubsup><mi>&#x03C3;</mi><mi>r</mi><mn>2</mn></msubsup></mrow></mfrac><mo>)</mo>
+          <mspace width="1.2em"/>
+          <mi>&#x0394;</mi><msub><mi>L</mi><mi>i</mi></msub>
+          <mo>=</mo>
+          <mfrac><mrow><mo>|</mo><msub><mi>L</mi><mi>i</mi></msub><mo>&#x2212;</mo><msub><mi>L</mi><mn>0</mn></msub><mo>|</mo></mrow><mrow><mi>max</mi><mo>(</mo><msub><mi>L</mi><mn>0</mn></msub><mo>+</mo><msub><mi>L</mi><mi>i</mi></msub><mo>,</mo><mn>0.15</mn><mo>)</mo></mrow></mfrac>
+        </mrow>
+      </math>
+      <div class="eq-note">
+        Parameters: <math><msub><mi>&#x03C3;</mi><mi>s</mi></msub><mo>=</mo><mi>max</mi><mo>(</mo><mn>0.55</mn><mi>r</mi><mo>,</mo><mn>1.0</mn><mo>)</mo></math>,
+        <math><msub><mi>&#x03C3;</mi><mi>r</mi></msub><mo>=</mo><mn>0.28</mn></math>, and BT.709 relative
+        luminance <math><mi>L</mi><mo>=</mo><mo>(</mo><mn>0.2126</mn><mo>,</mo><mn>0.7152</mn><mo>,</mo><mn>0.0722</mn><mo>)</mo><mo>&#x22C5;</mo><mi>C</mi></math>.
+        Three hard cross-buffer edge stops reject neighbor taps outright: out-of-bounds pixels,
+        object height steps (<math><mo>|</mo><msub><mi>h</mi><mi>i</mi></msub><mo>&#x2212;</mo><msub><mi>h</mi><mn>0</mn></msub><mo>|</mo><mo>&gt;</mo><mn>0.15</mn></math>),
+        and indoor/outdoor roof seams (<math><mo>|</mo><msub><mi>r</mi><mi>i</mi></msub><mo>&#x2212;</mo><msub><mi>r</mi><mn>0</mn></msub><mo>|</mo><mo>&gt;</mo><mn>0.25</mn></math>).
+        Every fetched HDR tap passes through <code>sanitize_hdr()</code> (clamping to finite
+        <code>[0, 65504]</code>, mapping <code>NaN &#x2192; 0</code> and <code>+Inf &#x2192; 65504</code>)
+        so an extreme HDR overflow never poisons neighboring pixels with <code>Inf/Inf = NaN</code>
+        (<a href="#sec7-gpu-pitfalls" style="color: var(--accent);">Section 7.6</a>).
+      </div>
+    </div>
+
+    <h3 id="sec5-tonemap">5.3 Pass 4 — HDR Compositing, Mood Grading &amp; Identity-Knee Soft Shoulder</h3>
+    <p>
+      After Pass 3 (and optional Pass 3b) produces the <code>RGBA16F</code> lightmap, Pass 4
+      (<code>light_composite.frag</code>) executes a four-stage grading and tone-mapping pipeline
+      that preserves authored albedo detail while allowing rich tabletop mood stylization:
+    </p>
+    <ol>
+      <li>
+        <strong>Step A — Shadow Floor (<code>shadow_floor &#x2208; [0, 0.5]</code>):</strong>
+        Raises deep unlit pixels before exposure via
+        <code>E<sub>hdr</sub> = max(E<sub>hdr</sub>, vec3(shadow_floor))</code>, keeping floor tiles
+        and grid lines legible in dark dungeons without lifting bright pools.
+      </li>
+      <li>
+        <strong>Step B — Exposure &amp; Perceptual Style Bands (<code>style_bands &#x2208; {0, 2..6}</code>):</strong>
+        Scales irradiance <code>E<sub>exp</sub> = e &#x22C5; E<sub>hdr</sub></code>. When
+        <code>bands &#x2265; 2</code>, compresses light luminance into perceptual
+        <math><mi>t</mi><mo>=</mo><msqrt><mi>L</mi><mo>/</mo><mo>(</mo><mi>L</mi><mo>+</mo><mn>1</mn><mo>)</mo></msqrt><mo>&#x2208;</mo><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo></math>,
+        soft-steps across <code>n = bands</code> tiers via
+        <code>floor(u) + smoothstep(0.42, 0.58, fract(u))</code> (fading smoothly near black),
+        inverts back to linear HDR <math><msub><mi>L</mi><mi>new</mi></msub><mo>=</mo><msubsup><mi>t</mi><mi>new</mi><mn>2</mn></msubsup><mo>/</mo><mo>(</mo><mn>1</mn><mo>&#x2212;</mo><msubsup><mi>t</mi><mi>new</mi><mn>2</mn></msubsup><mo>)</mo></math>,
+        and rescales <code>E<sub>exp</sub></code> uniformly — producing crisp cel/watercolor light
+        pools while leaving floor and prop artwork completely unposterized.
+      </li>
+      <li>
+        <strong>Step C — Albedo Multiply &amp; Identity-Knee Soft Shoulder:</strong>
+        Multiplies straight linear albedo by <code>E<sub>exp</sub></code> and maps peak channel
+        <math><msub><mi>m</mi><mi>c</mi></msub></math> smoothly into <math><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>]</mo></math>
+        using the hue-preserving rational curve below.
+      </li>
+      <li>
+        <strong>Step D — Shadow Desaturation / Purkinje Cool Shift (<code>shadow_desat &#x2208; [0, 1]</code>):</strong>
+        Blends low-irradiance shadows (<math><msub><mi>L</mi><mi>light</mi></msub><mo>&lt;</mo><mn>0.35</mn></math>,
+        weight <code>(1 &#x2212; smoothstep(0.02, 0.35, L<sub>light</sub>)) &#x00D7; shadow_desat</code>)
+        toward BT.709 luminance tinted by scotopic cool blue <code>(0.90, 0.98, 1.24)</code>,
+        mimicking human rod-vision color loss in darkness while keeping torchlit regions vivid.
+      </li>
+    </ol>
 
     <div class="syms">
       <div class="syms-title">Symbol Glossary — Exposure &amp; Max-Channel Soft-Shoulder Tone Mapping</div>
@@ -3179,74 +3335,100 @@ struct render_light;
 
 struct render_light_opts
 {
-    struct dim viewport;        // Output physical pixel dimensions (&gt; 0)
-    struct rect world_area;     // Visible camera world rect [x0, x1] x [y0, y1]
-    float scale;                // 0 -&gt; 1.0f (e.g. 1.0f crisp, 0.5f fast, 0.25f software GL)
-    float overscan;             // World-space margin M_pad around world_area for off-screen props
-    float alpha_cut;            // 0 -&gt; 0.2f silhouette alpha cutoff
-    bool disable_obj_shadows;   // Quality knob: skip Pass 1 height-buffer raymarching
-    bool disable_contact_ao;    // Quality knob: skip Pass 2 contact AO (clear to ambient)
-    bool hard_wall_shadows;     // Quality knob: single-ray wall check instead of 64-bit penumbra
-    uint16_t max_march_steps;   // 0 -&gt; 32 (caps mip-accelerated raymarch iterations)
+    struct dim viewport;          // Output physical pixel dimensions (&gt; 0)
+    struct render_proj world_area; // Visible camera world rect [x0, y0, w, h]
+    float scale;                  // 0 -&gt; 1.0f (e.g. 1.0f crisp, 0.5f fast, 0.25f software GL)
+    float overscan;               // World-space margin M_pad around world_area for off-screen props
+    float alpha_cut;              // 0 -&gt; 0.2f silhouette alpha cutoff (applied during Pass 1 obj_* stamping)
+    bool disable_obj_shadows;     // Quality knob: skip Pass 1 height-buffer raymarching
+    bool disable_contact_ao;      // Quality knob: skip Pass 2 contact AO (clear to ambient)
+    bool hard_wall_shadows;       // Quality knob: single-ray wall check instead of 32-column penumbra
+    bool crisp_obj_alpha;         // Quality knob: smoothstep-ramp blurred sprite alpha to solid (Pass 1 stamp time)
+    bool soft_obj_shadows;        // Quality knob: 5-ray IGN-jittered horizontal object penumbra
+    bool denoise_shadows;         // Quality knob: 2-pass joint bilateral blur on HDR lightmap
+    uint16_t max_march_steps;     // 0 -&gt; 64 (caps mip-accelerated raymarch iterations)
+};
+
+struct render_light_amb
+{
+    struct rgba color;
+    float intensity;
 };
 
 struct render_light_env
 {
-    struct rgba ambient_out;    // Linearized outdoor ambient (used everywhere if roof_mask == nullptr)
-    struct rgba ambient_in;     // Linearized indoor ambient (where roof_mask == 1)
-    float ambient_intensity;    // 0 -&gt; 1.0f
+    struct
+    {
+        struct render_light_amb out; // Linearized outdoor ambient (used everywhere if roof_mask == nullptr)
+        struct render_light_amb in;  // Linearized indoor ambient (where roof_mask == 1)
+    } ambient;
+
     const struct render_target *roof_mask; // Optional R8 target: 0 = outdoors, 1 = indoors
+    struct render_proj roof_area;          // World rect for roof_mask (nil -&gt; render_target_area)
+    float roof_height;                     // &gt; 0 (clamped &lt;= 65000): casts roof-plane sun shadow at z = roof_height (0 = mask-only)
 
-    bool has_sun;
-    struct rgba sun_color;
-    float sun_intensity;
-    float sun_azimuth;          // Radians in Y-down XY plane (direction sunlight travels)
-    float sun_elevation;        // Radians in (0, pi/2] above floor
-    float sun_angular_radius;   // Radians (0 -&gt; crisp sun; ~0.02..0.07 soft outdoor shadows)
+    struct
+    {
+        bool on;
+        struct rgba color;
+        float intensity;      // Radiance multiplier (&gt;= 0; 0 = off)
+        float azimuth;        // Radians in Y-down XY plane (direction sunlight travels)
+        float elevation;      // Radians in (0, pi/2] above floor
+        float angular_radius; // Radians (0 -&gt; crisp sun; ~0.02..0.07 soft outdoor shadows)
+    } sun;
 
-    float ao_radius;            // World-space contact AO reach R_ao (0 -&gt; 16.0f)
-    float ao_strength;          // Max ambient darkening k_ao in [0, 1] (0 -&gt; 0.45f)
+    struct
+    {
+        float radius;   // World-space contact AO reach R_ao in [0, 65000] (0 = off)
+        float strength; // Max ambient darkening k_ao in [0, 1] (0 = off)
+    } ao;
 };
 
 struct render_light_wall
 {
     struct pt a, b;
-    float height;               // &lt;= 0 or INFINITY -&gt; full-height infinite wall
-    struct rgba tint;           // RGB transmission color T_glass (default black = solid opaque)
-    float opacity;              // &lt;= 0 -&gt; 1.0f (alpha_w; &lt; 1 for foliage/translucent barriers)
-    float bleed;                // Per-wall light-bleed bias b_wall in world units
+    float height;      // &lt;= 0 or INFINITY -&gt; full-height infinite wall
+    struct rgba tint;  // RGB transmission color T_glass (default black = solid opaque)
+    float opacity;     // &lt;= 0 -&gt; 1.0f (alpha_w; &lt; 1 for foliage/translucent barriers)
+    float bleed;       // Per-wall light-bleed bias b_wall in world units
 };
 
 struct render_light_src
 {
     struct pt pos;
-    float z;                    // Light elevation l_z in XY world units
-    float radius;               // Outer 2D horizontal cutoff R_out
-    float core_radius;          // &gt; 0 (&lt; radius): TTRPG dual-zone bright core R_core
-    float source_radius;        // Emitter radius r_s (0 -&gt; 1 px AA hard shadows)
-    float falloff;              // Core/single exponent k_core (0 -&gt; 1.0f)
-    float halo_falloff;         // Outer dim halo exponent k_halo (0 -&gt; 2.0f)
-    float angle, spread;        // spread &gt; 0: spotlight cone aim &amp; half-angle (radians)
-    float cone_soft;            // Angular edge feather gamma_soft (radians)
-    struct rgba center, edge;   // Center &amp; bright-rim colors (nil edge -&gt; matches center)
-    float intensity;            // Radiance multiplier (0 -&gt; 1.0f)
+    float z;                  // Light elevation l_z in XY world units
+    float radius;             // Outer 2D horizontal cutoff R_out
+    float core_radius;        // &gt; 0 (&lt; radius): TTRPG dual-zone bright core R_core
+    float source_radius;      // Emitter radius r_s (0 -&gt; 1 px AA hard shadows)
+    float falloff;            // Core/single exponent k_core (0 -&gt; 1.0f)
+    float halo_falloff;       // Outer dim halo exponent k_halo (0 -&gt; 2.0f)
+    float angle, spread;      // spread &gt; 0: spotlight cone aim &amp; half-angle (radians)
+    float cone_soft;          // Angular edge feather gamma_soft (radians)
+    struct rgba center, edge; // Center &amp; bright-rim colors (nil edge -&gt; matches center)
+    float intensity;          // Radiance multiplier (0 -&gt; 1.0f)
+    struct { uint32_t tex; struct uv uv; } cookie; // Optional RGB cookie texture (0 = none)
 };
 
 struct render_light_composite_opts
 {
-    float exposure;             // 0 -&gt; 1.0f
-    float shoulder_knee;        // 0 -&gt; 0.80f (1.0f = raw clamp / exact identity on [0, 1])
+    float exposure;      // 0 -&gt; 1.0f
+    float shoulder_knee; // 0 -&gt; 0.80f (1.0f = raw clamp / exact identity on [0, 1])
+    float shadow_desat;  // [0..1], default 0.0f (Purkinje cool desaturation in shadows)
+    float shadow_floor;  // [0..0.5], default 0.0f (minimum irradiance floor in shadows)
+    uint8_t style_bands; // 0 = off, 2..6 = soft-stepped cel/watercolor light bands
 };
 
 void render_light_free(struct render_light *);
 locus_alloc(render_light_free)
 struct render_light *render_light_alloc(struct render_light_opts);
-void render_light_resize(struct render_light *, struct dim viewport, struct rect world_area);
+void render_light_resize(struct render_light *, struct dim viewport, struct render_proj world_area);
 void render_light_set_quality(struct render_light *, struct render_light_opts);
+struct dim render_light_height_viewport(const struct render_light *);
+struct render_proj render_light_pad_area(const struct render_light *);
 
 // Granular domain resets (only dirty downstream passes so unchanged work stays cached!)
 void render_light_clear(struct render_light *);       // Convenience: clears all 4 domains below
-void render_light_set_env(struct render_light *, struct render_light_env); // Dirties static + final (AO only if ao_* changed)
+void render_light_set_env(struct render_light *, struct render_light_env); // Dirties static + final (AO only if ao.* changed)
 
 void render_light_walls_clear(struct render_light *); // Dirties walls SSBO + AO + static + final
 void render_light_wall(struct render_light *, struct render_light_wall);
@@ -3258,13 +3440,13 @@ void render_light_wall_poly(
 // Pass 1 object height stamping (order-independent GL_MAX)
 void render_light_objs_clear(struct render_light *);  // Clears RG16F height buffer; dirties mips + AO + static + final
 void render_light_obj_tex(
-        struct render_light *, uint32_t tex, struct rect dst,
+        struct render_light *, uint32_t tex, struct render_proj dst,
         struct render_tex_opts tex_opts, float height, float opacity);
 void render_light_obj_poly(
         struct render_light *, const struct poly *, float height, float opacity);
 void render_light_obj_layer(
         struct render_light *, const struct render_target *rgba_layer,
-        float height, float opacity);
+        struct render_proj dst, float height, float opacity);
 
 // Static lights (baked into static_lightmap) vs. dynamic lights (e.g. light currently being dragged)
 void render_light_srcs_clear(struct render_light *);  // Dirties static + final
@@ -3345,15 +3527,20 @@ render_target_end();
 // 2. Populate static scene (only re-run when walls, props, or static lights change!)
 render_light_clear(rl);
 render_light_set_env(rl, (struct render_light_env) {
-    .ambient_out = make_rgba(70, 88, 120, 255),
-    .ambient_in  = make_rgba(14, 14, 22, 255),
+    .ambient = {
+        .out = { .color = make_rgba(70, 88, 120, 255), .intensity = 1.0f },
+        .in  = { .color = make_rgba(14, 14, 22, 255), .intensity = 1.0f },
+    },
     .roof_mask   = indoor_mask,
-    .has_sun     = true,
-    .sun_color   = make_rgba(255, 240, 210, 255),
-    .sun_azimuth = 0.65f, .sun_elevation = 0.78f, .sun_angular_radius = 0.03f,
+    .roof_height = 3.0f,
+    .sun = {
+        .on = true, .color = make_rgba(255, 240, 210, 255), .intensity = 1.0f,
+        .azimuth = 0.65f, .elevation = 0.78f, .angular_radius = 0.03f,
+    },
+    .ao = { .radius = 0.85f, .strength = 0.45f },
 });
 render_light_wall_path(rl, &amp;room_walls, (struct render_light_wall) { .bleed = 4.0f });
-render_light_obj_tex(rl, table_tex, table_dst, (struct render_tex_opts) {0}, 0.8f, 1.0f);
+render_light_obj_tex(rl, table_tex, render_proj_rect(table_dst), (struct render_tex_opts) {0}, 0.8f, 1.0f);
 render_light_add(rl, room_brazier); // Static light baked once
 
 // On subsequent frames while dragging a single torch, ONLY these 3 lines run:
@@ -3396,9 +3583,9 @@ render_light_composite(layer_map, rl, scene_albedo, view_rect, (struct render_li
           <td>CPU-culled wall indices packed contiguously per light; each light reads <code>[wall_offset .. wall_offset + wall_count)</code>.</td>
         </tr>
         <tr>
-          <td><code>struct gpu_light</code> (96 B)</td>
+          <td><code>struct gpu_light</code> (112 B)</td>
           <td>SSBO <code>binding = 3</code></td>
-          <td><code>vec4 pos_z_rs</code>, <code>vec4 rad_core_k</code>, <code>vec4 dir_spread_soft</code>, <code>vec4 col_center</code>, <code>vec4 col_edge</code>, <code>uvec4 wall_slice</code>.</td>
+          <td><code>vec4 pos_z_rs</code>, <code>vec4 rad_core_k</code>, <code>vec4 dir_spread_soft</code>, <code>vec4 col_center</code>, <code>vec4 col_edge</code>, <code>vec4 cookie_uv</code>, <code>uvec4 wall_slice</code>.</td>
         </tr>
         <tr>
           <td><code>light_height.{vert,frag}</code></td>
@@ -3418,12 +3605,17 @@ render_light_composite(layer_map, rl, scene_albedo, view_rect, (struct render_li
         <tr>
           <td><code>light_accum.{vert,frag}</code></td>
           <td><code>GL_RGBA16F</code> + <code>GL_ONE, GL_ONE</code></td>
-          <td>Pass 3: seeds <code>ambient &#x22C5; cached_AO</code>, adds sun + static lights (cached in <code>static_lightmap</code> when dynamic lights exist), then adds dynamic lights in 1 instanced draw.</td>
+          <td>Pass 3: seeds <code>ambient &#x22C5; cached_AO</code>, adds sun + static lights (cached in <code>static_lightmap</code> when dynamic lights exist), then adds dynamic lights in cookie-sorted instanced runs.</td>
+        </tr>
+        <tr>
+          <td><code>light_denoise.frag</code></td>
+          <td><code>GL_RGBA16F</code> (optional 2-pass)</td>
+          <td>Pass 3b: separable H/V joint bilateral filter edge-stopped across luminance jumps, object height steps, and roof seams.</td>
         </tr>
         <tr>
           <td><code>light_composite.frag</code></td>
           <td><code>GL_SRGB8_ALPHA8</code></td>
-          <td>Pass 4: <code>albedo &#x00D7; (e &#x22C5; E<sub>HDR</sub>)</code> + max-channel identity-knee rational soft shoulder.</td>
+          <td>Pass 4: <code>albedo &#x00D7; (e &#x22C5; E<sub>HDR</sub>)</code>, shadow floor/desat/banding, + max-channel identity-knee rational soft shoulder.</td>
         </tr>
       </tbody>
     </table>
@@ -3485,6 +3677,350 @@ render_light_composite(layer_map, rl, scene_albedo, view_rect, (struct render_li
     </div>
   </section>
 
+  <!-- ===================================================================== -->
+  <!-- SECTION 7                                                             -->
+  <!-- ===================================================================== -->
+  <section id="sec7-postmortems">
+    <h2>7. Real-World Lighting Bugs &amp; Geometric Postmortems</h2>
+
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>
+        Every lighting bug below surfaced on real battlemaps during interactive editing and code
+        audits — where analytic math met real map assets, thick wall corners, huge soft lights,
+        multi-window rooms, and floating-point shader edge cases. Documenting the exact failure mode
+        and geometric fix prevents regressions when tuning shaders or adding new light types later.
+      </p>
+    </div>
+
+    <h3 id="sec7-wall-corner">7.1 Finite-Height Wall Corner Shadow Seam (<code>col_occ[32]</code> Union)</h3>
+    <p>
+      <strong>Symptom:</strong> The original <code>eval_walls()</code> put infinite-height walls
+      into a 64-bit emitter bitmask (<code>vis_bits</code>) while sending finite-height opaque walls
+      through the multiplicative scalar tint path
+      <code>t_tint *= 1 &#x2212; cov<sub>w</sub> &#x00D7; s<sub>z</sub></code>. Whenever two
+      finite-height walls met at an L-corner and each covered half the emitter bar
+      (<code>cov<sub>1</sub> = cov<sub>2</sub> = 0.5</code>), multiplying gave
+      <code>(1 &#x2212; 0.5)(1 &#x2212; 0.5) = 0.25</code> — carving a bright V-shaped light seam
+      through the shadow corner! An infinite wall joined to a finite wall also double-darkened
+      overlapping columns instead of taking their union.
+    </p>
+    <p>
+      <strong>Fix:</strong> Replaced the split bitmask/scalar path with a unified 32-column
+      continuous occlusion array <code>float col_occ[32]</code> shared by <em>all</em> opaque walls
+      (infinite and finite). For each covered column <code>k</code> with jittered normalized coord
+      <code>u<sub>k</sub></code> and ray slope <code>m<sub>k</sub> = u<sub>k</sub> / scale</code>,
+      we intersect ray <code>y = m<sub>k</sub> &#x00D7; x</code> analytically with segment
+      <code>(a, b)</code> at exact distance
+      <math><msub><mi>x</mi><mi>k</mi></msub><mo>=</mo><mfrac><mrow><msub><mi>a</mi><mi>x</mi></msub><mi>d</mi><mi>y</mi><mo>&#x2212;</mo><msub><mi>a</mi><mi>y</mi></msub><mi>d</mi><mi>x</mi></mrow><mrow><mi>d</mi><mi>y</mi><mo>&#x2212;</mo><msub><mi>m</mi><mi>k</mi></msub><mi>d</mi><mi>x</mi></mrow></mfrac></math>,
+      evaluate <code>s<sub>z</sub>(x<sub>k</sub>)</code>, and take
+      <code>col_occ[k] = max(col_occ[k], s<sub>z</sub>)</code>. Adjacent finite walls now sum to
+      <code>100%</code> occlusion with zero corner notch and exact per-column height falloff.
+    </p>
+
+    <div class="diagram" id="fig-bug-wall-corner">
+      <svg viewBox="0 0 980 238" width="980" height="238" xmlns="http://www.w3.org/2000/svg"
+           font-family="ui-sans-serif, system-ui, sans-serif">
+        <rect x="0" y="0" width="980" height="238" rx="10" fill="#0d1118"/>
+        <rect x="14" y="14" width="466" height="210" rx="8" fill="#131924" stroke="#263042"/>
+        <rect x="494" y="14" width="472" height="210" rx="8" fill="#131924" stroke="#263042"/>
+
+        <text x="28" y="36" fill="#ef4444" font-size="13" font-weight="700">&#x2717; Before: Split vis_bits + Scalar t_tint Multiply</text>
+        <text x="508" y="36" fill="#34d399" font-size="13" font-weight="700">&#x2713; After: Unified col_occ[32] with Per-Column x<tspan dy="2" font-size="9">k</tspan></text>
+
+        <!-- LEFT: Corner with bright seam wedge -->
+        <rect x="34" y="52" width="210" height="154" rx="6" fill="#fbbf24" fill-opacity="0.16" stroke="#263042"/>
+        <!-- Two shadow blocks behind L-wall corner at (124, 128) -->
+        <polygon points="124,128 244,128 244,206 124,206" fill="#060910" fill-opacity="0.80"/>
+        <!-- Bright V-seam leaking diagonally from corner (124, 128) to (244, 206) -->
+        <polygon points="124,128 244,186 244,206 218,206" fill="#fbbf24" fill-opacity="0.34"/>
+        <!-- L-wall -->
+        <polyline points="124,186 124,128 206,128" fill="none" stroke="#60a5fa" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="72" cy="84" r="9" fill="#fbbf24" fill-opacity="0.35" stroke="#fbbf24" stroke-width="1.5"/>
+        <text x="68" y="88" fill="#fef3c7" font-size="10" font-weight="700">L</text>
+        <text x="150" y="194" fill="#fbbf24" font-size="10.2" font-weight="700">25% bright seam!</text>
+
+        <text x="260" y="76" fill="#cbd5e1" font-size="11.2" font-weight="600">Finite L-wall corner:</text>
+        <text x="260" y="98" fill="#94a3b8" font-size="10.5">W<tspan dy="2" font-size="8">1</tspan><tspan dy="-2"> blocks [-1, 0] &#x2192; 0.5</tspan></text>
+        <text x="260" y="118" fill="#94a3b8" font-size="10.5">W<tspan dy="2" font-size="8">2</tspan><tspan dy="-2"> blocks [0, +1] &#x2192; 0.5</tspan></text>
+        <text x="260" y="142" fill="#ef4444" font-size="11" font-weight="700">t_tint = 0.5 &#x00D7; 0.5 = 0.25</text>
+        <text x="260" y="164" fill="#94a3b8" font-size="10.2">Also used single x<tspan dy="2" font-size="8">hit</tspan><tspan dy="-2"> per</tspan></text>
+        <text x="260" y="180" fill="#94a3b8" font-size="10.2">wall instead of column x<tspan dy="2" font-size="8">k</tspan></text>
+
+        <!-- RIGHT: Continuous dark umbra -->
+        <rect x="514" y="52" width="210" height="154" rx="6" fill="#fbbf24" fill-opacity="0.16" stroke="#263042"/>
+        <polygon points="604,128 724,128 724,206 604,206" fill="#060910" fill-opacity="0.82"/>
+        <polyline points="604,186 604,128 686,128" fill="none" stroke="#60a5fa" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="552" cy="84" r="9" fill="#fbbf24" fill-opacity="0.35" stroke="#fbbf24" stroke-width="1.5"/>
+        <text x="548" y="88" fill="#fef3c7" font-size="10" font-weight="700">L</text>
+        <text x="618" y="176" fill="#34d399" font-size="10.5" font-weight="700">Seamless umbra</text>
+
+        <text x="740" y="76" fill="#cbd5e1" font-size="11.2" font-weight="600">Unified 32-column max:</text>
+        <text x="740" y="98" fill="#94a3b8" font-size="10.5">W<tspan dy="2" font-size="8">1</tspan><tspan dy="-2"> sets col_occ[0..15] = s</tspan><tspan dy="2" font-size="8">z</tspan></text>
+        <text x="740" y="118" fill="#94a3b8" font-size="10.5">W<tspan dy="2" font-size="8">2</tspan><tspan dy="-2"> sets col_occ[16..31] = s</tspan><tspan dy="2" font-size="8">z</tspan></text>
+        <text x="740" y="142" fill="#34d399" font-size="11" font-weight="700">vis = 1 &#x2212; sum/32 = 0.00</text>
+        <text x="740" y="164" fill="#94a3b8" font-size="10.2">Infinite + finite walls share</text>
+        <text x="740" y="180" fill="#94a3b8" font-size="10.2">one max() union buffer</text>
+      </svg>
+    </div>
+
+    <h3 id="sec7-pinwheel">7.2 Large-Softness Pinwheel Spokes Around Nearby Props (<code>horiz_slope &#x2264; 0.70</code>)</h3>
+    <p>
+      <strong>Symptom:</strong> With 5-ray horizontal object penumbras (Section 4.5) and a very
+      large emitter softness (e.g. <code>r<sub>s</sub> = 6.0 g</code>), pixels sitting close to the
+      light center (<code>d &lt; r<sub>s</sub></code>) had unbounded lateral tangent
+      <code>horiz_slope = r<sub>s</sub> / d &#x226B; 1</code>. Because each fan ray scaled its
+      reach by <code>sec(&#x03B8;<sub>lat</sub>) = &#x221A;(1 + lat<sup>2</sup>)</code>, extreme outer
+      rays shot nearly perpendicular to <code>P &#x2192; L</code> with enormous reach, clipping
+      unrelated tables or pillars off to the sides and carving 5 distinct spoke-like dark blades
+      ("pinwheel" streaks) around the light!
+    </p>
+    <p>
+      <strong>Fix:</strong> Clamp the local horizontal fan slope to
+      <code>horiz_slope = min(r<sub>s</sub> / d, 0.70)</code> (~&#x00B1;35&#x00B0; half-angle,
+      <code>sec &#x2264; 1.22</code>) inside <code>eval_local_pass()</code>. Softness stays wide
+      and natural at realistic shadow distances while never stretching sideways past the emitter
+      into unrelated geometry; the directional sun keeps its exact <code>tan(&#x03B2;<sub>sun</sub>)</code>
+      so wide-disc outdoor shadows remain physically accurate.
+    </p>
+
+    <div class="diagram" id="fig-bug-pinwheel">
+      <svg viewBox="0 0 980 232" width="980" height="232" xmlns="http://www.w3.org/2000/svg"
+           font-family="ui-sans-serif, system-ui, sans-serif">
+        <rect x="0" y="0" width="980" height="232" rx="10" fill="#0d1118"/>
+        <rect x="14" y="14" width="466" height="204" rx="8" fill="#131924" stroke="#263042"/>
+        <rect x="494" y="14" width="472" height="204" rx="8" fill="#131924" stroke="#263042"/>
+
+        <text x="28" y="36" fill="#ef4444" font-size="13" font-weight="700">&#x2717; Before: Unbounded r<tspan dy="2" font-size="9">s</tspan><tspan dy="-2">/d Stretches Fan Rays Sideways</tspan></text>
+        <text x="508" y="36" fill="#34d399" font-size="13" font-weight="700">&#x2713; After: Clamped horiz_slope = min(r<tspan dy="2" font-size="9">s</tspan><tspan dy="-2">/d, 0.70)</tspan></text>
+
+        <!-- LEFT: P(125, 130), L(175, 130) d=50, huge emitter r_s=120 -> outer rays shoot way up/down into unrelated props -->
+        <circle cx="175" cy="130" r="68" fill="#fbbf24" fill-opacity="0.10" stroke="#fbbf24" stroke-dasharray="4 3"/>
+        <!-- Unrelated side props -->
+        <rect x="155" y="54" width="38" height="22" rx="4" fill="#2563eb" fill-opacity="0.45" stroke="#60a5fa" stroke-width="1.5"/>
+        <rect x="155" y="182" width="38" height="22" rx="4" fill="#2563eb" fill-opacity="0.45" stroke="#60a5fa" stroke-width="1.5"/>
+        <!-- 5 wild fan rays from P(125,130) hitting side props -->
+        <line x1="125" y1="130" x2="174" y2="62" stroke="#ef4444" stroke-width="1.6"/>
+        <line x1="125" y1="130" x2="175" y2="96" stroke="#fb923c" stroke-width="1.2" stroke-dasharray="3 2"/>
+        <line x1="125" y1="130" x2="175" y2="130" stroke="#fbbf24" stroke-width="1.3"/>
+        <line x1="125" y1="130" x2="175" y2="164" stroke="#fb923c" stroke-width="1.2" stroke-dasharray="3 2"/>
+        <line x1="125" y1="130" x2="174" y2="196" stroke="#ef4444" stroke-width="1.6"/>
+        <circle cx="125" cy="130" r="4" fill="#34d399"/>
+        <text x="108" y="134" fill="#34d399" font-size="11" font-weight="700">P</text>
+        <circle cx="175" cy="130" r="3.5" fill="#fef3c7"/>
+        <text x="182" y="134" fill="#fbbf24" font-size="11" font-weight="700">L</text>
+
+        <text x="262" y="84" fill="#ef4444" font-size="11" font-weight="700">d &lt; r<tspan dy="2" font-size="8">s</tspan><tspan dy="-2"> &#x21D2; lat = 2.4+</tspan></text>
+        <text x="262" y="106" fill="#94a3b8" font-size="10.5">ray_lim = d&#x22C5;&#x221A;(1+lat&#x00B2;) explodes</text>
+        <text x="262" y="126" fill="#94a3b8" font-size="10.5">Outer rays clip unrelated side</text>
+        <text x="262" y="144" fill="#94a3b8" font-size="10.5">props &#x2192; 5-spoke pinwheel</text>
+        <text x="262" y="164" fill="#94a3b8" font-size="10.5">streaks around wide lights</text>
+
+        <!-- RIGHT: Clamped +/-35 deg fan stays cleanly inside corridor -->
+        <circle cx="655" cy="130" r="68" fill="#fbbf24" fill-opacity="0.10" stroke="#fbbf24" stroke-dasharray="4 3"/>
+        <rect x="635" y="54" width="38" height="22" rx="4" fill="#2563eb" fill-opacity="0.45" stroke="#60a5fa" stroke-width="1.5"/>
+        <rect x="635" y="182" width="38" height="22" rx="4" fill="#2563eb" fill-opacity="0.45" stroke="#60a5fa" stroke-width="1.5"/>
+        <!-- 5 clean fan rays bounded by +/-0.70 (dy = +/-35px at dx=50px) -->
+        <line x1="605" y1="130" x2="655" y2="95" stroke="#34d399" stroke-width="1.5"/>
+        <line x1="605" y1="130" x2="655" y2="112" stroke="#34d399" stroke-width="1.2" stroke-dasharray="3 2"/>
+        <line x1="605" y1="130" x2="655" y2="130" stroke="#fbbf24" stroke-width="1.3"/>
+        <line x1="605" y1="130" x2="655" y2="148" stroke="#34d399" stroke-width="1.2" stroke-dasharray="3 2"/>
+        <line x1="605" y1="130" x2="655" y2="165" stroke="#34d399" stroke-width="1.5"/>
+        <circle cx="605" cy="130" r="4" fill="#34d399"/>
+        <text x="588" y="134" fill="#34d399" font-size="11" font-weight="700">P</text>
+        <circle cx="655" cy="130" r="3.5" fill="#fef3c7"/>
+        <text x="662" y="134" fill="#fbbf24" font-size="11" font-weight="700">L</text>
+
+        <text x="742" y="84" fill="#34d399" font-size="11" font-weight="700">lat &#x2208; [&#x2212;0.70, +0.70]</text>
+        <text x="742" y="106" fill="#94a3b8" font-size="10.5">Half-angle &#x2264; 35&#x00B0;, sec &#x2264; 1.22</text>
+        <text x="742" y="126" fill="#94a3b8" font-size="10.5">Side props untouched; smooth</text>
+        <text x="742" y="144" fill="#94a3b8" font-size="10.5">soft shadows at every distance</text>
+        <text x="742" y="164" fill="#94a3b8" font-size="10.5">Sun keeps full tan(&#x03B2;<tspan dy="2" font-size="8">sun</tspan><tspan dy="-2">)</tspan></text>
+      </svg>
+    </div>
+
+    <h3 id="sec7-roof-sun">7.3 Unbounded Roof Shadows &amp; Sunbeams Diving Through Roofed Interiors (<code>V<sub>roof</sub></code>)</h3>
+    <p>
+      <strong>Symptom:</strong> Two linked outdoor-lighting artifacts appeared on small roofed
+      buildings: (1) walls originally defaulted to <code>Infinite</code> height, so a low sun cast
+      shadows stretching endlessly off the edge of the map from a single shed; (2) changing default
+      walls to finite <code>Layer</code> height (<code>Walls</code> layer <code>shadow_h = 3.0 g</code>)
+      gave realistic finite shadows, but because <code>M<sub>roof</sub>(P)</code> only zeroed
+      sunlight on pixels <em>directly beneath</em> the roof, an outdoor pixel just past the leeward
+      window could trace a sun ray <em>above</em> the windward wall straight through the roofed room
+      and illuminate the shadowed side!
+    </p>
+    <p>
+      <strong>Fix:</strong> Default walls and Area Wall ops to <code>Layer</code> height
+      (<code>3.0 g</code>), render <code>roof_mask</code> lazily over the world-space union bbox of
+      all roofed areas padded by <code>0.5 g</code> (<code>64 px/cell</code>, capped at
+      <code>2048 px</code>, so low-elevation roof shadows stay invariant even when zoomed far in past
+      <code>s<sub>roof</sub></code>), and add
+      <code>eval_roof_sun_vis()</code> to Pass 3b. Intersecting the sun ray with the flat roof plane
+      <code>z = u_roof_h</code> at distance
+      <math><msub><mi>s</mi><mi>roof</mi></msub><mo>=</mo><mfrac><mrow><msub><mi>h</mi><mi>roof</mi></msub><mo>&#x2212;</mo><msub><mi>z</mi><mi>recv</mi></msub></mrow><mrow><mi>tan</mi><mo>(</mo><mi>&#x03B8;</mi><mo>)</mo></mrow></mfrac></math>
+      and averaging center + 4 IGN-rotated sun-disc taps at radius
+      <code>0.7 &#x00D7; s<sub>roof</sub> &#x00D7; tan(&#x03B2;<sub>sun</sub>)</code> blocks all
+      rays passing through the roof plane while keeping finite, soft-edged outdoor roof shadows and
+      allowing low-angle sunlight to enter indoors through sunny-side windows and open doors (with
+      solid <code>w_h &gt;= u_roof_h</code> perimeter walls sealed watertight against the roof seam).
+    </p>
+
+    <div class="diagram" id="fig-bug-roof-sun">
+      <svg viewBox="0 0 980 232" width="980" height="232" xmlns="http://www.w3.org/2000/svg"
+           font-family="ui-sans-serif, system-ui, sans-serif">
+        <rect x="0" y="0" width="980" height="232" rx="10" fill="#0d1118"/>
+        <rect x="14" y="14" width="466" height="204" rx="8" fill="#131924" stroke="#263042"/>
+        <rect x="494" y="14" width="472" height="204" rx="8" fill="#131924" stroke="#263042"/>
+
+        <text x="28" y="36" fill="#ef4444" font-size="13" font-weight="700">&#x2717; Before: Mask-Only Roof Lets Sun Dive Out Leeward Window</text>
+        <text x="508" y="36" fill="#34d399" font-size="13" font-weight="700">&#x2713; After: 5-Tap Roof-Plane Hit at z = h<tspan dy="2" font-size="9">roof</tspan><tspan dy="-2"> (V</tspan><tspan dy="2" font-size="9">roof</tspan><tspan dy="-2">)</tspan></text>
+
+        <!-- LEFT: Elevation cross-section -->
+        <line x1="34" y1="186" x2="460" y2="186" stroke="#475569" stroke-width="1.4"/>
+        <!-- Roofed building x=140..290, h=3 -> y=116 -->
+        <rect x="140" y="116" width="150" height="70" fill="#1e293b" fill-opacity="0.45"/>
+        <line x1="140" y1="116" x2="140" y2="186" stroke="#60a5fa" stroke-width="4.5"/>
+        <line x1="290" y1="116" x2="290" y2="186" stroke="#38bdf8" stroke-width="4.5" stroke-dasharray="6 4"/>
+        <!-- Dashed un-tested roof -->
+        <line x1="136" y1="116" x2="294" y2="116" stroke="#64748b" stroke-width="2" stroke-dasharray="4 3"/>
+        <text x="172" y="108" fill="#94a3b8" font-size="10">Roof mask only at P</text>
+        <!-- Sun ray passing over left wall, through roof, out right window to P(348,186) -->
+        <line x1="168" y1="54" x2="348" y2="186" stroke="#ef4444" stroke-width="1.8"/>
+        <circle cx="348" cy="186" r="4" fill="#ef4444"/>
+        <text x="336" y="204" fill="#ef4444" font-size="10.5" font-weight="700">P (lit!)</text>
+        <text x="297" y="156" fill="#38bdf8" font-size="9.5">window</text>
+        <text x="108" y="66" fill="#fbbf24" font-size="10.5" font-weight="600">Sun ray</text>
+
+        <!-- RIGHT: Roof plane catches ray at Q_center(252,116) -->
+        <line x1="514" y1="186" x2="944" y2="186" stroke="#475569" stroke-width="1.4"/>
+        <rect x="620" y="116" width="150" height="70" fill="#1e293b" fill-opacity="0.45"/>
+        <polygon points="770,116 866,186 770,186" fill="#060910" fill-opacity="0.72"/>
+        <line x1="620" y1="116" x2="620" y2="186" stroke="#60a5fa" stroke-width="4.5"/>
+        <line x1="770" y1="116" x2="770" y2="186" stroke="#38bdf8" stroke-width="4.5" stroke-dasharray="6 4"/>
+        <!-- Solid roof plane z = h_roof -->
+        <line x1="616" y1="116" x2="774" y2="116" stroke="#34d399" stroke-width="3.5"/>
+        <text x="646" y="106" fill="#34d399" font-size="10.5" font-weight="700">Roof plane z = h<tspan dy="2" font-size="8">roof</tspan></text>
+        <!-- Sun ray stopped at roof plane -->
+        <line x1="648" y1="54" x2="732" y2="116" stroke="#fbbf24" stroke-width="1.8"/>
+        <line x1="732" y1="116" x2="828" y2="186" stroke="#64748b" stroke-width="1.3" stroke-dasharray="4 3"/>
+        <circle cx="732" cy="116" r="4.5" fill="#34d399" stroke="#0d1118" stroke-width="1.2"/>
+        <text x="742" y="108" fill="#34d399" font-size="10">q<tspan dy="2" font-size="8">center</tspan><tspan dy="-2"> (hit!)</tspan></text>
+        <circle cx="828" cy="186" r="4" fill="#34d399"/>
+        <text x="802" y="204" fill="#34d399" font-size="10.5" font-weight="700">P (shadowed)</text>
+      </svg>
+    </div>
+
+    <h3 id="sec7-window-opacity">7.4 Window Opacity Attenuation &amp; Dark-Glass Continuity (<code>editor_light_scale_glass</code>)</h3>
+    <p>
+      <strong>Symptom:</strong> Translucent walls/windows originally passed their user
+      <code>tint</code> and <code>opacity</code> straight into
+      <code>mix(1, glass, cov &#x00D7; s<sub>z</sub> &#x00D7; op)</code>. For white/clear windows
+      (<code>tint = (1, 1, 1)</code>), <code>mix(1, 1, op) &#x2261; 1.0</code> regardless of
+      <code>opacity</code> — so opposing windows passed 100%-strength shafts right across a room!
+      A first fix scaling <code>tint &#x00D7; (1 &#x2212; op)</code> fixed white windows, but caused
+      a discontinuity for dark/colored glass at low opacity (e.g. dark red glass at
+      <code>opacity = 0.05</code> transmitted almost black instead of 95% clear light).
+    </p>
+    <p>
+      <strong>Fix:</strong> Map linear user tint <math><mi>C</mi></math> and opacity
+      <math><mi>a</mi><mo>&#x2208;</mo><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>]</mo></math>
+      through the continuous product
+      <math><msub><mi>T</mi><mi>eff</mi></msub><mo>=</mo><mo>(</mo><mn>1</mn><mo>+</mo><mo>(</mo><mi>C</mi><mo>&#x2212;</mo><mn>1</mn><mo>)</mo><mi>a</mi><mo>)</mo><mo>&#x22C5;</mo><mo>(</mo><mn>1</mn><mo>&#x2212;</mo><mi>a</mi><mo>)</mo></math>
+      (skipping walls with <code>opacity &#x2264; 0</code> cleanly before upload):
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Window Setting</th>
+          <th><code>a = 0.0</code> (Clear)</th>
+          <th><code>a = 0.25</code> (Light Pane)</th>
+          <th><code>a = 0.50</code> (Half)</th>
+          <th><code>a = 1.0</code> (Opaque)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>White glass <code>C = (1, 1, 1)</code></td>
+          <td><code>(1.00, 1.00, 1.00)</code></td>
+          <td><code>(0.75, 0.75, 0.75)</code></td>
+          <td><code>(0.50, 0.50, 0.50)</code></td>
+          <td><code>(0.00, 0.00, 0.00)</code></td>
+        </tr>
+        <tr>
+          <td>Stained blue <code>C = (0, 0.4, 1)</code></td>
+          <td><code>(1.00, 1.00, 1.00)</code></td>
+          <td><code>(0.56, 0.64, 0.75)</code></td>
+          <td><code>(0.25, 0.35, 0.50)</code></td>
+          <td><code>(0.00, 0.00, 0.00)</code></td>
+        </tr>
+        <tr>
+          <td>Black/smoke <code>C = (0, 0, 0)</code></td>
+          <td><code>(1.00, 1.00, 1.00)</code></td>
+          <td><code>(0.56, 0.56, 0.56)</code></td>
+          <td><code>(0.25, 0.25, 0.25)</code></td>
+          <td><code>(0.00, 0.00, 0.00)</code></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3 id="sec7-silhouette">7.5 Jagged Sprite Silhouettes in the <code>GL_MAX</code> Height Buffer</h3>
+    <p>
+      <strong>Symptom:</strong> Hand-painted and weathered prop textures often have noisy
+      semi-transparent fringes along their borders. Because <code>GL_MAX</code> height stamping
+      wrote full object height <code>h<sub>layer</sub></code> for any texel above
+      <code>alpha &#x2265; 0.20</code>, single noisy border pixels cast long spiky streaks across
+      the floor.
+    </p>
+    <p>
+      <strong>Fix:</strong> Added the default-on <strong>Smooth Obj Edges</strong> pipeline:
+      before blitting each layer's scratch <code>RGBA8</code> silhouette into the height buffer,
+      apply a scale-aware separable Gaussian blur
+      (<code>r<sub>blur</sub> = clamp(0.025 &#x00D7; h<sub>ppc</sub>, 1.5, 8.0) px</code>) and ramp
+      alpha through <code>smoothstep(0.50, 0.68, alpha)</code> in <code>light_height.frag</code>
+      (with an explicit <code>alpha_cut &#x2265; 1.0</code> guard so <code>smoothstep(1, 1, x)</code>
+      never invokes undefined GLSL behavior).
+    </p>
+
+    <h3 id="sec7-gpu-pitfalls">7.6 Shader Packing, Numerical &amp; State-Sync Pitfalls</h3>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 225px;">Bug / Edge Case</th>
+          <th>Root Cause</th>
+          <th>Permanent Fix</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Fullscreen Pass 4 rotation corruption</strong><br>(<code>light_composite.frag</code>)</td>
+          <td>Shared <code>quad.vert</code> interprets <code>aux1.xy</code> as <code>(cos_a, sin_a)</code> vertex rotation; packing mood params into <code>aux1.xy</code> rotated/collapsed the composite quad!</td>
+          <td>Keep <code>aux1.xy = (1.0, 0.0)</code> untouched; pack <code>shadow_desat</code> and <code>shadow_floor</code> IEEE-754 bits into <code>meta.xy</code> (<code>uintBitsToFloat</code>) and <code>style_bands</code> into <code>meta.w</code> (preserving 64 B <code>gpu_quad</code>).</td>
+        </tr>
+        <tr>
+          <td><strong><code>Inf/Inf = NaN</code> 9&#x00D7;9 denoise poison</strong><br>(<code>light_denoise.frag</code>)</td>
+          <td>If stacked HDR lights overflow <code>GL_RGBA16F</code> to <code>+Inf</code>, <code>dl = |Inf &#x2212; Inf| / Inf = NaN</code> poisons the entire separable horizontal + vertical neighborhood.</td>
+          <td>Sanitize every fetched HDR tap via <code>sanitize_hdr()</code> (<code>NaN &#x2192; 0</code>, <code>+Inf &#x2192; 65504</code>) and skip out-of-bounds taps instead of border-clamping.</td>
+        </tr>
+        <tr>
+          <td><strong>Non-uniform derivative sampling</strong><br>(<code>light_accum.frag</code>, <code>light_composite.frag</code>)</td>
+          <td>Calling implicit-LOD <code>texture()</code> after an early <code>return</code> (<code>albedo.a &#x2264; 1e-5</code> or <code>d &gt; r<sub>out</sub></code>) violates GLSL 4.50 &#x00A7;8.9 quad-derivative uniformity.</td>
+          <td>Use <code>textureLod(..., 0.0)</code> in <code>light_composite.frag</code> and analytic screen-space Jacobian <code>textureGrad()</code> in <code>sample_cookie()</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>Silent <code>0.0</code> default overrides</strong><br>(<code>light_cull.c</code>, <code>light_ao.frag</code>)</td>
+          <td>Treating <code>0.0f</code> as "unset" silently forced non-zero defaults when callers explicitly set <code>sun.intensity = 0</code>, <code>ao.radius = 0</code>, or <code>ao.strength = 0</code>.</td>
+          <td>Preserve explicit <code>0.0f</code> values, clamp <code>ao.radius</code> &amp; <code>roof_height</code> to <code>65000.0f</code>, and guard <code>light_ao.frag</code> with <code>!(u_ao_params.x &gt; 0.0 &amp;&amp; u_ao_params.y &gt; 0.0)</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>Stale static cache &amp; DPI albedo mismatch</strong><br>(<code>editor/render_light.c</code>)</td>
+          <td>Editing a non-<code>dyn</code> light while <code>dyn_light_id</code> was active skipped static rebuild; dynamic DPI scale changes left <code>albedo</code> at the old <code>engine_scale()</code>.</td>
+          <td>Hash all non-<code>dyn</code> static lights (<code>statics_hash</code>) to dirty <code>statics</code> automatically, and reallocate <code>albedo</code> whenever <code>engine_scale()</code> changes.</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
   <section id="references">
     <h2>References</h2>
     <ul>
@@ -3493,7 +4029,8 @@ render_light_composite(layer_map, rl, scene_albedo, view_rect, (struct render_li
       <li><strong>Art Tevs, Ivo Ihrke &amp; Hans-Peter Seidel</strong>, <em>"Maximum Mipmaps for Fast, Accurate, and Scalable Dynamic Height Field Rendering"</em>, <em>ACM SIGGRAPH Symposium on Interactive 3D Graphics and Games (I3D)</em>, 2008 (max-height mip pyramid raymarching).</li>
       <li><strong>John Amanatides &amp; Andrew Woo</strong>, <em>"A Fast Voxel Traversal Algorithm for Ray Tracing"</em>, <em>Eurographics</em>, 1987 (grid cell DDA traversal).</li>
       <li><strong>Louis Bavoil, Miguel Sainz &amp; Rouslan Dimitrov</strong>, <em>"Image-Space Horizon-Based Ambient Occlusion"</em> (HBAO), <em>ACM SIGGRAPH 2008 Talks</em> (horizon angle <code>sin(ψ)</code> contact AO).</li>
-      <li><strong>Erik Reinhard, Michael Stark, Peter Shirley &amp; James Ferwerda</strong>, <em>"Photographic Tone Reproduction for Digital Images"</em>, <em>ACM SIGGRAPH</em>, 2002 (rational highlight compression), and <strong>Timothy Lottes</strong>, <em>"Advanced Techniques and Optimization of HDR Color Pipelines"</em>, <em>GDC</em>, 2016 (hue-preserving soft-shoulder HDR tone mapping).</li>
+      <li><strong>Carlo Tomasi &amp; Roberto Manduchi</strong>, <em>"Bilateral Filtering for Gray and Color Images"</em>, <em>IEEE ICCV</em>, 1998, and <strong>Georg Petschnigg et al.</strong>, <em>"Digital Photography with Flash and No-Flash Image Pairs"</em>, <em>ACM SIGGRAPH</em>, 2004 (joint cross-buffer bilateral denoise).</li>
+      <li><strong>Erik Reinhard, Michael Stark, Peter Shirley &amp; James Ferwerda</strong>, <em>"Photographic Tone Reproduction for Digital Images"</em>, <em>ACM SIGGRAPH</em>, 2002 (rational highlight compression), <strong>Timothy Lottes</strong>, <em>"Advanced Techniques and Optimization of HDR Color Pipelines"</em>, <em>GDC</em>, 2016 (hue-preserving soft-shoulder HDR tone mapping), and <strong>ITU-R BT.709-6</strong> (linear RGB luminance weights).</li>
     </ul>
   </section>
 

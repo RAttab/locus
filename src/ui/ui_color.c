@@ -262,6 +262,71 @@ static bool ui_widget_is_color(const struct ui_widget *w)
 
 
 // -----------------------------------------------------------------------------
+// palettes
+// -----------------------------------------------------------------------------
+
+static constexpr struct rgba ui_color_palette_generic_tbl[] = {
+    { 0xFF, 0xFF, 0xFF, 0xFF }, // Pure White
+    { 0xF2, 0xE8, 0xD5, 0xFF }, // Warm Ivory
+    { 0xD8, 0xC3, 0x9E, 0xFF }, // Parchment
+    { 0x8E, 0x95, 0x9E, 0xFF }, // Stone Gray
+    { 0x4C, 0x56, 0x6A, 0xFF }, // Slate
+    { 0x23, 0x27, 0x30, 0xFF }, // Charcoal
+    { 0x00, 0x00, 0x00, 0xFF }, // Black
+    { 0x7A, 0x4E, 0x2D, 0xFF }, // Umber Wood
+
+    { 0xD9, 0x48, 0x48, 0xFF }, // Crimson
+    { 0xE0, 0x7A, 0x38, 0xFF }, // Rust Orange
+    { 0xE5, 0xB8, 0x3B, 0xFF }, // Gold
+    { 0x5B, 0x9A, 0x59, 0xFF }, // Moss Green
+    { 0x2E, 0x8B, 0x7A, 0xFF }, // Forest Teal
+    { 0x3B, 0x82, 0xC4, 0xFF }, // Cobalt Blue
+    { 0x6B, 0x5B, 0xB8, 0xFF }, // Royal Indigo
+    { 0xA8, 0x4B, 0x8C, 0xFF }, // Plum
+};
+
+static constexpr struct rgba ui_color_palette_light_tbl[] = {
+    { 0xFF, 0xAE, 0x42, 0xFF }, // Candlelight
+    { 0xFF, 0xCC, 0x80, 0xFF }, // Warm Torch
+    { 0xFF, 0x7B, 0x29, 0xFF }, // Hearth Flame
+    { 0xE8, 0x4A, 0x1C, 0xFF }, // Campfire Ember
+    { 0xFF, 0xE0, 0x82, 0xFF }, // Lantern Gold
+    { 0xFF, 0xF3, 0xD6, 0xFF }, // Warm Daylight
+    { 0xFF, 0xFF, 0xFF, 0xFF }, // Pure White
+    { 0xCF, 0xE4, 0xFF, 0xFF }, // Overcast Sky
+
+    { 0x9E, 0xC5, 0xFF, 0xFF }, // Moonlight
+    { 0x5C, 0x85, 0xD6, 0xFF }, // Deep Twilight
+    { 0x38, 0xE4, 0xFF, 0xFF }, // Arcane Cyan
+    { 0x3E, 0xE8, 0x8A, 0xFF }, // Eldritch Emerald
+    { 0xA6, 0xF0, 0x38, 0xFF }, // Toxic Lime
+    { 0xF2, 0x5C, 0xD6, 0xFF }, // Fey Magenta
+    { 0x9B, 0x6B, 0xFF, 0xFF }, // Arcane Violet
+    { 0xFF, 0x38, 0x38, 0xFF }, // Crimson Lava
+};
+
+const struct rgba *ui_color_palette_get(enum ui_color_palette palette, size_t *out_len)
+{
+    switch (palette)
+    {
+    case ui_color_palette_generic: {
+        if (out_len) *out_len = array_len(ui_color_palette_generic_tbl);
+        return ui_color_palette_generic_tbl;
+    }
+    case ui_color_palette_light: {
+        if (out_len) *out_len = array_len(ui_color_palette_light_tbl);
+        return ui_color_palette_light_tbl;
+    }
+    case ui_color_palette_none:
+    default: {
+        if (out_len) *out_len = 0;
+        return nullptr;
+    }
+    }
+}
+
+
+// -----------------------------------------------------------------------------
 // color
 // -----------------------------------------------------------------------------
 
@@ -282,6 +347,9 @@ struct ui_color ui_color_new(struct ui_color_opts opts)
         .show_hex = opts.show_hex,
         .presets = { .v = opts.presets, .len = opts.presets_len },
     };
+
+    if (!c.presets.v && !c.presets.len && opts.palette != ui_color_palette_none)
+        c.presets.v = ui_color_palette_get(opts.palette, &c.presets.len);
 
     if (c.show_hex) {
         c.hex = ui_input(.mono = true, .max_len = c.alpha ? 9 : 7);

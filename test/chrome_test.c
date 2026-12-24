@@ -274,6 +274,7 @@ struct chrome_ws_asset_fixture
     int64_t idx_mtime;
     asset_id id_floor;
     asset_id id_wall;
+    asset_id id_light;
 };
 
 static void chrome_ws_asset_fixture_close(struct chrome_ws_asset_fixture *f)
@@ -322,9 +323,12 @@ static void chrome_ws_asset_fixture_reset(struct chrome_ws_asset_fixture *f, boo
                 "textures/walls/stone_wall.png", make_rgba(150, 145, 140, 255));
         chrome_ws_asset_fixture_write_png(test_loc_here(), strbuf_str(&f->root_dir),
                 "textures/walls/stone_wall_end.png", make_rgba(160, 155, 150, 255));
+        chrome_ws_asset_fixture_write_png(test_loc_here(), strbuf_str(&f->root_dir),
+                "textures/lights/lantern_glow.png", make_rgba(255, 210, 120, 255));
 
         f->id_floor = assets_uri_id(str_lit("fs:default/textures/terrain/cobble_floor.png"));
         f->id_wall = assets_uri_id(str_lit("fs:default/textures/walls/stone_wall.png"));
+        f->id_light = assets_uri_id(str_lit("fs:default/textures/lights/lantern_glow.png"));
 
         struct assets_db *seed = assets_db_alloc((struct assets_db_opts) {
             .cfg_path = strbuf_str(&f->cfg_path),
