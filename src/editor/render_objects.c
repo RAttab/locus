@@ -82,6 +82,22 @@ void editor_render_object_one(
                 .flip_y = eff.flip.y,
             });
         }
+        else if (editor_asset_is_missing(eff_ref)) {
+            double ow = map_object_width(&eff);
+            double oh = map_object_height(&eff);
+            struct rgba fill = editor_st.missing.fill;
+            struct rgba stroke = editor_st.missing.outline.color;
+            fill.a = editor_scale_alpha(fill.a, eff.tint.a);
+            stroke.a = editor_scale_alpha(stroke.a, eff.tint.a);
+            render_rect(rc->layers.base, dst, (struct render_rect_opts) {
+                .fill = fill,
+                .stroke = stroke,
+                .stroke_width = editor_st.missing.outline.width,
+                .angle = (float) eff.angle,
+            });
+            editor_render_missing_cross(
+                    rc, rc->layers.base, eff.pos, ow, oh, eff.angle, eff.tint.a);
+        }
         else {
             struct rgba col = rgba_eq(eff.tint, rgba_white())
                 ? editor_st.untex.scatter : eff.tint;

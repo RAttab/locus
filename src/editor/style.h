@@ -115,6 +115,13 @@ struct editor_style
 
     struct
     {
+        struct rgba fill;
+        struct editor_stroke_style outline;
+        struct editor_stroke_style hatch;
+    } missing;
+
+    struct
+    {
         float radius;
         struct editor_stroke_style fallback, sel;
         struct

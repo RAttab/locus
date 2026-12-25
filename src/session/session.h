@@ -37,6 +37,32 @@ bool session_dirty(void);
 void session_reset_map(struct map *owned);
 void session_set_cfg_path(struct str path);
 
+struct session_missing_asset
+{
+    struct strbuf uri;
+    uint32_t count;
+    map_id_arr entities; // unique entity IDs on active level referencing this missing URI
+};
+typedef arr(struct session_missing_asset) session_missing_asset_arr;
+void session_missing_asset_arr_free(session_missing_asset_arr *);
+
+struct io_asset_resolver session_asset_resolver(void);
+struct str session_file_path(void);
+bool session_is_portable(void);
+const io_embed_asset_arr *session_embeds(void);
+void session_set_file_path(struct str path);
+void session_set_portable(bool portable);
+[[nodiscard]] bool session_load_locus_mem(
+        struct str name, struct str src, struct io_report *opt_out_rep);
+[[nodiscard]] bool session_load_locus(struct str path, struct io_report *opt_out_rep);
+[[nodiscard]] bool session_save_locus_mem(
+        bool portable, const uint8_t *thumb_webp, size_t thumb_len,
+        struct strbuf *out, struct io_report *opt_out_rep);
+[[nodiscard]] bool session_save_locus(
+        struct str path, bool portable, const uint8_t *thumb_webp, size_t thumb_len,
+        struct io_report *opt_out_rep);
+void session_collect_missing_assets(session_missing_asset_arr *out);
+
 enum map_unit_system session_unit_system(void);
 const struct map_preset_cfg *session_presets(void);
 const struct map_light_preset_cfg *session_light_presets(void);

@@ -20,21 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Persist — `io` Module, `.locus` & Dungeondraft I/O, Session Restore & Export
 
-- **`[neon]` Typed S-expr tokens, `src/io/` module, unified `.locus` / `.prefab` codec, `F12` unification & embedded/missing assets (`utils`, `io`, `map`, `assets`, `session`, `chrome`, `panels`, `editor`)**:
-  - Extend [`src/utils/token.h`](../src/utils/token.h) /
-    [`src/utils/config.h`](../src/utils/config.h) with `token_color`
-    (`#RRGGBB[AA]`), `token_bytes` (`%"<base64>"`), and `token_path`
-    (`$"<path>"`) literals + reader/writer helpers (keeping legacy quoted-string
-    read compat for existing `locus.cfg`/`.prefab`).
-  - Create `src/io.{h,c}` + `test/io_test.c`, migrate `.prefab` v2 from
-    `src/map/prefab*.{h,c}` onto a single shared entity S-expr codec with
-    `.locus` v1 save/load (sticky portable `(embedded-assets ...)`), replace
-    `chrome_workspace_debug_dump()`
-    ([`src/chrome/debug_dump.c`](../src/chrome/debug_dump.c)) map/entity dump
-    with `io_locus_save_mem()`, add `assets_db` map-scoped embedded fallback,
-    render amber missing-asset placeholders + collapsible `Scene` missing-asset
-    warnings, and add cross-OS float round-trip + `io_locus_fuzz` /
-    `io_prefab_fuzz` tests.
 - **`[neon]` Desktop file lifecycle, file-dialog map previews, session restore, autosave & script `(load)`/`(save)` (`engine`, `ui`, `editor`, `session`, `chrome`, `locus`)**:
   - Add `show_preview` + domain-agnostic `ui_file_preview_ops` right-hand
     thumbnail/metadata preview pane (with built-in `.png`/`.webp`/`.jpg`/`.jpeg`

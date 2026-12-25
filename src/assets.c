@@ -20,4 +20,5 @@
 #include "assets/query.c"
 #include "assets/cache.c"
 #include "assets/assets.c"
+#include "assets/embed.c"
 #include "assets/assets_ops.c"

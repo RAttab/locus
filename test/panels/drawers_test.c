@@ -1491,6 +1491,71 @@ static void t_drawers_tab_cycle_smoke(void)
 }
 
 
+static void t_drawers_scene_missing_assets_banner(void)
+{
+    panels_test_begin();
+    engine_step();
+
+    panels_test_press_key('y', ev_mods_nil);
+    engine_step();
+    expect_eq(chrome_slot(chrome_slot_left), chrome_view_scene);
+
+    // Hidden when no missing assets exist.
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_scene, str_lit("scene_missing_sec"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_scene, str_lit("scene_missing_list"))));
+
+    // Add entities with missing assets.
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    struct map_object obj = map_object_default();
+    obj.pos = make_pt(4.0, 4.0);
+    map_asset_ref_set(&obj.asset, str_lit("fs:lost/missing_chair.png"), 64, 64);
+    map_id obj_id = session_add_object(lvl->active_layer, &obj);
+    map_object_free(&obj);
+    require(expect_ne(obj_id, map_id_nil));
+
+    struct map_path p = map_path_default();
+    arr_push(&p.curve.pts, ((struct map_curve_pt) { .pos = make_pt(1.0, 1.0) }));
+    arr_push(&p.curve.pts, ((struct map_curve_pt) { .pos = make_pt(3.0, 1.0) }));
+    arr_resize(&p.curve.segs, 2);
+    map_asset_ref_set(&p.style.asset, str_lit("fs:lost/missing_road.png"), 128, 64);
+    map_id path_id = session_add_path(lvl->active_layer, &p);
+    map_path_free(&p);
+    require(expect_ne(path_id, map_id_nil));
+
+    engine_step();
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_scene, str_lit("scene_missing_sec"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_scene, str_lit("scene_missing_summary"))));
+    struct rect list_r = chrome_elem_rect(chrome_view_scene, str_lit("scene_missing_list"));
+    expect(!rect_is_nil(list_r));
+
+    // Switch to another tool, then click row 0 ("missing_chair.png") -> selects obj_id + Select tool.
+    chrome_workspace_set_tool(session_tool_object, false);
+    engine_step();
+    drawers_click_pos(make_pos(list_r.x + 24, list_r.y + ui_pad_well.h + ui_row_h / 2));
+    expect_eq(session_tool(), session_tool_select);
+    require(expect_eq(session_select_count(), 1U));
+    expect_eq(session_select_ids()[0], obj_id);
+
+    // Collapsing section hides list; expanding reveals it again.
+    panels_test_click_elem(test_loc_here(), chrome_view_scene, "scene_missing_sec");
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_scene, str_lit("scene_missing_list"))));
+    panels_test_click_elem(test_loc_here(), chrome_view_scene, "scene_missing_sec");
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_scene, str_lit("scene_missing_list"))));
+
+    // Deleting missing entities automatically hides the banner.
+    const map_id del_ids[2] = { obj_id, path_id };
+    expect(session_del_entities(del_ids, 2));
+    engine_step();
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_scene, str_lit("scene_missing_sec"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_scene, str_lit("scene_missing_list"))));
+
+    panels_test_end();
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -1499,6 +1564,7 @@ static const struct test_case drawers_tests[] = {
     test_case(drawers_map_grid_and_resize),
     test_case(drawers_scene_levels_and_layers),
     test_case(drawers_scene_floor_audition),
+    test_case(drawers_scene_missing_assets_banner),
     test_case(drawers_history_branching_and_bookmarks),
     test_case(drawers_headless_render_smoke),
     test_case(drawers_map_regressions),

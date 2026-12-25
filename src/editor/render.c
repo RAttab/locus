@@ -81,6 +81,34 @@ static void editor_draw_pill(
 // level background & grid rendering
 // -----------------------------------------------------------------------------
 
+static void editor_render_bg_missing_tile(
+        render_layer layer, struct rect dst, struct rgba tint)
+{
+    struct rgba fill = editor_st.missing.fill;
+    fill.a = editor_scale_alpha(fill.a, tint.a);
+    struct rgba stroke = editor_st.missing.outline.color;
+    stroke.a = editor_scale_alpha(stroke.a, tint.a);
+    struct rgba hatch = editor_st.missing.hatch.color;
+    hatch.a = editor_scale_alpha(hatch.a, tint.a);
+
+    render_rect(layer, dst, (struct render_rect_opts) {
+        .fill = fill,
+        .stroke = stroke,
+        .stroke_width = editor_st.missing.outline.width,
+    });
+    struct render_line_opts lopts = {
+        .a_fg = hatch,
+        .width = editor_st.missing.hatch.width,
+        .cap = render_cap_butt,
+    };
+    render_line(layer, (struct line) {
+        make_pos(dst.x, dst.y), make_pos(dst.x + dst.w, dst.y + dst.h),
+    }, lopts);
+    render_line(layer, (struct line) {
+        make_pos(dst.x + dst.w, dst.y), make_pos(dst.x, dst.y + dst.h),
+    }, lopts);
+}
+
 static bool editor_render_bg_tex(
         render_layer layer,
         asset_id aid,
@@ -99,7 +127,9 @@ static bool editor_render_bg_tex(
     asset_id id = aid ? aid : assets_uri_id(uri);
     struct assets_tex tex = assets_db_tex_get(db, id);
     if (!tex.tex) tex = assets_db_thumb_get(db, id, 0U);
-    if (!tex.tex) return false;
+    struct assets_info info = {0};
+    bool missing = (!tex.tex && id && !assets_db_info(db, id, &info));
+    if (!tex.tex && !missing) return false;
 
     uint32_t px_w = asset_w ? asset_w : (tex.w ? tex.w : (uint32_t) map_asset_ppc);
     uint32_t px_h = asset_h ? asset_h : (tex.h ? tex.h : (uint32_t) map_asset_ppc);
@@ -135,9 +165,14 @@ static bool editor_render_bg_tex(
             struct rect dst = make_rect(
                     p0.x, p0.y,
                     locus_max(p1.x - p0.x, (unit) 1), locus_max(p1.y - p0.y, (unit) 1));
-            render_tex(layer, tex.tex, dst, (struct render_tex_opts) {
-                .tint = tint, .uv = tex.uv,
-            });
+            if (missing) {
+                editor_render_bg_missing_tile(layer, dst, tint);
+            }
+            else {
+                render_tex(layer, tex.tex, dst, (struct render_tex_opts) {
+                    .tint = tint, .uv = tex.uv,
+                });
+            }
         }
     }
     return true;

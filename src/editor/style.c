@@ -40,6 +40,12 @@ static void editor_style_init_canvas(struct editor_style *s)
         .custom_color = make_rgba(192, 72, 56, 255),
     };
 
+    s->missing = (typeof(s->missing)) {
+        .fill    = rgba_alpha(ui_st.status.warn, editor_wash_strong),
+        .outline = { .color = rgba_alpha(ui_st.status.warn, editor_alpha_strong), .width = editor_stroke_base },
+        .hatch   = { .color = rgba_alpha(ui_st.status.warn, editor_alpha_mid), .width = editor_stroke_hairline },
+    };
+
     s->portal = (typeof(s->portal)) {
         .radius = 2.0f,
         .fallback = { .color = ui_st.border.strong, .width = editor_stroke_base },

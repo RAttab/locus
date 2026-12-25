@@ -106,12 +106,82 @@ static struct editor_mesh_entry *editor_mesh_cache_slot(
 // asset, quad & highlight helpers
 // -----------------------------------------------------------------------------
 
+bool editor_asset_is_missing(const struct map_asset_ref *ref)
+{
+    if (!ref || strbuf_empty(&ref->uri)) return false;
+    struct assets_db *db = session_assets_db();
+    if (!db) return false;
+    asset_id aid = ref->asset_id ? ref->asset_id : assets_uri_id(strbuf_str(&ref->uri));
+    if (!aid) return false;
+    struct assets_info info = {0};
+    return !assets_db_info(db, aid, &info);
+}
+
 static struct assets_tex editor_ent_tex(const struct map_asset_ref *ref)
 {
     struct assets_db *db = session_assets_db();
     if (!db || strbuf_empty(&ref->uri)) return (struct assets_tex) {0};
     asset_id aid = ref->asset_id ? ref->asset_id : assets_uri_id(strbuf_str(&ref->uri));
     return aid ? assets_db_tex_get(db, aid) : (struct assets_tex) {0};
+}
+
+static void editor_render_missing_cross(
+        const struct editor_render_ctx *rc, render_layer layer,
+        struct pt center_w, double w_world, double h_world,
+        double angle, uint8_t alpha_mul)
+{
+    if (!pt_finite(center_w) || !f64_is_pos(w_world) || !f64_is_pos(h_world))
+        return;
+    double hw = 0.5 * w_world, hh = 0.5 * h_world;
+    double ca = cos(angle), sa = sin(angle);
+    struct pt ux = make_pt(ca * hw, sa * hw);
+    struct pt uy = make_pt(-sa * hh, ca * hh);
+
+    struct pt wpts[4] = {
+        pt_sub(pt_sub(center_w, ux), uy),
+        pt_sub(pt_add(center_w, ux), uy),
+        pt_add(pt_add(center_w, ux), uy),
+        pt_add(pt_sub(center_w, ux), uy),
+    };
+    struct pos spts[4] = {0};
+    for (size_t i = 0; i < 4; ++i) {
+        struct pt sp = editor_ctx_world_to_screen_pt(rc, wpts[i]);
+        if (!pt_finite(sp)) return;
+        spts[i] = make_pos(editor_clamp_screen_px(sp.x), editor_clamp_screen_px(sp.y));
+    }
+
+    struct rgba col = editor_st.missing.hatch.color;
+    col.a = editor_scale_alpha(col.a, alpha_mul);
+    struct render_line_opts lopts = {
+        .a_fg = col,
+        .width = editor_st.missing.hatch.width,
+        .cap = render_cap_butt,
+    };
+    render_line(layer, (struct line) { spts[0], spts[2] }, lopts);
+    render_line(layer, (struct line) { spts[1], spts[3] }, lopts);
+}
+
+static void editor_render_missing_flat_outline(
+        const struct editor_render_ctx *rc, render_layer layer,
+        const struct map_curve_flat *flat, uint8_t alpha_mul)
+{
+    if (!rc || !flat || flat->pts.len < 2) return;
+    struct rgba col = editor_st.missing.outline.color;
+    col.a = editor_scale_alpha(col.a, alpha_mul);
+    struct render_line_opts lopts = {
+        .a_fg = col,
+        .width = editor_st.missing.outline.width,
+        .cap = render_cap_round,
+    };
+    for (size_t e = 0; e < flat->edge.seg.len; ++e) {
+        struct pt sa = editor_ctx_world_to_screen_pt(rc, flat->pts.v[e]);
+        struct pt sb = editor_ctx_world_to_screen_pt(rc, flat->pts.v[(e + 1) % flat->pts.len]);
+        if (!pt_finite(sa) || !pt_finite(sb)) continue;
+        render_line(layer, (struct line) {
+            make_pos(editor_clamp_screen_px(sa.x), editor_clamp_screen_px(sa.y)),
+            make_pos(editor_clamp_screen_px(sb.x), editor_clamp_screen_px(sb.y)),
+        }, lopts);
+    }
 }
 
 static struct rgba editor_compose_hi_alpha(struct rgba hi, uint8_t ent_alpha)
@@ -355,13 +425,22 @@ static void editor_render_mesh(
         struct assets_tex tex,
         struct rgba tint,
         struct rgba untextured_default,
+        bool missing,
         bool edge_aa,
         bool draw_hi)
 {
     if (!mesh || !mesh->elems.len) return;
     if (!ctx->skip_base) {
-        struct rgba col = (tex.tex == 0 && rgba_eq(tint, rgba_white()))
-            ? untextured_default : tint;
+        struct rgba col = tint;
+        if (tex.tex == 0) {
+            if (missing) {
+                col = editor_st.missing.fill;
+                col.a = editor_scale_alpha(col.a, tint.a);
+            }
+            else if (rgba_eq(tint, rgba_white())) {
+                col = untextured_default;
+            }
+        }
         render_mesh(ctx->layers.base, mesh, (struct render_mesh_opts) {
             .color = col, .tex = tex.tex, .edge_aa = edge_aa, .area = ctx->world_proj,
         });
@@ -421,6 +500,22 @@ static void editor_render_portal_one(
                 .angle = (float) pose.angle,
                 .flip_y = ptl->flipped,
             });
+        }
+        else if (editor_asset_is_missing(eff_ref)) {
+            struct rgba fill = editor_st.missing.fill;
+            struct rgba stroke = editor_st.missing.outline.color;
+            fill.a = editor_scale_alpha(fill.a, alpha_mul);
+            stroke.a = editor_scale_alpha(stroke.a, alpha_mul);
+            render_rect(ctx->layers.base, dst, (struct render_rect_opts) {
+                .fill = fill,
+                .stroke = stroke,
+                .stroke_width = editor_st.missing.outline.width,
+                .radius = ps->radius,
+                .angle = (float) pose.angle,
+            });
+            editor_render_missing_cross(
+                    ctx, ctx->layers.base, pose.center, pose.width, pose.thickness,
+                    pose.angle, alpha_mul);
         }
         else {
             struct rgba fill = editor_st.untex.portal;
@@ -509,9 +604,12 @@ static void editor_render_path_item(
     }
 
     struct assets_tex tex = editor_ent_tex(eff_ref);
+    bool missing = (tex.tex == 0) && editor_asset_is_missing(eff_ref);
     editor_render_mesh(
             ctx, &e->mesh, tex, path->style.tint, editor_st.untex.path,
-            true, ctx->draw_overlays && hi_entity);
+            missing, true, ctx->draw_overlays && hi_entity);
+    if (missing && !ctx->skip_base)
+        editor_render_missing_flat_outline(ctx, ctx->layers.base, &e->flat, path->style.tint.a);
 
     if (ctx->draw_overlays && session_is_selected(path->id) &&
         path->id != ctx->ed->curve_edit.entity)
@@ -532,7 +630,9 @@ static void editor_render_wall_caps(
         const map_wall_cap_arr *caps,
         bool draw_hi)
 {
-    if (!wall->style.end_cap.enabled || cap_tex.tex == 0 || !caps->len) return;
+    bool missing = (cap_tex.tex == 0) && editor_asset_is_missing(cap_ref);
+    if (!wall->style.end_cap.enabled || (!cap_tex.tex && !missing) || !caps->len)
+        return;
     bool flip_v = wall->style.flip;
     struct rgba hcol = (draw_hi && ctx->hi.tint.a > 0)
         ? editor_compose_hi_alpha(ctx->hi.tint, wall->style.tint.a) : rgba_nil();
@@ -542,14 +642,28 @@ static void editor_render_wall_caps(
         // Start caps rotate by +pi to face -t0; flip_y preserves cross-wall V parity.
         bool cap_flip_y = flip_v ^ caps->v[i].start_cap;
         if (!ctx->skip_base) {
-            render_tex(ctx->layers.base, cap_tex.tex, dst, (struct render_tex_opts) {
-                .tint = wall->style.tint,
-                .uv = cap_tex.uv,
-                .angle = (float) caps->v[i].angle,
-                .flip_y = cap_flip_y,
-            });
+            if (cap_tex.tex != 0) {
+                render_tex(ctx->layers.base, cap_tex.tex, dst, (struct render_tex_opts) {
+                    .tint = wall->style.tint,
+                    .uv = cap_tex.uv,
+                    .angle = (float) caps->v[i].angle,
+                    .flip_y = cap_flip_y,
+                });
+            }
+            else {
+                struct rgba fill = editor_st.missing.fill;
+                struct rgba stroke = editor_st.missing.outline.color;
+                fill.a = editor_scale_alpha(fill.a, wall->style.tint.a);
+                stroke.a = editor_scale_alpha(stroke.a, wall->style.tint.a);
+                render_rect(ctx->layers.base, dst, (struct render_rect_opts) {
+                    .fill = fill,
+                    .stroke = stroke,
+                    .stroke_width = editor_st.missing.outline.width,
+                    .angle = (float) caps->v[i].angle,
+                });
+            }
         }
-        if (hcol.a > 0) {
+        if (hcol.a > 0 && cap_tex.tex != 0) {
             render_tex(ctx->layers.hi, cap_tex.tex, dst, (struct render_tex_opts) {
                 .tint = hcol,
                 .uv = cap_tex.uv,
@@ -614,9 +728,12 @@ static void editor_render_wall_item(
         if (ok) {
             struct assets_tex tex = editor_ent_tex(eff_ref);
             struct assets_tex cap_tex = editor_ent_tex(eff_cap);
+            bool missing = (tex.tex == 0) && editor_asset_is_missing(eff_ref);
             editor_render_mesh(
                     ctx, draw_mesh, tex, wall->style.tint,
-                    editor_st.untex.wall, true, hi_wall);
+                    editor_st.untex.wall, missing, true, hi_wall);
+            if (missing && !ctx->skip_base)
+                editor_render_missing_flat_outline(ctx, ctx->layers.base, &e->flat, wall->style.tint.a);
             editor_render_wall_caps(
                     ctx, &eff, eff_cap, cap_tex, draw_caps, hi_wall);
         }
@@ -765,9 +882,13 @@ void editor_draw_path_preview_ctx(
     locus_cleanup(map_curve_flat_free) struct map_curve_flat flat = {0};
     if (!map_path_build_mesh(path, ctx->tol, &mesh, &flat)) return;
 
+    struct assets_tex ptex = editor_ent_tex(&path->style.asset);
+    bool missing = (ptex.tex == 0) && editor_asset_is_missing(&path->style.asset);
     editor_render_mesh(
-            ctx, &mesh, editor_ent_tex(&path->style.asset), path->style.tint,
-            editor_st.untex.path, true, false);
+            ctx, &mesh, ptex, path->style.tint,
+            editor_st.untex.path, missing, true, false);
+    if (missing && !ctx->skip_base)
+        editor_render_missing_flat_outline(ctx, ctx->layers.base, &flat, path->style.tint.a);
 
     if (self_intersect_hi && !opt_flat && !ctx->use_proj_px &&
         flat.limit.level != path_limit_ok)
@@ -807,9 +928,13 @@ void editor_draw_wall_preview_ctx(
             }))
         return;
 
+    struct assets_tex wtex = editor_ent_tex(&wall->style.asset);
+    bool missing = (wtex.tex == 0) && editor_asset_is_missing(&wall->style.asset);
     editor_render_mesh(
-            ctx, &mesh, editor_ent_tex(&wall->style.asset), wall->style.tint,
-            editor_st.untex.wall, true, false);
+            ctx, &mesh, wtex, wall->style.tint,
+            editor_st.untex.wall, missing, true, false);
+    if (missing && !ctx->skip_base && opt_flat)
+        editor_render_missing_flat_outline(ctx, ctx->layers.base, &flat, wall->style.tint.a);
 
     struct assets_tex cap_tex = editor_ent_tex(&wall->style.end_cap.asset);
     editor_render_wall_caps(ctx, wall, &wall->style.end_cap.asset, cap_tex, &caps, false);

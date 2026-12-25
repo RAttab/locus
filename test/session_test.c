@@ -874,6 +874,7 @@ static void t_session_assets_and_pick(void)
 #include "session/areas_test.c"
 #include "session/objects_test.c"
 #include "session/lights_test.c"
+#include "session/io_test.c"
 
 static const struct test_case session_tests[] = {
     test_case(session_lifecycle_and_tools),
@@ -900,6 +901,8 @@ static const struct test_case session_tests[] = {
     test_case(session_scatter_bake_and_object_pick),
     test_case(session_lights_and_level_env),
     test_case(session_light_cookie_pick_and_presets),
+    test_case(session_load_save_and_sticky_portable),
+    test_case(session_resolver_and_collect_missing),
 };
 
 int main(int argc, char **argv)

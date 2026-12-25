@@ -1,0 +1,275 @@
+/* io_test.c
+   Rémi Attab (remi.attab@gmail.com), 25 Dec 2026
+   FreeBSD-style copyright and disclaimer apply
+*/
+
+
+// -----------------------------------------------------------------------------
+// helpers
+// -----------------------------------------------------------------------------
+
+static void session_io_make_db(
+        const struct test_tmp_dir *tmp, const char *sub, bool with_assets,
+        struct assets_db **out)
+{
+    *out = nullptr;
+    locus_cleanup(strbuf_free) struct strbuf base = {0};
+    locus_cleanup(strbuf_free) struct strbuf cfg = {0};
+    locus_cleanup(strbuf_free) struct strbuf cache = {0};
+    locus_cleanup(strbuf_free) struct strbuf root = {0};
+    path_join(&base, make_str_cstr(tmp->path), make_str_cstr(sub));
+    path_join(&cfg, strbuf_str(&base), str_lit("assets.cfg"));
+    path_join(&cache, strbuf_str(&base), str_lit("cache"));
+    path_join(&root, strbuf_str(&base), str_lit("assets"));
+    require(dir_create_all(strbuf_str(&cache)));
+    require(dir_create_all(strbuf_str(&root)));
+
+    if (with_assets) {
+        session_test_write_png(test_loc_here(), strbuf_str(&root),
+                "textures/terrain/stone_floor.png", make_rgba(120, 120, 130, 255));
+        session_test_write_png(test_loc_here(), strbuf_str(&root),
+                "objects/crate.png", make_rgba(160, 110, 70, 255));
+    }
+
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = strbuf_str(&cfg),
+        .cache_dir = strbuf_str(&cache),
+        .default_root = strbuf_str(&root),
+        .no_default_root = !with_assets,
+    });
+    require_not_null(db);
+    if (with_assets) require(assets_db_scan_sync(db));
+    *out = db;
+}
+
+
+// -----------------------------------------------------------------------------
+// document load/save, sticky portable embeds, & missing asset collection
+// -----------------------------------------------------------------------------
+
+static void t_session_load_save_and_sticky_portable(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+            test_tmp_dir_open("/tmp/locus_session_io_XXXXXX");
+    require(tmp.ok);
+
+    struct session_test_log log = {0};
+    session_test_begin(&log, str_nil());
+    struct assets_db *db_full = nullptr;
+    session_io_make_db(&tmp, "full", true, &db_full);
+    session_set_assets_db(db_full);
+
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+    expect(session_set_map_name(str_lit("Keep")));
+    expect(session_set_level_bg(
+            lvl->id, str_lit("fs:default/textures/terrain/stone_floor.png"),
+            32, 32, 1.0, rgba_white(), false, 0));
+
+    struct map_object obj = map_object_default();
+    obj.pos = make_pt(4.0, 4.0);
+    map_asset_ref_set(&obj.asset, str_lit("fs:default/objects/crate.png"), 32, 32);
+    map_id obj_id = session_add_object(lvl->active_layer, &obj);
+    map_object_free(&obj);
+    require(expect_ne(obj_id, map_id_nil));
+
+    struct map_wall wall = map_wall_default();
+    arr_push(&wall.curve.pts, ((struct map_curve_pt) { .pos = make_pt(1.0, 1.0) }));
+    arr_push(&wall.curve.pts, ((struct map_curve_pt) { .pos = make_pt(5.0, 1.0) }));
+    arr_resize(&wall.curve.segs, 2);
+    map_asset_ref_set(&wall.style.asset, str_lit("fs:missing/lost_wall.png"), 64, 32);
+    map_id wall_id = session_add_wall(lvl->active_layer, &wall);
+    map_wall_free(&wall);
+    require(expect_ne(wall_id, map_id_nil));
+
+    locus_cleanup(strbuf_free) struct strbuf path_a = {0};
+    locus_cleanup(strbuf_free) struct strbuf path_b = {0};
+    path_join(&path_a, make_str_cstr(tmp.path), str_lit("map_a.locus"));
+    path_join(&path_b, make_str_cstr(tmp.path), str_lit("map_b.locus"));
+
+    // Save portable: captures local stone_floor + crate and warns on lost_wall.
+    locus_cleanup(io_report_free) struct io_report rep = {0};
+    session_test_log_reset(&log);
+    expect(session_save_locus(strbuf_str(&path_a), true, nullptr, 0, &rep));
+    expect_str_eq(strbuf_cstr(&path_a), session_file_path().str);
+    expect(session_is_portable());
+    expect(!session_dirty());
+    expect_eq(rep.missing_assets, 1U);
+    expect_eq(log.topics, session_topic_map_meta | session_topic_history);
+
+    // Invalid memory load leaves active map untouched.
+    expect(!session_load_locus_mem(str_lit("bad"), str_lit("(not-locus)"), &rep));
+    expect_str_eq(strbuf_cstr(&session_map()->name), "Keep");
+
+    // Fresh session with empty local assets_db loads path_a and mounts embeds.
+    session_test_end(&log);
+    session_test_begin(&log, str_nil());
+    struct assets_db *db_empty = nullptr;
+    session_io_make_db(&tmp, "empty", false, &db_empty);
+    session_set_assets_db(db_empty);
+
+    session_test_log_reset(&log);
+    expect(session_load_locus(strbuf_str(&path_a), &rep));
+    expect_str_eq(strbuf_cstr(&path_a), session_file_path().str);
+    expect(session_is_portable());
+    expect(!session_dirty());
+    expect_eq(session_embeds()->len, 2U);
+    expect_eq(log.topics, session_topic_all);
+    expect_str_eq(strbuf_cstr(&session_map()->name), "Keep");
+
+    struct assets_info info = {0};
+    expect(assets_db_info(
+            session_assets_db(),
+            assets_uri_id(str_lit("fs:default/textures/terrain/stone_floor.png")), &info));
+    expect(assets_db_info(
+            session_assets_db(),
+            assets_uri_id(str_lit("fs:default/objects/crate.png")), &info));
+
+    // Only lost_wall.png is missing because stone_floor & crate are mounted via embeds.
+    locus_cleanup(session_missing_asset_arr_free) session_missing_asset_arr missing = {0};
+    session_collect_missing_assets(&missing);
+    require(expect_eq(missing.len, 1U));
+    expect_str_eq(strbuf_cstr(&missing.v[0].uri), "fs:missing/lost_wall.png");
+    expect_eq(missing.v[0].count, 1U);
+    require(expect_eq(missing.v[0].entities.len, 1U));
+    expect_eq(map_id_kind(missing.v[0].entities.v[0]), map_kind_wall);
+
+    // Sticky portable: re-saving to path_b retains embeds via sess.file.embeds fallback
+    // even if the active DB no longer holds those embeds.
+    assets_db_clear_embeds(session_assets_db());
+    expect(session_save_locus(strbuf_str(&path_b), true, nullptr, 0, &rep));
+    locus_cleanup(strbuf_free) struct strbuf mem_out = {0};
+    expect(session_save_locus_mem(false, nullptr, 0, &mem_out, &rep));
+
+    session_test_end(&log);
+    session_test_begin(&log, str_nil());
+    struct assets_db *db_empty2 = nullptr;
+    session_io_make_db(&tmp, "empty2", false, &db_empty2);
+    session_set_assets_db(db_empty2);
+    expect(session_load_locus(strbuf_str(&path_b), &rep));
+    expect(session_is_portable());
+    expect_eq(session_embeds()->len, 2U);
+
+    // session_load_locus_mem clears file path; session_reset_map clears embeds & portable.
+    expect(session_load_locus_mem(str_lit("<mem>"), strbuf_str(&mem_out), &rep));
+    expect_eq(session_file_path().len, 0U);
+    expect(!session_is_portable());
+    expect_eq(session_embeds()->len, 0U);
+
+    session_set_file_path(str_lit("/tmp/test_only.locus"));
+    session_set_portable(true);
+    session_reset_map(nullptr);
+    expect_eq(session_file_path().len, 0U);
+    expect(!session_is_portable());
+    expect_eq(session_embeds()->len, 0U);
+
+    session_test_end(&log);
+}
+
+static void t_session_resolver_and_collect_missing(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+            test_tmp_dir_open("/tmp/locus_session_miss_XXXXXX");
+    require(tmp.ok);
+
+    struct session_test_log log = {0};
+    session_test_begin(&log, str_nil());
+    struct assets_db *db = nullptr;
+    session_io_make_db(&tmp, "db", true, &db);
+    session_set_assets_db(db);
+
+    // Resolver read_asset + resolve_dd against local catalog.
+    struct io_asset_resolver res = session_asset_resolver();
+    require_not_null(res.read_asset);
+    require_not_null(res.resolve_dd);
+    require_not_null(res.pack_meta);
+
+    locus_cleanup(io_embed_asset_free) struct io_embed_asset ea = {0};
+    expect(res.read_asset(res.ctx, str_lit("fs:default/objects/crate.png"), &ea));
+    expect_gt(ea.bytes.len, 0U);
+    expect_eq(ea.w, 32U);
+
+    locus_cleanup(strbuf_free) struct strbuf r_uri = {0};
+    uint32_t rw = 0, rh = 0;
+    expect(res.resolve_dd(res.ctx, str_lit("default"), str_lit("OBJECTS/CRATE.PNG"), &r_uri, &rw, &rh));
+    expect_str_eq(strbuf_cstr(&r_uri), "fs:default/objects/crate.png");
+    expect_eq(rw, 32U);
+    expect_eq(rh, 32U);
+
+    struct io_asset_pack_meta pmeta = {0};
+    expect(res.pack_meta(res.ctx, str_lit("default"), &pmeta));
+    expect(str_eq(pmeta.id, str_lit("default")));
+
+    // Collect missing assets across bg, path, wall+cap, portal, object, light cookie, area ops.
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    expect(session_set_level_bg(
+            lvl->id, str_lit("fs:miss/bg.png"), 64, 64, 1.0, rgba_white(), false, 0));
+
+    struct map_wall wall = map_wall_default();
+    arr_push(&wall.curve.pts, ((struct map_curve_pt) { .pos = make_pt(1.0, 1.0) }));
+    arr_push(&wall.curve.pts, ((struct map_curve_pt) { .pos = make_pt(4.0, 1.0) }));
+    arr_resize(&wall.curve.segs, 2);
+    map_asset_ref_set(&wall.style.asset, str_lit("fs:miss/wall_dup.png"), 64, 32);
+    map_asset_ref_set(&wall.style.end_cap.asset, str_lit("fs:miss/wall_dup.png"), 32, 32);
+    map_id wall_id = session_add_wall(lvl->active_layer, &wall);
+    map_wall_free(&wall);
+    require(expect_ne(wall_id, map_id_nil));
+
+    struct map_light light = map_light_default(map_light_point);
+    light.pos = make_pt(3.0, 3.0);
+    map_asset_ref_set(&light.cookie, str_lit("fs:miss/cookie.png"), 64, 64);
+    map_id light_id = session_add_light(lvl->id, &light);
+    map_light_free(&light);
+    require(expect_ne(light_id, map_id_nil));
+
+    struct map_area area = map_area_default();
+    struct map_curve ring = {0};
+    require(map_area_shape_rect(make_pt(2.0, 2.0), make_pt(6.0, 6.0), &ring));
+    expect_ne(map_area_add_ring(&area, &ring), map_area_ring_nil);
+    map_curve_free(&ring);
+    map_id area_id = session_add_area(lvl->id, &area);
+    map_area_free(&area);
+    require(expect_ne(area_id, map_id_nil));
+
+    struct map_area_op op = map_area_op_default(map_area_op_floor);
+    map_asset_ref_set(&op.floor.asset, str_lit("fs:miss/area_floor.png"), 128, 128);
+    map_asset_ref_set(&op.floor.border.asset, str_lit("fs:miss/area_floor.png"), 128, 32);
+    map_id op_id = session_add_area_op(area_id, lvl->active_layer, &op);
+    map_area_op_free(&op);
+    require(expect_ne(op_id, map_id_nil));
+
+    locus_cleanup(session_missing_asset_arr_free) session_missing_asset_arr missing = {0};
+    session_collect_missing_assets(&missing);
+    require(expect_eq(missing.len, 4U));
+
+    // Sorted lexicographically by URI.
+    expect_str_eq(strbuf_cstr(&missing.v[0].uri), "fs:miss/area_floor.png");
+    expect_eq(missing.v[0].count, 2U);
+    require(expect_eq(missing.v[0].entities.len, 1U));
+    expect_eq(missing.v[0].entities.v[0], area_id);
+
+    expect_str_eq(strbuf_cstr(&missing.v[1].uri), "fs:miss/bg.png");
+    expect_eq(missing.v[1].count, 1U);
+    expect_eq(missing.v[1].entities.len, 0U);
+
+    expect_str_eq(strbuf_cstr(&missing.v[2].uri), "fs:miss/cookie.png");
+    expect_eq(missing.v[2].count, 1U);
+    require(expect_eq(missing.v[2].entities.len, 1U));
+    expect_eq(missing.v[2].entities.v[0], light_id);
+
+    expect_str_eq(strbuf_cstr(&missing.v[3].uri), "fs:miss/wall_dup.png");
+    expect_eq(missing.v[3].count, 2U);
+    require(expect_eq(missing.v[3].entities.len, 1U));
+    expect_eq(missing.v[3].entities.v[0], wall_id);
+
+    // Selecting missing area ID via session_select_set works cleanly.
+    session_select_set(missing.v[0].entities.v, missing.v[0].entities.len);
+    expect_eq(session_select_count(), 1U);
+    expect_eq(session_select_ids()[0], area_id);
+
+    session_test_end(&log);
+}

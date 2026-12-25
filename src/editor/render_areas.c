@@ -125,14 +125,26 @@ static void editor_render_area_floor(
 
     if (e->mesh.elems.len > 0) {
         struct assets_tex tex = editor_ent_tex(&eff->floor.asset);
+        bool missing = (tex.tex == 0) && editor_asset_is_missing(&eff->floor.asset);
         editor_render_mesh(
-                rc, &e->mesh, tex, eff->floor.tint, editor_st.untex.floor, false, draw_hi);
+                rc, &e->mesh, tex, eff->floor.tint, editor_st.untex.floor,
+                missing, false, draw_hi);
+        if (missing && !rc->skip_base) {
+            for (size_t ri = 0; ri < geom->rings.len; ++ri) {
+                const struct map_area_ring_geom *rg = &geom->rings.v[ri];
+                if (!map_area_op_targets_ring(eff, rg->island_id)) continue;
+                editor_render_missing_flat_outline(
+                        rc, rc->layers.base, &rg->flat, eff->floor.tint.a);
+            }
+        }
     }
 
     if (e->border_mesh.elems.len > 0) {
         struct assets_tex btex = editor_ent_tex(&eff->floor.border.asset);
+        bool bmissing = (btex.tex == 0) && editor_asset_is_missing(&eff->floor.border.asset);
         editor_render_mesh(
-                rc, &e->border_mesh, btex, eff->floor.tint, editor_st.untex.path, true, draw_hi);
+                rc, &e->border_mesh, btex, eff->floor.tint, editor_st.untex.path,
+                bmissing, true, draw_hi);
     }
 }
 
@@ -201,9 +213,18 @@ static void editor_render_area_wall(
             struct assets_tex tex = editor_ent_tex(&eff->wall.asset);
             struct assets_tex cap_tex = editor_ent_tex(&eff->wall.end_cap.asset);
             struct map_wall tmp_w = map_area_op_wall_view(eff, nullptr);
+            bool missing = (tex.tex == 0) && editor_asset_is_missing(&eff->wall.asset);
             editor_render_mesh(
                     rc, draw_mesh, tex, eff->wall.tint,
-                    editor_st.untex.wall, true, draw_hi);
+                    editor_st.untex.wall, missing, true, draw_hi);
+            if (missing && !rc->skip_base) {
+                for (size_t ri = 0; ri < geom->rings.len; ++ri) {
+                    const struct map_area_ring_geom *rg = &geom->rings.v[ri];
+                    if (!map_area_op_targets_ring(eff, rg->ring_id)) continue;
+                    editor_render_missing_flat_outline(
+                            rc, rc->layers.base, &rg->flat, eff->wall.tint.a);
+                }
+            }
             editor_render_wall_caps(
                     rc, &tmp_w, &eff->wall.end_cap.asset, cap_tex, draw_caps, draw_hi);
         }
@@ -263,8 +284,18 @@ static void editor_render_area_path(
     }
 
     struct assets_tex tex = editor_ent_tex(&eff->path.asset);
+    bool missing = (tex.tex == 0) && editor_asset_is_missing(&eff->path.asset);
     editor_render_mesh(
-            rc, &e->mesh, tex, eff->path.tint, editor_st.untex.path, true, draw_hi);
+            rc, &e->mesh, tex, eff->path.tint, editor_st.untex.path,
+            missing, true, draw_hi);
+    if (missing && !rc->skip_base) {
+        for (size_t ri = 0; ri < geom->rings.len; ++ri) {
+            const struct map_area_ring_geom *rg = &geom->rings.v[ri];
+            if (!map_area_op_targets_ring(eff, rg->ring_id)) continue;
+            editor_render_missing_flat_outline(
+                    rc, rc->layers.base, &rg->flat, eff->path.tint.a);
+        }
+    }
 }
 
 struct editor_scatter_pal_tex
@@ -272,6 +303,7 @@ struct editor_scatter_pal_tex
     struct assets_tex tex;
     struct render_tex_recolor recolor;
     struct { double w, h; } world;
+    bool missing;
 };
 
 static void editor_draw_scatter_item(
@@ -293,6 +325,18 @@ static void editor_draw_scatter_item(
             .flip_x = it->flip.x,
             .flip_y = it->flip.y,
             .alpha_mask = alpha_mask,
+        });
+    }
+    else if (pt.missing && !alpha_mask) {
+        struct rgba fill = editor_st.missing.fill;
+        struct rgba stroke = editor_st.missing.outline.color;
+        fill.a = editor_scale_alpha(fill.a, col.a);
+        stroke.a = editor_scale_alpha(stroke.a, col.a);
+        render_rect(layer, dst, (struct render_rect_opts) {
+            .fill = fill,
+            .stroke = stroke,
+            .stroke_width = editor_st.missing.outline.width,
+            .angle = (float) it->angle,
         });
     }
     else {
@@ -324,6 +368,7 @@ static void editor_render_scatter_items(
                 .w = map_asset_natural_dim(aref->w ? aref->w : tex.w, 1.0),
                 .h = map_asset_natural_dim(aref->h ? aref->h : tex.h, 1.0),
             },
+            .missing = (tex.tex == 0) && editor_asset_is_missing(aref),
         };
     }
 
@@ -405,14 +450,18 @@ void editor_render_area_op_direct(
         locus_cleanup(mesh_free) struct mesh border = {0};
         if (!map_area_build_floor(area, geom, op, rc->tol, &fill, &border)) return;
         if (fill.elems.len) {
+            struct assets_tex tex = editor_ent_tex(&op->floor.asset);
+            bool missing = (tex.tex == 0) && editor_asset_is_missing(&op->floor.asset);
             editor_render_mesh(
-                    rc, &fill, editor_ent_tex(&op->floor.asset),
-                    op->floor.tint, editor_st.untex.floor, false, false);
+                    rc, &fill, tex, op->floor.tint, editor_st.untex.floor,
+                    missing, false, false);
         }
         if (border.elems.len) {
+            struct assets_tex btex = editor_ent_tex(&op->floor.border.asset);
+            bool bmissing = (btex.tex == 0) && editor_asset_is_missing(&op->floor.border.asset);
             editor_render_mesh(
-                    rc, &border, editor_ent_tex(&op->floor.border.asset),
-                    op->floor.tint, editor_st.untex.path, true, false);
+                    rc, &border, btex, op->floor.tint, editor_st.untex.path,
+                    bmissing, true, false);
         }
         break;
     }
@@ -422,9 +471,11 @@ void editor_render_area_op_direct(
         if (!map_area_build_wall(area, geom, op, nullptr, 0, rc->tol, &mesh, &caps))
             return;
         struct map_wall tmp_w = map_area_op_wall_view(op, nullptr);
+        struct assets_tex tex = editor_ent_tex(&op->wall.asset);
+        bool missing = (tex.tex == 0) && editor_asset_is_missing(&op->wall.asset);
         editor_render_mesh(
-                rc, &mesh, editor_ent_tex(&op->wall.asset),
-                op->wall.tint, editor_st.untex.wall, true, false);
+                rc, &mesh, tex, op->wall.tint, editor_st.untex.wall,
+                missing, true, false);
         editor_render_wall_caps(
                 rc, &tmp_w, &op->wall.end_cap.asset,
                 editor_ent_tex(&op->wall.end_cap.asset), &caps, false);
@@ -433,9 +484,11 @@ void editor_render_area_op_direct(
     case map_area_op_path: {
         locus_cleanup(mesh_free) struct mesh mesh = {0};
         if (!map_area_build_path(area, geom, op, rc->tol, &mesh)) return;
+        struct assets_tex tex = editor_ent_tex(&op->path.asset);
+        bool missing = (tex.tex == 0) && editor_asset_is_missing(&op->path.asset);
         editor_render_mesh(
-                rc, &mesh, editor_ent_tex(&op->path.asset),
-                op->path.tint, editor_st.untex.path, true, false);
+                rc, &mesh, tex, op->path.tint, editor_st.untex.path,
+                missing, true, false);
         break;
     }
     case map_area_op_scatter: {

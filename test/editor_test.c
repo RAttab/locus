@@ -1093,6 +1093,7 @@ static const struct test_case editor_tests[] = {
     test_case(editor_object_tool_workflow),
     test_case(editor_area_scatter_color_and_bake),
     test_case(editor_objects_and_text_headless_render),
+    test_case(editor_missing_asset_placeholders),
     test_case(editor_select_filters_groups_tree_and_isolation),
     test_case(editor_select_obb_gizmo_and_zorder),
     test_case(editor_select_tree_drag_drop),

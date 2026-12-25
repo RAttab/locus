@@ -85,6 +85,13 @@ static struct
 
     struct
     {
+        struct strbuf path;
+        bool portable;
+        io_embed_asset_arr embeds;
+    } file;
+
+    struct
+    {
         struct map_bundle bundle;
         map_id level_id;
     } clipboard;
@@ -93,6 +100,7 @@ static struct
 
 static void session_pick_clear(void);
 static void session_restore_tool_assets_ctx(void);
+static void session_mount_file_embeds(void);
 
 
 // -----------------------------------------------------------------------------
@@ -390,6 +398,8 @@ void session_close(void)
     map_preset_cfg_free(&sess.presets);
     map_light_preset_cfg_free(&sess.light_presets);
     map_layer_def_arr_free(&sess.default_layers);
+    strbuf_free(&sess.file.path);
+    io_embed_asset_arr_free(&sess.file.embeds);
     strbuf_free(&sess.cfg_path);
 
     sess = (typeof(sess)) {0};
@@ -477,6 +487,14 @@ const map_layer_def_arr *session_default_layers(void) { return &sess.default_lay
 void session_reset_map(struct map *owned)
 {
     assert(sess.init);
+    if (owned && owned == sess.map) return;
+    strbuf_clear(&sess.file.path);
+    sess.file.portable = false;
+    io_embed_asset_arr_free(&sess.file.embeds);
+    if (sess.assets.db) {
+        assets_db_clear_embeds(sess.assets.db);
+        sess.assets.last_db_gen = assets_db_gen(sess.assets.db);
+    }
     session_apply_reset_map(owned, true);
 }
 

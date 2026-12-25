@@ -35,31 +35,24 @@ bool assets_db_info(
     assert(db && out);
     *out = (struct assets_info) {0};
     const struct assets_entry_rec *e = assets_catalog_find(&db->catalog, id);
-    if (!e) return false;
+    if (e) {
+        assets_catalog_fill_info(db, e, out);
+        return true;
+    }
 
-    const struct assets_pack_rec *p = &db->catalog.packs.v[e->pack_ix];
+    const struct assets_embed_item *em = assets_embed_find(&db->embeds, id);
+    if (!em) return false;
+
     *out = (struct assets_info) {
-        .id = e->id,
-        .uri = assets_catalog_str(&db->catalog, e->uri),
-        .name = assets_catalog_str(&db->catalog, e->name),
-        .rel_path = assets_catalog_str(&db->catalog, e->rel_path),
-        .disk_path = assets_catalog_str(&db->catalog, e->disk_path),
-        .pack = {
-            .id = assets_catalog_str(&db->catalog, p->pack_id),
-            .name = assets_catalog_str(&db->catalog, p->name),
-            .author = assets_catalog_str(&db->catalog, p->author),
-        },
-        .w = e->w,
-        .h = e->h,
-        .kind = e->kind,
-        .flags = e->flags,
-        .favorite = hset_test(db->cfg.fav.set, e->id),
-        .color_override = {
-            .enabled = p->has_color != 0,
-            .min_redness = p->color.min_redness,
-            .red_tolerance = p->color.red_tolerance,
-            .min_saturation = p->color.min_saturation,
-        },
+        .id = em->id,
+        .uri = strbuf_str(&em->uri),
+        .name = strbuf_str(&em->name),
+        .w = em->w,
+        .h = em->h,
+        .kind = em->kind,
+        .flags = em->flags,
+        .favorite = hset_test(db->cfg.fav.set, em->id),
+        .color_override = em->color_override,
     };
     return true;
 }
@@ -148,12 +141,20 @@ size_t assets_db_links(
     assert(db);
     assert(out || !cap);
     const struct assets_entry_rec *e = assets_catalog_find(&db->catalog, id);
-    if (!e) return 0;
+    if (e) {
+        size_t copy_n = locus_min((size_t) e->links.len, cap);
+        if (copy_n)
+            memcpy(out, &db->catalog.links.v[e->links.off], copy_n * sizeof(*out));
+        return e->links.len;
+    }
 
-    size_t copy_n = locus_min((size_t) e->links.len, cap);
+    const struct assets_embed_item *em = assets_embed_find(&db->embeds, id);
+    if (!em) return 0;
+
+    size_t copy_n = locus_min(em->links.len, cap);
     if (copy_n)
-        memcpy(out, &db->catalog.links.v[e->links.off], copy_n * sizeof(*out));
-    return e->links.len;
+        memcpy(out, em->links.v, copy_n * sizeof(*out));
+    return em->links.len;
 }
 
 size_t assets_db_pack_count(const struct assets_db *db)
@@ -179,6 +180,12 @@ bool assets_db_pack_at(
         .entry_count = p->entry_count,
         .is_pack_file = p->is_pack_file != 0,
         .disabled = assets_catalog_pack_disabled(&db->catalog, (uint32_t) ix),
+        .color_override = {
+            .enabled = p->has_color != 0,
+            .min_redness = p->color.min_redness,
+            .red_tolerance = p->color.red_tolerance,
+            .min_saturation = p->color.min_saturation,
+        },
     };
     return true;
 }

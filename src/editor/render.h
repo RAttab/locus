@@ -142,6 +142,7 @@ void editor_render_portal_ctx(
         const struct map_wall *opt_host, const struct map_curve_flat *opt_host_flat,
         bool hi_entity, uint8_t alpha_mul);
 
+bool editor_asset_is_missing(const struct map_asset_ref *);
 bool editor_asset_is_colorable(
         struct assets_db *, asset_id, struct assets_info *opt_out);
 bool editor_ref_is_colorable(

@@ -386,7 +386,7 @@ static void t_script_errors(void)
     script_check_fail(test_loc_here(), "trunc_frame", "(frame 1", "unexpected token");
     script_check_fail(test_loc_here(), "trunc_frame_eof", "(frame", "unexpected eof");
     script_check_fail(test_loc_here(), "stray_close", ")", "unexpected ')'");
-    script_check_fail(test_loc_here(), "malformed_top", "#bad", "invalid character");
+    script_check_fail(test_loc_here(), "malformed_top", "!bad", "invalid character");
     script_check_fail(
             test_loc_here(), "trunc_pos", "(mouse (pos rail.menu_btn", "unexpected token");
     script_check_fail(
