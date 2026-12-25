@@ -16,6 +16,16 @@ static bool map_prefab_r_f64(struct reader *in, double *out)
     return true;
 }
 
+static bool map_prefab_r_f32(struct reader *in, float *out)
+{
+    double v = 0.0;
+    if (!reader_f64(in, &v) || !isfinite(v)) return false;
+    float fv = (float) v;
+    if (!isfinite(fv)) return false;
+    *out = fv;
+    return true;
+}
+
 static bool map_prefab_r_u32(struct reader *in, uint32_t *out)
 {
     uint64_t v = 0;
@@ -543,6 +553,109 @@ static bool map_prefab_r_path_or_wall(
                 ? map_prefab_r_path_style(in, &it->path.style)
                 : map_prefab_r_wall_style(in, &it->wall.style);
             if (!ok) return false;
+        }
+        else { return false; }
+    }
+    return reader_ok(in) && reader_close(in);
+}
+
+static bool map_prefab_r_light_sub(
+        struct reader *in, struct str key, struct map_light *l)
+{
+    if (str_eq(key, str_lit("radius"))) {
+        struct str sk = {0};
+        while (reader_next_form(in, &sk)) {
+            if (str_eq(sk, str_lit("outer"))) {
+                if (!map_prefab_r_f32(in, &l->radius.outer) || !reader_close(in))
+                    return false;
+            }
+            else if (str_eq(sk, str_lit("core"))) {
+                if (!map_prefab_r_f32(in, &l->radius.core) || !reader_close(in))
+                    return false;
+            }
+            else if (str_eq(sk, str_lit("source"))) {
+                if (!map_prefab_r_f32(in, &l->radius.source) || !reader_close(in))
+                    return false;
+            }
+            else { return false; }
+        }
+        return reader_ok(in) && reader_close(in);
+    }
+
+    struct str sk = {0};
+    while (reader_next_form(in, &sk)) {
+        if (str_eq(sk, str_lit("spread"))) {
+            if (!map_prefab_r_f32(in, &l->cone.spread) || !reader_close(in))
+                return false;
+        }
+        else if (str_eq(sk, str_lit("soft"))) {
+            if (!map_prefab_r_f32(in, &l->cone.soft) || !reader_close(in))
+                return false;
+        }
+        else { return false; }
+    }
+    return reader_ok(in) && reader_close(in);
+}
+
+static bool map_prefab_r_light(
+        struct reader *in, struct map_bundle_item *it)
+{
+    it->kind = map_kind_light;
+    it->light = map_light_default(map_light_point);
+    struct str key = {0};
+
+    while (reader_next_form(in, &key)) {
+        if (str_eq(key, str_lit("local-id")) || str_eq(key, str_lit("group")) ||
+            str_eq(key, str_lit("name")))
+        {
+            if (!map_prefab_r_item_meta(in, key, it, &it->light.name)) return false;
+        }
+        else if (str_eq(key, str_lit("kind"))) {
+            struct str s = {0};
+            if (!reader_sym(in, &s) || !reader_close(in) ||
+                !map_light_kind_parse(s, &it->light.kind))
+                return false;
+        }
+        else if (str_eq(key, str_lit("falloff"))) {
+            struct str s = {0};
+            if (!reader_sym(in, &s) || !reader_close(in) ||
+                !map_light_falloff_parse(s, &it->light.falloff))
+                return false;
+        }
+        else if (str_eq(key, str_lit("enabled"))) {
+            if (!reader_bool(in, &it->light.enabled) || !reader_close(in)) return false;
+        }
+        else if (str_eq(key, str_lit("style-bands"))) {
+            uint64_t v = 0;
+            if (!reader_u64(in, &v) || !reader_close(in) || v > map_light_max_bands)
+                return false;
+            it->light.style_bands = (uint8_t) v;
+        }
+        else if (str_eq(key, str_lit("cookie"))) {
+            if (!map_prefab_r_asset(in, &it->light.cookie)) return false;
+        }
+        else if (str_eq(key, str_lit("pos"))) {
+            if (!map_prefab_r_pt(in, &it->light.pos)) return false;
+        }
+        else if (str_eq(key, str_lit("z"))) {
+            if (!map_prefab_r_f32(in, &it->light.z) || !reader_close(in)) return false;
+        }
+        else if (str_eq(key, str_lit("radius")) || str_eq(key, str_lit("cone"))) {
+            if (!map_prefab_r_light_sub(in, key, &it->light)) return false;
+        }
+        else if (str_eq(key, str_lit("intensity"))) {
+            if (!map_prefab_r_f32(in, &it->light.intensity) || !reader_close(in))
+                return false;
+        }
+        else if (str_eq(key, str_lit("center"))) {
+            if (!map_prefab_r_rgba(in, &it->light.color.center)) return false;
+        }
+        else if (str_eq(key, str_lit("edge"))) {
+            if (!map_prefab_r_rgba(in, &it->light.color.edge)) return false;
+        }
+        else if (str_eq(key, str_lit("angle"))) {
+            if (!map_prefab_r_f32(in, &it->light.angle) || !reader_close(in))
+                return false;
         }
         else { return false; }
     }

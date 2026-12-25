@@ -119,6 +119,12 @@ static void chrome_workspace_sync_title(void)
     }
 }
 
+static bool chrome_workspace_tool_auto_opens_assets(enum session_tool tool)
+{
+    const struct session_tool_info *meta = session_tool_info(tool);
+    return meta->assets_kind != asset_kind_nil && meta->auto_open_assets;
+}
+
 static void chrome_workspace_sync_assets(void)
 {
     if (session_pick_active()) {
@@ -132,7 +138,8 @@ static void chrome_workspace_sync_assets(void)
     enum session_tool tool = session_tool();
     const struct session_tool_info *meta = session_tool_info(tool);
     bool backed = session_tool_is_asset_backed(tool);
-    bool want_open = backed
+    bool auto_open = chrome_workspace_tool_auto_opens_assets(tool);
+    bool want_open = auto_open
         ? (chrome_ws.assets_pin != chrome_assets_pin_closed)
         : (chrome_ws.assets_pin == chrome_assets_pin_open);
 
@@ -340,18 +347,18 @@ void chrome_workspace_toggle_left(enum chrome_view drawer_view)
 void chrome_workspace_toggle_assets(void)
 {
     bool is_open = (chrome_slot(chrome_slot_right) == chrome_view_assets);
-    bool backed = session_tool_is_asset_backed(session_tool());
+    bool auto_open = chrome_workspace_tool_auto_opens_assets(session_tool());
     if (session_pick_active()) {
         session_pick_cancel();
         chrome_workspace_sync_scopes();
     }
 
     if (is_open) {
-        chrome_ws.assets_pin = backed ? chrome_assets_pin_closed : chrome_assets_pin_auto;
+        chrome_ws.assets_pin = auto_open ? chrome_assets_pin_closed : chrome_assets_pin_auto;
         chrome_hide(chrome_view_assets);
     }
     else {
-        chrome_ws.assets_pin = backed ? chrome_assets_pin_auto : chrome_assets_pin_open;
+        chrome_ws.assets_pin = auto_open ? chrome_assets_pin_auto : chrome_assets_pin_open;
         chrome_workspace_sync_assets();
     }
     ui_focus_reset();
@@ -421,7 +428,7 @@ void chrome_workspace_on_slot_change(
         enum chrome_slot slot, enum chrome_view old_view, enum chrome_view new_view)
 {
     if (slot == chrome_slot_right && old_view == chrome_view_assets && new_view != chrome_view_assets) {
-        chrome_ws.assets_pin = session_tool_is_asset_backed(session_tool())
+        chrome_ws.assets_pin = chrome_workspace_tool_auto_opens_assets(session_tool())
             ? chrome_assets_pin_closed
             : chrome_assets_pin_auto;
         chrome_ws.picking = false;

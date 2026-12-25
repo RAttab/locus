@@ -103,6 +103,9 @@ void map_level_free(struct map_level *lvl)
     for (size_t i = 0; i < lvl->texts.len; ++i)
         map_text_free(&lvl->texts.v[i]);
     arr_free(&lvl->texts);
+    for (size_t i = 0; i < lvl->lights.len; ++i)
+        map_light_free(&lvl->lights.v[i]);
+    arr_free(&lvl->lights);
     for (size_t i = 0; i < lvl->groups.len; ++i)
         map_group_free(&lvl->groups.v[i]);
     arr_free(&lvl->groups);
@@ -335,6 +338,7 @@ map_id map_add_level(struct map *m, struct str name, size_t at_ix)
             .tint = rgba_white(),
             .scale = 1.0,
         },
+        .lighting = map_light_env_default(),
     };
     bvh_init(&lvl.spatial);
 
@@ -395,6 +399,7 @@ static bool map_restore_level_valid(
     if (htable_get(&m->id_index, lvl->id).ok) return false;
     if (!map_valid_name(strbuf_str(&lvl->name))) return false;
     if (!f64_is_pos(lvl->bg.scale)) return false;
+    if (!map_light_env_valid(&lvl->lighting)) return false;
     if (!bvh_validate(&lvl->spatial)) return false;
     if (lvl->layers.len < 1 || lvl->layers.len > map_max_layers) return false;
 

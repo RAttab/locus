@@ -92,7 +92,7 @@ struct map_area_scatter_op
     double density;                    // Items / sq cell [0.01..16.0], default 0.5
     double spread;                     // Cell jitter [0..1], default 0.85
     struct { double min, max; } scale; // Default { 0.85, 1.15 } (min > 0, max >= min)
-    struct { double min, max; } rot;   // [rad], default { 0.0, 2*M_PI }
+    struct { double min, max; } rot;   // [rad], default { -M_PI, M_PI }
     struct { bool h, v; } flip;        // Random H/V flip toggles
     bool contain;                      // Keep full rotated object bounds inside perimeter (default true)
     locus_pad(3);

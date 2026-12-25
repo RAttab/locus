@@ -300,6 +300,15 @@ canonical commenting and structure reference for every new or edited shader:
     emitter projection, DDA/mip stepping, occlusion ramps, tone curves), add a
     1-line comment before each conceptual step explaining *what* the math is
     doing and *why* any bias/clamp/early-out is required.
+- **GLSL 4.50 UB & NaN safety**: Ensure every `smoothstep(e0, e1, x)` strictly
+  satisfies `e0 < e1` (invert as `1.0 - smoothstep(lo, hi, x)` and guard
+  unbounded `x ± eps` intervals against float32 ULP collapse), guard 2-arg
+  `atan(y, x)` against `(0.0, 0.0)`, guard `mod`/`floor` against `isinf(...)`,
+  and write float UV bounds checks in NaN-safe form
+  (`!(all(greaterThanEqual(...)) && all(lessThanEqual(...)))`). Version,
+  interface naming/docs, `#define`, magic ABI `uint` literals, reversed
+  `smoothstep`, unguarded `atan(y, x)`, and NaN-unsafe float UV bounds are
+  enforced mechanically by [`scripts/check-style.py`](../scripts/check-style.py).
 
 ## Makefile Style
 
@@ -385,7 +394,13 @@ on invalid inputs.
         raise SystemExit(main())
     ```
   - Validate CLI arguments, git refs, external tools, and manifest fields
-    upfront; fail loudly instead of silently returning empty results.
+    upfront (`math.isfinite()` on CLI floats, reject directory outputs via
+    `output.is_dir()` before work, guard `Path.relative_to(ROOT)` with
+    `is_relative_to(ROOT)` for external paths, and check `isinstance(data, dict)`
+    on parsed JSON); fail loudly instead of silently returning empty results.
+    For long-running child subprocesses, launch in a new session
+    (`start_new_session=True`) and forward `SIGINT`/`SIGTERM` cleanly to the
+    child process group without recording clean aborts as failures.
 
 ---
 

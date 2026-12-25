@@ -38,6 +38,7 @@ enum icon_id : uint16_t
     icon_menu,
     icon_dots,
     icon_info,
+    icon_help,
     icon_warn,
     icon_error,
     icon_showcase,

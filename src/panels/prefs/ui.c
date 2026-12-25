@@ -30,6 +30,21 @@ static const struct ui_dropdown_item panels_prefs_slot_items[map_layer_slots + 1
     { .id = 11, .text = "0"    },
 };
 
+static const struct ui_dropdown_item panels_prefs_band_items[] = {
+    { .id = 1, .text = "Off"     },
+    { .id = 2, .text = "2 Bands" },
+    { .id = 3, .text = "3 Bands" },
+    { .id = 4, .text = "4 Bands" },
+    { .id = 5, .text = "5 Bands" },
+    { .id = 6, .text = "6 Bands" },
+};
+
+static const struct ui_dropdown_item panels_prefs_band_scope_items[map_light_bands_scope_len] = {
+    { .id = map_light_bands_all + 1U,     .text = "All"          },
+    { .id = map_light_bands_indoors + 1U, .text = "Indoors"      },
+    { .id = map_light_bands_lights + 1U,  .text = "Local Lights" },
+};
+
 struct panels_prefs
 {
     struct ui_modal modal;
@@ -38,6 +53,7 @@ struct panels_prefs
     struct
     {
         struct map_preset_cfg presets;
+        struct map_light_preset_cfg light_presets;
         map_layer_def_arr layers;
         struct map_prefs_cfg prefs;
     } draft;
@@ -49,11 +65,21 @@ struct panels_prefs
         enum map_preset_id builtin_id;
     } sel_preset, def_preset;
 
+    struct
+    {
+        struct
+        {
+            bool is_user;
+            size_t user_ix;
+            enum map_light_preset_id builtin_id;
+        } sel, def;
+    } light;
+
     size_t layer_ix;
     bool valid;
     const char *save_err;
 
-    struct { ui_node general, presets, layers; } node;
+    struct { ui_node general, presets, layers, lights; } node;
 
     struct
     {
@@ -62,6 +88,7 @@ struct panels_prefs
         struct
         {
             struct { struct ui_button imp, met; } units;
+            struct { struct ui_button full, half; } light_scale;
             struct ui_color hi_tint;
             struct ui_slider gpu_cache;
         } general;
@@ -82,6 +109,41 @@ struct panels_prefs
             struct ui_checkbox inf, print;
             struct ui_dropdown slot;
         } layers;
+
+        struct
+        {
+            struct ui_button add, dup, del, def;
+            struct ui_list list;
+            struct ui_scroll scroll;
+            struct ui_input name;
+            struct
+            {
+                struct
+                {
+                    struct ui_checkbox on;
+                    struct ui_color color;
+                    struct ui_slider intensity;
+                } out, in;
+            } amb;
+            struct
+            {
+                struct ui_checkbox on;
+                struct ui_color color;
+                struct ui_slider intensity, indoor, azimuth, elevation, softness;
+            } sun;
+            struct { struct ui_checkbox hard_walls, obj_shadows, smooth_objs, soft_objs, denoise; } shadows;
+            struct
+            {
+                struct ui_checkbox on;
+                struct ui_slider radius, strength;
+            } ao;
+            struct
+            {
+                struct ui_slider exposure, knee;
+                struct { struct ui_slider desat, floor; } shadow;
+                struct { struct ui_dropdown count, scope; struct ui_slider soft; } bands;
+            } grade;
+        } lights;
 
         struct ui_label error;
         struct ui_button cancel, apply;

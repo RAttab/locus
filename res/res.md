@@ -10,7 +10,7 @@ the build pipeline).
 | :--- | :--- | :--- | :--- |
 | `res/font/` | 3 `IbmPlexSans{Regular,Bold,Italic}.otf` + 16 `IbmPlexMono*.otf` faces, `info.txt`, `license.txt` | `db_font_{ui,mono}_{regular,bold,italic}` | [`src/engine/fonts.c`](../src/engine/fonts.c) |
 | `res/icons/` | `manifest.toml`, `atlas.webp`, `custom/{locus_emblem,mouse_left,mouse_right,mouse_wheel,key_arrows}.svg` (plus gitignored `upstream/` cache) | `db_icons_atlas` | [`src/engine/icons_db.c`](../src/engine/icons_db.c), [`src/engine/icons.c`](../src/engine/icons.c) |
-| `res/shaders/` | `quad.vert`, `quad_{prim,tex,font}.frag`, `mesh.{vert,frag}`, `light_height.{vert,frag}`, `light_fs.vert`, `light_{mip,ao,composite}.frag`, `light_accum.{vert,frag}`, `blur.frag` | `db_shader_{quad_vert,quad_prim_frag,quad_tex_frag,quad_font_frag,mesh_vert,mesh_frag,light_*,blur_frag}` | [`src/engine/shaders.c`](../src/engine/shaders.c) |
+| `res/shaders/` | `quad.vert`, `quad_{prim,tex,font}.frag`, `mesh.{vert,frag}`, `light_height.{vert,frag}`, `light_fs.vert`, `light_{mip,ao,denoise,composite}.frag`, `light_accum.{vert,frag}`, `blur.frag` | `db_shader_{quad_vert,quad_prim_frag,quad_tex_frag,quad_font_frag,mesh_vert,mesh_frag,light_*,blur_frag}` | [`src/engine/shaders.c`](../src/engine/shaders.c) |
 
 ## Formats & Constraints
 
@@ -36,7 +36,7 @@ the build pipeline).
 - **Manifest & regeneration**: [`res/icons/manifest.toml`](icons/manifest.toml)
   declares pinned upstream sources, defaults (`buckets = [16, 24, 32, 48, 64]`,
   `padding = 2`, `stroke_width = 1.5`, `filled_stroke_width = 2.0`), and the
-  curated `99`-icon roster (`icon_len = 100`, including `bool_intersect`, `assets`, `star`,
+  curated `100`-icon roster (`icon_len = 101`, including `help`, `bool_intersect`, `assets`, `star`,
   `palette`, `link`, `refresh`, `tag`, `rows`, `map`, `history`, `bookmark`,
   `crosshair`, `focus`, `printer`, `printer_off`, `swap`, `stack_{back,backward,forward,front}`,
   `mouse_{left,right,wheel}`, `key_{arrows,enter,space,shift}`). Run `make icons` (`scripts/update-icons.py`) to fetch
@@ -61,9 +61,11 @@ the build pipeline).
   - `quad_prim` (`quad.vert` + `quad_prim.frag`): SSBO-backed (`binding = 0`,
     `struct gpu_quad`) analytic SDF primitives (`render_quad_rect` rounded/stroked
     rects, `render_quad_line` round/butt/square gradient lines, `render_quad_circle`
-    rings/cones/falloff circles, `render_quad_ellipse` hollow/stroked ellipses via
-    Eberly safeguarded `sd_ellipse()`), unpacking sRGB colors to linear
-    premultiplied RGBA.
+    rings/cones — each supporting analytic dashing via `struct render_dash` —
+    `render_quad_ellipse` hollow/stroked ellipses via Eberly safeguarded
+    `sd_ellipse()`, `render_quad_checker` transparency checkerboards, and
+    `render_quad_grid` single-quad solid/dashed/dots/crosshair grids), unpacking
+    sRGB colors to linear premultiplied RGBA.
   - `quad_tex` (`quad.vert` + `quad_tex.frag`): SSBO-backed textured quads
     sampling premultiplied `sampler2D u_tex` (`binding = 0`) multiplied by linear
     tint `v_col0`, supporting `tex_flag_alpha_mask` (`v_col0 * tex.a`) and
@@ -87,11 +89,19 @@ the build pipeline).
     height-buffer and wall-base contact AO into cached `GL_R8`.
   - `light_accum` (`light_accum.vert` + `light_accum.frag`): Pass 3 `GL_RGBA16F`
     HDR accumulation (ambient*AO with optional `R8` `roof_mask`, global sun, and
-    instanced local point/cone lights with SSBO walls at `binding = 1..3` and
-    coarse-to-fine mip raymarching).
+    instanced local point/cone lights with SSBO walls at `binding = 1..3`,
+    optional rotated RGB cookie textures via `u_cookie_tex` at `binding = 6`,
+    and coarse-to-fine mip raymarching).
+  - `light_denoise` (`light_fs.vert` + `light_denoise.frag`): Optional two-pass
+    separable joint bilateral filter (`H` then `V`) over `GL_RGBA16F` HDR
+    lightmaps (`u_src_tex` at `binding = 0`) with height (`u_height_tex` at
+    `binding = 1`), roof-mask (`u_roof_tex` at `binding = 2`), and relative
+    luminance edge-stopping.
   - `light_composite` (`quad.vert` + `light_composite.frag`): Pass 4 HDR
-    compositing (`albedo * exposure * E_HDR`) with max-channel identity-knee
-    rational soft-shoulder tone mapping preserving premultiplied alpha.
+    compositing (`albedo * exposure * E_HDR`) with shadow floor lift, optional
+    `2..6` stylized irradiance banding, max-channel identity-knee rational
+    soft-shoulder tone mapping, and Purkinje cool shadow desaturation
+    preserving premultiplied alpha.
   - `blur` (`light_fs.vert` + `blur.frag`): Two-pass separable Gaussian blur
     over linear premultiplied `u_src` textures (`render_target_blur()`; see
     [`../algos/blur.html`](../algos/blur.html)).

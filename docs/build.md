@@ -135,6 +135,9 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make fuzz-san` | Run all fuzz cases across `$(TEST)` under ASan + UBSan. |
 | `make fuzz-san-<name>` | Run fuzz cases in a single module under ASan + UBSan. |
 | `make fuzz-list` | List all registered fuzz cases across `$(TEST)` modules. |
+| `make oracle-deep` | Run the opt-in multi-threaded zoomed `256×256` 3D CPU raytracer lighting oracle suite (`light_oracle_deep`, dumping `build/oracle/*.png` triptychs on failure). |
+| `make oracle-deep-fuzz` | Run the multi-threaded zoomed `192×192` deep lighting oracle PRNG fuzzer (`ORACLE_ITERS`, `ORACLE_SEED`). |
+| `make oracle-deep-loop` | Run time-boxed multi-seed deep lighting oracle batches (`scripts/oracle-fuzz.py`; `ORACLE_DURATION=600`, `ORACLE_BATCH=32`, `ORACLE_THREADS=4`, `ORACLE_MAX_FAILS=10`), archiving failure logs/triptychs under `build/oracle-fuzz/`. |
 | `make afl-build` | Build AFL++ instrumented test binaries in `build/afl/test/`. |
 | `make afl-setup` | Run `sudo sysctl -w kernel.core_pattern=core` once per reboot for `afl-fuzz`. |
 | `make afl-<name> CASE=<case>` | Launch `afl-fuzz` persistent mode on `<case>` in `build/afl/test/<name>` (seeds from `test/corpus/<CASE>/` if present, `LIBGL_ALWAYS_SOFTWARE=1` via `AFL_ENV`, and `-t $(AFL_TIMEOUT)`). |
@@ -151,6 +154,13 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `TEST_ARGS` | *(empty)* | Extra CLI flags passed to test binaries (e.g., `make TEST_ARGS="-s arr -k basics" test-utils`). |
 | `FUZZ_ITERS` | `2000` | Iteration count passed via `FUZZ_ARGS` (`--iters $(FUZZ_ITERS)`). |
 | `FUZZ_ARGS` | `--fuzz --seed random --iters $(FUZZ_ITERS)` | Flags passed to test binaries by `fuzz` and `fuzz-san` targets. |
+| `ORACLE_ITERS` | `64` | Iteration count for `make oracle-deep-fuzz`. |
+| `ORACLE_SEED` | `random` | PRNG root seed for `make oracle-deep-fuzz`. |
+| `ORACLE_DURATION` | `600` | Wall-clock duration in seconds for `make oracle-deep-loop`. |
+| `ORACLE_BATCH` | `32` | Iterations per random 64-bit seed in `make oracle-deep-loop`. |
+| `ORACLE_THREADS` | `4` | Worker thread cap (`LOCUS_ORACLE_THREADS`) for `make oracle-deep-loop` (keeps CPU headroom when running alongside AFL++). |
+| `ORACLE_MAX_FAILS` | `10` | Early-stop failure cap for `make oracle-deep-loop`. |
+| `ORACLE_ARGS` | *(empty)* | Extra CLI flags forwarded to `scripts/oracle-fuzz.py` (e.g., `--san`, `--clear`). |
 | `AFL_CC` | `afl-gcc-fast` | Compiler wrapper used for `afl-*` builds. |
 | `AFL_ENV` | *(see `Makefile`)* | Environment variables passed to `afl-fuzz` (`AFL_SKIP_CPUFREQ=1`, `LIBGL_ALWAYS_SOFTWARE=1`, ASan/UBSan options). |
 | `AFL_TIMEOUT` | `1000+` / `500+` / `100+` | Per-exec timeout passed via `-t $(AFL_TIMEOUT)` (`1000+` for `chrome_fuzz`/`render_fuzz`, `500+` for `script_fuzz`/`image_fuzz`, `100+` otherwise). |

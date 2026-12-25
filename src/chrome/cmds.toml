@@ -184,8 +184,8 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "text.hint_zoom"  = { label = "Navigate",    kind = "hint", icon = "zoom_in", hint = "{mouse_wheel}: Zoom" }
 
 [cmds."editor.light"]
-"editor_light.hint_place"  = { label = "Place Light",  kind = "hint", icon = "light", hint = "{mouse_left}: Point · {mouse_left:Drag}: Spotlight" }
-"editor_light.hint_radius" = { label = "Adjust Light", kind = "hint", icon = "sun",   hint = "{mouse_wheel}: Radius · {key_shift}: Intensity" }
+"editor_light.hint_place"  = { label = "Place Light",  kind = "hint", icon = "light", hint = "{mouse_left}: Place · {mouse_left:Drag}: Size/Aim" }
+"editor_light.hint_radius" = { label = "Adjust Light", kind = "hint", icon = "sun",   hint = "{mouse_wheel}: Zoom · {key_shift}+{mouse_wheel}: z · Alt+{mouse_wheel}: Radius" }
 
 [cmds."editor.ruler"]
 "ruler.cancel"    = { label = "Exit Ruler",       icon = "ruler", shortcut = "Escape" }

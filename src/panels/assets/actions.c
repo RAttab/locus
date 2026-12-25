@@ -61,13 +61,17 @@ static void panels_assets_jump_to(struct panels_assets *ax, asset_id target)
 
     struct assets_info info = {0};
     if (!assets_db_info(session_assets_db(), target, &info)) return;
+    if (ax->query_opts.kind_mask && !(ax->query_opts.kind_mask & asset_kind_bit(info.kind)))
+        return;
 
     if (!strbuf_empty(&ax->ui.search.input.buf)) {
         ui_input_clear(&ax->ui.search.input);
         ax->dirty.ui_cfg = true;
     }
     if (ax->query_opts.kind != asset_kind_nil && ax->query_opts.kind != info.kind) {
-        ax->query_opts.kind = asset_kind_nil;
+        ax->query_opts.kind = panels_assets_kind_allowed(ax->query_opts.kind_mask, asset_kind_nil)
+            ? asset_kind_nil
+            : info.kind;
         ax->dirty.ui_cfg = true;
     }
     if (ax->filter.packs.active.len
@@ -205,6 +209,8 @@ static void panels_assets_open_menu(struct panels_assets *ax, asset_id id)
             struct assets_info tinfo = {0};
             if (!assets_db_info(db, links[i].target, &tinfo)) continue;
             if (!ax->query_opts.include_wall_ends && (tinfo.flags & asset_flag_wall_end))
+                continue;
+            if (ax->query_opts.kind_mask && !(ax->query_opts.kind_mask & asset_kind_bit(tinfo.kind)))
                 continue;
 
             if (!sep_added) { ui_menu_sep(); sep_added = true; }

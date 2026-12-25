@@ -143,7 +143,7 @@ static void editor_tool_panel_sync_select(
     }
 
     ui_node_set_h(&tl->panel->layout, ed->tool.nodes[session_tool_select], ui_fit());
-    ui_node_visible(&tl->panel->layout, tl->scroll.node, true);
+    ui_node_visible(&tl->panel->layout, tl->scroll.node, sub != session_tool_light);
     for (size_t i = session_tool_area; i < session_tool_len; ++i)
         ui_node_visible(&tl->panel->layout, ed->tool.nodes[i], i == sub);
     ui_layout_tree_dirty(&tl->panel->layout);
@@ -188,7 +188,7 @@ static void editor_tool_panel_sync(void *state, uint32_t dirty)
     }
 
     ui_node_visible(&tl->panel->layout, tl->ed->tool.nodes[session_tool_select], false);
-    ui_node_visible(&tl->panel->layout, tl->scroll.node, true);
+    ui_node_visible(&tl->panel->layout, tl->scroll.node, active != session_tool_light);
     for (size_t i = session_tool_area; i < session_tool_len; ++i)
         ui_node_visible(&tl->panel->layout, tl->ed->tool.nodes[i], i == active);
     ui_layout_tree_dirty(&tl->panel->layout);
@@ -281,6 +281,7 @@ static void editor_tool_panel_show(void *state)
 
 static void editor_tool_panel_hide(void *state)
 {
+    editor_set_dyn_light(map_id_nil);
     editor_tool_panel_clear_inspect(state);
 }
 
@@ -319,11 +320,12 @@ static void editor_tool_panel_init(struct chrome_view_state *state, struct edito
                 .handle = &ed->tool.nodes[session_tool_select]);
 
         ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm,
-               .hidden = (active == session_tool_select),
+               .hidden = (active == session_tool_select || active == session_tool_light),
                .scroll = &tl->scroll.ui,
                .handle = &tl->scroll.node)
         {
             for (size_t i = session_tool_area; i < session_tool_len; ++i) {
+                if (i == session_tool_light) continue;
                 ui_sublayout(editor_tool_slot_layout(&ed->tools[i]),
                         .w = ui_grow(1),
                         .hidden = (i != active),
@@ -331,6 +333,13 @@ static void editor_tool_panel_init(struct chrome_view_state *state, struct edito
                         .handle = &ed->tool.nodes[i]);
             }
         }
+
+        // Light manages per-tab scrolling so its tab bar stays pinned full-width.
+        ui_sublayout(editor_tool_slot_layout(&ed->tools[session_tool_light]),
+                .w = ui_grow(1), .h = ui_grow(1),
+                .hidden = (active != session_tool_light),
+                .id_prefix = editor_tool_prefixes[session_tool_light].str,
+                .handle = &ed->tool.nodes[session_tool_light]);
     }
 
     for (size_t i = 0; i < session_tool_len; ++i) {

@@ -104,6 +104,13 @@ static bool map_validate_bvh_leaf_entity(
         }
         return false;
     }
+    if (kind == map_kind_light) {
+        for (size_t i = 0; i < lvl->lights.len; ++i) {
+            if (lvl->lights.v[i].id == id)
+                return lvl->lights.v[i].spatial_node == leaf;
+        }
+        return false;
+    }
     if (kind == map_kind_group) {
         for (size_t i = 0; i < lvl->groups.len; ++i) {
             if (lvl->groups.v[i].id == id)
@@ -270,6 +277,11 @@ static bool map_validate_level_groups(struct map_validate_ctx *ctx)
                 &expected_parent, lvl->texts.v[i].id, lvl->texts.v[i].group_id, &matched))
             return false;
     }
+    for (size_t i = 0; i < lvl->lights.len; ++i) {
+        if (!map_validate_member_parent(
+                &expected_parent, lvl->lights.v[i].id, lvl->lights.v[i].group_id, &matched))
+            return false;
+    }
     for (size_t i = 0; i < lvl->groups.len; ++i) {
         if (!map_validate_member_parent(
                 &expected_parent, lvl->groups.v[i].id, lvl->groups.v[i].group_id, &matched))
@@ -333,12 +345,36 @@ static bool map_validate_level_portals(struct map_validate_ctx *ctx)
     return true;
 }
 
+static bool map_validate_level_lights(struct map_validate_ctx *ctx)
+{
+    const struct map_level *lvl = ctx->lvl;
+    for (size_t i = 0; i < lvl->lights.len; ++i) {
+        const struct map_light *l = &lvl->lights.v[i];
+        if (!map_validate_entity_id(ctx, l->id, map_kind_light, i))
+            return false;
+        if (!map_light_valid(l)) return false;
+        if (!bvh_valid(&lvl->spatial, l->spatial_node) ||
+            bvh_val(&lvl->spatial, l->spatial_node) != l->id)
+            return false;
+
+        struct bbox eb = map_light_bounds(l);
+        struct bbox nb = lvl->spatial.pool.v[l->spatial_node].tight;
+        double tol = fmax(
+                1e-12, 16.0 * DBL_EPSILON * fmax(1.0, fmax(bbox_max_abs(eb), bbox_max_abs(nb))));
+        if (fabs(nb.x0 - eb.x0) > tol || fabs(nb.y0 - eb.y0) > tol ||
+            fabs(nb.x1 - eb.x1) > tol || fabs(nb.y1 - eb.y1) > tol)
+            return false;
+    }
+    return true;
+}
+
 static bool map_validate_level_entities(
         const struct map *m, const struct map_level *lvl,
         size_t lvl_ix, bool check_index, size_t *out_ids)
 {
     if (!lvl->paths.len && !lvl->walls.len && !lvl->portals.len &&
-        !lvl->objects.len && !lvl->texts.len && !lvl->groups.len && !lvl->areas.len)
+        !lvl->objects.len && !lvl->texts.len && !lvl->lights.len &&
+        !lvl->groups.len && !lvl->areas.len)
     {
         for (size_t j = 0; j < lvl->layers.len; ++j) {
             if (lvl->layers.v[j].items.len) return false;
@@ -406,6 +442,7 @@ static bool map_validate_level_entities(
         if (!htable_put(&ctx.item_layers, t->id, t->layer_id).ok) return false;
     }
 
+    if (!map_validate_level_lights(&ctx)) return false;
     if (!map_validate_level_groups(&ctx)) return false;
     if (!map_validate_level_areas(&ctx)) return false;
     if (!map_validate_level_portals(&ctx)) return false;
@@ -435,6 +472,7 @@ static bool map_validate_level(
     if (!map_valid_id(m, lvl->id, map_kind_level)) return false;
     if (!map_valid_name(strbuf_str(&lvl->name))) return false;
     if (!f64_is_pos(lvl->bg.scale)) return false;
+    if (!map_light_env_valid(&lvl->lighting)) return false;
     if (lvl->layers.len < 1 || lvl->layers.len > map_max_layers) return false;
     if (!bvh_validate(&lvl->spatial)) return false;
 

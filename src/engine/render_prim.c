@@ -11,7 +11,7 @@
 // Shape discriminant stored in gpu_quad.meta[2] (v_meta.z).
 // Must stay in sync with quad.vert and quad_prim.frag:
 //   - 0 (render_quad_tex): unpadded textured/font quad (separate fragment shader).
-//   - 1..4: SDF vector primitives sharing quad_prim.frag (expanded by +1 px AA
+//   - 1..6: SDF vector primitives sharing quad_prim.frag (expanded by +1 px AA
 //           padding on all sides by quad.vert).
 enum render_quad_kind : uint32_t
 {
@@ -20,11 +20,31 @@ enum render_quad_kind : uint32_t
     render_quad_line = 2,
     render_quad_circle = 3,
     render_quad_ellipse = 4,
+    render_quad_checker = 5,
+    render_quad_grid = 6,
 };
 
 static inline float render_stroke_px(struct rgba stroke, float width, double scale)
 {
     return stroke.a > 0 ? f32_pos_or(width * (float) scale, 0.0f) : 0.0f;
+}
+
+static inline void render_dash_px(
+        struct render_dash dash, double scale, float out[3])
+{
+    out[0] = out[1] = out[2] = 0.0f;
+    float len = f32_pos_or((float) ((double) dash.len * scale), 0.0f);
+    float gap = f32_pos_or((float) ((double) dash.gap * scale), 0.0f);
+    float period = len + gap;
+    if (!(len > 0.0f && gap > 0.0f) || !isfinite(period) || !(2.0f * period < INFINITY) || period <= 1e-4f)
+        return;
+
+    double raw_phase = isfinite(dash.phase) ? ((double) dash.phase * scale) : 0.0;
+    double ph = isfinite(raw_phase) ? fmod(raw_phase, (double) period) : 0.0;
+    if (ph < 0.0) ph += (double) period;
+    out[0] = len;
+    out[1] = gap;
+    out[2] = (float) ph;
 }
 
 static inline bool render_radii_equal(double a, double b)
@@ -46,26 +66,125 @@ void render_rect(render_layer layer, struct rect dst, struct render_rect_opts op
     struct bbox box = render_xform_rect(&xf, dst);
     struct pt center = bbox_center(box);
     struct pt half = bbox_half(box);
+    float cx = (float) center.x, cy = (float) center.y;
+    float hw = (float) half.x, hh = (float) half.y;
+    if (!f64_all_finite(cx, cy) || !f32_is_pos(hw) || !f32_is_pos(hh)) return;
 
     // Clamp corner radius to half the shortest side so sd_round_box never inverts.
     float r = f32_pos_or(opts.radius * (float) xf.s, 0.0f);
-    r = locus_min(r, (float) locus_min(half.x, half.y));
+    r = locus_min(r, locus_min(hw, hh));
 
     float stroke_px = render_stroke_px(opts.stroke, opts.stroke_width, xf.s);
 
     float cos_a = 1.0f, sin_a = 0.0f;
     render_angle(opts.angle, &cos_a, &sin_a);
+    float dash[3] = {0};
+    render_dash_px(opts.dash, xf.s, dash);
 
     // Packing for quad_prim.frag (quad_kind_rect):
     //   rect = (cx, cy, half_w, half_h)
-    //   aux0 = (corner_radius_px, inset_stroke_px, 0, 0)
-    //   aux1 = (cos_a, sin_a, 0, 0)
+    //   aux0 = (corner_radius_px, inset_stroke_px, dash_len, dash_gap)
+    //   aux1 = (cos_a, sin_a, dash_phase, 0)
     //   meta = (fill_rgba, stroke_rgba, render_quad_rect, 0)
     struct gpu_quad q = {
-        .rect = { (float) center.x, (float) center.y, (float) half.x, (float) half.y },
-        .aux0 = { r, stroke_px, 0.0f, 0.0f },
-        .aux1 = { cos_a, sin_a, 0.0f, 0.0f },
+        .rect = { cx, cy, hw, hh },
+        .aux0 = { r, stroke_px, dash[0], dash[1] },
+        .aux1 = { cos_a, sin_a, dash[2], 0.0f },
         .meta = { rgba_pack(opts.fill), rgba_pack(opts.stroke), render_quad_rect, 0u },
+    };
+    render_push_quad(layer, render_cmd_quad_prim, opts.blend, 0, &q);
+}
+
+// Emits a single-quad SDF transparency checkerboard with optional rounded
+// corners and inset border (zero scissor batch breaks).
+void render_checker(render_layer layer, struct rect dst, struct render_checker_opts opts)
+{
+    if (dst.w <= 0 || dst.h <= 0) return;
+
+    struct render_xform xf = {0};
+    if (!render_xform_init(opts.area, &xf)) return;
+
+    struct bbox box = render_xform_rect(&xf, dst);
+    struct pt center = bbox_center(box);
+    struct pt half = bbox_half(box);
+    float cx = (float) center.x, cy = (float) center.y;
+    float hw = (float) half.x, hh = (float) half.y;
+    if (!f64_all_finite(cx, cy) || !f32_is_pos(hw) || !f32_is_pos(hh)) return;
+
+    float r = f32_pos_or(opts.radius * (float) xf.s, 0.0f);
+    r = locus_min(r, locus_min(hw, hh));
+    float stroke_px = render_stroke_px(opts.stroke, opts.stroke_width, xf.s);
+    float cell_px = f32_pos_or((float) ((double) f32_pos_or(opts.cell, 8.0f) * xf.s), 1.0f);
+
+    // Packing for quad_prim.frag (quad_kind_checker):
+    //   rect = (cx, cy, half_w, half_h)
+    //   aux0 = (corner_radius_px, inset_stroke_px, cell_px, 0)
+    //   aux1 = (1, 0, 0, 0)
+    //   meta = (a_rgba, b_rgba, render_quad_checker, stroke_rgba)
+    struct gpu_quad q = {
+        .rect = { cx, cy, hw, hh },
+        .aux0 = { r, stroke_px, cell_px, 0.0f },
+        .aux1 = { 1.0f, 0.0f, 0.0f, 0.0f },
+        .meta = {
+            rgba_pack(opts.a), rgba_pack(opts.b),
+            render_quad_checker, stroke_px > 0.0f ? rgba_pack(opts.stroke) : 0u,
+        },
+    };
+    render_push_quad(layer, render_cmd_quad_prim, opts.blend, 0, &q);
+}
+
+// Emits a single-quad analytic SDF square grid (solid, dashed, dots, crosshair).
+// Reduces origin relative to quad center modulo step in double precision so
+// arbitrarily large world coordinates never drift in float32.
+void render_grid(render_layer layer, struct rect dst, struct render_grid_opts opts)
+{
+    if (dst.w <= 0 || dst.h <= 0 || opts.color.a == 0) return;
+    if (!pt_finite(opts.origin) || !f64_is_pos(opts.step)) return;
+
+    struct render_xform xf = {0};
+    if (!render_xform_init(opts.area, &xf)) return;
+
+    double step_px = opts.step * xf.s;
+    if (!f32_is_pos((float) step_px) || step_px < 1.0) return;
+
+    struct bbox box = render_xform_rect(&xf, dst);
+    struct pt center = bbox_center(box);
+    struct pt half = bbox_half(box);
+    struct pt orig = render_xform_pt(&xf, opts.origin);
+    float cx = (float) center.x, cy = (float) center.y;
+    float hw = (float) half.x, hh = (float) half.y;
+    if (!pt_finite(center) || !pt_finite(orig)) return;
+    if (!f64_all_finite(cx, cy) || !f32_is_pos(hw) || !f32_is_pos(hh)) return;
+
+    double ox = fmod(fmod(orig.x, step_px) - fmod(center.x, step_px), step_px);
+    double oy = fmod(fmod(orig.y, step_px) - fmod(center.y, step_px), step_px);
+    if (!f64_all_finite(ox, oy)) return;
+    if (ox < 0.0) ox += step_px;
+    if (oy < 0.0) oy += step_px;
+
+    float width_px = f32_pos_or(f32_pos_or(opts.width, 1.0f) * (float) xf.s, 0.0f);
+    if (width_px == 0.0f) return;
+
+    float mark = 0.0f;
+    if (opts.style == render_grid_dashed) {
+        mark = (isfinite(opts.mark) && opts.mark > 0.0f && opts.mark < 1.0f)
+            ? opts.mark : 0.6f;
+    }
+    else if (opts.style == render_grid_crosshair) {
+        float arm = f32_pos_or(opts.mark, 2.0f);
+        mark = locus_bound(arm * (float) xf.s, 0.5f, (float) (0.5 * step_px));
+    }
+
+    // Packing for quad_prim.frag (quad_kind_grid):
+    //   rect = (cx, cy, half_w, half_h)
+    //   aux0 = (origin_rel_x, origin_rel_y, step_px, half_w_px)
+    //   aux1 = (1, 0, mark_px_or_duty, 0)
+    //   meta = (color_rgba, 0, render_quad_grid, style)
+    struct gpu_quad q = {
+        .rect = { cx, cy, hw, hh },
+        .aux0 = { (float) ox, (float) oy, (float) step_px, width_px * 0.5f },
+        .aux1 = { 1.0f, 0.0f, mark, 0.0f },
+        .meta = { rgba_pack(opts.color), 0u, render_quad_grid, (uint32_t) opts.style },
     };
     render_push_quad(layer, render_cmd_quad_prim, opts.blend, 0, &q);
 }
@@ -98,17 +217,21 @@ void render_line(render_layer layer, struct line line, struct render_line_opts o
     float extent_x = half_len + (opts.cap == render_cap_butt ? 0.0f : half_w);
     struct pt dir = len > 0.0 ? pt_norm(d) : make_pt(1.0, 0.0);
     struct pt mid = pt_mid(a, b);
+    float mx = (float) mid.x, my = (float) mid.y;
+    if (!f64_all_finite(mx, my, half_len, extent_x)) return;
     struct rgba b_fg = rgba_is_nil(opts.b_fg) ? opts.a_fg : opts.b_fg;
+    float dash[3] = {0};
+    render_dash_px(opts.dash, xf.s, dash);
 
     // Packing for quad_prim.frag (quad_kind_line):
     //   rect = (mid_x, mid_y, extent_x, half_w)
-    //   aux0 = (half_len, half_w, 0, 0)
-    //   aux1 = (cos_a, sin_a, 0, 0)
+    //   aux0 = (half_len, half_w, dash_len, dash_gap)
+    //   aux1 = (cos_a, sin_a, dash_phase, 0)
     //   meta = (a_fg, b_fg, render_quad_line, enum render_cap)
     struct gpu_quad q = {
-        .rect = { (float) mid.x, (float) mid.y, extent_x, half_w },
-        .aux0 = { half_len, half_w, 0.0f, 0.0f },
-        .aux1 = { (float) dir.x, (float) dir.y, 0.0f, 0.0f },
+        .rect = { mx, my, extent_x, half_w },
+        .aux0 = { half_len, half_w, dash[0], dash[1] },
+        .aux1 = { (float) dir.x, (float) dir.y, dash[2], 0.0f },
         .meta = {
             rgba_pack(opts.a_fg), rgba_pack(b_fg),
             render_quad_line, (uint32_t) opts.cap,
@@ -118,7 +241,7 @@ void render_line(render_layer layer, struct line line, struct render_line_opts o
 }
 
 // Emits a single-quad SDF circle, hollow ring (inner_radius > 0), spotlight cone
-// (spread in (0, pi)), radial light falloff (falloff > 0), and/or inset stroke.
+// (spread in (0, pi)), optional dashed stroke/ring, and/or inset stroke.
 static void render_push_circle(
         render_layer layer,
         struct pt center,
@@ -140,13 +263,6 @@ static void render_push_circle(
         : 0.0f;
     // Spread >= pi covers the full circle; normalize to 0 to skip cone wedge math.
     float spread = (opts.spread > 0.0f && opts.spread < f32_pi) ? opts.spread : 0.0f;
-    float falloff = f32_pos_or(opts.falloff, 0.0f);
-    float halo_falloff = f32_pos_or(opts.halo_falloff, 0.0f);
-    float core_r = halo_falloff > 0.0f
-        ? f32_pos_or(opts.core_radius * (float) xf.s, 0.0f)
-        : 0.0f;
-    if (core_r >= outer_r) { core_r = 0.0f; halo_falloff = 0.0f; }
-    bool has_halo = core_r > 0.0f && halo_falloff > 0.0f;
 
     float cos_a = 1.0f, sin_a = 0.0f;
     render_angle(opts.angle, &cos_a, &sin_a);
@@ -154,21 +270,23 @@ static void render_push_circle(
     struct rgba edge = rgba_is_nil(opts.edge) ? opts.center : opts.edge;
     float stroke_px = render_stroke_px(opts.stroke, opts.stroke_width, xf.s);
     bool has_stroke = stroke_px > 0.0f;
+    float dash[3] = {0};
+    render_dash_px(opts.dash, xf.s, dash);
 
     // Packing for quad_prim.frag (quad_kind_circle):
     //   rect = (cx, cy, outer_r, outer_r)
-    //   aux0 = (inner_r, stroke_px, spread_rad, falloff)
-    //   aux1 = (cos_a, sin_a, core_r, halo_falloff)
+    //   aux0 = (inner_r, stroke_px, spread_rad, dash_len)
+    //   aux1 = (cos_a, sin_a, dash_gap, dash_phase)
     //   meta = (center_rgba, edge_rgba, render_quad_circle, stroke_rgba)
-    // Keeping stroke in meta[3] lets fill/gradient/falloff + stroke composite in
-    // one quad without double-blending AA edges or breaking render_blend_copy.
+    // Keeping stroke in meta[3] lets fill/gradient + dashed/solid stroke composite
+    // in one quad without double-blending AA edges or breaking render_blend_copy.
     struct gpu_quad q = {
         .rect = { (float) c.x, (float) c.y, outer_r, outer_r },
-        .aux0 = { inner_r, stroke_px, spread, falloff },
-        .aux1 = { cos_a, sin_a, core_r, halo_falloff },
+        .aux0 = { inner_r, stroke_px, spread, dash[0] },
+        .aux1 = { cos_a, sin_a, dash[1], dash[2] },
         .meta = {
             rgba_pack(opts.center),
-            rgba_pack((falloff > 0.0f && !has_halo) ? rgba_nil() : edge),
+            rgba_pack(edge),
             render_quad_circle,
             has_stroke ? rgba_pack(opts.stroke) : 0u,
         },

@@ -290,11 +290,42 @@ static bool panels_assets_default_wide(enum asset_kind kind)
     return kind == asset_kind_path || kind == asset_kind_wall;
 }
 
+static bool panels_assets_kind_allowed(uint32_t mask, enum asset_kind kind)
+{
+    if (!mask) return true;
+    if (kind == asset_kind_nil) return (mask & (mask - 1U)) != 0U;
+    return (mask & asset_kind_bit(kind)) != 0U;
+}
+
+static enum asset_kind panels_assets_first_allowed_kind(uint32_t mask, enum asset_kind fallback)
+{
+    if (panels_assets_kind_allowed(mask, fallback)) return fallback;
+    for (enum asset_kind k = asset_kind_nil + 1; k < asset_kind_len; ++k) {
+        if (mask & asset_kind_bit(k)) return k;
+    }
+    return asset_kind_nil;
+}
+
+static bool panels_assets_sync_allowed_kinds(struct panels_assets *ax)
+{
+    uint32_t mask = session_assets_allowed_kinds();
+    enum asset_kind next_kind = ax->query_opts.kind;
+    if (!panels_assets_kind_allowed(mask, next_kind))
+        next_kind = panels_assets_first_allowed_kind(mask, ax->loaded.default_kind);
+
+    bool changed = (ax->query_opts.kind_mask != mask) || (ax->query_opts.kind != next_kind);
+    ax->query_opts.kind_mask = mask;
+    ax->query_opts.kind = next_kind;
+    return changed;
+}
+
 static void panels_assets_sync_filter_widgets(struct panels_assets *ax)
 {
+    uint32_t mask = ax->query_opts.kind_mask;
     for (size_t i = 0; i < array_len(ax->ui.kinds); ++i) {
-        ui_button_set_checked(
-                &ax->ui.kinds[i], panels_assets_kind_btns[i].kind == ax->query_opts.kind);
+        enum asset_kind k = panels_assets_kind_btns[i].kind;
+        ui_widget_disabled(&ax->ui.kinds[i], !panels_assets_kind_allowed(mask, k));
+        ui_button_set_checked(&ax->ui.kinds[i], k == ax->query_opts.kind);
     }
     ui_button_set_checked(&ax->ui.fav_only, ax->query_opts.favorites_only);
     ui_button_set_checked(&ax->ui.color_only, ax->query_opts.colorable_only);

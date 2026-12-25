@@ -81,30 +81,34 @@ When asked to run a time-boxed AFL++ fuzz-fix loop (for example, 1–2 hours, op
 
 1. **Pre-flight**:
    - Check `cat /proc/sys/kernel/core_pattern` (`core`), core count (`nproc`), and `make fuzz-list`.
-   - Check whether `build/afl/out/<case>/default/crashes/` has stale crash files from prior sessions (archive or clear them once fixed so new crashes in the current run are unambiguous).
-   - Build all instrumented targets once upfront (`make afl-build` or `make TEST="<mods>" afl-build`).
+   - Check whether `build/afl/out/<case>/default/crashes/` (or `build/oracle-fuzz/failures/`, when lighting is in scope) has stale failure files from prior sessions (archive or clear them once fixed so new findings in the current run are unambiguous).
+   - Build all instrumented targets once upfront (`make afl-build` or `make TEST="<mods>" afl-build`), plus `make build/test/engine` if the deep lighting oracle is selected.
 2. **Select targets & core pinning**:
    - Prioritize cases exercising recently changed code (e.g., `ui`, `chrome`, `engine`, plus touched `utils`/`geom` cases), expanding to additional cases if spare cores are available.
-   - Pin each campaign to a distinct CPU core via `-b <cpu>`, keeping a few cores free for the OS/desktop and avoiding startup contention when fuzzing `chrome_fuzz` (e.g., at most `nproc - 4` workers).
+   - **Conditional deep lighting oracle (`make oracle-deep-loop`)**: Because `light_oracle_deep_fuzz` runs zoomed `192×192` GPU shaders against the multi-threaded 3D CPU raytracer on hardware EGL (where AFL++ `llvmpipe` does not cover GLSL shader paths), include it alongside AFL++ **only when recent changes can affect the lighting engine** (e.g., `res/shaders/light*.{vert,frag}`, `src/engine/light*.{h,c}`, `src/engine/render*.{h,c}`, `src/editor/render_light.c`, `src/map/{wall,area,portal,light}*.{h,c}`, or `test/engine/light_oracle*.c`). Skip it when lighting is untouched.
+   - Pin each AFL++ campaign to a distinct CPU core via `-b <cpu>`, keeping a few cores free for the OS/desktop and avoiding startup contention when fuzzing `chrome_fuzz` (e.g., at most `nproc - 4` workers). When `make oracle-deep-loop` is also running in parallel, cap its worker threads via `ORACLE_THREADS=4` (or `2` on smaller CPUs) and keep `afl_workers + ORACLE_THREADS <= nproc - 2` so CPU raytracing does not starve pinned AFL++ cores:
+     ```sh
+     make oracle-deep-loop ORACLE_DURATION=600 ORACLE_THREADS=4 ORACLE_ARGS="--clear"
+     ```
    - For slow harnesses (`chrome_fuzz`, `render_fuzz`, `script_fuzz`) when spare cores exist, optionally pair a primary (`-M default`) with secondary workers (`-S s1`, `-S s2`, ...) under the same output dir.
 3. **Escalating multi-round schedule**:
    - Reserve the last ~10–15 minutes of the total wall-clock budget for final triage, cleanup, and verification.
-   - **Round 1 (quick triage blitz)**: Run ~10–15 min (`-V 600`–`900`) when code has just changed to surface shallow crashes quickly, or ~25–30 min (`-V 1500`–`1800`) if the suite is already clean.
-   - **Round 2+ (deepening)**: Resume with `AFL_AUTORESUME=1` so corpus and coverage carry over, stepping up to ~30–50 min rounds (`-V 1800`–`3000`) until the remaining budget is consumed.
+   - **Round 1 (quick triage blitz)**: Run ~10–15 min (`-V 600`–`900`, matching `ORACLE_DURATION=600`–`900`) when code has just changed to surface shallow crashes quickly, or ~25–30 min (`-V 1500`–`1800`) if the suite is already clean.
+   - **Round 2+ (deepening)**: Resume AFL++ with `AFL_AUTORESUME=1` so corpus and coverage carry over, stepping up to ~30–50 min rounds (`-V 1800`–`3000`, matching `ORACLE_DURATION`) until the remaining budget is consumed.
    - Launch all campaigns in a round in parallel with `AFL_NO_UI=1`, `WaitMsBeforeAsync: 500`, and `NotificationTimeoutSeconds` set slightly above `-V` (e.g., `-V + 300`), and wait reactively for completion notifications (never poll or `sleep`).
 4. **Between-round triage, fix, and rebuild**:
-   - Wait until **all** running `afl-fuzz` processes in the round have exited before rebuilding any binary.
-   - Collect stats from `build/afl/out/<case>/default/fuzzer_stats` and inspect `crashes/` and `hangs/` on every target (check actual files on disk, not just cumulative `saved_crashes` under `AFL_AUTORESUME=1`).
-   - If crashes or hangs are found:
-     1. Replay under `san-<mod>` (and `valgrind-<mod>` if needed) with `TEST_ARGS="-x <case> --input <file>"`.
+   - Wait until **all** running `afl-fuzz` and `oracle-fuzz.py` processes in the round have exited before rebuilding any binary.
+   - Collect stats from `build/afl/out/<case>/default/fuzzer_stats` (and `build/oracle-fuzz/stats.txt` when active) and inspect `crashes/`, `hangs/`, and `build/oracle-fuzz/failures/` on every target (check actual files on disk, not just cumulative `saved_crashes` under `AFL_AUTORESUME=1`).
+   - If crashes, hangs, or deep-oracle failures are found:
+     1. Replay AFL++ inputs under `san-<mod>` (and `valgrind-<mod>` if needed) with `TEST_ARGS="-x <case> --input <file>"`. For deep-oracle findings, inspect the archived `build/oracle-fuzz/failures/fail_*.png` triptych via `read_file` and replay the exact `repro:` command from the companion `.log` (also test under `san-engine`).
      2. Deduplicate and fix every root cause (keep fixes clean and minimal).
      3. Add a deterministic regression test (or corpus seed under `test/corpus/<case>/`) for each bug.
-     4. Verify fixes on the affected module(s) (`make TEST="<mods>" test san valgrind fuzz-san`), then remove fixed crash files from `build/afl/out/<case>/default/crashes/` and rebuild the affected `afl-build` targets before starting the next round.
-   - If a round is 100% clean, skip the rebuild and immediately launch the next `AFL_AUTORESUME=1` round for the remaining budget.
+     4. Verify fixes on the affected module(s) (`make TEST="<mods>" test san valgrind fuzz-san`, plus `make oracle-deep` if lighting changed), then remove fixed crash files from `build/afl/out/<case>/default/crashes/` and `build/oracle-fuzz/failures/` and rebuild the affected `afl-build` / `build/test/engine` targets before starting the next round.
+   - If a round is 100% clean, skip the rebuild and immediately launch the next `AFL_AUTORESUME=1` round (and next `oracle-deep-loop` round if lighting is in scope) for the remaining budget.
 5. **Final gate & summary**:
    - Remove stray core dumps (`rm -f core core.* vgcore.*`).
-   - If any code was modified during the campaign, run `make check && make fuzz-san` (scoped to `TEST="<mods>"` if fixes were localized to a single module, or full `make check` if cross-cutting).
-   - Report a concise table of per-case stats (`execs_done`, `execs_per_sec`, `corpus_count`, `bitmap_cvg`, `crashes`, `hangs`) plus all bugs fixed and regression tests added.
+   - If any code was modified during the campaign, run `make check && make fuzz-san` (scoped to `TEST="<mods>"` if fixes were localized to a single module, or full `make check` if cross-cutting), plus `make oracle-deep` if lighting was touched.
+   - Report a concise table of per-case stats (`execs_done`, `execs_per_sec`, `corpus_count`, `bitmap_cvg`, `crashes`, `hangs`; plus `scenes_done`, `scenes_per_sec`, `failures` for `oracle-deep-loop` when run) plus all bugs fixed and regression tests added.
 
 ## Cleanup & Verification
 

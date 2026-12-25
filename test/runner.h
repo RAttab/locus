@@ -37,6 +37,7 @@ struct test_suite
     const char *name;
     const struct test_case *cases;
     size_t len;
+    bool opt_in; // Skipped unless explicitly selected via -s / -k / -x / pattern
 };
 
 #define test_suite(suite_name)                      \
@@ -44,6 +45,14 @@ struct test_suite
         .name = #suite_name,                        \
         .cases = (suite_name##_tests),              \
         .len = array_len(suite_name##_tests),       \
+    }
+
+#define test_opt_in_suite(suite_name)               \
+    {                                               \
+        .name = #suite_name,                        \
+        .cases = (suite_name##_tests),              \
+        .len = array_len(suite_name##_tests),       \
+        .opt_in = true,                             \
     }
 
 int test_main(

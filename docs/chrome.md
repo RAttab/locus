@@ -120,43 +120,56 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
     badge (`[1]`–`[9]`, `[0]`), shadow height readout (`1.0`, `∞`, omitted when
     `0.0`), visibility eye, lock toggle, and print/export toggle.
 - **Select (`V`) — Selection Filters & `Items | Inspector` tabs**:
-  - **Collapsible Selection Filters (top)**: `Filters` section with 7 kind icon
-    toggles (`Path`, `Wall`, `Portal`, `Area`, `Object`, `Group`, `Text`, with
-    `Alt+Click` to solo), `Reset` button, and `Layer` scope dropdown governing
-    both canvas picking/marquee and the `Items` tree.
+  - **Collapsible Selection Filters (top)**: `Filters` section with 8 kind icon
+    toggles (`Path`, `Wall`, `Portal`, `Area`, `Object`, `Group`, `Text`, `Light`,
+    with `Alt+Click` to solo), `Reset` button, and `Layer` scope dropdown
+    governing both canvas picking/marquee and the `Items` tree.
   - **`Items` tab**: Searchable `Areas` top group (Area → Extrusions → nested
-    hosted Portals) and `Groups` top group (hierarchical Group → nested
-    Group/members with compact layer tags) plus Layer → Entity (+ nested hosted
-    Portal) `ui_tree` with `16×16` asset thumbnails, kind badges,
-    `Ctrl`/`Shift` multi-select, double-click to inspect & center, and clicking
-    a Layer/`Areas`/`Groups` header row to bulk-select matching unlocked items.
+    hosted Portals), `Groups` top group (hierarchical Group → nested
+    Group/members with compact layer tags), and `Lights` top group plus Layer
+    → Entity (+ nested hosted Portal) `ui_tree` with `16×16` asset thumbnails,
+    kind badges, `Ctrl`/`Shift` multi-select, double-click to inspect & center,
+    and clicking a Layer/`Areas`/`Groups`/`Lights` header row to bulk-select
+    matching unlocked items.
   - **`Inspector` tab**: Shared header strip (summary, Layer move, Z-order
     `Order` icon row `stack_{back,backward,forward,front}`, Delete, clickable
-    kind chips on mixed selection), `Group` inspector (`Name`, member summary, `Ungroup`, and
-    `Save as Prefab...` modal), plus zero-duplication reuse of the matching
-    tool's controls (`Area`, `Path`, `Wall`, `Portal`, `Object`, `Text`,
-    including warm-amber live audition asset swapping) for single and
+    kind chips on mixed selection; `Layer` and `Order` hide for Lights), `Group`
+    inspector (`Name`, member summary, `Ungroup`, and `Save as Prefab...` modal),
+    plus zero-duplication reuse of the matching tool's controls (`Area`, `Path`,
+    `Wall`, `Portal`, `Object`, `Text`, and standalone `Light` `Sources` without
+    tabs, including warm-amber live audition asset swapping) for single and
     homogeneous multi-selects.
 
 ### Lighting Drawer (`L`) & On-Canvas Light Gizmo
 
 - **Drawer tabs/sections**:
-  1. **Sources**: Point vs. Cone selector, Height `z`, Radius, Core Radius,
-     Intensity, Softness (`source_radius`), Tint, Cone Angle/Spread, and light
-     cookie asset picker.
-  2. **Ambiance**: Outdoor & Indoor ambient (enabled, tint, brightness),
-     Sun/Moon (enabled, azimuth, elevation, intensity, softness/falloff, tint),
-     Shadows (soft/hard), Contact AO.
+  1. **Sources**: Point vs. Cone selector, Enabled toggle, Falloff (`Smooth`,
+     `Tabletop`, `Sharp`), per-light `Bands` (`Default`/`Off`/`2–6 Bands`),
+     Height `z`, Radius, Core Radius, Intensity, Softness (`source_radius`),
+     Color (plus conditional Rim color when `core > 0`), Angle (`Cone` or
+     cookie), Cone Spread / Edge Soft, and light cookie asset picker.
+  2. **Ambiance**: Built-in (`Dawn`/`Day`/`Dusk`/`Night`/`Dungeon`) and user
+     presets (inline `Save` + `Manage…` opening `Preferences -> Lighting Presets`)
+     above five collapsible sections (`Outdoor Ambient`, `Indoor Ambient`,
+     `Sun / Moon`, `Shadows & AO`, and `Tone & Style`, collapsed by default):
+     Outdoor & Indoor ambient (enabled, tint, brightness), Sun/Moon (enabled,
+     tint, intensity, `Indoor` roof pass-through multiplier, azimuth, elevation,
+     softness), Shadows & AO (`Walls` `Hard Walls`, `Objects` `Object Shadows`,
+     `Obj Edges` `Smooth` / `Soft Penumbra`, `Lightmap` `Denoise`, Contact AO),
+     and `Tone & Style` (`Exposure`, `Highlights`, `Shadow Desat`,
+     `Shadow Floor`, `Style Bands`, `Band Scope` `All`/`Indoors`/`Local Lights`,
+     `Band Soft`).
   3. **Layer Heights**: Compact list of every layer in the active level with an
-     inline height slider so all shadow-casting height classes can be tuned live
-     alongside lights and sun.
+     inline height slider and `∞` toggle so all shadow-casting height classes
+     can be tuned live alongside lights and sun.
 - **On-canvas gizmo** (selected light in `L` or `V`):
   - **Ground crosshair (`⊕`)**: Drag to move `(x, y)` with live shadow updates.
   - **Outer dashed ring**: Drag to resize `Radius` (inner subtle ring previews
-    `Core Radius`; cone lights add two aim/spread handles on the ring).
+    `Core Radius`; cone lights add aim and spread handles on the ring).
   - **Vertical elevation stem & bulb (`⊙` + `z: 1.80` badge)**: Rises vertically
     from `⊕` in proportion to world height `z`. Drag `⊙` up/down (or scroll
-    `Wheel` / `Shift+Wheel`) to adjust height live without any floating popover
+    `Shift+Wheel` / `Shift+Alt+Wheel`, `Alt+Wheel` for Radius, leaving bare
+    `Wheel` free to zoom) to adjust height live without any floating popover
     obscuring cast shadows.
 
 ### History Drawer (`H`)
@@ -218,13 +231,13 @@ surface in the `?` Shortcuts modal, and are user-remappable in
 | :--- | :--- | :--- |
 | `Space+Left-Drag` or `Right-Drag` (`> 4px`) | Canvas (all tools) | Pan viewport. (Short right-click `≤ 4px` cancels active draw or opens context menu.) |
 | `Ctrl+Wheel`, `+` / `-`, `Ctrl+0` | Canvas (all tools) | Zoom to cursor / step zoom / fit map to viewport. |
-| `Wheel` (bare) | `Select`, `Area`, `Wall`, `Path`, `Text` | Zoom to cursor. |
+| `Wheel` (bare) | `Select`, `Area`, `Wall`, `Path`, `Text`, `Light` | Zoom to cursor. |
 | `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Portal` | Freestanding: rotate `±15°` / fine rotate `±1°` / adjust scale (`±0.1`). Wall-snapped: flip orientation / adjust scale. (`F` flips, `C` toggles Cut Wall, `S` toggles Snap to Walls, idle `Esc` returns to Select.) |
 | `;` / `G` / `Shift+L` / `U` / `Shift+C` / `Shift+H` | Canvas (all tools) | Toggle status-bar options: Grid Snap, Grid, Lighting, Ruler, Cursor Coords, Highlight Selection / Active Layer. |
 | `C` / `S` / `F` / `E` | `Path`, `Wall` | Toggle `Closed` (`C`), `Auto-Smooth` (`S`); on `Wall` also `Flip` (`F`) and `End Caps` (`E`). |
 | `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Object` | Coarse rotate (`15°`) / Fine rotate (`1°`) / Scale. |
 | `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Brush` | Radius / Softness / Strength. |
-| `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Light` | Height (`0.25g`) / Fine height (`0.05g`) / Radius. |
+| `Shift+Wheel` / `Shift+Alt+Wheel` / `Alt+Wheel` | `Light` & `Select` (single light) | Height (`±0.25g`) / Fine height (`±0.05g`) / Radius (`±0.5g`) (`Wheel` zooms). |
 | `Alt+1`..`Alt+9`, `Alt+0` | Global | Switch active Layer by shortcut slot. |
 | `R` / `E` / `C` / `F` | `Area` | Switch shape mode: `Rect` / `Ellipse` / `Curve` / `Freehand` (`S` toggles Auto-Smooth). |
 | `1` / `2` / `3` / `4` | `Area` | Switch boolean mode: `New` / `Union` / `Subtract` / `Intersect`. |

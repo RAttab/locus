@@ -9,17 +9,25 @@
 //
 // Field packing by quad kind (meta.z):
 //   0 = tex / font (unpadded; aux0 = [uv] bounds)
-//   1 = rect       (aux0 = [px] radius, [px] stroke_px, 0, 0)
-//   2 = line       (aux0 = [px] half_len, [px] half_w, 0, 0; meta.w = cap enum)
-//   3 = circle     (aux0 = [px] inner_r, [px] stroke_px, [rad] spread, falloff;
-//                   aux1.zw = [px] core_r, halo_falloff; meta.w = stroke RGBA8)
+//   1 = rect       (aux0 = [px] radius, stroke_px, dash_len, dash_gap;
+//                   aux1.z = [px] dash_phase)
+//   2 = line       (aux0 = [px] half_len, half_w, dash_len, dash_gap;
+//                   aux1.z = [px] dash_phase; meta.w = cap enum)
+//   3 = circle     (aux0 = [px] inner_r, stroke_px, [rad] spread, [px] dash_len;
+//                   aux1.zw = [px] dash_gap, dash_phase; meta.w = stroke RGBA8)
 //   4 = ellipse    (rect.zw = [px] (rx, ry);
 //                   aux0 = [px] inner_rx, inner_ry, stroke_px, 0;
 //                   meta.w = stroke RGBA8)
+//   5 = checker    (aux0 = [px] radius, stroke_px, cell_px, 0;
+//                   meta.w = stroke RGBA8)
+//   6 = grid       (aux0 = [px] origin_rel.xy, step_px, half_w_px;
+//                   aux1.z = mark_px_or_duty; meta.w = grid_style enum)
 //
 // Common fields:
 //   rect = (cx [px], cy [px], half_w [px], half_h [px])
-//   aux1 = (cos_a, sin_a, font_sdf_mode|core_r, font_halo_norm|halo_falloff)
+//   aux1 = (cos_a, sin_a, kind-specific z, kind-specific w):
+//          font=(font_sdf_mode, font_halo_norm), rect/line=(dash_phase, 0),
+//          circle=(dash_gap, dash_phase), grid=(mark_px_or_duty, 0)
 //   meta = (rgba0_packed, rgba1_packed, kind, flags_or_rgba2)
 struct gpu_quad
 {
@@ -42,7 +50,7 @@ out vec4 v_col0;         // [linear premul] unpacked meta.x color
 out vec4 v_col1;         // [linear premul] unpacked meta.y color
 flat out vec4 v_rect;    // [px] (cx, cy, half_w, half_h)
 flat out vec4 v_aux0;    // kind-specific (see header)
-flat out vec4 v_aux1;    // (cos_a, sin_a, font_sdf_mode, font_halo_norm)
+flat out vec4 v_aux1;    // (cos_a, sin_a, kind-specific; see header)
 flat out uvec4 v_meta;   // (rgba0, rgba1, kind, flags_or_rgba2)
 
 // Must match enum render_quad_kind in render_prim.c.

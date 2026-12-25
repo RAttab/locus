@@ -24,7 +24,7 @@ static struct map_area_scatter_op map_area_scatter_op_default(void)
         .density = 0.5,
         .spread = 0.85,
         .scale = { .min = 0.85, .max = 1.15 },
-        .rot = { .min = 0.0, .max = 2.0 * M_PI },
+        .rot = { .min = -M_PI, .max = M_PI },
         .contain = true,
         .tint = rgba_white(),
     };

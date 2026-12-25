@@ -364,9 +364,41 @@ static void t_editor_object_tool_workflow(void)
     session_undo();
     expect_eq(map_object_get_c(m, insp_id)->flip.x, orig_fx);
 
-    // 8. Locked / hidden active layer warns and skips stamp; Esc returns to Select when idle.
+    // 8. Variation symmetric [-180, 180] rotation & drag-scale clamping to [Scale Min, Scale Max].
     chrome_workspace_set_tool(session_tool_object, true);
+    session_set_selected_asset(id_crate);
     engine_step();
+    engine_step();
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "object.mode_variation", ev_mods_nil);
+    require(expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("object.var_scale_min")))));
+    tools_test_set_slider(test_loc_here(), chrome_view_tool, "object.var_scale_min", "1.0");
+    tools_test_set_slider(test_loc_here(), chrome_view_tool, "object.var_scale_max", "1.0");
+    tools_test_set_slider(test_loc_here(), chrome_view_tool, "object.var_rot_min", "-15");
+    tools_test_set_slider(test_loc_here(), chrome_view_tool, "object.var_rot_max", "15");
+    double max_rad = 15.0 * (M_PI / 180.0) + 1e-6;
+    bool seen_neg = false, seen_pos = false;
+    for (int i = 0; i < 16; ++i) {
+        size_t before = lvl->objects.len;
+        tools_test_click_pos(editor_world_to_screen(make_pt(4.0 + 0.15 * i, 8.0)), ev_mods_nil, 1);
+        require(expect_eq(lvl->objects.len, before + 1U));
+        const struct map_object *o = &lvl->objects.v[lvl->objects.len - 1U];
+        expect_near(o->scale, 1.0, 1e-6);
+        double ang = (o->angle > M_PI) ? (o->angle - 2.0 * M_PI) : o->angle;
+        expect_ge(ang, -max_rad);
+        expect_le(ang, max_rad);
+        if (ang < -1e-4) seen_neg = true;
+        if (ang > 1e-4) seen_pos = true;
+    }
+    expect(seen_neg && seen_pos);
+
+    // Dragging in Variation mode with Scale locked to [1.0, 1.0] keeps scale == 1.0 (not 0.27).
+    size_t before_drag = lvl->objects.len;
+    struct pos dp0 = editor_world_to_screen(make_pt(7.0, 8.0));
+    editor_drag_at(ev_button_left, dp0, make_pos(dp0.x + 18, dp0.y + 4), ev_mods_nil);
+    require(expect_eq(lvl->objects.len, before_drag + 1U));
+    expect_near(lvl->objects.v[lvl->objects.len - 1U].scale, 1.0, 1e-6);
+
+    // 9. Locked / hidden active layer warns and skips stamp; Esc returns to Select when idle.
     size_t obj_pre_lock = lvl->objects.len;
     expect(session_set_layer_locked(lvl->active_layer, true));
     test_stderr_clear();

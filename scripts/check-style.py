@@ -1,27 +1,38 @@
 #!/usr/bin/env python3
-"""check-style.py — Mechanical C23 style checker for Locus (docs/style.md).
+"""check-style.py — Mechanical C23 & GLSL 450 style checker for Locus (docs/style.md).
 
 Usage:
     python3 scripts/check-style.py [OPTIONS] [PATHS...]
 
-Hard rules (--hard):
-  tabs              no tab characters in C files
-  banner            4-line file header with filename + FreeBSD comment
-  pragma_once       #pragma once in headers (never #ifndef guards)
-  unity_include     no #include inside src/<mod>/*.{h,c}
-  no_raw_compiler   no __attribute__, __builtin_*, or non-once #pragma outside common.h/bits.h
-  no_null           no NULL token (use nullptr)
-  fixed_enum        named enums declare ': <type>'; no anonymous enum constants
-  no_unbounded_api  no strlen/strcpy/strcat/sprintf/malloc/calloc/realloc/free or arr(bool)
-  no_ifdef_in_func  no #ifdef/#ifndef/#if inside function/block bodies
-  snake_case        struct/enum names in snake_case
-  no_chrome_rgb     no hardcoded numeric make_rgba(...) in src/{chrome,panels,editor}/
-  editor_style      canvas renderers in src/editor/ use editor_st (no raw ui_st/tier/static rgba_alpha)
+Hard C rules (--hard):
+  tabs               no tab characters in C or GLSL files
+  banner             4-line file header with filename + FreeBSD comment
+  pragma_once        #pragma once in headers (never #ifndef guards)
+  unity_include      no #include inside src/<mod>/*.{h,c}
+  no_raw_compiler    no __attribute__, __builtin_*, or non-once #pragma outside common.h/bits.h
+  no_null            no NULL token (use nullptr)
+  fixed_enum         named enums declare ': <type>'; no anonymous enum constants
+  no_unbounded_api   no strlen/strcpy/strcat/sprintf/malloc/calloc/realloc/free or arr(bool)
+  no_subsystem_close no process-wide singleton *_close() calls outside owning lifecycle files
+  no_ifdef_in_func   no #ifdef/#ifndef/#if inside function/block bodies
+  snake_case         struct/enum names in snake_case
+  no_chrome_rgb      no hardcoded numeric make_rgba(...) in src/{chrome,panels,editor}/
+  editor_style       canvas renderers in src/editor/ use editor_st (no raw ui_st/tier/static rgba_alpha)
 
-Structural rules (default / --changed):
-  struct_grouping   flat prefixed/suffixed fields that belong in nested anonymous structs
-  out_params        *out* params must be last; < 3 separate *out* params
-  header_size       non-X-macro header exceeds 400 lines (split by subsystem)
+Hard GLSL rules (--hard, res/shaders/*.{vert,frag,comp}):
+  glsl_version        shader begins with '#version 450 core'
+  glsl_naming         vs_*/v_*/u_*/fs_* interface prefixes and snake_case structs/consts
+  glsl_no_define      no #define in GLSL (use typed const uint/int/float)
+  glsl_no_magic_abi   no non-zero decimal uint literals in ==/!=/&/case (use named const uint)
+  glsl_interface_docs inline // unit/role comment on every uniform/in/out declaration
+  glsl_smoothstep     no reversed smoothstep(e0, e1, x) bounds (e0 >= e1, a+b/a-b, hi/lo)
+  glsl_nan_bounds     no NaN-unsafe float any(lessThan/greaterThan(..., vecN(...))) bounds
+  glsl_atan2          no unguarded 2-arg atan(y, x) (guard inline or annotate '// style: ignore')
+
+Structural C rules (default / --changed):
+  struct_grouping    flat prefixed/suffixed fields that belong in nested anonymous structs
+  out_params         *out* params must be last; < 3 separate *out* params
+  header_size        non-X-macro header exceeds 400 lines (split by subsystem)
 
 Opt-out comments:
   // style: flat         allow flat fields inside a struct scope
@@ -46,12 +57,21 @@ from pathlib import Path
 TEXT_RULES = frozenset({"tabs", "banner", "pragma_once"})
 TOKEN_RULES = frozenset({
     "unity_include", "no_raw_compiler", "no_null", "fixed_enum",
-    "no_unbounded_api", "no_ifdef_in_func", "snake_case", "no_chrome_rgb",
-    "editor_style",
+    "no_unbounded_api", "no_subsystem_close", "no_ifdef_in_func", "snake_case",
+    "no_chrome_rgb", "editor_style",
 })
-HARD_RULES = TEXT_RULES | TOKEN_RULES
+GLSL_RULES = frozenset({
+    "glsl_version", "glsl_naming", "glsl_no_define", "glsl_no_magic_abi",
+    "glsl_interface_docs", "glsl_smoothstep", "glsl_nan_bounds", "glsl_atan2",
+})
+HARD_RULES = TEXT_RULES | TOKEN_RULES | GLSL_RULES
 STRUCTURAL_RULES = frozenset({"struct_grouping", "out_params", "header_size"})
 ALL_RULES = HARD_RULES | STRUCTURAL_RULES
+
+# Supported C/header and GLSL shader file extensions scanned by collect_files().
+C_EXTS = (".h", ".c")
+GLSL_EXTS = (".vert", ".frag", ".comp")
+CHECKED_EXTS = C_EXTS + GLSL_EXTS
 
 # Third-party trees and generated tables excluded entirely by should_skip().
 SKIP_DIRS = ("src/engine/glad/",)
@@ -113,6 +133,50 @@ C_KEYWORDS = frozenset("""
 
 # Raw libc string and heap calls disallowed outside UNBOUNDED_API_ALLOW (no_unbounded_api).
 UNBOUNDED_FUNCS = frozenset("strlen strcpy strcat sprintf malloc calloc realloc free".split())
+
+# Process-wide singleton *_close() teardowns permitted only in their owning
+# lifecycle files (no_subsystem_close); maps function -> (allowed files, hint).
+SUBSYSTEM_CLOSE_ALLOW: dict[str, tuple[frozenset[str], str]] = {
+    "ui_color_close": (
+        frozenset({"src/ui/ui.c", "src/ui/ui_color_pop.c"}),
+        "use ui_color_close_popup() to close an open picker; ui_color_close() destroys the global singleton",
+    ),
+    "ui_clipboard_close": (frozenset({"src/ui/ui.c", "src/ui/ui_clipboard.c"}), "subsystem teardown"),
+    "ui_focus_close": (frozenset({"src/ui/ui.c", "src/ui/ui_focus.c"}), "subsystem teardown"),
+    "ui_overlay_close": (frozenset({"src/ui/ui.c", "src/ui/ui_overlay.c"}), "subsystem teardown"),
+    "ui_tooltip_close": (frozenset({"src/ui/ui.c", "src/ui/ui_tooltip.c"}), "subsystem teardown"),
+    "ui_close": (frozenset({"src/ui/ui.c", "src/chrome/chrome.c"}), "subsystem teardown"),
+    "session_close": (frozenset({"src/session/session.c", "src/chrome/chrome.c"}), "subsystem teardown"),
+    "chrome_close": (frozenset({"src/chrome/chrome.c", "src/locus.c"}), "subsystem teardown"),
+    "engine_close": (frozenset({"src/engine/engine.c", "src/locus/main.c"}), "subsystem teardown"),
+}
+
+# GLSL qualifier prefixes allowed before top-level in/out/uniform interface vars.
+GLSL_QUALIFIERS = frozenset({
+    "flat", "noperspective", "smooth", "centroid", "sample",
+    "highp", "mediump", "lowp", "readonly", "writeonly", "coherent",
+})
+
+# Matches non-zero decimal unsigned literals (e.g. '1u', '4u') for glsl_no_magic_abi.
+GLSL_DEC_NONZERO_UINT_RE = re.compile(r"^[1-9][0-9]*[uU]$")
+# Matches any decimal unsigned literal (e.g. '0u', '3u') in GLSL switch cases.
+GLSL_DEC_UINT_RE = re.compile(r"^[0-9]+[uU]$")
+# Matches identifier names suggesting an upper or lower smoothstep bound (glsl_smoothstep).
+GLSL_HI_NAME_RE = re.compile(r"(?:^|_)(?:hi|max|end|top)$")
+GLSL_LO_NAME_RE = re.compile(r"(?:^|_)(?:lo|min|start|bot|fade0|0)$")
+# Matches NaN-unsafe float UV range checks using vec2/vec3/vec4 (glsl_nan_bounds).
+GLSL_NAN_BOUNDS_RE = re.compile(
+    r"""
+    any\s*\(\s*lessThan(?:Equal)?\s*\([^;]*\bvec[234]\s*\(        # lower-bound float vector check
+    [^;\n]*\|\|[^;\n]*
+    any\s*\(\s*greaterThan(?:Equal)?\s*\([^;]*\bvec[234]\s*\(     # paired with upper-bound float vector check
+    |
+    any\s*\(\s*greaterThan(?:Equal)?\s*\([^;]*\bvec[234]\s*\(     # upper-bound float vector check
+    [^;\n]*\|\|[^;\n]*
+    any\s*\(\s*lessThan(?:Equal)?\s*\([^;]*\bvec[234]\s*\(        # paired with lower-bound float vector check
+    """,
+    re.VERBOSE,
+)
 
 # Parameter names allowed immediately after a mutable *out* buffer (out_params).
 TRAILING_OUT_COMPANIONS = frozenset({"cap", "len", "max", "size", "out_cap", "out_len", "..."})
@@ -220,16 +284,17 @@ def should_skip(rel: str) -> bool:
 
 
 def collect_files(paths: list[str]) -> list[str]:
-    """Expand CLI file/directory arguments into sorted, deduplicated C/header paths."""
+    """Expand CLI file/directory arguments into sorted, deduplicated C/GLSL paths."""
     seen: set[str] = set()
     out: list[str] = []
 
     def add(rel: str) -> None:
-        if rel.endswith((".h", ".c")) and not should_skip(rel) and rel not in seen:
+        if rel.endswith(CHECKED_EXTS) and not should_skip(rel) and rel not in seen:
             seen.add(rel)
             out.append(rel)
 
-    for p in paths or ["src"]:
+    default_paths = [p for p in ("src", "res/shaders") if Path(p).exists()]
+    for p in paths or default_paths:
         path = Path(p)
         if path.is_file():
             add(norm_rel(path))
@@ -243,11 +308,11 @@ def collect_files(paths: list[str]) -> list[str]:
 
 
 def collect_changed_files(base: str) -> list[str]:
-    """Return modified and untracked src/**/*.{h,c} files relative to `base`."""
+    """Return modified and untracked src/**/*.{h,c} and res/shaders/* files vs `base`."""
     files: set[str] = set()
     cmds = (
-        ["git", "diff", "--name-only", "--diff-filter=ACMR", base, "--", "src"],
-        ["git", "ls-files", "--others", "--exclude-standard", "--", "src"],
+        ["git", "diff", "--name-only", "--diff-filter=ACMR", base, "--", "src", "res/shaders"],
+        ["git", "ls-files", "--others", "--exclude-standard", "--", "src", "res/shaders"],
     )
     for cmd in cmds:
         res = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -255,7 +320,7 @@ def collect_changed_files(base: str) -> list[str]:
             raise RuntimeError(res.stderr.strip() or f"command failed: {' '.join(cmd)}")
         for ln in res.stdout.splitlines():
             rel = norm_rel(ln.strip())
-            if rel.endswith((".h", ".c")) and Path(rel).is_file() and not should_skip(rel):
+            if rel.endswith(CHECKED_EXTS) and Path(rel).is_file() and not should_skip(rel):
                 files.add(rel)
     return sorted(files)
 
@@ -541,6 +606,16 @@ def _check_id_token(
         ctx.emit(t.line, "no_raw_compiler", f"raw {t.val} in module code (wrap in src/common.h or use C23 [[...]])")
     elif t.val in UNBOUNDED_FUNCS or t.val == "arr":
         _check_unbounded_api(ctx, toks, i)
+    elif ctx.rel.endswith(".c") and t.val in SUBSYSTEM_CLOSE_ALLOW:
+        nxt = toks[i + 1] if i + 1 < len(toks) else None
+        prev = toks[i - 1] if i > 0 else None
+        allowed, hint = SUBSYSTEM_CLOSE_ALLOW[t.val]
+        if (
+            ctx.rel not in allowed
+            and nxt and nxt.kind == "sym" and nxt.val == "("
+            and not (prev and prev.kind == "sym" and prev.val in (".", "->"))
+        ):
+            ctx.emit(t.line, "no_subsystem_close", f"do not call {t.val}() here ({hint})")
     elif t.val == "enum":
         _check_enum_decl(ctx, toks, i)
     elif t.val == "struct" and i + 1 < len(toks) and toks[i + 1].kind == "id":
@@ -902,12 +977,219 @@ def check_out_params(ctx: FileCtx, toks: list[Tok]) -> None:
 
 
 # -----------------------------------------------------------------------------
+# glsl 450 shader checks
+# -----------------------------------------------------------------------------
+
+
+def _glsl_parse_literal(arg: list[Tok]) -> float | None:
+    """Parse a simple signed numeric literal from a GLSL expression slice."""
+    if not arg:
+        return None
+    sign = 1.0
+    idx = 0
+    if arg[0].kind == "sym" and arg[0].val in ("+", "-"):
+        sign = -1.0 if arg[0].val == "-" else 1.0
+        idx = 1
+    if idx != len(arg) - 1 or arg[idx].kind != "num":
+        return None
+    raw = arg[idx].val.rstrip("fFuU")
+    try:
+        return sign * float(raw)
+    except ValueError:
+        return None
+
+
+def _glsl_split_add_sub(arg: list[Tok]) -> tuple[str, list[str], list[str]] | None:
+    """Split a top-level `lhs + rhs` or `lhs - rhs` GLSL expression if unique."""
+    depth = 0
+    op_idx = -1
+    op_val = ""
+    for i, tk in enumerate(arg):
+        if tk.kind == "sym":
+            if tk.val in ("(", "["):
+                depth += 1
+            elif tk.val in (")", "]"):
+                depth = max(0, depth - 1)
+            elif depth == 0 and tk.val in ("+", "-") and i > 0:
+                if op_idx != -1:
+                    return None
+                op_idx = i
+                op_val = tk.val
+    if op_idx <= 0 or op_idx >= len(arg) - 1:
+        return None
+    return op_val, [tk.val for tk in arg[:op_idx]], [tk.val for tk in arg[op_idx + 1 :]]
+
+
+def _check_glsl_smoothstep(ctx: FileCtx, toks: list[Tok], i: int) -> None:
+    """Flag reversed GLSL smoothstep(e0, e1, x) bounds (literal, a+b/a-b, or hi/lo)."""
+    if i + 1 >= len(toks) or toks[i + 1].val != "(":
+        return
+    end_p = skip_balanced(toks, i + 1, "(", ")")
+    args = split_top_level(toks[i + 2 : end_p - 1])
+    if len(args) != 3:
+        return
+    e0, e1 = args[0], args[1]
+    line = toks[i].line
+
+    v0, v1 = _glsl_parse_literal(e0), _glsl_parse_literal(e1)
+    if v0 is not None and v1 is not None and v0 >= v1:
+        ctx.emit(line, "glsl_smoothstep", f"reversed smoothstep({v0:g}, {v1:g}, x) is GLSL 4.50 UB (use 1.0 - smoothstep)")
+        return
+
+    s0, s1 = _glsl_split_add_sub(e0), _glsl_split_add_sub(e1)
+    if s0 and s1 and s0[0] == "+" and s1[0] == "-" and s0[1] == s1[1] and s0[2] == s1[2]:
+        ctx.emit(line, "glsl_smoothstep", "swapped smoothstep(a + b, a - b, x) is GLSL 4.50 UB (use 1.0 - smoothstep(a - b, a + b, x))")
+        return
+
+    if (
+        len(e0) == 1 and e0[0].kind == "id"
+        and len(e1) == 1 and e1[0].kind == "id"
+        and GLSL_HI_NAME_RE.search(e0[0].val) and GLSL_LO_NAME_RE.search(e1[0].val)
+    ):
+        ctx.emit(
+            line, "glsl_smoothstep",
+            f"likely reversed smoothstep({e0[0].val}, {e1[0].val}, x); ensure edge0 < edge1 or invert with 1.0 - smoothstep",
+        )
+
+
+def _check_glsl_atan2(ctx: FileCtx, toks: list[Tok], i: int, lines: list[str]) -> None:
+    """Flag 2-arg atan(y, x) unless guarded inline via ternary or '// style: ignore'."""
+    if i + 1 >= len(toks) or toks[i + 1].val != "(":
+        return
+    end_p = skip_balanced(toks, i + 1, "(", ")")
+    args = split_top_level(toks[i + 2 : end_p - 1])
+    if len(args) != 2:
+        return
+    line = toks[i].line
+    raw = lines[line - 1] if 1 <= line <= len(lines) else ""
+    code = raw.split("//", 1)[0]
+    pos = code.find("atan")
+    if pos >= 0 and "?" in code[:pos]:
+        return
+    ctx.emit(
+        line, "glsl_atan2",
+        "2-arg atan(y, x) is GLSL 4.50 UB at (0, 0); guard inline with ternary or add '// style: ignore'",
+    )
+
+
+def _check_glsl_interface_decl(ctx: FileCtx, toks: list[Tok], i: int, lines: list[str]) -> int:
+    """Validate naming prefix and inline unit/role comment on top-level in/out/uniform."""
+    n = len(toks)
+    storage = toks[i].val
+    j = i + 1
+    while j < n and toks[j].kind == "id" and toks[j].val in GLSL_QUALIFIERS:
+        j += 1
+    # Need at least `<type> <name> ;` (skip bare `layout(...) in;` or interface blocks `{`).
+    if j + 1 >= n or toks[j].kind != "id":
+        return i + 1
+    k = j + 1
+    while k < n and toks[k].kind != "sym":
+        k += 1
+    if k >= n or toks[k].val == "{":
+        return k if k < n else i + 1
+
+    # Identifier immediately before `;`, `[`, or `=` is the declared variable name.
+    if toks[k].val not in (";", "[", "=") or k - 1 <= j or toks[k - 1].kind != "id":
+        return i + 1
+    name_tok = toks[k - 1]
+    name = name_tok.val
+
+    expected = ""
+    if storage == "uniform":
+        expected = "u_"
+    elif ctx.rel.endswith(".vert"):
+        expected = "vs_" if storage == "in" else "v_"
+    elif ctx.rel.endswith(".frag"):
+        expected = "v_" if storage == "in" else "fs_"
+
+    if expected and not name.startswith(expected):
+        ctx.emit(name_tok.line, "glsl_naming", f"GLSL {storage} '{name}' must start with '{expected}'")
+    elif any(c.isupper() for c in name):
+        ctx.emit(name_tok.line, "glsl_naming", f"GLSL {storage} '{name}' is not snake_case")
+
+    raw = lines[name_tok.line - 1] if 1 <= name_tok.line <= len(lines) else ""
+    if "//" not in raw:
+        ctx.emit(name_tok.line, "glsl_interface_docs", f"GLSL {storage} '{name}' missing inline '//' unit/role comment")
+    return k
+
+
+def check_glsl_file(ctx: FileCtx, src: str, toks: list[Tok]) -> None:
+    """Run GLSL 450 style and static UB checks on a shader in res/shaders/."""
+    lines = src.splitlines()
+
+    for idx, ln in enumerate(lines, 1):
+        if "\t" in ln:
+            before = len(ctx.findings)
+            ctx.emit(idx, "tabs", "tab character in GLSL source (use 4 spaces)")
+            if len(ctx.findings) > before:
+                break
+
+    for idx, ln in enumerate(lines, 1):
+        stripped = ln.strip()
+        if not stripped or stripped.startswith("//"):
+            continue
+        if stripped != "#version 450 core":
+            ctx.emit(idx, "glsl_version", "shader must start with '#version 450 core'")
+        break
+
+    for idx, ln in enumerate(lines, 1):
+        code = ln.split("//", 1)[0]
+        if GLSL_NAN_BOUNDS_RE.search(code):
+            ctx.emit(
+                idx, "glsl_nan_bounds",
+                "NaN-unsafe float UV range check; use !(all(greaterThanEqual(...)) && all(lessThanEqual(...)))",
+            )
+
+    depth = 0
+    i = 0
+    n = len(toks)
+    while i < n:
+        t = toks[i]
+        if t.kind == "pp":
+            m = PP_DIRECTIVE_RE.match(t.val)
+            if m and m.group(1) == "define":
+                ctx.emit(t.line, "glsl_no_define", "avoid #define in GLSL (use typed const uint/int/float)")
+        elif t.kind == "sym":
+            if t.val == "{":
+                depth += 1
+            elif t.val == "}":
+                depth = max(0, depth - 1)
+            elif t.val in ("==", "!=", "&") and i + 1 < n and toks[i + 1].kind == "num":
+                if GLSL_DEC_NONZERO_UINT_RE.match(toks[i + 1].val):
+                    ctx.emit(
+                        toks[i + 1].line, "glsl_no_magic_abi",
+                        f"magic uint literal '{toks[i + 1].val}' in '{t.val}' expression (declare named const uint)",
+                    )
+        elif t.kind == "id":
+            if depth == 0 and t.val in ("in", "out", "uniform"):
+                i = _check_glsl_interface_decl(ctx, toks, i, lines)
+                continue
+            if t.val == "struct" and i + 1 < n and toks[i + 1].kind == "id":
+                if any(c.isupper() for c in toks[i + 1].val):
+                    ctx.emit(toks[i + 1].line, "glsl_naming", f"GLSL struct '{toks[i + 1].val}' is not snake_case")
+            elif depth == 0 and t.val == "const" and i + 2 < n and toks[i + 2].kind == "id":
+                if any(c.isupper() for c in toks[i + 2].val):
+                    ctx.emit(toks[i + 2].line, "glsl_naming", f"GLSL const '{toks[i + 2].val}' is not snake_case")
+            elif t.val == "case" and i + 1 < n and toks[i + 1].kind == "num":
+                if GLSL_DEC_UINT_RE.match(toks[i + 1].val):
+                    ctx.emit(
+                        toks[i + 1].line, "glsl_no_magic_abi",
+                        f"magic uint literal '{toks[i + 1].val}' in case label (declare named const uint)",
+                    )
+            elif t.val == "smoothstep":
+                _check_glsl_smoothstep(ctx, toks, i)
+            elif t.val == "atan":
+                _check_glsl_atan2(ctx, toks, i, lines)
+        i += 1
+
+
+# -----------------------------------------------------------------------------
 # runner & cli
 # -----------------------------------------------------------------------------
 
 
 def check_file(rel: str, rules: frozenset[str]) -> list[Finding]:
-    """Read, lex, and run the requested rule phases on a single C/header file."""
+    """Read, lex, and run the requested rule phases on a single C or GLSL file."""
     try:
         src = Path(rel).read_text(encoding="utf-8")
     except OSError as exc:
@@ -916,16 +1198,20 @@ def check_file(rel: str, rules: frozenset[str]) -> list[Finding]:
     toks, tags = tokenize(src)
     ctx = FileCtx(rel, tags)
 
-    if rules & TEXT_RULES:
-        check_text_rules(ctx, src)
-    if rules & TOKEN_RULES:
-        check_token_rules(ctx, toks)
-    if "struct_grouping" in rules:
-        check_structs(ctx, toks)
-    if "out_params" in rules:
-        check_out_params(ctx, toks)
-    if "header_size" in rules:
-        check_header_size(ctx, src)
+    if rel.endswith(GLSL_EXTS):
+        if rules & (GLSL_RULES | {"tabs"}):
+            check_glsl_file(ctx, src, toks)
+    else:
+        if rules & TEXT_RULES:
+            check_text_rules(ctx, src)
+        if rules & TOKEN_RULES:
+            check_token_rules(ctx, toks)
+        if "struct_grouping" in rules:
+            check_structs(ctx, toks)
+        if "out_params" in rules:
+            check_out_params(ctx, toks)
+        if "header_size" in rules:
+            check_header_size(ctx, src)
 
     return [f for f in ctx.findings if f.rule in rules]
 

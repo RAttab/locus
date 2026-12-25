@@ -315,7 +315,11 @@ static void t_editor_area_ops_border_pick_bake_and_scatter(void)
     const struct ui_slider *rmax_sl = (const struct ui_slider *)
         ui_layout_find_id(&tp_scat->layout, str_lit("area.scatter_rot_max"));
     require_not_null(rmax_sl);
-    expect_near(ui_slider_value(rmax_sl), 360.0, 1e-6);
+    expect_near(ui_slider_value(rmax_sl), 180.0, 1e-6);
+    const struct ui_slider *rmin_sl = (const struct ui_slider *)
+        ui_layout_find_id(&tp_scat->layout, str_lit("area.scatter_rot_min"));
+    require_not_null(rmin_sl);
+    expect_near(ui_slider_value(rmin_sl), -180.0, 1e-6);
 
     // Submitting "0" when seed is already 1 syncs the seed input back to "1".
     {

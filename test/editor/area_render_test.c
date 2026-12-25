@@ -128,12 +128,20 @@ static void t_editor_area_curve_edit_and_wall_snap(void)
     expect(!editor_find_wall_snap(m, make_pt(12.0, 2.05), 0.5, &snap));
     expect(session_set_layer_locked(lvl->active_layer, false));
 
-    // Portal tool places a portal onto the Area Wall op ring.
+    // Overlapping Wall ops on the same ring tie-break to the topmost render-order wall.
+    struct map_area_op wop2 = map_area_op_default(map_area_op_wall);
+    map_id wop2_id = session_add_area_op(rect_area, lvl->active_layer, &wop2);
+    map_area_op_free(&wop2);
+    require(expect_ne(wop2_id, map_id_nil));
+    expect(editor_find_wall_snap(m, make_pt(12.0, 2.05), 0.5, &snap));
+    expect_eq(snap.wall_id, wop2_id);
+
+    // Portal tool places a portal onto the topmost Area Wall op ring.
     chrome_workspace_set_tool(session_tool_portal, false);
     engine_step();
     tools_test_click_pos(editor_world_to_screen(make_pt(12.0, 2.0)), ev_mods_nil, 1);
     require(expect_eq(lvl->portals.len, 1U));
-    expect_eq(lvl->portals.v[0].host.id, wop_id);
+    expect_eq(lvl->portals.v[0].host.id, wop2_id);
     expect_eq(lvl->portals.v[0].host.ring, rect_ring);
 
     editor_test_end();

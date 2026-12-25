@@ -468,7 +468,8 @@ static void *wall_tool_init(enum session_tool)
             .items = wall_light_items, .len = array_len(wall_light_items),
             .selected = wt->defaults.style.light.mode + 1U, .id = "light");
     wt->ui.light.tint = ui_color(
-            .value = wt->defaults.style.light.tint, .alpha = true, .show_hex = true, .id = "light_tint");
+            .value = wt->defaults.style.light.tint, .alpha = false, .show_hex = true,
+            .palette = ui_color_palette_light, .id = "light_tint");
     wt->ui.light.opacity = ui_slider(
             .value = wt->defaults.style.light.opacity, .min = 0.0, .max = 1.0,
             .step = 0.05, .precision = 2, .id = "light_opacity");
@@ -485,7 +486,8 @@ static void *wall_tool_init(enum session_tool)
             .tooltip = "Automatically smooth curve through all points",
             .cmd = chrome_cmd_wall_auto_smooth);
     wt->ui.tint = ui_color(
-            .value = wt->defaults.style.tint, .alpha = true, .show_hex = true, .id = "tint");
+            .value = wt->defaults.style.tint, .alpha = true, .show_hex = true,
+            .palette = ui_color_palette_generic, .id = "tint");
 
     ui_layout_tree_init(&wt->layout, nullptr);
     ui_layout_build_tree(&wt->layout) {

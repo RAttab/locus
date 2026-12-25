@@ -148,6 +148,20 @@ static map_id map_bundle_stamp_leaf(
         t.angle += opts.angle;
         return map_add_text(m, layer_id, &t);
     }
+    case map_kind_light: {
+        locus_cleanup(map_light_free) struct map_light l = map_light_clone(&it->light);
+        if (!map_bundle_xform_pt(l.pos, b->origin, opts, scale, ca, sa, &l.pos))
+            return map_id_nil;
+        double a = (double) l.angle;
+        if (opts.flip.x) a = f64_pi - a;
+        if (opts.flip.y) a = -a;
+        a += opts.angle;
+        l.angle = (float) a;
+        if (!isfinite(l.angle)) return map_id_nil;
+        if (!map_light_transform(&l, l.pos, 0.0, scale))
+            return map_id_nil;
+        return map_add_light(m, lvl->id, &l);
+    }
     case map_kind_path: {
         locus_cleanup(map_path_free) struct map_path p = map_path_clone(&it->path);
         if (!map_bundle_xform_curve(&p.curve, b->origin, opts, scale))

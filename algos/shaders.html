@@ -3,170 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Locus Algorithms — Shaders &amp; GPU Pipeline</title>
-<style>
-  :root {
-    --bg: #0f131a;
-    --card: #161c26;
-    --card2: #1c2432;
-    --border: #2a3345;
-    --text: #e2e8f0;
-    --muted: #94a3b8;
-    --accent: #60a5fa;
-    --green: #34d399;
-    --amber: #fbbf24;
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    padding: 0 24px 72px;
-    background: var(--bg);
-    color: var(--text);
-    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-    line-height: 1.62;
-  }
-  .wrap { max-width: 1120px; margin: 0 auto; }
-  header {
-    position: sticky;
-    top: 0;
-    z-index: 10;
-    background: rgba(15, 19, 26, 0.94);
-    backdrop-filter: blur(8px);
-    border-bottom: 1px solid var(--border);
-    padding: 14px 0 12px;
-    margin-bottom: 28px;
-  }
-  .top-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 12px;
-    margin-bottom: 10px;
-  }
-  header h1 { margin: 0; font-size: 20px; color: #f8fafc; }
-  .pages { display: flex; flex-wrap: wrap; gap: 6px; }
-  .pages a {
-    color: var(--muted);
-    text-decoration: none;
-    font-size: 12.5px;
-    font-weight: 600;
-    padding: 4px 10px;
-    border-radius: 999px;
-    background: var(--card);
-    border: 1px solid var(--border);
-  }
-  .pages a:hover { color: #f8fafc; border-color: var(--accent); }
-  .pages a.active {
-    color: #f8fafc;
-    background: rgba(96, 165, 250, 0.16);
-    border-color: var(--accent);
-  }
-  nav { display: flex; flex-wrap: wrap; gap: 7px; }
-  nav a {
-    color: var(--accent);
-    text-decoration: none;
-    font-size: 12.5px;
-    padding: 3px 9px;
-    border-radius: 6px;
-    background: var(--card);
-    border: 1px solid var(--border);
-  }
-  nav a:hover { border-color: var(--accent); background: var(--card2); }
-  section {
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 24px 28px;
-    margin-bottom: 26px;
-    scroll-margin-top: 112px;
-  }
-  h2 {
-    margin: 0 0 12px;
-    font-size: 18.5px;
-    color: #f8fafc;
-    border-bottom: 1px solid var(--border);
-    padding-bottom: 8px;
-  }
-  h3 {
-    margin: 22px 0 10px;
-    font-size: 15.5px;
-    color: #cbd5e1;
-    scroll-margin-top: 112px;
-  }
-  p, li { color: var(--text); font-size: 14.5px; }
-  ul, ol { padding-left: 22px; }
-  li { margin-bottom: 6px; }
-  code {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    background: #0b0f16;
-    color: #93c5fd;
-    padding: 1.5px 5px;
-    border-radius: 4px;
-    font-size: 13px;
-  }
-  .eq {
-    background: #111622;
-    border: 1px solid var(--border);
-    border-left: 3px solid var(--accent);
-    border-radius: 8px;
-    padding: 14px 18px;
-    margin: 14px 0;
-    overflow-x: auto;
-  }
-  .eq math { font-size: 16px; color: #f8fafc; }
-  .eq-note { margin-top: 8px; font-size: 13px; color: var(--muted); }
-  .diagram { margin: 16px 0; text-align: center; overflow-x: auto; }
-  .diagram svg { max-width: 100%; height: auto; border-radius: 10px; }
-  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13.5px; }
-  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
-  th { color: #94a3b8; font-weight: 600; }
-  .syms {
-    background: #121722;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 10px 14px;
-    margin: 12px 0;
-  }
-  .syms-title {
-    font-size: 11.5px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--muted);
-    margin: 0 0 6px;
-  }
-  .syms table { margin: 0; font-size: 13px; }
-  .syms td { padding: 4px 8px; border-bottom: 1px solid rgba(42, 51, 69, 0.55); }
-  .syms tr:last-child td { border-bottom: none; }
-  .syms td:first-child { width: 145px; white-space: nowrap; color: #93c5fd; font-weight: 600; }
-  .intuition {
-    background: rgba(52, 211, 153, 0.07);
-    border: 1px solid rgba(52, 211, 153, 0.28);
-    border-left: 3px solid var(--green);
-    border-radius: 8px;
-    padding: 10px 14px;
-    margin: 10px 0 14px;
-  }
-  .intuition-title {
-    font-size: 11.5px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--green);
-    margin: 0 0 4px;
-  }
-  .intuition p { margin: 0; font-size: 13.8px; color: var(--text); }
-  footer {
-    color: var(--muted);
-    font-size: 12.5px;
-    text-align: center;
-    margin-top: 28px;
-    padding-top: 14px;
-    border-top: 1px solid var(--border);
-  }
-  footer a { color: var(--accent); text-decoration: none; }
-  footer a:hover { text-decoration: underline; }
-</style>
+<link rel="stylesheet" href="algos.css">
 </head>
 <body>
 <div class="wrap">
@@ -181,6 +18,7 @@
       <a href="#quad-pulling">1. SSBO Quad Pulling</a>
       <a href="#sdf-primitives">2. Analytic SDFs</a>
       <a href="#sdf-lines">Lines &amp; Circles</a>
+      <a href="#sdf-dash-checker-grid">Dashes, Checker &amp; Grid</a>
       <a href="#font-shader">3. Hybrid Text &amp; Halos</a>
       <a href="#mesh-ribbon">4. Meshes &amp; Ribbon AA</a>
       <a href="#color-blend">5. sRGB &amp; Blend Modes</a>
@@ -333,22 +171,22 @@
         <tr>
           <td><code>1</code> (<code>rect</code>)<br>+1 px AA pad</td>
           <td><code>(cx, cy, half_w, half_h)</code> [px]</td>
-          <td><code>(radius, stroke_px, 0, 0)</code> [px]</td>
-          <td><code>(cos_a, sin_a, 0, 0)</code></td>
+          <td><code>(radius, stroke_px, dash_len, dash_gap)</code> [px]</td>
+          <td><code>(cos_a, sin_a, dash_phase [px], 0)</code></td>
           <td><code>(fill_rgba, stroke_rgba, 1u, 0u)</code></td>
         </tr>
         <tr>
           <td><code>2</code> (<code>line</code>)<br>+1 px AA pad</td>
           <td><code>(mid_x, mid_y, extent_x, half_w)</code> [px]<br><code>extent_x = half_len + (butt ? 0 : half_w)</code></td>
-          <td><code>(half_len, half_w, 0, 0)</code> [px]</td>
-          <td><code>(cos_a, sin_a, 0, 0)</code><br><code>normalize(B &#x2212; A)</code></td>
+          <td><code>(half_len, half_w, dash_len, dash_gap)</code> [px]</td>
+          <td><code>(cos_a, sin_a, dash_phase [px], 0)</code><br><code>normalize(B &#x2212; A)</code></td>
           <td><code>(a_fg, b_fg, 2u, cap)</code><br><code>0=round, 1=butt, 2=square</code></td>
         </tr>
         <tr>
           <td><code>3</code> (<code>circle</code>)<br>+1 px AA pad</td>
           <td><code>(cx, cy, outer_r, outer_r)</code> [px]</td>
-          <td><code>(inner_r, stroke_px, spread [rad], falloff)</code></td>
-          <td><code>(cos_a, sin_a, core_r [px], halo_falloff)</code></td>
+          <td><code>(inner_r, stroke_px, spread [rad], dash_len [px])</code></td>
+          <td><code>(cos_a, sin_a, dash_gap [px], dash_phase [px])</code></td>
           <td><code>(center_rgba, edge_rgba, 3u, stroke_rgba)</code></td>
         </tr>
         <tr>
@@ -357,6 +195,20 @@
           <td><code>(inner_rx, inner_ry, stroke_px, 0)</code> [px]</td>
           <td><code>(cos_a, sin_a, 0, 0)</code></td>
           <td><code>(fill_rgba, edge_rgba, 4u, stroke_rgba)</code></td>
+        </tr>
+        <tr>
+          <td><code>5</code> (<code>checker</code>)<br>+1 px AA pad</td>
+          <td><code>(cx, cy, half_w, half_h)</code> [px]</td>
+          <td><code>(radius, stroke_px, cell_px, 0)</code> [px]</td>
+          <td><code>(1, 0, 0, 0)</code></td>
+          <td><code>(a_rgba, b_rgba, 5u, stroke_rgba)</code></td>
+        </tr>
+        <tr>
+          <td><code>6</code> (<code>grid</code>)<br>+1 px AA pad</td>
+          <td><code>(cx, cy, half_w, half_h)</code> [px]</td>
+          <td><code>(origin_rel.x, origin_rel.y, step_px, half_w_px)</code> [px]</td>
+          <td><code>(1, 0, mark_px|duty, 0)</code></td>
+          <td><code>(color_rgba, 0u, 6u, style)</code><br><code>0=solid, 1=dashed, 2=dots, 3=crosshair</code></td>
         </tr>
       </tbody>
     </table>
@@ -517,15 +369,15 @@
       <div class="eq-note">Note that for a zero-length segment (<code>len == 0</code>), <code>render_line()</code> skips <code>cap_butt</code> (zero area) while <code>cap_round</code> and <code>cap_square</code> still render a crisp disc or square dot of radius/half-side <code>half_w</code>.</div>
     </div>
 
-    <h3 id="sdf-circles">Circles, Hollow Rings, Spotlight Cones &amp; Dual-Zone Halos (<code>eval_circle</code>)</h3>
+    <h3 id="sdf-circles">Circles, Hollow Rings, Spotlight Cones &amp; Dashed Strokes (<code>eval_circle</code>)</h3>
     <div class="syms">
-      <div class="syms-title">Variables — Circle, Ring, Wedge &amp; Dual-Zone Falloff</div>
+      <div class="syms-title">Variables — Circle, Ring, Wedge &amp; Arc Dashing</div>
       <table>
         <tr><td>r = &#x2016;v_local&#x2016;</td><td>Radial Euclidean distance from circle center [px]; normalized as <code>r_norm = clamp(r / max(outer_r, 1e&#x2212;4), 0, 1)</code>.</td></tr>
         <tr><td>outer_r, inner_r</td><td>Outer radius <code>v_rect.z</code> and optional hollow inner radius <code>v_aux0.x</code> [px].</td></tr>
         <tr><td>spread</td><td>Spotlight cone half-angle <code>v_aux0.z &#x2208; (0, &#x03C0;)</code> [rad] pointing along local <code>+X</code> (<code>0</code> disables wedge clipping).</td></tr>
         <tr><td>pc, c</td><td>Y-folded point <code>pc = (v_local.x, |v_local.y|)</code> and upper cone boundary unit vector <code>c = (cos spread, sin spread)</code>.</td></tr>
-        <tr><td>core_r, falloff, halo_falloff</td><td>Two-zone light parameters: inner core radius <code>v_aux1.z</code> [px], core exponent <code>v_aux0.w</code>, and outer halo exponent <code>v_aux1.w</code>.</td></tr>
+        <tr><td>dash_len, dash_gap, dash_phase</td><td>Optional arc-length dash parameters in <code>(v_aux0.w, v_aux1.z, v_aux1.w)</code> [px] (active when both <code>dash_len &gt; 0</code> and <code>dash_gap &gt; 0</code>).</td></tr>
       </table>
     </div>
     <div class="eq">
@@ -544,7 +396,7 @@
           <msub><mi>d</mi><mi>wedge</mi></msub><mo>=</mo><mo>&#x2016;</mo><mi>pc</mi><mo>&#x2212;</mo><mi>c</mi><mo>&#x22C5;</mo><mi>proj</mi><mo>&#x2016;</mo><mo>&#x22C5;</mo><mi>sign</mi><mo>(</mo><msub><mi>c</mi><mi>x</mi></msub><msub><mi>pc</mi><mi>y</mi></msub><mo>&#x2212;</mo><msub><mi>c</mi><mi>y</mi></msub><msub><mi>pc</mi><mi>x</mi></msub><mo>)</mo>
         </mrow>
       </math>
-      <div class="eq-note">When <code>spread &gt; 0</code>, CSG intersection <code>d = max(d_ring, d_wedge)</code> clips the circle or ring cleanly to the symmetric cone sector. For color evaluation: (1) if <code>core_r &gt; 0 &amp;&amp; halo_falloff &gt; 0</code>, <code>r &#x2264; core_r</code> blends <code>v_col1 &#x2192; v_col0</code> via <code>pow(1 &#x2212; r/core_r, falloff_eff)</code> (defaulting <code>falloff_eff = 1</code> when <code>falloff &#x2264; 0</code>) while <code>r &gt; core_r</code> fades <code>v_col1 * pow(1 &#x2212; (r &#x2212; core_r)/(outer_r &#x2212; core_r), halo_falloff)</code>; (2) else if <code>falloff &gt; 0</code>, single-zone attenuation evaluates <code>v_col0 * pow(1 &#x2212; r_norm, falloff)</code>; (3) otherwise <code>mix(v_col0, v_col1, r_norm)</code>. Finally, if <code>stroke_px &gt; 0</code>, <code>unpack_srgb_premul(v_meta.w)</code> passes into <code>apply_inset_stroke()</code> before <code>coverage_aa(d)</code>.</div>
+      <div class="eq-note">When <code>spread &gt; 0</code>, CSG intersection <code>d = max(d_ring, d_wedge)</code> clips the circle or ring cleanly to the symmetric cone sector. Fill color interpolates <code>mix(v_col0, v_col1, r_norm)</code>. When dashing is active, <code>sd_circle_dash()</code> masks the inset stroke (<code>dash_mask = coverage_aa(d_dash)</code>) if <code>stroke_px &gt; 0</code>—preserving solid interior fills—or intersects <code>d = max(d, d_dash)</code> directly for hollow <code>inner_radius</code> rings. Finally, if <code>stroke_px &gt; 0</code>, <code>unpack_srgb_premul(v_meta.w)</code> passes into <code>apply_inset_stroke()</code> before <code>coverage_aa(d)</code>.</div>
     </div>
 
     <div class="diagram" id="diagram-lines-circles">
@@ -601,13 +453,12 @@
   <line x1="450" y1="20" x2="450" y2="335" stroke="#2a3345" stroke-width="1.5"/>
 
   <g>
-    <text x="468" y="28" fill="#f1f5f9" font-size="14" font-weight="700">2. Spotlight Wedge &amp; Dual-Zone Halo (eval_circle)</text>
+    <text x="468" y="28" fill="#f1f5f9" font-size="14" font-weight="700">2. Spotlight Wedge &amp; Dashed Ring (eval_circle)</text>
     <text x="468" y="46" fill="#94a3b8" font-size="11.5">Fold pc = (x, |y|); intersect circle with wedge ray c = (cos &#x03B8;, sin &#x03B8;)</text>
 
-    <circle cx="582.0" cy="190.0" r="112.0" fill="none" stroke="#334155" stroke-width="1.2" stroke-dasharray="4,4"/>
+    <circle cx="582.0" cy="190.0" r="112.0" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-dasharray="10,10"/>
 
     <path d="M 582.0,190.0 L 677.0,130.6 A 112.0,112.0 0 0 1 677.0,249.4 Z" fill="url(#s2b-halo)" stroke="#60a5fa" stroke-width="2.2"/>
-    <path d="M 629.5,160.3 A 56.0,56.0 0 0 1 629.5,219.7" fill="none" stroke="#fbbf24" stroke-width="2" stroke-dasharray="5,3"/>
 
     <line x1="582.0" y1="190.0" x2="710.0" y2="190.0" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="4,3"/>
     <text x="714.0" y="194.0" fill="#94a3b8" font-size="11">+X</text>
@@ -624,15 +475,14 @@
 
     <circle cx="582.0" cy="190.0" r="4" fill="#fde68a"/>
     <text x="560.0" y="208.0" fill="#fde68a" font-size="10.5" font-weight="700">v_col0</text>
-    <text x="620.0" y="243.8" fill="#fde68a" font-size="10.5" font-weight="700">core_r</text>
     <text x="672.0" y="277.7" fill="#93c5fd" font-size="10.5" font-weight="700">outer_r</text>
 
     <g transform="translate(722, 82)">
       <rect width="142" height="96" rx="7" fill="#121722" stroke="#2a3345" stroke-width="1.1"/>
-      <text x="10" y="20" fill="#fde68a" font-size="10.5" font-weight="700">r &#x2264; core_r:</text>
-      <text x="10" y="36" fill="#cbd5e1" font-size="10.5">col1 &#x2192; col0 (falloff)</text>
-      <text x="10" y="58" fill="#fdba74" font-size="10.5" font-weight="700">r &gt; core_r:</text>
-      <text x="10" y="74" fill="#cbd5e1" font-size="10.5">col1 &#x2192; 0 (halo_falloff)</text>
+      <text x="10" y="20" fill="#fde68a" font-size="10.5" font-weight="700">Fill gradient:</text>
+      <text x="10" y="36" fill="#cbd5e1" font-size="10.5">mix(col0, col1, r/R)</text>
+      <text x="10" y="58" fill="#7dd3fc" font-size="10.5" font-weight="700">Dashed ring:</text>
+      <text x="10" y="74" fill="#cbd5e1" font-size="10.5">n = round(2&#x03C0;r / P)</text>
     </g>
 
     <text x="468" y="335" fill="#94a3b8" font-size="10.5">d = max(d_ring, d_wedge);  if (inner_r &gt; 0) d_ring = max(r &#x2212; outer_r, inner_r &#x2212; r)</text>
@@ -642,6 +492,58 @@
 
     <h3 id="sdf-ellipses">Exact Ellipses (<code>quad_kind_ellipse = 4u</code>)</h3>
     <p>Unlike axis-scaled approximate distance, <code>sd_ellipse()</code> computes exact pixel-space Euclidean distance by canonicalizing <code>rx &#x2265; ry</code> on CPU (adding <code>+&#x03C0;/2</code> rotation in <code>render_ellipse()</code>) and running 6 safeguarded Newton-Bisection steps on Eberly's shifted Lagrange root <code>&#x03C4;*</code>. Hollow elliptical rings compose <code>d = max(d_outer, &#x2212;sd_ellipse(v_local, inner_r))</code>, and radial gradients sample <code>r_norm = clamp(&#x2016;v_local / max(outer_r, 1e&#x2212;4)&#x2016;, 0, 1)</code>. See <a href="ellipses.html#sd-ellipse">Ellipses &amp; Exact SDF</a> for the full step-by-step derivation, evolute cusp handling, and diagrams.</p>
+
+    <h3 id="sdf-dash-checker-grid">Analytic Dashing, Checkerboards &amp; Single-Quad Grids (<code>quad_kind_checker = 5u</code>, <code>quad_kind_grid = 6u</code>)</h3>
+    <p>Rather than emitting dozens or thousands of CPU-subdivided quads for dashed gizmos, UI transparency checkerboards, and canvas square grids, <code>quad_prim.frag</code> evaluates all three analytically in a single quad per element:</p>
+    <div class="syms">
+      <div class="syms-title">Variables — 1D Periodic Dash, Checkerboard &amp; Square Grid SDFs</div>
+      <table>
+        <tr><td>L, G, &#x03C6;</td><td>Dash length <code>dash_len</code>, gap <code>dash_gap</code>, and CPU-wrapped phase <code>dash_phase &#x2208; [0, L + G)</code> [px] via <code>struct render_dash</code>.</td></tr>
+        <tr><td>P = L + G</td><td>Dash period [px]; closed loops (rects &amp; full circles) snap count <code>n = max(1, round(perim / P))</code> and rescale <code>P_arc = perim / n</code> so seams never split.</td></tr>
+        <tr><td>cell</td><td>Checkerboard square size <code>v_aux0.z</code> [px] in <code>eval_checker()</code>; top-left origin <code>v_local + half_size</code> alternates <code>v_col0</code> / <code>v_col1</code> via <code>mod(p.x + p.y, 2)</code>.</td></tr>
+        <tr><td>origin, step_px</td><td>Grid origin <code>v_aux0.xy</code> (reduced modulo <code>step_px</code> relative to quad center in <code>double</code> on CPU) and cell spacing <code>v_aux0.z</code> [px] in <code>eval_grid()</code>.</td></tr>
+        <tr><td>c</td><td>Signed pixel offset to nearest grid intersection: <code>mod(v_local &#x2212; origin + 0.5&#xB7;step_px, step_px) &#x2212; 0.5&#xB7;step_px</code>.</td></tr>
+      </table>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mi>u</mi><mi>c</mi></msub><mo>=</mo><mi>mod</mi><mo>(</mo><mi>s</mi><mo>+</mo><mi>&#x03C6;</mi><mo>+</mo><mfrac><mi>G</mi><mn>2</mn></mfrac><mo>,</mo><mspace width="0.2em"/><mi>P</mi><mo>)</mo><mo>&#x2212;</mo><mfrac><mi>P</mi><mn>2</mn></mfrac>
+          <mo>,</mo><mspace width="1.4em"/>
+          <msub><mi>sd</mi><mi>dash</mi></msub><mo>(</mo><mi>s</mi><mo>)</mo><mo>=</mo><mrow><mo>|</mo><msub><mi>u</mi><mi>c</mi></msub><mo>|</mo></mrow><mo>&#x2212;</mo><mfrac><mi>L</mi><mn>2</mn></mfrac>
+        </mrow>
+      </math>
+      <div class="eq-note"><code>sd_dash_1d()</code> shifts the periodic cell so every dash is centered at <code>u_c = 0</code> and every gap midpoint sits at <code>&#xB1;P/2</code>, yielding exact signed pixel distance to both dash cuts. Lines evaluate <code>s = v_local.x + half_len</code>; rects walk clockwise perimeter distance <code>s &#x2208; [0, perim)</code> (including quarter-circle arcs on rounded corners); circles evaluate <code>s = atan(y, x) &#xB7; r_ref</code> and rescale by <code>r / r_ref</code> for exact screen-pixel AA across the stroke width.</div>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mi>d</mi><mi>grid</mi></msub><mo>=</mo>
+          <mrow>
+            <mo>{</mo>
+            <mtable columnalign="left left">
+              <mtr>
+                <mtd><mi>min</mi><mo>(</mo><mo>|</mo><msub><mi>c</mi><mi>x</mi></msub><mo>|</mo><mo>,</mo><mo>|</mo><msub><mi>c</mi><mi>y</mi></msub><mo>|</mo><mo>)</mo><mo>&#x2212;</mo><mi>half_w</mi></mtd>
+                <mtd><mtext>solid</mtext></mtd>
+              </mtr>
+              <mtr>
+                <mtd><mi>min</mi><mo>(</mo><mi>max</mi><mo>(</mo><mo>|</mo><msub><mi>c</mi><mi>x</mi></msub><mo>|</mo><mo>&#x2212;</mo><mi>half_w</mi><mo>,</mo><mspace width="0.2em"/><mi>half_gap</mi><mo>&#x2212;</mo><mo>|</mo><msub><mi>c</mi><mi>y</mi></msub><mo>|</mo><mo>)</mo><mo>,</mo><mspace width="0.2em"/><mi>max</mi><mo>(</mo><mo>|</mo><msub><mi>c</mi><mi>y</mi></msub><mo>|</mo><mo>&#x2212;</mo><mi>half_w</mi><mo>,</mo><mspace width="0.2em"/><mi>half_gap</mi><mo>&#x2212;</mo><mo>|</mo><msub><mi>c</mi><mi>x</mi></msub><mo>|</mo><mo>)</mo><mo>)</mo></mtd>
+                <mtd><mtext>dashed</mtext></mtd>
+              </mtr>
+              <mtr>
+                <mtd><msub><mi>sd</mi><mi>box</mi></msub><mo>(</mo><mi>c</mi><mo>,</mo><mspace width="0.2em"/><mo>(</mo><mi>half_w</mi><mo>,</mo><mi>half_w</mi><mo>)</mo><mo>)</mo></mtd>
+                <mtd><mtext>dots</mtext></mtd>
+              </mtr>
+              <mtr>
+                <mtd><mi>min</mi><mo>(</mo><msub><mi>sd</mi><mi>box</mi></msub><mo>(</mo><mi>c</mi><mo>,</mo><mspace width="0.2em"/><mo>(</mo><mi>arm</mi><mo>,</mo><mi>half_w</mi><mo>)</mo><mo>)</mo><mo>,</mo><mspace width="0.2em"/><msub><mi>sd</mi><mi>box</mi></msub><mo>(</mo><mi>c</mi><mo>,</mo><mspace width="0.2em"/><mo>(</mo><mi>half_w</mi><mo>,</mo><mi>arm</mi><mo>)</mo><mo>)</mo><mo>)</mo></mtd>
+                <mtd><mtext>crosshair</mtext></mtd>
+              </mtr>
+            </mtable>
+          </mrow>
+        </mrow>
+      </math>
+      <div class="eq-note">All four square grid styles intersect with <code>sd_box(v_local, half_size)</code> and evaluate in 1 single quad with zero double-alpha overlap at line crossings or crosshair centers. Similarly, <code>eval_checker()</code> replaces nested CPU tile loops and per-tile <code>render_clip_push()</code> scissor breaks across asset drawers, color swatches, and previews with one rounded SDF quad.</div>
+    </div>
   </section>
 
 

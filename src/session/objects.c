@@ -222,6 +222,7 @@ struct session_xform_snap
     {
         struct map_object object;
         struct map_text text;
+        struct map_light light;
         struct map_portal portal;
         struct map_path path;
         struct map_wall wall;
@@ -250,6 +251,7 @@ static void session_xform_snap_free(enum map_kind kind, struct session_xform_sna
     {
     case map_kind_object: { map_object_free(&s->object); break; }
     case map_kind_text:   { map_text_free(&s->text); break; }
+    case map_kind_light:  { map_light_free(&s->light); break; }
     case map_kind_portal: { map_portal_free(&s->portal); break; }
     case map_kind_path:   { map_path_free(&s->path); break; }
     case map_kind_wall:   { map_wall_free(&s->wall); break; }
@@ -272,6 +274,12 @@ static bool session_xform_snap_capture(
         const struct map_text *t = map_text_get_c(m, id);
         if (!t) return false;
         out->text = map_text_clone(t);
+        return true;
+    }
+    case map_kind_light: {
+        const struct map_light *l = map_light_get_c(m, id);
+        if (!l) return false;
+        out->light = map_light_clone(l);
         return true;
     }
     case map_kind_portal: {
@@ -303,6 +311,7 @@ static bool session_xform_snap_apply(
     {
     case map_kind_object: { return session_apply_object_snap(m, id, &src->object); }
     case map_kind_text:   { return session_apply_text_snap(m, id, &src->text); }
+    case map_kind_light:  { return session_apply_light_snap(m, id, &src->light); }
     case map_kind_portal: { return session_apply_portal_snap(m, id, &src->portal); }
     case map_kind_path:   { return session_apply_path_snap(m, id, &src->path); }
     case map_kind_wall:   { return session_apply_wall_snap(m, id, &src->wall); }
@@ -427,6 +436,7 @@ static const struct hist_ops session_hist_xform_ops = {
 static bool session_xform_leaf_supported(enum map_kind kind)
 {
     return kind == map_kind_object || kind == map_kind_text ||
+        kind == map_kind_light ||
         kind == map_kind_portal || kind == map_kind_path || kind == map_kind_wall;
 }
 
@@ -493,11 +503,19 @@ bool session_transform_entities(
         arr_push(&c->items, it);
     }
 
+    uint32_t topics = session_topic_entities | session_topic_history;
+    for (size_t i = 0; i < c->items.len; ++i) {
+        if (map_id_kind(c->items.v[i].id) == map_kind_light) {
+            topics |= session_topic_lights;
+            break;
+        }
+    }
+
     struct str lbl = label.len ? label : str_lit("Transform Entities");
     return session_push_hist(
             &session_hist_xform_ops, c, lbl, coalesce_key,
             sizeof(*c) + c->items.len * sizeof(*c->items.v),
-            session_topic_entities | session_topic_history, true);
+            topics, true);
 }
 
 

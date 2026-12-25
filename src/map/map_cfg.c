@@ -66,8 +66,8 @@ void map_layer_cfg_default(map_layer_def_arr *out)
         { str_lit("Low Objects"),  0.5,      4,  true  },
         { str_lit("Mid Objects"),  1.0,      5,  true  },
         { str_lit("Tall Objects"), 2.5,      6,  true  },
-        { str_lit("Walls"),      INFINITY, 7,  true  },
-        { str_lit("Canopy"),     3.5,      8,  true  },
+        { str_lit("Walls"),        3.0,      7,  true  },
+        { str_lit("Canopy"),       3.5,      8,  true  },
         { str_lit("Labels"),     0.0,      9,  true  },
         { str_lit("GM Notes"),   0.0,      10, false },
     };

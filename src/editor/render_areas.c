@@ -177,15 +177,36 @@ static void editor_render_area_wall(
     bool vis = bbox_empty(rc->vis.world) ||
         bbox_intersects(bbox_pad(geom->bounds, pad), rc->vis.world);
 
-    bool suppress_wall = (op->id == rc->ed->preview_wall_id);
-    if (e->valid && vis && !suppress_wall) {
-        struct assets_tex tex = editor_ent_tex(&eff->wall.asset);
-        struct assets_tex cap_tex = editor_ent_tex(&eff->wall.end_cap.asset);
-        struct map_wall tmp_w = map_area_op_wall_view(eff, nullptr);
-        editor_render_mesh(
-                rc, &e->mesh, tex, eff->wall.tint, editor_st.untex.wall, true, draw_hi);
-        editor_render_wall_caps(
-                rc, &tmp_w, &eff->wall.end_cap.asset, cap_tex, &e->caps, draw_hi);
+    const struct map_portal *prev = rc->ed->preview_portal;
+    bool preview_cut = prev && prev->cut.enabled && prev->host.id == op->id;
+    if (e->valid && vis && (!rc->skip_base || (draw_hi && rc->hi.tint.a > 0))) {
+        locus_cleanup(mesh_free) struct mesh split_mesh = {0};
+        locus_cleanup(arr_cleanup) map_wall_cap_arr split_caps = {0};
+        const struct mesh *draw_mesh = &e->mesh;
+        const map_wall_cap_arr *draw_caps = &e->caps;
+        bool ok = true;
+
+        if (preview_cut) {
+            locus_cleanup(arr_cleanup) map_portal_ref_arr cut_ptls = {0};
+            arr_reserve(&cut_ptls, anchored.len + 1U);
+            if (anchored.len) arr_append(&cut_ptls, anchored.v, anchored.len);
+            arr_push(&cut_ptls, prev);
+            ok = map_area_build_wall(
+                    area, geom, eff, cut_ptls.v, cut_ptls.len, rc->tol,
+                    &split_mesh, &split_caps);
+            draw_mesh = &split_mesh;
+            draw_caps = &split_caps;
+        }
+        if (ok) {
+            struct assets_tex tex = editor_ent_tex(&eff->wall.asset);
+            struct assets_tex cap_tex = editor_ent_tex(&eff->wall.end_cap.asset);
+            struct map_wall tmp_w = map_area_op_wall_view(eff, nullptr);
+            editor_render_mesh(
+                    rc, draw_mesh, tex, eff->wall.tint,
+                    editor_st.untex.wall, true, draw_hi);
+            editor_render_wall_caps(
+                    rc, &tmp_w, &eff->wall.end_cap.asset, cap_tex, draw_caps, draw_hi);
+        }
     }
 
     for (size_t pi = 0; pi < anchored.len; ++pi) {
@@ -323,9 +344,11 @@ static void editor_render_scatter_items(
         }
 
         struct rect dst = editor_ctx_quad_rect(rc, it->pos, ww, hh);
-        struct rgba col = (pt.tex.tex == 0 && rgba_eq(op->scatter.tint, rgba_white()))
-            ? editor_st.untex.scatter : op->scatter.tint;
-        editor_draw_scatter_item(rc->layers.base, pt, dst, it, col, false);
+        if (!rc->skip_base) {
+            struct rgba col = (pt.tex.tex == 0 && rgba_eq(op->scatter.tint, rgba_white()))
+                ? editor_st.untex.scatter : op->scatter.tint;
+            editor_draw_scatter_item(rc->layers.base, pt, dst, it, col, false);
+        }
         if (hcol.a > 0)
             editor_draw_scatter_item(rc->layers.hi, pt, dst, it, hcol, pt.tex.tex != 0);
     }

@@ -71,8 +71,8 @@ static void map_test_check_default_stack(
         { "Low Objects",  0.5,      4,  true  },
         { "Mid Objects",  1.0,      5,  true  },
         { "Tall Objects", 2.5,      6,  true  },
-        { "Walls",      INFINITY, 7,  true  },
-        { "Canopy",     3.5,      8,  true  },
+        { "Walls",        3.0,      7,  true  },
+        { "Canopy",       3.5,      8,  true  },
         { "Labels",     0.0,      9,  true  },
         { "GM Notes",   0.0,      10, false },
     };
@@ -154,10 +154,10 @@ static void t_map_default_layers_cfg(void)
     map_layer_cfg_default(&defs);
     map_test_check_default_stack(test_loc_here(), &defs);
 
-    // Memory round-trip preserving +INFINITY as `inf`.
+    // Memory round-trip preserving default layer shadow heights.
     locus_cleanup(strbuf_free) struct strbuf saved = {0};
     expect(map_layer_cfg_save_mem(&defs, &saved));
-    expect(str_contains(strbuf_str(&saved), str_lit("(shadow-h inf)")));
+    expect(str_contains(strbuf_str(&saved), str_lit("(shadow-h 3.0)")));
 
     locus_cleanup(map_layer_def_arr_free) map_layer_def_arr loaded = {0};
     expect(map_layer_cfg_load_mem(&loaded, str_lit("<mem>"), strbuf_str(&saved)));
@@ -264,6 +264,7 @@ static void t_map_default_layers_cfg(void)
     expect(str_contains(strbuf_str(&file_text), str_lit("(window (w 1440) (h 900) (maximized true))")));
     expect(str_contains(strbuf_str(&file_text), str_lit("(keybindings (file_save \"Ctrl+S\"))")));
     expect(str_contains(strbuf_str(&file_text), str_lit("(default-layers")));
+    expect(str_contains(strbuf_str(&file_text), str_lit("(shadow-h inf)")));
 
     expect(map_layer_cfg_load(&loaded, strbuf_str(&cfg_path)));
     expect_eq(loaded.len, 2UL);
@@ -601,7 +602,7 @@ static void t_map_restore_and_setters(void)
     expect(map_validate(m));
 
     // Detach and restore level preserving ID, child layer IDs, BVH, and index.
-    map_id ent_id = map_new_id(m, map_kind_light);
+    map_id ent_id = map_new_id(m, map_kind_brush);
     bvh_node bnode = bvh_insert(&map_level(m, upper_id)->spatial, make_bbox(1, 2, 5, 6), ent_id);
     expect_ne(bnode, bvh_nil);
     map_level_set_bg(map_level(m, upper_id), str_lit("dd:bg/floor.png"), 64, 64, 2.0, rgba_white(), true);
@@ -881,10 +882,10 @@ static void t_map_resize_and_shift_hooks(void)
     // Overhanging art outside [0..W]x[0..H] must survive resize & shift cleanly.
     bvh_node overhang = bvh_insert(
             &lvl0->spatial, make_bbox(-5.0, -3.0, -1.0, 2.0),
-            map_new_id(m, map_kind_light));
+            map_new_id(m, map_kind_brush));
     bvh_node inside = bvh_insert(
             &lvl1->spatial, make_bbox(2.0, 4.0, 6.0, 8.0),
-            map_new_id(m, map_kind_light));
+            map_new_id(m, map_kind_brush));
 
     struct map_test_shift_probe probe = {0};
     size_t removed_calls = 0;
@@ -970,8 +971,8 @@ static void t_map_hist_resize_undo(void)
     // bits under naive inverse shift, so snapshot restore must be bit-exact.
     struct bbox orig0 = make_bbox(1e-12, -1e-12, 1.0 + 1e-12, 2.0 - 1e-12);
     struct bbox orig1 = make_bbox(3.25, 4.5, 7.75, 9.125);
-    bvh_node n0 = bvh_insert(&lvl0->spatial, orig0, map_new_id(m, map_kind_light));
-    bvh_node n1 = bvh_insert(&lvl1->spatial, orig1, map_new_id(m, map_kind_light));
+    bvh_node n0 = bvh_insert(&lvl0->spatial, orig0, map_new_id(m, map_kind_brush));
+    bvh_node n1 = bvh_insert(&lvl1->spatial, orig1, map_new_id(m, map_kind_brush));
 
     struct map_test_shift_probe probe = {0};
     map_add_shift_hook(m, map_test_shift_hook_cb, &probe);
@@ -1051,13 +1052,13 @@ static void t_map_hist_resize_undo(void)
 
     // BVH slot-reuse ABA regression & post-resize added level revert.
     struct bbox aba_orig = make_bbox(1.0, 1.0, 2.0, 2.0);
-    map_id aba_id1 = map_new_id(m, map_kind_light);
+    map_id aba_id1 = map_new_id(m, map_kind_brush);
     bvh_node aba_n = bvh_insert(&lvl0->spatial, aba_orig, aba_id1);
     expect_ne(map_hist_resize(m, hist, 5, 5, 0, 0), hist_id_nil);
 
     bvh_remove(&lvl0->spatial, aba_n);
     struct bbox aba_new = make_bbox(20.0, 20.0, 22.0, 22.0);
-    map_id aba_id2 = map_new_id(m, map_kind_light);
+    map_id aba_id2 = map_new_id(m, map_kind_brush);
     bvh_node reused_n = bvh_insert(&lvl0->spatial, aba_new, aba_id2);
     expect_eq(reused_n, aba_n);
 
@@ -1066,7 +1067,7 @@ static void t_map_hist_resize_undo(void)
     struct map_level *post_lvl = map_level(m, post_lvl_id);
     bvh_node post_n = bvh_insert(
             &post_lvl->spatial, make_bbox(10.0, 10.0, 12.0, 12.0),
-            map_new_id(m, map_kind_light));
+            map_new_id(m, map_kind_brush));
 
     expect(hist_undo(hist, m));
     expect_eq(bvh_val(&lvl0->spatial, reused_n), aba_id2);
@@ -1370,7 +1371,7 @@ static void map_fuzz_op_bvh(struct test_fuzz *fz, struct map_fuzz_state *s)
     uint64_t op = test_fuzz_range(fz, 0, 2);
     if (op == 0 || !lvl->spatial.len) {
         if (lvl->spatial.len < 64 && s->m->next_id_seq <= map_id_seq_mask)
-            (void) bvh_insert(&lvl->spatial, box, map_new_id(s->m, map_kind_light));
+            (void) bvh_insert(&lvl->spatial, box, map_new_id(s->m, map_kind_brush));
         return;
     }
 

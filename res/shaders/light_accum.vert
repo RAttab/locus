@@ -9,7 +9,7 @@
 // Coordinate spaces: [world] relative to world_area origin (Y-down) -> [NDC] (Y-up).
 // See algos/lighting.html (Sections 1.5, 6.2.1, 6.4).
 
-// Matches struct gpu_light in src/engine/light.c (96 bytes, std430).
+// Matches struct gpu_light in src/engine/light.c (112 bytes, std430).
 struct gpu_light
 {
     vec4 pos_z_rs;        // (rel_x [world], rel_y [world], z [world], source_radius [world])
@@ -17,7 +17,8 @@ struct gpu_light
     vec4 dir_spread_soft; // (cos_angle, sin_angle, spread [rad], cone_soft [rad])
     vec4 col_center;      // [linear HDR] (r, g, b, 0) center radiance * intensity
     vec4 col_edge;        // [linear HDR] (r, g, b, 0) rim/halo radiance * intensity
-    uvec4 wall_slice;     // (wall_offset, wall_count, 0, 0) slice into wall_idx[]
+    vec4 cookie_uv;       // [uv] (u0, v0, u1, v1) sub-rect in u_cookie_tex
+    uvec4 wall_slice;     // (wall_offset, wall_count, style_bands, floatBits(band_soft))
 };
 
 layout(std430, binding = 3) readonly buffer light_buf

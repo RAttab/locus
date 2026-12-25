@@ -17,6 +17,7 @@
 #include "session/entities.c"
 #include "session/entity_props.c"
 #include "session/text.c"
+#include "session/lights.c"
 #include "session/objects.c"
 #include "session/groups.c"
 #include "session/clipboard.c"

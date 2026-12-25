@@ -5,14 +5,17 @@
 //   - pass_ambient (overwrite): seeds ambient * cached_AO, mixing outdoor and
 //     indoor ambient colors via optional u_roof_tex.
 //   - pass_sun (additive): global directional sunlight modulated by (1 - roof),
-//     64-bit / single-ray wall transmittance, and heightfield raymarching.
+//     roof-plane blocking (eval_roof_sun_vis / u_roof_h), 32-column / single-ray
+//     wall transmittance, and heightfield raymarching (single-ray or 5-ray
+//     IGN-jittered horizontal object penumbra via flag_soft_objs).
 //   - pass_local (additive): instanced point/spotlight cones with dual-zone
-//     TTRPG radial falloff, angular cone feather, wall shadows, and heightfield
-//     raymarching.
+//     TTRPG radial falloff, rotated RGB cookie modulation (sample_cookie),
+//     angular cone feather, 32-column wall shadows, per-light stylized
+//     banding (apply_local_bands), and single/5-ray heightfield raymarching.
 // Coordinate spaces: fragment [px] in [0, u_light_vp], receiver [world]
 // relative to world_area origin (Y-down), textures [uv] (bottom-up FBO).
-// Radiance output: [linear HDR] GL_RGBA16F (alpha = 1.0 ambient, 0.0 additive).
-// See algos/lighting.html (Sections 1.2, 3.1-3.3, 4.2-4.4, 6.2.1, 6.4).
+// Radiance output: [linear HDR] GL_RGBA16F (alpha = roof ambient, 0.0 additive).
+// See algos/lighting.html (Sections 1.2, 3.1-3.3, 4.2-4.5, 6.2.1, 6.4, 7.1-7.3).
 //
 // References:
 //   - Jimenez, "Next Generation Post Processing in Call of Duty: Advanced
@@ -30,7 +33,7 @@ struct gpu_wall
     vec4 tint;       // [linear RGB] wall glass transmittance (0 = solid opaque)
 };
 
-// Matches struct gpu_light in src/engine/light.c (96 bytes, std430).
+// Matches struct gpu_light in src/engine/light.c (112 bytes, std430).
 struct gpu_light
 {
     vec4 pos_z_rs;        // (rel_x [world], rel_y [world], z [world], source_radius [world])
@@ -38,7 +41,8 @@ struct gpu_light
     vec4 dir_spread_soft; // (cos_angle, sin_angle, spread [rad], cone_soft [rad])
     vec4 col_center;      // [linear HDR] (r, g, b, 0) center radiance * intensity
     vec4 col_edge;        // [linear HDR] (r, g, b, 0) rim/halo radiance * intensity
-    uvec4 wall_slice;     // (wall_offset, wall_count, 0, 0) slice into wall_idx[]
+    vec4 cookie_uv;       // [uv] (u0, v0, u1, v1) sub-rect in u_cookie_tex
+    uvec4 wall_slice;     // (wall_offset, wall_count, style_bands, floatBits(band_soft))
 };
 
 layout(std430, binding = 1) readonly buffer wall_buf
@@ -59,15 +63,17 @@ layout(std430, binding = 3) readonly buffer light_buf
 layout(binding = 0) uniform sampler2D u_height_tex; // GL_RG16F: mip pyramid (height [world], opacity [0..1])
 layout(binding = 4) uniform sampler2D u_ao_tex;     // GL_R8: Pass 2 contact AO [0..1]
 layout(binding = 5) uniform sampler2D u_roof_tex;   // GL_R8: optional roof mask [0..1] (0 = outdoors, 1 = indoors)
+layout(binding = 6) uniform sampler2D u_cookie_tex; // optional RGB cookie texture for local lights
 
 uniform int u_pass_mode;   // matches enum light_pass_mode in src/engine/light.c
 uniform vec2 u_light_vp;   // [px] lightmap FBO dimensions
 uniform vec4 u_world_rect; // [world] (0, 0, world_w, world_h) visible world rect
 uniform vec4 u_pad_rect;   // [world] (pad_x0, pad_y0, pad_w, pad_h) padded height buffer rect
 uniform vec4 u_roof_rect;  // [world] (roof_x0, roof_y0, roof_w, roof_h) roof mask rect
+uniform float u_roof_h;    // [world] > 0: flat roof-plane height for sun blocking (0 = mask-only)
 uniform vec4 u_amb_out;    // [linear HDR] outdoor ambient RGB * intensity
 uniform vec4 u_amb_in;     // [linear HDR] indoor ambient RGB * intensity
-uniform vec4 u_sun_col;    // [linear HDR] directional sun RGB * intensity
+uniform vec4 u_sun_col;    // [linear HDR] (r, g, b, indoor_scale [0..1]) sun RGB * intensity + indoor multiplier
 uniform vec4 u_sun_dir;    // (-cos(az), -sin(az), tan(elev), tan(ang_rad)) toward sun
 uniform uvec2 u_sun_slice; // (wall_offset, wall_count) slice into wall_idx[] for sun pass
 uniform uint u_flags;      // bitmask matching light_accum_flag_* in src/engine/light.c
@@ -83,10 +89,12 @@ const int pass_sun     = 1; // light_pass_sun
 const int pass_local   = 2; // light_pass_local
 
 // Bitflags in u_flags and wall flags (must match src/engine/light.c).
-const uint flag_roof_mask = 1u; // light_accum_flag_roof
-const uint flag_no_objs   = 2u; // light_accum_flag_no_objs
-const uint flag_hard_wall = 4u; // light_accum_flag_hard_wall
-const uint wall_flag_inf  = 1u; // light_wall_flag_inf
+const uint flag_roof_mask = 1u;  // light_accum_flag_roof
+const uint flag_no_objs   = 2u;  // light_accum_flag_no_objs
+const uint flag_hard_wall = 4u;  // light_accum_flag_hard_wall
+const uint flag_cookie    = 8u;  // light_accum_flag_cookie
+const uint flag_soft_objs = 16u; // light_accum_flag_soft_objs
+const uint wall_flag_inf  = 1u;  // light_wall_flag_inf
 
 
 // -----------------------------------------------------------------------------
@@ -107,6 +115,14 @@ float max3(vec3 v)
     return max(v.r, max(v.g, v.b));
 }
 
+// Safe vertical occlusion step: guards against GLSL 4.50 smoothstep(e0, e1, h)
+// UB when z_ray is large enough that float32 ULP collapses z_ray - dz == z_ray + dz.
+float smooth_occ(float z_ray, float dz, float h)
+{
+    float e0 = z_ray - dz, e1 = z_ray + dz;
+    return (e1 > e0) ? smoothstep(e0, e1, h) : ((h >= z_ray) ? 1.0 : 0.0);
+}
+
 // Maps [world] position `q` (Y-down) into height buffer [uv] (bottom-up FBO).
 vec2 height_uv(vec2 q)
 {
@@ -120,7 +136,7 @@ float sample_roof(vec2 p)
 {
     if ((u_flags & flag_roof_mask) == 0u) return 0.0;
     vec2 t = (p - u_roof_rect.xy) / u_roof_rect.zw; // [0..1] Y-down
-    if (any(lessThan(t, vec2(0.0))) || any(greaterThan(t, vec2(1.0)))) return 0.0;
+    if (!(all(greaterThanEqual(t, vec2(0.0))) && all(lessThanEqual(t, vec2(1.0))))) return 0.0;
     return textureLod(u_roof_tex, vec2(t.x, 1.0 - t.y), 0.0).r;
 }
 
@@ -130,42 +146,16 @@ float sample_z_recv(vec2 p)
 {
     if ((u_flags & flag_no_objs) != 0u) return 0.0;
     vec2 huv = height_uv(p);
-    if (any(lessThan(huv, vec2(0.0))) || any(greaterThan(huv, vec2(1.0)))) return 0.0;
+    if (!(all(greaterThanEqual(huv, vec2(0.0))) && all(lessThanEqual(huv, vec2(1.0))))) return 0.0;
     return textureLod(u_height_tex, huv, 0.0).r;
 }
 
 
 // -----------------------------------------------------------------------------
-// wall occlusion (64-bit penumbra emitter mask, finite height, glass tint)
+// wall occlusion (32-column emitter occlusion, finite height, glass tint)
 // -----------------------------------------------------------------------------
 
-// Returns a 32-bit bitmask with bits [lo, hi) set (clamped to [0, 32]).
-// Explicit lo == 32 and hi == 32 guards avoid undefined shift widths in GLSL.
-uint mask_range32(int lo, int hi)
-{
-    int c_lo = clamp(lo, 0, 32);
-    int c_hi = clamp(hi, 0, 32);
-    if (c_hi <= c_lo) return 0u;
-    uint m_lo = (c_lo == 32) ? 0u : (0xFFFFFFFFu << uint(c_lo));
-    uint m_hi = (c_hi == 32) ? 0xFFFFFFFFu : ((1u << uint(c_hi)) - 1u);
-    return m_lo & m_hi;
-}
-
-// Returns a 64-bit uvec2 bitmask with bits [lo, hi) set across [0, 64).
-uvec2 mask_range64(int lo, int hi)
-{
-    return uvec2(mask_range32(lo, hi), mask_range32(lo - 32, hi - 32));
-}
-
-// Maps normalized emitter coordinate `u` in [-1..+1] (dithered by `j_bias` in
-// [-0.5..+0.5)) into a discrete bit boundary [0..64]. Exact +/-1 bounds skip
-// jitter so walls covering an entire edge never leak a single boundary bit.
-int emitter_bit(float u, float j_bias)
-{
-    if (u <= -1.0) return 0;
-    if (u >=  1.0) return 64;
-    return clamp(int(round((u * 0.5 + 0.5) * 64.0 + j_bias)), 0, 64);
-}
+const int wall_occ_bins = 32;
 
 // Transforms wall segment (wa, wb) [world] into P's light-aligned local frame
 // (+X along unit direction `d_hat` toward light, +Y perpendicular) and clips
@@ -227,93 +217,376 @@ bool ray_cross_wall_x(vec2 a, vec2 b, out float x_hit)
 
 // Projects clipped local wall segment (a, b) onto the normalized emitter bar
 // [-1..+1] using `scale` (= d_l / r_eff for local lights, 1 / pen_slope for sun)
-// (Section 3.1). Outputs centerline hit `x_hit` [world], clamped fractional
-// emitter coverage `cov_w` [0..1] (for translucent/soft-tip walls), and interval
-// [u_lo, u_hi]. In `hard` mode, skips emitter projection for a single-ray check.
+// (Section 3.1). Outputs normalized emitter interval [u_lo, u_hi].
 bool wall_emitter_bounds(
-        vec2 a, vec2 b, bool hard, float scale,
-        out float x_hit, out float cov_w, out float u_lo, out float u_hi)
+        vec2 a, vec2 b, float scale, out float u_lo, out float u_hi)
 {
-    cov_w = 1.0;
-    u_lo = 0.0;
-    u_hi = 0.0;
-    if (hard) return ray_cross_wall_x(a, b, x_hit);
-
     // Perspective projection of wall endpoints through P onto the emitter bar:
     // y / x = tan(offset_angle); multiplying by `scale` maps cone edges to +/-1.
     float u_a = (a.y / a.x) * scale;
     float u_b = (b.y / b.x) * scale;
     u_lo = min(u_a, u_b);
     u_hi = max(u_a, u_b);
-    if (u_hi <= -1.0 || u_lo >= 1.0) return false;
-
-    // Clamped overlap fraction [0..1] with [-1, +1] emitter bar (used for glass/soft tip).
-    cov_w = max(min(u_hi, 1.0) - max(u_lo, -1.0), 0.0) * 0.5;
-
-    // If the wall enters the penumbra wedge without crossing y = 0, estimate
-    // wall distance from whichever endpoint sits closer to the centerline.
-    if (!ray_cross_wall_x(a, b, x_hit)) x_hit = (abs(a.y) < abs(b.y)) ? a.x : b.x;
-    return true;
+    return u_hi > -1.0 && u_lo < 1.0;
 }
 
-// Evaluates RGB wall transmittance [0..1] at receiver (p [world], z_recv [world])
-// across the culled slice `wall_idx[wall_off .. wall_off + wall_cnt)` (Section 3.1-3.2).
-// Solid full-height blockers clear bits in a shared 64-bit emitter visibility mask
-// so adjacent wall corners merge without double-darkening or joint leaks; finite-height
-// tips and tinted/translucent walls multiply RGB `t_tint`.
-vec3 eval_walls(
-        vec2 p, float z_recv, vec2 d_hat, float d_l, bool is_sun,
-        float slope, float pen_slope, float r_eff, uint wall_off, uint wall_cnt)
+// Clips ray segment `p + s * dir` (`s in [s_lo, s_hi]`) against axis-aligned box
+// `[bmin, bmax]`. Returns true when a positive-length overlap remains.
+bool clip_ray_box(
+        vec2 p, vec2 dir, vec2 bmin, vec2 bmax, inout float s_lo, inout float s_hi)
 {
-    if (wall_cnt == 0u) return vec3(1.0);
+    for (int axis = 0; axis < 2; ++axis) {
+        if (abs(dir[axis]) > 1e-6) {
+            float t0 = (bmin[axis] - p[axis]) / dir[axis];
+            float t1 = (bmax[axis] - p[axis]) / dir[axis];
+            s_lo = max(s_lo, min(t0, t1));
+            s_hi = min(s_hi, max(t0, t1));
+        }
+        else if (p[axis] < bmin[axis] || p[axis] > bmax[axis]) {
+            return false;
+        }
+    }
+    return (s_hi - s_lo) > 1e-4;
+}
 
-    bool hard = (u_flags & flag_hard_wall) != 0u || (is_sun && pen_slope <= 0.0);
+// Per-receiver wall evaluation parameters shared by hard and soft wall passes.
+struct wall_eval_ctx
+{
+    vec2 p;               // [world] receiver position (Y-down)
+    vec2 d_hat;           // unit XY vector from receiver toward light/sun
+    vec2 perp;            // unit XY vector perpendicular to d_hat
+    float z_recv;         // [world] receiver elevation
+    float d_l;            // [world] horizontal distance to light (0 for sun)
+    float slope;          // dz/ds ray elevation slope
+    float pen_slope;      // angular penumbra slope tan(alpha)
+    float scale;          // lateral projection scale mapping y/x onto [-1, +1]
+    float inv_scale;      // 1 / scale
+    float j_u;            // [0..1] stratified IGN jitter for emitter columns
+    bool is_sun;          // true for directional sun, false for local light
+    bool has_roof_sun;    // true when 3D roof-plane sealing applies
+    float roof_here;      // [0..1] roof coverage at receiver p
+    float roof_back;      // [world] inward roof-mask clearance behind wall segment
+    float s_roof;         // [world] distance along ray to roof plane z = u_roof_h
+    bool roof_ceil_near;  // true when p + d_hat * s_roof is within padded roof AABB
+    bool check_transit;   // true when outdoor sun rays may transit underneath a roof
+    float transit_margin; // [world] roof-edge clearance before s_roof
+    float transit_step;   // [world] roof-mask march step size
+    float inv_sky_here;   // 1 / mix(1, u_sun_col.a, roof_here) to avoid double-attenuation
+};
+
+// Populates per-receiver constants and 3D roof-seam / transit metadata for eval_walls*().
+wall_eval_ctx make_wall_eval_ctx(
+        vec2 p, float z_recv, vec2 d_hat, float d_l, bool is_sun,
+        float slope, float pen_slope, float r_eff, float roof_here)
+{
+    wall_eval_ctx ctx;
+    ctx.p = p;
+    ctx.d_hat = d_hat;
+    ctx.perp = vec2(-d_hat.y, d_hat.x);
+    ctx.z_recv = z_recv;
+    ctx.d_l = d_l;
+    ctx.slope = slope;
+    ctx.pen_slope = pen_slope;
     // Emitter projection scale: maps lateral angle (y/x) onto [-1, +1] emitter cone.
-    float scale = is_sun ? (1.0 / max(pen_slope, 1e-8)) : (d_l / r_eff);
-    float j_bias = ign(gl_FragCoord.xy) - 0.5;        // [-0.5..+0.5) IGN bit dither
-    uvec2 vis_bits = uvec2(0xFFFFFFFFu, 0xFFFFFFFFu); // 64-bit unoccluded emitter mask
-    vec3 t_tint = vec3(1.0);                          // [linear RGB] glass/soft transmittance
+    ctx.scale = is_sun ? (1.0 / max(pen_slope, 1e-8)) : (d_l / r_eff);
+    ctx.inv_scale = 1.0 / max(ctx.scale, 1e-8);
+    // Stratified sub-bin jitter in (0, 1) keeps penumbras unbiased without boundary leaks.
+    ctx.j_u = clamp(ign(gl_FragCoord.xy), 1e-4, 0.9999);
+    ctx.is_sun = is_sun;
+    ctx.has_roof_sun = is_sun && (u_flags & flag_roof_mask) != 0u
+        && u_roof_h > 0.0 && z_recv < u_roof_h;
+    ctx.roof_here = roof_here;
+    ctx.roof_back = 0.0;
+    ctx.s_roof = 0.0;
+    ctx.roof_ceil_near = false;
+    ctx.check_transit = false;
+    ctx.transit_margin = 0.0;
+    ctx.transit_step = 0.0;
+    ctx.inv_sky_here = 1.0;
+    if (ctx.has_roof_sun) {
+        vec2 r_tex = u_roof_rect.zw / vec2(max(textureSize(u_roof_tex, 0), ivec2(1)));
+        float r_tex_max = max(r_tex.x, r_tex.y);
+        ctx.roof_back = 3.0 * r_tex_max;
+        ctx.s_roof = (u_roof_h - z_recv) / max(slope, 1e-4);
+        float r_pad = ctx.s_roof * pen_slope + ctx.roof_back;
+        vec2 q_roof = p + d_hat * ctx.s_roof;
+        ctx.roof_ceil_near = all(greaterThanEqual(q_roof, u_roof_rect.xy - vec2(r_pad)))
+            && all(lessThanEqual(q_roof, u_roof_rect.xy + u_roof_rect.zw + vec2(r_pad)));
+
+        if (roof_here < 0.99 && u_sun_col.a < 0.999) {
+            ctx.transit_margin = max(ctx.s_roof * pen_slope, ctx.roof_back);
+            ctx.transit_step = max(2.0 * r_tex_max, 1e-3);
+            float s_hi_chk = ctx.s_roof - ctx.roof_back;
+            float s_lo_chk = 0.0;
+            if (s_hi_chk > 1e-4 && clip_ray_box(
+                    p, d_hat, u_roof_rect.xy - vec2(r_pad),
+                    u_roof_rect.xy + u_roof_rect.zw + vec2(r_pad), s_lo_chk, s_hi_chk))
+            {
+                ctx.check_transit = true;
+                ctx.inv_sky_here = 1.0 / max(mix(1.0, u_sun_col.a, roof_here), 1e-4);
+            }
+        }
+    }
+    return ctx;
+}
+
+// Evaluates [0..1] under-roof transit fraction along unit ray `ray_dir` for the
+// vertical solar-disc slice above opaque wall occlusion `col_occ` and below
+// `u_roof_h`. Running per unblocked ray column ensures solid building corners
+// never darken outdoor penumbra rays with blocked centerline transit, and IGN
+// jitter + smooth roof-edge fade prevent stair-stepping or hard cliffs.
+float eval_roof_transit_ray(
+        wall_eval_ctx ctx, vec2 ray_dir, float col_occ, float j_step)
+{
+    if (!ctx.check_transit || col_occ >= 0.999) return 0.0;
+
+    float s_lo = 0.0;
+    float s_hi = ctx.s_roof - ctx.roof_back;
+    if (s_hi <= 1e-4) return 0.0;
+    if (!clip_ray_box(
+            ctx.p, ray_dir, u_roof_rect.xy, u_roof_rect.xy + u_roof_rect.zw, s_lo, s_hi))
+    {
+        return 0.0;
+    }
+
+    // Early out if opaque walls already cover everything below u_roof_h at s_lo.
+    float b_lo = smooth_occ(
+            ctx.z_recv + s_lo * ctx.slope, max(s_lo * ctx.pen_slope, 1e-4), u_roof_h);
+    if (b_lo <= col_occ + 1e-4) return 0.0;
+
+    float s_fade0 = max(ctx.s_roof - ctx.transit_margin, 0.0);
+    bool has_fade = (s_hi > s_fade0 + 1e-4);
+    float span = s_hi - s_lo;
+    int steps = clamp(int(ceil(span / ctx.transit_step)), 1, 64);
+    float ds = span / float(steps);
+    float open_span = max(1.0 - col_occ, 1e-4);
+    float under_max = 0.0;
+
+    for (int i = 0; i < steps; ++i) {
+        float s = s_lo + (float(i) + j_step) * ds;
+        float r = sample_roof(ctx.p + ray_dir * s);
+        if (r <= 0.01) continue;
+        float b_s = smooth_occ(
+                ctx.z_recv + s * ctx.slope, max(s * ctx.pen_slope, 1e-4), u_roof_h);
+        float overlap = max(b_s - col_occ, 0.0);
+        if (overlap <= 0.0) break;
+        float fade = has_fade ? (1.0 - smoothstep(s_fade0, s_hi, s)) : 1.0;
+        under_max = max(under_max, r * overlap * fade);
+        if (under_max >= open_span - 1e-3) break;
+    }
+    return clamp(under_max / open_span, 0.0, 1.0);
+}
+
+// Converts per-ray transit fraction `tr` into the incremental indoor-sun multiplier
+// relative to `sky = mix(1, u_sun_col.a, ctx.roof_here)` already applied at `p`.
+float transit_atten_scale(wall_eval_ctx ctx, float tr)
+{
+    if (tr <= ctx.roof_here) return 1.0;
+    return mix(1.0, u_sun_col.a, tr) * ctx.inv_sky_here;
+}
+
+// Evaluates [0..1] vertical occlusion at horizontal distance `x_hit` along `ray_dir`,
+// sealing full-height walls and stained-glass windows watertight against the roof
+// plane z = u_roof_h when approached from under a roof (indoor or through-window).
+float wall_vertical_occ(
+        wall_eval_ctx ctx, vec2 ray_dir, float x_hit, float w_h, bool roof_seal)
+{
+    float z_ray = ctx.z_recv + x_hit * ctx.slope;
+    float dz = max(x_hit * ctx.pen_slope, 1e-4);
+    float s_z = smooth_occ(z_ray, dz, w_h);
+    if (roof_seal && s_z < 1.0 && x_hit <= ctx.s_roof + ctx.roof_back) {
+        float s_test = max(x_hit - ctx.roof_back, 0.0);
+        if (sample_roof(ctx.p + ray_dir * s_test) > 0.5) s_z = 1.0;
+    }
+    return s_z;
+}
+
+// Maps emitter interval [u_lo, u_hi] in [-1, +1] to covered jittered column
+// indices k where u_k = ((k + j_u) / N) * 2 - 1 lies inside [u_lo, u_hi].
+bool wall_emitter_bins(float u_lo, float u_hi, float j_u, out int k_lo, out int k_hi)
+{
+    float f_lo = (u_lo * 0.5 + 0.5) * float(wall_occ_bins) - j_u;
+    float f_hi = (u_hi * 0.5 + 0.5) * float(wall_occ_bins) - j_u;
+    k_lo = (u_lo <= -1.0) ? 0 : max(0, int(ceil(f_lo)));
+    k_hi = (u_hi >=  1.0) ? (wall_occ_bins - 1) : min(wall_occ_bins - 1, int(floor(f_hi)));
+    return k_hi >= k_lo;
+}
+
+// Single-ray hard wall transmittance [0..1] across `wall_idx[wall_off .. +wall_cnt)`.
+vec3 eval_walls_hard(wall_eval_ctx ctx, uint wall_off, uint wall_cnt)
+{
+    vec3 tint = vec3(1.0); // [linear RGB] accumulated transmittance
+    float occ_max = 0.0;   // [0..1] max opaque vertical wall occlusion along ray
+    for (uint i = 0u; i < wall_cnt; ++i) {
+        gpu_wall w = walls[wall_idx[wall_off + i]];
+        vec2 a, b;
+        if (!clip_wall_local(
+                ctx.p, ctx.d_hat, ctx.d_l, !ctx.is_sun, w.ab.xy, w.ab.zw, w.h_op_bleed.z, a, b))
+        {
+            continue;
+        }
+
+        float x_hit = 0.0;
+        if (!ray_cross_wall_x(a, b, x_hit)) continue;
+
+        bool is_inf = (uint(w.h_op_bleed.w) & wall_flag_inf) != 0u;
+        float w_h = w.h_op_bleed.x;
+        float op = w.h_op_bleed.y;
+        bool is_opaque = (max3(w.tint.rgb) <= 1e-5) && (op >= 0.999);
+        bool roof_seal = ctx.has_roof_sun && !is_inf && w_h >= u_roof_h - 1e-3;
+        float s_z = is_inf ? 1.0 : wall_vertical_occ(ctx, ctx.d_hat, x_hit, w_h, roof_seal);
+        if (s_z <= 0.0) continue;
+
+        if (is_opaque) occ_max = max(occ_max, s_z);
+        tint *= mix(vec3(1.0), w.tint.rgb, s_z * op);
+        if (max3(tint) <= 1e-5) return vec3(0.0);
+    }
+    if (ctx.check_transit) {
+        float tr = eval_roof_transit_ray(ctx, ctx.d_hat, occ_max, ctx.j_u);
+        tint *= transit_atten_scale(ctx, tr);
+    }
+    return tint;
+}
+
+// Classifies wall vertical span across [x_min_ab, x_max_ab] relative to the
+// ray's penumbra cone. Returns false when the wall lies completely below the
+// ray and cannot trigger roof-seam sealing; sets `full_h = true` when the wall
+// covers the entire vertical penumbra span.
+bool wall_classify_height(
+        wall_eval_ctx ctx, float x_min_ab, float x_max_ab,
+        float w_h, bool is_inf, bool roof_seal, out bool full_h)
+{
+    full_h = is_inf;
+    if (is_inf) return true;
+    float z0 = ctx.z_recv + x_min_ab * ctx.slope;
+    float z1 = ctx.z_recv + x_max_ab * ctx.slope;
+    float dz0 = max(x_min_ab * ctx.pen_slope, 1e-4);
+    float dz1 = max(x_max_ab * ctx.pen_slope, 1e-4);
+    if (w_h >= max(z0 + dz0, z1 + dz1)) {
+        full_h = true;
+        return true;
+    }
+    return (w_h > min(z0 - dz0, z1 - dz1))
+        || (roof_seal && ctx.roof_ceil_near && x_min_ab <= ctx.s_roof + ctx.roof_back);
+}
+
+// Soft 32-column projected-emitter wall transmittance [0..1] (Section 3.1-3.2, 7.1).
+// Opaque walls max-union into `col_occ[]` (preventing corner notches and double-darkening);
+// translucent/stained-glass walls multiply `col_tint[]` per column so adjacent opaque
+// walls never dilute window chroma with un-tinted white.
+vec3 eval_walls_soft(wall_eval_ctx ctx, uint wall_off, uint wall_cnt)
+{
+    float col_occ[wall_occ_bins];
+    vec3 col_tint[wall_occ_bins];
+    bool has_opaque = false;
+    bool has_tint = false;
 
     for (uint i = 0u; i < wall_cnt; ++i) {
         gpu_wall w = walls[wall_idx[wall_off + i]];
         vec2 a, b;
-        if (!clip_wall_local(p, d_hat, d_l, !is_sun, w.ab.xy, w.ab.zw, w.h_op_bleed.z, a, b)) {
+        if (!clip_wall_local(
+                ctx.p, ctx.d_hat, ctx.d_l, !ctx.is_sun, w.ab.xy, w.ab.zw, w.h_op_bleed.z, a, b))
+        {
             continue;
         }
 
-        float x_hit = 0.0, cov_w = 1.0, u_lo = 0.0, u_hi = 0.0;
-        if (!wall_emitter_bounds(a, b, hard, scale, x_hit, cov_w, u_lo, u_hi)) continue;
+        float u_lo = 0.0, u_hi = 0.0;
+        if (!wall_emitter_bounds(a, b, ctx.scale, u_lo, u_hi)) continue;
 
-        // Vertical finite-height test: compare wall top against ray elevation z_ray
-        // widened by vertical penumbra half-width `dz = x_hit * pen_slope`.
         bool is_inf = (uint(w.h_op_bleed.w) & wall_flag_inf) != 0u;
-        float s_z = 1.0; // [0..1] vertical occlusion factor
-        if (!is_inf) {
-            float z_ray = z_recv + x_hit * slope;     // [world]
-            float dz = max(x_hit * pen_slope, 1e-4);  // [world] vertical penumbra half-span
-            s_z = smoothstep(z_ray - dz, z_ray + dz, w.h_op_bleed.x);
-            if (s_z <= 0.0) continue;
-        }
-
-        vec3 glass = w.tint.rgb;                      // [linear RGB] transmittance
-        float op = w.h_op_bleed.y;                    // [0..1] wall opacity
+        float w_h = w.h_op_bleed.x;
+        float op = w.h_op_bleed.y;
+        vec3 glass = w.tint.rgb; // [linear RGB] transmittance
         bool is_opaque = (max3(glass) <= 1e-5) && (op >= 0.999);
-        if (hard) {
-            t_tint *= mix(vec3(1.0), glass, s_z * op);
-            if (max3(t_tint) <= 1e-5) return vec3(0.0);
-        }
-        else if (is_opaque && s_z >= 0.999) {
-            // Clear covered emitter bits via bitmask AND so adjoining segments union cleanly.
-            vis_bits &= ~mask_range64(emitter_bit(u_lo, j_bias), emitter_bit(u_hi, j_bias));
-            if ((vis_bits.x | vis_bits.y) == 0u) return vec3(0.0);
+        bool roof_seal = ctx.has_roof_sun && !is_inf && w_h >= u_roof_h - 1e-3;
+
+        float x_min_ab = min(a.x, b.x);
+        float x_max_ab = max(a.x, b.x);
+        bool full_h;
+        if (!wall_classify_height(ctx, x_min_ab, x_max_ab, w_h, is_inf, roof_seal, full_h))
+            continue;
+
+        if (is_opaque && full_h && u_lo <= -1.0 && u_hi >= 1.0) return vec3(0.0);
+
+        int k_lo, k_hi;
+        if (!wall_emitter_bins(u_lo, u_hi, ctx.j_u, k_lo, k_hi)) continue;
+
+        if (is_opaque) {
+            if (!has_opaque) {
+                for (int k = 0; k < wall_occ_bins; ++k) col_occ[k] = 0.0;
+                has_opaque = true;
+            }
+            if (full_h) {
+                for (int k = k_lo; k <= k_hi; ++k) col_occ[k] = 1.0;
+                continue;
+            }
         }
         else {
-            // Translucent, stained-glass, or finite-height soft-tip wall attenuation.
-            t_tint *= mix(vec3(1.0), glass, cov_w * s_z * op);
+            if (!has_tint) {
+                for (int k = 0; k < wall_occ_bins; ++k) col_tint[k] = vec3(1.0);
+                has_tint = true;
+            }
+            if (full_h) {
+                vec3 t_w = mix(vec3(1.0), glass, op);
+                for (int k = k_lo; k <= k_hi; ++k) col_tint[k] *= t_w;
+                continue;
+            }
+        }
+
+        // Intersect each covered column ray y = (u_k / scale) * x with segment (a, b):
+        //   (x - a.x) * d.y - (y - a.y) * d.x = 0  =>  x = c / (d.y - m_k * d.x)
+        vec2 d_ab = b - a;
+        float c_ab = a.x * d_ab.y - a.y * d_ab.x;
+        for (int k = k_lo; k <= k_hi; ++k) {
+            float u_k = ((float(k) + ctx.j_u) / float(wall_occ_bins)) * 2.0 - 1.0;
+            float m_k = u_k * ctx.inv_scale;
+            float denom = d_ab.y - m_k * d_ab.x;
+            float x_k = (abs(denom) > 1e-8)
+                ? clamp(c_ab / denom, x_min_ab, x_max_ab)
+                : x_min_ab;
+            float s_z = wall_vertical_occ(ctx, ctx.d_hat + ctx.perp * m_k, x_k, w_h, roof_seal);
+            if (is_opaque) {
+                col_occ[k] = max(col_occ[k], s_z);
+            }
+            else if (s_z > 0.0) {
+                col_tint[k] *= mix(vec3(1.0), glass, s_z * op);
+            }
         }
     }
 
-    return (float(bitCount(vis_bits.x) + bitCount(vis_bits.y)) / 64.0) * t_tint;
+    if (!has_opaque && !has_tint && !ctx.check_transit) return vec3(1.0);
+
+    vec3 sum = vec3(0.0);
+    for (int k = 0; k < wall_occ_bins; ++k) {
+        float occ = has_opaque ? col_occ[k] : 0.0;
+        float vis = max(1.0 - occ, 0.0);
+        if (vis <= 0.0) continue;
+        if (ctx.check_transit) {
+            float u_k = ((float(k) + ctx.j_u) / float(wall_occ_bins)) * 2.0 - 1.0;
+            vec2 ray_k = normalize(ctx.d_hat + ctx.perp * (u_k * ctx.inv_scale));
+            float j_k = ign(gl_FragCoord.xy + vec2(float(k) * 7.0 + 13.0, 29.0));
+            float tr = eval_roof_transit_ray(ctx, ray_k, occ, j_k);
+            vis *= transit_atten_scale(ctx, tr);
+        }
+        sum += has_tint ? (vis * col_tint[k]) : vec3(vis);
+    }
+    return sum / float(wall_occ_bins);
+}
+
+// Evaluates RGB wall transmittance [0..1] at receiver (p [world], z_recv [world])
+// across the culled slice `wall_idx[wall_off .. wall_off + wall_cnt)` (Section 3.1-3.2),
+// including per-ray outdoor under-roof transit attenuation for directional sunlight.
+vec3 eval_walls(
+        vec2 p, float z_recv, vec2 d_hat, float d_l, bool is_sun,
+        float slope, float pen_slope, float r_eff, uint wall_off, uint wall_cnt,
+        float roof_here)
+{
+    bool hard = (u_flags & flag_hard_wall) != 0u || (is_sun && pen_slope <= 0.0);
+    wall_eval_ctx ctx = make_wall_eval_ctx(
+            p, z_recv, d_hat, d_l, is_sun, slope, pen_slope, r_eff, roof_here);
+    if (wall_cnt == 0u && !ctx.check_transit) return vec3(1.0);
+    return hard ? eval_walls_hard(ctx, wall_off, wall_cnt)
+                : eval_walls_soft(ctx, wall_off, wall_cnt);
 }
 
 
@@ -388,7 +661,7 @@ float eval_height_occ(
     if (hs.y <= 0.0 || hs.x <= 0.0) return 0.0;
     float z_ray = z_recv + s * slope + eps_z;    // [world] ray centerline + bias
     float dz = max(s * pen_slope, 1e-4);         // [world] vertical penumbra half-width
-    return hs.y * smoothstep(z_ray - dz, z_ray + dz, hs.x);
+    return hs.y * smooth_occ(z_ray, dz, hs.x);
 }
 
 // Traces ray `(p, z_recv)` toward light along `d_hat` up to `s_limit` [world]
@@ -433,7 +706,7 @@ float march_height_field(
         if (s >= s_limit || occ_max >= 0.99) break;
 
         vec2 huv = height_uv(p + d_hat * s);        // [uv] bottom-up
-        if (any(lessThan(huv, vec2(0.0))) || any(greaterThanEqual(huv, vec2(1.0)))) break;
+        if (!(all(greaterThanEqual(huv, vec2(0.0))) && all(lessThan(huv, vec2(1.0))))) break;
 
         vec2 pos_tex0 = huv * vec2(size0);          // [texel] continuous mip-0 coord
         ivec2 p0 = clamp(ivec2(pos_tex0), ivec2(0), size0 - 1);
@@ -458,6 +731,37 @@ float march_height_field(
     }
 
     return 1.0 - occ_max;
+}
+
+// Evaluates heightfield object visibility in [0..1] along unit direction `d_hat`.
+// When flag_soft_objs is enabled and `horiz_slope` > 1e-4, averages 5 stratified
+// IGN-jittered horizontal rays across the emitter's angular span `horiz_slope`,
+// scaling local-light reach and slope so finite-height elevation remains exact.
+float eval_obj_visibility(
+        vec2 p, float z_recv, vec2 d_hat, float s_limit,
+        float slope, float pen_slope, float horiz_slope,
+        float delta_s, float eps_z, bool is_sun)
+{
+    if ((u_flags & flag_no_objs) != 0u) return 1.0;
+    if ((u_flags & flag_soft_objs) == 0u || horiz_slope <= 1e-4) {
+        return march_height_field(p, z_recv, d_hat, s_limit, slope, pen_slope, delta_s, eps_z);
+    }
+
+    vec2 perp = vec2(-d_hat.y, d_hat.x); // unit tangent across emitter width
+    float j = ign(gl_FragCoord.xy + vec2(17.0, 31.0)); // [0..1) decorrelated from step jitter
+    float sum = 0.0;
+    for (int k = 0; k < 5; ++k) {
+        float u = -1.0 + 2.0 * (float(k) + j) * 0.2; // stratified in [-1, +1]
+        float lat = u * horiz_slope;                 // lateral tangent offset tan(theta_lat)
+        vec2 ray_dir = normalize(d_hat + perp * lat);
+        // Scale local-light reach and dz/ds slope by sec(theta_lat) = sqrt(1 + lat^2)
+        // so angled fan rays reach the same perpendicular emitter plane and height l_z.
+        float factor = sqrt(1.0 + lat * lat);
+        float ray_lim = is_sun ? s_limit : (s_limit * factor);
+        float ray_slope = is_sun ? slope : (slope / factor);
+        sum += march_height_field(p, z_recv, ray_dir, ray_lim, ray_slope, pen_slope, delta_s, eps_z);
+    }
+    return sum * 0.2;
 }
 
 
@@ -492,6 +796,28 @@ vec3 eval_radial_intensity(gpu_light l, float d)
     return l.col_center.rgb * t;
 }
 
+// Evaluates rotated, bounds-clipped RGB cookie texture modulation [linear premul]
+// at [world] position `p`. Uses analytic `textureGrad()` so mipmapped cookies
+// remain well-defined inside non-uniform light-radius / bounds branches (GLSL 4.50 §8.9).
+vec3 sample_cookie(gpu_light l, vec2 p, vec2 px_world)
+{
+    if ((u_flags & flag_cookie) == 0u) return vec3(1.0);
+    vec2 rel = p - l.pos_z_rs.xy;    // [world] offset from light center (Y-down)
+    vec2 dir = l.dir_spread_soft.xy; // unit (cos(angle), sin(angle))
+    // Inverse rotation into light-local frame (Y-down).
+    vec2 local = vec2(dot(rel, dir), -dir.y * rel.x + dir.x * rel.y); // [world]
+    float inv_d = 0.5 / max(l.rad_core_k.x, 1e-4); // [1/world] avoids 2*r overflow
+    vec2 t = local * inv_d + 0.5;                  // [0..1] normalized cookie square
+    // Return 0 outside [0, 1]^2 so non-black border texels never smear under CLAMP_TO_EDGE.
+    if (!(all(greaterThanEqual(t, vec2(0.0))) && all(lessThanEqual(t, vec2(1.0))))) return vec3(0.0);
+    vec2 uv_span = l.cookie_uv.zw - l.cookie_uv.xy; // [uv]
+    vec2 cuv = l.cookie_uv.xy + t * uv_span;        // [uv]
+    // Analytic screen-space UV Jacobian (d/dx_px -> +px_world.x, d/dy_px -> -px_world.y).
+    vec2 grad_x = vec2(dir.x, -dir.y) * (px_world.x * inv_d) * uv_span;
+    vec2 grad_y = vec2(dir.y,  dir.x) * (-px_world.y * inv_d) * uv_span;
+    return textureGrad(u_cookie_tex, cuv, grad_x, grad_y).rgb;
+}
+
 // Evaluates [0..1] spotlight angular beam feather mask for unit vector
 // `d_from_light` pointing from light center toward P (Section 3.3).
 // Returns 1.0 for omnidirectional point lights (spread <= 0).
@@ -509,24 +835,225 @@ float eval_cone_mask(gpu_light l, vec2 d_from_light)
 }
 
 
+// ITU-R BT.709-6 linear RGB -> relative luminance weights.
+const vec3 rec709_luma = vec3(0.2126, 0.7152, 0.0722);
+
+// Quantizes a single local light's radial/wall radiance [linear HDR] into
+// `bands` (2..6) perceptual tiers normalized to the light's peak center/edge
+// luminance, leaving object shadows smooth so 5-ray IGN jitter is never amplified.
+vec3 apply_local_bands(vec3 c, gpu_light l)
+{
+    uint bands = l.wall_slice.z;
+    if (bands < 2u) return c;
+    float l_val = dot(c, rec709_luma);              // [linear HDR] input luminance
+    if (l_val <= 1e-6) return c;
+
+    float l_peak = max(max(dot(l.col_center.rgb, rec709_luma),
+                           dot(l.col_edge.rgb, rec709_luma)), 1e-4); // [linear HDR]
+    float t = sqrt(clamp(l_val / l_peak, 0.0, 1.0)); // [0..1] perceptual ramp
+    float n = float(bands);
+    float u = clamp(t * n - 0.5, 0.0, n - 1.0);
+    float band_soft = clamp(uintBitsToFloat(l.wall_slice.w), 0.0, 1.0); // [0..1]
+    float hw = mix(0.02, 0.48, band_soft);          // [0..0.5] step half-width
+    float band_f = floor(u) + smoothstep(0.5 - hw, 0.5 + hw, fract(u));
+    float t_q = (band_f + 0.5) / n;                 // [0..1] quantized ramp
+    float t_new = mix(t, t_q, smoothstep(0.0, 0.12, t)); // fade banding near black
+    float l_new = l_peak * (t_new * t_new);         // [linear HDR] quantized luma
+    return c * (l_new / l_val);
+}
+
+
 // -----------------------------------------------------------------------------
 // pass entrypoints
 // -----------------------------------------------------------------------------
 
-// Pass 3a (overwrite): seeds lightmap with AO-modulated outdoor/indoor ambient.
+// Pass 3a (overwrite): seeds lightmap with AO-modulated outdoor/indoor ambient
+// and stores [0..1] roof coverage in alpha for Pass 4 indoor-only style banding.
 vec4 eval_ambient_pass(vec2 p, vec2 fbo_uv)
 {
     float ao = textureLod(u_ao_tex, fbo_uv, 0.0).r; // [0..1]
     float roof = sample_roof(p);                    // [0..1] 0=outdoors, 1=indoors
     vec3 amb = mix(u_amb_out.rgb, u_amb_in.rgb, roof); // [linear HDR]
-    return vec4(amb * ao, 1.0);
+    return vec4(amb * ao, roof);
 }
 
-// Pass 3b (additive): evaluates global directional sun attenuated by roof mask,
-// wall shadows, and heightfield object shadows.
+// Evaluates [0..1] sunlight visibility past horizontal roofs at elevation `u_roof_h`.
+// Projects the sun ray from (p, z_recv) to plane z = u_roof_h and samples u_roof_tex
+// with a stratified 8-tap IGN-rotated Vogel disc (uniform area weighting, no unjittered
+// center spike) so roofed buildings block sunbeams through the roof cleanly with smooth
+// soft-edged roof shadows.
+float eval_roof_sun_vis(vec2 p, float z_recv, vec2 d_hat, float slope, float pen_slope)
+{
+    if ((u_flags & flag_roof_mask) == 0u || u_roof_h <= 0.0 || z_recv >= u_roof_h)
+        return 1.0;
+
+    float s_roof = (u_roof_h - z_recv) / max(slope, 1e-4);
+    vec2 q_center = p + d_hat * s_roof;
+    if (pen_slope <= 1e-4) return 1.0 - sample_roof(q_center);
+
+    const int roof_taps = 8;
+    vec2 perp = vec2(-d_hat.y, d_hat.x);
+    float j_ang = ign(gl_FragCoord.xy + vec2(43.0, 19.0)) * 6.2831853; // [rad]
+    float j_rad = ign(gl_FragCoord.xy + vec2(11.0, 67.0));             // [0..1)
+    float occ = 0.0;
+    for (int k = 0; k < roof_taps; ++k) {
+        float r = sqrt((float(k) + j_rad) / float(roof_taps));
+        float a = j_ang + float(k) * 2.39996323;     // golden angle pi*(3 - sqrt(5))
+        float u = r * cos(a);
+        float v = r * sin(a);
+        vec2 ray_dir = normalize(d_hat + perp * (u * pen_slope));
+        float slope_k = max(slope + v * pen_slope, 1e-4);
+        float s_r = (u_roof_h - z_recv) / slope_k;
+        occ += sample_roof(p + ray_dir * s_r);
+    }
+    return 1.0 - occ / float(roof_taps);
+}
+
+// Evaluates RGB wall transmittance [0..1] along one 3D joint sun ray `ray_dir`
+// with elevation slope `slope_k`, honoring per-wall `bleed` along `ctx.d_hat`
+// and sealing only near-roof walls (`s_w <= s_r + ctx.roof_back`).
+vec3 eval_joint_wall_tint(
+        wall_eval_ctx ctx, vec2 ray_dir, float slope_k, uint wall_off, uint wall_cnt)
+{
+    float cos_ray = dot(ray_dir, ctx.d_hat);
+    float s_r = (u_roof_h - ctx.z_recv) / slope_k;
+    vec3 ray_tint = vec3(1.0);
+
+    for (uint i = 0u; i < wall_cnt; ++i) {
+        gpu_wall w = walls[wall_idx[wall_off + i]];
+        vec2 wa = w.ab.xy - ctx.p;
+        vec2 wb = w.ab.zw - ctx.p;
+        vec2 e = wb - wa;
+        float denom = ray_dir.x * e.y - ray_dir.y * e.x;
+        if (abs(denom) <= 1e-8) continue;
+        float s_w = (wa.x * e.y - wa.y * e.x) / denom;
+        float t_seg = (wa.x * ray_dir.y - wa.y * ray_dir.x) / denom;
+        float x_min = max(w.h_op_bleed.z, 1e-4);
+        if (s_w * cos_ray <= x_min || t_seg < -1e-4 || t_seg > 1.0 + 1e-4) continue;
+
+        bool is_inf = (uint(w.h_op_bleed.w) & wall_flag_inf) != 0u;
+        if (!is_inf) {
+            float w_h = w.h_op_bleed.x;
+            float z_hit = ctx.z_recv + s_w * slope_k;
+            if (z_hit > w_h) {
+                // Seal 1-texel bilinear roof-mask edge only when approaching from indoors.
+                bool at_roof = (w_h >= u_roof_h - 1e-3)
+                    && (s_w <= s_r + ctx.roof_back)
+                    && (z_hit <= w_h + ctx.roof_back * slope_k)
+                    && (sample_roof(ctx.p + ray_dir * max(s_w - ctx.roof_back, 0.0)) > 0.5);
+                if (!at_roof) continue;
+            }
+        }
+
+        float op = w.h_op_bleed.y;
+        ray_tint *= mix(vec3(1.0), w.tint.rgb, op);
+        if (max3(ray_tint) <= 1e-5) return vec3(0.0);
+    }
+    return ray_tint;
+}
+
+// Evaluates [0..1] incremental under-roof transit multiplier for one 3D joint
+// sun ray strictly before its own roof-plane hit `s_r`, so rays passing above
+// the roof rim never get falsely attenuated by roof transit.
+float eval_joint_transit_vis(wall_eval_ctx ctx, vec2 ray_dir, float s_r, int k)
+{
+    if (!ctx.check_transit) return 1.0;
+    float s_hi = s_r - max(s_r * ctx.pen_slope, ctx.roof_back);
+    float s_lo = 0.0;
+    if (s_hi <= 1e-4 || !clip_ray_box(
+            ctx.p, ray_dir, u_roof_rect.xy, u_roof_rect.xy + u_roof_rect.zw, s_lo, s_hi))
+    {
+        return 1.0;
+    }
+
+    float span = s_hi - s_lo;
+    int steps = clamp(int(ceil(span / ctx.transit_step)), 1, 64);
+    float ds = span / float(steps);
+    float j_k = ign(gl_FragCoord.xy + vec2(float(k) * 7.0 + 13.0, 29.0));
+    float under = 0.0;
+    for (int si = 0; si < steps; ++si) {
+        float s = s_lo + (float(si) + j_k) * ds;
+        under = max(under, sample_roof(ctx.p + ray_dir * s));
+        if (under >= 0.999) break;
+    }
+    return transit_atten_scale(ctx, under);
+}
+
+// Joint 32-ray 3D sun-disc integration over roof plane + culled walls.
+// Runs ONLY on soft roof-shadow penumbra pixels (0 < v_roof < 1) with nearby walls,
+// replacing the factored `v_roof * eval_walls_soft()` product with exact correlated
+// 3D ray visibility—eliminating double-darkened roof/wall shadow edges, outdoor
+// stained-glass halos at roof rims, and indoor roof-wall corner leaks.
+vec3 eval_sun_roof_walls_joint(
+        vec2 p, float z_recv, vec2 d_hat, float slope, float pen_slope,
+        uint wall_off, uint wall_cnt, float roof_here)
+{
+    wall_eval_ctx ctx = make_wall_eval_ctx(
+            p, z_recv, d_hat, 0.0, true, slope, pen_slope, 0.0, roof_here);
+
+    const int joint_rays = 32;
+    float j_ang = ign(gl_FragCoord.xy + vec2(37.0, 17.0)) * 6.2831853; // [rad]
+    float j_rad = ign(gl_FragCoord.xy + vec2(53.0, 71.0));             // [0..1)
+    vec3 sum = vec3(0.0);
+
+    for (int k = 0; k < joint_rays; ++k) {
+        // Stratified IGN-rotated Vogel disc point (u, v) on unit circle.
+        float r = sqrt((float(k) + j_rad) / float(joint_rays));
+        float a = j_ang + float(k) * 2.39996323;
+        float u = r * cos(a);
+        float v = r * sin(a);
+
+        vec2 ray_dir = normalize(ctx.d_hat + ctx.perp * (u * pen_slope));
+        float slope_k = max(slope + v * pen_slope, 1e-4);
+
+        // Exact roof-plane intersection for this 3D ray.
+        float s_r = (u_roof_h - z_recv) / slope_k;
+        float r_cov = sample_roof(p + ray_dir * s_r);
+        if (r_cov >= 0.999) continue;
+
+        vec3 ray_tint = eval_joint_wall_tint(ctx, ray_dir, slope_k, wall_off, wall_cnt);
+        if (max3(ray_tint) <= 1e-5) continue;
+
+        float vis = (1.0 - r_cov) * eval_joint_transit_vis(ctx, ray_dir, s_r, k);
+        sum += ray_tint * vis;
+    }
+
+    return sum / float(joint_rays);
+}
+
+// Verifies whether a soft sun receiver near walls straddles the roof-plane
+// penumbra boundary (testing the 4 outer sun-disc extremes once so the 8-tap
+// `v_roof == 0/1` fast path never snaps across the 32-ray joint handoff).
+bool sun_roof_needs_joint(
+        vec2 p, float z_recv, vec2 d_hat, float slope, float pen_slope, float v_roof)
+{
+    if (v_roof > 1e-5 && v_roof < 0.9999) return true;
+
+    vec2 perp = vec2(-d_hat.y, d_hat.x);
+    float s_hi = (u_roof_h - z_recv) / max(slope - pen_slope, 1e-4);
+    float s_lo = (u_roof_h - z_recv) / max(slope + pen_slope, 1e-4);
+    float s_mid = (u_roof_h - z_recv) / max(slope, 1e-4);
+    vec2 d_l = normalize(d_hat - perp * pen_slope);
+    vec2 d_r = normalize(d_hat + perp * pen_slope);
+
+    float r0 = sample_roof(p + d_hat * s_hi);
+    float r1 = sample_roof(p + d_hat * s_lo);
+    float r2 = sample_roof(p + d_l * s_mid);
+    float r3 = sample_roof(p + d_r * s_mid);
+    if (v_roof <= 1e-5) return min(min(r0, r1), min(r2, r3)) < 0.999;
+    return max(max(r0, r1), max(r2, r3)) > 1e-4;
+}
+
+// Pass 3b (additive): evaluates global directional sun attenuated by roof mask
+// (mask-only when u_roof_h <= 0), 3D roof-plane shadow (u_roof_h > 0, allowing
+// low-angle sunlight to enter indoors through windows/open doors scaled by
+// u_sun_col.a), wall shadows + under-roof transit, and heightfield object shadows.
 vec4 eval_sun_pass(vec2 p, float delta_s)
 {
-    float sky = 1.0 - sample_roof(p);               // [0..1] exposed sky fraction
+    float roof_here = sample_roof(p);
+    float sky = (u_roof_h > 0.0)
+        ? mix(1.0, u_sun_col.a, roof_here)
+        : (1.0 - roof_here);
     if (sky <= 1e-4) return vec4(0.0);
 
     float z_recv = sample_z_recv(p);                // [world]
@@ -535,27 +1062,40 @@ vec4 eval_sun_pass(vec2 p, float delta_s)
     float pen_slope = u_sun_dir.w;                  // tan(angular_radius)
     float eps_z = 1e-3 + 1e-3 * z_recv;             // [world] self-shadow bias
 
-    vec3 t_wall = eval_walls(
-            p, z_recv, d_hat, 0.0, true, slope, pen_slope, 0.0,
-            u_sun_slice.x, u_sun_slice.y);
-    if (max3(t_wall) <= 1e-5) return vec4(0.0);
+    float v_roof = eval_roof_sun_vis(p, z_recv, d_hat, slope, pen_slope);
+    bool hard = (u_flags & flag_hard_wall) != 0u || pen_slope <= 0.0;
+    bool roof_3d = (u_flags & flag_roof_mask) != 0u && u_roof_h > 0.0 && z_recv < u_roof_h;
 
-    float v_obj = march_height_field(
-            p, z_recv, d_hat, 1e30, slope, pen_slope, delta_s, eps_z);
-    return vec4(u_sun_col.rgb * sky * t_wall * v_obj, 0.0);
+    bool use_joint = !hard && roof_3d && u_sun_slice.y > 0u
+        && sun_roof_needs_joint(p, z_recv, d_hat, slope, pen_slope, v_roof);
+    if (!use_joint && v_roof <= 1e-5) return vec4(0.0);
+
+    vec3 t_sun = use_joint
+        ? eval_sun_roof_walls_joint(
+                p, z_recv, d_hat, slope, pen_slope,
+                u_sun_slice.x, u_sun_slice.y, roof_here)
+        : (v_roof * eval_walls(
+                p, z_recv, d_hat, 0.0, true, slope, pen_slope, 0.0,
+                u_sun_slice.x, u_sun_slice.y, roof_here));
+    if (max3(t_sun) <= 1e-5) return vec4(0.0);
+
+    float v_obj = eval_obj_visibility(
+            p, z_recv, d_hat, 1e30, slope, pen_slope, pen_slope, delta_s, eps_z, true);
+    return vec4(u_sun_col.rgb * sky * t_sun * v_obj, 0.0);
 }
 
 // Pass 3c (additive): evaluates one instanced local point/spotlight `v_light_idx`.
-vec4 eval_local_pass(vec2 p, float delta_px, float delta_s)
+vec4 eval_local_pass(vec2 p, vec2 px_world, float delta_px, float delta_s)
 {
     gpu_light l = lights[v_light_idx];
     vec2 to_light = l.pos_z_rs.xy - p;              // [world]
     float d = length(to_light);                     // [world] horizontal distance
     if (d > l.rad_core_k.x) return vec4(0.0);
 
-    // Light center itself (d ~ 0) receives full unoccluded core radiance.
+    // Light center itself (d ~ 0) receives full unoccluded core radiance modulated by cookie.
     vec3 i_rad = eval_radial_intensity(l, d);       // [linear HDR]
-    if (d <= 1e-4) return vec4(i_rad, 0.0);
+    i_rad *= sample_cookie(l, p, px_world);
+    if (d <= 1e-4) return vec4(apply_local_bands(i_rad, l), 0.0);
 
     vec2 d_hat = to_light / d;                      // unit vector toward light
     i_rad *= eval_cone_mask(l, -d_hat);
@@ -566,16 +1106,20 @@ vec4 eval_local_pass(vec2 p, float delta_px, float delta_s)
     float r_eff = max(l.pos_z_rs.w, 0.5 * delta_px); // [world]
     float slope = (l.pos_z_rs.z - z_recv) / d;      // dz / d toward light elevation
     float pen_slope = r_eff / d;                    // angular penumbra slope
+    // Cap horizontal soft-ray fan so large emitters (r_s > d) never stretch ray_lim
+    // sideways past the light center into unrelated surrounding props.
+    float horiz_slope = min(l.pos_z_rs.w / d, 0.70);
     float eps_z = 1e-3 + 1e-3 * z_recv;             // [world] self-shadow bias
 
     vec3 t_wall = eval_walls(
             p, z_recv, d_hat, d, false, slope, pen_slope, r_eff,
-            l.wall_slice.x, l.wall_slice.y);
+            l.wall_slice.x, l.wall_slice.y, 0.0);
     if (max3(t_wall) <= 1e-5) return vec4(0.0);
 
-    float v_obj = march_height_field(
-            p, z_recv, d_hat, d, slope, pen_slope, delta_s, eps_z);
-    return vec4(i_rad * t_wall * v_obj, 0.0);
+    float v_obj = eval_obj_visibility(
+            p, z_recv, d_hat, d, slope, pen_slope, horiz_slope, delta_s, eps_z, false);
+    vec3 lit = apply_local_bands(i_rad * t_wall, l);
+    return vec4(lit * v_obj, 0.0);
 }
 
 
@@ -606,5 +1150,5 @@ void main()
         return;
     }
 
-    fs_hdr = eval_local_pass(p, delta_px, delta_s);
+    fs_hdr = eval_local_pass(p, px_world, delta_px, delta_s);
 }

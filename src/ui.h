@@ -29,6 +29,7 @@
 #include "ui/ui_focus.h"
 
 #include "ui/ui_label.h"
+#include "ui/ui_help.h"
 #include "ui/ui_link.h"
 #include "ui/ui_button.h"
 #include "ui/ui_input.h"

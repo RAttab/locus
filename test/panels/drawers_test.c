@@ -1464,15 +1464,17 @@ static void t_drawers_tab_cycle_smoke(void)
     panels_test_press_key(ev_key_escape, ev_mods_nil);
     require(expect(!ui_overlay_has_modal()));
 
-    // Preferences modal: General, Map Presets, and Default Layers tabs.
+    // Preferences modal: General, Map Presets, Default Layers, and Lighting Presets tabs.
     chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_general);
     engine_step();
     require(expect(ui_overlay_has_modal()));
-    drawers_check_tab_cycle(test_loc_here(), "prefs.general", 4);
+    drawers_check_tab_cycle(test_loc_here(), "prefs.general", 6);
     panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_tab_presets");
     drawers_check_tab_cycle(test_loc_here(), "prefs.presets", 5);
     panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_tab_layers");
     drawers_check_tab_cycle(test_loc_here(), "prefs.layers", 5);
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_tab_lights");
+    drawers_check_tab_cycle(test_loc_here(), "prefs.lights", 5);
     panels_test_press_key(ev_key_escape, ev_mods_nil);
     require(expect(!ui_overlay_has_modal()));
 

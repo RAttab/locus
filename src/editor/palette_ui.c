@@ -317,10 +317,10 @@ void editor_scatter_ui_init(struct editor_scatter_ui *s, const char *id_pfx)
             .value = 1.15, .min = 0.1, .max = 8.0, .step = 0.05,
             .precision = 2, .log = true, .unit = "x", .id = s->id.scale.max);
     s->rot.min = ui_slider(
-            .value = 0.0, .min = 0.0, .max = 360.0, .step = 15.0,
+            .value = -180.0, .min = -180.0, .max = 180.0, .step = 15.0,
             .precision = 0, .unit = "\xc2\xb0", .id = s->id.rot.min);
     s->rot.max = ui_slider(
-            .value = 360.0, .min = 0.0, .max = 360.0, .step = 15.0,
+            .value = 180.0, .min = -180.0, .max = 180.0, .step = 15.0,
             .precision = 0, .unit = "\xc2\xb0", .id = s->id.rot.max);
     s->flip.h = ui_button(
             .icon = icon_flip_h, .variant = ui_btn_toolbar,
@@ -329,9 +329,11 @@ void editor_scatter_ui_init(struct editor_scatter_ui *s, const char *id_pfx)
             .icon = icon_flip_v, .variant = ui_btn_toolbar,
             .toggle = true, .id = s->id.flip.v, .tooltip = "Randomly flip vertically");
     s->tint = ui_color(
-            .value = rgba_white(), .alpha = true, .show_hex = true, .id = s->id.tint);
+            .value = rgba_white(), .alpha = true, .show_hex = true,
+            .palette = ui_color_palette_generic, .id = s->id.tint);
     s->custom_color = ui_color(
-            .value = rgba_nil(), .alpha = true, .show_hex = true, .id = s->id.custom_color);
+            .value = rgba_nil(), .alpha = true, .show_hex = true,
+            .palette = ui_color_palette_generic, .id = s->id.custom_color);
 }
 
 void editor_build_flip_row(struct ui_button *flip_h, struct ui_button *flip_v)
@@ -368,6 +370,16 @@ void editor_scatter_ui_build(struct editor_scatter_ui *s, unit lbl_w)
     }
 }
 
+static double editor_scatter_rad_to_deg(double rad)
+{
+    return locus_bound(rad * (180.0 / M_PI), -180.0, 180.0);
+}
+
+static double editor_scatter_deg_to_rad(double deg)
+{
+    return locus_bound(deg, -180.0, 180.0) * (M_PI / 180.0);
+}
+
 void editor_scatter_ui_sync(
         struct editor_scatter_ui *s,
         struct ui_layout_tree *tree,
@@ -391,9 +403,9 @@ void editor_scatter_ui_sync(
     if (!ui_capture_is(&s->scale.max.w))
         ui_slider_set(&s->scale.max, locus_bound(vals.scale.max, 0.1, 8.0));
     if (!ui_capture_is(&s->rot.min.w))
-        ui_slider_set(&s->rot.min, editor_rad_to_deg(vals.rot.min, false));
+        ui_slider_set(&s->rot.min, editor_scatter_rad_to_deg(vals.rot.min));
     if (!ui_capture_is(&s->rot.max.w))
-        ui_slider_set(&s->rot.max, editor_rad_to_deg(vals.rot.max, false));
+        ui_slider_set(&s->rot.max, editor_scatter_rad_to_deg(vals.rot.max));
     ui_button_set_checked(&s->flip.h, vals.flip.h);
     ui_button_set_checked(&s->flip.v, vals.flip.v);
     if (!ui_color_is_open(&s->tint))
@@ -426,7 +438,7 @@ struct editor_scatter_ev editor_scatter_ui_event(
         enum ui_slider_ev ev = ui_slider_poll(sliders[i].sl);
         if (ev & ui_slider_ev_changed) {
             double v = ui_slider_value(sliders[i].sl);
-            *sliders[i].dst = sliders[i].is_deg ? editor_deg_to_rad(v) : v;
+            *sliders[i].dst = sliders[i].is_deg ? editor_scatter_deg_to_rad(v) : v;
             if (sliders[i].is_min && *sliders[i].other < *sliders[i].dst)
                 *sliders[i].other = *sliders[i].dst;
             if (!sliders[i].is_min && *sliders[i].other > *sliders[i].dst)

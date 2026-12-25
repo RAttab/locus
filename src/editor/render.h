@@ -54,6 +54,14 @@ struct editor_mesh_cache
     uint64_t frame;
 };
 
+enum editor_ent_pass : uint8_t
+{
+    editor_ent_all = 0,       // Unlit canvas (base + hi + ov)
+    editor_ent_lit_albedo,    // Printable layers base only (no overlays)
+    editor_ent_unlit_screen,  // Non-print base + all visible layers' hi/ov
+    editor_ent_heights_only,  // Non-wall, non-portal, non-text items on only_layer_id
+};
+
 struct editor_render_ctx
 {
     struct editor *ed;
@@ -65,6 +73,9 @@ struct editor_render_ctx
     struct render_proj world_proj;
     double ppc;
     double tol;
+
+    enum editor_ent_pass pass;
+    map_id only_layer_id;
 
     struct
     {
@@ -82,6 +93,7 @@ struct editor_render_ctx
 
     bool draw_overlays;
     bool use_proj_px;
+    bool skip_base;
 };
 
 static inline uint8_t editor_scale_alpha(uint8_t a, uint8_t mul)
@@ -96,6 +108,9 @@ static inline uint8_t editor_scale_alpha(uint8_t a, uint8_t mul)
 
 void editor_canvas_render(struct editor *, struct rect area);
 void editor_blur_free(struct editor *);
+void editor_light_free(struct editor *);
+void editor_set_dyn_light(map_id id);
+map_id editor_dyn_light(void);
 void editor_mesh_cache_free(struct editor *);
 void editor_mesh_cache_invalidate(struct editor_mesh_cache *);
 void editor_render_invalidate(void);

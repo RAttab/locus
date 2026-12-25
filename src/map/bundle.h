@@ -13,7 +13,7 @@
 struct map_bundle_item
 {
     uint32_t local_id;       // 1-based topological ID within bundle
-    enum map_kind kind;      // object, path, wall, portal, text, group, area
+    enum map_kind kind;      // object, path, wall, portal, text, light, group, area
     locus_pad(3);
 
     uint32_t group_local_id; // 0 if top-level in bundle, else parent group's local_id
@@ -31,6 +31,7 @@ struct map_bundle_item
         struct map_wall wall;
         struct map_portal portal;
         struct map_text text;
+        struct map_light light;
         struct map_group group;
         struct map_area area;
     };

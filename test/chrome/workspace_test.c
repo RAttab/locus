@@ -873,6 +873,85 @@ static void t_workspace_area_pick_and_op_pick(void)
     chrome_test_end();
 }
 
+static void t_workspace_lighting_tool_and_cookie_pick(void)
+{
+    chrome_ws_test_begin();
+    locus_cleanup(chrome_ws_asset_fixture_close) struct chrome_ws_asset_fixture f = {0};
+    chrome_ws_asset_fixture_reset(&f, true);
+    engine_step();
+
+    // 1. Entering Lighting (L) auto-enables session_lighting() and keeps Assets closed.
+    expect(!session_lighting());
+    expect(!session_tool_info(session_tool_light)->auto_open_assets);
+    chrome_test_press_key('l', ev_mods_nil);
+    engine_step();
+    expect_eq(session_tool(), session_tool_light);
+    expect(session_lighting());
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_nil);
+
+    // 2. Updated editor.light hints are active.
+    ui_cmd_t hints[8] = {0};
+    size_t nh = ui_cmd_active_hints(hints, array_len(hints));
+    expect_ge(nh, 2U);
+    expect_eq(hints[0], chrome_cmd_editor_light_hint_place);
+    expect_eq(hints[1], chrome_cmd_editor_light_hint_radius);
+
+    // 3. Shift+L toggles Lighting manually without switching tools.
+    chrome_test_press_key('l', ev_mods_shift);
+    engine_step();
+    expect(!session_lighting());
+    expect_eq(session_tool(), session_tool_light);
+
+    // 4. Pressing X in Lighting (L) opens Assets filtered to Lights (id_light), and X closes it.
+    chrome_test_press_key('x', ev_mods_nil);
+    engine_step();
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_assets);
+    expect_eq(session_assets_ctx(), session_assets_ctx_light);
+    expect_eq(session_assets_default_kind(), asset_kind_light);
+
+    chrome_test_click_elem(test_loc_here(), chrome_view_assets, "panel");
+    struct ui_panel *ap = ui_focus_panel();
+    require_not_null(ap);
+    struct ui_tile_grid *grid = (struct ui_tile_grid *)
+        ui_layout_find_id(&ap->layout, str_lit("assets_grid"));
+    require_not_null(grid);
+    expect_eq(grid->count, 1U);
+
+    chrome_test_press_key('x', ev_mods_nil);
+    engine_step();
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_nil);
+
+    // 5. Live-audition cookie pick for map_kind_light opens Assets filtered to Lights and commits.
+    struct map *m = session_map();
+    map_id lvl0 = m->active_level;
+    struct map_light l_src = map_light_default(map_light_point);
+    l_src.pos = make_pt(6.0, 6.0);
+    map_id lid = session_add_light(lvl0, &l_src);
+    map_light_free(&l_src);
+    require(expect_ne(lid, map_id_nil));
+
+    chrome_workspace_begin_entity_pick(&lid, 1, asset_kind_light);
+    engine_step();
+    expect(session_pick_active());
+    expect(session_picking_entity(lid));
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_assets);
+    expect_eq(session_assets_ctx(), session_assets_ctx_light);
+    expect_str_eq(session_pick_target_label().str, "Light");
+    expect_eq(grid->count, 1U);
+
+    struct rect ltile0 = ui_tile_grid_tile_rect(grid, 0);
+    require(expect_gt(ltile0.w, 0));
+    ev_inject_mouse(make_pos(ltile0.x + ltile0.w / 2, ltile0.y + ltile0.h / 2), true);
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
+    ev_inject_button_clicks(ev_button_left, ev_state_up, ev_mods_nil, 2);
+    engine_step();
+    expect(!session_pick_active());
+    expect_eq(chrome_slot(chrome_slot_right), chrome_view_nil);
+    expect_eq(map_light_get_c(m, lid)->cookie.asset_id, f.id_light);
+
+    chrome_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -885,4 +964,5 @@ static const struct test_case workspace_tests[] = {
     test_case(workspace_status_hints_centered_and_icons),
     test_case(workspace_tools_drawers_and_assets_context),
     test_case(workspace_area_pick_and_op_pick),
+    test_case(workspace_lighting_tool_and_cookie_pick),
 };

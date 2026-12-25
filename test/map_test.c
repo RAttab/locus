@@ -20,6 +20,7 @@
 #include "map/entities_test.c"
 #include "map/grid_test.c"
 #include "map/history_test.c"
+#include "map/light_test.c"
 #include "map/map_test.c"
 #include "map/objects_test.c"
 #include "map/prefab_test.c"
@@ -37,6 +38,7 @@ int main(int argc, char **argv)
         test_suite(entities),
         test_suite(grid),
         test_suite(history),
+        test_suite(light),
         test_suite(map),
         test_suite(objects),
         test_suite(prefab),

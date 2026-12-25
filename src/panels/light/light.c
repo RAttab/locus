@@ -244,7 +244,7 @@ static struct render_proj panels_light_canvas_proj(const struct panels_light *lx
 }
 
 static struct render_light_opts panels_light_quality_opts(
-        const struct panels_light *lx, struct dim vp, struct rect world)
+        const struct panels_light *lx, struct dim vp, struct render_proj world)
 {
     return (struct render_light_opts) {
         .viewport = vp,
@@ -260,6 +260,7 @@ static struct render_light_opts panels_light_quality_opts(
 static void panels_light_ensure_targets(
         struct panels_light *lx, struct dim want_px, struct rect world, struct rect alb_area)
 {
+    struct render_proj world_proj = render_proj_rect(world);
     if (!lx->sc.tree_tex) lx->sc.tree_tex = panels_light_make_tree_tex();
 
     if (!lx->sc.albedo) {
@@ -269,14 +270,14 @@ static void panels_light_ensure_targets(
         lx->sc.roof_mask = render_target_alloc((struct render_target_opts) {
             .viewport = want_px, .area = world, .fmt = render_target_fmt_r8,
         });
-        lx->sc.rl = render_light_alloc(panels_light_quality_opts(lx, want_px, world));
+        lx->sc.rl = render_light_alloc(panels_light_quality_opts(lx, want_px, world_proj));
         lx->canvas.px = want_px;
         lx->dirty.scene = lx->dirty.env = lx->dirty.dyn = true;
     }
     else if (lx->canvas.px.w != want_px.w || lx->canvas.px.h != want_px.h) {
         render_target_resize(lx->sc.albedo, want_px, alb_area);
         render_target_resize(lx->sc.roof_mask, want_px, world);
-        render_light_resize(lx->sc.rl, want_px, world);
+        render_light_resize(lx->sc.rl, want_px, world_proj);
         lx->canvas.px = want_px;
         lx->dirty.scene = lx->dirty.env = lx->dirty.dyn = true;
     }
@@ -287,9 +288,14 @@ static void panels_light_sync_env(struct panels_light *lx)
     bool sun = panels_light_on(lx, panels_light_btn_sun);
     render_light_set_env(lx->sc.rl, (struct render_light_env) {
         .ambient = {
-            .out = sun ? make_rgba(105, 130, 170, 255) : make_rgba(64, 86, 134, 255),
-            .in = make_rgba(44, 34, 30, 255),
-            .intensity = 0.55f,
+            .out = {
+                .color = sun ? make_rgba(105, 130, 170, 255) : make_rgba(64, 86, 134, 255),
+                .intensity = 0.55f,
+            },
+            .in = {
+                .color = make_rgba(44, 34, 30, 255),
+                .intensity = 0.55f,
+            },
         },
         .roof_mask = panels_light_on(lx, panels_light_btn_roof) ? lx->sc.roof_mask : nullptr,
         .sun = {
@@ -344,7 +350,8 @@ static void panels_light_sync_gl(struct panels_light *lx)
         lx->dirty.scene = false;
     }
     if (lx->dirty.quality) {
-        render_light_set_quality(lx->sc.rl, panels_light_quality_opts(lx, want_px, world));
+        render_light_set_quality(
+                lx->sc.rl, panels_light_quality_opts(lx, want_px, render_proj_rect(world)));
         lx->dirty.quality = false;
     }
     if (lx->dirty.env) panels_light_sync_env(lx);

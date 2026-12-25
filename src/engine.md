@@ -17,7 +17,7 @@ textures, and worker threads & priority pools.
 | [`engine/window.c`](engine/window.c) | Windowed GLFW OpenGL 4.5 initialization/teardown, `~/.locus/locus.cfg` window geometry restore/save, resize/pos/maximize/DPI/focus callbacks, native cursors, OS clipboard, and event-blocking `engine_loop()` / wake / quit. |
 | [`engine/headless.c`](engine/headless.c) | Headless EGL OpenGL 4.5 initialization/teardown (`EGL_PLATFORM_SURFACELESS_MESA` -> `EGL_PLATFORM_DEVICE_EXT`), `engine_init_headless()`, `engine_is_headless()`, and `engine_capture()`. |
 | [`engine/events.h`](engine/events.h) / [`.c`](engine/events.c) | Per-frame 256-event consumptive input queue (`ev_key`, `ev_text`, `ev_button`, fractional `ev_scroll` with `mods`), live `ev_mods()`, pre-consumption activity latch (`ev_had_activity()`), mouse delta/DPI projection, and `ev_inject_*` synthetic event API (`ev_inject_clear()`, `ev_inject_reset()`, `ev_inject_mods()`). |
-| [`engine/shaders.c`](engine/shaders.c) | Embeds (`#embed`), compiles, and links GLSL 450 shader programs (`quad_prim`, `quad_tex`, `quad_font`, `mesh`, `light_height`, `light_mip`, `light_ao`, `light_accum`, `light_composite`, `blur`) in `shaders_init()`. |
+| [`engine/shaders.c`](engine/shaders.c) | Embeds (`#embed`), compiles, and links GLSL 450 shader programs (`quad_prim`, `quad_tex`, `quad_font`, `mesh`, `light_height`, `light_mip`, `light_ao`, `light_accum`, `light_denoise`, `light_composite`, `blur`) in `shaders_init()`. |
 | [`engine/textures.c`](engine/textures.c) | Allocates premultiplied mipmapped `GL_TEXTURE_2D`s (`GL_SRGB8_ALPHA8` or `GL_RGBA8`) from `struct image` via OpenGL 4.5 DSA in `render_tex_alloc()` / `render_tex_free()`. |
 | [`engine/fonts.h`](engine/fonts.h) / [`.c`](engine/fonts.c) | FreeType face loader (`#embed` + dynamic `arr(struct font_face_slot)` via `font_load_mem()`/`font_load_file()`), hybrid `GL_R8` raster + `FT_RENDER_MODE_SDF` shelf-packed `2048x2048` atlas with 64-bit wyhash glyph keys, and alignment-aware UTF-8 measurement/cursor/hit-test API (`font_align`, `font_cursor_aligned()`, `font_hit_test_aligned()`). |
 | [`engine/fonts_sys.c`](engine/fonts_sys.c) | Lazy system font discovery (`dir_walk()` over `~/.local/share/fonts`, `~/.fonts`, `/usr/local/share/fonts`, `/usr/share/fonts`, or `font_sys_set_dirs()`), zero-FD FreeType metadata probing, deduplication/sorting (embedded IBM Plex pinned first), and on-demand `font_sys_resolve()` face loading. |
@@ -182,10 +182,14 @@ textures, and worker threads & priority pools.
   sets the active coordinate space when `*_opts.area` is nil, transforming
   coords in `double` precision via `render_xform_init()`.
 - **Primitives, textures, & meshes (`render_prim.c`, `render_mesh.c`, `textures.c`)**:
-  - `render_rect()` (rounded corners, inner/outer border, rotation),
-    `render_line()` (`round`/`butt`/`square` caps, 2-stop gradient),
-    `render_circle()` (ring `inner_radius`, cone `angle`/`spread`, radial
-    `falloff`, gradient/stroke), and `render_ellipse()` (CPU circle fast-path,
+  - `render_rect()` (rounded corners, inner/outer border, rotation, seamless
+    perimeter `struct render_dash`), `render_checker()` (single-quad procedural
+    2-color checkerboard with rounded corners & border), `render_grid()`
+    (single-quad analytic SDF square grid: `solid`/`dashed`/`dots`/`crosshair`
+    with double-precision origin modulo), `render_line()` (`round`/`butt`/`square`
+    caps, 2-stop gradient, analytic `struct render_dash` `.len`/`.gap`/`.phase`),
+    `render_circle()` (ring `inner_radius`, cone `angle`/`spread`, gradient/stroke,
+    seamless analytic `struct render_dash` stroke/ring dashing), and `render_ellipse()` (CPU circle fast-path,
     `ry > rx` `+pi/2` canonicalization, hollow `inner_rx`/`inner_ry`, radial
     gradient/stroke via Eberly `sd_ellipse()`) all render via analytic SDF AA in
     `quad_prim.frag`.
@@ -236,10 +240,10 @@ textures, and worker threads & priority pools.
   unbalanced at frame end.
 
 ### 6. GPU 2D Lighting, Shadows, AO, & HDR Compositing (`light.h`, `light*.c`)
-- `render_light_alloc()` / `render_light_resize()` / `render_light_set_quality()` / `render_light_free()` manage reusable GPU targets (`GL_RG16F` overscan-padded height buffer with full `2x2 max()` mip pyramid, cached `GL_R8` contact AO, `GL_RGBA16F` HDR lightmap, lazily-allocated `static_lightmap`, and `std430` SSBOs at `binding = 1..3`) with `world_area`-relative double-precision subtraction for 32-bit world coordinates.
-- **Object height buffer (Pass 1 / 1b)**: `render_light_obj_tex()`, `render_light_obj_poly()`, and `render_light_obj_layer()` stamp per-object `(height, opacity)` with `GL_MAX` blending and `alpha_cut` discard; `light_mip.frag` builds the conservative `max()` mip chain up to `1x1` `h_max`.
-- **Contact AO & HDR accumulation (Pass 2 / 3)**: `light_ao.frag` caches 8-direction jittered height + wall-base contact AO into `GL_R8`. `light_accum` seeds ambient (`ambient.out`/`ambient.in` via optional `R8` `roof_mask`), adds directional sun with `(1 - roof_mask)` early-out, and instances local point/spotlight bounding quads with dual-zone/single-zone 2D radial falloff, 64-bit `uvec2` projected-emitter soft penumbras (or `hard_wall_shadows`), finite-height soft tip `s_z`, RGB stained-glass `tint` & `opacity`, per-wall `bleed`, and jittered mip-accelerated 3D raymarching.
-- **Pass-level caching & compositing (Pass 4)**: Domain dirty bits (`walls`, `mips`, `ao`, `static_pass`, `final_pass`) skip unchanged passes across `render_light_solve()`, and `render_light_dyn_*()` isolates moving lights from cached static lighting. `render_light_composite()` stages `render_cmd_light_composite` into `render.c` to multiply linear albedo by `exposure * E_HDR` with max-channel identity-knee (`k = 0.80` default, `1.0` raw clamp) rational soft-shoulder tone mapping.
+- `render_light_alloc()` / `render_light_resize()` / `render_light_set_quality()` / `render_light_free()` manage reusable GPU targets (`GL_RG16F` overscan-padded height buffer with full `2x2 max()` mip pyramid, cached `GL_R8` contact AO, `GL_RGBA16F` HDR lightmap, lazily-allocated `static_lightmap`, and `std430` SSBOs at `binding = 1..3`) using `double` `struct render_proj` world bounds (`render_light_height_viewport()`, `render_light_pad_area()`) with `world_area`-relative double-precision subtraction for 32-bit world coordinates.
+- **Object height buffer (Pass 1 / 1b)**: `render_light_obj_tex()`, `render_light_obj_poly()`, and `render_light_obj_layer()` stamp per-object `(height, opacity)` (clamping positive `INFINITY` heights to `65000.0f`) with `GL_MAX` blending and `alpha_cut` discard; `light_mip.frag` builds the conservative `max()` mip chain up to `1x1` `h_max`.
+- **Contact AO & HDR accumulation (Pass 2 / 3)**: `light_ao.frag` caches 8-direction jittered height + wall-base contact AO into `GL_R8`. `light_accum` seeds independent outdoor/indoor ambient (`ambient.out`/`ambient.in` via optional `R8` `roof_mask` + `roof_area`, storing `[0..1]` roof coverage in lightmap alpha), adds directional sun (using `1 - roof_mask` in mask-only mode when `roof_height <= 0`, or exact 3D elliptical roof-plane 8-tap Vogel-disc `eval_roof_sun_vis()` + per-column `eval_roof_transit_ray()`, switching to exact 32-ray joint 3D roof+wall integration `eval_sun_roof_walls_joint()` inside soft roof-shadow penumbras near walls to eliminate roof-wall double-darkening and outdoor stained-glass halos), and instances local point/spotlight bounding quads sorted by optional `cookie.tex` (`binding = 6`, `cookie_uv` in 112-byte `gpu_light`, rotated & clipped before shadows) with dual-zone/single-zone 2D radial falloff, optional per-light `style_bands`/`band_soft` quantization (`apply_local_bands()` on radial+wall radiance before object shadows), 32-column projected-emitter soft penumbras with per-column exact ray-wall height union and glass transmittance (`col_occ[]` / `col_tint[]`, or `hard_wall_shadows`), RGB stained-glass `tint` & `opacity`, per-wall `bleed`, and jittered mip-accelerated 3D raymarching.
+- **Pass-level caching & compositing (Pass 4)**: Domain dirty bits (`walls`, `mips`, `ao`, `static_pass`, `final_pass`) skip unchanged passes across `render_light_solve()`, and `render_light_dyn_*()` isolates moving lights from cached static lighting. `render_light_composite()` stages `render_cmd_light_composite` into `render.c` to apply optional `shadow_floor` lift, `style_bands` (`2..6`, scoped to `all` or `indoors` via lightmap alpha with configurable `band_soft`) irradiance quantization, `exposure * E_HDR` scaling, max-channel identity-knee (`k = 0.80` default, `1.0` raw clamp) rational soft-shoulder tone mapping, and `shadow_desat` Purkinje cool shadow desaturation.
 
 ### 7. Worker Threads & Pools (`threads.h`, `threads.c`)
 - `worker_cpu_count()` queries `_SC_NPROCESSORS_ONLN` (minimum `1`).
@@ -262,6 +266,6 @@ textures, and worker threads & priority pools.
 
 - [`test/engine_test.c`](../test/engine_test.c) includes `src/engine.c` directly
   for white-box testing of static renderer/event/loop state across
-  [`test/engine/`](../test/engine/) (`types`, `events`, `headless`, `icons`, `light`, `render`,
+  [`test/engine/`](../test/engine/) (`types`, `events`, `headless`, `icons`, `light`, `light_oracle` + `light_oracle_deep` sharing [`test/engine/light_oracle.c`](../test/engine/light_oracle.c), `render`,
   `textures`, `fonts`, `fonts_sys`, `threads`, `window_cfg`), executed via `make test-engine`,
-  `make san-engine`, and `make valgrind-engine`.
+  `make san-engine`, `make valgrind-engine`, and opt-in `make oracle-deep` / `make oracle-deep-fuzz`.

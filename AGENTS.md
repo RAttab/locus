@@ -46,8 +46,9 @@ Read only what your task requires:
 - **Embedded assets**: [`res/res.md`](res/res.md) — Fonts, UI icon atlas, GLSL 450 shaders,
   and texture allocation constraints.
 - **Algorithm visual guides**: [`algos/index.html`](algos/index.html) —
-  Self-contained offline SVG + MathML references for geometry, rendering, and
-  shader algorithms.
+  Offline SVG + MathML references for geometry, rendering, and shader
+  algorithms (shared `algos/algos.css` + `algos/highlight.js`; authored,
+  previewed, and validated via `scripts/algos.py`).
 - **Workspace skills** (`.agents/skills/`):
   [`stage-loop`](.agents/skills/stage-loop/SKILL.md),
   [`debug`](.agents/skills/debug/SKILL.md),
@@ -90,6 +91,9 @@ make valgrind-<mod>         # Run a single suite under Valgrind (e.g. make valgr
 make fuzz                   # Run PRNG fuzz cases (--fuzz --seed random --iters FUZZ_ITERS)
 make fuzz-san               # Run PRNG fuzz cases under ASan + UBSan
 make fuzz-list              # List fuzz cases across TEST modules
+make oracle-deep            # Run multi-threaded zoomed 256x256 3D raytracer lighting oracle
+make oracle-deep-fuzz       # Run zoomed multi-threaded deep lighting oracle fuzzer (ORACLE_ITERS=64)
+make oracle-deep-loop       # Run time-boxed multi-seed deep lighting oracle loop (scripts/oracle-fuzz.py)
 make afl-build              # Build AFL++ instrumented test binaries (afl-gcc-fast)
 make afl-<mod> CASE=<case>  # Launch afl-fuzz campaign for a fuzz case
 make analyze                # Run gcc -fanalyzer -fsyntax-only across src/ and test/
@@ -104,7 +108,8 @@ make cmds                   # Regenerate src/chrome/cmd_db.{h,c} from src/chrome
 make visual                 # Run delta-checked headless visual review + HTML gallery
 make visual-assets          # Generate synthetic SVG test asset packs in build/visual/assets/
 make clean                  # Wipe and recreate build/
-./scripts/check-docs.py     # Verify all relative Markdown links in docs & skills
+./scripts/check-docs.py     # Verify relative Markdown links & algos/*.html SVG/anchor invariants
+./scripts/algos.py preview algos/<page>.html  # Extract & render inline SVGs to PNGs via rsvg-convert
 ```
 
 ## Critical Invariants

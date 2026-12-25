@@ -18,13 +18,58 @@ struct editor_tool_slot
     void *state;
 };
 
+struct editor_light_rt
+{
+    struct render_target *albedo;
+    struct render_target *h_scratch;
+    struct render_target *h_blur;
+    struct render_light *rl;
+
+    struct
+    {
+        struct render_target *mask;
+        struct render_proj area;
+        bool active;
+    } roof;
+
+    map_id dyn_light_id;
+    struct
+    {
+        bool walls;
+        bool heights;
+        bool roof;
+        bool env;
+        bool quality;
+        bool statics;
+        bool dyn;
+    } dirty;
+
+    struct
+    {
+        map_id lvl_id;
+        struct rect area;
+        struct render_proj cam_world;
+        struct dim vp;
+        struct engine_scale eng_scale;
+        float scale;
+        double wall_ppc;
+        bool obj_shadows;
+        bool smooth_obj_edges;
+        uint64_t cookie_hash;
+        uint64_t statics_hash;
+        uint64_t heights_tex_hash;
+        bool pending_cookies;
+        bool pending_heights;
+    } last;
+};
+
 struct editor
 {
     uint8_t refs;
     enum session_tool active_tool;
     bool short_right_click;
     struct { map_id entity; uint32_t ring; } curve_edit;
-    map_id preview_wall_id;
+    const struct map_portal *preview_portal;
     struct editor_text_edit text_edit;
     struct editor_tool_slot tools[session_tool_len];
     struct
@@ -56,6 +101,7 @@ struct editor
         struct dim vp;
     } blur;
 
+    struct editor_light_rt light;
     struct editor_mesh_cache cache;
 };
 
@@ -79,7 +125,7 @@ void editor_set_curve_edit_entity(map_id id);
 void editor_set_curve_edit_target(map_id id, uint32_t ring_id);
 map_id editor_curve_edit_entity(void);
 uint32_t editor_curve_edit_ring(void);
-void editor_set_portal_preview_wall(map_id id);
+void editor_set_portal_preview(const struct map_portal *ptl);
 
 
 // -----------------------------------------------------------------------------
@@ -93,6 +139,14 @@ extern const struct editor_tool_ops editor_wall_tool_ops;
 extern const struct editor_tool_ops editor_portal_tool_ops;
 extern const struct editor_tool_ops editor_object_tool_ops;
 extern const struct editor_tool_ops editor_text_tool_ops;
+extern const struct editor_tool_ops editor_light_tool_ops;
+
+void editor_light_render_markers(render_layer base, struct rect area);
+void editor_light_gizmo_render(render_layer base, struct rect area);
+bool editor_light_gizmo_event(struct rect area);
+bool editor_light_gizmo_dragging(void);
+void editor_light_gizmo_cancel(void);
+void editor_light_handle_wheel(struct rect area);
 
 static inline double editor_rad_to_deg(double rad, bool wrap_360)
 {

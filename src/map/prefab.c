@@ -321,6 +321,44 @@ static void map_prefab_w_text(
     writer_close(w);
 }
 
+static void map_prefab_w_light(
+        struct writer *w, const struct map_bundle_item *it)
+{
+    const struct map_light *l = &it->light;
+    writer_open_nl(w);
+    writer_sym_cstr(w, "light");
+    writer_field_u64(w, "local-id", it->local_id);
+    writer_field_u64(w, "group", it->group_local_id);
+    writer_field_sym(w, "kind", map_light_kind_str(l->kind));
+    writer_field_sym(w, "falloff", map_light_falloff_str(l->falloff));
+    writer_field_bool(w, "enabled", l->enabled);
+    if (l->style_bands) writer_field_u64(w, "style-bands", (uint64_t) l->style_bands);
+    writer_field_str(w, "name", strbuf_str(&l->name));
+    map_prefab_w_asset(w, "cookie", &l->cookie);
+    map_prefab_w_pt(w, "pos", l->pos);
+    writer_field_f64(w, "z", (double) l->z);
+
+    writer_open_nl(w);
+    writer_sym_cstr(w, "radius");
+    writer_field_f64(w, "outer", (double) l->radius.outer);
+    writer_field_f64(w, "core", (double) l->radius.core);
+    writer_field_f64(w, "source", (double) l->radius.source);
+    writer_close(w);
+
+    writer_field_f64(w, "intensity", (double) l->intensity);
+    map_prefab_w_rgba(w, "center", l->color.center);
+    map_prefab_w_rgba(w, "edge", l->color.edge);
+    writer_field_f64(w, "angle", (double) l->angle);
+
+    writer_open_nl(w);
+    writer_sym_cstr(w, "cone");
+    writer_field_f64(w, "spread", (double) l->cone.spread);
+    writer_field_f64(w, "soft", (double) l->cone.soft);
+    writer_close(w);
+
+    writer_close(w);
+}
+
 static void map_prefab_w_portal(
         struct writer *w, const struct map_bundle_item *it)
 {
@@ -471,6 +509,7 @@ static void map_prefab_w_item(
     {
     case map_kind_object: { map_prefab_w_object(w, it); break; }
     case map_kind_text:   { map_prefab_w_text(w, it); break; }
+    case map_kind_light:  { map_prefab_w_light(w, it); break; }
     case map_kind_portal: { map_prefab_w_portal(w, it); break; }
     case map_kind_area:   { map_prefab_w_area(w, it); break; }
     case map_kind_group: {

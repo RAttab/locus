@@ -70,6 +70,7 @@ static map_id *map_entity_group_ptr(struct map *m, map_id id)
     case map_kind_portal: { auto e = map_portal_get(m, id); return e ? &e->group_id : nullptr; }
     case map_kind_object: { auto e = map_object_get(m, id); return e ? &e->group_id : nullptr; }
     case map_kind_text:   { auto e = map_text_get(m, id);   return e ? &e->group_id : nullptr; }
+    case map_kind_light:  { auto e = map_light_get(m, id);  return e ? &e->group_id : nullptr; }
     case map_kind_group:  { auto e = map_group_get(m, id);  return e ? &e->group_id : nullptr; }
     default:              { return nullptr; }
     }

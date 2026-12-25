@@ -654,10 +654,15 @@ void ui_layout_hover_tooltip(const struct ui_layout_tree *tree)
     if (tree->area.w <= 0 || tree->area.h <= 0) return;
 
     struct ui_widget *hit = ui_layout_hover_node(tree, tree->root);
-    if (hit)
-        ui_tooltip_set_cmd(ui_widget_visible_rect(hit), ui_str_s(ui_str_str(&hit->tooltip)), hit->cmd);
-    else if (ev_mouse_in(tree->area))
+    if (hit) {
+        struct rect r = ui_widget_visible_rect(hit);
+        struct ui_str tip = ui_str_s(ui_str_str(&hit->tooltip));
+        if (hit->help_tooltip) ui_tooltip_set_help(r, tip);
+        else ui_tooltip_set_cmd(r, tip, hit->cmd);
+    }
+    else if (ev_mouse_in(tree->area)) {
         ui_tooltip_unset();
+    }
 }
 
 static void ui_layout_free_node_widgets(struct ui_layout_tree *tree, ui_node ix)

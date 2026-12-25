@@ -20,6 +20,7 @@ void map_bundle_item_free(struct map_bundle_item *it)
     case map_kind_wall:   { map_wall_free(&it->wall); break; }
     case map_kind_portal: { map_portal_free(&it->portal); break; }
     case map_kind_text:   { map_text_free(&it->text); break; }
+    case map_kind_light:  { map_light_free(&it->light); break; }
     case map_kind_group:  { map_group_free(&it->group); break; }
     case map_kind_area:   { map_area_free(&it->area); break; }
     default:              { break; }
@@ -57,6 +58,7 @@ static struct map_bundle_item map_bundle_item_clone(const struct map_bundle_item
     case map_kind_wall:   { dst.wall = map_wall_clone(&src->wall); break; }
     case map_kind_portal: { dst.portal = map_portal_clone(&src->portal); break; }
     case map_kind_text:   { dst.text = map_text_clone(&src->text); break; }
+    case map_kind_light:  { dst.light = map_light_clone(&src->light); break; }
     case map_kind_group:  { dst.group = map_group_clone(&src->group); break; }
     case map_kind_area:   { dst.area = map_area_clone(&src->area); break; }
     default:              { assert(false); }
@@ -104,6 +106,7 @@ static bool map_bundle_item_eq(
     case map_kind_wall:   { return map_wall_eq(&a->wall, &b->wall); }
     case map_kind_portal: { return map_portal_eq(&a->portal, &b->portal); }
     case map_kind_text:   { return map_text_eq(&a->text, &b->text); }
+    case map_kind_light:  { return map_light_eq(&a->light, &b->light); }
     case map_kind_group:  { return map_group_eq(&a->group, &b->group); }
     case map_kind_area:   { return map_area_eq(&a->area, &b->area); }
     default:              { return false; }
@@ -156,6 +159,7 @@ static bool map_bundle_item_valid(
     case map_kind_path:   { return map_path_valid(&it->path); }
     case map_kind_wall:   { return map_wall_valid(&it->wall); }
     case map_kind_text:   { return map_text_valid(&it->text); }
+    case map_kind_light:  { return map_light_valid(&it->light); }
     case map_kind_group: {
         if (!map_group_valid(&it->group)) return false;
         uint32_t d = 1;
@@ -241,6 +245,11 @@ bool map_bundle_shift(struct map_bundle *b, double dx, double dy)
         case map_kind_text: {
             it->text.pos = pt_add(it->text.pos, delta);
             if (!pt_finite(it->text.pos)) return false;
+            break;
+        }
+        case map_kind_light: {
+            it->light.pos = pt_add(it->light.pos, delta);
+            if (!pt_finite(it->light.pos)) return false;
             break;
         }
         case map_kind_portal: {
@@ -444,6 +453,13 @@ static void map_bundle_cap_emit_leaf(
         it.text.spatial_node = bvh_nil;
         break;
     }
+    case map_kind_light: {
+        const struct map_light *l = map_light_get_c(ctx->m, id);
+        it.light = map_light_clone(l);
+        it.light.id = it.light.group_id = map_id_nil;
+        it.light.spatial_node = bvh_nil;
+        break;
+    }
     case map_kind_path: {
         const struct map_path *p = map_path_get_c(ctx->m, id);
         it.src_layer_id = p->layer_id;
@@ -614,6 +630,13 @@ bool map_bundle_capture(
             map_bundle_cap_emit_leaf(&ctx, id);
             map_bundle_cap_union_bounds(m, id, &any_bb, &bb);
         }
+    }
+
+    for (size_t i = 0; i < ctx.lvl->lights.len; ++i) {
+        const struct map_light *l = &ctx.lvl->lights.v[i];
+        if (!htable_get(&ctx.wanted, l->id).ok) continue;
+        map_bundle_cap_emit_leaf(&ctx, l->id);
+        map_bundle_cap_union_bounds(m, l->id, &any_bb, &bb);
     }
 
     for (size_t i = 0; i < ctx.lvl->portals.len; ++i) {
