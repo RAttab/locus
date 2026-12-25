@@ -143,15 +143,22 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
 ### Lighting Drawer (`L`) & On-Canvas Light Gizmo
 
 - **Drawer tabs/sections**:
-  1. **Sources**: Point vs. Cone selector, Enabled toggle, Height `z`, Radius,
-     Core Radius, Intensity, Softness (`source_radius`), Color (plus conditional
-     Rim color when `core > 0`), Angle (`Cone` or cookie), Cone Spread / Edge
-     Soft, and light cookie asset picker.
+  1. **Sources**: Point vs. Cone selector, Enabled toggle, Falloff (`Smooth`,
+     `Tabletop`, `Sharp`), per-light `Bands` (`Default`/`Off`/`2–6 Bands`),
+     Height `z`, Radius, Core Radius, Intensity, Softness (`source_radius`),
+     Color (plus conditional Rim color when `core > 0`), Angle (`Cone` or
+     cookie), Cone Spread / Edge Soft, and light cookie asset picker.
   2. **Ambiance**: Built-in (`Dawn`/`Day`/`Dusk`/`Night`/`Dungeon`) and user
-     presets (inline `Save` + `Manage…` opening `Preferences -> Lighting Presets`),
+     presets (inline `Save` + `Manage…` opening `Preferences -> Lighting Presets`)
+     above five collapsible sections (`Outdoor Ambient`, `Indoor Ambient`,
+     `Sun / Moon`, `Shadows & AO`, and `Tone & Style`, collapsed by default):
      Outdoor & Indoor ambient (enabled, tint, brightness), Sun/Moon (enabled,
-     tint, intensity, azimuth, elevation, softness), Shadows (`Hard Walls`,
-     `Object Shadows`), Contact AO.
+     tint, intensity, `Indoor` roof pass-through multiplier, azimuth, elevation,
+     softness), Shadows & AO (`Walls` `Hard Walls`, `Objects` `Object Shadows`,
+     `Obj Edges` `Smooth` / `Soft Penumbra`, `Lightmap` `Denoise`, Contact AO),
+     and `Tone & Style` (`Exposure`, `Highlights`, `Shadow Desat`,
+     `Shadow Floor`, `Style Bands`, `Band Scope` `All`/`Indoors`/`Local Lights`,
+     `Band Soft`).
   3. **Layer Heights**: Compact list of every layer in the active level with an
      inline height slider and `∞` toggle so all shadow-casting height classes
      can be tuned live alongside lights and sun.

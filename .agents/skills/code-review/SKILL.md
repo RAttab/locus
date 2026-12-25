@@ -36,6 +36,10 @@ Pre-gate review runs as **parallel `pro` tracks** over `master..<stage>` so corr
 - **ABI & GLSL layout**:
   - Every CPU struct uploaded to SSBO/VBO (`gpu_quad`, `gpu_mesh_vert`) has a `static_assert(sizeof(...) == ...)` matching GLSL `std430` / vertex attrib formats, and shader `const uint` discriminants/flag bits match C enums.
   - Shaders validate under `make shaders` (`glslang --glsl-version 450`).
+- **GLSL 4.50 runtime UB & numerical range guards** (beyond `glslang` and `scripts/check-style.py`):
+  - Verify `smoothstep(x - eps, x + eps, v)` on unbounded world-space values cannot collapse to `e0 == e1` under float32 ULP at large `x` (guard with explicit `step` when `e1 <= e0`).
+  - Guard `mod`/`floor` against `isinf(...)` when inputs can derive from large/unbounded SSBO or world coordinates.
+- **Viewport-culled asset texture polling**: Per-frame render/sync/poll loops must cull entities to visible/padded viewport bounds before calling `assets_db_tex_get()` (which promotes LRU entries and enqueues async decodes); never scan level-wide entities every frame.
 - **GL lifecycle & state hygiene**:
   - `glDetachShader` before `glDeleteShader`; every `glCreate*`/`glGen*` resource has a matching `glDelete*` on close/resize.
   - Layer, clip, projection, and pass stacks balance cleanly; `glScissor` subtracts non-zero `area.{x,y}` origins; nested `render_target_begin/end` preserves outer pass state and restores FBO + viewport.

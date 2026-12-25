@@ -13,6 +13,8 @@ import re
 import sys
 from pathlib import Path
 
+import algos
+
 
 # -----------------------------------------------------------------------------
 # config & patterns
@@ -125,6 +127,7 @@ def main() -> int:
         links_by_file[path.resolve()] = resolved_targets
 
     _check_index_coverage(files, links_by_file, errors)
+    errors.extend(algos.check_algos())
 
     if errors:
         for err in errors:

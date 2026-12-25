@@ -143,7 +143,10 @@ analytic SDF primitives (`render_rect` with `stroke_width = 1.0f`).
   `border.base`) -> `hover` (`bg.ctrl_hover`, `border.strong`) -> `pressed`
   (`bg.ctrl_pressed`). Active/toggled controls switch to `accent.bg` +
   `accent.border` + `fg.strong`. Disabled controls drop to `bg.ctrl_disabled` +
-  `fg.disabled` and ignore hover/click/focus.
+  `fg.disabled` (color swatches dim their displayed fill toward `bg.ctrl_disabled`
+  while preserving hue readability) and ignore hover/click/focus; when an active
+  filter restricts valid choices, disable incompatible buttons rather than
+  leaving them interactive.
 - **Keyboard focus**: Focused interactive widgets draw a crisp `1px`
   `border.focus` (`#38BDF8`) stroke matching the widget's corner radius. Never
   use diffuse glow rings.

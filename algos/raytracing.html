@@ -1,0 +1,996 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Locus Algorithms — 3D Ray-Tracer Oracle &amp; Differential Verification</title>
+<link rel="stylesheet" href="algos.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="top-row">
+      <h1>3D Ray-Tracer Oracle &amp; Differential Verification</h1>
+      <div class="pages">
+        <a href="index.html">&#x2190; Index</a>
+        <a href="lighting.html">2D Lighting &amp; Shadows</a>
+        <a href="shaders.html">Shaders</a>
+        <a href="math_basics.html">Math Basics</a>
+      </div>
+    </div>
+    <nav>
+      <a href="#glossary">Glossary</a>
+      <a href="#what-is-rt">1. Why Ray Tracing?</a>
+      <a href="#ray-geometry">2. 3D Ray &amp; Intersections</a>
+      <a href="#emitter-sampling">3. Area Lights &amp; Soft Shadows</a>
+      <a href="#grid-budget">4. Grid Size &amp; Cost Budget</a>
+      <a href="#postmortem">5. Why the NW Bug Slipped Past</a>
+      <a href="#upgrades">6. Deep Oracle Upgrades</a>
+    </nav>
+  </header>
+
+  <!-- ==================== GLOSSARY ==================== -->
+  <section id="glossary">
+    <h2>Plain-English Glossary (Zero Prior Ray-Tracing Knowledge)</h2>
+    <div class="intuition">
+      <div class="intuition-title">Start Here</div>
+      <p>Ray tracing sounds exotic because movies and AAA games use it for reflections and global illumination, but the core idea behind Locus's test oracle is pure high-school geometry: draw a straight 3D line from a floor pixel to a light source, and ask whether any wall or roof gets in the way.</p>
+    </div>
+    <table>
+      <thead>
+        <tr><th style="width: 220px;">Term</th><th>Plain-English Meaning</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Ray</strong></td><td>A half-line starting at one 3D point (a floor pixel) and shooting infinitely forward in a chosen direction, like a laser pointer beam.</td></tr>
+        <tr><td><strong>Backward ray tracing</strong></td><td>Instead of simulating billions of photons leaving a lamp (most of which never hit the floor), we trace <em>backward</em> from each visible floor pixel toward the light. Every ray directly answers: "can this pixel see the light?"</td></tr>
+        <tr><td><strong>Parametric distance (<code>s</code>)</strong></td><td>How far horizontally you have walked along a ray from its starting floor pixel (<code>s = 0</code> is the pixel itself; larger <code>s</code> moves closer to the light).</td></tr>
+        <tr><td><strong>Intersection test</strong></td><td>An algebraic check solving for the exact distance <code>s</code> where a ray crosses a wall segment or roof plane.</td></tr>
+        <tr><td><strong>Transmittance (<code>T</code>)</strong></td><td>How much light survives along a ray, per red/green/blue channel in <code>[0, 1]</code>: <code>1.0</code> = unobstructed, <code>0.0</code> = completely blocked by an opaque wall or roof, intermediate RGB = filtered through stained glass.</td></tr>
+        <tr><td><strong>Area light, Umbra &amp; Penumbra</strong></td><td>A real light (the sun's disc or a torch flame) has physical size rather than being a single zero-width dot. Pixels that see <em>none</em> of the light lie in the <strong>umbra</strong> (full shadow); pixels that see <em>part</em> of the light lie in the <strong>penumbra</strong> (soft gradient edge).</td></tr>
+        <tr><td><strong>Differential testing &amp; Oracle</strong></td><td>Testing a fast, complicated implementation (Locus's GPU shader) by comparing its output pixel-by-pixel against a slow, dead-simple reference implementation (the <strong>oracle</strong>) on the exact same scene.</td></tr>
+        <tr><td><strong>Slab clipping (Kay&#x2013;Kajiya)</strong></td><td>A fast exact formula for finding where a 2D ray enters (<code>s_lo</code>) and exits (<code>s_hi</code>) an axis-aligned rectangle by treating the box as the overlap of an X-interval ("vertical slab") and a Y-interval ("horizontal slab").</td></tr>
+        <tr><td><strong>sRGB &amp; Linear light</strong></td><td>Monitors display non-linear 8-bit <code>sRGB</code> integers (<code>0..255</code>), while light physically adds in <em>linear</em> space. Both the GPU shader and CPU oracle sum light linearly and convert to sRGB at the end.</td></tr>
+        <tr><td><strong>IGN Vogel disc</strong></td><td>A GPU sampling trick used in <code>light_accum.frag</code>: 8 spiral points inside a circle rotated per pixel by Interleaved Gradient Noise (IGN) so sampling error looks like fine grain instead of regular stripes.</td></tr>
+        <tr><td><strong>RMSE &amp; Outlier leak</strong></td><td><strong>RMSE</strong> (Root-Mean-Square Error) measures the average RGB difference across all scored pixels in 8-bit sRGB units (<code>0..255</code>). An <strong>outlier leak</strong> is any single scored pixel whose error exceeds a strict threshold (e.g., <code>&gt; 48</code> levels).</td></tr>
+        <tr><td><strong>Sub-cell scale</strong></td><td>Zooming the camera in so one map grid square ("cell", e.g., 5 ft) spans <code>40&#x2013;64</code> screen pixels, rather than 1 world unit = 1 pixel.</td></tr>
+        <tr><td><strong>Quasi-Monte Carlo (Sobol / Halton)</strong></td><td>Deterministic low-discrepancy sample patterns that fill a circle much more evenly than a square grid or pure random noise, converging far faster with fewer rays.</td></tr>
+        <tr><td><strong>Heightfield</strong></td><td>A 2D image where each pixel stores the top height <code>z</code> of any object stamped there (used by Locus's GPU object-shadow pass).</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ==================== SECTION 1 ==================== -->
+  <section id="what-is-rt">
+    <h2>1. What Is 3D Ray Tracing &amp; Why Build a CPU Oracle?</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Locus's real-time GPU shader (<a href="lighting.html" style="color: var(--accent);"><code>light_accum.frag</code></a>) must light an entire 1440p map in under 1&#x2013;2 milliseconds. To hit that budget, it uses clever 2.5D shortcuts: projecting walls onto 32 angular bins, sampling an 8-tap rotated spiral on the roof mask, and raymarching roof transit. Those tricks are fast, but easy to break subtly at oblique angles, corners, or stained glass. A CPU 3D ray tracer takes the opposite tradeoff: <strong>zero tricks, ~200 lines of textbook geometry</strong>, too slow for interactive 120 FPS gameplay, yet ideal as an independent "ground truth" answer key in <code>test/engine/light_oracle.c</code>.</p>
+    </div>
+
+    <div class="syms">
+      <div class="syms-title">Symbol Glossary — Section 1 &amp; Figure 1</div>
+      <table>
+        <tr><td><code>[A, B]</code></td><td>2D floor endpoints of a wall or window segment in world coordinates.</td></tr>
+        <tr><td><code>h_w</code>, <code>&#x03B1;</code>, <code>tint</code></td><td>Wall vertical height above the floor (<code>z = 0</code>), opacity in <code>[0, 1]</code>, and linear RGB glass tint.</td></tr>
+        <tr><td><code>R</code>, <code>h_r</code></td><td>Axis-aligned rectangular roof footprint <code>[x_0, x_1] &#x00D7; [y_0, y_1]</code> floating at constant height <code>z = h_r</code>.</td></tr>
+        <tr><td><code>&#x03B8;_sun</code></td><td>Sun angular radius in radians (<code>env-&gt;sun.angular_radius</code>); controls how wide/soft solar penumbras are.</td></tr>
+        <tr><td><code>z_L</code>, <code>r_src</code></td><td>Local light height above the floor (<code>src-&gt;z</code>) and emitter bulb radius (<code>src-&gt;source_radius</code>).</td></tr>
+        <tr><td><code>W &#x00D7; H</code></td><td>Test image width and height in pixels (currently <code>64 &#x00D7; 64</code> in unit tests, <code>48 &#x00D7; 48</code> in fuzzing).</td></tr>
+        <tr><td><code>I_gpu</code>, <code>I_cpu</code></td><td>Final 8-bit sRGB images (<code>0..255</code> per channel) rendered by the GPU shader and CPU ray tracer, respectively.</td></tr>
+        <tr><td><code>edge_margin</code></td><td>Distance (in pixels) around wall segments and roof edges excluded from comparison to tolerate 1-pixel rasterization rounding.</td></tr>
+        <tr><td><code>err</code></td><td>Worst RGB channel difference at one pixel: <code>max(|R_gpu &#x2212; R_cpu|, |G_gpu &#x2212; G_cpu|, |B_gpu &#x2212; B_cpu|)</code>.</td></tr>
+        <tr><td><code>RMSE</code>, <code>max_rmse</code></td><td>Root-Mean-Square Error over all scored pixels (and the maximum allowed value for a test to pass).</td></tr>
+        <tr><td><code>leak_thresh</code>, <code>max_leaks</code></td><td>Per-pixel error threshold defining a severe "leak" outlier, and the maximum number of outlier pixels tolerated.</td></tr>
+      </table>
+    </div>
+
+    <div class="diagram" id="fig-oracle-pipeline">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 355" width="960" height="355" style="font-family:ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:#0f131a;">
+<defs>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#60a5fa"/>
+  </marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#34d399"/>
+  </marker>
+  <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#fbbf24"/>
+  </marker>
+  <marker id="arr-muted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#94a3b8"/>
+  </marker>
+</defs>
+<rect x="0.5" y="0.5" width="959" height="354" rx="10" fill="#0f131a" stroke="#2a3345"/>
+<text x="480" y="28" text-anchor="middle" fill="#f8fafc" font-size="14" font-weight="700">Differential Testing: Fast GPU Approximation vs. Brute-Force 3D CPU Ray Tracer</text>
+<rect x="24" y="96" width="200" height="168" rx="10" fill="#1c2432" stroke="#60a5fa" stroke-width="1.5"/>
+<text x="124.0" y="122" text-anchor="middle" fill="#60a5fa" font-size="13" font-weight="700">Shared 3D Test Scene</text>
+<text x="38" y="148" fill="#e2e8f0" font-size="11.5">Walls: segments [A, B]</text>
+<text x="38" y="166" fill="#e2e8f0" font-size="11.5">  height h_w, opacity α, tint</text>
+<text x="38" y="184" fill="#e2e8f0" font-size="11.5">Roof: box R at height h_r</text>
+<text x="38" y="202" fill="#e2e8f0" font-size="11.5">Sun: azimuth, elev, θ_sun</text>
+<text x="38" y="220" fill="#e2e8f0" font-size="11.5">Local: pos, z_L, r_src, cone</text>
+<text x="38" y="238" fill="#e2e8f0" font-size="11.5">Viewport: W × H pixels</text>
+<path d="M 224 152 L 264 152 L 264 114 L 302 114" fill="none" stroke="#fbbf24" stroke-width="2" marker-end="url(#arr-amber)"/>
+<path d="M 224 208 L 264 208 L 264 248 L 302 248" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#arr-green)"/>
+<rect x="308" y="52" width="294" height="122" rx="10" fill="#161c26" stroke="#fbbf24" stroke-width="1.5"/>
+<text x="322" y="76" fill="#fbbf24" font-size="13" font-weight="700">GPU Shader Under Test (light_accum.frag)</text>
+<text x="322" y="100" fill="#e2e8f0" font-size="11.8">• Fast real-time 2.5D tricks (120+ FPS)</text>
+<text x="322" y="118" fill="#e2e8f0" font-size="11.8">• 32-column wall angular projection</text>
+<text x="322" y="136" fill="#e2e8f0" font-size="11.8">• 8-tap IGN Vogel disc roof sampling</text>
+<text x="322" y="154" fill="#e2e8f0" font-size="11.8">• Roof-transit raymarch + sRGB composite</text>
+<rect x="308" y="190" width="294" height="126" rx="10" fill="#161c26" stroke="#34d399" stroke-width="1.5"/>
+<text x="322" y="214" fill="#34d399" font-size="13" font-weight="700">CPU 3D Ray Tracer Oracle (ground truth)</text>
+<text x="322" y="238" fill="#e2e8f0" font-size="11.8">• Simple exact geometry (no shortcuts)</text>
+<text x="322" y="256" fill="#e2e8f0" font-size="11.8">• Shoot 24–256 QMC 3D rays per pixel</text>
+<text x="322" y="274" fill="#e2e8f0" font-size="11.8">• Exact ray–wall, ray–roof &amp; slab tests</text>
+<text x="322" y="292" fill="#e2e8f0" font-size="11.8">• Independent C code: ~200 lines total</text>
+<path d="M 602 114 L 642 114 L 642 152 L 680 152" fill="none" stroke="#fbbf24" stroke-width="2" marker-end="url(#arr-amber)"/>
+<text x="646" y="104" text-anchor="middle" fill="#fbbf24" font-size="11" font-weight="600">I_gpu</text>
+<path d="M 602 248 L 642 248 L 642 208 L 680 208" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#arr-green)"/>
+<text x="646" y="264" text-anchor="middle" fill="#34d399" font-size="11" font-weight="600">I_cpu</text>
+<rect x="686" y="86" width="250" height="190" rx="10" fill="#1c2432" stroke="#c084fc" stroke-width="1.5"/>
+<text x="811.0" y="112" text-anchor="middle" fill="#c084fc" font-size="13" font-weight="700">Pixel Diff &amp; Pass/Fail Gate</text>
+<text x="700" y="138" fill="#e2e8f0" font-size="11.6">Skip pixels within edge_margin</text>
+<text x="700" y="156" fill="#e2e8f0" font-size="11.6">  of walls / roof boundaries</text>
+<text x="700" y="174" fill="#e2e8f0" font-size="11.6">Compute per-pixel RGB error:</text>
+<text x="700" y="192" fill="#e2e8f0" font-size="11.6">  err = max |I_gpu − I_cpu|</text>
+<text x="700" y="210" fill="#e2e8f0" font-size="11.6">Check global RMSE ≤ max_rmse</text>
+<text x="700" y="228" fill="#e2e8f0" font-size="11.6">Check outliers > leak_thresh</text>
+<text x="700" y="246" fill="#e2e8f0" font-size="11.6">  count ≤ max_leaks</text>
+<text x="480" y="338" text-anchor="middle" fill="#94a3b8" font-size="11.5">If both independent engines agree across every pixel, the fast GPU shader tricks match exact 3D optics.</text>
+</svg>
+    </div>
+
+    <table>
+      <thead>
+        <tr><th>Property</th><th>Real-Time GPU Shader (<code>light_accum.frag</code>)</th><th>CPU Ray-Tracer Oracle (<code>light_oracle.c</code>)</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Goal</strong></td><td>120+ FPS at full monitor resolution (1080p&#x2013;4K)</td><td>Simple, auditable mathematical truth</td></tr>
+        <tr><td><strong>Walls &amp; Glass</strong></td><td>Analytic 2D projection into 32 horizontal angular bins + smoothstep height blend</td><td>Exact 2D ray&#x2013;segment intersection + 3D height check <code>z_hit &#x2264; h_w</code></td></tr>
+        <tr><td><strong>Roofs</strong></td><td>Rasterized <code>R8</code> roof mask texture sampled with 8-tap IGN Vogel disc + raymarch</td><td>Exact analytic plane hit <code>s_r = h_r / m</code> + Kay&#x2013;Kajiya box slab overlap</td></tr>
+        <tr><td><strong>Soft Shadows</strong></td><td>Analytic angular spans + rotated 8-tap disc</td><td>R2 QMC + Shirley&#x2013;Chiu area sampling: 24/208 rays/px (sun) or 27/256 rays/px (local light)</td></tr>
+        <tr><td><strong>Failure Mode</strong></td><td>Subtle corner/zoom/seam approximations can drift from optics</td><td>Slow on large images; noisy if too few rays/px are used</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ==================== SECTION 2 ==================== -->
+  <section id="ray-geometry">
+    <h2>2. 3D Ray Geometry &amp; Intersection Math (<code>light_oracle_trace_ray</code>)</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Even though Locus displays a 2D top-down map, lighting is genuinely <strong>3D</strong>: walls stand vertically up to height <code>h_w</code>, roofs float horizontally at height <code>h_r</code>, and light travels downward at an angle. Rather than tracking three messy 3D coordinates independently, we separate a ray into two parts: a <strong>2D horizontal direction</strong> across the floor plan, and a <strong>constant upward slope</strong> telling us how high the ray has climbed after traveling horizontal distance <code>s</code>. Every intersection test then takes just a handful of multiplications and divisions.</p>
+    </div>
+
+    <div class="syms">
+      <div class="syms-title">Symbol Glossary — Section 2 &amp; Figure 2</div>
+      <table>
+        <tr><td><code>p = (p_x, p_y)</code></td><td>2D world position of the floor pixel center <code>(x + 0.5, y + 0.5)</code> at floor height <code>z = 0</code>.</td></tr>
+        <tr><td><code>s</code></td><td>Horizontal distance marched along the ray from <code>p</code> (<code>s &#x2265; 0</code>; units = world pixels/cells).</td></tr>
+        <tr><td><code>s_max</code></td><td>Maximum horizontal distance to trace: <code>10&#x2079;</code> for the infinitely distant sun, or horizontal distance to the emitter sample for local lights.</td></tr>
+        <tr><td><code>d = (d_x, d_y)</code></td><td>Unit 2D horizontal ray direction pointing from <code>p</code> toward the light (<code>|d| = 1</code>), used for roof tests.</td></tr>
+        <tr><td><code>d_w</code></td><td>Unit 2D ray direction used for wall tests: equals <code>d</code> in soft mode, or the unperturbed center sun direction in <code>hard_walls</code> mode.</td></tr>
+        <tr><td><code>m</code></td><td>Vertical climb slope <code>dz / ds &gt; 0</code> (dimensionless rise-over-run): <code>tan(elevation)</code> for the sun, or emitter sample height divided by <code>s_max</code> for a local light.</td></tr>
+        <tr><td><code>Q(s)</code></td><td>3D point on the ray at horizontal distance <code>s</code>: <code>(p_x + s&#x00B7;d_x, p_y + s&#x00B7;d_y, s&#x00B7;m)</code>.</td></tr>
+        <tr><td><code>&#x0394;s</code>, <code>m&#x00B7;&#x0394;s</code></td><td>Small horizontal run and corresponding vertical rise illustrating constant slope <code>m</code> on Figure 2B.</td></tr>
+        <tr><td><code>A, B</code></td><td>2D endpoints of one wall segment.</td></tr>
+        <tr><td><code>e = B &#x2212; A</code></td><td>Wall edge vector <code>(e_x, e_y)</code> from endpoint <code>A</code> to endpoint <code>B</code>.</td></tr>
+        <tr><td><code>o = A &#x2212; p</code></td><td>Offset vector <code>(o_x, o_y)</code> from floor pixel <code>p</code> to wall start <code>A</code>.</td></tr>
+        <tr><td><code>&#x0394;</code></td><td>2D cross-product determinant <code>d_w,x&#x00B7;e_y &#x2212; d_w,y&#x00B7;e_x</code> (zero when ray and wall are parallel).</td></tr>
+        <tr><td><code>s_w</code>, <code>u</code></td><td>Horizontal distance from <code>p</code> to the wall hit, and fractional position <code>u &#x2208; [0, 1]</code> along segment <code>[A, B]</code>.</td></tr>
+        <tr><td><code>z_hit</code></td><td>Ray height when it crosses the wall plane: <code>z_hit = s_w &#x00B7; m</code>.</td></tr>
+        <tr><td><code>h_low</code>, <code>h_w</code></td><td>Wall heights in Figure 2B: a low wall cleared by the ray (<code>z &gt; h_low</code>) vs. a tall wall struck by the ray (<code>z_hit &#x2264; h_w</code>).</td></tr>
+        <tr><td><code>R</code>, <code>h_r</code></td><td>Axis-aligned roof rectangle <code>[x_0, x_1] &#x00D7; [y_0, y_1]</code> at height <code>z = h_r</code>.</td></tr>
+        <tr><td><code>s_r</code></td><td>Horizontal distance where the rising ray reaches the roof plane height <code>z = h_r</code>: <code>s_r = h_r / m</code>.</td></tr>
+        <tr><td><code>t_x0, t_x1</code>, <code>t_y0, t_y1</code></td><td>Ray distances where the 2D ray crosses the roof's four infinite boundary lines: <code>t_x0 = (x_0 &#x2212; p_x) / d_x</code>, <code>t_x1 = (x_1 &#x2212; p_x) / d_x</code>, and similarly for <code>y_0, y_1</code>.</td></tr>
+        <tr><td><code>s_lo</code>, <code>s_hi</code></td><td>Horizontal distances where the 2D ray enters and exits the roof footprint rectangle <code>R</code> (Kay&#x2013;Kajiya slab interval).</td></tr>
+        <tr><td><code>k_pen</code></td><td>Solar disc tangent half-angle <code>tan(&#x03B8;_sun)</code>; controls how wide solar penumbras spread.</td></tr>
+        <tr><td><code>&#x03B4;_margin</code></td><td>Roof-edge safety inset <code>max(s_r &#x00B7; k_pen, 3.0)</code> stopping the indoor-transit box check just shy of <code>s_r</code> so sunlit roof rims don't self-attenuate.</td></tr>
+        <tr><td><code>a_in</code></td><td>Sun indoor attenuation slider (<code>env-&gt;sun.indoor_atten &#x2208; [0, 1]</code>); dims sunlight that starts or transits under a roof by <code>(1 &#x2212; a_in)</code>.</td></tr>
+        <tr><td><code>T = (T_r, T_g, T_b)</code></td><td>Running RGB transmittance of the ray, starting at <code>(1, 1, 1)</code> and multiplied by each glass/wall hit.</td></tr>
+        <tr><td><code>&#x03B1;</code>, <code>c_tint,c</code></td><td>Wall opacity in <code>[0, 1]</code> and linear stained-glass color channel <code>c &#x2208; {r, g, b}</code> (<code>0</code> for opaque black walls).</td></tr>
+      </table>
+    </div>
+
+    <div class="diagram" id="fig-ray-3d-geom">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" style="font-family:ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:#0f131a;">
+<defs>
+  <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#fbbf24"/>
+  </marker>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#60a5fa"/>
+  </marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#34d399"/>
+  </marker>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#ef4444"/>
+  </marker>
+  <marker id="arr-cyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#38bdf8"/>
+  </marker>
+  <marker id="arr-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#c084fc"/>
+  </marker>
+</defs>
+<rect x="0.5" y="0.5" width="959" height="399" rx="10" fill="#0f131a" stroke="#2a3345"/>
+<rect x="16" y="16" width="452" height="368" rx="8" fill="#111622" stroke="#2a3345"/>
+<rect x="486" y="16" width="458" height="368" rx="8" fill="#111622" stroke="#2a3345"/>
+<text x="242" y="40" text-anchor="middle" fill="#f8fafc" font-size="13.5" font-weight="700">A. Top-Down Plan View (XY Floor Plane)</text>
+<rect x="235.0" y="82.0" width="180.0" height="142.0" fill="rgba(192,132,252,0.14)" stroke="#c084fc" stroke-width="1.8" stroke-dasharray="6,4"/>
+<text x="245.0" y="102.0" text-anchor="start" fill="#c084fc" font-size="11.5" font-weight="700">Roof R (height h_r)</text>
+<line x1="96.0" y1="296.0" x2="235.0" y2="202.2" stroke="#fbbf24" stroke-width="2.2"/>
+<line x1="235.0" y1="202.2" x2="356.2" y2="120.5" stroke="#38bdf8" stroke-width="3.2"/>
+<line x1="356.2" y1="120.5" x2="428.2" y2="71.9" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4,4" marker-end="url(#arr-amber)"/>
+<line x1="96.0" y1="296.0" x2="134.1" y2="270.3" stroke="#fbbf24" stroke-width="2.8" marker-end="url(#arr-amber)"/>
+<text x="130.1" y="288.3" fill="#fbbf24" font-size="12" font-weight="700">d</text>
+<line x1="96.0" y1="296.0" x2="165.0" y2="194.0" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="3,3" marker-end="url(#arr-blue)"/>
+<text x="116.5" y="241.0" fill="#94a3b8" font-size="11.5">o</text>
+<line x1="165.0" y1="194.0" x2="228.0" y2="274.0" stroke="#60a5fa" stroke-width="4" stroke-linecap="round"/>
+<circle cx="165.0" cy="194.0" r="4" fill="#60a5fa"/>
+<circle cx="228.0" cy="274.0" r="4" fill="#60a5fa"/>
+<text x="153.0" y="186.0" fill="#60a5fa" font-size="12" font-weight="700">A</text>
+<text x="236.0" y="280.0" fill="#60a5fa" font-size="12" font-weight="700">B</text>
+<text x="238.0" y="262.0" fill="#60a5fa" font-size="11">e = B − A</text>
+<circle cx="193.5" cy="230.2" r="5" fill="#fb923c" stroke="#0f131a" stroke-width="1.5"/>
+<text x="205.5" y="236.2" text-anchor="start" fill="#fb923c" font-size="11.5" font-weight="700">s_w, u=0.45</text>
+<circle cx="235.0" cy="202.2" r="4.5" fill="#38bdf8" stroke="#0f131a" stroke-width="1.5"/>
+<text x="243.0" y="218.2" fill="#38bdf8" font-size="11.5" font-weight="700">s_lo</text>
+<circle cx="356.2" cy="120.5" r="5.5" fill="#ef4444" stroke="#0f131a" stroke-width="1.5"/>
+<text x="364.2" y="134.5" fill="#ef4444" font-size="11.5" font-weight="700">s_r (roof hit)</text>
+<circle cx="413.3" cy="82.0" r="4" fill="#c084fc" stroke="#0f131a" stroke-width="1.5"/>
+<text x="407.3" y="72.0" text-anchor="end" fill="#c084fc" font-size="11.5" font-weight="700">s_hi</text>
+<circle cx="96.0" cy="296.0" r="5.5" fill="#34d399" stroke="#0f131a" stroke-width="1.5"/>
+<text x="86.0" y="316.0" fill="#34d399" font-size="12" font-weight="700">p (floor pixel)</text>
+<text x="34" y="362" fill="#38bdf8" font-size="11">Cyan segment [s_lo, s_r]: ray travels beneath roof (indoor transit)</text>
+<text x="715" y="40" text-anchor="middle" fill="#f8fafc" font-size="13.5" font-weight="700">B. Side-Elevation Cross-Section (Distance s vs. Height z)</text>
+<line x1="526.0" y1="312.0" x2="918" y2="312.0" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+<text x="914" y="330.0" text-anchor="end" fill="#94a3b8" font-size="11.5">horizontal distance s</text>
+<line x1="526.0" y1="312.0" x2="526.0" y2="74" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+<text x="534.0" y="82" fill="#94a3b8" font-size="11.5">height z</text>
+<rect x="764.0" y="141.0" width="120.0" height="7" rx="2" fill="#c084fc" opacity="0.9"/>
+<rect x="764.0" y="147.0" width="120.0" height="165.0" fill="rgba(192,132,252,0.08)" stroke="#c084fc" stroke-width="1" stroke-dasharray="4,4"/>
+<text x="824.0" y="134.0" text-anchor="middle" fill="#c084fc" font-size="11.5" font-weight="700">Roof plane z = h_r</text>
+<rect x="618.0" y="268.0" width="8" height="44.0" rx="2" fill="#60a5fa"/>
+<text x="622.0" y="328.0" text-anchor="middle" fill="#60a5fa" font-size="11">low wall</text>
+<rect x="714.0" y="174.0" width="8" height="138.0" rx="2" fill="#fb923c"/>
+<text x="718.0" y="328.0" text-anchor="middle" fill="#fb923c" font-size="11">tall wall (h_w)</text>
+<line x1="526.0" y1="312.0" x2="718.0" y2="200.5" stroke="#fbbf24" stroke-width="2.6"/>
+<line x1="718.0" y1="200.5" x2="810.0" y2="147.0" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="5,4"/>
+<circle cx="622.0" cy="256.2" r="4" fill="#34d399" stroke="#0f131a" stroke-width="1.2"/>
+<text x="616.0" y="246.2" text-anchor="end" fill="#34d399" font-size="11" font-weight="600">z &gt; h_low (clears)</text>
+<circle cx="718.0" cy="200.5" r="5.5" fill="#fb923c" stroke="#0f131a" stroke-width="1.5"/>
+<text x="708.0" y="182.5" text-anchor="end" fill="#fb923c" font-size="11.5" font-weight="700">z_hit ≤ h_w (blocked / tinted)</text>
+<circle cx="810.0" cy="147.0" r="5.5" fill="#ef4444" stroke="#0f131a" stroke-width="1.5"/>
+<text x="816.0" y="175.0" text-anchor="middle" fill="#ef4444" font-size="11" font-weight="700">s_r = h_r / m</text>
+<path d="M 540.0 303.9 L 576.0 303.9 L 576.0 283.0" fill="none" stroke="#38bdf8" stroke-width="1.2" stroke-dasharray="3,2"/>
+<text x="558.0" y="315.9" text-anchor="middle" fill="#38bdf8" font-size="10">Δs</text>
+<text x="580.0" y="297.5" fill="#38bdf8" font-size="10">m·Δs</text>
+<text x="540" y="106" fill="#fbbf24" font-size="12" font-weight="700">z(s) = s · m</text>
+<circle cx="526.0" cy="312.0" r="5.5" fill="#34d399" stroke="#0f131a" stroke-width="1.5"/>
+<text x="530.0" y="344.0" fill="#34d399" font-size="11.5" font-weight="700">p (s=0, z=0)</text>
+<text x="715" y="370" text-anchor="middle" fill="#94a3b8" font-size="11">Stained glass (α &lt; 1 or tint) attenuates T and lets the ray keep marching to s_r.</text>
+</svg>
+    </div>
+
+    <h3>Step 1: Parametric 3D Ray &amp; Horizontal Roof Plane Hit</h3>
+    <p>Every ray starts on the floor at <code>z = 0</code> and marches outward in 3D as a linear function of horizontal distance <code>s</code>:</p>
+    <div class="eq">
+      <math display="block">
+        <mi>Q</mi><mo>(</mo><mi>s</mi><mo>)</mo>
+        <mo>=</mo>
+        <mo>(</mo>
+          <msub><mi>p</mi><mi>x</mi></msub><mo>+</mo><mi>s</mi><mo>&#x00B7;</mo><msub><mi>d</mi><mi>x</mi></msub>
+          <mo>,</mo><mspace width="0.6em"/>
+          <msub><mi>p</mi><mi>y</mi></msub><mo>+</mo><mi>s</mi><mo>&#x00B7;</mo><msub><mi>d</mi><mi>y</mi></msub>
+          <mo>,</mo><mspace width="0.6em"/>
+          <mi>s</mi><mo>&#x00B7;</mo><mi>m</mi>
+        <mo>)</mo>
+        <mo>,</mo><mspace width="1.2em"/>
+        <mi>s</mi><mo>&#x2208;</mo><mo>(</mo><mn>0</mn><mo>,</mo><msub><mi>s</mi><mtext>max</mtext></msub><mo>)</mo>
+      </math>
+      <div class="eq-note">Because the roof is a flat horizontal sheet at height <code>z = h_r</code>, solving <code>s &#x00B7; m = h_r</code> immediately yields the exact horizontal distance <code>s_r = h_r / m</code> where the ray pierces the roof's elevation.</div>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <msub><mi>s</mi><mi>r</mi></msub>
+        <mo>=</mo>
+        <mfrac><msub><mi>h</mi><mi>r</mi></msub><mi>m</mi></mfrac>
+        <mspace width="1.4em"/>
+        <mtext>blocked if</mtext>
+        <mspace width="0.5em"/>
+        <msub><mi>s</mi><mi>r</mi></msub><mo>&lt;</mo><msub><mi>s</mi><mtext>max</mtext></msub>
+        <mspace width="0.5em"/>
+        <mtext>and</mtext>
+        <mspace width="0.5em"/>
+        <mo>(</mo><msub><mi>p</mi><mi>x</mi></msub><mo>+</mo><msub><mi>s</mi><mi>r</mi></msub><msub><mi>d</mi><mi>x</mi></msub><mo>,</mo><mspace width="0.3em"/><msub><mi>p</mi><mi>y</mi></msub><mo>+</mo><msub><mi>s</mi><mi>r</mi></msub><msub><mi>d</mi><mi>y</mi></msub><mo>)</mo>
+        <mo>&#x2208;</mo><mi>R</mi>
+      </math>
+      <div class="eq-note">If the ray hits the solid roof ceiling before reaching the sun, transmittance immediately drops to <code>T = (0, 0, 0)</code> and we skip testing walls altogether.</div>
+    </div>
+
+    <h3>Step 2: 2D Ray&#x2013;Wall Segment Hit + 3D Height Check (<code>light_oracle_ray_seg</code>)</h3>
+    <p>Each wall is an extruded vertical rectangle sitting on the 2D floor segment <code>A + u&#x00B7;e</code> (for <code>u &#x2208; [0, 1]</code>) from <code>z = 0</code> to <code>z = h_w</code>. Equating the 2D ray <code>p + s_w&#x00B7;d_w</code> with the wall segment <code>A + u&#x00B7;e</code> gives a tiny 2&#x00D7;2 linear system solved by Cramer's rule:</p>
+    <div class="eq">
+      <math display="block">
+        <mi>&#x0394;</mi><mo>=</mo><msub><mi>d</mi><mrow><mi>w</mi><mo>,</mo><mi>x</mi></mrow></msub><msub><mi>e</mi><mi>y</mi></msub><mo>&#x2212;</mo><msub><mi>d</mi><mrow><mi>w</mi><mo>,</mo><mi>y</mi></mrow></msub><msub><mi>e</mi><mi>x</mi></msub>
+        <mo>,</mo><mspace width="1.2em"/>
+        <msub><mi>s</mi><mi>w</mi></msub><mo>=</mo><mfrac><mrow><msub><mi>o</mi><mi>x</mi></msub><msub><mi>e</mi><mi>y</mi></msub><mo>&#x2212;</mo><msub><mi>o</mi><mi>y</mi></msub><msub><mi>e</mi><mi>x</mi></msub></mrow><mi>&#x0394;</mi></mfrac>
+        <mo>,</mo><mspace width="1.2em"/>
+        <mi>u</mi><mo>=</mo><mfrac><mrow><msub><mi>o</mi><mi>x</mi></msub><msub><mi>d</mi><mrow><mi>w</mi><mo>,</mo><mi>y</mi></mrow></msub><mo>&#x2212;</mo><msub><mi>o</mi><mi>y</mi></msub><msub><mi>d</mi><mrow><mi>w</mi><mo>,</mo><mi>x</mi></mrow></msub></mrow><mi>&#x0394;</mi></mfrac>
+      </math>
+      <div class="eq-note">A valid 2D crossing requires <code>|&#x0394;| &gt; 10&#x207B;&#x2079;</code>, <code>s_w &#x2208; (10&#x207B;&#x2076;, s_max)</code>, and <code>u &#x2208; [&#x2212;10&#x207B;&#x2076;, 1 + 10&#x207B;&#x2076;]</code>. Next, we check height: unless the wall is marked <code>infinite</code>, the ray passes cleanly over the wall whenever <code>z_hit = s_w &#x00B7; m &gt; h_w</code>.</div>
+    </div>
+
+    <h3>Step 3: Multiplicative Stained-Glass Transmittance &amp; Roof Volume Transit</h3>
+    <p>When a ray hits a wall or stained-glass window at height <code>z_hit &#x2264; h_w</code>, we multiply the running RGB transmittance <code>T</code> by that segment's transmission filter and continue marching (so light passing through two colored windows compounds both tints, while an opaque wall <code>&#x03B1; = 1, c_tint = 0</code> zeros <code>T</code> and returns early):</p>
+    <div class="eq">
+      <math display="block">
+        <msub><mi>T</mi><mi>c</mi></msub>
+        <mo>&#x2190;</mo>
+        <msub><mi>T</mi><mi>c</mi></msub>
+        <mo>&#x00B7;</mo>
+        <mfenced open="(" close=")">
+          <mrow><mn>1</mn><mo>&#x2212;</mo><mi>&#x03B1;</mi></mrow>
+          <mo>+</mo>
+          <mi>&#x03B1;</mi><mo>&#x00B7;</mo><msub><mi>c</mi><mrow><mtext>tint</mtext><mo>,</mo><mi>c</mi></mrow></msub>
+        </mfenced>
+        <mspace width="1.2em"/>
+        <mtext>for</mtext><mspace width="0.4em"/>
+        <mi>c</mi><mo>&#x2208;</mo><mo>{</mo><mi>r</mi><mo>,</mo><mi>g</mi><mo>,</mo><mi>b</mi><mo>}</mo>
+      </math>
+    </div>
+
+    <p>Finally, for sunlight passing through a building's windows (e.g., entering a north window and exiting a south window onto exterior grass), the oracle tests whether the ray travels <em>beneath</em> the roof footprint <code>R</code> before reaching elevation <code>h_r</code> using Kay&#x2013;Kajiya 2D slab clipping (<code>light_oracle_ray_hits_roof_vol</code>):</p>
+    <div class="eq">
+      <math display="block">
+        <msub><mi>s</mi><mtext>lo</mtext></msub>
+        <mo>=</mo>
+        <mo>max</mo><mfenced open="(" close=")">
+          <mn>0</mn><mo>,</mo>
+          <mo>min</mo><mo>(</mo><msub><mi>t</mi><mrow><mi>x</mi><mn>0</mn></mrow></msub><mo>,</mo><msub><mi>t</mi><mrow><mi>x</mi><mn>1</mn></mrow></msub><mo>)</mo><mo>,</mo>
+          <mo>min</mo><mo>(</mo><msub><mi>t</mi><mrow><mi>y</mi><mn>0</mn></mrow></msub><mo>,</mo><msub><mi>t</mi><mrow><mi>y</mi><mn>1</mn></mrow></msub><mo>)</mo>
+        </mfenced>
+        <mo>,</mo><mspace width="1.0em"/>
+        <msub><mi>s</mi><mtext>hi</mtext></msub>
+        <mo>=</mo>
+        <mo>min</mo><mfenced open="(" close=")">
+          <msub><mi>s</mi><mi>r</mi></msub><mo>&#x2212;</mo><msub><mi>&#x03B4;</mi><mtext>margin</mtext></msub><mo>,</mo>
+          <mo>max</mo><mo>(</mo><msub><mi>t</mi><mrow><mi>x</mi><mn>0</mn></mrow></msub><mo>,</mo><msub><mi>t</mi><mrow><mi>x</mi><mn>1</mn></mrow></msub><mo>)</mo><mo>,</mo>
+          <mo>max</mo><mo>(</mo><msub><mi>t</mi><mrow><mi>y</mi><mn>0</mn></mrow></msub><mo>,</mo><msub><mi>t</mi><mrow><mi>y</mi><mn>1</mn></mrow></msub><mo>)</mo>
+        </mfenced>
+      </math>
+      <div class="eq-note">Here <code>t_x0 = (x_0 &#x2212; p_x) / d_x</code>, <code>t_x1 = (x_1 &#x2212; p_x) / d_x</code>, and similarly for <code>y_0, y_1</code>. Whenever <code>s_hi &gt; s_lo</code>, the ray spent distance inside the shaded room under the roof, so Locus multiplies its sun transmittance by the indoor attenuation factor <code>(1 &#x2212; a_in)</code>.</div>
+    </div>
+  </section>
+
+  <!-- ==================== SECTION 3 ==================== -->
+  <section id="emitter-sampling">
+    <h2>3. Soft Shadows via Area-Light Sampling (Sun vs. Local Lights)</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>If you trace only <em>one</em> ray from a pixel to the exact center of a light, that pixel gets a harsh binary answer: either 100% lit or 0% black. Real lights have physical width&#x2014;the sun is a glowing disc in the sky, and a torch flame spans several inches. To compute physically accurate soft shadows, the CPU oracle fires a <strong>bundle of rays</strong> spread across the light's face and averages their transmittances. Half the rays hitting a wall means a 50% soft gray penumbra&#x2014;no special shadow-blur code required!</p>
+    </div>
+
+    <div class="syms">
+      <div class="syms-title">Symbol Glossary — Section 3 &amp; Figure 3</div>
+      <table>
+        <tr><td><code>d&#x0302;</code>, <code>d_&#x22A5;</code></td><td>Center horizontal unit vector pointing toward the sun <code>(&#x2212;cos azimuth, &#x2212;sin azimuth)</code>, and a 90&#x00B0; perpendicular unit vector (<code>(&#x2212;d&#x0302;_y, d&#x0302;_x)</code> for sun, or perpendicular to <code>L &#x2212; p</code> for local lights).</td></tr>
+        <tr><td><code>m_0</code></td><td>Center sun elevation slope <code>tan(elevation)</code>.</td></tr>
+        <tr><td><code>G</code>, <code>g_x, g_y</code></td><td>Sun sample grid side length (currently <code>G = 5</code> when <code>k_pen &gt; 10&#x207B;&#x2075;</code>, else <code>1</code>) and integer cell indices <code>0..G&#x2212;1</code>.</td></tr>
+        <tr><td><code>u, v</code></td><td>Cell-centered normalized emitter coordinates in <code>(&#x2212;1, +1)</code>; for the sun, samples outside <code>u&#x00B2; + v&#x00B2; &gt; 1</code> are discarded.</td></tr>
+        <tr><td><code>r_dir</code>, <code>m_ray</code></td><td>Perturbed horizontal unit direction and perturbed vertical slope for one solar disc ray.</td></tr>
+        <tr><td><code>L</code>, <code>d_L</code></td><td>Local light 2D center <code>src-&gt;pos</code> and horizontal distance <code>|L &#x2212; p|</code> from floor pixel <code>p</code>.</td></tr>
+        <tr><td><code>r_eff</code></td><td>Effective local emitter radius: <code>src-&gt;source_radius</code> in hard mode, or <code>max(src-&gt;source_radius, 0.5)</code> in soft mode.</td></tr>
+        <tr><td><code>N_u, N_v</code></td><td>Local emitter sample grid dimensions: <code>N_u = 9</code> lateral columns &#x00D7; <code>N_v = 3</code> vertical rows = <code>27</code> rays/pixel.</td></tr>
+        <tr><td><code>k_u, k_v</code></td><td>Integer lateral (<code>0..N_u&#x2212;1</code>) and vertical (<code>0..N_v&#x2212;1</code>) sample indices across the local bulb.</td></tr>
+        <tr><td><code>L_ku</code>, <code>z_kv</code></td><td>2D floor-plane position and vertical height of local emitter sample <code>(k_u, k_v)</code>.</td></tr>
+        <tr><td><code>r_out</code>, <code>r_core</code></td><td>Outer light cutoff radius (<code>src-&gt;radius</code>) and inner bright core radius (<code>src-&gt;core_radius</code>).</td></tr>
+        <tr><td><code>k_core</code>, <code>k_halo</code></td><td>Falloff exponents controlling how sharply brightness decays inside the core and outer halo.</td></tr>
+        <tr><td><code>&#x03B3;</code>, <code>&#x03B8;_spread</code>, <code>&#x03B8;_soft</code></td><td>Angle between spotlight aim axis and ray to pixel, spotlight cone half-angle, and outer cone feather width.</td></tr>
+        <tr><td><code>clamp(x, a, b)</code></td><td>Restricts <code>x</code> to interval <code>[a, b]</code> (<code>locus_bound</code> in C).</td></tr>
+        <tr><td><code>smoothstep(t)</code></td><td>Smooth S-curve <code>t&#x00B2;(3 &#x2212; 2t)</code> for <code>t &#x2208; [0, 1]</code> with zero slope at both ends.</td></tr>
+      </table>
+    </div>
+
+    <div class="diagram" id="fig-emitter-sampling">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 390" width="960" height="390" style="font-family:ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:#0f131a;">
+<defs>
+  <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#fbbf24"/>
+  </marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#34d399"/>
+  </marker>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#60a5fa"/>
+  </marker>
+</defs>
+<rect x="0.5" y="0.5" width="959" height="389" rx="10" fill="#0f131a" stroke="#2a3345"/>
+<rect x="16" y="16" width="452" height="358" rx="8" fill="#111622" stroke="#2a3345"/>
+<rect x="486" y="16" width="458" height="358" rx="8" fill="#111622" stroke="#2a3345"/>
+<text x="242" y="40" text-anchor="middle" fill="#f8fafc" font-size="13.5" font-weight="700">A. Sun Area Disc: 5×5 Grid (21 Active Rays / Pixel)</text>
+<rect x="58.0" y="102.0" width="192.0" height="192.0" fill="rgba(148,163,184,0.04)" stroke="#2a3345" stroke-width="1.2"/>
+<circle cx="154.0" cy="198.0" r="96.0" fill="rgba(251,191,36,0.09)" stroke="#fbbf24" stroke-width="2"/>
+<line x1="44.0" y1="198.0" x2="266.0" y2="198.0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="154.0" y1="88.0" x2="154.0" y2="308.0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3,3"/>
+<text x="268.0" y="202.0" fill="#94a3b8" font-size="11.5">u</text>
+<text x="160.0" y="92.0" fill="#94a3b8" font-size="11.5">v</text>
+<circle cx="77.2" cy="274.8" r="4.5" fill="none" stroke="#ef4444" stroke-width="1.8"/>
+<line x1="74.2" y1="271.8" x2="80.2" y2="277.8" stroke="#ef4444" stroke-width="1.5"/>
+<circle cx="115.6" cy="274.8" r="5.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+<circle cx="154.0" cy="274.8" r="5.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+<circle cx="192.4" cy="274.8" r="5.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+<circle cx="230.8" cy="274.8" r="4.5" fill="none" stroke="#ef4444" stroke-width="1.8"/>
+<line x1="227.8" y1="271.8" x2="233.8" y2="277.8" stroke="#ef4444" stroke-width="1.5"/>
+<circle cx="77.2" cy="236.4" r="5.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+<circle cx="115.6" cy="236.4" r="5.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+<circle cx="154.0" cy="236.4" r="5.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+<circle cx="192.4" cy="236.4" r="5.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+<circle cx="230.8" cy="236.4" r="5.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+<circle cx="77.2" cy="198.0" r="5.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+<circle cx="115.6" cy="198.0" r="5.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+<circle cx="154.0" cy="198.0" r="5.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+<circle cx="192.4" cy="198.0" r="5.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+<circle cx="230.8" cy="198.0" r="5.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+<circle cx="77.2" cy="159.6" r="5.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+<circle cx="115.6" cy="159.6" r="5.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+<circle cx="154.0" cy="159.6" r="5.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+<circle cx="192.4" cy="159.6" r="5.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+<circle cx="230.8" cy="159.6" r="5.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+<circle cx="77.2" cy="121.2" r="4.5" fill="none" stroke="#ef4444" stroke-width="1.8"/>
+<line x1="74.2" y1="118.2" x2="80.2" y2="124.2" stroke="#ef4444" stroke-width="1.5"/>
+<circle cx="115.6" cy="121.2" r="5.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+<circle cx="154.0" cy="121.2" r="5.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+<circle cx="192.4" cy="121.2" r="5.5" fill="#fbbf24" stroke="#0f131a" stroke-width="1.3"/>
+<circle cx="230.8" cy="121.2" r="4.5" fill="none" stroke="#ef4444" stroke-width="1.8"/>
+<line x1="227.8" y1="118.2" x2="233.8" y2="124.2" stroke="#ef4444" stroke-width="1.5"/>
+<circle cx="374.0" cy="198.0" r="68.0" fill="rgba(52,211,153,0.09)" stroke="#34d399" stroke-width="1.8"/>
+<circle cx="352.8" cy="261.8" r="1.8" fill="#34d399"/>
+<circle cx="361.2" cy="261.8" r="1.8" fill="#34d399"/>
+<circle cx="369.8" cy="261.8" r="1.8" fill="#34d399"/>
+<circle cx="378.2" cy="261.8" r="1.8" fill="#34d399"/>
+<circle cx="386.8" cy="261.8" r="1.8" fill="#34d399"/>
+<circle cx="395.2" cy="261.8" r="1.8" fill="#34d399"/>
+<circle cx="335.8" cy="253.2" r="1.8" fill="#34d399"/>
+<circle cx="344.2" cy="253.2" r="1.8" fill="#34d399"/>
+<circle cx="352.8" cy="253.2" r="1.8" fill="#34d399"/>
+<circle cx="361.2" cy="253.2" r="1.8" fill="#34d399"/>
+<circle cx="369.8" cy="253.2" r="1.8" fill="#34d399"/>
+<circle cx="378.2" cy="253.2" r="1.8" fill="#34d399"/>
+<circle cx="386.8" cy="253.2" r="1.8" fill="#34d399"/>
+<circle cx="395.2" cy="253.2" r="1.8" fill="#34d399"/>
+<circle cx="403.8" cy="253.2" r="1.8" fill="#34d399"/>
+<circle cx="412.2" cy="253.2" r="1.8" fill="#34d399"/>
+<circle cx="327.2" cy="244.8" r="1.8" fill="#34d399"/>
+<circle cx="335.8" cy="244.8" r="1.8" fill="#34d399"/>
+<circle cx="344.2" cy="244.8" r="1.8" fill="#34d399"/>
+<circle cx="352.8" cy="244.8" r="1.8" fill="#34d399"/>
+<circle cx="361.2" cy="244.8" r="1.8" fill="#34d399"/>
+<circle cx="369.8" cy="244.8" r="1.8" fill="#34d399"/>
+<circle cx="378.2" cy="244.8" r="1.8" fill="#34d399"/>
+<circle cx="386.8" cy="244.8" r="1.8" fill="#34d399"/>
+<circle cx="395.2" cy="244.8" r="1.8" fill="#34d399"/>
+<circle cx="403.8" cy="244.8" r="1.8" fill="#34d399"/>
+<circle cx="412.2" cy="244.8" r="1.8" fill="#34d399"/>
+<circle cx="420.8" cy="244.8" r="1.8" fill="#34d399"/>
+<circle cx="318.8" cy="236.2" r="1.8" fill="#34d399"/>
+<circle cx="327.2" cy="236.2" r="1.8" fill="#34d399"/>
+<circle cx="335.8" cy="236.2" r="1.8" fill="#34d399"/>
+<circle cx="344.2" cy="236.2" r="1.8" fill="#34d399"/>
+<circle cx="352.8" cy="236.2" r="1.8" fill="#34d399"/>
+<circle cx="361.2" cy="236.2" r="1.8" fill="#34d399"/>
+<circle cx="369.8" cy="236.2" r="1.8" fill="#34d399"/>
+<circle cx="378.2" cy="236.2" r="1.8" fill="#34d399"/>
+<circle cx="386.8" cy="236.2" r="1.8" fill="#34d399"/>
+<circle cx="395.2" cy="236.2" r="1.8" fill="#34d399"/>
+<circle cx="403.8" cy="236.2" r="1.8" fill="#34d399"/>
+<circle cx="412.2" cy="236.2" r="1.8" fill="#34d399"/>
+<circle cx="420.8" cy="236.2" r="1.8" fill="#34d399"/>
+<circle cx="429.2" cy="236.2" r="1.8" fill="#34d399"/>
+<circle cx="318.8" cy="227.8" r="1.8" fill="#34d399"/>
+<circle cx="327.2" cy="227.8" r="1.8" fill="#34d399"/>
+<circle cx="335.8" cy="227.8" r="1.8" fill="#34d399"/>
+<circle cx="344.2" cy="227.8" r="1.8" fill="#34d399"/>
+<circle cx="352.8" cy="227.8" r="1.8" fill="#34d399"/>
+<circle cx="361.2" cy="227.8" r="1.8" fill="#34d399"/>
+<circle cx="369.8" cy="227.8" r="1.8" fill="#34d399"/>
+<circle cx="378.2" cy="227.8" r="1.8" fill="#34d399"/>
+<circle cx="386.8" cy="227.8" r="1.8" fill="#34d399"/>
+<circle cx="395.2" cy="227.8" r="1.8" fill="#34d399"/>
+<circle cx="403.8" cy="227.8" r="1.8" fill="#34d399"/>
+<circle cx="412.2" cy="227.8" r="1.8" fill="#34d399"/>
+<circle cx="420.8" cy="227.8" r="1.8" fill="#34d399"/>
+<circle cx="429.2" cy="227.8" r="1.8" fill="#34d399"/>
+<circle cx="310.2" cy="219.2" r="1.8" fill="#34d399"/>
+<circle cx="318.8" cy="219.2" r="1.8" fill="#34d399"/>
+<circle cx="327.2" cy="219.2" r="1.8" fill="#34d399"/>
+<circle cx="335.8" cy="219.2" r="1.8" fill="#34d399"/>
+<circle cx="344.2" cy="219.2" r="1.8" fill="#34d399"/>
+<circle cx="352.8" cy="219.2" r="1.8" fill="#34d399"/>
+<circle cx="361.2" cy="219.2" r="1.8" fill="#34d399"/>
+<circle cx="369.8" cy="219.2" r="1.8" fill="#34d399"/>
+<circle cx="378.2" cy="219.2" r="1.8" fill="#34d399"/>
+<circle cx="386.8" cy="219.2" r="1.8" fill="#34d399"/>
+<circle cx="395.2" cy="219.2" r="1.8" fill="#34d399"/>
+<circle cx="403.8" cy="219.2" r="1.8" fill="#34d399"/>
+<circle cx="412.2" cy="219.2" r="1.8" fill="#34d399"/>
+<circle cx="420.8" cy="219.2" r="1.8" fill="#34d399"/>
+<circle cx="429.2" cy="219.2" r="1.8" fill="#34d399"/>
+<circle cx="437.8" cy="219.2" r="1.8" fill="#34d399"/>
+<circle cx="310.2" cy="210.8" r="1.8" fill="#34d399"/>
+<circle cx="318.8" cy="210.8" r="1.8" fill="#34d399"/>
+<circle cx="327.2" cy="210.8" r="1.8" fill="#34d399"/>
+<circle cx="335.8" cy="210.8" r="1.8" fill="#34d399"/>
+<circle cx="344.2" cy="210.8" r="1.8" fill="#34d399"/>
+<circle cx="352.8" cy="210.8" r="1.8" fill="#34d399"/>
+<circle cx="361.2" cy="210.8" r="1.8" fill="#34d399"/>
+<circle cx="369.8" cy="210.8" r="1.8" fill="#34d399"/>
+<circle cx="378.2" cy="210.8" r="1.8" fill="#34d399"/>
+<circle cx="386.8" cy="210.8" r="1.8" fill="#34d399"/>
+<circle cx="395.2" cy="210.8" r="1.8" fill="#34d399"/>
+<circle cx="403.8" cy="210.8" r="1.8" fill="#34d399"/>
+<circle cx="412.2" cy="210.8" r="1.8" fill="#34d399"/>
+<circle cx="420.8" cy="210.8" r="1.8" fill="#34d399"/>
+<circle cx="429.2" cy="210.8" r="1.8" fill="#34d399"/>
+<circle cx="437.8" cy="210.8" r="1.8" fill="#34d399"/>
+<circle cx="310.2" cy="202.2" r="1.8" fill="#34d399"/>
+<circle cx="318.8" cy="202.2" r="1.8" fill="#34d399"/>
+<circle cx="327.2" cy="202.2" r="1.8" fill="#34d399"/>
+<circle cx="335.8" cy="202.2" r="1.8" fill="#34d399"/>
+<circle cx="344.2" cy="202.2" r="1.8" fill="#34d399"/>
+<circle cx="352.8" cy="202.2" r="1.8" fill="#34d399"/>
+<circle cx="361.2" cy="202.2" r="1.8" fill="#34d399"/>
+<circle cx="369.8" cy="202.2" r="1.8" fill="#34d399"/>
+<circle cx="378.2" cy="202.2" r="1.8" fill="#34d399"/>
+<circle cx="386.8" cy="202.2" r="1.8" fill="#34d399"/>
+<circle cx="395.2" cy="202.2" r="1.8" fill="#34d399"/>
+<circle cx="403.8" cy="202.2" r="1.8" fill="#34d399"/>
+<circle cx="412.2" cy="202.2" r="1.8" fill="#34d399"/>
+<circle cx="420.8" cy="202.2" r="1.8" fill="#34d399"/>
+<circle cx="429.2" cy="202.2" r="1.8" fill="#34d399"/>
+<circle cx="437.8" cy="202.2" r="1.8" fill="#34d399"/>
+<circle cx="310.2" cy="193.8" r="1.8" fill="#34d399"/>
+<circle cx="318.8" cy="193.8" r="1.8" fill="#34d399"/>
+<circle cx="327.2" cy="193.8" r="1.8" fill="#34d399"/>
+<circle cx="335.8" cy="193.8" r="1.8" fill="#34d399"/>
+<circle cx="344.2" cy="193.8" r="1.8" fill="#34d399"/>
+<circle cx="352.8" cy="193.8" r="1.8" fill="#34d399"/>
+<circle cx="361.2" cy="193.8" r="1.8" fill="#34d399"/>
+<circle cx="369.8" cy="193.8" r="1.8" fill="#34d399"/>
+<circle cx="378.2" cy="193.8" r="1.8" fill="#34d399"/>
+<circle cx="386.8" cy="193.8" r="1.8" fill="#34d399"/>
+<circle cx="395.2" cy="193.8" r="1.8" fill="#34d399"/>
+<circle cx="403.8" cy="193.8" r="1.8" fill="#34d399"/>
+<circle cx="412.2" cy="193.8" r="1.8" fill="#34d399"/>
+<circle cx="420.8" cy="193.8" r="1.8" fill="#34d399"/>
+<circle cx="429.2" cy="193.8" r="1.8" fill="#34d399"/>
+<circle cx="437.8" cy="193.8" r="1.8" fill="#34d399"/>
+<circle cx="310.2" cy="185.2" r="1.8" fill="#34d399"/>
+<circle cx="318.8" cy="185.2" r="1.8" fill="#34d399"/>
+<circle cx="327.2" cy="185.2" r="1.8" fill="#34d399"/>
+<circle cx="335.8" cy="185.2" r="1.8" fill="#34d399"/>
+<circle cx="344.2" cy="185.2" r="1.8" fill="#34d399"/>
+<circle cx="352.8" cy="185.2" r="1.8" fill="#34d399"/>
+<circle cx="361.2" cy="185.2" r="1.8" fill="#34d399"/>
+<circle cx="369.8" cy="185.2" r="1.8" fill="#34d399"/>
+<circle cx="378.2" cy="185.2" r="1.8" fill="#34d399"/>
+<circle cx="386.8" cy="185.2" r="1.8" fill="#34d399"/>
+<circle cx="395.2" cy="185.2" r="1.8" fill="#34d399"/>
+<circle cx="403.8" cy="185.2" r="1.8" fill="#34d399"/>
+<circle cx="412.2" cy="185.2" r="1.8" fill="#34d399"/>
+<circle cx="420.8" cy="185.2" r="1.8" fill="#34d399"/>
+<circle cx="429.2" cy="185.2" r="1.8" fill="#34d399"/>
+<circle cx="437.8" cy="185.2" r="1.8" fill="#34d399"/>
+<circle cx="310.2" cy="176.8" r="1.8" fill="#34d399"/>
+<circle cx="318.8" cy="176.8" r="1.8" fill="#34d399"/>
+<circle cx="327.2" cy="176.8" r="1.8" fill="#34d399"/>
+<circle cx="335.8" cy="176.8" r="1.8" fill="#34d399"/>
+<circle cx="344.2" cy="176.8" r="1.8" fill="#34d399"/>
+<circle cx="352.8" cy="176.8" r="1.8" fill="#34d399"/>
+<circle cx="361.2" cy="176.8" r="1.8" fill="#34d399"/>
+<circle cx="369.8" cy="176.8" r="1.8" fill="#34d399"/>
+<circle cx="378.2" cy="176.8" r="1.8" fill="#34d399"/>
+<circle cx="386.8" cy="176.8" r="1.8" fill="#34d399"/>
+<circle cx="395.2" cy="176.8" r="1.8" fill="#34d399"/>
+<circle cx="403.8" cy="176.8" r="1.8" fill="#34d399"/>
+<circle cx="412.2" cy="176.8" r="1.8" fill="#34d399"/>
+<circle cx="420.8" cy="176.8" r="1.8" fill="#34d399"/>
+<circle cx="429.2" cy="176.8" r="1.8" fill="#34d399"/>
+<circle cx="437.8" cy="176.8" r="1.8" fill="#34d399"/>
+<circle cx="318.8" cy="168.2" r="1.8" fill="#34d399"/>
+<circle cx="327.2" cy="168.2" r="1.8" fill="#34d399"/>
+<circle cx="335.8" cy="168.2" r="1.8" fill="#34d399"/>
+<circle cx="344.2" cy="168.2" r="1.8" fill="#34d399"/>
+<circle cx="352.8" cy="168.2" r="1.8" fill="#34d399"/>
+<circle cx="361.2" cy="168.2" r="1.8" fill="#34d399"/>
+<circle cx="369.8" cy="168.2" r="1.8" fill="#34d399"/>
+<circle cx="378.2" cy="168.2" r="1.8" fill="#34d399"/>
+<circle cx="386.8" cy="168.2" r="1.8" fill="#34d399"/>
+<circle cx="395.2" cy="168.2" r="1.8" fill="#34d399"/>
+<circle cx="403.8" cy="168.2" r="1.8" fill="#34d399"/>
+<circle cx="412.2" cy="168.2" r="1.8" fill="#34d399"/>
+<circle cx="420.8" cy="168.2" r="1.8" fill="#34d399"/>
+<circle cx="429.2" cy="168.2" r="1.8" fill="#34d399"/>
+<circle cx="318.8" cy="159.8" r="1.8" fill="#34d399"/>
+<circle cx="327.2" cy="159.8" r="1.8" fill="#34d399"/>
+<circle cx="335.8" cy="159.8" r="1.8" fill="#34d399"/>
+<circle cx="344.2" cy="159.8" r="1.8" fill="#34d399"/>
+<circle cx="352.8" cy="159.8" r="1.8" fill="#34d399"/>
+<circle cx="361.2" cy="159.8" r="1.8" fill="#34d399"/>
+<circle cx="369.8" cy="159.8" r="1.8" fill="#34d399"/>
+<circle cx="378.2" cy="159.8" r="1.8" fill="#34d399"/>
+<circle cx="386.8" cy="159.8" r="1.8" fill="#34d399"/>
+<circle cx="395.2" cy="159.8" r="1.8" fill="#34d399"/>
+<circle cx="403.8" cy="159.8" r="1.8" fill="#34d399"/>
+<circle cx="412.2" cy="159.8" r="1.8" fill="#34d399"/>
+<circle cx="420.8" cy="159.8" r="1.8" fill="#34d399"/>
+<circle cx="429.2" cy="159.8" r="1.8" fill="#34d399"/>
+<circle cx="327.2" cy="151.2" r="1.8" fill="#34d399"/>
+<circle cx="335.8" cy="151.2" r="1.8" fill="#34d399"/>
+<circle cx="344.2" cy="151.2" r="1.8" fill="#34d399"/>
+<circle cx="352.8" cy="151.2" r="1.8" fill="#34d399"/>
+<circle cx="361.2" cy="151.2" r="1.8" fill="#34d399"/>
+<circle cx="369.8" cy="151.2" r="1.8" fill="#34d399"/>
+<circle cx="378.2" cy="151.2" r="1.8" fill="#34d399"/>
+<circle cx="386.8" cy="151.2" r="1.8" fill="#34d399"/>
+<circle cx="395.2" cy="151.2" r="1.8" fill="#34d399"/>
+<circle cx="403.8" cy="151.2" r="1.8" fill="#34d399"/>
+<circle cx="412.2" cy="151.2" r="1.8" fill="#34d399"/>
+<circle cx="420.8" cy="151.2" r="1.8" fill="#34d399"/>
+<circle cx="335.8" cy="142.8" r="1.8" fill="#34d399"/>
+<circle cx="344.2" cy="142.8" r="1.8" fill="#34d399"/>
+<circle cx="352.8" cy="142.8" r="1.8" fill="#34d399"/>
+<circle cx="361.2" cy="142.8" r="1.8" fill="#34d399"/>
+<circle cx="369.8" cy="142.8" r="1.8" fill="#34d399"/>
+<circle cx="378.2" cy="142.8" r="1.8" fill="#34d399"/>
+<circle cx="386.8" cy="142.8" r="1.8" fill="#34d399"/>
+<circle cx="395.2" cy="142.8" r="1.8" fill="#34d399"/>
+<circle cx="403.8" cy="142.8" r="1.8" fill="#34d399"/>
+<circle cx="412.2" cy="142.8" r="1.8" fill="#34d399"/>
+<circle cx="352.8" cy="134.2" r="1.8" fill="#34d399"/>
+<circle cx="361.2" cy="134.2" r="1.8" fill="#34d399"/>
+<circle cx="369.8" cy="134.2" r="1.8" fill="#34d399"/>
+<circle cx="378.2" cy="134.2" r="1.8" fill="#34d399"/>
+<circle cx="386.8" cy="134.2" r="1.8" fill="#34d399"/>
+<circle cx="395.2" cy="134.2" r="1.8" fill="#34d399"/>
+<text x="154.0" y="328" text-anchor="middle" fill="#fbbf24" font-size="11.5" font-weight="700">Original 5×5: 21 rays (coarse)</text>
+<text x="374.0" y="328" text-anchor="middle" fill="#34d399" font-size="11.5" font-weight="700">Deep: 208 rays (smooth)</text>
+<text x="242" y="356" text-anchor="middle" fill="#94a3b8" font-size="11">u² + v² ≤ 1 keeps only rays inside the circular solar disc</text>
+<text x="715" y="40" text-anchor="middle" fill="#f8fafc" font-size="13.5" font-weight="700">B. Local Light (9×3 Emitter) Casting Soft Penumbra</text>
+<circle cx="552.0" cy="146.0" r="34.0" fill="rgba(251,191,36,0.14)" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="4,3"/>
+<line x1="552.0" y1="112.0" x2="552.0" y2="180.0" stroke="#fbbf24" stroke-width="2.5"/>
+<circle cx="552.0" cy="115.8" r="2.8" fill="#fbbf24" stroke="#0f131a" stroke-width="0.8"/>
+<circle cx="552.0" cy="123.3" r="2.8" fill="#fbbf24" stroke="#0f131a" stroke-width="0.8"/>
+<circle cx="552.0" cy="130.9" r="2.8" fill="#fbbf24" stroke="#0f131a" stroke-width="0.8"/>
+<circle cx="552.0" cy="138.4" r="2.8" fill="#fbbf24" stroke="#0f131a" stroke-width="0.8"/>
+<circle cx="552.0" cy="146.0" r="2.8" fill="#fbbf24" stroke="#0f131a" stroke-width="0.8"/>
+<circle cx="552.0" cy="153.6" r="2.8" fill="#fbbf24" stroke="#0f131a" stroke-width="0.8"/>
+<circle cx="552.0" cy="161.1" r="2.8" fill="#fbbf24" stroke="#0f131a" stroke-width="0.8"/>
+<circle cx="552.0" cy="168.7" r="2.8" fill="#fbbf24" stroke="#0f131a" stroke-width="0.8"/>
+<circle cx="552.0" cy="176.2" r="2.8" fill="#fbbf24" stroke="#0f131a" stroke-width="0.8"/>
+<text x="552.0" y="100.0" text-anchor="middle" fill="#fbbf24" font-size="11.5" font-weight="700">Light L (±r_eff)</text>
+<text x="552.0" y="198.0" text-anchor="middle" fill="#94a3b8" font-size="10.5">9 lateral × 3 height</text>
+<polygon points="678.0,146.0 912,82.9 912,209.1" fill="rgba(251,191,36,0.16)"/>
+<polygon points="678.0,146.0 912,209.1 912,290 678.0,290" fill="rgba(15,19,26,0.78)" stroke="rgba(148,163,184,0.22)" stroke-width="1"/>
+<line x1="552.0" y1="112.0" x2="912" y2="209.1" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="5,4"/>
+<line x1="552.0" y1="180.0" x2="912" y2="82.9" stroke="#34d399" stroke-width="1.5" stroke-dasharray="5,4"/>
+<line x1="828.0" y1="148.0" x2="552.0" y2="112.0" stroke="#34d399" stroke-width="1.3" opacity="0.85"/>
+<line x1="828.0" y1="148.0" x2="552.0" y2="180.0" stroke="#ef4444" stroke-width="1.3" opacity="0.85"/>
+<circle cx="828.0" cy="148.0" r="5" fill="#38bdf8" stroke="#0f131a" stroke-width="1.5"/>
+<text x="838.0" y="152.0" fill="#38bdf8" font-size="11.5" font-weight="700">p</text>
+<line x1="678.0" y1="146.0" x2="678.0" y2="290.0" stroke="#60a5fa" stroke-width="6" stroke-linecap="round"/>
+<text x="668.0" y="278" text-anchor="end" fill="#60a5fa" font-size="11.5" font-weight="700">Wall corner</text>
+<text x="866" y="76" text-anchor="middle" fill="#34d399" font-size="12" font-weight="700">Lit (100%)</text>
+<text x="854" y="132" text-anchor="middle" fill="#fbbf24" font-size="12" font-weight="700">Penumbra</text>
+<text x="854" y="172" text-anchor="middle" fill="#38bdf8" font-size="11">~50% rays clear</text>
+<text x="854" y="256" text-anchor="middle" fill="#94a3b8" font-size="12" font-weight="700">Umbra (0%)</text>
+<text x="715" y="346" text-anchor="middle" fill="#94a3b8" font-size="11">Pixel brightness = average transmittance across all 27 emitter samples (9 lateral × 3 vertical)</text>
+</svg>
+    </div>
+
+    <h3>A. Sun Disc Sampling (<code>light_oracle_eval_sun_px</code> — 24 Fast / 208 Deep R2 QMC Rays)</h3>
+    <p>To sample the circular solar disc uniformly without grid-aligned aliasing, Locus generates <code>N</code> low-discrepancy points <code>(s_x, s_y) &#x2208; [0, 1)&#x00B2;</code> using the 2D R2 plastic-constant sequence and maps each point onto the unit disc <code>(u, v)</code> via the area-preserving Shirley&#x2013;Chiu concentric square-to-disc transform (<code>24</code> rays in Fast tier, <code>208</code> rays in Deep tier, replacing the original <code>5 &#x00D7; 5</code> 21-ray grid illustrated in Figure 3A):</p>
+    <div class="eq">
+      <math display="block">
+        <msub><mi>s</mi><mi>x</mi></msub><mo>=</mo><mo>{</mo><mn>0.5</mn><mo>+</mo><msub><mi>&#x03B1;</mi><mn>1</mn></msub><mo>(</mo><mi>k</mi><mo>+</mo><mn>1</mn><mo>)</mo><mo>}</mo>
+        <mo>,</mo><mspace width="1.2em"/>
+        <msub><mi>s</mi><mi>y</mi></msub><mo>=</mo><mo>{</mo><mn>0.5</mn><mo>+</mo><msub><mi>&#x03B1;</mi><mn>2</mn></msub><mo>(</mo><mi>k</mi><mo>+</mo><mn>1</mn><mo>)</mo><mo>}</mo>
+        <mo>,</mo><mspace width="1.2em"/>
+        <msup><mi>u</mi><mn>2</mn></msup><mo>+</mo><msup><mi>v</mi><mn>2</mn></msup><mo>&#x2264;</mo><mn>1</mn>
+      </math>
+      <div class="eq-note">Here <code>&#x03B1;_1 &#x2248; 0.75488</code>, <code>&#x03B1;_2 &#x2248; 0.56984</code> (reciprocal plastic powers), and Shirley&#x2013;Chiu maps <code>(2s_x &#x2212; 1, 2s_y &#x2212; 1)</code> concentrically onto the circular solar disc with zero wasted corner samples.</div>
+    </div>
+    <div class="eq">
+      <math display="block">
+        <msub><mi>r</mi><mtext>dir</mtext></msub>
+        <mo>=</mo>
+        <mfrac>
+          <mrow><mover><mi>d</mi><mo>^</mo></mover><mo>+</mo><msub><mi>d</mi><mo>&#x22A5;</mo></msub><mo>(</mo><mi>u</mi><mo>&#x00B7;</mo><msub><mi>k</mi><mtext>pen</mtext></msub><mo>)</mo></mrow>
+          <mrow><mo>|</mo><mover><mi>d</mi><mo>^</mo></mover><mo>+</mo><msub><mi>d</mi><mo>&#x22A5;</mo></msub><mo>(</mo><mi>u</mi><mo>&#x00B7;</mo><msub><mi>k</mi><mtext>pen</mtext></msub><mo>)</mo><mo>|</mo></mrow>
+        </mfrac>
+        <mo>,</mo><mspace width="1.4em"/>
+        <msub><mi>m</mi><mtext>ray</mtext></msub>
+        <mo>=</mo>
+        <mo>max</mo><mo>(</mo><msub><mi>m</mi><mn>0</mn></msub><mo>+</mo><mi>v</mi><mo>&#x00B7;</mo><msub><mi>k</mi><mtext>pen</mtext></msub><mo>,</mo><mspace width="0.3em"/><msup><mn>10</mn><mrow><mo>&#x2212;</mo><mn>4</mn></mrow></msup><mo>)</mo>
+      </math>
+      <div class="eq-note">Each ray traces walls + roof + 3D objects, multiplies by <code>(1 &#x2212; a_in)</code> if it starts or transits under the roof, and averages across all <code>N</code> rays (24 Fast / 208 Deep) before adding ambient light and converting linear RGB to sRGB.</div>
+    </div>
+
+    <h3>B. Local Point &amp; Spotlight Sampling (<code>light_oracle_eval_local_px</code> — 27 Fast / 256 Deep R2 QMC Rays)</h3>
+    <p>For a torch, lantern, or spotlight centered at <code>(L, z_L)</code> with radius <code>r_eff</code>, the oracle builds a billboard facing pixel <code>p</code> and fires <code>27</code> (Fast tier) or <code>256</code> (Deep tier) R2 QMC rays spanning <code>L &#x00B1; r_eff</code> laterally and <code>z_L &#x00B1; r_eff</code> vertically:</p>
+    <div class="eq">
+      <math display="block">
+        <msub><mi>L</mi><mrow><mi>k</mi><mi>u</mi></mrow></msub>
+        <mo>=</mo>
+        <mi>L</mi><mo>+</mo><msub><mi>d</mi><mo>&#x22A5;</mo></msub><mo>&#x00B7;</mo><mfenced open="(" close=")"><mrow><mi>u</mi><mo>&#x00B7;</mo><msub><mi>r</mi><mtext>eff</mtext></msub></mrow></mfenced>
+        <mo>,</mo><mspace width="1.2em"/>
+        <msub><mi>z</mi><mrow><mi>k</mi><mi>v</mi></mrow></msub>
+        <mo>=</mo>
+        <mo>max</mo><mo>(</mo><msub><mi>z</mi><mi>L</mi></msub><mo>+</mo><mi>v</mi><mo>&#x00B7;</mo><msub><mi>r</mi><mtext>eff</mtext></msub><mo>,</mo><mspace width="0.3em"/><mn>0</mn><mo>)</mo>
+        <mo>,</mo><mspace width="1.2em"/>
+        <mi>m</mi><mo>=</mo><mfrac><msub><mi>z</mi><mrow><mi>k</mi><mi>v</mi></mrow></msub><mrow><mo>|</mo><msub><mi>L</mi><mrow><mi>k</mi><mi>u</mi></mrow></msub><mo>&#x2212;</mo><mi>p</mi><mo>|</mo></mrow></mfrac>
+      </math>
+      <div class="eq-note">Lateral samples capture smooth penumbras around vertical wall corners (9 columns); vertical samples capture smooth top-edge penumbras cast over finite-height walls (3 rows). The average transmittance multiplies the exact dual-zone radial falloff (<code>r_core</code>, <code>r_out</code>, <code>k_core</code>, <code>k_halo</code>) and spotlight cone feather <code>1 &#x2212; smoothstep(clamp((&#x03B3; &#x2212; (&#x03B8;_spread &#x2212; &#x03B8;_soft)) / &#x03B8;_soft, 0, 1))</code>.</div>
+    </div>
+  </section>
+
+  <!-- ==================== SECTION 4 ==================== -->
+  <section id="grid-budget">
+    <h2>4. Why the Grid Is Small (48&#x00D7;48 / 64&#x00D7;64) &amp; Runtime Budget</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Unlike a GPU with thousands of parallel shader cores, the current CPU oracle runs in a <strong>single-threaded nested loop</strong>. Total work scales directly as <code>W &#x00D7; H &#x00D7; R_px &#x00D7; N_walls</code>. Because <code>make check</code> executes the entire test suite three times&#x2014;normal, ASan+UBSan (~3&#x00D7; slower), and <strong>Valgrind (~25&#x2013;40&#x00D7; slower)</strong>&#x2014;the original grid sizes were intentionally shrunk so <code>make valgrind-engine</code> finishes in a few seconds instead of minutes.</p>
+    </div>
+
+    <div class="syms">
+      <div class="syms-title">Symbol Glossary — Section 4</div>
+      <table>
+        <tr><td><code>R_px</code></td><td>Rays traced per pixel (<code>24</code> Fast / <code>208</code> Deep sun disc; <code>27</code> Fast / <code>256</code> Deep local light via R2 QMC).</td></tr>
+        <tr><td><code>N_walls</code></td><td>Number of wall/window segments tested per ray (typically <code>4&#x2013;16</code> in current scenes).</td></tr>
+        <tr><td><code>&#x03C3;_cpu</code></td><td>Monte Carlo / grid quantization error of the CPU reference image itself (in 8-bit sRGB levels).</td></tr>
+      </table>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Configuration</th>
+          <th>Resolution</th>
+          <th>Rays / Pixel (<code>R_px</code>)</th>
+          <th>Rays / Scene</th>
+          <th>CPU Threads</th>
+          <th>Est. Native Time</th>
+          <th>Est. Valgrind Time</th>
+          <th>CPU Ref Noise (<code>&#x03C3;_cpu</code>)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Fast Fuzz</strong> (<code>t_light_oracle_fuzz</code>)</td>
+          <td><code>48 &#x00D7; 48</code></td>
+          <td>24 &#x2013; 27 (R2 QMC)</td>
+          <td>55K &#x2013; 62K</td>
+          <td>1 core</td>
+          <td>~1.5 ms / iter</td>
+          <td>~45 ms / iter</td>
+          <td><span class="pill pill-amber">~4&#x2013;8 sRGB</span></td>
+        </tr>
+        <tr>
+          <td><strong>Fast Unit</strong> (<code>cpu_raytracer_*</code>)</td>
+          <td><code>64 &#x00D7; 64</code></td>
+          <td>24 &#x2013; 27 (R2 QMC)</td>
+          <td>98K &#x2013; 110K</td>
+          <td>1 core</td>
+          <td>~2.5 ms / scene</td>
+          <td>~75 ms / scene</td>
+          <td><span class="pill pill-amber">~4&#x2013;8 sRGB</span></td>
+        </tr>
+        <tr>
+          <td><strong>Deep Oracle</strong> (<code>make oracle-deep</code>)</td>
+          <td><code>256 &#x00D7; 256</code></td>
+          <td>208 sun / 256 local (R2 QMC)</td>
+          <td>~13.6M &#x2013; 16.8M</td>
+          <td>Up to 16 cores (<code>worker_spawn()</code>)</td>
+          <td><strong>~45&#x2013;90 ms / scene</strong></td>
+          <td><em>Skipped in Valgrind</em></td>
+          <td><span class="pill pill-green">&lt; 1.5 sRGB</span></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="callout-amber">
+      <strong>The Hidden Coupling Between Ray Count and Pass Thresholds:</strong>
+      With the original 21 rays on a regular <code>5 &#x00D7; 5</code> grid, moving 1 pixel across a soft penumbra flipped an entire row or column of 3&#x2013;5 rays at once&#x2014;jumping linear brightness by ~15&#x2013;20% (~8&#x2013;12 sRGB levels). Because the CPU reference <em>itself</em> had ~10-level stair-stepping noise on soft shadows, the test suite had to loosen its thresholds to <code>max_rmse = 10</code>, <code>leak_thresh = 52</code>, and <code>max_leaks = 20</code> just to avoid false failures. Switching to R2 QMC + Shirley&#x2013;Chiu disc sampling and scaling Deep mode to 208&#x2013;256 rays cuts CPU noise by ~10&#x00D7; and unlocks far tighter thresholds.
+    </div>
+  </section>
+
+  <!-- ==================== SECTION 5 ==================== -->
+  <section id="postmortem">
+    <h2>5. Postmortem: Why the Dec 24 NW Corner Bug Slipped Past the Oracle</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Even after both the deterministic CPU oracle and the PRNG differential fuzzer passed cleanly, interactive editor testing immediately revealed an ugly staircase and sharp ghost edge at the NW corner of roofed buildings. Tracing <em>why</em> the oracle stayed green reveals five exact blind spots in the current test harness.</p>
+    </div>
+
+    <div class="syms">
+      <div class="syms-title">Symbol Glossary — Section 5 &amp; Figure 4</div>
+      <table>
+        <tr><td><code>step_len</code></td><td>World distance between consecutive samples in the old GPU <code>eval_roof_transit()</code> raymarcher: <code>max(0.2, r_tex)</code>.</td></tr>
+        <tr><td><code>r_tex</code></td><td>World-space size of one roof-mask texel (<code>roof_area.w / roof_tex_w</code>). Equals <code>1.0</code> in the <code>48&#x00D7;48</code> oracle, vs. <code>~0.02</code> cells in a zoomed editor viewport.</td></tr>
+        <tr><td><code>edge_margin</code></td><td>Band of pixels around wall segments and projected roof edges skipped by <code>light_oracle_compare()</code> (<code>1.5 px</code> in unit tests, <code>1.8 px</code> in fuzzing).</td></tr>
+        <tr><td><code>I(x)</code>, <code>k</code></td><td>Pixel brightness at position <code>x</code> and a small pixel step offset <code>k</code> (e.g., <code>1&#x2013;2 px</code>) used to measure local spatial jumps <code>|I(x + k) &#x2212; I(x)|</code>.</td></tr>
+      </table>
+    </div>
+
+    <div class="diagram" id="fig-blind-spots">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 390" width="960" height="390" style="font-family:ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:#0f131a;">
+<defs>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#ef4444"/>
+  </marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#34d399"/>
+  </marker>
+  <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#fbbf24"/>
+  </marker>
+</defs>
+<rect x="0.5" y="0.5" width="959" height="389" rx="10" fill="#0f131a" stroke="#2a3345"/>
+<rect x="16" y="16" width="452" height="358" rx="8" fill="#111622" stroke="#2a3345"/>
+<rect x="486" y="16" width="458" height="358" rx="8" fill="#111622" stroke="#2a3345"/>
+<text x="242" y="40" text-anchor="middle" fill="#fb923c" font-size="13.5" font-weight="700">A. Current 48×48 Oracle (1 px/unit) — Bug Hidden</text>
+<line x1="66.0" y1="260.0" x2="442.0" y2="260.0" stroke="#94a3b8" stroke-width="1.5"/>
+<line x1="66.0" y1="260.0" x2="66.0" y2="78.0" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="58.0" y="94.0" text-anchor="end" fill="#94a3b8" font-size="10.5">255</text>
+<text x="58.0" y="264.0" text-anchor="end" fill="#94a3b8" font-size="10.5">0</text>
+<text x="254.0" y="284.0" text-anchor="middle" fill="#94a3b8" font-size="11">Horizontal position x (pixels across roof shadow edge)</text>
+<rect x="197.6" y="90.0" width="112.8" height="170.0" fill="rgba(239,68,68,0.16)" stroke="#ef4444" stroke-width="1.4" stroke-dasharray="5,4"/>
+<text x="254.0" y="76.0" text-anchor="middle" fill="#ef4444" font-size="11.5" font-weight="700">Ignored ±1.8 px edge_margin</text>
+<path d="M 66.0 260.0 L 235.2 260.0 L 272.8 102.0 L 442.0 102.0" fill="none" stroke="#34d399" stroke-width="2.4"/>
+<path d="M 66.0 260.0 L 235.2 260.0 L 250.9 204.7 L 255.6 157.3 L 272.8 102.0 L 442.0 102.0" fill="none" stroke="#fbbf24" stroke-width="2.2" stroke-dasharray="4,3"/>
+<text x="118.0" y="228.0" fill="#34d399" font-size="11">Umbra (0)</text>
+<text x="378.0" y="122.0" fill="#34d399" font-size="11">Lit (255)</text>
+<text x="242" y="314" text-anchor="middle" fill="#e2e8f0" font-size="11.5">Penumbra width (~1.2 px) &lt; mask width (3.6 px)</text>
+<text x="242" y="334" text-anchor="middle" fill="#fb923c" font-size="11.5" font-weight="700">Every pixel inside the penumbra is skipped! RMSE ≈ 0</text>
+<text x="242" y="356" text-anchor="middle" fill="#94a3b8" font-size="11">Also: step_len = max(0.2, 1.0) = 1 px → staircase invisible</text>
+<text x="715" y="40" text-anchor="middle" fill="#34d399" font-size="13.5" font-weight="700">B. Zoomed 256×256 Deep Oracle (42 px/cell) — Bug Caught</text>
+<line x1="536.0" y1="260.0" x2="916.0" y2="260.0" stroke="#94a3b8" stroke-width="1.5"/>
+<line x1="536.0" y1="260.0" x2="536.0" y2="78.0" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="528.0" y="94.0" text-anchor="end" fill="#94a3b8" font-size="10.5">255</text>
+<text x="528.0" y="264.0" text-anchor="end" fill="#94a3b8" font-size="10.5">0</text>
+<text x="726.0" y="284.0" text-anchor="middle" fill="#94a3b8" font-size="11">Horizontal position x (40+ pixels across same world penumbra)</text>
+<rect x="719.0" y="90.0" width="14" height="170.0" fill="rgba(239,68,68,0.16)" stroke="#ef4444" stroke-width="1.2" stroke-dasharray="3,3"/>
+<text x="726.0" y="76.0" text-anchor="middle" fill="#ef4444" font-size="11">tiny 1.5 px mask</text>
+<path d="M 536.0 260.0 L 578.0 260.0 L 585.4 259.7 L 592.8 258.9 L 600.2 257.5 L 607.6 255.6 L 615.0 253.2 L 622.4 250.4 L 629.8 247.2 L 637.2 243.6 L 644.6 239.6 L 652.0 235.3 L 659.4 230.7 L 666.8 225.9 L 674.2 220.8 L 681.6 215.5 L 689.0 210.0 L 696.4 204.4 L 703.8 198.6 L 711.2 192.8 L 718.6 186.9 L 726.0 181.0 L 733.4 175.1 L 740.8 169.2 L 748.2 163.4 L 755.6 157.6 L 763.0 152.0 L 770.4 146.5 L 777.8 141.2 L 785.2 136.1 L 792.6 131.3 L 800.0 126.7 L 807.4 122.4 L 814.8 118.4 L 822.2 114.8 L 829.6 111.6 L 837.0 108.8 L 844.4 106.4 L 851.8 104.5 L 859.2 103.1 L 866.6 102.3 L 874.0 102.0 L 916.0 102.0" fill="none" stroke="#34d399" stroke-width="2.6"/>
+<path d="M 536.0 260.0 L 578.0 260.0 L 583.0 260.0 L 588.0 260.0 L 593.1 260.0 L 598.1 260.0 L 603.1 260.0 L 608.1 260.0 L 613.1 260.0 L 618.1 260.0 L 623.2 260.0 L 628.2 260.0 L 633.2 260.0 L 638.2 234.7 L 643.2 234.7 L 648.2 234.7 L 653.3 234.7 L 658.3 234.7 L 663.3 234.7 L 668.3 234.7 L 673.3 234.7 L 678.3 234.7 L 683.4 234.7 L 688.4 234.7 L 693.4 234.7 L 698.4 209.4 L 703.4 209.4 L 708.4 209.4 L 713.5 209.4 L 718.5 209.4 L 723.5 209.4 L 728.5 177.8 L 733.5 177.8 L 738.5 177.8 L 743.6 177.8 L 748.6 177.8 L 753.6 177.8 L 758.6 152.6 L 763.6 152.6 L 768.6 152.6 L 773.7 152.6 L 778.7 152.6 L 783.7 152.6 L 788.7 152.6 L 793.7 152.6 L 798.7 152.6 L 803.8 152.6 L 808.8 152.6 L 813.8 152.6 L 818.8 127.3 L 823.8 127.3 L 828.8 127.3 L 833.9 127.3 L 838.9 127.3 L 843.9 127.3 L 848.9 127.3 L 853.9 127.3 L 858.9 127.3 L 864.0 127.3 L 869.0 127.3 L 874.0 102.0 L 916.0 102.0" fill="none" stroke="#fbbf24" stroke-width="2.2"/>
+<line x1="736.0" y1="209.4" x2="736.0" y2="177.8" stroke="#ef4444" stroke-width="2.4"/>
+<text x="744.0" y="197.6" fill="#ef4444" font-size="11" font-weight="700">20% cliff caught!</text>
+<line x1="546.0" y1="106.0" x2="566.0" y2="106.0" stroke="#34d399" stroke-width="2.6"/>
+<text x="571.0" y="110.0" fill="#34d399" font-size="10.5">CPU 16×16 reference</text>
+<line x1="546.0" y1="124.0" x2="566.0" y2="124.0" stroke="#fbbf24" stroke-width="2.2"/>
+<text x="571.0" y="128.0" fill="#fbbf24" font-size="10.5">Buggy GPU (stair + cliff)</text>
+<text x="715" y="314" text-anchor="middle" fill="#e2e8f0" font-size="11.5">Penumbra spans ~40 px → 95% of penumbra is scored</text>
+<text x="715" y="334" text-anchor="middle" fill="#34d399" font-size="11.5" font-weight="700">Both max-error &amp; max-gradient checks immediately fail!</text>
+<text x="715" y="356" text-anchor="middle" fill="#94a3b8" font-size="11">16×16 CPU disc cuts reference noise to &lt; 1.5 sRGB levels</text>
+</svg>
+    </div>
+
+    <ol>
+      <li>
+        <strong>1:1 World-to-Pixel Scale Hid Sub-Cell Stepping Bugs:</strong>
+        Every oracle test set <code>world_area = (0, 0, 64, 64)</code> on a <code>64 &#x00D7; 64</code> viewport (<code>1.0 px / world unit</code>). In the old shader, <code>step_len = max(0.2, r_tex)</code> evaluated to <code>max(0.2, 1.0) = 1.0 px</code> in the test&#x2014;completely smooth&#x2014;whereas in the real editor at 400% zoom (<code>~250 px / cell</code>), <code>0.2 cells = 50 screen pixels</code>, turning the shadow edge into a giant 50-pixel staircase!
+      </li>
+      <li>
+        <strong>Low Resolution + <code>1.8 px</code> Roof-Edge Mask Swallowed the Entire Penumbra:</strong>
+        At <code>48 &#x00D7; 48</code> with <code>&#x03B8;_sun &#x2264; 0.07 rad</code> and roof height <code>h_r = 12</code>, the soft roof penumbra was only <code>~1.2 px</code> wide. Because the comparator ignored <code>&#x00B1;1.8 px</code> (<code>3.6 px</code> total) around projected roof edges, <strong>every single pixel inside the penumbra was skipped</strong>&#x2014;making the old <code>eval_roof_sun_vis()</code> 20% unjittered center-tap cliff completely invisible.
+      </li>
+      <li>
+        <strong>Coarse 21-Ray CPU Noise Forced Loose Tolerances:</strong>
+        With <code>max_rmse = 10.0</code>, <code>leak_thresh = 52</code>, and <code>max_leaks = 20</code>, a localized 15&#x2013;25 level ghost seam along one corner easily stayed below both the global RMSE budget and the 20-pixel outlier allowance.
+      </li>
+      <li>
+        <strong>No Spatial Smoothness / Gradient-Jump Metric:</strong>
+        Human eyes barely notice a smooth 8-level global brightness bias, yet immediately spot a 20-level 1-pixel cliff (like a sharp center-tap edge inside a soft shadow). Global RMSE weights both equally; comparing local spatial gradients <code>|I(x + k) &#x2212; I(x)|</code> directly catches artificial cliffs and banding.
+      </li>
+      <li>
+        <strong>Key GPU Passes Were Turned Off in the Oracle:</strong>
+        All oracle tests set <code>disable_obj_shadows = true</code>, <code>disable_contact_ao = true</code>, and <code>denoise_shadows = false</code>, tested only axis-aligned rectangular roofs, and did not dump visual diff heatmaps when a failure occurred.
+      </li>
+    </ol>
+  </section>
+
+  <!-- ==================== SECTION 6 ==================== -->
+  <section id="upgrades">
+    <h2>6. Fast &amp; Deep Oracle Architecture</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>We don't have to sacrifice fast day-to-day <code>make check</code> builds to get cinema-grade verification. By splitting the oracle into a <strong>Fast Tier</strong> (kept inside <code>make test-engine</code> / Valgrind) and an opt-in <strong>Deep Oracle Tier</strong> (<code>make oracle-deep</code>) parallelized across up to 16 CPU cores via <code>worker_spawn()</code> atomic row-stealing, Locus traces <strong>200&#x00D7; more rays per scene</strong> at zoomed editor scale in under a second&#x2014;or runs multi-seed deep fuzz campaigns via <code>make oracle-deep-loop</code>.</p>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 240px;">Capability</th>
+          <th>What It Does</th>
+          <th>Bugs It Catches</th>
+          <th style="width: 110px;">Impact</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>1. Multi-Threaded Deep Mode</strong><br>(<code>make oracle-deep</code> via <code>worker_spawn()</code>)</td>
+          <td>Row-stealing parallel CPU raytracing across up to 16 cores at <code>256 &#x00D7; 256</code> with <code>208</code> R2 QMC sun disc rays/px &amp; <code>256</code> R2 QMC local rays/px. Tightens gates down to low box3 RMSE and strict leak limits.</td>
+          <td>Subtle penumbra bias, wall-bin aliasing, faint corner leaks, and tint-bleed fringes previously hidden in the 52-level noise floor.</td>
+          <td><span class="pill pill-green">Very High</span></td>
+        </tr>
+        <tr>
+          <td><strong>2. Zoomed Sub-Cell Viewports &amp; Decoupled Roof Mask</strong></td>
+          <td>Run scenes where <code>world_area = 6 &#x00D7; 6</code> cells maps onto <code>256 &#x00D7; 256 px</code> (<code>~42.7 px/cell</code>) with a separate <code>roof_mask</code> resolution (e.g., <code>128 &#x00D7; 128</code> or <code>512 &#x00D7; 512</code>).</td>
+          <td>Immediately exposes sub-cell stepping staircases (like the old <code>0.2</code>-cell bug), zoom-dependent lighting drift, and roof-mask UV mismatch.</td>
+          <td><span class="pill pill-green">Very High</span></td>
+        </tr>
+        <tr>
+          <td><strong>3. Quasi-Monte Carlo (Sobol / Halton) Disc Sampling</strong></td>
+          <td>Replace the regular <code>G &#x00D7; G</code> grid with a low-discrepancy concentric disc map (Shirley&#x2013;Chiu / R2 / Halton). For sample count <code>N</code>, cuts CPU reference variance from <code>O(1/&#x221A;N)</code> toward <code>O(log N / N)</code> even at modest ray counts.</td>
+          <td>Eliminates grid-aligned aliasing in the CPU reference itself&#x2014;improving accuracy in <em>both</em> Fast and Deep modes.</td>
+          <td><span class="pill pill-green">High</span></td>
+        </tr>
+        <tr>
+          <td><strong>4. Penumbra Gradient / Smoothness Oracle</strong></td>
+          <td>Compare local directional differences <code>|I(x + k) &#x2212; I(x)|</code> between GPU and CPU along penumbra strips (both raw and with <code>denoise_shadows = true</code>).</td>
+          <td>Directly catches center-tap ghost cliffs, discrete raymarch staircases, and bilateral-denoise haloing or over-blurring across walls.</td>
+          <td><span class="pill pill-green">High</span></td>
+        </tr>
+        <tr>
+          <td><strong>5. Exact 3D Object Oracle (Ray&#x2013;Box / Ray&#x2013;Cylinder)</strong></td>
+          <td>Add simple analytic 3D cylinder/box columns to the CPU scene and turn on <code>disable_obj_shadows = false</code> + <code>soft_obj_shadows</code>.</td>
+          <td>Differentially verifies Pass 1 height-buffer stamping, max-height mip leaping, 5-ray soft object penumbras, and rooftop receiving-surface height (<code>z_recv</code>) self-shadowing.</td>
+          <td><span class="pill pill-amber">High</span></td>
+        </tr>
+        <tr>
+          <td><strong>6. Polygonal / L-Shaped Roofs + Auto Diff Triptychs</strong></td>
+          <td>Support L-shaped / notched polygonal roofs (2D point-in-polygon + segment slab tests) and automatically save <code>gpu.png</code> / <code>cpu.png</code> / <code>diff_heatmap.png</code> on any failure.</td>
+          <td>Tests concave interior roof corners (prime spot for roof-transit seams) and cuts visual triage time from 20 minutes to 5 seconds.</td>
+          <td><span class="pill pill-amber">Medium&#x2013;High</span></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>Fast Tier vs. Deep Tier (Implemented)</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Setting</th>
+          <th>Fast Tier (<code>make test-engine</code> / <code>make check</code>)</th>
+          <th>Deep Tier (<code>make oracle-deep</code> / <code>make oracle-deep-fuzz</code>)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Suite &amp; File</strong></td><td><code>light_oracle</code> (<code>test/engine/light_oracle_test.c</code>)</td><td>Opt-in <code>light_oracle_deep</code> (<code>test/engine/light_oracle_deep_test.c</code>)</td></tr>
+        <tr><td><strong>Viewport &amp; Scale</strong></td><td><code>64 &#x00D7; 64</code> unit, <code>48 &#x00D7; 48</code> fuzz (<code>1:1</code>)</td><td><code>256 &#x00D7; 256</code> curated (<code>32&#x2013;42.7 px/cell</code>), <code>192 &#x00D7; 192</code> fuzz (<code>19&#x2013;32 px/cell</code>), decoupled <code>128 &#x00D7; 128</code> roof mask</td></tr>
+        <tr><td><strong>Sun / Local Samples</strong></td><td>24 R2 QMC disc / 27 R2 QMC local (1 thread)</td><td>208 R2 QMC disc / 256 R2 QMC local (up to 16 threads via <code>worker_spawn()</code> row stealing)</td></tr>
+        <tr><td><strong>Metrics &amp; Failure Dumps</strong></td><td>Raw RMSE + outlier leak count</td><td>Raw diff + <code>3&#x00D7;3</code> box-mean diff + 2-px directional gradient excess + automatic <code>build/oracle/&lt;label&gt;.png</code> triptych on failure</td></tr>
+        <tr><td><strong>Coverage</strong></td><td>Walls, stained glass, rectangular roofs, sun &amp; local lights</td><td>+ 3D box/cylinder object heightfields (hard &amp; 5-ray soft + <code>z_recv</code>), concave L-shaped roofs, bilateral denoise, multi-light stacks</td></tr>
+        <tr><td><strong>Measured Wall-Clock Time</strong></td><td>&lt; 0.2 s native / ~4 s Valgrind</td><td><strong>~0.7 s</strong> full curated suite + 12 deep fuzz iters; <code>make oracle-deep-fuzz ORACLE_ITERS=100</code> ~1.5 s</td></tr>
+      </tbody>
+    </table>
+
+    <div class="callout-amber">
+      <strong>First Real Bug Caught by <code>make oracle-deep</code>:</strong>
+      On its very first run, <code>light_oracle_deep_l_roof_and_glass</code> flagged a bright cyan/red stained-glass halo and double-darkened shadow edge (<code>0.5 &#x00D7; 0.5 = 0.25</code> instead of <code>0.50</code>) along the sunlit courtyard rim of an L-shaped roofed building&#x2014;caused by multiplying independent roof visibility <code>v_roof</code> and wall transmittance <code>t_wall</code> on correlated vertical rays of the same solar disc. Adding exact 32-ray joint roof+wall integration (<code>eval_sun_roof_walls_joint()</code>) plus exact 3D elliptical roof-plane projection in <code>eval_roof_sun_vis()</code> dropped the L-roof scene from <code>box3 RMSE = 5.49</code> (1004 outlier pixels) to <code>box3 RMSE = 1.81</code> with zero courtyard halo.
+    </div>
+
+    <div class="callout-red">
+      <strong>Note on Stochastic GPU Dithering:</strong>
+      Because Locus's GPU shader uses per-pixel Interleaved Gradient Noise (IGN) on soft roof penumbras and 5-ray soft object shadows, a single raw GPU pixel differs slightly from the noiseless CPU mean by &#x00B1;6&#x2013;10 sRGB levels in high-frequency grain. In Deep Mode, comparing both (a) <strong>3&#x00D7;3 box-filtered means</strong> (testing unbiased accuracy down to <code>RMSE &#x2264; 1.5&#x2013;4.5</code>) and (b) <strong>raw per-pixel error &amp; <code>denoise_shadows = true</code></strong> separates harmless zero-mean IGN dither from true structural bugs like cliffs, seams, or staircases.
+    </div>
+  </section>
+
+  <footer>
+    Locus Algorithm Visual References &#x2014; <a href="index.html">Back to Index</a> &#x00B7; <a href="lighting.html">2D Lighting &amp; Shadows</a>
+  </footer>
+</div>
+</body>
+</html>

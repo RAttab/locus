@@ -15,9 +15,9 @@ executable.
 ├── LICENSE / pcg.LICENSE  # FreeBSD project license & MIT PCG attribution
 ├── locus.supp             # Valgrind suppressions file
 ├── .agents/skills/        # Agent playbooks (stage-loop, debug, code-review, sync-docs, backlog, new-test, afl-fuzz, add-resource, new-view, ui-capture)
-├── scripts/               # Maintenance scripts (afl-seeds.sh, update-glad.sh, check-docs.py, check-style.py, update-icons.py, update-cmds.py, gen-test-assets.py, visual-diff.py)
+├── scripts/               # Maintenance scripts (afl-seeds.sh, algos.py, compress-video.py, oracle-fuzz.py, update-glad.sh, check-docs.py, check-style.py, update-icons.py, update-cmds.py, gen-test-assets.py, visual-diff.py)
 ├── docs/                  # Project, architecture, build, style, visual, copy, todo, ideas docs
-├── algos/                 # Self-contained offline HTML math/algorithm learning guides
+├── algos/                 # Offline HTML math/algorithm learning guides (`algos.css`, `highlight.js`, `*.html`)
 ├── res/                   # Fonts, UI icon atlas, and GLSL shaders (`blur.frag`, etc.; embedded via C23 #embed)
 │   └── res.md             # Resource inventory and format guide
 ├── src/

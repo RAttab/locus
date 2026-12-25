@@ -125,10 +125,11 @@ while (test_fuzz_next(&fz)) {
   - Assert zero unexpected `stderr` on valid paths (and diagnostic `stderr` + zeroed/latched outputs on failed paths), balanced render stacks / `glGetError() == GL_NO_ERROR`, post-`free()` zeroing, self-aliasing, and clean teardown (`ui_test_check_{globals,render_flush,measure,teardown}` in `test/ui/`).
   - Attach UI widgets to a `ui_panel` layout when fuzzing `ui_widget_visible()`, include same-frame event bursts and `NaN`/`±INF`/extreme-size edges, and bound persistent-loop state (`fonts.atlas` resets/bounded codepoints, per-iter temp subdir cleanup) for `__AFL_LOOP(10000)`.
   - **Populate realistic fixtures in interactive/UI fuzzers**: Do not fuzz views against empty/`nullptr` backing stores (e.g., empty `assets_db`, empty map/layers) where most controls silently early-return. Build a compact synthetic fixture lazily once per persistent child and cheaply reset mutable state each iteration so the fuzzer exercises populated grids, selection, picking, and mutation paths.
+  - **Spatial & multi-pass shaders**: Do not rely solely on single-pixel cardinal-angle probes or `1:1` viewports. Test zoomed/non-1:1 scales with decoupled auxiliary masks, oblique angles, raw `GL_RGBA16F` finiteness audits, and whole-image physical invariants (monotonicity, chroma purity, watertightness, or differential reference comparison).
 
 ### 4. Register the Suite
 
-- In `test/<mod>_test.c`, add `#include "<mod>/<comp>_test.c"` (alphabetical) and `test_suite(<comp>)` in `suites[]`.
+- In `test/<mod>_test.c`, add `#include "<mod>/<comp>_test.c"` (alphabetical) and `test_suite(<comp>)` in `suites[]` (use `test_opt_in_suite(<comp>)` for expensive suites excluded from default `make test`/`check` and invoked explicitly via `-s <comp>` or a dedicated `Makefile` target like `make oracle-deep`).
 - If creating a brand-new `test/<mod>_test.c`, append `<mod>` to `TEST ?=` in `Makefile`.
 - Update `src/<mod>.md` if adding a new suite file.
 

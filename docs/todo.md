@@ -145,11 +145,69 @@ the stage section when empty). Tasks are tagged by execution tier (see
     workflow fixes across `src/{chrome,panels,editor}/`, regenerate
     `res/icons/atlas.webp` / `src/chrome/cmd_db.{h,c}`, and verify all affected
     visual captures via `make visual`.
+- **`[neon]` Roll out `?` help tooltips across all drawers & modals (`ui`, `panels`, `editor`, `chrome`)**:
+  - Add multi-line `ui_field(..., .help = ...)` / `ui_help(...)` tooltips
+    ([`src/ui/ui_help.h`](../src/ui/ui_help.h),
+    [`src/ui/ui_builder.h`](../src/ui/ui_builder.h)) to all remaining tool
+    drawers (`Select`, `Area`, `Path`, `Wall`, `Portal`, `Object`, `Text`,
+    `Terrain Brush`, `Guides`), side drawers (`Map`, `Scene`, `History`,
+    `Assets`), and modals (`New Map`, `Preferences`, `Export`), matching the
+    concise plain-language style established in the `Lighting` drawer.
+  - Verify layout alignment and zero label/control clipping at `1x` & `2x`
+    across `make visual`.
+
+---
+
+## Perf — Codebase Performance Optimization Pass
+
+- **`[design]` Profiling baseline & hotspot audit (`engine`, `geom`, `map`, `assets`, `ui`, `editor`)**:
+  - Build a reproducible profiling workload covering dense maps (hundreds of
+    objects/walls/portals/lights, roofed areas, soft penumbras + bilateral
+    denoise, large asset drawers, and pan/zoom/drag interactions) and measure
+    CPU frame time (`perf`), GPU pass timings (`GL_TIME_ELAPSED` across height
+    stamping, mips, AO, light accum, denoise, composite, and UI/canvas quads),
+    draw-call / batch breaks, and per-frame allocations.
+  - Rank concrete hotspots across `src/{engine,geom,map,assets,ui,editor}/` and
+    `res/shaders/` by measured impact and settle targeted optimization specs
+    before editing.
+- **`[neon]` Implement ranked CPU, GPU & memory optimizations (`engine`, `geom`, `map`, `assets`, `ui`, `editor`)**:
+  - Apply the approved optimizations (e.g., shader occupancy/register pressure,
+    draw-call batching, dirty-tracking/cache reuse, BVH/geometry hot paths, and
+    asset decode/upload throughput) without sacrificing correctness, visual
+    fidelity, or code clarity.
+  - Verify before/after benchmark numbers, `make check`, `make visual`, and
+    lighting oracle differential fuzzing.
 
 ---
 
 ## Backlog
 
+- **Multiple roof heights per level (`engine`, `editor`, `res/shaders`)**:
+  Replace the single level-wide `env.roof_height` + `R8` `roof_mask`
+  ([`src/editor/render_light.c`](../src/editor/render_light.c),
+  [`src/engine/light.h`](../src/engine/light.h),
+  [`res/shaders/light_accum.frag`](../res/shaders/light_accum.frag),
+  [`res/shaders/light_denoise.frag`](../res/shaders/light_denoise.frag)) with
+  discrete per-height roof buckets (e.g., `RGBA8` for up to 4 heights or an `R8`
+  `GL_TEXTURE_2D_ARRAY` for up to 8 heights) derived per roofed `map_area` from
+  the max finite `layer->shadow_h` of its visible wall ops (avoiding
+  `GL_LINEAR` height-ramp artifacts at roof borders). Evaluate overlapping roof
+  planes in `eval_roof_sun_vis()`, seal each wall against its own `w_h` in
+  `wall_vertical_occ()`, update `eval_roof_transit_ray()` per bucket, and add
+  multi-height scenes to
+  [`test/engine/light_oracle_test.c`](../test/engine/light_oracle_test.c).
+- **Portal-free wall cuts / openings (`map/wall`, `map/area`, `editor`)**:
+  Allow cutting open gaps (archways, broken walls, doorways without a placed
+  door/window asset) directly into standalone walls
+  ([`src/map/wall.h`](../src/map/wall.h), [`src/map/wall.c`](../src/map/wall.c))
+  and area perimeter wall ops
+  ([`src/map/area.h`](../src/map/area.h),
+  [`src/map/area_extrude.c`](../src/map/area_extrude.c)) without placing a
+  `map_portal`—reusing the existing span-carving, `wall_end` cap placement, and
+  light-wall extraction pipeline, with interactive span/split editing in
+  [`src/editor/tools/wall.c`](../src/editor/tools/wall.c) /
+  [`src/editor/tools/area.c`](../src/editor/tools/area.c) and full undo/redo
+  coverage.
 - **Icons for remaining keyboard and mouse shortcuts & hints (`res/icons`, `ui`, `chrome`)**:
   Extend the build-time `{<icon>}` / `{<icon>:<text>}` hint tokens and icon/keycap
   badges (already active in status bar Live Hints via

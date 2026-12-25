@@ -88,12 +88,13 @@ same direct curve handles as Areas):
   `Miter`/`Bevel`/`Round` joins, tint, and independent start/end styles (`None`,
   `Fade`, `Triangle` with configurable taper length or last-segment mode).
 - **Walls** (`wall` assets): Uniform scale (`1.0x` = natural `256 px/cell` asset
-  dimensions), centerline extrusion with `Flip` (`v`-mirroring), join, tint, **Infinite vs. Layer height** toggle, and
-  light mode (`Opaque`, `Translucent`, `None` with tint/opacity). Automatically
-  places linked `wall_end` companion caps (`asset_link_wall_end`) at open/portal
-  endpoints (toggleable per wall) and clamps sharp interior corners via
-  miter-limit beveling.
-- **Portals** (`portal` assets): Snap magnetically onto standalone or live
+  dimensions), centerline extrusion with `Flip` (`v`-mirroring), join, tint,
+  **Infinite vs. Layer height** toggle (default `Height = Layer`, with default
+  `Walls` layer `shadow_h = 3.0`), and light mode (`Opaque`, `Translucent`,
+  `None` with tint/opacity). Automatically places linked `wall_end` companion
+  caps (`asset_link_wall_end`) at open/portal endpoints (toggleable per wall)
+  and clamps sharp interior corners via miter-limit beveling.
+- **Portals** (`portal` or `object` assets): Snap magnetically onto standalone or live
   Area-extruded walls with **non-destructive wall splitting** (wall geometry
   and shadow occluders heal automatically when the portal moves, resizes, or is
   deleted; optional freestanding placement for trapdoors/arches), and support
@@ -128,12 +129,17 @@ same direct curve handles as Areas):
 Driven by `engine/light`'s HDR 2D shadow/AO pipeline, configured per Level:
 
 - **Ambiance**: Outdoor and indoor ambient color/brightness (split via Area
-  `roof_mask`), directional Sun/Moon (enabled, azimuth, elevation, intensity,
-  softness/falloff, tint), soft vs. hard shadow toggle, and contact AO.
+  `roof_mask` and optional `roof_height` roof-plane sun blocking), directional
+  Sun/Moon (enabled, azimuth, elevation, intensity, `Indoor` pass-through,
+  softness/falloff, tint), `Walls` (`Hard Walls`), `Objects` (`Object Shadows`),
+  `Obj Edges` (`Smooth`, `Soft Penumbra`), `Lightmap` (`Denoise`), Contact AO,
+  and `Tone & Style` (`Exposure`, `Highlights`, `Shadow Desat`, `Shadow Floor`,
+  `Style Bands`, `Band Scope`, `Band Soft`).
 - **Sources** (`light` assets): Not bound to a layer; each light carries its own
   explicit world height `z`, point or cone geometry (angle, spread, cone soft),
-  radius, core radius, source softness, intensity, tint (plus optional rim
-  tint), and optional light cookie overlay.
+  `Falloff` (`Smooth`/`Tabletop`/`Sharp`), optional per-light `Bands` override,
+  radius, core radius, source softness, intensity, tint (plus optional rim tint),
+  and optional light cookie overlay.
 - **Layer shadow heights**: All layer heights are exposed directly in the
   Lighting drawer alongside light/sun controls for one-place live shadow tuning.
 
