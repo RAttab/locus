@@ -21,6 +21,7 @@ struct engine_host
 {
     void (*event)(void *);
     void (*render)(void *);
+    bool (*close_req)(void *);
     void *ctx;
 };
 void engine_set_host(struct engine_host);

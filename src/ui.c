@@ -51,5 +51,6 @@
 #include "ui/ui_modal.c"
 #include "ui/ui_dialog.c"
 #include "ui/ui_file_dialog.c"
+#include "ui/ui_file_preview.c"
 #include "ui/ui_file_dialog_event.c"
 #include "ui/ui.c"

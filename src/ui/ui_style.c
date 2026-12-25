@@ -652,8 +652,10 @@ static void ui_style_init_modal(struct ui_style *s)
 
     s->file_dialog = (struct ui_file_dialog_style) {
         .default_size = make_dim(680, 440),
+        .wide_size = make_dim(860, 520),
         .min_size = make_dim(420, 260),
         .places = { .w = 140, .min = 90, .max = 260 },
+        .preview_w = 220,
         .row_h = ui_row_h,
         .gap = ui_gap_md,
         .bar_gap = ui_gap_sm,

@@ -462,7 +462,15 @@ void engine_loop(void)
                 glfwWaitEventsTimeout((double) (engine.wake.next - now) / (double) sys_sec);
         }
 
-        if (engine.quit || glfwWindowShouldClose(engine.window)) break;
+        if (engine.quit) break;
+        if (glfwWindowShouldClose(engine.window)) {
+            if (engine.host.close_req && !engine.host.close_req(engine.host.ctx)) {
+                glfwSetWindowShouldClose(engine.window, GLFW_FALSE);
+                engine_redraw();
+                continue;
+            }
+            break;
+        }
 
         bool due = engine.wake.next && sys_now() >= engine.wake.next;
         bool dirty = atomic_exchange_explicit(&engine.wake.redraw, false, memory_order_acq_rel);

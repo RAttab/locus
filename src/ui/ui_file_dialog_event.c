@@ -179,9 +179,11 @@ static void ui_file_dialog_event_body(struct ui_file_dialog *fd)
         const struct dir_entry *cur = ui_file_dialog_entry(fd, ui_table_selected(&fd->files));
         if (cur) strbuf_set(&sel, strbuf_str(&cur->name));
         ui_file_dialog_populate(fd, strbuf_str(&sel));
+        ui_file_preview_sync(fd);
         return;
     }
 
+    ui_file_preview_sync(fd);
     const struct dir_entry *e = ui_file_dialog_entry(fd, ev);
     if (!e) return;
 
@@ -204,6 +206,7 @@ static void ui_file_dialog_event_body(struct ui_file_dialog *fd)
 static void ui_file_dialog_cancel(struct ui_file_dialog *fd, bool close_modal)
 {
     ui_file_dialog_close_suboverlays(fd);
+    ui_file_preview_clear(fd);
     strbuf_clear(&fd->result.path);
     fd->result.code = ui_dialog_cancel;
     if (close_modal) ui_modal_close(&fd->modal);

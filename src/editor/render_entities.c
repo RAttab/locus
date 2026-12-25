@@ -206,6 +206,13 @@ struct pt editor_ctx_world_to_screen_pt(const struct editor_render_ctx *rc, stru
     return session_world_to_screen_pt(world);
 }
 
+struct pos editor_ctx_world_to_screen(const struct editor_render_ctx *rc, struct pt world)
+{
+    struct pt sp = editor_ctx_world_to_screen_pt(rc, world);
+    if (!pt_finite(sp)) return pos_nil();
+    return make_pos(editor_clamp_screen_px(sp.x), editor_clamp_screen_px(sp.y));
+}
+
 struct rect editor_ctx_quad_rect(
         const struct editor_render_ctx *rc, struct pt center_w, double w_world, double h_world)
 {
@@ -566,7 +573,7 @@ static void editor_render_portal_one(
             ? ps->badge.state.open
             : ((ptl->light.state == map_portal_window)
                 ? ps->badge.state.window : ps->badge.state.closed);
-        struct pos sc = editor_world_to_screen(pose.center);
+        struct pos sc = editor_ctx_world_to_screen(ctx, pose.center);
         unit bw = locus_max(ps->badge.min_w, dst.w / 2);
         unit bh = ps->badge.h;
         struct rect br = make_rect(sc.x - bw / 2, sc.y - bh / 2, bw, bh);
@@ -801,7 +808,8 @@ static void editor_render_entity_item(
     else if (kind == map_kind_text) {
         const struct map_text *txt = map_text_get_c(rc->m, id);
         if (txt) {
-            map_id skip = (rc->draw_overlays || rc->pass == editor_ent_lit_albedo)
+            map_id skip = (!rc->use_proj_px &&
+                           (rc->draw_overlays || rc->pass == editor_ent_lit_albedo))
                 ? editor_text_edit_entity() : map_id_nil;
             editor_render_text_one(rc, txt, hi_ent, skip);
         }

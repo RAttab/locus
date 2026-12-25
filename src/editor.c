@@ -23,6 +23,7 @@
 #include "editor/render_entities.c"
 #include "editor/render_areas.c"
 #include "editor/render_objects.c"
+#include "editor/render_export.c"
 #include "editor/tool_panel.c"
 #include "editor/palette_ui.c"
 #include "editor/tools/stub.c"

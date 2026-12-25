@@ -1058,6 +1058,7 @@ static void t_editor_focus_and_space_pan(void)
 #include "editor/select_objects_test.c"
 #include "editor/text_tool_test.c"
 #include "editor/light_test.c"
+#include "editor/render_export_test.c"
 
 
 // -----------------------------------------------------------------------------
@@ -1109,6 +1110,7 @@ static const struct test_case editor_tests[] = {
     test_case(editor_light_interaction_regressions),
     test_case(editor_light_headless_regressions),
     test_case(editor_light_roof_zoom_invariant),
+    test_case(editor_render_export_tile_and_thumb),
 };
 
 int main(int argc, char **argv)

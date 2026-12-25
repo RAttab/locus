@@ -295,8 +295,10 @@ struct ui_dialog_style
 struct ui_file_dialog_style
 {
     struct dim default_size;
+    struct dim wide_size;
     struct dim min_size;
     struct { unit w, min, max; } places;
+    unit preview_w;
     unit row_h;
     unit gap, bar_gap;
 };

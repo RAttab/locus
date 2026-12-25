@@ -124,6 +124,7 @@ void editor_format_limit_reason(
 
 struct editor_render_ctx editor_preview_render_ctx(render_layer base);
 struct pt editor_ctx_world_to_screen_pt(const struct editor_render_ctx *, struct pt world);
+struct pos editor_ctx_world_to_screen(const struct editor_render_ctx *, struct pt world);
 struct rect editor_ctx_quad_rect(
         const struct editor_render_ctx *, struct pt center_w, double w_world, double h_world);
 

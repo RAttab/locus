@@ -9,6 +9,7 @@
 #include "utils.h"
 #include "geom.h"
 #include "map.h"
+#include "engine/types.h"
 
 #include "io/types.h"
 #include "io/prefab.h"

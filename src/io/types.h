@@ -121,3 +121,9 @@ void io_embed_asset_free(struct io_embed_asset *);
 void io_embed_asset_arr_free(io_embed_asset_arr *);
 
 [[nodiscard]] enum io_format io_detect_ext(struct str path);
+
+typedef bool (*io_tile_render_fn)(
+        void *ctx, const struct map *, map_id level_id,
+        struct bbox world_rect, struct dim px,
+        bool show_grid, bool show_lighting, bool show_non_print,
+        struct image *out);
