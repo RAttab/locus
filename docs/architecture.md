@@ -1,6 +1,6 @@
 # Architecture
 
-Locus is structured as ten library modules (`utils`, `geom`, `map`, `assets`,
+Locus is structured as eleven library modules (`utils`, `geom`, `map`, `io`, `assets`,
 `session`, `engine`, `ui`, `chrome`, `panels`, `editor`) plus a thin executable
 entrypoint (`locus`), compiled as unity translation units into `liblocus.a`
 with baked binary resources (`#embed` into `.rodata`) in a single portable
@@ -29,7 +29,9 @@ executable.
 │   ├── panels.h / .c      # Standalone drawers & modals umbrella header & unity TU
 │   ├── panels/            # Drawers/modals (`map/`, `scene/`, `history/`, `assets/`, `new_map/`, `prefs/`, `showcase/`, `light/`)
 │   ├── map.h / .c         # Map domain umbrella header & unity TU
-│   ├── map/               # World grid/presets, curves (`curve*.c`), entities (`path/wall/portal/object/text/group/light*/area*.c`), core map model (`map*.c`, `map_{objects,groups,lights}.c`), bundles/prefabs (`bundle*.c`, `prefab*.c`), branching history (`history.c`)
+│   ├── map/               # World grid/presets, curves (`curve*.c`), entities (`path/wall/portal/object/text/group/light*/area*.c`), core map model (`map*.c`, `map_{objects,groups,lights}.c`), bundles (`bundle*.c`), branching history (`history.c`)
+│   ├── io.h / .c          # Pure headless persistence umbrella header & unity TU
+│   ├── io/                # Canonical entity S-expr codec (`sexpr_*.c`), `.prefab` v2 (`prefab.c`), `.locus` v1 (`locus_*.c`), format & report types (`types.c`)
 │   ├── geom.h / .c        # 2D geometry umbrella header & unity TU
 │   ├── geom/              # Dynamic BVH (`bvh.c`), curves, paths, polygons (`poly.c` with `poly_classify`), triangulation, booleans, and visibility
 │   ├── chrome.h / .c      # Application chrome & workspace shell umbrella header & unity TU
@@ -62,7 +64,8 @@ executable.
 | **`panels`** | `src/panels.h`, `src/panels.c` | Standalone drawers, modals, and secondary views (`map/`, `scene/`, `history/`, `assets/`, `new_map/`, `prefs/`, `showcase/`, `light/`) wired via [`session`](../src/session.md) and [`chrome`](../src/chrome.md), strictly isolated from `editor`. | [src/panels.md](../src/panels.md) |
 | **`chrome`** | `src/chrome.h`, `src/chrome.c` | View registry & slot/topic fanout (`chrome_show_arg`, `fn.sync`), fixed chrome (`chrome_rail`, `chrome_status`, `chrome_shortcuts`), `chrome_workspace` coordination, shared `chrome_asset_slot` helper, `chrome_script` automation, `cmds.toml` command manifest, `~/.locus/locus.cfg` persistence, and status logging. | [src/chrome.md](../src/chrome.md) |
 | **`session`** | `src/session.h`, `src/session.c` | Pure headless workspace state hub (zero `ui`/`chrome`/`engine`/`panels`/`editor` includes or link dependencies): owns `map`, `hist_tree`, history-backed mutators (`entities`, `entity_props`, `curves`, `areas`, `area_ops`, `objects`, `text`, `groups`, `clipboard`), presets/default layers persistence, `assets_db` + `assets_ctx` + `selected_asset` + live-audition `pick` draft (`assets_pick.c`), active tool metadata, viewport toggles, numeric camera/cursor, `session_tick()`, and `session_topic_*` emission. | [src/session.md](../src/session.md) |
-| **`map`** | `src/map.h`, `src/map.c` | Headless TTRPG map domain model: tagged `map_id` & decoupled `map_asset_ref` (`types`), square/hex grid transforms (`grid`), ISO/US/ANSI paper catalog, built-in/user presets & `(map-presets ...)` codec (`preset`), curves (`curve*.c`), entity/area models (`path/wall/portal/object/text/group/area*.c`), group/prefab capture & stamping (`bundle*.c`, `prefab*.c`), branching undo/redo tree with nested tx, LCA jump, bookmarks & soft byte-budget pruning (`history`), multi-level `map`/`map_level`/`map_layer` model with per-level `bvh`, `map_{entities,areas,objects,groups,validate}.c`, & non-destructive 4-edge `map_resize()` / `map_hist_resize()` (`map_resize`), and 10-slot `~/.locus/locus.cfg` `(default-layers ...)` codec (`map_cfg`). | [src/map.md](../src/map.md) |
+| **`io`** | `src/io.h`, `src/io.c` | Pure headless persistence module (zero `assets`/`engine`/`ui`/`chrome` dependencies): canonical S-expression entity/`map_light_env` codec, `.prefab` v2 bundle persistence, `.locus` v1 map document persistence with header-first probes & portable `(embedded-assets ...)`, and warning/error reporting (`io_report`). | [src/io.md](../src/io.md) |
+| **`map`** | `src/map.h`, `src/map.c` | Headless TTRPG map domain model: tagged `map_id` & decoupled `map_asset_ref` (`types`), square/hex grid transforms (`grid`), ISO/US/ANSI paper catalog, built-in/user presets & `(map-presets ...)` codec (`preset`), curves (`curve*.c`), entity/area models (`path/wall/portal/object/text/group/area*.c`), group/bundle capture & stamping (`bundle*.c`), branching undo/redo tree with nested tx, LCA jump, bookmarks & soft byte-budget pruning (`history`), multi-level `map`/`map_level`/`map_layer` model with per-level `bvh`, `map_{entities,areas,objects,groups,validate}.c`, & non-destructive 4-edge `map_resize()` / `map_hist_resize()` (`map_resize`), and 10-slot `~/.locus/locus.cfg` `(default-layers ...)` codec (`map_cfg`). | [src/map.md](../src/map.md) |
 | **`geom`** | `src/geom.h`, `src/geom.c` | Standalone 2D geometry library: `pt`, `bbox`, dynamic AABB tree (`bvh`), `mesh`, adaptive curve flattening (`curve`), path stroke extrusion (`path`), multi-ring polygons with `poly_classify` & Morton Z-order earcut triangulation (`poly`, `poly_tri`), Martinez-Rueda-Feito boolean operations (`bool`), and CPU 2D visibility polygons (`vis`). | [src/geom.md](../src/geom.md) |
 | **`locus`** | `src/locus.h`, `src/locus.c`, `src/locus/main.c` | CLI flag parsing (`getopt_long`) and windowed/headless lifecycle (`engine_populate` -> `engine_init` -> `locus_chrome_init(true)` -> `engine_loop` -> `locus_chrome_close()` + `engine_close`, or `engine_init_headless` -> `locus_chrome_init(false)` -> scripts/shot -> `locus_chrome_close()` + `engine_close`). | [src/locus.md](../src/locus.md) |
 
@@ -76,10 +79,12 @@ flowchart TD
     panels["panels (drawers, modals, light)"] --> chrome
     panels --> assets
     editor["editor (canvas, tool_panel, tools)"] --> chrome
+    editor --> io
     chrome["chrome (rail, status, slots, workspace, scripts)"] --> ui
     chrome --> session
     session["session (headless state hub)"] --> assets
     session --> map
+    io["io (.locus, .prefab, S-expr codec)"] --> map
     ui["ui (widgets & layout)"] --> engine
     assets["assets (catalog, PCK, search, cache)"] --> engine
     assets --> utils
@@ -116,11 +121,11 @@ Each subsystem compiles **one `.c` file** into `build/obj/<mod>.o` by
 - **Watch-out**: Declarations, `static` names, and macros carry across files
   within the same unity TU; `#undef` local helper macros at EOF.
 
-`build/liblocus.a` archives `common.o`, `utils.o`, `geom.o`, `map.o`, `assets.o`,
+`build/liblocus.a` archives `common.o`, `utils.o`, `geom.o`, `map.o`, `io.o`, `assets.o`,
 `session.o`, `ui.o`, `chrome.o`, `panels.o`, `editor.o`, and `engine.o` (which embeds
 `res/` assets into `.rodata` via C23 `#embed`). Both `build/locus` and
 `build/test/*` link against `liblocus.a` (with explicit non-UI/non-engine link
-rules in `Makefile` for `test/engine` and `test/session`).
+rules in `Makefile` for `test/engine`, `test/session`, and `test/io`).
 
 ## Runtime Lifecycle & Threading
 

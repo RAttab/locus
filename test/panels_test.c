@@ -8,6 +8,7 @@
 #include "utils.h"
 #include "engine.h"
 #include "map.h"
+#include "io.h"
 #include "ui.h"
 #include "assets.h"
 #include "session.h"

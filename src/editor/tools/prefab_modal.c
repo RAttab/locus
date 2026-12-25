@@ -90,7 +90,7 @@ static void editor_prefab_modal_submit(struct editor_prefab_modal *pm)
     locus_cleanup(strbuf_free) struct strbuf dir_buf = {0};
     struct str dir = db ? assets_db_prefabs_dir(db) : str_nil();
     if (!dir.len) {
-        if (!map_prefab_dir(&dir_buf)) {
+        if (!io_prefab_dir(&dir_buf)) {
             chrome_log(st_error, "Failed to resolve prefabs directory");
             return;
         }
@@ -110,7 +110,7 @@ static void editor_prefab_modal_submit(struct editor_prefab_modal *pm)
     }
 
     locus_cleanup(image_free) struct image thumb =
-        editor_render_bundle_thumb(&bundle, map_prefab_thumb_px);
+        editor_render_bundle_thumb(&bundle, io_prefab_thumb_px);
     locus_cleanup(image_buf_free) struct image_buf webp = {0};
     if (!image_is_nil(thumb)) {
         webp = image_encode(&thumb, (struct image_opts) {
@@ -119,7 +119,7 @@ static void editor_prefab_modal_submit(struct editor_prefab_modal *pm)
         });
     }
 
-    if (!map_prefab_save(strbuf_str(&path), &bundle, webp.data, webp.len)) {
+    if (!io_prefab_save(strbuf_str(&path), &bundle, webp.data, webp.len)) {
         chrome_log(st_error, "Failed to save prefab");
         return;
     }

@@ -37,6 +37,3 @@
 #include "map/map_resize.c"
 #include "map/bundle.c"
 #include "map/bundle_stamp.c"
-#include "map/prefab.c"
-#include "map/prefab_read_items.c"
-#include "map/prefab_read.c"

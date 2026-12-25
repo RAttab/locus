@@ -27,7 +27,7 @@ static void obj_test_write_prefab(const char *path, const struct map_bundle *b)
     locus_cleanup(image_buf_free) struct image_buf webp = image_encode(
             &thumb, (struct image_opts) { .format = image_format_webp, .lossless = true });
     require(webp.data);
-    require(map_prefab_save(make_str_cstr(path), b, webp.data, webp.len));
+    require(io_prefab_save(make_str_cstr(path), b, webp.data, webp.len));
 }
 
 static void obj_test_make_db(
@@ -599,7 +599,7 @@ static void t_editor_objects_and_text_headless_render(void)
     struct assets_info pinfo = {0};
     require(assets_db_info(db, id_prefab, &pinfo));
     locus_cleanup(map_bundle_free) struct map_bundle loaded = {0};
-    require(map_prefab_load(pinfo.disk_path, &loaded));
+    require(io_prefab_load(pinfo.disk_path, &loaded));
 
     locus_cleanup(image_free) struct image bthumb = editor_render_bundle_thumb(&loaded, 128);
     expect(!image_is_nil(bthumb));

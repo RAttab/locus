@@ -24,4 +24,3 @@
 #include "map/history.h"
 #include "map/map.h"
 #include "map/bundle.h"
-#include "map/prefab.h"
