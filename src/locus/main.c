@@ -241,8 +241,13 @@ static int run_headless(const struct args *args)
 
     bool ok = true;
     if (args->map_file) {
+        struct str mpath = make_str_cstr(args->map_file);
+        enum io_format fmt = io_detect_ext(mpath);
         locus_cleanup(io_report_free) struct io_report rep = {0};
-        if (!session_load_locus(make_str_cstr(args->map_file), &rep)) {
+        bool loaded = (fmt == io_format_dd_map)
+            ? session_import_dd(mpath, &rep)
+            : session_load_locus(mpath, &rep);
+        if (!loaded) {
             errf("unable to load map '%s': %s", args->map_file,
                     rep.err.len ? strbuf_cstr(&rep.err) : "read error");
             ok = false;

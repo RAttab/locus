@@ -302,23 +302,25 @@ bool chrome_file_open_path(struct str path)
     }
 
     enum io_format fmt = io_detect_ext(path);
-    if (fmt == io_format_dd_map) {
-        chrome_log(st_warn, "Dungeondraft import will be enabled in the next checkpoint");
-        return false;
+    locus_cleanup(io_report_free) struct io_report rep = {0};
+    bool ok = false;
+    if (fmt == io_format_locus) {
+        ok = session_load_locus(path, &rep);
     }
-    if (fmt != io_format_locus) {
+    else if (fmt == io_format_dd_map) {
+        ok = session_import_dd(path, &rep);
+    }
+    else {
         chrome_log(st_error, "Unsupported map format: %.*s", str_fmt(path_base(path)));
         return false;
     }
 
-    locus_cleanup(io_report_free) struct io_report rep = {0};
-    if (!session_load_locus(path, &rep)) {
+    if (!ok) {
         chrome_log(st_error, "Failed to open map: %s",
                 rep.err.len ? strbuf_cstr(&rep.err) : "read error");
         return false;
     }
 
-    chrome_file_log_warns(&rep);
     chrome_recent_push(path);
     chrome_file_persist_session_cfg();
     chrome_autosave_clear();
@@ -330,7 +332,14 @@ bool chrome_file_open_path(struct str path)
         chrome_show(chrome_view_editor);
     }
 
-    chrome_log(st_info, "Opened %.*s", str_fmt(path_base(path)));
+    if (rep.warns.len > 0 || rep.missing_assets > 0) {
+        chrome_file_log_warns(&rep);
+    }
+    else {
+        chrome_log(st_info, "%s %.*s",
+                fmt == io_format_dd_map ? "Imported" : "Opened",
+                str_fmt(path_base(path)));
+    }
     return true;
 }
 

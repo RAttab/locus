@@ -320,6 +320,48 @@ bool session_save_locus(
     return true;
 }
 
+bool session_import_dd(struct str path, struct io_report *opt_rep)
+{
+    assert(sess.init);
+    struct io_asset_resolver res = session_asset_resolver();
+    struct map *imported = nullptr;
+    if (!io_dd_import(path, &res, &imported, opt_rep))
+        return false;
+
+    hist_free(sess.hist);
+    map_free(sess.map);
+    sess.map = imported;
+    sess.hist = hist_alloc((struct hist_opts) { .root_label = str_lit("Import Dungeondraft") });
+    hist_clear_saved(sess.hist);
+    sess.clipboard.level_id = map_id_nil;
+
+    arr_clear(&sess.sel);
+    if (sess.assets.pick.kind != session_pick_nil) {
+        session_pick_clear();
+        session_restore_tool_assets_ctx();
+    }
+
+    strbuf_clear(&sess.file.path);
+    io_embed_asset_arr_free(&sess.file.embeds);
+    sess.file.portable = false;
+
+    session_mount_file_embeds();
+    session_fit_or_center_cam();
+    session_emit(session_topic_all);
+    return true;
+}
+
+bool session_export_dd(struct str path, struct io_report *opt_rep)
+{
+    assert(sess.init);
+    if (!sess.map) {
+        io_report_set_err(opt_rep, str_lit("no active map"));
+        return false;
+    }
+    struct io_asset_resolver res = session_asset_resolver();
+    return io_dd_export(path, sess.map, &res, opt_rep);
+}
+
 
 // -----------------------------------------------------------------------------
 // missing asset collection

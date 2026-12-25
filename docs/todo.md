@@ -18,20 +18,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Persist — `io` Module, `.locus` & Dungeondraft I/O, Session Restore & Export
-
-- **`[neon]` Dungeondraft `.dungeondraft_map` import & export (`io`, `session`, `panels`, `chrome`)**:
-  - Implement `src/io/dd*.c` bidirectional JSON codec (grid/levels, Z-bucketed
-    layer mapping `-400..900` ↔ Locus height-class layers, walls, wall-hosted
-    & freestanding portals, objects + `custom_color`, paths, patterns ↔ Areas,
-    lights/ambient, text, `asset_manifest` / `res://` ↔ `dd:` resolution, and
-    import/export summary warnings), wire into `Ctrl+O` and the `Export`
-    modal's Dungeondraft mode, document current DD limitations & full-parity
-    roadmap in [`README.md`](../README.md), and add synthetic unit +
-    `io_dd_fuzz` tests.
-
----
-
 ## Brush — Stacked Per-Layer Terrain Brush
 
 - **`[design]` Stacked `R8` terrain masks & GPU compositing (`map/brush`, `engine`, `io`)**:

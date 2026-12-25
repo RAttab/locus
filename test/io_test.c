@@ -18,6 +18,7 @@
 #include "io/prefab_test.c"
 #include "io/locus_test.c"
 #include "io/print_test.c"
+#include "io/dd_test.c"
 
 
 // -----------------------------------------------------------------------------
@@ -30,6 +31,7 @@ int main(int argc, char **argv)
         test_suite(prefab),
         test_suite(locus),
         test_suite(print),
+        test_suite(dd),
     };
 
     return test_main(argc, argv, suites, array_len(suites));

@@ -377,11 +377,25 @@ static void t_file_ops_dirty_guard_and_save_open(void)
     expect(!rect_is_nil(ui_menu_rect(1))); // disabled "No recent maps" keeps menu open
     chrome_test_press_key(ev_key_escape, ev_mods_nil);
 
-    // Verify Dungeondraft open logs warning cleanly and returns false.
+    // Verify invalid Dungeondraft open logs error cleanly and returns false.
     char dd_path[PATH_MAX] = {0};
     test_join_path(dd_path, sizeof(dd_path), dir.path, "cave.dungeondraft_map");
     test_write_file(test_loc_here(), dd_path, "{}", 2);
     expect(!chrome_file_open_path(make_str_cstr(dd_path)));
+    expect(chrome_status_log_active());
+    test_stderr_clear();
+
+    // Verify valid Dungeondraft open imports untitled/dirty map and logs warnings.
+    static const char dd_valid[] =
+        "{\"world\":{\"format\":3,\"width\":12,\"height\":10,"
+        "\"levels\":{\"0\":{\"label\":\"Ground\",\"terrain\":{\"enabled\":true}}}}}";
+    char dd_ok_path[PATH_MAX] = {0};
+    test_join_path(dd_ok_path, sizeof(dd_ok_path), dir.path, "valid_keep.dungeondraft_map");
+    test_write_file(test_loc_here(), dd_ok_path, dd_valid, sizeof(dd_valid) - 1);
+    expect(chrome_file_open_path(make_str_cstr(dd_ok_path)));
+    expect(session_dirty());
+    expect(str_empty(session_file_path()));
+    expect_str_eq(strbuf_cstr(&session_map()->name), "valid_keep");
     expect(chrome_status_log_active());
     chrome_test_check_stderr(test_loc_here(), true);
 

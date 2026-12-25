@@ -30,6 +30,7 @@ enum panels_export_dlg_mode : uint8_t
     panels_export_dlg_none = 0,
     panels_export_dlg_print,
     panels_export_dlg_portable,
+    panels_export_dlg_dd,
 };
 
 struct panels_export_job_item
@@ -241,9 +242,8 @@ static void panels_export_build_dd_tab(struct panels_export *ex)
     ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_md,
            .hidden = true, .handle = &ex->node.dd) {
         ui_header("Dungeondraft (.dungeondraft_map)");
-        ui_text("Exports map grid, terrain, walls, portals, paths, objects, and lights to a Dungeondraft map file.",
+        ui_text("Exports map grid, floor patterns, walls, portals, paths, objects, lights, and texts to a Dungeondraft Format 3 map file.",
                 .variant = ui_label_muted);
-        ui_text("Enabled in next checkpoint.", .variant = ui_label_muted);
         ui_rule();
         ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
             ui_item(&ex->ui.dd.go);

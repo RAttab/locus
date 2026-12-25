@@ -1229,7 +1229,7 @@ static void t_modals_export(void)
 
     panels_test_click_elem(test_loc_here(), chrome_view_export, "export_tab_dd");
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("export_dd_go"))));
-    expect(dd_go->w.disabled);
+    expect(!dd_go->w.disabled);
 
     // Switch back to Print / Image, scroll back to top, and jump to Preferences -> Export Presets via Manage...
     panels_test_click_elem(test_loc_here(), chrome_view_export, "export_tab_print");
@@ -1323,6 +1323,24 @@ static void t_modals_export(void)
     char full_png[PATH_MAX] = {0};
     test_join_path(full_png, sizeof(full_png), tmp.path, "full_map.png");
     expect(file_exists(make_str_cstr(full_png)));
+
+    // Dungeondraft .dungeondraft_map export writes valid DD Format 3 file.
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_tab_dd");
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_dd_go");
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("file_dialog"))));
+    modals_replace_input(chrome_view_export, "file_dialog.path", tmp.path);
+    panels_test_press_key(ev_key_return, ev_mods_nil);
+    modals_replace_input(chrome_view_export, "file_dialog.filename", "exported.dungeondraft_map");
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "file_dialog.ok");
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("file_dialog"))));
+
+    char dd_out_path[PATH_MAX] = {0};
+    test_join_path(dd_out_path, sizeof(dd_out_path), tmp.path, "exported.dungeondraft_map");
+    expect(file_exists(make_str_cstr(dd_out_path)));
+    struct map *dd_rt = nullptr;
+    expect(io_dd_import(make_str_cstr(dd_out_path), nullptr, &dd_rt, nullptr));
+    expect(map_validate(dd_rt));
+    map_free(dd_rt);
 
     panels_test_click_elem(test_loc_here(), chrome_view_export, "export_close");
     expect(rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("modal"))));

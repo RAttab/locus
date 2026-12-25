@@ -61,6 +61,8 @@ void session_set_portable(bool portable);
 [[nodiscard]] bool session_save_locus(
         struct str path, bool portable, const uint8_t *thumb_webp, size_t thumb_len,
         struct io_report *opt_out_rep);
+[[nodiscard]] bool session_import_dd(struct str path, struct io_report *opt_rep);
+[[nodiscard]] bool session_export_dd(struct str path, struct io_report *opt_rep);
 void session_collect_missing_assets(session_missing_asset_arr *out);
 
 enum map_unit_system session_unit_system(void);

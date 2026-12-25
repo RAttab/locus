@@ -673,6 +673,67 @@ static void json_fuzz_check_bytes(struct test_loc loc, const uint8_t *data, size
     test_scope_pop();
 }
 
+static void t_json_writer(void)
+{
+    locus_cleanup(strbuf_free) struct strbuf compact = {0};
+    struct json_writer w = {0};
+    json_writer_init(&w, &compact, false);
+    json_w_obj_open(&w);
+    json_w_field_null(&w, "nil");
+    json_w_field_bool(&w, "ok", true);
+    json_w_field_i64(&w, "neg", -42);
+    json_w_field_u64(&w, "big", 18446744073709551615ULL);
+    json_w_field_f64(&w, "nz", -0.0);
+    json_w_field_f64(&w, "pi", 3.14159);
+    json_w_field_str(&w, "esc", str_lit("a\"b\\c\nd"));
+    json_w_field_cstr(&w, "cstr", "hello");
+    json_w_field_arr_open(&w, "empty_arr");
+    json_w_arr_close(&w);
+    json_w_field_obj_open(&w, "empty_obj");
+    json_w_obj_close(&w);
+    json_w_field_arr_open(&w, "nums");
+    json_w_i64(&w, 1);
+    json_w_u64(&w, 2);
+    json_w_f64(&w, 2.5);
+    json_w_null(&w);
+    json_w_bool(&w, false);
+    json_w_str(&w, str_lit("x"));
+    json_w_arr_close(&w);
+    json_w_obj_close(&w);
+
+    static const char expected_compact[] =
+        "{\"nil\":null,\"ok\":true,\"neg\":-42,\"big\":18446744073709551615,"
+        "\"nz\":0,\"pi\":3.14159,\"esc\":\"a\\\"b\\\\c\\nd\",\"cstr\":\"hello\","
+        "\"empty_arr\":[],\"empty_obj\":{},\"nums\":[1,2,2.5,null,false,\"x\"]}";
+    expect_str_eq(strbuf_cstr(&compact), expected_compact);
+
+    locus_cleanup(json_free) struct json_doc doc_c = {0};
+    expect(json_parse_opts(str_lit("compact.json"), strbuf_str(&compact),
+            (struct json_opts) { .strict = true, .quiet = false }, &doc_c));
+
+    // Pretty formatting round-trips identically and avoids whitespace inside {} / [].
+    locus_cleanup(strbuf_free) struct strbuf pretty = {0};
+    json_writer_init(&w, &pretty, true);
+    json_w_obj_open(&w);
+    json_w_field_arr_open(&w, "empty");
+    json_w_arr_close(&w);
+    json_w_field_obj_open(&w, "nested");
+    json_w_key(&w, str_lit("v"));
+    json_w_arr_open(&w);
+    json_w_i64(&w, 7);
+    json_w_arr_close(&w);
+    json_w_obj_close(&w);
+    json_w_obj_close(&w);
+
+    static const char expected_pretty[] =
+        "{\n  \"empty\": [],\n  \"nested\": {\n    \"v\": [\n      7\n    ]\n  }\n}";
+    expect_str_eq(strbuf_cstr(&pretty), expected_pretty);
+
+    locus_cleanup(json_free) struct json_doc doc_p = {0};
+    expect(json_parse_opts(str_lit("pretty.json"), strbuf_str(&pretty),
+            (struct json_opts) { .strict = true, .quiet = false }, &doc_p));
+}
+
 static void t_json_fuzz(void)
 {
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(256);
@@ -721,5 +782,6 @@ static const struct test_case json_tests[] = {
     test_case(json_dungeondraft_fixtures),
     test_case(json_depth_and_reuse),
     test_case(json_errors),
+    test_case(json_writer),
     test_fuzz_case(json_fuzz),
 };

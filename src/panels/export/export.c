@@ -209,6 +209,7 @@ static void panels_export_sync_ui(struct panels_export *ex)
 
     ui_node_visible(tree, ex->node.progress, exporting);
     ui_widget_disabled(&ex->ui.go, exporting || !ex->plan.ok);
+    ui_widget_disabled(&ex->ui.dd.go, exporting || !session_map());
 
     const char *err = ex->save_as.err ? ex->save_as.err
                     : (tab == panels_export_tab_print ? ex->form.err : nullptr);
@@ -282,6 +283,11 @@ static void panels_export_open_file_dialog(
         filt = (struct ui_file_filter) { "Locus Maps (*.locus)", ".locus" };
         suffix = "_portable";
         ext = ".locus";
+    }
+    else if (mode == panels_export_dlg_dd) {
+        title = "Export Dungeondraft Map";
+        filt = (struct ui_file_filter) { "Dungeondraft Maps (*.dungeondraft_map)", ".dungeondraft_map" };
+        ext = ".dungeondraft_map";
     }
     else {
         title = "Export Image";
@@ -414,6 +420,33 @@ static void panels_export_run_portable(struct panels_export *ex, struct str raw_
     else {
         chrome_log(st_info, "Exported portable %.*s",
                 str_fmt(path_base(strbuf_str(&path))));
+    }
+}
+
+static void panels_export_run_dd(struct str raw_path)
+{
+    if (!session_map() || !path_is_valid(raw_path)) return;
+
+    locus_cleanup(strbuf_free) struct strbuf path = strbuf_from(raw_path);
+    if (str_empty(path_ext(strbuf_str(&path))))
+        strbuf_append(&path, str_lit(".dungeondraft_map"));
+
+    locus_cleanup(io_report_free) struct io_report rep = {0};
+    if (!session_export_dd(strbuf_str(&path), &rep)) {
+        chrome_log(st_error, "Dungeondraft export failed: %s",
+                rep.err.len ? strbuf_cstr(&rep.err) : "write error");
+        return;
+    }
+
+    if (rep.warns.len > 0) {
+        uint32_t nw = io_report_warn_count(&rep);
+        chrome_log(st_warn, "Exported %.*s (%u warning%s: %s)",
+                str_fmt(path_base(strbuf_str(&path))),
+                nw, nw == 1U ? "" : "s",
+                strbuf_cstr(&rep.warns.v[0].msg));
+    }
+    else {
+        chrome_log(st_info, "Exported %.*s", str_fmt(path_base(strbuf_str(&path))));
     }
 }
 
@@ -657,6 +690,8 @@ static void panels_export_poll_file_dialog(struct panels_export *ex)
         panels_export_start_job(ex, path);
     else if (mode == panels_export_dlg_portable)
         panels_export_run_portable(ex, path);
+    else if (mode == panels_export_dlg_dd)
+        panels_export_run_dd(path);
 }
 
 static void panels_export_event_print(struct panels_export *ex)
@@ -734,7 +769,8 @@ static void panels_export_modal_event(struct ui_modal *m)
             panels_export_open_file_dialog(ex, panels_export_dlg_portable);
     }
     else if (tab == panels_export_tab_dd) {
-        (void) ui_button_event(&ex->ui.dd.go);
+        if (ui_button_event(&ex->ui.dd.go))
+            panels_export_open_file_dialog(ex, panels_export_dlg_dd);
     }
 
     panels_export_sync_ui(ex);
@@ -832,7 +868,6 @@ static void panels_export_init(struct chrome_view_state *state)
         },
     };
 
-    ui_widget_disable(&ex->ui.dd.go);
     panels_print_form_init(&ex->form.ui, session_unit_system());
 
     strbuf_set_cstr(ui_tabs_add(&ex->ui.tabs, panels_export_tab_print), "Print / Image");

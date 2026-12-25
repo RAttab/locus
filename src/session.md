@@ -35,7 +35,7 @@ dependencies (`test/session` links against `OBJECTS_NO_UI`).
 | [`session/curves.c`](session/curves.c) | Undoable curve editing (`session_set_entity_curve()`, `session_set_walls_curve_flags()`, `session_curve_{insert,del}_vert()`) with hosted portal anchor remapping. |
 | [`session/areas.c`](session/areas.c) | Undoable Area commands: `session_add_area()`, `session_set_area_props()`, ring curve editing & vert insert/del (`session_set_area_ring_curve()`, `session_area_ring_{insert,del}_vert()`) with hosted portal remaps, and `session_area_apply_bool()` (with exact portal detach/re-attach snapshots). |
 | [`session/area_ops.c`](session/area_ops.c) | Undoable Area extrusion-op commands: `session_{add,del,move}_area_op()`, `session_set_area_op_{props,target}()`, and atomic `session_detach_area_op()` baking Wall/Path ops with portal re-anchoring and Scatter ops into a wrapped `map_group`. |
-| [`session/io.c`](session/io.c) | Document `.locus` file I/O (`session_load_locus{,_mem}()`, `session_save_locus{,_mem}()`, `session_file_path()`, `session_is_portable()`, `session_embeds()`, sticky portable embeds mounted onto `assets_db` via `assets_db_set_embeds()`), `session_asset_resolver()`, and `session_collect_missing_assets()` active-level scanner. |
+| [`session/io.c`](session/io.c) | Document `.locus` and `.dungeondraft_map` I/O (`session_load_locus{,_mem}()`, `session_save_locus{,_mem}()`, `session_import_dd()`, `session_export_dd()`, `session_file_path()`, `session_is_portable()`, `session_embeds()`, sticky portable embeds mounted onto `assets_db` via `assets_db_set_embeds()`), `session_asset_resolver()`, and `session_collect_missing_assets()` active-level scanner. |
 
 ## File Split Rule
 
