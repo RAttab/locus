@@ -17,6 +17,7 @@
 
 #include "io/prefab_test.c"
 #include "io/locus_test.c"
+#include "io/print_test.c"
 
 
 // -----------------------------------------------------------------------------
@@ -28,6 +29,7 @@ int main(int argc, char **argv)
     static const struct test_suite suites[] = {
         test_suite(prefab),
         test_suite(locus),
+        test_suite(print),
     };
 
     return test_main(argc, argv, suites, array_len(suites));

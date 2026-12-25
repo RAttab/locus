@@ -14,3 +14,6 @@
 #include "io/locus_write.c"
 #include "io/locus_read.c"
 #include "io/locus_read_map.c"
+#include "io/print_plan.c"
+#include "io/print_render.c"
+#include "io/export_preset.c"

@@ -273,3 +273,57 @@ static void t_session_resolver_and_collect_missing(void)
 
     session_test_end(&log);
 }
+
+static void t_session_export_presets_cfg(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+            test_tmp_dir_open("/tmp/locus_sess_ep_XXXXXX");
+    require(tmp.ok);
+    locus_cleanup(strbuf_free) struct strbuf cfg_p = {0};
+    path_join(&cfg_p, make_str_cstr(tmp.path), str_lit("locus.cfg"));
+
+    struct session_test_log log = {0};
+    session_test_begin(&log, strbuf_str(&cfg_p));
+
+    // Upsert user export preset persists to locus.cfg and emits session_topic_presets.
+    locus_cleanup(io_export_preset_def_free) struct io_export_preset_def ep =
+        io_export_preset_def_from_builtin(io_export_preset_vtt_webp);
+    strbuf_set_cstr(&ep.name, "Roll20 HiRes");
+    ep.opts.ppi = 140;
+    ep.opts.quality = 88;
+    ep.opts.size_cap_bytes = 5ULL << 20;
+
+    session_test_log_reset(&log);
+    expect(session_upsert_export_preset(&ep));
+    expect_eq(log.topics, session_topic_presets);
+    expect_not_null(io_export_preset_cfg_find_user_c(
+            session_export_presets(), str_lit("Roll20 HiRes")));
+
+    // Invalid upsert (built-in name collision) leaves state untouched.
+    locus_cleanup(io_export_preset_def_free) struct io_export_preset_def bad =
+        io_export_preset_def_from_builtin(io_export_preset_handout);
+    session_test_log_reset(&log);
+    expect(!session_upsert_export_preset(&bad));
+    expect_eq(log.calls, 0U);
+
+    // Apply via session_apply_prefs() with default_name + other prefs intact.
+    locus_cleanup(io_export_preset_cfg_free) struct io_export_preset_cfg next_ep = {0};
+    io_export_preset_cfg_copy(&next_ep, session_export_presets());
+    strbuf_set_cstr(&next_ep.default_name, "Roll20 HiRes");
+
+    session_test_log_reset(&log);
+    expect(session_apply_prefs(nullptr, nullptr, nullptr, nullptr, &next_ep));
+    expect_eq(log.topics, session_topic_presets | session_topic_viewport);
+
+    // Reload fresh session from cfg_p and verify persistence.
+    session_test_end(&log);
+    session_test_begin(&log, strbuf_str(&cfg_p));
+
+    const struct io_export_preset_def *loaded =
+        io_export_preset_cfg_find_user_c(session_export_presets(), str_lit("Roll20 HiRes"));
+    require_not_null(loaded);
+    expect(io_export_preset_def_eq(loaded, &ep));
+    expect_str_eq(strbuf_cstr(&session_export_presets()->default_name), "Roll20 HiRes");
+
+    session_test_end(&log);
+}

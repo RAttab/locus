@@ -14,3 +14,5 @@
 #include "io/types.h"
 #include "io/prefab.h"
 #include "io/locus.h"
+#include "io/print.h"
+#include "io/export_preset.h"

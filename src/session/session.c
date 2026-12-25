@@ -32,6 +32,7 @@ static struct
     struct hist_tree *hist;
     struct map_preset_cfg presets;
     struct map_light_preset_cfg light_presets;
+    struct io_export_preset_cfg export_presets;
     map_layer_def_arr default_layers;
     struct map_prefs_cfg prefs;
     map_id_arr sel;
@@ -182,6 +183,7 @@ static void session_load_cfg(void)
 {
     map_preset_cfg_default(&sess.presets);
     map_light_preset_cfg_default(&sess.light_presets);
+    io_export_preset_cfg_default(&sess.export_presets);
     map_layer_cfg_default(&sess.default_layers);
     map_prefs_cfg_default(&sess.prefs);
 
@@ -190,6 +192,7 @@ static void session_load_cfg(void)
         struct str path = strbuf_str(&cfg_path);
         (void) map_preset_cfg_load(&sess.presets, path);
         (void) map_light_preset_cfg_load(&sess.light_presets, path);
+        (void) io_export_preset_cfg_load(&sess.export_presets, path);
         (void) map_layer_cfg_load(&sess.default_layers, path);
         (void) map_prefs_cfg_load(&sess.prefs, path);
     }
@@ -201,6 +204,7 @@ struct session_cfg_forms
     struct str layers;
     struct str prefs;
     struct str light_presets;
+    struct str export_presets;
 };
 
 static bool session_splice_cfg_forms(
@@ -210,13 +214,16 @@ static bool session_splice_cfg_forms(
     locus_cleanup(strbuf_free) struct strbuf b1 = {0};
     locus_cleanup(strbuf_free) struct strbuf b2 = {0};
     locus_cleanup(strbuf_free) struct strbuf b3 = {0};
+    locus_cleanup(strbuf_free) struct strbuf b4 = {0};
     return config_splice_form_mem(path, base, str_lit("map-presets"), forms.presets, &b1)
         && config_splice_form_mem(
                 path, strbuf_str(&b1), str_lit("default-layers"), forms.layers, &b2)
         && config_splice_form_mem(
                 path, strbuf_str(&b2), str_lit("prefs"), forms.prefs, &b3)
         && config_splice_form_mem(
-                path, strbuf_str(&b3), str_lit("light-presets"), forms.light_presets, out);
+                path, strbuf_str(&b3), str_lit("light-presets"), forms.light_presets, &b4)
+        && config_splice_form_mem(
+                path, strbuf_str(&b4), str_lit("export-presets"), forms.export_presets, out);
 }
 
 static bool session_save_cfg_forms(struct session_cfg_forms forms)
@@ -273,28 +280,33 @@ static bool session_save_cfg_with(
         const struct map_preset_cfg *presets,
         const map_layer_def_arr *default_layers,
         const struct map_prefs_cfg *prefs,
-        const struct map_light_preset_cfg *light_presets)
+        const struct map_light_preset_cfg *light_presets,
+        const struct io_export_preset_cfg *export_presets)
 {
     locus_cleanup(strbuf_free) struct strbuf presets_form = {0};
     locus_cleanup(strbuf_free) struct strbuf layers_form = {0};
     locus_cleanup(strbuf_free) struct strbuf prefs_form = {0};
     locus_cleanup(strbuf_free) struct strbuf light_presets_form = {0};
+    locus_cleanup(strbuf_free) struct strbuf export_presets_form = {0};
     if (!map_preset_cfg_save_mem(presets, &presets_form)) return false;
     if (!map_layer_cfg_save_mem(default_layers, &layers_form)) return false;
     if (!map_prefs_cfg_save_mem(prefs, &prefs_form)) return false;
     if (!map_light_preset_cfg_save_mem(light_presets, &light_presets_form)) return false;
+    if (!io_export_preset_cfg_save_mem(export_presets, &export_presets_form)) return false;
     return session_save_cfg_forms((struct session_cfg_forms) {
         .presets = strbuf_str(&presets_form),
         .layers = strbuf_str(&layers_form),
         .prefs = strbuf_str(&prefs_form),
         .light_presets = strbuf_str(&light_presets_form),
+        .export_presets = strbuf_str(&export_presets_form),
     });
 }
 
 static bool session_save_cfg(void)
 {
     return session_save_cfg_with(
-            &sess.presets, &sess.default_layers, &sess.prefs, &sess.light_presets);
+            &sess.presets, &sess.default_layers, &sess.prefs,
+            &sess.light_presets, &sess.export_presets);
 }
 
 static struct map *session_alloc_default_map(void)
@@ -397,6 +409,7 @@ void session_close(void)
     map_free(sess.map);
     map_preset_cfg_free(&sess.presets);
     map_light_preset_cfg_free(&sess.light_presets);
+    io_export_preset_cfg_free(&sess.export_presets);
     map_layer_def_arr_free(&sess.default_layers);
     strbuf_free(&sess.file.path);
     io_embed_asset_arr_free(&sess.file.embeds);
@@ -478,6 +491,7 @@ bool session_dirty(void)                  { return sess.hist && hist_is_dirty(se
 enum map_unit_system session_unit_system(void) { return sess.presets.units; }
 const struct map_preset_cfg *session_presets(void) { return &sess.presets; }
 const struct map_light_preset_cfg *session_light_presets(void) { return &sess.light_presets; }
+const struct io_export_preset_cfg *session_export_presets(void) { return &sess.export_presets; }
 const struct map_prefs_cfg *session_prefs(void) { return &sess.prefs; }
 struct rgba session_highlight_tint(void)  { return sess.prefs.highlight_tint; }
 uint32_t session_gpu_cache_mb(void)       { return sess.prefs.gpu_cache_mb; }
@@ -538,8 +552,12 @@ bool session_upsert_light_preset(const struct map_light_preset_def *def)
     locus_cleanup(map_light_preset_cfg_free) struct map_light_preset_cfg next = {0};
     map_light_preset_cfg_copy(&next, &sess.light_presets);
     if (!map_light_preset_cfg_upsert(&next, def)) return false;
-    if (!session_save_cfg_with(&sess.presets, &sess.default_layers, &sess.prefs, &next))
+    if (!session_save_cfg_with(
+            &sess.presets, &sess.default_layers, &sess.prefs,
+            &next, &sess.export_presets))
+    {
         return false;
+    }
 
     map_light_preset_cfg_free(&sess.light_presets);
     sess.light_presets = next;
@@ -548,15 +566,40 @@ bool session_upsert_light_preset(const struct map_light_preset_def *def)
     return true;
 }
 
+bool session_upsert_export_preset(const struct io_export_preset_def *def)
+{
+    assert(sess.init);
+    if (!def) return false;
+
+    locus_cleanup(io_export_preset_cfg_free) struct io_export_preset_cfg next = {0};
+    io_export_preset_cfg_copy(&next, &sess.export_presets);
+    if (!io_export_preset_cfg_upsert(&next, def)) return false;
+    if (!session_save_cfg_with(
+            &sess.presets, &sess.default_layers, &sess.prefs,
+            &sess.light_presets, &next))
+    {
+        return false;
+    }
+
+    io_export_preset_cfg_free(&sess.export_presets);
+    sess.export_presets = next;
+    next = (struct io_export_preset_cfg) {0};
+    session_emit(session_topic_presets);
+    return true;
+}
+
 bool session_apply_prefs(
         const struct map_preset_cfg *presets, const map_layer_def_arr *default_layers,
-        const struct map_prefs_cfg *prefs, const struct map_light_preset_cfg *light_presets)
+        const struct map_prefs_cfg *prefs, const struct map_light_preset_cfg *light_presets,
+        const struct io_export_preset_cfg *opt_export_presets)
 {
     assert(sess.init);
 
     const struct map_preset_cfg *eff_presets = presets ? presets : &sess.presets;
     const map_layer_def_arr *eff_layers = default_layers ? default_layers : &sess.default_layers;
     const struct map_light_preset_cfg *eff_light = light_presets ? light_presets : &sess.light_presets;
+    const struct io_export_preset_cfg *eff_export =
+        opt_export_presets ? opt_export_presets : &sess.export_presets;
 
     struct map_prefs_cfg next_prefs = prefs ? *prefs : sess.prefs;
     next_prefs.gpu_cache_mb = session_clamp_gpu_mb(next_prefs.gpu_cache_mb);
@@ -566,8 +609,11 @@ bool session_apply_prefs(
     locus_cleanup(map_layer_def_arr_free) map_layer_def_arr norm_layers = {0};
     map_layer_def_arr_copy(&norm_layers, eff_layers);
 
-    if (!session_save_cfg_with(eff_presets, &norm_layers, &next_prefs, eff_light))
+    if (!session_save_cfg_with(
+            eff_presets, &norm_layers, &next_prefs, eff_light, eff_export))
+    {
         return false;
+    }
 
     if (presets) map_preset_cfg_copy(&sess.presets, presets);
     if (default_layers) {
@@ -578,6 +624,8 @@ bool session_apply_prefs(
             map_layer_def_arr_copy(&sess.map->default_layers, &sess.default_layers);
     }
     if (light_presets) map_light_preset_cfg_copy(&sess.light_presets, light_presets);
+    if (opt_export_presets)
+        io_export_preset_cfg_copy(&sess.export_presets, opt_export_presets);
     sess.prefs = next_prefs;
     session_sync_gpu_budget();
 

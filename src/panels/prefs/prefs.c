@@ -105,7 +105,7 @@ static void panels_prefs_apply(struct panels_prefs *pr)
 
     if (!session_apply_prefs(
             &pr->draft.presets, &pr->draft.layers,
-            &pr->draft.prefs, &pr->draft.light_presets))
+            &pr->draft.prefs, &pr->draft.light_presets, nullptr))
     {
         pr->save_err = "Failed to save preferences";
         panels_prefs_validate(pr);
