@@ -18,19 +18,71 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
+## Persist — `io` Module, `.locus` & Dungeondraft I/O, Session Restore & Export
+
+- **`[neon]` Typed S-expr tokens, `src/io/` module, unified `.locus` / `.prefab` codec, `F12` unification & embedded/missing assets (`utils`, `io`, `map`, `assets`, `session`, `chrome`, `panels`, `editor`)**:
+  - Extend [`src/utils/token.h`](../src/utils/token.h) /
+    [`src/utils/config.h`](../src/utils/config.h) with `token_color`
+    (`#RRGGBB[AA]`), `token_bytes` (`%"<base64>"`), and `token_path`
+    (`$"<path>"`) literals + reader/writer helpers (keeping legacy quoted-string
+    read compat for existing `locus.cfg`/`.prefab`).
+  - Create `src/io.{h,c}` + `test/io_test.c`, migrate `.prefab` v2 from
+    `src/map/prefab*.{h,c}` onto a single shared entity S-expr codec with
+    `.locus` v1 save/load (sticky portable `(embedded-assets ...)`), replace
+    `chrome_workspace_debug_dump()`
+    ([`src/chrome/debug_dump.c`](../src/chrome/debug_dump.c)) map/entity dump
+    with `io_locus_save_mem()`, add `assets_db` map-scoped embedded fallback,
+    render amber missing-asset placeholders + collapsible `Scene` missing-asset
+    warnings, and add cross-OS float round-trip + `io_locus_fuzz` /
+    `io_prefab_fuzz` tests.
+- **`[neon]` Desktop file lifecycle, file-dialog map previews, session restore, autosave & script `(load)`/`(save)` (`engine`, `ui`, `editor`, `session`, `chrome`, `locus`)**:
+  - Add `show_preview` + domain-agnostic `ui_file_preview_ops` right-hand
+    thumbnail/metadata preview pane (with built-in `.png`/`.webp`/`.jpg`/`.jpeg`
+    image previews via `utils/image`) and `;`-separated multi-extension filters
+    to [`src/ui/ui_file_dialog.h`](../src/ui/ui_file_dialog.h), render an
+    active-level `<= 384×384` WebP map thumbnail on interactive save via
+    `editor_render_level_tile()`, wire unified `Ctrl+O` (`.locus` +
+    `.dungeondraft_map` with `io_locus_probe()` live previews), `Ctrl+S`,
+    `Ctrl+Shift+S`, dirty `Save`/`Discard`/`Cancel` guard on New/Open/Quit and
+    GLFW window close, Recent Files (last 8) in the `≡` menu, positional CLI
+    file open, `(load)`/`(save)` in
+    [`src/chrome/script.c`](../src/chrome/script.c), `~/.locus/locus.cfg`
+    `(session ...)` workspace restore, and debounced dirty-only
+    `~/.locus/autosave/` crash recovery prompt.
+- **`[neon]` `Export` (`Ctrl+E`) — tiled print images, Export Presets & portable `.locus` (`io`, `session`, `panels`, `editor`, `locus`)**:
+  - Implement offscreen tile-by-tile level rendering callback in `editor`,
+    print-sheet tiling math/white margins/crop marks/corner labels, target
+    file-size cap advisor & JPEG/WebP quality auto-tuner, built-in + user
+    `(export-presets ...)` persisted in `~/.locus/locus.cfg`, unified `Export`
+    (`Ctrl+E`) modal with inline sheet-tile preview & frame-paced progress bar
+    (Print Image + Portable `.locus` modes), and `Preferences -> Export
+    Presets` CRUD tab.
+- **`[neon]` Dungeondraft `.dungeondraft_map` import & export (`io`, `session`, `panels`, `chrome`)**:
+  - Implement `src/io/dd*.c` bidirectional JSON codec (grid/levels, Z-bucketed
+    layer mapping `-400..900` ↔ Locus height-class layers, walls, wall-hosted
+    & freestanding portals, objects + `custom_color`, paths, patterns ↔ Areas,
+    lights/ambient, text, `asset_manifest` / `res://` ↔ `dd:` resolution, and
+    import/export summary warnings), wire into `Ctrl+O` and the `Export`
+    modal's Dungeondraft mode, document current DD limitations & full-parity
+    roadmap in [`README.md`](../README.md), and add synthetic unit +
+    `io_dd_fuzz` tests.
+
+---
+
 ## Brush — Stacked Per-Layer Terrain Brush
 
-- **`[design]` Stacked `R8` terrain masks & GPU compositing (`map/brush`, `engine`)**:
+- **`[design]` Stacked `R8` terrain masks & GPU compositing (`map/brush`, `engine`, `io`)**:
   - Spec per-layer sparse/tiled `R8` alpha masks (`16–32 px/grid-cell`), GPU
     mask texture lifecycle and world-tiled floor shader compositing, dab
     accumulation (Radius, Softness, Strength, Noise Edge, Erase, Smooth),
     coalesced undo tile deltas (self-inverse XOR `dst[i] ^= delta[i]` +
-    zero-run RLE to keep sparse stroke deltas compact in RAM), and lossless
-    WebP encoding.
-- **`[neon]` Terrain-mask shader & painting engine (`engine`, `map/brush`)**:
+    zero-run RLE to keep sparse stroke deltas compact in RAM), and base64
+    lossless WebP `R8` mask persistence in `.locus` (`io`).
+- **`[neon]` Terrain-mask shader & painting engine (`engine`, `map/brush`, `io`)**:
   - Add GLSL 450 masked-floor compositing shader (`make shaders`), GPU mask
-    upload/sub-rect updates, and `src/map/brush.{h,c}` stroke/erase/smooth
-    rasterizer + undo deltas with unit tests.
+    upload/sub-rect updates, `src/map/brush.{h,c}` stroke/erase/smooth
+    rasterizer + undo deltas, and `.locus` base64 lossless WebP mask
+    round-trip in `src/io/` with unit tests.
 - **`[neon]` `Terrain Brush` (`B`) tool (`editor`)**:
   - Implement dual-ring Radius/Hardness cursor, `Wheel`/`Shift+Wheel`/
     `Alt+Wheel` controls, `Alt+Drag` erase, auto-filtered `floor` Assets, and
@@ -39,60 +91,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
     (`test/chrome/captures/brush_stress.cfg`, verified via `make visual`)
     exercising stacked terrain layers, chunk boundaries, extreme
     radius/softness/strength/noise-edge blends, and erase/smooth transitions.
-
----
-
-## Persist — `.locus` Files, Session Restore & Print Export
-
-- **`[design]` `.locus` S-expr schema, portable asset bundling, session restore & export (`map/io`, `chrome`)**:
-  - Spec versioned S-expression `.locus` format (locale-independent exact
-    IEEE-754 floats, base64 lossless WebP `R8` masks, canonical asset URIs +
-    cached `(w, h)` non-destructive missing-pack placeholders, and optional
-    deduplicated `(embedded-assets ...)` payload table for portable maps),
-    unifying map and entity serialization with both the `.prefab` codec in
-    [`src/map/prefab.c`](../src/map/prefab.c) /
-    [`src/map/prefab_read.c`](../src/map/prefab_read.c) /
-    [`src/map/prefab_read_items.c`](../src/map/prefab_read_items.c) and the
-    `F12` debug dump in
-    [`src/chrome/debug_dump.c`](../src/chrome/debug_dump.c) so only one
-    canonical entity serializer/deserializer is maintained, plus
-    `~/.locus/locus.cfg` `(session ...)` form, `~/.locus/autosave/` crash
-    recovery, and multi-sheet print tiling.
-- **`[neon]` Atomic `.locus` save/load, embedded-asset fallback & missing-asset resilience (`map/io`, `chrome`)**:
-  - Implement `src/map/io.{h,c}` using `utils/config` +
-    `file_write_atomic()`, taking over and factoring out the entity S-expr
-    serialization/deserialization already implemented in
-    [`src/map/prefab.c`](../src/map/prefab.c) /
-    [`src/map/prefab_read.c`](../src/map/prefab_read.c) /
-    [`src/map/prefab_read_items.c`](../src/map/prefab_read_items.c) so `.locus`
-    maps and `.prefab` files share one entity codec, loading embedded asset
-    payloads automatically as a map-scoped fallback when local packs are absent,
-    non-destructive missing-pack placeholders + Scene warnings, and cross-OS
-    float round-trip + `map_io_fuzz` tests.
-  - Hijack/replace the map and entity dump in `chrome_workspace_debug_dump()`
-    ([`src/chrome/debug_dump.c`](../src/chrome/debug_dump.c)) with the `map/io`
-    `.locus` serializer (retaining only transient camera/tool-draft/mesh
-    diagnostics on top) so `F12` dumps reuse the single canonical map
-    serialization path.
-- **`[neon]` Exact session restore, autosave & script `(load)` (`chrome`, `locus`)**:
-  - Persist & restore closing workspace and UI state (last map, viewport,
-    active map/tool context and options, panel/drawer layout & geometry, and
-    status toggles) in `~/.locus/locus.cfg` via `config_splice_form()` so
-    reopening resumes with zero setup, add `~/.locus/autosave/` crash recovery
-    prompt, and wire `(load "<path>")` in
-    [`src/chrome/script.c`](../src/chrome/script.c).
-- **`[neon]` `Export` (`Ctrl+E`) — tiled print images & portable `.locus` maps (`map/export`, `chrome`)**:
-  - Implement offscreen `render_target` export for single or batch-all levels
-    (PNG/WebP/JPEG at map or override `GridPPI` and physical cell size `1.0"` /
-    `0.5"` / custom, toggling grid/lighting/non-print layers), optional
-    **target file-size cap** with format/quality/PPI recommendations to fit
-    print-service upload limits, ANSI Engineering (`18×24"`, `24×36"`, `36×48"`)
-    & ISO/US (`A4`–`A1`, `Letter`, `Tabloid`) presets, live sheet-tile preview,
-    overlap margins, and corner crop/alignment marks.
-  - Add **Portable Map (`.locus`)** export mode collecting and deduplicating
-    every asset used in the map (including companion `wall_end` caps and light
-    cookies) into an embedded self-contained `.locus` file for preservation and
-    transfer.
 
 ---
 
