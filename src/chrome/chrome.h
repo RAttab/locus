@@ -110,6 +110,10 @@ struct chrome_view_state
 void chrome_init(struct chrome_opts);
 void chrome_close(void);
 void chrome_register(const struct chrome_view_state *);
+void chrome_set_tile_renderer(io_tile_render_fn fn, void *ctx);
+io_tile_render_fn chrome_tile_renderer(void **out_ctx);
+bool chrome_close_req(void *ctx);
+bool chrome_is_user_cfg(void);
 
 void *chrome_state(enum chrome_view);
 enum chrome_view chrome_slot(enum chrome_slot);

@@ -20,20 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Persist — `io` Module, `.locus` & Dungeondraft I/O, Session Restore & Export
 
-- **`[neon]` Desktop file lifecycle, file-dialog map previews, session restore, autosave & script `(load)`/`(save)` (`engine`, `ui`, `editor`, `session`, `chrome`, `locus`)**:
-  - Add `show_preview` + domain-agnostic `ui_file_preview_ops` right-hand
-    thumbnail/metadata preview pane (with built-in `.png`/`.webp`/`.jpg`/`.jpeg`
-    image previews via `utils/image`) and `;`-separated multi-extension filters
-    to [`src/ui/ui_file_dialog.h`](../src/ui/ui_file_dialog.h), render an
-    active-level `<= 384×384` WebP map thumbnail on interactive save via
-    `editor_render_level_tile()`, wire unified `Ctrl+O` (`.locus` +
-    `.dungeondraft_map` with `io_locus_probe()` live previews), `Ctrl+S`,
-    `Ctrl+Shift+S`, dirty `Save`/`Discard`/`Cancel` guard on New/Open/Quit and
-    GLFW window close, Recent Files (last 8) in the `≡` menu, positional CLI
-    file open, `(load)`/`(save)` in
-    [`src/chrome/script.c`](../src/chrome/script.c), `~/.locus/locus.cfg`
-    `(session ...)` workspace restore, and debounced dirty-only
-    `~/.locus/autosave/` crash recovery prompt.
 - **`[neon]` `Export` (`Ctrl+E`) — tiled print images, Export Presets & portable `.locus` (`io`, `session`, `panels`, `editor`, `locus`)**:
   - Implement offscreen tile-by-tile level rendering callback in `editor`,
     print-sheet tiling math/white margins/crop marks/corner labels, target

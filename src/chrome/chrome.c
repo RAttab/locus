@@ -68,10 +68,12 @@ enum chrome_view chrome_view_parse(struct str s)
 static struct
 {
     bool init;
+    bool user_cfg;
     uint32_t cmd_gen;
     enum chrome_view slots[chrome_slot_len];
     struct chrome_view_state views[chrome_view_len];
     struct ui_panel *cursor_panel;
+    struct { io_tile_render_fn fn; void *ctx; } tile_renderer;
 } chrome = { .init = false };
 
 static void chrome_ui_log_cb(struct str msg, void *)
@@ -145,6 +147,7 @@ void chrome_register(const struct chrome_view_state *spec)
 void chrome_init(struct chrome_opts opts)
 {
     chrome.init = true;
+    chrome.user_cfg = opts.user_cfg;
 
     bool has_assets_dir = !str_empty(opts.assets_dir);
     struct assets_db_opts assets_opts = {
@@ -228,6 +231,29 @@ bool chrome_view_exists(enum chrome_view view)
 struct ui_panel *chrome_cursor_panel(void)
 {
     return chrome.cursor_panel;
+}
+
+void chrome_set_tile_renderer(io_tile_render_fn fn, void *ctx)
+{
+    chrome.tile_renderer.fn = fn;
+    chrome.tile_renderer.ctx = ctx;
+}
+
+io_tile_render_fn chrome_tile_renderer(void **out_ctx)
+{
+    if (out_ctx) *out_ctx = chrome.tile_renderer.ctx;
+    return chrome.tile_renderer.fn;
+}
+
+bool chrome_is_user_cfg(void)
+{
+    return chrome.init && chrome.user_cfg;
+}
+
+bool chrome_close_req(void *)
+{
+    if (!chrome.init) return true;
+    return chrome_file_can_close_now();
 }
 
 struct ui_panel *chrome_drawer_alloc(

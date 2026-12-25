@@ -1412,10 +1412,12 @@ static void chrome_fuzz_check_focus_and_overlays(
     struct rect ax_fd_r = chrome_elem_rect(chrome_view_assets, str_lit("file_dialog"));
     struct rect st_lvl_r = chrome_elem_rect(chrome_view_status, str_lit("level_popover"));
     struct rect st_lay_r = chrome_elem_rect(chrome_view_status, str_lit("layer_popover"));
+    struct rect file_modal_r = chrome_file_modal_rect();
 
     bool any_menu =
         !rect_is_nil(chrome_elem_rect(chrome_view_showcase, str_lit("file_dialog.menu"))) ||
-        !rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("file_dialog.menu")));
+        !rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("file_dialog.menu"))) ||
+        chrome_file_menu_is_open();
     for (enum chrome_view v = 1; !any_menu && v < chrome_view_len; ++v)
         any_menu = !rect_is_nil(chrome_elem_rect(v, str_lit("menu")));
 
@@ -1439,7 +1441,8 @@ static void chrome_fuzz_check_focus_and_overlays(
 
     if (!rect_is_nil(modal_r) || !rect_is_nil(fd_r) || !rect_is_nil(sc_modal_r) ||
         !rect_is_nil(nm_modal_r) || !rect_is_nil(pr_modal_r) ||
-        !rect_is_nil(ax_tags_r) || !rect_is_nil(ax_libs_r) || !rect_is_nil(ax_fd_r)) {
+        !rect_is_nil(ax_tags_r) || !rect_is_nil(ax_libs_r) || !rect_is_nil(ax_fd_r) ||
+        !rect_is_nil(file_modal_r)) {
         expect(ui_overlay_has_modal());
         expect(ui_overlay_active());
     }
@@ -1471,7 +1474,8 @@ static void chrome_fuzz_check_focus_and_overlays(
                        (!rect_is_nil(pr_modal_r) && rect_eq(fp->w.r, pr_modal_r)) ||
                        (!rect_is_nil(ax_tags_r) && rect_eq(fp->w.r, ax_tags_r)) ||
                        (!rect_is_nil(ax_libs_r) && rect_eq(fp->w.r, ax_libs_r)) ||
-                       (!rect_is_nil(ax_fd_r) && rect_eq(fp->w.r, ax_fd_r)));
+                       (!rect_is_nil(ax_fd_r) && rect_eq(fp->w.r, ax_fd_r)) ||
+                       (!rect_is_nil(file_modal_r) && rect_eq(fp->w.r, file_modal_r)));
             }
         }
     }
@@ -1687,6 +1691,9 @@ static void t_chrome_fuzz(void)
     };
 
     locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(16);
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir fuzz_tmp =
+            test_tmp_dir_open("/tmp/locus_chrome_fuzz_XXXXXX");
+    require(fuzz_tmp.ok);
     locus_cleanup(chrome_ws_asset_fixture_close) struct chrome_ws_asset_fixture ff = {0};
 
     require(expect(engine_init_headless((struct engine_headless_opts) {
@@ -1698,6 +1705,7 @@ static void t_chrome_fuzz(void)
         test_stderr_clear();
         ev_inject_reset();
         chrome_init((struct chrome_opts) {0});
+        chrome_file_set_default_dir(make_str_cstr(fuzz_tmp.path));
         panels_register();
         editor_register();
         chrome_reset();

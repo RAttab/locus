@@ -48,11 +48,14 @@ static void t_modals_new_map(void)
     expect(session_set_map_name(str_lit("Old Dirty Map")));
     expect(hist_can_undo(session_hist()));
 
-    // Open New Map via Locus menu -> New.
+    // Open New Map via Locus menu -> New (dirty map triggers Unsaved Changes -> Discard).
     panels_test_click_elem(test_loc_here(), chrome_view_rail, "menu_btn");
     struct rect menu_r = chrome_elem_rect(chrome_view_rail, str_lit("menu"));
     require(expect_gt(menu_r.w, 0));
     modals_click_pos(make_pos(menu_r.x + menu_r.w / 2, menu_r.y + ui_st.menu.pad.h + ui_st.menu.row.h / 2));
+    struct rect disc_r = chrome_file_elem(str_lit("discard"));
+    require(expect_gt(disc_r.w, 0));
+    modals_click_pos(make_pos(disc_r.x + disc_r.w / 2, disc_r.y + disc_r.h / 2));
     require(expect(!rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("modal")))));
 
     struct ui_panel *mp = ui_focus_panel();
@@ -161,6 +164,9 @@ static void t_modals_new_map(void)
     expect_eq(ui_focus_element(), &map_name->w);
     panels_test_press_key('n', ev_mods_ctrl);
     engine_step();
+    struct rect disc_r2 = chrome_file_elem(str_lit("discard"));
+    require(expect_gt(disc_r2.w, 0));
+    modals_click_pos(make_pos(disc_r2.x + disc_r2.w / 2, disc_r2.y + disc_r2.h / 2));
     modals_replace_input(chrome_view_new_map, "new_map_name", "Emerald Citadel");
     panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_create");
     engine_step();
@@ -188,7 +194,7 @@ static void t_modals_prefs(void)
     panels_test_click_elem(test_loc_here(), chrome_view_rail, "menu_btn");
     struct rect menu_r = chrome_elem_rect(chrome_view_rail, str_lit("menu"));
     require(expect_gt(menu_r.w, 0));
-    unit y_prefs = menu_r.y + ui_st.menu.pad.h + 5 * ui_st.menu.row.h + 2 * ui_st.menu.sep.h +
+    unit y_prefs = menu_r.y + ui_st.menu.pad.h + 6 * ui_st.menu.row.h + 2 * ui_st.menu.sep.h +
                    ui_st.menu.row.h / 2;
     modals_click_pos(make_pos(menu_r.x + menu_r.w / 2, y_prefs));
     require(expect(!rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("modal")))));
@@ -411,6 +417,7 @@ static void t_modals_prefs(void)
 
     // Opening New Map seeds from default preset (Campaign VTT), and Save As invalid
     // Return preserves error feedback while Paper change preserves Margin.
+    hist_mark_saved(session_hist());
     panels_test_press_key('n', ev_mods_ctrl);
     engine_step();
     struct ui_panel *nmp = ui_focus_panel();
@@ -496,6 +503,7 @@ static void t_modals_prefs(void)
 static void t_modals_activate_editor_and_focus_restore(void)
 {
     panels_test_begin();
+    hist_mark_saved(session_hist());
     engine_step();
 
     // Focus map_name in Map & Grid drawer and test prefs/new_map focus restoration.
@@ -591,6 +599,7 @@ static void t_modals_activate_editor_and_focus_restore(void)
 static void t_modals_new_map_reset_on_reopen(void)
 {
     panels_test_begin_rect(make_rect(0, 0, 640, 400));
+    hist_mark_saved(session_hist());
     engine_step();
 
     panels_test_press_key('n', ev_mods_ctrl);

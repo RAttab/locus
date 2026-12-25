@@ -380,6 +380,7 @@ extern unsigned int (*glad_glGetError)(void);
 constexpr unsigned int chrome_gl_no_error = 0U;
 
 #include "chrome/workspace_test.c"
+#include "chrome/file_ops_test.c"
 #include "chrome/cmd_cfg_test.c"
 #include "chrome/script_test.c"
 #include "chrome/shortcuts_test.c"
@@ -394,6 +395,7 @@ int main(int argc, char **argv)
 {
     static const struct test_suite suites[] = {
         test_suite(workspace),
+        test_suite(file_ops),
         test_suite(cmd_cfg),
         test_suite(script),
         test_suite(shortcuts),

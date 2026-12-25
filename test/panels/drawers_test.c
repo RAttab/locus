@@ -767,6 +767,7 @@ static void t_drawers_map_regressions(void)
 static void t_drawers_scene_regressions(void)
 {
     panels_test_begin();
+    hist_mark_saved(session_hist());
     engine_step();
 
     panels_test_press_key('y', ev_mods_nil);
@@ -1063,6 +1064,7 @@ static void t_drawers_history_deep_and_menu(void)
 static void t_drawers_scene_new_map_stale_rename(void)
 {
     panels_test_begin();
+    hist_mark_saved(session_hist());
     engine_step();
 
     panels_test_press_key('y', ev_mods_nil);
