@@ -44,6 +44,13 @@ struct reader
 [[nodiscard]] bool reader_str(struct reader *, struct strbuf *out);
 [[nodiscard]] bool reader_str_view(struct reader *, struct strbuf *scratch, struct str *out);
 [[nodiscard]] bool reader_sym_or_str(struct reader *, struct strbuf *scratch, struct str *out);
+[[nodiscard]] bool reader_rgba(struct reader *, struct rgba *out);
+[[nodiscard]] bool reader_rgba_compat(struct reader *, struct rgba *out);
+[[nodiscard]] bool reader_bytes(struct reader *, u8_arr *out);
+[[nodiscard]] bool reader_bytes_compat(struct reader *, u8_arr *out);
+[[nodiscard]] bool reader_path(struct reader *, struct strbuf *out);
+[[nodiscard]] bool reader_path_view(struct reader *, struct strbuf *scratch, struct str *out);
+[[nodiscard]] bool reader_path_compat(struct reader *, struct strbuf *out);
 
 [[nodiscard]] bool reader_expect(struct reader *, const char *key);
 [[nodiscard]] bool reader_expect_str(struct reader *, struct str key);
@@ -89,6 +96,9 @@ void writer_bool(struct writer *, bool);
 void writer_sym(struct writer *, struct str);
 void writer_sym_cstr(struct writer *, const char *key);
 void writer_str(struct writer *, struct str);
+void writer_rgba(struct writer *, struct rgba);
+void writer_bytes(struct writer *, const uint8_t *data, size_t len);
+void writer_path(struct writer *, struct str);
 
 void writer_field_i64(struct writer *, const char *key, int64_t);
 void writer_field_u64(struct writer *, const char *key, uint64_t);
@@ -97,6 +107,9 @@ void writer_field_f64(struct writer *, const char *key, double);
 void writer_field_bool(struct writer *, const char *key, bool);
 void writer_field_sym(struct writer *, const char *key, struct str);
 void writer_field_str(struct writer *, const char *key, struct str);
+void writer_field_rgba(struct writer *, const char *key, struct rgba);
+void writer_field_bytes(struct writer *, const char *key, const uint8_t *data, size_t len);
+void writer_field_path(struct writer *, const char *key, struct str);
 
 
 // -----------------------------------------------------------------------------

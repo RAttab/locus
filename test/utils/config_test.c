@@ -916,11 +916,15 @@ static void t_config_parse_errors_and_latching(void)
 {
     config_check_parse_error_case(
             test_loc_here(), "malformed_char",
-            "(#bad)", "invalid character for symbol: #", config_act_malformed_char);
+            "(!bad)", "invalid character for symbol: !", config_act_malformed_char);
 
     config_check_parse_error_case(
             test_loc_here(), "malformed_top_level",
-            "#bad", "invalid character for symbol: #", config_act_malformed_top_level);
+            "!bad", "invalid character for symbol: !", config_act_malformed_top_level);
+
+    config_check_parse_error_case(
+            test_loc_here(), "malformed_color",
+            "(#bad)", "invalid color literal", config_act_malformed_char);
 
     config_check_parse_error_case(
             test_loc_here(), "unexpected_eof",
@@ -988,7 +992,11 @@ static void t_config_parse_errors_and_latching(void)
 
     config_check_parse_error_case(
             test_loc_here(), "skip_bad_inner",
-            "(x (1 #bad))", "invalid character for symbol: #", config_act_skip_bad_inner);
+            "(x (1 !bad))", "invalid character for symbol: !", config_act_skip_bad_inner);
+
+    config_check_parse_error_case(
+            test_loc_here(), "skip_bad_color",
+            "(x (1 #bad))", "invalid color literal", config_act_skip_bad_inner);
 
     config_check_parse_error_case(
             test_loc_here(), "reader_err_macro",
@@ -1038,6 +1046,16 @@ static void t_config_parse_errors_and_latching(void)
     expect(!reader_str(in, &sb));
     expect(!reader_str_view(in, &sb, &sv));
     expect(!reader_sym_or_str(in, &sb, &sv));
+    struct rgba cv = {0};
+    u8_arr bv_arr = {0};
+    expect(!reader_rgba(in, &cv));
+    expect(!reader_rgba_compat(in, &cv));
+    expect(!reader_bytes(in, &bv_arr));
+    expect(!reader_bytes_compat(in, &bv_arr));
+    expect(!reader_path(in, &sb));
+    expect(!reader_path_view(in, &sb, &sv));
+    expect(!reader_path_compat(in, &sb));
+    arr_free(&bv_arr);
     expect(!reader_expect(in, "42"));
     expect(!reader_table(in, nullptr, 0, &uv));
     expect_eq(in->tok.it, stopped_it);
@@ -1121,7 +1139,7 @@ static void t_config_parse_errors_and_latching(void)
     {
         test_stderr_clear();
         locus_cleanup(config_close) struct config c = {0};
-        struct reader *r = config_read_mem(&c, "lex_try_open", "#bad", 4);
+        struct reader *r = config_read_mem(&c, "lex_try_open", "!bad", 4);
         require_not_null(r);
         expect(!reader_try_open(r));
         expect(!reader_ok(r));
@@ -1129,7 +1147,7 @@ static void t_config_parse_errors_and_latching(void)
     {
         test_stderr_clear();
         locus_cleanup(config_close) struct config c = {0};
-        struct reader *r = config_read_mem(&c, "lex_try_close", "(#bad)", 6);
+        struct reader *r = config_read_mem(&c, "lex_try_close", "(!bad)", 6);
         require_not_null(r);
         expect(reader_open(r));
         expect(!reader_try_close(r));
@@ -1138,7 +1156,7 @@ static void t_config_parse_errors_and_latching(void)
     {
         test_stderr_clear();
         locus_cleanup(config_close) struct config c = {0};
-        struct reader *r = config_read_mem(&c, "lex_peek_eof", "#bad", 4);
+        struct reader *r = config_read_mem(&c, "lex_peek_eof", "!bad", 4);
         require_not_null(r);
         expect(!reader_peek_eof(r));
         expect(!reader_ok(r));
@@ -1351,6 +1369,9 @@ enum config_fuzz_kind : uint8_t
     config_fuzz_sym,
     config_fuzz_str,
     config_fuzz_bool,
+    config_fuzz_rgba,
+    config_fuzz_bytes,
+    config_fuzz_path,
     config_fuzz_group,
 };
 
@@ -1363,10 +1384,13 @@ struct config_fuzz_node
     uint64_t u64;
     double f64;
     bool b;
+    struct rgba rgba;
     char sym[config_fuzz_sym_max + 1];
     size_t sym_len;
     char str[config_fuzz_str_max + 1];
     size_t str_len;
+    uint8_t bytes[32];
+    size_t bytes_len;
     uint16_t first_child;
     uint16_t next_sibling;
 };
@@ -1426,6 +1450,16 @@ static void config_fuzz_check_latched(struct reader *in)
     expect(!reader_str(in, &sb));
     expect(!reader_str_view(in, &sb, &sv));
     expect(!reader_sym_or_str(in, &sb, &sv));
+    struct rgba cv = {0};
+    u8_arr bv_arr = {0};
+    expect(!reader_rgba(in, &cv));
+    expect(!reader_rgba_compat(in, &cv));
+    expect(!reader_bytes(in, &bv_arr));
+    expect(!reader_bytes_compat(in, &bv_arr));
+    expect(!reader_path(in, &sb));
+    expect(!reader_path_view(in, &sb, &sv));
+    expect(!reader_path_compat(in, &sb));
+    arr_free(&bv_arr);
     expect(!reader_expect(in, "k"));
     expect(!reader_expect_str(in, str_lit("k")));
     expect(!reader_table(in, nullptr, 0, &uv));
@@ -1499,6 +1533,33 @@ static void config_fuzz_walk_atom(
         }
         else if (reader_str(in, &s)) {
             expect_eq(strbuf_cstr(&s)[s.len], '\0');
+        }
+        break;
+    }
+    case token_color:
+    {
+        struct rgba c = {0};
+        (void) ((step & 1) ? reader_rgba_compat(in, &c) : reader_rgba(in, &c));
+        break;
+    }
+    case token_bytes:
+    {
+        locus_cleanup(arr_cleanup) u8_arr b = {0};
+        (void) ((step & 1) ? reader_bytes_compat(in, &b) : reader_bytes(in, &b));
+        break;
+    }
+    case token_path:
+    {
+        locus_cleanup(strbuf_free) struct strbuf p = {0};
+        if ((step % 3) == 0) {
+            struct str pv = {0};
+            (void) reader_path_view(in, &p, &pv);
+        }
+        else if ((step % 3) == 1) {
+            (void) reader_path_compat(in, &p);
+        }
+        else {
+            (void) reader_path(in, &p);
         }
         break;
     }
@@ -1577,6 +1638,35 @@ static size_t config_fuzz_gen_sym(struct test_fuzz *fz, char *out, size_t cap)
         out[i] = tail_alpha[test_fuzz_index(fz, sizeof(tail_alpha) - 1)];
     out[len] = '\0';
     return len;
+}
+
+static size_t config_fuzz_gen_path(struct test_fuzz *fz, char *out, size_t cap)
+{
+    static constexpr char esc_chars[] = "\"\\";
+    size_t target = test_fuzz_len(fz, 0, cap - 1);
+    size_t pos = 0;
+
+    while (pos < target) {
+        uint64_t kind = test_fuzz_range(fz, 0, 5);
+        if (kind == 0) {
+            out[pos++] = esc_chars[test_fuzz_index(fz, sizeof(esc_chars) - 1)];
+        }
+        else if (kind == 1) {
+            uint32_t cp = test_fuzz_utf8_cp(fz);
+            if (cp < 0x20 || cp == 0x7F) continue;
+            char enc[4] = {0};
+            size_t n = str_utf8_encode(cp, enc);
+            if (!n || pos + n > target) break;
+            memcpy(out + pos, enc, n);
+            pos += n;
+        }
+        else {
+            out[pos++] = (char) test_fuzz_range(fz, 0x20, 0x7e);
+        }
+    }
+
+    out[pos] = '\0';
+    return pos;
 }
 
 static size_t config_fuzz_gen_str(struct test_fuzz *fz, char *out, size_t cap)
@@ -1660,7 +1750,7 @@ static void config_fuzz_fill_group(
         else {
             node->kind = (large && !test_fuzz_chance(fz, 1, 4))
                 ? (enum config_fuzz_kind) test_fuzz_range(fz, 0, 2)
-                : (enum config_fuzz_kind) test_fuzz_range(fz, 0, 5);
+                : (enum config_fuzz_kind) test_fuzz_range(fz, 0, 8);
             switch (node->kind)
             {
             case config_fuzz_i64:  { node->i64 = test_fuzz_edge_i64(fz); break; }
@@ -1677,6 +1767,26 @@ static void config_fuzz_fill_group(
                 break;
             }
             case config_fuzz_bool: { node->b = test_fuzz_bool(fz); break; }
+            case config_fuzz_rgba:
+            {
+                node->rgba = make_rgba(
+                        (uint8_t) test_fuzz_range(fz, 0, 255),
+                        (uint8_t) test_fuzz_range(fz, 0, 255),
+                        (uint8_t) test_fuzz_range(fz, 0, 255),
+                        (uint8_t) test_fuzz_range(fz, 0, 255));
+                break;
+            }
+            case config_fuzz_bytes:
+            {
+                node->bytes_len = test_fuzz_len(fz, 0, sizeof(node->bytes));
+                test_fuzz_bytes(fz, node->bytes, node->bytes_len);
+                break;
+            }
+            case config_fuzz_path:
+            {
+                node->str_len = config_fuzz_gen_path(fz, node->str, sizeof(node->str));
+                break;
+            }
             default: { break; }
             }
         }
@@ -1719,7 +1829,10 @@ static void config_fuzz_write_node(
     case config_fuzz_f64:  { writer_f64(out, node->f64); break; }
     case config_fuzz_sym:  { writer_sym(out, make_str(node->sym, node->sym_len)); break; }
     case config_fuzz_str:  { writer_str(out, make_str(node->str, node->str_len)); break; }
-    case config_fuzz_bool: { writer_bool(out, node->b); break; }
+    case config_fuzz_bool:  { writer_bool(out, node->b); break; }
+    case config_fuzz_rgba:  { writer_rgba(out, node->rgba); break; }
+    case config_fuzz_bytes: { writer_bytes(out, node->bytes, node->bytes_len); break; }
+    case config_fuzz_path:  { writer_path(out, make_str(node->str, node->str_len)); break; }
     case config_fuzz_group:
     {
         for (uint16_t c = node->first_child; c != config_fuzz_nil; c = nodes[c].next_sibling)
@@ -1805,6 +1918,40 @@ static void config_fuzz_verify_node(
         expect_eq(got, node->b);
         break;
     }
+    case config_fuzz_rgba:
+    {
+        struct rgba got = {0};
+        expect((idx & 1) ? reader_rgba_compat(in, &got) : reader_rgba(in, &got));
+        expect(rgba_eq(got, node->rgba));
+        break;
+    }
+    case config_fuzz_bytes:
+    {
+        locus_cleanup(arr_cleanup) u8_arr got = {0};
+        expect((idx & 1) ? reader_bytes_compat(in, &got) : reader_bytes(in, &got));
+        expect_eq(got.len, node->bytes_len);
+        if (node->bytes_len) expect_mem_eq(got.v, node->bytes, node->bytes_len);
+        break;
+    }
+    case config_fuzz_path:
+    {
+        struct str exp = make_str(node->str, node->str_len);
+        locus_cleanup(strbuf_free) struct strbuf sb = {0};
+        if ((idx % 3) == 0) {
+            expect(reader_path(in, &sb));
+            expect(str_eq(strbuf_str(&sb), exp));
+        }
+        else if ((idx % 3) == 1) {
+            struct str pv = {0};
+            expect(reader_path_view(in, &sb, &pv));
+            expect(str_eq(pv, exp));
+        }
+        else {
+            expect(reader_path_compat(in, &sb));
+            expect(str_eq(strbuf_str(&sb), exp));
+        }
+        break;
+    }
     case config_fuzz_group:
     {
         for (uint16_t c = node->first_child; c != config_fuzz_nil; c = nodes[c].next_sibling) {
@@ -1867,6 +2014,36 @@ static void config_fuzz_format_node(
         break;
     }
     case config_fuzz_bool: { strbuf_append_cstr(sb, node->b ? " true" : " false"); break; }
+    case config_fuzz_rgba:
+    {
+        locus_cleanup(strbuf_free) struct strbuf hex = {0};
+        rgba_fmt_hex(node->rgba, &hex);
+        strbuf_push(sb, ' ');
+        strbuf_append(sb, strbuf_str(&hex));
+        break;
+    }
+    case config_fuzz_bytes:
+    {
+        strbuf_append_cstr(sb, " %\"");
+        if (node->bytes_len) {
+            locus_cleanup(strbuf_free) struct strbuf b64 = {0};
+            b64_encode(node->bytes, node->bytes_len, &b64);
+            strbuf_append(sb, strbuf_str(&b64));
+        }
+        strbuf_push(sb, '"');
+        break;
+    }
+    case config_fuzz_path:
+    {
+        strbuf_append_cstr(sb, " $\"");
+        for (size_t i = 0; i < node->str_len; ++i) {
+            if (node->str[i] == '"' || node->str[i] == '\\')
+                strbuf_push(sb, '\\');
+            strbuf_push(sb, node->str[i]);
+        }
+        strbuf_push(sb, '"');
+        break;
+    }
     case config_fuzz_group:
     {
         for (uint16_t c = node->first_child; c != config_fuzz_nil; c = nodes[c].next_sibling) {
@@ -1932,6 +2109,27 @@ static bool config_fuzz_copy_form(struct reader *in, struct writer *out)
             locus_cleanup(strbuf_free) struct strbuf s = {0};
             if (!reader_str(in, &s)) return false;
             writer_str(out, strbuf_str(&s));
+            break;
+        }
+        case token_color:
+        {
+            struct rgba c = {0};
+            if (!reader_rgba(in, &c)) return false;
+            writer_rgba(out, c);
+            break;
+        }
+        case token_bytes:
+        {
+            locus_cleanup(arr_cleanup) u8_arr b = {0};
+            if (!reader_bytes(in, &b)) return false;
+            writer_bytes(out, b.v, b.len);
+            break;
+        }
+        case token_path:
+        {
+            locus_cleanup(strbuf_free) struct strbuf p = {0};
+            if (!reader_path(in, &p)) return false;
+            writer_path(out, strbuf_str(&p));
             break;
         }
         default: { return false; }
@@ -2435,6 +2633,235 @@ static void t_config_splice_form(void)
     expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
 }
 
+static void t_config_typed_literals(void)
+{
+    // 1. Writer -> reader round-trip for color, bytes, and path (including empty & escaped).
+    static constexpr uint8_t bin_sample[] = { 0x00, 0x01, 0x7F, 0x80, 0xFE, 0xFF, 'A' };
+    const struct rgba c_opaque = make_rgba(0x38, 0xBD, 0xF8, 0xFF);
+    const struct rgba c_alpha = make_rgba(0x12, 0x34, 0x56, 0x78);
+    const struct str p_plain = str_lit("assets/tiles/stone (1).png");
+    const struct str p_esc = str_lit("C:\\packs\\\"hero\"\\tile.png");
+
+    locus_cleanup(strbuf_free) struct strbuf out_buf = {0};
+    {
+        locus_cleanup(config_close) struct config wcfg = {0};
+        struct writer *out = config_write_mem(&wcfg, &out_buf);
+        require_not_null(out);
+
+        writer_open_form(out, "typed");
+        writer_field_rgba(out, "c1", c_opaque);
+        writer_field_rgba(out, "c2", c_alpha);
+        writer_field_bytes(out, "b_empty", nullptr, 0);
+        writer_field_bytes(out, "b_data", bin_sample, sizeof(bin_sample));
+        writer_field_path(out, "p_empty", str_nil());
+        writer_field_path(out, "p_plain", p_plain);
+        writer_field_path(out, "p_esc", p_esc);
+        writer_close(out);
+        expect(config_commit(&wcfg));
+    }
+
+    expect_not_null(strstr(strbuf_cstr(&out_buf), "(c1 #38BDF8FF)"));
+    expect_not_null(strstr(strbuf_cstr(&out_buf), "(c2 #12345678)"));
+    expect_not_null(strstr(strbuf_cstr(&out_buf), "(b_empty %\"\")"));
+    expect_not_null(strstr(strbuf_cstr(&out_buf), "(b_data %\"AAF/gP7/QQ==\")"));
+    expect_not_null(strstr(strbuf_cstr(&out_buf), "(p_empty $\"\")"));
+    expect_not_null(strstr(strbuf_cstr(&out_buf), "(p_plain $\"assets/tiles/stone (1).png\")"));
+    expect_not_null(strstr(strbuf_cstr(&out_buf), "(p_esc $\"C:\\\\packs\\\\\\\"hero\\\"\\\\tile.png\")"));
+
+    {
+        locus_cleanup(config_close) struct config rcfg = {0};
+        struct reader *in = config_read_mem(
+                &rcfg, "typed", strbuf_cstr(&out_buf), out_buf.len);
+        require_not_null(in);
+
+        struct rgba got_c = {0};
+        locus_cleanup(arr_cleanup) u8_arr got_b = {0};
+        locus_cleanup(strbuf_free) struct strbuf got_p = {0};
+        locus_cleanup(strbuf_free) struct strbuf scratch = {0};
+        struct str pv = {0};
+
+        expect(reader_open(in) && reader_expect(in, "typed"));
+        expect(reader_open(in) && reader_expect(in, "c1") &&
+               reader_rgba(in, &got_c) && reader_close(in));
+        expect(rgba_eq(got_c, c_opaque));
+
+        expect(reader_open(in) && reader_expect(in, "c2") &&
+               reader_rgba_compat(in, &got_c) && reader_close(in));
+        expect(rgba_eq(got_c, c_alpha));
+
+        arr_push(&got_b, 0xAA);
+        expect(reader_open(in) && reader_expect(in, "b_empty") &&
+               reader_bytes(in, &got_b) && reader_close(in));
+        expect_eq(got_b.len, 0U);
+
+        expect(reader_open(in) && reader_expect(in, "b_data") &&
+               reader_bytes(in, &got_b) && reader_close(in));
+        expect_eq(got_b.len, sizeof(bin_sample));
+        expect_mem_eq(got_b.v, bin_sample, sizeof(bin_sample));
+
+        strbuf_set_cstr(&got_p, "stale");
+        expect(reader_open(in) && reader_expect(in, "p_empty") &&
+               reader_path(in, &got_p) && reader_close(in));
+        expect_eq(got_p.len, 0U);
+
+        expect(reader_open(in) && reader_expect(in, "p_plain") &&
+               reader_path_view(in, &scratch, &pv) && reader_close(in));
+        expect(str_eq(pv, p_plain));
+        expect(pv.str >= out_buf.str && pv.str < out_buf.str + out_buf.len);
+
+        expect(reader_open(in) && reader_expect(in, "p_esc") &&
+               reader_path_view(in, &scratch, &pv) && reader_close(in));
+        expect(str_eq(pv, p_esc));
+
+        expect(reader_close(in));
+        expect(reader_peek_eof(in));
+        expect(reader_ok(in));
+    }
+
+    // 2. Compat readers (new literals + legacy token_string) and multi-line bytes.
+    static constexpr char compat_src[] =
+            "(compat\n"
+            "  #112233 \"#445566\" \"778899aa\"\n"
+            "  %\"Zm9v\n YmFy\" \"YmF6\" \"Zm9v\\nYmFy\"\n"
+            "  $\"a/b\" \"c/d\" \"e\\\\\\\"f\")";
+    {
+        locus_cleanup(config_close) struct config cfg = {0};
+        struct reader *in = config_read_mem(&cfg, "compat", compat_src, sizeof(compat_src) - 1);
+        require_not_null(in);
+
+        struct rgba c = {0};
+        locus_cleanup(arr_cleanup) u8_arr b = {0};
+        locus_cleanup(strbuf_free) struct strbuf p = {0};
+
+        expect(reader_open(in) && reader_expect(in, "compat"));
+        expect(reader_rgba_compat(in, &c));
+        expect(rgba_eq(c, make_rgba(0x11, 0x22, 0x33, 0xFF)));
+        expect(reader_rgba_compat(in, &c));
+        expect(rgba_eq(c, make_rgba(0x44, 0x55, 0x66, 0xFF)));
+        expect(reader_rgba_compat(in, &c));
+        expect(rgba_eq(c, make_rgba(0x77, 0x88, 0x99, 0xAA)));
+
+        expect(reader_bytes_compat(in, &b));
+        expect_eq(b.len, 6U);
+        expect_mem_eq(b.v, "foobar", 6);
+        expect(reader_bytes_compat(in, &b));
+        expect_eq(b.len, 3U);
+        expect_mem_eq(b.v, "baz", 3);
+        expect(reader_bytes_compat(in, &b));
+        expect_eq(b.len, 6U);
+        expect_mem_eq(b.v, "foobar", 6);
+
+        expect(reader_path_compat(in, &p));
+        expect_str_eq(strbuf_cstr(&p), "a/b");
+        expect(reader_path_compat(in, &p));
+        expect_str_eq(strbuf_cstr(&p), "c/d");
+        expect(reader_path_compat(in, &p));
+        expect_str_eq(strbuf_cstr(&p), "e\\\"f");
+
+        expect(reader_close(in));
+        expect(reader_peek_eof(in));
+        expect(reader_ok(in));
+    }
+
+    // 3. reader_skip & config_splice_form_mem with typed literals.
+    static constexpr char splice_src[] =
+            "; keep\n"
+            "(colors #11223344 %\"Zm9v\nYmFy\" $\"dir)1/a\")\n"
+            "(keep $\"x/y\" #AABBCC)\n";
+    {
+        locus_cleanup(config_close) struct config cfg = {0};
+        struct reader *in = config_read_mem(&cfg, "skip_typed", splice_src, sizeof(splice_src) - 1);
+        require_not_null(in);
+        expect(reader_skip(in));
+        expect(reader_open(in) && reader_expect(in, "keep"));
+        locus_cleanup(strbuf_free) struct strbuf p = {0};
+        struct rgba c = {0};
+        expect(reader_path(in, &p) && reader_rgba(in, &c) && reader_close(in));
+        expect_str_eq(strbuf_cstr(&p), "x/y");
+        expect(rgba_eq(c, make_rgba(0xAA, 0xBB, 0xCC, 0xFF)));
+        expect(reader_peek_eof(in));
+        expect(reader_ok(in));
+    }
+    expect(config_splice_form_mem(
+            str_lit("splice_typed"), make_str(splice_src, sizeof(splice_src) - 1),
+            str_lit("colors"), str_lit("(colors #000000FF)"), &out_buf));
+    expect_str_eq(strbuf_cstr(&out_buf),
+            "; keep\n"
+            "(colors #000000FF)\n"
+            "(keep $\"x/y\" #AABBCC)\n");
+
+    // 4. Error cases: type mismatches, bad base64 padding, bad compat strings/paths.
+    static const struct {
+        const char *label;
+        const char *src;
+        uint8_t kind;
+    } bad_cases[] = {
+        { "rgba_rejects_str",    "\"#112233\"",   0 },
+        { "rgba_compat_bad_str", "\"#12345\"",    1 },
+        { "rgba_compat_esc",     "\"#1122\\n\"",  1 },
+        { "rgba_compat_num",     "42",            1 },
+        { "bytes_rejects_str",   "\"Zm9v\"",      2 },
+        { "bytes_bad_len",       "%\"abc\"",      2 },
+        { "bytes_bad_pad",       "%\"AA=a\"",     2 },
+        { "bytes_nonzero_pad",   "%\"AB==\"",     2 },
+        { "bytes_compat_bad",    "\"!!!\"",       3 },
+        { "bytes_compat_num",    "42",            3 },
+        { "path_rejects_str",    "\"a/b\"",       4 },
+        { "path_view_str",       "\"a/b\"",       5 },
+        { "path_compat_nl",      "\"a\\nb\"",     6 },
+        { "path_compat_tab",     "\"a\\tb\"",     6 },
+        { "path_compat_cr",      "\"a\\rb\"",     6 },
+        { "path_compat_num",     "42",            6 },
+    };
+
+    for (size_t i = 0; i < array_len(bad_cases); ++i) {
+        test_scope("bad_typed[%s]", bad_cases[i].label) {
+            test_stderr_clear();
+            locus_cleanup(config_close) struct config cfg = {0};
+            struct reader *in = config_read_mem(
+                    &cfg, "bad_typed", bad_cases[i].src, strlen(bad_cases[i].src));
+            require_not_null(in);
+
+            struct rgba c = {0};
+            locus_cleanup(arr_cleanup) u8_arr b = {0};
+            arr_push(&b, 1);
+            locus_cleanup(strbuf_free) struct strbuf p = {0};
+            strbuf_set_cstr(&p, "stale");
+            struct str sv = {0};
+
+            switch (bad_cases[i].kind)
+            {
+            case 0: { expect(!reader_rgba(in, &c)); break; }
+            case 1: { expect(!reader_rgba_compat(in, &c)); break; }
+            case 2: { expect(!reader_bytes(in, &b)); expect_eq(b.len, 0U); break; }
+            case 3: { expect(!reader_bytes_compat(in, &b)); expect_eq(b.len, 0U); break; }
+            case 4: { expect(!reader_path(in, &p)); expect_eq(p.len, 0U); break; }
+            case 5: { expect(!reader_path_view(in, &p, &sv)); break; }
+            case 6: { expect(!reader_path_compat(in, &p)); expect_eq(p.len, 0U); break; }
+            default: { assert(false); }
+            }
+
+            expect(!reader_ok(in));
+            char err_buf[256] = {0};
+            expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+        }
+    }
+
+    // Embedded NUL in legacy token_string must also be rejected by reader_path_compat.
+    {
+        test_stderr_clear();
+        static constexpr char nul_str[] = "\"a\0b\"";
+        locus_cleanup(config_close) struct config cfg = {0};
+        struct reader *in = config_read_mem(&cfg, "nul_path", nul_str, sizeof(nul_str) - 1);
+        require_not_null(in);
+        locus_cleanup(strbuf_free) struct strbuf p = {0};
+        strbuf_set_cstr(&p, "stale");
+        expect(!reader_path_compat(in, &p));
+        expect_eq(p.len, 0U);
+        expect(!reader_ok(in));
+    }
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -2455,5 +2882,6 @@ static const struct test_case config_tests[] = {
     test_case(config_read_mem_ops),
     test_case(config_str_and_f64),
     test_case(config_splice_form),
+    test_case(config_typed_literals),
     test_fuzz_case(config_fuzz),
 };

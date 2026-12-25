@@ -150,11 +150,7 @@ static bool assets_prefab_read_thumb_mem(
             ver = (uint32_t) v;
         }
         else if (str_eq(key, str_lit("thumb"))) {
-            locus_cleanup(strbuf_free) struct strbuf b64 = {0};
-            if (!reader_str(in, &b64) || !reader_close(in)) return false;
-            arr_clear(&webp);
-            if (!strbuf_empty(&b64) && !b64_decode(strbuf_str(&b64), &webp))
-                return false;
+            if (!reader_bytes_compat(in, &webp) || !reader_close(in)) return false;
         }
         else if (str_eq(key, str_lit("name")) || str_eq(key, str_lit("tags")) ||
                  str_eq(key, str_lit("dim")) || str_eq(key, str_lit("items")))

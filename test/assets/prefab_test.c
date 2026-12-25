@@ -364,11 +364,17 @@ static void t_prefab_rescan_same_size_recreate_and_corrupt(void)
             " (thumb \"%.*s\") (thumb \"\"))",
             str_fmt(strbuf_str(&b64_red)));
 
+    locus_cleanup(strbuf_free) struct strbuf typed_thumb = {0};
+    strbuf_fmt(&typed_thumb,
+            "(prefab (version 1) (name \"Typed\") (dim 1.0 1.0) (thumb %%\"%.*s\"))",
+            str_fmt(strbuf_str(&b64_red)));
+
     static const char nul_name[] = "(prefab (version 1) (name \"Bad\0Name\") (dim 1.0 1.0))";
     static const char nul_tag[] =
         "(prefab (version 1) (name \"NulTag\") (tags \"ok\" \"ba\0d\") (dim 1.0 1.0))";
 
     struct { const char *file; const char *data; size_t len; } cases[] = {
+        { "typed_thumb.prefab", strbuf_cstr(&typed_thumb), typed_thumb.len },
         { "bad_b64.prefab", "(prefab (version 1) (name \"BadB64\") (dim 1.0 1.0) (thumb \"!!!bad!!!\"))", 0 },
         { "dbl_thumb.prefab", strbuf_cstr(&dbl_thumb), dbl_thumb.len },
         { "neg_dim.prefab", "(prefab (version 1) (name \"Neg\") (dim -1.0 2.0))", 0 },
@@ -405,6 +411,13 @@ static void t_prefab_rescan_same_size_recreate_and_corrupt(void)
     expect(assets_db_has_tag(db, id_nultag, str_lit("ok")));
     struct str tag_out[4] = {0};
     expect_eq(assets_db_asset_tags(db, id_nultag, tag_out, 4, nullptr), 1U);
+
+    image_free(&thumb);
+    require(assets_db_decode_thumb_sync(db, assets_uri_id(str_lit("prefab:typed_thumb")), &thumb));
+    expect_eq(thumb.w, 32U);
+    expect_eq(thumb.h, 32U);
+    expect_gt(thumb.px[0].r, 180U);
+    expect_lt(thumb.px[0].g, 80U);
 
     image_free(&thumb);
     expect(!assets_db_decode_thumb_sync(db, assets_uri_id(str_lit("prefab:bad_b64")), &thumb));
