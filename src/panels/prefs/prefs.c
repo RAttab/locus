@@ -290,7 +290,7 @@ static void panels_prefs_init(struct chrome_view_state *state)
                     .full = ui_button(.text = "1.0x", .toggle = true, .id = "light_scale_1"),
                     .half = ui_button(.text = "0.5x", .toggle = true, .id = "light_scale_half"),
                 },
-                .hi_tint   = ui_color(.value = map_default_highlight_tint, .alpha = true, .show_hex = true, .id = "hi_tint"),
+                .hi_tint   = ui_color(.value = map_default_highlight_tint, .alpha = true, .show_hex = true, .palette = ui_color_palette_generic, .id = "hi_tint"),
                 .gpu_cache = ui_slider(
                         .value = (double) map_prefs_gpu_cache_def_mb,
                         .min = (double) map_prefs_gpu_cache_min_mb,
@@ -330,31 +330,48 @@ static void panels_prefs_init(struct chrome_view_state *state)
                 .amb = {
                     .out = {
                         .on        = ui_checkbox(.text = "On", .id = "light_out_on"),
-                        .color     = ui_color(.alpha = false, .show_hex = true, .id = "light_out_color"),
+                        .color     = ui_color(.alpha = false, .show_hex = true, .palette = ui_color_palette_light, .id = "light_out_color"),
                         .intensity = ui_slider(.min = 0.0, .max = (double) map_light_max_intensity, .step = 0.05, .precision = 2, .id = "light_out_intensity"),
                     },
                     .in = {
                         .on        = ui_checkbox(.text = "On", .id = "light_in_on"),
-                        .color     = ui_color(.alpha = false, .show_hex = true, .id = "light_in_color"),
+                        .color     = ui_color(.alpha = false, .show_hex = true, .palette = ui_color_palette_light, .id = "light_in_color"),
                         .intensity = ui_slider(.min = 0.0, .max = (double) map_light_max_intensity, .step = 0.05, .precision = 2, .id = "light_in_intensity"),
                     },
                 },
                 .sun = {
                     .on        = ui_checkbox(.text = "On", .id = "light_sun_on"),
-                    .color     = ui_color(.alpha = false, .show_hex = true, .id = "light_sun_color"),
+                    .color     = ui_color(.alpha = false, .show_hex = true, .palette = ui_color_palette_light, .id = "light_sun_color"),
                     .intensity = ui_slider(.min = 0.0, .max = (double) map_light_max_intensity, .step = 0.05, .precision = 2, .id = "light_sun_intensity"),
+                    .indoor    = ui_slider(.value = 0.75, .min = 0.0, .max = 1.0, .step = 0.05, .precision = 2, .id = "light_sun_indoor"),
                     .azimuth   = ui_slider(.min = 0.0, .max = 360.0, .step = 1.0, .precision = 0, .unit = "\xc2\xb0", .id = "light_sun_azimuth"),
                     .elevation = ui_slider(.min = 5.0, .max = 89.0, .step = 1.0, .precision = 0, .unit = "\xc2\xb0", .id = "light_sun_elevation"),
-                    .softness  = ui_slider(.min = 0.0, .max = 25.0, .step = 0.5, .precision = 1, .unit = "\xc2\xb0", .id = "light_sun_softness"),
+                    .softness  = ui_slider(.min = 0.0, .max = 45.0, .step = 0.5, .precision = 1, .unit = "\xc2\xb0", .id = "light_sun_softness", .tooltip = "Angular size of the sun/moon (0\xc2\xb0 = crisp shadows, larger = softer outdoor shadows)"),
                 },
                 .shadows = {
                     .hard_walls  = ui_checkbox(.text = "Hard Walls", .id = "light_hard_walls"),
                     .obj_shadows = ui_checkbox(.text = "Object Shadows", .id = "light_obj_shadows"),
+                    .smooth_objs = ui_checkbox(.text = "Smooth", .id = "light_smooth_objs"),
+                    .soft_objs   = ui_checkbox(.text = "Soft Penumbra", .id = "light_soft_objs"),
+                    .denoise     = ui_checkbox(.text = "Denoise", .id = "light_denoise"),
                 },
                 .ao = {
                     .on       = ui_checkbox(.text = "On", .id = "light_ao_on"),
-                    .radius   = ui_slider(.min = 0.0, .max = 4.0, .step = 0.05, .precision = 2, .id = "light_ao_radius"),
+                    .radius   = ui_slider(.min = 0.0, .max = 4.0, .step = 0.05, .precision = 2, .unit = "g", .id = "light_ao_radius"),
                     .strength = ui_slider(.min = 0.0, .max = 1.0, .step = 0.05, .precision = 2, .id = "light_ao_strength"),
+                },
+                .grade = {
+                    .exposure = ui_slider(.value = 1.0, .min = (double) map_light_min_exposure, .max = (double) map_light_max_exposure, .step = 0.05, .precision = 2, .id = "light_exposure"),
+                    .knee     = ui_slider(.value = 0.8, .min = (double) map_light_min_knee, .max = 1.0, .step = 0.05, .precision = 2, .id = "light_knee"),
+                    .shadow   = {
+                        .desat = ui_slider(.value = 0.0, .min = 0.0, .max = 1.0, .step = 0.05, .precision = 2, .id = "light_shadow_desat"),
+                        .floor = ui_slider(.value = 0.0, .min = 0.0, .max = (double) map_light_max_shadow_floor, .step = 0.01, .precision = 2, .id = "light_shadow_floor"),
+                    },
+                    .bands    = {
+                        .count = ui_dropdown(.items = panels_prefs_band_items, .len = array_len(panels_prefs_band_items), .selected = 1U, .id = "light_style_bands"),
+                        .scope = ui_dropdown(.items = panels_prefs_band_scope_items, .len = array_len(panels_prefs_band_scope_items), .selected = 1U, .id = "light_band_scope"),
+                        .soft  = ui_slider(.value = (double) map_light_default_band_soft, .min = 0.0, .max = 1.0, .step = 0.05, .precision = 2, .id = "light_band_soft"),
+                    },
                 },
             },
             .error  = ui_label(.str = ui_str_buf_new(64), .variant = ui_label_error, .id = "error"),

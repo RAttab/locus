@@ -145,6 +145,46 @@ enum asset_kind session_assets_default_kind(void)
     return sess.assets.default_kind;
 }
 
+uint32_t session_asset_kind_mask(enum asset_kind slot_kind)
+{
+    if (slot_kind == asset_kind_portal)
+        return asset_kind_bit(asset_kind_portal) | asset_kind_bit(asset_kind_object);
+    return asset_kind_bit(slot_kind);
+}
+
+uint32_t session_assets_allowed_kinds(void)
+{
+    if (sess.assets.pick.kind != session_pick_nil) {
+        switch (sess.assets.pick.kind)
+        {
+        case session_pick_level_bg:        { return asset_kind_bit(asset_kind_floor); }
+        case session_pick_scatter_palette:
+        case session_pick_stamp_set:       { return asset_kind_bit(asset_kind_object); }
+        case session_pick_area_op:         { return asset_kind_bit(sess.assets.pick.ent_kind); }
+        case session_pick_entity:          { return session_asset_kind_mask(sess.assets.pick.ent_kind); }
+        default:                           { return 0U; }
+        }
+    }
+
+    switch (sess.assets.ctx)
+    {
+    case session_assets_ctx_nil:      { return 0U; }
+    case session_assets_ctx_object: {
+        return asset_kind_bit(asset_kind_object) | asset_kind_bit(asset_kind_prefab);
+    }
+    case session_assets_ctx_portal: {
+        return session_asset_kind_mask(asset_kind_portal);
+    }
+    case session_assets_ctx_brush:
+    case session_assets_ctx_area:
+    case session_assets_ctx_level_bg: { return asset_kind_bit(asset_kind_floor); }
+    case session_assets_ctx_path:     { return asset_kind_bit(asset_kind_path); }
+    case session_assets_ctx_wall:     { return asset_kind_bit(asset_kind_wall); }
+    case session_assets_ctx_light:    { return asset_kind_bit(asset_kind_light); }
+    default:                          { return session_asset_kind_mask(sess.assets.default_kind); }
+    }
+}
+
 asset_id session_selected_asset(void)
 {
     return sess.assets.selected;

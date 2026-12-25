@@ -409,8 +409,14 @@ static void editor_style_init_light(struct editor_style *s)
             },
         },
         .gizmo = {
-            .radius = { .color = rgba_alpha(ui_st.status.warn, editor_alpha_mid), .width = editor_stroke_thin },
-            .core   = { .color = rgba_alpha(ui_st.accent.fg, editor_alpha_dim),   .width = editor_stroke_hairline },
+            .radius = {
+                .stroke = { .color = rgba_alpha(ui_st.status.warn, editor_alpha_mid), .width = editor_stroke_thin },
+                .dash = { .len = 10.0f, .gap = 10.0f },
+            },
+            .core = {
+                .stroke = { .color = rgba_alpha(ui_st.accent.fg, editor_alpha_dim), .width = editor_stroke_hairline },
+                .dash = { .len = 8.0f, .gap = 8.0f },
+            },
             .cone = {
                 .fill = rgba_alpha(ui_st.status.warn, editor_wash_subtle),
                 .outline = { .color = rgba_alpha(ui_st.status.warn, editor_alpha_mid), .width = editor_stroke_thin },

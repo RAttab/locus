@@ -13,7 +13,8 @@
 struct assets_query_opts
 {
     struct str text;         // Supports multi-token, #tag, @pack, -exclude
-    enum asset_kind kind;    // asset_kind_nil -> all
+    enum asset_kind kind;    // asset_kind_nil -> all (within kind_mask if non-zero)
+    uint32_t kind_mask;      // 0 -> unrestricted; else bitmask of asset_kind_bit()
     struct str pack_id;      // str_nil() -> all packs/roots
     const struct str *packs; // Optional multi-pack union (OR) filter (unioned with `pack_id` if both set)
     size_t packs_len;

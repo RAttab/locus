@@ -36,11 +36,11 @@ struct light_gizmo_state
 };
 
 static struct light_gizmo_state light_gizmo = {0};
-static uint32_t light_gizmo_coal_seq = 1000;
+static uint32_t light_gizmo_coal_seq = 0;
 
 static uint64_t light_gizmo_next_ckey(void)
 {
-    return hist_ckey(session_ckey_ns_light, light_gizmo_coal_seq++);
+    return light_ckey_gizmo_base + (uint64_t) light_gizmo_coal_seq++;
 }
 
 static const struct map_light *light_gizmo_single_selected(const struct map *m)
@@ -88,11 +88,6 @@ static bool light_gizmo_show_core(const struct map_light *l, double ppc)
     return l->radius.core > 0.05f && (double) l->radius.core * ppc >= 8.0;
 }
 
-static struct pt light_gizmo_polar(struct pt origin, double r, double angle)
-{
-    return make_pt(origin.x + r * cos(angle), origin.y + r * sin(angle));
-}
-
 static bool light_gizmo_hit_px(struct pos a, struct pos b, double rad)
 {
     double dx = (double) a.x - (double) b.x;
@@ -122,26 +117,26 @@ static enum light_gizmo_part light_gizmo_hit_test(
     }
 
     if (l->kind == map_light_cone) {
-        struct pt aim_w = light_gizmo_polar(l->pos, l->radius.outer, l->angle);
+        struct pt aim_w = pt_polar(l->pos, l->radius.outer, l->angle);
         if (light_gizmo_hit_px(mp, editor_world_to_screen(aim_w), light_gizmo_hit_r))
             return light_gizmo_aim;
 
-        struct pt sp_p = light_gizmo_polar(l->pos, l->radius.outer, l->angle + l->cone.spread);
+        struct pt sp_p = pt_polar(l->pos, l->radius.outer, l->angle + l->cone.spread);
         if (light_gizmo_hit_px(mp, editor_world_to_screen(sp_p), light_gizmo_hit_r))
             return light_gizmo_spread_pos;
 
-        struct pt sp_n = light_gizmo_polar(l->pos, l->radius.outer, l->angle - l->cone.spread);
+        struct pt sp_n = pt_polar(l->pos, l->radius.outer, l->angle - l->cone.spread);
         if (light_gizmo_hit_px(mp, editor_world_to_screen(sp_n), light_gizmo_hit_r))
             return light_gizmo_spread_neg;
     }
     else {
-        struct pt rad_w = light_gizmo_polar(l->pos, l->radius.outer, l->angle);
+        struct pt rad_w = pt_polar(l->pos, l->radius.outer, l->angle);
         if (light_gizmo_hit_px(mp, editor_world_to_screen(rad_w), light_gizmo_hit_r))
             return light_gizmo_radius;
     }
 
     if (light_gizmo_show_core(l, ppc)) {
-        struct pt core_w = light_gizmo_polar(l->pos, l->radius.core, l->angle + M_PI);
+        struct pt core_w = pt_polar(l->pos, l->radius.core, l->angle + M_PI);
         if (light_gizmo_hit_px(mp, editor_world_to_screen(core_w), light_gizmo_hit_r))
             return light_gizmo_core;
     }
@@ -232,27 +227,16 @@ static void light_gizmo_step_drag(
         light_gizmo_apply_prop(gz, &next, str_lit("Adjust Light Height"));
     }
     else if (gz->drag_part == light_gizmo_aim || gz->drag_part == light_gizmo_radius) {
-        struct pt d = pt_sub(wp, cur->pos);
-        double dist = hypot(d.x, d.y);
-        next.radius.outer = (float) locus_bound(
-                dist, (double) map_light_min_radius, (double) map_light_max_radius);
-        light_clamp_core(&next);
-        if (gz->drag_part == light_gizmo_aim && dist > 1e-6) {
-            double ang = atan2(d.y, d.x);
-            if (ang < 0.0) ang += 2.0 * M_PI;
-            next.angle = (float) ang;
-        }
+        bool aim = (gz->drag_part == light_gizmo_aim);
+        light_apply_outer_and_aim(&next, pt_sub(wp, cur->pos), aim);
         light_gizmo_apply_prop(
                 gz, &next,
-                gz->drag_part == light_gizmo_aim
-                    ? str_lit("Aim Cone Light") : str_lit("Resize Light Radius"));
+                aim ? str_lit("Aim Cone Light") : str_lit("Resize Light Radius"));
     }
     else if (gz->drag_part == light_gizmo_spread_pos || gz->drag_part == light_gizmo_spread_neg) {
         struct pt d = pt_sub(wp, cur->pos);
         if (hypot(d.x, d.y) > 1e-6) {
-            double diff = atan2(d.y, d.x) - (double) cur->angle;
-            while (diff > M_PI) diff -= 2.0 * M_PI;
-            while (diff < -M_PI) diff += 2.0 * M_PI;
+            double diff = remainder(atan2(d.y, d.x) - (double) cur->angle, 2.0 * M_PI);
             next.cone.spread = (float) locus_bound(
                     fabs(diff), light_gizmo_min_cone, light_gizmo_max_cone);
             if (next.cone.soft > next.cone.spread)
@@ -329,23 +313,14 @@ bool editor_light_gizmo_event(struct rect area)
 }
 
 static void light_gizmo_draw_dashed_ring(
-        render_layer base, struct pt center, double radius,
-        double px_per_seg, double min_segs, double max_segs,
-        struct editor_stroke_style st, double ppc)
+        render_layer base, struct pos center, double radius_px,
+        struct editor_dashed_stroke_style st)
 {
-    size_t segs = (size_t) locus_bound(
-            ceil(2.0 * M_PI * radius * ppc / px_per_seg), min_segs, max_segs);
-    for (size_t i = 0; i < segs; i += 2U) {
-        double a0 = (2.0 * M_PI * (double) i) / (double) segs;
-        double a1 = (2.0 * M_PI * (double) (i + 1U)) / (double) segs;
-        struct pos p0 = editor_world_to_screen(light_gizmo_polar(center, radius, a0));
-        struct pos p1 = editor_world_to_screen(light_gizmo_polar(center, radius, a1));
-        render_line(base, (struct line) { p0, p1 }, (struct render_line_opts) {
-            .a_fg = st.color,
-            .width = st.width,
-            .cap = render_cap_butt,
-        });
-    }
+    render_circle(base, center, radius_px + 0.5 * (double) st.stroke.width, (struct render_circle_opts) {
+        .stroke = st.stroke.color,
+        .stroke_width = st.stroke.width,
+        .dash = st.dash,
+    });
 }
 
 static void light_gizmo_draw_handle(
@@ -409,9 +384,9 @@ void editor_light_gizmo_render(render_layer base, struct rect area)
         });
     }
 
-    light_gizmo_draw_dashed_ring(base, l->pos, l->radius.outer, 10.0, 16.0, 96.0, ls->gizmo.radius, ppc);
+    light_gizmo_draw_dashed_ring(base, gs, (double) l->radius.outer * ppc, ls->gizmo.radius);
     if (light_gizmo_show_core(l, ppc))
-        light_gizmo_draw_dashed_ring(base, l->pos, l->radius.core, 8.0, 12.0, 64.0, ls->gizmo.core, ppc);
+        light_gizmo_draw_dashed_ring(base, gs, (double) l->radius.core * ppc, ls->gizmo.core);
 
     light_gizmo_draw_stem(base, l, gs, bs, ppc);
 
@@ -422,19 +397,19 @@ void editor_light_gizmo_render(render_layer base, struct rect area)
             { light_gizmo_spread_neg, (double) l->angle - (double) l->cone.spread },
         };
         for (size_t i = 0; i < 3; ++i) {
-            struct pos hp = editor_world_to_screen(light_gizmo_polar(l->pos, l->radius.outer, ch[i].ang));
+            struct pos hp = editor_world_to_screen(pt_polar(l->pos, l->radius.outer, ch[i].ang));
             bool hot = (light_gizmo.hover_part == ch[i].p || light_gizmo.drag_part == ch[i].p);
             light_gizmo_draw_handle(base, hp, hot ? &ls->gizmo.hover : &ls->gizmo.idle, true);
         }
     }
     else {
-        struct pos rp = editor_world_to_screen(light_gizmo_polar(l->pos, l->radius.outer, l->angle));
+        struct pos rp = editor_world_to_screen(pt_polar(l->pos, l->radius.outer, l->angle));
         bool hot = (light_gizmo.hover_part == light_gizmo_radius || light_gizmo.drag_part == light_gizmo_radius);
         light_gizmo_draw_handle(base, rp, hot ? &ls->gizmo.hover : &ls->gizmo.idle, true);
     }
 
     if (light_gizmo_show_core(l, ppc)) {
-        struct pos cp = editor_world_to_screen(light_gizmo_polar(l->pos, l->radius.core, l->angle + M_PI));
+        struct pos cp = editor_world_to_screen(pt_polar(l->pos, l->radius.core, l->angle + M_PI));
         bool hot = (light_gizmo.hover_part == light_gizmo_core || light_gizmo.drag_part == light_gizmo_core);
         light_gizmo_draw_handle(base, cp, hot ? &ls->gizmo.hover : &ls->gizmo.idle, false);
     }

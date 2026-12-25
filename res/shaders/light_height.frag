@@ -12,7 +12,7 @@ in vec2 v_uv;                           // [uv] sprite texture coordinate in [0.
 layout(binding = 0) uniform sampler2D u_tex; // [linear premul] sprite silhouette texture
 
 uniform int u_mode;                     // matches enum light_height_mode in src/engine/light.c
-uniform vec4 u_params;                  // (height [world], opacity [0..1], alpha_cut [0..1], 0)
+uniform vec4 u_params;                  // (height [world], opacity [0..1], alpha_cut [0..1], crisp_alpha (> 0.5))
 
 out vec4 fs_rg;                         // GL_RG16F: (height [world], opacity [0..1], 0, 1)
 
@@ -31,7 +31,21 @@ void main()
         // Discard sub-threshold fringe texels so anti-aliased edges do not stamp
         // solid object elevation into the GL_MAX height buffer.
         alpha = texture(u_tex, v_uv).a;
-        if (alpha < u_params.z) discard;
+        if (u_params.w > 0.5) {
+            if (u_params.z >= 1.0) {
+                if (alpha < 1.0) discard;
+            }
+            else {
+                // Ramp blurred alpha across [alpha_cut, min(alpha_cut + 0.18, 1.0)] to solidify soft sprites.
+                float hi = min(u_params.z + 0.18, 1.0);
+                float cov = smoothstep(u_params.z, hi, alpha);
+                if (cov <= 0.0) discard;
+                alpha = cov;
+            }
+        }
+        else if (alpha < u_params.z) {
+            discard;
+        }
     }
 
     // Scale object opacity by sprite alpha so semi-transparent fringes cast softer

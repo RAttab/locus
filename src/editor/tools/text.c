@@ -709,13 +709,14 @@ static void text_tool_init_widgets(struct text_tool *tt, struct map_text def)
             .icon = icon_align_right, .toggle = true,
             .id = "text_align_right", .tooltip = "Align Right");
     tt->ui.color = ui_color(
-            .value = def.color, .alpha = true, .show_hex = true, .id = "text_color");
+            .value = def.color, .alpha = true, .show_hex = true,
+            .palette = ui_color_palette_generic, .id = "text_color");
 
     tt->ui.halo.on = ui_checkbox(
             .text = "Halo", .checked = def.halo.enabled, .id = "text_halo");
     tt->ui.halo.color = ui_color(
             .value = def.halo.color, .alpha = true, .show_hex = true,
-            .id = "text_halo_color");
+            .palette = ui_color_palette_generic, .id = "text_halo_color");
     tt->ui.halo.width = ui_slider(
             .value = def.halo.width, .min = 0.0, .max = 0.35, .step = 0.01,
             .precision = 2, .unit = " em", .id = "text_halo_width");
@@ -724,10 +725,10 @@ static void text_tool_init_widgets(struct text_tool *tt, struct map_text def)
             .text = "Box", .checked = def.box.enabled, .id = "text_box");
     tt->ui.box.fill = ui_color(
             .value = def.box.fill, .alpha = true, .show_hex = true,
-            .id = "text_box_fill");
+            .palette = ui_color_palette_generic, .id = "text_box_fill");
     tt->ui.box.border.color = ui_color(
             .value = def.box.border, .alpha = true, .show_hex = true,
-            .id = "text_box_border");
+            .palette = ui_color_palette_generic, .id = "text_box_border");
     tt->ui.box.border.width = ui_slider(
             .value = def.box.border_w, .min = 0.0, .max = 0.2, .step = 0.01,
             .precision = 2, .unit = " g", .id = "text_box_border_w");

@@ -391,6 +391,30 @@ static void t_prefab_save_load_probe(void)
         expect(map_prefab_dir(&pdir));
         expect(str_ends_with(strbuf_str(&pdir), str_lit(".locus/prefabs")));
     }
+
+    // Light falloff round-trip & backward-compat default when omitted in v2 prefab.
+    locus_cleanup(map_light_free) struct map_light pl = map_light_default(map_light_point);
+    pl.pos = make_pt(6.0, 6.0);
+    pl.falloff = map_light_falloff_tabletop;
+    map_id plid = map_add_light(m, lvl0->id, &pl);
+    require(expect_ne(plid, map_id_nil));
+    locus_cleanup(map_bundle_free) struct map_bundle lb = {0};
+    expect(map_bundle_capture(m, &plid, 1, false, &lb));
+    strbuf_set_cstr(&lb.name, "Torch Falloff");
+    locus_cleanup(strbuf_free) struct strbuf ltxt = {0};
+    expect(map_prefab_save_mem(&lb, nullptr, 0, &ltxt));
+    expect(str_contains(strbuf_str(&ltxt), str_lit("(falloff tabletop)")));
+    locus_cleanup(map_bundle_free) struct map_bundle lloaded = {0};
+    expect(map_prefab_load_mem(str_lit("<light>"), strbuf_str(&ltxt), &lloaded));
+    require(expect_eq(lloaded.items.len, 1U));
+    expect_eq(lloaded.items.v[0].light.falloff, map_light_falloff_tabletop);
+
+    locus_cleanup(map_bundle_free) struct map_bundle lcompat = {0};
+    expect(map_prefab_load_mem(str_lit("<light_compat>"),
+            str_lit("(prefab (version 2) (name \"L\") (dim 1 1) (items (light (local-id 1) (group 0) (kind point) (enabled true) (name \"\") (cookie \"\" 0 0) (pos 0 0) (z 1.8) (radius (outer 6) (core 1.5) (source 0.3)) (intensity 1.25) (center \"#ffcc80ff\") (edge \"#00000000\") (angle 0) (cone (spread 0.785398) (soft 0.15)))))"),
+            &lcompat));
+    require(expect_eq(lcompat.items.len, 1U));
+    expect_eq(lcompat.items.v[0].light.falloff, map_light_falloff_smooth);
 }
 
 

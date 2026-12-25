@@ -271,10 +271,9 @@ bool session_pick_preview_asset(asset_id aid)
 
     struct assets_info info = {0};
     if (!assets_db_info(sess.assets.db, aid, &info)) return false;
-    if (kind == session_pick_entity || kind == session_pick_area_op) {
-        if (info.kind != sess.assets.pick.ent_kind) return false;
-        if (info.kind == asset_kind_wall && (info.flags & asset_flag_wall_end)) return false;
-    }
+    uint32_t allowed = session_assets_allowed_kinds();
+    if (allowed && !(allowed & asset_kind_bit(info.kind))) return false;
+    if (info.kind == asset_kind_wall && (info.flags & asset_flag_wall_end)) return false;
 
     sess.assets.pick.asset_id = aid;
     strbuf_set(&sess.assets.pick.uri, info.uri);

@@ -41,6 +41,8 @@ static void light_gl_restore(struct light_gl_saved *st)
     glEnable(GL_FRAMEBUFFER_SRGB);
 
     glBindTextureUnit(0, 0);
+    glBindTextureUnit(1, 0);
+    glBindTextureUnit(2, 0);
     glBindTextureUnit(4, 0);
     glBindTextureUnit(5, 0);
     glBindTextureUnit(6, 0);
@@ -98,7 +100,8 @@ static void light_gl_query_locs(struct render_light *rl)
     rl->locs.accum.light.vp = glGetUniformLocation(pa, "u_light_vp");
     rl->locs.accum.world_rect = glGetUniformLocation(pa, "u_world_rect");
     rl->locs.accum.pad_rect = glGetUniformLocation(pa, "u_pad_rect");
-    rl->locs.accum.roof_rect = glGetUniformLocation(pa, "u_roof_rect");
+    rl->locs.accum.roof.rect = glGetUniformLocation(pa, "u_roof_rect");
+    rl->locs.accum.roof.h = glGetUniformLocation(pa, "u_roof_h");
     rl->locs.accum.amb.out = glGetUniformLocation(pa, "u_amb_out");
     rl->locs.accum.amb.in = glGetUniformLocation(pa, "u_amb_in");
     rl->locs.accum.sun.col = glGetUniformLocation(pa, "u_sun_col");
@@ -106,6 +109,15 @@ static void light_gl_query_locs(struct render_light *rl)
     rl->locs.accum.sun.slice = glGetUniformLocation(pa, "u_sun_slice");
     rl->locs.accum.flags = glGetUniformLocation(pa, "u_flags");
     rl->locs.accum.march_cfg = glGetUniformLocation(pa, "u_march_cfg");
+
+    GLuint pd = shader_get(shader_light_denoise)->id;
+    rl->locs.denoise.light_vp = glGetUniformLocation(pd, "u_light_vp");
+    rl->locs.denoise.dir = glGetUniformLocation(pd, "u_dir");
+    rl->locs.denoise.world_rect = glGetUniformLocation(pd, "u_world_rect");
+    rl->locs.denoise.pad_rect = glGetUniformLocation(pd, "u_pad_rect");
+    rl->locs.denoise.roof_rect = glGetUniformLocation(pd, "u_roof_rect");
+    rl->locs.denoise.flags = glGetUniformLocation(pd, "u_flags");
+    rl->locs.denoise.radius = glGetUniformLocation(pd, "u_radius");
 }
 
 static void light_gl_destroy_targets(struct render_light *rl)
@@ -123,12 +135,18 @@ static void light_gl_destroy_targets(struct render_light *rl)
 
         if (rl->static_lm.fbo) glDeleteFramebuffers(1, &rl->static_lm.fbo);
         if (rl->static_lm.tex) glDeleteTextures(1, &rl->static_lm.tex);
+
+        if (rl->denoise.scratch.fbo) glDeleteFramebuffers(1, &rl->denoise.scratch.fbo);
+        if (rl->denoise.scratch.tex) glDeleteTextures(1, &rl->denoise.scratch.tex);
+        if (rl->denoise.out.fbo) glDeleteFramebuffers(1, &rl->denoise.out.fbo);
+        if (rl->denoise.out.tex) glDeleteTextures(1, &rl->denoise.out.tex);
     }
 
     rl->height = (typeof(rl->height)) {0};
     rl->ao = (typeof(rl->ao)) {0};
     rl->accum = (typeof(rl->accum)) {0};
     rl->static_lm = (typeof(rl->static_lm)) {0};
+    rl->denoise = (typeof(rl->denoise)) {0};
 }
 
 static void light_gl_compute_dims(struct render_light *rl)
@@ -203,6 +221,19 @@ static void light_gl_ensure_static_lm(struct render_light *rl)
     GLsizei lh = (GLsizei) rl->vp.light.h;
     rl->static_lm.tex = render_gl_make_tex(GL_RGBA16F, lw, lh, 1, GL_LINEAR, GL_LINEAR);
     rl->static_lm.fbo = render_gl_make_fbo(rl->static_lm.tex, 0, 0, "light:static");
+}
+
+static void light_gl_ensure_denoise(struct render_light *rl)
+{
+    if (!engine_has_gl() || rl->denoise.out.tex) return;
+    GLsizei lw = (GLsizei) rl->vp.light.w;
+    GLsizei lh = (GLsizei) rl->vp.light.h;
+    rl->denoise.scratch.tex = render_gl_make_tex(GL_RGBA16F, lw, lh, 1, GL_LINEAR, GL_LINEAR);
+    rl->denoise.scratch.fbo = render_gl_make_fbo(
+            rl->denoise.scratch.tex, 0, 0, "light:denoise_scratch");
+    rl->denoise.out.tex = render_gl_make_tex(GL_RGBA16F, lw, lh, 1, GL_LINEAR, GL_LINEAR);
+    rl->denoise.out.fbo = render_gl_make_fbo(
+            rl->denoise.out.tex, 0, 0, "light:denoise_out");
 }
 
 static void light_gl_init(struct render_light *rl)
@@ -296,7 +327,9 @@ static void light_gl_stamp_height(
             (float) rl->pad_rect.x, (float) rl->pad_rect.y,
             (float) rl->pad_rect.w, (float) rl->pad_rect.h);
     glUniform1i(rl->locs.height.mode, (GLint) mode);
-    glUniform4f(rl->locs.height.params, height, opacity, rl->opts.alpha_cut, 0.0f);
+    glUniform4f(
+            rl->locs.height.params,
+            height, opacity, rl->opts.alpha_cut, rl->opts.crisp_obj_alpha ? 1.0f : 0.0f);
 
     if (tex) glBindTextureUnit(0, tex);
     glBindVertexArray(rl->hgeom.vao);
@@ -406,6 +439,8 @@ static uint32_t light_gl_accum_flags(const struct render_light *rl)
         flags |= light_accum_flag_no_objs;
     if (rl->opts.hard_wall_shadows)
         flags |= light_accum_flag_hard_wall;
+    if (rl->opts.soft_obj_shadows && !rl->opts.disable_obj_shadows && rl->cache.has_objs)
+        flags |= light_accum_flag_soft_objs;
     return flags;
 }
 
@@ -427,10 +462,11 @@ static void light_gl_bind_accum_common(struct render_light *rl)
     float roof_rect[4] = {0};
     if (light_gl_roof_rect(rl, roof_rect)) {
         glUniform4f(
-                rl->locs.accum.roof_rect,
+                rl->locs.accum.roof.rect,
                 roof_rect[0], roof_rect[1], roof_rect[2], roof_rect[3]);
         glBindTextureUnit(5, render_target_tex(rl->env.roof_mask));
     }
+    glUniform1f(rl->locs.accum.roof.h, rl->env.roof_height);
 
     glUniform1ui(rl->locs.accum.flags, flags);
     glUniform2i(
@@ -452,7 +488,10 @@ static void light_gl_bind_accum_common(struct render_light *rl)
             amb_in[0] * ai_in, amb_in[1] * ai_in, amb_in[2] * ai_in, 1.0f);
 
     float si = rl->env.sun.intensity;
-    glUniform4f(rl->locs.accum.sun.col, sun_col[0] * si, sun_col[1] * si, sun_col[2] * si, 1.0f);
+    float sun_indoor = 1.0f - rl->env.sun.indoor_atten;
+    glUniform4f(
+            rl->locs.accum.sun.col,
+            sun_col[0] * si, sun_col[1] * si, sun_col[2] * si, sun_indoor);
     glUniform4f(
             rl->locs.accum.sun.dir,
             -cosf(rl->env.sun.azimuth), -sinf(rl->env.sun.azimuth),
@@ -565,4 +604,56 @@ static void light_gl_run_dyn(struct render_light *rl)
     light_gl_begin_accum(rl);
     light_gl_enable_add_blend();
     light_gl_draw_local_runs(rl, rl->gpu.static_cnt, rl->gpu.dyn_cnt);
+}
+
+constexpr int32_t light_denoise_radius = 4;
+
+static void light_gl_run_denoise(struct render_light *rl)
+{
+    if (!engine_has_gl()) return;
+    light_gl_ensure_denoise(rl);
+
+    locus_cleanup(light_gl_restore) struct light_gl_saved saved = light_gl_save();
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_BLEND);
+    glDisable(GL_FRAMEBUFFER_SRGB);
+
+    glUseProgram(shader_get(shader_light_denoise)->id);
+    glBindVertexArray(rl->fs_vao);
+
+    glUniform2f(rl->locs.denoise.light_vp, (float) rl->vp.light.w, (float) rl->vp.light.h);
+    glUniform4f(
+            rl->locs.denoise.world_rect, 0.0f, 0.0f,
+            (float) rl->opts.world_area.w, (float) rl->opts.world_area.h);
+    glUniform4f(
+            rl->locs.denoise.pad_rect,
+            (float) rl->pad_rect.x, (float) rl->pad_rect.y,
+            (float) rl->pad_rect.w, (float) rl->pad_rect.h);
+
+    uint32_t flags = light_gl_accum_flags(rl) & (light_accum_flag_roof | light_accum_flag_no_objs);
+    float roof_rect[4] = {0};
+    if (light_gl_roof_rect(rl, roof_rect)) {
+        glUniform4f(
+                rl->locs.denoise.roof_rect,
+                roof_rect[0], roof_rect[1], roof_rect[2], roof_rect[3]);
+        glBindTextureUnit(2, render_target_tex(rl->env.roof_mask));
+    }
+
+    if ((flags & light_accum_flag_no_objs) == 0u)
+        glBindTextureUnit(1, rl->height.tex);
+    glUniform1ui(rl->locs.denoise.flags, flags);
+    glUniform1i(rl->locs.denoise.radius, light_denoise_radius);
+
+    // Separable H pass: raw accum -> denoise.scratch (accum stays pristine).
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rl->denoise.scratch.fbo);
+    glViewport(0, 0, (GLsizei) rl->vp.light.w, (GLsizei) rl->vp.light.h);
+    glBindTextureUnit(0, rl->accum.tex);
+    glUniform2f(rl->locs.denoise.dir, 1.0f, 0.0f);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+
+    // Separable V pass: denoise.scratch -> denoise.out.
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rl->denoise.out.fbo);
+    glBindTextureUnit(0, rl->denoise.scratch.tex);
+    glUniform2f(rl->locs.denoise.dir, 0.0f, 1.0f);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
 }

@@ -15,19 +15,27 @@ static const struct map_light_preset map_light_presets[] = {
         .label = str_lit("Dawn"),
         .env = {
             .ambient = {
-                .out = { .enabled = true, .color = { 108, 128, 176, 255 }, .intensity = 0.40f },
-                .in  = { .enabled = true, .color = {  46,  36,  32, 255 }, .intensity = 0.25f },
+                .out = { .enabled = true, .color = { 168, 188, 232, 255 }, .intensity = 0.48f },
+                .in  = { .enabled = true, .color = {  96,  80,  74, 255 }, .intensity = 0.28f },
             },
             .sun = {
                 .enabled = true,
                 .color = { 255, 196, 120, 255 },
-                .intensity = 1.05f,
+                .intensity = 0.95f,
+                .indoor = 0.65f,
                 .azimuth = 0.45f,
                 .elevation = 0.35f,
                 .softness = 0.06f,
             },
-            .shadows = { .hard_walls = false, .obj_shadows = true },
+            .shadows = {
+                .hard_walls = false,
+                .obj_shadows = true,
+                .smooth_obj_edges = true,
+                .soft_obj_shadows = true,
+                .denoise_shadows = false,
+            },
             .ao = { .enabled = true, .radius = 0.85f, .strength = 0.45f },
+            .grade = { .exposure = 1.00f, .knee = 0.80f, .shadow_desat = 0.15f, .shadow_floor = 0.00f, .band_soft = map_light_default_band_soft, .bands = 0, .scope = map_light_bands_all },
         },
     },
     {
@@ -36,19 +44,27 @@ static const struct map_light_preset map_light_presets[] = {
         .label = str_lit("Day"),
         .env = {
             .ambient = {
-                .out = { .enabled = true, .color = { 128, 152, 188, 255 }, .intensity = 0.55f },
-                .in  = { .enabled = true, .color = {  48,  38,  34, 255 }, .intensity = 0.30f },
+                .out = { .enabled = true, .color = { 188, 212, 245, 255 }, .intensity = 0.58f },
+                .in  = { .enabled = true, .color = { 104,  88,  80, 255 }, .intensity = 0.32f },
             },
             .sun = {
                 .enabled = true,
                 .color = { 255, 246, 224, 255 },
-                .intensity = 1.35f,
+                .intensity = 1.15f,
+                .indoor = 0.75f,
                 .azimuth = 0.55f,
                 .elevation = 0.85f,
                 .softness = 0.04f,
             },
-            .shadows = { .hard_walls = false, .obj_shadows = true },
+            .shadows = {
+                .hard_walls = false,
+                .obj_shadows = true,
+                .smooth_obj_edges = true,
+                .soft_obj_shadows = true,
+                .denoise_shadows = false,
+            },
             .ao = { .enabled = true, .radius = 0.85f, .strength = 0.45f },
+            .grade = { .exposure = 1.00f, .knee = 0.80f, .shadow_desat = 0.00f, .shadow_floor = 0.00f, .band_soft = map_light_default_band_soft, .bands = 0, .scope = map_light_bands_all },
         },
     },
     {
@@ -57,19 +73,27 @@ static const struct map_light_preset map_light_presets[] = {
         .label = str_lit("Dusk"),
         .env = {
             .ambient = {
-                .out = { .enabled = true, .color = { 104,  96, 156, 255 }, .intensity = 0.38f },
-                .in  = { .enabled = true, .color = {  44,  34,  36, 255 }, .intensity = 0.22f },
+                .out = { .enabled = true, .color = { 166, 156, 224, 255 }, .intensity = 0.45f },
+                .in  = { .enabled = true, .color = {  92,  74,  78, 255 }, .intensity = 0.26f },
             },
             .sun = {
                 .enabled = true,
                 .color = { 255, 148, 118, 255 },
-                .intensity = 0.95f,
+                .intensity = 0.90f,
+                .indoor = 0.65f,
                 .azimuth = 2.65f,
                 .elevation = 0.30f,
                 .softness = 0.07f,
             },
-            .shadows = { .hard_walls = false, .obj_shadows = true },
+            .shadows = {
+                .hard_walls = false,
+                .obj_shadows = true,
+                .smooth_obj_edges = true,
+                .soft_obj_shadows = true,
+                .denoise_shadows = false,
+            },
             .ao = { .enabled = true, .radius = 0.85f, .strength = 0.45f },
+            .grade = { .exposure = 1.00f, .knee = 0.80f, .shadow_desat = 0.25f, .shadow_floor = 0.00f, .band_soft = map_light_default_band_soft, .bands = 0, .scope = map_light_bands_all },
         },
     },
     {
@@ -85,12 +109,20 @@ static const struct map_light_preset map_light_presets[] = {
                 .enabled = true,
                 .color = { 182, 208, 255, 255 },
                 .intensity = 0.35f,
+                .indoor = 0.25f,
                 .azimuth = 0.95f,
                 .elevation = 0.65f,
                 .softness = 0.05f,
             },
-            .shadows = { .hard_walls = false, .obj_shadows = true },
+            .shadows = {
+                .hard_walls = false,
+                .obj_shadows = true,
+                .smooth_obj_edges = true,
+                .soft_obj_shadows = true,
+                .denoise_shadows = false,
+            },
             .ao = { .enabled = true, .radius = 0.90f, .strength = 0.55f },
+            .grade = { .exposure = 1.00f, .knee = 0.80f, .shadow_desat = 0.45f, .shadow_floor = 0.02f, .band_soft = map_light_default_band_soft, .bands = 0, .scope = map_light_bands_all },
         },
     },
     {
@@ -106,12 +138,20 @@ static const struct map_light_preset map_light_presets[] = {
                 .enabled = false,
                 .color = { 255, 255, 255, 255 },
                 .intensity = 0.0f,
+                .indoor = 0.50f,
                 .azimuth = 0.55f,
                 .elevation = 0.85f,
                 .softness = 0.04f,
             },
-            .shadows = { .hard_walls = false, .obj_shadows = true },
+            .shadows = {
+                .hard_walls = false,
+                .obj_shadows = true,
+                .smooth_obj_edges = true,
+                .soft_obj_shadows = true,
+                .denoise_shadows = false,
+            },
             .ao = { .enabled = true, .radius = 1.00f, .strength = 0.60f },
+            .grade = { .exposure = 1.05f, .knee = 0.75f, .shadow_desat = 0.30f, .shadow_floor = 0.02f, .band_soft = map_light_default_band_soft, .bands = 0, .scope = map_light_bands_all },
         },
     },
 };
@@ -383,6 +423,10 @@ static bool map_light_preset_read_sun(
             if (!map_light_preset_read_f32(in, "sun intensity", &env->sun.intensity))
                 return false;
         }
+        else if (str_eq(key, str_lit("indoor"))) {
+            if (!map_light_preset_read_f32(in, "sun indoor", &env->sun.indoor))
+                return false;
+        }
         else if (str_eq(key, str_lit("azimuth"))) {
             if (!map_light_preset_read_f32(in, "sun azimuth", &env->sun.azimuth))
                 return false;
@@ -416,6 +460,18 @@ static bool map_light_preset_read_shadows_ao(
                 if (!reader_bool(in, &env->shadows.obj_shadows) || !reader_close(in))
                     return false;
             }
+            else if (str_eq(sk, str_lit("smooth-obj-edges"))) {
+                if (!reader_bool(in, &env->shadows.smooth_obj_edges) || !reader_close(in))
+                    return false;
+            }
+            else if (str_eq(sk, str_lit("soft-obj-shadows"))) {
+                if (!reader_bool(in, &env->shadows.soft_obj_shadows) || !reader_close(in))
+                    return false;
+            }
+            else if (str_eq(sk, str_lit("denoise-shadows"))) {
+                if (!reader_bool(in, &env->shadows.denoise_shadows) || !reader_close(in))
+                    return false;
+            }
             else if (!reader_skip_rest(in) || !reader_close(in)) {
                 return false;
             }
@@ -435,6 +491,56 @@ static bool map_light_preset_read_shadows_ao(
         else if (str_eq(ak, str_lit("strength"))) {
             if (!map_light_preset_read_f32(in, "ao strength", &env->ao.strength))
                 return false;
+        }
+        else if (!reader_skip_rest(in) || !reader_close(in)) {
+            return false;
+        }
+    }
+    return reader_ok(in) && reader_close(in);
+}
+
+static bool map_light_preset_read_grade(
+        struct reader *in, struct map_light_env *env)
+{
+    struct str key = {0};
+    while (reader_next_form(in, &key)) {
+        if (str_eq(key, str_lit("exposure"))) {
+            if (!map_light_preset_read_f32(in, "grade exposure", &env->grade.exposure))
+                return false;
+        }
+        else if (str_eq(key, str_lit("knee"))) {
+            if (!map_light_preset_read_f32(in, "grade knee", &env->grade.knee))
+                return false;
+        }
+        else if (str_eq(key, str_lit("shadow-desat"))) {
+            if (!map_light_preset_read_f32(in, "grade shadow-desat", &env->grade.shadow_desat))
+                return false;
+        }
+        else if (str_eq(key, str_lit("shadow-floor"))) {
+            if (!map_light_preset_read_f32(in, "grade shadow-floor", &env->grade.shadow_floor))
+                return false;
+        }
+        else if (str_eq(key, str_lit("bands"))) {
+            uint64_t v = 0;
+            if (!reader_u64(in, &v) || !reader_close(in)) return false;
+            if (v > UINT8_MAX) {
+                reader_errf(in, "invalid grade bands %llu", (unsigned long long) v);
+                return false;
+            }
+            env->grade.bands = (uint8_t) v;
+        }
+        else if (str_eq(key, str_lit("band-soft"))) {
+            if (!map_light_preset_read_f32(in, "grade band-soft", &env->grade.band_soft))
+                return false;
+        }
+        else if (str_eq(key, str_lit("band-scope"))) {
+            struct str s = {0};
+            if (!reader_sym(in, &s) || !reader_close(in) ||
+                !map_light_band_scope_parse(s, &env->grade.scope))
+            {
+                reader_errf(in, "invalid grade band-scope");
+                return false;
+            }
         }
         else if (!reader_skip_rest(in) || !reader_close(in)) {
             return false;
@@ -477,6 +583,9 @@ static bool map_light_preset_read_item(
         }
         else if (str_eq(key, str_lit("shadows")) || str_eq(key, str_lit("ao"))) {
             if (!map_light_preset_read_shadows_ao(in, key, &out->env)) return false;
+        }
+        else if (str_eq(key, str_lit("grade"))) {
+            if (!map_light_preset_read_grade(in, &out->env)) return false;
         }
         else if (!reader_skip_rest(in) || !reader_close(in)) {
             return false;
@@ -666,6 +775,7 @@ static void map_light_preset_write_item(
     writer_field_bool(w, "enabled", d->env.sun.enabled);
     map_cfg_write_rgba(w, "color", d->env.sun.color);
     writer_field_f64(w, "intensity", (double) d->env.sun.intensity);
+    writer_field_f64(w, "indoor", (double) d->env.sun.indoor);
     writer_field_f64(w, "azimuth", (double) d->env.sun.azimuth);
     writer_field_f64(w, "elevation", (double) d->env.sun.elevation);
     writer_field_f64(w, "softness", (double) d->env.sun.softness);
@@ -675,6 +785,9 @@ static void map_light_preset_write_item(
     writer_sym_cstr(w, "shadows");
     writer_field_bool(w, "hard-walls", d->env.shadows.hard_walls);
     writer_field_bool(w, "obj-shadows", d->env.shadows.obj_shadows);
+    writer_field_bool(w, "smooth-obj-edges", d->env.shadows.smooth_obj_edges);
+    writer_field_bool(w, "soft-obj-shadows", d->env.shadows.soft_obj_shadows);
+    writer_field_bool(w, "denoise-shadows", d->env.shadows.denoise_shadows);
     writer_close(w);
 
     writer_open_nl(w);
@@ -682,6 +795,17 @@ static void map_light_preset_write_item(
     writer_field_bool(w, "enabled", d->env.ao.enabled);
     writer_field_f64(w, "radius", (double) d->env.ao.radius);
     writer_field_f64(w, "strength", (double) d->env.ao.strength);
+    writer_close(w);
+
+    writer_open_nl(w);
+    writer_sym_cstr(w, "grade");
+    writer_field_f64(w, "exposure", (double) d->env.grade.exposure);
+    writer_field_f64(w, "knee", (double) d->env.grade.knee);
+    writer_field_f64(w, "shadow-desat", (double) d->env.grade.shadow_desat);
+    writer_field_f64(w, "shadow-floor", (double) d->env.grade.shadow_floor);
+    writer_field_u64(w, "bands", (uint64_t) d->env.grade.bands);
+    writer_field_f64(w, "band-soft", (double) d->env.grade.band_soft);
+    writer_field_sym(w, "band-scope", map_light_band_scope_str(d->env.grade.scope));
     writer_close(w);
 
     writer_close(w);

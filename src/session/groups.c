@@ -121,6 +121,7 @@ static bool session_ids_contain_light(const map_id *ids, size_t len)
         enum map_kind k = map_entity_kind(sess.map, ids[i]);
         if (k == map_kind_light) return true;
         if (k != map_kind_group) continue;
+        arr_clear(&leaves);
         map_group_collect_leaves(sess.map, ids[i], &leaves);
         for (size_t j = 0; j < leaves.len; ++j) {
             if (map_id_kind(leaves.v[j]) == map_kind_light) return true;

@@ -17,11 +17,20 @@ enum ui_color_ev : uint8_t
     ui_color_ev_done    = 1U << 1,
 };
 
+enum ui_color_palette : uint8_t
+{
+    ui_color_palette_none = 0,
+    ui_color_palette_generic,
+    ui_color_palette_light,
+};
+static_assert(sizeof(enum ui_color_palette) == 1);
+
 struct ui_color_opts
 {
     struct rgba value;
     bool alpha;
     bool show_hex;
+    enum ui_color_palette palette;
     const struct rgba *presets;
     size_t presets_len;
     const struct ui_color_style *style;
@@ -53,6 +62,7 @@ static_assert(offsetof(struct ui_color, w) == 0);
 
 void ui_color_init(void);
 void ui_color_close(void);
+const struct rgba *ui_color_palette_get(enum ui_color_palette, size_t *out_len);
 
 [[nodiscard]] struct ui_color ui_color_new(struct ui_color_opts);
 #define ui_color(...) ui_color_new((struct ui_color_opts) { __VA_ARGS__ })

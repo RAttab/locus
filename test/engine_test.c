@@ -102,6 +102,9 @@ static void engine_check_tex_params(
 #include "engine/fonts_sys_test.c"
 #include "engine/headless_test.c"
 #include "engine/icons_test.c"
+#include "engine/light_oracle.c"
+#include "engine/light_oracle_test.c"
+#include "engine/light_oracle_deep_test.c"
 #include "engine/light_test.c"
 #include "engine/render_test.c"
 #include "engine/textures_test.c"
@@ -122,6 +125,8 @@ int main(int argc, char **argv)
         test_suite(fonts_sys),
         test_suite(headless),
         test_suite(icons),
+        test_suite(light_oracle),
+        test_opt_in_suite(light_oracle_deep),
         test_suite(light),
         test_suite(render),
         test_suite(textures),

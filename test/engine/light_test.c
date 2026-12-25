@@ -885,6 +885,81 @@ static void t_light_regression_guards_and_hdr_overflow(void)
     render_light_solve(rl);
     expect_eq(rl->gpu.static_cnt, 1U);
 
+    // 5. Extreme light z/source_radius clamping (<= 65000) and high-z_ray >= 2048 smooth_occ
+    //    (where z_ray - dz == z_ray + dz in float32) produce finite, NaN-free HDR & sRGB output.
+    float *hdr = mem_alloc((size_t) vp.w * (size_t) vp.h * 4U * sizeof(*hdr));
+
+    render_light_clear(rl);
+    render_light_set_quality(rl, (struct render_light_opts) {
+        .disable_contact_ao = true,
+        .hard_wall_shadows = false,
+    });
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = { .out = { .color = rgba_black() } },
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(64.0, 16.0), .b = make_pt(64.0, 112.0), .height = 32500.0f,
+    });
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(48.0, 64.0),
+        .z = 1e38f,
+        .radius = 80.0f,
+        .source_radius = 1e38f,
+        .center = rgba_white(),
+        .intensity = 1.0f,
+    });
+    locus_cleanup(image_free) struct image extreme_img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    expect_gt(image_at(&extreme_img, 48, 64)->r, 120);
+    glGetTextureImage(
+            render_light_tex(rl), 0, GL_RGBA, GL_FLOAT,
+            (GLsizei) ((size_t) vp.w * (size_t) vp.h * 4U * sizeof(*hdr)), hdr);
+    size_t bad_hdr = 0;
+    for (size_t k = 0; k < (size_t) vp.w * (size_t) vp.h * 4U; ++k) {
+        if (!isfinite(hdr[k]) || hdr[k] < -1e-4f) bad_hdr++;
+    }
+    expect_eq(bad_hdr, 0U);
+
+    // Overhead sun with z_ray == w_h >= 2048 and pen_slope == 0 (dz == 1e-4 < ULP(2048)):
+    // exercises smooth_occ() degenerate edge guard in eval_walls() and eval_height_occ().
+    render_light_clear(rl);
+    render_light_set_quality(rl, (struct render_light_opts) {
+        .disable_contact_ao = true,
+        .hard_wall_shadows = true,
+    });
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = { .out = { .color = rgba_black() } },
+        .sun = {
+            .on = true,
+            .color = rgba_white(),
+            .intensity = 1.0f,
+            .azimuth = 0.0f,
+            .elevation = atanf(1024.0f), // x_hit = 2.0 -> z_ray = 2048.0 == w_h
+            .angular_radius = 0.0f,
+        },
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(40.0, 16.0), .b = make_pt(40.0, 112.0), .height = 2048.0f,
+    });
+    locus_cleanup(poly_free) struct poly tall_obj = {0};
+    poly_add_rect(&tall_obj, 80.0, 40.0, 16.0, 48.0, poly_ring_outer);
+    render_light_obj_poly(rl, &tall_obj, 2048.0f, 1.0f);
+
+    locus_cleanup(image_free) struct image high_z_img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    expect_gt(image_at(&high_z_img, 20, 64)->r, 240);
+    glGetTextureImage(
+            render_light_tex(rl), 0, GL_RGBA, GL_FLOAT,
+            (GLsizei) ((size_t) vp.w * (size_t) vp.h * 4U * sizeof(*hdr)), hdr);
+    bad_hdr = 0;
+    for (size_t k = 0; k < (size_t) vp.w * (size_t) vp.h * 4U; ++k) {
+        if (!isfinite(hdr[k]) || hdr[k] < -1e-4f) bad_hdr++;
+    }
+    expect_eq(bad_hdr, 0U);
+    mem_free(hdr);
+
     render_light_free(rl);
     render_target_free(albedo);
     expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
@@ -893,7 +968,7 @@ static void t_light_regression_guards_and_hdr_overflow(void)
 
 static void t_light_long_range_march_and_resize_and_quality(void)
 {
-    // 1. Long-range tall object shadow (> 260 px from caster) at default max_march_steps=32:
+    // 1. Long-range tall object shadow (> 260 px from caster) at default max_march_steps=64:
     //    must cast a continuous shadow with zero comb/fringe cutoff.
     const struct dim long_vp = make_dim(512, 256);
     require(expect(engine_init_headless((struct engine_headless_opts) {
@@ -907,6 +982,7 @@ static void t_light_long_range_march_and_resize_and_quality(void)
         .disable_contact_ao = true,
     });
     require_not_null(rl);
+    expect_eq(rl->opts.max_march_steps, 64U);
 
     render_light_set_env(rl, (struct render_light_env) {
         .ambient = { .out = { .color = rgba_black() } },
@@ -1770,6 +1846,1413 @@ static void t_light_obj_pos_inf_height(void)
     engine_close();
 }
 
+static uint32_t light_make_split_alpha_sprite(uint32_t w, uint32_t h, uint8_t a_left, uint8_t a_right)
+{
+    locus_cleanup(image_free) struct image img = image_new(w, h);
+    assert(!image_is_nil(img));
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            uint8_t a = (x < w / 2) ? a_left : a_right;
+            *image_at(&img, x, y) = make_rgba(255, 255, 255, a);
+        }
+    }
+    uint32_t tex = render_tex_alloc(&img, (struct render_tex_alloc_opts) {
+        .filter = render_filter_nearest,
+        .no_mipmaps = true,
+    });
+    assert(tex != 0U);
+    return tex;
+}
+
+static void t_light_crisp_alpha_soft_obj_and_default_steps(void)
+{
+    const struct dim vp = make_dim(256, 256);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    struct render_light *rl = render_light_alloc((struct render_light_opts) {
+        .viewport = vp,
+        .world_area = render_proj_rect(make_rect(0, 0, 256, 256)),
+        .alpha_cut = 0.50f,
+        .crisp_obj_alpha = true,
+        .disable_contact_ao = true,
+    });
+    require_not_null(rl);
+    expect_eq(rl->opts.max_march_steps, 64U);
+
+    // 1. crisp_obj_alpha with alpha_cut=0.50: left half alpha=76 (~0.30) is stripped,
+    //    right half alpha=192 (~0.75) ramps via smoothstep(0.50, 0.68, 0.75) -> solid 1.0!
+    uint32_t split_spr = light_make_split_alpha_sprite(32, 32, 76, 192);
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = { .out = { .color = rgba_black() } },
+    });
+    render_light_obj_tex(rl, split_spr, render_proj_rect(make_rect(112, 80, 32, 32)),
+            (struct render_tex_opts) {0}, 10.0f, 1.0f);
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(128.0, 40.0), .z = 5.0f, .radius = 180.0f, .center = rgba_white(),
+    });
+
+    locus_cleanup(image_free) struct image crisp_img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_gt(image_at(&crisp_img, 114, 140)->r, 100);
+    engine_check_px(test_loc_here(), &crisp_img, 140, 140, rgba_black(), 2);
+
+    // Compare against crisp_obj_alpha = false (alpha=0.75 leaks ~0.25 light instead of 0.0).
+    render_light_set_quality(rl, (struct render_light_opts) {
+        .alpha_cut = 0.50f, .crisp_obj_alpha = false, .disable_contact_ao = true,
+    });
+    render_light_objs_clear(rl);
+    render_light_obj_tex(rl, split_spr, render_proj_rect(make_rect(112, 80, 32, 32)),
+            (struct render_tex_opts) {0}, 10.0f, 1.0f);
+    locus_cleanup(image_free) struct image uncrisp_img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_gt(image_at(&uncrisp_img, 140, 140)->r, 20);
+
+    // 2. soft_obj_shadows with source_radius == 0 stays identical to soft_obj_shadows == false.
+    render_light_objs_clear(rl);
+    render_light_srcs_clear(rl);
+    locus_cleanup(poly_free) struct poly pillar = {0};
+    poly_add_rect(&pillar, 112.0, 80.0, 32.0, 16.0, poly_ring_outer);
+    render_light_obj_poly(rl, &pillar, INFINITY, 1.0f);
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(128.0, 40.0), .z = 200.0f, .radius = 220.0f,
+        .source_radius = 0.0f, .falloff = 0.25f, .center = rgba_white(),
+    });
+
+    render_light_set_quality(rl, (struct render_light_opts) {
+        .disable_contact_ao = true, .soft_obj_shadows = false,
+    });
+    expect_eq(rl->opts.max_march_steps, 64U);
+    locus_cleanup(image_free) struct image hard0 = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+
+    render_light_set_quality(rl, (struct render_light_opts) {
+        .disable_contact_ao = true, .soft_obj_shadows = true,
+    });
+    locus_cleanup(image_free) struct image soft0 = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_mem_eq(hard0.px, soft0.px, (size_t) vp.w * (size_t) vp.h * 4U);
+
+    // 3. soft_obj_shadows with source_radius > 0 produces smooth intermediate horizontal penumbra
+    //    at the side edge (y=144) vs hard cutoff when soft_obj_shadows = false.
+    render_light_srcs_clear(rl);
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(128.0, 40.0), .z = 200.0f, .radius = 220.0f,
+        .source_radius = 16.0f, .falloff = 0.25f, .center = rgba_white(),
+    });
+
+    render_light_set_quality(rl, (struct render_light_opts) {
+        .disable_contact_ao = true, .soft_obj_shadows = false,
+    });
+    locus_cleanup(image_free) struct image hard_sr = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+
+    render_light_set_quality(rl, (struct render_light_opts) {
+        .disable_contact_ao = true, .soft_obj_shadows = true,
+    });
+    locus_cleanup(image_free) struct image soft_sr = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+
+    // Outer penumbra x=76 is bright under hard single-ray, darkened under 5-ray soft penumbra.
+    expect_gt(image_at(&hard_sr, 76, 144)->r, 150);
+    expect_lt(image_at(&soft_sr, 76, 144)->r + 15U, image_at(&hard_sr, 76, 144)->r);
+    // Inner penumbra x=96 is black under hard single-ray, partially lit under 5-ray soft penumbra.
+    engine_check_px(test_loc_here(), &hard_sr, 96, 144, rgba_black(), 2);
+    expect_gt(image_at(&soft_sr, 96, 144)->r, 20);
+    // Full umbra center x=128 stays dark in both.
+    engine_check_px(test_loc_here(), &soft_sr, 128, 144, rgba_black(), 2);
+
+    render_tex_free(split_spr);
+    render_light_free(rl);
+    render_target_free(albedo);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static uint64_t light_patch_laplacian_sum(const struct image *img, int x0, int y0, int x1, int y1)
+{
+    uint64_t sum = 0;
+    for (int y = y0; y < y1; ++y) {
+        for (int x = x0; x < x1; ++x) {
+            int c = (int) image_at((struct image *) img, (uint32_t) x, (uint32_t) y)->r;
+            int lx = (int) image_at((struct image *) img, (uint32_t) (x - 1), (uint32_t) y)->r;
+            int rx = (int) image_at((struct image *) img, (uint32_t) (x + 1), (uint32_t) y)->r;
+            int uy = (int) image_at((struct image *) img, (uint32_t) x, (uint32_t) (y - 1))->r;
+            int dy = (int) image_at((struct image *) img, (uint32_t) x, (uint32_t) (y + 1))->r;
+            sum += (uint64_t) abs(2 * c - lx - rx) + (uint64_t) abs(2 * c - uy - dy);
+        }
+    }
+    return sum;
+}
+
+static void t_light_denoise_and_wide_sun(void)
+{
+    const struct dim vp = make_dim(256, 256);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    struct render_light *rl = render_light_alloc((struct render_light_opts) {
+        .viewport = vp,
+        .world_area = render_proj_rect(make_rect(0, 0, 256, 256)),
+        .disable_contact_ao = true,
+        .soft_obj_shadows = true,
+        .denoise_shadows = false,
+    });
+    require_not_null(rl);
+
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = { .out = { .color = rgba_black() } },
+    });
+
+    // Opaque vertical wall at x=180 splits lit scene from closed dark room.
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(180.0, 0.0), .b = make_pt(180.0, 256.0),
+    });
+
+    locus_cleanup(poly_free) struct poly pillar = {0};
+    poly_add_rect(&pillar, 112.0, 80.0, 32.0, 16.0, poly_ring_outer);
+    render_light_obj_poly(rl, &pillar, INFINITY, 1.0f);
+
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(128.0, 40.0), .z = 200.0f, .radius = 220.0f,
+        .source_radius = 20.0f, .falloff = 0.25f, .center = rgba_white(),
+    });
+
+    // 1. Raw (denoise_shadows == false): zero denoise VRAM allocated.
+    locus_cleanup(image_free) struct image raw_img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_eq(rl->denoise.scratch.tex, 0U);
+    expect_eq(rl->denoise.out.tex, 0U);
+    expect_eq(render_light_tex(rl), (uint32_t) rl->accum.tex);
+
+    uint64_t raw_var = light_patch_laplacian_sum(&raw_img, 80, 120, 112, 168);
+    expect_gt(raw_var, 400ULL);
+
+    // 2. Toggle denoise_shadows == true: reuses cached Pass 3 accum without re-running static pass.
+    render_light_set_quality(rl, (struct render_light_opts) {
+        .disable_contact_ao = true, .soft_obj_shadows = true, .denoise_shadows = true,
+    });
+    expect(!rl->dirty.static_pass);
+    expect(rl->dirty.denoise);
+
+    locus_cleanup(image_free) struct image den_img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_ne(rl->denoise.scratch.tex, 0U);
+    expect_ne(rl->denoise.out.tex, 0U);
+    expect_eq(render_light_tex(rl), (uint32_t) rl->denoise.out.tex);
+
+    // Soft penumbra IGN grain is markedly smoothed while closed wall at x=180 stays crisp.
+    uint64_t den_var = light_patch_laplacian_sum(&den_img, 80, 120, 112, 168);
+    expect_lt(den_var * 2ULL, raw_var);
+    expect_gt(image_at(&den_img, 174, 64)->r, 150);
+    expect_lt(image_at(&den_img, 182, 64)->r, 20);
+    engine_check_px(test_loc_here(), &den_img, 188, 64, rgba_black(), 2);
+
+    // 3. Toggling denoise_shadows OFF returns pristine un-denoised accum.tex instantaneously.
+    render_light_set_quality(rl, (struct render_light_opts) {
+        .disable_contact_ao = true, .soft_obj_shadows = true, .denoise_shadows = false,
+    });
+    expect_eq(render_light_tex(rl), (uint32_t) rl->accum.tex);
+    locus_cleanup(image_free) struct image off_img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_mem_eq(raw_img.px, off_img.px, (size_t) vp.w * (size_t) vp.h * 4U);
+
+    // 4. Dynamic light frames preserve raw static_lm without double-denoising.
+    render_light_set_quality(rl, (struct render_light_opts) {
+        .disable_contact_ao = true, .soft_obj_shadows = true, .denoise_shadows = true,
+    });
+    render_light_dyn_add(rl, (struct render_light_src) {
+        .pos = make_pt(224.0, 200.0), .z = 5.0f, .radius = 24.0f, .center = rgba_white(),
+    });
+    locus_cleanup(image_free) struct image dyn_img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_gt(image_at(&dyn_img, 224, 200)->r, 200);
+    expect_eq(image_at(&dyn_img, 96, 144)->r, image_at(&den_img, 96, 144)->r);
+
+    render_light_dyn_clear(rl);
+    locus_cleanup(image_free) struct image restored_img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    for (uint32_t y = 0; y < (uint32_t) vp.h; ++y) {
+        for (uint32_t x = 0; x < (uint32_t) vp.w; ++x) {
+            struct rgba a = *image_at(&den_img, x, y);
+            struct rgba b = *image_at(&restored_img, x, y);
+            expect_le(abs((int) a.r - (int) b.r), 1);
+            expect_le(abs((int) a.g - (int) b.g), 1);
+            expect_le(abs((int) a.b - (int) b.b), 1);
+            expect_eq(a.a, b.a);
+        }
+    }
+
+    // 5. Wide sun angular_radius up to 0.85 rad (45 deg = 0.785398 rad, clamp at 0.85 rad).
+    render_light_objs_clear(rl);
+    render_light_walls_clear(rl);
+    render_light_srcs_clear(rl);
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(128.0, 80.0), .b = make_pt(128.0, 176.0),
+    });
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = { .out = { .color = rgba_black() } },
+        .sun = {
+            .on = true, .color = rgba_white(), .intensity = 1.0f,
+            .azimuth = 0.0f, .elevation = 0.6f, .angular_radius = 1.2f,
+        },
+    });
+    expect_near((double) rl->env.sun.angular_radius, 0.85, 1e-6);
+
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = { .out = { .color = rgba_black() } },
+        .sun = {
+            .on = true, .color = rgba_white(), .intensity = 1.0f,
+            .azimuth = 0.0f, .elevation = 0.6f, .angular_radius = 0.785398f,
+        },
+    });
+    expect_near((double) rl->env.sun.angular_radius, 0.785398, 1e-6);
+
+    locus_cleanup(image_free) struct image sun_img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_gt(image_at(&sun_img, 64, 128)->r, 240);
+    expect_gt(image_at(&sun_img, 148, 86)->r, 20);
+    expect_lt(image_at(&sun_img, 148, 128)->r, image_at(&sun_img, 148, 86)->r);
+
+    render_light_free(rl);
+    render_target_free(albedo);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+
+static void t_light_mood_and_stylization(void)
+{
+    const struct dim vp = make_dim(128, 64);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    struct render_target *white_alb = light_make_albedo(vp, rgba_white());
+    struct render_target *red_alb = light_make_albedo(vp, make_rgba(220, 50, 30, 255));
+
+    struct render_light *rl = render_light_alloc((struct render_light_opts) {
+        .viewport = vp,
+        .world_area = render_proj_rect(make_rect(0, 0, 128, 64)),
+        .disable_contact_ao = true,
+    });
+    require_not_null(rl);
+
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = { .out = { .color = rgba_black(), .intensity = 0.0f } },
+    });
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(16.0, 32.0),
+        .z = 4.0f,
+        .radius = 48.0f,
+        .falloff = 1.1f,
+        .center = rgba_white(),
+        .intensity = 2.0f,
+    });
+
+    // 1. Default mood knobs (0, 0, 0) match baseline exactly.
+    locus_cleanup(image_free) struct image base_img = light_solve_and_read(
+            vp, rl, white_alb, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    locus_cleanup(image_free) struct image zero_mood = light_composite_read(
+            vp, rl, white_alb, rgba_black(),
+            (struct render_light_composite_opts) {
+                .exposure = 1.0f, .shoulder_knee = 1.0f,
+                .shadow_desat = 0.0f, .shadow_floor = 0.0f, .style_bands = 0,
+            });
+    engine_check_px(test_loc_here(), &base_img, 112, 32, rgba_black(), 0);
+    engine_check_px(test_loc_here(), &zero_mood, 112, 32, rgba_black(), 0);
+    expect_eq(image_at(&base_img, 24, 32)->r, image_at(&zero_mood, 24, 32)->r);
+
+    // 2. Shadow floor lifts unlit right side without altering bright peak.
+    locus_cleanup(image_free) struct image floor_img = light_composite_read(
+            vp, rl, white_alb, rgba_black(),
+            (struct render_light_composite_opts) {
+                .shoulder_knee = 1.0f, .shadow_floor = 0.25f,
+            });
+    uint8_t expect_floor = linear_to_srgb_u8(0.25f);
+    expect_le(abs((int) image_at(&floor_img, 112, 32)->r - (int) expect_floor), 2);
+    expect_eq(image_at(&floor_img, 16, 32)->r, image_at(&base_img, 16, 32)->r);
+
+    // 3. Purkinje shadow desaturation cools & desaturates deep shadows while keeping lit peak warm.
+    locus_cleanup(image_free) struct image red_base = light_composite_read(
+            vp, rl, red_alb, rgba_black(),
+            (struct render_light_composite_opts) {
+                .shoulder_knee = 0.80f, .shadow_floor = 0.05f, .shadow_desat = 0.0f,
+            });
+    locus_cleanup(image_free) struct image red_purk = light_composite_read(
+            vp, rl, red_alb, rgba_black(),
+            (struct render_light_composite_opts) {
+                .shoulder_knee = 0.80f, .shadow_floor = 0.05f, .shadow_desat = 1.0f,
+            });
+    struct rgba sh_base = *image_at(&red_base, 112, 32);
+    struct rgba sh_purk = *image_at(&red_purk, 112, 32);
+    expect_gt(sh_base.r, sh_base.b + 20);
+    expect_gt(sh_purk.b, sh_purk.r); // cool-shifted shadow
+    struct rgba lit_purk = *image_at(&red_purk, 16, 32);
+    expect_gt(lit_purk.r, lit_purk.b + 80); // bright lit peak remains vivid warm red
+
+    // 4. Stylized banding quantizes gradient into distinct plateaus.
+    locus_cleanup(image_free) struct image band_img = light_composite_read(
+            vp, rl, white_alb, rgba_black(),
+            (struct render_light_composite_opts) {
+                .shoulder_knee = 1.0f, .style_bands = 3,
+            });
+    int smooth_diffs = 0, band_diffs = 0;
+    for (uint32_t x = 22; x < 58; ++x) {
+        if (image_at(&base_img, x, 32)->r != image_at(&base_img, x + 1, 32)->r)
+            smooth_diffs++;
+        if (image_at(&band_img, x, 32)->r != image_at(&band_img, x + 1, 32)->r)
+            band_diffs++;
+    }
+    expect_gt(smooth_diffs, band_diffs + 5);
+
+    // 5. Exposure + soft-shoulder interaction compresses peak below 255 while lifting midtone.
+    locus_cleanup(image_free) struct image exp_img = light_composite_read(
+            vp, rl, white_alb, rgba_black(),
+            (struct render_light_composite_opts) {
+                .exposure = 2.0f, .shoulder_knee = 0.50f,
+            });
+    expect_gt(image_at(&exp_img, 42, 32)->r, image_at(&base_img, 42, 32)->r);
+    expect_lt(image_at(&exp_img, 16, 32)->r, 255);
+
+    render_light_free(rl);
+    render_target_free(white_alb);
+    render_target_free(red_alb);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_light_finite_wall_corner_continuity(void)
+{
+    struct dim vp = make_dim(128, 128);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    struct render_light *rl = render_light_alloc((struct render_light_opts) {
+        .viewport = vp,
+        .world_area = make_render_proj(0.0, 0.0, 128.0, 128.0),
+        .scale = 1.0f,
+        .disable_obj_shadows = true,
+        .disable_contact_ao = true,
+    });
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = { .out = { .color = make_rgba(128, 128, 128, 255), .intensity = 0.50f } },
+        .sun = {
+            .on = true,
+            .color = rgba_white(),
+            .intensity = 1.0f,
+            .azimuth = 0.95f,
+            .elevation = 0.65f,
+            .angular_radius = 0.15f,
+        },
+    });
+
+    // Single L-corner of finite-height walls (h = 16 -> shadow length ~21 px,
+    // penumbra half-width at tip ~3.2 px -> ~6.4 px smooth transition).
+    struct render_light_wall w_top = {
+        .a = make_pt(16.0, 16.0), .b = make_pt(48.0, 16.0), .height = 16.0f,
+    };
+    struct render_light_wall w_right = {
+        .a = make_pt(48.0, 16.0), .b = make_pt(48.0, 48.0), .height = 16.0f,
+    };
+    render_light_wall(rl, w_top);
+    render_light_wall(rl, w_right);
+    locus_cleanup(image_free) struct image single_img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+
+    // Adding exact duplicate finite-height walls must union identically (no double-darkening).
+    render_light_wall(rl, w_top);
+    render_light_wall(rl, w_right);
+    locus_cleanup(image_free) struct image dup_img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+
+    // Shadow tip of corner (48, 16) sits around (48 + 21*cos(0.95), 16 + 21*sin(0.95)) = (60, 33).
+    int max_dup_diff = 0;
+    int max_step = 0;
+    int min_r = 255, max_r = 0;
+    for (uint32_t y = 26; y < 44; ++y) {
+        for (uint32_t x = 54; x < 72; ++x) {
+            int s = (int) image_at(&single_img, x, y)->r;
+            int d = (int) image_at(&dup_img, x, y)->r;
+            max_dup_diff = locus_max(max_dup_diff, abs(s - d));
+            min_r = locus_min(min_r, s);
+            max_r = locus_max(max_r, s);
+            int sx = abs(s - (int) image_at(&single_img, x + 1, y)->r);
+            int sy = abs(s - (int) image_at(&single_img, x, y + 1)->r);
+            max_step = locus_max(max_step, locus_max(sx, sy));
+        }
+    }
+    expect_gt(max_r - min_r, 100); // actually spans dark shadow to sunlit exterior
+    expect_le(max_dup_diff, 1);    // idempotent union across overlapping finite walls
+    expect_le(max_step, 55);       // smooth penumbra without sharp corner-tip notch
+
+    render_light_free(rl);
+    render_target_free(albedo);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_light_large_softness_no_pinwheel(void)
+{
+    struct dim vp = make_dim(128, 128);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    struct render_light *rl = render_light_alloc((struct render_light_opts) {
+        .viewport = vp,
+        .world_area = make_render_proj(0.0, 0.0, 16.0, 16.0),
+        .scale = 1.0f,
+        .soft_obj_shadows = true,
+        .disable_contact_ao = true,
+    });
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = { .out = { .color = rgba_black(), .intensity = 0.0f } },
+    });
+
+    // Place 4 surrounding h = 1.0 props at distance ~2.5 cells around the center (8, 8).
+    const struct pt props[4] = {
+        make_pt(5.5, 5.5), make_pt(10.5, 5.5),
+        make_pt(5.5, 10.5), make_pt(10.5, 10.5),
+    };
+    for (size_t i = 0; i < array_len(props); ++i) {
+        struct pt c = props[i];
+        struct poly box = {0};
+        struct pt ring[4] = {
+            make_pt(c.x - 0.6, c.y - 0.4), make_pt(c.x + 0.6, c.y - 0.4),
+            make_pt(c.x + 0.6, c.y + 0.4), make_pt(c.x - 0.6, c.y + 0.4),
+        };
+        poly_add_ring(&box, ring, 4, false);
+        render_light_obj_poly(rl, &box, 1.0f, 1.0f);
+        poly_free(&box);
+    }
+
+    // Large soft overhead light (z = 3.0, source_radius = 6.0) at (8, 8).
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(8.0, 8.0),
+        .z = 3.0f,
+        .radius = 8.0f,
+        .core_radius = 1.5f,
+        .source_radius = 6.0f,
+        .falloff = 1.1f,
+        .halo_falloff = 2.0f,
+        .center = rgba_white(),
+        .intensity = 0.90f,
+    });
+
+    locus_cleanup(image_free) struct image img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+
+    // Pixels on a ring of radius ~0.5 cells (4 px) around the bulb center (64, 64) have
+    // no obstacles between them and the bulb and must remain uniformly lit (no pinwheel).
+    int min_r = 255, max_r = 0;
+    for (int a = 0; a < 36; ++a) {
+        double ang = (double) a * (2.0 * f64_pi / 36.0);
+        uint32_t x = (uint32_t) lround(64.0 + 4.0 * cos(ang));
+        uint32_t y = (uint32_t) lround(64.0 + 4.0 * sin(ang));
+        int v = (int) image_at(&img, x, y)->r;
+        min_r = locus_min(min_r, v);
+        max_r = locus_max(max_r, v);
+    }
+    expect_le(max_r - min_r, 6);
+    expect_gt(min_r, 200);
+
+    render_light_free(rl);
+    render_target_free(albedo);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_light_roof_plane_blocks_sun_through_window(void)
+{
+    struct dim vp = make_dim(128, 128);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    struct render_target *roof = render_target_alloc((struct render_target_opts) {
+        .viewport = vp,
+        .area = make_rect(0, 0, vp.w, vp.h),
+        .scale = { 1.0f, 1.0f },
+        .fmt = render_target_fmt_r8,
+    });
+    render_target_begin(roof, rgba_black());
+    {
+        render_layer rl = render_layer_push(1);
+        render_rect(rl, make_rect(24, 24, 64, 64), (struct render_rect_opts) {
+            .fill = rgba_white(),
+        });
+        render_layer_pop();
+    }
+    render_target_end();
+
+    struct render_light *rl = render_light_alloc((struct render_light_opts) {
+        .viewport = vp,
+        .world_area = make_render_proj(0.0, 0.0, 128.0, 128.0),
+        .scale = 1.0f,
+        .disable_obj_shadows = true,
+        .disable_contact_ao = true,
+    });
+
+    // South wall y=88 with an open window gap at x in [50..62] (no wall segments in gap).
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(24.0, 88.0), .b = make_pt(50.0, 88.0), .height = 24.0f,
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(62.0, 88.0), .b = make_pt(88.0, 88.0), .height = 24.0f,
+    });
+
+    struct render_light_env env = {
+        .ambient = {
+            .out = { .color = rgba_black(), .intensity = 0.0f },
+            .in  = { .color = rgba_black(), .intensity = 0.0f },
+        },
+        .roof_mask = roof,
+        .roof_area = make_render_proj(0.0, 0.0, 128.0, 128.0),
+        .roof_height = 0.0f,
+        .sun = {
+            .on = true,
+            .color = rgba_white(),
+            .intensity = 1.0f,
+            .azimuth = 0.95f,
+            .elevation = 0.65f,
+            .angular_radius = 0.02f,
+        },
+    };
+
+    // 1. With roof_height = 0 (mask-only), sunlight shoots through the roofed room and exits
+    //    the south window gap onto grass at (62, 96).
+    render_light_set_env(rl, env);
+    locus_cleanup(image_free) struct image mask_only = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_gt(image_at(&mask_only, 62, 96)->r, 200);
+
+    // 2. With roof_height = 24, the roof plane blocks that through-roof sunbeam completely,
+    //    while sunny north-west grass (10, 10) stays bright.
+    env.roof_height = 24.0f;
+    render_light_set_env(rl, env);
+    locus_cleanup(image_free) struct image roof_shadow = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    engine_check_px(test_loc_here(), &roof_shadow, 62, 96, rgba_black(), 2);
+    expect_gt(image_at(&roof_shadow, 10, 10)->r, 220);
+
+    // 3. An indoor local light still shines cleanly out through the south window gap.
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(56.0, 72.0),
+        .z = 12.0f,
+        .radius = 48.0f,
+        .falloff = 1.0f,
+        .center = rgba_white(),
+        .intensity = 1.0f,
+    });
+    locus_cleanup(image_free) struct image indoor_spill = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_gt(image_at(&indoor_spill, 60, 96)->r, 120);
+
+    // 4. Sunny-side north window lets low-angle sunlight stream indoors up to s_roof,
+    //    while solid perimeter walls remain watertight even at the wall-roof seam (y = 24 + s_roof).
+    render_light_srcs_clear(rl);
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(24.0, 24.0), .b = make_pt(40.0, 24.0), .height = 24.0f,
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(56.0, 24.0), .b = make_pt(88.0, 24.0), .height = 24.0f,
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(24.0, 24.0), .b = make_pt(24.0, 88.0), .height = 24.0f,
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(88.0, 24.0), .b = make_pt(88.0, 88.0), .height = 24.0f,
+    });
+    env.sun.azimuth = f32_pi * 0.5f;   // shines straight south (+y), d_hat = (0, -1)
+    env.sun.elevation = f32_pi * 0.25f; // tan = 1.0 -> s_roof = 24 px
+    env.sun.angular_radius = 0.08f;
+    render_light_set_env(rl, env);
+    locus_cleanup(image_free) struct image indoor_sun = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_gt(image_at(&indoor_sun, 48, 32)->r, 200);                    // sunlit through north window (< s_roof)
+    engine_check_px(test_loc_here(), &indoor_sun, 48, 60, rgba_black(), 2); // blocked by roof overhead (> s_roof)
+    engine_check_px(test_loc_here(), &indoor_sun, 72, 48, rgba_black(), 2); // watertight at solid wall-roof seam (== s_roof)
+    engine_check_px(test_loc_here(), &indoor_sun, 56, 96, rgba_black(), 2); // shadowed south window still blocked by roof
+
+    // 5. Oblique-angle sun (Day preset: az=0.55, elev=0.85): solid north & west walls must
+    //    stay watertight along the diagonal wall-roof seam (no per-column overshoot leak).
+    env.sun.azimuth = 0.55f;
+    env.sun.elevation = 0.85f;
+    env.sun.angular_radius = 0.04f;
+    render_light_set_env(rl, env);
+    locus_cleanup(image_free) struct image oblique_sun = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    // s_roof = 24 / tan(0.85) = 21.08 px -> dy = 21.08*sin(0.55) = 11.0 px (y = 24 + 11 = 35),
+    // dx = 21.08*cos(0.55) = 18.0 px (x = 24 + 18 = 42).
+    // Check solid north-wall seam at x=76, y=33..37 and solid west-wall seam at x=40..44, y=68.
+    for (uint32_t y = 33; y <= 37; ++y)
+        engine_check_px(test_loc_here(), &oblique_sun, 76, y, rgba_black(), 2);
+    for (uint32_t x = 40; x <= 44; ++x)
+        engine_check_px(test_loc_here(), &oblique_sun, x, 68, rgba_black(), 2);
+
+    // 6. sun.indoor_atten scales indoor sunbeams without dimming outdoor sunlight.
+    env.sun.azimuth = f32_pi * 0.5f;
+    env.sun.elevation = f32_pi * 0.25f;
+    env.sun.indoor_atten = 0.75f; // 25% indoor strength
+    render_light_set_env(rl, env);
+    locus_cleanup(image_free) struct image atten_sun = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_gt(image_at(&atten_sun, 10, 10)->r, 220);                    // outdoors untouched
+    expect_gt(image_at(&atten_sun, 48, 32)->r, 80);                     // dimmed (~0.25 linear -> ~135 sRGB)
+    expect_lt(image_at(&atten_sun, 48, 32)->r, 170);
+
+    env.sun.indoor_atten = 1.0f; // 0% indoor strength -> blocked indoors, outdoors untouched
+    render_light_set_env(rl, env);
+    locus_cleanup(image_free) struct image zero_in_sun = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_gt(image_at(&zero_in_sun, 10, 10)->r, 220);
+    engine_check_px(test_loc_here(), &zero_in_sun, 48, 32, rgba_black(), 2);
+
+    // 7. Outdoor-through-window far interior wall-roof seam must stay watertight even at
+    //    indoor_atten = 0.0, without blocking sunny grass beyond the building shadow.
+    render_light_walls_clear(rl);
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(24.0, 24.0), .b = make_pt(88.0, 24.0), .height = 24.0f,
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(88.0, 24.0), .b = make_pt(88.0, 88.0), .height = 24.0f,
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(24.0, 24.0), .b = make_pt(24.0, 88.0), .height = 24.0f,
+    });
+    // South wall y=88 with open window gap x in [44..56].
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(24.0, 88.0), .b = make_pt(44.0, 88.0), .height = 24.0f,
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(56.0, 88.0), .b = make_pt(88.0, 88.0), .height = 24.0f,
+    });
+    // az=0.55 -> d_hat=(-0.853,-0.522), elev=0.45 -> s_roof=49.68 (dx=42.4, dy=26.0).
+    // At outdoor p=(66,98), ray enters south window (49.7,88) at z=9.3 and hits the solid
+    // west wall (24,72.3) right at s~s_roof (wall-roof junction).
+    env.sun.azimuth = 0.55f;
+    env.sun.elevation = 0.45f;
+    env.sun.angular_radius = 0.08f;
+    env.sun.indoor_atten = 0.0f;
+    render_light_set_env(rl, env);
+    locus_cleanup(image_free) struct image seam_out = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    for (uint32_t x = 65; x <= 67; ++x)
+        engine_check_px(test_loc_here(), &seam_out, x, 98, rgba_black(), 2);
+    expect_gt(image_at(&seam_out, 80, 120)->r, 220); // sunny grass past roof shadow untouched
+
+    // 8. Aligned corner windows: low-angle outdoor sun rays transiting under a roof between
+    //    two open windows respect sun.indoor_atten without clipping soft roof-edge penumbras.
+    render_light_walls_clear(rl);
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(24.0, 24.0), .b = make_pt(88.0, 24.0), .height = 24.0f,
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(88.0, 24.0), .b = make_pt(88.0, 88.0), .height = 24.0f,
+    });
+    // West wall x=24 with open window gap y in [66..78].
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(24.0, 24.0), .b = make_pt(24.0, 66.0), .height = 24.0f,
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(24.0, 78.0), .b = make_pt(24.0, 88.0), .height = 24.0f,
+    });
+    // South wall y=88 with open window gap x in [44..56].
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(24.0, 88.0), .b = make_pt(44.0, 88.0), .height = 24.0f,
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(56.0, 88.0), .b = make_pt(88.0, 88.0), .height = 24.0f,
+    });
+
+    // At p=(52,92), ray enters south window (45.5,88), transits under roof, and exits west
+    // window (24,74.9) at s=32.8 < s_roof=49.7.
+    env.sun.indoor_atten = 0.0f;
+    render_light_set_env(rl, env);
+    locus_cleanup(image_free) struct image pass_full = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_gt(image_at(&pass_full, 52, 92)->r, 200);
+
+    env.sun.indoor_atten = 0.75f;
+    render_light_set_env(rl, env);
+    locus_cleanup(image_free) struct image pass_dim = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_gt(image_at(&pass_dim, 52, 92)->r, 80);
+    expect_lt(image_at(&pass_dim, 52, 92)->r, 170);
+
+    env.sun.indoor_atten = 1.0f;
+    render_light_set_env(rl, env);
+    locus_cleanup(image_free) struct image pass_zero = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    engine_check_px(test_loc_here(), &pass_zero, 52, 92, rgba_black(), 2);
+    // Normal soft roof-shadow penumbra at p=(96,114) (q_roof=(53.6,88.05) on south roof edge)
+    // must remain identical between indoor_atten=0.0 and indoor_atten=1.0.
+    expect_le(abs((int) image_at(&pass_full, 96, 114)->r - (int) image_at(&pass_zero, 96, 114)->r), 2);
+    expect_gt(image_at(&pass_zero, 80, 120)->r, 220);
+
+    render_light_free(rl);
+    render_target_free(roof);
+    render_target_free(albedo);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_light_tinted_window_no_penumbra_fringe(void)
+{
+    const struct dim vp = make_dim(256, 256);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    struct render_light *rl = render_light_alloc((struct render_light_opts) {
+        .viewport = vp,
+        .world_area = render_proj_rect(make_rect(0, 0, 256, 256)),
+        .disable_obj_shadows = true,
+        .disable_contact_ao = true,
+        .hard_wall_shadows = false,
+    });
+    require_not_null(rl);
+
+    // 1. Infinite-height pure-red window [y=112..144] flanked by opaque walls at x=64
+    //    under wide soft sun (azimuth=0 -> +X, angular_radius=0.20 rad -> penumbra half-width
+    //    ~13 px at x=128). Every pixel across both penumbra edges must remain pure red
+    //    (no un-tinted white/green/blue fringe from global cov_w dilution).
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = { .out = { .color = rgba_black() } },
+        .sun = {
+            .on = true,
+            .color = rgba_white(),
+            .intensity = 1.0f,
+            .azimuth = 0.0f,
+            .elevation = 0.80f,
+            .angular_radius = 0.20f,
+        },
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(64.0, 20.0), .b = make_pt(64.0, 112.0),
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(64.0, 112.0), .b = make_pt(64.0, 144.0),
+        .tint = make_rgba(255, 0, 0, 255), .opacity = 1.0f,
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(64.0, 144.0), .b = make_pt(64.0, 236.0),
+    });
+
+    locus_cleanup(image_free) struct image sun_img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+
+    engine_check_px(test_loc_here(), &sun_img, 128, 80, rgba_black(), 1);
+    struct rgba ctr = *image_at(&sun_img, 128, 128);
+    expect_gt(ctr.r, 240);
+    expect_le(ctr.g, 1);
+    expect_le(ctr.b, 1);
+
+    struct rgba top_edge = *image_at(&sun_img, 128, 112);
+    struct rgba bot_edge = *image_at(&sun_img, 128, 144);
+    expect_gt(top_edge.r, 40);
+    expect_lt(top_edge.r, 220);
+    expect_gt(bot_edge.r, 40);
+    expect_lt(bot_edge.r, 220);
+
+    for (uint32_t y = 90; y <= 166; ++y) {
+        struct rgba px = *image_at(&sun_img, 128, y);
+        expect_le(px.g, 1);
+        expect_le(px.b, 1);
+    }
+
+    // Hard wall mode stays crisp with pure-red center and dark shadow just outside edges.
+    render_light_set_quality(rl, (struct render_light_opts) {
+        .disable_obj_shadows = true,
+        .disable_contact_ao = true,
+        .hard_wall_shadows = true,
+    });
+    locus_cleanup(image_free) struct image hard_sun = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_gt(image_at(&hard_sun, 128, 128)->r, 240);
+    expect_le(image_at(&hard_sun, 128, 128)->g, 1);
+    engine_check_px(test_loc_here(), &hard_sun, 128, 110, rgba_black(), 1);
+    engine_check_px(test_loc_here(), &hard_sun, 128, 146, rgba_black(), 1);
+
+    // 2. Finite-height pure-red window (h=12) flanked by finite-height opaque walls (h=12)
+    //    with a soft local point light (z=24, source_radius=12 at (32,128)): light clearing
+    //    the top creates a baseline G/B level across the window center, and per-column
+    //    tinting guarantees G/B never spike upward along the opaque/window penumbra seams.
+    render_light_clear(rl);
+    render_light_set_quality(rl, (struct render_light_opts) {
+        .disable_obj_shadows = true,
+        .disable_contact_ao = true,
+        .hard_wall_shadows = false,
+    });
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = { .out = { .color = rgba_black() } },
+    });
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(32.0, 128.0),
+        .z = 24.0f,
+        .radius = 160.0f,
+        .source_radius = 12.0f,
+        .falloff = 0.01f,
+        .center = rgba_white(),
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(64.0, 20.0), .b = make_pt(64.0, 112.0), .height = 12.0f,
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(64.0, 112.0), .b = make_pt(64.0, 144.0), .height = 12.0f,
+        .tint = make_rgba(255, 0, 0, 255), .opacity = 1.0f,
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(64.0, 144.0), .b = make_pt(64.0, 236.0), .height = 12.0f,
+    });
+
+    locus_cleanup(image_free) struct image fin_img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    struct rgba fin_ctr = *image_at(&fin_img, 104, 128);
+    expect_gt(fin_ctr.r, fin_ctr.g + 40);
+    for (uint32_t y = 96; y <= 160; ++y) {
+        struct rgba px = *image_at(&fin_img, 104, y);
+        expect_le((int) px.g, (int) fin_ctr.g + 4);
+        expect_le((int) px.b, (int) fin_ctr.b + 4);
+    }
+
+    render_light_free(rl);
+    render_target_free(albedo);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_light_review_regressions(void)
+{
+    const struct dim vp = make_dim(64, 64);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    struct render_target *roof = render_target_alloc((struct render_target_opts) {
+        .viewport = vp, .fmt = render_target_fmt_r8, .samples = 0,
+    });
+    require_not_null(roof);
+    render_target_begin(roof, rgba_black());
+    render_layer l = render_layer_push(1);
+    render_rect(l, make_rect(16, 16, 32, 32), (struct render_rect_opts) { .fill = rgba_white() });
+    render_layer_pop();
+    render_target_end();
+
+    struct render_light *rl = render_light_alloc((struct render_light_opts) {
+        .viewport = vp,
+        .world_area = render_proj_rect(make_rect(0, 0, 64, 64)),
+        .disable_contact_ao = true,
+        .denoise_shadows = true,
+    });
+    require_not_null(rl);
+
+    // 1. denoise_shadows on HDR +Inf overflow + border pixels (x == 0):
+    //    must sanitize +Inf -> finite 65504.0 so neither the peak nor its 9x9 gray
+    //    neighbors are poisoned by +Inf/+Inf = NaN.
+    const struct rgba gray_amb = make_rgba(128, 128, 128, 255);
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = { .out = { .color = gray_amb, .intensity = 1.0f } },
+    });
+    struct render_light_src inf_src = {
+        .pos = make_pt(0.5, 32.0),
+        .z = 6.0f,
+        .radius = 2.0f,
+        .center = rgba_white(),
+        .intensity = 50000.0f,
+    };
+    render_light_add(rl, inf_src);
+    render_light_add(rl, inf_src);
+
+    locus_cleanup(image_free) struct image den_inf = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) {
+                .exposure = 1.0f, .shoulder_knee = 1.0f,
+            });
+    engine_check_px(test_loc_here(), &den_inf, 0, 32, rgba_white(), 4);
+    engine_check_px(test_loc_here(), &den_inf, 6, 32, gray_amb, 4);
+
+    // Verify raw GL_RGBA16F denoise output has zero NaN/Inf across all pixels.
+    float hdr_px[64 * 64 * 4] = {0};
+    glGetTextureImage(rl->denoise.out.tex, 0, GL_RGBA, GL_FLOAT, sizeof(hdr_px), hdr_px);
+    for (size_t i = 0; i < array_len(hdr_px); ++i)
+        expect(isfinite(hdr_px[i]));
+
+    // 2. Huge roof_height (1e36f) is clamped to <= 65000.0f and azimuth=0 stays clean.
+    render_light_clear(rl);
+    render_light_set_quality(rl, (struct render_light_opts) {
+        .disable_contact_ao = true, .denoise_shadows = false,
+    });
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = { .out = { .color = rgba_black(), .intensity = 0.0f } },
+        .roof_mask = roof,
+        .roof_height = 1e36f,
+        .sun = {
+            .on = true, .color = rgba_white(), .intensity = 1.0f,
+            .azimuth = 0.0f, .elevation = 0.65f,
+        },
+    });
+    expect_le(rl->env.roof_height, 65000.0f);
+    expect_gt(rl->env.roof_height, 0.0f);
+
+    locus_cleanup(image_free) struct image roof_clamp = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    // With a 65000-unit-high wall-less roof at elev=0.65, the roof shadow lands far offscreen
+    // while all on-screen pixels stay cleanly sunlit with no NaN/Inf overflow.
+    expect_gt(image_at(&roof_clamp, 32, 32)->r, 220);
+    expect_gt(image_at(&roof_clamp, 10, 10)->r, 220);
+    expect_gt(image_at(&roof_clamp, 56, 32)->r, 220);
+
+    // 3. Explicit 0.0f for sun.intensity, ao.radius, and ao.strength stays 0 (no silent fallback).
+    render_light_clear(rl);
+    render_light_set_quality(rl, (struct render_light_opts) {
+        .disable_contact_ao = false, .denoise_shadows = false,
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(32.0, 16.0), .b = make_pt(32.0, 48.0),
+    });
+
+    const struct rgba amb_col = make_rgba(200, 200, 200, 255);
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = { .out = { .color = amb_col, .intensity = 1.0f } },
+        .sun = {
+            .on = true, .color = rgba_white(), .intensity = 0.0f,
+            .azimuth = 0.0f, .elevation = 0.65f,
+        },
+        .ao = { .radius = 0.0f, .strength = 0.8f },
+    });
+    locus_cleanup(image_free) struct image ao_r0 = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    engine_check_px(test_loc_here(), &ao_r0, 10, 10, amb_col, 2);
+    engine_check_px(test_loc_here(), &ao_r0, 33, 32, amb_col, 2);
+
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = { .out = { .color = amb_col, .intensity = 1.0f } },
+        .sun = {
+            .on = true, .color = rgba_white(), .intensity = 0.0f,
+            .azimuth = 0.0f, .elevation = 0.65f,
+        },
+        .ao = { .radius = 16.0f, .strength = 0.0f },
+    });
+    locus_cleanup(image_free) struct image ao_k0 = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    engine_check_px(test_loc_here(), &ao_k0, 10, 10, amb_col, 2);
+    engine_check_px(test_loc_here(), &ao_k0, 33, 32, amb_col, 2);
+
+    // Control check: non-zero radius and strength darkens wall crease at (33, 32).
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = { .out = { .color = amb_col, .intensity = 1.0f } },
+        .ao = { .radius = 16.0f, .strength = 0.8f },
+    });
+    locus_cleanup(image_free) struct image ao_on = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_lt(image_at(&ao_on, 33, 32)->r, 140);
+
+    // 4. crisp_obj_alpha = true with alpha_cut = 1.0f preserves fully opaque sprite (alpha == 1.0).
+    render_light_clear(rl);
+    render_light_set_quality(rl, (struct render_light_opts) {
+        .alpha_cut = 1.0f, .crisp_obj_alpha = true, .disable_contact_ao = true,
+    });
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = { .out = { .color = rgba_black(), .intensity = 0.0f } },
+    });
+    uint32_t opaque_spr = light_make_solid_tex(rgba_white());
+    render_light_obj_tex(rl, opaque_spr, render_proj_rect(make_rect(24, 24, 16, 16)),
+            (struct render_tex_opts) {0}, 10.0f, 1.0f);
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(12.0, 32.0), .z = 5.0f, .radius = 48.0f, .center = rgba_white(),
+    });
+    locus_cleanup(image_free) struct image crisp1 = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    engine_check_px(test_loc_here(), &crisp1, 48, 32, rgba_black(), 2);
+    expect_gt(image_at(&crisp1, 18, 32)->r, 120);
+
+    render_tex_free(opaque_spr);
+    render_light_free(rl);
+    render_target_free(roof);
+    render_target_free(albedo);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_light_style_bands_scope_soft_and_per_light(void)
+{
+    struct dim vp = make_dim(128, 64);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    struct render_target *roof = render_target_alloc((struct render_target_opts) {
+        .viewport = vp, .area = make_rect(0, 0, vp.w, vp.h), .fmt = render_target_fmt_r8,
+    });
+    render_target_begin(roof, rgba_black());
+    {
+        render_layer l = render_layer_push(1);
+        render_rect(l, make_rect(0, 0, 64, 64), (struct render_rect_opts) {
+            .fill = rgba_white(),
+        });
+        render_layer_pop();
+    }
+    render_target_end();
+
+    struct render_light *rl = render_light_alloc((struct render_light_opts) {
+        .viewport = vp, .world_area = render_proj_rect(make_rect(0, 0, vp.w, vp.h)),
+        .disable_contact_ao = true, .disable_obj_shadows = true,
+    });
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = {
+            .out = { .color = rgba_white(), .intensity = 0.05f },
+            .in  = { .color = rgba_white(), .intensity = 0.05f },
+        },
+        .roof_mask = roof,
+        .roof_area = render_proj_rect(make_rect(0, 0, vp.w, vp.h)),
+    });
+
+    // Two non-overlapping identical smooth point lights: left (indoors, x=16) and right (outdoors, x=80).
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(16.0, 32.0), .z = 4.0f, .radius = 28.0f,
+        .falloff = 1.0f, .center = rgba_white(), .intensity = 0.95f,
+    });
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(80.0, 32.0), .z = 4.0f, .radius = 28.0f,
+        .falloff = 1.0f, .center = rgba_white(), .intensity = 0.95f,
+    });
+    render_light_solve(rl);
+
+    locus_cleanup(image_free) struct image smooth_img = light_composite_read(
+            vp, rl, albedo, rgba_black(),
+            (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+
+    // 1. Scope = Indoors: left half (roof == 1) bands into plateaus, right half (roof == 0) stays identical to smooth.
+    locus_cleanup(image_free) struct image indoors_img = light_composite_read(
+            vp, rl, albedo, rgba_black(),
+            (struct render_light_composite_opts) {
+                .shoulder_knee = 1.0f,
+                .style_bands = 3,
+                .scope = render_light_bands_indoors,
+                .band_soft = 0.0f,
+            });
+    int smooth_l = 0, ind_l = 0, out_mismatch = 0;
+    for (uint32_t x = 18; x < 42; ++x) {
+        if (image_at(&smooth_img, x, 32)->r != image_at(&smooth_img, x + 1, 32)->r) smooth_l++;
+        if (image_at(&indoors_img, x, 32)->r != image_at(&indoors_img, x + 1, 32)->r) ind_l++;
+    }
+    for (uint32_t x = 82; x < 106; ++x) {
+        int dr = abs((int) image_at(&smooth_img, x, 32)->r - (int) image_at(&indoors_img, x, 32)->r);
+        if (dr > 1) out_mismatch++;
+    }
+    expect_gt(smooth_l, ind_l + 5);
+    expect_eq(out_mismatch, 0);
+
+    // 2. Band Softness: soft = 1.0 produces strictly more intermediate gradient steps than soft = 0.0.
+    locus_cleanup(image_free) struct image soft_img = light_composite_read(
+            vp, rl, albedo, rgba_black(),
+            (struct render_light_composite_opts) {
+                .shoulder_knee = 1.0f,
+                .style_bands = 3,
+                .scope = render_light_bands_all,
+                .band_soft = 1.0f,
+            });
+    int soft_l = 0;
+    for (uint32_t x = 18; x < 42; ++x) {
+        if (image_at(&soft_img, x, 32)->r != image_at(&soft_img, x + 1, 32)->r) soft_l++;
+    }
+    expect_gt(soft_l, ind_l + 3);
+
+    // 3. Scope = Local Lights disables global Pass 4 banding cleanly; per-light style_bands=3
+    //    bands only the left light while leaving the right light completely smooth.
+    locus_cleanup(image_free) struct image skip_global_img = light_composite_read(
+            vp, rl, albedo, rgba_black(),
+            (struct render_light_composite_opts) {
+                .shoulder_knee = 1.0f,
+                .style_bands = 3,
+                .scope = render_light_bands_lights,
+            });
+    int skip_mismatch = 0;
+    for (uint32_t x = 18; x < 42; ++x) {
+        int dr = abs((int) image_at(&smooth_img, x, 32)->r - (int) image_at(&skip_global_img, x, 32)->r);
+        if (dr > 1) skip_mismatch++;
+    }
+    expect_eq(skip_mismatch, 0);
+
+    render_light_srcs_clear(rl);
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(16.0, 32.0), .z = 4.0f, .radius = 28.0f,
+        .falloff = 1.0f, .center = rgba_white(), .intensity = 0.95f,
+        .style_bands = 3, .band_soft = 0.0f,
+    });
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(80.0, 32.0), .z = 4.0f, .radius = 28.0f,
+        .falloff = 1.0f, .center = rgba_white(), .intensity = 0.95f,
+        .style_bands = 0,
+    });
+    locus_cleanup(image_free) struct image per_light_img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    int pl_l = 0, pl_r = 0;
+    for (uint32_t x = 18; x < 42; ++x) {
+        if (image_at(&per_light_img, x, 32)->r != image_at(&per_light_img, x + 1, 32)->r) pl_l++;
+        if (image_at(&per_light_img, x + 64, 32)->r != image_at(&per_light_img, x + 65, 32)->r) pl_r++;
+    }
+    expect_gt(pl_r, pl_l + 5);
+
+    render_light_free(rl);
+    render_target_free(roof);
+    render_target_free(albedo);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_light_roof_corner_penumbra_smooth(void)
+{
+    const struct dim vp = make_dim(256, 256);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    // Reproduces the outdoor NW shadow corner of a closed roofed building [39..53]x[15..26]
+    // (h = 3.0) under low oblique soft sun (d_hat ~ (+0.88, -0.47), elev ~ 17 deg,
+    // angular_radius = 0.08 rad) with bilateral denoise enabled.
+    const struct render_proj cam = make_render_proj(29.0, 18.2, 3.6, 3.2);
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    struct render_light *rl = render_light_alloc((struct render_light_opts) {
+        .viewport = vp,
+        .world_area = cam,
+        .disable_obj_shadows = true,
+        .disable_contact_ao = true,
+        .hard_wall_shadows = false,
+        .denoise_shadows = true,
+    });
+    require_not_null(rl);
+
+    const struct render_proj roof_area = make_render_proj(38.5, 14.5, 15.0, 12.0);
+    struct render_target *roof = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(960, 768),
+        .area = make_rect(0, 0, 960, 768),
+        .scale = { 1.0f, 1.0f },
+        .fmt = render_target_fmt_r8,
+    });
+    require_not_null(roof);
+    locus_cleanup(poly_free) struct poly rp = {0};
+    const struct pt rpts[4] = {
+        make_pt(39.0, 15.0), make_pt(53.0, 15.0),
+        make_pt(53.0, 26.0), make_pt(39.0, 26.0),
+    };
+    poly_add_ring(&rp, rpts, 4, poly_ring_outer);
+    render_target_begin(roof, rgba_black());
+    render_layer l = render_layer_push(1);
+    render_poly(l, &rp, (struct render_poly_opts) {
+        .color = rgba_white(),
+        .area = roof_area,
+    });
+    render_layer_pop();
+    render_target_end();
+
+    for (size_t i = 0; i < 4; ++i) {
+        render_light_wall(rl, (struct render_light_wall) {
+            .a = rpts[i],
+            .b = rpts[(i + 1) % 4],
+            .height = 3.0f,
+        });
+    }
+
+    struct render_light_env env = {
+        .ambient = {
+            .out = { .color = rgba_white(), .intensity = 0.0f },
+            .in = { .color = rgba_white(), .intensity = 0.0f },
+        },
+        .roof_mask = roof,
+        .roof_area = roof_area,
+        .roof_height = 3.0f,
+        .sun = {
+            .on = true,
+            .color = rgba_white(),
+            .intensity = 1.0f,
+            .indoor_atten = 0.0f,
+            .azimuth = 2.65f,
+            .elevation = 0.30f,
+            .angular_radius = 0.08f,
+        },
+    };
+    render_light_set_env(rl, env);
+    locus_cleanup(image_free) struct image img_in100 = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+
+    env.sun.indoor_atten = 1.0f;
+    render_light_set_env(rl, env);
+    locus_cleanup(image_free) struct image img_in0 = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+
+    // 1. Solid corner penumbra must be invariant to sun.indoor_atten (no centerline
+    //    eval_roof_transit cliff or coarse stair-steps cutting across outdoor rays).
+    int max_diff = 0;
+    for (uint32_t y = 0; y < vp.h; ++y) {
+        for (uint32_t x = 0; x < vp.w; ++x) {
+            int d = abs((int) image_at(&img_in100, x, y)->r - (int) image_at(&img_in0, x, y)->r);
+            if (d > max_diff) max_diff = d;
+        }
+    }
+    expect_le(max_diff, 2);
+
+    // 2. Soft roof-edge shadow must transition smoothly across the projected west roof edge
+    //    (no unjittered 20% center-tap step discontinuity in eval_roof_sun_vis).
+    //    With exact 3D elliptical sun projection (el=0.30, ang=0.08, h=3.0), full umbra
+    //    begins past x = 39.0 - (3.0 / (tan(0.30)+tan(0.08))) * (-cos(2.65)) = 32.21 (~px 228).
+    int max_horiz_step = 0;
+    for (uint32_t x = 16; x + 4 < 245; ++x) {
+        int step = abs((int) image_at(&img_in0, x + 4, 210)->r - (int) image_at(&img_in0, x, 210)->r);
+        if (step > max_horiz_step) max_horiz_step = step;
+    }
+    expect_gt(image_at(&img_in0, 16, 210)->r, 230);  // sunlit left of west roof shadow
+    expect_lt(image_at(&img_in0, 245, 210)->r, 20);  // full 3D umbra inside roof shadow
+    expect_le(max_horiz_step, 18);
+
+    render_light_free(rl);
+    render_target_free(roof);
+    render_target_free(albedo);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+
+static void t_light_joint_bleed_and_distant_wall_seal(void)
+{
+    const struct dim vp = make_dim(128, 128);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    struct render_target *roof = render_target_alloc((struct render_target_opts) {
+        .viewport = vp,
+        .area = make_rect(0, 0, vp.w, vp.h),
+        .scale = { 1.0f, 1.0f },
+        .fmt = render_target_fmt_r8,
+    });
+    require_not_null(roof);
+
+    struct render_light *rl = render_light_alloc((struct render_light_opts) {
+        .viewport = vp,
+        .world_area = render_proj_rect(make_rect(0, 0, vp.w, vp.h)),
+        .disable_contact_ao = true,
+        .disable_obj_shadows = true,
+    });
+    require_not_null(rl);
+
+    const struct render_light_composite_opts comp = { .shoulder_knee = 1.0f };
+
+    // 1. bleed > 0 consistency across the soft-sun roof-penumbra use_joint boundary:
+    //    Roof [16..40]x[0..64] at h=10 under sun (+X, slope=0.5, ang=0.06) casts a soft
+    //    south roof edge across y=64 at x=48 (s_roof=20 -> q_roof=(28, 64)). A vertical
+    //    wall at x=44 with bleed=8 lets x=48 (4 units past wall < bleed) stay lit in BOTH
+    //    the joint penumbra (y=64) and non-joint outdoors (y=72), with zero dark notch.
+    render_target_begin(roof, rgba_black());
+    {
+        render_layer l = render_layer_push(1);
+        render_rect(l, make_rect(16, 0, 24, 64), (struct render_rect_opts) { .fill = rgba_white() });
+        render_layer_pop();
+    }
+    render_target_end();
+
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(44.0, 0.0), .b = make_pt(44.0, 128.0),
+        .height = INFINITY, .opacity = 1.0f, .bleed = 8.0f,
+    });
+    render_light_set_env(rl, (struct render_light_env) {
+        .roof_mask = roof,
+        .roof_area = render_proj_rect(make_rect(0, 0, vp.w, vp.h)),
+        .roof_height = 10.0f,
+        .sun = {
+            .on = true, .color = rgba_white(), .intensity = 1.0f,
+            .azimuth = 0.0f, .elevation = atanf(0.5f), .angular_radius = 0.06f,
+            .indoor_atten = 0.0f,
+        },
+    });
+    locus_cleanup(image_free) struct image bleed_img = light_solve_and_read(vp, rl, albedo, comp);
+
+    // Deep under roof shadow (48, 54) is dark; past roof penumbra (48, 72) is full sun;
+    // right on the soft penumbra center (48, 64) where use_joint==true, bleed=8 keeps it lit (~half sun).
+    expect_lt(image_at(&bleed_img, 48, 54)->r, 10);
+    expect_gt(image_at(&bleed_img, 48, 64)->r, 120);
+    expect_gt(image_at(&bleed_img, 48, 72)->r, 240);
+    // Beyond bleed distance (x=56 is 12 units past x=44 > bleed=8), wall shadows normally.
+    expect_lt(image_at(&bleed_img, 56, 72)->r, 10);
+
+    // 2. Finite wall (h >= roof_height) placed past s_roof is NOT falsely sealed as infinite:
+    //    Roof [40..80]x[16..112] at h=8 under sun (+X, slope=0.5 -> s_roof=16).
+    //    At indoor receiver P=(54, 64), q_roof=(38, 64) clears the west roof edge (x=40),
+    //    while s_roof - roof_back = 13 -> (41, 64) lies under the roof. A distant courtyard
+    //    wall at x=20 (x_hit=34 >> s_roof + roof_back, h=10 < z_ray=17) must be cleared!
+    render_target_begin(roof, rgba_black());
+    {
+        render_layer l = render_layer_push(1);
+        render_rect(l, make_rect(40, 16, 40, 96), (struct render_rect_opts) { .fill = rgba_white() });
+        // Second small roof [30..36]x[16..112] paired with parapet wall at x=30 (h=12.5)
+        // exercises eval_sun_roof_walls_joint()'s s_w <= s_r + roof_back parapet guard at P=(56, 64).
+        render_rect(l, make_rect(30, 16, 6, 96), (struct render_rect_opts) { .fill = rgba_white() });
+        render_layer_pop();
+    }
+    render_target_end();
+
+    render_light_walls_clear(rl);
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(20.0, 16.0), .b = make_pt(20.0, 112.0),
+        .height = 10.0f, .opacity = 1.0f,
+    });
+    struct render_light_env env2 = {
+        .roof_mask = roof,
+        .roof_area = render_proj_rect(make_rect(0, 0, vp.w, vp.h)),
+        .roof_height = 8.0f,
+        .sun = {
+            .on = true, .color = rgba_white(), .intensity = 1.0f,
+            .azimuth = 0.0f, .elevation = atanf(0.5f), .angular_radius = 0.0f,
+            .indoor_atten = 0.0f,
+        },
+    };
+    // 2a. Hard sun (wall_vertical_occ): ray at (54, 64) clears wall at x=20 (h=10 < z_ray=17).
+    render_light_set_env(rl, env2);
+    locus_cleanup(image_free) struct image hard_far = light_solve_and_read(vp, rl, albedo, comp);
+    expect_gt(image_at(&hard_far, 54, 64)->r, 230);
+    // Nearby pixel (28, 64) at x_hit=8 (z_ray=4 < h=10) is still shadowed by the wall.
+    expect_lt(image_at(&hard_far, 28, 64)->r, 10);
+
+    // 2b. Soft sun (wall_classify_height + wall_vertical_occ): (54, 64) still clears x=20.
+    env2.sun.angular_radius = 0.03f;
+    render_light_set_env(rl, env2);
+    locus_cleanup(image_free) struct image soft_far = light_solve_and_read(vp, rl, albedo, comp);
+    expect_gt(image_at(&soft_far, 54, 64)->r, 230);
+
+    // 2c. Joint soft-sun parapet wall at x=30 (h=12.0 > roof_height=8) past s_r=16:
+    //     At P=(55, 64) (p.x=55.5 -> q_roof=39.5 inside soft penumbra of x=40 -> use_joint==true),
+    //     s_w=25.5 > s_r + roof_back=19 and z_hit=12.75 > h=12.0, so rays clear the parapet
+    //     even though s_w - roof_back lands under the secondary roof [30..36].
+    render_light_walls_clear(rl);
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(30.0, 16.0), .b = make_pt(30.0, 112.0),
+        .height = 12.0f, .opacity = 1.0f,
+    });
+    env2.sun.angular_radius = 0.06f;
+    render_light_set_env(rl, env2);
+    locus_cleanup(image_free) struct image joint_parapet = light_solve_and_read(vp, rl, albedo, comp);
+    expect_gt(image_at(&joint_parapet, 55, 64)->r, 120);
+
+    render_light_free(rl);
+    render_target_free(roof);
+    render_target_free(albedo);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -1792,4 +3275,15 @@ static const struct test_case light_tests[] = {
     test_case(light_subpixel_proj_and_resize),
     test_case(light_ambient_independent_intensity),
     test_case(light_obj_pos_inf_height),
+    test_case(light_crisp_alpha_soft_obj_and_default_steps),
+    test_case(light_denoise_and_wide_sun),
+    test_case(light_mood_and_stylization),
+    test_case(light_finite_wall_corner_continuity),
+    test_case(light_large_softness_no_pinwheel),
+    test_case(light_roof_plane_blocks_sun_through_window),
+    test_case(light_tinted_window_no_penumbra_fringe),
+    test_case(light_review_regressions),
+    test_case(light_style_bands_scope_soft_and_per_light),
+    test_case(light_roof_corner_penumbra_smooth),
+    test_case(light_joint_bleed_and_distant_wall_seal),
 };

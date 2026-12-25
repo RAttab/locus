@@ -78,8 +78,83 @@ static void t_editor_light_tool_tabs_and_ambiance(void)
     tools_test_pick_dropdown(test_loc_here(), chrome_view_tool, "light.light_preset", 3);
     expect(map_light_env_eq(&lvl->lighting, &night->env));
 
+    struct ui_panel *tp = ui_focus_panel();
+    if (!tp) {
+        tools_test_click_elem(test_loc_here(), chrome_view_tool, "panel", ev_mods_nil);
+        tp = ui_focus_panel();
+    }
+    require_not_null(tp);
+    struct ui_color *amb_out_col = (struct ui_color *) ui_layout_find_id(
+            &tp->layout, str_lit("light.light_amb_out_color"));
+    struct ui_slider *amb_out_int = (struct ui_slider *) ui_layout_find_id(
+            &tp->layout, str_lit("light.light_amb_out_intensity"));
+    struct ui_color *amb_in_col = (struct ui_color *) ui_layout_find_id(
+            &tp->layout, str_lit("light.light_amb_in_color"));
+    struct ui_slider *amb_in_int = (struct ui_slider *) ui_layout_find_id(
+            &tp->layout, str_lit("light.light_amb_in_intensity"));
+    struct ui_color *sun_col = (struct ui_color *) ui_layout_find_id(
+            &tp->layout, str_lit("light.light_sun_color"));
+    struct ui_slider *sun_int = (struct ui_slider *) ui_layout_find_id(
+            &tp->layout, str_lit("light.light_sun_intensity"));
+    struct ui_slider *sun_in = (struct ui_slider *) ui_layout_find_id(
+            &tp->layout, str_lit("light.light_sun_indoor"));
+    struct ui_slider *sun_az = (struct ui_slider *) ui_layout_find_id(
+            &tp->layout, str_lit("light.light_sun_azimuth"));
+    struct ui_slider *sun_el = (struct ui_slider *) ui_layout_find_id(
+            &tp->layout, str_lit("light.light_sun_elevation"));
+    struct ui_slider *sun_soft = (struct ui_slider *) ui_layout_find_id(
+            &tp->layout, str_lit("light.light_sun_softness"));
+    struct ui_slider *ao_rad = (struct ui_slider *) ui_layout_find_id(
+            &tp->layout, str_lit("light.light_ao_radius"));
+    struct ui_slider *ao_str = (struct ui_slider *) ui_layout_find_id(
+            &tp->layout, str_lit("light.light_ao_strength"));
+    require_not_null(amb_out_col);
+    require_not_null(amb_out_int);
+    require_not_null(amb_in_col);
+    require_not_null(amb_in_int);
+    require_not_null(sun_col);
+    require_not_null(sun_int);
+    require_not_null(sun_in);
+    require_not_null(sun_az);
+    require_not_null(sun_el);
+    require_not_null(sun_soft);
+    require_not_null(ao_rad);
+    require_not_null(ao_str);
+
+    // All 5 Ambiance sections start collapsed; expanding each reveals its controls.
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("light.light_amb_out_on"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("light.light_amb_in_on"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("light.light_sun_on"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("light.light_denoise_objs"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("light.light_exposure"))));
+
+    // Toggling Sun off disables its child widgets; toggling back on re-enables them.
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_sec_sun", ev_mods_nil);
+    expect(!sun_col->w.disabled);
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_sun_on", ev_mods_nil);
     expect(lvl->lighting.sun.enabled != night->env.sun.enabled);
+    expect(sun_col->w.disabled);
+    expect(sun_int->w.disabled);
+    expect(sun_in->w.disabled);
+    expect(sun_az->w.disabled);
+    expect(sun_el->w.disabled);
+    expect(sun_soft->w.disabled);
+
+    // Re-enable Sun so Sun softness/indoor sliders are interactive, then collapse Sun.
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_sun_on", ev_mods_nil);
+    expect(lvl->lighting.sun.enabled);
+    expect(!sun_col->w.disabled && !sun_int->w.disabled && !sun_in->w.disabled &&
+           !sun_az->w.disabled && !sun_el->w.disabled && !sun_soft->w.disabled);
+    tools_test_set_slider(test_loc_here(), chrome_view_tool, "light.light_sun_softness", "45.0");
+    expect_near((double) lvl->lighting.sun.softness, 45.0 * M_PI / 180.0, 1e-4);
+    tools_test_set_slider(test_loc_here(), chrome_view_tool, "light.light_sun_indoor", "0.35");
+    expect_near((double) lvl->lighting.sun.indoor, 0.35, 1e-4);
+    session_undo();
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_sec_sun", ev_mods_nil);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("light.light_sun_on"))));
+
+    // Outdoor & Indoor Ambient sections: brightness edit, preset save, undo, and disable gating.
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_sec_amb_out", ev_mods_nil);
     tools_test_set_slider(test_loc_here(), chrome_view_tool, "light.light_amb_out_intensity", "1.75");
     expect_near(lvl->lighting.ambient.out.intensity, 1.75f, 1e-4f);
 
@@ -92,6 +167,196 @@ static void t_editor_light_tool_tabs_and_ambiance(void)
 
     session_undo();
     expect_near(lvl->lighting.ambient.out.intensity, night->env.ambient.out.intensity, 1e-4f);
+
+    expect(!amb_out_col->w.disabled && !amb_out_int->w.disabled);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_amb_out_on", ev_mods_nil);
+    expect(amb_out_col->w.disabled && amb_out_int->w.disabled);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_amb_out_on", ev_mods_nil);
+    expect(!amb_out_col->w.disabled && !amb_out_int->w.disabled);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_sec_amb_out", ev_mods_nil);
+
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_sec_amb_in", ev_mods_nil);
+    expect(!amb_in_col->w.disabled && !amb_in_int->w.disabled);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_amb_in_on", ev_mods_nil);
+    expect(amb_in_col->w.disabled && amb_in_int->w.disabled);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_amb_in_on", ev_mods_nil);
+    expect(!amb_in_col->w.disabled && !amb_in_int->w.disabled);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_sec_amb_in", ev_mods_nil);
+
+    // Shadows & AO section: toggle smooth/soft/denoise/obj_shadows & AO disable gating.
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_sec_shadows", ev_mods_nil);
+    struct ui_checkbox *cb_smooth = (struct ui_checkbox *) ui_layout_find_id(
+            &tp->layout, str_lit("light.light_smooth_objs"));
+    struct ui_checkbox *cb_soft = (struct ui_checkbox *) ui_layout_find_id(
+            &tp->layout, str_lit("light.light_soft_objs"));
+    struct ui_checkbox *cb_denoise = (struct ui_checkbox *) ui_layout_find_id(
+            &tp->layout, str_lit("light.light_denoise_objs"));
+    require_not_null(cb_smooth);
+    require_not_null(cb_soft);
+    require_not_null(cb_denoise);
+    expect(lvl->lighting.shadows.smooth_obj_edges);
+    expect(lvl->lighting.shadows.soft_obj_shadows);
+    expect(!lvl->lighting.shadows.denoise_shadows);
+    expect(!cb_smooth->w.disabled);
+    expect(!cb_soft->w.disabled);
+    expect(!cb_denoise->w.disabled);
+
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_smooth_objs", ev_mods_nil);
+    expect(!lvl->lighting.shadows.smooth_obj_edges);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_soft_objs", ev_mods_nil);
+    expect(!lvl->lighting.shadows.soft_obj_shadows);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_denoise_objs", ev_mods_nil);
+    expect(lvl->lighting.shadows.denoise_shadows);
+
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_obj_shadows", ev_mods_nil);
+    expect(!lvl->lighting.shadows.obj_shadows);
+    expect(cb_smooth->w.disabled);
+    expect(cb_soft->w.disabled);
+    expect(!cb_denoise->w.disabled);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_obj_shadows", ev_mods_nil);
+    expect(lvl->lighting.shadows.obj_shadows);
+    expect(!cb_smooth->w.disabled);
+    expect(!cb_soft->w.disabled);
+
+    expect(!ao_rad->w.disabled && !ao_str->w.disabled);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_ao_on", ev_mods_nil);
+    expect(ao_rad->w.disabled && ao_str->w.disabled);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_ao_on", ev_mods_nil);
+    expect(!ao_rad->w.disabled && !ao_str->w.disabled);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_sec_shadows", ev_mods_nil);
+
+    // Tone & Style section: exposure, knee, shadow desat/floor, style bands/scope/soft + undo.
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_sec_tone", ev_mods_nil);
+    tools_test_set_slider(test_loc_here(), chrome_view_tool, "light.light_exposure", "1.45");
+    expect_near((double) lvl->lighting.grade.exposure, 1.45, 1e-4);
+    tools_test_set_slider(test_loc_here(), chrome_view_tool, "light.light_knee", "0.60");
+    expect_near((double) lvl->lighting.grade.knee, 0.60, 1e-4);
+    tools_test_set_slider(test_loc_here(), chrome_view_tool, "light.light_shadow_desat", "0.65");
+    expect_near((double) lvl->lighting.grade.shadow_desat, 0.65, 1e-4);
+    tools_test_set_slider(test_loc_here(), chrome_view_tool, "light.light_shadow_floor", "0.12");
+    expect_near((double) lvl->lighting.grade.shadow_floor, 0.12, 1e-4);
+    tools_test_pick_dropdown(test_loc_here(), chrome_view_tool, "light.light_style_bands", 2);
+    expect_eq(lvl->lighting.grade.bands, 3U);
+    tools_test_pick_dropdown(test_loc_here(), chrome_view_tool, "light.light_band_scope", 1);
+    expect_eq(lvl->lighting.grade.scope, map_light_bands_indoors);
+    tools_test_pick_dropdown(test_loc_here(), chrome_view_tool, "light.light_band_scope", 2);
+    expect_eq(lvl->lighting.grade.scope, map_light_bands_lights);
+    tools_test_set_slider(test_loc_here(), chrome_view_tool, "light.light_band_soft", "0.65");
+    expect_near((double) lvl->lighting.grade.band_soft, 0.65, 1e-4);
+    session_undo();
+    expect_near((double) lvl->lighting.grade.band_soft, (double) map_light_default_band_soft, 1e-4);
+    session_undo();
+    expect_eq(lvl->lighting.grade.scope, map_light_bands_indoors);
+    session_undo();
+    expect_eq(lvl->lighting.grade.scope, map_light_bands_all);
+    session_undo();
+    expect_eq(lvl->lighting.grade.bands, 0U);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_sec_tone", ev_mods_nil);
+
+    // Ambiance section collapse regressions: focus cleanup, color popover close + reopen,
+    // and scroll offset clamping after collapsing expanded sections.
+    struct ui_str desat_lbl = ui_str_c("Desaturation");
+    expect_le(ui_str_dim(&desat_lbl, ui_st.font.small).w, 82);
+    struct ui_section *sec_out = (struct ui_section *) ui_layout_find_id(
+            &tp->layout, str_lit("light.light_sec_amb_out"));
+    struct ui_section *sec_in = (struct ui_section *) ui_layout_find_id(
+            &tp->layout, str_lit("light.light_sec_amb_in"));
+    struct ui_section *sec_sun = (struct ui_section *) ui_layout_find_id(
+            &tp->layout, str_lit("light.light_sec_sun"));
+    struct ui_section *sec_sh = (struct ui_section *) ui_layout_find_id(
+            &tp->layout, str_lit("light.light_sec_shadows"));
+    struct ui_section *sec_tone = (struct ui_section *) ui_layout_find_id(
+            &tp->layout, str_lit("light.light_sec_tone"));
+    require_not_null(sec_out);
+    require_not_null(sec_in);
+    require_not_null(sec_sun);
+    require_not_null(sec_sh);
+    require_not_null(sec_tone);
+
+    // 1. Collapsing a section while a child widget holds focus clears focus cleanly.
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_sec_amb_out", ev_mods_nil);
+    ui_focus_acquire(tp, &amb_out_int->w);
+    expect_eq(ui_focus_element(), &amb_out_int->w);
+    ui_section_set_open(sec_out, false);
+    engine_step();
+    expect_eq(ui_focus_element(), nullptr);
+
+    // 2. Collapsing while a child ui_color popover is open closes the popover AND keeps
+    //    subsequent ui_color opens working cleanly (catches ui_color_close() misuse).
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_sec_amb_out", ev_mods_nil);
+    struct rect sw = ui_color_swatch_rect(amb_out_col);
+    require(!rect_is_nil(sw));
+    tools_test_click_pos(make_pos(sw.x + sw.w / 2, sw.y + sw.h / 2), ev_mods_nil, 1);
+    expect(ui_color_is_open(amb_out_col));
+    ui_section_set_open(sec_out, false);
+    engine_step();
+    expect(!ui_color_is_open(nullptr));
+
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_sec_amb_out", ev_mods_nil);
+    sw = ui_color_swatch_rect(amb_out_col);
+    require(!rect_is_nil(sw));
+    tools_test_click_pos(make_pos(sw.x + sw.w / 2, sw.y + sw.h / 2), ev_mods_nil, 1);
+    expect(ui_color_is_open(amb_out_col));
+    expect(!rect_is_nil(ui_color_popover_rect()));
+    // Exercise light_amb_event() closed-section guard directly as well.
+    sec_out->open = false;
+    engine_step();
+    expect(!ui_color_is_open(nullptr));
+    sec_out->open = true;
+    engine_step();
+    sw = ui_color_swatch_rect(amb_out_col);
+    tools_test_click_pos(make_pos(sw.x + sw.w / 2, sw.y + sw.h / 2), ev_mods_nil, 1);
+    expect(ui_color_is_open(amb_out_col));
+    expect(!rect_is_nil(ui_color_popover_rect()));
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(!ui_color_is_open(nullptr));
+    ui_section_set_open(sec_out, false);
+    engine_step();
+
+    // 3. Expanding all 5 sections, scrolling down, then collapsing clamps scroll.off.
+    ui_section_set_open(sec_out, true);
+    ui_section_set_open(sec_in, true);
+    ui_section_set_open(sec_sun, true);
+    ui_section_set_open(sec_sh, true);
+    ui_section_set_open(sec_tone, true);
+    engine_step();
+
+    struct ui_scroll *amb_scroll = nullptr;
+    for (ui_node n = sec_out->w.node; sec_out->w.tree && n != ui_node_nil; ) {
+        if (sec_out->w.tree->nodes.v[n].ref.scroll) {
+            amb_scroll = sec_out->w.tree->nodes.v[n].ref.scroll;
+            break;
+        }
+        n = sec_out->w.tree->nodes.v[n].tree.parent;
+    }
+    require_not_null(amb_scroll);
+    expect_gt(amb_scroll->y.content, amb_scroll->y.view);
+    ui_scroll_by(amb_scroll, 0, 500);
+    engine_step();
+    expect_gt(amb_scroll->y.off, 0);
+
+    ui_section_set_open(sec_out, false);
+    ui_section_set_open(sec_in, false);
+    ui_section_set_open(sec_sun, false);
+    ui_section_set_open(sec_sh, false);
+    ui_section_set_open(sec_tone, false);
+    engine_step();
+    expect_eq(amb_scroll->y.off, 0);
+
+    // Per-light Style Bands dropdown in Sources tab edits selected light and supports undo.
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.tab_sources", ev_mods_nil);
+    struct map_light sl = map_light_default(map_light_point);
+    sl.pos = make_pt(6.0, 6.0);
+    map_id lid = session_add_light(lvl->id, &sl);
+    map_light_free(&sl);
+    require(expect_ne(lid, map_id_nil));
+    session_select_set(&lid, 1);
+    engine_step();
+    tools_test_pick_dropdown(test_loc_here(), chrome_view_tool, "light.light_src_bands", 5);
+    expect_eq(map_light_get_c(m, lid)->style_bands, 5U);
+    session_undo();
+    expect_eq(map_light_get_c(m, lid)->style_bands, map_light_bands_inherit);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.tab_ambiance", ev_mods_nil);
 
     // Manage button opens Preferences -> Lighting Presets tab.
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_preset_manage", ev_mods_nil);
@@ -119,9 +384,23 @@ static void t_editor_light_tool_tabs_and_ambiance(void)
     session_undo();
     expect_near(top->shadow_h, 2.5, 1e-6);
 
-    // Switch back to Sources tab.
+    // Switch back to Sources tab and verify light_softness cap up to 6.0g + Falloff dropdown.
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.tab_sources", ev_mods_nil);
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("light.light_z"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("light.light_falloff"))));
+    struct ui_dropdown *dd_falloff = (struct ui_dropdown *) ui_layout_find_id(
+            &tp->layout, str_lit("light.light_falloff"));
+    require_not_null(dd_falloff);
+    expect_eq(ui_dropdown_selected(dd_falloff), (uint64_t) map_light_falloff_smooth + 1U);
+    tools_test_pick_dropdown(test_loc_here(), chrome_view_tool, "light.light_falloff", 1);
+    expect_eq(ui_dropdown_selected(dd_falloff), (uint64_t) map_light_falloff_tabletop + 1U);
+
+    struct ui_slider *src_soft = (struct ui_slider *) ui_layout_find_id(
+            &tp->layout, str_lit("light.light_softness"));
+    require_not_null(src_soft);
+    expect_near(src_soft->max, 6.0, 1e-6);
+    tools_test_set_slider(test_loc_here(), chrome_view_tool, "light.light_softness", "6.0");
+    expect_near(ui_slider_value(src_soft), 6.0, 1e-4);
 
     editor_test_end();
 }
@@ -425,7 +704,12 @@ static void t_editor_light_headless_render(void)
         .elevation = 0.60f,
         .softness = 0.01f,
     };
-    env.shadows = (typeof(env.shadows)) { .hard_walls = false, .obj_shadows = true };
+    env.shadows = (typeof(env.shadows)) {
+        .hard_walls = false,
+        .obj_shadows = true,
+        .smooth_obj_edges = true,
+        .soft_obj_shadows = false,
+    };
     expect(session_set_level_lighting(lvl->id, &env, str_lit("Test Env"), 0));
 
     // Floor layer (shadow_h = 0), printable pillar layer (shadow_h = 2.0), and GM Notes.
@@ -464,6 +748,11 @@ static void t_editor_light_headless_render(void)
     map_id roof_area = area_test_add_rect(lvl->id, make_pt(10.0, 2.0), make_pt(14.0, 5.0));
     require(expect_ne(roof_area, map_id_nil));
     expect(session_set_area_props(roof_area, str_lit("Roof"), true));
+    struct map_area_op wop = map_area_op_default(map_area_op_wall);
+    wop.wall.light.height = map_wall_height_layer;
+    wop.wall.light.mode = map_wall_light_opaque;
+    expect_ne(session_add_area_op(roof_area, print_lyr, &wop), map_id_nil);
+    map_area_op_free(&wop);
 
     // Tall pillar on printable layer at (4.0, 4.0) casts shadow toward (5.5, 5.5).
     struct map_object pillar = map_object_default();
@@ -499,6 +788,93 @@ static void t_editor_light_headless_render(void)
     struct rgba gm_px = light_test_sample(&lit_img, editor_world_to_screen(make_pt(12.0, 3.5)));
     expect_gt((uint32_t) gm_px.r, 150U);
     expect_gt((uint32_t) gm_px.g, 150U);
+
+    // Toggling smooth_obj_edges off and soft_obj_shadows + denoise_shadows + grade on renders cleanly in headless GL.
+    env.shadows.smooth_obj_edges = false;
+    env.shadows.soft_obj_shadows = true;
+    env.shadows.denoise_shadows = true;
+    env.grade = (typeof(env.grade)) {
+        .exposure = 1.25f, .knee = 0.70f,
+        .shadow_desat = 0.50f, .shadow_floor = 0.08f, .bands = 4,
+    };
+    expect(session_set_level_lighting(lvl->id, &env, str_lit("Soft Shadows"), 0));
+    engine_step();
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    locus_cleanup(image_free) struct image soft_img = engine_capture();
+    struct rgba soft_sh = light_test_sample(&soft_img, editor_world_to_screen(make_pt(5.4, 5.4)));
+    expect_lt(light_test_luma(soft_sh) + 40U, light_test_luma(out_px));
+    struct rgba roof_graded = light_test_sample(&soft_img, editor_world_to_screen(make_pt(10.5, 4.0)));
+    expect_gt(roof_graded.b, roof_graded.r); // Purkinje cool shift + shadow floor in dark roofed room
+
+    // Verify white translucent wall/window actually dims light according to Opacity.
+    env.ambient.out.enabled = false;
+    env.sun.enabled = false;
+    env.grade = (typeof(env.grade)) { .exposure = 1.0f, .knee = 1.0f };
+    expect(session_set_level_lighting(lvl->id, &env, str_lit("Dark Window Test"), 0));
+
+    struct map_light wl = map_light_default(map_light_point);
+    wl.pos = make_pt(6.0, 8.0);
+    wl.z = 1.0f;
+    wl.radius.outer = 6.0f;
+    wl.radius.core = 0.0f;
+    wl.intensity = 1.2f;
+    wl.color.center = rgba_white();
+    require(expect_ne(session_add_light(lvl->id, &wl), map_id_nil));
+    map_light_free(&wl);
+
+    struct map_wall pane = map_wall_default();
+    map_curve_push(&pane.curve, make_pt(7.0, 6.0));
+    map_curve_push(&pane.curve, make_pt(7.0, 10.0));
+    pane.style.light.mode = map_wall_light_translucent;
+    pane.style.light.height = map_wall_height_infinite;
+    pane.style.light.tint = rgba_white();
+    pane.style.light.opacity = 0.05;
+    map_id pane_id = session_add_wall(print_lyr, &pane);
+    require(expect_ne(pane_id, map_id_nil));
+
+    engine_step();
+    locus_cleanup(image_free) struct image clear_img = engine_capture();
+    struct rgba clear_px = light_test_sample(&clear_img, editor_world_to_screen(make_pt(8.0, 8.0)));
+    uint32_t clear_luma = light_test_luma(clear_px);
+
+    pane.style.light.opacity = 0.75;
+    expect(session_set_walls_props(&pane_id, 1, &pane, str_lit("Dim White Glass"), 0));
+
+    engine_step();
+    locus_cleanup(image_free) struct image dim_img = engine_capture();
+    uint32_t dim_luma = light_test_luma(
+            light_test_sample(&dim_img, editor_world_to_screen(make_pt(8.0, 8.0))));
+    expect_gt(clear_luma, dim_luma + 40U);
+
+    // Black translucent wall at opacity = 0.05 stays bright (~85-95% of clear, not opaque).
+    pane.style.light.tint = rgba_black();
+    pane.style.light.opacity = 0.05;
+    expect(session_set_walls_props(&pane_id, 1, &pane, str_lit("Clear Black Glass"), 0));
+    engine_step();
+    locus_cleanup(image_free) struct image black_05_img = engine_capture();
+    uint32_t black_05_luma = light_test_luma(
+            light_test_sample(&black_05_img, editor_world_to_screen(make_pt(8.0, 8.0))));
+    expect_ge(black_05_luma * 100U, clear_luma * 85U);
+
+    // Red translucent wall at opacity = 0.05 preserves G/B channels; at 0.50 tints red.
+    pane.style.light.tint = make_rgba(255, 0, 0, 255);
+    pane.style.light.opacity = 0.05;
+    expect(session_set_walls_props(&pane_id, 1, &pane, str_lit("Faint Red Glass"), 0));
+    engine_step();
+    locus_cleanup(image_free) struct image red_05_img = engine_capture();
+    struct rgba red_05_px = light_test_sample(&red_05_img, editor_world_to_screen(make_pt(8.0, 8.0)));
+    expect_ge((uint32_t) red_05_px.g * 100U, (uint32_t) clear_px.g * 85U);
+    expect_ge((uint32_t) red_05_px.b * 100U, (uint32_t) clear_px.b * 85U);
+
+    pane.style.light.opacity = 0.50;
+    expect(session_set_walls_props(&pane_id, 1, &pane, str_lit("Red Glass"), 0));
+    map_wall_free(&pane);
+
+    engine_step();
+    locus_cleanup(image_free) struct image red_50_img = engine_capture();
+    struct rgba red_50_px = light_test_sample(&red_50_img, editor_world_to_screen(make_pt(8.0, 8.0)));
+    expect_gt((uint32_t) red_50_px.r, (uint32_t) red_50_px.g + 25U);
+    expect_gt((uint32_t) red_50_px.r, (uint32_t) red_50_px.b + 25U);
 
     editor_test_check_stderr(test_loc_here());
     editor_test_headless_end();
@@ -540,12 +916,32 @@ static void t_editor_light_interaction_regressions(void)
     struct map_level *lvl = map_active_level(m);
     require_not_null(lvl);
 
-    // 1. Clear cookie default then re-select the same cookie asset -> re-binds cleanly.
+    // 1. Clear cookie with asset still selected -> place light -> Esc deselect
+    //    does NOT re-attach the previously selected cookie; re-selecting re-binds cleanly.
     asset_id cookie_aid = assets_uri_id(str_lit("fs:default/textures/lights/torch_cookie.png"));
     require(expect_ne(cookie_aid, asset_id_nil));
     session_set_selected_asset(cookie_aid);
     engine_step();
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_cookie_clear", ev_mods_nil);
+    tools_test_click_pos(editor_world_to_screen(make_pt(3.0, 3.0)), ev_mods_nil, 1);
+    require(expect_eq(lvl->lights.len, 1U));
+    map_id cleared_id = lvl->lights.v[0].id;
+    const struct map_light *cleared_l = map_light_get_c(m, cleared_id);
+    require_not_null(cleared_l);
+    expect_str_eq(strbuf_cstr(&cleared_l->cookie.uri), "");
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    expect_eq(session_select_count(), 0U);
+
+    tools_test_click_pos(editor_world_to_screen(make_pt(4.0, 3.0)), ev_mods_nil, 1);
+    require(expect_eq(lvl->lights.len, 2U));
+    map_id after_esc_id = lvl->lights.v[1].id;
+    const struct map_light *after_esc_l = map_light_get_c(m, after_esc_id);
+    require_not_null(after_esc_l);
+    expect_str_eq(strbuf_cstr(&after_esc_l->cookie.uri), "");
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    map_id del_tmp[2] = { cleared_id, after_esc_id };
+    require(session_del_entities(del_tmp, 2));
+
     session_set_selected_asset(asset_id_nil);
     engine_step();
     session_set_selected_asset(cookie_aid);
@@ -639,6 +1035,149 @@ static void t_editor_light_interaction_regressions(void)
 // -----------------------------------------------------------------------------
 // 6. Headless-GL regressions (LRU eviction, async cookie, dyn+add, text edit)
 // -----------------------------------------------------------------------------
+
+static void light_test_write_border_tex(
+        const char *root, const char *rel, uint32_t sz, uint32_t core_sz, struct rgba col)
+{
+    locus_cleanup(strbuf_free) struct strbuf p = {0};
+    path_join(&p, make_str_cstr(root), make_str_cstr(rel));
+    require(dir_create_all(path_parent(strbuf_str(&p))));
+
+    locus_cleanup(image_free) struct image img = image_new(sz, sz);
+    uint32_t pad = (sz - core_sz) / 2U;
+    for (uint32_t y = pad; y < pad + core_sz; ++y) {
+        for (uint32_t x = pad; x < pad + core_sz; ++x)
+            *image_at(&img, x, y) = col;
+    }
+    locus_cleanup(image_buf_free) struct image_buf png = image_encode(
+            &img, (struct image_opts) { .format = image_format_png, .lossless = true });
+    require(png.data);
+    test_write_file(test_loc_here(), strbuf_cstr(&p), png.data, png.len);
+}
+
+static void light_test_async_height_tex_regression(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_light_async_h_XXXXXX");
+    require(tmp.ok);
+
+    char root[PATH_MAX] = {0}, cfg[PATH_MAX] = {0}, cache[PATH_MAX] = {0};
+    test_join_path(root, sizeof(root), tmp.path, "root");
+    test_join_path(cfg, sizeof(cfg), tmp.path, "assets.cfg");
+    test_join_path(cache, sizeof(cache), tmp.path, "cache");
+
+    area_test_write_tex(root, "textures/terrain/bright_floor.png", 32, make_rgba(220, 220, 220, 255));
+    // 256x256 sprite with transparent outer borders and only a 32x32 opaque core.
+    light_test_write_border_tex(
+            root, "textures/objects/thin_post.png", 256, 32, make_rgba(180, 180, 180, 255));
+
+    editor_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(800, 600),
+        .no_msaa = true,
+    });
+    test_stderr_clear();
+
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = make_str_cstr(cfg),
+        .cache_dir = make_str_cstr(cache),
+        .default_root = make_str_cstr(root),
+    });
+    require_not_null(db);
+    require(assets_db_scan_sync(db));
+    session_set_assets_db(db);
+    area_test_drain_tex(db, "fs:default/textures/terrain/bright_floor.png");
+
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    session_set_grid(false);
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(6.5, 6.0));
+    chrome_workspace_set_tool(session_tool_select, false);
+
+    struct map_light_env env = map_light_env_default();
+    env.ambient.out = (struct map_light_amb) {
+        .enabled = true, .color = make_rgba(20, 20, 24, 255), .intensity = 0.12f,
+    };
+    env.sun = (typeof(env.sun)) {
+        .enabled = true,
+        .color = rgba_white(),
+        .intensity = 1.8f,
+        .azimuth = 0.0f,
+        .elevation = 0.60f,
+        .softness = 0.01f,
+    };
+    env.shadows = (typeof(env.shadows)) {
+        .hard_walls = false,
+        .obj_shadows = true,
+        .smooth_obj_edges = false,
+        .soft_obj_shadows = false,
+    };
+    env.ao.enabled = false;
+    env.grade = (typeof(env.grade)) { .exposure = 1.0f, .knee = 1.0f };
+    expect(session_set_level_lighting(lvl->id, &env, str_lit("Async Height Env"), 0));
+
+    map_id caster_lyr = lvl->active_layer;
+    expect(session_set_layer_height(caster_lyr, 2.0, 0));
+
+    struct map_layer_def fl_def = {
+        .name = strbuf_from(str_lit("Floor Base")),
+        .shadow_h = 0.0,
+        .visible = true,
+        .printable = true,
+    };
+    map_id floor_lyr = session_add_layer(lvl->id, &fl_def, 0);
+    map_layer_def_free(&fl_def);
+    require(expect_ne(floor_lyr, map_id_nil));
+
+    map_id floor_area = area_test_add_rect(lvl->id, make_pt(1.0, 1.0), make_pt(13.0, 11.0));
+    require(expect_ne(floor_area, map_id_nil));
+    struct map_area_op fop = map_area_op_default(map_area_op_floor);
+    map_asset_ref_set(&fop.floor.asset, str_lit("fs:default/textures/terrain/bright_floor.png"), 32, 32);
+    expect_ne(session_add_area_op(floor_area, floor_lyr, &fop), map_id_nil);
+    map_area_op_free(&fop);
+
+    // 256x256 @ scale 2.0 covers [4.0, 6.0] x [4.0, 6.0]; opaque core is [4.875, 5.125]^2.
+    struct map_object post = map_object_default();
+    post.pos = make_pt(5.0, 5.0);
+    post.scale = 2.0;
+    map_asset_ref_set(&post.asset, str_lit("fs:default/textures/objects/thin_post.png"), 256, 256);
+    require(expect_ne(session_add_object(caster_lyr, &post), map_id_nil));
+    map_object_free(&post);
+
+    // Enable lighting BEFORE draining thin_post.png -> fallback box casts shadow at (6.8, 4.25).
+    session_set_lighting(true);
+    engine_step();
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    struct pos open_px = editor_world_to_screen(make_pt(2.0, 8.0));
+    struct pos border_sh_px = editor_world_to_screen(make_pt(6.8, 4.25));
+    struct pos core_sh_px = editor_world_to_screen(make_pt(6.5, 5.0));
+    {
+        locus_cleanup(image_free) struct image before_img = engine_capture();
+        uint32_t open_luma = light_test_luma(light_test_sample(&before_img, open_px));
+        uint32_t border_luma = light_test_luma(light_test_sample(&before_img, border_sh_px));
+        expect_gt(open_luma, 450U);
+        expect_lt(border_luma + 200U, open_luma);
+    }
+
+    // Drain async texture and step frames without panning or editing -> border shadow clears!
+    area_test_drain_tex(db, "fs:default/textures/objects/thin_post.png");
+    engine_step();
+    engine_step();
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    {
+        locus_cleanup(image_free) struct image after_img = engine_capture();
+        uint32_t open_luma = light_test_luma(light_test_sample(&after_img, open_px));
+        uint32_t border_luma = light_test_luma(light_test_sample(&after_img, border_sh_px));
+        uint32_t core_luma = light_test_luma(light_test_sample(&after_img, core_sh_px));
+        expect_le(abs((int) open_luma - (int) border_luma), 30);
+        expect_lt(core_luma + 200U, open_luma);
+    }
+
+    editor_test_check_stderr(test_loc_here());
+    editor_test_headless_end();
+}
 
 static void t_editor_light_headless_regressions(void)
 {
@@ -759,6 +1298,22 @@ static void t_editor_light_headless_regressions(void)
         struct rgba add_px = light_test_sample(&added_img, editor_world_to_screen(make_pt(8.0, 9.0)));
         expect_gt((uint32_t) add_px.g, 80U);
     }
+
+    // 3b. Modifying static light B while dyn_light_id == A updates static lightmap immediately.
+    expect_eq(editor_dyn_light(), did);
+    const struct map_light *a_cur = map_light_get_c(m, aid);
+    require_not_null(a_cur);
+    struct map_light a_mut = map_light_clone(a_cur);
+    a_mut.color.center = make_rgba(255, 0, 0, 255);
+    a_mut.intensity = 1.5f;
+    expect(session_set_lights_props(&aid, 1, &a_mut, str_lit("Recolor Static Light"), 0));
+    map_light_free(&a_mut);
+    engine_step();
+    {
+        locus_cleanup(image_free) struct image mut_img = engine_capture();
+        struct rgba mut_px = light_test_sample(&mut_img, editor_world_to_screen(make_pt(8.5, 9.0)));
+        expect_gt((uint32_t) mut_px.r, (uint32_t) mut_px.g + 100U);
+    }
     editor_set_dyn_light(map_id_nil);
 
     // 4. Inline editing printable text while lit skips old text in lit_albedo pass.
@@ -805,6 +1360,234 @@ static void t_editor_light_headless_regressions(void)
 
     editor_test_press_key(ev_key_escape, ev_mods_nil);
     expect_eq(glad_glGetError(), editor_gl_no_error);
+    editor_test_check_stderr(test_loc_here());
+    editor_test_headless_end();
+
+    light_test_async_height_tex_regression();
+}
+
+
+// -----------------------------------------------------------------------------
+// 7. Zoom-invariance of world-space roof_mask sun blocking through windows
+// -----------------------------------------------------------------------------
+
+static void light_test_add_seg_wall(
+        map_id layer_id, struct pt a, struct pt b, enum map_wall_light mode)
+{
+    struct map_wall w = map_wall_default();
+    map_curve_push(&w.curve, a);
+    map_curve_push(&w.curve, b);
+    w.style.light.mode = mode;
+    w.style.light.height = map_wall_height_layer;
+    w.style.light.tint = rgba_white();
+    w.style.light.opacity = (mode == map_wall_light_translucent) ? 0.05 : 1.0;
+    require(expect_ne(session_add_wall(layer_id, &w), map_id_nil));
+    map_wall_free(&w);
+}
+
+static void t_editor_light_roof_zoom_invariant(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_light_roof_zoom_XXXXXX");
+    require(tmp.ok);
+
+    char root[PATH_MAX] = {0}, cfg[PATH_MAX] = {0}, cache[PATH_MAX] = {0};
+    test_join_path(root, sizeof(root), tmp.path, "root");
+    test_join_path(cfg, sizeof(cfg), tmp.path, "assets.cfg");
+    test_join_path(cache, sizeof(cache), tmp.path, "cache");
+    area_test_write_tex(root, "textures/terrain/bright_floor.png", 32, make_rgba(220, 220, 220, 255));
+
+    editor_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(800, 600),
+        .no_msaa = true,
+    });
+    test_stderr_clear();
+
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = make_str_cstr(cfg),
+        .cache_dir = make_str_cstr(cache),
+        .default_root = make_str_cstr(root),
+    });
+    require_not_null(db);
+    require(assets_db_scan_sync(db));
+    session_set_assets_db(db);
+    area_test_drain_tex(db, "fs:default/textures/terrain/bright_floor.png");
+
+    struct map *m = session_map();
+    int32_t d_right = (m->grid.w < 64) ? (int32_t) (64 - m->grid.w) : 0;
+    int32_t d_bottom = (m->grid.h < 40) ? (int32_t) (40 - m->grid.h) : 0;
+    if (d_right || d_bottom)
+        require(session_resize_map(0, 0, d_right, d_bottom));
+
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+    session_set_grid(false);
+    chrome_workspace_set_tool(session_tool_select, false);
+
+    // Dusk low-elevation sun (elev=17 deg, az=152 deg): sunlight travels WSW, so the west
+    // wall (x=39) is shadowed while s_roof = 3.0 / tan(17 deg) = 9.81 cells traces back
+    // over the roofed interior [39,50]x[16,26].
+    struct map_light_env env = map_light_env_default();
+    env.ambient.out = (struct map_light_amb) {
+        .enabled = true, .color = make_rgba(20, 24, 32, 255), .intensity = 0.05f,
+    };
+    env.ambient.in = (struct map_light_amb) {
+        .enabled = true, .color = make_rgba(20, 24, 32, 255), .intensity = 0.05f,
+    };
+    env.sun = (typeof(env.sun)) {
+        .enabled = true,
+        .color = rgba_white(),
+        .intensity = 1.6f,
+        .azimuth = (float) (152.0 * M_PI / 180.0),
+        .elevation = (float) (17.0 * M_PI / 180.0),
+        .softness = 0.02f,
+    };
+    env.shadows = (typeof(env.shadows)) {
+        .hard_walls = false,
+        .obj_shadows = false,
+        .smooth_obj_edges = false,
+        .soft_obj_shadows = false,
+    };
+    env.ao.strength = 0.0f;
+    env.grade = (typeof(env.grade)) { .exposure = 1.0f, .knee = 1.0f };
+    expect(session_set_level_lighting(lvl->id, &env, str_lit("Dusk Sun"), 0));
+
+    map_id wall_lyr = lvl->active_layer;
+    expect(session_set_layer_height(wall_lyr, 3.0, 0));
+
+    struct map_layer_def fl_def = {
+        .name = strbuf_from(str_lit("Floor Base")),
+        .shadow_h = 0.0,
+        .visible = true,
+        .printable = true,
+    };
+    map_id floor_lyr = session_add_layer(lvl->id, &fl_def, 0);
+    map_layer_def_free(&fl_def);
+    require(expect_ne(floor_lyr, map_id_nil));
+
+    // Bright outdoor ground spanning [28..58] x [10..32].
+    map_id floor_area = area_test_add_rect(lvl->id, make_pt(28.0, 10.0), make_pt(58.0, 32.0));
+    require(expect_ne(floor_area, map_id_nil));
+    struct map_area_op fop = map_area_op_default(map_area_op_floor);
+    map_asset_ref_set(&fop.floor.asset, str_lit("fs:default/textures/terrain/bright_floor.png"), 32, 32);
+    expect_ne(session_add_area_op(floor_area, floor_lyr, &fop), map_id_nil);
+    map_area_op_free(&fop);
+
+    // No roof yet: renders cleanly with roof_mask unallocated/disabled.
+    session_set_lighting(true);
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(38.5, 22.0));
+    engine_step();
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+
+    // Roofed building [39,50]x[16,26] (11x10 cells) with h=3.0 perimeter walls and a
+    // translucent window along the shadowed west wall x=39, y in [21,23].
+    map_id roof_area = area_test_add_rect(lvl->id, make_pt(39.0, 16.0), make_pt(50.0, 26.0));
+    require(expect_ne(roof_area, map_id_nil));
+    expect(session_set_area_props(roof_area, str_lit("Building"), true));
+
+    light_test_add_seg_wall(wall_lyr, make_pt(39.0, 16.0), make_pt(50.0, 16.0), map_wall_light_opaque);
+    light_test_add_seg_wall(wall_lyr, make_pt(50.0, 16.0), make_pt(50.0, 26.0), map_wall_light_opaque);
+    light_test_add_seg_wall(wall_lyr, make_pt(50.0, 26.0), make_pt(39.0, 26.0), map_wall_light_opaque);
+    light_test_add_seg_wall(wall_lyr, make_pt(39.0, 16.0), make_pt(39.0, 21.0), map_wall_light_opaque);
+    light_test_add_seg_wall(wall_lyr, make_pt(39.0, 21.0), make_pt(39.0, 23.0), map_wall_light_translucent);
+    light_test_add_seg_wall(wall_lyr, make_pt(39.0, 23.0), make_pt(39.0, 26.0), map_wall_light_opaque);
+
+    // Low zoom (1.0x): pixel right outside the west window is roof-blocked while open
+    // ground to the west-northwest (clear of the west wall shadow) stays sunlit.
+    const struct pt sample_w = make_pt(38.5, 22.0);
+    const struct pt sun_w = make_pt(34.5, 18.0);
+    struct rect canvas = chrome_elem_rect(chrome_view_editor, str_lit("canvas"));
+    engine_step();
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    struct pos sun_px = editor_world_to_screen(sun_w);
+    struct pos win_1x = editor_world_to_screen(sample_w);
+    require(rect_contains(canvas, sun_px));
+    require(rect_contains(canvas, win_1x));
+    locus_cleanup(image_free) struct image img_1x = engine_capture();
+    struct rgba out_sun_px = light_test_sample(&img_1x, sun_px);
+    struct rgba win_1x_px = light_test_sample(&img_1x, win_1x);
+    expect_gt(light_test_luma(out_sun_px), 450U);
+    expect_lt(light_test_luma(win_1x_px), 120U);
+
+    // High zoom (7.0x) centered on sample_w: cam_world is ~1.8x1.3 cells, so s_roof=9.81
+    // (q_center=(47.16, 17.39)) falls well outside cam_world + overscan(4.0). With
+    // world-space roof_mask, the pixel right outside the window remains roof-blocked.
+    session_set_zoom(7.0);
+    session_set_cam_center(sample_w);
+    engine_step();
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    struct pos win_7x = editor_world_to_screen(sample_w);
+    require(rect_contains(canvas, win_7x));
+    locus_cleanup(image_free) struct image img_7x = engine_capture();
+    struct rgba win_7x_px = light_test_sample(&img_7x, win_7x);
+    expect_lt(light_test_luma(win_7x_px), 120U);
+    expect_le(abs((int) light_test_luma(win_7x_px) - (int) light_test_luma(win_1x_px)), 12);
+
+    // Multi-point zoom & pan invariance with both sun and an indoor local light active:
+    // the same world points must keep consistent brightness across 0.75x, 1.0x, 2.0x, and pan.
+    struct map_light indoor_l = map_light_default(map_light_point);
+    indoor_l.pos = make_pt(44.0, 21.0);
+    indoor_l.z = 2.0;
+    indoor_l.radius.outer = 6.5;
+    indoor_l.intensity = 1.4f;
+    indoor_l.color.center = make_rgba(255, 200, 120, 255);
+    map_id lid = session_add_light(lvl->id, &indoor_l);
+    map_light_free(&indoor_l);
+    require(expect_ne(lid, map_id_nil));
+
+    static const struct pt probes[] = {
+        { 37.5, 17.5 }, // sunlit outdoor grass (clear of west wall shadow)
+        { 38.5, 22.0 }, // shadowed exterior outside west window (indoor light spill)
+        { 43.5, 21.0 }, // bright indoor light center
+        { 40.5, 18.5 }, // dim roofed interior corner
+        { 44.5, 23.0 }, // mid indoor room falloff
+    };
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(41.0, 20.5));
+    engine_step();
+    locus_cleanup(image_free) struct image ref_1x = engine_capture();
+    uint32_t ref_luma[array_len(probes)] = {0};
+    for (size_t pi = 0; pi < array_len(probes); ++pi) {
+        struct pos sp = editor_world_to_screen(probes[pi]);
+        require(rect_contains(canvas, sp));
+        ref_luma[pi] = light_test_luma(light_test_sample(&ref_1x, sp));
+    }
+
+    static const struct { double zoom; struct pt cam; } views[] = {
+        { 0.75, { 41.0, 20.5 } },
+        { 2.0,  { 41.0, 20.5 } },
+        { 1.25, { 42.5, 19.5 } },
+    };
+    for (size_t vi = 0; vi < array_len(views); ++vi) {
+        session_set_zoom(views[vi].zoom);
+        session_set_cam_center(views[vi].cam);
+        engine_step();
+        expect_eq(glad_glGetError(), editor_gl_no_error);
+        locus_cleanup(image_free) struct image vimg = engine_capture();
+        for (size_t pi = 0; pi < array_len(probes); ++pi) {
+            struct pos sp = editor_world_to_screen(probes[pi]);
+            if (!rect_contains(canvas, sp)) continue;
+            uint32_t got = light_test_luma(light_test_sample(&vimg, sp));
+            test_scope_push(
+                    test_loc_here(), "view=%zu zoom=%.2f probe=%zu ref=%u got=%u",
+                    vi, views[vi].zoom, pi, ref_luma[pi], got);
+            expect_le(abs((int) got - (int) ref_luma[pi]), 24);
+            test_scope_pop();
+        }
+    }
+    expect(session_del_entities(&lid, 1));
+    session_set_zoom(7.0);
+    session_set_cam_center(sample_w);
+
+    // Sanity control: unroofing the building disables roof blocking so dusk sun shoots through.
+    expect(session_set_area_props(roof_area, str_lit("Building"), false));
+    engine_step();
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    locus_cleanup(image_free) struct image img_unroofed = engine_capture();
+    struct rgba unroofed_px = light_test_sample(&img_unroofed, win_7x);
+    expect_gt(light_test_luma(unroofed_px), 400U);
+
     editor_test_check_stderr(test_loc_here());
     editor_test_headless_end();
 }

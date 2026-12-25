@@ -116,6 +116,8 @@ struct str session_assets_ctx_name(enum session_assets_ctx);
 void session_set_assets_ctx(enum session_assets_ctx, enum asset_kind);
 enum session_assets_ctx session_assets_ctx(void);
 enum asset_kind session_assets_default_kind(void);
+uint32_t session_asset_kind_mask(enum asset_kind slot_kind);
+uint32_t session_assets_allowed_kinds(void);
 asset_id session_selected_asset(void);
 void session_set_selected_asset(asset_id);
 

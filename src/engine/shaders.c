@@ -19,6 +19,7 @@ enum render_shader : unsigned
     shader_light_mip,
     shader_light_ao,
     shader_light_accum,
+    shader_light_denoise,
     shader_light_composite,
     shader_blur,
     shader_len,
@@ -118,6 +119,10 @@ static constexpr uint8_t db_shader_light_accum_frag[] = {
 #embed "res/shaders/light_accum.frag"
 };
 
+static constexpr uint8_t db_shader_light_denoise_frag[] = {
+#embed "res/shaders/light_denoise.frag"
+};
+
 static constexpr uint8_t db_shader_light_composite_frag[] = {
 #embed "res/shaders/light_composite.frag"
 };
@@ -173,6 +178,12 @@ static const struct shader_spec shaders_db[shader_len] = {
         .name = "light_accum",
         .vert = shader_src_make("light_accum.vert", db_shader_light_accum_vert),
         .frag = shader_src_make("light_accum.frag", db_shader_light_accum_frag),
+        .no_viewport = true,
+    },
+    [shader_light_denoise] = {
+        .name = "light_denoise",
+        .vert = shader_src_make("light_fs.vert", db_shader_light_fs_vert),
+        .frag = shader_src_make("light_denoise.frag", db_shader_light_denoise_frag),
         .no_viewport = true,
     },
     [shader_light_composite] = {

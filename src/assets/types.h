@@ -48,6 +48,13 @@ enum asset_kind : uint8_t
 };
 static_assert(sizeof(enum asset_kind) == 1);
 
+static inline uint32_t asset_kind_bit(enum asset_kind kind)
+{
+    return (kind > asset_kind_nil && kind < asset_kind_len)
+        ? (1U << (uint32_t) kind)
+        : 0U;
+}
+
 enum asset_flags : uint8_t
 {
     asset_flag_nil       = 0,

@@ -303,12 +303,12 @@ static void t_render_prim_circles(void)
         .stroke = white,
         .stroke_width = 3.0f,
     });
-    // Falloff + stroke also emits 1 quad with stroke packed in meta[3].
+    // Dashed stroke also emits 1 quad with stroke in meta[3] and dash params packed.
     render_circle(base + 1, make_pos(150, 150), 20.0, (struct render_circle_opts) {
         .center = red,
-        .falloff = 2.0f,
         .stroke = white,
         .stroke_width = 3.0f,
+        .dash = { .len = 6.0f, .gap = 4.0f, .phase = -2.0f },
     });
     const struct render_layer_buf *b1 = &render_active_pass()->buf[base + 1];
     require(expect_eq(b1->quads.len, 2U));
@@ -319,11 +319,13 @@ static void t_render_prim_circles(void)
     expect_near(b1->quads.v[0].aux0[1], 3.0, 1e-4);
 
     expect_eq(b1->quads.v[1].meta[0], rgba_pack(red));
-    expect_eq(b1->quads.v[1].meta[1], rgba_pack(rgba_nil()));
+    expect_eq(b1->quads.v[1].meta[1], rgba_pack(red));
     expect_eq(b1->quads.v[1].meta[2], (uint32_t) render_quad_circle);
     expect_eq(b1->quads.v[1].meta[3], rgba_pack(white));
     expect_near(b1->quads.v[1].aux0[1], 3.0, 1e-4);
-    expect_near(b1->quads.v[1].aux0[3], 2.0, 1e-4);
+    expect_near(b1->quads.v[1].aux0[3], 6.0, 1e-4);
+    expect_near(b1->quads.v[1].aux1[2], 4.0, 1e-4);
+    expect_near(b1->quads.v[1].aux1[3], 8.0, 1e-4);
 
     // Degenerate radius emits nothing.
     render_circle(base + 1, make_pos(100, 100), 0.0, (struct render_circle_opts) { .center = red });
@@ -1001,7 +1003,7 @@ static void t_render_analytic_aa_gl(void)
     engine_close();
 }
 
-static void t_render_circle_cone_falloff_gl(void)
+static void t_render_circle_cone_and_dash_gl(void)
 {
     require(expect(engine_init_headless((struct engine_headless_opts) {
         .size = make_dim(128, 128),
@@ -1014,13 +1016,14 @@ static void t_render_circle_cone_falloff_gl(void)
     });
     require_not_null(rt);
 
+    // 1. Spotlight cone wedge with radial center -> edge gradient.
     render_target_begin(rt, rgba_black());
     render_layer l = render_layer_push(1);
     render_circle(l, make_pos(24, 64), 80.0, (struct render_circle_opts) {
         .center = rgba_white(),
+        .edge = make_rgba(64, 64, 64, 255),
         .angle = 0.0f,
         .spread = f32_pi * 0.25f,
-        .falloff = 2.0f,
     });
     render_layer_pop();
     render_target_end();
@@ -1028,7 +1031,6 @@ static void t_render_circle_cone_falloff_gl(void)
     locus_cleanup(image_free) struct image img = render_target_read(rt);
     require(!image_is_nil(img));
 
-    // Inside cone axis: intensity decays monotonically with distance.
     struct rgba p_near = *image_at(&img, 28, 64);
     struct rgba p_mid = *image_at(&img, 64, 64);
     struct rgba p_far = *image_at(&img, 84, 64);
@@ -1036,48 +1038,276 @@ static void t_render_circle_cone_falloff_gl(void)
     expect_gt(p_mid.r, p_far.r);
     expect_gt(p_far.r, 0);
 
-    // Off-axis point inside the 45-degree half-angle cone is also lit.
     struct rgba p_diag = *image_at(&img, 64, 80);
     expect_gt(p_diag.r, 0);
 
-    // Outside radius and outside cone angle remain background black.
     engine_check_px(test_loc_here(), &img, 110, 64, rgba_black(), 0);
     engine_check_px(test_loc_here(), &img, 44, 30, rgba_black(), 0);
     engine_check_px(test_loc_here(), &img, 24, 30, rgba_black(), 0);
     engine_check_px(test_loc_here(), &img, 10, 64, rgba_black(), 0);
 
-    // Dual-zone light halo: white core (r <= 24) transitions to pure red at r=24,
-    // then red outer halo fades smoothly to black across [24, 56].
+    // 2. Dashed lines: exact dash/gap period, phase shift, and NaN/zero fallback to solid.
     render_target_begin(rt, rgba_black());
     l = render_layer_push(1);
-    render_circle(l, make_pos(64, 64), 56.0, (struct render_circle_opts) {
-        .center = rgba_white(),
-        .edge = make_rgba(255, 0, 0, 255),
-        .falloff = 1.0f,
-        .core_radius = 24.0f,
-        .halo_falloff = 2.0f,
+    render_line(l, (struct line) { make_pos(10, 24), make_pos(110, 24) }, (struct render_line_opts) {
+        .a_fg = rgba_white(), .width = 4.0f, .cap = render_cap_butt,
+        .dash = { .len = 10.0f, .gap = 10.0f, .phase = 0.0f },
+    });
+    render_line(l, (struct line) { make_pos(10, 48), make_pos(110, 48) }, (struct render_line_opts) {
+        .a_fg = rgba_white(), .width = 4.0f, .cap = render_cap_butt,
+        .dash = { .len = 10.0f, .gap = 10.0f, .phase = -10.0f },
+    });
+    render_line(l, (struct line) { make_pos(10, 72), make_pos(110, 72) }, (struct render_line_opts) {
+        .a_fg = rgba_white(), .width = 4.0f, .cap = render_cap_butt,
+        .dash = { .len = NAN, .gap = 10.0f },
     });
     render_layer_pop();
     render_target_end();
 
-    locus_cleanup(image_free) struct image halo_img = render_target_read(rt);
-    require(!image_is_nil(halo_img));
+    locus_cleanup(image_free) struct image dash_img = render_target_read(rt);
+    require(!image_is_nil(dash_img));
+    // Line 1 (phase=0): [10..20] on, [20..30] off, [30..40] on, [40..50] off.
+    engine_check_px(test_loc_here(), &dash_img, 15, 24, rgba_white(), 1);
+    engine_check_px(test_loc_here(), &dash_img, 25, 24, rgba_black(), 1);
+    engine_check_px(test_loc_here(), &dash_img, 35, 24, rgba_white(), 1);
+    engine_check_px(test_loc_here(), &dash_img, 45, 24, rgba_black(), 1);
+    // Line 2 (phase=-10 -> inverted phase): [10..20] off, [20..30] on, [30..40] off.
+    engine_check_px(test_loc_here(), &dash_img, 15, 48, rgba_black(), 1);
+    engine_check_px(test_loc_here(), &dash_img, 25, 48, rgba_white(), 1);
+    engine_check_px(test_loc_here(), &dash_img, 35, 48, rgba_black(), 1);
+    // Line 3 (invalid NaN dash): falls back cleanly to a solid line.
+    engine_check_px(test_loc_here(), &dash_img, 15, 72, rgba_white(), 1);
+    engine_check_px(test_loc_here(), &dash_img, 25, 72, rgba_white(), 1);
 
-    // Center is bright white; core_radius boundary (r=24 -> x=88) is pure red;
-    // outer halo (r=40 -> x=104) is dimmer red with zero green/blue; outside is black.
-    engine_check_px(test_loc_here(), &halo_img, 64, 64, rgba_white(), 3);
-    struct rgba p_core_mid = *image_at(&halo_img, 76, 64);
-    struct rgba p_core_edge = *image_at(&halo_img, 88, 64);
-    struct rgba p_halo_mid = *image_at(&halo_img, 104, 64);
-    expect_gt(p_core_mid.g, 100);
-    expect_lt(p_core_mid.g, 245);
-    engine_check_px(test_loc_here(), &halo_img, 88, 64, make_rgba(255, 0, 0, 255), 8);
-    expect_gt(p_core_edge.r, p_halo_mid.r);
-    expect_gt(p_halo_mid.r, 40);
-    expect_lt(p_halo_mid.r, 180);
-    expect_eq(p_halo_mid.g, 0);
-    expect_eq(p_halo_mid.b, 0);
-    engine_check_px(test_loc_here(), &halo_img, 124, 64, rgba_black(), 0);
+    // 3. Dashed circles: stroke-only ring (seamless around full 360 deg), filled circle
+    //    with dashed stroke (solid interior preserved), and hollow inner_radius ring.
+    const struct rgba red = make_rgba(255, 0, 0, 255);
+    render_target_begin(rt, rgba_black());
+    l = render_layer_push(1);
+    render_circle(l, make_pos(64, 64), 48.0, (struct render_circle_opts) {
+        .stroke = rgba_white(),
+        .stroke_width = 4.0f,
+        .dash = { .len = 10.0f, .gap = 10.0f },
+    });
+    render_circle(l, make_pos(64, 64), 24.0, (struct render_circle_opts) {
+        .center = red,
+        .stroke = rgba_white(),
+        .stroke_width = 4.0f,
+        .dash = { .len = 8.0f, .gap = 8.0f },
+    });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image ring_img = render_target_read(rt);
+    require(!image_is_nil(ring_img));
+    // Solid fill inside inner circle preserved; gap between rings is black.
+    engine_check_px(test_loc_here(), &ring_img, 64, 64, red, 1);
+    engine_check_px(test_loc_here(), &ring_img, 98, 64, rgba_black(), 1);
+
+    // Sample around the outer dashed stroke (r = 46): must contain both lit dashes
+    // and dark gaps, with balanced coverage (~50% duty).
+    int on_cnt = 0, off_cnt = 0;
+    for (int i = 0; i < 180; ++i) {
+        double a = (2.0 * M_PI * (double) i) / 180.0;
+        uint32_t sx = (uint32_t) llround(64.0 + 46.0 * cos(a));
+        uint32_t sy = (uint32_t) llround(64.0 + 46.0 * sin(a));
+        uint8_t r = image_at(&ring_img, sx, sy)->r;
+        if (r > 200) on_cnt++;
+        else if (r < 30) off_cnt++;
+    }
+    expect_gt(on_cnt, 50);
+    expect_gt(off_cnt, 50);
+
+    // Hollow inner_radius ring with stroke_width == 0 also dashes cleanly.
+    render_target_begin(rt, rgba_black());
+    l = render_layer_push(1);
+    render_circle(l, make_pos(64, 64), 40.0, (struct render_circle_opts) {
+        .center = rgba_white(),
+        .inner_radius = 34.0f,
+        .dash = { .len = 10.0f, .gap = 10.0f },
+    });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image hollow_img = render_target_read(rt);
+    require(!image_is_nil(hollow_img));
+    engine_check_px(test_loc_here(), &hollow_img, 64, 64, rgba_black(), 0);
+    int hon = 0, hoff = 0;
+    for (int i = 0; i < 180; ++i) {
+        double a = (2.0 * M_PI * (double) i) / 180.0;
+        uint32_t sx = (uint32_t) llround(64.0 + 37.0 * cos(a));
+        uint32_t sy = (uint32_t) llround(64.0 + 37.0 * sin(a));
+        uint8_t r = image_at(&hollow_img, sx, sy)->r;
+        if (r > 200) hon++;
+        else if (r < 30) hoff++;
+    }
+    expect_gt(hon, 50);
+    expect_gt(hoff, 50);
+
+    render_target_free(rt);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_render_checker_dashed_rect_and_grid_gl(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(128, 128),
+        .no_msaa = true,
+    })));
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(128, 128),
+        .fmt = render_target_fmt_srgb8,
+    });
+    require_not_null(rt);
+
+    const struct rgba red = make_rgba(255, 0, 0, 255);
+    const struct rgba blue = make_rgba(0, 0, 255, 255);
+    const struct rgba green = make_rgba(0, 255, 0, 255);
+
+    // 1. Single-quad checkerboard with rounded corners & inset stroke.
+    render_target_begin(rt, rgba_black());
+    render_layer l = render_layer_push(1);
+    render_checker(l, make_rect(16, 16, 64, 64), (struct render_checker_opts) {
+        .a = red, .b = blue, .cell = 16.0f,
+        .radius = 12.0f, .stroke = rgba_white(), .stroke_width = 2.0f,
+    });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image chk = render_target_read(rt);
+    require(!image_is_nil(chk));
+    // Rounded corner exterior stays black; interior cells alternate A/B; border is white.
+    engine_check_px(test_loc_here(), &chk, 17, 17, rgba_black(), 1);
+    engine_check_px(test_loc_here(), &chk, 24, 24, red, 1);
+    engine_check_px(test_loc_here(), &chk, 40, 24, blue, 1);
+    engine_check_px(test_loc_here(), &chk, 24, 40, blue, 1);
+    engine_check_px(test_loc_here(), &chk, 40, 40, red, 1);
+    engine_check_px(test_loc_here(), &chk, 48, 16, rgba_white(), 2);
+
+    // 2. Dashed rect border (sharp fill+stroke and rounded border-only).
+    render_target_begin(rt, rgba_black());
+    l = render_layer_push(1);
+    render_rect(l, make_rect(12, 12, 104, 104), (struct render_rect_opts) {
+        .fill = blue, .stroke = rgba_white(), .stroke_width = 4.0f,
+        .dash = { .len = 10.0f, .gap = 10.0f },
+    });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image drect = render_target_read(rt);
+    require(!image_is_nil(drect));
+    // Interior fill stays solid blue.
+    engine_check_px(test_loc_here(), &drect, 64, 64, blue, 1);
+    // Top and right borders must contain both white dashes and blue gaps.
+    int top_on = 0, top_off = 0, right_on = 0, right_off = 0;
+    for (uint32_t i = 16; i < 112; ++i) {
+        struct rgba pt = *image_at(&drect, i, 13);
+        if (pt.r > 200 && pt.g > 200) top_on++;
+        else if (pt.r < 30 && pt.b > 200) top_off++;
+
+        struct rgba pr = *image_at(&drect, 114, i);
+        if (pr.r > 200 && pr.g > 200) right_on++;
+        else if (pr.r < 30 && pr.b > 200) right_off++;
+    }
+    expect_gt(top_on, 25);
+    expect_gt(top_off, 25);
+    expect_gt(right_on, 25);
+    expect_gt(right_off, 25);
+
+    // Rounded border-only dashed rect clips corners and alternates dashes/gaps cleanly.
+    render_target_begin(rt, rgba_black());
+    l = render_layer_push(1);
+    render_rect(l, make_rect(16, 16, 96, 96), (struct render_rect_opts) {
+        .stroke = green, .stroke_width = 4.0f, .radius = 16.0f,
+        .dash = { .len = 10.0f, .gap = 10.0f },
+    });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image rrect = render_target_read(rt);
+    require(!image_is_nil(rrect));
+    engine_check_px(test_loc_here(), &rrect, 18, 18, rgba_black(), 1);
+    engine_check_px(test_loc_here(), &rrect, 64, 64, rgba_black(), 1);
+    int r_on = 0, r_off = 0;
+    for (uint32_t x = 34; x < 94; ++x) {
+        uint8_t g = image_at(&rrect, x, 17)->g;
+        if (g > 200) r_on++;
+        else if (g < 30) r_off++;
+    }
+    expect_gt(r_on, 15);
+    expect_gt(r_off, 15);
+
+    // 3. Single-quad square grid across all 4 styles (origin=(12,16), step=24).
+    const struct rect gdst = make_rect(8, 8, 112, 112);
+    const struct pt gorig = make_pt(12.0, 16.0);
+    // Vertices at x = 12, 36, 60, 84, 108; y = 16, 40, 64, 88, 112.
+
+    // 3a. Solid grid: vertical & horizontal lines lit, interior dark, outside dst dark.
+    render_target_begin(rt, rgba_black());
+    l = render_layer_push(1);
+    render_grid(l, gdst, (struct render_grid_opts) {
+        .color = rgba_white(), .origin = gorig, .step = 24.0, .width = 2.0f,
+        .style = render_grid_solid,
+    });
+    render_layer_pop();
+    render_target_end();
+    locus_cleanup(image_free) struct image g_solid = render_target_read(rt);
+    require(!image_is_nil(g_solid));
+    engine_check_px(test_loc_here(), &g_solid, 60, 64, rgba_white(), 1); // vertex
+    engine_check_px(test_loc_here(), &g_solid, 60, 52, rgba_white(), 1); // vertical line
+    engine_check_px(test_loc_here(), &g_solid, 48, 64, rgba_white(), 1); // horizontal line
+    engine_check_px(test_loc_here(), &g_solid, 48, 52, rgba_black(), 1); // cell center
+    engine_check_px(test_loc_here(), &g_solid, 60, 4, rgba_black(), 1);  // outside dst
+
+    // 3b. Dashed grid: edge midpoints lit, vertex intersections dark (gap!).
+    render_target_begin(rt, rgba_black());
+    l = render_layer_push(1);
+    render_grid(l, gdst, (struct render_grid_opts) {
+        .color = rgba_white(), .origin = gorig, .step = 24.0, .width = 2.0f,
+        .mark = 0.6f, .style = render_grid_dashed,
+    });
+    render_layer_pop();
+    render_target_end();
+    locus_cleanup(image_free) struct image g_dash = render_target_read(rt);
+    require(!image_is_nil(g_dash));
+    engine_check_px(test_loc_here(), &g_dash, 60, 64, rgba_black(), 1); // gap at vertex
+    engine_check_px(test_loc_here(), &g_dash, 60, 52, rgba_white(), 1); // vertical dash mid
+    engine_check_px(test_loc_here(), &g_dash, 48, 64, rgba_white(), 1); // horizontal dash mid
+    engine_check_px(test_loc_here(), &g_dash, 48, 52, rgba_black(), 1); // cell center
+
+    // 3c. Dots grid: vertex lit, 6 px away along line dark.
+    render_target_begin(rt, rgba_black());
+    l = render_layer_push(1);
+    render_grid(l, gdst, (struct render_grid_opts) {
+        .color = rgba_white(), .origin = gorig, .step = 24.0, .width = 4.0f,
+        .style = render_grid_dots,
+    });
+    render_layer_pop();
+    render_target_end();
+    locus_cleanup(image_free) struct image g_dots = render_target_read(rt);
+    require(!image_is_nil(g_dots));
+    engine_check_px(test_loc_here(), &g_dots, 60, 64, rgba_white(), 1);
+    engine_check_px(test_loc_here(), &g_dots, 66, 64, rgba_black(), 1);
+    engine_check_px(test_loc_here(), &g_dots, 60, 70, rgba_black(), 1);
+
+    // 3d. Crosshair grid: vertex and +-4 px arms lit, +-9 px dark, diagonal (63,67) dark.
+    render_target_begin(rt, rgba_black());
+    l = render_layer_push(1);
+    render_grid(l, gdst, (struct render_grid_opts) {
+        .color = rgba_white(), .origin = gorig, .step = 24.0, .width = 2.0f,
+        .mark = 5.0f, .style = render_grid_crosshair,
+    });
+    render_layer_pop();
+    render_target_end();
+    locus_cleanup(image_free) struct image g_cross = render_target_read(rt);
+    require(!image_is_nil(g_cross));
+    engine_check_px(test_loc_here(), &g_cross, 60, 64, rgba_white(), 1);
+    engine_check_px(test_loc_here(), &g_cross, 64, 64, rgba_white(), 1);
+    engine_check_px(test_loc_here(), &g_cross, 60, 68, rgba_white(), 1);
+    engine_check_px(test_loc_here(), &g_cross, 69, 64, rgba_black(), 1);
+    engine_check_px(test_loc_here(), &g_cross, 63, 67, rgba_black(), 1);
 
     render_target_free(rt);
     expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
@@ -1406,7 +1636,7 @@ static void t_render_prim_options_gl(void)
     engine_check_px(test_loc_here(), &img1, 110, 32, green, 0);
     engine_check_px(test_loc_here(), &img1, 22, 86, green, 0);
 
-    // 2. Circle hollow ring, stroke-only, and gradient+stroke / falloff+stroke under copy blend.
+    // 2. Circle hollow ring, stroke-only, and gradient+stroke / alpha-fade+stroke under copy blend.
     render_target_begin(rt, blue);
     render_layer lc = render_layer_push(1);
     render_circle(lc, make_pos(32, 32), 20.0, (struct render_circle_opts) {
@@ -1420,7 +1650,7 @@ static void t_render_prim_options_gl(void)
         .blend = render_blend_copy,
     });
     render_circle(lc, make_pos(96, 96), 20.0, (struct render_circle_opts) {
-        .center = red, .falloff = 1.0f, .stroke = white, .stroke_width = 3.0f,
+        .center = red, .edge = rgba_alpha(red, 0), .stroke = white, .stroke_width = 3.0f,
         .blend = render_blend_copy,
     });
     render_layer_pop();
@@ -2586,6 +2816,50 @@ static void render_fuzz_op_rect(
         .stroke_width = render_fuzz_f32(fz),
         .radius = render_fuzz_f32(fz),
         .angle = render_fuzz_f32(fz),
+        .dash = {
+            .len = render_fuzz_f32(fz),
+            .gap = render_fuzz_f32(fz),
+            .phase = render_fuzz_f32(fz),
+        },
+        .blend = render_fuzz_blend(fz),
+        .area = render_fuzz_proj(fz, true),
+    });
+}
+
+static void render_fuzz_op_checker(
+        struct test_fuzz *fz, struct render_fuzz_state *s)
+{
+    int l = render_fuzz_pick_layer(fz, s);
+    if (l < 0) return;
+
+    render_checker((render_layer) l, render_fuzz_rect(fz), (struct render_checker_opts) {
+        .a = render_fuzz_rgba(fz),
+        .b = render_fuzz_rgba(fz),
+        .stroke = render_fuzz_rgba(fz),
+        .cell = render_fuzz_f32(fz),
+        .radius = render_fuzz_f32(fz),
+        .stroke_width = render_fuzz_f32(fz),
+        .blend = render_fuzz_blend(fz),
+        .area = render_fuzz_proj(fz, true),
+    });
+}
+
+static void render_fuzz_op_grid(
+        struct test_fuzz *fz, struct render_fuzz_state *s)
+{
+    int l = render_fuzz_pick_layer(fz, s);
+    if (l < 0) return;
+
+    static constexpr enum render_grid_style styles[] = {
+        render_grid_solid, render_grid_dashed, render_grid_dots, render_grid_crosshair,
+    };
+    render_grid((render_layer) l, render_fuzz_rect(fz), (struct render_grid_opts) {
+        .color = render_fuzz_rgba(fz),
+        .origin = make_pt(render_fuzz_f64(fz), render_fuzz_f64(fz)),
+        .step = render_fuzz_f64(fz),
+        .width = render_fuzz_f32(fz),
+        .mark = render_fuzz_f32(fz),
+        .style = styles[test_fuzz_index(fz, array_len(styles))],
         .blend = render_fuzz_blend(fz),
         .area = render_fuzz_proj(fz, true),
     });
@@ -2607,6 +2881,11 @@ static void render_fuzz_op_line(
         .a_fg = render_fuzz_rgba(fz),
         .b_fg = render_fuzz_rgba(fz),
         .width = render_fuzz_f32(fz),
+        .dash = {
+            .len = render_fuzz_f32(fz),
+            .gap = render_fuzz_f32(fz),
+            .phase = render_fuzz_f32(fz),
+        },
         .cap = caps[test_fuzz_index(fz, array_len(caps))],
         .blend = render_fuzz_blend(fz),
         .area = render_fuzz_proj(fz, true),
@@ -2628,9 +2907,11 @@ static void render_fuzz_op_circle(
                 .inner_radius = render_fuzz_f32(fz),
                 .angle = render_fuzz_f32(fz),
                 .spread = render_fuzz_f32(fz),
-                .falloff = render_fuzz_f32(fz),
-                .core_radius = render_fuzz_f32(fz),
-                .halo_falloff = render_fuzz_f32(fz),
+                .dash = {
+                    .len = render_fuzz_f32(fz),
+                    .gap = render_fuzz_f32(fz),
+                    .phase = render_fuzz_f32(fz),
+                },
                 .blend = render_fuzz_blend(fz),
                 .area = render_fuzz_proj(fz, true),
             });
@@ -3004,6 +3285,10 @@ static void render_fuzz_op_zero_clip(
     const struct rgba white = rgba_white();
     render_rect((render_layer) l, make_rect(0, 0, 100, 100),
             (struct render_rect_opts) { .fill = white });
+    render_checker((render_layer) l, make_rect(0, 0, 100, 100),
+            (struct render_checker_opts) { .a = white, .b = rgba_black(), .cell = 8.0f });
+    render_grid((render_layer) l, make_rect(0, 0, 100, 100),
+            (struct render_grid_opts) { .color = white, .step = 16.0, .width = 1.0f });
     render_line((render_layer) l, (struct line) { make_pos(0, 0), make_pos(40, 40) },
             (struct render_line_opts) { .a_fg = white, .width = 2.0f });
     render_circle((render_layer) l, make_pos(20, 20), 12.0,
@@ -3150,6 +3435,8 @@ static void t_render_fuzz(void)
         { 2, "proj_push",      render_fuzz_op_proj_push },
         { 2, "proj_pop",       render_fuzz_op_proj_pop },
         { 4, "rect",           render_fuzz_op_rect },
+        { 2, "checker",        render_fuzz_op_checker },
+        { 2, "grid",           render_fuzz_op_grid },
         { 4, "line",           render_fuzz_op_line },
         { 4, "circle",         render_fuzz_op_circle },
         { 4, "ellipse",        render_fuzz_op_ellipse },
@@ -3276,6 +3563,145 @@ static void t_render_target_non_gl_stub(void)
 }
 
 
+static void t_render_dash_and_grid_regressions_gl(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(128, 128),
+        .no_msaa = true,
+    })));
+
+    // 1. Filled dashed circle centered on a pixel center (v_local == (0, 0)):
+    //    must guard atan(0, 0) UB and produce finite, valid RGBA16F pixels everywhere.
+    struct render_target *hdr_rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(64, 64),
+        .area = make_rect(0, 0, 64, 64),
+        .fmt = render_target_fmt_rgba16f,
+    });
+    require_not_null(hdr_rt);
+
+    render_target_begin(hdr_rt, rgba_black());
+    {
+        render_layer l = render_layer_push(1);
+        render_circle(l, make_pos(32, 32), 20.0, (struct render_circle_opts) {
+            .center = rgba_white(),
+            .dash = { .len = 8.0f, .gap = 8.0f },
+            .area = make_render_proj(-0.5, -0.5, 64.0, 64.0),
+        });
+        render_layer_pop();
+    }
+    render_target_end();
+
+    float *px_f = mem_alloc(64U * 64U * 4U * sizeof(*px_f));
+    glGetTextureImage(
+            render_target_tex(hdr_rt), 0, GL_RGBA, GL_FLOAT,
+            (GLsizei) (64U * 64U * 4U * sizeof(*px_f)), px_f);
+    size_t bad_px = 0;
+    for (size_t i = 0; i < 64U * 64U * 4U; ++i) {
+        if (!isfinite(px_f[i]) || px_f[i] < -1e-4f || px_f[i] > 1.001f) bad_px++;
+    }
+    expect_eq(bad_px, 0U);
+    // Center pixel (32, 32) hits v_local == (0, 0) cleanly with finite coverage in [0, 1].
+    size_t c_idx = ((size_t) (63U - 32U) * 64U + 32U) * 4U;
+    expect(isfinite(px_f[c_idx]) && px_f[c_idx] >= 0.0f && px_f[c_idx] <= 1.001f);
+    mem_free(px_f);
+    render_target_free(hdr_rt);
+
+    // 2. render_grid with huge opposing origin/area values:
+    //    separately reduces orig & center mod step_px (preserving phase at 1e308),
+    //    rejects overflowing narrowed float coords, and emits zero NaN/Inf or GL errors.
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(128, 128),
+        .fmt = render_target_fmt_srgb8,
+    });
+    require_not_null(rt);
+
+    render_target_begin(rt, rgba_black());
+    {
+        render_layer l = render_layer_push(1);
+        const struct render_layer_buf *buf = &render_active_pass()->buf[l];
+
+        // Huge origin (+1e308, -1e308) with on-screen dst: shifting dst by 8 px shifts
+        // origin_rel by 8 px mod 16 instead of losing center.x to double ULP cancellation.
+        render_grid(l, make_rect(0, 0, 128, 128), (struct render_grid_opts) {
+            .color = rgba_white(), .origin = make_pt(1e308, -1e308), .step = 16.0, .width = 2.0f,
+        });
+        render_grid(l, make_rect(8, 8, 128, 128), (struct render_grid_opts) {
+            .color = rgba_white(), .origin = make_pt(1e308, -1e308), .step = 16.0, .width = 2.0f,
+        });
+        require(expect_eq(buf->quads.len, 2U));
+        expect(f64_all_finite(buf->quads.v[0].aux0[0], buf->quads.v[0].aux0[1]));
+        expect(f64_all_finite(buf->quads.v[1].aux0[0], buf->quads.v[1].aux0[1]));
+        expect_near(fabs((double) buf->quads.v[0].aux0[0] - (double) buf->quads.v[1].aux0[0]), 8.0, 1e-3);
+        expect_near(fabs((double) buf->quads.v[0].aux0[1] - (double) buf->quads.v[1].aux0[1]), 8.0, 1e-3);
+
+        // Huge opposing area/origin that overflow orig - center and float32 rect must emit 0 quads.
+        render_grid(l, make_rect(0, 0, 128, 128), (struct render_grid_opts) {
+            .color = rgba_white(),
+            .origin = make_pt(2e306, -2e306),
+            .step = 16.0,
+            .width = 2.0f,
+            .area = make_render_proj(1e306, -1e306, 1.0, 1.0),
+        });
+        expect_eq(buf->quads.len, 2U);
+
+        // Overflowing 2*period dash falls back cleanly to solid (dash_len == 0).
+        render_line(l, (struct line) { make_pos(16, 64), make_pos(112, 64) }, (struct render_line_opts) {
+            .a_fg = rgba_white(), .width = 4.0f,
+            .dash = { .len = FLT_MAX * 0.6f, .gap = FLT_MAX * 0.3f },
+        });
+        require(expect_eq(buf->quads.len, 3U));
+        expect_eq(buf->quads.v[2].aux0[2], 0.0f);
+        expect_eq(buf->quads.v[2].aux0[3], 0.0f);
+
+        render_layer_pop();
+    }
+    render_target_end();
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+
+    // 3. Dashed cap_round & cap_square lines with half_w > dash_gap:
+    //    must produce zero stray dash fragments in the cap overhang regions beyond [A, B].
+    render_target_begin(rt, rgba_black());
+    {
+        render_layer l = render_layer_push(1);
+        render_line(l, (struct line) { make_pos(32, 32), make_pos(96, 32) }, (struct render_line_opts) {
+            .a_fg = rgba_white(), .width = 24.0f, .cap = render_cap_round,
+            .dash = { .len = 6.0f, .gap = 4.0f, .phase = 0.0f },
+        });
+        render_line(l, (struct line) { make_pos(32, 88), make_pos(96, 88) }, (struct render_line_opts) {
+            .a_fg = rgba_white(), .width = 24.0f, .cap = render_cap_square,
+            .dash = { .len = 6.0f, .gap = 4.0f, .phase = 0.0f },
+        });
+        render_layer_pop();
+    }
+    render_target_end();
+
+    locus_cleanup(image_free) struct image cap_img = render_target_read(rt);
+    require(!image_is_nil(cap_img));
+    // Inside [32, 96]: dashes and gaps alternate cleanly on both lines.
+    engine_check_px(test_loc_here(), &cap_img, 35, 32, rgba_white(), 1);
+    engine_check_px(test_loc_here(), &cap_img, 40, 32, rgba_black(), 1);
+    engine_check_px(test_loc_here(), &cap_img, 45, 32, rgba_white(), 1);
+    engine_check_px(test_loc_here(), &cap_img, 35, 88, rgba_white(), 1);
+    engine_check_px(test_loc_here(), &cap_img, 40, 88, rgba_black(), 1);
+    engine_check_px(test_loc_here(), &cap_img, 45, 88, rgba_white(), 1);
+
+    // In cap overhang regions [20..30] (before A=32) and [98..108] (after B=96):
+    // every pixel must stay pitch black (zero periodic wrap-around dash fragments).
+    for (uint32_t x = 20; x <= 30; ++x) {
+        engine_check_px(test_loc_here(), &cap_img, x, 32, rgba_black(), 1);
+        engine_check_px(test_loc_here(), &cap_img, x, 88, rgba_black(), 1);
+    }
+    for (uint32_t x = 98; x <= 108; ++x) {
+        engine_check_px(test_loc_here(), &cap_img, x, 32, rgba_black(), 1);
+        engine_check_px(test_loc_here(), &cap_img, x, 88, rgba_black(), 1);
+    }
+
+    render_target_free(rt);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -3297,7 +3723,8 @@ static const struct test_case render_tests[] = {
     test_case(render_intra_layer_order_gl),
     test_case(render_proj_precision_gl),
     test_case(render_analytic_aa_gl),
-    test_case(render_circle_cone_falloff_gl),
+    test_case(render_circle_cone_and_dash_gl),
+    test_case(render_checker_dashed_rect_and_grid_gl),
     test_case(render_mesh_textured_and_edge_aa_gl),
     test_case(render_blend_modes_gl),
     test_case(render_nested_hdr_targets_gl),
@@ -3307,5 +3734,6 @@ static const struct test_case render_tests[] = {
     test_case(render_poly_and_path_gl),
     test_case(render_alpha_mask_and_mesh_mod_gl),
     test_case(render_target_non_gl_stub),
+    test_case(render_dash_and_grid_regressions_gl),
     test_fuzz_case(render_fuzz),
 };

@@ -346,6 +346,40 @@ fuzz-list: $(foreach test,$(TEST),$(PREFIX)/test/$(test))
 
 
 # -----------------------------------------------------------------------------
+# deep lighting oracle
+# -----------------------------------------------------------------------------
+
+ORACLE_ITERS     ?= 64
+ORACLE_SEED      ?= random
+ORACLE_DURATION  ?= 600
+ORACLE_BATCH     ?= 32
+ORACLE_THREADS   ?= 4
+ORACLE_MAX_FAILS ?= 10
+ORACLE_ARGS      ?=
+
+.PHONY: oracle-deep
+oracle-deep: $(PREFIX)/test/engine
+	@echo -e "\e[32m[oracle-deep]\e[0m light_oracle_deep"
+	@$< -s light_oracle_deep --timeout 60000 $(TEST_ARGS)
+
+.PHONY: oracle-deep-fuzz
+oracle-deep-fuzz: $(PREFIX)/test/engine
+	@echo -e "\e[32m[oracle-deep]\e[0m light_oracle_deep_fuzz (iters=$(ORACLE_ITERS) seed=$(ORACLE_SEED))"
+	@$< -x light_oracle_deep_fuzz --fuzz --seed $(ORACLE_SEED) --iters $(ORACLE_ITERS) --timeout 60000 $(TEST_ARGS)
+
+.PHONY: oracle-deep-loop
+oracle-deep-loop: $(PREFIX)/test/engine
+	@echo -e "\e[32m[oracle-deep]\e[0m multi-seed loop (duration=$(ORACLE_DURATION)s batch=$(ORACLE_BATCH) threads=$(ORACLE_THREADS))"
+	@python3 scripts/oracle-fuzz.py \
+		--binary $< \
+		--duration $(ORACLE_DURATION) \
+		--batch $(ORACLE_BATCH) \
+		--threads $(ORACLE_THREADS) \
+		--max-failures $(ORACLE_MAX_FAILS) \
+		$(ORACLE_ARGS)
+
+
+# -----------------------------------------------------------------------------
 # afl
 # -----------------------------------------------------------------------------
 

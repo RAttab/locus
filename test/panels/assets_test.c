@@ -2838,32 +2838,29 @@ static void t_assets_pick_ux_regressions(void)
         ui_layout_find_id(&ap->layout, str_lit("assets_grid"));
     require_not_null(grid);
 
-    // 1. Single-click & double-click on a wrong-kind tile in area_op pick mode must restore
-    //    grid selection to the current preview's asset_id (or 0 when no preview asset exists).
+    // 1. Single-kind area_op pick disables incompatible kind buttons (including All),
+    //    excludes wrong-kind assets from the grid, and keeps preview/grid selection intact.
     require(session_pick_begin_area_op(fop_id, asset_kind_floor));
     engine_step();
+    struct ui_widget *k_all = ui_layout_find_id(&ap->layout, str_lit("assets_kind_all"));
+    struct ui_widget *k_floor = ui_layout_find_id(&ap->layout, str_lit("assets_kind_floor"));
+    struct ui_widget *k_obj = ui_layout_find_id(&ap->layout, str_lit("assets_kind_obj"));
+    struct ui_widget *k_path = ui_layout_find_id(&ap->layout, str_lit("assets_kind_path"));
+    require_not_null(k_all);
+    require_not_null(k_floor);
+    require_not_null(k_obj);
+    require_not_null(k_path);
+    expect(k_all->disabled);
+    expect(!k_floor->disabled);
+    expect(k_obj->disabled);
+    expect(k_path->disabled);
+
+    // Clicking disabled kind buttons is a no-op; wrong-kind asset stays excluded from grid.
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_all");
-    size_t wrong_ix = grid->ops->index_of(grid->ctx, f.id_table);
-    require(wrong_ix != SIZE_MAX);
-    struct rect wr = ui_tile_grid_tile_rect(grid, wrong_ix);
-    require(expect(!rect_is_nil(wr)));
-    struct pos wmid = make_pos(wr.x + wr.w / 2, wr.y + wr.h / 2);
-
-    // 1a. Single-click wrong-kind tile restores grid selection back to f.id_floor.
-    ev_inject_mouse(wmid, true);
-    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
-    engine_step();
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    engine_step();
-    expect(session_pick_active());
-    expect_eq(ui_tile_grid_selected(grid), f.id_floor);
-
-    // 1b. Double-click wrong-kind tile does NOT apply/exit and restores grid selection.
-    ev_inject_mouse(wmid, true);
-    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
-    engine_step();
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    engine_step();
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_obj");
+    expect_eq(grid->ops->index_of(grid->ctx, f.id_table), SIZE_MAX);
+    expect_ne(grid->ops->index_of(grid->ctx, f.id_floor), SIZE_MAX);
+    expect(!session_pick_preview_asset(f.id_table));
     expect(session_pick_active());
     expect_eq(session_pick_kind(), session_pick_area_op);
     expect_eq(ui_tile_grid_selected(grid), f.id_floor);
@@ -2873,24 +2870,21 @@ static void t_assets_pick_ux_regressions(void)
     expect_eq(map_area_op_get_c(m, fop_id, nullptr)->floor.asset.asset_id, f.id_floor);
     session_pick_cancel();
 
-    // 1c. When area_op has no initial asset (!prev.has_asset), wrong-kind single-click restores 0.
+    // 1b. When area_op has no initial asset (!prev.has_asset), single-kind path pick
+    //     disables All/Object/Floor, excludes wrong-kind tiles, and keeps grid selection at 0.
     struct map_area_op pop_empty = map_area_op_default(map_area_op_path);
     map_id pop_empty_id = session_add_area_op(aid, lyr0, &pop_empty);
     map_area_op_free(&pop_empty);
     require(expect_ne(pop_empty_id, map_id_nil));
     require(session_pick_begin_area_op(pop_empty_id, asset_kind_path));
     engine_step();
+    expect(k_all->disabled);
+    expect(k_floor->disabled);
+    expect(k_obj->disabled);
+    expect(!k_path->disabled);
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_all");
-    wrong_ix = grid->ops->index_of(grid->ctx, f.id_table);
-    require(wrong_ix != SIZE_MAX);
-    wr = ui_tile_grid_tile_rect(grid, wrong_ix);
-    require(expect(!rect_is_nil(wr)));
-    wmid = make_pos(wr.x + wr.w / 2, wr.y + wr.h / 2);
-    ev_inject_mouse(wmid, true);
-    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
-    engine_step();
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    engine_step();
+    expect_eq(grid->ops->index_of(grid->ctx, f.id_table), SIZE_MAX);
+    expect(!session_pick_preview_asset(f.id_table));
     expect(session_pick_active());
     expect_eq(ui_tile_grid_selected(grid), 0ULL);
     session_pick_cancel();
@@ -2957,6 +2951,196 @@ static void t_assets_pick_ux_regressions(void)
     panels_test_end();
 }
 
+static void assets_test_check_kind_btns(
+        struct test_loc loc, struct ui_panel *ap, uint32_t enabled_mask, bool all_enabled)
+{
+    static const struct
+    {
+        enum asset_kind kind;
+        const char *id;
+    } btns[] = {
+        { asset_kind_nil,    "assets_kind_all"    },
+        { asset_kind_object, "assets_kind_obj"    },
+        { asset_kind_prefab, "assets_kind_prefab" },
+        { asset_kind_floor,  "assets_kind_floor"  },
+        { asset_kind_path,   "assets_kind_path"   },
+        { asset_kind_wall,   "assets_kind_wall"   },
+        { asset_kind_portal, "assets_kind_portal" },
+        { asset_kind_light,  "assets_kind_light"  },
+    };
+
+    test_scope_push(loc, "mask=0x%x all=%d", enabled_mask, all_enabled);
+    for (size_t i = 0; i < array_len(btns); ++i) {
+        struct ui_widget *w = ui_layout_find_id(&ap->layout, make_str_cstr(btns[i].id));
+        require_not_null(w);
+        bool want_enabled = (btns[i].kind == asset_kind_nil)
+            ? all_enabled
+            : (enabled_mask == 0U || (enabled_mask & asset_kind_bit(btns[i].kind)) != 0U);
+        expect_eq_f(w->disabled, (bool) !want_enabled, "btn=%s", btns[i].id);
+    }
+    test_scope_pop();
+}
+
+static void t_assets_kind_mask_and_portal_objects(void)
+{
+    locus_cleanup(assets_test_fixture_close) struct assets_test_fixture f = {0};
+    assets_test_fixture_build(&f);
+
+    locus_cleanup(image_buf_free) struct image_buf png =
+            assets_test_encode_png(32, 32, make_rgba(140, 120, 90, 255));
+    require(png.data);
+    assets_test_write_img(test_loc_here(), strbuf_str(&f.root_main),
+            "textures/portals/oak_door.png", &png);
+    assets_test_write_img(test_loc_here(), strbuf_str(&f.root_main),
+            "textures/paths/dirt_road.png", &png);
+    assets_test_write_img(test_loc_here(), strbuf_str(&f.root_main),
+            "textures/lights/candle.png", &png);
+
+    locus_cleanup(strbuf_free) struct strbuf prefab_dir = {0};
+    path_join(&prefab_dir, make_str_cstr(f.dir.path), str_lit("prefabs"));
+    require(dir_create_all(strbuf_str(&prefab_dir)));
+    struct map_bundle bundle = {
+        .name = strbuf_from(str_lit("Camp Set")),
+        .dim = { 2.0, 2.0 },
+    };
+    struct map_bundle_item bi = {
+        .local_id = 1,
+        .kind = map_kind_object,
+        .object = map_object_default(),
+    };
+    arr_push(&bundle.items, bi);
+    locus_cleanup(image_free) struct image pthumb = image_new(16, 16);
+    locus_cleanup(image_buf_free) struct image_buf pwebp = image_encode(
+            &pthumb, (struct image_opts) { .format = image_format_webp, .lossless = true });
+    require(pwebp.data);
+    locus_cleanup(strbuf_free) struct strbuf pfile = {0};
+    path_join(&pfile, strbuf_str(&prefab_dir), str_lit("camp_set.prefab"));
+    require(map_prefab_save(strbuf_str(&pfile), &bundle, pwebp.data, pwebp.len));
+    map_bundle_free(&bundle);
+
+    asset_id id_door = assets_uri_id(str_lit("fs:default/textures/portals/oak_door.png"));
+    asset_id id_path = assets_uri_id(str_lit("fs:default/textures/paths/dirt_road.png"));
+    asset_id id_light = assets_uri_id(str_lit("fs:default/textures/lights/candle.png"));
+    asset_id id_prefab = assets_uri_id(str_lit("prefab:camp_set"));
+
+    panels_test_begin();
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = strbuf_str(&f.cfg_path),
+        .cache_dir = strbuf_str(&f.cache_dir),
+        .default_root = strbuf_str(&f.root_main),
+        .prefabs_dir = strbuf_str(&prefab_dir),
+    });
+    require_not_null(db);
+    require(assets_db_scan_sync(db));
+    session_set_assets_db(db);
+    chrome_sync_view(chrome_view_assets);
+
+    chrome_show(chrome_view_assets);
+    engine_step();
+    struct ui_panel *ap = ui_focus_panel();
+    require_not_null(ap);
+    struct ui_tile_grid *grid = (struct ui_tile_grid *)
+        ui_layout_find_id(&ap->layout, str_lit("assets_grid"));
+    require_not_null(grid);
+
+    // 1. Free browse (ctx_nil): all 8 kind buttons enabled; All shows every kind.
+    assets_test_check_kind_btns(test_loc_here(), ap, 0U, true);
+    expect_ne(grid->ops->index_of(grid->ctx, f.id_table), SIZE_MAX);
+    expect_ne(grid->ops->index_of(grid->ctx, id_door), SIZE_MAX);
+    expect_ne(grid->ops->index_of(grid->ctx, f.id_wall), SIZE_MAX);
+    expect_ne(grid->ops->index_of(grid->ctx, f.id_floor), SIZE_MAX);
+    expect_ne(grid->ops->index_of(grid->ctx, id_path), SIZE_MAX);
+    expect_ne(grid->ops->index_of(grid->ctx, id_light), SIZE_MAX);
+    expect_ne(grid->ops->index_of(grid->ctx, id_prefab), SIZE_MAX);
+
+    // 2. Portal tool: defaults to Portals; All, Object, Portal enabled; other 5 disabled.
+    chrome_workspace_set_tool(session_tool_portal, false);
+    engine_step();
+    uint32_t portal_mask = asset_kind_bit(asset_kind_portal) | asset_kind_bit(asset_kind_object);
+    assets_test_check_kind_btns(test_loc_here(), ap, portal_mask, true);
+    expect_ne(grid->ops->index_of(grid->ctx, id_door), SIZE_MAX);
+    expect_eq(grid->ops->index_of(grid->ctx, f.id_table), SIZE_MAX);
+
+    // Clicking disabled Wall button is a no-op.
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_wall");
+    expect_ne(grid->ops->index_of(grid->ctx, id_door), SIZE_MAX);
+    expect_eq(grid->ops->index_of(grid->ctx, f.id_wall), SIZE_MAX);
+
+    // Clicking Object shows objects; clicking All shows ONLY portals and objects.
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_obj");
+    expect_ne(grid->ops->index_of(grid->ctx, f.id_table), SIZE_MAX);
+    expect_eq(grid->ops->index_of(grid->ctx, id_door), SIZE_MAX);
+
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_all");
+    expect_ne(grid->ops->index_of(grid->ctx, id_door), SIZE_MAX);
+    expect_ne(grid->ops->index_of(grid->ctx, f.id_table), SIZE_MAX);
+    expect_eq(grid->ops->index_of(grid->ctx, f.id_wall), SIZE_MAX);
+    expect_eq(grid->ops->index_of(grid->ctx, f.id_floor), SIZE_MAX);
+    expect_eq(grid->ops->index_of(grid->ctx, id_prefab), SIZE_MAX);
+
+    // 3. Single-kind Wall tool: only Wall enabled; All and other 6 disabled.
+    chrome_workspace_set_tool(session_tool_wall, false);
+    engine_step();
+    assets_test_check_kind_btns(test_loc_here(), ap, asset_kind_bit(asset_kind_wall), false);
+    expect_ne(grid->ops->index_of(grid->ctx, f.id_wall), SIZE_MAX);
+    expect_eq(grid->ops->index_of(grid->ctx, id_door), SIZE_MAX);
+
+    // 4. Object tool: All, Object, Prefab enabled; stamp_set pick narrows to Object only;
+    //    hiding drawer -> cancelling pick -> re-showing restores Object | Prefab mask cleanly.
+    chrome_workspace_set_tool(session_tool_object, false);
+    engine_step();
+    uint32_t obj_mask = asset_kind_bit(asset_kind_object) | asset_kind_bit(asset_kind_prefab);
+    assets_test_check_kind_btns(test_loc_here(), ap, obj_mask, true);
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_all");
+    expect_ne(grid->ops->index_of(grid->ctx, f.id_table), SIZE_MAX);
+    expect_ne(grid->ops->index_of(grid->ctx, id_prefab), SIZE_MAX);
+    expect_eq(grid->ops->index_of(grid->ctx, id_door), SIZE_MAX);
+
+    require(session_pick_begin_stamp_set());
+    engine_step();
+    assets_test_check_kind_btns(test_loc_here(), ap, asset_kind_bit(asset_kind_object), false);
+    expect_ne(grid->ops->index_of(grid->ctx, f.id_table), SIZE_MAX);
+    expect_eq(grid->ops->index_of(grid->ctx, id_prefab), SIZE_MAX);
+
+    chrome_hide(chrome_view_assets);
+    engine_step();
+    session_pick_cancel();
+    engine_step();
+    chrome_show(chrome_view_assets);
+    engine_step();
+    assets_test_check_kind_btns(test_loc_here(), ap, obj_mask, true);
+
+    // 5. Portal entity pick allows switching to Object and applying an object asset to a portal.
+    struct map *m = session_map();
+    map_id lyr0 = map_active_level_c(m)->active_layer;
+    struct map_portal ptl = map_portal_default();
+    ptl.pos = make_pt(4.0, 4.0);
+    map_asset_ref_set(&ptl.asset, str_lit("fs:default/textures/portals/oak_door.png"), 32, 32);
+    map_id pid = session_add_portal(lyr0, &ptl);
+    map_portal_free(&ptl);
+    require(expect_ne(pid, map_id_nil));
+
+    require(session_pick_begin_entities(&pid, 1, asset_kind_portal));
+    engine_step();
+    assets_test_check_kind_btns(test_loc_here(), ap, portal_mask, true);
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_obj");
+    size_t tbl_ix = grid->ops->index_of(grid->ctx, f.id_table);
+    require(tbl_ix != SIZE_MAX);
+    struct rect tr = ui_tile_grid_tile_rect(grid, tbl_ix);
+    require(expect(!rect_is_nil(tr)));
+    ev_inject_mouse(make_pos(tr.x + tr.w / 2, tr.y + tr.h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect(session_pick_can_apply());
+    panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_pick_apply");
+    expect(!session_pick_active());
+    expect_eq(map_portal_get_c(m, pid)->asset.asset_id, f.id_table);
+
+    panels_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -2983,4 +3167,5 @@ static const struct test_case assets_tests[] = {
     test_case(assets_tool_click_blurs_focus),
     test_case(assets_scatter_palette_pick),
     test_case(assets_pick_ux_regressions),
+    test_case(assets_kind_mask_and_portal_objects),
 };

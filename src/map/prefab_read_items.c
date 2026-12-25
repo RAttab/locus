@@ -616,8 +616,20 @@ static bool map_prefab_r_light(
                 !map_light_kind_parse(s, &it->light.kind))
                 return false;
         }
+        else if (str_eq(key, str_lit("falloff"))) {
+            struct str s = {0};
+            if (!reader_sym(in, &s) || !reader_close(in) ||
+                !map_light_falloff_parse(s, &it->light.falloff))
+                return false;
+        }
         else if (str_eq(key, str_lit("enabled"))) {
             if (!reader_bool(in, &it->light.enabled) || !reader_close(in)) return false;
+        }
+        else if (str_eq(key, str_lit("style-bands"))) {
+            uint64_t v = 0;
+            if (!reader_u64(in, &v) || !reader_close(in) || v > map_light_max_bands)
+                return false;
+            it->light.style_bands = (uint8_t) v;
         }
         else if (str_eq(key, str_lit("cookie"))) {
             if (!map_prefab_r_asset(in, &it->light.cookie)) return false;

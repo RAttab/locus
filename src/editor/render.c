@@ -143,6 +143,53 @@ static bool editor_render_bg_tex(
     return true;
 }
 
+static void editor_render_square_grid(
+        render_layer layer, const struct map_grid *g, struct rect vis_frame)
+{
+    double s = editor_px_per_cell();
+    bool is_pt_grid = (g->line == map_grid_line_crosshair || g->line == map_grid_line_dots);
+    double min_px = is_pt_grid ? 12.0 : 8.0;
+
+    int32_t step = 1;
+    while ((double) step * s < min_px && step < 1024) step *= 2;
+
+    float width = (g->line == map_grid_line_dots)
+        ? (float) editor_st.canvas.grid.dot_sz
+        : editor_st.canvas.grid.width;
+    float mark = (g->line == map_grid_line_crosshair)
+        ? (float) locus_bound(llround(s * (double) step * 0.14), 2, 6)
+        : 0.6f;
+    enum render_grid_style style = render_grid_solid;
+    if (g->line == map_grid_line_dashed)         style = render_grid_dashed;
+    else if (g->line == map_grid_line_dots)      style = render_grid_dots;
+    else if (g->line == map_grid_line_crosshair) style = render_grid_crosshair;
+
+    // Exclude outer map-border grid lines/marks (c == 0/w, r == 0/h) by insetting
+    // the full map frame before clipping against the visible viewport.
+    struct pos fp0 = editor_world_to_screen(make_pt(0.0, 0.0));
+    struct pos fp1 = editor_world_to_screen(make_pt((double) g->w, (double) g->h));
+    unit pad = (g->line == map_grid_line_crosshair)
+        ? ((unit) mark + 1)
+        : ((g->line == map_grid_line_dots)
+            ? (editor_st.canvas.grid.dot_sz / 2 + 1)
+            : (unit) ceilf(width));
+    struct rect inner = make_rect(
+            fp0.x + pad, fp0.y + pad,
+            locus_max(fp1.x - fp0.x - 2 * pad, (unit) 0),
+            locus_max(fp1.y - fp0.y - 2 * pad, (unit) 0));
+    struct rect dst = rect_intersect(vis_frame, inner);
+    if (dst.w <= 0 || dst.h <= 0) return;
+
+    render_grid(layer, dst, (struct render_grid_opts) {
+        .color = g->color,
+        .origin = session_world_to_screen_pt(make_pt(0.0, 0.0)),
+        .step = (double) step * s,
+        .width = width,
+        .mark = mark,
+        .style = style,
+    });
+}
+
 static void editor_draw_grid_mark(
         render_layer layer, const struct map_grid *g, struct pos p, unit arm)
 {
@@ -158,88 +205,6 @@ static void editor_draw_grid_mark(
     };
     render_line(layer, (struct line) { make_pos(p.x - arm, p.y), make_pos(p.x + arm, p.y) }, lopts);
     render_line(layer, (struct line) { make_pos(p.x, p.y - arm), make_pos(p.x, p.y + arm) }, lopts);
-}
-
-static void editor_render_square_dashed(
-        render_layer layer, const struct map_grid *g,
-        int32_t c0, int32_t c1, int32_t r0, int32_t r1, int32_t sc0, int32_t sr0, int32_t step)
-{
-    struct render_line_opts lopts = {
-        .a_fg = g->color, .width = editor_st.canvas.grid.width, .cap = render_cap_butt,
-    };
-    double d0 = 0.2 * (double) step, d1 = 0.8 * (double) step;
-    int32_t rc0 = (r0 / step) * step;
-    int32_t cc0 = (c0 / step) * step;
-
-    for (int32_t c = sc0; c <= c1; c += step) {
-        if (c == 0 || c == (int32_t) g->w) continue;
-        for (int32_t r = rc0; r < r1; r += step) {
-            struct pos a = editor_world_to_screen(make_pt((double) c, (double) r + d0));
-            struct pos b = editor_world_to_screen(make_pt((double) c, (double) r + d1));
-            render_line(layer, (struct line) { a, b }, lopts);
-        }
-    }
-    for (int32_t r = sr0; r <= r1; r += step) {
-        if (r == 0 || r == (int32_t) g->h) continue;
-        for (int32_t c = cc0; c < c1; c += step) {
-            struct pos a = editor_world_to_screen(make_pt((double) c + d0, (double) r));
-            struct pos b = editor_world_to_screen(make_pt((double) c + d1, (double) r));
-            render_line(layer, (struct line) { a, b }, lopts);
-        }
-    }
-}
-
-static void editor_render_square_grid(
-        render_layer layer, const struct map_grid *g, struct bbox vis)
-{
-    double s = editor_px_per_cell();
-    bool is_pt_grid = (g->line == map_grid_line_crosshair || g->line == map_grid_line_dots);
-    double min_px = is_pt_grid ? 12.0 : 8.0;
-
-    int32_t step = 1;
-    while ((double) step * s < min_px && step < 1024) step *= 2;
-
-    int32_t c0 = locus_max((int32_t) 0, (int32_t) floor(vis.x0));
-    int32_t c1 = locus_min((int32_t) g->w, (int32_t) ceil(vis.x1));
-    int32_t r0 = locus_max((int32_t) 0, (int32_t) floor(vis.y0));
-    int32_t r1 = locus_min((int32_t) g->h, (int32_t) ceil(vis.y1));
-
-    int32_t sc0 = ((c0 + step - 1) / step) * step;
-    int32_t sr0 = ((r0 + step - 1) / step) * step;
-
-    if (g->line == map_grid_line_solid) {
-        struct render_line_opts lopts = {
-            .a_fg = g->color, .width = editor_st.canvas.grid.width, .cap = render_cap_butt,
-        };
-        for (int32_t c = sc0; c <= c1; c += step) {
-            if (c == 0 || c == (int32_t) g->w) continue;
-            struct pos a = editor_world_to_screen(make_pt((double) c, (double) r0));
-            struct pos b = editor_world_to_screen(make_pt((double) c, (double) r1));
-            render_line(layer, (struct line) { a, b }, lopts);
-        }
-        for (int32_t r = sr0; r <= r1; r += step) {
-            if (r == 0 || r == (int32_t) g->h) continue;
-            struct pos a = editor_world_to_screen(make_pt((double) c0, (double) r));
-            struct pos b = editor_world_to_screen(make_pt((double) c1, (double) r));
-            render_line(layer, (struct line) { a, b }, lopts);
-        }
-        return;
-    }
-
-    if (g->line == map_grid_line_dashed) {
-        editor_render_square_dashed(layer, g, c0, c1, r0, r1, sc0, sr0, step);
-        return;
-    }
-
-    unit arm = (unit) locus_bound(llround(s * (double) step * 0.14), 2, 6);
-    for (int32_t r = sr0; r <= r1; r += step) {
-        if (r == 0 || r == (int32_t) g->h) continue;
-        for (int32_t c = sc0; c <= c1; c += step) {
-            if (c == 0 || c == (int32_t) g->w) continue;
-            struct pos p = editor_world_to_screen(make_pt((double) c, (double) r));
-            editor_draw_grid_mark(layer, g, p, arm);
-        }
-    }
 }
 
 static void editor_draw_hex_edge(
@@ -298,10 +263,11 @@ static void editor_render_hex_grid(
 }
 
 static void editor_render_grid(
-        render_layer layer, const struct map_grid *g, struct bbox vis)
+        render_layer layer, const struct map_grid *g,
+        struct rect vis_frame, struct bbox vis)
 {
     if (bbox_empty(vis)) return;
-    if (g->kind == map_grid_square) editor_render_square_grid(layer, g, vis);
+    if (g->kind == map_grid_square) editor_render_square_grid(layer, g, vis_frame);
     else editor_render_hex_grid(layer, g, vis);
 }
 
@@ -348,7 +314,7 @@ static void editor_render_level(
     }
 
     if (session_grid() && ctx->m->grid.visible)
-        editor_render_grid(base + 4, &ctx->m->grid, ctx->vis.world);
+        editor_render_grid(base + 4, &ctx->m->grid, ctx->vis.frame, ctx->vis.world);
 
     render_clip_pop();
 }
@@ -509,14 +475,23 @@ static void editor_render_lit_canvas(
     }
     render_target_end();
 
+    const struct map_light_env *le = &rctx->lvl->lighting;
     render_light_composite(
             base + 1, ed->light.rl, ed->light.albedo, rctx->area,
-            (struct render_light_composite_opts) {0});
+            (struct render_light_composite_opts) {
+                .exposure = le->grade.exposure,
+                .shoulder_knee = le->grade.knee,
+                .shadow_desat = le->grade.shadow_desat,
+                .shadow_floor = le->grade.shadow_floor,
+                .band_soft = le->grade.band_soft,
+                .style_bands = le->grade.bands,
+                .scope = (enum render_light_band_scope) le->grade.scope,
+            });
 
     if (rctx->vis.frame.w > 0 && rctx->vis.frame.h > 0) {
         render_clip_push(rctx->vis.frame);
         if (session_grid() && rctx->m->grid.visible)
-            editor_render_grid(base + 2, &rctx->m->grid, rctx->vis.world);
+            editor_render_grid(base + 2, &rctx->m->grid, rctx->vis.frame, rctx->vis.world);
 
         struct editor_render_ctx scr = *rctx;
         scr.pass = editor_ent_unlit_screen;

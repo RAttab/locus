@@ -28,7 +28,7 @@ static struct render_light_opts light_sanitize_opts(struct render_light_opts opt
     opts.scale = locus_bound(f32_pos_or(opts.scale, 1.0f), 0.05f, 2.0f);
     opts.overscan = f32_pos_or(opts.overscan, 0.0f);
     opts.alpha_cut = locus_bound(f32_pos_or(opts.alpha_cut, 0.2f), 1e-4f, 1.0f);
-    opts.max_march_steps = opts.max_march_steps ? opts.max_march_steps : 32;
+    opts.max_march_steps = opts.max_march_steps ? opts.max_march_steps : 64;
     return opts;
 }
 
@@ -46,18 +46,23 @@ static struct render_light_env light_sanitize_env(struct render_light_env env)
         assert(f64_is_pos(env.roof_area.w) && f64_is_pos(env.roof_area.h));
         assert(f32_is_pos((float) env.roof_area.w) && f32_is_pos((float) env.roof_area.h));
     }
-    env.sun.intensity = f32_pos_or(env.sun.intensity, 1.0f);
+    env.roof_height = (isfinite(env.roof_height) && env.roof_height > 0.0f)
+        ? locus_min(env.roof_height, 65000.0f) : 0.0f;
+    env.sun.intensity = (isfinite(env.sun.intensity) && env.sun.intensity > 0.0f)
+        ? env.sun.intensity : 0.0f;
+    env.sun.indoor_atten = isfinite(env.sun.indoor_atten)
+        ? locus_bound(env.sun.indoor_atten, 0.0f, 1.0f) : 0.0f;
     env.sun.azimuth = f32_finite_or(env.sun.azimuth, 0.0f);
     // Clamp strictly below pi/2 because f32_pi * 0.5f rounds above pi/2 in float32 (negative tanf).
     env.sun.elevation = locus_bound(
             f32_pos_or(env.sun.elevation, f32_pi * 0.25f), 1e-3f, 1.5707f);
     env.sun.angular_radius = f32_is_pos(env.sun.angular_radius)
-        ? locus_min(env.sun.angular_radius, 0.5f)
+        ? locus_min(env.sun.angular_radius, 0.85f)
         : 0.0f;
-    env.ao.radius = f32_pos_or(env.ao.radius, 16.0f);
-    env.ao.strength = f32_is_pos(env.ao.strength)
-        ? locus_min(env.ao.strength, 1.0f)
-        : 0.45f;
+    env.ao.radius = (isfinite(env.ao.radius) && env.ao.radius > 0.0f)
+        ? locus_min(env.ao.radius, 65000.0f) : 0.0f;
+    env.ao.strength = (isfinite(env.ao.strength) && env.ao.strength > 0.0f)
+        ? locus_min(env.ao.strength, 1.0f) : 0.0f;
     return env;
 }
 
@@ -78,11 +83,11 @@ static bool light_sanitize_src(struct render_light_src in, struct render_light_s
 {
     if (!pt_finite(in.pos) || !f32_is_pos(in.radius)) return false;
 
-    in.z = f32_pos_or(in.z, 0.0f);
+    in.z = locus_min(f32_pos_or(in.z, 0.0f), 65000.0f);
     in.core_radius = (f32_is_pos(in.core_radius) && in.core_radius < in.radius)
         ? in.core_radius
         : 0.0f;
-    in.source_radius = f32_pos_or(in.source_radius, 0.0f);
+    in.source_radius = locus_min(f32_pos_or(in.source_radius, 0.0f), 65000.0f);
     in.falloff = f32_pos_or(in.falloff, 1.0f);
     in.halo_falloff = f32_pos_or(in.halo_falloff, 2.0f);
     in.angle = f32_finite_or(in.angle, 0.0f);
@@ -94,6 +99,8 @@ static bool light_sanitize_src(struct render_light_src in, struct render_light_s
         : 0.0f;
     if (rgba_is_nil(in.edge)) in.edge = in.center;
     in.intensity = f32_pos_or(in.intensity, 1.0f);
+    in.style_bands = (in.style_bands >= 2U) ? locus_min(in.style_bands, (uint8_t) 6U) : 0U;
+    in.band_soft = isfinite(in.band_soft) ? locus_bound(in.band_soft, 0.0f, 1.0f) : 0.0f;
     if (in.cookie.tex) {
         if (uv_is_nil(in.cookie.uv)) in.cookie.uv = uv_top_down();
         if (!f64_all_finite(in.cookie.uv.u0, in.cookie.uv.v0, in.cookie.uv.u1, in.cookie.uv.v1))
@@ -268,6 +275,10 @@ static void light_cull_pack_src(struct render_light *rl, const struct render_lig
     rgba_to_linear_premul(s->edge, e_lin);
     float k = s->intensity;
 
+    uint32_t soft_bits = 0u;
+    static_assert(sizeof(soft_bits) == sizeof(s->band_soft));
+    memcpy(&soft_bits, &s->band_soft, sizeof(soft_bits));
+
     arr_push(&rl->gpu.lights, ((struct gpu_light) {
         .pos_z_rs = { fx, fy, s->z, s->source_radius },
         .rad_core_k = { s->radius, s->core_radius, s->falloff, s->halo_falloff },
@@ -277,7 +288,7 @@ static void light_cull_pack_src(struct render_light *rl, const struct render_lig
             .edge = { e_lin[0] * k, e_lin[1] * k, e_lin[2] * k, 0.0f },
         },
         .cookie_uv = { s->cookie.uv.u0, s->cookie.uv.v0, s->cookie.uv.u1, s->cookie.uv.v1 },
-        .wall_slice = { wall_off, wall_cnt, 0u, 0u },
+        .wall_slice = { wall_off, wall_cnt, (uint32_t) s->style_bands, soft_bits },
     }));
     arr_push(&rl->gpu.light_cookie_tex, s->cookie.tex);
 }

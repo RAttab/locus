@@ -66,7 +66,7 @@ vec2 height_uv(vec2 q)
 vec2 sample_height(vec2 q)
 {
     vec2 uv = height_uv(q);
-    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+    if (!(all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0))))) {
         return vec2(0.0);
     }
     return textureLod(u_height_tex, uv, 0.0).rg;
@@ -164,7 +164,11 @@ float eval_wall_ao(vec2 p, float z_recv, float r_ao)
 
 void main()
 {
-    float r_ao = max(u_ao_params.x, 1e-4);          // [world] guard zero radius
+    if (!(u_ao_params.x > 0.0 && u_ao_params.y > 0.0)) {
+        fs_ao = vec4(1.0, 0.0, 0.0, 1.0);
+        return;
+    }
+    float r_ao = max(u_ao_params.x, 1e-4);          // [world] guard tiny positive radius
     float k_ao = clamp(u_ao_params.y, 0.0, 1.0);    // [0..1] AO darkening strength
 
     // Map fragment [px] center -> FBO [uv] (bottom-up) -> [world] (Y-down).

@@ -75,6 +75,8 @@ static bool test_suite_selected(
         const struct test_suite *suite,
         const struct test_cli *cli)
 {
+    if (suite->opt_in && cli->suites.len == 0 && cli->filters.len == 0)
+        return false;
     return test_case_matches(suite->name, &cli->suites);
 }
 

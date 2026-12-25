@@ -17,6 +17,7 @@ constexpr uint32_t light_accum_flag_roof      = 1u;
 constexpr uint32_t light_accum_flag_no_objs   = 2u;
 constexpr uint32_t light_accum_flag_hard_wall = 4u;
 constexpr uint32_t light_accum_flag_cookie    = 8u;
+constexpr uint32_t light_accum_flag_soft_objs = 16u;
 
 enum light_pass_mode : int32_t
 {
@@ -71,6 +72,7 @@ struct render_light
         bool ao;
         bool static_pass;
         bool final_pass;
+        bool denoise;
     } dirty;
 
     struct
@@ -110,6 +112,10 @@ struct render_light
     } height;
 
     struct { GLuint tex, fbo; } ao, accum, static_lm;
+    struct
+    {
+        struct { GLuint tex, fbo; } scratch, out;
+    } denoise;
 
     struct
     {
@@ -132,11 +138,16 @@ struct render_light
         struct { GLint light_vp, world_rect, pad_rect, ao_params, wall_count, has_objs; } ao;
         struct
         {
-            GLint pass_mode, world_rect, pad_rect, roof_rect, flags, march_cfg;
+            GLint pass_mode, world_rect, pad_rect, flags, march_cfg;
+            struct { GLint rect, h; } roof;
             struct { GLint base, vp; } light;
             struct { GLint out, in; } amb;
             struct { GLint col, dir, slice; } sun;
         } accum;
+        struct
+        {
+            GLint light_vp, dir, world_rect, pad_rect, roof_rect, flags, radius;
+        } denoise;
     } locs;
 };
 
@@ -155,6 +166,7 @@ static void light_gl_run_ao(struct render_light *rl);
 static void light_gl_run_static(struct render_light *rl);
 static void light_gl_copy_tex(struct render_light *rl, GLuint src_tex, GLuint dst_tex);
 static void light_gl_run_dyn(struct render_light *rl);
+static void light_gl_run_denoise(struct render_light *rl);
 
 static struct render_light_opts light_sanitize_opts(struct render_light_opts opts);
 static struct render_light_env light_sanitize_env(struct render_light_env env);
@@ -171,6 +183,7 @@ static void light_dirty_static(struct render_light *rl)
 {
     rl->dirty.static_pass = true;
     rl->dirty.final_pass = true;
+    rl->dirty.denoise = true;
     rl->cache.static_valid = false;
 }
 
@@ -283,17 +296,9 @@ void render_light_set_quality(struct render_light *rl, struct render_light_opts 
 {
     assert(rl);
 
-    struct render_light_opts next = {
-        .viewport = rl->opts.viewport,
-        .world_area = rl->opts.world_area,
-        .scale = opts.scale,
-        .overscan = opts.overscan,
-        .alpha_cut = opts.alpha_cut,
-        .disable_obj_shadows = opts.disable_obj_shadows,
-        .disable_contact_ao = opts.disable_contact_ao,
-        .hard_wall_shadows = opts.hard_wall_shadows,
-        .max_march_steps = opts.max_march_steps,
-    };
+    struct render_light_opts next = opts;
+    next.viewport = rl->opts.viewport;
+    next.world_area = rl->opts.world_area;
     next = light_sanitize_opts(next);
 
     bool res_changed = (fabsf(next.scale - rl->opts.scale) > 1e-6f ||
@@ -301,7 +306,9 @@ void render_light_set_quality(struct render_light *rl, struct render_light_opts 
     bool ao_changed = (next.disable_contact_ao != rl->opts.disable_contact_ao);
     bool pass_changed = (next.disable_obj_shadows != rl->opts.disable_obj_shadows ||
                          next.hard_wall_shadows != rl->opts.hard_wall_shadows ||
+                         next.soft_obj_shadows != rl->opts.soft_obj_shadows ||
                          next.max_march_steps != rl->opts.max_march_steps);
+    bool denoise_changed = (next.denoise_shadows != rl->opts.denoise_shadows);
 
     rl->opts = next;
 
@@ -315,6 +322,7 @@ void render_light_set_quality(struct render_light *rl, struct render_light_opts 
 
     if (ao_changed) rl->dirty.ao = true;
     if (ao_changed || pass_changed) light_dirty_static(rl);
+    if (denoise_changed && rl->opts.denoise_shadows) rl->dirty.denoise = true;
 }
 
 
@@ -542,11 +550,13 @@ static void light_solve_final(struct render_light *rl)
         }
         light_gl_run_dyn(rl);
         rl->cache.lightmap_is_static = false;
+        rl->dirty.denoise = true;
     }
     else if (!rl->cache.lightmap_is_static) {
         assert(rl->cache.static_valid);
         light_gl_copy_tex(rl, rl->static_lm.tex, rl->accum.tex);
         rl->cache.lightmap_is_static = true;
+        rl->dirty.denoise = true;
     }
     rl->dirty.final_pass = false;
 }
@@ -554,8 +564,9 @@ static void light_solve_final(struct render_light *rl)
 void render_light_solve(struct render_light *rl)
 {
     assert(rl);
+    bool need_denoise = rl->opts.denoise_shadows && rl->dirty.denoise;
     if (!rl->dirty.walls && !rl->dirty.mips && !rl->dirty.ao &&
-        !rl->dirty.static_pass && !rl->dirty.final_pass)
+        !rl->dirty.static_pass && !rl->dirty.final_pass && !need_denoise)
     {
         return;
     }
@@ -596,14 +607,22 @@ void render_light_solve(struct render_light *rl)
         rl->dirty.static_pass = false;
         rl->cache.lightmap_is_static = true;
         rl->cache.static_valid = false;
+        rl->dirty.denoise = true;
     }
 
     light_solve_final(rl);
+
+    if (rl->opts.denoise_shadows && rl->dirty.denoise) {
+        light_gl_run_denoise(rl);
+        rl->dirty.denoise = false;
+    }
 }
 
 uint32_t render_light_tex(const struct render_light *rl)
 {
     assert(rl);
+    if (rl->opts.denoise_shadows && rl->denoise.out.tex)
+        return (uint32_t) rl->denoise.out.tex;
     return (uint32_t) rl->accum.tex;
 }
 
@@ -637,15 +656,33 @@ void render_light_composite(
     float knee = f32_is_pos(opts.shoulder_knee)
         ? locus_min(opts.shoulder_knee, 1.0f)
         : 0.80f;
+    float shadow_desat = isfinite(opts.shadow_desat)
+        ? locus_bound(opts.shadow_desat, 0.0f, 1.0f) : 0.0f;
+    float shadow_floor = isfinite(opts.shadow_floor)
+        ? locus_bound(opts.shadow_floor, 0.0f, 0.5f) : 0.0f;
+    uint32_t bands = (opts.scope != render_light_bands_lights && opts.style_bands >= 2U)
+        ? (uint32_t) locus_min(opts.style_bands, (uint8_t) 6U) : 0u;
+    uint32_t scope = (opts.scope == render_light_bands_indoors) ? 1u : 0u;
+    float band_soft = isfinite(opts.band_soft)
+        ? locus_bound(opts.band_soft, 0.0f, 1.0f) : 0.0f;
+    uint32_t soft_u8 = (uint32_t) lroundf(band_soft * 255.0f);
+    uint32_t band_meta = (bands & 0xFFu) | ((scope & 0xFFu) << 8u) | ((soft_u8 & 0xFFu) << 16u);
+
+    uint32_t desat_bits = 0u, floor_bits = 0u;
+    static_assert(sizeof(desat_bits) == sizeof(shadow_desat));
+    memcpy(&desat_bits, &shadow_desat, sizeof(desat_bits));
+    memcpy(&floor_bits, &shadow_floor, sizeof(floor_bits));
     struct uv uv = uv_fbo();
 
+    // Keep aux1.xy = (1.0, 0.0) since quad.vert applies aux1.xy as (cos_a, sin_a)
+    // vertex rotation; pack shadow grading floats into unused meta.xy bitfields.
     struct gpu_quad q = {
         .rect = { (float) center.x, (float) center.y, (float) half.x, (float) half.y },
         .aux0 = { uv.u0, uv.v0, uv.u1, uv.v1 },
         .aux1 = { 1.0f, 0.0f, exposure, knee },
-        .meta = { rgba_pack(rgba_white()), 0u, render_quad_tex, 0u },
+        .meta = { desat_bits, floor_bits, render_quad_tex, band_meta },
     };
     render_push_quad_ex(
             layer, render_cmd_light_composite, render_blend_over,
-            (GLuint) render_target_tex(albedo), (GLuint) rl->accum.tex, &q);
+            (GLuint) render_target_tex(albedo), (GLuint) render_light_tex(rl), &q);
 }

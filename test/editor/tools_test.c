@@ -235,6 +235,9 @@ static void t_editor_wall_tool_workflow(void)
     expect(w->style.flip);
     tools_test_pick_dropdown(test_loc_here(), chrome_view_tool, "wall.join", 2); // Round
     expect_eq(w->style.join, path_join_round);
+    expect_eq(w->style.light.height, map_wall_height_layer);
+    tools_test_pick_dropdown(test_loc_here(), chrome_view_tool, "wall.height", 0); // Infinite
+    expect_eq(w->style.light.height, map_wall_height_infinite);
     tools_test_pick_dropdown(test_loc_here(), chrome_view_tool, "wall.height", 1); // Layer
     expect_eq(w->style.light.height, map_wall_height_layer);
 
@@ -1292,6 +1295,101 @@ static void t_editor_tool_toggle_shortcuts(void)
 
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
+
+    editor_test_end();
+}
+
+static void t_editor_portal_object_asset(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_editor_portal_obj_XXXXXX");
+    require(dir.ok);
+
+    locus_cleanup(strbuf_free) struct strbuf cfg_p = {0};
+    locus_cleanup(strbuf_free) struct strbuf cache_p = {0};
+    locus_cleanup(strbuf_free) struct strbuf root_p = {0};
+    path_join(&cfg_p, make_str_cstr(dir.path), str_lit("assets.cfg"));
+    path_join(&cache_p, make_str_cstr(dir.path), str_lit("cache"));
+    path_join(&root_p, make_str_cstr(dir.path), str_lit("assets"));
+    require(dir_create_all(strbuf_str(&cache_p)));
+    require(dir_create_all(strbuf_str(&root_p)));
+
+    struct image img = image_new(256, 64);
+    for (size_t i = 0; i < (size_t) img.w * img.h; ++i)
+        img.px[i] = make_rgba(180, 120, 70, 255);
+    locus_cleanup(image_buf_free) struct image_buf png =
+            image_encode(&img, (struct image_opts) { .format = image_format_png });
+    image_free(&img);
+    require(png.data && png.len);
+
+    const char *rels[] = {
+        "textures/portals/oak_door.png",
+        "textures/objects/stone_arch.png",
+        "textures/walls/brick_wall.png",
+    };
+    for (size_t i = 0; i < array_len(rels); ++i) {
+        locus_cleanup(strbuf_free) struct strbuf p = {0};
+        path_join(&p, strbuf_str(&root_p), make_str_cstr(rels[i]));
+        require(dir_create_all(path_parent(strbuf_str(&p))));
+        test_write_file(test_loc_here(), strbuf_cstr(&p), png.data, png.len);
+    }
+
+    asset_id id_door = assets_uri_id(str_lit("fs:default/textures/portals/oak_door.png"));
+    asset_id id_arch = assets_uri_id(str_lit("fs:default/textures/objects/stone_arch.png"));
+    asset_id id_wall = assets_uri_id(str_lit("fs:default/textures/walls/brick_wall.png"));
+
+    editor_test_begin();
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = strbuf_str(&cfg_p),
+        .cache_dir = strbuf_str(&cache_p),
+        .default_root = strbuf_str(&root_p),
+    });
+    require_not_null(db);
+    require(assets_db_scan_sync(db));
+    session_set_assets_db(db);
+
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(8.0, 8.0));
+
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    struct map_wall w = map_wall_default();
+    map_curve_push(&w.curve, make_pt(2.0, 4.0));
+    map_curve_push(&w.curve, make_pt(12.0, 4.0));
+    map_id wid = session_add_wall(lvl->active_layer, &w);
+    map_wall_free(&w);
+    require(expect_ne(wid, map_id_nil));
+
+    // Portal tool accepts regular object assets as well as portal assets, and ignores walls.
+    chrome_workspace_set_tool(session_tool_portal, true);
+    engine_step();
+
+    session_set_selected_asset(id_arch);
+    engine_step();
+    // Selecting a wall asset must be ignored by the Portal tool (keeps id_arch).
+    session_set_selected_asset(id_wall);
+    engine_step();
+
+    tools_test_click_pos(editor_world_to_screen(make_pt(5.0, 4.02)), ev_mods_nil, 1);
+    require(expect_eq(lvl->portals.len, 1U));
+    expect_eq(lvl->portals.v[0].host.id, wid);
+    expect_eq(lvl->portals.v[0].asset.asset_id, id_arch);
+    expect(lvl->portals.v[0].cut.enabled);
+
+    // Selecting a normal portal asset still works, and swapping it to an object via pick works too.
+    session_set_selected_asset(id_door);
+    engine_step();
+    tools_test_click_pos(editor_world_to_screen(make_pt(9.0, 4.02)), ev_mods_nil, 1);
+    require(expect_eq(lvl->portals.len, 2U));
+    map_id p2_id = lvl->portals.v[1].id;
+    expect_eq(lvl->portals.v[1].asset.asset_id, id_door);
+
+    require(session_pick_begin_entities(&p2_id, 1, asset_kind_portal));
+    expect(session_pick_preview_asset(id_arch));
+    expect(session_pick_apply());
+    expect_eq(map_portal_get_c(m, p2_id)->asset.asset_id, id_arch);
 
     editor_test_end();
 }

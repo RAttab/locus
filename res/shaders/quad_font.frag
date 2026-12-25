@@ -20,12 +20,12 @@ in vec2 v_local;        // [px, rel center] unused here
 in vec2 v_uv;           // [uv] glyph atlas coordinate in [0..1]
 in vec4 v_col0;         // [linear premul] foreground color
 in vec4 v_col1;         // [linear premul] halo color
-flat in vec4 v_rect;
-flat in vec4 v_aux0;
-flat in vec4 v_aux1;
-flat in uvec4 v_meta;
+flat in vec4 v_rect;    // [px] (cx, cy, half_w, half_h) unused here
+flat in vec4 v_aux0;    // [uv] (u0, v0, u1, v1) unused here
+flat in vec4 v_aux1;    // (cos_a, sin_a, sdf_mode, halo_norm)
+flat in uvec4 v_meta;   // (fg_rgba, halo_rgba, render_quad_tex, 0) unused here
 
-layout(binding = 0) uniform sampler2D u_tex;
+layout(binding = 0) uniform sampler2D u_tex; // [0..1] single-channel GL_R8 glyph atlas
 
 out vec4 fs_rgba;       // [linear premul]
 

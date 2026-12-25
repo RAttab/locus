@@ -34,14 +34,22 @@ enum light_ckey : uint64_t
     light_ckey_amb_in_int,
     light_ckey_sun_col,
     light_ckey_sun_int,
+    light_ckey_sun_indoor,
     light_ckey_sun_az,
     light_ckey_sun_el,
     light_ckey_sun_soft,
     light_ckey_ao_rad,
     light_ckey_ao_str,
+    light_ckey_exposure,
+    light_ckey_knee,
+    light_ckey_shadow_desat,
+    light_ckey_shadow_floor,
+    light_ckey_band_soft,
     light_ckey_wheel_z,
     light_ckey_wheel_rad,
-    light_ckey_layer_base = hist_ckey(session_ckey_ns_light, 100),
+    light_ckey_layer_base  = hist_ckey(session_ckey_ns_light, 100),
+    light_ckey_create_base = hist_ckey(session_ckey_ns_light, 200),
+    light_ckey_gizmo_base  = hist_ckey(session_ckey_ns_light, 1U << 20),
 };
 
 struct light_height_row
@@ -96,6 +104,7 @@ struct light_tool
             struct { struct ui_button point, cone; } kind;
             struct ui_checkbox enabled;
             struct ui_slider z, radius, core, intensity, softness;
+            struct ui_dropdown falloff, bands;
             struct ui_color color;
             struct { struct ui_checkbox on; struct ui_color col; } edge;
             struct ui_slider angle, spread, cone_soft;
@@ -105,6 +114,11 @@ struct light_tool
         struct
         {
             struct ui_scroll scroll;
+            struct
+            {
+                struct { struct ui_section out, in; } amb;
+                struct ui_section sun, shadows, tone;
+            } sec;
             struct
             {
                 struct ui_dropdown list;
@@ -124,17 +138,23 @@ struct light_tool
             {
                 struct ui_checkbox on;
                 struct ui_color color;
-                struct ui_slider intensity, azimuth, elevation, softness;
+                struct ui_slider intensity, indoor, azimuth, elevation, softness;
             } sun;
             struct
             {
-                struct ui_checkbox hard_walls, obj_shadows;
+                struct ui_checkbox hard_walls, obj_shadows, smooth_objs, soft_objs, denoise;
             } shadows;
             struct
             {
                 struct ui_checkbox on;
                 struct ui_slider radius, strength;
             } ao;
+            struct
+            {
+                struct ui_slider exposure, knee;
+                struct { struct ui_slider desat, floor; } shadow;
+                struct { struct ui_dropdown count, scope; struct ui_slider soft; } bands;
+            } grade;
         } amb;
 
         struct
@@ -157,7 +177,20 @@ static inline void light_clamp_core(struct map_light *l)
         l->radius.core = light_max_core(l->radius.outer);
 }
 
-bool editor_light_gizmo_dragging(void);
+static inline void light_apply_outer_and_aim(
+        struct map_light *l, struct pt d, bool aim)
+{
+    double dist = hypot(d.x, d.y);
+    l->radius.outer = (float) locus_bound(
+            dist, (double) map_light_min_radius, (double) map_light_max_radius);
+    light_clamp_core(l);
+    if (aim && dist > 1e-6) {
+        double ang = atan2(d.y, d.x);
+        if (ang < 0.0) ang += 2.0 * M_PI;
+        l->angle = (float) ang;
+    }
+}
+
 static void light_tool_sync(void *ctx, uint32_t dirty);
 static bool light_gizmo_event_ex(struct rect area, bool allow_ground);
 static void light_gizmo_start_xy(map_id id, struct pos mp);

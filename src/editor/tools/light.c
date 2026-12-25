@@ -16,6 +16,8 @@ enum light_src_field : uint8_t
     light_field_z,
     light_field_radius,
     light_field_core,
+    light_field_falloff,
+    light_field_bands,
     light_field_intensity,
     light_field_softness,
     light_field_color,
@@ -28,7 +30,7 @@ enum light_src_field : uint8_t
 
 static uint64_t light_tool_next_ckey(struct light_tool *lt)
 {
-    return hist_ckey(session_ckey_ns_light, 200U + lt->coal_seq++);
+    return light_ckey_create_base + (uint64_t) lt->coal_seq++;
 }
 
 static void light_tool_collect_targets(
@@ -67,6 +69,18 @@ static void light_src_patch(
     case light_field_core: {
         float max_c = light_max_core(dst->radius.outer);
         dst->radius.core = (float) locus_bound(ui_slider_value(&s->core), 0.0, (double) max_c);
+        break;
+    }
+    case light_field_falloff: {
+        uint64_t sel = ui_dropdown_selected(&s->falloff);
+        if (sel >= 1U && sel <= (uint64_t) map_light_falloff_len)
+            dst->falloff = (enum map_light_falloff) (sel - 1U);
+        break;
+    }
+    case light_field_bands: {
+        uint64_t sel = ui_dropdown_selected(&s->bands);
+        if (sel >= 1U && sel <= (uint64_t) map_light_max_bands + 1U)
+            dst->style_bands = (uint8_t) (sel - 1U);
         break;
     }
     case light_field_intensity:  { dst->intensity = ui_slider_f32(&s->intensity); break; }
@@ -148,10 +162,8 @@ static void light_src_clear_cookie(struct light_tool *lt)
         session_pick_cancel();
 
     if (!targets.len) {
-        asset_id prev = editor_ref_aid(&lt->defaults.cookie);
         map_asset_ref_clear(&lt->defaults.cookie);
-        if (lt->last_asset_sel == prev)
-            lt->last_asset_sel = asset_id_nil;
+        lt->last_asset_sel = session_selected_asset();
         light_tool_sync(lt, 0);
         return;
     }
@@ -270,6 +282,10 @@ static void light_src_event(struct light_tool *lt)
     light_src_poll_slider(lt, &s->z, light_field_z, str_lit("Light Height"), light_ckey_z, &targets);
     light_src_poll_slider(lt, &s->radius, light_field_radius, str_lit("Light Radius"), light_ckey_radius, &targets);
     light_src_poll_slider(lt, &s->core, light_field_core, str_lit("Light Core"), light_ckey_core, &targets);
+    if (ui_dropdown_event(&s->falloff))
+        light_src_apply(lt, light_field_falloff, str_lit("Light Falloff"), 0);
+    if (ui_dropdown_event(&s->bands))
+        light_src_apply(lt, light_field_bands, str_lit("Light Style Bands"), 0);
     light_src_poll_slider(lt, &s->intensity, light_field_intensity, str_lit("Light Intensity"), light_ckey_intensity, &targets);
     light_src_poll_slider(lt, &s->softness, light_field_softness, str_lit("Emitter Softness"), light_ckey_softness, &targets);
 
@@ -395,16 +411,8 @@ static void light_tool_update_create_drag(
             editor_set_dyn_light(lt->create_drag.id);
         }
         struct pt d = pt_sub(editor_screen_to_world(mp), lt->create_drag.start.w);
-        double dist = hypot(d.x, d.y);
         struct map_light next = map_light_clone(cur);
-        next.radius.outer = (float) locus_bound(
-                dist, (double) map_light_min_radius, (double) map_light_max_radius);
-        light_clamp_core(&next);
-        if (next.kind == map_light_cone && dist > 1e-6) {
-            double ang = atan2(d.y, d.x);
-            if (ang < 0.0) ang += 2.0 * M_PI;
-            next.angle = (float) ang;
-        }
+        light_apply_outer_and_aim(&next, d, next.kind == map_light_cone);
         if (session_set_lights_props(
                 &lt->create_drag.id, 1, &next, str_lit("Size New Light"), lt->create_drag.ckey))
         {

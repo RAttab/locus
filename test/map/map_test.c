@@ -71,8 +71,8 @@ static void map_test_check_default_stack(
         { "Low Objects",  0.5,      4,  true  },
         { "Mid Objects",  1.0,      5,  true  },
         { "Tall Objects", 2.5,      6,  true  },
-        { "Walls",      INFINITY, 7,  true  },
-        { "Canopy",     3.5,      8,  true  },
+        { "Walls",        3.0,      7,  true  },
+        { "Canopy",       3.5,      8,  true  },
         { "Labels",     0.0,      9,  true  },
         { "GM Notes",   0.0,      10, false },
     };
@@ -154,10 +154,10 @@ static void t_map_default_layers_cfg(void)
     map_layer_cfg_default(&defs);
     map_test_check_default_stack(test_loc_here(), &defs);
 
-    // Memory round-trip preserving +INFINITY as `inf`.
+    // Memory round-trip preserving default layer shadow heights.
     locus_cleanup(strbuf_free) struct strbuf saved = {0};
     expect(map_layer_cfg_save_mem(&defs, &saved));
-    expect(str_contains(strbuf_str(&saved), str_lit("(shadow-h inf)")));
+    expect(str_contains(strbuf_str(&saved), str_lit("(shadow-h 3.0)")));
 
     locus_cleanup(map_layer_def_arr_free) map_layer_def_arr loaded = {0};
     expect(map_layer_cfg_load_mem(&loaded, str_lit("<mem>"), strbuf_str(&saved)));
@@ -264,6 +264,7 @@ static void t_map_default_layers_cfg(void)
     expect(str_contains(strbuf_str(&file_text), str_lit("(window (w 1440) (h 900) (maximized true))")));
     expect(str_contains(strbuf_str(&file_text), str_lit("(keybindings (file_save \"Ctrl+S\"))")));
     expect(str_contains(strbuf_str(&file_text), str_lit("(default-layers")));
+    expect(str_contains(strbuf_str(&file_text), str_lit("(shadow-h inf)")));
 
     expect(map_layer_cfg_load(&loaded, strbuf_str(&cfg_path)));
     expect_eq(loaded.len, 2UL);

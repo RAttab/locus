@@ -19,10 +19,12 @@ struct ui_box_opts
     float radius;
     enum ui_align align;
     bool hidden;
+    bool help_col;
     ui_node *handle;
     struct ui_len cols[ui_grid_max_cols];
     struct ui_scroll *scroll;
     const char *id_prefix;
+    const char *help;
 };
 
 struct ui_item_opts
@@ -30,12 +32,14 @@ struct ui_item_opts
     struct ui_len w, h;
     enum ui_align align;
     uint8_t col_span;
+    const char *help;
 };
 
 struct ui_builder
 {
     struct ui_layout_tree *tree;
     ui_node stack[ui_layout_depth_cap];
+    bool help_col[ui_layout_depth_cap];
     size_t depth;
     bool done;
 };
@@ -59,6 +63,7 @@ ui_node ui_builder_rect_slot(struct rect *out, struct ui_item_opts);
 ui_node ui_builder_sublayout(struct ui_layout_tree *sub, struct ui_box_opts);
 ui_node ui_builder_section_push(void *elem, ui_node *content, bool open, struct ui_box_opts);
 ui_node ui_builder_text(struct ui_label_opts);
+ui_node ui_builder_help(struct ui_help_opts);
 ui_node ui_builder_rule(struct ui_sep_opts);
 ui_node ui_builder_form_push(struct ui_len lbl_w, struct ui_box_opts);
 ui_node ui_builder_field(const char *label, void *elem, struct ui_item_opts);
@@ -125,6 +130,9 @@ static inline struct ui_len ui_form_col0_px(unit px) { return px > 0 ? ui_px(px)
 
 #define ui_text(s, ...) \
     ui_builder_text((struct ui_label_opts) { .text = (s) __VA_OPT__(,) __VA_ARGS__ })
+
+#define ui_help(s, ...) \
+    ui_builder_help((struct ui_help_opts) { .text = (s) __VA_OPT__(,) __VA_ARGS__ })
 
 #define ui_header(s, ...) \
     ui_builder_text((struct ui_label_opts) { \

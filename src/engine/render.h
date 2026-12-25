@@ -48,10 +48,44 @@ enum render_cap : uint8_t
 
 struct line { struct pos a, b; };
 
+struct render_dash
+{
+    float len, gap, phase; // [area units] len > 0 && gap > 0 enables dashing
+};
+
 struct render_rect_opts
 {
     struct rgba fill, stroke;
     float stroke_width, radius, angle;
+    struct render_dash dash;
+    enum render_blend blend;
+    struct render_proj area;
+};
+
+struct render_checker_opts
+{
+    struct rgba a, b, stroke;
+    float cell, radius, stroke_width;
+    enum render_blend blend;
+    struct render_proj area;
+};
+
+enum render_grid_style : uint8_t
+{
+    render_grid_solid = 0,
+    render_grid_dashed,
+    render_grid_dots,
+    render_grid_crosshair,
+};
+
+struct render_grid_opts
+{
+    struct rgba color;
+    struct pt origin; // [area units] position of grid (0, 0)
+    double step;      // [area units] cell spacing (> 0)
+    float width;      // [area units] line width or dot size (default 1.0)
+    float mark;       // [area units] crosshair arm half-length or dashed duty [0..1] (default 2.0 crosshair / 0.6 dashed)
+    enum render_grid_style style;
     enum render_blend blend;
     struct render_proj area;
 };
@@ -60,6 +94,7 @@ struct render_line_opts
 {
     struct rgba a_fg, b_fg;
     float width;
+    struct render_dash dash;
     enum render_cap cap;
     enum render_blend blend;
     struct render_proj area;
@@ -68,8 +103,8 @@ struct render_line_opts
 struct render_circle_opts
 {
     struct rgba center, edge, stroke;
-    float stroke_width, inner_radius, angle, spread, falloff;
-    float core_radius, halo_falloff; // > 0 (core_radius < radius): dual-zone halo
+    float stroke_width, inner_radius, angle, spread;
+    struct render_dash dash;
     enum render_blend blend;
     struct render_proj area;
 };
@@ -137,6 +172,8 @@ struct render_path_opts
 };
 
 void render_rect(render_layer, struct rect dst, struct render_rect_opts);
+void render_checker(render_layer, struct rect dst, struct render_checker_opts);
+void render_grid(render_layer, struct rect dst, struct render_grid_opts);
 void render_line(render_layer, struct line, struct render_line_opts);
 void render_circle(render_layer, struct pos center, double radius, struct render_circle_opts);
 void render_ellipse(

@@ -845,7 +845,7 @@ static void object_tool_drag_update(
 
     double dx = (double) mp.x - (double) ot->drag.start_px.x;
     double dy = (double) mp.y - (double) ot->drag.start_px.y;
-    if ((dx * dx + dy * dy) > 16.0) {
+    if ((dx * dx + dy * dy) > 100.0) {
         ot->drag.moved = true;
         struct pt d = pt_sub(editor_screen_to_world(mp), ot->drag.center_w);
         double dist = hypot(d.x, d.y);
@@ -859,7 +859,11 @@ static void object_tool_drag_update(
             }
             ot->drag.angle = ang;
         }
-        ot->drag.scale = locus_bound(dist / object_tool_base_radius(ot), 0.1, 8.0);
+        double smin = ot->var.active
+            ? locus_min(ot->var.vals.scale.min, ot->var.vals.scale.max) : 0.1;
+        double smax = ot->var.active
+            ? locus_max(ot->var.vals.scale.min, ot->var.vals.scale.max) : 8.0;
+        ot->drag.scale = locus_bound(dist / object_tool_base_radius(ot), smin, smax);
     }
     else {
         ot->drag.moved = false;
@@ -986,9 +990,11 @@ static void object_tool_init_widgets(struct object_tool *ot, struct map_object d
             .toggle = true, .id = "flip_v",
             .tooltip = "Flip object vertically", .cmd = chrome_cmd_object_flip_v);
     ot->ui.tint = ui_color(
-            .value = def.tint, .alpha = true, .show_hex = true, .id = "tint");
+            .value = def.tint, .alpha = true, .show_hex = true,
+            .palette = ui_color_palette_generic, .id = "tint");
     ot->ui.custom_color = ui_color(
-            .value = def.custom_color, .alpha = true, .show_hex = true, .id = "custom_color");
+            .value = def.custom_color, .alpha = true, .show_hex = true,
+            .palette = ui_color_palette_generic, .id = "custom_color");
 
     editor_palette_ui_init(&ot->pal_ui, "No objects — click Edit Set.", "set_pal_");
     ot->ui.set.edit = ui_button(
@@ -1076,7 +1082,7 @@ static void *object_tool_init(enum session_tool)
         .var = {
             .vals = {
                 .scale = { .min = 0.85, .max = 1.15 },
-                .rot = { .min = 0.0, .max = 2.0 * M_PI },
+                .rot = { .min = -M_PI, .max = M_PI },
                 .tint = def.tint,
                 .custom_color = def.custom_color,
             },

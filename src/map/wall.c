@@ -312,7 +312,7 @@ struct map_wall_style map_wall_style_default(void)
         .tint = rgba_white(),
         .end_cap = { .enabled = true },
         .light = {
-            .height = map_wall_height_infinite,
+            .height = map_wall_height_layer,
             .mode = map_wall_light_opaque,
             .tint = rgba_white(),
             .opacity = 0.5,

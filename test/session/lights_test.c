@@ -79,7 +79,7 @@ static void t_session_lights_and_level_env(void)
     session_test_log_reset(&log);
     session_undo();
     expect(log.topics & session_topic_lights);
-    expect_near(map_level_c(m, lvl0)->lighting.sun.intensity, 1.35, 1e-6);
+    expect_near(map_level_c(m, lvl0)->lighting.sun.intensity, 1.15, 1e-6);
     session_redo();
     expect_near(map_level_c(m, lvl0)->lighting.sun.intensity, 2.5, 1e-6);
 

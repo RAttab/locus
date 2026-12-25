@@ -708,3 +708,146 @@ static void t_session_curve_coalesce_portal_remap(void)
 
     session_test_end(&log);
 }
+
+
+// -----------------------------------------------------------------------------
+// portal object compatibility & allowed asset-kind masks
+// -----------------------------------------------------------------------------
+
+static void t_session_portal_object_and_kind_mask(void)
+{
+    expect_eq(session_asset_kind_mask(asset_kind_nil), 0U);
+    expect_eq(session_asset_kind_mask(asset_kind_portal),
+            asset_kind_bit(asset_kind_portal) | asset_kind_bit(asset_kind_object));
+    expect_eq(session_asset_kind_mask(asset_kind_object), asset_kind_bit(asset_kind_object));
+    expect_eq(session_asset_kind_mask(asset_kind_wall), asset_kind_bit(asset_kind_wall));
+    expect_eq(session_asset_kind_mask(asset_kind_floor), asset_kind_bit(asset_kind_floor));
+    expect_eq(session_asset_kind_mask(asset_kind_path), asset_kind_bit(asset_kind_path));
+    expect_eq(session_asset_kind_mask(asset_kind_light), asset_kind_bit(asset_kind_light));
+    expect_eq(session_asset_kind_mask(asset_kind_prefab), asset_kind_bit(asset_kind_prefab));
+
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_session_portal_obj_XXXXXX");
+    require(tmp.ok);
+
+    locus_cleanup(strbuf_free) struct strbuf cfg_p = {0};
+    locus_cleanup(strbuf_free) struct strbuf cache_p = {0};
+    locus_cleanup(strbuf_free) struct strbuf root_p = {0};
+    path_join(&cfg_p, make_str_cstr(tmp.path), str_lit("assets.cfg"));
+    path_join(&cache_p, make_str_cstr(tmp.path), str_lit("cache"));
+    path_join(&root_p, make_str_cstr(tmp.path), str_lit("assets"));
+    require(dir_create_all(strbuf_str(&cache_p)));
+    require(dir_create_all(strbuf_str(&root_p)));
+
+    session_test_write_png(test_loc_here(), strbuf_str(&root_p),
+            "textures/portals/oak_door.png", make_rgba(140, 90, 50, 255));
+    session_test_write_png(test_loc_here(), strbuf_str(&root_p),
+            "textures/objects/archway.png", make_rgba(170, 170, 180, 255));
+    session_test_write_png(test_loc_here(), strbuf_str(&root_p),
+            "textures/walls/stone_wall.png", make_rgba(110, 110, 120, 255));
+    session_test_write_png(test_loc_here(), strbuf_str(&root_p),
+            "textures/terrain/cobble.png", make_rgba(90, 95, 100, 255));
+
+    asset_id id_door = assets_uri_id(str_lit("fs:default/textures/portals/oak_door.png"));
+    asset_id id_arch = assets_uri_id(str_lit("fs:default/textures/objects/archway.png"));
+    asset_id id_wall = assets_uri_id(str_lit("fs:default/textures/walls/stone_wall.png"));
+    asset_id id_floor = assets_uri_id(str_lit("fs:default/textures/terrain/cobble.png"));
+
+    struct session_test_log log = {0};
+    session_test_begin(&log, str_nil());
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = strbuf_str(&cfg_p),
+        .cache_dir = strbuf_str(&cache_p),
+        .default_root = strbuf_str(&root_p),
+    });
+    require_not_null(db);
+    require(assets_db_scan_sync(db));
+    session_set_assets_db(db);
+
+    // Non-pick context masks.
+    session_set_assets_ctx(session_assets_ctx_nil, asset_kind_nil);
+    expect_eq(session_assets_allowed_kinds(), 0U);
+    session_set_assets_ctx(session_assets_ctx_object, asset_kind_object);
+    expect_eq(session_assets_allowed_kinds(),
+            asset_kind_bit(asset_kind_object) | asset_kind_bit(asset_kind_prefab));
+    session_set_assets_ctx(session_assets_ctx_portal, asset_kind_portal);
+    expect_eq(session_assets_allowed_kinds(),
+            asset_kind_bit(asset_kind_portal) | asset_kind_bit(asset_kind_object));
+    session_set_assets_ctx(session_assets_ctx_wall, asset_kind_wall);
+    expect_eq(session_assets_allowed_kinds(), asset_kind_bit(asset_kind_wall));
+    session_set_assets_ctx(session_assets_ctx_path, asset_kind_path);
+    expect_eq(session_assets_allowed_kinds(), asset_kind_bit(asset_kind_path));
+    session_set_assets_ctx(session_assets_ctx_brush, asset_kind_floor);
+    expect_eq(session_assets_allowed_kinds(), asset_kind_bit(asset_kind_floor));
+    session_set_assets_ctx(session_assets_ctx_area, asset_kind_floor);
+    expect_eq(session_assets_allowed_kinds(), asset_kind_bit(asset_kind_floor));
+    session_set_assets_ctx(session_assets_ctx_level_bg, asset_kind_floor);
+    expect_eq(session_assets_allowed_kinds(), asset_kind_bit(asset_kind_floor));
+    session_set_assets_ctx(session_assets_ctx_light, asset_kind_light);
+    expect_eq(session_assets_allowed_kinds(), asset_kind_bit(asset_kind_light));
+
+    struct map *m = session_map();
+    map_id lvl0 = m->active_level;
+    map_id lyr0 = map_level_c(m, lvl0)->active_layer;
+
+    // Level background pick accepts floors only and rejects objects/walls.
+    require(session_pick_begin_level_bg(lvl0));
+    expect_eq(session_assets_allowed_kinds(), asset_kind_bit(asset_kind_floor));
+    expect(!session_pick_preview_asset(id_arch));
+    expect(!session_pick_preview_asset(id_wall));
+    expect(session_pick_preview_asset(id_floor));
+    session_pick_cancel();
+
+    // Portal entity pick allows both portal and object assets, rejects wall/floor, and applies cleanly.
+    struct map_portal p = session_test_make_free_portal(
+            make_pt(4, 4), str_lit("fs:default/textures/portals/oak_door.png"));
+    map_id pid = session_add_portal(lyr0, &p);
+    map_portal_free(&p);
+    require(expect_ne(pid, map_id_nil));
+
+    require(session_pick_begin_entities(&pid, 1, asset_kind_portal));
+    expect_eq(session_assets_allowed_kinds(),
+            asset_kind_bit(asset_kind_portal) | asset_kind_bit(asset_kind_object));
+    expect(!session_pick_preview_asset(id_wall));
+    expect(!session_pick_preview_asset(id_floor));
+    expect(session_pick_preview_asset(id_door));
+    expect(session_pick_preview_asset(id_arch));
+    expect(session_pick_apply());
+    expect_eq(map_portal_get_c(m, pid)->asset.asset_id, id_arch);
+    expect(str_eq(strbuf_str(&map_portal_get_c(m, pid)->asset.uri),
+            str_lit("fs:default/textures/objects/archway.png")));
+
+    session_undo();
+    require_not_null(map_portal_get_c(m, pid));
+    expect_eq(map_portal_get_c(m, pid)->asset.asset_id, id_door);
+    session_redo();
+    require_not_null(map_portal_get_c(m, pid));
+    expect_eq(map_portal_get_c(m, pid)->asset.asset_id, id_arch);
+
+    // Object entity pick allows objects only (rejects portals).
+    struct map_object obj = map_object_default();
+    obj.pos = make_pt(6, 6);
+    map_id oid = session_add_object(lyr0, &obj);
+    map_object_free(&obj);
+    require(expect_ne(oid, map_id_nil));
+    require(session_pick_begin_entities(&oid, 1, asset_kind_object));
+    expect_eq(session_assets_allowed_kinds(), asset_kind_bit(asset_kind_object));
+    expect(!session_pick_preview_asset(id_door));
+    expect(session_pick_preview_asset(id_arch));
+    session_pick_cancel();
+
+    // Stamp set pick narrows Object context to objects only and accepts objects via toggle.
+    session_set_tool(session_tool_object);
+    session_set_assets_ctx(session_assets_ctx_object, asset_kind_object);
+    expect_eq(session_assets_allowed_kinds(),
+            asset_kind_bit(asset_kind_object) | asset_kind_bit(asset_kind_prefab));
+    require(session_pick_begin_stamp_set());
+    expect_eq(session_assets_allowed_kinds(), asset_kind_bit(asset_kind_object));
+    expect(!session_pick_toggle_asset(id_door));
+    expect(session_pick_toggle_asset(id_arch));
+    session_pick_cancel();
+    expect_eq(session_assets_allowed_kinds(),
+            asset_kind_bit(asset_kind_object) | asset_kind_bit(asset_kind_prefab));
+
+    session_test_end(&log);
+}

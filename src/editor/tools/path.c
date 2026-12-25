@@ -463,7 +463,7 @@ static void *path_tool_init(enum session_tool)
             .limit = ui_label(.str = ui_str_buf_new(48), .icon = icon_warn, .variant = ui_label_warn, .id = "limit"),
             .scale = ui_slider(.value = def.style.scale, .min = 0.1, .max = 8.0, .step = 0.05, .precision = 2, .log = true, .unit = "x", .id = "scale"),
             .join = ui_dropdown(.items = path_join_items, .len = array_len(path_join_items), .selected = def.style.join + 1U, .id = "join"),
-            .tint = ui_color(.value = def.style.tint, .alpha = true, .show_hex = true, .id = "tint"),
+            .tint = ui_color(.value = def.style.tint, .alpha = true, .show_hex = true, .palette = ui_color_palette_generic, .id = "tint"),
             .flip = ui_button(
                     .text = "Flip", .icon = icon_flip_h,
                     .toggle = true, .id = "flip",

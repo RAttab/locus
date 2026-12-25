@@ -840,16 +840,17 @@ static void select_render_group_isolation(
 
     const typeof(editor_st.select.group_edit) *ge = &editor_st.select.group_edit;
     double pad = ge->pad / ppc;
-    struct pt tl = make_pt(gb.x0 - pad, gb.y0 - pad);
-    struct pt tr = make_pt(gb.x1 + pad, gb.y0 - pad);
-    struct pt br = make_pt(gb.x1 + pad, gb.y1 + pad);
-    struct pt bl = make_pt(gb.x0 - pad, gb.y1 + pad);
+    struct pos s0 = editor_world_to_screen(make_pt(gb.x0 - pad, gb.y0 - pad));
+    struct pos s1 = editor_world_to_screen(make_pt(gb.x1 + pad, gb.y1 + pad));
+    struct rect gr = make_rect(s0.x, s0.y, s1.x - s0.x, s1.y - s0.y);
+    if (gr.w <= 0 || gr.h <= 0) return;
 
     render_clip_push(area);
-    editor_curve_draw_dashed(base, tl, tr, ge->frame.color, ge->frame.width, ppc);
-    editor_curve_draw_dashed(base, tr, br, ge->frame.color, ge->frame.width, ppc);
-    editor_curve_draw_dashed(base, br, bl, ge->frame.color, ge->frame.width, ppc);
-    editor_curve_draw_dashed(base, bl, tl, ge->frame.color, ge->frame.width, ppc);
+    render_rect(base, gr, (struct render_rect_opts) {
+        .stroke = ge->frame.color,
+        .stroke_width = ge->frame.width,
+        .dash = editor_dash_default(),
+    });
     render_clip_pop();
 }
 
@@ -888,18 +889,19 @@ static void select_tool_canvas_render(void *ctx, render_layer base, struct rect 
     struct pt tl = make_pt(locus_min(a.x, b.x), locus_min(a.y, b.y));
     struct pt br = make_pt(locus_max(a.x, b.x), locus_max(a.y, b.y));
     struct pos s0 = editor_world_to_screen(tl), s1 = editor_world_to_screen(br);
-    struct rect mr = make_rect(s0.x, s0.y, s1.x - s0.x, s1.y - s0.y);
+    if (s0.x == s1.x && s0.y == s1.y) return;
 
+    struct rect mr = make_rect(
+            s0.x, s0.y,
+            locus_max(s1.x - s0.x, (unit) 1),
+            locus_max(s1.y - s0.y, (unit) 1));
     const typeof(editor_st.select.marquee) *ms = &editor_st.select.marquee;
     render_clip_push(area);
-    if (mr.w > 0 && mr.h > 0)
-        render_rect(base, mr, (struct render_rect_opts) { .fill = ms->fill });
-
-    double ppc = editor_px_per_cell();
-    struct pt tr = make_pt(br.x, tl.y), bl = make_pt(tl.x, br.y);
-    editor_curve_draw_dashed(base + 1, tl, tr, ms->border.color, ms->border.width, ppc);
-    editor_curve_draw_dashed(base + 1, tr, br, ms->border.color, ms->border.width, ppc);
-    editor_curve_draw_dashed(base + 1, br, bl, ms->border.color, ms->border.width, ppc);
-    editor_curve_draw_dashed(base + 1, bl, tl, ms->border.color, ms->border.width, ppc);
+    render_rect(base, mr, (struct render_rect_opts) {
+        .fill = ms->fill,
+        .stroke = ms->border.color,
+        .stroke_width = ms->border.width,
+        .dash = editor_dash_default(),
+    });
     render_clip_pop();
 }

@@ -292,6 +292,7 @@ static bool query_eval_entry(
     if (assets_catalog_pack_disabled(cat, e->pack_ix)) return false;
     if (!opts->include_wall_ends && (e->flags & asset_flag_wall_end)) return false;
     if (opts->kind != asset_kind_nil && e->kind != opts->kind) return false;
+    if (opts->kind_mask && !(opts->kind_mask & asset_kind_bit(e->kind))) return false;
     if (pack_mask && !bits_test(pack_mask, e->pack_ix)) return false;
     if (opts->colorable_only && !(e->flags & asset_flag_colorable)) return false;
     if (opts->favorites_only && (!cfg || !hset_test(cfg->fav.set, e->id))) return false;

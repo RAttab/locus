@@ -30,6 +30,21 @@ static const struct ui_dropdown_item panels_prefs_slot_items[map_layer_slots + 1
     { .id = 11, .text = "0"    },
 };
 
+static const struct ui_dropdown_item panels_prefs_band_items[] = {
+    { .id = 1, .text = "Off"     },
+    { .id = 2, .text = "2 Bands" },
+    { .id = 3, .text = "3 Bands" },
+    { .id = 4, .text = "4 Bands" },
+    { .id = 5, .text = "5 Bands" },
+    { .id = 6, .text = "6 Bands" },
+};
+
+static const struct ui_dropdown_item panels_prefs_band_scope_items[map_light_bands_scope_len] = {
+    { .id = map_light_bands_all + 1U,     .text = "All"          },
+    { .id = map_light_bands_indoors + 1U, .text = "Indoors"      },
+    { .id = map_light_bands_lights + 1U,  .text = "Local Lights" },
+};
+
 struct panels_prefs
 {
     struct ui_modal modal;
@@ -114,14 +129,20 @@ struct panels_prefs
             {
                 struct ui_checkbox on;
                 struct ui_color color;
-                struct ui_slider intensity, azimuth, elevation, softness;
+                struct ui_slider intensity, indoor, azimuth, elevation, softness;
             } sun;
-            struct { struct ui_checkbox hard_walls, obj_shadows; } shadows;
+            struct { struct ui_checkbox hard_walls, obj_shadows, smooth_objs, soft_objs, denoise; } shadows;
             struct
             {
                 struct ui_checkbox on;
                 struct ui_slider radius, strength;
             } ao;
+            struct
+            {
+                struct ui_slider exposure, knee;
+                struct { struct ui_slider desat, floor; } shadow;
+                struct { struct ui_dropdown count, scope; struct ui_slider soft; } bands;
+            } grade;
         } lights;
 
         struct ui_label error;

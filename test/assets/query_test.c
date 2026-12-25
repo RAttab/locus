@@ -819,6 +819,112 @@ static void t_query_wall_end_filtering(void)
     assets_db_free(db);
 }
 
+static void t_query_kind_mask(void)
+{
+    expect_eq(asset_kind_bit(asset_kind_nil), 0U);
+    expect_eq(asset_kind_bit(asset_kind_len), 0U);
+    expect_ne(asset_kind_bit(asset_kind_object), 0U);
+    expect_ne(asset_kind_bit(asset_kind_portal), 0U);
+    expect_eq(asset_kind_bit(asset_kind_object) & asset_kind_bit(asset_kind_portal), 0U);
+
+    locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b = {0};
+    struct
+    {
+        const char *pack_id;
+        const char *tag;
+        const char *name;
+        enum asset_kind kind;
+    } items[] = {
+        { "pack_obj",    "tag_obj",    "oak_table",    asset_kind_object },
+        { "pack_portal", "tag_portal", "iron_door",    asset_kind_portal },
+        { "pack_wall",   "tag_wall",   "stone_wall",   asset_kind_wall   },
+        { "pack_floor",  "tag_floor",  "cobble_floor", asset_kind_floor  },
+        { "pack_prefab", "tag_prefab", "tavern_set",   asset_kind_prefab },
+    };
+
+    asset_id ids[array_len(items)] = {0};
+    for (size_t i = 0; i < array_len(items); ++i) {
+        arr_push(&b.packs, (struct assets_pack_rec) {
+            .pack_id = assets_builder_add_str(&b, make_str_cstr(items[i].pack_id)),
+            .name = assets_builder_add_str(&b, make_str_cstr(items[i].pack_id)),
+            .author = assets_builder_add_str(&b, str_lit("Tester")),
+            .entry_count = 1U,
+            .is_pack_file = 1U,
+        });
+        uint32_t tag_off = 0U;
+        struct str tname = make_str_cstr(items[i].tag);
+        uint32_t tag_cnt = query_test_add_tags(&b, &tname, 1U, &tag_off);
+
+        locus_cleanup(strbuf_free) struct strbuf uri = {0};
+        strbuf_setf(&uri, "dd:%s/%s.png", items[i].pack_id, items[i].name);
+        ids[i] = assets_uri_id(strbuf_str(&uri));
+        arr_push(&b.entries, (struct assets_entry_rec) {
+            .id = ids[i],
+            .uri = assets_builder_add_str(&b, strbuf_str(&uri)),
+            .name = assets_builder_add_str(&b, make_str_cstr(items[i].name)),
+            .rel_path = assets_builder_add_str(&b, make_str_cstr(items[i].name)),
+            .pack_ix = (uint32_t) i,
+            .tags = { .off = tag_off, .len = tag_cnt },
+            .kind = items[i].kind,
+        });
+    }
+
+    locus_cleanup(strbuf_free) struct strbuf blob = {0};
+    require(assets_idx_encode(&b, &blob));
+    locus_cleanup(assets_catalog_free) struct assets_catalog cat = {0};
+    require(assets_idx_open_mem(blob.str, blob.len, &cat));
+
+    locus_cleanup(assets_query_res_free) struct assets_query_res res = {0};
+    locus_cleanup(strbuf_arr_free) strbuf_arr packs = {0};
+    locus_cleanup(strbuf_arr_free) strbuf_arr tags = {0};
+
+    // Unrestricted mask (0) returns all 5 kinds.
+    assets_catalog_query(&cat, nullptr, (struct assets_query_opts) {0}, &res);
+    expect_eq(assets_db_result_count(&res), 5U);
+
+    // Portal | Object mask with kind == nil returns only object and portal, and scopes facets.
+    uint32_t portal_mask = asset_kind_bit(asset_kind_portal) | asset_kind_bit(asset_kind_object);
+    assets_catalog_query(&cat, nullptr, (struct assets_query_opts) {
+        .kind_mask = portal_mask,
+    }, &res);
+    expect_eq(assets_db_result_count(&res), 2U);
+    expect_ne(assets_db_result_pos(&res, ids[0]), SIZE_MAX);
+    expect_ne(assets_db_result_pos(&res, ids[1]), SIZE_MAX);
+    expect_eq(assets_db_result_pos(&res, ids[2]), SIZE_MAX);
+    expect_eq(assets_db_result_pos(&res, ids[3]), SIZE_MAX);
+    expect_eq(assets_db_result_pos(&res, ids[4]), SIZE_MAX);
+
+    assets_catalog_matching_packs(&cat, nullptr, (struct assets_query_opts) {
+        .kind_mask = portal_mask,
+    }, &packs);
+    expect_eq(packs.len, 2U);
+    expect(query_test_strbuf_has(&packs, str_lit("pack_obj"), false));
+    expect(query_test_strbuf_has(&packs, str_lit("pack_portal"), false));
+    expect(!query_test_strbuf_has(&packs, str_lit("pack_wall"), false));
+
+    assets_catalog_matching_tags(&cat, nullptr, (struct assets_query_opts) {
+        .kind_mask = portal_mask,
+    }, &tags);
+    expect_eq(tags.len, 2U);
+    expect(query_test_strbuf_has(&tags, str_lit("tag_obj"), true));
+    expect(query_test_strbuf_has(&tags, str_lit("tag_portal"), true));
+    expect(!query_test_strbuf_has(&tags, str_lit("tag_floor"), true));
+
+    // Intersecting kind_mask with an allowed kind narrows to that kind; disallowed kind returns 0.
+    assets_catalog_query(&cat, nullptr, (struct assets_query_opts) {
+        .kind = asset_kind_object,
+        .kind_mask = portal_mask,
+    }, &res);
+    expect_eq(assets_db_result_count(&res), 1U);
+    expect_eq(assets_db_result_id(&res, 0), ids[0]);
+
+    assets_catalog_query(&cat, nullptr, (struct assets_query_opts) {
+        .kind = asset_kind_wall,
+        .kind_mask = portal_mask,
+    }, &res);
+    expect_eq(assets_db_result_count(&res), 0U);
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -832,4 +938,5 @@ static const struct test_case query_tests[] = {
     test_case(query_empty_postings_and_dup_pack_id),
     test_case(query_fuzzy_and_or),
     test_case(query_wall_end_filtering),
+    test_case(query_kind_mask),
 };

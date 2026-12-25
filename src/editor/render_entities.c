@@ -587,25 +587,47 @@ static void editor_render_wall_item(
     bool vis = !e || bbox_empty(ctx->vis.world) ||
                bbox_intersects(bbox_pad(e->flat.bounds, pad), ctx->vis.world);
 
-    // When Portal tool previews a wall-cutting portal on this host, suppress the
-    // uncut wall geometry so the portal preview's split wall does not double-draw.
-    bool suppress_wall = (wall->id == ctx->ed->preview_wall_id);
-    if (e && vis && !suppress_wall) {
-        struct assets_tex tex = editor_ent_tex(eff_ref);
-        struct assets_tex cap_tex = editor_ent_tex(eff_cap);
-        bool hi_wall = ctx->draw_overlays && editor_render_hi_entity(ctx, layer_id, wall->id);
+    // When Portal tool previews a wall-cutting portal on this host, split the
+    // wall in-place so lighting, layer Z-order, and existing portals stay intact.
+    const struct map_portal *prev = ctx->ed->preview_portal;
+    bool preview_cut = prev && prev->cut.enabled && prev->host.id == wall->id;
+    bool hi_wall = e && vis && ctx->draw_overlays &&
+        editor_render_hi_entity(ctx, layer_id, wall->id);
+    if (e && vis && (!ctx->skip_base || (hi_wall && ctx->hi.tint.a > 0))) {
+        locus_cleanup(mesh_free) struct mesh split_mesh = {0};
+        locus_cleanup(arr_cleanup) map_wall_cap_arr split_caps = {0};
+        const struct mesh *draw_mesh = &e->mesh;
+        const map_wall_cap_arr *draw_caps = &e->caps;
+        bool ok = true;
 
-        editor_render_mesh(
-                ctx, &e->mesh, tex, wall->style.tint, editor_st.untex.wall, true, hi_wall);
-        editor_render_wall_caps(ctx, &eff, eff_cap, cap_tex, &e->caps, hi_wall);
-
-        if (ctx->draw_overlays && session_is_selected(wall->id) &&
-            wall->id != ctx->ed->curve_edit.entity)
-        {
-            editor_draw_flat_centerline(
-                    ctx->layers.ov, ctx->layers.ov, &e->flat, &e->flat,
-                    editor_st.select.centerline.color, editor_st.select.centerline.width);
+        if (preview_cut) {
+            locus_cleanup(arr_cleanup) map_portal_ref_arr cut_ptls = {0};
+            arr_reserve(&cut_ptls, anchored.len + 1U);
+            if (anchored.len) arr_append(&cut_ptls, anchored.v, anchored.len);
+            arr_push(&cut_ptls, prev);
+            ok = map_wall_build_split(
+                    &eff, cut_ptls.v, cut_ptls.len, ctx->tol,
+                    (struct map_wall_out) { .mesh = &split_mesh, .caps = &split_caps });
+            draw_mesh = &split_mesh;
+            draw_caps = &split_caps;
         }
+        if (ok) {
+            struct assets_tex tex = editor_ent_tex(eff_ref);
+            struct assets_tex cap_tex = editor_ent_tex(eff_cap);
+            editor_render_mesh(
+                    ctx, draw_mesh, tex, wall->style.tint,
+                    editor_st.untex.wall, true, hi_wall);
+            editor_render_wall_caps(
+                    ctx, &eff, eff_cap, cap_tex, draw_caps, hi_wall);
+        }
+    }
+
+    if (e && vis && ctx->draw_overlays && session_is_selected(wall->id) &&
+        wall->id != ctx->ed->curve_edit.entity)
+    {
+        editor_draw_flat_centerline(
+                ctx->layers.ov, ctx->layers.ov, &e->flat, &e->flat,
+                editor_st.select.centerline.color, editor_st.select.centerline.width);
     }
 
     const struct map_curve_flat *host_flat = e ? &e->flat : nullptr;

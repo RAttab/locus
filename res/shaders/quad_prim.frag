@@ -30,11 +30,19 @@ const uint quad_kind_rect    = 1u;
 const uint quad_kind_line    = 2u;
 const uint quad_kind_circle  = 3u;
 const uint quad_kind_ellipse = 4u;
+const uint quad_kind_checker = 5u;
+const uint quad_kind_grid    = 6u;
 
 // Line cap styles in v_meta.w (must match enum render_cap in render.h).
 const uint cap_round  = 0u;
 const uint cap_butt   = 1u;
 const uint cap_square = 2u;
+
+// Grid styles in v_meta.w (must match enum render_grid_style in render.h).
+const uint grid_solid     = 0u;
+const uint grid_dashed    = 1u;
+const uint grid_dots      = 2u;
+const uint grid_crosshair = 3u;
 
 
 // -----------------------------------------------------------------------------
@@ -86,15 +94,49 @@ float sd_round_box(vec2 p, vec2 b, float r)
     return sd_box(p, b - r) - r;
 }
 
-// Composites an inset border occupying d in [-stroke_px, 0] [px, signed] over
-// `fill` [linear premul] using premultiplied source-over.
-vec4 apply_inset_stroke(vec4 fill, vec4 stroke, float d, float stroke_px)
+// Signed 1D periodic dash distance [px, signed] along coordinate `coord` [px]:
+// negative inside [0, dash_len], positive inside the gap (dash_len, dash_len + dash_gap).
+float sd_dash_1d(float coord, float dash_len, float dash_gap, float phase)
 {
-    if (stroke_px <= 0.0 || stroke.a <= 0.0) return fill;
+    float period = dash_len + dash_gap;
+    float x = coord + phase + 0.5 * dash_gap;
+    if (isinf(period) || isnan(period) || period <= 0.0 || isinf(x) || isnan(x))
+        return -1e4;
+    float u_c = mod(x, period) - 0.5 * period;
+    return abs(u_c) - 0.5 * dash_len;
+}
+
+// Signed 1D periodic dash distance [px, signed] snapped to an integer count
+// around a closed loop of length `perim` [px] so the seam closes cleanly.
+float sd_dash_closed_1d(
+        float coord, float perim, float dash_len, float dash_gap, float phase)
+{
+    float period = dash_len + dash_gap;
+    float min_perim = 2.0 * period;
+    if (isinf(perim) || isnan(perim) || isinf(min_perim) || isnan(min_perim)
+        || period <= 0.0 || perim < min_perim)
+    {
+        return -1e4;
+    }
+
+    float n = max(1.0, floor(perim / period + 0.5));
+    float p_arc = perim / n;
+    float eff_len = p_arc * (dash_len / period);
+    float eff_gap = p_arc - eff_len;
+    float eff_phase = phase * (p_arc / period);
+    return sd_dash_1d(coord, eff_len, eff_gap, eff_phase);
+}
+
+// Composites an inset border occupying d in [-stroke_px, 0] [px, signed] over
+// `fill` [linear premul] using premultiplied source-over, optionally modulated
+// by `mask` in [0..1] (e.g. dashed stroke coverage).
+vec4 apply_inset_stroke(vec4 fill, vec4 stroke, float d, float stroke_px, float mask)
+{
+    if (stroke_px <= 0.0 || stroke.a <= 0.0 || mask <= 0.0) return fill;
 
     // [0..1] blend across inner border edge (d == -stroke_px):
     //   d <= -stroke_px - 0.5 -> 0.0 (fill), d >= -stroke_px + 0.5 -> 1.0 (stroke).
-    float border_t = clamp(0.5 + d + stroke_px, 0.0, 1.0);
+    float border_t = clamp(0.5 + d + stroke_px, 0.0, 1.0) * mask;
     vec4 stroke_over_fill = stroke + fill * (1.0 - stroke.a);
     return mix(fill, stroke_over_fill, border_t);
 }
@@ -103,25 +145,94 @@ vec4 apply_inset_stroke(vec4 fill, vec4 stroke, float d, float stroke_px)
 // -----------------------------------------------------------------------------
 // rect
 //   v_rect.zw = (half_w [px], half_h [px])
-//   v_aux0    = (radius [px], stroke_px [px], 0, 0)
+//   v_aux0    = (radius [px], stroke_px [px], dash_len [px], dash_gap [px])
+//   v_aux1.z  = dash_phase [px]
 //   v_col0    = fill [linear premul], v_col1 = stroke [linear premul]
 // -----------------------------------------------------------------------------
+
+// Evaluates [px, signed] perimeter arc-length dash distance around a (possibly
+// rounded) rect border. Snaps the dash count to an integer around the stroke
+// centerline perimeter so all 4 corners and the top-left seam close cleanly.
+float sd_rect_dash(
+        vec2 half_size, float r, float stroke_px,
+        float dash_len, float dash_gap, float dash_phase)
+{
+    vec2 b = max(half_size - 0.5 * stroke_px, vec2(0.5));
+    float rc = max(r - 0.5 * stroke_px, 0.0);
+    vec2 h = max(b - rc, vec2(0.0));
+    float l_top = 2.0 * h.x;
+    float l_side = 2.0 * h.y;
+    float l_arc = 1.5707963 * rc;
+    float perim = 2.0 * (l_top + l_side) + 4.0 * l_arc;
+    if (isinf(perim) || isnan(perim)) return -1e4;
+
+    vec2 p = v_local;
+    vec2 ap = abs(p);
+    float s = 0.0;
+    float scale = 1.0;
+
+    if (rc > 0.0 && ap.x > h.x && ap.y > h.y) {
+        vec2 cv = ap - h;
+        float r_loc = length(cv);
+        if (p.x >= 0.0 && p.y < 0.0) {
+            s = l_top + atan(cv.x, cv.y) * rc; // style: ignore (ap > h => cv > 0)
+        }
+        else if (p.x >= 0.0 && p.y >= 0.0) {
+            s = l_top + l_arc + l_side + atan(cv.y, cv.x) * rc; // style: ignore (ap > h => cv > 0)
+        }
+        else if (p.x < 0.0 && p.y >= 0.0) {
+            s = 2.0 * l_top + 2.0 * l_arc + l_side + atan(cv.x, cv.y) * rc; // style: ignore (ap > h => cv > 0)
+        }
+        else {
+            s = 2.0 * l_top + 3.0 * l_arc + 2.0 * l_side + atan(cv.y, cv.x) * rc; // style: ignore (ap > h => cv > 0)
+        }
+        scale = r_loc / max(rc, 1e-4);
+    }
+    else if ((ap.x - b.x) > (ap.y - b.y)) {
+        if (p.x >= 0.0) {
+            s = l_top + l_arc + clamp(p.y + h.y, 0.0, l_side);
+        }
+        else {
+            s = 2.0 * l_top + 3.0 * l_arc + l_side + clamp(h.y - p.y, 0.0, l_side);
+        }
+    }
+    else {
+        if (p.y <= 0.0) {
+            s = clamp(p.x + h.x, 0.0, l_top);
+        }
+        else {
+            s = l_top + 2.0 * l_arc + l_side + clamp(h.x - p.x, 0.0, l_top);
+        }
+    }
+
+    float d_arc = sd_dash_closed_1d(s, perim, dash_len, dash_gap, dash_phase);
+    return (d_arc <= -1e3) ? d_arc : (d_arc * scale);
+}
 
 vec4 eval_rect()
 {
     vec2 half_size = v_rect.zw;                             // [px]
     float r = min(v_aux0.x, min(half_size.x, half_size.y)); // [px]
     float stroke_px = v_aux0.y;                             // [px]
+    float dash_len = v_aux0.z;                              // [px]
+    float dash_gap = v_aux0.w;                              // [px]
+    float dash_phase = v_aux1.z;                            // [px]
 
     float d = sd_round_box(v_local, half_size, r);          // [px, signed]
-    vec4 col = apply_inset_stroke(v_col0, v_col1, d, stroke_px);
+    float dash_mask = 1.0;
+    if (stroke_px > 0.0 && dash_len > 0.0 && dash_gap > 0.0) {
+        dash_mask = coverage_aa(sd_rect_dash(
+                half_size, r, stroke_px, dash_len, dash_gap, dash_phase));
+    }
+    vec4 col = apply_inset_stroke(v_col0, v_col1, d, stroke_px, dash_mask);
     return col * coverage_aa(d);
 }
 
 
 // -----------------------------------------------------------------------------
 // line / capsule (rotated into horizontal local space by quad.vert)
-//   v_aux0   = (half_len [px], half_w [px], 0, 0)
+//   v_aux0   = (half_len [px], half_w [px], dash_len [px], dash_gap [px])
+//   v_aux1   = (cos_a, sin_a, dash_phase [px], 0)
 //   v_col0   = a_fg [linear premul], v_col1 = b_fg [linear premul]
 //   v_meta.w = cap_round | cap_butt | cap_square
 // -----------------------------------------------------------------------------
@@ -130,6 +241,9 @@ vec4 eval_line()
 {
     float half_len = v_aux0.x;                              // [px]
     float half_w = v_aux0.y;                                // [px]
+    float dash_len = v_aux0.z;                              // [px]
+    float dash_gap = v_aux0.w;                              // [px]
+    float dash_phase = v_aux1.z;                            // [px]
     uint cap = v_meta.w;
 
     // Gradient position [0..1] along horizontal segment [-half_len, +half_len].
@@ -154,18 +268,50 @@ vec4 eval_line()
         // cap_square: extends `half_w` [px] past both endpoints.
         d = sd_box(v_local, vec2(half_len + half_w, half_w));
     }
+
+    if (dash_len > 0.0 && dash_gap > 0.0) {
+        float d_dash = sd_dash_1d(v_local.x + half_len, dash_len, dash_gap, dash_phase);
+        d = max(d, max(d_dash, abs(v_local.x) - half_len));
+    }
     return col * coverage_aa(d);
 }
 
 
 // -----------------------------------------------------------------------------
-// circle / ring / spotlight cone with optional dual-zone light halo & stroke
+// circle / ring / spotlight cone with optional dashed stroke or ring
 //   v_rect.z = outer_r [px]
-//   v_aux0   = (inner_r [px], stroke_px [px], spread [rad], falloff)
-//   v_aux1   = (cos_a, sin_a, core_r [px], halo_falloff)
-//   v_col0   = center [linear premul], v_col1 = edge / halo [linear premul]
+//   v_aux0   = (inner_r [px], stroke_px [px], spread [rad], dash_len [px])
+//   v_aux1   = (cos_a, sin_a, dash_gap [px], dash_phase [px])
+//   v_col0   = center [linear premul], v_col1 = edge [linear premul]
 //   v_meta.w = packed stroke RGBA8
 // -----------------------------------------------------------------------------
+
+// Evaluates [px, signed] arc-length dash distance around a circle/ring/cone.
+// Full 360-deg circles snap the dash count to an integer around the reference
+// circumference `2*pi*r_ref` so the pattern closes with zero seam at +/-pi.
+float sd_circle_dash(
+        float r, float outer_r, float inner_r, float stroke_px,
+        float spread, float dash_len, float dash_gap, float dash_phase)
+{
+    float r_ref = (stroke_px > 0.0)
+        ? max(outer_r - 0.5 * stroke_px, 1.0)
+        : ((inner_r > 0.0) ? (0.5 * (outer_r + inner_r)) : outer_r);
+    float ang = (r > 1e-6) ? atan(v_local.y, v_local.x) : 0.0; // [-pi, +pi]
+    if (ang < 0.0) ang += 6.2831853;                           // [0, 2*pi)
+    float coord = ang * r_ref;
+    if (isinf(coord) || isnan(coord)) return -1e4;
+
+    float d_arc;
+    if (spread <= 0.0) {
+        float circ = 6.2831853 * r_ref;
+        if (isinf(circ) || isnan(circ)) return -1e4;
+        d_arc = sd_dash_closed_1d(coord, circ, dash_len, dash_gap, dash_phase);
+    }
+    else {
+        d_arc = sd_dash_1d(coord, dash_len, dash_gap, dash_phase);
+    }
+    return (d_arc <= -1e3) ? d_arc : (d_arc * (r / max(r_ref, 1e-4))); // [px] at pixel radius r
+}
 
 vec4 eval_circle()
 {
@@ -173,9 +319,9 @@ vec4 eval_circle()
     float inner_r = v_aux0.x;                               // [px]
     float stroke_px = v_aux0.y;                             // [px]
     float spread = v_aux0.z;                                // [rad]
-    float falloff = v_aux0.w;                               // core/single exponent
-    float core_r = v_aux1.z;                                // [px] halo start radius
-    float halo_falloff = v_aux1.w;                          // outer halo exponent
+    float dash_len = v_aux0.w;                              // [px]
+    float dash_gap = v_aux1.z;                              // [px]
+    float dash_phase = v_aux1.w;                            // [px]
 
     float r = length(v_local);                              // [px] dist from center
     float d = r - outer_r;                                  // [px, signed]
@@ -203,34 +349,24 @@ vec4 eval_circle()
     }
 
     float r_norm = clamp(r / max(outer_r, 1e-4), 0.0, 1.0); // [0..1] center->rim
-    vec4 col;
-    if (core_r > 0.0 && halo_falloff > 0.0) {
-        // Two-zone light with continuous transition at `core_r`:
-        //   r <= core_r: blend center -> edge using `falloff` (default 1.0)
-        //   r >  core_r: fade edge -> 0 across [core_r, outer_r] using `halo_falloff`
-        if (r <= core_r) {
-            float t_core = clamp(1.0 - r / max(core_r, 1e-4), 0.0, 1.0); // [0..1]
-            float core_k = pow(t_core, falloff > 0.0 ? falloff : 1.0);   // [0..1]
-            col = mix(v_col1, v_col0, core_k);
+    vec4 col = mix(v_col0, v_col1, r_norm);
+
+    bool has_dash = (dash_len > 0.0 && dash_gap > 0.0);
+    float dash_mask = 1.0;
+    if (has_dash) {
+        float d_dash = sd_circle_dash(
+                r, outer_r, inner_r, stroke_px, spread, dash_len, dash_gap, dash_phase);
+        if (stroke_px > 0.0) {
+            dash_mask = coverage_aa(d_dash);
         }
         else {
-            float halo_span = max(outer_r - core_r, 1e-4);               // [px]
-            float t_halo = clamp(1.0 - (r - core_r) / halo_span, 0.0, 1.0); // [0..1]
-            col = v_col1 * pow(t_halo, halo_falloff);
+            d = max(d, d_dash);
         }
-    }
-    else if (falloff > 0.0) {
-        // Single-zone radial attenuation [0..1]: 1 at center -> 0 at rim.
-        float intensity = pow(1.0 - r_norm, falloff);
-        col = v_col0 * intensity;
-    }
-    else {
-        col = mix(v_col0, v_col1, r_norm);
     }
 
     if (stroke_px > 0.0) {
         vec4 stroke_col = unpack_srgb_premul(v_meta.w);
-        col = apply_inset_stroke(col, stroke_col, d, stroke_px);
+        col = apply_inset_stroke(col, stroke_col, d, stroke_px, dash_mask);
     }
     return col * coverage_aa(d);
 }
@@ -337,9 +473,79 @@ vec4 eval_ellipse()
 
     if (stroke_px > 0.0) {
         vec4 stroke_col = unpack_srgb_premul(v_meta.w);
-        col = apply_inset_stroke(col, stroke_col, d, stroke_px);
+        col = apply_inset_stroke(col, stroke_col, d, stroke_px, 1.0);
     }
     return col * coverage_aa(d);
+}
+
+
+// -----------------------------------------------------------------------------
+// checker (rounded rect with procedural 2-color transparency checkerboard)
+//   v_rect.zw = (half_w [px], half_h [px])
+//   v_aux0    = (radius [px], stroke_px [px], cell_px [px], 0)
+//   v_col0    = cell color A [linear premul], v_col1 = cell color B [linear premul]
+//   v_meta.w  = packed stroke RGBA8
+// -----------------------------------------------------------------------------
+
+vec4 eval_checker()
+{
+    vec2 half_size = v_rect.zw;                             // [px]
+    float r = min(v_aux0.x, min(half_size.x, half_size.y)); // [px]
+    float stroke_px = v_aux0.y;                             // [px]
+    float cell = max(v_aux0.z, 1.0);                        // [px]
+
+    float d = sd_round_box(v_local, half_size, r);          // [px, signed]
+    vec2 cell_idx = floor((v_local + half_size) / cell);
+    float idx_sum = cell_idx.x + cell_idx.y;
+    float odd = (isinf(cell_idx.x) || isinf(cell_idx.y) || isinf(idx_sum) || isnan(idx_sum))
+        ? 0.0 : mod(idx_sum, 2.0);
+    vec4 col = mix(v_col0, v_col1, odd);
+    if (stroke_px > 0.0) {
+        vec4 stroke_col = unpack_srgb_premul(v_meta.w);
+        col = apply_inset_stroke(col, stroke_col, d, stroke_px, 1.0);
+    }
+    return col * coverage_aa(d);
+}
+
+
+// -----------------------------------------------------------------------------
+// grid (single-quad analytic SDF square grid: solid, dashed, dots, crosshair)
+//   v_rect.zw = (half_w [px], half_h [px])
+//   v_aux0    = (origin_rel_x [px], origin_rel_y [px], step_px [px], half_w_px [px])
+//   v_aux1.z  = arm_px (crosshair) or dash duty [0..1] (dashed)
+//   v_col0    = grid color [linear premul]
+//   v_meta.w  = grid_solid | grid_dashed | grid_dots | grid_crosshair
+// -----------------------------------------------------------------------------
+
+vec4 eval_grid()
+{
+    vec2 half_size = v_rect.zw;                             // [px]
+    vec2 origin = v_aux0.xy;                                // [px] rel quad center
+    float step_px = max(v_aux0.z, 1.0);                     // [px]
+    float half_w = v_aux0.w;                                // [px]
+    float mark = v_aux1.z;                                  // arm [px] or duty [0..1]
+    uint style = v_meta.w;
+
+    vec2 c = mod(v_local - origin + 0.5 * step_px, step_px) - 0.5 * step_px;
+    float d;
+    if (style == grid_solid) {
+        d = min(abs(c.x), abs(c.y)) - half_w;
+    }
+    else if (style == grid_dashed) {
+        float half_gap = 0.5 * (1.0 - clamp(mark, 0.05, 0.95)) * step_px;
+        float dv = max(abs(c.x) - half_w, half_gap - abs(c.y));
+        float dh = max(abs(c.y) - half_w, half_gap - abs(c.x));
+        d = min(dv, dh);
+    }
+    else if (style == grid_dots) {
+        d = sd_box(c, vec2(half_w));
+    }
+    else {
+        d = min(sd_box(c, vec2(mark, half_w)), sd_box(c, vec2(half_w, mark)));
+    }
+
+    d = max(d, sd_box(v_local, half_size));
+    return v_col0 * coverage_aa(d);
 }
 
 
@@ -354,5 +560,7 @@ void main()
     else if (kind == quad_kind_line)    fs_rgba = eval_line();
     else if (kind == quad_kind_circle)  fs_rgba = eval_circle();
     else if (kind == quad_kind_ellipse) fs_rgba = eval_ellipse();
+    else if (kind == quad_kind_checker) fs_rgba = eval_checker();
+    else if (kind == quad_kind_grid)    fs_rgba = eval_grid();
     else                                fs_rgba = vec4(0.0);
 }

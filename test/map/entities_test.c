@@ -309,16 +309,24 @@ static void t_map_wall_and_portal_lights(void)
 
     locus_cleanup(arr_cleanup) map_light_wall_arr lights = {0};
 
-    // Opaque wall + Open portal -> 2 solid segments, gap [4, 6] unobstructed.
+    // Default wall height is Layer + Open portal -> 2 solid segments at layer height, gap [4, 6] unobstructed.
+    expect_eq(w.style.light.height, map_wall_height_layer);
     p.light.state = map_portal_open;
     map_wall_extract_lights(&w, 3.0, ptrs, 1, 0.02, &lights);
     expect_eq(lights.len, 2UL);
-    expect(isinf(lights.v[0].height));
+    expect_near(lights.v[0].height, 3.0f, 1e-6);
     expect_near(lights.v[0].a.x, 0.0, 1e-9);
     expect_near(lights.v[0].b.x, 4.0, 1e-9);
     expect_near(lights.v[1].a.x, 6.0, 1e-9);
     expect_near(lights.v[1].b.x, 10.0, 1e-9);
     expect_near(lights.v[0].opacity, 1.0f, 1e-6);
+
+    // Infinite wall height + Open portal -> infinite height segments.
+    arr_clear(&lights);
+    w.style.light.height = map_wall_height_infinite;
+    map_wall_extract_lights(&w, 3.0, ptrs, 1, 0.02, &lights);
+    expect_eq(lights.len, 2UL);
+    expect(isinf(lights.v[0].height));
 
     // Layer height + Closed portal -> emits opaque portal segment [4, 6] at layer_shadow_h.
     arr_clear(&lights);
@@ -609,6 +617,7 @@ static void t_map_entities_crud_and_resize(void)
     expect_ne(pid, map_id_nil);
 
     locus_cleanup(map_wall_free) struct map_wall w_src = map_wall_default();
+    w_src.style.light.height = map_wall_height_infinite;
     const struct pt w_pts[2] = { { 1.0, 1.0 }, { 9.0, 1.0 } };
     w_src.curve = ent_make_line_curve(w_pts, 2, false);
     map_id wid1 = map_add_wall(m, lyr0, &w_src);

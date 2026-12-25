@@ -59,6 +59,26 @@ static void t_light_lifecycle_and_validation(void)
     expect(!map_light_kind_parse(str_lit("area"), &k));
     expect(!map_light_kind_parse(str_lit("point"), nullptr));
 
+    // Falloff str/parse/params.
+    expect_str_eq(map_light_falloff_str(map_light_falloff_smooth).str, "smooth");
+    expect_str_eq(map_light_falloff_str(map_light_falloff_tabletop).str, "tabletop");
+    expect_str_eq(map_light_falloff_str(map_light_falloff_sharp).str, "sharp");
+    enum map_light_falloff f = map_light_falloff_smooth;
+    expect(map_light_falloff_parse(str_lit("TABLETOP"), &f));
+    expect_eq(f, map_light_falloff_tabletop);
+    expect(map_light_falloff_parse(str_lit("Sharp"), &f));
+    expect_eq(f, map_light_falloff_sharp);
+    expect(!map_light_falloff_parse(str_lit(""), &f));
+    expect(!map_light_falloff_parse(str_lit("linear"), &f));
+    expect(!map_light_falloff_parse(str_lit("smooth"), nullptr));
+    float fc = 0.0f, fh = 0.0f;
+    map_light_falloff_params(map_light_falloff_tabletop, &fc, &fh);
+    expect_near((double) fc, 0.25, 1e-6);
+    expect_near((double) fh, 0.60, 1e-6);
+    map_light_falloff_params(map_light_falloff_sharp, &fc, &fh);
+    expect_near((double) fc, 1.80, 1e-6);
+    expect_near((double) fh, 3.20, 1e-6);
+
     // Env default matches Day preset & validates bounds.
     struct map_light_env env = map_light_env_default();
     const struct map_light_preset *day = map_light_preset_get(map_light_preset_day);
@@ -85,20 +105,80 @@ static void t_light_lifecycle_and_validation(void)
     bad_env.sun.elevation = 1.6f;
     expect(!map_light_env_valid(&bad_env));
     bad_env = env;
-    bad_env.sun.softness = 0.6f;
+    bad_env.sun.softness = 0.785398f; // 45 deg valid
+    expect(map_light_env_valid(&bad_env));
+    bad_env.sun.softness = 0.85f;
+    expect(map_light_env_valid(&bad_env));
+    bad_env.sun.softness = 0.86f;
     expect(!map_light_env_valid(&bad_env));
     bad_env = env;
     bad_env.ao.radius = -0.01f;
     expect(!map_light_env_valid(&bad_env));
+    bad_env.ao.radius = map_light_max_ao_radius;
+    expect(map_light_env_valid(&bad_env));
+    bad_env.ao.radius = map_light_max_ao_radius + 0.1f;
+    expect(!map_light_env_valid(&bad_env));
+    bad_env.ao.radius = 1e38f;
+    expect(!map_light_env_valid(&bad_env));
     bad_env = env;
     bad_env.ao.strength = 1.05f;
     expect(!map_light_env_valid(&bad_env));
+    bad_env = env;
+    bad_env.grade.exposure = 0.24f;
+    expect(!map_light_env_valid(&bad_env));
+    bad_env = env;
+    bad_env.grade.exposure = 2.51f;
+    expect(!map_light_env_valid(&bad_env));
+    bad_env = env;
+    bad_env.grade.knee = 0.19f;
+    expect(!map_light_env_valid(&bad_env));
+    bad_env = env;
+    bad_env.grade.knee = 1.01f;
+    expect(!map_light_env_valid(&bad_env));
+    bad_env = env;
+    bad_env.grade.shadow_desat = -0.01f;
+    expect(!map_light_env_valid(&bad_env));
+    bad_env = env;
+    bad_env.grade.shadow_floor = 0.51f;
+    expect(!map_light_env_valid(&bad_env));
+    bad_env = env;
+    bad_env.grade.bands = 1;
+    expect(!map_light_env_valid(&bad_env));
+    bad_env.grade.bands = 7;
+    expect(!map_light_env_valid(&bad_env));
+    bad_env.grade.bands = 4;
+    expect(map_light_env_valid(&bad_env));
+    bad_env.sun.indoor = -0.01f;
+    expect(!map_light_env_valid(&bad_env));
+    bad_env.sun.indoor = 1.01f;
+    expect(!map_light_env_valid(&bad_env));
+    bad_env.sun.indoor = 0.35f;
+    expect(map_light_env_valid(&bad_env));
+    bad_env.grade.band_soft = -0.01f;
+    expect(!map_light_env_valid(&bad_env));
+    bad_env.grade.band_soft = 1.01f;
+    expect(!map_light_env_valid(&bad_env));
+    bad_env.grade.band_soft = 0.50f;
+    bad_env.grade.scope = map_light_bands_scope_len;
+    expect(!map_light_env_valid(&bad_env));
+    bad_env.grade.scope = map_light_bands_indoors;
+    expect(map_light_env_valid(&bad_env));
+
+    enum map_light_band_scope sc = map_light_bands_all;
+    expect(map_light_band_scope_parse(str_lit("all"), &sc) && sc == map_light_bands_all);
+    expect(map_light_band_scope_parse(str_lit("indoors"), &sc) && sc == map_light_bands_indoors);
+    expect(map_light_band_scope_parse(str_lit("lights"), &sc) && sc == map_light_bands_lights);
+    expect(!map_light_band_scope_parse(str_lit("nope"), &sc));
+    expect_str_eq(map_light_band_scope_str(map_light_bands_indoors).str, "indoors");
+    expect_str_eq(map_light_band_scope_str(map_light_bands_lights).str, "lights");
 
     // Light defaults, clone, eq.
     locus_cleanup(map_light_free) struct map_light def_p = map_light_default(map_light_point);
     locus_cleanup(map_light_free) struct map_light def_c = map_light_default(map_light_cone);
     expect(map_light_valid(&def_p));
     expect(map_light_valid(&def_c));
+    expect_eq(def_p.falloff, map_light_falloff_smooth);
+    expect_eq(def_p.style_bands, map_light_bands_inherit);
     expect(def_p.enabled);
     expect_near((double) def_p.z, 1.8, 1e-6);
     expect_near((double) def_p.radius.outer, 6.0, 1e-6);
@@ -116,9 +196,20 @@ static void t_light_lifecycle_and_validation(void)
     cl.id = make_map_id(map_kind_light, 99);
     cl.spatial_node = 12;
     expect(map_light_eq(&l, &cl));
+    cl.style_bands = 5U;
+    expect(map_light_valid(&cl));
+    expect(!map_light_eq(&l, &cl));
+    cl.style_bands = map_light_max_bands + 1U;
+    expect(!map_light_valid(&cl));
+    cl.style_bands = l.style_bands;
     cl.group_id = make_map_id(map_kind_group, 5);
     expect(!map_light_eq(&l, &cl));
     cl.group_id = l.group_id;
+    cl.falloff = map_light_falloff_sharp;
+    expect(!map_light_eq(&l, &cl));
+    cl.falloff = map_light_falloff_len;
+    expect(!map_light_valid(&cl));
+    cl.falloff = l.falloff;
     cl.z = 3.0f;
     expect(!map_light_eq(&l, &cl));
 
@@ -163,6 +254,14 @@ static void t_light_lifecycle_and_validation(void)
     expect_lt(l.radius.core, l.radius.outer);
     expect(map_light_valid(&l));
 
+    // Transform clamps source radius to map_light_max_radius on large scale_factor.
+    l.radius.outer = 10.0f;
+    l.radius.core = 2.0f;
+    l.radius.source = map_light_max_radius * 0.5f;
+    expect(map_light_transform(&l, make_pt(10.0, 14.0), 0.0, 4.0));
+    expect_near((double) l.radius.source, (double) map_light_max_radius, 1e-6);
+    expect(map_light_valid(&l));
+
     // Validation rejections.
     expect(!map_light_valid(nullptr));
     map_light_free(nullptr);
@@ -181,6 +280,8 @@ static void t_light_lifecycle_and_validation(void)
         { &cl.radius.core, -0.1f },
         { &cl.radius.core, cl.radius.outer },
         { &cl.radius.source, -0.1f },
+        { &cl.radius.source, map_light_max_radius + 0.1f },
+        { &cl.radius.source, 1e38f },
         { &cl.intensity, -0.1f },
         { &cl.intensity, map_light_max_intensity + 0.1f },
         { &cl.angle, INFINITY },
@@ -442,6 +543,7 @@ static void t_light_presets_and_prefs(void)
         const struct map_light_preset *p = map_light_preset_at(i);
         require_not_null(p);
         expect(map_light_env_valid(&p->env));
+        expect(p->env.shadows.soft_obj_shadows);
         expect(map_light_preset_find(p->key) == p);
         expect(map_light_preset_find_any(p->label) == p);
         expect(map_light_preset_is_builtin_name(p->label));
@@ -453,7 +555,25 @@ static void t_light_presets_and_prefs(void)
     require_not_null(dungeon);
     expect(!dungeon->env.sun.enabled);
     expect(!dungeon->env.shadows.hard_walls);
+    expect(dungeon->env.shadows.obj_shadows);
+    expect(dungeon->env.shadows.smooth_obj_edges);
+    expect(dungeon->env.shadows.soft_obj_shadows);
+    expect(!dungeon->env.shadows.denoise_shadows);
     expect(dungeon->env.ao.enabled);
+
+    struct map_light_env env_cmp = dungeon->env;
+    expect(map_light_env_eq(&env_cmp, &dungeon->env));
+    env_cmp.shadows.smooth_obj_edges = false;
+    expect(!map_light_env_eq(&env_cmp, &dungeon->env));
+    env_cmp = dungeon->env;
+    env_cmp.shadows.soft_obj_shadows = false;
+    expect(!map_light_env_eq(&env_cmp, &dungeon->env));
+    env_cmp = dungeon->env;
+    env_cmp.shadows.denoise_shadows = true;
+    expect(!map_light_env_eq(&env_cmp, &dungeon->env));
+    env_cmp = dungeon->env;
+    env_cmp.grade.bands = 3;
+    expect(!map_light_env_eq(&env_cmp, &dungeon->env));
 
     // User presets CRUD + 64 limit + built-in collision rejection.
     locus_cleanup(map_light_preset_cfg_free) struct map_light_preset_cfg cfg = {0};
@@ -487,6 +607,15 @@ static void t_light_presets_and_prefs(void)
     expect(!map_light_preset_cfg_upsert(&cfg, &extra));
     strbuf_set_cstr(&extra.name, "Mood 0");
     extra.env.sun.intensity = 2.5f;
+    extra.env.sun.indoor = 0.30f;
+    extra.env.shadows.smooth_obj_edges = false;
+    extra.env.shadows.soft_obj_shadows = false;
+    extra.env.shadows.denoise_shadows = true;
+    extra.env.grade = (typeof(extra.env.grade)) {
+        .exposure = 1.35f, .knee = 0.65f,
+        .shadow_desat = 0.40f, .shadow_floor = 0.08f,
+        .band_soft = 0.55f, .bands = 4, .scope = map_light_bands_indoors,
+    };
     expect(map_light_preset_cfg_upsert(&cfg, &extra));
 
     strbuf_set_cstr(&cfg.default_name, "Mood 0");
@@ -494,6 +623,12 @@ static void t_light_presets_and_prefs(void)
     res_def = map_light_preset_cfg_resolve_default(&cfg);
     expect(!res_def.builtin);
     expect_near((double) res_def.env.sun.intensity, 2.5, 1e-6);
+    expect(!res_def.env.shadows.smooth_obj_edges);
+    expect(!res_def.env.shadows.soft_obj_shadows);
+    expect(res_def.env.shadows.denoise_shadows);
+    expect_eq(res_def.env.grade.bands, 4U);
+    expect_eq(res_def.env.grade.scope, map_light_bands_indoors);
+    expect_near((double) res_def.env.grade.band_soft, 0.55, 1e-5);
 
     // Save/load round-trip & file splice preserving unrelated forms.
     locus_cleanup(strbuf_free) struct strbuf saved = {0};
@@ -504,6 +639,36 @@ static void t_light_presets_and_prefs(void)
     expect_str_eq(strbuf_cstr(&loaded.default_name), "Mood 0");
     expect_eq(loaded.user.len, map_max_user_light_presets);
     expect(map_light_preset_def_eq(&loaded.user.v[0], &cfg.user.v[0]));
+    expect(!loaded.user.v[0].env.shadows.smooth_obj_edges);
+    expect(!loaded.user.v[0].env.shadows.soft_obj_shadows);
+    expect(loaded.user.v[0].env.shadows.denoise_shadows);
+    expect_near((double) loaded.user.v[0].env.grade.exposure, 1.35, 1e-5);
+    expect_near((double) loaded.user.v[0].env.sun.indoor, 0.30, 1e-5);
+    expect_near((double) loaded.user.v[0].env.grade.knee, 0.65, 1e-5);
+    expect_near((double) loaded.user.v[0].env.grade.shadow_desat, 0.40, 1e-5);
+    expect_near((double) loaded.user.v[0].env.grade.shadow_floor, 0.08, 1e-5);
+    expect_eq(loaded.user.v[0].env.grade.bands, 4U);
+    expect_eq(loaded.user.v[0].env.grade.scope, map_light_bands_indoors);
+    expect_near((double) loaded.user.v[0].env.grade.band_soft, 0.55, 1e-5);
+
+    // Backward compat: omitted smooth-obj-edges/soft-obj-shadows/denoise-shadows/grade default cleanly.
+    locus_cleanup(map_light_preset_cfg_free) struct map_light_preset_cfg legacy = {0};
+    expect(map_light_preset_cfg_load_mem(&legacy, str_lit("<legacy>"),
+            str_lit("(light-presets (preset (name \"Legacy\") (shadows (hard-walls true) (obj-shadows true))))")));
+    require(expect_eq(legacy.user.len, 1U));
+    expect(legacy.user.v[0].env.shadows.hard_walls);
+    expect(legacy.user.v[0].env.shadows.obj_shadows);
+    expect(legacy.user.v[0].env.shadows.smooth_obj_edges);
+    expect(legacy.user.v[0].env.shadows.soft_obj_shadows);
+    expect(!legacy.user.v[0].env.shadows.denoise_shadows);
+    expect_near((double) legacy.user.v[0].env.grade.exposure, 1.0, 1e-6);
+    expect_near((double) legacy.user.v[0].env.sun.indoor, 0.75, 1e-6);
+    expect_near((double) legacy.user.v[0].env.grade.knee, 0.80, 1e-6);
+    expect_near((double) legacy.user.v[0].env.grade.shadow_desat, 0.0, 1e-6);
+    expect_near((double) legacy.user.v[0].env.grade.shadow_floor, 0.0, 1e-6);
+    expect_eq(legacy.user.v[0].env.grade.bands, 0U);
+    expect_eq(legacy.user.v[0].env.grade.scope, map_light_bands_all);
+    expect_near((double) legacy.user.v[0].env.grade.band_soft, (double) map_light_default_band_soft, 1e-6);
 
     // Remove clears default_name when default user preset is deleted.
     expect(map_light_preset_cfg_remove(&loaded, str_lit("Mood 0")));

@@ -887,6 +887,7 @@ static const struct test_case session_tests[] = {
     test_case(session_entity_undo_and_cascade),
     test_case(session_entity_pick),
     test_case(session_curve_coalesce_portal_remap),
+    test_case(session_portal_object_and_kind_mask),
     test_case(session_areas_crud_and_booleans),
     test_case(session_areas_ops_detach_and_layers),
     test_case(session_areas_pick_modes),

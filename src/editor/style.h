@@ -37,6 +37,12 @@ struct editor_stroke_style
     float width;
 };
 
+struct editor_dashed_stroke_style
+{
+    struct editor_stroke_style stroke;
+    struct render_dash dash;
+};
+
 struct editor_pill_style
 {
     struct font_spec font;
@@ -284,7 +290,7 @@ struct editor_style
         } bulb;
         struct
         {
-            struct editor_stroke_style radius, core;
+            struct editor_dashed_stroke_style radius, core;
             struct { struct rgba fill; struct editor_stroke_style outline; } cone;
             struct editor_dot_style idle, hover;
         } gizmo;
@@ -293,3 +299,13 @@ struct editor_style
 
 static struct editor_style editor_st;
 static void editor_style_init(void);
+
+static inline struct render_dash editor_dash_default(void)
+{
+    double step = editor_st.dash.step_px;
+    double len = step * editor_st.dash.duty;
+    return (struct render_dash) {
+        .len = (float) len,
+        .gap = (float) (step - len),
+    };
+}

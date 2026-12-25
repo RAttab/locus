@@ -330,7 +330,9 @@ static void map_prefab_w_light(
     writer_field_u64(w, "local-id", it->local_id);
     writer_field_u64(w, "group", it->group_local_id);
     writer_field_sym(w, "kind", map_light_kind_str(l->kind));
+    writer_field_sym(w, "falloff", map_light_falloff_str(l->falloff));
     writer_field_bool(w, "enabled", l->enabled);
+    if (l->style_bands) writer_field_u64(w, "style-bands", (uint64_t) l->style_bands);
     writer_field_str(w, "name", strbuf_str(&l->name));
     map_prefab_w_asset(w, "cookie", &l->cookie);
     map_prefab_w_pt(w, "pos", l->pos);

@@ -29,6 +29,7 @@ struct ui_widget
     bool tabbable;
     bool text_input;
     bool nav_keys;
+    bool help_tooltip;
 
     const struct ui_widget_ops *ops;
     const char *id;

@@ -1412,13 +1412,6 @@ static void chrome_fuzz_check_focus_and_overlays(
     struct rect ax_fd_r = chrome_elem_rect(chrome_view_assets, str_lit("file_dialog"));
     struct rect st_lvl_r = chrome_elem_rect(chrome_view_status, str_lit("level_popover"));
     struct rect st_lay_r = chrome_elem_rect(chrome_view_status, str_lit("layer_popover"));
-    struct rect cp_r = chrome_elem_rect(chrome_view_showcase, str_lit("color.popover"));
-    struct rect map_cp_r = chrome_elem_rect(chrome_view_map, str_lit("map_grid_color.popover"));
-    struct rect scn_cp_r = chrome_elem_rect(chrome_view_scene, str_lit("scene_lvl_bg_tint.popover"));
-    struct rect pr_cp_r = chrome_elem_rect(chrome_view_prefs, str_lit("prefs_hi_tint.popover"));
-    struct rect tl_cp_r = chrome_elem_rect(chrome_view_tool, str_lit("tint.popover"));
-    struct rect tl_lcp_r = chrome_elem_rect(chrome_view_tool, str_lit("light_tint.popover"));
-    struct rect tl_wcp_r = chrome_elem_rect(chrome_view_tool, str_lit("window_tint.popover"));
 
     bool any_menu =
         !rect_is_nil(chrome_elem_rect(chrome_view_showcase, str_lit("file_dialog.menu"))) ||
@@ -1426,11 +1419,23 @@ static void chrome_fuzz_check_focus_and_overlays(
     for (enum chrome_view v = 1; !any_menu && v < chrome_view_len; ++v)
         any_menu = !rect_is_nil(chrome_elem_rect(v, str_lit("menu")));
 
-    bool any_popup = any_menu ||
-        !rect_is_nil(st_lvl_r) || !rect_is_nil(st_lay_r) ||
-        !rect_is_nil(cp_r) || !rect_is_nil(map_cp_r) || !rect_is_nil(scn_cp_r) ||
-        !rect_is_nil(pr_cp_r) || !rect_is_nil(tl_cp_r) ||
-        !rect_is_nil(tl_lcp_r) || !rect_is_nil(tl_wcp_r);
+    bool any_color_popover = false;
+    locus_cleanup(arr_cleanup) ui_id_arr ids = {0};
+    for (enum chrome_view v = 1; v < chrome_view_len; ++v) {
+        arr_clear(&ids);
+        chrome_elem_list(v, &ids);
+        for (size_t i = 0; i < ids.len; ++i) {
+            struct str id = make_str_cstr(ids.v[i]);
+            if (!str_ends_with(id, str_lit(".popover"))) continue;
+            struct rect r = chrome_elem_rect(v, id);
+            if (rect_is_nil(r)) continue;
+            expect(rect_eq(r, ui_color_popover_rect()));
+            any_color_popover = true;
+        }
+    }
+
+    bool any_popup = any_menu || any_color_popover ||
+        !rect_is_nil(st_lvl_r) || !rect_is_nil(st_lay_r);
 
     if (!rect_is_nil(modal_r) || !rect_is_nil(fd_r) || !rect_is_nil(sc_modal_r) ||
         !rect_is_nil(nm_modal_r) || !rect_is_nil(pr_modal_r) ||

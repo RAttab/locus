@@ -114,18 +114,14 @@ void editor_curve_draw_dashed(
     double len_px = pt_dist(a_w, b_w) * ppc;
     if (!isfinite(len_px) || len_px < 1.0) return;
 
-    double step_px = editor_st.dash.step_px;
-    size_t n = (size_t) locus_bound(ceil(len_px / step_px), 1.0, 128.0);
-    struct render_line_opts opts = {
-        .a_fg = color, .width = width, .cap = render_cap_butt,
-    };
-    for (size_t i = 0; i < n; ++i) {
-        double t0 = (double) i / (double) n;
-        double t1 = ((double) i + editor_st.dash.duty) / (double) n;
-        struct pos sa = editor_world_to_screen(pt_lerp(a_w, b_w, t0));
-        struct pos sb = editor_world_to_screen(pt_lerp(a_w, b_w, locus_min(t1, 1.0)));
-        render_line(layer, (struct line) { sa, sb }, opts);
-    }
+    render_line(layer, (struct line) {
+        editor_world_to_screen(a_w), editor_world_to_screen(b_w),
+    }, (struct render_line_opts) {
+        .a_fg = color,
+        .width = width,
+        .dash = editor_dash_default(),
+        .cap = render_cap_butt,
+    });
 }
 
 static void editor_curve_draw_ring_outline(
