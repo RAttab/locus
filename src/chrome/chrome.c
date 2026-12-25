@@ -246,6 +246,50 @@ io_tile_render_fn chrome_tile_renderer(void **out_ctx)
     return chrome.tile_renderer.fn;
 }
 
+bool chrome_render_map_thumb(uint32_t max_px, u8_arr *out_webp)
+{
+    if (!out_webp) return false;
+    arr_clear(out_webp);
+    if (!engine_has_gl() || !max_px) return false;
+
+    void *ctx = nullptr;
+    io_tile_render_fn render_fn = chrome_tile_renderer(&ctx);
+    const struct map *m = session_map();
+    if (!render_fn || !m) return false;
+
+    struct bbox bounds = map_grid_bounds(&m->grid);
+    double bw = bounds.x1 - bounds.x0;
+    double bh = bounds.y1 - bounds.y0;
+    if (bbox_empty(bounds) || !f64_is_pos(bw) || !f64_is_pos(bh))
+        return false;
+
+    double max_src = (double) (UINT32_MAX / 4096U);
+    uint32_t cap = locus_min(max_px, (uint32_t) 4096U);
+    uint32_t src_w = (uint32_t) llround(locus_bound(bw * 1024.0, 1.0, max_src));
+    uint32_t src_h = (uint32_t) llround(locus_bound(bh * 1024.0, 1.0, max_src));
+    uint32_t dst_w = 0, dst_h = 0;
+    image_fit_size(src_w, src_h, cap, cap, &dst_w, &dst_h);
+    if (!dst_w || !dst_h) return false;
+
+    map_id lvl_id = m->active_level;
+    if (lvl_id == map_id_nil && m->levels.len > 0) lvl_id = m->levels.v[0].id;
+    if (lvl_id == map_id_nil) return false;
+
+    locus_cleanup(image_free) struct image img = {0};
+    if (!render_fn(ctx, m, lvl_id, bounds, make_dim((unit) dst_w, (unit) dst_h),
+                   m->grid.visible && session_grid(), session_lighting(), false, &img))
+    {
+        return false;
+    }
+
+    locus_cleanup(image_buf_free) struct image_buf webp = image_encode(
+            &img, (struct image_opts) { .format = image_format_webp, .quality = 85 });
+    if (!webp.data || !webp.len) return false;
+
+    arr_append(out_webp, webp.data, webp.len);
+    return true;
+}
+
 bool chrome_is_user_cfg(void)
 {
     return chrome.init && chrome.user_cfg;

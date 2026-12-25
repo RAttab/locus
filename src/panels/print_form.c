@@ -302,12 +302,26 @@ void panels_print_form_set_units(
         struct panels_print_form *f, enum map_unit_system units)
 {
     if (f->units == units) return;
-    struct io_print_opts cur = io_print_opts_default();
-    bool ok = panels_print_form_read(f, (struct panels_print_form_out) { .opts = &cur });
+    enum map_unit_system old_units = f->units;
+    struct ui_input *inputs[] = {
+        &f->ui.cell.in,
+        &f->ui.tile.custom.w,
+        &f->ui.tile.custom.h,
+        &f->ui.tile.margin,
+        &f->ui.tile.overlap,
+    };
+
     f->units = units;
     panels_print_form_sync_unit_ui(f);
-    if (ok) panels_print_form_load(f, &cur);
-    else panels_print_form_sync_chips(f);
+
+    for (size_t i = 0; i < array_len(inputs); ++i) {
+        struct str s = str_trim(ui_input_str(inputs[i]));
+        double inches = 0.0;
+        if (!s.len || !panels_print_form_read_len(inputs[i], old_units, &inches))
+            continue;
+        panels_print_form_write_len(inputs[i], inches, units);
+    }
+    panels_print_form_sync_chips(f);
 }
 
 void panels_print_form_load(

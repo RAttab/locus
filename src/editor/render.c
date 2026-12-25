@@ -84,18 +84,9 @@ static void editor_draw_pill(
 static void editor_render_bg_missing_tile(
         render_layer layer, struct rect dst, struct rgba tint)
 {
-    struct rgba fill = editor_st.missing.fill;
-    fill.a = editor_scale_alpha(fill.a, tint.a);
-    struct rgba stroke = editor_st.missing.outline.color;
-    stroke.a = editor_scale_alpha(stroke.a, tint.a);
+    editor_render_missing_rect(layer, dst, 0.0f, 0.0f, tint.a);
     struct rgba hatch = editor_st.missing.hatch.color;
     hatch.a = editor_scale_alpha(hatch.a, tint.a);
-
-    render_rect(layer, dst, (struct render_rect_opts) {
-        .fill = fill,
-        .stroke = stroke,
-        .stroke_width = editor_st.missing.outline.width,
-    });
     struct render_line_opts lopts = {
         .a_fg = hatch,
         .width = editor_st.missing.hatch.width,

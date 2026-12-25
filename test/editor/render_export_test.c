@@ -37,6 +37,7 @@ static void t_editor_render_export_tile_and_thumb(void)
         .size = make_dim(800, 600),
         .no_msaa = true,
     });
+    chrome_set_tile_renderer(editor_render_level_tile, nullptr);
     test_stderr_clear();
 
     struct map *m = session_map();
@@ -181,11 +182,11 @@ static void t_editor_render_export_tile_and_thumb(void)
     expect_near(session_cam_center().y, cam_before.y, 1e-9);
     expect_near(session_zoom(), zoom_before, 1e-9);
 
-    // 7. editor_render_map_thumb encodes valid WebP at aspect-preserving size (384x288).
+    // 7. chrome_render_map_thumb encodes valid WebP at aspect-preserving size (384x288).
     locus_cleanup(arr_cleanup) u8_arr webp = {0};
     session_set_grid(true);
     session_set_lighting(true);
-    require(editor_render_map_thumb(m, io_locus_thumb_px, &webp));
+    require(chrome_render_map_thumb(io_locus_thumb_px, &webp));
     expect_gt(webp.len, 0U);
     expect_eq(image_detect_mem(webp.v, webp.len), image_format_webp);
 
@@ -194,6 +195,124 @@ static void t_editor_render_export_tile_and_thumb(void)
     expect_eq(decoded.w, 384U);
     expect_eq(decoded.h, 288U);
     expect_eq(glad_glGetError(), editor_gl_no_error);
+
+    editor_test_check_stderr(test_loc_here());
+    editor_test_headless_end();
+}
+
+static void t_editor_render_export_regressions(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_ed_expreg_XXXXXX");
+    require(tmp.ok);
+
+    char root[PATH_MAX] = {0}, cfg[PATH_MAX] = {0}, cache[PATH_MAX] = {0};
+    char dir_obj[PATH_MAX] = {0}, red_png[PATH_MAX] = {0};
+    test_join_path(root, sizeof(root), tmp.path, "root");
+    test_join_path(cfg, sizeof(cfg), tmp.path, "assets.cfg");
+    test_join_path(cache, sizeof(cache), tmp.path, "cache");
+    test_join_path(dir_obj, sizeof(dir_obj), root, "objects/props");
+    test_join_path(red_png, sizeof(red_png), dir_obj, "red_crate.png");
+    require(dir_create_all(make_str_cstr(dir_obj)));
+
+    locus_cleanup(image_free) struct image red_img = image_new(32, 32);
+    for (size_t i = 0; i < 32U * 32U; ++i) red_img.px[i] = make_rgba(240, 30, 30, 255);
+    locus_cleanup(image_buf_free) struct image_buf png_buf = image_encode(
+            &red_img, (struct image_opts) { .format = image_format_png, .lossless = true });
+    require(png_buf.data);
+    test_write_file(test_loc_here(), red_png, png_buf.data, png_buf.len);
+
+    editor_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(400, 400),
+        .no_msaa = true,
+    });
+    chrome_set_tile_renderer(editor_render_level_tile, nullptr);
+    test_stderr_clear();
+
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = make_str_cstr(cfg),
+        .cache_dir = make_str_cstr(cache),
+        .default_root = make_str_cstr(root),
+    });
+    require_not_null(db);
+    require(assets_db_scan_sync(db));
+    session_set_assets_db(db);
+
+    asset_id red_id = assets_uri_id(str_lit("fs:default/objects/props/red_crate.png"));
+    (void) assets_db_tex_get(db, red_id);
+    chrome_drain_assets();
+
+    struct map *m = session_map();
+    require_not_null(m);
+    require(session_resize_map(0, 0, 4 - m->grid.w, 4 - m->grid.h));
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+    map_id layer = lvl->active_layer;
+
+    // 1. Anisotropic 100x200 tile over 4x4 world cells: floor in [0..4]x[2..4], green object at (2, 3).
+    require(expect_ne(export_test_add_rect_floor(
+            lvl->id, layer, make_pt(0.0, 2.0), make_pt(4.0, 4.0),
+            make_rgba(40, 200, 60, 255)), map_id_nil));
+
+    struct map_object obj = map_object_default();
+    obj.pos = make_pt(2.0, 3.0);
+    obj.tint = make_rgba(40, 90, 245, 255);
+    obj.scale = 1.0;
+    map_id obj_id = session_add_object(layer, &obj);
+    map_object_free(&obj);
+    require(expect_ne(obj_id, map_id_nil));
+
+    // 2. Active live pick-draft (red_crate) must NOT leak into offscreen export tile or thumb.
+    require(session_pick_begin_entities(&obj_id, 1, asset_kind_object));
+    require(session_pick_preview_asset(red_id));
+
+    struct bbox bounds = map_grid_bounds(&m->grid);
+    locus_cleanup(image_free) struct image aniso = {0};
+    require(editor_render_level_tile(
+            nullptr, m, lvl->id, bounds, make_dim(100, 200),
+            false, false, false, &aniso));
+
+    // At 100x200 over 4x4: (2, 3) maps to (50, 150) — blue untextured object, NOT red draft, NOT in top half!
+    struct rgba px_obj = *image_at(&aniso, 50, 150);
+    expect_gt(px_obj.b, 180);
+    expect_lt(px_obj.r, 90);
+    struct rgba px_top = *image_at(&aniso, 50, 75);
+    expect_lt(px_top.b, 90);
+    expect_lt(px_top.r, 90);
+    struct rgba px_floor = *image_at(&aniso, 15, 150);
+    expect_gt(px_floor.g, 150);
+    session_pick_cancel();
+
+    // 3. Missing-asset object must NOT stamp a shadow caster into editor_ent_heights_only.
+    struct map_light_env env = map_light_env_default();
+    env.sun.enabled = true;
+    env.sun.intensity = 1.5f;
+    env.sun.azimuth = 0.0f;
+    env.sun.elevation = 0.4f;
+    env.ambient.out.enabled = true;
+    env.ambient.out.intensity = 0.1f;
+    expect(session_set_level_lighting(lvl->id, &env, str_lit("Day"), 0));
+
+    locus_cleanup(image_free) struct image lit_base = {0};
+    require(editor_render_level_tile(
+            nullptr, m, lvl->id, bounds, make_dim(128, 128),
+            false, true, false, &lit_base));
+
+    struct map_object miss = map_object_default();
+    miss.pos = make_pt(1.0, 3.0);
+    miss.scale = 1.0;
+    map_asset_ref_set(&miss.asset, str_lit("fs:default/objects/props/missing_obj.png"), 256, 256);
+    map_id miss_id = session_add_object(layer, &miss);
+    map_object_free(&miss);
+    require(expect_ne(miss_id, map_id_nil));
+
+    locus_cleanup(image_free) struct image lit_miss = {0};
+    require(editor_render_level_tile(
+            nullptr, m, lvl->id, bounds, make_dim(128, 128),
+            false, true, false, &lit_miss));
+
+    // Sample outside missing object's [0.5..1.5]x[2.5..3.5] bounds in shadow direction (+X: x in [56..96], y in [84..108]).
+    expect(!editor_rects_differ(&lit_base, &lit_miss, make_rect(56, 84, 32, 24)));
 
     editor_test_check_stderr(test_loc_here());
     editor_test_headless_end();

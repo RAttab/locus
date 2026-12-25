@@ -215,6 +215,54 @@ static void t_file_dialog_save_overwrite_confirm(void)
     ui_test_end();
 }
 
+static void t_file_dialog_save_default_ext(void)
+{
+    ui_test_begin();
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_fd_defext_XXXXXX");
+    require(tmp.ok);
+    file_dialog_setup_tree(test_loc_here(), tmp.path);
+    locus_cleanup(strbuf_free) struct strbuf exp = {0};
+
+    struct ui_file_dialog *fd = ui_file_dialog_alloc(
+            .mode = ui_file_save,
+            .dir = tmp.path,
+            .default_ext = ".locus");
+    require_not_null(fd);
+
+    // Existing alpha.locus + user enters "alpha" without extension -> prompts overwrite!
+    ui_file_dialog_open(fd, tmp.path, "alpha");
+    ui_overlay_render();
+    render_clear();
+    ui_test_overlay_click(ui_file_dialog_elem(fd, str_lit("ok")));
+    expect_eq(ui_file_dialog_event(fd), ui_dialog_none);
+    expect(ui_file_dialog_is_open(fd));
+    expect(fd->overwrite.awaiting);
+    expect_str_eq(strbuf_cstr(&fd->overwrite.msg), "Overwrite existing file \"alpha.locus\"?");
+
+    ui_test_overlay_click(ui_dialog_btn_rect(fd->overwrite.dlg, ui_dialog_ok));
+    expect(!ui_file_dialog_is_open(fd));
+    expect_eq(ui_file_dialog_event(fd), ui_dialog_ok);
+    expect(str_eq(
+            ui_file_dialog_path(fd),
+            make_str_cstr(file_dialog_join(&exp, tmp.path, "alpha.locus"))));
+
+    // Non-existent "fresh_no_ext" -> completes with ".locus" appended without overwrite prompt.
+    ui_file_dialog_open(fd, tmp.path, "fresh_no_ext");
+    ui_overlay_render();
+    render_clear();
+    ui_test_overlay_click(ui_file_dialog_elem(fd, str_lit("ok")));
+    expect(!fd->overwrite.awaiting);
+    expect(!ui_file_dialog_is_open(fd));
+    expect_eq(ui_file_dialog_event(fd), ui_dialog_ok);
+    expect(str_eq(
+            ui_file_dialog_path(fd),
+            make_str_cstr(file_dialog_join(&exp, tmp.path, "fresh_no_ext.locus"))));
+
+    ui_file_dialog_free(fd);
+    ui_test_end();
+}
+
 static void t_file_dialog_folder_and_nav(void)
 {
     ui_test_begin();
@@ -589,7 +637,6 @@ static void t_file_dialog_column_sorting(void)
     ui_file_dialog_free(fd);
     ui_test_end();
 }
-
 
 // -----------------------------------------------------------------------------
 // fuzz
@@ -1336,6 +1383,7 @@ static void t_file_dialog_preview_headless_gl(void)
 static const struct test_case file_dialog_tests[] = {
     test_case(file_dialog_open_sort_filter_and_select),
     test_case(file_dialog_save_overwrite_confirm),
+    test_case(file_dialog_save_default_ext),
     test_case(file_dialog_folder_and_nav),
     test_case(file_dialog_mkdir_and_cancel),
     test_case(file_dialog_splitter_and_hidden_files),

@@ -50,7 +50,7 @@ void editor_render_object_one(
 
     struct map_asset_ref pick_ref = {0};
     const struct map_asset_ref *eff_ref = nullptr;
-    editor_resolve_entity_asset(obj->id, &obj->asset, &pick_ref, &eff_ref);
+    editor_resolve_entity_asset(rc, obj->id, &obj->asset, &pick_ref, &eff_ref);
 
     struct assets_tex tex = editor_ent_tex(eff_ref);
     struct map_object eff = *obj;
@@ -83,20 +83,14 @@ void editor_render_object_one(
             });
         }
         else if (editor_asset_is_missing(eff_ref)) {
-            double ow = map_object_width(&eff);
-            double oh = map_object_height(&eff);
-            struct rgba fill = editor_st.missing.fill;
-            struct rgba stroke = editor_st.missing.outline.color;
-            fill.a = editor_scale_alpha(fill.a, eff.tint.a);
-            stroke.a = editor_scale_alpha(stroke.a, eff.tint.a);
-            render_rect(rc->layers.base, dst, (struct render_rect_opts) {
-                .fill = fill,
-                .stroke = stroke,
-                .stroke_width = editor_st.missing.outline.width,
-                .angle = (float) eff.angle,
-            });
-            editor_render_missing_cross(
-                    rc, rc->layers.base, eff.pos, ow, oh, eff.angle, eff.tint.a);
+            if (rc->pass != editor_ent_heights_only) {
+                double ow = map_object_width(&eff);
+                double oh = map_object_height(&eff);
+                editor_render_missing_rect(
+                        rc->layers.base, dst, (float) eff.angle, 0.0f, eff.tint.a);
+                editor_render_missing_cross(
+                        rc, rc->layers.base, eff.pos, ow, oh, eff.angle, eff.tint.a);
+            }
         }
         else {
             struct rgba col = rgba_eq(eff.tint, rgba_white())
@@ -560,6 +554,7 @@ struct image editor_render_bundle_thumb(const struct map_bundle *bundle, uint32_
     {
         render_layer bl = render_layer_push(4);
         struct editor_render_ctx rc = {
+            .area = make_rect(0, 0, (unit) size_px, (unit) size_px),
             .world_proj = proj,
             .ppc = ppc,
             .tol = editor_curve_tol(ppc),

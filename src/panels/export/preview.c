@@ -69,9 +69,9 @@ static void panels_export_render_sheet_tile(
         render_layer l_bg, render_layer l_fg,
         struct rect sheet_r, const struct io_print_sheet *sh)
 {
-    // White sheet surface with crisp border
+    // Dark drafting-table sheet margin with crisp border
     render_rect(l_bg, sheet_r, (struct render_rect_opts) {
-        .fill = ui_st.fg.strong,
+        .fill = ui_st.bg.header,
         .stroke = ui_st.border.strong,
         .stroke_width = 1.0f,
     });
@@ -90,19 +90,13 @@ static void panels_export_render_sheet_tile(
         });
     }
 
-    // Thin dark trim box + inner map frame outline
+    // Trimmed map area with subtle elevation & crisp accent border
     if (!rect_is_nil(trim_r)) {
         render_rect(l_bg + 2, trim_r, (struct render_rect_opts) {
             .fill = ui_st.bg.ctrl.base,
-            .stroke = ui_st.fg.inverse,
+            .stroke = ui_st.accent.border,
             .stroke_width = 1.0f,
         });
-        if (trim_r.w >= 6 && trim_r.h >= 6) {
-            render_rect(l_fg, ui_rect_inset(trim_r, make_dim(1, 1)), (struct render_rect_opts) {
-                .stroke = ui_st.accent.border,
-                .stroke_width = 1.0f,
-            });
-        }
 
         char lbl[16];
         snprintf(lbl, sizeof(lbl), "R%uC%u", sh->row, sh->col);

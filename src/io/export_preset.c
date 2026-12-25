@@ -12,7 +12,7 @@ static const struct io_export_preset io_export_presets[] = {
     {
         .id = io_export_preset_ansi_d_300,
         .key = str_lit("ansi-d-300"),
-        .label = str_lit("ANSI D (24x36\" @ 300 PPI)"),
+        .label = str_lit("ANSI D (24\xc3\x97" "36\" @ 300 PPI)"),
         .opts = {
             .format = image_format_png,
             .quality = io_print_def_quality,

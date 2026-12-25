@@ -125,11 +125,29 @@ static struct assets_tex editor_ent_tex(const struct map_asset_ref *ref)
     return aid ? assets_db_tex_get(db, aid) : (struct assets_tex) {0};
 }
 
+void editor_render_missing_rect(
+        render_layer layer, struct rect dst,
+        float angle, float radius, uint8_t alpha_mul)
+{
+    struct rgba fill = editor_st.missing.fill;
+    struct rgba stroke = editor_st.missing.outline.color;
+    fill.a = editor_scale_alpha(fill.a, alpha_mul);
+    stroke.a = editor_scale_alpha(stroke.a, alpha_mul);
+    render_rect(layer, dst, (struct render_rect_opts) {
+        .fill = fill,
+        .stroke = stroke,
+        .stroke_width = editor_st.missing.outline.width,
+        .radius = radius,
+        .angle = angle,
+    });
+}
+
 static void editor_render_missing_cross(
         const struct editor_render_ctx *rc, render_layer layer,
         struct pt center_w, double w_world, double h_world,
         double angle, uint8_t alpha_mul)
 {
+    if (!rc || rc->pass == editor_ent_heights_only) return;
     if (!pt_finite(center_w) || !f64_is_pos(w_world) || !f64_is_pos(h_world))
         return;
     double hw = 0.5 * w_world, hh = 0.5 * h_world;
@@ -165,7 +183,8 @@ static void editor_render_missing_flat_outline(
         const struct editor_render_ctx *rc, render_layer layer,
         const struct map_curve_flat *flat, uint8_t alpha_mul)
 {
-    if (!rc || !flat || flat->pts.len < 2) return;
+    if (!rc || rc->pass == editor_ent_heights_only || !flat || flat->pts.len < 2)
+        return;
     struct rgba col = editor_st.missing.outline.color;
     col.a = editor_scale_alpha(col.a, alpha_mul);
     struct render_line_opts lopts = {
@@ -196,12 +215,29 @@ unit editor_clamp_screen_px(double v)
     return (unit) llround(locus_bound(v, -1e8, 1e8));
 }
 
+static void editor_ctx_scale(
+        const struct editor_render_ctx *rc, double *out_sx, double *out_sy)
+{
+    if (rc && rc->use_proj_px && rc->area.w > 0 && rc->area.h > 0 &&
+        f64_is_pos(rc->world_proj.w) && f64_is_pos(rc->world_proj.h))
+    {
+        *out_sx = (double) rc->area.w / rc->world_proj.w;
+        *out_sy = (double) rc->area.h / rc->world_proj.h;
+        return;
+    }
+    double ppc = rc ? rc->ppc : editor_px_per_cell();
+    *out_sx = ppc;
+    *out_sy = ppc;
+}
+
 struct pt editor_ctx_world_to_screen_pt(const struct editor_render_ctx *rc, struct pt world)
 {
     if (rc && rc->use_proj_px) {
+        double sx = 0.0, sy = 0.0;
+        editor_ctx_scale(rc, &sx, &sy);
         return make_pt(
-                (world.x - rc->world_proj.x) * rc->ppc,
-                (world.y - rc->world_proj.y) * rc->ppc);
+                (double) rc->area.x + (world.x - rc->world_proj.x) * sx,
+                (double) rc->area.y + (world.y - rc->world_proj.y) * sy);
     }
     return session_world_to_screen_pt(world);
 }
@@ -216,12 +252,13 @@ struct pos editor_ctx_world_to_screen(const struct editor_render_ctx *rc, struct
 struct rect editor_ctx_quad_rect(
         const struct editor_render_ctx *rc, struct pt center_w, double w_world, double h_world)
 {
-    double ppc = rc ? rc->ppc : editor_px_per_cell();
-    if (!pt_finite(center_w) || !f64_is_pos(ppc)) return rect_nil();
+    double sx = 0.0, sy = 0.0;
+    editor_ctx_scale(rc, &sx, &sy);
+    if (!pt_finite(center_w) || !f64_is_pos(sx) || !f64_is_pos(sy)) return rect_nil();
     struct pt c = editor_ctx_world_to_screen_pt(rc, center_w);
     if (!pt_finite(c)) return rect_nil();
-    double w_px = fmax(w_world * ppc, 1.0);
-    double h_px = fmax(h_world * ppc, 1.0);
+    double w_px = fmax(w_world * sx, 1.0);
+    double h_px = fmax(h_world * sy, 1.0);
     return make_rect(
             editor_clamp_screen_px(c.x - 0.5 * w_px),
             editor_clamp_screen_px(c.y - 0.5 * h_px),
@@ -242,10 +279,10 @@ static struct rect editor_cap_rect(
 }
 
 static void editor_resolve_entity_asset(
-        map_id id, const struct map_asset_ref *orig,
+        const struct editor_render_ctx *rc, map_id id, const struct map_asset_ref *orig,
         struct map_asset_ref *scratch, const struct map_asset_ref **out)
 {
-    if (id && session_pick_entity_asset(id, scratch))
+    if (id && (!rc || !rc->use_proj_px) && session_pick_entity_asset(id, scratch))
         *out = scratch;
     else
         *out = orig;
@@ -289,13 +326,13 @@ static const struct map_portal *const *editor_resolve_anchored_pick_portals(
 }
 
 static struct editor_mesh_entry *editor_ensure_entity_entry(
-        struct editor *ed, const struct map *m, map_id id, double tol)
+        struct editor *ed, const struct map *m, map_id id, double tol, bool allow_pick)
 {
     if (!ed || !m || !id) return nullptr;
     enum map_kind kind = map_id_kind(id);
     if (kind != map_kind_path && kind != map_kind_wall) return nullptr;
 
-    uint64_t pgen = session_pick_gen();
+    uint64_t pgen = allow_pick ? session_pick_gen() : 0;
     bool fresh = false;
     struct editor_mesh_entry *e = editor_mesh_cache_slot(&ed->cache, id, tol, pgen, &fresh);
     if (fresh) return e->valid ? e : nullptr;
@@ -304,8 +341,9 @@ static struct editor_mesh_entry *editor_ensure_entity_entry(
         const struct map_path *path = map_path_get_c(m, id);
         if (!path) { e->valid = false; return nullptr; }
         struct map_asset_ref pick_ref = {0};
-        const struct map_asset_ref *eff_ref = nullptr;
-        editor_resolve_entity_asset(path->id, &path->style.asset, &pick_ref, &eff_ref);
+        const struct map_asset_ref *eff_ref = &path->style.asset;
+        if (allow_pick)
+            editor_resolve_entity_asset(nullptr, path->id, &path->style.asset, &pick_ref, &eff_ref);
         struct map_path eff = *path;
         eff.style.asset = *eff_ref;
         e->valid = map_path_build_mesh(&eff, tol, &e->mesh, &e->flat);
@@ -315,15 +353,17 @@ static struct editor_mesh_entry *editor_ensure_entity_entry(
         const struct map_wall *wall = map_wall_get_c(m, id);
         if (!wall) { e->valid = false; return nullptr; }
         struct map_asset_ref pick_ref = {0};
-        const struct map_asset_ref *eff_ref = nullptr;
-        editor_resolve_entity_asset(wall->id, &wall->style.asset, &pick_ref, &eff_ref);
+        const struct map_asset_ref *eff_ref = &wall->style.asset;
+        if (allow_pick)
+            editor_resolve_entity_asset(nullptr, wall->id, &wall->style.asset, &pick_ref, &eff_ref);
 
         locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
         map_wall_portals_collect(m, wall->id, &anchored);
 
         locus_cleanup(editor_pick_portals_free) struct editor_pick_portals pp = {0};
-        const struct map_portal *const *cut_ptls =
-                editor_resolve_anchored_pick_portals(&anchored, &pp);
+        const struct map_portal *const *cut_ptls = allow_pick
+            ? editor_resolve_anchored_pick_portals(&anchored, &pp)
+            : anchored.v;
 
         struct map_wall eff = *wall;
         eff.style.asset = *eff_ref;
@@ -344,7 +384,7 @@ const struct map_curve_flat *editor_entity_flat(map_id id)
     const struct map *m = session_map();
     if (!editor_active || !m || !id) return nullptr;
     double tol = editor_curve_tol(editor_px_per_cell());
-    struct editor_mesh_entry *e = editor_ensure_entity_entry(editor_active, m, id, tol);
+    struct editor_mesh_entry *e = editor_ensure_entity_entry(editor_active, m, id, tol, true);
     return e ? &e->flat : nullptr;
 }
 
@@ -441,6 +481,7 @@ static void editor_render_mesh(
         struct rgba col = tint;
         if (tex.tex == 0) {
             if (missing) {
+                if (ctx->pass == editor_ent_heights_only) return;
                 col = editor_st.missing.fill;
                 col.a = editor_scale_alpha(col.a, tint.a);
             }
@@ -482,7 +523,7 @@ static void editor_render_portal_one(
 {
     struct map_asset_ref pick_ref = {0};
     const struct map_asset_ref *eff_ref = nullptr;
-    editor_resolve_entity_asset(ptl->id, &ptl->asset, &pick_ref, &eff_ref);
+    editor_resolve_entity_asset(ctx, ptl->id, &ptl->asset, &pick_ref, &eff_ref);
 
     struct assets_tex tex = editor_ent_tex(eff_ref);
     struct map_portal eff = *ptl;
@@ -509,20 +550,13 @@ static void editor_render_portal_one(
             });
         }
         else if (editor_asset_is_missing(eff_ref)) {
-            struct rgba fill = editor_st.missing.fill;
-            struct rgba stroke = editor_st.missing.outline.color;
-            fill.a = editor_scale_alpha(fill.a, alpha_mul);
-            stroke.a = editor_scale_alpha(stroke.a, alpha_mul);
-            render_rect(ctx->layers.base, dst, (struct render_rect_opts) {
-                .fill = fill,
-                .stroke = stroke,
-                .stroke_width = editor_st.missing.outline.width,
-                .radius = ps->radius,
-                .angle = (float) pose.angle,
-            });
-            editor_render_missing_cross(
-                    ctx, ctx->layers.base, pose.center, pose.width, pose.thickness,
-                    pose.angle, alpha_mul);
+            if (ctx->pass != editor_ent_heights_only) {
+                editor_render_missing_rect(
+                        ctx->layers.base, dst, (float) pose.angle, ps->radius, alpha_mul);
+                editor_render_missing_cross(
+                        ctx, ctx->layers.base, pose.center, pose.width, pose.thickness,
+                        pose.angle, alpha_mul);
+            }
         }
         else {
             struct rgba fill = editor_st.untex.portal;
@@ -592,12 +626,13 @@ static void editor_render_portal_one(
 static void editor_render_path_item(
         const struct editor_render_ctx *ctx, const struct map_path *path, bool hi_entity)
 {
-    struct editor_mesh_entry *e = editor_ensure_entity_entry(ctx->ed, ctx->m, path->id, ctx->tol);
+    struct editor_mesh_entry *e = editor_ensure_entity_entry(
+            ctx->ed, ctx->m, path->id, ctx->tol, !ctx->use_proj_px);
     if (!e || !e->mesh.elems.len) return;
 
     struct map_asset_ref pick_ref = {0};
     const struct map_asset_ref *eff_ref = nullptr;
-    editor_resolve_entity_asset(path->id, &path->style.asset, &pick_ref, &eff_ref);
+    editor_resolve_entity_asset(ctx, path->id, &path->style.asset, &pick_ref, &eff_ref);
 
     struct map_path eff = *path;
     eff.style.asset = *eff_ref;
@@ -657,17 +692,9 @@ static void editor_render_wall_caps(
                     .flip_y = cap_flip_y,
                 });
             }
-            else {
-                struct rgba fill = editor_st.missing.fill;
-                struct rgba stroke = editor_st.missing.outline.color;
-                fill.a = editor_scale_alpha(fill.a, wall->style.tint.a);
-                stroke.a = editor_scale_alpha(stroke.a, wall->style.tint.a);
-                render_rect(ctx->layers.base, dst, (struct render_rect_opts) {
-                    .fill = fill,
-                    .stroke = stroke,
-                    .stroke_width = editor_st.missing.outline.width,
-                    .angle = (float) caps->v[i].angle,
-                });
+            else if (ctx->pass != editor_ent_heights_only) {
+                editor_render_missing_rect(
+                        ctx->layers.base, dst, (float) caps->v[i].angle, 0.0f, wall->style.tint.a);
             }
         }
         if (hcol.a > 0 && cap_tex.tex != 0) {
@@ -688,7 +715,7 @@ static void editor_render_wall_item(
     struct map_asset_ref pick_ref = {0};
     struct map_asset_ref pick_cap = {0};
     const struct map_asset_ref *eff_ref = nullptr;
-    editor_resolve_entity_asset(wall->id, &wall->style.asset, &pick_ref, &eff_ref);
+    editor_resolve_entity_asset(ctx, wall->id, &wall->style.asset, &pick_ref, &eff_ref);
 
     const struct map_asset_ref *eff_cap = &wall->style.end_cap.asset;
     if (eff_ref == &pick_ref && pick_ref.asset_id != wall->style.asset.asset_id) {
@@ -702,7 +729,8 @@ static void editor_render_wall_item(
     struct map_wall eff = *wall;
     eff.style.asset = *eff_ref;
 
-    struct editor_mesh_entry *e = editor_ensure_entity_entry(ctx->ed, ctx->m, wall->id, ctx->tol);
+    struct editor_mesh_entry *e = editor_ensure_entity_entry(
+            ctx->ed, ctx->m, wall->id, ctx->tol, !ctx->use_proj_px);
 
     double pad = map_wall_thickness(&eff) * locus_max(wall->style.miter_limit, 1.0) + 1.0;
     bool vis = !e || bbox_empty(ctx->vis.world) ||
@@ -710,7 +738,7 @@ static void editor_render_wall_item(
 
     // When Portal tool previews a wall-cutting portal on this host, split the
     // wall in-place so lighting, layer Z-order, and existing portals stay intact.
-    const struct map_portal *prev = ctx->ed->preview_portal;
+    const struct map_portal *prev = !ctx->use_proj_px ? ctx->ed->preview_portal : nullptr;
     bool preview_cut = prev && prev->cut.enabled && prev->host.id == wall->id;
     bool hi_wall = e && vis && ctx->draw_overlays &&
         editor_render_hi_entity(ctx, layer_id, wall->id);

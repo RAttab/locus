@@ -8,6 +8,8 @@
 // helpers
 // -----------------------------------------------------------------------------
 
+static bool chrome_file_open_path_ex(struct str path, bool clear_autosave);
+
 static struct str chrome_session_tool_str(enum session_tool tool)
 {
     switch (tool)
@@ -262,16 +264,9 @@ static bool chrome_session_read_form(struct reader *in, struct chrome_session_cf
     return reader_ok(in) && reader_close(in);
 }
 
-bool chrome_session_cfg_load_mem(
-        struct chrome_session_cfg *out, struct str name, struct str src)
+static bool chrome_session_cfg_load_reader(
+        struct reader *in, struct chrome_session_cfg *out)
 {
-    assert(out);
-    chrome_session_cfg_free(out);
-    if (!src.len) return true;
-
-    locus_cleanup(config_close) struct config cfg = {0};
-    locus_cleanup(strbuf_free) struct strbuf nbuf = strbuf_from(name);
-    struct reader *in = config_read_mem(&cfg, strbuf_cstr(&nbuf), src.str, src.len);
     if (!in) return false;
 
     locus_cleanup(chrome_session_cfg_free) struct chrome_session_cfg parsed = {0};
@@ -291,6 +286,19 @@ bool chrome_session_cfg_load_mem(
     return true;
 }
 
+bool chrome_session_cfg_load_mem(
+        struct chrome_session_cfg *out, struct str name, struct str src)
+{
+    assert(out);
+    chrome_session_cfg_free(out);
+    if (!src.len) return true;
+
+    locus_cleanup(config_close) struct config cfg = {0};
+    locus_cleanup(strbuf_free) struct strbuf nbuf = strbuf_from(name);
+    struct reader *in = config_read_mem(&cfg, strbuf_cstr(&nbuf), src.str, src.len);
+    return chrome_session_cfg_load_reader(in, out);
+}
+
 bool chrome_session_cfg_load(struct chrome_session_cfg *out, struct str path)
 {
     assert(out);
@@ -306,23 +314,7 @@ bool chrome_session_cfg_load(struct chrome_session_cfg *out, struct str path)
     locus_cleanup(strbuf_free) struct strbuf cpath = strbuf_from(path);
     locus_cleanup(config_close) struct config cfg = {0};
     struct reader *in = config_read(&cfg, strbuf_cstr(&cpath));
-    if (!in) return false;
-
-    locus_cleanup(chrome_session_cfg_free) struct chrome_session_cfg parsed = {0};
-    struct str form = {0};
-    while (reader_next_form(in, &form)) {
-        if (str_eq(form, str_lit("session"))) {
-            if (!chrome_session_read_form(in, &parsed)) return false;
-        }
-        else if (!reader_skip_rest(in) || !reader_close(in)) {
-            return false;
-        }
-    }
-    if (!reader_ok(in)) return false;
-
-    *out = parsed;
-    parsed = (struct chrome_session_cfg) {0};
-    return true;
+    return chrome_session_cfg_load_reader(in, out);
 }
 
 static void chrome_session_write_toggles(
@@ -466,7 +458,7 @@ static void chrome_session_apply_map(const struct chrome_session_cfg *cfg)
         return;
     }
 
-    if (!chrome_file_open_path(path)) return;
+    if (!chrome_file_open_path_ex(path, false)) return;
 
     const struct map *m = session_map();
     if (m && cfg->active_level_seq) {

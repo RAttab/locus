@@ -59,6 +59,7 @@ struct panels_export
     } form;
 
     struct io_print_opts opts;
+    struct strbuf sel_preset_name;
     struct
     {
         struct io_print_plan v;
@@ -76,7 +77,7 @@ struct panels_export
     struct
     {
         ui_node print, portable, dd;
-        ui_node rec, progress, missing, go_btn;
+        ui_node rec, progress, missing;
     } node;
 
     struct
@@ -136,13 +137,7 @@ struct panels_export
         {
             struct ui_label summary, missing;
             struct ui_checkbox thumb;
-            struct ui_button go;
         } portable;
-
-        struct
-        {
-            struct ui_button go;
-        } dd;
 
         struct ui_label error;
         struct ui_button close, go;
@@ -229,10 +224,6 @@ static void panels_export_build_portable_tab(struct panels_export *ex)
                 .variant = ui_label_muted);
         ui_rule();
         ui_item(&pt->thumb);
-        ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
-            ui_item(&pt->go);
-            ui_spacer();
-        }
         ui_spacer();
     }
 }
@@ -244,11 +235,6 @@ static void panels_export_build_dd_tab(struct panels_export *ex)
         ui_header("Dungeondraft (.dungeondraft_map)");
         ui_text("Exports map grid, floor patterns, walls, portals, paths, objects, lights, and texts to a Dungeondraft Format 3 map file.",
                 .variant = ui_label_muted);
-        ui_rule();
-        ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
-            ui_item(&ex->ui.dd.go);
-            ui_spacer();
-        }
         ui_spacer();
     }
 }
@@ -268,9 +254,7 @@ static void panels_export_build_layout(struct panels_export *ex)
             ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
                 ui_item(&ex->ui.error, .w = ui_grow(1));
                 ui_item(&ex->ui.close);
-                ui_row(.handle = &ex->node.go_btn) {
-                    ui_item(&ex->ui.go);
-                }
+                ui_item(&ex->ui.go);
             }
         }
     }

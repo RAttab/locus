@@ -238,6 +238,7 @@ static void panels_showcase_init_lists_dialogs_ui(struct panels_showcase *sc)
     sc->ui.alert = ui_dialog_alloc_alert("Export Complete", "Saved battlemap at 150 DPI.");
     sc->ui.file.open = ui_file_dialog_alloc(
             .mode = ui_file_open,
+            .show_preview = true,
             .filters = panels_showcase_filters,
             .filters_len = array_len(panels_showcase_filters));
     sc->ui.file.save = ui_file_dialog_alloc(

@@ -262,6 +262,65 @@ static void t_file_ops_autosave_lifecycle(void)
     expect(rect_is_nil(chrome_file_modal_rect()));
     expect(!chrome_autosave_has_recovery());
 
+    // Failure backoff: when write fails, retry_at backs off +30s instead of retrying every frame.
+    char bad_as[PATH_MAX] = {0};
+    test_join_path(bad_as, sizeof(bad_as), dir.path, "as_blocker");
+    test_write_file(test_loc_here(), bad_as, "x", 1);
+    chrome_autosave_set_dir(make_str_cstr(bad_as));
+    expect(session_set_map_name(str_lit("Backoff Edit")));
+    chrome_autosave_tick_at(t0);
+    expect_eq(engine_test_take_wake(), t0 + 30 * sys_sec);
+    chrome_autosave_tick_at(t0 + 30 * sys_sec);
+    expect_eq(engine_test_take_wake(), t0 + 60 * sys_sec);
+    chrome_autosave_tick_at(t0 + 31 * sys_sec);
+    expect_eq(engine_test_take_wake(), t0 + 60 * sys_sec);
+
+    // Atomic meta pair: if recovery.meta write fails, orphaned recovery.locus is removed.
+    char atomic_as[PATH_MAX] = {0};
+    test_join_path(atomic_as, sizeof(atomic_as), dir.path, "as_atomic");
+    char atomic_meta[PATH_MAX] = {0};
+    test_join_path(atomic_meta, sizeof(atomic_meta), atomic_as, "recovery.meta");
+    char atomic_locus[PATH_MAX] = {0};
+    test_join_path(atomic_locus, sizeof(atomic_locus), atomic_as, "recovery.locus");
+    require(dir_create_all(make_str_cstr(atomic_meta)));
+    chrome_autosave_set_dir(make_str_cstr(atomic_as));
+    expect(!chrome_autosave_write_now());
+    expect(!file_exists(make_str_cstr(atomic_locus)));
+    (void) dir_remove(make_str_cstr(atomic_meta));
+
+    // Malformed recovery.meta frees partially parsed source before returning false.
+    expect(chrome_autosave_write_now());
+    static constexpr char bad_meta[] =
+        "(autosave (source \"/bogus/partial.locus\") (portable notabool))\n";
+    test_write_file(test_loc_here(), atomic_meta, bad_meta, sizeof(bad_meta) - 1);
+    session_reset_map(nullptr);
+    expect(chrome_autosave_recover());
+    expect(str_empty(session_file_path()));
+    chrome_autosave_clear();
+
+    // CLI map launch with existing unrecovered autosave preserves recovery & prompts recovery modal.
+    expect(session_set_map_name(str_lit("Crash Work")));
+    expect(chrome_autosave_write_now());
+    expect(chrome_autosave_has_recovery());
+
+    char cli_map[PATH_MAX] = {0};
+    test_join_path(cli_map, sizeof(cli_map), dir.path, "cli_arg.locus");
+    session_reset_map(nullptr);
+    expect(session_set_map_name(str_lit("CLI Launch Map")));
+    expect(session_save_locus(make_str_cstr(cli_map), false, nullptr, 0, nullptr));
+
+    session_reset_map(nullptr);
+    hist_mark_saved(session_hist());
+    chrome_workspace_startup(make_str_cstr(cli_map));
+    engine_step();
+    expect_str_eq(strbuf_cstr(&session_map()->name), "CLI Launch Map");
+    expect(chrome_autosave_has_recovery());
+    expect(!rect_is_nil(chrome_file_modal_rect()));
+    expect(!chrome_close_req(nullptr));
+    file_ops_click_elem(test_loc_here(), "discard");
+    expect(!chrome_autosave_has_recovery());
+    expect_str_eq(strbuf_cstr(&session_map()->name), "CLI Launch Map");
+
     chrome_test_end();
 }
 
@@ -399,6 +458,23 @@ static void t_file_ops_dirty_guard_and_save_open(void)
     expect(chrome_status_log_active());
     chrome_test_check_stderr(test_loc_here(), true);
 
+    // Guard chrome_file_can_close_now() when save_dlg is open for non-quit pending action.
+    session_reset_map(nullptr);
+    expect(session_set_map_name(str_lit("Save Guard Map")));
+    expect(session_dirty());
+    chrome_file_request_new();
+    engine_step();
+    file_ops_click_elem(test_loc_here(), "ok");
+    engine_step();
+    expect(!rect_is_nil(chrome_file_elem(str_lit("file_dialog"))));
+    expect(!chrome_close_req(nullptr));
+    engine_step();
+    expect(!rect_is_nil(chrome_file_elem(str_lit("file_dialog"))));
+    expect(rect_is_nil(chrome_file_elem(str_lit("ok"))));
+    expect(!engine_should_quit());
+    file_ops_click_elem(test_loc_here(), "file_dialog.cancel");
+    expect(rect_is_nil(chrome_file_elem(str_lit("file_dialog"))));
+
     chrome_ws_test_headless_end();
 }
 
@@ -465,6 +541,23 @@ static void t_file_ops_preview_probe(void)
     test_join_path(png_path, sizeof(png_path), dir.path, "tile.png");
     expect(!chrome_file_preview_load(nullptr, make_str_cstr(png_path), &prev));
     ui_file_preview_free(&prev);
+
+    // Guard chrome_file_can_close_now() when save_dlg is open for non-quit pending action.
+    session_reset_map(nullptr);
+    expect(session_set_map_name(str_lit("Save Guard Map")));
+    expect(session_dirty());
+    chrome_file_request_new();
+    engine_step();
+    file_ops_click_elem(test_loc_here(), "ok");
+    engine_step();
+    expect(!rect_is_nil(chrome_file_elem(str_lit("file_dialog"))));
+    expect(!chrome_close_req(nullptr));
+    engine_step();
+    expect(!rect_is_nil(chrome_file_elem(str_lit("file_dialog"))));
+    expect(rect_is_nil(chrome_file_elem(str_lit("ok"))));
+    expect(!engine_should_quit());
+    file_ops_click_elem(test_loc_here(), "file_dialog.cancel");
+    expect(rect_is_nil(chrome_file_elem(str_lit("file_dialog"))));
 
     chrome_ws_test_headless_end();
 }

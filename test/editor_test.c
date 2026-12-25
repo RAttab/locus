@@ -1111,6 +1111,7 @@ static const struct test_case editor_tests[] = {
     test_case(editor_light_headless_regressions),
     test_case(editor_light_roof_zoom_invariant),
     test_case(editor_render_export_tile_and_thumb),
+    test_case(editor_render_export_regressions),
 };
 
 int main(int argc, char **argv)

@@ -10,6 +10,7 @@
 
 constexpr sys_ts chrome_autosave_idle_delay = 30 * sys_sec;
 constexpr sys_ts chrome_autosave_max_period = 120 * sys_sec;
+constexpr sys_ts chrome_autosave_retry_delay = 30 * sys_sec;
 
 struct chrome_autosave_meta
 {
@@ -25,6 +26,7 @@ static struct
     hist_id last_saved_hist_id;
     sys_ts last_edit_ts;
     sys_ts last_save_ts;
+    sys_ts retry_at;
     struct ui_dialog *dlg;
     struct strbuf msg;
     bool awaiting;
@@ -72,16 +74,15 @@ static bool chrome_autosave_paths(struct strbuf *locus_out, struct strbuf *meta_
     return true;
 }
 
-static bool chrome_autosave_read_meta(struct str path, struct chrome_autosave_meta *out)
+static void chrome_autosave_remove_files(struct str locus_path, struct str meta_path)
 {
-    chrome_autosave_meta_free(out);
-    if (!file_exists(path)) return false;
+    if (file_exists(locus_path)) (void) file_remove(locus_path);
+    if (file_exists(meta_path))  (void) file_remove(meta_path);
+}
 
-    locus_cleanup(strbuf_free) struct strbuf cpath = strbuf_from(path);
-    locus_cleanup(config_close) struct config cfg = {0};
-    struct reader *in = config_read(&cfg, strbuf_cstr(&cpath));
-    if (!in) return false;
-
+static bool chrome_autosave_read_meta_inner(
+        struct reader *in, struct chrome_autosave_meta *out)
+{
     struct str form = {0};
     if (!reader_next_form(in, &form) || !str_eq(form, str_lit("autosave")))
         return false;
@@ -102,6 +103,21 @@ static bool chrome_autosave_read_meta(struct str path, struct chrome_autosave_me
         }
     }
     return reader_ok(in) && reader_close(in);
+}
+
+static bool chrome_autosave_read_meta(struct str path, struct chrome_autosave_meta *out)
+{
+    chrome_autosave_meta_free(out);
+    if (!file_exists(path)) return false;
+
+    locus_cleanup(strbuf_free) struct strbuf cpath = strbuf_from(path);
+    locus_cleanup(config_close) struct config cfg = {0};
+    struct reader *in = config_read(&cfg, strbuf_cstr(&cpath));
+    if (!in || !chrome_autosave_read_meta_inner(in, out)) {
+        chrome_autosave_meta_free(out);
+        return false;
+    }
+    return true;
 }
 
 static bool chrome_autosave_write_meta(struct str path)
@@ -147,6 +163,7 @@ static void chrome_autosave_sync_baseline(void)
     chrome_as.last_saved_hist_id = chrome_as.last_hist_id;
     chrome_as.last_edit_ts = 0;
     chrome_as.last_save_ts = 0;
+    chrome_as.retry_at = 0;
 }
 
 void chrome_autosave_set_dir(struct str dir)
@@ -156,6 +173,7 @@ void chrome_autosave_set_dir(struct str dir)
     chrome_as.last_saved_hist_id = hist_id_nil;
     chrome_as.last_edit_ts = 0;
     chrome_as.last_save_ts = 0;
+    chrome_as.retry_at = 0;
 }
 
 bool chrome_autosave_write_now(void)
@@ -175,8 +193,10 @@ bool chrome_autosave_write_now(void)
     if (!io_locus_save(strbuf_str(&locus_path), session_map(), opts, nullptr))
         return false;
 
-    if (!chrome_autosave_write_meta(strbuf_str(&meta_path)))
+    if (!chrome_autosave_write_meta(strbuf_str(&meta_path))) {
+        chrome_autosave_remove_files(strbuf_str(&locus_path), strbuf_str(&meta_path));
         return false;
+    }
 
     if (session_hist()) {
         chrome_as.last_hist_id = hist_current(session_hist());
@@ -197,6 +217,7 @@ void chrome_autosave_tick_at(sys_ts now)
         chrome_as.last_hist_id = cur_id;
         chrome_as.last_edit_ts = 0;
         chrome_as.last_save_ts = 0;
+        chrome_as.retry_at = 0;
         return;
     }
 
@@ -213,10 +234,17 @@ void chrome_autosave_tick_at(sys_ts now)
     sys_ts idle_due = u64_saturate_add(chrome_as.last_edit_ts, chrome_autosave_idle_delay);
     sys_ts cap_due  = u64_saturate_add(chrome_as.last_save_ts, chrome_autosave_max_period);
     sys_ts due = locus_min(idle_due, cap_due);
+    if (chrome_as.retry_at > due) due = chrome_as.retry_at;
 
     if (now >= due) {
-        if (chrome_autosave_write_now())
+        if (chrome_autosave_write_now()) {
             chrome_as.last_save_ts = now;
+            chrome_as.retry_at = 0;
+        }
+        else {
+            chrome_as.retry_at = u64_saturate_add(now, chrome_autosave_retry_delay);
+            engine_wake_at(chrome_as.retry_at);
+        }
     }
     else {
         engine_wake_at(due);
@@ -233,13 +261,13 @@ void chrome_autosave_clear(void)
     chrome_as.last_saved_hist_id = hist_id_nil;
     chrome_as.last_edit_ts = 0;
     chrome_as.last_save_ts = 0;
+    chrome_as.retry_at = 0;
 
     locus_cleanup(strbuf_free) struct strbuf locus_path = {0};
     locus_cleanup(strbuf_free) struct strbuf meta_path = {0};
     if (!chrome_autosave_paths(&locus_path, &meta_path)) return;
 
-    if (file_exists(strbuf_str(&locus_path))) (void) file_remove(strbuf_str(&locus_path));
-    if (file_exists(strbuf_str(&meta_path)))  (void) file_remove(strbuf_str(&meta_path));
+    chrome_autosave_remove_files(strbuf_str(&locus_path), strbuf_str(&meta_path));
 }
 
 bool chrome_autosave_has_recovery(void)

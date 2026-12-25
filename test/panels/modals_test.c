@@ -1163,12 +1163,12 @@ static void t_modals_export(void)
     struct ui_checkbox *tile_en = (struct ui_checkbox *) ui_layout_find_id(&ep->layout, str_lit("export_tile_en"));
     struct ui_dropdown *format = (struct ui_dropdown *) ui_layout_find_id(&ep->layout, str_lit("export_format"));
     struct ui_input *ppi = (struct ui_input *) ui_layout_find_id(&ep->layout, str_lit("export_ppi"));
-    struct ui_button *dd_go = (struct ui_button *) ui_layout_find_id(&ep->layout, str_lit("export_dd_go"));
+    struct ui_button *go = (struct ui_button *) ui_layout_find_id(&ep->layout, str_lit("export_go"));
     require_not_null(sum);
     require_not_null(tile_en);
     require_not_null(format);
     require_not_null(ppi);
-    require_not_null(dd_go);
+    require_not_null(go);
 
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("export_preview"))));
     expect(ui_checkbox_checked(tile_en));
@@ -1222,14 +1222,16 @@ static void t_modals_export(void)
     expect(chrome_status_log_active());
     test_stderr_clear();
 
-    // Switch across Portable .locus and Dungeondraft tabs.
+    // Switch across Portable .locus and Dungeondraft tabs; footer CTA stays visible and updates label.
     panels_test_click_elem(test_loc_here(), chrome_view_export, "export_tab_portable");
-    expect(!rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("export_portable_go"))));
-    expect(rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("export_go"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("export_go"))));
+    expect(!go->w.disabled);
+    expect(str_contains(ui_str_str(&go->str), str_lit("Portable")));
 
     panels_test_click_elem(test_loc_here(), chrome_view_export, "export_tab_dd");
-    expect(!rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("export_dd_go"))));
-    expect(!dd_go->w.disabled);
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("export_go"))));
+    expect(!go->w.disabled);
+    expect(str_contains(ui_str_str(&go->str), str_lit("dungeondraft_map")));
 
     // Switch back to Print / Image, scroll back to top, and jump to Preferences -> Export Presets via Manage...
     panels_test_click_elem(test_loc_here(), chrome_view_export, "export_tab_print");
@@ -1262,7 +1264,7 @@ static void t_modals_export(void)
     expect(session_dirty());
     panels_test_press_key('e', ev_mods_ctrl);
     panels_test_click_elem(test_loc_here(), chrome_view_export, "export_tab_portable");
-    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_portable_go");
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_go");
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("file_dialog"))));
 
     modals_replace_input(chrome_view_export, "file_dialog.path", tmp.path);
@@ -1326,7 +1328,7 @@ static void t_modals_export(void)
 
     // Dungeondraft .dungeondraft_map export writes valid DD Format 3 file.
     panels_test_click_elem(test_loc_here(), chrome_view_export, "export_tab_dd");
-    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_dd_go");
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_go");
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("file_dialog"))));
     modals_replace_input(chrome_view_export, "file_dialog.path", tmp.path);
     panels_test_press_key(ev_key_return, ev_mods_nil);
@@ -1344,6 +1346,82 @@ static void t_modals_export(void)
 
     panels_test_click_elem(test_loc_here(), chrome_view_export, "export_close");
     expect(rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("modal"))));
+
+    // Export modal tracks selected preset by name across session_topic_presets shifts,
+    // and converts valid length fields independently on unit toggle even when PPI is invalid.
+    struct io_export_preset_cfg pcfg = {0};
+    io_export_preset_cfg_copy(&pcfg, session_export_presets());
+    struct io_export_preset_def p1 = { .name = strbuf_from(str_lit("First Preset")), .opts = io_print_opts_default() };
+    struct io_export_preset_def p2 = { .name = strbuf_from(str_lit("Second Preset")), .opts = io_print_opts_default() };
+    expect(io_export_preset_cfg_upsert(&pcfg, &p1));
+    expect(io_export_preset_cfg_upsert(&pcfg, &p2));
+    io_export_preset_def_free(&p1);
+    io_export_preset_def_free(&p2);
+    expect(session_apply_prefs(
+            session_presets(), session_default_layers(), session_prefs(),
+            session_light_presets(), &pcfg));
+    io_export_preset_cfg_free(&pcfg);
+
+    panels_test_press_key('e', ev_mods_ctrl);
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_tab_print");
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_preset");
+    struct rect pdd_m = chrome_elem_rect(chrome_view_export, str_lit("menu"));
+    require(expect_gt(pdd_m.w, 0));
+    // Index 2 in user presets = "Second Preset" (after "Tabletop Custom" [0], "First Preset" [1]).
+    modals_click_pos(make_pos(pdd_m.x + 24, pdd_m.y + ui_st.menu.pad.h + 2 * ui_st.menu.row.h + ui_st.menu.row.h / 2));
+
+    io_export_preset_cfg_copy(&pcfg, session_export_presets());
+    expect(io_export_preset_cfg_remove(&pcfg, str_lit("First Preset")));
+    expect(session_apply_prefs(
+            session_presets(), session_default_layers(), session_prefs(),
+            session_light_presets(), &pcfg));
+    io_export_preset_cfg_free(&pcfg);
+    engine_step();
+
+    struct ui_panel *ep2 = ui_focus_panel();
+    require_not_null(ep2);
+    struct ui_dropdown *pdd = (struct ui_dropdown *) ui_layout_find_id(&ep2->layout, str_lit("export_preset"));
+    require_not_null(pdd);
+    uint64_t sel_pdd = ui_dropdown_selected(pdd);
+    const char *sel_txt = nullptr;
+    for (size_t i = 0; i < pdd->dyn.len; ++i) {
+        if (pdd->dyn.v[i].id == sel_pdd) { sel_txt = strbuf_cstr(&pdd->dyn.v[i].text); break; }
+    }
+    require_not_null(sel_txt);
+    expect_str_eq(sel_txt, "Second Preset");
+
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_tile_en");
+    modals_replace_input(chrome_view_export, "export_margin", "0.5");
+    modals_replace_input(chrome_view_export, "export_cell_in", "1");
+    modals_replace_input(chrome_view_export, "export_ppi", "9999");
+
+    locus_cleanup(map_preset_cfg_free) struct map_preset_cfg m_metric = {0};
+    map_preset_cfg_copy(&m_metric, session_presets());
+    m_metric.units = map_units_metric;
+    expect(session_apply_prefs(
+            &m_metric, session_default_layers(), session_prefs(),
+            session_light_presets(), session_export_presets()));
+    engine_step();
+
+    struct ui_input *in_ppi2 = (struct ui_input *) ui_layout_find_id(&ep2->layout, str_lit("export_ppi"));
+    struct ui_input *in_cin2 = (struct ui_input *) ui_layout_find_id(&ep2->layout, str_lit("export_cell_in"));
+    struct ui_input *in_mgn2 = (struct ui_input *) ui_layout_find_id(&ep2->layout, str_lit("export_margin"));
+    require_not_null(in_ppi2);
+    require_not_null(in_cin2);
+    require_not_null(in_mgn2);
+    expect_str_eq(strbuf_cstr(&in_ppi2->buf), "9999");
+    expect_str_eq(strbuf_cstr(&in_cin2->buf), "25.4");
+    expect_str_eq(strbuf_cstr(&in_mgn2->buf), "12.7");
+
+    m_metric.units = map_units_imperial;
+    expect(session_apply_prefs(
+            &m_metric, session_default_layers(), session_prefs(),
+            session_light_presets(), session_export_presets()));
+    engine_step();
+    expect_str_eq(strbuf_cstr(&in_cin2->buf), "1");
+    expect_str_eq(strbuf_cstr(&in_mgn2->buf), "0.5");
+
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_close");
 
     panels_test_check_stderr(test_loc_here(), true);
     panels_test_headless_end();

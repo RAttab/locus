@@ -202,14 +202,14 @@ void chrome_workspace_startup(struct str cli_map_path)
 
     if (!str_empty(cli_map_path)) {
         chrome_session_cfg_apply(&cfg, false);
-        (void) chrome_file_open_path(cli_map_path);
-        chrome_autosave_sync_baseline();
-        return;
+        (void) chrome_file_open_path_ex(cli_map_path, false);
+    }
+    else {
+        chrome_session_cfg_apply(&cfg, chrome_is_user_cfg());
     }
 
-    chrome_session_cfg_apply(&cfg, chrome_is_user_cfg());
     chrome_autosave_sync_baseline();
-    if (chrome_is_user_cfg() && !engine_is_headless())
+    if (chrome_autosave_has_recovery() && !engine_is_headless())
         chrome_autosave_prompt_recovery();
 }
 
@@ -220,7 +220,8 @@ void chrome_workspace_shutdown(void)
         chrome_session_cfg_capture(&cfg);
         (void) chrome_session_cfg_save(&cfg, str_nil());
     }
-    chrome_autosave_clear();
+    if (!chrome_as.awaiting)
+        chrome_autosave_clear();
 }
 
 const strbuf_arr *chrome_recent_files(void)

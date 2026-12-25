@@ -40,7 +40,7 @@ static struct
 
 
 // -----------------------------------------------------------------------------
-// preview callback & thumbnail
+// preview callback & name sanitization
 // -----------------------------------------------------------------------------
 
 static struct str chrome_file_grid_kind_str(enum map_grid_kind kind)
@@ -142,47 +142,20 @@ bool chrome_file_preview_load(void *, struct str path, struct ui_file_preview *o
     }
 }
 
-static bool chrome_file_render_thumb(u8_arr *out_webp)
+void chrome_file_sanitize_name(struct str name, struct strbuf *out)
 {
-    arr_clear(out_webp);
-    if (!engine_has_gl()) return false;
-
-    void *ctx = nullptr;
-    io_tile_render_fn render_fn = chrome_tile_renderer(&ctx);
-    const struct map *m = session_map();
-    if (!render_fn || !m) return false;
-
-    struct bbox bounds = map_grid_bounds(&m->grid);
-    double bw = bounds.x1 - bounds.x0;
-    double bh = bounds.y1 - bounds.y0;
-    if (bbox_empty(bounds) || !f64_is_pos(bw) || !f64_is_pos(bh))
-        return false;
-
-    uint32_t src_w = (uint32_t) locus_bound(
-            llround(bw * 1024.0), 1LL, (int64_t) (UINT32_MAX / 4096U));
-    uint32_t src_h = (uint32_t) locus_bound(
-            llround(bh * 1024.0), 1LL, (int64_t) (UINT32_MAX / 4096U));
-    uint32_t dst_w = 0, dst_h = 0;
-    image_fit_size(src_w, src_h, io_locus_thumb_px, io_locus_thumb_px, &dst_w, &dst_h);
-    if (!dst_w || !dst_h) return false;
-
-    map_id lvl_id = m->active_level;
-    if (lvl_id == map_id_nil && m->levels.len > 0) lvl_id = m->levels.v[0].id;
-    if (lvl_id == map_id_nil) return false;
-
-    locus_cleanup(image_free) struct image img = {0};
-    if (!render_fn(ctx, m, lvl_id, bounds, make_dim((unit) dst_w, (unit) dst_h),
-                   m->grid.visible && session_grid(), session_lighting(), false, &img))
-    {
-        return false;
+    assert(out);
+    strbuf_clear(out);
+    if (str_empty(name)) name = str_lit("Untitled");
+    for (size_t i = 0; i < name.len; ++i) {
+        unsigned char c = (unsigned char) name.str[i];
+        strbuf_push(out, (c < 0x20 || c == '/') ? '_' : (char) c);
     }
-
-    locus_cleanup(image_buf_free) struct image_buf webp = image_encode(
-            &img, (struct image_opts) { .format = image_format_webp, .quality = 85 });
-    if (!webp.data || !webp.len) return false;
-
-    arr_append(out_webp, webp.data, webp.len);
-    return true;
+    if (strbuf_empty(out) || str_eq(strbuf_str(out), str_lit(".")) ||
+        str_eq(strbuf_str(out), str_lit("..")))
+    {
+        strbuf_set_cstr(out, "Untitled");
+    }
 }
 
 
@@ -241,16 +214,7 @@ static void chrome_file_default_save_name(struct strbuf *out)
     }
 
     const struct map *m = session_map();
-    struct str name = (m && !strbuf_empty(&m->name)) ? strbuf_str(&m->name) : str_lit("Untitled");
-    for (size_t i = 0; i < name.len; ++i) {
-        unsigned char c = (unsigned char) name.str[i];
-        strbuf_push(out, (c < 0x20 || c == '/') ? '_' : (char) c);
-    }
-    if (strbuf_empty(out) || str_eq(strbuf_str(out), str_lit(".")) ||
-        str_eq(strbuf_str(out), str_lit("..")))
-    {
-        strbuf_set_cstr(out, "Untitled");
-    }
+    chrome_file_sanitize_name(m ? strbuf_str(&m->name) : str_nil(), out);
     if (str_empty(path_ext(strbuf_str(out))))
         strbuf_append(out, str_lit(".locus"));
 }
@@ -278,6 +242,7 @@ static void chrome_file_open_save_dialog(void)
         chrome_file.save_dlg = ui_file_dialog_alloc(
                 .mode = ui_file_save,
                 .title = "Save Map As",
+                .default_ext = ".locus",
                 .filters = chrome_save_filters,
                 .filters_len = array_len(chrome_save_filters),
                 .show_preview = true,
@@ -294,7 +259,7 @@ static void chrome_file_open_save_dialog(void)
             strbuf_cstr(&name));
 }
 
-bool chrome_file_open_path(struct str path)
+static bool chrome_file_open_path_ex(struct str path, bool clear_autosave)
 {
     if (!path_is_valid(path)) {
         chrome_log(st_error, "Invalid map path");
@@ -323,7 +288,7 @@ bool chrome_file_open_path(struct str path)
 
     chrome_recent_push(path);
     chrome_file_persist_session_cfg();
-    chrome_autosave_clear();
+    if (clear_autosave) chrome_autosave_clear();
     chrome_file.quit_confirmed = false;
 
     if (chrome_slot(chrome_slot_back) != chrome_view_editor &&
@@ -343,6 +308,11 @@ bool chrome_file_open_path(struct str path)
     return true;
 }
 
+bool chrome_file_open_path(struct str path)
+{
+    return chrome_file_open_path_ex(path, true);
+}
+
 static bool chrome_file_save_path(struct str path)
 {
     if (!path_is_valid(path)) {
@@ -351,7 +321,7 @@ static bool chrome_file_save_path(struct str path)
     }
 
     locus_cleanup(arr_cleanup) u8_arr thumb = {0};
-    (void) chrome_file_render_thumb(&thumb);
+    (void) chrome_render_map_thumb(io_locus_thumb_px, &thumb);
 
     locus_cleanup(io_report_free) struct io_report rep = {0};
     bool ok = session_save_locus(
@@ -472,17 +442,16 @@ void chrome_file_request_quit(void)
 
 bool chrome_file_can_close_now(void)
 {
+    if (chrome_as.awaiting && chrome_as.dlg && ui_dialog_is_open(chrome_as.dlg))
+        return false;
     if (!session_dirty() || chrome_file.quit_confirmed) return true;
     if (chrome_file.dirty.awaiting && chrome_file.dirty.dlg &&
         ui_dialog_is_open(chrome_file.dirty.dlg))
     {
         return false;
     }
-    if (chrome_file.save_dlg && ui_file_dialog_is_open(chrome_file.save_dlg) &&
-        chrome_file.pending == chrome_file_pending_quit)
-    {
+    if (chrome_file.save_dlg && ui_file_dialog_is_open(chrome_file.save_dlg))
         return false;
-    }
     chrome_file_request_quit();
     return false;
 }

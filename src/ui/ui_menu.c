@@ -436,6 +436,7 @@ static void ui_menu_reset_open(void)
     ui_menu.open.depth = 0;
     ui_menu.build.active = false;
     ui_menu.owner = (typeof(ui_menu.owner)) {0};
+    ui_tooltip_unset();
     ui_focus_restore(&ui_menu.prev_focus);
 }
 
@@ -618,6 +619,7 @@ void ui_menu_open(void)
 
 void ui_menu_close_popup(void)
 {
+    ui_tooltip_unset();
     if (ui_overlay_has(&ui_menu))
         ui_overlay_pop(&ui_menu);
     ui_menu_reset_open();

@@ -240,6 +240,7 @@ static void ui_menu_event_search(void)
 
 static void ui_menu_sync_tooltip(void)
 {
+    ui_tooltip_unset();
     if (!ui_menu.open.active || !ui_menu.open.depth) return;
 
     ssize_t hit_d = ui_menu_pane_at(ev_mouse_pos());

@@ -85,6 +85,8 @@ const strbuf_arr *chrome_recent_files(void);
 void chrome_recent_push(struct str path);
 void chrome_recent_clear(void);
 void chrome_file_set_default_dir(struct str dir);
+void chrome_file_sanitize_name(struct str name, struct strbuf *out);
+[[nodiscard]] bool chrome_render_map_thumb(uint32_t max_px, u8_arr *out_webp);
 [[nodiscard]] bool chrome_file_preview_load(
         void *ctx, struct str path, struct ui_file_preview *out);
 [[nodiscard]] bool chrome_file_open_path(struct str path);

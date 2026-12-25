@@ -59,6 +59,7 @@ struct ui_file_dialog_opts
     const char *title;
     const char *dir;
     const char *filename;
+    const char *default_ext;
     const struct ui_file_filter *filters;
     size_t filters_len;
     bool show_hidden;
@@ -129,6 +130,7 @@ struct ui_file_dialog
     struct strbuf init_dir;
     struct strbuf cwd;
     struct strbuf pending_path;
+    struct strbuf default_ext;
 
     dir_entry_arr entries;
 };

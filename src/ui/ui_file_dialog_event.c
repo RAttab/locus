@@ -68,6 +68,17 @@ static void ui_file_dialog_try_confirm(struct ui_file_dialog *fd)
         return;
     }
 
+    if (!strbuf_empty(&fd->default_ext)) {
+        struct str def_ext = strbuf_str(&fd->default_ext);
+        if (path_ext(trimmed).len == 0 && !path_has_ext(trimmed, def_ext)) {
+            if (def_ext.str[0] != '.') strbuf_push(&fd->pending_path, '.');
+            strbuf_append(&fd->pending_path, def_ext);
+            target = strbuf_str(&fd->pending_path);
+            exists = file_stat(target, &info);
+            if (exists && info.is_dir) return;
+        }
+    }
+
     if (exists && !info.is_dir) {
         ui_file_dialog_prompt_overwrite(fd, target);
         return;

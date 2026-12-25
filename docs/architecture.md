@@ -27,25 +27,25 @@ executable.
 │   ├── editor.h / .c      # Map editor canvas & tool-host umbrella header & unity TU
 │   ├── editor/            # Canvas pan/zoom/ruler (`canvas.c`), entity/area/object/bundle/grid/light renderer (`render*.c`), curve handles (`curve_*.c`), `tool_panel.c`, `tools/{select*,area*,path,wall,portal,object,text,text_edit,light*,prefab_modal,stub}.c`
 │   ├── panels.h / .c      # Standalone drawers & modals umbrella header & unity TU
-│   ├── panels/            # Drawers/modals (`map/`, `scene/`, `history/`, `assets/`, `new_map/`, `prefs/`, `showcase/`, `light/`)
+│   ├── panels/            # Drawers/modals (`map/`, `scene/`, `history/`, `assets/`, `new_map/`, `export/`, `prefs/`, `showcase/`, `light/`) & shared `grid_form`/`print_form`
 │   ├── map.h / .c         # Map domain umbrella header & unity TU
 │   ├── map/               # World grid/presets, curves (`curve*.c`), entities (`path/wall/portal/object/text/group/light*/area*.c`), core map model (`map*.c`, `map_{objects,groups,lights}.c`), bundles (`bundle*.c`), branching history (`history.c`)
 │   ├── io.h / .c          # Pure headless persistence umbrella header & unity TU
-│   ├── io/                # Canonical entity S-expr codec (`sexpr_*.c`), `.prefab` v2 (`prefab.c`), `.locus` v1 (`locus_*.c`), format & report types (`types.c`)
+│   ├── io/                # Canonical entity S-expr codec (`sexpr_*.c`), `.prefab` v2 (`prefab.c`), `.locus` v1 (`locus_*.c`), Dungeondraft v3 (`dd*.{h,c}`), print tiling (`print*.{h,c}`), export presets (`export_preset.{h,c}`), format & report types (`types.c`)
 │   ├── geom.h / .c        # 2D geometry umbrella header & unity TU
 │   ├── geom/              # Dynamic BVH (`bvh.c`), curves, paths, polygons (`poly.c` with `poly_classify`), triangulation, booleans, and visibility
 │   ├── chrome.h / .c      # Application chrome & workspace shell umbrella header & unity TU
-│   ├── chrome/            # Screen slots, view registry, builtin commands (cmds.toml -> cmd_db.{h,c}), config persistence, shortcuts modal, rail (`rail.c`), status/, `asset_slot.c`, `workspace.c`, `script.c`
+│   ├── chrome/            # Screen slots, view registry, builtin commands (cmds.toml -> cmd_db.{h,c}), config persistence (`cmd_cfg.c`, `session_cfg.c`), `autosave.c`, `file_ops.c`, shortcuts modal, rail (`rail.c`), status/, `asset_slot.c`, `workspace.c`, `script.c`
 │   ├── session.h / .c     # Headless workspace session hub umbrella header & unity TU
-│   ├── session/           # Document/hist_tree ownership, presets/default-layers/prefs cfg, selection, assets_db + pick draft (`assets_pick.c`), tool table, camera/toggles/cursor, `session_topic_*` emission (`session.c`, `select.c`, `assets*.c`, `hist.c`, `map.c`, `layers.c`, `entities.c`, `entity_props.c`, `curves.c`, `areas.c`, `area_ops.c`, `objects.c`, `text.c`, `groups.c`, `lights.c`, `clipboard.c`)
+│   ├── session/           # Document/hist_tree ownership, presets/default-layers/prefs cfg, selection, assets_db + pick draft (`assets_pick.c`), tool table, camera/toggles/cursor, `session_topic_*` emission (`session.c`, `io.c`, `select.c`, `assets*.c`, `hist.c`, `map.c`, `layers.c`, `entities.c`, `entity_props.c`, `curves.c`, `areas.c`, `area_ops.c`, `objects.c`, `text.c`, `groups.c`, `lights.c`, `clipboard.c`)
 │   ├── assets.h / .c      # Assets database umbrella header & unity TU
-│   ├── assets/            # PCK reader, Dungeondraft/loose/prefab scanner (`scan*.c`, `scan_prefab.c`), mmap assets.idx, ranked search, WebP cache & GPU LRU
+│   ├── assets/            # PCK reader, Dungeondraft/loose/prefab scanner (`scan*.c`, `scan_prefab.c`), portable `embed.c`, mmap assets.idx, ranked search, WebP cache & GPU LRU
 │   ├── ui.h / .c          # UI widget toolkit umbrella header & unity TU
-│   ├── ui/                # Retained layout DSL, widgets, overlays, scopes/commands, focus, clipboard, style, file dialog (`ui_file_dialog.c`, `ui_file_dialog_event.c`)
+│   ├── ui/                # Retained layout DSL, widgets, overlays, scopes/commands, focus, clipboard, style, file dialog (`ui_file_dialog.c`, `ui_file_dialog_event.c`, `ui_file_preview.c`)
 │   ├── engine.h / .c      # Platform/GPU umbrella header & unity TU
 │   ├── engine/            # GLFW window, headless EGL, events, GL 4.5 renderer, fonts (`fonts.c`, `fonts_sys.c`), icons, workers
 │   ├── utils.h / .c       # Foundational utilities umbrella header & unity TU
-│   └── utils/             # Containers, mmap I/O, S-expr config, JSON, base64 (`b64.c`), image, RNG, str (`str.c`, `strbuf.c`, `str_conv.c`, `str_f64.c`)
+│   └── utils/             # Containers, mmap I/O, S-expr config, JSON (`json*.c`, `json_write.c`), base64 (`b64.c`), image, RNG, str (`str.c`, `strbuf.c`, `str_conv.c`, `str_f64.c`)
 └── test/                  # Unity test harness, per-module suites (*_test.c), fuzz/AFL driver
     ├── corpus/            # Checked-in AFL++ seed corpora per fuzz case
     └── testing.md         # Testing and fuzzing guidelines

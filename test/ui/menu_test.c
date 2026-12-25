@@ -1082,6 +1082,46 @@ static void t_menu_panel_ownership(void)
     ui_test_end();
 }
 
+static void t_menu_tooltip_clear_on_leave_row_and_close(void)
+{
+    ui_test_begin();
+
+    int owner = 1;
+    ui_menu_begin(nullptr, &owner, make_pos(40, 40));
+    ui_menu_item(1, .text = "With Tip", .tooltip = "Helpful tip");
+    ui_menu_item(2, .text = "Plain Row");
+    ui_menu_open();
+
+    struct rect r0 = ui_menu_rect(0);
+    // Hover row 0 (has tooltip) -> tooltip becomes active.
+    ev_inject_mouse(menu_row_center(r0, 0, 0), true);
+    ui_overlay_event();
+    expect(ui_tooltip_active());
+    expect_str_eq(ui_tooltip_str().str, "Helpful tip");
+
+    // Move to row 1 (no tooltip) -> tooltip MUST clear immediately.
+    ev_inject_mouse(menu_row_center(r0, 1, 0), true);
+    ui_overlay_event();
+    expect(!ui_tooltip_active());
+
+    // Hover row 0 again -> tooltip active; move outside menu -> tooltip MUST clear.
+    ev_inject_mouse(menu_row_center(r0, 0, 0), true);
+    ui_overlay_event();
+    expect(ui_tooltip_active());
+    ev_inject_mouse(make_pos(4, 4), true);
+    ui_overlay_event();
+    expect(!ui_tooltip_active());
+
+    // Hover row 0 again, then close popup -> tooltip MUST clear.
+    ev_inject_mouse(menu_row_center(r0, 0, 0), true);
+    ui_overlay_event();
+    expect(ui_tooltip_active());
+    ui_menu_close_popup();
+    expect(!ui_tooltip_active());
+
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -1099,5 +1139,6 @@ static const struct test_case menu_tests[] = {
     test_case(menu_searchable_filter_and_keys),
     test_case(menu_searchable_drag_focus_and_submenu),
     test_case(menu_panel_ownership),
+    test_case(menu_tooltip_clear_on_leave_row_and_close),
     test_fuzz_case(menu_fuzz),
 };

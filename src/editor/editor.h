@@ -49,5 +49,3 @@ void editor_set_tool_ops(enum session_tool, const struct editor_tool_ops *);
         struct bbox world_rect, struct dim px,
         bool show_grid, bool show_lighting, bool show_non_print,
         struct image *out);
-[[nodiscard]] bool editor_render_map_thumb(
-        const struct map *, uint32_t max_px, u8_arr *out_webp);

@@ -470,6 +470,8 @@ struct ui_file_dialog *ui_file_dialog_alloc_opts(struct ui_file_dialog_opts opts
     };
 
     ui_file_dialog_init_widgets(fd, &opts);
+    if (opts.default_ext && opts.default_ext[0])
+        strbuf_set_cstr(&fd->default_ext, opts.default_ext);
     (void) path_resolve_dir(&fd->init_dir, make_str_cstr(opts.dir), str_nil());
     strbuf_set(&fd->cwd, strbuf_str(&fd->init_dir));
     ui_file_dialog_init_filters(fd, &opts);
@@ -509,6 +511,7 @@ void ui_file_dialog_free(struct ui_file_dialog *fd)
     strbuf_free(&fd->cwd);
     strbuf_free(&fd->result.path);
     strbuf_free(&fd->pending_path);
+    strbuf_free(&fd->default_ext);
     strbuf_free(&fd->overwrite.msg);
 
     dir_entry_arr_free(&fd->entries);

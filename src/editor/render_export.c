@@ -8,6 +8,37 @@
 // offscreen level tile & thumbnail rendering
 // -----------------------------------------------------------------------------
 
+static void editor_export_render_scene(
+        const struct editor_render_ctx *rctx,
+        struct render_target *target,
+        const struct render_target *blur_dst,
+        enum editor_ent_pass pass,
+        bool show_grid)
+{
+    render_target_begin(target, editor_st.canvas.bg);
+    if (rctx->vis.frame.w > 0 && rctx->vis.frame.h > 0) {
+        render_layer l = render_layer_push(5);
+        render_clip_push(rctx->vis.frame);
+        render_rect(l, rctx->vis.frame, (struct render_rect_opts) { .fill = editor_st.canvas.well });
+        if (blur_dst) {
+            render_target_draw(l + 1, blur_dst, rctx->area,
+                    (struct render_tex_opts) { .tint = editor_st.canvas.blur.tint });
+        }
+        editor_render_level_bg(rctx, l + 2, nullptr);
+
+        struct editor_render_ctx ectx = *rctx;
+        ectx.pass = pass;
+        ectx.draw_overlays = false;
+        ectx.layers = (typeof(ectx.layers)) { .base = l + 3, .hi = l + 3, .ov = l + 3 };
+        editor_render_entities(&ectx);
+
+        if (show_grid) editor_render_grid(l + 4, rctx, &rctx->m->grid);
+        render_clip_pop();
+        render_layer_pop();
+    }
+    render_target_end();
+}
+
 static bool editor_export_blur_below(
         const struct editor_render_ctx *ctx,
         size_t lvl_ix,
@@ -43,23 +74,8 @@ static bool editor_export_blur_below(
 
     struct editor_render_ctx below = *ctx;
     below.lvl = &ctx->m->levels.v[lvl_ix - 1];
-    below.pass = show_non_print ? editor_ent_all : editor_ent_lit_albedo;
-    below.draw_overlays = false;
-
-    render_target_begin(dst, editor_st.canvas.bg);
-    {
-        render_layer bl = render_layer_push(4);
-        render_clip_push(below.vis.frame);
-        render_rect(bl, below.vis.frame, (struct render_rect_opts) { .fill = editor_st.canvas.well });
-        editor_render_level_bg(&below, bl + 1, nullptr);
-        below.layers.base = bl + 2;
-        below.layers.hi = bl + 2;
-        below.layers.ov = bl + 2;
-        editor_render_entities(&below);
-        render_clip_pop();
-        render_layer_pop();
-    }
-    render_target_end();
+    editor_export_render_scene(
+            &below, dst, nullptr, show_non_print ? editor_ent_all : editor_ent_lit_albedo, false);
 
     render_target_blur(dst, dst, scratch, editor_st.canvas.blur.radius);
     render_target_free(scratch);
@@ -112,26 +128,7 @@ static bool editor_export_render_lit(
     }
     render_light_solve(rl);
 
-    render_target_begin(albedo, editor_st.canvas.bg);
-    if (rctx->vis.frame.w > 0 && rctx->vis.frame.h > 0) {
-        render_layer al = render_layer_push(4);
-        render_clip_push(rctx->vis.frame);
-        render_rect(al, rctx->vis.frame, (struct render_rect_opts) { .fill = editor_st.canvas.well });
-        if (blur_dst) {
-            render_target_draw(al + 1, blur_dst, rctx->area,
-                    (struct render_tex_opts) { .tint = editor_st.canvas.blur.tint });
-        }
-        editor_render_level_bg(rctx, al + 2, nullptr);
-
-        struct editor_render_ctx alb = *rctx;
-        alb.pass = editor_ent_lit_albedo;
-        alb.draw_overlays = false;
-        alb.layers = (typeof(alb.layers)) { .base = al + 3, .hi = al + 3, .ov = al + 3 };
-        editor_render_entities(&alb);
-        render_clip_pop();
-        render_layer_pop();
-    }
-    render_target_end();
+    editor_export_render_scene(rctx, albedo, blur_dst, editor_ent_lit_albedo, false);
 
     render_target_begin(tile_rt, editor_st.canvas.bg);
     {
@@ -161,37 +158,6 @@ static bool editor_export_render_lit(
     return true;
 }
 
-static void editor_export_render_unlit(
-        const struct editor_render_ctx *rctx,
-        struct render_target *tile_rt,
-        const struct render_target *blur_dst,
-        bool show_grid,
-        bool show_non_print)
-{
-    render_target_begin(tile_rt, editor_st.canvas.bg);
-    if (rctx->vis.frame.w > 0 && rctx->vis.frame.h > 0) {
-        render_layer l = render_layer_push(6);
-        render_clip_push(rctx->vis.frame);
-        render_rect(l, rctx->vis.frame, (struct render_rect_opts) { .fill = editor_st.canvas.well });
-        if (blur_dst) {
-            render_target_draw(l + 1, blur_dst, rctx->area,
-                    (struct render_tex_opts) { .tint = editor_st.canvas.blur.tint });
-        }
-        editor_render_level_bg(rctx, l + 2, nullptr);
-
-        struct editor_render_ctx ectx = *rctx;
-        ectx.pass = show_non_print ? editor_ent_all : editor_ent_lit_albedo;
-        ectx.draw_overlays = false;
-        ectx.layers = (typeof(ectx.layers)) { .base = l + 3, .hi = l + 3, .ov = l + 3 };
-        editor_render_entities(&ectx);
-
-        if (show_grid) editor_render_grid(l + 4, rctx, &rctx->m->grid);
-        render_clip_pop();
-        render_layer_pop();
-    }
-    render_target_end();
-}
-
 bool editor_render_level_tile(
         void *ctx, const struct map *m, map_id level_id,
         struct bbox world_rect, struct dim px,
@@ -219,7 +185,9 @@ bool editor_render_level_tile(
     }
 
     struct rect area = make_rect(0, 0, px.w, px.h);
-    double ppc = (double) px.w / ww;
+    double ppc_x = (double) px.w / ww;
+    double ppc_y = (double) px.h / wh;
+    double ppc = fmin(ppc_x, ppc_y);
     struct render_proj world_proj = make_render_proj(world_rect.x0, world_rect.y0, ww, wh);
     struct editor_render_ctx rctx = {
         .ed = ed,
@@ -228,7 +196,7 @@ bool editor_render_level_tile(
         .area = area,
         .world_proj = world_proj,
         .ppc = ppc,
-        .tol = editor_curve_tol(ppc),
+        .tol = editor_curve_tol(fmax(ppc_x, ppc_y)),
         .use_proj_px = true,
     };
 
@@ -258,10 +226,14 @@ bool editor_render_level_tile(
     (void) editor_export_blur_below(&rctx, lvl_ix, show_non_print, &blur_dst);
 
     bool ok = true;
-    if (show_lighting)
+    if (show_lighting) {
         ok = editor_export_render_lit(&rctx, tile_rt, blur_dst, show_grid, show_non_print);
-    else
-        editor_export_render_unlit(&rctx, tile_rt, blur_dst, show_grid, show_non_print);
+    }
+    else {
+        editor_export_render_scene(
+                &rctx, tile_rt, blur_dst,
+                show_non_print ? editor_ent_all : editor_ent_lit_albedo, show_grid);
+    }
 
     if (ok) *out = render_target_read(tile_rt);
 
@@ -272,48 +244,6 @@ bool editor_render_level_tile(
         mem_free(local_ed);
     }
     return ok && !image_is_nil(*out);
-}
-
-bool editor_render_map_thumb(
-        const struct map *m, uint32_t max_px, u8_arr *out_webp)
-{
-    if (!engine_has_gl() || !m || !max_px || !out_webp) return false;
-    arr_clear(out_webp);
-
-    struct bbox bounds = map_grid_bounds(&m->grid);
-    double bw = bounds.x1 - bounds.x0;
-    double bh = bounds.y1 - bounds.y0;
-    if (bbox_empty(bounds) || !f64_is_pos(bw) || !f64_is_pos(bh))
-        return false;
-
-    uint32_t cap = locus_min(max_px, (uint32_t) 4096);
-    uint32_t src_w = (uint32_t) locus_bound(llround(bw * 1024.0), 1LL, (int64_t) (UINT32_MAX / 4096U));
-    uint32_t src_h = (uint32_t) locus_bound(llround(bh * 1024.0), 1LL, (int64_t) (UINT32_MAX / 4096U));
-    uint32_t dst_w = 0, dst_h = 0;
-    image_fit_size(src_w, src_h, cap, cap, &dst_w, &dst_h);
-    if (!dst_w || !dst_h) return false;
-
-    map_id lvl_id = m->active_level;
-    if (lvl_id == map_id_nil && m->levels.len > 0)
-        lvl_id = m->levels.v[0].id;
-    if (lvl_id == map_id_nil) return false;
-
-    locus_cleanup(image_free) struct image img = {0};
-    if (!editor_render_level_tile(
-            nullptr, m, lvl_id, bounds,
-            make_dim((unit) dst_w, (unit) dst_h),
-            m->grid.visible && session_grid(),
-            session_lighting(),
-            false,
-            &img))
-        return false;
-
-    locus_cleanup(image_buf_free) struct image_buf webp = image_encode(
-            &img, (struct image_opts) { .format = image_format_webp, .quality = 85 });
-    if (!webp.data || !webp.len) return false;
-
-    arr_append(out_webp, webp.data, webp.len);
-    return true;
 }
 
 [[maybe_unused]] static const io_tile_render_fn editor_tile_render_typecheck =

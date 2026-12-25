@@ -95,13 +95,13 @@ static void editor_render_area_floor(
     locus_cleanup(map_asset_ref_free) struct map_asset_ref pick_linked = {0};
     struct map_area_op eff_buf = *op;
     const struct map_area_op *eff = op;
-    if (session_pick_area_op_asset(op->id, &pick_asset, &pick_linked)) {
+    if (!rc->use_proj_px && session_pick_area_op_asset(op->id, &pick_asset, &pick_linked)) {
         eff_buf.floor.asset = pick_asset;
         eff_buf.floor.border.asset = pick_linked;
         eff = &eff_buf;
     }
 
-    uint64_t pgen = session_pick_gen();
+    uint64_t pgen = !rc->use_proj_px ? session_pick_gen() : 0;
     bool fresh = false;
     struct editor_mesh_entry *e = editor_mesh_cache_slot(
             &rc->ed->cache, op->id, rc->tol, pgen, &fresh);
@@ -160,7 +160,7 @@ static void editor_render_area_wall(
     locus_cleanup(map_asset_ref_free) struct map_asset_ref pick_linked = {0};
     struct map_area_op eff_buf = *op;
     const struct map_area_op *eff = op;
-    if (session_pick_area_op_asset(op->id, &pick_asset, &pick_linked)) {
+    if (!rc->use_proj_px && session_pick_area_op_asset(op->id, &pick_asset, &pick_linked)) {
         eff_buf.wall.asset = pick_asset;
         eff_buf.wall.end_cap.asset = pick_linked;
         eff = &eff_buf;
@@ -169,14 +169,15 @@ static void editor_render_area_wall(
     locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
     map_host_portals_collect(rc->m, op->id, 0, &anchored);
 
-    uint64_t pgen = session_pick_gen();
+    uint64_t pgen = !rc->use_proj_px ? session_pick_gen() : 0;
     bool fresh = false;
     struct editor_mesh_entry *e = editor_mesh_cache_slot(
             &rc->ed->cache, op->id, rc->tol, pgen, &fresh);
     if (!fresh) {
         locus_cleanup(editor_pick_portals_free) struct editor_pick_portals pp = {0};
-        const struct map_portal *const *cut_ptls =
-                editor_resolve_anchored_pick_portals(&anchored, &pp);
+        const struct map_portal *const *cut_ptls = !rc->use_proj_px
+            ? editor_resolve_anchored_pick_portals(&anchored, &pp)
+            : anchored.v;
         e->valid = map_area_build_wall(
                 area, geom, eff, cut_ptls, anchored.len, rc->tol, &e->mesh, &e->caps);
         e->gen = rc->ed->cache.gen;
@@ -189,7 +190,7 @@ static void editor_render_area_wall(
     bool vis = bbox_empty(rc->vis.world) ||
         bbox_intersects(bbox_pad(geom->bounds, pad), rc->vis.world);
 
-    const struct map_portal *prev = rc->ed->preview_portal;
+    const struct map_portal *prev = !rc->use_proj_px ? rc->ed->preview_portal : nullptr;
     bool preview_cut = prev && prev->cut.enabled && prev->host.id == op->id;
     if (e->valid && vis && (!rc->skip_base || (draw_hi && rc->hi.tint.a > 0))) {
         locus_cleanup(mesh_free) struct mesh split_mesh = {0};
@@ -258,12 +259,12 @@ static void editor_render_area_path(
     locus_cleanup(map_asset_ref_free) struct map_asset_ref pick_asset = {0};
     struct map_area_op eff_buf = *op;
     const struct map_area_op *eff = op;
-    if (session_pick_area_op_asset(op->id, &pick_asset, nullptr)) {
+    if (!rc->use_proj_px && session_pick_area_op_asset(op->id, &pick_asset, nullptr)) {
         eff_buf.path.asset = pick_asset;
         eff = &eff_buf;
     }
 
-    uint64_t pgen = session_pick_gen();
+    uint64_t pgen = !rc->use_proj_px ? session_pick_gen() : 0;
     bool fresh = false;
     struct editor_mesh_entry *e = editor_mesh_cache_slot(
             &rc->ed->cache, op->id, rc->tol, pgen, &fresh);
@@ -307,6 +308,7 @@ struct editor_scatter_pal_tex
 };
 
 static void editor_draw_scatter_item(
+        const struct editor_render_ctx *rc,
         render_layer layer,
         struct editor_scatter_pal_tex pt,
         struct rect dst,
@@ -327,17 +329,11 @@ static void editor_draw_scatter_item(
             .alpha_mask = alpha_mask,
         });
     }
-    else if (pt.missing && !alpha_mask) {
-        struct rgba fill = editor_st.missing.fill;
-        struct rgba stroke = editor_st.missing.outline.color;
-        fill.a = editor_scale_alpha(fill.a, col.a);
-        stroke.a = editor_scale_alpha(stroke.a, col.a);
-        render_rect(layer, dst, (struct render_rect_opts) {
-            .fill = fill,
-            .stroke = stroke,
-            .stroke_width = editor_st.missing.outline.width,
-            .angle = (float) it->angle,
-        });
+    else if (pt.missing) {
+        if (!alpha_mask && rc->pass != editor_ent_heights_only) {
+            editor_render_missing_rect(
+                    layer, dst, (float) it->angle, 0.0f, col.a);
+        }
     }
     else {
         render_rect(layer, dst, (struct render_rect_opts) {
@@ -392,10 +388,10 @@ static void editor_render_scatter_items(
         if (!rc->skip_base) {
             struct rgba col = (pt.tex.tex == 0 && rgba_eq(op->scatter.tint, rgba_white()))
                 ? editor_st.untex.scatter : op->scatter.tint;
-            editor_draw_scatter_item(rc->layers.base, pt, dst, it, col, false);
+            editor_draw_scatter_item(rc, rc->layers.base, pt, dst, it, col, false);
         }
         if (hcol.a > 0)
-            editor_draw_scatter_item(rc->layers.hi, pt, dst, it, hcol, pt.tex.tex != 0);
+            editor_draw_scatter_item(rc, rc->layers.hi, pt, dst, it, hcol, pt.tex.tex != 0);
     }
 }
 
@@ -408,7 +404,8 @@ static void editor_render_area_scatter(
 {
     struct map_area_op eff_buf = *op;
     const struct map_area_op *eff = op;
-    if (session_picking_area_op(op->id) &&
+    if (!rc->use_proj_px &&
+        session_picking_area_op(op->id) &&
         session_pick_kind() == session_pick_scatter_palette)
     {
         size_t pal_len = 0;
@@ -419,7 +416,7 @@ static void editor_render_area_scatter(
         eff = &eff_buf;
     }
 
-    uint64_t pgen = session_pick_gen();
+    uint64_t pgen = !rc->use_proj_px ? session_pick_gen() : 0;
     bool fresh = false;
     struct editor_mesh_entry *e = editor_mesh_cache_slot(
             &rc->ed->cache, op->id, rc->tol, pgen, &fresh);
