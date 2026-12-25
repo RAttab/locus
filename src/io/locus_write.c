@@ -8,30 +8,30 @@
 // embed tables & portable asset collection
 // -----------------------------------------------------------------------------
 
-static struct str io_embed_kind_str(uint8_t kind)
+static struct str io_embed_kind_str(enum io_embed_kind kind)
 {
-    static const struct str names[] = {
-        [0] = str_lit("nil"),
-        [1] = str_lit("object"),
-        [2] = str_lit("floor"),
-        [3] = str_lit("path"),
-        [4] = str_lit("wall"),
-        [5] = str_lit("portal"),
-        [6] = str_lit("light"),
-        [7] = str_lit("prefab"),
+    static const struct str names[io_embed_kind_len] = {
+        [io_embed_kind_nil]    = str_lit("nil"),
+        [io_embed_kind_object] = str_lit("object"),
+        [io_embed_kind_floor]  = str_lit("floor"),
+        [io_embed_kind_path]   = str_lit("path"),
+        [io_embed_kind_wall]   = str_lit("wall"),
+        [io_embed_kind_portal] = str_lit("portal"),
+        [io_embed_kind_light]  = str_lit("light"),
+        [io_embed_kind_prefab] = str_lit("prefab"),
     };
-    return kind < array_len(names) ? names[kind] : str_nil();
+    return kind < io_embed_kind_len ? names[kind] : str_nil();
 }
 
-static struct str io_embed_link_str(uint8_t kind)
+static struct str io_embed_link_str(enum io_embed_link_kind kind)
 {
     switch (kind)
     {
-    case 0:  { return str_lit("nil"); }
-    case 1:  { return str_lit("wall-end"); }
-    case 2:  { return str_lit("cave"); }
-    case 3:  { return str_lit("material"); }
-    default: { return str_nil(); }
+    case io_embed_link_nil:      { return str_lit("nil"); }
+    case io_embed_link_wall_end: { return str_lit("wall-end"); }
+    case io_embed_link_cave:     { return str_lit("cave"); }
+    case io_embed_link_material: { return str_lit("material"); }
+    default:                     { return str_nil(); }
     }
 }
 
@@ -60,43 +60,18 @@ static void io_uri_set_push(struct io_uri_set *s, struct str uri)
     if (!r.ok) (void) htable_put(&s->by_hash, h, s->uris.len);
 }
 
-static void io_collect_level_uris(struct io_uri_set *s, const struct map_level *lvl)
+static void io_collect_uri_cb(
+        void *ctx, enum io_asset_slot, const struct map_asset_ref *ref, map_id)
 {
-    io_uri_set_push(s, strbuf_str(&lvl->bg.asset.uri));
-    for (size_t i = 0; i < lvl->paths.len; ++i)
-        io_uri_set_push(s, strbuf_str(&lvl->paths.v[i].style.asset.uri));
-    for (size_t i = 0; i < lvl->walls.len; ++i) {
-        io_uri_set_push(s, strbuf_str(&lvl->walls.v[i].style.asset.uri));
-        io_uri_set_push(s, strbuf_str(&lvl->walls.v[i].style.end_cap.asset.uri));
-    }
-    for (size_t i = 0; i < lvl->portals.len; ++i)
-        io_uri_set_push(s, strbuf_str(&lvl->portals.v[i].asset.uri));
-    for (size_t i = 0; i < lvl->objects.len; ++i)
-        io_uri_set_push(s, strbuf_str(&lvl->objects.v[i].asset.uri));
-    for (size_t i = 0; i < lvl->lights.len; ++i)
-        io_uri_set_push(s, strbuf_str(&lvl->lights.v[i].cookie.uri));
+    if (ref) io_uri_set_push(ctx, strbuf_str(&ref->uri));
+}
 
-    for (size_t i = 0; i < lvl->areas.len; ++i) {
-        const struct map_area *a = &lvl->areas.v[i];
-        for (size_t k = 0; k < a->ops.len; ++k) {
-            const struct map_area_op *op = &a->ops.v[k];
-            if (op->kind == map_area_op_floor) {
-                io_uri_set_push(s, strbuf_str(&op->floor.asset.uri));
-                io_uri_set_push(s, strbuf_str(&op->floor.border.asset.uri));
-            }
-            else if (op->kind == map_area_op_wall) {
-                io_uri_set_push(s, strbuf_str(&op->wall.asset.uri));
-                io_uri_set_push(s, strbuf_str(&op->wall.end_cap.asset.uri));
-            }
-            else if (op->kind == map_area_op_path) {
-                io_uri_set_push(s, strbuf_str(&op->path.asset.uri));
-            }
-            else if (op->kind == map_area_op_scatter) {
-                for (size_t p = 0; p < op->scatter.palette.len; ++p)
-                    io_uri_set_push(s, strbuf_str(&op->scatter.palette.v[p].asset.uri));
-            }
-        }
-    }
+static bool io_map_uris_valid(const struct map *m)
+{
+    bool ok = true;
+    for (size_t i = 0; i < m->levels.len && ok; ++i)
+        io_level_visit_assets(&m->levels.v[i], io_uri_check_cb, &ok);
+    return ok;
 }
 
 static bool io_find_fallback_asset(
@@ -114,13 +89,13 @@ static bool io_find_fallback_asset(
     return false;
 }
 
-static void io_collect_portable_embeds(
+static bool io_collect_portable_embeds(
         const struct map *m, struct io_locus_save_opts opts,
         io_embed_asset_arr *out, struct io_report *opt_out_rep)
 {
     locus_cleanup(io_uri_set_free) struct io_uri_set set = {0};
     for (size_t i = 0; i < m->levels.len; ++i)
-        io_collect_level_uris(&set, &m->levels.v[i]);
+        io_level_visit_assets(&m->levels.v[i], io_collect_uri_cb, &set);
 
     for (size_t qi = 0; qi < set.uris.len; ++qi) {
         struct str uri = strbuf_str(&set.uris.v[qi]);
@@ -143,12 +118,23 @@ static void io_collect_portable_embeds(
         }
 
         if (strbuf_empty(&ea.uri)) strbuf_set(&ea.uri, uri);
-        for (size_t k = 0; k < ea.links.len; ++k)
-            io_uri_set_push(&set, strbuf_str(&ea.links.v[k].target_uri));
+        if (!io_uri_path_valid(strbuf_str(&ea.uri))) {
+            io_report_set_err(opt_out_rep, str_lit("invalid embedded asset URI"));
+            return false;
+        }
+        for (size_t k = 0; k < ea.links.len; ++k) {
+            struct str target = strbuf_str(&ea.links.v[k].target_uri);
+            if (!io_uri_path_valid(target)) {
+                io_report_set_err(opt_out_rep, str_lit("invalid embedded link URI"));
+                return false;
+            }
+            io_uri_set_push(&set, target);
+        }
 
         arr_push(out, ea);
         ea = (struct io_embed_asset) {0};
     }
+    return true;
 }
 
 
@@ -390,13 +376,21 @@ bool io_locus_save_mem(
         io_report_set_err(opt_out_rep, str_lit("invalid map"));
         return false;
     }
+    if (!io_map_uris_valid(m)) {
+        io_report_set_err(opt_out_rep, str_lit("invalid asset URI"));
+        return false;
+    }
     if (opts.thumb_len > 0 && !opts.thumb_webp) {
         io_report_set_err(opt_out_rep, str_lit("missing thumbnail buffer"));
         return false;
     }
 
     locus_cleanup(io_embed_asset_arr_free) io_embed_asset_arr embeds = {0};
-    if (opts.portable) io_collect_portable_embeds(m, opts, &embeds, opt_out_rep);
+    if (opts.portable &&
+        !io_collect_portable_embeds(m, opts, &embeds, opt_out_rep))
+    {
+        return false;
+    }
 
     locus_cleanup(config_close) struct config cfg = {0};
     struct writer *w = config_write_mem(&cfg, out);

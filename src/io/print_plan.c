@@ -219,6 +219,8 @@ static struct io_print_sheet io_print_make_tile(
 {
     uint32_t src_x0 = c * tc->trim.w;
     uint32_t src_y0 = r * tc->trim.h;
+    assert(src_x0 < tc->map.w && src_y0 < tc->map.h);
+
     uint32_t src_x1 = (c + 1U == tc->grid.cols)
         ? tc->map.w : locus_min((c + 1U) * tc->trim.w, tc->map.w);
     uint32_t src_y1 = (r + 1U == tc->grid.rows)
@@ -226,6 +228,8 @@ static struct io_print_sheet io_print_make_tile(
 
     uint32_t tile_w = src_x1 - src_x0;
     uint32_t tile_h = src_y1 - src_y0;
+    assert(tile_w >= 1U && tile_w <= tc->sheet.w);
+    assert(tile_h >= 1U && tile_h <= tc->sheet.h);
 
     uint32_t trim_x = (tile_w < tc->trim.w)
         ? tc->margin.x + (tc->trim.w - tile_w) / 2U
@@ -266,8 +270,7 @@ static struct io_print_sheet io_print_make_tile(
 }
 
 static bool io_print_plan_tiled(
-        const struct map_grid *grid, const struct io_print_opts *opts,
-        struct io_print_plan *plan)
+        const struct io_print_opts *opts, struct io_print_plan *plan)
 {
     double pw_in = 0.0, ph_in = 0.0;
     if (!io_print_paper_dim(opts, &pw_in, &ph_in)) return false;
@@ -292,31 +295,18 @@ static bool io_print_plan_tiled(
     uint32_t trim_h_px = locus_min((uint32_t) llround(trim_h_in * (double) plan->ppi), sheet_h);
     if (!trim_w_px || !trim_h_px) return false;
 
-    double map_w_in = (double) grid->w * plan->cell_in;
-    double map_h_in = (double) grid->h * plan->cell_in;
-    double cols_f = ceil(map_w_in / trim_w_in - 1e-9);
-    double rows_f = ceil(map_h_in / trim_h_in - 1e-9);
-    if (!isfinite(cols_f) || !isfinite(rows_f)) return false;
-
-    uint32_t cols = (uint32_t) locus_max(1.0, cols_f);
-    uint32_t rows = (uint32_t) locus_max(1.0, rows_f);
-    while ((uint64_t) cols * trim_w_px < plan->map_px.w &&
-           (plan->map_px.w - (cols - 1U) * trim_w_px) > sheet_w)
-    {
-        if (cols >= io_print_max_sheets) return false;
-        cols++;
-    }
-    while ((uint64_t) rows * trim_h_px < plan->map_px.h &&
-           (plan->map_px.h - (rows - 1U) * trim_h_px) > sheet_h)
-    {
-        if (rows >= io_print_max_sheets) return false;
-        rows++;
-    }
-    if (cols > io_print_max_sheets || rows > io_print_max_sheets ||
-        (uint64_t) cols * (uint64_t) rows > io_print_max_sheets)
+    uint64_t cols64 = u64_ceil_div((uint64_t) plan->map_px.w, (uint64_t) trim_w_px);
+    uint64_t rows64 = u64_ceil_div((uint64_t) plan->map_px.h, (uint64_t) trim_h_px);
+    if (cols64 == 0) cols64 = 1;
+    if (rows64 == 0) rows64 = 1;
+    if (cols64 > io_print_max_sheets || rows64 > io_print_max_sheets ||
+        cols64 * rows64 > io_print_max_sheets)
     {
         return false;
     }
+
+    uint32_t cols = (uint32_t) cols64;
+    uint32_t rows = (uint32_t) rows64;
 
     struct io_print_tile_ctx tc = {
         .sheet = { .w = sheet_w, .h = sheet_h },
@@ -370,7 +360,7 @@ bool io_print_plan_build(
     };
 
     bool ok = opts->tile.enabled
-        ? io_print_plan_tiled(grid, opts, &plan)
+        ? io_print_plan_tiled(opts, &plan)
         : io_print_plan_single(grid, opts, &plan);
     if (!ok) {
         io_print_plan_free(&plan);
@@ -404,10 +394,12 @@ static bool io_print_try_rec_step(
         struct io_print_rec *out)
 {
     uint64_t est = io_print_rec_bytes(plan, fmt, q, ppi);
-    out->format = fmt;
-    out->quality = q;
-    out->ppi = ppi;
-    out->est_bytes = est;
+    if (est <= cap || est < out->est_bytes) {
+        out->format = fmt;
+        out->quality = q;
+        out->ppi = ppi;
+        out->est_bytes = est;
+    }
     return est <= cap;
 }
 

@@ -120,8 +120,24 @@ static struct str io_target_mode_str(enum map_area_target_mode m)
 
 
 // -----------------------------------------------------------------------------
-// primitive, curve, & style writers
+// URI validation & primitive, curve, & style writers
 // -----------------------------------------------------------------------------
+
+static bool io_uri_path_valid(struct str s)
+{
+    for (size_t i = 0; i < s.len; ++i) {
+        if ((unsigned char) s.str[i] < 0x20) return false;
+    }
+    return true;
+}
+
+static void io_uri_check_cb(
+        void *ctx, enum io_asset_slot, const struct map_asset_ref *ref, map_id)
+{
+    bool *ok = ctx;
+    if (*ok && ref && !io_uri_path_valid(strbuf_str(&ref->uri)))
+        *ok = false;
+}
 
 static void io_w_pt(struct writer *w, const char *key, struct pt p)
 {

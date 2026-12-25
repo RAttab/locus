@@ -252,6 +252,7 @@ static bool io_r_curve(
 static bool io_r_path_style(
         const struct io_sexpr_r_ctx *ctx, struct reader *in, struct map_path_style *out)
 {
+    map_path_style_free(out);
     *out = map_path_style_default();
     struct str key = {0};
     while (reader_next_form(in, &key)) {
@@ -345,6 +346,7 @@ static bool io_r_wall_end_cap(
 static bool io_r_wall_style(
         const struct io_sexpr_r_ctx *ctx, struct reader *in, struct map_wall_style *out)
 {
+    map_wall_style_free(out);
     *out = map_wall_style_default();
     struct str key = {0};
     while (reader_next_form(in, &key)) {

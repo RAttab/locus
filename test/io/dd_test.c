@@ -16,7 +16,7 @@ struct dd_test_resolver
 
 static bool dd_test_resolve_dd(
         void *ctx_raw, struct str pack_id, struct str rel_path,
-        struct strbuf *out_uri, uint32_t *out_w, uint32_t *out_h)
+        struct io_dd_asset_match *out)
 {
     struct dd_test_resolver *ctx = ctx_raw;
     ctx->resolve_calls++;
@@ -24,25 +24,25 @@ static bool dd_test_resolve_dd(
     if (str_eq_ci(pack_id, str_lit("p1")) &&
         str_eq_ci(rel_path, str_lit("textures/objects/chair.png")))
     {
-        strbuf_set_cstr(out_uri, "dd:p1/textures/objects/chair.png");
-        *out_w = 128;
-        *out_h = 128;
+        strbuf_set_cstr(out->uri, "dd:p1/textures/objects/chair.png");
+        out->w = 128;
+        out->h = 128;
         return true;
     }
     if (str_eq_ci(pack_id, str_lit("p1")) &&
         str_eq_ci(rel_path, str_lit("textures/portals/door.png")))
     {
-        strbuf_set_cstr(out_uri, "dd:p1/textures/portals/door.png");
-        *out_w = 256;
-        *out_h = 64;
+        strbuf_set_cstr(out->uri, "dd:p1/textures/portals/door.png");
+        out->w = 256;
+        out->h = 64;
         return true;
     }
     if (str_eq_ci(pack_id, str_lit("p1")) &&
         str_eq_ci(rel_path, str_lit("textures/paths/road.png")))
     {
-        strbuf_set_cstr(out_uri, "dd:p1/textures/paths/road.png");
-        *out_w = 512;
-        *out_h = 128;
+        strbuf_set_cstr(out->uri, "dd:p1/textures/paths/road.png");
+        out->w = 512;
+        out->h = 128;
         return true;
     }
     return false;
@@ -568,6 +568,7 @@ static void t_dd_errors_and_fuzz(void)
         "{\"world\":{\"format\":3,\"width\":10,\"height\":10,\"levels\":[]}}",
         "{\"world\":{\"format\":3,\"width\":10,\"height\":10,\"levels\":{}}}",
         "{\"world\":{\"format\":3,\"width\":10,\"height\":10,\"levels\":{\"abc\":{}}}}",
+        "{\"world\":{\"format\":3,\"width\":10,\"height\":10,\"levels\":{\"0\":{\"label\":\"A\"},\"00\":{\"label\":\"B\"}}}}",
     };
 
     for (size_t i = 0; i < array_len(bad_inputs); ++i) {
@@ -594,6 +595,100 @@ static void t_dd_errors_and_fuzz(void)
     expect_eq(m_skip->levels.v[0].walls.len, 0U);
     expect_eq(m_skip->levels.v[0].objects.len, 0U);
     map_free(m_skip);
+
+    // Portal with valid point_index=1 but out-of-range wall_distance=500.0 falls back to position.
+    static const char ptl_fallback_src[] =
+        "{\"world\":{\"format\":3,\"width\":10,\"height\":10,\"levels\":{\"0\":{"
+        "\"walls\":[{\"points\":\"PoolVector2Array( 0, 0, 512, 0, 512, 512 )\","
+        "\"portals\":[{\"position\":\"Vector2( 256, 0 )\",\"radius\":64,"
+        "\"point_index\":1,\"wall_distance\":500.0,\"closed\":true}]}]}}}}";
+    struct map *m_ptl = nullptr;
+    require(io_dd_import_mem(
+            str_lit("ptl.dungeondraft_map"), make_str_cstr(ptl_fallback_src),
+            nullptr, &m_ptl, nullptr));
+    require(expect_eq(m_ptl->levels.v[0].portals.len, 1U));
+    expect_eq(m_ptl->levels.v[0].portals.v[0].host.seg.ix, 0U);
+    expect_near(m_ptl->levels.v[0].portals.v[0].host.seg.t, 0.5, 1e-6);
+    map_free(m_ptl);
+
+    // Text box_border_width bounded on import and clamped before llround on export.
+    static const char text_bw_src[] =
+        "{\"world\":{\"format\":3,\"width\":10,\"height\":10,\"levels\":{\"0\":{"
+        "\"texts\":[{\"text\":\"Hi\",\"position\":\"Vector2( 256, 256 )\","
+        "\"box_shape\":1,\"box_border_width\":1e20}]}}}}";
+    struct map *m_tb = nullptr;
+    require(io_dd_import_mem(
+            str_lit("tb.dungeondraft_map"), make_str_cstr(text_bw_src),
+            nullptr, &m_tb, nullptr));
+    require(expect_eq(m_tb->levels.v[0].texts.len, 1U));
+    expect_le(m_tb->levels.v[0].texts.v[0].box.border_w, 1024.0);
+    m_tb->levels.v[0].texts.v[0].box.border_w = 1e300;
+    locus_cleanup(strbuf_free) struct strbuf tb_exp = {0};
+    expect(io_dd_export_mem(m_tb, nullptr, &tb_exp, nullptr));
+    map_free(m_tb);
+
+    // 60-layer import + layer 500/1000 deduplication + >64 layers preserving Walls & Labels.
+    {
+        locus_cleanup(strbuf_free) struct strbuf j60 = {0};
+        strbuf_append_cstr(&j60,
+                "{\"world\":{\"format\":3,\"width\":10,\"height\":10,\"levels\":{\"0\":{"
+                "\"walls\":[{\"points\":\"PoolVector2Array( 0, 0, 256, 0 )\"}],"
+                "\"texts\":[{\"text\":\"T\",\"position\":\"Vector2( 256, 256 )\"}],"
+                "\"objects\":[");
+        for (int i = 0; i < 58; ++i) {
+            strbuf_fmt(&j60, "%s{\"position\":\"Vector2( 256, 256 )\",\"layer\":%d}",
+                    i ? "," : "", i + 1);
+        }
+        strbuf_append_cstr(&j60, "]}}}}");
+        struct map *m60 = nullptr;
+        require(io_dd_import_mem(
+                str_lit("60.dungeondraft_map"), strbuf_str(&j60), nullptr, &m60, nullptr));
+        expect(map_validate(m60));
+        expect_eq(m60->levels.v[0].layers.len, 60U);
+        map_free(m60);
+    }
+    {
+        locus_cleanup(strbuf_free) struct strbuf jcol = {0};
+        strbuf_append_cstr(&jcol,
+                "{\"world\":{\"format\":3,\"width\":10,\"height\":10,\"levels\":{\"0\":{"
+                "\"walls\":[{\"points\":\"PoolVector2Array( 0, 0, 256, 0 )\"}],"
+                "\"texts\":[{\"text\":\"T\",\"position\":\"Vector2( 256, 256 )\"}],"
+                "\"objects\":[");
+        for (int i = 0; i < 66; ++i) {
+            int z = (i == 64) ? 500 : ((i == 65) ? 1000 : (i + 1));
+            strbuf_fmt(&jcol, "%s{\"position\":\"Vector2( 256, 256 )\",\"layer\":%d}",
+                    i ? "," : "", z);
+        }
+        strbuf_append_cstr(&jcol, "]}}}}");
+        struct map *m64 = nullptr;
+        require(io_dd_import_mem(
+                str_lit("64.dungeondraft_map"), strbuf_str(&jcol), nullptr, &m64, nullptr));
+        expect(map_validate(m64));
+        const struct map_level *lvl = &m64->levels.v[0];
+        expect_eq(lvl->layers.len, map_max_layers);
+        expect_ne(lvl->walls.v[0].layer_id, lvl->layers.v[0].id);
+        expect_ne(lvl->texts.v[0].layer_id, lvl->layers.v[0].id);
+        expect_ne(lvl->walls.v[0].layer_id, lvl->texts.v[0].layer_id);
+        // Objects on layer 500 and 1000 share the deduplicated Walls/Labels layers.
+        expect_eq(lvl->objects.v[64].layer_id, lvl->walls.v[0].layer_id);
+        expect_eq(lvl->objects.v[65].layer_id, lvl->texts.v[0].layer_id);
+        map_free(m64);
+    }
+
+    // Export overflow guard: valid map with obj.pos = (1e307, 0) fails cleanly with error.
+    struct map *m_ovf = map_alloc((struct map_opts) { .name = str_lit("Overflow") });
+    require_not_null(m_ovf);
+    struct map_object ovf_obj = map_object_default();
+    ovf_obj.pos = make_pt(1e307, 0.0);
+    expect_ne(map_add_object(m_ovf, m_ovf->levels.v[0].layers.v[0].id, &ovf_obj), map_id_nil);
+    map_object_free(&ovf_obj);
+    expect(map_validate(m_ovf));
+
+    locus_cleanup(strbuf_free) struct strbuf ovf_out = {0};
+    locus_cleanup(io_report_free) struct io_report ovf_rep = {0};
+    expect(!io_dd_export_mem(m_ovf, nullptr, &ovf_out, &ovf_rep));
+    expect(!strbuf_empty(&ovf_rep.err));
+    map_free(m_ovf);
 }
 
 static void t_io_dd_fuzz(void)

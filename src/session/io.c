@@ -8,6 +8,27 @@
 // embed mount & asset resolver
 // -----------------------------------------------------------------------------
 
+static_assert((uint8_t) io_embed_kind_nil == (uint8_t) asset_kind_nil);
+static_assert((uint8_t) io_embed_kind_object == (uint8_t) asset_kind_object);
+static_assert((uint8_t) io_embed_kind_floor == (uint8_t) asset_kind_floor);
+static_assert((uint8_t) io_embed_kind_path == (uint8_t) asset_kind_path);
+static_assert((uint8_t) io_embed_kind_wall == (uint8_t) asset_kind_wall);
+static_assert((uint8_t) io_embed_kind_portal == (uint8_t) asset_kind_portal);
+static_assert((uint8_t) io_embed_kind_light == (uint8_t) asset_kind_light);
+static_assert((uint8_t) io_embed_kind_prefab == (uint8_t) asset_kind_prefab);
+static_assert((uint8_t) io_embed_kind_len == (uint8_t) asset_kind_len);
+
+static_assert((uint8_t) io_embed_flag_nil == (uint8_t) asset_flag_nil);
+static_assert((uint8_t) io_embed_flag_colorable == (uint8_t) asset_flag_colorable);
+static_assert((uint8_t) io_embed_flag_wall_end == (uint8_t) asset_flag_wall_end);
+static_assert((uint8_t) io_embed_flag_from_pack == (uint8_t) asset_flag_from_pack);
+
+static_assert((uint8_t) io_embed_link_nil == (uint8_t) asset_link_nil);
+static_assert((uint8_t) io_embed_link_wall_end == (uint8_t) asset_link_wall_end);
+static_assert((uint8_t) io_embed_link_cave == (uint8_t) asset_link_cave);
+static_assert((uint8_t) io_embed_link_material == (uint8_t) asset_link_material);
+static_assert((uint8_t) io_embed_link_len == (uint8_t) asset_link_len);
+
 static void session_mount_file_embeds(void)
 {
     if (!sess.assets.db) return;
@@ -75,8 +96,8 @@ static bool session_res_read_asset(
     }
 
     strbuf_set(&out->uri, info.uri.len ? info.uri : uri);
-    out->kind = (uint8_t) info.kind;
-    out->flags = (uint8_t) info.flags;
+    out->kind = (enum io_embed_kind) info.kind;
+    out->flags = (enum io_embed_flags) info.flags;
     out->w = info.w;
     out->h = info.h;
     out->color_override.enabled = info.color_override.enabled;
@@ -99,24 +120,24 @@ static bool session_res_read_asset(
         if (!assets_db_info(db, lk_ptr[i].target, &linfo) || str_empty(linfo.uri))
             continue;
         arr_push(&out->links, ((struct io_embed_link) {
-            .kind = (uint8_t) lk_ptr[i].kind,
+            .kind = (enum io_embed_link_kind) lk_ptr[i].kind,
             .target_uri = strbuf_from(linfo.uri),
         }));
     }
     return true;
 }
 
-static bool session_res_resolve_dd( // style: ignore
+static bool session_res_resolve_dd(
         void *, struct str pack_id, struct str rel_path,
-        struct strbuf *out_uri, uint32_t *out_w, uint32_t *out_h)
+        struct io_dd_asset_match *out)
 {
     struct assets_db *db = sess.assets.db;
-    if (!db || !out_uri) return false;
+    if (!db || !out || !out->uri) return false;
     struct assets_info info = {0};
     if (!assets_db_find_by_rel(db, pack_id, rel_path, &info)) return false;
-    strbuf_set(out_uri, info.uri);
-    if (out_w) *out_w = info.w;
-    if (out_h) *out_h = info.h;
+    strbuf_set(out->uri, info.uri);
+    out->w = info.w;
+    out->h = info.h;
     return true;
 }
 
@@ -194,38 +215,18 @@ void session_set_portable(bool portable)
     session_emit(session_topic_map_meta);
 }
 
-static void session_fit_or_center_cam(void)
+static void session_adopt_loaded_map(
+        struct map *owned, struct str hist_label, bool mark_saved,
+        struct str opt_path, struct io_locus_load_out *opt_locus)
 {
-    if (!sess.map) return;
-    double w = (double) sess.map->grid.w;
-    double h = (double) sess.map->grid.h;
-    struct rect area = sess.canvas_rect;
-    if (area.w > 0 && area.h > 0) {
-        double pad = locus_min(24.0, 0.1 * locus_min((double) area.w, (double) area.h));
-        double avail_w = locus_max((double) area.w - 2.0 * pad, 1.0);
-        double avail_h = locus_max((double) area.h - 2.0 * pad, 1.0);
-        double ppc = locus_min(avail_w / w, avail_h / h);
-        sess.cam.zoom = locus_bound(
-                ppc / session_base_px_per_cell, session_min_zoom, session_max_zoom);
-        sess.cam.center = make_pt(0.5 * w, 0.5 * h);
-    }
-    else {
-        sess.cam.center = make_pt(0.5 * w, 0.5 * h);
-        sess.cam.zoom = session_default_zoom;
-    }
-}
-
-static void session_adopt_loaded_locus(
-        struct str opt_path, struct io_locus_load_out *loaded)
-{
-    assert(loaded && loaded->map && map_validate(loaded->map));
+    assert(owned && map_validate(owned));
 
     hist_free(sess.hist);
     map_free(sess.map);
-    sess.map = loaded->map;
-    loaded->map = nullptr;
-    sess.hist = hist_alloc((struct hist_opts) { .root_label = str_lit("Load Map") });
-    hist_mark_saved(sess.hist);
+    sess.map = owned;
+    sess.hist = hist_alloc((struct hist_opts) { .root_label = hist_label });
+    if (mark_saved) hist_mark_saved(sess.hist);
+    else hist_clear_saved(sess.hist);
     sess.clipboard.level_id = map_id_nil;
 
     arr_clear(&sess.sel);
@@ -243,12 +244,17 @@ static void session_adopt_loaded_locus(
     }
 
     io_embed_asset_arr_free(&sess.file.embeds);
-    sess.file.embeds = loaded->embeds;
-    loaded->embeds = (io_embed_asset_arr) {0};
-    sess.file.portable = loaded->had_embeds;
+    if (opt_locus) {
+        sess.file.embeds = opt_locus->embeds;
+        opt_locus->embeds = (io_embed_asset_arr) {0};
+        sess.file.portable = opt_locus->had_embeds;
+    }
+    else {
+        sess.file.portable = false;
+    }
 
     session_mount_file_embeds();
-    session_fit_or_center_cam();
+    session_cam_fit();
     session_emit(session_topic_all);
 }
 
@@ -258,7 +264,9 @@ bool session_load_locus_mem(struct str name, struct str src, struct io_report *o
     locus_cleanup(io_locus_load_out_free) struct io_locus_load_out loaded = {0};
     if (!io_locus_load_mem(name, src, &loaded, opt_out_rep))
         return false;
-    session_adopt_loaded_locus(str_nil(), &loaded);
+    struct map *m = loaded.map;
+    loaded.map = nullptr;
+    session_adopt_loaded_map(m, str_lit("Load Map"), true, str_nil(), &loaded);
     return true;
 }
 
@@ -268,7 +276,9 @@ bool session_load_locus(struct str path, struct io_report *opt_out_rep)
     locus_cleanup(io_locus_load_out_free) struct io_locus_load_out loaded = {0};
     if (!io_locus_load(path, &loaded, opt_out_rep))
         return false;
-    session_adopt_loaded_locus(path, &loaded);
+    struct map *m = loaded.map;
+    loaded.map = nullptr;
+    session_adopt_loaded_map(m, str_lit("Load Map"), true, path, &loaded);
     return true;
 }
 
@@ -328,26 +338,8 @@ bool session_import_dd(struct str path, struct io_report *opt_rep)
     if (!io_dd_import(path, &res, &imported, opt_rep))
         return false;
 
-    hist_free(sess.hist);
-    map_free(sess.map);
-    sess.map = imported;
-    sess.hist = hist_alloc((struct hist_opts) { .root_label = str_lit("Import Dungeondraft") });
-    hist_clear_saved(sess.hist);
-    sess.clipboard.level_id = map_id_nil;
-
-    arr_clear(&sess.sel);
-    if (sess.assets.pick.kind != session_pick_nil) {
-        session_pick_clear();
-        session_restore_tool_assets_ctx();
-    }
-
-    strbuf_clear(&sess.file.path);
-    io_embed_asset_arr_free(&sess.file.embeds);
-    sess.file.portable = false;
-
-    session_mount_file_embeds();
-    session_fit_or_center_cam();
-    session_emit(session_topic_all);
+    session_adopt_loaded_map(
+            imported, str_lit("Import Dungeondraft"), false, str_nil(), nullptr);
     return true;
 }
 
@@ -422,6 +414,12 @@ static void session_missing_check_ref(
     arr_push(&entry->entities, ent_id);
 }
 
+static void session_missing_visit_cb(
+        void *ctx, enum io_asset_slot, const struct map_asset_ref *ref, map_id ent_id)
+{
+    session_missing_check_ref(ctx, ref, ent_id);
+}
+
 static int session_missing_cmp(const void *a_raw, const void *b_raw)
 {
     const struct session_missing_asset *a = a_raw;
@@ -439,47 +437,7 @@ void session_collect_missing_assets(session_missing_asset_arr *out)
     if (!lvl) return;
 
     struct session_missing_ctx ctx = { .db = sess.assets.db, .out = out };
-    session_missing_check_ref(&ctx, &lvl->bg.asset, map_id_nil);
-
-    for (size_t i = 0; i < lvl->paths.len; ++i)
-        session_missing_check_ref(&ctx, &lvl->paths.v[i].style.asset, lvl->paths.v[i].id);
-
-    for (size_t i = 0; i < lvl->walls.len; ++i) {
-        const struct map_wall *w = &lvl->walls.v[i];
-        session_missing_check_ref(&ctx, &w->style.asset, w->id);
-        session_missing_check_ref(&ctx, &w->style.end_cap.asset, w->id);
-    }
-
-    for (size_t i = 0; i < lvl->portals.len; ++i)
-        session_missing_check_ref(&ctx, &lvl->portals.v[i].asset, lvl->portals.v[i].id);
-
-    for (size_t i = 0; i < lvl->objects.len; ++i)
-        session_missing_check_ref(&ctx, &lvl->objects.v[i].asset, lvl->objects.v[i].id);
-
-    for (size_t i = 0; i < lvl->lights.len; ++i)
-        session_missing_check_ref(&ctx, &lvl->lights.v[i].cookie, lvl->lights.v[i].id);
-
-    for (size_t i = 0; i < lvl->areas.len; ++i) {
-        const struct map_area *a = &lvl->areas.v[i];
-        for (size_t k = 0; k < a->ops.len; ++k) {
-            const struct map_area_op *op = &a->ops.v[k];
-            if (op->kind == map_area_op_floor) {
-                session_missing_check_ref(&ctx, &op->floor.asset, a->id);
-                session_missing_check_ref(&ctx, &op->floor.border.asset, a->id);
-            }
-            else if (op->kind == map_area_op_wall) {
-                session_missing_check_ref(&ctx, &op->wall.asset, a->id);
-                session_missing_check_ref(&ctx, &op->wall.end_cap.asset, a->id);
-            }
-            else if (op->kind == map_area_op_path) {
-                session_missing_check_ref(&ctx, &op->path.asset, a->id);
-            }
-            else if (op->kind == map_area_op_scatter) {
-                for (size_t p = 0; p < op->scatter.palette.len; ++p)
-                    session_missing_check_ref(&ctx, &op->scatter.palette.v[p].asset, a->id);
-            }
-        }
-    }
+    io_level_visit_assets(lvl, session_missing_visit_cb, &ctx);
 
     htable_free(&ctx.by_uri);
     arr_sort(out, session_missing_cmp);

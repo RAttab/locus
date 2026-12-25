@@ -191,11 +191,11 @@ static void t_session_resolver_and_collect_missing(void)
     expect_eq(ea.w, 32U);
 
     locus_cleanup(strbuf_free) struct strbuf r_uri = {0};
-    uint32_t rw = 0, rh = 0;
-    expect(res.resolve_dd(res.ctx, str_lit("default"), str_lit("OBJECTS/CRATE.PNG"), &r_uri, &rw, &rh));
+    struct io_dd_asset_match match = { .uri = &r_uri };
+    expect(res.resolve_dd(res.ctx, str_lit("default"), str_lit("OBJECTS/CRATE.PNG"), &match));
     expect_str_eq(strbuf_cstr(&r_uri), "fs:default/objects/crate.png");
-    expect_eq(rw, 32U);
-    expect_eq(rh, 32U);
+    expect_eq(match.w, 32U);
+    expect_eq(match.h, 32U);
 
     struct io_asset_pack_meta pmeta = {0};
     expect(res.pack_meta(res.ctx, str_lit("default"), &pmeta));

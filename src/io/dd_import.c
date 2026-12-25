@@ -90,6 +90,14 @@ static map_id io_dd_find_layer_id(const struct io_dd_import_ctx *ctx, int64_t z)
     return map_id_nil;
 }
 
+static bool io_dd_has_layer_z(const struct io_dd_import_ctx *ctx, int64_t z)
+{
+    for (size_t i = 0; i < ctx->layers.len; ++i) {
+        if (ctx->layers.v[i].z == z) return true;
+    }
+    return false;
+}
+
 static bool io_dd_setup_layers(
         struct io_dd_import_ctx *ctx, json_node_t j_lvl)
 {
@@ -105,12 +113,12 @@ static bool io_dd_setup_layers(
     bool has_walls = json_len(doc, j_walls) > 0 || json_len(doc, j_portals) > 0;
     bool has_texts = json_len(doc, j_texts) > 0;
 
-    if (has_walls) {
+    if (has_walls && !io_dd_has_layer_z(ctx, 500)) {
         arr_push(&ctx->layers, ((struct io_dd_layer_ref) {
             .z = 500, .shadow_h = 3.0, .name = strbuf_from(str_lit("Walls")),
         }));
     }
-    if (has_texts) {
+    if (has_texts && !io_dd_has_layer_z(ctx, 1000)) {
         arr_push(&ctx->layers, ((struct io_dd_layer_ref) {
             .z = 1000, .shadow_h = 0.0, .name = strbuf_from(str_lit("Labels")),
         }));
@@ -123,13 +131,45 @@ static bool io_dd_setup_layers(
 
     arr_sort(&ctx->layers, io_dd_layer_ref_cmp);
     if (ctx->layers.len > map_max_layers) {
-        for (size_t i = map_max_layers; i < ctx->layers.len; ++i)
-            strbuf_free(&ctx->layers.v[i].name);
-        ctx->layers.len = map_max_layers;
+        size_t reserved = (has_walls ? 1U : 0U) + (has_texts ? 1U : 0U);
+        size_t user_cap = map_max_layers - reserved;
+        size_t user_kept = 0;
+        size_t write_ix = 0;
+        for (size_t i = 0; i < ctx->layers.len; ++i) {
+            struct io_dd_layer_ref *lr = &ctx->layers.v[i];
+            bool keep = (has_walls && lr->z == 500) || (has_texts && lr->z == 1000);
+            if (!keep) {
+                if (user_kept < user_cap) user_kept++;
+                else {
+                    strbuf_free(&lr->name);
+                    continue;
+                }
+            }
+            ctx->layers.v[write_ix++] = *lr;
+        }
+        ctx->layers.len = write_ix;
     }
 
     size_t old_count = ctx->lvl->layers.len;
-    for (size_t i = 0; i < ctx->layers.len; ++i) {
+    assert(old_count < map_max_layers);
+
+    struct io_dd_layer_ref *first = &ctx->layers.v[0];
+    struct map_layer_def first_def = {
+        .name = first->name,
+        .shadow_h = first->shadow_h,
+        .slot = 1U,
+        .visible = true,
+        .printable = true,
+    };
+    first->id = map_add_layer(ctx->m, ctx->lvl->id, &first_def, ctx->lvl->layers.len);
+    if (first->id == map_id_nil) return false;
+    if (first->z == 500) ctx->walls_layer_id = first->id;
+    if (first->z == 1000) ctx->labels_layer_id = first->id;
+
+    for (size_t i = 0; i < old_count; ++i)
+        (void) map_del_layer(ctx->m, ctx->lvl->layers.v[0].id);
+
+    for (size_t i = 1; i < ctx->layers.len; ++i) {
         struct io_dd_layer_ref *lr = &ctx->layers.v[i];
         struct map_layer_def def = {
             .name = lr->name,
@@ -143,9 +183,6 @@ static bool io_dd_setup_layers(
         if (lr->z == 500) ctx->walls_layer_id = lr->id;
         if (lr->z == 1000) ctx->labels_layer_id = lr->id;
     }
-
-    for (size_t i = 0; i < old_count; ++i)
-        (void) map_del_layer(ctx->m, ctx->lvl->layers.v[0].id);
 
     ctx->lvl->active_layer = ctx->lvl->layers.v[0].id;
     if (ctx->walls_layer_id == map_id_nil) ctx->walls_layer_id = ctx->lvl->active_layer;
@@ -313,13 +350,14 @@ static void io_dd_import_wall_portals(
 
         int64_t pt_ix = -1;
         double wdist = 0.0;
-        if (json_get_i64(doc, j_ptl, str_lit("point_index"), &pt_ix) &&
+        bool has_wdist = json_get_i64(doc, j_ptl, str_lit("point_index"), &pt_ix) &&
             pt_ix >= 0 && (size_t) pt_ix < seg_count &&
             json_get_f64(doc, j_ptl, str_lit("wall_distance"), &wdist) &&
-            isfinite(wdist))
-        {
+            isfinite(wdist);
+        double rel = has_wdist ? (wdist - (double) pt_ix) : 0.0;
+        if (has_wdist && rel >= -1e-4 && rel <= 1.0 + 1e-4) {
             p.host.seg.ix = (uint32_t) pt_ix;
-            p.host.seg.t = locus_bound(wdist - (double) pt_ix, 0.0, 1.0);
+            p.host.seg.t = locus_bound(rel, 0.0, 1.0);
         }
         else {
             struct str pos_s = {0};
@@ -475,6 +513,29 @@ static void io_dd_import_objects(struct io_dd_import_ctx *ctx, json_node_t j_lvl
     }
 }
 
+static void io_dd_transform_pts(
+        const struct json_doc *doc, json_node_t j_obj, const char *rot_key,
+        const pt_arr *pts, struct map_curve *out)
+{
+    struct pt origin = {0}, sc = make_pt(1.0, 1.0);
+    struct str pos_s = {0}, sc_s = {0};
+    if (json_get_str(doc, j_obj, str_lit("position"), &pos_s))
+        (void) io_dd_parse_vec2(pos_s, &origin);
+    if (json_get_str(doc, j_obj, str_lit("scale"), &sc_s))
+        (void) io_dd_parse_vec2(sc_s, &sc);
+
+    double rot = 0.0;
+    if (!json_get_f64(doc, j_obj, make_str_cstr(rot_key), &rot) || !isfinite(rot))
+        rot = 0.0;
+    double ca = cos(rot), sa = sin(rot);
+
+    for (size_t i = 0; i < pts->len; ++i) {
+        struct pt sp = make_pt(pts->v[i].x * sc.x, pts->v[i].y * sc.y);
+        struct pt rp = (rot != 0.0) ? pt_rot(sp, ca, sa) : sp;
+        map_curve_push(out, pt_scale(pt_add(origin, rp), 1.0 / map_asset_ppc));
+    }
+}
+
 static void io_dd_import_paths(struct io_dd_import_ctx *ctx, json_node_t j_lvl)
 {
     const struct json_doc *doc = ctx->doc;
@@ -488,18 +549,6 @@ static void io_dd_import_paths(struct io_dd_import_ctx *ctx, json_node_t j_lvl)
             !io_dd_parse_vec2_arr(pts_s, &pts) || pts.len < 2)
             continue;
 
-        struct pt origin = {0}, sc = make_pt(1.0, 1.0);
-        struct str pos_s = {0}, sc_s = {0};
-        if (json_get_str(doc, j_path, str_lit("position"), &pos_s))
-            (void) io_dd_parse_vec2(pos_s, &origin);
-        if (json_get_str(doc, j_path, str_lit("scale"), &sc_s))
-            (void) io_dd_parse_vec2(sc_s, &sc);
-
-        double rot = 0.0;
-        if (!json_get_f64(doc, j_path, str_lit("rotation"), &rot) || !isfinite(rot))
-            rot = 0.0;
-        double ca = cos(rot), sa = sin(rot);
-
         bool loop = false;
         (void) json_get_bool(doc, j_path, str_lit("loop"), &loop);
         if (loop && pts.len > 2 && pt_dist2(pts.v[0], pts.v[pts.len - 1]) <= 1e-6)
@@ -512,11 +561,7 @@ static void io_dd_import_paths(struct io_dd_import_ctx *ctx, json_node_t j_lvl)
         if (json_get_f64(doc, j_path, str_lit("smoothness"), &smooth) && isfinite(smooth))
             p.curve.catmull_rom = (smooth > 0.0);
 
-        for (size_t i = 0; i < pts.len; ++i) {
-            struct pt sp = make_pt(pts.v[i].x * sc.x, pts.v[i].y * sc.y);
-            struct pt rp = (rot != 0.0) ? pt_rot(sp, ca, sa) : sp;
-            map_curve_push(&p.curve, pt_scale(pt_add(origin, rp), 1.0 / map_asset_ppc));
-        }
+        io_dd_transform_pts(doc, j_path, "rotation", &pts, &p.curve);
 
         bool fade_in = false, fade_out = false, grow = false, shrink = false;
         (void) json_get_bool(doc, j_path, str_lit("fade_in"), &fade_in);
@@ -565,24 +610,8 @@ static void io_dd_import_patterns(struct io_dd_import_ctx *ctx, json_node_t j_lv
             pts.len--;
         if (pts.len < 3) continue;
 
-        struct pt origin = {0}, sc = make_pt(1.0, 1.0);
-        struct str pos_s = {0}, sc_s = {0};
-        if (json_get_str(doc, j_pat, str_lit("position"), &pos_s))
-            (void) io_dd_parse_vec2(pos_s, &origin);
-        if (json_get_str(doc, j_pat, str_lit("scale"), &sc_s))
-            (void) io_dd_parse_vec2(sc_s, &sc);
-
-        double srot = 0.0;
-        if (!json_get_f64(doc, j_pat, str_lit("shape_rotation"), &srot) || !isfinite(srot))
-            srot = 0.0;
-        double ca = cos(srot), sa = sin(srot);
-
         locus_cleanup(map_curve_free) struct map_curve ring = { .closed = true };
-        for (size_t i = 0; i < pts.len; ++i) {
-            struct pt sp = make_pt(pts.v[i].x * sc.x, pts.v[i].y * sc.y);
-            struct pt rp = (srot != 0.0) ? pt_rot(sp, ca, sa) : sp;
-            map_curve_push(&ring, pt_scale(pt_add(origin, rp), 1.0 / map_asset_ppc));
-        }
+        io_dd_transform_pts(doc, j_pat, "shape_rotation", &pts, &ring);
         if (!map_curve_valid(&ring)) continue;
 
         locus_cleanup(map_area_free) struct map_area area = map_area_default();
@@ -704,11 +733,8 @@ static void io_dd_import_texts(struct io_dd_import_ctx *ctx, json_node_t j_lvl)
         }
 
         struct str fname = {0};
-        if (json_get_str(doc, j_text, str_lit("font_name"), &fname)) {
-            locus_cleanup(strbuf_free) struct strbuf fn = {0};
-            io_dd_sanitize_name(fname, "IBM Plex Sans", &fn);
-            strbuf_set(&t.font.family, strbuf_str(&fn));
-        }
+        if (json_get_str(doc, j_text, str_lit("font_name"), &fname))
+            io_dd_sanitize_name(fname, "IBM Plex Sans", &t.font.family);
 
         double fsize = 32.0;
         if (json_get_f64(doc, j_text, str_lit("font_size"), &fsize) && isfinite(fsize)) {
@@ -731,7 +757,7 @@ static void io_dd_import_texts(struct io_dd_import_ctx *ctx, json_node_t j_lvl)
         if (json_get_f64(doc, j_text, str_lit("box_border_width"), &bw) &&
             isfinite(bw) && bw >= 0.0)
         {
-            t.box.border_w = bw / 64.0;
+            t.box.border_w = locus_bound(bw / 64.0, 0.0, 1024.0);
         }
 
         if (map_text_valid(&t))
@@ -914,6 +940,12 @@ bool io_dd_import_mem(
         arr_push(&lvl_list, ((struct io_dd_lvl_entry) { .idx = idx, .node = it }));
     }
     arr_sort(&lvl_list, io_dd_lvl_entry_cmp);
+    for (size_t i = 1; i < lvl_list.len; ++i) {
+        if (lvl_list.v[i].idx == lvl_list.v[i - 1].idx) {
+            io_report_set_err(opt_out_rep, str_lit("duplicate Dungeondraft level index"));
+            return false;
+        }
+    }
 
     locus_cleanup(strbuf_free) struct strbuf map_name = {0};
     io_dd_sanitize_name(path_stem(name), "Imported Dungeondraft Map", &map_name);

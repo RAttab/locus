@@ -275,6 +275,23 @@ static void t_prefab_v2_lights_and_legacy_compat(void)
         expect_eq(lcompat.items.len, 0UL);
         test_stderr_clear();
     }
+
+    // Asset URIs with control chars (< 0x20) fail io_prefab_save_mem() cleanly.
+    struct map_bundle bad_uri_b = {
+        .name = strbuf_from(str_lit("BadURI")),
+        .dim = { .w = 1.0, .h = 1.0 },
+    };
+    struct map_bundle_item bu_it = {
+        .local_id = 1,
+        .kind = map_kind_object,
+        .layer_name = strbuf_from(str_lit("Objects")),
+        .object = map_object_default(),
+    };
+    map_asset_ref_set(&bu_it.object.asset, str_lit("pack://objs/bad\turi.png"), 64, 64);
+    arr_push(&bad_uri_b.items, bu_it);
+    locus_cleanup(strbuf_free) struct strbuf bad_p_out = {0};
+    expect(!io_prefab_save_mem(&bad_uri_b, nullptr, 0, &bad_p_out));
+    map_bundle_free(&bad_uri_b);
 }
 
 

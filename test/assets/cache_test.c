@@ -1244,6 +1244,39 @@ static void t_cache_embeds_read_raw_and_find_by_rel(void)
     expect_gt(assets_db_gen(db), gen1);
     expect(!assets_db_info(db, emb_fl, &info));
     expect_eq(assets_db_tex_get(db, emb_fl).tex, 0U);
+
+    // Zero-byte embeds are skipped and never appear in assets_db_info().
+    const struct assets_embed_entry empty_embed = {
+        .uri = str_lit("pack://custom/empty.png"),
+        .kind = asset_kind_object,
+        .w = 32, .h = 32,
+        .bytes = png_blue.data, .bytes_len = 0,
+    };
+    assets_db_set_embeds(db, &empty_embed, 1U);
+    expect(!assets_db_info(db, assets_uri_id(empty_embed.uri), &info));
+
+    // Commit catalog evicts cached embed when local catalog supplies the same ID.
+    locus_cleanup(strbuf_free) struct strbuf later_uri = {0};
+    strbuf_setf(&later_uri, "fs:%.*s/later.png", str_fmt(root_id));
+    asset_id later_id = assets_uri_id(strbuf_str(&later_uri));
+    const struct assets_embed_entry later_embed = {
+        .uri = strbuf_str(&later_uri),
+        .kind = asset_kind_object,
+        .w = 16, .h = 16,
+        .bytes = png_red.data, .bytes_len = png_red.len,
+    };
+    assets_db_set_embeds(db, &later_embed, 1U);
+    struct assets_tex lt1 = cache_wait_canvas(db, later_id);
+    expect(!lt1.pending && lt1.tex != 0U && lt1.w == 16U && lt1.h == 16U);
+
+    cache_write_img_file(test_loc_here(), strbuf_str(&root_dir), "later.png", &png_green);
+    require(assets_db_scan_sync(db));
+    expect(assets_db_info(db, later_id, &info));
+    expect_eq(info.w, 24U);
+    expect(assets_db_tex_get(db, later_id).pending);
+    struct assets_tex lt2 = cache_wait_canvas(db, later_id);
+    expect(!lt2.pending && lt2.tex != 0U && lt2.w == 24U && lt2.h == 24U);
+    assets_db_clear_embeds(db);
 }
 
 

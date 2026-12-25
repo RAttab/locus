@@ -15,6 +15,7 @@ struct io_dd_export_ctx
     struct io_report *rep;
     struct json_writer w;
     uint64_t next_node_id;
+    bool ok;
     struct
     {
         strbuf_arr ids;
@@ -26,6 +27,36 @@ struct io_dd_export_ctx
         struct { bool rot, halo; } text;
     } warned;
 };
+
+static bool io_dd_scale_px(struct io_dd_export_ctx *ctx, double v, double *out)
+{
+    double r = v * map_asset_ppc;
+    if (!isfinite(r)) {
+        if (ctx->ok) {
+            ctx->ok = false;
+            io_report_set_err(ctx->rep,
+                    str_lit("coordinate or dimension overflows Dungeondraft pixel range"));
+        }
+        return false;
+    }
+    *out = r;
+    return true;
+}
+
+static bool io_dd_scale_pt(struct io_dd_export_ctx *ctx, struct pt p, struct pt *out)
+{
+    struct pt r = pt_scale(p, map_asset_ppc);
+    if (!pt_finite(r)) {
+        if (ctx->ok) {
+            ctx->ok = false;
+            io_report_set_err(ctx->rep,
+                    str_lit("coordinate overflows Dungeondraft pixel range"));
+        }
+        return false;
+    }
+    *out = r;
+    return true;
+}
 
 static void io_dd_export_ctx_free(struct io_dd_export_ctx *ctx)
 {
@@ -81,37 +112,21 @@ static void io_dd_scan_uri_pack(struct io_dd_export_ctx *ctx, struct str raw)
         io_dd_track_pack(ctx, strbuf_str(&u.pack_id));
 }
 
+static void io_dd_collect_pack_cb(
+        void *ctx, enum io_asset_slot slot, const struct map_asset_ref *ref, map_id)
+{
+    if (!ref || slot == io_asset_slot_bg ||
+        slot == io_asset_slot_wall_end || slot == io_asset_slot_area_border)
+    {
+        return;
+    }
+    io_dd_scan_uri_pack(ctx, strbuf_str(&ref->uri));
+}
+
 static void io_dd_collect_packs(struct io_dd_export_ctx *ctx)
 {
-    for (size_t li = 0; li < ctx->m->levels.len; ++li) {
-        const struct map_level *lvl = &ctx->m->levels.v[li];
-        for (size_t i = 0; i < lvl->paths.len; ++i)
-            io_dd_scan_uri_pack(ctx, strbuf_str(&lvl->paths.v[i].style.asset.uri));
-        for (size_t i = 0; i < lvl->walls.len; ++i)
-            io_dd_scan_uri_pack(ctx, strbuf_str(&lvl->walls.v[i].style.asset.uri));
-        for (size_t i = 0; i < lvl->portals.len; ++i)
-            io_dd_scan_uri_pack(ctx, strbuf_str(&lvl->portals.v[i].asset.uri));
-        for (size_t i = 0; i < lvl->objects.len; ++i)
-            io_dd_scan_uri_pack(ctx, strbuf_str(&lvl->objects.v[i].asset.uri));
-        for (size_t i = 0; i < lvl->lights.len; ++i)
-            io_dd_scan_uri_pack(ctx, strbuf_str(&lvl->lights.v[i].cookie.uri));
-        for (size_t i = 0; i < lvl->areas.len; ++i) {
-            const struct map_area *a = &lvl->areas.v[i];
-            for (size_t k = 0; k < a->ops.len; ++k) {
-                const struct map_area_op *op = &a->ops.v[k];
-                if (op->kind == map_area_op_floor)
-                    io_dd_scan_uri_pack(ctx, strbuf_str(&op->floor.asset.uri));
-                else if (op->kind == map_area_op_wall)
-                    io_dd_scan_uri_pack(ctx, strbuf_str(&op->wall.asset.uri));
-                else if (op->kind == map_area_op_path)
-                    io_dd_scan_uri_pack(ctx, strbuf_str(&op->path.asset.uri));
-                else if (op->kind == map_area_op_scatter) {
-                    for (size_t p = 0; p < op->scatter.palette.len; ++p)
-                        io_dd_scan_uri_pack(ctx, strbuf_str(&op->scatter.palette.v[p].asset.uri));
-                }
-            }
-        }
-    }
+    for (size_t li = 0; li < ctx->m->levels.len; ++li)
+        io_level_visit_assets(&ctx->m->levels.v[li], io_dd_collect_pack_cb, ctx);
 }
 
 
@@ -173,17 +188,45 @@ static void io_dd_w_header(struct io_dd_export_ctx *ctx)
 // entities & area bakes
 // -----------------------------------------------------------------------------
 
-static void io_dd_w_wall_portal(
+static void io_dd_w_portal_obj(
         struct io_dd_export_ctx *ctx, const struct map_portal *ptl,
-        const struct map_wall *host, const struct map_curve_flat *flat,
-        struct str wall_node_id)
+        struct pt pos, double angle,
+        uint32_t pt_ix, struct str wall_node_id, double wdist)
 {
+    struct pt pos_px = {0};
+    double radius_px = 0.0;
+    if (!io_dd_scale_pt(ctx, pos, &pos_px) ||
+        !io_dd_scale_px(ctx, 0.5 * map_portal_width(ptl), &radius_px))
+    {
+        return;
+    }
+
     struct json_writer *w = &ctx->w;
     locus_cleanup(strbuf_free) struct strbuf uri = {0};
     locus_cleanup(strbuf_free) struct strbuf nid = {0};
     io_dd_prep_uri(ctx, strbuf_str(&ptl->asset.uri), &uri);
     io_dd_next_id(ctx, &nid);
 
+    json_w_obj_open(w);
+    io_dd_w_vec2(w, "position", pos_px);
+    json_w_field_f64(w, "rotation", angle);
+    io_dd_w_vec2(w, "scale", make_pt(1.0, 1.0));
+    io_dd_w_vec2(w, "direction", make_pt(cos(angle), sin(angle)));
+    json_w_field_str(w, "texture", strbuf_str(&uri));
+    json_w_field_f64(w, "radius", radius_px);
+    json_w_field_u64(w, "point_index", pt_ix);
+    json_w_field_str(w, "wall_id", wall_node_id);
+    json_w_field_f64(w, "wall_distance", wdist);
+    json_w_field_bool(w, "closed", ptl->light.state != map_portal_open);
+    json_w_field_str(w, "node_id", strbuf_str(&nid));
+    json_w_obj_close(w);
+}
+
+static void io_dd_w_wall_portal(
+        struct io_dd_export_ctx *ctx, const struct map_portal *ptl,
+        const struct map_wall *host, const struct map_curve_flat *flat,
+        struct str wall_node_id)
+{
     struct map_portal_pose pose = {0};
     if (!map_portal_pose_eval(ptl, host, flat, &pose)) return;
 
@@ -206,25 +249,15 @@ static void io_dd_w_wall_portal(
         }
     }
 
-    json_w_obj_open(w);
-    io_dd_w_vec2(w, "position", pt_scale(pose.base_center, map_asset_ppc));
-    json_w_field_f64(w, "rotation", pose.angle);
-    io_dd_w_vec2(w, "scale", make_pt(1.0, 1.0));
-    io_dd_w_vec2(w, "direction", make_pt(cos(pose.angle), sin(pose.angle)));
-    json_w_field_str(w, "texture", strbuf_str(&uri));
-    json_w_field_f64(w, "radius", 0.5 * map_portal_width(ptl) * map_asset_ppc);
-    json_w_field_u64(w, "point_index", pt_ix);
-    json_w_field_str(w, "wall_id", wall_node_id);
-    json_w_field_f64(w, "wall_distance", wdist);
-    json_w_field_bool(w, "closed", ptl->light.state != map_portal_open);
-    json_w_field_str(w, "node_id", strbuf_str(&nid));
-    json_w_obj_close(w);
+    io_dd_w_portal_obj(
+            ctx, ptl, pose.base_center, pose.angle, pt_ix, wall_node_id, wdist);
 }
 
 static void io_dd_w_one_wall(
         struct io_dd_export_ctx *ctx, const struct map_wall *wall,
         const struct map_portal *const *ptls, size_t ptls_len)
 {
+    if (!ctx->ok) return;
     locus_cleanup(map_curve_flat_free) struct map_curve_flat flat = {0};
     if (!map_curve_flatten(&wall->curve, 0.0, &flat) ||
         flat.pts.len < 2)
@@ -232,8 +265,11 @@ static void io_dd_w_one_wall(
 
     locus_cleanup(arr_cleanup) pt_arr px_pts = {0};
     arr_reserve(&px_pts, flat.pts.len);
-    for (size_t i = 0; i < flat.pts.len; ++i)
-        arr_push(&px_pts, pt_scale(flat.pts.v[i], map_asset_ppc));
+    for (size_t i = 0; i < flat.pts.len; ++i) {
+        struct pt px = {0};
+        if (!io_dd_scale_pt(ctx, flat.pts.v[i], &px)) return;
+        arr_push(&px_pts, px);
+    }
 
     locus_cleanup(strbuf_free) struct strbuf uri = {0};
     locus_cleanup(strbuf_free) struct strbuf nid = {0};
@@ -256,27 +292,29 @@ static void io_dd_w_one_wall(
     json_w_field_str(w, "node_id", strbuf_str(&nid));
 
     json_w_field_arr_open(w, "portals");
-    for (size_t i = 0; i < ptls_len; ++i)
+    for (size_t i = 0; i < ptls_len && ctx->ok; ++i)
         io_dd_w_wall_portal(ctx, ptls[i], wall, &flat, strbuf_str(&nid));
+    if (!ctx->ok) return;
     json_w_arr_close(w);
     json_w_obj_close(w);
 }
 
 static void io_dd_w_walls(struct io_dd_export_ctx *ctx, const struct map_level *lvl)
 {
+    if (!ctx->ok) return;
     json_w_field_arr_open(&ctx->w, "walls");
     locus_cleanup(arr_cleanup) map_portal_ref_arr hosted = {0};
 
-    for (size_t i = 0; i < lvl->walls.len; ++i) {
+    for (size_t i = 0; i < lvl->walls.len && ctx->ok; ++i) {
         const struct map_wall *wall = &lvl->walls.v[i];
         map_wall_portals_collect(ctx->m, wall->id, &hosted);
         io_dd_w_one_wall(ctx, wall, hosted.v, hosted.len);
     }
 
-    for (size_t ai = 0; ai < lvl->areas.len; ++ai) {
+    for (size_t ai = 0; ai < lvl->areas.len && ctx->ok; ++ai) {
         const struct map_area *area = &lvl->areas.v[ai];
         map_area_portals_collect(ctx->m, area->id, &hosted);
-        for (size_t oi = 0; oi < area->ops.len; ++oi) {
+        for (size_t oi = 0; oi < area->ops.len && ctx->ok; ++oi) {
             const struct map_area_op *op = &area->ops.v[oi];
             if (op->kind != map_area_op_wall) continue;
 
@@ -285,7 +323,7 @@ static void io_dd_w_walls(struct io_dd_export_ctx *ctx, const struct map_level *
             if (!map_area_bake_wall(area, op, hosted.v, hosted.len, &baked))
                 continue;
 
-            for (size_t wi = 0; wi < baked.walls.len; ++wi) {
+            for (size_t wi = 0; wi < baked.walls.len && ctx->ok; ++wi) {
                 locus_cleanup(arr_cleanup) map_portal_ref_arr w_ptls = {0};
                 for (size_t pi = 0; pi < baked.portals.len; ++pi) {
                     if (baked.portals.v[pi].wall_ix != wi) continue;
@@ -297,37 +335,21 @@ static void io_dd_w_walls(struct io_dd_export_ctx *ctx, const struct map_level *
             }
         }
     }
-    json_w_arr_close(&ctx->w);
+    if (ctx->ok) json_w_arr_close(&ctx->w);
 }
 
 static void io_dd_w_portals(struct io_dd_export_ctx *ctx, const struct map_level *lvl)
 {
+    if (!ctx->ok) return;
     struct json_writer *w = &ctx->w;
     json_w_field_arr_open(w, "portals");
-    for (size_t i = 0; i < lvl->portals.len; ++i) {
+    for (size_t i = 0; i < lvl->portals.len && ctx->ok; ++i) {
         const struct map_portal *ptl = &lvl->portals.v[i];
         if (ptl->host.id != map_id_nil) continue;
-
-        locus_cleanup(strbuf_free) struct strbuf uri = {0};
-        locus_cleanup(strbuf_free) struct strbuf nid = {0};
-        io_dd_prep_uri(ctx, strbuf_str(&ptl->asset.uri), &uri);
-        io_dd_next_id(ctx, &nid);
-
-        json_w_obj_open(w);
-        io_dd_w_vec2(w, "position", pt_scale(ptl->pos, map_asset_ppc));
-        json_w_field_f64(w, "rotation", ptl->angle);
-        io_dd_w_vec2(w, "scale", make_pt(1.0, 1.0));
-        io_dd_w_vec2(w, "direction", make_pt(cos(ptl->angle), sin(ptl->angle)));
-        json_w_field_str(w, "texture", strbuf_str(&uri));
-        json_w_field_f64(w, "radius", 0.5 * map_portal_width(ptl) * map_asset_ppc);
-        json_w_field_u64(w, "point_index", 0);
-        json_w_field_cstr(w, "wall_id", "ffffffff");
-        json_w_field_f64(w, "wall_distance", 0.0);
-        json_w_field_bool(w, "closed", ptl->light.state != map_portal_open);
-        json_w_field_str(w, "node_id", strbuf_str(&nid));
-        json_w_obj_close(w);
+        io_dd_w_portal_obj(
+                ctx, ptl, ptl->pos, ptl->angle, 0U, str_lit("ffffffff"), 0.0);
     }
-    json_w_arr_close(w);
+    if (ctx->ok) json_w_arr_close(w);
 }
 
 static bool io_dd_curve_has_handles(const struct map_curve *c)
@@ -346,6 +368,7 @@ static void io_dd_w_one_path(
         struct io_dd_export_ctx *ctx, const struct map_level *lvl,
         const struct map_path *p)
 {
+    if (!ctx->ok) return;
     locus_cleanup(arr_cleanup) pt_arr world_pts = {0};
     bool smooth = p->curve.catmull_rom;
     if (io_dd_curve_has_handles(&p->curve)) {
@@ -363,11 +386,30 @@ static void io_dd_w_one_path(
             arr_push(&world_pts, p->curve.pts.v[i].pos);
     }
 
-    struct pt origin_px = pt_scale(world_pts.v[0], map_asset_ppc);
+    struct pt origin_px = {0};
+    double width_px = 0.0;
+    if (!io_dd_scale_pt(ctx, world_pts.v[0], &origin_px) ||
+        !io_dd_scale_px(ctx, map_path_width(p), &width_px))
+    {
+        return;
+    }
+
     locus_cleanup(arr_cleanup) pt_arr local_pts = {0};
     arr_reserve(&local_pts, world_pts.len);
-    for (size_t i = 0; i < world_pts.len; ++i)
-        arr_push(&local_pts, pt_sub(pt_scale(world_pts.v[i], map_asset_ppc), origin_px));
+    for (size_t i = 0; i < world_pts.len; ++i) {
+        struct pt px = {0};
+        if (!io_dd_scale_pt(ctx, world_pts.v[i], &px)) return;
+        struct pt local = pt_sub(px, origin_px);
+        if (!pt_finite(local)) {
+            if (ctx->ok) {
+                ctx->ok = false;
+                io_report_set_err(ctx->rep,
+                        str_lit("coordinate overflows Dungeondraft pixel range"));
+            }
+            return;
+        }
+        arr_push(&local_pts, local);
+    }
 
     locus_cleanup(strbuf_free) struct strbuf uri = {0};
     locus_cleanup(strbuf_free) struct strbuf nid = {0};
@@ -382,7 +424,7 @@ static void io_dd_w_one_path(
     io_dd_w_vec2_arr(w, "edit_points", local_pts.v, local_pts.len);
     json_w_field_f64(w, "smoothness", smooth ? 1.0 : 0.0);
     json_w_field_str(w, "texture", strbuf_str(&uri));
-    json_w_field_f64(w, "width", map_path_width(p) * map_asset_ppc);
+    json_w_field_f64(w, "width", width_px);
     json_w_field_i64(w, "layer", io_dd_export_layer_z(lvl, p->layer_id));
     json_w_field_bool(w, "fade_in", p->style.ends.start.style == path_end_fade);
     json_w_field_bool(w, "fade_out", p->style.ends.end.style == path_end_fade);
@@ -396,30 +438,35 @@ static void io_dd_w_one_path(
 
 static void io_dd_w_paths(struct io_dd_export_ctx *ctx, const struct map_level *lvl)
 {
+    if (!ctx->ok) return;
     json_w_field_arr_open(&ctx->w, "paths");
-    for (size_t i = 0; i < lvl->paths.len; ++i)
+    for (size_t i = 0; i < lvl->paths.len && ctx->ok; ++i)
         io_dd_w_one_path(ctx, lvl, &lvl->paths.v[i]);
 
-    for (size_t ai = 0; ai < lvl->areas.len; ++ai) {
+    for (size_t ai = 0; ai < lvl->areas.len && ctx->ok; ++ai) {
         const struct map_area *area = &lvl->areas.v[ai];
-        for (size_t oi = 0; oi < area->ops.len; ++oi) {
+        for (size_t oi = 0; oi < area->ops.len && ctx->ok; ++oi) {
             const struct map_area_op *op = &area->ops.v[oi];
             if (op->kind != map_area_op_path) continue;
             locus_cleanup(arr_cleanup) map_path_arr baked = {0};
             if (!map_area_bake_path(area, op, &baked)) continue;
             for (size_t pi = 0; pi < baked.len; ++pi) {
-                io_dd_w_one_path(ctx, lvl, &baked.v[pi]);
+                if (ctx->ok) io_dd_w_one_path(ctx, lvl, &baked.v[pi]);
                 map_path_free(&baked.v[pi]);
             }
         }
     }
-    json_w_arr_close(&ctx->w);
+    if (ctx->ok) json_w_arr_close(&ctx->w);
 }
 
 static void io_dd_w_one_object(
         struct io_dd_export_ctx *ctx, const struct map_level *lvl,
         const struct map_object *o)
 {
+    if (!ctx->ok) return;
+    struct pt pos_px = {0};
+    if (!io_dd_scale_pt(ctx, o->pos, &pos_px)) return;
+
     struct json_writer *w = &ctx->w;
     locus_cleanup(strbuf_free) struct strbuf uri = {0};
     locus_cleanup(strbuf_free) struct strbuf nid = {0};
@@ -430,7 +477,7 @@ static void io_dd_w_one_object(
     double sy = o->flip.y ? -o->scale : o->scale;
 
     json_w_obj_open(w);
-    io_dd_w_vec2(w, "position", pt_scale(o->pos, map_asset_ppc));
+    io_dd_w_vec2(w, "position", pos_px);
     json_w_field_f64(w, "rotation", o->angle);
     io_dd_w_vec2(w, "scale", make_pt(sx, sy));
     json_w_field_bool(w, "mirror", o->flip.x);
@@ -446,55 +493,91 @@ static void io_dd_w_one_object(
 
 static void io_dd_w_objects(struct io_dd_export_ctx *ctx, const struct map_level *lvl)
 {
+    if (!ctx->ok) return;
     json_w_field_arr_open(&ctx->w, "objects");
-    for (size_t i = 0; i < lvl->objects.len; ++i)
+    for (size_t i = 0; i < lvl->objects.len && ctx->ok; ++i)
         io_dd_w_one_object(ctx, lvl, &lvl->objects.v[i]);
 
-    for (size_t ai = 0; ai < lvl->areas.len; ++ai) {
+    for (size_t ai = 0; ai < lvl->areas.len && ctx->ok; ++ai) {
         const struct map_area *area = &lvl->areas.v[ai];
-        bool has_scatter = false;
-        for (size_t oi = 0; oi < area->ops.len; ++oi) {
-            if (area->ops.v[oi].kind == map_area_op_scatter) { has_scatter = true; break; }
-        }
-        if (!has_scatter) continue;
-
+        bool geom_ready = false;
         locus_cleanup(map_area_geom_free) struct map_area_geom geom = {0};
-        if (!map_area_eval_geom(area, 0.0, &geom)) continue;
 
-        for (size_t oi = 0; oi < area->ops.len; ++oi) {
+        for (size_t oi = 0; oi < area->ops.len && ctx->ok; ++oi) {
             const struct map_area_op *op = &area->ops.v[oi];
             if (op->kind != map_area_op_scatter) continue;
+            if (!geom_ready) {
+                if (!map_area_eval_geom(area, 0.0, &geom)) break;
+                geom_ready = true;
+            }
 
             locus_cleanup(arr_cleanup) map_object_arr baked = {0};
             if (!map_area_bake_scatter(area, &geom, op, &baked)) continue;
             for (size_t bi = 0; bi < baked.len; ++bi) {
-                io_dd_w_one_object(ctx, lvl, &baked.v[bi]);
+                if (ctx->ok) io_dd_w_one_object(ctx, lvl, &baked.v[bi]);
                 map_object_free(&baked.v[bi]);
             }
         }
     }
-    json_w_arr_close(&ctx->w);
+    if (ctx->ok) json_w_arr_close(&ctx->w);
+}
+
+static void io_dd_w_pattern_ring(
+        struct io_dd_export_ctx *ctx, const struct map_level *lvl,
+        const struct map_area_op *op, const struct poly *tpoly,
+        const struct poly_ring *pr, struct str uri)
+{
+    if (pr->role == poly_ring_hole) {
+        io_dd_warn_once(ctx, &ctx->warned.hole_pattern,
+                "Area hole rings omitted from Dungeondraft patterns");
+        return;
+    }
+    if (pr->len < 3) return;
+
+    locus_cleanup(arr_cleanup) pt_arr px_pts = {0};
+    arr_reserve(&px_pts, pr->len);
+    for (uint32_t k = 0; k < pr->len; ++k) {
+        struct pt px = {0};
+        if (!io_dd_scale_pt(ctx, tpoly->verts.v[pr->off + k], &px)) return;
+        arr_push(&px_pts, px);
+    }
+
+    locus_cleanup(strbuf_free) struct strbuf nid = {0};
+    io_dd_next_id(ctx, &nid);
+
+    struct json_writer *w = &ctx->w;
+    json_w_obj_open(w);
+    io_dd_w_vec2(w, "position", make_pt(0.0, 0.0));
+    json_w_field_f64(w, "shape_rotation", 0.0);
+    io_dd_w_vec2(w, "scale", make_pt(1.0, 1.0));
+    io_dd_w_vec2_arr(w, "points", px_pts.v, px_pts.len);
+    json_w_field_i64(w, "layer", io_dd_export_layer_z(lvl, op->layer_id));
+    io_dd_w_argb(w, "color", op->floor.tint);
+    json_w_field_bool(w, "outline", op->floor.border.enabled);
+    json_w_field_str(w, "texture", uri);
+    json_w_field_f64(w, "rotation", op->floor.rotation);
+    json_w_field_str(w, "node_id", strbuf_str(&nid));
+    json_w_obj_close(w);
 }
 
 static void io_dd_w_patterns(struct io_dd_export_ctx *ctx, const struct map_level *lvl)
 {
+    if (!ctx->ok) return;
     struct json_writer *w = &ctx->w;
     json_w_field_arr_open(w, "patterns");
 
-    for (size_t ai = 0; ai < lvl->areas.len; ++ai) {
+    for (size_t ai = 0; ai < lvl->areas.len && ctx->ok; ++ai) {
         const struct map_area *area = &lvl->areas.v[ai];
-        bool has_floor = false;
-        for (size_t oi = 0; oi < area->ops.len; ++oi) {
-            if (area->ops.v[oi].kind == map_area_op_floor) { has_floor = true; break; }
-        }
-        if (!has_floor) continue;
-
+        bool geom_ready = false;
         locus_cleanup(map_area_geom_free) struct map_area_geom geom = {0};
-        if (!map_area_eval_geom(area, 0.0, &geom)) continue;
 
-        for (size_t oi = 0; oi < area->ops.len; ++oi) {
+        for (size_t oi = 0; oi < area->ops.len && ctx->ok; ++oi) {
             const struct map_area_op *op = &area->ops.v[oi];
             if (op->kind != map_area_op_floor) continue;
+            if (!geom_ready) {
+                if (!map_area_eval_geom(area, 0.0, &geom)) break;
+                geom_ready = true;
+            }
 
             locus_cleanup(poly_free) struct poly tpoly = {0};
             if (!map_area_target_poly(&geom, op, &tpoly)) continue;
@@ -502,47 +585,25 @@ static void io_dd_w_patterns(struct io_dd_export_ctx *ctx, const struct map_leve
             locus_cleanup(strbuf_free) struct strbuf uri = {0};
             io_dd_prep_uri(ctx, strbuf_str(&op->floor.asset.uri), &uri);
 
-            for (size_t ri = 0; ri < tpoly.rings.len; ++ri) {
-                const struct poly_ring *pr = &tpoly.rings.v[ri];
-                if (pr->role == poly_ring_hole) {
-                    io_dd_warn_once(ctx, &ctx->warned.hole_pattern,
-                            "Area hole rings omitted from Dungeondraft patterns");
-                    continue;
-                }
-                if (pr->len < 3) continue;
-
-                locus_cleanup(arr_cleanup) pt_arr px_pts = {0};
-                arr_reserve(&px_pts, pr->len);
-                for (uint32_t k = 0; k < pr->len; ++k)
-                    arr_push(&px_pts, pt_scale(tpoly.verts.v[pr->off + k], map_asset_ppc));
-
-                locus_cleanup(strbuf_free) struct strbuf nid = {0};
-                io_dd_next_id(ctx, &nid);
-
-                json_w_obj_open(w);
-                io_dd_w_vec2(w, "position", make_pt(0.0, 0.0));
-                json_w_field_f64(w, "shape_rotation", 0.0);
-                io_dd_w_vec2(w, "scale", make_pt(1.0, 1.0));
-                io_dd_w_vec2_arr(w, "points", px_pts.v, px_pts.len);
-                json_w_field_i64(w, "layer", io_dd_export_layer_z(lvl, op->layer_id));
-                io_dd_w_argb(w, "color", op->floor.tint);
-                json_w_field_bool(w, "outline", op->floor.border.enabled);
-                json_w_field_str(w, "texture", strbuf_str(&uri));
-                json_w_field_f64(w, "rotation", op->floor.rotation);
-                json_w_field_str(w, "node_id", strbuf_str(&nid));
-                json_w_obj_close(w);
+            for (size_t ri = 0; ri < tpoly.rings.len && ctx->ok; ++ri) {
+                io_dd_w_pattern_ring(
+                        ctx, lvl, op, &tpoly, &tpoly.rings.v[ri], strbuf_str(&uri));
             }
         }
     }
-    json_w_arr_close(w);
+    if (ctx->ok) json_w_arr_close(w);
 }
 
 static void io_dd_w_lights(struct io_dd_export_ctx *ctx, const struct map_level *lvl)
 {
+    if (!ctx->ok) return;
     struct json_writer *w = &ctx->w;
     json_w_field_arr_open(w, "lights");
-    for (size_t i = 0; i < lvl->lights.len; ++i) {
+    for (size_t i = 0; i < lvl->lights.len && ctx->ok; ++i) {
         const struct map_light *l = &lvl->lights.v[i];
+        struct pt pos_px = {0};
+        if (!io_dd_scale_pt(ctx, l->pos, &pos_px)) return;
+
         locus_cleanup(strbuf_free) struct strbuf uri = {0};
         locus_cleanup(strbuf_free) struct strbuf nid = {0};
         io_dd_next_id(ctx, &nid);
@@ -566,7 +627,7 @@ static void io_dd_w_lights(struct io_dd_export_ctx *ctx, const struct map_level 
         }
 
         json_w_obj_open(w);
-        io_dd_w_vec2(w, "position", pt_scale(l->pos, map_asset_ppc));
+        io_dd_w_vec2(w, "position", pos_px);
         json_w_field_f64(w, "rotation", (double) l->angle);
         json_w_field_f64(w, "range", (double) l->radius.outer);
         json_w_field_f64(w, "intensity", (double) l->intensity);
@@ -576,15 +637,19 @@ static void io_dd_w_lights(struct io_dd_export_ctx *ctx, const struct map_level 
         json_w_field_str(w, "node_id", strbuf_str(&nid));
         json_w_obj_close(w);
     }
-    json_w_arr_close(w);
+    if (ctx->ok) json_w_arr_close(w);
 }
 
 static void io_dd_w_texts(struct io_dd_export_ctx *ctx, const struct map_level *lvl)
 {
+    if (!ctx->ok) return;
     struct json_writer *w = &ctx->w;
     json_w_field_arr_open(w, "texts");
-    for (size_t i = 0; i < lvl->texts.len; ++i) {
+    for (size_t i = 0; i < lvl->texts.len && ctx->ok; ++i) {
         const struct map_text *t = &lvl->texts.v[i];
+        struct pt pos_px = {0};
+        if (!io_dd_scale_pt(ctx, t->pos, &pos_px)) return;
+
         locus_cleanup(strbuf_free) struct strbuf nid = {0};
         io_dd_next_id(ctx, &nid);
 
@@ -598,22 +663,23 @@ static void io_dd_w_texts(struct io_dd_export_ctx *ctx, const struct map_level *
         }
 
         int64_t bshape = !t->box.enabled ? 0 : (t->box.radius > 0.1 ? 2 : 1);
+        double bw_px = locus_bound(t->box.border_w * 64.0, 0.0, 65536.0);
         json_w_obj_open(w);
         json_w_field_str(w, "text", strbuf_str(&t->text));
-        io_dd_w_vec2(w, "position", pt_scale(t->pos, map_asset_ppc));
+        io_dd_w_vec2(w, "position", pos_px);
         json_w_field_str(w, "font_name", strbuf_str(&t->font.family));
         json_w_field_i64(w, "font_size", llround(t->font.size * 64.0));
         io_dd_w_argb(w, "font_color", t->color);
         json_w_field_i64(w, "box_shape", bshape);
         if (bshape != 0) {
-            json_w_field_i64(w, "box_border_width", llround(t->box.border_w * 64.0));
+            json_w_field_i64(w, "box_border_width", llround(bw_px));
             io_dd_w_argb(w, "box_background_color", t->box.fill);
             io_dd_w_argb(w, "box_border_color", t->box.border);
         }
         json_w_field_str(w, "node_id", strbuf_str(&nid));
         json_w_obj_close(w);
     }
-    json_w_arr_close(w);
+    if (ctx->ok) json_w_arr_close(w);
 }
 
 
@@ -667,6 +733,7 @@ static void io_dd_w_level(
     io_dd_w_patterns(ctx, lvl);
     io_dd_w_walls(ctx, lvl);
     io_dd_w_portals(ctx, lvl);
+    if (!ctx->ok) return;
 
     json_w_field_obj_open(w, "cave");
     json_w_obj_close(w);
@@ -682,6 +749,7 @@ static void io_dd_w_level(
     io_dd_w_paths(ctx, lvl);
     io_dd_w_objects(ctx, lvl);
     io_dd_w_lights(ctx, lvl);
+    if (!ctx->ok) return;
 
     json_w_field_obj_open(w, "roofs");
     json_w_field_arr_open(w, "roofs");
@@ -689,6 +757,7 @@ static void io_dd_w_level(
     json_w_obj_close(w);
 
     io_dd_w_texts(ctx, lvl);
+    if (!ctx->ok) return;
     json_w_field_bool(w, "texts_vis", true);
     json_w_obj_close(w);
 }
@@ -722,8 +791,9 @@ static void io_dd_w_world(struct io_dd_export_ctx *ctx)
     json_w_obj_close(w);
 
     json_w_field_obj_open(w, "levels");
-    for (size_t i = 0; i < m->levels.len; ++i)
+    for (size_t i = 0; i < m->levels.len && ctx->ok; ++i)
         io_dd_w_level(ctx, &m->levels.v[i], i);
+    if (!ctx->ok) return;
     json_w_obj_close(w);
 
     char next_buf[24] = {0};
@@ -757,6 +827,7 @@ bool io_dd_export_mem(
         .res = opt_res,
         .rep = opt_out_rep,
         .next_node_id = 1,
+        .ok = true,
     };
     io_dd_collect_packs(&ctx);
 
@@ -764,6 +835,10 @@ bool io_dd_export_mem(
     json_w_obj_open(&ctx.w);
     io_dd_w_header(&ctx);
     io_dd_w_world(&ctx);
+    if (!ctx.ok) {
+        strbuf_clear(out);
+        return false;
+    }
     json_w_obj_close(&ctx.w);
     strbuf_push(out, '\n');
     return true;

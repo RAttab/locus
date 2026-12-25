@@ -375,20 +375,40 @@ static void io_locus_build_rich_map(struct map **out_map)
 struct io_locus_mock_res
 {
     bool skip_cobble;
+    bool bad_uri;
+    bool bad_link;
 };
 
 static bool io_locus_mock_read_asset(
         void *ctx, struct str uri, struct io_embed_asset *out)
 {
     const struct io_locus_mock_res *mr = ctx;
+    if (mr->bad_uri && str_eq(uri, str_lit("pack://walls/stone.png"))) {
+        strbuf_set_cstr(&out->uri, "pack://walls/bad\nuri.png");
+        out->kind = io_embed_kind_wall;
+        static const uint8_t data[] = { 1, 2, 3 };
+        arr_append(&out->bytes, data, sizeof(data));
+        return true;
+    }
+    if (mr->bad_link && str_eq(uri, str_lit("pack://walls/stone.png"))) {
+        strbuf_set(&out->uri, uri);
+        out->kind = io_embed_kind_wall;
+        arr_push(&out->links, ((struct io_embed_link) {
+            .kind = io_embed_link_wall_end,
+            .target_uri = strbuf_from(str_lit("pack://walls/bad\tlink.png")),
+        }));
+        static const uint8_t data[] = { 1, 2, 3 };
+        arr_append(&out->bytes, data, sizeof(data));
+        return true;
+    }
     if (str_eq(uri, str_lit("pack://walls/stone.png"))) {
         strbuf_set(&out->uri, uri);
-        out->kind = 4; // wall
-        out->flags = 0x05;
+        out->kind = io_embed_kind_wall;
+        out->flags = io_embed_flag_colorable | io_embed_flag_from_pack;
         out->w = 256;
         out->h = 64;
         arr_push(&out->links, ((struct io_embed_link) {
-            .kind = 1, // wall-end
+            .kind = io_embed_link_wall_end,
             .target_uri = strbuf_from(str_lit("pack://walls/stone_cap_transitive.png")),
         }));
         static const uint8_t data[] = { 1, 2, 3, 4, 5 };
@@ -397,8 +417,8 @@ static bool io_locus_mock_read_asset(
     }
     if (str_eq(uri, str_lit("pack://walls/stone_cap_transitive.png"))) {
         strbuf_set(&out->uri, uri);
-        out->kind = 4;
-        out->flags = 0x02;
+        out->kind = io_embed_kind_wall;
+        out->flags = io_embed_flag_wall_end;
         out->w = 64;
         out->h = 64;
         static const uint8_t data[] = { 9, 8, 7 };
@@ -407,7 +427,7 @@ static bool io_locus_mock_read_asset(
     }
     if (!mr->skip_cobble && str_eq(uri, str_lit("pack://floors/cobble.png"))) {
         strbuf_set(&out->uri, uri);
-        out->kind = 2; // floor
+        out->kind = io_embed_kind_floor;
         out->w = 256;
         out->h = 256;
         out->color_override.enabled = true;
@@ -635,12 +655,79 @@ static void t_locus_version_unknown_and_rejections(void)
         str_lit("(locus-map (version 1) (name \"x\") (grid (w 10) (h 10)) (levels (level (id 1) (name \"L\") (active-layer 2) (layers (layer (id 2) (name \"F\") (shadow-h -1.0) (slot 1) (visible true) (locked false) (printable true) (items))))))"),
         str_lit("(locus-map (version 1) (name \"x\") (grid (w 10) (h 10)) (levels (level (id 1) (name \"L\") (active-layer 2) (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (visible true) (locked false) (printable true) (items (object 99)))))))"),
         str_lit("(locus-map (version 1) (name \"x\") (grid (w 10) (h 10)) (levels (level (id 1) (name \"L\") (active-layer 2) (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (visible true) (locked false) (printable true) (items)))))) (trailing)"),
+        // Duplicate non-zero slot in (default-layers ...)
+        str_lit("(locus-map (version 1) (name \"x\") (grid (w 10) (h 10)) (default-layers (layer (name \"A\") (shadow-h 0) (slot 2)) (layer (name \"B\") (shadow-h 1) (slot 2))) (levels (level (id 1) (name \"L\") (active-layer 2) (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (visible true) (locked false) (printable true) (items))))))"),
+        // Cyclic self-referencing group with duplicate members
+        str_lit("(locus-map (version 1) (name \"x\") (grid (w 10) (h 10)) (levels (level (id 1) (name \"L\") (active-layer 2) (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (visible true) (locked false) (printable true) (items))) (groups (group (id 10) (name \"G\") (members (group 10) (group 10) (group 10) (group 10)))))))"),
+        // Zero-byte embedded asset
+        str_lit("(locus-map (version 1) (name \"x\") (grid (w 10) (h 10)) (levels (level (id 1) (name \"L\") (active-layer 2) (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (visible true) (locked false) (printable true) (items)))) (embedded-assets (asset (uri $\"pack://empty.png\") (kind object) (flags 0) (w 16) (h 16) (data %\"\"))))"),
     };
     for (size_t i = 0; i < array_len(bad_maps); ++i) {
         expect(!io_locus_load_mem(str_lit("<bad>"), bad_maps[i], &out, &rep));
         expect(out.map == nullptr);
         expect(!strbuf_empty(&rep.err));
     }
+
+    // Duplicate (style ...) forms on path/wall must not leak prior asset URIs.
+    static const char dup_style_map[] =
+        "(locus-map (version 1) (name \"DupStyle\") (next-id-seq 20) (active-level 1)\n"
+        "  (grid (w 10) (h 10))\n"
+        "  (levels (level (id 1) (name \"L\") (active-layer 2)\n"
+        "    (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (visible true) (locked false) (printable true)\n"
+        "      (items (path 3) (wall 4))))\n"
+        "    (paths (path (id 3) (layer 2) (group 0)\n"
+        "      (curve (closed false) (catmull false) (pts (pt 1 1 0 false) (pt 4 1 0 false)) (segs (seg line) (seg line)))\n"
+        "      (style (asset $\"pack://first/p.png\" 64 64) (scale 1))\n"
+        "      (style (asset $\"pack://second/p.png\" 64 64) (scale 2))))\n"
+        "    (walls (wall (id 4) (layer 2) (group 0)\n"
+        "      (curve (closed false) (catmull false) (pts (pt 1 2 0 false) (pt 4 2 0 false)) (segs (seg line) (seg line)))\n"
+        "      (style (asset $\"pack://first/w.png\" 64 64) (end-cap (asset $\"pack://first/cap.png\" 32 32) (enabled true)))\n"
+        "      (style (asset $\"pack://second/w.png\" 64 64) (end-cap (asset $\"pack://second/cap.png\" 32 32) (enabled false))))))))";
+    expect(io_locus_load_mem(str_lit("<dupstyle>"), make_str_cstr(dup_style_map), &out, &rep));
+    require_not_null(out.map);
+    expect_str_eq(strbuf_cstr(&out.map->levels.v[0].paths.v[0].style.asset.uri), "pack://second/p.png");
+    expect_str_eq(strbuf_cstr(&out.map->levels.v[0].walls.v[0].style.asset.uri), "pack://second/w.png");
+    expect_str_eq(strbuf_cstr(&out.map->levels.v[0].walls.v[0].style.end_cap.asset.uri), "pack://second/cap.png");
+    io_locus_load_out_free(&out);
+
+    // Asset URIs or resolver-returned ea->uri / lk->target_uri with control chars (< 0x20) fail cleanly.
+    locus_cleanup(io_locus_test_cleanup_map) struct map *bad_uri_map =
+        map_alloc((struct map_opts) { .name = str_lit("BadURI") });
+    require_not_null(bad_uri_map);
+    struct map_level *bu_lvl = map_active_level(bad_uri_map);
+    locus_cleanup(map_object_free) struct map_object bu_obj = map_object_default();
+    bu_obj.pos = make_pt(2.0, 2.0);
+    map_asset_ref_set(&bu_obj.asset, str_lit("pack://objs/bad\nname.png"), 64, 64);
+    expect_ne(map_add_object(bad_uri_map, bu_lvl->active_layer, &bu_obj), map_id_nil);
+
+    locus_cleanup(strbuf_free) struct strbuf bad_out = {0};
+    expect(!io_locus_save_mem(bad_uri_map, (struct io_locus_save_opts) {0}, &bad_out, &rep));
+    expect(!strbuf_empty(&rep.err));
+
+    // Same for resolver-returned ea->uri and lk->target_uri in portable save.
+    locus_cleanup(io_locus_test_cleanup_map) struct map *port_map =
+        map_alloc((struct map_opts) { .name = str_lit("BadResURI") });
+    require_not_null(port_map);
+    struct map_level *pm_lvl = map_active_level(port_map);
+    locus_cleanup(map_wall_free) struct map_wall pm_wall = map_wall_default();
+    map_curve_push(&pm_wall.curve, make_pt(1.0, 1.0));
+    map_curve_push(&pm_wall.curve, make_pt(4.0, 1.0));
+    map_asset_ref_set(&pm_wall.style.asset, str_lit("pack://walls/stone.png"), 256, 64);
+    expect_ne(map_add_wall(port_map, pm_lvl->active_layer, &pm_wall), map_id_nil);
+
+    struct io_locus_mock_res mock_bad_uri = { .bad_uri = true };
+    struct io_asset_resolver res_bad_uri = { .ctx = &mock_bad_uri, .read_asset = io_locus_mock_read_asset };
+    expect(!io_locus_save_mem(port_map, (struct io_locus_save_opts) {
+        .portable = true, .res = &res_bad_uri,
+    }, &bad_out, &rep));
+    expect(!strbuf_empty(&rep.err));
+
+    struct io_locus_mock_res mock_bad_link = { .bad_link = true };
+    struct io_asset_resolver res_bad_link = { .ctx = &mock_bad_link, .read_asset = io_locus_mock_read_asset };
+    expect(!io_locus_save_mem(port_map, (struct io_locus_save_opts) {
+        .portable = true, .res = &res_bad_link,
+    }, &bad_out, &rep));
+    expect(!strbuf_empty(&rep.err));
 }
 
 

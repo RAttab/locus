@@ -175,6 +175,7 @@ static bool io_locus_r_default_layers(
         const struct io_sexpr_r_ctx *ctx, struct reader *in, map_layer_def_arr *out)
 {
     map_layer_def_arr_free(out);
+    uint32_t used_slots = 0;
     struct str key = {0};
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("layer"))) {
@@ -214,6 +215,11 @@ static bool io_locus_r_default_layers(
             if (!reader_ok(in) || !reader_close(in) ||
                 !map_valid_name(strbuf_str(&d.name)))
                 return false;
+            if (d.slot > 0) {
+                uint32_t bit = 1U << d.slot;
+                if (used_slots & bit) return false;
+                used_slots |= bit;
+            }
             arr_push(out, d);
             d = (struct map_layer_def) {0};
         }
@@ -300,34 +306,37 @@ static bool io_locus_r_layer(
     return reader_ok(in) && reader_close(in);
 }
 
-static bool io_locus_parse_embed_kind(struct reader *in, uint8_t *out)
+static bool io_locus_parse_embed_kind(
+        struct reader *in, enum io_embed_kind *out)
 {
     if (reader_peek(in) == token_number) {
         uint64_t v = 0;
-        if (!reader_u64(in, &v) || !reader_close(in) || v > UINT8_MAX) return false;
-        *out = (uint8_t) v;
+        if (!reader_u64(in, &v) || !reader_close(in) || v >= io_embed_kind_len)
+            return false;
+        *out = (enum io_embed_kind) v;
         return true;
     }
     struct str s = {0};
     if (!reader_sym(in, &s) || !reader_close(in)) return false;
-    for (uint8_t k = 0; k < 8; ++k) {
+    for (enum io_embed_kind k = 0; k < io_embed_kind_len; ++k) {
         if (str_eq_ci(s, io_embed_kind_str(k))) { *out = k; return true; }
     }
     return false;
 }
 
-static bool io_locus_parse_embed_link_kind(struct reader *in, uint8_t *out)
+static bool io_locus_parse_embed_link_kind(
+        struct reader *in, enum io_embed_link_kind *out)
 {
     if (reader_peek(in) == token_number) {
         uint64_t v = 0;
-        if (!reader_u64(in, &v) || v > UINT8_MAX) return false;
-        *out = (uint8_t) v;
+        if (!reader_u64(in, &v) || v >= io_embed_link_len) return false;
+        *out = (enum io_embed_link_kind) v;
         return true;
     }
     struct str s = {0};
     if (!reader_sym(in, &s)) return false;
-    if (str_eq_ci(s, str_lit("wall_end"))) { *out = 1; return true; }
-    for (uint8_t k = 0; k <= 3; ++k) {
+    if (str_eq_ci(s, str_lit("wall_end"))) { *out = io_embed_link_wall_end; return true; }
+    for (enum io_embed_link_kind k = 0; k < io_embed_link_len; ++k) {
         if (str_eq_ci(s, io_embed_link_str(k))) { *out = k; return true; }
     }
     return false;
@@ -349,7 +358,7 @@ static bool io_locus_r_embed_asset(
         else if (str_eq(key, str_lit("flags"))) {
             uint64_t v = 0;
             if (!reader_u64(in, &v) || !reader_close(in) || v > UINT8_MAX) return false;
-            ea->flags = (uint8_t) v;
+            ea->flags = (enum io_embed_flags) v;
         }
         else if (str_eq(key, str_lit("w"))) {
             if (!io_r_u32(in, &ea->w) || !reader_close(in)) return false;
@@ -387,7 +396,8 @@ static bool io_locus_r_embed_asset(
             return false;
         }
     }
-    return reader_ok(in) && reader_close(in) && !strbuf_empty(&ea->uri);
+    return reader_ok(in) && reader_close(in) &&
+           !strbuf_empty(&ea->uri) && ea->bytes.len > 0;
 }
 
 static bool io_locus_r_embedded_assets(

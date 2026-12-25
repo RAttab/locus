@@ -700,22 +700,32 @@ void session_zoom_step(double factor, struct pos pivot_px)
     session_emit(session_topic_viewport);
 }
 
-void session_zoom_fit(void)
+static void session_cam_fit(void)
 {
-    assert(sess.init);
     if (!sess.map) return;
-
-    struct rect area = sess.canvas_rect;
     double w = (double) sess.map->grid.w;
     double h = (double) sess.map->grid.h;
+    sess.cam.center = make_pt(0.5 * w, 0.5 * h);
+
+    struct rect area = sess.canvas_rect;
+    if (area.w <= 0 || area.h <= 0) {
+        sess.cam.zoom = session_default_zoom;
+        return;
+    }
+
     double pad = locus_min(24.0, 0.1 * locus_min((double) area.w, (double) area.h));
     double avail_w = locus_max((double) area.w - 2.0 * pad, 1.0);
     double avail_h = locus_max((double) area.h - 2.0 * pad, 1.0);
     double ppc = locus_min(avail_w / w, avail_h / h);
-
     sess.cam.zoom = locus_bound(
             ppc / session_base_px_per_cell, session_min_zoom, session_max_zoom);
-    sess.cam.center = make_pt(0.5 * w, 0.5 * h);
+}
+
+void session_zoom_fit(void)
+{
+    assert(sess.init);
+    if (!sess.map) return;
+    session_cam_fit();
     session_emit(session_topic_viewport);
 }
 

@@ -31,6 +31,45 @@ bool io_prefab_dir(struct strbuf *out)
 // save
 // -----------------------------------------------------------------------------
 
+static bool io_bundle_uris_valid(const struct map_bundle *b)
+{
+    bool ok = true;
+    for (size_t i = 0; i < b->items.len && ok; ++i) {
+        const struct map_bundle_item *it = &b->items.v[i];
+        switch (it->kind)
+        {
+        case map_kind_object: {
+            io_uri_check_cb(&ok, io_asset_slot_object, &it->object.asset, map_id_nil);
+            break;
+        }
+        case map_kind_portal: {
+            io_uri_check_cb(&ok, io_asset_slot_portal, &it->portal.asset, map_id_nil);
+            break;
+        }
+        case map_kind_path: {
+            io_uri_check_cb(&ok, io_asset_slot_path, &it->path.style.asset, map_id_nil);
+            break;
+        }
+        case map_kind_wall: {
+            io_uri_check_cb(&ok, io_asset_slot_wall, &it->wall.style.asset, map_id_nil);
+            io_uri_check_cb(&ok, io_asset_slot_wall_end,
+                    &it->wall.style.end_cap.asset, map_id_nil);
+            break;
+        }
+        case map_kind_light: {
+            io_uri_check_cb(&ok, io_asset_slot_light_cookie, &it->light.cookie, map_id_nil);
+            break;
+        }
+        case map_kind_area: {
+            io_area_visit_assets(&it->area, io_uri_check_cb, &ok);
+            break;
+        }
+        default: { break; }
+        }
+    }
+    return ok;
+}
+
 bool io_prefab_save_mem(
         const struct map_bundle *bundle, const uint8_t *thumb_webp, size_t thumb_len,
         struct strbuf *out)
@@ -43,6 +82,7 @@ bool io_prefab_save_mem(
     locus_cleanup(map_bundle_free) struct map_bundle norm = map_bundle_clone(bundle);
     if (!map_bundle_shift(&norm, -bundle->origin.x, -bundle->origin.y))
         return false;
+    if (!io_bundle_uris_valid(&norm)) return false;
 
     locus_cleanup(config_close) struct config cfg = {0};
     struct writer *w = config_write_mem(&cfg, out);

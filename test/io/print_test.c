@@ -186,6 +186,35 @@ static void t_print_plan_single_and_tiled(void)
     tiny_paper.tile.margin_in = 0.25;
     expect(!io_print_plan_build(&g, &tiny_paper, &plan)); // 20x20 = 400 sheets > 256
 
+    // Inch/pixel rounding edge cases must never underflow tile_w or produce 0-width tiles.
+    static const double edge_cells[2] = { 0.999175, 0.4996 };
+    for (size_t k = 0; k < array_len(edge_cells); ++k) {
+        struct map_grid eg = map_grid_default();
+        eg.w = 16; eg.h = 16; eg.ppi = 72; eg.cell.in = edge_cells[k];
+        struct io_print_opts eo = def;
+        eo.ppi = 72;
+        eo.cell_in = edge_cells[k];
+        eo.tile.enabled = true;
+        eo.tile.paper = map_paper_letter;
+        eo.tile.orient = io_print_portrait;
+        eo.tile.margin_in = 0.2534;
+        eo.tile.overlap_in = 0.0;
+        require(io_print_plan_build(&eg, &eo, &plan));
+        require(expect_gt(plan.sheets.len, 0U));
+        uint32_t row0_w = 0;
+        for (size_t i = 0; i < plan.sheets.len; ++i) {
+            const struct io_print_sheet *s = &plan.sheets.v[i];
+            expect_ge(s->trim_px.w, 1U);
+            expect_le(s->trim_px.w, s->px.w);
+            expect_ge(s->trim_px.h, 1U);
+            expect_le(s->trim_px.h, s->px.h);
+            expect_ge(s->art_px.w, 1U);
+            expect_ge(s->art_px.h, 1U);
+            if (s->row == 1U) row0_w += s->trim_px.w;
+        }
+        expect_eq(row0_w, plan.map_px.w);
+    }
+
     io_print_plan_free(&plan);
 }
 
@@ -234,6 +263,24 @@ static void t_print_recommend_and_paths(void)
     expect(r3.over_cap);
     expect_lt(r3.ppi, 300U);
     expect(r3.est_bytes <= opts.size_cap_bytes);
+
+    io_print_plan_free(&plan);
+
+    // Impossible cap on low-quality low-PPI JPEG never recommends a larger estimate.
+    struct map_grid g_low = map_grid_default();
+    g_low.w = 8; g_low.h = 8; g_low.ppi = 72;
+    struct io_print_opts jlow = io_print_opts_default();
+    jlow.format = image_format_jpeg;
+    jlow.quality = 40;
+    jlow.ppi = 72;
+    jlow.size_cap_bytes = 1000ULL;
+    expect(io_print_plan_build(&g_low, &jlow, &plan));
+    struct io_print_rec r4 = io_print_recommend(&plan, &jlow);
+    expect(r4.over_cap);
+    expect_le(r4.est_bytes, plan.est_bytes_per_sheet);
+    expect_eq(r4.format, image_format_jpeg);
+    expect_eq(r4.quality, 40);
+    expect_eq(r4.ppi, 72U);
 
     io_print_plan_free(&plan);
 

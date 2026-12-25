@@ -397,6 +397,21 @@ static struct cache_src assets_db_cache_src(
     };
 }
 
+static bool assets_db_resolve_src(
+        const struct assets_db *db, asset_id id, struct cache_src *out)
+{
+    const struct assets_entry_rec *e = assets_catalog_find(&db->catalog, id);
+    if (e) {
+        *out = assets_db_cache_src(db, id, e);
+        return true;
+    }
+
+    const struct assets_embed_item *em = assets_embed_find(&db->embeds, id);
+    if (!em || !em->bytes.len) return false;
+    *out = assets_embed_cache_src(em);
+    return true;
+}
+
 static struct assets_tex assets_db_lru_get(
         struct assets_db *db, asset_id id,
         enum assets_cache_tier tier, uint32_t viewport_gen)
@@ -407,15 +422,8 @@ static struct assets_tex assets_db_lru_get(
         return tex;
 
     struct cache_src src = {0};
-    const struct assets_entry_rec *e = assets_catalog_find(&db->catalog, id);
-    if (e) {
-        src = assets_db_cache_src(db, id, e);
-    }
-    else {
-        const struct assets_embed_item *em = assets_embed_find(&db->embeds, id);
-        if (!em || !em->bytes.len) return (struct assets_tex) {0};
-        src = assets_embed_cache_src(em);
-    }
+    if (!assets_db_resolve_src(db, id, &src))
+        return (struct assets_tex) {0};
 
     bool pending = assets_cache_enqueue(&db->cache, &src, tier, viewport_gen);
     return (struct assets_tex) { .tex = 0, .pending = pending };
@@ -457,15 +465,8 @@ bool assets_db_decode_thumb_sync(
     assert(db && out);
     *out = (struct image) {0};
     struct cache_src src = {0};
-    const struct assets_entry_rec *e = assets_catalog_find(&db->catalog, id);
-    if (e) {
-        src = assets_db_cache_src(db, id, e);
-    }
-    else {
-        const struct assets_embed_item *em = assets_embed_find(&db->embeds, id);
-        if (!em || !em->bytes.len) return false;
-        src = assets_embed_cache_src(em);
-    }
+    if (!assets_db_resolve_src(db, id, &src))
+        return false;
 
     bool saved = false;
     bool ok = assets_cache_decode_thumb_sync(

@@ -64,36 +64,16 @@ static int64_t io_dd_export_layer_z(const struct map_level *lvl, map_id layer_id
 // ARGB hex colors ("aarrggbb" / "rrggbb")
 // -----------------------------------------------------------------------------
 
-static bool io_dd_hex_byte(const char *p, uint8_t *out)
-{
-    uint8_t hi = str_charhex(p[0]);
-    uint8_t lo = str_charhex(p[1]);
-    if (hi == 0xFF || lo == 0xFF) return false;
-    *out = (uint8_t) ((hi << 4) | lo);
-    return true;
-}
-
 static bool io_dd_parse_argb(struct str s, struct rgba *out)
 {
     assert(out);
     s = str_trim(s);
-    if (s.len == 8) {
-        uint8_t a = 0, r = 0, g = 0, b = 0;
-        if (!io_dd_hex_byte(s.str + 0, &a) || !io_dd_hex_byte(s.str + 2, &r) ||
-            !io_dd_hex_byte(s.str + 4, &g) || !io_dd_hex_byte(s.str + 6, &b))
-            return false;
-        *out = make_rgba(r, g, b, a);
-        return true;
-    }
-    if (s.len == 6) {
-        uint8_t r = 0, g = 0, b = 0;
-        if (!io_dd_hex_byte(s.str + 0, &r) || !io_dd_hex_byte(s.str + 2, &g) ||
-            !io_dd_hex_byte(s.str + 4, &b))
-            return false;
-        *out = make_rgba(r, g, b, 0xFF);
-        return true;
-    }
-    return false;
+    if ((s.len != 6 && s.len != 8) || s.str[0] == '#') return false;
+
+    struct rgba c = {0};
+    if (!rgba_parse_hex(s, &c)) return false;
+    *out = (s.len == 8) ? make_rgba(c.g, c.b, c.a, c.r) : c;
+    return true;
 }
 
 static struct rgba io_dd_get_argb(
@@ -240,21 +220,23 @@ static void io_dd_import_uri(
     }
 
     locus_cleanup(strbuf_free) struct strbuf buf = {0};
-    uint32_t w = 0, h = 0;
+    struct io_dd_asset_match match = { .uri = &buf };
 
     if (str_starts_with(raw, str_lit("res://packs/"))) {
         struct str rest = str_drop_head(raw, 12);
         struct str_split cut = str_cut_char(rest, '/');
         if (cut.ok && !str_empty(cut.head) && !str_empty(cut.tail)) {
             if (opt_res && opt_res->resolve_dd &&
-                opt_res->resolve_dd(opt_res->ctx, cut.head, cut.tail, &buf, &w, &h) &&
+                opt_res->resolve_dd(opt_res->ctx, cut.head, cut.tail, &match) &&
                 !strbuf_empty(&buf))
             {
-                map_asset_ref_set(out, strbuf_str(&buf), w, h);
+                map_asset_ref_set(out, strbuf_str(&buf), match.w, match.h);
                 return;
             }
-            strbuf_setf(&buf, "dd:%.*s/%.*s",
-                    str_fmt_n(cut.head, 256), str_fmt_n(cut.tail, 1024));
+            strbuf_set(&buf, str_lit("dd:"));
+            strbuf_append(&buf, cut.head);
+            strbuf_push(&buf, '/');
+            strbuf_append(&buf, cut.tail);
             map_asset_ref_set(out, strbuf_str(&buf), 0, 0);
             return;
         }
@@ -263,10 +245,10 @@ static void io_dd_import_uri(
     if (str_starts_with(raw, str_lit("res://textures/"))) {
         struct str rel = str_drop_head(raw, 6);
         if (opt_res && opt_res->resolve_dd &&
-            opt_res->resolve_dd(opt_res->ctx, str_nil(), rel, &buf, &w, &h) &&
+            opt_res->resolve_dd(opt_res->ctx, str_nil(), rel, &match) &&
             !strbuf_empty(&buf))
         {
-            map_asset_ref_set(out, strbuf_str(&buf), w, h);
+            map_asset_ref_set(out, strbuf_str(&buf), match.w, match.h);
             return;
         }
     }
@@ -302,8 +284,10 @@ static void io_dd_export_uri(struct str uri, struct io_dd_uri_out *out)
         if (!cut.ok) cut = str_cut_char(rest, ':');
         if (cut.ok && !str_empty(cut.head) && !str_empty(cut.tail)) {
             strbuf_set(&out->pack_id, cut.head);
-            strbuf_setf(&out->uri, "res://packs/%.*s/%.*s",
-                    str_fmt_n(cut.head, 256), str_fmt_n(cut.tail, 1024));
+            strbuf_set(&out->uri, str_lit("res://packs/"));
+            strbuf_append(&out->uri, cut.head);
+            strbuf_push(&out->uri, '/');
+            strbuf_append(&out->uri, cut.tail);
             return;
         }
     }

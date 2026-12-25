@@ -110,7 +110,7 @@ void assets_db_set_embeds(
 
     for (size_t i = 0; i < len; ++i) {
         const struct assets_embed_entry *src = &entries[i];
-        if (str_empty(src->uri)) continue;
+        if (str_empty(src->uri) || !src->bytes || !src->bytes_len) continue;
         asset_id id = assets_uri_id(src->uri);
         if (id == asset_id_nil) continue;
 
@@ -212,28 +212,27 @@ bool assets_db_find_by_rel(
     rel_path = str_trim(rel_path);
     if (str_empty(rel_path)) return false;
 
-    if (!str_empty(pack_id)) {
-        for (uint32_t i = 0; i < db->catalog.entries.len; ++i) {
-            const struct assets_entry_rec *e = &db->catalog.entries.v[i];
-            if (e->rel_path.len != rel_path.len) continue;
-            if (assets_catalog_pack_disabled(&db->catalog, e->pack_ix)) continue;
-            const struct assets_pack_rec *p = &db->catalog.packs.v[e->pack_ix];
-            if (!str_eq_ci(assets_catalog_str(&db->catalog, p->pack_id), pack_id)) continue;
-            if (str_eq_ci(assets_catalog_str(&db->catalog, e->rel_path), rel_path)) {
-                assets_catalog_fill_info(db, e, out);
-                return true;
-            }
-        }
-    }
-
+    const struct assets_entry_rec *fallback = nullptr;
     for (uint32_t i = 0; i < db->catalog.entries.len; ++i) {
         const struct assets_entry_rec *e = &db->catalog.entries.v[i];
         if (e->rel_path.len != rel_path.len) continue;
         if (assets_catalog_pack_disabled(&db->catalog, e->pack_ix)) continue;
-        if (str_eq_ci(assets_catalog_str(&db->catalog, e->rel_path), rel_path)) {
+        if (!str_eq_ci(assets_catalog_str(&db->catalog, e->rel_path), rel_path))
+            continue;
+
+        if (str_empty(pack_id)) {
             assets_catalog_fill_info(db, e, out);
             return true;
         }
+        const struct assets_pack_rec *p = &db->catalog.packs.v[e->pack_ix];
+        if (str_eq_ci(assets_catalog_str(&db->catalog, p->pack_id), pack_id)) {
+            assets_catalog_fill_info(db, e, out);
+            return true;
+        }
+        if (!fallback) fallback = e;
     }
-    return false;
+
+    if (!fallback) return false;
+    assets_catalog_fill_info(db, fallback, out);
+    return true;
 }

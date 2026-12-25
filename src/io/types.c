@@ -113,6 +113,62 @@ void io_embed_asset_arr_free(io_embed_asset_arr *arr)
     arr_free(arr);
 }
 
+void io_area_visit_assets(
+        const struct map_area *a, io_asset_visit_fn fn, void *ctx)
+{
+    assert(a && fn);
+    for (size_t k = 0; k < a->ops.len; ++k) {
+        const struct map_area_op *op = &a->ops.v[k];
+        switch (op->kind)
+        {
+        case map_area_op_floor: {
+            fn(ctx, io_asset_slot_area_floor, &op->floor.asset, a->id);
+            fn(ctx, io_asset_slot_area_border, &op->floor.border.asset, a->id);
+            break;
+        }
+        case map_area_op_wall: {
+            fn(ctx, io_asset_slot_area_wall, &op->wall.asset, a->id);
+            fn(ctx, io_asset_slot_wall_end, &op->wall.end_cap.asset, a->id);
+            break;
+        }
+        case map_area_op_path: {
+            fn(ctx, io_asset_slot_area_path, &op->path.asset, a->id);
+            break;
+        }
+        case map_area_op_scatter: {
+            for (size_t p = 0; p < op->scatter.palette.len; ++p) {
+                fn(ctx, io_asset_slot_area_scatter,
+                        &op->scatter.palette.v[p].asset, a->id);
+            }
+            break;
+        }
+        default: { break; }
+        }
+    }
+}
+
+void io_level_visit_assets(
+        const struct map_level *lvl, io_asset_visit_fn fn, void *ctx)
+{
+    assert(lvl && fn);
+    fn(ctx, io_asset_slot_bg, &lvl->bg.asset, map_id_nil);
+    for (size_t i = 0; i < lvl->paths.len; ++i)
+        fn(ctx, io_asset_slot_path, &lvl->paths.v[i].style.asset, lvl->paths.v[i].id);
+    for (size_t i = 0; i < lvl->walls.len; ++i) {
+        const struct map_wall *w = &lvl->walls.v[i];
+        fn(ctx, io_asset_slot_wall, &w->style.asset, w->id);
+        fn(ctx, io_asset_slot_wall_end, &w->style.end_cap.asset, w->id);
+    }
+    for (size_t i = 0; i < lvl->portals.len; ++i)
+        fn(ctx, io_asset_slot_portal, &lvl->portals.v[i].asset, lvl->portals.v[i].id);
+    for (size_t i = 0; i < lvl->objects.len; ++i)
+        fn(ctx, io_asset_slot_object, &lvl->objects.v[i].asset, lvl->objects.v[i].id);
+    for (size_t i = 0; i < lvl->lights.len; ++i)
+        fn(ctx, io_asset_slot_light_cookie, &lvl->lights.v[i].cookie, lvl->lights.v[i].id);
+    for (size_t i = 0; i < lvl->areas.len; ++i)
+        io_area_visit_assets(&lvl->areas.v[i], fn, ctx);
+}
+
 enum io_format io_detect_ext(struct str path)
 {
     struct str ext = path_ext(path);
