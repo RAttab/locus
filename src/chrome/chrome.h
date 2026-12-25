@@ -45,6 +45,7 @@ enum chrome_view : uint8_t
     chrome_view_shortcuts,
     chrome_view_new_map,
     chrome_view_prefs,
+    chrome_view_export,
 
     chrome_view_len,
 };
@@ -62,6 +63,7 @@ enum chrome_prefs_tab : uint64_t
     chrome_prefs_tab_presets       = 2,
     chrome_prefs_tab_layers        = 3,
     chrome_prefs_tab_light_presets = 4,
+    chrome_prefs_tab_export        = 5,
 };
 
 const char *chrome_view_str(enum chrome_view);

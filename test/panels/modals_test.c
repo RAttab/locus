@@ -1124,6 +1124,322 @@ static void t_modals_prefs_lights(void)
     panels_test_end();
 }
 
+static bool modals_mock_tile_render(
+        void *, const struct map *, map_id,
+        struct bbox, struct dim px,
+        bool, bool, bool, struct image *out)
+{
+    if (px.w <= 0 || px.h <= 0) return false;
+    *out = image_new((uint32_t) px.w, (uint32_t) px.h);
+    if (image_is_nil(*out)) return false;
+    size_t n = (size_t) out->w * (size_t) out->h;
+    struct rgba c = make_rgba(0x40, 0x60, 0x80, 0xFF);
+    for (size_t i = 0; i < n; ++i) out->px[i] = c;
+    return true;
+}
+
+static void t_modals_export(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_panels_export_XXXXXX");
+    require(tmp.ok);
+
+    char cfg_file[PATH_MAX] = {0};
+    test_join_path(cfg_file, sizeof(cfg_file), tmp.path, "locus.cfg");
+
+    // 1. Non-GL test: modal open/close, tabs, presets, tiling, size-cap rec, Manage jump, no-GL guard.
+    panels_test_begin();
+    session_set_cfg_path(make_str_cstr(cfg_file));
+    expect(session_set_map_name(str_lit("Export Keep")));
+    engine_step();
+
+    // Open via Ctrl+E shortcut.
+    panels_test_press_key('e', ev_mods_ctrl);
+    require(!rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("modal"))));
+
+    struct ui_panel *ep = ui_focus_panel();
+    require_not_null(ep);
+    struct ui_label *sum = (struct ui_label *) ui_layout_find_id(&ep->layout, str_lit("export_summary"));
+    struct ui_checkbox *tile_en = (struct ui_checkbox *) ui_layout_find_id(&ep->layout, str_lit("export_tile_en"));
+    struct ui_dropdown *format = (struct ui_dropdown *) ui_layout_find_id(&ep->layout, str_lit("export_format"));
+    struct ui_input *ppi = (struct ui_input *) ui_layout_find_id(&ep->layout, str_lit("export_ppi"));
+    struct ui_button *dd_go = (struct ui_button *) ui_layout_find_id(&ep->layout, str_lit("export_dd_go"));
+    require_not_null(sum);
+    require_not_null(tile_en);
+    require_not_null(format);
+    require_not_null(ppi);
+    require_not_null(dd_go);
+
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("export_preview"))));
+    expect(ui_checkbox_checked(tile_en));
+    expect_not_null(strstr(ui_str_str(&sum->str).str, "sheets"));
+
+    // Select built-in VTT WebP preset (index 4).
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_preset");
+    struct rect pmenu = chrome_elem_rect(chrome_view_export, str_lit("menu"));
+    require(expect_gt(pmenu.w, 0));
+    modals_click_pos(make_pos(pmenu.x + 24, pmenu.y + ui_st.menu.pad.h + 4 * ui_st.menu.row.h + ui_st.menu.row.h / 2));
+    expect(!ui_checkbox_checked(tile_en));
+    expect_eq(ui_dropdown_selected(format), (uint64_t) image_format_webp);
+    expect_str_eq(strbuf_cstr(&ppi->buf), "100");
+    expect_not_null(strstr(ui_str_str(&sum->str).str, "1 image"));
+
+    // Toggle tiled sheets on, switch paper to Letter then Custom, verify custom W/H appear.
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_tile_en");
+    expect(ui_checkbox_checked(tile_en));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("export_custom_w"))));
+
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_paper");
+    struct rect pap_m = chrome_elem_rect(chrome_view_export, str_lit("menu"));
+    require(expect_gt(pap_m.w, 0));
+    // Custom is last item (index 9).
+    modals_click_pos(make_pos(pap_m.x + 24, pap_m.y + ui_st.menu.pad.h + 9 * ui_st.menu.row.h + ui_st.menu.row.h / 2));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("export_custom_w"))));
+    modals_replace_input(chrome_view_export, "export_custom_w", "10");
+    modals_replace_input(chrome_view_export, "export_custom_h", "12");
+
+    // Inline Save preset row creates user preset in session_export_presets().
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_preset_save");
+    modals_replace_input(chrome_view_export, "export_preset_name", "Tabletop Custom");
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_preset_save_ok");
+    expect_eq(session_export_presets()->user.len, 1U);
+    expect_str_eq(strbuf_cstr(&session_export_presets()->user.v[0].name), "Tabletop Custom");
+
+    // Size cap recommendation banner appears on tiny cap, and Apply Recommended clears over_cap.
+    modals_replace_input(chrome_view_export, "export_ppi", "300");
+    struct rect ppi_r = chrome_elem_rect(chrome_view_export, str_lit("export_ppi"));
+    ev_inject_mouse(make_pos(ppi_r.x + ppi_r.w / 2, ppi_r.y + ppi_r.h / 2), true);
+    for (int i = 0; i < 8; ++i) ev_inject_scroll(0.0, -4.0);
+    engine_step();
+    modals_replace_input(chrome_view_export, "export_max_mb", "1");
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("export_apply_rec"))));
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_apply_rec");
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("export_apply_rec"))));
+
+    // Clicking Export... without GL/renderer logs error cleanly without crashing.
+    test_stderr_clear();
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_go");
+    expect(chrome_status_log_active());
+    test_stderr_clear();
+
+    // Switch across Portable .locus and Dungeondraft tabs.
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_tab_portable");
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("export_portable_go"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("export_go"))));
+
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_tab_dd");
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("export_dd_go"))));
+    expect(dd_go->w.disabled);
+
+    // Switch back to Print / Image, scroll back to top, and jump to Preferences -> Export Presets via Manage...
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_tab_print");
+    struct rect ppi_r2 = chrome_elem_rect(chrome_view_export, str_lit("export_ppi"));
+    ev_inject_mouse(make_pos(ppi_r2.x + ppi_r2.w / 2, ppi_r2.y + ppi_r2.h / 2), true);
+    for (int i = 0; i < 8; ++i) ev_inject_scroll(0.0, 4.0);
+    engine_step();
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_preset_manage");
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("modal"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("modal"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("prefs_exp_list"))));
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_cancel");
+
+    panels_test_end();
+
+    // 2. Headless GL test: frame-paced tiled Print export + Cancel + Portable .locus export.
+    panels_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(1280, 800),
+        .no_msaa = true,
+    });
+    session_set_cfg_path(make_str_cstr(cfg_file));
+    chrome_set_tile_renderer(modals_mock_tile_render, nullptr);
+    expect(session_set_map_name(str_lit("Headless Export")));
+    char orig_path[PATH_MAX] = {0};
+    test_join_path(orig_path, sizeof(orig_path), tmp.path, "original.locus");
+    session_set_file_path(make_str_cstr(orig_path));
+    engine_step();
+
+    // Portable .locus export does NOT overwrite session_file_path() or clear session_dirty().
+    expect(session_dirty());
+    panels_test_press_key('e', ev_mods_ctrl);
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_tab_portable");
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_portable_go");
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("file_dialog"))));
+
+    modals_replace_input(chrome_view_export, "file_dialog.path", tmp.path);
+    panels_test_press_key(ev_key_return, ev_mods_nil);
+    modals_replace_input(chrome_view_export, "file_dialog.filename", "keep_portable.locus");
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "file_dialog.ok");
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("file_dialog"))));
+
+    char port_path[PATH_MAX] = {0};
+    test_join_path(port_path, sizeof(port_path), tmp.path, "keep_portable.locus");
+    expect(file_exists(make_str_cstr(port_path)));
+    expect_str_eq(session_file_path().str, orig_path);
+    expect(session_dirty());
+
+    locus_cleanup(io_locus_meta_free) struct io_locus_meta meta = {0};
+    expect(io_locus_probe(make_str_cstr(port_path), &meta, nullptr));
+    expect(meta.portable);
+    expect(meta.has_thumb);
+
+    // Frame-paced Print / Image export (Letter Tiled at 100 PPI -> 3x4 = 12 sheets on 24x36 map).
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_tab_print");
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_preset");
+    struct rect pm2 = chrome_elem_rect(chrome_view_export, str_lit("menu"));
+    require(expect_gt(pm2.w, 0));
+    // Letter Tiled (300 PPI) is row 3 (after 1 user preset + ANSI D + A1).
+    modals_click_pos(make_pos(pm2.x + 24, pm2.y + ui_st.menu.pad.h + 3 * ui_st.menu.row.h + ui_st.menu.row.h / 2));
+    modals_replace_input(chrome_view_export, "export_ppi", "72");
+
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_go");
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("file_dialog"))));
+    modals_replace_input(chrome_view_export, "file_dialog.path", tmp.path);
+    panels_test_press_key(ev_key_return, ev_mods_nil);
+    modals_replace_input(chrome_view_export, "file_dialog.filename", "sheet_test.png");
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "file_dialog.ok");
+
+    // Progress bar is active; step 2 frames -> first 2 sheets written, then Cancel aborts cleanly.
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("export_progress"))));
+    engine_step();
+    engine_step();
+    char s1[PATH_MAX] = {0}, s2[PATH_MAX] = {0};
+    test_join_path(s1, sizeof(s1), tmp.path, "sheet_test_r1c1.png");
+    test_join_path(s2, sizeof(s2), tmp.path, "sheet_test_r1c2.png");
+    expect(file_exists(make_str_cstr(s1)));
+    expect(file_exists(make_str_cstr(s2)));
+
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_progress_cancel");
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("export_progress"))));
+
+    // Re-run single-image export to completion.
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_tile_en");
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_go");
+    modals_replace_input(chrome_view_export, "file_dialog.path", tmp.path);
+    panels_test_press_key(ev_key_return, ev_mods_nil);
+    modals_replace_input(chrome_view_export, "file_dialog.filename", "full_map.png");
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "file_dialog.ok");
+    engine_step();
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("export_progress"))));
+    char full_png[PATH_MAX] = {0};
+    test_join_path(full_png, sizeof(full_png), tmp.path, "full_map.png");
+    expect(file_exists(make_str_cstr(full_png)));
+
+    panels_test_click_elem(test_loc_here(), chrome_view_export, "export_close");
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("modal"))));
+
+    panels_test_check_stderr(test_loc_here(), true);
+    panels_test_headless_end();
+}
+
+static void t_modals_prefs_export(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_panels_prefs_exp_XXXXXX");
+    require(tmp.ok);
+
+    char cfg_file[PATH_MAX] = {0};
+    test_join_path(cfg_file, sizeof(cfg_file), tmp.path, "locus.cfg");
+
+    panels_test_begin();
+    session_set_cfg_path(make_str_cstr(cfg_file));
+    engine_step();
+
+    chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_export);
+    engine_step();
+    struct ui_panel *pp = ui_focus_panel();
+    require_not_null(pp);
+
+    struct ui_list *elist = (struct ui_list *) ui_layout_find_id(&pp->layout, str_lit("prefs_exp_list"));
+    struct ui_input *ename = (struct ui_input *) ui_layout_find_id(&pp->layout, str_lit("prefs_exp_name"));
+    struct ui_button *bdel = (struct ui_button *) ui_layout_find_id(&pp->layout, str_lit("prefs_exp_del"));
+    struct ui_button *bdef = (struct ui_button *) ui_layout_find_id(&pp->layout, str_lit("prefs_exp_default"));
+    struct ui_button *bapply = (struct ui_button *) ui_layout_find_id(&pp->layout, str_lit("prefs_apply"));
+    struct ui_dropdown *fmt = (struct ui_dropdown *) ui_layout_find_id(&pp->layout, str_lit("prefs_exp_format"));
+    struct ui_dropdown *scope = (struct ui_dropdown *) ui_layout_find_id(&pp->layout, str_lit("prefs_exp_scope"));
+    struct ui_checkbox *lossless = (struct ui_checkbox *) ui_layout_find_id(&pp->layout, str_lit("prefs_exp_lossless"));
+    struct ui_checkbox *grid_cb = (struct ui_checkbox *) ui_layout_find_id(&pp->layout, str_lit("prefs_exp_show_grid"));
+    struct ui_checkbox *tile_cb = (struct ui_checkbox *) ui_layout_find_id(&pp->layout, str_lit("prefs_exp_tile_en"));
+    require_not_null(elist);
+    require_not_null(ename);
+    require_not_null(bdel);
+    require_not_null(bdef);
+    require_not_null(bapply);
+    require_not_null(fmt);
+    require_not_null(scope);
+    require_not_null(lossless);
+    require_not_null(grid_cb);
+    require_not_null(tile_cb);
+
+    // Built-ins listed and read-only.
+    expect_eq(elist->entries.len, io_export_preset_count());
+    expect(ename->w.disabled);
+    expect(bdel->w.disabled);
+    expect(fmt->w.disabled);
+    expect(tile_cb->w.disabled);
+    expect(bdef->w.disabled);
+
+    // Select VTT WebP (index 4) and duplicate.
+    struct rect lr = chrome_elem_rect(chrome_view_prefs, str_lit("prefs_exp_list"));
+    modals_click_pos(make_pos(lr.x + 24, lr.y + ui_pad_well.h + 4 * elist->row_h + elist->row_h / 2));
+    expect(!bdef->w.disabled);
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_exp_dup");
+    expect_eq(elist->entries.len, io_export_preset_count() + 1U);
+    expect(!ename->w.disabled);
+    expect(!bdel->w.disabled);
+
+    // Collision / empty / invalid PPI checks disable Apply.
+    modals_replace_input(chrome_view_prefs, "prefs_exp_name", "Handout");
+    expect(bapply->w.disabled);
+    modals_replace_input(chrome_view_prefs, "prefs_exp_name", "");
+    expect(bapply->w.disabled);
+    modals_replace_input(chrome_view_prefs, "prefs_exp_name", "Custom WebP");
+    expect(!bapply->w.disabled);
+
+    // Edit WebP lossless, All Levels, PPI 150, Max MB 5, Set Default.
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_exp_lossless");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_exp_show_grid");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_exp_scope");
+    struct rect sm = chrome_elem_rect(chrome_view_prefs, str_lit("menu"));
+    require(expect_gt(sm.w, 0));
+    modals_click_pos(make_pos(sm.x + 24, sm.y + ui_st.menu.pad.h + ui_st.menu.row.h + ui_st.menu.row.h / 2));
+    modals_replace_input(chrome_view_prefs, "prefs_exp_ppi", "150");
+    struct rect ppi_er = chrome_elem_rect(chrome_view_prefs, str_lit("prefs_exp_ppi"));
+    ev_inject_mouse(make_pos(ppi_er.x + ppi_er.w / 2, ppi_er.y + ppi_er.h / 2), true);
+    for (int i = 0; i < 6; ++i) ev_inject_scroll(0.0, -4.0);
+    engine_step();
+    modals_replace_input(chrome_view_prefs, "prefs_exp_max_mb", "5");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_exp_default");
+
+    // Add a second user preset and delete it cleanly.
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_exp_add");
+    expect_eq(elist->entries.len, io_export_preset_count() + 2U);
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_exp_del");
+    expect_eq(elist->entries.len, io_export_preset_count() + 1U);
+
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_apply");
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("modal"))));
+
+    // Verify session and config file persistence round-trip.
+    expect_eq(session_export_presets()->user.len, 1U);
+    expect_str_eq(strbuf_cstr(&session_export_presets()->default_name), "Custom WebP");
+    const struct io_export_preset_def *saved = &session_export_presets()->user.v[0];
+    expect_eq(saved->opts.format, image_format_webp);
+    expect(saved->opts.lossless);
+    expect_eq(saved->opts.scope, io_print_all_levels);
+    expect_eq(saved->opts.ppi, 150U);
+    expect_eq(saved->opts.size_cap_bytes, 5ULL << 20);
+    expect(saved->opts.show.grid);
+
+    locus_cleanup(io_export_preset_cfg_free) struct io_export_preset_cfg loaded = {0};
+    expect(io_export_preset_cfg_load(&loaded, make_str_cstr(cfg_file)));
+    expect_eq(loaded.user.len, 1U);
+    expect_str_eq(strbuf_cstr(&loaded.default_name), "Custom WebP");
+    expect_eq(loaded.user.v[0].opts.ppi, 150U);
+    expect_eq(loaded.user.v[0].opts.size_cap_bytes, 5ULL << 20);
+
+    panels_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -1138,4 +1454,6 @@ static const struct test_case modals_tests[] = {
     test_case(modals_grid_form_chip_after_focused_input),
     test_case(modals_prefs_save_failure_stays_open),
     test_case(modals_prefs_lights),
+    test_case(modals_export),
+    test_case(modals_prefs_export),
 };

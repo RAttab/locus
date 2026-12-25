@@ -245,6 +245,8 @@ void chrome_workspace_event(void)
     if (ui_cmd_poll(chrome_cmd_file_open))      chrome_file_request_open();
     if (ui_cmd_poll(chrome_cmd_file_save))      (void) chrome_file_save_interactive(false);
     if (ui_cmd_poll(chrome_cmd_file_save_as))   (void) chrome_file_save_interactive(true);
+    if (ui_cmd_poll(chrome_cmd_file_export) && chrome_view_exists(chrome_view_export))
+        chrome_show(chrome_view_export);
     if (ui_cmd_poll(chrome_cmd_app_prefs))      chrome_show(chrome_view_prefs);
     if (ui_cmd_poll(chrome_cmd_app_quit))       chrome_file_request_quit();
     if (ui_cmd_poll(chrome_cmd_view_showcase))  chrome_toggle(chrome_view_showcase);

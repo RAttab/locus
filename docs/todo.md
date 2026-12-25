@@ -20,14 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Persist — `io` Module, `.locus` & Dungeondraft I/O, Session Restore & Export
 
-- **`[neon]` `Export` (`Ctrl+E`) — tiled print images, Export Presets & portable `.locus` (`io`, `session`, `panels`, `editor`, `locus`)**:
-  - Implement offscreen tile-by-tile level rendering callback in `editor`,
-    print-sheet tiling math/white margins/crop marks/corner labels, target
-    file-size cap advisor & JPEG/WebP quality auto-tuner, built-in + user
-    `(export-presets ...)` persisted in `~/.locus/locus.cfg`, unified `Export`
-    (`Ctrl+E`) modal with inline sheet-tile preview & frame-paced progress bar
-    (Print Image + Portable `.locus` modes), and `Preferences -> Export
-    Presets` CRUD tab.
 - **`[neon]` Dungeondraft `.dungeondraft_map` import & export (`io`, `session`, `panels`, `chrome`)**:
   - Implement `src/io/dd*.c` bidirectional JSON codec (grid/levels, Z-bucketed
     layer mapping `-400..900` ↔ Locus height-class layers, walls, wall-hosted

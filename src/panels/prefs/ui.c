@@ -54,6 +54,7 @@ struct panels_prefs
     {
         struct map_preset_cfg presets;
         struct map_light_preset_cfg light_presets;
+        struct io_export_preset_cfg export_presets;
         map_layer_def_arr layers;
         struct map_prefs_cfg prefs;
     } draft;
@@ -75,11 +76,22 @@ struct panels_prefs
         } sel, def;
     } light;
 
+    struct
+    {
+        struct panels_print_form form;
+        struct
+        {
+            bool is_user;
+            size_t user_ix;
+            enum io_export_preset_id builtin_id;
+        } sel, def;
+    } exp;
+
     size_t layer_ix;
     bool valid;
     const char *save_err;
 
-    struct { ui_node general, presets, layers, lights; } node;
+    struct { ui_node general, presets, layers, lights, exp; } node;
 
     struct
     {
@@ -144,6 +156,14 @@ struct panels_prefs
                 struct { struct ui_dropdown count, scope; struct ui_slider soft; } bands;
             } grade;
         } lights;
+
+        struct
+        {
+            struct ui_button add, dup, del, def;
+            struct ui_list list;
+            struct ui_scroll scroll;
+            struct ui_input name;
+        } exp;
 
         struct ui_label error;
         struct ui_button cancel, apply;

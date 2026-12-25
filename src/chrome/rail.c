@@ -128,7 +128,7 @@ static void chrome_rail_open_menu(struct chrome_rail *rail)
     ui_menu_cmd(chrome_cmd_file_save);
     ui_menu_cmd(chrome_cmd_file_save_as);
     ui_menu_sep();
-    ui_menu_cmd(chrome_cmd_file_export, .disabled = true);
+    ui_menu_cmd(chrome_cmd_file_export);
     ui_menu_sep();
     ui_menu_cmd(chrome_cmd_app_prefs, .text = "Preferences & Presets");
     ui_menu_cmd(chrome_cmd_help_shortcuts);
@@ -165,6 +165,10 @@ static void chrome_rail_poll_menu(struct chrome_rail *rail)
     case chrome_cmd_file_open:      { chrome_file_request_open(); break; }
     case chrome_cmd_file_save:      { (void) chrome_file_save_interactive(false); break; }
     case chrome_cmd_file_save_as:   { (void) chrome_file_save_interactive(true); break; }
+    case chrome_cmd_file_export: {
+        if (chrome_view_exists(chrome_view_export)) chrome_show(chrome_view_export);
+        break;
+    }
     case chrome_cmd_app_prefs:      { chrome_show(chrome_view_prefs); break; }
     case chrome_cmd_help_shortcuts: { chrome_show(chrome_view_shortcuts); break; }
     case chrome_cmd_app_quit:       { chrome_file_request_quit(); break; }
