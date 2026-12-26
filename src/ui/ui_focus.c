@@ -123,7 +123,15 @@ bool ui_focus_wants_key(const struct ev_key *ev)
         return true;
 
     const struct ui_widget *elem = ui_focus.element;
-    if (!elem || !ui_widget_active(elem)) return false;
+    if (!elem || !ui_widget_active(elem)) {
+        if (ui_focus.panel && ui_focus.panel->visible &&
+            ui_focus.panel->w.nav_keys &&
+            mods == ev_mods_nil && ui_focus_nav_key(key))
+        {
+            return true;
+        }
+        return false;
+    }
 
     if (elem->text_input)
         return ui_focus_text_wants_key(key, mods);
@@ -133,8 +141,12 @@ bool ui_focus_wants_key(const struct ev_key *ev)
         return true;
     }
 
-    if (elem->nav_keys && ev_mods_allows(mods, ev_mods_shift) && ui_focus_nav_key(key))
+    if ((elem->nav_keys && ev_mods_allows(mods, ev_mods_shift) && ui_focus_nav_key(key)) ||
+        (ui_focus.panel && ui_focus.panel->visible && ui_focus.panel->w.nav_keys &&
+         mods == ev_mods_nil && ui_focus_nav_key(key)))
+    {
         return true;
+    }
 
     return false;
 }

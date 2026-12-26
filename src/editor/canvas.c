@@ -181,6 +181,19 @@ static void editor_activate_slot(uint8_t slot)
     }
 }
 
+static void editor_step_level(int dir)
+{
+    const struct map *m = session_map();
+    if (!m || m->levels.len < 2U) return;
+    size_t ix = map_level_index(m, m->active_level);
+    if (ix == SIZE_MAX) return;
+
+    if (dir > 0 && ix + 1U < m->levels.len)
+        (void) session_set_active_level(m->levels.v[ix + 1U].id);
+    else if (dir < 0 && ix > 0U)
+        (void) session_set_active_level(m->levels.v[ix - 1U].id);
+}
+
 static void editor_handle_clipboard_cmd(struct editor *ed, ui_cmd_t cmd)
 {
     if (ui_focus_is_text_input() || editor_text_editing()) return;
@@ -291,6 +304,8 @@ static void editor_poll_cmds(struct editor *ed)
     case chrome_cmd_view_scene:           { chrome_workspace_toggle_left(chrome_view_scene); break; }
     case chrome_cmd_view_history:         { chrome_workspace_toggle_left(chrome_view_history); break; }
     case chrome_cmd_history_bookmark:     { chrome_show_arg(chrome_view_history, 1); break; }
+    case chrome_cmd_level_up:             { editor_step_level(1); break; }
+    case chrome_cmd_level_down:           { editor_step_level(-1); break; }
     case chrome_cmd_editor_zoom_in:       { session_zoom_step(editor_zoom_step_btn, center_px); break; }
     case chrome_cmd_editor_zoom_out:      { session_zoom_step(1.0 / editor_zoom_step_btn, center_px); break; }
     case chrome_cmd_editor_zoom_fit:      { session_zoom_fit(); break; }

@@ -35,20 +35,68 @@ struct map *session_map(void);
 struct hist_tree *session_hist(void);
 bool session_dirty(void);
 void session_reset_map(struct map *owned);
+struct str session_map_export_preset(void);
+void session_set_map_export_preset(struct str name);
+bool session_map_export_opts(
+        struct io_print_opts *out, struct str *opt_out_preset);
+void session_set_map_export_opts(
+        const struct io_print_opts *, struct str preset);
 void session_set_cfg_path(struct str path);
+
+struct session_missing_asset
+{
+    struct strbuf uri;
+    uint32_t count;
+    map_id_arr entities; // unique entity IDs on active level referencing this missing URI
+};
+typedef arr(struct session_missing_asset) session_missing_asset_arr;
+void session_missing_asset_arr_free(session_missing_asset_arr *);
+
+struct io_asset_resolver session_asset_resolver(void);
+struct str session_file_path(void);
+bool session_is_portable(void);
+const io_embed_asset_arr *session_embeds(void);
+void session_set_file_path(struct str path);
+void session_set_portable(bool portable);
+[[nodiscard]] bool session_load_locus_mem(
+        struct str name, struct str src, struct io_report *opt_out_rep);
+[[nodiscard]] bool session_load_locus(struct str path, struct io_report *opt_out_rep);
+[[nodiscard]] bool session_save_locus_mem(
+        bool portable, const uint8_t *thumb_webp, size_t thumb_len,
+        struct strbuf *out, struct io_report *opt_out_rep);
+[[nodiscard]] bool session_save_locus(
+        struct str path, bool portable, const uint8_t *thumb_webp, size_t thumb_len,
+        struct io_report *opt_out_rep);
+[[nodiscard]] bool session_import_dd(struct str path, struct io_report *opt_rep);
+[[nodiscard]] bool session_export_dd(struct str path, struct io_report *opt_rep);
+void session_collect_missing_assets(session_missing_asset_arr *out);
 
 enum map_unit_system session_unit_system(void);
 const struct map_preset_cfg *session_presets(void);
 const struct map_light_preset_cfg *session_light_presets(void);
+const struct io_export_preset_cfg *session_export_presets(void);
+const struct map_palette_cfg *session_palettes(void);
 const struct map_prefs_cfg *session_prefs(void);
 struct rgba session_highlight_tint(void);
 uint32_t session_gpu_cache_mb(void);
 float session_light_scale(void);
+bool session_backup_on_save(void);
+bool session_nonprint_outline(void);
 bool session_upsert_preset(const struct map_preset_def *);
 bool session_upsert_light_preset(const struct map_light_preset_def *);
-bool session_apply_prefs(
-        const struct map_preset_cfg *, const map_layer_def_arr *,
-        const struct map_prefs_cfg *, const struct map_light_preset_cfg *);
+bool session_upsert_export_preset(const struct io_export_preset_def *);
+bool session_upsert_palette(const struct map_palette *);
+
+struct session_prefs_update
+{
+    const struct map_preset_cfg *presets;
+    const map_layer_def_arr *default_layers;
+    const struct map_prefs_cfg *prefs;
+    const struct map_light_preset_cfg *light_presets;
+    const struct io_export_preset_cfg *export_presets;
+    const struct map_palette_cfg *palettes;
+};
+bool session_apply_prefs(struct session_prefs_update);
 const map_layer_def_arr *session_default_layers(void);
 
 
@@ -169,6 +217,7 @@ void session_del_bookmark(struct str name);
 void session_coalesce_break(void);
 
 bool session_set_map_name(struct str name);
+bool session_set_map_palette(const struct map_palette *, struct str label);
 bool session_set_grid_props(const struct map_grid *, uint64_t coalesce_key);
 bool session_resize_map(int32_t d_left, int32_t d_top, int32_t d_right, int32_t d_bottom);
 

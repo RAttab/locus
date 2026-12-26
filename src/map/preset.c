@@ -219,6 +219,7 @@ void map_preset_def_free(struct map_preset_def *def)
 {
     if (!def) return;
     strbuf_free(&def->name);
+    strbuf_free(&def->export_preset);
     *def = (struct map_preset_def) {0};
 }
 
@@ -235,6 +236,7 @@ struct map_preset_def map_preset_def_clone(const struct map_preset_def *src)
     assert(src);
     struct map_preset_def out = *src;
     out.name = strbuf_clone(&src->name);
+    out.export_preset = strbuf_clone(&src->export_preset);
     return out;
 }
 
@@ -316,6 +318,10 @@ bool map_preset_def_valid(
     if (!f64_is_pos(def->cell.scale)) return false;
     if (!f64_is_pos(def->cell.in)) return false;
     if (def->ppi < map_grid_min_ppi || def->ppi > map_grid_max_ppi) return false;
+    if (!strbuf_empty(&def->export_preset)) {
+        struct str ep = strbuf_str(&def->export_preset);
+        if (!map_valid_name(ep) || !str_trim(ep).len) return false;
+    }
 
     uint32_t w = def->w, h = def->h;
     double cell_in = def->cell.in;
@@ -359,7 +365,9 @@ bool map_preset_def_eq(
 {
     if (!a || !b) return false;
     if (a->mode != b->mode || a->kind != b->kind || a->unit != b->unit ||
-        a->ppi != b->ppi || !map_preset_f64_near(a->cell.scale, b->cell.scale))
+        a->ppi != b->ppi || !map_preset_f64_near(a->cell.scale, b->cell.scale) ||
+        !str_eq_ci(str_trim(strbuf_str(&a->export_preset)),
+                   str_trim(strbuf_str(&b->export_preset))))
     {
         return false;
     }
@@ -453,6 +461,7 @@ bool map_preset_cfg_upsert(
 
     struct map_preset_def copy = map_preset_def_clone(def);
     strbuf_set(&copy.name, name);
+    strbuf_set(&copy.export_preset, str_trim(strbuf_str(&copy.export_preset)));
     copy.w = g.w;
     copy.h = g.h;
     copy.cell.in = g.cell.in;

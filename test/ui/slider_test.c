@@ -1010,6 +1010,33 @@ static void t_slider_log_scale(void)
 
     ui_slider_render(&sl);
     ui_slider_free(&sl);
+
+    // Decimal step snapping & keyboard stepping avoid 1-ULP IEEE-754 drift (e.g. 0.6 vs 0.6000000000000001).
+    struct ui_slider dec = ui_slider(
+            .value = 0.25, .min = 0.05, .max = 2.05, .step = 0.05, .precision = 2);
+    dec.w.r = make_rect(10, 40, 200, 22);
+    ui_focus_acquire(nullptr, &dec.w);
+    for (int i = 0; i < 7; ++i) {
+        ev_inject_key(ev_key_right, ev_state_down, ev_mods_nil);
+        expect_eq(ui_slider_poll(&dec), ui_slider_ev_changed | ui_slider_ev_done);
+        ev_inject_reset();
+    }
+    expect(ui_slider_value(&dec) == 0.6);
+
+    // Ctrl+drag snap from 0.25 -> ~0.60 also lands on exact IEEE-754 0.6.
+    ui_slider_set(&dec, 0.25);
+    ev_inject_mouse(make_pos(30, 50), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_ctrl);
+    (void) ui_slider_poll(&dec);
+    ev_inject_reset();
+    ev_inject_mouse(make_pos(65, 50), true); // +35/200 * 2.0 = +0.35 -> 0.60
+    expect_eq(ui_slider_poll(&dec), ui_slider_ev_changed);
+    expect(ui_slider_value(&dec) == 0.6);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_ctrl);
+    (void) ui_slider_poll(&dec);
+    ev_inject_reset();
+    ui_slider_free(&dec);
+
     ui_test_end();
 }
 

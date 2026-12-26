@@ -20,16 +20,41 @@ struct assets_scan_job
     bool ok;
 };
 
+struct assets_embed_item
+{
+    asset_id id;
+    struct strbuf uri;
+    struct strbuf name;
+    enum asset_kind kind;
+    enum asset_flags flags;
+    uint32_t w, h;
+    struct assets_color_override color_override;
+    arr(struct assets_link) links;
+    u8_arr bytes;
+};
+
+struct assets_embed_store
+{
+    arr(struct assets_embed_item) items;
+    struct htable by_id;
+};
+
 struct assets_db
 {
     struct { struct strbuf cfg, cache, default_root, prefabs; } paths;
     struct assets_cfg cfg;
     struct assets_catalog catalog;
+    struct assets_embed_store embeds;
     struct assets_cache cache;
     struct assets_scan_job *scan;
     struct assets_progress last_scan;
     uint32_t gen;
 };
+
+static void assets_embed_store_free(struct assets_embed_store *);
+static const struct assets_embed_item *assets_embed_find(
+        const struct assets_embed_store *, asset_id);
+static struct cache_src assets_embed_cache_src(const struct assets_embed_item *);
 
 static void assets_resolve_opt_path(
         struct str opt, struct str fallback_rel, bool allow_fallback, struct strbuf *out)
@@ -114,9 +139,16 @@ static void assets_db_cancel_scan(struct assets_db *db)
 static void assets_db_commit_catalog(
         struct assets_db *db, struct assets_catalog next)
 {
+    assets_catalog_apply_cfg(&next, &db->cfg);
+    for (size_t i = 0; i < db->embeds.items.len; ++i) {
+        asset_id id = db->embeds.items.v[i].id;
+        bool had_old = assets_catalog_find(&db->catalog, id) != nullptr;
+        bool has_new = assets_catalog_find(&next, id) != nullptr;
+        if (had_old || has_new)
+            assets_cache_evict_mem(&db->cache, id);
+    }
     assets_catalog_free(&db->catalog);
     db->catalog = next;
-    assets_catalog_apply_cfg(&db->catalog, &db->cfg);
     assets_cache_reset_failed(&db->cache);
     db->gen++;
 }
@@ -177,6 +209,7 @@ void assets_db_free(struct assets_db *db)
     if (!db) return;
     assets_db_cancel_scan(db);
     assets_cache_free(&db->cache);
+    assets_embed_store_free(&db->embeds);
     assets_catalog_free(&db->catalog);
     assets_cfg_free(&db->cfg);
     strbuf_free(&db->paths.cfg);
@@ -223,6 +256,12 @@ uint32_t assets_db_gen(const struct assets_db *db)
 {
     assert(db);
     return db->gen;
+}
+
+uint64_t assets_db_tex_gen(const struct assets_db *db)
+{
+    assert(db);
+    return db->cache.tex_gen;
 }
 
 struct str assets_db_prefabs_dir(const struct assets_db *db)
@@ -366,6 +405,21 @@ static struct cache_src assets_db_cache_src(
     };
 }
 
+static bool assets_db_resolve_src(
+        const struct assets_db *db, asset_id id, struct cache_src *out)
+{
+    const struct assets_entry_rec *e = assets_catalog_find(&db->catalog, id);
+    if (e) {
+        *out = assets_db_cache_src(db, id, e);
+        return true;
+    }
+
+    const struct assets_embed_item *em = assets_embed_find(&db->embeds, id);
+    if (!em || !em->bytes.len) return false;
+    *out = assets_embed_cache_src(em);
+    return true;
+}
+
 static struct assets_tex assets_db_lru_get(
         struct assets_db *db, asset_id id,
         enum assets_cache_tier tier, uint32_t viewport_gen)
@@ -375,10 +429,10 @@ static struct assets_tex assets_db_lru_get(
     if (assets_cache_get_lru(&db->cache, id, tier, viewport_gen, &tex))
         return tex;
 
-    const struct assets_entry_rec *e = assets_catalog_find(&db->catalog, id);
-    if (!e) return (struct assets_tex) {0};
+    struct cache_src src = {0};
+    if (!assets_db_resolve_src(db, id, &src))
+        return (struct assets_tex) {0};
 
-    struct cache_src src = assets_db_cache_src(db, id, e);
     bool pending = assets_cache_enqueue(&db->cache, &src, tier, viewport_gen);
     return (struct assets_tex) { .tex = 0, .pending = pending };
 }
@@ -400,7 +454,7 @@ struct assets_tex assets_db_tex_get(struct assets_db *db, asset_id id)
     if (tex.tex) return tex;
 
     struct assets_tex thumb = {0};
-    if (cache_lru_get(&db->cache.lru.thumbs, id, &thumb)) {
+    if (cache_lru_get(&db->cache.lru.thumbs, id, 0U, nullptr, &thumb)) {
         thumb.pending = tex.pending;
         return thumb;
     }
@@ -418,10 +472,10 @@ bool assets_db_decode_thumb_sync(
 {
     assert(db && out);
     *out = (struct image) {0};
-    const struct assets_entry_rec *e = assets_catalog_find(&db->catalog, id);
-    if (!e) return false;
+    struct cache_src src = {0};
+    if (!assets_db_resolve_src(db, id, &src))
+        return false;
 
-    struct cache_src src = assets_db_cache_src(db, id, e);
     bool saved = false;
     bool ok = assets_cache_decode_thumb_sync(
             strbuf_str(&db->paths.cache), &src, out, &saved);

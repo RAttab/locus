@@ -90,6 +90,92 @@ void json_write(const struct json_doc *, json_node_t, struct strbuf *out);
 
 
 // -----------------------------------------------------------------------------
+// streaming writer
+// -----------------------------------------------------------------------------
+
+struct json_writer
+{
+    struct strbuf *out;
+    uint32_t depth;
+    bool pretty;
+    bool expect_val;
+    struct { bool is_obj, comma; } stack[json_depth_max];
+};
+
+void json_writer_init(struct json_writer *, struct strbuf *dst, bool pretty);
+void json_w_obj_open(struct json_writer *);
+void json_w_obj_close(struct json_writer *);
+void json_w_arr_open(struct json_writer *);
+void json_w_arr_close(struct json_writer *);
+void json_w_key(struct json_writer *, struct str key);
+static inline void json_w_key_cstr(struct json_writer *w, const char *key)
+{
+    json_w_key(w, make_str_cstr(key));
+}
+
+void json_w_null(struct json_writer *);
+void json_w_bool(struct json_writer *, bool);
+void json_w_i64(struct json_writer *, int64_t);
+void json_w_u64(struct json_writer *, uint64_t);
+void json_w_f64(struct json_writer *, double);
+void json_w_str(struct json_writer *, struct str);
+
+static inline void json_w_field_null(struct json_writer *w, const char *key)
+{
+    json_w_key_cstr(w, key);
+    json_w_null(w);
+}
+
+static inline void json_w_field_bool(struct json_writer *w, const char *key, bool v)
+{
+    json_w_key_cstr(w, key);
+    json_w_bool(w, v);
+}
+
+static inline void json_w_field_i64(struct json_writer *w, const char *key, int64_t v)
+{
+    json_w_key_cstr(w, key);
+    json_w_i64(w, v);
+}
+
+static inline void json_w_field_u64(struct json_writer *w, const char *key, uint64_t v)
+{
+    json_w_key_cstr(w, key);
+    json_w_u64(w, v);
+}
+
+static inline void json_w_field_f64(struct json_writer *w, const char *key, double v)
+{
+    json_w_key_cstr(w, key);
+    json_w_f64(w, v);
+}
+
+static inline void json_w_field_str(struct json_writer *w, const char *key, struct str v)
+{
+    json_w_key_cstr(w, key);
+    json_w_str(w, v);
+}
+
+static inline void json_w_field_cstr(struct json_writer *w, const char *key, const char *v)
+{
+    json_w_key_cstr(w, key);
+    json_w_str(w, make_str_cstr(v));
+}
+
+static inline void json_w_field_obj_open(struct json_writer *w, const char *key)
+{
+    json_w_key_cstr(w, key);
+    json_w_obj_open(w);
+}
+
+static inline void json_w_field_arr_open(struct json_writer *w, const char *key)
+{
+    json_w_key_cstr(w, key);
+    json_w_arr_open(w);
+}
+
+
+// -----------------------------------------------------------------------------
 // query
 // -----------------------------------------------------------------------------
 

@@ -466,6 +466,11 @@ static void light_tool_canvas_event(void *ctx, struct rect area)
             return;
         }
 
+        if (ev->clicks < 2) {
+            if (session_select_count() > 0) session_select_clear();
+            return;
+        }
+
         const struct map_level *lvl = map_active_level_c(m);
         if (!lvl) return;
 

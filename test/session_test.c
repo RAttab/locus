@@ -446,7 +446,9 @@ static void t_session_presets_and_cfg_persistence(void)
     struct map_prefs_cfg next_prefs = *session_prefs();
     next_prefs.highlight_tint = make_rgba(0xFF, 0x80, 0x20, 0x90);
     next_prefs.gpu_cache_mb = 256;
-    expect(session_apply_prefs(&next_presets, &next_layers, &next_prefs, nullptr));
+    expect(session_apply_prefs((struct session_prefs_update) {
+        .presets = &next_presets, .default_layers = &next_layers, .prefs = &next_prefs,
+    }));
     expect_eq(log.topics, session_topic_presets | session_topic_viewport);
     expect_eq(session_unit_system(), map_units_metric);
     expect_eq(session_default_layers()->len, 2U);
@@ -485,7 +487,7 @@ static void t_session_presets_and_cfg_persistence(void)
 
     // Null parameters keep current in-memory values cleanly.
     session_test_log_reset(&log);
-    expect(session_apply_prefs(nullptr, nullptr, nullptr, nullptr));
+    expect(session_apply_prefs((struct session_prefs_update) {0}));
     expect_eq(log.topics, session_topic_presets | session_topic_viewport);
     expect_eq(session_unit_system(), saved_units);
     expect_eq(session_default_layers()->len, saved_layers);
@@ -493,7 +495,9 @@ static void t_session_presets_and_cfg_persistence(void)
     // Empty default_layers
     locus_cleanup(map_layer_def_arr_free) map_layer_def_arr bad_layers = {0};
     test_stderr_clear();
-    expect(!session_apply_prefs(&next_presets, &bad_layers, nullptr, nullptr));
+    expect(!session_apply_prefs((struct session_prefs_update) {
+        .presets = &next_presets, .default_layers = &bad_layers,
+    }));
     test_stderr_clear();
     expect_eq(log.calls, 1U);
     expect_eq(session_unit_system(), saved_units);
@@ -505,32 +509,44 @@ static void t_session_presets_and_cfg_persistence(void)
     bad_layers.v[1].slot = bad_layers.v[0].slot;
     session_test_log_reset(&log);
     test_stderr_clear();
-    expect(!session_apply_prefs(&next_presets, &bad_layers, nullptr, nullptr));
+    expect(!session_apply_prefs((struct session_prefs_update) {
+        .presets = &next_presets, .default_layers = &bad_layers,
+    }));
     test_stderr_clear();
     expect_eq(log.calls, 0U);
 
     bad_layers.v[1].slot = 2;
     bad_layers.v[1].shadow_h = NAN;
     test_stderr_clear();
-    expect(!session_apply_prefs(&next_presets, &bad_layers, nullptr, nullptr));
+    expect(!session_apply_prefs((struct session_prefs_update) {
+        .presets = &next_presets, .default_layers = &bad_layers,
+    }));
     test_stderr_clear();
     bad_layers.v[1].shadow_h = -1.0;
     test_stderr_clear();
-    expect(!session_apply_prefs(&next_presets, &bad_layers, nullptr, nullptr));
+    expect(!session_apply_prefs((struct session_prefs_update) {
+        .presets = &next_presets, .default_layers = &bad_layers,
+    }));
     test_stderr_clear();
     bad_layers.v[1].shadow_h = -INFINITY;
     test_stderr_clear();
-    expect(!session_apply_prefs(&next_presets, &bad_layers, nullptr, nullptr));
+    expect(!session_apply_prefs((struct session_prefs_update) {
+        .presets = &next_presets, .default_layers = &bad_layers,
+    }));
     test_stderr_clear();
     bad_layers.v[1].shadow_h = 1.0;
     bad_layers.v[1].slot = map_layer_slots + 1U;
     test_stderr_clear();
-    expect(!session_apply_prefs(&next_presets, &bad_layers, nullptr, nullptr));
+    expect(!session_apply_prefs((struct session_prefs_update) {
+        .presets = &next_presets, .default_layers = &bad_layers,
+    }));
     test_stderr_clear();
     bad_layers.v[1].slot = 2;
     strbuf_clear(&bad_layers.v[1].name);
     test_stderr_clear();
-    expect(!session_apply_prefs(&next_presets, &bad_layers, nullptr, nullptr));
+    expect(!session_apply_prefs((struct session_prefs_update) {
+        .presets = &next_presets, .default_layers = &bad_layers,
+    }));
     test_stderr_clear();
     expect_eq(log.calls, 0U);
     expect_eq(session_unit_system(), saved_units);
@@ -540,7 +556,9 @@ static void t_session_presets_and_cfg_persistence(void)
     map_preset_cfg_copy(&bad_presets, &next_presets);
     arr_push(&bad_presets.user, map_preset_def_clone(&bad_presets.user.v[0]));
     test_stderr_clear();
-    expect(!session_apply_prefs(&bad_presets, &next_layers, nullptr, nullptr));
+    expect(!session_apply_prefs((struct session_prefs_update) {
+        .presets = &bad_presets, .default_layers = &next_layers,
+    }));
     test_stderr_clear();
     expect_eq(log.calls, 0U);
     expect_eq(session_unit_system(), saved_units);
@@ -555,7 +573,9 @@ static void t_session_presets_and_cfg_persistence(void)
     session_set_cfg_path(strbuf_str(&bad_cfg));
     session_test_log_reset(&log);
     test_stderr_clear();
-    expect(!session_apply_prefs(&next_presets, &next_layers, &next_prefs, nullptr));
+    expect(!session_apply_prefs((struct session_prefs_update) {
+        .presets = &next_presets, .default_layers = &next_layers, .prefs = &next_prefs,
+    }));
     test_stderr_clear();
     expect_eq(log.calls, 0U);
     expect_eq(session_unit_system(), map_units_imperial);
@@ -874,6 +894,7 @@ static void t_session_assets_and_pick(void)
 #include "session/areas_test.c"
 #include "session/objects_test.c"
 #include "session/lights_test.c"
+#include "session/io_test.c"
 
 static const struct test_case session_tests[] = {
     test_case(session_lifecycle_and_tools),
@@ -900,6 +921,9 @@ static const struct test_case session_tests[] = {
     test_case(session_scatter_bake_and_object_pick),
     test_case(session_lights_and_level_env),
     test_case(session_light_cookie_pick_and_presets),
+    test_case(session_load_save_and_sticky_portable),
+    test_case(session_resolver_and_collect_missing),
+    test_case(session_export_presets_cfg),
 };
 
 int main(int argc, char **argv)

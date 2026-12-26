@@ -15,10 +15,12 @@ constexpr size_t ui_menu_depth_cap = 4;
 struct ui_menu_item_opts
 {
     const char *text;
+    const char *tooltip;
     enum icon_id icon;
     struct ui_shortcut shortcut;
     bool disabled, checked, radio, danger;
     struct str str;
+    struct str tooltip_str;
 };
 
 void ui_menu_init(void);

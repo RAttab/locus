@@ -71,6 +71,7 @@ struct ui_section ui_section_new(struct ui_section_opts opts)
         .s = s,
         .str = str,
         .open = opts.open,
+        .def_open = opts.open,
         .content = ui_node_nil,
     };
 
@@ -94,6 +95,17 @@ bool ui_section_open(const struct ui_section *sec)
 {
     assert(sec);
     return sec->open;
+}
+
+bool ui_section_default_open(const struct ui_section *sec)
+{
+    assert(sec);
+    return sec->def_open;
+}
+
+struct ui_section *ui_section_from_widget(struct ui_widget *w)
+{
+    return (w && w->ops == &ui_section_ops) ? (struct ui_section *) w : nullptr;
 }
 
 void ui_section_set_open(struct ui_section *sec, bool open)

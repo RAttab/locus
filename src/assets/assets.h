@@ -53,6 +53,26 @@ struct assets_pack_info
     uint32_t entry_count;
     bool is_pack_file;
     bool disabled;
+    struct assets_color_override color_override;
+};
+
+struct assets_embed_link
+{
+    enum asset_link_kind kind;
+    struct str target_uri;
+};
+
+struct assets_embed_entry
+{
+    struct str uri;
+    enum asset_kind kind;
+    enum asset_flags flags;
+    uint32_t w, h;
+    struct assets_color_override color_override;
+    const struct assets_embed_link *links;
+    size_t links_len;
+    const uint8_t *bytes;
+    size_t bytes_len;
 };
 
 struct assets_query_res
@@ -75,6 +95,7 @@ locus_alloc(assets_db_free) struct assets_db *assets_db_alloc(struct assets_db_o
 bool assets_db_poll(struct assets_db *);
 bool assets_db_pending(const struct assets_db *);
 uint32_t assets_db_gen(const struct assets_db *);
+uint64_t assets_db_tex_gen(const struct assets_db *);
 
 // Scanning & progress
 void assets_db_scan_async(struct assets_db *);
@@ -127,6 +148,14 @@ size_t assets_db_pack_count(const struct assets_db *);
 bool assets_db_pack_at(const struct assets_db *, size_t ix, struct assets_pack_info *out);
 size_t assets_db_tag_count(const struct assets_db *);
 struct str assets_db_tag_at(const struct assets_db *, size_t ix);
+
+void assets_db_set_embeds(
+        struct assets_db *, const struct assets_embed_entry *entries, size_t len);
+void assets_db_clear_embeds(struct assets_db *);
+[[nodiscard]] bool assets_db_read_raw(const struct assets_db *, asset_id, u8_arr *out);
+[[nodiscard]] bool assets_db_find_by_rel(
+        const struct assets_db *, struct str pack_id, struct str rel_path,
+        struct assets_info *out);
 
 
 // -----------------------------------------------------------------------------

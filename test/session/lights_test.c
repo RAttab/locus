@@ -345,7 +345,9 @@ static void t_session_light_cookie_pick_and_presets(void)
     next_prefs.light_scale = map_prefs_light_scale_half;
 
     session_test_log_reset(&log);
-    expect(session_apply_prefs(nullptr, nullptr, &next_prefs, &next_lp));
+    expect(session_apply_prefs((struct session_prefs_update) {
+        .prefs = &next_prefs, .light_presets = &next_lp,
+    }));
     expect_eq(log.topics,
             session_topic_presets | session_topic_viewport | session_topic_lights);
     expect_near((double) session_light_scale(), 0.5, 1e-6);
@@ -373,13 +375,13 @@ static void t_session_light_cookie_pick_and_presets(void)
 
     struct map_prefs_cfg snap_prefs = *session_prefs();
     snap_prefs.light_scale = 0.74f;
-    expect(session_apply_prefs(nullptr, nullptr, &snap_prefs, nullptr));
+    expect(session_apply_prefs((struct session_prefs_update) { .prefs = &snap_prefs }));
     expect_near((double) session_light_scale(), 0.5, 1e-6);
     snap_prefs.light_scale = 0.75f;
-    expect(session_apply_prefs(nullptr, nullptr, &snap_prefs, nullptr));
+    expect(session_apply_prefs((struct session_prefs_update) { .prefs = &snap_prefs }));
     expect_near((double) session_light_scale(), 1.0, 1e-6);
     snap_prefs.light_scale = -1.0f;
-    expect(session_apply_prefs(nullptr, nullptr, &snap_prefs, nullptr));
+    expect(session_apply_prefs((struct session_prefs_update) { .prefs = &snap_prefs }));
     expect_near((double) session_light_scale(), 1.0, 1e-6);
 
     // 4. Multi-light props edit partial rollback & size_bytes accounting.

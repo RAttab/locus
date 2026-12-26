@@ -115,6 +115,13 @@ struct editor_style
 
     struct
     {
+        struct rgba fill;
+        struct editor_stroke_style outline;
+        struct editor_stroke_style hatch;
+    } missing;
+
+    struct
+    {
         float radius;
         struct editor_stroke_style fallback, sel;
         struct
@@ -174,7 +181,12 @@ struct editor_style
 
     struct
     {
-        struct editor_stroke_style nonprint, edit_frame, caret;
+        struct
+        {
+            struct editor_stroke_style stroke;
+            unit outset;
+        } nonprint;
+        struct editor_stroke_style edit_frame, caret;
         struct rgba select;
         sys_ts blink;
     } text;

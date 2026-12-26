@@ -677,7 +677,7 @@ static void t_editor_clipboard_and_save_prefab(void)
     locus_cleanup(strbuf_free) struct strbuf prefab_src = {0};
     require(file_read_all(make_str_cstr(saved_path), 1U << 20, &prefab_src));
     locus_cleanup(arr_cleanup) u8_arr webp = {0};
-    expect(map_prefab_read_thumb_mem(str_lit("guard_post"), strbuf_str(&prefab_src), &webp));
+    expect(io_prefab_read_thumb_mem(str_lit("guard_post"), strbuf_str(&prefab_src), &webp));
     expect_gt(webp.len, 0U);
 
     asset_id pid_prefab = assets_uri_id(str_lit("prefab:guard_post"));

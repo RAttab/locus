@@ -536,17 +536,20 @@ static void t_light_oracle_deep_3d_objects(void)
 
         char label[64];
         snprintf(label, sizeof(label), "deep_3d_objs_sun_soft%d", soft);
+        // Exact Amanatides-Woo mip-0 DDA eliminates skipped box corners/top caps but
+        // conservatively dilates a GL_NEAREST curved cylinder rim by up to ~0.5 texel
+        // along both extruded tangent rays (~94 px in soft0, ~0.5-px shift in soft1).
         light_oracle_check_deep(
                 test_loc_here(), label, &sc, wa, &gpu, &cpu,
                 (struct light_oracle_deep_gate) {
                     .edge_margin_px = 2.5,
                     .raw_leak_thresh = 44,
-                    .raw_max_rmse = soft ? 8.5 : 4.5,
+                    .raw_max_rmse = soft ? 8.5 : 5.8,
                     .raw_max_leaks = soft ? 180U : 140U,
                     .box_leak_thresh = soft ? 24 : 38,
                     .box_max_rmse = soft ? 5.0 : 2.5,
-                    .box_max_leaks = 32U,
-                    .grad_max_excess = soft ? 26 : 0,
+                    .box_max_leaks = soft ? 64U : 32U,
+                    .grad_max_excess = soft ? 32 : 0,
                 });
     }
 
@@ -599,7 +602,249 @@ static void t_light_oracle_deep_3d_objects(void)
 
 
 // -----------------------------------------------------------------------------
-// 5. Multi-threaded zoomed deep PRNG fuzzer (make oracle-deep-fuzz)
+// 5. Targeted regression suite for fuzz-caught corner/joint/DDA invariants
+// -----------------------------------------------------------------------------
+
+static void t_light_oracle_deep_regressions(void)
+{
+    const struct dim vp = make_dim(192, 192);
+    const struct dim roof_vp = make_dim(128, 128);
+    const struct render_light_composite_opts comp = { .shoulder_knee = 1.0f };
+
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    struct render_target *albedo = light_oracle_make_albedo(vp);
+    struct render_light *rl = render_light_alloc((struct render_light_opts) {
+        .viewport = vp,
+        .world_area = make_render_proj(0.0, 0.0, 7.0, 7.0),
+        .disable_contact_ao = true,
+    });
+    require_not_null(albedo);
+    require_not_null(rl);
+
+    locus_cleanup(light_oracle_deep_obj_rts_free) struct light_oracle_deep_obj_rts obj_rts = {0};
+    require(light_oracle_deep_obj_rts_init(&obj_rts));
+
+    // A. Under-roof corner transit with low walls (wall_h < roof_h) and att=1.0
+    //    (guards against coarse 2-texel transit_step skipping roof corner chords).
+    {
+        const struct render_proj wa = make_render_proj(0.0, 0.0, 7.0, 7.0);
+        const double roof_tex_w = wa.w / (double) roof_vp.w;
+        render_light_resize(rl, vp, wa);
+        render_light_set_quality(rl, (struct render_light_opts) {
+            .disable_contact_ao = true, .disable_obj_shadows = true,
+        });
+        const struct light_oracle_wall walls[] = {
+            { .a = make_pt(1.421875, 1.421875), .b = make_pt(5.03125, 1.421875), .height = 1.33f, .opacity = 1.0f },
+            { .a = make_pt(5.03125, 1.421875),  .b = make_pt(5.03125, 5.03125),  .height = 1.33f, .opacity = 1.0f },
+            { .a = make_pt(5.03125, 5.03125),   .b = make_pt(1.421875, 5.03125), .height = 1.33f, .opacity = 1.0f },
+            { .a = make_pt(1.421875, 5.03125),  .b = make_pt(1.421875, 1.421875),.height = 1.33f, .opacity = 1.0f },
+        };
+        const struct light_oracle_scene sc = {
+            .walls = walls, .walls_len = array_len(walls),
+            .roof = { .x0 = 1.421875, .y0 = 1.421875, .x1 = 5.03125, .y1 = 5.03125,
+                      .height = 3.11f, .active = true },
+        };
+        struct render_target *roof = light_oracle_make_roof_world(roof_vp, wa, &sc.roof);
+        struct render_light_env env = {
+            .ambient = {
+                .out = { .color = rgba_white(), .intensity = 0.04f },
+                .in  = { .color = rgba_white(), .intensity = 0.02f },
+            },
+            .roof_mask = roof, .roof_area = wa, .roof_height = sc.roof.height,
+            .sun = {
+                .on = true, .color = rgba_white(), .intensity = 0.85f,
+                .azimuth = 5.27f, .elevation = 1.07f, .angular_radius = 0.040f,
+                .indoor_atten = 1.0f,
+            },
+        };
+        light_oracle_upload_walls(rl, sc.walls, sc.walls_len);
+        render_light_set_env(rl, env);
+        locus_cleanup(image_free) struct image gpu = light_oracle_solve_read(vp, rl, albedo, comp);
+        locus_cleanup(image_free) struct image cpu = light_oracle_render_scene(
+                &sc, &env, nullptr, 0U, (struct light_oracle_render_opts) {
+                    .vp = vp, .world_area = wa, .roof_tex_world = roof_tex_w,
+                    .sun_samples = 128U, .parallel = true,
+                });
+        light_oracle_check_deep(
+                test_loc_here(), "regress_roof_corner_transit", &sc, wa, &gpu, &cpu,
+                (struct light_oracle_deep_gate) {
+                    .edge_margin_px = 2.0,
+                    .raw_leak_thresh = 48, .raw_max_rmse = 6.0, .raw_max_leaks = 120U,
+                    .box_leak_thresh = 28, .box_max_rmse = 4.0, .box_max_leaks = 80U,
+                });
+        render_target_free(roof);
+    }
+
+    // B. Hard walls + soft roof sun (guards joint split-ray roof+wall sealing and
+    //    8-tap soft under-roof transit instead of razor-sharp centerline seams).
+    {
+        const struct render_proj wa = make_render_proj(0.0, 0.0, 8.0, 8.0);
+        const double roof_tex_w = wa.w / (double) roof_vp.w;
+        render_light_resize(rl, vp, wa);
+        render_light_set_quality(rl, (struct render_light_opts) {
+            .disable_contact_ao = true, .disable_obj_shadows = true,
+            .hard_wall_shadows = true,
+        });
+        const struct light_oracle_roof roof_cfg = {
+            .x0 = 1.625, .y0 = 1.625, .x1 = 5.75, .y1 = 5.75, .active = true,
+        };
+        struct render_target *roof = light_oracle_make_roof_world(roof_vp, wa, &roof_cfg);
+
+        static const float attens[] = { 0.0f, 1.0f };
+        static const float azs[] = { 2.56f, 2.77f };
+        static const float els[] = { 0.44f, 0.48f };
+        static const float roof_hs[] = { 1.82f, 3.00f };
+        static const float wall_hs[] = { 1.82f, 1.63f };
+        for (size_t i = 0; i < array_len(attens); ++i) {
+            const struct light_oracle_wall w_i[] = {
+                { .a = make_pt(1.625, 1.625), .b = make_pt(5.75, 1.625), .height = wall_hs[i], .opacity = 1.0f },
+                { .a = make_pt(5.75, 1.625),  .b = make_pt(5.75, 5.75),  .height = wall_hs[i], .opacity = 1.0f },
+                { .a = make_pt(5.75, 5.75),   .b = make_pt(1.625, 5.75), .height = wall_hs[i], .opacity = 1.0f },
+                { .a = make_pt(1.625, 5.75),  .b = make_pt(1.625, 1.625),.height = wall_hs[i], .opacity = 1.0f },
+            };
+            const struct light_oracle_scene sc_i = {
+                .walls = w_i, .walls_len = array_len(w_i),
+                .roof = { .x0 = 1.625, .y0 = 1.625, .x1 = 5.75, .y1 = 5.75,
+                          .height = roof_hs[i], .active = true },
+            };
+            light_oracle_upload_walls(rl, sc_i.walls, sc_i.walls_len);
+            struct render_light_env env = {
+                .ambient = {
+                    .out = { .color = rgba_white(), .intensity = 0.04f },
+                    .in  = { .color = rgba_white(), .intensity = 0.02f },
+                },
+                .roof_mask = roof, .roof_area = wa, .roof_height = sc_i.roof.height,
+                .sun = {
+                    .on = true, .color = rgba_white(), .intensity = 0.85f,
+                    .azimuth = azs[i], .elevation = els[i], .angular_radius = 0.065f,
+                    .indoor_atten = attens[i],
+                },
+            };
+            render_light_set_env(rl, env);
+            locus_cleanup(image_free) struct image gpu = light_oracle_solve_read(vp, rl, albedo, comp);
+            locus_cleanup(image_free) struct image cpu = light_oracle_render_scene(
+                    &sc_i, &env, nullptr, 0U, (struct light_oracle_render_opts) {
+                        .vp = vp, .world_area = wa, .roof_tex_world = roof_tex_w,
+                        .sun_samples = 128U, .hard_walls = true, .parallel = true,
+                    });
+            char label[64];
+            snprintf(label, sizeof(label), "regress_hard_wall_soft_roof_att%u",
+                    (unsigned) (attens[i] * 10.0f));
+            light_oracle_check_deep(
+                    test_loc_here(), label, &sc_i, wa, &gpu, &cpu,
+                    (struct light_oracle_deep_gate) {
+                        .edge_margin_px = 2.0,
+                        .raw_leak_thresh = 48, .raw_max_rmse = 6.5, .raw_max_leaks = 160U,
+                        .box_leak_thresh = 36, .box_max_rmse = 5.0, .box_max_leaks = 160U,
+                    });
+        }
+        render_target_free(roof);
+    }
+
+    // C. Hard sun + grazing cylinder top cap & snapped box corner (guards exact
+    //    Amanatides-Woo mip-0 DDA cell traversal without fixed delta_s skips).
+    {
+        const struct render_proj wa = make_render_proj(0.0, 0.0, 6.0, 6.0);
+        render_light_resize(rl, vp, wa);
+        render_light_walls_clear(rl);
+        render_light_set_quality(rl, (struct render_light_opts) {
+            .disable_contact_ao = true, .disable_obj_shadows = false,
+            .hard_wall_shadows = true, .soft_obj_shadows = false,
+        });
+        const struct light_oracle_obj objs[] = {
+            { .kind = light_oracle_obj_box, .x0 = 2.0, .y0 = 2.0, .x1 = 2.84375, .y1 = 2.84375, .height = 0.91f },
+            { .kind = light_oracle_obj_cyl, .x0 = 5.04, .y0 = 3.0, .x1 = 0.48, .height = 1.13f },
+        };
+        const struct light_oracle_scene sc = { .objs = objs, .objs_len = array_len(objs) };
+        struct render_light_env env = {
+            .ambient = { .out = { .color = rgba_white(), .intensity = 0.04f } },
+            .sun = {
+                .on = true, .color = rgba_white(), .intensity = 0.85f,
+                .azimuth = 2.06f, .elevation = 0.73f, .angular_radius = 0.0f,
+            },
+        };
+        light_oracle_deep_upload_objs(rl, &obj_rts, sc.objs, sc.objs_len);
+        render_light_set_env(rl, env);
+        locus_cleanup(image_free) struct image gpu = light_oracle_solve_read(vp, rl, albedo, comp);
+        locus_cleanup(image_free) struct image cpu = light_oracle_render_scene(
+                &sc, &env, nullptr, 0U, (struct light_oracle_render_opts) {
+                    .vp = vp, .world_area = wa, .sun_samples = 1U,
+                    .hard_walls = true, .soft_objs = false, .parallel = true,
+                });
+        light_oracle_check_deep(
+                test_loc_here(), "regress_hard_obj_dda", &sc, wa, &gpu, &cpu,
+                (struct light_oracle_deep_gate) {
+                    .edge_margin_px = 2.5,
+                    .raw_leak_thresh = 48, .raw_max_rmse = 8.5, .raw_max_leaks = 160U,
+                    .box_leak_thresh = 36, .box_max_rmse = 5.0, .box_max_leaks = 120U,
+                });
+    }
+
+    // D. Correlated wall/stained-glass + soft 3D object occlusion (guards against
+    //    factored wall*object horizontal ghost beams and vertical double-darkening).
+    {
+        const struct render_proj wa = make_render_proj(0.0, 0.0, 7.0, 7.0);
+        render_light_resize(rl, vp, wa);
+        render_light_set_quality(rl, (struct render_light_opts) {
+            .disable_contact_ao = true, .disable_obj_shadows = false,
+            .soft_obj_shadows = true,
+        });
+        const struct light_oracle_wall walls[] = {
+            { .a = make_pt(1.421875, 1.421875), .b = make_pt(5.03125, 1.421875), .height = 2.44f, .opacity = 1.0f },
+            { .a = make_pt(5.03125, 1.421875),  .b = make_pt(5.03125, 2.19f),    .height = 2.44f, .opacity = 1.0f },
+            { .a = make_pt(5.03125, 2.19f),     .b = make_pt(5.03125, 3.06f),    .height = 2.44f, .opacity = 0.89f,
+              .tint = { 1.0f, 0.045f, 0.021f } },
+            { .a = make_pt(5.03125, 3.06f),     .b = make_pt(5.03125, 5.03125),  .height = 2.44f, .opacity = 1.0f },
+            { .a = make_pt(5.03125, 5.03125),   .b = make_pt(3.73f, 5.03125),    .height = 2.44f, .opacity = 1.0f },
+            { .a = make_pt(2.54f, 5.03125),     .b = make_pt(1.421875, 5.03125), .height = 2.44f, .opacity = 1.0f },
+            { .a = make_pt(1.421875, 5.03125),  .b = make_pt(1.421875, 1.421875),.height = 2.44f, .opacity = 1.0f },
+        };
+        const struct light_oracle_obj objs[] = {
+            { .kind = light_oracle_obj_box, .x0 = 2.333333, .y0 = 2.333333, .x1 = 3.317708, .y1 = 3.317708, .height = 1.51f },
+            { .kind = light_oracle_obj_cyl, .x0 = 5.88, .y0 = 3.50, .x1 = 0.56, .height = 1.57f },
+        };
+        const struct light_oracle_scene sc = {
+            .walls = walls, .walls_len = array_len(walls),
+            .objs = objs, .objs_len = array_len(objs),
+        };
+        struct render_light_env env = {
+            .ambient = { .out = { .color = rgba_white(), .intensity = 0.04f } },
+            .sun = {
+                .on = true, .color = rgba_white(), .intensity = 0.85f,
+                .azimuth = 1.12f, .elevation = 0.43f, .angular_radius = 0.070f,
+            },
+        };
+        light_oracle_upload_walls(rl, sc.walls, sc.walls_len);
+        light_oracle_deep_upload_objs(rl, &obj_rts, sc.objs, sc.objs_len);
+        render_light_set_env(rl, env);
+        render_light_srcs_clear(rl);
+        locus_cleanup(image_free) struct image gpu = light_oracle_solve_read(vp, rl, albedo, comp);
+        locus_cleanup(image_free) struct image cpu = light_oracle_render_scene(
+                &sc, &env, nullptr, 0U, (struct light_oracle_render_opts) {
+                    .vp = vp, .world_area = wa, .sun_samples = 128U,
+                    .soft_objs = true, .parallel = true,
+                });
+        light_oracle_check_deep(
+                test_loc_here(), "regress_wall_obj_joint_sun", &sc, wa, &gpu, &cpu,
+                (struct light_oracle_deep_gate) {
+                    .edge_margin_px = 2.5,
+                    .raw_leak_thresh = 48, .raw_max_rmse = 6.0, .raw_max_leaks = 80U,
+                    .box_leak_thresh = 28, .box_max_rmse = 4.0, .box_max_leaks = 64U,
+                });
+    }
+
+    render_light_free(rl);
+    render_target_free(albedo);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+
+// -----------------------------------------------------------------------------
+// 6. Multi-threaded zoomed deep PRNG fuzzer (make oracle-deep-fuzz)
 // -----------------------------------------------------------------------------
 
 struct light_oracle_deep_fuzz_ctx
@@ -731,14 +976,22 @@ static struct pt light_oracle_deep_fuzz_pick_local_pos(
 static void light_oracle_deep_fuzz_add_roof_edges(
         const struct light_oracle_scene *sc,
         const struct render_light_env *env,
+        double roof_tex_w,
         struct light_oracle_wall out_walls[20],
         struct light_oracle_scene *out_sc)
 {
     *out_sc = *sc;
-    if (!sc->roof.active || !env->sun.on || env->sun.angular_radius > 1e-5f) return;
+    if (!sc->roof.active || !env->sun.on) return;
 
-    // Hard sun (ang == 0) casts a 1-texel bilinear roof boundary on the floor.
+    // Mask the 1-texel bilinear roof boundary when the sun's projected penumbra is
+    // strictly narrower than one decoupled roof-mask texel (bilinear blur dominates).
     double s_r = (double) sc->roof.height / (double) tanf(env->sun.elevation);
+    if (env->sun.angular_radius > 1e-5f &&
+        s_r * (double) tanf(env->sun.angular_radius) >= roof_tex_w)
+    {
+        return;
+    }
+
     double sx = -(double) cosf(env->sun.azimuth) * s_r;
     double sy = -(double) sinf(env->sun.azimuth) * s_r;
     memcpy(out_walls, sc->walls, sc->walls_len * sizeof(out_walls[0]));
@@ -806,12 +1059,15 @@ static void t_light_oracle_deep_fuzz(void)
         struct light_oracle_obj objs[2] = {0};
         size_t objs_len = 0;
         if (use_objs) {
-            double bx = x0 + (x1 - x0) * 0.25;
-            double by = y0 + (y1 - y0) * 0.25;
-            double bw = world_sz * 0.14;
+            // Snap axis-aligned box faces to the height-buffer texel grid (matching
+            // roof snapping above) to avoid sub-texel GL_NEAREST quantization steps.
+            double ht_sx = (double) ctx.vp.w / wa.w;
+            double bx0 = round((x0 + (x1 - x0) * 0.25) * ht_sx) / ht_sx;
+            double by0 = round((y0 + (y1 - y0) * 0.25) * ht_sx) / ht_sx;
+            double bw = round((world_sz * 0.14) * ht_sx) / ht_sx;
             objs[objs_len++] = (struct light_oracle_obj) {
                 .kind = light_oracle_obj_box,
-                .x0 = bx, .y0 = by, .x1 = bx + bw, .y1 = by + bw,
+                .x0 = bx0, .y0 = by0, .x1 = bx0 + bw, .y1 = by0 + bw,
                 .height = (float) test_fuzz_f64(&fz, 0.8, (double) wall_h * 0.85),
             };
             double cx = world_sz * 0.84;
@@ -928,7 +1184,7 @@ static void t_light_oracle_deep_fuzz(void)
 
         struct light_oracle_scene cmp_sc = {0};
         struct light_oracle_wall cmp_walls[20];
-        light_oracle_deep_fuzz_add_roof_edges(&sc, &env, cmp_walls, &cmp_sc);
+        light_oracle_deep_fuzz_add_roof_edges(&sc, &env, roof_tex_w, cmp_walls, &cmp_sc);
 
         char label[64];
         snprintf(label, sizeof(label), "deep_fuzz_iter%zu", fz.iter);
@@ -972,5 +1228,6 @@ static const struct test_case light_oracle_deep_tests[] = {
     test_case(light_oracle_deep_l_roof_and_glass),
     test_case(light_oracle_deep_local_and_multi),
     test_case(light_oracle_deep_3d_objects),
+    test_case(light_oracle_deep_regressions),
     test_fuzz_case(light_oracle_deep_fuzz),
 };

@@ -27,7 +27,7 @@ static void obj_test_write_prefab(const char *path, const struct map_bundle *b)
     locus_cleanup(image_buf_free) struct image_buf webp = image_encode(
             &thumb, (struct image_opts) { .format = image_format_webp, .lossless = true });
     require(webp.data);
-    require(map_prefab_save(make_str_cstr(path), b, webp.data, webp.len));
+    require(io_prefab_save(make_str_cstr(path), b, webp.data, webp.len));
 }
 
 static void obj_test_make_db(
@@ -518,6 +518,9 @@ static void t_editor_objects_and_text_headless_render(void)
         .size = make_dim(800, 600),
         .no_msaa = true,
     });
+    char cfg_file[512];
+    snprintf(cfg_file, sizeof(cfg_file), "%s/locus.cfg", tmp.path);
+    session_set_cfg_path(make_str_cstr(cfg_file));
     test_stderr_clear();
 
     struct assets_db *db = nullptr;
@@ -585,6 +588,17 @@ static void t_editor_objects_and_text_headless_render(void)
     locus_cleanup(image_free) struct image img_text = engine_capture();
     expect(editor_rects_differ(&img_blue, &img_text, canvas));
 
+    // Disabling nonprint_outline preference drops the outset dashed frame around GM Notes text.
+    struct map_prefs_cfg np_off = *session_prefs();
+    np_off.nonprint_outline = false;
+    expect(session_apply_prefs((struct session_prefs_update) { .prefs = &np_off }));
+    engine_step();
+    locus_cleanup(image_free) struct image img_text_no_np = engine_capture();
+    expect(editor_rects_differ(&img_text, &img_text_no_np, canvas));
+    np_off.nonprint_outline = true;
+    expect(session_apply_prefs((struct session_prefs_update) { .prefs = &np_off }));
+    engine_step();
+
     // 3. Highlight Tint wash on selected text/object renders without GL errors.
     session_set_highlight_active(true);
     session_select_set(&oid, 1);
@@ -599,7 +613,7 @@ static void t_editor_objects_and_text_headless_render(void)
     struct assets_info pinfo = {0};
     require(assets_db_info(db, id_prefab, &pinfo));
     locus_cleanup(map_bundle_free) struct map_bundle loaded = {0};
-    require(map_prefab_load(pinfo.disk_path, &loaded));
+    require(io_prefab_load(pinfo.disk_path, &loaded));
 
     locus_cleanup(image_free) struct image bthumb = editor_render_bundle_thumb(&loaded, 128);
     expect(!image_is_nil(bthumb));
@@ -638,6 +652,95 @@ static void t_editor_objects_and_text_headless_render(void)
     locus_cleanup(image_free) struct image img_sc_green = engine_capture();
     expect(editor_rects_differ(&img_sc_red, &img_sc_green, canvas));
     expect_eq(glad_glGetError(), editor_gl_no_error);
+
+    editor_test_check_stderr(test_loc_here());
+    editor_test_headless_end();
+}
+
+static void t_editor_missing_asset_placeholders(void)
+{
+    editor_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(800, 600),
+        .no_msaa = true,
+    });
+    test_stderr_clear();
+
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(6.0, 6.0));
+    session_set_grid(false);
+    engine_step();
+
+    struct rect canvas = chrome_elem_rect(chrome_view_editor, str_lit("canvas"));
+    locus_cleanup(image_free) struct image img_empty = engine_capture();
+
+    // Missing bg, object, portal, path, wall, and area floor render amber placeholders
+    // without mutating ref->uri, ref->w, or ref->h.
+    expect(session_set_level_bg(
+            lvl->id, str_lit("fs:lost/bg.png"), 256, 256, 1.0, rgba_white(), false, 0));
+
+    struct map_object obj = map_object_default();
+    obj.pos = make_pt(6.0, 6.0);
+    map_asset_ref_set(&obj.asset, str_lit("fs:lost/crate.png"), 128, 128);
+    map_id oid = session_add_object(lvl->active_layer, &obj);
+    map_object_free(&obj);
+    require(expect_ne(oid, map_id_nil));
+
+    struct map_portal ptl = map_portal_default();
+    ptl.pos = make_pt(4.0, 6.0);
+    map_asset_ref_set(&ptl.asset, str_lit("fs:lost/door.png"), 128, 64);
+    map_id pid = session_add_portal(lvl->active_layer, &ptl);
+    map_portal_free(&ptl);
+    require(expect_ne(pid, map_id_nil));
+
+    struct map_path path = map_path_default();
+    arr_push(&path.curve.pts, ((struct map_curve_pt) { .pos = make_pt(2.0, 3.0) }));
+    arr_push(&path.curve.pts, ((struct map_curve_pt) { .pos = make_pt(8.0, 3.0) }));
+    arr_resize(&path.curve.segs, 2);
+    map_asset_ref_set(&path.style.asset, str_lit("fs:lost/trail.png"), 128, 64);
+    map_id path_id = session_add_path(lvl->active_layer, &path);
+    map_path_free(&path);
+    require(expect_ne(path_id, map_id_nil));
+
+    struct map_wall wall = map_wall_default();
+    arr_push(&wall.curve.pts, ((struct map_curve_pt) { .pos = make_pt(2.0, 8.0) }));
+    arr_push(&wall.curve.pts, ((struct map_curve_pt) { .pos = make_pt(8.0, 8.0) }));
+    arr_resize(&wall.curve.segs, 2);
+    map_asset_ref_set(&wall.style.asset, str_lit("fs:lost/stone.png"), 128, 32);
+    map_id wid = session_add_wall(lvl->active_layer, &wall);
+    map_wall_free(&wall);
+    require(expect_ne(wid, map_id_nil));
+
+    struct map_area area = map_area_default();
+    struct map_curve ring = {0};
+    require(map_area_shape_rect(make_pt(8.5, 4.5), make_pt(10.5, 6.5), &ring));
+    expect_ne(map_area_add_ring(&area, &ring), map_area_ring_nil);
+    map_curve_free(&ring);
+    map_id aid = session_add_area(lvl->id, &area);
+    map_area_free(&area);
+    struct map_area_op op = map_area_op_default(map_area_op_floor);
+    map_asset_ref_set(&op.floor.asset, str_lit("fs:lost/floor.png"), 128, 128);
+    map_id op_id = session_add_area_op(aid, lvl->active_layer, &op);
+    map_area_op_free(&op);
+    require(expect_ne(op_id, map_id_nil));
+
+    engine_step();
+    locus_cleanup(image_free) struct image img_missing = engine_capture();
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    expect(editor_rects_differ(&img_empty, &img_missing, canvas));
+
+    const struct map_object *o_after = map_object_get_c(m, oid);
+    require_not_null(o_after);
+    expect(editor_asset_is_missing(&o_after->asset));
+    expect_str_eq(strbuf_cstr(&o_after->asset.uri), "fs:lost/crate.png");
+    expect_eq(o_after->asset.w, 128U);
+    expect_eq(o_after->asset.h, 128U);
+
+    // Non-missing empty ref returns false.
+    struct map_asset_ref empty_ref = {0};
+    expect(!editor_asset_is_missing(&empty_ref));
 
     editor_test_check_stderr(test_loc_here());
     editor_test_headless_end();

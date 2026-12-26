@@ -238,16 +238,40 @@ static void ui_menu_event_search(void)
     }
 }
 
+static void ui_menu_sync_tooltip(void)
+{
+    ui_tooltip_unset();
+    if (!ui_menu.open.active || !ui_menu.open.depth) return;
+
+    ssize_t hit_d = ui_menu_pane_at(ev_mouse_pos());
+    if (hit_d < 0) return;
+
+    uint32_t pane_ix = ui_menu.open.panes[hit_d];
+    const struct ui_menu_pane *p = &ui_menu.panes.v[pane_ix];
+    if (p->hover_ix == ui_menu_nil) return;
+
+    const struct ui_menu_item *it = &ui_menu.items.v[p->hover_ix];
+    if (strbuf_empty(&it->tooltip)) return;
+
+    struct rect vp = ui_scroll_viewport(&p->scroll);
+    if (!rect_contains(vp, ev_mouse_pos())) return;
+    unit y = ui_menu_item_y(pane_ix, p->hover_ix);
+    struct rect row_r = make_rect(vp.x, y, vp.w, ui_menu.s->row.h);
+    ui_tooltip_set(row_r, ui_str_s(strbuf_str(&it->tooltip)));
+}
+
 static void ui_menu_overlay_event(void *)
 {
     if (!ui_menu.open.active || !ui_menu.open.depth) return;
     if (ui_menu.search.enabled) {
         ui_menu_event_search();
+        ui_menu_sync_tooltip();
         return;
     }
 
     ui_menu_event_mouse();
     if (ui_menu.open.active) ui_menu_event_keys();
+    ui_menu_sync_tooltip();
 }
 
 static const struct ui_overlay_ops ui_menu_overlay_ops = {

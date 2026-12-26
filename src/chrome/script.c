@@ -552,15 +552,53 @@ static bool chrome_script_cmd_shot(struct chrome_script_ctx *ctx, struct reader 
     return true;
 }
 
-static bool chrome_script_cmd_load(struct chrome_script_ctx *, struct reader *in)
+static bool chrome_script_cmd_load(struct chrome_script_ctx *ctx, struct reader *in)
 {
-    locus_cleanup(strbuf_free) struct strbuf scratch = {0};
-    struct str path = {0};
-    if (!reader_str_view(in, &scratch, &path) || !reader_close(in))
+    locus_cleanup(strbuf_free) struct strbuf path = {0};
+    if (!reader_path_compat(in, &path) || !reader_close(in))
         return false;
 
-    reader_err(in, "map loading is not implemented yet");
-    return false;
+    if (!path_is_valid(strbuf_str(&path))) {
+        reader_err(in, "invalid map path");
+        return false;
+    }
+
+    chrome_script_flush_events(ctx);
+
+    enum io_format fmt = io_detect_ext(strbuf_str(&path));
+    locus_cleanup(io_report_free) struct io_report rep = {0};
+    bool ok = (fmt == io_format_dd_map)
+        ? session_import_dd(strbuf_str(&path), &rep)
+        : session_load_locus(strbuf_str(&path), &rep);
+    if (!ok) {
+        reader_errf(in, "%s", rep.err.len ? strbuf_cstr(&rep.err) : "failed to load map");
+        return false;
+    }
+
+    ctx->frame_dirty = true;
+    return true;
+}
+
+static bool chrome_script_cmd_save(struct chrome_script_ctx *ctx, struct reader *in)
+{
+    locus_cleanup(strbuf_free) struct strbuf path = {0};
+    if (!reader_path_compat(in, &path) || !reader_close(in))
+        return false;
+
+    if (!path_is_valid(strbuf_str(&path))) {
+        reader_err(in, "invalid map path");
+        return false;
+    }
+
+    chrome_script_flush(ctx);
+
+    locus_cleanup(io_report_free) struct io_report rep = {0};
+    if (!session_save_locus(strbuf_str(&path), session_is_portable(), nullptr, 0, &rep)) {
+        reader_errf(in, "%s", rep.err.len ? strbuf_cstr(&rep.err) : "failed to save map");
+        return false;
+    }
+
+    return true;
 }
 
 
@@ -589,6 +627,7 @@ static bool chrome_script_exec(struct chrome_script_ctx *ctx, struct reader *in,
         { str_lit("drag"),        chrome_script_cmd_drag },
         { str_lit("shot"),        chrome_script_cmd_shot },
         { str_lit("load"),        chrome_script_cmd_load },
+        { str_lit("save"),        chrome_script_cmd_save },
     };
 
     for (size_t i = 0; i < array_len(cmds); ++i) {

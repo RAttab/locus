@@ -8,6 +8,10 @@
 
 #include "panels/grid_form.h"
 #include "panels/grid_form.c"
+#include "panels/print_form.h"
+#include "panels/print_form.c"
+#include "panels/palette_grid.h"
+#include "panels/palette_grid.c"
 #include "panels/map/ui.c"
 #include "panels/map/map.c"
 #include "panels/scene/ui.c"
@@ -27,7 +31,12 @@
 #include "panels/prefs/presets.c"
 #include "panels/prefs/layers.c"
 #include "panels/prefs/lights.c"
+#include "panels/prefs/export.c"
+#include "panels/prefs/palettes.c"
 #include "panels/prefs/prefs.c"
+#include "panels/export/ui.c"
+#include "panels/export/preview.c"
+#include "panels/export/export.c"
 #include "panels/showcase/ui.c"
 #include "panels/showcase/showcase.c"
 #include "panels/light/scene.c"
@@ -43,6 +52,7 @@ void panels_register(void)
         panels_assets_init,
         panels_new_map_init,
         panels_prefs_init,
+        panels_export_init,
         panels_showcase_init,
         panels_light_init,
     };

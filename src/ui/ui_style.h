@@ -113,6 +113,11 @@ struct ui_list_style
     float radius;
     struct rgba bg, border;
     struct ui_row_style idle, hover, selected, selected_hover;
+    struct
+    {
+        struct { unit inset, h; struct rgba color; } line;
+        struct { unit w, h; float radius; } cap;
+    } drop;
 };
 
 struct ui_table_style
@@ -295,8 +300,12 @@ struct ui_dialog_style
 struct ui_file_dialog_style
 {
     struct dim default_size;
+    struct dim wide_size;
     struct dim min_size;
     struct { unit w, min, max; } places;
+    unit preview_w;
+    unit art_max_sz;
+    unit badge_pad_y;
     unit row_h;
     unit gap, bar_gap;
 };
@@ -317,7 +326,7 @@ extern struct ui_style
     
     struct { struct rgba base, strong, muted, disabled, inverse; } fg;
     struct { struct rgba subtle, base, strong, focus; } border;
-    struct { struct rgba fg, bg, border; } accent;
+    struct { struct rgba fg, bg, border, wash; } accent;
     struct { struct rgba bg, hover; } select;
     struct { struct rgba bg, hover, border; } primary;
     struct { struct rgba ok, warn, error; } status;

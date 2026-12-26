@@ -231,12 +231,13 @@ bool reader_str(struct reader *in, struct strbuf *out)
     return true;
 }
 
-bool reader_str_view(struct reader *in, struct strbuf *scratch, struct str *out)
+static bool reader_str_token_view(
+        struct reader *in, enum token_type exp, struct strbuf *scratch, struct str *out)
 {
     if (!reader_ok(in)) return false;
 
     struct token t = {0};
-    if (!token_expect(&in->tok, &t, token_string)) return false;
+    if (!token_expect(&in->tok, &t, exp)) return false;
 
     if (!(t.flags & token_flag_escaped)) {
         *out = t.value.s;
@@ -248,12 +249,157 @@ bool reader_str_view(struct reader *in, struct strbuf *scratch, struct str *out)
     return true;
 }
 
+bool reader_str_view(struct reader *in, struct strbuf *scratch, struct str *out)
+{
+    return reader_str_token_view(in, token_string, scratch, out);
+}
+
 bool reader_sym_or_str(struct reader *in, struct strbuf *scratch, struct str *out)
 {
     if (!reader_ok(in)) return false;
     if (reader_peek(in) == token_string)
         return reader_str_view(in, scratch, out);
     return reader_sym(in, out);
+}
+
+bool reader_rgba(struct reader *in, struct rgba *out)
+{
+    assert(out);
+    if (!reader_ok(in)) return false;
+
+    struct token t = {0};
+    if (!token_expect(&in->tok, &t, token_color)) return false;
+
+    *out = t.value.rgba;
+    return true;
+}
+
+bool reader_rgba_compat(struct reader *in, struct rgba *out)
+{
+    assert(out);
+    if (!reader_ok(in)) return false;
+
+    struct token t = {0};
+    token_next(&in->tok, &t);
+    if (!reader_ok(in)) return false;
+
+    if (t.type == token_color) {
+        *out = t.value.rgba;
+        return true;
+    }
+    if (t.type == token_string) {
+        if ((t.flags & token_flag_escaped) || !rgba_parse_hex(t.value.s, out)) {
+            reader_err(in, "invalid color string");
+            return false;
+        }
+        return true;
+    }
+
+    token_errf(&in->tok, "unexpected token: %s != color", token_type_str(t.type));
+    return false;
+}
+
+bool reader_bytes(struct reader *in, u8_arr *out)
+{
+    assert(out);
+    arr_clear(out);
+    if (!reader_ok(in)) return false;
+
+    struct token t = {0};
+    if (!token_expect(&in->tok, &t, token_bytes)) return false;
+
+    if (!b64_decode(t.value.s, out)) {
+        reader_err(in, "invalid base64 bytes literal");
+        return false;
+    }
+    return true;
+}
+
+bool reader_bytes_compat(struct reader *in, u8_arr *out)
+{
+    assert(out);
+    arr_clear(out);
+    if (!reader_ok(in)) return false;
+
+    struct token t = {0};
+    token_next(&in->tok, &t);
+    if (!reader_ok(in)) return false;
+
+    if (t.type == token_bytes) {
+        if (!b64_decode(t.value.s, out)) {
+            reader_err(in, "invalid base64 bytes literal");
+            return false;
+        }
+        return true;
+    }
+    if (t.type == token_string) {
+        bool ok = false;
+        if (!(t.flags & token_flag_escaped)) {
+            ok = b64_decode(t.value.s, out);
+        }
+        else {
+            locus_cleanup(strbuf_free) struct strbuf tmp = {0};
+            token_unescape(t.value.s, &tmp);
+            ok = b64_decode(strbuf_str(&tmp), out);
+        }
+        if (!ok) {
+            reader_err(in, "invalid base64 string");
+            return false;
+        }
+        return true;
+    }
+
+    token_errf(&in->tok, "unexpected token: %s != bytes", token_type_str(t.type));
+    return false;
+}
+
+bool reader_path(struct reader *in, struct strbuf *out)
+{
+    assert(out);
+    strbuf_clear(out);
+    if (!reader_ok(in)) return false;
+
+    struct token t = {0};
+    if (!token_expect(&in->tok, &t, token_path)) return false;
+
+    token_str(&t, out);
+    return true;
+}
+
+bool reader_path_view(struct reader *in, struct strbuf *scratch, struct str *out)
+{
+    assert(scratch && out);
+    return reader_str_token_view(in, token_path, scratch, out);
+}
+
+bool reader_path_compat(struct reader *in, struct strbuf *out)
+{
+    assert(out);
+    strbuf_clear(out);
+    if (!reader_ok(in)) return false;
+
+    struct token t = {0};
+    token_next(&in->tok, &t);
+    if (!reader_ok(in)) return false;
+
+    if (t.type == token_path) {
+        token_str(&t, out);
+        return true;
+    }
+    if (t.type == token_string) {
+        token_str(&t, out);
+        for (size_t i = 0; i < out->len; ++i) {
+            if (unlikely((unsigned char) out->str[i] < 0x20)) {
+                strbuf_clear(out);
+                reader_err(in, "invalid control char in path");
+                return false;
+            }
+        }
+        return true;
+    }
+
+    token_errf(&in->tok, "unexpected token: %s != path", token_type_str(t.type));
+    return false;
 }
 
 bool reader_expect_str(struct reader *in, struct str key)
@@ -528,6 +674,47 @@ void writer_str(struct writer *out, struct str val)
     writer_out(out, '"');
 }
 
+void writer_rgba(struct writer *out, struct rgba val)
+{
+    locus_cleanup(strbuf_free) struct strbuf hex = {0};
+    rgba_fmt_hex(val, &hex);
+    writer_space(out);
+    writer_write(out, hex.str, hex.len);
+}
+
+void writer_bytes(struct writer *out, const uint8_t *data, size_t len)
+{
+    assert(data || !len);
+    writer_space(out);
+    writer_write(out, "%\"", 2);
+    if (len) {
+        locus_cleanup(strbuf_free) struct strbuf b64 = {0};
+        b64_encode(data, len, &b64);
+        writer_write(out, b64.str, b64.len);
+    }
+    writer_out(out, '"');
+}
+
+void writer_path(struct writer *out, struct str val)
+{
+    assert(val.str || !val.len);
+    writer_space(out);
+    writer_write(out, "$\"", 2);
+
+    for (size_t i = 0; i < val.len; ++i) {
+        char c = val.str[i];
+        assert((unsigned char) c >= 0x20);
+        switch (c)
+        {
+        case '"':  { writer_write(out, "\\\"", 2); break; }
+        case '\\': { writer_write(out, "\\\\", 2); break; }
+        default:   { writer_out(out, c); break; }
+        }
+    }
+
+    writer_out(out, '"');
+}
+
 void writer_field_i64(struct writer *out, const char *key, int64_t val)
 {
     writer_open_nl(out);
@@ -581,6 +768,31 @@ void writer_field_str(struct writer *out, const char *key, struct str val)
     writer_open_nl(out);
     writer_sym_cstr(out, key);
     writer_str(out, val);
+    writer_close(out);
+}
+
+void writer_field_rgba(struct writer *out, const char *key, struct rgba val)
+{
+    writer_open_nl(out);
+    writer_sym_cstr(out, key);
+    writer_rgba(out, val);
+    writer_close(out);
+}
+
+void writer_field_bytes(
+        struct writer *out, const char *key, const uint8_t *data, size_t len)
+{
+    writer_open_nl(out);
+    writer_sym_cstr(out, key);
+    writer_bytes(out, data, len);
+    writer_close(out);
+}
+
+void writer_field_path(struct writer *out, const char *key, struct str val)
+{
+    writer_open_nl(out);
+    writer_sym_cstr(out, key);
+    writer_path(out, val);
     writer_close(out);
 }
 

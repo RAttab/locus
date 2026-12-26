@@ -43,3 +43,9 @@ struct editor_tool_ops
 
 void editor_register(void);
 void editor_set_tool_ops(enum session_tool, const struct editor_tool_ops *);
+
+[[nodiscard]] bool editor_render_level_tile(
+        void *ctx, const struct map *, map_id level_id,
+        struct bbox world_rect, struct dim px,
+        bool show_grid, bool show_lighting, bool show_non_print,
+        struct image *out);

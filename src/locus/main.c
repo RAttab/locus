@@ -34,6 +34,7 @@ struct args
     const char *script;
     const char *eval;
     const char *assets_dir;
+    const char *map_file;
     struct { const char *path, *dir; } shot;
 };
 
@@ -48,7 +49,7 @@ struct args
     if (msg) fprintf(out, "%s\n\n", msg);
 
     static const char str[] =
-        "locus [options]\n"
+        "locus [options] [map_file]\n"
         "\n"
         "Options:\n"
         "  -h, --help          Print this message and exit\n"
@@ -203,7 +204,11 @@ static struct args parse_args(int argc, char *const argv[])
         }
     }
 
-    if (optind != argc) usage(1, "unexpected arguments");
+    if (optind + 1 < argc) usage(1, "unexpected arguments");
+    if (optind < argc) {
+        if (!argv[optind] || !argv[optind][0]) usage(1, "empty map file path");
+        args.map_file = argv[optind];
+    }
     return args;
 }
 
@@ -234,14 +239,28 @@ static int run_headless(const struct args *args)
         .assets_dir = assets_dir,
     });
 
+    bool ok = true;
+    if (args->map_file) {
+        struct str mpath = make_str_cstr(args->map_file);
+        enum io_format fmt = io_detect_ext(mpath);
+        locus_cleanup(io_report_free) struct io_report rep = {0};
+        bool loaded = (fmt == io_format_dd_map)
+            ? session_import_dd(mpath, &rep)
+            : session_load_locus(mpath, &rep);
+        if (!loaded) {
+            errf("unable to load map '%s': %s", args->map_file,
+                    rep.err.len ? strbuf_cstr(&rep.err) : "read error");
+            ok = false;
+        }
+    }
+
     struct chrome_script_opts script_opts = {
         .default_dpi = args->dpi,
         .shot_dir = args->shot.dir ? make_str_cstr(args->shot.dir) : str_nil(),
     };
 
     constexpr size_t eval_max = 1024 * 1024;
-    bool ok = true;
-    if (args->script) ok = chrome_script_run_file_opts(args->script, script_opts);
+    if (ok && args->script) ok = chrome_script_run_file_opts(args->script, script_opts);
     if (ok && args->eval) {
         size_t eval_len = strnlen(args->eval, eval_max + 1);
         if (eval_len > eval_max) {
@@ -278,7 +297,9 @@ static int run_windowed(const struct args *args)
         .user_cfg = true,
         .assets_dir = assets_dir,
     });
+    chrome_workspace_startup(args->map_file ? make_str_cstr(args->map_file) : str_nil());
     engine_loop();
+    chrome_workspace_shutdown();
     locus_chrome_close();
     engine_close();
     return 0;

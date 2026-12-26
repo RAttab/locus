@@ -1,6 +1,6 @@
 # Architecture
 
-Locus is structured as ten library modules (`utils`, `geom`, `map`, `assets`,
+Locus is structured as eleven library modules (`utils`, `geom`, `map`, `io`, `assets`,
 `session`, `engine`, `ui`, `chrome`, `panels`, `editor`) plus a thin executable
 entrypoint (`locus`), compiled as unity translation units into `liblocus.a`
 with baked binary resources (`#embed` into `.rodata`) in a single portable
@@ -27,23 +27,25 @@ executable.
 │   ├── editor.h / .c      # Map editor canvas & tool-host umbrella header & unity TU
 │   ├── editor/            # Canvas pan/zoom/ruler (`canvas.c`), entity/area/object/bundle/grid/light renderer (`render*.c`), curve handles (`curve_*.c`), `tool_panel.c`, `tools/{select*,area*,path,wall,portal,object,text,text_edit,light*,prefab_modal,stub}.c`
 │   ├── panels.h / .c      # Standalone drawers & modals umbrella header & unity TU
-│   ├── panels/            # Drawers/modals (`map/`, `scene/`, `history/`, `assets/`, `new_map/`, `prefs/`, `showcase/`, `light/`)
+│   ├── panels/            # Drawers/modals (`map/`, `scene/`, `history/`, `assets/`, `new_map/`, `export/`, `prefs/`, `showcase/`, `light/`) & shared `grid_form`/`print_form`
 │   ├── map.h / .c         # Map domain umbrella header & unity TU
-│   ├── map/               # World grid/presets, curves (`curve*.c`), entities (`path/wall/portal/object/text/group/light*/area*.c`), core map model (`map*.c`, `map_{objects,groups,lights}.c`), bundles/prefabs (`bundle*.c`, `prefab*.c`), branching history (`history.c`)
+│   ├── map/               # World grid/presets, curves (`curve*.c`), entities (`path/wall/portal/object/text/group/light*/area*.c`), core map model (`map*.c`, `map_{objects,groups,lights}.c`), bundles (`bundle*.c`), branching history (`history.c`)
+│   ├── io.h / .c          # Pure headless persistence umbrella header & unity TU
+│   ├── io/                # Format & report types (`types.{h,c}`), shared S-expr codec (`sexpr/`), `.prefab` v1 (`prefab/`), `.locus` v1 (`locus/`), Dungeondraft v3 (`dd/`), print tiling & presets (`print/`)
 │   ├── geom.h / .c        # 2D geometry umbrella header & unity TU
 │   ├── geom/              # Dynamic BVH (`bvh.c`), curves, paths, polygons (`poly.c` with `poly_classify`), triangulation, booleans, and visibility
 │   ├── chrome.h / .c      # Application chrome & workspace shell umbrella header & unity TU
-│   ├── chrome/            # Screen slots, view registry, builtin commands (cmds.toml -> cmd_db.{h,c}), config persistence, shortcuts modal, rail (`rail.c`), status/, `asset_slot.c`, `workspace.c`, `script.c`
+│   ├── chrome/            # Screen slots, view registry, builtin commands (cmds.toml -> cmd_db.{h,c}), config persistence (`cmd_cfg.c`, `session_cfg.c`), `autosave.c`, `file_ops.c`, shortcuts modal, rail (`rail.c`), status/, `asset_slot.c`, `workspace.c`, `script.c`
 │   ├── session.h / .c     # Headless workspace session hub umbrella header & unity TU
-│   ├── session/           # Document/hist_tree ownership, presets/default-layers/prefs cfg, selection, assets_db + pick draft (`assets_pick.c`), tool table, camera/toggles/cursor, `session_topic_*` emission (`session.c`, `select.c`, `assets*.c`, `hist.c`, `map.c`, `layers.c`, `entities.c`, `entity_props.c`, `curves.c`, `areas.c`, `area_ops.c`, `objects.c`, `text.c`, `groups.c`, `lights.c`, `clipboard.c`)
+│   ├── session/           # Document/hist_tree ownership, presets/default-layers/prefs cfg, selection, assets_db + pick draft (`assets_pick.c`), tool table, camera/toggles/cursor, `session_topic_*` emission (`session.c`, `io.c`, `select.c`, `assets*.c`, `hist.c`, `map.c`, `layers.c`, `entities.c`, `entity_props.c`, `curves.c`, `areas.c`, `area_ops.c`, `objects.c`, `text.c`, `groups.c`, `lights.c`, `clipboard.c`)
 │   ├── assets.h / .c      # Assets database umbrella header & unity TU
-│   ├── assets/            # PCK reader, Dungeondraft/loose/prefab scanner (`scan*.c`, `scan_prefab.c`), mmap assets.idx, ranked search, WebP cache & GPU LRU
+│   ├── assets/            # PCK reader, Dungeondraft/loose/prefab scanner (`scan*.c`, `scan_prefab.c`), portable `embed.c`, mmap assets.idx, ranked search, WebP cache & GPU LRU
 │   ├── ui.h / .c          # UI widget toolkit umbrella header & unity TU
-│   ├── ui/                # Retained layout DSL, widgets, overlays, scopes/commands, focus, clipboard, style, file dialog (`ui_file_dialog.c`, `ui_file_dialog_event.c`)
+│   ├── ui/                # Retained layout DSL, widgets, overlays, scopes/commands, focus, clipboard, style, file dialog (`ui_file_dialog.c`, `ui_file_dialog_event.c`, `ui_file_preview.c`)
 │   ├── engine.h / .c      # Platform/GPU umbrella header & unity TU
 │   ├── engine/            # GLFW window, headless EGL, events, GL 4.5 renderer, fonts (`fonts.c`, `fonts_sys.c`), icons, workers
 │   ├── utils.h / .c       # Foundational utilities umbrella header & unity TU
-│   └── utils/             # Containers, mmap I/O, S-expr config, JSON, base64 (`b64.c`), image, RNG, str (`str.c`, `strbuf.c`, `str_conv.c`, `str_f64.c`)
+│   └── utils/             # Containers, mmap I/O, S-expr config, JSON (`json*.c`, `json_write.c`), base64 (`b64.c`), image, RNG, str (`str.c`, `strbuf.c`, `str_conv.c`, `str_f64.c`)
 └── test/                  # Unity test harness, per-module suites (*_test.c), fuzz/AFL driver
     ├── corpus/            # Checked-in AFL++ seed corpora per fuzz case
     └── testing.md         # Testing and fuzzing guidelines
@@ -59,10 +61,11 @@ executable.
 | **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW HiDPI window + headless EGL (`window.c`, `window_cfg.c`, `headless.c`), 256-slot input queue, GLAD OpenGL 4.5 DSA SSBO quad/mesh renderer (`render_target` MSAA/resolve FBOs, scissor clips, linear/sRGB compositing), GPU 2D HDR lighting/shadows/AO (`light*.c`), hybrid raster/SDF `2048x2048` `GL_R8` font atlas + lazy system font discovery (`fonts.c`, `fonts_sys.c`), embedded HiDPI UI icon atlas (`icons*.{h,c}`), `render_tex_alloc()` + `utils/image` textures, one-shot `worker` threads & persistent priority `worker_pool`. | [src/engine.md](../src/engine.md) |
 | **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state widget toolkit with retained 2-pass DSL `ui_layout_tree`, `ui_overlay` popup/modal stack, `ui_capture`/`ui_shortcut`, hierarchical `ui_scope`/`ui_cmd` dispatch & remapping, dark drafting `ui_st` theme (`label`, `button`, `link`, `input`, `list`, `table`, `tree`, `tile_grid`, `tabs`, `checkbox`, `sep`, `section`, `progress`, `splitter`, `slider`, `menu`, `dropdown`, `color`, `modal`, `dialog`, `file_dialog`, `panel`, `scroll`, `tooltip`). | [src/ui.md](../src/ui.md) |
 | **`editor`** | `src/editor.h`, `src/editor.c` | Primary `chrome_slot_back` editor canvas (`canvas.c`, `render*.c`, including `render_areas.c`, `render_objects.c`, `render_light.c`), shared direct curve handles (`curve_*.c`, including `curve_target.c`), left tool-options & reused Inspector host (`tool_panel.c`), `Save as Prefab` modal (`prefab_modal.c`), `Select`/`Area`/`Path`/`Wall`/`Portal`/`Object`/`Text`/`Light` tools (`tools/select*.c`, `tools/area*.c`, `tools/{path,wall,portal,object,text,text_edit}.c`, `tools/light*.c`), and `tools/stub.c` placeholder (`Brush`), strictly isolated from `panels`. | [src/editor.md](../src/editor.md) |
-| **`panels`** | `src/panels.h`, `src/panels.c` | Standalone drawers, modals, and secondary views (`map/`, `scene/`, `history/`, `assets/`, `new_map/`, `prefs/`, `showcase/`, `light/`) wired via [`session`](../src/session.md) and [`chrome`](../src/chrome.md), strictly isolated from `editor`. | [src/panels.md](../src/panels.md) |
-| **`chrome`** | `src/chrome.h`, `src/chrome.c` | View registry & slot/topic fanout (`chrome_show_arg`, `fn.sync`), fixed chrome (`chrome_rail`, `chrome_status`, `chrome_shortcuts`), `chrome_workspace` coordination, shared `chrome_asset_slot` helper, `chrome_script` automation, `cmds.toml` command manifest, `~/.locus/locus.cfg` persistence, and status logging. | [src/chrome.md](../src/chrome.md) |
-| **`session`** | `src/session.h`, `src/session.c` | Pure headless workspace state hub (zero `ui`/`chrome`/`engine`/`panels`/`editor` includes or link dependencies): owns `map`, `hist_tree`, history-backed mutators (`entities`, `entity_props`, `curves`, `areas`, `area_ops`, `objects`, `text`, `groups`, `clipboard`), presets/default layers persistence, `assets_db` + `assets_ctx` + `selected_asset` + live-audition `pick` draft (`assets_pick.c`), active tool metadata, viewport toggles, numeric camera/cursor, `session_tick()`, and `session_topic_*` emission. | [src/session.md](../src/session.md) |
-| **`map`** | `src/map.h`, `src/map.c` | Headless TTRPG map domain model: tagged `map_id` & decoupled `map_asset_ref` (`types`), square/hex grid transforms (`grid`), ISO/US/ANSI paper catalog, built-in/user presets & `(map-presets ...)` codec (`preset`), curves (`curve*.c`), entity/area models (`path/wall/portal/object/text/group/area*.c`), group/prefab capture & stamping (`bundle*.c`, `prefab*.c`), branching undo/redo tree with nested tx, LCA jump, bookmarks & soft byte-budget pruning (`history`), multi-level `map`/`map_level`/`map_layer` model with per-level `bvh`, `map_{entities,areas,objects,groups,validate}.c`, & non-destructive 4-edge `map_resize()` / `map_hist_resize()` (`map_resize`), and 10-slot `~/.locus/locus.cfg` `(default-layers ...)` codec (`map_cfg`). | [src/map.md](../src/map.md) |
+| **`panels`** | `src/panels.h`, `src/panels.c` | Standalone drawers, modals, and secondary views (`map/`, `scene/`, `history/`, `assets/`, `new_map/`, `export/`, `prefs/` including `export.c`, `showcase/`, `light/`, plus shared `grid_form`/`print_form`) wired via [`session`](../src/session.md) and [`chrome`](../src/chrome.md), strictly isolated from `editor`. | [src/panels.md](../src/panels.md) |
+| **`chrome`** | `src/chrome.h`, `src/chrome.c` | View registry & slot/topic fanout (`chrome_show_arg`, `fn.sync`), fixed chrome (`chrome_rail`, `chrome_status`, `chrome_shortcuts`), `chrome_workspace` coordination, file lifecycle (`file_ops.c`, `autosave.c`, `session_cfg.c`), shared `chrome_asset_slot` helper, `chrome_script` automation, `cmds.toml` command manifest, `~/.locus/locus.cfg` persistence, and status logging. | [src/chrome.md](../src/chrome.md) |
+| **`session`** | `src/session.h`, `src/session.c` | Pure headless workspace state hub (zero `ui`/`chrome`/`engine`/`panels`/`editor` includes or link dependencies): owns `map`, `hist_tree`, history-backed mutators (`entities`, `entity_props`, `curves`, `areas`, `area_ops`, `objects`, `text`, `groups`, `clipboard`), document persistence (`io.c`), presets/default layers persistence, `assets_db` + `assets_ctx` + `selected_asset` + live-audition `pick` draft (`assets_pick.c`), active tool metadata, viewport toggles, numeric camera/cursor, `session_tick()`, and `session_topic_*` emission. | [src/session.md](../src/session.md) |
+| **`io`** | `src/io.h`, `src/io.c` | Pure headless persistence module (zero `assets`/`engine`/`ui`/`chrome` dependencies): canonical S-expression entity/`map_light_env` codec (`sexpr/`), `.prefab` v1 bundle persistence (`prefab/`), `.locus` v1 map document persistence with header-first probes & portable `(embedded-assets ...)` (`locus/`), bidirectional Dungeondraft v3 `.dungeondraft_map` codec (`dd/`), print-sheet tiling & `(export-presets ...)` (`print/`), and warning/error reporting (`io_report`). | [src/io.md](../src/io.md) |
+| **`map`** | `src/map.h`, `src/map.c` | Headless TTRPG map domain model: tagged `map_id` & decoupled `map_asset_ref` (`types`), square/hex grid transforms (`grid`), ISO/US/ANSI paper catalog, built-in/user presets & `(map-presets ...)` codec (`preset`), curves (`curve*.c`), entity/area models (`path/wall/portal/object/text/group/area*.c`), group/bundle capture & stamping (`bundle*.c`), branching undo/redo tree with nested tx, LCA jump, bookmarks & soft byte-budget pruning (`history`), multi-level `map`/`map_level`/`map_layer` model with per-level `bvh`, `map_{entities,areas,objects,groups,validate}.c`, & non-destructive 4-edge `map_resize()` / `map_hist_resize()` (`map_resize`), and 10-slot `~/.locus/locus.cfg` `(default-layers ...)` codec (`map_cfg`). | [src/map.md](../src/map.md) |
 | **`geom`** | `src/geom.h`, `src/geom.c` | Standalone 2D geometry library: `pt`, `bbox`, dynamic AABB tree (`bvh`), `mesh`, adaptive curve flattening (`curve`), path stroke extrusion (`path`), multi-ring polygons with `poly_classify` & Morton Z-order earcut triangulation (`poly`, `poly_tri`), Martinez-Rueda-Feito boolean operations (`bool`), and CPU 2D visibility polygons (`vis`). | [src/geom.md](../src/geom.md) |
 | **`locus`** | `src/locus.h`, `src/locus.c`, `src/locus/main.c` | CLI flag parsing (`getopt_long`) and windowed/headless lifecycle (`engine_populate` -> `engine_init` -> `locus_chrome_init(true)` -> `engine_loop` -> `locus_chrome_close()` + `engine_close`, or `engine_init_headless` -> `locus_chrome_init(false)` -> scripts/shot -> `locus_chrome_close()` + `engine_close`). | [src/locus.md](../src/locus.md) |
 
@@ -75,11 +78,16 @@ flowchart TD
     locus --> session
     panels["panels (drawers, modals, light)"] --> chrome
     panels --> assets
+    panels --> io
     editor["editor (canvas, tool_panel, tools)"] --> chrome
+    editor --> io
     chrome["chrome (rail, status, slots, workspace, scripts)"] --> ui
     chrome --> session
+    chrome --> io
     session["session (headless state hub)"] --> assets
     session --> map
+    session --> io
+    io["io (.locus, .prefab, .dungeondraft_map, print)"] --> map
     ui["ui (widgets & layout)"] --> engine
     assets["assets (catalog, PCK, search, cache)"] --> engine
     assets --> utils
@@ -116,11 +124,11 @@ Each subsystem compiles **one `.c` file** into `build/obj/<mod>.o` by
 - **Watch-out**: Declarations, `static` names, and macros carry across files
   within the same unity TU; `#undef` local helper macros at EOF.
 
-`build/liblocus.a` archives `common.o`, `utils.o`, `geom.o`, `map.o`, `assets.o`,
+`build/liblocus.a` archives `common.o`, `utils.o`, `geom.o`, `map.o`, `io.o`, `assets.o`,
 `session.o`, `ui.o`, `chrome.o`, `panels.o`, `editor.o`, and `engine.o` (which embeds
 `res/` assets into `.rodata` via C23 `#embed`). Both `build/locus` and
 `build/test/*` link against `liblocus.a` (with explicit non-UI/non-engine link
-rules in `Makefile` for `test/engine` and `test/session`).
+rules in `Makefile` for `test/engine`, `test/session`, and `test/io`).
 
 ## Runtime Lifecycle & Threading
 

@@ -8,13 +8,15 @@
 // constants, tables & state
 // -----------------------------------------------------------------------------
 
-constexpr unit panels_prefs_w        = 720;
+constexpr unit panels_prefs_w        = 760;
 constexpr unit panels_prefs_h        = 520;
-constexpr unit panels_prefs_min_w    = 600;
+constexpr unit panels_prefs_min_w    = 660;
 constexpr unit panels_prefs_min_h    = 460;
 constexpr unit panels_prefs_lbl_w    = 104;
 constexpr unit panels_prefs_list_w   = 230;
-constexpr uint64_t panels_prefs_builtin_base = 1000U;
+constexpr uint64_t panels_prefs_builtin_base     = 1000U;
+constexpr uint64_t panels_prefs_export_auto_id   = 1U;
+constexpr uint64_t panels_prefs_export_user_base = 100U;
 
 static const struct ui_dropdown_item panels_prefs_slot_items[map_layer_slots + 1U] = {
     { .id = 1,  .text = "None" },
@@ -54,6 +56,8 @@ struct panels_prefs
     {
         struct map_preset_cfg presets;
         struct map_light_preset_cfg light_presets;
+        struct io_export_preset_cfg export_presets;
+        struct map_palette_cfg palettes;
         map_layer_def_arr layers;
         struct map_prefs_cfg prefs;
     } draft;
@@ -75,11 +79,33 @@ struct panels_prefs
         } sel, def;
     } light;
 
+    struct
+    {
+        struct panels_print_form form;
+        struct
+        {
+            bool is_user;
+            size_t user_ix;
+            enum io_export_preset_id builtin_id;
+        } sel, def;
+    } exp;
+
+    struct
+    {
+        struct
+        {
+            bool is_user;
+            size_t user_ix;
+            enum map_palette_preset_id builtin_id;
+        } sel, def;
+        size_t color_ix;
+    } pal;
+
     size_t layer_ix;
     bool valid;
     const char *save_err;
 
-    struct { ui_node general, presets, layers, lights; } node;
+    struct { ui_node general, presets, layers, lights, exp, pal; } node;
 
     struct
     {
@@ -91,14 +117,18 @@ struct panels_prefs
             struct { struct ui_button full, half; } light_scale;
             struct ui_color hi_tint;
             struct ui_slider gpu_cache;
+            struct ui_checkbox backup;
+            struct ui_checkbox nonprint_outline;
         } general;
 
         struct
         {
             struct ui_button add, dup, del, def;
             struct ui_list list;
+            struct ui_scroll scroll;
             struct ui_label summary;
             struct ui_input name;
+            struct ui_dropdown exp_preset;
         } presets;
 
         struct
@@ -144,6 +174,25 @@ struct panels_prefs
                 struct { struct ui_dropdown count, scope; struct ui_slider soft; } bands;
             } grade;
         } lights;
+
+        struct
+        {
+            struct ui_button add, dup, del, def;
+            struct ui_list list;
+            struct ui_scroll scroll;
+            struct ui_input name;
+        } exp;
+
+        struct
+        {
+            struct ui_button add, dup, del, def;
+            struct ui_list list;
+            struct ui_input name;
+            struct ui_label count;
+            struct panels_palette_grid grid;
+            struct ui_color color;
+            struct { struct ui_button add, del, left, right; } col;
+        } pal;
 
         struct ui_label error;
         struct ui_button cancel, apply;

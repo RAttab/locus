@@ -187,20 +187,20 @@ visibility polygons), `map` (`double` grid-cell world space, square/hex grid
 math & 13 print/VTT presets, multi-level/layer document model with 10-slot
 `~/.locus/locus.cfg` `(default-layers ...)` persistence and non-destructive
 4-edge resize, level lighting + 5 built-in / `(light-presets ...)` presets,
-`prefab` v2 with lights, and branching undo/redo `history` tree), `assets` (Godot PCK
+`prefab` v1 with lights, and branching undo/redo `history` tree), `io` (`.locus` v1 map persistence with portable `(embedded-assets ...)` and fast probes, `.prefab` v1, Dungeondraft `.dungeondraft_map` Format 3 import/export, print-sheet tiling & size-cap advisor, and `(export-presets ...)`), `assets` (Godot PCK
 v1/v2 reader, `.dungeondraft_pack` & loose scanner, `mmap` `assets.idx`, ranked
 search, companion links, sharded WebP cache, GPU LRU), `engine` (GLFW +
 headless EGL, OpenGL 4.5 DSA SSBO quad/mesh renderer, nested `render_target`
 FBOs, GPU 2D HDR `render_light` shadows/AO + rotated cookies, hybrid raster/SDF FreeType atlas
 with dynamic system font discovery, embedded HiDPI UI icons, worker threads/pools), `ui` (retained layout DSL,
-widgets, overlays, scoped command/keybinding engine), `session` (headless
-workspace state hub, topic notifications, camera/pick/preset/lighting management),
+widgets, overlays, `ui_file_dialog` with live preview pane, scoped command/keybinding engine), `session` (headless
+workspace state hub, `.locus` / `.dungeondraft_map` I/O, topic notifications, camera/pick/preset/lighting management),
 `chrome` (slot manager, `cmds.toml` manifest, `?` shortcut modal, workspace chrome
-`chrome_rail`/`chrome_status`, `chrome_workspace` coordination, `chrome_script` automation),
+`chrome_rail`/`chrome_status`, `chrome_workspace` coordination, `autosave` crash recovery, `session_cfg` restore, `file_ops` lifecycle, `chrome_script` automation),
 `panels` (`map`/`scene`/`history` drawers, `assets` browser with per-tool filter
-profiles, `new_map`/`prefs` modals with `Highlight Tint`, VRAM cache cap,
-`Lightmap Scale`, & `Lighting Presets`, `showcase`, `light` sandbox), and `editor` (map canvas with live `render_light` sync, `Area.roofed` `roof_mask` & multi-layer height occlusion, shared left tool-options
+profiles, `new_map`/`export` (`Print / Image`, `Map File`)/`prefs` modals with `Highlight Tint`, VRAM cache cap,
+`Lightmap Scale`, `Lighting Presets`, & `Export Presets`, `showcase`, `light` sandbox), and `editor` (map canvas with live `render_light` sync, `Area.roofed` `roof_mask` & multi-layer height occlusion, offscreen `editor_render_level_tile()` export, shared left tool-options
 & reused Inspector drawer, shared direct curve handle draw/edit, on-canvas elevation stem gizmo, and working
 `Select`, `Area`, `Path`, `Wall`, `Portal`, `Object`, `Text`, and `Light` tools). Next stages implement
-terrain brush, persistence, guides, and print export
+terrain brush and guides
 (see [`docs/todo.md`](todo.md)).

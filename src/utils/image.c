@@ -471,6 +471,12 @@ static struct image image_decode_webp(const void *data, size_t len)
 static struct image_buf image_encode_webp(
         const struct image *img, struct image_opts opts)
 {
+    if (img->w > image_webp_dim_max || img->h > image_webp_dim_max) {
+        errf("webp dimensions exceed %upx limit: %ux%u",
+                image_webp_dim_max, img->w, img->h);
+        return (struct image_buf) {0};
+    }
+
     int w = (int) img->w;
     int h = (int) img->h;
     int stride = (int) ((size_t) img->w * sizeof(struct rgba));

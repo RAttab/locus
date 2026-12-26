@@ -431,10 +431,10 @@ static void t_light_map_crud_groups_resize(void)
 
 
 // -----------------------------------------------------------------------------
-// bundle capture / stamp & prefab v2 (light ...) + v1 compat
+// bundle capture / stamp with lights
 // -----------------------------------------------------------------------------
 
-static void t_light_bundle_and_prefab_v2(void)
+static void t_light_bundle_with_lights(void)
 {
     locus_cleanup(light_cleanup_map) struct map *m = map_alloc((struct map_opts) {0});
     require_not_null(m);
@@ -486,48 +486,6 @@ static void t_light_bundle_and_prefab_v2(void)
         saw_light = true;
     }
     expect(saw_light);
-
-    // Save/load prefab v2 round-trip.
-    locus_cleanup(strbuf_free) struct strbuf text = {0};
-    expect(map_prefab_save_mem(&b, nullptr, 0, &text));
-
-    locus_cleanup(map_prefab_meta_free) struct map_prefab_meta meta = {0};
-    expect(map_prefab_probe_mem(str_lit("<v2>"), strbuf_str(&text), &meta));
-    expect_eq(meta.version, 2U);
-
-    locus_cleanup(map_bundle_free) struct map_bundle expected = map_bundle_clone(&b);
-    expect(map_bundle_shift(&expected, -b.origin.x, -b.origin.y));
-    for (size_t i = 0; i < expected.items.len; ++i)
-        expected.items.v[i].src_layer_id = map_id_nil;
-
-    locus_cleanup(map_bundle_free) struct map_bundle loaded = {0};
-    expect(map_prefab_load_mem(str_lit("<v2>"), strbuf_str(&text), &loaded));
-    expect(map_bundle_eq(&loaded, &expected));
-
-    // Version 1 prefab still loads cleanly for backward compatibility.
-    static const struct str v1_prefab = str_lit(
-        "(prefab (version 1) (name \"Legacy\") (dim 1.0 1.0) "
-        "(items (group (local-id 1) (group 0) (name \"G\")) "
-        "(object (local-id 2) (group 1) (layer \"Objects\") "
-        "(asset \"pack://obj/crate.png\" 64 64) (pos 0.5 0.5))))");
-    expect(map_prefab_load_mem(str_lit("<v1>"), v1_prefab, &loaded));
-    expect_eq(loaded.items.len, 2UL);
-    expect_eq(loaded.items.v[1].kind, map_kind_object);
-
-    // Malformed (light ...) rejections.
-    test_stderr_clear();
-    static const struct str bad_lights[] = {
-        str_lit("(prefab (version 2) (name \"Bad\") (dim 1 1) (items (light (local-id 1) (group 0) (kind bogus))))"),
-        str_lit("(prefab (version 2) (name \"Bad\") (dim 1 1) (items (light (local-id 1) (group 0) (kind point) (z 99))))"),
-        str_lit("(prefab (version 2) (name \"Bad\") (dim 1 1) (items (light (local-id 1) (group 0) (kind point) (radius (outer 2) (core 3) (source 0.2)))))"),
-        str_lit("(prefab (version 2) (name \"Bad\") (dim 1 1) (items (light (local-id 1) (group 0) (kind cone) (cone (spread 0) (soft 0)))))"),
-        str_lit("(prefab (version 2) (name \"Bad\") (dim 1 1) (items (light (local-id 1) (group 0) (kind point) (unknown 1))))"),
-    };
-    for (size_t i = 0; i < array_len(bad_lights); ++i) {
-        expect(!map_prefab_load_mem(str_lit("<bad_l>"), bad_lights[i], &loaded));
-        expect_eq(loaded.items.len, 0UL);
-        test_stderr_clear();
-    }
 }
 
 
@@ -716,6 +674,85 @@ static void t_light_presets_and_prefs(void)
     test_stderr_clear();
 }
 
+static void t_color_palettes_and_collector(void)
+{
+    expect_eq(map_palette_preset_count(), 6U);
+    for (size_t i = 0; i < map_palette_preset_count(); ++i) {
+        const struct map_palette_preset *p = map_palette_preset_at(i);
+        require_not_null(p);
+        expect_eq(p->len, 16U);
+        expect(map_palette_is_builtin_name(p->label));
+        expect(map_palette_is_builtin_name(p->key));
+    }
+
+    locus_cleanup(map_palette_cfg_free) struct map_palette_cfg cfg = {0};
+    map_palette_cfg_default(&cfg);
+
+    locus_cleanup(map_palette_free) struct map_palette def =
+        map_palette_cfg_resolve_default(&cfg);
+    expect_str_eq(strbuf_cstr(&def.name), "Tabletop Classics");
+    expect_eq(def.colors.len, 16U);
+
+    // Built-in name collision rejected; valid user palette accepted.
+    locus_cleanup(map_palette_free) struct map_palette collide =
+        map_palette_from_builtin(map_palette_preset_dungeon);
+    expect(!map_palette_cfg_upsert(&cfg, &collide));
+
+    locus_cleanup(map_palette_free) struct map_palette u = {
+        .name = strbuf_from(str_lit("Crypt Swatches")),
+    };
+    arr_push(&u.colors, make_rgba(0x11, 0x22, 0x33, 0xFF));
+    arr_push(&u.colors, make_rgba(0xAA, 0xBB, 0xCC, 0x80));
+    expect(map_palette_cfg_upsert(&cfg, &u));
+    strbuf_set_cstr(&cfg.default_name, "Crypt Swatches");
+
+    // Round-trip (color-palettes ...) via memory & disk splice.
+    locus_cleanup(strbuf_free) struct strbuf saved = {0};
+    expect(map_palette_cfg_save_mem(&cfg, &saved));
+    locus_cleanup(map_palette_cfg_free) struct map_palette_cfg loaded = {0};
+    expect(map_palette_cfg_load_mem(&loaded, str_lit("<pal>"), strbuf_str(&saved)));
+    expect_eq(loaded.user.len, 1U);
+    expect(map_palette_eq(&loaded.user.v[0], &u));
+    expect_str_eq(strbuf_cstr(&loaded.default_name), "Crypt Swatches");
+
+    locus_cleanup(map_palette_free) struct map_palette resolved =
+        map_palette_cfg_resolve_default(&loaded);
+    expect(map_palette_eq(&resolved, &u));
+
+    // Reject empty or >32 swatch palette in config.
+    test_stderr_clear();
+    expect(!map_palette_cfg_load_mem(&loaded, str_lit("<bad_pal>"),
+            str_lit("(color-palettes (palette (name \"Empty\") (colors)))")));
+    test_stderr_clear();
+
+    // Used-color collector skips neutral white tints and deduplicates.
+    struct map *m = map_alloc((struct map_opts) { .name = str_lit("Colors") });
+    require_not_null(m);
+    struct map_level *lvl = map_active_level(m);
+    map_id lyr = lvl->layers.v[0].id;
+
+    locus_cleanup(map_object_free) struct map_object obj = map_object_default();
+    obj.pos = make_pt(2.0, 2.0);
+    obj.tint = rgba_white(); // neutral -> skipped
+    obj.custom_color = make_rgba(0xDE, 0xAD, 0xBE, 0xFF);
+    expect_ne(map_add_object(m, lyr, &obj), map_id_nil);
+
+    locus_cleanup(map_text_free) struct map_text txt = map_text_default();
+    strbuf_set_cstr(&txt.text, "Note");
+    txt.pos = make_pt(4.0, 4.0);
+    txt.color = make_rgba(0x12, 0x34, 0x56, 0xFF);
+    txt.halo.enabled = false;
+    expect_ne(map_add_text(m, lyr, &txt), map_id_nil);
+
+    locus_cleanup(arr_cleanup) map_rgba_arr used = {0};
+    arr_push(&used, make_rgba(0xDE, 0xAD, 0xBE, 0xFF)); // pre-existing -> deduped
+    size_t added = map_collect_used_colors(m, map_palette_max_colors, &used);
+    expect_eq(added, 2U); // txt.color + m->grid.color
+    expect_eq(used.len, 3U);
+    expect(rgba_eq(used.v[1], make_rgba(0x12, 0x34, 0x56, 0xFF)));
+    map_free(m);
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -724,6 +761,7 @@ static void t_light_presets_and_prefs(void)
 static const struct test_case light_tests[] = {
     test_case(light_lifecycle_and_validation),
     test_case(light_map_crud_groups_resize),
-    test_case(light_bundle_and_prefab_v2),
+    test_case(light_bundle_with_lights),
     test_case(light_presets_and_prefs),
+    test_case(color_palettes_and_collector),
 };

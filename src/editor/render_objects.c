@@ -50,13 +50,11 @@ void editor_render_object_one(
 
     struct map_asset_ref pick_ref = {0};
     const struct map_asset_ref *eff_ref = nullptr;
-    editor_resolve_entity_asset(obj->id, &obj->asset, &pick_ref, &eff_ref);
+    editor_resolve_entity_asset(rc, obj->id, &obj->asset, &pick_ref, &eff_ref);
 
-    struct assets_tex tex = editor_ent_tex(eff_ref);
     struct map_object eff = *obj;
     eff.asset = *eff_ref;
-    if (!eff.asset.w && tex.w) eff.asset.w = tex.w;
-    if (!eff.asset.h && tex.h) eff.asset.h = tex.h;
+    editor_ref_fill_dims(&eff.asset);
 
     if (!bbox_empty(rc->vis.world)) {
         struct bbox ob = map_object_bounds(&eff);
@@ -65,6 +63,10 @@ void editor_render_object_one(
             return;
         }
     }
+
+    struct assets_tex tex = editor_ent_tex(eff_ref);
+    if (!eff.asset.w && tex.w) eff.asset.w = tex.w;
+    if (!eff.asset.h && tex.h) eff.asset.h = tex.h;
 
     struct rect dst = editor_ctx_quad_rect(
             rc, eff.pos, map_object_width(&eff), map_object_height(&eff));
@@ -81,6 +83,16 @@ void editor_render_object_one(
                 .flip_x = eff.flip.x,
                 .flip_y = eff.flip.y,
             });
+        }
+        else if (editor_asset_is_missing(eff_ref)) {
+            if (rc->pass != editor_ent_heights_only) {
+                double ow = map_object_width(&eff);
+                double oh = map_object_height(&eff);
+                editor_render_missing_rect(
+                        rc->layers.base, dst, (float) eff.angle, 0.0f, eff.tint.a);
+                editor_render_missing_cross(
+                        rc, rc->layers.base, eff.pos, ow, oh, eff.angle, eff.tint.a);
+            }
         }
         else {
             struct rgba col = rgba_eq(eff.tint, rgba_white())
@@ -209,12 +221,23 @@ void editor_render_text_one(
                 });
     }
 
-    if (rc->draw_overlays && rc->m && txt->layer_id != map_id_nil && !rc->use_proj_px) {
+    if (rc->draw_overlays && rc->m && txt->layer_id != map_id_nil && !rc->use_proj_px
+        && session_nonprint_outline())
+    {
         const struct map_layer *lyr = map_layer_c(rc->m, txt->layer_id, nullptr);
         if (lyr && !lyr->printable) {
-            render_rect(rc->layers.ov, box_dst, (struct render_rect_opts) {
-                .stroke = editor_st.text.nonprint.color,
-                .stroke_width = editor_st.text.nonprint.width,
+            unit outset = editor_st.text.nonprint.outset;
+            struct rect np_dst = make_rect(
+                    box_dst.x - outset, box_dst.y - outset,
+                    box_dst.w + 2 * outset, box_dst.h + 2 * outset);
+            float box_r = txt->box.enabled
+                ? fminf((float) (txt->box.radius * rc->ppc),
+                        0.5f * (float) locus_min(box_dst.w, box_dst.h))
+                : 0.0f;
+            render_rect(rc->layers.ov, np_dst, (struct render_rect_opts) {
+                .stroke = editor_st.text.nonprint.stroke.color,
+                .stroke_width = editor_st.text.nonprint.stroke.width,
+                .radius = box_r > 0.0f ? box_r + (float) outset : 0.0f,
                 .angle = (float) txt->angle,
                 .dash = editor_dash_default(),
             });
@@ -544,6 +567,7 @@ struct image editor_render_bundle_thumb(const struct map_bundle *bundle, uint32_
     {
         render_layer bl = render_layer_push(4);
         struct editor_render_ctx rc = {
+            .area = make_rect(0, 0, (unit) size_px, (unit) size_px),
             .world_proj = proj,
             .ppc = ppc,
             .tol = editor_curve_tol(ppc),

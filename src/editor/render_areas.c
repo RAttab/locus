@@ -95,13 +95,13 @@ static void editor_render_area_floor(
     locus_cleanup(map_asset_ref_free) struct map_asset_ref pick_linked = {0};
     struct map_area_op eff_buf = *op;
     const struct map_area_op *eff = op;
-    if (session_pick_area_op_asset(op->id, &pick_asset, &pick_linked)) {
+    if (!rc->use_proj_px && session_pick_area_op_asset(op->id, &pick_asset, &pick_linked)) {
         eff_buf.floor.asset = pick_asset;
         eff_buf.floor.border.asset = pick_linked;
         eff = &eff_buf;
     }
 
-    uint64_t pgen = session_pick_gen();
+    uint64_t pgen = !rc->use_proj_px ? session_pick_gen() : 0;
     bool fresh = false;
     struct editor_mesh_entry *e = editor_mesh_cache_slot(
             &rc->ed->cache, op->id, rc->tol, pgen, &fresh);
@@ -125,14 +125,26 @@ static void editor_render_area_floor(
 
     if (e->mesh.elems.len > 0) {
         struct assets_tex tex = editor_ent_tex(&eff->floor.asset);
+        bool missing = (tex.tex == 0) && editor_asset_is_missing(&eff->floor.asset);
         editor_render_mesh(
-                rc, &e->mesh, tex, eff->floor.tint, editor_st.untex.floor, false, draw_hi);
+                rc, &e->mesh, tex, eff->floor.tint, editor_st.untex.floor,
+                missing, false, draw_hi);
+        if (missing && !rc->skip_base) {
+            for (size_t ri = 0; ri < geom->rings.len; ++ri) {
+                const struct map_area_ring_geom *rg = &geom->rings.v[ri];
+                if (!map_area_op_targets_ring(eff, rg->island_id)) continue;
+                editor_render_missing_flat_outline(
+                        rc, rc->layers.base, &rg->flat, eff->floor.tint.a);
+            }
+        }
     }
 
     if (e->border_mesh.elems.len > 0) {
         struct assets_tex btex = editor_ent_tex(&eff->floor.border.asset);
+        bool bmissing = (btex.tex == 0) && editor_asset_is_missing(&eff->floor.border.asset);
         editor_render_mesh(
-                rc, &e->border_mesh, btex, eff->floor.tint, editor_st.untex.path, true, draw_hi);
+                rc, &e->border_mesh, btex, eff->floor.tint, editor_st.untex.path,
+                bmissing, true, draw_hi);
     }
 }
 
@@ -148,7 +160,7 @@ static void editor_render_area_wall(
     locus_cleanup(map_asset_ref_free) struct map_asset_ref pick_linked = {0};
     struct map_area_op eff_buf = *op;
     const struct map_area_op *eff = op;
-    if (session_pick_area_op_asset(op->id, &pick_asset, &pick_linked)) {
+    if (!rc->use_proj_px && session_pick_area_op_asset(op->id, &pick_asset, &pick_linked)) {
         eff_buf.wall.asset = pick_asset;
         eff_buf.wall.end_cap.asset = pick_linked;
         eff = &eff_buf;
@@ -157,14 +169,15 @@ static void editor_render_area_wall(
     locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
     map_host_portals_collect(rc->m, op->id, 0, &anchored);
 
-    uint64_t pgen = session_pick_gen();
+    uint64_t pgen = !rc->use_proj_px ? session_pick_gen() : 0;
     bool fresh = false;
     struct editor_mesh_entry *e = editor_mesh_cache_slot(
             &rc->ed->cache, op->id, rc->tol, pgen, &fresh);
     if (!fresh) {
         locus_cleanup(editor_pick_portals_free) struct editor_pick_portals pp = {0};
-        const struct map_portal *const *cut_ptls =
-                editor_resolve_anchored_pick_portals(&anchored, &pp);
+        const struct map_portal *const *cut_ptls = !rc->use_proj_px
+            ? editor_resolve_anchored_pick_portals(&anchored, &pp)
+            : anchored.v;
         e->valid = map_area_build_wall(
                 area, geom, eff, cut_ptls, anchored.len, rc->tol, &e->mesh, &e->caps);
         e->gen = rc->ed->cache.gen;
@@ -177,7 +190,7 @@ static void editor_render_area_wall(
     bool vis = bbox_empty(rc->vis.world) ||
         bbox_intersects(bbox_pad(geom->bounds, pad), rc->vis.world);
 
-    const struct map_portal *prev = rc->ed->preview_portal;
+    const struct map_portal *prev = !rc->use_proj_px ? rc->ed->preview_portal : nullptr;
     bool preview_cut = prev && prev->cut.enabled && prev->host.id == op->id;
     if (e->valid && vis && (!rc->skip_base || (draw_hi && rc->hi.tint.a > 0))) {
         locus_cleanup(mesh_free) struct mesh split_mesh = {0};
@@ -199,11 +212,21 @@ static void editor_render_area_wall(
         }
         if (ok) {
             struct assets_tex tex = editor_ent_tex(&eff->wall.asset);
-            struct assets_tex cap_tex = editor_ent_tex(&eff->wall.end_cap.asset);
+            struct assets_tex cap_tex = eff->wall.end_cap.enabled
+                ? editor_ent_tex(&eff->wall.end_cap.asset) : (struct assets_tex) {0};
             struct map_wall tmp_w = map_area_op_wall_view(eff, nullptr);
+            bool missing = (tex.tex == 0) && editor_asset_is_missing(&eff->wall.asset);
             editor_render_mesh(
                     rc, draw_mesh, tex, eff->wall.tint,
-                    editor_st.untex.wall, true, draw_hi);
+                    editor_st.untex.wall, missing, true, draw_hi);
+            if (missing && !rc->skip_base) {
+                for (size_t ri = 0; ri < geom->rings.len; ++ri) {
+                    const struct map_area_ring_geom *rg = &geom->rings.v[ri];
+                    if (!map_area_op_targets_ring(eff, rg->ring_id)) continue;
+                    editor_render_missing_flat_outline(
+                            rc, rc->layers.base, &rg->flat, eff->wall.tint.a);
+                }
+            }
             editor_render_wall_caps(
                     rc, &tmp_w, &eff->wall.end_cap.asset, cap_tex, draw_caps, draw_hi);
         }
@@ -237,12 +260,12 @@ static void editor_render_area_path(
     locus_cleanup(map_asset_ref_free) struct map_asset_ref pick_asset = {0};
     struct map_area_op eff_buf = *op;
     const struct map_area_op *eff = op;
-    if (session_pick_area_op_asset(op->id, &pick_asset, nullptr)) {
+    if (!rc->use_proj_px && session_pick_area_op_asset(op->id, &pick_asset, nullptr)) {
         eff_buf.path.asset = pick_asset;
         eff = &eff_buf;
     }
 
-    uint64_t pgen = session_pick_gen();
+    uint64_t pgen = !rc->use_proj_px ? session_pick_gen() : 0;
     bool fresh = false;
     struct editor_mesh_entry *e = editor_mesh_cache_slot(
             &rc->ed->cache, op->id, rc->tol, pgen, &fresh);
@@ -263,8 +286,18 @@ static void editor_render_area_path(
     }
 
     struct assets_tex tex = editor_ent_tex(&eff->path.asset);
+    bool missing = (tex.tex == 0) && editor_asset_is_missing(&eff->path.asset);
     editor_render_mesh(
-            rc, &e->mesh, tex, eff->path.tint, editor_st.untex.path, true, draw_hi);
+            rc, &e->mesh, tex, eff->path.tint, editor_st.untex.path,
+            missing, true, draw_hi);
+    if (missing && !rc->skip_base) {
+        for (size_t ri = 0; ri < geom->rings.len; ++ri) {
+            const struct map_area_ring_geom *rg = &geom->rings.v[ri];
+            if (!map_area_op_targets_ring(eff, rg->ring_id)) continue;
+            editor_render_missing_flat_outline(
+                    rc, rc->layers.base, &rg->flat, eff->path.tint.a);
+        }
+    }
 }
 
 struct editor_scatter_pal_tex
@@ -272,9 +305,12 @@ struct editor_scatter_pal_tex
     struct assets_tex tex;
     struct render_tex_recolor recolor;
     struct { double w, h; } world;
+    bool loaded;
+    bool missing;
 };
 
 static void editor_draw_scatter_item(
+        const struct editor_render_ctx *rc,
         render_layer layer,
         struct editor_scatter_pal_tex pt,
         struct rect dst,
@@ -294,6 +330,12 @@ static void editor_draw_scatter_item(
             .flip_y = it->flip.y,
             .alpha_mask = alpha_mask,
         });
+    }
+    else if (pt.missing) {
+        if (!alpha_mask && rc->pass != editor_ent_heights_only) {
+            editor_render_missing_rect(
+                    layer, dst, (float) it->angle, 0.0f, col.a);
+        }
     }
     else {
         render_rect(layer, dst, (struct render_rect_opts) {
@@ -315,14 +357,12 @@ static void editor_render_scatter_items(
     locus_cleanup(arr_cleanup) arr(struct editor_scatter_pal_tex) ptex = {0};
     arr_resize(&ptex, op->scatter.palette.len);
     for (size_t i = 0; i < op->scatter.palette.len; ++i) {
-        const struct map_asset_ref *aref = &op->scatter.palette.v[i].asset;
-        struct assets_tex tex = editor_ent_tex(aref);
+        struct map_asset_ref aref = op->scatter.palette.v[i].asset;
+        editor_ref_fill_dims(&aref);
         ptex.v[i] = (struct editor_scatter_pal_tex) {
-            .tex = tex,
-            .recolor = editor_build_recolor(db, aref, op->scatter.custom_color),
             .world = {
-                .w = map_asset_natural_dim(aref->w ? aref->w : tex.w, 1.0),
-                .h = map_asset_natural_dim(aref->h ? aref->h : tex.h, 1.0),
+                .w = map_asset_natural_dim(aref.w, 1.0),
+                .h = map_asset_natural_dim(aref.h, 1.0),
             },
         };
     }
@@ -333,9 +373,9 @@ static void editor_render_scatter_items(
     for (size_t i = 0; i < items->len; ++i) {
         const struct map_area_scatter_item *it = &items->v[i];
         if (it->asset_ix >= ptex.len) continue;
-        struct editor_scatter_pal_tex pt = ptex.v[it->asset_ix];
-        double ww = pt.world.w * it->scale;
-        double hh = pt.world.h * it->scale;
+        struct editor_scatter_pal_tex *pt = &ptex.v[it->asset_ix];
+        double ww = pt->world.w * it->scale;
+        double hh = pt->world.h * it->scale;
         if (!bbox_empty(rc->vis.world)) {
             double r = 0.5 * hypot(ww, hh);
             struct bbox ib = make_bbox(
@@ -343,14 +383,30 @@ static void editor_render_scatter_items(
             if (!bbox_intersects(ib, rc->vis.world)) continue;
         }
 
+        if (!pt->loaded) {
+            const struct map_asset_ref *aref = &op->scatter.palette.v[it->asset_ix].asset;
+            pt->tex = editor_ent_tex(aref);
+            pt->recolor = editor_build_recolor(db, aref, op->scatter.custom_color);
+            pt->missing = (pt->tex.tex == 0) && editor_asset_is_missing(aref);
+            if (!aref->w && pt->tex.w) {
+                pt->world.w = map_asset_natural_dim(pt->tex.w, 1.0);
+                ww = pt->world.w * it->scale;
+            }
+            if (!aref->h && pt->tex.h) {
+                pt->world.h = map_asset_natural_dim(pt->tex.h, 1.0);
+                hh = pt->world.h * it->scale;
+            }
+            pt->loaded = true;
+        }
+
         struct rect dst = editor_ctx_quad_rect(rc, it->pos, ww, hh);
         if (!rc->skip_base) {
-            struct rgba col = (pt.tex.tex == 0 && rgba_eq(op->scatter.tint, rgba_white()))
+            struct rgba col = (pt->tex.tex == 0 && rgba_eq(op->scatter.tint, rgba_white()))
                 ? editor_st.untex.scatter : op->scatter.tint;
-            editor_draw_scatter_item(rc->layers.base, pt, dst, it, col, false);
+            editor_draw_scatter_item(rc, rc->layers.base, *pt, dst, it, col, false);
         }
         if (hcol.a > 0)
-            editor_draw_scatter_item(rc->layers.hi, pt, dst, it, hcol, pt.tex.tex != 0);
+            editor_draw_scatter_item(rc, rc->layers.hi, *pt, dst, it, hcol, pt->tex.tex != 0);
     }
 }
 
@@ -363,7 +419,8 @@ static void editor_render_area_scatter(
 {
     struct map_area_op eff_buf = *op;
     const struct map_area_op *eff = op;
-    if (session_picking_area_op(op->id) &&
+    if (!rc->use_proj_px &&
+        session_picking_area_op(op->id) &&
         session_pick_kind() == session_pick_scatter_palette)
     {
         size_t pal_len = 0;
@@ -374,7 +431,7 @@ static void editor_render_area_scatter(
         eff = &eff_buf;
     }
 
-    uint64_t pgen = session_pick_gen();
+    uint64_t pgen = !rc->use_proj_px ? session_pick_gen() : 0;
     bool fresh = false;
     struct editor_mesh_entry *e = editor_mesh_cache_slot(
             &rc->ed->cache, op->id, rc->tol, pgen, &fresh);
@@ -405,14 +462,18 @@ void editor_render_area_op_direct(
         locus_cleanup(mesh_free) struct mesh border = {0};
         if (!map_area_build_floor(area, geom, op, rc->tol, &fill, &border)) return;
         if (fill.elems.len) {
+            struct assets_tex tex = editor_ent_tex(&op->floor.asset);
+            bool missing = (tex.tex == 0) && editor_asset_is_missing(&op->floor.asset);
             editor_render_mesh(
-                    rc, &fill, editor_ent_tex(&op->floor.asset),
-                    op->floor.tint, editor_st.untex.floor, false, false);
+                    rc, &fill, tex, op->floor.tint, editor_st.untex.floor,
+                    missing, false, false);
         }
         if (border.elems.len) {
+            struct assets_tex btex = editor_ent_tex(&op->floor.border.asset);
+            bool bmissing = (btex.tex == 0) && editor_asset_is_missing(&op->floor.border.asset);
             editor_render_mesh(
-                    rc, &border, editor_ent_tex(&op->floor.border.asset),
-                    op->floor.tint, editor_st.untex.path, true, false);
+                    rc, &border, btex, op->floor.tint, editor_st.untex.path,
+                    bmissing, true, false);
         }
         break;
     }
@@ -422,9 +483,11 @@ void editor_render_area_op_direct(
         if (!map_area_build_wall(area, geom, op, nullptr, 0, rc->tol, &mesh, &caps))
             return;
         struct map_wall tmp_w = map_area_op_wall_view(op, nullptr);
+        struct assets_tex tex = editor_ent_tex(&op->wall.asset);
+        bool missing = (tex.tex == 0) && editor_asset_is_missing(&op->wall.asset);
         editor_render_mesh(
-                rc, &mesh, editor_ent_tex(&op->wall.asset),
-                op->wall.tint, editor_st.untex.wall, true, false);
+                rc, &mesh, tex, op->wall.tint, editor_st.untex.wall,
+                missing, true, false);
         editor_render_wall_caps(
                 rc, &tmp_w, &op->wall.end_cap.asset,
                 editor_ent_tex(&op->wall.end_cap.asset), &caps, false);
@@ -433,9 +496,11 @@ void editor_render_area_op_direct(
     case map_area_op_path: {
         locus_cleanup(mesh_free) struct mesh mesh = {0};
         if (!map_area_build_path(area, geom, op, rc->tol, &mesh)) return;
+        struct assets_tex tex = editor_ent_tex(&op->path.asset);
+        bool missing = (tex.tex == 0) && editor_asset_is_missing(&op->path.asset);
         editor_render_mesh(
-                rc, &mesh, editor_ent_tex(&op->path.asset),
-                op->path.tint, editor_st.untex.path, true, false);
+                rc, &mesh, tex, op->path.tint, editor_st.untex.path,
+                missing, true, false);
         break;
     }
     case map_area_op_scatter: {

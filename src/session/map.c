@@ -68,6 +68,61 @@ bool session_set_map_name(struct str name)
             session_topic_map_meta | session_topic_history, true);
 }
 
+struct session_hist_palette
+{
+    struct map_palette prev, next;
+};
+
+static bool session_hist_palette_apply(void *raw, void *doc)
+{
+    struct session_hist_palette *c = raw;
+    map_palette_copy(&((struct map *) doc)->palette, &c->next);
+    return true;
+}
+
+static bool session_hist_palette_revert(void *raw, void *doc)
+{
+    struct session_hist_palette *c = raw;
+    map_palette_copy(&((struct map *) doc)->palette, &c->prev);
+    return true;
+}
+
+static void session_hist_palette_free(void *raw)
+{
+    struct session_hist_palette *c = raw;
+    map_palette_free(&c->prev);
+    map_palette_free(&c->next);
+    mem_free(c);
+}
+
+static size_t session_hist_palette_size(const void *raw)
+{
+    const struct session_hist_palette *c = raw;
+    return sizeof(*c) + c->prev.name.cap + c->next.name.cap
+        + (c->prev.colors.cap + c->next.colors.cap) * sizeof(struct rgba);
+}
+
+static const struct hist_ops session_hist_palette_ops = {
+    .apply = session_hist_palette_apply,
+    .revert = session_hist_palette_revert,
+    .free = session_hist_palette_free,
+    .size_bytes = session_hist_palette_size,
+};
+
+bool session_set_map_palette(const struct map_palette *pal, struct str label)
+{
+    if (!sess.map || !map_palette_valid(pal, false)) return false;
+    if (map_palette_eq(&sess.map->palette, pal)) return true;
+
+    struct session_hist_palette *c = mem_alloc_t(c);
+    c->prev = map_palette_clone(&sess.map->palette);
+    c->next = map_palette_clone(pal);
+    return session_push_hist(
+            &session_hist_palette_ops, c,
+            label.len ? label : str_lit("Set Palette"), 0, sizeof(*c),
+            session_topic_map_meta | session_topic_history, true);
+}
+
 struct session_hist_grid { struct map_grid prev, next; };
 
 static bool session_hist_grid_apply(void *raw, void *doc)

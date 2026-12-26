@@ -53,17 +53,24 @@ static void t_workspace_rail_menu_tools_and_compact(void)
     chrome_ws_test_begin();
     engine_step();
 
-    // 1. Locus menu opens anchored to rail.menu_btn; disabled items stay open; Shortcuts opens modal.
+    // 1. Locus menu opens anchored to rail.menu_btn; Export opens Export modal; Shortcuts opens modal.
     chrome_test_click_elem(test_loc_here(), chrome_view_rail, "menu_btn");
     struct rect menu_r = chrome_elem_rect(chrome_view_rail, str_lit("menu"));
     require(expect_gt(menu_r.w, 0));
     expect_eq(menu_r.x, ui_rail_w);
 
-    unit y_open = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row.h + ui_st.menu.row.h / 2;
-    chrome_click_pos(make_pos(menu_r.x + menu_r.w / 2, y_open));
-    expect(!rect_is_nil(chrome_elem_rect(chrome_view_rail, str_lit("menu"))));
+    unit y_export = menu_r.y + ui_st.menu.pad.h + 5 * ui_st.menu.row.h + ui_st.menu.sep.h +
+                    ui_st.menu.row.h / 2;
+    chrome_click_pos(make_pos(menu_r.x + menu_r.w / 2, y_export));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_rail, str_lit("menu"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("modal"))));
+    chrome_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("modal"))));
 
-    unit y_sc = menu_r.y + ui_st.menu.pad.h + 6 * ui_st.menu.row.h + 2 * ui_st.menu.sep.h +
+    chrome_test_click_elem(test_loc_here(), chrome_view_rail, "menu_btn");
+    menu_r = chrome_elem_rect(chrome_view_rail, str_lit("menu"));
+    require(expect_gt(menu_r.w, 0));
+    unit y_sc = menu_r.y + ui_st.menu.pad.h + 7 * ui_st.menu.row.h + 2 * ui_st.menu.sep.h +
                 ui_st.menu.row.h / 2;
     chrome_click_pos(make_pos(menu_r.x + menu_r.w / 2, y_sc));
     expect(rect_is_nil(chrome_elem_rect(chrome_view_rail, str_lit("menu"))));

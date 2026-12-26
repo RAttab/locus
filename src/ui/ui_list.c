@@ -97,9 +97,26 @@ static void ui_list_op_render(struct ui_widget *w)
     ui_list_render((struct ui_list *) w);
 }
 
+static void ui_list_drag_reset(struct ui_list *list)
+{
+    list->drag.pending = false;
+    list->drag.active = false;
+    list->drag.src_user = 0;
+    list->drag.dst_row = SIZE_MAX;
+    list->drag.pos = ui_list_drop_nil;
+}
+
+static void ui_list_drag_cancel(struct ui_list *list)
+{
+    if (ui_capture_is(&list->w)) ui_capture_release(&list->w);
+    ui_list_drag_reset(list);
+    ui_widget_dirty(list);
+}
+
 static void ui_list_op_deactivate(struct ui_widget *w)
 {
     struct ui_list *list = (struct ui_list *) w;
+    ui_list_drag_cancel(list);
     ui_widget_deactivate(&list->scroll.w);
 }
 
@@ -138,6 +155,7 @@ struct ui_list ui_list_new(struct ui_list_opts opts)
         .row_h = row_h,
         .hover_icon_right = opts.hover_icon_right,
         .scroll = ui_scroll_new(ui_scroll_vert),
+        .drag = { .enabled = opts.draggable, .dst_row = SIZE_MAX },
     };
     list.scroll.step = row_h;
 
@@ -213,6 +231,14 @@ uint64_t ui_list_context_id(const struct ui_list *list)
     return list->context_id;
 }
 
+bool ui_list_dropped(const struct ui_list *list, struct ui_list_drop *out)
+{
+    assert(list);
+    if (list->drag.dropped.pos == ui_list_drop_nil) return false;
+    if (out) *out = list->drag.dropped;
+    return true;
+}
+
 void ui_list_set_icon(struct ui_list *list, uint64_t user, enum icon_id icon)
 {
     assert(list);
@@ -236,6 +262,8 @@ void ui_list_clear(struct ui_list *list)
     for (size_t i = 0; i < list->entries.len; ++i)
         strbuf_clear(&list->entries.v[i].str);
     arr_clear(&list->entries);
+    list->drag.dst_row = SIZE_MAX;
+    list->drag.pos = ui_list_drop_nil;
     ui_widget_dirty(list);
 }
 
@@ -293,6 +321,114 @@ void ui_list_rebuild_end(struct ui_list_rebuild_guard *g)
 // event
 // -----------------------------------------------------------------------------
 
+static void ui_list_drag_target(struct ui_list *list, struct rect vp, struct pos mp)
+{
+    if (list->scroll.y.content > vp.h && list->row_h > 0) {
+        unit edge = locus_max((unit) 1, list->row_h / 2);
+        unit step = locus_max((unit) 1, list->row_h / 4);
+        if (mp.y < vp.y + edge)
+            ui_scroll_to(&list->scroll, list->scroll.x.off, list->scroll.y.off - step);
+        else if (mp.y > vp.y + vp.h - edge)
+            ui_scroll_to(&list->scroll, list->scroll.x.off, list->scroll.y.off + step);
+    }
+
+    size_t n = list->entries.len;
+    unit content_bot = vp.y + (unit) n * list->row_h - list->scroll.y.off - 1;
+    unit max_y = locus_min(vp.y + vp.h - 1, content_bot);
+    if (!n || list->row_h <= 0 || vp.h <= 0 || max_y < vp.y) {
+        list->drag.dst_row = SIZE_MAX;
+        list->drag.pos = ui_list_drop_nil;
+        return;
+    }
+
+    unit cy = locus_bound(mp.y, vp.y, max_y);
+    unit rel_y = (cy - vp.y) + list->scroll.y.off;
+    size_t row = locus_min((size_t) (rel_y / list->row_h), n - 1U);
+    const struct ui_list_entry *dst = &list->entries.v[row];
+    if (dst->disabled || dst->user == list->drag.src_user) {
+        list->drag.dst_row = SIZE_MAX;
+        list->drag.pos = ui_list_drop_nil;
+        return;
+    }
+
+    unit in_row = rel_y - (unit) row * list->row_h;
+    list->drag.dst_row = row;
+    list->drag.pos = (in_row * 2 < list->row_h) ? ui_list_drop_before : ui_list_drop_after;
+}
+
+static void ui_list_drag_update(struct ui_list *list, struct rect vp)
+{
+    if (!list->drag.enabled) return;
+    if (!list->drag.pending && !list->drag.active) return;
+
+    if (!ui_capture_is(&list->w)) {
+        ui_list_drag_reset(list);
+        ui_widget_dirty(list);
+        return;
+    }
+
+    if (ui_list_find_index(list, list->drag.src_user) == SIZE_MAX) {
+        ui_list_drag_cancel(list);
+        return;
+    }
+
+    ev_foreach_key(ev) {
+        if (ev->c == ev_key_escape && ev->state == ev_state_down) {
+            ev_consume_key(ev);
+            ui_list_drag_cancel(list);
+            return;
+        }
+    }
+
+    struct pos mp = ev_mouse_pos();
+    if (list->drag.pending) {
+        double dx = (double) (mp.x - list->drag.start.x);
+        double dy = (double) (mp.y - list->drag.start.y);
+        if (hypot(dx, dy) > 4.0) {
+            list->drag.active = true;
+            list->drag.pending = false;
+        }
+    }
+
+    if (list->drag.active) {
+        ui_list_drag_target(list, vp, mp);
+        ui_widget_dirty(list);
+    }
+}
+
+static uint64_t ui_list_drag_release(struct ui_list *list, uint8_t clicks)
+{
+    bool was_active = list->drag.active;
+    bool was_pending = list->drag.pending;
+    uint64_t src_user = list->drag.src_user;
+    size_t dst_row = list->drag.dst_row;
+    enum ui_list_drop_pos drop_pos = list->drag.pos;
+
+    ui_capture_release(&list->w);
+    ui_list_drag_reset(list);
+    ui_widget_dirty(list);
+
+    size_t src_ix = ui_list_find_index(list, src_user);
+    if (src_ix == SIZE_MAX) return 0;
+
+    if (was_active) {
+        if (dst_row < list->entries.len && drop_pos != ui_list_drop_nil) {
+            uint64_t dst_user = list->entries.v[dst_row].user;
+            if (dst_user && dst_user != src_user && !list->entries.v[dst_row].disabled)
+                list->drag.dropped = (struct ui_list_drop) { src_user, dst_user, drop_pos };
+        }
+        return 0;
+    }
+
+    if (was_pending && !list->entries.v[src_ix].disabled) {
+        list->selected = src_user;
+        list->clicked = true;
+        if (clicks >= 2) list->activated = true;
+        return src_user;
+    }
+    return 0;
+}
+
 static uint64_t ui_list_handle_buttons(struct ui_list *list)
 {
     uint64_t ret = 0;
@@ -303,15 +439,23 @@ static uint64_t ui_list_handle_buttons(struct ui_list *list)
             vp, ui_gap_md, vp.x + ui_gap_md, icon_px, &icon_rx);
     unit right_hit_x = locus_max(icon_rx - ui_gap_sm, vp.x);
 
+    ui_list_drag_update(list, vp);
+
     ev_foreach_button(ev) {
         if (ev->button != ev_button_left && ev->button != ev_button_right) continue;
-        if (!ui_widget_hover(list) || !ev_mouse_in(vp)) continue;
 
         if (ev->state == ev_state_up) {
-            ev_consume_button(ev);
+            if (ev->button == ev_button_left && list->drag.enabled && ui_capture_is(&list->w)) {
+                ev_consume_button(ev);
+                uint64_t sel = ui_list_drag_release(list, ev->clicks);
+                if (sel) ret = sel;
+                continue;
+            }
+            if (ui_widget_hover(list) && ev_mouse_in(vp)) ev_consume_button(ev);
             continue;
         }
-        if (ev->state != ev_state_down) continue;
+        if (!ui_widget_hover(list) || !ev_mouse_in(vp) || ev->state != ev_state_down)
+            continue;
 
         ev_consume_button(ev);
         struct pos m = ev_mouse_pos();
@@ -333,6 +477,15 @@ static uint64_t ui_list_handle_buttons(struct ui_list *list)
             (icon_valid(entry->icon.right.id) || icon_valid(list->hover_icon_right));
         if (has_right && m.x >= right_hit_x) {
             list->icon_right_id = entry->user;
+            continue;
+        }
+
+        if (list->drag.enabled) {
+            ui_list_drag_reset(list);
+            list->drag.pending = true;
+            list->drag.src_user = entry->user;
+            list->drag.start = m;
+            ui_capture_set(&list->w, ev_button_left);
             continue;
         }
 
@@ -395,6 +548,7 @@ uint64_t ui_list_event(struct ui_list *list)
     list->clicked = false;
     list->icon_right_id = 0;
     list->context_id = 0;
+    list->drag.dropped = (struct ui_list_drop) {0};
     if (!ui_widget_active(list)) return 0;
 
     ui_list_sync_scroll(list);
@@ -466,6 +620,29 @@ static void ui_list_render_row(
     });
 }
 
+static void ui_list_render_drop_line(
+        const struct ui_list_style *s,
+        render_layer layer_fg, struct rect drop_r, enum ui_list_drop_pos pos)
+{
+    const typeof(s->drop) *ds = &s->drop;
+    unit x = drop_r.x + ds->line.inset;
+    unit w = drop_r.w - ds->line.inset * 2;
+    unit h = ds->line.h;
+    if (pos == ui_list_drop_before) {
+        render_rect(layer_fg, make_rect(x, drop_r.y, w, h),
+                    (struct render_rect_opts) { .fill = ds->line.color });
+        render_rect(layer_fg, make_rect(x, drop_r.y, ds->cap.w, ds->cap.h),
+                    (struct render_rect_opts) {
+                        .fill = ds->line.color,
+                        .radius = ds->cap.radius,
+                    });
+    }
+    else if (pos == ui_list_drop_after) {
+        render_rect(layer_fg, make_rect(x, drop_r.y + drop_r.h - h, w, h),
+                    (struct render_rect_opts) { .fill = ds->line.color });
+    }
+}
+
 void ui_list_render(struct ui_list *list)
 {
     assert(list);
@@ -486,6 +663,11 @@ void ui_list_render(struct ui_list *list)
 
     struct rect vp = ui_scroll_viewport(&list->scroll);
     if (vp.w > 0 && vp.h > 0 && list->entries.len) {
+        bool dragging = list->drag.active && ui_capture_is(&list->w);
+        bool has_drop = dragging &&
+                        list->drag.dst_row < list->entries.len &&
+                        list->drag.pos != ui_list_drop_nil;
+        struct rect drop_r = rect_nil();
         bool list_hover = ui_widget_hover(list) && ev_mouse_in(vp);
         size_t first = (size_t) (list->scroll.y.off / list->row_h);
         unit y0 = vp.y - (list->scroll.y.off % list->row_h);
@@ -493,11 +675,14 @@ void ui_list_render(struct ui_list *list)
         render_clip_push(vp);
         for (size_t i = first; i < list->entries.len && y0 < vp.y + vp.h; ++i) {
             struct rect row_r = make_rect(vp.x, y0, vp.w, list->row_h);
-            bool row_hover = list_hover && ev_mouse_in(row_r);
+            bool row_hover = !dragging && list_hover && ev_mouse_in(row_r);
             ui_list_render_row(
                     list, layer_bg, layer_fg, &list->entries.v[i], row_r, row_hover);
+            if (has_drop && i == list->drag.dst_row) drop_r = row_r;
             y0 += list->row_h;
         }
+        if (has_drop && !rect_is_nil(drop_r))
+            ui_list_render_drop_line(list->s, layer_fg, drop_r, list->drag.pos);
         render_clip_pop();
     }
 

@@ -12,6 +12,50 @@ static void panels_scene_event(void *);
 
 
 // -----------------------------------------------------------------------------
+// missing assets banner sync
+// -----------------------------------------------------------------------------
+
+static void panels_scene_sync_missing(struct panels_scene *sc)
+{
+    session_collect_missing_assets(&sc->missing.items);
+    bool any = sc->missing.items.len > 0;
+    ui_node_visible(&sc->ui.panel->layout, sc->missing.wrap, any);
+    if (!any) {
+        ui_list_clear(&sc->ui.missing.list);
+        ui_list_deselect(&sc->ui.missing.list);
+        ui_scroll_to(&sc->ui.missing.list.scroll, 0, 0);
+        return;
+    }
+
+    uint32_t total_refs = 0;
+    for (size_t i = 0; i < sc->missing.items.len; ++i)
+        total_refs += sc->missing.items.v[i].count;
+
+    strbuf_setf(ui_set(&sc->ui.missing.summary),
+            "%zu missing %s (%u %s)",
+            sc->missing.items.len, sc->missing.items.len == 1U ? "asset" : "assets",
+            total_refs, total_refs == 1U ? "ref" : "refs");
+
+    ui_list_rebuild(&sc->ui.missing.list, 0, true) {
+        for (size_t i = 0; i < sc->missing.items.len; ++i) {
+            struct str uri = strbuf_str(&sc->missing.items.v[i].uri);
+            struct str base = path_base(uri);
+            if (str_empty(base)) base = uri;
+            struct strbuf *sb = ui_list_add_opts(
+                    &sc->ui.missing.list, (uint64_t) (i + 1U),
+                    (struct ui_list_add_opts) { .icon = icon_warn });
+            strbuf_setf(sb, "%.*s (%u) \xc2\xb7 %.*s",
+                    str_fmt(base), sc->missing.items.v[i].count, str_fmt(uri));
+        }
+    }
+
+    size_t rows = locus_min(sc->missing.items.len, (size_t) 4);
+    unit list_h = (unit) rows * ui_row_h + ui_pad_well.h * 2;
+    ui_node_set_h(&sc->ui.panel->layout, sc->missing.list_node, ui_px(list_h));
+}
+
+
+// -----------------------------------------------------------------------------
 // layers sync
 // -----------------------------------------------------------------------------
 
@@ -158,6 +202,8 @@ static void panels_scene_event_layers_actions(struct panels_scene *sc)
         panels_scene_sync_layers(sc);
 
     uint64_t sel_tree = ui_tree_event(&ui->tree);
+    struct ui_tree_drop drop = {0};
+    bool has_drop = ui_tree_dropped(&ui->tree, &drop);
     uint64_t vis_id = ui_tree_icon_id(&ui->tree);
 
     panels_scene_poll_layer_name(sc);
@@ -189,6 +235,17 @@ static void panels_scene_event_layers_actions(struct panels_scene *sc)
     if (del_click)   (void) session_del_layer(lyr_id);
     if (prefs_click) chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_layers);
 
+    if (has_drop && drop.pos != ui_tree_drop_into) {
+        lvl = map_level_c(session_map(), lvl_id);
+        size_t src_ix = lvl ? map_layer_index(lvl, (map_id) drop.src_user) : SIZE_MAX;
+        size_t dst_ix = lvl ? map_layer_index(lvl, (map_id) drop.dst_user) : SIZE_MAX;
+        if (lvl && src_ix != SIZE_MAX && dst_ix != SIZE_MAX && src_ix != dst_ix) {
+            size_t ins = (drop.pos == ui_tree_drop_before) ? (dst_ix + 1U) : dst_ix;
+            size_t to_ix = (src_ix < ins) ? (ins - 1U) : ins;
+            if (to_ix != src_ix)
+                (void) session_move_layer((map_id) drop.src_user, to_ix);
+        }
+    }
     if (vis_id) {
         const struct map *cur_m = session_map();
         const struct map_layer *l = cur_m ? map_layer_c(cur_m, (map_id) vis_id, nullptr) : nullptr;
@@ -243,12 +300,16 @@ static void panels_scene_init(struct chrome_view_state *state)
     struct panels_scene *sc = mem_alloc_t(sc);
     sc->last_map = session_map();
     sc->ui.panel = panel;
+    sc->missing.wrap = ui_node_nil;
+    sc->missing.list_node = ui_node_nil;
     sc->bg_node.tex = ui_node_nil;
     sc->bg_node.trans = ui_node_nil;
 
+    panels_scene_init_missing_widgets(sc);
     panels_scene_init_level_widgets(sc);
     panels_scene_init_layer_widgets(sc);
     panels_scene_build_layout(sc);
+    panels_scene_sync_missing(sc);
     panels_scene_sync_levels(sc);
     panels_scene_sync_layers(sc);
 
@@ -259,8 +320,10 @@ static void panels_scene_init(struct chrome_view_state *state)
         .topics = session_topic_map_meta
             | session_topic_levels
             | session_topic_layers
+            | session_topic_entities
             | session_topic_pick
-            | session_topic_assets,
+            | session_topic_assets
+            | session_topic_catalog,
         .panel = panel,
         .fn = {
             .free = panels_scene_free,
@@ -275,6 +338,7 @@ static void panels_scene_init(struct chrome_view_state *state)
 static void panels_scene_free(void *state)
 {
     struct panels_scene *sc = state;
+    session_missing_asset_arr_free(&sc->missing.items);
     strbuf_free(&sc->filter_last);
     ui_panel_free(sc->ui.panel);
     mem_free(sc);
@@ -283,6 +347,7 @@ static void panels_scene_free(void *state)
 static void panels_scene_show(void *state)
 {
     struct panels_scene *sc = state;
+    panels_scene_sync_missing(sc);
     panels_scene_sync_levels(sc);
     panels_scene_sync_layers(sc);
 }
@@ -320,8 +385,10 @@ static void panels_scene_sync(void *state, uint32_t dirty)
         ui_widget_deactivate(&sc->ui.lyr.name.w);
         sc->foc = (typeof(sc->foc)) {0};
         sc->last = (typeof(sc->last)) {0};
-        dirty |= session_topic_levels | session_topic_layers;
+        dirty |= session_topic_levels | session_topic_layers | session_topic_entities;
     }
+    if (dirty & (session_topic_levels | session_topic_entities | session_topic_assets | session_topic_catalog))
+        panels_scene_sync_missing(sc);
     if (dirty & (session_topic_levels | session_topic_pick | session_topic_assets))
         panels_scene_sync_levels(sc);
     if (dirty & (session_topic_levels | session_topic_layers))
@@ -335,6 +402,15 @@ static void panels_scene_event(void *state)
     if (ui_cmd_poll(chrome_cmd_scene_search)) {
         ui_input_focus(&sc->ui.lyr.filter);
         ui_input_select_all(&sc->ui.lyr.filter);
+    }
+
+    uint64_t sel_miss = ui_list_event(&sc->ui.missing.list);
+    if (sel_miss > 0 && sel_miss <= sc->missing.items.len) {
+        const struct session_missing_asset *ma = &sc->missing.items.v[sel_miss - 1U];
+        if (ma->entities.len > 0) {
+            session_select_set(ma->entities.v, ma->entities.len);
+            session_set_tool(session_tool_select);
+        }
     }
 
     panels_scene_poll_layer_name(sc);

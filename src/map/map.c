@@ -234,6 +234,7 @@ void map_free(struct map *m)
         map_level_free(&m->levels.v[i]);
     arr_free(&m->levels);
     map_layer_def_arr_free(&m->default_layers);
+    map_palette_free(&m->palette);
     htable_free(&m->id_index);
     arr_free(&m->shift_hooks);
     strbuf_free(&m->name);
@@ -250,6 +251,7 @@ struct map *map_alloc(struct map_opts opts)
     struct map *m = mem_alloc_t(m);
     strbuf_set(&m->name, opts.name.len ? opts.name : str_lit("Untitled"));
     m->grid = grid;
+    m->palette = opts.palette ? map_palette_clone(opts.palette) : map_palette_default();
     m->next_id_seq = 1;
     map_init_default_layers(m, opts.default_layers, opts.default_layers_len);
 

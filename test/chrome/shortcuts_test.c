@@ -343,10 +343,10 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
     expect_str_eq(strbuf_cstr(&r_fwd->cells[1]), "Showcase");
     expect_str_eq(strbuf_cstr(&r_fwd->cells[3]), "\xe2\x80\x94");
 
-    // 2. Active tab preserves pre-modal active scopes (Global + Editor + Select + Showcase = 75).
+    // 2. Active tab preserves pre-modal active scopes (Global + Editor + Select + Showcase = 77).
     chrome_test_click_elem(test_loc_here(), chrome_view_shortcuts, "tab_active");
-    expect_eq(table->rows.len, 75U);
-    expect_str_eq(ui_str_str(&summary->str).str, "75 shortcuts");
+    expect_eq(table->rows.len, 77U);
+    expect_str_eq(ui_str_str(&summary->str).str, "77 shortcuts");
     expect_null(shortcuts_find_row(table, chrome_cmd_light_sun));
     expect_not_null(shortcuts_find_row(table, chrome_cmd_showcase_dup));
     expect_not_null(shortcuts_find_row(table, chrome_cmd_view_light));
@@ -381,7 +381,7 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
     chrome_show(chrome_view_shortcuts);
     expect(chrome_shortcuts_is_open());
     chrome_test_click_elem(test_loc_here(), chrome_view_shortcuts, "tab_active");
-    expect_eq(table->rows.len, 75U);
+    expect_eq(table->rows.len, 77U);
     expect_not_null(shortcuts_find_row(table, chrome_cmd_showcase_dup));
     expect_null(shortcuts_find_row(table, chrome_cmd_light_sun));
     chrome_hide(chrome_view_shortcuts);
@@ -394,7 +394,7 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
             "(click left (pos shortcuts.tab_active))\n";
     expect(chrome_script_run_mem("show_sc", script_show_sc, sizeof(script_show_sc) - 1, 0));
     expect(chrome_shortcuts_is_open());
-    expect_eq(table->rows.len, 75U);
+    expect_eq(table->rows.len, 77U);
     expect_not_null(shortcuts_find_row(table, chrome_cmd_showcase_dup));
     expect_null(shortcuts_find_row(table, chrome_cmd_light_sun));
     static constexpr char script_hide_sc[] = "(chrome.hide shortcuts)\n(frame)\n";

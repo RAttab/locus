@@ -158,6 +158,15 @@ static void t_grid_default_and_valid(void)
     expect_near(g.cell.in, map_grid_default_cell_in, 0.0);
     expect_near(g.cell.scale, map_grid_default_cell_scale, 0.0);
 
+    expect_near(map_unit_convert(5.0, map_unit_ft, map_unit_m), 1.524, 1e-12);
+    expect_near(map_unit_convert(1.524, map_unit_m, map_unit_ft), 5.0, 1e-12);
+    expect_near(map_unit_convert(5280.0, map_unit_ft, map_unit_mi), 1.0, 1e-12);
+    expect_near(map_unit_convert(1.0, map_unit_mi, map_unit_km), 1.609344, 1e-12);
+    expect_near(map_unit_convert(1000.0, map_unit_m, map_unit_km), 1.0, 1e-12);
+    expect_near(map_unit_convert(5.0, map_unit_ft, map_unit_cells), 5.0, 0.0);
+    expect_near(map_unit_convert(5.0, map_unit_cells, map_unit_m), 5.0, 0.0);
+    expect(isnan(map_unit_convert(NAN, map_unit_ft, map_unit_m)));
+
     struct bbox bounds = map_grid_bounds(&g);
     expect_near(bounds.x0, 0.0, 0.0);
     expect_near(bounds.y0, 0.0, 0.0);

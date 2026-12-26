@@ -215,6 +215,54 @@ static void t_file_dialog_save_overwrite_confirm(void)
     ui_test_end();
 }
 
+static void t_file_dialog_save_default_ext(void)
+{
+    ui_test_begin();
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_fd_defext_XXXXXX");
+    require(tmp.ok);
+    file_dialog_setup_tree(test_loc_here(), tmp.path);
+    locus_cleanup(strbuf_free) struct strbuf exp = {0};
+
+    struct ui_file_dialog *fd = ui_file_dialog_alloc(
+            .mode = ui_file_save,
+            .dir = tmp.path,
+            .default_ext = ".locus");
+    require_not_null(fd);
+
+    // Existing alpha.locus + user enters "alpha" without extension -> prompts overwrite!
+    ui_file_dialog_open(fd, tmp.path, "alpha");
+    ui_overlay_render();
+    render_clear();
+    ui_test_overlay_click(ui_file_dialog_elem(fd, str_lit("ok")));
+    expect_eq(ui_file_dialog_event(fd), ui_dialog_none);
+    expect(ui_file_dialog_is_open(fd));
+    expect(fd->overwrite.awaiting);
+    expect_str_eq(strbuf_cstr(&fd->overwrite.msg), "Overwrite existing file \"alpha.locus\"?");
+
+    ui_test_overlay_click(ui_dialog_btn_rect(fd->overwrite.dlg, ui_dialog_ok));
+    expect(!ui_file_dialog_is_open(fd));
+    expect_eq(ui_file_dialog_event(fd), ui_dialog_ok);
+    expect(str_eq(
+            ui_file_dialog_path(fd),
+            make_str_cstr(file_dialog_join(&exp, tmp.path, "alpha.locus"))));
+
+    // Non-existent "fresh_no_ext" -> completes with ".locus" appended without overwrite prompt.
+    ui_file_dialog_open(fd, tmp.path, "fresh_no_ext");
+    ui_overlay_render();
+    render_clear();
+    ui_test_overlay_click(ui_file_dialog_elem(fd, str_lit("ok")));
+    expect(!fd->overwrite.awaiting);
+    expect(!ui_file_dialog_is_open(fd));
+    expect_eq(ui_file_dialog_event(fd), ui_dialog_ok);
+    expect(str_eq(
+            ui_file_dialog_path(fd),
+            make_str_cstr(file_dialog_join(&exp, tmp.path, "fresh_no_ext.locus"))));
+
+    ui_file_dialog_free(fd);
+    ui_test_end();
+}
+
 static void t_file_dialog_folder_and_nav(void)
 {
     ui_test_begin();
@@ -589,7 +637,6 @@ static void t_file_dialog_column_sorting(void)
     ui_file_dialog_free(fd);
     ui_test_end();
 }
-
 
 // -----------------------------------------------------------------------------
 // fuzz
@@ -1073,14 +1120,278 @@ static void t_file_dialog_fuzz(void)
 // suite
 // -----------------------------------------------------------------------------
 
+static const char *const fd_test_custom_path = nullptr;
+
+static bool fd_test_custom_preview(
+        void *ctx, struct str path, struct ui_file_preview *out)
+{
+    int *calls = ctx;
+    if (calls) (*calls)++;
+    if (!path_has_ext(path, str_lit(".txt"))) return false;
+
+    out->img = image_new(16, 16);
+    for (size_t i = 0; i < 16U * 16U; ++i)
+        out->img.px[i] = make_rgba(40, 180, 220, 255);
+    strbuf_set(&out->title, path_base(path));
+    strbuf_set_cstr(&out->subtitle, "Custom Text Metadata");
+    strbuf_set_cstr(&out->badge, "Custom");
+    return true;
+}
+
+static void fd_test_write_img(
+        const char *path, uint32_t w, uint32_t h, enum image_format fmt, struct rgba col)
+{
+    locus_cleanup(image_free) struct image img = image_new(w, h);
+    for (size_t i = 0; i < (size_t) w * (size_t) h; ++i)
+        img.px[i] = col;
+    expect(image_save_opts(&img, make_str_cstr(path),
+            (struct image_opts) { .format = fmt, .quality = 85 }));
+}
+
+static void t_file_dialog_multi_ext_filter(void)
+{
+    ui_test_begin();
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_fd_multi_XXXXXX");
+    require(tmp.ok);
+    locus_cleanup(strbuf_free) struct strbuf p = {0};
+
+    expect(dir_create(make_str_cstr(file_dialog_join(&p, tmp.path, "SubFolder"))));
+    test_write_file(test_loc_here(), file_dialog_join(&p, tmp.path, "dungeon.locus"), "l", 1);
+    test_write_file(test_loc_here(), file_dialog_join(&p, tmp.path, "tavern.dungeondraft_map"), "d", 1);
+    test_write_file(test_loc_here(), file_dialog_join(&p, tmp.path, "CASTLE.LOCUS"), "c", 1);
+    test_write_file(test_loc_here(), file_dialog_join(&p, tmp.path, "notes.txt"), "t", 1);
+    fd_test_write_img(file_dialog_join(&p, tmp.path, "art.png"), 8, 8, image_format_png, rgba_white());
+
+    static const struct ui_file_filter filters[] = {
+        { "All Maps", ".locus;.dungeondraft_map" },
+        { "Images", ".png;.webp;.jpg;.jpeg" },
+    };
+
+    struct ui_file_dialog *fd = ui_file_dialog_alloc(
+            .mode = ui_file_open,
+            .dir = tmp.path,
+            .filters = filters,
+            .filters_len = array_len(filters));
+    require_not_null(fd);
+
+    ui_file_dialog_open(fd, tmp.path, nullptr);
+    ui_overlay_render();
+    ui_test_check_render_flush(test_loc_here());
+
+    // Folder + .locus + .LOCUS + .dungeondraft_map (sorted dirs first, then alpha ci).
+    require(expect_eq(fd->files.rows.len, 4U));
+    expect_str_eq(strbuf_cstr(&fd->files.rows.v[0].cells[0]), "SubFolder");
+    expect_str_eq(strbuf_cstr(&fd->files.rows.v[1].cells[0]), "CASTLE.LOCUS");
+    expect_str_eq(strbuf_cstr(&fd->files.rows.v[2].cells[0]), "dungeon.locus");
+    expect_str_eq(strbuf_cstr(&fd->files.rows.v[3].cells[0]), "tavern.dungeondraft_map");
+
+    // Switch filter dropdown to Images -> only folder + art.png remain.
+    ui_test_overlay_click(ui_file_dialog_elem(fd, str_lit("filter")));
+    struct rect mr = ui_menu_rect(0);
+    unit row1_y = mr.y + ui_st.menu.pad.h + ui_st.menu.row.h + ui_st.menu.row.h / 2;
+    ui_test_overlay_click(make_rect(mr.x, row1_y - 4, mr.w, 8));
+    require(expect_eq(fd->files.rows.len, 2U));
+    expect_str_eq(strbuf_cstr(&fd->files.rows.v[0].cells[0]), "SubFolder");
+    expect_str_eq(strbuf_cstr(&fd->files.rows.v[1].cells[0]), "art.png");
+
+    ui_file_dialog_free(fd);
+    ui_test_end();
+}
+
+static void t_file_dialog_preview_builtin_and_custom(void)
+{
+    ui_test_begin();
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_fd_prev_XXXXXX");
+    require(tmp.ok);
+    locus_cleanup(strbuf_free) struct strbuf p = {0};
+
+    expect(dir_create(make_str_cstr(file_dialog_join(&p, tmp.path, "SubDir"))));
+    fd_test_write_img(file_dialog_join(&p, tmp.path, "a_pic.png"),
+            64, 32, image_format_png, make_rgba(200, 60, 40, 255));
+    fd_test_write_img(file_dialog_join(&p, tmp.path, "b_thumb.webp"),
+            48, 48, image_format_webp, make_rgba(40, 200, 80, 255));
+    fd_test_write_img(file_dialog_join(&p, tmp.path, "c_photo.jpg"),
+            80, 40, image_format_jpeg, make_rgba(40, 90, 220, 255));
+    fd_test_write_img(file_dialog_join(&p, tmp.path, "d_large.png"),
+            512, 256, image_format_png, make_rgba(180, 180, 40, 255));
+    test_write_file(test_loc_here(), file_dialog_join(&p, tmp.path, "e_note.txt"), "hi", 2);
+
+    int custom_calls = 0;
+    struct ui_file_dialog *fd = ui_file_dialog_alloc(
+            .mode = ui_file_open,
+            .dir = tmp.path,
+            .show_preview = true,
+            .preview = { .load = fd_test_custom_preview, .ctx = &custom_calls });
+    require_not_null(fd);
+
+    ui_file_dialog_open(fd, tmp.path, nullptr);
+    ui_overlay_render();
+    ui_test_check_render_flush(test_loc_here());
+
+    struct rect dlg_r = ui_file_dialog_rect(fd);
+    expect_eq(dlg_r.w, ui_st.file_dialog.wide_size.w);
+    expect_eq(dlg_r.h, ui_st.file_dialog.wide_size.h);
+
+    struct rect prev_r = ui_file_dialog_elem(fd, str_lit("preview"));
+    expect(!rect_is_nil(prev_r));
+    expect_eq(prev_r.w, ui_st.file_dialog.preview_w);
+
+    locus_cleanup(arr_cleanup) ui_id_arr ids = {0};
+    ui_file_dialog_list_ids(fd, &ids);
+    bool has_prev_id = false;
+    for (size_t i = 0; i < ids.len; ++i) {
+        if (str_eq(make_str_cstr(ids.v[i]), str_lit("file_dialog.preview")))
+            has_prev_id = true;
+    }
+    expect(has_prev_id);
+
+    // Row 0: SubDir -> empty preview.
+    ui_test_overlay_click(file_dialog_table_row_rect(&fd->files, 0));
+    expect(strbuf_empty(&fd->preview.data.title));
+
+    // Row 1: a_pic.png -> custom hook declines, built-in PNG preview loads.
+    ui_test_overlay_click(file_dialog_table_row_rect(&fd->files, 1));
+    expect_gt(custom_calls, 0);
+    expect_eq(fd->preview.src.w, 64U);
+    expect_eq(fd->preview.src.h, 32U);
+    expect_eq(fd->preview.tex, 0U);
+    expect_str_eq(strbuf_cstr(&fd->preview.data.title), "a_pic.png");
+    expect(str_starts_with(strbuf_str(&fd->preview.data.subtitle), str_lit("64x32")));
+    expect_str_eq(strbuf_cstr(&fd->preview.data.badge), "PNG");
+
+    // Row 2: b_thumb.webp -> WebP metadata.
+    ui_test_overlay_click(file_dialog_table_row_rect(&fd->files, 2));
+    expect_eq(fd->preview.src.w, 48U);
+    expect_eq(fd->preview.src.h, 48U);
+    expect_str_eq(strbuf_cstr(&fd->preview.data.badge), "WebP");
+
+    // Row 3: c_photo.jpg -> JPEG metadata.
+    ui_test_overlay_click(file_dialog_table_row_rect(&fd->files, 3));
+    expect_eq(fd->preview.src.w, 80U);
+    expect_eq(fd->preview.src.h, 40U);
+    expect_str_eq(strbuf_cstr(&fd->preview.data.badge), "JPEG");
+
+    // Row 4: d_large.png -> downscaled to <= 384 px, subtitle reports 512x256.
+    ui_test_overlay_click(file_dialog_table_row_rect(&fd->files, 4));
+    expect_eq(fd->preview.src.w, 384U);
+    expect_eq(fd->preview.src.h, 192U);
+    expect(str_starts_with(strbuf_str(&fd->preview.data.subtitle), str_lit("512x256")));
+
+    // Row 5: e_note.txt -> custom preview hook succeeds.
+    ui_test_overlay_click(file_dialog_table_row_rect(&fd->files, 5));
+    expect_eq(fd->preview.src.w, 16U);
+    expect_eq(fd->preview.src.h, 16U);
+    expect_str_eq(strbuf_cstr(&fd->preview.data.title), "e_note.txt");
+    expect_str_eq(strbuf_cstr(&fd->preview.data.subtitle), "Custom Text Metadata");
+    expect_str_eq(strbuf_cstr(&fd->preview.data.badge), "Custom");
+
+    ui_overlay_render();
+    ui_test_check_render_flush(test_loc_here());
+
+    ui_file_dialog_close(fd);
+    expect(strbuf_empty(&fd->preview.data.title));
+    expect_eq(fd->preview.src.w, 0U);
+
+    ui_file_dialog_free(fd);
+    ui_test_end();
+    (void) fd_test_custom_path;
+}
+
+static void fd_gl_host_event(void *) { ui_overlay_event(); }
+static void fd_gl_host_render(void *) { ui_overlay_render(); }
+
+static void file_dialog_gl_check_stderr(struct test_loc loc)
+{
+    test_scope_push(loc, "gl_stderr");
+    size_t cap = test_stderr_read(nullptr, 0);
+    if (cap) {
+        char *buf = mem_array_alloc_t(char, cap + 1);
+        size_t len = test_stderr_read(buf, cap + 1);
+        struct str it = make_str(buf, locus_min(len, cap));
+        struct str line = {0};
+        while (str_next_line(&it, &line)) {
+            expect_f(str_contains(line, str_lit("[gl:")) && str_contains(line, str_lit(":info]")),
+                    "unexpected stderr: %.*s", str_fmt(line));
+        }
+        mem_free(buf);
+        test_stderr_clear();
+    }
+    test_scope_pop();
+}
+
+static void t_file_dialog_preview_headless_gl(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(1024, 680),
+        .no_msaa = true,
+    })));
+    ev_inject_reset();
+    ui_init();
+    engine_set_host((struct engine_host) {
+        .event = fd_gl_host_event,
+        .render = fd_gl_host_render,
+    });
+    test_stderr_clear();
+
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_fd_gl_XXXXXX");
+    require(tmp.ok);
+    locus_cleanup(strbuf_free) struct strbuf p = {0};
+
+    fd_test_write_img(file_dialog_join(&p, tmp.path, "alpha.png"),
+            64, 48, image_format_png, make_rgba(220, 80, 60, 255));
+    fd_test_write_img(file_dialog_join(&p, tmp.path, "beta.webp"),
+            48, 64, image_format_webp, make_rgba(60, 180, 220, 255));
+
+    struct ui_file_dialog *fd = ui_file_dialog_alloc(
+            .mode = ui_file_open,
+            .dir = tmp.path,
+            .show_preview = true);
+    require_not_null(fd);
+
+    ui_file_dialog_open(fd, tmp.path, nullptr);
+    engine_step();
+    file_dialog_gl_check_stderr(test_loc_here());
+
+    // Select alpha.png -> allocates GL texture and renders thumbnail.
+    ui_test_overlay_click(file_dialog_table_row_rect(&fd->files, 0));
+    uint32_t tex1 = fd->preview.tex;
+    expect_ne(tex1, 0U);
+    engine_step();
+    file_dialog_gl_check_stderr(test_loc_here());
+
+    // Select beta.webp -> replaces GL texture and renders thumbnail.
+    ui_test_overlay_click(file_dialog_table_row_rect(&fd->files, 1));
+    uint32_t tex2 = fd->preview.tex;
+    expect_ne(tex2, 0U);
+    engine_step();
+    file_dialog_gl_check_stderr(test_loc_here());
+
+    // Close -> releases GL texture.
+    ui_file_dialog_close(fd);
+    expect_eq(fd->preview.tex, 0U);
+
+    ui_file_dialog_free(fd);
+    engine_set_host((struct engine_host) {0});
+    ui_close();
+    ev_inject_reset();
+    engine_close();
+}
+
 static const struct test_case file_dialog_tests[] = {
     test_case(file_dialog_open_sort_filter_and_select),
     test_case(file_dialog_save_overwrite_confirm),
+    test_case(file_dialog_save_default_ext),
     test_case(file_dialog_folder_and_nav),
     test_case(file_dialog_mkdir_and_cancel),
     test_case(file_dialog_splitter_and_hidden_files),
     test_case(file_dialog_reopen_and_free_with_suboverlays),
     test_case(file_dialog_validation_and_mkdir_escape),
     test_case(file_dialog_column_sorting),
+    test_case(file_dialog_multi_ext_filter),
+    test_case(file_dialog_preview_builtin_and_custom),
+    test_case(file_dialog_preview_headless_gl),
     test_fuzz_case(file_dialog_fuzz),
 };

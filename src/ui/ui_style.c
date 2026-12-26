@@ -36,6 +36,7 @@ static void ui_style_init_rgba(struct ui_style *s)
     s->accent.fg = make_rgba(0x38, 0xBD, 0xF8, 0xFF);
     s->accent.bg = make_rgba(0x1B, 0x34, 0x46, 0xFF);
     s->accent.border = make_rgba(0x2C, 0x7C, 0xA8, 0xFF);
+    s->accent.wash = rgba_alpha(s->accent.fg, 96);
 
     s->select.bg = make_rgba(0x20, 0x33, 0x44, 0xFF);
     s->select.hover = make_rgba(0x26, 0x3E, 0x52, 0xFF);
@@ -338,6 +339,10 @@ static void ui_style_init_lists(struct ui_style *s)
         .hover = row_hover,
         .selected = row_sel,
         .selected_hover = row_sel_hover,
+        .drop = {
+            .line = { .inset = 2, .h = 2, .color = s->accent.fg },
+            .cap  = { .w = 4, .h = 3, .radius = 1.5f },
+        },
     };
 
     s->table = (struct ui_table_style) {
@@ -652,8 +657,12 @@ static void ui_style_init_modal(struct ui_style *s)
 
     s->file_dialog = (struct ui_file_dialog_style) {
         .default_size = make_dim(680, 440),
+        .wide_size = make_dim(860, 520),
         .min_size = make_dim(420, 260),
         .places = { .w = 140, .min = 90, .max = 260 },
+        .preview_w = 220,
+        .art_max_sz = 196,
+        .badge_pad_y = 2,
         .row_h = ui_row_h,
         .gap = ui_gap_md,
         .bar_gap = ui_gap_sm,

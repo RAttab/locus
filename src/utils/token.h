@@ -21,6 +21,9 @@ enum token_type : uint8_t
     token_number,
     token_float,
     token_string,
+    token_color,
+    token_bytes,
+    token_path,
     token_comment,
 };
 static_assert(sizeof(enum token_type) == 1);
@@ -51,6 +54,7 @@ struct token
         int64_t i;
         uint64_t u;
         double f;
+        struct rgba rgba;
     } value;
 };
 static_assert(sizeof(struct token) == 32);

@@ -19,6 +19,9 @@ const char *token_type_str(enum token_type type)
     case token_number:  { return "number"; }
     case token_float:   { return "float"; }
     case token_string:  { return "string"; }
+    case token_color:   { return "color"; }
+    case token_bytes:   { return "bytes"; }
+    case token_path:    { return "path"; }
     case token_comment: { return "comment"; }
     default:            { assert(false); }
     }
@@ -101,7 +104,7 @@ void token_unescape(struct str raw, struct strbuf *out)
 
 void token_str(const struct token *t, struct strbuf *out)
 {
-    assert(t->type == token_string);
+    assert(t->type == token_string || t->type == token_path);
     if (!(t->flags & token_flag_escaped)) {
         strbuf_set(out, t->value.s);
         return;
@@ -207,6 +210,27 @@ static void token_goto_delim(struct tokenizer *tok)
         token_inc(tok);
 }
 
+static void token_skip_quoted(struct tokenizer *tok)
+{
+    char c = token_inc(tok);
+    while (!token_eof(tok) && c != '"' && c != '\n') {
+        if (c == '\\') {
+            char esc = token_inc(tok);
+            if (token_eof(tok) || esc == '\n') break;
+        }
+        c = token_inc(tok);
+    }
+    if (!token_eof(tok) && c == '"') token_inc(tok);
+}
+
+static void token_skip_bytes(struct tokenizer *tok)
+{
+    char c = token_inc(tok);
+    while (!token_eof(tok) && c != '"')
+        c = token_inc(tok);
+    if (!token_eof(tok) && c == '"') token_inc(tok);
+}
+
 bool token_goto_close(struct tokenizer *tok, const struct token *token)
 {
     if (token && token->type == token_close) return true;
@@ -223,15 +247,17 @@ bool token_goto_close(struct tokenizer *tok, const struct token *token)
         }
 
         if (*tok->it == '"') {
-            char c = token_inc(tok);
-            while (!token_eof(tok) && c != '"' && c != '\n') {
-                if (c == '\\') {
-                    char esc = token_inc(tok);
-                    if (token_eof(tok) || esc == '\n') break;
-                }
-                c = token_inc(tok);
-            }
-            if (!token_eof(tok) && c == '"') token_inc(tok);
+            token_skip_quoted(tok);
+            continue;
+        }
+
+        if (*tok->it == '%') {
+            if (token_inc(tok) == '"') token_skip_bytes(tok);
+            continue;
+        }
+
+        if (*tok->it == '$') {
+            if (token_inc(tok) == '"') token_skip_quoted(tok);
             continue;
         }
 
@@ -364,6 +390,154 @@ static void token_lex_string(struct tokenizer *tok, struct token *token)
     token->value.s = make_str(first + 1, inner_len);
 }
 
+static bool token_is_color_delim(char c)
+{
+    return str_is_space(c) || c == '(' || c == ')' || c == ';';
+}
+
+static void token_lex_color(struct tokenizer *tok, struct token *token)
+{
+    const char *first = tok->it;
+    while (!token_eof(tok) && !token_is_delim(*tok->it))
+        token_inc(tok);
+
+    size_t len = (size_t) (tok->it - first);
+    if (!token_eof(tok) && !token_is_color_delim(*tok->it)) {
+        token_errf(tok, "invalid color literal: '%.*s'",
+                (int) locus_min(len, (size_t) 64), first);
+        token->type = token_nil;
+        return;
+    }
+
+    struct rgba rgba = {0};
+    if (unlikely(!rgba_parse_hex(make_str(first, len), &rgba))) {
+        token_errf(tok, "invalid color literal: '%.*s'",
+                (int) locus_min(len, (size_t) 64), first);
+        token->type = token_nil;
+        return;
+    }
+
+    token->type = token_color;
+    token->value.rgba = rgba;
+}
+
+static bool token_is_bytes_char(unsigned char c)
+{
+    switch (c)
+    {
+    case 'A'...'Z':
+    case 'a'...'z':
+    case '0'...'9':
+    case '+': case '/': case '=':
+    case ' ': case '\t': case '\n': case '\r':
+        return true;
+
+    default:
+        return false;
+    }
+}
+
+static void token_lex_bytes(struct tokenizer *tok, struct token *token)
+{
+    if (token_inc(tok) != '"') {
+        token_err(tok, "expected '\"' after '%'");
+        while (!token_eof(tok) && !token_is_delim(*tok->it))
+            token_inc(tok);
+        token->type = token_nil;
+        return;
+    }
+
+    const char *first = tok->it;
+    char c = token_inc(tok);
+    bool ok = true;
+
+    while (!token_eof(tok) && c != '"') {
+        if (unlikely(!token_is_bytes_char((unsigned char) c))) {
+            if (ok) {
+                if ((unsigned char) c < 0x20 || (unsigned char) c >= 0x7F)
+                    token_errf(tok, "invalid byte 0x%02x in bytes literal", (unsigned char) c);
+                else
+                    token_errf(tok, "invalid character '%c' in bytes literal", c);
+                ok = false;
+            }
+        }
+        c = token_inc(tok);
+    }
+
+    if (token_eof(tok) || c != '"') {
+        if (ok) token_err(tok, "unterminated bytes literal");
+        token->type = token_nil;
+        return;
+    }
+
+    size_t inner_len = (size_t) (tok->it - (first + 1));
+    token_inc(tok);
+    if (!ok) {
+        token->type = token_nil;
+        return;
+    }
+
+    token->type = token_bytes;
+    token->value.s = make_str(first + 1, inner_len);
+}
+
+static void token_lex_path(struct tokenizer *tok, struct token *token)
+{
+    if (token_inc(tok) != '"') {
+        token_err(tok, "expected '\"' after '$'");
+        while (!token_eof(tok) && !token_is_delim(*tok->it))
+            token_inc(tok);
+        token->type = token_nil;
+        return;
+    }
+
+    const char *first = tok->it;
+    char c = token_inc(tok);
+    bool ok = true;
+    bool escaped = false;
+
+    while (!token_eof(tok) && c != '"' && c != '\n') {
+        if (c == '\\') {
+            escaped = true;
+            char esc = token_inc(tok);
+            if (token_eof(tok) || esc == '\n') break;
+            if (esc != '"' && esc != '\\') {
+                if (ok) {
+                    if ((unsigned char) esc < 0x20 || (unsigned char) esc == 0x7F)
+                        token_errf(tok, "invalid path escape: 0x%02x", (unsigned char) esc);
+                    else
+                        token_errf(tok, "invalid path escape: \\%c", esc);
+                    ok = false;
+                }
+            }
+        }
+        else if (unlikely((unsigned char) c < 0x20)) {
+            if (ok) {
+                token_errf(tok, "invalid control char in path: 0x%02x", (unsigned char) c);
+                ok = false;
+            }
+        }
+        c = token_inc(tok);
+    }
+
+    if (token_eof(tok) || c != '"') {
+        if (ok) token_err(tok, "unterminated path");
+        token->type = token_nil;
+        return;
+    }
+
+    size_t inner_len = (size_t) (tok->it - (first + 1));
+    token_inc(tok);
+    if (!ok) {
+        token->type = token_nil;
+        return;
+    }
+
+    token->type = token_path;
+    if (escaped) token->flags |= token_flag_escaped;
+    token->value.s = make_str(first + 1, inner_len);
+}
+
 struct token *token_next(struct tokenizer *tok, struct token *token)
 {
     token_skip_spaces(tok);
@@ -393,6 +567,9 @@ struct token *token_next(struct tokenizer *tok, struct token *token)
     case '(': { token->type = token_open; token_inc(tok); break; }
     case ')': { token->type = token_close; token_inc(tok); break; }
     case '"': { token_lex_string(tok, token); break; }
+    case '#': { token_lex_color(tok, token); break; }
+    case '%': { token_lex_bytes(tok, token); break; }
+    case '$': { token_lex_path(tok, token); break; }
     case '0'...'9': { token_lex_number(tok, token); break; }
 
     case '-':

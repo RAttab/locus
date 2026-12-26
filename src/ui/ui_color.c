@@ -308,8 +308,34 @@ static constexpr struct rgba ui_color_palette_light_tbl[] = {
     { 0xFF, 0x38, 0x38, 0xFF }, // Crimson Lava
 };
 
+static struct
+{
+    bool set;
+    struct rgba v[ui_color_palette_max];
+    size_t len;
+} ui_color_palettes[ui_color_palette_len] = {0};
+
+void ui_color_set_palette(
+        enum ui_color_palette palette, const struct rgba *colors, size_t len)
+{
+    if (palette <= ui_color_palette_none || palette >= ui_color_palette_len) return;
+    if (!colors && len > 0) return;
+
+    size_t n = locus_min(len, ui_color_palette_max);
+    ui_color_palettes[palette].set = true;
+    ui_color_palettes[palette].len = n;
+    if (n > 0) memcpy(ui_color_palettes[palette].v, colors, n * sizeof(*colors));
+}
+
 const struct rgba *ui_color_palette_get(enum ui_color_palette palette, size_t *out_len)
 {
+    if (palette > ui_color_palette_none && palette < ui_color_palette_len &&
+        ui_color_palettes[palette].set)
+    {
+        if (out_len) *out_len = ui_color_palettes[palette].len;
+        return ui_color_palettes[palette].len ? ui_color_palettes[palette].v : nullptr;
+    }
+
     switch (palette)
     {
     case ui_color_palette_generic: {
@@ -348,6 +374,8 @@ struct ui_color ui_color_new(struct ui_color_opts opts)
         .hsv = hsv_from_rgb(val),
         .alpha = opts.alpha,
         .show_hex = opts.show_hex,
+        .palette = opts.palette,
+        .custom_presets = opts.presets != nullptr,
         .presets = { .v = opts.presets, .len = opts.presets_len },
     };
 

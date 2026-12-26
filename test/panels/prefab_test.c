@@ -33,7 +33,7 @@ static void prefab_test_write_prefab(
     locus_cleanup(strbuf_free) struct strbuf path = {0};
     path_join(&path, dir, make_str_cstr(file_name));
     require(dir_create_all(dir));
-    require(map_prefab_save(strbuf_str(&path), &b, webp.data, webp.len));
+    require(io_prefab_save(strbuf_str(&path), &b, webp.data, webp.len));
     (void) loc;
     map_bundle_free(&b);
 }

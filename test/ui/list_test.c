@@ -729,6 +729,102 @@ static void t_list_rebuild_guard(void)
     ui_test_end();
 }
 
+static void t_list_drag_drop(void)
+{
+    ui_test_begin();
+
+    struct ui_list list = ui_list(.draggable = true);
+    list.w.r = make_rect(0, 0, 180, 140);
+    strbuf_set_cstr(ui_list_add(&list, 10), "row-a");
+    strbuf_set_cstr(ui_list_add(&list, 20), "row-b");
+    strbuf_set_cstr(ui_list_add(&list, 30), "row-c");
+    strbuf_set_cstr(ui_list_add_opts(&list, 40,
+            (struct ui_list_add_opts) { .disabled = true }), "row-dis");
+    ui_list_render(&list);
+    render_clear();
+
+    struct rect vp = ui_scroll_viewport(&list.scroll);
+    unit x = vp.x + vp.w / 2;
+
+    // 1. Plain click without drag still selects the row.
+    ev_inject_mouse(make_pos(x, vp.y + list.row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_list_event(&list), 0U);
+    ev_inject_reset();
+    ev_inject_mouse(make_pos(x, vp.y + list.row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_list_event(&list), 10U);
+    expect(ui_list_clicked(&list));
+    expect(!ui_list_dropped(&list, nullptr));
+    ev_inject_reset();
+
+    // 2. Drag row 2 (30) onto top half of row 0 (10) -> drop_before.
+    ev_inject_mouse(make_pos(x, vp.y + 2 * list.row_h + list.row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_list_event(&list), 0U);
+    ev_inject_reset();
+    ev_inject_mouse(make_pos(x, vp.y + 2), true);
+    expect_eq(ui_list_event(&list), 0U);
+    ui_list_render(&list);
+    ui_test_check_render_flush(test_loc_here());
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_list_event(&list), 0U);
+    struct ui_list_drop drop = {0};
+    expect(ui_list_dropped(&list, &drop));
+    expect_eq(drop.src_user, 30U);
+    expect_eq(drop.dst_user, 10U);
+    expect_eq(drop.pos, ui_list_drop_before);
+    ev_inject_reset();
+
+    // 3. Drag row 0 (10) onto bottom half of row 2 (30) -> drop_after.
+    ev_inject_mouse(make_pos(x, vp.y + list.row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_list_event(&list);
+    ev_inject_reset();
+    ev_inject_mouse(make_pos(x, vp.y + 3 * list.row_h - 2), true);
+    (void) ui_list_event(&list);
+    ui_list_render(&list);
+    ui_test_check_render_flush(test_loc_here());
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_list_event(&list);
+    expect(ui_list_dropped(&list, &drop));
+    expect_eq(drop.src_user, 10U);
+    expect_eq(drop.dst_user, 30U);
+    expect_eq(drop.pos, ui_list_drop_after);
+    ev_inject_reset();
+
+    // 4. Drag onto disabled row (40) produces no drop.
+    ev_inject_mouse(make_pos(x, vp.y + list.row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_list_event(&list);
+    ev_inject_reset();
+    ev_inject_mouse(make_pos(x, vp.y + 3 * list.row_h + list.row_h / 2), true);
+    (void) ui_list_event(&list);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_list_event(&list);
+    expect(!ui_list_dropped(&list, nullptr));
+    ev_inject_reset();
+
+    // 5. Escape cancels active drag cleanly.
+    ev_inject_mouse(make_pos(x, vp.y + list.row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_list_event(&list);
+    ev_inject_reset();
+    ev_inject_mouse(make_pos(x, vp.y + 2 * list.row_h + 2), true);
+    (void) ui_list_event(&list);
+    ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
+    (void) ui_list_event(&list);
+    ev_inject_reset();
+    ev_inject_mouse(make_pos(x, vp.y + 2 * list.row_h + 2), true);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_list_event(&list);
+    expect(!ui_list_dropped(&list, nullptr));
+    ev_inject_reset();
+
+    ui_list_free(&list);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -743,5 +839,6 @@ static const struct test_case list_tests[] = {
     test_case(list_narrow_hides_right_icon_hit),
     test_case(list_realloc_pool_and_free),
     test_case(list_rebuild_guard),
+    test_case(list_drag_drop),
     test_fuzz_case(list_fuzz),
 };

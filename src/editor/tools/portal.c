@@ -409,7 +409,7 @@ static void portal_tool_canvas_event(void *ctx, struct rect area)
     }
 
     struct pt wp = editor_screen_to_world(mp);
-    bool try_wall = ptl->snap_to_walls && !ev_mods_has(ev_mods(), ev_mods_alt);
+    bool try_wall = ptl->snap_to_walls;
     double r = (ppc > 0.0) ? locus_max(18.0 / ppc, 0.5) : 0.5;
 
     struct editor_wall_snap snap = {0};

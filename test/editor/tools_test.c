@@ -158,6 +158,41 @@ static void t_editor_path_tool_workflow(void)
     session_redo();
     expect_eq(p->style.ends.end.style, path_end_triangle);
 
+    // Shared pinned Layer dropdown in tool_panel updates active layer and moves just-drawn path;
+    // shown for layer-backed creation tools (Brush/Path/Wall/Portal/Object/Text), hidden for Select/Area/Light.
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("tool_layer"))));
+    require(expect_ge(lvl->layers.len, 2U));
+    map_id target_lyr = lvl->layers.v[lvl->layers.len - 2U].id;
+    tools_test_pick_dropdown(test_loc_here(), chrome_view_tool, "tool_layer", 1);
+    expect_eq(lvl->active_layer, target_lyr);
+    expect_eq(p->layer_id, target_lyr);
+
+    static const enum session_tool shown_tools[] = {
+        session_tool_brush, session_tool_path, session_tool_wall,
+        session_tool_portal, session_tool_object, session_tool_text,
+    };
+    for (size_t i = 0; i < array_len(shown_tools); ++i) {
+        chrome_workspace_set_tool(shown_tools[i], true);
+        engine_step();
+        expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("tool_layer"))));
+    }
+    static const enum session_tool hidden_tools[] = {
+        session_tool_select, session_tool_area, session_tool_light,
+    };
+    for (size_t i = 0; i < array_len(hidden_tools); ++i) {
+        chrome_workspace_set_tool(hidden_tools[i], true);
+        engine_step();
+        expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("tool_layer"))));
+    }
+
+    chrome_workspace_set_tool(session_tool_select, true);
+    engine_step();
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.tab_inspector", ev_mods_nil);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("tool_layer"))));
+    chrome_workspace_set_tool(session_tool_path, true);
+    engine_step();
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("tool_layer"))));
+
     // Locked active layer prevents committing a new path.
     expect(session_set_layer_locked(lvl->active_layer, true));
     tools_test_click_pos(editor_world_to_screen(make_pt(5.0, 6.0)), ev_mods_nil, 1);
@@ -311,16 +346,24 @@ static void t_editor_portal_tool_workflow(void)
     expect_near(hosted->scale, 3.0, 0.15);
     expect_near(map_portal_width(hosted), 3.0, 0.15);
 
-    // Alt-click near wall places freestanding portal; wheel rotates; Alt+Wheel adjusts scale; F flips.
-    struct pos free_px = editor_world_to_screen(make_pt(6.0, 4.1));
-    editor_scroll_at(free_px, 1.0, ev_mods_alt); // scale 1.0 -> 1.1
-    ev_inject_mouse(make_pos(free_px.x, free_px.y + 180), true);
-    engine_step();
-    editor_scroll_at(make_pos(free_px.x, free_px.y + 180), 1.0, ev_mods_nil); // +15 deg
-    editor_scroll_at(make_pos(free_px.x, free_px.y + 180), 1.0, ev_mods_shift); // +1 deg
+    // Alt+Wheel adjusts scale while staying snapped to the wall (Alt does not unsnap).
+    struct pos near_wall_px = editor_world_to_screen(make_pt(6.0, 4.1));
+    editor_scroll_at(near_wall_px, 1.0, ev_mods_alt); // scale 1.0 -> 1.1
+    tools_test_click_pos(near_wall_px, ev_mods_alt, 1);
+    require(expect_eq(lvl->portals.len, 2U));
+    expect_eq(lvl->portals.v[1].host.id, wid);
+    expect_near(lvl->portals.v[1].scale, 1.1, 1e-9);
+    session_undo();
+    expect_eq(lvl->portals.len, 1U);
+
+    // S toggles freestanding mode (Snap to Walls off): click near wall places freestanding;
+    // wheel rotates (+15 deg, Shift +1 deg) and F flips.
+    editor_test_press_key('s', ev_mods_nil);
+    editor_scroll_at(near_wall_px, 1.0, ev_mods_nil);   // +15 deg
+    editor_scroll_at(near_wall_px, 1.0, ev_mods_shift); // +1 deg
     editor_test_press_key('f', ev_mods_nil);
 
-    tools_test_click_pos(editor_world_to_screen(make_pt(6.0, 8.0)), ev_mods_alt, 1);
+    tools_test_click_pos(near_wall_px, ev_mods_nil, 1);
     require(expect_eq(lvl->portals.len, 2U));
     const struct map_portal *fp = &lvl->portals.v[1];
     expect_eq(fp->host.id, map_id_nil);
@@ -335,7 +378,8 @@ static void t_editor_portal_tool_workflow(void)
 
     // Angle slider in Portal tool sets default rotation for freestanding portals.
     tools_test_set_slider(test_loc_here(), chrome_view_tool, "portal.angle", "90");
-    tools_test_click_pos(editor_world_to_screen(make_pt(9.0, 8.0)), ev_mods_alt, 1);
+    tools_test_click_pos(editor_world_to_screen(make_pt(9.0, 8.0)), ev_mods_nil, 1);
+    editor_test_press_key('s', ev_mods_nil); // restore Snap to Walls on
     require(expect_eq(lvl->portals.len, 3U));
     map_id fp2_id = lvl->portals.v[2].id;
     expect_near(lvl->portals.v[2].angle, 90.0 * (M_PI / 180.0), 1e-6);
@@ -469,6 +513,14 @@ static void t_editor_select_filters_tree_and_inspector(void)
     require_not_null(tp);
     struct ui_tree *tree = (struct ui_tree *) ui_layout_find_id(&tp->layout, str_lit("select.select_tree"));
     require_not_null(tree);
+
+    // Shift+Click solos Wall; Shift+Click again restores all kinds.
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.filter_wall", ev_mods_shift);
+    expect_eq(ui_tree_user(tree, pid), ui_tree_node_nil);
+    expect_ne(ui_tree_user(tree, wid1), ui_tree_node_nil);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.filter_wall", ev_mods_shift);
+    expect_ne(ui_tree_user(tree, pid), ui_tree_node_nil);
+    expect_ne(ui_tree_user(tree, wid1), ui_tree_node_nil);
 
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.filter_wall", ev_mods_alt); // solo Wall
     expect_eq(ui_tree_user(tree, pid), ui_tree_node_nil);

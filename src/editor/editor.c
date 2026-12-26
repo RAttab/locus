@@ -190,7 +190,10 @@ static void editor_view_sync(void *state, uint32_t dirty)
     if (dirty & session_topic_levels) {
         editor_text_edit_commit();
         editor_cancel_drags(ed);
-        editor_set_curve_edit_entity(map_id_nil);
+        const struct map *m = session_map();
+        map_id ce_id = ed->curve_edit.entity;
+        if (!m || !ce_id || map_entity_level_id(m, ce_id) != m->active_level)
+            editor_set_curve_edit_entity(map_id_nil);
     }
     if (dirty & (session_topic_entities | session_topic_layers | session_topic_history))
         editor_text_edit_cancel_if_missing();

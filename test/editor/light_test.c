@@ -422,8 +422,11 @@ static void t_editor_light_canvas_gizmo_and_zoom_preservation(void)
     struct map_level *lvl = map_active_level(m);
     require_not_null(lvl);
 
-    // 1. Click empty canvas -> places Point light at snapped position and selects it.
+    // 1. Single-click empty canvas does NOT place a light; double-click places Point light
+    //    at snapped position and selects it.
     tools_test_click_pos(editor_world_to_screen(make_pt(6.0, 6.0)), ev_mods_nil, 1);
+    expect_eq(lvl->lights.len, 0U);
+    tools_test_dblclick_pos(editor_world_to_screen(make_pt(6.0, 6.0)), ev_mods_nil);
     require(expect_eq(lvl->lights.len, 1U));
     map_id pt_id = lvl->lights.v[0].id;
     const struct map_light *pt = map_light_get_c(m, pt_id);
@@ -433,6 +436,16 @@ static void t_editor_light_canvas_gizmo_and_zoom_preservation(void)
     expect_eq(session_select_ids()[0], pt_id);
     expect_near(pt->pos.x, 6.0, 1e-6);
     expect_near(pt->pos.y, 6.0, 1e-6);
+
+    // Single-click empty canvas deselects selected light without creating a new one;
+    // clicking the light marker re-selects it.
+    tools_test_click_pos(editor_world_to_screen(make_pt(12.0, 12.0)), ev_mods_nil, 1);
+    expect_eq(lvl->lights.len, 1U);
+    expect_eq(session_select_count(), 0U);
+    tools_test_click_pos(editor_world_to_screen(make_pt(6.0, 6.0)), ev_mods_nil, 1);
+    expect_eq(lvl->lights.len, 1U);
+    expect_eq(session_select_count(), 1U);
+    expect_eq(session_select_ids()[0], pt_id);
 
     // 2. Drag elevated bulb vertically -> adjusts z and isolates dyn_light_id during drag.
     double ppc = editor_px_per_cell();
@@ -491,16 +504,20 @@ static void t_editor_light_canvas_gizmo_and_zoom_preservation(void)
     expect_near(session_zoom(), 1.0, 1e-9);
     expect_near(pt->radius.outer, r_before + 0.5f, 1e-4f);
 
-    // 6. Escape deselects; switch creation default to Cone and drag-create & aim Cone light.
+    // 6. Escape deselects; switch creation default to Cone and double-click-drag to aim Cone light.
     editor_test_press_key(ev_key_escape, ev_mods_nil);
     expect_eq(session_select_count(), 0U);
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_kind_cone", ev_mods_nil);
 
-    editor_drag_at(
-            ev_button_left,
-            editor_world_to_screen(make_pt(10.0, 10.0)),
-            editor_world_to_screen(make_pt(14.0, 10.0)),
-            ev_mods_nil);
+    struct pos cone_p0 = editor_world_to_screen(make_pt(10.0, 10.0));
+    struct pos cone_p1 = editor_world_to_screen(make_pt(14.0, 10.0));
+    ev_inject_mouse(cone_p0, true);
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
+    engine_step();
+    ev_inject_mouse(cone_p1, true);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
     require(expect_eq(lvl->lights.len, 2U));
     map_id cone_id = lvl->lights.v[1].id;
     const struct map_light *cone = map_light_get_c(m, cone_id);
@@ -923,7 +940,7 @@ static void t_editor_light_interaction_regressions(void)
     session_set_selected_asset(cookie_aid);
     engine_step();
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "light.light_cookie_clear", ev_mods_nil);
-    tools_test_click_pos(editor_world_to_screen(make_pt(3.0, 3.0)), ev_mods_nil, 1);
+    tools_test_dblclick_pos(editor_world_to_screen(make_pt(3.0, 3.0)), ev_mods_nil);
     require(expect_eq(lvl->lights.len, 1U));
     map_id cleared_id = lvl->lights.v[0].id;
     const struct map_light *cleared_l = map_light_get_c(m, cleared_id);
@@ -932,7 +949,7 @@ static void t_editor_light_interaction_regressions(void)
     editor_test_press_key(ev_key_escape, ev_mods_nil);
     expect_eq(session_select_count(), 0U);
 
-    tools_test_click_pos(editor_world_to_screen(make_pt(4.0, 3.0)), ev_mods_nil, 1);
+    tools_test_dblclick_pos(editor_world_to_screen(make_pt(4.0, 3.0)), ev_mods_nil);
     require(expect_eq(lvl->lights.len, 2U));
     map_id after_esc_id = lvl->lights.v[1].id;
     const struct map_light *after_esc_l = map_light_get_c(m, after_esc_id);
@@ -948,7 +965,7 @@ static void t_editor_light_interaction_regressions(void)
     engine_step();
 
     // Place a light with the re-bound default cookie and verify cookie URI stuck.
-    tools_test_click_pos(editor_world_to_screen(make_pt(5.0, 5.0)), ev_mods_nil, 1);
+    tools_test_dblclick_pos(editor_world_to_screen(make_pt(5.0, 5.0)), ev_mods_nil);
     require(expect_eq(lvl->lights.len, 1U));
     map_id lid1 = lvl->lights.v[0].id;
     const struct map_light *l1 = map_light_get_c(m, lid1);

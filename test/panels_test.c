@@ -8,6 +8,7 @@
 #include "utils.h"
 #include "engine.h"
 #include "map.h"
+#include "io.h"
 #include "ui.h"
 #include "assets.h"
 #include "session.h"
@@ -322,7 +323,7 @@ static void panels_test_check_state(struct test_loc loc)
         chrome_view_rail, chrome_view_status, chrome_view_map,
         chrome_view_scene, chrome_view_history, chrome_view_showcase,
         chrome_view_assets, chrome_view_light, chrome_view_shortcuts,
-        chrome_view_new_map, chrome_view_prefs,
+        chrome_view_new_map, chrome_view_prefs, chrome_view_export,
     };
     locus_cleanup(arr_cleanup) ui_id_arr ids = {0};
     for (size_t vi = 0; vi < array_len(views); ++vi)

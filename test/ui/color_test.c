@@ -1137,7 +1137,24 @@ static void t_color_palette_presets(void)
     expect_eq(ui_color_poll(&c_gen), ui_color_ev_changed | ui_color_ev_done);
     expect(rgba_eq(ui_color_value(&c_gen), gen[13]));
 
-    // 3. Explicit .presets takes precedence over .palette.
+    // 3. Dynamic palette override updates existing ui_color popovers live.
+    static constexpr struct rgba dyn_pal[] = {
+        { 0x12, 0x34, 0x56, 0xFF },
+        { 0xAB, 0xCD, 0xEF, 0xFF },
+    };
+    ui_color_set_palette(ui_color_palette_generic, dyn_pal, array_len(dyn_pal));
+    ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    color_click_swatch(&c_gen);
+    require(expect(ui_color_is_open(&c_gen)));
+    struct rect pop_dyn = ui_color_popover_rect();
+    ui_test_overlay_click(color_test_preset_rect(&c_gen, pop_dyn, 1));
+    expect_eq(ui_color_poll(&c_gen), ui_color_ev_changed | ui_color_ev_done);
+    expect(rgba_eq(ui_color_value(&c_gen), dyn_pal[1]));
+    ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+
+    // 4. Explicit .presets takes precedence over .palette.
     struct ui_color c_ovr = ui_color(
             .value = make_rgba(0x10, 0x20, 0x30, 0xFF),
             .palette = ui_color_palette_light,

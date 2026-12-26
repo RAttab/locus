@@ -71,6 +71,7 @@ static void chrome_ws_test_begin_rect(struct rect area)
     chrome_init((struct chrome_opts) {0});
     panels_register();
     editor_register();
+    chrome_set_tile_renderer(editor_render_level_tile, nullptr);
     chrome_reset();
     engine_set_host(chrome_test_host());
 }
@@ -86,6 +87,7 @@ static void chrome_ws_test_headless_begin(struct engine_headless_opts opts)
     chrome_init((struct chrome_opts) {0});
     panels_register();
     editor_register();
+    chrome_set_tile_renderer(editor_render_level_tile, nullptr);
     chrome_reset();
     engine_set_host(chrome_test_host());
 }
@@ -380,6 +382,7 @@ extern unsigned int (*glad_glGetError)(void);
 constexpr unsigned int chrome_gl_no_error = 0U;
 
 #include "chrome/workspace_test.c"
+#include "chrome/file_ops_test.c"
 #include "chrome/cmd_cfg_test.c"
 #include "chrome/script_test.c"
 #include "chrome/shortcuts_test.c"
@@ -394,6 +397,7 @@ int main(int argc, char **argv)
 {
     static const struct test_suite suites[] = {
         test_suite(workspace),
+        test_suite(file_ops),
         test_suite(cmd_cfg),
         test_suite(script),
         test_suite(shortcuts),

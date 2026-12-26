@@ -151,6 +151,7 @@ struct map_preset_def
     enum map_unit unit;
     struct { double in, scale; } cell;
     uint32_t ppi;
+    struct strbuf export_preset; // Optional linked export preset name/key (empty = Auto)
     bool builtin;
 };
 typedef arr(struct map_preset_def) map_preset_def_arr;
@@ -318,6 +319,8 @@ struct map_prefs_cfg
     struct rgba highlight_tint;
     uint32_t gpu_cache_mb; // Clamped [64 .. 8192] MiB
     float light_scale;     // 0.5f or 1.0f
+    bool backup_on_save;   // Keep .bak copy before overwriting maps (default true)
+    bool nonprint_outline; // Show dashed outline on non-printable text (default true)
 };
 
 static inline float map_prefs_snap_light_scale(double v)

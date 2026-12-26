@@ -383,6 +383,27 @@ static void t_editor_ruler_toggles_and_slots(void)
         expect_eq(lvl->active_layer, owner);
     }
 
+    // PgUp / PgDn step active level up and down (clamped at bounds).
+    map_id lvl0 = m->active_level;
+    map_id lvl1 = session_add_level(str_lit("Floor 2"), 1);
+    map_id lvl2 = session_add_level(str_lit("Roof"), 2);
+    require(expect_ne(lvl1, map_id_nil));
+    require(expect_ne(lvl2, map_id_nil));
+    expect(session_set_active_level(lvl0));
+
+    editor_test_press_key(ev_key_page_down, ev_mods_nil);
+    expect_eq(m->active_level, lvl0);
+    editor_test_press_key(ev_key_page_up, ev_mods_nil);
+    expect_eq(m->active_level, lvl1);
+    editor_test_press_key(ev_key_page_up, ev_mods_nil);
+    expect_eq(m->active_level, lvl2);
+    editor_test_press_key(ev_key_page_up, ev_mods_nil);
+    expect_eq(m->active_level, lvl2);
+    editor_test_press_key(ev_key_page_down, ev_mods_nil);
+    expect_eq(m->active_level, lvl1);
+    editor_test_press_key(ev_key_page_down, ev_mods_nil);
+    expect_eq(m->active_level, lvl0);
+
     editor_test_end();
 }
 
@@ -1058,6 +1079,7 @@ static void t_editor_focus_and_space_pan(void)
 #include "editor/select_objects_test.c"
 #include "editor/text_tool_test.c"
 #include "editor/light_test.c"
+#include "editor/render_export_test.c"
 
 
 // -----------------------------------------------------------------------------
@@ -1093,6 +1115,7 @@ static const struct test_case editor_tests[] = {
     test_case(editor_object_tool_workflow),
     test_case(editor_area_scatter_color_and_bake),
     test_case(editor_objects_and_text_headless_render),
+    test_case(editor_missing_asset_placeholders),
     test_case(editor_select_filters_groups_tree_and_isolation),
     test_case(editor_select_obb_gizmo_and_zorder),
     test_case(editor_select_tree_drag_drop),
@@ -1108,6 +1131,8 @@ static const struct test_case editor_tests[] = {
     test_case(editor_light_interaction_regressions),
     test_case(editor_light_headless_regressions),
     test_case(editor_light_roof_zoom_invariant),
+    test_case(editor_render_export_tile_and_thumb),
+    test_case(editor_render_export_regressions),
 };
 
 int main(int argc, char **argv)

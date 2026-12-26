@@ -39,7 +39,7 @@ Parsed via `utils/config` (`;` line comments, stops on first error; 0-byte scrip
 | `<btn>` | `left` \| `right` \| `middle` | Mouse button (`enum ev_button_code`). |
 | `<mods>` | Zero or more of `alt`, `ctrl`, `shift` | Bitwise-ORed `enum ev_mods`. |
 | `<key>` | Printable ASCII char/string (`a`, `"-"`, `" "`) or name | Specials: `space`, `escape`, `return`, `tab`, `backspace`, `insert`, `delete`, `right`, `left`, `down`, `up`, `page_up`, `page_down`, `home`, `end`, `f1`..`f12`. |
-| `<view>` | Registered `chrome_view_str()` name (e.g. `rail`, `status`, `editor`, `tool`, `map`, `scene`, `history`, `showcase`, `assets`, `light`, `shortcuts`, `new_map`, `prefs`) | Must be registered in `chrome.views[]`. |
+| `<view>` | Registered `chrome_view_str()` name (e.g. `rail`, `status`, `editor`, `tool`, `map`, `scene`, `history`, `showcase`, `assets`, `light`, `shortcuts`, `new_map`, `export`, `prefs`) | Must be registered in `chrome.views[]`. |
 | `<slot>` | `back` \| `right` \| `left` | Must be supported in `chrome.views[view].slots`. |
 
 ### Command Reference
@@ -61,7 +61,8 @@ Parsed via `utils/config` (`;` line comments, stops on first error; 0-byte scrip
 | `(press <key> [<mods>...])` | Sugar | Flushes, steps `key down`, then steps `key up`. |
 | `(drag <btn> <pos0> <pos1> [<steps>])` | Sugar | Flushes, steps press at `pos0`, `steps` (`1..1000`, default `1`) move frames, then release at `pos1`. |
 | `(shot "<path>" [<dpi>])` | Output | Flushes, drains pending async asset scan/decodes (`chrome_drain_assets()`), reads headless FBO, and writes `.png`, `.webp`, or `.jpg`/`.jpeg` (relative paths resolve under `--shot-dir` when set; format from extension, default PNG; `dpi` in `1..65535`). |
-| `(load "<path>")` | Stub | Currently errors as unimplemented. |
+| `(load "<path>")` | Map I/O | Loads a `.locus` or `.dungeondraft_map` file (`"..."` or `$"..."`) via `session_load_locus()` / `session_import_dd()` and marks the frame dirty. |
+| `(save "<path>")` | Map I/O | Saves the active map to a `.locus` file (`"..."` or `$"..."`) via `session_save_locus()`. |
 
 ## Step-by-Step Workflow
 
@@ -82,7 +83,7 @@ Parsed via `utils/config` (`;` line comments, stops on first error; 0-byte scrip
    ```
    - For HiDPI checks, add `-x 2` (`--scale 2`) and inspect physical resolution (`2560x1600`).
    - For multi-step workflows, pipe via `-s -` or pass a `.cfg` file with `-s path/to/script.cfg`, or append `-o /tmp/out.png` for a final capture.
-   - Curated Workspace, Curves, Assets, and Widget capture scripts live in `test/chrome/captures/` (`workspace.cfg`, `workspace_drawers.cfg`, `assets.cfg`, `curves.cfg`, `ribbon_stress.cfg`, `widgets.cfg`).
+   - Curated Workspace, Export, Curves, Assets, and Widget capture scripts live in `test/chrome/captures/` (`workspace.cfg`, `workspace_drawers.cfg`, `export_modal.cfg`, `assets.cfg`, `curves.cfg`, `ribbon_stress.cfg`, `widgets.cfg`).
    - **Asset picking in `.cfg` scripts**: Never rely on multi-row/multi-column pixel offsets inside `assets.assets_grid` when a test depends on a specific named asset (grid/strip mode or tile-size changes silently pick different assets). Instead, filter via `assets.assets_search` and click row-0 col-0 `(-140 -240)` (which lands inside tile 0 in both full-width strip and multi-column square grids):
      ```lisp
      (click left (pos assets.assets_search))

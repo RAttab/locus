@@ -45,6 +45,7 @@ enum chrome_view : uint8_t
     chrome_view_shortcuts,
     chrome_view_new_map,
     chrome_view_prefs,
+    chrome_view_export,
 
     chrome_view_len,
 };
@@ -62,6 +63,8 @@ enum chrome_prefs_tab : uint64_t
     chrome_prefs_tab_presets       = 2,
     chrome_prefs_tab_layers        = 3,
     chrome_prefs_tab_light_presets = 4,
+    chrome_prefs_tab_export        = 5,
+    chrome_prefs_tab_palettes      = 6,
 };
 
 const char *chrome_view_str(enum chrome_view);
@@ -110,6 +113,10 @@ struct chrome_view_state
 void chrome_init(struct chrome_opts);
 void chrome_close(void);
 void chrome_register(const struct chrome_view_state *);
+void chrome_set_tile_renderer(io_tile_render_fn fn, void *ctx);
+io_tile_render_fn chrome_tile_renderer(void **out_ctx);
+bool chrome_close_req(void *ctx);
+bool chrome_is_user_cfg(void);
 
 void *chrome_state(enum chrome_view);
 enum chrome_view chrome_slot(enum chrome_slot);

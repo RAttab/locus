@@ -1,0 +1,21 @@
+{
+  "header": {"version": 3, "asset_manifest": []},
+  "world": {
+    "format": 3,
+    "width": 16,
+    "height": 14,
+    "grid": {"type": 2, "color": "ff445566"},
+    "levels": {
+      "0": {
+        "label": "Lower",
+        "environment": {"ambient_light": "ff303848"},
+        "objects": [{"position": "Vector2(256, 256)", "layer": 100, "texture": "res://textures/objects/a.png"}]
+      },
+      "1": {
+        "label": "Upper",
+        "layers": {"200": "Balcony"},
+        "objects": [{"position": "Vector2(512, 512)", "layer": 200, "texture": "res://textures/objects/b.png"}]
+      }
+    }
+  }
+}

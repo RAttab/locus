@@ -180,10 +180,13 @@ void ui_layout_scroll_event(struct ui_layout_tree *);
 void ui_layout_render(struct ui_layout_tree *, struct rect area);
 
 typedef arr(const char *) ui_id_arr;
+typedef void (*ui_section_visit_fn)(void *ctx, struct str id, struct ui_section *);
 
 ui_node ui_layout_find_id_node(const struct ui_layout_tree *, struct str id);
 struct ui_widget *ui_layout_find_id(const struct ui_layout_tree *, struct str id);
 void ui_layout_list_ids(const struct ui_layout_tree *, ui_id_arr *out);
+void ui_layout_visit_sections(
+        struct ui_layout_tree *, ui_section_visit_fn fn, void *ctx);
 struct rect ui_layout_elem_rect(const struct ui_layout_tree *, struct str id);
 void ui_layout_hover_tooltip(const struct ui_layout_tree *);
 void ui_layout_free_widgets(struct ui_layout_tree *);

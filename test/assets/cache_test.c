@@ -953,14 +953,40 @@ static void t_cache_canvas_budget_eviction(void)
         ids[i] = assets_uri_id(strbuf_str(&u));
     }
 
-    require(!cache_wait_canvas(db, ids[0]).pending);
-    require(!cache_wait_canvas(db, ids[1]).pending);
+    require(cache_wait_canvas(db, ids[0]).tex != 0U);
+    require(cache_wait_canvas(db, ids[1]).tex != 0U);
     expect(!assets_db_tex_get(db, ids[0]).pending); // Touch ids[0] -> ids[1] is LRU tail
-    require(!cache_wait_canvas(db, ids[2]).pending);
+    // Simulate panning away for two frames so ids[2] is admitted and evicts LRU tail ids[1].
+    assets_db_poll(db);
+    assets_db_poll(db);
+    require(cache_wait_canvas(db, ids[2]).tex != 0U);
 
     expect(!assets_db_tex_get(db, ids[0]).pending); // MRU survived
-    expect(assets_db_tex_get(db, ids[1]).pending);  // Evicted by byte budget
-    expect(!cache_wait_canvas(db, ids[1]).pending); // Wait for ids[1] (now [ids[1], ids[2]] in LRU)
+    struct assets_tex ev1 = assets_db_tex_get(db, ids[1]);
+    expect_eq(ev1.tex, 0U);  // Evicted by byte budget
+    expect(!ev1.pending);    // Same-frame thrash guard: ids[0]+ids[2] already fill current frame
+    assets_db_poll(db);
+    assets_db_poll(db);
+    require(cache_wait_canvas(db, ids[1]).tex != 0U); // Wait for ids[1] (now [ids[0], ids[1]] in LRU)
+
+    // Multi-frame thrash guard: touching [ids[0], ids[1]] (43690 B) under 50000 B budget
+    // refuses to enqueue ids[2] (+21845 > 50000) in BOTH forward and reversed draw orders.
+    assets_db_poll(db);
+    expect(!assets_db_tex_get(db, ids[0]).pending);
+    expect(!assets_db_tex_get(db, ids[1]).pending);
+    assets_db_poll(db);
+    // Reversed draw order: ids[2] requested BEFORE ids[0] & ids[1] on the new frame.
+    struct assets_tex thrash_rev = assets_db_tex_get(db, ids[2]);
+    expect_eq(thrash_rev.tex, 0U);
+    expect(!thrash_rev.pending);
+    expect(!assets_db_pending(db));
+    expect(!assets_db_tex_get(db, ids[0]).pending);
+    expect(!assets_db_tex_get(db, ids[1]).pending);
+    // Forward draw order on same frame also stays blocked.
+    struct assets_tex thrash = assets_db_tex_get(db, ids[2]);
+    expect_eq(thrash.tex, 0U);
+    expect(!thrash.pending);
+    expect(!assets_db_pending(db));
 
     // Raise budget to hold all 3 textures, verify all 3 hit, then shrink live.
     assets_db_set_canvas_budget(db, 70000U);
@@ -1089,6 +1115,197 @@ static void t_cache_canvas_headless_gl_wrap(void)
 }
 
 
+static void t_cache_embeds_read_raw_and_find_by_rel(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_cache_embed_XXXXXX");
+    require(dir.ok);
+
+    locus_cleanup(strbuf_free) struct strbuf cfg_path = {0};
+    locus_cleanup(strbuf_free) struct strbuf cache_dir = {0};
+    locus_cleanup(strbuf_free) struct strbuf root_dir = {0};
+    path_join(&cfg_path, make_str_cstr(dir.path), str_lit("assets.cfg"));
+    path_join(&cache_dir, make_str_cstr(dir.path), str_lit("cache"));
+    path_join(&root_dir, make_str_cstr(dir.path), str_lit("library"));
+    require(dir_create_all(strbuf_str(&root_dir)));
+
+    locus_cleanup(image_buf_free) struct image_buf png_red =
+            cache_encode_solid(16, 16, make_rgba(200, 50, 50, 255), image_format_png);
+    locus_cleanup(image_buf_free) struct image_buf png_green =
+            cache_encode_solid(24, 24, make_rgba(40, 190, 60, 255), image_format_png);
+    locus_cleanup(image_buf_free) struct image_buf png_blue =
+            cache_encode_solid(32, 16, make_rgba(50, 80, 220, 255), image_format_png);
+    require(png_red.data && png_green.data && png_blue.data);
+
+    static const char pjson1[] = "{ \"id\": \"core_pck\", \"name\": \"Core\" }";
+    static const char pjson2[] = "{ \"id\": \"dis_pck\", \"name\": \"Disabled\" }";
+    const struct pck_test_item pitems1[] = {
+        { "res://pack.json", pjson1, sizeof(pjson1) - 1U },
+        { "res://textures/walls/stone_wall.png", png_red.data, png_red.len },
+    };
+    const struct pck_test_item pitems2[] = {
+        { "res://pack.json", pjson2, sizeof(pjson2) - 1U },
+        { "res://textures/terrain/hidden_floor.png", png_blue.data, png_blue.len },
+    };
+
+    locus_cleanup(strbuf_free) struct strbuf pck1 = {0};
+    locus_cleanup(strbuf_free) struct strbuf pck2 = {0};
+    path_join(&pck1, strbuf_str(&root_dir), str_lit("core.dungeondraft_pack"));
+    path_join(&pck2, strbuf_str(&root_dir), str_lit("dis.dungeondraft_pack"));
+    pck_test_write_v1(test_loc_here(), strbuf_cstr(&pck1), pitems1, array_len(pitems1));
+    pck_test_write_v1(test_loc_here(), strbuf_cstr(&pck2), pitems2, array_len(pitems2));
+    cache_write_img_file(test_loc_here(), strbuf_str(&root_dir), "props/table.png", &png_green);
+
+    locus_cleanup(cache_db_cleanup) struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = strbuf_str(&cfg_path),
+        .cache_dir = strbuf_str(&cache_dir),
+        .no_default_root = true,
+    });
+    require_not_null(db);
+    require(assets_db_add_root(db, strbuf_str(&root_dir), asset_kind_object));
+    require(assets_db_scan_sync(db));
+    require(assets_db_set_pack_disabled(db, str_lit("dis_pck"), true));
+
+    // 1. assets_db_read_raw() for PCK, loose, and missing IDs.
+    asset_id wall_id = assets_uri_id(str_lit("dd:core_pck/textures/walls/stone_wall.png"));
+    struct str root_id = strbuf_str(&assets_db_cfg(db)->roots.v[0].id);
+    locus_cleanup(strbuf_free) struct strbuf table_uri = {0};
+    strbuf_setf(&table_uri, "fs:%.*s/props/table.png", str_fmt(root_id));
+    asset_id table_id = assets_uri_id(strbuf_str(&table_uri));
+
+    locus_cleanup(arr_cleanup) u8_arr raw = {0};
+    expect(assets_db_read_raw(db, wall_id, &raw));
+    expect_eq(raw.len, png_red.len);
+    expect_eq(memcmp(raw.v, png_red.data, png_red.len), 0);
+
+    expect(assets_db_read_raw(db, table_id, &raw));
+    expect_eq(raw.len, png_green.len);
+    expect_eq(memcmp(raw.v, png_green.data, png_green.len), 0);
+
+    expect(!assets_db_read_raw(db, assets_uri_id(str_lit("dd:none/nope.png")), &raw));
+    expect_eq(raw.len, 0U);
+
+    // 2. assets_db_find_by_rel(): exact pack, fallback across active packs, skips disabled packs.
+    struct assets_info info = {0};
+    expect(assets_db_find_by_rel(
+            db, str_lit("core_pck"), str_lit("TEXTURES/WALLS/STONE_WALL.PNG"), &info));
+    expect_eq(info.id, wall_id);
+    expect(assets_db_find_by_rel(
+            db, str_lit("other_pack"), str_lit("textures/walls/stone_wall.png"), &info));
+    expect_eq(info.id, wall_id);
+    expect(assets_db_find_by_rel(db, str_nil(), str_lit("props/table.png"), &info));
+    expect_eq(info.id, table_id);
+    expect(!assets_db_find_by_rel(
+            db, str_lit("dis_pck"), str_lit("textures/terrain/hidden_floor.png"), &info));
+
+    // 3. Embedded fallback overlay + local catalog precedence + disk-free decode.
+    struct assets_embed_link elink = {
+        .kind = asset_link_material,
+        .target_uri = str_lit("pack://custom/embed_border.png"),
+    };
+    const struct assets_embed_entry embeds[] = {
+        {
+            .uri = str_lit("dd:core_pck/textures/walls/stone_wall.png"),
+            .kind = asset_kind_wall,
+            .w = 999, .h = 999,
+            .bytes = png_blue.data, .bytes_len = png_blue.len,
+        },
+        {
+            .uri = str_lit("pack://custom/embed_floor.png"),
+            .kind = asset_kind_floor,
+            .flags = asset_flag_colorable,
+            .w = 24, .h = 24,
+            .color_override = { .enabled = true, .min_redness = 0.2f },
+            .links = &elink, .links_len = 1,
+            .bytes = png_green.data, .bytes_len = png_green.len,
+        },
+        {
+            .uri = str_lit("pack://custom/embed_border.png"),
+            .kind = asset_kind_path,
+            .w = 32, .h = 16,
+            .bytes = png_blue.data, .bytes_len = png_blue.len,
+        },
+    };
+    uint32_t gen0 = assets_db_gen(db);
+    assets_db_set_embeds(db, embeds, array_len(embeds));
+    expect_gt(assets_db_gen(db), gen0);
+
+    // Local catalog beats embed on colliding URI.
+    expect(assets_db_info(db, wall_id, &info));
+    expect_eq(info.w, 16U);
+    expect(assets_db_read_raw(db, wall_id, &raw));
+    expect_eq(raw.len, png_red.len);
+
+    // Missing local URI resolves from embed store.
+    asset_id emb_fl = assets_uri_id(str_lit("pack://custom/embed_floor.png"));
+    asset_id emb_bd = assets_uri_id(str_lit("pack://custom/embed_border.png"));
+    expect(assets_db_info(db, emb_fl, &info));
+    expect_eq(info.kind, asset_kind_floor);
+    expect_eq(info.flags, asset_flag_colorable);
+    expect_eq(info.w, 24U);
+    expect_eq(info.disk_path.len, 0U);
+    expect(info.color_override.enabled);
+
+    struct assets_link links_out[4] = {0};
+    expect_eq(assets_db_links(db, emb_fl, links_out, 4), 1U);
+    expect_eq(links_out[0].kind, asset_link_material);
+    expect_eq(links_out[0].target, emb_bd);
+
+    expect(assets_db_read_raw(db, emb_fl, &raw));
+    expect_eq(raw.len, png_green.len);
+    expect_eq(memcmp(raw.v, png_green.data, png_green.len), 0);
+
+    // Embedded thumb/preview/canvas decode without writing to <cache_dir>/thumbs.
+    struct assets_tex th = cache_wait_tex(db, emb_fl, false, 1U);
+    expect(!th.pending && th.tex != 0U && th.w == 24U && th.h == 24U);
+    struct assets_tex pv = cache_wait_tex(db, emb_fl, true, 0U);
+    expect(!pv.pending && pv.tex != 0U);
+    struct assets_tex cv = cache_wait_canvas(db, emb_fl);
+    expect(!cv.pending && cv.tex != 0U);
+    expect_eq(assets_db_thumb_cache_stats(db).files, 0U);
+
+    // Clear embeds removes embedded entries and bumps gen.
+    uint32_t gen1 = assets_db_gen(db);
+    assets_db_clear_embeds(db);
+    expect_gt(assets_db_gen(db), gen1);
+    expect(!assets_db_info(db, emb_fl, &info));
+    expect_eq(assets_db_tex_get(db, emb_fl).tex, 0U);
+
+    // Zero-byte embeds are skipped and never appear in assets_db_info().
+    const struct assets_embed_entry empty_embed = {
+        .uri = str_lit("pack://custom/empty.png"),
+        .kind = asset_kind_object,
+        .w = 32, .h = 32,
+        .bytes = png_blue.data, .bytes_len = 0,
+    };
+    assets_db_set_embeds(db, &empty_embed, 1U);
+    expect(!assets_db_info(db, assets_uri_id(empty_embed.uri), &info));
+
+    // Commit catalog evicts cached embed when local catalog supplies the same ID.
+    locus_cleanup(strbuf_free) struct strbuf later_uri = {0};
+    strbuf_setf(&later_uri, "fs:%.*s/later.png", str_fmt(root_id));
+    asset_id later_id = assets_uri_id(strbuf_str(&later_uri));
+    const struct assets_embed_entry later_embed = {
+        .uri = strbuf_str(&later_uri),
+        .kind = asset_kind_object,
+        .w = 16, .h = 16,
+        .bytes = png_red.data, .bytes_len = png_red.len,
+    };
+    assets_db_set_embeds(db, &later_embed, 1U);
+    struct assets_tex lt1 = cache_wait_canvas(db, later_id);
+    expect(!lt1.pending && lt1.tex != 0U && lt1.w == 16U && lt1.h == 16U);
+
+    cache_write_img_file(test_loc_here(), strbuf_str(&root_dir), "later.png", &png_green);
+    require(assets_db_scan_sync(db));
+    expect(assets_db_info(db, later_id, &info));
+    expect_eq(info.w, 24U);
+    expect(assets_db_tex_get(db, later_id).pending);
+    struct assets_tex lt2 = cache_wait_canvas(db, later_id);
+    expect(!lt2.pending && lt2.tex != 0U && lt2.w == 24U && lt2.h == 24U);
+    assets_db_clear_embeds(db);
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -1104,4 +1321,5 @@ static const struct test_case cache_tests[] = {
     test_case(cache_canvas_tex_and_fallback),
     test_case(cache_canvas_budget_eviction),
     test_case(cache_canvas_headless_gl_wrap),
+    test_case(cache_embeds_read_raw_and_find_by_rel),
 };

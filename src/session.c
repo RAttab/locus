@@ -25,3 +25,4 @@
 #include "session/areas.c"
 #include "session/area_ops.c"
 #include "session/assets_pick.c"
+#include "session/io.c"

@@ -252,7 +252,11 @@ static void t_session_prefs_and_budget(void)
     struct map_prefs_cfg next_prefs = *session_prefs();
     next_prefs.highlight_tint = make_rgba(0x11, 0x22, 0x33, 0x44);
     next_prefs.gpu_cache_mb = 64;
-    expect(session_apply_prefs(session_presets(), session_default_layers(), &next_prefs, nullptr));
+    expect(session_apply_prefs((struct session_prefs_update) {
+        .presets = session_presets(),
+        .default_layers = session_default_layers(),
+        .prefs = &next_prefs,
+    }));
     expect(rgba_eq(session_highlight_tint(), next_prefs.highlight_tint));
     expect_eq(session_gpu_cache_mb(), 64U);
 

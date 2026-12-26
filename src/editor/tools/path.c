@@ -82,8 +82,8 @@ struct path_tool
     {
         struct chrome_asset_slot asset;
         struct ui_label limit;
-        struct ui_slider scale;
         struct ui_dropdown join;
+        struct ui_slider scale;
         struct ui_color tint;
         struct ui_button flip;
         struct ui_checkbox closed, catmull;
@@ -613,6 +613,7 @@ const struct editor_tool_ops editor_path_tool_ops = {
         | session_topic_selection
         | session_topic_entities
         | session_topic_pick
+        | session_topic_levels
         | session_topic_layers,
     .init          = path_tool_init,
     .free          = path_tool_free,

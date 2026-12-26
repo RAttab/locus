@@ -300,7 +300,7 @@ static void object_tool_sync_creation_asset(struct object_tool *ot)
                 object_clear_prefab(ot);
                 ot->prefab.id = sel;
                 ot->prefab.valid = info.disk_path.len &&
-                    map_prefab_load(info.disk_path, &ot->prefab.bundle);
+                    io_prefab_load(info.disk_path, &ot->prefab.bundle);
                 ot->var.active = false;
                 set_cleared = true;
             }

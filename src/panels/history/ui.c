@@ -105,6 +105,7 @@ static void panels_history_init_widgets(struct panels_history *hi, struct ui_pan
             },
         },
     };
+    panel->w.nav_keys = true;
     hi->graph.scroll.w.panel = panel;
     hi->graph.scroll.step = ui_row_h * 2;
 }

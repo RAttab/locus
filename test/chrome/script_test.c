@@ -386,7 +386,7 @@ static void t_script_errors(void)
     script_check_fail(test_loc_here(), "trunc_frame", "(frame 1", "unexpected token");
     script_check_fail(test_loc_here(), "trunc_frame_eof", "(frame", "unexpected eof");
     script_check_fail(test_loc_here(), "stray_close", ")", "unexpected ')'");
-    script_check_fail(test_loc_here(), "malformed_top", "#bad", "invalid character");
+    script_check_fail(test_loc_here(), "malformed_top", "!bad", "invalid character");
     script_check_fail(
             test_loc_here(), "trunc_pos", "(mouse (pos rail.menu_btn", "unexpected token");
     script_check_fail(
@@ -410,7 +410,12 @@ static void t_script_errors(void)
             test_loc_here(), "shot_nul", shot_nul, sizeof(shot_nul) - 1,
             "invalid screenshot path");
     script_check_fail(
-            test_loc_here(), "load_unimpl", "(load \"map.locus\")", "not implemented yet");
+            test_loc_here(), "load_missing", "(load \"/tmp/locus_nonexistent_map_xyz.locus\")",
+            "failed to read .locus file");
+    script_check_fail(
+            test_loc_here(), "load_empty", "(load \"\")", "invalid map path");
+    script_check_fail(
+            test_loc_here(), "save_empty", "(save \"\")", "invalid map path");
 
     // Stops on first error without executing subsequent commands.
     test_stderr_clear();
@@ -565,6 +570,39 @@ static void t_script_headless_shots(void)
     expect_eq(bg.a, 255U);
 }
 
+static void t_script_save_and_load_roundtrip(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_chrome_save_load_XXXXXX");
+    require(dir.ok);
+
+    chrome_ws_test_begin();
+    expect(session_set_map_name(str_lit("Scripted Dungeon")));
+    map_id lvl2 = session_add_level(str_lit("Crypt"), 1);
+    require(lvl2 != map_id_nil);
+
+    char map_path[PATH_MAX] = {0};
+    test_join_path(map_path, sizeof(map_path), dir.path, "round trip.locus");
+
+    locus_cleanup(strbuf_free) struct strbuf save_src = {0};
+    strbuf_fmt(&save_src, "(save $\"%s\")\n", map_path);
+    expect(chrome_script_run_mem("save_map", strbuf_cstr(&save_src), save_src.len, 0));
+    expect(file_exists(make_str_cstr(map_path)));
+
+    // Mutate current map, then reload via (load "...") and verify state is restored.
+    expect(session_set_map_name(str_lit("Overwritten")));
+    expect_str_eq(strbuf_cstr(&session_map()->name), "Overwritten");
+
+    locus_cleanup(strbuf_free) struct strbuf load_src = {0};
+    strbuf_fmt(&load_src, "(load \"%s\")\n(frame)\n", map_path);
+    expect(chrome_script_run_mem("load_map", strbuf_cstr(&load_src), load_src.len, 0));
+    expect_str_eq(strbuf_cstr(&session_map()->name), "Scripted Dungeon");
+    expect_eq(session_map()->levels.len, 2U);
+    expect(!session_dirty());
+
+    chrome_test_end();
+}
+
 // -----------------------------------------------------------------------------
 // fuzz
 // -----------------------------------------------------------------------------
@@ -675,5 +713,6 @@ static const struct test_case script_tests[] = {
     test_case(script_file_and_stdin),
     test_case(script_errors),
     test_case(script_headless_shots),
+    test_case(script_save_and_load_roundtrip),
     test_fuzz_case(script_fuzz),
 };

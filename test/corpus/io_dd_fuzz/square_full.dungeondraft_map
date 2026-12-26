@@ -1,0 +1,102 @@
+{
+  "header": {
+    "version": 3,
+    "asset_manifest": [
+      {"id": "p1", "name": "Pack One", "version": "1.0", "author": "A"}
+    ]
+  },
+  "world": {
+    "format": 3,
+    "width": 12,
+    "height": 10,
+    "grid": {"type": 0, "color": "7f000000", "texture": "line.png"},
+    "levels": {
+      "0": {
+        "label": "Ground",
+        "layers": {"-100": "Floor", "100": "Props", "900": "Above"},
+        "patterns": [
+          {
+            "position": "Vector2(0, 0)",
+            "points": "PoolVector2Array( 256, 256, 1280, 256, 1280, 1280, 256, 1280 )",
+            "layer": -100,
+            "color": "ffd0c0b0",
+            "outline": true,
+            "rotation": 0.25,
+            "texture": "res://textures/patterns/stone.png"
+          }
+        ],
+        "paths": [
+          {
+            "position": "Vector2(0, 0)",
+            "edit_points": "PoolVector2Array( 256, 512, 768, 512, 1024, 768 )",
+            "layer": -100,
+            "width": 128,
+            "smoothness": 0.5,
+            "fade_in": true,
+            "fade_out": true,
+            "loop": false,
+            "texture": "res://textures/paths/road.png"
+          }
+        ],
+        "walls": [
+          {
+            "points": "PoolVector2Array( 256, 256, 1280, 256, 1280, 1280 )",
+            "loop": false,
+            "color": "ffffffff",
+            "texture": "res://textures/walls/brick.png",
+            "portals": [
+              {
+                "position": "Vector2( 768, 256 )",
+                "radius": 64,
+                "point_index": 0,
+                "wall_distance": 0.5,
+                "closed": true,
+                "texture": "res://textures/portals/door.png"
+              }
+            ]
+          }
+        ],
+        "portals": [
+          {
+            "position": "Vector2( 512, 768 )",
+            "rotation": 0.5,
+            "radius": 64,
+            "closed": false,
+            "texture": "res://textures/portals/window.png"
+          }
+        ],
+        "objects": [
+          {
+            "position": "Vector2( 640, 640 )",
+            "rotation": 1.0,
+            "scale": "Vector2( 1.2, 1.0 )",
+            "layer": 100,
+            "mirror": true,
+            "custom_color": "ffaa3344",
+            "texture": "res://textures/objects/crate.png"
+          }
+        ],
+        "lights": [
+          {
+            "position": "Vector2( 512, 512 )",
+            "range": 4.0,
+            "intensity": 1.2,
+            "color": "ffffddaa",
+            "shadows": true,
+            "rotation": 0.25
+          }
+        ],
+        "texts": [
+          {
+            "position": "Vector2( 384, 384 )",
+            "text": "Hall",
+            "font_size": 32,
+            "color": "ffe2e6ee",
+            "box_shape": 1,
+            "box_color": "cc191c22"
+          }
+        ]
+      }
+    }
+  }
+}

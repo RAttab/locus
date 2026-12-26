@@ -179,6 +179,7 @@ void panels_grid_form_init(struct panels_grid_form *f, struct panels_grid_form_o
     *f = (struct panels_grid_form) {
         .opts = opts,
         .mode = map_size_print,
+        .unit = map_unit_ft,
         .paper = {
             .unit = map_paper_in,
             .w_in = 24.0,
@@ -384,6 +385,7 @@ void panels_grid_form_load_preset(
 
     (void) ui_dropdown_select(&f->ui.kind, (uint64_t) p->kind + 1U);
     (void) ui_dropdown_select(&f->ui.unit, (uint64_t) p->unit + 1U);
+    f->unit = p->unit;
     ui_input_setf(&f->ui.cell.scale, "%.9g", p->cell.scale);
     panels_grid_form_set_cell_in(f, p->cell.in);
     ui_input_setf(&f->ui.ppi.input, "%u", p->ppi);
@@ -397,6 +399,7 @@ void panels_grid_form_sync_grid(
     assert(f && g);
     (void) ui_dropdown_select(&f->ui.kind, (uint64_t) g->kind + 1U);
     (void) ui_dropdown_select(&f->ui.unit, (uint64_t) g->unit + 1U);
+    f->unit = g->unit;
 
     if (force_inputs) {
         ui_input_setf(&f->ui.cell.scale, "%.9g", g->cell.scale);
@@ -556,7 +559,7 @@ void panels_grid_form_fmt_summary(
     uint32_t px_w = 0, px_h = 0;
     bool ok_px = map_grid_pixel_dim(g, &px_w, &px_h);
 
-    strbuf_setf(out, "W %u\xc3\x97H %u", g->w, g->h);
+    strbuf_setf(out, "%u\xc3\x97%u cells", g->w, g->h);
     if (mode != map_size_grid) {
         double phys_w = (double) g->w * g->cell.in;
         double phys_h = (double) g->h * g->cell.in;
@@ -789,8 +792,22 @@ uint32_t panels_grid_form_event(struct panels_grid_form *f)
 
     if (ui_dropdown_event(&f->ui.kind))
         ev |= panels_grid_ev_changed | panels_grid_ev_kind | panels_grid_ev_discrete;
-    if (ui_dropdown_event(&f->ui.unit))
+    if (ui_dropdown_event(&f->ui.unit)) {
+        uint64_t uid = ui_dropdown_selected(&f->ui.unit);
+        enum map_unit next = (uid > 0 && uid <= map_unit_len)
+            ? (enum map_unit) (uid - 1U) : map_unit_ft;
+        if (next != f->unit) {
+            double scale = 0.0;
+            if (ui_input_get_f64(&f->ui.cell.scale, &scale) && f64_is_pos(scale)) {
+                double conv = map_unit_convert(scale, f->unit, next);
+                double r = round(conv * 1000.0) / 1000.0;
+                if (fabs(conv - r) <= 1e-6 * locus_max(1.0, fabs(conv))) conv = r;
+                if (f64_is_pos(conv)) ui_input_setf(&f->ui.cell.scale, "%.6g", conv);
+            }
+            f->unit = next;
+        }
         ev |= panels_grid_ev_changed | panels_grid_ev_unit | panels_grid_ev_discrete;
+    }
 
     bool is_print = (!f->opts.has_sizing) || (f->mode == map_size_print);
     bool cell_chip = is_print && panels_grid_form_event_cell_chips(f);

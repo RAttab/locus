@@ -68,6 +68,28 @@ static void ui_file_dialog_try_confirm(struct ui_file_dialog *fd)
         return;
     }
 
+    if (!strbuf_empty(&fd->default_ext)) {
+        struct str def_ext = strbuf_str(&fd->default_ext);
+        bool matches_filter = false;
+        if (fd->filter.exts.len > 0) {
+            uint64_t fid = ui_dropdown_selected(&fd->filter.dd);
+            size_t fix = (fid > 0 && fid <= fd->filter.exts.len) ? (size_t) (fid - 1U) : 0U;
+            struct str fext = strbuf_str(&fd->filter.exts.v[fix]);
+            if (!str_empty(fext) && !str_eq(fext, str_lit("*")) &&
+                ui_file_ext_matches_multi(trimmed, fext))
+            {
+                matches_filter = true;
+            }
+        }
+        if (!matches_filter && !path_has_ext(trimmed, def_ext)) {
+            if (def_ext.str[0] != '.') strbuf_push(&fd->pending_path, '.');
+            strbuf_append(&fd->pending_path, def_ext);
+            target = strbuf_str(&fd->pending_path);
+            exists = file_stat(target, &info);
+            if (exists && info.is_dir) return;
+        }
+    }
+
     if (exists && !info.is_dir) {
         ui_file_dialog_prompt_overwrite(fd, target);
         return;
@@ -179,9 +201,11 @@ static void ui_file_dialog_event_body(struct ui_file_dialog *fd)
         const struct dir_entry *cur = ui_file_dialog_entry(fd, ui_table_selected(&fd->files));
         if (cur) strbuf_set(&sel, strbuf_str(&cur->name));
         ui_file_dialog_populate(fd, strbuf_str(&sel));
+        ui_file_preview_sync(fd);
         return;
     }
 
+    ui_file_preview_sync(fd);
     const struct dir_entry *e = ui_file_dialog_entry(fd, ev);
     if (!e) return;
 
@@ -204,6 +228,7 @@ static void ui_file_dialog_event_body(struct ui_file_dialog *fd)
 static void ui_file_dialog_cancel(struct ui_file_dialog *fd, bool close_modal)
 {
     ui_file_dialog_close_suboverlays(fd);
+    ui_file_preview_clear(fd);
     strbuf_clear(&fd->result.path);
     fd->result.code = ui_dialog_cancel;
     if (close_modal) ui_modal_close(&fd->modal);

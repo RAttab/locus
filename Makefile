@@ -9,7 +9,7 @@
 # -----------------------------------------------------------------------------
 
 PREFIX ?= build
-TEST ?= utils geom map assets session ui chrome panels editor engine
+TEST ?= utils geom map io assets session ui chrome panels editor engine
 TEST_ARGS ?=
 
 FUZZ_ITERS ?= 2000
@@ -97,9 +97,9 @@ VG_LD_SO := /usr/lib/ld-linux-x86-64.so.2
 VG_DEBUGINFO := $(PREFIX)/vg/debuginfo
 VG_LD_DEBUG := $(VG_DEBUGINFO)/usr/lib/ld-linux-x86-64.so.2.debug
 
-OBJECTS_LOCUS := common utils geom map assets session ui chrome panels editor engine
+OBJECTS_LOCUS := common utils geom map io assets session ui chrome panels editor engine
 OBJECTS_NO_ENGINE := common utils geom
-OBJECTS_NO_UI := common utils geom map assets session engine
+OBJECTS_NO_UI := common utils geom map io assets session engine
 
 
 # -----------------------------------------------------------------------------
@@ -230,6 +230,11 @@ $(1)/test/engine: $(1)/obj/test-engine.o $(1)/obj/test.o $$(foreach obj,$$(OBJEC
 
 # Pure headless link check for session (forbids ui/chrome/panels/editor).
 $(1)/test/session: $(1)/obj/test-session.o $(1)/obj/test.o $$(foreach obj,$$(OBJECTS_NO_UI),$(1)/obj/$$(obj).o) | $(1)/test
+	@echo -e "\e[32m[$(2)]\e[0m $$@"
+	@$$($(3)) -o $$@ $$^ $$(LIBS) $$($(4))
+
+# Pure headless link check for io (forbids assets/engine/ui/chrome).
+$(1)/test/io: $(1)/obj/test-io.o $(1)/obj/test.o $$(foreach obj,$$(OBJECTS_NO_ENGINE),$(1)/obj/$$(obj).o) $(1)/obj/map.o $(1)/obj/io.o | $(1)/test
 	@echo -e "\e[32m[$(2)]\e[0m $$@"
 	@$$($(3)) -o $$@ $$^ $$(LIBS) $$($(4))
 endef

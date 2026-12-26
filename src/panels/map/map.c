@@ -21,16 +21,6 @@ static bool panels_map_grid_dim_ok(const struct map_grid *g)
     return map_grid_valid(g) && map_grid_pixel_dim(g, &pw, &ph);
 }
 
-static void panels_map_set_save_preset_open(struct panels_map *mp, bool open)
-{
-    mp->save_preset_open = open;
-    ui_node_visible(&mp->ui.panel->layout, mp->node.save_preset, open);
-    if (open) {
-        ui_input_set_end(&mp->ui.preset.name, "");
-        ui_input_focus(&mp->ui.preset.name);
-    }
-}
-
 static bool panels_map_read_resize(
         struct panels_map *mp, const struct map_grid *g,
         int32_t *dl_out, int32_t *dt_out, int32_t *dr_out, int32_t *db_out)
@@ -93,6 +83,69 @@ static void panels_map_reset_deltas(struct panels_map *mp, const struct map_grid
     (void) panels_map_read_resize(mp, g, nullptr, nullptr, nullptr, nullptr);
 }
 
+static bool panels_map_colors_eq(
+        const struct rgba *a, size_t a_len, const struct rgba *b, size_t b_len)
+{
+    if (a_len != b_len) return false;
+    for (size_t i = 0; i < a_len; ++i) {
+        if (!rgba_eq(a[i], b[i])) return false;
+    }
+    return true;
+}
+
+static void panels_map_sync_palette(struct panels_map *mp, const struct map *m)
+{
+    const struct map_palette *pal = &m->palette;
+    const struct map_palette_cfg *cfg = session_palettes();
+
+    ui_dropdown_clear(&mp->ui.palette.preset);
+    uint64_t matched_id = 0;
+
+    for (size_t i = 0; i < cfg->user.len; ++i) {
+        const struct map_palette *u = &cfg->user.v[i];
+        uint64_t id = panels_map_pal_user_base + (uint64_t) i;
+        ui_dropdown_add(&mp->ui.palette.preset, (struct ui_dropdown_item) {
+            .id = id, .str = strbuf_str(&u->name),
+        });
+        if (!matched_id && panels_map_colors_eq(
+                pal->colors.v, pal->colors.len, u->colors.v, u->colors.len))
+        {
+            matched_id = id;
+        }
+    }
+
+    size_t n_builtin = map_palette_preset_count();
+    for (size_t i = 0; i < n_builtin; ++i) {
+        const struct map_palette_preset *b = map_palette_preset_at(i);
+        uint64_t id = panels_map_pal_builtin_base + (uint64_t) b->id;
+        ui_dropdown_add(&mp->ui.palette.preset, (struct ui_dropdown_item) {
+            .id = id, .str = b->label,
+        });
+        if (!matched_id && panels_map_colors_eq(
+                pal->colors.v, pal->colors.len, b->colors, b->len))
+        {
+            matched_id = id;
+        }
+    }
+
+    if (!matched_id) {
+        ui_dropdown_add(&mp->ui.palette.preset, (struct ui_dropdown_item) {
+            .id = panels_map_pal_custom_id, .text = "Custom",
+        });
+        matched_id = panels_map_pal_custom_id;
+    }
+    (void) ui_dropdown_select(&mp->ui.palette.preset, matched_id);
+
+    panels_palette_grid_set(&mp->ui.palette.grid, pal->colors.v, pal->colors.len, mp->palette_ix);
+    mp->palette_ix = mp->ui.palette.grid.selected;
+    if (pal->colors.len > 0 && !ui_color_is_open(&mp->ui.palette.color))
+        ui_color_set(&mp->ui.palette.color, pal->colors.v[mp->palette_ix]);
+
+    ui_widget_disabled(&mp->ui.palette.add, pal->colors.len >= map_palette_max_colors);
+    ui_widget_disabled(&mp->ui.palette.del, pal->colors.len == 0);
+    ui_widget_disabled(&mp->ui.palette.pull, pal->colors.len >= map_palette_max_colors);
+}
+
 static void panels_map_sync_state(struct panels_map *mp, bool force_inputs)
 {
     const struct map *m = session_map();
@@ -101,6 +154,7 @@ static void panels_map_sync_state(struct panels_map *mp, bool force_inputs)
 
     if (force_inputs) ui_input_set_str(&mp->ui.name, strbuf_str(&m->name));
     else (void) ui_input_sync(&mp->ui.name, strbuf_str(&m->name));
+    ui_checkbox_set_checked(&mp->ui.portable, session_is_portable());
 
     enum map_paper_unit phys_u = map_unit_system_paper_unit(session_unit_system());
     bool unit_changed = (mp->grid_form.paper.unit != phys_u);
@@ -123,38 +177,14 @@ static void panels_map_sync_state(struct panels_map *mp, bool force_inputs)
     bool is_sq = (g->kind == map_grid_square);
     ui_node_visible(&mp->ui.panel->layout, mp->node.snap_sq, is_sq);
     ui_node_visible(&mp->ui.panel->layout, mp->node.snap_hex, !is_sq);
+
+    panels_map_sync_palette(mp, m);
 }
 
 
 // -----------------------------------------------------------------------------
 // event handlers
 // -----------------------------------------------------------------------------
-
-static void panels_map_save_current_as_preset(struct panels_map *mp, const struct map *m)
-{
-    struct str name = ui_input_str(&mp->ui.preset.name);
-    if (!map_valid_name(name)) {
-        chrome_log(st_warn, "Preset name required (1..128)");
-        return;
-    }
-    if (map_preset_is_builtin_name(name)) {
-        chrome_log(st_warn, "Cannot overwrite built-in preset");
-        return;
-    }
-
-    enum map_size_mode mode = (fabs(m->grid.cell.in - 1.0) > 1e-6 || m->grid.ppi >= 150U)
-        ? map_size_print : map_size_grid;
-    locus_cleanup(map_preset_def_free) struct map_preset_def def =
-        map_preset_def_from_grid(name, &m->grid, mode);
-    def.paper.unit = mp->grid_form.paper.unit;
-    if (!session_upsert_preset(&def)) {
-        chrome_log(st_warn, "Unable to save preset");
-        return;
-    }
-
-    panels_map_set_save_preset_open(mp, false);
-    chrome_log(st_info, "Saved preset '%.*s'", str_fmt_n(name, 48));
-}
 
 static void panels_map_event_map_and_resize(struct panels_map *mp)
 {
@@ -170,20 +200,8 @@ static void panels_map_event_map_and_resize(struct panels_map *mp)
         ui_input_set_end_str(&mp->ui.name, strbuf_str(&m->name));
     }
 
-    if (ui_button_event(&mp->ui.preset.open))
-        panels_map_set_save_preset_open(mp, !mp->save_preset_open);
-
-    if (mp->save_preset_open) {
-        enum ui_input_ev pev = ui_input_poll(&mp->ui.preset.name);
-        struct str pnm = ui_input_str(&mp->ui.preset.name);
-        bool pnm_ok = map_valid_name(pnm) && !map_preset_is_builtin_name(pnm);
-        ui_widget_disabled(&mp->ui.preset.save, !pnm_ok);
-
-        if (ui_button_event(&mp->ui.preset.cancel) || (pev & ui_input_ev_cancelled))
-            panels_map_set_save_preset_open(mp, false);
-        else if ((ui_button_event(&mp->ui.preset.save) || (pev & ui_input_ev_submitted)) && pnm_ok)
-            panels_map_save_current_as_preset(mp, m);
-    }
+    if (ui_checkbox_event(&mp->ui.portable))
+        session_set_portable(ui_checkbox_checked(&mp->ui.portable));
 
     bool sub_delta = false;
     sub_delta |= ui_input_event(&mp->ui.resize.left);
@@ -223,6 +241,9 @@ static void panels_map_event_grid_form(struct panels_map *mp, const struct map *
         if (id > 0 && id <= map_unit_len) {
             struct map_grid g = m->grid;
             g.unit = (enum map_unit) (id - 1U);
+            double scale = 0.0;
+            if (ui_input_get_f64(&gf->ui.cell.scale, &scale) && f64_is_pos(scale))
+                g.cell.scale = scale;
             (void) session_set_grid_props(&g, 0);
         }
     }
@@ -324,6 +345,105 @@ static void panels_map_event_display(struct panels_map *mp, const struct map *m)
     }
 }
 
+static void panels_map_event_palette(struct panels_map *mp)
+{
+    const struct map *m = session_map();
+    if (!m) return;
+
+    if (ui_button_event(&mp->ui.palette.manage)) {
+        chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_palettes);
+        return;
+    }
+
+    if (ui_dropdown_event(&mp->ui.palette.preset)) {
+        uint64_t id = ui_dropdown_selected(&mp->ui.palette.preset);
+        locus_cleanup(map_palette_free) struct map_palette next = {0};
+        bool ok = false;
+        if (id >= panels_map_pal_user_base) {
+            size_t ix = (size_t) (id - panels_map_pal_user_base);
+            const struct map_palette_cfg *cfg = session_palettes();
+            if (ix < cfg->user.len) {
+                next = map_palette_clone(&cfg->user.v[ix]);
+                ok = true;
+            }
+        }
+        else if (id > panels_map_pal_builtin_base &&
+                 id < panels_map_pal_builtin_base + map_palette_preset_len)
+        {
+            next = map_palette_from_builtin(
+                    (enum map_palette_preset_id) (id - panels_map_pal_builtin_base));
+            ok = true;
+        }
+        if (ok) {
+            mp->palette_ix = 0;
+            (void) session_set_map_palette(&next, str_lit("Switch Palette"));
+        }
+        return;
+    }
+
+    if (panels_palette_grid_event(&mp->ui.palette.grid)) {
+        mp->palette_ix = mp->ui.palette.grid.selected;
+        if (mp->palette_ix < m->palette.colors.len)
+            ui_color_set(&mp->ui.palette.color, m->palette.colors.v[mp->palette_ix]);
+    }
+
+    enum ui_color_ev cev = ui_color_poll(&mp->ui.palette.color);
+    if ((cev & ui_color_ev_done) && mp->palette_ix < m->palette.colors.len) {
+        struct rgba col = ui_color_value(&mp->ui.palette.color);
+        if (!rgba_eq(m->palette.colors.v[mp->palette_ix], col)) {
+            locus_cleanup(map_palette_free) struct map_palette next =
+                map_palette_clone(&m->palette);
+            strbuf_clear(&next.name);
+            next.colors.v[mp->palette_ix] = col;
+            (void) session_set_map_palette(&next, str_lit("Edit Palette Color"));
+        }
+    }
+
+    if (ui_button_event(&mp->ui.palette.add) &&
+        m->palette.colors.len < map_palette_max_colors)
+    {
+        locus_cleanup(map_palette_free) struct map_palette next =
+            map_palette_clone(&m->palette);
+        strbuf_clear(&next.name);
+        arr_push(&next.colors, ui_color_value(&mp->ui.palette.color));
+        mp->palette_ix = next.colors.len - 1;
+        (void) session_set_map_palette(&next, str_lit("Add Palette Color"));
+        return;
+    }
+
+    if (ui_button_event(&mp->ui.palette.del) &&
+        m->palette.colors.len > 0 && mp->palette_ix < m->palette.colors.len)
+    {
+        locus_cleanup(map_palette_free) struct map_palette next =
+            map_palette_clone(&m->palette);
+        strbuf_clear(&next.name);
+        arr_erase(&next.colors, mp->palette_ix);
+        if (next.colors.len > 0 && mp->palette_ix >= next.colors.len)
+            mp->palette_ix = next.colors.len - 1;
+        else if (next.colors.len == 0)
+            mp->palette_ix = 0;
+        (void) session_set_map_palette(&next, str_lit("Remove Palette Color"));
+        return;
+    }
+
+    if (ui_button_event(&mp->ui.palette.pull) &&
+        m->palette.colors.len < map_palette_max_colors)
+    {
+        locus_cleanup(map_palette_free) struct map_palette next =
+            map_palette_clone(&m->palette);
+        size_t added = map_collect_used_colors(m, map_palette_max_colors, &next.colors);
+        if (added > 0) {
+            strbuf_clear(&next.name);
+            (void) session_set_map_palette(&next, str_lit("Pull Map Colors"));
+            chrome_log(st_info, "Added %zu color%s from map to palette",
+                    added, added == 1 ? "" : "s");
+        }
+        else {
+            chrome_log(st_info, "All map colors are already in the palette");
+        }
+    }
+}
+
 static void panels_map_event_grid(struct panels_map *mp)
 {
     const struct map *m = session_map();
@@ -374,7 +494,6 @@ static void panels_map_free(void *state)
 static void panels_map_show(void *state)
 {
     struct panels_map *mp = state;
-    panels_map_set_save_preset_open(mp, false);
     panels_map_sync_state(mp, true);
 }
 
@@ -387,7 +506,6 @@ static void panels_map_hide(void *state)
         ui_widget_deactivate(&mp->ui.name.w);
     }
     session_coalesce_break();
-    panels_map_set_save_preset_open(mp, false);
     ui_scroll_to(&mp->ui.scroll, 0, 0);
 }
 
@@ -399,6 +517,11 @@ static void panels_map_sync(void *state, uint32_t)
 static void panels_map_event(void *state)
 {
     struct panels_map *mp = state;
+    (void) ui_section_event(&mp->ui.sec.grid);
+    (void) ui_section_event(&mp->ui.sec.display);
+    (void) ui_section_event(&mp->ui.sec.resize);
+    (void) ui_section_event(&mp->ui.sec.palette);
     panels_map_event_map_and_resize(mp);
     panels_map_event_grid(mp);
+    panels_map_event_palette(mp);
 }

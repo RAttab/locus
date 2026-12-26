@@ -8,9 +8,10 @@
 // constants & tool subtree prefixes
 // -----------------------------------------------------------------------------
 
-constexpr unit editor_tool_default_w = 250;
-constexpr unit editor_tool_min_w     = 200;
-constexpr unit editor_tool_max_w     = 420;
+constexpr unit editor_tool_default_w     = 250;
+constexpr unit editor_tool_min_w         = 200;
+constexpr unit editor_tool_max_w         = 420;
+constexpr unit editor_tool_layer_lbl_w   = 56;
 
 static const struct str editor_tool_prefixes[session_tool_len] = {
     [session_tool_select] = str_lit("select."),
@@ -31,6 +32,11 @@ struct editor_tool_panel
     struct
     {
         ui_node node;
+        struct ui_dropdown dd;
+    } layer;
+    struct
+    {
+        ui_node node;
         struct ui_scroll ui;
     } scroll;
     enum session_tool last_active;
@@ -41,6 +47,45 @@ struct editor_tool_panel
 // -----------------------------------------------------------------------------
 // helpers
 // -----------------------------------------------------------------------------
+
+static bool editor_tool_has_layer_bar(enum session_tool tool)
+{
+    return tool == session_tool_brush || tool == session_tool_path ||
+           tool == session_tool_wall  || tool == session_tool_portal ||
+           tool == session_tool_object || tool == session_tool_text;
+}
+
+static map_id editor_tool_panel_curve_entity(
+        enum session_tool active, const struct map *m)
+{
+    if (active != session_tool_path && active != session_tool_wall)
+        return map_id_nil;
+    map_id eid = editor_curve_edit_entity();
+    if (!m || !eid || map_entity_level_id(m, eid) != m->active_level)
+        return map_id_nil;
+    enum map_kind k = map_id_kind(eid);
+    if ((active == session_tool_path && k != map_kind_path) ||
+        (active == session_tool_wall && k != map_kind_wall))
+        return map_id_nil;
+    return eid;
+}
+
+static void editor_tool_panel_sync_layer(
+        struct editor_tool_panel *tl, enum session_tool active)
+{
+    bool show = editor_tool_has_layer_bar(active);
+    ui_node_visible(&tl->panel->layout, tl->layer.node, show);
+    if (!show) return;
+
+    const struct map *m = session_map();
+    const struct map_level *lvl = m ? map_active_level_c(m) : nullptr;
+    editor_populate_layer_dropdown(&tl->layer.dd, lvl, false, true);
+
+    map_id sel_lyr = lvl ? lvl->active_layer : map_id_nil;
+    map_id eid = editor_tool_panel_curve_entity(active, m);
+    if (eid != map_id_nil) sel_lyr = map_entity_layer_id(m, eid);
+    (void) ui_dropdown_select(&tl->layer.dd, sel_lyr);
+}
 
 static enum session_tool editor_tool_panel_sub(const struct editor_tool_panel *tl)
 {
@@ -178,6 +223,7 @@ static void editor_tool_panel_sync(void *state, uint32_t dirty)
     }
 
     if (active == session_tool_select) {
+        editor_tool_panel_sync_layer(tl, active);
         editor_tool_panel_sync_select(tl, dirty, tool_changed);
         return;
     }
@@ -187,6 +233,7 @@ static void editor_tool_panel_sync(void *state, uint32_t dirty)
         ui_scroll_to(&tl->scroll.ui, 0, 0);
     }
 
+    editor_tool_panel_sync_layer(tl, active);
     ui_node_visible(&tl->panel->layout, tl->ed->tool.nodes[session_tool_select], false);
     ui_node_visible(&tl->panel->layout, tl->scroll.node, active != session_tool_light);
     for (size_t i = session_tool_area; i < session_tool_len; ++i)
@@ -203,6 +250,22 @@ static void editor_tool_panel_event(void *state)
 {
     struct editor_tool_panel *tl = state;
     enum session_tool active = session_tool();
+
+    if (editor_tool_has_layer_bar(active) && ui_dropdown_event(&tl->layer.dd)) {
+        const struct map *m = session_map();
+        map_id lid = (map_id) ui_dropdown_selected(&tl->layer.dd);
+        if (m && lid) {
+            (void) session_set_active_layer(lid);
+            map_id eid = editor_tool_panel_curve_entity(active, m);
+            if (eid != map_id_nil &&
+                editor_entity_unlocked(m, eid) &&
+                editor_layer_unlocked_visible(m, lid, false))
+            {
+                (void) session_set_entities_layer(&eid, 1, lid);
+            }
+        }
+    }
+
     struct editor_tool_slot *slot = &tl->ed->tools[active];
     if (slot->ops && slot->ops->panel.event)
         slot->ops->panel.event(slot->state);
@@ -306,6 +369,8 @@ static void editor_tool_panel_init(struct chrome_view_state *state, struct edito
     struct editor_tool_panel *tl = mem_alloc_t(tl);
     tl->ed = ed;
     tl->panel = panel;
+    tl->layer.node = ui_node_nil;
+    tl->layer.dd = ui_dropdown(.id = "tool_layer", .tooltip = "Active target layer for new items");
     tl->scroll.node = ui_node_nil;
     tl->scroll.ui = ui_scroll_new(ui_scroll_vert);
     tl->last_active = active;
@@ -313,6 +378,16 @@ static void editor_tool_panel_init(struct chrome_view_state *state, struct edito
     ed->tool.panel = panel;
 
     ui_layout_build(panel) {
+        ui_col(.w = ui_grow(1), .gap = ui_gap_sm,
+               .hidden = !editor_tool_has_layer_bar(active),
+               .handle = &tl->layer.node)
+        {
+            ui_form(editor_tool_layer_lbl_w, .gap_y = ui_gap_xs) {
+                ui_field("Layer", &tl->layer.dd);
+            }
+            ui_rule();
+        }
+
         ui_sublayout(editor_tool_slot_layout(&ed->tools[session_tool_select]),
                 .w = ui_grow(1), .h = ui_grow(1),
                 .hidden = (active != session_tool_select),

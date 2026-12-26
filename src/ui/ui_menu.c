@@ -25,6 +25,7 @@ struct ui_menu_item
     enum ui_menu_item_kind kind;
     uint64_t id;
     struct strbuf text;
+    struct strbuf tooltip;
     struct ui_shortcut shortcut;
     enum icon_id icon;
     bool disabled, checked, radio, danger;
@@ -121,6 +122,7 @@ static uint32_t ui_menu_append_item(uint32_t pane_ix, enum ui_menu_item_kind kin
     it->kind = kind;
     it->id = 0;
     strbuf_clear(&it->text);
+    strbuf_clear(&it->tooltip);
     it->shortcut = ui_shortcut_nil();
     it->icon = icon_nil;
     it->disabled = it->checked = it->radio = it->danger = false;
@@ -434,6 +436,7 @@ static void ui_menu_reset_open(void)
     ui_menu.open.depth = 0;
     ui_menu.build.active = false;
     ui_menu.owner = (typeof(ui_menu.owner)) {0};
+    ui_tooltip_unset();
     ui_focus_restore(&ui_menu.prev_focus);
 }
 
@@ -460,8 +463,10 @@ void ui_menu_close(void)
     ui_menu_close_popup();
     ui_input_free(&ui_menu.search.in);
     strbuf_free(&ui_menu.search.prev);
-    for (size_t i = 0; i < ui_menu.items.cap; ++i)
+    for (size_t i = 0; i < ui_menu.items.cap; ++i) {
         strbuf_free(&ui_menu.items.v[i].text);
+        strbuf_free(&ui_menu.items.v[i].tooltip);
+    }
     arr_free(&ui_menu.items);
     arr_free(&ui_menu.panes);
     ui_menu = (typeof(ui_menu)) {0};
@@ -472,8 +477,10 @@ void ui_menu_begin_anchored(
 {
     assert(owner);
     ui_menu_close_popup();
-    for (size_t i = 0; i < ui_menu.items.len; ++i)
+    for (size_t i = 0; i < ui_menu.items.len; ++i) {
         strbuf_clear(&ui_menu.items.v[i].text);
+        strbuf_clear(&ui_menu.items.v[i].tooltip);
+    }
     arr_clear(&ui_menu.items);
     arr_clear(&ui_menu.panes);
 
@@ -514,6 +521,8 @@ void ui_menu_add(uint64_t id, struct ui_menu_item_opts opts)
     it->id = id;
     if (opts.text) strbuf_set_cstr(&it->text, opts.text);
     else if (opts.str.len) strbuf_set(&it->text, opts.str);
+    if (opts.tooltip) strbuf_set_cstr(&it->tooltip, opts.tooltip);
+    else if (opts.tooltip_str.len) strbuf_set(&it->tooltip, opts.tooltip_str);
     it->shortcut = opts.shortcut;
     it->icon = opts.icon;
     it->disabled = opts.disabled;
@@ -610,6 +619,7 @@ void ui_menu_open(void)
 
 void ui_menu_close_popup(void)
 {
+    ui_tooltip_unset();
     if (ui_overlay_has(&ui_menu))
         ui_overlay_pop(&ui_menu);
     ui_menu_reset_open();

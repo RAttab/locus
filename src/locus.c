@@ -25,10 +25,12 @@ void locus_chrome_init(struct chrome_opts opts)
     chrome_init(opts);
     panels_register();
     editor_register();
+    chrome_set_tile_renderer(editor_render_level_tile, nullptr);
     chrome_reset();
     engine_set_host((struct engine_host) {
         .event = locus_host_event,
         .render = locus_host_render,
+        .close_req = chrome_close_req,
     });
 }
 

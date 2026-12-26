@@ -117,6 +117,60 @@ static void panels_prefs_update_preset_summary(struct panels_prefs *pr)
     }
 }
 
+static void panels_prefs_sync_preset_export_dd(struct panels_prefs *pr)
+{
+    struct ui_dropdown *dd = &pr->ui.presets.exp_preset;
+    ui_dropdown_clear(dd);
+    ui_dropdown_add(dd, (struct ui_dropdown_item) {
+        .id = panels_prefs_export_auto_id, .text = "Auto",
+    });
+
+    const struct io_export_preset_cfg *ecfg = &pr->draft.export_presets;
+    for (size_t i = 0; i < ecfg->user.len; ++i) {
+        ui_dropdown_add(dd, (struct ui_dropdown_item) {
+            .id = panels_prefs_export_user_base + (uint64_t) i,
+            .str = strbuf_str(&ecfg->user.v[i].name),
+        });
+    }
+
+    size_t n_builtin = io_export_preset_count();
+    for (size_t i = 0; i < n_builtin; ++i) {
+        const struct io_export_preset *b = io_export_preset_at(i);
+        ui_dropdown_add(dd, (struct ui_dropdown_item) {
+            .id = panels_prefs_builtin_base + (uint64_t) b->id,
+            .str = b->label,
+        });
+    }
+
+    const struct map_preset_def *u = panels_prefs_selected_user(pr);
+    uint64_t sel_id = panels_prefs_export_auto_id;
+    if (u) {
+        ui_widget_enable(dd);
+        struct str ep = str_trim(strbuf_str(&u->export_preset));
+        if (ep.len) {
+            bool matched = false;
+            for (size_t i = 0; i < ecfg->user.len; ++i) {
+                if (str_eq_ci(strbuf_str(&ecfg->user.v[i].name), ep)) {
+                    sel_id = panels_prefs_export_user_base + (uint64_t) i;
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) {
+                const struct io_export_preset *b = io_export_preset_find_any(ep);
+                if (b) sel_id = panels_prefs_builtin_base + (uint64_t) b->id;
+            }
+        }
+    }
+    else {
+        ui_widget_disable(dd);
+        enum io_export_preset_id bid = (pr->form.mode == map_size_grid)
+            ? io_export_preset_vtt_webp : io_export_preset_print_match;
+        sel_id = panels_prefs_builtin_base + (uint64_t) bid;
+    }
+    (void) ui_dropdown_select(dd, sel_id);
+}
+
 static void panels_prefs_load_preset_fields(struct panels_prefs *pr)
 {
     const struct map_preset_def *u = panels_prefs_selected_user(pr);
@@ -138,6 +192,7 @@ static void panels_prefs_load_preset_fields(struct panels_prefs *pr)
         panels_grid_form_set_disabled(&pr->form, true);
     }
 
+    panels_prefs_sync_preset_export_dd(pr);
     panels_prefs_sync_preset_btns(pr);
     panels_prefs_update_preset_summary(pr);
 }
@@ -279,12 +334,34 @@ static void panels_prefs_event_preset_fields(struct panels_prefs *pr)
 
     struct map_preset_def cur = {0};
     if (panels_grid_form_read_preset(
-                &pr->form, (struct panels_grid_form_out) { .preset = &cur }) &&
-        !map_preset_def_eq(&cur, u))
+                &pr->form, (struct panels_grid_form_out) { .preset = &cur }))
     {
-        cur.name = u->name;
-        cur.builtin = false;
-        *u = cur;
+        cur.export_preset = u->export_preset;
+        if (!map_preset_def_eq(&cur, u)) {
+            cur.name = u->name;
+            cur.builtin = false;
+            *u = cur;
+        }
+    }
+
+    if (ui_dropdown_event(&pr->ui.presets.exp_preset)) {
+        pr->save_err = nullptr;
+        uint64_t esel = ui_dropdown_selected(&pr->ui.presets.exp_preset);
+        if (esel == panels_prefs_export_auto_id) {
+            strbuf_clear(&u->export_preset);
+        }
+        else if (esel >= panels_prefs_builtin_base) {
+            const struct io_export_preset *b = io_export_preset_get(
+                    (enum io_export_preset_id) (esel - panels_prefs_builtin_base));
+            if (b) strbuf_set(&u->export_preset, b->key);
+        }
+        else if (esel >= panels_prefs_export_user_base) {
+            size_t eix = (size_t) (esel - panels_prefs_export_user_base);
+            if (eix < pr->draft.export_presets.user.len) {
+                strbuf_set(&u->export_preset,
+                        str_trim(strbuf_str(&pr->draft.export_presets.user.v[eix].name)));
+            }
+        }
     }
 
     if (list_dirty) panels_prefs_rebuild_preset_list(pr, true);
@@ -402,11 +479,15 @@ static void panels_prefs_build_presets_tab(struct panels_prefs *pr, struct ui_pa
         }
         ui_row(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_md) {
             ui_item(&pr->ui.presets.list, .w = ui_px(panels_prefs_list_w), .h = ui_grow(1));
-            ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm) {
+            ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm,
+                   .scroll = &pr->ui.presets.scroll) {
                 ui_form(panels_prefs_lbl_w) {
                     ui_field("Preset Name", &pr->ui.presets.name);
                 }
                 panels_grid_form_build(&pr->form, &panel->layout, panels_prefs_lbl_w);
+                ui_form(panels_prefs_lbl_w) {
+                    ui_field("Default Export", &pr->ui.presets.exp_preset);
+                }
                 ui_spacer();
                 ui_item(&pr->ui.presets.summary, .w = ui_grow(1));
             }

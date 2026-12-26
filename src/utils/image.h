@@ -11,6 +11,7 @@
 // -----------------------------------------------------------------------------
 
 constexpr uint32_t image_dim_max = 32768;
+constexpr uint32_t image_webp_dim_max = 16383; // WebP VP8/VP8L 14-bit dimension limit
 constexpr size_t image_bytes_max = (size_t) 1 << 30; // 1 GiB decoded pixel cap
 
 enum image_format : uint8_t
@@ -20,6 +21,11 @@ enum image_format : uint8_t
     image_format_webp,
     image_format_jpeg,
 };
+
+[[nodiscard]] static inline uint32_t image_format_dim_max(enum image_format fmt)
+{
+    return (fmt == image_format_webp) ? image_webp_dim_max : image_dim_max;
+}
 
 struct image
 {

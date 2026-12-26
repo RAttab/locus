@@ -138,6 +138,7 @@ struct str map_grid_line_str(enum map_grid_line);
 enum map_grid_line map_grid_line_parse(struct str);
 struct str map_unit_str(enum map_unit);
 enum map_unit map_unit_parse(struct str);
+double map_unit_convert(double val, enum map_unit from, enum map_unit to);
 
 // Axial <-> offset conversions (odd-r for pointy hex, odd-q for flat hex,
 // identity for square). Handles negative overhanging coords accurately.

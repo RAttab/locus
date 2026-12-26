@@ -13,6 +13,7 @@
 #include "map/grid.h"
 #include "map/curve.h"
 #include "map/light.h"
+#include "map/palette.h"
 #include "map/preset.h"
 #include "map/path.h"
 #include "map/wall.h"
@@ -24,4 +25,3 @@
 #include "map/history.h"
 #include "map/map.h"
 #include "map/bundle.h"
-#include "map/prefab.h"

@@ -30,6 +30,10 @@ static void panels_prefs_sync_tabs(struct panels_prefs *pr)
     ui_node_visible(tree, pr->node.presets, tab == chrome_prefs_tab_presets);
     ui_node_visible(tree, pr->node.layers, tab == chrome_prefs_tab_layers);
     ui_node_visible(tree, pr->node.lights, tab == chrome_prefs_tab_light_presets);
+    ui_node_visible(tree, pr->node.exp, tab == chrome_prefs_tab_export);
+    ui_node_visible(tree, pr->node.pal, tab == chrome_prefs_tab_palettes);
+    if (tab == chrome_prefs_tab_presets)
+        panels_prefs_sync_preset_export_dd(pr);
 }
 
 static void panels_prefs_validate(struct panels_prefs *pr)
@@ -37,6 +41,8 @@ static void panels_prefs_validate(struct panels_prefs *pr)
     const char *err = panels_prefs_validate_presets(pr);
     if (!err) err = panels_prefs_validate_layers(pr);
     if (!err) err = panels_prefs_validate_lights(pr);
+    if (!err) err = panels_prefs_validate_export(pr);
+    if (!err) err = panels_prefs_validate_palettes(pr);
 
     pr->valid = (err == nullptr);
     const char *shown = err ? err : pr->save_err;
@@ -59,6 +65,7 @@ static void panels_prefs_event_general(struct panels_prefs *pr)
         pr->save_err = nullptr;
         panels_prefs_sync_units_ui(pr);
         panels_prefs_on_units_changed(pr);
+        panels_print_form_set_units(&pr->exp.form, pr->draft.presets.units);
     }
 
     bool ls_changed = false;
@@ -83,6 +90,14 @@ static void panels_prefs_event_general(struct panels_prefs *pr)
         pr->save_err = nullptr;
         pr->draft.prefs.gpu_cache_mb = ui_slider_u32(&pr->ui.general.gpu_cache);
     }
+    if (ui_checkbox_event(&pr->ui.general.backup)) {
+        pr->save_err = nullptr;
+        pr->draft.prefs.backup_on_save = ui_checkbox_checked(&pr->ui.general.backup);
+    }
+    if (ui_checkbox_event(&pr->ui.general.nonprint_outline)) {
+        pr->save_err = nullptr;
+        pr->draft.prefs.nonprint_outline = ui_checkbox_checked(&pr->ui.general.nonprint_outline);
+    }
 }
 
 static void panels_prefs_apply(struct panels_prefs *pr)
@@ -94,6 +109,8 @@ static void panels_prefs_apply(struct panels_prefs *pr)
     for (size_t i = 0; i < pr->draft.presets.user.len; ++i) {
         struct str trimmed = str_trim(strbuf_str(&pr->draft.presets.user.v[i].name));
         strbuf_set(&pr->draft.presets.user.v[i].name, trimmed);
+        struct str ep = str_trim(strbuf_str(&pr->draft.presets.user.v[i].export_preset));
+        strbuf_set(&pr->draft.presets.user.v[i].export_preset, ep);
     }
     panels_prefs_sync_default_name(pr);
 
@@ -103,9 +120,26 @@ static void panels_prefs_apply(struct panels_prefs *pr)
     }
     panels_prefs_sync_light_default_name(pr);
 
-    if (!session_apply_prefs(
-            &pr->draft.presets, &pr->draft.layers,
-            &pr->draft.prefs, &pr->draft.light_presets))
+    for (size_t i = 0; i < pr->draft.export_presets.user.len; ++i) {
+        struct str trimmed = str_trim(strbuf_str(&pr->draft.export_presets.user.v[i].name));
+        strbuf_set(&pr->draft.export_presets.user.v[i].name, trimmed);
+    }
+    panels_prefs_sync_exp_default_name(pr);
+
+    for (size_t i = 0; i < pr->draft.palettes.user.len; ++i) {
+        struct str trimmed = str_trim(strbuf_str(&pr->draft.palettes.user.v[i].name));
+        strbuf_set(&pr->draft.palettes.user.v[i].name, trimmed);
+    }
+    panels_prefs_sync_pal_default_name(pr);
+
+    if (!session_apply_prefs((struct session_prefs_update) {
+            .presets = &pr->draft.presets,
+            .default_layers = &pr->draft.layers,
+            .prefs = &pr->draft.prefs,
+            .light_presets = &pr->draft.light_presets,
+            .export_presets = &pr->draft.export_presets,
+            .palettes = &pr->draft.palettes,
+        }))
     {
         pr->save_err = "Failed to save preferences";
         panels_prefs_validate(pr);
@@ -133,6 +167,8 @@ static void panels_prefs_modal_event(struct ui_modal *m)
     else if (cur_tab == chrome_prefs_tab_presets)       panels_prefs_event_presets(pr);
     else if (cur_tab == chrome_prefs_tab_layers)        panels_prefs_event_layers(pr);
     else if (cur_tab == chrome_prefs_tab_light_presets) panels_prefs_event_lights(pr);
+    else if (cur_tab == chrome_prefs_tab_export)        panels_prefs_event_export(pr);
+    else if (cur_tab == chrome_prefs_tab_palettes)      panels_prefs_event_palettes(pr);
 
     panels_prefs_validate(pr);
 }
@@ -160,25 +196,39 @@ static void panels_prefs_build_layout(struct panels_prefs *pr)
                     ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
                         ui_item(&pr->ui.general.units.imp, .w = ui_grow(1));
                         ui_item(&pr->ui.general.units.met, .w = ui_grow(1));
+                        ui_help("Display units for print paper sizes, margins, and cell scale (in vs mm). Drawing tools work in grid cells and resolution stays in PPI.");
                     }
-                    ui_text("Highlight Tint", .variant = ui_label_small);
-                    ui_item(&pr->ui.general.hi_tint, .w = ui_grow(1));
-                    ui_text("Texture Cache", .variant = ui_label_small);
-                    ui_item(&pr->ui.general.gpu_cache, .w = ui_grow(1));
+                    ui_field("Highlight Tint", &pr->ui.general.hi_tint,
+                            .help = "Wash color applied to selected items or the active layer when Highlight Selection / Active Layer (Shift+H) is enabled.");
+                    ui_field("Texture Cache", &pr->ui.general.gpu_cache,
+                            .help = "GPU VRAM budget (in MiB) for full-resolution canvas textures. Raise this on large maps with many assets if textures reload while panning.");
                     ui_text("Lightmap Scale", .variant = ui_label_small);
                     ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
                         ui_item(&pr->ui.general.light_scale.full, .w = ui_grow(1));
                         ui_item(&pr->ui.general.light_scale.half, .w = ui_grow(1));
+                        ui_help("Resolution of the live viewport lighting pass (1.0x crisp shadows, 0.5x faster on large screens). Image and print exports always render at full 1.0x.");
+                    }
+                    ui_text("Map Backups", .variant = ui_label_small);
+                    ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
+                        ui_item(&pr->ui.general.backup);
+                        ui_spacer();
+                        ui_help("Keep a .bak copy of the previous file before overwriting .locus maps or .dungeondraft_map exports.");
+                    }
+                    ui_text("Non-Print Frame", .variant = ui_label_small);
+                    ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
+                        ui_item(&pr->ui.general.nonprint_outline);
+                        ui_spacer();
+                        ui_help("Draw a dashed outline around text on non-printable layers (such as GM Notes) on the canvas.");
                     }
                 }
-                ui_text("Print sizes use in/mm; drawing tools use grid cells; resolution stays in PPI.",
-                        .variant = ui_label_muted);
                 ui_spacer();
             }
 
             panels_prefs_build_presets_tab(pr, panel);
             panels_prefs_build_layers_tab(pr);
             panels_prefs_build_lights_tab(pr);
+            panels_prefs_build_export_tab(pr, panel);
+            panels_prefs_build_palettes_tab(pr);
 
             ui_rule();
             ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
@@ -197,6 +247,8 @@ static void panels_prefs_free(void *state)
     ui_modal_free(&pr->modal);
     map_preset_cfg_free(&pr->draft.presets);
     map_light_preset_cfg_free(&pr->draft.light_presets);
+    io_export_preset_cfg_free(&pr->draft.export_presets);
+    map_palette_cfg_free(&pr->draft.palettes);
     map_layer_def_arr_free(&pr->draft.layers);
     mem_free(pr);
 }
@@ -208,7 +260,12 @@ static void panels_prefs_show_arg(void *state, uint64_t tab_id)
 
     map_preset_cfg_copy(&pr->draft.presets, session_presets());
     panels_prefs_sync_units_ui(pr);
+
+    io_export_preset_cfg_copy(&pr->draft.export_presets, session_export_presets());
+    panels_prefs_open_export(pr);
+
     panels_prefs_open_presets(pr);
+    ui_scroll_to(&pr->ui.presets.scroll, 0, 0);
 
     map_layer_def_arr_copy(&pr->draft.layers, session_default_layers());
     panels_prefs_open_layers(pr);
@@ -216,13 +273,18 @@ static void panels_prefs_show_arg(void *state, uint64_t tab_id)
     map_light_preset_cfg_copy(&pr->draft.light_presets, session_light_presets());
     panels_prefs_open_lights(pr);
 
+    map_palette_cfg_copy(&pr->draft.palettes, session_palettes());
+    panels_prefs_open_palettes(pr);
+
     pr->draft.prefs = *session_prefs();
     pr->draft.prefs.light_scale = map_prefs_snap_light_scale((double) pr->draft.prefs.light_scale);
     ui_color_set(&pr->ui.general.hi_tint, pr->draft.prefs.highlight_tint);
     ui_slider_set(&pr->ui.general.gpu_cache, (double) pr->draft.prefs.gpu_cache_mb);
+    ui_checkbox_set_checked(&pr->ui.general.backup, pr->draft.prefs.backup_on_save);
+    ui_checkbox_set_checked(&pr->ui.general.nonprint_outline, pr->draft.prefs.nonprint_outline);
     panels_prefs_sync_light_scale_ui(pr);
 
-    if (tab_id < chrome_prefs_tab_general || tab_id > chrome_prefs_tab_light_presets)
+    if (tab_id < chrome_prefs_tab_general || tab_id > chrome_prefs_tab_palettes)
         tab_id = chrome_prefs_tab_general;
     ui_tabs_select(&pr->ui.tabs, tab_id);
     panels_prefs_sync_tabs(pr);
@@ -240,6 +302,10 @@ static struct rect panels_prefs_elem(void *state, struct str elem)
         return ui_tabs_tab_rect(&pr->ui.tabs, chrome_prefs_tab_layers);
     if (str_eq(elem, str_lit("prefs_tab_lights")))
         return ui_tabs_tab_rect(&pr->ui.tabs, chrome_prefs_tab_light_presets);
+    if (str_eq(elem, str_lit("prefs_tab_export")))
+        return ui_tabs_tab_rect(&pr->ui.tabs, chrome_prefs_tab_export);
+    if (str_eq(elem, str_lit("prefs_tab_palettes")))
+        return ui_tabs_tab_rect(&pr->ui.tabs, chrome_prefs_tab_palettes);
     return rect_nil();
 }
 
@@ -251,10 +317,12 @@ static void panels_prefs_elem_list(void *state, ui_id_arr *out)
         const char *id;
         enum chrome_prefs_tab tab;
     } tabs[] = {
-        { "prefs_tab_general", chrome_prefs_tab_general       },
-        { "prefs_tab_presets", chrome_prefs_tab_presets       },
-        { "prefs_tab_layers",  chrome_prefs_tab_layers        },
-        { "prefs_tab_lights",  chrome_prefs_tab_light_presets },
+        { "prefs_tab_general",  chrome_prefs_tab_general       },
+        { "prefs_tab_presets",  chrome_prefs_tab_presets       },
+        { "prefs_tab_layers",   chrome_prefs_tab_layers        },
+        { "prefs_tab_lights",   chrome_prefs_tab_light_presets },
+        { "prefs_tab_export",   chrome_prefs_tab_export        },
+        { "prefs_tab_palettes", chrome_prefs_tab_palettes      },
     };
     for (size_t i = 0; i < array_len(tabs); ++i) {
         struct rect r = ui_tabs_tab_rect(&pr->ui.tabs, tabs[i].tab);
@@ -268,11 +336,15 @@ static void panels_prefs_init(struct chrome_view_state *state)
     *pr = (struct panels_prefs) {
         .sel_preset = { .builtin_id = map_preset_default_id },
         .light = { .sel = { .builtin_id = map_light_preset_default_id } },
+        .exp = { .sel = { .builtin_id = io_export_preset_default_id } },
+        .pal = { .sel = { .builtin_id = map_palette_preset_default_id } },
         .node = {
             .general = ui_node_nil,
             .presets = ui_node_nil,
             .layers = ui_node_nil,
             .lights = ui_node_nil,
+            .exp = ui_node_nil,
+            .pal = ui_node_nil,
         },
         .modal = ui_modal(
                 .title = "Preferences & Presets", .id = "prefs",
@@ -296,15 +368,23 @@ static void panels_prefs_init(struct chrome_view_state *state)
                         .min = (double) map_prefs_gpu_cache_min_mb,
                         .max = (double) map_prefs_gpu_cache_max_mb,
                         .step = 64.0, .precision = 0, .unit = " MiB", .id = "gpu_cache"),
+                .backup = ui_checkbox(
+                        .text = "Create .bak files before overwriting maps",
+                        .checked = true, .id = "backup_on_save"),
+                .nonprint_outline = ui_checkbox(
+                        .text = "Show dashed outline on non-printable text",
+                        .checked = true, .id = "nonprint_outline"),
             },
             .presets = {
-                .add     = ui_button(.text = "New", .icon = icon_plus, .id = "preset_add", .tooltip = "Create new user preset"),
-                .dup     = ui_button(.text = "Duplicate", .icon = icon_copy, .id = "preset_dup", .tooltip = "Duplicate selected preset"),
-                .del     = ui_button(.text = "Delete", .icon = icon_trash, .id = "preset_del", .tooltip = "Delete selected user preset"),
-                .def     = ui_button(.text = "Set Default", .icon = icon_star, .id = "preset_default", .tooltip = "Use selected preset as New Map default"),
-                .list    = ui_list(.id = "presets_list"),
-                .name    = ui_input(.max_len = map_name_max, .id = "preset_name"),
-                .summary = ui_label(.str = ui_str_buf_new(96), .variant = ui_label_mono_sm, .id = "preset_summary"),
+                .add        = ui_button(.text = "New", .icon = icon_plus, .id = "preset_add", .tooltip = "Create new user preset"),
+                .dup        = ui_button(.text = "Duplicate", .icon = icon_copy, .id = "preset_dup", .tooltip = "Duplicate selected preset"),
+                .del        = ui_button(.text = "Delete", .icon = icon_trash, .id = "preset_del", .tooltip = "Delete selected user preset"),
+                .def        = ui_button(.text = "Set Default", .icon = icon_star, .id = "preset_default", .tooltip = "Use selected preset as New Map default"),
+                .list       = ui_list(.id = "presets_list"),
+                .scroll     = ui_scroll_new(ui_scroll_vert),
+                .name       = ui_input(.max_len = map_name_max, .id = "preset_name"),
+                .exp_preset = ui_dropdown(.id = "preset_export"),
+                .summary    = ui_label(.str = ui_str_buf_new(96), .variant = ui_label_mono_sm, .id = "preset_summary"),
             },
             .layers = {
                 .add   = ui_button(.text = "Add", .icon = icon_plus, .id = "layer_add", .tooltip = "Add default layer"),
@@ -374,6 +454,32 @@ static void panels_prefs_init(struct chrome_view_state *state)
                     },
                 },
             },
+            .exp = {
+                .add    = ui_button(.text = "New", .icon = icon_plus, .id = "exp_add", .tooltip = "Create new user export preset"),
+                .dup    = ui_button(.text = "Duplicate", .icon = icon_copy, .id = "exp_dup", .tooltip = "Duplicate selected export preset"),
+                .del    = ui_button(.text = "Delete", .icon = icon_trash, .id = "exp_del", .tooltip = "Delete selected user export preset"),
+                .def    = ui_button(.text = "Set Default", .icon = icon_star, .id = "exp_default", .tooltip = "Use selected preset as Export default"),
+                .list   = ui_list(.id = "exp_list"),
+                .scroll = ui_scroll_new(ui_scroll_vert),
+                .name   = ui_input(.max_len = map_name_max, .id = "name"),
+            },
+            .pal = {
+                .add       = ui_button(.text = "New", .icon = icon_plus, .id = "pal_add", .tooltip = "Create new user color palette"),
+                .dup       = ui_button(.text = "Duplicate", .icon = icon_copy, .id = "pal_dup", .tooltip = "Duplicate selected palette"),
+                .del       = ui_button(.text = "Delete", .icon = icon_trash, .id = "pal_del", .tooltip = "Delete selected user palette"),
+                .def       = ui_button(.text = "Set Default", .icon = icon_star, .id = "pal_default", .tooltip = "Use selected palette for new maps"),
+                .list      = ui_list(.id = "pal_list"),
+                .name      = ui_input(.max_len = map_name_max, .id = "name"),
+                .count     = ui_label(.str = ui_str_buf_new(32), .variant = ui_label_mono_sm, .id = "count"),
+                .grid      = panels_palette_grid_new(24, "grid"),
+                .color     = ui_color(.value = rgba_white(), .alpha = true, .show_hex = true, .palette = ui_color_palette_none, .id = "color"),
+                .col = {
+                    .add   = ui_button(.text = "Add Swatch", .icon = icon_plus, .id = "col_add", .tooltip = "Add selected color to palette"),
+                    .del   = ui_button(.text = "Remove", .icon = icon_trash, .id = "col_del", .tooltip = "Remove selected swatch"),
+                    .left  = ui_button(.icon = icon_chevron_left, .id = "col_left", .tooltip = "Move swatch left"),
+                    .right = ui_button(.icon = icon_chevron_right, .id = "col_right", .tooltip = "Move swatch right"),
+                },
+            },
             .error  = ui_label(.str = ui_str_buf_new(64), .variant = ui_label_error, .id = "error"),
             .cancel = ui_button(.text = "Cancel", .id = "cancel"),
             .apply  = ui_button(.text = "Apply", .variant = ui_btn_primary, .id = "apply"),
@@ -385,11 +491,14 @@ static void panels_prefs_init(struct chrome_view_state *state)
         .live_edit = false,
         .unit_w = 88,
     });
+    panels_print_form_init(&pr->exp.form, session_unit_system());
 
     strbuf_set_cstr(ui_tabs_add(&pr->ui.tabs, chrome_prefs_tab_general), "General");
     strbuf_set_cstr(ui_tabs_add(&pr->ui.tabs, chrome_prefs_tab_presets), "Map Presets");
     strbuf_set_cstr(ui_tabs_add(&pr->ui.tabs, chrome_prefs_tab_layers), "Default Layers");
     strbuf_set_cstr(ui_tabs_add(&pr->ui.tabs, chrome_prefs_tab_light_presets), "Lighting Presets");
+    strbuf_set_cstr(ui_tabs_add(&pr->ui.tabs, chrome_prefs_tab_export), "Export Presets");
+    strbuf_set_cstr(ui_tabs_add(&pr->ui.tabs, chrome_prefs_tab_palettes), "Color Palettes");
     ui_tabs_select(&pr->ui.tabs, chrome_prefs_tab_general);
 
     panels_prefs_build_layout(pr);

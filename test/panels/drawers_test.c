@@ -17,6 +17,17 @@ static void drawers_click_pos(struct pos p)
     engine_step();
 }
 
+static void drawers_drag_pos(struct pos a, struct pos b)
+{
+    ev_inject_mouse(a, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(b, true);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+}
+
 static void drawers_type_str(const char *s)
 {
     for (const unsigned char *p = (const unsigned char *) s; *p; ++p)
@@ -87,6 +98,28 @@ static void t_drawers_map_grid_and_resize(void)
     panels_test_press_key(ev_key_return, ev_mods_nil);
     expect_str_eq(strbuf_cstr(&m->name), "Sunken Crypt");
 
+    // Toggle Embed assets (portable) checkbox and verify sync with session_is_portable().
+    struct ui_checkbox *chk_port = (struct ui_checkbox *) ui_layout_find_id(
+            &mp->layout, str_lit("map_portable"));
+    require_not_null(chk_port);
+    expect(!session_is_portable());
+    expect(!ui_checkbox_checked(chk_port));
+    panels_test_click_elem(test_loc_here(), chrome_view_map, "map_portable");
+    expect(session_is_portable());
+    expect(ui_checkbox_checked(chk_port));
+    session_set_portable(false);
+    engine_step();
+    expect(!ui_checkbox_checked(chk_port));
+
+    // Grid & Scale sits above Expand / Crop; Expand / Crop starts collapsed until toggled.
+    struct rect sec_grid_r = chrome_elem_rect(chrome_view_map, str_lit("map_sec_grid"));
+    struct rect sec_resize_r = chrome_elem_rect(chrome_view_map, str_lit("map_sec_resize"));
+    require(!rect_is_nil(sec_grid_r) && !rect_is_nil(sec_resize_r));
+    expect_lt(sec_grid_r.y, sec_resize_r.y);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_map, str_lit("map_d_left"))));
+    panels_test_click_elem(test_loc_here(), chrome_view_map, "map_sec_resize");
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_map, str_lit("map_d_left"))));
+
     // Invalid crop disables Apply and sets error preview; Reset restores deltas to 0.
     uint32_t w0 = m->grid.w, h0 = m->grid.h;
     drawers_replace_input(chrome_view_map, "map_d_left", "-100");
@@ -116,7 +149,7 @@ static void t_drawers_map_grid_and_resize(void)
     struct ui_label *lbl_sum = (struct ui_label *) ui_layout_find_id(&mp->layout, str_lit("map_summary"));
     require_not_null(lbl_sum);
     char exp_sum[32] = {0};
-    snprintf(exp_sum, sizeof(exp_sum), "W %u\xc3\x97H %u", w0 + 5U, h0 + 5U);
+    snprintf(exp_sum, sizeof(exp_sum), "%u\xc3\x97%u cells", w0 + 5U, h0 + 5U);
     expect_not_null(strstr(ui_str_str(&lbl_sum->str).str, exp_sum));
     panels_test_check_state(test_loc_here());
 
@@ -146,14 +179,9 @@ static void t_drawers_map_grid_and_resize(void)
     panels_test_click_elem(test_loc_here(), chrome_view_map, "map_ppi_150");
     expect_eq(m->grid.ppi, 150U);
 
-    // Save as Preset from Map & Grid panel.
-    panels_test_click_elem(test_loc_here(), chrome_view_map, "map_save_preset");
-    drawers_replace_input(chrome_view_map, "map_preset_name", "Crypt Preset");
-    panels_test_click_elem(test_loc_here(), chrome_view_map, "map_preset_save");
-    expect_not_null(map_preset_cfg_find_user_c(session_presets(), str_lit("Crypt Preset")));
-
     drawers_pick_dropdown(test_loc_here(), chrome_view_map, "map_unit", 1); // m
     expect_eq(m->grid.unit, map_unit_m);
+    expect_near(m->grid.cell.scale, 1.524, 1e-6);
 
     drawers_replace_input(chrome_view_map, "map_cell_scale", "2.5");
     panels_test_press_key(ev_key_return, ev_mods_nil);
@@ -238,6 +266,38 @@ static void t_drawers_scene_levels_and_layers(void)
     expect_eq(m->levels.v[0].id, lvl2_id);
     panels_test_click_elem(test_loc_here(), chrome_view_scene, "scene_lvl_up");
     expect_eq(m->levels.v[1].id, lvl2_id);
+
+    // Drag-and-drop reorders levels directly in scene_levels (both down and up).
+    {
+        struct ui_list *lvl_list = (struct ui_list *) ui_layout_find_id(
+                &sp->layout, str_lit("scene_levels"));
+        struct rect lr = chrome_elem_rect(chrome_view_scene, str_lit("scene_levels"));
+        require_not_null(lvl_list);
+        require(lr.w > 0 && lr.h > 0 && lvl_list->entries.len == 2U);
+        map_id lvl1_id = m->levels.v[0].id;
+        unit dx = lr.x + lr.w / 2;
+        unit y0 = lr.y + lvl_list->s->pad.h - lvl_list->scroll.y.off;
+
+        // Drag row 0 (lvl2, doc_ix 1) below row 1 (lvl1, doc_ix 0).
+        drawers_drag_pos(
+                make_pos(dx, y0 + lvl_list->row_h / 2),
+                make_pos(dx, y0 + 2 * lvl_list->row_h - 2));
+        expect_eq(m->levels.v[0].id, lvl2_id);
+        expect_eq(m->levels.v[1].id, lvl1_id);
+
+        // Drag row 1 (lvl2, doc_ix 0) back above row 0 (lvl1, doc_ix 1).
+        drawers_drag_pos(
+                make_pos(dx, y0 + lvl_list->row_h + lvl_list->row_h / 2),
+                make_pos(dx, y0 + 2));
+        expect_eq(m->levels.v[0].id, lvl1_id);
+        expect_eq(m->levels.v[1].id, lvl2_id);
+
+        // Undo reverts level drag reorder cleanly.
+        session_undo();
+        expect_eq(m->levels.v[0].id, lvl2_id);
+        session_undo();
+        expect_eq(m->levels.v[1].id, lvl2_id);
+    }
 
     // Pick Floor opens Assets in "level_bg" context and shows scale/tint on pick.
     panels_test_click_elem(test_loc_here(), chrome_view_scene, "scene_lvl_bg_pick");
@@ -365,6 +425,38 @@ static void t_drawers_scene_levels_and_layers(void)
     expect_eq(lvl->active_layer, added_lyr);
     expect_eq(map_layer_c(m, other_lyr, nullptr)->visible, other_vis0);
     expect_eq(tree->nodes.v[target_row].icon.left.id, other_vis0 ? icon_eye : icon_eye_off);
+
+    // Drag-and-drop reorders layers directly in the scene tree (both up and down).
+    {
+        size_t ln = lvl->layers.len;
+        map_id top_id = (map_id) tree->nodes.v[0].user;
+        map_id mid_id = (map_id) tree->nodes.v[1].user;
+        map_id bot_id = (map_id) tree->nodes.v[2].user;
+        unit drag_x = tree_r.x + tree_r.w / 2;
+        unit row0_y = tree_r.y + tree->s->pad.h - tree->scroll.y.off;
+
+        // Drag row 2 above row 0 (top quarter -> ui_tree_drop_before).
+        drawers_drag_pos(
+                make_pos(drag_x, row0_y + 2 * tree->row_h + tree->row_h / 2),
+                make_pos(drag_x, row0_y + 2));
+        expect_eq(lvl->layers.v[ln - 1U].id, bot_id);
+        expect_eq(lvl->layers.v[ln - 2U].id, top_id);
+        expect_eq(lvl->layers.v[ln - 3U].id, mid_id);
+
+        // Drag row 0 back below row 2 (bottom quarter -> ui_tree_drop_after).
+        drawers_drag_pos(
+                make_pos(drag_x, row0_y + tree->row_h / 2),
+                make_pos(drag_x, row0_y + 3 * tree->row_h - 2));
+        expect_eq(lvl->layers.v[ln - 1U].id, top_id);
+        expect_eq(lvl->layers.v[ln - 2U].id, mid_id);
+        expect_eq(lvl->layers.v[ln - 3U].id, bot_id);
+
+        // Undo reverts drag reorder cleanly.
+        session_undo();
+        expect_eq(lvl->layers.v[ln - 1U].id, bot_id);
+        session_undo();
+        expect_eq(lvl->layers.v[ln - 1U].id, top_id);
+    }
 
     panels_test_click_elem(test_loc_here(), chrome_view_scene, "scene_lyr_del");
     expect_eq(lvl->layers.len, lyr_n0);
@@ -730,6 +822,7 @@ static void t_drawers_map_regressions(void)
     expect_str_eq(strbuf_cstr(&in_ppi->buf), "300");
 
     // 4. "+-5" double sign rejected; resize distinguishes > 32768 px vs < 1 px.
+    panels_test_click_elem(test_loc_here(), chrome_view_map, "map_sec_resize");
     drawers_replace_input(chrome_view_map, "map_d_left", "+-5");
     expect(btn_apply->w.disabled);
     expect_eq(lbl_prev->s, &ui_st.label.error);
@@ -767,6 +860,7 @@ static void t_drawers_map_regressions(void)
 static void t_drawers_scene_regressions(void)
 {
     panels_test_begin();
+    hist_mark_saved(session_hist());
     engine_step();
 
     panels_test_press_key('y', ev_mods_nil);
@@ -1063,6 +1157,7 @@ static void t_drawers_history_deep_and_menu(void)
 static void t_drawers_scene_new_map_stale_rename(void)
 {
     panels_test_begin();
+    hist_mark_saved(session_hist());
     engine_step();
 
     panels_test_press_key('y', ev_mods_nil);
@@ -1491,6 +1586,71 @@ static void t_drawers_tab_cycle_smoke(void)
 }
 
 
+static void t_drawers_scene_missing_assets_banner(void)
+{
+    panels_test_begin();
+    engine_step();
+
+    panels_test_press_key('y', ev_mods_nil);
+    engine_step();
+    expect_eq(chrome_slot(chrome_slot_left), chrome_view_scene);
+
+    // Hidden when no missing assets exist.
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_scene, str_lit("scene_missing_sec"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_scene, str_lit("scene_missing_list"))));
+
+    // Add entities with missing assets.
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    struct map_object obj = map_object_default();
+    obj.pos = make_pt(4.0, 4.0);
+    map_asset_ref_set(&obj.asset, str_lit("fs:lost/missing_chair.png"), 64, 64);
+    map_id obj_id = session_add_object(lvl->active_layer, &obj);
+    map_object_free(&obj);
+    require(expect_ne(obj_id, map_id_nil));
+
+    struct map_path p = map_path_default();
+    arr_push(&p.curve.pts, ((struct map_curve_pt) { .pos = make_pt(1.0, 1.0) }));
+    arr_push(&p.curve.pts, ((struct map_curve_pt) { .pos = make_pt(3.0, 1.0) }));
+    arr_resize(&p.curve.segs, 2);
+    map_asset_ref_set(&p.style.asset, str_lit("fs:lost/missing_road.png"), 128, 64);
+    map_id path_id = session_add_path(lvl->active_layer, &p);
+    map_path_free(&p);
+    require(expect_ne(path_id, map_id_nil));
+
+    engine_step();
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_scene, str_lit("scene_missing_sec"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_scene, str_lit("scene_missing_summary"))));
+    struct rect list_r = chrome_elem_rect(chrome_view_scene, str_lit("scene_missing_list"));
+    expect(!rect_is_nil(list_r));
+
+    // Switch to another tool, then click row 0 ("missing_chair.png") -> selects obj_id + Select tool.
+    chrome_workspace_set_tool(session_tool_object, false);
+    engine_step();
+    drawers_click_pos(make_pos(list_r.x + 24, list_r.y + ui_pad_well.h + ui_row_h / 2));
+    expect_eq(session_tool(), session_tool_select);
+    require(expect_eq(session_select_count(), 1U));
+    expect_eq(session_select_ids()[0], obj_id);
+
+    // Collapsing section hides list; expanding reveals it again.
+    panels_test_click_elem(test_loc_here(), chrome_view_scene, "scene_missing_sec");
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_scene, str_lit("scene_missing_list"))));
+    panels_test_click_elem(test_loc_here(), chrome_view_scene, "scene_missing_sec");
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_scene, str_lit("scene_missing_list"))));
+
+    // Deleting missing entities automatically hides the banner.
+    const map_id del_ids[2] = { obj_id, path_id };
+    expect(session_del_entities(del_ids, 2));
+    engine_step();
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_scene, str_lit("scene_missing_sec"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_scene, str_lit("scene_missing_list"))));
+
+    panels_test_end();
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -1499,6 +1659,7 @@ static const struct test_case drawers_tests[] = {
     test_case(drawers_map_grid_and_resize),
     test_case(drawers_scene_levels_and_layers),
     test_case(drawers_scene_floor_audition),
+    test_case(drawers_scene_missing_assets_banner),
     test_case(drawers_history_branching_and_bookmarks),
     test_case(drawers_headless_render_smoke),
     test_case(drawers_map_regressions),

@@ -98,7 +98,23 @@ struct editor
     {
         struct render_target *dst;
         struct render_target *scratch;
+        struct editor_light_rt light;
         struct dim vp;
+        uint64_t render_count;
+        struct
+        {
+            const struct map *m;
+            map_id lvl_id;
+            struct rect area;
+            struct render_proj cam_world;
+            struct engine_scale eng_scale;
+            uint64_t tex_gen;
+            float light_scale;
+            bool lighting;
+            bool grid;
+            bool had_pending;
+            bool valid;
+        } cache;
     } blur;
 
     struct editor_light_rt light;
