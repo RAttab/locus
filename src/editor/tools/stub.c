@@ -8,12 +8,7 @@
 // stub metadata & per-tool UI state
 // -----------------------------------------------------------------------------
 
-static const char *const editor_stub_descs[session_tool_len] = {
-    [session_tool_brush] =
-        "Terrain texture painting and\n"
-        "blending arrive in the\n"
-        "Brush milestone.",
-};
+static const char *const editor_stub_descs[session_tool_len] = {0};
 
 struct editor_stub_tool
 {

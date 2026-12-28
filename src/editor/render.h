@@ -10,9 +10,13 @@
 // render constants & cache types
 // -----------------------------------------------------------------------------
 
-constexpr render_layer editor_level_layers = 7;
-constexpr render_layer editor_tool_layers  = 4;
-constexpr size_t editor_mesh_cache_cap     = 2048;
+constexpr render_layer editor_level_layers      = 7;
+constexpr render_layer editor_tool_layers       = 4;
+constexpr size_t editor_mesh_cache_cap          = 2048;
+constexpr uint32_t editor_brush_atlas_px        = 1024;
+constexpr uint32_t editor_brush_slot_px         = 66;
+constexpr uint32_t editor_brush_atlas_cols      = 15;
+constexpr uint32_t editor_brush_slots_per_page  = 15 * 15;
 
 struct editor;
 
@@ -52,6 +56,41 @@ struct editor_mesh_cache
     } area;
     uint64_t gen;
     uint64_t frame;
+};
+
+struct editor_brush_page
+{
+    uint32_t tex;
+    struct bits free;
+    uint32_t free_count;
+};
+
+struct editor_brush_slot
+{
+    uint32_t page_ix;
+    uint32_t slot_ix;
+    uint64_t gen;
+    uint64_t nb_gen[8];
+    uint64_t frame_used;
+    bool valid;
+};
+
+struct editor_brush_cache
+{
+    map_id brush_id;
+    uint64_t brush_gen;
+    uint64_t frame_used;
+    struct htable chunks; // map_brush_chunk_key(cx, cy) -> global_slot_ix + 1
+};
+
+struct editor_brush_gpu
+{
+    const struct map *last_map;
+    uint64_t frame;
+    arr(struct editor_brush_page) pages;
+    arr(struct editor_brush_slot) slots;
+    arr(struct editor_brush_cache) brushes;
+    struct htable index; // map_id (brush_id) -> brushes_ix + 1
 };
 
 enum editor_ent_pass : uint8_t
@@ -113,6 +152,8 @@ void editor_set_dyn_light(map_id id);
 map_id editor_dyn_light(void);
 void editor_mesh_cache_free(struct editor *);
 void editor_mesh_cache_invalidate(struct editor_mesh_cache *);
+void editor_brush_gpu_free(struct editor *);
+void editor_brush_gpu_sweep(struct editor *, const struct map *);
 void editor_render_invalidate(void);
 
 struct render_proj editor_world_proj(struct rect area);
@@ -159,6 +200,8 @@ void editor_text_measure_world(
         const struct map_text *, struct str, double *out_w, double *out_h);
 void editor_render_object_one(
         const struct editor_render_ctx *, const struct map_object *, bool draw_hi);
+void editor_render_brush_one(
+        const struct editor_render_ctx *, const struct map_brush *, bool draw_hi);
 void editor_render_text_one(
         const struct editor_render_ctx *, const struct map_text *,
         bool draw_hi, map_id skip_id);

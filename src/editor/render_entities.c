@@ -834,7 +834,11 @@ static void editor_render_entity_item(
     }
 
     bool hi_ent = editor_render_hi_entity(rc, layer->id, id);
-    if (kind == map_kind_path) {
+    if (kind == map_kind_brush) {
+        const struct map_brush *br = map_brush_get_c(rc->m, id);
+        if (br) editor_render_brush_one(rc, br, hi_ent);
+    }
+    else if (kind == map_kind_path) {
         const struct map_path *p = map_path_get_c(rc->m, id);
         if (p) editor_render_path_item(rc, p, hi_ent);
     }
@@ -881,6 +885,7 @@ void editor_render_entities(const struct editor_render_ctx *ctx)
 
     struct editor_render_ctx rc = *ctx;
     rc.ed->cache.frame++;
+    editor_brush_gpu_sweep(rc.ed, rc.m);
     if (!rc.use_proj_px) {
         rc.ppc = editor_px_per_cell();
         rc.tol = editor_curve_tol(rc.ppc);

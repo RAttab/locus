@@ -16,7 +16,7 @@ static const struct chrome_tool_ui_info chrome_workspace_tools[session_tool_len]
         icon_polygon, chrome_cmd_tool_area,   chrome_scope_editor_area,   "tool_area",   "Area",
     },
     [session_tool_brush] = {
-        icon_brush,   chrome_cmd_tool_brush,  chrome_scope_editor_brush,  "tool_brush",  "Brush",
+        icon_paint,   chrome_cmd_tool_brush,  chrome_scope_editor_brush,  "tool_brush",  "Brush",
     },
     [session_tool_path] = {
         icon_curve,   chrome_cmd_tool_path,   chrome_scope_editor_path,   "tool_path",   "Path",

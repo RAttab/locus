@@ -72,7 +72,7 @@ static void select_sync_filters(struct select_tool *st)
     }
     const struct map_level *lvl = m ? map_active_level_c(m) : nullptr;
 
-    for (size_t i = 0; i < 8; ++i)
+    for (size_t i = 0; i < 9; ++i)
         ui_button_set_checked(&st->ui.filter.kinds[i], (st->kind_mask & (1U << i)) != 0);
 
     editor_populate_layer_dropdown(&st->ui.filter.layer, lvl, true, false);
@@ -137,7 +137,7 @@ static void select_sync_insp_limits(
 
 struct select_kind_counts
 {
-    size_t paths, walls, portals, areas, objects, groups, texts, lights;
+    size_t paths, walls, portals, areas, objects, groups, texts, lights, brushes;
 };
 
 static void select_sync_insp_chips(
@@ -154,6 +154,7 @@ static void select_sync_insp_chips(
     strbuf_setf(ui_set(&st->ui.chips.groups),  "Groups (%zu)",  c.groups);
     strbuf_setf(ui_set(&st->ui.chips.texts),   "Texts (%zu)",   c.texts);
     strbuf_setf(ui_set(&st->ui.chips.lights),  "Lights (%zu)",  c.lights);
+    strbuf_setf(ui_set(&st->ui.chips.brushes), "Brushes (%zu)", c.brushes);
 
     ui_widget_visible(&st->ui.chips.paths,   c.paths > 0);
     ui_widget_visible(&st->ui.chips.walls,   c.walls > 0);
@@ -163,6 +164,7 @@ static void select_sync_insp_chips(
     ui_widget_visible(&st->ui.chips.groups,  c.groups > 0);
     ui_widget_visible(&st->ui.chips.texts,   c.texts > 0);
     ui_widget_visible(&st->ui.chips.lights,  c.lights > 0);
+    ui_widget_visible(&st->ui.chips.brushes, c.brushes > 0);
 }
 
 static void select_sync_group_inspector(
@@ -229,6 +231,7 @@ static void select_format_summary(
     else if (c.texts == n)   strbuf_setf(sb, "%zu Text%s",   n, n == 1 ? "" : "s");
     else if (c.areas == n)   strbuf_setf(sb, "%zu Area%s",   n, n == 1 ? "" : "s");
     else if (c.lights == n)  strbuf_setf(sb, "%zu Light%s",  n, n == 1 ? "" : "s");
+    else if (c.brushes == n) strbuf_setf(sb, "%zu Brush%s",  n, n == 1 ? "" : "es");
     else                     strbuf_setf(sb, "%zu items", n);
 }
 
@@ -266,6 +269,7 @@ static void select_sync_inspector_header(struct select_tool *st)
         else if (k == map_kind_text) c.texts++;
         else if (k == map_kind_area) c.areas++;
         else if (k == map_kind_light) c.lights++;
+        else if (k == map_kind_brush) c.brushes++;
         if (!m || k == map_kind_area || k == map_kind_group || k == map_kind_light) continue;
 
         if (k == map_kind_portal) {
@@ -355,6 +359,7 @@ static enum session_tool select_tool_inspect_tool(const void *ctx)
     switch (session_select_common_kind())
     {
     case map_kind_area:   { return session_tool_area; }
+    case map_kind_brush:  { return session_tool_brush; }
     case map_kind_path:   { return session_tool_path; }
     case map_kind_wall:   { return session_tool_wall; }
     case map_kind_portal: { return session_tool_portal; }
@@ -413,7 +418,7 @@ static void select_tool_panel_elem_list(void *ctx, ui_id_arr *out)
 
 static void select_filter_event(struct select_tool *st)
 {
-    for (size_t i = 0; i < 8; ++i) {
+    for (size_t i = 0; i < 9; ++i) {
         if (!ui_button_event(&st->ui.filter.kinds[i])) continue;
         enum select_kind_bit bit = (enum select_kind_bit) (1U << i);
         if (ev_mods_has(ev_mods(), ev_mods_shift) || ev_mods_has(ev_mods(), ev_mods_alt))
@@ -523,6 +528,7 @@ static void select_tool_panel_event(void *ctx)
     if (ui_button_event(&st->ui.chips.groups))  select_narrow_to_kind(map_kind_group);
     if (ui_button_event(&st->ui.chips.texts))   select_narrow_to_kind(map_kind_text);
     if (ui_button_event(&st->ui.chips.lights))  select_narrow_to_kind(map_kind_light);
+    if (ui_button_event(&st->ui.chips.brushes)) select_narrow_to_kind(map_kind_brush);
 
     select_group_inspector_event(st, m);
 }
@@ -546,6 +552,7 @@ static void select_tool_init_widgets(struct select_tool *st)
             ui_button(.icon = icon_folder,  .toggle = true, .checked = true, .id = "filter_group",  .tooltip = "Filter Groups (Shift+Click to solo)"),
             ui_button(.icon = icon_text,    .toggle = true, .checked = true, .id = "filter_text",   .tooltip = "Filter Texts (Shift+Click to solo)"),
             ui_button(.icon = icon_light,   .toggle = true, .checked = true, .id = "filter_light",  .tooltip = "Filter Lights (Shift+Click to solo)"),
+            ui_button(.icon = icon_paint,   .toggle = true, .checked = true, .id = "filter_brush",  .tooltip = "Filter Brushes (Shift+Click to solo)"),
         },
         .reset = ui_button(.text = "Reset", .variant = ui_btn_ghost, .id = "filter_reset",
                 .tooltip = "Reset selection filters"),
@@ -590,6 +597,7 @@ static void select_tool_init_widgets(struct select_tool *st)
         .groups  = ui_button(.str = ui_str_buf_new(24), .icon = icon_folder,  .id = "chip_groups"),
         .texts   = ui_button(.str = ui_str_buf_new(24), .icon = icon_text,    .id = "chip_texts"),
         .lights  = ui_button(.str = ui_str_buf_new(24), .icon = icon_light,   .id = "chip_lights"),
+        .brushes = ui_button(.str = ui_str_buf_new(24), .icon = icon_paint,   .id = "chip_brushes"),
     };
 }
 
@@ -605,7 +613,7 @@ static void select_tool_build_layout(struct select_tool *st)
                 }
                 ui_col(.w = ui_grow(1), .gap = ui_gap_md, .handle = &st->ui.filter.sec.content) {
                     ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
-                        for (size_t i = 0; i < 8; ++i)
+                        for (size_t i = 0; i < 9; ++i)
                             ui_item(&st->ui.filter.kinds[i], .w = ui_grow(1));
                     }
                     ui_form(44, .gap_y = ui_gap_xs) { ui_field("Layer", &st->ui.filter.layer); }
@@ -671,6 +679,7 @@ static void select_tool_build_layout(struct select_tool *st)
                         ui_item(&st->ui.chips.groups,  .w = ui_grow(1));
                         ui_item(&st->ui.chips.texts,   .w = ui_grow(1));
                         ui_item(&st->ui.chips.lights,  .w = ui_grow(1));
+                        ui_item(&st->ui.chips.brushes, .w = ui_grow(1));
                     }
                     ui_rule();
                 }

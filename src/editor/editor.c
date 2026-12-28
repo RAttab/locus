@@ -142,6 +142,7 @@ static void editor_view_free(void *state)
     editor_light_gizmo_cancel();
     editor_light_free(ed);
     editor_blur_free(ed);
+    editor_brush_gpu_free(ed);
     editor_mesh_cache_free(ed);
     editor_release(ed);
 }
@@ -282,6 +283,8 @@ static void editor_init_tools(void)
         editor_tool_ops_table[session_tool_select] = &editor_select_tool_ops;
     if (!editor_tool_ops_table[session_tool_area])
         editor_tool_ops_table[session_tool_area] = &editor_area_tool_ops;
+    if (!editor_tool_ops_table[session_tool_brush])
+        editor_tool_ops_table[session_tool_brush] = &editor_brush_tool_ops;
     if (!editor_tool_ops_table[session_tool_path])
         editor_tool_ops_table[session_tool_path] = &editor_path_tool_ops;
     if (!editor_tool_ops_table[session_tool_wall])

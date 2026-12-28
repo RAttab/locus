@@ -36,14 +36,6 @@ static void chrome_type_str(const char *s)
     engine_step();
 }
 
-static struct ui_label *chrome_tool_label(const char *id)
-{
-    struct ui_panel *p = ui_focus_panel();
-    if (!p) return nullptr;
-    return (struct ui_label *) ui_layout_find_id(&p->layout, make_str_cstr(id));
-}
-
-
 // -----------------------------------------------------------------------------
 // chrome_rail
 // -----------------------------------------------------------------------------
@@ -595,18 +587,15 @@ static void t_workspace_tools_drawers_and_assets_context(void)
     engine_step();
     expect_eq(chrome_slot(chrome_slot_left), chrome_view_tool);
 
-    // Switching tool via keyboard keeps chrome_view_tool open and activates Brush stub + Area subtree.
+    // Switching tool via keyboard keeps chrome_view_tool open and activates Brush + Area subtrees.
     chrome_test_press_key('b', ev_mods_nil);
     engine_step();
     expect_eq(session_tool(), session_tool_brush);
     expect_eq(session_assets_ctx(), session_assets_ctx_brush);
-    chrome_test_click_elem(test_loc_here(), chrome_view_tool, "panel");
-    struct ui_label *b_name = chrome_tool_label("brush.tool_name");
-    struct ui_label *b_sc = chrome_tool_label("brush.tool_shortcut");
-    require_not_null(b_name);
-    require_not_null(b_sc);
-    expect_str_eq(ui_str_str(&b_name->str).str, "Brush");
-    expect_str_eq(ui_str_str(&b_sc->str).str, "B");
+    chrome_test_click_elem(test_loc_here(), chrome_view_tool, "brush.mode_paint");
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("brush.mode_paint"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("brush.radius"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("brush.brush_asset"))));
 
     chrome_test_press_key('a', ev_mods_nil);
     engine_step();

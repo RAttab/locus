@@ -84,6 +84,7 @@ static map_id select_pick_layer_portals(
     for (size_t ii = lyr->items.len; ii > 0; --ii) {
         map_id id = lyr->items.v[ii - 1U];
         enum map_kind kind = map_id_kind(id);
+        if (kind == map_kind_brush) continue;
         if (kind == map_kind_portal) {
             const struct map_portal *ptl = map_portal_get_c(m, id);
             map_id target = ptl ? select_resolve_pick_id(st, m, id) : map_id_nil;
@@ -132,6 +133,7 @@ static map_id select_pick_layer_items(
     for (size_t ii = lyr->items.len; ii > 0; --ii) {
         map_id id = lyr->items.v[ii - 1U];
         enum map_kind kind = map_id_kind(id);
+        if (kind == map_kind_brush) continue;
 
         if (kind == map_kind_area_op) {
             if (!at_root || (st->kind_mask & select_kind_area) == 0 ||
@@ -244,7 +246,7 @@ static bool select_marquee_visit(bvh_node, struct bbox, uint64_t val, void *raw)
     struct select_marquee_ctx *ctx = raw;
     map_id id = (map_id) val;
     enum map_kind kind = map_id_kind(id);
-    if (kind == map_kind_group) return true;
+    if (kind == map_kind_group || kind == map_kind_brush) return true;
 
     bool at_root = (select_active_group(ctx->st) == map_id_nil);
     if (kind == map_kind_area_op) {

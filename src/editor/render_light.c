@@ -456,7 +456,8 @@ static bool editor_light_layer_has_casters(
     for (size_t i = 0; i < layer->items.len; ++i) {
         map_id id = layer->items.v[i];
         enum map_kind kind = map_id_kind(id);
-        if (kind == map_kind_object || kind == map_kind_path) return true;
+        if (kind == map_kind_object || kind == map_kind_path || kind == map_kind_brush)
+            return true;
         if (kind == map_kind_area_op) {
             const struct map_area_op *op = map_area_op_get_c(m, id, nullptr);
             if (op && op->kind != map_area_op_wall) return true;
@@ -886,6 +887,23 @@ static void editor_light_check_heights_tex(
                 struct bbox pb = map_path_bounds(&eff_path);
                 if (!bbox_empty(pb) && !bbox_intersects(pb, pad_bbox)) continue;
                 editor_light_hash_height_ref(db, id, eff, &hash, &any_pending);
+            }
+            else if (kind == map_kind_brush) {
+                const struct map_brush *br = map_brush_get_c(m, id);
+                if (!br || !br->chunks.len) continue;
+                struct bbox bb = map_brush_bounds(br);
+                if (!bbox_empty(bb) && !bbox_intersects(bb, pad_bbox)) continue;
+                locus_cleanup(map_asset_ref_free) struct map_asset_ref pick = {0};
+                const struct map_asset_ref *eff =
+                    (allow_pick && session_pick_entity_asset(id, &pick)) ? &pick : &br->asset;
+                editor_light_hash_height_ref(db, id, eff, &hash, &any_pending);
+                hash = hash_value(hash, br->id);
+                hash = hash_value(hash, br->gen);
+                hash = hash_value(hash, eff->asset_id);
+                hash = hash_value(hash, br->origin);
+                hash = hash_value(hash, br->scale);
+                hash = hash_value(hash, br->angle);
+                hash = hash_value(hash, br->tint);
             }
             else if (kind == map_kind_area_op) {
                 const struct map_area *area = nullptr;

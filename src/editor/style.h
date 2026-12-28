@@ -311,11 +311,24 @@ struct editor_style
 
     struct
     {
+        struct editor_stroke_style paint, erase, smooth, locked;
+        struct { double r; } center_dot;
+        struct
+        {
+            uint8_t alpha;
+            float width;
+            struct render_dash dash;
+        } inner;
+    } brush;
+
+    struct
+    {
         struct { unit w, min_w, max_w; } drawer;
         struct { unit thumb_px, well_max_h; } palette;
         struct { struct dim size, min; unit lbl_w; } prefab;
-        struct { unit layer, area, path, wall, portal, object, text, light; } lbl_w;
+        struct { unit layer, area, brush, path, wall, portal, object, text, light; } lbl_w;
         unit area_ops_max_h;
+        unit brush_masks_max_h;
     } panel;
 };
 

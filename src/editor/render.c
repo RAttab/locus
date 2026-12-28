@@ -889,7 +889,11 @@ bool editor_render_level_image(
         .fmt = render_target_fmt_srgb8,
     });
     if (!tile_rt) {
-        if (local_ed) { editor_mesh_cache_free(local_ed); mem_free(local_ed); }
+        if (local_ed) {
+            editor_brush_gpu_free(local_ed);
+            editor_mesh_cache_free(local_ed);
+            mem_free(local_ed);
+        }
         return false;
     }
 
@@ -943,6 +947,7 @@ bool editor_render_level_image(
     render_target_free(blur_dst);
     render_target_free(tile_rt);
     if (local_ed) {
+        editor_brush_gpu_free(local_ed);
         editor_mesh_cache_free(local_ed);
         mem_free(local_ed);
     }

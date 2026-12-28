@@ -18,7 +18,7 @@ constexpr uint64_t select_tree_areas_group  = (0xFFULL << 56) | 1ULL;
 constexpr uint64_t select_tree_groups_group = (0xFFULL << 56) | 2ULL;
 constexpr uint64_t select_tree_lights_group = (0xFFULL << 56) | 3ULL;
 
-enum select_kind_bit : uint8_t
+enum select_kind_bit : uint16_t
 {
     select_kind_path   = 1U << 0,
     select_kind_wall   = 1U << 1,
@@ -28,7 +28,8 @@ enum select_kind_bit : uint8_t
     select_kind_group  = 1U << 5,
     select_kind_text   = 1U << 6,
     select_kind_light  = 1U << 7,
-    select_kind_all    = 0xFFU,
+    select_kind_brush  = 1U << 8,
+    select_kind_all    = 0x1FFU,
 };
 
 enum select_drag_kind : uint8_t
@@ -109,7 +110,7 @@ struct select_tool
         struct
         {
             struct ui_section sec;
-            struct ui_button kinds[8], reset;
+            struct ui_button kinds[9], reset;
             struct ui_dropdown layer;
         } filter;
 
@@ -137,7 +138,7 @@ struct select_tool
 
         struct
         {
-            struct ui_button paths, walls, portals, areas, objects, groups, texts, lights;
+            struct ui_button paths, walls, portals, areas, objects, groups, texts, lights, brushes;
         } chips;
     } ui;
 };
@@ -234,6 +235,7 @@ static bool editor_select_passes_filter(
     case map_kind_portal: { bit = select_kind_portal; break; }
     case map_kind_object: { bit = select_kind_object; break; }
     case map_kind_text:   { bit = select_kind_text; break; }
+    case map_kind_brush:  { bit = select_kind_brush; break; }
     default:              { return false; }
     }
     if ((st->kind_mask & bit) == 0) return false;
@@ -257,6 +259,7 @@ static enum icon_id select_kind_icon(enum map_kind kind)
     case map_kind_group:  { return icon_folder; }
     case map_kind_text:   { return icon_text; }
     case map_kind_light:  { return icon_light; }
+    case map_kind_brush:  { return icon_paint; }
     default:              { return icon_select; }
     }
 }
@@ -333,6 +336,11 @@ static struct str select_entity_display_name(
     case map_kind_area: {
         const struct map_area *a = map_area_get_c(m, id);
         return select_asset_or_fallback(db, a ? &a->name : nullptr, nullptr, "Area");
+    }
+    case map_kind_brush: {
+        const struct map_brush *br = map_brush_get_c(m, id);
+        return select_asset_or_fallback(
+                db, br ? &br->name : nullptr, br ? &br->asset : nullptr, "Terrain Brush");
     }
     case map_kind_area_op: {
         const struct map_area_op *op = map_area_op_get_c(m, id, nullptr);
