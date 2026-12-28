@@ -18,19 +18,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Brush — Stacked Per-Layer Terrain Brush & Area Circle Brush
-
-- **`[neon]` `editor` GPU `R8` chunk atlas, `Terrain Brush` (`B`), `Select` (`V`) integration & `Area` Circle Brush (`Shift+B`) (`editor`, `chrome`)**:
-  - Implement paged `1024×1024` `GL_R8` chunk atlas (`src/editor/render_brush.c`)
-    on the shared live/export + `shadow_h` height pipeline, `Terrain Brush`
-    (`B`) tool (`src/editor/tools/brush*.c`: dual-ring cursor, `1`/`2`/`3`
-    modes, Erase `[Active|All]`, wheel controls, mask stack UI, Inspector
-    reuse), 9th `Brush` Select filter + Items tree (ignoring canvas picks),
-    `Area` Circle Brush (`Shift+B`) Reshape UI/preview, `cmds.toml` updates,
-    unit tests, and `test/chrome/captures/brush_stress.cfg` (`make visual`).
-
----
-
 ## Guides — Non-Print Alignment Guides & Symmetry
 
 - **`[design]` Non-print guide model, snapping & mirror symmetry (`map/guide`, `session`, `editor`)**:

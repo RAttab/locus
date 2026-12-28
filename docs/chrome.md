@@ -58,8 +58,8 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
 | :--- | :--- | :--- | :--- |
 | **App** | **Locus Menu (`≡`)** | — | Dropdown: New (`Ctrl+N`), Open (`Ctrl+O`), Save (`Ctrl+S`), Save As (`Ctrl+Shift+S`), Export (`Ctrl+E`), Preferences & Presets (`Ctrl+,`), Shortcuts (`?`), Quit. |
 | **Tools** | **Select / Edit** | `V` | Collapsible Selection Filters (Kind + Layer scope), searchable `Items` tree (`Areas` & `Groups` top groups + Layer hierarchy, `16×16` thumbs, Layer bulk-select, cross-layer/Z-order drag-and-drop) & `Inspector` (reusing active entity tool controls, including in-place Area boolean reshaping), canvas pick/marquee/move/portal-slide, and double-click curve/text/group edit. |
-| | **Area** | `A` | Abstract multi-ring shape creation (`R` Rect, `E` Ellipse, `C` Curve/Poly, `F` Freehand), booleans (`1`–`4`, auto-switching to `Union` after creating an Area, `Alt+Drag` Subtract), curve editing, and live extrusions/scatters (`[All \| Pick]` ring/island targeting). |
-| | **Terrain Brush** | `B` | Stacked per-layer `R8` soft-mask floor brush (`floor` assets). |
+| | **Area** | `A` | Abstract multi-ring shape creation (`R` Rect, `E` Ellipse, `C` Curve/Poly, `F` Freehand, `Shift+B` Circle Brush with `Radius`/`Roughness`), booleans (`1`–`4`, auto-switching to `Union` after creating an Area, `Alt+Drag` Subtract), curve editing, and live extrusions/scatters (`[All \| Pick]` ring/island targeting). |
+| | **Terrain Brush** | `B` | Stacked per-layer sparse `R8` soft-mask floor brush (`1` Paint / `2` Erase with `Active`/`All` scope / `3` Smooth, `floor` assets, per-layer mask stack). |
 | | **Path** | `P` | Direct textured polyline/curve paths (`path` assets). |
 | | **Wall** | `W` | Direct top-down or perspective walls (`wall` assets). |
 | | **Portal** | `D` | Non-destructive wall-splitting doors & windows (`portal` assets). |
@@ -120,10 +120,10 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
     badge (`[1]`–`[9]`, `[0]`), shadow height readout (`1.0`, `∞`, omitted when
     `0.0`), visibility eye, lock toggle, and print/export toggle.
 - **Select (`V`) — Selection Filters & `Items | Inspector` tabs**:
-  - **Collapsible Selection Filters (top)**: `Filters` section with 8 kind icon
+  - **Collapsible Selection Filters (top)**: `Filters` section with 9 kind icon
     toggles (`Path`, `Wall`, `Portal`, `Area`, `Object`, `Group`, `Text`, `Light`,
-    with `Shift+Click` / `Alt+Click` to solo), `Reset` button, and `Layer` scope dropdown
-    governing both canvas picking/marquee and the `Items` tree.
+    `Brush`, with `Shift+Click` / `Alt+Click` to solo), `Reset` button, and `Layer` scope dropdown
+    governing both canvas picking/marquee and the `Items` tree (Brush masks appear in `Items` for Z-order/Layer/Inspector editing but ignore canvas clicks/marquee).
   - **`Items` tab**: Searchable `Areas` top group (Area → Extrusions → nested
     hosted Portals), `Groups` top group (hierarchical Group → nested
     Group/members with compact layer tags), and `Lights` top group plus Layer
@@ -197,9 +197,10 @@ Bookmarks** for quick A/B layout comparisons.
   draggable; clicking empty space starts a new curve, while `Esc` exits live
   editing.
 - **Context-smart `Area` (`A`)**: Shape sub-keys (`R` Rect, `E` Ellipse, `C`
-  Curve / Poly, `F` Freehand) and Boolean mode (`1` New, `2` Union, `3`
-  Subtract, `4` Intersect, plus `Alt+Drag` momentary Subtract and `Shift`
-  grid-snap invert). After drawing in `New` mode, the Area stays selected and
+  Curve / Poly, `F` Freehand, `Shift+B` Circle Brush with `Radius`/`Roughness`,
+  bare `Wheel` Radius, `Shift+Wheel` Roughness, and multi-ring pillar-hole loops)
+  and Boolean mode (`1` New, `2` Union, `3` Subtract, `4` Intersect, plus
+  `Alt+Drag` momentary Subtract and `Shift` grid-snap invert). After drawing in `New` mode, the Area stays selected and
   switches to `Union` so the next drag immediately reshapes it, while clicking
   any ring edge enters direct curve editing (and `Select -> Inspector` also
   exposes in-place `Union`/`Subtract`/`Intersect` reshaping for a single
@@ -240,7 +241,8 @@ surface in the `?` Shortcuts modal, and are user-remappable in
 | `Shift+Wheel` / `Shift+Alt+Wheel` / `Alt+Wheel` | `Light` & `Select` (single light) | Height (`±0.25g`) / Fine height (`±0.05g`) / Radius (`±0.5g`) (`Wheel` zooms). |
 | `Alt+1`..`Alt+9`, `Alt+0` | Canvas (all tools) | Switch active Layer by shortcut slot. |
 | `PgUp` / `PgDn` | Canvas (all tools) | Switch active Level up / down (clamped at top/bottom; lists/tables/history graph keep paging when focused). |
-| `R` / `E` / `C` / `F` | `Area` | Switch shape mode: `Rect` / `Ellipse` / `Curve` / `Freehand` (`S` toggles Auto-Smooth). |
+| `R` / `E` / `C` / `F` / `Shift+B` | `Area` | Switch shape mode: `Rect` / `Ellipse` / `Curve` / `Freehand` / `Circle Brush` (`S` toggles Auto-Smooth; in `Circle Brush`, `Wheel` = Radius, `Shift+Wheel` = Roughness). |
+| `1` / `2` / `3` | `Brush` | Switch brush mode: `Paint` / `Erase` / `Smooth`. |
 | `1` / `2` / `3` / `4` | `Area` | Switch boolean mode: `New` / `Union` / `Subtract` / `Intersect`. |
 | `Alt+Drag` | `Brush` / `Area` | Momentary Erase (`Brush`) / Subtract (`Area`) (`Shift` inverts grid snap). |
 | `Ctrl+Z` / `Ctrl+Shift+Z` (`Ctrl+Y`) | Global | Undo / Redo along active history branch. |

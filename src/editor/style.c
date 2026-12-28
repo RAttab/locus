@@ -315,6 +315,7 @@ static void editor_style_init_area(struct editor_style *s)
             .isect = ui_st.status.warn,
             .wash_alpha = editor_wash_base,
             .outline_w = editor_stroke_em,
+            .cursor = { .alpha = editor_alpha_strong, .dot_r = 2.0 },
             .close = { .alpha = editor_alpha_mid, .width = editor_stroke_base },
         },
         .pick = {

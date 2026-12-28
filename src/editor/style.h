@@ -244,6 +244,7 @@ struct editor_style
             struct rgba add, sub, isect;
             uint8_t wash_alpha;
             float outline_w;
+            struct { uint8_t alpha; double dot_r; } cursor;
             struct { uint8_t alpha; float width; } close;
         } preview;
         struct

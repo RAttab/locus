@@ -44,7 +44,7 @@ and [`docs/todo.md`](todo.md) for the staged implementation roadmap.
 Areas are the sole abstract geometric primitive so room/region boundaries can be
 reused across multiple layers without redrawing:
 
-- **Creation & booleans**: `Rect`, `Ellipse`, `Poly`, and `Freehand` shapes;
+- **Creation & booleans**: `Rect`, `Ellipse`, `Poly`, `Freehand`, and `Circle Brush` (swept multi-ring capsule + optional rocky roughness for cave carving) shapes;
   `New`, `Union`, `Subtract`, and `Intersect` operations; direct curve/vertex
   editing on the perimeter.
 - **Live parametric extrusions**: Each Area owns an ordered list of live
@@ -70,13 +70,15 @@ reused across multiple layers without redrawing:
 Soft-feathered multi-material floor blending complementing crisp vector Areas:
 
 - **Stacked per-layer `R8` alpha masks**: Each painted `floor` asset stores a
-  GPU-backed `R8` mask (`16–32 px/grid-cell`, compressed as lossless WebP inside
-  `.locus`) on its assigned Layer—eliminating fixed 4-slot terrain caps and
-  allowing soft moss, puddles, snow, or scorch marks to be painted *above* stone
-  floors on upper layers.
-- **Controls**: Paint, Erase, and Smooth modes; **Radius**, **Softness /
-  Feather**, **Strength / Flow** (gradual pressure-like build-up), and optional
-  **Organic Noise Edge**.
+  sparse chunked (`64×64` @ `32 px/cell`) GPU-backed `R8` mask (compressed as
+  tiled lossless WebP inside `.locus`) as an ordered item in its Layer's
+  Z-stack—eliminating fixed 4-slot terrain caps, allowing soft moss, puddles,
+  snow, or scorch marks to be painted *above* stone floors on upper layers, and
+  automatically casting height-buffer shadows when painted on `shadow_h > 0`
+  layers.
+- **Controls**: Paint, Erase (`Active` / `All` target scope), and Smooth modes;
+  **Radius**, **Softness / Feather**, **Strength / Flow** (gradual pressure-like
+  build-up), **Organic Noise Edge**, and per-mask `Scale`/`Angle`/`Tint`.
 
 ### Paths, Walls & Portals
 
@@ -199,8 +201,8 @@ workspace state hub, `.locus` / `.dungeondraft_map` I/O, topic notifications, ca
 `chrome_rail`/`chrome_status`, `chrome_workspace` coordination, `autosave` crash recovery, `session_cfg` restore, `file_ops` lifecycle, `chrome_script` automation),
 `panels` (`map`/`scene`/`history` drawers, `assets` browser with per-tool filter
 profiles, `new_map`/`export` (`Print / Image`, `Map File`)/`prefs` modals with `Highlight Tint`, VRAM cache cap,
-`Lightmap Scale`, `Lighting Presets`, & `Export Presets`, `showcase`, `light` sandbox), and `editor` (map canvas with live `render_light` sync, `Area.roofed` `roof_mask` & multi-layer height occlusion, offscreen `editor_render_level_image()` export, shared left tool-options
+`Lightmap Scale`, `Lighting Presets`, & `Export Presets`, `showcase`, `light` sandbox), and `editor` (map canvas with live `render_light` sync, `Area.roofed` `roof_mask` & multi-layer height occlusion, paged `GL_R8` brush chunk atlas, offscreen `editor_render_level_image()` export, shared left tool-options
 & reused Inspector drawer, shared direct curve handle draw/edit, on-canvas elevation stem gizmo, and working
-`Select`, `Area`, `Path`, `Wall`, `Portal`, `Object`, `Text`, and `Light` tools). Next stages implement
-terrain brush and guides
+`Select`, `Area` with `Circle Brush`, `Terrain Brush`, `Path`, `Wall`, `Portal`, `Object`, `Text`, and `Light` tools). Next stages implement
+guides, polish, and performance benchmarking
 (see [`docs/todo.md`](todo.md)).

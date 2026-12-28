@@ -178,6 +178,7 @@ static void area_tool_init_header_widgets(struct area_tool *at)
         [area_shape_ellipse]  = { icon_circle, chrome_cmd_area_shape_ellipse,  "shape_ellipse",  "Ellipse" },
         [area_shape_curve]    = { icon_curve,  chrome_cmd_area_shape_curve,    "shape_curve",    "Curve / Polygon" },
         [area_shape_freehand] = { icon_brush,  chrome_cmd_area_shape_freehand, "shape_freehand", "Freehand" },
+        [area_shape_brush]    = { icon_paint,  chrome_cmd_area_shape_brush,    "shape_brush",    "Circle Brush" },
     };
     static const struct
     {
@@ -217,6 +218,12 @@ static void area_tool_init_header_widgets(struct area_tool *at)
                 .id = bool_specs[i].id, .tooltip = bool_specs[i].tip,
                 .cmd = bool_specs[i].cmd);
     }
+    at->ui.brush.radius = ui_slider(
+            .value = 1.0, .min = 0.15, .max = 8.0, .step = 0.05,
+            .precision = 2, .log = true, .unit = " g", .id = "brush_radius");
+    at->ui.brush.roughness = ui_slider(
+            .value = 25.0, .min = 0.0, .max = 100.0, .step = 5.0,
+            .precision = 0, .unit = "%", .id = "brush_roughness");
     at->ui.empty_hint = ui_label(
             .str = ui_str_buf_new(64),
             .variant = ui_label_muted, .id = "empty_hint");
@@ -468,6 +475,12 @@ static void area_tool_build_layout(struct area_tool *at)
                         for (size_t i = area_bool_union; i < area_bool_len; ++i)
                             ui_item(&at->ui.bool_btn[i]);
                     }
+                }
+                ui_form(editor_st.panel.lbl_w.area, .gap_y = ui_gap_xs, .hidden = true,
+                        .handle = &at->nodes.brush_ctrls)
+                {
+                    ui_field("Radius",    &at->ui.brush.radius);
+                    ui_field("Roughness", &at->ui.brush.roughness);
                 }
                 ui_rule(.pad = ui_gap_lg);
             }

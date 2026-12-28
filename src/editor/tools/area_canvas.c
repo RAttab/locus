@@ -14,6 +14,8 @@ static void area_canvas_cancel_drag(void *ctx)
     if (!at) return;
     at->drag.active = false;
     arr_clear(&at->drag.freehand);
+    map_curve_arr_free(&at->brush.preview.curves);
+    at->brush.preview.pts_len = 0;
     editor_curve_cancel_drag(&at->curve);
 }
 
@@ -53,30 +55,45 @@ static void area_canvas_draw_ring_poly_outline(
     }
 }
 
+static void area_canvas_draw_curves_preview(
+        render_layer base, const struct map_curve *curves, size_t len,
+        struct rect area_rect, struct rgba line_col, double ppc)
+{
+    if (!curves || !len) return;
+    double tol = editor_curve_tol(ppc);
+    locus_cleanup(poly_free) struct poly poly = {0};
+
+    for (size_t i = 0; i < len; ++i) {
+        locus_cleanup(map_curve_flat_free) struct map_curve_flat flat = {0};
+        if (!map_curve_flatten(&curves[i], tol, &flat) || flat.pts.len < 3) continue;
+
+        poly_add_ring(&poly, flat.pts.v, flat.pts.len, poly_ring_auto);
+        area_canvas_draw_ring_poly_outline(
+                base + 1, &flat, line_col, editor_st.area.preview.outline_w);
+    }
+
+    if (poly.rings.len > 0) {
+        struct rgba wash = rgba_alpha(line_col, editor_st.area.preview.wash_alpha);
+        render_poly(base, &poly, (struct render_poly_opts) {
+            .color = wash, .area = editor_world_proj(area_rect),
+        });
+    }
+}
+
 static void area_canvas_draw_curve_preview(
         render_layer base, const struct map_curve *curve,
         struct rect area_rect, struct rgba line_col, double ppc)
 {
-    locus_cleanup(map_curve_flat_free) struct map_curve_flat flat = {0};
-    if (!map_curve_flatten(curve, editor_curve_tol(ppc), &flat) || flat.pts.len < 3) return;
-
-    locus_cleanup(poly_free) struct poly poly = {0};
-    (void) poly_begin_ring(&poly, poly_ring_outer);
-    for (size_t i = 0; i < flat.pts.len; ++i)
-        poly_push(&poly, flat.pts.v[i]);
-
-    struct rgba wash = rgba_alpha(line_col, editor_st.area.preview.wash_alpha);
-    render_poly(base, &poly, (struct render_poly_opts) {
-        .color = wash, .area = editor_world_proj(area_rect),
-    });
-    area_canvas_draw_ring_poly_outline(base + 1, &flat, line_col, editor_st.area.preview.outline_w);
+    if (!curve) return;
+    area_canvas_draw_curves_preview(base, curve, 1, area_rect, line_col, ppc);
 }
 
-static void area_canvas_commit_curve(
-        struct area_tool *at, const struct map *m, const struct map_curve *curve, bool alt_held)
+static void area_canvas_commit_curves(
+        struct area_tool *at, const struct map *m,
+        const struct map_curve *curves, size_t len, bool alt_held)
 {
     const struct map_level *lvl = m ? map_active_level_c(m) : nullptr;
-    if (!lvl || !curve || !curve->closed || curve->pts.len < 3) return;
+    if (!lvl || !curves || !len) return;
 
     const struct map_area *area = area_tool_active_area(at, m);
     enum map_area_bool_op bop = map_area_bool_union;
@@ -86,7 +103,8 @@ static void area_canvas_commit_curve(
             return;
         }
 
-        enum map_area_bool_status st = session_area_apply_bool(area->id, curve, bop);
+        enum map_area_bool_status st = session_area_apply_bool_curves(
+                area->id, curves, len, bop);
         if (st == map_area_bool_empty)
             chrome_log(st_warn, "Boolean result is empty");
         else if (st != map_area_bool_ok)
@@ -96,10 +114,23 @@ static void area_canvas_commit_curve(
     if (at->inspect.active) return;
 
     struct map_area na = map_area_default();
-    struct bbox cb = map_curve_bounds(curve, 0.0);
-    na.origin = bbox_valid(cb) ? make_pt(cb.x0, cb.y0) : pt_nil();
-    uint32_t rid = map_area_add_ring(&na, curve);
-    map_id id = (rid != map_area_ring_nil) ? session_add_area(lvl->id, &na) : map_id_nil;
+    struct bbox cb = {0};
+    bool has_cb = false;
+    for (size_t i = 0; i < len; ++i) {
+        if (!curves[i].closed || curves[i].pts.len < 3) continue;
+        struct bbox rb = map_curve_bounds(&curves[i], 0.0);
+        if (bbox_valid(rb)) {
+            cb = has_cb ? bbox_union(cb, rb) : rb;
+            has_cb = true;
+        }
+        (void) map_area_add_ring(&na, &curves[i]);
+    }
+    if (!na.rings.len) {
+        map_area_free(&na);
+        return;
+    }
+    na.origin = has_cb ? make_pt(cb.x0, cb.y0) : pt_nil();
+    map_id id = session_add_area(lvl->id, &na);
     map_area_free(&na);
 
     if (id != map_id_nil) {
@@ -108,6 +139,43 @@ static void area_canvas_commit_curve(
         session_select_set(&id, 1);
         area_tool_sync(at, 0);
     }
+}
+
+static void area_canvas_commit_curve(
+        struct area_tool *at, const struct map *m, const struct map_curve *curve, bool alt_held)
+{
+    if (!curve || !curve->closed || curve->pts.len < 3) return;
+    area_canvas_commit_curves(at, m, curve, 1, alt_held);
+}
+
+static struct map_area_brush_opts area_canvas_brush_opts(
+        const struct area_tool *at, double ppc)
+{
+    double rdp_tol = f64_is_pos(ppc)
+        ? locus_bound(1.5 / ppc, 0.008, 0.04)
+        : 0.02;
+    return (struct map_area_brush_opts) {
+        .radius = at->brush.radius,
+        .roughness = at->brush.roughness,
+        .rdp_tol = locus_min(rdp_tol, 0.08 * at->brush.radius),
+        .catmull_rom = at->brush.smooth,
+    };
+}
+
+static void area_canvas_rebuild_brush_preview(struct area_tool *at, double ppc)
+{
+    if (!at->drag.freehand.len) {
+        map_curve_arr_free(&at->brush.preview.curves);
+        at->brush.preview.pts_len = 0;
+        return;
+    }
+    struct map_area_brush_opts bopts = area_canvas_brush_opts(at, ppc);
+    if (!map_area_shape_brush(
+            at->drag.freehand.v, at->drag.freehand.len, bopts, &at->brush.preview.curves))
+    {
+        map_curve_arr_free(&at->brush.preview.curves);
+    }
+    at->brush.preview.pts_len = at->drag.freehand.len;
 }
 
 
@@ -318,6 +386,11 @@ static void area_canvas_toggle_catmull(
         return;
     }
 
+    if (at->shape == area_shape_brush) {
+        at->brush.smooth = !at->brush.smooth;
+        return;
+    }
+
     at->catmull = !at->catmull;
     if (at->curve.mode == editor_curve_draw)
         editor_curve_set_draft_flags(&at->curve, true, at->catmull);
@@ -337,6 +410,7 @@ static bool area_tool_poll_cmds(
     case chrome_cmd_area_shape_ellipse:  { area_tool_set_shape(at, area_shape_ellipse); break; }
     case chrome_cmd_area_shape_curve:    { area_tool_set_shape(at, area_shape_curve); break; }
     case chrome_cmd_area_shape_freehand: { area_tool_set_shape(at, area_shape_freehand); break; }
+    case chrome_cmd_area_shape_brush:    { area_tool_set_shape(at, area_shape_brush); break; }
     case chrome_cmd_area_bool_new: {
         if (inspect_idle) return false;
         if (at->inspect.active) area_tool_set_inspect_bool(at, false, area_bool_new);
@@ -443,6 +517,37 @@ static void area_canvas_update_shape_drag(
 
     struct pt wp = editor_screen_to_world(mp);
     bool alt = ev_mods_has(ev_mods(), ev_mods_alt);
+
+    if (at->drag.shape == area_shape_brush) {
+        double dx = (double) mp.x - (double) at->drag.px.last.x;
+        double dy = (double) mp.y - (double) at->drag.px.last.y;
+        if ((dx * dx + dy * dy) >= 36.0) {
+            arr_push(&at->drag.freehand, wp);
+            at->drag.px.last = mp;
+        }
+        if (at->drag.freehand.len != at->brush.preview.pts_len) {
+            bool throttle = (at->drag.freehand.len > 128) &&
+                ((at->drag.freehand.len - at->brush.preview.pts_len) < 4);
+            if (!throttle)
+                area_canvas_rebuild_brush_preview(at, ppc);
+        }
+        if (editor_left_released()) {
+            if (at->drag.freehand.len > 0 &&
+                pt_dist2(*arr_last(&at->drag.freehand), wp) > 1e-12)
+            {
+                arr_push(&at->drag.freehand, wp);
+            }
+            locus_cleanup(map_curve_arr_free) map_curve_arr rings = {0};
+            struct map_area_brush_opts bopts = area_canvas_brush_opts(at, ppc);
+            if (map_area_shape_brush(
+                    at->drag.freehand.v, at->drag.freehand.len, bopts, &rings))
+            {
+                area_canvas_commit_curves(at, m, rings.v, rings.len, alt);
+            }
+            area_canvas_cancel_drag(at);
+        }
+        return;
+    }
 
     if (at->drag.shape == area_shape_freehand) {
         double dx = (double) mp.x - (double) at->drag.px.last.x;
@@ -598,14 +703,44 @@ static void area_canvas_start_shape(
     at->drag.shape = at->shape;
     at->drag.px.start = mp;
     at->drag.px.last = mp;
-    if (at->shape == area_shape_freehand) {
+    if (at->shape == area_shape_freehand || at->shape == area_shape_brush) {
         arr_clear(&at->drag.freehand);
         arr_push(&at->drag.freehand, wp);
+        if (at->shape == area_shape_brush)
+            area_canvas_rebuild_brush_preview(at, ppc);
     }
     else {
         struct pt sp = editor_snap_curve_pt(m, wp, map_id_nil, SIZE_MAX, ppc).world;
         at->drag.w.start = sp;
         at->drag.w.cur = sp;
+    }
+}
+
+static void area_canvas_brush_wheel(struct area_tool *at, struct rect area_rect)
+{
+    if (at->shape != area_shape_brush) return;
+    struct pos mp = ev_mouse_pos();
+    if (ui_capture_any() || chrome_point_occluded(mp) || !rect_contains(area_rect, mp))
+        return;
+
+    bool changed = false;
+    ev_foreach_scroll(ev) {
+        if (ev_mods_has(ev->mods, ev_mods_ctrl) || ev->dy == 0.0) continue;
+
+        if (ev_mods_has(ev->mods, ev_mods_shift)) {
+            at->brush.roughness = locus_bound(
+                    at->brush.roughness + 0.05 * ev->dy, 0.0, 1.0);
+        }
+        else {
+            at->brush.radius = locus_bound(
+                    at->brush.radius * pow(1.12, ev->dy), 0.15, 8.0);
+        }
+        ev_consume_scroll(ev);
+        changed = true;
+    }
+    if (changed) {
+        area_tool_sync(at, 0);
+        engine_redraw();
     }
 }
 
@@ -633,6 +768,8 @@ static void area_canvas_shape_event(
         if (area_canvas_try_ring_edit(at, m, area, area_rect, ppc))
             return;
     }
+
+    area_canvas_brush_wheel(at, area_rect);
 
     if (ui_capture_any() || chrome_point_occluded(mp) || !rect_contains(area_rect, mp))
         return;
@@ -665,7 +802,12 @@ static void area_canvas_render_drag(
 {
     struct rgba col = area_canvas_preview_color(at, area);
     render_clip_push(area_rect);
-    if (at->drag.shape == area_shape_freehand && at->drag.freehand.len >= 2) {
+    if (at->drag.shape == area_shape_brush) {
+        area_canvas_draw_curves_preview(
+                base, at->brush.preview.curves.v, at->brush.preview.curves.len,
+                area_rect, col, ppc);
+    }
+    else if (at->drag.shape == area_shape_freehand && at->drag.freehand.len >= 2) {
         const typeof(editor_st.area.preview) *ps = &editor_st.area.preview;
         for (size_t i = 0; i + 1 < at->drag.freehand.len; ++i) {
             render_line(base + 1, (struct line) {
@@ -718,13 +860,32 @@ static void area_canvas_render_impl(
         return;
     }
 
+    if (at->shape == area_shape_brush && at->curve.mode == editor_curve_idle &&
+        (!at->inspect.active || at->inspect.bool_active))
+    {
+        struct pos mp = ev_mouse_pos();
+        if (!ui_capture_any() && !chrome_point_occluded(mp) && rect_contains(area_rect, mp)) {
+            struct rgba col = area_canvas_preview_color(at, area);
+            double r_px = fmax(at->brush.radius * ppc, 2.0);
+            render_clip_push(area_rect);
+            render_circle(base, mp, r_px, (struct render_circle_opts) {
+                .stroke = rgba_alpha(col, editor_st.area.preview.cursor.alpha),
+                .stroke_width = editor_st.area.preview.outline_w,
+            });
+            render_circle(base, mp, editor_st.area.preview.cursor.dot_r, (struct render_circle_opts) {
+                .center = col,
+            });
+            render_clip_pop();
+        }
+    }
+
     if (at->inspect.active) return;
 
     if (at->curve.mode == editor_curve_edit) {
         editor_curve_render(&at->curve, base, area_rect);
         editor_curve_tool_render_snap(&at->curve, base + 2, area_rect);
     }
-    else {
+    else if (at->shape != area_shape_brush) {
         editor_curve_tool_render_snap(&at->curve, base, area_rect);
     }
 }
@@ -770,7 +931,7 @@ bool editor_area_inspect_poll_cmds(struct editor_curve_edit *ce, bool *out_cance
 
 static void area_canvas_debug_dump(const void *raw, struct strbuf *out)
 {
-    static const char *shape_names[] = { "rect", "ellipse", "curve", "freehand" };
+    static const char *shape_names[] = { "rect", "ellipse", "curve", "freehand", "brush" };
     static const char *bool_names[]  = { "new", "union", "subtract", "intersect" };
     const struct area_tool *at = raw;
 
