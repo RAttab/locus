@@ -33,3 +33,4 @@ When revisiting a settled decision, write a new ADR and mark the old record
 | [ADR-0019](0019-objects-groups-prefabs-and-text.md) | 2026-12-22 | Objects, Red-Channel Recoloring, Cross-Layer Groups, Prefabs, Universal Clipboard & System Fonts | Accepted | — |
 | [ADR-0020](0020-level-lighting-cookies-presets-and-gizmo.md) | 2026-12-23 | Level Lighting, Shadowed Cookies, Ambiance Presets & Elevation Gizmo | Accepted | [Gizmo](mocks/0012-lighting-gizmo.html) |
 | [ADR-0021](0021-io-module-persistence-and-export.md) | 2026-12-25 | Pure Headless `io` Module, `.locus` & Dungeondraft I/O, Export Presets & Session Restore | Accepted | — |
+| [ADR-0022](0022-terrain-brush-and-area-brush.md) | 2026-12-28 | Sparse `R8` Terrain Brush Masks, GPU Chunk Atlas & Multi-Ring Area Circle Brush | Accepted | [Brush](mocks/0010-terrain-brush.html) |

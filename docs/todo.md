@@ -18,28 +18,44 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Brush — Stacked Per-Layer Terrain Brush
+## Brush — Stacked Per-Layer Terrain Brush & Area Circle Brush
 
-- **`[design]` Stacked `R8` terrain masks & GPU compositing (`map/brush`, `engine`, `io`)**:
-  - Spec per-layer sparse/tiled `R8` alpha masks (`16–32 px/grid-cell`), GPU
-    mask texture lifecycle and world-tiled floor shader compositing, dab
-    accumulation (Radius, Softness, Strength, Noise Edge, Erase, Smooth),
-    coalesced undo tile deltas (self-inverse XOR `dst[i] ^= delta[i]` +
-    zero-run RLE to keep sparse stroke deltas compact in RAM), and base64
-    lossless WebP `R8` mask persistence in `.locus` (`io`).
-- **`[neon]` Terrain-mask shader & painting engine (`engine`, `map/brush`, `io`)**:
-  - Add GLSL 450 masked-floor compositing shader (`make shaders`), GPU mask
-    upload/sub-rect updates, `src/map/brush.{h,c}` stroke/erase/smooth
-    rasterizer + undo deltas, and `.locus` base64 lossless WebP mask
-    round-trip in `src/io/` with unit tests.
-- **`[neon]` `Terrain Brush` (`B`) tool (`editor`)**:
-  - Implement dual-ring Radius/Hardness cursor, `Wheel`/`Shift+Wheel`/
-    `Alt+Wheel` controls, `Alt+Drag` erase, auto-filtered `floor` Assets, and
-    Left Drawer brush controls.
-  - Add a visual stress-corpus capture script
-    (`test/chrome/captures/brush_stress.cfg`, verified via `make visual`)
-    exercising stacked terrain layers, chunk boundaries, extreme
-    radius/softness/strength/noise-edge blends, and erase/smooth transitions.
+- **`[neon]` `map/brush` sparse `R8` core, dab rasterizer, XOR+RLE deltas & document integration (`map`)**:
+  - Implement `src/map/brush.{h,c}`, `src/map/brush_paint.c`, and
+    `src/map/map_brushes.c` (sparse `64×64` `R8` chunks @ `32 px/cell`, integer
+    `origin` O(1) `map_resize()`, Paint/Erase/Smooth flow & world-space noise
+    edge, self-inverse XOR+RLE `map_brush_delta`, `lvl->brushes` &
+    `layer->items` CRUD/validate) with `test/map/brush_test.c` &
+    `map_brush_fuzz`.
+- **`[neon]` `map/area` multi-ring Circle Brush sweep, rocky roughness & multi-ring booleans (`map`, `session`)**:
+  - Implement `map_area_shape_brush()` (capsule sweep + binary-tree
+    `poly_bool_union` + optional rocky normal perturbation + `poly_clean()` +
+    closed-loop RDP multi-ring curves), `map_area_apply_bool_curves()`, and
+    `session_area_apply_bool_curves()` with unit and fuzz tests in
+    `test/map/area_test.c` and `test/session/`.
+- **`[neon]` `engine` `GL_R8` textures, `brush_mask` GLSL 450 shader & `paint`/`blur` icons (`engine`, `res`)**:
+  - Add `render_tex_r8_{alloc,update}()`, `render_masked()`
+    (`render_cmd_quad_masked` + `res/shaders/brush_mask.{vert,frag}` validated
+    via `make shaders`), and `paint`/`blur` icons (`make icons`) with headless
+    GL tests in `test/engine/render_test.c`.
+- **`[neon]` `io` `.locus` v1 tiled lossless WebP brush persistence & DD export warning (`io`)**:
+  - Implement `src/io/sexpr/brush.c` (`<= 4096×4096 px` macro-tile lossless
+    WebP packer/unpacker), `(brushes ...)` / `(brush <seq>)` in `.locus` v1,
+    portable `(embedded-assets ...)` traversal, and `.dungeondraft_map`
+    `io_warn_unsupported` with round-trip and fuzz tests in `test/io/`.
+- **`[neon]` `session` undoable brush strokes/props, live audition & layer/Z-order cascades (`session`)**:
+  - Implement `src/session/brushes.c` (`session_add_brush()`, atomic
+    `session_commit_brush_stroke()`, coalesced `session_set_brushes_props()`),
+    extend live-audition pick, layer/delete/Z-order cascades for
+    `map_kind_brush` with unit tests in `test/session/`.
+- **`[neon]` `editor` GPU `R8` chunk atlas, `Terrain Brush` (`B`), `Select` (`V`) integration & `Area` Circle Brush (`Shift+B`) (`editor`, `chrome`)**:
+  - Implement paged `1024×1024` `GL_R8` chunk atlas (`src/editor/render_brush.c`)
+    on the shared live/export + `shadow_h` height pipeline, `Terrain Brush`
+    (`B`) tool (`src/editor/tools/brush*.c`: dual-ring cursor, `1`/`2`/`3`
+    modes, Erase `[Active|All]`, wheel controls, mask stack UI, Inspector
+    reuse), 9th `Brush` Select filter + Items tree (ignoring canvas picks),
+    `Area` Circle Brush (`Shift+B`) Reshape UI/preview, `cmds.toml` updates,
+    unit tests, and `test/chrome/captures/brush_stress.cfg` (`make visual`).
 
 ---
 
