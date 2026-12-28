@@ -1087,6 +1087,23 @@ static void t_area_shape_brush(void)
             area_check_brush_geom(test_loc_here(), &rings, &geom);
         }
     }
+
+    // 8. AFL reproducer: high-roughness pinch-off sliver must be filtered so
+    //    emitted rings never kiss at a shared vertex (!geom.has_error).
+    struct pt afl_pinch[5] = {
+        { 6.5842288120480763, -7.778881050304725 },
+        { 8.4861605763503771, -5.8769202659908579 },
+        { 3.4861605764228525, -10.876915504452398 },
+        { -0.92560412741452502, -15.876915485898611 },
+        { 1.0945654855370517, -10.877059112219083 },
+    };
+    require(map_area_shape_brush(afl_pinch, 5, (struct map_area_brush_opts) {
+        .radius = 2.1357001028506102,
+        .roughness = 0.91764705899116339,
+        .rdp_tol = 0.00079588762157757446,
+        .catmull_rom = false,
+    }, &rings));
+    area_check_brush_geom(test_loc_here(), &rings, &geom);
 }
 
 static void t_area_bool_multi_ring(void)
