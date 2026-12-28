@@ -57,7 +57,7 @@ struct map_layer
     bool visible;
     bool locked;
     bool printable;
-    map_id_arr items; // Bottom-to-top Z-order (paths, walls, freestanding portals, objects, texts, area_ops)
+    map_id_arr items; // Bottom-to-top Z-order (brushes, paths, walls, freestanding portals, objects, texts, area_ops)
 };
 typedef arr(struct map_layer) map_layer_arr;
 
@@ -95,6 +95,7 @@ struct map_level
     map_light_arr lights;
     map_group_arr groups;
     map_area_arr areas;
+    map_brush_arr brushes;
 };
 typedef arr(struct map_level) map_level_arr;
 
@@ -226,6 +227,8 @@ void map_layer_free(struct map_layer *);
 [[nodiscard]] const struct map_light *map_light_get_c(const struct map *, map_id id);
 [[nodiscard]] struct map_group *map_group_get(struct map *, map_id id);
 [[nodiscard]] const struct map_group *map_group_get_c(const struct map *, map_id id);
+[[nodiscard]] struct map_brush *map_brush_get(struct map *, map_id id);
+[[nodiscard]] const struct map_brush *map_brush_get_c(const struct map *, map_id id);
 [[nodiscard]] struct map_curve *map_entity_curve(struct map *, map_id id);
 [[nodiscard]] const struct map_curve *map_entity_curve_c(const struct map *, map_id id);
 [[nodiscard]] bool map_entity_curve_bounds_ok(
@@ -245,6 +248,8 @@ void map_layer_free(struct map_layer *);
         struct map *, map_id layer_id, const struct map_text *src);
 [[nodiscard]] map_id map_add_light(
         struct map *, map_id level_id, const struct map_light *src);
+[[nodiscard]] map_id map_add_brush(
+        struct map *, map_id layer_id, const struct map_brush *src);
 
 [[nodiscard]] bool map_restore_path(struct map *, const struct map_path *src);
 [[nodiscard]] bool map_restore_wall(struct map *, const struct map_wall *src);
@@ -253,6 +258,7 @@ void map_layer_free(struct map_layer *);
 [[nodiscard]] bool map_restore_text(struct map *, const struct map_text *src);
 [[nodiscard]] bool map_restore_light(
         struct map *, map_id level_id, const struct map_light *src);
+[[nodiscard]] bool map_restore_brush(struct map *, const struct map_brush *src);
 [[nodiscard]] bool map_level_set_lighting(
         struct map *, map_id level_id, const struct map_light_env *env);
 

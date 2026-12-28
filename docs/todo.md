@@ -20,13 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Brush — Stacked Per-Layer Terrain Brush & Area Circle Brush
 
-- **`[neon]` `map/brush` sparse `R8` core, dab rasterizer, XOR+RLE deltas & document integration (`map`)**:
-  - Implement `src/map/brush.{h,c}`, `src/map/brush_paint.c`, and
-    `src/map/map_brushes.c` (sparse `64×64` `R8` chunks @ `32 px/cell`, integer
-    `origin` O(1) `map_resize()`, Paint/Erase/Smooth flow & world-space noise
-    edge, self-inverse XOR+RLE `map_brush_delta`, `lvl->brushes` &
-    `layer->items` CRUD/validate) with `test/map/brush_test.c` &
-    `map_brush_fuzz`.
 - **`[neon]` `map/area` multi-ring Circle Brush sweep, rocky roughness & multi-ring booleans (`map`, `session`)**:
   - Implement `map_area_shape_brush()` (capsule sweep + binary-tree
     `poly_bool_union` + optional rocky normal perturbation + `poly_clean()` +

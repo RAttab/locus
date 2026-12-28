@@ -83,6 +83,12 @@ struct bbox map_entity_bounds(const struct map *m, map_id id)
     assert(m);
     switch (map_id_kind(id))
     {
+    case map_kind_brush: {
+        const struct map_brush *br = map_brush_get_c(m, id);
+        if (!br || !br->chunks.len) return bbox_nil();
+        struct bbox bb = map_brush_bounds(br);
+        return bbox_valid(bb) ? bb : bbox_nil();
+    }
     case map_kind_path: {
         const struct map_path *p = map_path_get_c(m, id);
         return p ? map_path_bounds(p) : bbox_nil();

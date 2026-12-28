@@ -337,7 +337,8 @@ static bool map_bundle_cap_collect(
     for (size_t i = 0; i < len; ++i) {
         map_id id = ids[i];
         enum map_kind kind = map_entity_kind(ctx->m, id);
-        if (kind == map_kind_nil || kind == map_kind_area_op) return false;
+        if (kind == map_kind_nil || kind == map_kind_area_op || kind == map_kind_brush)
+            return false;
         if (kind == map_kind_area && !include_areas) continue;
 
         map_id lid = map_entity_level_id(ctx->m, id);

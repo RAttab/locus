@@ -117,6 +117,9 @@ void map_level_free(struct map_level *lvl)
     for (size_t i = 0; i < lvl->areas.len; ++i)
         map_area_free(&lvl->areas.v[i]);
     arr_free(&lvl->areas);
+    for (size_t i = 0; i < lvl->brushes.len; ++i)
+        map_brush_free(&lvl->brushes.v[i]);
+    arr_free(&lvl->brushes);
     for (size_t i = 0; i < lvl->layers.len; ++i)
         map_layer_free(&lvl->layers.v[i]);
     arr_free(&lvl->layers);
@@ -759,6 +762,11 @@ bool map_index_rebuild_level(struct map *m, size_t lvl_ix, uint64_t *out_max_seq
                     m, a->ops.v[j].id, map_pack_area_op_ix(lvl_ix, i, j), out_max_seq))
                 return false;
         }
+    }
+    for (size_t i = 0; i < lvl->brushes.len; ++i) {
+        if (!map_index_put_seq(
+                m, lvl->brushes.v[i].id, map_pack_entity_ix(lvl_ix, i), out_max_seq))
+            return false;
     }
     return true;
 }

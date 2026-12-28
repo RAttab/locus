@@ -16,6 +16,7 @@
 // -----------------------------------------------------------------------------
 
 #include "map/area_test.c"
+#include "map/brush_test.c"
 #include "map/curve_test.c"
 #include "map/entities_test.c"
 #include "map/grid_test.c"
@@ -34,6 +35,7 @@ int main(int argc, char **argv)
 {
     static const struct test_suite suites[] = {
         test_suite(area),
+        test_suite(brush),
         test_suite(curve),
         test_suite(entities),
         test_suite(grid),

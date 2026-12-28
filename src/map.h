@@ -23,6 +23,7 @@
 #include "map/text.h"
 #include "map/group.h"
 #include "map/area.h"
+#include "map/brush.h"
 #include "map/history.h"
 #include "map/map.h"
 #include "map/bundle.h"

@@ -63,7 +63,22 @@ static void map_resize_fire_hooks(struct map *m, double dx, double dy)
         hooks[i].fn(m, dx, dy, hooks[i].ctx);
 }
 
-static void map_shift_level_entities(struct map_level *lvl, double dx, double dy)
+static bool map_brushes_can_shift(const struct map *m, int64_t d_left, int64_t d_top)
+{
+    for (size_t i = 0; i < m->levels.len; ++i) {
+        const struct map_level *lvl = &m->levels.v[i];
+        for (size_t j = 0; j < lvl->brushes.len; ++j) {
+            int32_t nx = 0, ny = 0;
+            if (ckd_add(&nx, lvl->brushes.v[j].origin.x, d_left) ||
+                ckd_add(&ny, lvl->brushes.v[j].origin.y, d_top))
+                return false;
+        }
+    }
+    return true;
+}
+
+static void map_shift_level_entities(
+        struct map_level *lvl, double dx, double dy, int64_t d_left, int64_t d_top)
 {
     for (size_t i = 0; i < lvl->paths.len; ++i)
         (void) map_curve_shift(&lvl->paths.v[i].curve, dx, dy);
@@ -71,6 +86,10 @@ static void map_shift_level_entities(struct map_level *lvl, double dx, double dy
         (void) map_curve_shift(&lvl->walls.v[i].curve, dx, dy);
     for (size_t i = 0; i < lvl->areas.len; ++i)
         (void) map_area_shift(&lvl->areas.v[i], dx, dy);
+    for (size_t i = 0; i < lvl->brushes.len; ++i) {
+        lvl->brushes.v[i].origin.x = (int32_t) ((int64_t) lvl->brushes.v[i].origin.x + d_left);
+        lvl->brushes.v[i].origin.y = (int32_t) ((int64_t) lvl->brushes.v[i].origin.y + d_top);
+    }
 
     struct pt delta = make_pt(dx, dy);
     for (size_t i = 0; i < lvl->portals.len; ++i) {
@@ -86,8 +105,12 @@ static void map_shift_level_entities(struct map_level *lvl, double dx, double dy
         lvl->lights.v[i].pos = pt_add(lvl->lights.v[i].pos, delta);
 }
 
-static bool map_shift_all_levels(struct map *m, double dx, double dy)
+static bool map_shift_all_levels(struct map *m, int64_t d_left, int64_t d_top)
 {
+    if (!map_brushes_can_shift(m, d_left, d_top)) return false;
+
+    double dx = (double) d_left;
+    double dy = (double) d_top;
     for (size_t i = 0; i < m->levels.len; ++i) {
         if (bvh_shift(&m->levels.v[i].spatial, dx, dy)) continue;
         for (size_t j = 0; j < i; ++j)
@@ -95,7 +118,7 @@ static bool map_shift_all_levels(struct map *m, double dx, double dy)
         return false;
     }
     for (size_t i = 0; i < m->levels.len; ++i)
-        map_shift_level_entities(&m->levels.v[i], dx, dy);
+        map_shift_level_entities(&m->levels.v[i], dx, dy, d_left, d_top);
     return true;
 }
 
@@ -114,13 +137,11 @@ bool map_resize(
         return true;
     }
 
-    double dx = (double) d_left;
-    double dy = (double) d_top;
-    if (!map_shift_all_levels(m, dx, dy)) return false;
+    if (!map_shift_all_levels(m, d_left, d_top)) return false;
 
     m->grid.w = new_w;
     m->grid.h = new_h;
-    map_resize_fire_hooks(m, dx, dy);
+    map_resize_fire_hooks(m, (double) d_left, (double) d_top);
     return true;
 }
 
@@ -159,6 +180,12 @@ struct map_resize_area_curve_snap
     struct { uint32_t off, len; } pt;
 };
 
+struct map_resize_brush_snap
+{
+    map_id id;
+    int32_t x, y;
+};
+
 struct map_resize_lvl
 {
     map_id level_id;
@@ -170,6 +197,7 @@ struct map_resize_lvl
     arr(struct map_resize_pos_snap) lights;
     arr(struct map_resize_area_snap) areas;
     arr(struct map_resize_area_curve_snap) area_curves;
+    arr(struct map_resize_brush_snap) brushes;
     pt_arr pts;
 };
 
@@ -253,6 +281,13 @@ static void map_resize_restore_level_snap(
         struct map_light *light = map_light_get(m, snap->lights.v[j].id);
         if (light) light->pos = snap->lights.v[j].pos;
     }
+    for (size_t j = 0; j < snap->brushes.len; ++j) {
+        struct map_brush *br = map_brush_get(m, snap->brushes.v[j].id);
+        if (br) {
+            br->origin.x = snap->brushes.v[j].x;
+            br->origin.y = snap->brushes.v[j].y;
+        }
+    }
 }
 
 static bool map_resize_cmd_revert(void *raw, void *doc)
@@ -267,9 +302,8 @@ static bool map_resize_cmd_revert(void *raw, void *doc)
         return true;
     }
 
-    double dx = (double) c->delta.left;
-    double dy = (double) c->delta.top;
-    if (!map_shift_all_levels(m, -dx, -dy)) return false;
+    if (!map_shift_all_levels(m, -(int64_t) c->delta.left, -(int64_t) c->delta.top))
+        return false;
 
     m->grid.w = c->old.w;
     m->grid.h = c->old.h;
@@ -279,7 +313,7 @@ static bool map_resize_cmd_revert(void *raw, void *doc)
         if (lvl) map_resize_restore_level_snap(m, lvl, &c->levels.v[i]);
     }
 
-    map_resize_fire_hooks(m, -dx, -dy);
+    map_resize_fire_hooks(m, -(double) c->delta.left, -(double) c->delta.top);
     return true;
 }
 
@@ -296,6 +330,7 @@ static void map_resize_cmd_free(void *raw)
         arr_free(&c->levels.v[i].lights);
         arr_free(&c->levels.v[i].areas);
         arr_free(&c->levels.v[i].area_curves);
+        arr_free(&c->levels.v[i].brushes);
         arr_free(&c->levels.v[i].pts);
     }
     arr_free(&c->levels);
@@ -316,6 +351,7 @@ static size_t map_resize_cmd_bytes(const void *raw)
         total += l->lights.cap * sizeof(l->lights.v[0]);
         total += l->areas.cap * sizeof(l->areas.v[0]);
         total += l->area_curves.cap * sizeof(l->area_curves.v[0]);
+        total += l->brushes.cap * sizeof(l->brushes.v[0]);
         total += l->pts.cap * sizeof(l->pts.v[0]);
     }
     return total;
@@ -419,6 +455,14 @@ static struct map_resize_lvl map_resize_snapshot_level(const struct map_level *l
         arr_push(&snap.lights, ((struct map_resize_pos_snap) {
             .id = lvl->lights.v[i].id,
             .pos = lvl->lights.v[i].pos,
+        }));
+    }
+    arr_reserve(&snap.brushes, lvl->brushes.len);
+    for (size_t i = 0; i < lvl->brushes.len; ++i) {
+        arr_push(&snap.brushes, ((struct map_resize_brush_snap) {
+            .id = lvl->brushes.v[i].id,
+            .x = lvl->brushes.v[i].origin.x,
+            .y = lvl->brushes.v[i].origin.y,
         }));
     }
     return snap;
