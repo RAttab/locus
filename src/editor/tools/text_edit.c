@@ -255,6 +255,14 @@ void editor_text_edit_cancel_if_missing(void)
     engine_redraw();
 }
 
+static size_t text_edit_clamp_utf8(const struct strbuf *buf, size_t pos)
+{
+    pos = locus_min(pos, buf->len);
+    while (pos > 0 && pos < buf->len && ((uint8_t) buf->str[pos] & 0xC0U) == 0x80U)
+        pos--;
+    return pos;
+}
+
 void editor_text_edit_sync_from_panel(map_id entity_id, struct str text)
 {
     struct editor_text_edit *te = text_edit_get();
@@ -262,8 +270,8 @@ void editor_text_edit_sync_from_panel(map_id entity_id, struct str text)
 
     strbuf_set(&te->buf, text);
     strbuf_set(&te->orig, text);
-    te->caret = locus_min(te->caret, te->buf.len);
-    te->anchor = locus_min(te->anchor, te->buf.len);
+    te->caret = text_edit_clamp_utf8(&te->buf, te->caret);
+    te->anchor = text_edit_clamp_utf8(&te->buf, te->anchor);
     engine_redraw();
 }
 

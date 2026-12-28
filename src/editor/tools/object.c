@@ -8,7 +8,6 @@
 // constants & tables
 // -----------------------------------------------------------------------------
 
-constexpr unit object_tool_lbl_w = 78;
 
 enum object_ckey : uint64_t
 {
@@ -300,7 +299,7 @@ static void object_tool_sync_creation_asset(struct object_tool *ot)
                 object_clear_prefab(ot);
                 ot->prefab.id = sel;
                 ot->prefab.valid = info.disk_path.len &&
-                    map_prefab_load(info.disk_path, &ot->prefab.bundle);
+                    io_prefab_load(info.disk_path, &ot->prefab.bundle);
                 ot->var.active = false;
                 set_cleared = true;
             }
@@ -1030,15 +1029,15 @@ static void object_tool_build_layout(struct object_tool *ot)
 
             ui_col(.gap = ui_gap_sm, .w = ui_grow(1), .handle = &ot->nodes.single) {
                 ui_item(&ot->ui.asset, .w = ui_grow(1));
-                ui_form(object_tool_lbl_w, .gap_y = ui_gap_xs) {
+                ui_form(editor_st.panel.lbl_w.object, .gap_y = ui_gap_xs) {
                     ui_field("Scale", &ot->ui.scale);
                     ui_field("Angle", &ot->ui.angle);
                 }
                 editor_build_flip_row(&ot->ui.flip.h, &ot->ui.flip.v);
-                ui_form(object_tool_lbl_w, .gap_y = ui_gap_xs, .handle = &ot->nodes.tint) {
+                ui_form(editor_st.panel.lbl_w.object, .gap_y = ui_gap_xs, .handle = &ot->nodes.tint) {
                     ui_field("Tint", &ot->ui.tint);
                 }
-                ui_form(object_tool_lbl_w, .gap_y = ui_gap_xs, .hidden = true,
+                ui_form(editor_st.panel.lbl_w.object, .gap_y = ui_gap_xs, .hidden = true,
                         .handle = &ot->nodes.custom_color)
                 {
                     ui_field("Custom Color", &ot->ui.custom_color);
@@ -1059,12 +1058,12 @@ static void object_tool_build_layout(struct object_tool *ot)
                         ot->nodes.set.clear = ui_item(&ot->ui.set.clear);
                     }
                 }
-                ui_form(object_tool_lbl_w, .gap_y = ui_gap_xs, .hidden = true,
+                ui_form(editor_st.panel.lbl_w.object, .gap_y = ui_gap_xs, .hidden = true,
                         .handle = &ot->nodes.set.order)
                 {
                     ui_field("Order", &ot->ui.set.order);
                 }
-                editor_scatter_ui_build(&ot->ui.var, object_tool_lbl_w);
+                editor_scatter_ui_build(&ot->ui.var, editor_st.panel.lbl_w.object);
                 ui_item(&ot->ui.reroll, .w = ui_grow(1));
             }
         }

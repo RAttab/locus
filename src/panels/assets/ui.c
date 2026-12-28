@@ -8,27 +8,14 @@
 // state & constants
 // -----------------------------------------------------------------------------
 
-// Default width fits 4 default tiles (4*88 + 3*4) + well pad (6) + scrollbar (10) + panel pad (16).
-constexpr unit panels_assets_width = 396;
-constexpr unit panels_assets_min_width = 280;
-constexpr unit panels_assets_max_width = 640;
-constexpr unit panels_assets_tile_min = 48;
-constexpr unit panels_assets_tile_max = 144;
-constexpr unit panels_assets_tile_default = 88;
-constexpr unit panels_assets_fuzzy_w = 76;
-constexpr unit panels_assets_tile_sz_w = 84;
-constexpr unit panels_assets_filter_list_h = 160;
-constexpr unit panels_assets_filter_list_min_h = 72;
-constexpr unit panels_assets_filter_list_max_h = 560;
-// Height reserved for panel header/padding + 3 top filter rows + summary + minimum tile grid.
-constexpr unit panels_assets_filter_base_reserve = 310;
-constexpr unit panels_assets_pick_banner_reserve = 60;
-// Height per collapsible filter section chrome: splitter + section header + search row + gaps.
-constexpr unit panels_assets_filter_sec_chrome = 52;
 constexpr size_t panels_assets_link_cap = 8;
-constexpr uint64_t panels_assets_menu_tags = 0x1001ULL;
-constexpr uint64_t panels_assets_menu_delete_prefab = 0x1002ULL;
-constexpr uint64_t panels_assets_menu_link_base = 0x1003ULL;
+
+enum panels_assets_menu_id : uint64_t
+{
+    panels_assets_menu_tags = (uint64_t) UINT32_MAX + 1ULL,
+    panels_assets_menu_delete_prefab,
+    panels_assets_menu_link_base,
+};
 
 struct panels_assets_kind_btn
 {
@@ -253,9 +240,8 @@ static void panels_assets_rescan(void)
 static bool panels_assets_poll_db(struct panels_assets *ax)
 {
     struct assets_db *db = session_assets_db();
-    bool swapped = assets_db_poll(db);
     uint32_t gen = assets_db_gen(db);
-    if (swapped || gen != ax->last_gen) {
+    if (gen != ax->last_gen) {
         ax->last_gen = gen;
         ax->dirty.query = true;
         ax->dirty.packs = true;
@@ -347,15 +333,15 @@ static void panels_assets_init_filter_ui(
         .title = sp->title,
         .is_packs = sp->is_packs,
         .ci = sp->ci,
-        .list = { .h = panels_assets_filter_list_h },
+        .list = { .h = panels_st.assets.filter.h },
         .node = { .split = ui_node_nil, .list = ui_node_nil },
     };
     ui->split = ui_splitter(
             .dir = ui_dir_col,
             .target = &sec->list.h,
-            .min = panels_assets_filter_list_min_h,
-            .max = panels_assets_filter_list_max_h,
-            .reset_val = panels_assets_filter_list_h,
+            .min = panels_st.assets.filter.min_h,
+            .max = panels_st.assets.filter.max_h,
+            .reset_val = panels_st.assets.filter.h,
             .invert = true,
             .id = sp->split.id,
             .tooltip = sp->split.tip);
@@ -465,8 +451,8 @@ static void panels_assets_init_widgets(struct panels_assets *ax, struct ui_panel
             .id = "assets_fuzzy",
             .tooltip = "Fuzzy search threshold (100% = exact/substring only)");
     ax->ui.tile_sz = ui_slider(
-            .value = panels_assets_tile_default,
-            .min = panels_assets_tile_min, .max = panels_assets_tile_max,
+            .value = panels_st.assets.tile.base,
+            .min = panels_st.assets.tile.min, .max = panels_st.assets.tile.max,
             .step = 4.0, .precision = 0, .unit = "px",
             .id = "assets_tile_size", .tooltip = "Thumbnail size");
     ax->ui.wide_tiles = ui_button(
@@ -481,7 +467,7 @@ static void panels_assets_init_widgets(struct panels_assets *ax, struct ui_panel
     ax->ui.scan.lbl = ui_label(
             .str = ui_str_buf_new(40), .variant = ui_label_small, .id = "assets_scan_lbl");
     ax->ui.grid = ui_tile_grid(
-            .tile_size = panels_assets_tile_default, .show_labels = true,
+            .tile_size = panels_st.assets.tile.base, .show_labels = true,
             .id = "assets_grid");
     ax->ui.summary = ui_label(
             .str = ui_str_buf_new(48), .variant = ui_label_muted, .id = "assets_summary");
@@ -536,8 +522,8 @@ static void panels_assets_build_layout(struct panels_assets *ax)
                 ui_item(&ax->ui.fav_only);
                 ui_item(&ax->ui.color_only);
                 ui_spacer();
-                ui_item(&ax->ui.fuzzy, .w = ui_px(panels_assets_fuzzy_w));
-                ui_item(&ax->ui.tile_sz, .w = ui_px(panels_assets_tile_sz_w));
+                ui_item(&ax->ui.fuzzy, .w = ui_px(panels_st.assets.fuzzy_w));
+                ui_item(&ax->ui.tile_sz, .w = ui_px(panels_st.assets.tile.sz_w));
                 ui_item(&ax->ui.wide_tiles);
             }
             ui_row(.gap = ui_gap_sm, .w = ui_grow(1), .align = ui_align_center,

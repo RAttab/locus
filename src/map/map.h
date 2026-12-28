@@ -113,12 +113,14 @@ struct map_opts
     struct map_grid grid; // {0} -> map_grid_default()
     const struct map_layer_def *default_layers;
     size_t default_layers_len;
+    const struct map_palette *palette; // nullptr -> map_palette_default()
 };
 
 struct map
 {
     struct strbuf name;
     struct map_grid grid;
+    struct map_palette palette;
     map_level_arr levels;          // Bottom-to-top (>= 1 level)
     map_id active_level;
     map_layer_def_arr default_layers;
@@ -140,6 +142,8 @@ locus_alloc(map_free) struct map *map_alloc_preset(
         const struct map_layer_def *default_layers, size_t default_layers_len);
 
 [[nodiscard]] map_id map_new_id(struct map *, enum map_kind);
+size_t map_collect_used_colors(
+        const struct map *, size_t max_len, map_rgba_arr *out);
 
 
 // -----------------------------------------------------------------------------
@@ -342,5 +346,8 @@ void map_del_shift_hook(struct map *, map_shift_fn, void *ctx);
 [[nodiscard]] hist_id map_hist_resize(
         struct map *, struct hist_tree *,
         int32_t d_left, int32_t d_top, int32_t d_right, int32_t d_bottom);
+
+[[nodiscard]] bool map_index_rebuild_level(
+        struct map *, size_t lvl_ix, uint64_t *out_max_seq);
 
 [[nodiscard]] bool map_validate(const struct map *);

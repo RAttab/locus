@@ -53,17 +53,24 @@ static void t_workspace_rail_menu_tools_and_compact(void)
     chrome_ws_test_begin();
     engine_step();
 
-    // 1. Locus menu opens anchored to rail.menu_btn; disabled items stay open; Shortcuts opens modal.
+    // 1. Locus menu opens anchored to rail.menu_btn; Export opens Export modal; Shortcuts opens modal.
     chrome_test_click_elem(test_loc_here(), chrome_view_rail, "menu_btn");
     struct rect menu_r = chrome_elem_rect(chrome_view_rail, str_lit("menu"));
     require(expect_gt(menu_r.w, 0));
     expect_eq(menu_r.x, ui_rail_w);
 
-    unit y_open = menu_r.y + ui_st.menu.pad.h + ui_st.menu.row.h + ui_st.menu.row.h / 2;
-    chrome_click_pos(make_pos(menu_r.x + menu_r.w / 2, y_open));
-    expect(!rect_is_nil(chrome_elem_rect(chrome_view_rail, str_lit("menu"))));
+    unit y_export = menu_r.y + ui_st.menu.pad.h + 5 * ui_st.menu.row.h + ui_st.menu.sep.h +
+                    ui_st.menu.row.h / 2;
+    chrome_click_pos(make_pos(menu_r.x + menu_r.w / 2, y_export));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_rail, str_lit("menu"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("modal"))));
+    chrome_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("modal"))));
 
-    unit y_sc = menu_r.y + ui_st.menu.pad.h + 6 * ui_st.menu.row.h + 2 * ui_st.menu.sep.h +
+    chrome_test_click_elem(test_loc_here(), chrome_view_rail, "menu_btn");
+    menu_r = chrome_elem_rect(chrome_view_rail, str_lit("menu"));
+    require(expect_gt(menu_r.w, 0));
+    unit y_sc = menu_r.y + ui_st.menu.pad.h + 7 * ui_st.menu.row.h + 2 * ui_st.menu.sep.h +
                 ui_st.menu.row.h / 2;
     chrome_click_pos(make_pos(menu_r.x + menu_r.w / 2, y_sc));
     expect(rect_is_nil(chrome_elem_rect(chrome_view_rail, str_lit("menu"))));
@@ -204,11 +211,34 @@ static void t_workspace_status_popovers_hints_log_and_zoom(void)
     session_set_ruler(false);
     engine_step();
 
-    // 4. chrome_status_log timed override, per-frame wake re-arm, click-to-dismiss, and TTL expiration.
+    // 4. Verbose log gating + chrome_status_log timed override, per-frame wake re-arm, click-to-dismiss, and TTL.
+    expect(!locus_verbose());
+    test_stderr_clear();
+    dbg("suppressed debug");
+    dbgf("suppressed debug %d", 1);
+    chrome_log(st_info, "Suppressed info");
+    expect(chrome_status_log_active());
+    expect_eq(test_stderr_read(nullptr, 0), 0U);
+
+    locus_set_verbose(true);
+    expect(locus_verbose());
+    test_stderr_clear();
+    dbgf("visible debug %d", 7);
+    chrome_log(st_info, "Visible info");
+    char vlog[256] = {0};
+    expect_gt(test_stderr_read(vlog, sizeof(vlog)), 0U);
+    expect_not_null(strstr(vlog, "visible debug 7"));
+    expect_not_null(strstr(vlog, "<inf> Visible info"));
+    locus_set_verbose(false);
+
     (void) engine_test_take_wake();
     sys_ts t0 = sys_now();
+    test_stderr_clear();
     chrome_log(st_warn, "Check layer warning");
     expect(chrome_status_log_active());
+    char wlog[256] = {0};
+    expect_gt(test_stderr_read(wlog, sizeof(wlog)), 0U);
+    expect_not_null(strstr(wlog, "<wrn> Check layer warning"));
     sys_ts wake = engine_test_take_wake();
     expect_ge(wake, t0 + 5 * sys_sec);
     // An intervening frame resets engine.wake.next; status must re-arm its deadline while active.
@@ -953,6 +983,124 @@ static void t_workspace_lighting_tool_and_cookie_pick(void)
 }
 
 
+struct ws_f12_spy
+{
+    uint32_t f12_seen;
+    uint32_t ctrl_f12_seen;
+};
+
+struct ws_f12_modal
+{
+    struct ui_modal modal;
+    struct ws_f12_spy spy;
+};
+
+static void ws_f12_scan_keys(struct ws_f12_spy *spy)
+{
+    ev_foreach_key(ev) {
+        if (ev->state != ev_state_down || ev->c != ev_key_f12) continue;
+        if (ev_mods_eq(ev->mods, ev_mods_nil)) spy->f12_seen++;
+        else if (ev_mods_eq(ev->mods, ev_mods_ctrl)) spy->ctrl_f12_seen++;
+    }
+}
+
+static void ws_f12_modal_event(struct ui_modal *m)
+{
+    struct ws_f12_modal *fm = (struct ws_f12_modal *) m;
+    ws_f12_scan_keys(&fm->spy);
+}
+
+static void ws_f12_popup_event(void *ctx)
+{
+    ws_f12_scan_keys((struct ws_f12_spy *) ctx);
+}
+
+static void ws_f12_back_event(void *ctx)
+{
+    ws_f12_scan_keys((struct ws_f12_spy *) ctx);
+}
+
+static void t_workspace_f12_everywhere(void)
+{
+    chrome_test_begin();
+
+    struct ws_f12_spy back_spy = {0};
+    chrome_register(&(struct chrome_view_state) {
+        .state = &back_spy,
+        .view = chrome_view_editor,
+        .slots = chrome_slot_back,
+        .default_back = true,
+        .fn.event = ws_f12_back_event,
+    });
+    chrome_reset();
+    engine_step();
+
+    // 1. Open modal: bare F12 is intercepted before ui_overlay_event() and leaves modal open;
+    //    Ctrl+F12 still reaches the modal.
+    static const struct ui_modal_ops modal_ops = { .event = ws_f12_modal_event };
+    struct ws_f12_modal fm = {
+        .modal = ui_modal_new((struct ui_modal_opts) {
+            .title = "F12 Test Modal",
+            .ops = &modal_ops,
+            .closable = true,
+        }),
+    };
+    require(ui_modal_open(&fm.modal));
+    engine_step();
+
+    chrome_test_press_key(ev_key_f12, ev_mods_nil);
+    engine_step();
+    expect(ui_modal_is_open(&fm.modal));
+    expect_eq(fm.spy.f12_seen, 0U);
+    expect_eq(back_spy.f12_seen, 0U);
+
+    chrome_test_press_key(ev_key_f12, ev_mods_ctrl);
+    engine_step();
+    expect(ui_modal_is_open(&fm.modal));
+    expect_eq(fm.spy.ctrl_f12_seen, 1U);
+
+    ui_modal_free(&fm.modal);
+    engine_step();
+
+    // 2. Open non-modal popup overlay: bare F12 is intercepted before popup event and leaves it open.
+    struct ws_f12_spy pop_spy = {0};
+    static const struct ui_overlay_ops pop_ops = { .event = ws_f12_popup_event };
+    require(ui_overlay_push(ui_overlay_popup, &pop_ops, &pop_spy, nullptr));
+
+    chrome_test_press_key(ev_key_f12, ev_mods_nil);
+    engine_step();
+    expect(ui_overlay_has(&pop_spy));
+    expect_eq(pop_spy.f12_seen, 0U);
+    expect_eq(back_spy.f12_seen, 0U);
+
+    chrome_test_press_key(ev_key_f12, ev_mods_ctrl);
+    engine_step();
+    expect(ui_overlay_has(&pop_spy));
+    expect_eq(pop_spy.ctrl_f12_seen, 1U);
+
+    ui_overlay_pop(&pop_spy);
+    engine_step();
+
+    // 3. Inline text-edit mode: bare F12 is intercepted even while ui_cmd_dispatch() is skipped.
+    back_spy = (struct ws_f12_spy) {0};
+    chrome_workspace_set_text_edit(true);
+    engine_step();
+    expect(ui_scope_is_active(chrome_scope_editor_text_edit));
+
+    chrome_test_press_key(ev_key_f12, ev_mods_nil);
+    engine_step();
+    expect(chrome_workspace_text_edit());
+    expect_eq(back_spy.f12_seen, 0U);
+
+    chrome_test_press_key(ev_key_f12, ev_mods_ctrl);
+    engine_step();
+    expect_eq(back_spy.ctrl_f12_seen, 1U);
+
+    chrome_workspace_set_text_edit(false);
+    chrome_test_end();
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -965,4 +1113,5 @@ static const struct test_case workspace_tests[] = {
     test_case(workspace_tools_drawers_and_assets_context),
     test_case(workspace_area_pick_and_op_pick),
     test_case(workspace_lighting_tool_and_cookie_pick),
+    test_case(workspace_f12_everywhere),
 };

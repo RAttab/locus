@@ -230,6 +230,7 @@ struct ui_table ui_table_new(struct ui_table_opts opts)
     table.w = make_ui_widget(dim_nil());
     table.w.tabbable = true;
     table.w.nav_keys = true;
+    table.w.page_keys = true;
     table.w.ops = &ui_table_ops;
     table.w.id = opts.id;
     table.w.tooltip = opts.tooltip ? ui_str_c(opts.tooltip) : ui_str_nil();
@@ -505,7 +506,10 @@ static uint64_t ui_table_handle_keys(struct ui_table *table)
         if (ev->state == ev_state_up) continue;
 
         if (ev->c == ev_key_return) {
-            if (ev->state == ev_state_down && cur != SIZE_MAX && !table->rows.v[cur].disabled) {
+            if (ev->state == ev_state_down &&
+                !(ev->mods & ui_shortcut_mod_mask) &&
+                cur != SIZE_MAX && !table->rows.v[cur].disabled)
+            {
                 ev_consume_key(ev);
                 table->activated = true;
                 ret = table->rows.v[cur].user;
@@ -513,8 +517,11 @@ static uint64_t ui_table_handle_keys(struct ui_table *table)
             continue;
         }
         if (ev->c == ev_key_space) {
-            if (ev->state == ev_state_down && cur != SIZE_MAX
-             && !table->rows.v[cur].disabled && ui_table_has_checkbox(table)) {
+            if (ev->state == ev_state_down &&
+                !(ev->mods & ui_shortcut_mod_mask) &&
+                cur != SIZE_MAX && !table->rows.v[cur].disabled &&
+                ui_table_has_checkbox(table))
+            {
                 ev_consume_key(ev);
                 table->rows.v[cur].checked = !table->rows.v[cur].checked;
                 table->toggled = true;
@@ -523,6 +530,8 @@ static uint64_t ui_table_handle_keys(struct ui_table *table)
             }
             continue;
         }
+
+        if (!ev_mods_allows(ev->mods & ui_shortcut_mod_mask, ev_mods_shift)) continue;
 
         size_t next = SIZE_MAX;
         switch (ev->c)

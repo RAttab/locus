@@ -9,15 +9,6 @@
 // -----------------------------------------------------------------------------
 
 constexpr sys_ts panels_assets_hover_delay = 200 * sys_msec;
-constexpr unit panels_assets_preview_cap = 640;
-constexpr unit panels_assets_preview_max_w_pct = 65;
-constexpr unit panels_assets_preview_max_h_pct = 75;
-constexpr unit panels_assets_preview_min_w = 240;
-constexpr unit panels_assets_preview_min_art = 96;
-constexpr unit panels_assets_preview_floor_art = 64;
-constexpr unit panels_assets_preview_floor_card_w = 120;
-constexpr unit panels_assets_preview_placeholder_px = 32;
-constexpr struct dim panels_assets_preview_art_border = { 1, 1 };
 constexpr size_t panels_assets_preview_tag_show = 6;
 constexpr size_t panels_assets_preview_link_show = 3;
 
@@ -216,8 +207,8 @@ static unit panels_assets_preview_meta_h(const struct panels_assets_preview_meta
 
 static unit panels_assets_preview_cap_axis(unit avail, unit padded, unit frac_cap)
 {
-    unit floor_v = locus_min(panels_assets_preview_floor_art, avail);
-    unit want = locus_min(panels_assets_preview_cap, locus_min(frac_cap, padded));
+    unit floor_v = locus_min(panels_st.assets.preview.floor.art, avail);
+    unit want = locus_min(panels_st.assets.preview.cap, locus_min(frac_cap, padded));
     return locus_bound(want, floor_v, avail);
 }
 
@@ -227,9 +218,9 @@ static struct dim panels_assets_preview_art_cap(struct rect area, unit meta_h)
     unit avail_h = locus_max(area.h - meta_h, (unit) 0);
     return make_dim(
             panels_assets_preview_cap_axis(avail_w, area.w - ui_pad_panel.w * 4,
-                    (area.w * panels_assets_preview_max_w_pct) / 100),
+                    (area.w * panels_st.assets.preview.max_pct.w) / 100),
             panels_assets_preview_cap_axis(avail_h, area.h - ui_pad_panel.h * 2 - meta_h,
-                    (area.h * panels_assets_preview_max_h_pct) / 100));
+                    (area.h * panels_st.assets.preview.max_pct.h) / 100));
 }
 
 static struct rect panels_assets_preview_calc_card(
@@ -256,11 +247,14 @@ static struct rect panels_assets_preview_calc_card(
     if (cap.w > 0 && cap.h > 0)
         image_fit_size(src_w, src_h, (uint32_t) cap.w, (uint32_t) cap.h, &fit_w, &fit_h);
 
-    unit box_w = locus_bound((unit) fit_w, locus_min(panels_assets_preview_min_art, cap.w), cap.w);
-    unit box_h = locus_bound((unit) fit_h, locus_min(panels_assets_preview_min_art, cap.h), cap.h);
+    unit box_w = locus_bound(
+            (unit) fit_w, locus_min(panels_st.assets.preview.min_art, cap.w), cap.w);
+    unit box_h = locus_bound(
+            (unit) fit_h, locus_min(panels_st.assets.preview.min_art, cap.h), cap.h);
     unit max_card_w = locus_min(
-            area.w, locus_max(area.w - ui_pad_panel.w * 2, panels_assets_preview_floor_card_w));
-    unit card_w = locus_max(box_w, locus_min(panels_assets_preview_min_w, cap.w)) + ui_pad_panel.w * 2;
+            area.w, locus_max(area.w - ui_pad_panel.w * 2, panels_st.assets.preview.floor.card_w));
+    unit card_w = locus_max(box_w, locus_min(panels_st.assets.preview.min_w, cap.w))
+        + ui_pad_panel.w * 2;
     card_w = locus_bound(card_w, (unit) 0, locus_max(max_card_w, (unit) 0));
 
     unit card_h = locus_bound(meta_h + box_h, (unit) 0, locus_max(area.h, (unit) 0));
@@ -368,7 +362,7 @@ static void panels_assets_preview_render_art(
         .radius = ui_radius_ctrl,
     });
 
-    struct rect inner = ui_rect_inset(art_box, panels_assets_preview_art_border);
+    struct rect inner = ui_rect_inset(art_box, panels_st.assets.preview.art_border);
     struct panels_assets_wall_art wall = {0};
     if (tex.tex && meta->end_cap.id && panels_assets_wall_art_calc(
             meta->w, meta->h, tex, meta->end_cap.w, meta->end_cap.h, cap_tex, &wall))
@@ -385,7 +379,7 @@ static void panels_assets_preview_render_art(
         .checker = { .on = true },
         .placeholder = {
             .icon = chrome_asset_kind_icon(meta->kind),
-            .px = panels_assets_preview_placeholder_px,
+            .px = panels_st.assets.preview.placeholder_px,
             .fg = ui_st.fg.muted,
         },
     });

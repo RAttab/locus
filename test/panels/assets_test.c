@@ -3015,7 +3015,7 @@ static void t_assets_kind_mask_and_portal_objects(void)
     require(pwebp.data);
     locus_cleanup(strbuf_free) struct strbuf pfile = {0};
     path_join(&pfile, strbuf_str(&prefab_dir), str_lit("camp_set.prefab"));
-    require(map_prefab_save(strbuf_str(&pfile), &bundle, pwebp.data, pwebp.len));
+    require(io_prefab_save(strbuf_str(&pfile), &bundle, pwebp.data, pwebp.len));
     map_bundle_free(&bundle);
 
     asset_id id_door = assets_uri_id(str_lit("fs:default/textures/portals/oak_door.png"));

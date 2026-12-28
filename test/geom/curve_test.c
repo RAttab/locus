@@ -555,6 +555,24 @@ static void t_curve_catmull_rom(void)
         expect(pt_eq(out.v[0], dupes[0]));
         curve_check_last(test_loc_here(), &out, dupes[4]);
     }
+
+    // Extreme knot scale (d_prev, d_next near 1e154) overflows denom to +inf;
+    // curve_catmull_handle must fall back to the 1/3 chord handle cleanly.
+    {
+        double s = ldexp(1.0, 1020);
+        const struct pt huge[] = {
+            { -3.0 * s, -3.0 * s },
+            {  3.0 * s,  3.0 * s },
+            { -3.0 * s,  3.0 * s },
+            {  3.0 * s, -3.0 * s },
+        };
+        locus_cleanup(arr_cleanup) pt_arr out = {0};
+        curve_catmull_rom(&out, huge, array_len(huge), false, 0.25);
+        curve_check_all_finite(test_loc_here(), out.v, out.len);
+        expect_eq(out.len, array_len(huge));
+        for (size_t i = 0; i < out.len && i < array_len(huge); ++i)
+            expect(pt_eq(out.v[i], huge[i]));
+    }
 }
 
 

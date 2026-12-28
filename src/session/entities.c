@@ -546,18 +546,49 @@ bool session_move_entities(
 
 struct session_layer_move_item { map_id id, prev_layer; };
 struct session_layer_order_snap { map_id layer_id; map_id_arr items; };
+typedef arr(struct session_layer_order_snap) session_layer_order_arr;
 struct session_hist_ents_layer
 {
     map_id next_layer;
     arr(struct session_layer_move_item) items;
-    arr(struct session_layer_order_snap) prev_orders;
+    session_layer_order_arr prev_orders;
 };
+
+static void session_layer_orders_free(session_layer_order_arr *orders)
+{
+    for (size_t i = 0; i < orders->len; ++i)
+        arr_free(&orders->v[i].items);
+    arr_free(orders);
+}
+
+static void session_layer_orders_restore(struct map *m, const session_layer_order_arr *orders)
+{
+    for (size_t i = 0; i < orders->len; ++i) {
+        const struct session_layer_order_snap *s = &orders->v[i];
+        (void) map_layer_set_items_order(m, s->layer_id, s->items.v, s->items.len);
+    }
+}
+
+static void session_layer_orders_snap_push(
+        const struct map *m, map_id layer_id, session_layer_order_arr *out)
+{
+    const struct map_layer *lyr = map_layer_c(m, layer_id, nullptr);
+    if (!lyr) return;
+    struct session_layer_order_snap snap = { .layer_id = layer_id };
+    arr_copy(&snap.items, &lyr->items);
+    arr_push(out, snap);
+}
 
 static bool session_hist_ents_layer_apply(void *raw, void *doc)
 {
     struct session_hist_ents_layer *c = raw;
     for (size_t i = 0; i < c->items.len; ++i) {
-        if (!map_entity_set_layer(doc, c->items.v[i].id, c->next_layer)) return false;
+        if (!map_entity_set_layer(doc, c->items.v[i].id, c->next_layer)) {
+            for (size_t j = i; j-- > 0; )
+                (void) map_entity_set_layer(doc, c->items.v[j].id, c->items.v[j].prev_layer);
+            session_layer_orders_restore(doc, &c->prev_orders);
+            return false;
+        }
     }
     return true;
 }
@@ -565,14 +596,27 @@ static bool session_hist_ents_layer_apply(void *raw, void *doc)
 static bool session_hist_ents_layer_revert(void *raw, void *doc)
 {
     struct session_hist_ents_layer *c = raw;
+    locus_cleanup(session_layer_orders_free) session_layer_order_arr pre_orders = {0};
+    session_layer_orders_snap_push(doc, c->next_layer, &pre_orders);
+    for (size_t i = 0; i < c->prev_orders.len; ++i)
+        session_layer_orders_snap_push(doc, c->prev_orders.v[i].layer_id, &pre_orders);
+
     for (size_t i = c->items.len; i > 0; --i) {
-        if (!map_entity_set_layer(doc, c->items.v[i - 1].id, c->items.v[i - 1].prev_layer))
+        if (!map_entity_set_layer(doc, c->items.v[i - 1].id, c->items.v[i - 1].prev_layer)) {
+            for (size_t j = i; j < c->items.len; ++j)
+                (void) map_entity_set_layer(doc, c->items.v[j].id, c->next_layer);
+            session_layer_orders_restore(doc, &pre_orders);
             return false;
+        }
     }
     for (size_t i = 0; i < c->prev_orders.len; ++i) {
         const struct session_layer_order_snap *s = &c->prev_orders.v[i];
-        if (!map_layer_set_items_order(doc, s->layer_id, s->items.v, s->items.len))
+        if (!map_layer_set_items_order(doc, s->layer_id, s->items.v, s->items.len)) {
+            for (size_t j = 0; j < c->items.len; ++j)
+                (void) map_entity_set_layer(doc, c->items.v[j].id, c->next_layer);
+            session_layer_orders_restore(doc, &pre_orders);
             return false;
+        }
     }
     return true;
 }
@@ -581,9 +625,7 @@ static void session_hist_ents_layer_free(void *raw)
 {
     struct session_hist_ents_layer *c = raw;
     arr_free(&c->items);
-    for (size_t i = 0; i < c->prev_orders.len; ++i)
-        arr_free(&c->prev_orders.v[i].items);
-    arr_free(&c->prev_orders);
+    session_layer_orders_free(&c->prev_orders);
     mem_free(c);
 }
 
@@ -719,49 +761,82 @@ static int session_del_cmp_group_depth(const void *pa, const void *pb)
     return 0;
 }
 
-static bool session_hist_del_ents_apply(void *raw, void *doc)
-{
-    struct session_hist_del_ents *c = raw;
-    struct map *m = doc;
-    for (size_t i = 0; i < c->portals.len; ++i) {
-        if (!map_del_entity(m, c->portals.v[i].id)) return false;
-    }
-    for (size_t i = 0; i < c->ops.len; ++i) {
-        if (!map_del_entity(m, c->ops.v[i].op.id)) return false;
-    }
-    for (size_t i = 0; i < c->areas.len; ++i) {
-        if (!map_del_entity(m, c->areas.v[i].id)) return false;
-    }
-    for (size_t i = 0; i < c->walls.len; ++i) {
-        if (!map_del_entity(m, c->walls.v[i].id)) return false;
-    }
-    for (size_t i = 0; i < c->paths.len; ++i) {
-        if (!map_del_entity(m, c->paths.v[i].id)) return false;
-    }
-    for (size_t i = 0; i < c->objects.len; ++i) {
-        if (!map_del_entity(m, c->objects.v[i].id)) return false;
-    }
-    for (size_t i = 0; i < c->texts.len; ++i) {
-        if (!map_del_entity(m, c->texts.v[i].id)) return false;
-    }
-    for (size_t i = 0; i < c->lights.len; ++i) {
-        if (!map_del_entity(m, c->lights.v[i].id)) return false;
-    }
-    for (size_t i = c->groups.len; i > 0; --i) {
-        if (!map_del_entity(m, c->groups.v[i - 1].group.id)) return false;
-    }
-    for (size_t i = 0; i < c->pruned_groups.len; ++i) {
-        if (!map_del_entity(m, c->pruned_groups.v[i].id)) return false;
-    }
-    return true;
-}
-
 static bool session_del_restore_empty_group(
         struct map *m, map_id level_id, const struct map_group *src)
 {
     locus_cleanup(map_group_free) struct map_group copy = map_group_clone(src);
     arr_clear(&copy.members);
     return map_restore_group(m, level_id, &copy);
+}
+
+static bool session_hist_del_ents_apply(void *raw, void *doc)
+{
+    struct session_hist_del_ents *c = raw;
+    struct map *m = doc;
+    size_t n_portals = 0, n_ops = 0, n_areas = 0, n_walls = 0;
+    size_t n_paths = 0, n_objs = 0, n_texts = 0, n_lights = 0;
+    size_t n_groups = 0, n_pruned = 0;
+
+    for (; n_portals < c->portals.len; ++n_portals) {
+        if (!map_del_entity(m, c->portals.v[n_portals].id)) goto fail;
+    }
+    for (; n_ops < c->ops.len; ++n_ops) {
+        if (!map_del_entity(m, c->ops.v[n_ops].op.id)) goto fail;
+    }
+    for (; n_areas < c->areas.len; ++n_areas) {
+        if (!map_del_entity(m, c->areas.v[n_areas].id)) goto fail;
+    }
+    for (; n_walls < c->walls.len; ++n_walls) {
+        if (!map_del_entity(m, c->walls.v[n_walls].id)) goto fail;
+    }
+    for (; n_paths < c->paths.len; ++n_paths) {
+        if (!map_del_entity(m, c->paths.v[n_paths].id)) goto fail;
+    }
+    for (; n_objs < c->objects.len; ++n_objs) {
+        if (!map_del_entity(m, c->objects.v[n_objs].id)) goto fail;
+    }
+    for (; n_texts < c->texts.len; ++n_texts) {
+        if (!map_del_entity(m, c->texts.v[n_texts].id)) goto fail;
+    }
+    for (; n_lights < c->lights.len; ++n_lights) {
+        if (!map_del_entity(m, c->lights.v[n_lights].id)) goto fail;
+    }
+    for (; n_groups < c->groups.len; ++n_groups) {
+        size_t ix = c->groups.len - 1 - n_groups;
+        if (!map_del_entity(m, c->groups.v[ix].group.id)) goto fail;
+    }
+    for (; n_pruned < c->pruned_groups.len; ++n_pruned) {
+        if (!map_del_entity(m, c->pruned_groups.v[n_pruned].id)) goto fail;
+    }
+    return true;
+
+fail:
+    for (size_t i = n_pruned; i > 0; --i)
+        (void) session_del_restore_empty_group(m, c->level_id, &c->pruned_groups.v[i - 1]);
+    for (size_t i = n_groups; i > 0; --i) {
+        size_t ix = c->groups.len - i;
+        (void) session_del_restore_empty_group(m, c->level_id, &c->groups.v[ix].group);
+    }
+    for (size_t i = n_lights; i > 0; --i)
+        (void) map_restore_light(m, c->level_id, &c->lights.v[i - 1]);
+    for (size_t i = n_texts; i > 0; --i)
+        (void) map_restore_text(m, &c->texts.v[i - 1]);
+    for (size_t i = n_objs; i > 0; --i)
+        (void) map_restore_object(m, &c->objects.v[i - 1]);
+    for (size_t i = n_paths; i > 0; --i)
+        (void) map_restore_path(m, &c->paths.v[i - 1]);
+    for (size_t i = n_walls; i > 0; --i)
+        (void) map_restore_wall(m, &c->walls.v[i - 1]);
+    for (size_t i = n_areas; i > 0; --i)
+        (void) map_restore_area(m, c->level_id, &c->areas.v[i - 1]);
+    for (size_t i = 0; i < n_ops; ++i) {
+        const struct session_area_op_snap *s = &c->ops.v[i];
+        if (map_restore_area_op(m, s->area_id, &s->op))
+            (void) map_area_op_move(m, s->op.id, s->op_ix);
+    }
+    for (size_t i = n_portals; i > 0; --i)
+        (void) map_restore_portal(m, &c->portals.v[i - 1]);
+    return false;
 }
 
 static bool session_hist_del_ents_revert(void *raw, void *doc)

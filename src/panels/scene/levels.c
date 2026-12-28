@@ -161,6 +161,8 @@ static void panels_scene_event_levels_actions(struct panels_scene *sc)
     bool down_click = ui_button_event(&ui->down);
     bool del_click  = ui_button_event(&ui->del);
     uint64_t sel_lvl = ui_list_event(&ui->list);
+    struct ui_list_drop drop = {0};
+    bool has_drop = ui_list_dropped(&ui->list, &drop);
 
     // Commit any pending blur on the current level name before changing active level.
     panels_scene_poll_level_name(sc);
@@ -185,6 +187,17 @@ static void panels_scene_event_levels_actions(struct panels_scene *sc)
             (void) session_move_level(lvl_id, ix - 1U);
     }
     if (del_click) (void) session_del_level(lvl_id);
+    if (has_drop) {
+        m = session_map();
+        size_t src_ix = m ? map_level_index(m, (map_id) drop.src_user) : SIZE_MAX;
+        size_t dst_ix = m ? map_level_index(m, (map_id) drop.dst_user) : SIZE_MAX;
+        if (m && src_ix != SIZE_MAX && dst_ix != SIZE_MAX && src_ix != dst_ix) {
+            size_t ins = (drop.pos == ui_list_drop_before) ? (dst_ix + 1U) : dst_ix;
+            size_t to_ix = (src_ix < ins) ? (ins - 1U) : ins;
+            if (to_ix != src_ix)
+                (void) session_move_level((map_id) drop.src_user, to_ix);
+        }
+    }
     if (sel_lvl)   (void) session_set_active_level((map_id) sel_lvl);
 }
 

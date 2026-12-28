@@ -121,7 +121,7 @@ static void light_amb_build_layout(struct light_tool *lt)
     ui_col(.gap = ui_gap_xs, .w = ui_grow(1), .h = ui_grow(1),
            .hidden = true, .scroll = &ui->scroll, .handle = &lt->nodes.ambiance)
     {
-        ui_form(light_tool_lbl_w, .gap_y = ui_gap_xs) {
+        ui_form(editor_st.panel.lbl_w.light, .gap_y = ui_gap_xs) {
             ui_field("Preset", &ui->preset.list);
         }
         ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
@@ -134,7 +134,7 @@ static void light_amb_build_layout(struct light_tool *lt)
         ui_section(&ui->sec.amb.out, .gap = ui_gap_xs,
                 .help = "Base sky/environment light applied to open areas outside roofed polygons. Turn off or set brightness to 0 for pitch-black darkness.")
         {
-            ui_form(light_tool_lbl_w, .gap_y = ui_gap_xs, .help_col = true) {
+            ui_form(editor_st.panel.lbl_w.light, .gap_y = ui_gap_xs, .help_col = true) {
                 ui_field("Enabled",    &ui->amb.out.on);
                 ui_field("Color",      &ui->amb.out.color);
                 ui_field("Brightness", &ui->amb.out.intensity);
@@ -145,7 +145,7 @@ static void light_amb_build_layout(struct light_tool *lt)
         ui_section(&ui->sec.amb.in, .gap = ui_gap_xs,
                 .help = "Base fill light inside areas marked Roofed, letting interiors stay dimly lit or dark independently of outdoor sky light.")
         {
-            ui_form(light_tool_lbl_w, .gap_y = ui_gap_xs, .help_col = true) {
+            ui_form(editor_st.panel.lbl_w.light, .gap_y = ui_gap_xs, .help_col = true) {
                 ui_field("Enabled",    &ui->amb.in.on);
                 ui_field("Color",      &ui->amb.in.color);
                 ui_field("Brightness", &ui->amb.in.intensity);
@@ -156,7 +156,7 @@ static void light_amb_build_layout(struct light_tool *lt)
         ui_section(&ui->sec.sun, .gap = ui_gap_xs,
                 .help = "Directional global light casting parallel shadows across outdoor areas; blocked by roofed polygons.")
         {
-            ui_form(light_tool_lbl_w, .gap_y = ui_gap_xs, .help_col = true) {
+            ui_form(editor_st.panel.lbl_w.light, .gap_y = ui_gap_xs, .help_col = true) {
                 ui_field("Enabled",   &ui->sun.on);
                 ui_field("Color",     &ui->sun.color);
                 ui_field("Intensity", &ui->sun.intensity);
@@ -173,7 +173,7 @@ static void light_amb_build_layout(struct light_tool *lt)
         ui_rule();
 
         ui_section(&ui->sec.shadows, .gap = ui_gap_xs) {
-            ui_form(light_tool_lbl_w, .gap_y = ui_gap_xs) {
+            ui_form(editor_st.panel.lbl_w.light, .gap_y = ui_gap_xs) {
                 ui_field("Walls",     &ui->shadows.hard_walls,
                         .help = "Switches wall shadows from soft area-light penumbras to crisp single-ray hard edges (slightly faster on GPU).");
                 ui_field("Objects",   &ui->shadows.obj_shadows,
@@ -195,7 +195,7 @@ static void light_amb_build_layout(struct light_tool *lt)
         ui_rule();
 
         ui_section(&ui->sec.tone, .gap = ui_gap_xs) {
-            ui_form(light_tool_lbl_w, .gap_y = ui_gap_xs) {
+            ui_form(editor_st.panel.lbl_w.light, .gap_y = ui_gap_xs) {
                 ui_field("Exposure",     &ui->grade.exposure,
                         .help = "Overall brightness multiplier applied to the lit scene before highlight compression.");
                 ui_field("Highlights",   &ui->grade.knee,
@@ -680,7 +680,7 @@ static void light_tool_build_layout(struct light_tool *lt)
                     ui_item(&s->kind.point, .w = ui_grow(1));
                     ui_item(&s->kind.cone, .w = ui_grow(1));
                 }
-                ui_form(light_tool_lbl_w, .gap_y = ui_gap_xs, .help_col = true) {
+                ui_form(editor_st.panel.lbl_w.light, .gap_y = ui_gap_xs, .help_col = true) {
                     ui_field("State",      &s->enabled);
                     ui_field("Height (z)", &s->z,
                             .help = "Elevation above the floor in grid cells. Higher lights shine over low props and cast shorter shadows; press Shift+Wheel over a light to adjust.");
@@ -701,18 +701,18 @@ static void light_tool_build_layout(struct light_tool *lt)
                 ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center,
                        .hidden = true, .handle = &lt->nodes.edge_row)
                 {
-                    ui_item(&s->edge.on, .w = ui_px(light_tool_lbl_w));
+                    ui_item(&s->edge.on, .w = ui_px(editor_st.panel.lbl_w.light));
                     ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
                         ui_item(&s->edge.col, .w = ui_grow(1));
                         ui_help("Optional secondary tint blended along the outer dim-light halo (for example, cool blue outer edge around a warm fire).");
                     }
                 }
-                ui_form(light_tool_lbl_w, .gap_y = ui_gap_xs, .hidden = true,
+                ui_form(editor_st.panel.lbl_w.light, .gap_y = ui_gap_xs, .hidden = true,
                         .help_col = true, .handle = &lt->nodes.angle_row)
                 {
                     ui_field("Angle", &s->angle);
                 }
-                ui_form(light_tool_lbl_w, .gap_y = ui_gap_xs, .hidden = true,
+                ui_form(editor_st.panel.lbl_w.light, .gap_y = ui_gap_xs, .hidden = true,
                         .help_col = true, .handle = &lt->nodes.cone_rows)
                 {
                     ui_field("Spread",    &s->spread,

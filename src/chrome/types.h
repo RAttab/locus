@@ -32,4 +32,5 @@ struct chrome_script_opts
 {
     uint32_t default_dpi;
     struct str shot_dir; // Optional base directory for relative (shot ...) paths
+    bool disable_io;     // Reject (load ...) and (save ...) commands
 };

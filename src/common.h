@@ -250,14 +250,19 @@ inline void *mem_struct_realloc(
 // log
 // -----------------------------------------------------------------------------
 
+bool locus_verbose(void);
+void locus_set_verbose(bool verbose);
+
 #define dbg(_str_)                                                      \
     do {                                                                \
-        fprintf(stderr, "%s:%u: " _str_ "\n", __FILE__, __LINE__);      \
+        if (locus_verbose())                                            \
+            fprintf(stderr, "%s:%u: " _str_ "\n", __FILE__, __LINE__);  \
     } while (false)
 
 #define dbgf(_fmt_, ...)                                                \
     do {                                                                \
-        fprintf(stderr, "%s:%u: " _fmt_ "\n", __FILE__, __LINE__, __VA_ARGS__); \
+        if (locus_verbose())                                            \
+            fprintf(stderr, "%s:%u: " _fmt_ "\n", __FILE__, __LINE__, __VA_ARGS__); \
     } while (false)
 
 

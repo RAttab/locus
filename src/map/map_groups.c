@@ -52,6 +52,7 @@ static void map_group_collect_rec(
         struct htable *seen, map_id_arr *out)
 {
     if (depth >= map_group_max_depth) return;
+    if (!group_id || !htable_put(seen, group_id, 1).ok) return;
     const struct map_group *g = map_group_get_c(m, group_id);
     if (!g) return;
 

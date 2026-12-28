@@ -252,7 +252,11 @@ static void t_session_prefs_and_budget(void)
     struct map_prefs_cfg next_prefs = *session_prefs();
     next_prefs.highlight_tint = make_rgba(0x11, 0x22, 0x33, 0x44);
     next_prefs.gpu_cache_mb = 64;
-    expect(session_apply_prefs(session_presets(), session_default_layers(), &next_prefs, nullptr));
+    expect(session_apply_prefs((struct session_prefs_update) {
+        .presets = session_presets(),
+        .default_layers = session_default_layers(),
+        .prefs = &next_prefs,
+    }));
     expect(rgba_eq(session_highlight_tint(), next_prefs.highlight_tint));
     expect_eq(session_gpu_cache_mb(), 64U);
 
@@ -564,6 +568,25 @@ static void t_session_entity_pick(void)
     session_undo();
     expect_eq(map_wall_get_c(m, wid_a)->style.asset.asset_id, id_brick);
     expect_eq(map_wall_get_c(m, wid_a)->style.end_cap.asset.asset_id, id_brick_end);
+
+    // Applying without changing a wall's base URI preserves its existing/custom end_cap.asset
+    // even when the wall pack is missing from assets_db.
+    struct map_wall wc = session_test_make_wall(
+            make_pt(1, 7), make_pt(4, 7), str_lit("fs:missing/wall.png"));
+    map_asset_ref_set(&wc.style.end_cap.asset, str_lit("fs:missing/custom_cap.png"), 64, 32);
+    map_id wid_c = session_add_wall(lyr0, &wc);
+    map_wall_free(&wc);
+    size_t h_keep = hist_count(session_hist());
+    expect(session_pick_begin_entities(&wid_c, 1, asset_kind_wall));
+    expect(session_pick_apply());
+    expect(!session_pick_active());
+    expect_eq(hist_count(session_hist()), h_keep);
+    const struct map_wall *wc_after = map_wall_get_c(m, wid_c);
+    require_not_null(wc_after);
+    expect_str_eq(strbuf_cstr(&wc_after->style.asset.uri), "fs:missing/wall.png");
+    expect_str_eq(strbuf_cstr(&wc_after->style.end_cap.asset.uri), "fs:missing/custom_cap.png");
+    expect_eq(wc_after->style.end_cap.asset.w, 64U);
+    expect_eq(wc_after->style.end_cap.asset.h, 32U);
 
     // Auto-cancel when target entity disappears (del_entities) or tool changes.
     expect(session_pick_begin_entities(&wid_a, 1, asset_kind_wall));

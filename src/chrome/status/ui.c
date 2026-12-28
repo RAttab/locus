@@ -8,11 +8,6 @@
 // constants & state
 // -----------------------------------------------------------------------------
 
-constexpr unit chrome_status_btn_h       = 20;
-constexpr unit chrome_status_zoom_menu_w = 156;
-constexpr unit chrome_status_pop_min_w   = 170;
-constexpr unit chrome_status_pop_max_w   = 280;
-constexpr unit chrome_status_pop_max_h   = 300;
 constexpr size_t chrome_status_label_max = 16;
 constexpr size_t chrome_status_hint_cap  = 8;
 
@@ -109,7 +104,7 @@ static void chrome_status_init_styles(struct chrome_status *st)
     st->style.panel.pad = make_dim(ui_gap_md, 1);
 
     st->style.chip = ui_st.button.toolbar;
-    st->style.chip.height = chrome_status_btn_h;
+    st->style.chip.height = chrome_st.status.btn.h;
     st->style.chip.pad = make_dim(ui_gap_sm, 0);
     st->style.chip.icon_px = 12;
     st->style.chip.idle.font = ui_st.font.small;
@@ -117,7 +112,7 @@ static void chrome_status_init_styles(struct chrome_status *st)
     st->style.chip.pressed.font = ui_st.font.small;
 
     st->style.tog = ui_st.button.toolbar;
-    st->style.tog.height = chrome_status_btn_h;
+    st->style.tog.height = chrome_st.status.btn.h;
     st->style.tog.pad = dim_nil();
     st->style.tog.icon_px = ui_icon_sm;
 
@@ -243,7 +238,8 @@ static void chrome_status_build_layout(struct chrome_status *st)
             ui_item(&st->ui.coords);
             ui_rule(.orient = ui_sep_vert, .inset = 3);
             for (size_t i = 0; i < chrome_status_tog_len; ++i)
-                ui_item(&st->ui.toggles[i], .w = ui_px(22), .h = ui_px(chrome_status_btn_h));
+                ui_item(&st->ui.toggles[i],
+                        .w = ui_px(chrome_st.status.btn.tog_w), .h = ui_px(chrome_st.status.btn.h));
             ui_rule(.orient = ui_sep_vert, .inset = 3);
             ui_item(&st->ui.zoom);
         }

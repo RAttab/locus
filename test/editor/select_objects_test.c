@@ -677,7 +677,7 @@ static void t_editor_clipboard_and_save_prefab(void)
     locus_cleanup(strbuf_free) struct strbuf prefab_src = {0};
     require(file_read_all(make_str_cstr(saved_path), 1U << 20, &prefab_src));
     locus_cleanup(arr_cleanup) u8_arr webp = {0};
-    expect(map_prefab_read_thumb_mem(str_lit("guard_post"), strbuf_str(&prefab_src), &webp));
+    expect(io_prefab_read_thumb_mem(str_lit("guard_post"), strbuf_str(&prefab_src), &webp));
     expect_gt(webp.len, 0U);
 
     asset_id pid_prefab = assets_uri_id(str_lit("prefab:guard_post"));
@@ -705,7 +705,7 @@ static void t_editor_clipboard_and_save_prefab(void)
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.group_save_prefab", ev_mods_nil);
     editor_test_press_key('a', ev_mods_ctrl);
     tools_test_type_str("Guard Post!");
-    tools_test_click_elem(test_loc_here(), chrome_view_tool, "prefab_save_ok", ev_mods_nil);
+    editor_test_press_key(ev_key_return, ev_mods_nil);
     expect(rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("prefab_save_modal"))));
 
     char saved_path_2[PATH_MAX] = {0};
@@ -877,7 +877,45 @@ static void t_editor_select_tree_drag_drop(void)
     sel_test_tree_drag(tr_r, sel_test_tree_vis_row(tree, b0), sel_test_tree_vis_row(tree, lyr_a), row_h / 2);
     expect_eq(map_entity_layer_id(m, b0), lyr_b);
     expect_gt(test_stderr_read(nullptr, 0), 0U);
+
+    // 7. Dragging a locked selected row must not move other selected unlocked items.
+    const map_id locked_sel[2] = { a2, b0 };
+    session_select_set(locked_sel, 2);
+    engine_step();
+    size_t r_locked_a2 = sel_test_tree_vis_row(tree, a2);
+    size_t r_dst_a0 = sel_test_tree_vis_row(tree, a0);
+    require(expect_ne(r_locked_a2, SIZE_MAX));
+    require(expect_ne(r_dst_a0, SIZE_MAX));
+    sel_test_tree_drag(tr_r, r_locked_a2, r_dst_a0, 2);
+    expect_eq(map_entity_layer_id(m, a2), lyr_a);
+    expect_eq(map_entity_layer_id(m, b0), lyr_b);
+    require(expect_eq(lb->items.len, 3U));
+    expect_eq(lb->items.v[0], a0);
+    expect_eq(lb->items.v[1], a1);
+    expect_eq(lb->items.v[2], b0);
     expect(session_set_layer_locked(lyr_a, false));
+
+    // 8. Dragging a non-movable selected row (light) must not move other selected unlocked items.
+    struct map_light pt_light = map_light_default(map_light_point);
+    pt_light.pos = make_pt(5.0, 5.0);
+    map_id lid = session_add_light(lvl->id, &pt_light);
+    map_light_free(&pt_light);
+    require(expect_ne(lid, map_id_nil));
+    const map_id light_sel[2] = { lid, b0 };
+    session_select_set(light_sel, 2);
+    engine_step();
+    size_t r_lid = sel_test_tree_vis_row(tree, lid);
+    size_t r_lyr_a = sel_test_tree_vis_row(tree, lyr_a);
+    require(expect_ne(r_lid, SIZE_MAX));
+    require(expect_ne(r_lyr_a, SIZE_MAX));
+    sel_test_tree_drag(tr_r, r_lid, r_lyr_a, row_h / 2);
+    expect_eq(map_entity_layer_id(m, b0), lyr_b);
+    require(expect_eq(la->items.len, 1U));
+    expect_eq(la->items.v[0], a2);
+    require(expect_eq(lb->items.len, 3U));
+    expect_eq(lb->items.v[0], a0);
+    expect_eq(lb->items.v[1], a1);
+    expect_eq(lb->items.v[2], b0);
 
     editor_test_end();
 }

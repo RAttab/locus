@@ -140,6 +140,10 @@ void map_light_falloff_params(enum map_light_falloff, float *out_core, float *ou
 [[nodiscard]] bool map_light_env_eq(
         const struct map_light_env *, const struct map_light_env *);
 [[nodiscard]] bool map_light_env_valid(const struct map_light_env *);
+[[nodiscard]] bool map_light_env_read(
+        struct reader *, bool strict, struct map_light_env *out);
+void map_light_env_write_fields(
+        struct writer *, const struct map_light_env *, bool compact);
 
 [[nodiscard]] struct map_light map_light_default(enum map_light_kind);
 void map_light_free(struct map_light *);

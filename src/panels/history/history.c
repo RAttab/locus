@@ -145,7 +145,7 @@ static void panels_history_init(struct chrome_view_state *state)
 {
     struct ui_panel *panel = chrome_drawer_alloc(
             "History", ui_panel_edge_right,
-            panels_hist_default_w, panels_hist_min_w, panels_hist_max_w);
+            panels_st.history.drawer.w, panels_st.history.drawer.min_w, panels_st.history.drawer.max_w);
 
     struct panels_history *hi = mem_alloc_t(hi);
     panels_history_init_widgets(hi, panel);

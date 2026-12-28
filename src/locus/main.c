@@ -28,12 +28,14 @@ struct args
     bool headless;
     bool no_msaa;
     bool software;
+    bool verbose;
     struct dim size;
     float scale;
     uint32_t dpi;
     const char *script;
     const char *eval;
     const char *assets_dir;
+    const char *map_file;
     struct { const char *path, *dir; } shot;
 };
 
@@ -48,10 +50,11 @@ struct args
     if (msg) fprintf(out, "%s\n\n", msg);
 
     static const char str[] =
-        "locus [options]\n"
+        "locus [options] [map_file]\n"
         "\n"
         "Options:\n"
         "  -h, --help          Print this message and exit\n"
+        "  -v, --verbose       Enable informational and OpenGL debug logs\n"
         "  -H, --headless      Run in windowless EGL mode\n"
         "  -S, --size <WxH>    Logical DIP viewport size (default: 1280x800)\n"
         "  -x, --scale <S>     DPI content scale in (0, 16] (default: 1.0)\n"
@@ -126,9 +129,10 @@ static struct args parse_args(int argc, char *const argv[])
         .scale = 1.0f,
     };
 
-    const char *optstring = "+hHS:x:s:e:o:";
+    const char *optstring = "+hvHS:x:s:e:o:";
     struct option longopts[] = {
         { .val = 'h',              .name = "help",     .has_arg = no_argument },
+        { .val = 'v',              .name = "verbose",  .has_arg = no_argument },
         { .val = 'H',              .name = "headless", .has_arg = no_argument },
         { .val = 'S',              .name = "size",     .has_arg = required_argument },
         { .val = 'x',              .name = "scale",    .has_arg = required_argument },
@@ -149,6 +153,7 @@ static struct args parse_args(int argc, char *const argv[])
         {
         case -1: { done = true; break; }
         case 'h': { usage(0, nullptr); }
+        case 'v': { args.verbose = true; break; }
         case 'H': { args.headless = true; break; }
         case 'S': {
             if (!parse_size(optarg, &args.size))
@@ -203,7 +208,11 @@ static struct args parse_args(int argc, char *const argv[])
         }
     }
 
-    if (optind != argc) usage(1, "unexpected arguments");
+    if (optind + 1 < argc) usage(1, "unexpected arguments");
+    if (optind < argc) {
+        if (!argv[optind] || !argv[optind][0]) usage(1, "empty map file path");
+        args.map_file = argv[optind];
+    }
     return args;
 }
 
@@ -234,14 +243,34 @@ static int run_headless(const struct args *args)
         .assets_dir = assets_dir,
     });
 
+    bool ok = true;
+    if (args->map_file) {
+        struct str mpath = make_str_cstr(args->map_file);
+        enum io_format fmt = io_detect_ext(mpath);
+        if (fmt != io_format_locus && fmt != io_format_dd_map) {
+            errf("unsupported map format '%s'", args->map_file);
+            ok = false;
+        }
+        else {
+            locus_cleanup(io_report_free) struct io_report rep = {0};
+            bool loaded = (fmt == io_format_dd_map)
+                ? session_import_dd(mpath, &rep)
+                : session_load_locus(mpath, &rep);
+            if (!loaded) {
+                errf("unable to load map '%s': %s", args->map_file,
+                        rep.err.len ? strbuf_cstr(&rep.err) : "read error");
+                ok = false;
+            }
+        }
+    }
+
     struct chrome_script_opts script_opts = {
         .default_dpi = args->dpi,
         .shot_dir = args->shot.dir ? make_str_cstr(args->shot.dir) : str_nil(),
     };
 
     constexpr size_t eval_max = 1024 * 1024;
-    bool ok = true;
-    if (args->script) ok = chrome_script_run_file_opts(args->script, script_opts);
+    if (ok && args->script) ok = chrome_script_run_file_opts(args->script, script_opts);
     if (ok && args->eval) {
         size_t eval_len = strnlen(args->eval, eval_max + 1);
         if (eval_len > eval_max) {
@@ -278,7 +307,9 @@ static int run_windowed(const struct args *args)
         .user_cfg = true,
         .assets_dir = assets_dir,
     });
+    chrome_workspace_startup(args->map_file ? make_str_cstr(args->map_file) : str_nil());
     engine_loop();
+    chrome_workspace_shutdown();
     locus_chrome_close();
     engine_close();
     return 0;
@@ -292,5 +323,6 @@ static int run_windowed(const struct args *args)
 int main(int argc, char *const argv[])
 {
     struct args args = parse_args(argc, argv);
+    locus_set_verbose(args.verbose);
     return args.headless ? run_headless(&args) : run_windowed(&args);
 }

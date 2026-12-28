@@ -8,13 +8,7 @@
 // state
 // -----------------------------------------------------------------------------
 
-constexpr unit panels_showcase_width = 340;
-constexpr unit panels_showcase_min_width = 240;
-constexpr unit panels_showcase_max_width = 640;
 constexpr size_t panels_showcase_count_width = 5;
-constexpr unit panels_showcase_palette_init = 220;
-constexpr unit panels_showcase_palette_min = 100;
-constexpr unit panels_showcase_palette_max = 420;
 
 enum panels_showcase_tab : uint64_t
 {
@@ -223,8 +217,8 @@ static void panels_showcase_init_lists_dialogs_ui(struct panels_showcase *sc)
     sc->ui.list = ui_list(.id = "list");
     sc->ui.split = ui_splitter(
             .dir = ui_dir_col, .target = &sc->palette_h,
-            .min = panels_showcase_palette_min, .max = panels_showcase_palette_max,
-            .reset_val = panels_showcase_palette_init, .id = "split", .tooltip = "Drag to resize Palette pane");
+            .min = panels_st.showcase.palette.min, .max = panels_st.showcase.palette.max,
+            .reset_val = panels_st.showcase.palette.init, .id = "split", .tooltip = "Drag to resize Palette pane");
     sc->ui.tree = ui_tree(.id = "tree");
     sc->ui.open_menu = ui_button(.text = "Context Menu", .icon = icon_menu, .id = "open_menu");
     sc->ui.open_confirm = ui_button(.text = "Confirm Dialog", .id = "open_confirm");
@@ -238,6 +232,7 @@ static void panels_showcase_init_lists_dialogs_ui(struct panels_showcase *sc)
     sc->ui.alert = ui_dialog_alloc_alert("Export Complete", "Saved battlemap at 150 DPI.");
     sc->ui.file.open = ui_file_dialog_alloc(
             .mode = ui_file_open,
+            .show_preview = true,
             .filters = panels_showcase_filters,
             .filters_len = array_len(panels_showcase_filters));
     sc->ui.file.save = ui_file_dialog_alloc(
@@ -255,7 +250,7 @@ static void panels_showcase_init_widgets(struct panels_showcase *sc, struct ui_p
             .inspector = ui_node_nil, .lists = ui_node_nil,
             .dialogs = ui_node_nil,   .palette = ui_node_nil,
         },
-        .palette_h = panels_showcase_palette_init, .clicks = 42, .snap_grid = true,
+        .palette_h = panels_st.showcase.palette.init, .clicks = 42, .snap_grid = true,
     };
 
     panels_showcase_init_inspector_ui(sc);

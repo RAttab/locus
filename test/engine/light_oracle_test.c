@@ -798,7 +798,7 @@ static void light_oracle_fuzz_sun(
             light_oracle_render_sun(ctx->vp, &sc, &env, hard_walls);
 
     struct light_oracle_scene cmp_sc = sc;
-    struct light_oracle_wall cmp_walls[20];
+    struct light_oracle_wall cmp_walls[24];
     if (roofed) {
         // Also skip the 1-px GL_LINEAR bilinear roof-mask boundary projected onto the floor.
         double s_r = (double) roof_h / (double) tanf(env.sun.elevation);
@@ -812,6 +812,16 @@ static void light_oracle_fuzz_sun(
         };
         for (size_t i = 0; i < 4; ++i)
             cmp_walls[n++] = (struct light_oracle_wall) { .a = rc[i], .b = rc[(i + 1) & 3U] };
+        // On a razor-sharp 1-ray sun with under-roof transit attenuation, the 2 outer
+        // silhouette corner rays also graze the 1-px GL_LINEAR roof-mask corner.
+        if (env.sun.indoor_atten > 0.0f && env.sun.angular_radius == 0.0f) {
+            size_t c0 = (sx * sy >= 0.0) ? 1U : 0U;
+            cmp_walls[n++] = (struct light_oracle_wall) { .a = corners[c0], .b = rc[c0] };
+            cmp_walls[n++] = (struct light_oracle_wall) {
+                .a = corners[c0 + 2U], .b = rc[c0 + 2U],
+            };
+        }
+        assert(n <= array_len(cmp_walls));
         cmp_sc.walls = cmp_walls;
         cmp_sc.walls_len = n;
     }

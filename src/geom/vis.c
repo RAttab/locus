@@ -989,10 +989,15 @@ static bool vis_finalize_poly(
         return true;
     }
 
+    wpts.len = 0;
+    for (size_t i = 0; i < pts->len; ++i)
+        arr_push(&wpts, ((struct vis_world_pt) { .w = pts->v[i] }));
     struct bbox bb = bbox_from_pts(pts->v, pts->len);
-    double span = locus_max(bbox_w(bb), bbox_h(bb));
-    double area = geom_ring_area_stride(pts->v, sizeof(pts->v[0]), pts->len);
-    if (!(area > 0.0) || !(span > 0.0) || area <= vis_min_norm_area * span * span) {
+    vis_f128 bw = (vis_f128) bb.x1 - (vis_f128) bb.x0;
+    vis_f128 bh = (vis_f128) bb.y1 - (vis_f128) bb.y0;
+    vis_f128 span = bw >= bh ? bw : bh;
+    vis_f128 area = vis_world_ring_area(&wpts, origin);
+    if (!(area > 0) || !(span > 0) || area <= (vis_f128) vis_min_norm_area * span * span) {
         poly_clear(out);
         return true;
     }

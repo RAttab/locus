@@ -32,22 +32,47 @@ static bool session_hist_curve_set(
     if (kind == map_kind_path) {
         struct map_path *p = map_path_get(m, id);
         if (!p) return false;
-        map_curve_free(&p->curve);
+        struct map_curve old_curve = p->curve;
         p->curve = map_curve_clone(curve);
-        return map_entity_sync_spatial(m, id);
+        if (!map_entity_sync_spatial(m, id)) {
+            map_curve_free(&p->curve);
+            p->curve = old_curve;
+            return false;
+        }
+        map_curve_free(&old_curve);
+        return true;
     }
 
     struct map_wall *w = map_wall_get(m, id);
     if (!w) return false;
-    map_curve_free(&w->curve);
+    locus_cleanup(arr_cleanup) session_portal_anchor_arr old_portals = {0};
+    arr_reserve(&old_portals, portals_len);
+    for (size_t i = 0; i < portals_len; ++i) {
+        const struct map_portal *ptl = map_portal_get_c(m, portals[i].id);
+        if (!ptl) return false;
+        arr_push(&old_portals, ((struct session_portal_anchor) {
+            ptl->id, ptl->host.seg }));
+    }
+
+    struct map_curve old_curve = w->curve;
     w->curve = map_curve_clone(curve);
     for (size_t i = 0; i < portals_len; ++i) {
         struct map_portal *ptl = map_portal_get(m, portals[i].id);
-        if (!ptl) return false;
         ptl->host.seg.ix = portals[i].seg.ix;
         ptl->host.seg.t = portals[i].seg.t;
     }
-    return map_entity_sync_spatial(m, id);
+    if (!map_entity_sync_spatial(m, id)) {
+        map_curve_free(&w->curve);
+        w->curve = old_curve;
+        for (size_t i = 0; i < old_portals.len; ++i) {
+            struct map_portal *ptl = map_portal_get(m, old_portals.v[i].id);
+            ptl->host.seg.ix = old_portals.v[i].seg.ix;
+            ptl->host.seg.t = old_portals.v[i].seg.t;
+        }
+        return false;
+    }
+    map_curve_free(&old_curve);
+    return true;
 }
 
 static bool session_hist_curve_apply(void *raw, void *doc)

@@ -25,6 +25,31 @@ build/locus -H -o out.png   # Headless EGL screenshot capture
 - [`res/res.md`](res/res.md) — Embedded fonts, icons, shaders, and texture loader constraints
 - [`LICENSE`](LICENSE) — FreeBSD-style license (`pcg.LICENSE` for PCG attribution)
 
+## Dungeondraft Compatibility
+
+Locus imports and exports **Dungeondraft Format 3** (`.dungeondraft_map`) files
+directly from File Open, CLI (`locus map.dungeondraft_map`), automation scripts
+(`(load ...)`), and the **Export -> Map File** tab (`Ctrl+E`).
+
+- **Supported**: Square grids (and `mod.snappy_mod` pointy/flat hex grids on
+  import), multi-level documents, Z-ordered layers (`-400`..`900`), ambient
+  lighting, walls (including curved/area-baked walls on export), wall-hosted and
+  freestanding portals, paths (including Catmull-Rom smoothing and start/end
+  tapers), floor patterns (mapped to Locus Areas), objects (including
+  `custom_color` and baked Area scatter), point lights, styled text labels, and
+  bidirectional `res://packs/<id>/<rel>` <-> `dd:<id>/<rel>` asset &
+  `asset_manifest` mapping.
+- **Current Import Limitations** (skipped with structured warnings): `terrain`
+  splats, `water` polygons, `cave` bitmaps, `roofs`, `materials`, and `tiles`;
+  non-shadow-casting Dungeondraft lights import as shadow-casting.
+- **Current Export Limitations** (exported with lossy-export warnings): hex
+  grids export as square grids, cone lights as point lights, light elevation
+  (`z`) is dropped, text rotation/halos are dropped, Area holes are seam-split
+  into simple pattern shapes (hole outlines omitted), nested groups are
+  flattened, and loose non-Dungeondraft asset URIs are emitted verbatim.
+- **Goal**: Full bidirectional Dungeondraft parity as terrain, water, cave, roof,
+  and tile features are implemented in upcoming Locus stages.
+
 ## Third-Party Attributions
 
 Locus bundles or embeds the following third-party assets and source code (see

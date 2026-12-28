@@ -416,7 +416,7 @@ static void select_filter_event(struct select_tool *st)
     for (size_t i = 0; i < 8; ++i) {
         if (!ui_button_event(&st->ui.filter.kinds[i])) continue;
         enum select_kind_bit bit = (enum select_kind_bit) (1U << i);
-        if (ev_mods_has(ev_mods(), ev_mods_alt))
+        if (ev_mods_has(ev_mods(), ev_mods_shift) || ev_mods_has(ev_mods(), ev_mods_alt))
             st->kind_mask = (st->kind_mask == bit) ? select_kind_all : bit;
         else
             st->kind_mask ^= bit;
@@ -538,14 +538,14 @@ static void select_tool_init_widgets(struct select_tool *st)
         .sec = ui_section_w(.text = "Filters", .open = true, .id = "filter_sec",
                 .tooltip = "Show/hide selection filters"),
         .kinds = {
-            ui_button(.icon = icon_curve,   .toggle = true, .checked = true, .id = "filter_path",   .tooltip = "Filter Paths (Alt+Click to solo)"),
-            ui_button(.icon = icon_wall,    .toggle = true, .checked = true, .id = "filter_wall",   .tooltip = "Filter Walls (Alt+Click to solo)"),
-            ui_button(.icon = icon_door,    .toggle = true, .checked = true, .id = "filter_portal", .tooltip = "Filter Portals (Alt+Click to solo)"),
-            ui_button(.icon = icon_polygon, .toggle = true, .checked = true, .id = "filter_area",   .tooltip = "Filter Areas (Alt+Click to solo)"),
-            ui_button(.icon = icon_stamp,   .toggle = true, .checked = true, .id = "filter_object", .tooltip = "Filter Objects (Alt+Click to solo)"),
-            ui_button(.icon = icon_folder,  .toggle = true, .checked = true, .id = "filter_group",  .tooltip = "Filter Groups (Alt+Click to solo)"),
-            ui_button(.icon = icon_text,    .toggle = true, .checked = true, .id = "filter_text",   .tooltip = "Filter Texts (Alt+Click to solo)"),
-            ui_button(.icon = icon_light,   .toggle = true, .checked = true, .id = "filter_light",  .tooltip = "Filter Lights (Alt+Click to solo)"),
+            ui_button(.icon = icon_curve,   .toggle = true, .checked = true, .id = "filter_path",   .tooltip = "Filter Paths (Shift+Click to solo)"),
+            ui_button(.icon = icon_wall,    .toggle = true, .checked = true, .id = "filter_wall",   .tooltip = "Filter Walls (Shift+Click to solo)"),
+            ui_button(.icon = icon_door,    .toggle = true, .checked = true, .id = "filter_portal", .tooltip = "Filter Portals (Shift+Click to solo)"),
+            ui_button(.icon = icon_polygon, .toggle = true, .checked = true, .id = "filter_area",   .tooltip = "Filter Areas (Shift+Click to solo)"),
+            ui_button(.icon = icon_stamp,   .toggle = true, .checked = true, .id = "filter_object", .tooltip = "Filter Objects (Shift+Click to solo)"),
+            ui_button(.icon = icon_folder,  .toggle = true, .checked = true, .id = "filter_group",  .tooltip = "Filter Groups (Shift+Click to solo)"),
+            ui_button(.icon = icon_text,    .toggle = true, .checked = true, .id = "filter_text",   .tooltip = "Filter Texts (Shift+Click to solo)"),
+            ui_button(.icon = icon_light,   .toggle = true, .checked = true, .id = "filter_light",  .tooltip = "Filter Lights (Shift+Click to solo)"),
         },
         .reset = ui_button(.text = "Reset", .variant = ui_btn_ghost, .id = "filter_reset",
                 .tooltip = "Reset selection filters"),

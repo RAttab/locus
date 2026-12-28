@@ -39,6 +39,7 @@ struct panels_grid_form
     struct panels_grid_form_opts opts;
     struct ui_layout_tree *tree;
     enum map_size_mode mode;
+    enum map_unit unit;
     bool disabled;
 
     struct

@@ -10,15 +10,6 @@
 
 constexpr size_t chrome_status_hint_item_cap = 16;
 constexpr size_t chrome_status_hint_tok_cap  = 12;
-constexpr unit   chrome_status_keycap_h      = 18;
-constexpr unit   chrome_status_keycap_pad_x  = 4;
-constexpr unit   chrome_status_keycap_icon_p = 3;
-constexpr unit   chrome_status_keycap_ico_px = 13;
-constexpr unit   chrome_status_mouse_ico_px  = 16;
-constexpr unit   chrome_status_hint_tok_gap  = 2;
-constexpr unit   chrome_status_hint_alt_gap  = 4;
-constexpr unit   chrome_status_hint_act_gap  = 5;
-constexpr unit   chrome_status_hint_item_gap = 14;
 
 struct chrome_status_hint_tok
 {
@@ -38,12 +29,6 @@ struct chrome_status_hint_item
     struct { unit keys, action, total; } w;
 };
 
-struct chrome_status_hint_palette
-{
-    struct { struct rgba bg, border; } cap;
-    struct { struct rgba key, conn, action; } fg;
-};
-
 
 // -----------------------------------------------------------------------------
 // measurement & collection
@@ -55,31 +40,31 @@ static unit chrome_status_hint_tok_width(struct chrome_status_hint_tok *m)
     switch (tok->kind)
     {
     case chrome_hint_tok_mouse: {
-        unit w = chrome_status_mouse_ico_px;
+        unit w = chrome_st.status.keycap.mouse_px;
         if (tok->text.len)
-            w += chrome_status_hint_tok_gap + font_measure(ui_st.font.mono_sm, tok->text).w;
+            w += chrome_st.status.gap.tok + font_measure(ui_st.font.mono_sm, tok->text).w;
         m->w = w;
         return w;
     }
     case chrome_hint_tok_keycap: {
         unit inner = 0;
-        if (tok->icon != icon_nil) inner += chrome_status_keycap_ico_px;
+        if (tok->icon != icon_nil) inner += chrome_st.status.keycap.icon.px;
         if (tok->text.len) {
-            if (inner > 0) inner += chrome_status_hint_tok_gap;
+            if (inner > 0) inner += chrome_st.status.gap.tok;
             inner += font_measure(ui_st.font.mono_sm, tok->text).w;
         }
         unit pad = (tok->icon != icon_nil && !tok->text.len)
-            ? chrome_status_keycap_icon_p
-            : chrome_status_keycap_pad_x;
+            ? chrome_st.status.keycap.icon.pad
+            : chrome_st.status.keycap.pad_x;
         m->w = inner + pad * 2;
         return m->w;
     }
     case chrome_hint_tok_plus: {
-        m->w = font_measure(ui_st.font.caption, str_lit("+")).w + chrome_status_hint_tok_gap * 2;
+        m->w = font_measure(ui_st.font.caption, str_lit("+")).w + chrome_st.status.gap.tok * 2;
         return m->w;
     }
     case chrome_hint_tok_slash: {
-        m->w = font_measure(ui_st.font.caption, str_lit("/")).w + chrome_status_hint_alt_gap * 2;
+        m->w = font_measure(ui_st.font.caption, str_lit("/")).w + chrome_st.status.gap.alt * 2;
         return m->w;
     }
     }
@@ -117,7 +102,7 @@ static void chrome_status_hint_push_item(
 
     if (action.len) it->w.action = font_measure(ui_st.font.caption, action).w;
     it->w.total = it->w.keys + it->w.action
-        + ((it->w.keys > 0 && it->w.action > 0) ? chrome_status_hint_act_gap : 0);
+        + ((it->w.keys > 0 && it->w.action > 0) ? chrome_st.status.gap.act : 0);
     if (it->w.total > 0) (*out_len)++;
 }
 
@@ -227,7 +212,7 @@ static void chrome_status_render_hint_tok(
         const struct chrome_status_hint_tok *m,
         struct rect box,
         unit x,
-        const struct chrome_status_hint_palette *pal)
+        const struct chrome_hint_palette *pal)
 {
     const struct chrome_hint_tok *tok = &m->tok;
     switch (tok->kind)
@@ -235,17 +220,17 @@ static void chrome_status_render_hint_tok(
     case chrome_hint_tok_mouse: {
         ui_widget_render_icon(
                 fg_layer, tok->icon, icon_style_outline, box, x,
-                chrome_status_mouse_ico_px, pal->fg.key);
+                chrome_st.status.keycap.mouse_px, pal->fg.key);
         if (tok->text.len) {
             chrome_status_render_hint_text(
                     fg_layer, ui_st.font.mono_sm, box,
-                    x + chrome_status_mouse_ico_px + chrome_status_hint_tok_gap,
+                    x + chrome_st.status.keycap.mouse_px + chrome_st.status.gap.tok,
                     tok->text, pal->fg.key);
         }
         break;
     }
     case chrome_hint_tok_keycap: {
-        unit cap_h = locus_min(chrome_status_keycap_h, box.h);
+        unit cap_h = locus_min(chrome_st.status.keycap.h, box.h);
         struct rect cap = make_rect(x, box.y + (box.h - cap_h) / 2, m->w, cap_h);
         render_rect(bg_layer, cap, (struct render_rect_opts) {
             .fill = pal->cap.bg,
@@ -255,14 +240,14 @@ static void chrome_status_render_hint_tok(
         });
 
         unit pad = (tok->icon != icon_nil && !tok->text.len)
-            ? chrome_status_keycap_icon_p
-            : chrome_status_keycap_pad_x;
+            ? chrome_st.status.keycap.icon.pad
+            : chrome_st.status.keycap.pad_x;
         unit cx = cap.x + pad;
         if (tok->icon != icon_nil) {
             ui_widget_render_icon(
                     fg_layer, tok->icon, icon_style_outline, cap, cx,
-                    chrome_status_keycap_ico_px, pal->fg.key);
-            cx += chrome_status_keycap_ico_px + chrome_status_hint_tok_gap;
+                    chrome_st.status.keycap.icon.px, pal->fg.key);
+            cx += chrome_st.status.keycap.icon.px + chrome_st.status.gap.tok;
         }
         if (tok->text.len) {
             chrome_status_render_hint_text(
@@ -273,13 +258,13 @@ static void chrome_status_render_hint_tok(
     case chrome_hint_tok_plus: {
         chrome_status_render_hint_text(
                 fg_layer, ui_st.font.caption, box,
-                x + chrome_status_hint_tok_gap, str_lit("+"), pal->fg.conn);
+                x + chrome_st.status.gap.tok, str_lit("+"), pal->fg.conn);
         break;
     }
     case chrome_hint_tok_slash: {
         chrome_status_render_hint_text(
                 fg_layer, ui_st.font.caption, box,
-                x + chrome_status_hint_alt_gap, str_lit("/"), pal->fg.conn);
+                x + chrome_st.status.gap.alt, str_lit("/"), pal->fg.conn);
         break;
     }
     }
@@ -302,37 +287,31 @@ static void chrome_status_render_hints(
     size_t fit_n = 0;
     unit total_w = 0;
     for (size_t i = 0; i < n; ++i) {
-        unit add = items[i].w.total + (fit_n > 0 ? chrome_status_hint_item_gap : 0);
+        unit add = items[i].w.total + (fit_n > 0 ? chrome_st.status.gap.item : 0);
         if (fit_n > 0 && total_w + add > text_box.w) break;
         total_w += add;
         fit_n++;
     }
 
-    struct chrome_status_hint_palette pal = picking
-        ? (struct chrome_status_hint_palette) {
-            .cap = { .bg = ui_st.pick.bg, .border = ui_st.pick.border.muted },
-            .fg = { .key = ui_st.pick.fg, .conn = ui_st.pick.border.muted, .action = ui_st.fg.base },
-        }
-        : (struct chrome_status_hint_palette) {
-            .cap = { .bg = ui_st.bg.ctrl.base, .border = ui_st.border.strong },
-            .fg = { .key = ui_st.fg.strong, .conn = ui_st.fg.muted, .action = ui_st.fg.muted },
-        };
+    const struct chrome_hint_palette *pal = picking
+        ? &chrome_st.status.hint.pick
+        : &chrome_st.status.hint.base;
 
     render_clip_push(text_box);
 
     unit x = text_box.x + locus_max((text_box.w - total_w) / 2, (unit) 0);
     for (size_t i = 0; i < fit_n; ++i) {
-        if (i > 0) x += chrome_status_hint_item_gap;
+        if (i > 0) x += chrome_st.status.gap.item;
         const struct chrome_status_hint_item *it = &items[i];
 
         for (size_t t = 0; t < it->toks.len; ++t) {
-            chrome_status_render_hint_tok(bg_layer, fg_layer, &it->toks.v[t], text_box, x, &pal);
+            chrome_status_render_hint_tok(bg_layer, fg_layer, &it->toks.v[t], text_box, x, pal);
             x += it->toks.v[t].w;
         }
         if (it->action.len) {
-            if (it->w.keys > 0) x += chrome_status_hint_act_gap;
+            if (it->w.keys > 0) x += chrome_st.status.gap.act;
             chrome_status_render_hint_text(
-                    fg_layer, ui_st.font.caption, text_box, x, it->action, pal.fg.action);
+                    fg_layer, ui_st.font.caption, text_box, x, it->action, pal->fg.action);
             x += it->w.action;
         }
     }

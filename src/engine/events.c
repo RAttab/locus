@@ -569,13 +569,11 @@ static struct pos ev_mouse_convert(double x, double y)
 {
     struct rect area = engine_area();
     struct dim win = engine_win_dim();
-    if (win.w <= 0 || win.h <= 0) return pos_nil();
+    if (win.w <= 0 || win.h <= 0 || !f64_all_finite(x, y)) return pos_nil();
 
-    unit ax = (unit) floor((x * (double) area.w) / (double) win.w);
-    unit ay = (unit) floor((y * (double) area.h) / (double) win.h);
-    return make_pos(
-            locus_bound(ax, 0, area.w),
-            locus_bound(ay, 0, area.h));
+    double ax = locus_bound(floor((x * (double) area.w) / (double) win.w), 0.0, (double) area.w);
+    double ay = locus_bound(floor((y * (double) area.h) / (double) win.h), 0.0, (double) area.h);
+    return make_pos((unit) ax, (unit) ay);
 }
 
 static void ev_mouse_move_fn(GLFWwindow *, double x, double y)

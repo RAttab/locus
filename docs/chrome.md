@@ -56,7 +56,7 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
 
 | Group | Item | Key | Action |
 | :--- | :--- | :--- | :--- |
-| **App** | **Locus Menu (`≡`)** | — | Dropdown: New (`Ctrl+N`), Open (`Ctrl+O`), Save (`Ctrl+S`), Save As (`Ctrl+Shift+S`), Export (`Ctrl+E`), Preferences & Presets, Shortcuts (`?`), Quit. |
+| **App** | **Locus Menu (`≡`)** | — | Dropdown: New (`Ctrl+N`), Open (`Ctrl+O`), Save (`Ctrl+S`), Save As (`Ctrl+Shift+S`), Export (`Ctrl+E`), Preferences & Presets (`Ctrl+,`), Shortcuts (`?`), Quit. |
 | **Tools** | **Select / Edit** | `V` | Collapsible Selection Filters (Kind + Layer scope), searchable `Items` tree (`Areas` & `Groups` top groups + Layer hierarchy, `16×16` thumbs, Layer bulk-select, cross-layer/Z-order drag-and-drop) & `Inspector` (reusing active entity tool controls, including in-place Area boolean reshaping), canvas pick/marquee/move/portal-slide, and double-click curve/text/group edit. |
 | | **Area** | `A` | Abstract multi-ring shape creation (`R` Rect, `E` Ellipse, `C` Curve/Poly, `F` Freehand), booleans (`1`–`4`, auto-switching to `Union` after creating an Area, `Alt+Drag` Subtract), curve editing, and live extrusions/scatters (`[All \| Pick]` ring/island targeting). |
 | | **Terrain Brush** | `B` | Stacked per-layer `R8` soft-mask floor brush (`floor` assets). |
@@ -122,7 +122,7 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
 - **Select (`V`) — Selection Filters & `Items | Inspector` tabs**:
   - **Collapsible Selection Filters (top)**: `Filters` section with 8 kind icon
     toggles (`Path`, `Wall`, `Portal`, `Area`, `Object`, `Group`, `Text`, `Light`,
-    with `Alt+Click` to solo), `Reset` button, and `Layer` scope dropdown
+    with `Shift+Click` / `Alt+Click` to solo), `Reset` button, and `Layer` scope dropdown
     governing both canvas picking/marquee and the `Items` tree.
   - **`Items` tab**: Searchable `Areas` top group (Area → Extrusions → nested
     hosted Portals), `Groups` top group (hierarchical Group → nested
@@ -238,14 +238,15 @@ surface in the `?` Shortcuts modal, and are user-remappable in
 | `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Object` | Coarse rotate (`15°`) / Fine rotate (`1°`) / Scale. |
 | `Wheel` / `Shift+Wheel` / `Alt+Wheel` | `Brush` | Radius / Softness / Strength. |
 | `Shift+Wheel` / `Shift+Alt+Wheel` / `Alt+Wheel` | `Light` & `Select` (single light) | Height (`±0.25g`) / Fine height (`±0.05g`) / Radius (`±0.5g`) (`Wheel` zooms). |
-| `Alt+1`..`Alt+9`, `Alt+0` | Global | Switch active Layer by shortcut slot. |
+| `Alt+1`..`Alt+9`, `Alt+0` | Canvas (all tools) | Switch active Layer by shortcut slot. |
+| `PgUp` / `PgDn` | Canvas (all tools) | Switch active Level up / down (clamped at top/bottom; lists/tables/history graph keep paging when focused). |
 | `R` / `E` / `C` / `F` | `Area` | Switch shape mode: `Rect` / `Ellipse` / `Curve` / `Freehand` (`S` toggles Auto-Smooth). |
 | `1` / `2` / `3` / `4` | `Area` | Switch boolean mode: `New` / `Union` / `Subtract` / `Intersect`. |
 | `Alt+Drag` | `Brush` / `Area` | Momentary Erase (`Brush`) / Subtract (`Area`) (`Shift` inverts grid snap). |
 | `Ctrl+Z` / `Ctrl+Shift+Z` (`Ctrl+Y`) | Global | Undo / Redo along active history branch. |
 | `Ctrl+G` / `Ctrl+Shift+G` | `Select` | Group / Ungroup selection. |
 | `?` | Global | Open Shortcuts & Controls reference modal. |
-| `F12` | Global | Save a full-UI debug screenshot and active-level geometry/state dump to `debug/debug_<timestamp>.{png,txt}`. |
+| `F12` | Everywhere (incl. modals/popups/text edit) | Save a full-UI debug screenshot and active-level geometry/state dump to `debug/debug_<timestamp>.{png,txt}`. |
 
 ## Session Restore & Crash Recovery
 

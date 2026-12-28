@@ -8,6 +8,7 @@
 #include "common.h"
 
 #include "map.h"
+#include "io.h"
 #include "engine/types.h"
 #include "assets/types.h"
 

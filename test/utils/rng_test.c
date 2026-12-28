@@ -202,6 +202,19 @@ static void t_rng_bounds(void)
         expect_eq(rng_uni(&rng, 42, 43), 42);
         expect_eq(rng_exp(&rng, 42, 43), 42);
         expect_eq(rng_norm(&rng, 42, 43), 42);
+        expect_eq(rng_exp(&rng, UINT64_MAX - 1, UINT64_MAX), UINT64_MAX - 1);
+        expect_eq(rng_norm(&rng, UINT64_MAX - 1, UINT64_MAX), UINT64_MAX - 1);
+    }
+
+    for (size_t i = 0; i < 1000; ++i) {
+        uint64_t lo = UINT64_MAX - 10;
+        uint64_t e = rng_exp(&rng, lo, UINT64_MAX);
+        uint64_t n = rng_norm(&rng, lo, UINT64_MAX);
+        expect_ge(e, lo);
+        expect_lt(e, UINT64_MAX);
+        expect_ge(n, lo);
+        expect_lt(n, UINT64_MAX);
+        expect_lt(rng_exp(&rng, 0, UINT64_MAX), UINT64_MAX);
     }
 
     for (size_t i = 0; i < 10000; ++i) {
@@ -221,8 +234,15 @@ static void t_rng_prob_rate(void)
 {
     struct rng rng = make_rng(0);
 
-    for (size_t i = 0; i < 10000; ++i)
+    for (size_t i = 0; i < 10000; ++i) {
         expect(!rng_prob(&rng, 0.0));
+        expect(!rng_prob(&rng, -0.5));
+        expect(!rng_prob(&rng, -INFINITY));
+        expect(!rng_prob(&rng, NAN));
+        expect(rng_prob(&rng, 1.0));
+        expect(rng_prob(&rng, 1.5));
+        expect(rng_prob(&rng, INFINITY));
+    }
 
     constexpr double targets[] = { 0.25, 0.50, 0.75 };
     constexpr size_t samples = 100000;

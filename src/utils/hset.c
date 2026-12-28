@@ -38,13 +38,21 @@ static bool set_put(struct hset *set, size_t cap, uint64_t key)
     return false;
 }
 
+static size_t hset_double_cap(size_t cap)
+{
+    size_t next = 0;
+    if (unlikely(ckd_mul(&next, cap, (size_t) 2)))
+        failf("hset capacity overflow: cap=%zu", cap);
+    return next;
+}
+
 static struct hset *hset_resize(struct hset *hs, size_t cap)
 {
     if (hs && cap <= hs->cap) return hs;
 
     size_t new_cap = hset_window;
     if (hs && hs->cap > hset_window) new_cap = hs->cap;
-    while (new_cap < cap) new_cap *= 2;
+    while (new_cap < cap) new_cap = hset_double_cap(new_cap);
 
     struct hset *new = mem_struct_alloc_t(new, new->set[0], new_cap);
     new->cap = new_cap;
@@ -55,7 +63,7 @@ static struct hset *hset_resize(struct hset *hs, size_t cap)
         if (!*it) continue;
         if (!set_put(new, new_cap, *it)) {
             mem_free(new);
-            return hset_resize(hs, new_cap * 2);
+            return hset_resize(hs, hset_double_cap(new_cap));
         }
     }
 
@@ -65,7 +73,7 @@ static struct hset *hset_resize(struct hset *hs, size_t cap)
 
 struct hset *hset_alloc(size_t len)
 {
-    return hset_resize(nullptr, len * 2);
+    return hset_resize(nullptr, hset_double_cap(len));
 }
 
 void hset_clear(struct hset *set)
@@ -126,7 +134,7 @@ struct hset *hset_put(struct hset *hs, uint64_t key)
         return hs;
     }
 
-    return hset_put(hset_resize(hs, hs->cap * 2), key);
+    return hset_put(hset_resize(hs, hset_double_cap(hs->cap)), key);
 }
 
 

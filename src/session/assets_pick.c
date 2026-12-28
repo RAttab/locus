@@ -407,7 +407,7 @@ static bool session_pick_apply_walls(
         const map_id_arr *ids, asset_id aid, struct str uri, uint32_t w, uint32_t h, bool *changed)
 {
     locus_cleanup(map_asset_ref_free) struct map_asset_ref end_cap = {0};
-    (void) session_resolve_wall_end(aid, &end_cap);
+    bool resolved_end = false;
 
     locus_cleanup(arr_cleanup) map_id_arr valid = {0};
     locus_cleanup(arr_cleanup) map_wall_arr vals = {0};
@@ -416,7 +416,13 @@ static bool session_pick_apply_walls(
         if (!cur) continue;
         struct map_wall next = map_wall_clone(cur);
         map_asset_ref_set(&next.style.asset, uri, w, h);
-        map_asset_ref_copy(&next.style.end_cap.asset, &end_cap);
+        if (!str_eq(strbuf_str(&cur->style.asset.uri), uri)) {
+            if (!resolved_end) {
+                (void) session_resolve_wall_end(aid, &end_cap);
+                resolved_end = true;
+            }
+            map_asset_ref_copy(&next.style.end_cap.asset, &end_cap);
+        }
         arr_push(&valid, ids->v[i]);
         arr_push(&vals, next);
     }

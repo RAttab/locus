@@ -30,11 +30,26 @@ struct ui_list_add_opts
     bool disabled;
 };
 
+enum ui_list_drop_pos : uint8_t
+{
+    ui_list_drop_nil = 0,
+    ui_list_drop_before,
+    ui_list_drop_after,
+};
+
+struct ui_list_drop
+{
+    uint64_t src_user;
+    uint64_t dst_user;
+    enum ui_list_drop_pos pos;
+};
+
 struct ui_list_opts
 {
     const struct ui_list_style *style;
     unit row_h;
     enum icon_id hover_icon_right;
+    bool draggable;
     const char *id;
     const char *tooltip;
 };
@@ -54,6 +69,18 @@ struct ui_list
     uint64_t context_id;
     bool activated;
     bool clicked;
+
+    struct
+    {
+        bool enabled;
+        bool pending;
+        bool active;
+        struct pos start;
+        uint64_t src_user;
+        size_t dst_row;
+        enum ui_list_drop_pos pos;
+        struct ui_list_drop dropped;
+    } drag;
 };
 
 static_assert(offsetof(struct ui_list, w) == 0);
@@ -70,6 +97,7 @@ bool ui_list_activated(const struct ui_list *);
 bool ui_list_clicked(const struct ui_list *);
 uint64_t ui_list_icon_right_id(const struct ui_list *);
 uint64_t ui_list_context_id(const struct ui_list *);
+bool ui_list_dropped(const struct ui_list *, struct ui_list_drop *out);
 void ui_list_set_icon(struct ui_list *, uint64_t user, enum icon_id icon);
 void ui_list_set_icon_right(struct ui_list *, uint64_t user, enum icon_id icon, bool accent);
 

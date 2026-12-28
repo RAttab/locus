@@ -109,8 +109,13 @@ static bool session_hist_objects_props_set(
         struct session_hist_objects_props *c, struct map *m, bool use_next)
 {
     const struct map_object *src = use_next ? c->snaps.next : c->snaps.prev;
+    const struct map_object *rollback = use_next ? c->snaps.prev : c->snaps.next;
     for (size_t i = 0; i < c->len; ++i) {
-        if (!session_apply_object_snap(m, c->ids[i], &src[i])) return false;
+        if (!session_apply_object_snap(m, c->ids[i], &src[i])) {
+            for (size_t j = i + 1; j-- > 0; )
+                (void) session_apply_object_snap(m, c->ids[j], &rollback[j]);
+            return false;
+        }
     }
     return true;
 }
@@ -376,25 +381,34 @@ static bool session_xform_first_apply(struct session_hist_xform *c, struct map *
     return true;
 }
 
-static bool session_hist_xform_apply(void *raw, void *doc)
+static bool session_hist_xform_set(
+        struct session_hist_xform *c, struct map *m, bool use_next)
 {
-    struct session_hist_xform *c = raw;
-    if (!c->applied_once) return session_xform_first_apply(c, doc);
     for (size_t i = 0; i < c->items.len; ++i) {
-        if (!session_xform_snap_apply(doc, c->items.v[i].id, &c->items.v[i].next))
+        const struct session_xform_snap *src =
+            use_next ? &c->items.v[i].next : &c->items.v[i].prev;
+        if (!session_xform_snap_apply(m, c->items.v[i].id, src)) {
+            for (size_t j = i + 1; j-- > 0; ) {
+                const struct session_xform_snap *rb =
+                    use_next ? &c->items.v[j].prev : &c->items.v[j].next;
+                (void) session_xform_snap_apply(m, c->items.v[j].id, rb);
+            }
             return false;
+        }
     }
     return true;
 }
 
-static bool session_hist_xform_revert(void *raw, void *doc)
+static bool session_hist_xform_apply(void *raw, void *doc)
 {
     struct session_hist_xform *c = raw;
-    for (size_t i = 0; i < c->items.len; ++i) {
-        if (!session_xform_snap_apply(doc, c->items.v[i].id, &c->items.v[i].prev))
-            return false;
-    }
-    return true;
+    if (!c->applied_once) return session_xform_first_apply(c, doc);
+    return session_hist_xform_set(c, doc, true);
+}
+
+static bool session_hist_xform_revert(void *raw, void *doc)
+{
+    return session_hist_xform_set(raw, doc, false);
 }
 
 static bool session_hist_xform_coalesce(void *prev_raw, void *next_raw)
@@ -540,8 +554,14 @@ static bool session_hist_zorder_set(
     for (size_t i = 0; i < c->layers.len; ++i) {
         const struct session_zorder_layer *l = &c->layers.v[i];
         const map_id_arr *items = use_next ? &l->next : &l->prev;
-        if (!map_layer_set_items_order(m, l->layer_id, items->v, items->len))
+        if (!map_layer_set_items_order(m, l->layer_id, items->v, items->len)) {
+            for (size_t j = i; j-- > 0; ) {
+                const struct session_zorder_layer *rl = &c->layers.v[j];
+                const map_id_arr *rb = use_next ? &rl->prev : &rl->next;
+                (void) map_layer_set_items_order(m, rl->layer_id, rb->v, rb->len);
+            }
             return false;
+        }
     }
     return true;
 }

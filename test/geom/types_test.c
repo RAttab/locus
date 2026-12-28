@@ -432,6 +432,16 @@ static void t_types_segs_intersect(void)
 }
 
 
+static void t_types_pt_seg_dist2(void)
+{
+    expect_eq(geom_pt_seg_dist2(pt_nil(), make_pt(-1e308, 0.0), make_pt(1e308, 0.0)), 0.0);
+    expect_eq(geom_pt_seg_dist2(make_pt(-1e308, 0.0), make_pt(-1e308, 0.0), make_pt(1e308, 0.0)), 0.0);
+    expect_eq(geom_pt_seg_dist2(make_pt(1e308, 0.0), make_pt(-1e308, 0.0), make_pt(1e308, 0.0)), 0.0);
+    expect_near(geom_pt_seg_dist2(make_pt(3.0, 4.0), make_pt(0.0, 0.0), make_pt(10.0, 0.0)), 16.0, 1e-12);
+    expect(isnan(geom_pt_seg_dist2(make_pt(NAN, 0.0), make_pt(0.0, 0.0), make_pt(1.0, 0.0))));
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -444,4 +454,5 @@ static const struct test_case types_tests[] = {
     test_case(types_bbox_basics),
     test_case(types_bbox_queries_and_build),
     test_case(types_segs_intersect),
+    test_case(types_pt_seg_dist2),
 };

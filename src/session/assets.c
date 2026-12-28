@@ -100,6 +100,7 @@ void session_set_assets_db(struct assets_db *owned)
     sess.assets.ctx = session_assets_ctx_nil;
     sess.assets.default_kind = asset_kind_nil;
     sess.assets.selected = asset_id_nil;
+    session_mount_file_embeds();
     sess.assets.last_db_gen = assets_db_gen(sess.assets.db);
 
     session_emit(session_topic_assets

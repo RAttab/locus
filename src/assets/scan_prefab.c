@@ -8,7 +8,7 @@
 // prefab header & thumbnail parsing (zero map.h dependency)
 // -----------------------------------------------------------------------------
 
-constexpr uint32_t scan_prefab_version = 2;
+constexpr uint32_t scan_prefab_version = 1;
 
 struct scan_prefab_meta
 {
@@ -64,8 +64,7 @@ static bool scan_prefab_r_meta_field(
 {
     if (str_eq(key, str_lit("version"))) {
         uint64_t v = 0;
-        if (!reader_u64(in, &v) || !reader_close(in) ||
-            v == 0 || v > scan_prefab_version)
+        if (!reader_u64(in, &v) || !reader_close(in) || v != scan_prefab_version)
             return false;
         meta->version = (uint32_t) v;
         return true;
@@ -144,17 +143,12 @@ static bool assets_prefab_read_thumb_mem(
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("version"))) {
             uint64_t v = 0;
-            if (!reader_u64(in, &v) || !reader_close(in) ||
-                v == 0 || v > scan_prefab_version)
+            if (!reader_u64(in, &v) || !reader_close(in) || v != scan_prefab_version)
                 return false;
             ver = (uint32_t) v;
         }
         else if (str_eq(key, str_lit("thumb"))) {
-            locus_cleanup(strbuf_free) struct strbuf b64 = {0};
-            if (!reader_str(in, &b64) || !reader_close(in)) return false;
-            arr_clear(&webp);
-            if (!strbuf_empty(&b64) && !b64_decode(strbuf_str(&b64), &webp))
-                return false;
+            if (!reader_bytes(in, &webp) || !reader_close(in)) return false;
         }
         else if (str_eq(key, str_lit("name")) || str_eq(key, str_lit("tags")) ||
                  str_eq(key, str_lit("dim")) || str_eq(key, str_lit("items")))

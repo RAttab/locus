@@ -107,8 +107,13 @@ static bool session_hist_texts_props_set(
         struct session_hist_texts_props *c, struct map *m, bool use_next)
 {
     const struct map_text *src = use_next ? c->snaps.next : c->snaps.prev;
+    const struct map_text *rollback = use_next ? c->snaps.prev : c->snaps.next;
     for (size_t i = 0; i < c->len; ++i) {
-        if (!session_apply_text_snap(m, c->ids[i], &src[i])) return false;
+        if (!session_apply_text_snap(m, c->ids[i], &src[i])) {
+            for (size_t j = i + 1; j-- > 0; )
+                (void) session_apply_text_snap(m, c->ids[j], &rollback[j]);
+            return false;
+        }
     }
     return true;
 }

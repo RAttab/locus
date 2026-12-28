@@ -565,13 +565,36 @@ bool hist_jump(struct hist_tree *t, void *doc, hist_id target)
         b = t->pool.v[b].parent;
     }
 
+    struct hist_active_save { uint32_t slot, active_child; };
+    locus_cleanup(arr_cleanup) arr(struct hist_active_save) saved_active = {0};
+    locus_cleanup(arr_cleanup) arr(uint32_t) up_done = {0};
+    size_t down_done = 0;
+
     while (t->slot.current != a) {
-        if (!hist_step_up(t, doc)) return false;
+        uint32_t cur = t->slot.current;
+        uint32_t parent = t->pool.v[cur].parent;
+        struct hist_active_save save = { parent, t->pool.v[parent].active_child };
+        if (!hist_step_up(t, doc)) goto fail;
+        arr_push(&saved_active, save);
+        arr_push(&up_done, cur);
     }
     for (size_t i = down.len; i-- > 0; ) {
-        if (!hist_step_down(t, doc, down.v[i])) return false;
+        uint32_t cur = t->slot.current;
+        struct hist_active_save save = { cur, t->pool.v[cur].active_child };
+        if (!hist_step_down(t, doc, down.v[i])) goto fail;
+        arr_push(&saved_active, save);
+        down_done++;
     }
     return true;
+
+fail:
+    for (size_t i = 0; i < down_done; ++i)
+        (void) hist_step_up(t, doc);
+    for (size_t i = up_done.len; i-- > 0; )
+        (void) hist_step_down(t, doc, up_done.v[i]);
+    for (size_t i = saved_active.len; i-- > 0; )
+        t->pool.v[saved_active.v[i].slot].active_child = saved_active.v[i].active_child;
+    return false;
 }
 
 void hist_mark_saved(struct hist_tree *t)

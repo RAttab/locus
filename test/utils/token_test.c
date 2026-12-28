@@ -83,6 +83,9 @@ static void t_token_type_str(void)
     expect_str_eq(token_type_str(token_number), "number");
     expect_str_eq(token_type_str(token_float), "float");
     expect_str_eq(token_type_str(token_string), "string");
+    expect_str_eq(token_type_str(token_color), "color");
+    expect_str_eq(token_type_str(token_bytes), "bytes");
+    expect_str_eq(token_type_str(token_path), "path");
     expect_str_eq(token_type_str(token_comment), "comment");
 }
 
@@ -489,6 +492,13 @@ static void t_token_exact_eof_edges(void)
     token_check_exact_eof_valid_case(test_loc_here(), ".5", 2, token_float, 0, 0, nullptr);
     token_check_exact_eof_valid_case(test_loc_here(), "\"ok\"", 4, token_string, 0, 0, "ok");
     token_check_exact_eof_valid_case(test_loc_here(), "\"\"", 2, token_string, 0, 0, "");
+    token_check_exact_eof_valid_case(test_loc_here(), "#112233", 7, token_color, 0, 0, nullptr);
+    token_check_exact_eof_valid_case(test_loc_here(), "#11223344", 9, token_color, 0, 0, nullptr);
+    token_check_exact_eof_valid_case(test_loc_here(), "%\"\"", 3, token_bytes, 0, 0, "");
+    token_check_exact_eof_valid_case(test_loc_here(), "%\"Zg==\"", 7, token_bytes, 0, 0, "Zg==");
+    token_check_exact_eof_valid_case(test_loc_here(), "$\"\"", 3, token_path, 0, 0, "");
+    token_check_exact_eof_valid_case(test_loc_here(), "$\"a/b\"", 6, token_path, 0, 0, "a/b");
+    token_check_exact_eof_valid_case(test_loc_here(), "$\"a\\\\\\\"b\"", 9, token_path, 0, 0, "a\\\\\\\"b");
 
     // Delimiter-bounded malformed number & float literals.
     token_check_exact_eof_error_case(test_loc_here(), "123px", 5, "invalid number literal");
@@ -538,6 +548,23 @@ static void t_token_exact_eof_edges(void)
             test_loc_here(), "\"line1\nline2\"", 13, "unterminated string");
     token_check_exact_eof_error_case(
             test_loc_here(), "\"bad\\q\"", 7, "invalid string escape: \\q");
+
+    token_check_exact_eof_error_case(test_loc_here(), "#", 1, "invalid color literal");
+    token_check_exact_eof_error_case(test_loc_here(), "#12345", 6, "invalid color literal");
+    token_check_exact_eof_error_case(test_loc_here(), "#112233\"x\"", 10, "invalid color literal");
+    token_check_exact_eof_error_case(test_loc_here(), "%", 1, "expected '\"' after '%'");
+    token_check_exact_eof_error_case(test_loc_here(), "%a", 2, "expected '\"' after '%'");
+    token_check_exact_eof_error_case(test_loc_here(), "%\"", 2, "unterminated bytes literal");
+    token_check_exact_eof_error_case(test_loc_here(), "%\"abc", 5, "unterminated bytes literal");
+    token_check_exact_eof_error_case(test_loc_here(), "%\"!\"", 4, "invalid character '!' in bytes literal");
+    token_check_exact_eof_error_case(test_loc_here(), "$", 1, "expected '\"' after '$'");
+    token_check_exact_eof_error_case(test_loc_here(), "$a", 2, "expected '\"' after '$'");
+    token_check_exact_eof_error_case(test_loc_here(), "$\"", 2, "unterminated path");
+    token_check_exact_eof_error_case(test_loc_here(), "$\"abc", 5, "unterminated path");
+    token_check_exact_eof_error_case(test_loc_here(), "$\"a\tb\"", 6, "invalid control char in path");
+    token_check_exact_eof_error_case(test_loc_here(), "$\"a\nb\"", 6, "unterminated path");
+    token_check_exact_eof_error_case(test_loc_here(), "$\"a\\n\"", 6, "invalid path escape: \\n");
+    token_check_exact_eof_error_case(test_loc_here(), "$\"a\\", 4, "unterminated path");
 
     // Unclosed parens reaching trailing spaces or comment at exact EOF.
     {
@@ -646,7 +673,7 @@ static void t_token_peek(void)
     // Peeking a lex error latches tok->ok = false without advancing.
     test_stderr_clear();
     struct tokenizer err_tok = {0};
-    token_init(&err_tok, "peek_err", "#bad", 4);
+    token_init(&err_tok, "peek_err", "!bad", 4);
     expect_eq(token_peek(&err_tok, &peek)->type, token_nil);
     expect(!token_ok(&err_tok));
     expect_eq(err_tok.it, err_tok.base);
@@ -678,11 +705,11 @@ static void t_token_expect(void)
     // Latched errors stay latched: token_expect(..., token_nil) after lex error returns nullptr.
     test_stderr_clear();
     struct tokenizer lex_err = {0};
-    token_init(&lex_err, "expect_err", "#bad", 4);
+    token_init(&lex_err, "expect_err", "!bad", 4);
     expect_null(token_expect(&lex_err, &t, token_nil));
     expect(!token_ok(&lex_err));
     expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
-    expect_not_null(strstr(err_buf, "invalid character for symbol: #"));
+    expect_not_null(strstr(err_buf, "invalid character for symbol: !"));
 
     test_stderr_clear();
     expect_null(token_expect(&lex_err, &t, token_nil));
@@ -766,6 +793,203 @@ static void t_token_goto_close(void)
     expect(token_goto_close(&tok5, &t));
     require_not_null(token_expect(&tok5, &t, token_symbol));
     expect(str_eq(t.value.s, str_lit("next")));
+
+    // %"..." (including newlines and ')') and $"..." (with escapes/parens) must not skew depth.
+    locus_cleanup(token_exact_buf_free) struct token_exact_buf buf6 =
+            token_exact_buf_lit("(a %\"Zm9v\n)YmFy\" $\")(((\\\"\" (% a) ($ (b))) after");
+    require_not_null(buf6.ptr);
+
+    struct tokenizer tok6 = {0};
+    token_init(&tok6, "typed_close", buf6.ptr, buf6.len);
+    require_not_null(token_expect(&tok6, &t, token_open));
+    expect(token_goto_close(&tok6, &t));
+    require_not_null(token_expect(&tok6, &t, token_symbol));
+    expect(str_eq(t.value.s, str_lit("after")));
+    expect_eq(token_next(&tok6, &t)->type, token_nil);
+}
+
+
+// -----------------------------------------------------------------------------
+// typed literals (color, bytes, path)
+// -----------------------------------------------------------------------------
+
+static void t_token_lex_color(void)
+{
+    static const char src[] =
+            "#000000 #ffffff #FF00FF #aB12cD34 (#112233) #44556677;cmt\n#8899AA";
+    locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
+            token_exact_buf_make(src, sizeof(src) - 1);
+    require_not_null(buf.ptr);
+
+    struct tokenizer tok = {0};
+    token_init(&tok, "colors", buf.ptr, buf.len);
+
+    struct token t = {0};
+    require_not_null(token_expect(&tok, &t, token_color));
+    expect(rgba_eq(t.value.rgba, make_rgba(0x00, 0x00, 0x00, 0xFF)));
+    require_not_null(token_expect(&tok, &t, token_color));
+    expect(rgba_eq(t.value.rgba, make_rgba(0xFF, 0xFF, 0xFF, 0xFF)));
+    require_not_null(token_expect(&tok, &t, token_color));
+    expect(rgba_eq(t.value.rgba, make_rgba(0xFF, 0x00, 0xFF, 0xFF)));
+    require_not_null(token_expect(&tok, &t, token_color));
+    expect(rgba_eq(t.value.rgba, make_rgba(0xAB, 0x12, 0xCD, 0x34)));
+    require_not_null(token_expect(&tok, &t, token_open));
+    require_not_null(token_expect(&tok, &t, token_color));
+    expect(rgba_eq(t.value.rgba, make_rgba(0x11, 0x22, 0x33, 0xFF)));
+    require_not_null(token_expect(&tok, &t, token_close));
+    require_not_null(token_expect(&tok, &t, token_color));
+    expect(rgba_eq(t.value.rgba, make_rgba(0x44, 0x55, 0x66, 0x77)));
+    require_not_null(token_expect(&tok, &t, token_color));
+    expect(rgba_eq(t.value.rgba, make_rgba(0x88, 0x99, 0xAA, 0xFF)));
+    require_not_null(token_expect(&tok, &t, token_nil));
+    expect(token_ok(&tok));
+
+    static const char *const bad_colors[] = {
+        "#", "#123", "#12345", "#1234567", "#123456789",
+        "#GGGGGG", "#112233x", "#112233#445566", "#112233\"str\"",
+    };
+    for (size_t i = 0; i < array_len(bad_colors); ++i) {
+        test_scope("bad_color[%zu]", i) {
+            test_stderr_clear();
+            struct tokenizer etok = {0};
+            token_init(&etok, "bad_c", bad_colors[i], strlen(bad_colors[i]));
+            expect_eq(token_next(&etok, &t)->type, token_nil);
+            expect(!token_ok(&etok));
+            char err_buf[256] = {0};
+            expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+            expect_not_null(strstr(err_buf, "invalid color literal"));
+        }
+    }
+}
+
+static void t_token_lex_bytes(void)
+{
+    static const char src[] =
+            "%\"\" %\"Zm9v\" %\"Zm9v\n  \t\rYmFy\" ok";
+    locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
+            token_exact_buf_make(src, sizeof(src) - 1);
+    require_not_null(buf.ptr);
+
+    struct tokenizer tok = {0};
+    token_init(&tok, "bytes", buf.ptr, buf.len);
+
+    struct token t = {0};
+    require_not_null(token_expect(&tok, &t, token_bytes));
+    expect_eq(t.value.s.len, 0U);
+
+    require_not_null(token_expect(&tok, &t, token_bytes));
+    expect(str_eq(t.value.s, str_lit("Zm9v")));
+    expect(t.value.s.str >= buf.ptr && t.value.s.str < buf.ptr + buf.len);
+
+    require_not_null(token_expect(&tok, &t, token_bytes));
+    expect(str_eq(t.value.s, str_lit("Zm9v\n  \t\rYmFy")));
+
+    require_not_null(token_expect(&tok, &t, token_symbol));
+    expect_eq(t.row, 1U);
+    expect_eq(t.col, 17U);
+    expect(str_eq(t.value.s, str_lit("ok")));
+    require_not_null(token_expect(&tok, &t, token_nil));
+    expect(token_ok(&tok));
+
+    // Embedded NUL and non-base64 chars inside %"" must error, and recover after closing ".
+    static constexpr char bad_nul[] = "%\"a\0b\" ok";
+    {
+        test_stderr_clear();
+        struct tokenizer ntok = {0};
+        token_init(&ntok, "nul_bytes", bad_nul, sizeof(bad_nul) - 1);
+        expect_eq(token_next(&ntok, &t)->type, token_nil);
+        expect(!token_ok(&ntok));
+        char err_buf[256] = {0};
+        expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+        expect_not_null(strstr(err_buf, "invalid byte 0x00 in bytes literal"));
+        expect_eq(token_next(&ntok, &t)->type, token_symbol);
+        expect(str_eq(t.value.s, str_lit("ok")));
+    }
+
+    static const char *const bad_bytes[] = {
+        "%", "%foo", "%(", "%\"unterm", "%\"bad!\"", "%\"a\\b\"", "%\"a\vb\"",
+    };
+    for (size_t i = 0; i < array_len(bad_bytes); ++i) {
+        test_scope("bad_bytes[%zu]", i) {
+            test_stderr_clear();
+            struct tokenizer etok = {0};
+            token_init(&etok, "bad_b", bad_bytes[i], strlen(bad_bytes[i]));
+            expect_eq(token_next(&etok, &t)->type, token_nil);
+            expect(!token_ok(&etok));
+            char err_buf[256] = {0};
+            expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+        }
+    }
+}
+
+static void t_token_lex_path(void)
+{
+    static const char src[] =
+            "$\"\" $\"assets/stone (1).png\" $\"C:\\\\dir\\\\\\\"file\\\"\" $\"café/🐉.png\"";
+    locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
+            token_exact_buf_make(src, sizeof(src) - 1);
+    require_not_null(buf.ptr);
+
+    struct tokenizer tok = {0};
+    token_init(&tok, "paths", buf.ptr, buf.len);
+
+    locus_cleanup(strbuf_free) struct strbuf sb = {0};
+    struct token t = {0};
+
+    require_not_null(token_expect(&tok, &t, token_path));
+    expect_eq(t.flags, token_flag_nil);
+    expect_eq(t.value.s.len, 0U);
+    token_str(&t, &sb);
+    expect_eq(sb.len, 0U);
+
+    require_not_null(token_expect(&tok, &t, token_path));
+    expect_eq(t.flags, token_flag_nil);
+    expect(str_eq(t.value.s, str_lit("assets/stone (1).png")));
+    expect(t.value.s.str >= buf.ptr && t.value.s.str < buf.ptr + buf.len);
+
+    require_not_null(token_expect(&tok, &t, token_path));
+    expect_eq(t.flags, token_flag_escaped);
+    token_str(&t, &sb);
+    expect_str_eq(strbuf_cstr(&sb), "C:\\dir\\\"file\"");
+
+    require_not_null(token_expect(&tok, &t, token_path));
+    expect_eq(t.flags, token_flag_nil);
+    token_str(&t, &sb);
+    expect_str_eq(strbuf_cstr(&sb), "café/🐉.png");
+
+    require_not_null(token_expect(&tok, &t, token_nil));
+    expect(token_ok(&tok));
+
+    // Reject raw NUL, tab, CR, newline, and \n/\t/\r/\q escapes in path literals.
+    static constexpr char bad_nul[] = "$\"a\0b\" ok";
+    {
+        test_stderr_clear();
+        struct tokenizer ntok = {0};
+        token_init(&ntok, "nul_path", bad_nul, sizeof(bad_nul) - 1);
+        expect_eq(token_next(&ntok, &t)->type, token_nil);
+        expect(!token_ok(&ntok));
+        char err_buf[256] = {0};
+        expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+        expect_not_null(strstr(err_buf, "invalid control char in path"));
+        expect_eq(token_next(&ntok, &t)->type, token_symbol);
+        expect(str_eq(t.value.s, str_lit("ok")));
+    }
+
+    static const char *const bad_paths[] = {
+        "$", "$foo", "$\"unterm", "$\"a\nb\"", "$\"a\tb\"", "$\"a\rb\"",
+        "$\"a\x1f\"", "$\"a\\n\"", "$\"a\\t\"", "$\"a\\r\"", "$\"a\\q\"", "$\"a\\\nb\"",
+    };
+    for (size_t i = 0; i < array_len(bad_paths); ++i) {
+        test_scope("bad_path[%zu]", i) {
+            test_stderr_clear();
+            struct tokenizer etok = {0};
+            token_init(&etok, "bad_p", bad_paths[i], strlen(bad_paths[i]));
+            expect_eq(token_next(&etok, &t)->type, token_nil);
+            expect(!token_ok(&etok));
+            char err_buf[256] = {0};
+            expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+        }
+    }
 }
 
 
@@ -795,7 +1019,7 @@ static void t_token_errors_and_sink(void)
     {
         test_stderr_clear();
         locus_cleanup(token_exact_buf_free) struct token_exact_buf buf =
-                token_exact_buf_lit("\n\t#bad ok");
+                token_exact_buf_lit("\n\t!bad ok");
         require_not_null(buf.ptr);
 
         struct tokenizer tok = {0};
@@ -807,13 +1031,32 @@ static void t_token_errors_and_sink(void)
 
         char err_buf[256] = {0};
         expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
-        expect_not_null(strstr(err_buf, "err.cfg:2:9: invalid character for symbol: #"));
+        expect_not_null(strstr(err_buf, "err.cfg:2:9: invalid character for symbol: !"));
 
         // token_next continues lexing after lex error while token_expect stays latched.
         expect_eq(token_next(&tok, &t)->type, token_symbol);
         expect(str_eq(t.value.s, str_lit("ok")));
         expect(!token_ok(&tok));
         expect_null(token_expect(&tok, &t, token_nil));
+    }
+
+    // Invalid color literal skips to delimiter and recovers to "ok".
+    {
+        test_stderr_clear();
+        static constexpr char bad_col[] = "\n\t#bad ok";
+        struct tokenizer tok = {0};
+        token_init(&tok, "col.cfg", bad_col, sizeof(bad_col) - 1);
+
+        struct token t = {0};
+        expect_eq(token_next(&tok, &t)->type, token_nil);
+        expect(!token_ok(&tok));
+
+        char err_buf[256] = {0};
+        expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+        expect_not_null(strstr(err_buf, "invalid color literal: '#bad'"));
+
+        expect_eq(token_next(&tok, &t)->type, token_symbol);
+        expect(str_eq(t.value.s, str_lit("ok")));
     }
 
     // Bad string escape skips past closing quote and allows token_next to recover "ok".
@@ -928,6 +1171,30 @@ static bool token_fuzz_ref_goto_close(
             if (*pos < len && src[*pos] == '"') (*pos)++;
             continue;
         }
+        if (src[*pos] == '%') {
+            (*pos)++;
+            if (*pos < len && src[*pos] == '"') {
+                (*pos)++;
+                while (*pos < len && src[*pos] != '"') (*pos)++;
+                if (*pos < len && src[*pos] == '"') (*pos)++;
+            }
+            continue;
+        }
+        if (src[*pos] == '$') {
+            (*pos)++;
+            if (*pos < len && src[*pos] == '"') {
+                (*pos)++;
+                while (*pos < len && src[*pos] != '"' && src[*pos] != '\n') {
+                    if (src[*pos] == '\\') {
+                        (*pos)++;
+                        if (*pos >= len || src[*pos] == '\n') break;
+                    }
+                    (*pos)++;
+                }
+                if (*pos < len && src[*pos] == '"') (*pos)++;
+            }
+            continue;
+        }
         if (src[*pos] == '(') depth++;
         else if (src[*pos] == ')') depth--;
         (*pos)++;
@@ -948,10 +1215,17 @@ static void token_fuzz_check_peek_eq(
     {
     case token_symbol:
     case token_string:
+    case token_bytes:
+    case token_path:
     case token_comment:
     {
         expect_eq(peek->value.s.str, next->value.s.str);
         expect(str_eq(peek->value.s, next->value.s));
+        break;
+    }
+    case token_color:
+    {
+        expect(rgba_eq(peek->value.rgba, next->value.rgba));
         break;
     }
     case token_number:
@@ -1034,6 +1308,39 @@ static void token_fuzz_check_token(
         token_str(next, sb);
         expect_le(sb->len, next->value.s.len);
         expect_eq(strbuf_cstr(sb)[sb->len], '\0');
+        bool has_bs = str_has_char(next->value.s, '\\');
+        expect_eq((bool) ((next->flags & token_flag_escaped) != 0), has_bs);
+        if (!has_bs) expect(str_eq(strbuf_str(sb), next->value.s));
+        break;
+    }
+    case token_color:
+    {
+        expect_eq(next->flags, token_flag_nil);
+        expect_ge((size_t) (tok->it - (base + next->pos)), 7U);
+        expect(token_eof(tok) || str_is_space(*tok->it) ||
+               *tok->it == '(' || *tok->it == ')' || *tok->it == ';');
+        break;
+    }
+    case token_bytes:
+    {
+        expect_eq(next->flags, token_flag_nil);
+        expect_ge((uintptr_t) next->value.s.str, (uintptr_t) base + 2);
+        expect_le((uintptr_t) next->value.s.str + next->value.s.len + 1, (uintptr_t) base + len);
+        expect_eq(*(next->value.s.str - 2), '%');
+        expect_eq(*(next->value.s.str - 1), '"');
+        expect_eq(next->value.s.str[next->value.s.len], '"');
+        break;
+    }
+    case token_path:
+    {
+        expect_ge((uintptr_t) next->value.s.str, (uintptr_t) base + 2);
+        expect_le((uintptr_t) next->value.s.str + next->value.s.len + 1, (uintptr_t) base + len);
+        expect_eq(*(next->value.s.str - 2), '$');
+        expect_eq(*(next->value.s.str - 1), '"');
+        expect_eq(next->value.s.str[next->value.s.len], '"');
+        token_str(next, sb);
+        for (size_t i = 0; i < sb->len; ++i)
+            expect_ge((unsigned char) sb->str[i], 0x20U);
         bool has_bs = str_has_char(next->value.s, '\\');
         expect_eq((bool) ((next->flags & token_flag_escaped) != 0), has_bs);
         if (!has_bs) expect(str_eq(strbuf_str(sb), next->value.s));
@@ -1180,6 +1487,7 @@ struct token_fuzz_item
     int64_t i;
     uint64_t u;
     double f;
+    struct rgba rgba;
     char text[48];
     size_t text_len;
 };
@@ -1241,6 +1549,31 @@ static void token_fuzz_emit_item(
         strbuf_push(out, '"');
         break;
     }
+    case token_color:
+    {
+        locus_cleanup(strbuf_free) struct strbuf hex = {0};
+        rgba_fmt_hex(it->rgba, &hex);
+        strbuf_append(out, strbuf_str(&hex));
+        break;
+    }
+    case token_bytes:
+    {
+        strbuf_append_cstr(out, "%\"");
+        strbuf_append(out, make_str(it->text, it->text_len));
+        strbuf_push(out, '"');
+        break;
+    }
+    case token_path:
+    {
+        strbuf_append_cstr(out, "$\"");
+        for (size_t i = 0; i < it->text_len; ++i) {
+            if (it->text[i] == '"' || it->text[i] == '\\')
+                strbuf_push(out, '\\');
+            strbuf_push(out, it->text[i]);
+        }
+        strbuf_push(out, '"');
+        break;
+    }
     case token_comment:
     {
         strbuf_append(out, make_str(it->text, it->text_len));
@@ -1263,7 +1596,7 @@ static size_t token_fuzz_build_stream(
     for (size_t i = 0; i < n && count < token_fuzz_stream_cap - 4; ++i) {
         struct token_fuzz_item *it = &items[count++];
         *it = (struct token_fuzz_item) {0};
-        uint64_t kind = test_fuzz_range(fz, 0, 6);
+        uint64_t kind = test_fuzz_range(fz, 0, 9);
         if (kind == 0 && depth < 3) { it->type = token_open; depth++; }
         else if (kind == 1 && depth > 0) { it->type = token_close; depth--; }
         else if (kind == 2) { it->type = token_symbol; token_fuzz_gen_sym(fz, it); }
@@ -1290,6 +1623,31 @@ static size_t token_fuzz_build_stream(
             for (size_t k = 0; k < it->text_len; ++k) {
                 char c = it->text[k];
                 if (c == '"' || c == '\\' || c == '\n' || c == '\t' || c == '\r') {
+                    it->flags = token_flag_escaped;
+                    break;
+                }
+            }
+        }
+        else if (kind == 6) {
+            it->type = token_color;
+            it->rgba = make_rgba(
+                    (uint8_t) test_fuzz_range(fz, 0, 255),
+                    (uint8_t) test_fuzz_range(fz, 0, 255),
+                    (uint8_t) test_fuzz_range(fz, 0, 255),
+                    (uint8_t) test_fuzz_range(fz, 0, 255));
+        }
+        else if (kind == 7) {
+            it->type = token_bytes;
+            static constexpr char b64c[] =
+                    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/= \n\t";
+            it->text_len = test_fuzz_cstr(fz, it->text, sizeof(it->text), b64c);
+        }
+        else if (kind == 8) {
+            it->type = token_path;
+            static constexpr char pathc[] = "\"\\abc/123._ ";
+            it->text_len = test_fuzz_cstr(fz, it->text, sizeof(it->text), pathc);
+            for (size_t k = 0; k < it->text_len; ++k) {
+                if (it->text[k] == '"' || it->text[k] == '\\') {
                     it->flags = token_flag_escaped;
                     break;
                 }
@@ -1331,7 +1689,9 @@ static void token_fuzz_verify_stream(
 
         require_not_null(token_expect(&tok, &t, exp->type));
         expect_eq(t.flags, exp->flags);
-        if (exp->type == token_symbol || exp->type == token_comment) {
+        if (exp->type == token_symbol || exp->type == token_comment ||
+            exp->type == token_bytes)
+        {
             expect(str_eq(t.value.s, make_str(exp->text, exp->text_len)));
         }
         else if (exp->type == token_number) {
@@ -1342,7 +1702,10 @@ static void token_fuzz_verify_stream(
             double tol = fabs(exp->f) * 1e-12 + 1e-300;
             expect_near(t.value.f, exp->f, tol);
         }
-        else if (exp->type == token_string) {
+        else if (exp->type == token_color) {
+            expect(rgba_eq(t.value.rgba, exp->rgba));
+        }
+        else if (exp->type == token_string || exp->type == token_path) {
             token_str(&t, &sb);
             expect(str_eq(strbuf_str(&sb), make_str(exp->text, exp->text_len)));
         }
@@ -1387,7 +1750,7 @@ static void t_token_fuzz(void)
         }
         else {
             static constexpr char alpha[] =
-                    "().:;\"\\\n\t\r -0123456789abcdefABCDEFxX_@+*/=<>";
+                    "().:;#%$\"\\\n\t\r -0123456789abcdefABCDEFxX_@+*/=<>";
             len = test_fuzz_cstr(&fz, (char *) buf, sizeof(buf), alpha);
             if (test_fuzz_bool(&fz))
                 len = test_fuzz_mutate(&fz, buf, len, sizeof(buf));
@@ -1415,6 +1778,9 @@ static const struct test_case token_tests[] = {
     test_case(token_peek),
     test_case(token_expect),
     test_case(token_goto_close),
+    test_case(token_lex_color),
+    test_case(token_lex_bytes),
+    test_case(token_lex_path),
     test_case(token_rowcol),
     test_case(token_errors_and_sink),
     test_fuzz_case(token_fuzz),

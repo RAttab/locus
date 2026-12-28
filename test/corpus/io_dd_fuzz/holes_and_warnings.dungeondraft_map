@@ -1,0 +1,82 @@
+{
+  "header": {
+    "creation_build": "1.1.0.6",
+    "asset_manifest": [
+      {"id": "p1", "name": "Pack One", "version": "1.0", "author": "A"}
+    ]
+  },
+  "world": {
+    "format": 3,
+    "width": 16,
+    "height": 16,
+    "grid": {"color": "80223344", "texture": "res://textures/grid/line.png"},
+    "levels": {
+      "0": {
+        "label": "Ruins",
+        "environment": {"baked_lighting": true, "ambient_light": "ff607080"},
+        "layers": {"-100": "Floor", "100": "Props", "200": "Details"},
+        "patterns": [
+          {
+            "position": "Vector2(0, 0)",
+            "shape_rotation": 0,
+            "scale": "Vector2( 1, 1 )",
+            "points": "PoolVector2Array( 256, 256, 2560, 256, 2560, 2560, 256, 2560 )",
+            "holes": ["PoolVector2Array( 768, 768, 1792, 768, 1792, 1792, 768, 1792 )"],
+            "layer": -100,
+            "color": "ffd0c0b0",
+            "outline": true,
+            "rotation": 0.25,
+            "texture": "res://textures/patterns/stone.png"
+          }
+        ],
+        "paths": [
+          {
+            "position": "Vector2( 256, 512 )",
+            "rotation": 0.0,
+            "scale": "Vector2( 1, 1 )",
+            "edit_points": "PoolVector2Array( 0, 0, 512, 256, 1024, 0 )",
+            "smoothness": 1.0,
+            "width": 128,
+            "layer": 200,
+            "fade_in": true,
+            "fade_out": true,
+            "grow": true,
+            "shrink": true,
+            "loop": false,
+            "texture": "res://packs/p1/textures/paths/road.png"
+          }
+        ],
+        "lights": [
+          {
+            "position": "Vector2( 768, 768 )",
+            "rotation": 0.5,
+            "range": 5.0,
+            "intensity": 1.5,
+            "color": "ffffaa66",
+            "shadows": false,
+            "texture": "res://packs/p1/textures/lights/grate.png"
+          }
+        ],
+        "texts": [
+          {
+            "position": "Vector2( 512, 384 )",
+            "text": "Courtyard",
+            "font_name": "IBM Plex Sans",
+            "font_size": 48,
+            "font_color": "ffe2e6ee",
+            "box_shape": 2,
+            "box_border_width": 6,
+            "box_background_color": "cc191c22",
+            "box_border_color": "ff38bdf8"
+          }
+        ],
+        "terrain": {"enabled": true},
+        "water": {"polygons": [{}]},
+        "cave": {"bitmap": "PoolByteArray( 0, 1, 2 )"},
+        "roofs": {"roofs": [{}]},
+        "materials": {"100": {}},
+        "tiles": {"cells": "PoolIntArray( -1, 0, 1 )"}
+      }
+    }
+  }
+}

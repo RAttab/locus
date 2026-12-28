@@ -13,4 +13,5 @@
 void chrome_status_log(enum status_type, struct str msg);
 void chrome_status_log_ttl(enum status_type, struct str msg, sys_ts ttl);
 bool chrome_status_log_active(void);
+struct str chrome_status_log_str(void);
 void chrome_status_close_popups(void);

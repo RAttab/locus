@@ -12,6 +12,7 @@ const struct map_curve *editor_curve_target_get(const struct editor_curve_edit *
 {
     const struct map *m = session_map();
     if (!ce || !m || !ce->entity_id) return nullptr;
+    if (map_entity_level_id(m, ce->entity_id) != m->active_level) return nullptr;
 
     if (ce->ring_id > 0) {
         const struct map_area *area = map_area_get_c(m, ce->entity_id);

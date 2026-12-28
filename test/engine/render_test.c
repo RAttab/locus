@@ -3276,9 +3276,24 @@ static void render_fuzz_op_zero_clip(
     {
     case 0: { empty = make_rect(10, 10, 0, 20); break; }
     case 1: { empty = make_rect(10, 10, 20, -4); break; }
-    default: { empty = make_rect(-50000, -50000, 10, 10); break; }
+    default:
+    {
+        if (s->clip_depth == 0) {
+            empty = make_rect(10, 10, 0, 0);
+        }
+        else {
+            const struct rect p = render_active_pass()->clip.stack[s->clip_depth - 1];
+            unit end_x = 0;
+            if (p.x > INT64_MIN + 20)
+                empty = make_rect(p.x - 20, p.y, 10, 10);
+            else if (!ckd_add(&end_x, p.x, p.w) && end_x <= INT64_MAX - 20)
+                empty = make_rect(end_x + 10, p.y, 10, 10);
+            else
+                empty = make_rect(10, 10, 0, 0);
+        }
+        break;
     }
-    if (empty.x < 0 && s->clip_depth == 0) empty = make_rect(10, 10, 0, 0);
+    }
 
     render_clip_push(empty);
 

@@ -45,10 +45,10 @@ static void chrome_status_pop_layout(struct chrome_status_pop *pop)
 
     unit content_h = (unit) count * ui_row_h;
     unit want_h = content_h + ui_pad_menu.h * 2;
-    unit pop_h = locus_min(want_h, chrome_status_pop_max_h);
+    unit pop_h = locus_min(want_h, chrome_st.status.pop.max_h);
     unit pop_w = locus_bound(
             max_w + ui_pad_menu.w * 2 + ui_gap_md * 2,
-            chrome_status_pop_min_w, chrome_status_pop_max_w);
+            chrome_st.status.pop.min_w, chrome_st.status.pop.max_w);
     if (want_h > pop_h) pop_w += ui_scroll_track_w(&pop->scroll);
 
     struct rect area = engine_area();

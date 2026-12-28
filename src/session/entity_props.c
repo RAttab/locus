@@ -123,21 +123,24 @@ static struct map_portal session_portal_detach_clone(
     return next;
 }
 
+static bool session_hist_props_apply_one(
+        const struct session_hist_props *c, struct map *m, size_t i, bool use_next)
+{
+    map_id id = c->ids[i];
+    if (c->kind == map_kind_path)
+        return session_apply_path_snap(m, id, use_next ? &c->next.paths[i] : &c->prev.paths[i]);
+    if (c->kind == map_kind_wall)
+        return session_apply_wall_snap(m, id, use_next ? &c->next.walls[i] : &c->prev.walls[i]);
+    return session_apply_portal_snap(m, id, use_next ? &c->next.portals[i] : &c->prev.portals[i]);
+}
+
 static bool session_hist_props_set(struct session_hist_props *c, struct map *m, bool use_next)
 {
     for (size_t i = 0; i < c->len; ++i) {
-        map_id id = c->ids[i];
-        if (c->kind == map_kind_path) {
-            const struct map_path *src = use_next ? &c->next.paths[i] : &c->prev.paths[i];
-            if (!session_apply_path_snap(m, id, src)) return false;
-        }
-        else if (c->kind == map_kind_wall) {
-            const struct map_wall *src = use_next ? &c->next.walls[i] : &c->prev.walls[i];
-            if (!session_apply_wall_snap(m, id, src)) return false;
-        }
-        else {
-            const struct map_portal *src = use_next ? &c->next.portals[i] : &c->prev.portals[i];
-            if (!session_apply_portal_snap(m, id, src)) return false;
+        if (!session_hist_props_apply_one(c, m, i, use_next)) {
+            for (size_t j = i + 1; j-- > 0; )
+                (void) session_hist_props_apply_one(c, m, j, !use_next);
+            return false;
         }
     }
     return true;

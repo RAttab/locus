@@ -161,6 +161,28 @@ enum map_unit map_unit_parse(struct str s)
     return map_unit_ft;
 }
 
+static double map_unit_meters(enum map_unit unit)
+{
+    switch (unit)
+    {
+    case map_unit_ft:    { return 0.3048; }
+    case map_unit_m:     { return 1.0; }
+    case map_unit_mi:    { return 1609.344; }
+    case map_unit_km:    { return 1000.0; }
+    case map_unit_cells: { return 0.0; }
+    default:             { return 0.0; }
+    }
+}
+
+double map_unit_convert(double val, enum map_unit from, enum map_unit to)
+{
+    if (!isfinite(val) || from == to) return val;
+    double mf = map_unit_meters(from);
+    double mt = map_unit_meters(to);
+    if (mf <= 0.0 || mt <= 0.0) return val;
+    return val * (mf / mt);
+}
+
 
 // -----------------------------------------------------------------------------
 // coordinate transforms & cube rounding

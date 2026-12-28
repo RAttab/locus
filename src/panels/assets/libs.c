@@ -11,13 +11,6 @@ static void panels_assets_libs_modal_event(struct ui_modal *);
 // tables & constants
 // -----------------------------------------------------------------------------
 
-constexpr unit panels_assets_libs_w = 680;
-constexpr unit panels_assets_libs_h = 560;
-constexpr unit panels_assets_libs_min_w = 480;
-constexpr unit panels_assets_libs_min_h = 400;
-constexpr unit panels_assets_libs_kind_w = 96;
-constexpr unit panels_assets_libs_filter_w = 200;
-constexpr unit panels_assets_libs_prog_w = 130;
 
 static const struct ui_dropdown_item panels_assets_libs_kinds[] = {
     { .id = asset_kind_nil + 1U,    .text = "Pack" },
@@ -463,8 +456,8 @@ static void panels_assets_libs_init_widgets(struct panels_assets *ax)
     ax->ui.libs.modal = ui_modal(
             .title = "Libraries & Packs",
             .id = "libs_modal",
-            .size = make_dim(panels_assets_libs_w, panels_assets_libs_h),
-            .min_size = make_dim(panels_assets_libs_min_w, panels_assets_libs_min_h),
+            .size = panels_st.assets.libs.modal.size,
+            .min_size = panels_st.assets.libs.modal.min,
             .closable = true,
             .resizable = true,
             .ops = &panels_assets_libs_modal_ops);
@@ -519,7 +512,7 @@ static void panels_assets_libs_build_layout(struct panels_assets *ax)
             ui_row(.gap = ui_gap_sm, .w = ui_grow(1), .align = ui_align_center) {
                 ui_header("Library Roots");
                 ui_spacer();
-                ui_item(&ax->ui.libs.kind_dd, .w = ui_px(panels_assets_libs_kind_w));
+                ui_item(&ax->ui.libs.kind_dd, .w = ui_px(panels_st.assets.libs.kind_w));
                 ui_item(&ax->ui.libs.add);
                 ui_item(&ax->ui.libs.remove);
             }
@@ -528,7 +521,7 @@ static void panels_assets_libs_build_layout(struct panels_assets *ax)
             ui_row(.gap = ui_gap_sm, .w = ui_grow(1), .align = ui_align_center) {
                 ui_header("Discovered Packs");
                 ui_spacer();
-                ui_item(&ax->ui.libs.pack_filter, .w = ui_px(panels_assets_libs_filter_w));
+                ui_item(&ax->ui.libs.pack_filter, .w = ui_px(panels_st.assets.libs.filter_w));
             }
             ui_item(&ax->ui.libs.packs, .w = ui_grow(1), .h = ui_grow(2));
             ui_rule();
@@ -539,7 +532,7 @@ static void panels_assets_libs_build_layout(struct panels_assets *ax)
             }
             ui_rule();
             ui_row(.gap = ui_gap_sm, .w = ui_grow(1), .align = ui_align_center) {
-                ui_item(&ax->ui.libs.prog, .w = ui_px(panels_assets_libs_prog_w));
+                ui_item(&ax->ui.libs.prog, .w = ui_px(panels_st.assets.libs.prog_w));
                 ui_item(&ax->ui.libs.status, .w = ui_grow(1));
                 ui_item(&ax->ui.libs.rescan);
                 ui_item(&ax->ui.libs.close);

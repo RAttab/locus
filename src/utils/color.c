@@ -161,6 +161,9 @@ struct rgba rgba_unpremul_srgb_u8(struct rgba srgb_premul)
 // Reference: https://en.wikipedia.org/wiki/HSL_and_HSV#HSV_to_RGB
 struct rgba hsv_to_rgb(struct hsv hsv)
 {
+    if (!isfinite(hsv.h) || !isfinite(hsv.s) || !isfinite(hsv.v))
+        return rgba_black();
+
     double c = hsv.v * hsv.s;
     double h = fmod(hsv.h, 1.0) * 6.0;
     if (h < 0) h += 6.0;

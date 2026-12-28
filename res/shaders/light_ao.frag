@@ -141,6 +141,7 @@ float eval_wall_ao(vec2 p, float z_recv, float r_ao)
         // Closest point on finite wall segment AB and unsigned Euclidean distance.
         vec2 ab = b - a;
         float len2 = dot(ab, ab);
+        if (isinf(len2)) continue;
         float proj = (len2 > 1e-8) ? clamp(dot(p - a, ab) / len2, 0.0, 1.0) : 0.0;
         float d_seg = length(p - (a + ab * proj));  // [world]
         if (d_seg >= r_ao) continue;

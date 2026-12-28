@@ -8,10 +8,6 @@
 // helpers & widget ops
 // -----------------------------------------------------------------------------
 
-constexpr unit chrome_asset_slot_thumb_sz = 26;
-constexpr unit chrome_asset_slot_pad      = 4;
-constexpr unit chrome_asset_slot_min_w    = 96;
-
 enum icon_id chrome_asset_kind_icon(enum asset_kind kind)
 {
     switch (kind)
@@ -29,7 +25,7 @@ enum icon_id chrome_asset_kind_icon(enum asset_kind kind)
 
 static struct dim chrome_asset_slot_op_measure(const struct ui_widget *, struct dim)
 {
-    return make_dim(chrome_asset_slot_min_w, chrome_asset_slot_h);
+    return make_dim(chrome_st.asset_slot.min_w, chrome_st.asset_slot.h);
 }
 
 static void chrome_asset_slot_op_render(struct ui_widget *w)
@@ -60,7 +56,7 @@ struct chrome_asset_slot chrome_asset_slot_new(struct chrome_asset_slot_opts opt
         .empty_checker = opts.empty_checker,
     };
 
-    slot.w = make_ui_widget(make_dim(chrome_asset_slot_min_w, chrome_asset_slot_h));
+    slot.w = make_ui_widget(make_dim(chrome_st.asset_slot.min_w, chrome_st.asset_slot.h));
     slot.w.tabbable = true;
     slot.w.ops = &chrome_asset_slot_ops;
     slot.w.id = opts.id;
@@ -199,12 +195,13 @@ void chrome_asset_slot_render(struct chrome_asset_slot *slot)
         .radius = ui_radius_ctrl,
     });
 
-    unit thumb_sz = locus_min(chrome_asset_slot_thumb_sz, locus_max(r.h - chrome_asset_slot_pad * 2, (unit) 0));
-    unit thumb_w = locus_min(thumb_sz, locus_max(r.w - chrome_asset_slot_pad * 2, (unit) 0));
-    unit tx = r.x + chrome_asset_slot_pad;
+    unit pad = chrome_st.asset_slot.pad;
+    unit thumb_sz = locus_min(chrome_st.asset_slot.thumb, locus_max(r.h - pad * 2, (unit) 0));
+    unit thumb_w = locus_min(thumb_sz, locus_max(r.w - pad * 2, (unit) 0));
+    unit tx = r.x + pad;
     if (thumb_w > 0 && thumb_sz > 0) {
         struct rect thumb_r = make_rect(
-                r.x + chrome_asset_slot_pad, r.y + (r.h - thumb_sz) / 2, thumb_w, thumb_sz);
+                r.x + pad, r.y + (r.h - thumb_sz) / 2, thumb_w, thumb_sz);
         render_rect(l + 1, thumb_r, (struct render_rect_opts) {
             .fill = ui_st.bg.well,
             .stroke = ui_st.border.strong,
@@ -227,7 +224,10 @@ void chrome_asset_slot_render(struct chrome_asset_slot *slot)
                 .tex = tex.tex,
                 .uv = tex.uv,
                 .src = { info.w ? info.w : tex.w, info.h ? info.h : tex.h },
-                .checker = { .on = slot->empty_checker || slot->asset != asset_id_nil, .sz = 6 },
+                .checker = {
+                    .on = slot->empty_checker || slot->asset != asset_id_nil,
+                    .sz = chrome_st.asset_slot.checker_sz,
+                },
                 .placeholder = {
                     .icon = chrome_asset_kind_icon(slot->kind),
                     .px = ui_icon_sm,

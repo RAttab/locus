@@ -151,6 +151,7 @@ struct map_preset_def
     enum map_unit unit;
     struct { double in, scale; } cell;
     uint32_t ppi;
+    struct strbuf export_preset; // Optional linked export preset name/key (empty = Auto)
     bool builtin;
 };
 typedef arr(struct map_preset_def) map_preset_def_arr;
@@ -165,6 +166,20 @@ struct map_preset_cfg
 static inline enum map_paper_unit map_unit_system_paper_unit(enum map_unit_system sys)
 {
     return (sys == map_units_metric) ? map_paper_mm : map_paper_in;
+}
+
+static inline double map_in_to_paper_unit(double inches, enum map_paper_unit u)
+{
+    double v = (u == map_paper_mm) ? (inches * map_mm_per_in) : inches;
+    double r = round(v * 1000.0) / 1000.0;
+    if (isfinite(r) && fabs(v - r) <= 1e-6 * fmax(fabs(r), 1.0)) v = r;
+    return (v == 0.0) ? 0.0 : v;
+}
+
+static inline double map_paper_unit_to_in(double val, enum map_paper_unit u)
+{
+    double v = (u == map_paper_mm) ? (val / map_mm_per_in) : val;
+    return (v == 0.0) ? 0.0 : v;
 }
 
 static inline enum map_unit map_unit_system_world_unit(enum map_unit_system sys)
@@ -312,18 +327,41 @@ constexpr uint32_t map_prefs_gpu_cache_def_mb    = 512;
 constexpr uint32_t map_prefs_gpu_cache_max_mb    = 8192;
 constexpr float map_prefs_light_scale_def        = 1.0f;
 constexpr float map_prefs_light_scale_half       = 0.5f;
+constexpr uint32_t map_prefs_autosave_off_sec    = 0;
+constexpr uint32_t map_prefs_autosave_min_sec    = 30;
+constexpr uint32_t map_prefs_autosave_def_sec    = 120;
+constexpr uint32_t map_prefs_autosave_max_sec    = 1800;
 
 struct map_prefs_cfg
 {
     struct rgba highlight_tint;
     uint32_t gpu_cache_mb; // Clamped [64 .. 8192] MiB
+    uint32_t autosave_sec; // 0 = off, or snapped {30, 60, 120, 300, 600, 900, 1800} (default 120)
     float light_scale;     // 0.5f or 1.0f
+    bool backup_on_save;   // Keep .bak copy before overwriting maps (default true)
+    bool nonprint_outline; // Show dashed outline on non-printable text (default true)
 };
 
 static inline float map_prefs_snap_light_scale(double v)
 {
     if (!f64_is_pos(v)) return map_prefs_light_scale_def;
     return (v < 0.75) ? map_prefs_light_scale_half : map_prefs_light_scale_def;
+}
+
+static inline uint32_t map_prefs_snap_autosave_sec(uint64_t sec)
+{
+    if (!sec) return map_prefs_autosave_off_sec;
+    static constexpr uint32_t steps[] = { 30, 60, 120, 300, 600, 900, 1800 };
+    uint32_t best = steps[0];
+    uint64_t best_d = (sec > best) ? (sec - best) : (best - sec);
+    for (size_t i = 1; i < array_len(steps); ++i) {
+        uint64_t d = (sec > steps[i]) ? (sec - steps[i]) : (steps[i] - sec);
+        if (d < best_d) {
+            best = steps[i];
+            best_d = d;
+        }
+    }
+    return best;
 }
 
 void map_prefs_cfg_default(struct map_prefs_cfg *out);

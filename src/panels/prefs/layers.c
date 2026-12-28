@@ -242,7 +242,7 @@ static void panels_prefs_build_layers_tab(struct panels_prefs *pr)
             ui_item(&pr->ui.layers.reset);
         }
         ui_item(&pr->ui.layers.list, .w = ui_grow(1), .h = ui_grow(1));
-        ui_form(panels_prefs_lbl_w) {
+        ui_form(panels_st.prefs.lbl_w) {
             ui_field("Layer Name", &pr->ui.layers.name);
             ui_text("Shadow Height", .variant = ui_label_small);
             ui_row(.w = ui_grow(1), .gap = ui_gap_md, .align = ui_align_center) {

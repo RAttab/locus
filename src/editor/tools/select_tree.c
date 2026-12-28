@@ -610,6 +610,8 @@ static void select_tree_collect_drag_ids(
 
     map_id src_id = (map_id) src_user;
     if (map_id_kind(src_id) == map_kind_layer) return;
+    if (!session_entity_is_movable_layer_item(m, src_id) || !editor_entity_unlocked(m, src_id))
+        return;
 
     if (session_is_selected(src_id)) {
         const struct map_level *lvl = map_active_level_c(m);
@@ -626,8 +628,7 @@ static void select_tree_collect_drag_ids(
         return;
     }
 
-    if (session_entity_is_movable_layer_item(m, src_id) && editor_entity_unlocked(m, src_id))
-        arr_push(out, src_id);
+    arr_push(out, src_id);
 }
 
 static bool select_tree_resolve_drop_target(

@@ -8,7 +8,6 @@
 // constants & tables
 // -----------------------------------------------------------------------------
 
-constexpr unit wall_tool_lbl_w = 64;
 
 enum wall_ckey : uint64_t
 {
@@ -222,6 +221,9 @@ static void wall_tool_sync(void *ctx, uint32_t dirty)
 {
     struct wall_tool *wt = ctx;
     const struct map *m = session_map();
+
+    if (wt->curve.mode == editor_curve_edit && !editor_curve_target_get(&wt->curve))
+        editor_curve_clear(&wt->curve);
 
     if (!wt->inspect.active && (dirty & (session_topic_assets | session_topic_selection))) {
         if (editor_poll_tool_asset(
@@ -496,23 +498,23 @@ static void *wall_tool_init(enum session_tool)
             ui_row(.w = ui_grow(1), .hidden = true, .handle = &wt->nodes.limit) {
                 ui_item(&wt->ui.limit, .w = ui_grow(1));
             }
-            ui_form(wall_tool_lbl_w, .gap_y = ui_gap_xs) {
+            ui_form(editor_st.panel.lbl_w.wall, .gap_y = ui_gap_xs) {
                 ui_field("Scale", &wt->ui.scale);
             }
             ui_row(.w = ui_grow(1), .gap = ui_gap_md, .align = ui_align_center) {
                 ui_item(&wt->ui.flip);
                 ui_item(&wt->ui.end_caps);
             }
-            ui_form(wall_tool_lbl_w, .gap_y = ui_gap_xs) {
+            ui_form(editor_st.panel.lbl_w.wall, .gap_y = ui_gap_xs) {
                 ui_field("Join",   &wt->ui.join);
                 ui_field("Height", &wt->ui.light.height);
                 ui_field("Light",  &wt->ui.light.mode);
             }
-            ui_form(wall_tool_lbl_w, .gap_y = ui_gap_xs, .hidden = true, .handle = &wt->nodes.light_trans) {
+            ui_form(editor_st.panel.lbl_w.wall, .gap_y = ui_gap_xs, .hidden = true, .handle = &wt->nodes.light_trans) {
                 ui_field("L.Tint",  &wt->ui.light.tint);
                 ui_field("Opacity", &wt->ui.light.opacity);
             }
-            ui_form(wall_tool_lbl_w, .gap_y = ui_gap_xs) {
+            ui_form(editor_st.panel.lbl_w.wall, .gap_y = ui_gap_xs) {
                 ui_field("Tint", &wt->ui.tint);
             }
             ui_row(.w = ui_grow(1), .gap = ui_gap_md, .align = ui_align_center) {
@@ -613,6 +615,7 @@ const struct editor_tool_ops editor_wall_tool_ops = {
         | session_topic_selection
         | session_topic_entities
         | session_topic_pick
+        | session_topic_levels
         | session_topic_layers,
     .init          = wall_tool_init,
     .free          = wall_tool_free,

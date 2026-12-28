@@ -352,6 +352,14 @@ static void t_color_hsv_to_rgb(void)
     color_check_hsv_to_rgb_case(test_loc_here(), -1.0f, 1.0f, 1.0f, make_rgba(255, 0, 0, 255));
     color_check_hsv_to_rgb_case(test_loc_here(), 1.25f, 1.0f, 1.0f, make_rgba(128, 255, 0, 255));
     color_check_hsv_to_rgb_case(test_loc_here(), 2.0f, 1.0f, 1.0f, make_rgba(255, 0, 0, 255));
+
+    // Non-finite components return rgba_black() without aborting.
+    static constexpr float bad[] = { NAN, -NAN, INFINITY, -INFINITY };
+    for (size_t i = 0; i < array_len(bad); ++i) {
+        color_check_hsv_to_rgb_case(test_loc_here(), bad[i], 1.0f, 1.0f, rgba_black());
+        color_check_hsv_to_rgb_case(test_loc_here(), 0.5f, bad[i], 1.0f, rgba_black());
+        color_check_hsv_to_rgb_case(test_loc_here(), 0.5f, 1.0f, bad[i], rgba_black());
+    }
 }
 
 static void t_color_hsv_roundtrip(void)

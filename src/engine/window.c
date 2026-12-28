@@ -320,6 +320,9 @@ void engine_init(void)
 
     glEnable(GL_DEBUG_OUTPUT);
     glDebugMessageCallback(&gl_error, nullptr);
+    glDebugMessageControl(
+            GL_DONT_CARE, GL_DONT_CARE, GL_DEBUG_SEVERITY_NOTIFICATION,
+            0, nullptr, locus_verbose() ? GL_TRUE : GL_FALSE);
 
     engine.view.area = make_rect(0, 0, locus_max(pl.rect.w, (unit) 1), locus_max(pl.rect.h, (unit) 1));
     engine_update_metrics();
@@ -462,7 +465,15 @@ void engine_loop(void)
                 glfwWaitEventsTimeout((double) (engine.wake.next - now) / (double) sys_sec);
         }
 
-        if (engine.quit || glfwWindowShouldClose(engine.window)) break;
+        if (engine.quit) break;
+        if (glfwWindowShouldClose(engine.window)) {
+            if (engine.host.close_req && !engine.host.close_req(engine.host.ctx)) {
+                glfwSetWindowShouldClose(engine.window, GLFW_FALSE);
+                engine_redraw();
+                continue;
+            }
+            break;
+        }
 
         bool due = engine.wake.next && sys_now() >= engine.wake.next;
         bool dirty = atomic_exchange_explicit(&engine.wake.redraw, false, memory_order_acq_rel);

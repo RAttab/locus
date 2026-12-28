@@ -490,7 +490,8 @@ static void vis_cross_proper_pair(
     // bbox at the intersection's local coordinate scale, rejecting any snap that
     // pulls either segment onto or across origin (0, 0).
     struct pt ends[4] = { a, b, c, d };
-    double best_d2 = INFINITY;
+    bool have_snap = false;
+    vis_f128 best_d2 = 0;
     struct pt snapped = p;
     for (size_t k = 0; k < 4; ++k) {
         struct pt e = ends[k];
@@ -500,8 +501,11 @@ static void vis_cross_proper_pair(
             continue;
         if (!pt_eq(e, c) && !pt_eq(e, d) && !vis_split_preserves_origin(c, d, e))
             continue;
-        double d2 = pt_dist2(p, e);
-        if (d2 < best_d2) {
+        vis_f128 dx = (vis_f128) p.x - (vis_f128) e.x;
+        vis_f128 dy = (vis_f128) p.y - (vis_f128) e.y;
+        vis_f128 d2 = dx * dx + dy * dy;
+        if (!have_snap || d2 < best_d2) {
+            have_snap = true;
             best_d2 = d2;
             snapped = e;
         }

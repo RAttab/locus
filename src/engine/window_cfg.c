@@ -143,17 +143,11 @@ bool engine_window_cfg_load(struct engine_window_cfg *out, struct str path)
     assert(out);
     engine_window_cfg_free(out);
 
-    locus_cleanup(strbuf_free) struct strbuf resolved = {0};
-    if (!config_resolve_path(&path, &resolved)) return false;
-
-    bool exists = false;
-    if (!file_stat_regular(path, &exists)) return false;
-    if (!exists) return true;
-
-    locus_cleanup(strbuf_free) struct strbuf cpath = strbuf_from(path);
     locus_cleanup(config_close) struct config cfg = {0};
-    struct reader *in = config_read(&cfg, strbuf_cstr(&cpath));
-    if (!in) return false;
+    struct reader *in = nullptr;
+    bool missing = false;
+    if (!config_open_file(&cfg, path, &in, &missing)) return false;
+    if (missing) return true;
 
     return window_cfg_load_reader(in, out);
 }

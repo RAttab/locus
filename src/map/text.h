@@ -65,6 +65,29 @@ typedef arr(struct map_text) map_text_arr;
 [[nodiscard]] bool map_text_align_parse(struct str, enum map_text_align *out);
 
 [[nodiscard]] struct map_text map_text_default(void);
+
+static inline void map_text_reset_halo(struct map_text *t, bool enabled)
+{
+    assert(t);
+    t->halo = (typeof(t->halo)) {
+        .enabled = enabled,
+        .color = make_rgba(16, 16, 18, 230),
+        .width = 0.12,
+    };
+}
+
+static inline void map_text_reset_box(struct map_text *t, bool enabled)
+{
+    assert(t);
+    t->box = (typeof(t->box)) {
+        .enabled = enabled,
+        .fill = make_rgba(22, 23, 26, 210),
+        .border = make_rgba(180, 174, 162, 180),
+        .border_w = 0.05,
+        .padding = 0.25,
+        .radius = 0.12,
+    };
+}
 void map_text_free(struct map_text *);
 [[nodiscard]] struct map_text map_text_clone(const struct map_text *);
 // Compares value fields (including layer_id and group_id), ignoring id/spatial_node/cached_dim.

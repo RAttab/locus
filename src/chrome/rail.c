@@ -13,9 +13,12 @@ static void chrome_rail_layout(void *, struct rect area);
 // constants & metadata
 // -----------------------------------------------------------------------------
 
-constexpr unit chrome_rail_compact_h = 460;
-constexpr unit chrome_rail_min_btn_h = 20;
-constexpr unit chrome_rail_menu_w    = 220;
+enum chrome_rail_menu_id : uint64_t
+{
+    chrome_rail_menu_no_recent = (uint64_t) UINT32_MAX + 1ULL,
+    chrome_rail_menu_clear_recent,
+    chrome_rail_menu_recent_base,
+};
 
 enum chrome_rail_drawer : uint8_t
 {
@@ -97,14 +100,34 @@ static void chrome_rail_open_menu(struct chrome_rail *rail)
     struct rect anchor = make_rect(
             rail->ui.panel->w.r.x, rail->ui.menu.w.r.y,
             rail->ui.panel->w.r.w, rail->ui.menu.w.r.h);
-    ui_menu_begin_anchored(rail->ui.panel, rail, anchor, chrome_rail_menu_w, false);
+    ui_menu_begin_anchored(rail->ui.panel, rail, anchor, chrome_st.rail.menu_w, false);
 
     ui_menu_cmd(chrome_cmd_file_new, .text = "New");
-    ui_menu_cmd(chrome_cmd_file_open, .disabled = true);
-    ui_menu_cmd(chrome_cmd_file_save, .disabled = true);
-    ui_menu_cmd(chrome_cmd_file_save_as, .disabled = true);
+    ui_menu_cmd(chrome_cmd_file_open);
+    if (ui_menu_sub_begin("Recent Files", icon_history)) {
+        const strbuf_arr *recent = chrome_recent_files();
+        if (!recent || !recent->len) {
+            ui_menu_item(chrome_rail_menu_no_recent, .text = "No recent maps", .disabled = true);
+        }
+        else {
+            for (size_t i = 0; i < recent->len && i < chrome_recent_max; ++i) {
+                struct str p = strbuf_str(&recent->v[i]);
+                struct str base = path_base(p);
+                ui_menu_item(
+                        chrome_rail_menu_recent_base + (uint64_t) i,
+                        .str = base.len ? base : p,
+                        .tooltip_str = p);
+            }
+            ui_menu_sep();
+            ui_menu_item(
+                    chrome_rail_menu_clear_recent, .text = "Clear Recent", .icon = icon_trash);
+        }
+        ui_menu_sub_end();
+    }
+    ui_menu_cmd(chrome_cmd_file_save);
+    ui_menu_cmd(chrome_cmd_file_save_as);
     ui_menu_sep();
-    ui_menu_cmd(chrome_cmd_file_export, .disabled = true);
+    ui_menu_cmd(chrome_cmd_file_export);
     ui_menu_sep();
     ui_menu_cmd(chrome_cmd_app_prefs, .text = "Preferences & Presets");
     ui_menu_cmd(chrome_cmd_help_shortcuts);
@@ -119,13 +142,36 @@ static void chrome_rail_poll_menu(struct chrome_rail *rail)
     uint64_t id = ui_menu_poll(rail);
     if (!id) return;
 
+    if (id == chrome_rail_menu_clear_recent) {
+        chrome_recent_clear();
+        return;
+    }
+    if (id >= chrome_rail_menu_recent_base &&
+        id < chrome_rail_menu_recent_base + chrome_recent_max)
+    {
+        const strbuf_arr *recent = chrome_recent_files();
+        size_t ix = (size_t) (id - chrome_rail_menu_recent_base);
+        if (recent && ix < recent->len) {
+            locus_cleanup(strbuf_free) struct strbuf p = strbuf_clone(&recent->v[ix]);
+            chrome_file_request_open_recent(strbuf_str(&p));
+        }
+        return;
+    }
+
     switch ((ui_cmd_t) id)
     {
-    case chrome_cmd_file_new:       { chrome_show(chrome_view_new_map); break; }
+    case chrome_cmd_file_new:       { chrome_file_request_new(); break; }
+    case chrome_cmd_file_open:      { chrome_file_request_open(); break; }
+    case chrome_cmd_file_save:      { (void) chrome_file_save_interactive(false); break; }
+    case chrome_cmd_file_save_as:   { (void) chrome_file_save_interactive(true); break; }
+    case chrome_cmd_file_export: {
+        if (chrome_view_exists(chrome_view_export)) chrome_show(chrome_view_export);
+        break;
+    }
     case chrome_cmd_app_prefs:      { chrome_show(chrome_view_prefs); break; }
     case chrome_cmd_help_shortcuts: { chrome_show(chrome_view_shortcuts); break; }
-    case chrome_cmd_app_quit:       { engine_quit(); break; }
-    default:                    { break; }
+    case chrome_cmd_app_quit:       { chrome_file_request_quit(); break; }
+    default:                        { break; }
     }
 }
 
@@ -166,13 +212,14 @@ static void chrome_rail_build_layout(struct chrome_rail *rail)
     ui_layout_build(rail->ui.panel) {
         ui_col(.gap = ui_gap_sm, .w = ui_grow(1), .h = ui_grow(1),
                .align = ui_align_center, .handle = &rail->nodes.col) {
+            unit bsz = chrome_st.rail.btn.base;
             rail->nodes.btns[n++] = ui_item(
-                    &rail->ui.menu, .w = ui_px(ui_rail_btn_sz), .h = ui_px(ui_rail_btn_sz));
+                    &rail->ui.menu, .w = ui_px(bsz), .h = ui_px(bsz));
             ui_item(&rail->ui.sep.top, .w = ui_grow(1));
 
             for (size_t i = 0; i < session_tool_len; ++i) {
                 rail->nodes.btns[n++] = ui_item(
-                        &rail->ui.tools[i], .w = ui_px(ui_rail_btn_sz), .h = ui_px(ui_rail_btn_sz));
+                        &rail->ui.tools[i], .w = ui_px(bsz), .h = ui_px(bsz));
             }
 
             ui_spacer();
@@ -180,7 +227,7 @@ static void chrome_rail_build_layout(struct chrome_rail *rail)
 
             for (size_t i = 0; i < chrome_rail_drawer_len; ++i) {
                 rail->nodes.btns[n++] = ui_item(
-                        &rail->ui.drawers[i], .w = ui_px(ui_rail_btn_sz), .h = ui_px(ui_rail_btn_sz));
+                        &rail->ui.drawers[i], .w = ui_px(bsz), .h = ui_px(bsz));
             }
         }
     }
@@ -189,13 +236,13 @@ static void chrome_rail_build_layout(struct chrome_rail *rail)
 
 void chrome_rail_init(struct chrome_view_state *state)
 {
-    struct ui_panel *panel = ui_panel_alloc_menu(make_dim(ui_rail_w, 0));
+    struct ui_panel *panel = ui_panel_alloc_menu(make_dim(chrome_st.rail.w, 0));
 
     struct chrome_rail *rail = mem_alloc_t(rail);
     rail->style = ui_st.panel.menu;
     rail->style.pad = make_dim(ui_gap_sm, ui_gap_sm);
     panel->s = &rail->style;
-    rail->cur.btn_h = ui_rail_btn_sz;
+    rail->cur.btn_h = chrome_st.rail.btn.base;
     rail->cur.gap = ui_gap_sm;
 
     chrome_rail_init_widgets(rail, panel);
@@ -250,12 +297,14 @@ static void chrome_rail_layout(void *state, struct rect area)
 {
     struct chrome_rail *rail = state;
     unit gap = ui_gap_sm;
-    unit btn_h = ui_rail_btn_sz;
-    if (area.h < chrome_rail_compact_h) {
+    unit btn_h = chrome_st.rail.btn.base;
+    if (area.h < chrome_st.rail.compact_h) {
         struct rect inner = ui_panel_content_rect(rail->ui.panel, area);
         gap = (inner.h < 330) ? 1 : ui_gap_xs;
         unit avail = locus_max(inner.h - (16 * gap + 2), (unit) 14);
-        btn_h = locus_bound(avail / (unit) chrome_rail_btn_count, chrome_rail_min_btn_h, ui_rail_btn_sz);
+        btn_h = locus_bound(
+                avail / (unit) chrome_rail_btn_count,
+                chrome_st.rail.btn.min, chrome_st.rail.btn.base);
     }
 
     chrome_rail_apply_compact(rail, btn_h, gap);

@@ -90,6 +90,8 @@ enum chrome_cmd_id : uint32_t
     chrome_cmd_layer_slot_8,
     chrome_cmd_layer_slot_9,
     chrome_cmd_layer_slot_0,
+    chrome_cmd_level_up,
+    chrome_cmd_level_down,
     chrome_cmd_editor_zoom_in,
     chrome_cmd_editor_zoom_out,
     chrome_cmd_editor_zoom_fit,

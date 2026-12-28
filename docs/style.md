@@ -28,11 +28,21 @@ and GNU extensions where they reduce boilerplate or catch bugs.
   - **Do not put `#include`s inside `src/<mod>/*.h` or `src/<mod>/*.c`**: Manage
     all header and source `#include`s in topological order at the `src/<mod>.h`
     and `src/<mod>.c` level.
-  - **`<mod>/types.h` for cycle breaking**: Modules provide `src/<mod>/types.h`
-    (`geom/types.h`, `map/types.h`, `engine/types.h`, `assets/types.h`,
-    `ui/types.h`, and `chrome/types.h`) for foundational types, enums, and forward declarations. `src/<mod>.h` includes
-    `<mod>/types.h` first, and other modules may `#include "<mod>/types.h"`
-    directly to avoid cyclic umbrella-header dependencies.
+  - **`<mod>/types.h` for cycle breaking (never `types.c`)**: Modules provide
+    `src/<mod>/types.h` (`geom/types.h`, `map/types.h`, `io/types.h`,
+    `engine/types.h`, `assets/types.h`, `session/types.h`, `ui/types.h`, and
+    `chrome/types.h`) strictly for foundational types, enums, constants,
+    typedefs, and forward declarations. `src/<mod>.h` includes `<mod>/types.h`
+    first, and other modules may `#include "<mod>/types.h"` directly to avoid
+    cyclic umbrella-header dependencies. Never add a `types.c` file—place
+    module-level functions and helpers in `<mod>/<mod>.{h,c}` or `<mod>/util.{h,c}`
+    (enforced by `no_types_c` in `scripts/check-style.py`).
+  - **Module style singletons (`style.{h,c}`)**: Centralize UI layout metrics
+    (`unit`, `struct dim`), chrome/panel dimensions, and canvas visual tokens in
+    `ui_st` (`src/ui/ui_style.{h,c}`), `chrome_st` (`src/chrome/style.{h,c}`),
+    `panels_st` (`src/panels/style.{h,c}`), and `editor_st`
+    (`src/editor/style.{h,c}`) rather than file-local `constexpr unit`/`dim`
+    constants (enforced by `style_metrics` in `scripts/check-style.py`).
 - **Internal linkage**: Because submodules share a translation unit, keep
   module-private helpers and state `static`. For C99/C23 `inline` functions in
   headers, emit the external definition once in the `.c` unit (`extern void
@@ -115,20 +125,21 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
     parameters**, bundle them into a context struct (`struct <comp>_ctx`).
 - **Shared math & predicates**: Extract raw inline geometry or math primitives
   (ray crossings, segment intersections, normalization frames, midpoints, arc
-  step counts) into `types.h` or a module-shared `<mod>/util.c` on the **second**
-  call site rather than duplicating them across sibling `.c` files. Give complex
+  step counts) into a module-shared `<mod>/util.{h,c}` on the **second** call
+  site rather than duplicating them across sibling `.c` files. Give complex
   intermediate terms descriptive local names instead of nesting dense formulas.
 - **Justify recovery & spatial-index machinery**: Document the measured win or
   exact failure mode (with a targeted regression test) for every non-trivial
   fast-path, fallback recovery pass, or spatial index; avoid speculative
   complexity without a verified payoff.
-- **Comments on non-trivial math & algorithms**: Explain the *why*, geometric
-  invariants, coordinate/winding conventions, numerical tolerances, and phase
-  transitions in any C or GLSL code implementing non-trivial math or
-  algorithms—do not narrate obvious line-by-line code. When a matching visual
-  guide exists in [`algos/`](../algos/index.html), reference the relevant page
-  and section directly in the file or algorithm block comment (e.g., `See
-  algos/polygons.html (Eberly Hole Bridging)`).
+- **Comments on non-trivial math, formulas & tables**: Explain the *why*,
+  geometric invariants, coordinate/winding conventions, numerical tolerances,
+  units (e.g., bytes/px vs. bits/px), anchor/reference values on empirical
+  curves, baked lookup tables, and sentinel offsets (e.g., `+ 1U` reserving `0`
+  as nil) in any C or GLSL code—do not narrate obvious line-by-line code. When a
+  matching visual guide exists in [`algos/`](../algos/index.html), reference the
+  relevant page and section directly in the file or algorithm block comment
+  (e.g., `See algos/polygons.html (Eberly Hole Bridging)`).
 - **Cite source papers & specifications**: Whenever C code, a GLSL shader, or an
   `algos/*.html` page implements a published algorithm or technical standard
   (e.g., Martínez–Rueda–Feito, Hobby / Halperin–Packer ISR, Eberly, Tevs et al.,

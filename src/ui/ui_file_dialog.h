@@ -7,10 +7,40 @@
 
 
 // -----------------------------------------------------------------------------
-// file_dialog
+// file_dialog & preview
 // -----------------------------------------------------------------------------
 
-constexpr size_t ui_file_places_cap = 4;
+constexpr size_t ui_file_places_cap          = 4;
+constexpr uint32_t ui_file_preview_max_px    = 384;
+constexpr uint64_t ui_file_preview_max_bytes = 32ULL << 20;
+constexpr uint64_t ui_file_preview_max_area  = 32ULL * 1024ULL * 1024ULL;
+
+struct ui_file_preview
+{
+    struct image img;       // Optional RGBA thumbnail (owned & freed by ui_file_dialog)
+    struct strbuf title;    // Primary heading (e.g. map name or filename)
+    struct strbuf subtitle; // Metadata summary (e.g. "32x24 Square · 300 PPI" or "1024x1024 · WebP")
+    struct strbuf badge;    // Optional muted tag pill (e.g. "Portable", "Dungeondraft", "PNG")
+};
+
+struct ui_file_preview_ops
+{
+    bool (*load)(void *ctx, struct str path, struct ui_file_preview *out);
+    void *ctx;
+};
+
+void ui_file_preview_free(struct ui_file_preview *);
+[[nodiscard]] bool ui_file_preview_decode_mem(
+        const void *data, size_t len, struct image *out, struct image_info *opt_out_info);
+
+struct ui_file_dialog;
+
+struct ui_file_preview_pane
+{
+    struct ui_widget w;
+    struct ui_file_dialog *fd;
+};
+static_assert(offsetof(struct ui_file_preview_pane, w) == 0);
 
 enum ui_file_mode : uint8_t
 {
@@ -31,9 +61,12 @@ struct ui_file_dialog_opts
     const char *title;
     const char *dir;
     const char *filename;
+    const char *default_ext;
     const struct ui_file_filter *filters;
     size_t filters_len;
     bool show_hidden;
+    bool show_preview;
+    struct ui_file_preview_ops preview;
     struct dim size;
     const struct ui_file_dialog_style *style;
 };
@@ -56,6 +89,17 @@ struct ui_file_dialog
     struct ui_checkbox hidden;
     struct ui_splitter split;
     struct ui_table files;
+
+    struct
+    {
+        bool enabled;
+        struct ui_file_preview_ops ops;
+        struct ui_file_preview_pane pane;
+        struct strbuf path;
+        uint32_t tex;
+        struct { uint32_t w, h; } src;
+        struct ui_file_preview data;
+    } preview;
 
     struct
     {
@@ -88,6 +132,7 @@ struct ui_file_dialog
     struct strbuf init_dir;
     struct strbuf cwd;
     struct strbuf pending_path;
+    struct strbuf default_ext;
 
     dir_entry_arr entries;
 };

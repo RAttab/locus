@@ -346,7 +346,7 @@ static void area_ops_build_inspector(struct area_tool *at)
             ui_spacer();
             at->nodes.op.bake = ui_item(&at->ui.op_hdr.bake);
         }
-        ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) { ui_field("Layer", &at->ui.op_hdr.layer); }
+        ui_form(editor_st.panel.lbl_w.area, .gap_y = ui_gap_xs) { ui_field("Layer", &at->ui.op_hdr.layer); }
         ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
             ui_text("Target", .variant = ui_label_small);
             ui_spacer();
@@ -362,7 +362,7 @@ static void area_ops_build_inspector(struct area_tool *at)
 
     ui_col(.gap = ui_gap_sm, .w = ui_grow(1), .hidden = true, .handle = &at->nodes.floor.root) {
         ui_item(&at->ui.floor.asset, .w = ui_grow(1));
-        ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) {
+        ui_form(editor_st.panel.lbl_w.area, .gap_y = ui_gap_xs) {
             ui_field("Scale", &at->ui.floor.scale);
             ui_field("Angle", &at->ui.floor.rot);
             ui_field("Tint",  &at->ui.floor.tint);
@@ -379,7 +379,7 @@ static void area_ops_build_inspector(struct area_tool *at)
             ui_col(.gap = ui_gap_xs, .w = ui_grow(1), .hidden = true,
                    .handle = &at->nodes.floor.border.ctrls)
             {
-                ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) {
+                ui_form(editor_st.panel.lbl_w.area, .gap_y = ui_gap_xs) {
                     ui_field("Scale", &at->ui.floor.border.scale);
                 }
                 ui_row(.w = ui_grow(1)) { ui_item(&at->ui.floor.border.flip); }
@@ -389,26 +389,26 @@ static void area_ops_build_inspector(struct area_tool *at)
 
     ui_col(.gap = ui_gap_sm, .w = ui_grow(1), .hidden = true, .handle = &at->nodes.wall.root) {
         ui_item(&at->ui.wall.asset, .w = ui_grow(1));
-        ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) { ui_field("Scale", &at->ui.wall.scale); }
+        ui_form(editor_st.panel.lbl_w.area, .gap_y = ui_gap_xs) { ui_field("Scale", &at->ui.wall.scale); }
         ui_row(.w = ui_grow(1), .gap = ui_gap_md, .align = ui_align_center) {
             ui_item(&at->ui.wall.flip);
             ui_item(&at->ui.wall.end_caps);
         }
-        ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) {
+        ui_form(editor_st.panel.lbl_w.area, .gap_y = ui_gap_xs) {
             ui_field("Join",   &at->ui.wall.join);
             ui_field("Height", &at->ui.wall.height);
             ui_field("Light",  &at->ui.wall.light.mode);
         }
-        ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs, .hidden = true, .handle = &at->nodes.wall.light_trans) {
+        ui_form(editor_st.panel.lbl_w.area, .gap_y = ui_gap_xs, .hidden = true, .handle = &at->nodes.wall.light_trans) {
             ui_field("L.Tint",  &at->ui.wall.light.tint);
             ui_field("Opacity", &at->ui.wall.light.opacity);
         }
-        ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) { ui_field("Tint", &at->ui.wall.tint); }
+        ui_form(editor_st.panel.lbl_w.area, .gap_y = ui_gap_xs) { ui_field("Tint", &at->ui.wall.tint); }
     }
 
     ui_col(.gap = ui_gap_sm, .w = ui_grow(1), .hidden = true, .handle = &at->nodes.path) {
         ui_item(&at->ui.path.asset, .w = ui_grow(1));
-        ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) {
+        ui_form(editor_st.panel.lbl_w.area, .gap_y = ui_gap_xs) {
             ui_field("Scale", &at->ui.path.scale);
             ui_field("Join",  &at->ui.path.join);
             ui_field("Tint",  &at->ui.path.tint);
@@ -424,12 +424,12 @@ static void area_ops_build_inspector(struct area_tool *at)
             ui_item(&at->ui.scatter.seed, .w = ui_grow(1));
             ui_item(&at->ui.scatter.reroll);
         }
-        ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) {
+        ui_form(editor_st.panel.lbl_w.area, .gap_y = ui_gap_xs) {
             ui_field("Density", &at->ui.scatter.density);
             ui_field("Spread",  &at->ui.scatter.spread);
         }
-        editor_scatter_ui_build(&at->ui.scatter.params, area_tool_lbl_w);
-        ui_form(area_tool_lbl_w, .gap_y = ui_gap_xs) {
+        editor_scatter_ui_build(&at->ui.scatter.params, editor_st.panel.lbl_w.area);
+        ui_form(editor_st.panel.lbl_w.area, .gap_y = ui_gap_xs) {
             ui_field("Margin", &at->ui.scatter.margin);
         }
         ui_row(.w = ui_grow(1)) { ui_item(&at->ui.scatter.contain); }
@@ -511,7 +511,7 @@ static void area_tool_build_layout(struct area_tool *at)
                     }
                 }
                 ui_col(.w = ui_grow(1),
-                       .h = ui_len_clamp(ui_fit(), 0, area_ops_list_max_h),
+                       .h = ui_len_clamp(ui_fit(), 0, editor_st.panel.area_ops_max_h),
                        .gap = ui_gap_xs, .pad = make_dim(3, 3),
                        .bg = ui_st.bg.well, .border = ui_st.border.base,
                        .radius = ui_radius_ctrl, .scroll = &at->ui.ops.scroll,

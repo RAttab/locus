@@ -8,13 +8,7 @@
 // constants & types
 // -----------------------------------------------------------------------------
 
-constexpr unit panels_hist_default_w     = 260;
-constexpr unit panels_hist_min_w         = 220;
-constexpr unit panels_hist_max_w         = 440;
-constexpr unit panels_hist_bm_max_h      = 102;
-constexpr unit panels_hist_lane_dx       = 12;
-constexpr unit panels_hist_lane_pad_x    = 12;
-constexpr unit panels_hist_max_vis_lanes = 6;
+constexpr uint32_t panels_hist_max_vis_lanes = 6;
 
 enum panels_hist_menu_id : uint64_t
 {
@@ -105,6 +99,8 @@ static void panels_history_init_widgets(struct panels_history *hi, struct ui_pan
             },
         },
     };
+    panel->w.nav_keys = true;
+    panel->w.page_keys = true;
     hi->graph.scroll.w.panel = panel;
     hi->graph.scroll.step = ui_row_h * 2;
 }
@@ -124,7 +120,7 @@ static void panels_history_build_layout(struct panels_history *hi)
             ui_col(.w = ui_grow(1), .gap = ui_gap_xs, .hidden = true, .handle = &hi->bm.wrap) {
                 ui_section(&hi->ui.bm.sec, .w = ui_grow(1), .gap = ui_gap_xs) {
                     hi->bm.list_node = ui_item(
-                            &hi->ui.bm.list, .w = ui_grow(1), .h = ui_px(panels_hist_bm_max_h));
+                            &hi->ui.bm.list, .w = ui_grow(1), .h = ui_px(panels_st.history.bm_max_h));
                 }
             }
             ui_rule();

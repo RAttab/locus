@@ -6,6 +6,7 @@
 #pragma once
 
 #include "common.h"
+#include "io.h"
 #include "session.h"
 #include "ui.h"
 #include "chrome.h"

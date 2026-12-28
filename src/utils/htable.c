@@ -50,12 +50,20 @@ static bool table_put(
     return false;
 }
 
+static size_t htable_double_cap(size_t cap)
+{
+    size_t next = 0;
+    if (unlikely(ckd_mul(&next, cap, (size_t) 2)))
+        failf("htable capacity overflow: cap=%zu", cap);
+    return next;
+}
+
 static void htable_resize(struct htable *ht, size_t cap)
 {
     if (cap <= ht->cap) return;
 
     size_t new_cap = ht->cap ? ht->cap : htable_window;
-    while (new_cap < cap) new_cap *= 2;
+    while (new_cap < cap) new_cap = htable_double_cap(new_cap);
 
     struct htable_bucket *new_table = mem_array_alloc_t(*new_table, new_cap);
     for (size_t i = 0; i < ht->cap; ++i) {
@@ -64,7 +72,7 @@ static void htable_resize(struct htable *ht, size_t cap)
 
         if (!table_put(new_table, new_cap, bucket->key, bucket->value)) {
             mem_free(new_table);
-            htable_resize(ht, new_cap * 2);
+            htable_resize(ht, htable_double_cap(new_cap));
             return;
         }
     }
@@ -76,7 +84,7 @@ static void htable_resize(struct htable *ht, size_t cap)
 
 void htable_reserve(struct htable *ht, size_t items)
 {
-    htable_resize(ht, items * 2);
+    htable_resize(ht, htable_double_cap(items));
 }
 
 struct htable htable_clone(const struct htable *src)
@@ -150,7 +158,7 @@ struct htable_ret htable_put(struct htable *ht, uint64_t key, uint64_t value)
     struct htable_ret ret = {0};
     if (htable_try_put(ht, key, value, &ret)) return ret;
 
-    htable_resize(ht, ht->cap * 2);
+    htable_resize(ht, htable_double_cap(ht->cap));
     return htable_put(ht, key, value);
 }
 

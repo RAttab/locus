@@ -207,7 +207,8 @@ static inline uint32_t panels_hist_graph_vis_lane(uint32_t lane)
 
 static unit panels_hist_graph_lane_x(struct rect vp, uint32_t lane)
 {
-    return vp.x + panels_hist_lane_pad_x + (unit) lane * panels_hist_lane_dx;
+    return vp.x + panels_st.history.graph.lane.pad_x
+        + (unit) lane * panels_st.history.graph.lane.dx;
 }
 
 static void panels_hist_graph_render_edge(
@@ -217,7 +218,8 @@ static void panels_hist_graph_render_edge(
     if (row->parent.row < 0) return;
 
     struct rgba col = row->on_active_spine ? ui_st.accent.fg : ui_st.fg.muted;
-    float width = row->on_active_spine ? 2.0f : 1.5f;
+    float width = row->on_active_spine
+        ? panels_st.history.graph.spine_w : panels_st.history.graph.branch_w;
 
     unit x0 = panels_hist_graph_lane_x(vp, panels_hist_graph_vis_lane(row->lane));
     unit y0 = vp.y - g->scroll.y.off + (unit) ix * ui_row_h + ui_row_h / 2;
@@ -245,12 +247,13 @@ static void panels_hist_graph_render_row(
     unit cx = panels_hist_graph_lane_x(vp, panels_hist_graph_vis_lane(row->lane));
     unit cy = row_r.y + row_r.h / 2;
 
-    double rad = row->is_current ? 4.5 : 3.5;
+    double rad = row->is_current
+        ? panels_st.history.graph.cur_r : panels_st.history.graph.node_r;
     struct rgba dot = row->is_current
         ? ui_st.accent.fg
         : (row->on_active_spine ? ui_st.accent.fg : ui_st.fg.muted);
     struct rgba stroke = row->is_saved ? ui_st.status.ok : rgba_nil();
-    float sw = row->is_saved ? 1.5f : 0.0f;
+    float sw = row->is_saved ? panels_st.history.graph.saved_stroke_w : 0.0f;
 
     render_circle(layer_fg, make_pos(cx, cy), rad, (struct render_circle_opts) {
         .center = dot,

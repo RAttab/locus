@@ -231,6 +231,7 @@ struct ui_tile_grid ui_tile_grid_new(struct ui_tile_grid_opts opts)
     grid.w = make_ui_widget(dim_nil());
     grid.w.tabbable = true;
     grid.w.nav_keys = true;
+    grid.w.page_keys = true;
     grid.w.ops = &ui_tile_grid_ops;
     grid.w.id = opts.id;
     return grid;

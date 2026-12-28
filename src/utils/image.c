@@ -24,6 +24,13 @@ static bool image_calc_bytes(uint32_t w, uint32_t h, size_t *out_bytes)
     return true;
 }
 
+bool image_format_dims_valid(uint32_t w, uint32_t h, enum image_format fmt)
+{
+    uint32_t max_dim = image_format_dim_max(fmt);
+    if (!w || !h || w > max_dim || h > max_dim) return false;
+    return image_calc_bytes(w, h, nullptr);
+}
+
 static uint32_t image_dpi_to_ppm(uint32_t dpi)
 {
     if (!dpi) return 0;
@@ -471,6 +478,12 @@ static struct image image_decode_webp(const void *data, size_t len)
 static struct image_buf image_encode_webp(
         const struct image *img, struct image_opts opts)
 {
+    if (img->w > image_webp_dim_max || img->h > image_webp_dim_max) {
+        errf("webp dimensions exceed %upx limit: %ux%u",
+                image_webp_dim_max, img->w, img->h);
+        return (struct image_buf) {0};
+    }
+
     int w = (int) img->w;
     int h = (int) img->h;
     int stride = (int) ((size_t) img->w * sizeof(struct rgba));

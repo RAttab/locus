@@ -15,11 +15,6 @@ static void chrome_shortcuts_elem_list(void *, ui_id_arr *out);
 // state
 // -----------------------------------------------------------------------------
 
-constexpr unit chrome_shortcuts_modal_w = 720;
-constexpr unit chrome_shortcuts_modal_h = 520;
-constexpr unit chrome_shortcuts_min_w   = 480;
-constexpr unit chrome_shortcuts_min_h   = 320;
-
 enum chrome_shortcuts_tab : uint64_t
 {
     chrome_shortcuts_tab_nil = 0,
@@ -322,8 +317,8 @@ void chrome_shortcuts_init(struct chrome_view_state *state)
         .modal = ui_modal(
                 .title = "Shortcuts & Controls",
                 .id = "shortcuts",
-                .size = make_dim(chrome_shortcuts_modal_w, chrome_shortcuts_modal_h),
-                .min_size = make_dim(chrome_shortcuts_min_w, chrome_shortcuts_min_h),
+                .size = chrome_st.shortcuts.modal.size,
+                .min_size = chrome_st.shortcuts.modal.min,
                 .closable = true,
                 .resizable = true,
                 .ops = &chrome_shortcuts_modal_ops),

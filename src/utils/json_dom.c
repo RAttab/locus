@@ -66,10 +66,9 @@ static void json_write_scalar(
     case json_float: {
         double val = (v->v.f == 0.0) ? 0.0 : v->v.f;
         assert(isfinite(val));
-        char buf[64] = {0};
-        int n = snprintf(buf, sizeof(buf), "%.17g", val);
-        assert(n > 0 && (size_t) n < sizeof(buf));
-        size_t len = (size_t) n;
+        char buf[str_f64_cap] = {0};
+        size_t len = str_fmt_f64(val, buf, sizeof(buf));
+        assert(len > 0 && len < sizeof(buf));
         strbuf_append(out, make_str(buf, len));
         if (!memchr(buf, '.', len) && !memchr(buf, 'e', len) && !memchr(buf, 'E', len))
             strbuf_append(out, str_lit(".0"));

@@ -551,17 +551,55 @@ static void t_history_branching_and_jump(void)
     expect_eq(doc.v[3], 1);
     bad_rev->fail_revert = false;
 
-    // Multi-step downward failure in hist_jump stops at failing step leaving prior step applied.
+    // Multi-step downward failure in hist_jump rolls back doc, current, and active_child links.
     expect(hist_jump(t, &doc, a));
     struct history_cmd *j1 = history_make_cmd(&doc, history_cmd_add, 3, 7, 10);
     struct history_cmd *j2 = history_make_cmd(&doc, history_cmd_add, 3, 11, 10);
+    struct history_cmd *j3 = history_make_cmd(&doc, history_cmd_add, 3, 17, 10);
+    struct history_cmd *j_alt = history_make_cmd(&doc, history_cmd_add, 3, 13, 10);
     hist_id j1_id = hist_push(t, &doc, &history_ops_fixed, j1, (struct hist_push_opts) { .mem_bytes = 10 });
     hist_id j2_id = hist_push(t, &doc, &history_ops_fixed, j2, (struct hist_push_opts) { .mem_bytes = 10 });
+    hist_id j3_id = hist_push(t, &doc, &history_ops_fixed, j3, (struct hist_push_opts) { .mem_bytes = 10 });
+    expect(hist_jump(t, &doc, j1_id));
+    hist_id j_alt_id = hist_push(t, &doc, &history_ops_fixed, j_alt, (struct hist_push_opts) { .mem_bytes = 10 });
     expect(hist_jump(t, &doc, c));
-    j2->fail_apply = true;
-    expect(!hist_jump(t, &doc, j2_id));
-    expect_eq(hist_current(t), j1_id);
-    expect_eq(doc.v[3], 7);
+
+    struct hist_node_info info = {0};
+    expect(hist_node_info(t, a, &info));
+    expect_eq(info.children.active, b);
+    expect(hist_node_info(t, b, &info));
+    expect_eq(info.children.active, c);
+    expect(hist_node_info(t, j1_id, &info));
+    expect_eq(info.children.active, j_alt_id);
+    uint64_t saved_v[4];
+    memcpy(saved_v, doc.v, sizeof(saved_v));
+
+    j3->fail_apply = true;
+    expect(!hist_jump(t, &doc, j3_id));
+    expect_eq(hist_current(t), c);
+    expect_mem_eq(doc.v, saved_v, sizeof(saved_v));
+    expect(hist_node_info(t, a, &info));
+    expect_eq(info.children.active, b);
+    expect(hist_node_info(t, b, &info));
+    expect_eq(info.children.active, c);
+    expect(hist_node_info(t, j1_id, &info));
+    expect_eq(info.children.active, j_alt_id);
+    j3->fail_apply = false;
+
+    // Multi-step upward failure in hist_jump also rolls back doc, current, and active_child links.
+    expect(hist_jump(t, &doc, j3_id));
+    memcpy(saved_v, doc.v, sizeof(saved_v));
+    j2->fail_revert = true;
+    expect(!hist_jump(t, &doc, c));
+    expect_eq(hist_current(t), j3_id);
+    expect_mem_eq(doc.v, saved_v, sizeof(saved_v));
+    expect(hist_node_info(t, a, &info));
+    expect_eq(info.children.active, j1_id);
+    expect(hist_node_info(t, j1_id, &info));
+    expect_eq(info.children.active, j2_id);
+    expect(hist_node_info(t, j2_id, &info));
+    expect_eq(info.children.active, j3_id);
+    j2->fail_revert = false;
     expect(hist_validate(t));
 }
 
@@ -1342,27 +1380,26 @@ static void history_fuzz_op_fail_jump(struct test_fuzz *fz, struct history_fuzz_
     struct history_cmd *c2 = history_make_cmd(&doc, history_cmd_add, 0, 20, 16);
     struct history_cmd *c3 = history_make_cmd(&doc, history_cmd_add, 0, 40, 16);
     struct history_cmd *c4 = history_make_cmd(&doc, history_cmd_add, 0, 80, 16);
-    hist_id n1 = hist_push(t, &doc, &history_ops_fixed, c1, (struct hist_push_opts) { .mem_bytes = 16 });
+    (void) hist_push(t, &doc, &history_ops_fixed, c1, (struct hist_push_opts) { .mem_bytes = 16 });
     hist_id n2 = hist_push(t, &doc, &history_ops_fixed, c2, (struct hist_push_opts) { .mem_bytes = 16 });
     expect(hist_jump(t, &doc, hist_root(t)));
-    hist_id n3 = hist_push(t, &doc, &history_ops_fixed, c3, (struct hist_push_opts) { .mem_bytes = 16 });
+    (void) hist_push(t, &doc, &history_ops_fixed, c3, (struct hist_push_opts) { .mem_bytes = 16 });
     hist_id n4 = hist_push(t, &doc, &history_ops_fixed, c4, (struct hist_push_opts) { .mem_bytes = 16 });
 
     if (test_fuzz_bool(fz)) {
-        // Multi-step upward fail_revert: n4 reverts, n3 fails, stopping at n3.
+        // Multi-step upward fail_revert: n4 reverts, n3 fails, rolling back to n4.
         c3->fail_revert = true;
         expect(!hist_jump(t, &doc, n2));
-        expect_eq(hist_current(t), n3);
-        expect_eq(doc.v[0], 40ULL);
+        expect_eq(hist_current(t), n4);
+        expect_eq(doc.v[0], 120ULL);
         c3->fail_revert = false;
     }
     else {
-        // Multi-step downward fail_apply: root->n3 or n4->n1 succeeds, n2 fails at n1.
-        (void) n4;
+        // Multi-step downward fail_apply: n4->root->n1 succeeds, n2 fails, rolling back to n4.
         c2->fail_apply = true;
         expect(!hist_jump(t, &doc, n2));
-        expect_eq(hist_current(t), n1);
-        expect_eq(doc.v[0], 10ULL);
+        expect_eq(hist_current(t), n4);
+        expect_eq(doc.v[0], 120ULL);
         c2->fail_apply = false;
     }
 

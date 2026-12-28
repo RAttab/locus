@@ -8,8 +8,6 @@
 // constants & tool state
 // -----------------------------------------------------------------------------
 
-constexpr unit area_tool_lbl_w = 78;
-constexpr unit area_ops_list_max_h = 128;
 
 enum area_shape_mode : uint8_t
 {

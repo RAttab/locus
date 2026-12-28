@@ -605,6 +605,40 @@ void ui_layout_list_ids(const struct ui_layout_tree *tree, ui_id_arr *out)
     ui_layout_list_ids_walk(tree, tree->root, out);
 }
 
+static void ui_layout_visit_sections_walk(
+        struct ui_layout_tree *tree, ui_node ix, ui_section_visit_fn fn, void *ctx)
+{
+    if (ix == ui_node_nil) return;
+    assert(ix < tree->nodes.len);
+
+    struct ui_node *n = &tree->nodes.v[ix];
+    if (n->kind == ui_node_item) {
+        struct ui_section *sec = ui_section_from_widget(n->ref.widget);
+        if (!sec) return;
+        const char *id = (n->mounted.id && n->mounted.id[0] != '\0')
+            ? n->mounted.id : sec->w.id;
+        if (id && id[0] != '\0')
+            fn(ctx, make_str_cstr(id), sec);
+        return;
+    }
+    if (n->kind == ui_node_subtree) {
+        struct ui_layout_tree *sub = ui_node_active_sub(n);
+        if (sub) ui_layout_visit_sections_walk(sub, sub->root, fn, ctx);
+        return;
+    }
+
+    ui_node_foreach_child(tree, n, c)
+        ui_layout_visit_sections_walk(tree, c, fn, ctx);
+}
+
+void ui_layout_visit_sections(
+        struct ui_layout_tree *tree, ui_section_visit_fn fn, void *ctx)
+{
+    assert(fn);
+    if (!tree || tree->root == ui_node_nil || !tree->nodes.len) return;
+    ui_layout_visit_sections_walk(tree, tree->root, fn, ctx);
+}
+
 struct rect ui_layout_elem_rect(const struct ui_layout_tree *tree, struct str id)
 {
     if (!tree || !id.len || tree->root == ui_node_nil || !tree->nodes.len)

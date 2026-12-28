@@ -29,6 +29,7 @@ static void editor_style_init_canvas(struct editor_style *s)
             .radius = 4.0f,
             .tint = rgba_alpha(rgba_white(), 0x8C),
         },
+        .pan_thresh = 4,
     };
 
     s->untex = (typeof(s->untex)) {
@@ -38,6 +39,12 @@ static void editor_style_init_canvas(struct editor_style *s)
         .floor        = make_rgba(0x62, 0x72, 0x84, 0x88),
         .scatter      = make_rgba(0x8A, 0x95, 0xA5, 0xCC),
         .custom_color = make_rgba(192, 72, 56, 255),
+    };
+
+    s->missing = (typeof(s->missing)) {
+        .fill    = rgba_alpha(ui_st.status.warn, editor_wash_strong),
+        .outline = { .color = rgba_alpha(ui_st.status.warn, editor_alpha_strong), .width = editor_stroke_base },
+        .hatch   = { .color = rgba_alpha(ui_st.status.warn, editor_alpha_mid), .width = editor_stroke_hairline },
     };
 
     s->portal = (typeof(s->portal)) {
@@ -133,8 +140,11 @@ static void editor_style_init_canvas(struct editor_style *s)
 
     s->text = (typeof(s->text)) {
         .nonprint = {
-            .color = rgba_alpha(ui_st.fg.muted, editor_alpha_dim),
-            .width = editor_stroke_hairline,
+            .stroke = {
+                .color = rgba_alpha(ui_st.fg.muted, editor_alpha_dim),
+                .width = editor_stroke_hairline,
+            },
+            .outset = 4,
         },
         .edit_frame = { .color = ui_st.accent.border,       .width = editor_stroke_base },
         .caret      = { .color = ui_st.input.base.carret.fg, .width = editor_stroke_base },
@@ -438,6 +448,30 @@ static void editor_style_init_light(struct editor_style *s)
     s->light.tabs.pad = make_dim(ui_gap_sm, ui_gap_sm);
 }
 
+static void editor_style_init_panel(struct editor_style *s)
+{
+    s->panel = (typeof(s->panel)) {
+        .drawer = { .w = 250, .min_w = 200, .max_w = 420 },
+        .palette = { .thumb_px = 22, .well_max_h = 148 },
+        .prefab = {
+            .size = make_dim(360, 186),
+            .min = make_dim(280, 166),
+            .lbl_w = 48,
+        },
+        .lbl_w = {
+            .layer = 56,
+            .area = 78,
+            .path = 56,
+            .wall = 64,
+            .portal = 64,
+            .object = 78,
+            .text = 70,
+            .light = 82,
+        },
+        .area_ops_max_h = 128,
+    };
+}
+
 static void editor_style_init(void)
 {
     struct editor_style *s = &editor_st;
@@ -448,4 +482,5 @@ static void editor_style_init(void)
     editor_style_init_area(s);
     editor_style_init_overlay(s);
     editor_style_init_light(s);
+    editor_style_init_panel(s);
 }

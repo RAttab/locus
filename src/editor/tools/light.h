@@ -10,7 +10,6 @@
 // constants & shared state
 // -----------------------------------------------------------------------------
 
-constexpr unit light_tool_lbl_w = 82;
 
 constexpr uint64_t light_tab_sources  = 1;
 constexpr uint64_t light_tab_ambiance = 2;

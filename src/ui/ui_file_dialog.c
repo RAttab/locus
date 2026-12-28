@@ -6,6 +6,9 @@
 
 static void ui_file_dialog_modal_event(struct ui_modal *);
 static void ui_file_dialog_modal_dismiss(struct ui_modal *);
+static void ui_file_preview_clear(struct ui_file_dialog *);
+static void ui_file_preview_sync(struct ui_file_dialog *);
+static const struct ui_widget_ops ui_file_preview_pane_ops;
 
 static const struct ui_modal_ops ui_file_dialog_modal_ops = {
     .event = ui_file_dialog_modal_event,
@@ -102,6 +105,8 @@ static void ui_file_dialog_build_layout(struct ui_file_dialog *fd)
                 ui_item(&fd->places.list, .w = ui_px(fd->places.w), .h = ui_grow(1));
                 ui_item(&fd->split, .h = ui_grow(1));
                 ui_item(&fd->files, .w = ui_grow(1), .h = ui_grow(1));
+                if (fd->preview.enabled)
+                    ui_item(&fd->preview.pane, .w = ui_px(s->preview_w), .h = ui_grow(1));
             }
 
             ui_file_dialog_build_footer(fd);
@@ -329,15 +334,47 @@ static void ui_file_dialog_populate(struct ui_file_dialog *fd, struct str select
     if (match_user) (void) ui_table_select(&fd->files, match_user);
 }
 
+static bool ui_file_ext_matches_multi(struct str name, struct str multi_ext)
+{
+    struct str it = multi_ext;
+    for (struct str tok = {0}; str_next_token(&it, ';', &tok); ) {
+        tok = str_trim(tok);
+        if (!str_empty(tok) && path_has_ext(name, tok))
+            return true;
+    }
+    return false;
+}
+
+static void ui_file_dialog_filter_multi_ext(dir_entry_arr *entries, struct str ext)
+{
+    size_t out = 0;
+    for (size_t i = 0; i < entries->len; ++i) {
+        struct dir_entry e = entries->v[i];
+        entries->v[i] = (struct dir_entry) {0};
+        if (e.info.is_dir || ui_file_ext_matches_multi(strbuf_str(&e.name), ext))
+            entries->v[out++] = e;
+        else
+            strbuf_free(&e.name);
+    }
+    entries->len = out;
+}
+
 static void ui_file_dialog_refresh(struct ui_file_dialog *fd, struct str select_name)
 {
+    ui_file_preview_clear(fd);
+
+    struct str ext = ui_file_dialog_active_ext(fd);
+    bool multi_ext = (fd->mode != ui_file_folder) && str_has_char(ext, ';');
     (void) dir_list(strbuf_str(&fd->cwd), (struct dir_list_opts) {
         .show_hidden = fd->show_hidden,
         .dirs_only = fd->mode == ui_file_folder,
-        .ext = ui_file_dialog_active_ext(fd),
+        .ext = multi_ext ? str_nil() : ext,
     }, &fd->entries);
+    if (multi_ext)
+        ui_file_dialog_filter_multi_ext(&fd->entries, ext);
 
     ui_file_dialog_populate(fd, select_name);
+    ui_file_preview_sync(fd);
 
     ui_input_set_end_str(&fd->path, strbuf_str(&fd->cwd));
     ui_widget_disabled(&fd->up, str_eq(strbuf_str(&fd->cwd), str_lit("/")));
@@ -353,6 +390,7 @@ static void ui_file_dialog_enter_dir(struct ui_file_dialog *fd, struct str dir)
 
 static void ui_file_dialog_complete(struct ui_file_dialog *fd, struct str path)
 {
+    ui_file_preview_clear(fd);
     path_normalize(&fd->result.path, path);
     fd->result.code = ui_dialog_ok;
     ui_modal_close(&fd->modal);
@@ -386,6 +424,12 @@ static void ui_file_dialog_init_widgets(
             .cols_len = folder ? array_len(ui_file_folder_cols) : array_len(ui_file_cols),
             .sort_col = 0, .sort_dir = ui_table_sort_asc,
             .row_h = s->row_h, .id = "files");
+    fd->preview.pane = (struct ui_file_preview_pane) {
+        .w = make_ui_widget(make_dim(s->preview_w, 0)),
+        .fd = fd,
+    };
+    fd->preview.pane.w.ops = &ui_file_preview_pane_ops;
+    fd->preview.pane.w.id = "preview";
     fd->filename = ui_input(.placeholder = "Filename", .value = opts->filename, .id = "filename");
     fd->filter.dd = ui_dropdown(.id = "filter");
     fd->cancel = ui_button(.text = "Cancel", .id = "cancel");
@@ -397,9 +441,11 @@ struct ui_file_dialog *ui_file_dialog_alloc_opts(struct ui_file_dialog_opts opts
 {
     assert(opts.mode < array_len(ui_file_mode_meta));
     const struct ui_file_dialog_style *s = opts.style ? opts.style : &ui_st.file_dialog;
+    bool show_preview = opts.show_preview || opts.preview.load != nullptr;
+    struct dim def_sz = show_preview ? s->wide_size : s->default_size;
     struct dim sz = make_dim(
-            opts.size.w > 0 ? opts.size.w : s->default_size.w,
-            opts.size.h > 0 ? opts.size.h : s->default_size.h);
+            opts.size.w > 0 ? opts.size.w : def_sz.w,
+            opts.size.h > 0 ? opts.size.h : def_sz.h);
     const char *title = opts.title ? opts.title : ui_file_mode_meta[opts.mode].title;
 
     struct ui_file_dialog *fd = mem_alloc_t(fd);
@@ -415,11 +461,17 @@ struct ui_file_dialog *ui_file_dialog_alloc_opts(struct ui_file_dialog_opts opts
         .s = s,
         .mode = opts.mode,
         .show_hidden = opts.show_hidden,
+        .preview = {
+            .enabled = show_preview,
+            .ops = opts.preview,
+        },
         .mkdir = { .node = ui_node_nil },
         .places = { .w = s->places.w },
     };
 
     ui_file_dialog_init_widgets(fd, &opts);
+    if (opts.default_ext && opts.default_ext[0])
+        strbuf_set_cstr(&fd->default_ext, opts.default_ext);
     (void) path_resolve_dir(&fd->init_dir, make_str_cstr(opts.dir), str_nil());
     strbuf_set(&fd->cwd, strbuf_str(&fd->init_dir));
     ui_file_dialog_init_filters(fd, &opts);
@@ -450,12 +502,16 @@ void ui_file_dialog_free(struct ui_file_dialog *fd)
     ui_splitter_free(&fd->split);
     ui_list_free(&fd->places.list);
     ui_table_free(&fd->files);
+    ui_widget_free(&fd->preview.pane.w);
     ui_dropdown_free(&fd->filter.dd);
 
+    ui_file_preview_clear(fd);
+    strbuf_free(&fd->preview.path);
     strbuf_free(&fd->init_dir);
     strbuf_free(&fd->cwd);
     strbuf_free(&fd->result.path);
     strbuf_free(&fd->pending_path);
+    strbuf_free(&fd->default_ext);
     strbuf_free(&fd->overwrite.msg);
 
     dir_entry_arr_free(&fd->entries);
@@ -504,6 +560,7 @@ void ui_file_dialog_close(struct ui_file_dialog *fd)
 {
     assert(fd);
     ui_file_dialog_close_suboverlays(fd);
+    ui_file_preview_clear(fd);
     fd->result.code = ui_dialog_none;
     strbuf_clear(&fd->result.path);
     ui_modal_close(&fd->modal);
@@ -557,7 +614,7 @@ void ui_file_dialog_list_ids(const struct ui_file_dialog *fd, ui_id_arr *out)
 
     static const char *const fd_ids[] = {
         "file_dialog", "file_dialog.ok", "file_dialog.cancel",
-        "file_dialog.up", "file_dialog.hidden",
+        "file_dialog.up", "file_dialog.hidden", "file_dialog.preview",
     };
     for (size_t i = 0; i < array_len(fd_ids); ++i) {
         struct rect r = ui_file_dialog_elem_prefixed(fd, make_str_cstr(fd_ids[i]));

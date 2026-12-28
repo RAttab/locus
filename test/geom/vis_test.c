@@ -2678,6 +2678,27 @@ static void vis_fuzz_one(struct test_fuzz *fz, struct poly *out)
     vis_check_poly_valid(test_loc_here(), origin, seg_ptr, seg_len, opts, out, true);
 }
 
+static void t_vis_bounds_1e160(void)
+{
+    struct bbox box = make_bbox(-1e160, -1e160, 1e160, 1e160);
+    struct vis_opts opts = { .bounds = box };
+    locus_cleanup(poly_free) struct poly out = {0};
+
+    // span * span overflows double (4e320), so vis_finalize_poly must compute
+    // span and signed area in vis_f128 instead of collapsing the valid square.
+    expect(vis_poly(pt_nil(), nullptr, 0, opts, &out));
+    expect_eq(out.rings.len, 1U);
+    if (out.rings.len != 1U) return;
+    expect_eq(out.rings.v[0].role, poly_ring_outer);
+    expect_eq(out.verts.len, 4U);
+    for (size_t i = 0; i < out.verts.len; ++i) {
+        struct pt v = out.verts.v[i];
+        expect_f(pt_finite(v), "non-finite vert %zu", i);
+        expect_f(fabs(v.x) == 1e160 && fabs(v.y) == 1e160,
+                "unexpected corner %zu: (%g, %g)", i, v.x, v.y);
+    }
+}
+
 static void t_vis_fuzz(void)
 {
     locus_cleanup(poly_free) struct poly out = {0};
@@ -2704,5 +2725,6 @@ static const struct test_case vis_tests[] = {
     test_case(vis_regressions),
     test_case(vis_regressions_afl),
     test_case(vis_errors_and_split_budget),
+    test_case(vis_bounds_1e160),
     test_fuzz_case(vis_fuzz),
 };
