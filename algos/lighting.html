@@ -3866,8 +3866,8 @@ render_light_composite(layer_map, rl, scene_albedo, view_rect, (struct render_li
     <p>
       Multi-seed differential fuzzing with the zoomed <code>256&#x00D7;256</code> multi-threaded 3D CPU
       raytracer (<a href="raytracing.html" style="color: var(--accent);"><code>test/engine/light_oracle_deep_test.c</code></a>,
-      58,929 randomized scenes combining concave/wall-free roofs, finite walls, stained glass, hard/soft
-      toggles, and 3D heightfield props) uncovered six subtle geometric and numerical divergences in
+      125,500+ randomized scenes combining concave/wall-free roofs, finite walls, stained glass, hard/soft
+      toggles, and 3D heightfield props) uncovered seven subtle geometric and numerical divergences in
       <code>res/shaders/light_accum.frag</code> and <code>res/shaders/light_ao.frag</code>:
     </p>
     <table>
@@ -3909,8 +3909,25 @@ render_light_composite(layer_map, rl, scene_albedo, view_rect, (struct render_li
           <td>AFL++ / deep fuzz inputs with huge coordinates overflowed <code>dot(ab, ab)</code> in <code>eval_wall_ao()</code> (<code>len2 = +Inf &#x2192; proj = NaN</code>) as well as <code>2.0 * half_len</code> in <code>eval_line()</code> and <code>mod(v_local - origin, step_px)</code> in <code>eval_grid()</code>.</td>
           <td>Skip walls with <code>isinf(len2)</code> in <code>eval_wall_ao()</code>; divide before adding in <code>eval_line()</code> (<code>0.5 * (v_local.x / half_len + 1.0)</code>) and guard non-finite inputs in <code>eval_grid()</code>.</td>
         </tr>
+        <tr>
+          <td><strong>7. Zero-radius crisp sun penumbra floor leak</strong><br>(<code>pen_dz</code>, <code>smooth_occ</code>, <code>wall_vertical_occ</code>, <code>eval_height_occ</code>, <code>eval_roof_transit_ray</code>)</td>
+          <td>Flooring the vertical penumbra half-width to <code>max(dist * pen_slope, 1e-4)</code> even when <code>pen_slope &#x2264; 0</code> (crisp zero-radius sun <code>angular_radius == 0</code>) turned an entire pixel row grazing a horizontal wall or heightfield top within <code>|z<sub>ray</sub> &#x2212; h| &lt; 1e-4</code> into <code>smoothstep(-1e-4, 1e-4, ~0) &#x2248; 0.53</code> (~175 sRGB instead of 56 sRGB).</td>
+          <td>Route vertical penumbra width through <code>pen_dz(dist, pen_slope)</code> returning <code>(pen_slope &gt; 0.0) ? max(dist * pen_slope, 1e-4) : 0.0</code>, and make <code>smooth_occ()</code> take an exact binary step <code>(h &gt;= z<sub>ray</sub>) ? 1.0 : 0.0</code> whenever <code>dz &#x2264; 0.0</code> (locked by regression <code>regress_hard_sun_grazing_horiz_edge</code>).</td>
+        </tr>
       </tbody>
     </table>
+    <div class="callout-amber">
+      <strong>Known Heightfield Discretization Bound (Square-Cell Corner Dilation):</strong>
+      Because Pass 1 stamps heightfield props into a nearest-sampled <code>height.tex</code> grid and
+      Amanatides&#x2013;Woo DDA intersects each occupied square texel cell exactly, a circular cylinder
+      silhouette dilates outward along diagonal sun tangents by up to
+      <math><mfrac><mn>1</mn><mn>2</mn></mfrac><mo>(</mo><mo>|</mo><msub><mi>d</mi><mi>x</mi></msub><mo>|</mo><mo>+</mo><mo>|</mo><msub><mi>d</mi><mi>y</mi></msub><mo>|</mo><mo>)</mo><msub><mi>w</mi><mi>px</mi></msub><mo>+</mo><mn>0.12</mn><msub><mi>w</mi><mi>px</mi></msub><mo>&#x2248;</mo><mn>0.83</mn><msub><mi>w</mi><mi>px</mi></msub></math>
+      (including the <code>alpha_cut = 0.2</code> AA fringe). When a soft sun's midpoint penumbra width
+      is narrow (<code>W<sub>mid</sub> &lt; 2.5 &#x00D7; w<sub>px</sub></code>), this sub-texel shift
+      behaves like a shifted hard step on the near half of the shadow; <code>light_oracle_deep_test.c</code>
+      uses that exact <code>2.5 &#x00D7; w<sub>px</sub></code> cutoff for <code>narrow_sun_obj</code>
+      (matching local emitters' <code>local_on</code> bound) rather than masking real shader errors.
+    </div>
   </section>
 
   <section id="references">
