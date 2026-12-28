@@ -44,6 +44,7 @@ struct session_hist_layer_op
         bool valid;
         struct map_layer layer;
         map_id_arr items;
+        map_brush_arr brushes;
         map_path_arr paths;
         map_wall_arr walls;
         map_portal_arr portals;
@@ -57,6 +58,8 @@ struct session_hist_layer_op
 static void session_layer_ent_free(struct session_hist_layer_op *c)
 {
     arr_free(&c->saved.items);
+    for (size_t i = 0; i < c->saved.brushes.len; ++i) map_brush_free(&c->saved.brushes.v[i]);
+    arr_free(&c->saved.brushes);
     for (size_t i = 0; i < c->saved.paths.len; ++i) map_path_free(&c->saved.paths.v[i]);
     arr_free(&c->saved.paths);
     for (size_t i = 0; i < c->saved.walls.len; ++i) map_wall_free(&c->saved.walls.v[i]);
@@ -80,6 +83,10 @@ static void session_layer_ent_snapshot(
     session_layer_ent_free(c);
     arr_copy(&c->saved.items, &l->items);
 
+    for (size_t i = 0; i < lvl->brushes.len; ++i) {
+        if (lvl->brushes.v[i].layer_id == l->id)
+            arr_push(&c->saved.brushes, map_brush_clone(&lvl->brushes.v[i]));
+    }
     for (size_t i = 0; i < lvl->paths.len; ++i) {
         if (lvl->paths.v[i].layer_id == l->id)
             arr_push(&c->saved.paths, map_path_clone(&lvl->paths.v[i]));
@@ -116,6 +123,13 @@ static void session_layer_ent_snapshot(
 static bool session_layer_restore_item(struct session_hist_layer_op *c, struct map *m, map_id id)
 {
     enum map_kind kind = map_id_kind(id);
+    if (kind == map_kind_brush) {
+        for (size_t i = 0; i < c->saved.brushes.len; ++i) {
+            if (c->saved.brushes.v[i].id == id)
+                return map_restore_brush(m, &c->saved.brushes.v[i]);
+        }
+        return false;
+    }
     if (kind == map_kind_path) {
         for (size_t i = 0; i < c->saved.paths.len; ++i) {
             if (c->saved.paths.v[i].id == id)

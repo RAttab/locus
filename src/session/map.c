@@ -465,6 +465,8 @@ bool session_set_active_level(map_id level_id)
 {
     if (!sess.map) return false;
     if (sess.map->active_level == level_id) return true;
+    if (!map_level_c(sess.map, level_id)) return false;
+    session_brush_stroke_cancel_impl(true);
     if (!map_set_active_level(sess.map, level_id)) return false;
 
     uint32_t topics = session_topic_levels | session_topic_layers;

@@ -20,11 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Brush — Stacked Per-Layer Terrain Brush & Area Circle Brush
 
-- **`[neon]` `session` undoable brush strokes/props, live audition & layer/Z-order cascades (`session`)**:
-  - Implement `src/session/brushes.c` (`session_add_brush()`, atomic
-    `session_commit_brush_stroke()`, coalesced `session_set_brushes_props()`),
-    extend live-audition pick, layer/delete/Z-order cascades for
-    `map_kind_brush` with unit tests in `test/session/`.
 - **`[neon]` `editor` GPU `R8` chunk atlas, `Terrain Brush` (`B`), `Select` (`V`) integration & `Area` Circle Brush (`Shift+B`) (`editor`, `chrome`)**:
   - Implement paged `1024×1024` `GL_R8` chunk atlas (`src/editor/render_brush.c`)
     on the shared live/export + `shadow_h` height pipeline, `Terrain Brush`

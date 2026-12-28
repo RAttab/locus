@@ -87,6 +87,7 @@ enum session_ckey_ns : uint32_t
     session_ckey_ns_text,
     session_ckey_ns_group,
     session_ckey_ns_light,
+    session_ckey_ns_brush,
 };
 static_assert(sizeof(enum session_ckey_ns) == 4);
 

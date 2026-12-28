@@ -700,7 +700,7 @@ bool session_entity_is_movable_layer_item(const struct map *m, map_id id)
 {
     if (!m || !id) return false;
     enum map_kind kind = map_entity_kind(m, id);
-    if (kind == map_kind_path || kind == map_kind_wall ||
+    if (kind == map_kind_brush || kind == map_kind_path || kind == map_kind_wall ||
         kind == map_kind_object || kind == map_kind_text)
         return true;
     if (kind == map_kind_portal) {

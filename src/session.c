@@ -22,6 +22,7 @@
 #include "session/groups.c"
 #include "session/clipboard.c"
 #include "session/curves.c"
+#include "session/brushes.c"
 #include "session/areas.c"
 #include "session/area_ops.c"
 #include "session/assets_pick.c"

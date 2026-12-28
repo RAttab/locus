@@ -13,15 +13,34 @@ bool session_clipboard_has_data(void)
     return sess.init && sess.clipboard.bundle.items.len > 0;
 }
 
+static void session_clipboard_filter_ids(
+        const map_id *ids, size_t len, bool require_unlocked, map_id_arr *out)
+{
+    locus_cleanup(htable_free) struct htable seen = {0};
+    for (size_t i = 0; i < len; ++i) {
+        map_id id = ids[i];
+        enum map_kind kind = map_entity_kind(sess.map, id);
+        if (kind == map_kind_nil || kind == map_kind_brush) continue;
+        if (require_unlocked &&
+            (!session_entity_on_active_level(id) || session_entity_locked(id)))
+            continue;
+        if (htable_put(&seen, id, 1).ok) arr_push(out, id);
+    }
+}
+
 bool session_clipboard_copy(const map_id *ids, size_t len)
 {
     if (!sess.map || !ids || !len) return false;
 
+    locus_cleanup(arr_cleanup) map_id_arr filtered = {0};
+    session_clipboard_filter_ids(ids, len, false, &filtered);
+    if (!filtered.len) return false;
+
     locus_cleanup(map_bundle_free) struct map_bundle captured = {0};
-    if (!map_bundle_capture(sess.map, ids, len, true, &captured))
+    if (!map_bundle_capture(sess.map, filtered.v, filtered.len, true, &captured))
         return false;
 
-    map_id lvl_id = map_entity_level_id(sess.map, ids[0]);
+    map_id lvl_id = map_entity_level_id(sess.map, filtered.v[0]);
     map_bundle_free(&sess.clipboard.bundle);
     sess.clipboard.bundle = captured;
     sess.clipboard.level_id = lvl_id;
@@ -33,14 +52,8 @@ bool session_clipboard_cut(const map_id *ids, size_t len)
 {
     if (!sess.map || !ids || !len) return false;
 
-    locus_cleanup(htable_free) struct htable seen = {0};
     locus_cleanup(arr_cleanup) map_id_arr unlocked = {0};
-    for (size_t i = 0; i < len; ++i) {
-        map_id id = ids[i];
-        if (!session_entity_on_active_level(id) || session_entity_locked(id))
-            continue;
-        if (htable_put(&seen, id, 1).ok) arr_push(&unlocked, id);
-    }
+    session_clipboard_filter_ids(ids, len, true, &unlocked);
     if (!unlocked.len) return false;
 
     locus_cleanup(map_bundle_free) struct map_bundle captured = {0};
@@ -95,8 +108,12 @@ bool session_clipboard_duplicate(const map_id *ids, size_t len)
 {
     if (!sess.map || !ids || !len) return false;
 
+    locus_cleanup(arr_cleanup) map_id_arr filtered = {0};
+    session_clipboard_filter_ids(ids, len, false, &filtered);
+    if (!filtered.len) return false;
+
     locus_cleanup(map_bundle_free) struct map_bundle captured = {0};
-    if (!map_bundle_capture(sess.map, ids, len, true, &captured))
+    if (!map_bundle_capture(sess.map, filtered.v, filtered.len, true, &captured))
         return false;
 
     struct map_bundle_stamp_opts opts = {
