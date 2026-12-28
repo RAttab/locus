@@ -517,14 +517,14 @@ static bool map_area_bool_emit_new_rings(struct map_area_bool_emit_ctx *ec)
                         og->flat.pts.v, og->flat.pts.len, og->flat.bounds) ||
                     poly_contains(&comp->poly, ec->meta->v[i].interior);
                 if (!surf_hit) {
-                    if (poly_contains(&comp->poly, comp_int)) {
-                        surf_hit = poly_contains(&out_ring_poly, comp_int);
-                    }
-                    else if (comp->poly.rings.len > 1) {
+                    if (comp->poly.rings.len > 1) {
                         locus_cleanup(poly_free) struct poly tmp = {0};
                         if (!poly_bool(&comp->poly, &out_ring_poly, poly_bool_intersect, &tmp))
                             return false;
                         surf_hit = (tmp.rings.len > 0);
+                    }
+                    else if (poly_contains(&comp->poly, comp_int)) {
+                        surf_hit = poly_contains(&out_ring_poly, comp_int);
                     }
                 }
                 if (surf_hit)

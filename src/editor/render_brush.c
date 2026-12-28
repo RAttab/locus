@@ -76,12 +76,17 @@ void editor_brush_gpu_sweep(struct editor *ed, const struct map *m)
         while (bg->brushes.len > 0)
             editor_brush_release_cache_entry(bg, bg->brushes.len - 1U);
         bg->last_doc_id = m->doc_id;
+        bg->last_level_id = m->active_level;
         return;
     }
 
+    bool level_changed = (bg->last_level_id != m->active_level);
+    bg->last_level_id = m->active_level;
+
     for (size_t i = 0; i < bg->brushes.len; ) {
         map_id bid = bg->brushes.v[i].brush_id;
-        if (!map_brush_get_c(m, bid) || map_entity_level_id(m, bid) != m->active_level)
+        if (!map_brush_get_c(m, bid) ||
+            (level_changed && map_entity_level_id(m, bid) != m->active_level))
             editor_brush_release_cache_entry(bg, i);
         else
             ++i;

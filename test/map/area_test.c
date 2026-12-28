@@ -1295,6 +1295,31 @@ static void t_area_bool_multi_ring(void)
         map_curve_free(&ops2[0]);
         map_curve_free(&ops2[1]);
     }
+
+    // 6. Intersecting an off-center hole region inside a multi-ring area preserves
+    //    Pick-mode floor lineage even when comp_int lies outside the output ring.
+    {
+        locus_cleanup(map_area_free) struct map_area src_h = area_make_box(0.0, 0.0, 20.0, 20.0);
+        locus_cleanup(map_curve_free) struct map_curve h_ring = area_make_rect(12.0, 12.0, 18.0, 18.0);
+        expect_ne(map_area_add_ring(&src_h, &h_ring), map_area_ring_nil);
+        uint32_t r_outer = src_h.rings.v[0].id;
+
+        struct map_area_op fop = map_area_op_default(map_area_op_floor);
+        fop.target.mode = map_area_target_pick;
+        map_area_op_toggle_target(&fop, r_outer);
+        arr_push(&src_h.ops, fop);
+
+        locus_cleanup(map_curve_free) struct map_curve b_op = area_make_rect(11.0, 11.0, 19.0, 19.0);
+        expect(map_area_apply_bool_curves(
+                &src_h, &b_op, 1, map_area_bool_intersect, nullptr, 0, 0.02, &res));
+        expect_eq(res.status, map_area_bool_ok);
+        expect(map_area_eval_geom(&res.next, 0.02, &geom));
+        expect(!geom.has_error);
+
+        uint32_t isl = map_area_ring_nil;
+        expect(map_area_hit_island(&geom, make_pt(11.5, 15.0), &isl));
+        expect(map_area_op_targets_ring(&res.next.ops.v[0], isl));
+    }
 }
 
 

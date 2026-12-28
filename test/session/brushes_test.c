@@ -637,6 +637,8 @@ static void t_session_brushes_stroke_interruptions(void)
 
     expect_eq(session_brush_stroke_begin(lyr2, map_id_nil, &create_src, false), map_id_nil);
     expect_eq(session_brush_stroke_begin(lyr1, map_id_nil, nullptr, true), map_id_nil);
+    expect_eq(session_brush_stroke_begin(lyr0, map_id_nil, nullptr, true), map_id_nil);
+    expect_eq(session_brush_stroke_begin(lyr0, b_keep, nullptr, false), map_id_nil);
     expect_eq(session_brush_stroke_begin(lyr0, make_map_id(map_kind_brush, 99999), nullptr, false), map_id_nil);
     expect_eq(session_brush_stroke_begin(lyr1, b_keep, nullptr, false), map_id_nil);
     expect_eq(session_brush_stroke_begin(lyr0, map_id_nil, nullptr, false), map_id_nil);

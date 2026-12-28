@@ -628,12 +628,23 @@ static void t_editor_brush_headless_render(void)
     expect_gt(px_aba_new.g, 150);
     expect_lt(px_aba_new.r, 80);
 
-    // 6. Switching to a new level drops cached brushes for the inactive level.
+    // 6. Switching to a new level drops cached brushes for the inactive level,
+    //    while rendering an inactive level (blur_below / export) retains its cache
+    //    across passes without thrashing.
     expect_gt(ed->brush_gpu.brushes.len, 0U);
     map_id lvl2 = session_add_level(str_lit("Upper"), 1);
     require(expect_ne(lvl2, map_id_nil));
     engine_step();
     expect_eq(ed->brush_gpu.brushes.len, 0U);
+
+    // Enable blur_below on Upper and verify Lower's brush stays cached across
+    // repeated renders on Upper (no per-pass eviction thrash).
+    expect(session_set_level_bg(lvl2, str_nil(), 0, 0, 1.0, rgba_white(), true, 0));
+    engine_step();
+    size_t cached_below = ed->brush_gpu.brushes.len;
+    expect_gt(cached_below, 0U);
+    engine_step();
+    expect_eq(ed->brush_gpu.brushes.len, cached_below);
 
     expect_eq(glad_glGetError(), editor_gl_no_error);
     editor_test_check_stderr(test_loc_here());

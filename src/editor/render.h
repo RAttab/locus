@@ -85,6 +85,7 @@ struct editor_brush_cache
 struct editor_brush_gpu
 {
     uint64_t last_doc_id;
+    map_id last_level_id;
     arr(struct editor_brush_page) pages;
     arr(struct editor_brush_slot) slots;
     arr(struct editor_brush_cache) brushes;

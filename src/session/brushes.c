@@ -471,8 +471,10 @@ map_id session_brush_stroke_begin(
         const struct map_layer *lyr = nullptr;
         if (!session_brush_layer_editable(layer_id, &lyr)) return map_id_nil;
         bool has_brush = false;
+        map_id created_id = sess.brush_stroke.active ? sess.brush_stroke.created.id : map_id_nil;
         for (size_t i = 0; i < lyr->items.len; ++i) {
-            if (map_id_kind(lyr->items.v[i]) == map_kind_brush) {
+            map_id id = lyr->items.v[i];
+            if (map_id_kind(id) == map_kind_brush && id != created_id) {
                 has_brush = true;
                 break;
             }
@@ -497,6 +499,8 @@ map_id session_brush_stroke_begin(
     }
 
     if (opt_brush_id != map_id_nil) {
+        if (sess.brush_stroke.active && opt_brush_id == sess.brush_stroke.created.id)
+            return map_id_nil;
         const struct map_brush *br = map_brush_get_c(sess.map, opt_brush_id);
         if (!br) return map_id_nil;
         if (layer_id != map_id_nil && br->layer_id != layer_id) return map_id_nil;
