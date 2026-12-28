@@ -295,6 +295,14 @@ static void io_w_level_entities(
             io_w_area(w, &lvl->areas.v[i], &meta);
         writer_close(w);
     }
+
+    if (lvl->brushes.len > 0) {
+        writer_open_nl(w);
+        writer_sym_cstr(w, "brushes");
+        for (size_t i = 0; i < lvl->brushes.len; ++i)
+            io_w_brush(w, &lvl->brushes.v[i], &meta);
+        writer_close(w);
+    }
 }
 
 static void io_w_level(

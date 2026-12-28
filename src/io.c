@@ -13,6 +13,7 @@
 #include "io/sexpr/read.c"
 #include "io/sexpr/read_entities.c"
 #include "io/sexpr/read_area.c"
+#include "io/sexpr/brush.c"
 #include "io/prefab/prefab.c"
 #include "io/locus/write.c"
 #include "io/locus/read.c"

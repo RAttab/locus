@@ -167,6 +167,8 @@ void io_level_visit_assets(
         fn(ctx, io_asset_slot_light_cookie, &lvl->lights.v[i].cookie, lvl->lights.v[i].id);
     for (size_t i = 0; i < lvl->areas.len; ++i)
         io_area_visit_assets(&lvl->areas.v[i], fn, ctx);
+    for (size_t i = 0; i < lvl->brushes.len; ++i)
+        fn(ctx, io_asset_slot_brush, &lvl->brushes.v[i].asset, lvl->brushes.v[i].id);
 }
 
 enum io_format io_detect_ext(struct str path)

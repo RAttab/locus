@@ -966,6 +966,44 @@ static void t_dd_review_regressions(void)
     map_free(m);
 }
 
+static void t_dd_export_brush_warning(void)
+{
+    struct map *m = map_alloc((struct map_opts) { .name = str_lit("BrushDD") });
+    require_not_null(m);
+
+    map_id lvl2 = map_add_level(m, str_lit("Upper"), 1);
+    require(expect_ne(lvl2, map_id_nil));
+
+    for (size_t i = 0; i < m->levels.len; ++i) {
+        map_id lyr = m->levels.v[i].layers.v[0].id;
+        locus_cleanup(map_brush_free) struct map_brush br = map_brush_default();
+        map_asset_ref_set(&br.asset, str_lit("dd:p_brush/textures/floors/mud.png"), 256, 256);
+        struct map_brush_chunk *c = map_brush_chunk_ensure(&br, 0, 0);
+        require_not_null(c);
+        c->px[0] = 180;
+        (void) map_brush_chunk_recount(c);
+        expect_ne(map_add_brush(m, lyr, &br), map_id_nil);
+    }
+
+    locus_cleanup(strbuf_free) struct strbuf out = {0};
+    locus_cleanup(io_report_free) struct io_report rep = {0};
+    require(io_dd_export_mem(m, nullptr, &out, &rep));
+
+    // Emitted once per export across both levels, and brush pack is omitted from asset_manifest.
+    require(expect_eq(rep.warns.len, 1U));
+    expect_eq(rep.warns.v[0].kind, io_warn_unsupported_feature);
+    expect_eq(rep.warns.v[0].count, 1U);
+
+    locus_cleanup(json_free) struct json_doc doc = {0};
+    require(json_parse_opts(str_lit("brush_dd.json"), strbuf_str(&out),
+            (struct json_opts) { .strict = true, .quiet = false }, &doc));
+    json_node_t manifest = json_obj_get(
+            &doc, json_obj_get(&doc, json_root(&doc), str_lit("header")),
+            str_lit("asset_manifest"));
+    expect_eq(json_len(&doc, manifest), 0U);
+    map_free(m);
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -978,5 +1016,6 @@ static const struct test_case dd_tests[] = {
     test_case(dd_export_area_holes),
     test_case(dd_review_regressions),
     test_case(dd_errors_and_fuzz),
+    test_case(dd_export_brush_warning),
     test_fuzz_case(io_dd_fuzz),
 };

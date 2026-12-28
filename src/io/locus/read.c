@@ -225,8 +225,8 @@ static bool io_locus_r_layer_items(
 
         enum map_kind k = map_kind_parse(ik);
         uint64_t seq = 0;
-        if ((k != map_kind_path && k != map_kind_wall && k != map_kind_portal &&
-             k != map_kind_object && k != map_kind_text) ||
+        if ((k != map_kind_brush && k != map_kind_path && k != map_kind_wall &&
+             k != map_kind_portal && k != map_kind_object && k != map_kind_text) ||
             !io_r_seq(in, &seq) || seq == 0 || !reader_close(in))
             return false;
         arr_push(&pend->items, ((struct io_locus_item_ref) {
@@ -481,6 +481,7 @@ enum io_locus_lvl_seen : uint16_t
     io_locus_lvl_lights  = 1U << 6,
     io_locus_lvl_groups  = 1U << 7,
     io_locus_lvl_areas   = 1U << 8,
+    io_locus_lvl_brushes = 1U << 9,
 };
 
 static bool io_locus_mark_seen(uint16_t *seen, enum io_locus_lvl_seen bit)
@@ -526,6 +527,10 @@ static bool io_locus_r_level_section(
     if (str_eq(key, str_lit("areas"))) {
         if (!io_locus_mark_seen(seen, io_locus_lvl_areas)) return false;
         io_locus_r_list_impl("area", &lvl->areas, struct map_area, io_r_area, map_area_free);
+    }
+    if (str_eq(key, str_lit("brushes"))) {
+        if (!io_locus_mark_seen(seen, io_locus_lvl_brushes)) return false;
+        io_locus_r_list_impl("brush", &lvl->brushes, struct map_brush, io_r_brush, map_brush_free);
     }
     return io_r_skip_unknown(ctx, in, key);
 }
