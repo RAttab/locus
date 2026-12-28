@@ -66,7 +66,7 @@ static void map_text_fallback_dim(
 
 struct map_text map_text_default(void)
 {
-    return (struct map_text) {
+    struct map_text t = {
         .font = {
             .family = strbuf_from(str_lit("IBM Plex Sans")),
             .style = strbuf_from(str_lit("Regular")),
@@ -74,20 +74,10 @@ struct map_text map_text_default(void)
             .align = map_text_align_left,
         },
         .color = make_rgba(242, 239, 233, 255),
-        .halo = {
-            .enabled = true,
-            .color = make_rgba(16, 16, 18, 230),
-            .width = 0.12,
-        },
-        .box = {
-            .enabled = false,
-            .fill = make_rgba(22, 23, 26, 210),
-            .border = make_rgba(180, 174, 162, 180),
-            .border_w = 0.05,
-            .padding = 0.25,
-            .radius = 0.12,
-        },
     };
+    map_text_reset_halo(&t, true);
+    map_text_reset_box(&t, false);
+    return t;
 }
 
 void map_text_free(struct map_text *t)

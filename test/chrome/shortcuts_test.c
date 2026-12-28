@@ -137,20 +137,17 @@ static void t_shortcuts_views_and_focus_suppression(void)
     expect(ui_focus_is_text_input());
 
     // Typing 'g' while sc->ui.name is focused inserts 'g' instead of toggling snap.
-    test_stderr_clear();
+    chrome_status_log(st_info, str_nil());
     chrome_test_press_key('g', ev_mods_nil);
     shortcuts_type_str("g");
-    char log_buf[512] = {0};
-    expect_eq(test_stderr_read(log_buf, sizeof(log_buf)), 0U);
+    expect(!chrome_status_log_active());
     struct ui_input *name_in = ui_focus_element();
     require_not_null(name_in);
     expect_str_eq(strbuf_cstr(&name_in->buf), "gTavern Hearth");
 
     // Ctrl+D triggers Showcase Duplicate even while sc->ui.name is focused.
-    test_stderr_clear();
     chrome_test_press_key('d', ev_mods_ctrl);
-    expect_gt(test_stderr_read(log_buf, sizeof(log_buf)), 0U);
-    expect_not_null(strstr(log_buf, "showcase Menu: Duplicate"));
+    expect(str_eq(chrome_status_log_str(), str_lit("showcase Menu: Duplicate")));
 
     // Escape blurs sc->ui.name while keeping Showcase as the focused panel.
     chrome_test_press_key(ev_key_escape, ev_mods_nil);
@@ -159,20 +156,14 @@ static void t_shortcuts_views_and_focus_suppression(void)
     expect_not_null(ui_focus_panel());
 
     // Now 'g' toggles Snap to Grid (initially true -> Off -> On), and Delete triggers Delete.
-    test_stderr_clear();
     chrome_test_press_key('g', ev_mods_nil);
-    expect_gt(test_stderr_read(log_buf, sizeof(log_buf)), 0U);
-    expect_not_null(strstr(log_buf, "showcase Menu: Snap Off"));
+    expect(str_eq(chrome_status_log_str(), str_lit("showcase Menu: Snap Off")));
 
-    test_stderr_clear();
     chrome_test_press_key('g', ev_mods_nil);
-    expect_gt(test_stderr_read(log_buf, sizeof(log_buf)), 0U);
-    expect_not_null(strstr(log_buf, "showcase Menu: Snap On"));
+    expect(str_eq(chrome_status_log_str(), str_lit("showcase Menu: Snap On")));
 
-    test_stderr_clear();
     chrome_test_press_key(ev_key_delete, ev_mods_nil);
-    expect_gt(test_stderr_read(log_buf, sizeof(log_buf)), 0U);
-    expect_not_null(strstr(log_buf, "showcase Menu: Delete"));
+    expect(str_eq(chrome_status_log_str(), str_lit("showcase Menu: Delete")));
 
     // 'x' toggles chrome_view_assets on and off (after blurring sc->ui.name).
     chrome_test_press_key('x', ev_mods_nil);
@@ -343,10 +334,10 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
     expect_str_eq(strbuf_cstr(&r_fwd->cells[1]), "Showcase");
     expect_str_eq(strbuf_cstr(&r_fwd->cells[3]), "\xe2\x80\x94");
 
-    // 2. Active tab preserves pre-modal active scopes (Global + Editor + Select + Showcase = 75).
+    // 2. Active tab preserves pre-modal active scopes (Global + Editor + Select + Showcase = 77).
     chrome_test_click_elem(test_loc_here(), chrome_view_shortcuts, "tab_active");
-    expect_eq(table->rows.len, 75U);
-    expect_str_eq(ui_str_str(&summary->str).str, "75 shortcuts");
+    expect_eq(table->rows.len, 77U);
+    expect_str_eq(ui_str_str(&summary->str).str, "77 shortcuts");
     expect_null(shortcuts_find_row(table, chrome_cmd_light_sun));
     expect_not_null(shortcuts_find_row(table, chrome_cmd_showcase_dup));
     expect_not_null(shortcuts_find_row(table, chrome_cmd_view_light));
@@ -381,7 +372,7 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
     chrome_show(chrome_view_shortcuts);
     expect(chrome_shortcuts_is_open());
     chrome_test_click_elem(test_loc_here(), chrome_view_shortcuts, "tab_active");
-    expect_eq(table->rows.len, 75U);
+    expect_eq(table->rows.len, 77U);
     expect_not_null(shortcuts_find_row(table, chrome_cmd_showcase_dup));
     expect_null(shortcuts_find_row(table, chrome_cmd_light_sun));
     chrome_hide(chrome_view_shortcuts);
@@ -394,7 +385,7 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
             "(click left (pos shortcuts.tab_active))\n";
     expect(chrome_script_run_mem("show_sc", script_show_sc, sizeof(script_show_sc) - 1, 0));
     expect(chrome_shortcuts_is_open());
-    expect_eq(table->rows.len, 75U);
+    expect_eq(table->rows.len, 77U);
     expect_not_null(shortcuts_find_row(table, chrome_cmd_showcase_dup));
     expect_null(shortcuts_find_row(table, chrome_cmd_light_sun));
     static constexpr char script_hide_sc[] = "(chrome.hide shortcuts)\n(frame)\n";

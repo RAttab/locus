@@ -171,13 +171,13 @@ static void t_prefab_save_load_probe(void)
     }, nullptr, nullptr));
     expect(map_validate(m));
 
-    // Rejections: version > io_prefab_version, version 0, unknown field, bad thumb b64, trailing form.
+    // Rejections: version != 1, unknown field, non-typed or bad thumb b64, trailing form.
     test_stderr_clear();
     static const struct str bad_inputs[] = {
-        str_lit("(prefab (version 3) (name \"x\") (dim 1.0 1.0) (items (group (local-id 1) (group 0) (name \"g\"))))"),
+        str_lit("(prefab (version 2) (name \"x\") (dim 1.0 1.0) (items (group (local-id 1) (group 0) (name \"g\"))))"),
         str_lit("(prefab (version 0) (name \"x\") (dim 1.0 1.0) (items (group (local-id 1) (group 0) (name \"g\"))))"),
         str_lit("(prefab (version 1) (name \"x\") (dim 1.0 1.0) (unknown 1) (items (group (local-id 1) (group 0) (name \"g\"))))"),
-        str_lit("(prefab (version 1) (name \"x\") (dim 1.0 1.0) (thumb \"***\") (items (group (local-id 1) (group 0) (name \"g\"))))"),
+        str_lit("(prefab (version 1) (name \"x\") (dim 1.0 1.0) (thumb \"UklGRgECAwRXRUJQ\") (items (group (local-id 1) (group 0) (name \"g\"))))"),
         str_lit("(prefab (version 1) (name \"x\") (dim 1.0 1.0) (thumb %\"***\") (items (group (local-id 1) (group 0) (name \"g\"))))"),
         str_lit("(prefab (version 1) (name \"x\") (dim 1.0 1.0) (items))"),
         str_lit("(prefab (version 1) (name \"x\") (dim 1.0 1.0) (items (group (local-id 1) (group 1) (name \"g\"))))"),
@@ -192,6 +192,47 @@ static void t_prefab_save_load_probe(void)
         test_stderr_clear();
     }
 
+    // Duplicate nested sub-forms reset cleanly instead of retaining stale fields.
+    static const char dup_sub_prefab[] =
+        "(prefab (version 1) (name \"DupSub\") (dim 4.0 4.0)\n"
+        "  (items\n"
+        "    (wall (local-id 1) (group 0) (layer \"L\")\n"
+        "      (curve (closed false) (catmull false) (pts (pt 0 0 0 false) (pt 2 0 0 false)) (segs (seg line) (seg line)))\n"
+        "      (style (asset $\"pack://w.png\" 64 64)\n"
+        "        (end-cap (asset $\"pack://first/cap.png\" 32 32) (enabled true))\n"
+        "        (end-cap (enabled false))))\n"
+        "    (portal (local-id 2) (group 0) (layer \"L\") (host 0 0) (pos 1 1)\n"
+        "      (light window #112233FF 0.9)\n"
+        "      (light open))\n"
+        "    (text (local-id 3) (group 0) (layer \"L\") (body \"Hi\") (pos 1 2)\n"
+        "      (halo (color #FF0000FF) (width 0.5)) (halo (enabled false))\n"
+        "      (box (fill #FF0000FF) (border #00FF00FF) (border-w 0.2) (padding 0.8) (radius 0.4)) (box (enabled false)))\n"
+        "    (area (local-id 4) (name \"A\") (next-ring-id 2) (roofed false) (origin 0 0)\n"
+        "      (rings (ring (id 1) (curve (closed true) (catmull false) (pts (pt 0 0 0 false) (pt 2 0 0 false) (pt 0 2 0 false)) (segs (seg line) (seg line) (seg line)))))\n"
+        "      (ops (op (kind floor) (layer \"L\") (target all)\n"
+        "        (border (asset $\"pack://first/b.png\" 32 32) (enabled true) (flip true) (scale 2.5))\n"
+        "        (border (enabled false)))))))";
+    expect(io_prefab_load_mem(str_lit("<dupsub>"), make_str_cstr(dup_sub_prefab), &loaded));
+    require(expect_eq(loaded.items.len, 4UL));
+    expect(!loaded.items.v[0].wall.style.end_cap.enabled);
+    expect(strbuf_empty(&loaded.items.v[0].wall.style.end_cap.asset.uri));
+    expect_eq(loaded.items.v[1].portal.light.state, map_portal_open);
+    expect(rgba_eq(loaded.items.v[1].portal.light.tint, rgba_white()));
+    expect_near(loaded.items.v[1].portal.light.opacity, 0.35, 1e-9);
+    expect(!loaded.items.v[2].text.halo.enabled);
+    expect(rgba_eq(loaded.items.v[2].text.halo.color, make_rgba(16, 16, 18, 230)));
+    expect_near(loaded.items.v[2].text.halo.width, 0.12, 1e-9);
+    expect(!loaded.items.v[2].text.box.enabled);
+    expect(rgba_eq(loaded.items.v[2].text.box.fill, make_rgba(22, 23, 26, 210)));
+    expect(rgba_eq(loaded.items.v[2].text.box.border, make_rgba(180, 174, 162, 180)));
+    expect_near(loaded.items.v[2].text.box.border_w, 0.05, 1e-9);
+    expect_near(loaded.items.v[2].text.box.padding, 0.25, 1e-9);
+    expect_near(loaded.items.v[2].text.box.radius, 0.12, 1e-9);
+    expect(!loaded.items.v[3].area.ops.v[0].floor.border.enabled);
+    expect(!loaded.items.v[3].area.ops.v[0].floor.border.flip);
+    expect_near(loaded.items.v[3].area.ops.v[0].floor.border.scale, 1.0, 1e-9);
+    expect(strbuf_empty(&loaded.items.v[3].area.ops.v[0].floor.border.asset.uri));
+
     locus_cleanup(strbuf_free) struct strbuf pdir = {0};
     if (path_home().len > 0) {
         expect(io_prefab_dir(&pdir));
@@ -199,13 +240,13 @@ static void t_prefab_save_load_probe(void)
     }
 }
 
-static void t_prefab_v2_lights_and_legacy_compat(void)
+static void t_prefab_lights_and_validation(void)
 {
     locus_cleanup(io_prefab_test_cleanup_map) struct map *m = map_alloc((struct map_opts) {0});
     require_not_null(m);
     struct map_level *lvl0 = map_active_level(m);
 
-    // Light falloff round-trip in v2 prefab.
+    // Light falloff round-trip in v1 prefab.
     locus_cleanup(map_light_free) struct map_light pl = map_light_default(map_light_point);
     pl.pos = make_pt(6.0, 6.0);
     pl.falloff = map_light_falloff_tabletop;
@@ -223,8 +264,8 @@ static void t_prefab_v2_lights_and_legacy_compat(void)
     expect(str_contains(strbuf_str(&ltxt), str_lit("(falloff tabletop)")));
 
     locus_cleanup(io_prefab_meta_free) struct io_prefab_meta meta = {0};
-    expect(io_prefab_probe_mem(str_lit("<v2>"), strbuf_str(&ltxt), &meta));
-    expect_eq(meta.version, 2U);
+    expect(io_prefab_probe_mem(str_lit("<v1>"), strbuf_str(&ltxt), &meta));
+    expect_eq(meta.version, 1U);
 
     locus_cleanup(map_bundle_free) struct map_bundle expected = map_bundle_clone(&lb);
     expect(map_bundle_shift(&expected, -lb.origin.x, -lb.origin.y));
@@ -235,44 +276,19 @@ static void t_prefab_v2_lights_and_legacy_compat(void)
     expect(io_prefab_load_mem(str_lit("<light>"), strbuf_str(&ltxt), &lloaded));
     expect(map_bundle_eq(&lloaded, &expected));
 
-    // Legacy v1 quoted strings (colors, asset URIs, base64 thumb) still load cleanly.
-    static const struct str v1_legacy = str_lit(
-        "(prefab (version 1) (name \"Legacy\") (dim 1.0 1.0) "
-        "(thumb \"UklGRgECAwRXRUJQ\") "
-        "(items (group (local-id 1) (group 0) (name \"G\")) "
-        "(object (local-id 2) (group 1) (layer \"Low Objects\") "
-        "(asset \"pack://obj/crate.png\" 64 64) (pos 0.5 0.5) (tint \"#aabbccdd\"))))");
-    locus_cleanup(map_bundle_free) struct map_bundle compat = {0};
-    expect(io_prefab_load_mem(str_lit("<v1>"), v1_legacy, &compat));
-    expect_eq(compat.items.len, 2UL);
-    expect_eq(compat.items.v[1].kind, map_kind_object);
-    expect(str_eq(strbuf_str(&compat.items.v[1].object.asset.uri), str_lit("pack://obj/crate.png")));
-    expect(rgba_eq(compat.items.v[1].object.tint, make_rgba(0xAA, 0xBB, 0xCC, 0xDD)));
-
-    locus_cleanup(arr_cleanup) u8_arr leg_thumb = {0};
-    expect(io_prefab_read_thumb_mem(str_lit("<v1>"), v1_legacy, &leg_thumb));
-    expect_eq(leg_thumb.len, 12UL);
-
-    // Legacy v2 light without (falloff ...) defaults to smooth, with quoted colors.
-    locus_cleanup(map_bundle_free) struct map_bundle lcompat = {0};
-    expect(io_prefab_load_mem(str_lit("<light_compat>"),
-            str_lit("(prefab (version 2) (name \"L\") (dim 1 1) (items (light (local-id 1) (group 0) (kind point) (enabled true) (name \"\") (cookie \"\" 0 0) (pos 0 0) (z 1.8) (radius (outer 6) (core 1.5) (source 0.3)) (intensity 1.25) (center \"#ffcc80ff\") (edge \"#00000000\") (angle 0) (cone (spread 0.785398) (soft 0.15)))))"),
-            &lcompat));
-    require(expect_eq(lcompat.items.len, 1U));
-    expect_eq(lcompat.items.v[0].light.falloff, map_light_falloff_smooth);
-
     // Malformed (light ...) rejections.
+    locus_cleanup(map_bundle_free) struct map_bundle lbad = {0};
     test_stderr_clear();
     static const struct str bad_lights[] = {
-        str_lit("(prefab (version 2) (name \"Bad\") (dim 1 1) (items (light (local-id 1) (group 0) (kind bogus))))"),
-        str_lit("(prefab (version 2) (name \"Bad\") (dim 1 1) (items (light (local-id 1) (group 0) (kind point) (z 99))))"),
-        str_lit("(prefab (version 2) (name \"Bad\") (dim 1 1) (items (light (local-id 1) (group 0) (kind point) (radius (outer 2) (core 3) (source 0.2)))))"),
-        str_lit("(prefab (version 2) (name \"Bad\") (dim 1 1) (items (light (local-id 1) (group 0) (kind cone) (cone (spread 0) (soft 0)))))"),
-        str_lit("(prefab (version 2) (name \"Bad\") (dim 1 1) (items (light (local-id 1) (group 0) (kind point) (unknown 1))))"),
+        str_lit("(prefab (version 1) (name \"Bad\") (dim 1 1) (items (light (local-id 1) (group 0) (kind bogus))))"),
+        str_lit("(prefab (version 1) (name \"Bad\") (dim 1 1) (items (light (local-id 1) (group 0) (kind point) (z 99))))"),
+        str_lit("(prefab (version 1) (name \"Bad\") (dim 1 1) (items (light (local-id 1) (group 0) (kind point) (radius (outer 2) (core 3) (source 0.2)))))"),
+        str_lit("(prefab (version 1) (name \"Bad\") (dim 1 1) (items (light (local-id 1) (group 0) (kind cone) (cone (spread 0) (soft 0)))))"),
+        str_lit("(prefab (version 1) (name \"Bad\") (dim 1 1) (items (light (local-id 1) (group 0) (kind point) (unknown 1))))"),
     };
     for (size_t i = 0; i < array_len(bad_lights); ++i) {
-        expect(!io_prefab_load_mem(str_lit("<bad_l>"), bad_lights[i], &lcompat));
-        expect_eq(lcompat.items.len, 0UL);
+        expect(!io_prefab_load_mem(str_lit("<bad_l>"), bad_lights[i], &lbad));
+        expect_eq(lbad.items.len, 0UL);
         test_stderr_clear();
     }
 
@@ -394,6 +410,6 @@ static void t_io_prefab_fuzz(void)
 
 static const struct test_case prefab_tests[] = {
     test_case(prefab_save_load_probe),
-    test_case(prefab_v2_lights_and_legacy_compat),
+    test_case(prefab_lights_and_validation),
     test_fuzz_case(io_prefab_fuzz),
 };

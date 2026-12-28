@@ -1164,6 +1164,57 @@ static void t_tree_drag_drop(void)
 }
 
 
+static void t_tree_page_keys_and_mods(void)
+{
+    ui_test_begin();
+
+    struct ui_tree tree = ui_tree();
+    unit row_h = tree.row_h;
+    tree.w.r = make_rect(0, 0, 200, row_h * 3 + tree.s->pad.h * 2);
+    for (uint64_t i = 1; i <= 10; ++i)
+        strbuf_setf(ui_tree_add(&tree, ui_tree_node_nil, i * 10), "row_%lu", i);
+
+    ui_tree_render(&tree);
+    render_clear();
+    ui_focus_acquire(nullptr, &tree.w);
+
+    expect_eq(ui_tree_select(&tree, 10), 0U);
+    ev_inject_key(ev_key_page_down, ev_state_down, ev_mods_nil);
+    expect_eq(ui_tree_event(&tree), 40U);
+    ev_inject_key(ev_key_page_down, ev_state_down, ev_mods_nil);
+    expect_eq(ui_tree_event(&tree), 70U);
+    ev_inject_key(ev_key_page_down, ev_state_down, ev_mods_nil);
+    expect_eq(ui_tree_event(&tree), 100U);
+    ev_inject_key(ev_key_page_down, ev_state_down, ev_mods_nil);
+    expect_eq(ui_tree_event(&tree), 100U);
+    expect_gt(tree.scroll.y.off, 0);
+
+    ev_inject_key(ev_key_page_up, ev_state_down, ev_mods_nil);
+    expect_eq(ui_tree_event(&tree), 70U);
+    ev_inject_key(ev_key_page_up, ev_state_down, ev_mods_nil);
+    expect_eq(ui_tree_event(&tree), 40U);
+    ev_inject_key(ev_key_page_up, ev_state_down, ev_mods_nil);
+    expect_eq(ui_tree_event(&tree), 10U);
+    expect_eq(tree.scroll.y.off, 0);
+
+    // Modified navigation/activation keys are ignored and left unconsumed.
+    ev_inject_key(ev_key_down, ev_state_down, ev_mods_ctrl);
+    expect_eq(ui_tree_event(&tree), 0U);
+    expect_eq(ui_tree_selected(&tree), 10U);
+    expect_not_null(ev_next_key(nullptr));
+    ev_inject_reset();
+
+    ev_inject_key(ev_key_return, ev_state_down, ev_mods_ctrl);
+    expect_eq(ui_tree_event(&tree), 0U);
+    expect(!ui_tree_activated(&tree));
+    expect_not_null(ev_next_key(nullptr));
+    ev_inject_reset();
+
+    ui_tree_free(&tree);
+    ui_test_end();
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -1173,6 +1224,7 @@ static const struct test_case tree_tests[] = {
     test_case(tree_select_and_deselect),
     test_case(tree_clear_open_state),
     test_case(tree_event_toggle_select_and_keys),
+    test_case(tree_page_keys_and_mods),
     test_case(tree_realloc_and_pool_free),
     test_case(tree_clickable_icon),
     test_case(tree_rebuild_guard),

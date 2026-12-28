@@ -2445,8 +2445,8 @@ static void t_config_fuzz(void)
             require_not_null(nodes);
         }
 
-        bool do_disk = (fz.iter % 4) == 0;
-        bool large = do_disk && (fz.iter % 8) == 0;
+        bool do_disk = test_fuzz_chance(&fz, 1, 4);
+        bool large = do_disk && test_fuzz_chance(&fz, 1, 2);
 
         size_t n_nodes = 0;
         config_fuzz_gen_tree(&fz, nodes, &n_nodes, large);

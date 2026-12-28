@@ -10,13 +10,27 @@
 // .locus v1 map persistence
 // -----------------------------------------------------------------------------
 
+struct io_locus_export
+{
+    bool has_opts;
+    struct strbuf preset;
+    struct io_print_opts opts;
+};
+
 struct io_locus_save_opts
 {
     bool portable;
+    bool no_backup;
     const uint8_t *thumb_webp;
     size_t thumb_len;
     const struct io_asset_resolver *res;
     const io_embed_asset_arr *fallback;
+    io_embed_asset_arr *out_embeds; // Optional: receives collected embeds on portable save
+    struct
+    {
+        const struct io_print_opts *opts; // nullptr -> omit (export ...)
+        struct str preset;                // optional matched preset name
+    } export_cfg;
 };
 
 struct io_locus_meta
@@ -33,6 +47,8 @@ struct io_locus_load_out
 {
     struct map *map;
     io_embed_asset_arr embeds;
+    struct io_locus_export export_cfg;
+    bool portable;
     bool had_embeds;
 };
 

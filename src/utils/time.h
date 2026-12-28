@@ -30,12 +30,11 @@ static inline sys_ts sys_sleep_until(sys_ts until)
     if (unlikely(now >= until)) return now;
     sys_ts delta = until - now;
 
-    struct timespec ts = { .tv_sec = 0, .tv_nsec = delta };
-    if (unlikely(delta > sys_sec)) {
-        ts.tv_sec = delta / sys_sec;
-        ts.tv_nsec = delta % sys_sec;
-    }
+    struct timespec ts = {
+        .tv_sec = (time_t) (delta / sys_sec),
+        .tv_nsec = (long) (delta % sys_sec),
+    };
 
-    while (nanosleep(&ts, &ts));
+    while (nanosleep(&ts, &ts) == -1 && errno == EINTR);
     return sys_now();
 }

@@ -151,7 +151,7 @@ static bool session_res_pack_meta(
     size_t count = assets_db_pack_count(db);
     for (size_t i = 0; i < count; ++i) {
         struct assets_pack_info p = {0};
-        if (!assets_db_pack_at(db, i, &p) || p.disabled) continue;
+        if (!assets_db_pack_at(db, i, &p)) continue;
         if (!str_eq_ci(p.pack_id, pack_id)) continue;
         *out = (struct io_asset_pack_meta) {
             .id = p.pack_id,
@@ -191,7 +191,7 @@ struct str session_file_path(void)
 
 bool session_is_portable(void)
 {
-    return sess.file.portable;
+    return sess.file.portable.cur;
 }
 
 const io_embed_asset_arr *session_embeds(void)
@@ -210,9 +210,9 @@ void session_set_file_path(struct str path)
 void session_set_portable(bool portable)
 {
     assert(sess.init);
-    if (sess.file.portable == portable) return;
-    sess.file.portable = portable;
-    session_emit(session_topic_map_meta);
+    if (sess.file.portable.cur == portable) return;
+    sess.file.portable.cur = portable;
+    session_emit(session_topic_map_meta | session_topic_history);
 }
 
 static void session_adopt_loaded_map(
@@ -224,10 +224,14 @@ static void session_adopt_loaded_map(
     hist_free(sess.hist);
     map_free(sess.map);
     sess.map = owned;
+    if (sess.default_layers.len > 0)
+        map_layer_def_arr_copy(&sess.map->default_layers, &sess.default_layers);
     sess.hist = hist_alloc((struct hist_opts) { .root_label = hist_label });
     if (mark_saved) hist_mark_saved(sess.hist);
     else hist_clear_saved(sess.hist);
     sess.clipboard.level_id = map_id_nil;
+    session_export_state_clear(&sess.file.export_cfg.cur);
+    session_export_state_clear(&sess.file.export_cfg.saved);
 
     arr_clear(&sess.sel);
     if (sess.assets.pick.kind != session_pick_nil) {
@@ -247,11 +251,20 @@ static void session_adopt_loaded_map(
     if (opt_locus) {
         sess.file.embeds = opt_locus->embeds;
         opt_locus->embeds = (io_embed_asset_arr) {0};
-        sess.file.portable = opt_locus->had_embeds;
+        sess.file.portable.cur = opt_locus->portable || opt_locus->had_embeds;
+        if (opt_locus->export_cfg.has_opts) {
+            sess.file.export_cfg.cur.has_opts = true;
+            sess.file.export_cfg.cur.opts = opt_locus->export_cfg.opts;
+            strbuf_set(&sess.file.export_cfg.cur.preset,
+                    strbuf_str(&opt_locus->export_cfg.preset));
+            session_export_state_copy(
+                    &sess.file.export_cfg.saved, &sess.file.export_cfg.cur);
+        }
     }
     else {
-        sess.file.portable = false;
+        sess.file.portable.cur = false;
     }
+    sess.file.portable.saved = sess.file.portable.cur;
 
     session_mount_file_embeds();
     session_cam_fit();
@@ -282,6 +295,24 @@ bool session_load_locus(struct str path, struct io_report *opt_out_rep)
     return true;
 }
 
+static void session_fill_save_export(
+        struct io_print_opts *storage, struct io_locus_save_opts *opts)
+{
+    if (sess.file.export_cfg.cur.has_opts) {
+        *storage = sess.file.export_cfg.cur.opts;
+        opts->export_cfg.opts = storage;
+        opts->export_cfg.preset = strbuf_str(&sess.file.export_cfg.cur.preset);
+        return;
+    }
+
+    struct str linked = strbuf_str(&sess.file.export_cfg.cur.preset);
+    struct str key = str_nil();
+    if (io_export_preset_cfg_find_any(&sess.export_presets, linked, &key, storage)) {
+        opts->export_cfg.opts = storage;
+        opts->export_cfg.preset = key;
+    }
+}
+
 bool session_save_locus_mem(
         bool portable, const uint8_t *thumb_webp, size_t thumb_len,
         struct strbuf *out, struct io_report *opt_out_rep)
@@ -292,13 +323,16 @@ bool session_save_locus_mem(
         return false;
     }
     struct io_asset_resolver res = session_asset_resolver();
+    struct io_print_opts export_opts = {0};
     struct io_locus_save_opts opts = {
         .portable = portable,
+        .no_backup = !sess.prefs.backup_on_save,
         .thumb_webp = thumb_webp,
         .thumb_len = thumb_len,
         .res = &res,
         .fallback = &sess.file.embeds,
     };
+    session_fill_save_export(&export_opts, &opts);
     return io_locus_save_mem(sess.map, opts, out, opt_out_rep);
 }
 
@@ -312,19 +346,32 @@ bool session_save_locus(
         return false;
     }
     struct io_asset_resolver res = session_asset_resolver();
+    struct io_print_opts export_opts = {0};
+    locus_cleanup(io_embed_asset_arr_free) io_embed_asset_arr saved_embeds = {0};
     struct io_locus_save_opts opts = {
         .portable = portable,
+        .no_backup = !sess.prefs.backup_on_save,
         .thumb_webp = thumb_webp,
         .thumb_len = thumb_len,
         .res = &res,
         .fallback = &sess.file.embeds,
+        .out_embeds = portable ? &saved_embeds : nullptr,
     };
+    session_fill_save_export(&export_opts, &opts);
     if (!io_locus_save(path, sess.map, opts, opt_out_rep))
         return false;
 
+    if (portable) {
+        io_embed_asset_arr_free(&sess.file.embeds);
+        sess.file.embeds = saved_embeds;
+        saved_embeds = (io_embed_asset_arr) {0};
+        session_mount_file_embeds();
+    }
     if (!str_eq(strbuf_str(&sess.file.path), path))
         strbuf_set(&sess.file.path, path);
-    sess.file.portable = portable;
+    sess.file.portable.cur = portable;
+    sess.file.portable.saved = portable;
+    session_export_state_copy(&sess.file.export_cfg.saved, &sess.file.export_cfg.cur);
     if (sess.hist) hist_mark_saved(sess.hist);
     session_emit(session_topic_map_meta | session_topic_history);
     return true;
@@ -351,7 +398,7 @@ bool session_export_dd(struct str path, struct io_report *opt_rep)
         return false;
     }
     struct io_asset_resolver res = session_asset_resolver();
-    return io_dd_export(path, sess.map, &res, opt_rep);
+    return io_dd_export(path, sess.map, &res, sess.prefs.backup_on_save, opt_rep);
 }
 
 

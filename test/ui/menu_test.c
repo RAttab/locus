@@ -858,6 +858,8 @@ static void menu_fuzz_op_open(struct test_fuzz *fz, struct menu_fuzz_state *s)
         ui_menu_begin_anchored(nullptr, owner, anchor, min_w, test_fuzz_bool(fz));
     }
 
+    if (test_fuzz_chance(fz, 1, 3))
+        ui_menu_set_searchable(true);
     menu_fuzz_populate(fz, s, 0);
     ui_menu_open();
 }
@@ -923,8 +925,18 @@ static void menu_fuzz_op_key(struct test_fuzz *fz, struct menu_fuzz_state *s)
 {
     static constexpr uint16_t keys[] = {
         ev_key_up, ev_key_down, ev_key_left, ev_key_right,
-        ev_key_home, ev_key_end, ev_key_return, ev_key_space, ev_key_escape,
+        ev_key_home, ev_key_end, ev_key_return, ev_key_space,
+        ev_key_escape, ev_key_backspace,
     };
+
+    if (ui_focus_is_text_input() && test_fuzz_chance(fz, 1, 2)) {
+        char q[12] = {0};
+        test_fuzz_utf8(fz, q, sizeof(q), false);
+        const char *it = q;
+        const char *end = q + strlen(q);
+        while (it < end)
+            ev_inject_text(str_utf8_decode(&it, end));
+    }
 
     size_t burst = test_fuzz_chance(fz, 1, 4) ? test_fuzz_range(fz, 2, 3) : 1;
     for (size_t i = 0; i < burst; ++i) {

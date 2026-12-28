@@ -8,12 +8,10 @@
 // palette thumbnail widget & helpers
 // -----------------------------------------------------------------------------
 
-constexpr unit editor_palette_thumb_px = 22;
-constexpr unit editor_palette_well_max_h = 148;
 
 static struct dim editor_palette_thumb_measure(const struct ui_widget *, struct dim)
 {
-    return make_dim(editor_palette_thumb_px, editor_palette_thumb_px);
+    return make_dim(editor_st.panel.palette.thumb_px, editor_st.panel.palette.thumb_px);
 }
 
 static void editor_palette_thumb_render(struct ui_widget *w)
@@ -64,7 +62,7 @@ static const struct ui_widget_ops editor_palette_thumb_ops = {
 static struct editor_palette_thumb editor_palette_thumb_make(asset_id aid)
 {
     struct editor_palette_thumb t = {
-        .w = make_ui_widget(make_dim(editor_palette_thumb_px, editor_palette_thumb_px)),
+        .w = make_ui_widget(make_dim(editor_st.panel.palette.thumb_px, editor_st.panel.palette.thumb_px)),
         .asset = aid,
     };
     t.w.ops = &editor_palette_thumb_ops;
@@ -155,7 +153,7 @@ void editor_palette_ui_build_well(
 {
     assert(p && out_handle);
     ui_col(.w = ui_grow(1),
-           .h = ui_len_clamp(ui_fit(), 0, editor_palette_well_max_h),
+           .h = ui_len_clamp(ui_fit(), 0, editor_st.panel.palette.well_max_h),
            .gap = ui_gap_xs, .pad = make_dim(4, 4),
            .bg = ui_st.bg.well, .border = ui_st.border.base,
            .radius = ui_radius_ctrl, .scroll = &p->scroll,

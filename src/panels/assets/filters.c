@@ -393,13 +393,13 @@ static bool panels_assets_filter_sync_open(
 static void panels_assets_filter_budget(
         const struct panels_assets *ax, unit content_h, unit open_n, unit *budget_out, unit *min_h_out)
 {
-    unit pick_res = ax->pick.active ? panels_assets_pick_banner_reserve : 0;
+    unit pick_res = ax->pick.active ? panels_st.assets.filter.pick_reserve : 0;
     unit budget = locus_max(
-            content_h - panels_assets_filter_base_reserve - pick_res
-            - open_n * panels_assets_filter_sec_chrome,
+            content_h - panels_st.assets.filter.base_reserve - pick_res
+            - open_n * panels_st.assets.filter.sec_chrome,
             (unit) 0);
     *budget_out = budget;
-    *min_h_out = locus_min(panels_assets_filter_list_min_h, budget / open_n);
+    *min_h_out = locus_min(panels_st.assets.filter.min_h, budget / open_n);
 }
 
 static void panels_assets_filter_clamp_one(
@@ -435,7 +435,7 @@ static void panels_assets_event_one_split(
 
 static unit panels_assets_filter_max_one(unit budget, unit min_h)
 {
-    return locus_min(panels_assets_filter_list_max_h, locus_max(budget - min_h, (unit) 0));
+    return locus_min(panels_st.assets.filter.max_h, locus_max(budget - min_h, (unit) 0));
 }
 
 static void panels_assets_rebalance_dual(struct panels_assets *ax, unit budget, unit min_h)
@@ -505,7 +505,7 @@ static void panels_assets_apply_filter_splits(
 
     struct panels_assets_filter_sec *sec = tags_open ? &ax->filter.tags : &ax->filter.packs;
     struct panels_assets_filter_ui *ui = tags_open ? &ax->ui.filter.tags : &ax->ui.filter.packs;
-    unit max_h = locus_bound(budget, min_h, panels_assets_filter_list_max_h);
+    unit max_h = locus_bound(budget, min_h, panels_st.assets.filter.max_h);
     if (poll_events) panels_assets_event_one_split(ax, sec, ui, min_h, max_h);
     else panels_assets_filter_clamp_one(ax, sec, ui, min_h, max_h);
 }
@@ -612,7 +612,7 @@ static void panels_assets_filter_reset(
     ui_button_set_checked(&ui->fav, false);
     ui_button_set_checked(&ui->selected, false);
     ui_button_set_checked(&ui->relevant, false);
-    panels_assets_filter_set_h(ax, sec, panels_assets_filter_list_h);
+    panels_assets_filter_set_h(ax, sec, panels_st.assets.filter.h);
     ui_section_set_open(&ui->sec, false);
     ui_node_visible(&ax->ui.panel->layout, sec->node.split, false);
     ui_list_deselect(&ui->list);
@@ -628,8 +628,8 @@ static void panels_assets_filter_restore(
     panels_assets_filter_reset(ax, sec, ui);
 
     unit h = (cfg->list_h > 0)
-        ? locus_bound(cfg->list_h, panels_assets_filter_list_min_h, panels_assets_filter_list_max_h)
-        : panels_assets_filter_list_h;
+        ? locus_bound(cfg->list_h, panels_st.assets.filter.min_h, panels_st.assets.filter.max_h)
+        : panels_st.assets.filter.h;
     panels_assets_filter_set_h(ax, sec, h);
 
     sec->last_open = cfg->open;
@@ -661,7 +661,7 @@ static void panels_assets_filter_capture(
 {
     *out = (struct assets_filter_sec_cfg) {
         .open = ui_section_open(&ui->sec),
-        .list_h = (sec->list.h != panels_assets_filter_list_h) ? sec->list.h : 0,
+        .list_h = (sec->list.h != panels_st.assets.filter.h) ? sec->list.h : 0,
         .only = {
             .fav = sec->only.fav,
             .selected = sec->only.selected,

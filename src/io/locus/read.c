@@ -1,4 +1,4 @@
-/* locus_read.c
+/* read.c
    Rémi Attab (remi.attab@gmail.com), 25 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -40,14 +40,19 @@ struct io_locus_lvl_pending
 
 typedef arr(struct io_locus_lvl_pending) io_locus_lvl_pending_arr;
 
+static void io_locus_lvl_pending_free(struct io_locus_lvl_pending *lp)
+{
+    if (!lp) return;
+    for (size_t j = 0; j < lp->layers.len; ++j)
+        arr_free(&lp->layers.v[j].items);
+    arr_free(&lp->layers);
+    arr_free(&lp->ptl_hosts);
+}
+
 static void io_locus_pending_free(io_locus_lvl_pending_arr *arr)
 {
-    for (size_t i = 0; i < arr->len; ++i) {
-        for (size_t j = 0; j < arr->v[i].layers.len; ++j)
-            arr_free(&arr->v[i].layers.v[j].items);
-        arr_free(&arr->v[i].layers);
-        arr_free(&arr->v[i].ptl_hosts);
-    }
+    for (size_t i = 0; i < arr->len; ++i)
+        io_locus_lvl_pending_free(&arr->v[i]);
     arr_free(arr);
 }
 
@@ -166,73 +171,41 @@ static bool io_locus_r_grid(
     return reader_ok(in) && reader_close(in) && map_grid_valid(out);
 }
 
-
-// -----------------------------------------------------------------------------
-// default-layers, layer, & embedded-assets readers
-// -----------------------------------------------------------------------------
-
-static bool io_locus_r_default_layers(
-        const struct io_sexpr_r_ctx *ctx, struct reader *in, map_layer_def_arr *out)
+static bool io_locus_r_palette(
+        const struct io_sexpr_r_ctx *ctx, struct reader *in, struct map_palette *out)
 {
-    map_layer_def_arr_free(out);
-    uint32_t used_slots = 0;
+    map_palette_free(out);
     struct str key = {0};
     while (reader_next_form(in, &key)) {
-        if (str_eq(key, str_lit("layer"))) {
-            if (out->len >= map_max_layers) return false;
-            locus_cleanup(map_layer_def_free) struct map_layer_def d = {
-                .visible = true,
-                .printable = true,
-            };
-            struct str fk = {0};
-            while (reader_next_form(in, &fk)) {
-                if (str_eq(fk, str_lit("name"))) {
-                    if (!io_r_str(in, map_name_max, &d.name)) return false;
-                }
-                else if (str_eq(fk, str_lit("shadow-h"))) {
-                    if (!io_locus_r_shadow_h(in, &d.shadow_h)) return false;
-                }
-                else if (str_eq(fk, str_lit("slot"))) {
-                    uint64_t slot = 0;
-                    if (!reader_u64(in, &slot) || !reader_close(in) ||
-                        slot > map_layer_slots)
-                        return false;
-                    d.slot = (uint8_t) slot;
-                }
-                else if (str_eq(fk, str_lit("visible"))) {
-                    if (!reader_bool(in, &d.visible) || !reader_close(in)) return false;
-                }
-                else if (str_eq(fk, str_lit("locked"))) {
-                    if (!reader_bool(in, &d.locked) || !reader_close(in)) return false;
-                }
-                else if (str_eq(fk, str_lit("printable"))) {
-                    if (!reader_bool(in, &d.printable) || !reader_close(in)) return false;
-                }
-                else if (!io_r_skip_unknown(ctx, in, fk)) {
-                    return false;
-                }
+        if (str_eq(key, str_lit("name"))) {
+            if (!io_r_str(in, map_name_max, &out->name)) return false;
+        }
+        else if (str_eq(key, str_lit("colors"))) {
+            arr_clear(&out->colors);
+            while (reader_more(in)) {
+                struct rgba c = {0};
+                if (!reader_rgba_compat(in, &c)) return false;
+                if (out->colors.len >= map_palette_max_colors) return false;
+                arr_push(&out->colors, c);
             }
-            if (!reader_ok(in) || !reader_close(in) ||
-                !map_valid_name(strbuf_str(&d.name)))
-                return false;
-            if (d.slot > 0) {
-                uint32_t bit = 1U << d.slot;
-                if (used_slots & bit) return false;
-                used_slots |= bit;
-            }
-            arr_push(out, d);
-            d = (struct map_layer_def) {0};
+            if (!reader_close(in)) return false;
         }
         else if (!io_r_skip_unknown(ctx, in, key)) {
             return false;
         }
     }
-    return reader_ok(in) && reader_close(in) && out->len > 0;
+    return reader_ok(in) && reader_close(in) && map_palette_valid(out, false);
 }
+
+
+// -----------------------------------------------------------------------------
+// layer & embedded-assets readers
+// -----------------------------------------------------------------------------
 
 static bool io_locus_r_layer_items(
         struct reader *in, struct io_locus_layer_pending *pend)
 {
+    arr_clear(&pend->items);
     pend->has_items = true;
     struct str ik = {0};
     while (reader_next_form(in, &ik)) {
@@ -375,12 +348,17 @@ static bool io_locus_r_embed_asset(
                 return false;
         }
         else if (str_eq(key, str_lit("links"))) {
+            for (size_t i = 0; i < ea->links.len; ++i)
+                strbuf_free(&ea->links.v[i].target_uri);
+            arr_clear(&ea->links);
             while (reader_more(in)) {
                 struct io_embed_link lk = {0};
                 if (!reader_open(in) ||
                     !io_locus_parse_embed_link_kind(in, &lk.kind) ||
                     !reader_path_compat(in, &lk.target_uri) ||
-                    !reader_close(in))
+                    !reader_close(in) ||
+                    strbuf_empty(&lk.target_uri) ||
+                    str_has_char(strbuf_str(&lk.target_uri), '\0'))
                 {
                     strbuf_free(&lk.target_uri);
                     return false;
@@ -492,26 +470,63 @@ static bool io_locus_r_portals(
     return reader_ok(in) && reader_close(in);
 }
 
+enum io_locus_lvl_seen : uint16_t
+{
+    io_locus_lvl_layers  = 1U << 0,
+    io_locus_lvl_paths   = 1U << 1,
+    io_locus_lvl_walls   = 1U << 2,
+    io_locus_lvl_portals = 1U << 3,
+    io_locus_lvl_objects = 1U << 4,
+    io_locus_lvl_texts   = 1U << 5,
+    io_locus_lvl_lights  = 1U << 6,
+    io_locus_lvl_groups  = 1U << 7,
+    io_locus_lvl_areas   = 1U << 8,
+};
+
+static bool io_locus_mark_seen(uint16_t *seen, enum io_locus_lvl_seen bit)
+{
+    if (*seen & bit) return false;
+    *seen |= bit;
+    return true;
+}
+
 static bool io_locus_r_level_section(
         const struct io_sexpr_r_ctx *ctx, struct reader *in,
-        struct str key, struct map_level *lvl, struct io_locus_lvl_pending *pend)
+        struct str key, uint16_t *seen,
+        struct map_level *lvl, struct io_locus_lvl_pending *pend)
 {
-    if (str_eq(key, str_lit("paths")))
+    if (str_eq(key, str_lit("paths"))) {
+        if (!io_locus_mark_seen(seen, io_locus_lvl_paths)) return false;
         io_locus_r_list_impl("path", &lvl->paths, struct map_path, io_r_path, map_path_free);
-    if (str_eq(key, str_lit("walls")))
+    }
+    if (str_eq(key, str_lit("walls"))) {
+        if (!io_locus_mark_seen(seen, io_locus_lvl_walls)) return false;
         io_locus_r_list_impl("wall", &lvl->walls, struct map_wall, io_r_wall, map_wall_free);
-    if (str_eq(key, str_lit("portals")))
+    }
+    if (str_eq(key, str_lit("portals"))) {
+        if (!io_locus_mark_seen(seen, io_locus_lvl_portals)) return false;
         return io_locus_r_portals(ctx, in, lvl, pend);
-    if (str_eq(key, str_lit("objects")))
+    }
+    if (str_eq(key, str_lit("objects"))) {
+        if (!io_locus_mark_seen(seen, io_locus_lvl_objects)) return false;
         io_locus_r_list_impl("object", &lvl->objects, struct map_object, io_r_object, map_object_free);
-    if (str_eq(key, str_lit("texts")))
+    }
+    if (str_eq(key, str_lit("texts"))) {
+        if (!io_locus_mark_seen(seen, io_locus_lvl_texts)) return false;
         io_locus_r_list_impl("text", &lvl->texts, struct map_text, io_r_text, map_text_free);
-    if (str_eq(key, str_lit("lights")))
+    }
+    if (str_eq(key, str_lit("lights"))) {
+        if (!io_locus_mark_seen(seen, io_locus_lvl_lights)) return false;
         io_locus_r_list_impl("light", &lvl->lights, struct map_light, io_r_light, map_light_free);
-    if (str_eq(key, str_lit("groups")))
+    }
+    if (str_eq(key, str_lit("groups"))) {
+        if (!io_locus_mark_seen(seen, io_locus_lvl_groups)) return false;
         io_locus_r_list_impl("group", &lvl->groups, struct map_group, io_r_group, map_group_free);
-    if (str_eq(key, str_lit("areas")))
+    }
+    if (str_eq(key, str_lit("areas"))) {
+        if (!io_locus_mark_seen(seen, io_locus_lvl_areas)) return false;
         io_locus_r_list_impl("area", &lvl->areas, struct map_area, io_r_area, map_area_free);
+    }
     return io_r_skip_unknown(ctx, in, key);
 }
 
@@ -527,6 +542,7 @@ static bool io_locus_r_level(
     };
     bvh_init(&lvl->spatial);
 
+    uint16_t seen = 0;
     struct str key = {0};
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("id"))) {
@@ -549,6 +565,7 @@ static bool io_locus_r_level(
             if (!io_r_light_env(ctx, in, &lvl->lighting)) return false;
         }
         else if (str_eq(key, str_lit("layers"))) {
+            if (!io_locus_mark_seen(&seen, io_locus_lvl_layers)) return false;
             struct str lk = {0};
             while (reader_next_form(in, &lk)) {
                 if (str_eq(lk, str_lit("layer"))) {
@@ -569,7 +586,7 @@ static bool io_locus_r_level(
             }
             if (!reader_ok(in) || !reader_close(in)) return false;
         }
-        else if (!io_locus_r_level_section(ctx, in, key, lvl, pend)) {
+        else if (!io_locus_r_level_section(ctx, in, key, &seen, lvl, pend)) {
             return false;
         }
     }

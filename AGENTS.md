@@ -66,7 +66,7 @@ Read only what your task requires:
 - [`src/geom.md`](src/geom.md) — 2D geometry primitives, dynamic BVH (`bvh`), curves, offset paths, multi-ring polygons, earcut triangulation, Martinez-Rueda-Feito booleans, and CPU visibility polygons (`vis`).
 - [`src/locus.md`](src/locus.md) — CLI parsing and windowed/headless startup/shutdown sequence.
 - [`src/map.md`](src/map.md) — Headless map domain module (`map/types`, square/hex `map/grid`, branching `map/history`, multi-level/layer `map/map` with per-level `bvh` & 4-edge resize, and `map/map_cfg` `(default-layers ...)`).
-- [`src/io.md`](src/io.md) — Pure headless persistence module (`.locus` v1, `.prefab` v2, `.dungeondraft_map` v3, print-sheet tiling, export presets, shared S-expression codec, and warning/error reporting).
+- [`src/io.md`](src/io.md) — Pure headless persistence module (`.locus` v1 & `.prefab` v1 — see [`src/io/locus/locus.md`](src/io/locus/locus.md), `.dungeondraft_map` v3 — see [`src/io/dd/dd.md`](src/io/dd/dd.md), print-sheet tiling, export presets, shared S-expression codec, and warning/error reporting).
 - [`src/assets.md`](src/assets.md) — Indexed asset database (`assets_db`), Godot PCK v1/v2 reader, `.dungeondraft_pack` scanner, `mmap` `assets.idx`, ranked search, sharded WebP disk cache, and GPU LRU.
 - [`src/chrome.md`](src/chrome.md) — Concrete application chrome (`chrome_rail`, `chrome_status`, `chrome_shortcuts`), slots, `chrome_workspace` coordination, shared `chrome_asset_slot` helper, `cmds.toml` command manifest, `~/.locus/locus.cfg` persistence, status logging, and S-expression automation scripts.
 - [`src/panels.md`](src/panels.md) — Standalone drawers, modals, and secondary views (`map`, `scene`, `history`, `assets`, `new_map`, `export`, `prefs`, `showcase`, `light`) isolated from `editor`.
@@ -172,6 +172,13 @@ make clean                  # Wipe and recreate build/
      `run_command` calls strictly inside the repo workspace (`BypassSandbox:
      false`), and revert temporary mutation defects via `edit_file` instead of
      `git checkout` (leaving `git commit` to the parent).
+8. **Canvas–Export WYSIWYG parity**: Live editor rendering
+   (`editor_canvas_render()`) and offscreen export (`editor_render_level_image()`)
+   must stay on the single shared level/lighting/blur-below pipeline (see
+   [`src/editor.md`](src/editor.md) Contracts). Never duplicate rendering logic
+   for offscreen export; only render target/projection, live performance/caching
+   toggles (e.g. `light_scale`, persistent RTs), explicit export toggles, and
+   interactive editor overlays may differ.
 
 ## Workflow Skills
 

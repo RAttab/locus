@@ -117,6 +117,18 @@ bool editor_asset_is_missing(const struct map_asset_ref *ref)
     return !assets_db_info(db, aid, &info);
 }
 
+void editor_ref_fill_dims(struct map_asset_ref *dst)
+{
+    if (!dst || (dst->w && dst->h) || strbuf_empty(&dst->uri)) return;
+    struct assets_db *db = session_assets_db();
+    asset_id aid = editor_ref_aid(dst);
+    struct assets_info info = {0};
+    if (db && aid && assets_db_info(db, aid, &info)) {
+        if (!dst->w) dst->w = info.w;
+        if (!dst->h) dst->h = info.h;
+    }
+}
+
 static struct assets_tex editor_ent_tex(const struct map_asset_ref *ref)
 {
     struct assets_db *db = session_assets_db();
@@ -525,17 +537,28 @@ static void editor_render_portal_one(
     const struct map_asset_ref *eff_ref = nullptr;
     editor_resolve_entity_asset(ctx, ptl->id, &ptl->asset, &pick_ref, &eff_ref);
 
-    struct assets_tex tex = editor_ent_tex(eff_ref);
     struct map_portal eff = *ptl;
     eff.asset = *eff_ref;
-    if (!eff.asset.w && tex.w) eff.asset.w = tex.w;
-    if (!eff.asset.h && tex.h) eff.asset.h = tex.h;
+    editor_ref_fill_dims(&eff.asset);
 
     struct map_portal_pose pose = {0};
     if (!map_portal_pose_eval(&eff, opt_host, opt_host_flat, &pose)) {
         map_asset_ref_free(&pick_ref);
         return;
     }
+
+    if (!bbox_empty(ctx->vis.world)) {
+        struct bbox pb = map_obb_bounds(
+                pose.center, pose.width, pose.thickness, pose.angle);
+        if (!bbox_empty(pb) && !bbox_intersects(pb, ctx->vis.world)) {
+            map_asset_ref_free(&pick_ref);
+            return;
+        }
+    }
+
+    struct assets_tex tex = editor_ent_tex(eff_ref);
+    if (!eff.asset.w && tex.w) eff.asset.w = tex.w;
+    if (!eff.asset.h && tex.h) eff.asset.h = tex.h;
 
     struct rect dst = editor_ctx_quad_rect(ctx, pose.center, pose.width, pose.thickness);
 
@@ -762,7 +785,8 @@ static void editor_render_wall_item(
         }
         if (ok) {
             struct assets_tex tex = editor_ent_tex(eff_ref);
-            struct assets_tex cap_tex = editor_ent_tex(eff_cap);
+            struct assets_tex cap_tex = eff.style.end_cap.enabled
+                ? editor_ent_tex(eff_cap) : (struct assets_tex) {0};
             bool missing = (tex.tex == 0) && editor_asset_is_missing(eff_ref);
             editor_render_mesh(
                     ctx, draw_mesh, tex, wall->style.tint,
@@ -972,7 +996,8 @@ void editor_draw_wall_preview_ctx(
     if (missing && !ctx->skip_base && opt_flat)
         editor_render_missing_flat_outline(ctx, ctx->layers.base, &flat, wall->style.tint.a);
 
-    struct assets_tex cap_tex = editor_ent_tex(&wall->style.end_cap.asset);
+    struct assets_tex cap_tex = wall->style.end_cap.enabled
+        ? editor_ent_tex(&wall->style.end_cap.asset) : (struct assets_tex) {0};
     editor_render_wall_caps(ctx, wall, &wall->style.end_cap.asset, cap_tex, &caps, false);
 
     if (opt_flat) {

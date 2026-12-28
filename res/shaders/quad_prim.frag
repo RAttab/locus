@@ -248,7 +248,7 @@ vec4 eval_line()
 
     // Gradient position [0..1] along horizontal segment [-half_len, +half_len].
     float t = half_len > 0.0
-        ? clamp((v_local.x + half_len) / (2.0 * half_len), 0.0, 1.0)
+        ? clamp(0.5 * (v_local.x / half_len + 1.0), 0.0, 1.0)
         : 0.0;
     vec4 col = mix(v_col0, v_col1, t);
 
@@ -526,7 +526,9 @@ vec4 eval_grid()
     float mark = v_aux1.z;                                  // arm [px] or duty [0..1]
     uint style = v_meta.w;
 
-    vec2 c = mod(v_local - origin + 0.5 * step_px, step_px) - 0.5 * step_px;
+    vec2 g_in = v_local - origin + 0.5 * step_px;
+    if (any(isinf(g_in)) || any(isnan(g_in)) || isinf(step_px)) return vec4(0.0);
+    vec2 c = mod(g_in, step_px) - 0.5 * step_px;
     float d;
     if (style == grid_solid) {
         d = min(abs(c.x), abs(c.y)) - half_w;

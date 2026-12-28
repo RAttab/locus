@@ -202,6 +202,8 @@ static void panels_scene_event_layers_actions(struct panels_scene *sc)
         panels_scene_sync_layers(sc);
 
     uint64_t sel_tree = ui_tree_event(&ui->tree);
+    struct ui_tree_drop drop = {0};
+    bool has_drop = ui_tree_dropped(&ui->tree, &drop);
     uint64_t vis_id = ui_tree_icon_id(&ui->tree);
 
     panels_scene_poll_layer_name(sc);
@@ -233,6 +235,17 @@ static void panels_scene_event_layers_actions(struct panels_scene *sc)
     if (del_click)   (void) session_del_layer(lyr_id);
     if (prefs_click) chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_layers);
 
+    if (has_drop && drop.pos != ui_tree_drop_into) {
+        lvl = map_level_c(session_map(), lvl_id);
+        size_t src_ix = lvl ? map_layer_index(lvl, (map_id) drop.src_user) : SIZE_MAX;
+        size_t dst_ix = lvl ? map_layer_index(lvl, (map_id) drop.dst_user) : SIZE_MAX;
+        if (lvl && src_ix != SIZE_MAX && dst_ix != SIZE_MAX && src_ix != dst_ix) {
+            size_t ins = (drop.pos == ui_tree_drop_before) ? (dst_ix + 1U) : dst_ix;
+            size_t to_ix = (src_ix < ins) ? (ins - 1U) : ins;
+            if (to_ix != src_ix)
+                (void) session_move_layer((map_id) drop.src_user, to_ix);
+        }
+    }
     if (vis_id) {
         const struct map *cur_m = session_map();
         const struct map_layer *l = cur_m ? map_layer_c(cur_m, (map_id) vis_id, nullptr) : nullptr;
@@ -282,7 +295,7 @@ static void panels_scene_init(struct chrome_view_state *state)
 {
     struct ui_panel *panel = chrome_drawer_alloc(
             "Scene", ui_panel_edge_right,
-            panels_scene_default_w, panels_scene_min_w, panels_scene_max_w);
+            panels_st.scene.drawer.w, panels_st.scene.drawer.min_w, panels_st.scene.drawer.max_w);
 
     struct panels_scene *sc = mem_alloc_t(sc);
     sc->last_map = session_map();

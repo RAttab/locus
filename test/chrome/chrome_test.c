@@ -1715,6 +1715,7 @@ static void t_chrome_fuzz(void)
         chrome_file_set_default_dir(make_str_cstr(fuzz_tmp.path));
         panels_register();
         editor_register();
+        chrome_set_level_renderer(editor_render_level_image, nullptr);
         chrome_reset();
         engine_set_host(chrome_test_host());
         chrome_ws_asset_fixture_reset(&ff, false);

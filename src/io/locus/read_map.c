@@ -1,4 +1,4 @@
-/* locus_read_map.c
+/* read_map.c
    Rémi Attab (remi.attab@gmail.com), 25 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -42,97 +42,6 @@ static bool io_locus_resolve_level_refs(
                 : ref->id;
             if (id == map_id_nil) return false;
             arr_push(&lvl->layers.v[j].items, id);
-        }
-    }
-    return true;
-}
-
-static uint64_t io_locus_pack_level_ix(size_t lvl_ix)
-{
-    return (uint64_t) lvl_ix << 32;
-}
-
-static uint64_t io_locus_pack_layer_ix(size_t lvl_ix, size_t layer_ix)
-{
-    return ((uint64_t) lvl_ix << 32) | ((uint64_t) layer_ix + 1ULL);
-}
-
-static uint64_t io_locus_pack_entity_ix(size_t lvl_ix, size_t ent_ix)
-{
-    return ((uint64_t) lvl_ix << 32) | (uint64_t) ent_ix;
-}
-
-static uint64_t io_locus_pack_area_op_ix(size_t lvl_ix, size_t area_ix, size_t op_ix)
-{
-    return ((uint64_t) lvl_ix << map_area_op_lvl_shift) |
-           ((uint64_t) area_ix << map_area_op_area_shift) |
-           (uint64_t) op_ix;
-}
-
-static bool io_locus_put_id(struct map *m, map_id id, uint64_t val, uint64_t *max_seq)
-{
-    if (!id) return false;
-    uint64_t seq = map_id_seq(id);
-    if (seq == 0 || seq > map_id_seq_mask) return false;
-    if (seq > *max_seq) *max_seq = seq;
-    return htable_put(&m->id_index, id, val).ok;
-}
-
-static bool io_locus_index_level(struct map *m, size_t lvl_ix, uint64_t *max_seq)
-{
-    const struct map_level *lvl = &m->levels.v[lvl_ix];
-    if (!io_locus_put_id(m, lvl->id, io_locus_pack_level_ix(lvl_ix), max_seq))
-        return false;
-    for (size_t j = 0; j < lvl->layers.len; ++j) {
-        if (!io_locus_put_id(
-                m, lvl->layers.v[j].id, io_locus_pack_layer_ix(lvl_ix, j), max_seq))
-            return false;
-    }
-    for (size_t i = 0; i < lvl->paths.len; ++i) {
-        if (!io_locus_put_id(
-                m, lvl->paths.v[i].id, io_locus_pack_entity_ix(lvl_ix, i), max_seq))
-            return false;
-    }
-    for (size_t i = 0; i < lvl->walls.len; ++i) {
-        if (!io_locus_put_id(
-                m, lvl->walls.v[i].id, io_locus_pack_entity_ix(lvl_ix, i), max_seq))
-            return false;
-    }
-    for (size_t i = 0; i < lvl->portals.len; ++i) {
-        if (!io_locus_put_id(
-                m, lvl->portals.v[i].id, io_locus_pack_entity_ix(lvl_ix, i), max_seq))
-            return false;
-    }
-    for (size_t i = 0; i < lvl->objects.len; ++i) {
-        if (!io_locus_put_id(
-                m, lvl->objects.v[i].id, io_locus_pack_entity_ix(lvl_ix, i), max_seq))
-            return false;
-    }
-    for (size_t i = 0; i < lvl->texts.len; ++i) {
-        if (!io_locus_put_id(
-                m, lvl->texts.v[i].id, io_locus_pack_entity_ix(lvl_ix, i), max_seq))
-            return false;
-    }
-    for (size_t i = 0; i < lvl->lights.len; ++i) {
-        if (!io_locus_put_id(
-                m, lvl->lights.v[i].id, io_locus_pack_entity_ix(lvl_ix, i), max_seq))
-            return false;
-    }
-    for (size_t i = 0; i < lvl->groups.len; ++i) {
-        if (!io_locus_put_id(
-                m, lvl->groups.v[i].id, io_locus_pack_entity_ix(lvl_ix, i), max_seq))
-            return false;
-    }
-    for (size_t i = 0; i < lvl->areas.len; ++i) {
-        const struct map_area *a = &lvl->areas.v[i];
-        if (!io_locus_put_id(m, a->id, io_locus_pack_entity_ix(lvl_ix, i), max_seq))
-            return false;
-        if (i > map_area_op_area_mask || a->ops.len > map_area_op_ix_mask)
-            return false;
-        for (size_t j = 0; j < a->ops.len; ++j) {
-            if (!io_locus_put_id(
-                    m, a->ops.v[j].id, io_locus_pack_area_op_ix(lvl_ix, i, j), max_seq))
-                return false;
         }
     }
     return true;
@@ -224,7 +133,7 @@ static bool io_locus_assemble_map(
     uint64_t max_seq = 0;
     for (size_t i = 0; i < m->levels.len; ++i) {
         if (!io_locus_resolve_level_refs(&m->levels.v[i], &pend->v[i]) ||
-            !io_locus_index_level(m, i, &max_seq))
+            !map_index_rebuild_level(m, i, &max_seq))
         {
             io_report_set_err(rep, str_lit("invalid or duplicate entity IDs"));
             return false;
@@ -268,6 +177,7 @@ void io_locus_load_out_free(struct io_locus_load_out *out)
     if (!out) return;
     map_free(out->map);
     io_embed_asset_arr_free(&out->embeds);
+    strbuf_free(&out->export_cfg.preset);
     *out = (struct io_locus_load_out) {0};
 }
 
@@ -297,11 +207,57 @@ static struct reader *io_locus_open_mem(
     return in;
 }
 
+struct io_locus_load_state
+{
+    struct io_locus_load_out parsed;
+    io_locus_lvl_pending_arr pend;
+    uint32_t ver;
+    uint64_t active_lvl_seq;
+    bool has_grid;
+    bool has_palette;
+    bool has_levels;
+};
+
+static void io_locus_load_state_free(struct io_locus_load_state *st)
+{
+    io_locus_load_out_free(&st->parsed);
+    io_locus_pending_free(&st->pend);
+}
+
+static bool io_locus_r_export(
+        const struct io_sexpr_r_ctx *ctx, struct reader *in,
+        struct io_locus_export *out)
+{
+    strbuf_clear(&out->preset);
+    out->opts = io_print_opts_default();
+    out->has_opts = false;
+
+    struct str key = {0};
+    while (reader_next_form(in, &key)) {
+        if (str_eq(key, str_lit("preset"))) {
+            if (!io_r_str(in, map_name_max, &out->preset)) return false;
+            continue;
+        }
+        bool matched = false;
+        if (!io_print_opts_read_field(in, key, &out->opts, &matched))
+            return false;
+        if (!matched && !io_r_skip_unknown(ctx, in, key))
+            return false;
+    }
+    if (!reader_ok(in) || !reader_close(in)) return false;
+    if (!io_print_opts_valid(&out->opts)) {
+        io_report_set_err(ctx->rep, str_lit("invalid (export ...) parameters"));
+        return false;
+    }
+    out->has_opts = true;
+    return true;
+}
+
 static bool io_locus_r_top_field(
         const struct io_sexpr_r_ctx *ctx, struct reader *in, struct str key,
-        struct map *m, io_locus_lvl_pending_arr *pend, struct io_locus_load_out *parsed,
-        uint32_t *ver, uint64_t *active_lvl_seq, bool *has_grid)
+        struct io_locus_load_state *st)
 {
+    struct map *m = st->parsed.map;
     if (str_eq(key, str_lit("version"))) {
         uint64_t v = 0;
         if (!reader_u64(in, &v) || !reader_close(in)) return false;
@@ -310,7 +266,7 @@ static bool io_locus_r_top_field(
                     v, io_locus_version);
             return false;
         }
-        *ver = (uint32_t) v;
+        st->ver = (uint32_t) v;
         return true;
     }
     if (str_eq(key, str_lit("name")))
@@ -324,36 +280,41 @@ static bool io_locus_r_top_field(
         return true;
     }
     if (str_eq(key, str_lit("active-level")))
-        return io_r_seq(in, active_lvl_seq) && reader_close(in);
-    if (str_eq(key, str_lit("level-count")) || str_eq(key, str_lit("portable")))
+        return io_r_seq(in, &st->active_lvl_seq) && reader_close(in);
+    if (str_eq(key, str_lit("level-count")))
         return reader_skip_rest(in) && reader_close(in);
+    if (str_eq(key, str_lit("portable")))
+        return reader_bool(in, &st->parsed.portable) && reader_close(in);
     if (str_eq(key, str_lit("grid"))) {
-        *has_grid = true;
+        st->has_grid = true;
         return io_locus_r_grid(ctx, in, &m->grid);
     }
+    if (str_eq(key, str_lit("palette"))) {
+        st->has_palette = true;
+        return io_locus_r_palette(ctx, in, &m->palette);
+    }
+    if (str_eq(key, str_lit("export")))
+        return io_locus_r_export(ctx, in, &st->parsed.export_cfg);
     if (str_eq(key, str_lit("thumb"))) {
         locus_cleanup(arr_cleanup) u8_arr raw = {0};
         return reader_bytes_compat(in, &raw) && reader_close(in);
     }
     if (str_eq(key, str_lit("default-layers")))
-        return io_locus_r_default_layers(ctx, in, &m->default_layers);
+        return reader_skip_rest(in) && reader_close(in);
     if (str_eq(key, str_lit("levels"))) {
+        if (st->has_levels) return false;
+        st->has_levels = true;
         struct str lk = {0};
         while (reader_next_form(in, &lk)) {
             if (str_eq(lk, str_lit("level"))) {
                 if (m->levels.len >= map_max_levels) return false;
                 locus_cleanup(map_level_free) struct map_level lvl = {0};
-                struct io_locus_lvl_pending lp = {0};
-                if (!io_locus_r_level(ctx, in, &lvl, &lp)) {
-                    arr_free(&lp.ptl_hosts);
-                    for (size_t j = 0; j < lp.layers.len; ++j)
-                        arr_free(&lp.layers.v[j].items);
-                    arr_free(&lp.layers);
-                    return false;
-                }
+                locus_cleanup(io_locus_lvl_pending_free) struct io_locus_lvl_pending lp = {0};
+                if (!io_locus_r_level(ctx, in, &lvl, &lp)) return false;
                 arr_push(&m->levels, lvl);
-                arr_push(pend, lp);
+                arr_push(&st->pend, lp);
                 lvl = (struct map_level) {0};
+                lp = (struct io_locus_lvl_pending) {0};
             }
             else if (!io_r_skip_unknown(ctx, in, lk)) {
                 return false;
@@ -362,8 +323,9 @@ static bool io_locus_r_top_field(
         return reader_ok(in) && reader_close(in);
     }
     if (str_eq(key, str_lit("embedded-assets"))) {
-        parsed->had_embeds = true;
-        return io_locus_r_embedded_assets(ctx, in, &parsed->embeds);
+        if (st->parsed.had_embeds) return false;
+        st->parsed.had_embeds = true;
+        return io_locus_r_embedded_assets(ctx, in, &st->parsed.embeds);
     }
     return io_r_skip_unknown(ctx, in, key);
 }
@@ -385,23 +347,15 @@ bool io_locus_load_mem(
     if (!in) return false;
 
     struct io_sexpr_r_ctx ctx = { .strict = false, .by_seq = true, .rep = opt_out_rep };
-    locus_cleanup(io_locus_load_out_free) struct io_locus_load_out parsed = {
-        .map = mem_alloc_t(parsed.map),
+    locus_cleanup(io_locus_load_state_free) struct io_locus_load_state st = {
+        .parsed = { .map = mem_alloc_t(st.parsed.map) },
     };
-    parsed.map->grid = map_grid_default();
-    parsed.map->next_id_seq = 1;
-    locus_cleanup(io_locus_pending_free) io_locus_lvl_pending_arr pend = {0};
+    st.parsed.map->grid = map_grid_default();
+    st.parsed.map->next_id_seq = 1;
 
-    uint32_t ver = 0;
-    uint64_t active_lvl_seq = 0;
-    bool has_grid = false;
     struct str key = {0};
-
     while (reader_next_form(in, &key)) {
-        if (!io_locus_r_top_field(
-                &ctx, in, key, parsed.map, &pend, &parsed,
-                &ver, &active_lvl_seq, &has_grid))
-        {
+        if (!io_locus_r_top_field(&ctx, in, key, &st)) {
             if (opt_out_rep && strbuf_empty(&opt_out_rep->err))
                 io_report_errf(opt_out_rep, "invalid form (%.*s ...)", str_fmt_n(key, 64));
             return false;
@@ -412,15 +366,17 @@ bool io_locus_load_mem(
             io_report_set_err(opt_out_rep, str_lit("malformed or trailing data"));
         return false;
     }
-    if (ver == 0 || !has_grid) {
+    if (st.ver == 0 || !st.has_grid) {
         io_report_set_err(opt_out_rep, str_lit("missing required .locus header fields"));
         return false;
     }
-    if (!io_locus_assemble_map(parsed.map, &pend, active_lvl_seq, opt_out_rep))
+    if (!st.has_palette)
+        st.parsed.map->palette = map_palette_default();
+    if (!io_locus_assemble_map(st.parsed.map, &st.pend, st.active_lvl_seq, opt_out_rep))
         return false;
 
-    *out = parsed;
-    parsed = (struct io_locus_load_out) {0};
+    *out = st.parsed;
+    st.parsed = (struct io_locus_load_out) {0};
     return true;
 }
 
@@ -428,7 +384,10 @@ bool io_locus_load(
         struct str path, struct io_locus_load_out *out, struct io_report *opt_out_rep)
 {
     if (opt_out_rep) io_report_free(opt_out_rep);
-    if (!out) return false;
+    if (!out) {
+        io_report_set_err(opt_out_rep, str_lit("missing output struct"));
+        return false;
+    }
     io_locus_load_out_free(out);
     if (!path_is_valid(path)) {
         io_report_set_err(opt_out_rep, str_lit("invalid .locus path"));
@@ -459,13 +418,18 @@ bool io_locus_probe_mem(
     static const struct io_sexpr_r_ctx ctx = { .strict = false, .by_seq = true };
     locus_cleanup(io_locus_meta_free) struct io_locus_meta meta = {0};
     locus_cleanup(arr_cleanup) u8_arr thumb = {0};
-    bool has_grid = false, saw_levels = false;
+    bool has_grid = false, saw_levels = false, broke_early = false;
     struct str key = {0};
 
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("levels"))) {
             saw_levels = true;
-            break;
+            if (meta.version != 0 && has_grid) {
+                broke_early = true;
+                break;
+            }
+            if (!reader_skip_rest(in) || !reader_close(in)) return false;
+            continue;
         }
         if (str_eq(key, str_lit("version"))) {
             uint64_t v = 0;
@@ -496,7 +460,7 @@ bool io_locus_probe_mem(
         }
     }
 
-    if (!saw_levels && (!reader_ok(in) || !reader_close(in) || !reader_peek_eof(in)))
+    if (!broke_early && (!reader_ok(in) || !reader_close(in) || !reader_peek_eof(in)))
         return false;
     if (!reader_ok(in) || !saw_levels || meta.version == 0 || !has_grid)
         return false;
@@ -519,7 +483,11 @@ bool io_locus_probe(
     if (opt_out_thumb_webp) arr_clear(opt_out_thumb_webp);
     if (!path_is_valid(path)) return false;
 
-    locus_cleanup(strbuf_free) struct strbuf src = {0};
-    if (!file_read_all(path, io_locus_max_bytes, &src)) return false;
-    return io_locus_probe_mem(path, strbuf_str(&src), out_meta, opt_out_thumb_webp);
+    bool is_reg = false;
+    if (!file_stat_regular(path, &is_reg) || !is_reg) return false;
+
+    locus_cleanup(mfile_close) struct mfile mf = {0};
+    if (!mfile_open_opt(path, true, &mf)) return false;
+    if (mf.len == 0 || mf.len > io_locus_max_bytes) return false;
+    return io_locus_probe_mem(path, mfile_str(mf), out_meta, opt_out_thumb_webp);
 }

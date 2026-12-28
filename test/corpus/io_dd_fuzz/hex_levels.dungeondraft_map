@@ -1,0 +1,27 @@
+{
+  "header": {"creation_build": "1.1.0.6", "asset_manifest": []},
+  "world": {
+    "format": 3,
+    "width": 16,
+    "height": 14,
+    "grid": {"color": "ff445566", "texture": "res://textures/grid/dotted_line.png"},
+    "levels": {
+      "0": {
+        "label": "Lower",
+        "environment": {"ambient_light": "ff303848"},
+        "objects": [{"position": "Vector2(256, 256)", "layer": 100, "texture": "res://textures/objects/a.png"}]
+      },
+      "1": {
+        "label": "Upper",
+        "layers": {"200": "Balcony"},
+        "objects": [{"position": "Vector2(512, 512)", "layer": 200, "texture": "res://textures/objects/b.png"}]
+      }
+    }
+  },
+  "mod": {
+    "snappy_mod": {
+      "custom_grid_enabled": true,
+      "custom_preset": {"active_geometry": 2}
+    }
+  }
+}

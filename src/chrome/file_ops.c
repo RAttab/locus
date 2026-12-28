@@ -10,7 +10,7 @@
 
 enum chrome_file_pending : uint8_t
 {
-    chrome_file_pending_none = 0,
+    chrome_file_pending_nil = 0,
     chrome_file_pending_new,
     chrome_file_pending_open,
     chrome_file_pending_open_recent,
@@ -60,18 +60,8 @@ static bool chrome_file_preview_locus(struct str path, struct ui_file_preview *o
     locus_cleanup(arr_cleanup) u8_arr thumb = {0};
     if (!io_locus_probe(path, &meta, &thumb)) return false;
 
-    if (thumb.len > 0) {
-        struct image img = image_decode(thumb.v, thumb.len);
-        if (!image_is_nil(img) &&
-            (img.w > ui_file_preview_max_px || img.h > ui_file_preview_max_px))
-        {
-            struct image scaled = image_downscale(
-                    &img, ui_file_preview_max_px, ui_file_preview_max_px);
-            image_free(&img);
-            img = scaled;
-        }
-        out->img = img;
-    }
+    if (thumb.len > 0)
+        (void) ui_file_preview_decode_mem(thumb.v, thumb.len, &out->img, nullptr);
 
     struct str title = strbuf_empty(&meta.name) ? path_base(path) : strbuf_str(&meta.name);
     struct str kind_s = chrome_file_grid_kind_str(meta.grid.kind);
@@ -186,7 +176,7 @@ static void chrome_file_persist_session_cfg(void)
     (void) chrome_session_cfg_save(&cfg, str_nil());
 }
 
-static void chrome_file_dialog_dir(struct strbuf *out)
+void chrome_file_dialog_dir(struct strbuf *out)
 {
     strbuf_clear(out);
     struct str cur = session_file_path();
@@ -259,7 +249,8 @@ static void chrome_file_open_save_dialog(void)
             strbuf_cstr(&name));
 }
 
-static bool chrome_file_open_path_ex(struct str path, bool clear_autosave)
+static bool chrome_file_open_path_ex(
+        struct str path, bool clear_autosave, bool persist_cfg)
 {
     if (!path_is_valid(path)) {
         chrome_log(st_error, "Invalid map path");
@@ -287,7 +278,7 @@ static bool chrome_file_open_path_ex(struct str path, bool clear_autosave)
     }
 
     chrome_recent_push(path);
-    chrome_file_persist_session_cfg();
+    if (persist_cfg) chrome_file_persist_session_cfg();
     if (clear_autosave) chrome_autosave_clear();
     chrome_file.quit_confirmed = false;
 
@@ -310,7 +301,7 @@ static bool chrome_file_open_path_ex(struct str path, bool clear_autosave)
 
 bool chrome_file_open_path(struct str path)
 {
-    return chrome_file_open_path_ex(path, true);
+    return chrome_file_open_path_ex(path, true, true);
 }
 
 static bool chrome_file_save_path(struct str path)
@@ -347,7 +338,7 @@ static bool chrome_file_save_path(struct str path)
 
 static void chrome_file_clear_pending(void)
 {
-    chrome_file.pending = chrome_file_pending_none;
+    chrome_file.pending = chrome_file_pending_nil;
     strbuf_clear(&chrome_file.pending_path);
 }
 
@@ -360,12 +351,14 @@ static void chrome_file_run_pending(void)
 
     switch (act)
     {
-    case chrome_file_pending_none:        { break; }
+    case chrome_file_pending_nil:         { break; }
     case chrome_file_pending_new:         { chrome_show(chrome_view_new_map); break; }
     case chrome_file_pending_open:        { chrome_file_open_open_dialog(); break; }
     case chrome_file_pending_open_recent: { (void) chrome_file_open_path(strbuf_str(&target)); break; }
     case chrome_file_pending_quit: {
         chrome_file.quit_confirmed = true;
+        if (session_hist()) hist_mark_saved(session_hist());
+        chrome_autosave_clear();
         engine_quit();
         break;
     }
@@ -466,8 +459,6 @@ static void chrome_file_ops_poll(void)
         }
         else if (res == ui_dialog_alt) {
             chrome_file.dirty.awaiting = false;
-            if (session_hist()) hist_mark_saved(session_hist());
-            chrome_autosave_clear();
             chrome_file_run_pending();
         }
         else if (res == ui_dialog_cancel) {
@@ -489,7 +480,7 @@ static void chrome_file_ops_poll(void)
         if (res == ui_dialog_ok) {
             locus_cleanup(strbuf_free) struct strbuf p = {0};
             strbuf_set(&p, ui_file_dialog_path(chrome_file.save_dlg));
-            if (!strbuf_empty(&p) && str_empty(path_ext(strbuf_str(&p))))
+            if (!strbuf_empty(&p) && !path_has_ext(strbuf_str(&p), str_lit(".locus")))
                 strbuf_append(&p, str_lit(".locus"));
             if (!strbuf_empty(&p) && chrome_file_save_path(strbuf_str(&p)))
                 chrome_file_run_pending();
@@ -530,14 +521,14 @@ static void chrome_file_ops_close(void)
 
 struct rect chrome_file_modal_rect(void)
 {
-    if (chrome_file.open_dlg && ui_file_dialog_is_open(chrome_file.open_dlg))
-        return ui_file_dialog_rect(chrome_file.open_dlg);
     if (chrome_file.save_dlg && ui_file_dialog_is_open(chrome_file.save_dlg))
         return ui_file_dialog_rect(chrome_file.save_dlg);
     if (chrome_file.dirty.dlg && ui_dialog_is_open(chrome_file.dirty.dlg))
         return ui_dialog_rect(chrome_file.dirty.dlg);
     if (chrome_as.dlg && ui_dialog_is_open(chrome_as.dlg))
         return ui_dialog_rect(chrome_as.dlg);
+    if (chrome_file.open_dlg && ui_file_dialog_is_open(chrome_file.open_dlg))
+        return ui_file_dialog_rect(chrome_file.open_dlg);
     return rect_nil();
 }
 
@@ -549,8 +540,6 @@ bool chrome_file_menu_is_open(void)
 
 struct rect chrome_file_elem(struct str elem)
 {
-    if (chrome_file.open_dlg && ui_file_dialog_is_open(chrome_file.open_dlg))
-        return ui_file_dialog_elem_prefixed(chrome_file.open_dlg, elem);
     if (chrome_file.save_dlg && ui_file_dialog_is_open(chrome_file.save_dlg))
         return ui_file_dialog_elem_prefixed(chrome_file.save_dlg, elem);
 
@@ -559,8 +548,12 @@ struct rect chrome_file_elem(struct str elem)
         dlg = chrome_file.dirty.dlg;
     else if (chrome_as.dlg && ui_dialog_is_open(chrome_as.dlg))
         dlg = chrome_as.dlg;
-    if (!dlg) return rect_nil();
+    if (dlg) {
+        if (str_eq(elem, str_lit("modal"))) return ui_dialog_rect(dlg);
+        return ui_modal_elem(&dlg->modal, elem);
+    }
 
-    if (str_eq(elem, str_lit("modal"))) return ui_dialog_rect(dlg);
-    return ui_modal_elem(&dlg->modal, elem);
+    if (chrome_file.open_dlg && ui_file_dialog_is_open(chrome_file.open_dlg))
+        return ui_file_dialog_elem_prefixed(chrome_file.open_dlg, elem);
+    return rect_nil();
 }

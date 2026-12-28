@@ -140,10 +140,3 @@ struct assets_progress
         uint32_t gen;   // Monotonic counter bumped on disk thumbnail writes and cache clears
     } thumbs;
 };
-
-[[nodiscard]] asset_id assets_uri_id(struct str uri);
-
-struct str asset_kind_str(enum asset_kind);
-struct str asset_kind_label(enum asset_kind);
-enum asset_kind asset_kind_parse(struct str);
-struct str asset_link_kind_str(enum asset_link_kind);

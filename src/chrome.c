@@ -9,12 +9,14 @@
 #include <stdarg.h>
 #include <unistd.h>
 
+#include "chrome/style.h"
+#include "chrome/style.c"
 #include "chrome/cmd_db.c"
 #include "chrome/chrome.c"
 #include "chrome/debug_dump.c"
-#include "chrome/session_cfg.c"
 #include "chrome/autosave.c"
 #include "chrome/file_ops.c"
+#include "chrome/session_cfg.c"
 #include "chrome/workspace.c"
 #include "chrome/cmd_cfg.c"
 #include "chrome/shortcuts.c"

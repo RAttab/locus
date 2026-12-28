@@ -205,6 +205,7 @@ static void t_dd_import_entities_and_layers(void)
         "        \"lights\": [\n"
         "          {\n"
         "            \"position\": \"Vector2( 512, 512 )\",\n"
+        "            \"rotation\": 0.75,\n"
         "            \"range\": 6.5,\n"
         "            \"intensity\": 1.75,\n"
         "            \"color\": \"ffffaa55\",\n"
@@ -257,11 +258,14 @@ static void t_dd_import_entities_and_layers(void)
     expect_str_eq(strbuf_cstr(&lvl0->name), "Ground Floor");
     expect_str_eq(strbuf_cstr(&lvl1->name), "Upper Loft");
 
-    // Ambient light normalization: 0x80, 0x40, 0x20 -> max=0x80 (~0.502), RGB=(255, 128, 64).
+    // Ambient light sRGB->linear normalization: 0x80, 0x40, 0x20.
     expect(lvl0->lighting.ambient.out.enabled);
-    expect_near(lvl0->lighting.ambient.out.intensity, 128.0 / 255.0, 0.01);
+    float amb_lin_r = srgb_u8_to_linear(0x80);
+    float amb_lin_g = srgb_u8_to_linear(0x40);
+    expect_near(lvl0->lighting.ambient.out.intensity, amb_lin_r, 1e-4);
     expect_eq(lvl0->lighting.ambient.out.color.r, 255U);
-    expect_near((double) lvl0->lighting.ambient.out.color.g, 128.0, 1.5);
+    expect_eq(lvl0->lighting.ambient.out.color.g, linear_to_srgb_u8(amb_lin_g / amb_lin_r));
+    expect_near(lvl0->lighting.ao.strength, 0.25, 1e-4);
 
     // Distinct used layers preserved in Z-order: Below Ground (-400), User Layer 1 (100),
     // User Layer 2 (200), Walls (500), Above Walls (700), Labels (1000).
@@ -269,11 +273,11 @@ static void t_dd_import_entities_and_layers(void)
     expect_str_eq(strbuf_cstr(&lvl0->layers.v[0].name), "Below Ground");
     expect_near(lvl0->layers.v[0].shadow_h, 0.0, 1e-6);
     expect_str_eq(strbuf_cstr(&lvl0->layers.v[1].name), "User Layer 1");
-    expect_near(lvl0->layers.v[1].shadow_h, 1.0, 1e-6);
+    expect_near(lvl0->layers.v[1].shadow_h, 0.0, 1e-6);
     expect_str_eq(strbuf_cstr(&lvl0->layers.v[2].name), "User Layer 2");
     expect_near(lvl0->layers.v[2].shadow_h, 1.0, 1e-6);
     expect_str_eq(strbuf_cstr(&lvl0->layers.v[3].name), "Walls");
-    expect_near(lvl0->layers.v[3].shadow_h, 3.0, 1e-6);
+    expect(isinf(lvl0->layers.v[3].shadow_h));
     expect_str_eq(strbuf_cstr(&lvl0->layers.v[4].name), "Above Walls");
     expect_near(lvl0->layers.v[4].shadow_h, 4.0, 1e-6);
     expect_str_eq(strbuf_cstr(&lvl0->layers.v[5].name), "Labels");
@@ -342,11 +346,14 @@ static void t_dd_import_entities_and_layers(void)
     expect_str_eq(strbuf_cstr(&lvl0->objects.v[1].asset.uri), "dd:p2/textures/objects/crate.png");
     expect(lvl0->objects.v[1].flip.x);
 
-    // Light + shadows:false warning
+    // Light + shadows:false warning (stock fragments.png skipped; calibrated intensity & rotation).
     require(expect_eq(lvl0->lights.len, 1U));
     expect_near(lvl0->lights.v[0].radius.outer, 6.5, 1e-5);
-    expect_near(lvl0->lights.v[0].intensity, 1.75, 1e-5);
-    expect_str_eq(strbuf_cstr(&lvl0->lights.v[0].cookie.uri), "res://textures/lights/fragments.png");
+    expect_near(lvl0->lights.v[0].radius.core, 6.5 * 0.25, 1e-5);
+    expect_near(lvl0->lights.v[0].z, 2.5, 1e-5);
+    expect_near(lvl0->lights.v[0].angle, 0.75, 1e-5);
+    expect_near(lvl0->lights.v[0].intensity, 1.75 * 1.6, 1e-4);
+    expect(strbuf_empty(&lvl0->lights.v[0].cookie.uri));
     expect_eq(rep.warns.len, 1U);
     expect_eq(rep.warns.v[0].kind, io_warn_unsupported_feature);
 
@@ -391,7 +398,7 @@ static void t_dd_import_hex_and_unsupported(void)
     require_not_null(m);
     expect(map_validate(m));
     expect_eq(m->grid.kind, map_grid_hex_pointy);
-    expect_eq(m->grid.line, map_grid_line_dots);
+    expect_eq(m->grid.line, map_grid_line_dashed);
     expect_eq(io_report_warn_count(&rep), 6U);
     for (size_t i = 0; i < rep.warns.len; ++i)
         expect_eq(rep.warns.v[i].kind, io_warn_unsupported_feature);
@@ -413,7 +420,7 @@ static void t_dd_export_and_roundtrip(void)
     g.w = 20;
     g.h = 16;
     g.kind = map_grid_hex_pointy;
-    g.line = map_grid_line_dots;
+    g.line = map_grid_line_dashed;
     g.color = make_rgba(0x10, 0x20, 0x30, 0x99);
 
     struct map *m = map_alloc((struct map_opts) {
@@ -550,6 +557,7 @@ static void t_dd_export_and_roundtrip(void)
     expect_eq(rl->paths.len, 1U);
     expect_ge(rl->objects.len, 1U);
     expect_eq(rl->lights.len, 1U);
+    expect_near(rl->lights.v[0].intensity, m->levels.v[0].lights.v[0].intensity, 1e-3);
     expect_eq(rl->texts.len, 1U);
 
     map_free(rt);
@@ -742,6 +750,223 @@ static void t_io_dd_fuzz(void)
 }
 
 
+static bool dd_test_any_area_contains(const struct map_level *lvl, struct pt p)
+{
+    for (size_t i = 0; i < lvl->areas.len; ++i) {
+        locus_cleanup(map_area_geom_free) struct map_area_geom g = {0};
+        if (!map_area_eval_geom(&lvl->areas.v[i], 0.0, &g)) continue;
+        if (poly_contains(&g.poly, p)) return true;
+    }
+    return false;
+}
+
+static double dd_test_total_area(const struct map_level *lvl)
+{
+    double sum = 0.0;
+    for (size_t i = 0; i < lvl->areas.len; ++i) {
+        locus_cleanup(map_area_geom_free) struct map_area_geom g = {0};
+        if (map_area_eval_geom(&lvl->areas.v[i], 0.0, &g))
+            sum += poly_area(&g.poly);
+    }
+    return sum;
+}
+
+static void t_dd_export_area_holes(void)
+{
+    // 1. Donut area (outer 10x10 minus 4x4 hole = 84) with border off -> split into >= 2 hole-free DD patterns, 0 warnings.
+    struct map *m = map_alloc((struct map_opts) { .name = str_lit("Holes") });
+    const struct map_level *lvl = map_active_level_c(m);
+    map_id floor_lid = lvl->layers.v[0].id;
+
+    locus_cleanup(map_area_free) struct map_area donut = map_area_default();
+    locus_cleanup(map_curve_free) struct map_curve c = {0};
+    expect(map_area_shape_rect(make_pt(0.0, 0.0), make_pt(10.0, 10.0), &c));
+    require(expect_ne(map_area_add_ring(&donut, &c), map_area_ring_nil));
+    expect(map_area_shape_rect(make_pt(3.0, 3.0), make_pt(7.0, 7.0), &c));
+    require(expect_ne(map_area_add_ring(&donut, &c), map_area_ring_nil));
+    map_id aid = map_add_area(m, lvl->id, &donut);
+    require(expect_ne(aid, map_id_nil));
+
+    locus_cleanup(map_area_op_free) struct map_area_op op = map_area_op_default(map_area_op_floor);
+    map_asset_ref_set(&op.floor.asset, str_lit("dd:default/textures/patterns/stone.png"), 256, 256);
+    op.floor.border.enabled = false;
+    require(expect_ne(map_add_area_op(m, aid, floor_lid, &op), map_id_nil));
+
+    locus_cleanup(strbuf_free) struct strbuf json = {0};
+    locus_cleanup(io_report_free) struct io_report rep = {0};
+    expect(io_dd_export_mem(m, nullptr, &json, &rep));
+    expect_eq(rep.warns.len, 0U);
+
+    struct map *rt = nullptr;
+    expect(io_dd_import_mem(str_lit("holes.dungeondraft_map"), strbuf_str(&json), nullptr, &rt, nullptr));
+    const struct map_level *rlvl = map_active_level_c(rt);
+    require_not_null(rlvl);
+    expect_ge(rlvl->areas.len, 2U);
+    expect_near(dd_test_total_area(rlvl), 84.0, 1e-2);
+    expect(!dd_test_any_area_contains(rlvl, make_pt(5.0, 5.0)));
+    expect(dd_test_any_area_contains(rlvl, make_pt(1.5, 5.0)));
+    expect(dd_test_any_area_contains(rlvl, make_pt(8.5, 5.0)));
+    expect(dd_test_any_area_contains(rlvl, make_pt(5.0, 1.5)));
+    expect(dd_test_any_area_contains(rlvl, make_pt(5.0, 8.5)));
+    map_free(rt);
+    map_free(m);
+
+    // 2. Multi-hole + island-in-hole (12x12 - 4x8 - 2x8 + 2x4 = 104) with border enabled -> splits + outline warning.
+    m = map_alloc((struct map_opts) { .name = str_lit("MultiHole") });
+    lvl = map_active_level_c(m);
+    floor_lid = lvl->layers.v[0].id;
+
+    locus_cleanup(map_area_free) struct map_area mh = map_area_default();
+    expect(map_area_shape_rect(make_pt(0.0, 0.0), make_pt(12.0, 12.0), &c));
+    require(expect_ne(map_area_add_ring(&mh, &c), map_area_ring_nil));
+    expect(map_area_shape_rect(make_pt(2.0, 2.0), make_pt(6.0, 10.0), &c));
+    require(expect_ne(map_area_add_ring(&mh, &c), map_area_ring_nil));
+    expect(map_area_shape_rect(make_pt(8.0, 2.0), make_pt(10.0, 10.0), &c));
+    require(expect_ne(map_area_add_ring(&mh, &c), map_area_ring_nil));
+    expect(map_area_shape_rect(make_pt(3.0, 4.0), make_pt(5.0, 8.0), &c));
+    require(expect_ne(map_area_add_ring(&mh, &c), map_area_ring_nil));
+    aid = map_add_area(m, lvl->id, &mh);
+    require(expect_ne(aid, map_id_nil));
+
+    op.floor.border.enabled = true;
+    require(expect_ne(map_add_area_op(m, aid, floor_lid, &op), map_id_nil));
+
+    io_report_free(&rep);
+    expect(io_dd_export_mem(m, nullptr, &json, &rep));
+    expect_gt(rep.warns.len, 0U);
+
+    rt = nullptr;
+    expect(io_dd_import_mem(str_lit("mhole.dungeondraft_map"), strbuf_str(&json), nullptr, &rt, nullptr));
+    rlvl = map_active_level_c(rt);
+    require_not_null(rlvl);
+    expect_ge(rlvl->areas.len, 3U);
+    expect_near(dd_test_total_area(rlvl), 104.0, 1e-2);
+    expect(!dd_test_any_area_contains(rlvl, make_pt(2.5, 5.0)));
+    expect(!dd_test_any_area_contains(rlvl, make_pt(9.0, 5.0)));
+    expect(dd_test_any_area_contains(rlvl, make_pt(4.0, 6.0)));
+    expect(dd_test_any_area_contains(rlvl, make_pt(1.0, 6.0)));
+    map_free(rt);
+    map_free(m);
+}
+
+static void t_dd_review_regressions(void)
+{
+    // 1. Layer 900 imports with shadow_h == 0.0 and round-trips to 900; extreme light rotation
+    //    stays finite; ASCII control chars in DD asset URI are rejected before saving .locus.
+    static constexpr char j1[] =
+        "{"
+        "  \"header\": {\"version\": 3},"
+        "  \"world\": {"
+        "    \"format\": 3, \"width\": 10, \"height\": 10,"
+        "    \"levels\": {"
+        "      \"0\": {"
+        "        \"label\": \"L0\","
+        "        \"layers\": {\"900\": \"Above Roofs\"},"
+        "        \"objects\": ["
+        "          {\"position\": \"Vector2(512, 512)\", \"layer\": 900, \"texture\": \"res://textures/objects/a\\nb.png\"}"
+        "        ],"
+        "        \"lights\": ["
+        "          {\"position\": \"Vector2(512, 512)\", \"range\": 4.0, \"intensity\": 1.0, \"rotation\": 1e300, \"color\": \"ffffffff\"}"
+        "        ]"
+        "      }"
+        "    }"
+        "  }"
+        "}";
+
+    struct map *m = nullptr;
+    locus_cleanup(io_report_free) struct io_report rep = {0};
+    require(io_dd_import_mem(
+            str_lit("rev.dungeondraft_map"), make_str(j1, sizeof(j1) - 1), nullptr, &m, &rep));
+    const struct map_level *lvl = map_active_level_c(m);
+    require_not_null(lvl);
+
+    const struct map_layer *l900 = nullptr;
+    for (size_t i = 0; i < lvl->layers.len; ++i) {
+        if (str_eq(strbuf_str(&lvl->layers.v[i].name), str_lit("Above Roofs"))) {
+            l900 = &lvl->layers.v[i];
+            break;
+        }
+    }
+    require_not_null(l900);
+    expect_near(l900->shadow_h, 0.0, 1e-9);
+    require(expect_eq(lvl->objects.len, 1U));
+    expect_eq(lvl->objects.v[0].asset.uri.len, 0U);
+    require(expect_eq(lvl->lights.len, 1U));
+    expect(isfinite(lvl->lights.v[0].angle));
+
+    locus_cleanup(strbuf_free) struct strbuf saved_locus = {0};
+    expect(io_locus_save_mem(m, (struct io_locus_save_opts) {0}, &saved_locus, nullptr));
+    struct io_locus_load_out rt_out = {0};
+    expect(io_locus_load_mem(str_lit("rev.locus"), strbuf_str(&saved_locus), &rt_out, nullptr));
+    map_free(rt_out.map);
+
+    locus_cleanup(strbuf_free) struct strbuf exp_dd = {0};
+    expect(io_dd_export_mem(m, nullptr, &exp_dd, nullptr));
+    expect_not_null(strstr(strbuf_cstr(&exp_dd), "\"900\""));
+    map_free(m);
+
+    // 2. > 64 active DD layers fall back to nearest layer with warning instead of dropping entities.
+    locus_cleanup(strbuf_free) struct strbuf j2 = {0};
+    strbuf_append_cstr(&j2,
+            "{\"header\":{\"version\":3},\"world\":{\"format\":3,\"width\":8,\"height\":8,"
+            "\"levels\":{\"0\":{\"label\":\"Many\",\"layers\":{");
+    for (int z = 0; z < 66; ++z) {
+        if (z > 0) strbuf_push(&j2, ',');
+        strbuf_fmt(&j2, "\"%d\":\"L%d\"", z * 10, z);
+    }
+    strbuf_append_cstr(&j2, "},\"objects\":[");
+    for (int z = 0; z < 66; ++z) {
+        if (z > 0) strbuf_push(&j2, ',');
+        strbuf_fmt(&j2,
+                "{\"position\":\"Vector2(256, 256)\",\"layer\":%d,"
+                "\"texture\":\"res://textures/objects/crate.png\"}", z * 10);
+    }
+    strbuf_append_cstr(&j2, "]}}}}");
+
+    io_report_free(&rep);
+    m = nullptr;
+    require(io_dd_import_mem(str_lit("many.dungeondraft_map"), strbuf_str(&j2), nullptr, &m, &rep));
+    lvl = map_active_level_c(m);
+    require_not_null(lvl);
+    expect_eq(lvl->layers.len, map_max_layers);
+    expect_eq(lvl->objects.len, 66U);
+    expect_gt(rep.warns.len, 0U);
+    map_free(m);
+
+    // 3. Path with extreme coordinates (-1e308, 0) and (+1e308, 0) re-exports cleanly
+    //    by falling back to origin (0, 0) instead of failing on pt_sub overflow.
+    static constexpr char j_ext_path[] =
+        "{\"header\":{\"version\":3},\"world\":{\"format\":3,\"width\":10,\"height\":10,"
+        "\"levels\":{\"0\":{\"label\":\"L0\",\"paths\":[{"
+        "\"position\":\"Vector2( 0, 0 )\",\"rotation\":0,\"scale\":\"Vector2( 1, 1 )\","
+        "\"edit_points\":\"PoolVector2Array( -1e308, 0, 1e308, 0 )\","
+        "\"smoothness\":0,\"width\":128,\"layer\":100}]}}}}";
+    io_report_free(&rep);
+    m = nullptr;
+    require(io_dd_import_mem(
+            str_lit("ext_path.dungeondraft_map"),
+            make_str(j_ext_path, sizeof(j_ext_path) - 1), nullptr, &m, &rep));
+    require(expect_eq(m->levels.v[0].paths.len, 1U));
+    locus_cleanup(strbuf_free) struct strbuf ext_exp = {0};
+    expect(io_dd_export_mem(m, nullptr, &ext_exp, &rep));
+    expect(strbuf_empty(&rep.err));
+
+    locus_cleanup(json_free) struct json_doc ext_doc = {0};
+    require(json_parse_opts(str_lit("ext_exp.json"), strbuf_str(&ext_exp),
+            (struct json_opts) { .strict = true, .quiet = false }, &ext_doc));
+    json_node_t ext_lvl0 = json_obj_get(&ext_doc,
+            json_obj_get(&ext_doc, json_obj_get(&ext_doc, json_root(&ext_doc), str_lit("world")),
+                    str_lit("levels")),
+            str_lit("0"));
+    json_node_t ext_paths = json_obj_get(&ext_doc, ext_lvl0, str_lit("paths"));
+    require(expect_eq(json_len(&ext_doc, ext_paths), 1U));
+    struct str ext_pos = {0};
+    expect(json_get_str(&ext_doc, json_arr_at(&ext_doc, ext_paths, 0), str_lit("position"), &ext_pos));
+    expect(str_eq(ext_pos, str_lit("Vector2( 0, 0 )")));
+    map_free(m);
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -750,6 +975,8 @@ static const struct test_case dd_tests[] = {
     test_case(dd_import_entities_and_layers),
     test_case(dd_import_hex_and_unsupported),
     test_case(dd_export_and_roundtrip),
+    test_case(dd_export_area_holes),
+    test_case(dd_review_regressions),
     test_case(dd_errors_and_fuzz),
     test_fuzz_case(io_dd_fuzz),
 };

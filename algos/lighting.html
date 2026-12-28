@@ -566,7 +566,7 @@
         </tr>
         <tr>
           <td><math><msub><mi>V</mi><mi>roof</mi></msub><mo>(</mo><mi>P</mi><mo>)</mo></math></td>
-          <td>Roof-plane sun visibility in <math><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>]</mo></math> (<code>eval_roof_sun_vis()</code>): projects the sun ray from <math><mo>(</mo><mi>P</mi><mo>,</mo><msub><mi>z</mi><mi>recv</mi></msub><mo>)</mo></math> onto horizontal roof plane <math><mi>z</mi><mo>=</mo><msub><mi>h</mi><mi>roof</mi></msub></math> with an 8-tap stratified IGN-rotated Vogel-disc filter over <math><msub><mi>M</mi><mi>roof</mi></msub></math>, casting smooth finite building roof shadows and blocking sunbeams from passing through a roofed room out a shadowed window.</td>
+          <td>Roof-plane sun visibility in <math><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>]</mo></math> (<code>eval_roof_sun_vis()</code>): projects the sun ray from <math><mo>(</mo><mi>P</mi><mo>,</mo><msub><mi>z</mi><mi>recv</mi></msub><mo>)</mo></math> onto horizontal roof plane <math><mi>z</mi><mo>=</mo><msub><mi>h</mi><mi>roof</mi></msub></math> with a 32-tap stratified IGN-rotated Vogel-disc filter over <math><msub><mi>M</mi><mi>roof</mi></msub></math>, casting smooth finite building roof shadows and blocking sunbeams from passing through a roofed room out a shadowed window.</td>
         </tr>
         <tr>
           <td><math><mi>AO</mi><mo>(</mo><mi>P</mi><mo>)</mo></math></td>
@@ -1575,7 +1575,7 @@
         </tr>
         <tr>
           <td><code>col_tint[32]</code></td>
-          <td>Lazily initialized 32-column RGB glass transmittance buffer (<code>vec3[32]</code>, initialized to <code>vec3(1.0)</code>) multiplied per covered column by tinted/translucent walls via <code>mix(1, T_glass, s_z * alpha_w)</code> so adjacent opaque walls never dilute chroma with white; combined per-column as <math><mfrac><mn>1</mn><mn>32</mn></mfrac><mo>&#x2211;</mo><mo>(</mo><mn>1</mn><mo>&#x2212;</mo><msub><mi>col_occ</mi><mi>k</mi></msub><mo>)</mo><mo>&#x22C5;</mo><msub><mi>col_tint</mi><mi>k</mi></msub></math>.</td>
+          <td>Lazily initialized 32-column RGB glass transmittance buffer (<code>vec3[32]</code>, initialized to <code>vec3(1.0)</code>) multiplied per covered column by tinted/translucent walls via <code>mix(1, T_glass, s_z * alpha_w)</code> so adjacent opaque walls never dilute chroma with white; each column <math><msub><mi>u</mi><mi>k</mi></msub><mo>&#x2208;</mo><mo>[</mo><mo>&#x2212;</mo><mn>1</mn><mo>,</mo><mo>+</mo><mn>1</mn><mo>]</mo></math> is weighted by its circular emitter-disc chord height <math><msub><mi>w</mi><mi>k</mi></msub><mo>=</mo><msqrt><mn>1</mn><mo>&#x2212;</mo><msubsup><mi>u</mi><mi>k</mi><mn>2</mn></msubsup></msqrt></math> (with vertical height clipped against the exact chord <math><mo>&#x00B1;</mo><mi>&#x0394;</mi><msub><mi>z</mi><mi>pen</mi></msub><mo>&#x22C5;</mo><msub><mi>w</mi><mi>k</mi></msub></math>) and normalized as <math><mfrac><mrow><mo>&#x2211;</mo><msub><mi>w</mi><mi>k</mi></msub><mo>(</mo><mn>1</mn><mo>&#x2212;</mo><msub><mi>col_occ</mi><mi>k</mi></msub><mo>)</mo><mo>&#x22C5;</mo><msub><mi>col_tint</mi><mi>k</mi></msub></mrow><mrow><mo>&#x2211;</mo><msub><mi>w</mi><mi>k</mi></msub></mrow></mfrac></math>.</td>
         </tr>
         <tr>
           <td><math><mi>clamp</mi><mo>(</mo><mi>x</mi><mo>,</mo><mi>a</mi><mo>,</mo><mi>b</mi><mo>)</mo></math></td>
@@ -1807,7 +1807,7 @@
       <code>eval_sun_pass()</code> treats the roof as a true 3D horizontal plane at
       <code>z = u_roof_h</code>: <code>eval_roof_sun_vis()</code> projects the sun ray up to
       <code>z = u_roof_h</code> at distance <code>s<sub>roof</sub> = (u_roof_h &#x2212; z<sub>recv</sub>) / tan(&#x03B8;)</code>
-      and samples <code>M<sub>roof</sub></code> with an 8-tap stratified IGN-rotated Vogel-disc filter
+      and samples <code>M<sub>roof</sub></code> with a 32-tap stratified IGN-rotated Vogel-disc filter
       (radius <code>s<sub>roof</sub> &#x00D7; tan(&#x03B2;<sub>sun</sub>)</code>, uniform area weighting
       with no unjittered center spike), letting
       low-angle sunbeams stream indoors through sunny-side windows/open doors up to
@@ -2169,16 +2169,18 @@
       </li>
       <li>
         Otherwise, a tall prop <em>might</em> lurk inside the block: descend to finer level
-        <math><mi>m</mi><mo>&#x2212;</mo><mn>1</mn></math> without skipping past it. Only at
-        <math><mi>m</mi><mo>=</mo><mn>0</mn></math> do we evaluate exact <math><mi>occ</mi><mo>(</mo><mi>s</mi><mo>)</mo></math>
-        and advance by <math><mi>&#x0394;</mi><mi>s</mi></math>.
+        <math><mi>m</mi><mo>&#x2212;</mo><mn>1</mn></math> without skipping past it. At
+        <math><mi>m</mi><mo>=</mo><mn>0</mn></math> we evaluate exact <math><mi>occ</mi><mo>(</mo><mi>s</mi><mo>)</mo></math>
+        and advance via exact <strong>Amanatides&#x2013;Woo DDA cell exit</strong>
+        (<code>box_exit_dist() + 0.005 &#x00D7; &#x0394;s</code>) so narrow diagonal corners and
+        grazing object top caps are never stepped over.
       </li>
       <li>
-        <strong>Band-free soft edges via per-pixel jitter:</strong> Starting each pixel at
-        <math><msub><mi>s</mi><mn>0</mn></msub><mo>=</mo><msub><mi>s</mi><mi>min</mi></msub><mo>+</mo><mi>j</mi><mo>&#x22C5;</mo><mi>&#x0394;</mi><mi>s</mi></math>
-        (where <math><mi>j</mi><mo>&#x2208;</mo><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo></math>
-        is deterministic screen-space interleaved gradient noise using <code>fract(x) = x &#x2212; floor(x)</code>)
-        breaks up concentric step rings with zero extra noise textures.
+        <strong>Exact receiver-texel exit &amp; coarse-leap precision:</strong> Each ray starts
+        immediately after leaving the receiver's own mip-0 texel
+        (<code>box_exit_dist(cell0) + 0.005 &#x00D7; &#x0394;s</code>, never jumping over adjacent
+        blocker texels with a 1&#x2013;2 texel jitter) and uses a tight
+        <code>+ 0.005 &#x00D7; &#x0394;s</code> nudge on coarse mip leaps (<a href="#sec7-deep-oracle" style="color: var(--accent);">Section 7.7</a>).
       </li>
     </ol>
 
@@ -2550,20 +2552,24 @@
       </svg>
     </div>
 
-    <h3 id="sec4-soft-objs">4.5 5-Ray Horizontal Object Penumbras (<code>soft_obj_shadows</code>)</h3>
+    <h3 id="sec4-soft-objs">4.5 Adaptive 5&#x2013;15 Ray Horizontal Object Penumbras &amp; Joint Correlation (<code>soft_obj_shadows</code>)</h3>
     <p>
       A single raymarch along <math><mover><mi>d</mi><mo>^</mo></mover></math> widens the penumbra
       <em>vertically</em> at a prop's shadow tip via <math><mi>&#x0394;</mi><msub><mi>z</mi><mi>pen</mi></msub></math>,
       but leaves the <em>left and right flanks</em> of an object's shadow crisp. When
       <code>soft_obj_shadows</code> (<code>flag_soft_objs</code>, enabled by default across all
       built-in lighting presets) is active and the emitter has angular width
-      <code>horiz_slope &gt; 1e-4</code>, <code>eval_obj_visibility()</code> averages 5 stratified,
-      IGN-jittered horizontal rays fanned across the emitter width:
+      <code>horiz_slope &gt; 1e-4</code>, <code>eval_obj_visibility_rays()</code> traces
+      <code>5 &#x00D7; sub</code> (<code>5..15</code>, with
+      <code>sub = clamp(ceil(horiz_slope / 0.25), 1, 3)</code> to suppress wide-softness IGN grain)
+      stratified, IGN-jittered horizontal rays fanned across the emitter width and returns both the
+      scalar average and <strong>5 horizontal bucket averages</strong> (<code>struct obj_vis_res</code>)
+      for exact correlated wall/roof&#x2013;object evaluation:
     </p>
     <div class="eq">
       <math display="block">
         <mrow>
-          <msub><mi>u</mi><mi>k</mi></msub><mo>=</mo><mo>&#x2212;</mo><mn>1</mn><mo>+</mo><mn>2</mn><mo>&#x22C5;</mo><mfrac><mrow><mi>k</mi><mo>+</mo><msub><mi>j</mi><mn>2</mn></msub></mrow><mn>5</mn></mfrac>
+          <msub><mi>u</mi><mi>k</mi></msub><mo>=</mo><mo>&#x2212;</mo><mn>1</mn><mo>+</mo><mn>2</mn><mo>&#x22C5;</mo><mfrac><mrow><mi>k</mi><mo>+</mo><msub><mi>j</mi><mn>2</mn></msub></mrow><mrow><mn>5</mn><mo>&#x22C5;</mo><mi>sub</mi></mrow></mfrac>
           <mspace width="1.1em"/>
           <mi>lat</mi><mo>=</mo><msub><mi>u</mi><mi>k</mi></msub><mo>&#x22C5;</mo><msub><mi>m</mi><mi>horiz</mi></msub>
           <mspace width="1.1em"/>
@@ -2571,17 +2577,21 @@
         </mrow>
       </math>
       <div class="eq-note">
-        Here <math><msub><mi>j</mi><mn>2</mn></msub><mo>=</mo><mi>ign</mi><mo>(</mo><mi>px</mi><mo>+</mo><mo>(</mo><mn>17</mn><mo>,</mo><mn>31</mn><mo>)</mo><mo>)</mo></math>
-        is decorrelated from the step-start jitter. For local lights, each angled ray rescales its
+        Here <math><msub><mi>j</mi><mn>2</mn></msub><mo>=</mo><mi>ign</mi><mo>(</mo><mi>px</mi><mo>+</mo><mo>(</mo><mn>17</mn><mo>,</mo><mn>31</mn><mo>)</mo><mo>)</mo></math>.
+        For local lights, each angled ray rescales its
         march limit <math><msub><mi>s</mi><mi>lim,k</mi></msub><mo>=</mo><mi>d</mi><mo>&#x22C5;</mo><msqrt><mn>1</mn><mo>+</mo><msup><mi>lat</mi><mn>2</mn></msup></msqrt></math>
         and vertical slope <math><msub><mi>slope</mi><mi>k</mi></msub><mo>=</mo><mi>slope</mi><mo>/</mo><msqrt><mn>1</mn><mo>+</mo><msup><mi>lat</mi><mn>2</mn></msup></msqrt></math>
-        so all 5 rays land on the exact transverse emitter bar at height <math><msub><mi>l</mi><mi>z</mi></msub></math>.
+        so all rays land on the exact transverse emitter bar at height <math><msub><mi>l</mi><mi>z</mi></msub></math>.
         Crucially, local lights clamp
         <math><msub><mi>m</mi><mi>horiz</mi></msub><mo>=</mo><mi>min</mi><mo>(</mo><msub><mi>r</mi><mi>s</mi></msub><mo>/</mo><mi>d</mi><mo>,</mo><mn>0.70</mn><mo>)</mo></math>
         so huge emitters (<math><msub><mi>r</mi><mi>s</mi></msub><mo>&gt;</mo><mi>d</mi></math>) never
         spray rays sideways past the light into unrelated props
         (<a href="#sec7-pinwheel" style="color: var(--accent);">Section 7.2</a>), whereas the
         global sun uses its exact angular tangent <math><msub><mi>m</mi><mi>horiz</mi></msub><mo>=</mo><mi>tan</mi><mo>(</mo><msub><mi>&#x03B2;</mi><mi>sun</mi></msub><mo>)</mo></math>.
+        On pixels where a partial object penumbra overlaps a partial wall or roof penumbra,
+        <code>eval_sun_pass()</code> and <code>eval_local_pass()</code> re-evaluate correlated
+        transmittance using the 5 horizontal buckets instead of multiplying independent scalars
+        (<a href="#sec7-deep-oracle" style="color: var(--accent);">Section 7.7</a>).
       </div>
     </div>
   </section>
@@ -3662,7 +3672,7 @@ render_light_composite(layer_map, rl, scene_albedo, view_rect, (struct render_li
       <code>eval_roof_sun_vis()</code> to Pass 3b. Intersecting the sun ray with the flat roof plane
       <code>z = u_roof_h</code> at distance
       <math><msub><mi>s</mi><mi>roof</mi></msub><mo>=</mo><mfrac><mrow><msub><mi>h</mi><mi>roof</mi></msub><mo>&#x2212;</mo><msub><mi>z</mi><mi>recv</mi></msub></mrow><mrow><mi>tan</mi><mo>(</mo><mi>&#x03B8;</mi><mo>)</mo></mrow></mfrac></math>
-      and averaging an 8-tap stratified IGN-rotated Vogel disc over radius
+      and averaging a 32-tap stratified IGN-rotated Vogel disc over radius
       <code>s<sub>roof</sub> &#x00D7; tan(&#x03B2;<sub>sun</sub>)</code> (uniform area weighting,
       eliminating the unjittered 20% center-tap step ghost at roof corners) blocks all
       rays passing through the roof plane while keeping finite, soft-edged outdoor roof shadows and
@@ -3675,10 +3685,12 @@ render_light_composite(layer_map, rl, scene_albedo, view_rect, (struct render_li
       outdoor pixels peering through a window at the far interior wall;
       (2) <code>eval_roof_transit_ray()</code> evaluates under-roof transit per unblocked ray column
       inside <code>eval_walls_*()</code> (checking only the vertical slice above opaque wall height
-      <code>col_occ[k]</code> and below <code>u_roof_h</code>, with IGN-jittered 2-texel steps and a
-      smooth fade approaching <code>s<sub>roof</sub></code>) so low-angle sun rays cannot shoot
-      through aligned corner windows onto dark outdoor grass when <code>Indoor = 0</code> without
-      carving hard cliffs or stair-steps across solid building corner penumbras.
+      <code>col_occ[k]</code> and below <code>u_roof_h</code>, using binary nearest-texel
+      <code>sample_roof_hard()</code> with IGN-jittered half-texel <code>0.5 &#x00D7; r<sub>tex,min</sub></code>
+      steps up to <code>128</code> steps, an 8-tap Vogel disc in hard-wall mode, and a smooth fade
+      approaching <code>s<sub>roof</sub></code>) so low-angle sun rays cannot shoot through aligned
+      corner windows or leak across bilinear roof edges onto dark outdoor grass when
+      <code>Indoor = 0</code> without carving hard cliffs or stair-steps across solid building corner penumbras.
     </p>
 
     <div class="diagram" id="fig-bug-roof-sun">
@@ -3689,7 +3701,7 @@ render_light_composite(layer_map, rl, scene_albedo, view_rect, (struct render_li
         <rect x="494" y="14" width="472" height="204" rx="8" fill="#131924" stroke="#263042"/>
 
         <text x="28" y="36" fill="#ef4444" font-size="13" font-weight="700">&#x2717; Before: Mask-Only Roof Lets Sun Dive Out Leeward Window</text>
-        <text x="508" y="36" fill="#34d399" font-size="13" font-weight="700">&#x2713; After: 5-Tap Roof-Plane Hit at z = h<tspan dy="2" font-size="9">roof</tspan><tspan dy="-2"> (V</tspan><tspan dy="2" font-size="9">roof</tspan><tspan dy="-2">)</tspan></text>
+        <text x="508" y="36" fill="#34d399" font-size="13" font-weight="700">&#x2713; After: 32-Tap Roof-Plane Hit at z = h<tspan dy="2" font-size="9">roof</tspan><tspan dy="-2"> (V</tspan><tspan dy="2" font-size="9">roof</tspan><tspan dy="-2">)</tspan></text>
 
         <!-- LEFT: Elevation cross-section -->
         <line x1="34" y1="186" x2="460" y2="186" stroke="#475569" stroke-width="1.4"/>
@@ -3843,9 +3855,59 @@ render_light_composite(layer_map, rl, scene_albedo, view_rect, (struct render_li
           <td>Clamp <code>src.z</code> and <code>src.source_radius</code> to <code>&#x2264; 65000</code> in <code>light_sanitize_src()</code>, guard vertical occlusion with <code>smooth_occ()</code> (explicit step when <code>e1 &#x2264; e0</code>), and sanitize <code>NaN</code>/<code>&#x00B1;Inf</code> explicitly via <code>isnan</code>/<code>isinf</code> in <code>light_composite.frag</code>.</td>
         </tr>
         <tr>
-          <td><strong>3-layer verification &amp; <a href="raytracing.html" style="color: var(--accent);">3D CPU raytracer oracle</a></strong><br>(<code>test/engine/light_oracle.c</code>, <code>light_oracle_test.c</code>)</td>
-          <td>Single-pixel cardinal-angle unit tests missed multi-option shader interactions (oblique seams, stained-glass fringes, corner pass-through, zoom drift).</td>
-          <td>Pair a brute-force 3D CPU raytracer oracle (deterministic + PRNG differential fuzzer <code>light_oracle_fuzz</code>) with whole-image invariants (watertight rooms, shadowed-window wakes, chroma purity, monotonicity, zoom/pan invariance), a 16-row pairwise option matrix auditing raw <code>GL_RGBA16F</code> buffers, and the 10-shot <code>lighting_matrix.cfg</code> visual contact sheet.</td>
+          <td><strong>3-layer verification &amp; <a href="raytracing.html" style="color: var(--accent);">3D CPU raytracer oracle</a></strong><br>(<code>test/engine/light_oracle.c</code>, <code>light_oracle_deep_test.c</code>)</td>
+          <td>Single-pixel cardinal-angle unit tests missed multi-option shader interactions (oblique seams, stained-glass fringes, corner pass-through, zoom drift, and roof/wall/object correlation leaks).</td>
+          <td>Pair a brute-force 3D CPU raytracer oracle (Fast tier in <code>make check</code> + multi-threaded zoomed <code>256&#x00D7;256</code> Deep tier <code>make oracle-deep</code> / <code>oracle-deep-loop</code>) with whole-image invariants, a 16-row pairwise option matrix auditing raw <code>GL_RGBA16F</code> buffers, and the 10-shot <code>lighting_matrix.cfg</code> visual contact sheet.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3 id="sec7-deep-oracle">7.7 Deep-Oracle 3D Raytracer Postmortems (<code>oracle-deep-fuzz</code>)</h3>
+    <p>
+      Multi-seed differential fuzzing with the zoomed <code>256&#x00D7;256</code> multi-threaded 3D CPU
+      raytracer (<a href="raytracing.html" style="color: var(--accent);"><code>test/engine/light_oracle_deep_test.c</code></a>,
+      58,929 randomized scenes combining concave/wall-free roofs, finite walls, stained glass, hard/soft
+      toggles, and 3D heightfield props) uncovered six subtle geometric and numerical divergences in
+      <code>res/shaders/light_accum.frag</code> and <code>res/shaders/light_ao.frag</code>:
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 235px;">Deep-Oracle Failure Mode</th>
+          <th>Root Cause</th>
+          <th>Fix in <code>light_accum.frag</code> / <code>light_ao.frag</code></th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>1. Rectangular-bar vs. circular-disc wall penumbras</strong><br>(<code>eval_walls_soft</code>, <code>wall_vertical_occ</code>)</td>
+          <td>Averaging 32 columns uniformly (<code>sum / 32</code>) with full <code>&#x00B1;&#x0394;z<sub>pen</sub></code> vertical height integrated over a 1D rectangular emitter bar instead of a 2D circular disc, causing systematic penumbra-slope drift against spherical emitters and the 32-ray Vogel solar disc.</td>
+          <td>Weight each column <math><msub><mi>u</mi><mi>k</mi></msub><mo>&#x2208;</mo><mo>[</mo><mo>&#x2212;</mo><mn>1</mn><mo>,</mo><mo>+</mo><mn>1</mn><mo>]</mo></math> by its circular chord height <math><msub><mi>w</mi><mi>k</mi></msub><mo>=</mo><msqrt><mn>1</mn><mo>&#x2212;</mo><msubsup><mi>u</mi><mi>k</mi><mn>2</mn></msubsup></msqrt></math> and clip vertical wall height against the exact chord interval <math><mo>[</mo><msub><mi>z</mi><mi>ray</mi></msub><mo>&#x2212;</mo><mi>&#x0394;</mi><msub><mi>z</mi><mi>pen</mi></msub><msub><mi>w</mi><mi>k</mi></msub><mo>,</mo><msub><mi>z</mi><mi>ray</mi></msub><mo>+</mo><mi>&#x0394;</mi><msub><mi>z</mi><mi>pen</mi></msub><msub><mi>w</mi><mi>k</mi></msub><mo>]</mo></math> (exact circular-disc CDF).</td>
+        </tr>
+        <tr>
+          <td><strong>2. Factored Wall&#x00D7;Object &amp; Roof&#x00D7;Object inclusion-exclusion leaks</strong><br>(<code>eval_obj_visibility_rays</code>, <code>eval_sun_roof_walls_joint</code>)</td>
+          <td>Multiplying independent scalar transmittances (<code>t<sub>sun</sub> &#x00D7; v<sub>obj</sub></code>, <code>t<sub>wall</sub> &#x00D7; v<sub>obj</sub></code>) both double-darkened overlapping wall+object penumbras and leaked ghost beams under wall-free canopies where an elevated roof blocked the <em>upper</em> half of the solar disc while a grounded prop blocked the <em>lower</em> half (<code>0.5 &#x00D7; 0.5 = 0.25</code> instead of <code>0.0</code>).</td>
+          <td>Return 5 horizontal bucket averages in <code>struct obj_vis_res { v[5], avg, j, partial }</code>. On partial overlap pixels: (a) <code>eval_walls_soft()</code> combines grounded walls and objects per column via <code>min(vis<sub>wall</sub>, obj<sub>v</sub>)</code> (preserving local style-band scaling via <code>t<sub>joint</sub> / t<sub>wall</sub></code>); (b) <code>roof_obj_overlap</code> routes into <code>eval_sun_roof_walls_joint()</code>, rejecting each Vogel disc tap <code>(u, v)</code> whenever <code>smoothstep(-1, 1, v) &lt; (1 &#x2212; ov)</code> so upper roofs and lower objects partition the solar disc cleanly.</td>
+        </tr>
+        <tr>
+          <td><strong>3. Bilinear roof-edge leaks, coarse transit &amp; hard-wall seams</strong><br>(<code>sample_roof_hard</code>, <code>eval_roof_transit_ray</code>, <code>eval_walls_hard</code>)</td>
+          <td><code>GL_LINEAR</code> <code>sample_roof()</code> blurred solid roof edges and 90&#x00B0; corners into 1&#x2013;2 texel translucent leaks; <code>2 &#x00D7; r<sub>tex,max</sub></code> (64-step) transit skipped thin roof strips; wall-free canopies with <code>indoor_atten &gt; 0</code> bypassed joint integration; hard-wall mode traced only a single centerline transit ray; and 8-tap <code>eval_roof_sun_vis()</code> left higher IGN grain than the 32-ray joint path.</td>
+          <td>Fetch binary <code>{0, 1}</code> coverage via nearest-texel <code>sample_roof_hard()</code> (<code>texelFetch &gt; 0.5</code>), step at <code>0.5 &#x00D7; r<sub>tex,min</sub></code> up to <code>128</code> steps, route <code>roof_transit</code> into <code>eval_sun_roof_walls_joint()</code>, integrate hard-wall transit over an 8-tap Vogel disc (with split <code>wall_dir</code> vs. <code>ray_dir</code> and indoor-side <code>sample_roof()</code> sealing in <code>eval_joint_wall_tint()</code>), and match <code>eval_roof_sun_vis()</code> to <code>32</code> Vogel taps (<code>roof_sun_taps</code>).</td>
+        </tr>
+        <tr>
+          <td><strong>4. Heightfield DDA corner &amp; adjacent-texel skipping</strong><br>(<code>march_height_field</code>, <code>leap_mip_cell</code>)</td>
+          <td>Starting the raymarch at <code>s = (1 + j) &#x00D7; &#x0394;s</code>, advancing mip-0 by fixed <code>s += &#x0394;s</code>, and nudging coarse mip exits by <code>+ 0.05 &#x00D7; &#x0394;s</code> jumped completely over adjacent blocker texels, thin diagonal box corners, and grazing object top caps.</td>
+          <td>Start immediately past the receiver's own mip-0 texel via exact <code>box_exit_dist(cell0) + 0.005 &#x00D7; &#x0394;s</code> and advance every mip-0 step via exact Amanatides&#x2013;Woo DDA exit (<code>+ 0.005 &#x00D7; &#x0394;s</code>), tightening <code>leap_mip_cell()</code> nudge to <code>+ 0.005 &#x00D7; &#x0394;s</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>5. Wide-softness 5-ray object penumbra grain</strong><br>(<code>eval_obj_visibility_rays</code>)</td>
+          <td>At wide emitter angular widths (<code>horiz_slope &gt; 0.25</code>), 5 horizontal object rays produced coarse high-contrast IGN noise in dark penumbras that exceeded bilateral-denoise smoothing bounds.</td>
+          <td>Adaptively subdivide each of the 5 correlation buckets by <code>sub = clamp(ceil(horiz_slope / 0.25), 1, 3)</code> (<code>5..15</code> stratified rays total), averaging per bucket so correlation cost stays <code>O(5)</code> while grain shrinks smoothly.</td>
+        </tr>
+        <tr>
+          <td><strong>6. Extreme-coordinate <code>Inf</code>/<code>NaN</code> shader guards</strong><br>(<code>light_ao.frag</code>, <code>quad_prim.frag</code>)</td>
+          <td>AFL++ / deep fuzz inputs with huge coordinates overflowed <code>dot(ab, ab)</code> in <code>eval_wall_ao()</code> (<code>len2 = +Inf &#x2192; proj = NaN</code>) as well as <code>2.0 * half_len</code> in <code>eval_line()</code> and <code>mod(v_local - origin, step_px)</code> in <code>eval_grid()</code>.</td>
+          <td>Skip walls with <code>isinf(len2)</code> in <code>eval_wall_ao()</code>; divide before adding in <code>eval_line()</code> (<code>0.5 * (v_local.x / half_len + 1.0)</code>) and guard non-finite inputs in <code>eval_grid()</code>.</td>
         </tr>
       </tbody>
     </table>

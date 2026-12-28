@@ -10,7 +10,7 @@
 
 static struct dim panels_export_preview_measure(const struct ui_widget *, struct dim)
 {
-    return make_dim(panels_export_preview_w, panels_export_preview_min_h);
+    return make_dim(panels_st.export.preview.w, panels_st.export.preview.min_h);
 }
 
 static struct rect panels_export_scale_subrect(
@@ -22,11 +22,11 @@ static struct rect panels_export_scale_subrect(
 
     unit x0 = outer.x + (unit) llround(((double) sx / (double) full_w) * (double) outer.w);
     unit y0 = outer.y + (unit) llround(((double) sy / (double) full_h) * (double) outer.h);
-    unit x1 = outer.x + (unit) llround(((double) (sx + sw) / (double) full_w) * (double) outer.w);
-    unit y1 = outer.y + (unit) llround(((double) (sy + sh) / (double) full_h) * (double) outer.h);
+    unit x1 = outer.x + (unit) llround((((double) sx + (double) sw) / (double) full_w) * (double) outer.w);
+    unit y1 = outer.y + (unit) llround((((double) sy + (double) sh) / (double) full_h) * (double) outer.h);
 
-    x0 = locus_bound(x0, outer.x, outer.x + outer.w);
-    y0 = locus_bound(y0, outer.y, outer.y + outer.h);
+    x0 = locus_bound(x0, outer.x, outer.x + outer.w - 1);
+    y0 = locus_bound(y0, outer.y, outer.y + outer.h - 1);
     x1 = locus_bound(x1, x0, outer.x + outer.w);
     y1 = locus_bound(y1, y0, outer.y + outer.h);
     return make_rect(x0, y0, locus_max(x1 - x0, (unit) 1), locus_max(y1 - y0, (unit) 1));
@@ -86,7 +86,7 @@ static void panels_export_render_sheet_tile(
     // Subtle accent bleed/overlap strips extending past trim_r
     if (!rect_is_nil(art_r)) {
         render_rect(l_bg + 1, art_r, (struct render_rect_opts) {
-            .fill = rgba_alpha(ui_st.accent.fg, 96),
+            .fill = ui_st.accent.wash,
         });
     }
 
@@ -158,7 +158,7 @@ static void panels_export_preview_render(struct ui_widget *w)
         return;
     }
 
-    unit gap = (rows > 1 || cols > 1) ? ((rows > 8 || cols > 8) ? 2 : 5) : 0;
+    unit gap = (rows > 1 || cols > 1) ? ((rows > 8 || cols > 8) ? ui_gap_xs : ui_gap_sm) : 0;
     while (gap > 0 &&
            (inner.w - (unit) (cols - 1U) * gap < (unit) cols * 2 ||
             inner.h - (unit) (rows - 1U) * gap < (unit) rows * 2))
@@ -166,18 +166,22 @@ static void panels_export_preview_render(struct ui_widget *w)
         gap--;
     }
 
-    unit avail_w = locus_max(inner.w - (unit) (cols - 1U) * gap, (unit) 1);
-    unit avail_h = locus_max(inner.h - (unit) (rows - 1U) * gap, (unit) 1);
+    // Reserve 1px stroke headroom inside the clip rect so edge strokes never clip.
+    struct rect fit = ui_rect_inset(inner, make_dim(1, 1));
+    unit avail_w = locus_max(fit.w - (unit) (cols - 1U) * gap, (unit) 1);
+    unit avail_h = locus_max(fit.h - (unit) (rows - 1U) * gap, (unit) 1);
     double total_w = (double) cols * (double) spx_w;
     double total_h = (double) rows * (double) spx_h;
     double scale = fmin((double) avail_w / total_w, (double) avail_h / total_h);
 
-    unit sw = locus_max((unit) llround((double) spx_w * scale), (unit) 2);
-    unit sh = locus_max((unit) llround((double) spx_h * scale), (unit) 2);
+    unit max_sw = locus_max(avail_w / (unit) cols, (unit) 2);
+    unit max_sh = locus_max(avail_h / (unit) rows, (unit) 2);
+    unit sw = locus_bound((unit) floor((double) spx_w * scale), (unit) 2, max_sw);
+    unit sh = locus_bound((unit) floor((double) spx_h * scale), (unit) 2, max_sh);
     unit grid_w = (unit) cols * sw + (unit) (cols - 1U) * gap;
     unit grid_h = (unit) rows * sh + (unit) (rows - 1U) * gap;
-    unit ox = inner.x + (inner.w - grid_w) / 2;
-    unit oy = inner.y + (inner.h - grid_h) / 2;
+    unit ox = fit.x + locus_max((fit.w - grid_w) / 2, (unit) 0);
+    unit oy = fit.y + locus_max((fit.h - grid_h) / 2, (unit) 0);
 
     render_clip_push(inner);
     if (!ex->opts.tile.enabled) {

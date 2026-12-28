@@ -41,6 +41,36 @@ static const char *ui_file_preview_format_badge(enum image_format fmt)
     }
 }
 
+bool ui_file_preview_decode_mem(
+        const void *data, size_t len, struct image *out, struct image_info *opt_out_info)
+{
+    assert(out);
+    *out = (struct image) {0};
+    if (opt_out_info) *opt_out_info = (struct image_info) {0};
+    if (!data || !len) return false;
+
+    struct image_info info = {0};
+    if (!image_probe(data, len, &info)) return false;
+    if (info.w == 0 || info.h == 0 ||
+        (uint64_t) info.w * (uint64_t) info.h > ui_file_preview_max_area)
+        return false;
+
+    struct image img = image_decode(data, len);
+    if (image_is_nil(img)) return false;
+
+    if (img.w > ui_file_preview_max_px || img.h > ui_file_preview_max_px) {
+        struct image scaled = image_downscale(
+                &img, ui_file_preview_max_px, ui_file_preview_max_px);
+        image_free(&img);
+        if (image_is_nil(scaled)) return false;
+        img = scaled;
+    }
+
+    if (opt_out_info) *opt_out_info = info;
+    *out = img;
+    return true;
+}
+
 static bool ui_file_preview_load_builtin(
         struct str full_path, struct ui_file_preview *out)
 {
@@ -60,22 +90,9 @@ static bool ui_file_preview_load_builtin(
     if (mfile_is_nil(file)) return false;
 
     struct image_info info = {0};
-    if (!image_probe(file.ptr, file.len, &info))
+    struct image img = {0};
+    if (!ui_file_preview_decode_mem(file.ptr, file.len, &img, &info))
         return false;
-    if (info.w == 0 || info.h == 0 ||
-        (uint64_t) info.w * (uint64_t) info.h > ui_file_preview_max_area)
-        return false;
-
-    struct image img = image_decode(file.ptr, file.len);
-    if (image_is_nil(img)) return false;
-
-    if (img.w > ui_file_preview_max_px || img.h > ui_file_preview_max_px) {
-        struct image scaled = image_downscale(
-                &img, ui_file_preview_max_px, ui_file_preview_max_px);
-        image_free(&img);
-        if (image_is_nil(scaled)) return false;
-        img = scaled;
-    }
 
     locus_cleanup(strbuf_free) struct strbuf sz = {0};
     file_fmt_size(&sz, finfo.size);
@@ -183,7 +200,7 @@ static void ui_file_preview_render_badge(
     struct font_spec font = ui_st.font.caption;
     struct dim td = font_measure(font, badge);
     unit pad_x = ui_gap_md;
-    unit pad_y = 2;
+    unit pad_y = ui_st.file_dialog.badge_pad_y;
     unit pill_w = locus_min(td.w + pad_x * 2, box.w);
     unit pill_h = locus_min(td.h + pad_y * 2, box.h);
     if (pill_w <= pad_x * 2 || pill_h <= 0) return;
@@ -223,7 +240,7 @@ static void ui_file_preview_op_render(struct ui_widget *w)
     });
 
     struct rect inner = ui_rect_inset(card, ui_pad_panel);
-    unit art_sz = locus_min((unit) 196, locus_min(inner.w, inner.h));
+    unit art_sz = locus_min(s->art_max_sz, locus_min(inner.w, inner.h));
     if (art_sz >= 24) {
         struct rect art_box = make_rect(
                 inner.x + (inner.w - art_sz) / 2, inner.y, art_sz, art_sz);

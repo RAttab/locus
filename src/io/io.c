@@ -1,4 +1,4 @@
-/* types.c
+/* io.c
    Rémi Attab (remi.attab@gmail.com), 25 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -69,7 +69,7 @@ uint32_t io_report_warn_count(const struct io_report *rep)
 
 
 // -----------------------------------------------------------------------------
-// embedded assets & format detection
+// embedded assets, asset visitor, & format detection
 // -----------------------------------------------------------------------------
 
 void io_embed_asset_free(struct io_embed_asset *a)

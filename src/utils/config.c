@@ -827,6 +827,28 @@ bool config_resolve_path(struct str *path_io, struct strbuf *resolved)
     return true;
 }
 
+bool config_open_file(
+        struct config *cfg, struct str path, struct reader **out_in, bool *out_missing)
+{
+    assert(cfg && out_in && out_missing);
+    *out_in = nullptr;
+    *out_missing = false;
+
+    locus_cleanup(strbuf_free) struct strbuf resolved = {0};
+    if (!config_resolve_path(&path, &resolved)) return false;
+
+    bool exists = false;
+    if (!file_stat_regular(path, &exists)) return false;
+    if (!exists) {
+        *out_missing = true;
+        return true;
+    }
+
+    locus_cleanup(strbuf_free) struct strbuf cpath = strbuf_from(path);
+    *out_in = config_read(cfg, strbuf_cstr(&cpath));
+    return *out_in != nullptr;
+}
+
 static struct writer *writer_init_mem(
         struct config *cfg, enum config_mode mode, struct strbuf *out)
 {

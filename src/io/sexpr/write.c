@@ -1,4 +1,4 @@
-/* sexpr_write.c
+/* write.c
    Rémi Attab (remi.attab@gmail.com), 25 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -180,29 +180,35 @@ static void io_w_curve(struct writer *w, const struct map_curve *c)
     }
     writer_close(w);
 
-    writer_open_nl(w);
-    writer_sym_cstr(w, "segs");
+    bool has_non_line = false;
     for (size_t i = 0; i < c->segs.len; ++i) {
-        const struct map_curve_seg *s = &c->segs.v[i];
+        if (c->segs.v[i].kind != map_seg_line) { has_non_line = true; break; }
+    }
+    if (has_non_line) {
         writer_open_nl(w);
-        writer_sym_cstr(w, "seg");
-        writer_sym(w, io_seg_kind_str(s->kind));
-        if (s->kind == map_seg_bulge) {
-            writer_f64(w, s->bulge);
-        }
-        else if (s->kind == map_seg_quad) {
-            writer_f64(w, s->c1.x);
-            writer_f64(w, s->c1.y);
-        }
-        else if (s->kind == map_seg_cubic) {
-            writer_f64(w, s->c1.x);
-            writer_f64(w, s->c1.y);
-            writer_f64(w, s->c2.x);
-            writer_f64(w, s->c2.y);
+        writer_sym_cstr(w, "segs");
+        for (size_t i = 0; i < c->segs.len; ++i) {
+            const struct map_curve_seg *s = &c->segs.v[i];
+            writer_open_nl(w);
+            writer_sym_cstr(w, "seg");
+            writer_sym(w, io_seg_kind_str(s->kind));
+            if (s->kind == map_seg_bulge) {
+                writer_f64(w, s->bulge);
+            }
+            else if (s->kind == map_seg_quad) {
+                writer_f64(w, s->c1.x);
+                writer_f64(w, s->c1.y);
+            }
+            else if (s->kind == map_seg_cubic) {
+                writer_f64(w, s->c1.x);
+                writer_f64(w, s->c1.y);
+                writer_f64(w, s->c2.x);
+                writer_f64(w, s->c2.y);
+            }
+            writer_close(w);
         }
         writer_close(w);
     }
-    writer_close(w);
     writer_close(w);
 }
 
@@ -213,7 +219,7 @@ static void io_w_end_opts(
     writer_sym_cstr(w, key);
     writer_sym(w, io_end_style_str(e->style));
     writer_sym(w, io_taper_mode_str(e->mode));
-    writer_f64(w, e->len);
+    if (e->mode == path_taper_len) writer_f64(w, e->len);
     writer_close(w);
 }
 
@@ -224,12 +230,13 @@ static void io_w_path_style(
     writer_sym_cstr(w, "style");
     io_w_asset(w, "asset", &s->asset);
     writer_field_f64(w, "scale", s->scale);
-    writer_field_f64(w, "miter-limit", s->miter_limit);
+    if (s->join == path_join_miter)
+        writer_field_f64(w, "miter-limit", s->miter_limit);
     writer_field_bool(w, "flip", s->flip);
     writer_field_sym(w, "join", io_join_str(s->join));
     writer_field_rgba(w, "tint", s->tint);
-    io_w_end_opts(w, "start", &s->ends.start);
-    io_w_end_opts(w, "end", &s->ends.end);
+    if (s->ends.start.style != path_end_none) io_w_end_opts(w, "start", &s->ends.start);
+    if (s->ends.end.style != path_end_none) io_w_end_opts(w, "end", &s->ends.end);
     writer_close(w);
 }
 
@@ -240,23 +247,27 @@ static void io_w_wall_style(
     writer_sym_cstr(w, "style");
     io_w_asset(w, "asset", &s->asset);
     writer_field_f64(w, "scale", s->scale);
-    writer_field_f64(w, "miter-limit", s->miter_limit);
+    if (s->join == path_join_miter)
+        writer_field_f64(w, "miter-limit", s->miter_limit);
     writer_field_sym(w, "join", io_join_str(s->join));
     writer_field_bool(w, "flip", s->flip);
     writer_field_rgba(w, "tint", s->tint);
 
-    writer_open_nl(w);
-    writer_sym_cstr(w, "end-cap");
-    io_w_asset(w, "asset", &s->end_cap.asset);
-    writer_field_bool(w, "enabled", s->end_cap.enabled);
-    writer_close(w);
+    if (s->end_cap.enabled && !strbuf_empty(&s->end_cap.asset.uri)) {
+        writer_open_nl(w);
+        writer_sym_cstr(w, "end-cap");
+        io_w_asset(w, "asset", &s->end_cap.asset);
+        writer_close(w);
+    }
 
     writer_open_nl(w);
     writer_sym_cstr(w, "light");
     writer_field_sym(w, "height", io_wall_height_str(s->light.height));
     writer_field_sym(w, "mode", io_wall_light_str(s->light.mode));
-    writer_field_rgba(w, "tint", s->light.tint);
-    writer_field_f64(w, "opacity", s->light.opacity);
+    if (s->light.mode == map_wall_light_translucent) {
+        writer_field_rgba(w, "tint", s->light.tint);
+        writer_field_f64(w, "opacity", s->light.opacity);
+    }
     writer_close(w);
     writer_close(w);
 }
@@ -274,12 +285,14 @@ static void io_w_entity_meta(
     if (m->by_seq) {
         writer_field_u64(w, "id", map_id_seq(id));
         if (has_layer) writer_field_u64(w, "layer", map_id_seq(layer_id));
-        if (has_group) writer_field_u64(w, "group", group_id ? map_id_seq(group_id) : 0ULL);
+        if (has_group && group_id != map_id_nil)
+            writer_field_u64(w, "group", map_id_seq(group_id));
         return;
     }
 
     writer_field_u64(w, "local-id", m->local_id);
-    if (has_group) writer_field_u64(w, "group", m->group_local_id);
+    if (has_group && m->group_local_id != 0)
+        writer_field_u64(w, "group", m->group_local_id);
     if (has_layer) writer_field_str(w, "layer", m->layer_name);
 }
 
@@ -289,7 +302,7 @@ static void io_w_object(
     writer_open_nl(w);
     writer_sym_cstr(w, "object");
     io_w_entity_meta(w, m, o->id, o->group_id, o->layer_id, true, true);
-    writer_field_str(w, "name", strbuf_str(&o->name));
+    if (!strbuf_empty(&o->name)) writer_field_str(w, "name", strbuf_str(&o->name));
     io_w_asset(w, "asset", &o->asset);
     io_w_pt(w, "pos", o->pos);
     writer_field_f64(w, "angle", o->angle);
@@ -302,7 +315,7 @@ static void io_w_object(
     writer_close(w);
 
     writer_field_rgba(w, "tint", o->tint);
-    writer_field_rgba(w, "custom-color", o->custom_color);
+    if (o->custom_color.a > 0) writer_field_rgba(w, "custom-color", o->custom_color);
     writer_close(w);
 }
 
@@ -321,28 +334,31 @@ static void io_w_text(
     writer_field_f64(w, "angle", t->angle);
     writer_field_rgba(w, "color", t->color);
 
-    writer_open_nl(w);
-    writer_sym_cstr(w, "halo");
-    writer_field_bool(w, "enabled", t->halo.enabled);
-    writer_field_rgba(w, "color", t->halo.color);
-    writer_field_f64(w, "width", t->halo.width);
-    writer_close(w);
+    if (t->halo.enabled) {
+        writer_open_nl(w);
+        writer_sym_cstr(w, "halo");
+        writer_field_rgba(w, "color", t->halo.color);
+        writer_field_f64(w, "width", t->halo.width);
+        writer_close(w);
+    }
 
-    writer_open_nl(w);
-    writer_sym_cstr(w, "box");
-    writer_field_bool(w, "enabled", t->box.enabled);
-    writer_field_rgba(w, "fill", t->box.fill);
-    writer_field_rgba(w, "border", t->box.border);
-    writer_field_f64(w, "border-w", t->box.border_w);
-    writer_field_f64(w, "padding", t->box.padding);
-    writer_field_f64(w, "radius", t->box.radius);
-    writer_close(w);
+    if (t->box.enabled) {
+        writer_open_nl(w);
+        writer_sym_cstr(w, "box");
+        writer_field_rgba(w, "fill", t->box.fill);
+        writer_field_rgba(w, "border", t->box.border);
+        writer_field_f64(w, "border-w", t->box.border_w);
+        writer_field_f64(w, "padding", t->box.padding);
+        writer_field_f64(w, "radius", t->box.radius);
+        writer_close(w);
+    }
     writer_close(w);
 }
 
 static void io_w_light(
         struct writer *w, const struct map_light *l, const struct io_sexpr_w_meta *m)
 {
+    bool has_cookie = !strbuf_empty(&l->cookie.uri);
     writer_open_nl(w);
     writer_sym_cstr(w, "light");
     io_w_entity_meta(w, m, l->id, l->group_id, map_id_nil, false, true);
@@ -350,8 +366,8 @@ static void io_w_light(
     writer_field_sym(w, "falloff", map_light_falloff_str(l->falloff));
     writer_field_bool(w, "enabled", l->enabled);
     if (l->style_bands) writer_field_u64(w, "style-bands", (uint64_t) l->style_bands);
-    writer_field_str(w, "name", strbuf_str(&l->name));
-    io_w_asset(w, "cookie", &l->cookie);
+    if (!strbuf_empty(&l->name)) writer_field_str(w, "name", strbuf_str(&l->name));
+    if (has_cookie) io_w_asset(w, "cookie", &l->cookie);
     io_w_pt(w, "pos", l->pos);
     writer_field_f64(w, "z", (double) l->z);
 
@@ -365,13 +381,16 @@ static void io_w_light(
     writer_field_f64(w, "intensity", (double) l->intensity);
     writer_field_rgba(w, "center", l->color.center);
     writer_field_rgba(w, "edge", l->color.edge);
-    writer_field_f64(w, "angle", (double) l->angle);
+    if (l->kind == map_light_cone || has_cookie)
+        writer_field_f64(w, "angle", (double) l->angle);
 
-    writer_open_nl(w);
-    writer_sym_cstr(w, "cone");
-    writer_field_f64(w, "spread", (double) l->cone.spread);
-    writer_field_f64(w, "soft", (double) l->cone.soft);
-    writer_close(w);
+    if (l->kind == map_light_cone) {
+        writer_open_nl(w);
+        writer_sym_cstr(w, "cone");
+        writer_field_f64(w, "spread", (double) l->cone.spread);
+        writer_field_f64(w, "soft", (double) l->cone.soft);
+        writer_close(w);
+    }
     writer_close(w);
 }
 
@@ -407,47 +426,55 @@ static void io_w_portal_host(
 static void io_w_portal(
         struct writer *w, const struct map_portal *p, const struct io_sexpr_w_meta *m)
 {
+    bool hosted = m->by_seq ? (p->host.id != map_id_nil) : (m->host_local_id != 0);
     writer_open_nl(w);
     writer_sym_cstr(w, "portal");
     if (m->by_seq) {
         writer_field_u64(w, "id", map_id_seq(p->id));
         writer_field_u64(w, "layer", map_id_seq(p->layer_id));
-        writer_field_u64(w, "group", p->group_id ? map_id_seq(p->group_id) : 0ULL);
-        io_w_portal_host(w, p, m);
+        if (p->group_id != map_id_nil)
+            writer_field_u64(w, "group", map_id_seq(p->group_id));
+        if (hosted) io_w_portal_host(w, p, m);
     }
     else {
         writer_field_u64(w, "local-id", m->local_id);
-        writer_field_u64(w, "group", m->group_local_id);
-        io_w_portal_host(w, p, m);
+        if (m->group_local_id != 0)
+            writer_field_u64(w, "group", m->group_local_id);
+        if (hosted) io_w_portal_host(w, p, m);
         writer_field_str(w, "layer", m->layer_name);
     }
-    writer_field_str(w, "name", strbuf_str(&p->name));
+    if (!strbuf_empty(&p->name)) writer_field_str(w, "name", strbuf_str(&p->name));
     io_w_asset(w, "asset", &p->asset);
-    writer_field_u64(w, "ring", p->host.ring);
+    if (hosted) {
+        if (p->host.ring != 0) writer_field_u64(w, "ring", p->host.ring);
 
-    writer_open_nl(w);
-    writer_sym_cstr(w, "seg");
-    writer_u64(w, p->host.seg.ix);
-    writer_f64(w, p->host.seg.t);
-    writer_close(w);
+        writer_open_nl(w);
+        writer_sym_cstr(w, "seg");
+        writer_u64(w, p->host.seg.ix);
+        writer_f64(w, p->host.seg.t);
+        writer_close(w);
 
-    writer_field_f64(w, "offset", p->host.offset);
+        writer_field_f64(w, "offset", p->host.offset);
+    }
     io_w_pt(w, "pos", p->pos);
     writer_field_f64(w, "angle", p->angle);
     writer_field_f64(w, "scale", p->scale);
     writer_field_bool(w, "flipped", p->flipped);
 
-    writer_open_nl(w);
-    writer_sym_cstr(w, "cut");
-    writer_bool(w, p->cut.enabled);
-    writer_f64(w, p->cut.scale);
-    writer_close(w);
+    if (p->cut.enabled) {
+        writer_open_nl(w);
+        writer_sym_cstr(w, "cut");
+        writer_f64(w, p->cut.scale);
+        writer_close(w);
+    }
 
     writer_open_nl(w);
     writer_sym_cstr(w, "light");
     writer_sym(w, io_portal_light_str(p->light.state));
-    writer_rgba(w, p->light.tint);
-    writer_f64(w, p->light.opacity);
+    if (p->light.state == map_portal_window) {
+        writer_rgba(w, p->light.tint);
+        writer_f64(w, p->light.opacity);
+    }
     writer_close(w);
     writer_close(w);
 }
@@ -458,7 +485,7 @@ static void io_w_path(
     writer_open_nl(w);
     writer_sym_cstr(w, "path");
     io_w_entity_meta(w, m, p->id, p->group_id, p->layer_id, true, true);
-    writer_field_str(w, "name", strbuf_str(&p->name));
+    if (!strbuf_empty(&p->name)) writer_field_str(w, "name", strbuf_str(&p->name));
     io_w_curve(w, &p->curve);
     io_w_path_style(w, &p->style);
     writer_close(w);
@@ -470,7 +497,7 @@ static void io_w_wall(
     writer_open_nl(w);
     writer_sym_cstr(w, "wall");
     io_w_entity_meta(w, m, wl->id, wl->group_id, wl->layer_id, true, true);
-    writer_field_str(w, "name", strbuf_str(&wl->name));
+    if (!strbuf_empty(&wl->name)) writer_field_str(w, "name", strbuf_str(&wl->name));
     io_w_curve(w, &wl->curve);
     io_w_wall_style(w, &wl->style);
     writer_close(w);
@@ -482,7 +509,7 @@ static void io_w_group(
     writer_open_nl(w);
     writer_sym_cstr(w, "group");
     io_w_entity_meta(w, m, g->id, g->group_id, map_id_nil, false, true);
-    writer_field_str(w, "name", strbuf_str(&g->name));
+    if (!strbuf_empty(&g->name)) writer_field_str(w, "name", strbuf_str(&g->name));
     if (m->by_seq) {
         writer_open_nl(w);
         writer_sym_cstr(w, "members");
@@ -523,7 +550,7 @@ static void io_w_area_scatter_op(
     writer_close(w);
     writer_field_bool(w, "contain", sc->contain);
     writer_field_rgba(w, "tint", sc->tint);
-    writer_field_rgba(w, "custom-color", sc->custom_color);
+    if (sc->custom_color.a > 0) writer_field_rgba(w, "custom-color", sc->custom_color);
     writer_field_f64(w, "margin", sc->margin);
 }
 
@@ -537,7 +564,7 @@ static void io_w_area_op(
     writer_field_sym(w, "kind", io_area_op_kind_str(op->kind));
     if (by_seq) writer_field_u64(w, "layer", map_id_seq(op->layer_id));
     else writer_field_str(w, "layer", layer_name);
-    writer_field_str(w, "name", strbuf_str(&op->name));
+    if (!strbuf_empty(&op->name)) writer_field_str(w, "name", strbuf_str(&op->name));
 
     writer_open_nl(w);
     writer_sym_cstr(w, "target");
@@ -551,13 +578,14 @@ static void io_w_area_op(
         writer_field_f64(w, "scale", op->floor.scale);
         writer_field_f64(w, "rotation", op->floor.rotation);
         writer_field_rgba(w, "tint", op->floor.tint);
-        writer_open_nl(w);
-        writer_sym_cstr(w, "border");
-        io_w_asset(w, "asset", &op->floor.border.asset);
-        writer_field_bool(w, "enabled", op->floor.border.enabled);
-        writer_field_bool(w, "flip", op->floor.border.flip);
-        writer_field_f64(w, "scale", op->floor.border.scale);
-        writer_close(w);
+        if (op->floor.border.enabled && !strbuf_empty(&op->floor.border.asset.uri)) {
+            writer_open_nl(w);
+            writer_sym_cstr(w, "border");
+            io_w_asset(w, "asset", &op->floor.border.asset);
+            writer_field_bool(w, "flip", op->floor.border.flip);
+            writer_field_f64(w, "scale", op->floor.border.scale);
+            writer_close(w);
+        }
     }
     else if (op->kind == map_area_op_wall) {
         io_w_wall_style(w, &op->wall);
@@ -577,7 +605,7 @@ static void io_w_area(
     writer_open_nl(w);
     writer_sym_cstr(w, "area");
     io_w_entity_meta(w, m, a->id, map_id_nil, map_id_nil, false, false);
-    writer_field_str(w, "name", strbuf_str(&a->name));
+    if (!strbuf_empty(&a->name)) writer_field_str(w, "name", strbuf_str(&a->name));
     writer_field_u64(w, "next-ring-id", a->next_ring_id);
     writer_field_bool(w, "roofed", a->roofed);
     io_w_pt(w, "origin", a->origin);
@@ -629,65 +657,11 @@ static void io_w_bundle_item(struct writer *w, const struct map_bundle_item *it)
     }
 }
 
-static void io_w_light_amb(
-        struct writer *w, const char *key, const struct map_light_amb *amb)
-{
-    writer_open_nl(w);
-    writer_sym_cstr(w, key);
-    writer_field_bool(w, "enabled", amb->enabled);
-    writer_field_rgba(w, "color", amb->color);
-    writer_field_f64(w, "intensity", (double) amb->intensity);
-    writer_close(w);
-}
-
 static void io_w_light_env(
         struct writer *w, const struct map_light_env *env)
 {
     writer_open_nl(w);
     writer_sym_cstr(w, "lighting");
-
-    writer_open_nl(w);
-    writer_sym_cstr(w, "ambient");
-    io_w_light_amb(w, "out", &env->ambient.out);
-    io_w_light_amb(w, "in", &env->ambient.in);
-    writer_close(w);
-
-    writer_open_nl(w);
-    writer_sym_cstr(w, "sun");
-    writer_field_bool(w, "enabled", env->sun.enabled);
-    writer_field_rgba(w, "color", env->sun.color);
-    writer_field_f64(w, "intensity", (double) env->sun.intensity);
-    writer_field_f64(w, "indoor", (double) env->sun.indoor);
-    writer_field_f64(w, "azimuth", (double) env->sun.azimuth);
-    writer_field_f64(w, "elevation", (double) env->sun.elevation);
-    writer_field_f64(w, "softness", (double) env->sun.softness);
-    writer_close(w);
-
-    writer_open_nl(w);
-    writer_sym_cstr(w, "shadows");
-    writer_field_bool(w, "hard-walls", env->shadows.hard_walls);
-    writer_field_bool(w, "obj-shadows", env->shadows.obj_shadows);
-    writer_field_bool(w, "smooth-obj-edges", env->shadows.smooth_obj_edges);
-    writer_field_bool(w, "soft-obj-shadows", env->shadows.soft_obj_shadows);
-    writer_field_bool(w, "denoise-shadows", env->shadows.denoise_shadows);
-    writer_close(w);
-
-    writer_open_nl(w);
-    writer_sym_cstr(w, "ao");
-    writer_field_bool(w, "enabled", env->ao.enabled);
-    writer_field_f64(w, "radius", (double) env->ao.radius);
-    writer_field_f64(w, "strength", (double) env->ao.strength);
-    writer_close(w);
-
-    writer_open_nl(w);
-    writer_sym_cstr(w, "grade");
-    writer_field_f64(w, "exposure", (double) env->grade.exposure);
-    writer_field_f64(w, "knee", (double) env->grade.knee);
-    writer_field_f64(w, "shadow-desat", (double) env->grade.shadow_desat);
-    writer_field_f64(w, "shadow-floor", (double) env->grade.shadow_floor);
-    writer_field_u64(w, "bands", env->grade.bands);
-    writer_field_f64(w, "band-soft", (double) env->grade.band_soft);
-    writer_field_sym(w, "band-scope", map_light_band_scope_str(env->grade.scope));
-    writer_close(w);
+    map_light_env_write_fields(w, env, true);
     writer_close(w);
 }

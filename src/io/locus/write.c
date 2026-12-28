@@ -1,4 +1,4 @@
-/* locus_write.c
+/* write.c
    Rémi Attab (remi.attab@gmail.com), 25 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -152,8 +152,10 @@ static void io_w_grid(struct writer *w, const struct map_grid *g)
 
     writer_open_nl(w);
     writer_sym_cstr(w, "snap");
-    writer_field_u64(w, "div", (uint64_t) g->snap.div);
-    writer_field_u64(w, "hex", (uint64_t) g->snap.hex);
+    if (g->kind == map_grid_square)
+        writer_field_u64(w, "div", (uint64_t) g->snap.div);
+    else
+        writer_field_u64(w, "hex", (uint64_t) g->snap.hex);
     writer_close(w);
 
     writer_field_bool(w, "visible", g->visible);
@@ -166,23 +168,17 @@ static void io_w_grid(struct writer *w, const struct map_grid *g)
     writer_close(w);
 }
 
-static void io_w_default_layers(struct writer *w, const map_layer_def_arr *defs)
+static void io_w_palette(struct writer *w, const struct map_palette *p)
 {
     writer_open_nl(w);
-    writer_sym_cstr(w, "default-layers");
-    for (size_t i = 0; i < defs->len; ++i) {
-        const struct map_layer_def *d = &defs->v[i];
+    writer_sym_cstr(w, "palette");
+    if (!strbuf_empty(&p->name))
+        writer_field_str(w, "name", strbuf_str(&p->name));
+    if (p->colors.len > 0) {
         writer_open_nl(w);
-        writer_sym_cstr(w, "layer");
-        writer_field_str(w, "name", strbuf_str(&d->name));
-        if (isinf(d->shadow_h) && d->shadow_h > 0.0)
-            writer_field_sym(w, "shadow-h", str_lit("inf"));
-        else
-            writer_field_f64(w, "shadow-h", d->shadow_h);
-        writer_field_u64(w, "slot", d->slot);
-        writer_field_bool(w, "visible", d->visible);
-        writer_field_bool(w, "locked", d->locked);
-        writer_field_bool(w, "printable", d->printable);
+        writer_sym_cstr(w, "colors");
+        for (size_t i = 0; i < p->colors.len; ++i)
+            writer_rgba(w, p->colors.v[i]);
         writer_close(w);
     }
     writer_close(w);
@@ -204,28 +200,30 @@ static void io_w_layer(
     writer_field_bool(w, "locked", l->locked);
     writer_field_bool(w, "printable", l->printable);
 
-    writer_open_nl(w);
-    writer_sym_cstr(w, "items");
-    for (size_t i = 0; i < l->items.len; ++i) {
-        map_id id = l->items.v[i];
-        enum map_kind k = map_id_kind(id);
+    if (l->items.len > 0) {
         writer_open_nl(w);
-        if (k == map_kind_area_op) {
-            const struct map_area *area = nullptr;
-            const struct map_area_op *op = map_area_op_get_c(m, id, &area);
-            assert(area && op);
-            uint32_t op_ix = (uint32_t) (op - area->ops.v);
-            writer_sym_cstr(w, "area-op");
-            writer_u64(w, map_id_seq(area->id));
-            writer_u64(w, op_ix);
-        }
-        else {
-            writer_sym(w, map_kind_str(k));
-            writer_u64(w, map_id_seq(id));
+        writer_sym_cstr(w, "items");
+        for (size_t i = 0; i < l->items.len; ++i) {
+            map_id id = l->items.v[i];
+            enum map_kind k = map_id_kind(id);
+            writer_open_nl(w);
+            if (k == map_kind_area_op) {
+                const struct map_area *area = nullptr;
+                const struct map_area_op *op = map_area_op_get_c(m, id, &area);
+                assert(area && op);
+                uint32_t op_ix = (uint32_t) (op - area->ops.v);
+                writer_sym_cstr(w, "area-op");
+                writer_u64(w, map_id_seq(area->id));
+                writer_u64(w, op_ix);
+            }
+            else {
+                writer_sym(w, map_kind_str(k));
+                writer_u64(w, map_id_seq(id));
+            }
+            writer_close(w);
         }
         writer_close(w);
     }
-    writer_close(w);
     writer_close(w);
 }
 
@@ -234,53 +232,69 @@ static void io_w_level_entities(
 {
     const struct io_sexpr_w_meta meta = { .by_seq = true, .map = m };
 
-    writer_open_nl(w);
-    writer_sym_cstr(w, "paths");
-    for (size_t i = 0; i < lvl->paths.len; ++i)
-        io_w_path(w, &lvl->paths.v[i], &meta);
-    writer_close(w);
+    if (lvl->paths.len > 0) {
+        writer_open_nl(w);
+        writer_sym_cstr(w, "paths");
+        for (size_t i = 0; i < lvl->paths.len; ++i)
+            io_w_path(w, &lvl->paths.v[i], &meta);
+        writer_close(w);
+    }
 
-    writer_open_nl(w);
-    writer_sym_cstr(w, "walls");
-    for (size_t i = 0; i < lvl->walls.len; ++i)
-        io_w_wall(w, &lvl->walls.v[i], &meta);
-    writer_close(w);
+    if (lvl->walls.len > 0) {
+        writer_open_nl(w);
+        writer_sym_cstr(w, "walls");
+        for (size_t i = 0; i < lvl->walls.len; ++i)
+            io_w_wall(w, &lvl->walls.v[i], &meta);
+        writer_close(w);
+    }
 
-    writer_open_nl(w);
-    writer_sym_cstr(w, "portals");
-    for (size_t i = 0; i < lvl->portals.len; ++i)
-        io_w_portal(w, &lvl->portals.v[i], &meta);
-    writer_close(w);
+    if (lvl->portals.len > 0) {
+        writer_open_nl(w);
+        writer_sym_cstr(w, "portals");
+        for (size_t i = 0; i < lvl->portals.len; ++i)
+            io_w_portal(w, &lvl->portals.v[i], &meta);
+        writer_close(w);
+    }
 
-    writer_open_nl(w);
-    writer_sym_cstr(w, "objects");
-    for (size_t i = 0; i < lvl->objects.len; ++i)
-        io_w_object(w, &lvl->objects.v[i], &meta);
-    writer_close(w);
+    if (lvl->objects.len > 0) {
+        writer_open_nl(w);
+        writer_sym_cstr(w, "objects");
+        for (size_t i = 0; i < lvl->objects.len; ++i)
+            io_w_object(w, &lvl->objects.v[i], &meta);
+        writer_close(w);
+    }
 
-    writer_open_nl(w);
-    writer_sym_cstr(w, "texts");
-    for (size_t i = 0; i < lvl->texts.len; ++i)
-        io_w_text(w, &lvl->texts.v[i], &meta);
-    writer_close(w);
+    if (lvl->texts.len > 0) {
+        writer_open_nl(w);
+        writer_sym_cstr(w, "texts");
+        for (size_t i = 0; i < lvl->texts.len; ++i)
+            io_w_text(w, &lvl->texts.v[i], &meta);
+        writer_close(w);
+    }
 
-    writer_open_nl(w);
-    writer_sym_cstr(w, "lights");
-    for (size_t i = 0; i < lvl->lights.len; ++i)
-        io_w_light(w, &lvl->lights.v[i], &meta);
-    writer_close(w);
+    if (lvl->lights.len > 0) {
+        writer_open_nl(w);
+        writer_sym_cstr(w, "lights");
+        for (size_t i = 0; i < lvl->lights.len; ++i)
+            io_w_light(w, &lvl->lights.v[i], &meta);
+        writer_close(w);
+    }
 
-    writer_open_nl(w);
-    writer_sym_cstr(w, "groups");
-    for (size_t i = 0; i < lvl->groups.len; ++i)
-        io_w_group(w, &lvl->groups.v[i], &meta);
-    writer_close(w);
+    if (lvl->groups.len > 0) {
+        writer_open_nl(w);
+        writer_sym_cstr(w, "groups");
+        for (size_t i = 0; i < lvl->groups.len; ++i)
+            io_w_group(w, &lvl->groups.v[i], &meta);
+        writer_close(w);
+    }
 
-    writer_open_nl(w);
-    writer_sym_cstr(w, "areas");
-    for (size_t i = 0; i < lvl->areas.len; ++i)
-        io_w_area(w, &lvl->areas.v[i], &meta);
-    writer_close(w);
+    if (lvl->areas.len > 0) {
+        writer_open_nl(w);
+        writer_sym_cstr(w, "areas");
+        for (size_t i = 0; i < lvl->areas.len; ++i)
+            io_w_area(w, &lvl->areas.v[i], &meta);
+        writer_close(w);
+    }
 }
 
 static void io_w_level(
@@ -294,9 +308,11 @@ static void io_w_level(
 
     writer_open_nl(w);
     writer_sym_cstr(w, "bg");
-    io_w_asset(w, "asset", &lvl->bg.asset);
+    if (!strbuf_empty(&lvl->bg.asset.uri)) {
+        io_w_asset(w, "asset", &lvl->bg.asset);
+        writer_field_f64(w, "scale", lvl->bg.scale);
+    }
     writer_field_rgba(w, "tint", lvl->bg.tint);
-    writer_field_f64(w, "scale", lvl->bg.scale);
     writer_field_bool(w, "blur-below", lvl->bg.blur_below);
     writer_close(w);
 
@@ -330,26 +346,30 @@ static void io_w_embedded_assets(struct writer *w, const io_embed_asset_arr *emb
         writer_field_u64(w, "w", ea->w);
         writer_field_u64(w, "h", ea->h);
 
-        writer_open_nl(w);
-        writer_sym_cstr(w, "color-override");
-        writer_bool(w, ea->color_override.enabled);
-        writer_f64(w, (double) ea->color_override.min_redness);
-        writer_f64(w, (double) ea->color_override.red_tolerance);
-        writer_f64(w, (double) ea->color_override.min_saturation);
-        writer_close(w);
-
-        writer_open_nl(w);
-        writer_sym_cstr(w, "links");
-        for (size_t j = 0; j < ea->links.len; ++j) {
-            const struct io_embed_link *lk = &ea->links.v[j];
-            struct str lstr = io_embed_link_str(lk->kind);
+        if (ea->color_override.enabled) {
             writer_open_nl(w);
-            if (lstr.len) writer_sym(w, lstr);
-            else writer_u64(w, lk->kind);
-            writer_path(w, strbuf_str(&lk->target_uri));
+            writer_sym_cstr(w, "color-override");
+            writer_bool(w, true);
+            writer_f64(w, (double) ea->color_override.min_redness);
+            writer_f64(w, (double) ea->color_override.red_tolerance);
+            writer_f64(w, (double) ea->color_override.min_saturation);
             writer_close(w);
         }
-        writer_close(w);
+
+        if (ea->links.len > 0) {
+            writer_open_nl(w);
+            writer_sym_cstr(w, "links");
+            for (size_t j = 0; j < ea->links.len; ++j) {
+                const struct io_embed_link *lk = &ea->links.v[j];
+                struct str lstr = io_embed_link_str(lk->kind);
+                writer_open_nl(w);
+                if (lstr.len) writer_sym(w, lstr);
+                else writer_u64(w, lk->kind);
+                writer_path(w, strbuf_str(&lk->target_uri));
+                writer_close(w);
+            }
+            writer_close(w);
+        }
 
         writer_field_bytes(w, "data", ea->bytes.v, ea->bytes.len);
         writer_close(w);
@@ -384,6 +404,10 @@ bool io_locus_save_mem(
         io_report_set_err(opt_out_rep, str_lit("missing thumbnail buffer"));
         return false;
     }
+    if (opts.export_cfg.opts && !io_print_opts_valid(opts.export_cfg.opts)) {
+        io_report_set_err(opt_out_rep, str_lit("invalid export options"));
+        return false;
+    }
 
     locus_cleanup(io_embed_asset_arr_free) io_embed_asset_arr embeds = {0};
     if (opts.portable &&
@@ -407,12 +431,20 @@ bool io_locus_save_mem(
     writer_field_u64(w, "level-count", m->levels.len);
     writer_field_bool(w, "portable", opts.portable);
     io_w_grid(w, &m->grid);
+    io_w_palette(w, &m->palette);
+
+    if (opts.export_cfg.opts) {
+        writer_open_nl(w);
+        writer_sym_cstr(w, "export");
+        struct str preset = str_trim(opts.export_cfg.preset);
+        if (preset.len && map_valid_name(preset))
+            writer_field_str(w, "preset", preset);
+        io_print_opts_write_fields(w, opts.export_cfg.opts, true);
+        writer_close(w);
+    }
 
     if (opts.thumb_len > 0)
         writer_field_bytes(w, "thumb", opts.thumb_webp, opts.thumb_len);
-
-    if (m->default_layers.len > 0)
-        io_w_default_layers(w, &m->default_layers);
 
     writer_open_nl(w);
     writer_sym_cstr(w, "levels");
@@ -427,6 +459,13 @@ bool io_locus_save_mem(
         io_report_set_err(opt_out_rep, str_lit("failed to commit S-expression buffer"));
         return false;
     }
+    if (opts.out_embeds) {
+        io_embed_asset_arr_free(opts.out_embeds);
+        if (opts.portable) {
+            *opts.out_embeds = embeds;
+            embeds = (io_embed_asset_arr) {0};
+        }
+    }
     return true;
 }
 
@@ -440,6 +479,10 @@ bool io_locus_save(
         return false;
     }
 
+    io_embed_asset_arr *caller_embeds = opts.out_embeds;
+    locus_cleanup(io_embed_asset_arr_free) io_embed_asset_arr saved_embeds = {0};
+    opts.out_embeds = caller_embeds ? &saved_embeds : nullptr;
+
     locus_cleanup(strbuf_free) struct strbuf buf = {0};
     if (!io_locus_save_mem(m, opts, &buf, opt_out_rep)) return false;
     if (buf.len > io_locus_max_bytes) {
@@ -452,9 +495,14 @@ bool io_locus_save(
         io_report_set_err(opt_out_rep, str_lit("failed to create parent directory"));
         return false;
     }
-    if (!file_write_atomic(path, buf.str, buf.len, true)) {
+    if (!file_write_atomic(path, buf.str, buf.len, !opts.no_backup)) {
         io_report_set_err(opt_out_rep, str_lit("failed to write map file"));
         return false;
+    }
+    if (caller_embeds) {
+        io_embed_asset_arr_free(caller_embeds);
+        *caller_embeds = saved_embeds;
+        saved_embeds = (io_embed_asset_arr) {0};
     }
     return true;
 }

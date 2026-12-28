@@ -30,6 +30,8 @@ struct ui_file_preview_ops
 };
 
 void ui_file_preview_free(struct ui_file_preview *);
+[[nodiscard]] bool ui_file_preview_decode_mem(
+        const void *data, size_t len, struct image *out, struct image_info *opt_out_info);
 
 struct ui_file_dialog;
 

@@ -497,6 +497,7 @@ bool map_validate(const struct map *m)
 {
     if (!m) return false;
     if (!map_grid_valid(&m->grid)) return false;
+    if (!map_palette_valid(&m->palette, false)) return false;
     if (m->levels.len < 1 || m->levels.len > map_max_levels) return false;
     if (m->next_id_seq == 0 || m->next_id_seq > map_id_seq_mask + 1) return false;
 

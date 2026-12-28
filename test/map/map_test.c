@@ -307,6 +307,16 @@ static void t_map_preset_cfg(void)
     expect(!map_paper_fit_cells(8.5, 11.0, 0.0, 0.0, &cw, &ch));
     expect(!map_paper_fit_cells(5000.0, 10.0, 0.0, 1.0, &cw, &ch));
 
+    // Paper-unit conversion: mm/in round-trips, near-decimal snapping, -0.0, and extreme values.
+    expect_near(map_in_to_paper_unit(1.0, map_paper_mm), 25.4, 1e-12);
+    expect_near(map_paper_unit_to_in(25.4, map_paper_mm), 1.0, 1e-12);
+    expect_near(map_in_to_paper_unit(8.5 + 1e-12, map_paper_in), 8.5, 0.0);
+    expect(!signbit(map_in_to_paper_unit(-0.0, map_paper_in)));
+    expect(!signbit(map_paper_unit_to_in(-0.0, map_paper_mm)));
+    expect(isfinite(map_in_to_paper_unit(1e306, map_paper_in)));
+    expect(isfinite(map_in_to_paper_unit(-1e306, map_paper_in)));
+    expect(isfinite(map_in_to_paper_unit(1e305, map_paper_mm)));
+
     // Built-in preset definitions match static preset table dimensions & PPI in both Imperial & Metric.
     for (size_t i = 0; i < map_preset_count(); ++i) {
         const struct map_preset *bp = map_preset_at(i);
@@ -363,6 +373,7 @@ static void t_map_preset_cfg(void)
         .unit = map_unit_m,
         .cell = { .in = 1.0, .scale = 1.5 },
         .ppi = 140,
+        .export_preset = strbuf_from(str_lit("vtt-webp")),
     };
     locus_cleanup(map_preset_def_free) struct map_preset_def u_print = {
         .name = strbuf_from(str_lit("Tabletop Half")),
@@ -411,6 +422,14 @@ static void t_map_preset_cfg(void)
     expect_str_eq(strbuf_cstr(&loaded.default_name), "foundry boss");
     expect(map_preset_def_eq(&loaded.user.v[0], &cfg.user.v[0]));
     expect(map_preset_def_eq(&loaded.user.v[1], &cfg.user.v[1]));
+    expect_str_eq(strbuf_cstr(&loaded.user.v[0].export_preset), "vtt-webp");
+    expect(strbuf_empty(&loaded.user.v[1].export_preset));
+
+    // export_preset participates in map_preset_def_eq.
+    locus_cleanup(map_preset_def_free) struct map_preset_def diff_ep =
+        map_preset_def_clone(&loaded.user.v[0]);
+    strbuf_set_cstr(&diff_ep.export_preset, "print-match");
+    expect(!map_preset_def_eq(&diff_ep, &loaded.user.v[0]));
 
     // Hand-written print preset with (paper a4) inherits paper dimensions & unit.
     expect(map_preset_cfg_load_mem(&loaded, str_lit("<hand>"),
@@ -442,6 +461,7 @@ static void t_map_preset_cfg(void)
         "(map-presets (preset (name \"Bad\") (mode grid) (cell-scale 0)))",
         "(map-presets (preset (name \"Bad\") (mode print) (paper bogus)))",
         "(map-presets (preset (name \"Bad\") (mode print) (paper-w 8) (paper-h 8) (margin 4)))",
+        "(map-presets (preset (name \"Bad\") (mode grid) (export-preset \"   \")))",
         "(map-presets (preset (name \"Dup\") (mode grid)) (preset (name \"dup\") (mode grid)))",
     };
     for (size_t i = 0; i < array_len(bad_cfgs); ++i) {

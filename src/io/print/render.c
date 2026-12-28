@@ -1,4 +1,4 @@
-/* print_render.c
+/* render.c
    Rémi Attab (remi.attab@gmail.com), 25 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -240,14 +240,12 @@ static void io_print_draw_label(
 // chunked rendering & size-capped encoding
 // -----------------------------------------------------------------------------
 
-static bool io_print_sheet_valid(const struct io_print_sheet *sheet)
+static bool io_print_sheet_valid(
+        const struct io_print_sheet *sheet, enum image_format fmt)
 {
     if (!sheet) return false;
-    if (!sheet->px.w || !sheet->px.h ||
-        sheet->px.w > image_dim_max || sheet->px.h > image_dim_max)
-    {
+    if (!image_format_dims_valid(sheet->px.w, sheet->px.h, fmt))
         return false;
-    }
     if (!sheet->art_px.w || !sheet->art_px.h) return false;
     if ((uint64_t) sheet->art_px.x + sheet->art_px.w > sheet->px.w ||
         (uint64_t) sheet->art_px.y + sheet->art_px.h > sheet->px.h)
@@ -259,13 +257,14 @@ static bool io_print_sheet_valid(const struct io_print_sheet *sheet)
     {
         return false;
     }
-    return bbox_valid(sheet->world) && !bbox_empty(sheet->world);
+    return bbox_valid(sheet->world) && !bbox_empty(sheet->world)
+        && isfinite(bbox_w(sheet->world)) && isfinite(bbox_h(sheet->world));
 }
 
 static bool io_print_render_chunks(
         const struct map *m, map_id level_id,
         const struct io_print_opts *opts, const struct io_print_sheet *sheet,
-        io_tile_render_fn render_fn, void *render_ctx,
+        io_level_render_fn render_fn, void *render_ctx,
         struct image *dst, struct io_report *opt_out_rep)
 {
     uint32_t ax = sheet->art_px.x;
@@ -399,9 +398,7 @@ static bool io_print_encode_with_cap(
     }
 
     if (opts->size_cap_bytes > 0 && enc.len > opts->size_cap_bytes) {
-        bool is_lossy = (opts->format == image_format_jpeg) ||
-            (opts->format == image_format_webp && !opts->lossless);
-        if (!is_lossy) {
+        if (!io_print_format_is_lossy(opts->format, opts->lossless)) {
             io_report_warn(opt_out_rep, io_warn_general, 1,
                     str_lit("Lossless export exceeded target size cap"));
         }
@@ -420,7 +417,7 @@ static bool io_print_encode_with_cap(
 bool io_print_export_sheet(
         const struct map *m, map_id level_id,
         const struct io_print_opts *opts, const struct io_print_sheet *sheet,
-        struct str out_path, io_tile_render_fn render_fn, void *render_ctx,
+        struct str out_path, io_level_render_fn render_fn, void *render_ctx,
         struct io_report *opt_out_rep)
 {
     if (opt_out_rep) strbuf_clear(&opt_out_rep->err);
@@ -430,8 +427,20 @@ bool io_print_export_sheet(
     }
 
     const struct map_level *lvl = map_level_c(m, level_id);
-    if (!lvl || !io_print_opts_valid(opts) || !io_print_sheet_valid(sheet)) {
+    if (!lvl || !io_print_opts_valid(opts)) {
         io_report_set_err(opt_out_rep, str_lit("invalid export sheet or level"));
+        return false;
+    }
+    if (!io_print_sheet_valid(sheet, opts->format)) {
+        if (opts->format == image_format_webp && sheet &&
+            (sheet->px.w > image_webp_dim_max || sheet->px.h > image_webp_dim_max))
+        {
+            io_report_set_err(opt_out_rep,
+                    str_lit("WebP sheet exceeds 16383px dimension limit"));
+        }
+        else {
+            io_report_set_err(opt_out_rep, str_lit("invalid export sheet or level"));
+        }
         return false;
     }
 

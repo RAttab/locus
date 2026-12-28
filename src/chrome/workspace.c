@@ -99,6 +99,14 @@ static void chrome_workspace_sync_scopes(void)
     if (session_pick_active()) ui_scope_push(chrome_scope_editor_pick);
 }
 
+static void chrome_workspace_sync_palette(void)
+{
+    const struct map *m = session_map();
+    if (!m) return;
+    ui_color_set_palette(
+            ui_color_palette_generic, m->palette.colors.v, m->palette.colors.len);
+}
+
 static void chrome_workspace_sync_title(void)
 {
     const struct map *m = session_map();
@@ -181,6 +189,7 @@ void chrome_workspace_reset(void)
     chrome_file_ops_reset();
     chrome_autosave_reset_ui();
     chrome_workspace_sync_title();
+    chrome_workspace_sync_palette();
 }
 
 void chrome_workspace_close(void)
@@ -202,7 +211,7 @@ void chrome_workspace_startup(struct str cli_map_path)
 
     if (!str_empty(cli_map_path)) {
         chrome_session_cfg_apply(&cfg, false);
-        (void) chrome_file_open_path_ex(cli_map_path, false);
+        (void) chrome_file_open_path_ex(cli_map_path, false, true);
     }
     else {
         chrome_session_cfg_apply(&cfg, chrome_is_user_cfg());
@@ -215,12 +224,8 @@ void chrome_workspace_startup(struct str cli_map_path)
 
 void chrome_workspace_shutdown(void)
 {
-    if (chrome_is_user_cfg()) {
-        locus_cleanup(chrome_session_cfg_free) struct chrome_session_cfg cfg = {0};
-        chrome_session_cfg_capture(&cfg);
-        (void) chrome_session_cfg_save(&cfg, str_nil());
-    }
-    if (!chrome_as.awaiting)
+    chrome_file_persist_session_cfg();
+    if (!chrome_as.awaiting && !chrome_as.recover_failed)
         chrome_autosave_clear();
 }
 
@@ -240,6 +245,13 @@ void chrome_recent_clear(void)
     chrome_file_persist_session_cfg();
 }
 
+void chrome_workspace_poll_background(void)
+{
+    chrome_file_ops_poll();
+    chrome_autosave_poll();
+    chrome_autosave_tick();
+}
+
 void chrome_workspace_event(void)
 {
     if (ui_cmd_poll(chrome_cmd_file_new))       chrome_file_request_new();
@@ -256,11 +268,6 @@ void chrome_workspace_event(void)
         chrome_show(chrome_slot(chrome_slot_back) == chrome_view_light ? chrome_view_editor : chrome_view_light);
     }
     if (ui_cmd_poll(chrome_cmd_help_shortcuts)) chrome_show(chrome_view_shortcuts);
-    if (ui_cmd_poll(chrome_cmd_debug_screenshot)) chrome_workspace_debug_dump();
-
-    chrome_file_ops_poll();
-    chrome_autosave_poll();
-    chrome_autosave_tick();
 }
 
 
@@ -526,6 +533,7 @@ void chrome_workspace_on_slot_change(
         }
         if (new_view == chrome_view_editor) {
             chrome_workspace_sync_title();
+            chrome_workspace_sync_palette();
             if (old_view != chrome_view_nil) chrome_workspace_sync_assets();
         }
     }
@@ -533,13 +541,19 @@ void chrome_workspace_on_slot_change(
 
 void chrome_workspace_on_session_change(uint32_t topics)
 {
-    if (session_dirty()) chrome_file.quit_confirmed = false;
+    if ((topics & session_topic_presets) && session_autosave_sec() == 0 && !chrome_as.awaiting)
+        chrome_autosave_clear();
+
+    if ((topics & (session_topic_history | session_topic_map_meta)) && session_dirty())
+        chrome_file.quit_confirmed = false;
 
     constexpr uint32_t title_mask = session_topic_map_meta
         | session_topic_levels
         | session_topic_history;
-    if (topics & title_mask)
+    if (topics & title_mask) {
         chrome_workspace_sync_title();
+        chrome_workspace_sync_palette();
+    }
 
     if (topics & (session_topic_tool | session_topic_levels |
                   session_topic_pick | session_topic_viewport))

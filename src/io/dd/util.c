@@ -1,4 +1,4 @@
-/* dd_util.c
+/* util.c
    Rémi Attab (remi.attab@gmail.com), 25 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -28,9 +28,12 @@ static const struct io_dd_std_layer io_dd_std_layers[] = {
 
 static double io_dd_layer_shadow_h(int64_t z)
 {
-    if (z <= -100) return 0.0;
+    if (z <= 100)  return 0.0;
     if (z <= 200)  return 1.0;
     if (z < 400)   return 2.0;
+    if (z == 500)  return INFINITY;
+    if (z < 700)   return 3.0;
+    if (z >= 900)  return 0.0;
     return 4.0;
 }
 
@@ -46,6 +49,7 @@ static int64_t io_dd_export_layer_z(const struct map_level *lvl, map_id layer_id
 
     const struct map_layer *l = &lvl->layers.v[ix];
     double h = l->shadow_h;
+    if (isinf(h)) return 500;
     if (h <= 0.0) {
         if (wall_ix != SIZE_MAX && ix > wall_ix) return 900;
         if (ix == 0 && lvl->layers.len > 1 && lvl->layers.v[1].shadow_h <= 0.0)
@@ -63,6 +67,23 @@ static int64_t io_dd_export_layer_z(const struct map_level *lvl, map_id layer_id
 // -----------------------------------------------------------------------------
 // ARGB hex colors ("aarrggbb" / "rrggbb")
 // -----------------------------------------------------------------------------
+
+// Empirically calibrated multiplier translating DD's sRGB additive Light2D
+// energy into Locus's linear HDR lightmap (paired with smooth radial falloff).
+constexpr float io_dd_light_intensity_scale = 1.6f;
+
+static double io_dd_light_gain(struct rgba c)
+{
+    uint8_t cmax = locus_max(c.r, locus_max(c.g, c.b));
+    double boost = 1.0;
+    if (cmax > 0 && cmax < 255) {
+        double srgb_pk = (double) cmax / 255.0;
+        double lin_pk = (double) srgb_u8_to_linear(cmax);
+        if (lin_pk > 1e-4)
+            boost = locus_min(srgb_pk / lin_pk, 2.0);
+    }
+    return (double) io_dd_light_intensity_scale * boost;
+}
 
 static bool io_dd_parse_argb(struct str s, struct rgba *out)
 {
@@ -214,7 +235,7 @@ static void io_dd_import_uri(
         struct map_asset_ref *out)
 {
     raw = str_trim(raw);
-    if (str_empty(raw) || str_has_char(raw, '\0')) {
+    if (str_empty(raw) || !io_uri_path_valid(raw)) {
         map_asset_ref_clear(out);
         return;
     }

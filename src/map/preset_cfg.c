@@ -237,6 +237,13 @@ static bool map_preset_read_item(struct reader *in, struct map_preset_def *out)
                 return false;
             }
         }
+        else if (str_eq(key, str_lit("export-preset"))) {
+            if (!map_preset_read_name(
+                    in, "invalid export preset name", &out->export_preset))
+            {
+                return false;
+            }
+        }
         else if (!reader_skip_rest(in) || !reader_close(in)) {
             return false;
         }
@@ -360,7 +367,7 @@ bool map_preset_cfg_load(struct map_preset_cfg *out, struct str path)
     locus_cleanup(config_close) struct config cfg = {0};
     struct reader *in = nullptr;
     bool missing = false;
-    if (map_cfg_open_file(&cfg, path, &in, &missing)) {
+    if (config_open_file(&cfg, path, &in, &missing)) {
         if (missing) {
             map_preset_cfg_default(out);
             return true;
@@ -449,6 +456,8 @@ bool map_preset_cfg_save_mem(
         writer_field_sym(w, "unit", map_unit_str(d->unit));
         writer_field_f64(w, "cell-scale", d->cell.scale);
         writer_field_u64(w, "ppi", d->ppi);
+        struct str ep = str_trim(strbuf_str(&d->export_preset));
+        if (ep.len) writer_field_str(w, "export-preset", ep);
         writer_close(w);
     }
     writer_close(w);
@@ -473,12 +482,10 @@ bool map_preset_cfg_save(const struct map_preset_cfg *cfg, struct str path)
 // -----------------------------------------------------------------------------
 
 static bool map_cfg_read_rgba(
-        struct reader *in, struct strbuf *scratch, const char *field, struct rgba *out)
+        struct reader *in, struct strbuf *, const char *field, struct rgba *out)
 {
-    struct str s = {0};
-    if (!reader_str_view(in, scratch, &s) || !reader_close(in)) return false;
-    if (!rgba_parse_hex(s, out)) {
-        reader_errf(in, "invalid %s '%.*s'", field, str_fmt_n(s, 64));
+    if (!reader_rgba_compat(in, out) || !reader_close(in)) {
+        reader_errf(in, "invalid %s", field);
         return false;
     }
     return true;
@@ -504,7 +511,10 @@ void map_prefs_cfg_default(struct map_prefs_cfg *out)
     *out = (struct map_prefs_cfg) {
         .highlight_tint = map_default_highlight_tint,
         .gpu_cache_mb = map_prefs_gpu_cache_def_mb,
+        .autosave_sec = map_prefs_autosave_def_sec,
         .light_scale = map_prefs_light_scale_def,
+        .backup_on_save = true,
+        .nonprint_outline = true,
     };
 }
 
@@ -524,6 +534,11 @@ static bool map_prefs_read_form(struct reader *in, struct map_prefs_cfg *out)
             if (!reader_u64(in, &v) || !reader_close(in)) return false;
             out->gpu_cache_mb = map_prefs_clamp_gpu_mb(v);
         }
+        else if (str_eq(key, str_lit("autosave-sec"))) {
+            uint64_t v = 0;
+            if (!reader_u64(in, &v) || !reader_close(in)) return false;
+            out->autosave_sec = map_prefs_snap_autosave_sec(v);
+        }
         else if (str_eq(key, str_lit("light-scale"))) {
             double v = 0.0;
             if (!reader_f64(in, &v) || !reader_close(in)) return false;
@@ -532,6 +547,16 @@ static bool map_prefs_read_form(struct reader *in, struct map_prefs_cfg *out)
                 return false;
             }
             out->light_scale = map_prefs_snap_light_scale(v);
+        }
+        else if (str_eq(key, str_lit("backup-on-save"))) {
+            bool v = true;
+            if (!reader_bool(in, &v) || !reader_close(in)) return false;
+            out->backup_on_save = v;
+        }
+        else if (str_eq(key, str_lit("nonprint-outline"))) {
+            bool v = true;
+            if (!reader_bool(in, &v) || !reader_close(in)) return false;
+            out->nonprint_outline = v;
         }
         else if (!reader_skip_rest(in) || !reader_close(in)) {
             return false;
@@ -596,7 +621,7 @@ bool map_prefs_cfg_load(struct map_prefs_cfg *out, struct str path)
     locus_cleanup(config_close) struct config cfg = {0};
     struct reader *in = nullptr;
     bool missing = false;
-    if (map_cfg_open_file(&cfg, path, &in, &missing)) {
+    if (config_open_file(&cfg, path, &in, &missing)) {
         if (missing) {
             map_prefs_cfg_default(out);
             return true;
@@ -621,7 +646,10 @@ bool map_prefs_cfg_save_mem(const struct map_prefs_cfg *cfg, struct strbuf *out)
     writer_open_form(w, "prefs");
     map_cfg_write_rgba(w, "highlight-tint", cfg->highlight_tint);
     writer_field_u64(w, "gpu-cache-mb", map_prefs_clamp_gpu_mb(cfg->gpu_cache_mb));
+    writer_field_u64(w, "autosave-sec", map_prefs_snap_autosave_sec(cfg->autosave_sec));
     writer_field_f64(w, "light-scale", (double) light_scale);
+    writer_field_bool(w, "backup-on-save", cfg->backup_on_save);
+    writer_field_bool(w, "nonprint-outline", cfg->nonprint_outline);
     writer_close(w);
     return config_commit(&c);
 }

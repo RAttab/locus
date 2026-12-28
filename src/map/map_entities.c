@@ -8,11 +8,6 @@
 // indexing & internal helpers
 // -----------------------------------------------------------------------------
 
-static uint64_t map_pack_entity_ix(size_t lvl_ix, size_t ent_ix)
-{
-    return ((uint64_t) lvl_ix << 32) | (uint64_t) ent_ix;
-}
-
 static bool map_is_entity_kind(enum map_kind kind)
 {
     return kind == map_kind_path || kind == map_kind_wall ||

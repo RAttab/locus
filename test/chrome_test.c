@@ -71,6 +71,7 @@ static void chrome_ws_test_begin_rect(struct rect area)
     chrome_init((struct chrome_opts) {0});
     panels_register();
     editor_register();
+    chrome_set_level_renderer(editor_render_level_image, nullptr);
     chrome_reset();
     engine_set_host(chrome_test_host());
 }
@@ -86,6 +87,7 @@ static void chrome_ws_test_headless_begin(struct engine_headless_opts opts)
     chrome_init((struct chrome_opts) {0});
     panels_register();
     editor_register();
+    chrome_set_level_renderer(editor_render_level_image, nullptr);
     chrome_reset();
     engine_set_host(chrome_test_host());
 }

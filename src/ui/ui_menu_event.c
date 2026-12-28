@@ -254,9 +254,11 @@ static void ui_menu_sync_tooltip(void)
     if (strbuf_empty(&it->tooltip)) return;
 
     struct rect vp = ui_scroll_viewport(&p->scroll);
-    if (!rect_contains(vp, ev_mouse_pos())) return;
+    struct pos mp = ev_mouse_pos();
+    if (!rect_contains(vp, mp)) return;
     unit y = ui_menu_item_y(pane_ix, p->hover_ix);
     struct rect row_r = make_rect(vp.x, y, vp.w, ui_menu.s->row.h);
+    if (!rect_contains(row_r, mp)) return;
     ui_tooltip_set(row_r, ui_str_s(strbuf_str(&it->tooltip)));
 }
 

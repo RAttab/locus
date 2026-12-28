@@ -229,6 +229,9 @@ bool engine_init_headless(struct engine_headless_opts opts)
 
     glEnable(GL_DEBUG_OUTPUT);
     glDebugMessageCallback(&gl_error, nullptr);
+    glDebugMessageControl(
+            GL_DONT_CARE, GL_DONT_CARE, GL_DEBUG_SEVERITY_NOTIFICATION,
+            0, nullptr, locus_verbose() ? GL_TRUE : GL_FALSE);
 
     engine_apply_metrics(opts.size, make_dim(vp_w, vp_h), opts.scale);
 

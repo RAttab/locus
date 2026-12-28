@@ -53,7 +53,12 @@ static const struct test_case foo_tests[] = {
 ### 2. Handle Isolation, `stderr`, and Temp Files
 
 - Keep cases order-independent with fixed seeds (`make_rng(0)`) and in-memory stores (`config_read_mem()`, `config_write_mem()`). Free all allocations before returning.
-- `test_main()` captures `stderr` per case via `memfd_create` and discards it on pass. To assert logged errors in negative tests:
+- `test_main()` captures `stderr` per case via `memfd_create` and discards it on
+  pass. Reserve `test_stderr_read()` strictly for **negative-path** error
+  assertions and zero-stderr guards—never scrape `stderr`/`stdout` to verify
+  positive actions or info toasts (inspect typed state such as
+  `chrome_status_log_str()` instead so tests do not break under quiet/verbose
+  log gating):
 
 ```c
 test_stderr_clear();

@@ -106,6 +106,7 @@ struct editor_style
         struct { struct rgba idle, active, pick; float width; } frame;
         struct { float width; unit dot_sz; } grid;
         struct { float radius; struct rgba tint; } blur;
+        unit pan_thresh;
     } canvas;
 
     struct
@@ -181,7 +182,12 @@ struct editor_style
 
     struct
     {
-        struct editor_stroke_style nonprint, edit_frame, caret;
+        struct
+        {
+            struct editor_stroke_style stroke;
+            unit outset;
+        } nonprint;
+        struct editor_stroke_style edit_frame, caret;
         struct rgba select;
         sys_ts blink;
     } text;
@@ -302,6 +308,15 @@ struct editor_style
             struct editor_dot_style idle, hover;
         } gizmo;
     } light;
+
+    struct
+    {
+        struct { unit w, min_w, max_w; } drawer;
+        struct { unit thumb_px, well_max_h; } palette;
+        struct { struct dim size, min; unit lbl_w; } prefab;
+        struct { unit layer, area, path, wall, portal, object, text, light; } lbl_w;
+        unit area_ops_max_h;
+    } panel;
 };
 
 static struct editor_style editor_st;

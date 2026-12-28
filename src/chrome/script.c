@@ -13,6 +13,7 @@ struct chrome_script_ctx
     bool rendered;
     bool frame_dirty;
     bool events_dirty;
+    bool disable_io;
     size_t queued_events;
     uint32_t default_dpi;
     struct str shot_dir;
@@ -387,7 +388,8 @@ static bool chrome_script_cmd_frame(struct chrome_script_ctx *ctx, struct reader
     return true;
 }
 
-static bool chrome_script_cmd_click(struct chrome_script_ctx *ctx, struct reader *in)
+static bool chrome_script_click_n(
+        struct chrome_script_ctx *ctx, struct reader *in, uint8_t clicks)
 {
     enum ev_button_code btn = ev_button_left;
     struct pos pos = {0};
@@ -399,12 +401,22 @@ static bool chrome_script_cmd_click(struct chrome_script_ctx *ctx, struct reader
     chrome_script_flush(ctx);
 
     ev_inject_mouse(pos, true);
-    ev_inject_button(btn, ev_state_down, mods);
+    ev_inject_button_clicks(btn, ev_state_down, mods, clicks);
     chrome_script_step(ctx);
 
-    ev_inject_button(btn, ev_state_up, mods);
+    ev_inject_button_clicks(btn, ev_state_up, mods, clicks);
     chrome_script_step(ctx);
     return true;
+}
+
+static bool chrome_script_cmd_click(struct chrome_script_ctx *ctx, struct reader *in)
+{
+    return chrome_script_click_n(ctx, in, 0);
+}
+
+static bool chrome_script_cmd_dblclick(struct chrome_script_ctx *ctx, struct reader *in)
+{
+    return chrome_script_click_n(ctx, in, 2);
 }
 
 static bool chrome_script_cmd_press(struct chrome_script_ctx *ctx, struct reader *in)
@@ -554,6 +566,11 @@ static bool chrome_script_cmd_shot(struct chrome_script_ctx *ctx, struct reader 
 
 static bool chrome_script_cmd_load(struct chrome_script_ctx *ctx, struct reader *in)
 {
+    if (ctx->disable_io) {
+        reader_err(in, "script file I/O is disabled");
+        return false;
+    }
+
     locus_cleanup(strbuf_free) struct strbuf path = {0};
     if (!reader_path_compat(in, &path) || !reader_close(in))
         return false;
@@ -566,6 +583,11 @@ static bool chrome_script_cmd_load(struct chrome_script_ctx *ctx, struct reader 
     chrome_script_flush_events(ctx);
 
     enum io_format fmt = io_detect_ext(strbuf_str(&path));
+    if (fmt != io_format_locus && fmt != io_format_dd_map) {
+        reader_err(in, "unsupported map format");
+        return false;
+    }
+
     locus_cleanup(io_report_free) struct io_report rep = {0};
     bool ok = (fmt == io_format_dd_map)
         ? session_import_dd(strbuf_str(&path), &rep)
@@ -581,6 +603,11 @@ static bool chrome_script_cmd_load(struct chrome_script_ctx *ctx, struct reader 
 
 static bool chrome_script_cmd_save(struct chrome_script_ctx *ctx, struct reader *in)
 {
+    if (ctx->disable_io) {
+        reader_err(in, "script file I/O is disabled");
+        return false;
+    }
+
     locus_cleanup(strbuf_free) struct strbuf path = {0};
     if (!reader_path_compat(in, &path) || !reader_close(in))
         return false;
@@ -623,6 +650,7 @@ static bool chrome_script_exec(struct chrome_script_ctx *ctx, struct reader *in,
         { str_lit("chrome.toggle"),   chrome_script_cmd_chrome_toggle },
         { str_lit("frame"),       chrome_script_cmd_frame },
         { str_lit("click"),       chrome_script_cmd_click },
+        { str_lit("dblclick"),    chrome_script_cmd_dblclick },
         { str_lit("press"),       chrome_script_cmd_press },
         { str_lit("drag"),        chrome_script_cmd_drag },
         { str_lit("shot"),        chrome_script_cmd_shot },
@@ -644,6 +672,7 @@ static bool chrome_script_run_reader(struct reader *in, struct chrome_script_opt
     struct chrome_script_ctx ctx = {
         .default_dpi = opts.default_dpi,
         .shot_dir = opts.shot_dir,
+        .disable_io = opts.disable_io,
     };
     struct str cmd = {0};
     while (reader_next_form(in, &cmd)) {

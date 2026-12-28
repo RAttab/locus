@@ -6,7 +6,6 @@
   (items
     (path
       (local-id 1)
-      (group 0)
       (layer "Paths")
       (name "Trail")
       (curve
@@ -18,17 +17,15 @@
         (segs
           (seg quad 0.0 1.0)))
       (style
-        (asset "p://trail.png" 256 128)
+        (asset $"p://trail.png" 256 128)
         (scale 1.0)
-        (miter-limit 4.0)
         (flip false)
         (join round)
-        (tint "#ffffffff")
+        (tint #FFFFFFFF)
         (start fade len 0.5)
-        (end triangle last-seg 0.25)))
+        (end triangle last-seg)))
     (wall
       (local-id 2)
-      (group 0)
       (layer "Walls")
       (name "Stone Wall")
       (curve
@@ -36,40 +33,33 @@
         (catmull false)
         (pts
           (pt -2.0 -1.0 0.0 false)
-          (pt 2.0 -1.0 0.0 false))
-        (segs
-          (seg line)))
+          (pt 2.0 -1.0 0.0 false)))
       (style
-        (asset "p://wall.png" 256 64)
+        (asset $"p://wall.png" 256 64)
         (scale 1.0)
         (miter-limit 4.0)
         (join miter)
         (flip false)
-        (tint "#ffffffff")
+        (tint #FFFFFFFF)
         (end-cap
-          (asset "p://cap.png" 64 64)
-          (enabled true))
+          (asset $"p://cap.png" 64 64))
         (light
           (height infinite)
-          (mode opaque)
-          (tint "#ffffffff")
-          (opacity 1.0))))
+          (mode opaque))))
     (portal
       (local-id 3)
-      (group 0)
       (host 2 0)
       (layer "Walls")
       (name "Door")
-      (asset "p://door.png" 128 64)
-      (ring 0)
+      (asset $"p://door.png" 128 64)
       (seg 0 0.5)
       (offset 0.0)
       (pos 0.0 -1.0)
       (angle 0.0)
       (scale 1.0)
       (flipped false)
-      (cut true 1.0)
-      (light closed "#ffffffff" 1.0))
+      (cut 1.0)
+      (light closed))
     (area
       (local-id 4)
       (name "Room")
@@ -86,25 +76,19 @@
               (pt -1.0 -1.0 0.0 false)
               (pt 1.0 -1.0 0.0 false)
               (pt 1.0 1.0 0.0 false)
-              (pt -1.0 1.0 0.0 false))
-            (segs
-              (seg line)
-              (seg line)
-              (seg line)
-              (seg line)))))
+              (pt -1.0 1.0 0.0 false)))))
       (ops
         (op
           (kind floor)
           (layer "Floor")
           (name "Stone")
           (target all)
-          (asset "p://floor.png" 256 256)
+          (asset $"p://floor.png" 256 256)
           (scale 1.0)
           (rotation 0.0)
-          (tint "#ffffffff")
+          (tint #FFFFFFFF)
           (border
-            (asset "p://border.png" 256 64)
-            (enabled true)
+            (asset $"p://border.png" 256 64)
             (flip false)
             (scale 1.0)))
         (op
@@ -114,7 +98,7 @@
           (target pick 1)
           (palette
             (entry
-              (asset "p://rock.png" 64 64)
+              (asset $"p://rock.png" 64 64)
               (weight 1.0)))
           (seed 42)
           (density 1.0)
@@ -123,6 +107,6 @@
           (rot 0.0 6.28)
           (flip true true)
           (contain true)
-          (tint "#ffffffff")
-          (custom-color "#c04838ff")
+          (tint #FFFFFFFF)
+          (custom-color #C04838FF)
           (margin 0.1))))))

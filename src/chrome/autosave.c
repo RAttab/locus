@@ -8,9 +8,8 @@
 // state & constants
 // -----------------------------------------------------------------------------
 
-constexpr sys_ts chrome_autosave_idle_delay = 30 * sys_sec;
-constexpr sys_ts chrome_autosave_max_period = 120 * sys_sec;
-constexpr sys_ts chrome_autosave_retry_delay = 30 * sys_sec;
+constexpr sys_ts chrome_autosave_min_idle_delay = 5 * sys_sec;
+constexpr sys_ts chrome_autosave_retry_delay    = 30 * sys_sec;
 
 struct chrome_autosave_meta
 {
@@ -22,15 +21,56 @@ struct chrome_autosave_meta
 static struct
 {
     struct strbuf dir;
-    hist_id last_hist_id;
-    hist_id last_saved_hist_id;
+    uint64_t last_sig;
+    uint64_t last_saved_sig;
     sys_ts last_edit_ts;
     sys_ts last_save_ts;
     sys_ts retry_at;
     struct ui_dialog *dlg;
     struct strbuf msg;
     bool awaiting;
+    bool recover_failed;
 } chrome_as = {0};
+
+static uint64_t chrome_autosave_state_sig(void)
+{
+    const struct hist_tree *h = session_hist();
+    uint64_t sig = h ? (uint64_t) hist_current(h) : 0ULL;
+    sig = hash_u64(sig ^ (session_is_portable() ? 0x9e3779b97f4a7c15ULL : 0ULL));
+
+    struct io_print_opts eopts = {0};
+    struct str epreset = str_nil();
+    bool has_opts = session_map_export_opts(&eopts, &epreset);
+    if (!has_opts) epreset = session_map_export_preset();
+    if (epreset.len) sig ^= hash_u64(str_hash_key(epreset));
+    if (has_opts) {
+        sig ^= hash_u64(((uint64_t) eopts.format << 48)
+                | ((uint64_t) eopts.quality << 40)
+                | ((uint64_t) eopts.lossless << 32)
+                | (uint64_t) eopts.ppi);
+        sig ^= hash_u64(((uint64_t) eopts.tile.enabled << 48)
+                | ((uint64_t) eopts.tile.paper << 32)
+                | ((uint64_t) eopts.tile.orient << 24)
+                | ((uint64_t) eopts.scope << 16)
+                | ((uint64_t) eopts.tile.crop_marks << 3)
+                | ((uint64_t) eopts.show.grid << 2)
+                | ((uint64_t) eopts.show.lighting << 1)
+                | (uint64_t) eopts.show.non_print);
+        sig ^= hash_u64(eopts.size_cap_bytes);
+        uint64_t bits = 0;
+        double vals[] = {
+            eopts.cell_in,
+            eopts.tile.margin_in, eopts.tile.overlap_in,
+            eopts.tile.custom.w_in, eopts.tile.custom.h_in,
+        };
+        for (size_t i = 0; i < array_len(vals); ++i) {
+            double v = (vals[i] == 0.0) ? 0.0 : vals[i];
+            memcpy(&bits, &v, sizeof(bits));
+            sig = hash_u64(sig ^ bits);
+        }
+    }
+    return sig ? sig : 1ULL;
+}
 
 
 // -----------------------------------------------------------------------------
@@ -44,9 +84,19 @@ static void chrome_autosave_meta_free(struct chrome_autosave_meta *m)
     *m = (struct chrome_autosave_meta) {0};
 }
 
-static bool chrome_autosave_enabled(void)
+static bool chrome_autosave_dir_enabled(void)
 {
     return !strbuf_empty(&chrome_as.dir) || (chrome_is_user_cfg() && !engine_is_headless());
+}
+
+static uint32_t chrome_autosave_period_sec(void)
+{
+    return session_initialized() ? session_autosave_sec() : map_prefs_autosave_def_sec;
+}
+
+static bool chrome_autosave_enabled(void)
+{
+    return chrome_autosave_dir_enabled() && chrome_autosave_period_sec() > 0;
 }
 
 static bool chrome_autosave_resolve_dir(struct strbuf *out)
@@ -158,9 +208,8 @@ static void chrome_autosave_close(void)
 
 static void chrome_autosave_sync_baseline(void)
 {
-    const struct hist_tree *h = session_hist();
-    chrome_as.last_hist_id = h ? hist_current(h) : hist_id_nil;
-    chrome_as.last_saved_hist_id = chrome_as.last_hist_id;
+    chrome_as.last_sig = chrome_autosave_state_sig();
+    chrome_as.last_saved_sig = chrome_as.last_sig;
     chrome_as.last_edit_ts = 0;
     chrome_as.last_save_ts = 0;
     chrome_as.retry_at = 0;
@@ -169,11 +218,12 @@ static void chrome_autosave_sync_baseline(void)
 void chrome_autosave_set_dir(struct str dir)
 {
     strbuf_set(&chrome_as.dir, dir);
-    chrome_as.last_hist_id = hist_id_nil;
-    chrome_as.last_saved_hist_id = hist_id_nil;
+    chrome_as.last_sig = 0;
+    chrome_as.last_saved_sig = 0;
     chrome_as.last_edit_ts = 0;
     chrome_as.last_save_ts = 0;
     chrome_as.retry_at = 0;
+    chrome_as.recover_failed = false;
 }
 
 bool chrome_autosave_write_now(void)
@@ -189,7 +239,27 @@ bool chrome_autosave_write_now(void)
 
     if (!dir_create_all(strbuf_str(&dir))) return false;
 
-    struct io_locus_save_opts opts = { .portable = false };
+    struct io_asset_resolver res = session_asset_resolver();
+    bool portable = session_is_portable();
+    struct io_print_opts eopts = {0};
+    struct str epreset = str_nil();
+    bool has_export = session_map_export_opts(&eopts, &epreset);
+    if (!has_export) {
+        has_export = io_export_preset_cfg_find_any(
+                session_export_presets(), session_map_export_preset(),
+                &epreset, &eopts);
+    }
+
+    struct io_locus_save_opts opts = {
+        .portable = portable,
+        .no_backup = true,
+        .res = portable ? &res : nullptr,
+        .fallback = portable ? session_embeds() : nullptr,
+        .export_cfg = {
+            .opts = has_export ? &eopts : nullptr,
+            .preset = has_export ? epreset : str_nil(),
+        },
+    };
     if (!io_locus_save(strbuf_str(&locus_path), session_map(), opts, nullptr))
         return false;
 
@@ -198,41 +268,52 @@ bool chrome_autosave_write_now(void)
         return false;
     }
 
-    if (session_hist()) {
-        chrome_as.last_hist_id = hist_current(session_hist());
-        chrome_as.last_saved_hist_id = chrome_as.last_hist_id;
-    }
+    chrome_as.last_sig = chrome_autosave_state_sig();
+    chrome_as.last_saved_sig = chrome_as.last_sig;
+    chrome_as.recover_failed = false;
     return true;
 }
 
 void chrome_autosave_tick_at(sys_ts now)
 {
-    if (!chrome_autosave_enabled()) return;
+    if (!chrome_autosave_dir_enabled()) return;
 
-    const struct hist_tree *h = session_hist();
-    if (!h || !session_map()) return;
-
-    hist_id cur_id = hist_current(h);
-    if (!session_dirty()) {
-        chrome_as.last_hist_id = cur_id;
+    uint32_t period_sec = chrome_autosave_period_sec();
+    if (!period_sec) {
         chrome_as.last_edit_ts = 0;
         chrome_as.last_save_ts = 0;
         chrome_as.retry_at = 0;
         return;
     }
 
-    if (cur_id != chrome_as.last_hist_id) {
-        chrome_as.last_hist_id = cur_id;
+    const struct hist_tree *h = session_hist();
+    if (!h || !session_map()) return;
+
+    uint64_t cur_sig = chrome_autosave_state_sig();
+    if (!session_dirty()) {
+        chrome_as.last_sig = cur_sig;
+        chrome_as.last_edit_ts = 0;
+        chrome_as.last_save_ts = 0;
+        chrome_as.retry_at = 0;
+        return;
+    }
+
+    if (cur_sig != chrome_as.last_sig) {
+        chrome_as.last_sig = cur_sig;
         chrome_as.last_edit_ts = now;
         if (!chrome_as.last_save_ts) chrome_as.last_save_ts = now;
     }
-    if (chrome_as.last_saved_hist_id == cur_id) return;
+    if (chrome_as.last_saved_sig == cur_sig) return;
 
     if (!chrome_as.last_edit_ts) chrome_as.last_edit_ts = now;
     if (!chrome_as.last_save_ts) chrome_as.last_save_ts = now;
 
-    sys_ts idle_due = u64_saturate_add(chrome_as.last_edit_ts, chrome_autosave_idle_delay);
-    sys_ts cap_due  = u64_saturate_add(chrome_as.last_save_ts, chrome_autosave_max_period);
+    sys_ts max_period = (sys_ts) period_sec * sys_sec;
+    sys_ts idle_delay = locus_max(max_period / 4, chrome_autosave_min_idle_delay);
+    sys_ts retry_delay = locus_min(chrome_autosave_retry_delay, max_period);
+
+    sys_ts idle_due = u64_saturate_add(chrome_as.last_edit_ts, idle_delay);
+    sys_ts cap_due  = u64_saturate_add(chrome_as.last_save_ts, max_period);
     sys_ts due = locus_min(idle_due, cap_due);
     if (chrome_as.retry_at > due) due = chrome_as.retry_at;
 
@@ -242,7 +323,7 @@ void chrome_autosave_tick_at(sys_ts now)
             chrome_as.retry_at = 0;
         }
         else {
-            chrome_as.retry_at = u64_saturate_add(now, chrome_autosave_retry_delay);
+            chrome_as.retry_at = u64_saturate_add(now, retry_delay);
             engine_wake_at(chrome_as.retry_at);
         }
     }
@@ -258,10 +339,11 @@ void chrome_autosave_tick(void)
 
 void chrome_autosave_clear(void)
 {
-    chrome_as.last_saved_hist_id = hist_id_nil;
+    chrome_as.last_saved_sig = 0;
     chrome_as.last_edit_ts = 0;
     chrome_as.last_save_ts = 0;
     chrome_as.retry_at = 0;
+    chrome_as.recover_failed = false;
 
     locus_cleanup(strbuf_free) struct strbuf locus_path = {0};
     locus_cleanup(strbuf_free) struct strbuf meta_path = {0};
@@ -272,7 +354,7 @@ void chrome_autosave_clear(void)
 
 bool chrome_autosave_has_recovery(void)
 {
-    if (!chrome_autosave_enabled()) return false;
+    if (!chrome_autosave_dir_enabled()) return false;
 
     locus_cleanup(strbuf_free) struct strbuf locus_path = {0};
     if (!chrome_autosave_paths(&locus_path, nullptr)) return false;
@@ -287,17 +369,19 @@ bool chrome_autosave_recover(void)
     if (!file_exists(strbuf_str(&locus_path))) return false;
 
     locus_cleanup(chrome_autosave_meta_free) struct chrome_autosave_meta meta = {0};
-    (void) chrome_autosave_read_meta(strbuf_str(&meta_path), &meta);
+    bool has_meta = chrome_autosave_read_meta(strbuf_str(&meta_path), &meta);
 
     locus_cleanup(io_report_free) struct io_report rep = {0};
     if (!session_load_locus(strbuf_str(&locus_path), &rep)) {
+        chrome_as.recover_failed = true;
         chrome_log(st_error, "Failed to recover autosave: %s",
                 rep.err.len ? strbuf_cstr(&rep.err) : "read error");
         return false;
     }
 
+    chrome_as.recover_failed = false;
     session_set_file_path(strbuf_str(&meta.source));
-    session_set_portable(meta.portable);
+    if (has_meta) session_set_portable(meta.portable);
     if (session_hist()) {
         hist_clear_saved(session_hist());
         session_emit(session_topic_map_meta | session_topic_history);
@@ -317,8 +401,7 @@ bool chrome_autosave_recover(void)
 void chrome_autosave_discard(void)
 {
     chrome_autosave_clear();
-    if (session_hist())
-        chrome_as.last_hist_id = hist_current(session_hist());
+    chrome_as.last_sig = chrome_autosave_state_sig();
 }
 
 void chrome_autosave_prompt_recovery(void)

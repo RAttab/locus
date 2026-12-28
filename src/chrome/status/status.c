@@ -33,7 +33,8 @@ static void chrome_status_open_zoom_menu(struct chrome_status *st)
     chrome_status_pop_close(&st->pop.level);
     chrome_status_pop_close(&st->pop.layer);
 
-    ui_menu_begin_anchored(st->ui.panel, st, st->ui.zoom.w.r, chrome_status_zoom_menu_w, true);
+    ui_menu_begin_anchored(
+            st->ui.panel, st, st->ui.zoom.w.r, chrome_st.status.zoom_menu_w, true);
     ui_menu_cmd(chrome_cmd_editor_zoom_fit, .text = "Fit Map");
     ui_menu_sep();
     ui_menu_item(chrome_status_zoom_25,  .text = "25%");
@@ -92,7 +93,7 @@ static void chrome_status_render_log(const struct chrome_status *st, render_laye
 
 void chrome_status_init(struct chrome_view_state *state)
 {
-    struct ui_panel *panel = ui_panel_alloc_menu(make_dim(0, ui_status_h));
+    struct ui_panel *panel = ui_panel_alloc_menu(make_dim(0, chrome_st.status.h));
 
     struct chrome_status *st = mem_alloc_t(st);
     chrome_status_init_styles(st);
@@ -272,6 +273,13 @@ bool chrome_status_log_active(void)
     if (!chrome_view_exists(chrome_view_status)) return false;
     const struct chrome_status *st = chrome_state(chrome_view_status);
     return st->log.active;
+}
+
+struct str chrome_status_log_str(void)
+{
+    if (!chrome_view_exists(chrome_view_status)) return str_nil();
+    const struct chrome_status *st = chrome_state(chrome_view_status);
+    return st->log.active ? strbuf_str(&st->log.msg) : str_nil();
 }
 
 void chrome_status_close_popups(void)

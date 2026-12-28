@@ -29,7 +29,7 @@ build/locus -H -o out.png   # Headless EGL screenshot capture
 
 Locus imports and exports **Dungeondraft Format 3** (`.dungeondraft_map`) files
 directly from File Open, CLI (`locus map.dungeondraft_map`), automation scripts
-(`(load ...)`), and the **Export -> Dungeondraft** tab (`Ctrl+E`).
+(`(load ...)`), and the **Export -> Map File** tab (`Ctrl+E`).
 
 - **Supported**: Square grids (and `mod.snappy_mod` pointy/flat hex grids on
   import), multi-level documents, Z-ordered layers (`-400`..`900`), ambient
@@ -43,10 +43,10 @@ directly from File Open, CLI (`locus map.dungeondraft_map`), automation scripts
   splats, `water` polygons, `cave` bitmaps, `roofs`, `materials`, and `tiles`;
   non-shadow-casting Dungeondraft lights import as shadow-casting.
 - **Current Export Limitations** (exported with lossy-export warnings): hex
-  grids export as square grids, cone lights as point lights, custom light cookies
-  and elevation (`z`) as standard light textures, text rotation/halos are
-  dropped, Area holes are omitted from patterns, nested groups are flattened, and
-  loose non-Dungeondraft asset URIs are emitted verbatim.
+  grids export as square grids, cone lights as point lights, light elevation
+  (`z`) is dropped, text rotation/halos are dropped, Area holes are seam-split
+  into simple pattern shapes (hole outlines omitted), nested groups are
+  flattened, and loose non-Dungeondraft asset URIs are emitted verbatim.
 - **Goal**: Full bidirectional Dungeondraft parity as terrain, water, cave, roof,
   and tile features are implemented in upcoming Locus stages.
 

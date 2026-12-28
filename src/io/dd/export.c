@@ -1,4 +1,4 @@
-/* dd_export.c
+/* export.c
    Rémi Attab (remi.attab@gmail.com), 25 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -23,20 +23,24 @@ struct io_dd_export_ctx
     } packs;
     struct
     {
-        bool group, cone, cookie, light_z, lossy_uri, hex_grid, hole_pattern;
+        bool group, cone, light_z, lossy_uri, hex_grid;
+        struct { bool pattern, outline; } hole;
         struct { bool rot, halo; } text;
     } warned;
 };
+
+static void io_dd_fail(struct io_dd_export_ctx *ctx, struct str msg)
+{
+    if (!ctx->ok) return;
+    ctx->ok = false;
+    io_report_set_err(ctx->rep, msg);
+}
 
 static bool io_dd_scale_px(struct io_dd_export_ctx *ctx, double v, double *out)
 {
     double r = v * map_asset_ppc;
     if (!isfinite(r)) {
-        if (ctx->ok) {
-            ctx->ok = false;
-            io_report_set_err(ctx->rep,
-                    str_lit("coordinate or dimension overflows Dungeondraft pixel range"));
-        }
+        io_dd_fail(ctx, str_lit("coordinate or dimension overflows Dungeondraft pixel range"));
         return false;
     }
     *out = r;
@@ -47,11 +51,7 @@ static bool io_dd_scale_pt(struct io_dd_export_ctx *ctx, struct pt p, struct pt 
 {
     struct pt r = pt_scale(p, map_asset_ppc);
     if (!pt_finite(r)) {
-        if (ctx->ok) {
-            ctx->ok = false;
-            io_report_set_err(ctx->rep,
-                    str_lit("coordinate overflows Dungeondraft pixel range"));
-        }
+        io_dd_fail(ctx, str_lit("coordinate overflows Dungeondraft pixel range"));
         return false;
     }
     *out = r;
@@ -152,9 +152,9 @@ static void io_dd_w_manifest_entry(
 
     json_w_field_obj_open(w, "custom_color_overrides");
     json_w_field_bool(w, "enabled", ok ? meta.color_override.enabled : false);
-    json_w_field_f64(w, "min_redness", ok ? (double) meta.color_override.min_redness : 0.0);
-    json_w_field_f64(w, "min_saturation", ok ? (double) meta.color_override.min_saturation : 0.0);
-    json_w_field_f64(w, "red_tolerance", ok ? (double) meta.color_override.red_tolerance : 0.0);
+    json_w_field_f64(w, "min_redness", ok ? (double) f32_finite_or(meta.color_override.min_redness, 0.0f) : 0.0);
+    json_w_field_f64(w, "min_saturation", ok ? (double) f32_finite_or(meta.color_override.min_saturation, 0.0f) : 0.0);
+    json_w_field_f64(w, "red_tolerance", ok ? (double) f32_finite_or(meta.color_override.red_tolerance, 0.0f) : 0.0);
     json_w_obj_close(w);
     json_w_obj_close(w);
 }
@@ -394,21 +394,22 @@ static void io_dd_w_one_path(
         return;
     }
 
-    locus_cleanup(arr_cleanup) pt_arr local_pts = {0};
-    arr_reserve(&local_pts, world_pts.len);
+    locus_cleanup(arr_cleanup) pt_arr scaled_pts = {0};
+    arr_reserve(&scaled_pts, world_pts.len);
+    bool rel_ok = true;
     for (size_t i = 0; i < world_pts.len; ++i) {
         struct pt px = {0};
         if (!io_dd_scale_pt(ctx, world_pts.v[i], &px)) return;
-        struct pt local = pt_sub(px, origin_px);
-        if (!pt_finite(local)) {
-            if (ctx->ok) {
-                ctx->ok = false;
-                io_report_set_err(ctx->rep,
-                        str_lit("coordinate overflows Dungeondraft pixel range"));
-            }
-            return;
-        }
-        arr_push(&local_pts, local);
+        arr_push(&scaled_pts, px);
+        if (rel_ok && !pt_finite(pt_sub(px, origin_px))) rel_ok = false;
+    }
+
+    // If subtracting origin_px overflows (e.g. points spanning ±1e308 px),
+    // keep position at (0, 0) and emit unshifted absolute pixel coordinates.
+    if (!rel_ok) origin_px = make_pt(0.0, 0.0);
+    else {
+        for (size_t i = 0; i < scaled_pts.len; ++i)
+            scaled_pts.v[i] = pt_sub(scaled_pts.v[i], origin_px);
     }
 
     locus_cleanup(strbuf_free) struct strbuf uri = {0};
@@ -421,7 +422,7 @@ static void io_dd_w_one_path(
     io_dd_w_vec2(w, "position", origin_px);
     json_w_field_f64(w, "rotation", 0.0);
     io_dd_w_vec2(w, "scale", make_pt(1.0, 1.0));
-    io_dd_w_vec2_arr(w, "edit_points", local_pts.v, local_pts.len);
+    io_dd_w_vec2_arr(w, "edit_points", scaled_pts.v, scaled_pts.len);
     json_w_field_f64(w, "smoothness", smooth ? 1.0 : 0.0);
     json_w_field_str(w, "texture", strbuf_str(&uri));
     json_w_field_f64(w, "width", width_px);
@@ -527,11 +528,6 @@ static void io_dd_w_pattern_ring(
         const struct map_area_op *op, const struct poly *tpoly,
         const struct poly_ring *pr, struct str uri)
 {
-    if (pr->role == poly_ring_hole) {
-        io_dd_warn_once(ctx, &ctx->warned.hole_pattern,
-                "Area hole rings omitted from Dungeondraft patterns");
-        return;
-    }
     if (pr->len < 3) return;
 
     locus_cleanup(arr_cleanup) pt_arr px_pts = {0};
@@ -560,6 +556,166 @@ static void io_dd_w_pattern_ring(
     json_w_obj_close(w);
 }
 
+constexpr size_t io_dd_max_hole_splits = 64;
+typedef arr(struct poly) io_dd_poly_arr;
+
+static void io_dd_poly_arr_free(io_dd_poly_arr *a)
+{
+    if (!a) return;
+    for (size_t i = 0; i < a->len; ++i) poly_free(&a->v[i]);
+    arr_free(a);
+}
+
+static size_t io_dd_poly_hole_info(
+        const struct poly *p, poly_ring_meta_arr *meta, size_t *out_first_hole)
+{
+    poly_classify(p, meta);
+    size_t holes = 0;
+    size_t first = SIZE_MAX;
+    for (size_t i = 0; i < meta->len; ++i) {
+        if (!meta->v[i].valid || !meta->v[i].is_hole) continue;
+        if (first == SIZE_MAX) first = i;
+        holes++;
+    }
+    if (out_first_hole) *out_first_hole = first;
+    return holes;
+}
+
+static bool io_dd_split_poly_axis(
+        const struct poly *src, struct bbox b, double cut, bool vertical,
+        struct poly *out0, struct poly *out1)
+{
+    double bw = b.x1 - b.x0;
+    double bh = b.y1 - b.y0;
+    if (!f64_is_pos(bw) || !f64_is_pos(bh)) return false;
+
+    double pad = locus_max(1.0, 0.01 * locus_max(bw, bh));
+    double x0 = b.x0 - pad, x1 = b.x1 + pad;
+    double y0 = b.y0 - pad, y1 = b.y1 + pad;
+    if (!f64_all_finite(x0, x1, y0, y1) || !isfinite(x1 - x0) || !isfinite(y1 - y0))
+        return false;
+
+    locus_cleanup(poly_free) struct poly box0 = {0};
+    locus_cleanup(poly_free) struct poly box1 = {0};
+    if (vertical) {
+        if (!(cut > x0 && cut < x1)) return false;
+        poly_add_rect(&box0, x0, y0, cut - x0, y1 - y0, poly_ring_outer);
+        poly_add_rect(&box1, cut, y0, x1 - cut, y1 - y0, poly_ring_outer);
+    }
+    else {
+        if (!(cut > y0 && cut < y1)) return false;
+        poly_add_rect(&box0, x0, y0, x1 - x0, cut - y0, poly_ring_outer);
+        poly_add_rect(&box1, x0, cut, x1 - x0, y1 - cut, poly_ring_outer);
+    }
+
+    poly_clear(out0);
+    poly_clear(out1);
+    return poly_bool(src, &box0, poly_bool_intersect, out0)
+        && poly_bool(src, &box1, poly_bool_intersect, out1);
+}
+
+static bool io_dd_try_bisect_hole(
+        const struct poly *cur, const struct poly_ring_meta *hm, size_t n_holes,
+        struct poly *out0, struct poly *out1)
+{
+    struct bbox b = poly_bounds(cur);
+    if (!bbox_finite(b)) return false;
+
+    double hw = hm->bounds.x1 - hm->bounds.x0;
+    double hh = hm->bounds.y1 - hm->bounds.y0;
+    bool axes[2] = { hw >= hh, hw < hh };
+
+    locus_cleanup(arr_cleanup) poly_ring_meta_arr m0 = {0};
+    locus_cleanup(arr_cleanup) poly_ring_meta_arr m1 = {0};
+    locus_cleanup(poly_free) struct poly fb0 = {0};
+    locus_cleanup(poly_free) struct poly fb1 = {0};
+    bool has_fb = false;
+
+    for (size_t i = 0; i < 2; ++i) {
+        double cut = axes[i] ? hm->interior.x : hm->interior.y;
+        if (!io_dd_split_poly_axis(cur, b, cut, axes[i], out0, out1)) continue;
+        size_t h0 = io_dd_poly_hole_info(out0, &m0, nullptr);
+        size_t h1 = io_dd_poly_hole_info(out1, &m1, nullptr);
+        if (h0 < n_holes && h1 < n_holes && (out0->rings.len + out1->rings.len > 0))
+            return true;
+        if (!has_fb && out0->rings.len > 0 && out1->rings.len > 0) {
+            fb0 = *out0; *out0 = (struct poly) {0};
+            fb1 = *out1; *out1 = (struct poly) {0};
+            has_fb = true;
+        }
+    }
+
+    if (has_fb) {
+        poly_free(out0); *out0 = fb0; fb0 = (struct poly) {0};
+        poly_free(out1); *out1 = fb1; fb1 = (struct poly) {0};
+        return true;
+    }
+    return false;
+}
+
+static void io_dd_w_pattern_outer_rings(
+        struct io_dd_export_ctx *ctx, const struct map_level *lvl,
+        const struct map_area_op *op, const struct poly *p,
+        const poly_ring_meta_arr *meta, struct str uri)
+{
+    for (size_t ri = 0; ri < p->rings.len && ctx->ok; ++ri) {
+        if (meta->v[ri].valid && !meta->v[ri].is_hole)
+            io_dd_w_pattern_ring(ctx, lvl, op, p, &p->rings.v[ri], uri);
+    }
+}
+
+static void io_dd_w_pattern_poly(
+        struct io_dd_export_ctx *ctx, const struct map_level *lvl,
+        const struct map_area_op *op, const struct poly *tpoly, struct str uri)
+{
+    bool has_hole = false;
+    for (size_t ri = 0; ri < tpoly->rings.len; ++ri) {
+        if (tpoly->rings.v[ri].role == poly_ring_hole) { has_hole = true; break; }
+    }
+    if (!has_hole) {
+        for (size_t ri = 0; ri < tpoly->rings.len && ctx->ok; ++ri)
+            io_dd_w_pattern_ring(ctx, lvl, op, tpoly, &tpoly->rings.v[ri], uri);
+        return;
+    }
+
+    locus_cleanup(io_dd_poly_arr_free) io_dd_poly_arr stack = {0};
+    locus_cleanup(arr_cleanup) poly_ring_meta_arr meta = {0};
+    arr_push(&stack, poly_clone(tpoly));
+
+    size_t splits = 0;
+    bool did_split = false;
+    while (stack.len > 0 && ctx->ok) {
+        locus_cleanup(poly_free) struct poly cur = arr_pop(&stack);
+        size_t first_hole = SIZE_MAX;
+        size_t n_holes = io_dd_poly_hole_info(&cur, &meta, &first_hole);
+        if (n_holes == 0) {
+            io_dd_w_pattern_outer_rings(ctx, lvl, op, &cur, &meta, uri);
+            continue;
+        }
+
+        locus_cleanup(poly_free) struct poly p0 = {0};
+        locus_cleanup(poly_free) struct poly p1 = {0};
+        if (splits < io_dd_max_hole_splits &&
+            io_dd_try_bisect_hole(&cur, &meta.v[first_hole], n_holes, &p0, &p1))
+        {
+            did_split = true;
+            splits++;
+            if (p1.rings.len > 0) { arr_push(&stack, p1); p1 = (struct poly) {0}; }
+            if (p0.rings.len > 0) { arr_push(&stack, p0); p0 = (struct poly) {0}; }
+            continue;
+        }
+
+        io_dd_warn_once(ctx, &ctx->warned.hole.pattern,
+                "Area hole rings omitted from Dungeondraft patterns");
+        io_dd_w_pattern_outer_rings(ctx, lvl, op, &cur, &meta, uri);
+    }
+
+    if (did_split && op->floor.border.enabled) {
+        io_dd_warn_once(ctx, &ctx->warned.hole.outline,
+                "Area with holes split into multiple Dungeondraft patterns");
+    }
+}
+
 static void io_dd_w_patterns(struct io_dd_export_ctx *ctx, const struct map_level *lvl)
 {
     if (!ctx->ok) return;
@@ -584,11 +740,7 @@ static void io_dd_w_patterns(struct io_dd_export_ctx *ctx, const struct map_leve
 
             locus_cleanup(strbuf_free) struct strbuf uri = {0};
             io_dd_prep_uri(ctx, strbuf_str(&op->floor.asset.uri), &uri);
-
-            for (size_t ri = 0; ri < tpoly.rings.len && ctx->ok; ++ri) {
-                io_dd_w_pattern_ring(
-                        ctx, lvl, op, &tpoly, &tpoly.rings.v[ri], strbuf_str(&uri));
-            }
+            io_dd_w_pattern_poly(ctx, lvl, op, &tpoly, strbuf_str(&uri));
         }
     }
     if (ctx->ok) json_w_arr_close(w);
@@ -608,29 +760,27 @@ static void io_dd_w_lights(struct io_dd_export_ctx *ctx, const struct map_level 
         locus_cleanup(strbuf_free) struct strbuf nid = {0};
         io_dd_next_id(ctx, &nid);
 
-        if (strbuf_empty(&l->cookie.uri)) {
+        if (strbuf_empty(&l->cookie.uri))
             strbuf_set_cstr(&uri, "res://textures/lights/soft.png");
-        }
-        else {
+        else
             io_dd_prep_uri(ctx, strbuf_str(&l->cookie.uri), &uri);
-            io_dd_warn_once(ctx, &ctx->warned.cookie,
-                    "Light cookie exported as Dungeondraft light texture");
-        }
 
         if (l->kind == map_light_cone) {
             io_dd_warn_once(ctx, &ctx->warned.cone,
                     "Cone lights exported as Dungeondraft point lights");
         }
-        if (fabsf(l->z - 1.5f) > 0.5f) {
+        if (fabsf(l->z - 2.5f) > 0.5f) {
             io_dd_warn_once(ctx, &ctx->warned.light_z,
                     "Light elevation (z) not supported in Dungeondraft");
         }
+
+        double out_inten = (double) l->intensity / io_dd_light_gain(l->color.center);
 
         json_w_obj_open(w);
         io_dd_w_vec2(w, "position", pos_px);
         json_w_field_f64(w, "rotation", (double) l->angle);
         json_w_field_f64(w, "range", (double) l->radius.outer);
-        json_w_field_f64(w, "intensity", (double) l->intensity);
+        json_w_field_f64(w, "intensity", out_inten);
         io_dd_w_argb(w, "color", l->color.center);
         json_w_field_str(w, "texture", strbuf_str(&uri));
         json_w_field_bool(w, "shadows", true);
@@ -693,9 +843,9 @@ static struct rgba io_dd_export_ambient(const struct map_light_env *env)
     struct rgba c = env->ambient.out.color;
     float inten = env->ambient.out.intensity;
     return make_rgba(
-            (uint8_t) locus_bound(lroundf((float) c.r * inten), 0L, 255L),
-            (uint8_t) locus_bound(lroundf((float) c.g * inten), 0L, 255L),
-            (uint8_t) locus_bound(lroundf((float) c.b * inten), 0L, 255L),
+            linear_to_srgb_u8(srgb_u8_to_linear(c.r) * inten),
+            linear_to_srgb_u8(srgb_u8_to_linear(c.g) * inten),
+            linear_to_srgb_u8(srgb_u8_to_linear(c.b) * inten),
             255);
 }
 
@@ -779,9 +929,9 @@ static void io_dd_w_world(struct io_dd_export_ctx *ctx)
 
     json_w_field_obj_open(w, "grid");
     io_dd_w_argb(w, "color", m->grid.color);
-    json_w_field_cstr(w, "texture", m->grid.line == map_grid_line_dots
-            ? "res://textures/grid/dotted_line.png"
-            : "res://textures/grid/line.png");
+    json_w_field_cstr(w, "texture", m->grid.line == map_grid_line_solid
+            ? "res://textures/grid/line.png"
+            : "res://textures/grid/dotted_line.png");
     json_w_obj_close(w);
 
     json_w_field_bool(w, "wall_shadow", true);
@@ -847,7 +997,7 @@ bool io_dd_export_mem(
 bool io_dd_export(
         struct str path, const struct map *m,
         const struct io_asset_resolver *opt_res,
-        struct io_report *opt_out_rep)
+        bool backup, struct io_report *opt_out_rep)
 {
     if (opt_out_rep) io_report_free(opt_out_rep);
     if (!path_is_valid(path)) {
@@ -867,7 +1017,7 @@ bool io_dd_export(
         io_report_set_err(opt_out_rep, str_lit("failed to create parent directory"));
         return false;
     }
-    if (!file_write_atomic(path, buf.str, buf.len, true)) {
+    if (!file_write_atomic(path, buf.str, buf.len, backup)) {
         io_report_set_err(opt_out_rep, str_lit("failed to write .dungeondraft_map file"));
         return false;
     }

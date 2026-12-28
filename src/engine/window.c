@@ -320,6 +320,9 @@ void engine_init(void)
 
     glEnable(GL_DEBUG_OUTPUT);
     glDebugMessageCallback(&gl_error, nullptr);
+    glDebugMessageControl(
+            GL_DONT_CARE, GL_DONT_CARE, GL_DEBUG_SEVERITY_NOTIFICATION,
+            0, nullptr, locus_verbose() ? GL_TRUE : GL_FALSE);
 
     engine.view.area = make_rect(0, 0, locus_max(pl.rect.w, (unit) 1), locus_max(pl.rect.h, (unit) 1));
     engine_update_metrics();

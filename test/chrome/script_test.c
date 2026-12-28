@@ -413,6 +413,9 @@ static void t_script_errors(void)
             test_loc_here(), "load_missing", "(load \"/tmp/locus_nonexistent_map_xyz.locus\")",
             "failed to read .locus file");
     script_check_fail(
+            test_loc_here(), "load_bad_ext", "(load \"/tmp/locus_unsupported.txt\")",
+            "unsupported map format");
+    script_check_fail(
             test_loc_here(), "load_empty", "(load \"\")", "invalid map path");
     script_check_fail(
             test_loc_here(), "save_empty", "(save \"\")", "invalid map path");
@@ -620,7 +623,10 @@ static void script_fuzz_one(
     require_not_null(buf);
     if (len && data) memcpy(buf, data, len);
 
-    bool ok = chrome_script_run_mem("fuzz.cfg", buf, len, default_dpi);
+    bool ok = chrome_script_run_mem_opts("fuzz.cfg", buf, len, (struct chrome_script_opts) {
+        .default_dpi = default_dpi,
+        .disable_io = true,
+    });
     mem_free(buf);
 
     chrome_test_check_stderr(test_loc_here(), ok);
@@ -667,8 +673,9 @@ static void t_script_fuzz(void)
     locus_cleanup(chrome_ws_asset_fixture_close) struct chrome_ws_asset_fixture ff = {0};
     chrome_ws_test_begin();
     while (test_fuzz_next(&fz)) {
-        // Periodically reset font atlas state across persistent AFL iterations.
-        if (fz.iter > 0 && (fz.iter % 64) == 0) {
+        // Periodically reset font atlas state across PRNG iterations; skip in
+        // AFL/input mode so per-input execution remains deterministic.
+        if (fz.mode == test_fuzz_mode_prng && fz.iter > 0 && (fz.iter % 64) == 0) {
             chrome_test_end();
             chrome_ws_test_begin();
         }

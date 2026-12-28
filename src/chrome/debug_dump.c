@@ -52,6 +52,21 @@ static void chrome_debug_dump_header(struct strbuf *out, const char *ts)
             str_fmt(fp_title),
             (fw && fw->id) ? fw->id : "none");
 
+    if (ui_overlay_active()) {
+        strbuf_fmt(out, "overlays: count=%zu modal=%d views=",
+                ui_overlay_count(), (int) ui_overlay_has_modal());
+        bool any_modal = false;
+        for (enum chrome_view vid = 1; vid < chrome_view_len; ++vid) {
+            const struct chrome_view_state *v = &chrome.views[vid];
+            if (v->view == vid && v->modal && ui_modal_is_open(v->modal)) {
+                strbuf_fmt(out, "%s%s", any_modal ? "," : "", chrome_view_str(vid));
+                any_modal = true;
+            }
+        }
+        if (!any_modal) strbuf_append(out, str_lit("none"));
+        strbuf_push(out, '\n');
+    }
+
     if (session_pick_active()) {
         struct session_pick_preview pp = {0};
         (void) session_pick_preview(&pp);
@@ -78,6 +93,11 @@ static void chrome_debug_dump_views(struct strbuf *out)
         if (!vid || vid >= chrome_view_len) continue;
         struct chrome_view_state *v = &chrome.views[vid];
         if (v->view == vid && v->fn.debug_dump)
+            v->fn.debug_dump(v->state, out);
+    }
+    for (enum chrome_view vid = 1; vid < chrome_view_len; ++vid) {
+        struct chrome_view_state *v = &chrome.views[vid];
+        if (v->view == vid && v->modal && ui_modal_is_open(v->modal) && v->fn.debug_dump)
             v->fn.debug_dump(v->state, out);
     }
 }

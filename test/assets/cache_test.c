@@ -953,14 +953,40 @@ static void t_cache_canvas_budget_eviction(void)
         ids[i] = assets_uri_id(strbuf_str(&u));
     }
 
-    require(!cache_wait_canvas(db, ids[0]).pending);
-    require(!cache_wait_canvas(db, ids[1]).pending);
+    require(cache_wait_canvas(db, ids[0]).tex != 0U);
+    require(cache_wait_canvas(db, ids[1]).tex != 0U);
     expect(!assets_db_tex_get(db, ids[0]).pending); // Touch ids[0] -> ids[1] is LRU tail
-    require(!cache_wait_canvas(db, ids[2]).pending);
+    // Simulate panning away for two frames so ids[2] is admitted and evicts LRU tail ids[1].
+    assets_db_poll(db);
+    assets_db_poll(db);
+    require(cache_wait_canvas(db, ids[2]).tex != 0U);
 
     expect(!assets_db_tex_get(db, ids[0]).pending); // MRU survived
-    expect(assets_db_tex_get(db, ids[1]).pending);  // Evicted by byte budget
-    expect(!cache_wait_canvas(db, ids[1]).pending); // Wait for ids[1] (now [ids[1], ids[2]] in LRU)
+    struct assets_tex ev1 = assets_db_tex_get(db, ids[1]);
+    expect_eq(ev1.tex, 0U);  // Evicted by byte budget
+    expect(!ev1.pending);    // Same-frame thrash guard: ids[0]+ids[2] already fill current frame
+    assets_db_poll(db);
+    assets_db_poll(db);
+    require(cache_wait_canvas(db, ids[1]).tex != 0U); // Wait for ids[1] (now [ids[0], ids[1]] in LRU)
+
+    // Multi-frame thrash guard: touching [ids[0], ids[1]] (43690 B) under 50000 B budget
+    // refuses to enqueue ids[2] (+21845 > 50000) in BOTH forward and reversed draw orders.
+    assets_db_poll(db);
+    expect(!assets_db_tex_get(db, ids[0]).pending);
+    expect(!assets_db_tex_get(db, ids[1]).pending);
+    assets_db_poll(db);
+    // Reversed draw order: ids[2] requested BEFORE ids[0] & ids[1] on the new frame.
+    struct assets_tex thrash_rev = assets_db_tex_get(db, ids[2]);
+    expect_eq(thrash_rev.tex, 0U);
+    expect(!thrash_rev.pending);
+    expect(!assets_db_pending(db));
+    expect(!assets_db_tex_get(db, ids[0]).pending);
+    expect(!assets_db_tex_get(db, ids[1]).pending);
+    // Forward draw order on same frame also stays blocked.
+    struct assets_tex thrash = assets_db_tex_get(db, ids[2]);
+    expect_eq(thrash.tex, 0U);
+    expect(!thrash.pending);
+    expect(!assets_db_pending(db));
 
     // Raise budget to hold all 3 textures, verify all 3 hit, then shrink live.
     assets_db_set_canvas_budget(db, 70000U);
@@ -996,6 +1022,78 @@ static void t_cache_canvas_budget_eviction(void)
     expect(!assets_db_tex_get(db, ids[0]).pending);
     expect(!assets_db_tex_get(db, ids[1]).pending);
     expect(!assets_db_tex_get(db, ids[2]).pending);
+
+    assets_db_free(db);
+    engine_test_close();
+}
+
+static void t_cache_canvas_pan_away_unblocks(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_cache_pan_XXXXXX");
+    require(dir.ok);
+
+    locus_cleanup(strbuf_free) struct strbuf root_dir = {0};
+    path_join(&root_dir, make_str_cstr(dir.path), str_lit("assets"));
+    require(dir_create_all(strbuf_str(&root_dir)));
+
+    // 64x64 RGBA8 + mipmaps = 21845 bytes per texture; 2 fit in 50000 B budget.
+    locus_cleanup(image_buf_free) struct image_buf img64 =
+            cache_encode_solid(64, 64, make_rgba(80, 120, 200, 255), image_format_png);
+    require(img64.data);
+
+    const char *names[3] = { "p0.png", "p1.png", "p2.png" };
+    for (size_t i = 0; i < 3; ++i)
+        cache_write_img_file(test_loc_here(), strbuf_str(&root_dir), names[i], &img64);
+
+    engine_test_init(make_rect(0, 0, 128, 128));
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .no_default_root = true,
+        .gpu = { .canvas_cap = 16, .canvas_bytes = 50000U },
+    });
+    require_not_null(db);
+    require(assets_db_add_root(db, strbuf_str(&root_dir), asset_kind_floor));
+    require(assets_db_scan_sync(db));
+
+    struct str rid = strbuf_str(&assets_db_cfg(db)->roots.v[0].id);
+    asset_id ids[3] = {0};
+    for (size_t i = 0; i < 3; ++i) {
+        locus_cleanup(strbuf_free) struct strbuf u = {0};
+        strbuf_setf(&u, "fs:%.*s/%s", str_fmt(rid), names[i]);
+        ids[i] = assets_uri_id(strbuf_str(&u));
+    }
+
+    require(cache_wait_canvas(db, ids[0]).tex != 0U);
+    require(cache_wait_canvas(db, ids[1]).tex != 0U);
+    assets_db_poll(db);
+    expect(!assets_db_tex_get(db, ids[0]).pending);
+    expect(!assets_db_tex_get(db, ids[1]).pending);
+    assets_db_poll(db); // prev = 43690 B, cur = 0
+
+    // Frame 1: request ids[2] then ids[0], ids[1] + frame_end -> stays blocked, no enqueue.
+    struct assets_tex t2 = assets_db_tex_get(db, ids[2]);
+    expect_eq(t2.tex, 0U);
+    expect(!t2.pending);
+    expect(!assets_db_pending(db));
+    expect(!assets_db_tex_get(db, ids[0]).pending);
+    expect(!assets_db_tex_get(db, ids[1]).pending);
+    assets_db_frame_end(db);
+    expect(!assets_db_pending(db));
+
+    // Frame 2: pan away -> request ONLY ids[2] + frame_end, then poll -> enqueues & loads cleanly.
+    assets_db_poll(db); // prev = 43690 B, cur = 0
+    t2 = assets_db_tex_get(db, ids[2]);
+    expect_eq(t2.tex, 0U);
+    expect(!t2.pending);
+    expect(!assets_db_pending(db));
+    assets_db_frame_end(db);
+
+    assets_db_poll(db); // prev drops to 0
+    t2 = assets_db_tex_get(db, ids[2]);
+    expect(t2.pending);
+    expect(assets_db_pending(db));
+    t2 = cache_wait_canvas(db, ids[2]);
+    expect(!t2.pending && t2.tex != 0U);
 
     assets_db_free(db);
     engine_test_close();
@@ -1294,6 +1392,7 @@ static const struct test_case cache_tests[] = {
     test_case(cache_viewport_gen_progress_stress),
     test_case(cache_canvas_tex_and_fallback),
     test_case(cache_canvas_budget_eviction),
+    test_case(cache_canvas_pan_away_unblocks),
     test_case(cache_canvas_headless_gl_wrap),
     test_case(cache_embeds_read_raw_and_find_by_rel),
 };

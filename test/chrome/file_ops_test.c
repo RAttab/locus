@@ -63,6 +63,12 @@ static void t_file_ops_session_cfg_roundtrip_and_recent(void)
         .snap = false, .grid = true, .lighting = true,
         .ruler = false, .coords = true, .hi = true, .has_toggles = true,
     };
+    arr_push(&cfg.sections, ((struct chrome_section_cfg) {
+        .id = strbuf_from(str_lit("map_sec_resize")), .open = true,
+    }));
+    arr_push(&cfg.sections, ((struct chrome_section_cfg) {
+        .id = strbuf_from(str_lit("map_sec_grid")), .open = false,
+    }));
 
     locus_cleanup(strbuf_free) struct strbuf mem = {0};
     expect(chrome_session_cfg_save_mem(&cfg, &mem));
@@ -88,6 +94,11 @@ static void t_file_ops_session_cfg_roundtrip_and_recent(void)
     expect(!loaded.toggles.ruler);
     expect(loaded.toggles.coords);
     expect(loaded.toggles.hi);
+    expect_eq(loaded.sections.len, 2U);
+    expect_str_eq(strbuf_cstr(&loaded.sections.v[0].id), "map_sec_resize");
+    expect(loaded.sections.v[0].open);
+    expect_str_eq(strbuf_cstr(&loaded.sections.v[1].id), "map_sec_grid");
+    expect(!loaded.sections.v[1].open);
     expect_eq(loaded.recent.len, chrome_recent_max);
     expect_str_eq(strbuf_cstr(&loaded.recent.v[0]), promoted);
 
@@ -139,6 +150,38 @@ static void t_file_ops_session_cfg_roundtrip_and_recent(void)
     unit expected_left_w = chrome_elem_rect(chrome_view_scene, str_lit("panel")).w;
     expect_eq(expected_left_w, sc_r0.w + 40);
 
+    // Toggle collapsible drawer sections (direct Map panel + nested Light tool sublayout).
+    chrome_show_slot(chrome_view_map, chrome_slot_left);
+    engine_step();
+    chrome_test_click_elem(test_loc_here(), chrome_view_map, "panel");
+    struct ui_panel *map_p = ui_focus_panel();
+    require_not_null(map_p);
+    struct ui_section *sec_resize = ui_section_from_widget(
+            ui_layout_find_id(&map_p->layout, str_lit("map_sec_resize")));
+    struct ui_section *sec_grid = ui_section_from_widget(
+            ui_layout_find_id(&map_p->layout, str_lit("map_sec_grid")));
+    require_not_null(sec_resize);
+    require_not_null(sec_grid);
+
+    chrome_show_slot(chrome_view_tool, chrome_slot_left);
+    engine_step();
+    chrome_test_click_elem(test_loc_here(), chrome_view_tool, "panel");
+    struct ui_panel *tool_p = ui_focus_panel();
+    require_not_null(tool_p);
+    struct ui_section *sec_sun = ui_section_from_widget(
+            ui_layout_find_id(&tool_p->layout, str_lit("light.light_sec_sun")));
+    require_not_null(sec_sun);
+
+    expect(!ui_section_open(sec_resize));
+    expect(ui_section_open(sec_grid));
+    expect(!ui_section_open(sec_sun));
+    ui_section_set_open(sec_resize, true);
+    ui_section_set_open(sec_grid, false);
+    ui_section_set_open(sec_sun, true);
+
+    chrome_show_slot(chrome_view_scene, chrome_slot_left);
+    engine_step();
+
     char map_file[PATH_MAX] = {0};
     test_join_path(map_file, sizeof(map_file), dir.path, "saved session.locus");
     expect(session_save_locus(make_str_cstr(map_file), false, nullptr, 0, nullptr));
@@ -159,8 +202,18 @@ static void t_file_ops_session_cfg_roundtrip_and_recent(void)
     chrome_reset();
     expect_eq(session_map()->levels.len, 1U);
 
+    // Applying an empty config resets sections back to their defaults.
+    locus_cleanup(chrome_session_cfg_free) struct chrome_session_cfg blank = {0};
+    chrome_session_cfg_apply(&blank, false);
+    expect(!ui_section_open(sec_resize));
+    expect(ui_section_open(sec_grid));
+    expect(!ui_section_open(sec_sun));
+
     chrome_session_cfg_apply(&captured, true);
     engine_step();
+    expect(ui_section_open(sec_resize));
+    expect(!ui_section_open(sec_grid));
+    expect(ui_section_open(sec_sun));
     expect_str_eq(session_file_path().str, map_file);
     expect_eq(session_map()->levels.len, 2U);
     expect_eq(map_id_seq(session_map()->active_level), captured.active_level_seq);
@@ -262,6 +315,53 @@ static void t_file_ops_autosave_lifecycle(void)
     expect(rect_is_nil(chrome_file_modal_rect()));
     expect(!chrome_autosave_has_recovery());
 
+    // Autosave creates no .bak, triggers on portable toggle without a history entry,
+    // and preserves per-map export options on recovery.
+    char as_locus[PATH_MAX] = {0};
+    char as_bak[PATH_MAX] = {0};
+    char saved_map[PATH_MAX] = {0};
+    test_join_path(as_locus, sizeof(as_locus), as_dir, "recovery.locus");
+    test_join_path(as_bak, sizeof(as_bak), as_dir, "recovery.locus.bak");
+    test_join_path(saved_map, sizeof(saved_map), dir.path, "as_base.locus");
+    expect(session_save_locus(make_str_cstr(saved_map), false, nullptr, 0, nullptr));
+    expect(!session_dirty());
+    chrome_autosave_clear();
+    (void) engine_test_take_wake();
+    session_set_portable(true);
+    expect(session_dirty());
+    chrome_autosave_tick_at(t0);
+    expect_eq(engine_test_take_wake(), t0 + 30 * sys_sec);
+    chrome_autosave_tick_at(t0 + 30 * sys_sec);
+    expect(chrome_autosave_has_recovery());
+    expect(!file_exists(make_str_cstr(as_bak)));
+
+    struct io_print_opts eopts = io_print_opts_default();
+    eopts.format = image_format_jpeg;
+    eopts.quality = 73;
+    eopts.ppi = 180;
+    session_set_map_export_opts(&eopts, str_lit("Custom Recover"));
+    expect(chrome_autosave_write_now());
+    expect(!file_exists(make_str_cstr(as_bak)));
+
+    expect(file_remove(make_str_cstr(as_locus)));
+    session_set_portable(false);
+    (void) engine_test_take_wake();
+    chrome_autosave_tick_at(t0 + 40 * sys_sec);
+    expect_eq(engine_test_take_wake(), t0 + 70 * sys_sec);
+    chrome_autosave_tick_at(t0 + 70 * sys_sec);
+    expect(chrome_autosave_has_recovery());
+
+    session_reset_map(nullptr);
+    hist_mark_saved(session_hist());
+    expect(chrome_autosave_recover());
+    struct io_print_opts got_opts = {0};
+    struct str got_preset = str_nil();
+    expect(session_map_export_opts(&got_opts, &got_preset));
+    expect_str_eq(got_preset.str, "Custom Recover");
+    expect(io_print_opts_eq(&got_opts, &eopts));
+    expect(!session_is_portable());
+    chrome_autosave_clear();
+
     // Failure backoff: when write fails, retry_at backs off +30s instead of retrying every frame.
     char bad_as[PATH_MAX] = {0};
     test_join_path(bad_as, sizeof(bad_as), dir.path, "as_blocker");
@@ -296,6 +396,48 @@ static void t_file_ops_autosave_lifecycle(void)
     session_reset_map(nullptr);
     expect(chrome_autosave_recover());
     expect(str_empty(session_file_path()));
+    chrome_autosave_clear();
+
+    // Configurable frequency (60s -> 15s idle / 60s cap) and disabling (0 = off).
+    chrome_autosave_clear();
+    struct map_prefs_cfg fast_as = *session_prefs();
+    fast_as.autosave_sec = 60;
+    expect(session_apply_prefs((struct session_prefs_update) { .prefs = &fast_as }));
+    expect_eq(session_autosave_sec(), 60U);
+
+    expect(session_set_map_name(str_lit("Fast Autosave")));
+    (void) engine_test_take_wake();
+    chrome_autosave_tick_at(t0);
+    expect_eq(engine_test_take_wake(), t0 + 15 * sys_sec);
+    expect(!chrome_autosave_has_recovery());
+    chrome_autosave_tick_at(t0 + 15 * sys_sec);
+    expect(chrome_autosave_has_recovery());
+
+    // Disabling autosave clears existing recovery files and suppresses writes/wakes.
+    struct map_prefs_cfg off_as = *session_prefs();
+    off_as.autosave_sec = 0;
+    expect(session_apply_prefs((struct session_prefs_update) { .prefs = &off_as }));
+    expect_eq(session_autosave_sec(), 0U);
+    expect(!chrome_autosave_has_recovery());
+    expect(!chrome_autosave_write_now());
+
+    expect(session_set_map_name(str_lit("No Autosave")));
+    (void) engine_test_take_wake();
+    chrome_autosave_tick_at(t0 + 200 * sys_sec);
+    expect_eq(engine_test_take_wake(), 0ULL);
+    expect(!chrome_autosave_has_recovery());
+    chrome_autosave_tick_at(t0 + 600 * sys_sec);
+    expect(!chrome_autosave_has_recovery());
+
+    // Re-enabling autosave resumes scheduling on an already-dirty map.
+    struct map_prefs_cfg def_as = *session_prefs();
+    def_as.autosave_sec = map_prefs_autosave_def_sec;
+    expect(session_apply_prefs((struct session_prefs_update) { .prefs = &def_as }));
+    (void) engine_test_take_wake();
+    chrome_autosave_tick_at(t0 + 700 * sys_sec);
+    expect_eq(engine_test_take_wake(), t0 + 730 * sys_sec);
+    chrome_autosave_tick_at(t0 + 730 * sys_sec);
+    expect(chrome_autosave_has_recovery());
     chrome_autosave_clear();
 
     // CLI map launch with existing unrecovered autosave preserves recovery & prompts recovery modal.
@@ -339,7 +481,7 @@ static void t_file_ops_dirty_guard_and_save_open(void)
         .size = make_dim(640, 480),
         .no_msaa = true,
     });
-    chrome_set_tile_renderer(editor_render_level_tile, nullptr);
+    chrome_set_level_renderer(editor_render_level_image, nullptr);
     engine_step();
 
     // 1. Clean map closes immediately; dirty map returns false and opens dirty dialog.
@@ -374,7 +516,7 @@ static void t_file_ops_dirty_guard_and_save_open(void)
         .size = make_dim(640, 480),
         .no_msaa = true,
     });
-    chrome_set_tile_renderer(editor_render_level_tile, nullptr);
+    chrome_set_level_renderer(editor_render_level_image, nullptr);
     engine_step();
 
     char map_path[PATH_MAX] = {0};
@@ -475,6 +617,33 @@ static void t_file_ops_dirty_guard_and_save_open(void)
     file_ops_click_elem(test_loc_here(), "file_dialog.cancel");
     expect(rect_is_nil(chrome_file_elem(str_lit("file_dialog"))));
 
+    // New -> Discard -> Cancel and Open Recent (missing file) -> Discard preserve dirty & autosave.
+    char dirty_as[PATH_MAX] = {0};
+    test_join_path(dirty_as, sizeof(dirty_as), dir.path, "dirty_as");
+    chrome_autosave_set_dir(make_str_cstr(dirty_as));
+    expect(chrome_autosave_write_now());
+    expect(chrome_autosave_has_recovery());
+
+    chrome_file_request_new();
+    engine_step();
+    file_ops_click_elem(test_loc_here(), "discard");
+    engine_step();
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("modal"))));
+    chrome_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_cancel");
+    engine_step();
+    expect(session_dirty());
+    expect(chrome_autosave_has_recovery());
+
+    char missing_recent[PATH_MAX] = {0};
+    test_join_path(missing_recent, sizeof(missing_recent), dir.path, "does_not_exist.locus");
+    chrome_file_request_open_recent(make_str_cstr(missing_recent));
+    engine_step();
+    file_ops_click_elem(test_loc_here(), "discard");
+    engine_step();
+    expect(session_dirty());
+    expect(chrome_autosave_has_recovery());
+    test_stderr_clear();
+
     chrome_ws_test_headless_end();
 }
 
@@ -493,7 +662,7 @@ static void t_file_ops_preview_probe(void)
         .size = make_dim(320, 240),
         .no_msaa = true,
     });
-    chrome_set_tile_renderer(editor_render_level_tile, nullptr);
+    chrome_set_level_renderer(editor_render_level_image, nullptr);
     engine_step();
 
     char locus_path[PATH_MAX] = {0};
@@ -542,24 +711,100 @@ static void t_file_ops_preview_probe(void)
     expect(!chrome_file_preview_load(nullptr, make_str_cstr(png_path), &prev));
     ui_file_preview_free(&prev);
 
-    // Guard chrome_file_can_close_now() when save_dlg is open for non-quit pending action.
-    session_reset_map(nullptr);
-    expect(session_set_map_name(str_lit("Save Guard Map")));
-    expect(session_dirty());
-    chrome_file_request_new();
+    // Window close request over an open modal must still drive dirty.dlg and quit cleanly.
+    expect(session_set_map_name(str_lit("Dirty Over BgModal")));
+    struct ui_modal bg_modal = ui_modal(.title = "BgModal", .size = make_dim(200, 120));
+    ui_modal_open(&bg_modal);
     engine_step();
-    file_ops_click_elem(test_loc_here(), "ok");
-    engine_step();
-    expect(!rect_is_nil(chrome_file_elem(str_lit("file_dialog"))));
     expect(!chrome_close_req(nullptr));
     engine_step();
-    expect(!rect_is_nil(chrome_file_elem(str_lit("file_dialog"))));
-    expect(rect_is_nil(chrome_file_elem(str_lit("ok"))));
-    expect(!engine_should_quit());
-    file_ops_click_elem(test_loc_here(), "file_dialog.cancel");
-    expect(rect_is_nil(chrome_file_elem(str_lit("file_dialog"))));
+    expect(!rect_is_nil(chrome_file_elem(str_lit("discard"))));
+    file_ops_click_elem(test_loc_here(), "discard");
+    engine_step();
+    expect(engine_should_quit());
+    ui_modal_free(&bg_modal);
+
+    // Wide 2048x512 map produces a thumbnail with ~4:1 aspect ratio (dst_w / dst_h >= 3.5).
+    struct map_grid wide_g = map_grid_default();
+    wide_g.w = 2048;
+    wide_g.h = 512;
+    wide_g.ppi = map_grid_min_ppi;
+    session_reset_map(map_alloc((struct map_opts) {
+        .name = str_lit("Wide Map"),
+        .grid = wide_g,
+    }));
+    locus_cleanup(arr_cleanup) u8_arr wide_thumb = {0};
+    require(chrome_render_map_thumb(io_locus_thumb_px, &wide_thumb));
+    struct image_info wide_info = {0};
+    require(image_probe(wide_thumb.v, wide_thumb.len, &wide_info));
+    expect_le(wide_info.w, io_locus_thumb_px);
+    expect_gt(wide_info.h, 0U);
+    expect_ge((double) wide_info.w / (double) wide_info.h, 3.5);
 
     chrome_ws_test_headless_end();
+}
+
+static void t_file_ops_review_regressions(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_chrome_rev_XXXXXX");
+    require(dir.ok);
+
+    chrome_ws_test_begin();
+    engine_step();
+
+    // 1. Save As with dot in stem ("castle.v2") appends default_ext ".locus".
+    char save_dir[PATH_MAX] = {0};
+    test_join_path(save_dir, sizeof(save_dir), dir.path, "maps");
+    require(dir_create_all(make_str_cstr(save_dir)));
+    struct ui_file_filter filt = { "Locus Maps (*.locus)", ".locus" };
+    struct ui_file_dialog *dlg = ui_file_dialog_alloc(
+            .mode = ui_file_save,
+            .default_ext = ".locus",
+            .filters = &filt,
+            .filters_len = 1);
+    ui_file_dialog_open(dlg, save_dir, "castle.v2");
+    engine_step();
+    struct rect ok_r = ui_file_dialog_elem(dlg, str_lit("ok"));
+    require(!rect_is_nil(ok_r));
+    ev_inject_mouse(make_pos(ok_r.x + ok_r.w / 2, ok_r.y + ok_r.h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_eq(ui_file_dialog_event(dlg), ui_dialog_ok);
+    expect(path_has_ext(ui_file_dialog_path(dlg), str_lit(".locus")));
+    expect(str_ends_with(ui_file_dialog_path(dlg), str_lit("castle.v2.locus")));
+    ui_file_dialog_free(dlg);
+
+    // 2. Startup chrome_session_cfg_apply() with last_map does not clobber locus.cfg
+    //    with pre-apply workspace defaults.
+    char cfg_file[PATH_MAX] = {0};
+    char map_file[PATH_MAX] = {0};
+    test_join_path(cfg_file, sizeof(cfg_file), dir.path, "locus.cfg");
+    test_join_path(map_file, sizeof(map_file), save_dir, "saved.locus");
+    session_set_cfg_path(make_str_cstr(cfg_file));
+    expect(session_set_map_name(str_lit("Saved Startup Map")));
+    expect(session_save_locus(make_str_cstr(map_file), false, nullptr, 0, nullptr));
+
+    locus_cleanup(chrome_session_cfg_free) struct chrome_session_cfg cfg = {0};
+    strbuf_set_cstr(&cfg.last_map, map_file);
+    cfg.left_view = chrome_view_scene;
+    cfg.left_w = 340;
+    cfg.cam = (typeof(cfg.cam)) { .x = 9.0, .y = 7.0, .zoom = 1.75, .valid = true };
+    expect(chrome_session_cfg_save(&cfg, make_str_cstr(cfg_file)));
+
+    session_reset_map(nullptr);
+    chrome_reset();
+    chrome_session_cfg_apply(&cfg, true);
+    engine_step();
+
+    locus_cleanup(chrome_session_cfg_free) struct chrome_session_cfg on_disk = {0};
+    expect(chrome_session_cfg_load(&on_disk, make_str_cstr(cfg_file)));
+    expect_eq(on_disk.left_view, chrome_view_scene);
+    expect_eq(on_disk.left_w, 340);
+    expect_near(on_disk.cam.zoom, 1.75, 1e-6);
+
+    chrome_test_end();
 }
 
 
@@ -572,4 +817,5 @@ static const struct test_case file_ops_tests[] = {
     test_case(file_ops_autosave_lifecycle),
     test_case(file_ops_dirty_guard_and_save_open),
     test_case(file_ops_preview_probe),
+    test_case(file_ops_review_regressions),
 };

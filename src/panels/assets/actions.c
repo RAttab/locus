@@ -8,10 +8,6 @@
 // asset actions, context menu, & tags modal
 // -----------------------------------------------------------------------------
 
-constexpr unit panels_assets_tags_w = 360;
-constexpr unit panels_assets_tags_h = 154;
-constexpr unit panels_assets_tags_min_w = 280;
-constexpr unit panels_assets_tags_min_h = 136;
 
 static void panels_assets_run_query(struct panels_assets *);
 static void panels_assets_pick_restore_sel(struct panels_assets *);
@@ -161,8 +157,8 @@ static void panels_assets_tags_init(struct panels_assets *ax)
     ax->ui.tags.modal = ui_modal(
             .title = "Edit Custom Tags",
             .id = "tags_modal",
-            .size = make_dim(panels_assets_tags_w, panels_assets_tags_h),
-            .min_size = make_dim(panels_assets_tags_min_w, panels_assets_tags_min_h),
+            .size = panels_st.assets.tags.size,
+            .min_size = panels_st.assets.tags.min,
             .closable = true,
             .ops = &panels_assets_tags_modal_ops);
     ax->ui.tags.asset_lbl = ui_label(

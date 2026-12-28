@@ -34,6 +34,12 @@ in `build/test/<mod>` (or `build/san/test/<mod>` under sanitizers) linked agains
   buffer via `test_stderr_read(dst, cap)` (flushes `stderr`, copies up to
   `cap - 1` NUL-terminated bytes, returns total captured bytes) and
   `test_stderr_clear()`.
+- **Do not scrape `stdout`/`stderr` for positive assertions**: Reserve
+  `test_stderr_read()` strictly for negative-path diagnostic checks (verifying
+  an error/warning was emitted) and zero-stderr guards on valid paths. To verify
+  a positive UI/command outcome or status toast, expose and inspect typed state
+  directly (e.g., `chrome_status_log_str()` / `chrome_status_log_active()`) so
+  tests remain independent of logging verbosity (`-v` / `--verbose`).
 - When a failure occurs, output as much diagnostic detail as possible (file and
   line, input parameters, expected vs. actual values, internal container/buffer
   state, and seed) so bugs can be diagnosed directly from failure output.

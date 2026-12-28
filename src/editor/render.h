@@ -10,7 +10,7 @@
 // render constants & cache types
 // -----------------------------------------------------------------------------
 
-constexpr render_layer editor_level_layers = 6;
+constexpr render_layer editor_level_layers = 7;
 constexpr render_layer editor_tool_layers  = 4;
 constexpr size_t editor_mesh_cache_cap     = 2048;
 
@@ -143,6 +143,7 @@ void editor_render_portal_ctx(
         const struct map_wall *opt_host, const struct map_curve_flat *opt_host_flat,
         bool hi_entity, uint8_t alpha_mul);
 
+void editor_ref_fill_dims(struct map_asset_ref *dst);
 void editor_render_missing_rect(
         render_layer layer, struct rect dst,
         float angle, float radius, uint8_t alpha_mul);

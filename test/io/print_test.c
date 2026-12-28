@@ -114,10 +114,14 @@ static void t_print_plan_single_and_tiled(void)
     expect(bbox_eq(plan.sheets.v[0].world, make_bbox(0.0, 0.0, 20.0, 20.0)));
     expect_gt(plan.est_bytes_per_sheet, 0ULL);
 
-    // Non-tiled rejects > image_dim_max (32768).
+    // Non-tiled rejects > image_dim_max (32768) and > image_bytes_max (1 GiB RGBA).
     struct map_grid big = g;
     big.w = 40; big.h = 40; big.ppi = 1000;
     expect(!io_print_plan_build(&big, &def, &plan));
+
+    struct map_grid over_mem = g;
+    over_mem.w = 100; over_mem.h = 100; over_mem.ppi = 200; // 20000x20000 (> 1 GiB RGBA)
+    expect(!io_print_plan_build(&over_mem, &def, &plan));
 
     // Tiled Letter portrait @ 300 PPI (8.5x11", 0.25" margin -> 8x10.5" trim):
     // 20x20" map -> cols = ceil(20/8) = 3, rows = ceil(20/10.5) = 2 -> 6 sheets.
@@ -145,8 +149,17 @@ static void t_print_plan_single_and_tiled(void)
     expect_eq(s12->art_px.x, 0U);  expect_eq(s12->art_px.w, 2550U); // both sides bleed
 
     expect_eq(s13->row, 1U); expect_eq(s13->col, 3U);
+    expect_eq(s13->trim_px.x, 75U); // flush with left printable border (not centered)
+    expect_eq(s13->trim_px.y, 75U);
     expect_eq(s13->trim_px.w, 1200U);
+    expect_eq(s13->art_px.x, 0U);   // left bleed sits in left margin
     expect_eq(s13->art_px.w, 1275U); // left bleed only
+
+    const struct io_print_sheet *s21 = &plan.sheets.v[3];
+    expect_eq(s21->row, 2U); expect_eq(s21->col, 1U);
+    expect_eq(s21->trim_px.x, 75U);
+    expect_eq(s21->trim_px.y, 75U); // flush with top printable border (not centered)
+    expect_eq(s21->art_px.y, 0U);   // top bleed sits in top margin
 
     // Verify exact world pixel scale (1 px = 1 / (300 * 1.0)) and shared trim boundary!
     double px_to_w = 1.0 / 300.0;
@@ -238,8 +251,8 @@ static void t_print_recommend_and_paths(void)
     struct io_print_rec r1 = io_print_recommend(&plan, &opts);
     expect(!r1.over_cap);
 
-    // Cap tighter than PNG (~62 MB) but reachable via WebP q85 (~16 MB).
-    opts.size_cap_bytes = 17ULL << 20;
+    // Cap tighter than PNG (~41 MiB) but reachable via WebP q85 (~3.2 MiB).
+    opts.size_cap_bytes = 4ULL << 20;
     struct io_print_rec r2 = io_print_recommend(&plan, &opts);
     expect(r2.over_cap);
     expect_eq(r2.format, image_format_webp);
@@ -247,8 +260,8 @@ static void t_print_recommend_and_paths(void)
     expect_eq(r2.ppi, 300U);
     expect(r2.est_bytes <= opts.size_cap_bytes);
 
-    // Tighter cap (~15 MiB) steps quality down at 300 PPI.
-    opts.size_cap_bytes = 15ULL << 20;
+    // Tighter cap (~2.0 MiB, below WebP q85 & JPEG q80) steps WebP quality down at 300 PPI.
+    opts.size_cap_bytes = 2000ULL << 10;
     struct io_print_rec r2b = io_print_recommend(&plan, &opts);
     expect(r2b.over_cap);
     expect_eq(r2b.format, image_format_webp);
@@ -258,7 +271,7 @@ static void t_print_recommend_and_paths(void)
     expect(r2b.est_bytes <= opts.size_cap_bytes);
 
     // Tighter cap forces lower PPI.
-    opts.size_cap_bytes = 2ULL << 20;
+    opts.size_cap_bytes = 512ULL << 10;
     struct io_print_rec r3 = io_print_recommend(&plan, &opts);
     expect(r3.over_cap);
     expect_lt(r3.ppi, 300U);
@@ -283,6 +296,92 @@ static void t_print_recommend_and_paths(void)
     expect_eq(r4.ppi, 72U);
 
     io_print_plan_free(&plan);
+
+    // PPI-aware BPP curve: higher PPI compresses to fewer bytes/pixel.
+    expect_gt(io_print_estimate_bpp(image_format_jpeg, 90, false, 100),
+              io_print_estimate_bpp(image_format_jpeg, 90, false, 300));
+    expect_gt(io_print_estimate_bpp(image_format_webp, 80, false, 100),
+              io_print_estimate_bpp(image_format_webp, 80, false, 300));
+    expect_gt(io_print_estimate_bpp(image_format_png, 90, false, 100),
+              io_print_estimate_bpp(image_format_png, 90, false, 300));
+
+    // Empirical BPP scale multiplier adjusts sheet estimate and recommendations (clamped [0.2, 4.0]).
+    struct map_grid g_sc = map_grid_default();
+    g_sc.w = 24; g_sc.h = 18; g_sc.ppi = 300;
+    struct io_print_opts j_sc = io_print_opts_default();
+    j_sc.format = image_format_jpeg;
+    j_sc.quality = 90;
+    j_sc.ppi = 300;
+    expect(io_print_plan_build(&g_sc, &j_sc, &plan));
+    uint64_t base_est = plan.est_bytes_per_sheet;
+    expect_near(plan.bpp_scale, 1.0, 1e-9);
+
+    io_print_plan_set_bpp_scale(&plan, &j_sc, 0.5);
+    expect_near(plan.bpp_scale, 0.5, 1e-9);
+    expect_lt(plan.est_bytes_per_sheet, base_est);
+
+    // Tight cap that fits only after 0.5x probe scaling -> no longer over_cap.
+    j_sc.size_cap_bytes = plan.est_bytes_per_sheet + 1024ULL;
+    expect(!io_print_recommend(&plan, &j_sc).over_cap);
+
+    // Scaling back up to 2.0x pushes over_cap and recommends lower quality.
+    io_print_plan_set_bpp_scale(&plan, &j_sc, 2.0);
+    expect_gt(plan.est_bytes_per_sheet, base_est);
+    struct io_print_rec r_sc = io_print_recommend(&plan, &j_sc);
+    expect(r_sc.over_cap);
+    expect_lt(r_sc.quality, 90);
+
+    // Extreme values clamp cleanly to [0.2, 4.0].
+    io_print_plan_set_bpp_scale(&plan, &j_sc, 0.01);
+    expect_near(plan.bpp_scale, 0.2, 1e-9);
+    io_print_plan_set_bpp_scale(&plan, &j_sc, 99.0);
+    expect_near(plan.bpp_scale, 4.0, 1e-9);
+    io_print_plan_free(&plan);
+
+    // WebP enforces the 16383px bitstream limit in plan build and recommendations.
+    struct map_grid g_big = map_grid_default();
+    g_big.w = 66; g_big.h = 44; g_big.ppi = 300; // 19800x13200 px
+    struct io_print_opts big_webp = io_print_opts_default();
+    big_webp.format = image_format_webp;
+    big_webp.ppi = 300;
+    expect(!io_print_plan_build(&g_big, &big_webp, &plan));
+
+    // Tiled WebP with sheets <= 16383px succeeds.
+    big_webp.tile.enabled = true;
+    big_webp.tile.paper = map_paper_letter;
+    expect(io_print_plan_build(&g_big, &big_webp, &plan));
+    expect_gt(plan.sheets.len, 1U);
+    io_print_plan_free(&plan);
+
+    // PNG single sheet 19800x13200 succeeds, and size-cap recommendation picks JPEG (not WebP) at 300 PPI.
+    struct io_print_opts big_png = io_print_opts_default();
+    big_png.format = image_format_png;
+    big_png.ppi = 300;
+    big_png.size_cap_bytes = 30ULL << 20;
+    expect(io_print_plan_build(&g_big, &big_png, &plan));
+    struct io_print_rec r_big = io_print_recommend(&plan, &big_png);
+    expect(r_big.over_cap);
+    expect_eq(r_big.format, image_format_jpeg);
+    expect_eq(r_big.ppi, 300U);
+    io_print_plan_free(&plan);
+
+    // Recommendation skips 20000x20000 (> 1 GiB RGBA) even for JPEG (where dim <= 32768).
+    struct io_print_plan plan_20k = {
+        .ppi = 300,
+        .cell_in = 1.0,
+        .bpp_scale = 1.0,
+        .map_px = { .w = 20000, .h = 20000 },
+        .est_bytes_per_sheet = 500ULL << 20,
+    };
+    struct io_print_opts opts_20k = io_print_opts_default();
+    opts_20k.format = image_format_jpeg;
+    opts_20k.quality = 90;
+    opts_20k.ppi = 300;
+    opts_20k.size_cap_bytes = 100ULL << 20;
+    struct io_print_rec r_20k = io_print_recommend(&plan_20k, &opts_20k);
+    expect(r_20k.over_cap);
+    expect_lt(r_20k.ppi, 300U);
+    expect_le(r_20k.est_bytes, opts_20k.size_cap_bytes);
 
     // Path formatting checks.
     locus_cleanup(strbuf_free) struct strbuf p = {0};
@@ -468,6 +567,24 @@ static void t_print_export_sheet_chunks_marks_and_cap(void)
     expect_eq(png_rep.warns.v[0].kind, io_warn_general);
     io_print_plan_free(&p3);
 
+    // 20000x20000 PNG (> 1 GiB RGBA image_bytes_max) fails export sheet validation.
+    struct io_print_opts png_20k = io_print_opts_default();
+    png_20k.ppi = 200;
+    struct io_print_sheet sh_20k = {
+        .row = 1, .col = 1,
+        .world = make_bbox(0.0, 0.0, 100.0, 100.0),
+        .px = { .w = 20000, .h = 20000 },
+        .art_px = { .w = 20000, .h = 20000 },
+        .trim_px = { .w = 20000, .h = 20000 },
+    };
+    locus_cleanup(strbuf_free) struct strbuf p20k = {0};
+    path_join(&p20k, make_str_cstr(tmp.path), str_lit("too_big.png"));
+    locus_cleanup(io_report_free) struct io_report rep_20k = {0};
+    expect(!io_print_export_sheet(
+            m, lvl->id, &png_20k, &sh_20k, strbuf_str(&p20k),
+            io_print_mock_render, &mc, &rep_20k));
+    expect(!strbuf_empty(&rep_20k.err));
+
     map_free(m);
 }
 
@@ -478,13 +595,14 @@ static void t_print_export_sheet_chunks_marks_and_cap(void)
 
 static void t_export_preset_cfg(void)
 {
-    expect_eq(io_export_preset_count(), 6U);
-    const struct io_export_preset *ansi = io_export_preset_get(io_export_preset_ansi_d_300);
-    require_not_null(ansi);
-    expect_str_eq(ansi->key.str, "ansi-d-300");
-    expect_eq(ansi->opts.tile.paper, map_paper_ansi_d);
-    expect_eq(ansi->opts.tile.orient, io_print_landscape);
-    expect(io_print_opts_valid(&ansi->opts));
+    expect_eq(io_export_preset_count(), 5U);
+    const struct io_export_preset *pm = io_export_preset_get(io_export_preset_print_match);
+    require_not_null(pm);
+    expect_str_eq(pm->key.str, "print-match");
+    expect(!pm->opts.tile.enabled);
+    expect_eq(pm->opts.ppi, 0U);
+    expect_near(pm->opts.cell_in, 0.0, 1e-9);
+    expect(io_print_opts_valid(&pm->opts));
 
     const struct io_export_preset *handout = io_export_preset_find(str_lit("handout"));
     require_not_null(handout);
@@ -492,10 +610,22 @@ static void t_export_preset_cfg(void)
     expect_eq(handout->opts.size_cap_bytes, 10ULL << 20);
     expect(!handout->opts.tile.enabled);
 
-    const struct io_export_preset *a1 = io_export_preset_find_any(str_lit("A1 (300 PPI)"));
-    require_not_null(a1);
-    expect_eq(a1->id, io_export_preset_a1_300);
-    expect_near(a1->opts.cell_in, 25.0 / 25.4, 1e-9);
+    // Legacy ANSI D / A1 preset keys & labels resolve cleanly to Print (Match Map).
+    const struct io_export_preset *leg1 = io_export_preset_find_any(str_lit("ansi-d-300"));
+    const struct io_export_preset *leg2 = io_export_preset_find_any(str_lit("A1 (300 PPI)"));
+    require_not_null(leg1);
+    require_not_null(leg2);
+    expect_eq(leg1->id, io_export_preset_print_match);
+    expect_eq(leg2->id, io_export_preset_print_match);
+
+    const struct io_export_preset *lt = io_export_preset_get(io_export_preset_letter_tiled);
+    const struct io_export_preset *a4 = io_export_preset_get(io_export_preset_a4_tiled);
+    require_not_null(lt);
+    require_not_null(a4);
+    expect(lt->opts.tile.enabled);
+    expect_near(lt->opts.cell_in, 0.0, 1e-9);
+    expect(a4->opts.tile.enabled);
+    expect_near(a4->opts.cell_in, 0.0, 1e-9);
     expect(io_export_preset_is_builtin_name(str_lit("  VTT-WebP ")));
 
     locus_cleanup(io_export_preset_cfg_free) struct io_export_preset_cfg cfg = {0};
@@ -519,6 +649,14 @@ static void t_export_preset_cfg(void)
     d.opts.size_cap_bytes = 4ULL << 20;
     expect(io_export_preset_cfg_upsert(&cfg, &d));
     expect_eq(cfg.user.len, 1U);
+    expect_not_null(io_export_preset_cfg_find_user_c(&cfg, str_lit("  Tabletop Custom  ")));
+    struct str found_key = str_nil();
+    struct io_print_opts found_opts = {0};
+    expect(io_export_preset_cfg_find_any(&cfg, str_lit("  tabletop custom  "), &found_key, &found_opts));
+    expect(str_eq(found_key, str_lit("Tabletop Custom")));
+    expect(io_print_opts_eq(&found_opts, &d.opts));
+    expect(io_export_preset_cfg_find_any(&cfg, str_lit("  vtt-webp  "), &found_key, &found_opts));
+    expect(str_eq(found_key, str_lit("vtt-webp")));
     strbuf_set_cstr(&cfg.default_name, "Tabletop Custom");
 
     locus_cleanup(io_export_preset_def_free) struct io_export_preset_def res =
@@ -548,8 +686,8 @@ static void t_export_preset_cfg(void)
     require(expect_eq(loaded.user.len, 1U));
     expect(io_export_preset_def_eq(&loaded.user.v[0], &d));
 
-    // Remove clears default_name when matching.
-    expect(io_export_preset_cfg_remove(&loaded, str_lit("tabletop custom")));
+    // Remove clears default_name when matching (trimming surrounding whitespace).
+    expect(io_export_preset_cfg_remove(&loaded, str_lit("  tabletop custom  ")));
     expect_eq(loaded.user.len, 0U);
     expect(strbuf_empty(&loaded.default_name));
 

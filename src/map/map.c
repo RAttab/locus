@@ -40,6 +40,11 @@ static uint64_t map_pack_layer_ix(size_t lvl_ix, size_t layer_ix)
     return ((uint64_t) lvl_ix << 32) | ((uint64_t) layer_ix + 1ULL);
 }
 
+static uint64_t map_pack_entity_ix(size_t lvl_ix, size_t ent_ix)
+{
+    return ((uint64_t) lvl_ix << 32) | (uint64_t) ent_ix;
+}
+
 static_assert(map_max_levels <= (1U << (64 - map_area_op_lvl_shift)));
 static uint64_t map_pack_area_op_ix(size_t lvl_ix, size_t area_ix, size_t op_ix)
 {
@@ -234,6 +239,7 @@ void map_free(struct map *m)
         map_level_free(&m->levels.v[i]);
     arr_free(&m->levels);
     map_layer_def_arr_free(&m->default_layers);
+    map_palette_free(&m->palette);
     htable_free(&m->id_index);
     arr_free(&m->shift_hooks);
     strbuf_free(&m->name);
@@ -250,6 +256,7 @@ struct map *map_alloc(struct map_opts opts)
     struct map *m = mem_alloc_t(m);
     strbuf_set(&m->name, opts.name.len ? opts.name : str_lit("Untitled"));
     m->grid = grid;
+    m->palette = opts.palette ? map_palette_clone(opts.palette) : map_palette_default();
     m->next_id_seq = 1;
     map_init_default_layers(m, opts.default_layers, opts.default_layers_len);
 
@@ -681,6 +688,78 @@ bool map_layer_set_printable(struct map *m, map_id layer_id, bool printable)
     struct map_layer *layer = map_layer(m, layer_id, nullptr);
     if (!layer) return false;
     layer->printable = printable;
+    return true;
+}
+
+
+static bool map_index_put_seq(
+        struct map *m, map_id id, uint64_t val, uint64_t *out_max_seq)
+{
+    if (!id) return false;
+    uint64_t seq = map_id_seq(id);
+    if (seq == 0 || seq > map_id_seq_mask) return false;
+    if (out_max_seq && seq > *out_max_seq) *out_max_seq = seq;
+    return htable_put(&m->id_index, id, val).ok;
+}
+
+bool map_index_rebuild_level(struct map *m, size_t lvl_ix, uint64_t *out_max_seq)
+{
+    assert(m && lvl_ix < m->levels.len);
+    const struct map_level *lvl = &m->levels.v[lvl_ix];
+    if (!map_index_put_seq(m, lvl->id, map_pack_level_ix(lvl_ix), out_max_seq))
+        return false;
+    for (size_t j = 0; j < lvl->layers.len; ++j) {
+        if (!map_index_put_seq(
+                m, lvl->layers.v[j].id, map_pack_layer_ix(lvl_ix, j), out_max_seq))
+            return false;
+    }
+    for (size_t i = 0; i < lvl->paths.len; ++i) {
+        if (!map_index_put_seq(
+                m, lvl->paths.v[i].id, map_pack_entity_ix(lvl_ix, i), out_max_seq))
+            return false;
+    }
+    for (size_t i = 0; i < lvl->walls.len; ++i) {
+        if (!map_index_put_seq(
+                m, lvl->walls.v[i].id, map_pack_entity_ix(lvl_ix, i), out_max_seq))
+            return false;
+    }
+    for (size_t i = 0; i < lvl->portals.len; ++i) {
+        if (!map_index_put_seq(
+                m, lvl->portals.v[i].id, map_pack_entity_ix(lvl_ix, i), out_max_seq))
+            return false;
+    }
+    for (size_t i = 0; i < lvl->objects.len; ++i) {
+        if (!map_index_put_seq(
+                m, lvl->objects.v[i].id, map_pack_entity_ix(lvl_ix, i), out_max_seq))
+            return false;
+    }
+    for (size_t i = 0; i < lvl->texts.len; ++i) {
+        if (!map_index_put_seq(
+                m, lvl->texts.v[i].id, map_pack_entity_ix(lvl_ix, i), out_max_seq))
+            return false;
+    }
+    for (size_t i = 0; i < lvl->lights.len; ++i) {
+        if (!map_index_put_seq(
+                m, lvl->lights.v[i].id, map_pack_entity_ix(lvl_ix, i), out_max_seq))
+            return false;
+    }
+    for (size_t i = 0; i < lvl->groups.len; ++i) {
+        if (!map_index_put_seq(
+                m, lvl->groups.v[i].id, map_pack_entity_ix(lvl_ix, i), out_max_seq))
+            return false;
+    }
+    for (size_t i = 0; i < lvl->areas.len; ++i) {
+        const struct map_area *a = &lvl->areas.v[i];
+        if (!map_index_put_seq(m, a->id, map_pack_entity_ix(lvl_ix, i), out_max_seq))
+            return false;
+        if (i > map_area_op_area_mask || a->ops.len > map_area_op_ix_mask)
+            return false;
+        for (size_t j = 0; j < a->ops.len; ++j) {
+            if (!map_index_put_seq(
+                    m, a->ops.v[j].id, map_pack_area_op_ix(lvl_ix, i, j), out_max_seq))
+                return false;
+        }
+    }
     return true;
 }
 

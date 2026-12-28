@@ -24,4 +24,4 @@
 [[nodiscard]] bool io_dd_export(
         struct str path, const struct map *,
         const struct io_asset_resolver *opt_res,
-        struct io_report *opt_out_rep);
+        bool backup, struct io_report *opt_out_rep);

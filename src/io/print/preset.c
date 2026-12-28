@@ -1,4 +1,4 @@
-/* export_preset.c
+/* preset.c
    Rémi Attab (remi.attab@gmail.com), 25 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -10,48 +10,24 @@
 
 static const struct io_export_preset io_export_presets[] = {
     {
-        .id = io_export_preset_ansi_d_300,
-        .key = str_lit("ansi-d-300"),
-        .label = str_lit("ANSI D (24\xc3\x97" "36\" @ 300 PPI)"),
+        .id = io_export_preset_print_match,
+        .key = str_lit("print-match"),
+        .label = str_lit("Print (Match Map)"),
         .opts = {
             .format = image_format_png,
             .quality = io_print_def_quality,
             .lossless = false,
             .scope = io_print_active_level,
-            .ppi = 300,
-            .cell_in = 1.0,
+            .ppi = 0,
+            .cell_in = 0.0,
             .show = { .grid = true, .lighting = true, .non_print = false },
             .tile = {
-                .enabled = true,
-                .paper = map_paper_ansi_d,
-                .orient = io_print_landscape,
-                .custom = { .w_in = 24.0, .h_in = 36.0 },
+                .enabled = false,
+                .paper = map_paper_letter,
+                .orient = io_print_portrait,
+                .custom = { .w_in = 8.5, .h_in = 11.0 },
                 .margin_in = 0.25,
                 .overlap_in = 0.25,
-                .crop_marks = true,
-            },
-            .size_cap_bytes = 0,
-        },
-    },
-    {
-        .id = io_export_preset_a1_300,
-        .key = str_lit("a1-300"),
-        .label = str_lit("A1 (300 PPI)"),
-        .opts = {
-            .format = image_format_png,
-            .quality = io_print_def_quality,
-            .lossless = false,
-            .scope = io_print_active_level,
-            .ppi = 300,
-            .cell_in = 25.0 / 25.4,
-            .show = { .grid = true, .lighting = true, .non_print = false },
-            .tile = {
-                .enabled = true,
-                .paper = map_paper_a1,
-                .orient = io_print_landscape,
-                .custom = { .w_in = 594.0 / 25.4, .h_in = 841.0 / 25.4 },
-                .margin_in = 6.0 / 25.4,
-                .overlap_in = 6.0 / 25.4,
                 .crop_marks = true,
             },
             .size_cap_bytes = 0,
@@ -67,7 +43,7 @@ static const struct io_export_preset io_export_presets[] = {
             .lossless = false,
             .scope = io_print_active_level,
             .ppi = 300,
-            .cell_in = 1.0,
+            .cell_in = 0.0,
             .show = { .grid = true, .lighting = true, .non_print = false },
             .tile = {
                 .enabled = true,
@@ -91,7 +67,7 @@ static const struct io_export_preset io_export_presets[] = {
             .lossless = false,
             .scope = io_print_active_level,
             .ppi = 300,
-            .cell_in = 25.0 / 25.4,
+            .cell_in = 0.0,
             .show = { .grid = true, .lighting = true, .non_print = false },
             .tile = {
                 .enabled = true,
@@ -192,6 +168,14 @@ const struct io_export_preset *io_export_preset_find_any(struct str name_or_key)
         {
             return &io_export_presets[i];
         }
+    }
+    // Legacy aliases for removed per-paper untiled presets -> Print (Match Map).
+    if (str_eq_ci(name_or_key, str_lit("ansi-d-300")) ||
+        str_eq_ci(name_or_key, str_lit("ANSI D (24\xc3\x97" "36\" @ 300 PPI)")) ||
+        str_eq_ci(name_or_key, str_lit("a1-300")) ||
+        str_eq_ci(name_or_key, str_lit("A1 (300 PPI)")))
+    {
+        return io_export_preset_get(io_export_preset_print_match);
     }
     return nullptr;
 }
@@ -295,12 +279,36 @@ struct io_export_preset_def *io_export_preset_cfg_find_user(
 const struct io_export_preset_def *io_export_preset_cfg_find_user_c(
         const struct io_export_preset_cfg *cfg, struct str name)
 {
+    name = str_trim(name);
     if (!cfg || !name.len) return nullptr;
     for (size_t i = 0; i < cfg->user.len; ++i) {
         if (str_eq_ci(strbuf_str(&cfg->user.v[i].name), name))
             return &cfg->user.v[i];
     }
     return nullptr;
+}
+
+bool io_export_preset_cfg_find_any(
+        const struct io_export_preset_cfg *cfg, struct str name,
+        struct str *opt_out_key, struct io_print_opts *opt_out_opts)
+{
+    name = str_trim(name);
+    if (!name.len) return false;
+
+    const struct io_export_preset_def *u = io_export_preset_cfg_find_user_c(cfg, name);
+    if (u) {
+        if (opt_out_key) *opt_out_key = strbuf_str(&u->name);
+        if (opt_out_opts) *opt_out_opts = u->opts;
+        return true;
+    }
+
+    const struct io_export_preset *p = io_export_preset_find_any(name);
+    if (p) {
+        if (opt_out_key) *opt_out_key = p->key;
+        if (opt_out_opts) *opt_out_opts = p->opts;
+        return true;
+    }
+    return false;
 }
 
 struct io_export_preset_def io_export_preset_cfg_resolve_default(
@@ -351,6 +359,7 @@ bool io_export_preset_cfg_remove(
         struct io_export_preset_cfg *cfg, struct str name)
 {
     assert(cfg);
+    name = str_trim(name);
     if (!name.len) return false;
 
     for (size_t i = 0; i < cfg->user.len; ++i) {
@@ -525,74 +534,84 @@ static bool io_export_read_tile(struct reader *in, struct io_print_opts *opts)
     return reader_ok(in) && reader_close(in);
 }
 
+static bool io_print_opts_read_field(
+        struct reader *in, struct str key, struct io_print_opts *opts, bool *out_matched)
+{
+    *out_matched = true;
+    locus_cleanup(strbuf_free) struct strbuf scratch = {0};
+
+    if (str_eq(key, str_lit("format"))) {
+        struct str s = {0};
+        if (!reader_sym_or_str(in, &scratch, &s) || !reader_close(in) ||
+            !io_export_fmt_parse(s, &opts->format))
+        {
+            reader_err(in, "invalid export format");
+            return false;
+        }
+        return true;
+    }
+    if (str_eq(key, str_lit("quality"))) {
+        uint64_t v = 0;
+        if (!reader_u64(in, &v) || !reader_close(in)) return false;
+        if (v > 100) {
+            reader_errf(in, "invalid export quality %llu", (unsigned long long) v);
+            return false;
+        }
+        opts->quality = (uint8_t) v;
+        return true;
+    }
+    if (str_eq(key, str_lit("lossless")))
+        return reader_bool(in, &opts->lossless) && reader_close(in);
+    if (str_eq(key, str_lit("scope"))) {
+        struct str s = {0};
+        if (!reader_sym_or_str(in, &scratch, &s) || !reader_close(in) ||
+            !io_export_scope_parse(s, &opts->scope))
+        {
+            reader_err(in, "invalid export scope");
+            return false;
+        }
+        return true;
+    }
+    if (str_eq(key, str_lit("ppi"))) {
+        uint64_t v = 0;
+        if (!reader_u64(in, &v) || !reader_close(in)) return false;
+        if (v > map_grid_max_ppi) {
+            reader_errf(in, "invalid export ppi %llu", (unsigned long long) v);
+            return false;
+        }
+        opts->ppi = (uint32_t) v;
+        return true;
+    }
+    if (str_eq(key, str_lit("cell-in")))
+        return io_export_read_f64_nonneg(in, "cell-in", &opts->cell_in);
+    if (str_eq(key, str_lit("show")))
+        return io_export_read_show(in, opts);
+    if (str_eq(key, str_lit("tile")))
+        return io_export_read_tile(in, opts);
+    if (str_eq(key, str_lit("size-cap-bytes")))
+        return reader_u64(in, &opts->size_cap_bytes) && reader_close(in);
+
+    *out_matched = false;
+    return true;
+}
+
 static bool io_export_read_item(
         struct reader *in, struct io_export_preset_def *out)
 {
     *out = (struct io_export_preset_def) { .opts = io_print_opts_default() };
-    locus_cleanup(strbuf_free) struct strbuf scratch = {0};
     struct str key = {0};
 
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("name"))) {
             if (!io_export_read_name(in, "invalid export preset name", &out->name))
                 return false;
+            continue;
         }
-        else if (str_eq(key, str_lit("format"))) {
-            struct str s = {0};
-            if (!reader_sym_or_str(in, &scratch, &s) || !reader_close(in) ||
-                !io_export_fmt_parse(s, &out->opts.format))
-            {
-                reader_err(in, "invalid export format");
-                return false;
-            }
-        }
-        else if (str_eq(key, str_lit("quality"))) {
-            uint64_t v = 0;
-            if (!reader_u64(in, &v) || !reader_close(in)) return false;
-            if (v > 100) {
-                reader_errf(in, "invalid export quality %llu", (unsigned long long) v);
-                return false;
-            }
-            out->opts.quality = (uint8_t) v;
-        }
-        else if (str_eq(key, str_lit("lossless"))) {
-            if (!reader_bool(in, &out->opts.lossless) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("scope"))) {
-            struct str s = {0};
-            if (!reader_sym_or_str(in, &scratch, &s) || !reader_close(in) ||
-                !io_export_scope_parse(s, &out->opts.scope))
-            {
-                reader_err(in, "invalid export scope");
-                return false;
-            }
-        }
-        else if (str_eq(key, str_lit("ppi"))) {
-            uint64_t v = 0;
-            if (!reader_u64(in, &v) || !reader_close(in)) return false;
-            if (v > map_grid_max_ppi) {
-                reader_errf(in, "invalid export ppi %llu", (unsigned long long) v);
-                return false;
-            }
-            out->opts.ppi = (uint32_t) v;
-        }
-        else if (str_eq(key, str_lit("cell-in"))) {
-            if (!io_export_read_f64_nonneg(in, "cell-in", &out->opts.cell_in))
-                return false;
-        }
-        else if (str_eq(key, str_lit("show"))) {
-            if (!io_export_read_show(in, &out->opts)) return false;
-        }
-        else if (str_eq(key, str_lit("tile"))) {
-            if (!io_export_read_tile(in, &out->opts)) return false;
-        }
-        else if (str_eq(key, str_lit("size-cap-bytes"))) {
-            if (!reader_u64(in, &out->opts.size_cap_bytes) || !reader_close(in))
-                return false;
-        }
-        else if (!reader_skip_rest(in) || !reader_close(in)) {
+        bool matched = false;
+        if (!io_print_opts_read_field(in, key, &out->opts, &matched))
             return false;
-        }
+        if (!matched && (!reader_skip_rest(in) || !reader_close(in)))
+            return false;
     }
     if (!reader_ok(in) || !reader_close(in)) return false;
 
@@ -702,30 +721,18 @@ bool io_export_preset_cfg_load(
         struct io_export_preset_cfg *out, struct str path)
 {
     assert(out);
-    locus_cleanup(strbuf_free) struct strbuf resolved = {0};
-    if (!config_resolve_path(&path, &resolved)) {
-        io_export_preset_cfg_default(out);
-        return false;
-    }
-
-    bool exists = false;
-    if (!file_stat_regular(path, &exists)) {
-        io_export_preset_cfg_default(out);
-        return false;
-    }
-    if (!exists) {
-        io_export_preset_cfg_default(out);
-        return true;
-    }
-
-    locus_cleanup(strbuf_free) struct strbuf cpath = strbuf_from(path);
     locus_cleanup(config_close) struct config cfg = {0};
-    struct reader *in = config_read(&cfg, strbuf_cstr(&cpath));
-    if (!in || !io_export_cfg_load_reader(in, out)) {
-        io_export_preset_cfg_default(out);
-        return false;
+    struct reader *in = nullptr;
+    bool missing = false;
+    if (config_open_file(&cfg, path, &in, &missing)) {
+        if (missing) {
+            io_export_preset_cfg_default(out);
+            return true;
+        }
+        if (io_export_cfg_load_reader(in, out)) return true;
     }
-    return true;
+    io_export_preset_cfg_default(out);
+    return false;
 }
 
 static bool io_export_cfg_validate(const struct io_export_preset_cfg *cfg)
@@ -765,16 +772,18 @@ static bool io_export_cfg_validate(const struct io_export_preset_cfg *cfg)
     return true;
 }
 
-static void io_export_write_item(
-        struct writer *w, const struct io_export_preset_def *d)
+static void io_print_opts_write_fields(
+        struct writer *w, const struct io_print_opts *o, bool compact)
 {
-    const struct io_print_opts *o = &d->opts;
-    writer_open_nl(w);
-    writer_sym_cstr(w, "preset");
-    writer_field_str(w, "name", str_trim(strbuf_str(&d->name)));
     writer_field_sym(w, "format", io_export_fmt_str(o->format));
-    writer_field_u64(w, "quality", (uint64_t) o->quality);
-    writer_field_bool(w, "lossless", o->lossless);
+
+    bool is_webp = (o->format == image_format_webp);
+    bool is_lossy = (o->format == image_format_jpeg) || (is_webp && !o->lossless);
+    if (!compact || is_lossy)
+        writer_field_u64(w, "quality", (uint64_t) (o->quality ? o->quality : io_print_def_quality));
+    if (!compact || (is_webp && o->lossless))
+        writer_field_bool(w, "lossless", is_webp && o->lossless);
+
     writer_field_sym(w, "scope", io_export_scope_str(o->scope));
     writer_field_u64(w, "ppi", (uint64_t) o->ppi);
     writer_field_f64(w, "cell-in", o->cell_in);
@@ -786,19 +795,33 @@ static void io_export_write_item(
     writer_field_bool(w, "non-print", o->show.non_print);
     writer_close(w);
 
-    writer_open_nl(w);
-    writer_sym_cstr(w, "tile");
-    writer_field_bool(w, "enabled", o->tile.enabled);
-    writer_field_sym(w, "paper", map_paper_str(o->tile.paper));
-    writer_field_sym(w, "orient", io_export_orient_str(o->tile.orient));
-    writer_field_f64(w, "custom-w", o->tile.custom.w_in);
-    writer_field_f64(w, "custom-h", o->tile.custom.h_in);
-    writer_field_f64(w, "margin", o->tile.margin_in);
-    writer_field_f64(w, "overlap", o->tile.overlap_in);
-    writer_field_bool(w, "crop-marks", o->tile.crop_marks);
-    writer_close(w);
+    if (!compact || o->tile.enabled) {
+        writer_open_nl(w);
+        writer_sym_cstr(w, "tile");
+        writer_field_bool(w, "enabled", o->tile.enabled);
+        writer_field_sym(w, "paper", map_paper_str(o->tile.paper));
+        writer_field_sym(w, "orient", io_export_orient_str(o->tile.orient));
+        if (!compact || o->tile.paper == map_paper_custom) {
+            writer_field_f64(w, "custom-w", o->tile.custom.w_in);
+            writer_field_f64(w, "custom-h", o->tile.custom.h_in);
+        }
+        writer_field_f64(w, "margin", o->tile.margin_in);
+        writer_field_f64(w, "overlap", o->tile.overlap_in);
+        writer_field_bool(w, "crop-marks", o->tile.crop_marks);
+        writer_close(w);
+    }
 
-    writer_field_u64(w, "size-cap-bytes", o->size_cap_bytes);
+    if (!compact || o->size_cap_bytes > 0)
+        writer_field_u64(w, "size-cap-bytes", o->size_cap_bytes);
+}
+
+static void io_export_write_item(
+        struct writer *w, const struct io_export_preset_def *d)
+{
+    writer_open_nl(w);
+    writer_sym_cstr(w, "preset");
+    writer_field_str(w, "name", str_trim(strbuf_str(&d->name)));
+    io_print_opts_write_fields(w, &d->opts, false);
     writer_close(w);
 }
 

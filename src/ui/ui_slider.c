@@ -66,6 +66,25 @@ static double ui_slider_from_norm(const struct ui_slider *sl, double t)
     return isfinite(v) ? ui_slider_clamp(sl, v) : sl->max;
 }
 
+static double ui_slider_clean_step(double v, double step)
+{
+    if (!isfinite(v) || !f64_is_pos(step)) return v;
+    static constexpr double pow10[] = { 1.0, 10.0, 100.0, 1e3, 1e4, 1e5, 1e6 };
+    for (size_t i = 0; i < array_len(pow10); ++i) {
+        double p = pow10[i];
+        double sp = step * p;
+        if (!isfinite(sp) || sp > 1e12) break;
+        double rsp = round(sp);
+        if (rsp <= 0.0 || fabs(sp - rsp) > 1e-9 * rsp) continue;
+        if (fabs(v) > 1e15 / p) return v;
+        double clean = round(v * p) / p;
+        if (fabs(clean - v) <= 1e-12 * fmax(1.0, fabs(v)))
+            return (clean == 0.0) ? 0.0 : clean;
+        return v;
+    }
+    return v;
+}
+
 static double ui_slider_snap(const struct ui_slider *sl, double val)
 {
     if (!isfinite(val)) return val;
@@ -81,7 +100,7 @@ static double ui_slider_snap(const struct ui_slider *sl, double val)
     double steps = (half_step > 0.0 && isfinite(half_diff))
         ? round(half_diff / half_step)
         : round((val - base) / sl->step);
-    return base + steps * sl->step;
+    return ui_slider_clean_step(base + steps * sl->step, sl->step);
 }
 
 static size_t ui_slider_fmt(const struct ui_slider *sl, char *dst, size_t cap)
@@ -269,7 +288,8 @@ static bool ui_slider_event_keys(struct ui_slider *sl)
             next = ui_slider_from_norm(sl, t + dir * dt);
         }
         else {
-            next = ui_slider_clamp(sl, sl->value + dir * sl->step * mult);
+            double eff_step = sl->step * mult;
+            next = ui_slider_clamp(sl, ui_slider_clean_step(sl->value + dir * eff_step, eff_step));
         }
         ev_consume_key(ev);
 

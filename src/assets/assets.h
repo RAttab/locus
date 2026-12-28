@@ -7,6 +7,18 @@
 
 
 // -----------------------------------------------------------------------------
+// id & enum helpers
+// -----------------------------------------------------------------------------
+
+[[nodiscard]] asset_id assets_uri_id(struct str uri);
+
+struct str asset_kind_str(enum asset_kind);
+struct str asset_kind_label(enum asset_kind);
+enum asset_kind asset_kind_parse(struct str);
+struct str asset_link_kind_str(enum asset_link_kind);
+
+
+// -----------------------------------------------------------------------------
 // options, info, & query types
 // -----------------------------------------------------------------------------
 
@@ -93,8 +105,10 @@ locus_alloc(assets_db_free) struct assets_db *assets_db_alloc(struct assets_db_o
 
 // Frame pump (uploads bounded GL textures & swaps finished scan snapshot)
 bool assets_db_poll(struct assets_db *);
+void assets_db_frame_end(struct assets_db *);
 bool assets_db_pending(const struct assets_db *);
 uint32_t assets_db_gen(const struct assets_db *);
+uint64_t assets_db_tex_gen(const struct assets_db *);
 
 // Scanning & progress
 void assets_db_scan_async(struct assets_db *);

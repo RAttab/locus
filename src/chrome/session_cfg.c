@@ -8,8 +8,6 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-static bool chrome_file_open_path_ex(struct str path, bool clear_autosave);
-
 static struct str chrome_session_tool_str(enum session_tool tool)
 {
     switch (tool)
@@ -65,8 +63,42 @@ void chrome_session_cfg_free(struct chrome_session_cfg *cfg)
 {
     if (!cfg) return;
     strbuf_free(&cfg->last_map);
+    for (size_t i = 0; i < cfg->sections.len; ++i)
+        strbuf_free(&cfg->sections.v[i].id);
+    arr_free(&cfg->sections);
     strbuf_arr_free(&cfg->recent);
     *cfg = (struct chrome_session_cfg) {0};
+}
+
+static bool chrome_session_section_id_ok(struct str id)
+{
+    return id.len > 0 && id.len <= 128 && token_is_symbol(id);
+}
+
+static void chrome_session_sections_put(
+        chrome_section_cfg_arr *list, struct str id, bool open)
+{
+    if (!chrome_session_section_id_ok(id)) return;
+    for (size_t i = 0; i < list->len; ++i) {
+        if (str_eq(strbuf_str(&list->v[i].id), id)) {
+            list->v[i].open = open;
+            return;
+        }
+    }
+    if (list->len >= chrome_session_max_sections) return;
+    struct chrome_section_cfg *e = arr_add(list);
+    e->id = strbuf_from(id);
+    e->open = open;
+}
+
+static const struct chrome_section_cfg *chrome_session_sections_find(
+        const chrome_section_cfg_arr *list, struct str id)
+{
+    for (size_t i = 0; i < list->len; ++i) {
+        if (str_eq(strbuf_str(&list->v[i].id), id))
+            return &list->v[i];
+    }
+    return nullptr;
 }
 
 static void chrome_recent_list_push(strbuf_arr *list, struct str path)
@@ -179,15 +211,29 @@ static bool chrome_session_read_toggles(struct reader *in, struct chrome_session
     return reader_ok(in) && reader_close(in);
 }
 
+static bool chrome_session_read_sections(struct reader *in, struct chrome_session_cfg *out)
+{
+    struct str key = {0};
+    while (reader_next_form(in, &key)) {
+        bool open = false;
+        if (!reader_bool(in, &open) || !reader_close(in)) return false;
+        chrome_session_sections_put(&out->sections, key, open);
+    }
+    return reader_ok(in) && reader_close(in);
+}
+
 static bool chrome_session_read_recent(struct reader *in, struct chrome_session_cfg *out)
 {
     locus_cleanup(strbuf_free) struct strbuf p = {0};
+    locus_cleanup(strbuf_free) struct strbuf norm = {0};
     while (reader_more(in)) {
         if (!reader_path_compat(in, &p)) return false;
         if (!strbuf_empty(&p) && out->recent.len < chrome_recent_max &&
             path_is_valid(strbuf_str(&p)))
         {
-            (void) strbuf_arr_push_unique(&out->recent, strbuf_str(&p), false);
+            path_normalize(&norm, strbuf_str(&p));
+            if (!strbuf_empty(&norm))
+                (void) strbuf_arr_push_unique(&out->recent, strbuf_str(&norm), false);
         }
     }
     return reader_ok(in) && reader_close(in);
@@ -254,6 +300,9 @@ static bool chrome_session_read_form(struct reader *in, struct chrome_session_cf
         else if (str_eq(key, str_lit("toggles"))) {
             if (!chrome_session_read_toggles(in, out)) return false;
         }
+        else if (str_eq(key, str_lit("sections"))) {
+            if (!chrome_session_read_sections(in, out)) return false;
+        }
         else if (str_eq(key, str_lit("recent"))) {
             if (!chrome_session_read_recent(in, out)) return false;
         }
@@ -304,16 +353,11 @@ bool chrome_session_cfg_load(struct chrome_session_cfg *out, struct str path)
     assert(out);
     chrome_session_cfg_free(out);
 
-    locus_cleanup(strbuf_free) struct strbuf resolved = {0};
-    if (!config_resolve_path(&path, &resolved)) return false;
-
-    bool exists = false;
-    if (!file_stat_regular(path, &exists)) return false;
-    if (!exists) return true;
-
-    locus_cleanup(strbuf_free) struct strbuf cpath = strbuf_from(path);
     locus_cleanup(config_close) struct config cfg = {0};
-    struct reader *in = config_read(&cfg, strbuf_cstr(&cpath));
+    struct reader *in = nullptr;
+    bool missing = false;
+    if (!config_open_file(&cfg, path, &in, &missing)) return false;
+    if (missing) return true;
     return chrome_session_cfg_load_reader(in, out);
 }
 
@@ -368,6 +412,20 @@ bool chrome_session_cfg_save_mem(const struct chrome_session_cfg *cfg, struct st
     }
     chrome_session_write_toggles(w, cfg);
 
+    if (cfg->sections.len) {
+        writer_open_nl(w);
+        writer_sym_cstr(w, "sections");
+        for (size_t i = 0; i < cfg->sections.len && i < chrome_session_max_sections; ++i) {
+            struct str id = strbuf_str(&cfg->sections.v[i].id);
+            if (!chrome_session_section_id_ok(id)) continue;
+            writer_open_nl(w);
+            writer_sym(w, id);
+            writer_bool(w, cfg->sections.v[i].open);
+            writer_close(w);
+        }
+        writer_close(w);
+    }
+
     if (cfg->recent.len) {
         writer_open_nl(w);
         writer_sym_cstr(w, "recent");
@@ -396,6 +454,31 @@ bool chrome_session_cfg_save(const struct chrome_session_cfg *cfg, struct str pa
 // -----------------------------------------------------------------------------
 // live workspace capture & apply
 // -----------------------------------------------------------------------------
+
+static void chrome_session_capture_section_cb(
+        void *ctx, struct str id, struct ui_section *sec)
+{
+    struct chrome_session_cfg *out = ctx;
+    if (ui_section_open(sec) != ui_section_default_open(sec))
+        chrome_session_sections_put(&out->sections, id, ui_section_open(sec));
+}
+
+static void chrome_session_apply_section_cb(
+        void *ctx, struct str id, struct ui_section *sec)
+{
+    const struct chrome_session_cfg *cfg = ctx;
+    const struct chrome_section_cfg *e = chrome_session_sections_find(&cfg->sections, id);
+    ui_section_set_open(sec, e ? e->open : ui_section_default_open(sec));
+}
+
+static void chrome_session_visit_all_sections(ui_section_visit_fn fn, void *ctx)
+{
+    for (enum chrome_view v = chrome_view_nil + 1; v < chrome_view_len; ++v) {
+        if (v == chrome_view_assets) continue;
+        if (!chrome_view_exists(v) || !chrome.views[v].panel) continue;
+        ui_layout_visit_sections(&chrome.views[v].panel->layout, fn, ctx);
+    }
+}
 
 void chrome_session_cfg_capture(struct chrome_session_cfg *out)
 {
@@ -445,6 +528,8 @@ void chrome_session_cfg_capture(struct chrome_session_cfg *out)
         .has_toggles = true,
     };
 
+    chrome_session_visit_all_sections(chrome_session_capture_section_cb, out);
+
     const strbuf_arr *recent = chrome_recent_files();
     if (recent) strbuf_arr_copy(&out->recent, recent);
 }
@@ -458,7 +543,7 @@ static void chrome_session_apply_map(const struct chrome_session_cfg *cfg)
         return;
     }
 
-    if (!chrome_file_open_path_ex(path, false)) return;
+    if (!chrome_file_open_path_ex(path, false, false)) return;
 
     const struct map *m = session_map();
     if (m && cfg->active_level_seq) {
@@ -503,6 +588,8 @@ void chrome_session_cfg_apply(const struct chrome_session_cfg *cfg, bool load_ma
         session_set_coords_on_cursor(cfg->toggles.coords);
         session_set_highlight_active(cfg->toggles.hi);
     }
+
+    chrome_session_visit_all_sections(chrome_session_apply_section_cb, (void *) cfg);
 
     if (chrome_session_is_left_view(cfg->left_view) && chrome_view_exists(cfg->left_view)) {
         chrome_show_slot(cfg->left_view, chrome_slot_left);

@@ -48,20 +48,6 @@ const char *panels_print_format_str(enum image_format fmt)
     }
 }
 
-static double panels_print_in_to_unit(double inches, enum map_unit_system sys)
-{
-    double v = (sys == map_units_metric) ? (inches * map_mm_per_in) : inches;
-    double r = round(v * 1000.0) / 1000.0;
-    if (fabs(v - r) < 1e-6) v = r;
-    return (v == 0.0) ? 0.0 : v;
-}
-
-static double panels_print_unit_to_in(double val, enum map_unit_system sys)
-{
-    double v = (sys == map_units_metric) ? (val / map_mm_per_in) : val;
-    return (v == 0.0) ? 0.0 : v;
-}
-
 static enum image_format panels_print_selected_format(const struct panels_print_form *f)
 {
     uint64_t id = ui_dropdown_selected(&f->ui.format);
@@ -82,10 +68,14 @@ static enum map_paper_id panels_print_selected_paper(const struct panels_print_f
 // sync helpers
 // -----------------------------------------------------------------------------
 
+static void panels_print_form_write_len(
+        struct ui_input *in, double inches, enum map_unit_system sys);
+
 static void panels_print_form_sync_chips(struct panels_print_form *f)
 {
+    bool cell_match = ui_button_checked(&f->ui.cell.match);
     double val = 0.0;
-    bool ok = ui_input_get_f64(&f->ui.cell.in, &val) && f64_is_pos(val);
+    bool ok = !cell_match && ui_input_get_f64(&f->ui.cell.in, &val) && f64_is_pos(val);
     if (f->units == map_units_metric) {
         ui_button_set_checked(&f->ui.cell.in_1,    ok && fabs(val - 25.0) < 1e-4);
         ui_button_set_checked(&f->ui.cell.in_half, ok && fabs(val - 12.5) < 1e-4);
@@ -94,6 +84,28 @@ static void panels_print_form_sync_chips(struct panels_print_form *f)
         ui_button_set_checked(&f->ui.cell.in_1,    ok && fabs(val - 1.0) < 1e-6);
         ui_button_set_checked(&f->ui.cell.in_half, ok && fabs(val - 0.5) < 1e-6);
     }
+}
+
+static void panels_print_form_sync_scale_ui(struct panels_print_form *f)
+{
+    bool ppi_match = ui_button_checked(&f->ui.ppi.match);
+    if (ppi_match) {
+        if (f->map_scale.has && f->map_scale.ppi > 0)
+            ui_input_setf(&f->ui.ppi.input, "%u", f->map_scale.ppi);
+        else
+            ui_input_clear(&f->ui.ppi.input);
+    }
+    ui_widget_disabled(&f->ui.ppi.input, f->disabled || ppi_match);
+
+    bool cell_match = ui_button_checked(&f->ui.cell.match);
+    if (cell_match) {
+        if (f->map_scale.has && f64_is_pos(f->map_scale.cell_in))
+            panels_print_form_write_len(&f->ui.cell.in, f->map_scale.cell_in, f->units);
+        else
+            ui_input_clear(&f->ui.cell.in);
+    }
+    ui_widget_disabled(&f->ui.cell.in, f->disabled || cell_match);
+    panels_print_form_sync_chips(f);
 }
 
 static void panels_print_form_sync_unit_ui(struct panels_print_form *f)
@@ -114,24 +126,26 @@ static void panels_print_form_sync_visibility(struct panels_print_form *f)
 {
     enum image_format fmt = panels_print_selected_format(f);
     bool is_webp = (fmt == image_format_webp);
-    bool lossless = is_webp && ui_checkbox_checked(&f->ui.lossless);
+    bool show_quality = (fmt != image_format_png);
+    bool lossless = is_webp && ui_button_checked(&f->ui.lossless);
     bool tiled = ui_checkbox_checked(&f->ui.tile.enabled);
     bool is_custom = tiled && (panels_print_selected_paper(f) == map_paper_custom);
 
     if (f->tree) {
+        ui_node_visible(f->tree, f->node.quality,  show_quality);
         ui_node_visible(f->tree, f->node.lossless, is_webp);
         ui_node_visible(f->tree, f->node.tile,     tiled);
         ui_node_visible(f->tree, f->node.custom,   is_custom);
     }
 
-    ui_widget_disabled(&f->ui.quality, f->disabled || fmt == image_format_png || lossless);
+    ui_widget_disabled(&f->ui.quality, f->disabled || !show_quality || lossless);
     ui_widget_disabled(&f->ui.lossless, f->disabled || !is_webp);
 }
 
 static void panels_print_form_write_len(
         struct ui_input *in, double inches, enum map_unit_system sys)
 {
-    ui_input_setf(in, "%.9g", panels_print_in_to_unit(inches, sys));
+    ui_input_setf(in, "%.9g", map_in_to_paper_unit(inches, map_unit_system_paper_unit(sys)));
 }
 
 static bool panels_print_form_read_len(
@@ -139,7 +153,7 @@ static bool panels_print_form_read_len(
 {
     double v = 0.0;
     if (!ui_input_get_f64(in, &v) || !isfinite(v)) return false;
-    *out_in = panels_print_unit_to_in(v, sys);
+    *out_in = map_paper_unit_to_in(v, map_unit_system_paper_unit(sys));
     return isfinite(*out_in);
 }
 
@@ -155,6 +169,7 @@ void panels_print_form_init(struct panels_print_form *f, enum map_unit_system un
         .units = units,
         .prev_paper = map_paper_letter,
         .node = {
+            .quality  = ui_node_nil,
             .lossless = ui_node_nil,
             .tile     = ui_node_nil,
             .custom   = ui_node_nil,
@@ -163,10 +178,14 @@ void panels_print_form_init(struct panels_print_form *f, enum map_unit_system un
             .scope    = ui_dropdown(.items = panels_print_scope_items, .len = array_len(panels_print_scope_items), .selected = io_print_active_level + 1U, .id = "scope"),
             .format   = ui_dropdown(.items = panels_print_format_items, .len = array_len(panels_print_format_items), .selected = image_format_png, .id = "format"),
             .quality  = ui_slider(.value = (double) io_print_def_quality, .min = (double) io_print_min_quality, .max = 100.0, .step = 1.0, .precision = 0, .id = "quality"),
-            .lossless = ui_checkbox(.text = "Lossless WebP", .id = "lossless"),
-            .ppi      = ui_input(.placeholder = "Map", .mono = true, .max_len = 8, .suffix = "PPI", .id = "ppi"),
+            .lossless = ui_button(.text = "Lossless", .toggle = true, .id = "lossless", .tooltip = "Lossless WebP compression"),
+            .ppi = {
+                .input = ui_input(.placeholder = "From map", .mono = true, .max_len = 8, .suffix = "PPI", .id = "ppi"),
+                .match = ui_button(.text = "Match Map", .toggle = true, .id = "ppi_match", .tooltip = "Use active map's resolution"),
+            },
             .cell = {
-                .in      = ui_input(.placeholder = "Map", .mono = true, .max_len = 16, .suffix = "in", .id = "cell_in"),
+                .in      = ui_input(.placeholder = "From map", .mono = true, .max_len = 16, .suffix = "in", .id = "cell_in"),
+                .match   = ui_button(.text = "Match Map", .toggle = true, .id = "cell_match", .tooltip = "Use active map's cell size"),
                 .in_1    = ui_button(.str = ui_str_buf_new(8), .toggle = true, .id = "cell_1"),
                 .in_half = ui_button(.str = ui_str_buf_new(8), .toggle = true, .id = "cell_half"),
             },
@@ -201,21 +220,30 @@ void panels_print_form_build(
 
     ui_header("Output");
     ui_form(lbl_w) {
-        ui_field("Scope",   &f->ui.scope);
-        ui_field("Format",  &f->ui.format);
-        ui_field("Quality", &f->ui.quality);
+        ui_field("Scope",  &f->ui.scope);
+        ui_field("Format", &f->ui.format);
     }
-    ui_form(lbl_w, .hidden = true, .handle = &f->node.lossless) {
-        ui_text("", .variant = ui_label_small);
-        ui_item(&f->ui.lossless);
+    ui_form(lbl_w, .hidden = true, .handle = &f->node.quality) {
+        ui_text("Quality", .variant = ui_label_small);
+        ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
+            ui_row(.hidden = true, .handle = &f->node.lossless) {
+                ui_item(&f->ui.lossless);
+            }
+            ui_item(&f->ui.quality, .w = ui_grow(1));
+        }
     }
 
     ui_rule();
     ui_header("Scale & Content");
     ui_form(lbl_w) {
-        ui_field("Resolution", &f->ui.ppi);
+        ui_text("Resolution", .variant = ui_label_small);
+        ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
+            ui_item(&f->ui.ppi.match);
+            ui_item(&f->ui.ppi.input, .w = ui_grow(1));
+        }
         ui_text("Cell Size", .variant = ui_label_small);
         ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
+            ui_item(&f->ui.cell.match);
             ui_item(&f->ui.cell.in_1);
             ui_item(&f->ui.cell.in_half);
             ui_item(&f->ui.cell.in, .w = ui_grow(1));
@@ -260,7 +288,7 @@ void panels_print_form_build(
     }
 
     panels_print_form_sync_visibility(f);
-    panels_print_form_sync_chips(f);
+    panels_print_form_sync_scale_ui(f);
 }
 
 
@@ -276,8 +304,10 @@ void panels_print_form_set_disabled(struct panels_print_form *f, bool disabled)
         &f->ui.format.w,
         &f->ui.quality.w,
         &f->ui.lossless.w,
-        &f->ui.ppi.w,
+        &f->ui.ppi.input.w,
+        &f->ui.ppi.match.w,
         &f->ui.cell.in.w,
+        &f->ui.cell.match.w,
         &f->ui.cell.in_1.w,
         &f->ui.cell.in_half.w,
         &f->ui.show.grid.w,
@@ -296,6 +326,17 @@ void panels_print_form_set_disabled(struct panels_print_form *f, bool disabled)
     for (size_t i = 0; i < array_len(widgets); ++i)
         ui_widget_disabled(widgets[i], disabled);
     panels_print_form_sync_visibility(f);
+    panels_print_form_sync_scale_ui(f);
+}
+
+void panels_print_form_set_map_scale(
+        struct panels_print_form *f, uint32_t ppi, double cell_in)
+{
+    assert(f);
+    f->map_scale.ppi = ppi;
+    f->map_scale.cell_in = cell_in;
+    f->map_scale.has = (ppi > 0 && f64_is_pos(cell_in));
+    panels_print_form_sync_scale_ui(f);
 }
 
 void panels_print_form_set_units(
@@ -304,7 +345,6 @@ void panels_print_form_set_units(
     if (f->units == units) return;
     enum map_unit_system old_units = f->units;
     struct ui_input *inputs[] = {
-        &f->ui.cell.in,
         &f->ui.tile.custom.w,
         &f->ui.tile.custom.h,
         &f->ui.tile.margin,
@@ -314,6 +354,13 @@ void panels_print_form_set_units(
     f->units = units;
     panels_print_form_sync_unit_ui(f);
 
+    if (!ui_button_checked(&f->ui.cell.match)) {
+        struct str s = str_trim(ui_input_str(&f->ui.cell.in));
+        double inches = 0.0;
+        if (s.len && panels_print_form_read_len(&f->ui.cell.in, old_units, &inches))
+            panels_print_form_write_len(&f->ui.cell.in, inches, units);
+    }
+
     for (size_t i = 0; i < array_len(inputs); ++i) {
         struct str s = str_trim(ui_input_str(inputs[i]));
         double inches = 0.0;
@@ -321,7 +368,7 @@ void panels_print_form_set_units(
             continue;
         panels_print_form_write_len(inputs[i], inches, units);
     }
-    panels_print_form_sync_chips(f);
+    panels_print_form_sync_scale_ui(f);
 }
 
 void panels_print_form_load(
@@ -334,13 +381,15 @@ void panels_print_form_load(
         ? locus_bound(opts->quality, io_print_min_quality, (uint8_t) 100)
         : io_print_def_quality;
     ui_slider_set(&f->ui.quality, (double) q);
-    ui_checkbox_set_checked(&f->ui.lossless, opts->lossless);
+    ui_button_set_checked(&f->ui.lossless, opts->lossless);
 
-    if (opts->ppi > 0) ui_input_setf(&f->ui.ppi, "%u", opts->ppi);
-    else ui_input_clear(&f->ui.ppi);
+    bool ppi_match = (opts->ppi == 0);
+    ui_button_set_checked(&f->ui.ppi.match, ppi_match);
+    if (!ppi_match) ui_input_setf(&f->ui.ppi.input, "%u", opts->ppi);
 
-    if (opts->cell_in > 0.0) panels_print_form_write_len(&f->ui.cell.in, opts->cell_in, f->units);
-    else ui_input_clear(&f->ui.cell.in);
+    bool cell_match = (opts->cell_in <= 0.0);
+    ui_button_set_checked(&f->ui.cell.match, cell_match);
+    if (!cell_match) panels_print_form_write_len(&f->ui.cell.in, opts->cell_in, f->units);
 
     ui_checkbox_set_checked(&f->ui.show.grid,      opts->show.grid);
     ui_checkbox_set_checked(&f->ui.show.lighting,  opts->show.lighting);
@@ -368,29 +417,27 @@ void panels_print_form_load(
     }
 
     panels_print_form_sync_visibility(f);
-    panels_print_form_sync_chips(f);
+    panels_print_form_sync_scale_ui(f);
 }
 
 static bool panels_print_form_read_scale(
         const struct panels_print_form *f, struct panels_print_form_out out)
 {
-    struct str ppi_s = str_trim(ui_input_str(&f->ui.ppi));
-    if (!ppi_s.len) {
+    if (ui_button_checked(&f->ui.ppi.match)) {
         out.opts->ppi = 0;
     }
     else {
         uint32_t ppi = 0;
-        if (!ui_input_get_u32(&f->ui.ppi, &ppi) ||
+        if (!ui_input_get_u32(&f->ui.ppi.input, &ppi) ||
             ppi < map_grid_min_ppi || ppi > map_grid_max_ppi)
         {
-            if (out.err) *out.err = "PPI must be 16..1200 (or blank for Map)";
+            if (out.err) *out.err = "PPI must be 16..1200";
             return false;
         }
         out.opts->ppi = ppi;
     }
 
-    struct str cin_s = str_trim(ui_input_str(&f->ui.cell.in));
-    if (!cin_s.len) {
+    if (ui_button_checked(&f->ui.cell.match)) {
         out.opts->cell_in = 0.0;
     }
     else {
@@ -417,16 +464,22 @@ static bool panels_print_form_read_tile(
     out.opts->tile.crop_marks = ui_checkbox_checked(&f->ui.tile.crop_marks);
 
     double cw = 8.5, ch = 11.0;
-    if (panels_print_form_read_len(&f->ui.tile.custom.w, f->units, &cw) && f64_is_pos(cw))
+    if (panels_print_form_read_len(&f->ui.tile.custom.w, f->units, &cw) &&
+        f64_is_pos(cw) && cw <= 200.0)
+    {
         out.opts->tile.custom.w_in = cw;
+    }
     else if (out.opts->tile.enabled && out.opts->tile.paper == map_paper_custom) {
-        if (out.err) *out.err = "Custom paper width must be positive";
+        if (out.err) *out.err = "Custom paper width must be 0..200 in";
         return false;
     }
-    if (panels_print_form_read_len(&f->ui.tile.custom.h, f->units, &ch) && f64_is_pos(ch))
+    if (panels_print_form_read_len(&f->ui.tile.custom.h, f->units, &ch) &&
+        f64_is_pos(ch) && ch <= 200.0)
+    {
         out.opts->tile.custom.h_in = ch;
+    }
     else if (out.opts->tile.enabled && out.opts->tile.paper == map_paper_custom) {
-        if (out.err) *out.err = "Custom paper height must be positive";
+        if (out.err) *out.err = "Custom paper height must be 0..200 in";
         return false;
     }
 
@@ -469,7 +522,7 @@ bool panels_print_form_read(
     res.format = panels_print_selected_format(f);
     res.quality = (uint8_t) locus_bound(
             ui_slider_u32(&f->ui.quality), (uint32_t) io_print_min_quality, 100U);
-    res.lossless = (res.format == image_format_webp) && ui_checkbox_checked(&f->ui.lossless);
+    res.lossless = (res.format == image_format_webp) && ui_button_checked(&f->ui.lossless);
 
     res.show.grid      = ui_checkbox_checked(&f->ui.show.grid);
     res.show.lighting  = ui_checkbox_checked(&f->ui.show.lighting);
@@ -512,6 +565,17 @@ static uint32_t panels_print_form_poll_input(struct ui_input *in)
     return ev;
 }
 
+static void panels_print_form_focus_override(struct ui_input *in, bool match_on)
+{
+    if (match_on) {
+        if (ui_focus_element() == &in->w) ui_widget_deactivate(&in->w);
+        return;
+    }
+    ui_widget_enable(in);
+    ui_input_focus(in);
+    ui_input_select_all(in);
+}
+
 uint32_t panels_print_form_event(struct panels_print_form *f)
 {
     assert(f);
@@ -523,27 +587,57 @@ uint32_t panels_print_form_event(struct panels_print_form *f)
     if (ui_dropdown_event(&f->ui.scope))  ev |= panels_print_ev_changed | panels_print_ev_discrete;
     if (ui_dropdown_event(&f->ui.format)) { ev |= panels_print_ev_changed | panels_print_ev_discrete; vis_dirty = true; }
     if (ui_slider_event(&f->ui.quality))  ev |= panels_print_ev_changed;
-    if (ui_checkbox_event(&f->ui.lossless)) { ev |= panels_print_ev_changed | panels_print_ev_discrete; vis_dirty = true; }
+    if (ui_button_event(&f->ui.lossless)) { ev |= panels_print_ev_changed | panels_print_ev_discrete; vis_dirty = true; }
+
+    bool scale_dirty = false;
+    if (ui_button_event(&f->ui.ppi.match)) {
+        bool on = ui_button_checked(&f->ui.ppi.match);
+        if (!on && str_trim(ui_input_str(&f->ui.ppi.input)).len == 0) {
+            uint32_t def_ppi = (f->map_scale.has && f->map_scale.ppi > 0)
+                ? f->map_scale.ppi : map_grid_default_ppi;
+            ui_input_setf(&f->ui.ppi.input, "%u", def_ppi);
+        }
+        panels_print_form_focus_override(&f->ui.ppi.input, on);
+        scale_dirty = true;
+        ev |= panels_print_ev_changed | panels_print_ev_discrete;
+    }
+    else if (!ui_button_checked(&f->ui.ppi.match)) {
+        ev |= panels_print_form_poll_input(&f->ui.ppi.input);
+    }
 
     bool cell_chip = false;
+    if (ui_button_event(&f->ui.cell.match)) {
+        bool on = ui_button_checked(&f->ui.cell.match);
+        if (!on && str_trim(ui_input_str(&f->ui.cell.in)).len == 0) {
+            double def_cin = (f->map_scale.has && f64_is_pos(f->map_scale.cell_in))
+                ? f->map_scale.cell_in : map_unit_system_cell_in(f->units);
+            panels_print_form_write_len(&f->ui.cell.in, def_cin, f->units);
+        }
+        panels_print_form_focus_override(&f->ui.cell.in, on);
+        scale_dirty = true;
+        ev |= panels_print_ev_changed | panels_print_ev_discrete;
+    }
     if (ui_button_event(&f->ui.cell.in_1)) {
+        ui_button_set_checked(&f->ui.cell.match, false);
+        ui_widget_enable(&f->ui.cell.in);
         ui_input_set_end(&f->ui.cell.in, (f->units == map_units_metric) ? "25" : "1");
         cell_chip = true;
     }
     if (ui_button_event(&f->ui.cell.in_half)) {
+        ui_button_set_checked(&f->ui.cell.match, false);
+        ui_widget_enable(&f->ui.cell.in);
         ui_input_set_end(&f->ui.cell.in, (f->units == map_units_metric) ? "12.5" : "0.5");
         cell_chip = true;
     }
     if (cell_chip) {
         if (ui_focus_element() == &f->ui.cell.in.w)
             ui_widget_deactivate(&f->ui.cell.in.w);
+        scale_dirty = true;
         ev |= panels_print_ev_changed | panels_print_ev_discrete;
     }
-    else {
+    else if (!ui_button_checked(&f->ui.cell.match)) {
         ev |= panels_print_form_poll_input(&f->ui.cell.in);
     }
-
-    ev |= panels_print_form_poll_input(&f->ui.ppi);
     if (ui_checkbox_event(&f->ui.show.grid))      ev |= panels_print_ev_changed | panels_print_ev_discrete;
     if (ui_checkbox_event(&f->ui.show.lighting))  ev |= panels_print_ev_changed | panels_print_ev_discrete;
     if (ui_checkbox_event(&f->ui.show.non_print)) ev |= panels_print_ev_changed | panels_print_ev_discrete;
@@ -575,6 +669,7 @@ uint32_t panels_print_form_event(struct panels_print_form *f)
     ev |= panels_print_form_poll_input(&f->ui.max_mb);
 
     if (vis_dirty) panels_print_form_sync_visibility(f);
-    panels_print_form_sync_chips(f);
+    if (scale_dirty) panels_print_form_sync_scale_ui(f);
+    else panels_print_form_sync_chips(f);
     return ev;
 }

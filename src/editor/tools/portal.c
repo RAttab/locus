@@ -8,7 +8,6 @@
 // constants & tables
 // -----------------------------------------------------------------------------
 
-constexpr unit portal_tool_lbl_w = 64;
 
 enum portal_ckey : uint64_t
 {
@@ -409,7 +408,7 @@ static void portal_tool_canvas_event(void *ctx, struct rect area)
     }
 
     struct pt wp = editor_screen_to_world(mp);
-    bool try_wall = ptl->snap_to_walls && !ev_mods_has(ev_mods(), ev_mods_alt);
+    bool try_wall = ptl->snap_to_walls;
     double r = (ppc > 0.0) ? locus_max(18.0 / ppc, 0.5) : 0.5;
 
     struct editor_wall_snap snap = {0};
@@ -531,13 +530,13 @@ static void *portal_tool_init(enum session_tool)
     ui_layout_build_tree(&ptl->layout) {
         ui_col(.gap = ui_gap_sm, .w = ui_grow(1)) {
             ui_item(&ptl->ui.asset, .w = ui_grow(1));
-            ui_form(portal_tool_lbl_w, .gap_y = ui_gap_xs) {
+            ui_form(editor_st.panel.lbl_w.portal, .gap_y = ui_gap_xs) {
                 ui_field("Scale",  &ptl->ui.scale);
                 ui_field("Angle",  &ptl->ui.angle);
                 ui_field("Offset", &ptl->ui.wall_offset);
                 ui_field("Light",  &ptl->ui.light);
             }
-            ui_form(portal_tool_lbl_w, .gap_y = ui_gap_xs, .hidden = true, .handle = &ptl->nodes.window) {
+            ui_form(editor_st.panel.lbl_w.portal, .gap_y = ui_gap_xs, .hidden = true, .handle = &ptl->nodes.window) {
                 ui_field("W.Tint",  &ptl->ui.window.tint);
                 ui_field("Opacity", &ptl->ui.window.opacity);
             }
@@ -545,7 +544,7 @@ static void *portal_tool_init(enum session_tool)
                 ui_item(&ptl->ui.flipped);
                 ui_item(&ptl->ui.cut.wall);
             }
-            ui_form(portal_tool_lbl_w, .gap_y = ui_gap_xs, .handle = &ptl->nodes.cut_scale) {
+            ui_form(editor_st.panel.lbl_w.portal, .gap_y = ui_gap_xs, .handle = &ptl->nodes.cut_scale) {
                 ui_field("Cut W", &ptl->ui.cut.scale);
             }
             ui_row(.w = ui_grow(1), .gap = ui_gap_md, .align = ui_align_center, .handle = &ptl->nodes.snap) {

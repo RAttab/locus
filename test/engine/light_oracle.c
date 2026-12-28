@@ -289,14 +289,15 @@ static bool light_oracle_ray_hits_objs(
 static void light_oracle_trace_ray_ex(
         const struct light_oracle_scene *sc,
         struct pt p, double z_recv, struct pt dir, struct pt wdir, struct pt odir,
-        double slope, double max_s, bool check_roof, float out_rgb[3])
+        double slope, double max_s, double roof_back, bool check_roof, float out_rgb[3])
 {
     out_rgb[0] = out_rgb[1] = out_rgb[2] = 1.0f;
 
-    if (check_roof && sc->roof.active && sc->roof.height > 0.0f &&
-        z_recv < (double) sc->roof.height && slope > 1e-6)
-    {
-        double s_r = ((double) sc->roof.height - z_recv) / slope;
+    double s_r = 0.0;
+    bool has_roof_plane = check_roof && sc->roof.active && sc->roof.height > 0.0f &&
+        z_recv < (double) sc->roof.height && slope > 1e-6;
+    if (has_roof_plane) {
+        s_r = ((double) sc->roof.height - z_recv) / slope;
         if (s_r < max_s && light_oracle_in_roof(&sc->roof, p.x + dir.x * s_r, p.y + dir.y * s_r)) {
             out_rgb[0] = out_rgb[1] = out_rgb[2] = 0.0f;
             return;
@@ -318,10 +319,13 @@ static void light_oracle_trace_ray_ex(
                 // When hard_walls splits roof dir != wall wdir, a ray from under a roof
                 // can cross the wall at s_w slightly past s_r along wdir while missing
                 // the roof edge along dir; keep the roof-wall junction watertight.
-                bool split_seal = check_roof && sc->roof.active && sc->roof.height > 0.0f
+                double s_in = fmax(s_w - roof_back, 0.0);
+                bool split_seal = has_roof_plane
                     && (dir.x != wdir.x || dir.y != wdir.y)
                     && w->height >= sc->roof.height - 1e-3f
-                    && light_oracle_in_roof(&sc->roof, p.x, p.y);
+                    && light_oracle_in_roof(&sc->roof, p.x, p.y)
+                    && light_oracle_in_roof(
+                            &sc->roof, p.x + wdir.x * s_in, p.y + wdir.y * s_in);
                 if (!split_seal) continue;
             }
         }
@@ -409,11 +413,11 @@ static void light_oracle_eval_sun_px(
         if (rc->sc->roof.active && rc->sc->roof.height <= 0.0f) {
             if (in_roof) continue;
             light_oracle_trace_ray_ex(
-                    rc->sc, p, z_recv, rdir, wdir, odir, rslope, 1e9, false, t);
+                    rc->sc, p, z_recv, rdir, wdir, odir, rslope, 1e9, roof_back, false, t);
         }
         else {
             light_oracle_trace_ray_ex(
-                    rc->sc, p, z_recv, rdir, wdir, odir, rslope, 1e9, true, t);
+                    rc->sc, p, z_recv, rdir, wdir, odir, rslope, 1e9, roof_back, true, t);
             float sky = 1.0f;
             if (rc->sc->roof.active && rc->sc->roof.height > 0.0f &&
                 z_recv < (double) rc->sc->roof.height)
@@ -535,7 +539,7 @@ static void light_oracle_eval_local_px(
         double slope = (z_s - z_recv) / locus_max(rd, 1e-4);
         float t[3] = {0};
         light_oracle_trace_ray_ex(
-                rc->sc, p, z_recv, rdir, rdir, odir, slope, rd, false, t);
+                rc->sc, p, z_recv, rdir, rdir, odir, slope, rd, 0.0, false, t);
         for (int c = 0; c < 3; ++c) acc[c] += t[c];
     }
 

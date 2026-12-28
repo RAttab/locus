@@ -179,6 +179,35 @@ static void t_scroll_nonfinite_delta_ignored(void)
     expect_near(s.x.rem, 0.0, 1e-12);
     expect_near(s.y.rem, 0.0, 1e-12);
 
+    ev_inject_scroll(0.02, -0.02);
+    expect(!ui_scroll_event(&s));
+    expect_eq(s.x.off, 0);
+    expect_eq(s.y.off, 0);
+
+    // Overflowing wheel product resets remainder cleanly without NaN/UB.
+    ev_inject_scroll(1e308, 1e308);
+    expect(!ui_scroll_event(&s));
+    expect_null(ev_next_scroll(nullptr));
+    expect_eq(s.x.off, 0);
+    expect_eq(s.y.off, 0);
+    expect_near(s.x.rem, 0.0, 1e-12);
+    expect_near(s.y.rem, 0.0, 1e-12);
+
+    // Huge finite deltas clamp before casting to unit.
+    ev_inject_scroll(1e300, -1e300);
+    expect(ui_scroll_event(&s));
+    expect_eq(s.x.off, ui_scroll_max_x(&s));
+    expect_eq(s.y.off, ui_scroll_max_y(&s));
+    expect_near(s.x.rem, 0.0, 1e-12);
+    expect_near(s.y.rem, 0.0, 1e-12);
+
+    ev_inject_scroll(-1e300, 1e300);
+    expect(ui_scroll_event(&s));
+    expect_eq(s.x.off, 0);
+    expect_eq(s.y.off, 0);
+    expect_near(s.x.rem, 0.0, 1e-12);
+    expect_near(s.y.rem, 0.0, 1e-12);
+
     ev_inject_scroll(1.0, -2.0);
     expect(ui_scroll_event(&s));
     expect_eq(s.x.off, 20);

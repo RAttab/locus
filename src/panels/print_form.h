@@ -24,20 +24,26 @@ struct panels_print_form
     enum map_unit_system units;
     bool disabled;
     enum map_paper_id prev_paper;
+    struct { uint32_t ppi; double cell_in; bool has; } map_scale;
 
-    struct { ui_node lossless, tile, custom; } node;
+    struct { ui_node quality, lossless, tile, custom; } node;
 
     struct
     {
         struct ui_dropdown scope, format;
         struct ui_slider quality;
-        struct ui_checkbox lossless;
-        struct ui_input ppi;
+        struct ui_button lossless;
+
+        struct
+        {
+            struct ui_input input;
+            struct ui_button match;
+        } ppi;
 
         struct
         {
             struct ui_input in;
-            struct ui_button in_1, in_half;
+            struct ui_button match, in_1, in_half;
         } cell;
 
         struct { struct ui_checkbox grid, lighting, non_print; } show;
@@ -59,6 +65,8 @@ void panels_print_form_build(struct panels_print_form *, struct ui_layout_tree *
 
 void panels_print_form_set_disabled(struct panels_print_form *, bool disabled);
 void panels_print_form_set_units(struct panels_print_form *, enum map_unit_system);
+void panels_print_form_set_map_scale(
+        struct panels_print_form *, uint32_t ppi, double cell_in);
 void panels_print_form_load(struct panels_print_form *, const struct io_print_opts *);
 
 struct panels_print_form_out

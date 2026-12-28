@@ -174,6 +174,26 @@ static void t_list_keyboard_nav(void)
     expect(!ui_list_activated(&list));
     expect(!ui_list_clicked(&list));
 
+    // Modified navigation/activation keys are ignored and left unconsumed.
+    uint64_t sel_keep = ui_list_selected(&list);
+    ev_inject_key(ev_key_down, ev_state_down, ev_mods_ctrl);
+    expect_eq(ui_list_event(&list), 0U);
+    expect_eq(ui_list_selected(&list), sel_keep);
+    expect_not_null(ev_next_key(nullptr));
+    ev_inject_reset();
+
+    ev_inject_key(ev_key_return, ev_state_down, ev_mods_ctrl);
+    expect_eq(ui_list_event(&list), 0U);
+    expect(!ui_list_activated(&list));
+    expect_not_null(ev_next_key(nullptr));
+    ev_inject_reset();
+
+    ev_inject_key(ev_key_space, ev_state_down, ev_mods_ctrl);
+    expect_eq(ui_list_event(&list), 0U);
+    expect(!ui_list_activated(&list));
+    expect_not_null(ev_next_key(nullptr));
+    ev_inject_reset();
+
     ui_list_free(&list);
     ui_test_end();
 }
@@ -387,7 +407,7 @@ static void list_fuzz_check_invariants(
         expect_eq(list->entries.v[i].disabled, s->shadow[i].disabled);
     }
 
-    if (ui_capture_is(&list->scroll.w))
+    if (ui_capture_is(&list->scroll.w) || ui_capture_is(&list->w))
         expect(ui_widget_active(&list->w));
 
     test_scope_pop();
@@ -504,7 +524,35 @@ static void list_fuzz_op_scroll_and_drag(struct test_fuzz *fz, struct list_fuzz_
         -5.0, -1.0, 0.0, 1.0, 5.0, -1e9, 1e9, NAN, INFINITY, -INFINITY,
     };
     struct ui_list *list = &s->list;
-    if (test_fuzz_bool(fz)) {
+    struct rect vp = ui_scroll_viewport(&list->scroll);
+    if (list->drag.enabled && list->entries.len >= 2 && vp.w > 0 && vp.h > 0 &&
+        test_fuzz_chance(fz, 1, 2))
+    {
+        size_t src_ix = test_fuzz_index(fz, list->entries.len);
+        size_t dst_ix = test_fuzz_index(fz, list->entries.len);
+        unit x = vp.x + locus_min(vp.w / 2, (unit) 20);
+        unit y0 = vp.y + (unit) src_ix * list->row_h - list->scroll.y.off + list->row_h / 2;
+        unit y1_off = test_fuzz_bool(fz) ? 2 : locus_max(list->row_h - 2, (unit) 0);
+        unit y1 = vp.y + (unit) dst_ix * list->row_h - list->scroll.y.off + y1_off;
+        ev_inject_mouse(make_pos(x, y0), true);
+        ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+        (void) ui_list_event(list);
+        if (test_fuzz_chance(fz, 1, 5)) {
+            ui_capture_set(&s->thief, ev_button_left);
+            ui_capture_release(&s->thief);
+        }
+        ev_inject_mouse(make_pos(x, y1), true);
+        (void) ui_list_event(list);
+        if (test_fuzz_chance(fz, 1, 2)) {
+            ui_list_render(list);
+            ui_test_check_render_flush(test_loc_here());
+        }
+        ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+        (void) ui_list_event(list);
+        (void) ui_list_dropped(list, nullptr);
+        ev_inject_reset();
+    }
+    else if (test_fuzz_bool(fz)) {
         struct pos p = make_pos(list->w.x + list->w.w / 2, list->w.y + list->w.h / 2);
         ev_inject_mouse(p, true);
         ev_inject_scroll(0.0, deltas[test_fuzz_index(fz, array_len(deltas))]);
@@ -641,7 +689,7 @@ static void t_list_fuzz(void)
             ? (unit) test_fuzz_range(&fz, 12, 36) : 0;
         struct list_fuzz_state s = {
             .panel = ui_panel_alloc_menu(make_dim(120, 120)),
-            .list = ui_list(.row_h = row_h),
+            .list = ui_list(.row_h = row_h, .draggable = test_fuzz_chance(&fz, 1, 2)),
             .thief = make_ui_widget(make_dim(10, 10)),
         };
         require_not_null(s.panel);
@@ -729,6 +777,102 @@ static void t_list_rebuild_guard(void)
     ui_test_end();
 }
 
+static void t_list_drag_drop(void)
+{
+    ui_test_begin();
+
+    struct ui_list list = ui_list(.draggable = true);
+    list.w.r = make_rect(0, 0, 180, 140);
+    strbuf_set_cstr(ui_list_add(&list, 10), "row-a");
+    strbuf_set_cstr(ui_list_add(&list, 20), "row-b");
+    strbuf_set_cstr(ui_list_add(&list, 30), "row-c");
+    strbuf_set_cstr(ui_list_add_opts(&list, 40,
+            (struct ui_list_add_opts) { .disabled = true }), "row-dis");
+    ui_list_render(&list);
+    render_clear();
+
+    struct rect vp = ui_scroll_viewport(&list.scroll);
+    unit x = vp.x + vp.w / 2;
+
+    // 1. Plain click without drag still selects the row.
+    ev_inject_mouse(make_pos(x, vp.y + list.row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_list_event(&list), 0U);
+    ev_inject_reset();
+    ev_inject_mouse(make_pos(x, vp.y + list.row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_list_event(&list), 10U);
+    expect(ui_list_clicked(&list));
+    expect(!ui_list_dropped(&list, nullptr));
+    ev_inject_reset();
+
+    // 2. Drag row 2 (30) onto top half of row 0 (10) -> drop_before.
+    ev_inject_mouse(make_pos(x, vp.y + 2 * list.row_h + list.row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    expect_eq(ui_list_event(&list), 0U);
+    ev_inject_reset();
+    ev_inject_mouse(make_pos(x, vp.y + 2), true);
+    expect_eq(ui_list_event(&list), 0U);
+    ui_list_render(&list);
+    ui_test_check_render_flush(test_loc_here());
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    expect_eq(ui_list_event(&list), 0U);
+    struct ui_list_drop drop = {0};
+    expect(ui_list_dropped(&list, &drop));
+    expect_eq(drop.src_user, 30U);
+    expect_eq(drop.dst_user, 10U);
+    expect_eq(drop.pos, ui_list_drop_before);
+    ev_inject_reset();
+
+    // 3. Drag row 0 (10) onto bottom half of row 2 (30) -> drop_after.
+    ev_inject_mouse(make_pos(x, vp.y + list.row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_list_event(&list);
+    ev_inject_reset();
+    ev_inject_mouse(make_pos(x, vp.y + 3 * list.row_h - 2), true);
+    (void) ui_list_event(&list);
+    ui_list_render(&list);
+    ui_test_check_render_flush(test_loc_here());
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_list_event(&list);
+    expect(ui_list_dropped(&list, &drop));
+    expect_eq(drop.src_user, 10U);
+    expect_eq(drop.dst_user, 30U);
+    expect_eq(drop.pos, ui_list_drop_after);
+    ev_inject_reset();
+
+    // 4. Drag onto disabled row (40) produces no drop.
+    ev_inject_mouse(make_pos(x, vp.y + list.row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_list_event(&list);
+    ev_inject_reset();
+    ev_inject_mouse(make_pos(x, vp.y + 3 * list.row_h + list.row_h / 2), true);
+    (void) ui_list_event(&list);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_list_event(&list);
+    expect(!ui_list_dropped(&list, nullptr));
+    ev_inject_reset();
+
+    // 5. Escape cancels active drag cleanly.
+    ev_inject_mouse(make_pos(x, vp.y + list.row_h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_list_event(&list);
+    ev_inject_reset();
+    ev_inject_mouse(make_pos(x, vp.y + 2 * list.row_h + 2), true);
+    (void) ui_list_event(&list);
+    ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
+    (void) ui_list_event(&list);
+    ev_inject_reset();
+    ev_inject_mouse(make_pos(x, vp.y + 2 * list.row_h + 2), true);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    (void) ui_list_event(&list);
+    expect(!ui_list_dropped(&list, nullptr));
+    ev_inject_reset();
+
+    ui_list_free(&list);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -743,5 +887,6 @@ static const struct test_case list_tests[] = {
     test_case(list_narrow_hides_right_icon_hit),
     test_case(list_realloc_pool_and_free),
     test_case(list_rebuild_guard),
+    test_case(list_drag_drop),
     test_fuzz_case(list_fuzz),
 };

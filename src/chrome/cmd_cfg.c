@@ -414,16 +414,12 @@ bool chrome_cmd_config_load(const char *path)
     chrome_cmd_cfg_sync_epoch();
     assert(chrome_cmd_cfg.ready);
 
-    locus_cleanup(strbuf_free) struct strbuf resolved = {0};
-    if (!chrome_cmd_cfg_resolve_path(&path, &resolved)) return false;
-
-    bool exists = false;
-    if (!file_stat_regular(make_str_cstr(path), &exists)) return false;
-    if (!exists) return true;
-
     locus_cleanup(config_close) struct config cfg = {0};
-    struct reader *in = config_read(&cfg, path);
-    if (!in) return false;
+    struct reader *in = nullptr;
+    bool missing = false;
+    if (!config_open_file(&cfg, path ? make_str_cstr(path) : str_nil(), &in, &missing))
+        return false;
+    if (missing) return true;
 
     return chrome_cmd_cfg_load_reader(in);
 }

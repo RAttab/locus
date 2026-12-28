@@ -21,7 +21,7 @@ static void panels_showcase_init(struct chrome_view_state *state)
 {
     struct ui_panel *panel = chrome_drawer_alloc(
             "Showcase", ui_panel_edge_right,
-            panels_showcase_width, panels_showcase_min_width, panels_showcase_max_width);
+            panels_st.showcase.drawer.w, panels_st.showcase.drawer.min_w, panels_st.showcase.drawer.max_w);
 
     struct panels_showcase *sc = mem_alloc_t(sc);
     panels_showcase_init_widgets(sc, panel);
@@ -82,8 +82,8 @@ static void panels_showcase_hide(void *state)
     ui_file_dialog_close(sc->ui.file.save);
     ui_file_dialog_close(sc->ui.file.folder);
     ui_scroll_to(&sc->ui.scroll_inspector, 0, 0);
-    panels_showcase_set_palette_h(sc, panels_showcase_palette_init);
-    ui_panel_resize(sc->ui.panel, make_dim(panels_showcase_width, 0));
+    panels_showcase_set_palette_h(sc, panels_st.showcase.palette.init);
+    ui_panel_resize(sc->ui.panel, make_dim(panels_st.showcase.drawer.w, 0));
     ui_tooltip_unset();
 }
 

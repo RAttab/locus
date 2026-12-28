@@ -251,6 +251,7 @@ static struct pt curve_catmull_handle(
     // Analytical cubic Bézier handle matching C^1 centripetal tangent at curr:
     //   H = curr + (d_prev^2*(next - curr) + d_next^2*(curr - prev)) / (3*d_prev*(d_prev + d_next))
     double denom = 3.0 * d_prev * (d_prev + d_next);
+    if (!f64_is_pos(denom)) return pt_lerp(curr, next, 1.0 / 3.0);
     double w_next = (d_prev * d_prev) / denom;
     double w_prev = (d_next * d_next) / denom;
 

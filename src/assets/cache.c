@@ -61,6 +61,7 @@ struct cache_lru_node
     uint32_t tex;
     uint32_t w, h;
     size_t bytes;
+    uint64_t last_frame;
     struct cache_lru_node *prev;
     struct cache_lru_node *next;
 };
@@ -80,6 +81,14 @@ struct assets_cache
     struct strbuf cache_dir; // Immutable after init; read-only on workers
     struct { struct cache_lru thumbs, previews, canvas; } lru;
     struct worker_pool *pool;
+
+    struct
+    {
+        uint64_t gen;
+        struct { size_t cur, prev; } bytes;
+        bool blocked;
+    } canvas_frame;
+    uint64_t tex_gen; // Incremented on GPU texture upload completion
 
     uint32_t main_viewport_gen;         // Main-thread viewport generation
     struct
@@ -334,7 +343,9 @@ static void cache_lru_free(struct cache_lru *lru)
     *lru = (struct cache_lru) {0};
 }
 
-static bool cache_lru_get(struct cache_lru *lru, asset_id id, struct assets_tex *out)
+static bool cache_lru_get(
+        struct cache_lru *lru, asset_id id, uint64_t frame_gen,
+        size_t *opt_frame_bytes, struct assets_tex *out)
 {
     if (id == asset_id_nil) return false;
     struct htable_ret r = htable_get(&lru->map, id);
@@ -342,6 +353,10 @@ static bool cache_lru_get(struct cache_lru *lru, asset_id id, struct assets_tex 
 
     struct cache_lru_node *n = (struct cache_lru_node *) (uintptr_t) r.value;
     cache_lru_touch(lru, n);
+    if (opt_frame_bytes && frame_gen && n->last_frame != frame_gen) {
+        n->last_frame = frame_gen;
+        *opt_frame_bytes += n->bytes;
+    }
 
     *out = (struct assets_tex) {
         .tex = n->tex,
@@ -616,7 +631,7 @@ static void assets_cache_init(
         struct assets_cache *c, struct str cache_dir,
         const struct assets_db_opts *opts)
 {
-    *c = (struct assets_cache) {0};
+    *c = (struct assets_cache) { .canvas_frame = { .gen = 1U } };
     if (!str_empty(cache_dir)) strbuf_set(&c->cache_dir, cache_dir);
     c->lru.thumbs.cap = opts->gpu.thumb_cap ? opts->gpu.thumb_cap : assets_gpu_thumb_cap;
     c->lru.previews.cap = opts->gpu.preview_cap ? opts->gpu.preview_cap : assets_gpu_preview_cap;
@@ -642,7 +657,7 @@ static void assets_cache_free(struct assets_cache *c)
     cache_lru_free(&c->lru.previews);
     cache_lru_free(&c->lru.canvas);
     strbuf_free(&c->cache_dir);
-    *c = (struct assets_cache) {0};
+    *c = (struct assets_cache) { .canvas_frame = { .gen = 1U } };
 }
 
 static void assets_cache_reset_failed(struct assets_cache *c)
@@ -674,6 +689,9 @@ static void assets_cache_evict_mem(struct assets_cache *c, asset_id id)
     cache_lru_evict_id(&c->lru.thumbs, id);
     cache_lru_evict_id(&c->lru.previews, id);
     cache_lru_evict_id(&c->lru.canvas, id);
+    c->canvas_frame.bytes = (typeof(c->canvas_frame.bytes)) {0};
+    c->canvas_frame.blocked = false;
+    c->canvas_frame.gen++;
     for (size_t i = 0; i < cache_tier_len; ++i) {
         if (c->failed[i]) (void) hset_del(c->failed[i], id);
     }
@@ -701,8 +719,23 @@ static bool assets_cache_pending(const struct assets_cache *c)
     return false;
 }
 
+static void assets_cache_frame_end(struct assets_cache *c)
+{
+    // If a canvas enqueue was blocked by prev-frame bytes that did not recur
+    // this frame (e.g. panning away from prior textures), request one redraw
+    // so the next frame polls with the lower working set.
+    if (c->canvas_frame.blocked && c->canvas_frame.bytes.cur < c->canvas_frame.bytes.prev)
+        engine_redraw();
+    c->canvas_frame.blocked = false;
+}
+
 static void assets_cache_poll(struct assets_cache *c)
 {
+    c->canvas_frame.blocked = false;
+    c->canvas_frame.bytes.prev = c->canvas_frame.bytes.cur;
+    c->canvas_frame.bytes.cur = 0;
+    c->canvas_frame.gen++;
+
     void *batch[cache_poll_batch_max] = {0};
     size_t count = worker_pool_poll(c->pool, batch, cache_poll_batch_max);
 
@@ -730,8 +763,13 @@ static void assets_cache_poll(struct assets_cache *c)
         uint32_t w = res->img.w;
         uint32_t h = res->img.h;
         uint32_t tex = render_tex_alloc(&res->img, cache_upload_opts(res->tier, res->kind));
-        if (tex) cache_lru_put(cache_lru_for(c, res->tier), res->id, tex, w, h);
-        else     c->failed[res->tier] = hset_put(c->failed[res->tier], res->id);
+        if (tex) {
+            cache_lru_put(cache_lru_for(c, res->tier), res->id, tex, w, h);
+            c->tex_gen++;
+        }
+        else {
+            c->failed[res->tier] = hset_put(c->failed[res->tier], res->id);
+        }
         cache_result_drop(res, nullptr);
     }
 
@@ -743,7 +781,7 @@ static void assets_cache_poll(struct assets_cache *c)
                 cache_thumbs_pack(c->main_viewport_gen, 0U), memory_order_release);
         c->thumbs.total = 0;
     }
-    if (more) engine_redraw();
+    if (count > 0 || more) engine_redraw();
 }
 
 static bool assets_cache_get_lru(
@@ -751,7 +789,20 @@ static bool assets_cache_get_lru(
         uint32_t viewport_gen, struct assets_tex *out)
 {
     if (tier == cache_tier_thumb) cache_set_viewport_gen(c, viewport_gen);
-    return cache_lru_get(cache_lru_for(c, tier), id, out);
+    if (tier == cache_tier_canvas) {
+        return cache_lru_get(
+                &c->lru.canvas, id, c->canvas_frame.gen,
+                &c->canvas_frame.bytes.cur, out);
+    }
+    return cache_lru_get(cache_lru_for(c, tier), id, 0U, nullptr, out);
+}
+
+static size_t cache_canvas_est_bytes(const struct cache_src *src)
+{
+    if (!src || !src->w || !src->h) return 0U;
+    uint32_t w = 0, h = 0;
+    image_fit_size(src->w, src->h, assets_canvas_max_px, assets_canvas_max_px, &w, &h);
+    return (w && h) ? cache_tex_bytes(w, h) : 0U;
 }
 
 static bool assets_cache_enqueue(
@@ -762,6 +813,18 @@ static bool assets_cache_enqueue(
     if (!src->is_embed && str_empty(src->disk_path)) return false;
     if (src->is_embed && (!src->embed.ptr || !src->embed.len)) return false;
     if (hset_test(c->failed[tier], src->id)) return false;
+
+    if (tier == cache_tier_canvas && c->lru.canvas.bytes.budget > 0 && c->lru.canvas.len >= 2U) {
+        size_t est = cache_canvas_est_bytes(src);
+        size_t cur = c->canvas_frame.bytes.cur;
+        size_t prev = c->canvas_frame.bytes.prev;
+        if (est > 0 && (cur > 0 || prev > 0) &&
+            locus_max(cur, prev) + est > c->lru.canvas.bytes.budget)
+        {
+            if (prev > cur) c->canvas_frame.blocked = true;
+            return false;
+        }
+    }
 
     if (tier == cache_tier_thumb) {
         cache_set_viewport_gen(c, viewport_gen);
@@ -809,6 +872,8 @@ static bool assets_cache_enqueue(
 static void assets_cache_set_canvas_budget(struct assets_cache *c, size_t bytes)
 {
     c->lru.canvas.bytes.budget = cache_clamp_canvas_budget(bytes);
+    c->canvas_frame.bytes = (typeof(c->canvas_frame.bytes)) {0};
+    c->canvas_frame.blocked = false;
     cache_lru_trim(&c->lru.canvas, 0U);
 }
 

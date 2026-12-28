@@ -10,9 +10,11 @@
 #include "geom.h"
 
 #include "map/types.h"
+#include "map/util.h"
 #include "map/grid.h"
 #include "map/curve.h"
 #include "map/light.h"
+#include "map/palette.h"
 #include "map/preset.h"
 #include "map/path.h"
 #include "map/wall.h"

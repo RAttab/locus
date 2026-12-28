@@ -8,7 +8,6 @@
 // constants & tables
 // -----------------------------------------------------------------------------
 
-constexpr unit path_tool_lbl_w = 56;
 
 enum path_ckey : uint64_t
 {
@@ -82,8 +81,8 @@ struct path_tool
     {
         struct chrome_asset_slot asset;
         struct ui_label limit;
-        struct ui_slider scale;
         struct ui_dropdown join;
+        struct ui_slider scale;
         struct ui_color tint;
         struct ui_button flip;
         struct ui_checkbox closed, catmull;
@@ -219,6 +218,9 @@ static void path_tool_sync(void *ctx, uint32_t dirty)
 {
     struct path_tool *pt = ctx;
     const struct map *m = session_map();
+
+    if (pt->curve.mode == editor_curve_edit && !editor_curve_target_get(&pt->curve))
+        editor_curve_clear(&pt->curve);
 
     if (!pt->inspect.active && (dirty & (session_topic_assets | session_topic_selection))) {
         if (editor_poll_tool_asset(
@@ -502,7 +504,7 @@ static void *path_tool_init(enum session_tool)
             ui_row(.w = ui_grow(1), .hidden = true, .handle = &pt->nodes.limit) {
                 ui_item(&pt->ui.limit, .w = ui_grow(1));
             }
-            ui_form(path_tool_lbl_w, .gap_y = ui_gap_xs) {
+            ui_form(editor_st.panel.lbl_w.path, .gap_y = ui_gap_xs) {
                 ui_field("Scale", &pt->ui.scale);
                 ui_field("Join",  &pt->ui.join);
                 ui_field("Tint",  &pt->ui.tint);
@@ -517,15 +519,15 @@ static void *path_tool_init(enum session_tool)
 
             ui_rule();
             ui_header("Start");
-            ui_form(path_tool_lbl_w, .gap_y = ui_gap_xs) { ui_field("Style", &pt->ui.start.style); }
-            ui_form(path_tool_lbl_w, .gap_y = ui_gap_xs, .hidden = true, .handle = &pt->nodes.start.mode) { ui_field("Mode", &pt->ui.start.mode); }
-            ui_form(path_tool_lbl_w, .gap_y = ui_gap_xs, .hidden = true, .handle = &pt->nodes.start.len) { ui_field("Len", &pt->ui.start.len); }
+            ui_form(editor_st.panel.lbl_w.path, .gap_y = ui_gap_xs) { ui_field("Style", &pt->ui.start.style); }
+            ui_form(editor_st.panel.lbl_w.path, .gap_y = ui_gap_xs, .hidden = true, .handle = &pt->nodes.start.mode) { ui_field("Mode", &pt->ui.start.mode); }
+            ui_form(editor_st.panel.lbl_w.path, .gap_y = ui_gap_xs, .hidden = true, .handle = &pt->nodes.start.len) { ui_field("Len", &pt->ui.start.len); }
 
             ui_rule();
             ui_header("End");
-            ui_form(path_tool_lbl_w, .gap_y = ui_gap_xs) { ui_field("Style", &pt->ui.end.style); }
-            ui_form(path_tool_lbl_w, .gap_y = ui_gap_xs, .hidden = true, .handle = &pt->nodes.end.mode) { ui_field("Mode", &pt->ui.end.mode); }
-            ui_form(path_tool_lbl_w, .gap_y = ui_gap_xs, .hidden = true, .handle = &pt->nodes.end.len) { ui_field("Len", &pt->ui.end.len); }
+            ui_form(editor_st.panel.lbl_w.path, .gap_y = ui_gap_xs) { ui_field("Style", &pt->ui.end.style); }
+            ui_form(editor_st.panel.lbl_w.path, .gap_y = ui_gap_xs, .hidden = true, .handle = &pt->nodes.end.mode) { ui_field("Mode", &pt->ui.end.mode); }
+            ui_form(editor_st.panel.lbl_w.path, .gap_y = ui_gap_xs, .hidden = true, .handle = &pt->nodes.end.len) { ui_field("Len", &pt->ui.end.len); }
         }
     }
     return pt;
@@ -613,6 +615,7 @@ const struct editor_tool_ops editor_path_tool_ops = {
         | session_topic_selection
         | session_topic_entities
         | session_topic_pick
+        | session_topic_levels
         | session_topic_layers,
     .init          = path_tool_init,
     .free          = path_tool_free,

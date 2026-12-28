@@ -58,6 +58,7 @@ Parsed via `utils/config` (`;` line comments, stops on first error; 0-byte scrip
 | `(scroll (<dx> <dy>))` | Primitive | Injects floating-point scroll delta. |
 | `(frame [<n>])` | Barrier | Steps `n` frames (`1..10000`, default `1`). |
 | `(click <btn> <pos> [<mods>...])` | Sugar | Flushes, steps `mouse` + `button down`, then steps `button up`. |
+| `(dblclick <btn> <pos> [<mods>...])` | Sugar | Flushes, steps `mouse` + `button down` (`clicks = 2`), then steps `button up` (`clicks = 2`), avoiding wall-clock timing flakiness under `--software`. |
 | `(press <key> [<mods>...])` | Sugar | Flushes, steps `key down`, then steps `key up`. |
 | `(drag <btn> <pos0> <pos1> [<steps>])` | Sugar | Flushes, steps press at `pos0`, `steps` (`1..1000`, default `1`) move frames, then release at `pos1`. |
 | `(shot "<path>" [<dpi>])` | Output | Flushes, drains pending async asset scan/decodes (`chrome_drain_assets()`), reads headless FBO, and writes `.png`, `.webp`, or `.jpg`/`.jpeg` (relative paths resolve under `--shot-dir` when set; format from extension, default PNG; `dpi` in `1..65535`). |

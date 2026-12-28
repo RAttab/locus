@@ -105,30 +105,112 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Perf — Codebase Performance Optimization Pass
+## Perf — Codebase Performance & Benchmarking Pass
 
-- **`[design]` Profiling baseline & hotspot audit (`engine`, `geom`, `map`, `assets`, `ui`, `editor`)**:
-  - Build a reproducible profiling workload covering dense maps (hundreds of
-    objects/walls/portals/lights, roofed areas, soft penumbras + bilateral
-    denoise, large asset drawers, and pan/zoom/drag interactions) and measure
-    CPU frame time (`perf`), GPU pass timings (`GL_TIME_ELAPSED` across height
-    stamping, mips, AO, light accum, denoise, composite, and UI/canvas quads),
-    draw-call / batch breaks, and per-frame allocations.
-  - Rank concrete hotspots across `src/{engine,geom,map,assets,ui,editor}/` and
-    `res/shaders/` by measured impact and settle targeted optimization specs
-    before editing.
-- **`[neon]` Implement ranked CPU, GPU & memory optimizations (`engine`, `geom`, `map`, `assets`, `ui`, `editor`)**:
-  - Apply the approved optimizations (e.g., shader occupancy/register pressure,
-    draw-call batching, dirty-tracking/cache reuse, BVH/geometry hot paths, and
-    asset decode/upload throughput) without sacrificing correctness, visual
+- **`[design]` Hot-loop inventory & CPU/GPU benchmarking suite spec (`bench`, `engine`, `geom`, `map`, `io`, `assets`, `ui`, `editor`, `res/shaders`)**:
+  - Audit `src/{utils,geom,map,io,assets,ui,editor,engine}/` and `res/shaders/`
+    to catalog hot CPU loops (geometry/BVH/booleans/triangulation, map rebuilds
+    & serialization, asset search/decode/upload, UI layout/hit-testing, canvas
+    submission) and hot GPU passes (height stamping, mips, AO, light accum,
+    bilateral denoise, composite, blur-below, and UI/canvas quads).
+  - Design a lightweight reusable benchmarking tool-suite (`bench/` +
+    `make bench`) aimed at surfacing problem spots and tracking performance
+    trends over time across both CPU workloads and headless EGL GPU/shader
+    passes (`GL_TIME_ELAPSED` timer queries on dense synthetic maps):
+    - **Confounding-variable controls**: core pinning, CPU governor / turbo /
+      thermal & GPU steady-state warm-up checks, interleaved/randomized A/B
+      run ordering, cache-hot vs. cache-cold isolation, deterministic seeds,
+      explicit GPU sync fences, and captured machine/build metadata.
+    - **Statistical rigor & trend history**: full distribution reporting
+      (median, MAD/IQR, p5/p50/p95/p99, trimmed mean, bootstrap CIs,
+      non-parametric A/B significance tests, outlier/noise flags, allocations,
+      and draw-call/batch counts) plus commit-keyed history storage for
+      longitudinal regression and trend tracking.
+    - **Hardware counters & flamegraphs (`perf`)**: integrate Linux `perf stat`
+      hardware/system metrics (cycles, IPC, L1/LLC cache misses, branch
+      mispredictions, page faults, context switches) and `perf record -g`
+      flamegraph generation for both benchmark runs and live/scripted editor
+      sessions on large maps to visually pinpoint call-stack hotspots.
+  - Spec an unattended continuous/overnight optimization loop (analogous to
+    `afl-fuzz`, e.g., a workspace skill + driver script) that benchmarks,
+    identifies top hotspots, verifies candidate wins against statistical
+    significance + `make check` / `make visual` / lighting oracle, and logs
+    trend deltas.
+- **`[neon]` Implement CPU & GPU/shader benchmarking suite, trend store & baseline (`bench`, `Makefile`, `.agents/skills`)**:
+  - Build the approved benchmarking library, confounding-variable harness,
+    statistical reporter / A/B comparator, `perf` hardware-counter & flamegraph
+    capture helpers, commit-keyed trend log, `Makefile` targets, and overnight
+    perf-loop driver/skill.
+  - Author initial micro/macro benchmark suites covering the cataloged CPU hot
+    loops and headless EGL shader/render passes (dense maps with hundreds of
+    objects/walls/portals/lights, roofed areas, soft penumbras, and large asset
+    drawers) and record the initial reproducible CPU + GPU baseline.
+- **`[design]` Architectural optimization plan (`engine`, `geom`, `map`, `io`, `assets`, `ui`, `editor`, `res/shaders`)**:
+  - Review the measured CPU and GPU/shader baselines to rank structural
+    bottlenecks, prioritizing **architectural improvements over
+    micro-optimizations** (e.g., algorithmic/spatial-index complexity,
+    caching & dirty-region invalidation, render-pass / shader pipeline
+    restructuring, draw-call batching, and async decode/upload architecture)
+    where the largest durable gains live.
+- **`[neon]` Implement ranked architectural CPU, GPU/shader & memory improvements (`engine`, `geom`, `map`, `io`, `assets`, `ui`, `editor`, `res/shaders`)**:
+  - Apply the approved architectural improvements (and iterate via the
+    continuous overnight perf loop) without sacrificing correctness, visual
     fidelity, or code clarity.
-  - Verify before/after benchmark numbers, `make check`, `make visual`, and
-    lighting oracle differential fuzzing.
+  - Verify statistically significant before/after benchmark deltas, trend-log
+    updates, `make check`, `make visual`, and lighting oracle differential
+    fuzzing.
 
 ---
 
 ## Backlog
 
+- **Polish Preferences → General tab (`panels/prefs`)**:
+  Revisit the layout, visual grouping, spacing, and copy of the first
+  Preferences tab (`General`, [`src/panels/prefs/ui.c`](../src/panels/prefs/ui.c)
+  / [`src/panels/prefs/prefs.c`](../src/panels/prefs/prefs.c))—organizing units,
+  canvas/display toggles (`Highlight Tint`, `Non-Print Frame`), performance
+  (`Texture Cache`, `Lightmap Scale`), and persistence (`Map Backups`,
+  `Autosave`) into clean sections with consistent control alignment and visual
+  polish per [`docs/visual.md`](visual.md) (sketching an HTML/SVG mock first).
+- **Uniform preset controls & string import/export (`chrome`, `panels`, `editor`, `map`, `io`)**:
+  - Extract a single consistent preset-selector bar pattern (dropdown +
+    `Update` / inline `Save As` / `Manage…` affordances, state syncing, and
+    built-in vs. user labeling) shared across every preset picker outside
+    Preferences—`New Map` ([`src/panels/new_map/new_map.c`](../src/panels/new_map/new_map.c)),
+    `Map` palette ([`src/panels/map/map.c`](../src/panels/map/map.c)),
+    `Export` ([`src/panels/export/export.c`](../src/panels/export/export.c)),
+    `Light` tool Ambiance ([`src/editor/tools/light_tabs.c`](../src/editor/tools/light_tabs.c)),
+    and `Lighting` drawer ([`src/panels/light/light.c`](../src/panels/light/light.c)).
+  - Add single-preset string export/import (versioned S-expression or compact
+    copy-paste string via clipboard/dialog) for sharing presets across map
+    ([`src/map/preset_cfg.c`](../src/map/preset_cfg.c)), lighting
+    ([`src/map/light_preset.c`](../src/map/light_preset.c)), export
+    ([`src/io/print/preset.c`](../src/io/print/preset.c)), color palette
+    ([`src/map/palette.c`](../src/map/palette.c)), and default-layer
+    ([`src/map/map_cfg.c`](../src/map/map_cfg.c)) presets, wired into
+    Preferences (`src/panels/prefs/`) with name-collision handling and
+    validation errors on malformed input.
+- **Canvas eyedropper / screen color picker in color dialog (`ui`, `engine`, `editor`)**:
+  Add an eyedropper button to the `ui_color` popover
+  ([`src/ui/ui_color.h`](../src/ui/ui_color.h),
+  [`src/ui/ui_color_pop.c`](../src/ui/ui_color_pop.c)) that enters a temporary
+  pick mode, reads the rendered pixel color under the cursor (via a lightweight
+  1×1 framebuffer readback or cached canvas snapshot in
+  [`src/engine/engine.h`](../src/engine/engine.h) /
+  [`src/editor/render.c`](../src/editor/render.c)), shows a live color swatch
+  preview while hovering the map, commits the sampled color on click (or
+  cancels on `Esc` / right-click), and updates recent swatches.
+- **Emissive / light-source objects (`map/object`, `io`, `engine`, `editor`)**:
+  Allow tagging individual `map_object` instances (braziers, torches, lanterns,
+  glowing runes, portals) as light emitters / non-shadow-casting via a per-object
+  flag in [`src/map/object.h`](../src/map/object.h) (persisted in `.locus` and
+  `.prefab` via [`src/io/`](../src/io/)): skip tagged objects during the
+  `editor_ent_heights_only` shadow-caster pass
+  ([`src/editor/render_objects.c`](../src/editor/render_objects.c),
+  [`src/editor/render_light.c`](../src/editor/render_light.c)) so they never
+  block their own point lights or receive self-AO, optionally composite them as
+  self-illuminated / unshadowed above dark ambient (or attach a linked
+  `map_light`), and expose the toggle in the `Object` and `Select` inspectors.
 - **Multiple roof heights per level (`engine`, `editor`, `res/shaders`)**:
   Replace the single level-wide `env.roof_height` + `R8` `roof_mask`
   ([`src/editor/render_light.c`](../src/editor/render_light.c),

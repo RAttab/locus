@@ -269,25 +269,11 @@ static void panels_prefs_load_light_fields(struct panels_prefs *pr)
 // lighting preset actions, events & validation
 // -----------------------------------------------------------------------------
 
-static void panels_prefs_make_unique_light_name(
-        const struct panels_prefs *pr, struct str base, struct strbuf *out)
+static bool panels_prefs_light_name_taken(
+        const struct panels_prefs *pr, struct str name)
 {
-    strbuf_set(out, str_utf8_trunc(base, map_name_max));
-    if (!map_light_preset_is_builtin_name(strbuf_str(out)) &&
-        !map_light_preset_cfg_find_user_c(&pr->draft.light_presets, strbuf_str(out)))
-    {
-        return;
-    }
-
-    for (unsigned n = 2; n < 1000; ++n) {
-        struct str prefix = str_utf8_trunc(base, map_name_max - 6U);
-        strbuf_setf(out, "%.*s %u", str_fmt(prefix), n);
-        if (!map_light_preset_is_builtin_name(strbuf_str(out)) &&
-            !map_light_preset_cfg_find_user_c(&pr->draft.light_presets, strbuf_str(out)))
-        {
-            return;
-        }
-    }
+    return map_light_preset_is_builtin_name(name)
+        || map_light_preset_cfg_find_user_c(&pr->draft.light_presets, name) != nullptr;
 }
 
 static void panels_prefs_add_light_preset(
@@ -305,12 +291,14 @@ static void panels_prefs_add_light_preset(
         locus_cleanup(strbuf_free) struct strbuf base = {0};
         struct str prefix = str_utf8_trunc(strbuf_str(&copy.name), map_name_max - 8U);
         strbuf_setf(&base, "%.*s Copy", str_fmt(prefix));
-        panels_prefs_make_unique_light_name(pr, strbuf_str(&base), &name);
+        panels_prefs_make_unique_name(
+                pr, strbuf_str(&base), panels_prefs_light_name_taken, &name);
     }
     else {
         panels_prefs_sync_light_default_name(pr);
         copy = map_light_preset_cfg_resolve_default(&pr->draft.light_presets);
-        panels_prefs_make_unique_light_name(pr, str_lit("Custom Lighting"), &name);
+        panels_prefs_make_unique_name(
+                pr, str_lit("Custom Lighting"), panels_prefs_light_name_taken, &name);
     }
 
     strbuf_set(&copy.name, strbuf_str(&name));
@@ -628,29 +616,29 @@ static void panels_prefs_build_lights_tab(struct panels_prefs *pr)
             ui_item(&ui->def);
         }
         ui_row(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_md) {
-            ui_item(&ui->list, .w = ui_px(panels_prefs_list_w), .h = ui_grow(1));
+            ui_item(&ui->list, .w = ui_px(panels_st.prefs.list_w), .h = ui_grow(1));
             ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm,
                    .scroll = &ui->scroll) {
-                ui_form(panels_prefs_lbl_w, .help_col = true) {
+                ui_form(panels_st.prefs.lbl_w, .help_col = true) {
                     ui_field("Preset Name", &ui->name);
                 }
                 ui_rule();
                 ui_header("Outdoor Ambient");
-                ui_form(panels_prefs_lbl_w, .help_col = true) {
+                ui_form(panels_st.prefs.lbl_w, .help_col = true) {
                     ui_field("Enabled",    &ui->amb.out.on);
                     ui_field("Color",      &ui->amb.out.color);
                     ui_field("Brightness", &ui->amb.out.intensity);
                 }
                 ui_rule();
                 ui_header("Indoor Ambient");
-                ui_form(panels_prefs_lbl_w, .help_col = true) {
+                ui_form(panels_st.prefs.lbl_w, .help_col = true) {
                     ui_field("Enabled",    &ui->amb.in.on);
                     ui_field("Color",      &ui->amb.in.color);
                     ui_field("Brightness", &ui->amb.in.intensity);
                 }
                 ui_rule();
                 ui_header("Sun / Moon");
-                ui_form(panels_prefs_lbl_w, .help_col = true) {
+                ui_form(panels_st.prefs.lbl_w, .help_col = true) {
                     ui_field("Enabled",   &ui->sun.on);
                     ui_field("Color",     &ui->sun.color);
                     ui_field("Intensity", &ui->sun.intensity);
@@ -662,7 +650,7 @@ static void panels_prefs_build_lights_tab(struct panels_prefs *pr)
                 }
                 ui_rule();
                 ui_header("Shadows");
-                ui_form(panels_prefs_lbl_w) {
+                ui_form(panels_st.prefs.lbl_w) {
                     ui_field("Hard Walls",     &ui->shadows.hard_walls,
                             .help = "Switches wall shadows from soft area-light penumbras to crisp single-ray hard edges (slightly faster on GPU).");
                     ui_field("Object Shadows", &ui->shadows.obj_shadows,
@@ -678,7 +666,7 @@ static void panels_prefs_build_lights_tab(struct panels_prefs *pr)
                 }
                 ui_rule();
                 ui_header("Contact AO");
-                ui_form(panels_prefs_lbl_w) {
+                ui_form(panels_st.prefs.lbl_w) {
                     ui_field("Enabled",  &ui->ao.on,
                             .help = "Darkens crevices where walls and tall objects meet the floor to ground props in the scene.");
                     ui_field("Radius",   &ui->ao.radius,
@@ -688,7 +676,7 @@ static void panels_prefs_build_lights_tab(struct panels_prefs *pr)
                 }
                 ui_rule();
                 ui_header("Tone & Style");
-                ui_form(panels_prefs_lbl_w) {
+                ui_form(panels_st.prefs.lbl_w) {
                     ui_field("Exposure",     &ui->grade.exposure,
                             .help = "Overall brightness multiplier applied to the lit scene before highlight compression.");
                     ui_field("Highlights",   &ui->grade.knee,

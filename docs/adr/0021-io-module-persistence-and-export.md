@@ -23,13 +23,13 @@ export—without breaking the module DAG (`session` zero-`engine` isolation and
      `engine`, `ui`, or `chrome` linkage; `test/io` links `OBJECTS_NO_ENGINE` +
      `map.o` + `io.o`).
    - Owns one canonical entity S-expression codec shared by `.locus` v1,
-     `.prefab` v2 (migrated from `src/map/prefab*.{h,c}` while `map/bundle`
+     `.prefab` v1 (migrated from `src/map/prefab*.{h,c}` while `map/bundle`
      stays in `map/`), and `F12` `chrome_workspace_debug_dump()`, plus
      `.dungeondraft_map` JSON import/export, print-sheet tiling/crop-marks/
      size-cap estimation/encoding, and `(export-presets ...)`.
    - Bridges asset resolution (`struct io_asset_resolver` implemented by
      `session` over `assets_db`) and offscreen tile rasterization
-     (`io_tile_render_fn` implemented by `editor` and wired by `locus`) through
+     (`io_level_render_fn` implemented by `editor` and wired by `locus`) through
      explicit narrow callbacks.
 2. **First-class S-expression literal types & `.locus` v1 schema**:
    - Extend `utils/token` & `utils/config` with three native literal types whose

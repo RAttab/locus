@@ -8,6 +8,7 @@ Hard C rules (--hard):
   tabs               no tab characters in C or GLSL files
   banner             4-line file header with filename + FreeBSD comment
   pragma_once        #pragma once in headers (never #ifndef guards)
+  no_types_c         no types.c files (types.h is for types/enums/forward decls only)
   unity_include      no #include inside src/<mod>/*.{h,c}
   no_raw_compiler    no __attribute__, __builtin_*, or non-once #pragma outside common.h/bits.h
   no_null            no NULL token (use nullptr)
@@ -18,6 +19,7 @@ Hard C rules (--hard):
   snake_case         struct/enum names in snake_case
   no_chrome_rgb      no hardcoded numeric make_rgba(...) in src/{chrome,panels,editor}/
   editor_style       canvas renderers in src/editor/ use editor_st (no raw ui_st/tier/static rgba_alpha)
+  style_metrics      no file-scope constexpr unit/dim layout metrics outside src/{chrome,panels,editor}/style.{h,c}
 
 Hard GLSL rules (--hard, res/shaders/*.{vert,frag,comp}):
   glsl_version        shader begins with '#version 450 core'
@@ -54,11 +56,11 @@ from pathlib import Path
 # -----------------------------------------------------------------------------
 
 # Rule partitions used by check_file() to skip unneeded passes and by --hard.
-TEXT_RULES = frozenset({"tabs", "banner", "pragma_once"})
+TEXT_RULES = frozenset({"tabs", "banner", "pragma_once", "no_types_c"})
 TOKEN_RULES = frozenset({
     "unity_include", "no_raw_compiler", "no_null", "fixed_enum",
     "no_unbounded_api", "no_subsystem_close", "no_ifdef_in_func", "snake_case",
-    "no_chrome_rgb", "editor_style",
+    "no_chrome_rgb", "editor_style", "style_metrics",
 })
 GLSL_RULES = frozenset({
     "glsl_version", "glsl_naming", "glsl_no_define", "glsl_no_magic_abi",
@@ -102,8 +104,21 @@ UNBOUNDED_API_ALLOW = frozenset({
     "src/utils/strbuf.h", "src/utils/strbuf.c",
 })
 
-# UI paths exempted from no_chrome_rgb (physical light presets & editor style tokens).
-CHROME_RGB_EXEMPT_PREFIXES = ("src/panels/light/", "src/editor/style.c")
+# UI paths exempted from no_chrome_rgb (physical light presets & style singletons).
+CHROME_RGB_EXEMPT_PREFIXES = (
+    "src/panels/light/",
+    "src/chrome/style.c",
+    "src/panels/style.c",
+    "src/editor/style.c",
+)
+
+# Module style files permitted to define UI layout metrics (style_metrics).
+UI_STYLE_FILES = frozenset({
+    "src/chrome/style.h", "src/chrome/style.c",
+    "src/panels/style.h", "src/panels/style.c",
+    "src/editor/style.h", "src/editor/style.c",
+    "src/chrome/asset_slot.h",
+})
 
 # Editor files permitted to define and assemble editor_st from ui_st / tier constants.
 EDITOR_STYLE_FILES = frozenset({"src/editor/style.h", "src/editor/style.c"})
@@ -441,6 +456,10 @@ def check_text_rules(ctx: FileCtx, src: str) -> None:
             if len(ctx.findings) > before:
                 break
 
+    # types.h exists strictly for cycle-breaking types/enums/forward decls (never types.c).
+    if Path(ctx.rel).name == "types.c":
+        ctx.emit(1, "no_types_c", "types.c is forbidden (types.h is for types/enums/forward decls only)")
+
     # Verify the standard 4-line filename + FreeBSD copyright header.
     if ctx.rel not in X_HEADERS and lines:
         base = Path(ctx.rel).name
@@ -634,18 +653,39 @@ def _check_id_token(
             )
 
 
+def _check_style_metric(ctx: FileCtx, toks: list[Tok], i: int, mod: str) -> None:
+    """Flag file-scope 'constexpr unit' / 'constexpr struct dim' outside module style.{h,c}."""
+    n = len(toks)
+    if i + 1 >= n:
+        return
+    ty = None
+    if toks[i + 1].kind == "id" and toks[i + 1].val == "unit":
+        ty = "unit"
+    elif (
+        i + 2 < n
+        and toks[i + 1].kind == "id" and toks[i + 1].val == "struct"
+        and toks[i + 2].kind == "id" and toks[i + 2].val == "dim"
+    ):
+        ty = "struct dim"
+    if ty:
+        ctx.emit(
+            toks[i].line, "style_metrics",
+            f"file-scope constexpr {ty} outside src/{mod}/style.{{h,c}} (define metric in {mod}_st)",
+        )
+
+
 def check_token_rules(ctx: FileCtx, toks: list[Tok]) -> None:
     """Walk file tokens, tracking brace and C23 [[...]] attribute depth for token rules."""
     parts = ctx.rel.split("/")
     is_subfile = len(parts) >= 3 and parts[0] == "src"
-    is_chrome_ui = (
-        len(parts) >= 2 and parts[0] == "src" and parts[1] in ("chrome", "panels", "editor")
-        and not ctx.rel.startswith(CHROME_RGB_EXEMPT_PREFIXES)
+    ui_mod = parts[1] if (len(parts) >= 2 and parts[0] == "src" and parts[1] in ("chrome", "panels", "editor")) else ""
+    is_chrome_ui = bool(ui_mod) and not ctx.rel.startswith(CHROME_RGB_EXEMPT_PREFIXES)
+    is_style_metrics_target = (
+        bool(ui_mod)
+        and ctx.rel not in UI_STYLE_FILES
+        and not ctx.rel.startswith("src/panels/light/")
     )
-    is_editor_nonstyle = (
-        len(parts) >= 2 and parts[0] == "src" and parts[1] == "editor"
-        and ctx.rel not in EDITOR_STYLE_FILES
-    )
+    is_editor_nonstyle = (ui_mod == "editor" and ctx.rel not in EDITOR_STYLE_FILES)
 
     depth = 0
     attr_depth = 0
@@ -662,6 +702,8 @@ def check_token_rules(ctx: FileCtx, toks: list[Tok]) -> None:
             elif t.val == "]]":
                 attr_depth = max(0, attr_depth - 1)
         elif t.kind == "id" and attr_depth == 0:
+            if is_style_metrics_target and depth == 0 and t.val == "constexpr":
+                _check_style_metric(ctx, toks, i, ui_mod)
             _check_id_token(ctx, toks, i, is_chrome_ui, is_editor_nonstyle)
 
     if is_editor_nonstyle:

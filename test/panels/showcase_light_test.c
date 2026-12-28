@@ -102,34 +102,27 @@ static void t_showcase_interaction(void)
     expect(ui_tooltip_active());
     expect(str_contains(ui_tooltip_str(), str_lit("Apply")));
 
-    test_stderr_clear();
     static constexpr char click_btn[] = "(click left (pos showcase.apply))\n";
     expect(chrome_script_run_mem("click_btn", click_btn, sizeof(click_btn) - 1, 0));
-    char log_buf[256] = {0};
-    expect_gt(test_stderr_read(log_buf, sizeof(log_buf)), 0U);
-    expect_not_null(strstr(log_buf, "showcase apply (43)"));
+    expect(str_eq(chrome_status_log_str(), str_lit("showcase apply (43)")));
 
     // Clicking disabled Bake button does nothing; clicking Reset link resets counter.
-    test_stderr_clear();
+    chrome_status_log(st_info, str_nil());
     static constexpr char click_disabled[] = "(click left (pos showcase.bake))\n";
     expect(chrome_script_run_mem("click_disabled", click_disabled, sizeof(click_disabled) - 1, 0));
-    expect_eq(test_stderr_read(log_buf, sizeof(log_buf)), 0U);
+    expect(!chrome_status_log_active());
 
-    test_stderr_clear();
     static constexpr char click_link[] = "(click left (pos showcase.reset_link))\n";
     expect(chrome_script_run_mem("click_link", click_link, sizeof(click_link) - 1, 0));
-    expect_gt(test_stderr_read(log_buf, sizeof(log_buf)), 0U);
-    expect_not_null(strstr(log_buf, "showcase reset"));
+    expect(str_eq(chrome_status_log_str(), str_lit("showcase reset")));
 
-    // Focusing input and typing + pressing Return logs updated text.
-    test_stderr_clear();
+    // Focusing input and typing + pressing Return commits updated text.
     static constexpr char edit_input[] =
             "(click left (pos showcase.name))\n"
             "(text \" II\")\n"
             "(press return)\n";
     expect(chrome_script_run_mem("edit_input", edit_input, sizeof(edit_input) - 1, 0));
-    expect_gt(test_stderr_read(log_buf, sizeof(log_buf)), 0U);
-    expect_not_null(strstr(log_buf, "showcase input: Tavern Hearth II"));
+    expect(str_eq(chrome_status_log_str(), str_lit("showcase input: Tavern Hearth II")));
 
     // Dropdown and color popover open and dismiss via Escape; section collapses/expands.
     static constexpr char popovers_and_sec[] =
@@ -212,8 +205,7 @@ static void t_showcase_interaction(void)
     static constexpr char confirm_ok[] = "(click left (pos showcase.modal_ok))\n";
     expect(chrome_script_run_mem("confirm_ok", confirm_ok, sizeof(confirm_ok) - 1, 0));
     expect(rect_is_nil(chrome_elem_rect(chrome_view_showcase, str_lit("modal"))));
-    expect_gt(test_stderr_read(log_buf, sizeof(log_buf)), 0U);
-    expect_not_null(strstr(log_buf, "showcase Confirm: Delete"));
+    expect(str_eq(chrome_status_log_str(), str_lit("showcase Confirm: Delete")));
 
     static constexpr char open_fd[] = "(click left (pos showcase.open_file))\n";
     expect(chrome_script_run_mem("open_fd", open_fd, sizeof(open_fd) - 1, 0));
@@ -221,13 +213,11 @@ static void t_showcase_interaction(void)
     expect(chrome_script_run_mem("close_fd", close_esc, sizeof(close_esc) - 1, 0));
     expect(rect_is_nil(chrome_elem_rect(chrome_view_showcase, str_lit("file_dialog"))));
 
-    test_stderr_clear();
     static constexpr char alert_flow[] = "(click left (pos showcase.open_alert))\n";
     expect(chrome_script_run_mem("open_alert", alert_flow, sizeof(alert_flow) - 1, 0));
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_showcase, str_lit("modal"))));
     expect(chrome_script_run_mem("alert_ok", confirm_ok, sizeof(confirm_ok) - 1, 0));
-    expect_gt(test_stderr_read(log_buf, sizeof(log_buf)), 0U);
-    expect_not_null(strstr(log_buf, "showcase Alert: OK"));
+    expect(str_eq(chrome_status_log_str(), str_lit("showcase Alert: OK")));
 
     // Right-clicking inside showcase opens the context menu.
     static constexpr char rclick_menu[] = "(click right (pos showcase.dialog_status))\n";

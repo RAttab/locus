@@ -64,6 +64,7 @@ enum chrome_prefs_tab : uint64_t
     chrome_prefs_tab_layers        = 3,
     chrome_prefs_tab_light_presets = 4,
     chrome_prefs_tab_export        = 5,
+    chrome_prefs_tab_palettes      = 6,
 };
 
 const char *chrome_view_str(enum chrome_view);
@@ -112,8 +113,8 @@ struct chrome_view_state
 void chrome_init(struct chrome_opts);
 void chrome_close(void);
 void chrome_register(const struct chrome_view_state *);
-void chrome_set_tile_renderer(io_tile_render_fn fn, void *ctx);
-io_tile_render_fn chrome_tile_renderer(void **out_ctx);
+void chrome_set_level_renderer(io_level_render_fn fn, void *ctx);
+io_level_render_fn chrome_level_renderer(void **out_ctx);
 bool chrome_close_req(void *ctx);
 bool chrome_is_user_cfg(void);
 

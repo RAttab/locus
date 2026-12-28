@@ -6,10 +6,14 @@
 #include "panels.h"
 #include "assets.h"
 
+#include "panels/style.h"
+#include "panels/style.c"
 #include "panels/grid_form.h"
 #include "panels/grid_form.c"
 #include "panels/print_form.h"
 #include "panels/print_form.c"
+#include "panels/palette_grid.h"
+#include "panels/palette_grid.c"
 #include "panels/map/ui.c"
 #include "panels/map/map.c"
 #include "panels/scene/ui.c"
@@ -30,6 +34,7 @@
 #include "panels/prefs/layers.c"
 #include "panels/prefs/lights.c"
 #include "panels/prefs/export.c"
+#include "panels/prefs/palettes.c"
 #include "panels/prefs/prefs.c"
 #include "panels/export/ui.c"
 #include "panels/export/preview.c"
@@ -41,6 +46,8 @@
 
 void panels_register(void)
 {
+    panels_style_init();
+
     typedef void (*panels_init_fn)(struct chrome_view_state *);
     static const panels_init_fn inits[] = {
         panels_map_init,

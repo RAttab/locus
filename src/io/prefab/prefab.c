@@ -206,8 +206,7 @@ static bool io_prefab_r_header_field(
 {
     if (str_eq(key, str_lit("version"))) {
         uint64_t v = 0;
-        if (!reader_u64(in, &v) || !reader_close(in) ||
-            v == 0 || v > io_prefab_version)
+        if (!reader_u64(in, &v) || !reader_close(in) || v != io_prefab_version)
             return false;
         meta->version = (uint32_t) v;
         return true;
@@ -275,7 +274,7 @@ bool io_prefab_load_mem(
         }
         else if (str_eq(key, str_lit("thumb"))) {
             locus_cleanup(arr_cleanup) u8_arr raw = {0};
-            if (!reader_bytes_compat(in, &raw) || !reader_close(in)) return false;
+            if (!reader_bytes(in, &raw) || !reader_close(in)) return false;
         }
         else if (str_eq(key, str_lit("items"))) {
             if (has_items || !io_prefab_r_items(in, &parsed)) return false;
@@ -362,13 +361,12 @@ bool io_prefab_read_thumb_mem(
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("version"))) {
             uint64_t v = 0;
-            if (!reader_u64(in, &v) || !reader_close(in) ||
-                v == 0 || v > io_prefab_version)
+            if (!reader_u64(in, &v) || !reader_close(in) || v != io_prefab_version)
                 return false;
             ver = (uint32_t) v;
         }
         else if (str_eq(key, str_lit("thumb"))) {
-            if (!reader_bytes_compat(in, &webp) || !reader_close(in)) return false;
+            if (!reader_bytes(in, &webp) || !reader_close(in)) return false;
         }
         else if (str_eq(key, str_lit("name")) || str_eq(key, str_lit("tags")) ||
                  str_eq(key, str_lit("dim")) || str_eq(key, str_lit("items")))

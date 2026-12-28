@@ -1,4 +1,4 @@
-/* print_plan.c
+/* plan.c
    Rémi Attab (remi.attab@gmail.com), 25 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -110,11 +110,19 @@ bool io_print_opts_eq(
         const struct io_print_opts *a, const struct io_print_opts *b)
 {
     if (!a || !b) return false;
-    uint8_t qa = a->quality ? a->quality : io_print_def_quality;
-    uint8_t qb = b->quality ? b->quality : io_print_def_quality;
+    if (a->format != b->format) return false;
 
-    if (a->format != b->format || qa != qb || a->lossless != b->lossless ||
-        a->scope != b->scope || a->ppi != b->ppi ||
+    bool lossless_a = (a->format == image_format_webp) && a->lossless;
+    bool lossless_b = (b->format == image_format_webp) && b->lossless;
+    if (lossless_a != lossless_b) return false;
+
+    if (io_print_format_is_lossy(a->format, lossless_a)) {
+        uint8_t qa = a->quality ? a->quality : io_print_def_quality;
+        uint8_t qb = b->quality ? b->quality : io_print_def_quality;
+        if (qa != qb) return false;
+    }
+
+    if (a->scope != b->scope || a->ppi != b->ppi ||
         !io_print_f64_near(a->cell_in, b->cell_in) ||
         a->show.grid != b->show.grid ||
         a->show.lighting != b->show.lighting ||
@@ -146,31 +154,71 @@ bool io_print_opts_eq(
 // byte estimation & plan builder
 // -----------------------------------------------------------------------------
 
-static double io_print_estimate_bpp(
-        enum image_format fmt, uint8_t quality, bool lossless)
+// Estimate encoded bytes per pixel (B/px, not bits/px) at `eff_ppi = 256`
+// reference authoring density, scaled by a PPI detail factor. These empirical
+// curves seed pre-export size estimates and size-cap recommendations; callers
+// may further calibrate them per map via io_print_plan_set_bpp_scale().
+double io_print_estimate_bpp(
+        enum image_format fmt, uint8_t quality, bool lossless, uint32_t ppi)
 {
     uint8_t q = quality ? locus_bound(quality, (uint8_t) 1, (uint8_t) 100)
                         : io_print_def_quality;
-    double t = (double) (q - 1U) / 99.0;
+    double t = (double) (q - 1U) / 99.0; // Normalized quality in [0, 1].
+    double eff_ppi = ppi ? (double) ppi : (double) map_grid_default_ppi;
+    // Lower PPI packs more high-frequency detail per pixel; higher PPI oversamples ~256px assets.
+    double ppi_mul = locus_bound(pow(256.0 / eff_ppi, 0.35), 0.75, 1.45);
 
+    double base = 1.05;
     switch (fmt)
     {
-    case image_format_png:  { return 1.6; }
-    case image_format_webp: { return lossless ? 1.1 : (0.06 + 0.44 * pow(t, 1.35)); }
-    case image_format_jpeg: { return 0.08 + 0.47 * pow(t, 1.40); }
-    default:                { return 1.6; }
+    case image_format_png: {
+        // Lossless RGBA deflate (~26% of raw 4 B/px on textured TTRPG maps).
+        base = 1.05;
+        break;
     }
+    case image_format_webp: {
+        // Lossless VP8L (~30% smaller than PNG via spatial/color transforms);
+        // lossy VP8: 0.02 B/px minimum block/DC floor + steep t^4.5 knee above
+        // q ~ 80 (~0.067 B/px @ q80, ~0.101 @ q90, 0.150 @ q100).
+        base = lossless ? 0.72 : (0.02 + 0.13 * pow(t, 4.5));
+        break;
+    }
+    case image_format_jpeg: {
+        // Lossy DCT: 0.022 B/px quantization floor + steeper t^5.5 curve
+        // tracking libjpeg's (200 - 2*q) table scaling (~0.068 B/px @ q80,
+        // ~0.140 @ q90, ~0.228 @ q100).
+        // Matches image_encode_jpeg(): q >= 90 switches from 4:2:0 to 4:4:4 chroma.
+        base = 0.022 + 0.16 * pow(t, 5.5);
+        if (q >= 90) base *= 1.25;
+        break;
+    }
+    default: { base = 1.05; break; }
+    }
+    return base * ppi_mul;
 }
 
 static uint64_t io_print_estimate_sheet_bytes(
         uint32_t w, uint32_t h, enum image_format fmt,
-        uint8_t quality, bool lossless)
+        uint8_t quality, bool lossless, uint32_t ppi, double bpp_scale)
 {
     double px = (double) w * (double) h;
-    double bytes = ceil(px * io_print_estimate_bpp(fmt, quality, lossless));
+    double sc = (isfinite(bpp_scale) && bpp_scale > 0.0) ? bpp_scale : 1.0;
+    double bytes = ceil(px * io_print_estimate_bpp(fmt, quality, lossless, ppi) * sc);
     if (!isfinite(bytes) || bytes < 1.0) return 1ULL;
     if (bytes >= (double) UINT64_MAX) return UINT64_MAX;
     return (uint64_t) bytes;
+}
+
+void io_print_plan_set_bpp_scale(
+        struct io_print_plan *plan, const struct io_print_opts *opts, double scale)
+{
+    assert(plan && opts);
+    plan->bpp_scale = (isfinite(scale) && scale > 0.0)
+        ? locus_bound(scale, 0.2, 4.0) : 1.0;
+    uint32_t sw = plan->sheets.len ? plan->sheets.v[0].px.w : plan->map_px.w;
+    uint32_t sh = plan->sheets.len ? plan->sheets.v[0].px.h : plan->map_px.h;
+    plan->est_bytes_per_sheet = io_print_estimate_sheet_bytes(
+            sw, sh, opts->format, opts->quality, opts->lossless, plan->ppi, plan->bpp_scale);
 }
 
 void io_print_plan_free(struct io_print_plan *plan)
@@ -184,7 +232,7 @@ static bool io_print_plan_single(
         const struct map_grid *grid, const struct io_print_opts *opts,
         struct io_print_plan *plan)
 {
-    if (plan->map_px.w > image_dim_max || plan->map_px.h > image_dim_max)
+    if (!image_format_dims_valid(plan->map_px.w, plan->map_px.h, opts->format))
         return false;
 
     plan->grid.rows = 1;
@@ -199,7 +247,7 @@ static bool io_print_plan_single(
     }));
     plan->est_bytes_per_sheet = io_print_estimate_sheet_bytes(
             plan->map_px.w, plan->map_px.h,
-            opts->format, opts->quality, opts->lossless);
+            opts->format, opts->quality, opts->lossless, plan->ppi, plan->bpp_scale);
     return true;
 }
 
@@ -231,12 +279,11 @@ static struct io_print_sheet io_print_make_tile(
     assert(tile_w >= 1U && tile_w <= tc->sheet.w);
     assert(tile_h >= 1U && tile_h <= tc->sheet.h);
 
-    uint32_t trim_x = (tile_w < tc->trim.w)
-        ? tc->margin.x + (tc->trim.w - tile_w) / 2U
-        : locus_min(tc->margin.x, tc->sheet.w - tile_w);
-    uint32_t trim_y = (tile_h < tc->trim.h)
-        ? tc->margin.y + (tc->trim.h - tile_h) / 2U
-        : locus_min(tc->margin.y, tc->sheet.h - tile_h);
+    // Align every tile (including partial remainder edges) flush with the
+    // sheet's top-left printable border so interior seams stay uniform and
+    // cutting requires only a single straight trim on the outer remainder edge.
+    uint32_t trim_x = locus_min(tc->margin.x, tc->sheet.w - tile_w);
+    uint32_t trim_y = locus_min(tc->margin.y, tc->sheet.h - tile_h);
 
     uint32_t bleed_l = (c > 0) ? locus_min(tc->overlap_px, locus_min(trim_x, src_x0)) : 0U;
     uint32_t bleed_r = (c + 1U < tc->grid.cols)
@@ -284,7 +331,8 @@ static bool io_print_plan_tiled(
     double sh_f = round(ph_in * (double) plan->ppi);
     if (!isfinite(sw_f) || !isfinite(sh_f) ||
         sw_f < 1.0 || sh_f < 1.0 ||
-        sw_f > (double) image_dim_max || sh_f > (double) image_dim_max)
+        sw_f > (double) UINT32_MAX || sh_f > (double) UINT32_MAX ||
+        !image_format_dims_valid((uint32_t) sw_f, (uint32_t) sh_f, opts->format))
     {
         return false;
     }
@@ -326,7 +374,8 @@ static bool io_print_plan_tiled(
             arr_push(&plan->sheets, io_print_make_tile(&tc, r, c));
     }
     plan->est_bytes_per_sheet = io_print_estimate_sheet_bytes(
-            sheet_w, sheet_h, opts->format, opts->quality, opts->lossless);
+            sheet_w, sheet_h, opts->format, opts->quality, opts->lossless,
+            plan->ppi, plan->bpp_scale);
     return true;
 }
 
@@ -356,6 +405,7 @@ bool io_print_plan_build(
     struct io_print_plan plan = {
         .ppi = eff_ppi,
         .cell_in = eff_cell_in,
+        .bpp_scale = 1.0,
         .map_px = { .w = (uint32_t) mw_f, .h = (uint32_t) mh_f },
     };
 
@@ -376,16 +426,19 @@ bool io_print_plan_build(
 // size-cap recommendation & output paths
 // -----------------------------------------------------------------------------
 
-static uint64_t io_print_rec_bytes(
-        const struct io_print_plan *plan, enum image_format fmt,
-        uint8_t quality, uint32_t ppi)
+static bool io_print_rec_dims(
+        const struct io_print_plan *plan, enum image_format fmt, uint32_t ppi,
+        uint32_t *out_w, uint32_t *out_h)
 {
     uint32_t w = plan->sheets.len ? plan->sheets.v[0].px.w : plan->map_px.w;
     uint32_t h = plan->sheets.len ? plan->sheets.v[0].px.h : plan->map_px.h;
     double scale = (double) ppi / (double) plan->ppi;
     uint32_t sw = (uint32_t) locus_max(1.0, round((double) w * scale));
     uint32_t sh = (uint32_t) locus_max(1.0, round((double) h * scale));
-    return io_print_estimate_sheet_bytes(sw, sh, fmt, quality, false);
+    if (!image_format_dims_valid(sw, sh, fmt)) return false;
+    if (out_w) *out_w = sw;
+    if (out_h) *out_h = sh;
+    return true;
 }
 
 static bool io_print_try_rec_step(
@@ -393,7 +446,11 @@ static bool io_print_try_rec_step(
         enum image_format fmt, uint8_t q, uint32_t ppi,
         struct io_print_rec *out)
 {
-    uint64_t est = io_print_rec_bytes(plan, fmt, q, ppi);
+    uint32_t sw = 0, sh = 0;
+    if (!io_print_rec_dims(plan, fmt, ppi, &sw, &sh)) return false;
+
+    uint64_t est = io_print_estimate_sheet_bytes(
+            sw, sh, fmt, q, false, ppi, plan->bpp_scale);
     if (est <= cap || est < out->est_bytes) {
         out->format = fmt;
         out->quality = q;
@@ -408,8 +465,7 @@ static bool io_print_try_at_ppi(
         uint32_t ppi, struct io_print_rec *out)
 {
     uint64_t cap = opts->size_cap_bytes;
-    bool is_lossless = (opts->format == image_format_png) ||
-        (opts->format == image_format_webp && opts->lossless);
+    bool is_lossless = !io_print_format_is_lossy(opts->format, opts->lossless);
 
     if (is_lossless) {
         if (io_print_try_rec_step(plan, cap, image_format_webp, 85, ppi, out))
@@ -418,7 +474,10 @@ static bool io_print_try_at_ppi(
             return true;
     }
 
-    enum image_format fmt = is_lossless ? image_format_webp : opts->format;
+    bool webp_ok = io_print_rec_dims(plan, image_format_webp, ppi, nullptr, nullptr);
+    enum image_format fmt = is_lossless
+        ? (webp_ok ? image_format_webp : image_format_jpeg)
+        : opts->format;
     static const uint8_t qs[] = { 85, 80, 75, 70, 65, 60 };
     uint8_t cur_q = opts->quality ? opts->quality : io_print_def_quality;
 

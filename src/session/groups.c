@@ -482,17 +482,30 @@ static bool session_hist_stamp_apply(void *raw, void *doc)
     }
 
     // Restore groups outermost-first (creation order), then leaves in creation order.
+    size_t rest_groups_end = 0;
+    size_t rest_leaves_end = 0;
     for (size_t i = 0; i < c->snaps.len; ++i) {
         if (c->snaps.v[i].kind != map_kind_group) continue;
-        if (!session_stamp_restore_one(m, c->level_id, &c->snaps.v[i]))
-            return false;
+        if (!session_stamp_restore_one(m, c->level_id, &c->snaps.v[i])) goto fail;
+        rest_groups_end = i + 1;
     }
     for (size_t i = 0; i < c->snaps.len; ++i) {
         if (c->snaps.v[i].kind == map_kind_group) continue;
-        if (!session_stamp_restore_one(m, c->level_id, &c->snaps.v[i]))
-            return false;
+        if (!session_stamp_restore_one(m, c->level_id, &c->snaps.v[i])) goto fail;
+        rest_leaves_end = i + 1;
     }
     return true;
+
+fail:
+    for (size_t i = rest_leaves_end; i > 0; --i) {
+        if (c->snaps.v[i - 1].kind == map_kind_group) continue;
+        (void) map_del_entity(m, c->snaps.v[i - 1].id);
+    }
+    for (size_t i = rest_groups_end; i > 0; --i) {
+        if (c->snaps.v[i - 1].kind != map_kind_group) continue;
+        (void) map_del_entity(m, c->snaps.v[i - 1].id);
+    }
+    return false;
 }
 
 static bool session_hist_stamp_revert(void *raw, void *doc)
@@ -502,15 +515,30 @@ static bool session_hist_stamp_revert(void *raw, void *doc)
 
     // Delete leaves in reverse creation order (hosted portals before host walls/areas),
     // then groups in reverse creation order (innermost before wrapper).
+    size_t del_leaves_from = c->snaps.len;
+    size_t del_groups_from = c->snaps.len;
     for (size_t i = c->snaps.len; i > 0; --i) {
         if (c->snaps.v[i - 1].kind == map_kind_group) continue;
-        if (!map_del_entity(m, c->snaps.v[i - 1].id)) return false;
+        if (!map_del_entity(m, c->snaps.v[i - 1].id)) goto fail;
+        del_leaves_from = i - 1;
     }
     for (size_t i = c->snaps.len; i > 0; --i) {
         if (c->snaps.v[i - 1].kind != map_kind_group) continue;
-        if (!map_del_entity(m, c->snaps.v[i - 1].id)) return false;
+        if (!map_del_entity(m, c->snaps.v[i - 1].id)) goto fail;
+        del_groups_from = i - 1;
     }
     return true;
+
+fail:
+    for (size_t i = del_groups_from; i < c->snaps.len; ++i) {
+        if (c->snaps.v[i].kind != map_kind_group) continue;
+        (void) session_stamp_restore_one(m, c->level_id, &c->snaps.v[i]);
+    }
+    for (size_t i = del_leaves_from; i < c->snaps.len; ++i) {
+        if (c->snaps.v[i].kind == map_kind_group) continue;
+        (void) session_stamp_restore_one(m, c->level_id, &c->snaps.v[i]);
+    }
+    return false;
 }
 
 static void session_hist_stamp_free(void *raw)

@@ -37,12 +37,12 @@ static void prefab_test_write(
         strbuf_fmt(&body, "  (tags %s)\n", tags_sexpr);
     strbuf_fmt(&body, "  (dim %.4f %.4f)\n", dim_w, dim_h);
     if (!strbuf_empty(&b64))
-        strbuf_fmt(&body, "  (thumb \"%.*s\")\n", str_fmt(strbuf_str(&b64)));
+        strbuf_fmt(&body, "  (thumb %%\"%.*s\")\n", str_fmt(strbuf_str(&b64)));
     strbuf_append(&body, str_lit(
             "  (items\n"
             "    (object (local-id 1) (group 0) (layer \"Mid Objects\") (name \"Table\")\n"
-            "      (asset \"fs:d/table.png\" 256 256) (pos 1.0 2.0) (angle 0.0) (scale 1.0)\n"
-            "      (flip false false) (tint \"#ffffffff\") (custom-color \"#00000000\"))))\n"));
+            "      (asset $\"fs:d/table.png\" 256 256) (pos 1.0 2.0) (angle 0.0) (scale 1.0)\n"
+            "      (flip false false) (tint #FFFFFFFF))))\n"));
 
     locus_cleanup(strbuf_free) struct strbuf full = {0};
     path_join(&full, dir, make_str_cstr(filename));
@@ -361,7 +361,7 @@ static void t_prefab_rescan_same_size_recreate_and_corrupt(void)
     locus_cleanup(strbuf_free) struct strbuf dbl_thumb = {0};
     strbuf_fmt(&dbl_thumb,
             "(prefab (version 1) (name \"Dbl\") (dim 1.0 1.0)"
-            " (thumb \"%.*s\") (thumb \"\"))",
+            " (thumb %%\"%.*s\") (thumb %%\"\"))",
             str_fmt(strbuf_str(&b64_red)));
 
     locus_cleanup(strbuf_free) struct strbuf typed_thumb = {0};
@@ -375,7 +375,7 @@ static void t_prefab_rescan_same_size_recreate_and_corrupt(void)
 
     struct { const char *file; const char *data; size_t len; } cases[] = {
         { "typed_thumb.prefab", strbuf_cstr(&typed_thumb), typed_thumb.len },
-        { "bad_b64.prefab", "(prefab (version 1) (name \"BadB64\") (dim 1.0 1.0) (thumb \"!!!bad!!!\"))", 0 },
+        { "bad_b64.prefab", "(prefab (version 1) (name \"BadB64\") (dim 1.0 1.0) (thumb %\"!!!bad!!!\"))", 0 },
         { "dbl_thumb.prefab", strbuf_cstr(&dbl_thumb), dbl_thumb.len },
         { "neg_dim.prefab", "(prefab (version 1) (name \"Neg\") (dim -1.0 2.0))", 0 },
         { "nan_dim.prefab", "(prefab (version 1) (name \"Nan\") (dim nan 2.0))", 0 },

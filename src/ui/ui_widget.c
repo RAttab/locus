@@ -155,6 +155,7 @@ void ui_widget_sync_child(struct ui_widget *child, const struct ui_widget *paren
     assert(child && parent);
     child->panel = parent->panel;
     child->tree = parent->tree;
+    child->node = parent->node;
     child->disabled = parent->disabled;
 }
 

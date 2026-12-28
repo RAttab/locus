@@ -4,6 +4,9 @@
 */
 
 
+constexpr uint64_t panels_export_user_base = 1000U;
+constexpr uint64_t panels_export_custom_id = 999U;
+
 static void panels_export_free(void *);
 static void panels_export_show(void *);
 static void panels_export_hide(void *);
@@ -27,6 +30,7 @@ static void panels_export_job_clear(struct panels_export *ex)
     ex->job.cursor = 0;
     ex->job.ok_count = 0;
     ex->job.warn_count = 0;
+    ui_progress_set(&ex->ui.print.progress.bar, 0.0f);
 }
 
 static void panels_export_set_save_as_open(struct panels_export *ex, bool open)
@@ -124,6 +128,156 @@ static void panels_export_sync_preset_match(struct panels_export *ex)
     (void) ui_dropdown_select(&ex->ui.print.preset.dd, panels_export_custom_id);
 }
 
+struct panels_export_probe_ctx
+{
+    struct
+    {
+        io_level_render_fn fn;
+        void *ctx;
+    } render;
+    const struct map *m;
+    map_id lvl_id;
+    const struct panels_export *ex;
+    struct bbox wb;
+    double px_per_cell;
+};
+
+static bool panels_export_render_probe_crop(
+        const struct panels_export_probe_ctx *ctx,
+        double cx, double cy, uint32_t sw, uint32_t sh,
+        struct image *out)
+{
+    double cw = (double) sw / ctx->px_per_cell;
+    double ch = (double) sh / ctx->px_per_cell;
+    double x0 = locus_bound(
+            cx - 0.5 * cw, ctx->wb.x0, locus_max(ctx->wb.x0, ctx->wb.x1 - cw));
+    double y0 = locus_bound(
+            cy - 0.5 * ch, ctx->wb.y0, locus_max(ctx->wb.y0, ctx->wb.y1 - ch));
+    struct bbox crop = make_bbox(x0, y0, x0 + cw, y0 + ch);
+    return ctx->render.fn(ctx->render.ctx, ctx->m, ctx->lvl_id, crop,
+            make_dim((unit) sw, (unit) sh),
+            ctx->ex->opts.show.grid, ctx->ex->opts.show.lighting,
+            ctx->ex->opts.show.non_print, out)
+        && !image_is_nil(*out) && out->w == sw && out->h == sh;
+}
+
+static bool panels_export_render_probe_mosaic(
+        const struct panels_export_probe_ctx *ctx, struct image *out)
+{
+    constexpr uint32_t tile_px = 256;
+    constexpr uint32_t mosaic_px = tile_px * 2U;
+    double wb_w = ctx->wb.x1 - ctx->wb.x0;
+    double wb_h = ctx->wb.y1 - ctx->wb.y0;
+
+    if (ctx->ex->plan.v.map_px.w < mosaic_px || ctx->ex->plan.v.map_px.h < mosaic_px) {
+        uint32_t sw = locus_min(ctx->ex->plan.v.map_px.w, mosaic_px);
+        uint32_t sh = locus_min(ctx->ex->plan.v.map_px.h, mosaic_px);
+        return panels_export_render_probe_crop(
+                ctx, ctx->wb.x0 + 0.5 * wb_w, ctx->wb.y0 + 0.5 * wb_h, sw, sh, out);
+    }
+
+    locus_cleanup(image_free) struct image sample = image_new(mosaic_px, mosaic_px);
+    if (image_is_nil(sample)) return false;
+
+    static const double fracs[2] = { 0.25, 0.75 };
+    for (uint32_t qy = 0; qy < 2U; ++qy) {
+        for (uint32_t qx = 0; qx < 2U; ++qx) {
+            double cx = ctx->wb.x0 + fracs[qx] * wb_w;
+            double cy = ctx->wb.y0 + fracs[qy] * wb_h;
+
+            locus_cleanup(image_free) struct image tile = {0};
+            if (!panels_export_render_probe_crop(ctx, cx, cy, tile_px, tile_px, &tile))
+                return false;
+            for (uint32_t row = 0; row < tile_px; ++row) {
+                memcpy(image_at(&sample, qx * tile_px, qy * tile_px + row),
+                        tile.px + (size_t) row * tile.w,
+                        (size_t) tile_px * sizeof(struct rgba));
+            }
+        }
+    }
+
+    *out = sample;
+    sample = (struct image) {0};
+    return true;
+}
+
+static void panels_export_probe_bpp(struct panels_export *ex, const struct map *m)
+{
+    if (!ex->plan.ok || !ex->plan.v.sheets.len || !engine_has_gl()) return;
+    void *render_ctx = nullptr;
+    io_level_render_fn render_fn = chrome_level_renderer(&render_ctx);
+    if (!render_fn) return;
+
+    const struct map_level *lvl = map_active_level_c(m);
+    if (!lvl && m->levels.len > 0) lvl = &m->levels.v[0];
+    if (!lvl) return;
+
+    uint8_t q = ex->opts.quality ? ex->opts.quality : io_print_def_quality;
+    struct hist_tree *hist = session_hist();
+    hash_val key = hash_init();
+    key = hash_value(key, (uintptr_t) m);
+    key = hash_value(key, lvl->id);
+    key = hash_value(key, hist ? hist_current(hist) : (hist_id) 0);
+    key = hash_value(key, ex->plan.v.ppi);
+    key = hash_value(key, ex->plan.v.cell_in);
+    key = hash_value(key, (uint32_t) ex->opts.format);
+    key = hash_value(key, (uint32_t) q);
+    key = hash_value(key, (uint32_t) ex->opts.lossless);
+    key = hash_value(key, (uint32_t) ex->opts.show.grid);
+    key = hash_value(key, (uint32_t) ex->opts.show.lighting);
+    key = hash_value(key, (uint32_t) ex->opts.show.non_print);
+
+    struct assets_db *db = session_assets_db();
+    uint64_t tex_gen = db ? assets_db_tex_gen(db) : 0U;
+    bool pending = db && assets_db_pending(db);
+    if (ex->probe.valid && ex->probe.key == key &&
+        !(ex->probe.had_pending && (tex_gen != ex->probe.tex_gen || !pending)))
+    {
+        io_print_plan_set_bpp_scale(&ex->plan.v, &ex->opts, ex->probe.bpp_scale);
+        return;
+    }
+
+    double px_per_cell = (double) ex->plan.v.ppi * ex->plan.v.cell_in;
+    if (!f64_is_pos(px_per_cell) || ex->plan.v.map_px.w < 16U || ex->plan.v.map_px.h < 16U)
+        return;
+
+    struct bbox wb = map_grid_bounds(&m->grid);
+    if (!f64_is_pos(wb.x1 - wb.x0) || !f64_is_pos(wb.y1 - wb.y0))
+        return;
+
+    struct panels_export_probe_ctx pctx = {
+        .render = { .fn = render_fn, .ctx = render_ctx },
+        .m = m,
+        .lvl_id = lvl->id,
+        .ex = ex,
+        .wb = wb,
+        .px_per_cell = px_per_cell,
+    };
+    locus_cleanup(image_free) struct image sample = {0};
+    if (!panels_export_render_probe_mosaic(&pctx, &sample))
+        return;
+
+    locus_cleanup(image_buf_free) struct image_buf enc = image_encode(&sample, (struct image_opts) {
+        .format = ex->opts.format,
+        .dpi = ex->plan.v.ppi,
+        .quality = q,
+        .lossless = ex->opts.lossless,
+    });
+    if (!enc.data || !enc.len) return;
+
+    double static_bpp = io_print_estimate_bpp(
+            ex->opts.format, q, ex->opts.lossless, ex->plan.v.ppi);
+    double measured_bpp = (double) enc.len / ((double) sample.w * (double) sample.h);
+    double scale = (static_bpp > 0.0) ? (measured_bpp / static_bpp) : 1.0;
+
+    ex->probe.key = key;
+    ex->probe.bpp_scale = scale;
+    ex->probe.tex_gen = db ? assets_db_tex_gen(db) : 0U;
+    ex->probe.had_pending = db && assets_db_pending(db);
+    ex->probe.valid = true;
+    io_print_plan_set_bpp_scale(&ex->plan.v, &ex->opts, scale);
+}
+
 static void panels_export_recompute(struct panels_export *ex)
 {
     ex->form.err = nullptr;
@@ -145,38 +299,26 @@ static void panels_export_recompute(struct panels_export *ex)
 
     if (!io_print_plan_build(&m->grid, &ex->opts, &ex->plan.v) || !ex->plan.v.sheets.len) {
         ex->form.err = "Export dimensions or sheet count out of bounds";
+        if (ex->opts.format == image_format_webp) {
+            struct io_print_opts probe = ex->opts;
+            probe.format = image_format_png;
+            locus_cleanup(io_print_plan_free) struct io_print_plan p = {0};
+            if (io_print_plan_build(&m->grid, &probe, &p) && p.sheets.len > 0) {
+                ex->form.err =
+                    "WebP max size is 16383 px (lower PPI, enable Tiled, or use PNG/JPEG)";
+            }
+        }
         io_print_plan_free(&ex->plan.v);
         return;
     }
 
     ex->plan.ok = true;
+    panels_export_probe_bpp(ex, m);
     ex->rec = io_print_recommend(&ex->plan.v, &ex->opts);
 }
 
-static void panels_export_sync_ui(struct panels_export *ex)
+static void panels_export_sync_summary(struct panels_export *ex)
 {
-    struct ui_layout_tree *tree = ui_modal_layout(&ex->modal);
-    uint64_t tab = ui_tabs_selected(&ex->ui.tabs);
-    bool exporting = ex->job.active;
-
-    ui_node_visible(tree, ex->node.print,    tab == panels_export_tab_print);
-    ui_node_visible(tree, ex->node.portable, tab == panels_export_tab_portable);
-    ui_node_visible(tree, ex->node.dd,       tab == panels_export_tab_dd);
-
-    ui_widget_disabled(&ex->ui.tabs,  exporting);
-    ui_widget_disabled(&ex->ui.close, exporting);
-    ui_widget_disabled(&ex->ui.print.preset.dd,     exporting);
-    ui_widget_disabled(&ex->ui.print.preset.open,   exporting || !ex->plan.ok);
-    ui_widget_disabled(&ex->ui.print.preset.manage, exporting);
-    panels_print_form_set_disabled(&ex->form.ui, exporting);
-
-    if (ex->save_as.open) {
-        struct str pnm = ui_input_str(&ex->ui.print.preset.save.name);
-        bool ok = !exporting && ex->plan.ok && map_valid_name(pnm) &&
-            !io_export_preset_is_builtin_name(pnm);
-        ui_widget_disabled(&ex->ui.print.preset.save.ok, !ok);
-    }
-
     if (ex->plan.ok && ex->plan.v.sheets.len > 0) {
         const struct map *m = session_map();
         locus_cleanup(strbuf_free) struct strbuf sz = {0};
@@ -202,40 +344,88 @@ static void panels_export_sync_ui(struct panels_export *ex)
                 ex->form.err ? ex->form.err : "Invalid print settings");
         ex->ui.print.summary.s = &ui_st.label.error;
     }
+}
 
+static void panels_export_sync_rec(struct panels_export *ex, uint64_t tab)
+{
+    struct ui_layout_tree *tree = ui_modal_layout(&ex->modal);
+    bool exporting = ex->job.active;
     bool show_rec = (tab == panels_export_tab_print) && ex->plan.ok && ex->rec.over_cap;
-    ui_node_visible(tree, ex->node.rec, show_rec);
-    if (show_rec) {
-        locus_cleanup(strbuf_free) struct strbuf est_s = {0};
-        locus_cleanup(strbuf_free) struct strbuf cap_s = {0};
-        locus_cleanup(strbuf_free) struct strbuf rec_s = {0};
-        file_fmt_size(&est_s, ex->plan.v.est_bytes_per_sheet);
-        file_fmt_size(&cap_s, ex->opts.size_cap_bytes);
-        file_fmt_size(&rec_s, ex->rec.est_bytes);
+    ui_node_visible(tree, ex->node.rec.box, show_rec);
+    if (!show_rec) return;
 
-        strbuf_setf(ui_set(&ex->ui.print.rec.cap),
-                "Est. %.*s exceeds %.*s cap",
-                str_fmt(strbuf_str(&est_s)), str_fmt(strbuf_str(&cap_s)));
+    locus_cleanup(strbuf_free) struct strbuf est_s = {0};
+    locus_cleanup(strbuf_free) struct strbuf cap_s = {0};
+    locus_cleanup(strbuf_free) struct strbuf rec_s = {0};
+    file_fmt_size(&est_s, ex->plan.v.est_bytes_per_sheet);
+    file_fmt_size(&cap_s, ex->opts.size_cap_bytes);
+    file_fmt_size(&rec_s, ex->rec.est_bytes);
+
+    strbuf_setf(ui_set(&ex->ui.print.rec.cap),
+            "Est. %.*s exceeds %.*s cap",
+            str_fmt(strbuf_str(&est_s)), str_fmt(strbuf_str(&cap_s)));
+    uint8_t cur_q = ex->opts.quality ? ex->opts.quality : io_print_def_quality;
+    bool is_lossy = io_print_format_is_lossy(ex->opts.format, ex->opts.lossless);
+    bool same_fmt_ppi = ex->rec.format == ex->opts.format
+        && ex->rec.ppi == ex->plan.v.ppi;
+    bool auto_tune = is_lossy && same_fmt_ppi
+        && ex->rec.est_bytes <= ex->opts.size_cap_bytes;
+    bool no_change = same_fmt_ppi && ex->rec.quality == cur_q && !ex->opts.lossless;
+    ui_node_visible(tree, ex->node.rec.apply, !auto_tune && !no_change);
+    if (auto_tune) {
+        strbuf_setf(ui_set(&ex->ui.print.rec.msg),
+                "Quality will auto-tune on export (~q%u, ~%.*s)",
+                ex->rec.quality, str_fmt(strbuf_str(&rec_s)));
+    }
+    else if (no_change) {
+        strbuf_setf(ui_set(&ex->ui.print.rec.msg),
+                "Even %s q%u @ %u PPI exceeds cap (~%.*s)",
+                panels_print_format_str(ex->rec.format),
+                ex->rec.quality, ex->rec.ppi, str_fmt(strbuf_str(&rec_s)));
+    }
+    else {
         strbuf_setf(ui_set(&ex->ui.print.rec.msg),
                 "Try %s q%u @ %u PPI (~%.*s)",
                 panels_print_format_str(ex->rec.format),
                 ex->rec.quality, ex->rec.ppi, str_fmt(strbuf_str(&rec_s)));
         ui_widget_disabled(&ex->ui.print.rec.apply, exporting);
     }
+}
 
+static void panels_export_sync_ui(struct panels_export *ex)
+{
+    struct ui_layout_tree *tree = ui_modal_layout(&ex->modal);
+    uint64_t tab = ui_tabs_selected(&ex->ui.tabs);
+    bool exporting = ex->job.active;
+
+    ui_node_visible(tree, ex->node.print, tab == panels_export_tab_print);
+    ui_node_visible(tree, ex->node.files, tab == panels_export_tab_files);
+    ui_node_visible(tree, ex->node.go,    tab == panels_export_tab_print);
+
+    ui_widget_disabled(&ex->ui.tabs,  exporting);
+    ui_widget_disabled(&ex->ui.close, exporting);
+    ui_modal_panel(&ex->modal)->closable = !exporting;
+    ui_widget_disabled(&ex->ui.print.preset.dd,     exporting);
+    ui_widget_disabled(&ex->ui.print.preset.open,   exporting || !ex->plan.ok);
+    ui_widget_disabled(&ex->ui.print.preset.manage, exporting);
+    panels_print_form_set_disabled(&ex->form.ui, exporting);
+
+    if (ex->save_as.open) {
+        struct str pnm = ui_input_str(&ex->ui.print.preset.save.name);
+        bool ok = !exporting && ex->plan.ok && map_valid_name(pnm) &&
+            !io_export_preset_is_builtin_name(pnm);
+        ui_widget_disabled(&ex->ui.print.preset.save.name, exporting);
+        ui_widget_disabled(&ex->ui.print.preset.save.cancel, exporting);
+        ui_widget_disabled(&ex->ui.print.preset.save.ok, !ok);
+    }
+
+    panels_export_sync_summary(ex);
+    panels_export_sync_rec(ex, tab);
     ui_node_visible(tree, ex->node.progress, exporting);
 
-    const char *go_lbl = (tab == panels_export_tab_portable)
-        ? "Export Portable .locus\xe2\x80\xa6"
-        : (tab == panels_export_tab_dd
-            ? "Export .dungeondraft_map\xe2\x80\xa6"
-            : "Export\xe2\x80\xa6");
-    if (!str_eq(ui_str_str(&ex->ui.go.str), make_str_cstr(go_lbl)))
-        strbuf_set_cstr(ui_set(&ex->ui.go), go_lbl);
-
-    bool go_disabled = exporting ||
-        (tab == panels_export_tab_print ? !ex->plan.ok : !session_map());
-    ui_widget_disabled(&ex->ui.go, go_disabled);
+    ui_widget_disabled(&ex->ui.go,          exporting || !ex->plan.ok);
+    ui_widget_disabled(&ex->ui.portable.go, exporting || !session_map());
+    ui_widget_disabled(&ex->ui.dd.go,       exporting || !session_map());
 
     const char *err = ex->save_as.err ? ex->save_as.err
                     : (tab == panels_export_tab_print ? ex->form.err : nullptr);
@@ -252,7 +442,7 @@ static void panels_export_sync_portable_info(struct panels_export *ex)
     }
 
     strbuf_setf(ui_set(&ex->ui.portable.summary),
-            "%.*s \xc2\xb7 %u\xc3\x97%u @ %u PPI \xc2\xb7 %zu level%s",
+            "%.*s \xc2\xb7 %u\xc3\x97%u cells @ %u PPI \xc2\xb7 %zu level%s",
             str_fmt_n(strbuf_str(&m->name), 48),
             m->grid.w, m->grid.h, m->grid.ppi,
             m->levels.len, m->levels.len == 1U ? "" : "s");
@@ -348,39 +538,47 @@ static void panels_export_open_file_dialog(
         dir = strbuf_cstr(&ex->fd.dir);
     }
     else {
-        struct str cur = session_file_path();
-        if (!str_empty(cur)) {
-            struct str parent = path_parent(cur);
-            if (path_is_dir(parent)) {
-                strbuf_set(&ex->fd.dir, parent);
-                dir = strbuf_cstr(&ex->fd.dir);
-            }
-        }
+        chrome_file_dialog_dir(&ex->fd.dir);
+        if (!strbuf_empty(&ex->fd.dir)) dir = strbuf_cstr(&ex->fd.dir);
     }
 
     ui_file_dialog_open(ex->fd.dlg, dir, strbuf_cstr(&fname));
 }
 
-static void panels_export_run_portable(struct panels_export *ex, struct str raw_path)
+static void panels_export_run_portable(struct str raw_path)
 {
     const struct map *m = session_map();
     if (!m || !path_is_valid(raw_path)) return;
 
     locus_cleanup(strbuf_free) struct strbuf path = strbuf_from(raw_path);
-    if (str_empty(path_ext(strbuf_str(&path))))
+    if (!path_has_ext(strbuf_str(&path), str_lit(".locus")))
         strbuf_append(&path, str_lit(".locus"));
 
     locus_cleanup(arr_cleanup) u8_arr thumb = {0};
-    if (ui_checkbox_checked(&ex->ui.portable.thumb))
-        (void) chrome_render_map_thumb(io_locus_thumb_px, &thumb);
+    (void) chrome_render_map_thumb(io_locus_thumb_px, &thumb);
 
     struct io_asset_resolver res = session_asset_resolver();
+    struct io_print_opts exp_opts = {0};
+    struct str exp_preset = str_nil();
+    bool has_exp = session_map_export_opts(&exp_opts, &exp_preset);
+    if (!has_exp) {
+        struct str linked = session_map_export_preset();
+        if (linked.len) {
+            has_exp = io_export_preset_cfg_find_any(
+                    session_export_presets(), linked, &exp_preset, &exp_opts);
+        }
+    }
     struct io_locus_save_opts opts = {
         .portable = true,
+        .no_backup = !session_backup_on_save(),
         .thumb_webp = thumb.len ? thumb.v : nullptr,
         .thumb_len = thumb.len,
         .res = &res,
         .fallback = session_embeds(),
+        .export_cfg = {
+            .opts = has_exp ? &exp_opts : nullptr,
+            .preset = has_exp ? exp_preset : str_nil(),
+        },
     };
 
     locus_cleanup(io_report_free) struct io_report rep = {0};
@@ -406,7 +604,7 @@ static void panels_export_run_dd(struct str raw_path)
     if (!session_map() || !path_is_valid(raw_path)) return;
 
     locus_cleanup(strbuf_free) struct strbuf path = strbuf_from(raw_path);
-    if (str_empty(path_ext(strbuf_str(&path))))
+    if (!path_has_ext(strbuf_str(&path), str_lit(".dungeondraft_map")))
         strbuf_append(&path, str_lit(".dungeondraft_map"));
 
     locus_cleanup(io_report_free) struct io_report rep = {0};
@@ -433,6 +631,13 @@ static void panels_export_update_progress_label(struct panels_export *ex)
     if (!ex->job.active || ex->job.cursor >= ex->job.items.len) return;
     const struct panels_export_job_item *it = &ex->job.items.v[ex->job.cursor];
     const struct io_print_sheet *sh = &ex->job.plan.sheets.v[it->sheet_ix];
+    if (ex->job.items.len <= 1U) {
+        ui_progress_set_indeterminate(&ex->ui.print.progress.bar, true);
+        strbuf_setf(ui_set(&ex->ui.print.progress.lbl),
+                "Exporting %.*s\xe2\x80\xa6",
+                str_fmt_n(strbuf_str(&it->level_name), 28));
+        return;
+    }
     float frac = (float) ex->job.cursor / (float) ex->job.items.len;
     ui_progress_set(&ex->ui.print.progress.bar, frac);
     strbuf_setf(ui_set(&ex->ui.print.progress.lbl),
@@ -445,7 +650,7 @@ static void panels_export_update_progress_label(struct panels_export *ex)
 static bool panels_export_check_renderer(void)
 {
     void *ctx = nullptr;
-    if (chrome_tile_renderer(&ctx) && engine_has_gl()) return true;
+    if (chrome_level_renderer(&ctx) && engine_has_gl()) return true;
     chrome_log(st_error, "Image export requires an active OpenGL renderer");
     return false;
 }
@@ -479,6 +684,7 @@ static void panels_export_start_job(struct panels_export *ex, struct str base_pa
 
     ex->job.opts = ex->opts;
     ex->job.plan = plan;
+    session_set_map_export_opts(&ex->opts, strbuf_str(&ex->sel_preset_name));
     strbuf_set(&ex->job.base_path, base_path);
     ex->job.multi.sheet = (plan.sheets.len > 1U);
 
@@ -501,6 +707,7 @@ static void panels_export_start_job(struct panels_export *ex, struct str base_pa
     }
 
     ex->job.active = true;
+    panels_export_set_save_as_open(ex, false);
     panels_export_update_progress_label(ex);
     panels_export_sync_ui(ex);
     engine_redraw();
@@ -520,7 +727,7 @@ static void panels_export_step_job(struct panels_export *ex)
     }
 
     void *render_ctx = nullptr;
-    io_tile_render_fn render_fn = chrome_tile_renderer(&render_ctx);
+    io_level_render_fn render_fn = chrome_level_renderer(&render_ctx);
     const struct map *m = session_map();
     if (!render_fn || !engine_has_gl() || !m) {
         panels_export_job_clear(ex);
@@ -594,6 +801,8 @@ static void panels_export_apply_selected_preset(struct panels_export *ex)
     strbuf_set(&ex->sel_preset_name, name);
     panels_print_form_load(&ex->form.ui, &opts);
     panels_export_recompute(ex);
+    if (!ex->form.err)
+        session_set_map_export_opts(&ex->opts, strbuf_str(&ex->sel_preset_name));
 }
 
 static void panels_export_save_user_preset(struct panels_export *ex, struct str name)
@@ -630,6 +839,7 @@ static void panels_export_save_user_preset(struct panels_export *ex, struct str 
 
     panels_export_rebuild_presets(ex, trimmed, false);
     panels_export_set_save_as_open(ex, false);
+    session_set_map_export_opts(&cur, trimmed);
     chrome_log(st_info, "%s export preset '%.*s'",
             existed ? "Updated" : "Saved", str_fmt_n(trimmed, 48));
 }
@@ -645,16 +855,18 @@ static void panels_export_apply_recommended(struct panels_export *ex)
     panels_print_form_load(&ex->form.ui, &ex->opts);
     panels_export_sync_preset_match(ex);
     panels_export_recompute(ex);
+    if (!ex->form.err)
+        session_set_map_export_opts(&ex->opts, strbuf_str(&ex->sel_preset_name));
 }
 
 static void panels_export_poll_file_dialog(struct panels_export *ex)
 {
-    if (!ex->fd.dlg || ex->fd.mode == panels_export_dlg_none) return;
+    if (!ex->fd.dlg || ex->fd.mode == panels_export_dlg_nil) return;
     enum ui_dialog_res res = ui_file_dialog_event(ex->fd.dlg);
     if (res == ui_dialog_none) return;
 
     enum panels_export_dlg_mode mode = ex->fd.mode;
-    ex->fd.mode = panels_export_dlg_none;
+    ex->fd.mode = panels_export_dlg_nil;
     if (res != ui_dialog_ok) return;
 
     struct str path = ui_file_dialog_path(ex->fd.dlg);
@@ -666,7 +878,7 @@ static void panels_export_poll_file_dialog(struct panels_export *ex)
     if (mode == panels_export_dlg_print)
         panels_export_start_job(ex, path);
     else if (mode == panels_export_dlg_portable)
-        panels_export_run_portable(ex, path);
+        panels_export_run_portable(path);
     else if (mode == panels_export_dlg_dd)
         panels_export_run_dd(path);
 }
@@ -692,7 +904,8 @@ static void panels_export_event_print(struct panels_export *ex)
         if (pev & ui_input_ev_changed) ex->save_as.err = nullptr;
         bool cancel_p = ui_button_event(&ex->ui.print.preset.save.cancel);
         bool save_p = ui_button_event(&ex->ui.print.preset.save.ok);
-        if (cancel_p || (pev & ui_input_ev_cancelled))
+        bool esc_p = ev_key_press(ev_key_escape, ev_mods_nil);
+        if (cancel_p || esc_p || (pev & ui_input_ev_cancelled))
             panels_export_set_save_as_open(ex, false);
         else if (save_p || (pev & ui_input_ev_submitted))
             panels_export_save_user_preset(ex, ui_input_str(&ex->ui.print.preset.save.name));
@@ -706,6 +919,8 @@ static void panels_export_event_print(struct panels_export *ex)
         ex->save_as.err = nullptr;
         panels_export_recompute(ex);
         panels_export_sync_preset_match(ex);
+        if (!ex->form.err)
+            session_set_map_export_opts(&ex->opts, strbuf_str(&ex->sel_preset_name));
     }
 
     if ((ui_button_event(&ex->ui.go) || (fev & panels_print_ev_submitted)) && ex->plan.ok) {
@@ -733,7 +948,7 @@ static void panels_export_modal_event(struct ui_modal *m)
 
     if (ui_tabs_event(&ex->ui.tabs) == ui_tabs_ev_select) {
         ex->save_as.err = nullptr;
-        if (ui_tabs_selected(&ex->ui.tabs) == panels_export_tab_portable)
+        if (ui_tabs_selected(&ex->ui.tabs) == panels_export_tab_files)
             panels_export_sync_portable_info(ex);
     }
 
@@ -741,12 +956,10 @@ static void panels_export_modal_event(struct ui_modal *m)
     if (tab == panels_export_tab_print) {
         panels_export_event_print(ex);
     }
-    else if (tab == panels_export_tab_portable) {
-        if (ui_button_event(&ex->ui.go))
+    else if (tab == panels_export_tab_files) {
+        if (ui_button_event(&ex->ui.portable.go))
             panels_export_open_file_dialog(ex, panels_export_dlg_portable);
-    }
-    else if (tab == panels_export_tab_dd) {
-        if (ui_button_event(&ex->ui.go))
+        else if (ui_button_event(&ex->ui.dd.go))
             panels_export_open_file_dialog(ex, panels_export_dlg_dd);
     }
 
@@ -757,9 +970,13 @@ static void panels_export_modal_dismiss(struct ui_modal *m)
 {
     struct panels_export *ex = chrome_state(chrome_view_export);
     if (!ex || &ex->modal != m) return;
+    if (ex->job.active) {
+        chrome_log(st_warn, "Export cancelled (%zu/%zu written)",
+                ex->job.ok_count, ex->job.items.len);
+    }
     panels_export_job_clear(ex);
     if (ex->fd.dlg) ui_file_dialog_close(ex->fd.dlg);
-    ex->fd.mode = panels_export_dlg_none;
+    ex->fd.mode = panels_export_dlg_nil;
 }
 
 static const struct ui_modal_ops panels_export_modal_ops = {
@@ -779,17 +996,17 @@ static void panels_export_init(struct chrome_view_state *state)
         .save_as = { .node = ui_node_nil },
         .node = {
             .print = ui_node_nil,
-            .portable = ui_node_nil,
-            .dd = ui_node_nil,
-            .rec = ui_node_nil,
+            .files = ui_node_nil,
+            .go = ui_node_nil,
+            .rec = { .box = ui_node_nil, .apply = ui_node_nil },
             .progress = ui_node_nil,
             .missing = ui_node_nil,
         },
         .modal = ui_modal(
                 .title = "Export",
                 .id = "export",
-                .size = make_dim(panels_export_w, panels_export_h),
-                .min_size = make_dim(panels_export_min_w, panels_export_min_h),
+                .size = panels_st.export.modal.size,
+                .min_size = panels_st.export.modal.min,
                 .closable = true,
                 .resizable = true,
                 .ops = &panels_export_modal_ops),
@@ -808,13 +1025,8 @@ static void panels_export_init(struct chrome_view_state *state)
                     },
                 },
                 .preview = {
-                    .w = {
-                        .magic = ui_widget_magic,
-                        .ops = &panels_export_preview_ops,
-                        .size = make_dim(panels_export_preview_w, panels_export_preview_min_h),
-                        .id = "preview",
-                        .node = ui_node_nil,
-                    },
+                    .w = make_ui_widget(
+                            make_dim(panels_st.export.preview.w, panels_st.export.preview.min_h)),
                     .ex = ex,
                 },
                 .summary  = ui_label(.str = ui_str_buf_new(96), .variant = ui_label_mono_sm, .id = "summary"),
@@ -830,21 +1042,25 @@ static void panels_export_init(struct chrome_view_state *state)
                 },
             },
             .portable = {
-                .summary = ui_label(.str = ui_str_buf_new(96), .variant = ui_label_bold, .id = "portable_summary"),
+                .summary = ui_label(.str = ui_str_buf_new(96), .variant = ui_label_mono_sm, .id = "portable_summary"),
                 .missing = ui_label(.str = ui_str_buf_new(96), .icon = icon_warn, .variant = ui_label_warn, .id = "portable_missing"),
-                .thumb   = ui_checkbox(.text = "Include map thumbnail", .checked = true, .id = "portable_thumb"),
+                .go      = ui_button(.text = "Export Portable .locus\xe2\x80\xa6", .variant = ui_btn_primary, .id = "portable_go"),
+            },
+            .dd = {
+                .go = ui_button(.text = "Export .dungeondraft_map\xe2\x80\xa6", .variant = ui_btn_primary, .id = "dd_go"),
             },
             .error = ui_label(.str = ui_str_buf_new(80), .variant = ui_label_error, .id = "error"),
             .close = ui_button(.text = "Close", .id = "close"),
-            .go    = ui_button(.str = ui_str_buf_new(32), .variant = ui_btn_primary, .id = "go"),
+            .go    = ui_button(.text = "Export\xe2\x80\xa6", .variant = ui_btn_primary, .id = "go"),
         },
     };
 
+    ex->ui.print.preview.w.ops = &panels_export_preview_ops;
+    ex->ui.print.preview.w.id = "preview";
     panels_print_form_init(&ex->form.ui, session_unit_system());
 
     strbuf_set_cstr(ui_tabs_add(&ex->ui.tabs, panels_export_tab_print), "Print / Image");
-    strbuf_set_cstr(ui_tabs_add(&ex->ui.tabs, panels_export_tab_portable), "Portable .locus");
-    strbuf_set_cstr(ui_tabs_add(&ex->ui.tabs, panels_export_tab_dd), "Dungeondraft");
+    strbuf_set_cstr(ui_tabs_add(&ex->ui.tabs, panels_export_tab_files), "Map File");
     ui_tabs_select(&ex->ui.tabs, panels_export_tab_print);
 
     panels_export_build_layout(ex);
@@ -879,18 +1095,58 @@ static void panels_export_free(void *state)
     mem_free(ex);
 }
 
+static void panels_export_resolve_initial_preset(
+        struct strbuf *out_name, struct io_print_opts *out_opts)
+{
+    struct str key = str_nil();
+    if (io_export_preset_cfg_find_any(
+            session_export_presets(), session_map_export_preset(), &key, out_opts))
+    {
+        strbuf_set(out_name, key);
+        return;
+    }
+
+    locus_cleanup(io_export_preset_def_free) struct io_export_preset_def def =
+        io_export_preset_cfg_resolve_default(session_export_presets());
+    strbuf_set(out_name, strbuf_str(&def.name));
+    *out_opts = def.opts;
+}
+
+static bool panels_export_preset_matches(
+        struct str name, const struct io_print_opts *opts)
+{
+    struct io_print_opts found = {0};
+    return io_export_preset_cfg_find_any(session_export_presets(), name, nullptr, &found)
+        && io_print_opts_eq(&found, opts);
+}
+
 static void panels_export_show(void *state)
 {
     struct panels_export *ex = state;
     panels_export_job_clear(ex);
+    ex->probe.valid = false;
     ex->save_as.err = nullptr;
     ui_scroll_to(&ex->ui.print.scroll, 0, 0);
     panels_print_form_set_units(&ex->form.ui, session_unit_system());
+    const struct map *m = session_map();
+    panels_print_form_set_map_scale(&ex->form.ui,
+            m ? m->grid.ppi : 0U, m ? m->grid.cell.in : 0.0);
 
-    locus_cleanup(io_export_preset_def_free) struct io_export_preset_def def =
-        io_export_preset_cfg_resolve_default(session_export_presets());
-    panels_export_rebuild_presets(ex, strbuf_str(&def.name), false);
-    panels_print_form_load(&ex->form.ui, &def.opts);
+    locus_cleanup(strbuf_free) struct strbuf init_name = {0};
+    struct io_print_opts init_opts = io_print_opts_default();
+    struct str saved_preset = str_nil();
+    bool select_custom = false;
+    if (session_map_export_opts(&init_opts, &saved_preset)) {
+        if (panels_export_preset_matches(saved_preset, &init_opts))
+            strbuf_set(&init_name, saved_preset);
+        else
+            select_custom = true;
+    }
+    else {
+        panels_export_resolve_initial_preset(&init_name, &init_opts);
+    }
+    panels_export_rebuild_presets(ex, strbuf_str(&init_name), select_custom);
+    panels_print_form_load(&ex->form.ui, &init_opts);
     panels_export_set_save_as_open(ex, false);
     panels_export_recompute(ex);
     panels_export_sync_portable_info(ex);
@@ -902,8 +1158,9 @@ static void panels_export_hide(void *state)
 {
     struct panels_export *ex = state;
     panels_export_job_clear(ex);
+    ex->probe.valid = false;
     if (ex->fd.dlg) ui_file_dialog_close(ex->fd.dlg);
-    ex->fd.mode = panels_export_dlg_none;
+    ex->fd.mode = panels_export_dlg_nil;
     panels_export_set_save_as_open(ex, false);
     ui_scroll_to(&ex->ui.print.scroll, 0, 0);
 }
@@ -913,6 +1170,16 @@ static void panels_export_sync(void *state, uint32_t dirty)
     struct panels_export *ex = state;
     if (!ui_modal_is_open(&ex->modal)) return;
 
+    if (dirty & (session_topic_map_meta | session_topic_levels)) {
+        if (ex->job.active) {
+            panels_export_job_clear(ex);
+            chrome_log(st_warn, "Export cancelled: map or levels changed");
+        }
+        ex->probe.valid = false;
+        const struct map *m = session_map();
+        panels_print_form_set_map_scale(&ex->form.ui,
+                m ? m->grid.ppi : 0U, m ? m->grid.cell.in : 0.0);
+    }
     if (dirty & session_topic_presets) {
         panels_print_form_set_units(&ex->form.ui, session_unit_system());
         bool is_custom = strbuf_empty(&ex->sel_preset_name);
@@ -921,6 +1188,7 @@ static void panels_export_sync(void *state, uint32_t dirty)
     }
     if (dirty & (session_topic_map_meta | session_topic_levels | session_topic_presets)) {
         panels_export_recompute(ex);
+        if (dirty & session_topic_presets) panels_export_sync_preset_match(ex);
         panels_export_sync_portable_info(ex);
         panels_export_sync_ui(ex);
     }
@@ -931,10 +1199,8 @@ static struct rect panels_export_elem(void *state, struct str elem)
     const struct panels_export *ex = state;
     if (str_eq(elem, str_lit("export_tab_print")))
         return ui_tabs_tab_rect(&ex->ui.tabs, panels_export_tab_print);
-    if (str_eq(elem, str_lit("export_tab_portable")))
-        return ui_tabs_tab_rect(&ex->ui.tabs, panels_export_tab_portable);
-    if (str_eq(elem, str_lit("export_tab_dd")))
-        return ui_tabs_tab_rect(&ex->ui.tabs, panels_export_tab_dd);
+    if (str_eq(elem, str_lit("export_tab_files")))
+        return ui_tabs_tab_rect(&ex->ui.tabs, panels_export_tab_files);
     if (str_eq(elem, str_lit("export_preview")))
         return ui_widget_visible_rect(&ex->ui.print.preview.w);
     if (ex->fd.dlg && ui_file_dialog_is_open(ex->fd.dlg)) {
@@ -952,9 +1218,8 @@ static void panels_export_elem_list(void *state, ui_id_arr *out)
         const char *id;
         enum panels_export_tab tab;
     } tabs[] = {
-        { "export_tab_print",    panels_export_tab_print    },
-        { "export_tab_portable", panels_export_tab_portable },
-        { "export_tab_dd",       panels_export_tab_dd       },
+        { "export_tab_print", panels_export_tab_print },
+        { "export_tab_files", panels_export_tab_files },
     };
     for (size_t i = 0; i < array_len(tabs); ++i) {
         struct rect r = ui_tabs_tab_rect(&ex->ui.tabs, tabs[i].tab);

@@ -1,4 +1,4 @@
-/* sexpr_read_area.c
+/* read_area.c
    Rémi Attab (remi.attab@gmail.com), 25 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -13,6 +13,9 @@ static bool io_r_scatter_op(
         struct str key, struct map_area_scatter_op *sc)
 {
     if (str_eq(key, str_lit("palette"))) {
+        for (size_t i = 0; i < sc->palette.len; ++i)
+            map_asset_ref_free(&sc->palette.v[i].asset);
+        arr_clear(&sc->palette);
         struct str ek = {0};
         while (reader_next_form(in, &ek)) {
             if (!str_eq(ek, str_lit("entry"))) return false;
@@ -83,6 +86,8 @@ static bool io_r_floor_op(
     if (str_eq(key, str_lit("tint"))) return io_r_rgba(in, &fl->tint);
     if (!str_eq(key, str_lit("border"))) return io_r_skip_unknown(ctx, in, key);
 
+    map_asset_ref_free(&fl->border.asset);
+    fl->border = (typeof(fl->border)) { .enabled = true, .scale = 1.0 };
     struct str bk = {0};
     while (reader_next_form(in, &bk)) {
         if (str_eq(bk, str_lit("asset"))) {
@@ -204,6 +209,9 @@ static bool io_r_area_op_form(
 static bool io_r_area_rings(
         const struct io_sexpr_r_ctx *ctx, struct reader *in, struct map_area *area)
 {
+    for (size_t i = 0; i < area->rings.len; ++i)
+        map_curve_free(&area->rings.v[i].curve);
+    arr_clear(&area->rings);
     struct str rk = {0};
     while (reader_next_form(in, &rk)) {
         if (!str_eq(rk, str_lit("ring"))) return false;
@@ -256,6 +264,10 @@ static bool io_r_area(
             if (!io_r_area_rings(ctx, in, out)) return false;
         }
         else if (str_eq(key, str_lit("ops"))) {
+            for (size_t i = 0; i < out->ops.len; ++i)
+                map_area_op_free(&out->ops.v[i]);
+            arr_clear(&out->ops);
+            if (op_layers) strbuf_arr_free(op_layers);
             struct str ok_key = {0};
             while (reader_next_form(in, &ok_key)) {
                 if (!str_eq(ok_key, str_lit("op"))) return false;
@@ -277,188 +289,11 @@ static bool io_r_area(
 
 
 // -----------------------------------------------------------------------------
-// light_env readers (matching src/map/light_preset.c)
+// light_env reader
 // -----------------------------------------------------------------------------
-
-static bool io_r_light_amb(
-        const struct io_sexpr_r_ctx *ctx, struct reader *in, struct map_light_amb *out)
-{
-    struct str key = {0};
-    while (reader_next_form(in, &key)) {
-        if (str_eq(key, str_lit("enabled"))) {
-            if (!reader_bool(in, &out->enabled) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("color"))) {
-            if (!io_r_rgba(in, &out->color)) return false;
-        }
-        else if (str_eq(key, str_lit("intensity"))) {
-            if (!io_r_f32(in, &out->intensity) || !reader_close(in)) return false;
-        }
-        else if (!io_r_skip_unknown(ctx, in, key)) {
-            return false;
-        }
-    }
-    return reader_ok(in) && reader_close(in);
-}
-
-static bool io_r_light_sun(
-        const struct io_sexpr_r_ctx *ctx, struct reader *in, struct map_light_env *env)
-{
-    struct str key = {0};
-    while (reader_next_form(in, &key)) {
-        if (str_eq(key, str_lit("enabled"))) {
-            if (!reader_bool(in, &env->sun.enabled) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("color"))) {
-            if (!io_r_rgba(in, &env->sun.color)) return false;
-        }
-        else if (str_eq(key, str_lit("intensity"))) {
-            if (!io_r_f32(in, &env->sun.intensity) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("indoor"))) {
-            if (!io_r_f32(in, &env->sun.indoor) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("azimuth"))) {
-            if (!io_r_f32(in, &env->sun.azimuth) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("elevation"))) {
-            if (!io_r_f32(in, &env->sun.elevation) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("softness"))) {
-            if (!io_r_f32(in, &env->sun.softness) || !reader_close(in)) return false;
-        }
-        else if (!io_r_skip_unknown(ctx, in, key)) {
-            return false;
-        }
-    }
-    return reader_ok(in) && reader_close(in);
-}
-
-static bool io_r_light_shadows(
-        const struct io_sexpr_r_ctx *ctx, struct reader *in, struct map_light_env *env)
-{
-    struct str key = {0};
-    while (reader_next_form(in, &key)) {
-        if (str_eq(key, str_lit("hard-walls"))) {
-            if (!reader_bool(in, &env->shadows.hard_walls) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("obj-shadows"))) {
-            if (!reader_bool(in, &env->shadows.obj_shadows) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("smooth-obj-edges"))) {
-            if (!reader_bool(in, &env->shadows.smooth_obj_edges) || !reader_close(in))
-                return false;
-        }
-        else if (str_eq(key, str_lit("soft-obj-shadows"))) {
-            if (!reader_bool(in, &env->shadows.soft_obj_shadows) || !reader_close(in))
-                return false;
-        }
-        else if (str_eq(key, str_lit("denoise-shadows"))) {
-            if (!reader_bool(in, &env->shadows.denoise_shadows) || !reader_close(in))
-                return false;
-        }
-        else if (!io_r_skip_unknown(ctx, in, key)) {
-            return false;
-        }
-    }
-    return reader_ok(in) && reader_close(in);
-}
-
-static bool io_r_light_ao(
-        const struct io_sexpr_r_ctx *ctx, struct reader *in, struct map_light_env *env)
-{
-    struct str key = {0};
-    while (reader_next_form(in, &key)) {
-        if (str_eq(key, str_lit("enabled"))) {
-            if (!reader_bool(in, &env->ao.enabled) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("radius"))) {
-            if (!io_r_f32(in, &env->ao.radius) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("strength"))) {
-            if (!io_r_f32(in, &env->ao.strength) || !reader_close(in)) return false;
-        }
-        else if (!io_r_skip_unknown(ctx, in, key)) {
-            return false;
-        }
-    }
-    return reader_ok(in) && reader_close(in);
-}
-
-static bool io_r_light_grade(
-        const struct io_sexpr_r_ctx *ctx, struct reader *in, struct map_light_env *env)
-{
-    struct str key = {0};
-    while (reader_next_form(in, &key)) {
-        if (str_eq(key, str_lit("exposure"))) {
-            if (!io_r_f32(in, &env->grade.exposure) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("knee"))) {
-            if (!io_r_f32(in, &env->grade.knee) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("shadow-desat"))) {
-            if (!io_r_f32(in, &env->grade.shadow_desat) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("shadow-floor"))) {
-            if (!io_r_f32(in, &env->grade.shadow_floor) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("bands"))) {
-            uint64_t v = 0;
-            if (!reader_u64(in, &v) || !reader_close(in) || v > UINT8_MAX) return false;
-            env->grade.bands = (uint8_t) v;
-        }
-        else if (str_eq(key, str_lit("band-soft"))) {
-            if (!io_r_f32(in, &env->grade.band_soft) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("band-scope"))) {
-            struct str s = {0};
-            if (!reader_sym(in, &s) || !reader_close(in) ||
-                !map_light_band_scope_parse(s, &env->grade.scope))
-                return false;
-        }
-        else if (!io_r_skip_unknown(ctx, in, key)) {
-            return false;
-        }
-    }
-    return reader_ok(in) && reader_close(in);
-}
 
 static bool io_r_light_env(
         const struct io_sexpr_r_ctx *ctx, struct reader *in, struct map_light_env *out)
 {
-    *out = map_light_env_default();
-    struct str key = {0};
-    while (reader_next_form(in, &key)) {
-        if (str_eq(key, str_lit("ambient"))) {
-            struct str ak = {0};
-            while (reader_next_form(in, &ak)) {
-                if (str_eq(ak, str_lit("out"))) {
-                    if (!io_r_light_amb(ctx, in, &out->ambient.out)) return false;
-                }
-                else if (str_eq(ak, str_lit("in"))) {
-                    if (!io_r_light_amb(ctx, in, &out->ambient.in)) return false;
-                }
-                else if (!io_r_skip_unknown(ctx, in, ak)) {
-                    return false;
-                }
-            }
-            if (!reader_ok(in) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("sun"))) {
-            if (!io_r_light_sun(ctx, in, out)) return false;
-        }
-        else if (str_eq(key, str_lit("shadows"))) {
-            if (!io_r_light_shadows(ctx, in, out)) return false;
-        }
-        else if (str_eq(key, str_lit("ao"))) {
-            if (!io_r_light_ao(ctx, in, out)) return false;
-        }
-        else if (str_eq(key, str_lit("grade"))) {
-            if (!io_r_light_grade(ctx, in, out)) return false;
-        }
-        else if (!io_r_skip_unknown(ctx, in, key)) {
-            return false;
-        }
-    }
-    return reader_ok(in) && reader_close(in) && map_light_env_valid(out);
+    return map_light_env_read(in, ctx->strict, out) && map_light_env_valid(out);
 }

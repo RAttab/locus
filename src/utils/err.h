@@ -10,14 +10,16 @@
 // info
 // -----------------------------------------------------------------------------
 
-#define info(msg)                               \
-    do {                                        \
-        fprintf(stdout, "<inf> " msg "\n");     \
+#define info(msg)                                       \
+    do {                                                \
+        if (locus_verbose())                            \
+            fprintf(stdout, "<inf> " msg "\n");         \
     } while(false)
 
 #define infof(fmt, ...)                                         \
     do {                                                        \
-        fprintf(stdout, "<inf> " fmt "\n", __VA_ARGS__);        \
+        if (locus_verbose())                                    \
+            fprintf(stdout, "<inf> " fmt "\n", __VA_ARGS__);    \
     } while(false)
 
 

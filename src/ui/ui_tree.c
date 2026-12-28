@@ -220,6 +220,7 @@ struct ui_tree ui_tree_new(struct ui_tree_opts opts)
     tree.w = make_ui_widget(dim_nil());
     tree.w.tabbable = true;
     tree.w.nav_keys = true;
+    tree.w.page_keys = true;
     tree.w.ops = &ui_tree_ops;
     tree.w.id = opts.id;
     tree.w.tooltip = opts.tooltip ? ui_str_c(opts.tooltip) : ui_str_nil();
@@ -557,10 +558,12 @@ static void ui_tree_drag_target(struct ui_tree *tree, struct rect vp, struct pos
     if (tree->scroll.y.content > vp.h && tree->row_h > 0) {
         unit edge = locus_max((unit) 1, tree->row_h / 2);
         unit step = locus_max((unit) 1, tree->row_h / 4);
+        unit prev = tree->scroll.y.off;
         if (mp.y < vp.y + edge)
-            ui_scroll_to(&tree->scroll, tree->scroll.x.off, tree->scroll.y.off - step);
+            ui_scroll_to(&tree->scroll, tree->scroll.x.off, prev - step);
         else if (mp.y > vp.y + vp.h - edge)
-            ui_scroll_to(&tree->scroll, tree->scroll.x.off, tree->scroll.y.off + step);
+            ui_scroll_to(&tree->scroll, tree->scroll.x.off, prev + step);
+        if (tree->scroll.y.off != prev) engine_redraw();
     }
 
     size_t vis_n = ui_tree_visible_count(tree);
@@ -762,11 +765,30 @@ static uint64_t ui_tree_key_horiz(
 static bool ui_tree_handle_key(
         struct ui_tree *tree,
         const struct ev_key *ev,
+        size_t page_rows,
         ui_tree_node *cur_ix,
         size_t *cur_row,
         size_t *vis_n,
         uint64_t *sel_out)
 {
+    if (ev->c == ev_key_return) {
+        if (ev->state != ev_state_down ||
+            (ev->mods & ui_shortcut_mod_mask) ||
+            *cur_ix == ui_tree_node_nil)
+            return false;
+        struct ui_tree_node *n = &tree->nodes.v[*cur_ix];
+        if (!n->leaf) {
+            ui_tree_set_open(tree, n, !n->open);
+            ui_widget_dirty(tree);
+        }
+        tree->activated = true;
+        *sel_out = n->user;
+        return true;
+    }
+
+    if (!ev_mods_allows(ev->mods & ui_shortcut_mod_mask, ev_mods_shift))
+        return false;
+
     uint64_t sel = 0;
     switch (ev->c)
     {
@@ -780,21 +802,24 @@ static bool ui_tree_handle_key(
         sel = ui_tree_move_row(tree, next, cur_ix, cur_row);
         break;
     }
+    case ev_key_page_up: {
+        size_t next = (*cur_row == SIZE_MAX)
+            ? (*vis_n - 1)
+            : (*cur_row > page_rows ? *cur_row - page_rows : 0);
+        sel = ui_tree_move_row(tree, next, cur_ix, cur_row);
+        break;
+    }
+    case ev_key_page_down: {
+        size_t next = (*cur_row == SIZE_MAX)
+            ? 0
+            : ((*vis_n - 1 - *cur_row <= page_rows) ? (*vis_n - 1) : (*cur_row + page_rows));
+        sel = ui_tree_move_row(tree, next, cur_ix, cur_row);
+        break;
+    }
     case ev_key_home:  { sel = ui_tree_move_row(tree, 0, cur_ix, cur_row); break; }
     case ev_key_end:   { sel = ui_tree_move_row(tree, *vis_n - 1, cur_ix, cur_row); break; }
     case ev_key_right: { sel = ui_tree_key_horiz(tree, cur_ix, cur_row, vis_n, true); break; }
     case ev_key_left:  { sel = ui_tree_key_horiz(tree, cur_ix, cur_row, vis_n, false); break; }
-    case ev_key_return: {
-        if (ev->state != ev_state_down || *cur_ix == ui_tree_node_nil) return false;
-        struct ui_tree_node *n = &tree->nodes.v[*cur_ix];
-        if (!n->leaf) {
-            ui_tree_set_open(tree, n, !n->open);
-            ui_widget_dirty(tree);
-        }
-        tree->activated = true;
-        sel = n->user;
-        break;
-    }
     default: { return false; }
     }
 
@@ -812,13 +837,17 @@ static uint64_t ui_tree_handle_keys(struct ui_tree *tree)
     size_t vis_n = ui_tree_visible_count(tree);
     if (!vis_n) return 0;
 
+    struct rect vp = ui_scroll_viewport(&tree->scroll);
+    size_t page_rows = (tree->row_h > 0)
+        ? (size_t) locus_max(vp.h / tree->row_h, (unit) 1)
+        : 1U;
     ui_tree_node cur_ix = ui_tree_user(tree, tree->selected);
     size_t cur_row = ui_tree_row_of(tree, cur_ix);
 
     ev_foreach_key(ev) {
         if (ev->state == ev_state_up) continue;
         uint64_t sel = 0;
-        if (!ui_tree_handle_key(tree, ev, &cur_ix, &cur_row, &vis_n, &sel)) continue;
+        if (!ui_tree_handle_key(tree, ev, page_rows, &cur_ix, &cur_row, &vis_n, &sel)) continue;
         ev_consume_key(ev);
         if (sel) ret = sel;
     }

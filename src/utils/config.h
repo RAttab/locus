@@ -139,6 +139,8 @@ struct config
 
 [[nodiscard]] bool config_locus_path(struct strbuf *out);
 [[nodiscard]] bool config_resolve_path(struct str *path_io, struct strbuf *resolved);
+[[nodiscard]] bool config_open_file(
+        struct config *, struct str path, struct reader **out_in, bool *out_missing);
 
 [[nodiscard]] struct reader *config_read(struct config *, const char *path);
 [[nodiscard]] struct reader *config_read_mem(

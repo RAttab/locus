@@ -209,14 +209,15 @@ void ui_button_render(struct ui_button *btn)
     assert(btn);
     if (btn->w.w <= 0 || btn->w.h <= 0) return;
 
-    bool active_checked = !btn->w.disabled && btn->toggle && btn->checked;
-    const struct ui_button_style *palette = active_checked ? &ui_st.button.active : btn->s;
+    bool checked = btn->toggle && btn->checked;
+    bool active_checked = !btn->w.disabled && checked;
+    const struct ui_button_style *palette = checked ? &ui_st.button.active : btn->s;
 
     bool hover = ui_widget_hover(btn);
     bool down = ui_capture_is(&btn->w) && hover;
 
     const struct ui_button_state *bs = nullptr;
-    if (btn->w.disabled) bs = &btn->s->disabled;
+    if (btn->w.disabled) bs = &palette->disabled;
     else if (down)       bs = &palette->pressed;
     else if (hover)      bs = &palette->hover;
     else                 bs = &palette->idle;

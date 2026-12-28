@@ -5,7 +5,7 @@
 
 #include "map.h"
 
-#include "map/types.c"
+#include "map/util.c"
 #include "map/grid.c"
 #include "map/curve.c"
 #include "map/curve_query.c"
@@ -34,6 +34,7 @@
 #include "map/preset.c"
 #include "map/preset_cfg.c"
 #include "map/light_preset.c"
+#include "map/palette.c"
 #include "map/map_resize.c"
 #include "map/bundle.c"
 #include "map/bundle_stamp.c"

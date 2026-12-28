@@ -212,7 +212,8 @@ static void editor_render_area_wall(
         }
         if (ok) {
             struct assets_tex tex = editor_ent_tex(&eff->wall.asset);
-            struct assets_tex cap_tex = editor_ent_tex(&eff->wall.end_cap.asset);
+            struct assets_tex cap_tex = eff->wall.end_cap.enabled
+                ? editor_ent_tex(&eff->wall.end_cap.asset) : (struct assets_tex) {0};
             struct map_wall tmp_w = map_area_op_wall_view(eff, nullptr);
             bool missing = (tex.tex == 0) && editor_asset_is_missing(&eff->wall.asset);
             editor_render_mesh(
@@ -304,6 +305,7 @@ struct editor_scatter_pal_tex
     struct assets_tex tex;
     struct render_tex_recolor recolor;
     struct { double w, h; } world;
+    bool loaded;
     bool missing;
 };
 
@@ -355,16 +357,13 @@ static void editor_render_scatter_items(
     locus_cleanup(arr_cleanup) arr(struct editor_scatter_pal_tex) ptex = {0};
     arr_resize(&ptex, op->scatter.palette.len);
     for (size_t i = 0; i < op->scatter.palette.len; ++i) {
-        const struct map_asset_ref *aref = &op->scatter.palette.v[i].asset;
-        struct assets_tex tex = editor_ent_tex(aref);
+        struct map_asset_ref aref = op->scatter.palette.v[i].asset;
+        editor_ref_fill_dims(&aref);
         ptex.v[i] = (struct editor_scatter_pal_tex) {
-            .tex = tex,
-            .recolor = editor_build_recolor(db, aref, op->scatter.custom_color),
             .world = {
-                .w = map_asset_natural_dim(aref->w ? aref->w : tex.w, 1.0),
-                .h = map_asset_natural_dim(aref->h ? aref->h : tex.h, 1.0),
+                .w = map_asset_natural_dim(aref.w, 1.0),
+                .h = map_asset_natural_dim(aref.h, 1.0),
             },
-            .missing = (tex.tex == 0) && editor_asset_is_missing(aref),
         };
     }
 
@@ -374,9 +373,9 @@ static void editor_render_scatter_items(
     for (size_t i = 0; i < items->len; ++i) {
         const struct map_area_scatter_item *it = &items->v[i];
         if (it->asset_ix >= ptex.len) continue;
-        struct editor_scatter_pal_tex pt = ptex.v[it->asset_ix];
-        double ww = pt.world.w * it->scale;
-        double hh = pt.world.h * it->scale;
+        struct editor_scatter_pal_tex *pt = &ptex.v[it->asset_ix];
+        double ww = pt->world.w * it->scale;
+        double hh = pt->world.h * it->scale;
         if (!bbox_empty(rc->vis.world)) {
             double r = 0.5 * hypot(ww, hh);
             struct bbox ib = make_bbox(
@@ -384,14 +383,30 @@ static void editor_render_scatter_items(
             if (!bbox_intersects(ib, rc->vis.world)) continue;
         }
 
+        if (!pt->loaded) {
+            const struct map_asset_ref *aref = &op->scatter.palette.v[it->asset_ix].asset;
+            pt->tex = editor_ent_tex(aref);
+            pt->recolor = editor_build_recolor(db, aref, op->scatter.custom_color);
+            pt->missing = (pt->tex.tex == 0) && editor_asset_is_missing(aref);
+            if (!aref->w && pt->tex.w) {
+                pt->world.w = map_asset_natural_dim(pt->tex.w, 1.0);
+                ww = pt->world.w * it->scale;
+            }
+            if (!aref->h && pt->tex.h) {
+                pt->world.h = map_asset_natural_dim(pt->tex.h, 1.0);
+                hh = pt->world.h * it->scale;
+            }
+            pt->loaded = true;
+        }
+
         struct rect dst = editor_ctx_quad_rect(rc, it->pos, ww, hh);
         if (!rc->skip_base) {
-            struct rgba col = (pt.tex.tex == 0 && rgba_eq(op->scatter.tint, rgba_white()))
+            struct rgba col = (pt->tex.tex == 0 && rgba_eq(op->scatter.tint, rgba_white()))
                 ? editor_st.untex.scatter : op->scatter.tint;
-            editor_draw_scatter_item(rc, rc->layers.base, pt, dst, it, col, false);
+            editor_draw_scatter_item(rc, rc->layers.base, *pt, dst, it, col, false);
         }
         if (hcol.a > 0)
-            editor_draw_scatter_item(rc, rc->layers.hi, pt, dst, it, hcol, pt.tex.tex != 0);
+            editor_draw_scatter_item(rc, rc->layers.hi, *pt, dst, it, hcol, pt->tex.tex != 0);
     }
 }
 
@@ -473,9 +488,9 @@ void editor_render_area_op_direct(
         editor_render_mesh(
                 rc, &mesh, tex, op->wall.tint, editor_st.untex.wall,
                 missing, true, false);
-        editor_render_wall_caps(
-                rc, &tmp_w, &op->wall.end_cap.asset,
-                editor_ent_tex(&op->wall.end_cap.asset), &caps, false);
+        struct assets_tex cap_tex = op->wall.end_cap.enabled
+            ? editor_ent_tex(&op->wall.end_cap.asset) : (struct assets_tex) {0};
+        editor_render_wall_caps(rc, &tmp_w, &op->wall.end_cap.asset, cap_tex, &caps, false);
         break;
     }
     case map_area_op_path: {

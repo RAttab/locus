@@ -109,20 +109,9 @@ static void io_locus_assert_map_eq(const struct map *a, const struct map *b)
 {
     expect(str_eq(strbuf_str(&a->name), strbuf_str(&b->name)));
     expect(map_grid_eq(&a->grid, &b->grid));
+    expect(map_palette_eq(&a->palette, &b->palette));
     expect_eq(a->active_level, b->active_level);
     expect_eq(a->next_id_seq, b->next_id_seq);
-    require(expect_eq(a->default_layers.len, b->default_layers.len));
-    for (size_t i = 0; i < a->default_layers.len; ++i) {
-        const struct map_layer_def *da = &a->default_layers.v[i];
-        const struct map_layer_def *db = &b->default_layers.v[i];
-        expect(str_eq(strbuf_str(&da->name), strbuf_str(&db->name)));
-        expect_eq(da->slot, db->slot);
-        expect_eq(da->visible, db->visible);
-        expect_eq(da->locked, db->locked);
-        expect_eq(da->printable, db->printable);
-        if (isinf(da->shadow_h)) expect(isinf(db->shadow_h));
-        else expect_eq(da->shadow_h, db->shadow_h);
-    }
 
     require(expect_eq(a->levels.len, b->levels.len));
     for (size_t i = 0; i < a->levels.len; ++i)
@@ -156,7 +145,6 @@ static void io_locus_build_rich_map(struct map **out_map)
     grid.kind = map_grid_hex_pointy;
     grid.line = map_grid_line_dashed;
     grid.unit = map_unit_m;
-    grid.snap.div = map_snap_quarter;
     grid.snap.hex = map_hex_snap_center | map_hex_snap_vertex;
     grid.visible = false;
     grid.w = 32;
@@ -205,13 +193,13 @@ static void io_locus_build_rich_map(struct map **out_map)
     pa.style.scale = 0.1 + 0.2;
     pa.style.miter_limit = 5.5;
     pa.style.flip = true;
-    pa.style.join = path_join_bevel;
+    pa.style.join = path_join_miter;
     pa.style.tint = make_rgba(10, 20, 30, 200);
     pa.style.ends.start = (struct path_end_opts) {
         .style = path_end_fade, .mode = path_taper_len, .len = 0.75,
     };
     pa.style.ends.end = (struct path_end_opts) {
-        .style = path_end_triangle, .mode = path_taper_last_seg, .len = 1.0,
+        .style = path_end_triangle, .mode = path_taper_last_seg, .len = 0.0,
     };
     map_id paid = map_add_path(m, lyr_low, &pa);
 
@@ -361,8 +349,12 @@ static void io_locus_build_rich_map(struct map **out_map)
     require(expect_ne(lvl2, map_id_nil));
     expect(map_set_active_level(m, lvl2));
 
-    // Also test a custom default_layers entry on the map.
-    strbuf_set_cstr(&m->default_layers.v[0].name, "Custom Subfloor");
+    // Customize map color palette for round-trip persistence.
+    strbuf_set_cstr(&m->palette.name, "Crimson Swatches");
+    arr_clear(&m->palette.colors);
+    arr_push(&m->palette.colors, make_rgba(0xC0, 0x30, 0x20, 0xFF));
+    arr_push(&m->palette.colors, make_rgba(0x40, 0x80, 0xB0, 0xC0));
+
     require(map_validate(m));
     *out_map = m;
 }
@@ -475,6 +467,7 @@ static void t_locus_roundtrip_and_grid_kinds(void)
     }, &text, &rep));
     expect_eq(io_report_warn_count(&rep), 0U);
     expect(strbuf_empty(&rep.err));
+    expect(!str_contains(strbuf_str(&text), str_lit("(default-layers")));
 
     // Probe checks header & stops BEFORE (levels ...).
     locus_cleanup(io_locus_meta_free) struct io_locus_meta meta = {0};
@@ -530,23 +523,109 @@ static void t_locus_roundtrip_and_grid_kinds(void)
     require_not_null(disk_out.map);
     io_locus_assert_map_eq(disk_out.map, src);
 
-    // Verify all 3 grid kinds (square, hex_pointy, hex_flat) round-trip cleanly.
+    // Verify all 3 grid kinds (square, hex_pointy, hex_flat) round-trip cleanly
+    // and inactive/empty boilerplate is omitted from saved output.
     static const enum map_grid_kind kinds[3] = {
         map_grid_square, map_grid_hex_pointy, map_grid_hex_flat,
     };
     for (size_t k = 0; k < 3; ++k) {
         struct map_grid g = map_grid_default();
         g.kind = kinds[k];
+        if (g.kind == map_grid_square) g.snap.div = map_snap_quarter;
         locus_cleanup(io_locus_test_cleanup_map) struct map *gm = map_alloc((struct map_opts) {
             .name = str_lit("GridKind"),
             .grid = g,
         });
+        struct map_level *gl = map_active_level(gm);
+        map_id glyr = gl->layers.v[0].id;
+        struct map_light_env genv = gl->lighting;
+        genv.ambient.out.enabled = false;
+        genv.sun.enabled = false;
+        genv.ao.enabled = false;
+        genv.grade.bands = 0;
+        expect(map_level_set_lighting(gm, gl->id, &genv));
+
+        locus_cleanup(map_path_free) struct map_path rp = map_path_default();
+        map_curve_push(&rp.curve, make_pt(1.0, 1.0));
+        map_curve_push(&rp.curve, make_pt(4.0, 1.0));
+        expect_ne(map_add_path(gm, glyr, &rp), map_id_nil);
+
+        locus_cleanup(map_text_free) struct map_text nt = map_text_default();
+        strbuf_set_cstr(&nt.text, "Plain");
+        nt.pos = make_pt(2.0, 2.0);
+        nt.halo.enabled = false;
+        nt.box.enabled = false;
+        expect_ne(map_add_text(gm, glyr, &nt), map_id_nil);
+
+        locus_cleanup(map_light_free) struct map_light nl = map_light_default(map_light_point);
+        nl.pos = make_pt(3.0, 3.0);
+        expect_ne(map_add_light(gm, gl->id, &nl), map_id_nil);
+
+        locus_cleanup(map_portal_free) struct map_portal np = map_portal_default();
+        np.pos = make_pt(5.0, 5.0);
+        np.cut.enabled = false;
+        np.light.state = map_portal_open;
+        expect_ne(map_add_portal(gm, glyr, &np), map_id_nil);
+
         locus_cleanup(strbuf_free) struct strbuf gtxt = {0};
         expect(io_locus_save_mem(gm, (struct io_locus_save_opts) {0}, &gtxt, nullptr));
+        struct str gs = strbuf_str(&gtxt);
+        expect(!str_contains(gs, str_lit("(miter-limit")));
+        expect(!str_contains(gs, str_lit("(start ")));
+        expect(!str_contains(gs, str_lit("(end ")));
+        expect(!str_contains(gs, str_lit("(segs")));
+        expect(!str_contains(gs, str_lit("(group ")));
+        expect(!str_contains(gs, str_lit("(name \"\"")));
+        expect(!str_contains(gs, str_lit("(halo")));
+        expect(!str_contains(gs, str_lit("(box")));
+        expect(!str_contains(gs, str_lit("(cone")));
+        expect(!str_contains(gs, str_lit("(cookie")));
+        expect(!str_contains(gs, str_lit("(host")));
+        expect(!str_contains(gs, str_lit("(cut")));
+        expect(!str_contains(gs, str_lit("(sun")));
+        expect(!str_contains(gs, str_lit("(ao")));
+        expect(!str_contains(gs, str_lit("(band-soft")));
+        expect(!str_contains(gs, str_lit("(walls")));
+        expect(!str_contains(gs, str_lit("(objects")));
+        if (g.kind == map_grid_square) expect(!str_contains(gs, str_lit("(hex ")));
+        else expect(!str_contains(gs, str_lit("(div ")));
+
         locus_cleanup(io_locus_load_out_free) struct io_locus_load_out gout = {0};
-        expect(io_locus_load_mem(str_lit("<gk>"), strbuf_str(&gtxt), &gout, nullptr));
-        expect(map_grid_eq(&gout.map->grid, &gm->grid));
+        expect(io_locus_load_mem(str_lit("<gk>"), gs, &gout, nullptr));
+        io_locus_assert_map_eq(gout.map, gm);
     }
+
+    // Legacy verbose forms with explicit disabled/unused fields still load with zero warnings.
+    static const char legacy_verbose[] =
+        "(locus-map (version 1) (name \"LegacyVerbose\") (next-id-seq 20) (active-level 1)\n"
+        "  (grid (kind square) (snap (div 1) (hex 7)) (w 10) (h 10))\n"
+        "  (levels (level (id 1) (name \"L\") (active-layer 2)\n"
+        "    (lighting (ambient (out (enabled false) (color #FFFFFFFF) (intensity 0.5)) (in (enabled true) (color #202020FF) (intensity 0.3)))"
+        "      (sun (enabled false) (color #FFFFFFFF) (intensity 1.0) (indoor 0.5) (azimuth 0.5) (elevation 0.8) (softness 0.1))"
+        "      (ao (enabled false) (radius 0.5) (strength 0.3)))\n"
+        "    (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (visible true) (locked false) (printable true)\n"
+        "      (items (path 3) (portal 4) (text 5))))\n"
+        "    (paths (path (id 3) (layer 2) (group 0) (name \"\")\n"
+        "      (curve (closed false) (catmull false) (pts (pt 1 1 0 false) (pt 4 1 0 false)) (segs (seg line) (seg line)))\n"
+        "      (style (asset $\"\" 0 0) (scale 1) (miter-limit 4) (flip false) (join round) (tint #FFFFFFFF) (start none len 0) (end triangle last-seg 1.0))))\n"
+        "    (portals (portal (id 4) (layer 2) (group 0) (host none) (name \"\") (asset $\"\" 0 0) (ring 0) (seg 0 0) (offset 0) (pos 3 3) (angle 0) (scale 1) (flipped false) (cut false 1.0) (light open #FFFFFFFF 0.35)))\n"
+        "    (texts (text (id 5) (layer 2) (group 0) (body \"Hi\") (family \"IBM Plex Sans\") (style \"Regular\") (size 0.5) (align left) (pos 2 2) (angle 0) (color #FFFFFFFF)\n"
+        "      (halo (enabled false) (color #000000FF) (width 0.1)) (box (enabled false) (fill #000000FF) (border #000000FF) (border-w 0.05) (padding 0.2) (radius 0.1)))))))";
+    locus_cleanup(io_locus_load_out_free) struct io_locus_load_out lv_out = {0};
+    expect(io_locus_load_mem(str_lit("<lv>"), make_str_cstr(legacy_verbose), &lv_out, &rep));
+    require_not_null(lv_out.map);
+    expect_eq(io_report_warn_count(&rep), 0U);
+    const struct map_level *lvl_lv = &lv_out.map->levels.v[0];
+    expect(!lvl_lv->lighting.ambient.out.enabled);
+    expect(lvl_lv->lighting.ambient.in.enabled);
+    expect(!lvl_lv->lighting.sun.enabled);
+    expect(!lvl_lv->lighting.ao.enabled);
+    expect(!lvl_lv->portals.v[0].cut.enabled);
+    expect_eq(lvl_lv->portals.v[0].light.state, map_portal_open);
+    expect(!lvl_lv->texts.v[0].halo.enabled);
+    expect(!lvl_lv->texts.v[0].box.enabled);
+    expect_eq(lvl_lv->paths.v[0].style.ends.end.mode, path_taper_last_seg);
+    expect_eq(lvl_lv->paths.v[0].style.ends.end.len, 1.0);
 }
 
 static void t_locus_portable_embeds_and_fallback(void)
@@ -637,6 +716,16 @@ static void t_locus_version_unknown_and_rejections(void)
     expect_eq(rep.skipped_forms, 2U);
     expect_eq(io_report_warn_count(&rep), 2U);
 
+    // Legacy (default-layers ...) form is silently ignored with zero warnings.
+    locus_cleanup(strbuf_free) struct strbuf legacy = {0};
+    strbuf_set(&legacy, str_head(strbuf_str(&base), levels_pos));
+    strbuf_append_cstr(&legacy, "(default-layers (layer (name \"Legacy\") (shadow-h 0) (slot 1))) ");
+    strbuf_append(&legacy, str_drop_head(strbuf_str(&base), levels_pos));
+    expect(io_locus_load_mem(str_lit("<legacy>"), strbuf_str(&legacy), &out, &rep));
+    require_not_null(out.map);
+    expect_eq(rep.skipped_forms, 0U);
+    expect_eq(io_report_warn_count(&rep), 0U);
+
     // Rejections: version > 1, version 0, malformed forms, missing header fields.
     locus_cleanup(strbuf_free) struct strbuf v2_map = strbuf_clone(&base);
     size_t ver_pos = str_find(strbuf_str(&v2_map), str_lit("(version 1)"));
@@ -655,12 +744,18 @@ static void t_locus_version_unknown_and_rejections(void)
         str_lit("(locus-map (version 1) (name \"x\") (grid (w 10) (h 10)) (levels (level (id 1) (name \"L\") (active-layer 2) (layers (layer (id 2) (name \"F\") (shadow-h -1.0) (slot 1) (visible true) (locked false) (printable true) (items))))))"),
         str_lit("(locus-map (version 1) (name \"x\") (grid (w 10) (h 10)) (levels (level (id 1) (name \"L\") (active-layer 2) (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (visible true) (locked false) (printable true) (items (object 99)))))))"),
         str_lit("(locus-map (version 1) (name \"x\") (grid (w 10) (h 10)) (levels (level (id 1) (name \"L\") (active-layer 2) (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (visible true) (locked false) (printable true) (items)))))) (trailing)"),
-        // Duplicate non-zero slot in (default-layers ...)
-        str_lit("(locus-map (version 1) (name \"x\") (grid (w 10) (h 10)) (default-layers (layer (name \"A\") (shadow-h 0) (slot 2)) (layer (name \"B\") (shadow-h 1) (slot 2))) (levels (level (id 1) (name \"L\") (active-layer 2) (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (visible true) (locked false) (printable true) (items))))))"),
         // Cyclic self-referencing group with duplicate members
         str_lit("(locus-map (version 1) (name \"x\") (grid (w 10) (h 10)) (levels (level (id 1) (name \"L\") (active-layer 2) (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (visible true) (locked false) (printable true) (items))) (groups (group (id 10) (name \"G\") (members (group 10) (group 10) (group 10) (group 10)))))))"),
         // Zero-byte embedded asset
         str_lit("(locus-map (version 1) (name \"x\") (grid (w 10) (h 10)) (levels (level (id 1) (name \"L\") (active-layer 2) (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (visible true) (locked false) (printable true) (items)))) (embedded-assets (asset (uri $\"pack://empty.png\") (kind object) (flags 0) (w 16) (h 16) (data %\"\"))))"),
+        // Duplicate top-level (levels ...)
+        str_lit("(locus-map (version 1) (name \"x\") (grid (w 10) (h 10)) (levels (level (id 1) (name \"L\") (active-layer 2) (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (visible true) (locked false) (printable true) (items))))) (levels))"),
+        // Duplicate top-level (embedded-assets ...)
+        str_lit("(locus-map (version 1) (name \"x\") (grid (w 10) (h 10)) (levels (level (id 1) (name \"L\") (active-layer 2) (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (visible true) (locked false) (printable true) (items))))) (embedded-assets) (embedded-assets))"),
+        // Duplicate (layers ...) inside level
+        str_lit("(locus-map (version 1) (name \"x\") (grid (w 10) (h 10)) (levels (level (id 1) (name \"L\") (active-layer 2) (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (visible true) (locked false) (printable true) (items))) (layers))))"),
+        // Duplicate (paths ...) inside level
+        str_lit("(locus-map (version 1) (name \"x\") (grid (w 10) (h 10)) (levels (level (id 1) (name \"L\") (active-layer 2) (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (visible true) (locked false) (printable true) (items))) (paths) (paths))))"),
     };
     for (size_t i = 0; i < array_len(bad_maps); ++i) {
         expect(!io_locus_load_mem(str_lit("<bad>"), bad_maps[i], &out, &rep));
@@ -689,6 +784,105 @@ static void t_locus_version_unknown_and_rejections(void)
     expect_str_eq(strbuf_cstr(&out.map->levels.v[0].walls.v[0].style.asset.uri), "pack://second/w.png");
     expect_str_eq(strbuf_cstr(&out.map->levels.v[0].walls.v[0].style.end_cap.asset.uri), "pack://second/cap.png");
     io_locus_load_out_free(&out);
+
+    // Duplicate (curve ...) inside (path ...) resets instead of concatenating points/closed flag.
+    static const char dup_curve_map[] =
+        "(locus-map (version 1) (name \"DupCurve\") (next-id-seq 10) (active-level 1)\n"
+        "  (grid (w 10) (h 10))\n"
+        "  (levels (level (id 1) (name \"L\") (active-layer 2)\n"
+        "    (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (visible true) (locked false) (printable true)\n"
+        "      (items (path 3))))\n"
+        "    (paths (path (id 3) (layer 2) (group 0)\n"
+        "      (curve (closed true) (catmull true) (pts (pt 0 0 0 false) (pt 5 0 0 false) (pt 5 5 0 false)) (segs (seg line) (seg line) (seg line)))\n"
+        "      (curve (closed false) (catmull false) (pts (pt 1 2 0 false) (pt 4 2 0 false)) (segs (seg line) (seg line))))))))";
+    expect(io_locus_load_mem(str_lit("<dupcurve>"), make_str_cstr(dup_curve_map), &out, &rep));
+    require_not_null(out.map);
+    require(expect_eq(out.map->levels.v[0].paths.len, 1U));
+    const struct map_curve *dc = &out.map->levels.v[0].paths.v[0].curve;
+    expect(!dc->closed);
+    expect(!dc->catmull_rom);
+    require(expect_eq(dc->pts.len, 2U));
+    expect_near(dc->pts.v[0].pos.x, 1.0, 1e-9);
+    expect_near(dc->pts.v[0].pos.y, 2.0, 1e-9);
+    expect_near(dc->pts.v[1].pos.x, 4.0, 1e-9);
+    expect_near(dc->pts.v[1].pos.y, 2.0, 1e-9);
+    io_locus_load_out_free(&out);
+
+    // Duplicate collections/sub-forms reset instead of concatenating or keeping stale fields.
+    static const char dup_reset_map[] =
+        "(locus-map (version 1) (name \"DupReset\") (next-id-seq 20) (active-level 1)\n"
+        "  (grid (w 10) (h 10))\n"
+        "  (levels (level (id 1) (name \"L\") (active-layer 2)\n"
+        "    (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (visible true) (locked false) (printable true)\n"
+        "      (items (path 3) (wall 4))\n"
+        "      (items (path 3) (wall 4) (portal 5) (text 6) (area-op 8 0))))\n"
+        "    (paths (path (id 3) (layer 2) (group 7)\n"
+        "      (curve (closed false) (catmull false) (pts (pt 1 1 0 false) (pt 4 1 0 false)) (segs (seg line) (seg line)))))\n"
+        "    (walls (wall (id 4) (layer 2) (group 0)\n"
+        "      (curve (closed false) (catmull false) (pts (pt 1 2 0 false) (pt 4 2 0 false)) (segs (seg line) (seg line)))\n"
+        "      (style (asset $\"pack://w.png\" 64 64)\n"
+        "        (end-cap (asset $\"pack://first/cap.png\" 32 32) (enabled true))\n"
+        "        (end-cap (enabled false)))))\n"
+        "    (portals (portal (id 5) (layer 2) (group 0) (host none) (pos 3 3)\n"
+        "      (light window #112233FF 0.9)\n"
+        "      (light open)))\n"
+        "    (texts (text (id 6) (layer 2) (group 0) (body \"Hi\") (pos 2 2)\n"
+        "      (halo (color #FF0000FF) (width 0.5)) (halo (enabled false))\n"
+        "      (box (fill #FF0000FF) (border #00FF00FF) (border-w 0.2) (padding 0.8) (radius 0.4)) (box (enabled false))))\n"
+        "    (groups (group (id 7) (name \"G\")\n"
+        "      (members (path 3) (wall 4))\n"
+        "      (members (path 3))))\n"
+        "    (areas (area (id 8) (name \"A\") (next-ring-id 2) (roofed false) (origin 0 0)\n"
+        "      (rings (ring (id 1) (curve (closed true) (catmull false) (pts (pt 0 0 0 false) (pt 4 0 0 false) (pt 0 4 0 false)) (segs (seg line) (seg line) (seg line)))))\n"
+        "      (ops (op (id 9) (kind floor) (layer 2) (target all)\n"
+        "        (border (asset $\"pack://first/b.png\" 32 32) (enabled true) (flip true) (scale 2.5))\n"
+        "        (border (enabled false))))))))\n"
+        "  (embedded-assets (asset (uri $\"pack://w.png\") (kind wall) (flags 0) (w 64) (h 64)\n"
+        "    (links (wall_end $\"pack://first/cap.png\"))\n"
+        "    (links (wall_end $\"pack://second/cap.png\"))\n"
+        "    (data %\"AQID\"))))";
+    expect(io_locus_load_mem(str_lit("<dupreset>"), make_str_cstr(dup_reset_map), &out, &rep));
+    require_not_null(out.map);
+    const struct map_level *rl = &out.map->levels.v[0];
+    expect_eq(rl->layers.v[0].items.len, 5U);
+    expect(!rl->walls.v[0].style.end_cap.enabled);
+    expect(strbuf_empty(&rl->walls.v[0].style.end_cap.asset.uri));
+    expect_eq(rl->portals.v[0].light.state, map_portal_open);
+    expect(rgba_eq(rl->portals.v[0].light.tint, rgba_white()));
+    expect_near(rl->portals.v[0].light.opacity, 0.35, 1e-9);
+    expect(!rl->texts.v[0].halo.enabled);
+    expect(rgba_eq(rl->texts.v[0].halo.color, make_rgba(16, 16, 18, 230)));
+    expect_near(rl->texts.v[0].halo.width, 0.12, 1e-9);
+    expect(!rl->texts.v[0].box.enabled);
+    expect(rgba_eq(rl->texts.v[0].box.fill, make_rgba(22, 23, 26, 210)));
+    expect(rgba_eq(rl->texts.v[0].box.border, make_rgba(180, 174, 162, 180)));
+    expect_near(rl->texts.v[0].box.border_w, 0.05, 1e-9);
+    expect_near(rl->texts.v[0].box.padding, 0.25, 1e-9);
+    expect_near(rl->texts.v[0].box.radius, 0.12, 1e-9);
+    require(expect_eq(rl->groups.v[0].members.len, 1U));
+    expect_eq(rl->groups.v[0].members.v[0], make_map_id(map_kind_path, 3));
+    expect(!rl->areas.v[0].ops.v[0].floor.border.enabled);
+    expect(!rl->areas.v[0].ops.v[0].floor.border.flip);
+    expect_near(rl->areas.v[0].ops.v[0].floor.border.scale, 1.0, 1e-9);
+    expect(strbuf_empty(&rl->areas.v[0].ops.v[0].floor.border.asset.uri));
+    require(expect_eq(out.embeds.len, 1U));
+    require(expect_eq(out.embeds.v[0].links.len, 1U));
+    expect_str_eq(strbuf_cstr(&out.embeds.v[0].links.v[0].target_uri), "pack://second/cap.png");
+    io_locus_load_out_free(&out);
+
+    // Probe succeeds when (levels ...) appears before (version 1) and (grid ...).
+    static const char reordered_probe[] =
+        "(locus-map (name \"Reordered\")\n"
+        "  (levels (level (id 1) (name \"L\") (active-layer 2)\n"
+        "    (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (visible true) (locked false) (printable true) (items)))))\n"
+        "  (version 1) (level-count 1) (grid (w 12) (h 8)))";
+    locus_cleanup(io_locus_meta_free) struct io_locus_meta rmeta = {0};
+    expect(io_locus_probe_mem(str_lit("<reordered>"), make_str_cstr(reordered_probe), &rmeta, nullptr));
+    expect_eq(rmeta.version, io_locus_version);
+    expect_eq(rmeta.level_count, 1U);
+    expect_str_eq(strbuf_cstr(&rmeta.name), "Reordered");
+    expect_eq(rmeta.grid.w, 12U);
+    expect_eq(rmeta.grid.h, 8U);
 
     // Asset URIs or resolver-returned ea->uri / lk->target_uri with control chars (< 0x20) fail cleanly.
     locus_cleanup(io_locus_test_cleanup_map) struct map *bad_uri_map =
@@ -728,6 +922,110 @@ static void t_locus_version_unknown_and_rejections(void)
         .portable = true, .res = &res_bad_link,
     }, &bad_out, &rep));
     expect(!strbuf_empty(&rep.err));
+}
+
+
+static void t_locus_export_prefs(void)
+{
+    locus_cleanup(io_locus_test_cleanup_map) struct map *m =
+        map_alloc((struct map_opts) { .name = str_lit("ExportPrefs") });
+    require_not_null(m);
+
+    locus_cleanup(strbuf_free) struct strbuf text = {0};
+    locus_cleanup(io_locus_load_out_free) struct io_locus_load_out loaded = {0};
+    locus_cleanup(io_report_free) struct io_report rep = {0};
+
+    // 1. Omitted when export_cfg.opts is nullptr.
+    expect(io_locus_save_mem(m, (struct io_locus_save_opts) {0}, &text, &rep));
+    expect_null(strstr(strbuf_cstr(&text), "(export"));
+    expect(io_locus_load_mem(str_lit("no_exp.locus"), strbuf_str(&text), &loaded, &rep));
+    expect(!loaded.export_cfg.has_opts);
+
+    // 2. Compact PNG omits quality, lossless, tile, and size-cap-bytes.
+    struct io_print_opts png_opts = io_print_opts_default();
+    png_opts.format = image_format_png;
+    png_opts.ppi = 200;
+    png_opts.show.grid = false;
+    png_opts.show.non_print = true;
+    expect(io_locus_save_mem(m, (struct io_locus_save_opts) {
+        .export_cfg = { .opts = &png_opts },
+    }, &text, &rep));
+    expect_not_null(strstr(strbuf_cstr(&text), "(export"));
+    expect_null(strstr(strbuf_cstr(&text), "(quality"));
+    expect_null(strstr(strbuf_cstr(&text), "(lossless"));
+    expect_null(strstr(strbuf_cstr(&text), "(tile"));
+    expect_null(strstr(strbuf_cstr(&text), "(size-cap-bytes"));
+    expect(io_locus_load_mem(str_lit("png_exp.locus"), strbuf_str(&text), &loaded, &rep));
+    expect(loaded.export_cfg.has_opts);
+    expect(strbuf_empty(&loaded.export_cfg.preset));
+    expect(io_print_opts_eq(&loaded.export_cfg.opts, &png_opts));
+
+    // 3. Lossless WebP emits lossless true and omits quality.
+    struct io_print_opts webp_ll = io_print_opts_default();
+    webp_ll.format = image_format_webp;
+    webp_ll.lossless = true;
+    webp_ll.ppi = 140;
+    expect(io_locus_save_mem(m, (struct io_locus_save_opts) {
+        .export_cfg = { .opts = &webp_ll },
+    }, &text, &rep));
+    expect_not_null(strstr(strbuf_cstr(&text), "(lossless true)"));
+    expect_null(strstr(strbuf_cstr(&text), "(quality"));
+    expect(io_locus_load_mem(str_lit("webp_ll.locus"), strbuf_str(&text), &loaded, &rep));
+    expect(loaded.export_cfg.has_opts);
+    expect(io_print_opts_eq(&loaded.export_cfg.opts, &webp_ll));
+
+    // 4. Tiled JPEG with custom paper, preset name, size cap, and thumb probe.
+    struct io_print_opts tiled = io_print_opts_default();
+    tiled.format = image_format_jpeg;
+    tiled.quality = 82;
+    tiled.scope = io_print_all_levels;
+    tiled.ppi = 300;
+    tiled.cell_in = 1.25;
+    tiled.show = (typeof(tiled.show)) { .grid = true, .lighting = false, .non_print = true };
+    tiled.tile = (typeof(tiled.tile)) {
+        .enabled = true,
+        .paper = map_paper_custom,
+        .orient = io_print_landscape,
+        .custom = { .w_in = 11.0, .h_in = 17.0 },
+        .margin_in = 0.5,
+        .overlap_in = 0.25,
+        .crop_marks = false,
+    };
+    tiled.size_cap_bytes = 20ULL << 20;
+    static const uint8_t thumb_bytes[] = { 'R', 'I', 'F', 'F', 1, 2, 3, 4 };
+    expect(io_locus_save_mem(m, (struct io_locus_save_opts) {
+        .thumb_webp = thumb_bytes,
+        .thumb_len = sizeof(thumb_bytes),
+        .export_cfg = { .opts = &tiled, .preset = str_lit("Table Print") },
+    }, &text, &rep));
+    expect(io_locus_load_mem(str_lit("tiled.locus"), strbuf_str(&text), &loaded, &rep));
+    expect(loaded.export_cfg.has_opts);
+    expect_str_eq(strbuf_cstr(&loaded.export_cfg.preset), "Table Print");
+    expect(io_print_opts_eq(&loaded.export_cfg.opts, &tiled));
+
+    locus_cleanup(io_locus_meta_free) struct io_locus_meta meta = {0};
+    locus_cleanup(arr_cleanup) u8_arr probed_thumb = {0};
+    expect(io_locus_probe_mem(
+            str_lit("tiled.locus"), strbuf_str(&text), &meta, &probed_thumb));
+    expect(meta.has_thumb);
+    expect_eq(probed_thumb.len, sizeof(thumb_bytes));
+
+    // 5. Invalid export opts fail save; invalid (export ...) fails load.
+    struct io_print_opts bad = io_print_opts_default();
+    bad.quality = 150;
+    expect(!io_locus_save_mem(m, (struct io_locus_save_opts) {
+        .export_cfg = { .opts = &bad },
+    }, &text, &rep));
+    expect(!strbuf_empty(&rep.err));
+
+    static constexpr char bad_exp[] =
+        "(locus-map (version 1) (name \"X\") (next-id-seq 2) (active-level 1)"
+        " (grid (w 4) (h 4) (ppi 70) (cell-in 1.0) (cell-val 5.0) (unit ft))"
+        " (export (format bogus))"
+        " (levels (level (id 1) (name \"L\") (active-layer 2)"
+        "  (layers (layer (id 2) (name \"G\") (shadow-h 0.0))))))";
+    expect(!io_locus_load_mem(
+            str_lit("bad_exp.locus"), make_str_cstr(bad_exp), &loaded, &rep));
 }
 
 
@@ -818,5 +1116,6 @@ static const struct test_case locus_tests[] = {
     test_case(locus_roundtrip_and_grid_kinds),
     test_case(locus_portable_embeds_and_fallback),
     test_case(locus_version_unknown_and_rejections),
+    test_case(locus_export_prefs),
     test_fuzz_case(io_locus_fuzz),
 };

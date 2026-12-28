@@ -1,4 +1,4 @@
-/* sexpr_read.c
+/* read.c
    Rémi Attab (remi.attab@gmail.com), 25 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -108,11 +108,6 @@ static bool io_r_pt(struct reader *in, struct pt *out)
     return io_r_f64(in, &out->x) && io_r_f64(in, &out->y) && reader_close(in);
 }
 
-static bool io_r_rgba_tok(struct reader *in, struct rgba *out)
-{
-    return reader_rgba_compat(in, out);
-}
-
 static bool io_r_rgba(struct reader *in, struct rgba *out)
 {
     return reader_rgba_compat(in, out) && reader_close(in);
@@ -146,9 +141,7 @@ static bool io_r_join(struct reader *in, enum path_join *out)
 static bool io_r_end_opts(struct reader *in, struct path_end_opts *out)
 {
     struct str s_st = {0}, s_md = {0};
-    if (!reader_sym(in, &s_st) || !reader_sym(in, &s_md) ||
-        !io_r_f64(in, &out->len) || !reader_close(in))
-        return false;
+    if (!reader_sym(in, &s_st) || !reader_sym(in, &s_md)) return false;
 
     bool found_st = false, found_md = false;
     for (enum path_end_style st = 0; st <= path_end_triangle; ++st) {
@@ -165,7 +158,18 @@ static bool io_r_end_opts(struct reader *in, struct path_end_opts *out)
             break;
         }
     }
-    return found_st && found_md;
+    if (!found_st || !found_md) return false;
+
+    if (reader_more(in)) {
+        if (!io_r_f64(in, &out->len)) return false;
+    }
+    else if (out->mode == path_taper_last_seg) {
+        out->len = 0.0;
+    }
+    else {
+        return false;
+    }
+    return reader_close(in);
 }
 
 
@@ -223,6 +227,8 @@ static bool io_r_curve_segs(struct reader *in, struct map_curve *out)
 static bool io_r_curve(
         const struct io_sexpr_r_ctx *ctx, struct reader *in, struct map_curve *out)
 {
+    map_curve_free(out);
+    *out = (struct map_curve) {0};
     bool has_pts = false, has_segs = false;
     struct str key = {0};
     while (reader_next_form(in, &key)) {
@@ -246,7 +252,9 @@ static bool io_r_curve(
             return false;
         }
     }
-    return reader_ok(in) && reader_close(in);
+    if (!reader_ok(in) || !reader_close(in)) return false;
+    if (!has_segs && out->pts.len > 0) arr_resize(&out->segs, out->pts.len);
+    return true;
 }
 
 static bool io_r_path_style(
@@ -328,6 +336,8 @@ static bool io_r_wall_light(
 static bool io_r_wall_end_cap(
         const struct io_sexpr_r_ctx *ctx, struct reader *in, struct map_wall_style *out)
 {
+    map_asset_ref_free(&out->end_cap.asset);
+    out->end_cap = (typeof(out->end_cap)) { .enabled = true };
     struct str key = {0};
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("asset"))) {

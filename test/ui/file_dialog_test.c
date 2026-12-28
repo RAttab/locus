@@ -1120,8 +1120,6 @@ static void t_file_dialog_fuzz(void)
 // suite
 // -----------------------------------------------------------------------------
 
-static const char *const fd_test_custom_path = nullptr;
-
 static bool fd_test_custom_preview(
         void *ctx, struct str path, struct ui_file_preview *out)
 {
@@ -1296,7 +1294,6 @@ static void t_file_dialog_preview_builtin_and_custom(void)
 
     ui_file_dialog_free(fd);
     ui_test_end();
-    (void) fd_test_custom_path;
 }
 
 static void fd_gl_host_event(void *) { ui_overlay_event(); }
@@ -1355,19 +1352,42 @@ static void t_file_dialog_preview_headless_gl(void)
     engine_step();
     file_dialog_gl_check_stderr(test_loc_here());
 
-    // Select alpha.png -> allocates GL texture and renders thumbnail.
+    // Select alpha.png -> allocates GL texture and renders reddish preview thumbnail.
+    struct rect prev_r = ui_file_dialog_elem(fd, str_lit("preview"));
+    require(!rect_is_nil(prev_r));
+    struct rect prev_card = make_rect(
+            prev_r.x + ui_st.file_dialog.gap, prev_r.y,
+            prev_r.w - ui_st.file_dialog.gap, prev_r.h);
+    struct rect prev_inner = ui_rect_inset(prev_card, ui_pad_panel);
+    unit art_sz = locus_min(ui_st.file_dialog.art_max_sz,
+            locus_min(prev_inner.w, prev_inner.h));
+    uint32_t sample_x = (uint32_t) (prev_inner.x + prev_inner.w / 2);
+    uint32_t sample_y = (uint32_t) (prev_inner.y + art_sz / 2);
+
     ui_test_overlay_click(file_dialog_table_row_rect(&fd->files, 0));
     uint32_t tex1 = fd->preview.tex;
     expect_ne(tex1, 0U);
     engine_step();
     file_dialog_gl_check_stderr(test_loc_here());
+    locus_cleanup(image_free) struct image cap1 = engine_capture();
+    require(!image_is_nil(cap1));
+    require(sample_x < cap1.w && sample_y < cap1.h);
+    struct rgba c1 = *image_at(&cap1, sample_x, sample_y);
+    expect_gt(c1.r, c1.g + 80);
+    expect_gt(c1.r, c1.b + 80);
 
-    // Select beta.webp -> replaces GL texture and renders thumbnail.
+    // Select beta.webp -> replaces GL texture and renders cyan preview thumbnail.
     ui_test_overlay_click(file_dialog_table_row_rect(&fd->files, 1));
     uint32_t tex2 = fd->preview.tex;
     expect_ne(tex2, 0U);
     engine_step();
     file_dialog_gl_check_stderr(test_loc_here());
+    locus_cleanup(image_free) struct image cap2 = engine_capture();
+    require(!image_is_nil(cap2));
+    require(sample_x < cap2.w && sample_y < cap2.h);
+    struct rgba c2 = *image_at(&cap2, sample_x, sample_y);
+    expect_gt(c2.b, c2.r + 80);
+    expect_gt(c2.g, c2.r + 80);
 
     // Close -> releases GL texture.
     ui_file_dialog_close(fd);

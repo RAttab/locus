@@ -115,12 +115,14 @@ static void panels_prefs_load_exp_fields(struct panels_prefs *pr)
 {
     const struct io_export_preset_def *u = panels_prefs_selected_user_exp(pr);
     if (u) {
+        strbuf_set(&pr->exp.link_src, str_trim(strbuf_str(&u->name)));
         ui_input_set_str(&pr->ui.exp.name, strbuf_str(&u->name));
         ui_widget_enable(&pr->ui.exp.name);
         panels_print_form_set_disabled(&pr->exp.form, false);
         panels_print_form_load(&pr->exp.form, &u->opts);
     }
     else {
+        strbuf_clear(&pr->exp.link_src);
         pr->exp.sel.is_user = false;
         if (pr->exp.sel.builtin_id <= io_export_preset_nil ||
             pr->exp.sel.builtin_id >= io_export_preset_len)
@@ -143,25 +145,11 @@ static void panels_prefs_load_exp_fields(struct panels_prefs *pr)
 // export preset actions, events & validation
 // -----------------------------------------------------------------------------
 
-static void panels_prefs_make_unique_exp_name(
-        const struct panels_prefs *pr, struct str base, struct strbuf *out)
+static bool panels_prefs_exp_name_taken(
+        const struct panels_prefs *pr, struct str name)
 {
-    strbuf_set(out, str_utf8_trunc(base, map_name_max));
-    if (!io_export_preset_is_builtin_name(strbuf_str(out)) &&
-        !io_export_preset_cfg_find_user_c(&pr->draft.export_presets, strbuf_str(out)))
-    {
-        return;
-    }
-
-    for (unsigned n = 2; n < 1000; ++n) {
-        struct str prefix = str_utf8_trunc(base, map_name_max - 6U);
-        strbuf_setf(out, "%.*s %u", str_fmt(prefix), n);
-        if (!io_export_preset_is_builtin_name(strbuf_str(out)) &&
-            !io_export_preset_cfg_find_user_c(&pr->draft.export_presets, strbuf_str(out)))
-        {
-            return;
-        }
-    }
+    return io_export_preset_is_builtin_name(name)
+        || io_export_preset_cfg_find_user_c(&pr->draft.export_presets, name) != nullptr;
 }
 
 static void panels_prefs_add_exp_preset(
@@ -179,12 +167,14 @@ static void panels_prefs_add_exp_preset(
         locus_cleanup(strbuf_free) struct strbuf base = {0};
         struct str prefix = str_utf8_trunc(strbuf_str(&copy.name), map_name_max - 8U);
         strbuf_setf(&base, "%.*s Copy", str_fmt(prefix));
-        panels_prefs_make_unique_exp_name(pr, strbuf_str(&base), &name);
+        panels_prefs_make_unique_name(
+                pr, strbuf_str(&base), panels_prefs_exp_name_taken, &name);
     }
     else {
         panels_prefs_sync_exp_default_name(pr);
         copy = io_export_preset_cfg_resolve_default(&pr->draft.export_presets);
-        panels_prefs_make_unique_exp_name(pr, str_lit("Custom Export"), &name);
+        panels_prefs_make_unique_name(
+                pr, str_lit("Custom Export"), panels_prefs_exp_name_taken, &name);
     }
 
     strbuf_set(&copy.name, strbuf_str(&name));
@@ -201,13 +191,31 @@ static void panels_prefs_add_exp_preset(
     ui_input_select_all(&pr->ui.exp.name);
 }
 
+static void panels_prefs_retarget_exp_links(
+        struct panels_prefs *pr, struct str old_name, struct str new_name)
+{
+    struct str old_t = str_trim(old_name);
+    if (!old_t.len) return;
+    struct str new_t = str_trim(new_name);
+    for (size_t i = 0; i < pr->draft.presets.user.len; ++i) {
+        struct strbuf *ep = &pr->draft.presets.user.v[i].export_preset;
+        if (!str_eq_ci(str_trim(strbuf_str(ep)), old_t)) continue;
+        if (new_t.len) strbuf_set(ep, new_t);
+        else strbuf_clear(ep);
+    }
+}
+
 static void panels_prefs_del_exp_preset(struct panels_prefs *pr)
 {
     if (!panels_prefs_selected_user_exp(pr)) return;
 
     size_t ix = pr->exp.sel.user_ix;
+    locus_cleanup(strbuf_free) struct strbuf old_name =
+        strbuf_clone(!strbuf_empty(&pr->exp.link_src)
+                ? &pr->exp.link_src : &pr->draft.export_presets.user.v[ix].name);
     io_export_preset_def_free(&pr->draft.export_presets.user.v[ix]);
     arr_erase(&pr->draft.export_presets.user, ix);
+    panels_prefs_retarget_exp_links(pr, strbuf_str(&old_name), str_nil());
 
     if (pr->exp.def.is_user) {
         if (pr->exp.def.user_ix == ix)
@@ -250,6 +258,18 @@ static void panels_prefs_set_default_exp_preset(struct panels_prefs *pr)
     panels_prefs_rebuild_exp_list(pr, true);
 }
 
+static bool panels_prefs_exp_name_collides(
+        const struct panels_prefs *pr, struct str name, size_t skip_user_ix)
+{
+    if (io_export_preset_is_builtin_name(name)) return true;
+    for (size_t j = 0; j < pr->draft.export_presets.user.len; ++j) {
+        if (j == skip_user_ix) continue;
+        if (str_eq_ci(name, str_trim(strbuf_str(&pr->draft.export_presets.user.v[j].name))))
+            return true;
+    }
+    return false;
+}
+
 static bool panels_prefs_event_exp_fields(struct panels_prefs *pr)
 {
     struct io_export_preset_def *u = panels_prefs_selected_user_exp(pr);
@@ -261,6 +281,12 @@ static bool panels_prefs_event_exp_fields(struct panels_prefs *pr)
     struct str nstr = ui_input_str(&pr->ui.exp.name);
     if (!str_eq(strbuf_str(&u->name), nstr)) {
         strbuf_set(&u->name, str_utf8_trunc(nstr, map_name_max));
+        struct str trimmed = str_trim(strbuf_str(&u->name));
+        if (trimmed.len && !panels_prefs_exp_name_collides(pr, trimmed, pr->exp.sel.user_ix)) {
+            if (!strbuf_empty(&pr->exp.link_src))
+                panels_prefs_retarget_exp_links(pr, strbuf_str(&pr->exp.link_src), trimmed);
+            strbuf_set(&pr->exp.link_src, trimmed);
+        }
         if (panels_prefs_is_default_user_exp(pr, pr->exp.sel.user_ix))
             panels_prefs_sync_exp_default_name(pr);
         panels_prefs_rebuild_exp_list(pr, true);
@@ -402,15 +428,15 @@ static void panels_prefs_build_export_tab(
             ui_item(&ui->def);
         }
         ui_row(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_md) {
-            ui_item(&ui->list, .w = ui_px(panels_prefs_list_w), .h = ui_grow(1));
+            ui_item(&ui->list, .w = ui_px(panels_st.prefs.list_w), .h = ui_grow(1));
             ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm,
                    .scroll = &ui->scroll, .id_prefix = "exp_") {
-                ui_form(panels_prefs_lbl_w) {
+                ui_form(panels_st.prefs.lbl_w) {
                     ui_field("Preset Name", &ui->name);
                 }
                 ui_rule();
                 panels_print_form_build(
-                        &pr->exp.form, ui_panel_layout(panel), panels_prefs_lbl_w);
+                        &pr->exp.form, ui_panel_layout(panel), panels_st.prefs.lbl_w);
             }
         }
     }

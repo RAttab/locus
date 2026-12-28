@@ -5,6 +5,70 @@
 
 
 // -----------------------------------------------------------------------------
+// id & enum helpers
+// -----------------------------------------------------------------------------
+
+asset_id assets_uri_id(struct str uri)
+{
+    return (asset_id) str_hash_key(uri);
+}
+
+struct str asset_kind_str(enum asset_kind kind)
+{
+    switch (kind)
+    {
+    case asset_kind_nil:    { return str_lit("nil"); }
+    case asset_kind_object: { return str_lit("object"); }
+    case asset_kind_floor:  { return str_lit("floor"); }
+    case asset_kind_path:   { return str_lit("path"); }
+    case asset_kind_wall:   { return str_lit("wall"); }
+    case asset_kind_portal: { return str_lit("portal"); }
+    case asset_kind_light:  { return str_lit("light"); }
+    case asset_kind_prefab: { return str_lit("prefab"); }
+    default:                { return str_lit("?"); }
+    }
+}
+
+struct str asset_kind_label(enum asset_kind kind)
+{
+    switch (kind)
+    {
+    case asset_kind_nil:    { return str_lit("All"); }
+    case asset_kind_object: { return str_lit("Object"); }
+    case asset_kind_floor:  { return str_lit("Floor"); }
+    case asset_kind_path:   { return str_lit("Path"); }
+    case asset_kind_wall:   { return str_lit("Wall"); }
+    case asset_kind_portal: { return str_lit("Portal"); }
+    case asset_kind_light:  { return str_lit("Light"); }
+    case asset_kind_prefab: { return str_lit("Prefab"); }
+    default:                { return str_lit("?"); }
+    }
+}
+
+enum asset_kind asset_kind_parse(struct str s)
+{
+    if (!s.len) return asset_kind_nil;
+    for (enum asset_kind kind = 1; kind < asset_kind_len; ++kind) {
+        if (str_eq_ci(s, asset_kind_str(kind)))
+            return kind;
+    }
+    return asset_kind_nil;
+}
+
+struct str asset_link_kind_str(enum asset_link_kind kind)
+{
+    switch (kind)
+    {
+    case asset_link_nil:      { return str_lit("nil"); }
+    case asset_link_wall_end: { return str_lit("wall_end"); }
+    case asset_link_cave:     { return str_lit("cave"); }
+    case asset_link_material: { return str_lit("material"); }
+    default:                  { return str_lit("?"); }
+    }
+}
+
+
+// -----------------------------------------------------------------------------
 // internal types & helpers
 // -----------------------------------------------------------------------------
 
@@ -139,14 +203,16 @@ static void assets_db_cancel_scan(struct assets_db *db)
 static void assets_db_commit_catalog(
         struct assets_db *db, struct assets_catalog next)
 {
-    assets_catalog_free(&db->catalog);
-    db->catalog = next;
-    assets_catalog_apply_cfg(&db->catalog, &db->cfg);
+    assets_catalog_apply_cfg(&next, &db->cfg);
     for (size_t i = 0; i < db->embeds.items.len; ++i) {
         asset_id id = db->embeds.items.v[i].id;
-        if (assets_catalog_find(&db->catalog, id))
+        bool had_old = assets_catalog_find(&db->catalog, id) != nullptr;
+        bool has_new = assets_catalog_find(&next, id) != nullptr;
+        if (had_old || has_new)
             assets_cache_evict_mem(&db->cache, id);
     }
+    assets_catalog_free(&db->catalog);
+    db->catalog = next;
     assets_cache_reset_failed(&db->cache);
     db->gen++;
 }
@@ -244,6 +310,12 @@ bool assets_db_poll(struct assets_db *db)
     return swapped;
 }
 
+void assets_db_frame_end(struct assets_db *db)
+{
+    assert(db);
+    assets_cache_frame_end(&db->cache);
+}
+
 bool assets_db_pending(const struct assets_db *db)
 {
     assert(db);
@@ -254,6 +326,12 @@ uint32_t assets_db_gen(const struct assets_db *db)
 {
     assert(db);
     return db->gen;
+}
+
+uint64_t assets_db_tex_gen(const struct assets_db *db)
+{
+    assert(db);
+    return db->cache.tex_gen;
 }
 
 struct str assets_db_prefabs_dir(const struct assets_db *db)
@@ -446,7 +524,7 @@ struct assets_tex assets_db_tex_get(struct assets_db *db, asset_id id)
     if (tex.tex) return tex;
 
     struct assets_tex thumb = {0};
-    if (cache_lru_get(&db->cache.lru.thumbs, id, &thumb)) {
+    if (cache_lru_get(&db->cache.lru.thumbs, id, 0U, nullptr, &thumb)) {
         thumb.pending = tex.pending;
         return thumb;
     }

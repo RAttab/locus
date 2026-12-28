@@ -8,26 +8,16 @@
 // constants, types & state
 // -----------------------------------------------------------------------------
 
-constexpr unit panels_export_w         = 850;
-constexpr unit panels_export_h         = 580;
-constexpr unit panels_export_min_w     = 720;
-constexpr unit panels_export_min_h     = 500;
-constexpr unit panels_export_lbl_w     = 104;
-constexpr unit panels_export_preview_w = 344;
-constexpr unit panels_export_preview_min_h = 220;
-constexpr uint64_t panels_export_user_base = 1000U;
-constexpr uint64_t panels_export_custom_id = 999U;
 
 enum panels_export_tab : uint64_t
 {
     panels_export_tab_print = 1,
-    panels_export_tab_portable = 2,
-    panels_export_tab_dd = 3,
+    panels_export_tab_files = 2,
 };
 
 enum panels_export_dlg_mode : uint8_t
 {
-    panels_export_dlg_none = 0,
+    panels_export_dlg_nil = 0,
     panels_export_dlg_print,
     panels_export_dlg_portable,
     panels_export_dlg_dd,
@@ -66,6 +56,14 @@ struct panels_export
         bool ok;
     } plan;
     struct io_print_rec rec;
+    struct
+    {
+        uint64_t key;
+        double bpp_scale;
+        uint64_t tex_gen;
+        bool had_pending;
+        bool valid;
+    } probe;
 
     struct
     {
@@ -76,8 +74,9 @@ struct panels_export
 
     struct
     {
-        ui_node print, portable, dd;
-        ui_node rec, progress, missing;
+        ui_node print, files, go;
+        struct { ui_node box, apply; } rec;
+        ui_node progress, missing;
     } node;
 
     struct
@@ -136,8 +135,13 @@ struct panels_export
         struct
         {
             struct ui_label summary, missing;
-            struct ui_checkbox thumb;
+            struct ui_button go;
         } portable;
+
+        struct
+        {
+            struct ui_button go;
+        } dd;
 
         struct ui_label error;
         struct ui_button close, go;
@@ -157,7 +161,7 @@ static void panels_export_build_print_tab(
            .handle = &ex->node.print) {
         ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm,
                .scroll = &pr->scroll) {
-            ui_form(panels_export_lbl_w) {
+            ui_form(panels_st.export.lbl_w) {
                 ui_text("Preset", .variant = ui_label_small);
                 ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
                     ui_item(&pr->preset.dd,     .w = ui_grow(1));
@@ -166,7 +170,7 @@ static void panels_export_build_print_tab(
                 }
             }
 
-            ui_form(panels_export_lbl_w, .hidden = true, .handle = &ex->save_as.node) {
+            ui_form(panels_st.export.lbl_w, .hidden = true, .handle = &ex->save_as.node) {
                 ui_text("Save Preset", .variant = ui_label_small);
                 ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
                     ui_item(&pr->preset.save.name,   .w = ui_grow(1));
@@ -176,20 +180,21 @@ static void panels_export_build_print_tab(
             }
 
             ui_rule();
-            panels_print_form_build(&ex->form.ui, ui_panel_layout(panel), panels_export_lbl_w);
+            panels_print_form_build(&ex->form.ui, ui_panel_layout(panel), panels_st.export.lbl_w);
         }
 
-        ui_col(.w = ui_px(panels_export_preview_w), .h = ui_grow(1), .gap = ui_gap_sm) {
+        ui_col(.w = ui_px(panels_st.export.preview.w), .h = ui_grow(1), .gap = ui_gap_sm) {
             ui_header("Sheet Preview");
             ui_item(&pr->preview, .w = ui_grow(1), .h = ui_grow(1));
             ui_item(&pr->summary, .w = ui_grow(1));
 
             ui_col(.w = ui_grow(1), .pad = ui_pad_panel, .gap = ui_gap_xs,
-                   .bg = ui_st.pick.bg, .border = ui_st.pick.border.base,
-                   .radius = ui_radius_ctrl, .hidden = true, .handle = &ex->node.rec) {
+                   .bg = ui_st.warn.bg, .border = ui_st.warn.border,
+                   .radius = ui_radius_ctrl, .hidden = true, .handle = &ex->node.rec.box) {
                 ui_item(&pr->rec.cap, .w = ui_grow(1));
                 ui_item(&pr->rec.msg, .w = ui_grow(1));
-                ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
+                ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center,
+                       .handle = &ex->node.rec.apply) {
                     ui_spacer();
                     ui_item(&pr->rec.apply);
                 }
@@ -208,32 +213,43 @@ static void panels_export_build_print_tab(
     }
 }
 
-static void panels_export_build_portable_tab(struct panels_export *ex)
+static void panels_export_build_files_tab(struct panels_export *ex)
 {
     auto pt = &ex->ui.portable;
-    ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_md,
-           .hidden = true, .handle = &ex->node.portable) {
-        ui_header("Portable .locus Archive");
+    ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm,
+           .hidden = true, .handle = &ex->node.files) {
+        ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
+            ui_header("Portable .locus Archive");
+            ui_spacer();
+            ui_item(&pt->go);
+        }
         ui_item(&pt->summary, .w = ui_grow(1));
         ui_col(.w = ui_grow(1), .hidden = true, .handle = &ex->node.missing) {
             ui_item(&pt->missing, .w = ui_grow(1));
         }
-        ui_text("Embeds referenced textures and objects into a self-contained .locus file so it opens on any machine without local asset packs.",
+        ui_text("Embeds referenced textures and objects into a self-contained .locus file that opens without local asset packs.",
                 .variant = ui_label_muted);
-        ui_text("Your current map path and unsaved-changes state stay unchanged.",
+        ui_text("Current file path and dirty state stay unchanged; opening the archive keeps portable mode enabled on save.",
                 .variant = ui_label_muted);
-        ui_rule();
-        ui_item(&pt->thumb);
-        ui_spacer();
-    }
-}
 
-static void panels_export_build_dd_tab(struct panels_export *ex)
-{
-    ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_md,
-           .hidden = true, .handle = &ex->node.dd) {
-        ui_header("Dungeondraft (.dungeondraft_map)");
-        ui_text("Exports map grid, floor patterns, walls, portals, paths, objects, lights, and texts to a Dungeondraft Format 3 map file.",
+        ui_rule();
+
+        ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
+            ui_header("Dungeondraft (.dungeondraft_map)");
+            ui_spacer();
+            ui_item(&ex->ui.dd.go);
+        }
+        ui_text("Exports map grid, floor patterns, walls, portals, paths, objects, lights, and texts to Dungeondraft Format 3.",
+                .variant = ui_label_muted);
+        ui_text("Export limitations (reported as warnings when present):",
+                .variant = ui_label_small);
+        ui_text("\xe2\x80\xa2 Hex grids export as square grids; nested groups are flattened.",
+                .variant = ui_label_muted);
+        ui_text("\xe2\x80\xa2 Cone lights export as point lights; light elevation (z) is dropped.",
+                .variant = ui_label_muted);
+        ui_text("\xe2\x80\xa2 Text rotation and halos are dropped; areas with holes are flattened into a single ring without hole outlines.",
+                .variant = ui_label_muted);
+        ui_text("\xe2\x80\xa2 Non-Dungeondraft asset URIs are written verbatim without embedding.",
                 .variant = ui_label_muted);
         ui_spacer();
     }
@@ -247,14 +263,13 @@ static void panels_export_build_layout(struct panels_export *ex)
             ui_item(&ex->ui.tabs, .w = ui_grow(1));
 
             panels_export_build_print_tab(ex, panel);
-            panels_export_build_portable_tab(ex);
-            panels_export_build_dd_tab(ex);
+            panels_export_build_files_tab(ex);
 
             ui_rule();
             ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
                 ui_item(&ex->ui.error, .w = ui_grow(1));
                 ui_item(&ex->ui.close);
-                ui_item(&ex->ui.go);
+                ex->node.go = ui_item(&ex->ui.go);
             }
         }
     }

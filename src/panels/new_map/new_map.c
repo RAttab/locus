@@ -8,13 +8,6 @@
 // constants & shared tables
 // -----------------------------------------------------------------------------
 
-constexpr unit panels_new_map_w          = 480;
-constexpr unit panels_new_map_grid_h     = 312;
-constexpr unit panels_new_map_print_h    = 408;
-constexpr unit panels_new_map_save_row_h = 34;
-constexpr unit panels_new_map_min_w      = 400;
-constexpr unit panels_new_map_min_h      = 300;
-constexpr unit panels_new_map_lbl_w      = 104;
 constexpr uint64_t panels_new_map_user_base = 1000U;
 
 struct panels_new_map
@@ -40,6 +33,7 @@ struct panels_new_map
             } save_as;
         } preset;
 
+        struct ui_dropdown palette;
         struct ui_label summary;
         struct ui_button cancel, create;
     } ui;
@@ -101,6 +95,52 @@ static void panels_new_map_rebuild_presets(
     (void) ui_dropdown_select(&nm->ui.preset.dd, sel_id);
 }
 
+static void panels_new_map_rebuild_palettes(struct panels_new_map *nm)
+{
+    ui_dropdown_clear(&nm->ui.palette);
+
+    const struct map_palette_cfg *cfg = session_palettes();
+    struct str def_name = strbuf_str(&cfg->default_name);
+    uint64_t sel_id = 0;
+
+    for (size_t i = 0; i < cfg->user.len; ++i) {
+        const struct map_palette *u = &cfg->user.v[i];
+        uint64_t id = panels_new_map_user_base + (uint64_t) i;
+        ui_dropdown_add(&nm->ui.palette, (struct ui_dropdown_item) {
+            .id = id, .str = strbuf_str(&u->name),
+        });
+        if (def_name.len && str_eq_ci(strbuf_str(&u->name), def_name))
+            sel_id = id;
+    }
+
+    const struct map_palette_preset *def_b = (!sel_id && def_name.len)
+        ? map_palette_preset_find_any(def_name) : nullptr;
+    size_t n_builtin = map_palette_preset_count();
+    for (size_t i = 0; i < n_builtin; ++i) {
+        const struct map_palette_preset *p = map_palette_preset_at(i);
+        ui_dropdown_add(&nm->ui.palette, (struct ui_dropdown_item) {
+            .id = (uint64_t) p->id, .str = p->label,
+        });
+        if (!sel_id && def_b == p) sel_id = (uint64_t) p->id;
+    }
+
+    if (!sel_id) sel_id = (uint64_t) map_palette_preset_default_id;
+    (void) ui_dropdown_select(&nm->ui.palette, sel_id);
+}
+
+static struct map_palette panels_new_map_selected_palette(const struct panels_new_map *nm)
+{
+    uint64_t sel = ui_dropdown_selected(&nm->ui.palette);
+    if (sel >= panels_new_map_user_base) {
+        size_t ix = (size_t) (sel - panels_new_map_user_base);
+        const struct map_palette_cfg *cfg = session_palettes();
+        if (ix < cfg->user.len) return map_palette_clone(&cfg->user.v[ix]);
+    }
+    if (sel > map_palette_preset_nil && sel < map_palette_preset_len)
+        return map_palette_from_builtin((enum map_palette_preset_id) sel);
+    return map_palette_cfg_resolve_default(session_palettes());
+}
+
 static void panels_new_map_apply_selected_preset(struct panels_new_map *nm)
 {
     uint64_t sel = ui_dropdown_selected(&nm->ui.preset.dd);
@@ -119,13 +159,14 @@ static void panels_new_map_apply_selected_preset(struct panels_new_map *nm)
 
 static void panels_new_map_fit_height(struct panels_new_map *nm)
 {
-    unit h = (nm->form.mode == map_size_print) ? panels_new_map_print_h : panels_new_map_grid_h;
-    if (nm->save_as.open) h += panels_new_map_save_row_h;
+    unit h = (nm->form.mode == map_size_print)
+        ? panels_st.new_map.print_h : panels_st.new_map.grid_h;
+    if (nm->save_as.open) h += panels_st.new_map.save_row_h;
 
     struct rect area = engine_area();
     unit max_h = area.h - ui_st.modal.max_margin * 2;
     if (max_h > 0) h = locus_min(h, max_h);
-    h = locus_max(h, panels_new_map_min_h);
+    h = locus_max(h, panels_st.new_map.modal.min.h);
 
     struct ui_panel *panel = ui_modal_panel(&nm->modal);
     if (panel->w.size.h != h || panel->w.r.h != h) {
@@ -167,6 +208,7 @@ static void panels_new_map_validate(struct panels_new_map *nm, struct map_grid *
             &nm->form, (struct panels_grid_form_out) { .preset = &cur, .grid = &g, .err = &form_err });
 
     const struct map_preset_def *sel_u = panels_new_map_selected_user(nm);
+    if (sel_u) cur.export_preset = sel_u->export_preset;
     bool can_update = nm->valid.form && sel_u && !map_preset_def_eq(&cur, sel_u);
     bool can_save_as = nm->valid.form && session_presets()->user.len < map_max_user_presets;
     ui_widget_disabled(&nm->ui.preset.update, !can_update);
@@ -226,7 +268,11 @@ static void panels_new_map_save_user_preset(struct panels_new_map *nm, struct st
     }
     cur.name = strbuf_from(trimmed);
 
-    bool existed = map_preset_cfg_find_user_c(session_presets(), trimmed) != nullptr;
+    const struct map_preset_def *existing =
+        map_preset_cfg_find_user_c(session_presets(), trimmed);
+    bool existed = existing != nullptr;
+    if (existing && !strbuf_empty(&existing->export_preset))
+        strbuf_set(&cur.export_preset, strbuf_str(&existing->export_preset));
     if (!session_upsert_preset(&cur)) {
         nm->save_as.err = "Unable to save preset (limit reached)";
         return;
@@ -245,18 +291,29 @@ static void panels_new_map_commit(struct panels_new_map *nm)
     if (!nm->valid.all) return;
 
     struct str name = ui_input_str(&nm->ui.name);
+    const struct map_preset_def *sel_u = panels_new_map_selected_user(nm);
+    locus_cleanup(strbuf_free) struct strbuf linked_ep = strbuf_from(
+            (sel_u && !strbuf_empty(&sel_u->export_preset))
+                ? strbuf_str(&sel_u->export_preset)
+                : ((nm->form.mode == map_size_grid)
+                    ? str_lit("vtt-webp")
+                    : str_lit("print-match")));
 
     const map_layer_def_arr *def_layers = session_default_layers();
+    locus_cleanup(map_palette_free) struct map_palette pal = panels_new_map_selected_palette(nm);
     struct map *m = map_alloc((struct map_opts) {
         .name = name,
         .grid = g,
         .default_layers = def_layers->v,
         .default_layers_len = def_layers->len,
+        .palette = &pal,
     });
     nm->modal.prev_focus = (struct ui_focus_saved) {0};
     chrome_hide(chrome_view_new_map);
     ui_focus_reset();
     session_reset_map(m);
+    session_set_map_export_preset(strbuf_str(&linked_ep));
+    chrome_autosave_clear();
     engine_redraw();
     if (chrome_slot(chrome_slot_back) != chrome_view_editor)
         chrome_show(chrome_view_editor);
@@ -272,7 +329,7 @@ static void panels_new_map_reset_ui(struct panels_new_map *nm)
     nm->save_as.err = nullptr;
     ui_scroll_to(&nm->ui.scroll, 0, 0);
     ui_panel_resize(ui_modal_panel(&nm->modal),
-            make_dim(panels_new_map_w, panels_new_map_print_h));
+            panels_st.new_map.modal.size);
 }
 
 static void panels_new_map_modal_dismiss(struct ui_modal *m)
@@ -305,6 +362,7 @@ static void panels_new_map_modal_event(struct ui_modal *m)
         panels_new_map_apply_selected_preset(nm);
         panels_new_map_set_save_as_open(nm, false);
     }
+    (void) ui_dropdown_event(&nm->ui.palette);
 
     if (ui_button_event(&nm->ui.preset.update)) {
         const struct map_preset_def *sel_u = panels_new_map_selected_user(nm);
@@ -349,7 +407,7 @@ static void panels_new_map_build_layout(struct panels_new_map *nm)
     ui_layout_build(panel) {
         ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm, .id_prefix = "new_map_") {
             ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm, .scroll = &nm->ui.scroll) {
-                ui_form(panels_new_map_lbl_w) {
+                ui_form(panels_st.new_map.lbl_w) {
                     ui_field("Map Name", &nm->ui.name);
                     ui_text("Preset", .variant = ui_label_small);
                     ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
@@ -358,9 +416,10 @@ static void panels_new_map_build_layout(struct panels_new_map *nm)
                         ui_item(&nm->ui.preset.save_as.open, .w = ui_px(ui_ctrl_h));
                         ui_item(&nm->ui.preset.manage,       .w = ui_px(ui_ctrl_h));
                     }
+                    ui_field("Color Palette", &nm->ui.palette);
                 }
 
-                ui_form(panels_new_map_lbl_w, .hidden = true, .handle = &nm->save_as.node) {
+                ui_form(panels_st.new_map.lbl_w, .hidden = true, .handle = &nm->save_as.node) {
                     ui_text("Save Preset", .variant = ui_label_small);
                     ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
                         ui_item(&nm->ui.preset.save_as.name,   .w = ui_grow(1));
@@ -370,7 +429,7 @@ static void panels_new_map_build_layout(struct panels_new_map *nm)
                 }
 
                 ui_rule();
-                panels_grid_form_build(&nm->form, &panel->layout, panels_new_map_lbl_w);
+                panels_grid_form_build(&nm->form, &panel->layout, panels_st.new_map.lbl_w);
             }
 
             ui_rule();
@@ -399,6 +458,7 @@ static void panels_new_map_show(void *state)
     locus_cleanup(map_preset_def_free) struct map_preset_def def =
         map_preset_cfg_resolve_default(session_presets());
     panels_new_map_rebuild_presets(nm, strbuf_str(&def.name));
+    panels_new_map_rebuild_palettes(nm);
     panels_grid_form_load_preset(&nm->form, &def);
     panels_new_map_set_save_as_open(nm, false);
     ui_modal_recenter(&nm->modal);
@@ -421,8 +481,8 @@ static void panels_new_map_init(struct chrome_view_state *state)
         .save_as = { .node = ui_node_nil },
         .modal = ui_modal(
                 .title = "New Map", .id = "new_map",
-                .size = make_dim(panels_new_map_w, panels_new_map_print_h),
-                .min_size = make_dim(panels_new_map_min_w, panels_new_map_min_h),
+                .size = panels_st.new_map.modal.size,
+                .min_size = panels_st.new_map.modal.min,
                 .closable = true, .resizable = true, .ops = &panels_new_map_modal_ops),
         .ui = {
             .scroll  = ui_scroll_new(ui_scroll_vert),
@@ -438,6 +498,7 @@ static void panels_new_map_init(struct chrome_view_state *state)
                     .cancel = ui_button(.icon = icon_close, .variant = ui_btn_ghost, .id = "preset_cancel", .tooltip = "Cancel"),
                 },
             },
+            .palette = ui_dropdown(.id = "palette"),
             .summary = ui_label(.str = ui_str_buf_new(80), .variant = ui_label_mono_sm, .id = "summary"),
             .cancel  = ui_button(.text = "Cancel", .id = "cancel"),
             .create  = ui_button(.text = "Create", .variant = ui_btn_primary, .id = "create"),

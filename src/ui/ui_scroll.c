@@ -205,6 +205,25 @@ static struct rect ui_scroll_track_rect(
             scroll->x.view, band);
 }
 
+static unit ui_scroll_wheel_step(double *rem, double delta, unit step)
+{
+    double prod = delta * (double) step;
+    if (!isfinite(prod)) {
+        *rem = 0.0;
+        return 0;
+    }
+    double next = *rem + prod;
+    if (!isfinite(next)) {
+        *rem = 0.0;
+        return 0;
+    }
+    double raw = trunc(next);
+    double rem_next = next - raw;
+    *rem = isfinite(rem_next) ? rem_next : 0.0;
+    double hi = nextafter((double) INT64_MAX, 0.0);
+    return (unit) locus_bound(raw, (double) INT64_MIN, hi);
+}
+
 static bool ui_scroll_wheel_event(struct ui_scroll *scroll)
 {
     bool changed = false;
@@ -218,20 +237,13 @@ static bool ui_scroll_wheel_event(struct ui_scroll *scroll)
         unit dx = 0;
         unit dy = 0;
 
-        if (scroll->axes & ui_scroll_vert) {
-            scroll->y.rem += -ev->dy * (double) scroll->step;
-            double iy = trunc(scroll->y.rem);
-            scroll->y.rem -= iy;
-            dy = (unit) iy;
-        }
+        if (scroll->axes & ui_scroll_vert)
+            dy = ui_scroll_wheel_step(&scroll->y.rem, -ev->dy, scroll->step);
 
         if (scroll->axes & ui_scroll_hori) {
             double src = (scroll->axes == ui_scroll_hori && ev->dx == 0.0)
                 ? -ev->dy : ev->dx;
-            scroll->x.rem += src * (double) scroll->step;
-            double ix = trunc(scroll->x.rem);
-            scroll->x.rem -= ix;
-            dx = (unit) ix;
+            dx = ui_scroll_wheel_step(&scroll->x.rem, src, scroll->step);
         }
 
         if (dx || dy) {

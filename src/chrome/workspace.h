@@ -35,6 +35,14 @@ const struct chrome_tool_ui_info *chrome_tool_ui_info(enum session_tool);
 // -----------------------------------------------------------------------------
 
 constexpr size_t chrome_recent_max = 8;
+constexpr size_t chrome_session_max_sections = 128;
+
+struct chrome_section_cfg
+{
+    struct strbuf id;
+    bool open;
+};
+typedef arr(struct chrome_section_cfg) chrome_section_cfg_arr;
 
 struct chrome_session_cfg
 {
@@ -45,12 +53,14 @@ struct chrome_session_cfg
     enum chrome_view left_view, right_view;
     unit left_w, right_w;
     struct { bool snap, grid, lighting, ruler, coords, hi; bool has_toggles; } toggles;
+    chrome_section_cfg_arr sections;
     strbuf_arr recent;
 };
 
 void chrome_workspace_init(void);
 void chrome_workspace_reset(void);
 void chrome_workspace_close(void);
+void chrome_workspace_poll_background(void);
 void chrome_workspace_event(void);
 void chrome_workspace_startup(struct str cli_map_path);
 void chrome_workspace_shutdown(void);
@@ -85,6 +95,7 @@ const strbuf_arr *chrome_recent_files(void);
 void chrome_recent_push(struct str path);
 void chrome_recent_clear(void);
 void chrome_file_set_default_dir(struct str dir);
+void chrome_file_dialog_dir(struct strbuf *out);
 void chrome_file_sanitize_name(struct str name, struct strbuf *out);
 [[nodiscard]] bool chrome_render_map_thumb(uint32_t max_px, u8_arr *out_webp);
 [[nodiscard]] bool chrome_file_preview_load(

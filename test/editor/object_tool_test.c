@@ -487,7 +487,7 @@ static void t_editor_area_scatter_color_and_bake(void)
     expect_eq(lvl->groups.len, 1U);
     expect_eq(session_select_count(), 1U);
     expect_eq(map_id_kind(session_select_ids()[0]), map_kind_group);
-    expect_gt(test_stderr_read(nullptr, 0), 0U);
+    expect(chrome_status_log_active());
 
     editor_test_end();
 }
@@ -518,6 +518,9 @@ static void t_editor_objects_and_text_headless_render(void)
         .size = make_dim(800, 600),
         .no_msaa = true,
     });
+    char cfg_file[512];
+    snprintf(cfg_file, sizeof(cfg_file), "%s/locus.cfg", tmp.path);
+    session_set_cfg_path(make_str_cstr(cfg_file));
     test_stderr_clear();
 
     struct assets_db *db = nullptr;
@@ -584,6 +587,17 @@ static void t_editor_objects_and_text_headless_render(void)
     expect_gt(tsync->cached_dim.h, 0.0);
     locus_cleanup(image_free) struct image img_text = engine_capture();
     expect(editor_rects_differ(&img_blue, &img_text, canvas));
+
+    // Disabling nonprint_outline preference drops the outset dashed frame around GM Notes text.
+    struct map_prefs_cfg np_off = *session_prefs();
+    np_off.nonprint_outline = false;
+    expect(session_apply_prefs((struct session_prefs_update) { .prefs = &np_off }));
+    engine_step();
+    locus_cleanup(image_free) struct image img_text_no_np = engine_capture();
+    expect(editor_rects_differ(&img_text, &img_text_no_np, canvas));
+    np_off.nonprint_outline = true;
+    expect(session_apply_prefs((struct session_prefs_update) { .prefs = &np_off }));
+    engine_step();
 
     // 3. Highlight Tint wash on selected text/object renders without GL errors.
     session_set_highlight_active(true);

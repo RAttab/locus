@@ -1,4 +1,4 @@
-/* sexpr_read_entities.c
+/* read_entities.c
    Rémi Attab (remi.attab@gmail.com), 25 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -103,6 +103,7 @@ static bool io_r_object(
 static bool io_r_text_halo(
         const struct io_sexpr_r_ctx *ctx, struct reader *in, struct map_text *t)
 {
+    map_text_reset_halo(t, true);
     struct str key = {0};
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("enabled"))) {
@@ -124,6 +125,7 @@ static bool io_r_text_halo(
 static bool io_r_text_box(
         const struct io_sexpr_r_ctx *ctx, struct reader *in, struct map_text *t)
 {
+    map_text_reset_box(t, true);
     struct str key = {0};
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("enabled"))) {
@@ -156,6 +158,8 @@ static bool io_r_text(
         struct map_text *out, struct io_sexpr_r_meta *out_meta)
 {
     *out = map_text_default();
+    out->halo.enabled = false;
+    out->box.enabled = false;
     struct str key = {0};
     while (reader_next_form(in, &key)) {
         bool matched = false;
@@ -272,10 +276,16 @@ static bool io_r_portal_field(
         return io_r_f64(in, &out->scale) && reader_close(in);
     if (str_eq(key, str_lit("flipped")))
         return reader_bool(in, &out->flipped) && reader_close(in);
-    if (str_eq(key, str_lit("cut")))
-        return reader_bool(in, &out->cut.enabled) &&
-               io_r_f64(in, &out->cut.scale) && reader_close(in);
+    if (str_eq(key, str_lit("cut"))) {
+        if (reader_peek(in) == token_symbol) {
+            return reader_bool(in, &out->cut.enabled) &&
+                   io_r_f64(in, &out->cut.scale) && reader_close(in);
+        }
+        out->cut.enabled = true;
+        return io_r_f64(in, &out->cut.scale) && reader_close(in);
+    }
     if (str_eq(key, str_lit("light"))) {
+        out->light = map_portal_default().light;
         struct str s = {0};
         if (!reader_sym(in, &s)) return false;
         bool ok = false;
@@ -286,8 +296,12 @@ static bool io_r_portal_field(
                 break;
             }
         }
-        return ok && io_r_rgba_tok(in, &out->light.tint) &&
-               io_r_f64(in, &out->light.opacity) && reader_close(in);
+        if (!ok) return false;
+        if (reader_more(in)) {
+            return reader_rgba_compat(in, &out->light.tint) &&
+                   io_r_f64(in, &out->light.opacity) && reader_close(in);
+        }
+        return reader_close(in);
     }
     return io_r_skip_unknown(ctx, in, key);
 }
@@ -297,6 +311,7 @@ static bool io_r_portal(
         struct map_portal *out, struct io_sexpr_r_meta *out_meta)
 {
     *out = map_portal_default();
+    out->cut.enabled = false;
     struct str key = {0};
     while (reader_next_form(in, &key)) {
         bool matched = false;
@@ -498,6 +513,7 @@ static bool io_r_group(
         if (matched) continue;
 
         if (ctx->by_seq && str_eq(key, str_lit("members"))) {
+            arr_clear(&out->members);
             struct str mk = {0};
             while (reader_next_form(in, &mk)) {
                 enum map_kind k = map_kind_parse(mk);

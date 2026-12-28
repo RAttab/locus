@@ -85,18 +85,31 @@ static void t_session_load_save_and_sticky_portable(void)
 
     locus_cleanup(strbuf_free) struct strbuf path_a = {0};
     locus_cleanup(strbuf_free) struct strbuf path_b = {0};
+    locus_cleanup(strbuf_free) struct strbuf path_c = {0};
     path_join(&path_a, make_str_cstr(tmp.path), str_lit("map_a.locus"));
     path_join(&path_b, make_str_cstr(tmp.path), str_lit("map_b.locus"));
+    path_join(&path_c, make_str_cstr(tmp.path), str_lit("map_c.locus"));
 
-    // Save portable: captures local stone_floor + crate and warns on lost_wall.
+    // Save portable: captures local stone_floor + crate into session_embeds() and warns on lost_wall.
     locus_cleanup(io_report_free) struct io_report rep = {0};
     session_test_log_reset(&log);
     expect(session_save_locus(strbuf_str(&path_a), true, nullptr, 0, &rep));
     expect_str_eq(strbuf_cstr(&path_a), session_file_path().str);
     expect(session_is_portable());
     expect(!session_dirty());
+    expect_eq(session_embeds()->len, 2U);
     expect_eq(rep.missing_assets, 1U);
     expect_eq(log.topics, session_topic_map_meta | session_topic_history);
+
+    // Swapping to an empty local DB (pack disappears while map stays open) still retains embeds on re-save.
+    struct assets_db *db_swap = nullptr;
+    session_io_make_db(&tmp, "swap_empty", false, &db_swap);
+    session_set_assets_db(db_swap);
+    expect(session_save_locus(strbuf_str(&path_c), true, nullptr, 0, &rep));
+    expect_eq(session_embeds()->len, 2U);
+    expect(session_load_locus(strbuf_str(&path_c), &rep));
+    expect(session_is_portable());
+    expect_eq(session_embeds()->len, 2U);
 
     // Invalid memory load leaves active map untouched.
     expect(!session_load_locus_mem(str_lit("bad"), str_lit("(not-locus)"), &rep));
@@ -151,11 +164,29 @@ static void t_session_load_save_and_sticky_portable(void)
     expect(session_is_portable());
     expect_eq(session_embeds()->len, 2U);
 
-    // session_load_locus_mem clears file path; session_reset_map clears embeds & portable.
+    // session_load_locus_mem clears file path & map export preset; session_reset_map clears embeds & portable.
+    session_set_map_export_preset(str_lit("letter-tiled"));
+    expect_str_eq(session_map_export_preset().str, "letter-tiled");
     expect(session_load_locus_mem(str_lit("<mem>"), strbuf_str(&mem_out), &rep));
     expect_eq(session_file_path().len, 0U);
+    expect_eq(session_map_export_preset().len, 0U);
     expect(!session_is_portable());
     expect_eq(session_embeds()->len, 0U);
+
+    // Toggling portable marks document dirty until saved or toggled back;
+    // saving a 0-asset portable map preserves portable=true on reload.
+    expect(!session_dirty());
+    session_set_portable(true);
+    expect(session_is_portable());
+    expect(session_dirty());
+    session_set_portable(false);
+    expect(!session_dirty());
+
+    locus_cleanup(strbuf_free) struct strbuf empty_port = {0};
+    expect(session_save_locus_mem(true, nullptr, 0, &empty_port, &rep));
+    expect(session_load_locus_mem(str_lit("<empty-port>"), strbuf_str(&empty_port), &rep));
+    expect(session_is_portable());
+    expect(!session_dirty());
 
     session_set_file_path(str_lit("/tmp/test_only.locus"));
     session_set_portable(true);
@@ -285,6 +316,41 @@ static void t_session_export_presets_cfg(void)
     struct session_test_log log = {0};
     session_test_begin(&log, strbuf_str(&cfg_p));
 
+    // backup_on_save defaults true (overwriting creates .bak); disabling it skips .bak.
+    expect(session_backup_on_save());
+    locus_cleanup(strbuf_free) struct strbuf map_p = {0};
+    locus_cleanup(strbuf_free) struct strbuf map_bak = {0};
+    locus_cleanup(strbuf_free) struct strbuf dd_p = {0};
+    locus_cleanup(strbuf_free) struct strbuf dd_bak = {0};
+    path_join(&map_p, make_str_cstr(tmp.path), str_lit("bk.locus"));
+    strbuf_set(&map_bak, strbuf_str(&map_p));
+    strbuf_append(&map_bak, str_lit(".bak"));
+    path_join(&dd_p, make_str_cstr(tmp.path), str_lit("bk.dungeondraft_map"));
+    strbuf_set(&dd_bak, strbuf_str(&dd_p));
+    strbuf_append(&dd_bak, str_lit(".bak"));
+
+    locus_cleanup(io_report_free) struct io_report bk_rep = {0};
+    expect(session_save_locus(strbuf_str(&map_p), false, nullptr, 0, &bk_rep));
+    expect(!file_exists(strbuf_str(&map_bak)));
+    expect(session_save_locus(strbuf_str(&map_p), false, nullptr, 0, &bk_rep));
+    expect(file_exists(strbuf_str(&map_bak)));
+    expect(file_remove(strbuf_str(&map_bak)));
+
+    expect(session_export_dd(strbuf_str(&dd_p), &bk_rep));
+    expect(!file_exists(strbuf_str(&dd_bak)));
+    expect(session_export_dd(strbuf_str(&dd_p), &bk_rep));
+    expect(file_exists(strbuf_str(&dd_bak)));
+    expect(file_remove(strbuf_str(&dd_bak)));
+
+    struct map_prefs_cfg no_bk = *session_prefs();
+    no_bk.backup_on_save = false;
+    expect(session_apply_prefs((struct session_prefs_update) { .prefs = &no_bk }));
+    expect(!session_backup_on_save());
+    expect(session_save_locus(strbuf_str(&map_p), false, nullptr, 0, &bk_rep));
+    expect(!file_exists(strbuf_str(&map_bak)));
+    expect(session_export_dd(strbuf_str(&dd_p), &bk_rep));
+    expect(!file_exists(strbuf_str(&dd_bak)));
+
     // Upsert user export preset persists to locus.cfg and emits session_topic_presets.
     locus_cleanup(io_export_preset_def_free) struct io_export_preset_def ep =
         io_export_preset_def_from_builtin(io_export_preset_vtt_webp);
@@ -312,7 +378,7 @@ static void t_session_export_presets_cfg(void)
     strbuf_set_cstr(&next_ep.default_name, "Roll20 HiRes");
 
     session_test_log_reset(&log);
-    expect(session_apply_prefs(nullptr, nullptr, nullptr, nullptr, &next_ep));
+    expect(session_apply_prefs((struct session_prefs_update) { .export_presets = &next_ep }));
     expect_eq(log.topics, session_topic_presets | session_topic_viewport);
 
     // Reload fresh session from cfg_p and verify persistence.
@@ -324,6 +390,89 @@ static void t_session_export_presets_cfg(void)
     require_not_null(loaded);
     expect(io_export_preset_def_eq(loaded, &ep));
     expect_str_eq(strbuf_cstr(&session_export_presets()->default_name), "Roll20 HiRes");
+
+    // Color palette preset persistence + undoable map palette switch.
+    locus_cleanup(map_palette_free) struct map_palette pal = {
+        .name = strbuf_from(str_lit("Fey Swatches")),
+    };
+    arr_push(&pal.colors, make_rgba(0x38, 0xE4, 0xFF, 0xFF));
+    arr_push(&pal.colors, make_rgba(0xE6, 0x5C, 0xD6, 0xFF));
+    expect(session_upsert_palette(&pal));
+
+    locus_cleanup(map_palette_cfg_free) struct map_palette_cfg next_pal = {0};
+    map_palette_cfg_copy(&next_pal, session_palettes());
+    strbuf_set_cstr(&next_pal.default_name, "Fey Swatches");
+    expect(session_apply_prefs((struct session_prefs_update) { .palettes = &next_pal }));
+
+    session_test_end(&log);
+    session_test_begin(&log, strbuf_str(&cfg_p));
+    expect(map_palette_eq(&session_map()->palette, &pal));
+
+    locus_cleanup(map_palette_free) struct map_palette dun =
+        map_palette_from_builtin(map_palette_preset_dungeon);
+    expect(session_set_map_palette(&dun, str_lit("Switch Palette")));
+    expect(map_palette_eq(&session_map()->palette, &dun));
+    session_undo();
+    expect(map_palette_eq(&session_map()->palette, &pal));
+    session_redo();
+    expect(map_palette_eq(&session_map()->palette, &dun));
+
+    // Per-map export preferences: dirty tracking + .locus save/load round-trip.
+    session_reset_map(nullptr);
+    hist_mark_saved(session_hist());
+    expect(!session_dirty());
+    struct io_print_opts exp_out = {0};
+    struct str exp_preset = str_nil();
+    expect(!session_map_export_opts(&exp_out, &exp_preset));
+
+    // Linked preset on a brand-new map does not falsely mark dirty, yet persists on save.
+    session_set_map_export_preset(str_lit("vtt-webp"));
+    expect(!session_dirty());
+    expect(session_save_locus(strbuf_str(&map_p), false, nullptr, 0, &bk_rep));
+    session_reset_map(nullptr);
+    expect(session_load_locus(strbuf_str(&map_p), &bk_rep));
+    expect(!session_dirty());
+    expect(session_map_export_opts(&exp_out, &exp_preset));
+    expect_str_eq(exp_preset.str, "vtt-webp");
+    expect_eq(exp_out.format, image_format_webp);
+    expect_eq(exp_out.ppi, 100U);
+
+    // Explicit custom export prefs mark map dirty until saved and survive reload.
+    struct io_print_opts custom_exp = io_print_opts_default();
+    custom_exp.format = image_format_jpeg;
+    custom_exp.quality = 78;
+    custom_exp.ppi = 240;
+    custom_exp.tile.enabled = true;
+    custom_exp.tile.paper = map_paper_a4;
+    custom_exp.tile.orient = io_print_landscape;
+    session_set_map_export_opts(&custom_exp, str_nil());
+    expect(session_dirty());
+    expect(session_save_locus(strbuf_str(&map_p), false, nullptr, 0, &bk_rep));
+    expect(!session_dirty());
+
+    session_reset_map(nullptr);
+    expect(session_load_locus(strbuf_str(&map_p), &bk_rep));
+    expect(!session_dirty());
+    expect(session_map_export_opts(&exp_out, &exp_preset));
+    expect(str_empty(exp_preset));
+    expect(io_print_opts_eq(&exp_out, &custom_exp));
+
+    // Switching export preset on a saved map marks dirty and emits session_topic_history.
+    session_test_log_reset(&log);
+    session_set_map_export_preset(str_lit("handout"));
+    expect(session_dirty());
+    expect(log.topics & session_topic_history);
+
+    // On an unsaved map with custom export opts, switching preset must not silently clear dirty.
+    session_reset_map(nullptr);
+    hist_mark_saved(session_hist());
+    expect(!session_dirty());
+    session_set_map_export_opts(&custom_exp, str_nil());
+    expect(session_dirty());
+    session_test_log_reset(&log);
+    session_set_map_export_preset(str_lit("handout"));
+    expect(session_dirty());
+    expect(log.topics & session_topic_history);
 
     session_test_end(&log);
 }

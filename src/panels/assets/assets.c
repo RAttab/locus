@@ -184,9 +184,9 @@ static void panels_assets_update_progress(struct panels_assets *ax)
 static void panels_assets_sync_tile_size(struct panels_assets *ax)
 {
     unit cfg_sz = assets_db_cfg(session_assets_db())->tile_size;
-    unit sz = (cfg_sz >= panels_assets_tile_min && cfg_sz <= panels_assets_tile_max)
+    unit sz = (cfg_sz >= panels_st.assets.tile.min && cfg_sz <= panels_st.assets.tile.max)
         ? cfg_sz
-        : panels_assets_tile_default;
+        : panels_st.assets.tile.base;
     ui_slider_set(&ax->ui.tile_sz, (double) sz);
     ui_tile_grid_set_tile_size(&ax->ui.grid, sz);
 }
@@ -400,7 +400,7 @@ static void panels_assets_init(struct chrome_view_state *state)
 {
     struct ui_panel *panel = chrome_drawer_alloc(
             "Assets", ui_panel_edge_left,
-            panels_assets_width, panels_assets_min_width, panels_assets_max_width);
+            panels_st.assets.drawer.w, panels_st.assets.drawer.min_w, panels_st.assets.drawer.max_w);
 
     struct panels_assets *ax = mem_alloc_t(ax);
     ax->last_db = session_assets_db();

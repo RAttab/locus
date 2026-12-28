@@ -1,4 +1,4 @@
-/* dd_import.c
+/* import.c
    Rémi Attab (remi.attab@gmail.com), 25 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -83,11 +83,22 @@ static void io_dd_scan_arr_layers(
 
 static map_id io_dd_find_layer_id(const struct io_dd_import_ctx *ctx, int64_t z)
 {
+    if (!ctx->layers.len)
+        return (ctx->lvl && ctx->lvl->layers.len > 0) ? ctx->lvl->layers.v[0].id : map_id_nil;
+    size_t best = 0;
+    uint64_t best_dist = UINT64_MAX;
     for (size_t i = 0; i < ctx->layers.len; ++i) {
-        if (ctx->layers.v[i].z == z) return ctx->layers.v[i].id;
+        int64_t lz = ctx->layers.v[i].z;
+        if (lz == z) return ctx->layers.v[i].id;
+        uint64_t dist = (lz >= z)
+            ? ((uint64_t) lz - (uint64_t) z)
+            : ((uint64_t) z - (uint64_t) lz);
+        if (dist < best_dist) {
+            best_dist = dist;
+            best = i;
+        }
     }
-    if (ctx->lvl && ctx->lvl->layers.len > 0) return ctx->lvl->layers.v[0].id;
-    return map_id_nil;
+    return ctx->layers.v[best].id;
 }
 
 static bool io_dd_has_layer_z(const struct io_dd_import_ctx *ctx, int64_t z)
@@ -96,6 +107,37 @@ static bool io_dd_has_layer_z(const struct io_dd_import_ctx *ctx, int64_t z)
         if (ctx->layers.v[i].z == z) return true;
     }
     return false;
+}
+
+static void io_dd_trim_layers(
+        struct io_dd_import_ctx *ctx, bool has_walls, bool has_texts)
+{
+    if (ctx->layers.len <= map_max_layers) return;
+
+    size_t reserved = (has_walls ? 1U : 0U) + (has_texts ? 1U : 0U);
+    size_t user_cap = map_max_layers - reserved;
+    size_t user_kept = 0;
+    size_t write_ix = 0;
+
+    for (size_t i = 0; i < ctx->layers.len; ++i) {
+        struct io_dd_layer_ref *lr = &ctx->layers.v[i];
+        bool keep = (has_walls && lr->z == 500) || (has_texts && lr->z == 1000);
+        if (!keep) {
+            if (user_kept < user_cap) user_kept++;
+            else {
+                strbuf_free(&lr->name);
+                continue;
+            }
+        }
+        ctx->layers.v[write_ix++] = *lr;
+    }
+
+    size_t dropped = ctx->layers.len - write_ix;
+    ctx->layers.len = write_ix;
+    if (dropped > 0) {
+        io_report_warn(ctx->rep, io_warn_unsupported_feature, (uint32_t) dropped,
+                str_lit("Dungeondraft level exceeded 64 layers; excess layers merged into nearest layer"));
+    }
 }
 
 static bool io_dd_setup_layers(
@@ -110,12 +152,13 @@ static bool io_dd_setup_layers(
     json_node_t j_walls = json_obj_get(doc, j_lvl, str_lit("walls"));
     json_node_t j_portals = json_obj_get(doc, j_lvl, str_lit("portals"));
     json_node_t j_texts = json_obj_get(doc, j_lvl, str_lit("texts"));
-    bool has_walls = json_len(doc, j_walls) > 0 || json_len(doc, j_portals) > 0;
-    bool has_texts = json_len(doc, j_texts) > 0;
+    bool has_walls = (json_type(doc, j_walls) == json_arr && json_len(doc, j_walls) > 0)
+        || (json_type(doc, j_portals) == json_arr && json_len(doc, j_portals) > 0);
+    bool has_texts = (json_type(doc, j_texts) == json_arr && json_len(doc, j_texts) > 0);
 
     if (has_walls && !io_dd_has_layer_z(ctx, 500)) {
         arr_push(&ctx->layers, ((struct io_dd_layer_ref) {
-            .z = 500, .shadow_h = 3.0, .name = strbuf_from(str_lit("Walls")),
+            .z = 500, .shadow_h = INFINITY, .name = strbuf_from(str_lit("Walls")),
         }));
     }
     if (has_texts && !io_dd_has_layer_z(ctx, 1000)) {
@@ -130,46 +173,12 @@ static bool io_dd_setup_layers(
     }
 
     arr_sort(&ctx->layers, io_dd_layer_ref_cmp);
-    if (ctx->layers.len > map_max_layers) {
-        size_t reserved = (has_walls ? 1U : 0U) + (has_texts ? 1U : 0U);
-        size_t user_cap = map_max_layers - reserved;
-        size_t user_kept = 0;
-        size_t write_ix = 0;
-        for (size_t i = 0; i < ctx->layers.len; ++i) {
-            struct io_dd_layer_ref *lr = &ctx->layers.v[i];
-            bool keep = (has_walls && lr->z == 500) || (has_texts && lr->z == 1000);
-            if (!keep) {
-                if (user_kept < user_cap) user_kept++;
-                else {
-                    strbuf_free(&lr->name);
-                    continue;
-                }
-            }
-            ctx->layers.v[write_ix++] = *lr;
-        }
-        ctx->layers.len = write_ix;
-    }
+    io_dd_trim_layers(ctx, has_walls, has_texts);
 
     size_t old_count = ctx->lvl->layers.len;
     assert(old_count < map_max_layers);
 
-    struct io_dd_layer_ref *first = &ctx->layers.v[0];
-    struct map_layer_def first_def = {
-        .name = first->name,
-        .shadow_h = first->shadow_h,
-        .slot = 1U,
-        .visible = true,
-        .printable = true,
-    };
-    first->id = map_add_layer(ctx->m, ctx->lvl->id, &first_def, ctx->lvl->layers.len);
-    if (first->id == map_id_nil) return false;
-    if (first->z == 500) ctx->walls_layer_id = first->id;
-    if (first->z == 1000) ctx->labels_layer_id = first->id;
-
-    for (size_t i = 0; i < old_count; ++i)
-        (void) map_del_layer(ctx->m, ctx->lvl->layers.v[0].id);
-
-    for (size_t i = 1; i < ctx->layers.len; ++i) {
+    for (size_t i = 0; i < ctx->layers.len; ++i) {
         struct io_dd_layer_ref *lr = &ctx->layers.v[i];
         struct map_layer_def def = {
             .name = lr->name,
@@ -182,6 +191,10 @@ static bool io_dd_setup_layers(
         if (lr->id == map_id_nil) return false;
         if (lr->z == 500) ctx->walls_layer_id = lr->id;
         if (lr->z == 1000) ctx->labels_layer_id = lr->id;
+        if (i == 0) {
+            for (size_t k = 0; k < old_count; ++k)
+                (void) map_del_layer(ctx->m, ctx->lvl->layers.v[0].id);
+        }
     }
 
     ctx->lvl->active_layer = ctx->lvl->layers.v[0].id;
@@ -201,20 +214,24 @@ static void io_dd_import_env(struct io_dd_import_ctx *ctx, json_node_t j_lvl)
     struct rgba amb = io_dd_get_argb(
             ctx->doc, j_env, str_lit("ambient_light"), rgba_white());
 
-    uint8_t mx = locus_max(amb.r, locus_max(amb.g, amb.b));
-    float inten = (float) mx / 255.0f;
+    // Dungeondraft modulates albedo in sRGB space; convert to linear HDR so
+    // unlit regions match DD's visual brightness without washing out.
+    float lr = srgb_u8_to_linear(amb.r);
+    float lg = srgb_u8_to_linear(amb.g);
+    float lb = srgb_u8_to_linear(amb.b);
+    float inten = fmaxf(lr, fmaxf(lg, lb));
     struct rgba norm = rgba_white();
-    if (mx > 0) {
-        float scale = 255.0f / (float) mx;
+    if (inten > 1e-6f) {
         norm = make_rgba(
-                (uint8_t) locus_bound(lroundf((float) amb.r * scale), 0L, 255L),
-                (uint8_t) locus_bound(lroundf((float) amb.g * scale), 0L, 255L),
-                (uint8_t) locus_bound(lroundf((float) amb.b * scale), 0L, 255L),
+                linear_to_srgb_u8(lr / inten),
+                linear_to_srgb_u8(lg / inten),
+                linear_to_srgb_u8(lb / inten),
                 255);
     }
 
     struct map_light_env env = map_light_env_default();
     env.sun.enabled = false;
+    env.ao.strength = 0.25f;
     env.ambient.out = (struct map_light_amb) {
         .enabled = true,
         .color = norm,
@@ -648,8 +665,10 @@ static bool io_dd_is_stock_light_tex(struct str tex)
 {
     return str_eq_ci(tex, str_lit("res://textures/lights/point.png")) ||
            str_eq_ci(tex, str_lit("res://textures/lights/soft.png")) ||
+           str_eq_ci(tex, str_lit("res://textures/lights/fragments.png")) ||
            str_ends_with_ci(tex, str_lit("/point.png")) ||
-           str_ends_with_ci(tex, str_lit("/soft.png"));
+           str_ends_with_ci(tex, str_lit("/soft.png")) ||
+           str_ends_with_ci(tex, str_lit("/fragments.png"));
 }
 
 static void io_dd_import_lights(struct io_dd_import_ctx *ctx, json_node_t j_lvl)
@@ -668,29 +687,36 @@ static void io_dd_import_lights(struct io_dd_import_ctx *ctx, json_node_t j_lvl)
         locus_cleanup(map_light_free) struct map_light l =
             map_light_default(map_light_point);
         l.pos = pt_scale(pos_px, 1.0 / map_asset_ppc);
-        l.z = 1.5f;
+        l.z = 2.5f;
+        l.falloff = map_light_falloff_smooth;
 
-        double range = 0.0;
-        if (json_get_f64(doc, j_light, str_lit("range"), &range) && isfinite(range)) {
-            l.radius.outer = (float) locus_bound(
-                    range, (double) map_light_min_radius, (double) map_light_max_radius);
+        double rot = 0.0;
+        if (json_get_f64(doc, j_light, str_lit("rotation"), &rot) && isfinite(rot)) {
+            double norm = fmod(rot, 2.0 * f64_pi);
+            if (isfinite(norm)) l.angle = (float) norm;
         }
-        if (l.radius.core >= l.radius.outer)
-            l.radius.core = l.radius.outer * 0.25f;
-
-        double inten = 1.0;
-        if (json_get_f64(doc, j_light, str_lit("intensity"), &inten) && isfinite(inten)) {
-            l.intensity = (float) locus_bound(
-                    inten, 0.0, (double) map_light_max_intensity);
-        }
-
-        l.color.center = io_dd_get_argb(doc, j_light, str_lit("color"), rgba_white());
 
         struct str tex = {0};
         if (json_get_str(doc, j_light, str_lit("texture"), &tex) &&
             !str_empty(tex) && !io_dd_is_stock_light_tex(tex))
         {
             io_dd_import_uri(tex, ctx->res, &l.cookie);
+        }
+
+        double range = 0.0;
+        if (json_get_f64(doc, j_light, str_lit("range"), &range) && isfinite(range)) {
+            l.radius.outer = (float) locus_bound(
+                    range, (double) map_light_min_radius, (double) map_light_max_radius);
+        }
+        l.radius.core = l.radius.outer * 0.25f;
+
+        l.color.center = io_dd_get_argb(doc, j_light, str_lit("color"), rgba_white());
+
+        double inten = 1.0;
+        if (json_get_f64(doc, j_light, str_lit("intensity"), &inten) && isfinite(inten)) {
+            double scaled = inten * io_dd_light_gain(l.color.center);
+            l.intensity = (float) locus_bound(
+                    scaled, 0.0, (double) map_light_max_intensity);
         }
 
         bool shadows = true;
@@ -848,7 +874,7 @@ static struct map_grid io_dd_parse_grid(
     if (json_get_str(doc, j_grid, str_lit("texture"), &gtex) &&
         str_contains_ci(gtex, str_lit("dotted")))
     {
-        grid.line = map_grid_line_dots;
+        grid.line = map_grid_line_dashed;
     }
     else {
         grid.line = map_grid_line_solid;

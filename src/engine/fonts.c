@@ -430,7 +430,7 @@ static const struct font_glyph *fonts_glyph(struct font_spec spec, uint32_t cp)
         }
     }
     FT_Int32 load_flags = (spec.mode == font_mode_sdf)
-        ? FT_LOAD_NO_HINTING : FT_LOAD_DEFAULT;
+        ? (FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP) : FT_LOAD_NO_BITMAP;
     ft_err(FT_Load_Glyph(face, gid, load_flags));
     FT_GlyphSlot slot = face->glyph;
 

@@ -8,11 +8,6 @@
 // save as prefab modal
 // -----------------------------------------------------------------------------
 
-constexpr unit editor_prefab_modal_w     = 360;
-constexpr unit editor_prefab_modal_h     = 186;
-constexpr unit editor_prefab_modal_min_w = 280;
-constexpr unit editor_prefab_modal_min_h = 166;
-constexpr unit editor_prefab_modal_lbl_w = 48;
 constexpr size_t editor_prefab_slug_max  = 64;
 
 struct editor_prefab_modal
@@ -134,7 +129,6 @@ static void editor_prefab_modal_event(struct ui_modal *m)
 {
     struct editor_prefab_modal *pm = (struct editor_prefab_modal *) m;
 
-    (void) ui_input_poll(&pm->ui.name);
     bool submit = ui_input_event(&pm->ui.name);
     submit |= ui_input_event(&pm->ui.tags);
 
@@ -166,8 +160,8 @@ static void editor_prefab_modal_init(struct editor_prefab_modal *pm)
         .modal = ui_modal(
                 .title = "Save as Prefab",
                 .id = "prefab_save_modal",
-                .size = make_dim(editor_prefab_modal_w, editor_prefab_modal_h),
-                .min_size = make_dim(editor_prefab_modal_min_w, editor_prefab_modal_min_h),
+                .size = editor_st.panel.prefab.size,
+                .min_size = editor_st.panel.prefab.min,
                 .closable = true,
                 .ops = &editor_prefab_modal_ops),
         .ui = {
@@ -180,7 +174,7 @@ static void editor_prefab_modal_init(struct editor_prefab_modal *pm)
 
     ui_layout_build(ui_modal_panel(&pm->modal)) {
         ui_col(.gap = ui_gap_md, .w = ui_grow(1), .h = ui_grow(1)) {
-            ui_form(editor_prefab_modal_lbl_w, .gap_y = ui_gap_sm, .w = ui_grow(1)) {
+            ui_form(editor_st.panel.prefab.lbl_w, .gap_y = ui_gap_sm, .w = ui_grow(1)) {
                 ui_field("Name", &pm->ui.name, .w = ui_grow(1));
                 ui_field("Tags", &pm->ui.tags, .w = ui_grow(1));
             }

@@ -1,11 +1,11 @@
-/* types.c
+/* util.c
    Rémi Attab (remi.attab@gmail.com), 14 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
 
 
 // -----------------------------------------------------------------------------
-// ids & limits
+// kind helpers
 // -----------------------------------------------------------------------------
 
 struct str map_kind_str(enum map_kind kind)

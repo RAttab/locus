@@ -70,7 +70,18 @@ static void ui_file_dialog_try_confirm(struct ui_file_dialog *fd)
 
     if (!strbuf_empty(&fd->default_ext)) {
         struct str def_ext = strbuf_str(&fd->default_ext);
-        if (path_ext(trimmed).len == 0 && !path_has_ext(trimmed, def_ext)) {
+        bool matches_filter = false;
+        if (fd->filter.exts.len > 0) {
+            uint64_t fid = ui_dropdown_selected(&fd->filter.dd);
+            size_t fix = (fid > 0 && fid <= fd->filter.exts.len) ? (size_t) (fid - 1U) : 0U;
+            struct str fext = strbuf_str(&fd->filter.exts.v[fix]);
+            if (!str_empty(fext) && !str_eq(fext, str_lit("*")) &&
+                ui_file_ext_matches_multi(trimmed, fext))
+            {
+                matches_filter = true;
+            }
+        }
+        if (!matches_filter && !path_has_ext(trimmed, def_ext)) {
             if (def_ext.str[0] != '.') strbuf_push(&fd->pending_path, '.');
             strbuf_append(&fd->pending_path, def_ext);
             target = strbuf_str(&fd->pending_path);

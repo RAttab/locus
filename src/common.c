@@ -5,6 +5,8 @@
 
 #include "common.h"
 
+#include <stdatomic.h>
+
 
 // -----------------------------------------------------------------------------
 // endian
@@ -40,3 +42,20 @@ extern void *mem_array_alloc(size_t, size_t);
 extern void *mem_array_realloc(void *, size_t, size_t, size_t);
 extern void *mem_struct_alloc(size_t, size_t, size_t);
 extern void *mem_struct_realloc(void *, size_t, size_t, size_t, size_t);
+
+
+// -----------------------------------------------------------------------------
+// log
+// -----------------------------------------------------------------------------
+
+static atomic_bool locus_log_verbose = false;
+
+bool locus_verbose(void)
+{
+    return atomic_load_explicit(&locus_log_verbose, memory_order_relaxed);
+}
+
+void locus_set_verbose(bool verbose)
+{
+    atomic_store_explicit(&locus_log_verbose, verbose, memory_order_relaxed);
+}

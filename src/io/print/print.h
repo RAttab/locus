@@ -75,6 +75,7 @@ struct io_print_plan
 {
     uint32_t ppi;
     double cell_in;
+    double bpp_scale; // Empirical BPP multiplier (default 1.0)
     struct { uint32_t w, h; } map_px;
     struct { uint32_t rows, cols; } grid;
     io_print_sheet_arr sheets;
@@ -90,6 +91,12 @@ struct io_print_rec
     uint64_t est_bytes;
 };
 
+[[nodiscard]] static inline bool io_print_format_is_lossy(
+        enum image_format fmt, bool lossless)
+{
+    return (fmt == image_format_jpeg) || (fmt == image_format_webp && !lossless);
+}
+
 [[nodiscard]] struct io_print_opts io_print_opts_default(void);
 [[nodiscard]] bool io_print_opts_valid(const struct io_print_opts *);
 [[nodiscard]] bool io_print_opts_eq(
@@ -99,6 +106,10 @@ void io_print_plan_free(struct io_print_plan *);
 [[nodiscard]] bool io_print_plan_build(
         const struct map_grid *, const struct io_print_opts *,
         struct io_print_plan *out);
+[[nodiscard]] double io_print_estimate_bpp(
+        enum image_format fmt, uint8_t quality, bool lossless, uint32_t ppi);
+void io_print_plan_set_bpp_scale(
+        struct io_print_plan *, const struct io_print_opts *, double scale);
 [[nodiscard]] struct io_print_rec io_print_recommend(
         const struct io_print_plan *, const struct io_print_opts *);
 
@@ -115,5 +126,5 @@ bool io_print_sheet_path(
 [[nodiscard]] bool io_print_export_sheet(
         const struct map *, map_id level_id,
         const struct io_print_opts *, const struct io_print_sheet *,
-        struct str out_path, io_tile_render_fn, void *render_ctx,
+        struct str out_path, io_level_render_fn, void *render_ctx,
         struct io_report *opt_out_rep);

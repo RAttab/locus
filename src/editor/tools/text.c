@@ -8,7 +8,6 @@
 // constants & state
 // -----------------------------------------------------------------------------
 
-constexpr unit text_tool_lbl_w = 70;
 
 enum text_ckey : uint64_t
 {
@@ -749,7 +748,7 @@ static void text_tool_build_layout(struct text_tool *tt)
     ui_layout_tree_init(&tt->layout, nullptr);
     ui_layout_build_tree(&tt->layout) {
         ui_col(.gap = ui_gap_sm, .w = ui_grow(1)) {
-            ui_form(text_tool_lbl_w, .gap_y = ui_gap_xs) {
+            ui_form(editor_st.panel.lbl_w.text, .gap_y = ui_gap_xs) {
                 ui_field("Text",   &tt->ui.content);
                 ui_field("Family", &tt->ui.family);
                 ui_field("Style",  &tt->ui.style);
@@ -762,20 +761,20 @@ static void text_tool_build_layout(struct text_tool *tt)
                 ui_item(&tt->ui.align.center);
                 ui_item(&tt->ui.align.right);
             }
-            ui_form(text_tool_lbl_w, .gap_y = ui_gap_xs) {
+            ui_form(editor_st.panel.lbl_w.text, .gap_y = ui_gap_xs) {
                 ui_field("Size",  &tt->ui.size);
                 ui_field("Angle", &tt->ui.angle);
                 ui_field("Color", &tt->ui.color);
             }
             ui_rule();
             ui_item(&tt->ui.halo.on);
-            ui_form(text_tool_lbl_w, .gap_y = ui_gap_xs, .handle = &tt->nodes.halo_opts) {
+            ui_form(editor_st.panel.lbl_w.text, .gap_y = ui_gap_xs, .handle = &tt->nodes.halo_opts) {
                 ui_field("Color", &tt->ui.halo.color);
                 ui_field("Width", &tt->ui.halo.width);
             }
             ui_rule();
             ui_item(&tt->ui.box.on);
-            ui_form(text_tool_lbl_w, .gap_y = ui_gap_xs, .hidden = true,
+            ui_form(editor_st.panel.lbl_w.text, .gap_y = ui_gap_xs, .hidden = true,
                     .handle = &tt->nodes.box_opts)
             {
                 ui_field("Fill",     &tt->ui.box.fill);

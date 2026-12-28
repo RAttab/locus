@@ -1,4 +1,4 @@
-/* export_preset.h
+/* preset.h
    Rémi Attab (remi.attab@gmail.com), 25 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -15,8 +15,7 @@ constexpr size_t io_max_user_export_presets = 64;
 enum io_export_preset_id : uint8_t
 {
     io_export_preset_nil = 0,
-    io_export_preset_ansi_d_300,
-    io_export_preset_a1_300,
+    io_export_preset_print_match,
     io_export_preset_letter_tiled,
     io_export_preset_a4_tiled,
     io_export_preset_vtt_webp,
@@ -26,7 +25,7 @@ enum io_export_preset_id : uint8_t
 static_assert(sizeof(enum io_export_preset_id) == 1);
 
 constexpr enum io_export_preset_id io_export_preset_default_id =
-    io_export_preset_ansi_d_300;
+    io_export_preset_print_match;
 
 struct io_export_preset
 {
@@ -80,6 +79,9 @@ void io_export_preset_cfg_default(struct io_export_preset_cfg *out);
         struct io_export_preset_cfg *, struct str name);
 [[nodiscard]] const struct io_export_preset_def *io_export_preset_cfg_find_user_c(
         const struct io_export_preset_cfg *, struct str name);
+[[nodiscard]] bool io_export_preset_cfg_find_any(
+        const struct io_export_preset_cfg *, struct str name,
+        struct str *opt_out_key, struct io_print_opts *opt_out_opts);
 [[nodiscard]] struct io_export_preset_def io_export_preset_cfg_resolve_default(
         const struct io_export_preset_cfg *);
 [[nodiscard]] bool io_export_preset_cfg_upsert(

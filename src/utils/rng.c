@@ -53,7 +53,9 @@ uint64_t rng_step(struct rng *rng)
 
 bool rng_prob(struct rng *rng, double prob)
 {
-    return rng_step(rng) <= (uint64_t) (prob * rng_max());
+    if (!(prob > 0.0)) return false;
+    if (prob >= 1.0) return true;
+    return rng_f64(rng) < prob;
 }
 
 double rng_f64(struct rng *rng)
@@ -70,11 +72,14 @@ uint64_t rng_uni(struct rng *rng, uint64_t min, uint64_t max)
 
 uint64_t rng_exp(struct rng *rng, uint64_t min, uint64_t max)
 {
-    assert(max - min != 0);
-    return rng_uni(rng, min, rng_uni(rng, min+1, max+1));
+    assert(min < max);
+    uint64_t hi = min + 1 + rng_uni(rng, 0, max - min);
+    return rng_uni(rng, min, hi);
 }
 
 uint64_t rng_norm(struct rng *rng, uint64_t min, uint64_t max)
 {
-    return (rng_uni(rng, min, max) + rng_uni(rng, min, max)) / 2;
+    uint64_t a = rng_uni(rng, min, max);
+    uint64_t b = rng_uni(rng, min, max);
+    return (a / 2) + (b / 2) + ((a & b) & 1);
 }

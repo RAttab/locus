@@ -74,7 +74,7 @@ static struct
     enum chrome_view slots[chrome_slot_len];
     struct chrome_view_state views[chrome_view_len];
     struct ui_panel *cursor_panel;
-    struct { io_tile_render_fn fn; void *ctx; } tile_renderer;
+    struct { io_level_render_fn fn; void *ctx; } level_renderer;
 } chrome = { .init = false };
 
 static void chrome_ui_log_cb(struct str msg, void *)
@@ -165,6 +165,7 @@ void chrome_init(struct chrome_opts opts)
     if (has_assets_dir) (void) assets_db_scan_sync(session_assets_db());
 
     ui_init();
+    chrome_style_init();
     ui_set_log_fn(chrome_ui_log_cb, nullptr);
     chrome_cmd_init();
     chrome.cmd_gen = ui_cmd_gen();
@@ -234,16 +235,16 @@ struct ui_panel *chrome_cursor_panel(void)
     return chrome.cursor_panel;
 }
 
-void chrome_set_tile_renderer(io_tile_render_fn fn, void *ctx)
+void chrome_set_level_renderer(io_level_render_fn fn, void *ctx)
 {
-    chrome.tile_renderer.fn = fn;
-    chrome.tile_renderer.ctx = ctx;
+    chrome.level_renderer.fn = fn;
+    chrome.level_renderer.ctx = ctx;
 }
 
-io_tile_render_fn chrome_tile_renderer(void **out_ctx)
+io_level_render_fn chrome_level_renderer(void **out_ctx)
 {
-    if (out_ctx) *out_ctx = chrome.tile_renderer.ctx;
-    return chrome.tile_renderer.fn;
+    if (out_ctx) *out_ctx = chrome.level_renderer.ctx;
+    return chrome.level_renderer.fn;
 }
 
 bool chrome_render_map_thumb(uint32_t max_px, u8_arr *out_webp)
@@ -253,7 +254,7 @@ bool chrome_render_map_thumb(uint32_t max_px, u8_arr *out_webp)
     if (!engine_has_gl() || !max_px) return false;
 
     void *ctx = nullptr;
-    io_tile_render_fn render_fn = chrome_tile_renderer(&ctx);
+    io_level_render_fn render_fn = chrome_level_renderer(&ctx);
     const struct map *m = session_map();
     if (!render_fn || !m) return false;
 
@@ -263,13 +264,10 @@ bool chrome_render_map_thumb(uint32_t max_px, u8_arr *out_webp)
     if (bbox_empty(bounds) || !f64_is_pos(bw) || !f64_is_pos(bh))
         return false;
 
-    double max_src = (double) (UINT32_MAX / 4096U);
     uint32_t cap = locus_min(max_px, (uint32_t) 4096U);
-    uint32_t src_w = (uint32_t) llround(locus_bound(bw * 1024.0, 1.0, max_src));
-    uint32_t src_h = (uint32_t) llround(locus_bound(bh * 1024.0, 1.0, max_src));
-    uint32_t dst_w = 0, dst_h = 0;
-    image_fit_size(src_w, src_h, cap, cap, &dst_w, &dst_h);
-    if (!dst_w || !dst_h) return false;
+    double scale = (double) cap / locus_max(bw, bh);
+    uint32_t dst_w = (uint32_t) locus_bound(llround(bw * scale), (long long) 1, (long long) cap);
+    uint32_t dst_h = (uint32_t) locus_bound(llround(bh * scale), (long long) 1, (long long) cap);
 
     map_id lvl_id = m->active_level;
     if (lvl_id == map_id_nil && m->levels.len > 0) lvl_id = m->levels.v[0].id;
@@ -357,12 +355,12 @@ static struct rect chrome_chrome_and_canvas(
         struct rect win, struct rect *rail_out, struct rect *status_out)
 {
     bool st_vis = chrome_view_visible(chrome_view_status);
-    unit st_h = st_vis ? locus_min(ui_status_h, locus_max(win.h, (unit) 0)) : 0;
+    unit st_h = st_vis ? locus_min(chrome_st.status.h, locus_max(win.h, (unit) 0)) : 0;
     unit above_h = locus_max(win.h - st_h, (unit) 0);
     *status_out = st_vis ? make_rect(win.x, win.y + above_h, win.w, st_h) : rect_nil();
 
     bool rail_vis = chrome_view_visible(chrome_view_rail);
-    unit rail_w = rail_vis ? locus_min(ui_rail_w, locus_max(win.w, (unit) 0)) : 0;
+    unit rail_w = rail_vis ? locus_min(chrome_st.rail.w, locus_max(win.w, (unit) 0)) : 0;
     *rail_out = rail_vis ? make_rect(win.x, win.y, rail_w, above_h) : rect_nil();
 
     return make_rect(
@@ -397,6 +395,8 @@ static void chrome_event_view(enum chrome_view view)
     if (state->panel && !pop_skip) ui_panel_event_consume(state->panel);
 }
 
+static void chrome_workspace_debug_dump(void);
+
 void chrome_event(void)
 {
     session_tick();
@@ -407,8 +407,13 @@ void chrome_event(void)
     }
     chrome_flush_open_modals();
 
+    // Intercept F12 before overlays/modals/text-edit so debug dumps work everywhere.
+    if (ui_shortcut_match(ui_cmd_shortcut(chrome_cmd_debug_screenshot)))
+        chrome_workspace_debug_dump();
+
     ui_tooltip_unset();
     ui_overlay_event();
+    chrome_workspace_poll_background();
     if (ui_overlay_has_modal()) return;
 
     if (!ui_scope_is_active(chrome_scope_editor_text_edit))
@@ -445,14 +450,12 @@ bool chrome_point_occluded(struct pos p)
     return false;
 }
 
-static constexpr unit chrome_panel_default_w = 250;
-
 static unit chrome_drawer_want_w(enum chrome_view view)
 {
     if (!chrome_view_visible(view)) return 0;
     const struct chrome_view_state *state = chrome.views + view;
     unit w = (state->panel && state->panel->w.size.w > 0)
-        ? state->panel->w.size.w : chrome_panel_default_w;
+        ? state->panel->w.size.w : chrome_st.drawer.default_w;
     return locus_max(w, (unit) 0);
 }
 
@@ -521,6 +524,7 @@ void chrome_render(void)
     }
 
     chrome.cursor_panel = cursor_panel;
+    if (session_assets_db()) assets_db_frame_end(session_assets_db());
 }
 
 
@@ -852,8 +856,10 @@ void chrome_log_msg(enum status_type type, const char *msg, size_t len)
 
     struct str s = make_str_cstr_n(msg, len);
     chrome_status_log(type, s);
-    fprintf(stderr, "<%s> %.*s\n", prefix,
-            (int) locus_min(s.len, (size_t) INT_MAX), s.str ? s.str : "");
+    if (type != st_info || locus_verbose()) {
+        fprintf(stderr, "<%s> %.*s\n", prefix,
+                (int) locus_min(s.len, (size_t) INT_MAX), s.str ? s.str : "");
+    }
 }
 
 void chrome_logv(enum status_type type, const char *fmt, va_list args)
