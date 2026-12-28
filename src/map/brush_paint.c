@@ -23,48 +23,6 @@ static bool map_brush_dab_valid(const struct map_brush_dab *dab)
     return true;
 }
 
-static inline double map_brush_lattice_val(int64_t ix, int64_t iy)
-{
-    uint64_t h = (uint64_t) ix * 0x9E3779B185EBCA87ULL
-               ^ (uint64_t) iy * 0xC2B2AE3D27D4EB4FULL
-               ^ 0x165667B19E3779F9ULL;
-    h ^= h >> 30;
-    h *= 0xBF58476D1CE4E5B9ULL;
-    h ^= h >> 27;
-    h *= 0x94D049BB133111EBULL;
-    h ^= h >> 31;
-    // Map top 53 bits to [-1.0, 1.0).
-    return ((double) (h >> 11) * (1.0 / 9007199254740992.0)) * 2.0 - 1.0;
-}
-
-static double map_brush_value_noise_1(double x, double y)
-{
-    int64_t ix = (int64_t) floor(x);
-    int64_t iy = (int64_t) floor(y);
-    double fx = x - (double) ix;
-    double fy = y - (double) iy;
-
-    double ux = fx * fx * (3.0 - 2.0 * fx);
-    double uy = fy * fy * (3.0 - 2.0 * fy);
-
-    double v00 = map_brush_lattice_val(ix, iy);
-    double v10 = map_brush_lattice_val(ix + 1, iy);
-    double v01 = map_brush_lattice_val(ix, iy + 1);
-    double v11 = map_brush_lattice_val(ix + 1, iy + 1);
-
-    double vx0 = v00 + (v10 - v00) * ux;
-    double vx1 = v01 + (v11 - v01) * ux;
-    return vx0 + (vx1 - vx0) * uy;
-}
-
-static double map_brush_noise2(double x, double y)
-{
-    double o1 = map_brush_value_noise_1(x, y);
-    // Offset octave 2 to prevent radial symmetry around (0, 0).
-    double o2 = map_brush_value_noise_1(x * 2.0 + 17.3, y * 2.0 - 31.7);
-    return (2.0 / 3.0) * o1 + (1.0 / 3.0) * o2;
-}
-
 static double map_brush_dab_falloff(
         const struct map_brush_dab *dab,
         double lx_pix, double ly_pix, double lx_center, double ly_center)
@@ -75,7 +33,7 @@ static double map_brush_dab_falloff(
 
     if (dab->noise > 0.0) {
         double freq = 2.5 / locus_max(dab->radius, 0.25);
-        double n = map_brush_noise2(lx_pix * freq, ly_pix * freq);
+        double n = map_noise_fbm2(lx_pix * freq, ly_pix * freq);
         d += dab->noise * 0.45 * n;
     }
 

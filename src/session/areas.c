@@ -684,10 +684,11 @@ static const struct hist_ops session_hist_area_bool_ops = {
     .size_bytes = session_hist_area_bool_size,
 };
 
-enum map_area_bool_status session_area_apply_bool(
-        map_id area_id, const struct map_curve *operand, enum map_area_bool_op op)
+enum map_area_bool_status session_area_apply_bool_curves(
+        map_id area_id, const struct map_curve *operands, size_t operand_len,
+        enum map_area_bool_op op)
 {
-    if (!sess.map || !operand) return map_area_bool_invalid;
+    if (!sess.map || !operands || !operand_len) return map_area_bool_invalid;
     const struct map_area *area = map_area_get_c(sess.map, area_id);
     if (!area) return map_area_bool_invalid;
 
@@ -695,8 +696,11 @@ enum map_area_bool_status session_area_apply_bool(
     map_area_portals_collect(sess.map, area_id, &hosted);
 
     locus_cleanup(map_area_bool_result_free) struct map_area_bool_result res = {0};
-    if (!map_area_apply_bool(area, operand, op, hosted.v, hosted.len, 0.0, &res))
+    if (!map_area_apply_bool_curves(
+            area, operands, operand_len, op, hosted.v, hosted.len, 0.0, &res))
+    {
         return res.status;
+    }
 
     if (!map_area_valid(&res.next)) return map_area_bool_invalid;
     if (!bbox_valid(map_area_bounds(&res.next))) return map_area_bool_overflow;
@@ -747,4 +751,10 @@ enum map_area_bool_status session_area_apply_bool(
         return map_area_bool_invalid;
     }
     return map_area_bool_ok;
+}
+
+enum map_area_bool_status session_area_apply_bool(
+        map_id area_id, const struct map_curve *operand, enum map_area_bool_op op)
+{
+    return session_area_apply_bool_curves(area_id, operand, operand ? 1 : 0, op);
 }

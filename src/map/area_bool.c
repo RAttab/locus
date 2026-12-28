@@ -144,20 +144,56 @@ static bool map_area_bool_build_comps(
     return true;
 }
 
+static bool map_area_flat_intersects_poly(
+        const struct map_curve_flat *fa,
+        const struct poly *p,
+        const poly_ring_meta_arr *meta)
+{
+    size_t na = fa->edge.seg.len;
+    if (!na || !p->rings.len) return false;
+
+    for (size_t r = 0; r < p->rings.len; ++r) {
+        struct poly_ring ring = p->rings.v[r];
+        if (ring.len < 3) continue;
+        if (r < meta->len && meta->v[r].valid &&
+            !bbox_intersects(fa->bounds, meta->v[r].bounds))
+            continue;
+
+        const struct pt *b_pts = p->verts.v + ring.off;
+        for (size_t ea = 0; ea < na; ++ea) {
+            struct pt a0 = fa->pts.v[ea];
+            struct pt a1 = fa->pts.v[(ea + 1) % fa->pts.len];
+            struct bbox ab = bbox_expand(bbox_from_pt(a0), a1);
+            if (r < meta->len && meta->v[r].valid &&
+                !bbox_intersects(ab, meta->v[r].bounds))
+                continue;
+
+            for (uint32_t eb = 0; eb < ring.len; ++eb) {
+                struct pt b0 = b_pts[eb];
+                struct pt b1 = b_pts[(eb + 1) % ring.len];
+                if (!bbox_intersects(ab, bbox_expand(bbox_from_pt(b0), b1))) continue;
+                if (geom_segs_intersect(a0, a1, b0, b1)) return true;
+            }
+        }
+    }
+    return false;
+}
+
 static bool map_area_bool_mark_touched(
         const struct map_area_geom *src_geom,
-        const struct map_curve_flat *op_flat,
         const struct poly *op_poly,
+        const poly_ring_meta_arr *op_meta,
+        struct bbox op_bounds,
         map_area_bool_comp_arr *comps)
 {
     locus_cleanup(poly_free) struct poly isect = {0};
     for (size_t i = 0; i < comps->len; ++i) {
         struct map_area_bool_comp *c = &comps->v[i];
-        if (!bbox_intersects(c->bounds, op_flat->bounds)) continue;
+        if (!bbox_intersects(c->bounds, op_bounds)) continue;
 
         for (size_t k = 0; k < c->ring_ixs.len; ++k) {
             const struct map_area_ring_geom *rg = &src_geom->rings.v[c->ring_ixs.v[k]];
-            if (map_area_rings_intersect_edges(&rg->flat, op_flat, nullptr, nullptr)) {
+            if (map_area_flat_intersects_poly(&rg->flat, op_poly, op_meta)) {
                 c->touches = true;
                 break;
             }
@@ -288,10 +324,12 @@ struct map_area_bool_ctx
     struct { const struct map_area *area; const struct map_area_geom *geom; } src;
     struct
     {
-        const struct map_curve *cw, *ccw;
-        const struct map_curve_flat *flat;
+        const struct map_curve *curves;
+        size_t len;
         const struct poly *poly;
-        struct pt interior;
+        const poly_ring_meta_arr *meta;
+        const poly_ring_meta_arr *raw_meta;
+        bool cleaned;
         enum map_area_bool_op kind;
     } op;
     const map_area_bool_comp_arr *comps;
@@ -327,16 +365,16 @@ static void map_area_bool_emit_ctx_free(struct map_area_bool_emit_ctx *ec)
 }
 
 // A non-self-intersecting source ring is untouched by the boolean operand iff
-// its boundary has no edge intersections with op_flat and lies strictly on the
+// its boundary has no edge intersections with op_poly and lies strictly on the
 // surviving side of op_poly (inside for Intersect, outside for Union/Subtract).
 static bool map_area_bool_ring_untouched(
         const struct map_area_ring_geom *rg,
-        const struct map_curve_flat *op_flat,
         const struct poly *op_poly,
+        const poly_ring_meta_arr *op_meta,
         enum map_area_bool_op bool_op)
 {
     if (!rg->flat.pts.len || rg->flat.self_hits.len > 0) return false;
-    if (map_area_rings_intersect_edges(&rg->flat, op_flat, nullptr, nullptr))
+    if (map_area_flat_intersects_poly(&rg->flat, op_poly, op_meta))
         return false;
     bool in_op = poly_contains(op_poly, rg->flat.pts.v[0]);
     return (bool_op == map_area_bool_intersect) ? in_op : !in_op;
@@ -365,7 +403,7 @@ static void map_area_bool_preserve_rings(struct map_area_bool_emit_ctx *ec)
                 if (bits_has(&ec->kept.src, rx)) continue;
                 const struct map_area_ring_geom *rg = &bctx->src.geom->rings.v[rx];
                 if (!map_area_bool_ring_untouched(
-                        rg, bctx->op.flat, bctx->op.poly, bctx->op.kind))
+                        rg, bctx->op.poly, bctx->op.meta, bctx->op.kind))
                     continue;
                 if (!map_area_ring_matches_src(
                         r_pts, r.len, ec->meta->v[i].is_hole, r_bb, r_area,
@@ -402,6 +440,31 @@ static void map_area_bool_preserve_rings(struct map_area_bool_emit_ctx *ec)
     }
 }
 
+static bool map_area_poly_ring_to_curve(
+        const struct poly *p, size_t ring_ix, bool is_hole, double signed_area,
+        struct map_curve *out)
+{
+    struct poly_ring r = p->rings.v[ring_ix];
+    bool want_flip = is_hole ? (signed_area > 0.0) : (signed_area < 0.0);
+
+    map_curve_free(out);
+    out->closed = true;
+    for (uint32_t j = 0; j < r.len; ++j) {
+        uint32_t ix = want_flip ? (r.off + r.len - 1 - j) : (r.off + j);
+        struct pt pt = p->verts.v[ix];
+        if (out->pts.len > 0 && pt_dist2(arr_last(&out->pts)->pos, pt) <= 1e-24)
+            continue;
+        map_curve_push(out, pt);
+    }
+    while (out->pts.len > 1 &&
+           pt_dist2(arr_last(&out->pts)->pos, out->pts.v[0].pos) <= 1e-24)
+    {
+        out->pts.len--;
+        out->segs.len--;
+    }
+    return out->pts.len >= 3;
+}
+
 // Pass 2: emit genuinely modified/new rings and compute per-ring geometric lineage.
 static bool map_area_bool_emit_new_rings(struct map_area_bool_emit_ctx *ec)
 {
@@ -414,25 +477,9 @@ static bool map_area_bool_emit_new_rings(struct map_area_bool_emit_ctx *ec)
         struct poly_ring r = ec->poly->rings.v[i];
         if (r.len < 3 || !ec->meta->v[i].valid) continue;
 
-        double area = ec->meta->v[i].signed_area;
-        bool want_flip = ec->meta->v[i].is_hole ? (area > 0.0) : (area < 0.0);
-
-        map_curve_free(&curve);
-        curve.closed = true;
-        for (uint32_t j = 0; j < r.len; ++j) {
-            uint32_t ix = want_flip ? (r.off + r.len - 1 - j) : (r.off + j);
-            struct pt pt = ec->poly->verts.v[ix];
-            if (curve.pts.len > 0 && pt_dist2(arr_last(&curve.pts)->pos, pt) <= 1e-24)
-                continue;
-            map_curve_push(&curve, pt);
-        }
-        while (curve.pts.len > 1 &&
-               pt_dist2(arr_last(&curve.pts)->pos, curve.pts.v[0].pos) <= 1e-24)
-        {
-            curve.pts.len--;
-            curve.segs.len--;
-        }
-        if (curve.pts.len < 3) continue;
+        if (!map_area_poly_ring_to_curve(
+                ec->poly, i, ec->meta->v[i].is_hole, ec->meta->v[i].signed_area, &curve))
+            continue;
 
         uint32_t new_id = map_area_add_ring(bctx->dst, &curve);
         if (new_id == map_area_ring_nil) return false;
@@ -571,6 +618,62 @@ static bool map_area_bool_sub_fast_hole_ok(
     return true;
 }
 
+static bool map_area_bool_all_op_outers_contained(const struct map_area_bool_ctx *ctx)
+{
+    bool any_outer = false;
+    for (size_t k = 0; k < ctx->op.meta->len; ++k) {
+        const struct poly_ring_meta *om = &ctx->op.meta->v[k];
+        if (!om->valid || om->is_hole) continue;
+        any_outer = true;
+
+        // Pick a vertex on the outer ring itself (never inside an inner hole)
+        // and require bbox containment so a surrounding donut is never misread.
+        struct poly_ring r = ctx->op.poly->rings.v[k];
+        struct pt sample = (r.len > 0) ? ctx->op.poly->verts.v[r.off] : om->interior;
+        bool inside = false;
+        for (size_t i = 0; i < ctx->comps->len; ++i) {
+            if (bbox_contains_bbox(ctx->comps->v[i].bounds, om->bounds) &&
+                poly_contains(&ctx->comps->v[i].poly, sample))
+            {
+                inside = true;
+                break;
+            }
+        }
+        if (!inside) return false;
+    }
+    return any_outer;
+}
+
+static bool map_area_bool_add_disjoint_op(const struct map_area_bool_ctx *ctx)
+{
+    if (map_area_bool_all_op_outers_contained(ctx)) return true;
+
+    if (!ctx->op.cleaned) {
+        for (size_t k = 0; k < ctx->op.len; ++k) {
+            const struct poly_ring_meta *rm = &ctx->op.raw_meta->v[k];
+            bool want_cw = !rm->is_hole;
+            bool is_cw = (rm->signed_area > 0.0);
+            locus_cleanup(map_curve_free) struct map_curve oriented =
+                map_area_curve_orient(&ctx->op.curves[k], want_cw, is_cw);
+            if (map_area_add_ring(ctx->dst, &oriented) == map_area_ring_nil)
+                return false;
+        }
+        return true;
+    }
+
+    locus_cleanup(map_curve_free) struct map_curve curve = {0};
+    for (size_t k = 0; k < ctx->op.poly->rings.len; ++k) {
+        const struct poly_ring_meta *om = &ctx->op.meta->v[k];
+        if (!om->valid || fabs(om->signed_area) <= 1e-12) continue;
+        if (!map_area_poly_ring_to_curve(
+                ctx->op.poly, k, om->is_hole, om->signed_area, &curve))
+            continue;
+        if (map_area_add_ring(ctx->dst, &curve) == map_area_ring_nil)
+            return false;
+    }
+    return true;
+}
+
 static enum map_area_bool_status map_area_bool_exec_merged(
         const struct map_area_bool_ctx *ctx)
 {
@@ -594,13 +697,9 @@ static enum map_area_bool_status map_area_bool_exec_merged(
 
     if (!touched_list.len) {
         if (ctx->op.kind == map_area_bool_union) {
-            for (size_t i = 0; i < ctx->comps->len; ++i) {
-                if (poly_contains(&ctx->comps->v[i].poly, ctx->op.interior))
-                    return map_area_bool_ok;
-            }
-            if (map_area_add_ring(ctx->dst, ctx->op.cw) == map_area_ring_nil)
+            if (!map_area_bool_add_disjoint_op(ctx))
                 return map_area_bool_overflow;
-            return map_area_bool_ok;
+            return ctx->dst->rings.len ? map_area_bool_ok : map_area_bool_empty;
         }
         return ctx->dst->rings.len ? map_area_bool_ok : map_area_bool_empty;
     }
@@ -628,13 +727,17 @@ static enum map_area_bool_status map_area_bool_exec(const struct map_area_bool_c
             continue;
         }
 
-        if (ctx->op.kind == map_area_bool_subtract &&
-            map_area_bool_sub_fast_hole_ok(ctx->src.geom, c, ctx->op.poly, ctx->op.interior))
+        if (ctx->op.kind == map_area_bool_subtract && ctx->op.len == 1 &&
+            map_area_bool_sub_fast_hole_ok(
+                    ctx->src.geom, c, ctx->op.poly, ctx->op.meta->v[0].interior))
         {
             map_area_bool_copy_comp_verbatim(ctx->src.area, c, ctx->dst);
             // Brand-new hole: preserve all existing rings verbatim and do NOT add
             // the new hole to lineage so Pick-mode ops do not auto-pick it.
-            if (map_area_add_ring(ctx->dst, ctx->op.ccw) == map_area_ring_nil)
+            bool is_cw = (ctx->op.raw_meta->v[0].signed_area > 0.0);
+            locus_cleanup(map_curve_free) struct map_curve op_ccw =
+                map_area_curve_orient(&ctx->op.curves[0], false, is_cw);
+            if (map_area_add_ring(ctx->dst, &op_ccw) == map_area_ring_nil)
                 return map_area_bool_overflow;
             continue;
         }
@@ -827,8 +930,96 @@ static bool map_area_bool_remap_portals(
 
 
 // -----------------------------------------------------------------------------
-// map_area_apply_bool
+// map_area_apply_bool_curves & map_area_apply_bool
 // -----------------------------------------------------------------------------
+
+struct map_area_bool_op_data
+{
+    struct poly poly;
+    poly_ring_meta_arr meta;
+    poly_ring_meta_arr raw_meta;
+    struct bbox bounds;
+    bool cleaned;
+};
+
+static void map_area_bool_op_data_free(struct map_area_bool_op_data *d)
+{
+    poly_free(&d->poly);
+    arr_free(&d->meta);
+    arr_free(&d->raw_meta);
+    *d = (struct map_area_bool_op_data) {0};
+}
+
+typedef arr(struct map_curve_flat) map_area_flat_arr;
+
+static void map_area_flat_arr_free(map_area_flat_arr *fs)
+{
+    for (size_t i = 0; i < fs->len; ++i)
+        map_curve_flat_free(&fs->v[i]);
+    arr_free(fs);
+}
+
+static enum map_area_bool_status map_area_bool_prepare_op(
+        const struct map_curve *operands, size_t operand_len, double tol,
+        struct map_area_bool_op_data *out)
+{
+    locus_cleanup(map_area_flat_arr_free) map_area_flat_arr flats = {0};
+    arr_resize(&flats, operand_len);
+
+    locus_cleanup(poly_free) struct poly raw_poly = {0};
+    for (size_t i = 0; i < operand_len; ++i) {
+        if (!operands[i].closed || operands[i].pts.len < 3 || !map_curve_valid(&operands[i]))
+            return map_area_bool_invalid;
+        if (!map_curve_flatten(&operands[i], tol, &flats.v[i]) ||
+            flats.v[i].pts.len < 3 || flats.v[i].self_hits.len > 0)
+            return map_area_bool_invalid;
+        poly_add_ring(&raw_poly, flats.v[i].pts.v, flats.v[i].pts.len, poly_ring_auto);
+    }
+
+    poly_classify(&raw_poly, &out->raw_meta);
+    if (out->raw_meta.len != operand_len) return map_area_bool_invalid;
+    for (size_t i = 0; i < operand_len; ++i) {
+        if (!out->raw_meta.v[i].valid || fabs(out->raw_meta.v[i].signed_area) <= 1e-12)
+            return map_area_bool_invalid;
+    }
+
+    bool any_cross = false;
+    for (size_t i = 0; i < operand_len && !any_cross; ++i) {
+        for (size_t j = i + 1; j < operand_len; ++j) {
+            if (map_area_rings_intersect_edges(&flats.v[i], &flats.v[j], nullptr, nullptr)) {
+                any_cross = true;
+                break;
+            }
+        }
+    }
+
+    if (any_cross) {
+        if (!poly_clean(&raw_poly, &out->poly)) return map_area_bool_overflow;
+        out->cleaned = true;
+    }
+    else {
+        for (size_t i = 0; i < operand_len; ++i) {
+            enum poly_ring_role role = out->raw_meta.v[i].is_hole
+                ? poly_ring_hole : poly_ring_outer;
+            poly_add_ring(&out->poly, flats.v[i].pts.v, flats.v[i].pts.len, role);
+        }
+    }
+
+    poly_classify(&out->poly, &out->meta);
+    if (!out->poly.rings.len) return map_area_bool_invalid;
+
+    bool any_bounds = false;
+    bool has_outer = false;
+    for (size_t i = 0; i < out->meta.len; ++i) {
+        if (!out->meta.v[i].valid || fabs(out->meta.v[i].signed_area) <= 1e-12) continue;
+        if (!out->meta.v[i].is_hole) has_outer = true;
+        out->bounds = any_bounds
+            ? bbox_union(out->bounds, out->meta.v[i].bounds)
+            : out->meta.v[i].bounds;
+        any_bounds = true;
+    }
+    return (any_bounds && has_outer) ? map_area_bool_ok : map_area_bool_invalid;
+}
 
 void map_area_bool_result_free(struct map_area_bool_result *r)
 {
@@ -838,9 +1029,9 @@ void map_area_bool_result_free(struct map_area_bool_result *r)
     *r = (struct map_area_bool_result) {0};
 }
 
-bool map_area_apply_bool(
+bool map_area_apply_bool_curves(
         const struct map_area *src,
-        const struct map_curve *operand,
+        const struct map_curve *operands, size_t operand_len,
         enum map_area_bool_op op,
         const struct map_portal *const *hosted_portals, size_t hosted_len,
         double tol,
@@ -849,37 +1040,20 @@ bool map_area_apply_bool(
     if (!out) return false;
     map_area_bool_result_free(out);
 
-    if (!src || !operand || !map_area_valid(src) ||
-        !operand->closed || operand->pts.len < 3 || !map_curve_valid(operand) ||
+    if (!src || !operands || !operand_len || !map_area_valid(src) ||
         op > map_area_bool_intersect || !isfinite(tol))
     {
         out->status = map_area_bool_invalid;
         return false;
     }
 
-    locus_cleanup(map_curve_flat_free) struct map_curve_flat op_flat = {0};
-    if (!map_curve_flatten(operand, tol, &op_flat) ||
-        op_flat.pts.len < 3 || op_flat.self_hits.len > 0)
-    {
-        out->status = map_area_bool_invalid;
+    locus_cleanup(map_area_bool_op_data_free) struct map_area_bool_op_data op_data = {0};
+    enum map_area_bool_status prep_st = map_area_bool_prepare_op(
+            operands, operand_len, tol, &op_data);
+    if (prep_st != map_area_bool_ok) {
+        out->status = prep_st;
         return false;
     }
-
-    locus_cleanup(poly_free) struct poly op_poly = {0};
-    poly_add_ring(&op_poly, op_flat.pts.v, op_flat.pts.len, poly_ring_outer);
-
-    locus_cleanup(arr_cleanup) poly_ring_meta_arr op_meta = {0};
-    poly_classify(&op_poly, &op_meta);
-    if (!op_meta.len || !op_meta.v[0].valid || fabs(op_meta.v[0].signed_area) <= 1e-12) {
-        out->status = map_area_bool_invalid;
-        return false;
-    }
-
-    bool op_is_cw = (op_meta.v[0].signed_area > 0.0);
-    locus_cleanup(map_curve_free) struct map_curve op_cw =
-        map_area_curve_orient(operand, true, op_is_cw);
-    locus_cleanup(map_curve_free) struct map_curve op_ccw =
-        map_area_curve_orient(operand, false, op_is_cw);
 
     locus_cleanup(map_area_geom_free) struct map_area_geom src_geom = {0};
     if (!map_area_eval_geom(src, tol, &src_geom)) {
@@ -892,7 +1066,9 @@ bool map_area_apply_bool(
         out->status = map_area_bool_invalid;
         return false;
     }
-    if (!map_area_bool_mark_touched(&src_geom, &op_flat, &op_poly, &comps)) {
+    if (!map_area_bool_mark_touched(
+            &src_geom, &op_data.poly, &op_data.meta, op_data.bounds, &comps))
+    {
         out->status = map_area_bool_overflow;
         return false;
     }
@@ -914,11 +1090,12 @@ bool map_area_apply_bool(
     struct map_area_bool_ctx ctx = {
         .src = { .area = src, .geom = &src_geom },
         .op = {
-            .cw = &op_cw,
-            .ccw = &op_ccw,
-            .flat = &op_flat,
-            .poly = &op_poly,
-            .interior = op_meta.v[0].interior,
+            .curves = operands,
+            .len = operand_len,
+            .poly = &op_data.poly,
+            .meta = &op_data.meta,
+            .raw_meta = &op_data.raw_meta,
+            .cleaned = op_data.cleaned,
             .kind = op,
         },
         .comps = &comps,
@@ -942,4 +1119,16 @@ bool map_area_apply_bool(
     }
     out->status = map_area_bool_ok;
     return true;
+}
+
+bool map_area_apply_bool(
+        const struct map_area *src,
+        const struct map_curve *operand,
+        enum map_area_bool_op op,
+        const struct map_portal *const *hosted_portals, size_t hosted_len,
+        double tol,
+        struct map_area_bool_result *out)
+{
+    return map_area_apply_bool_curves(
+            src, operand, operand ? 1 : 0, op, hosted_portals, hosted_len, tol, out);
 }

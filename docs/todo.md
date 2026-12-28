@@ -20,12 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Brush — Stacked Per-Layer Terrain Brush & Area Circle Brush
 
-- **`[neon]` `map/area` multi-ring Circle Brush sweep, rocky roughness & multi-ring booleans (`map`, `session`)**:
-  - Implement `map_area_shape_brush()` (capsule sweep + binary-tree
-    `poly_bool_union` + optional rocky normal perturbation + `poly_clean()` +
-    closed-loop RDP multi-ring curves), `map_area_apply_bool_curves()`, and
-    `session_area_apply_bool_curves()` with unit and fuzz tests in
-    `test/map/area_test.c` and `test/session/`.
 - **`[neon]` `engine` `GL_R8` textures, `brush_mask` GLSL 450 shader & `paint`/`blur` icons (`engine`, `res`)**:
   - Add `render_tex_r8_{alloc,update}()`, `render_masked()`
     (`render_cmd_quad_masked` + `res/shaders/brush_mask.{vert,frag}` validated

@@ -42,6 +42,7 @@ struct map_curve
     bool closed;
     bool catmull_rom;
 };
+typedef arr(struct map_curve) map_curve_arr;
 
 struct map_curve_flat
 {
@@ -88,6 +89,7 @@ struct map_curve_sample
 // -----------------------------------------------------------------------------
 
 void map_curve_free(struct map_curve *);
+void map_curve_arr_free(map_curve_arr *);
 [[nodiscard]] struct map_curve map_curve_clone(const struct map_curve *);
 [[nodiscard]] bool map_curve_eq(const struct map_curve *, const struct map_curve *);
 [[nodiscard]] bool map_curve_valid(const struct map_curve *);

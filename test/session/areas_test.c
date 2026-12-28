@@ -1158,3 +1158,122 @@ static void t_session_areas_regressions(void)
 
     session_test_end(&log);
 }
+
+
+// -----------------------------------------------------------------------------
+// multi-ring booleans & brush curves undo/redo
+// -----------------------------------------------------------------------------
+
+static void t_session_areas_bool_curves(void)
+{
+    struct session_test_log log = {0};
+    session_test_begin(&log, str_nil());
+
+    struct map *m = session_map();
+    map_id lvl0 = m->active_level;
+    const struct map_level *lvl = map_level_c(m, lvl0);
+    map_id lyr0 = lvl->layers.v[0].id;
+    map_id lyr1 = lvl->layers.v[1].id;
+
+    // Build brushed donut operand: outer ~[2..18]^2 \ hole ~[6..14]^2
+    struct pt loop_pts[5] = {
+        { 4.0, 4.0 }, { 16.0, 4.0 }, { 16.0, 16.0 }, { 4.0, 16.0 }, { 4.0, 4.0 },
+    };
+    locus_cleanup(map_curve_arr_free) map_curve_arr donut = {0};
+    require(map_area_shape_brush(loop_pts, 5, (struct map_area_brush_opts) {
+        .radius = 1.5, .roughness = 0.0, .rdp_tol = 0.01,
+    }, &donut));
+    require(expect_eq(donut.len, 2UL));
+
+    // 1. Pillar [8..12]^2 inside donut hole with hosted portal
+    struct map_area pil_src = session_test_make_rect_area(
+            make_pt(8.0, 8.0), make_pt(12.0, 12.0), lyr0, lyr1);
+    map_id pil_id = session_add_area(lvl0, &pil_src);
+    map_area_free(&pil_src);
+    require(expect_ne(pil_id, map_id_nil));
+    uint32_t r_pil = map_area_get_c(m, pil_id)->rings.v[0].id;
+    map_id pil_wop = map_area_get_c(m, pil_id)->ops.v[1].id;
+
+    struct map_portal p_pil_s = session_test_make_area_portal(
+            pil_wop, r_pil, 0, 0.5, str_lit("fs:d/door.png"));
+    map_id p_pil = session_add_portal(lyr0, &p_pil_s);
+    map_portal_free(&p_pil_s);
+    require(expect_ne(p_pil, map_id_nil));
+
+    // Reject invalid inputs without pushing history
+    size_t h0 = hist_count(session_hist());
+    expect_eq(session_area_apply_bool_curves(pil_id, nullptr, 0, map_area_bool_union),
+            map_area_bool_invalid);
+    expect_eq(session_area_apply_bool_curves(pil_id, donut.v, 0, map_area_bool_union),
+            map_area_bool_invalid);
+    expect_eq(session_area_apply_bool_curves(map_id_nil, donut.v, donut.len, map_area_bool_union),
+            map_area_bool_invalid);
+    expect_eq(session_area_apply_bool_curves(pil_id, donut.v, donut.len, map_area_bool_intersect),
+            map_area_bool_empty);
+    expect_eq(hist_count(session_hist()), h0);
+
+    // Union brushed donut around pillar -> 3 rings, portal preserved, undo/redo exact
+    expect_eq(session_area_apply_bool_curves(pil_id, donut.v, donut.len, map_area_bool_union),
+            map_area_bool_ok);
+    expect_eq(map_area_get_c(m, pil_id)->rings.len, 3U);
+    expect_eq(map_portal_get_c(m, p_pil)->host.id, pil_wop);
+    expect_eq(map_portal_get_c(m, p_pil)->host.ring, r_pil);
+    expect(map_validate(m));
+
+    session_undo();
+    expect_eq(map_area_get_c(m, pil_id)->rings.len, 1U);
+    expect_eq(map_portal_get_c(m, p_pil)->host.ring, r_pil);
+    expect(map_validate(m));
+
+    session_redo();
+    expect_eq(map_area_get_c(m, pil_id)->rings.len, 3U);
+    expect(map_validate(m));
+
+    // 2. Large hall [0..20]^2 with portal on top edge -> Subtract donut cavern -> 3 rings, undo/redo
+    struct map_area hall_src = session_test_make_rect_area(
+            make_pt(0.0, 0.0), make_pt(20.0, 20.0), lyr0, lyr1);
+    map_id hall_id = session_add_area(lvl0, &hall_src);
+    map_area_free(&hall_src);
+    require(expect_ne(hall_id, map_id_nil));
+    uint32_t r_hall = map_area_get_c(m, hall_id)->rings.v[0].id;
+    map_id hall_wop = map_area_get_c(m, hall_id)->ops.v[1].id;
+
+    struct map_portal p_hall_s = session_test_make_area_portal(
+            hall_wop, r_hall, 0, 0.5, str_lit("fs:d/gate.png"));
+    map_id p_hall = session_add_portal(lyr0, &p_hall_s);
+    map_portal_free(&p_hall_s);
+    require(expect_ne(p_hall, map_id_nil));
+
+    expect_eq(session_area_apply_bool_curves(hall_id, donut.v, donut.len, map_area_bool_subtract),
+            map_area_bool_ok);
+    expect_eq(map_area_get_c(m, hall_id)->rings.len, 3U);
+    expect_eq(map_portal_get_c(m, p_hall)->host.id, hall_wop);
+    expect_eq(map_portal_get_c(m, p_hall)->host.ring, r_hall);
+    expect(map_validate(m));
+
+    // Subtracting donut again from hall \ donut has nothing left to carve (still 3 rings);
+    // undo back to [0..20]^2 then Intersect with donut -> 2 rings & detaches outer gate portal!
+    session_undo();
+    expect_eq(map_area_get_c(m, hall_id)->rings.len, 1U);
+
+    expect_eq(session_area_apply_bool_curves(hall_id, donut.v, donut.len, map_area_bool_intersect),
+            map_area_bool_ok);
+    expect_eq(map_area_get_c(m, hall_id)->rings.len, 2U);
+    expect_eq(map_portal_get_c(m, p_hall)->host.id, map_id_nil);
+    expect(session_test_layer_has_item(m, lyr1, p_hall));
+    expect(map_validate(m));
+
+    session_undo();
+    expect_eq(map_area_get_c(m, hall_id)->rings.len, 1U);
+    expect_eq(map_portal_get_c(m, p_hall)->host.id, hall_wop);
+    expect_eq(map_portal_get_c(m, p_hall)->host.ring, r_hall);
+    expect(!session_test_layer_has_item(m, lyr1, p_hall));
+    expect(map_validate(m));
+
+    session_redo();
+    expect_eq(map_area_get_c(m, hall_id)->rings.len, 2U);
+    expect_eq(map_portal_get_c(m, p_hall)->host.id, map_id_nil);
+    expect(map_validate(m));
+
+    session_test_end(&log);
+}

@@ -843,6 +843,407 @@ static void t_area_bool_regressions(void)
 
 
 // -----------------------------------------------------------------------------
+// circle brush shape & multi-ring booleans
+// -----------------------------------------------------------------------------
+
+static double area_ring_radial_span(
+        const struct map_curve *c, struct pt center, double *out_area)
+{
+    double r_min = INFINITY;
+    double r_max = 0.0;
+    locus_cleanup(poly_free) struct poly p = {0};
+    (void) poly_begin_ring(&p, poly_ring_auto);
+    for (size_t i = 0; i < c->pts.len; ++i) {
+        double d = pt_dist(c->pts.v[i].pos, center);
+        if (d < r_min) r_min = d;
+        if (d > r_max) r_max = d;
+        poly_push(&p, c->pts.v[i].pos);
+    }
+    if (out_area) *out_area = poly_ring_signed_area(&p, 0);
+    return r_max - r_min;
+}
+
+static void area_check_brush_geom(
+        struct test_loc loc, const map_curve_arr *rings, struct map_area_geom *out_geom)
+{
+    test_scope_push(loc, "rings=%zu", rings->len);
+    require(expect_gt(rings->len, 0UL));
+    locus_cleanup(map_area_free) struct map_area a = map_area_default();
+    for (size_t i = 0; i < rings->len; ++i) {
+        expect(rings->v[i].closed);
+        expect_ge(rings->v[i].pts.len, 3UL);
+        expect(map_curve_valid(&rings->v[i]));
+        expect_ne(map_area_add_ring(&a, &rings->v[i]), map_area_ring_nil);
+    }
+    expect(map_area_valid(&a));
+    expect(map_area_eval_geom(&a, 0.02, out_geom));
+    expect(!out_geom->has_error);
+    test_scope_pop();
+}
+
+static void t_area_shape_brush(void)
+{
+    locus_cleanup(map_curve_arr_free) map_curve_arr rings = {0};
+    locus_cleanup(map_area_geom_free) struct map_area_geom geom = {0};
+
+    // 1. Single-click circle stamp (len == 1) + Catmull-Rom flag + radius/roughness clamping
+    struct pt stamp_pt = make_pt(5.0, 5.0);
+    expect(map_area_shape_brush(&stamp_pt, 1, (struct map_area_brush_opts) {
+        .radius = 2.0,
+        .roughness = 0.0,
+        .rdp_tol = 0.0,
+        .catmull_rom = false,
+    }, &rings));
+    require(expect_eq(rings.len, 1UL));
+    expect(!rings.v[0].catmull_rom);
+    double stamp_area = 0.0;
+    double smooth_span = area_ring_radial_span(&rings.v[0], stamp_pt, &stamp_area);
+    expect_near(stamp_area, M_PI * 4.0, 0.2);
+    expect_lt(smooth_span, 0.02);
+    area_check_brush_geom(test_loc_here(), &rings, &geom);
+
+    expect(map_area_shape_brush(&stamp_pt, 1, (struct map_area_brush_opts) {
+        .radius = 0.01, // Clamps to map_brush_min_radius (0.1)
+        .roughness = -2.0, // Clamps to 0.0
+        .rdp_tol = 0.0,
+        .catmull_rom = true,
+    }, &rings));
+    require(expect_eq(rings.len, 1UL));
+    expect(rings.v[0].catmull_rom);
+    double min_area = 0.0;
+    (void) area_ring_radial_span(&rings.v[0], stamp_pt, &min_area);
+    expect_near(min_area, M_PI * map_brush_min_radius * map_brush_min_radius, 0.01);
+
+    expect(map_area_shape_brush(&stamp_pt, 1, (struct map_area_brush_opts) {
+        .radius = 50.0, // Clamps to map_brush_max_radius (16.0)
+        .roughness = 0.0,
+        .rdp_tol = 0.0,
+    }, &rings));
+    require(expect_eq(rings.len, 1UL));
+    double max_area = 0.0;
+    (void) area_ring_radial_span(&rings.v[0], stamp_pt, &max_area);
+    expect_near(max_area, M_PI * map_brush_max_radius * map_brush_max_radius, 8.0);
+
+    // 2. Multi-segment L-shape & dense S-curve corridor (with duplicate points)
+    struct pt l_pts[5] = {
+        { 0.0, 0.0 }, { 0.0, 0.0 }, { 10.0, 0.0 }, { 10.0 + 1e-12, 0.0 }, { 10.0, 10.0 },
+    };
+    expect(map_area_shape_brush(l_pts, 5, (struct map_area_brush_opts) {
+        .radius = 1.5,
+        .roughness = 0.0,
+        .rdp_tol = 0.02,
+        .catmull_rom = false,
+    }, &rings));
+    require(expect_eq(rings.len, 1UL));
+    area_check_brush_geom(test_loc_here(), &rings, &geom);
+    uint32_t isl = map_area_ring_nil;
+    expect(map_area_hit_island(&geom, make_pt(0.0, 0.0), &isl));
+    expect(map_area_hit_island(&geom, make_pt(10.0, 0.0), &isl));
+    expect(map_area_hit_island(&geom, make_pt(10.0, 10.0), &isl));
+    expect(!map_area_hit_island(&geom, make_pt(2.0, 8.0), &isl));
+
+    struct pt s_pts[40];
+    for (size_t i = 0; i < 40; ++i) {
+        double t = (double) i / 39.0;
+        s_pts[i] = make_pt(t * 20.0, 4.0 * sin(t * 2.0 * M_PI));
+    }
+    expect(map_area_shape_brush(s_pts, 40, (struct map_area_brush_opts) {
+        .radius = 1.0,
+        .roughness = 0.0,
+        .rdp_tol = 0.02,
+        .catmull_rom = true,
+    }, &rings));
+    require(expect_eq(rings.len, 1UL));
+    expect(rings.v[0].catmull_rom);
+    area_check_brush_geom(test_loc_here(), &rings, &geom);
+
+    // 3. Closed loop around an unbrushed center produces 2 rings (1 outer CW + 1 hole CCW)
+    struct pt loop_pts[5] = {
+        { 4.0, 4.0 }, { 16.0, 4.0 }, { 16.0, 16.0 }, { 4.0, 16.0 }, { 4.0, 4.0 },
+    };
+    expect(map_area_shape_brush(loop_pts, 5, (struct map_area_brush_opts) {
+        .radius = 1.5,
+        .roughness = 0.0,
+        .rdp_tol = 0.01,
+    }, &rings));
+    require(expect_eq(rings.len, 2UL));
+    area_check_brush_geom(test_loc_here(), &rings, &geom);
+    require(expect_eq(geom.rings.len, 2UL));
+    size_t outer_cnt = 0, hole_cnt = 0;
+    for (size_t i = 0; i < geom.rings.len; ++i) {
+        if (geom.rings.v[i].is_hole) {
+            hole_cnt++;
+            expect_lt(geom.meta.v[i].signed_area, 0.0);
+        }
+        else {
+            outer_cnt++;
+            expect_gt(geom.meta.v[i].signed_area, 0.0);
+        }
+    }
+    expect_eq(outer_cnt, 1UL);
+    expect_eq(hole_cnt, 1UL);
+    expect(!map_area_hit_island(&geom, make_pt(10.0, 10.0), &isl)); // Unbrushed hole center
+    expect(map_area_hit_island(&geom, make_pt(4.0, 10.0), &isl));
+    expect(map_area_hit_island(&geom, make_pt(16.0, 10.0), &isl));
+
+    // 4. Rocky roughness (0.0 vs 0.5 vs 1.0): deterministic, zero self-intersections, larger variance
+    locus_cleanup(map_curve_arr_free) map_curve_arr rough_a = {0};
+    locus_cleanup(map_curve_arr_free) map_curve_arr rough_b = {0};
+    locus_cleanup(map_curve_arr_free) map_curve_arr rough_hi = {0};
+
+    expect(map_area_shape_brush(&stamp_pt, 1, (struct map_area_brush_opts) {
+        .radius = 2.0, .roughness = 0.5, .rdp_tol = 0.0,
+    }, &rough_a));
+    expect(map_area_shape_brush(&stamp_pt, 1, (struct map_area_brush_opts) {
+        .radius = 2.0, .roughness = 0.5, .rdp_tol = 0.0,
+    }, &rough_b));
+    require(expect_eq(rough_a.len, rough_b.len));
+    for (size_t i = 0; i < rough_a.len; ++i)
+        expect(map_curve_eq(&rough_a.v[i], &rough_b.v[i]));
+
+    expect(map_area_shape_brush(&stamp_pt, 1, (struct map_area_brush_opts) {
+        .radius = 2.0, .roughness = 1.0, .rdp_tol = 0.0,
+    }, &rough_hi));
+
+    double mid_span = area_ring_radial_span(&rough_a.v[0], stamp_pt, nullptr);
+    double hi_span = area_ring_radial_span(&rough_hi.v[0], stamp_pt, nullptr);
+    expect_gt(mid_span, smooth_span + 0.05);
+    expect_gt(hi_span, mid_span);
+    area_check_brush_geom(test_loc_here(), &rough_a, &geom);
+    area_check_brush_geom(test_loc_here(), &rough_hi, &geom);
+
+    // Roughness = 1.0 on closed loop with hole stays clean (!geom.has_error)
+    expect(map_area_shape_brush(loop_pts, 5, (struct map_area_brush_opts) {
+        .radius = 1.5, .roughness = 1.0, .rdp_tol = 0.01,
+    }, &rings));
+    expect_eq(rings.len, 2UL);
+    area_check_brush_geom(test_loc_here(), &rings, &geom);
+
+    // Roughness clamping: 5.0 matches 1.0
+    expect(map_area_shape_brush(&stamp_pt, 1, (struct map_area_brush_opts) {
+        .radius = 2.0, .roughness = 5.0, .rdp_tol = 0.0,
+    }, &rough_b));
+    require(expect_eq(rough_b.len, rough_hi.len));
+    for (size_t i = 0; i < rough_b.len; ++i)
+        expect(map_curve_eq(&rough_b.v[i], &rough_hi.v[i]));
+
+    // 5. Invalid inputs clear pre-populated out_rings and return false
+    expect(!map_area_shape_brush(loop_pts, 5, (struct map_area_brush_opts) {
+        .radius = 1.0,
+    }, nullptr));
+
+    expect_gt(rings.len, 0UL);
+    expect(!map_area_shape_brush(nullptr, 1, (struct map_area_brush_opts) {
+        .radius = 1.0,
+    }, &rings));
+    expect_eq(rings.len, 0UL);
+
+    expect(map_area_shape_brush(&stamp_pt, 1, (struct map_area_brush_opts) { .radius = 1.0 }, &rings));
+    expect(!map_area_shape_brush(loop_pts, 0, (struct map_area_brush_opts) { .radius = 1.0 }, &rings));
+    expect_eq(rings.len, 0UL);
+
+    static const double bad_radii[] = { 0.0, -0.5, NAN, INFINITY, -INFINITY };
+    for (size_t i = 0; i < array_len(bad_radii); ++i) {
+        expect(!map_area_shape_brush(&stamp_pt, 1, (struct map_area_brush_opts) {
+            .radius = bad_radii[i],
+        }, &rings));
+        expect_eq(rings.len, 0UL);
+    }
+
+    expect(!map_area_shape_brush(&stamp_pt, 1, (struct map_area_brush_opts) {
+        .radius = 1.0, .roughness = NAN,
+    }, &rings));
+    expect(!map_area_shape_brush(&stamp_pt, 1, (struct map_area_brush_opts) {
+        .radius = 1.0, .rdp_tol = -0.1,
+    }, &rings));
+    expect(!map_area_shape_brush(&stamp_pt, 1, (struct map_area_brush_opts) {
+        .radius = 1.0, .rdp_tol = INFINITY,
+    }, &rings));
+
+    struct pt bad_pts[2] = { { 1.0, 2.0 }, { NAN, 3.0 } };
+    expect(!map_area_shape_brush(bad_pts, 2, (struct map_area_brush_opts) {
+        .radius = 1.0,
+    }, &rings));
+    bad_pts[1] = make_pt(2.0, INFINITY);
+    expect(!map_area_shape_brush(bad_pts, 2, (struct map_area_brush_opts) {
+        .radius = 1.0,
+    }, &rings));
+}
+
+static void t_area_bool_multi_ring(void)
+{
+    // Build a brushed donut operand (outer ~[2..18]^2 \ hole ~[6..14]^2)
+    struct pt loop_pts[5] = {
+        { 4.0, 4.0 }, { 16.0, 4.0 }, { 16.0, 16.0 }, { 4.0, 16.0 }, { 4.0, 4.0 },
+    };
+    locus_cleanup(map_curve_arr_free) map_curve_arr donut = {0};
+    require(map_area_shape_brush(loop_pts, 5, (struct map_area_brush_opts) {
+        .radius = 1.5, .roughness = 0.0, .rdp_tol = 0.01,
+    }, &donut));
+    require(expect_eq(donut.len, 2UL));
+
+    locus_cleanup(map_area_bool_result_free) struct map_area_bool_result res = {0};
+    locus_cleanup(map_area_geom_free) struct map_area_geom geom = {0};
+    uint32_t hit = map_area_ring_nil;
+
+    // 1. New area directly from brushed donut
+    {
+        locus_cleanup(map_area_free) struct map_area fresh = map_area_default();
+        for (size_t i = 0; i < donut.len; ++i)
+            expect_ne(map_area_add_ring(&fresh, &donut.v[i]), map_area_ring_nil);
+        expect(map_area_valid(&fresh));
+        expect(map_area_eval_geom(&fresh, 0.02, &geom));
+        expect(!geom.has_error);
+        expect_eq(geom.rings.len, 2UL);
+    }
+
+    // 2. Pillar [8..12]^2 strictly inside donut hole with Pick floor + wall + portal:
+    //    Union & Subtract both preserve pillar + portal + Pick verbatim!
+    {
+        locus_cleanup(map_area_free) struct map_area pillar = area_make_box(8.0, 8.0, 12.0, 12.0);
+        uint32_t r_pil = pillar.rings.v[0].id;
+
+        struct map_area_op fop = map_area_op_default(map_area_op_floor);
+        fop.target.mode = map_area_target_pick;
+        map_area_op_toggle_target(&fop, r_pil);
+        arr_push(&pillar.ops, fop);
+
+        struct map_area_op wop = map_area_op_default(map_area_op_wall);
+        wop.id = make_map_id(map_kind_area_op, 120);
+        map_asset_ref_set(&wop.wall.asset, str_lit("pack://w.png"), 256, 64);
+        arr_push(&pillar.ops, wop);
+
+        struct map_portal p = area_make_hosted_portal(wop.id, r_pil, 0, 0.5);
+        p.id = make_map_id(map_kind_portal, 121);
+        const struct map_portal *ptrs[1] = { &p };
+
+        // 2a. Union donut around pillar -> 3 rings (pillar depth-2 island + donut outer + donut hole)
+        expect(map_area_apply_bool_curves(
+                &pillar, donut.v, donut.len, map_area_bool_union, ptrs, 1, 0.02, &res));
+        expect_eq(res.status, map_area_bool_ok);
+        expect_eq(res.next.rings.len, 3UL);
+        expect_not_null(map_area_ring_find_c(&res.next, r_pil));
+        require(expect_eq(res.next.ops.v[0].target.ring_ids.len, 1UL));
+        expect_eq(res.next.ops.v[0].target.ring_ids.v[0], r_pil);
+        require(expect_eq(res.portal_maps.len, 1UL));
+        expect(!res.portal_maps.v[0].detached);
+        expect_eq(res.portal_maps.v[0].host.ring, r_pil);
+        expect(map_area_eval_geom(&res.next, 0.02, &geom));
+        expect(!geom.has_error);
+        expect(map_area_hit_island(&geom, make_pt(10.0, 10.0), &hit)); // Pillar
+        expect(!map_area_hit_island(&geom, make_pt(7.0, 10.0), &hit)); // Donut hole gap
+        expect(map_area_hit_island(&geom, make_pt(4.0, 10.0), &hit));  // Donut solid ring
+
+        // 2b. Subtract donut around pillar -> pillar survives untouched
+        expect(map_area_apply_bool_curves(
+                &pillar, donut.v, donut.len, map_area_bool_subtract, ptrs, 1, 0.02, &res));
+        expect_eq(res.status, map_area_bool_ok);
+        require(expect_eq(res.next.rings.len, 1UL));
+        expect_eq(res.next.rings.v[0].id, r_pil);
+        require(expect_eq(res.portal_maps.len, 1UL));
+        expect(!res.portal_maps.v[0].detached);
+        expect_eq(res.portal_maps.v[0].host.ring, r_pil);
+
+        // 2c. Intersect donut with pillar inside hole -> map_area_bool_empty
+        expect(!map_area_apply_bool_curves(
+                &pillar, donut.v, donut.len, map_area_bool_intersect, ptrs, 1, 0.02, &res));
+        expect_eq(res.status, map_area_bool_empty);
+
+        map_portal_free(&p);
+    }
+
+    // 3. Punching a donut-shaped cavern inside a larger area [0..20]^2 via Subtract:
+    //    Outer [0..20]^2 + portal preserved verbatim; donut hole + inner island created;
+    //    Pick floor inherits onto surviving inner island while Pick wall stays on outer.
+    {
+        locus_cleanup(map_area_free) struct map_area hall = area_make_box(0.0, 0.0, 20.0, 20.0);
+        uint32_t r_hall = hall.rings.v[0].id;
+
+        struct map_area_op fop = map_area_op_default(map_area_op_floor);
+        fop.target.mode = map_area_target_pick;
+        map_area_op_toggle_target(&fop, r_hall);
+        arr_push(&hall.ops, fop);
+
+        struct map_area_op wop = map_area_op_default(map_area_op_wall);
+        wop.id = make_map_id(map_kind_area_op, 130);
+        wop.target.mode = map_area_target_pick;
+        map_area_op_toggle_target(&wop, r_hall);
+        map_asset_ref_set(&wop.wall.asset, str_lit("pack://w.png"), 256, 64);
+        arr_push(&hall.ops, wop);
+
+        struct map_portal p = area_make_hosted_portal(wop.id, r_hall, 0, 0.5);
+        p.id = make_map_id(map_kind_portal, 131);
+        const struct map_portal *ptrs[1] = { &p };
+
+        expect(map_area_apply_bool_curves(
+                &hall, donut.v, donut.len, map_area_bool_subtract, ptrs, 1, 0.02, &res));
+        expect_eq(res.status, map_area_bool_ok);
+        require(expect_eq(res.next.rings.len, 3UL));
+        expect_not_null(map_area_ring_find_c(&res.next, r_hall));
+        expect(map_area_eval_geom(&res.next, 0.02, &geom));
+        expect(!geom.has_error);
+        expect(map_area_hit_island(&geom, make_pt(1.0, 1.0), &hit));
+        expect_eq(hit, r_hall);
+        expect(!map_area_hit_island(&geom, make_pt(4.0, 10.0), &hit));  // Carved donut channel
+        expect(map_area_hit_island(&geom, make_pt(10.0, 10.0), &hit)); // Island in donut center
+        expect_ne(hit, r_hall);
+
+        // Pick floor targets both r_hall and center island; Pick wall stays only on r_hall
+        expect_eq(res.next.ops.v[0].target.ring_ids.len, 2UL);
+        require(expect_eq(res.next.ops.v[1].target.ring_ids.len, 1UL));
+        expect_eq(res.next.ops.v[1].target.ring_ids.v[0], r_hall);
+        expect(!res.portal_maps.v[0].detached);
+        expect_eq(res.portal_maps.v[0].host.ring, r_hall);
+
+        // Intersect [0..20]^2 with donut -> produces the 2-ring donut
+        expect(map_area_apply_bool_curves(
+                &hall, donut.v, donut.len, map_area_bool_intersect, nullptr, 0, 0.02, &res));
+        expect_eq(res.status, map_area_bool_ok);
+        require(expect_eq(res.next.rings.len, 2UL));
+        expect(map_area_eval_geom(&res.next, 0.02, &geom));
+        expect(!geom.has_error);
+        expect(!map_area_hit_island(&geom, make_pt(1.0, 1.0), &hit));
+        expect(map_area_hit_island(&geom, make_pt(4.0, 10.0), &hit));
+        expect(!map_area_hit_island(&geom, make_pt(10.0, 10.0), &hit));
+
+        map_portal_free(&p);
+    }
+
+    // 4. Overlapping multi-curve operands cleaned via poly_clean() + invalid operand rejection
+    {
+        locus_cleanup(map_area_free) struct map_area base = area_make_box(0.0, 0.0, 4.0, 4.0);
+        struct map_curve ov[2] = {
+            area_make_rect(2.0, 0.0, 8.0, 4.0),
+            area_make_rect(6.0, 0.0, 12.0, 4.0),
+        };
+        expect(map_area_apply_bool_curves(
+                &base, ov, 2, map_area_bool_union, nullptr, 0, 0.02, &res));
+        expect_eq(res.status, map_area_bool_ok);
+        expect_eq(res.next.rings.len, 1UL);
+        struct bbox bb = map_area_bounds(&res.next);
+        expect_near(bb.x0, 0.0, 1e-6);
+        expect_near(bb.x1, 12.0, 1e-6);
+
+        // Invalid calls rejected cleanly
+        expect(!map_area_apply_bool_curves(
+                &base, nullptr, 0, map_area_bool_union, nullptr, 0, 0.02, &res));
+        expect_eq(res.status, map_area_bool_invalid);
+        expect(!map_area_apply_bool_curves(
+                &base, ov, 0, map_area_bool_union, nullptr, 0, 0.02, &res));
+        expect_eq(res.status, map_area_bool_invalid);
+
+        ov[1].closed = false;
+        expect(!map_area_apply_bool_curves(
+                &base, ov, 2, map_area_bool_union, nullptr, 0, 0.02, &res));
+        expect_eq(res.status, map_area_bool_invalid);
+
+        map_curve_free(&ov[0]);
+        map_curve_free(&ov[1]);
+    }
+}
+
+
+// -----------------------------------------------------------------------------
 // extruders & bake
 // -----------------------------------------------------------------------------
 
@@ -1728,15 +2129,38 @@ static void area_fuzz_op_bool(struct test_fuzz *fz, struct area_fuzz_state *s)
     double cy = test_fuzz_f64(fz, ab.y0 - 3.0, ab.y1 + 3.0);
     double w = test_fuzz_f64(fz, 1.5, 10.0);
     double h = test_fuzz_f64(fz, 1.5, 10.0);
-    locus_cleanup(map_curve_free) struct map_curve op_c = {0};
-    if (!area_fuzz_rand_shape(fz, cx, cy, w, h, &op_c)) return;
+
+    locus_cleanup(map_curve_arr_free) map_curve_arr op_rings = {0};
+    if (test_fuzz_chance(fz, 1, 3)) {
+        size_t n_pts = test_fuzz_range(fz, 1, 6);
+        struct pt stroke[6];
+        for (size_t i = 0; i < n_pts; ++i) {
+            stroke[i] = make_pt(
+                    test_fuzz_f64(fz, cx, cx + w),
+                    test_fuzz_f64(fz, cy, cy + h));
+        }
+        struct map_area_brush_opts bopts = {
+            .radius = test_fuzz_f64(fz, 0.3, 2.0),
+            .roughness = test_fuzz_chance(fz, 1, 2) ? test_fuzz_f64(fz, 0.0, 1.0) : 0.0,
+            .rdp_tol = test_fuzz_f64(fz, 0.0, 0.04),
+            .catmull_rom = false,
+        };
+        if (!map_area_shape_brush(stroke, n_pts, bopts, &op_rings)) return;
+    }
+    else {
+        struct map_curve op_c = {0};
+        if (!area_fuzz_rand_shape(fz, cx, cy, w, h, &op_c)) return;
+        arr_push(&op_rings, op_c);
+    }
 
     enum map_area_bool_op bop = (enum map_area_bool_op) test_fuzz_range(fz, 0, 2);
     locus_cleanup(arr_cleanup) map_portal_ref_arr hosted = {0};
     map_area_portals_collect(s->m, a->id, &hosted);
 
     locus_cleanup(map_area_bool_result_free) struct map_area_bool_result res = {0};
-    if (!map_area_apply_bool(a, &op_c, bop, hosted.v, hosted.len, 0.05, &res)) {
+    if (!map_area_apply_bool_curves(
+            a, op_rings.v, op_rings.len, bop, hosted.v, hosted.len, 0.05, &res))
+    {
         expect(res.status == map_area_bool_empty || res.status == map_area_bool_overflow);
         return;
     }
@@ -2008,6 +2432,74 @@ static void t_map_area_fuzz(void)
     }
 }
 
+static void t_map_area_brush_fuzz(void)
+{
+    locus_cleanup(test_fuzz_close) struct test_fuzz fz = test_fuzz_open(64);
+    while (test_fuzz_next(&fz)) {
+        test_stderr_clear();
+
+        size_t n_pts = test_fuzz_range(&fz, 1, 10);
+        struct pt stroke[10];
+        struct pt cur = make_pt(
+                test_fuzz_f64(&fz, -12.0, 12.0),
+                test_fuzz_f64(&fz, -12.0, 12.0));
+        for (size_t i = 0; i < n_pts; ++i) {
+            if (i > 0 && test_fuzz_chance(&fz, 1, 8)) {
+                stroke[i] = stroke[i - 1];
+                continue;
+            }
+            if (i > 0) {
+                cur = make_pt(
+                        cur.x + test_fuzz_f64(&fz, -5.0, 5.0),
+                        cur.y + test_fuzz_f64(&fz, -5.0, 5.0));
+            }
+            stroke[i] = cur;
+        }
+        if (n_pts >= 4 && test_fuzz_bool(&fz)) stroke[n_pts - 1] = stroke[0];
+
+        struct map_area_brush_opts opts = {
+            .radius = test_fuzz_f64(&fz, map_brush_min_radius, 3.0),
+            .roughness = test_fuzz_chance(&fz, 1, 2) ? test_fuzz_f64(&fz, 0.0, 1.0) : 0.0,
+            .rdp_tol = test_fuzz_f64(&fz, 0.0, 0.03),
+            .catmull_rom = false,
+        };
+
+        locus_cleanup(map_curve_arr_free) map_curve_arr r1 = {0};
+        locus_cleanup(map_curve_arr_free) map_curve_arr r2 = {0};
+        if (!map_area_shape_brush(stroke, n_pts, opts, &r1)) continue;
+        expect(map_area_shape_brush(stroke, n_pts, opts, &r2));
+        expect_eq(r1.len, r2.len);
+
+        locus_cleanup(map_area_free) struct map_area brushed = map_area_default();
+        for (size_t i = 0; i < r1.len; ++i) {
+            expect(map_curve_eq(&r1.v[i], &r2.v[i]));
+            expect(r1.v[i].closed && r1.v[i].pts.len >= 3 && map_curve_valid(&r1.v[i]));
+            expect_ne(map_area_add_ring(&brushed, &r1.v[i]), map_area_ring_nil);
+        }
+
+        locus_cleanup(map_area_geom_free) struct map_area_geom geom = {0};
+        expect(map_area_eval_geom(&brushed, 0.02, &geom));
+        expect(!geom.has_error);
+
+        // Apply multi-ring boolean against a base box
+        locus_cleanup(map_area_free) struct map_area base = area_make_box(-8.0, -8.0, 8.0, 8.0);
+        enum map_area_bool_op bop = (enum map_area_bool_op) test_fuzz_range(&fz, 0, 2);
+        locus_cleanup(map_area_bool_result_free) struct map_area_bool_result res = {0};
+        if (map_area_apply_bool_curves(&base, r1.v, r1.len, bop, nullptr, 0, 0.02, &res)) {
+            expect_eq(res.status, map_area_bool_ok);
+            expect(map_area_valid(&res.next));
+            locus_cleanup(map_area_geom_free) struct map_area_geom rgeom = {0};
+            expect(map_area_eval_geom(&res.next, 0.02, &rgeom));
+        }
+        else {
+            expect(res.status == map_area_bool_empty || res.status == map_area_bool_overflow);
+        }
+
+        char err_buf[128] = {0};
+        expect_eq(test_stderr_read(err_buf, sizeof(err_buf)), 0UL);
+    }
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -2016,11 +2508,14 @@ static void t_map_area_fuzz(void)
 static const struct test_case area_tests[] = {
     test_case(area_lifecycle_and_ops),
     test_case(area_shapes_and_eval),
+    test_case(area_shape_brush),
     test_case(area_booleans),
     test_case(area_bool_regressions),
+    test_case(area_bool_multi_ring),
     test_case(area_extruders_and_bake),
     test_case(area_scatter),
     test_case(area_scatter_contain),
     test_case(area_document_integration),
     test_fuzz_case(map_area_fuzz),
+    test_fuzz_case(map_area_brush_fuzz),
 };

@@ -337,6 +337,9 @@ bool session_entity_is_movable_layer_item(const struct map *, map_id);
         map_id area_id, uint32_t ring_id, size_t vert_ix);
 [[nodiscard]] enum map_area_bool_status session_area_apply_bool(
         map_id area_id, const struct map_curve *operand, enum map_area_bool_op op);
+[[nodiscard]] enum map_area_bool_status session_area_apply_bool_curves(
+        map_id area_id, const struct map_curve *operands, size_t operand_len,
+        enum map_area_bool_op op);
 
 [[nodiscard]] map_id session_add_area_op(
         map_id area_id, map_id layer_id, const struct map_area_op *src);
