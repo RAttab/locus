@@ -128,11 +128,20 @@ float max3(vec3 v)
 }
 
 // Safe vertical occlusion step: guards against GLSL 4.50 smoothstep(e0, e1, h)
-// UB when z_ray is large enough that float32 ULP collapses z_ray - dz == z_ray + dz.
+// UB when z_ray is large enough that float32 ULP collapses z_ray - dz == z_ray + dz,
+// and takes an exact binary step when dz <= 0 (crisp zero-radius sun).
 float smooth_occ(float z_ray, float dz, float h)
 {
+    if (dz <= 0.0) return (h >= z_ray) ? 1.0 : 0.0;
     float e0 = z_ray - dz, e1 = z_ray + dz;
     return (e1 > e0) ? smoothstep(e0, e1, h) : ((h >= z_ray) ? 1.0 : 0.0);
+}
+
+// Vertical penumbra half-width at distance `dist`: exact 0 for crisp zero-radius
+// lights/suns so flat shadow edges stay binary instead of softening by +/-1e-4.
+float pen_dz(float dist, float pen_slope)
+{
+    return (pen_slope > 0.0) ? max(dist * pen_slope, 1e-4) : 0.0;
 }
 
 // Maps [world] position `q` (Y-down) into height buffer [uv] (bottom-up FBO).
@@ -378,7 +387,7 @@ float eval_roof_transit_ray(
 
     // Early out if opaque walls already cover everything below u_roof_h at s_lo.
     float b_lo = smooth_occ(
-            ctx.z_recv + s_lo * ctx.slope, max(s_lo * ctx.pen_slope, 1e-4), u_roof_h);
+            ctx.z_recv + s_lo * ctx.slope, pen_dz(s_lo, ctx.pen_slope), u_roof_h);
     if (b_lo <= col_occ + 1e-4) return 0.0;
 
     float s_fade0 = max(ctx.s_roof - ctx.transit_margin, 0.0);
@@ -394,7 +403,7 @@ float eval_roof_transit_ray(
         float r = sample_roof_hard(ctx.p + ray_dir * s);
         if (r <= 0.0) continue;
         float b_s = smooth_occ(
-                ctx.z_recv + s * ctx.slope, max(s * ctx.pen_slope, 1e-4), u_roof_h);
+                ctx.z_recv + s * ctx.slope, pen_dz(s, ctx.pen_slope), u_roof_h);
         float overlap = max(b_s - col_occ, 0.0);
         if (overlap <= 0.0) break;
         float fade = has_fade ? (1.0 - smoothstep(s_fade0, s_hi, s)) : 1.0;
@@ -431,7 +440,7 @@ float wall_vertical_occ(
                         : ((w_h >= z_ray) ? 1.0 : 0.0);
     }
     else {
-        float dz = max(x_hit * ctx.pen_slope, 1e-4);
+        float dz = pen_dz(x_hit, ctx.pen_slope);
         s_z = smooth_occ(z_ray, dz, w_h);
     }
     if (roof_seal && s_z < 1.0 && x_hit <= ctx.s_roof + ctx.roof_back) {
@@ -754,7 +763,7 @@ float eval_height_occ(
 {
     if (hs.y <= 0.0 || hs.x <= 0.0) return 0.0;
     float z_ray = z_recv + s * slope + eps_z;    // [world] ray centerline + bias
-    float dz = max(s * pen_slope, 1e-4);         // [world] vertical penumbra half-width
+    float dz = pen_dz(s, pen_slope);             // [world] vertical penumbra half-width
     return hs.y * smooth_occ(z_ray, dz, hs.x);
 }
 
