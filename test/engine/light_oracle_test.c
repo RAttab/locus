@@ -204,6 +204,62 @@ static void t_light_oracle_cpu_raytracer_local(void)
     struct light_oracle_diff dp = light_oracle_compare(&sc, &gpu_spot, &cpu_spot, 1.5, 48);
     light_oracle_check_diff(test_loc_here(), "local_spot_hard", &dp, 8.0, 8U);
 
+    // Regression: hard_wall_shadows local light with source_radius < 0.5 * delta_px
+    // (including <= 0.05 * delta_px and 0.0) grazing a finite-height horizontal wall.
+    // Guards both eval_local_pass() honoring raw source_radius in hard mode and
+    // light_oracle_eval_local_px() sampling vertical penumbras whenever r_eff > 1e-5.
+    {
+        const double l_x = 30.9, l_y = 36.9, l_z = 10.4, w_y = 26.0;
+        const float z_ray = (float) (((w_y - 14.5) / (l_y - 14.5)) * l_z);
+        const struct { const char *name; float rs, dz; bool expect_lit; } cases[] = {
+            { "local_hard_tiny_rs_grazing", 0.03168f, 0.0018f, true  },
+            { "local_hard_tiny_rs_blocked", 0.03168f, 0.10f,   false },
+            { "local_hard_zero_rs_blocked", 0.0f,     0.01f,   false },
+        };
+        for (size_t i = 0; i < array_len(cases); ++i) {
+            test_scope_push(test_loc_here(), "%s rs=%.5f dz=%.4f",
+                    cases[i].name, (double) cases[i].rs, (double) cases[i].dz);
+            const struct light_oracle_wall hw = {
+                .a = make_pt(4.0, w_y), .b = make_pt(60.0, w_y),
+                .height = z_ray + cases[i].dz, .opacity = 1.0f,
+            };
+            const struct light_oracle_scene hsc = { .walls = &hw, .walls_len = 1U };
+            const struct render_light_src hsrc = {
+                .pos = make_pt(l_x, l_y),
+                .z = (float) l_z,
+                .radius = 36.0f,
+                .core_radius = 12.0f,
+                .falloff = 1.1f,
+                .halo_falloff = 1.2f,
+                .source_radius = cases[i].rs,
+                .center = rgba_white(),
+                .edge = make_rgba(210, 185, 155, 255),
+                .intensity = 0.95f,
+            };
+            light_oracle_upload_walls(rl, hsc.walls, hsc.walls_len);
+            render_light_srcs_clear(rl);
+            render_light_add(rl, hsrc);
+            locus_cleanup(image_free) struct image hgpu = light_oracle_solve_read(vp, rl, albedo, comp);
+            locus_cleanup(image_free) struct image hcpu = light_oracle_render_local(vp, &hsc, &hsrc, true);
+
+            struct rgba gp = *image_at(&hgpu, 29U, 14U);
+            struct rgba cp = *image_at(&hcpu, 29U, 14U);
+            if (cases[i].expect_lit) {
+                expect_gt(gp.r, 40U);
+                expect_gt(cp.r, 40U);
+                expect_le(light_oracle_rgb_max_diff(gp, cp), 10);
+            }
+            else {
+                expect_le(gp.r, 1U);
+                expect_le(cp.r, 1U);
+            }
+            struct light_oracle_diff hd = light_oracle_compare(&hsc, &hgpu, &hcpu, 1.8, 52);
+            light_oracle_check_diff(
+                    test_loc_here(), cases[i].name, &hd, cases[i].expect_lit ? 8.0 : 4.0, 4U);
+            test_scope_pop();
+        }
+    }
+
     render_light_free(rl);
     render_target_free(albedo);
     expect_eq(glGetError(), (GLenum) GL_NO_ERROR);

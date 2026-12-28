@@ -323,7 +323,7 @@ wall_eval_ctx make_wall_eval_ctx(
     ctx.slope = slope;
     ctx.pen_slope = pen_slope;
     // Emitter projection scale: maps lateral angle (y/x) onto [-1, +1] emitter cone.
-    ctx.scale = is_sun ? (1.0 / max(pen_slope, 1e-8)) : (d_l / r_eff);
+    ctx.scale = is_sun ? (1.0 / max(pen_slope, 1e-8)) : (d_l / max(r_eff, 1e-8));
     ctx.inv_scale = 1.0 / max(ctx.scale, 1e-8);
     // Stratified sub-bin jitter in (0, 1) keeps penumbras unbiased without boundary leaks.
     ctx.j_u = clamp(ign(gl_FragCoord.xy), 1e-4, 0.9999);
@@ -1300,9 +1300,11 @@ vec4 eval_local_pass(vec2 p, vec2 px_world, float delta_px, float delta_s)
     i_rad *= eval_cone_mask(l, -d_hat);
     if (max3(i_rad) <= 1e-6) return vec4(0.0);
 
+    bool hard = (u_flags & flag_hard_wall) != 0u;
     float z_recv = sample_z_recv(p);                // [world]
-    // Floor emitter radius at half a lightmap pixel for crisp 1 [px] AA edges.
-    float r_eff = max(l.pos_z_rs.w, 0.5 * delta_px); // [world]
+    // Floor emitter radius at half a lightmap pixel for crisp 1 [px] AA edges in soft
+    // mode; honor raw source_radius in hard-wall mode (matches CPU oracle).
+    float r_eff = hard ? l.pos_z_rs.w : max(l.pos_z_rs.w, 0.5 * delta_px); // [world]
     float slope = (l.pos_z_rs.z - z_recv) / d;      // dz / d toward light elevation
     float pen_slope = r_eff / d;                    // angular penumbra slope
     // Cap horizontal soft-ray fan so large emitters (r_s > d) never stretch ray_lim
@@ -1319,7 +1321,6 @@ vec4 eval_local_pass(vec2 p, vec2 px_world, float delta_px, float delta_s)
             p, z_recv, d_hat, d, slope, pen_slope, horiz_slope, delta_s, eps_z, false);
     if (ov.avg <= 1e-5) return vec4(0.0);
 
-    bool hard = (u_flags & flag_hard_wall) != 0u;
     float min_tw = min(t_wall.r, min(t_wall.g, t_wall.b));
     if (!hard && ov.partial && l.wall_slice.y > 0u && min_tw < 0.999) {
         wall_eval_ctx ctx = make_wall_eval_ctx(

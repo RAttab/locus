@@ -3867,7 +3867,7 @@ render_light_composite(layer_map, rl, scene_albedo, view_rect, (struct render_li
       Multi-seed differential fuzzing with the zoomed <code>256&#x00D7;256</code> multi-threaded 3D CPU
       raytracer (<a href="raytracing.html" style="color: var(--accent);"><code>test/engine/light_oracle_deep_test.c</code></a>,
       125,500+ randomized scenes combining concave/wall-free roofs, finite walls, stained glass, hard/soft
-      toggles, and 3D heightfield props) uncovered seven subtle geometric and numerical divergences in
+      toggles, and 3D heightfield props) uncovered eight subtle geometric and numerical divergences in
       <code>res/shaders/light_accum.frag</code> and <code>res/shaders/light_ao.frag</code>:
     </p>
     <table>
@@ -3913,6 +3913,11 @@ render_light_composite(layer_map, rl, scene_albedo, view_rect, (struct render_li
           <td><strong>7. Zero-radius crisp sun penumbra floor leak</strong><br>(<code>pen_dz</code>, <code>smooth_occ</code>, <code>wall_vertical_occ</code>, <code>eval_height_occ</code>, <code>eval_roof_transit_ray</code>)</td>
           <td>Flooring the vertical penumbra half-width to <code>max(dist * pen_slope, 1e-4)</code> even when <code>pen_slope &#x2264; 0</code> (crisp zero-radius sun <code>angular_radius == 0</code>) turned an entire pixel row grazing a horizontal wall or heightfield top within <code>|z<sub>ray</sub> &#x2212; h| &lt; 1e-4</code> into <code>smoothstep(-1e-4, 1e-4, ~0) &#x2248; 0.53</code> (~175 sRGB instead of 56 sRGB).</td>
           <td>Route vertical penumbra width through <code>pen_dz(dist, pen_slope)</code> returning <code>(pen_slope &gt; 0.0) ? max(dist * pen_slope, 1e-4) : 0.0</code>, and make <code>smooth_occ()</code> take an exact binary step <code>(h &gt;= z<sub>ray</sub>) ? 1.0 : 0.0</code> whenever <code>dz &#x2264; 0.0</code> (locked by regression <code>regress_hard_sun_grazing_horiz_edge</code>).</td>
+        </tr>
+        <tr>
+          <td><strong>8. Hard-wall local light emitter-radius floor</strong><br>(<code>eval_local_pass</code>, <code>make_wall_eval_ctx</code>)</td>
+          <td><code>eval_local_pass()</code> floored <code>r_eff</code> to <code>0.5 &#x00D7; delta_px</code> even when <code>flag_hard_wall</code> was set, softening finite-height vertical shadow edges on zero- and tiny-radius hard-wall local lights (contradicting the CPU oracle and <code>algos/raytracing.html</code>). Simultaneously, <code>light_oracle_eval_local_px()</code> skipped vertical sampling below <code>0.05 &#x00D7; delta_px</code>, collapsing sub-pixel non-zero bulbs to a single ray.</td>
+          <td>Honor raw <code>source_radius</code> in <code>eval_local_pass()</code> when <code>flag_hard_wall</code> is set (guarding <code>ctx.scale</code> with <code>max(r_eff, 1e-8)</code>) while keeping the <code>0.5 &#x00D7; delta_px</code> AA floor in soft mode, and align oracle <code>use_u_wall</code> / <code>use_v</code> thresholds to <code>1e-5</code> (locked by <code>local_hard_{tiny,zero}_rs_*</code>).</td>
         </tr>
       </tbody>
     </table>
