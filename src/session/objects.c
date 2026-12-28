@@ -774,6 +774,11 @@ bool session_move_entities_to_layer_pos(
     if (!dst_lyr || !dst_lvl || dst_lvl->id != sess.map->active_level || dst_lyr->locked)
         return false;
 
+    session_brush_stroke_cancel_impl(true);
+    dst_lyr = map_layer_c(sess.map, target_layer_id, &dst_lvl);
+    if (!dst_lyr || !dst_lvl || dst_lvl->id != sess.map->active_level || dst_lyr->locked)
+        return false;
+
     locus_cleanup(htable_free) struct htable moved_set = {0};
     locus_cleanup(arr_cleanup) map_id_arr moved = {0};
     locus_cleanup(arr_cleanup) map_id_arr need_layer = {0};

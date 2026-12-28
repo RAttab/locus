@@ -5,6 +5,8 @@
 
 #include "map.h"
 
+#include <stdatomic.h>
+
 #include "map/util.c"
 #include "map/grid.c"
 #include "map/curve.c"

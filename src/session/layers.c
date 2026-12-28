@@ -406,6 +406,10 @@ bool session_del_layer(map_id layer_id)
     const struct map_layer *l = map_layer_c(sess.map, layer_id, &lvl);
     if (!l || lvl->layers.len <= 1) return false;
 
+    session_brush_stroke_cancel_impl(true);
+    l = map_layer_c(sess.map, layer_id, &lvl);
+    if (!l || lvl->layers.len <= 1) return false;
+
     uint32_t topics = session_topic_layers | session_topic_history;
     if (l->items.len > 0) topics |= session_topic_entities;
 
@@ -591,6 +595,11 @@ bool session_set_layer_visible(map_id layer_id, bool visible)
 
 bool session_set_layer_locked(map_id layer_id, bool locked)
 {
+    if (!sess.map) return false;
+    const struct map_layer *l = map_layer_c(sess.map, layer_id, nullptr);
+    if (!l) return false;
+    if (l->locked == locked) return true;
+    session_brush_stroke_cancel_impl(true);
     return session_set_layer_flag(
             layer_id, session_hist_prop_locked, locked, str_lit("Layer Lock"));
 }

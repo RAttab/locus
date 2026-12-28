@@ -698,6 +698,9 @@ static bool session_push_entities_layer(
 
 bool session_set_entities_layer(const map_id *ids, size_t len, map_id layer_id)
 {
+    if (!sess.map || !ids || !len || !map_layer_c(sess.map, layer_id, nullptr))
+        return false;
+    session_brush_stroke_cancel_impl(true);
     return session_push_entities_layer(ids, len, layer_id, true);
 }
 
@@ -1051,9 +1054,17 @@ static void session_del_collect_pruned_groups(
     }
 }
 
+static void session_del_snap_layer(
+        struct htable *seen_layers, map_id lid, session_layer_order_arr *out)
+{
+    if (lid && htable_put(seen_layers, lid, 1).ok)
+        session_layer_orders_snap_push(sess.map, lid, out);
+}
+
 bool session_del_entities(const map_id *ids, size_t len)
 {
     if (!sess.map || !ids || !len) return false;
+    session_brush_stroke_cancel_impl(true);
 
     locus_cleanup(htable_free) struct htable seen = {0};
     struct session_hist_del_ents *c = mem_alloc_t(c);
@@ -1096,48 +1107,25 @@ bool session_del_entities(const map_id *ids, size_t len)
     session_del_collect_pruned_groups(c, &seen);
 
     locus_cleanup(htable_free) struct htable seen_layers = {0};
-    for (size_t i = 0; i < c->brushes.len; ++i) {
-        map_id lid = c->brushes.v[i].layer_id;
-        if (lid && htable_put(&seen_layers, lid, 1).ok)
-            session_layer_orders_snap_push(sess.map, lid, &c->prev_orders);
-    }
-    for (size_t i = 0; i < c->paths.len; ++i) {
-        map_id lid = c->paths.v[i].layer_id;
-        if (lid && htable_put(&seen_layers, lid, 1).ok)
-            session_layer_orders_snap_push(sess.map, lid, &c->prev_orders);
-    }
-    for (size_t i = 0; i < c->walls.len; ++i) {
-        map_id lid = c->walls.v[i].layer_id;
-        if (lid && htable_put(&seen_layers, lid, 1).ok)
-            session_layer_orders_snap_push(sess.map, lid, &c->prev_orders);
-    }
+    for (size_t i = 0; i < c->brushes.len; ++i)
+        session_del_snap_layer(&seen_layers, c->brushes.v[i].layer_id, &c->prev_orders);
+    for (size_t i = 0; i < c->paths.len; ++i)
+        session_del_snap_layer(&seen_layers, c->paths.v[i].layer_id, &c->prev_orders);
+    for (size_t i = 0; i < c->walls.len; ++i)
+        session_del_snap_layer(&seen_layers, c->walls.v[i].layer_id, &c->prev_orders);
     for (size_t i = 0; i < c->portals.len; ++i) {
-        if (c->portals.v[i].host.id != map_id_nil) continue;
-        map_id lid = c->portals.v[i].layer_id;
-        if (lid && htable_put(&seen_layers, lid, 1).ok)
-            session_layer_orders_snap_push(sess.map, lid, &c->prev_orders);
+        if (c->portals.v[i].host.id == map_id_nil)
+            session_del_snap_layer(&seen_layers, c->portals.v[i].layer_id, &c->prev_orders);
     }
-    for (size_t i = 0; i < c->objects.len; ++i) {
-        map_id lid = c->objects.v[i].layer_id;
-        if (lid && htable_put(&seen_layers, lid, 1).ok)
-            session_layer_orders_snap_push(sess.map, lid, &c->prev_orders);
-    }
-    for (size_t i = 0; i < c->texts.len; ++i) {
-        map_id lid = c->texts.v[i].layer_id;
-        if (lid && htable_put(&seen_layers, lid, 1).ok)
-            session_layer_orders_snap_push(sess.map, lid, &c->prev_orders);
-    }
-    for (size_t i = 0; i < c->ops.len; ++i) {
-        map_id lid = c->ops.v[i].op.layer_id;
-        if (lid && htable_put(&seen_layers, lid, 1).ok)
-            session_layer_orders_snap_push(sess.map, lid, &c->prev_orders);
-    }
+    for (size_t i = 0; i < c->objects.len; ++i)
+        session_del_snap_layer(&seen_layers, c->objects.v[i].layer_id, &c->prev_orders);
+    for (size_t i = 0; i < c->texts.len; ++i)
+        session_del_snap_layer(&seen_layers, c->texts.v[i].layer_id, &c->prev_orders);
+    for (size_t i = 0; i < c->ops.len; ++i)
+        session_del_snap_layer(&seen_layers, c->ops.v[i].op.layer_id, &c->prev_orders);
     for (size_t i = 0; i < c->areas.len; ++i) {
-        for (size_t j = 0; j < c->areas.v[i].ops.len; ++j) {
-            map_id lid = c->areas.v[i].ops.v[j].layer_id;
-            if (lid && htable_put(&seen_layers, lid, 1).ok)
-                session_layer_orders_snap_push(sess.map, lid, &c->prev_orders);
-        }
+        for (size_t j = 0; j < c->areas.v[i].ops.len; ++j)
+            session_del_snap_layer(&seen_layers, c->areas.v[i].ops.v[j].layer_id, &c->prev_orders);
     }
 
     size_t total = c->brushes.len + c->paths.len + c->walls.len + c->portals.len
@@ -1152,10 +1140,8 @@ bool session_del_entities(const map_id *ids, size_t len)
     if (c->lights.len > 0) topics |= session_topic_lights;
 
     size_t brush_bytes = c->brushes.len * sizeof(*c->brushes.v);
-    for (size_t i = 0; i < c->brushes.len; ++i) {
-        brush_bytes += c->brushes.v[i].chunks.len
-            * (sizeof(*c->brushes.v[i].chunks.v) + sizeof(*c->brushes.v[i].chunks.v[0]));
-    }
+    for (size_t i = 0; i < c->brushes.len; ++i)
+        brush_bytes += session_brush_mem_bytes(&c->brushes.v[i]);
 
     struct str lbl = total == 1 ? str_lit("Delete Entity") : str_lit("Delete Entities");
     return session_push_hist(

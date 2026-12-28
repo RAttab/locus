@@ -8,6 +8,13 @@
 // internal helpers
 // -----------------------------------------------------------------------------
 
+static _Atomic uint64_t map_brush_next_gen = 1;
+
+static uint64_t map_brush_alloc_gen(void)
+{
+    return atomic_fetch_add_explicit(&map_brush_next_gen, 1, memory_order_relaxed);
+}
+
 static inline bool map_brush_chunk_coords_ok(int32_t cx, int32_t cy)
 {
     return cx >= -map_brush_chunk_limit && cx < map_brush_chunk_limit
@@ -84,6 +91,7 @@ struct map_brush map_brush_clone(const struct map_brush *src)
             const struct map_brush_chunk *sc = src->chunks.v[i];
             struct map_brush_chunk *dc = mem_alloc_t(dc);
             *dc = *sc;
+            dc->gen = map_brush_alloc_gen();
             arr_push(&dst.chunks, dc);
             struct htable_ret r = htable_put(
                     &dst.chunk_index, map_brush_chunk_key(dc->cx, dc->cy),
@@ -191,6 +199,7 @@ struct map_brush_chunk *map_brush_chunk_ensure(
     if (!c) return nullptr;
     c->cx = cx;
     c->cy = cy;
+    c->gen = map_brush_alloc_gen();
 
     size_t ix = b->chunks.len;
     arr_push(&b->chunks, c);
@@ -237,10 +246,45 @@ size_t map_brush_prune_empty(struct map_brush *b)
     return pruned;
 }
 
-static inline uint8_t map_brush_chunk_px_at(
-        const struct map_brush_chunk *c, uint32_t x, uint32_t y)
+static bool map_brush_gather_halo(
+        const struct map_brush *b, int32_t cx, int32_t cy,
+        const struct map_brush_chunk *opt_center, uint32_t r, uint8_t *out)
 {
-    return c ? c->px[y * map_brush_chunk_px + x] : 0;
+    assert(b && out && r > 0 && r <= map_brush_chunk_px);
+    const struct map_brush_chunk *nbs[3][3] = {0};
+    bool any = false;
+    for (int32_t oy = -1; oy <= 1; ++oy) {
+        for (int32_t ox = -1; ox <= 1; ++ox) {
+            const struct map_brush_chunk *nb = (ox == 0 && oy == 0 && opt_center)
+                ? opt_center
+                : map_brush_chunk_get_c(b, cx + ox, cy + oy);
+            nbs[oy + 1][ox + 1] = nb;
+            if (nb) any = true;
+        }
+    }
+    if (!any) return false;
+
+    uint32_t w = map_brush_chunk_px;
+    uint32_t s = w + 2U * r;
+    memset(out, 0, (size_t) s * (size_t) s);
+
+    for (int32_t oy = -1; oy <= 1; ++oy) {
+        for (int32_t ox = -1; ox <= 1; ++ox) {
+            const struct map_brush_chunk *nb = nbs[oy + 1][ox + 1];
+            if (!nb) continue;
+
+            uint32_t sx0 = (ox < 0) ? (w - r) : 0;
+            uint32_t sy0 = (oy < 0) ? (w - r) : 0;
+            uint32_t sw = (ox == 0) ? w : r;
+            uint32_t sh = (oy == 0) ? w : r;
+            uint32_t dx0 = (ox < 0) ? 0 : (ox == 0 ? r : w + r);
+            uint32_t dy0 = (oy < 0) ? 0 : (oy == 0 ? r : w + r);
+
+            for (uint32_t row = 0; row < sh; ++row)
+                memcpy(&out[(dy0 + row) * s + dx0], &nb->px[(sy0 + row) * w + sx0], sw);
+        }
+    }
+    return true;
 }
 
 void map_brush_sample_border(
@@ -248,36 +292,6 @@ void map_brush_sample_border(
         uint8_t out_66x66[66 * 66])
 {
     assert(b && c && out_66x66);
-    constexpr uint32_t w = map_brush_chunk_px;
-    constexpr uint32_t s = w + 2;
-
-    memset(out_66x66, 0, s * s);
-    for (uint32_t y = 0; y < w; ++y)
-        memcpy(&out_66x66[(y + 1) * s + 1], &c->px[y * w], w);
-
-    const struct map_brush_chunk *n_t = map_brush_chunk_get_c(b, c->cx, c->cy - 1);
-    const struct map_brush_chunk *n_b = map_brush_chunk_get_c(b, c->cx, c->cy + 1);
-    const struct map_brush_chunk *n_l = map_brush_chunk_get_c(b, c->cx - 1, c->cy);
-    const struct map_brush_chunk *n_r = map_brush_chunk_get_c(b, c->cx + 1, c->cy);
-
-    if (n_t) memcpy(&out_66x66[1], &n_t->px[(w - 1) * w], w);
-    if (n_b) memcpy(&out_66x66[(w + 1) * s + 1], &n_b->px[0], w);
-    if (n_l) {
-        for (uint32_t y = 0; y < w; ++y)
-            out_66x66[(y + 1) * s] = n_l->px[y * w + (w - 1)];
-    }
-    if (n_r) {
-        for (uint32_t y = 0; y < w; ++y)
-            out_66x66[(y + 1) * s + (w + 1)] = n_r->px[y * w];
-    }
-
-    const struct map_brush_chunk *n_tl = map_brush_chunk_get_c(b, c->cx - 1, c->cy - 1);
-    const struct map_brush_chunk *n_tr = map_brush_chunk_get_c(b, c->cx + 1, c->cy - 1);
-    const struct map_brush_chunk *n_bl = map_brush_chunk_get_c(b, c->cx - 1, c->cy + 1);
-    const struct map_brush_chunk *n_br = map_brush_chunk_get_c(b, c->cx + 1, c->cy + 1);
-
-    out_66x66[0] = map_brush_chunk_px_at(n_tl, w - 1, w - 1);
-    out_66x66[w + 1] = map_brush_chunk_px_at(n_tr, 0, w - 1);
-    out_66x66[(w + 1) * s] = map_brush_chunk_px_at(n_bl, w - 1, 0);
-    out_66x66[(w + 1) * s + (w + 1)] = map_brush_chunk_px_at(n_br, 0, 0);
+    bool ok = map_brush_gather_halo(b, c->cx, c->cy, c, 1U, out_66x66);
+    assert(ok);
 }

@@ -512,14 +512,23 @@ static bool map_area_bool_emit_new_rings(struct map_area_bool_emit_ctx *ec)
             if (!ln.is_hole) {
                 const struct map_area_ring_geom *og = &bctx->src.geom->rings.v[comp->outer_ix];
                 struct pt comp_int = map_area_src_ring_sample_pt(bctx->src.geom, comp->outer_ix);
-                if (map_area_rings_share_boundary(
+                bool surf_hit = map_area_rings_share_boundary(
                         r_pts, r.len, r_bb,
                         og->flat.pts.v, og->flat.pts.len, og->flat.bounds) ||
-                    poly_contains(&comp->poly, ec->meta->v[i].interior) ||
-                    poly_contains(&out_ring_poly, comp_int))
-                {
-                    map_area_u32_push_uniq(&ln.src.surf, og->ring_id);
+                    poly_contains(&comp->poly, ec->meta->v[i].interior);
+                if (!surf_hit) {
+                    if (poly_contains(&comp->poly, comp_int)) {
+                        surf_hit = poly_contains(&out_ring_poly, comp_int);
+                    }
+                    else if (comp->poly.rings.len > 1) {
+                        locus_cleanup(poly_free) struct poly tmp = {0};
+                        if (!poly_bool(&comp->poly, &out_ring_poly, poly_bool_intersect, &tmp))
+                            return false;
+                        surf_hit = (tmp.rings.len > 0);
+                    }
                 }
+                if (surf_hit)
+                    map_area_u32_push_uniq(&ln.src.surf, og->ring_id);
             }
         }
 

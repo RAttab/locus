@@ -124,13 +124,15 @@ static struct map_brush_px_box map_brush_chunk_px_bounds(
     };
 }
 
-static bool map_brush_dab_paint_chunk(
+static bool map_brush_dab_chunk(
         const struct map_brush_dab_ctx *ctx, int32_t cx, int32_t cy,
-        bool *out_changed)
+        bool *out_changed, bool *out_prune)
 {
-    struct map_brush_px_box pxb = map_brush_chunk_px_bounds(ctx, cx, cy);
-
+    bool erase = (ctx->dab->mode == map_brush_erase);
     struct map_brush_chunk *c = map_brush_chunk_get(ctx->b, cx, cy);
+    if (erase && !c) return true;
+
+    struct map_brush_px_box pxb = map_brush_chunk_px_bounds(ctx, cx, cy);
     bool recorded = false;
     bool changed = false;
 
@@ -141,19 +143,21 @@ static bool map_brush_dab_paint_chunk(
     for (uint32_t py = pxb.y0; py <= pxb.y1; ++py) {
         double ly_pix = oy + ((double) py + 0.5) * inv_ppc;
         for (uint32_t px = pxb.x0; px <= pxb.x1; ++px) {
+            size_t idx = py * map_brush_chunk_px + px;
+            uint8_t dst = c ? c->px[idx] : 0;
+            if (erase ? (dst == 0) : (dst == 255)) continue;
+
             double lx_pix = ox + ((double) px + 0.5) * inv_ppc;
             double fall = map_brush_dab_falloff(
                     ctx->dab, lx_pix, ly_pix, ctx->center.x, ctx->center.y);
             double a = fall * ctx->dab->strength;
             if (a <= 0.0) continue;
 
-            size_t idx = py * map_brush_chunk_px + px;
-            uint8_t dst = c ? c->px[idx] : 0;
-            if (dst == 255) continue;
-
-            long val = lround((double) dst + (255.0 - (double) dst) * a);
+            long val = erase
+                ? lround((double) dst - (double) dst * a)
+                : lround((double) dst + (255.0 - (double) dst) * a);
             if (fall > 0.25 && ctx->dab->strength > 0.0 && val == (long) dst)
-                val = (long) dst + 1;
+                val = (long) dst + (erase ? -1L : 1L);
             uint8_t next = (uint8_t) locus_bound(val, 0L, 255L);
             if (next == dst) continue;
 
@@ -170,65 +174,13 @@ static bool map_brush_dab_paint_chunk(
 
             if (dst == 0) c->non_zero++;
             c->px[idx] = next;
-            changed = true;
-        }
-    }
-
-    if (changed) {
-        c->gen++;
-        *out_changed = true;
-    }
-    return true;
-}
-
-static bool map_brush_dab_erase_chunk(
-        const struct map_brush_dab_ctx *ctx, int32_t cx, int32_t cy,
-        bool *out_changed, bool *out_prune)
-{
-    struct map_brush_chunk *c = map_brush_chunk_get(ctx->b, cx, cy);
-    if (!c) return true;
-
-    struct map_brush_px_box pxb = map_brush_chunk_px_bounds(ctx, cx, cy);
-
-    bool recorded = false;
-    bool changed = false;
-
-    double ox = (double) cx * (double) map_brush_chunk_cells;
-    double oy = (double) cy * (double) map_brush_chunk_cells;
-    constexpr double inv_ppc = 1.0 / (double) map_brush_ppc;
-
-    for (uint32_t py = pxb.y0; py <= pxb.y1; ++py) {
-        double ly_pix = oy + ((double) py + 0.5) * inv_ppc;
-        for (uint32_t px = pxb.x0; px <= pxb.x1; ++px) {
-            size_t idx = py * map_brush_chunk_px + px;
-            uint8_t dst = c->px[idx];
-            if (dst == 0) continue;
-
-            double lx_pix = ox + ((double) px + 0.5) * inv_ppc;
-            double fall = map_brush_dab_falloff(
-                    ctx->dab, lx_pix, ly_pix, ctx->center.x, ctx->center.y);
-            double a = fall * ctx->dab->strength;
-            if (a <= 0.0) continue;
-
-            long val = lround((double) dst - (double) dst * a);
-            if (fall > 0.25 && ctx->dab->strength > 0.0 && val == (long) dst)
-                val = (long) dst - 1;
-            uint8_t next = (uint8_t) locus_bound(val, 0L, 255L);
-            if (next == dst) continue;
-
-            if (!recorded) {
-                map_brush_stroke_record(ctx->stroke, cx, cy, c);
-                recorded = true;
-            }
-
-            c->px[idx] = next;
             if (next == 0) c->non_zero--;
             changed = true;
         }
     }
 
     if (changed) {
-        c->gen++;
+        c->gen = map_brush_alloc_gen();
         *out_changed = true;
         if (c->non_zero == 0) *out_prune = true;
     }
@@ -240,44 +192,6 @@ struct map_brush_smooth_tile
     int32_t cx, cy;
     uint8_t px[map_brush_chunk_bytes];
 };
-
-static bool map_brush_smooth_gather_68x68(
-        const struct map_brush *b, int32_t cx, int32_t cy,
-        uint8_t out_68x68[68 * 68])
-{
-    bool any_neighbor = false;
-    for (int32_t oy = -1; oy <= 1 && !any_neighbor; ++oy) {
-        for (int32_t ox = -1; ox <= 1; ++ox) {
-            if (map_brush_chunk_get_c(b, cx + ox, cy + oy)) {
-                any_neighbor = true;
-                break;
-            }
-        }
-    }
-    if (!any_neighbor) return false;
-
-    constexpr uint32_t w = map_brush_chunk_px;
-    constexpr uint32_t s = w + 4;
-    memset(out_68x68, 0, s * s);
-
-    for (int32_t oy = -1; oy <= 1; ++oy) {
-        for (int32_t ox = -1; ox <= 1; ++ox) {
-            const struct map_brush_chunk *nb = map_brush_chunk_get_c(b, cx + ox, cy + oy);
-            if (!nb) continue;
-
-            uint32_t sx0 = (ox < 0) ? (w - 2) : 0;
-            uint32_t sy0 = (oy < 0) ? (w - 2) : 0;
-            uint32_t sw = (ox == 0) ? w : 2;
-            uint32_t sh = (oy == 0) ? w : 2;
-            uint32_t dx0 = (ox < 0) ? 0 : (ox == 0 ? 2 : w + 2);
-            uint32_t dy0 = (oy < 0) ? 0 : (oy == 0 ? 2 : w + 2);
-
-            for (uint32_t row = 0; row < sh; ++row)
-                memcpy(&out_68x68[(dy0 + row) * s + dx0], &nb->px[(sy0 + row) * w + sx0], sw);
-        }
-    }
-    return true;
-}
 
 static uint32_t map_brush_gauss5x5(const uint8_t pad[68 * 68], uint32_t px, uint32_t py)
 {
@@ -295,55 +209,69 @@ static uint32_t map_brush_gauss5x5(const uint8_t pad[68 * 68], uint32_t px, uint
     return sum;
 }
 
+static bool map_brush_smooth_tile_eval(
+        const struct map_brush_dab_ctx *ctx, int32_t cx, int32_t cy,
+        struct map_brush_smooth_tile *out_tile)
+{
+    uint8_t pad[68 * 68];
+    if (!map_brush_gather_halo(ctx->b, cx, cy, nullptr, 2U, pad)) return false;
+
+    *out_tile = (struct map_brush_smooth_tile) { .cx = cx, .cy = cy };
+    const struct map_brush_chunk *cur = map_brush_chunk_get_c(ctx->b, cx, cy);
+    if (cur) memcpy(out_tile->px, cur->px, sizeof(out_tile->px));
+
+    struct map_brush_px_box pxb = map_brush_chunk_px_bounds(ctx, cx, cy);
+    double ox = (double) cx * (double) map_brush_chunk_cells;
+    double oy = (double) cy * (double) map_brush_chunk_cells;
+    constexpr double inv_ppc = 1.0 / (double) map_brush_ppc;
+    bool changed = false;
+
+    for (uint32_t py = pxb.y0; py <= pxb.y1; ++py) {
+        double ly_pix = oy + ((double) py + 0.5) * inv_ppc;
+        for (uint32_t px = pxb.x0; px <= pxb.x1; ++px) {
+            double lx_pix = ox + ((double) px + 0.5) * inv_ppc;
+            double fall = map_brush_dab_falloff(
+                    ctx->dab, lx_pix, ly_pix, ctx->center.x, ctx->center.y);
+            double a = fall * ctx->dab->strength;
+            if (a <= 0.0) continue;
+
+            size_t idx = py * map_brush_chunk_px + px;
+            uint8_t dst = out_tile->px[idx];
+            double blur = (double) map_brush_gauss5x5(pad, px, py) / 256.0;
+            long val = lround((double) dst + (blur - (double) dst) * a);
+            uint8_t next = (uint8_t) locus_bound(val, 0L, 255L);
+            if (next != dst) {
+                out_tile->px[idx] = next;
+                changed = true;
+            }
+        }
+    }
+    return changed;
+}
+
 static bool map_brush_dab_smooth(
         const struct map_brush_dab_ctx *ctx, bool *out_changed)
 {
     if (!ctx->b->chunks.len) return true;
 
     locus_cleanup(arr_cleanup) arr(struct map_brush_smooth_tile) tiles = {0};
-    constexpr double inv_ppc = 1.0 / (double) map_brush_ppc;
 
     // Phase 1: evaluate 5x5 blur strictly from pre-dab chunks so smoothing is
     // seamless across chunk edges and order-independent within the dab.
     for (int32_t cy = ctx->chunk_box.cy0; cy <= ctx->chunk_box.cy1; ++cy) {
         for (int32_t cx = ctx->chunk_box.cx0; cx <= ctx->chunk_box.cx1; ++cx) {
-            uint8_t pad[68 * 68];
-            if (!map_brush_smooth_gather_68x68(ctx->b, cx, cy, pad)) continue;
-
-            struct map_brush_smooth_tile tile = { .cx = cx, .cy = cy };
-            const struct map_brush_chunk *cur = map_brush_chunk_get_c(ctx->b, cx, cy);
-            if (cur) memcpy(tile.px, cur->px, sizeof(tile.px));
-
-            struct map_brush_px_box pxb = map_brush_chunk_px_bounds(ctx, cx, cy);
-
-            double ox = (double) cx * (double) map_brush_chunk_cells;
-            double oy = (double) cy * (double) map_brush_chunk_cells;
-            bool tile_changed = false;
-
-            for (uint32_t py = pxb.y0; py <= pxb.y1; ++py) {
-                double ly_pix = oy + ((double) py + 0.5) * inv_ppc;
-                for (uint32_t px = pxb.x0; px <= pxb.x1; ++px) {
-                    double lx_pix = ox + ((double) px + 0.5) * inv_ppc;
-                    double fall = map_brush_dab_falloff(
-                            ctx->dab, lx_pix, ly_pix, ctx->center.x, ctx->center.y);
-                    double a = fall * ctx->dab->strength;
-                    if (a <= 0.0) continue;
-
-                    size_t idx = py * map_brush_chunk_px + px;
-                    uint8_t dst = tile.px[idx];
-                    double blur = (double) map_brush_gauss5x5(pad, px, py) / 256.0;
-                    long val = lround((double) dst + (blur - (double) dst) * a);
-                    uint8_t next = (uint8_t) locus_bound(val, 0L, 255L);
-                    if (next != dst) {
-                        tile.px[idx] = next;
-                        tile_changed = true;
-                    }
-                }
-            }
-
-            if (tile_changed) arr_push(&tiles, tile);
+            struct map_brush_smooth_tile tile = {0};
+            if (map_brush_smooth_tile_eval(ctx, cx, cy, &tile))
+                arr_push(&tiles, tile);
         }
     }
+
+    size_t new_tiles = 0;
+    for (size_t i = 0; i < tiles.len; ++i) {
+        if (!map_brush_chunk_get_c(ctx->b, tiles.v[i].cx, tiles.v[i].cy))
+            new_tiles++;
+    }
+    if (ctx->b->chunks.len + new_tiles > map_brush_max_chunks) return false;
 
     // Phase 2: commit changed tiles and record pre-stroke originals.
     bool need_prune = false;
@@ -352,7 +280,7 @@ static bool map_brush_dab_smooth(
         struct map_brush_chunk *c = map_brush_chunk_get(ctx->b, t->cx, t->cy);
         if (!c) {
             c = map_brush_chunk_ensure(ctx->b, t->cx, t->cy);
-            if (!c) return false;
+            assert(c);
             map_brush_stroke_record(ctx->stroke, t->cx, t->cy, nullptr);
         }
         else {
@@ -360,7 +288,7 @@ static bool map_brush_dab_smooth(
         }
         memcpy(c->px, t->px, sizeof(c->px));
         if (map_brush_chunk_recount(c) == 0) need_prune = true;
-        c->gen++;
+        c->gen = map_brush_alloc_gen();
         *out_changed = true;
     }
 
@@ -409,23 +337,58 @@ bool map_brush_dab_apply(
 
     bool any_changed = false;
     bool need_prune = false;
+    bool ok = true;
 
     if (dab->mode == map_brush_smooth) {
-        if (!map_brush_dab_smooth(&ctx, &any_changed)) return false;
+        ok = map_brush_dab_smooth(&ctx, &any_changed);
     }
     else {
-        for (int32_t cy = ctx.chunk_box.cy0; cy <= ctx.chunk_box.cy1; ++cy) {
+        for (int32_t cy = ctx.chunk_box.cy0; cy <= ctx.chunk_box.cy1 && ok; ++cy) {
             for (int32_t cx = ctx.chunk_box.cx0; cx <= ctx.chunk_box.cx1; ++cx) {
-                bool ok = (dab->mode == map_brush_paint)
-                    ? map_brush_dab_paint_chunk(&ctx, cx, cy, &any_changed)
-                    : map_brush_dab_erase_chunk(&ctx, cx, cy, &any_changed, &need_prune);
-                if (!ok) return false;
+                if (!map_brush_dab_chunk(&ctx, cx, cy, &any_changed, &need_prune)) {
+                    ok = false;
+                    break;
+                }
             }
         }
         if (need_prune) (void) map_brush_prune_empty(b);
     }
 
     if (any_changed) b->gen++;
+    return ok;
+}
+
+static bool map_brush_clip_seg(
+        struct pt a, struct pt b, struct bbox bounds,
+        double *out_t0, double *out_t1)
+{
+    double t0 = 0.0, t1 = 1.0;
+    double dx = b.x - a.x;
+    double dy = b.y - a.y;
+    const double p[4] = { -dx, dx, -dy, dy };
+    const double q[4] = {
+        a.x - bounds.x0, bounds.x1 - a.x,
+        a.y - bounds.y0, bounds.y1 - a.y,
+    };
+
+    for (size_t i = 0; i < 4; ++i) {
+        if (p[i] == 0.0) {
+            if (q[i] < 0.0) return false;
+        }
+        else {
+            double r = q[i] / p[i];
+            if (p[i] < 0.0) {
+                if (r > t1) return false;
+                if (r > t0) t0 = r;
+            }
+            else {
+                if (r < t0) return false;
+                if (r < t1) t1 = r;
+            }
+        }
+    }
+    *out_t0 = t0;
+    *out_t1 = t1;
     return true;
 }
 
@@ -440,25 +403,60 @@ bool map_brush_stroke_seg(
     double local_acc = 0.0;
     double *acc = acc_dist ? acc_dist : &local_acc;
     if (!isfinite(*acc) || *acc < 0.0) return false;
+    if (dab->strength == 0.0) return true;
 
     double step = locus_max(0.05, 0.20 * dab->radius);
     double len = pt_dist(a, b_pt);
     if (!isfinite(len)) return false;
 
     double rem = *acc;
-    double s = (rem >= step) ? 0.0 : (step - rem);
-    if (s > len) {
+    double s0 = (rem >= step) ? 0.0 : (step - rem);
+    if (s0 > len) {
         *acc = rem + len;
         return true;
     }
 
-    double last_s = 0.0;
-    for (; s <= len; s += step) {
-        double t = (len > 0.0) ? (s / len) : 0.0;
-        struct pt p = pt_lerp(a, b_pt, t);
-        if (!map_brush_dab_apply(b, opt_stroke, p, dab)) return false;
-        last_s = s;
+    double reach = dab->radius * (1.0 + 0.45 * dab->noise);
+    double span = (double) map_brush_chunk_limit * (double) map_brush_chunk_cells + reach;
+    struct bbox world_bounds = make_bbox(
+            (double) b->origin.x - span, (double) b->origin.y - span,
+            (double) b->origin.x + span, (double) b->origin.y + span);
+
+    double t0 = 0.0, t1 = 1.0;
+    if (!map_brush_clip_seg(a, b_pt, world_bounds, &t0, &t1)) {
+        double n_d = floor((len - s0) / step);
+        *acc = (isfinite(n_d) && n_d < (double) (1ULL << 53))
+            ? locus_max(0.0, len - (s0 + n_d * step))
+            : fmod(len - s0, step);
+        return true;
     }
+
+    double s_lo = t0 * len;
+    double s_hi = t1 * len;
+    double k_lo_d = (s_lo <= s0) ? 0.0 : ceil((s_lo - s0) / step);
+    double k_hi_d = floor((s_hi - s0) / step);
+    double k_end_d = floor((len - s0) / step);
+    if (!isfinite(k_lo_d) || !isfinite(k_hi_d) || !isfinite(k_end_d) ||
+        k_end_d >= (double) (1ULL << 53))
+        return false;
+
+    if (k_hi_d >= k_lo_d) {
+        constexpr uint64_t max_steps = 1ULL << 18;
+        double count_d = (k_hi_d - k_lo_d) + 1.0;
+        if (count_d > (double) max_steps) return false;
+
+        uint64_t k_lo = (uint64_t) k_lo_d;
+        uint64_t k_hi = (uint64_t) k_hi_d;
+        for (uint64_t k = k_lo; k <= k_hi; ++k) {
+            double s = s0 + (double) k * step;
+            if (s > len) break;
+            double t = (len > 0.0) ? (s / len) : 0.0;
+            struct pt p = pt_lerp(a, b_pt, t);
+            if (!map_brush_dab_apply(b, opt_stroke, p, dab)) return false;
+        }
+    }
+
+    double last_s = s0 + k_end_d * step;
     *acc = locus_max(0.0, len - last_s);
     return true;
 }
@@ -511,6 +509,22 @@ static bool map_brush_rle_valid(const uint8_t *rle, size_t len)
         pos += run;
     }
     return pos == map_brush_chunk_bytes && off == len;
+}
+
+static bool map_brush_rle_has_nz(const uint8_t *rle, size_t len)
+{
+    size_t off = 0;
+    while (off < len) {
+        uint8_t hdr = rle[off++];
+        size_t run = (size_t) (hdr & 0x7FU) + 1;
+        if (hdr & 0x80U) {
+            for (size_t k = 0; k < run; ++k) {
+                if (rle[off + k] != 0) return true;
+            }
+            off += run;
+        }
+    }
+    return false;
 }
 
 static void map_brush_rle_apply_xor(
@@ -584,9 +598,14 @@ void map_brush_stroke_rollback(
         assert(c);
         memcpy(c->px, orig->px, sizeof(c->px));
         (void) map_brush_chunk_recount(c);
-        c->gen++;
+        c->gen = map_brush_alloc_gen();
     }
     b->gen++;
+}
+
+static void map_brush_hset_cleanup(struct hset **hs)
+{
+    hset_free(*hs);
 }
 
 void map_brush_delta_free(struct map_brush_delta *d)
@@ -618,30 +637,41 @@ bool map_brush_delta_apply(
     if (!b || !d) return false;
     if (!d->chunks.len) return true;
 
+    locus_cleanup(map_brush_hset_cleanup) struct hset *seen = nullptr;
+    size_t new_chunks = 0;
     for (size_t i = 0; i < d->chunks.len; ++i) {
         const struct map_brush_chunk_delta *cd = &d->chunks.v[i];
         if (!map_brush_chunk_coords_ok(cd->cx, cd->cy)) return false;
         if (!map_brush_rle_valid(cd->rle.v, cd->rle.len)) return false;
-    }
 
-    size_t new_chunks = 0;
-    for (size_t i = 0; i < d->chunks.len; ++i) {
-        const struct map_brush_chunk_delta *cd = &d->chunks.v[i];
-        if (!map_brush_chunk_get_c(b, cd->cx, cd->cy)) new_chunks++;
+        uint64_t key = map_brush_chunk_key(cd->cx, cd->cy);
+        if (hset_test(seen, key)) return false;
+        seen = hset_put(seen, key);
+
+        if (!map_brush_chunk_get_c(b, cd->cx, cd->cy) &&
+            map_brush_rle_has_nz(cd->rle.v, cd->rle.len))
+            new_chunks++;
     }
     if (b->chunks.len + new_chunks > map_brush_max_chunks) return false;
 
+    bool any_changed = false;
     bool need_prune = false;
     for (size_t i = 0; i < d->chunks.len; ++i) {
         const struct map_brush_chunk_delta *cd = &d->chunks.v[i];
-        struct map_brush_chunk *c = map_brush_chunk_ensure(b, cd->cx, cd->cy);
-        assert(c);
+        if (!map_brush_rle_has_nz(cd->rle.v, cd->rle.len)) continue;
+
+        struct map_brush_chunk *c = map_brush_chunk_get(b, cd->cx, cd->cy);
+        if (!c) {
+            c = map_brush_chunk_ensure(b, cd->cx, cd->cy);
+            assert(c);
+        }
         map_brush_rle_apply_xor(cd->rle.v, cd->rle.len, c->px);
         if (map_brush_chunk_recount(c) == 0) need_prune = true;
-        c->gen++;
+        c->gen = map_brush_alloc_gen();
+        any_changed = true;
     }
 
     if (need_prune) (void) map_brush_prune_empty(b);
-    b->gen++;
+    if (any_changed) b->gen++;
     return true;
 }

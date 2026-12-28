@@ -45,9 +45,7 @@ static void session_hist_add_brush_free(void *raw)
 static size_t session_hist_add_brush_size(const void *raw)
 {
     const struct session_hist_add_brush *c = raw;
-    size_t chunk_bytes = c->snap.chunks.len
-        * (sizeof(*c->snap.chunks.v) + sizeof(*c->snap.chunks.v[0]));
-    return sizeof(*c) + c->snap.name.cap + c->snap.asset.uri.cap + chunk_bytes;
+    return sizeof(*c) + session_brush_mem_bytes(&c->snap);
 }
 
 static const struct hist_ops session_hist_add_brush_ops = {
@@ -216,7 +214,7 @@ static const struct hist_ops session_hist_brushes_props_ops = {
 };
 
 static bool session_brush_props_valid(
-        uint32_t mask, const struct session_brush_props *props)
+        enum session_brush_prop_mask mask, const struct session_brush_props *props)
 {
     if ((mask & session_brush_prop_name) && !map_valid_opt_name(props->name))
         return false;
@@ -230,7 +228,7 @@ static bool session_brush_props_valid(
 }
 
 static bool session_brush_props_changed(
-        const struct map_brush *cur, uint32_t mask,
+        const struct map_brush *cur, enum session_brush_prop_mask mask,
         const struct session_brush_props *props)
 {
     if ((mask & session_brush_prop_name) &&
@@ -249,7 +247,7 @@ static bool session_brush_props_changed(
 }
 
 static void session_brush_meta_apply_props(
-        struct session_brush_meta_snap *dst, uint32_t mask,
+        struct session_brush_meta_snap *dst, enum session_brush_prop_mask mask,
         const struct session_brush_props *props)
 {
     if (mask & session_brush_prop_name)  strbuf_set(&dst->name, props->name);
@@ -260,7 +258,7 @@ static void session_brush_meta_apply_props(
 }
 
 static bool session_push_brushes_props(
-        const map_id *ids, size_t len, uint32_t mask,
+        const map_id *ids, size_t len, enum session_brush_prop_mask mask,
         const struct session_brush_props *props,
         uint64_t coalesce_key, struct str label,
         bool emit_now, bool *changed_out)
@@ -299,7 +297,7 @@ static bool session_push_brushes_props(
 }
 
 bool session_set_brushes_props(
-        const map_id *ids, size_t len, uint32_t mask,
+        const map_id *ids, size_t len, enum session_brush_prop_mask mask,
         const struct session_brush_props *props,
         uint64_t coalesce_key, struct str label)
 {
@@ -354,18 +352,24 @@ static bool session_hist_brush_stroke_revert(void *raw, void *doc)
     struct session_hist_brush_stroke *c = raw;
     struct map *m = doc;
 
-    size_t i = c->items.len;
-    for (; i-- > 0; ) {
-        if (c->items.v[i].brush_id == c->created.id) continue;
-        struct map_brush *br = map_brush_get(m, c->items.v[i].brush_id);
-        if (!br || !map_brush_delta_apply(br, &c->items.v[i].delta)) goto fail;
+    size_t rollback_from = c->items.len;
+    for (size_t i = c->items.len; i > 0; --i) {
+        size_t ix = i - 1;
+        if (c->items.v[ix].brush_id == c->created.id) continue;
+        struct map_brush *br = map_brush_get(m, c->items.v[ix].brush_id);
+        if (!br || !map_brush_delta_apply(br, &c->items.v[ix].delta)) {
+            rollback_from = i;
+            goto fail;
+        }
     }
-    if (c->created.id != map_id_nil && !map_del_entity(m, c->created.id))
+    if (c->created.id != map_id_nil && !map_del_entity(m, c->created.id)) {
+        rollback_from = 0;
         goto fail;
+    }
     return true;
 
 fail:
-    for (size_t j = i + 1; j < c->items.len; ++j) {
+    for (size_t j = rollback_from; j < c->items.len; ++j) {
         if (c->items.v[j].brush_id == c->created.id) continue;
         struct map_brush *br = map_brush_get(m, c->items.v[j].brush_id);
         if (br) (void) map_brush_delta_apply(br, &c->items.v[j].delta);
@@ -387,11 +391,8 @@ static size_t session_hist_brush_stroke_size(const void *raw)
 {
     const struct session_hist_brush_stroke *c = raw;
     size_t total = sizeof(*c) + c->items.cap * sizeof(*c->items.v);
-    if (c->created.id != map_id_nil) {
-        total += c->created.snap.name.cap + c->created.snap.asset.uri.cap
-            + c->created.snap.chunks.len
-                * (sizeof(*c->created.snap.chunks.v) + sizeof(*c->created.snap.chunks.v[0]));
-    }
+    if (c->created.id != map_id_nil)
+        total += session_brush_mem_bytes(&c->created.snap);
     for (size_t i = 0; i < c->items.len; ++i)
         total += map_brush_delta_bytes(&c->items.v[i].delta);
     return total;
@@ -465,12 +466,22 @@ map_id session_brush_stroke_begin(
         const struct map_brush *opt_create_src, bool all_layer_masks)
 {
     if (!sess.init || !sess.map) return map_id_nil;
-    if (sess.brush_stroke.active) session_brush_stroke_cancel_impl(true);
 
     if (all_layer_masks) {
         const struct map_layer *lyr = nullptr;
         if (!session_brush_layer_editable(layer_id, &lyr)) return map_id_nil;
+        bool has_brush = false;
+        for (size_t i = 0; i < lyr->items.len; ++i) {
+            if (map_id_kind(lyr->items.v[i]) == map_kind_brush) {
+                has_brush = true;
+                break;
+            }
+        }
+        if (!has_brush) return map_id_nil;
 
+        if (sess.brush_stroke.active) session_brush_stroke_cancel_impl(true);
+        lyr = map_layer_c(sess.map, layer_id, nullptr);
+        if (!lyr) return map_id_nil;
         for (size_t i = 0; i < lyr->items.len; ++i) {
             map_id id = lyr->items.v[i];
             if (map_id_kind(id) != map_kind_brush) continue;
@@ -491,6 +502,10 @@ map_id session_brush_stroke_begin(
         if (layer_id != map_id_nil && br->layer_id != layer_id) return map_id_nil;
         if (!session_brush_layer_editable(br->layer_id, nullptr)) return map_id_nil;
 
+        if (sess.brush_stroke.active) session_brush_stroke_cancel_impl(true);
+        br = map_brush_get_c(sess.map, opt_brush_id);
+        if (!br) return map_id_nil;
+
         arr_push(&sess.brush_stroke.targets, ((struct session_brush_stroke_target) {
             .brush_id = opt_brush_id,
         }));
@@ -503,6 +518,8 @@ map_id session_brush_stroke_begin(
     if (opt_create_src->chunks.len > 0 && !bbox_valid(map_brush_bounds(opt_create_src)))
         return map_id_nil;
     if (!session_brush_layer_editable(layer_id, nullptr)) return map_id_nil;
+
+    if (sess.brush_stroke.active) session_brush_stroke_cancel_impl(true);
 
     map_id created = map_add_brush(sess.map, layer_id, opt_create_src);
     if (!created) return map_id_nil;
@@ -523,22 +540,27 @@ bool session_brush_stroke_dab(struct pt world, const struct map_brush_dab *dab)
 {
     if (!sess.init || !sess.map || !sess.brush_stroke.active || !dab) return false;
 
+    for (size_t i = 0; i < sess.brush_stroke.targets.len; ++i) {
+        if (!map_brush_get(sess.map, sess.brush_stroke.targets.v[i].brush_id))
+            return false;
+    }
+
     bool any_changed = false;
+    bool ok = true;
     for (size_t i = 0; i < sess.brush_stroke.targets.len; ++i) {
         struct session_brush_stroke_target *t = &sess.brush_stroke.targets.v[i];
         struct map_brush *br = map_brush_get(sess.map, t->brush_id);
-        if (!br) return false;
-
         uint64_t gen_before = br->gen;
-        if (!map_brush_dab_apply(br, &t->stroke, world, dab)) return false;
+        ok = map_brush_dab_apply(br, &t->stroke, world, dab);
         if (br->gen != gen_before) any_changed = true;
+        if (!ok) break;
     }
 
     if (any_changed) {
         sess.brush_stroke.dirty = true;
         session_emit(session_topic_entities);
     }
-    return true;
+    return ok;
 }
 
 bool session_brush_stroke_seg(
@@ -549,27 +571,31 @@ bool session_brush_stroke_seg(
     double start_acc = acc_dist ? *acc_dist : 0.0;
     if (!isfinite(start_acc) || start_acc < 0.0) return false;
 
+    for (size_t i = 0; i < sess.brush_stroke.targets.len; ++i) {
+        if (!map_brush_get(sess.map, sess.brush_stroke.targets.v[i].brush_id))
+            return false;
+    }
+
     double end_acc = start_acc;
     bool any_changed = false;
+    bool ok = true;
     for (size_t i = 0; i < sess.brush_stroke.targets.len; ++i) {
         struct session_brush_stroke_target *t = &sess.brush_stroke.targets.v[i];
         struct map_brush *br = map_brush_get(sess.map, t->brush_id);
-        if (!br) return false;
-
         uint64_t gen_before = br->gen;
         double target_acc = start_acc;
-        if (!map_brush_stroke_seg(br, &t->stroke, from, to, dab, &target_acc))
-            return false;
-        end_acc = target_acc;
+        ok = map_brush_stroke_seg(br, &t->stroke, from, to, dab, &target_acc);
         if (br->gen != gen_before) any_changed = true;
+        if (!ok) break;
+        end_acc = target_acc;
     }
 
-    if (acc_dist) *acc_dist = end_acc;
+    if (ok && acc_dist) *acc_dist = end_acc;
     if (any_changed) {
         sess.brush_stroke.dirty = true;
         session_emit(session_topic_entities);
     }
-    return true;
+    return ok;
 }
 
 hist_id session_brush_stroke_commit(struct str label)
@@ -591,26 +617,17 @@ hist_id session_brush_stroke_commit(struct str label)
     }
 
     struct session_hist_brush_stroke *c = mem_alloc_t(c);
-    c->created.id = sess.brush_stroke.created.id;
-    c->created.snap = sess.brush_stroke.created.snap;
-    sess.brush_stroke.created.snap = (struct map_brush) {0};
 
     for (size_t i = 0; i < sess.brush_stroke.targets.len; ++i) {
         struct session_brush_stroke_target *t = &sess.brush_stroke.targets.v[i];
         struct map_brush *br = map_brush_get(sess.map, t->brush_id);
-        if (!br) {
-            session_hist_brush_stroke_free(c);
-            session_brush_stroke_clear_buffers();
-            return hist_id_nil;
-        }
+        if (!br) goto fail;
         (void) map_brush_prune_empty(br);
 
         struct map_brush_delta delta = {0};
         if (!map_brush_stroke_finish(br, &t->stroke, &delta)) {
             map_brush_delta_free(&delta);
-            session_hist_brush_stroke_free(c);
-            session_brush_stroke_clear_buffers();
-            return hist_id_nil;
+            goto fail;
         }
         if (!map_brush_delta_empty(&delta)) {
             arr_push(&c->items, ((struct session_brush_delta_item) {
@@ -623,6 +640,9 @@ hist_id session_brush_stroke_commit(struct str label)
         }
     }
 
+    c->created.id = sess.brush_stroke.created.id;
+    c->created.snap = sess.brush_stroke.created.snap;
+    sess.brush_stroke.created.snap = (struct map_brush) {0};
     session_brush_stroke_clear_buffers();
 
     if (c->created.id == map_id_nil && c->items.len == 0) {
@@ -634,4 +654,9 @@ hist_id session_brush_stroke_commit(struct str label)
     return session_push_hist_applied(
             &session_hist_brush_stroke_ops, c, lbl, 0, sizeof(*c),
             session_topic_entities | session_topic_history, true);
+
+fail:
+    session_hist_brush_stroke_free(c);
+    session_brush_stroke_cancel_impl(true);
+    return hist_id_nil;
 }

@@ -1068,6 +1068,25 @@ static void t_area_shape_brush(void)
     expect(!map_area_shape_brush(bad_pts, 2, (struct map_area_brush_opts) {
         .radius = 1.0,
     }, &rings));
+    expect_eq(rings.len, 0UL);
+
+    // 6. Extreme span (0, 0) -> (1e20, 0) with roughness = 0.5 avoids float-cast-overflow UB.
+    struct pt huge_pts[2] = { { 0.0, 0.0 }, { 1e20, 0.0 } };
+    (void) map_area_shape_brush(huge_pts, 2, (struct map_area_brush_opts) {
+        .radius = 1.0, .roughness = 0.5, .rdp_tol = 0.02,
+    }, &rings);
+
+    // 7. Tight loop with large rdp_tol = 0.5 stays clean (!geom.has_error).
+    struct pt tight_pts[5] = {
+        { 0.0, 0.0 }, { 3.0, 0.0 }, { 3.0, 3.0 }, { 0.0, 3.0 }, { 0.0, 0.0 },
+    };
+    for (int cm = 0; cm <= 1; ++cm) {
+        if (map_area_shape_brush(tight_pts, 5, (struct map_area_brush_opts) {
+            .radius = 0.8, .roughness = 0.5, .rdp_tol = 0.5, .catmull_rom = (cm != 0),
+        }, &rings)) {
+            area_check_brush_geom(test_loc_here(), &rings, &geom);
+        }
+    }
 }
 
 static void t_area_bool_multi_ring(void)
@@ -1239,6 +1258,42 @@ static void t_area_bool_multi_ring(void)
 
         map_curve_free(&ov[0]);
         map_curve_free(&ov[1]);
+    }
+
+    // 5. 2-ring union (disjoint rect inside donut hole + rect touching outer edge)
+    //    must NOT falsely inherit Pick-mode floor onto the hole island.
+    {
+        locus_cleanup(map_area_free) struct map_area dn = map_area_default();
+        for (size_t i = 0; i < donut.len; ++i)
+            expect_ne(map_area_add_ring(&dn, &donut.v[i]), map_area_ring_nil);
+        expect(map_area_eval_geom(&dn, 0.02, &geom));
+        uint32_t r_outer = geom.rings.v[0].is_hole ? dn.rings.v[1].id : dn.rings.v[0].id;
+
+        struct map_area_op fop = map_area_op_default(map_area_op_floor);
+        fop.target.mode = map_area_target_pick;
+        map_area_op_toggle_target(&fop, r_outer);
+        arr_push(&dn.ops, fop);
+
+        struct map_curve ops2[2] = {
+            area_make_rect(8.0, 8.0, 12.0, 12.0),
+            area_make_rect(16.0, 4.0, 22.0, 14.0),
+        };
+        expect(map_area_apply_bool_curves(
+                &dn, ops2, 2, map_area_bool_union, nullptr, 0, 0.02, &res));
+        expect_eq(res.status, map_area_bool_ok);
+        expect(map_area_eval_geom(&res.next, 0.02, &geom));
+        expect(!geom.has_error);
+
+        uint32_t hole_isl = map_area_ring_nil;
+        uint32_t outer_isl = map_area_ring_nil;
+        expect(map_area_hit_island(&geom, make_pt(10.0, 10.0), &hole_isl));
+        expect(map_area_hit_island(&geom, make_pt(20.0, 9.0), &outer_isl));
+        expect_ne(hole_isl, outer_isl);
+        expect(map_area_op_targets_ring(&res.next.ops.v[0], outer_isl));
+        expect(!map_area_op_targets_ring(&res.next.ops.v[0], hole_isl));
+
+        map_curve_free(&ops2[0]);
+        map_curve_free(&ops2[1]);
     }
 }
 

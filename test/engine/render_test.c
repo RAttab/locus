@@ -3887,6 +3887,22 @@ static void t_render_masked_gl(void)
     });
     require(expect_ne(wash_tex, 0U));
 
+    // Mipmapped linear floor texture to verify uniform derivative hoisting across discard edges.
+    const struct rgba mip_col = make_rgba(80, 200, 120, 255);
+    locus_cleanup(image_free) struct image mip_img = image_new(4, 4);
+    require(!image_is_nil(mip_img));
+    for (uint32_t y = 0; y < 4; ++y) {
+        for (uint32_t x = 0; x < 4; ++x)
+            *image_at(&mip_img, x, y) = mip_col;
+    }
+    uint32_t mip_tex = render_tex_alloc(&mip_img, (struct render_tex_alloc_opts) {
+        .wrap_x = render_wrap_repeat,
+        .wrap_y = render_wrap_repeat,
+        .filter = render_filter_linear,
+        .no_mipmaps = false,
+    });
+    require(expect_ne(mip_tex, 0U));
+
     struct render_target *rt = render_target_alloc((struct render_target_opts) {
         .viewport = make_dim(128, 128),
         .fmt = render_target_fmt_srgb8,
@@ -3932,6 +3948,16 @@ static void t_render_masked_gl(void)
         .alpha_mask = true,
     });
 
+    // (d) Bottom-right [64..128, 64..128]: mipmapped linear floor across discard boundary.
+    render_masked(l, mip_tex, make_rect(64, 64, 64, 64), (struct render_masked_opts) {
+        .mask_tex = mask_tex,
+        .mask_rect = mask_rect,
+        .uv_center = make_pt(0.5, 0.5),
+        .uv_half_dx = make_pt(16.0, 0.0),
+        .uv_half_dy = make_pt(0.0, 16.0),
+        .tint = rgba_white(),
+    });
+
     render_layer_pop();
     render_target_end();
     expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
@@ -3968,7 +3994,17 @@ static void t_render_masked_gl(void)
     //   Bottom half (y=112, wash alpha=0): even m=255 leaves bg untouched.
     engine_check_px(test_loc_here(), &out, 54, 112, bg, 1);
 
+    // (d) Mipmapped linear floor across discard/painted edge:
+    engine_check_px(test_loc_here(), &out, 74, 96, bg, 1);
+    engine_check_px(test_loc_here(), &out, 84, 96,
+            render_masked_expected(bg, mip_col, rgba_white(), 128, false), 2);
+    engine_check_px(test_loc_here(), &out, 96, 96,
+            render_masked_expected(bg, mip_col, rgba_white(), 128, false), 2);
+    engine_check_px(test_loc_here(), &out, 108, 96, mip_col, 1);
+    engine_check_px(test_loc_here(), &out, 118, 96, mip_col, 1);
+
     render_target_free(rt);
+    render_tex_free(mip_tex);
     render_tex_free(wash_tex);
     render_tex_free(floor_tex);
     render_tex_free(mask_tex);

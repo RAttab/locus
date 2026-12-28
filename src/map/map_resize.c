@@ -78,8 +78,10 @@ static bool map_brushes_can_shift(const struct map *m, int64_t d_left, int64_t d
 }
 
 static void map_shift_level_entities(
-        struct map_level *lvl, double dx, double dy, int64_t d_left, int64_t d_top)
+        struct map_level *lvl, int64_t d_left, int64_t d_top)
 {
+    double dx = (double) d_left;
+    double dy = (double) d_top;
     for (size_t i = 0; i < lvl->paths.len; ++i)
         (void) map_curve_shift(&lvl->paths.v[i].curve, dx, dy);
     for (size_t i = 0; i < lvl->walls.len; ++i)
@@ -118,7 +120,7 @@ static bool map_shift_all_levels(struct map *m, int64_t d_left, int64_t d_top)
         return false;
     }
     for (size_t i = 0; i < m->levels.len; ++i)
-        map_shift_level_entities(&m->levels.v[i], dx, dy, d_left, d_top);
+        map_shift_level_entities(&m->levels.v[i], d_left, d_top);
     return true;
 }
 

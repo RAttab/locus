@@ -126,6 +126,7 @@ struct map
     map_id active_level;
     map_layer_def_arr default_layers;
 
+    uint64_t doc_id;               // Monotonic per-document ID for cache invalidation
     uint64_t next_id_seq;          // Monotonic >= 1; never decremented
     struct htable id_index;        // map_id -> packed lookup
     arr(struct map_shift_hook) shift_hooks;
@@ -176,6 +177,7 @@ void map_level_set_bg(
 [[nodiscard]] const struct map_layer *map_layer_c(
         const struct map *, map_id layer_id, const struct map_level **out_lvl);
 [[nodiscard]] struct map_layer *map_active_layer(struct map *);
+[[nodiscard]] const struct map_layer *map_active_layer_c(const struct map *);
 [[nodiscard]] bool map_set_active_layer(struct map *, map_id layer_id);
 [[nodiscard]] size_t map_layer_index(const struct map_level *, map_id);
 

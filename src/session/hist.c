@@ -45,6 +45,35 @@ static void session_post_hist(uint32_t topics)
     session_emit(topics);
 }
 
+static size_t session_brush_mem_bytes(const struct map_brush *b)
+{
+    if (!b) return 0;
+    return b->name.cap + b->asset.uri.cap
+        + b->chunks.len * (sizeof(*b->chunks.v) + sizeof(*b->chunks.v[0]));
+}
+
+static hist_id session_push_hist_ex(
+        const struct hist_ops *ops,
+        void *cmd,
+        struct str label,
+        uint64_t coalesce_key,
+        size_t mem_bytes,
+        uint32_t topics,
+        bool emit_now,
+        bool already_applied)
+{
+    hist_id id = hist_push(sess.hist, sess.map, ops, cmd, (struct hist_push_opts) {
+        .label = label,
+        .coalesce_key = coalesce_key,
+        .mem_bytes = mem_bytes,
+        .already_applied = already_applied,
+    });
+    if (!id) return hist_id_nil;
+    if (emit_now) session_post_hist(topics);
+    else assert(map_validate(sess.map));
+    return id;
+}
+
 static hist_id session_push_hist_applied(
         const struct hist_ops *ops,
         void *cmd,
@@ -54,16 +83,8 @@ static hist_id session_push_hist_applied(
         uint32_t topics,
         bool emit_now)
 {
-    hist_id id = hist_push(sess.hist, sess.map, ops, cmd, (struct hist_push_opts) {
-        .label = label,
-        .coalesce_key = coalesce_key,
-        .mem_bytes = mem_bytes,
-        .already_applied = true,
-    });
-    if (!id) return hist_id_nil;
-    if (emit_now) session_post_hist(topics);
-    else assert(map_validate(sess.map));
-    return id;
+    return session_push_hist_ex(
+            ops, cmd, label, coalesce_key, mem_bytes, topics, emit_now, true);
 }
 
 static bool session_push_hist(
@@ -75,15 +96,8 @@ static bool session_push_hist(
         uint32_t topics,
         bool emit_now)
 {
-    hist_id id = hist_push(sess.hist, sess.map, ops, cmd, (struct hist_push_opts) {
-        .label = label,
-        .coalesce_key = coalesce_key,
-        .mem_bytes = mem_bytes,
-    });
-    if (!id) return false;
-    if (emit_now) session_post_hist(topics);
-    else assert(map_validate(sess.map));
-    return true;
+    return session_push_hist_ex(
+            ops, cmd, label, coalesce_key, mem_bytes, topics, emit_now, false) != hist_id_nil;
 }
 
 

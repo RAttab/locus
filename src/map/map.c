@@ -249,6 +249,8 @@ void map_free(struct map *m)
     mem_free(m);
 }
 
+static _Atomic uint64_t map_next_doc_id = 1;
+
 struct map *map_alloc(struct map_opts opts)
 {
     struct map_grid grid = opts.grid;
@@ -257,6 +259,7 @@ struct map *map_alloc(struct map_opts opts)
     assert(map_grid_valid(&grid));
 
     struct map *m = mem_alloc_t(m);
+    m->doc_id = atomic_fetch_add_explicit(&map_next_doc_id, 1, memory_order_relaxed);
     strbuf_set(&m->name, opts.name.len ? opts.name : str_lit("Untitled"));
     m->grid = grid;
     m->palette = opts.palette ? map_palette_clone(opts.palette) : map_palette_default();
@@ -514,10 +517,15 @@ const struct map_layer *map_layer_c(
 
 struct map_layer *map_active_layer(struct map *m)
 {
+    return (struct map_layer *) map_active_layer_c(m);
+}
+
+const struct map_layer *map_active_layer_c(const struct map *m)
+{
     assert(m);
-    struct map_level *lvl = map_active_level(m);
+    const struct map_level *lvl = map_active_level_c(m);
     if (!lvl) return nullptr;
-    return map_layer(m, lvl->active_layer, nullptr);
+    return map_layer_c(m, lvl->active_layer, nullptr);
 }
 
 bool map_set_active_layer(struct map *m, map_id layer_id)

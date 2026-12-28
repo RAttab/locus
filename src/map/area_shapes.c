@@ -195,6 +195,24 @@ static bool map_area_simplify_closed_ring(
     return true;
 }
 
+static bool map_area_dedup_pts(
+        const struct pt *pts, size_t len, bool closed, pt_arr *out)
+{
+    arr_clear(out);
+    arr_reserve(out, len);
+    for (size_t i = 0; i < len; ++i) {
+        if (!pt_finite(pts[i])) return false;
+        if (out->len > 0 && pt_dist2(*arr_last(out), pts[i]) <= 1e-18)
+            continue;
+        arr_push(out, pts[i]);
+    }
+    if (closed) {
+        while (out->len > 1 && pt_dist2(*arr_last(out), out->v[0]) <= 1e-18)
+            out->len--;
+    }
+    return out->len > 0;
+}
+
 bool map_area_shape_freehand(
         const struct pt *pts, size_t len, double rdp_tol, struct map_curve *out)
 {
@@ -203,16 +221,8 @@ bool map_area_shape_freehand(
     if (!pts || len < 3 || !isfinite(rdp_tol) || rdp_tol < 0.0) return false;
 
     locus_cleanup(arr_cleanup) pt_arr dedup = {0};
-    arr_reserve(&dedup, len);
-    for (size_t i = 0; i < len; ++i) {
-        if (!pt_finite(pts[i])) return false;
-        if (dedup.len > 0 && pt_dist2(*arr_last(&dedup), pts[i]) <= 1e-18)
-            continue;
-        arr_push(&dedup, pts[i]);
-    }
-    while (dedup.len > 1 && pt_dist2(*arr_last(&dedup), dedup.v[0]) <= 1e-18)
-        dedup.len--;
-    if (dedup.len < 3) return false;
+    if (!map_area_dedup_pts(pts, len, true, &dedup) || dedup.len < 3)
+        return false;
 
     return map_area_simplify_closed_ring(&dedup, rdp_tol, true, true, out);
 }
@@ -236,14 +246,7 @@ static bool map_area_brush_simplify_spine(
         const struct pt *pts, size_t len, double radius, pt_arr *out)
 {
     locus_cleanup(arr_cleanup) pt_arr dedup = {0};
-    arr_reserve(&dedup, len);
-    for (size_t i = 0; i < len; ++i) {
-        if (!pt_finite(pts[i])) return false;
-        if (dedup.len > 0 && pt_dist2(*arr_last(&dedup), pts[i]) <= 1e-18)
-            continue;
-        arr_push(&dedup, pts[i]);
-    }
-    if (!dedup.len) return false;
+    if (!map_area_dedup_pts(pts, len, false, &dedup)) return false;
 
     if (dedup.len < 3) {
         arr_copy(out, &dedup);
@@ -372,8 +375,9 @@ static void map_area_brush_subdivide_ring(
         size_t sub = 1;
         if (isfinite(elen) && elen > step && out->len < map_curve_flat_max_pts) {
             size_t cap_rem = map_curve_flat_max_pts - out->len;
-            sub = (size_t) ceil(elen / step);
-            sub = locus_min(sub, locus_min(cap_rem, 4096UL));
+            double dsub = ceil(elen / step);
+            double max_sub = (double) locus_min(cap_rem, 4096UL);
+            sub = (!isfinite(dsub) || dsub >= max_sub) ? (size_t) max_sub : (size_t) dsub;
             if (sub < 1) sub = 1;
         }
         for (size_t s = 0; s < sub; ++s)
@@ -482,17 +486,9 @@ bool map_area_shape_brush(
         if (ring.len < 3 || !meta.v[r].valid || fabs(meta.v[r].signed_area) <= 1e-12)
             continue;
 
-        arr_clear(&ring_pts);
-        arr_reserve(&ring_pts, ring.len);
-        for (uint32_t k = 0; k < ring.len; ++k) {
-            struct pt p = swept.verts.v[ring.off + k];
-            if (ring_pts.len > 0 && pt_dist2(*arr_last(&ring_pts), p) <= 1e-18)
-                continue;
-            arr_push(&ring_pts, p);
-        }
-        while (ring_pts.len > 1 && pt_dist2(*arr_last(&ring_pts), ring_pts.v[0]) <= 1e-18)
-            ring_pts.len--;
-        if (ring_pts.len < 3) continue;
+        if (!map_area_dedup_pts(swept.verts.v + ring.off, ring.len, true, &ring_pts) ||
+            ring_pts.len < 3)
+            continue;
 
         struct map_curve curve = {0};
         if (!map_area_simplify_closed_ring(
@@ -502,6 +498,55 @@ bool map_area_shape_brush(
             continue;
         }
         arr_push(out_rings, curve);
+    }
+
+    if (out_rings->len > 0 && opts.rdp_tol > 0.0) {
+        locus_cleanup(map_area_free) struct map_area chk_area = map_area_default();
+        for (size_t i = 0; i < out_rings->len; ++i)
+            (void) map_area_add_ring(&chk_area, &out_rings->v[i]);
+
+        locus_cleanup(map_area_geom_free) struct map_area_geom chk_geom = {0};
+        if (!map_area_eval_geom(&chk_area, 0.02, &chk_geom)) {
+            map_curve_arr_free(out_rings);
+            return false;
+        }
+
+        if (chk_geom.has_error) {
+            locus_cleanup(poly_free) struct poly dirty = {0};
+            locus_cleanup(poly_free) struct poly cleaned = {0};
+            for (size_t i = 0; i < chk_geom.rings.len; ++i) {
+                const struct map_area_ring_geom *rg = &chk_geom.rings.v[i];
+                if (rg->flat.pts.len < 3) continue;
+                enum poly_ring_role role = rg->is_hole ? poly_ring_hole : poly_ring_outer;
+                poly_add_ring(&dirty, rg->flat.pts.v, rg->flat.pts.len, role);
+            }
+            if (!dirty.rings.len || !poly_clean(&dirty, &cleaned)) {
+                map_curve_arr_free(out_rings);
+                return false;
+            }
+
+            locus_cleanup(arr_cleanup) poly_ring_meta_arr cmeta = {0};
+            poly_classify(&cleaned, &cmeta);
+            map_curve_arr_free(out_rings);
+
+            for (size_t r = 0; r < cleaned.rings.len; ++r) {
+                struct poly_ring cr = cleaned.rings.v[r];
+                if (cr.len < 3 || !cmeta.v[r].valid || fabs(cmeta.v[r].signed_area) <= 1e-12)
+                    continue;
+                if (!map_area_dedup_pts(cleaned.verts.v + cr.off, cr.len, true, &ring_pts) ||
+                    ring_pts.len < 3)
+                    continue;
+
+                struct map_curve curve = {0};
+                if (!map_area_simplify_closed_ring(
+                        &ring_pts, 0.0, !cmeta.v[r].is_hole, false, &curve))
+                {
+                    map_curve_free(&curve);
+                    continue;
+                }
+                arr_push(out_rings, curve);
+            }
+        }
     }
 
     if (!out_rings->len) {

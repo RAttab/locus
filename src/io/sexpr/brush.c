@@ -10,6 +10,8 @@
 
 constexpr uint32_t io_brush_bucket_chunks = 64;
 constexpr uint32_t io_brush_tile_max_px = io_brush_bucket_chunks * map_brush_chunk_px;
+constexpr uint64_t io_brush_max_decode_px =
+    (uint64_t) map_brush_max_chunks * map_brush_chunk_bytes * 4ULL;
 constexpr int64_t io_brush_min_px =
     -(int64_t) map_brush_chunk_limit * (int64_t) map_brush_chunk_px;
 constexpr int64_t io_brush_max_px =
@@ -129,6 +131,7 @@ static void io_w_brush_tiles(struct writer *w, const struct map_brush *b)
             end++;
         }
         io_w_brush_tile(w, &entries.v[start], end - start);
+        if (!w->ok) break;
         start = end;
     }
     writer_close(w);
@@ -167,6 +170,18 @@ struct io_brush_tile_rect
 };
 typedef arr(struct io_brush_tile_rect) io_brush_tile_rect_arr;
 
+struct io_brush_r_state
+{
+    io_brush_tile_rect_arr seen;
+    uint64_t decoded_px;
+};
+
+static void io_brush_r_state_free(struct io_brush_r_state *st)
+{
+    arr_free(&st->seen);
+    *st = (struct io_brush_r_state) {0};
+}
+
 static bool io_brush_tile_rect_push(
         io_brush_tile_rect_arr *seen, struct io_brush_tile_rect rect)
 {
@@ -184,6 +199,7 @@ static bool io_brush_tile_rect_push(
 static bool io_r_brush_tile_scatter(
         int64_t ox_px, int64_t oy_px, const struct image *img, struct map_brush *out)
 {
+    bool any_nz = false;
     for (uint32_t y = 0; y < img->h; ++y) {
         int64_t py = oy_px + (int64_t) y;
         int32_t cy = (int32_t) io_brush_floor_div(py, map_brush_chunk_px);
@@ -195,6 +211,7 @@ static bool io_r_brush_tile_scatter(
         for (uint32_t x = 0; x < img->w; ++x) {
             uint8_t v = row[x].r;
             if (v == 0) continue;
+            any_nz = true;
 
             int64_t px = ox_px + (int64_t) x;
             int32_t cx = (int32_t) io_brush_floor_div(px, map_brush_chunk_px);
@@ -210,11 +227,11 @@ static bool io_r_brush_tile_scatter(
             cur_chunk->px[idx] = v;
         }
     }
-    return true;
+    return any_nz;
 }
 
 static bool io_r_brush_tile(
-        struct reader *in, io_brush_tile_rect_arr *seen, struct map_brush *out)
+        struct reader *in, struct io_brush_r_state *st, struct map_brush *out)
 {
     int64_t ox_px = 0, oy_px = 0;
     locus_cleanup(arr_cleanup) u8_arr raw = {0};
@@ -225,9 +242,13 @@ static bool io_r_brush_tile(
 
     struct image_info info = {0};
     if (!image_probe(raw.v, raw.len, &info)) return false;
+    if (info.format != image_format_webp) return false;
     if (info.w == 0 || info.h == 0 ||
         info.w > io_brush_tile_max_px || info.h > io_brush_tile_max_px)
         return false;
+
+    uint64_t tile_px = (uint64_t) info.w * (uint64_t) info.h;
+    if (tile_px > io_brush_max_decode_px - st->decoded_px) return false;
 
     if (ox_px < io_brush_min_px || oy_px < io_brush_min_px ||
         ox_px > io_brush_max_px - (int64_t) (info.w - 1) ||
@@ -240,7 +261,8 @@ static bool io_r_brush_tile(
         .x1 = ox_px + (int64_t) info.w,
         .y1 = oy_px + (int64_t) info.h,
     };
-    if (!io_brush_tile_rect_push(seen, rect)) return false;
+    if (!io_brush_tile_rect_push(&st->seen, rect)) return false;
+    st->decoded_px += tile_px;
 
     locus_cleanup(image_free) struct image img = image_decode(raw.v, raw.len);
     if (image_is_nil(img) || img.w != info.w || img.h != info.h) return false;
@@ -255,11 +277,11 @@ static bool io_r_brush_tiles(
     arr_clear(&out->chunks);
     htable_clear(&out->chunk_index);
 
-    locus_cleanup(arr_cleanup) io_brush_tile_rect_arr seen = {0};
+    locus_cleanup(io_brush_r_state_free) struct io_brush_r_state st = {0};
     struct str tk = {0};
     while (reader_next_form(in, &tk)) {
         if (str_eq(tk, str_lit("tile"))) {
-            if (!io_r_brush_tile(in, &seen, out)) return false;
+            if (!io_r_brush_tile(in, &st, out)) return false;
         }
         else if (!io_r_skip_unknown(ctx, in, tk)) {
             return false;

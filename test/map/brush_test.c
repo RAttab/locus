@@ -444,6 +444,145 @@ static void t_brush_delta_and_rollback(void)
 // unit tests: document integration, resize, & validation
 // -----------------------------------------------------------------------------
 
+static void t_brush_regressions(void)
+{
+    // 1. map_entity_sync_spatial rejects map_kind_brush safely (both 0 walls & wall present).
+    {
+        locus_cleanup(brush_test_cleanup_map) struct map *m = map_alloc((struct map_opts) {
+            .name = str_lit("SyncSpatial"),
+        });
+        require_not_null(m);
+        expect_ne(m->doc_id, 0ULL);
+        expect(map_active_layer_c(m) == map_active_layer(m));
+
+        map_id lyr0 = map_active_layer_c(m)->id;
+        locus_cleanup(map_brush_free) struct map_brush bsrc = map_brush_default();
+        map_id bid = map_add_brush(m, lyr0, &bsrc);
+        require(expect_ne(bid, map_id_nil));
+        expect(!map_entity_sync_spatial(m, bid));
+
+        locus_cleanup(map_wall_free) struct map_wall w = map_wall_default();
+        map_curve_push(&w.curve, make_pt(1.0, 1.0));
+        map_curve_push(&w.curve, make_pt(5.0, 1.0));
+        map_id wid = map_add_wall(m, lyr0, &w);
+        require(expect_ne(wid, map_id_nil));
+        struct bbox wbb = map_entity_bounds(m, wid);
+        expect(!map_entity_sync_spatial(m, bid));
+        expect(bbox_eq(map_entity_bounds(m, wid), wbb));
+        expect(map_validate(m));
+    }
+
+    // 2. Monotonic chunk gen never repeats after prune + re-create.
+    {
+        locus_cleanup(map_brush_free) struct map_brush b = map_brush_default();
+        struct map_brush_chunk *c = map_brush_chunk_ensure(&b, 0, 0);
+        require_not_null(c);
+        uint64_t g0 = c->gen;
+        expect_ne(g0, 0ULL);
+        c->non_zero = 0;
+        expect_eq(map_brush_prune_empty(&b), 1UL);
+
+        struct map_brush_chunk *c2 = map_brush_chunk_ensure(&b, 0, 0);
+        require_not_null(c2);
+        expect_gt(c2->gen, g0);
+
+        struct map_brush_dab dab = brush_test_make_dab(map_brush_paint, 0.5, 0.5, 1.0, 0.0);
+        uint64_t g_pre = c2->gen;
+        expect(map_brush_dab_apply(&b, nullptr, make_pt(1.0, 1.0), &dab));
+        expect_gt(c2->gen, g_pre);
+
+        locus_cleanup(map_brush_free) struct map_brush cloned = map_brush_clone(&b);
+        expect_gt(cloned.chunks.v[0]->gen, c2->gen);
+    }
+
+    // 3. map_brush_stroke_seg with len = 1e18 and segments outside +/-limit terminates cleanly.
+    {
+        locus_cleanup(map_brush_free) struct map_brush b = map_brush_default();
+        struct map_brush_dab dab = brush_test_make_dab(map_brush_paint, 0.5, 0.5, 1.0, 0.0);
+        double acc = 0.0;
+
+        // Huge segment crossing origin -> rejected immediately without hanging.
+        expect(!map_brush_stroke_seg(&b, nullptr, make_pt(0.0, 0.0), make_pt(1e18, 0.0), &dab, &acc));
+        expect(map_brush_valid(&b));
+
+        // Segments outside +/-map_brush_chunk_limit -> clipped cleanly as no-op.
+        double far = (double) map_brush_chunk_limit * (double) map_brush_chunk_cells + 1000.0;
+        expect(map_brush_stroke_seg(&b, nullptr, make_pt(far, 0.0), make_pt(far + 10.0, 0.0), &dab, &acc));
+        expect(map_brush_stroke_seg(&b, nullptr, make_pt(far, 0.0), make_pt(far + 1e18, 0.0), &dab, &acc));
+        expect_eq(b.chunks.len, 0UL);
+        expect(map_brush_valid(&b));
+    }
+
+    // 4. map_brush_dab_smooth at map_brush_max_chunks stays atomic & valid.
+    {
+        locus_cleanup(map_brush_free) struct map_brush full = map_brush_default();
+        for (size_t i = 0; i < map_brush_max_chunks; ++i) {
+            int32_t cx = (int32_t) (i & 127U);
+            int32_t cy = (int32_t) (i >> 7);
+            struct map_brush_chunk *fc = map_brush_chunk_ensure(&full, cx, cy);
+            require_not_null(fc);
+            memset(fc->px, 255, sizeof(fc->px));
+            fc->non_zero = (uint32_t) map_brush_chunk_bytes;
+        }
+        struct map_brush_dab smooth = brush_test_make_dab(map_brush_smooth, 0.8, 0.0, 1.0, 0.0);
+        // Straddles boundary between (0, 0) and missing (-1, 0): cannot allocate (-1, 0).
+        expect(!map_brush_dab_apply(&full, nullptr, make_pt(0.0, 1.0), &smooth));
+        expect_eq(full.chunks.len, map_brush_max_chunks);
+        expect_null(map_brush_chunk_get_c(&full, -1, 0));
+        expect_eq(map_brush_chunk_get_c(&full, 0, 0)->px[32 * 64 + 0], 255);
+        expect(map_brush_valid(&full));
+    }
+
+    // 5. map_brush_delta_apply rejects duplicate (cx, cy) and ignores all-zero missing chunk.
+    {
+        locus_cleanup(map_brush_free) struct map_brush b = map_brush_default();
+        struct map_brush_delta dup = {0};
+        for (int i = 0; i < 2; ++i) {
+            struct map_brush_chunk_delta cd = { .cx = 0, .cy = 0 };
+            arr_push(&cd.rle, 0x80);
+            arr_push(&cd.rle, 0xFF);
+            arr_push(&cd.rle, 0x7F);
+            // Encode 4096 bytes: 1 literal (0xFF) + 4095 zeros (31 * 128 + 127).
+            arr_clear(&cd.rle);
+            arr_push(&cd.rle, 0x80);
+            arr_push(&cd.rle, 0xFF);
+            for (int r = 0; r < 31; ++r) arr_push(&cd.rle, 127);
+            arr_push(&cd.rle, 126);
+            arr_push(&dup.chunks, cd);
+        }
+        expect(!map_brush_delta_apply(&b, &dup));
+        expect_eq(b.chunks.len, 0UL);
+        map_brush_delta_free(&dup);
+
+        // Missing chunk with all-zero delta neither allocates nor bumps gen.
+        struct map_brush_delta zero_d = {0};
+        struct map_brush_chunk_delta zcd = { .cx = 3, .cy = 4 };
+        for (int r = 0; r < 32; ++r) arr_push(&zcd.rle, 127);
+        arr_push(&zero_d.chunks, zcd);
+        uint64_t gen_before = b.gen;
+        expect(map_brush_delta_apply(&b, &zero_d));
+        expect_eq(b.chunks.len, 0UL);
+        expect_eq(b.gen, gen_before);
+        map_brush_delta_free(&zero_d);
+    }
+
+    // 6. map_noise_fbm2 edge cases: +/-1e308, NaN, +/-Inf, subnormals, -0.0.
+    {
+        static constexpr double vals[] = {
+            1e308, -1e308, DBL_TRUE_MIN, -DBL_TRUE_MIN, -0.0, 0.0,
+        };
+        for (size_t i = 0; i < array_len(vals); ++i) {
+            double v = map_noise_fbm2(vals[i], -vals[i]);
+            expect(isfinite(v));
+            expect_ge(v, -1.0);
+            expect_le(v, 1.0);
+        }
+        expect_near(map_noise_fbm2(NAN, 0.0), 0.0, 0.0);
+        expect_near(map_noise_fbm2(0.0, INFINITY), 0.0, 0.0);
+        expect_near(map_noise_fbm2(-INFINITY, 1.0), 0.0, 0.0);
+    }
+}
+
 static void t_brush_document_and_resize(void)
 {
     locus_cleanup(brush_test_cleanup_map) struct map *m = map_alloc((struct map_opts) {
@@ -811,5 +950,6 @@ static const struct test_case brush_tests[] = {
     test_case(brush_delta_and_rollback),
     test_case(brush_document_and_resize),
     test_case(brush_validate_failures),
+    test_case(brush_regressions),
     test_fuzz_case(map_brush_fuzz),
 };

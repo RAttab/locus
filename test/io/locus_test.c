@@ -1185,6 +1185,22 @@ static void t_locus_brush_rejections(void)
     locus_cleanup(strbuf_free) struct strbuf tile64_b64 = {0};
     io_locus_make_webp_b64(64, 64, 42, &tile64_b64);
 
+    locus_cleanup(strbuf_free) struct strbuf zero64_b64 = {0};
+    io_locus_make_webp_b64(64, 64, 0, &zero64_b64);
+
+    locus_cleanup(strbuf_free) struct strbuf png64_b64 = {0};
+    {
+        locus_cleanup(image_free) struct image png_img = image_new(64, 64);
+        require(!image_is_nil(png_img));
+        struct rgba c = make_rgba(42, 42, 42, 255);
+        for (size_t i = 0; i < 64UL * 64UL; ++i) png_img.px[i] = c;
+        locus_cleanup(image_buf_free) struct image_buf png_enc = image_encode(&png_img, (struct image_opts) {
+            .format = image_format_png,
+        });
+        require(png_enc.data && png_enc.len > 0);
+        b64_encode(png_enc.data, png_enc.len, &png64_b64);
+    }
+
     locus_cleanup(strbuf_free) struct strbuf tile4096_b64 = {0};
     io_locus_make_webp_b64(4096, 4096, 99, &tile4096_b64);
 
@@ -1310,6 +1326,18 @@ static void t_locus_brush_rejections(void)
     strbuf_setf(&doc, "%s(tile 0 0 %%\"%.*s\")%s",
             prefix, str_fmt(strbuf_str(&huge_png_b64)), suffix);
     expect(!io_locus_load_mem(str_lit("<huge_tile>"), strbuf_str(&doc), &out, &rep));
+    expect_null(out.map);
+
+    // Valid 64x64 PNG tile rejected (WebP format required)
+    strbuf_setf(&doc, "%s(tile 0 0 %%\"%s\")%s",
+            prefix, strbuf_cstr(&png64_b64), suffix);
+    expect(!io_locus_load_mem(str_lit("<png_tile>"), strbuf_str(&doc), &out, &rep));
+    expect_null(out.map);
+
+    // All-zero 64x64 WebP tile rejected as empty
+    strbuf_setf(&doc, "%s(tile 0 0 %%\"%.*s\")%s",
+            prefix, str_fmt(strbuf_str(&zero64_b64)), suffix);
+    expect(!io_locus_load_mem(str_lit("<zero_tile>"), strbuf_str(&doc), &out, &rep));
     expect_null(out.map);
 
     // Exceeding map_brush_max_chunks (5 x 4096x4096 non-zero tiles = 20480 > 16384 chunks)

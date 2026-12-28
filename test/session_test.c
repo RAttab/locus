@@ -935,6 +935,7 @@ static const struct test_case session_tests[] = {
     test_case(session_brushes_live_strokes),
     test_case(session_brushes_cascades_and_zorder),
     test_case(session_brushes_asset_pick),
+    test_case(session_brushes_stroke_interruptions),
     test_case(session_load_save_and_sticky_portable),
     test_case(session_resolver_and_collect_missing),
     test_case(session_export_presets_cfg),

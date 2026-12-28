@@ -773,6 +773,7 @@ bool map_entity_sync_spatial(struct map *m, map_id id)
     assert(m);
     enum map_kind kind = map_id_kind(id);
     if (!map_is_entity_kind(kind)) return false;
+    if (kind == map_kind_brush) return false;
     if (kind == map_kind_area) return map_sync_area_spatial(m, id);
     if (kind == map_kind_area_op) return map_sync_area_op_spatial(m, id);
     if (kind == map_kind_object) return map_sync_object_spatial(m, id);

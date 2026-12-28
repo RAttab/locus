@@ -613,6 +613,107 @@ static void t_session_brushes_asset_pick(void)
 }
 
 
+static void t_session_brushes_stroke_interruptions(void)
+{
+    struct session_test_log log = {0};
+    session_test_begin(&log, str_nil());
+
+    struct map *m = session_map();
+    const struct map_level *lvl = map_active_level_c(m);
+    map_id lyr0 = lvl->layers.v[0].id;
+    map_id lyr1 = lvl->layers.v[1].id;
+    map_id lyr2 = lvl->layers.v[2].id;
+
+    locus_cleanup(map_brush_free) struct map_brush create_src =
+        brushes_test_make(str_lit("LiveMask"), str_lit("fs:d/live.png"), 0, 0);
+    struct map_brush_dab paint_dab = brushes_test_dab(map_brush_paint, 0.5, 0.9);
+
+    // 1. Invalid stroke_begin while a stroke is active preserves the active stroke.
+    expect(session_set_layer_locked(lyr2, true));
+    map_id b_keep = session_brush_stroke_begin(lyr0, map_id_nil, &create_src, false);
+    require(expect_ne(b_keep, map_id_nil));
+    expect(session_brush_stroke_dab(make_pt(1.5, 1.5), &paint_dab));
+    expect(session_brush_stroke_active());
+
+    expect_eq(session_brush_stroke_begin(lyr2, map_id_nil, &create_src, false), map_id_nil);
+    expect_eq(session_brush_stroke_begin(lyr1, map_id_nil, nullptr, true), map_id_nil);
+    expect_eq(session_brush_stroke_begin(lyr0, make_map_id(map_kind_brush, 99999), nullptr, false), map_id_nil);
+    expect_eq(session_brush_stroke_begin(lyr1, b_keep, nullptr, false), map_id_nil);
+    expect_eq(session_brush_stroke_begin(lyr0, map_id_nil, nullptr, false), map_id_nil);
+    expect(session_brush_stroke_active());
+    expect_not_null(map_brush_get_c(m, b_keep));
+    expect_gt(map_brush_get_c(m, b_keep)->chunks.len, 0U);
+    expect_ne(session_brush_stroke_commit(str_lit("Preserved")), hist_id_nil);
+    expect(!session_brush_stroke_active());
+    expect(session_set_layer_locked(lyr2, false));
+
+    // 2. session_del_entities during active stroke on auto-created brush:
+    //    cancels cleanly, does not push delete history, and undo never resurrects it.
+    size_t h_base = hist_count(session_hist());
+    map_id auto1 = session_brush_stroke_begin(lyr0, map_id_nil, &create_src, false);
+    require(expect_ne(auto1, map_id_nil));
+    expect(session_brush_stroke_dab(make_pt(2.0, 2.0), &paint_dab));
+    expect(!session_del_entities(&auto1, 1));
+    expect(!session_brush_stroke_active());
+    expect_null(map_brush_get_c(m, auto1));
+    expect_eq(hist_count(session_hist()), h_base);
+    expect(map_validate(m));
+    session_undo();
+    expect_null(map_brush_get_c(m, auto1));
+    expect(map_validate(m));
+    session_redo();
+
+    // 3. session_del_layer during active stroke on auto-created brush:
+    //    cancels stroke before snapshotting layer; undo restores layer WITHOUT auto-created brush.
+    map_id auto2 = session_brush_stroke_begin(lyr1, map_id_nil, &create_src, false);
+    require(expect_ne(auto2, map_id_nil));
+    expect(session_brush_stroke_dab(make_pt(2.0, 2.0), &paint_dab));
+    expect(session_del_layer(lyr1));
+    expect(!session_brush_stroke_active());
+    expect_null(map_brush_get_c(m, auto2));
+    expect(map_validate(m));
+    session_undo();
+    expect_not_null(map_layer_c(m, lyr1, nullptr));
+    expect_null(map_brush_get_c(m, auto2));
+    expect(map_validate(m));
+
+    // 4. session_set_layer_locked during active stroke on auto-created brush:
+    //    cancels stroke before locking; undo unlocks WITHOUT resurrecting brush.
+    map_id auto3 = session_brush_stroke_begin(lyr0, map_id_nil, &create_src, false);
+    require(expect_ne(auto3, map_id_nil));
+    expect(session_brush_stroke_dab(make_pt(3.0, 3.0), &paint_dab));
+    expect(session_set_layer_locked(lyr0, true));
+    expect(!session_brush_stroke_active());
+    expect_null(map_brush_get_c(m, auto3));
+    expect(map_validate(m));
+    session_undo();
+    expect_null(map_brush_get_c(m, auto3));
+    expect(map_validate(m));
+
+    // 5. session_set_entities_layer during active stroke:
+    //    auto-created brush cancels and returns false; existing brush rolls back then moves.
+    map_id auto4 = session_brush_stroke_begin(lyr0, map_id_nil, &create_src, false);
+    require(expect_ne(auto4, map_id_nil));
+    expect(session_brush_stroke_dab(make_pt(3.0, 3.0), &paint_dab));
+    expect(!session_set_entities_layer(&auto4, 1, lyr1));
+    expect(!session_brush_stroke_active());
+    expect_null(map_brush_get_c(m, auto4));
+    expect(map_validate(m));
+
+    locus_cleanup(map_brush_free) struct map_brush pre_b = map_brush_clone(map_brush_get_c(m, b_keep));
+    expect_ne(session_brush_stroke_begin(lyr0, b_keep, nullptr, false), map_id_nil);
+    expect(session_brush_stroke_dab(make_pt(8.0, 8.0), &paint_dab));
+    expect(!map_brush_eq(map_brush_get_c(m, b_keep), &pre_b));
+    expect(session_set_entities_layer(&b_keep, 1, lyr1));
+    expect(!session_brush_stroke_active());
+    expect_eq(map_entity_layer_id(m, b_keep), lyr1);
+    expect(map_brush_eq(map_brush_get_c(m, b_keep), &pre_b));
+    expect(map_validate(m));
+
+    session_test_end(&log);
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -622,4 +723,5 @@ static const struct test_case brushes_tests[] = {
     test_case(session_brushes_live_strokes),
     test_case(session_brushes_cascades_and_zorder),
     test_case(session_brushes_asset_pick),
+    test_case(session_brushes_stroke_interruptions),
 };

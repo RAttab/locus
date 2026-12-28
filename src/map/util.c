@@ -143,6 +143,9 @@ static double map_noise_value_1(double x, double y)
 double map_noise_fbm2(double x, double y)
 {
     if (!f64_all_finite(x, y)) return 0.0;
+    // Wrap extreme coordinates before octave 2 scaling so |x| >= DBL_MAX / 2 stays finite.
+    if (fabs(x) >= 1e15) x = fmod(x, 65536.0);
+    if (fabs(y) >= 1e15) y = fmod(y, 65536.0);
     double o1 = map_noise_value_1(x, y);
     // Offset octave 2 to prevent radial symmetry around (0, 0).
     double o2 = map_noise_value_1(x * 2.0 + 17.3, y * 2.0 - 31.7);

@@ -346,7 +346,7 @@ struct session_brush_props
 
 [[nodiscard]] map_id session_add_brush(map_id layer_id, const struct map_brush *src);
 [[nodiscard]] bool session_set_brushes_props(
-        const map_id *ids, size_t len, uint32_t mask,
+        const map_id *ids, size_t len, enum session_brush_prop_mask mask,
         const struct session_brush_props *props,
         uint64_t coalesce_key, struct str label);
 

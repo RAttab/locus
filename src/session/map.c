@@ -289,6 +289,7 @@ bool session_del_level(map_id level_id)
 {
     if (!sess.map || sess.map->levels.len <= 1 || !map_level_c(sess.map, level_id))
         return false;
+    session_brush_stroke_cancel_impl(true);
 
     struct session_hist_level_op *c = mem_alloc_t(c);
     *c = (struct session_hist_level_op) { .is_del = true, .level_id = level_id };
