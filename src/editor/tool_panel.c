@@ -66,9 +66,16 @@ static map_id editor_tool_panel_curve_entity(
     return eid;
 }
 
+constexpr uint32_t editor_tool_layer_topics =
+    session_topic_tool | session_topic_levels | session_topic_layers |
+    session_topic_entities | session_topic_selection;
+
 static void editor_tool_panel_sync_layer(
-        struct editor_tool_panel *tl, enum session_tool active)
+        struct editor_tool_panel *tl, enum session_tool active,
+        uint32_t dirty, bool tool_changed)
 {
+    if (!tool_changed && dirty && !(dirty & editor_tool_layer_topics)) return;
+
     bool show = editor_tool_has_layer_bar(active);
     ui_node_visible(&tl->panel->layout, tl->layer.node, show);
     if (!show) return;
@@ -219,7 +226,7 @@ static void editor_tool_panel_sync(void *state, uint32_t dirty)
     }
 
     if (active == session_tool_select) {
-        editor_tool_panel_sync_layer(tl, active);
+        editor_tool_panel_sync_layer(tl, active, dirty, tool_changed);
         editor_tool_panel_sync_select(tl, dirty, tool_changed);
         return;
     }
@@ -229,7 +236,7 @@ static void editor_tool_panel_sync(void *state, uint32_t dirty)
         ui_scroll_to(&tl->scroll.ui, 0, 0);
     }
 
-    editor_tool_panel_sync_layer(tl, active);
+    editor_tool_panel_sync_layer(tl, active, dirty, tool_changed);
     ui_node_visible(&tl->panel->layout, tl->ed->tool.nodes[session_tool_select], false);
     ui_node_visible(&tl->panel->layout, tl->scroll.node, active != session_tool_light);
     for (size_t i = session_tool_area; i < session_tool_len; ++i)
@@ -424,7 +431,8 @@ static void editor_tool_panel_init(struct chrome_view_state *state, struct edito
         .state = tl,
         .view = chrome_view_tool,
         .slots = chrome_slot_left,
-        .topics = session_topic_all | chrome_topic_cmds,
+        .topics = (session_topic_all & ~(session_topic_cursor | session_topic_viewport))
+            | chrome_topic_cmds,
         .panel = panel,
         .fn = {
             .free = editor_tool_panel_free,

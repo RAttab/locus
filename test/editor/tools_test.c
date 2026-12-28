@@ -41,7 +41,12 @@ static void tools_test_pick_dropdown(
     struct rect mr = chrome_elem_rect(view, str_lit("menu"));
     require(expect_gt(mr.w, 0));
     unit y = mr.y + ui_st.menu.pad.h + (unit) item_ix * ui_st.menu.row.h + ui_st.menu.row.h / 2;
-    tools_test_click_pos(make_pos(mr.x + mr.w / 2, y), ev_mods_nil, 1);
+    struct pos row_p = make_pos(mr.x + mr.w / 2, y);
+    ev_inject_mouse(row_p, true);
+    engine_step();
+    struct rect mr_hover = chrome_elem_rect(view, str_lit("menu"));
+    require(expect_gt(mr_hover.w, 0));
+    tools_test_click_pos(row_p, ev_mods_nil, 1);
     test_scope_pop();
 }
 
@@ -159,11 +164,24 @@ static void t_editor_path_tool_workflow(void)
     expect_eq(p->style.ends.end.style, path_end_triangle);
 
     // Shared pinned Layer dropdown in tool_panel updates active layer and moves just-drawn path;
-    // shown for layer-backed creation tools (Brush/Path/Wall/Portal/Object/Text), hidden for Select/Area/Light.
+    // hovering menu items across frames must not dismiss the open dropdown via cursor sync.
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("tool_layer"))));
     require(expect_ge(lvl->layers.len, 2U));
     map_id target_lyr = lvl->layers.v[lvl->layers.len - 2U].id;
-    tools_test_pick_dropdown(test_loc_here(), chrome_view_tool, "tool_layer", 1);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "tool_layer", ev_mods_nil);
+    struct rect lyr_mr = chrome_elem_rect(chrome_view_tool, str_lit("menu"));
+    require(expect_gt(lyr_mr.w, 0));
+    unit row0_y = lyr_mr.y + ui_st.menu.pad.h + ui_st.menu.row.h / 2;
+    unit row1_y = row0_y + ui_st.menu.row.h;
+    ev_inject_mouse(make_pos(lyr_mr.x + lyr_mr.w / 2, row0_y), true);
+    engine_step();
+    struct rect after_row0 = chrome_elem_rect(chrome_view_tool, str_lit("menu"));
+    require(expect_gt(after_row0.w, 0));
+    ev_inject_mouse(make_pos(lyr_mr.x + lyr_mr.w / 2, row1_y), true);
+    engine_step();
+    struct rect after_row1 = chrome_elem_rect(chrome_view_tool, str_lit("menu"));
+    require(expect_gt(after_row1.w, 0));
+    tools_test_click_pos(make_pos(lyr_mr.x + lyr_mr.w / 2, row1_y), ev_mods_nil, 1);
     expect_eq(lvl->active_layer, target_lyr);
     expect_eq(p->layer_id, target_lyr);
 

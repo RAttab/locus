@@ -397,10 +397,59 @@ struct str editor_utf8_prefix_cp(struct str s, size_t max_cps, bool *out_trunc)
     return make_str(s.str, (size_t) (it - s.str));
 }
 
+static void editor_layer_dropdown_label(
+        const struct map_layer *l, struct strbuf *out)
+{
+    strbuf_clear(out);
+    if (l->slot > 0) strbuf_fmt(out, "[%u] ", l->slot == 10 ? 0U : l->slot);
+    strbuf_append(out, strbuf_str(&l->name));
+}
+
+static bool editor_layer_dropdown_matches(
+        const struct ui_dropdown *dd, const struct map_level *lvl,
+        bool include_scopes, bool disable_locked)
+{
+    if (dd->items.v) return false;
+    size_t scopes = include_scopes ? 2U : 0U;
+    size_t want = scopes + (lvl ? lvl->layers.len : 0U);
+    if (dd->dyn.len != want) return false;
+
+    if (include_scopes) {
+        static const struct { uint64_t id; struct str label; } s_items[2] = {
+            { 1, str_lit("All Layers") },
+            { 2, str_lit("Active Layer") },
+        };
+        for (size_t i = 0; i < 2; ++i) {
+            const struct ui_dropdown_dyn *d = &dd->dyn.v[i];
+            if (d->id != s_items[i].id || d->icon != icon_nil || d->disabled ||
+                !str_eq(strbuf_str(&d->text), s_items[i].label))
+                return false;
+        }
+    }
+    if (!lvl) return true;
+
+    locus_cleanup(strbuf_free) struct strbuf sb = {0};
+    for (size_t vis = 0; vis < lvl->layers.len; ++vis) {
+        const struct map_layer *l = &lvl->layers.v[lvl->layers.len - 1U - vis];
+        const struct ui_dropdown_dyn *d = &dd->dyn.v[scopes + vis];
+        enum icon_id icon = (disable_locked && l->locked) ? icon_lock : icon_nil;
+        bool disabled = disable_locked && l->locked;
+        if (d->id != l->id || d->icon != icon || d->disabled != disabled)
+            return false;
+        editor_layer_dropdown_label(l, &sb);
+        if (!str_eq(strbuf_str(&d->text), strbuf_str(&sb)))
+            return false;
+    }
+    return true;
+}
+
 void editor_populate_layer_dropdown(
         struct ui_dropdown *dd, const struct map_level *lvl,
         bool include_scopes, bool disable_locked)
 {
+    if (editor_layer_dropdown_matches(dd, lvl, include_scopes, disable_locked))
+        return;
+
     ui_dropdown_clear(dd);
     if (include_scopes) {
         ui_dropdown_add(dd, (struct ui_dropdown_item) { .id = 1, .text = "All Layers" });
@@ -411,9 +460,7 @@ void editor_populate_layer_dropdown(
     locus_cleanup(strbuf_free) struct strbuf sb = {0};
     for (size_t vis = 0; vis < lvl->layers.len; ++vis) {
         const struct map_layer *l = &lvl->layers.v[lvl->layers.len - 1U - vis];
-        strbuf_clear(&sb);
-        if (l->slot > 0) strbuf_fmt(&sb, "[%u] ", l->slot == 10 ? 0U : l->slot);
-        strbuf_append(&sb, strbuf_str(&l->name));
+        editor_layer_dropdown_label(l, &sb);
         ui_dropdown_add(dd, (struct ui_dropdown_item) {
             .id = l->id,
             .str = strbuf_str(&sb),
