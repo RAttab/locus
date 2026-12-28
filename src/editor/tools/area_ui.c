@@ -219,8 +219,8 @@ static void area_tool_init_header_widgets(struct area_tool *at)
                 .cmd = bool_specs[i].cmd);
     }
     at->ui.brush.radius = ui_slider(
-            .value = 1.0, .min = 0.15, .max = 8.0, .step = 0.05,
-            .precision = 2, .log = true, .unit = " g", .id = "brush_radius");
+            .value = 1.0, .min = area_brush_radius_min, .max = area_brush_radius_max,
+            .step = 0.05, .precision = 2, .log = true, .unit = " g", .id = "brush_radius");
     at->ui.brush.roughness = ui_slider(
             .value = 25.0, .min = 0.0, .max = 100.0, .step = 5.0,
             .precision = 0, .unit = "%", .id = "brush_roughness");

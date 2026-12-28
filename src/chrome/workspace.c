@@ -46,7 +46,7 @@ static struct
     bool curve_edit;
     bool group_edit;
     bool text_edit;
-    struct { bool pick, bool_mode, inspect; } area;
+    struct { bool pick, bool_mode, inspect, brush; } area;
     struct
     {
         struct strbuf cache;
@@ -78,6 +78,12 @@ static void chrome_workspace_sync_scopes(void)
         !chrome_ws.area.pick && !session_pick_active())
     {
         ui_scope_push(chrome_scope_editor_area);
+    }
+    if (!session_ruler() && chrome_ws.area.brush &&
+        (session_tool() == session_tool_area || chrome_ws.area.bool_mode) &&
+        !chrome_ws.area.pick && !session_pick_active())
+    {
+        ui_scope_push(chrome_scope_editor_area_brush);
     }
     if (!session_ruler() && chrome_ws.group_edit && !chrome_ws.area.pick &&
         !chrome_ws.area.bool_mode && !session_pick_active())
@@ -382,12 +388,26 @@ void chrome_workspace_set_area_inspect(bool active)
     chrome_workspace_sync_scopes();
 }
 
+bool chrome_workspace_area_brush(void)
+{
+    return chrome_ws.area.brush;
+}
+
+void chrome_workspace_set_area_brush(bool active)
+{
+    if (chrome_ws.area.brush == active) return;
+    chrome_ws.area.brush = active;
+    chrome_workspace_sync_scopes();
+    engine_redraw();
+}
+
 void chrome_workspace_clear_area_modes(void)
 {
-    bool had_visual = chrome_ws.area.pick || chrome_ws.area.bool_mode;
+    bool had_visual = chrome_ws.area.pick || chrome_ws.area.bool_mode || chrome_ws.area.brush;
     chrome_ws.area.pick = false;
     chrome_ws.area.bool_mode = false;
     chrome_ws.area.inspect = false;
+    chrome_ws.area.brush = false;
     chrome_workspace_sync_scopes();
     if (had_visual) engine_redraw();
 }

@@ -51,8 +51,14 @@ static void brush_tool_poll_cmds(struct brush_tool *bt)
 
 static void brush_tool_handle_wheel(struct brush_tool *bt)
 {
+    if (ui_focus_is_text_input() || ui_overlay_active()) return;
+
     ev_foreach_scroll(ev) {
-        if (ev_mods_has(ev->mods, ev_mods_ctrl) || ev->dy == 0.0) continue;
+        if (ev_mods_has(ev->mods, ev_mods_ctrl) ||
+            !isfinite(ev->dy) || ev->dy == 0.0)
+        {
+            continue;
+        }
 
         if (ev_mods_has(ev->mods, ev_mods_shift)) {
             bt->dab.softness = locus_bound(bt->dab.softness + ev->dy * 0.05, 0.0, 1.0);
@@ -75,15 +81,16 @@ static void brush_tool_handle_wheel(struct brush_tool *bt)
 static void brush_tool_stroke_begin_click(
         struct brush_tool *bt, const struct map *m, struct pos mp)
 {
-    const struct map_layer *lyr = map_active_layer((struct map *) m);
+    const struct map_layer *lyr = map_active_layer_c(m);
     if (!lyr || lyr->locked) { chrome_log(st_warn, "Active layer is locked"); return; }
     if (!lyr->visible) { chrome_log(st_warn, "Active layer is hidden"); return; }
 
     enum map_brush_mode eff_mode = ev_mods_has(ev_mods(), ev_mods_alt)
         ? map_brush_erase : bt->mode;
+    bool all_masks = (eff_mode == map_brush_erase && bt->erase_all);
 
     map_id sid = map_id_nil;
-    if (eff_mode == map_brush_erase && bt->erase_all) {
+    if (all_masks) {
         sid = session_brush_stroke_begin(lyr->id, map_id_nil, nullptr, true);
     }
     else if (bt->target_id != map_id_nil &&
@@ -104,8 +111,10 @@ static void brush_tool_stroke_begin_click(
 
     bt->stroke = (typeof(bt->stroke)) {
         .active = true,
+        .all_masks = all_masks,
         .mode = eff_mode,
         .brush_id = sid,
+        .layer_id = lyr->id,
         .prev_target_id = bt->target_id,
         .last_w = wp,
         .acc_dist = 0.0,
@@ -126,9 +135,9 @@ static void brush_tool_stroke_update(
     }
 
     hist_id cur_hist = session_hist() ? hist_current(session_hist()) : hist_id_nil;
-    const struct map_layer *lyr = map_active_layer((struct map *) m);
+    const struct map_layer *lyr = map_active_layer_c(m);
     if (cur_hist != bt->stroke.hist || !session_brush_stroke_active() ||
-        !lyr || lyr->locked || !lyr->visible)
+        !lyr || lyr->id != bt->stroke.layer_id || lyr->locked || !lyr->visible)
     {
         brush_tool_cancel_drag(bt);
         return;
@@ -144,8 +153,9 @@ static void brush_tool_stroke_update(
 
     if (editor_left_released()) {
         map_id bid = bt->stroke.brush_id;
+        bool all_masks = bt->stroke.all_masks;
         hist_id h = session_brush_stroke_commit(brush_stroke_label(bt->stroke.mode));
-        if (h != hist_id_nil && bid != map_id_nil && map_brush_get_c(m, bid))
+        if (!all_masks && h != hist_id_nil && bid != map_id_nil && map_brush_get_c(m, bid))
             bt->target_id = bid;
         else if (!map_brush_get_c(m, bt->target_id))
             bt->target_id = map_id_nil;
@@ -200,7 +210,7 @@ static void brush_tool_canvas_render(void *ctx, render_layer base, struct rect a
         return;
     }
 
-    const struct map_layer *lyr = map_active_layer((struct map *) m);
+    const struct map_layer *lyr = map_active_layer_c(m);
     bool editable = lyr && !lyr->locked && lyr->visible;
     enum map_brush_mode eff_mode = bt->stroke.active
         ? bt->stroke.mode

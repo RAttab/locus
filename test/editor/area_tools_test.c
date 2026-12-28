@@ -1023,20 +1023,59 @@ static void t_editor_area_circle_brush(void)
     expect_near(ui_slider_value(s_rad), r0, 1e-9);
     session_set_zoom(1.0);
 
+    editor_scroll_at(mid, NAN, ev_mods_nil);
+    expect(isfinite(ui_slider_value(s_rad)));
+    expect_near(ui_slider_value(s_rad), r0, 1e-9);
+    editor_scroll_at(mid, NAN, ev_mods_shift);
+    expect(isfinite(ui_slider_value(s_rough)));
+    expect_near(ui_slider_value(s_rough), rg0, 1e-9);
+
     // 3. Single click in New mode stamps a smooth circular Area.
     tools_test_click_pos(editor_world_to_screen(make_pt(3.0, 3.0)), ev_mods_nil, 1);
     require(expect_eq(lvl->areas.len, 1U));
     const struct map_area *a1 = &lvl->areas.v[0];
+    map_id a1_id = a1->id;
     expect_eq(a1->rings.len, 1U);
     expect(a1->rings.v[0].curve.catmull_rom);
     struct bbox b1 = map_area_bounds(a1);
     expect_near(b1.x0, 2.0, 0.35);
     expect_near(b1.x1, 4.0, 0.35);
 
-    // Toggling 'S' switches brush smooth off for subsequent strokes, then back on.
+    // Hovering an active area's outline in Circle Brush mode still adjusts radius via wheel.
     editor_test_press_key('1', ev_mods_nil);
+    struct pos outline_px = editor_world_to_screen(make_pt(4.0, 3.0));
+    tools_test_click_pos(outline_px, ev_mods_nil, 1);
+    expect_eq(editor_curve_edit_entity(), a1_id);
+    editor_scroll_at(outline_px, 1.0, ev_mods_nil);
+    expect_near(ui_slider_value(s_rad), r0 * 1.12, 1e-6);
+    expect_near(session_zoom(), 1.0, 1e-9);
+    editor_scroll_at(outline_px, -1.0, ev_mods_nil);
+    expect_near(ui_slider_value(s_rad), r0, 1e-6);
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    expect_eq(editor_curve_edit_entity(), map_id_nil);
+
+    // Mid-drag Escape cancels Circle Brush stroke cleanly without creating an Area.
+    editor_test_press_key('1', ev_mods_nil);
+    ev_inject_mouse(editor_world_to_screen(make_pt(3.0, 6.0)), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(editor_world_to_screen(make_pt(5.0, 6.0)), true);
+    engine_step();
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_eq(lvl->areas.len, 1U);
+
+    // Toggling 'S' mid-drag updates the brush smooth mode & committed curve cleanly.
+    editor_test_press_key('1', ev_mods_nil);
+    ev_inject_mouse(editor_world_to_screen(make_pt(3.0, 9.0)), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(editor_world_to_screen(make_pt(4.5, 9.0)), true);
+    engine_step();
     editor_test_press_key('s', ev_mods_nil);
-    tools_test_click_pos(editor_world_to_screen(make_pt(3.0, 9.0)), ev_mods_nil, 1);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
     require(expect_eq(lvl->areas.len, 2U));
     expect(!lvl->areas.v[1].rings.v[0].curve.catmull_rom);
     editor_test_press_key('s', ev_mods_nil);
@@ -1115,4 +1154,43 @@ static void t_editor_area_circle_brush(void)
     expect_eq(session_tool(), session_tool_select);
 
     editor_test_end();
+
+    // 7. Headless GL check: toggling 'S' mid-drag immediately updates live Circle Brush preview.
+    editor_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(480, 360),
+        .no_msaa = true,
+    });
+    chrome_hide(chrome_view_tool);
+    session_set_grid(false);
+    session_set_lighting(false);
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(5.0, 4.0));
+    chrome_workspace_set_tool(session_tool_area, false);
+    editor_test_press_key('b', ev_mods_shift);
+    engine_step();
+
+    ev_inject_mouse(editor_world_to_screen(make_pt(3.5, 4.0)), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(editor_world_to_screen(make_pt(6.5, 4.0)), true);
+    engine_step();
+    locus_cleanup(image_free) struct image pv_smooth = engine_capture();
+
+    editor_test_press_key('s', ev_mods_nil);
+    locus_cleanup(image_free) struct image pv_poly = engine_capture();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+
+    bool preview_changed = false;
+    for (uint32_t y = 0; y < pv_smooth.h && !preview_changed; ++y) {
+        for (uint32_t x = 0; x < pv_smooth.w; ++x) {
+            if (!rgba_eq(*image_at(&pv_smooth, x, y), *image_at(&pv_poly, x, y))) {
+                preview_changed = true;
+                break;
+            }
+        }
+    }
+    expect(preview_changed);
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    editor_test_headless_end();
 }

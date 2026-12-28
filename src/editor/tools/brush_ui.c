@@ -97,7 +97,6 @@ static void brush_sync_masks_list(
 
             struct brush_mask_row *r = mem_alloc_t(r);
             r->brush_id = br->id;
-            r->row = ui_node_nil;
             snprintf(r->id.sel,  sizeof(r->id.sel),  "mask_%zu", i);
             snprintf(r->id.up,   sizeof(r->id.up),   "mask_up_%zu", i);
             snprintf(r->id.down, sizeof(r->id.down), "mask_down_%zu", i);
@@ -132,8 +131,7 @@ static void brush_sync_masks_list(
                    .align = ui_align_center,
                    .bg = active ? ui_st.select.bg : rgba_nil(),
                    .border = active ? ui_st.accent.border : rgba_nil(),
-                   .radius = ui_radius_row,
-                   .handle = &r->row)
+                   .radius = ui_radius_row)
             {
                 ui_item(&r->select, .w = ui_grow(1));
                 ui_item(&r->up, .w = ui_px(18));

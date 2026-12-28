@@ -160,6 +160,14 @@ static void t_editor_brush_tool_workflow(void)
     expect_near(ui_slider_value(s_rad), r_before_ctrl, 1e-9);
     session_set_zoom(1.0);
 
+    editor_scroll_at(mid, NAN, ev_mods_nil);
+    expect(isfinite(ui_slider_value(s_rad)));
+    expect_near(ui_slider_value(s_rad), r_before_ctrl, 1e-9);
+    editor_scroll_at(mid, NAN, ev_mods_shift);
+    expect(isfinite(ui_slider_value(s_soft)));
+    editor_scroll_at(mid, NAN, ev_mods_alt);
+    expect(isfinite(ui_slider_value(s_str)));
+
     // 4. Selecting floor asset and painting a stroke auto-creates top mask + undo/redo.
     asset_id moss_aid = assets_uri_id(str_lit("fs:default/textures/terrain/moss.png"));
     asset_id slate_aid = assets_uri_id(str_lit("fs:default/textures/terrain/slate.png"));
@@ -242,7 +250,8 @@ static void t_editor_brush_tool_workflow(void)
     expect_eq(brush_test_sum_alpha(map_brush_get_c(m, b2)), b2_sum);
     uint64_t b1_after_active_erase = brush_test_sum_alpha(map_brush_get_c(m, b1));
 
-    // 9. Erase All + Alt+Drag erases across BOTH b1 and b2 in one stroke.
+    // 9. Erase All + Alt+Drag erases across BOTH b1 and b2 without overwriting targeted top mask b2.
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "brush.mask_0", ev_mods_nil);
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "brush.erase_all", ev_mods_nil);
     struct ui_button *b_erase_all = brush_test_btn(tp, "brush.erase_all");
     require_not_null(b_erase_all);
@@ -252,13 +261,24 @@ static void t_editor_brush_tool_workflow(void)
             editor_world_to_screen(make_pt(5.0, 4.0)),
             editor_world_to_screen(make_pt(5.0, 4.0)),
             ev_mods_alt);
-    expect_lt(brush_test_sum_alpha(map_brush_get_c(m, b1)), b1_after_active_erase);
-    expect_lt(brush_test_sum_alpha(map_brush_get_c(m, b2)), b2_sum);
+    uint64_t b1_after_all = brush_test_sum_alpha(map_brush_get_c(m, b1));
+    uint64_t b2_after_all = brush_test_sum_alpha(map_brush_get_c(m, b2));
+    expect_lt(b1_after_all, b1_after_active_erase);
+    expect_lt(b2_after_all, b2_sum);
+
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "brush.erase_active", ev_mods_nil);
+    editor_drag_at(
+            ev_button_left,
+            editor_world_to_screen(make_pt(5.0, 4.0)),
+            editor_world_to_screen(make_pt(5.0, 4.0)),
+            ev_mods_alt);
+    expect_lt(brush_test_sum_alpha(map_brush_get_c(m, b2)), b2_after_all);
+    expect_eq(brush_test_sum_alpha(map_brush_get_c(m, b1)), b1_after_all);
 
     // 10. Reorder & Delete mask rows in Layer Masks list.
     // Top row (index 0) is b2; click mask_down_0 moves b2 below b1 -> b1 becomes top (index 0).
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "brush.mask_down_0", ev_mods_nil);
-    const struct map_layer *lyr = map_active_layer(m);
+    const struct map_layer *lyr = map_active_layer_c(m);
     require_not_null(lyr);
     expect_eq(lyr->items.v[lyr->items.len - 1U], b1);
     expect_eq(lyr->items.v[lyr->items.len - 2U], b2);
@@ -266,6 +286,21 @@ static void t_editor_brush_tool_workflow(void)
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "brush.mask_del_0", ev_mods_nil);
     expect_eq(lvl->brushes.len, 1U);
     expect_eq(lvl->brushes.v[0].id, b2);
+
+    // 10b. Smooth stroke mode executes cleanly on targeted mask and is undoable.
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "brush.mask_0", ev_mods_nil);
+    editor_test_press_key('3', ev_mods_nil);
+    expect(ui_button_checked(b_smooth));
+    uint64_t b2_pre_smooth = brush_test_sum_alpha(map_brush_get_c(m, b2));
+    editor_drag_at(
+            ev_button_left,
+            editor_world_to_screen(make_pt(4.5, 4.0)),
+            editor_world_to_screen(make_pt(6.0, 4.0)),
+            ev_mods_nil);
+    expect_ne(brush_test_sum_alpha(map_brush_get_c(m, b2)), b2_pre_smooth);
+    session_undo();
+    expect_eq(brush_test_sum_alpha(map_brush_get_c(m, b2)), b2_pre_smooth);
+    editor_test_press_key('1', ev_mods_nil);
 
     // 11. Locked layer prevents painting.
     expect(session_set_layer_locked(lyr->id, true));
@@ -276,6 +311,28 @@ static void t_editor_brush_tool_workflow(void)
             ev_mods_nil);
     expect_eq(lvl->brushes.len, 1U);
     expect(session_set_layer_locked(lyr->id, false));
+
+    // 11b. Mid-stroke active-layer switch cancels the stroke cleanly.
+    map_id other_lyr = map_id_nil;
+    for (size_t i = 0; i < lvl->layers.len; ++i) {
+        if (lvl->layers.v[i].id != lyr->id && !lvl->layers.v[i].locked && lvl->layers.v[i].visible) {
+            other_lyr = lvl->layers.v[i].id;
+            break;
+        }
+    }
+    require(expect_ne(other_lyr, map_id_nil));
+    ev_inject_mouse(editor_world_to_screen(make_pt(7.0, 7.0)), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    expect(session_brush_stroke_active());
+    expect(session_set_active_layer(other_lyr));
+    ev_inject_mouse(editor_world_to_screen(make_pt(8.0, 7.0)), true);
+    engine_step();
+    expect(!session_brush_stroke_active());
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_eq(lvl->brushes.len, 1U);
+    expect(session_set_active_layer(lyr->id));
 
     // 12. Idle Esc switches back to Select tool.
     editor_test_press_key(ev_key_escape, ev_mods_nil);
@@ -519,6 +576,64 @@ static void t_editor_brush_headless_render(void)
     require(session_del_entities(&b_miss, 1));
     engine_step();
     expect_gt(ed->brush_gpu.pages.v[0].free_count, free_before);
+
+    // 5. Chunk gen ABA: paint chunk (3,2) at P1, render, erase to empty + prune,
+    //    repaint different pixels P2 in chunk (3,2), render -> GPU renders P2, not stale P1.
+    session_set_highlight_active(false);
+    session_select_clear();
+    engine_step();
+
+    struct pos p1_px = editor_world_to_screen(make_pt(6.5, 4.5));
+    struct pos p2_px = editor_world_to_screen(make_pt(7.5, 5.5));
+    locus_cleanup(image_free) struct image img_bg = engine_capture();
+    struct rgba bg_p1 = *image_at(&img_bg, (uint32_t) p1_px.x, (uint32_t) p1_px.y);
+    struct rgba bg_p2 = *image_at(&img_bg, (uint32_t) p2_px.x, (uint32_t) p2_px.y);
+
+    struct map_brush aba_b = map_brush_default();
+    map_asset_ref_set(&aba_b.asset, str_lit("fs:default/textures/terrain/green.png"), 32, 32);
+    map_id b_aba = session_brush_stroke_begin(lvl->active_layer, map_id_nil, &aba_b, false);
+    map_brush_free(&aba_b);
+    require(expect_ne(b_aba, map_id_nil));
+    struct map_brush_dab small_dab = {
+        .mode = map_brush_paint, .radius = 0.35, .softness = 0.0, .strength = 1.0,
+    };
+    require(session_brush_stroke_dab(make_pt(6.5, 4.5), &small_dab));
+    require(expect_ne(session_brush_stroke_commit(str_lit("ABA P1")), hist_id_nil));
+    engine_step();
+
+    locus_cleanup(image_free) struct image img_p1 = engine_capture();
+    struct rgba px_aba1 = *image_at(&img_p1, (uint32_t) p1_px.x, (uint32_t) p1_px.y);
+    expect_gt(px_aba1.g, 150);
+    expect_lt(px_aba1.r, 80);
+
+    require(expect_ne(session_brush_stroke_begin(lvl->active_layer, b_aba, nullptr, false), map_id_nil));
+    struct map_brush_dab erase_dab = {
+        .mode = map_brush_erase, .radius = 1.5, .softness = 0.0, .strength = 1.0,
+    };
+    require(session_brush_stroke_dab(make_pt(7.0, 5.0), &erase_dab));
+    require(expect_ne(session_brush_stroke_commit(str_lit("ABA Erase")), hist_id_nil));
+    expect_eq(map_brush_get_c(m, b_aba)->chunks.len, 0U);
+    engine_step();
+
+    require(expect_ne(session_brush_stroke_begin(lvl->active_layer, b_aba, nullptr, false), map_id_nil));
+    require(session_brush_stroke_dab(make_pt(7.5, 5.5), &small_dab));
+    require(expect_ne(session_brush_stroke_commit(str_lit("ABA P2")), hist_id_nil));
+    engine_step();
+
+    locus_cleanup(image_free) struct image img_p2 = engine_capture();
+    struct rgba px_aba_old = *image_at(&img_p2, (uint32_t) p1_px.x, (uint32_t) p1_px.y);
+    struct rgba px_aba_new = *image_at(&img_p2, (uint32_t) p2_px.x, (uint32_t) p2_px.y);
+    expect(rgba_eq(px_aba_old, bg_p1));
+    expect(!rgba_eq(px_aba_new, bg_p2));
+    expect_gt(px_aba_new.g, 150);
+    expect_lt(px_aba_new.r, 80);
+
+    // 6. Switching to a new level drops cached brushes for the inactive level.
+    expect_gt(ed->brush_gpu.brushes.len, 0U);
+    map_id lvl2 = session_add_level(str_lit("Upper"), 1);
+    require(expect_ne(lvl2, map_id_nil));
+    engine_step();
+    expect_eq(ed->brush_gpu.brushes.len, 0U);
 
     expect_eq(glad_glGetError(), editor_gl_no_error);
     editor_test_check_stderr(test_loc_here());

@@ -28,7 +28,6 @@ enum brush_patch_field : uint8_t
 struct brush_mask_row
 {
     map_id brush_id;
-    ui_node row;
     struct { char sel[24], up[24], down[24], del[24]; } id;
     struct ui_button select, up, down, del;
 };
@@ -53,8 +52,10 @@ struct brush_tool
     struct
     {
         bool active;
+        bool all_masks;
         enum map_brush_mode mode;
         map_id brush_id;
+        map_id layer_id;
         map_id prev_target_id;
         struct pt last_w;
         double acc_dist;
@@ -130,23 +131,10 @@ static map_id brush_tool_find_matching_mask(
     return map_id_nil;
 }
 
-static void brush_tool_commit_props(
-        const struct brush_tool *bt,
-        const map_id *ids,
-        size_t len,
-        enum brush_patch_field field,
-        struct str label,
-        uint64_t ckey)
+static void brush_tool_apply_material(
+        struct brush_tool *bt, enum brush_patch_field field,
+        struct str label, uint64_t ckey)
 {
-    const struct map *m = session_map();
-    if (!m || !ids || !len) return;
-
-    locus_cleanup(arr_cleanup) map_id_arr valid = {0};
-    for (size_t i = 0; i < len; ++i) {
-        if (editor_entity_unlocked(m, ids[i])) arr_push(&valid, ids[i]);
-    }
-    if (!valid.len) return;
-
     uint32_t mask = 0;
     struct session_brush_props props = {0};
     switch (field)
@@ -154,47 +142,37 @@ static void brush_tool_commit_props(
     case brush_field_scale: {
         mask = session_brush_prop_scale;
         props.scale = ui_slider_value(&bt->ui.scale);
+        if (!bt->inspect.active) bt->defaults.scale = props.scale;
         break;
     }
     case brush_field_angle: {
         mask = session_brush_prop_angle;
         double deg = ui_slider_value(&bt->ui.angle);
         props.angle = editor_deg_to_rad(deg >= 360.0 ? 0.0 : deg);
+        if (!bt->inspect.active) bt->defaults.angle = props.angle;
         break;
     }
     case brush_field_tint: {
         mask = session_brush_prop_tint;
         props.tint = ui_color_value(&bt->ui.tint);
+        if (!bt->inspect.active) bt->defaults.tint = props.tint;
         break;
     }
     }
 
-    (void) session_set_brushes_props(valid.v, valid.len, mask, &props, ckey, label);
-}
+    const struct map *m = session_map();
+    const map_id *ids = bt->inspect.active ? bt->inspect.ids.v : &bt->target_id;
+    size_t len = bt->inspect.active
+        ? bt->inspect.ids.len
+        : (bt->target_id != map_id_nil ? 1 : 0);
+    if (!m || !ids || !len) return;
 
-static void brush_tool_apply_material(
-        struct brush_tool *bt, enum brush_patch_field field,
-        struct str label, uint64_t ckey)
-{
-    if (bt->inspect.active) {
-        brush_tool_commit_props(
-                bt, bt->inspect.ids.v, bt->inspect.ids.len, field, label, ckey);
-        return;
+    locus_cleanup(arr_cleanup) map_id_arr valid = {0};
+    for (size_t i = 0; i < len; ++i) {
+        if (editor_entity_unlocked(m, ids[i])) arr_push(&valid, ids[i]);
     }
-
-    switch (field)
-    {
-    case brush_field_scale: { bt->defaults.scale = ui_slider_value(&bt->ui.scale); break; }
-    case brush_field_angle: {
-        double deg = ui_slider_value(&bt->ui.angle);
-        bt->defaults.angle = editor_deg_to_rad(deg >= 360.0 ? 0.0 : deg);
-        break;
-    }
-    case brush_field_tint:  { bt->defaults.tint = ui_color_value(&bt->ui.tint); break; }
-    }
-
-    if (bt->target_id != map_id_nil)
-        brush_tool_commit_props(bt, &bt->target_id, 1, field, label, ckey);
+    if (valid.len)
+        (void) session_set_brushes_props(valid.v, valid.len, mask, &props, ckey, label);
 }
 
 
@@ -203,8 +181,7 @@ static void brush_tool_apply_material(
 // -----------------------------------------------------------------------------
 
 static void brush_tool_sync_material(
-        struct brush_tool *bt, const struct map *m, const struct map_brush *src,
-        bool locked)
+        struct brush_tool *bt, const struct map_brush *src, bool locked)
 {
     ui_widget_disabled(&bt->ui.scale, locked);
     ui_widget_disabled(&bt->ui.angle, locked);
@@ -219,7 +196,6 @@ static void brush_tool_sync_material(
             &bt->ui.asset, "Floor",
             bt->inspect.active, bt->inspect.ids.v, bt->inspect.ids.len,
             &src->asset);
-    (void) m;
 }
 
 static void brush_tool_sync(void *ctx, uint32_t dirty)
@@ -264,7 +240,7 @@ static void brush_tool_sync(void *ctx, uint32_t dirty)
             ? map_brush_get_c(m, bt->target_id) : nullptr;
         const struct map_brush *src = tb ? tb : &bt->defaults;
         bool mat_locked = tb ? !editor_entity_unlocked(m, tb->id) : false;
-        brush_tool_sync_material(bt, m, src, mat_locked);
+        brush_tool_sync_material(bt, src, mat_locked);
     }
     else {
         const struct map_brush *src = &bt->defaults;
@@ -273,7 +249,7 @@ static void brush_tool_sync(void *ctx, uint32_t dirty)
             if (br) { src = br; break; }
         }
         bool locked = !editor_any_unlocked(m, bt->inspect.ids.v, bt->inspect.ids.len);
-        brush_tool_sync_material(bt, m, src, locked);
+        brush_tool_sync_material(bt, src, locked);
     }
 
     ui_layout_tree_dirty(&bt->layout);
@@ -282,7 +258,7 @@ static void brush_tool_sync(void *ctx, uint32_t dirty)
 static void brush_tool_mask_rows_event(struct brush_tool *bt, const struct map *m)
 {
     if (ui_button_event(&bt->ui.masks.add)) {
-        const struct map_layer *lyr = m ? map_active_layer((struct map *) m) : nullptr;
+        const struct map_layer *lyr = m ? map_active_layer_c(m) : nullptr;
         if (!lyr || lyr->locked) { chrome_log(st_warn, "Active layer is locked"); return; }
 
         struct map_brush src = map_brush_clone(&bt->defaults);

@@ -388,6 +388,10 @@ static void area_canvas_toggle_catmull(
 
     if (at->shape == area_shape_brush) {
         at->brush.smooth = !at->brush.smooth;
+        if (at->drag.active && at->drag.shape == area_shape_brush) {
+            area_canvas_rebuild_brush_preview(at, editor_px_per_cell());
+            engine_redraw();
+        }
         return;
     }
 
@@ -507,6 +511,41 @@ static bool area_canvas_try_select_at(
     return true;
 }
 
+static void area_canvas_update_brush_drag(
+        struct area_tool *at, const struct map *m, struct pos mp, double ppc)
+{
+    struct pt wp = editor_screen_to_world(mp);
+    bool alt = ev_mods_has(ev_mods(), ev_mods_alt);
+
+    double dx = (double) mp.x - (double) at->drag.px.last.x;
+    double dy = (double) mp.y - (double) at->drag.px.last.y;
+    if ((dx * dx + dy * dy) >= 36.0) {
+        arr_push(&at->drag.freehand, wp);
+        at->drag.px.last = mp;
+    }
+    if (at->drag.freehand.len != at->brush.preview.pts_len) {
+        bool throttle = (at->drag.freehand.len > 128) &&
+            ((at->drag.freehand.len - at->brush.preview.pts_len) < 4);
+        if (!throttle)
+            area_canvas_rebuild_brush_preview(at, ppc);
+    }
+    if (editor_left_released()) {
+        if (at->drag.freehand.len > 0 &&
+            pt_dist2(*arr_last(&at->drag.freehand), wp) > 1e-12)
+        {
+            arr_push(&at->drag.freehand, wp);
+        }
+        locus_cleanup(map_curve_arr_free) map_curve_arr rings = {0};
+        struct map_area_brush_opts bopts = area_canvas_brush_opts(at, ppc);
+        if (map_area_shape_brush(
+                at->drag.freehand.v, at->drag.freehand.len, bopts, &rings))
+        {
+            area_canvas_commit_curves(at, m, rings.v, rings.len, alt);
+        }
+        area_canvas_cancel_drag(at);
+    }
+}
+
 static void area_canvas_update_shape_drag(
         struct area_tool *at, const struct map *m, struct pos mp, double ppc)
 {
@@ -515,39 +554,13 @@ static void area_canvas_update_shape_drag(
         return;
     }
 
-    struct pt wp = editor_screen_to_world(mp);
-    bool alt = ev_mods_has(ev_mods(), ev_mods_alt);
-
     if (at->drag.shape == area_shape_brush) {
-        double dx = (double) mp.x - (double) at->drag.px.last.x;
-        double dy = (double) mp.y - (double) at->drag.px.last.y;
-        if ((dx * dx + dy * dy) >= 36.0) {
-            arr_push(&at->drag.freehand, wp);
-            at->drag.px.last = mp;
-        }
-        if (at->drag.freehand.len != at->brush.preview.pts_len) {
-            bool throttle = (at->drag.freehand.len > 128) &&
-                ((at->drag.freehand.len - at->brush.preview.pts_len) < 4);
-            if (!throttle)
-                area_canvas_rebuild_brush_preview(at, ppc);
-        }
-        if (editor_left_released()) {
-            if (at->drag.freehand.len > 0 &&
-                pt_dist2(*arr_last(&at->drag.freehand), wp) > 1e-12)
-            {
-                arr_push(&at->drag.freehand, wp);
-            }
-            locus_cleanup(map_curve_arr_free) map_curve_arr rings = {0};
-            struct map_area_brush_opts bopts = area_canvas_brush_opts(at, ppc);
-            if (map_area_shape_brush(
-                    at->drag.freehand.v, at->drag.freehand.len, bopts, &rings))
-            {
-                area_canvas_commit_curves(at, m, rings.v, rings.len, alt);
-            }
-            area_canvas_cancel_drag(at);
-        }
+        area_canvas_update_brush_drag(at, m, mp, ppc);
         return;
     }
+
+    struct pt wp = editor_screen_to_world(mp);
+    bool alt = ev_mods_has(ev_mods(), ev_mods_alt);
 
     if (at->drag.shape == area_shape_freehand) {
         double dx = (double) mp.x - (double) at->drag.px.last.x;
@@ -718,14 +731,19 @@ static void area_canvas_start_shape(
 
 static void area_canvas_brush_wheel(struct area_tool *at, struct rect area_rect)
 {
-    if (at->shape != area_shape_brush) return;
+    if (at->shape != area_shape_brush || ui_focus_is_text_input() || ui_overlay_active())
+        return;
     struct pos mp = ev_mouse_pos();
     if (ui_capture_any() || chrome_point_occluded(mp) || !rect_contains(area_rect, mp))
         return;
 
     bool changed = false;
     ev_foreach_scroll(ev) {
-        if (ev_mods_has(ev->mods, ev_mods_ctrl) || ev->dy == 0.0) continue;
+        if (ev_mods_has(ev->mods, ev_mods_ctrl) ||
+            !isfinite(ev->dy) || ev->dy == 0.0)
+        {
+            continue;
+        }
 
         if (ev_mods_has(ev->mods, ev_mods_shift)) {
             at->brush.roughness = locus_bound(
@@ -733,7 +751,8 @@ static void area_canvas_brush_wheel(struct area_tool *at, struct rect area_rect)
         }
         else {
             at->brush.radius = locus_bound(
-                    at->brush.radius * pow(1.12, ev->dy), 0.15, 8.0);
+                    at->brush.radius * pow(1.12, ev->dy),
+                    area_brush_radius_min, area_brush_radius_max);
         }
         ev_consume_scroll(ev);
         changed = true;
@@ -763,13 +782,13 @@ static void area_canvas_shape_event(
         return;
     }
 
+    area_canvas_brush_wheel(at, area_rect);
+
     if (allow_ring_edit) {
         const struct map_area *area = area_tool_active_area(at, m);
         if (area_canvas_try_ring_edit(at, m, area, area_rect, ppc))
             return;
     }
-
-    area_canvas_brush_wheel(at, area_rect);
 
     if (ui_capture_any() || chrome_point_occluded(mp) || !rect_contains(area_rect, mp))
         return;

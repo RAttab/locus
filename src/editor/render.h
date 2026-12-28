@@ -14,9 +14,10 @@ constexpr render_layer editor_level_layers      = 7;
 constexpr render_layer editor_tool_layers       = 4;
 constexpr size_t editor_mesh_cache_cap          = 2048;
 constexpr uint32_t editor_brush_atlas_px        = 1024;
-constexpr uint32_t editor_brush_slot_px         = 66;
-constexpr uint32_t editor_brush_atlas_cols      = 15;
-constexpr uint32_t editor_brush_slots_per_page  = 15 * 15;
+constexpr uint32_t editor_brush_slot_px         = map_brush_chunk_px + 2U;
+constexpr uint32_t editor_brush_atlas_cols      = editor_brush_atlas_px / editor_brush_slot_px;
+constexpr uint32_t editor_brush_slots_per_page  =
+    editor_brush_atlas_cols * editor_brush_atlas_cols;
 
 struct editor;
 
@@ -71,7 +72,6 @@ struct editor_brush_slot
     uint32_t slot_ix;
     uint64_t gen;
     uint64_t nb_gen[8];
-    uint64_t frame_used;
     bool valid;
 };
 
@@ -79,14 +79,12 @@ struct editor_brush_cache
 {
     map_id brush_id;
     uint64_t brush_gen;
-    uint64_t frame_used;
     struct htable chunks; // map_brush_chunk_key(cx, cy) -> global_slot_ix + 1
 };
 
 struct editor_brush_gpu
 {
-    const struct map *last_map;
-    uint64_t frame;
+    uint64_t last_doc_id;
     arr(struct editor_brush_page) pages;
     arr(struct editor_brush_slot) slots;
     arr(struct editor_brush_cache) brushes;

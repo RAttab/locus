@@ -97,6 +97,7 @@ disc along a pointer stroke and outputs editable multi-ring curves.
 - `src/map` gains `brush.{h,c}`, `brush_paint.c`, `map_brushes.c`, and
   multi-ring `map_area_shape_brush()` / `map_area_apply_bool_curves()`.
 - `src/engine` gains `GL_R8` texture primitives and `render_masked()` with
-  `res/shaders/brush_mask.{vert,frag}` plus `paint` / `blur` UI icons.
+  `res/shaders/brush_mask.{vert,frag}`, while `res/icons/manifest.toml` (and
+  generated `src/engine/icons_db.{h,c}`) owns the `paint` / `blur` UI icons.
 - `src/editor/tools/stub.c` is no longer needed for `session_tool_brush` (all 9
   core tools are now concrete implementations).

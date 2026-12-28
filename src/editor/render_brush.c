@@ -71,17 +71,17 @@ void editor_brush_gpu_sweep(struct editor *ed, const struct map *m)
 {
     if (!ed || !m) return;
     struct editor_brush_gpu *bg = &ed->brush_gpu;
-    bg->frame++;
 
-    if (bg->last_map != m) {
+    if (bg->last_doc_id != m->doc_id) {
         while (bg->brushes.len > 0)
             editor_brush_release_cache_entry(bg, bg->brushes.len - 1U);
-        bg->last_map = m;
+        bg->last_doc_id = m->doc_id;
         return;
     }
 
     for (size_t i = 0; i < bg->brushes.len; ) {
-        if (!map_brush_get_c(m, bg->brushes.v[i].brush_id))
+        map_id bid = bg->brushes.v[i].brush_id;
+        if (!map_brush_get_c(m, bid) || map_entity_level_id(m, bid) != m->active_level)
             editor_brush_release_cache_entry(bg, i);
         else
             ++i;
@@ -92,17 +92,13 @@ static struct editor_brush_cache *editor_brush_cache_ensure(
         struct editor_brush_gpu *bg, map_id brush_id)
 {
     struct htable_ret r = htable_get(&bg->index, brush_id);
-    if (r.ok) {
-        struct editor_brush_cache *bc = &bg->brushes.v[(size_t) (r.value - 1U)];
-        bc->frame_used = bg->frame;
-        return bc;
-    }
+    if (r.ok)
+        return &bg->brushes.v[(size_t) (r.value - 1U)];
 
     size_t ix = bg->brushes.len;
     struct editor_brush_cache *bc = arr_add(&bg->brushes);
     *bc = (struct editor_brush_cache) {
         .brush_id = brush_id,
-        .frame_used = bg->frame,
     };
     struct htable_ret pr = htable_put(&bg->index, brush_id, (uint64_t) ix + 1U);
     assert(pr.ok);
@@ -198,7 +194,6 @@ static const struct editor_brush_slot *editor_brush_ensure_chunk_slot(
     struct htable_ret r = htable_get(&bc->chunks, key);
     if (r.ok) {
         sl = &bg->slots.v[(size_t) (r.value - 1U)];
-        sl->frame_used = bg->frame;
         if (sl->valid && sl->gen == c->gen &&
             memcmp(sl->nb_gen, nb_gen, sizeof(nb_gen)) == 0)
         {
@@ -213,7 +208,7 @@ static const struct editor_brush_slot *editor_brush_ensure_chunk_slot(
         sl = &bg->slots.v[gix];
     }
 
-    uint8_t buf[66 * 66];
+    uint8_t buf[editor_brush_slot_px * editor_brush_slot_px];
     map_brush_sample_border(b, c, buf);
     uint32_t col = sl->slot_ix % editor_brush_atlas_cols;
     uint32_t row = sl->slot_ix / editor_brush_atlas_cols;
@@ -224,7 +219,6 @@ static const struct editor_brush_slot *editor_brush_ensure_chunk_slot(
 
     sl->gen = c->gen;
     memcpy(sl->nb_gen, nb_gen, sizeof(nb_gen));
-    sl->frame_used = bg->frame;
     sl->valid = true;
     return sl;
 }
@@ -358,6 +352,10 @@ void editor_render_brush_one(
         const struct editor_render_ctx *rc, const struct map_brush *b, bool draw_hi)
 {
     if (!rc || !rc->ed || !b || !b->chunks.len) return;
+
+    struct bbox bb = map_brush_bounds(b);
+    if (!bbox_empty(rc->vis.world) && !bbox_empty(bb) && !bbox_intersects(bb, rc->vis.world))
+        return;
 
     locus_cleanup(map_asset_ref_free) struct map_asset_ref pick_ref = {0};
     const struct map_asset_ref *eff_ref = nullptr;

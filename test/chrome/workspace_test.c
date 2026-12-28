@@ -888,6 +888,27 @@ static void t_workspace_area_pick_and_op_pick(void)
     chrome_show(chrome_view_light);
     expect(!chrome_workspace_area_pick());
 
+    // area_brush scope activates exclusive Circle Brush hints, yields to ruler, and clears on tool switch.
+    chrome_show(chrome_view_editor);
+    chrome_workspace_set_tool(session_tool_area, false);
+    chrome_workspace_set_area_brush(true);
+    expect(chrome_workspace_area_brush());
+    expect(ui_scope_is_active(chrome_scope_editor_area_brush));
+    {
+        ui_cmd_t hints[8] = {0};
+        size_t nh = ui_cmd_active_hints(hints, array_len(hints));
+        require(expect_ge(nh, 2U));
+        expect_eq(hints[0], chrome_cmd_area_brush_hint_draw);
+        expect_eq(hints[1], chrome_cmd_area_brush_hint_size);
+    }
+    session_set_ruler(true);
+    expect(!ui_scope_is_active(chrome_scope_editor_area_brush));
+    session_set_ruler(false);
+    expect(ui_scope_is_active(chrome_scope_editor_area_brush));
+    chrome_workspace_set_tool(session_tool_select, false);
+    expect(!chrome_workspace_area_brush());
+    expect(!ui_scope_is_active(chrome_scope_editor_area_brush));
+
     chrome_ws_asset_fixture_close(&f);
     chrome_test_end();
 }

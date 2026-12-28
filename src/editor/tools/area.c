@@ -8,6 +8,8 @@
 // constants & tool state
 // -----------------------------------------------------------------------------
 
+constexpr double area_brush_radius_min = 0.15;
+constexpr double area_brush_radius_max = 8.0;
 
 enum area_shape_mode : uint8_t
 {
@@ -361,6 +363,9 @@ static void area_tool_sync(void *ctx, uint32_t)
     ui_slider_set(&at->ui.brush.roughness, at->brush.roughness * 100.0);
     ui_widget_disabled(&at->ui.brush.radius, at->inspect.active && !unlocked);
     ui_widget_disabled(&at->ui.brush.roughness, at->inspect.active && !unlocked);
+    bool brush_active = (at->shape == area_shape_brush) &&
+        (at->inspect.active ? at->inspect.bool_active : (session_tool() == session_tool_area));
+    chrome_workspace_set_area_brush(brush_active);
 
     bool multi_inspect = at->inspect.active && at->inspect.ids.len != 1;
     bool show_create = !at->inspect.active || (area != nullptr);
@@ -584,8 +589,11 @@ static void area_tool_panel_event(void *ctx)
         area_tool_sync(at, 0);
     }
 
-    if (ui_slider_poll(&at->ui.brush.radius) & ui_slider_ev_changed)
-        at->brush.radius = locus_bound(ui_slider_value(&at->ui.brush.radius), 0.15, 8.0);
+    if (ui_slider_poll(&at->ui.brush.radius) & ui_slider_ev_changed) {
+        at->brush.radius = locus_bound(
+                ui_slider_value(&at->ui.brush.radius),
+                area_brush_radius_min, area_brush_radius_max);
+    }
     if (ui_slider_poll(&at->ui.brush.roughness) & ui_slider_ev_changed)
         at->brush.roughness = locus_bound(ui_slider_value(&at->ui.brush.roughness) / 100.0, 0.0, 1.0);
 
@@ -664,6 +672,7 @@ static void area_tool_exit(void *ctx)
     area_canvas_cancel_drag(at);
     editor_curve_clear(&at->curve);
     chrome_workspace_set_area_pick(false);
+    chrome_workspace_set_area_brush(false);
     area_tool_sync(at, 0);
 }
 
@@ -675,6 +684,7 @@ static void area_tool_set_inspect(void *ctx, const map_id *ids, size_t len)
         at->inspect.bool_active = false;
         chrome_workspace_set_area_bool(false);
         chrome_workspace_set_area_inspect(false);
+        chrome_workspace_set_area_brush(false);
         ui_widget_set_cmd(&at->ui.bool_btn[area_bool_new], chrome_cmd_area_bool_new);
         arr_clear(&at->inspect.ids);
         return;
@@ -687,6 +697,7 @@ static void area_tool_set_inspect(void *ctx, const map_id *ids, size_t len)
     if (!same_single) {
         at->inspect.bool_active = false;
         chrome_workspace_set_area_bool(false);
+        chrome_workspace_set_area_brush(false);
         area_canvas_cancel_drag(at);
         editor_curve_clear(&at->curve);
     }
