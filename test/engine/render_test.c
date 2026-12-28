@@ -3716,6 +3716,266 @@ static void t_render_dash_and_grid_regressions_gl(void)
     engine_close();
 }
 
+static void t_render_masked_staging(void)
+{
+    engine_test_begin();
+
+    render_layer l = render_layer_push(1);
+    struct render_layer_buf *buf = &render_active_pass()->buf[l];
+
+    const struct render_masked_opts base_opts = {
+        .mask_tex = 100U,
+        .mask_rect = make_rect(1, 1, 64, 64),
+        .uv_center = make_pt(0.5, 0.5),
+        .uv_half_dx = make_pt(0.5, 0.0),
+        .uv_half_dy = make_pt(0.0, 0.5),
+        .tint = make_rgba(200, 150, 100, 255),
+    };
+
+    // Invalid / degenerate arguments emit nothing.
+    struct render_masked_opts bad = base_opts;
+    bad.mask_tex = 0;
+    render_masked(l, 10U, make_rect(0, 0, 10, 10), bad);
+    render_masked(l, 10U, make_rect(0, 0, 0, 10), base_opts);
+    render_masked(l, 10U, make_rect(0, 0, 10, -1), base_opts);
+    bad = base_opts;
+    bad.mask_rect = make_rect(1, 1, 0, 64);
+    render_masked(l, 10U, make_rect(0, 0, 10, 10), bad);
+    bad = base_opts;
+    bad.mask_rect = make_rect(-1, 1, 64, 64);
+    render_masked(l, 10U, make_rect(0, 0, 10, 10), bad);
+    bad = base_opts;
+    bad.uv_center = make_pt(NAN, 0.5);
+    render_masked(l, 10U, make_rect(0, 0, 10, 10), bad);
+    render_check_layer_empty(test_loc_here(), l);
+
+    // Two chunks sharing (floor_tex=10, mask_tex=100) coalesce into 1 draw call,
+    // including negative world-space dst coordinates with world projection.
+    const struct render_proj world = make_render_proj(-10.0, -10.0, 20.0, 20.0);
+    struct render_masked_opts o0 = base_opts;
+    o0.area = world;
+    render_masked(l, 10U, make_rect(-4, -2, 2, 2), o0);
+    render_masked(l, 10U, make_rect(-2, -2, 2, 2), o0);
+
+    // Different mask_tex splits into a new draw call even with the same floor_tex.
+    struct render_masked_opts o1 = o0;
+    o1.mask_tex = 200U;
+    o1.tint = rgba_nil();
+    o1.alpha_mask = true;
+    render_masked(l, 10U, make_rect(0, 0, 2, 2), o1);
+
+    // Untextured masked quad (tex=0) also splits and sets has_tex=0.
+    struct render_masked_opts o2 = o1;
+    o2.alpha_mask = false;
+    render_masked(l, 0U, make_rect(2, 0, 2, 2), o2);
+
+    require(expect_eq(buf->quads.len, 4U));
+    require(expect_eq(buf->cmds.len, 3U));
+
+    render_check_cmd(test_loc_here(), &buf->cmds.v[0], render_cmd_quad_masked, 0, 2, false, rect_nil());
+    expect_eq(buf->cmds.v[0].texture, 10U);
+    expect_eq(buf->cmds.v[0].texture2, 100U);
+
+    render_check_cmd(test_loc_here(), &buf->cmds.v[1], render_cmd_quad_masked, 2, 1, false, rect_nil());
+    expect_eq(buf->cmds.v[1].texture, 10U);
+    expect_eq(buf->cmds.v[1].texture2, 200U);
+
+    render_check_cmd(test_loc_here(), &buf->cmds.v[2], render_cmd_quad_masked, 3, 1, false, rect_nil());
+    expect_eq(buf->cmds.v[2].texture, 0U);
+    expect_eq(buf->cmds.v[2].texture2, 200U);
+
+    // Verify quad 0 world-space projection: [-4,-2] + [2,2] in [-10..10] -> [0.3..0.4, 0.4..0.5] of 1280x800.
+    const struct gpu_quad *q0 = &buf->quads.v[0];
+    expect_near(q0->rect[0], 0.35 * 1280.0, 1e-2);
+    expect_near(q0->rect[1], 0.45 * 800.0, 1e-2);
+    expect_near(q0->rect[2], 0.05 * 1280.0, 1e-2);
+    expect_near(q0->rect[3], 0.05 * 800.0, 1e-2);
+    expect_eq(q0->meta[0], rgba_pack(base_opts.tint));
+    expect_eq(q0->meta[1], 1U | (1U << 16));
+    expect_eq(q0->meta[2], (uint32_t) render_quad_masked);
+    expect_eq(q0->meta[3], 1U); // has_tex=1, alpha_mask=0
+
+    // Quad 2: default white tint + has_tex=1 + alpha_mask=1 -> flags=3.
+    expect_eq(buf->quads.v[2].meta[0], rgba_pack(rgba_white()));
+    expect_eq(buf->quads.v[2].meta[3], 3U);
+
+    // Quad 3: untextured -> flags=0.
+    expect_eq(buf->quads.v[3].meta[3], 0U);
+
+    render_layer_pop();
+    render_clear();
+    engine_test_end();
+}
+
+static struct rgba render_masked_expected(
+        struct rgba bg, struct rgba tex_col, struct rgba tint, uint8_t mask, bool alpha_mask)
+{
+    float bg_lin[4] = {0}, tex_lin[4] = {0}, tint_lin[4] = {0};
+    rgba_to_linear_premul(bg, bg_lin);
+    rgba_to_linear_premul(tex_col, tex_lin);
+    rgba_to_linear_premul(tint, tint_lin);
+
+    float m = (float) mask / 255.0f;
+    float src_lin[4] = {0};
+    for (size_t i = 0; i < 4; ++i)
+        src_lin[i] = alpha_mask ? (tint_lin[i] * tex_lin[3]) : (tex_lin[i] * tint_lin[i]);
+
+    float a_src = src_lin[3] * m;
+    float out[4] = {
+        src_lin[0] * m + bg_lin[0] * (1.0f - a_src),
+        src_lin[1] * m + bg_lin[1] * (1.0f - a_src),
+        src_lin[2] * m + bg_lin[2] * (1.0f - a_src),
+        a_src + bg_lin[3] * (1.0f - a_src),
+    };
+    return rgba_unpremul_srgb(out);
+}
+
+static void t_render_masked_gl(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(128, 128),
+        .no_msaa = true,
+    })));
+
+    // Atlas-style 66x66 GL_R8 mask with 1 px zero gutter and 64x64 inner mask:
+    //   x in [0..19]  -> m = 0   (masked-out)
+    //   x in [20..43] -> m = 128 (mid-alpha)
+    //   x in [44..63] -> m = 255 (masked-in)
+    uint32_t mask_tex = render_tex_r8_alloc(66, 66);
+    require(expect_ne(mask_tex, 0U));
+    uint8_t mask_px[64 * 64] = {0};
+    for (uint32_t y = 0; y < 64; ++y) {
+        for (uint32_t x = 0; x < 64; ++x) {
+            uint8_t m = 0;
+            if (x >= 44) m = 255;
+            else if (x >= 20) m = 128;
+            mask_px[y * 64 + x] = m;
+        }
+    }
+    render_tex_r8_update(mask_tex, 1, 1, 64, 64, mask_px);
+
+    // Repeating 2x2 floor texture:
+    //   (0,0)=red, (1,0)=green, (0,1)=blue, (1,1)=yellow
+    const struct rgba floor_tl = make_rgba(255, 40, 40, 255);
+    const struct rgba floor_tr = make_rgba(40, 255, 40, 255);
+    const struct rgba floor_bl = make_rgba(40, 40, 255, 255);
+    const struct rgba floor_br = make_rgba(255, 255, 40, 255);
+    locus_cleanup(image_free) struct image floor_img = image_new(2, 2);
+    require(!image_is_nil(floor_img));
+    *image_at(&floor_img, 0, 0) = floor_tl;
+    *image_at(&floor_img, 1, 0) = floor_tr;
+    *image_at(&floor_img, 0, 1) = floor_bl;
+    *image_at(&floor_img, 1, 1) = floor_br;
+    uint32_t floor_tex = render_tex_alloc(&floor_img, (struct render_tex_alloc_opts) {
+        .wrap_x = render_wrap_repeat,
+        .wrap_y = render_wrap_repeat,
+        .filter = render_filter_nearest,
+        .no_mipmaps = true,
+    });
+    require(expect_ne(floor_tex, 0U));
+
+    // Alpha-mask test sprite: top half opaque bright green, bottom half transparent green.
+    locus_cleanup(image_free) struct image wash_img = image_new(2, 2);
+    require(!image_is_nil(wash_img));
+    *image_at(&wash_img, 0, 0) = make_rgba(0, 255, 0, 255);
+    *image_at(&wash_img, 1, 0) = make_rgba(0, 255, 0, 255);
+    *image_at(&wash_img, 0, 1) = make_rgba(0, 255, 0, 0);
+    *image_at(&wash_img, 1, 1) = make_rgba(0, 255, 0, 0);
+    uint32_t wash_tex = render_tex_alloc(&wash_img, (struct render_tex_alloc_opts) {
+        .filter = render_filter_nearest,
+        .no_mipmaps = true,
+    });
+    require(expect_ne(wash_tex, 0U));
+
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(128, 128),
+        .fmt = render_target_fmt_srgb8,
+    });
+    require_not_null(rt);
+
+    const struct rgba bg = make_rgba(20, 40, 60, 255);
+    const struct rgba tint_a = make_rgba(220, 80, 40, 255);
+    const struct rgba tint_b = make_rgba(200, 150, 255, 255);
+    const struct rgba tint_c = make_rgba(255, 60, 180, 255);
+    const struct rect mask_rect = make_rect(1, 1, 64, 64);
+
+    render_target_begin(rt, bg);
+    render_layer l = render_layer_push(1);
+
+    // (a) Top-left [0..64, 0..64]: solid untextured tint (tex = 0).
+    render_masked(l, 0U, make_rect(0, 0, 64, 64), (struct render_masked_opts) {
+        .mask_tex = mask_tex,
+        .mask_rect = mask_rect,
+        .tint = tint_a,
+    });
+
+    // (b) Top-right [64..128, 0..64]: repeating floor texture with +90 deg rotated affine UVs.
+    //   uv = (1, 1) + corner.x * (0, 1) + corner.y * (-1, 0):
+    //   u = 1 - corner.y (cols 0/1 swap along Y), v = 1 + corner.x (rows 0/1 advance along X).
+    render_masked(l, floor_tex, make_rect(64, 0, 64, 64), (struct render_masked_opts) {
+        .mask_tex = mask_tex,
+        .mask_rect = mask_rect,
+        .uv_center = make_pt(1.0, 1.0),
+        .uv_half_dx = make_pt(0.0, 1.0),
+        .uv_half_dy = make_pt(-1.0, 0.0),
+        .tint = tint_b,
+    });
+
+    // (c) Bottom-left [0..64, 64..128]: alpha_mask = true wash renders tint * mask ignoring floor RGB.
+    render_masked(l, wash_tex, make_rect(0, 64, 64, 64), (struct render_masked_opts) {
+        .mask_tex = mask_tex,
+        .mask_rect = mask_rect,
+        .uv_center = make_pt(0.5, 0.5),
+        .uv_half_dx = make_pt(0.5, 0.0),
+        .uv_half_dy = make_pt(0.0, 0.5),
+        .tint = tint_c,
+        .alpha_mask = true,
+    });
+
+    render_layer_pop();
+    render_target_end();
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+
+    locus_cleanup(image_free) struct image out = render_target_read(rt);
+    require(!image_is_nil(out));
+
+    // (a) Untextured tint: m=0 -> bg, m=128 -> half blend, m=255 -> tint_a.
+    engine_check_px(test_loc_here(), &out, 10, 32, bg, 1);
+    engine_check_px(test_loc_here(), &out, 32, 32,
+            render_masked_expected(bg, rgba_white(), tint_a, 128, false), 2);
+    engine_check_px(test_loc_here(), &out, 54, 32, tint_a, 1);
+
+    // (b) Repeating floor + rotated UVs + tint_b:
+    //   x=74 (local x=10, m=0) -> bg
+    engine_check_px(test_loc_here(), &out, 74, 16, bg, 1);
+    //   x=98 (local x=34, m=128 -> v=1.078 -> row 0), y=8 (u=1.734 -> col 1) -> floor_tr * tint_b
+    engine_check_px(test_loc_here(), &out, 98, 8,
+            render_masked_expected(bg, floor_tr, tint_b, 128, false), 2);
+    //   at x=120 (local x=56, m=255, corner.x=+0.75 -> v=1.75 -> row 1):
+    //     y=8  (u=1.73 -> col 1) -> floor_br * tint_b
+    //     y=24 (u=1.23 -> col 0) -> floor_bl * tint_b
+    engine_check_px(test_loc_here(), &out, 120, 8,
+            render_masked_expected(bg, floor_br, tint_b, 255, false), 2);
+    engine_check_px(test_loc_here(), &out, 120, 24,
+            render_masked_expected(bg, floor_bl, tint_b, 255, false), 2);
+
+    // (c) alpha_mask = true wash:
+    //   Top half (y=80, wash alpha=255): m=0 -> bg, m=128 -> half tint_c, m=255 -> exact tint_c (ignoring green RGB!).
+    engine_check_px(test_loc_here(), &out, 10, 80, bg, 1);
+    engine_check_px(test_loc_here(), &out, 32, 80,
+            render_masked_expected(bg, rgba_white(), tint_c, 128, true), 2);
+    engine_check_px(test_loc_here(), &out, 54, 80, tint_c, 1);
+    //   Bottom half (y=112, wash alpha=0): even m=255 leaves bg untouched.
+    engine_check_px(test_loc_here(), &out, 54, 112, bg, 1);
+
+    render_target_free(rt);
+    render_tex_free(wash_tex);
+    render_tex_free(floor_tex);
+    render_tex_free(mask_tex);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -3750,5 +4010,7 @@ static const struct test_case render_tests[] = {
     test_case(render_alpha_mask_and_mesh_mod_gl),
     test_case(render_target_non_gl_stub),
     test_case(render_dash_and_grid_regressions_gl),
+    test_case(render_masked_staging),
+    test_case(render_masked_gl),
     test_fuzz_case(render_fuzz),
 };

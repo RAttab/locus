@@ -171,6 +171,19 @@ struct render_path_opts
     struct render_proj area;
 };
 
+struct render_masked_opts
+{
+    uint32_t mask_tex;       // GL_R8 texture (binding = 1)
+    struct rect mask_rect;   // [texels] inner rect inside mask_tex
+    struct pt uv_center;     // [uv] floor texture UV at dst center
+    struct pt uv_half_dx;    // [uv] floor UV delta across +half_w
+    struct pt uv_half_dy;    // [uv] floor UV delta across +half_h
+    struct rgba tint;        // {0} -> rgba_white()
+    bool alpha_mask;         // tint * (tex.a * mask) for Highlight wash
+    enum render_blend blend;
+    struct render_proj area;
+};
+
 void render_rect(render_layer, struct rect dst, struct render_rect_opts);
 void render_checker(render_layer, struct rect dst, struct render_checker_opts);
 void render_grid(render_layer, struct rect dst, struct render_grid_opts);
@@ -179,6 +192,8 @@ void render_circle(render_layer, struct pos center, double radius, struct render
 void render_ellipse(
         render_layer, struct pt center, double rx, double ry, struct render_ellipse_opts);
 void render_tex(render_layer, uint32_t tex, struct rect dst, struct render_tex_opts);
+void render_masked(
+        render_layer, uint32_t tex, struct rect dst, struct render_masked_opts);
 void render_mesh(render_layer, const struct mesh *, struct render_mesh_opts);
 void render_poly(render_layer, const struct poly *, struct render_poly_opts);
 void render_path(render_layer, const struct path *, struct render_path_opts);
@@ -211,6 +226,10 @@ struct render_tex_alloc_opts
 
 [[nodiscard]] uint32_t render_tex_alloc(
         const struct image *, struct render_tex_alloc_opts);
+[[nodiscard]] uint32_t render_tex_r8_alloc(uint32_t w, uint32_t h);
+void render_tex_r8_update(
+        uint32_t tex, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+        const uint8_t *px);
 void render_tex_free(uint32_t tex);
 
 

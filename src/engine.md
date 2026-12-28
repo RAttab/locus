@@ -17,8 +17,8 @@ textures, and worker threads & priority pools.
 | [`engine/window.c`](engine/window.c) | Windowed GLFW OpenGL 4.5 initialization/teardown, `~/.locus/locus.cfg` window geometry restore/save, resize/pos/maximize/DPI/focus callbacks, native cursors, OS clipboard, and event-blocking `engine_loop()` / wake / quit. |
 | [`engine/headless.c`](engine/headless.c) | Headless EGL OpenGL 4.5 initialization/teardown (`EGL_PLATFORM_SURFACELESS_MESA` -> `EGL_PLATFORM_DEVICE_EXT`), `engine_init_headless()`, `engine_is_headless()`, and `engine_capture()`. |
 | [`engine/events.h`](engine/events.h) / [`.c`](engine/events.c) | Per-frame 256-event consumptive input queue (`ev_key`, `ev_text`, `ev_button`, fractional `ev_scroll` with `mods`), live `ev_mods()`, pre-consumption activity latch (`ev_had_activity()`), mouse delta/DPI projection, and `ev_inject_*` synthetic event API (`ev_inject_clear()`, `ev_inject_reset()`, `ev_inject_mods()`). |
-| [`engine/shaders.c`](engine/shaders.c) | Embeds (`#embed`), compiles, and links GLSL 450 shader programs (`quad_prim`, `quad_tex`, `quad_font`, `mesh`, `light_height`, `light_mip`, `light_ao`, `light_accum`, `light_denoise`, `light_composite`, `blur`) in `shaders_init()`. |
-| [`engine/textures.c`](engine/textures.c) | Allocates premultiplied mipmapped `GL_TEXTURE_2D`s (`GL_SRGB8_ALPHA8` or `GL_RGBA8`) from `struct image` via OpenGL 4.5 DSA in `render_tex_alloc()` / `render_tex_free()`. |
+| [`engine/shaders.c`](engine/shaders.c) | Embeds (`#embed`), compiles, and links GLSL 450 shader programs (`quad_prim`, `quad_tex`, `quad_font`, `mesh`, `brush_mask`, `light_height`, `light_mip`, `light_ao`, `light_accum`, `light_denoise`, `light_composite`, `blur`) in `shaders_init()`. |
+| [`engine/textures.c`](engine/textures.c) | Allocates premultiplied mipmapped `GL_TEXTURE_2D`s (`GL_SRGB8_ALPHA8` or `GL_RGBA8`) from `struct image` via OpenGL 4.5 DSA in `render_tex_alloc()` / `render_tex_free()`, plus single-channel `GL_R8` masks via `render_tex_r8_alloc()` / `render_tex_r8_update()`. |
 | [`engine/fonts.h`](engine/fonts.h) / [`.c`](engine/fonts.c) | FreeType face loader (`#embed` + dynamic `arr(struct font_face_slot)` via `font_load_mem()`/`font_load_file()`), hybrid `GL_R8` raster + `FT_RENDER_MODE_SDF` shelf-packed `2048x2048` atlas with 64-bit wyhash glyph keys, and alignment-aware UTF-8 measurement/cursor/hit-test API (`font_align`, `font_cursor_aligned()`, `font_hit_test_aligned()`). |
 | [`engine/fonts_sys.c`](engine/fonts_sys.c) | Lazy system font discovery (`dir_walk()` over `~/.local/share/fonts`, `~/.fonts`, `/usr/local/share/fonts`, `/usr/share/fonts`, or `font_sys_set_dirs()`), zero-FD FreeType metadata probing, deduplication/sorting (embedded IBM Plex pinned first), and on-demand `font_sys_resolve()` face loading. |
 | [`engine/icons_db.h`](engine/icons_db.h) / [`.c`](engine/icons_db.c) | Generated (`make icons`) `enum icon_id`, `enum icon_style` (`outline`/`filled`), physical bucket table (`{16, 24, 32, 48, 64}` px), tile coordinates, and `#embed "res/icons/atlas.webp"`. |
@@ -197,11 +197,16 @@ textures, and worker threads & priority pools.
     premultiplied mipmapped `GL_TEXTURE_2D`s (`GL_SRGB8_ALPHA8` default or
     `GL_RGBA8` with `.linear_color`) with independent `.wrap_x`/`.wrap_y`
     (`clamp`, `repeat`, `mirror`) and filter (`linear`, `nearest`) via OpenGL
-    4.5 DSA; `render_tex()` emits tinted, flippable, pivot-rotatable, optionally
+    4.5 DSA; `render_tex_r8_alloc()` / `render_tex_r8_update()` manage
+    zero-cleared `GL_R8` mask textures (`GL_LINEAR`, `GL_CLAMP_TO_EDGE`, no
+    mipmaps); `render_tex()` emits tinted, flippable, pivot-rotatable, optionally
     alpha-masked (`alpha_mask`) or Dungeondraft red-channel recolored
     (`render_tex_recolor` packing target `color` in `meta.y` and thresholds in
     `meta.w` bits `8..31` for `quad_tex.frag`) textured quads (`uv_top_down()` for
-    CPU uploads, `uv_fbo()` for FBOs).
+    CPU uploads, `uv_fbo()` for FBOs); and `render_masked()` emits SSBO-pulled
+    dual-texture (`u_tex` + `u_mask`) world-tiled masked-floor quads via
+    `brush_mask.{vert,frag}` supporting untextured tint, affine rotated floor
+    UVs, and `alpha_mask` washes.
   - `render_mesh()` streams unified [`geom`](geom.md) `struct mesh` geometry
     directly into GPU vertex/element buffers using the mesh's baked vertex UVs,
     fallback/modulating `opts.color` (`rgba_mul` when vertex colors are present),

@@ -588,6 +588,72 @@ static void t_textures_recolor_edge_cases_gl(void)
     engine_close();
 }
 
+static void t_textures_r8_alloc_and_update(void)
+{
+    // Non-GL mock path: alloc returns 1U, update safely no-ops.
+    engine_test_init(make_rect(0, 0, 64, 64));
+    uint32_t mock_r8 = render_tex_r8_alloc(16, 16);
+    expect_eq(mock_r8, 1U);
+    const uint8_t sample[4] = { 10, 20, 30, 40 };
+    render_tex_r8_update(mock_r8, 0, 0, 2, 2, sample);
+    render_tex_r8_update(0, 0, 0, 2, 2, sample);
+    render_tex_r8_update(mock_r8, 0, 0, 2, 2, nullptr);
+    render_tex_r8_update(mock_r8, 0, 0, 0, 2, sample);
+    render_tex_free(mock_r8);
+    engine_test_close();
+
+    // Headless GL path: GL_R8 cleared to zero, linear clamp, sub-rect update preserves border.
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(64, 64),
+        .no_msaa = true,
+    })));
+
+    uint32_t tex = render_tex_r8_alloc(8, 6);
+    engine_check_tex_params(
+            test_loc_here(), tex, GL_R8, 1,
+            GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE, GL_LINEAR, GL_LINEAR);
+
+    uint8_t got[8 * 6] = {0};
+    memset(got, 0xAA, sizeof(got));
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glGetTextureImage(tex, 0, GL_RED, GL_UNSIGNED_BYTE, sizeof(got), got);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    for (size_t i = 0; i < sizeof(got); ++i)
+        expect_eq(got[i], 0U);
+
+    // Early-outs on zero/null arguments keep GL clean and contents zeroed.
+    render_tex_r8_update(0, 1, 1, 2, 2, sample);
+    render_tex_r8_update(tex, 1, 1, 2, 2, nullptr);
+    render_tex_r8_update(tex, 1, 1, 0, 2, sample);
+    render_tex_r8_update(tex, 1, 1, 2, 0, sample);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+
+    // Update a 3x2 inner sub-rect at (2, 1) with tight stride (GL_UNPACK_ALIGNMENT == 1).
+    const uint8_t patch[3 * 2] = {
+        17,  64, 128,
+        192, 220, 255,
+    };
+    render_tex_r8_update(tex, 2, 1, 3, 2, patch);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+
+    glGetTextureImage(tex, 0, GL_RED, GL_UNSIGNED_BYTE, sizeof(got), got);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+
+    for (uint32_t y = 0; y < 6; ++y) {
+        for (uint32_t x = 0; x < 8; ++x) {
+            uint8_t exp = 0;
+            if (x >= 2 && x < 5 && y >= 1 && y < 3)
+                exp = patch[(y - 1) * 3 + (x - 2)];
+            expect_eq(got[y * 8 + x], exp);
+        }
+    }
+
+    render_tex_free(tex);
+    expect(glIsTexture(tex) == GL_FALSE);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -601,4 +667,5 @@ static const struct test_case textures_tests[] = {
     test_case(textures_wrap_xy_pixel_gl),
     test_case(textures_recolor_gl),
     test_case(textures_recolor_edge_cases_gl),
+    test_case(textures_r8_alloc_and_update),
 };

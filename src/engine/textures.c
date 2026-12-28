@@ -99,6 +99,39 @@ uint32_t render_tex_alloc(const struct image *img, struct render_tex_alloc_opts 
     return (uint32_t) tex;
 }
 
+uint32_t render_tex_r8_alloc(uint32_t w, uint32_t h)
+{
+    assert(w > 0 && h > 0 && w <= INT32_MAX && h <= INT32_MAX);
+    if (!engine_has_gl()) return 1U;
+
+    GLuint tex = 0;
+    glCreateTextures(GL_TEXTURE_2D, 1, &tex);
+    glTextureStorage2D(tex, 1, GL_R8, (GLsizei) w, (GLsizei) h);
+
+    const uint8_t zero = 0;
+    glClearTexImage(tex, 0, GL_RED, GL_UNSIGNED_BYTE, &zero);
+
+    glTextureParameteri(tex, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(tex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(tex, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTextureParameteri(tex, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    return (uint32_t) tex;
+}
+
+void render_tex_r8_update(
+        uint32_t tex, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+        const uint8_t *px)
+{
+    if (!tex || !px || !w || !h || !engine_has_gl()) return;
+    assert(x <= INT32_MAX && y <= INT32_MAX && w <= INT32_MAX && h <= INT32_MAX);
+
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTextureSubImage2D(
+            (GLuint) tex, 0, (GLint) x, (GLint) y, (GLsizei) w, (GLsizei) h,
+            GL_RED, GL_UNSIGNED_BYTE, px);
+}
+
 void render_tex_free(uint32_t tex)
 {
     if (!tex || !engine_has_gl()) return;

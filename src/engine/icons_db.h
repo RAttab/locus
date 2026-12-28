@@ -82,6 +82,8 @@ enum icon_id : uint16_t
     icon_line,
     icon_curve,
     icon_brush,
+    icon_paint,
+    icon_blur,
     icon_eraser,
     icon_fill,
     icon_bool_union,

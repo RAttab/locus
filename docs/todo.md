@@ -20,11 +20,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Brush — Stacked Per-Layer Terrain Brush & Area Circle Brush
 
-- **`[neon]` `engine` `GL_R8` textures, `brush_mask` GLSL 450 shader & `paint`/`blur` icons (`engine`, `res`)**:
-  - Add `render_tex_r8_{alloc,update}()`, `render_masked()`
-    (`render_cmd_quad_masked` + `res/shaders/brush_mask.{vert,frag}` validated
-    via `make shaders`), and `paint`/`blur` icons (`make icons`) with headless
-    GL tests in `test/engine/render_test.c`.
 - **`[neon]` `io` `.locus` v1 tiled lossless WebP brush persistence & DD export warning (`io`)**:
   - Implement `src/io/sexpr/brush.c` (`<= 4096×4096 px` macro-tile lossless
     WebP packer/unpacker), `(brushes ...)` / `(brush <seq>)` in `.locus` v1,

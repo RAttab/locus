@@ -10,7 +10,7 @@ the build pipeline).
 | :--- | :--- | :--- | :--- |
 | `res/font/` | 3 `IbmPlexSans{Regular,Bold,Italic}.otf` + 16 `IbmPlexMono*.otf` faces, `info.txt`, `license.txt` | `db_font_{ui,mono}_{regular,bold,italic}` | [`src/engine/fonts.c`](../src/engine/fonts.c) |
 | `res/icons/` | `manifest.toml`, `atlas.webp`, `custom/{locus_emblem,mouse_left,mouse_right,mouse_wheel,key_arrows}.svg` (plus gitignored `upstream/` cache) | `db_icons_atlas` | [`src/engine/icons_db.c`](../src/engine/icons_db.c), [`src/engine/icons.c`](../src/engine/icons.c) |
-| `res/shaders/` | `quad.vert`, `quad_{prim,tex,font}.frag`, `mesh.{vert,frag}`, `light_height.{vert,frag}`, `light_fs.vert`, `light_{mip,ao,denoise,composite}.frag`, `light_accum.{vert,frag}`, `blur.frag` | `db_shader_{quad_vert,quad_prim_frag,quad_tex_frag,quad_font_frag,mesh_vert,mesh_frag,light_*,blur_frag}` | [`src/engine/shaders.c`](../src/engine/shaders.c) |
+| `res/shaders/` | `quad.vert`, `quad_{prim,tex,font}.frag`, `mesh.{vert,frag}`, `brush_mask.{vert,frag}`, `light_height.{vert,frag}`, `light_fs.vert`, `light_{mip,ao,denoise,composite}.frag`, `light_accum.{vert,frag}`, `blur.frag` | `db_shader_{quad_vert,quad_prim_frag,quad_tex_frag,quad_font_frag,mesh_vert,mesh_frag,brush_mask_vert,brush_mask_frag,light_*,blur_frag}` | [`src/engine/shaders.c`](../src/engine/shaders.c) |
 
 ## Formats & Constraints
 
@@ -36,7 +36,7 @@ the build pipeline).
 - **Manifest & regeneration**: [`res/icons/manifest.toml`](icons/manifest.toml)
   declares pinned upstream sources, defaults (`buckets = [16, 24, 32, 48, 64]`,
   `padding = 2`, `stroke_width = 1.5`, `filled_stroke_width = 2.0`), and the
-  curated `100`-icon roster (`icon_len = 101`, including `help`, `bool_intersect`, `assets`, `star`,
+  curated `102`-icon roster (`icon_len = 103`, including `paint`, `blur`, `help`, `bool_intersect`, `assets`, `star`,
   `palette`, `link`, `refresh`, `tag`, `rows`, `map`, `history`, `bookmark`,
   `crosshair`, `focus`, `printer`, `printer_off`, `swap`, `stack_{back,backward,forward,front}`,
   `mouse_{left,right,wheel}`, `key_{arrows,enter,space,shift}`). Run `make icons` (`scripts/update-icons.py`) to fetch
@@ -80,6 +80,11 @@ the build pipeline).
     with optional texture sampling (`u_flags & 1u`), `fwidth(edge)` edge
     anti-aliasing (`u_flags & 2u`), alpha-mask tint wash (`u_flags & 4u`), and
     projective `v`/`edge` division by `v_q` (`u_flags & 8u`) for tapered ribbons.
+  - `brush_mask` (`brush_mask.vert` + `brush_mask.frag`): SSBO-backed
+    (`binding = 0`, `struct gpu_quad`) dual-texture masked-floor quads sampling
+    repeating floor albedo (`u_tex`, `binding = 0`, optional `has_tex` bit 0) at
+    affine rotated/scaled UVs and a `GL_R8` chunk/atlas mask (`u_mask`,
+    `binding = 1`) with `m <= 0.0` discard and `alpha_mask` (bit 1) wash mode.
   - `light_height` (`light_height.vert` + `light_height.frag`): Pass 1 object
     height stamping (`GL_RG16F` with `GL_MAX` blending and `alpha_cut` discard)
     for textured sprites, triangulated polygons, and uniform-height RGBA targets.

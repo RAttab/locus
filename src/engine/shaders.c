@@ -14,6 +14,7 @@ enum render_shader : unsigned
     shader_quad_prim,
     shader_quad_tex,
     shader_quad_font,
+    shader_brush_mask,
     shader_mesh,
     shader_light_height,
     shader_light_mip,
@@ -83,6 +84,14 @@ static constexpr uint8_t db_shader_quad_font_frag[] = {
 #embed "res/shaders/quad_font.frag"
 };
 
+static constexpr uint8_t db_shader_brush_mask_vert[] = {
+#embed "res/shaders/brush_mask.vert"
+};
+
+static constexpr uint8_t db_shader_brush_mask_frag[] = {
+#embed "res/shaders/brush_mask.frag"
+};
+
 static constexpr uint8_t db_shader_mesh_vert[] = {
 #embed "res/shaders/mesh.vert"
 };
@@ -149,6 +158,11 @@ static const struct shader_spec shaders_db[shader_len] = {
         .name = "quad_font",
         .vert = shader_src_make("quad.vert", db_shader_quad_vert),
         .frag = shader_src_make("quad_font.frag", db_shader_quad_font_frag),
+    },
+    [shader_brush_mask] = {
+        .name = "brush_mask",
+        .vert = shader_src_make("brush_mask.vert", db_shader_brush_mask_vert),
+        .frag = shader_src_make("brush_mask.frag", db_shader_brush_mask_frag),
     },
     [shader_mesh] = {
         .name = "mesh",

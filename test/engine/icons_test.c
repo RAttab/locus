@@ -280,6 +280,38 @@ static void t_icons_mock_lookup(void)
     engine_test_end();
 }
 
+static void t_icons_paint_and_blur(void)
+{
+    engine_test_begin();
+
+    static const struct {
+        enum icon_id id;
+        struct str name;
+    } cases[] = {
+        { icon_paint, str_lit("paint") },
+        { icon_blur, str_lit("blur") },
+    };
+
+    for (size_t i = 0; i < array_len(cases); ++i) {
+        test_scope("icon=%.*s", (int) cases[i].name.len, cases[i].name.str) {
+            expect(icon_valid(cases[i].id));
+            expect_eq(icon_find(cases[i].name), cases[i].id);
+            expect(!icon_is_color(cases[i].id));
+            expect(icon_has_style(cases[i].id, icon_style_outline));
+
+            struct icon_sprite sp_out = icon_lookup(cases[i].id, icon_style_outline, 24);
+            struct icon_sprite sp_fill = icon_lookup(cases[i].id, icon_style_filled, 24);
+            expect_eq(sp_out.px, 24U);
+            expect_eq(sp_fill.px, 24U);
+            expect(!sp_out.color);
+            expect(!uv_is_nil(sp_out.uv));
+            expect(!uv_is_nil(sp_fill.uv));
+        }
+    }
+
+    engine_test_end();
+}
+
 static void t_icons_gl_render_tint_and_color(void)
 {
     require(expect(engine_init_headless((struct engine_headless_opts) {
@@ -503,6 +535,7 @@ static const struct test_case icons_tests[] = {
     test_case(icons_db_and_atlas),
     test_case(icons_buckets),
     test_case(icons_mock_lookup),
+    test_case(icons_paint_and_blur),
     test_case(icons_gl_render_tint_and_color),
     test_case(icons_gl_opts_and_proj),
     test_case(icons_gl_hidpi),
