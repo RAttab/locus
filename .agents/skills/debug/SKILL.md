@@ -70,8 +70,10 @@ speculative patches on algorithmic or invariant failures.
   restore the fix.
 - Re-run:
   1. The exact original failing reproducer (fuzz seed / `--input` file).
-  2. Extended randomized fuzzing on the affected suite (`make TEST=<mod> fuzz-san FUZZ_ITERS=10000`).
-  3. Full static & sanitizer checks (`make all san analyze`, `make shaders` if GLSL changed, and `make valgrind-<mod>`).
+  2. Extended randomized fuzzing on the affected suite
+     (`make TEST=<mod> fuzz-san FUZZ_ITERS=10000`).
+  3. Full static & sanitizer checks (`make all san analyze`, `make shaders` if GLSL
+     changed, and `make valgrind-<mod>`).
 - Remove any temporary debug prints and stray `core`, `core.*`, and `vgcore.*`
   dumps once you finish inspecting or resolving them.
 - When cleaning up user-supplied `debug/` screenshots or `F12` dumps

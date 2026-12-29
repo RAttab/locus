@@ -22,18 +22,52 @@ and warning/error reporting contracts.
 
 ## S-Expression Format Guidelines (`.locus` & `.prefab`)
 
-1. **Keep active properties explicit (default resilience)**: Always write every active visual, geometric, and structural property (`scale`, `tint`, `flip`, `angle`, `join`, `color`, `size`, `align`, `shadow-h`, `visible`/`locked`/`printable`, active lighting/grade/grid parameters, etc.) even when its value matches today's editor default. Saved maps must reproduce identically if future versions change editor defaults.
+1. **Keep active properties explicit (default resilience)**: Always write every
+   active visual, geometric, and structural property (`scale`, `tint`, `flip`,
+   `angle`, `join`, `color`, `size`, `align`, `shadow-h`,
+   `visible`/`locked`/`printable`, active lighting/grade/grid parameters, etc.) even
+   when its value matches today's editor default. Saved maps must reproduce
+   identically if future versions change editor defaults.
 2. **Omit mode-irrelevant, disabled, and empty fields**:
-   - **Mode-irrelevant parameters**: Skip fields ignored under the current mode—`(miter-limit ...)` unless `join` is `miter`; path `(start ...)`/`(end ...)` when `none` (and taper `len` when `last-seg`); wall `light` `tint`/`opacity` unless `translucent`; portal `light` `tint`/`opacity` unless `window`; `(cone ...)` on `point` lights and `angle` on point lights without a `cookie`; `grade` `band-soft`/`band-scope` when `bands == 0`; `snap` `hex` on square grids and `div` on hex grids; `bg` `asset`/`scale` when no background texture is set; in `(export ...)`, `quality` on lossless formats, `lossless` outside lossless WebP, `tile` when untiled, `custom-w`/`custom-h` outside `custom` paper, and `size-cap-bytes` when `0`.
-   - **Disabled sub-features**: Omit the whole block when disabled or inert (`halo`/`box` on Text, wall `end-cap`, Area floor `border`, portal `cut`, disabled `ambient`/`sun`/`ao` in `lighting`, disabled `color-override` on embedded assets). Presence of the block implies enabled—do not write redundant `(enabled true)`, and initialize disabled-by-omission flags to `false` in readers before parsing.
-   - **Empty / null structural boilerplate**: Omit empty `(name "")`, `(group 0)`, freestanding portal `(host none)`/`ring`/`seg`/`offset`, wall-hosted `(ring 0)`, empty `(cookie ...)`, transparent `(custom-color #00000000)`, empty `(items)`/`(links)`/level entity lists, and all-`line` curve `(segs ...)` (readers zero-fill `pts.len` line segments when `(segs ...)` is absent).
+   - **Mode-irrelevant parameters**: Skip fields ignored under the current
+     mode—`(miter-limit ...)` unless `join` is `miter`; path
+     `(start ...)`/`(end ...)` when `none` (and taper `len` when `last-seg`); wall
+     `light` `tint`/`opacity` unless `translucent`; portal `light` `tint`/`opacity`
+     unless `window`; `(cone ...)` on `point` lights and `angle` on point lights
+     without a `cookie`; `grade` `band-soft`/`band-scope` when `bands == 0`; `snap`
+     `hex` on square grids and `div` on hex grids; `bg` `asset`/`scale` when no
+     background texture is set; in `(export ...)`, `quality` on lossless formats,
+     `lossless` outside lossless WebP, `tile` when untiled, `custom-w`/`custom-h`
+     outside `custom` paper, and `size-cap-bytes` when `0`.
+   - **Disabled sub-features**: Omit the whole block when disabled or inert
+     (`halo`/`box` on Text, wall `end-cap`, Area floor `border`, portal `cut`,
+     disabled `ambient`/`sun`/`ao` in `lighting`, disabled `color-override` on
+     embedded assets). Presence of the block implies enabled—do not write redundant
+     `(enabled true)`, and initialize disabled-by-omission flags to `false` in
+     readers before parsing.
+   - **Empty / null structural boilerplate**: Omit empty `(name "")`, `(group 0)`,
+     freestanding portal `(host none)`/`ring`/`seg`/`offset`, wall-hosted
+     `(ring 0)`, empty `(cookie ...)`, transparent `(custom-color #00000000)`, empty
+     `(items)`/`(links)`/level entity lists, and all-`line` curve `(segs ...)`
+     (readers zero-fill `pts.len` line segments when `(segs ...)` is absent).
 3. **Typed literals, stable URIs, & exact floats**:
-   - Use native tokenizer literals—`#RRGGBBAA` for RGBA colors, `%"..."` for binary payloads (`thumb`, embedded assets), `$"..."` for asset URIs/paths, and `kebab-case` symbols for enums/booleans—while accepting legacy quoted equivalents on read.
-   - Never persist internal runtime hashes (`asset_id`); write canonical URIs (`dd:<pack_id>/<rel>`, `fs:<root_id>/<rel>`).
+   - Use native tokenizer literals—`#RRGGBBAA` for RGBA colors, `%"..."` for binary
+     payloads (`thumb`, embedded assets), `$"..."` for asset URIs/paths, and
+     `kebab-case` symbols for enums/booleans—while accepting legacy quoted
+     equivalents on read.
+   - Never persist internal runtime hashes (`asset_id`); write canonical URIs
+     (`dd:<pack_id>/<rel>`, `fs:<root_id>/<rel>`).
    - Emit floats with Ryū exact round-trip formatting (`writer_f64()`).
 4. **Header-first layout, compatibility, & validation**:
-   - Place probeable header metadata (`version`, `name`, `grid`, `palette`, `export`, `thumb`) before `(levels ...)` so `io_locus_probe*()` stops immediately on `(levels`.
-   - Readers must stay backwards-compatible with older verbose forms (explicit `(enabled false)`, legacy `(default-layers ...)`, 3-arg portal `(light ...)`, `(cut <bool> <scale>)`), skip unknown optional forms with `io_warn_unknown_form` in `.locus` (`strict = false`), reject unsupported major versions (`version > io_locus_version`), and validate assembled documents via `map_validate()`.
+   - Place probeable header metadata (`version`, `name`, `grid`, `palette`,
+     `export`, `thumb`) before `(levels ...)` so `io_locus_probe*()` stops
+     immediately on `(levels`.
+   - Readers must stay backwards-compatible with older verbose forms (explicit
+     `(enabled false)`, legacy `(default-layers ...)`, 3-arg portal `(light ...)`,
+     `(cut <bool> <scale>)`), skip unknown optional forms with
+     `io_warn_unknown_form` in `.locus` (`strict = false`), reject unsupported major
+     versions (`version > io_locus_version`), and validate assembled documents via
+     `map_validate()`.
 
 ## Testing & Fuzzing
 

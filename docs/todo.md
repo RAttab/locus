@@ -20,7 +20,8 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Guides — Non-Print Alignment Guides & Symmetry
 
-- **`[design]` Non-print guide model, snapping & mirror symmetry (`map/guide`, `session`, `editor`)**:
+- **`[design]` Non-print guide model, snapping & mirror symmetry (`map/guide`,
+  `session`, `editor`)**:
   - Spec map-level non-printed guide primitives (horizontal/vertical/angled
     infinite lines, segments, circles/arcs, and map-center / cell-center
     markers) excluded from print/image export and lighting, stored per-map or
@@ -49,7 +50,8 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Polish — First-Time User UI Critique & Ergonomics
 
-- **`[design]` Novice-user UX critique across all views, icons & workflows (`chrome`, `panels`, `editor`, `docs/visual.md`)**:
+- **`[design]` Novice-user UX critique across all views, icons & workflows
+  (`chrome`, `panels`, `editor`, `docs/visual.md`)**:
   - Walk through every drawer, modal, toolbar, status bar, context menu, and
     creation/editing workflow across `src/{chrome,panels,editor}/` and
     [`src/chrome/cmds.toml`](../src/chrome/cmds.toml) from the perspective of a
@@ -62,12 +64,14 @@ the stage section when empty). Tasks are tagged by execution tier (see
   - Settle concrete copy, icon, and workflow simplification specs and expand
     [`docs/visual.md`](visual.md) (and [`docs/chrome.md`](chrome.md) where
     relevant) with a canonical terminology reference.
-- **`[neon]` Apply UI copy, icon & workflow simplifications (`res/icons`, `chrome`, `panels`, `editor`)**:
+- **`[neon]` Apply UI copy, icon & workflow simplifications (`res/icons`, `chrome`,
+  `panels`, `editor`)**:
   - Implement approved wording, tooltip, menu, hint, icon, and ergonomic
     workflow fixes across `src/{chrome,panels,editor}/`, regenerate
     `res/icons/atlas.webp` / `src/chrome/cmd_db.{h,c}`, and verify all affected
     visual captures via `make visual`.
-- **`[neon]` Roll out `?` help tooltips across all drawers & modals (`ui`, `panels`, `editor`, `chrome`)**:
+- **`[neon]` Roll out `?` help tooltips across all drawers & modals (`ui`, `panels`,
+  `editor`, `chrome`)**:
   - Add multi-line `ui_field(..., .help = ...)` / `ui_help(...)` tooltips
     ([`src/ui/ui_help.h`](../src/ui/ui_help.h),
     [`src/ui/ui_builder.h`](../src/ui/ui_builder.h)) to all remaining tool
@@ -82,7 +86,8 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Perf — Codebase Performance & Benchmarking Pass
 
-- **`[design]` Hot-loop inventory & CPU/GPU benchmarking suite spec (`bench`, `engine`, `geom`, `map`, `io`, `assets`, `ui`, `editor`, `res/shaders`)**:
+- **`[design]` Hot-loop inventory & CPU/GPU benchmarking suite spec (`bench`,
+  `engine`, `geom`, `map`, `io`, `assets`, `ui`, `editor`, `res/shaders`)**:
   - Audit `src/{utils,geom,map,io,assets,ui,editor,engine}/` and `res/shaders/`
     to catalog hot CPU loops (geometry/BVH/booleans/triangulation, map rebuilds
     & serialization, asset search/decode/upload, UI layout/hit-testing, canvas
@@ -111,7 +116,27 @@ the stage section when empty). Tasks are tagged by execution tier (see
     identifies top hotspots, verifies candidate wins against statistical
     significance + `make check` / `make visual` / lighting oracle, and logs
     trend deltas.
-- **`[neon]` Implement CPU & GPU/shader benchmarking suite, trend store & baseline (`bench`, `Makefile`, `.agents/skills`)**:
+  - Spec a toggleable in-app live performance & VRAM HUD (`engine`, `assets`,
+    `editor`, `chrome`) covering:
+    - **VRAM usage gauge & breakdown**: tracked byte totals across asset GPU
+      LRU ([`src/assets/cache.c`](../src/assets/cache.c)), paged `GL_R8` brush
+      chunk atlas ([`src/editor/render_brush.c`](../src/editor/render_brush.c)),
+      lighting & offscreen render targets
+      ([`src/engine/light_gl.c`](../src/engine/light_gl.c),
+      [`src/engine/render_target.c`](../src/engine/render_target.c)),
+      font/icon atlases ([`src/engine/fonts.c`](../src/engine/fonts.c),
+      [`src/engine/icons.c`](../src/engine/icons.c)), and SSBOs/VBOs
+      ([`src/engine/render.c`](../src/engine/render.c)), alongside optional
+      driver VRAM queries (`GL_NVX_gpu_memory_info` / `GL_ATI_meminfo`) where
+      available.
+    - **Frame timing histogram & per-stage breakdown**: rolling frame-time
+      histogram / stacked timeline combining CPU wall-clock scopes and
+      double-buffered/ring-buffered `GL_TIME_ELAPSED` GPU timer queries (no
+      mid-frame stalls) broken down by stage (events/UI layout, mesh/geometry
+      cache rebuild, brush atlas uploads, canvas draw submission, height/AO/
+      light-accum/denoise/composite passes, blur-below, and UI/swap).
+- **`[neon]` Implement CPU & GPU/shader benchmarking suite, trend store & baseline
+  (`bench`, `Makefile`, `.agents/skills`)**:
   - Build the approved benchmarking library, confounding-variable harness,
     statistical reporter / A/B comparator, `perf` hardware-counter & flamegraph
     capture helpers, commit-keyed trend log, `Makefile` targets, and overnight
@@ -120,14 +145,33 @@ the stage section when empty). Tasks are tagged by execution tier (see
     loops and headless EGL shader/render passes (dense maps with hundreds of
     objects/walls/portals/lights, roofed areas, soft penumbras, and large asset
     drawers) and record the initial reproducible CPU + GPU baseline.
-- **`[design]` Architectural optimization plan (`engine`, `geom`, `map`, `io`, `assets`, `ui`, `editor`, `res/shaders`)**:
+- **`[neon]` Live VRAM gauge & per-stage frame-timing histogram HUD (`engine`,
+  `assets`, `editor`, `chrome`)**:
+  - Instrument GPU memory accounting in
+    [`src/engine/textures.c`](../src/engine/textures.c),
+    [`src/engine/render_target.c`](../src/engine/render_target.c),
+    [`src/engine/light_gl.c`](../src/engine/light_gl.c),
+    [`src/engine/render.c`](../src/engine/render.c),
+    [`src/assets/cache.c`](../src/assets/cache.c), and
+    [`src/editor/render_brush.c`](../src/editor/render_brush.c), plus
+    asynchronous ring-buffered GPU timer queries and CPU stage timers in
+    [`src/engine/engine.c`](../src/engine/engine.c) /
+    [`src/editor/render.c`](../src/editor/render.c).
+  - Render the toggleable VRAM gauge (with category breakdown) and rolling
+    frame-timing histogram (with stacked per-stage CPU/GPU breakdown) in the
+    chrome overlay without perturbing idle frame cost when disabled; add unit
+    tests covering accounting invariants (alloc/free symmetry) and timer ring
+    wrap-around.
+- **`[design]` Architectural optimization plan (`engine`, `geom`, `map`, `io`,
+  `assets`, `ui`, `editor`, `res/shaders`)**:
   - Review the measured CPU and GPU/shader baselines to rank structural
     bottlenecks, prioritizing **architectural improvements over
     micro-optimizations** (e.g., algorithmic/spatial-index complexity,
     caching & dirty-region invalidation, render-pass / shader pipeline
     restructuring, draw-call batching, and async decode/upload architecture)
     where the largest durable gains live.
-- **`[neon]` Implement ranked architectural CPU, GPU/shader & memory improvements (`engine`, `geom`, `map`, `io`, `assets`, `ui`, `editor`, `res/shaders`)**:
+- **`[neon]` Implement ranked architectural CPU, GPU/shader & memory improvements
+  (`engine`, `geom`, `map`, `io`, `assets`, `ui`, `editor`, `res/shaders`)**:
   - Apply the approved architectural improvements (and iterate via the
     continuous overnight perf loop) without sacrificing correctness, visual
     fidelity, or code clarity.
@@ -230,6 +274,37 @@ the stage section when empty). Tasks are tagged by execution tier (see
   bracing, declarations, comments, and GLSL formatting) and run a consistency
   pass across `src/`, `test/`, and `res/shaders/` (evaluating automated check
   tooling if helpful).
+- **LLM code-smell & duplication auditor (`scripts/check-smells.py`, `Makefile`,
+  `code-review`)**:
+  - Build an advisory stdlib-Python audit script (`scripts/check-smells.py`,
+    reusing the C23 lexer from
+    [`scripts/check-style.py`](../scripts/check-style.py), with `--changed`,
+    `--summary`, and ranked top-N hotspot output) to catch myopic LLM edits
+    across `src/`:
+    - **Token-shingle clone detector**: α-rename local variables/params (keeping
+      keywords, types, and callees), hash rolling `K`-token windows
+      (`K ≈ 28..40`), merge adjacent hits into maximal duplicate blocks, and
+      rank cross-file/cross-function clusters.
+    - **Layering / hoisting detector**: flag `>= 15`-line `static` functions in
+      higher modules (`map`, `io`, `session`, `editor`, `panels`) that reference
+      zero owning-module symbols and only operate on lower-layer types (`geom`,
+      `utils`, `engine`).
+    - **Reinvented `static` utility clustering**: group `static` helpers by
+      shared suffix + arity/return type (`*_u32_in`, `*_hset_cleanup`,
+      `*_fire_hooks`, `*_dist2`).
+    - **Size, nesting & parameter-sprawl hotspots**: report `.c` files `> ~700`
+      lines, functions `> ~60` lines or `> 3` nesting levels, `>= 6` flat
+      params, and sibling `static` helpers repeating `>= 4` shared params
+      (`*_ctx` candidates).
+    - **Magic literals & single-caller wrappers**: flag non-trivial repeated
+      numeric literals / hardcoded array loop bounds (outside `constexpr` and
+      `style.c`) and 1–3 line single-caller pass-through `static` wrappers
+      (skipping address-taken callbacks).
+  - Keep it advisory (wired as an optional Make target and fed into Track B/C
+    of [`code-review`](../.agents/skills/code-review/SKILL.md), not blocking
+    `make check`), suppressing intentional structural idioms (`switch` dispatch
+    tables, `ui_layout` DSL blocks, `*_free`/`*_cleanup` shims) and tuning
+    thresholds against `src/` for a crisp, high-signal report.
 - **Consistent `engine_has_gl()` handling across render calls (`engine`)**: Audit
   every `render_*`, `render_target_*`, `render_light_*`, `render_tex_*`,
   `font_*`, and `icon_*` entry point so non-GL mock mode (`!engine_has_gl()`)

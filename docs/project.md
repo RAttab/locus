@@ -44,7 +44,8 @@ and [`docs/todo.md`](todo.md) for the staged implementation roadmap.
 Areas are the sole abstract geometric primitive so room/region boundaries can be
 reused across multiple layers without redrawing:
 
-- **Creation & booleans**: `Rect`, `Ellipse`, `Poly`, `Freehand`, and `Circle Brush` (swept multi-ring capsule + optional rocky roughness for cave carving) shapes;
+- **Creation & booleans**: `Rect`, `Ellipse`, `Poly`, `Freehand`, and `Circle Brush`
+  (swept multi-ring capsule + optional rocky roughness for cave carving) shapes;
   `New`, `Union`, `Subtract`, and `Intersect` operations; direct curve/vertex
   editing on the perimeter.
 - **Live parametric extrusions**: Each Area owns an ordered list of live
@@ -180,29 +181,22 @@ Driven by `engine/light`'s HDR 2D shadow/AO pipeline, configured per Level:
 
 ## Current Status
 
-Foundational subsystems are complete and covered by isolated unit, sanitizer,
-Valgrind, analyzer, and fuzz/AFL suites (`test/*_test.c`): `utils` (containers,
-`b64`, `config`/`token`, `json`, `image`, `str` + deterministic Ryū `str_f64` I/O,
-`color`, `fs`, `rng`), `geom` (dynamic `bvh`, curves, path extrusion, multi-ring
-polygons, earcut triangulation, exact Martinez-Rueda-Feito booleans, CPU
-visibility polygons), `map` (`double` grid-cell world space, square/hex grid
-math & 13 print/VTT presets, multi-level/layer document model with 10-slot
-`~/.locus/locus.cfg` `(default-layers ...)` persistence and non-destructive
-4-edge resize, level lighting + 5 built-in / `(light-presets ...)` presets,
-`prefab` v1 with lights, and branching undo/redo `history` tree), `io` (`.locus` v1 map persistence with portable `(embedded-assets ...)` and fast probes, `.prefab` v1, Dungeondraft `.dungeondraft_map` Format 3 import/export, print-sheet tiling & size-cap advisor, and `(export-presets ...)`), `assets` (Godot PCK
-v1/v2 reader, `.dungeondraft_pack` & loose scanner, `mmap` `assets.idx`, ranked
-search, companion links, sharded WebP cache, GPU LRU), `engine` (GLFW +
-headless EGL, OpenGL 4.5 DSA SSBO quad/mesh renderer, nested `render_target`
-FBOs, GPU 2D HDR `render_light` shadows/AO + rotated cookies, hybrid raster/SDF FreeType atlas
-with dynamic system font discovery, embedded HiDPI UI icons, worker threads/pools), `ui` (retained layout DSL,
-widgets, overlays, `ui_file_dialog` with live preview pane, scoped command/keybinding engine), `session` (headless
-workspace state hub, `.locus` / `.dungeondraft_map` I/O, topic notifications, camera/pick/preset/lighting management),
-`chrome` (slot manager, `cmds.toml` manifest, `?` shortcut modal, workspace chrome
-`chrome_rail`/`chrome_status`, `chrome_workspace` coordination, `autosave` crash recovery, `session_cfg` restore, `file_ops` lifecycle, `chrome_script` automation),
-`panels` (`map`/`scene`/`history` drawers, `assets` browser with per-tool filter
-profiles, `new_map`/`export` (`Print / Image`, `Map File`)/`prefs` modals with `Highlight Tint`, VRAM cache cap,
-`Lightmap Scale`, `Lighting Presets`, & `Export Presets`, `showcase`, `light` sandbox), and `editor` (map canvas with live `render_light` sync, `Area.roofed` `roof_mask` & multi-layer height occlusion, paged `GL_R8` brush chunk atlas, offscreen `editor_render_level_image()` export, shared left tool-options
-& reused Inspector drawer, shared direct curve handle draw/edit, on-canvas elevation stem gizmo, and working
-`Select`, `Area` with `Circle Brush`, `Terrain Brush`, `Path`, `Wall`, `Portal`, `Object`, `Text`, and `Light` tools). Next stages implement
-guides, polish, and performance benchmarking
-(see [`docs/todo.md`](todo.md)).
+Foundational and core editor subsystems are complete and covered by isolated
+unit, sanitizer, Valgrind, `-fanalyzer`, and fuzz/AFL suites (`test/*_test.c`):
+
+| Module | Implemented |
+| :--- | :--- |
+| [`utils`](../src/utils.md) | Containers, `b64`, `config`/`token`, `json`, `image`, `str` + deterministic Ryū `str_f64` I/O, `color`, `fs`, `rng`. |
+| [`geom`](../src/geom.md) | Dynamic `bvh`, curves + iterative RDP simplification, path extrusion, multi-ring polygons, disk Minkowski sweep + fBm roughening, earcut triangulation, exact Martínez–Rueda–Feito booleans, CPU visibility polygons. |
+| [`map`](../src/map.md) | `double` grid-cell world space, square/hex grids & 13 print/VTT presets, multi-level/layer model with 10-slot `(default-layers ...)` persistence and 4-edge resize, level lighting + 5 built-in / `(light-presets ...)` presets, sparse `R8` terrain brushes (`XOR+RLE` deltas), `prefab` v1 with lights, and branching undo/redo `history` tree. |
+| [`io`](../src/io.md) | `.locus` v1 persistence with portable `(embedded-assets ...)` and fast probes, `.prefab` v1, Dungeondraft `.dungeondraft_map` v3 import/export, print-sheet tiling & size-cap advisor, and `(export-presets ...)`. |
+| [`assets`](../src/assets.md) | Godot PCK v1/v2 reader, `.dungeondraft_pack` & loose scanner, `mmap` `assets.idx`, ranked search, companion links, sharded WebP cache, and GPU LRU. |
+| [`engine`](../src/engine.md) | GLFW + headless EGL, OpenGL 4.5 DSA SSBO quad/mesh/masked renderer, paged `render_atlas` tile allocator, nested `render_target` FBOs, GPU 2D HDR `render_light` shadows/AO + rotated cookies, hybrid raster/SDF FreeType atlas + system font discovery, embedded HiDPI UI icons, and worker threads/pools. |
+| [`ui`](../src/ui.md) | Retained layout DSL, widgets, overlays, `ui_file_dialog` with live preview pane, and scoped command/keybinding engine. |
+| [`session`](../src/session.md) | Headless workspace state hub, `.locus` / `.dungeondraft_map` I/O, topic notifications, and camera/pick/preset/lighting management. |
+| [`chrome`](../src/chrome.md) | Slot manager, `cmds.toml` manifest, `?` shortcut modal, `chrome_rail`/`chrome_status`, `chrome_workspace`, `autosave` crash recovery, `session_cfg` restore, `file_ops` lifecycle, and `chrome_script` automation. |
+| [`panels`](../src/panels.md) | `map`/`scene`/`history` drawers, `assets` browser with per-tool filter profiles, `new_map`/`export`/`prefs` modals (`Highlight Tint`, VRAM cache cap, `Lightmap Scale`, `Lighting Presets`, `Export Presets`), `showcase`, and `light` sandbox. |
+| [`editor`](../src/editor.md) | Unified live/offscreen canvas (`editor_render_level_image()`) with `render_light`, `Area.roofed` `roof_mask`, multi-layer height occlusion, `render_atlas`-backed brush masks, shared left tool-options & reused Inspector drawer, direct curve handles, elevation stem gizmo, and `Select`, `Area` (with `Circle Brush`), `Terrain Brush`, `Path`, `Wall`, `Portal`, `Object`, `Text`, and `Light` tools. |
+
+Next stages implement guides, polish, and performance benchmarking (see
+[`docs/todo.md`](todo.md)).

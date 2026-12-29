@@ -84,8 +84,9 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 (`-ggdb -march=native -std=gnu23 -fstrict-flex-arrays=3 -MMD -MP` plus strict
 `WARN_CFLAGS` with `-Werror` and `-Wtrampolines`):
 
-1. **Release build (`$(PREFIX)/`)**: `src/{common,utils,geom,map,assets,session,ui,chrome,panels,editor,engine}.c`
-   -> `$(PREFIX)/obj/*.o` -> `$(PREFIX)/liblocus.a` using `CFLAGS` (`BASE_CFLAGS`
+1. **Release build (`$(PREFIX)/`)**:
+   `src/{common,utils,geom,map,assets,session,ui,chrome,panels,editor,engine}.c` ->
+   `$(PREFIX)/obj/*.o` -> `$(PREFIX)/liblocus.a` using `CFLAGS` (`BASE_CFLAGS`
    + `-O3 -D_FORTIFY_SOURCE=3 -ftrivial-auto-var-init=zero`). Links
    `$(PREFIX)/locus` (`locus-main.o`, `locus.o`, `liblocus.a`) and
    `$(PREFIX)/test/<name>` (`test-<name>.o`, `test.o`, `liblocus.a`).

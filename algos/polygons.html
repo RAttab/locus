@@ -23,6 +23,7 @@
       <a href="#earcut-recovery">3-Pass Recovery</a>
       <a href="#uv-projection">3. Tiled UVs</a>
       <a href="#fill-aa">Fill AA vs v_edge</a>
+      <a href="#sweep-roughen">4. Disk Sweep &amp; fBm Roughening</a>
       <a href="#references">References</a>
     </nav>
   </header>
@@ -865,6 +866,175 @@
     </div>
   </section>
 
+  <section id="sweep-roughen">
+    <h2>4. Polyline-Disk Minkowski Sweep &amp; fBm Boundary Roughening (<code>poly_sweep_disk</code>, <code>poly_roughen</code>)</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>Carving natural-looking caves with a circular brush means sweeping a disk of radius <code>r</code> along a freehand polyline&#x2014;and if the stroke loops around a central pillar, the result must automatically contain an interior hole ring. Rather than fighting offset-curve self-intersections, Locus computes the exact <strong>Minkowski sum</strong> of each simplified spine segment with a disk (a convex capsule), merges all capsules in a balanced binary tree of exact polygon unions, and optionally displaces the subdivided boundary along outward vertex normals with deterministic 2-octave value-noise fBm before running <code>poly_clean()</code>.</p>
+    </div>
+    <p>Implemented in <code>src/geom/poly_sweep.c</code> (declared in <code>src/geom/poly.h</code>) with deterministic lattice noise <code>geom_noise_fbm2()</code> in <code>src/geom/util.c</code>.</p>
+
+    <div class="syms">
+      <div class="syms-title">Variables &#x2014; Minkowski Disk Sweep &amp; fBm Roughening</div>
+      <table>
+        <tr><td>S = (P<sub>0</sub>, &#x2026;, P<sub>m&#x2212;1</sub>)</td><td>RDP-simplified drag spine (<code>curve_simplify_open()</code> with <code>&#x03B5; = 0.08 r</code>) reducing redundant micro-segments.</td></tr>
+        <tr><td>K<sub>i</sub> = &#x203E;P<sub>i</sub>P<sub>i+1</sub> &#x2295; D<sub>r</sub></td><td>Convex CW capsule for segment <code>i</code>: two semicircular arcs of <code>half_n &#x2208; [8, 24]</code> segments around <code>P<sub>i+1</sub></code> and <code>P<sub>i</sub></code>.</td></tr>
+        <tr><td><code>step</code>, <code>freq</code>, <code>amp</code></td><td><code>struct poly_roughen_opts</code>: max subdivided edge length, spatial noise frequency, and max normal displacement amplitude.</td></tr>
+        <tr><td>n&#x0302;<sub>out</sub>(P<sub>k</sub>)</td><td>Averaged outward unit normal from adjacent edges <code>pt_perp_left(P<sub>k</sub> &#x2212; P<sub>k&#x2212;1</sub>)</code> and <code>pt_perp_left(P<sub>k+1</sub> &#x2212; P<sub>k</sub>)</code> (points outward on CW outer rings and inward into CCW holes).</td></tr>
+        <tr><td>fBm<sub>2</sub>(x, y)</td><td>Deterministic 2-octave Hermite value noise (<code>geom_noise_fbm2()</code>) in <code>[&#x2212;1, +1]</code> using Stafford Mix13 lattice hashing and <code>3t&#x00B2; &#x2212; 2t&#x00B3;</code> smoothstep interpolation.</td></tr>
+      </table>
+    </div>
+
+    <div class="eq">
+      <math display="block">
+        <mtable columnalign="left">
+          <mtr>
+            <mtd>
+              <mi>A</mi><mo>&#x2295;</mo><mi>B</mi>
+              <mo>=</mo>
+              <mo>{</mo><mspace width="0.2em"/><mi>a</mi><mo>+</mo><mi>b</mi><mo>&#x2223;</mo><mi>a</mi><mo>&#x2208;</mo><mi>A</mi><mo>,</mo><mspace width="0.4em"/><mi>b</mi><mo>&#x2208;</mo><mi>B</mi><mspace width="0.2em"/><mo>}</mo>
+              <mo>,</mo><mspace width="1.6em"/>
+              <mi>S</mi><mo>&#x2295;</mo><msub><mi>D</mi><mi>r</mi></msub>
+              <mo>=</mo>
+              <mrow><mo>(</mo><munderover><mo>&#x22C3;</mo><mrow><mi>i</mi><mo>=</mo><mn>0</mn></mrow><mrow><mi>m</mi><mo>&#x2212;</mo><mn>2</mn></mrow></munderover><msub><mi>e</mi><mi>i</mi></msub><mo>)</mo></mrow>
+              <mo>&#x2295;</mo><msub><mi>D</mi><mi>r</mi></msub>
+              <mo>=</mo>
+              <munderover><mo>&#x22C3;</mo><mrow><mi>i</mi><mo>=</mo><mn>0</mn></mrow><mrow><mi>m</mi><mo>&#x2212;</mo><mn>2</mn></mrow></munderover>
+              <mo>(</mo><mover><mrow><msub><mi>P</mi><mi>i</mi></msub><msub><mi>P</mi><mrow><mi>i</mi><mo>+</mo><mn>1</mn></mrow></msub></mrow><mo>&#xAF;</mo></mover><mo>&#x2295;</mo><msub><mi>D</mi><mi>r</mi></msub><mo>)</mo>
+            </mtd>
+          </mtr>
+          <mtr>
+            <mtd>
+              <mi>&#x03B8;</mi><mo>=</mo><mtext>atan2</mtext><mo>(</mo><msub><mi>b</mi><mi>y</mi></msub><mo>&#x2212;</mo><msub><mi>a</mi><mi>y</mi></msub><mo>,</mo><mspace width="0.3em"/><msub><mi>b</mi><mi>x</mi></msub><mo>&#x2212;</mo><msub><mi>a</mi><mi>x</mi></msub><mo>)</mo>
+              <mo>,</mo><mspace width="1.4em"/>
+              <msub><mi>&#x03B1;</mi><mrow><mi>B</mi><mo>,</mo><mi>k</mi></mrow></msub><mo>=</mo><mi>&#x03B8;</mi><mo>&#x2212;</mo><mfrac><mi>&#x03C0;</mi><mn>2</mn></mfrac><mo>+</mo><mfrac><mrow><mi>&#x03C0;</mi><mi>k</mi></mrow><mi>h</mi></mfrac>
+              <mo>,</mo><mspace width="1.2em"/>
+              <msub><mi>&#x03B1;</mi><mrow><mi>A</mi><mo>,</mo><mi>k</mi></mrow></msub><mo>=</mo><mi>&#x03B8;</mi><mo>+</mo><mfrac><mi>&#x03C0;</mi><mn>2</mn></mfrac><mo>+</mo><mfrac><mrow><mi>&#x03C0;</mi><mi>k</mi></mrow><mi>h</mi></mfrac>
+              <mspace width="0.6em"/><mo>(</mo><mi>k</mi><mo>=</mo><mn>0</mn><mo>&#x2026;</mo><mi>h</mi><mo>)</mo>
+            </mtd>
+          </mtr>
+          <mtr>
+            <mtd>
+              <msub><mtext>fBm</mtext><mn>2</mn></msub><mo>(</mo><mi>x</mi><mo>,</mo><mi>y</mi><mo>)</mo>
+              <mo>=</mo>
+              <mfrac><mn>2</mn><mn>3</mn></mfrac><mi>V</mi><mo>(</mo><mi>x</mi><mo>,</mo><mi>y</mi><mo>)</mo>
+              <mo>+</mo>
+              <mfrac><mn>1</mn><mn>3</mn></mfrac><mi>V</mi><mo>(</mo><mn>2</mn><mi>x</mi><mo>+</mo><mn>17.3</mn><mo>,</mo><mspace width="0.3em"/><mn>2</mn><mi>y</mi><mo>&#x2212;</mo><mn>31.7</mn><mo>)</mo>
+              <mo>,</mo><mspace width="1.4em"/>
+              <msubsup><mi>P</mi><mi>k</mi><mo>&#x2032;</mo></msubsup>
+              <mo>=</mo>
+              <msub><mi>P</mi><mi>k</mi></msub>
+              <mo>+</mo>
+              <mtext>amp</mtext><mo>&#xB7;</mo><msub><mtext>fBm</mtext><mn>2</mn></msub><mo>(</mo><mtext>freq</mtext><mo>&#xB7;</mo><msub><mi>P</mi><mi>k</mi></msub><mo>)</mo>
+              <mo>&#xB7;</mo>
+              <msub><mover><mi>n</mi><mo>&#x005E;</mo></mover><mtext>out</mtext></msub>
+            </mtd>
+          </mtr>
+        </mtable>
+      </math>
+      <div class="eq-note">Runs in <code>&#x2308;log<sub>2</sub>(m &#x2212; 1)&#x2309;</code> union rounds (<code>O(k log<sup>2</sup> k)</code> total sweep work vs. <code>O(k<sup>2</sup> log k)</code> sequential union).</div>
+    </div>
+
+    <h3>Step-by-Step Execution &amp; Complexity</h3>
+    <ol>
+      <li><strong>Spine pre-simplification</strong>: <code>curve_simplify_open(pts, len, 0.08 * r)</code> collapses dense cursor samples into minimal chords (<code>&#x2264; 0.08 r</code> deviation). A 1-point click or zero-length drag fast-paths directly to a single CW <code>n</code>-gon disk (<code>poly_sweep_add_circle()</code>).</li>
+      <li><strong>Exact convex capsule tessellation</strong> (<code>poly_sweep_add_capsule()</code>): Because Minkowski addition distributes over set union, each segment <code>e<sub>i</sub> = &#x203E;AB</code> sums with disk <code>D<sub>r</sub></code> into a convex stadium <code>K<sub>i</sub></code> of area <code>&#x03C0;r<sup>2</sup> + 2r&#x2016;B &#x2212; A&#x2016;</code>. Target chord <code>&#x0394;c = clamp(0.25 r, 0.05, 0.4)</code> picks <code>n = clamp(&#x2308;2&#x03C0;r / &#x0394;c&#x2309;, 16, 48)</code> and <code>h = clamp(n / 2, 8, 24)</code>, keeping sagitta error <code>&#x2264; 0.02 r</code> and vertex count <code>&#x2264; 50</code> per capsule. Sweeping <code>&#x03B1;<sub>B,k</sub></code> then <code>&#x03B1;<sub>A,k</sub></code> in Y-down (+angle = CW) emits every capsule in strict CW outer winding.</li>
+      <li><strong>Balanced binary-tree union</strong> (<code>poly_sweep_reduce_union()</code>): Sequentially accumulating <code>acc = acc &#x222A; K<sub>i</sub></code> feeds an <code>O(i)</code>-vertex polygon into <code>poly_bool()</code> at step <code>i</code> (<code>O(k<sup>2</sup> log k)</code>). Merging disjoint pairs <code>(2j, 2j+1)</code> across <code>&#x2308;log<sub>2</sub> k&#x2309;</code> rounds (moving any odd tail polygon in-place without copying vertices) stays near <code>O(k log<sup>2</sup> k)</code> while letting <a href="booleans.html" style="color: var(--accent);"><code>poly_bool_union</code></a> resolve every local join, self-crossing, and interior pillar hole uniformly.</li>
+      <li><strong>fBm normal displacement &amp; cleanup</strong> (<code>poly_roughen()</code>): Classifies rings via <code>poly_classify()</code>, normalizes winding (CW outer, CCW hole), and subdivides edges to <code>&#x2264; step</code> (capped at <code>16,384</code> verts/ring, <code>4,096</code> subs/edge). Because <code>pt_perp_left(e) = (e<sub>y</sub>, &#x2212;e<sub>x</sub>)</code> points outward on CW outer rings <em>and</em> into CCW holes, averaging adjacent unit normals <code>n&#x0302;<sub>0</sub> + n&#x0302;<sub>1</sub></code> (falling back to <code>n&#x0302;<sub>0</sub></code> or <code>n&#x0302;<sub>1</sub></code> at 180&#x00B0; spikes) displaces cave walls and central pillars symmetrically.</li>
+      <li><strong>Deterministic lattice noise &amp; self-intersection removal</strong> (<code>geom_noise_fbm2()</code>): Hashes integer lattice corners with Stafford Mix13, interpolates with cubic Hermite smoothstep <code>3f<sup>2</sup> &#x2212; 2f<sup>3</sup></code>, wraps <code>|x| &#x2265; 10<sup>15</sup></code> via <code>fmod(..., 65536)</code> before <code>floor &#x2192; int64</code>, and offsets octave 2 by <code>(+17.3, &#x2212;31.7)</code> to break origin symmetry. Any ring whose signed area flips sign (inverted pinch) is dropped, and <code>poly_clean()</code> resolves any noisy self-crossings.</li>
+    </ol>
+
+    <div class="callout-amber">
+      <strong>Why Minkowski Capsule Union Beats Offset Curves for Brush Carving:</strong>
+      Local polyline offsetting (like <code>path_extrude()</code> in <a href="paths.html" style="color: var(--accent);">Paths &amp; Ribbon Strokes</a>) handles miter/bevel/round joins between <em>adjacent</em> segments, but it breaks down when a freehand drag crosses itself, loops back over an earlier corridor, or circles around a central stone pillar. Because <code>S &#x2295; D<sub>r</sub> = &#x22C3;(e<sub>i</sub> &#x2295; D<sub>r</sub>)</code> turns every segment into a clean convex capsule and hands the merge to the exact quantized boolean sweepline, global overlaps merge seamlessly and enclosed negative space automatically becomes valid CCW hole rings in a single stroke.
+    </div>
+
+    <div class="diagram" id="fig-sweep-roughen">
+      <svg id="diagram-sweep-roughen" viewBox="0 0 860 250" width="100%" font-family="system-ui, -apple-system, sans-serif" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="sr-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8"/>
+          </marker>
+          <marker id="sr-arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+          </marker>
+        </defs>
+
+        <!-- Panel 1: Spine -> Capsules -->
+        <rect x="14" y="14" width="256" height="222" rx="8" fill="#111827" stroke="#334155" stroke-width="1.2"/>
+        <text x="142" y="34" text-anchor="middle" fill="#f1f5f9" font-size="11.5" font-weight="700">1. Spine &#x2192; Convex Capsules</text>
+        <text x="142" y="49" text-anchor="middle" fill="#94a3b8" font-size="9.5">Each RDP segment P_i&#x2192;P_{i+1} &#x2295; D_r</text>
+        <!-- 4 overlapping capsules forming a loop around a pillar -->
+        <g stroke="#38bdf8" stroke-width="1.3" fill="rgba(56,189,248,0.12)">
+          <rect x="52" y="70" width="180" height="44" rx="22"/>
+          <rect x="188" y="70" width="44" height="132" rx="22"/>
+          <rect x="52" y="158" width="180" height="44" rx="22"/>
+          <rect x="52" y="70" width="44" height="132" rx="22"/>
+        </g>
+        <!-- Spine centerline -->
+        <polygon points="74,92 210,92 210,180 74,180" fill="none" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="4,3"/>
+        <g fill="#fbbf24">
+          <circle cx="74" cy="92" r="3.5"/><circle cx="210" cy="92" r="3.5"/>
+          <circle cx="210" cy="180" r="3.5"/><circle cx="74" cy="180" r="3.5"/>
+        </g>
+        <text x="142" y="140" text-anchor="middle" fill="#94a3b8" font-size="9.5">central pillar</text>
+        <text x="142" y="224" text-anchor="middle" fill="#64748b" font-size="9">4 convex capsules K_0 .. K_3</text>
+
+        <line x1="272" y1="125" x2="296" y2="125" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#sr-arr)"/>
+
+        <!-- Panel 2: Balanced Binary-Tree Union -->
+        <rect x="302" y="14" width="256" height="222" rx="8" fill="#111827" stroke="#334155" stroke-width="1.2"/>
+        <text x="430" y="34" text-anchor="middle" fill="#f1f5f9" font-size="11.5" font-weight="700">2. Binary-Tree poly_bool_union</text>
+        <text x="430" y="49" text-anchor="middle" fill="#94a3b8" font-size="9.5">O(log m) pairwise merges preserve holes</text>
+        <!-- Binary tree diagram at top -->
+        <g font-size="9" text-anchor="middle">
+          <rect x="318" y="64" width="38" height="20" rx="4" fill="#1e293b" stroke="#38bdf8"/><text x="337" y="77" fill="#e0f2fe">K_0</text>
+          <rect x="366" y="64" width="38" height="20" rx="4" fill="#1e293b" stroke="#38bdf8"/><text x="385" y="77" fill="#e0f2fe">K_1</text>
+          <rect x="456" y="64" width="38" height="20" rx="4" fill="#1e293b" stroke="#38bdf8"/><text x="475" y="77" fill="#e0f2fe">K_2</text>
+          <rect x="504" y="64" width="38" height="20" rx="4" fill="#1e293b" stroke="#38bdf8"/><text x="523" y="77" fill="#e0f2fe">K_3</text>
+
+          <line x1="337" y1="84" x2="361" y2="100" stroke="#64748b" stroke-width="1.2"/>
+          <line x1="385" y1="84" x2="361" y2="100" stroke="#64748b" stroke-width="1.2"/>
+          <line x1="475" y1="84" x2="499" y2="100" stroke="#64748b" stroke-width="1.2"/>
+          <line x1="523" y1="84" x2="499" y2="100" stroke="#64748b" stroke-width="1.2"/>
+
+          <rect x="336" y="100" width="50" height="20" rx="4" fill="#1e3a5f" stroke="#38bdf8"/><text x="361" y="113" fill="#e0f2fe">&#x222A;_01</text>
+          <rect x="474" y="100" width="50" height="20" rx="4" fill="#1e3a5f" stroke="#38bdf8"/><text x="499" y="113" fill="#e0f2fe">&#x222A;_23</text>
+
+          <line x1="361" y1="120" x2="430" y2="138" stroke="#64748b" stroke-width="1.2"/>
+          <line x1="499" y1="120" x2="430" y2="138" stroke="#64748b" stroke-width="1.2"/>
+        </g>
+        <!-- Resulting clean ring + hole -->
+        <rect x="352" y="142" width="156" height="66" rx="18" fill="rgba(56,189,248,0.18)" stroke="#38bdf8" stroke-width="1.8"/>
+        <rect x="386" y="159" width="88" height="32" rx="6" fill="#0b1120" stroke="#4ade80" stroke-width="1.6"/>
+        <text x="430" y="179" text-anchor="middle" fill="#86efac" font-size="9.5" font-weight="700">CCW hole</text>
+        <text x="430" y="224" text-anchor="middle" fill="#64748b" font-size="9">CW outer + CCW hole in 1 sweep</text>
+
+        <line x1="560" y1="125" x2="584" y2="125" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#sr-arr)"/>
+
+        <!-- Panel 3: fBm Normal Displacement + poly_clean -->
+        <rect x="590" y="14" width="256" height="222" rx="8" fill="#111827" stroke="#334155" stroke-width="1.2"/>
+        <text x="718" y="34" text-anchor="middle" fill="#f1f5f9" font-size="11.5" font-weight="700">3. Subdivide + fBm + poly_clean</text>
+        <text x="718" y="49" text-anchor="middle" fill="#94a3b8" font-size="9.5">Displace along n_out by amp&#xB7;fBm_2</text>
+
+        <!-- Original smooth contour dashed -->
+        <rect x="630" y="76" width="176" height="122" rx="22" fill="none" stroke="#475569" stroke-width="1.2" stroke-dasharray="4,3"/>
+        <!-- Rocky displaced outer contour -->
+        <path d="M 650 72 L 682 80 L 716 68 L 752 81 L 786 73 L 808 94 L 802 126 L 812 158 L 798 192 L 764 202 L 728 192 L 690 204 L 652 195 L 626 172 L 634 136 L 624 102 Z"
+              fill="rgba(74,222,128,0.14)" stroke="#4ade80" stroke-width="2"/>
+        <!-- Rocky displaced inner hole -->
+        <path d="M 678 112 L 718 106 L 758 115 L 764 142 L 750 166 L 712 160 L 676 164 L 670 136 Z"
+              fill="#0b1120" stroke="#38bdf8" stroke-width="1.6"/>
+        <!-- Sample outward normal arrows -->
+        <line x1="716" y1="76" x2="716" y2="62" stroke="#fbbf24" stroke-width="1.4" marker-end="url(#sr-arr-amber)"/>
+        <line x1="806" y1="158" x2="822" y2="158" stroke="#fbbf24" stroke-width="1.4" marker-end="url(#sr-arr-amber)"/>
+        <line x1="718" y1="110" x2="718" y2="124" stroke="#fbbf24" stroke-width="1.4" marker-end="url(#sr-arr-amber)"/>
+        <text x="734" y="66" fill="#fde68a" font-size="9" font-weight="700">n_out</text>
+        <text x="718" y="224" text-anchor="middle" fill="#64748b" font-size="9">poly_clean() resolves noisy overlaps</text>
+      </svg>
+    </div>
+  </section>
+
   <section id="references">
     <h2>References</h2>
     <ul>
@@ -872,6 +1042,8 @@
       <li><strong>Guy M. Morton</strong>, <em>"A Computer Oriented Geodetic Data Base and a New Technique in File Sequencing"</em>, IBM Ottawa technical report, 1966 (Morton Z-order curve).</li>
       <li><strong>Gary H. Meisters</strong>, <em>"Polygons Have Ears"</em>, <em>The American Mathematical Monthly</em> 82(6), 1975 (Two Ears Theorem).</li>
       <li><strong>Martin Held</strong>, <em>"FIST: Fast Industrial-Strength Triangulation of Polygons"</em>, <em>Algorithmica</em> 30(4), 2001 (multi-pass robust ear-clipping recovery), and <strong>Vladimir Agafonkin</strong> / Mapbox <code>earcut</code> (Morton Z-order spatial index + 3-pass recovery architecture).</li>
+      <li><strong>Mark de Berg, Otfried Cheong, Marc van Kreveld &amp; Mark Overmars</strong>, <em>"Computational Geometry: Algorithms and Applications"</em> (3rd ed., Springer, 2008), Ch. 13 (Minkowski sums of polygons and convex-disk sweeps).</li>
+      <li><strong>Ken Perlin</strong> (1985) &amp; <strong>David S. Ebert, F. Kenton Musgrave, Darwyn Peachey, Ken Perlin &amp; Steven Worley</strong>, <em>"Texturing &amp; Modeling: A Procedural Approach"</em> (3rd ed., Morgan Kaufmann, 2003) (fractional Brownian motion value noise), and <strong>David Stafford</strong>, <em>"Better Bit Mixing"</em>, 2011 (Mix13 64-bit integer finalizer used in <code>geom_noise_fbm2()</code>).</li>
     </ul>
   </section>
 

@@ -1,10 +1,11 @@
 # Module: `panels`
 
 Standalone application drawers, modals, and secondary views built on
-[`chrome`](chrome.md), [`ui`](ui.md), and [`session`](session.md). Registers `chrome_view_map`,
-`chrome_view_scene`, `chrome_view_history`, `chrome_view_assets`, `chrome_view_new_map`,
-`chrome_view_export`, `chrome_view_prefs`, `chrome_view_showcase`, and `chrome_view_light` via a single public
-entrypoint (`panels_register()`) with zero compile or link dependencies on
+[`chrome`](chrome.md), [`ui`](ui.md), and [`session`](session.md). Registers
+`chrome_view_map`, `chrome_view_scene`, `chrome_view_history`, `chrome_view_assets`,
+`chrome_view_new_map`, `chrome_view_export`, `chrome_view_prefs`,
+`chrome_view_showcase`, and `chrome_view_light` via a single public entrypoint
+(`panels_register()`) with zero compile or link dependencies on
 [`editor`](editor.md).
 
 > [`panels.h`](panels.h) exposes `void panels_register(void);`.

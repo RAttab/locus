@@ -41,13 +41,20 @@ interaction design live in [`docs/chrome.md`](../docs/chrome.md).
 objects and an active slot table `chrome.slots[chrome_slot_len]`:
 
 - **Fixed chrome views** (always active, not slot-managed):
-  - `chrome_view_rail`: Full-height left icon rail (`ui_rail_w = 38px`) above status bar (`rail.menu_btn` opens `rail.menu`).
+  - `chrome_view_rail`: Full-height left icon rail (`ui_rail_w = 38px`) above status
+    bar (`rail.menu_btn` opens `rail.menu`).
   - `chrome_view_status`: Full-width bottom status bar (`ui_status_h = 24px`).
-- **First-class modal views** (`slots == chrome_slot_nil`, `modal != nullptr`, auto-marked `no_auto_show = true`):
-  - `chrome_view_shortcuts`: Read-only `?` shortcut reference modal (preserves pre-modal focus/scopes; exposes `shortcuts.{modal,filter,tabs,tab_all,tab_active,tab_conflicts,table,summary,close}`).
-  - `chrome_view_new_map`: Dynamic-height `New Map` (`Ctrl+N`) modal (`new_map.*`, switching `chrome_slot_back` to `chrome_view_editor` only when creating a map).
-  - `chrome_view_export`: Unified `Export` (`Ctrl+E`) modal (`export.*`, offering `Print / Image`, `Portable .locus`, and `Dungeondraft` tabs).
-  - `chrome_view_prefs`: `Preferences & Presets` modal (`prefs.*`, opened via `chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_*)`).
+- **First-class modal views** (`slots == chrome_slot_nil`, `modal != nullptr`,
+  auto-marked `no_auto_show = true`):
+  - `chrome_view_shortcuts`: Read-only `?` shortcut reference modal (preserves
+    pre-modal focus/scopes; exposes
+    `shortcuts.{modal,filter,tabs,tab_all,tab_active,tab_conflicts,table,summary,close}`).
+  - `chrome_view_new_map`: Dynamic-height `New Map` (`Ctrl+N`) modal (`new_map.*`,
+    switching `chrome_slot_back` to `chrome_view_editor` only when creating a map).
+  - `chrome_view_export`: Unified `Export` (`Ctrl+E`) modal (`export.*`, offering
+    `Print / Image`, `Portable .locus`, and `Dungeondraft` tabs).
+  - `chrome_view_prefs`: `Preferences & Presets` modal (`prefs.*`, opened via
+    `chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_*)`).
 - **Dockable slots (`enum chrome_slot` bitmask)**:
   - `chrome_slot_back` (`1 << 0`): Canvas area beside `chrome_view_rail` and above
     `chrome_view_status` (`chrome_view_editor` marked `.default_back = true` on
@@ -66,12 +73,27 @@ hover/clicks behind overlays.
 
 Each view registers a `struct chrome_view_state` via `chrome_register()`:
 - `state`: Opaque view-owned state pointer.
-- `slots`: Bitmask of `enum chrome_slot` positions the view is allowed to occupy (`chrome_slot_nil` for fixed chrome or modal views).
-- `scope`: Optional `ui_scope_t` populated automatically in `chrome_register()` from `chrome_builtin_scope_views[]` (canvas scopes sync via `ui_scope_set_canvas()`; panel scopes bind to `panel` or `ui_modal_panel(modal)` via `ui_panel_set_scope()`).
-- `topics`, `dirty`: Bitmask of `session_topic_*` / `enum chrome_topic` (`chrome_topic_slots`, `chrome_topic_cmds`) flags. Changes set `v->dirty |= (topics & v->topics)` without immediate work; `fn.sync(state, dirty)` flushes lazily on `chrome_show_arg()`/`chrome_show_slot()`, before active `fn.event()`/`chrome_render()`, or on `chrome_sync_view()`.
-- `no_auto_show`, `default_back`: `chrome_reset()` opens non-slot, non-modal views unless `no_auto_show` (auto-set when `modal != nullptr`) and activates the view marked `default_back`.
+- `slots`: Bitmask of `enum chrome_slot` positions the view is allowed to occupy
+  (`chrome_slot_nil` for fixed chrome or modal views).
+- `scope`: Optional `ui_scope_t` populated automatically in `chrome_register()` from
+  `chrome_builtin_scope_views[]` (canvas scopes sync via `ui_scope_set_canvas()`;
+  panel scopes bind to `panel` or `ui_modal_panel(modal)` via
+  `ui_panel_set_scope()`).
+- `topics`, `dirty`: Bitmask of `session_topic_*` / `enum chrome_topic`
+  (`chrome_topic_slots`, `chrome_topic_cmds`) flags. Changes set
+  `v->dirty |= (topics & v->topics)` without immediate work; `fn.sync(state, dirty)`
+  flushes lazily on `chrome_show_arg()`/`chrome_show_slot()`, before active
+  `fn.event()`/`chrome_render()`, or on `chrome_sync_view()`.
+- `no_auto_show`, `default_back`: `chrome_reset()` opens non-slot, non-modal views
+  unless `no_auto_show` (auto-set when `modal != nullptr`) and activates the view
+  marked `default_back`.
 - `panel`, `modal`: Mutually exclusive managed `struct ui_panel *` or `struct ui_modal *`.
-- `fn`: Optional callbacks `{ free, show, hide, show_arg, sync, event, layout, render, elem, elem_list, debug_dump }`. `chrome_show_arg(view, arg)` opens `modal` (calling `ui_modal_open()` before `fn.show_arg`/`fn.show` so `ui_focus_save()` captures pre-modal focus) or assigns `slots` and notifies `chrome_workspace_on_slot_change()`; `chrome_drawer_alloc()` builds resizable docked drawer panels.
+- `fn`: Optional callbacks
+  `{ free, show, hide, show_arg, sync, event, layout, render, elem, elem_list, debug_dump }`.
+  `chrome_show_arg(view, arg)` opens `modal` (calling `ui_modal_open()` before
+  `fn.show_arg`/`fn.show` so `ui_focus_save()` captures pre-modal focus) or assigns
+  `slots` and notifies `chrome_workspace_on_slot_change()`; `chrome_drawer_alloc()`
+  builds resizable docked drawer panels.
 
 `chrome_slot_parse()` and `chrome_view_parse()` invert `chrome_slot_str()` / `chrome_view_str()`.
 `chrome_elem_rect()` and `chrome_elem_pos()` delegate automatically to `ui_modal_elem()`
@@ -83,13 +105,17 @@ toggle directly in `chrome_show()`/`hide()`/`toggle()` and restore cleanly on `c
 
 ## Automation Scripts & Visual Review (`chrome/script.c`, `test/chrome/captures/`)
 
-`chrome_script_run_mem()` and `chrome_script_run_file()` (plus `*_opts()` variants accepting `struct chrome_script_opts`, where `disable_io = true` rejects `(load ...)` and `(save ...)`) execute S-expression scripts
-(parsed via [`utils/config`](utils.md), `;` line comments, 1 MiB file/`stdin`
-cap; `"-"` reads `stdin`; 0-byte scripts are a no-op). Execution stops on the
-first error. Curated headless visual review scripts live in
+`chrome_script_run_mem()` and `chrome_script_run_file()` (plus `*_opts()` variants
+accepting `struct chrome_script_opts`, where `disable_io = true` rejects
+`(load ...)` and `(save ...)`) execute S-expression scripts (parsed via
+[`utils/config`](utils.md), `;` line comments, 1 MiB file/`stdin` cap; `"-"` reads
+`stdin`; 0-byte scripts are a no-op). Execution stops on the first error. Curated
+headless visual review scripts live in
 [`test/chrome/captures/`](../test/chrome/captures/) (`workspace.cfg`,
-`workspace_drawers.cfg`, `export_modal.cfg`, `assets.cfg`, `area_stress.cfg`, `brush_stress.cfg`, `curves.cfg`, `lighting_matrix.cfg`, `lighting_stress.cfg`, `objects_stress.cfg`, `ribbon_stress.cfg`, `widgets.cfg`), driven by
-`make visual` ([`scripts/visual-diff.py`](../scripts/visual-diff.py) +
+`workspace_drawers.cfg`, `export_modal.cfg`, `assets.cfg`, `area_stress.cfg`,
+`brush_stress.cfg`, `curves.cfg`, `lighting_matrix.cfg`, `lighting_stress.cfg`,
+`objects_stress.cfg`, `ribbon_stress.cfg`, `widgets.cfg`), driven by `make visual`
+([`scripts/visual-diff.py`](../scripts/visual-diff.py) +
 [`scripts/gen-test-assets.py`](../scripts/gen-test-assets.py)); see
 [`ui-capture`](../.agents/skills/ui-capture/SKILL.md).
 

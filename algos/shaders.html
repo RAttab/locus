@@ -22,6 +22,7 @@
       <a href="#font-shader">3. Hybrid Text &amp; Halos</a>
       <a href="#mesh-ribbon">4. Meshes &amp; Ribbon AA</a>
       <a href="#color-blend">5. sRGB &amp; Blend Modes</a>
+      <a href="#brush-mask">6. Masked Terrain Brushes</a>
       <a href="#references">References</a>
     </nav>
   </header>
@@ -154,7 +155,7 @@
 </svg>
     </div>
 
-    <h3 id="gpu-quad-packing">64-Byte <code>gpu_quad</code> <code>std430</code> Packing Across All 5 Quad Kinds</h3>
+    <h3 id="gpu-quad-packing">64-Byte <code>gpu_quad</code> <code>std430</code> Packing Across All 8 Quad Kinds</h3>
     <p><code>struct gpu_quad</code> (<code>static_assert(sizeof == 64)</code> in <code>src/engine/render.c</code>) binds at <code>layout(std430, binding = 0)</code> and packs four <code>vec4</code>/<code>uvec4</code> slots for every primitive:</p>
     <table>
       <thead>
@@ -209,6 +210,13 @@
           <td><code>(origin_rel.x, origin_rel.y, step_px, half_w_px)</code> [px]</td>
           <td><code>(1, 0, mark_px|duty, 0)</code></td>
           <td><code>(color_rgba, 0u, 6u, style)</code><br><code>0=solid, 1=dashed, 2=dots, 3=crosshair</code></td>
+        </tr>
+        <tr>
+          <td><code>7</code> (<code>masked</code>)<br>unpadded (<code>brush_mask.vert</code>)</td>
+          <td><code>(cx, cy, half_w, half_h)</code> [px]</td>
+          <td><code>(uv_c.x, uv_c.y, uv_dx.x, uv_dx.y)</code> [uv]</td>
+          <td><code>(uv_dy.x, uv_dy.y, mask_w, mask_h)</code> [uv, px]</td>
+          <td><code>(tint_rgba, mask_x | (mask_y &lt;&lt; 16), 7u, flags)</code><br><code>bit 0=has_tex, bit 1=alpha_mask</code></td>
         </tr>
       </tbody>
     </table>
@@ -939,6 +947,160 @@
         </tr>
       </tbody>
     </table>
+  </section>
+
+  <section id="brush-mask">
+    <h2>6. Masked Terrain Brushes &amp; Paged Chunk Atlas (<code>brush_mask.vert</code>, <code>brush_mask.frag</code>)</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>A terrain brush can paint softly feathered grass, stone, or water anywhere across a huge map without allocating a full-map texture. Locus stores each brush as sparse <code>64&#xD7;64</code> <code>GL_R8</code> mask chunks (<code>32 px/cell</code>, <code>2&#xD7;2</code> cells/chunk) packed into paged <code>1024&#xD7;1024</code> GPU atlases with a 1-texel copy of each neighbor chunk around every slot. One 64-byte SSBO quad per visible chunk samples the seamless mask and a world-tiled floor texture in a single pass&#x2014;reused identically on live viewports, offscreen exports, and <code>shadow_h &gt; 0</code> height-buffer stamping.</p>
+    </div>
+
+    <div class="syms">
+      <div class="syms-title">Variables — Masked Floor Compositing (<code>render_masked</code>)</div>
+      <table>
+        <tr><td>u_tex (binding 0)</td><td>Mipmapped, tiled floor texture in linear premultiplied RGBA (optional when <code>has_tex == 0</code>).</td></tr>
+        <tr><td>u_mask (binding 1)</td><td><code>1024&#xD7;1024</code> <code>GL_R8</code> chunk atlas page (<code>15&#xD7;15 = 225</code> slots of <code>66&#xD7;66</code> texels = <code>64&#xD7;64</code> core + 1-px neighbor border).</td></tr>
+        <tr><td>v_floor_uv</td><td>Affine world-space floor UV evaluated from quad center and rotated half-extent basis vectors <code>(uv_dx, uv_dy)</code>.</td></tr>
+        <tr><td>v_mask_uv</td><td>Normalized <code>[0..1]</code> atlas coordinate spanning only the inner <code>64&#xD7;64</code> core (<code>[mask_org, mask_org + mask_sz]</code>).</td></tr>
+        <tr><td>v_col0</td><td>Unpacked linear premultiplied tint color (or solid height-stamp wash when <code>alpha_mask</code> is set).</td></tr>
+        <tr><td>v_flags</td><td>Bit 0 (<code>1u</code>) = <code>mask_flag_has_tex</code>, bit 1 (<code>2u</code>) = <code>mask_flag_alpha_mask</code> (discard floor RGB, keep <code>tex.a &#xB7; m</code>).</td></tr>
+        <tr><td>duv_dx, duv_dy</td><td>Screen-space floor UV partial derivatives hoisted <em>before</em> <code>discard</code> and passed explicitly to <code>textureGrad()</code>.</td></tr>
+      </table>
+    </div>
+
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mi>v</mi><mtext>floor</mtext></msub>
+          <mo>=</mo>
+          <msub><mi>u</mi><mi>c</mi></msub>
+          <mo>+</mo>
+          <msub><mi>s</mi><mi>x</mi></msub><msub><mi>u</mi><mrow><mi>d</mi><mi>x</mi></mrow></msub>
+          <mo>+</mo>
+          <msub><mi>s</mi><mi>y</mi></msub><msub><mi>u</mi><mrow><mi>d</mi><mi>y</mi></mrow></msub>
+          <mo>,</mo>
+          <mspace width="1.6em"/>
+          <msub><mi>v</mi><mtext>mask</mtext></msub>
+          <mo>=</mo>
+          <mfrac>
+            <mrow><msub><mi>o</mi><mtext>mask</mtext></msub><mo>+</mo><mfrac><mrow><mi>s</mi><mo>+</mo><mn>1</mn></mrow><mn>2</mn></mfrac><mo>&#x2299;</mo><msub><mi>w</mi><mtext>mask</mtext></msub></mrow>
+            <mrow><mtext>textureSize</mtext><mo>(</mo><msub><mi>u</mi><mtext>mask</mtext></msub><mo>,</mo><mn>0</mn><mo>)</mo></mrow>
+          </mfrac>
+        </mrow>
+      </math>
+      <math display="block" style="margin-top: 8px;">
+        <mrow>
+          <msub><mi>C</mi><mtext>out</mtext></msub>
+          <mo>=</mo>
+          <mrow>
+            <mo>{</mo>
+            <mtable columnalign="left">
+              <mtr>
+                <mtd><mtext>discard</mtext></mtd>
+                <mtd><mtext>if </mtext><mi>m</mi><mo>&#x2264;</mo><mn>0</mn></mtd>
+              </mtr>
+              <mtr>
+                <mtd><msub><mi>v</mi><mtext>col0</mtext></msub><mo>&#xB7;</mo><mo>(</mo><msub><mi>T</mi><mi>a</mi></msub><mo>&#xB7;</mo><mi>m</mi><mo>)</mo></mtd>
+                <mtd><mtext>if </mtext><mtext>alpha_mask</mtext><mtext> (e.g. shadow height wash)</mtext></mtd>
+              </mtr>
+              <mtr>
+                <mtd><mi>T</mi><mo>&#x2299;</mo><msub><mi>v</mi><mtext>col0</mtext></msub><mo>&#xB7;</mo><mi>m</mi></mtd>
+                <mtd><mtext>otherwise (linear premul floor compositing)</mtext></mtd>
+              </mtr>
+            </mtable>
+          </mrow>
+        </mrow>
+      </math>
+      <div class="eq-note">Where <math><mi>m</mi><mo>=</mo><mtext>texture</mtext><mo>(</mo><msub><mi>u</mi><mtext>mask</mtext></msub><mo>,</mo><msub><mi>v</mi><mtext>mask</mtext></msub><mo>)</mo><mo>.</mo><mi>r</mi></math> and <math><mi>T</mi><mo>=</mo><mtext>textureGrad</mtext><mo>(</mo><msub><mi>u</mi><mtext>tex</mtext></msub><mo>,</mo><msub><mi>v</mi><mtext>floor</mtext></msub><mo>,</mo><mi>d</mi><mi>u</mi><msub><mi>v</mi><mrow><mi>d</mi><mi>x</mi></mrow></msub><mo>,</mo><mi>d</mi><mi>u</mi><msub><mi>v</mi><mrow><mi>d</mi><mi>y</mi></mrow></msub><mo>)</mo></math> when <code>has_tex</code> is set (or <code>vec4(1.0)</code> when untextured). Every chunk submits one <code>gpu_quad</code> with <code>mask_org = (col * 66 + 1, row * 66 + 1)</code> and <code>mask_sz = (64, 64)</code>.</div>
+    </div>
+
+    <div class="diagram" id="fig-brush-mask">
+      <svg id="diagram-brush-mask" viewBox="0 0 860 256" width="100%" font-family="system-ui, -apple-system, sans-serif" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="bm-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8"/>
+          </marker>
+          <marker id="bm-arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+          </marker>
+        </defs>
+
+        <!-- Left: 1024x1024 Atlas Grid -->
+        <rect x="16" y="16" width="190" height="224" rx="8" fill="#111827" stroke="#334155" stroke-width="1.2"/>
+        <text x="111" y="36" text-anchor="middle" fill="#f1f5f9" font-size="11.5" font-weight="700">GL_R8 Atlas Page (1024&#xD7;1024)</text>
+        <text x="111" y="51" text-anchor="middle" fill="#94a3b8" font-size="9.5">15&#xD7;15 = 225 slots &#xB7; 66&#xD7;66 px each</text>
+        <g transform="translate(36, 62)">
+          <rect x="0" y="0" width="150" height="150" fill="#0b1120" stroke="#475569" stroke-width="1"/>
+          <g stroke="#1e293b" stroke-width="1">
+            <line x1="30" y1="0" x2="30" y2="150"/><line x1="60" y1="0" x2="60" y2="150"/>
+            <line x1="90" y1="0" x2="90" y2="150"/><line x1="120" y1="0" x2="120" y2="150"/>
+            <line x1="0" y1="30" x2="150" y2="30"/><line x1="0" y1="60" x2="150" y2="60"/>
+            <line x1="0" y1="90" x2="150" y2="90"/><line x1="0" y1="120" x2="150" y2="120"/>
+          </g>
+          <rect x="2" y="2" width="26" height="26" rx="2" fill="#1e3a5f"/>
+          <rect x="32" y="2" width="26" height="26" rx="2" fill="#1e3a5f"/>
+          <rect x="62" y="32" width="26" height="26" rx="2" fill="#0369a1" stroke="#38bdf8" stroke-width="1.6"/>
+          <rect x="92" y="32" width="26" height="26" rx="2" fill="#1e3a5f"/>
+          <rect x="32" y="62" width="26" height="26" rx="2" fill="#1e3a5f"/>
+          <text x="75" y="49" text-anchor="middle" fill="#e0f2fe" font-size="9.5" font-weight="700">s</text>
+        </g>
+        <text x="111" y="229" text-anchor="middle" fill="#64748b" font-size="9">sparse active chunks only</text>
+
+        <!-- Arrow to zoomed slot -->
+        <line x1="208" y1="128" x2="246" y2="128" stroke="#38bdf8" stroke-width="1.5" marker-end="url(#bm-arr-blue)"/>
+
+        <!-- Middle: Zoomed 66x66 slot -->
+        <rect x="252" y="16" width="222" height="224" rx="8" fill="#111827" stroke="#334155" stroke-width="1.2"/>
+        <text x="363" y="36" text-anchor="middle" fill="#f1f5f9" font-size="11.5" font-weight="700">Zoomed Slot (66&#xD7;66 texels)</text>
+        <text x="363" y="51" text-anchor="middle" fill="#94a3b8" font-size="9.5">1-px halo gathered from 8 neighbors</text>
+        <g transform="translate(287, 64)">
+          <!-- Outer 66x66 halo -->
+          <rect x="0" y="0" width="152" height="142" rx="4" fill="rgba(251,191,36,0.14)" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="4,3"/>
+          <text x="76" y="15" text-anchor="middle" fill="#fbbf24" font-size="9" font-weight="700">1-px neighbor border</text>
+          <!-- Inner 64x64 core -->
+          <rect x="14" y="22" width="124" height="106" fill="rgba(56,189,248,0.16)" stroke="#38bdf8" stroke-width="1.6"/>
+          <text x="76" y="61" text-anchor="middle" fill="#e0f2fe" font-size="11" font-weight="700">64&#xD7;64 core</text>
+          <text x="76" y="79" text-anchor="middle" fill="#94a3b8" font-size="9.5">2&#xD7;2 cells (32 px/cell)</text>
+          <text x="76" y="96" text-anchor="middle" fill="#38bdf8" font-size="9">v_mask_uv [+1 .. +65]</text>
+        </g>
+        <text x="363" y="227" text-anchor="middle" fill="#94a3b8" font-size="9">GL_LINEAR never bleeds across slots</text>
+
+        <!-- Arrow to shader pipeline -->
+        <line x1="476" y1="128" x2="512" y2="128" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#bm-arr)"/>
+
+        <!-- Right: brush_mask.frag Pipeline -->
+        <rect x="518" y="16" width="326" height="224" rx="8" fill="#111827" stroke="#334155" stroke-width="1.2"/>
+        <text x="681" y="36" text-anchor="middle" fill="#f1f5f9" font-size="11.5" font-weight="700">Fragment Pipeline (brush_mask.frag)</text>
+
+        <rect x="534" y="50" width="294" height="35" rx="5" fill="#1e293b" stroke="#fbbf24" stroke-width="1.2"/>
+        <text x="681" y="65" text-anchor="middle" fill="#fde68a" font-size="10" font-weight="700">1. Hoist dFdx(v_floor_uv), dFdy(v_floor_uv)</text>
+        <text x="681" y="79" text-anchor="middle" fill="#94a3b8" font-size="9">uniform across 2&#xD7;2 helper quads before discard</text>
+
+        <line x1="681" y1="85" x2="681" y2="97" stroke="#94a3b8" stroke-width="1.3" marker-end="url(#bm-arr)"/>
+
+        <rect x="534" y="99" width="294" height="34" rx="5" fill="#1e293b" stroke="#38bdf8" stroke-width="1.2"/>
+        <text x="681" y="114" text-anchor="middle" fill="#e0f2fe" font-size="10" font-weight="700">2. m = texture(u_mask, v_mask_uv).r</text>
+        <text x="681" y="127" text-anchor="middle" fill="#94a3b8" font-size="9">if (m &lt;= 0.0) discard; (skips untouched pixels)</text>
+
+        <line x1="681" y1="133" x2="681" y2="145" stroke="#94a3b8" stroke-width="1.3" marker-end="url(#bm-arr)"/>
+
+        <rect x="534" y="147" width="294" height="34" rx="5" fill="#1e293b" stroke="#4ade80" stroke-width="1.2"/>
+        <text x="681" y="162" text-anchor="middle" fill="#dcfce7" font-size="10" font-weight="700">3. T = textureGrad(u_tex, v_floor_uv, duv_dx, duv_dy)</text>
+        <text x="681" y="175" text-anchor="middle" fill="#94a3b8" font-size="9">exact mip selection even on partial-discard edges</text>
+
+        <line x1="681" y1="181" x2="681" y2="193" stroke="#94a3b8" stroke-width="1.3" marker-end="url(#bm-arr)"/>
+
+        <rect x="534" y="195" width="294" height="34" rx="5" fill="#0f172a" stroke="#a78bfa" stroke-width="1.2"/>
+        <text x="681" y="210" text-anchor="middle" fill="#ddd6fe" font-size="10" font-weight="700">4. fs_rgba = alpha_mask ? v_col0*(T.a*m) : T*v_col0*m</text>
+        <text x="681" y="223" text-anchor="middle" fill="#94a3b8" font-size="9">linear premul output (color pass &amp; shadow_h stamp)</text>
+      </svg>
+    </div>
+
+    <div class="callout-amber">
+      <strong>Why <code>dFdx</code>/<code>dFdy</code> Must Be Hoisted Before <code>discard</code>:</strong>
+      GPUs evaluate fragment shaders in <code>2&#xD7;2</code> pixel quads and compute implicit texture LOD derivatives by differencing neighbors within the quad. Calling <code>texture(u_tex, v_floor_uv)</code> <em>after</em> <code>if (m &lt;= 0.0) discard;</code> places it in non-uniform control flow, where discarded neighbor lanes can produce undefined mip levels along soft mask boundaries. Computing <code>dFdx</code>/<code>dFdy</code> unconditionally at the top of <code>main()</code> and sampling with explicit <code>textureGrad()</code> keeps mip selection exact at every zoom level.
+    </div>
   </section>
 
   <section id="references">

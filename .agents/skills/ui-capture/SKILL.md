@@ -5,11 +5,14 @@ description: Runs Locus in headless EGL mode to execute S-expression UI scripts 
 
 # UI Capture
 
-Run `build/locus` headlessly via EGL (`EGL_PLATFORM_SURFACELESS_MESA`, falling back to `EGL_PLATFORM_DEVICE_EXT`) to script input/visibility changes and inspect rendered frames.
+Run `build/locus` headlessly via EGL (`EGL_PLATFORM_SURFACELESS_MESA`, falling back
+to `EGL_PLATFORM_DEVICE_EXT`) to script input/visibility changes and inspect
+rendered frames.
 
 ## Build & CLI Flags (`src/locus/main.c`, `src/engine/headless.c`)
 
-Build `build/locus` first with `make locus`. Any headless, script, scale, size, DPI, MSAA, or shot flag enables headless mode automatically:
+Build `build/locus` first with `make locus`. Any headless, script, scale, size, DPI,
+MSAA, or shot flag enables headless mode automatically:
 
 | Flag | Argument | Notes |
 | :--- | :--- | :--- |
@@ -27,9 +30,13 @@ Build `build/locus` first with `make locus`. Any headless, script, scale, size, 
 
 ## S-Expression Script Syntax (`src/chrome/script.c`)
 
-Parsed via `utils/config` (`;` line comments, stops on first error; 0-byte scripts are valid no-ops):
+Parsed via `utils/config` (`;` line comments, stops on first error; 0-byte scripts
+are valid no-ops):
 
-- **Frame semantics**: Frame 0 auto-renders on the first input or `(pos ...)` lookup. Primitive input/`chrome.*` commands batch onto the pending frame (`frame_dirty = true`) until `(frame [n])`. `(pos ...)`, `(shot ...)`, `(click ...)`, `(press ...)`, and `(drag ...)` auto-flush pending state first.
+- **Frame semantics**: Frame 0 auto-renders on the first input or `(pos ...)`
+  lookup. Primitive input/`chrome.*` commands batch onto the pending frame
+  (`frame_dirty = true`) until `(frame [n])`. `(pos ...)`, `(shot ...)`,
+  `(click ...)`, `(press ...)`, and `(drag ...)` auto-flush pending state first.
 
 ### Argument Forms
 
@@ -83,9 +90,18 @@ Parsed via `utils/config` (`;` line comments, stops on first error; 0-byte scrip
    '
    ```
    - For HiDPI checks, add `-x 2` (`--scale 2`) and inspect physical resolution (`2560x1600`).
-   - For multi-step workflows, pipe via `-s -` or pass a `.cfg` file with `-s path/to/script.cfg`, or append `-o /tmp/out.png` for a final capture.
-   - Curated Workspace, Export, Curves, Assets, and Widget capture scripts live in `test/chrome/captures/` (`workspace.cfg`, `workspace_drawers.cfg`, `export_modal.cfg`, `assets.cfg`, `curves.cfg`, `ribbon_stress.cfg`, `widgets.cfg`).
-   - **Asset picking in `.cfg` scripts**: Never rely on multi-row/multi-column pixel offsets inside `assets.assets_grid` when a test depends on a specific named asset (grid/strip mode or tile-size changes silently pick different assets). Instead, filter via `assets.assets_search` and click row-0 col-0 `(-140 -240)` (which lands inside tile 0 in both full-width strip and multi-column square grids):
+   - For multi-step workflows, pipe via `-s -` or pass a `.cfg` file with
+     `-s path/to/script.cfg`, or append `-o /tmp/out.png` for a final capture.
+   - Curated Workspace, Export, Curves, Assets, and Widget capture scripts live in
+     `test/chrome/captures/` (`workspace.cfg`, `workspace_drawers.cfg`,
+     `export_modal.cfg`, `assets.cfg`, `curves.cfg`, `ribbon_stress.cfg`,
+     `widgets.cfg`).
+   - **Asset picking in `.cfg` scripts**: Never rely on multi-row/multi-column pixel
+     offsets inside `assets.assets_grid` when a test depends on a specific named
+     asset (grid/strip mode or tile-size changes silently pick different assets).
+     Instead, filter via `assets.assets_search` and click row-0 col-0 `(-140 -240)`
+     (which lands inside tile 0 in both full-width strip and multi-column square
+     grids):
      ```lisp
      (click left (pos assets.assets_search))
      (press a ctrl)
@@ -94,23 +110,28 @@ Parsed via `utils/config` (`;` line comments, stops on first error; 0-byte scrip
      (click left (pos assets.assets_grid (-140 -240)))
      (frame)
      ```
-   - For full delta-checked visual review with procedural SVG test assets (`build/visual/assets/`), `1x`/`2x` HiDPI shots, `master` pixel-diff skipping, and an offline HTML review gallery (`build/visual/report.html`), run:
+   - For full delta-checked visual review with procedural SVG test assets
+     (`build/visual/assets/`), `1x`/`2x` HiDPI shots, `master` pixel-diff skipping,
+     and an offline HTML review gallery (`build/visual/report.html`), run:
      ```sh
      make visual                              # full delta-checked suite vs. master
      make visual VISUAL_SCRIPTS="curves"      # filter specific script(s)
      make visual VISUAL_BASE=none             # capture all without master baseline
      ```
    - If hardware EGL context initialization fails in an isolated environment, add `--software`.
-3. Inspect each captured PNG/WebP/JPEG directly with `read_file` to visually verify layout bounds, text sharpness, clipping, hover/focus highlights, and z-layering.
+3. Inspect each captured PNG/WebP/JPEG directly with `read_file` to visually verify
+   layout bounds, text sharpness, clipping, hover/focus highlights, and z-layering.
 
 ## Verification
 
-1. Confirm `build/locus` exits `0` and produces non-empty output images at the expected dimensions (`size * scale`):
+1. Confirm `build/locus` exits `0` and produces non-empty output images at the
+   expected dimensions (`size * scale`):
    ```sh
    file /tmp/locus_01_init.png
    ```
 2. Visually inspect the captured image(s) via `read_file`.
-3. Run the automated script & headless screenshot test suite when modifying `chrome_script` or views:
+3. Run the automated script & headless screenshot test suite when modifying
+   `chrome_script` or views:
    ```sh
    make TEST_ARGS="-s script" test-chrome
    ```

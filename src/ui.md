@@ -99,8 +99,9 @@ built directly on `engine`'s batched renderer and input queue.
 
 ## Layout Guide (`ui_layout`)
 
-Layouts are **retained** trees built once (typically in `chrome_<view>_init()` / `panels_<view>_init()`) and
-re-solved lazily whenever `tree->dirty` or the target `area` changes.
+Layouts are **retained** trees built once (typically in `chrome_<view>_init()` /
+`panels_<view>_init()`) and re-solved lazily whenever `tree->dirty` or the target
+`area` changes.
 
 ### 1. Building a Tree
 
@@ -142,7 +143,8 @@ ui_layout_build(panel) {                        // or ui_layout_build_tree(&tree
     with a trailing `ui_help` icon in a `ui_row` when `.help` is non-empty) plus
     a child `ui_col` bound to `sec.content` (dispatched automatically by
     `ui_panel_event()` via `ops->event`).
-  - `ui_form(lbl_w, ...)` — 2-column `ui_grid` (`{ lbl_w, ui_grow(1) }`, `ui_gap_sm`, `ui_align_center`) accepting `unit` or `struct ui_len` for `lbl_w`.
+  - `ui_form(lbl_w, ...)` — 2-column `ui_grid` (`{ lbl_w, ui_grow(1) }`,
+    `ui_gap_sm`, `ui_align_center`) accepting `unit` or `struct ui_len` for `lbl_w`.
 - **Box options (`struct ui_box_opts`)**:
   - `.w`, `.h` — container size (`struct ui_len`, default `ui_fit()`).
   - `.gap`, `.gap_y` — spacing between visible children in `[px]`.
@@ -160,17 +162,20 @@ ui_layout_build(panel) {                        // or ui_layout_build_tree(&tree
     `ui_scroll_event()` automatically in post-order during
     `ui_panel_event_consume()` / `ui_modal` event passes).
   - `.id_prefix` — composes a slab-interned prefix across nested containers and
-    `ui_layout_rebuild()` onto child `w->id` entries (`n->local.id` / `n->mounted.id`, plus `.swatch`
-    and `.popover` for `ui_color`).
+    `ui_layout_rebuild()` onto child `w->id` entries (`n->local.id` /
+    `n->mounted.id`, plus `.swatch` and `.popover` for `ui_color`).
 - **Leaves**:
   - `ui_item(&widget, ...)` — binds any `ui_*` widget (`.w`, `.h`, `.align`,
     `.col_span`). Sets `w.tree`, `w.panel`, and `w.node`.
-  - `ui_text(s, ...)`, `ui_help(s, ...)`, `ui_header(s, ...)` — allocates a tree-owned static `ui_label` or `ui_help`
-    (`ui_header` sets `.variant = ui_label_header`).
+  - `ui_text(s, ...)`, `ui_help(s, ...)`, `ui_header(s, ...)` — allocates a
+    tree-owned static `ui_label` or `ui_help` (`ui_header` sets
+    `.variant = ui_label_header`).
   - `ui_rule(...)` — allocates a tree-owned `ui_sep_section` (`.w = ui_grow(1)`)
     or vertical `ui_sep` (`.h = ui_grow(1)` when `.orient = ui_sep_vert`).
   - `ui_field(lbl, &widget, ...)` — emits a tree-owned `.variant = ui_label_small`
-    label and `ui_item(&widget, ...)` (defaulting `.w = ui_grow(1)`), or wraps the control and a trailing `ui_help` icon in a compact `ui_row` when `.help` is non-empty.
+    label and `ui_item(&widget, ...)` (defaulting `.w = ui_grow(1)`), or wraps the
+    control and a trailing `ui_help` icon in a compact `ui_row` when `.help` is
+    non-empty.
   - `ui_rect_slot(&rect, ...)` — reserves space and writes the solved `struct rect`
     into `*rect` each solve (useful for custom canvases/previews).
   - `ui_spacer()` — flexible empty gap (`ui_grow(1)` on both axes).

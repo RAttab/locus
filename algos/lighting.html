@@ -1787,6 +1787,9 @@
       </math>
       <div class="eq-note">
         Setting <math><mi>spread</mi><mo>=</mo><mn>0</mn></math> disables cone masking (360&#x00B0; point light).
+        For sharp cones (<math><msub><mi>&#x03B3;</mi><mi>soft</mi></msub><mo>&#x2264;</mo><msup><mn>10</mn><mrow><mo>&#x2212;</mo><mn>5</mn></mrow></msup></math>),
+        <code>eval_cone_mask()</code> compares <math><mo>(</mo><mo>&#x2212;</mo><mover><mi>d</mi><mo>^</mo></mover><mo>)</mo><mo>&#x22C5;</mo><mover><mi>D</mi><mo>^</mo></mover><mo>&#x2265;</mo><mi>cos</mi><mo>(</mo><mi>spread</mi><mo>)</mo></math>
+        directly (monotone on <math><mi>spread</mi><mo>&#x2208;</mo><mo>(</mo><mn>0</mn><mo>,</mo><mi>&#x03C0;</mi><mo>)</mo></math>) instead of calling GLSL <code>acos()</code>, avoiding degree-3 GPU <code>acos()</code> polynomial bias (~<code>1.6e-5</code> rad) along hard cone rims.
         Pixels with <math><msub><mi>I</mi><mi>i</mi></msub><mo>(</mo><mi>P</mi><mo>)</mo><mo>=</mo><mn>0</mn></math>
         return immediately before looping over walls or raymarching objects.
       </div>
@@ -3867,7 +3870,7 @@ render_light_composite(layer_map, rl, scene_albedo, view_rect, (struct render_li
       Multi-seed differential fuzzing with the zoomed <code>256&#x00D7;256</code> multi-threaded 3D CPU
       raytracer (<a href="raytracing.html" style="color: var(--accent);"><code>test/engine/light_oracle_deep_test.c</code></a>,
       125,500+ randomized scenes combining concave/wall-free roofs, finite walls, stained glass, hard/soft
-      toggles, and 3D heightfield props) uncovered eight subtle geometric and numerical divergences in
+      toggles, and 3D heightfield props, plus coverage-guided AFL++ <code>light_oracle_fuzz</code>) uncovered ten subtle geometric and numerical divergences in
       <code>res/shaders/light_accum.frag</code> and <code>res/shaders/light_ao.frag</code>:
     </p>
     <table>
@@ -3915,9 +3918,19 @@ render_light_composite(layer_map, rl, scene_albedo, view_rect, (struct render_li
           <td>Route vertical penumbra width through <code>pen_dz(dist, pen_slope)</code> returning <code>(pen_slope &gt; 0.0) ? max(dist * pen_slope, 1e-4) : 0.0</code>, and make <code>smooth_occ()</code> take an exact binary step <code>(h &gt;= z<sub>ray</sub>) ? 1.0 : 0.0</code> whenever <code>dz &#x2264; 0.0</code> (locked by regression <code>regress_hard_sun_grazing_horiz_edge</code>).</td>
         </tr>
         <tr>
-          <td><strong>8. Hard-wall local light emitter-radius floor</strong><br>(<code>eval_local_pass</code>, <code>make_wall_eval_ctx</code>)</td>
-          <td><code>eval_local_pass()</code> floored <code>r_eff</code> to <code>0.5 &#x00D7; delta_px</code> even when <code>flag_hard_wall</code> was set, softening finite-height vertical shadow edges on zero- and tiny-radius hard-wall local lights (contradicting the CPU oracle and <code>algos/raytracing.html</code>). Simultaneously, <code>light_oracle_eval_local_px()</code> skipped vertical sampling below <code>0.05 &#x00D7; delta_px</code>, collapsing sub-pixel non-zero bulbs to a single ray.</td>
-          <td>Honor raw <code>source_radius</code> in <code>eval_local_pass()</code> when <code>flag_hard_wall</code> is set (guarding <code>ctx.scale</code> with <code>max(r_eff, 1e-8)</code>) while keeping the <code>0.5 &#x00D7; delta_px</code> AA floor in soft mode, and align oracle <code>use_u_wall</code> / <code>use_v</code> thresholds to <code>1e-5</code> (locked by <code>local_hard_{tiny,zero}_rs_*</code>).</td>
+          <td><strong>8. Hard-wall local emitter-radius floor &amp; sub-<code>1e-5</code> crisp cutoff</strong><br>(<code>eval_local_pass</code>, <code>eval_sun_pass</code>, <code>make_wall_eval_ctx</code>, <code>wall_vertical_occ</code>)</td>
+          <td><code>eval_local_pass()</code> floored <code>r_eff</code> to <code>0.5 &#x00D7; delta_px</code> even when <code>flag_hard_wall</code> was set, softening finite-height vertical shadow edges on zero- and tiny-radius hard-wall local lights. In addition, tiny positive radii in <code>(0, 1e-5]</code> collapsed to a single exact binary ray in the CPU oracle while GPU <code>pen_dz()</code> / <code>wall_vertical_occ()</code> / <code>wall_classify_height()</code> still floored <code>dz</code> to <code>1e-4</code> (and <code>eval_walls_hard</code> / <code>eval_obj_visibility_rays</code> / <code>eval_roof_sun_vis</code> used <code>1e-4</code> instead of <code>1e-5</code>).</td>
+          <td>Honor raw <code>source_radius</code> in <code>eval_local_pass()</code> when <code>flag_hard_wall</code> is set (guarding <code>ctx.scale</code> with <code>max(r_eff, 1e-8)</code>) while keeping the <code>0.5 &#x00D7; delta_px</code> AA floor in soft mode, snap <code>pen_slope &#x2264; 1e-5</code> and <code>r_eff &#x2264; 1e-5</code> to exact <code>0.0</code>, route chord/classification vertical widths through <code>pen_dz()</code>, and unify all crisp cutoffs at <code>1e-5</code> (locked by <code>local_hard_{tiny,zero,subthresh}_rs*</code> and <code>regress_hard_sun_grazing_horiz_edge</code> at <code>0</code> &amp; <code>5e-6</code>).</td>
+        </tr>
+        <tr>
+          <td><strong>9. GPU <code>acos()</code> polynomial bias clipping hard spotlight cones</strong><br>(<code>eval_cone_mask</code>)</td>
+          <td>Mesa/ACO's fast degree-3 GLSL <code>acos()</code> approximation has a <code>+1.62e-5</code> rad systematic bias near <code>cos(0.45)</code> (up to <code>~6.7e-5</code> rad). On hard-edged spotlights (<code>cone_soft &#x2264; 1e-5</code>), pixels lying genuinely inside the cone along diagonal beam edges evaluated <code>acos(dot) &gt; spread</code> and went completely black.</td>
+          <td>Compare <code>dot(d_from_light, dir) &gt;= cos(spread)</code> directly in the hard-cone branch of <code>eval_cone_mask()</code> (exact since <code>cos</code> is strictly decreasing on <code>spread &#x2208; (0, &#x03C0;)</code>), skipping GPU <code>acos()</code> entirely; locked by the diagonal hard-cone regression in <code>t_light_oracle_cpu_raytracer_local</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>10. Crisp <code>45&#x00B0;</code> hard-sun wall-endpoint fattening parity</strong><br>(<code>light_oracle_ray_seg</code>, <code>ray_cross_wall_x</code>)</td>
+          <td><code>light_oracle_ray_seg()</code> expanded wall segment parameter <code>u</code> to <code>[-1e-6, 1 + 1e-6]</code>, turning unblocked rays passing <code>~5e-6</code> world units outside an L-wall corner under a crisp zero-radius <code>45&#x00B0;</code> sun into false CPU shadow hits while GPU <code>ray_cross_wall_x()</code> kept them lit.</td>
+          <td>Tightened <code>light_oracle_ray_seg()</code> to exact <code>u &#x2208; [0, 1]</code> (matching <code>ray_cross_wall_x()</code>), excluded razor-sharp single-ray wall-endpoint shadow rays in both <code>light_oracle_fuzz_sun()</code> (whenever <code>hard_walls || tan(angular_radius) &#x2264; 1e-5</code>) and <code>light_oracle_fuzz_local()</code> (whenever <code>hard_walls</code> is set, alongside hard-cone boundary rays, since hardware <code>radeonsi</code> and software <code>llvmpipe</code> round exact <code>45&#x00B0;</code> float32 ties differently), and added the L-wall corner grazing regression in <code>t_light_oracle_cpu_raytracer_sun</code>.</td>
         </tr>
       </tbody>
     </table>

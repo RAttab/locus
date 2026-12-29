@@ -77,14 +77,14 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
   immediately right of the Left Rail. Clicking the active rail button or
   pressing the drawer collapse shortcut hides it to maximize canvas view.
 - **Right Assets Drawer (`~300–360px` wide, resizable left edge, full height)**:
-  Implemented by `panels/assets` (`chrome_view_assets`). Auto-filters to the active tool's required asset
-  kind (`floor` for Brush/Level background/Area floor, `wall` for Wall/Area
-  wall, `path` for Path/Area path, `portal` for Portal, `object` for
+  Implemented by `panels/assets` (`chrome_view_assets`). Auto-filters to the active
+  tool's required asset kind (`floor` for Brush/Level background/Area floor, `wall`
+  for Wall/Area wall, `path` for Path/Area path, `portal` for Portal, `object` for
   Object/Area scatter, `light` for Lighting, plus `Prefabs`) and persists
   independent filter profiles per tool/context in `~/.locus/assets.cfg`
-  (`(ui-profiles ...)`). Hidden automatically when no asset-using mode is
-  active (unless pinned via `X`). Supports two visually distinct Left ↔ Right
-  interaction modes paired with left-panel `chrome_asset_slot` controls:
+  (`(ui-profiles ...)`). Hidden automatically when no asset-using mode is active
+  (unless pinned via `X`). Supports two visually distinct Left ↔ Right interaction
+  modes paired with left-panel `chrome_asset_slot` controls:
   - **Tool-Binding (cool blue `accent`)**: Single-click immediately updates the
     active drawing tool's asset.
   - **Live-Audition Picking (warm amber `pick`)**: Used when editing an existing
@@ -122,8 +122,10 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
 - **Select (`V`) — Selection Filters & `Items | Inspector` tabs**:
   - **Collapsible Selection Filters (top)**: `Filters` section with 9 kind icon
     toggles (`Path`, `Wall`, `Portal`, `Area`, `Object`, `Group`, `Text`, `Light`,
-    `Brush`, with `Shift+Click` / `Alt+Click` to solo), `Reset` button, and `Layer` scope dropdown
-    governing both canvas picking/marquee and the `Items` tree (Brush masks appear in `Items` for Z-order/Layer/Inspector editing but ignore canvas clicks/marquee).
+    `Brush`, with `Shift+Click` / `Alt+Click` to solo), `Reset` button, and `Layer`
+    scope dropdown governing both canvas picking/marquee and the `Items` tree (Brush
+    masks appear in `Items` for Z-order/Layer/Inspector editing but ignore canvas
+    clicks/marquee).
   - **`Items` tab**: Searchable `Areas` top group (Area → Extrusions → nested
     hosted Portals), `Groups` top group (hierarchical Group → nested
     Group/members with compact layer tags), and `Lights` top group plus Layer
@@ -196,16 +198,16 @@ Bookmarks** for quick A/B layout comparisons.
   curve, the created entity stays selected with live handles immediately
   draggable; clicking empty space starts a new curve, while `Esc` exits live
   editing.
-- **Context-smart `Area` (`A`)**: Shape sub-keys (`R` Rect, `E` Ellipse, `C`
-  Curve / Poly, `F` Freehand, `Shift+B` Circle Brush with `Radius`/`Roughness`,
-  bare `Wheel` Radius, `Shift+Wheel` Roughness, and multi-ring pillar-hole loops)
-  and Boolean mode (`1` New, `2` Union, `3` Subtract, `4` Intersect, plus
-  `Alt+Drag` momentary Subtract and `Shift` grid-snap invert). After drawing in `New` mode, the Area stays selected and
-  switches to `Union` so the next drag immediately reshapes it, while clicking
-  any ring edge enters direct curve editing (and `Select -> Inspector` also
-  exposes in-place `Union`/`Subtract`/`Intersect` reshaping for a single
-  selected Area). `Esc` cancels an active drag, exits ring editing, or
-  deselects and resets to `New`.
+- **Context-smart `Area` (`A`)**: Shape sub-keys (`R` Rect, `E` Ellipse, `C` Curve /
+  Poly, `F` Freehand, `Shift+B` Circle Brush with `Radius`/`Roughness`, bare `Wheel`
+  Radius, `Shift+Wheel` Roughness, and multi-ring pillar-hole loops) and Boolean
+  mode (`1` New, `2` Union, `3` Subtract, `4` Intersect, plus `Alt+Drag` momentary
+  Subtract and `Shift` grid-snap invert). After drawing in `New` mode, the Area
+  stays selected and switches to `Union` so the next drag immediately reshapes it,
+  while clicking any ring edge enters direct curve editing (and
+  `Select -> Inspector` also exposes in-place `Union`/`Subtract`/`Intersect`
+  reshaping for a single selected Area). `Esc` cancels an active drag, exits ring
+  editing, or deselects and resets to `New`.
 - **Direct Curve Handles** (shared across Areas, Walls, and Paths—zero curve
   sub-modes):
   - **Vertex dot**: Drag to move; `Delete`/`Backspace` removes; double-click

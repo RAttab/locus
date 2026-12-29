@@ -158,7 +158,8 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
   - Use `nullptr` for null pointers.
   - Use unnamed parameters in function definitions when a parameter is unused
     (`void chrome_log_msg(enum status_type type, const char *msg, size_t)`).
-  - Use `auto` for iterator loops (`for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev))`).
+  - Use `auto` for iterator loops
+    (`for (auto ev = ev_next_key(nullptr); ev; ev = ev_next_key(ev))`).
   - Specify fixed enum widths (`enum status_type : uint8_t`) and verify binary
     layouts with `static_assert(sizeof(...) == ...)`. Type struct fields,
     parameters, and locals with the `enum` itself—including bitmask flag enums
@@ -217,6 +218,14 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
     parameter `lock`).
   - Implement value-typed generic containers with parameterized include headers
     (`utils/avlx.h`) that `#undef` all parameters at EOF.
+- **Concurrency boundary (`common`, `utils`, `engine`, `assets` only)**: Keep
+  all higher modules (`geom`, `map`, `io`, `session`, `ui`, `chrome`, `panels`,
+  `editor`, `locus`) strictly single-threaded—do not include `<stdatomic.h>` /
+  `<pthread.h>` or use `locus_atomic`, `atomic_*`, `pthread_*`, or
+  `thread_local` outside `common`, `utils`, `engine`, and `assets` without an
+  explicit architectural justification (enforced mechanically by
+  `no_concurrency` in `scripts/check-style.py`; within allowed modules, use
+  `locus_atomic` from `src/common.h` rather than raw `_Atomic`).
 - **Scoped mutex blocks (`mutex_guard`)**: Always delineate mutex critical
   sections in their own explicit `{ ... }` block using a `locus_cleanup`
   unlock guard (e.g., `mutex_guard(&p->mu);` in `src/engine/threads.c`) rather

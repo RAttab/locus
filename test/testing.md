@@ -172,27 +172,52 @@ int main(int argc, char **argv)
 - Run under ASan + UBSan: `make san` or `make san-<mod>` (e.g., `make san-utils`).
 - Run under Valgrind: `make valgrind-<mod>` (e.g., `make valgrind-utils`).
 - Filter cases within a module binary via `TEST_ARGS` or direct binary flags:
-  - `-l` / `--list`: Print matching case names and exit `0` (e.g., `make TEST_ARGS="-l" test-utils`).
+  - `-l` / `--list`: Print matching case names and exit `0` (e.g.,
+    `make TEST_ARGS="-l" test-utils`).
   - `-s <name>` / `--suite <name>`: Run cases in the suite matching `<name>` exactly (repeatable).
   - `-k <pattern>` (or positional `<pattern>`): Run cases whose name contains `<pattern>`.
   - `-x <name>` / `--exact <name>`: Run cases matching `<name>` exactly.
-  - `-F` / `--fuzz`: Run only cases registered with `test_fuzz_case(...)` (exits `0` silently if a module has no fuzz cases and no `-s`/`-k`/`-x` filter was supplied).
+  - `-F` / `--fuzz`: Run only cases registered with `test_fuzz_case(...)` (exits `0`
+    silently if a module has no fuzz cases and no `-s`/`-k`/`-x` filter was
+    supplied).
   - `--no-fuzz`: Skip `test_fuzz_case(...)` cases.
-  - `--seed <u64|random>`: Set root PRNG seed (decimal, `0x...` hex, or `random` via `getrandom()`). Default: fixed `test_fuzz_default_seed`.
+  - `--seed <u64|random>`: Set root PRNG seed (decimal, `0x...` hex, or `random` via
+    `getrandom()`). Default: fixed `test_fuzz_default_seed`.
   - `--iters <n>`: Override each fuzz loop's default iteration count verbatim (`n >= 1`).
-  - `--timeout <ms>`: Set per-case and per-fuzz-iteration watchdog limit in milliseconds (`0` disables; default: `5000`; `make valgrind` passes `--timeout 90000` via `VALGRIND_TEST_ARGS`). Disabled under `--afl`.
-  - `--input <path>`: Replay a raw byte input file (e.g., an AFL++ crash artifact) through a fuzz case for 1 iteration with full `[FAIL]` diagnostics.
-  - `--afl`: Run a single matched fuzz case in AFL++ persistent mode (`__AFL_INIT()` + `__AFL_LOOP(10000)`), aborting immediately on assertion failure (requires `build/afl/test/<mod>`).
-  - Examples: `make TEST_ARGS="-s htable" test-utils`, `make TEST_ARGS="-s str -k parse" test-utils`, or `make TEST_ARGS="-x rng_dist_uni" san-utils`.
+  - `--timeout <ms>`: Set per-case and per-fuzz-iteration watchdog limit in
+    milliseconds (`0` disables; default: `5000`; `make valgrind` passes
+    `--timeout 90000` via `VALGRIND_TEST_ARGS`). Disabled under `--afl`.
+  - `--input <path>`: Replay a raw byte input file (e.g., an AFL++ crash artifact)
+    through a fuzz case for 1 iteration with full `[FAIL]` diagnostics.
+  - `--afl`: Run a single matched fuzz case in AFL++ persistent mode (`__AFL_INIT()`
+    + `__AFL_LOOP(10000)`), aborting immediately on assertion failure (requires
+    `build/afl/test/<mod>`).
+  - Examples: `make TEST_ARGS="-s htable" test-utils`,
+    `make TEST_ARGS="-s str -k parse" test-utils`, or
+    `make TEST_ARGS="-x rng_dist_uni" san-utils`.
   - Unmatched filters exit `2` with an error message on `stderr`.
-- Run specific modules: `make TEST="utils" test`, `make TEST="utils" san`, or `make TEST="utils" valgrind`.
-- Run randomized PRNG fuzzing: `make fuzz` or `make fuzz-san` (override `FUZZ_ITERS=10000` or `TEST_ARGS="-x htable_fuzz"`), or list all fuzz cases with `make fuzz-list`.
+- Run specific modules: `make TEST="utils" test`, `make TEST="utils" san`, or
+  `make TEST="utils" valgrind`.
+- Run randomized PRNG fuzzing: `make fuzz` or `make fuzz-san` (override
+  `FUZZ_ITERS=10000` or `TEST_ARGS="-x htable_fuzz"`), or list all fuzz cases with
+  `make fuzz-list`.
 - Run coverage-guided AFL++ fuzzing (`afl-gcc-fast` + ASan/UBSan):
   - One-time per reboot kernel config: `make afl-setup` (`sudo sysctl -w kernel.core_pattern=core`).
   - Build instrumented binaries: `make afl-build`.
-  - Launch campaign: `make afl-utils CASE=token_fuzz` (copies seeds from `test/corpus/<case>/` when present—checked in for `b64_fuzz`, `image_fuzz`, `json_fuzz`, `config_fuzz`, `token_fuzz`, `fs_fuzz`, `map_cfg_fuzz`, `io_prefab_fuzz`, `assets_pck_fuzz`, `assets_idx_fuzz`, and `script_fuzz`—falling back to deterministic 1/16/64/256-byte seeds; sets `LIBGL_ALWAYS_SOFTWARE=1` and `LP_NUM_THREADS=1` to keep headless GL targets single-threaded on software Mesa `llvmpipe` instead of hardware DRM, and `-t $(AFL_TIMEOUT)` defaulting to fixed `3000` for `chrome_fuzz`, `1000+` for `render_fuzz`, `500+` for `script_fuzz`/`image_fuzz`, and `100+` otherwise; override via `AFL_TIMEOUT=<ms>[+]` or `AFL_ARGS`).
-  - Replay a crash under ASan or Valgrind: `make TEST_ARGS="-x token_fuzz --input <crash_file>" san-utils`.
-- Run static analyzer: `make analyze` (`gcc -fanalyzer -fsyntax-only` across `src/`, `test/test.c`, and `test/*_test.c`).
+  - Launch campaign: `make afl-utils CASE=token_fuzz` (copies seeds from
+    `test/corpus/<case>/` when present—checked in for `b64_fuzz`, `image_fuzz`,
+    `json_fuzz`, `config_fuzz`, `token_fuzz`, `fs_fuzz`, `map_cfg_fuzz`,
+    `io_prefab_fuzz`, `assets_pck_fuzz`, `assets_idx_fuzz`, and
+    `script_fuzz`—falling back to deterministic 1/16/64/256-byte seeds; sets
+    `LIBGL_ALWAYS_SOFTWARE=1` and `LP_NUM_THREADS=1` to keep headless GL targets
+    single-threaded on software Mesa `llvmpipe` instead of hardware DRM, and
+    `-t $(AFL_TIMEOUT)` defaulting to fixed `3000` for `chrome_fuzz`, `1000+` for
+    `render_fuzz`, `500+` for `script_fuzz`/`image_fuzz`, and `100+` otherwise;
+    override via `AFL_TIMEOUT=<ms>[+]` or `AFL_ARGS`).
+  - Replay a crash under ASan or Valgrind:
+    `make TEST_ARGS="-x token_fuzz --input <crash_file>" san-utils`.
+- Run static analyzer: `make analyze` (`gcc -fanalyzer -fsyntax-only` across `src/`,
+  `test/test.c`, and `test/*_test.c`).
 - Run full pre-review gate: `make check` (`all`, `san`, `valgrind`, `analyze`).
 - When adding a component suite `test/<mod>/<comp>_test.c`, `#include` it and
   register its `<comp>_*` cases in `test/<mod>_test.c`. When adding a new
