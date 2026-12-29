@@ -527,6 +527,62 @@ static void editor_render_mesh(
 // entity renderers (path, wall, portal)
 // -----------------------------------------------------------------------------
 
+static void editor_render_portal_overlays(
+        const struct editor_render_ctx *ctx, const struct map_portal *ptl,
+        const struct map_portal_pose *pose, struct rect dst,
+        struct assets_tex tex, bool hi_entity)
+{
+    if (!ctx->draw_overlays) return;
+    const typeof(editor_st.portal) *ps = &editor_st.portal;
+
+    if (hi_entity && ctx->hi.tint.a > 0) {
+        if (tex.tex != 0) {
+            render_tex(ctx->layers.hi, tex.tex, dst, (struct render_tex_opts) {
+                .tint = ctx->hi.tint,
+                .uv = tex.uv,
+                .angle = (float) pose->angle,
+                .flip_y = ptl->flipped,
+                .alpha_mask = true,
+            });
+        }
+        else {
+            render_rect(ctx->layers.hi, dst, (struct render_rect_opts) {
+                .fill = ctx->hi.tint,
+                .radius = ps->radius,
+                .angle = (float) pose->angle,
+            });
+        }
+    }
+
+    bool selected = ptl->id && session_is_selected(ptl->id);
+    if (selected) {
+        render_rect(ctx->layers.ov, dst, (struct render_rect_opts) {
+            .stroke = ps->sel.color,
+            .stroke_width = ps->sel.width,
+            .radius = ps->radius,
+            .angle = (float) pose->angle,
+        });
+    }
+
+    if (selected || session_tool() == session_tool_portal) {
+        struct rgba bcol = (ptl->light.state == map_portal_open)
+            ? ps->badge.state.open
+            : ((ptl->light.state == map_portal_window)
+                ? ps->badge.state.window : ps->badge.state.closed);
+        struct pos sc = editor_ctx_world_to_screen(ctx, pose->center);
+        unit bw = locus_max(ps->badge.min_w, dst.w / 2);
+        unit bh = ps->badge.h;
+        struct rect br = make_rect(sc.x - bw / 2, sc.y - bh / 2, bw, bh);
+        render_rect(ctx->layers.ov, br, (struct render_rect_opts) {
+            .fill = bcol,
+            .stroke = ps->badge.border.color,
+            .stroke_width = ps->badge.border.width,
+            .radius = ps->badge.radius,
+            .angle = (float) pose->angle,
+        });
+    }
+}
+
 static void editor_render_portal_one(
         const struct editor_render_ctx *ctx,
         const struct map_portal *ptl,
@@ -535,7 +591,7 @@ static void editor_render_portal_one(
         bool hi_entity,
         uint8_t alpha_mul)
 {
-    struct map_asset_ref pick_ref = {0};
+    locus_cleanup(map_asset_ref_free) struct map_asset_ref pick_ref = {0};
     const struct map_asset_ref *eff_ref = nullptr;
     editor_resolve_entity_asset(ctx, ptl->id, &ptl->asset, &pick_ref, &eff_ref);
 
@@ -544,18 +600,14 @@ static void editor_render_portal_one(
     editor_ref_fill_dims(&eff.asset);
 
     struct map_portal_pose pose = {0};
-    if (!map_portal_pose_eval(&eff, opt_host, opt_host_flat, &pose)) {
-        map_asset_ref_free(&pick_ref);
+    if (!map_portal_pose_eval(&eff, opt_host, opt_host_flat, &pose))
         return;
-    }
 
     if (!bbox_empty(ctx->vis.world)) {
         struct bbox pb = map_obb_bounds(
                 pose.center, pose.width, pose.thickness, pose.angle);
-        if (!bbox_empty(pb) && !bbox_intersects(pb, ctx->vis.world)) {
-            map_asset_ref_free(&pick_ref);
+        if (!bbox_empty(pb) && !bbox_intersects(pb, ctx->vis.world))
             return;
-        }
     }
 
     struct assets_tex tex = editor_ent_tex(eff_ref);
@@ -563,8 +615,8 @@ static void editor_render_portal_one(
     if (!eff.asset.h && tex.h) eff.asset.h = tex.h;
 
     struct rect dst = editor_ctx_quad_rect(ctx, pose.center, pose.width, pose.thickness);
-
     const typeof(editor_st.portal) *ps = &editor_st.portal;
+
     if (!ctx->skip_base) {
         if (tex.tex != 0) {
             render_tex(ctx->layers.base, tex.tex, dst, (struct render_tex_opts) {
@@ -598,54 +650,7 @@ static void editor_render_portal_one(
         }
     }
 
-    if (ctx->draw_overlays && hi_entity && ctx->hi.tint.a > 0) {
-        if (tex.tex != 0) {
-            render_tex(ctx->layers.hi, tex.tex, dst, (struct render_tex_opts) {
-                .tint = ctx->hi.tint,
-                .uv = tex.uv,
-                .angle = (float) pose.angle,
-                .flip_y = ptl->flipped,
-                .alpha_mask = true,
-            });
-        }
-        else {
-            render_rect(ctx->layers.hi, dst, (struct render_rect_opts) {
-                .fill = ctx->hi.tint,
-                .radius = ps->radius,
-                .angle = (float) pose.angle,
-            });
-        }
-    }
-
-    bool selected = ctx->draw_overlays && ptl->id && session_is_selected(ptl->id);
-    if (selected) {
-        render_rect(ctx->layers.ov, dst, (struct render_rect_opts) {
-            .stroke = ps->sel.color,
-            .stroke_width = ps->sel.width,
-            .radius = ps->radius,
-            .angle = (float) pose.angle,
-        });
-    }
-
-    if (ctx->draw_overlays && (selected || session_tool() == session_tool_portal)) {
-        struct rgba bcol = (ptl->light.state == map_portal_open)
-            ? ps->badge.state.open
-            : ((ptl->light.state == map_portal_window)
-                ? ps->badge.state.window : ps->badge.state.closed);
-        struct pos sc = editor_ctx_world_to_screen(ctx, pose.center);
-        unit bw = locus_max(ps->badge.min_w, dst.w / 2);
-        unit bh = ps->badge.h;
-        struct rect br = make_rect(sc.x - bw / 2, sc.y - bh / 2, bw, bh);
-        render_rect(ctx->layers.ov, br, (struct render_rect_opts) {
-            .fill = bcol,
-            .stroke = ps->badge.border.color,
-            .stroke_width = ps->badge.border.width,
-            .radius = ps->badge.radius,
-            .angle = (float) pose.angle,
-        });
-    }
-
-    map_asset_ref_free(&pick_ref);
+    editor_render_portal_overlays(ctx, ptl, &pose, dst, tex, hi_entity);
 }
 
 static void editor_render_path_item(

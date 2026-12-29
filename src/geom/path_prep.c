@@ -178,6 +178,27 @@ static void path_taper_split_pts(
     }
 }
 
+static void path_taper_clamp_dual_seg(
+        const pt_arr *clean, double dup_eps, double total_len,
+        double *len_s, double *len_e)
+{
+    struct bbox bb = bbox_from_pts(clean->v, clean->len);
+    double min_step = fmax(
+            2.0 * dup_eps, 8.0 * DBL_EPSILON * fmax(1.0, bbox_max_abs(bb)));
+    if (total_len > 2.0 * min_step) {
+        if (*len_s < min_step) *len_s = min_step;
+        if (*len_e < min_step) *len_e = min_step;
+        if (*len_s > total_len - *len_e) {
+            if (*len_s > *len_e) *len_s = total_len - *len_e;
+            else *len_e = total_len - *len_s;
+        }
+    }
+    if (*len_s <= 0.0 || *len_e <= 0.0 || *len_s >= total_len || *len_e >= total_len) {
+        *len_s = 0.5 * total_len;
+        *len_e = total_len - *len_s;
+    }
+}
+
 static bool path_extrude_prepare_taper(
         pt_arr *clean, path_u32_arr *src_ix,
         struct path_extrude_opts opts, double dup_eps, path_attr_arr *attrs)
@@ -209,23 +230,8 @@ static bool path_extrude_prepare_taper(
     // Keep overlapping or tiny dual tapers on a single segment splittable so the
     // interior peak vertex survives deduplication and triangle+triangle never
     // collapses to zero area.
-    if (clean->len == 2 && both_active) {
-        struct bbox bb = bbox_from_pts(clean->v, clean->len);
-        double min_step = fmax(
-                2.0 * dup_eps, 8.0 * DBL_EPSILON * fmax(1.0, bbox_max_abs(bb)));
-        if (total_len > 2.0 * min_step) {
-            if (len_s < min_step) len_s = min_step;
-            if (len_e < min_step) len_e = min_step;
-            if (len_s > total_len - len_e) {
-                if (len_s > len_e) len_s = total_len - len_e;
-                else len_e = total_len - len_s;
-            }
-        }
-        if (len_s <= 0.0 || len_e <= 0.0 || len_s >= total_len || len_e >= total_len) {
-            len_s = 0.5 * total_len;
-            len_e = total_len - len_s;
-        }
-    }
+    if (clean->len == 2 && both_active)
+        path_taper_clamp_dual_seg(clean, dup_eps, total_len, &len_s, &len_e);
 
     path_taper_split_pts(clean, src_ix, len_s, len_e, total_len, dup_eps);
 

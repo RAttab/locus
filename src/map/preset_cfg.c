@@ -98,6 +98,69 @@ static bool map_preset_read_nonneg_f64(struct reader *in, const char *field, dou
     return true;
 }
 
+struct map_preset_paper_seen
+{
+    bool w;
+    bool h;
+    bool unit;
+};
+
+static bool map_preset_read_item_field(
+        struct reader *in, struct str key,
+        struct map_preset_paper_seen *seen, struct map_preset_def *out)
+{
+    if (str_eq(key, str_lit("name")))
+        return map_cfg_read_name(in, "invalid preset name", &out->name);
+    if (str_eq(key, str_lit("mode"))) {
+        return map_preset_read_enum(
+                in, enum map_size_mode, map_size_mode_len,
+                map_size_mode_str, "sizing mode", &out->mode);
+    }
+    if (str_eq(key, str_lit("w")))
+        return map_preset_read_u32_range(in, "preset w", 1, map_grid_max_dim, &out->w);
+    if (str_eq(key, str_lit("h")))
+        return map_preset_read_u32_range(in, "preset h", 1, map_grid_max_dim, &out->h);
+    if (str_eq(key, str_lit("paper")))
+        return map_preset_read_paper(in, &out->paper.id);
+    if (str_eq(key, str_lit("paper-unit"))) {
+        seen->unit = true;
+        return map_preset_read_enum(
+                in, enum map_paper_unit, map_paper_unit_len,
+                map_paper_unit_str, "paper unit", &out->paper.unit);
+    }
+    if (str_eq(key, str_lit("paper-w"))) {
+        seen->w = true;
+        return map_preset_read_pos_f64(in, "paper-w", &out->paper.w_in);
+    }
+    if (str_eq(key, str_lit("paper-h"))) {
+        seen->h = true;
+        return map_preset_read_pos_f64(in, "paper-h", &out->paper.h_in);
+    }
+    if (str_eq(key, str_lit("margin")))
+        return map_preset_read_nonneg_f64(in, "margin", &out->paper.margin_in);
+    if (str_eq(key, str_lit("kind"))) {
+        return map_preset_read_enum(
+                in, enum map_grid_kind, map_grid_kind_len,
+                map_grid_kind_str, "grid kind", &out->kind);
+    }
+    if (str_eq(key, str_lit("unit"))) {
+        return map_preset_read_enum(
+                in, enum map_unit, map_unit_len,
+                map_unit_str, "grid unit", &out->unit);
+    }
+    if (str_eq(key, str_lit("cell-scale")))
+        return map_preset_read_pos_f64(in, "cell-scale", &out->cell.scale);
+    if (str_eq(key, str_lit("cell-in")))
+        return map_preset_read_pos_f64(in, "cell-in", &out->cell.in);
+    if (str_eq(key, str_lit("ppi"))) {
+        return map_preset_read_u32_range(
+                in, "ppi", map_grid_min_ppi, map_grid_max_ppi, &out->ppi);
+    }
+    if (str_eq(key, str_lit("export-preset")))
+        return map_cfg_read_name(in, "invalid export preset name", &out->export_preset);
+    return reader_skip_rest(in) && reader_close(in);
+}
+
 static bool map_preset_read_item(struct reader *in, struct map_preset_def *out)
 {
     *out = (struct map_preset_def) {
@@ -122,99 +185,18 @@ static bool map_preset_read_item(struct reader *in, struct map_preset_def *out)
     };
 
     struct str key = {0};
-    bool has_pw = false, has_ph = false, has_punit = false;
-
+    struct map_preset_paper_seen seen = {0};
     while (reader_next_form(in, &key)) {
-        if (str_eq(key, str_lit("name"))) {
-            if (!map_cfg_read_name(in, "invalid preset name", &out->name)) return false;
-        }
-        else if (str_eq(key, str_lit("mode"))) {
-            if (!map_preset_read_enum(
-                    in, enum map_size_mode, map_size_mode_len,
-                    map_size_mode_str, "sizing mode", &out->mode))
-            {
-                return false;
-            }
-        }
-        else if (str_eq(key, str_lit("w"))) {
-            if (!map_preset_read_u32_range(in, "preset w", 1, map_grid_max_dim, &out->w))
-                return false;
-        }
-        else if (str_eq(key, str_lit("h"))) {
-            if (!map_preset_read_u32_range(in, "preset h", 1, map_grid_max_dim, &out->h))
-                return false;
-        }
-        else if (str_eq(key, str_lit("paper"))) {
-            if (!map_preset_read_paper(in, &out->paper.id)) return false;
-        }
-        else if (str_eq(key, str_lit("paper-unit"))) {
-            if (!map_preset_read_enum(
-                    in, enum map_paper_unit, map_paper_unit_len,
-                    map_paper_unit_str, "paper unit", &out->paper.unit))
-            {
-                return false;
-            }
-            has_punit = true;
-        }
-        else if (str_eq(key, str_lit("paper-w"))) {
-            if (!map_preset_read_pos_f64(in, "paper-w", &out->paper.w_in)) return false;
-            has_pw = true;
-        }
-        else if (str_eq(key, str_lit("paper-h"))) {
-            if (!map_preset_read_pos_f64(in, "paper-h", &out->paper.h_in)) return false;
-            has_ph = true;
-        }
-        else if (str_eq(key, str_lit("margin"))) {
-            if (!map_preset_read_nonneg_f64(in, "margin", &out->paper.margin_in)) return false;
-        }
-        else if (str_eq(key, str_lit("kind"))) {
-            if (!map_preset_read_enum(
-                    in, enum map_grid_kind, map_grid_kind_len,
-                    map_grid_kind_str, "grid kind", &out->kind))
-            {
-                return false;
-            }
-        }
-        else if (str_eq(key, str_lit("unit"))) {
-            if (!map_preset_read_enum(
-                    in, enum map_unit, map_unit_len,
-                    map_unit_str, "grid unit", &out->unit))
-            {
-                return false;
-            }
-        }
-        else if (str_eq(key, str_lit("cell-scale"))) {
-            if (!map_preset_read_pos_f64(in, "cell-scale", &out->cell.scale)) return false;
-        }
-        else if (str_eq(key, str_lit("cell-in"))) {
-            if (!map_preset_read_pos_f64(in, "cell-in", &out->cell.in)) return false;
-        }
-        else if (str_eq(key, str_lit("ppi"))) {
-            if (!map_preset_read_u32_range(
-                    in, "ppi", map_grid_min_ppi, map_grid_max_ppi, &out->ppi))
-            {
-                return false;
-            }
-        }
-        else if (str_eq(key, str_lit("export-preset"))) {
-            if (!map_cfg_read_name(
-                    in, "invalid export preset name", &out->export_preset))
-            {
-                return false;
-            }
-        }
-        else if (!reader_skip_rest(in) || !reader_close(in)) {
-            return false;
-        }
+        if (!map_preset_read_item_field(in, key, &seen, out)) return false;
     }
     if (!reader_ok(in) || !reader_close(in)) return false;
 
     if (out->mode == map_size_print && out->paper.id != map_paper_custom) {
         const struct map_paper *p = map_paper_get(out->paper.id);
         if (p) {
-            if (!has_pw) out->paper.w_in = p->w_in;
-            if (!has_ph) out->paper.h_in = p->h_in;
-            if (!has_punit) out->paper.unit = p->unit;
+            if (!seen.w) out->paper.w_in = p->w_in;
+            if (!seen.h) out->paper.h_in = p->h_in;
+            if (!seen.unit) out->paper.unit = p->unit;
         }
     }
 

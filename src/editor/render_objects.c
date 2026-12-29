@@ -168,6 +168,69 @@ void editor_text_measure_world(
     *out_h = fmax(((double) d_ref.h / (double) ref_px) * txt->font.size, txt->font.size);
 }
 
+static void editor_render_text_overlays(
+        const struct editor_render_ctx *rc, const struct map_text *txt,
+        struct rect box_dst, struct font_spec spec, struct pos spos,
+        struct str s, enum font_align align, bool draw_hi)
+{
+    if (!rc->draw_overlays) return;
+
+    if (rc->m && txt->layer_id != map_id_nil && !rc->use_proj_px && session_nonprint_outline()) {
+        const struct map_layer *lyr = map_layer_c(rc->m, txt->layer_id, nullptr);
+        if (lyr && !lyr->printable) {
+            unit outset = editor_st.text.nonprint.outset;
+            struct rect np_dst = make_rect(
+                    box_dst.x - outset, box_dst.y - outset,
+                    box_dst.w + 2 * outset, box_dst.h + 2 * outset);
+            float box_r = txt->box.enabled
+                ? fminf((float) (txt->box.radius * rc->ppc),
+                        0.5f * (float) locus_min(box_dst.w, box_dst.h))
+                : 0.0f;
+            render_rect(rc->layers.ov, np_dst, (struct render_rect_opts) {
+                .stroke = editor_st.text.nonprint.stroke.color,
+                .stroke_width = editor_st.text.nonprint.stroke.width,
+                .radius = box_r > 0.0f ? box_r + (float) outset : 0.0f,
+                .angle = (float) txt->angle,
+                .dash = editor_dash_default(),
+            });
+        }
+    }
+
+    if (draw_hi && rc->hi.tint.a > 0) {
+        if (txt->box.enabled) {
+            uint8_t base_a = txt->box.fill.a > 0 ? txt->box.fill.a : txt->color.a;
+            struct rgba hcol = editor_compose_hi_alpha(rc->hi.tint, base_a);
+            if (hcol.a > 0) {
+                render_rect(rc->layers.hi, box_dst, (struct render_rect_opts) {
+                    .fill = hcol,
+                    .radius = (float) (txt->box.radius * rc->ppc),
+                    .angle = (float) txt->angle,
+                });
+            }
+        }
+        else if (s.len > 0) {
+            struct rgba hcol = editor_compose_hi_alpha(rc->hi.tint, txt->color.a);
+            if (hcol.a > 0) {
+                render_text(rc->layers.hi, spec, spos, s,
+                        (struct render_text_opts) {
+                            .fg = hcol,
+                            .angle = (float) txt->angle,
+                            .align = align,
+                            .centered = true,
+                        });
+            }
+        }
+    }
+
+    if (txt->id != map_id_nil && session_is_selected(txt->id)) {
+        render_rect(rc->layers.ov, box_dst, (struct render_rect_opts) {
+            .stroke = editor_st.select.outline.color,
+            .stroke_width = editor_st.select.outline.width,
+            .angle = (float) txt->angle,
+        });
+    }
+}
+
 void editor_render_text_one(
         const struct editor_render_ctx *rc, const struct map_text *txt,
         bool draw_hi, map_id skip_id)
@@ -221,62 +284,7 @@ void editor_render_text_one(
                 });
     }
 
-    if (rc->draw_overlays && rc->m && txt->layer_id != map_id_nil && !rc->use_proj_px
-        && session_nonprint_outline())
-    {
-        const struct map_layer *lyr = map_layer_c(rc->m, txt->layer_id, nullptr);
-        if (lyr && !lyr->printable) {
-            unit outset = editor_st.text.nonprint.outset;
-            struct rect np_dst = make_rect(
-                    box_dst.x - outset, box_dst.y - outset,
-                    box_dst.w + 2 * outset, box_dst.h + 2 * outset);
-            float box_r = txt->box.enabled
-                ? fminf((float) (txt->box.radius * rc->ppc),
-                        0.5f * (float) locus_min(box_dst.w, box_dst.h))
-                : 0.0f;
-            render_rect(rc->layers.ov, np_dst, (struct render_rect_opts) {
-                .stroke = editor_st.text.nonprint.stroke.color,
-                .stroke_width = editor_st.text.nonprint.stroke.width,
-                .radius = box_r > 0.0f ? box_r + (float) outset : 0.0f,
-                .angle = (float) txt->angle,
-                .dash = editor_dash_default(),
-            });
-        }
-    }
-
-    if (rc->draw_overlays && draw_hi && rc->hi.tint.a > 0) {
-        if (txt->box.enabled) {
-            uint8_t base_a = txt->box.fill.a > 0 ? txt->box.fill.a : txt->color.a;
-            struct rgba hcol = editor_compose_hi_alpha(rc->hi.tint, base_a);
-            if (hcol.a > 0) {
-                render_rect(rc->layers.hi, box_dst, (struct render_rect_opts) {
-                    .fill = hcol,
-                    .radius = (float) (txt->box.radius * rc->ppc),
-                    .angle = (float) txt->angle,
-                });
-            }
-        }
-        else if (s.len > 0) {
-            struct rgba hcol = editor_compose_hi_alpha(rc->hi.tint, txt->color.a);
-            if (hcol.a > 0) {
-                render_text(rc->layers.hi, spec, spos, s,
-                        (struct render_text_opts) {
-                            .fg = hcol,
-                            .angle = (float) txt->angle,
-                            .align = align,
-                            .centered = true,
-                        });
-            }
-        }
-    }
-
-    if (rc->draw_overlays && txt->id != map_id_nil && session_is_selected(txt->id)) {
-        render_rect(rc->layers.ov, box_dst, (struct render_rect_opts) {
-            .stroke = editor_st.select.outline.color,
-            .stroke_width = editor_st.select.outline.width,
-            .angle = (float) txt->angle,
-        });
-    }
+    editor_render_text_overlays(rc, txt, box_dst, spec, spos, s, align, draw_hi);
 }
 
 
@@ -382,6 +390,32 @@ static void editor_bundle_render_area(
     }
 }
 
+static void editor_bundle_render_wall(
+        const struct editor_bundle_rc *brc, const struct map_bundle_item *it)
+{
+    locus_cleanup(map_wall_free) struct map_wall w = map_wall_clone(&it->wall);
+    if (!map_bundle_xform_curve(&w.curve, brc->b->origin, brc->opts, brc->scale)) return;
+    if (brc->flip_odd) w.style.flip = !w.style.flip;
+    w.style.tint.a = editor_scale_alpha(w.style.tint.a, brc->alpha_mul);
+
+    locus_cleanup(arr_cleanup) map_portal_arr p_clones = {0};
+    locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
+    for (size_t j = 0; j < brc->b->items.len; ++j) {
+        const struct map_bundle_item *pj = &brc->b->items.v[j];
+        if (pj->kind != map_kind_portal || pj->host_local_id != it->local_id) continue;
+        struct map_portal p = map_portal_clone(&pj->portal);
+        editor_bundle_xform_portal(brc, &p, true);
+        arr_push(&p_clones, p);
+    }
+    for (size_t j = 0; j < p_clones.len; ++j)
+        arr_push(&anchored, &p_clones.v[j]);
+    editor_draw_wall_preview_ctx(brc->rc, &w, anchored.v, anchored.len, nullptr);
+    for (size_t j = 0; j < p_clones.len; ++j) {
+        editor_render_portal_ctx(brc->rc, &p_clones.v[j], &w, nullptr, false, brc->alpha_mul);
+        map_portal_free(&p_clones.v[j]);
+    }
+}
+
 static void editor_bundle_render_items(
         const struct editor_render_ctx *rc, const struct map_bundle *b,
         struct map_bundle_stamp_opts opts, uint8_t alpha_mul)
@@ -438,26 +472,7 @@ static void editor_bundle_render_items(
             break;
         }
         case map_kind_wall: {
-            locus_cleanup(map_wall_free) struct map_wall w = map_wall_clone(&it->wall);
-            if (!map_bundle_xform_curve(&w.curve, b->origin, opts, brc.scale)) break;
-            if (brc.flip_odd) w.style.flip = !w.style.flip;
-            w.style.tint.a = editor_scale_alpha(w.style.tint.a, alpha_mul);
-            locus_cleanup(arr_cleanup) map_portal_arr p_clones = {0};
-            locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
-            for (size_t j = 0; j < b->items.len; ++j) {
-                const struct map_bundle_item *pj = &b->items.v[j];
-                if (pj->kind != map_kind_portal || pj->host_local_id != it->local_id) continue;
-                struct map_portal p = map_portal_clone(&pj->portal);
-                editor_bundle_xform_portal(&brc, &p, true);
-                arr_push(&p_clones, p);
-            }
-            for (size_t j = 0; j < p_clones.len; ++j)
-                arr_push(&anchored, &p_clones.v[j]);
-            editor_draw_wall_preview_ctx(rc, &w, anchored.v, anchored.len, nullptr);
-            for (size_t j = 0; j < p_clones.len; ++j) {
-                editor_render_portal_ctx(rc, &p_clones.v[j], &w, nullptr, false, alpha_mul);
-                map_portal_free(&p_clones.v[j]);
-            }
+            editor_bundle_render_wall(&brc, it);
             break;
         }
         case map_kind_portal: {

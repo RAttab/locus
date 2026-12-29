@@ -840,6 +840,71 @@ static void editor_light_hash_height_area_op(
     }
 }
 
+struct editor_light_heights_hash_ctx
+{
+    struct assets_db *db;
+    const struct map *m;
+    struct bbox pad_bbox;
+    bool allow_pick;
+    uint64_t hash;
+    bool any_pending;
+};
+
+static void editor_light_hash_height_item(
+        struct editor_light_heights_hash_ctx *hc, map_id id)
+{
+    enum map_kind kind = map_id_kind(id);
+    if (kind == map_kind_object) {
+        const struct map_object *obj = map_object_get_c(hc->m, id);
+        if (!obj) return;
+        locus_cleanup(map_asset_ref_free) struct map_asset_ref pick = {0};
+        const struct map_asset_ref *eff =
+            (hc->allow_pick && session_pick_entity_asset(id, &pick)) ? &pick : &obj->asset;
+        struct map_object eff_obj = *obj;
+        eff_obj.asset = *eff;
+        struct bbox ob = map_object_bounds(&eff_obj);
+        if (!bbox_empty(ob) && !bbox_intersects(ob, hc->pad_bbox)) return;
+        editor_light_hash_height_ref(hc->db, id, eff, &hc->hash, &hc->any_pending);
+    }
+    else if (kind == map_kind_path) {
+        const struct map_path *path = map_path_get_c(hc->m, id);
+        if (!path) return;
+        locus_cleanup(map_asset_ref_free) struct map_asset_ref pick = {0};
+        const struct map_asset_ref *eff =
+            (hc->allow_pick && session_pick_entity_asset(id, &pick)) ? &pick : &path->style.asset;
+        struct map_path eff_path = *path;
+        eff_path.style.asset = *eff;
+        struct bbox pb = map_path_bounds(&eff_path);
+        if (!bbox_empty(pb) && !bbox_intersects(pb, hc->pad_bbox)) return;
+        editor_light_hash_height_ref(hc->db, id, eff, &hc->hash, &hc->any_pending);
+    }
+    else if (kind == map_kind_brush) {
+        const struct map_brush *br = map_brush_get_c(hc->m, id);
+        if (!br || !br->chunks.len) return;
+        struct bbox bb = map_brush_bounds(br);
+        if (!bbox_empty(bb) && !bbox_intersects(bb, hc->pad_bbox)) return;
+        locus_cleanup(map_asset_ref_free) struct map_asset_ref pick = {0};
+        const struct map_asset_ref *eff =
+            (hc->allow_pick && session_pick_entity_asset(id, &pick)) ? &pick : &br->asset;
+        editor_light_hash_height_ref(hc->db, id, eff, &hc->hash, &hc->any_pending);
+        hc->hash = hash_value(hc->hash, br->id);
+        hc->hash = hash_value(hc->hash, br->gen);
+        hc->hash = hash_value(hc->hash, eff->asset_id);
+        hc->hash = hash_value(hc->hash, br->origin);
+        hc->hash = hash_value(hc->hash, br->scale);
+        hc->hash = hash_value(hc->hash, br->angle);
+        hc->hash = hash_value(hc->hash, br->tint);
+    }
+    else if (kind == map_kind_area_op) {
+        const struct map_area *area = nullptr;
+        const struct map_area_op *op = map_area_op_get_c(hc->m, id, &area);
+        if (!op || !area || op->kind == map_area_op_wall) return;
+        struct bbox ab = map_area_op_bounds(area, op);
+        if (!bbox_empty(ab) && !bbox_intersects(ab, hc->pad_bbox)) return;
+        editor_light_hash_height_area_op(hc->db, op, hc->allow_pick, &hc->hash, &hc->any_pending);
+    }
+}
+
 static void editor_light_check_heights_tex(
         struct editor_light_rt *rt, const struct map *m,
         const struct map_level *lvl, bool allow_pick)
@@ -848,77 +913,29 @@ static void editor_light_check_heights_tex(
 
     struct render_proj pad_area = render_light_pad_area(rt->rl);
     if (!f64_is_pos(pad_area.w) || !f64_is_pos(pad_area.h)) return;
-    struct bbox pad_bbox = make_bbox(
-            pad_area.x, pad_area.y, pad_area.x + pad_area.w, pad_area.y + pad_area.h);
 
-    struct assets_db *db = session_assets_db();
-    uint64_t hash = hash_init();
-    bool any_pending = false;
+    struct editor_light_heights_hash_ctx hc = {
+        .db = session_assets_db(),
+        .m = m,
+        .pad_bbox = make_bbox(
+                pad_area.x, pad_area.y, pad_area.x + pad_area.w, pad_area.y + pad_area.h),
+        .allow_pick = allow_pick,
+        .hash = hash_init(),
+    };
 
     for (size_t li = 0; li < lvl->layers.len; ++li) {
         const struct map_layer *layer = &lvl->layers.v[li];
         if (!layer->visible || !layer->printable || !(layer->shadow_h > 0.0)) continue;
 
-        for (size_t ii = 0; ii < layer->items.len; ++ii) {
-            map_id id = layer->items.v[ii];
-            enum map_kind kind = map_id_kind(id);
-            if (kind == map_kind_object) {
-                const struct map_object *obj = map_object_get_c(m, id);
-                if (!obj) continue;
-                locus_cleanup(map_asset_ref_free) struct map_asset_ref pick = {0};
-                const struct map_asset_ref *eff =
-                    (allow_pick && session_pick_entity_asset(id, &pick)) ? &pick : &obj->asset;
-                struct map_object eff_obj = *obj;
-                eff_obj.asset = *eff;
-                struct bbox ob = map_object_bounds(&eff_obj);
-                if (!bbox_empty(ob) && !bbox_intersects(ob, pad_bbox)) continue;
-                editor_light_hash_height_ref(db, id, eff, &hash, &any_pending);
-            }
-            else if (kind == map_kind_path) {
-                const struct map_path *path = map_path_get_c(m, id);
-                if (!path) continue;
-                locus_cleanup(map_asset_ref_free) struct map_asset_ref pick = {0};
-                const struct map_asset_ref *eff =
-                    (allow_pick && session_pick_entity_asset(id, &pick)) ? &pick : &path->style.asset;
-                struct map_path eff_path = *path;
-                eff_path.style.asset = *eff;
-                struct bbox pb = map_path_bounds(&eff_path);
-                if (!bbox_empty(pb) && !bbox_intersects(pb, pad_bbox)) continue;
-                editor_light_hash_height_ref(db, id, eff, &hash, &any_pending);
-            }
-            else if (kind == map_kind_brush) {
-                const struct map_brush *br = map_brush_get_c(m, id);
-                if (!br || !br->chunks.len) continue;
-                struct bbox bb = map_brush_bounds(br);
-                if (!bbox_empty(bb) && !bbox_intersects(bb, pad_bbox)) continue;
-                locus_cleanup(map_asset_ref_free) struct map_asset_ref pick = {0};
-                const struct map_asset_ref *eff =
-                    (allow_pick && session_pick_entity_asset(id, &pick)) ? &pick : &br->asset;
-                editor_light_hash_height_ref(db, id, eff, &hash, &any_pending);
-                hash = hash_value(hash, br->id);
-                hash = hash_value(hash, br->gen);
-                hash = hash_value(hash, eff->asset_id);
-                hash = hash_value(hash, br->origin);
-                hash = hash_value(hash, br->scale);
-                hash = hash_value(hash, br->angle);
-                hash = hash_value(hash, br->tint);
-            }
-            else if (kind == map_kind_area_op) {
-                const struct map_area *area = nullptr;
-                const struct map_area_op *op = map_area_op_get_c(m, id, &area);
-                if (!op || !area || op->kind == map_area_op_wall) continue;
-                struct bbox ab = map_area_op_bounds(area, op);
-                if (!bbox_empty(ab) && !bbox_intersects(ab, pad_bbox)) continue;
-                editor_light_hash_height_area_op(db, op, allow_pick, &hash, &any_pending);
-            }
-        }
+        for (size_t ii = 0; ii < layer->items.len; ++ii)
+            editor_light_hash_height_item(&hc, layer->items.v[ii]);
     }
 
-    if (hash != rt->last.heights_tex_hash || (rt->last.pending_heights && !any_pending))
+    if (hc.hash != rt->last.heights_tex_hash || (rt->last.pending_heights && !hc.any_pending))
         rt->dirty.heights = true;
-    rt->last.heights_tex_hash = hash;
-    rt->last.pending_heights = any_pending;
-    if (any_pending) engine_redraw();
+    rt->last.heights_tex_hash = hc.hash;
+    rt->last.pending_heights = hc.any_pending;
+    if (hc.any_pending) engine_redraw();
 }
 
 static bool editor_light_sync_rt(
