@@ -7,18 +7,19 @@ Usage:
 Detectors (all token-based, advisory exit 0):
   file_size        .c file exceeds 700 lines (skipped on test/ and GLSL)
   func_size        non-trivial function exceeds 60 lines (exempts flat init, switch, ui_layout, t_*)
-  nesting          control-flow nesting depth exceeds 3 levels
-  param_count      C function takes >= 6 flat parameters (skipped on GLSL)
-  shared_params    sibling static helpers in a file share >= 4 parameters (*_ctx candidates)
-  static_cluster   non-callback static helpers across files share suffix + full signature
+  nesting          control-flow nesting depth >= 5, or depth == 4 on functions >= 45 lines
+  param_count      C function takes >= 8 flat parameters (skipped on GLSL)
+  shared_params    sibling static helpers in a file share >= 4 params (at least one >= 6 params; skips <= 6L flat wrappers)
+  static_cluster   non-callback static helpers across files share suffix + full signature (same-module requires >= 2 params)
   passthrough      1-call static pass-through wrapper called once in the same file
   step_comments    numbered '// 1.' / '// 2.' step comments inside functions > 40 lines
   reentrancy_bool  boolean re-entrancy suppression flag (suppress_*, ignore_*, in_sync, etc.)
-  layering         >= 15-line static helper in higher module touching only lower-layer symbols
+  layering         static helper in higher module touching only lower-layer symbols (>= 15L multi-call or >= 25L single-call)
   clones           alpha-renamed token-shingle duplicate blocks (intra- and cross-function)
 """
 
 import argparse
+import math
 import os
 import re
 import sys
@@ -71,12 +72,16 @@ PASSTHROUGH_DISALLOWED_OPS = frozenset({
 FILE_MAX_LINES = 700
 FUNC_MAX_LINES = 60
 FUNC_MAX_NESTING = 3
-FUNC_MAX_PARAMS = 6
+NESTING_D4_MIN_LINES = 45
+FUNC_MAX_PARAMS = 8
 SHARED_PARAM_MIN = 4
+SHARED_PARAM_CLUSTER_MAX_PARAMS = 6
+SHARED_PARAM_WRAPPER_LINES = 6
 STEP_COMMENT_MIN_LINES = 40
 PASSTHROUGH_MAX_LINES = 4
 PASSTHROUGH_MAX_TOKS = 25
 LAYERING_MIN_LINES = 15
+LAYERING_SINGLE_CALL_MIN_LINES = 25
 
 # Token-shingle clone detector parameters: rolling window size, stride (guaranteed
 # to seed any span >= K + STRIDE - 1), minimum matched tokens/lines, and max bucket
@@ -113,12 +118,18 @@ CTRL_KEYWORDS = frozenset({"if", "for", "while", "switch", "do"})
 # Control-flow keywords whose presence marks a clone span as structured logic.
 CLONE_LOGIC_KEYWORDS = CTRL_KEYWORDS | {"return"}
 
-# Inline value-constructor / location callees excluded when counting distinct
-# callees in a clone span so repeated `ui_layout_find_id(..., str_lit(...))` or
-# `expect_eq(test_loc_here(), ...)` lists are not misclassified as logic clones.
+# Inline value-constructor / widget-init / location callees excluded when counting
+# distinct callees in a clone span so repeated `ui_button(...)` initializers,
+# `ui_layout_find_id(..., str_lit(...))`, or `expect_eq(test_loc_here(), ...)`
+# lists are not misclassified as logic clones.
 CLONE_TRIVIAL_CALLEES = frozenset({
     "str_lit", "make_str", "make_pos", "make_dim", "make_rect", "make_pt",
-    "make_rgba", "test_loc_here",
+    "make_rgba", "test_loc_here", "array_len",
+    "ui_button", "ui_label", "ui_input", "ui_slider", "ui_checkbox",
+    "ui_dropdown", "ui_color", "ui_list", "ui_tree", "ui_table", "ui_tabs",
+    "ui_tile_grid", "ui_progress", "ui_splitter", "ui_sep", "ui_sep_section",
+    "ui_help", "ui_link", "ui_section_w", "ui_scroll_new",
+    "ui_str_buf_new", "ui_str_c", "ui_str_s", "ui_str_v",
 })
 
 # Lifecycle/callback suffixes excluded from passthrough wrapper flagging.
@@ -597,7 +608,12 @@ def build_module_symbols(files: list[FileInfo]) -> ModuleSyms:
 
 def _check_shared_params(fi: FileInfo) -> list[Finding]:
     """Flag clusters of sibling `static` helpers sharing >= SHARED_PARAM_MIN params."""
-    statics = [fn for fn in fi.funcs if fn.is_static and len(fn.params) >= SHARED_PARAM_MIN]
+    statics = [
+        fn for fn in fi.funcs
+        if fn.is_static
+        and len(fn.params) >= SHARED_PARAM_MIN
+        and not (fn.nonblank_lines <= SHARED_PARAM_WRAPPER_LINES and fn.nesting == 0)
+    ]
     if len(statics) < 2:
         return []
     param_sets = [frozenset((p.type_norm, p.name) for p in fn.params if p.name) for fn in statics]
@@ -609,20 +625,23 @@ def _check_shared_params(fi: FileInfo) -> list[Finding]:
                 groups[shared].add(statics[a].name)
                 groups[shared].add(statics[b].name)
 
-    line_by_name = {fn.name: fn.header_line for fn in statics}
+    fn_by_name = {fn.name: fn for fn in statics}
     findings: list[Finding] = []
     reported: set[str] = set()
     for shared, names in sorted(groups.items(), key=lambda kv: (-len(kv[1]), -len(kv[0]))):
         if names.issubset(reported):
             continue
+        max_total = max(len(fn_by_name[nm].params) for nm in names)
+        if len(shared) < SHARED_PARAM_MIN + 1 and max_total < SHARED_PARAM_CLUSTER_MAX_PARAMS:
+            continue
         reported.update(names)
-        ordered = sorted(names, key=lambda nm: line_by_name[nm])
+        ordered = sorted(names, key=lambda nm: fn_by_name[nm].header_line)
         pnames = ", ".join(sorted(nm for _, nm in shared))
-        sites = tuple((f"{fi.rel}:{line_by_name[nm]}", f"{nm}()") for nm in ordered[:5])
+        sites = tuple((f"{fi.rel}:{fn_by_name[nm].header_line}", f"{nm}()") for nm in ordered[:5])
         findings.append(Finding(
             fi.tree, "shared_params", len(names) * 10 + len(shared),
             f"{len(names)} fns x {len(shared)} params",
-            f"{fi.rel}:{line_by_name[ordered[0]]}",
+            f"{fi.rel}:{fn_by_name[ordered[0]].header_line}",
             f"({pnames})",
             frozenset({fi.rel}),
             sites=sites,
@@ -656,7 +675,10 @@ def run_size_nesting_params(files: list[FileInfo], rules: frozenset[str]) -> lis
                     fi.tree, "func_size", body_lines, f"{body_lines:3d}L  d={fn.nesting}",
                     f"{fi.rel}:{fn.header_line}", f"{fn.name}()", fset,
                 ))
-            if "nesting" in rules and fn.nesting > FUNC_MAX_NESTING:
+            if "nesting" in rules and (
+                fn.nesting > FUNC_MAX_NESTING + 1
+                or (fn.nesting > FUNC_MAX_NESTING and body_lines >= NESTING_D4_MIN_LINES)
+            ):
                 findings.append(Finding(
                     fi.tree, "nesting", fn.nesting * 1000 + body_lines,
                     f"d={fn.nesting}  {body_lines:3d}L",
@@ -758,6 +780,8 @@ def run_static_clusters(files: list[FileInfo]) -> list[Finding]:
                 continue
             seen_sets.append(fn_ids)
             unique_mods = {f.mod for f in fns}
+            if len(unique_mods) == 1 and len(param_sig) <= 1:
+                continue
             score = len(unique_mods) * 100 + len(unique_files) * 10 + len(suf)
             sig = f"{ret}({', '.join(param_sig) or 'void'})"
             ordered = sorted(fns, key=lambda f: (f.rel, f.header_line))
@@ -871,6 +895,8 @@ def run_layering(files: list[FileInfo], syms: ModuleSyms) -> list[Finding]:
         for fn in fi.funcs:
             if not fn.is_static or fn.addr_taken or fn.nonblank_lines < LAYERING_MIN_LINES:
                 continue
+            if fn.call_count <= 1 and fn.nonblank_lines < LAYERING_SINGLE_CALL_MIN_LINES:
+                continue
             fn_tags, fn_idents = _collect_func_refs(fi.toks, fn)
             if (
                 (fn_tags & higher_tags)
@@ -886,10 +912,10 @@ def run_layering(files: list[FileInfo], syms: ModuleSyms) -> list[Finding]:
             if not touched_lower:
                 continue
             findings.append(Finding(
-                fi.tree, "layering", fn.nonblank_lines * 10 + len(lower_hits),
+                fi.tree, "layering", fn.call_count * 100 + fn.nonblank_lines * 10 + len(lower_hits),
                 f"{fn.nonblank_lines:2d}L [{', '.join(touched_lower)}]",
                 f"{fi.rel}:{fn.header_line}",
-                f"{fn.name}()  ({', '.join(lower_hits[:4])})",
+                f"{fn.name}()  calls={fn.call_count} ({', '.join(lower_hits[:4])})",
                 fset,
             ))
     return findings
@@ -1132,7 +1158,7 @@ def _emit_clone_clusters(
         f0 = streams[s0].fn
         l0, l1 = streams[s0].lines[p0], streams[s0].lines[p1 - 1]
         findings.append(Finding(
-            tree, "clones", avg_span * len(members),
+            tree, "clones", round(avg_span * (1.0 + math.log2(len(members)))),
             f"{len(members)}x {avg_span:3d} toks ({l1 - l0 + 1}L, {kind})",
             f"{f0.rel}:{l0}-{l1}",
             "",
