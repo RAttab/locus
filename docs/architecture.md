@@ -15,7 +15,7 @@ executable.
 ├── LICENSE / pcg.LICENSE  # FreeBSD project license & MIT PCG attribution
 ├── locus.supp             # Valgrind suppressions file
 ├── .agents/skills/        # Agent playbooks (stage-loop, debug, code-review, sync-docs, backlog, new-test, afl-fuzz, add-resource, new-view, ui-capture)
-├── scripts/               # Maintenance scripts (afl-seeds.sh, algos.py, clex.py, check-docs.py, check-smells.py, check-style.py, compress-video.py, gen-test-assets.py, oracle-fuzz.py, update-cmds.py, update-glad.sh, update-icons.py, visual-diff.py)
+├── scripts/               # Maintenance scripts (afl-seeds.sh, algos.py, bench.py, bench-perf.py, clex.py, check-docs.py, check-smells.py, check-style.py, compress-video.py, gen-test-assets.py, oracle-fuzz.py, update-cmds.py, update-glad.sh, update-icons.py, visual-diff.py)
 ├── docs/                  # Project, architecture, build, style, visual, copy, todo, ideas docs
 ├── algos/                 # Offline HTML math/algorithm learning guides (`algos.css`, `highlight.js`, `*.html`)
 ├── res/                   # Fonts, UI icon atlas, and GLSL shaders (`blur.frag`, `brush_mask.{vert,frag}`, etc.; embedded via C23 #embed)
@@ -46,6 +46,7 @@ executable.
 │   ├── engine/            # GLFW window, headless EGL, events, GL 4.5 renderer, fonts (`fonts.c`, `fonts_sys.c`), icons, workers
 │   ├── utils.h / .c       # Foundational utilities umbrella header & unity TU
 │   └── utils/             # Containers, mmap I/O, S-expr config, JSON (`json*.c`, `json_write.c`), base64 (`b64.c`), image, RNG, str (`str.c`, `strbuf.c`, `str_conv.c`, `str_f64.c`)
+├── bench/                 # Isolated CPU micro-benchmarks & headless EGL GPU/editor macro suites (`bench.{h,c}`, `scenes.{h,c}`, `cpu_*.c`, `gpu_editor.c`)
 └── test/                  # Unity test harness, per-module suites (*_test.c), fuzz/AFL driver
     ├── corpus/            # Checked-in AFL++ seed corpora per fuzz case
     └── testing.md         # Testing and fuzzing guidelines

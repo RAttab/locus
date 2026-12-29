@@ -4,6 +4,7 @@
 *.save
 build
 debug
+/.bench/
 res/icons/upstream
 __pycache__/
 /core

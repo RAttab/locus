@@ -18,6 +18,7 @@ section via C23 `#embed`.
 | `glslang` | Validating GLSL `#version 450 core` shaders in `res/shaders/`. |
 | `valgrind` | Memory-error and leak checking for `valgrind*` targets (optional for plain builds). |
 | `afl-gcc-fast`, `afl-fuzz` | Optional AFL++ compiler wrapper and fuzzer for coverage-guided `afl-*` targets. |
+| `perf`, `inferno` | Optional Linux `perf` + `inferno` (`inferno-collapse-perf`, `inferno-flamegraph`, `inferno-diff-folded`) for `bench-stat`, `bench-flame*`, and `bench-annotate`. |
 | `python3`, `rsvg-convert`, `magick` | Regeneration tools for `make icons` / `make icons-fetch` and visual review (`make visual`, `make visual-assets`), plus `python3` for `make cmds` (not required for offline `make locus` builds). |
 
 ### Linked Libraries & Runtime Requirements
@@ -112,7 +113,7 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 
 | Command | Effect |
 | :--- | :--- |
-| `make all` | Validate shaders, build `build/locus`, and run `$(TEST)`. |
+| `make all` | Validate shaders, build `build/locus`, build `bench/*`, and run `$(TEST)`. |
 | `make locus` | Build the standalone `build/locus` executable (compiles code, validates shaders, embeds resources). |
 | `make run` | Build and run `build/locus`. |
 | `make shaders` | Validate all `res/shaders/*` with `glslang --glsl-version 450`. |
@@ -144,7 +145,15 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make afl-build` | Build AFL++ instrumented test binaries in `build/afl/test/`. |
 | `make afl-setup` | Run `sudo sysctl -w kernel.core_pattern=core` once per reboot for `afl-fuzz`. |
 | `make afl-<name> CASE=<case>` | Launch `afl-fuzz` persistent mode on `<case>` in `build/afl/test/<name>` (seeds from `test/corpus/<CASE>/` if present, `LIBGL_ALWAYS_SOFTWARE=1` via `AFL_ENV`, and `-t $(AFL_TIMEOUT)`). |
-| `make analyze` | Run `gcc -fanalyzer -fsyntax-only` over all top-level `src/`, `test/test.c`, and `test/*_test.c` TUs. |
+| `make analyze` | Run `gcc -fanalyzer -fsyntax-only` over all top-level `src/`, `test/test.c`, `test/*_test.c`, and `bench/*.c` TUs. |
+| `make bench-build` | Compile top-level `bench/` suites (`$(BENCH)`) into `build/bench/`. |
+| `make bench` / `make bench-quick` | Run CPU & headless EGL GPU benchmarks via [`scripts/bench.py`](../scripts/bench.py) (full stats + bootstrap CIs, or fast ~10s quick pass), appending to `.bench/history.jsonl`. |
+| `make bench-map MAP=<path>` | Benchmark interactive GPU/editor scenarios against a `.locus` file or `F12` debug dump (`debug/*.txt`). |
+| `make bench-compare` | Compare saved `.bench/` JSON baselines or run interleaved A/B benchmarks with Mann-Whitney U significance testing (`BENCH_ARGS`). |
+| `make bench-stat CASE=<case>` | Run FIFO-gated Linux `perf stat` un-multiplexed `:u` HW counter groups (`IPC`, branch/L1D/LLC/dTLB miss rates) via [`scripts/bench-perf.py`](../scripts/bench-perf.py). |
+| `make bench-flame CASE=<case>` | Capture FIFO-gated `perf record` + `inferno` SVG flamegraph under `.bench/flames/` (`bench-flame-live` profiles windowed `build/locus`; `bench-flame-diff` builds A/B differential SVGs). |
+| `make bench-annotate` | Dump source-interleaved `perf annotate --stdio` cycle breakdown over a recorded `perf.data`. |
+| `make bench-trend` | Print commit-keyed longitudinal deltas from `.bench/history.jsonl`. |
 | `make check` | Aggregate pre-review gate running `cmds-check`, `style-check`, `all`, `san`, `valgrind`, and `analyze`. |
 | `make clean` | Delete `$(PREFIX)/` and recreate build directories. |
 

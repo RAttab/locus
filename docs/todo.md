@@ -84,28 +84,24 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Bench — Benchmarking Suite, `perf` Flamegraphs & Live Performance HUD
-
-- **`[neon]` Top-level `bench/` CPU & GPU suite, `perf` flamegraphs & initial baseline
-  (`bench`, `scripts`, `Makefile`)**:
-  - Implement top-level `bench/` (`bench.{h,c}`, `scenes.{h,c}`, `cpu_geom.c`,
-    `cpu_map_io.c`, `cpu_assets_ui.c`, `gpu_editor.c`), `scripts/bench.py`
-    (quick/full/map/compare/trend, `.bench/` git-ignored trend log),
-    `scripts/bench-perf.py` (FIFO-gated `perf stat` HW counters, `perf record`
-    + `inferno` SVG/differential flamegraphs, and `perf annotate`), and
-    `Makefile` targets (`bench`, `bench-quick`, `bench-compare`, `bench-map`,
-    `bench-stat`, `bench-flame`, `bench-flame-live`, `bench-annotate`,
-    `bench-trend`, `bench-build`, plus `$(PREFIX)/bench` in `all` and
-    `bench/*.c` in `ANALYZE_SRCS`).
-  - Record reproducible initial CPU + GPU baselines across all synthetic suites
-    and `Cows.locus` to validate the tooling and anchor Stage 2 (`Perf`).
-
----
-
 ## Perf — Architectural CPU, GPU/Shader & Adaptive Quality Optimizations
 
 - **`[design]` Architectural optimization & auto-adaptive quality plan (`engine`,
   `geom`, `map`, `io`, `assets`, `ui`, `editor`, `panels`, `res/shaders`)**:
+  - **Stage 1 (`Bench`) baseline anchors** (Ryzen 9 7900X + RX 7800 XT
+    `/dev/dri/renderD128`, `.bench/`):
+    - `Cows` (`debug_2026-12-29_12-03-43.txt`, `1280×800` headless): `pan_lit`
+      `5.92 ms` (`gpu=5.85 ms`, `light_accum=5.27 ms`, `dirty=0x1f`), `zoom_lit`
+      `6.12 ms` (`dirty=0x1f`), `light_drag` `5.78 ms` (`light_accum=5.34 ms`,
+      `dirty=0x30` confirming static-light rebake), `object_move` `6.27 ms`,
+      `static_hover_lit` `0.40 ms` (`72` draws, `dirty=0x00`),
+      `cold_light_and_export` `17.95 ms`.
+    - Synthetic (`medium_cows` / `large_dungeon`): `pan_lit` `12.27` / `13.42 ms`,
+      `light_drag` `12.00` / `13.13 ms` (`dirty=0x30`), `static_hover_lit`
+      `0.38` / `1.18 ms` (`769` draws), `assets_drawer_scroll_search`
+      `24.80 ms`; CPU outliers `io_locus_save_load_mem` `313.57 ms`,
+      `assets_query_fuzzy_50k` `110.31 ms`, `map_brush_dab_smooth` `17.68 ms`,
+      `bvh_build_10k` `11.59 ms`, `vis_poly_512_walls` `11.13 ms`.
   - **Hard invariants & targets**:
     - *No-Surprises WYSIWYG visual fidelity*: editor-only optimizations may
       reduce resolution or sampling fidelity (while print/export always renders

@@ -137,6 +137,11 @@ make icons                  # Rasterize & pack res/icons/atlas.webp + src/engine
 make cmds                   # Regenerate src/chrome/cmd_db.{h,c} from src/chrome/cmds.toml
 make visual                 # Run delta-checked headless visual review + HTML gallery
 make visual-assets          # Generate synthetic SVG test asset packs in build/visual/assets/
+make bench                  # Run CPU + headless EGL GPU benchmark suite & record .bench/ trend
+make bench-quick            # Fast iteration benchmark run (~10s)
+make bench-map MAP=<path>   # Benchmark real .locus map or F12 debug dump on discrete GPU
+make bench-stat CASE=<case> # FIFO-gated perf stat HW counters (IPC, L1D/LLC/branch miss %)
+make bench-flame CASE=<case># FIFO-gated perf record + inferno SVG flamegraph under .bench/flames/
 make clean                  # Wipe and recreate build/
 ./scripts/check-docs.py     # Verify relative Markdown links & algos/*.html SVG/anchor invariants
 ./scripts/algos.py preview algos/<page>.html  # Extract & render inline SVGs to PNGs via rsvg-convert

@@ -15,7 +15,8 @@ textures, and worker threads & priority pools.
 | [`engine/engine.h`](engine/engine.h) / [`.c`](engine/engine.c) | Shared `engine` singleton state, `struct engine_host` (including optional `close_req` window-close interception) / `engine_set_host()` host callback bridge, `gl_error()` debug hook, DPI-aware `engine_area()`/`viewport`/`scale`, shared subsystem init/close, `engine_step()`, `engine_wake_pending()`, `~/.locus` setup, and `engine_test_*` mock hooks. |
 | [`engine/window_cfg.c`](engine/window_cfg.c) | Window geometry & monitor state persistence (`engine_config_path()`, `engine_window_cfg_*`, `engine_window_resolve_placement()`, `engine_window_capture_cfg()`) storing `(window ...)` in `~/.locus/locus.cfg` via `config_splice_form()`. |
 | [`engine/window.c`](engine/window.c) | Windowed GLFW OpenGL 4.5 initialization/teardown, `~/.locus/locus.cfg` window geometry restore/save, resize/pos/maximize/DPI/focus callbacks, native cursors, OS clipboard, and event-blocking `engine_loop()` / wake / quit. |
-| [`engine/headless.c`](engine/headless.c) | Headless EGL OpenGL 4.5 initialization/teardown (`EGL_PLATFORM_SURFACELESS_MESA` -> `EGL_PLATFORM_DEVICE_EXT`), `engine_init_headless()`, `engine_is_headless()`, and `engine_capture()`. |
+| [`engine/headless.c`](engine/headless.c) | Headless EGL OpenGL 4.5 initialization/teardown (`eglQueryDevicesEXT` + `EGL_EXT_device_type` multi-GPU selection -> `EGL_PLATFORM_SURFACELESS_MESA` fallback, honoring `LIBGL_ALWAYS_SOFTWARE`), `engine_init_headless()`, `engine_is_headless()`, and `engine_capture()`. |
+| [`engine/perf.h`](engine/perf.h) / [`.c`](engine/perf.c) | Two-tier CPU/GPU telemetry (always-on Tier-1 frame work/swap/async `GL_TIMESTAMP` ring + 120-frame history; source-masked Tier-2 10-stage active stack with telescoping `GL_TIMESTAMP` boundaries + draw/light/cache counters), exact 7-category VRAM accounting (`htable`-tracked textures, targets, lighting RTs, atlases, fonts/icons, streaming buffers) + extension-guarded `NVX_gpu_memory_info` / `ATI_meminfo` driver queries, and `engine_gl_info()`. |
 | [`engine/events.h`](engine/events.h) / [`.c`](engine/events.c) | Per-frame 256-event consumptive input queue (`ev_key`, `ev_text`, `ev_button`, fractional `ev_scroll` with `mods`), live `ev_mods()`, pre-consumption activity latch (`ev_had_activity()`), mouse delta/DPI projection, and `ev_inject_*` synthetic event API (`ev_inject_clear()`, `ev_inject_reset()`, `ev_inject_mods()`). |
 | [`engine/shaders.c`](engine/shaders.c) | Embeds (`#embed`), compiles, and links GLSL 450 shader programs (`quad_prim`, `quad_tex`, `quad_font`, `mesh`, `brush_mask`, `light_height`, `light_mip`, `light_ao`, `light_accum`, `light_denoise`, `light_composite`, `blur`) in `shaders_init()`. |
 | [`engine/textures.c`](engine/textures.c) | Allocates premultiplied mipmapped `GL_TEXTURE_2D`s (`GL_SRGB8_ALPHA8` or `GL_RGBA8`) from `struct image` via OpenGL 4.5 DSA in `render_tex_alloc()` / `render_tex_free()`, plus single-channel `GL_R8` masks via `render_tex_r8_alloc()` / `render_tex_r8_update()`. |
@@ -308,7 +309,7 @@ textures, and worker threads & priority pools.
   white-box testing of static renderer/event/loop state across
   [`test/engine/`](../test/engine/) (`atlas`, `types`, `events`, `headless`,
   `icons`, `light`, `light_oracle` + `light_oracle_deep` sharing
-  [`test/engine/light_oracle.c`](../test/engine/light_oracle.c), `render`,
+  [`test/engine/light_oracle.c`](../test/engine/light_oracle.c), `perf`, `render`,
   `textures`, `fonts`, `fonts_sys`, `threads`, `window_cfg`), executed via
   `make test-engine`, `make san-engine`, `make valgrind-engine`, and opt-in
   `make oracle-deep` / `make oracle-deep-fuzz`.
