@@ -156,7 +156,7 @@ struct bbox map_group_bounds(const struct map *m, map_id group_id)
 // group CRUD (add, restore, ungroup)
 // -----------------------------------------------------------------------------
 
-static uint32_t map_group_ancestor_depth(const struct map *m, map_id group_id)
+uint32_t map_group_ancestor_depth(const struct map *m, map_id group_id)
 {
     uint32_t d = 0;
     map_id cur = group_id;

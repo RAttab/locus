@@ -64,23 +64,6 @@ static void io_locus_tok_err(void *ctx, const struct tokenizer *tok, const char 
             tok->name ? tok->name : "<locus>", tok->row + 1, tok->col + 1, msg);
 }
 
-static bool io_locus_r_shadow_h(struct reader *in, double *out_h)
-{
-    if (reader_peek(in) == token_symbol) {
-        struct str sym = {0};
-        if (!reader_sym(in, &sym) || !reader_close(in)) return false;
-        if (!str_eq_ci(sym, str_lit("inf"))) return false;
-        *out_h = INFINITY;
-        return true;
-    }
-
-    double val = 0.0;
-    if (!reader_f64(in, &val) || !reader_close(in)) return false;
-    if (isnan(val) || val < 0.0) return false;
-    *out_h = (val == 0.0) ? 0.0 : val;
-    return true;
-}
-
 static bool io_locus_r_snap(
         const struct io_sexpr_r_ctx *ctx, struct reader *in, struct map_grid *g)
 {
@@ -252,7 +235,7 @@ static bool io_locus_r_layer(
             if (!io_r_str(in, map_name_max, &out->name)) return false;
         }
         else if (str_eq(key, str_lit("shadow-h"))) {
-            if (!io_locus_r_shadow_h(in, &out->shadow_h)) return false;
+            if (!map_cfg_read_shadow_h(in, &out->shadow_h)) return false;
         }
         else if (str_eq(key, str_lit("slot"))) {
             uint64_t slot = 0;

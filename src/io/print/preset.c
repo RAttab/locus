@@ -699,30 +699,25 @@ bool io_export_preset_cfg_load(
     return ok;
 }
 
+static bool io_export_cfg_item_valid(const void *p)
+{
+    return io_export_preset_def_valid(p);
+}
+
 static bool io_export_cfg_validate(const struct io_export_preset_cfg *cfg)
 {
     static_assert(offsetof(struct io_export_preset_def, name) == 0);
     if (!cfg) return false;
-    if (!map_cfg_validate_names(&(struct map_cfg_name_spec) {
-            .kind = "export presets",
-            .default_name = &cfg->default_name,
-            .items = cfg->user.v,
-            .count = cfg->user.len,
-            .stride = sizeof(*cfg->user.v),
-            .max_count = io_max_user_export_presets,
-            .is_builtin = io_export_preset_is_builtin_name,
-        }))
-    {
-        return false;
-    }
-
-    for (size_t i = 0; i < cfg->user.len; ++i) {
-        if (!io_export_preset_def_valid(&cfg->user.v[i])) {
-            errf("invalid user export preset at index %zu", i);
-            return false;
-        }
-    }
-    return true;
+    return map_cfg_validate_names(&(struct map_cfg_name_spec) {
+        .kind = "export presets",
+        .default_name = &cfg->default_name,
+        .items = cfg->user.v,
+        .count = cfg->user.len,
+        .stride = sizeof(*cfg->user.v),
+        .max_count = io_max_user_export_presets,
+        .is_builtin = io_export_preset_is_builtin_name,
+        .item = { .valid = io_export_cfg_item_valid, .label = "export preset" },
+    });
 }
 
 static void io_print_opts_write_fields(

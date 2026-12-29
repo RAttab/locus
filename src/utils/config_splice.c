@@ -202,9 +202,29 @@ bool config_splice_form_mem(
     return true;
 }
 
-bool config_splice_form(struct str path, struct str form_name, struct str replacement)
+bool config_splice_forms_mem(
+        struct str name, struct str src,
+        const struct config_splice_op *ops, size_t len, struct strbuf *out)
 {
-    assert(form_name.len);
+    assert(out && (ops || !len));
+    locus_cleanup(strbuf_free) struct strbuf cur = strbuf_from(src);
+    locus_cleanup(strbuf_free) struct strbuf next = {0};
+    for (size_t i = 0; i < len; ++i) {
+        if (!config_splice_form_mem(
+                name, strbuf_str(&cur), ops[i].form_name, ops[i].replacement, &next))
+            return false;
+        struct strbuf tmp = cur;
+        cur = next;
+        next = tmp;
+    }
+    strbuf_set(out, strbuf_str(&cur));
+    return true;
+}
+
+bool config_splice_forms(
+        struct str path, const struct config_splice_op *ops, size_t len)
+{
+    assert(ops || !len);
     if (!path_is_valid(path)) {
         err("invalid config path");
         return false;
@@ -215,7 +235,7 @@ bool config_splice_form(struct str path, struct str form_name, struct str replac
 
     locus_cleanup(strbuf_free) struct strbuf final_buf = {0};
     if (!exists) {
-        if (!config_splice_form_mem(path, str_nil(), form_name, replacement, &final_buf))
+        if (!config_splice_forms_mem(path, str_nil(), ops, len, &final_buf))
             return false;
         if (!final_buf.len) return true;
 
@@ -233,7 +253,7 @@ bool config_splice_form(struct str path, struct str form_name, struct str replac
         }
 
         struct str cur = mfile_str(mf);
-        bool ok = config_splice_form_mem(path, cur, form_name, replacement, &final_buf);
+        bool ok = config_splice_forms_mem(path, cur, ops, len, &final_buf);
         bool unchanged = ok && str_eq(cur, strbuf_str(&final_buf));
         mfile_close(&mf);
         if (!ok) return false;
@@ -245,4 +265,11 @@ bool config_splice_form(struct str path, struct str form_name, struct str replac
         return false;
     }
     return true;
+}
+
+bool config_splice_form(struct str path, struct str form_name, struct str replacement)
+{
+    assert(form_name.len);
+    struct config_splice_op op = { .form_name = form_name, .replacement = replacement };
+    return config_splice_forms(path, &op, 1);
 }

@@ -539,26 +539,25 @@ bool map_palette_cfg_load(struct map_palette_cfg *out, struct str path)
     return ok;
 }
 
+static bool map_palette_cfg_item_valid(const void *p)
+{
+    return map_palette_valid(p, true);
+}
+
 static bool map_palette_cfg_validate(const struct map_palette_cfg *cfg)
 {
     static_assert(offsetof(struct map_palette, name) == 0);
     if (!cfg) return false;
-    if (!map_cfg_validate_names(&(struct map_cfg_name_spec) {
-            .kind = "color palettes",
-            .default_name = &cfg->default_name,
-            .items = cfg->user.v,
-            .count = cfg->user.len,
-            .stride = sizeof(*cfg->user.v),
-            .max_count = map_max_user_palettes,
-            .is_builtin = map_palette_is_builtin_name,
-        }))
-    {
-        return false;
-    }
-    for (size_t i = 0; i < cfg->user.len; ++i) {
-        if (!map_palette_valid(&cfg->user.v[i], true)) return false;
-    }
-    return true;
+    return map_cfg_validate_names(&(struct map_cfg_name_spec) {
+        .kind = "color palettes",
+        .default_name = &cfg->default_name,
+        .items = cfg->user.v,
+        .count = cfg->user.len,
+        .stride = sizeof(*cfg->user.v),
+        .max_count = map_max_user_palettes,
+        .is_builtin = map_palette_is_builtin_name,
+        .item = { .valid = map_palette_cfg_item_valid },
+    });
 }
 
 bool map_palette_cfg_save_mem(const struct map_palette_cfg *cfg, struct strbuf *out)

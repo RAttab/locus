@@ -274,7 +274,7 @@ bool session_ungroup_selection(void)
             continue;
         arr_push(&targets, ((struct session_ungroup_item) {
             .id = id,
-            .depth = session_del_group_depth(sess.map, id),
+            .depth = map_group_ancestor_depth(sess.map, id),
         }));
     }
     if (!targets.len) return false;

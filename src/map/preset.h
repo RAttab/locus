@@ -372,6 +372,7 @@ static inline uint32_t map_prefs_snap_autosave_sec(uint64_t sec)
 }
 
 typedef bool (*map_cfg_name_fn)(struct str name);
+typedef bool (*map_cfg_item_fn)(const void *item);
 
 struct map_cfg_name_spec
 {
@@ -380,6 +381,7 @@ struct map_cfg_name_spec
     const void *items;
     size_t count, stride, max_count;
     map_cfg_name_fn is_builtin;
+    struct { map_cfg_item_fn valid; const char *label; } item;
 };
 
 [[nodiscard]] bool map_cfg_read_name(

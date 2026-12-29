@@ -95,7 +95,7 @@ bool map_config_path(struct strbuf *out)
     return config_locus_path(out);
 }
 
-static bool map_cfg_read_shadow_h(struct reader *in, double *out_h)
+bool map_cfg_read_shadow_h(struct reader *in, double *out_h)
 {
     if (reader_peek(in) == token_symbol) {
         struct str sym = {0};

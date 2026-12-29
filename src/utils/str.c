@@ -553,3 +553,33 @@ struct str str_utf8_trunc(struct str s, size_t max_bytes)
     }
     return make_str(s.str, max_bytes);
 }
+
+void str_append_slug(
+        struct str in, size_t max_len, bool keep_sep, struct str fallback,
+        struct strbuf *out)
+{
+    assert(out);
+    size_t start_len = out->len;
+    bool prev_sep = false;
+
+    for (size_t i = 0; i < in.len; ++i) {
+        if (max_len && out->len - start_len >= max_len) break;
+        char c = str_lower_case(in.str[i]);
+        if (str_is_alnum(c) || (keep_sep && (c == '-' || c == '_'))) {
+            strbuf_push(out, c);
+            prev_sep = false;
+        }
+        else if (out->len > start_len && !prev_sep) {
+            strbuf_push(out, '_');
+            prev_sep = true;
+        }
+    }
+
+    while (out->len > start_len) {
+        char tail = out->str[out->len - 1U];
+        if (tail != '_' && (!keep_sep || tail != '-')) break;
+        strbuf_trunc(out, out->len - 1U);
+    }
+    if (out->len == start_len && fallback.len)
+        strbuf_append(out, fallback);
+}

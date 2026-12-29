@@ -255,33 +255,6 @@ struct session_cfg_forms
     struct str palettes;
 };
 
-static bool session_splice_cfg_forms(
-        struct str path, struct str base, struct session_cfg_forms forms,
-        struct strbuf *out)
-{
-    const struct { struct str key; struct str val; } steps[] = {
-        { str_lit("map-presets"),    forms.presets },
-        { str_lit("default-layers"), forms.layers },
-        { str_lit("prefs"),          forms.prefs },
-        { str_lit("light-presets"),  forms.light_presets },
-        { str_lit("export-presets"), forms.export_presets },
-        { str_lit("color-palettes"), forms.palettes },
-    };
-
-    locus_cleanup(strbuf_free) struct strbuf cur = strbuf_from(base);
-    locus_cleanup(strbuf_free) struct strbuf next = {0};
-    for (size_t i = 0; i < array_len(steps); ++i) {
-        if (!config_splice_form_mem(
-                path, strbuf_str(&cur), steps[i].key, steps[i].val, &next))
-            return false;
-        struct strbuf tmp = cur;
-        cur = next;
-        next = tmp;
-    }
-    strbuf_set(out, strbuf_str(&cur));
-    return true;
-}
-
 static bool session_save_cfg_forms(struct session_cfg_forms forms)
 {
     locus_cleanup(strbuf_free) struct strbuf cfg_path = {0};
@@ -290,46 +263,16 @@ static bool session_save_cfg_forms(struct session_cfg_forms forms)
     struct str path = strbuf_str(&cfg_path);
     locus_cleanup(strbuf_free) struct strbuf resolved = {0};
     if (!config_resolve_path(&path, &resolved)) return false;
-    if (!path_is_valid(path)) {
-        err("invalid config path");
-        return false;
-    }
 
-    bool exists = false;
-    if (!file_stat_regular(path, &exists)) return false;
-
-    locus_cleanup(strbuf_free) struct strbuf final_buf = {0};
-    if (!exists) {
-        if (!session_splice_cfg_forms(path, str_nil(), forms, &final_buf))
-            return false;
-        if (!final_buf.len) return true;
-
-        struct str parent = path_parent(path);
-        if (!dir_create_all(parent)) {
-            errf_errno("unable to create config directory '%.*s'", str_fmt(parent));
-            return false;
-        }
-    }
-    else {
-        struct mfile mf = {0};
-        if (!mfile_open_opt(path, true, &mf)) {
-            errf_errno("unable to open config '%.*s'", str_fmt(path));
-            return false;
-        }
-
-        struct str cur = mfile_str(mf);
-        bool ok = session_splice_cfg_forms(path, cur, forms, &final_buf);
-        bool unchanged = ok && str_eq(cur, strbuf_str(&final_buf));
-        mfile_close(&mf);
-        if (!ok) return false;
-        if (unchanged) return true;
-    }
-
-    if (!file_write_atomic(path, final_buf.str, final_buf.len, true)) {
-        errf_errno("unable to write config '%.*s'", str_fmt(path));
-        return false;
-    }
-    return true;
+    const struct config_splice_op ops[] = {
+        { str_lit("map-presets"),    forms.presets },
+        { str_lit("default-layers"), forms.layers },
+        { str_lit("prefs"),          forms.prefs },
+        { str_lit("light-presets"),  forms.light_presets },
+        { str_lit("export-presets"), forms.export_presets },
+        { str_lit("color-palettes"), forms.palettes },
+    };
+    return config_splice_forms(path, ops, array_len(ops));
 }
 
 static bool session_save_cfg_with(struct session_prefs_update u)

@@ -735,30 +735,25 @@ bool map_light_preset_cfg_load(
     return ok;
 }
 
+static bool map_light_preset_cfg_item_valid(const void *p)
+{
+    return map_light_preset_def_valid(p);
+}
+
 static bool map_light_preset_cfg_validate(const struct map_light_preset_cfg *cfg)
 {
     static_assert(offsetof(struct map_light_preset_def, name) == 0);
     if (!cfg) return false;
-    if (!map_cfg_validate_names(&(struct map_cfg_name_spec) {
-            .kind = "lighting presets",
-            .default_name = &cfg->default_name,
-            .items = cfg->user.v,
-            .count = cfg->user.len,
-            .stride = sizeof(*cfg->user.v),
-            .max_count = map_max_user_light_presets,
-            .is_builtin = map_light_preset_is_builtin_name,
-        }))
-    {
-        return false;
-    }
-
-    for (size_t i = 0; i < cfg->user.len; ++i) {
-        if (!map_light_preset_def_valid(&cfg->user.v[i])) {
-            errf("invalid user lighting preset at index %zu", i);
-            return false;
-        }
-    }
-    return true;
+    return map_cfg_validate_names(&(struct map_cfg_name_spec) {
+        .kind = "lighting presets",
+        .default_name = &cfg->default_name,
+        .items = cfg->user.v,
+        .count = cfg->user.len,
+        .stride = sizeof(*cfg->user.v),
+        .max_count = map_max_user_light_presets,
+        .is_builtin = map_light_preset_is_builtin_name,
+        .item = { .valid = map_light_preset_cfg_item_valid, .label = "lighting preset" },
+    });
 }
 
 static void map_light_write_color(

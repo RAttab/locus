@@ -83,12 +83,6 @@ static void editor_draw_flat_limits(
     });
 }
 
-static void editor_draw_flat_casing(
-        render_layer layer, const struct map_curve_flat *geom, float width)
-{
-    editor_draw_flat_outline(layer, geom, editor_st.curve.line.casing.color, width);
-}
-
 static void editor_draw_flat_centerline_ex(
         render_layer layer, render_layer limit_layer,
         const struct editor_flat_diag *d, struct rgba col, float width)
@@ -205,7 +199,7 @@ static void editor_curve_render_centerline(
     }
 
     const typeof(editor_st.curve.line) *ls = &editor_st.curve.line;
-    editor_draw_flat_casing(base, &ce->flat, ls->casing.width);
+    editor_draw_flat_outline(base, &ce->flat, ls->casing.color, ls->casing.width);
     editor_draw_flat_centerline_ex(
             base, base + 1, &(struct editor_flat_diag) {
                 .geom = &ce->flat, .diag = diag,

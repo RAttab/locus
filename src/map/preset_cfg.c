@@ -334,7 +334,21 @@ bool map_cfg_validate_names(const struct map_cfg_name_spec *s)
             }
         }
     }
+
+    if (s->item.valid) {
+        for (size_t i = 0; i < s->count; ++i) {
+            if (!s->item.valid(base + i * s->stride)) {
+                if (s->item.label) errf("invalid user %s at index %zu", s->item.label, i);
+                return false;
+            }
+        }
+    }
     return true;
+}
+
+static bool map_preset_cfg_item_valid(const void *p)
+{
+    return map_preset_def_valid(p, nullptr);
 }
 
 static bool map_preset_cfg_validate(const struct map_preset_cfg *cfg)
@@ -345,26 +359,16 @@ static bool map_preset_cfg_validate(const struct map_preset_cfg *cfg)
         errf("invalid unit system: %u", cfg->units);
         return false;
     }
-    if (!map_cfg_validate_names(&(struct map_cfg_name_spec) {
-            .kind = "presets",
-            .default_name = &cfg->default_name,
-            .items = cfg->user.v,
-            .count = cfg->user.len,
-            .stride = sizeof(*cfg->user.v),
-            .max_count = map_max_user_presets,
-            .is_builtin = map_preset_is_builtin_name,
-        }))
-    {
-        return false;
-    }
-
-    for (size_t i = 0; i < cfg->user.len; ++i) {
-        if (!map_preset_def_valid(&cfg->user.v[i], nullptr)) {
-            errf("invalid user preset at index %zu", i);
-            return false;
-        }
-    }
-    return true;
+    return map_cfg_validate_names(&(struct map_cfg_name_spec) {
+        .kind = "presets",
+        .default_name = &cfg->default_name,
+        .items = cfg->user.v,
+        .count = cfg->user.len,
+        .stride = sizeof(*cfg->user.v),
+        .max_count = map_max_user_presets,
+        .is_builtin = map_preset_is_builtin_name,
+        .item = { .valid = map_preset_cfg_item_valid, .label = "preset" },
+    });
 }
 
 bool map_preset_cfg_save_mem(

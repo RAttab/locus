@@ -746,17 +746,6 @@ struct session_hist_del_ents
     session_layer_order_arr prev_orders;
 };
 
-static uint32_t session_del_group_depth(const struct map *m, map_id group_id)
-{
-    uint32_t d = 0;
-    const struct map_group *g = map_group_get_c(m, group_id);
-    while (g && g->group_id != map_id_nil && d < map_group_max_depth) {
-        d++;
-        g = map_group_get_c(m, g->group_id);
-    }
-    return d;
-}
-
 static int session_del_cmp_group_depth(const void *pa, const void *pb)
 {
     const struct session_del_group_entry *a = pa;
@@ -1012,7 +1001,7 @@ static bool session_del_collect_one(
         if (depth >= map_group_max_depth) return false;
         const struct map_group *g = map_group_get_c(sess.map, id);
         arr_push(&c->groups, ((struct session_del_group_entry) {
-            .depth = session_del_group_depth(sess.map, id),
+            .depth = map_group_ancestor_depth(sess.map, id),
             .group = map_group_clone(g),
         }));
         for (size_t k = 0; k < g->members.len; ++k) {

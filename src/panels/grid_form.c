@@ -65,18 +65,27 @@ static void panels_grid_form_set_cell_in(struct panels_grid_form *f, double cell
     ui_input_setf(&f->ui.cell.in, "%.9g", map_in_to_paper_unit(cell_in, f->paper.unit));
 }
 
+static void panels_sync_cell_chips(
+        struct ui_button *in_1, struct ui_button *in_half,
+        bool ok, double val, bool metric)
+{
+    if (metric) {
+        ui_button_set_checked(in_1,    ok && fabs(val - 25.0) < 1e-4);
+        ui_button_set_checked(in_half, ok && fabs(val - 12.5) < 1e-4);
+    }
+    else {
+        ui_button_set_checked(in_1,    ok && fabs(val - 1.0) < 1e-6);
+        ui_button_set_checked(in_half, ok && fabs(val - 0.5) < 1e-6);
+    }
+}
+
 static void panels_grid_form_sync_chips(struct panels_grid_form *f)
 {
     double val = 0.0;
     bool ok_in = ui_input_get_f64(&f->ui.cell.in, &val) && f64_is_pos(val);
-    if (f->paper.unit == map_paper_mm) {
-        ui_button_set_checked(&f->ui.cell.in_1,    ok_in && fabs(val - 25.0) < 1e-4);
-        ui_button_set_checked(&f->ui.cell.in_half, ok_in && fabs(val - 12.5) < 1e-4);
-    }
-    else {
-        ui_button_set_checked(&f->ui.cell.in_1,    ok_in && fabs(val - 1.0) < 1e-6);
-        ui_button_set_checked(&f->ui.cell.in_half, ok_in && fabs(val - 0.5) < 1e-6);
-    }
+    panels_sync_cell_chips(
+            &f->ui.cell.in_1, &f->ui.cell.in_half,
+            ok_in, val, f->paper.unit == map_paper_mm);
 
     uint32_t ppi = 0;
     bool ok_ppi = ui_input_get_u32(&f->ui.ppi.input, &ppi);

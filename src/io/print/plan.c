@@ -515,26 +515,6 @@ struct io_print_rec io_print_recommend(
     return rec;
 }
 
-static void io_print_append_slug(struct str level_name, struct strbuf *out)
-{
-    size_t start_len = out->len;
-    bool prev_us = false;
-    for (size_t i = 0; i < level_name.len; ++i) {
-        char c = level_name.str[i];
-        if (str_is_alnum(c)) {
-            strbuf_push(out, str_lower_case(c));
-            prev_us = false;
-        }
-        else if (!prev_us && out->len > start_len) {
-            strbuf_push(out, '_');
-            prev_us = true;
-        }
-    }
-    while (out->len > start_len && out->str[out->len - 1U] == '_')
-        strbuf_trunc(out, out->len - 1U);
-    if (out->len == start_len) strbuf_append_cstr(out, "level");
-}
-
 bool io_print_sheet_path(
         struct str base_path, struct str level_name, bool multi_level,
         const struct io_print_sheet *opt_sheet, bool multi_sheet,
@@ -553,7 +533,7 @@ bool io_print_sheet_path(
 
     if (multi_level) {
         strbuf_push(out, '_');
-        io_print_append_slug(level_name, out);
+        str_append_slug(level_name, 0, false, str_lit("level"), out);
     }
     if (multi_sheet && opt_sheet)
         strbuf_fmt(out, "_r%uc%u", opt_sheet->row, opt_sheet->col);

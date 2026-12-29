@@ -297,7 +297,9 @@ void map_wall_portals_collect(
 [[nodiscard]] map_id map_entity_group_id(const struct map *, map_id id);
 [[nodiscard]] map_id map_entity_top_group(const struct map *, map_id id);
 [[nodiscard]] bool map_entity_in_group(const struct map *, map_id id, map_id group_id);
+[[nodiscard]] uint32_t map_group_ancestor_depth(const struct map *, map_id group_id);
 void map_group_collect_leaves(const struct map *, map_id group_id, map_id_arr *out);
+[[nodiscard]] bool map_cfg_read_shadow_h(struct reader *in, double *out_h);
 [[nodiscard]] struct bbox map_group_bounds(const struct map *, map_id group_id);
 [[nodiscard]] map_id map_add_group(
         struct map *, map_id level_id, struct str name,

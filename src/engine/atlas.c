@@ -105,7 +105,7 @@ render_atlas_slot render_atlas_slot_alloc(struct render_atlas *a)
 {
     assert(a);
 
-    // 1. Prefer already-live pages to pack tightly and keep VRAM minimal.
+    // Prefer already-live pages to pack tightly and keep VRAM minimal.
     for (size_t pi = 0; pi < a->pages.len; ++pi) {
         struct render_atlas_page *pg = &a->pages.v[pi];
         if (!pg->tex || !pg->free_count) continue;
@@ -114,7 +114,7 @@ render_atlas_slot render_atlas_slot_alloc(struct render_atlas *a)
         return render_atlas_take_slot(a, pi, (uint32_t) slot_ix);
     }
 
-    // 2. Re-materialize a dormant page whose GL texture was previously reclaimed.
+    // Re-materialize a dormant page whose GL texture was previously reclaimed.
     for (size_t pi = 0; pi < a->pages.len; ++pi) {
         struct render_atlas_page *pg = &a->pages.v[pi];
         if (pg->tex) continue;
@@ -126,7 +126,7 @@ render_atlas_slot render_atlas_slot_alloc(struct render_atlas *a)
         return render_atlas_take_slot(a, pi, 0U);
     }
 
-    // 3. Append a new page if 32-bit 1-based slot handle space allows.
+    // Append a new page if 32-bit 1-based slot handle space allows.
     uint64_t next_base = (uint64_t) a->pages.len * (uint64_t) a->geom.per_page;
     if (next_base + (uint64_t) a->geom.per_page > (uint64_t) (UINT32_MAX - 1U))
         return render_atlas_slot_nil;

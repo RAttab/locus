@@ -76,14 +76,9 @@ static void panels_print_form_sync_chips(struct panels_print_form *f)
     bool cell_match = ui_button_checked(&f->ui.cell.match);
     double val = 0.0;
     bool ok = !cell_match && ui_input_get_f64(&f->ui.cell.in, &val) && f64_is_pos(val);
-    if (f->units == map_units_metric) {
-        ui_button_set_checked(&f->ui.cell.in_1,    ok && fabs(val - 25.0) < 1e-4);
-        ui_button_set_checked(&f->ui.cell.in_half, ok && fabs(val - 12.5) < 1e-4);
-    }
-    else {
-        ui_button_set_checked(&f->ui.cell.in_1,    ok && fabs(val - 1.0) < 1e-6);
-        ui_button_set_checked(&f->ui.cell.in_half, ok && fabs(val - 0.5) < 1e-6);
-    }
+    panels_sync_cell_chips(
+            &f->ui.cell.in_1, &f->ui.cell.in_half,
+            ok, val, f->units == map_units_metric);
 }
 
 static void panels_print_form_sync_scale_ui(struct panels_print_form *f)
