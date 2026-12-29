@@ -370,17 +370,7 @@ bool map_ungroup(struct map *m, map_id group_id)
         if (parent) map_group_members_push_unique(parent, mid);
     }
 
-    if (bvh_valid(&lvl->spatial, g->spatial_node))
-        bvh_remove(&lvl->spatial, g->spatial_node);
-    (void) htable_del(&m->id_index, group_id);
-
-    map_group_free(g);
-    size_t last = lvl->groups.len - 1;
-    if (grp_ix != last) {
-        lvl->groups.v[grp_ix] = lvl->groups.v[last];
-        map_index_put(m, lvl->groups.v[grp_ix].id, map_pack_entity_ix(lvl_ix, grp_ix));
-    }
-    lvl->groups.len--;
+    map_remove_group_slot(m, lvl_ix, grp_ix);
     map_sync_group_chain_spatial(m, parent_id);
     return true;
 }

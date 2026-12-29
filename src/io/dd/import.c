@@ -496,15 +496,12 @@ static void io_dd_import_portals(struct io_dd_import_ctx *ctx, json_node_t j_lvl
             continue;
         }
 
-        struct str pos_s = {0};
-        struct pt pos_px = {0};
-        if (!json_get_str(doc, j_ptl, str_lit("position"), &pos_s) ||
-            !io_dd_parse_vec2(pos_s, &pos_px))
-            continue;
+        struct pt pos = {0};
+        if (!io_dd_read_pos(doc, j_ptl, &pos)) continue;
 
         locus_cleanup(map_portal_free) struct map_portal p = map_portal_default();
         io_dd_parse_portal_common(ctx, j_ptl, &p);
-        p.pos = pt_scale(pos_px, 1.0 / map_asset_ppc);
+        p.pos = pos;
 
         double rot = 0.0;
         if (json_get_f64(doc, j_ptl, str_lit("rotation"), &rot) && isfinite(rot))

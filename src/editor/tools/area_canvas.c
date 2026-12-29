@@ -45,14 +45,7 @@ static struct rgba area_canvas_preview_color(const struct area_tool *at, const s
 static void area_canvas_draw_ring_poly_outline(
         render_layer layer, const struct map_curve_flat *flat, struct rgba col, float width)
 {
-    if (!flat || flat->pts.len < 2) return;
-    for (size_t i = 0; i < flat->pts.len; ++i) {
-        struct pos a = editor_world_to_screen(flat->pts.v[i]);
-        struct pos b = editor_world_to_screen(flat->pts.v[(i + 1) % flat->pts.len]);
-        render_line(layer, (struct line) { a, b }, (struct render_line_opts) {
-            .a_fg = col, .width = width, .cap = render_cap_round,
-        });
-    }
+    editor_draw_flat_outline(layer, flat, col, width);
 }
 
 static void area_canvas_draw_curves_preview(

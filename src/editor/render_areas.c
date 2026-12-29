@@ -599,8 +599,10 @@ static void editor_render_area_overlay(
         }
         else {
             editor_draw_flat_centerline_ex(
-                    rc->layers.ov, rc->layers.ov, &rg->flat, &rg->flat,
-                    rg->cross_hits.v, rg->cross_hits.len, es->line.color, es->line.width);
+                    rc->layers.ov, rc->layers.ov, &(struct editor_flat_diag) {
+                        .geom = &rg->flat, .diag = &rg->flat,
+                        .cross_hits = rg->cross_hits.v, .cross_len = rg->cross_hits.len,
+                    }, es->line.color, es->line.width);
         }
     }
 }

@@ -150,6 +150,11 @@ inline double f64_pos_or(double x, double fallback)
     return f64_is_pos(x) ? x : fallback;
 }
 
+inline bool f64_near_rel(double a, double b, double rel)
+{
+    return fabs(a - b) <= rel * fmax(1.0, fmax(fabs(a), fabs(b)));
+}
+
 inline bool f64_all_finite_n(const double *vals, size_t n)
 {
     for (size_t i = 0; i < n; ++i)

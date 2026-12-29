@@ -355,17 +355,12 @@ bool map_preset_def_valid(
     return true;
 }
 
-static bool map_preset_f64_near(double a, double b)
-{
-    return fabs(a - b) <= 1e-6 * fmax(1.0, fmax(fabs(a), fabs(b)));
-}
-
 bool map_preset_def_eq(
         const struct map_preset_def *a, const struct map_preset_def *b)
 {
     if (!a || !b) return false;
     if (a->mode != b->mode || a->kind != b->kind || a->unit != b->unit ||
-        a->ppi != b->ppi || !map_preset_f64_near(a->cell.scale, b->cell.scale) ||
+        a->ppi != b->ppi || !f64_near_rel(a->cell.scale, b->cell.scale, 1e-6) ||
         !str_eq_ci(str_trim(strbuf_str(&a->export_preset)),
                    str_trim(strbuf_str(&b->export_preset))))
     {
@@ -377,10 +372,10 @@ bool map_preset_def_eq(
 
     return a->paper.id == b->paper.id
         && a->paper.unit == b->paper.unit
-        && map_preset_f64_near(a->paper.w_in, b->paper.w_in)
-        && map_preset_f64_near(a->paper.h_in, b->paper.h_in)
-        && map_preset_f64_near(a->paper.margin_in, b->paper.margin_in)
-        && map_preset_f64_near(a->cell.in, b->cell.in);
+        && f64_near_rel(a->paper.w_in, b->paper.w_in, 1e-6)
+        && f64_near_rel(a->paper.h_in, b->paper.h_in, 1e-6)
+        && f64_near_rel(a->paper.margin_in, b->paper.margin_in, 1e-6)
+        && f64_near_rel(a->cell.in, b->cell.in, 1e-6);
 }
 
 struct map_grid map_grid_from_preset_def(const struct map_preset_def *def)

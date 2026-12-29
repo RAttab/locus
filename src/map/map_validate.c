@@ -369,6 +369,18 @@ static bool map_validate_level_lights(struct map_validate_ctx *ctx)
     return true;
 }
 
+static bool map_validate_spatial_item(
+        struct map_validate_ctx *ctx, map_id id, enum map_kind kind, size_t ix,
+        map_id layer_id, bvh_node node, bool valid)
+{
+    if (!map_validate_entity_id(ctx, id, kind, ix)) return false;
+    if (!valid || !map_level_find_layer(ctx->lvl, layer_id)) return false;
+    if (!bvh_valid(&ctx->lvl->spatial, node) ||
+        bvh_val(&ctx->lvl->spatial, node) != id)
+        return false;
+    return htable_put(&ctx->item_layers, id, layer_id).ok;
+}
+
 static bool map_validate_level_entities(
         const struct map *m, const struct map_level *lvl,
         size_t lvl_ix, bool check_index, size_t *out_ids)
@@ -400,47 +412,31 @@ static bool map_validate_level_entities(
 
     for (size_t i = 0; i < lvl->paths.len; ++i) {
         const struct map_path *p = &lvl->paths.v[i];
-        if (!map_validate_entity_id(&ctx, p->id, map_kind_path, i))
+        if (!map_validate_spatial_item(
+                &ctx, p->id, map_kind_path, i, p->layer_id, p->spatial_node, map_path_valid(p)))
             return false;
-        if (!map_path_valid(p) || !map_level_find_layer(lvl, p->layer_id)) return false;
-        if (!bvh_valid(&lvl->spatial, p->spatial_node) ||
-            bvh_val(&lvl->spatial, p->spatial_node) != p->id)
-            return false;
-        if (!htable_put(&ctx.item_layers, p->id, p->layer_id).ok) return false;
     }
 
     for (size_t i = 0; i < lvl->walls.len; ++i) {
         const struct map_wall *w = &lvl->walls.v[i];
-        if (!map_validate_entity_id(&ctx, w->id, map_kind_wall, i))
-            return false;
-        if (!map_wall_valid(w) || !map_level_find_layer(lvl, w->layer_id)) return false;
-        if (!bvh_valid(&lvl->spatial, w->spatial_node) ||
-            bvh_val(&lvl->spatial, w->spatial_node) != w->id)
+        if (!map_validate_spatial_item(
+                &ctx, w->id, map_kind_wall, i, w->layer_id, w->spatial_node, map_wall_valid(w)))
             return false;
         if (!htable_put(&ctx.hosts.wall, w->id, i).ok) return false;
-        if (!htable_put(&ctx.item_layers, w->id, w->layer_id).ok) return false;
     }
 
     for (size_t i = 0; i < lvl->objects.len; ++i) {
         const struct map_object *o = &lvl->objects.v[i];
-        if (!map_validate_entity_id(&ctx, o->id, map_kind_object, i))
+        if (!map_validate_spatial_item(
+                &ctx, o->id, map_kind_object, i, o->layer_id, o->spatial_node, map_object_valid(o)))
             return false;
-        if (!map_object_valid(o) || !map_level_find_layer(lvl, o->layer_id)) return false;
-        if (!bvh_valid(&lvl->spatial, o->spatial_node) ||
-            bvh_val(&lvl->spatial, o->spatial_node) != o->id)
-            return false;
-        if (!htable_put(&ctx.item_layers, o->id, o->layer_id).ok) return false;
     }
 
     for (size_t i = 0; i < lvl->texts.len; ++i) {
         const struct map_text *t = &lvl->texts.v[i];
-        if (!map_validate_entity_id(&ctx, t->id, map_kind_text, i))
+        if (!map_validate_spatial_item(
+                &ctx, t->id, map_kind_text, i, t->layer_id, t->spatial_node, map_text_valid(t)))
             return false;
-        if (!map_text_valid(t) || !map_level_find_layer(lvl, t->layer_id)) return false;
-        if (!bvh_valid(&lvl->spatial, t->spatial_node) ||
-            bvh_val(&lvl->spatial, t->spatial_node) != t->id)
-            return false;
-        if (!htable_put(&ctx.item_layers, t->id, t->layer_id).ok) return false;
     }
 
     for (size_t i = 0; i < lvl->brushes.len; ++i) {
