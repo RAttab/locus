@@ -284,6 +284,54 @@ static void map_bundle_rollback(struct map *m, const map_id_arr *created)
     }
 }
 
+static bool map_bundle_item_is_top_groupable(
+        const struct map_bundle *b, const struct map_bundle_item *it)
+{
+    if (it->group_local_id != 0 || it->kind == map_kind_area) return false;
+    if (it->kind == map_kind_portal && it->host_local_id != 0 &&
+        b->items.v[it->host_local_id - 1].kind == map_kind_area)
+        return false;
+    return true;
+}
+
+static void map_bundle_stamp_sync_groups(
+        struct map *m, map_id lvl_id, map_id parent_group_id,
+        const map_id_arr *created)
+{
+    struct map_level *lvl = map_level(m, lvl_id);
+    assert(lvl);
+    for (size_t i = created->len; i > 0; --i) {
+        map_id id = created->v[i - 1];
+        if (map_id_kind(id) != map_kind_group) continue;
+        struct map_group *g = map_group_get(m, id);
+        if (!g) continue;
+        struct bbox bb = map_group_bounds(m, id);
+        if (bbox_valid(bb))
+            (void) bvh_update(&lvl->spatial, g->spatial_node, bb);
+    }
+    map_sync_group_chain_spatial(m, parent_group_id);
+}
+
+static void map_bundle_stamp_collect_top(
+        const struct map_bundle *b, const map_id *new_ids,
+        map_id wrap_id, map_id_arr *out_top)
+{
+    for (size_t i = 0; i < b->items.len; ++i) {
+        const struct map_bundle_item *it = &b->items.v[i];
+        if (it->kind == map_kind_area)
+            arr_push(out_top, new_ids[it->local_id]);
+    }
+    if (wrap_id != map_id_nil) {
+        arr_push(out_top, wrap_id);
+        return;
+    }
+    for (size_t i = 0; i < b->items.len; ++i) {
+        const struct map_bundle_item *it = &b->items.v[i];
+        if (map_bundle_item_is_top_groupable(b, it))
+            arr_push(out_top, new_ids[it->local_id]);
+    }
+}
+
 static bool map_bundle_stamp_groups(
         struct map *m, const struct map_bundle *b, map_id lvl_id,
         struct map_bundle_stamp_opts opts, map_id *new_ids, map_id_arr *created,
@@ -292,11 +340,7 @@ static bool map_bundle_stamp_groups(
     size_t top_groupable_count = 0;
     size_t first_top_groupable_ix = 0;
     for (size_t i = 0; i < b->items.len; ++i) {
-        const struct map_bundle_item *it = &b->items.v[i];
-        if (it->group_local_id != 0 || it->kind == map_kind_area) continue;
-        if (it->kind == map_kind_portal && it->host_local_id != 0 &&
-            b->items.v[it->host_local_id - 1].kind == map_kind_area)
-            continue;
+        if (!map_bundle_item_is_top_groupable(b, &b->items.v[i])) continue;
         if (top_groupable_count == 0) first_top_groupable_ix = i;
         top_groupable_count++;
     }
@@ -360,38 +404,8 @@ static bool map_bundle_stamp_groups(
         if (!map_group_hosted_portal_ok(m, ptl, ptl->group_id)) return false;
     }
 
-    // Sync created group BVHs bottom-up (children before parents), then parent chain once.
-    struct map_level *lvl = map_level(m, lvl_id);
-    assert(lvl);
-    for (size_t i = created->len; i > 0; --i) {
-        map_id id = created->v[i - 1];
-        if (map_id_kind(id) != map_kind_group) continue;
-        struct map_group *g = map_group_get(m, id);
-        if (!g) continue;
-        struct bbox bb = map_group_bounds(m, id);
-        if (bbox_valid(bb))
-            (void) bvh_update(&lvl->spatial, g->spatial_node, bb);
-    }
-    map_sync_group_chain_spatial(m, opts.parent_group_id);
-
-    for (size_t i = 0; i < b->items.len; ++i) {
-        const struct map_bundle_item *it = &b->items.v[i];
-        if (it->kind == map_kind_area)
-            arr_push(out_top, new_ids[it->local_id]);
-    }
-    if (wrap_id != map_id_nil) {
-        arr_push(out_top, wrap_id);
-    }
-    else {
-        for (size_t i = 0; i < b->items.len; ++i) {
-            const struct map_bundle_item *it = &b->items.v[i];
-            if (it->group_local_id != 0 || it->kind == map_kind_area) continue;
-            if (it->kind == map_kind_portal && it->host_local_id != 0 &&
-                b->items.v[it->host_local_id - 1].kind == map_kind_area)
-                continue;
-            arr_push(out_top, new_ids[it->local_id]);
-        }
-    }
+    map_bundle_stamp_sync_groups(m, lvl_id, opts.parent_group_id, created);
+    map_bundle_stamp_collect_top(b, new_ids, wrap_id, out_top);
     return true;
 }
 

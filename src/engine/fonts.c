@@ -405,6 +405,55 @@ static void fonts_upload_glyph(uint16_t ax, uint16_t ay, const FT_Bitmap *bmp)
     glBindTexture(GL_TEXTURE_2D, 0);
 }
 
+static bool fonts_pack_glyph_atlas(
+        uint32_t cp, const FT_Bitmap *bmp, struct font_glyph *entry)
+{
+    assert(bmp->pixel_mode == FT_PIXEL_MODE_GRAY);
+    uint32_t bw = bmp->width;
+    uint32_t bh = bmp->rows;
+
+    if (bw + (2U * font_atlas_pad) > font_atlas_w
+            || bh + (2U * font_atlas_pad) > font_atlas_h)
+    {
+        errf("font glyph U+%04X (%ux%u) exceeds atlas (%ux%u)",
+                cp, bw, bh, font_atlas_w, font_atlas_h);
+        return false;
+    }
+
+    // Compute candidate shelf position before mutating fonts.atlas.shelf
+    // so an overflow never corrupts the active shelf or caches a blank glyph.
+    uint32_t sx = fonts.atlas.shelf.x;
+    uint32_t sy = fonts.atlas.shelf.y;
+    uint32_t sh = fonts.atlas.shelf.h;
+    if (sx + bw + font_atlas_pad > font_atlas_w) {
+        sx = font_atlas_pad;
+        sy += sh + font_atlas_pad;
+        sh = 0;
+    }
+
+    if (sy + bh + font_atlas_pad > font_atlas_h) {
+        if (!fonts.atlas.full) {
+            fonts.atlas.full = true;
+            errf("font atlas (%ux%u) full", font_atlas_w, font_atlas_h);
+        }
+        return false;
+    }
+
+    fonts.atlas.shelf.x = (uint16_t) (sx + bw + font_atlas_pad);
+    fonts.atlas.shelf.y = (uint16_t) sy;
+    fonts.atlas.shelf.h = locus_max((uint16_t) sh, (uint16_t) bh);
+
+    fonts_upload_glyph((uint16_t) sx, (uint16_t) sy, bmp);
+
+    entry->bmp.w = bw;
+    entry->bmp.h = bh;
+    entry->uv.u0 = (float) sx / (float) font_atlas_w;
+    entry->uv.v0 = (float) sy / (float) font_atlas_h;
+    entry->uv.u1 = (float) (sx + bw) / (float) font_atlas_w;
+    entry->uv.v1 = (float) (sy + bh) / (float) font_atlas_h;
+    return true;
+}
+
 static const struct font_glyph *fonts_glyph(struct font_spec spec, uint32_t cp)
 {
     assert(spec.face > font_face_nil);
@@ -454,51 +503,8 @@ static const struct font_glyph *fonts_glyph(struct font_spec spec, uint32_t cp)
         .advance = (float) ft_26_6_to_px(slot->advance.x),
     };
 
-    if (bmp->width > 0 && bmp->rows > 0) {
-        assert(bmp->pixel_mode == FT_PIXEL_MODE_GRAY);
-        uint32_t bw = bmp->width;
-        uint32_t bh = bmp->rows;
-
-        if (bw + (2U * font_atlas_pad) > font_atlas_w
-                || bh + (2U * font_atlas_pad) > font_atlas_h)
-        {
-            errf("font glyph U+%04X (%ux%u) exceeds atlas (%ux%u)",
-                    cp, bw, bh, font_atlas_w, font_atlas_h);
-            return nullptr;
-        }
-
-        // Compute candidate shelf position before mutating fonts.atlas.shelf
-        // so an overflow never corrupts the active shelf or caches a blank glyph.
-        uint32_t sx = fonts.atlas.shelf.x;
-        uint32_t sy = fonts.atlas.shelf.y;
-        uint32_t sh = fonts.atlas.shelf.h;
-        if (sx + bw + font_atlas_pad > font_atlas_w) {
-            sx = font_atlas_pad;
-            sy += sh + font_atlas_pad;
-            sh = 0;
-        }
-
-        if (sy + bh + font_atlas_pad > font_atlas_h) {
-            if (!fonts.atlas.full) {
-                fonts.atlas.full = true;
-                errf("font atlas (%ux%u) full", font_atlas_w, font_atlas_h);
-            }
-            return nullptr;
-        }
-
-        fonts.atlas.shelf.x = (uint16_t) (sx + bw + font_atlas_pad);
-        fonts.atlas.shelf.y = (uint16_t) sy;
-        fonts.atlas.shelf.h = locus_max((uint16_t) sh, (uint16_t) bh);
-
-        fonts_upload_glyph((uint16_t) sx, (uint16_t) sy, bmp);
-
-        entry.bmp.w = bw;
-        entry.bmp.h = bh;
-        entry.uv.u0 = (float) sx / (float) font_atlas_w;
-        entry.uv.v0 = (float) sy / (float) font_atlas_h;
-        entry.uv.u1 = (float) (sx + bw) / (float) font_atlas_w;
-        entry.uv.v1 = (float) (sy + bh) / (float) font_atlas_h;
-    }
+    if (bmp->width > 0 && bmp->rows > 0 && !fonts_pack_glyph_atlas(cp, bmp, &entry))
+        return nullptr;
 
     size_t idx = fonts.glyphs.list.len;
     const struct font_glyph *out = arr_push(&fonts.glyphs.list, entry);

@@ -39,6 +39,41 @@ static struct str brush_mask_label(struct assets_db *db, const struct map_brush 
     return str_lit("Terrain Brush");
 }
 
+static struct brush_mask_row *brush_mask_row_alloc(
+        struct assets_db *db, const struct map_layer *lyr,
+        const struct map_brush *br, size_t i, size_t item_ix)
+{
+    struct brush_mask_row *r = mem_alloc_t(r);
+    r->brush_id = br->id;
+    snprintf(r->id.sel,  sizeof(r->id.sel),  "mask_%zu", i);
+    snprintf(r->id.up,   sizeof(r->id.up),   "mask_up_%zu", i);
+    snprintf(r->id.down, sizeof(r->id.down), "mask_down_%zu", i);
+    snprintf(r->id.del,  sizeof(r->id.del),  "mask_del_%zu", i);
+
+    struct str lbl = brush_mask_label(db, br);
+    r->select = ui_button(
+            .str = editor_ui_str_copy(lbl),
+            .icon = icon_paint,
+            .icon_px = ui_icon_sm,
+            .style = &ui_st.button.bare,
+            .id = r->id.sel);
+    r->select.align = ui_align_start;
+    r->up = ui_button(
+            .icon = icon_chevron_up, .icon_px = 12, .variant = ui_btn_toolbar,
+            .id = r->id.up, .tooltip = "Move mask up");
+    r->down = ui_button(
+            .icon = icon_chevron_down, .icon_px = 12, .variant = ui_btn_toolbar,
+            .id = r->id.down, .tooltip = "Move mask down");
+    r->del = ui_button(
+            .icon = icon_trash, .icon_px = 12, .variant = ui_btn_toolbar,
+            .id = r->id.del, .tooltip = "Delete mask");
+
+    ui_widget_disabled(&r->up, lyr->locked || item_ix + 1U >= lyr->items.len);
+    ui_widget_disabled(&r->down, lyr->locked || item_ix == 0U);
+    ui_widget_disabled(&r->del, lyr->locked);
+    return r;
+}
+
 static void brush_sync_masks_list(
         struct brush_tool *bt, const struct map *m, const struct map_layer *lyr)
 {
@@ -95,35 +130,7 @@ static void brush_sync_masks_list(
             const struct map_brush *br = map_brush_get_c(m, lyr->items.v[item_ix]);
             if (!br) continue;
 
-            struct brush_mask_row *r = mem_alloc_t(r);
-            r->brush_id = br->id;
-            snprintf(r->id.sel,  sizeof(r->id.sel),  "mask_%zu", i);
-            snprintf(r->id.up,   sizeof(r->id.up),   "mask_up_%zu", i);
-            snprintf(r->id.down, sizeof(r->id.down), "mask_down_%zu", i);
-            snprintf(r->id.del,  sizeof(r->id.del),  "mask_del_%zu", i);
-
-            struct str lbl = brush_mask_label(db, br);
-            r->select = ui_button(
-                    .str = editor_ui_str_copy(lbl),
-                    .icon = icon_paint,
-                    .icon_px = ui_icon_sm,
-                    .style = &ui_st.button.bare,
-                    .id = r->id.sel);
-            r->select.align = ui_align_start;
-            r->up = ui_button(
-                    .icon = icon_chevron_up, .icon_px = 12, .variant = ui_btn_toolbar,
-                    .id = r->id.up, .tooltip = "Move mask up");
-            r->down = ui_button(
-                    .icon = icon_chevron_down, .icon_px = 12, .variant = ui_btn_toolbar,
-                    .id = r->id.down, .tooltip = "Move mask down");
-            r->del = ui_button(
-                    .icon = icon_trash, .icon_px = 12, .variant = ui_btn_toolbar,
-                    .id = r->id.del, .tooltip = "Delete mask");
-
-            ui_widget_disabled(&r->up, lyr->locked || item_ix + 1U >= lyr->items.len);
-            ui_widget_disabled(&r->down, lyr->locked || item_ix == 0U);
-            ui_widget_disabled(&r->del, lyr->locked);
-
+            struct brush_mask_row *r = brush_mask_row_alloc(db, lyr, br, i, item_ix);
             bool active = (br->id == bt->target_id);
             arr_push(&bt->masks.rows, r);
 
