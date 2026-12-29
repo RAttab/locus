@@ -9,18 +9,17 @@
 // -----------------------------------------------------------------------------
 
 constexpr size_t perf_gpu_ring_cap = 4;
-constexpr uint16_t perf_gpu_queries_cap = 256;
+constexpr uint16_t perf_gpu_queries_cap = 1024;
 constexpr size_t perf_stack_cap = 16;
 
 struct perf_gpu_slot
 {
     GLuint queries[perf_gpu_queries_cap];
-    uint8_t span_stage[perf_gpu_queries_cap];
+    enum engine_perf_stage span_stage[perf_gpu_queries_cap];
     uint16_t q_len;
     uint64_t seq;
     bool alloc;
     bool pending;
-    bool detailed;
 };
 
 struct perf_stack_entry
@@ -33,7 +32,7 @@ struct perf_stack_entry
 
 static struct
 {
-    uint8_t detailed_mask;
+    enum engine_perf_src detailed_mask;
     bool in_frame;
     bool cur_has_gpu;
     uint64_t seq;
@@ -49,6 +48,7 @@ static struct
     {
         struct perf_stack_entry entries[perf_stack_cap];
         size_t len;
+        uint8_t gpu_depth;
     } stack;
 
     struct
@@ -71,7 +71,6 @@ static struct
         struct strbuf renderer;
         struct strbuf vendor;
         struct strbuf version;
-        struct strbuf drm_node;
         bool is_software;
         bool has_nvx_meminfo;
         bool has_ati_meminfo;
@@ -83,13 +82,13 @@ static struct
 // gpu query ring helpers
 // -----------------------------------------------------------------------------
 
-static uint8_t perf_active_gpu_stage(void)
+static enum engine_perf_stage perf_active_gpu_stage(void)
 {
     for (size_t i = perf.stack.len; i > 0; --i) {
         const struct perf_stack_entry *e = &perf.stack.entries[i - 1U];
-        if (e->gpu) return (uint8_t) e->stage;
+        if (e->gpu) return e->stage;
     }
-    return (uint8_t) engine_perf_stage_len;
+    return engine_perf_stage_len;
 }
 
 static bool perf_gpu_drain_slot(struct perf_gpu_slot *slot, bool blocking)
@@ -116,7 +115,7 @@ static bool perf_gpu_drain_slot(struct perf_gpu_slot *slot, bool blocking)
         uint64_t t_end = ts[slot->q_len - 1U];
         f->total.gpu_ns = (t_end >= ts[0]) ? (t_end - ts[0]) : 0ULL;
         for (uint16_t i = 1; i < slot->q_len; ++i) {
-            uint8_t st = slot->span_stage[i - 1U];
+            enum engine_perf_stage st = slot->span_stage[i - 1U];
             if (st < engine_perf_stage_len && ts[i] >= ts[i - 1U])
                 f->stage.gpu_ns[st] += ts[i] - ts[i - 1U];
         }
@@ -142,14 +141,9 @@ static void perf_gpu_drain(bool blocking)
 // lifecycle & frame hooks
 // -----------------------------------------------------------------------------
 
-static void perf_set_drm_node(struct str node)
-{
-    strbuf_set(&perf.gl.drm_node, node);
-}
-
 static void perf_init(void)
 {
-    uint8_t saved_mask = perf.detailed_mask;
+    enum engine_perf_src saved_mask = perf.detailed_mask;
     perf = (typeof(perf)) { .detailed_mask = saved_mask };
 
     if (!engine_has_gl()) return;
@@ -193,7 +187,6 @@ static void perf_close(void)
     strbuf_free(&perf.gl.renderer);
     strbuf_free(&perf.gl.vendor);
     strbuf_free(&perf.gl.version);
-    strbuf_free(&perf.gl.drm_node);
     perf = (typeof(perf)) {0};
 }
 
@@ -207,6 +200,7 @@ static void perf_frame_begin(void)
         .detailed = perf.detailed_mask != 0,
     };
     perf.stack.len = 0;
+    perf.stack.gpu_depth = 0;
     perf.cur_has_gpu = false;
     perf.gpu.open = false;
     perf.frame_t0 = sys_now();
@@ -229,7 +223,6 @@ static void perf_gpu_begin(void)
     glQueryCounter(slot->queries[0], GL_TIMESTAMP);
     slot->q_len = 1;
     slot->seq = perf.cur.seq;
-    slot->detailed = perf.cur.detailed;
     perf.cur_has_gpu = true;
     perf.gpu.open = true;
 }
@@ -260,6 +253,7 @@ static void perf_frame_end(void)
 {
     if (!perf.in_frame) return;
     assert(perf.stack.len == 0);
+    assert(perf.stack.gpu_depth == 0);
     assert(!perf.gpu.open);
 
     sys_ts now = sys_now();
@@ -349,8 +343,8 @@ static void perf_count_render_draw(uint32_t draws, uint32_t quads, uint32_t tris
 
 void engine_perf_set_detailed(enum engine_perf_src src, bool enabled)
 {
-    if (enabled) perf.detailed_mask |= (uint8_t) src;
-    else perf.detailed_mask &= (uint8_t) ~src;
+    if (enabled) perf.detailed_mask |= src;
+    else perf.detailed_mask &= (enum engine_perf_src) ~(uint8_t) src;
 }
 
 bool engine_perf_detailed(void)
@@ -367,7 +361,7 @@ struct engine_perf_scope_guard engine_perf_scope_begin(
         enum engine_perf_stage stage, bool gpu_timer, bool exclusive)
 {
     assert(stage < engine_perf_stage_len);
-    if (!perf.detailed_mask || !perf.in_frame || perf.stack.len >= perf_stack_cap)
+    if (!perf.in_frame || !perf.cur.detailed || perf.stack.len >= perf_stack_cap)
         return (struct engine_perf_scope_guard) {0};
 
     for (size_t i = 0; i < perf.stack.len; ++i) {
@@ -385,12 +379,13 @@ struct engine_perf_scope_guard engine_perf_scope_begin(
     bool gpu_active = false;
     if (gpu_timer && perf.gpu.open) {
         struct perf_gpu_slot *slot = &perf.gpu.ring[perf.gpu.head];
-        // Reserve the final query slot for perf_gpu_end().
-        if (slot->q_len < perf_gpu_queries_cap - 1U) {
-            uint8_t prev_gpu = perf_active_gpu_stage();
+        // Reserve 1 begin + 1 end + gpu_depth open ancestor ends + 1 perf_gpu_end().
+        if (slot->q_len + (uint16_t) perf.stack.gpu_depth + 3U <= perf_gpu_queries_cap) {
+            enum engine_perf_stage prev_gpu = perf_active_gpu_stage();
             glQueryCounter(slot->queries[slot->q_len], GL_TIMESTAMP);
             slot->span_stage[slot->q_len - 1U] = prev_gpu;
             slot->q_len++;
+            perf.stack.gpu_depth++;
             gpu_active = true;
         }
     }
@@ -421,11 +416,14 @@ void engine_perf_scope_end(struct engine_perf_scope_guard *g)
     if (now >= top.t0)
         perf.cur.stage.cpu_ns[top.stage] += now - top.t0;
 
-    if (top.gpu && perf.gpu.open) {
-        struct perf_gpu_slot *slot = &perf.gpu.ring[perf.gpu.head];
-        if (slot->q_len < perf_gpu_queries_cap - 1U) {
+    if (top.gpu) {
+        assert(perf.stack.gpu_depth > 0);
+        perf.stack.gpu_depth--;
+        if (perf.gpu.open) {
+            struct perf_gpu_slot *slot = &perf.gpu.ring[perf.gpu.head];
+            assert(slot->q_len < perf_gpu_queries_cap - 1U);
             glQueryCounter(slot->queries[slot->q_len], GL_TIMESTAMP);
-            slot->span_stage[slot->q_len - 1U] = (uint8_t) top.stage;
+            slot->span_stage[slot->q_len - 1U] = top.stage;
             slot->q_len++;
         }
     }
@@ -448,7 +446,7 @@ void engine_perf_count_brush_upload(uint32_t chunks)
     perf.cur.counts.cache.brush_uploads += chunks;
 }
 
-void engine_perf_count_light_domain(uint8_t bits)
+void engine_perf_count_light_domain(enum engine_perf_light_bits bits)
 {
     if (!perf.in_frame) return;
     perf.cur.counts.light.dirty |= bits;
@@ -489,11 +487,11 @@ const struct engine_perf_frame *engine_perf_latest_ready(void)
 size_t engine_perf_history(
         const struct engine_perf_frame **out, size_t cap, bool only_ready)
 {
-    if (!perf.hist.seq || (!out && cap)) return 0;
+    if (!perf.hist.seq || (out ? !cap : cap != 0)) return 0;
 
     size_t avail = (size_t) locus_min(perf.hist.seq, (uint64_t) engine_perf_hist_cap);
     size_t n = 0;
-    for (size_t i = 0; i < avail && (!cap || n < cap); ++i) {
+    for (size_t i = 0; i < avail && (!out || n < cap); ++i) {
         uint64_t s = perf.hist.seq - i;
         const struct engine_perf_frame *f = &perf.hist.frames[s % engine_perf_hist_cap];
         if (f->seq != s) continue;
@@ -527,8 +525,7 @@ struct engine_vram_stats engine_vram_snapshot(bool query_driver)
             GLint total_kb = 0, free_kb = 0;
             glGetIntegerv(nvx_dedicated, &total_kb);
             glGetIntegerv(nvx_avail, &free_kb);
-            st.driver.available = true;
-            st.driver.source = "NVX_gpu_memory_info";
+            st.driver.source = engine_vram_driver_nvx;
             st.driver.total_bytes = (total_kb > 0) ? (uint64_t) total_kb * 1024ULL : 0ULL;
             st.driver.free_bytes = (free_kb > 0) ? (uint64_t) free_kb * 1024ULL : 0ULL;
         }
@@ -536,8 +533,7 @@ struct engine_vram_stats engine_vram_snapshot(bool query_driver)
             constexpr GLenum ati_tex_free = 0x87FC;
             GLint v[4] = {0};
             glGetIntegerv(ati_tex_free, v);
-            st.driver.available = true;
-            st.driver.source = "ATI_meminfo";
+            st.driver.source = engine_vram_driver_ati;
             st.driver.total_bytes = 0ULL;
             st.driver.free_bytes = (v[0] > 0) ? (uint64_t) v[0] * 1024ULL : 0ULL;
         }
@@ -550,43 +546,54 @@ struct engine_gl_info engine_gl_info(void)
 {
     if (!engine_has_gl()) return (struct engine_gl_info) {0};
     return (struct engine_gl_info) {
-        .renderer = perf.gl.renderer.len ? strbuf_cstr(&perf.gl.renderer) : nullptr,
-        .vendor = perf.gl.vendor.len ? strbuf_cstr(&perf.gl.vendor) : nullptr,
-        .version = perf.gl.version.len ? strbuf_cstr(&perf.gl.version) : nullptr,
-        .drm_node = perf.gl.drm_node.len ? strbuf_cstr(&perf.gl.drm_node) : nullptr,
+        .renderer = strbuf_str(&perf.gl.renderer),
+        .vendor = strbuf_str(&perf.gl.vendor),
+        .version = strbuf_str(&perf.gl.version),
+        .drm_node = engine_headless_drm_node(),
         .is_software = perf.gl.is_software,
     };
 }
 
-const char *engine_perf_stage_name(enum engine_perf_stage stage)
+struct str engine_perf_stage_name(enum engine_perf_stage stage)
 {
     switch (stage)
     {
-    case engine_perf_stage_events_ui:     { return "events_ui"; }
-    case engine_perf_stage_mesh_cache:    { return "mesh_cache"; }
-    case engine_perf_stage_brush_upload:  { return "brush_upload"; }
-    case engine_perf_stage_albedo:        { return "albedo"; }
-    case engine_perf_stage_light_heights: { return "light_heights"; }
-    case engine_perf_stage_light_ao:      { return "light_ao"; }
-    case engine_perf_stage_light_accum:   { return "light_accum"; }
-    case engine_perf_stage_light_denoise: { return "light_denoise"; }
-    case engine_perf_stage_blur_below:    { return "blur_below"; }
-    case engine_perf_stage_canvas_flush:  { return "canvas_flush"; }
-    default:                              { return "?"; }
+    case engine_perf_stage_events_ui:     { return str_lit("events_ui"); }
+    case engine_perf_stage_mesh_cache:    { return str_lit("mesh_cache"); }
+    case engine_perf_stage_brush_upload:  { return str_lit("brush_upload"); }
+    case engine_perf_stage_albedo:        { return str_lit("albedo"); }
+    case engine_perf_stage_light_heights: { return str_lit("light_heights"); }
+    case engine_perf_stage_light_ao:      { return str_lit("light_ao"); }
+    case engine_perf_stage_light_accum:   { return str_lit("light_accum"); }
+    case engine_perf_stage_light_denoise: { return str_lit("light_denoise"); }
+    case engine_perf_stage_blur_below:    { return str_lit("blur_below"); }
+    case engine_perf_stage_canvas_flush:  { return str_lit("canvas_flush"); }
+    default:                              { return str_lit("?"); }
     }
 }
 
-const char *engine_vram_cat_name(enum engine_vram_cat cat)
+struct str engine_vram_cat_name(enum engine_vram_cat cat)
 {
     switch (cat)
     {
-    case engine_vram_other:         { return "other"; }
-    case engine_vram_assets_lru:    { return "assets_lru"; }
-    case engine_vram_lighting_rts:  { return "lighting_rts"; }
-    case engine_vram_brush_atlas:   { return "brush_atlas"; }
-    case engine_vram_offscreen_fbos:{ return "offscreen_fbos"; }
-    case engine_vram_fonts_icons:   { return "fonts_icons"; }
-    case engine_vram_gpu_buffers:   { return "gpu_buffers"; }
-    default:                        { return "?"; }
+    case engine_vram_other:         { return str_lit("other"); }
+    case engine_vram_assets_lru:    { return str_lit("assets_lru"); }
+    case engine_vram_lighting_rts:  { return str_lit("lighting_rts"); }
+    case engine_vram_brush_atlas:   { return str_lit("brush_atlas"); }
+    case engine_vram_offscreen_fbos:{ return str_lit("offscreen_fbos"); }
+    case engine_vram_fonts_icons:   { return str_lit("fonts_icons"); }
+    case engine_vram_gpu_buffers:   { return str_lit("gpu_buffers"); }
+    default:                        { return str_lit("?"); }
+    }
+}
+
+struct str engine_vram_driver_str(enum engine_vram_driver driver)
+{
+    switch (driver)
+    {
+    case engine_vram_driver_nil: { return str_lit("nil"); }
+    case engine_vram_driver_nvx: { return str_lit("NVX_gpu_memory_info"); }
+    case engine_vram_driver_ati: { return str_lit("ATI_meminfo"); }
+    default:                     { return str_lit("?"); }
     }
 }

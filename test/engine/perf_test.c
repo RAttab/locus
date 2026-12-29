@@ -12,6 +12,11 @@ struct perf_test_host_ctx
 {
     bool run_scopes;
     bool draw_quad;
+    bool telescope;
+    bool overflow_queries;
+    bool toggle_mid_frame;
+    bool toggle_to;
+    struct render_target *rt;
 };
 
 static void perf_test_burn_cpu(void)
@@ -23,9 +28,49 @@ static void perf_test_burn_cpu(void)
     (void) sink;
 }
 
+static void perf_test_gpu_work(struct render_target *rt, struct rgba col)
+{
+    if (!rt) return;
+    render_target_begin(rt, rgba_black());
+    render_layer l = render_layer_push(1);
+    render_rect(l, make_rect(0, 0, 256, 256), (struct render_rect_opts) { .fill = col });
+    render_layer_pop();
+    render_target_end();
+}
+
 static void perf_test_host_render(void *raw)
 {
     struct perf_test_host_ctx *ctx = raw;
+
+    if (ctx->toggle_mid_frame) {
+        engine_perf_set_detailed(engine_perf_src_bench, ctx->toggle_to);
+        ctx->toggle_mid_frame = false;
+        engine_perf_scope(engine_perf_stage_albedo, true);
+        perf_test_burn_cpu();
+        return;
+    }
+
+    if (ctx->telescope) {
+        engine_perf_scope(engine_perf_stage_albedo, true);
+        perf_test_gpu_work(ctx->rt, make_rgba(200, 60, 40, 255));
+        {
+            engine_perf_scope(engine_perf_stage_light_accum, true);
+            perf_test_gpu_work(ctx->rt, make_rgba(40, 180, 220, 255));
+        }
+        perf_test_gpu_work(ctx->rt, make_rgba(120, 200, 80, 255));
+        return;
+    }
+
+    if (ctx->overflow_queries) {
+        engine_perf_scope(engine_perf_stage_albedo, true);
+        perf_test_gpu_work(ctx->rt, make_rgba(200, 60, 40, 255));
+        for (size_t i = 0; i < perf_gpu_queries_cap + 10U; ++i) {
+            engine_perf_scope(engine_perf_stage_light_accum, true);
+            if (i == 0) perf_test_gpu_work(ctx->rt, make_rgba(40, 180, 220, 255));
+        }
+        perf_test_gpu_work(ctx->rt, make_rgba(120, 200, 80, 255));
+        return;
+    }
 
     if (ctx->run_scopes) {
         engine_perf_scope(engine_perf_stage_events_ui, false);
@@ -294,13 +339,24 @@ static void t_perf_scopes_and_mask(void)
 
 static void t_perf_ring_and_history_wrap(void)
 {
-    for (size_t s = 0; s < engine_perf_stage_len; ++s)
-        expect_ne(engine_perf_stage_name((enum engine_perf_stage) s)[0], '?');
-    expect_eq(engine_perf_stage_name(engine_perf_stage_len)[0], '?');
+    for (size_t s = 0; s < engine_perf_stage_len; ++s) {
+        struct str name = engine_perf_stage_name((enum engine_perf_stage) s);
+        expect_gt(name.len, 0U);
+        expect_ne(name.str[0], '?');
+    }
+    expect_eq(engine_perf_stage_name(engine_perf_stage_len).str[0], '?');
 
-    for (size_t c = 0; c < engine_vram_len; ++c)
-        expect_ne(engine_vram_cat_name((enum engine_vram_cat) c)[0], '?');
-    expect_eq(engine_vram_cat_name(engine_vram_len)[0], '?');
+    for (size_t c = 0; c < engine_vram_len; ++c) {
+        struct str name = engine_vram_cat_name((enum engine_vram_cat) c);
+        expect_gt(name.len, 0U);
+        expect_ne(name.str[0], '?');
+    }
+    expect_eq(engine_vram_cat_name(engine_vram_len).str[0], '?');
+
+    expect(str_eq(engine_vram_driver_str(engine_vram_driver_nil), str_lit("nil")));
+    expect(str_eq(engine_vram_driver_str(engine_vram_driver_nvx), str_lit("NVX_gpu_memory_info")));
+    expect(str_eq(engine_vram_driver_str(engine_vram_driver_ati), str_lit("ATI_meminfo")));
+    expect(str_eq(engine_vram_driver_str((enum engine_vram_driver) 99), str_lit("?")));
 
     require(expect(engine_init_headless((struct engine_headless_opts) {
         .size = make_dim(64, 64),
@@ -320,6 +376,26 @@ static void t_perf_ring_and_history_wrap(void)
     require_not_null(latest);
     expect_eq(latest->seq, (uint64_t) total_frames);
     expect(latest->gpu_ready);
+    expect_gt(latest->stage.cpu_ns[engine_perf_stage_canvas_flush], 0ULL);
+    expect_gt(latest->stage.gpu_ns[engine_perf_stage_canvas_flush], 0ULL);
+
+    const struct engine_perf_frame *sentinel =
+        (const struct engine_perf_frame *) (uintptr_t) 0xDEADBEEFULL;
+    const struct engine_perf_frame *zero_buf[2] = { sentinel, sentinel };
+    expect_eq(engine_perf_history(zero_buf, 0, true), 0U);
+    expect_eq(zero_buf[0], sentinel);
+    expect_eq(engine_perf_history(nullptr, 4, true), 0U);
+    expect_eq(engine_perf_history(nullptr, 0, true), engine_perf_hist_cap);
+
+    const struct engine_perf_frame *trunc[6] = {
+        nullptr, nullptr, nullptr, nullptr, nullptr, sentinel,
+    };
+    expect_eq(engine_perf_history(trunc, 5, true), 5U);
+    expect_eq(trunc[5], sentinel);
+    for (size_t i = 0; i < 5; ++i) {
+        require_not_null(trunc[i]);
+        expect_eq(trunc[i]->seq, (uint64_t) (total_frames - 4U + i));
+    }
 
     const struct engine_perf_frame *hist[engine_perf_hist_cap] = {0};
     size_t n = engine_perf_history(hist, array_len(hist), true);
@@ -349,10 +425,11 @@ static void t_perf_non_gl_mock(void)
 
     struct engine_vram_stats vs = engine_vram_snapshot(true);
     expect_eq(vs.total_bytes, 0ULL);
-    expect(!vs.driver.available);
+    expect_eq(vs.driver.source, engine_vram_driver_nil);
 
     struct engine_gl_info gi = engine_gl_info();
-    expect_null(gi.renderer);
+    expect_null(gi.renderer.str);
+    expect_eq(gi.renderer.len, 0U);
 
     perf_frame_begin();
     {
@@ -379,6 +456,20 @@ static void t_perf_non_gl_mock(void)
     engine_test_close();
 }
 
+struct perf_env_guard
+{
+    const char *name;
+    bool had;
+    struct strbuf saved;
+};
+
+static void perf_env_guard_restore(struct perf_env_guard *g)
+{
+    if (g->had) setenv(g->name, strbuf_cstr(&g->saved), 1);
+    else unsetenv(g->name);
+    strbuf_free(&g->saved);
+}
+
 static void t_perf_gpu_selection_and_gl_info(void)
 {
     require(expect(engine_init_headless((struct engine_headless_opts) {
@@ -387,9 +478,9 @@ static void t_perf_gpu_selection_and_gl_info(void)
         .gpu = engine_gpu_auto,
     })));
     struct engine_gl_info auto_info = engine_gl_info();
-    expect_not_null(auto_info.renderer);
-    expect_not_null(auto_info.vendor);
-    expect_not_null(auto_info.version);
+    expect_gt(auto_info.renderer.len, 0U);
+    expect_gt(auto_info.vendor.len, 0U);
+    expect_gt(auto_info.version.len, 0U);
     engine_close();
 
     require(expect(engine_init_headless((struct engine_headless_opts) {
@@ -398,8 +489,24 @@ static void t_perf_gpu_selection_and_gl_info(void)
         .gpu = engine_gpu_software,
     })));
     struct engine_gl_info sw_info = engine_gl_info();
-    expect_not_null(sw_info.renderer);
+    expect_gt(sw_info.renderer.len, 0U);
     expect(sw_info.is_software);
+    engine_close();
+
+    // LIBGL_ALWAYS_SOFTWARE=1 promotes engine_gpu_auto to software.
+    const char *prev_sw = getenv("LIBGL_ALWAYS_SOFTWARE");
+    locus_cleanup(perf_env_guard_restore) struct perf_env_guard sw_guard = {
+        .name = "LIBGL_ALWAYS_SOFTWARE",
+        .had = prev_sw != nullptr,
+        .saved = prev_sw ? strbuf_from(make_str_cstr(prev_sw)) : (struct strbuf) {0},
+    };
+    require(setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1) == 0);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(64, 64),
+        .no_msaa = true,
+        .gpu = engine_gpu_auto,
+    })));
+    expect(engine_gl_info().is_software);
     engine_close();
 
     test_stderr_clear();
@@ -413,6 +520,84 @@ static void t_perf_gpu_selection_and_gl_info(void)
     expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
 }
 
+static void t_perf_gpu_telescoping_and_midframe_toggle(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(64, 64),
+        .no_msaa = true,
+    })));
+
+    // 1. Mid-frame detailed toggle latches cleanly per frame.
+    engine_perf_set_detailed(engine_perf_src_bench, false);
+    struct perf_test_host_ctx host = { .toggle_mid_frame = true, .toggle_to = true };
+    engine_set_host((struct engine_host) { .render = perf_test_host_render, .ctx = &host });
+
+    engine_step();
+    engine_perf_flush();
+    const struct engine_perf_frame *f_on = engine_perf_latest_ready();
+    require_not_null(f_on);
+    expect(!f_on->detailed);
+    for (size_t i = 0; i < engine_perf_stage_len; ++i) {
+        expect_eq(f_on->stage.cpu_ns[i], 0ULL);
+        expect_eq(f_on->stage.gpu_ns[i], 0ULL);
+    }
+
+    host = (struct perf_test_host_ctx) { .toggle_mid_frame = true, .toggle_to = false };
+    engine_step();
+    engine_perf_flush();
+    const struct engine_perf_frame *f_off = engine_perf_latest_ready();
+    require_not_null(f_off);
+    expect(f_off->detailed);
+    expect_gt(f_off->stage.cpu_ns[engine_perf_stage_albedo], 0ULL);
+
+    host = (struct perf_test_host_ctx) { .draw_quad = true };
+    engine_step();
+    engine_perf_flush();
+    const struct engine_perf_frame *f_next = engine_perf_latest_ready();
+    require_not_null(f_next);
+    expect(!f_next->detailed);
+
+    // 2. GPU-inside-GPU telescoping preserves outer and inner GPU spans.
+    struct render_target *rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(256, 256),
+        .fmt = render_target_fmt_rgba8,
+    });
+    require_not_null(rt);
+
+    engine_perf_set_detailed(engine_perf_src_bench, true);
+    host = (struct perf_test_host_ctx) { .telescope = true, .rt = rt };
+    engine_step();
+    engine_perf_flush();
+    const struct engine_perf_frame *f_tele = engine_perf_latest_ready();
+    require_not_null(f_tele);
+    expect(f_tele->gpu_ready);
+    expect_gt(f_tele->stage.gpu_ns[engine_perf_stage_albedo], 0ULL);
+    expect_gt(f_tele->stage.gpu_ns[engine_perf_stage_light_accum], 0ULL);
+    uint64_t tele_gpu_sum = 0;
+    for (size_t i = 0; i < engine_perf_stage_len; ++i)
+        tele_gpu_sum += f_tele->stage.gpu_ns[i];
+    expect_le(tele_gpu_sum, f_tele->total.gpu_ns);
+
+    // 3. > perf_gpu_queries_cap inner GPU scopes still close outer GPU span safely.
+    host = (struct perf_test_host_ctx) { .overflow_queries = true, .rt = rt };
+    engine_step();
+    engine_perf_flush();
+    const struct engine_perf_frame *f_ovf = engine_perf_latest_ready();
+    require_not_null(f_ovf);
+    expect(f_ovf->gpu_ready);
+    expect_gt(f_ovf->stage.gpu_ns[engine_perf_stage_albedo], 0ULL);
+    expect_gt(f_ovf->stage.gpu_ns[engine_perf_stage_light_accum], 0ULL);
+    uint64_t ovf_gpu_sum = 0;
+    for (size_t i = 0; i < engine_perf_stage_len; ++i)
+        ovf_gpu_sum += f_ovf->stage.gpu_ns[i];
+    expect_le(ovf_gpu_sum, f_ovf->total.gpu_ns);
+
+    engine_perf_set_detailed(engine_perf_src_bench, false);
+    engine_set_host((struct engine_host) {0});
+    render_target_free(rt);
+    engine_close();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -424,4 +609,5 @@ static const struct test_case perf_tests[] = {
     test_case(perf_ring_and_history_wrap),
     test_case(perf_non_gl_mock),
     test_case(perf_gpu_selection_and_gl_info),
+    test_case(perf_gpu_telescoping_and_midframe_toggle),
 };

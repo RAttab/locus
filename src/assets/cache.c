@@ -79,6 +79,7 @@ struct cache_lru
 struct assets_cache
 {
     struct strbuf cache_dir; // Immutable after init; read-only on workers
+    bool read_only;          // Immutable after init; skips disk writes on workers
     struct { struct cache_lru thumbs, previews, canvas; } lru;
     struct worker_pool *pool;
 
@@ -200,9 +201,10 @@ static struct image cache_decode_scaled(
 }
 
 static struct image cache_decode_thumb(
-        struct str cache_dir, const struct cache_src *src, bool *saved_out)
+        struct str cache_dir, const struct cache_src *src,
+        bool read_only, bool *out_saved)
 {
-    if (saved_out) *saved_out = false;
+    if (out_saved) *out_saved = false;
     uint32_t max_w = assets_thumb_px, max_h = assets_thumb_px;
     cache_thumb_bounds(src->kind, src->flags, &max_w, &max_h);
 
@@ -228,9 +230,9 @@ static struct image cache_decode_thumb(
     if (image_is_nil(thumb)) return fallback;
 
     image_free(&fallback);
-    if (!strbuf_empty(&cpath)) {
+    if (!read_only && !strbuf_empty(&cpath)) {
         bool saved = cache_save_thumb_webp(strbuf_str(&cpath), &thumb);
-        if (saved_out) *saved_out = saved;
+        if (out_saved) *out_saved = saved;
     }
     return thumb;
 }
@@ -500,7 +502,7 @@ static struct image cache_worker_decode(
     };
     switch (job->tier) {
     case cache_tier_thumb:
-        return cache_decode_thumb(strbuf_str(&c->cache_dir), &src, saved_out);
+        return cache_decode_thumb(strbuf_str(&c->cache_dir), &src, c->read_only, saved_out);
     case cache_tier_preview:
         return cache_decode_scaled(&src, assets_preview_max_px, assets_preview_max_px);
     case cache_tier_canvas:
@@ -640,6 +642,7 @@ static void assets_cache_init(
 {
     *c = (struct assets_cache) { .canvas_frame = { .gen = 1U } };
     if (!str_empty(cache_dir)) strbuf_set(&c->cache_dir, cache_dir);
+    c->read_only = opts->read_only;
     c->lru.thumbs.cap = opts->gpu.thumb_cap ? opts->gpu.thumb_cap : assets_gpu_thumb_cap;
     c->lru.previews.cap = opts->gpu.preview_cap ? opts->gpu.preview_cap : assets_gpu_preview_cap;
     c->lru.canvas.cap = opts->gpu.canvas_cap ? opts->gpu.canvas_cap : assets_gpu_canvas_cap;
@@ -710,7 +713,7 @@ static void assets_cache_evict_id(struct assets_cache *c, asset_id id)
     assets_cache_evict_mem(c, id);
 
     locus_cleanup(strbuf_free) struct strbuf cpath = {0};
-    if (cache_thumb_path(strbuf_str(&c->cache_dir), id, &cpath) &&
+    if (!c->read_only && cache_thumb_path(strbuf_str(&c->cache_dir), id, &cpath) &&
         file_remove(strbuf_str(&cpath)))
     {
         atomic_fetch_add_explicit(&c->thumbs.gen, 1U, memory_order_relaxed);
@@ -907,16 +910,16 @@ static bool assets_cache_clear_thumbs(struct assets_cache *c)
     cache_lru_free(&c->lru.thumbs);
     c->lru.thumbs.cap = thumb_cap;
 
-    bool ok = cache_disk_clear_thumbs(strbuf_str(&c->cache_dir));
+    bool ok = c->read_only || cache_disk_clear_thumbs(strbuf_str(&c->cache_dir));
     atomic_fetch_add_explicit(&c->thumbs.gen, 1U, memory_order_relaxed);
     return ok;
 }
 
 static bool assets_cache_decode_thumb_sync(
         struct str cache_dir, const struct cache_src *src,
-        struct image *out, bool *out_saved)
+        bool read_only, struct image *out, bool *out_saved)
 {
     assert(out);
-    *out = cache_decode_thumb(cache_dir, src, out_saved);
+    *out = cache_decode_thumb(cache_dir, src, read_only, out_saved);
     return !image_is_nil(*out);
 }

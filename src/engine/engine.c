@@ -208,6 +208,11 @@ static void engine_view_pop(struct engine_view prev)
     engine.view = prev;
 }
 
+static struct str engine_headless_drm_node(void)
+{
+    return strbuf_str(&engine.headless.drm_node);
+}
+
 
 // -----------------------------------------------------------------------------
 // lifecycle
@@ -287,7 +292,10 @@ void engine_step(void)
         perf_gpu_begin();
         render_target_begin(engine.headless.target, rgba_black());
         if (engine.host.render) engine.host.render(engine.host.ctx);
-        render_target_end();
+        {
+            engine_perf_scope(engine_perf_stage_canvas_flush, true);
+            render_target_end();
+        }
         perf_gpu_end();
     }
     else if (engine.view.viewport.w > 0 && engine.view.viewport.h > 0) {

@@ -33,6 +33,7 @@ static struct engine_view engine_view_push(struct engine_view next);
 static void engine_view_pop(struct engine_view prev);
 static void window_close(void);
 static void headless_close(void);
+static struct str engine_headless_drm_node(void);
 
 #include "engine/glad/gl.c"
 #include "engine/threads.c"

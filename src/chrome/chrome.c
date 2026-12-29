@@ -157,6 +157,7 @@ void chrome_init(struct chrome_opts opts)
     struct assets_db_opts assets_opts = {
         .no_default_root = !mount_user_assets,
         .default_root = has_assets_dir ? opts.assets_dir : str_nil(),
+        .read_only = !opts.user_cfg && mount_user_assets,
     };
 
     session_init((struct session_opts) {
@@ -346,6 +347,11 @@ static void chrome_clamp_resizing_drawer(enum chrome_slot slot, unit max_w)
         ui_panel_resize(p, make_dim(max_w, 0));
 }
 
+static bool chrome_slotless_visible(const struct chrome_view_state *s)
+{
+    return s->panel ? s->panel->visible : s->visible;
+}
+
 static bool chrome_view_visible(enum chrome_view view)
 {
     if (!view) return false;
@@ -359,7 +365,7 @@ static bool chrome_view_visible(enum chrome_view view)
         }
         return false;
     }
-    return state->visible;
+    return chrome_slotless_visible(state);
 }
 
 bool chrome_visible(enum chrome_view view)
@@ -383,7 +389,9 @@ static struct rect chrome_chrome_and_canvas(
             win.x + rail_w, win.y, locus_max(win.w - rail_w, (unit) 0), above_h);
 }
 
-static void chrome_event_view(enum chrome_view view)
+static bool chrome_view_hits_point(enum chrome_view view, struct pos p);
+
+static void chrome_event_view(enum chrome_view view, bool occluded)
 {
     if (!view) return;
     struct chrome_view_state *state = chrome.views + view;
@@ -391,6 +399,7 @@ static void chrome_event_view(enum chrome_view view)
 
     bool pop_skip = false;
     if (state->panel) {
+        state->panel->occluded = occluded;
         switch (ui_panel_event(state->panel))
         {
         case ui_panel_ev_close: { chrome_hide(view); return; }
@@ -436,19 +445,20 @@ void chrome_event(void)
     if (!ui_scope_is_active(chrome_scope_editor_text_edit))
         (void) ui_cmd_dispatch();
 
-    chrome_perf_hud_event();
+    chrome_event_view(chrome_view_perf_hud, false);
+    bool hud_hit = chrome_view_hits_point(chrome_view_perf_hud, ev_mouse_pos());
 
-    chrome_event_view(chrome_view_rail);
-    chrome_event_view(chrome_view_status);
-    chrome_event_view(chrome.slots[u64_ctz(chrome_slot_left)]);
-    chrome_event_view(chrome.slots[u64_ctz(chrome_slot_right)]);
+    chrome_event_view(chrome_view_rail, false);
+    chrome_event_view(chrome_view_status, false);
+    chrome_event_view(chrome.slots[u64_ctz(chrome_slot_left)], hud_hit);
+    chrome_event_view(chrome.slots[u64_ctz(chrome_slot_right)], hud_hit);
 
     struct rect rail_r = rect_nil(), st_r = rect_nil();
     struct rect canvas_r = chrome_chrome_and_canvas(engine_area(), &rail_r, &st_r);
     chrome_clamp_resizing_drawer(chrome_slot_left, canvas_r.w);
     chrome_clamp_resizing_drawer(chrome_slot_right, canvas_r.w);
 
-    chrome_event_view(chrome.slots[u64_ctz(chrome_slot_back)]);
+    chrome_event_view(chrome.slots[u64_ctz(chrome_slot_back)], hud_hit);
     chrome_workspace_event();
 }
 
@@ -456,13 +466,14 @@ static bool chrome_view_hits_point(enum chrome_view view, struct pos p)
 {
     if (!chrome_view_visible(view)) return false;
     const struct chrome_view_state *state = chrome.views + view;
-    return state->panel && rect_contains(state->panel->w.r, p);
+    if (state->panel) return rect_contains(state->panel->w.r, p);
+    return state->fn.elem && rect_contains(state->fn.elem(state->state, str_lit("panel")), p);
 }
 
 bool chrome_point_occluded(struct pos p)
 {
     if (ui_overlay_active()) return true;
-    if (chrome_perf_hud_hits_point(p)) return true;
+    if (chrome_view_hits_point(chrome_view_perf_hud, p)) return true;
     if (chrome_view_hits_point(chrome_view_rail, p)) return true;
     if (chrome_view_hits_point(chrome_view_status, p)) return true;
     if (chrome_view_hits_point(chrome.slots[u64_ctz(chrome_slot_left)], p)) return true;
@@ -505,7 +516,8 @@ static void chrome_canvas_and_right(struct rect *canvas_out, unit *right_w_out)
 }
 
 static void chrome_render_view(
-        enum chrome_view view, struct rect panel_rect, struct ui_panel **cursor_panel)
+        enum chrome_view view, struct rect panel_rect,
+        struct ui_panel **cursor_panel, bool occluded)
 {
     if (!chrome_view_visible(view)) return;
     struct chrome_view_state *state = chrome.views + view;
@@ -514,10 +526,11 @@ static void chrome_render_view(
 
     struct rect inner = panel_rect;
     if (state->panel) {
+        state->panel->occluded = occluded;
         if (state->fn.layout) state->fn.layout(state->state, panel_rect);
         ui_panel_render(state->panel, panel_rect);
         inner = ui_panel_content_rect(state->panel, panel_rect);
-        if (rect_contains(state->panel->w.r, ev_mouse_pos()))
+        if (!occluded && rect_contains(state->panel->w.r, ev_mouse_pos()))
             *cursor_panel = state->panel;
     }
     if (state->fn.render) state->fn.render(state->state, inner);
@@ -542,23 +555,27 @@ void chrome_render(void)
         ? make_rect(canvas_r.x, canvas_r.y, left_w, canvas_r.h) : rect_nil();
     struct rect right_r = chrome_view_visible(right_v)
         ? make_rect(win.x + win.w - right_w, canvas_r.y, right_w, canvas_r.h) : rect_nil();
+    struct rect hud_area = make_rect(
+            canvas_r.x, canvas_r.y,
+            locus_max(canvas_r.w - right_w, (unit) 0), canvas_r.h);
+    bool hud_hit = chrome_view_hits_point(chrome_view_perf_hud, ev_mouse_pos());
 
-    chrome_render_view(back_v, canvas_r, &cursor_panel);
+    chrome_render_view(back_v, canvas_r, &cursor_panel, hud_hit);
 
     {
         engine_perf_scope(engine_perf_stage_events_ui, false);
         {
             render_layer_push_max();
-            chrome_render_view(chrome_view_rail, rail_r, &cursor_panel);
-            chrome_render_view(chrome_view_status, st_r, &cursor_panel);
-            chrome_render_view(left_v, left_r, &cursor_panel);
-            chrome_render_view(right_v, right_r, &cursor_panel);
+            chrome_render_view(chrome_view_rail, rail_r, &cursor_panel, false);
+            chrome_render_view(chrome_view_status, st_r, &cursor_panel, false);
+            chrome_render_view(left_v, left_r, &cursor_panel, hud_hit);
+            chrome_render_view(right_v, right_r, &cursor_panel, hud_hit);
             render_layer_pop();
         }
 
         {
             render_layer_push_max();
-            chrome_perf_hud_render(canvas_r, right_w);
+            chrome_render_view(chrome_view_perf_hud, hud_area, &cursor_panel, false);
             render_layer_pop();
         }
 
@@ -698,30 +715,18 @@ void chrome_show_arg(enum chrome_view view, uint64_t arg)
     if (state->modal) { chrome_show_modal(state, arg); return; }
 
     if (!state->slots) {
-        if (state->panel) {
-            if (state->panel->visible) {
-                chrome_flush_sync(state);
-                if (state->view != view || !state->panel->visible) return;
-                if (arg && state->fn.show_arg) state->fn.show_arg(state->state, arg);
-                return;
-            }
-            ui_panel_show(state->panel);
-        }
-        else if (state->visible) {
+        if (chrome_slotless_visible(state)) {
             chrome_flush_sync(state);
-            if (state->view != view || !state->visible) return;
+            if (state->view != view || !chrome_slotless_visible(state)) return;
             if (arg && state->fn.show_arg) state->fn.show_arg(state->state, arg);
             return;
         }
+        if (state->panel) ui_panel_show(state->panel);
         state->visible = true;
         chrome_flush_sync(state);
-        if (state->view != view || (state->panel && !state->panel->visible) ||
-            (!state->panel && !state->visible))
-        {
-            return;
-        }
+        if (state->view != view || !chrome_slotless_visible(state)) return;
         chrome_call_show(state, arg);
-        if (state->view == view && (!state->panel || state->panel->visible))
+        if (state->view == view && chrome_slotless_visible(state))
             chrome_sync_canvas_scope(view, true);
         return;
     }
@@ -794,7 +799,7 @@ void chrome_hide(enum chrome_view view)
     }
 
     if (!state->slots) {
-        if (state->panel ? !state->panel->visible : !state->visible) return;
+        if (!chrome_slotless_visible(state)) return;
         chrome_hide_state(view, state);
         return;
     }
@@ -825,7 +830,7 @@ void chrome_toggle(enum chrome_view view)
     }
 
     if (!state->slots) {
-        if (state->panel ? state->panel->visible : state->visible) chrome_hide(view);
+        if (chrome_slotless_visible(state)) chrome_hide(view);
         else chrome_show(view);
         return;
     }
@@ -852,7 +857,7 @@ static bool chrome_view_is_active(const struct chrome_view_state *state, enum ch
         }
         return false;
     }
-    return state->panel ? state->panel->visible : state->visible;
+    return chrome_slotless_visible(state);
 }
 
 struct rect chrome_elem_rect(enum chrome_view view, struct str elem)

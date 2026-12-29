@@ -45,6 +45,13 @@ enum engine_vram_cat : uint8_t
     engine_vram_len,
 };
 
+enum engine_vram_driver : uint8_t
+{
+    engine_vram_driver_nil = 0,
+    engine_vram_driver_nvx,
+    engine_vram_driver_ati,
+};
+
 enum engine_perf_light_bits : uint8_t
 {
     engine_perf_light_walls   = 1u << 0,
@@ -65,7 +72,7 @@ enum engine_perf_light_bits : uint8_t
 struct engine_perf_counters
 {
     struct { uint32_t draws, quads, tris; } render;
-    struct { uint32_t walls, wall_idx, statics, dyns; uint8_t dirty; } light;
+    struct { uint32_t walls, wall_idx, statics, dyns; enum engine_perf_light_bits dirty; } light;
     struct { uint32_t mesh_hits, mesh_misses, brush_uploads; } cache;
 };
 
@@ -90,8 +97,7 @@ struct engine_vram_stats
     uint64_t peak_bytes;
     struct
     {
-        bool available;
-        const char *source;
+        enum engine_vram_driver source;
         uint64_t free_bytes;
         uint64_t total_bytes;
     } driver;
@@ -99,10 +105,10 @@ struct engine_vram_stats
 
 struct engine_gl_info
 {
-    const char *renderer;
-    const char *vendor;
-    const char *version;
-    const char *drm_node;
+    struct str renderer;
+    struct str vendor;
+    struct str version;
+    struct str drm_node;
     bool is_software;
 };
 
@@ -137,7 +143,7 @@ void engine_perf_scope_end(struct engine_perf_scope_guard *g);
 
 void engine_perf_count_mesh_cache(bool hit);
 void engine_perf_count_brush_upload(uint32_t chunks);
-void engine_perf_count_light_domain(uint8_t bits);
+void engine_perf_count_light_domain(enum engine_perf_light_bits bits);
 void engine_perf_count_light_scene(
         uint32_t walls, uint32_t wall_idx, uint32_t statics, uint32_t dyns);
 
@@ -151,5 +157,6 @@ size_t engine_perf_history(
 struct engine_vram_stats engine_vram_snapshot(bool query_driver);
 struct engine_gl_info engine_gl_info(void);
 
-const char *engine_perf_stage_name(enum engine_perf_stage stage);
-const char *engine_vram_cat_name(enum engine_vram_cat cat);
+struct str engine_perf_stage_name(enum engine_perf_stage stage);
+struct str engine_vram_cat_name(enum engine_vram_cat cat);
+struct str engine_vram_driver_str(enum engine_vram_driver driver);

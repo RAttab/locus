@@ -81,6 +81,7 @@ struct assets_scan_job
     struct strbuf prefabs_dir;
     struct { struct strbuf idx_path, blob; } prev;
     struct assets_catalog result;
+    bool read_only;
     bool ok;
 };
 
@@ -113,6 +114,7 @@ struct assets_db
     struct assets_scan_job *scan;
     struct assets_progress last_scan;
     uint32_t gen;
+    bool read_only;
 };
 
 static void assets_embed_store_free(struct assets_embed_store *);
@@ -151,9 +153,10 @@ static void assets_scan_job_free(struct assets_scan_job *job)
 static bool assets_build_catalog(
         const struct assets_catalog_builder *b,
         struct str cache_dir,
+        bool read_only,
         struct assets_catalog *out)
 {
-    if (!str_empty(cache_dir)) {
+    if (!read_only && !str_empty(cache_dir)) {
         locus_cleanup(strbuf_free) struct strbuf idx_path = {0};
         path_join(&idx_path, cache_dir, str_lit("assets.idx"));
         if (assets_idx_save(b, strbuf_str(&idx_path))
@@ -180,7 +183,10 @@ static void assets_scan_worker(struct worker *, void *raw)
     bool ok = assets_scan_build(
             &job->cfg, strbuf_str(&job->prefabs_dir),
             prev.entries.len ? &prev : nullptr, &job->ctx, &b);
-    if (ok) ok = assets_build_catalog(&b, strbuf_str(&job->cache_dir), &job->result);
+    if (ok) {
+        ok = assets_build_catalog(
+                &b, strbuf_str(&job->cache_dir), job->read_only, &job->result);
+    }
     job->ok = ok;
 }
 
@@ -241,6 +247,7 @@ struct assets_db *assets_db_alloc(struct assets_db_opts opts)
 {
     struct assets_db *db = mem_alloc_t(db);
     db->gen = 1U;
+    db->read_only = opts.read_only;
 
     bool allow_defaults = !opts.no_default_root;
     assets_resolve_opt_path(
@@ -346,6 +353,7 @@ void assets_db_scan_async(struct assets_db *db)
     assets_db_cancel_scan(db);
 
     struct assets_scan_job *job = mem_alloc_t(job);
+    job->read_only = db->read_only;
     assets_clone_scan_cfg(&job->cfg, &db->cfg);
     if (!strbuf_empty(&db->paths.cache))
         strbuf_set(&job->cache_dir, strbuf_str(&db->paths.cache));
@@ -375,7 +383,10 @@ static bool assets_db_scan_sync_with(struct assets_db *db, bool force_prefabs)
     bool ok = assets_scan_build(
             &db->cfg, strbuf_str(&db->paths.prefabs), prev, &ctx, &b);
     struct assets_catalog next = {0};
-    if (ok) ok = assets_build_catalog(&b, strbuf_str(&db->paths.cache), &next);
+    if (ok) {
+        ok = assets_build_catalog(
+                &b, strbuf_str(&db->paths.cache), db->read_only, &next);
+    }
 
     assets_record_scan_stats(
             &db->last_scan, &ctx, ok ? assets_scan_idle : assets_scan_error);
@@ -415,7 +426,8 @@ bool assets_db_rescan_prefabs(struct assets_db *db)
 bool assets_db_delete_prefab(struct assets_db *db, asset_id id)
 {
     assert(db);
-    if (id == asset_id_nil || strbuf_empty(&db->paths.prefabs)) return false;
+    if (db->read_only || id == asset_id_nil || strbuf_empty(&db->paths.prefabs))
+        return false;
 
     const struct assets_entry_rec *e = assets_catalog_find(&db->catalog, id);
     if (!e || e->kind != asset_kind_prefab) return false;
@@ -548,7 +560,7 @@ bool assets_db_decode_thumb_sync(
 
     bool saved = false;
     bool ok = assets_cache_decode_thumb_sync(
-            strbuf_str(&db->paths.cache), &src, out, &saved);
+            strbuf_str(&db->paths.cache), &src, db->read_only, out, &saved);
     if (saved) atomic_fetch_add_explicit(&db->cache.thumbs.gen, 1U, memory_order_relaxed);
     return ok;
 }

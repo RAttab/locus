@@ -44,10 +44,10 @@ static void bench_gl_reset(void)
 void bench_record_gl_info(void)
 {
     struct engine_gl_info info = engine_gl_info();
-    strbuf_set_cstr(&bench_state.gl.renderer, info.renderer ? info.renderer : "");
-    strbuf_set_cstr(&bench_state.gl.vendor, info.vendor ? info.vendor : "");
-    strbuf_set_cstr(&bench_state.gl.version, info.version ? info.version : "");
-    strbuf_set_cstr(&bench_state.gl.drm_node, info.drm_node ? info.drm_node : "");
+    strbuf_set(&bench_state.gl.renderer, info.renderer);
+    strbuf_set(&bench_state.gl.vendor, info.vendor);
+    strbuf_set(&bench_state.gl.version, info.version);
+    strbuf_set(&bench_state.gl.drm_node, info.drm_node);
     bench_state.gl.is_software = info.is_software;
     bench_state.gl.recorded = true;
 }
@@ -390,7 +390,7 @@ static void bench_emit_json(
 
     json_w_field_arr_open(&jw, "stage_names");
     for (enum engine_perf_stage st = 0; st < engine_perf_stage_len; ++st)
-        json_w_str(&jw, make_str_cstr(engine_perf_stage_name(st)));
+        json_w_str(&jw, engine_perf_stage_name(st));
     json_w_arr_close(&jw);
 
     json_w_field_obj_open(&jw, "gl");

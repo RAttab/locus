@@ -123,6 +123,7 @@ void ui_panel_hide(struct ui_panel *panel)
 {
     assert(panel);
     panel->visible = false;
+    panel->occluded = false;
     panel->drag.mode = ui_panel_drag_none;
     panel->resize.active = ui_panel_edge_none;
     ui_tooltip_unset();
@@ -209,7 +210,7 @@ static struct rect ui_panel_title_rect(const struct ui_panel *panel)
 
 static bool ui_panel_close_hover(const struct ui_panel *panel)
 {
-    if (!panel->closable || panel->kind == ui_panel_menu) return false;
+    if (!panel->closable || panel->kind == ui_panel_menu || panel->occluded) return false;
     if (ui_overlay_blocks_panel(panel)) return false;
     if (ui_capture_any() && !ui_capture_is(&panel->w)) return false;
     return ev_mouse_in(panel->close);
@@ -217,7 +218,7 @@ static bool ui_panel_close_hover(const struct ui_panel *panel)
 
 static enum ui_panel_edge ui_panel_hit_edges(const struct ui_panel *panel, struct pos m)
 {
-    if (!panel->resize.edges || !panel->visible) return ui_panel_edge_none;
+    if (!panel->resize.edges || !panel->visible || panel->occluded) return ui_panel_edge_none;
     if (panel->w.w <= 0 || panel->w.h <= 0) return ui_panel_edge_none;
     if (ui_overlay_blocks_panel(panel)) return ui_panel_edge_none;
     if (ui_capture_any() && !ui_capture_is(&panel->w)) return ui_panel_edge_none;
@@ -381,6 +382,7 @@ static void ui_panel_start_drag(struct ui_panel *panel, enum ui_panel_drag mode)
 static void ui_panel_press(
         struct ui_panel *panel, const struct ev_button *ev, struct rect title_r)
 {
+    if (panel->occluded) return;
     if (ui_panel_close_hover(panel)) {
         ui_panel_start_drag(panel, ui_panel_drag_close);
         ui_focus_panel_acquire(panel);
@@ -470,7 +472,7 @@ enum ui_panel_ev ui_panel_event(struct ui_panel *panel)
     }
 
     ui_layout_event(&panel->layout);
-    ui_layout_hover_tooltip(&panel->layout);
+    if (!panel->occluded) ui_layout_hover_tooltip(&panel->layout);
     return ui_panel_ev_nil;
 }
 

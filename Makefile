@@ -538,7 +538,7 @@ bench-%: $(PREFIX)/bench/%
 
 VISUAL_BASE    ?= master
 VISUAL_SCRIPTS ?=
-VISUAL_HIDPI   ?= workspace curves objects_stress lighting_stress brush_stress
+VISUAL_HIDPI   ?= workspace curves objects_stress lighting_stress brush_stress perf_hud
 VISUAL_SIZE    ?= 1280x800
 
 .PHONY: visual-assets

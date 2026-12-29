@@ -192,8 +192,86 @@ static void t_perf_hud_tiny_window_clamping(void)
     chrome_ws_test_headless_end();
 }
 
+struct perf_hud_home_guard
+{
+    bool had_home;
+    struct strbuf saved;
+};
+
+static void perf_hud_home_guard_restore(struct perf_hud_home_guard *g)
+{
+    if (g->had_home) setenv("HOME", strbuf_cstr(&g->saved), 1);
+    else unsetenv("HOME");
+    strbuf_free(&g->saved);
+}
+
 static void t_perf_hud_mount_user_assets_opts(void)
 {
+    const char *prev_home = getenv("HOME");
+    locus_cleanup(perf_hud_home_guard_restore) struct perf_hud_home_guard home_guard = {
+        .had_home = prev_home != nullptr,
+        .saved = prev_home ? strbuf_from(make_str_cstr(prev_home)) : (struct strbuf) {0},
+    };
+
+    struct test_tmp_dir tmp = test_tmp_dir_open("/tmp/locus_perf_hud_home_XXXXXX");
+    require(tmp.ok);
+    require(setenv("HOME", tmp.path, 1) == 0);
+
+    locus_cleanup(strbuf_free) struct strbuf locus_dir = {0};
+    locus_cleanup(strbuf_free) struct strbuf assets_dir = {0};
+    locus_cleanup(strbuf_free) struct strbuf cache_dir = {0};
+    locus_cleanup(strbuf_free) struct strbuf cfg_path = {0};
+    locus_cleanup(strbuf_free) struct strbuf idx_path = {0};
+    locus_cleanup(strbuf_free) struct strbuf thumbs_dir = {0};
+    path_join(&locus_dir, make_str_cstr(tmp.path), str_lit(".locus"));
+    path_join(&assets_dir, strbuf_str(&locus_dir), str_lit("assets"));
+    path_join(&cache_dir, strbuf_str(&locus_dir), str_lit("cache"));
+    path_join(&cfg_path, strbuf_str(&locus_dir), str_lit("assets.cfg"));
+    path_join(&idx_path, strbuf_str(&cache_dir), str_lit("assets.idx"));
+    path_join(&thumbs_dir, strbuf_str(&cache_dir), str_lit("thumbs"));
+
+    test_chrome_write_png(test_loc_here(), strbuf_str(&assets_dir),
+            "textures/terrain/cobble.png", 24, make_rgba(120, 120, 130, 255));
+
+    // Seed ~/.locus/cache/assets.idx via an explicit seed DB, then remove assets.cfg
+    // so we can verify read-only mount neither creates assets.cfg nor mutates cache/.
+    struct assets_db *seed = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = strbuf_str(&cfg_path),
+        .cache_dir = strbuf_str(&cache_dir),
+        .default_root = strbuf_str(&assets_dir),
+    });
+    require_not_null(seed);
+    require(assets_db_scan_sync(seed));
+    assets_db_free(seed);
+    if (file_exists(strbuf_str(&cfg_path)))
+        (void) file_remove(strbuf_str(&cfg_path));
+    require(!file_exists(strbuf_str(&cfg_path)));
+    require(file_exists(strbuf_str(&idx_path)));
+
+    locus_cleanup(strbuf_free) struct strbuf idx_before = {0};
+    require(file_read_all(strbuf_str(&idx_path), 1U << 20, &idx_before));
+    struct file_info fi_before = {0};
+    require(file_stat(strbuf_str(&idx_path), &fi_before));
+
+    // 1. mount_user_assets = false isolates from ~/.locus.
+    engine_test_init(make_rect(0, 0, 800, 600));
+    ev_inject_reset();
+    chrome_init((struct chrome_opts) {
+        .user_cfg = false,
+        .mount_user_assets = false,
+    });
+    chrome_reset();
+    engine_set_host(chrome_test_host());
+    engine_step();
+    {
+        struct assets_query_res res = {0};
+        assets_query(session_assets_db(), (struct assets_query_opts) {0}, &res);
+        expect_eq(res.ids.len, 0U);
+        assets_query_res_free(&res);
+    }
+    chrome_test_end();
+
+    // 2. mount_user_assets = true loads ~/.locus/cache/assets.idx strictly read-only.
     engine_test_init(make_rect(0, 0, 800, 600));
     ev_inject_reset();
     chrome_init((struct chrome_opts) {
@@ -205,9 +283,129 @@ static void t_perf_hud_mount_user_assets_opts(void)
     engine_step();
 
     expect(!chrome_is_user_cfg());
-    expect_not_null(session_assets_db());
+    struct assets_db *db = session_assets_db();
+    require_not_null(db);
+
+    struct assets_query_res res = {0};
+    assets_query(db, (struct assets_query_opts) {0}, &res);
+    require(expect_eq(res.ids.len, 1U));
+    asset_id id = res.ids.v[0];
+    assets_query_res_free(&res);
+
+    // Exercise config, thumbnail decode, cache clear, and rescan mutations; none may touch disk.
+    (void) assets_db_toggle_favorite(db, id);
+    (void) assets_db_set_pack_disabled(db, str_lit("default"), true);
+    (void) assets_db_set_pack_disabled(db, str_lit("default"), false);
+    struct assets_ui_cfg ucfg = { .favorites_only = true };
+    assets_db_set_ui_profile(db, str_lit("area"), &ucfg);
+    locus_cleanup(image_free) struct image thumb = {0};
+    expect(assets_db_decode_thumb_sync(db, id, &thumb));
+    expect(!image_is_nil(thumb));
+    expect(assets_db_thumb_cache_clear(db));
+    expect(assets_db_scan_sync(db));
 
     chrome_test_end();
+
+    expect(!file_exists(strbuf_str(&cfg_path)));
+    expect(!path_is_dir(strbuf_str(&thumbs_dir)));
+    locus_cleanup(strbuf_free) struct strbuf idx_after = {0};
+    require(file_read_all(strbuf_str(&idx_path), 1U << 20, &idx_after));
+    struct file_info fi_after = {0};
+    require(file_stat(strbuf_str(&idx_path), &fi_after));
+    expect(str_eq(strbuf_str(&idx_before), strbuf_str(&idx_after)));
+    expect_eq(fi_after.mtime, fi_before.mtime);
+
+    test_tmp_dir_close(&tmp);
+}
+
+static void t_perf_hud_overlap_isolation(void)
+{
+    chrome_ws_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(340, 480),
+        .no_msaa = true,
+    });
+    engine_step();
+
+    // Open Scene on the left (w=250, x=[38..288]) and F3 HUD (w=248, x=[84..332]) so
+    // HUD's pause button and Scene's right resize grip both fall inside the overlap.
+    chrome_show_slot(chrome_view_scene, chrome_slot_left);
+    chrome_test_press_key(ev_key_f3, ev_mods_nil);
+    for (int i = 0; i < 6; ++i) engine_step();
+
+    struct rect scene_r = chrome_elem_rect(chrome_view_scene, str_lit("panel"));
+    struct rect hud_r = chrome_elem_rect(chrome_view_perf_hud, str_lit("panel"));
+    struct rect pause_r = chrome_elem_rect(chrome_view_perf_hud, str_lit("pause"));
+    require(expect_gt(scene_r.w, 0));
+    require(expect_gt(hud_r.w, 0));
+    require(expect(rect_intersects(scene_r, hud_r)));
+    struct pos pause_pos = make_pos(pause_r.x + pause_r.w / 2, pause_r.y + pause_r.h / 2);
+    require(expect(rect_contains(scene_r, pause_pos)));
+
+    // Hovering pause button over overlapping Scene preserves HUD tooltip and clears cursor_panel.
+    ev_inject_mouse(pause_pos, true);
+    engine_step();
+    expect(ui_tooltip_active());
+    expect(str_eq(ui_tooltip_str(), str_lit("Pause & Inspect")));
+    expect_null(chrome_cursor_panel());
+
+    // Hovering Scene's right resize grip inside HUD must not trigger hresize or cursor_panel.
+    struct pos grip_pos = make_pos(scene_r.x + scene_r.w - 1, hud_r.y + hud_r.h / 2);
+    require(expect(rect_contains(hud_r, grip_pos)));
+    ev_inject_mouse(grip_pos, true);
+    engine_step();
+    expect_ne(engine_test_cursor(), engine_cursor_hresize);
+    expect_null(chrome_cursor_panel());
+
+    chrome_ws_test_headless_end();
+}
+
+static void t_perf_hud_paused_reset_peaks(void)
+{
+    chrome_ws_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(1280, 800),
+        .no_msaa = true,
+    });
+    engine_step();
+
+    chrome_test_press_key(ev_key_f3, ev_mods_nil);
+    chrome_test_click_elem(test_loc_here(), chrome_view_perf_hud, "expand");
+    chrome_hide(chrome_view_tool);
+    engine_step();
+
+    struct rect exp_r = chrome_elem_rect(chrome_view_perf_hud, str_lit("panel"));
+    require(expect_eq(exp_r.w, 344));
+
+    // Pause first so hud->last_seen_seq freezes, then place a static light while paused
+    // and return to Select tool so subsequent idle frames have zero lighting pass work.
+    chrome_test_click_elem(test_loc_here(), chrome_view_perf_hud, "pause");
+    chrome_test_press_key('l', ev_mods_nil);
+    chrome_hide(chrome_view_tool);
+    struct rect canvas_r = session_canvas_rect();
+    ev_inject_mouse(make_pos(canvas_r.x + 120, canvas_r.y + canvas_r.h / 2), true);
+    ev_inject_button_clicks(ev_button_left, ev_state_down, ev_mods_nil, 2);
+    engine_step();
+    ev_inject_button_clicks(ev_button_left, ev_state_up, ev_mods_nil, 2);
+    engine_step();
+    chrome_test_press_key('v', ev_mods_nil);
+    chrome_hide(chrome_view_tool);
+    for (int i = 0; i < 4; ++i) engine_step();
+
+    // Reset Peaks while Paused, then Resume.
+    chrome_test_click_elem(test_loc_here(), chrome_view_perf_hud, "reset");
+    chrome_test_click_elem(test_loc_here(), chrome_view_perf_hud, "pause");
+    engine_step();
+
+    // Lighting stage rows (Light: Heights .. Light: Denoise) in the Peak column must stay
+    // at 0.0 (no backfill from the pre-reset light-placement frame), matching a fresh reset.
+    struct rect stage_peak_col = make_rect(exp_r.x + exp_r.w - 54, exp_r.y + 242, 48, 68);
+    locus_cleanup(image_free) struct image img_resumed = engine_capture();
+
+    chrome_test_click_elem(test_loc_here(), chrome_view_perf_hud, "reset");
+    engine_step();
+    locus_cleanup(image_free) struct image img_fresh_reset = engine_capture();
+    expect(!chrome_test_rects_differ(&img_resumed, &img_fresh_reset, stage_peak_col));
+
+    chrome_ws_test_headless_end();
 }
 
 
@@ -220,4 +418,6 @@ static const struct test_case perf_hud_tests[] = {
     test_case(perf_hud_interactions_and_layout),
     test_case(perf_hud_tiny_window_clamping),
     test_case(perf_hud_mount_user_assets_opts),
+    test_case(perf_hud_overlap_isolation),
+    test_case(perf_hud_paused_reset_peaks),
 };

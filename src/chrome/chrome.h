@@ -177,5 +177,4 @@ void chrome_log(enum status_type, const char *fmt, ...);
 void chrome_rail_init(struct chrome_view_state *);
 void chrome_status_init(struct chrome_view_state *);
 void chrome_shortcuts_init(struct chrome_view_state *);
-void chrome_perf_hud_init(struct chrome_view_state *);
 void chrome_perf_hud_dump(struct strbuf *out);

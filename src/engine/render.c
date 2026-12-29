@@ -604,10 +604,7 @@ static void render_flush_draw(
             (GLint) ((base_quad + cmd->offset) * render_quad_verts),
             (GLsizei) (cmd->count * render_quad_verts));
 
-    if (cmd->kind == render_cmd_light_composite)
-        perf_count_render_draw(1U, 0U, cmd->count);
-    else
-        perf_count_render_draw(1U, cmd->count, cmd->count * 2U);
+    perf_count_render_draw(1U, cmd->count, cmd->count * 2U);
 }
 
 static void render_pass_flush_exec(struct render_pass *pass)

@@ -102,6 +102,7 @@ struct assets_db_opts
     struct str default_root; // nullptr -> ~/.locus/assets
     struct str prefabs_dir;  // nullptr -> ~/.locus/prefabs (unless no_default_root)
     bool no_default_root;    // true for isolated headless/test DBs
+    bool read_only;          // true -> skip all disk writes (cfg/idx/thumbs/prefabs)
     struct
     {
         size_t thumb_cap;    // 0 -> assets_gpu_thumb_cap
