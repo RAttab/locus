@@ -1,0 +1,1355 @@
+#!/usr/bin/env python3
+"""check-smells.py — Advisory LLM code-smell & duplication auditor for Locus.
+
+Usage:
+    python3 scripts/check-smells.py [OPTIONS] [PATHS...]
+
+Detectors (all token-based, advisory exit 0):
+  file_size        .c file exceeds 700 lines (skipped on test/ and GLSL)
+  func_size        non-trivial function exceeds 60 lines (exempts flat init, switch, ui_layout, t_*)
+  nesting          control-flow nesting depth exceeds 3 levels
+  param_count      C function takes >= 6 flat parameters (skipped on GLSL)
+  shared_params    sibling static helpers in a file share >= 4 parameters (*_ctx candidates)
+  static_cluster   non-callback static helpers across files share suffix + full signature
+  passthrough      1-call static pass-through wrapper called once in the same file
+  step_comments    numbered '// 1.' / '// 2.' step comments inside functions > 40 lines
+  reentrancy_bool  boolean re-entrancy suppression flag (suppress_*, ignore_*, in_sync, etc.)
+  layering         >= 15-line static helper in higher module touching only lower-layer symbols
+  clones           alpha-renamed token-shingle duplicate blocks (intra- and cross-function)
+"""
+
+import argparse
+import os
+import re
+import sys
+from collections import defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from clex import (
+    C_KEYWORDS,
+    GLSL_EXTS,
+    GLSL_KEYWORDS,
+    STD_TYPES,
+    Comment,
+    Tok,
+    collect_changed_files,
+    collect_files,
+    skip_balanced,
+    split_top_level,
+    strip_attrs,
+    tokenize_with_comments,
+)
+
+# -----------------------------------------------------------------------------
+# rules, thresholds & allowlists
+# -----------------------------------------------------------------------------
+
+# Default source trees scanned when no positional paths are given.
+DEFAULT_ROOTS = ("src", "res/shaders", "test")
+
+# Active rule registry validated by resolve_rules().
+ALL_RULES = frozenset({
+    "file_size", "func_size", "nesting", "param_count", "shared_params",
+    "static_cluster", "passthrough", "step_comments", "reentrancy_bool",
+    "layering", "clones",
+})
+
+# Logical display order grouping duplication/hoisting rules before shape/complexity rules.
+RULE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Duplication & Hoisting", ("clones", "static_cluster", "layering", "passthrough")),
+    ("Complexity & Shape", ("nesting", "func_size", "file_size", "param_count", "shared_params", "step_comments", "reentrancy_bool")),
+)
+
+# Operators disqualifying a call's argument list from being a trivial pass-through wrapper.
+PASSTHROUGH_DISALLOWED_OPS = frozenset({
+    "(", "?", ":", "+", "-", "*", "/", "%", "&&", "||", "==", "!=", "<", ">", "<=", ">=",
+    "++", "--", "=", "+=", "-=",
+})
+
+# Default hotspot thresholds matching docs/style.md and code-review Track C.
+FILE_MAX_LINES = 700
+FUNC_MAX_LINES = 60
+FUNC_MAX_NESTING = 3
+FUNC_MAX_PARAMS = 6
+SHARED_PARAM_MIN = 4
+STEP_COMMENT_MIN_LINES = 40
+PASSTHROUGH_MAX_LINES = 4
+PASSTHROUGH_MAX_TOKS = 25
+LAYERING_MIN_LINES = 15
+
+# Token-shingle clone detector parameters: rolling window size, stride (guaranteed
+# to seed any span >= K + STRIDE - 1), minimum matched tokens/lines, and max bucket
+# frequency (skips hyper-common boilerplate idioms).
+CLONE_WINDOW = 32
+CLONE_STRIDE = 4
+CLONE_MIN_SPAN = 56
+CLONE_MIN_LINES = 6
+CLONE_MAX_BUCKET = 12
+CLONE_OVERLAP_RATIO = 0.7
+
+# Numbered step comment pattern ('// 1. ...', '// Step 2) ...') for step_comments.
+STEP_COMMENT_RE = re.compile(
+    r"^//\s*(?:step\s+)?([1-9][0-9]?)[.)]\s+\S",
+    re.IGNORECASE,
+)
+
+# Boolean re-entrancy suppression flag naming pattern for reentrancy_bool.
+REENTRANCY_NAME_RE = re.compile(
+    r"^(?:suppress_|ignore_|skip_sync|in_sync|is_syncing|syncing$|reentrant|in_reentry|mute_)"
+)
+
+# UI layout DSL macros from src/ui/ui_builder.h marking declarative layout builders.
+UI_LAYOUT_CALLS = frozenset({
+    "ui_layout_build", "ui_layout_build_tree", "ui_layout_rebuild",
+    "ui_col", "ui_row", "ui_grid", "ui_spacer", "ui_item",
+    "ui_rect_slot", "ui_sublayout", "ui_section", "ui_text",
+    "ui_help", "ui_header", "ui_rule", "ui_form", "ui_field",
+})
+
+# Control-flow keywords that never appear inside trivial single-statement wrappers.
+CTRL_KEYWORDS = frozenset({"if", "for", "while", "switch", "do"})
+
+# Control-flow keywords whose presence marks a clone span as structured logic.
+CLONE_LOGIC_KEYWORDS = CTRL_KEYWORDS | {"return"}
+
+# Inline value-constructor / location callees excluded when counting distinct
+# callees in a clone span so repeated `ui_layout_find_id(..., str_lit(...))` or
+# `expect_eq(test_loc_here(), ...)` lists are not misclassified as logic clones.
+CLONE_TRIVIAL_CALLEES = frozenset({
+    "str_lit", "make_str", "make_pos", "make_dim", "make_rect", "make_pt",
+    "make_rgba", "test_loc_here",
+})
+
+# Lifecycle/callback suffixes excluded from passthrough wrapper flagging.
+PASSTHROUGH_SKIP_SUFFIXES = (
+    "_free", "_cleanup", "_close", "_cb", "_fn", "_cmp", "_hook", "_dtor", "_fini",
+)
+
+# Higher-layer modules audited by layering (checked against LOWER_MODS).
+HIGHER_MODS = frozenset({
+    "map", "io", "assets", "session", "ui", "chrome", "panels", "editor",
+})
+
+# Foundational lower-layer modules that hoistable helpers may depend on.
+LOWER_MODS = frozenset({"common", "utils", "geom", "engine"})
+
+# Identifier prefixes indicating higher-module ownership (layering).
+HIGHER_PREFIXES = (
+    "map_", "hist_", "grid_", "preset_", "palette_", "layer_", "level_", "bundle_",
+    "io_", "dd_", "locus_", "prefab_", "print_", "sexpr_",
+    "assets_", "asset_", "pck_", "session_", "ui_", "chrome_", "cmd_", "status_",
+    "panels_", "panel_", "prefs_", "export_", "scene_", "new_map_", "showcase_",
+    "editor_", "tool_", "canvas_", "area_tool", "brush_tool", "select_tool", "light_tool",
+)
+
+# Generic verbs and nouns ignored as standalone suffixes in static_cluster.
+GENERIC_SUFFIXES = frozenset({
+    "init", "close", "free", "clear", "reset", "open", "new", "alloc", "clone", "copy",
+    "event", "events", "render", "draw", "layout", "update", "sync", "tick", "step",
+    "build", "rebuild", "apply", "commit", "cancel", "begin", "end", "finish", "start",
+    "show", "hide", "toggle", "enable", "disable", "focus", "blur", "click", "drag",
+    "hover", "press", "release", "move", "resize", "scroll", "zoom", "pan",
+    "save", "load", "read", "write", "parse", "emit", "encode", "decode", "format",
+    "get", "set", "add", "del", "rem", "remove", "put", "push", "pop", "insert",
+    "find", "lookup", "query", "search", "match", "check", "valid", "validate",
+    "count", "len", "size", "empty", "dirty", "mark", "notify", "refresh",
+    "cb", "fn", "cmp", "hook", "on", "ui", "elem", "rect", "area", "bounds", "bbox",
+    "hit", "pick", "select", "deselect", "undo", "redo", "create", "destroy",
+    "test", "fuzz", "run", "main", "helper", "impl", "inner", "core", "all",
+    "one", "item", "row", "col", "node", "entry", "slot", "tab", "panel", "modal",
+    "tool", "view", "ctx", "state", "cfg", "opts", "info", "data", "buf", "str",
+    "key", "keys", "mouse", "wheel", "menu", "popup", "tip", "hint", "status",
+    "title", "label", "icon", "color", "style", "theme", "font", "tex", "mesh",
+    "path", "wall", "portal", "area", "light", "object", "text", "group", "brush",
+    "layer", "level", "map", "grid", "curve", "poly", "seg", "pt", "line",
+    "setup", "teardown", "cleanup", "fini", "dispose", "flush", "poll", "wait",
+    "next", "prev", "first", "last", "at", "by", "from", "to", "as", "is", "has",
+    "widgets", "dismiss", "form", "reader", "writer", "list", "case", "cases",
+    "fixture", "env", "scene", "sample", "body", "header", "footer", "bar", "btn",
+})
+
+
+# -----------------------------------------------------------------------------
+# data model
+# -----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Param:
+    type_norm: str
+    name: str
+    raw_ids: tuple[str, ...]
+
+
+@dataclass(slots=True)
+class Func:
+    rel: str
+    tree: str          # "src" (src/ + res/shaders/) or "test"
+    mod: str           # owning module / unity TU name
+    is_glsl: bool
+    name: str
+    start_line: int
+    end_line: int
+    header_line: int
+    is_static: bool
+    is_inline: bool
+    ret_norm: str
+    params: list[Param]
+    body_start: int
+    body_end: int
+    nonblank_lines: int
+    nesting: int = 0
+    is_switch_dispatch: bool = False
+    is_ui_layout: bool = False
+    call_count: int = 0
+    addr_taken: bool = False
+    sole_caller: tuple[str, int] | None = None
+
+
+@dataclass(slots=True)
+class FileInfo:
+    rel: str
+    tree: str
+    mod: str
+    is_glsl: bool
+    lines: list[str]
+    toks: list[Tok]
+    comments: list[Comment]
+    funcs: list[Func] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class Finding:
+    tree: str
+    rule: str
+    score: float
+    metric: str
+    loc: str
+    msg: str
+    files: frozenset[str]
+    sites: tuple[tuple[str, str], ...] = ()
+    extra: int = 0
+
+
+@dataclass(slots=True)
+class ModuleSyms:
+    tags: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
+    idents: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
+
+
+@dataclass(slots=True)
+class _CloneVocab:
+    fixed_ids: dict[str, int] = field(default_factory=dict)
+    ctrl_ids: set[int] = field(default_factory=set)
+    callee_ids: set[int] = field(default_factory=set)
+
+    def intern(self, tok: str, *, is_ctrl: bool = False, is_callee: bool = False) -> int:
+        """Assign or retrieve a positive integer ID for a fixed clone token."""
+        val = self.fixed_ids.get(tok)
+        if val is None:
+            val = len(self.fixed_ids) + 1
+            self.fixed_ids[tok] = val
+        if is_ctrl:
+            self.ctrl_ids.add(val)
+        if is_callee:
+            self.callee_ids.add(val)
+        return val
+
+
+@dataclass(slots=True)
+class _CloneStream:
+    fn: Func
+    codes: list[int]  # >0 fixed token ID, <0 function-local variable ID
+    lines: list[int]
+
+
+@dataclass(frozen=True, slots=True)
+class _CloneEdge:
+    span: int
+    sa: int
+    pa: int
+    sb: int
+    pb: int
+
+
+# -----------------------------------------------------------------------------
+# parsing & module indexing
+# -----------------------------------------------------------------------------
+
+
+def file_tree_mod(rel: str) -> tuple[str, str]:
+    """Classify a relative path into `(tree, module)` where tree is 'src' or 'test'."""
+    parts = rel.split("/")
+    if parts[0] == "test":
+        mod = f"test/{parts[1]}" if len(parts) >= 3 else "test"
+        return "test", mod
+    if parts[0] == "res":
+        return "src", "shaders"
+    if parts[0] == "src":
+        return "src", parts[1] if len(parts) >= 3 else Path(parts[1]).stem
+    return "src", parts[0]
+
+
+def _parse_single_param(part: list[Tok], kws: frozenset[str]) -> Param | None:
+    """Parse one comma-delimited parameter slice into normalized type and name."""
+    clean = strip_attrs(part)
+    if not clean:
+        return None
+    if len(clean) == 1 and clean[0].val == "...":
+        return Param("...", "...", ())
+
+    pname = ""
+    name_idx = -1
+    for k in range(len(clean) - 2):
+        if clean[k].val == "(" and clean[k + 1].val == "*" and clean[k + 2].kind == "id":
+            pname = clean[k + 2].val
+            name_idx = k + 2
+            break
+    if name_idx < 0:
+        depth = 0
+        for k, tk in enumerate(clean):
+            if tk.kind == "sym":
+                if tk.val in ("(", "["):
+                    depth += 1
+                elif tk.val in (")", "]"):
+                    depth = max(0, depth - 1)
+            elif tk.kind == "id" and depth == 0 and tk.val not in kws:
+                pname = tk.val
+                name_idx = k
+
+    type_toks = [tk.val for k, tk in enumerate(clean) if k != name_idx]
+    raw_ids = tuple(tk.val for k, tk in enumerate(clean) if k != name_idx and tk.kind == "id")
+    return Param(" ".join(type_toks), pname, raw_ids)
+
+
+def parse_params(param_toks: list[Tok], is_glsl: bool) -> list[Param]:
+    """Parse a function parameter token slice into structured `Param` records."""
+    if not param_toks:
+        return []
+    parts = split_top_level(param_toks)
+    if len(parts) == 1 and len(parts[0]) == 1 and parts[0][0].val == "void":
+        return []
+    kws = GLSL_KEYWORDS if is_glsl else C_KEYWORDS
+    out: list[Param] = []
+    for part in parts:
+        if param := _parse_single_param(part, kws):
+            out.append(param)
+    return out
+
+
+def analyze_func_shape(fn: Func, toks: list[Tok]) -> None:
+    """Measure control-flow nesting depth and flag flat switch / ui_layout idioms.
+
+    `else if` stays at the parent `if` level, and braced `case X: { ... }`
+    blocks inside `switch` do not double-count nesting.
+    """
+    body = toks[fn.body_start + 1 : fn.body_end - 1]
+    n = len(body)
+    layout_calls = sum(1 for tk in body if tk.kind == "id" and tk.val in UI_LAYOUT_CALLS)
+
+    max_depth = 0
+    ctrl_depth = 0
+    switch_cases = 0
+    brace_stack: list[int] = []
+    i = 0
+
+    while i < n:
+        tk = body[i]
+        if tk.kind == "id" and tk.val in ("case", "default"):
+            switch_cases += 1
+            j = i + 1
+            while j < n and not (body[j].kind == "sym" and body[j].val == ":"):
+                j += 1
+            if j + 1 < n and body[j + 1].kind == "sym" and body[j + 1].val == "{":
+                brace_stack.append(0)
+                i = j + 2
+                continue
+        elif tk.kind == "id" and tk.val in ("if", "for", "while", "switch"):
+            is_else_if = tk.val == "if" and i > 0 and body[i - 1].val == "else"
+            inc = 0 if is_else_if else 1
+            if i + 1 < n and body[i + 1].val == "(":
+                end_p = skip_balanced(body, i + 1, "(", ")")
+                if end_p < n and body[end_p].val == "{":
+                    ctrl_depth += inc
+                    max_depth = max(max_depth, ctrl_depth)
+                    brace_stack.append(inc)
+                    i = end_p + 1
+                    continue
+                max_depth = max(max_depth, ctrl_depth + inc)
+                i = end_p
+                continue
+        elif tk.kind == "id" and tk.val in ("do", "else"):
+            if i + 1 < n and body[i + 1].val == "{":
+                ctrl_depth += 1
+                max_depth = max(max_depth, ctrl_depth)
+                brace_stack.append(1)
+                i += 2
+                continue
+        elif tk.kind == "sym" and tk.val == "{":
+            brace_stack.append(0)
+        elif tk.kind == "sym" and tk.val == "}" and brace_stack:
+            ctrl_depth -= brace_stack.pop()
+        i += 1
+
+    fn.nesting = max_depth
+    if layout_calls >= 4 and max_depth <= 1:
+        fn.is_ui_layout = True
+    if switch_cases >= 5 and max_depth <= 2:
+        fn.is_switch_dispatch = True
+
+
+def _build_func(
+    fi: FileInfo, name_tok: Tok, hdr_toks: list[Tok], param_toks: list[Tok],
+    body_start: int, body_end: int,
+) -> Func | None:
+    """Construct and analyze a `Func` if `hdr_toks` represents a real function header."""
+    hdr_clean = strip_attrs(hdr_toks)
+    if not hdr_clean or hdr_clean[-1].val in ("struct", "union", "enum"):
+        return None
+    is_static = any(tk.kind == "id" and tk.val == "static" for tk in hdr_clean)
+    is_inline = any(tk.kind == "id" and tk.val == "inline" for tk in hdr_clean)
+    ret_toks = [
+        tk.val for tk in hdr_clean
+        if not (tk.kind == "id" and tk.val in ("static", "inline", "extern"))
+    ]
+    start_line = fi.toks[body_start].line
+    end_line = fi.toks[body_end - 1].line
+    nb = sum(
+        1 for ln in fi.lines[start_line - 1 : end_line]
+        if ln.strip() and not ln.strip().startswith("//")
+    )
+    fn = Func(
+        rel=fi.rel, tree=fi.tree, mod=fi.mod, is_glsl=fi.is_glsl,
+        name=name_tok.val, start_line=start_line, end_line=end_line,
+        header_line=name_tok.line, is_static=is_static, is_inline=is_inline,
+        ret_norm=" ".join(ret_toks), params=parse_params(param_toks, fi.is_glsl),
+        body_start=body_start, body_end=body_end, nonblank_lines=nb,
+    )
+    analyze_func_shape(fn, fi.toks)
+    return fn
+
+
+def extract_funcs(fi: FileInfo) -> list[Func]:
+    """Scan top-level tokens of `fi` and extract all function definitions."""
+    toks = fi.toks
+    n = len(toks)
+    kws = GLSL_KEYWORDS if fi.is_glsl else C_KEYWORDS
+    funcs: list[Func] = []
+    depth = 0
+    stmt_start = 0
+    i = 0
+
+    while i < n:
+        t = toks[i]
+        if t.kind == "pp":
+            if depth == 0:
+                stmt_start = i + 1
+            i += 1
+            continue
+        if t.kind == "sym":
+            if t.val == "{":
+                depth += 1
+            elif t.val == "}":
+                depth = max(0, depth - 1)
+                if depth == 0:
+                    stmt_start = i + 1
+            elif t.val == ";" and depth == 0:
+                stmt_start = i + 1
+            i += 1
+            continue
+        if depth == 0 and t.kind == "id" and t.val not in kws and i + 1 < n and toks[i + 1].val == "(":
+            prev = toks[i - 1] if i > 0 else None
+            if not (prev and prev.kind == "sym" and prev.val in ("(", "[[", "::", "=", ",")):
+                end_p = skip_balanced(toks, i + 1, "(", ")")
+                if end_p < n and toks[end_p].val == "{":
+                    end_b = skip_balanced(toks, end_p, "{", "}")
+                    fn = _build_func(fi, t, toks[stmt_start:i], toks[i + 2 : end_p - 1], end_p, end_b)
+                    if fn is not None:
+                        funcs.append(fn)
+                    i = end_b
+                    stmt_start = end_b
+                    continue
+        i += 1
+    return funcs
+
+
+def populate_static_usage(files: list[FileInfo]) -> None:
+    """Count calls and detect address-taken uses for every `static` function per unity TU."""
+    tu_occ: dict[tuple[str, str], dict[str, list[tuple[str, int, bool]]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    proto_locs: set[tuple[str, int, str]] = set()
+
+    for fi in files:
+        if fi.is_glsl:
+            continue
+        toks = fi.toks
+        n = len(toks)
+        mod_map = tu_occ[(fi.tree, fi.mod)]
+        depth = 0
+        for i, tk in enumerate(toks):
+            if tk.kind == "sym":
+                if tk.val == "{":
+                    depth += 1
+                elif tk.val == "}":
+                    depth = max(0, depth - 1)
+                continue
+            if tk.kind != "id" or (i > 0 and toks[i - 1].val in (".", "->")):
+                continue
+            is_call = i + 1 < n and toks[i + 1].val == "("
+            if depth == 0 and is_call:
+                end_p = skip_balanced(toks, i + 1, "(", ")")
+                if end_p < n and toks[end_p].val == ";":
+                    proto_locs.add((fi.rel, tk.line, tk.val))
+                    continue
+            mod_map[tk.val].append((fi.rel, tk.line, is_call))
+
+    for fi in files:
+        if fi.is_glsl:
+            continue
+        mod_map = tu_occ[(fi.tree, fi.mod)]
+        for fn in fi.funcs:
+            if not fn.is_static:
+                continue
+            uses = [
+                o for o in mod_map.get(fn.name, [])
+                if not (o[0] == fi.rel and o[1] == fn.header_line)
+                and (o[0], o[1], fn.name) not in proto_locs
+            ]
+            fn.addr_taken = any(not is_call for _, _, is_call in uses)
+            calls = [(r, ln) for r, ln, is_call in uses if is_call]
+            fn.call_count = len(calls)
+            if len(calls) == 1:
+                fn.sole_caller = calls[0]
+
+
+def _is_tag_definition(toks: list[Tok], i: int) -> bool:
+    """Return True if `struct/union/enum <tag>` at `i` opens a body definition."""
+    n = len(toks)
+    if i + 2 >= n or toks[i + 1].kind != "id":
+        return False
+    if toks[i + 2].val == "{":
+        return True
+    if toks[i].val == "enum" and toks[i + 2].val == ":":
+        j = i + 3
+        while j < n and toks[j].val not in ("{", ";"):
+            j += 1
+        return j < n and toks[j].val == "{"
+    return False
+
+
+def _scan_file_symbols(fi: FileInfo, tags: set[str], idents: set[str]) -> None:
+    """Record defined `struct`/`enum`/`union` tags separately from function/typedef/global idents."""
+    toks = fi.toks
+    n = len(toks)
+    for fn in fi.funcs:
+        idents.add(fn.name)
+    depth = 0
+    for i, tk in enumerate(toks):
+        if tk.kind == "sym":
+            if tk.val == "{":
+                depth += 1
+            elif tk.val == "}":
+                depth = max(0, depth - 1)
+            elif (
+                depth == 0
+                and tk.val in ("=", ";")
+                and i > 0
+                and toks[i - 1].kind == "id"
+                and toks[i - 1].val not in C_KEYWORDS
+            ):
+                idents.add(toks[i - 1].val)
+            continue
+        if depth != 0 or tk.kind != "id":
+            continue
+        if tk.val in ("struct", "enum", "union") and _is_tag_definition(toks, i):
+            tags.add(toks[i + 1].val)
+        elif tk.val == "typedef":
+            j = i + 1
+            last_id = ""
+            d2 = 0
+            while j < n and not (toks[j].val == ";" and d2 == 0):
+                if toks[j].val in ("{", "("):
+                    d2 += 1
+                elif toks[j].val in ("}", ")"):
+                    d2 = max(0, d2 - 1)
+                elif toks[j].kind == "id" and d2 == 0 and toks[j].val not in C_KEYWORDS:
+                    last_id = toks[j].val
+                j += 1
+            if last_id:
+                idents.add(last_id)
+
+
+def build_module_symbols(files: list[FileInfo]) -> ModuleSyms:
+    """Collect defined tag and identifier symbols per `src/` module for layering analysis."""
+    syms = ModuleSyms()
+    for fi in files:
+        if fi.tree == "src" and not fi.is_glsl:
+            _scan_file_symbols(fi, syms.tags[fi.mod], syms.idents[fi.mod])
+    return syms
+
+
+# -----------------------------------------------------------------------------
+# tier 1 detectors (size, nesting, params, wrappers, comments, re-entrancy)
+# -----------------------------------------------------------------------------
+
+
+def _check_shared_params(fi: FileInfo) -> list[Finding]:
+    """Flag clusters of sibling `static` helpers sharing >= SHARED_PARAM_MIN params."""
+    statics = [fn for fn in fi.funcs if fn.is_static and len(fn.params) >= SHARED_PARAM_MIN]
+    if len(statics) < 2:
+        return []
+    param_sets = [frozenset((p.type_norm, p.name) for p in fn.params if p.name) for fn in statics]
+    groups: dict[frozenset[tuple[str, str]], set[str]] = defaultdict(set)
+    for a in range(len(statics)):
+        for b in range(a + 1, len(statics)):
+            shared = param_sets[a] & param_sets[b]
+            if len(shared) >= SHARED_PARAM_MIN:
+                groups[shared].add(statics[a].name)
+                groups[shared].add(statics[b].name)
+
+    line_by_name = {fn.name: fn.header_line for fn in statics}
+    findings: list[Finding] = []
+    reported: set[str] = set()
+    for shared, names in sorted(groups.items(), key=lambda kv: (-len(kv[1]), -len(kv[0]))):
+        if names.issubset(reported):
+            continue
+        reported.update(names)
+        ordered = sorted(names, key=lambda nm: line_by_name[nm])
+        pnames = ", ".join(sorted(nm for _, nm in shared))
+        sites = tuple((f"{fi.rel}:{line_by_name[nm]}", f"{nm}()") for nm in ordered[:5])
+        findings.append(Finding(
+            fi.tree, "shared_params", len(names) * 10 + len(shared),
+            f"{len(names)} fns x {len(shared)} params",
+            f"{fi.rel}:{line_by_name[ordered[0]]}",
+            f"({pnames})",
+            frozenset({fi.rel}),
+            sites=sites,
+            extra=max(0, len(ordered) - 5),
+        ))
+    return findings
+
+
+def run_size_nesting_params(files: list[FileInfo], rules: frozenset[str]) -> list[Finding]:
+    """Check file length, function length, nesting depth, flat param count, and shared params."""
+    findings: list[Finding] = []
+    for fi in files:
+        fset = frozenset({fi.rel})
+        if "file_size" in rules and fi.tree != "test" and fi.rel.endswith(".c"):
+            if len(fi.lines) > FILE_MAX_LINES:
+                findings.append(Finding(
+                    fi.tree, "file_size", len(fi.lines), f"{len(fi.lines)}L",
+                    f"{fi.rel}:1", f"(limit ~{FILE_MAX_LINES}L)", fset,
+                ))
+        for fn in fi.funcs:
+            body_lines = fn.end_line - fn.start_line + 1
+            if (
+                "func_size" in rules
+                and body_lines > FUNC_MAX_LINES
+                and fn.nesting > 0
+                and not fn.is_switch_dispatch
+                and not fn.is_ui_layout
+                and not (fi.tree == "test" and fn.name.startswith("t_"))
+            ):
+                findings.append(Finding(
+                    fi.tree, "func_size", body_lines, f"{body_lines:3d}L  d={fn.nesting}",
+                    f"{fi.rel}:{fn.header_line}", f"{fn.name}()", fset,
+                ))
+            if "nesting" in rules and fn.nesting > FUNC_MAX_NESTING:
+                findings.append(Finding(
+                    fi.tree, "nesting", fn.nesting * 1000 + body_lines,
+                    f"d={fn.nesting}  {body_lines:3d}L",
+                    f"{fi.rel}:{fn.header_line}", f"{fn.name}()", fset,
+                ))
+            if "param_count" in rules and not fn.is_glsl and len(fn.params) >= FUNC_MAX_PARAMS:
+                findings.append(Finding(
+                    fi.tree, "param_count", len(fn.params), f"{len(fn.params):2d} params",
+                    f"{fi.rel}:{fn.header_line}", f"{fn.name}()", fset,
+                ))
+        if "shared_params" in rules:
+            findings.extend(_check_shared_params(fi))
+    return findings
+
+
+def run_step_comments(files: list[FileInfo]) -> list[Finding]:
+    """Flag functions > STEP_COMMENT_MIN_LINES containing numbered '// 1.' / '// 2.' steps."""
+    findings: list[Finding] = []
+    for fi in files:
+        if not fi.comments or not fi.funcs:
+            continue
+        fset = frozenset({fi.rel})
+        for fn in fi.funcs:
+            if fi.tree == "test" and fn.name.startswith("t_"):
+                continue
+            body_lines = fn.end_line - fn.start_line + 1
+            if body_lines <= STEP_COMMENT_MIN_LINES:
+                continue
+            nums = {
+                int(m.group(1))
+                for c in fi.comments
+                if fn.start_line <= c.line <= fn.end_line
+                and (m := STEP_COMMENT_RE.match(c.text))
+            }
+            if len(nums) >= 2 and 1 in nums and 2 in nums:
+                findings.append(Finding(
+                    fi.tree, "step_comments", len(nums) * 100 + body_lines,
+                    f"{len(nums)} steps {body_lines:3d}L",
+                    f"{fi.rel}:{fn.header_line}",
+                    f"{fn.name}()  steps {sorted(nums)}",
+                    fset,
+                ))
+    return findings
+
+
+def run_reentrancy_bools(files: list[FileInfo]) -> list[Finding]:
+    """Flag boolean fields or locals named like re-entrancy suppression guards."""
+    findings: list[Finding] = []
+    for fi in files:
+        toks = fi.toks
+        n = len(toks)
+        fset = frozenset({fi.rel})
+        for i in range(n - 1):
+            if toks[i].kind != "id" or toks[i].val != "bool":
+                continue
+            j = i + 1
+            while j < n and toks[j].val not in (";", ")", "{", "}"):
+                if toks[j].kind == "id" and REENTRANCY_NAME_RE.match(toks[j].val):
+                    if toks[j - 1].val in ("bool", ",", "*"):
+                        findings.append(Finding(
+                            fi.tree, "reentrancy_bool", 1, "bool flag",
+                            f"{fi.rel}:{toks[j].line}", f"bool {toks[j].val}", fset,
+                        ))
+                j += 1
+    return findings
+
+
+def run_static_clusters(files: list[FileInfo]) -> list[Finding]:
+    """Group non-callback `static` helpers across files by shared suffix and full signature."""
+    findings: list[Finding] = []
+    for tree in ("src", "test"):
+        by_key: dict[tuple[str, tuple[str, ...], str], list[Func]] = defaultdict(list)
+        for fi in files:
+            if fi.tree != tree or fi.is_glsl or fi.rel.endswith(".h"):
+                continue
+            for fn in fi.funcs:
+                if not fn.is_static or fn.is_inline or fn.addr_taken or fn.name.startswith("t_"):
+                    continue
+                parts = fn.name.split("_")
+                if len(parts) < 2:
+                    continue
+                cands: list[str] = []
+                if len(parts) >= 3 and (parts[-1] not in GENERIC_SUFFIXES or parts[-2] not in GENERIC_SUFFIXES):
+                    cands.append(f"{parts[-2]}_{parts[-1]}")
+                if len(parts[-1]) >= 4 and parts[-1] not in GENERIC_SUFFIXES:
+                    cands.append(parts[-1])
+                param_sig = tuple(p.type_norm for p in fn.params)
+                for suf in cands:
+                    by_key[(suf, param_sig, fn.ret_norm)].append(fn)
+
+        seen_sets: list[set[tuple[str, str]]] = []
+        items = sorted(by_key.items(), key=lambda kv: (-len(kv[1]), -len(kv[0][0]), kv[0][0]))
+        for (suf, param_sig, ret), fns in items:
+            unique_files = frozenset(f.rel for f in fns)
+            if len(unique_files) < 2:
+                continue
+            fn_ids = {(f.rel, f.name) for f in fns}
+            if any(fn_ids.issubset(s) for s in seen_sets):
+                continue
+            seen_sets.append(fn_ids)
+            unique_mods = {f.mod for f in fns}
+            score = len(unique_mods) * 100 + len(unique_files) * 10 + len(suf)
+            sig = f"{ret}({', '.join(param_sig) or 'void'})"
+            ordered = sorted(fns, key=lambda f: (f.rel, f.header_line))
+            sites = tuple((f"{f.rel}:{f.header_line}", f"{f.name}()") for f in ordered[:5])
+            findings.append(Finding(
+                tree, "static_cluster", score,
+                f"_{suf} [{len(unique_files)}f/{len(unique_mods)}m]",
+                f"{ordered[0].rel}:{ordered[0].header_line}",
+                sig,
+                unique_files,
+                sites=sites,
+                extra=max(0, len(ordered) - 5),
+            ))
+    return findings
+
+
+def _is_passthrough_body(body: list[Tok]) -> bool:
+    """Return True if `body` is strictly `[return] callee(simple_args...);` with no outer ops."""
+    if not body or body[-1].kind != "sym" or body[-1].val != ";":
+        return False
+    idx = 1 if (body[0].kind == "id" and body[0].val == "return") else 0
+    if idx + 3 >= len(body):
+        return False
+    if body[idx].kind != "id" or body[idx].val in C_KEYWORDS:
+        return False
+    if body[idx + 1].kind != "sym" or body[idx + 1].val != "(":
+        return False
+    end_p = skip_balanced(body, idx + 1, "(", ")")
+    if end_p != len(body) - 1:
+        return False
+    args = body[idx + 2 : end_p - 1]
+    return not any(tk.kind == "sym" and tk.val in PASSTHROUGH_DISALLOWED_OPS for tk in args)
+
+
+def run_passthrough_wrappers(files: list[FileInfo]) -> list[Finding]:
+    """Flag 1-call `static` pass-through wrappers called once in the same file."""
+    findings: list[Finding] = []
+    for fi in files:
+        if fi.is_glsl or fi.rel.endswith(".h"):
+            continue
+        for fn in fi.funcs:
+            if not fn.is_static or fn.is_inline or fn.addr_taken or fn.name.startswith("t_"):
+                continue
+            if fn.name.endswith(PASSTHROUGH_SKIP_SUFFIXES) or fn.call_count != 1 or fn.sole_caller is None:
+                continue
+            use_rel, use_line = fn.sole_caller
+            if use_rel != fi.rel:
+                continue
+            body = fi.toks[fn.body_start + 1 : fn.body_end - 1]
+            if fn.nonblank_lines > PASSTHROUGH_MAX_LINES or len(body) > PASSTHROUGH_MAX_TOKS:
+                continue
+            if not _is_passthrough_body(body):
+                continue
+            findings.append(Finding(
+                fi.tree, "passthrough", fn.nonblank_lines,
+                f"{fn.nonblank_lines}L -> :{use_line}",
+                f"{fi.rel}:{fn.header_line}",
+                f"{fn.name}()",
+                frozenset({fi.rel}),
+            ))
+    return findings
+
+
+# -----------------------------------------------------------------------------
+# tier 2 detectors (layering / hoisting & token-shingle clones)
+# -----------------------------------------------------------------------------
+
+
+def _collect_func_refs(toks: list[Tok], fn: Func) -> tuple[set[str], set[str]]:
+    """Extract referenced `(tag_names, ident_names)` from a function's header and body."""
+    tags: set[str] = set()
+    idents: set[str] = set()
+
+    def scan_slice(slice_toks: list[Tok]) -> None:
+        for k, tk in enumerate(slice_toks):
+            if tk.kind != "id" or tk.val in C_KEYWORDS or tk.val in STD_TYPES:
+                continue
+            prev = slice_toks[k - 1] if k > 0 else None
+            if prev and prev.kind == "sym" and prev.val in (".", "->"):
+                continue
+            if prev and prev.kind == "id" and prev.val in ("struct", "enum", "union"):
+                tags.add(tk.val)
+            else:
+                idents.add(tk.val)
+
+    # Scan return/param header slice right before `{` as well as the body
+    hdr_start = max(0, fn.body_start - 1)
+    while hdr_start > 0 and toks[hdr_start].line >= fn.header_line - 2:
+        if toks[hdr_start].kind == "sym" and toks[hdr_start].val in (";", "}"):
+            hdr_start += 1
+            break
+        hdr_start -= 1
+    scan_slice(toks[hdr_start : fn.body_start])
+    scan_slice(toks[fn.body_start + 1 : fn.body_end - 1])
+    idents.discard(fn.name)
+    return tags, idents
+
+
+def run_layering(files: list[FileInfo], syms: ModuleSyms) -> list[Finding]:
+    """Flag >= 15-line `static` helpers in higher modules touching only lower-layer symbols."""
+    lower_tags: set[str] = set().union(*(syms.tags.get(m, set()) for m in LOWER_MODS))
+    lower_idents: set[str] = set().union(*(syms.idents.get(m, set()) for m in LOWER_MODS))
+    higher_tags: set[str] = set().union(*(syms.tags.get(m, set()) - lower_tags for m in HIGHER_MODS))
+    higher_idents: set[str] = set().union(*(syms.idents.get(m, set()) - lower_idents for m in HIGHER_MODS))
+    findings: list[Finding] = []
+
+    for fi in files:
+        if fi.tree != "src" or fi.is_glsl or fi.mod not in HIGHER_MODS:
+            continue
+        fset = frozenset({fi.rel})
+        for fn in fi.funcs:
+            if not fn.is_static or fn.addr_taken or fn.nonblank_lines < LAYERING_MIN_LINES:
+                continue
+            fn_tags, fn_idents = _collect_func_refs(fi.toks, fn)
+            if (
+                (fn_tags & higher_tags)
+                or (fn_idents & higher_idents)
+                or any(s.startswith(HIGHER_PREFIXES) for s in fn_tags | fn_idents)
+            ):
+                continue
+            lower_hits = sorted((fn_tags & lower_tags) | (fn_idents & lower_idents))
+            touched_lower = [
+                m for m in ("geom", "engine", "utils")
+                if (fn_tags & syms.tags.get(m, set())) or (fn_idents & syms.idents.get(m, set()))
+            ]
+            if not touched_lower:
+                continue
+            findings.append(Finding(
+                fi.tree, "layering", fn.nonblank_lines * 10 + len(lower_hits),
+                f"{fn.nonblank_lines:2d}L [{', '.join(touched_lower)}]",
+                f"{fi.rel}:{fn.header_line}",
+                f"{fn.name}()  ({', '.join(lower_hits[:4])})",
+                fset,
+            ))
+    return findings
+
+
+def _build_clone_streams(files: list[FileInfo], tree: str, vocab: _CloneVocab) -> list[_CloneStream]:
+    """Encode non-boilerplate function bodies in `tree` into fixed (>0) and var (<0) integer codes."""
+    streams: list[_CloneStream] = []
+    for fi in files:
+        if fi.tree != tree:
+            continue
+        kws = GLSL_KEYWORDS if fi.is_glsl else C_KEYWORDS
+        toks = fi.toks
+        for fn in fi.funcs:
+            if fn.is_ui_layout or fn.is_switch_dispatch:
+                continue
+            body = toks[fn.body_start + 1 : fn.body_end - 1]
+            if len(body) < CLONE_MIN_SPAN:
+                continue
+            codes: list[int] = []
+            lines: list[int] = []
+            vids: dict[str, int] = {}
+            bn = len(body)
+            for idx, tk in enumerate(body):
+                if tk.kind == "pp":
+                    continue
+                if tk.kind == "id":
+                    if tk.val in kws or tk.val in STD_TYPES:
+                        codes.append(vocab.intern(tk.val, is_ctrl=tk.val in CLONE_LOGIC_KEYWORDS))
+                    elif idx + 1 < bn and body[idx + 1].val == "(":
+                        is_sig_call = tk.val not in CLONE_TRIVIAL_CALLEES
+                        codes.append(vocab.intern("@" + tk.val, is_callee=is_sig_call))
+                    elif idx > 0 and body[idx - 1].val in (".", "->"):
+                        codes.append(vocab.intern("." + tk.val))
+                    else:
+                        vid = vids.get(tk.val)
+                        if vid is None:
+                            vid = -(len(vids) + 1)
+                            vids[tk.val] = vid
+                        codes.append(vid)
+                elif tk.kind == "str":
+                    codes.append(vocab.intern("$S"))
+                else:
+                    codes.append(vocab.intern(tk.val))
+                lines.append(tk.line)
+            if len(codes) >= CLONE_MIN_SPAN:
+                streams.append(_CloneStream(fn, codes, lines))
+    return streams
+
+
+def _index_shingles(streams: list[_CloneStream]) -> dict[int, list[tuple[int, int]]]:
+    """Hash stride-sampled positional alpha-renamed K-token windows across `streams`."""
+    buckets: dict[int, list[tuple[int, int]]] = defaultdict(list)
+    for s_idx, st in enumerate(streams):
+        codes = st.codes
+        for pos in range(0, len(codes) - CLONE_WINDOW + 1, CLONE_STRIDE):
+            vmap: dict[int, int] = {}
+            nxt = -1
+            norm: list[int] = []
+            for c in codes[pos : pos + CLONE_WINDOW]:
+                if c < 0:
+                    m = vmap.get(c)
+                    if m is None:
+                        m = nxt
+                        vmap[c] = m
+                        nxt -= 1
+                    norm.append(m)
+                else:
+                    norm.append(c)
+            buckets[hash(tuple(norm))].append((s_idx, pos))
+    return buckets
+
+
+def _match_tok_pair(xa: int, xb: int, ab: dict[int, int], ba: dict[int, int]) -> bool:
+    """Check and update an alpha-equivalence bijection for a single aligned token pair."""
+    if xa > 0 or xb > 0:
+        return xa == xb
+    ma = ab.get(xa)
+    mb = ba.get(xb)
+    if ma is None and mb is None:
+        ab[xa] = xb
+        ba[xb] = xa
+        return True
+    return ma == xb and mb == xa
+
+
+def _extend_alpha_span(
+    ca: list[int], cb: list[int], sa: int, sb: int, pa: int, pb: int,
+) -> _CloneEdge | None:
+    """Verify a seed window bijection and extend backward/forward to its maximal alpha-equivalent span."""
+    ab: dict[int, int] = {}
+    ba: dict[int, int] = {}
+    for d in range(CLONE_WINDOW):
+        if not _match_tok_pair(ca[pa + d], cb[pb + d], ab, ba):
+            return None
+
+    s_a, s_b = pa, pb
+    while s_a > 0 and s_b > 0 and _match_tok_pair(ca[s_a - 1], cb[s_b - 1], ab, ba):
+        s_a -= 1
+        s_b -= 1
+
+    e_a, e_b = pa + CLONE_WINDOW, pb + CLONE_WINDOW
+    la, lb = len(ca), len(cb)
+    while e_a < la and e_b < lb:
+        if sa == sb and e_a >= s_b:
+            break
+        if not _match_tok_pair(ca[e_a], cb[e_b], ab, ba):
+            break
+        e_a += 1
+        e_b += 1
+
+    span = e_a - s_a
+    return _CloneEdge(span, sa, s_a, sb, s_b) if span >= CLONE_MIN_SPAN else None
+
+
+def _has_clone_logic(codes: list[int], start: int, span: int, vocab: _CloneVocab) -> bool:
+    """Return True if a clone slice has control flow or >= 2 distinct non-trivial callees."""
+    callees: set[int] = set()
+    for c in codes[start : start + span]:
+        if c in vocab.ctrl_ids:
+            return True
+        if c in vocab.callee_ids:
+            callees.add(c)
+            if len(callees) >= 2:
+                return True
+    return False
+
+
+def _collect_clone_edges(
+    streams: list[_CloneStream], buckets: dict[int, list[tuple[int, int]]], vocab: _CloneVocab,
+) -> list[_CloneEdge]:
+    """Expand seed hash collisions into deduplicated maximal clone edges."""
+    checked_diags: set[tuple[int, int, int]] = set()
+    raw: list[_CloneEdge] = []
+
+    for occs in buckets.values():
+        if len(occs) < 2 or len(occs) > CLONE_MAX_BUCKET:
+            continue
+        for ai in range(len(occs)):
+            sa, pa = occs[ai]
+            for bi in range(ai + 1, len(occs)):
+                sb, pb = occs[bi]
+                if sa == sb and abs(pb - pa) < CLONE_MIN_SPAN:
+                    continue
+                if (sa, pa) > (sb, pb):
+                    sa2, pa2, sb2, pb2 = sb, pb, sa, pa
+                else:
+                    sa2, pa2, sb2, pb2 = sa, pa, sb, pb
+                diag = (sa2, sb2, pb2 - pa2)
+                if diag in checked_diags:
+                    continue
+                checked_diags.add(diag)
+                edge = _extend_alpha_span(streams[sa2].codes, streams[sb2].codes, sa2, sb2, pa2, pb2)
+                if edge is not None:
+                    raw.append(edge)
+
+    raw.sort(key=lambda e: -e.span)
+    used: list[tuple[int, int, int, int, int, int]] = []
+    clean: list[_CloneEdge] = []
+    for e in raw:
+        la0, la1 = streams[e.sa].lines[e.pa], streams[e.sa].lines[e.pa + e.span - 1]
+        lb0, lb1 = streams[e.sb].lines[e.pb], streams[e.sb].lines[e.pb + e.span - 1]
+        if (la1 - la0 + 1) < CLONE_MIN_LINES or (lb1 - lb0 + 1) < CLONE_MIN_LINES:
+            continue
+        if not _has_clone_logic(streams[e.sa].codes, e.pa, e.span, vocab):
+            continue
+        if any(
+            usa == e.sa and usb == e.sb
+            and not (e.pa + e.span <= upa or e.pa >= uea)
+            and not (e.pb + e.span <= upb or e.pb >= ueb)
+            for usa, upa, uea, usb, upb, ueb in used
+        ):
+            continue
+        used.append((e.sa, e.pa, e.pa + e.span, e.sb, e.pb, e.pb + e.span))
+        clean.append(e)
+    return clean
+
+
+def _dedup_cluster_members(members: list[tuple[int, int, int]]) -> list[tuple[int, int, int]]:
+    """Drop overlapping spans within the same function inside a single clone cluster."""
+    out: list[tuple[int, int, int]] = []
+    by_fn: dict[int, list[tuple[int, int]]] = defaultdict(list)
+    for s_idx, p0, p1 in sorted(members, key=lambda m: (m[0], -(m[2] - m[1]), m[1])):
+        if any(not (p1 <= q0 or p0 >= q1) for q0, q1 in by_fn[s_idx]):
+            continue
+        by_fn[s_idx].append((p0, p1))
+        out.append((s_idx, p0, p1))
+    return out
+
+
+def _emit_clone_clusters(
+    tree: str, streams: list[_CloneStream], edges: list[_CloneEdge],
+) -> list[Finding]:
+    """Merge transitive pairwise clone edges into N-way findings via union-find."""
+    nodes: list[tuple[int, int, int]] = []
+    parent: list[int] = []
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def intern(s_idx: int, start: int, end: int) -> int:
+        for idx, (ns, n0, n1) in enumerate(nodes):
+            if ns == s_idx:
+                ov = min(end, n1) - max(start, n0)
+                if ov > 0 and ov >= CLONE_OVERLAP_RATIO * min(end - start, n1 - n0):
+                    return idx
+        idx = len(nodes)
+        nodes.append((s_idx, start, end))
+        parent.append(idx)
+        return idx
+
+    for e in edges:
+        ra = find(intern(e.sa, e.pa, e.pa + e.span))
+        rb = find(intern(e.sb, e.pb, e.pb + e.span))
+        if ra != rb:
+            parent[rb] = ra
+
+    clusters: dict[int, list[tuple[int, int, int]]] = defaultdict(list)
+    for idx, nd in enumerate(nodes):
+        clusters[find(idx)].append(nd)
+
+    findings: list[Finding] = []
+    for raw_members in clusters.values():
+        members = _dedup_cluster_members(raw_members)
+        if len(members) < 2:
+            continue
+        members.sort(key=lambda m: (streams[m[0]].fn.rel, streams[m[0]].lines[m[1]]))
+        avg_span = sum(m[2] - m[1] for m in members) // len(members)
+        distinct_fns = {m[0] for m in members}
+        distinct_files = frozenset(streams[m[0]].fn.rel for m in members)
+        kind = "intra-fn" if len(distinct_fns) == 1 else ("same-file" if len(distinct_files) == 1 else "cross-file")
+        sites = tuple(
+            (f"{streams[s].fn.rel}:{streams[s].lines[p0]}-{streams[s].lines[p1 - 1]}", f"{streams[s].fn.name}()")
+            for s, p0, p1 in members[:5]
+        )
+        s0, p0, p1 = members[0]
+        f0 = streams[s0].fn
+        l0, l1 = streams[s0].lines[p0], streams[s0].lines[p1 - 1]
+        findings.append(Finding(
+            tree, "clones", avg_span * len(members),
+            f"{len(members)}x {avg_span:3d} toks ({l1 - l0 + 1}L, {kind})",
+            f"{f0.rel}:{l0}-{l1}",
+            "",
+            distinct_files,
+            sites=sites,
+            extra=max(0, len(members) - 5),
+        ))
+    return findings
+
+
+def run_clones(files: list[FileInfo]) -> list[Finding]:
+    """Detect alpha-equivalent token-shingle duplicate blocks within each tree partition."""
+    vocab = _CloneVocab()
+    findings: list[Finding] = []
+    for tree in ("src", "test"):
+        streams = _build_clone_streams(files, tree, vocab)
+        if not streams:
+            continue
+        buckets = _index_shingles(streams)
+        edges = _collect_clone_edges(streams, buckets, vocab)
+        findings.extend(_emit_clone_clusters(tree, streams, edges))
+    return findings
+
+
+# -----------------------------------------------------------------------------
+# runner, formatting & cli
+# -----------------------------------------------------------------------------
+
+
+def load_files(rels: list[str]) -> list[FileInfo]:
+    """Read, lex, and parse functions from all relative paths in `rels`."""
+    files: list[FileInfo] = []
+    for rel in rels:
+        src = Path(rel).read_text(encoding="utf-8")
+        tree, mod = file_tree_mod(rel)
+        is_glsl = rel.endswith(GLSL_EXTS)
+        toks, comments = tokenize_with_comments(src)
+        fi = FileInfo(rel, tree, mod, is_glsl, src.splitlines(), toks, comments)
+        fi.funcs = extract_funcs(fi)
+        files.append(fi)
+    return files
+
+
+def run_audits(files: list[FileInfo], rules: frozenset[str]) -> list[Finding]:
+    """Run the selected smell detectors across parsed `files`."""
+    if rules & {"static_cluster", "passthrough", "layering"}:
+        populate_static_usage(files)
+
+    findings: list[Finding] = []
+    if rules & {"file_size", "func_size", "nesting", "param_count", "shared_params"}:
+        findings.extend(run_size_nesting_params(files, rules))
+    if "step_comments" in rules:
+        findings.extend(run_step_comments(files))
+    if "reentrancy_bool" in rules:
+        findings.extend(run_reentrancy_bools(files))
+    if "static_cluster" in rules:
+        findings.extend(run_static_clusters(files))
+    if "passthrough" in rules:
+        findings.extend(run_passthrough_wrappers(files))
+    if "layering" in rules:
+        findings.extend(run_layering(files, build_module_symbols(files)))
+    if "clones" in rules:
+        findings.extend(run_clones(files))
+    return findings
+
+
+def resolve_rules(raw: str | None) -> frozenset[str]:
+    """Resolve and validate the active rule set from `--rules`."""
+    if not raw:
+        return ALL_RULES
+    requested = frozenset(r.strip() for r in raw.split(",") if r.strip())
+    if unknown := sorted(requested - ALL_RULES):
+        valid = ", ".join(sorted(ALL_RULES))
+        raise ValueError(f"unknown rule(s): {', '.join(unknown)} (valid: {valid})")
+    return requested
+
+
+def _ansi(code: str, text: str, enabled: bool) -> str:
+    """Wrap `text` in an ANSI SGR escape sequence when `enabled` is True."""
+    return f"\x1b[{code}m{text}\x1b[0m" if enabled else text
+
+
+def _print_rule_section(rule: str, items: list[Finding], top_n: int | None, color: bool) -> None:
+    """Print one ranked rule section using aligned single-site rows or multi-site blocks."""
+    ordered = sorted(items, key=lambda x: (-x.score, x.loc))
+    shown = ordered if top_n is None else ordered[:top_n]
+    cap_note = f", top {len(shown)}" if len(shown) < len(ordered) else ""
+    hdr = _ansi("1;36", f"[{rule}]", color)
+    print(f"\n{hdr} ({len(ordered)} hits{cap_note})")
+
+    if shown and shown[0].sites:
+        w_site = min(44, max(len(loc) for f in shown for loc, _ in f.sites))
+        for f in shown:
+            badge = _ansi("1;33", f.metric, color)
+            tail = f"  {f.msg}" if f.msg else ""
+            print(f"  {badge}{tail}")
+            for sloc, sname in f.sites:
+                loc_str = _ansi("2", f"{sloc:<{w_site}}", color)
+                print(f"    {loc_str}  {sname}")
+            if f.extra:
+                print(_ansi("2", f"    ... +{f.extra} more", color))
+        return
+
+    w_metric = max(len(f.metric) for f in shown)
+    w_loc = min(44, max(len(f.loc) for f in shown))
+    for f in shown:
+        badge = _ansi("33", f"{f.metric:<{w_metric}}", color)
+        loc_str = _ansi("2", f"{f.loc:<{w_loc}}", color)
+        tail = f"  {f.msg}" if f.msg else ""
+        print(f"  {badge}  {loc_str}{tail}")
+
+
+def _print_scoreboard(by_rule: dict[str, list[Finding]], color: bool) -> None:
+    """Print a compact per-group rule count summary before detail sections."""
+    for grp_name, grp_rules in RULE_GROUPS:
+        parts = [f"{r}={len(by_rule[r])}" for r in grp_rules if r in by_rule]
+        if parts:
+            label = _ansi("2", f"{grp_name}:", color)
+            print(f"  {label} {', '.join(parts)}")
+
+
+def print_report(
+    findings: list[Finding],
+    *,
+    summary: bool,
+    top_n: int | None,
+    file_count: int,
+    changed_count: int | None,
+    color: bool,
+) -> None:
+    """Format ranked findings partitioned into `src` (including shaders) and `test`."""
+    scope = f"{file_count} files"
+    if changed_count is not None:
+        scope = f"{changed_count} changed files (indexed {file_count})"
+
+    if not findings:
+        print(f"No smell hotspots found ({scope}).")
+        return
+
+    for tree, label in (("src", "src + shaders"), ("test", "test")):
+        tf = [f for f in findings if f.tree == tree]
+        if not tf:
+            continue
+        by_rule: dict[str, list[Finding]] = defaultdict(list)
+        for f in tf:
+            by_rule[f.rule].append(f)
+
+        banner = _ansi("1;32", f"=== {label} ({len(tf)} findings, {scope}) ===", color)
+        print(banner)
+        if summary:
+            for rule, items in sorted(by_rule.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+                print(f"  {len(items):4d}  {rule}")
+            continue
+
+        _print_scoreboard(by_rule, color)
+        for _, grp_rules in RULE_GROUPS:
+            for rule in grp_rules:
+                if rule in by_rule:
+                    _print_rule_section(rule, by_rule[rule], top_n, color)
+        print()
+
+
+def parse_args() -> argparse.Namespace:
+    """Build and parse CLI arguments for `check-smells.py`."""
+    ap = argparse.ArgumentParser(description="Locus advisory LLM code-smell & duplication auditor")
+    ap.add_argument("paths", nargs="*", help="Files or directories to audit (default: src, res/shaders, test)")
+    ap.add_argument(
+        "--changed", nargs="?", const="master", metavar="REF",
+        help="Index repo and filter hotspots to findings touching files changed vs REF (default: master)",
+    )
+    ap.add_argument("--rules", help="Comma-separated subset of rules to run")
+    ap.add_argument("--top", type=int, default=15, metavar="N", help="Max findings per rule per tree (default: 15)")
+    ap.add_argument("--all", action="store_true", help="Show all findings without --top truncation")
+    ap.add_argument("--summary", action="store_true", help="Print per-tree per-rule hit counts only")
+    ap.add_argument("--no-tests", action="store_true", help="Exclude test/ from scanning and reporting")
+    ap.add_argument("--no-color", action="store_true", help="Disable ANSI color output")
+    return ap.parse_args()
+
+
+def main() -> int:
+    """Run the advisory smell auditor and print partitioned hotspot findings."""
+    args = parse_args()
+    try:
+        if args.top < 1:
+            raise ValueError("--top must be >= 1")
+        rules = resolve_rules(args.rules)
+        roots = ("src", "res/shaders") if args.no_tests else DEFAULT_ROOTS
+        changed_set: frozenset[str] | None = None
+        if args.changed is not None:
+            changed_roots = tuple(args.paths) if args.paths else roots
+            changed_set = frozenset(collect_changed_files(args.changed, changed_roots))
+            if not changed_set:
+                print("No changed C/GLSL files to audit.")
+                return 0
+            rels = collect_files([], roots)
+        else:
+            rels = collect_files(args.paths, roots)
+        files = load_files(rels)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"check-smells.py: {exc}", file=sys.stderr)
+        return 2
+
+    findings = run_audits(files, rules)
+    if changed_set is not None:
+        findings = [f for f in findings if f.files & changed_set]
+
+    use_color = not args.no_color and sys.stdout.isatty() and "NO_COLOR" not in os.environ
+    print_report(
+        findings,
+        summary=args.summary,
+        top_n=None if args.all else args.top,
+        file_count=len(files),
+        changed_count=len(changed_set) if changed_set is not None else None,
+        color=use_color,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

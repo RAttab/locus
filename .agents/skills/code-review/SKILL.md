@@ -225,11 +225,15 @@ loop introduced in the diff, and cross-check each against `src/utils.md`,
   existing callers—never speculative future reuse.
 
 ### 2. Style Compliance
-- **Run mechanical style audit first**: Execute
+- **Run mechanical style & advisory smell audits first**: Execute
   `python3 scripts/check-style.py --changed` (covering `struct_grouping`,
   `out_params`, `editor_style`, `style_metrics`, `no_types_c`, and all other hard
-  rules) and triage every reported hit—do not mark struct grouping, style
-  centralization, or output parameters clean from memory alone.
+  rules) and `python3 scripts/check-smells.py --changed` (advisory cross-repo
+  `clones`, `static_cluster`, `layering`, and `reentrancy_bool` hotspots). Treat
+  `check-style.py` as binding and `check-smells.py` strictly as **advisory triage
+  input**—inspect the source before recommending any smell fix, and drop hits
+  that fail the payoff-vs-churn filter (e.g., thin typed accessors, flat parsers,
+  or valid test fixtures).
 - **Visual vs. behaviour constants**: Verify every new visual constant or layout
   metric used by chrome, panel, canvas, or widget renderers (colors, stroke widths,
   handle radii/stem lengths, gizmo dimensions, dash/padding tokens, drawer/modal
@@ -294,6 +298,12 @@ making the code smaller, flatter, and easier to read without changing behavior�
 surfacing optional cuts with explicit tradeoffs.
 
 ### 1. Structural Footprint & Decomposition
+- Run `python3 scripts/check-smells.py --changed` (or on target paths in
+  standalone mode) as **advisory triage input** to surface ranked `file_size`,
+  `func_size`, `nesting`, `param_count`, `shared_params`, `passthrough`,
+  `step_comments`, and `clones` hotspots. Never mechanically refactor hits just
+  to reduce counts—verify each hit in source and apply the payoff-vs-churn filter
+  below:
 - Inventory file and function line counts across all touched `.c` files:
   - Flag functions `> ~60` lines or control-flow nesting `> 3` levels **only** when
     extraction or early returns measurably simplify control flow without adding

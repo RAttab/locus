@@ -128,6 +128,8 @@ make analyze                # Run gcc -fanalyzer -fsyntax-only across src/ and t
 make check                  # Full pre-review gate: cmds-check, style-check, all, san, valgrind, and analyze
 make style-check            # Run all docs/style.md checks across src/ (scripts/check-style.py)
 make style-audit            # Run all docs/style.md checks on changed/new src/ files (--changed)
+make smells                 # Run advisory LLM code-smell & clone auditor across src/, shaders, test/
+make smells-audit           # Run advisory code-smell auditor filtered to changed files (--changed)
 make TEST="<mods>" check    # Scoped check for small/localized changes (skips untouched suites)
 make shaders                # Validate GLSL 450 shaders with glslang
 make icons-fetch            # Fetch pinned upstream icon packs into res/icons/upstream/
