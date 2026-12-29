@@ -13,18 +13,6 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-static struct map_asset_ref mapio_ref(const char *uri_cstr, uint32_t w, uint32_t h)
-{
-    struct str uri = make_str_cstr(uri_cstr);
-    struct map_asset_ref ref = {
-        .asset_id = map_asset_uri_id(uri),
-        .w = w,
-        .h = h,
-    };
-    strbuf_set(&ref.uri, uri);
-    return ref;
-}
-
 static struct map_area mapio_make_holed_area(void)
 {
     struct map_area area = map_area_default();
@@ -107,12 +95,12 @@ static bool bench_map_area_build_floor_wall(const struct bench_ctx *ctx, bench_s
 {
     struct map_area area = mapio_make_holed_area();
     struct map_area_op fop = map_area_op_default(map_area_op_floor);
-    fop.floor.asset = mapio_ref("dd:locus.studio/textures/materials/mossy_cobble_tile.png", 256, 256);
+    fop.floor.asset = bench_scene_ref("dd:locus.studio/textures/materials/mossy_cobble_tile.png", 256, 256);
     fop.floor.border.enabled = true;
-    fop.floor.border.asset = mapio_ref("dd:locus.studio/textures/materials/mossy_cobble_border.png", 256, 64);
+    fop.floor.border.asset = bench_scene_ref("dd:locus.studio/textures/materials/mossy_cobble_border.png", 256, 64);
 
     struct map_area_op wop = map_area_op_default(map_area_op_wall);
-    wop.wall.asset = mapio_ref("dd:locus.studio/textures/walls/stone_masonry.png", 256, 64);
+    wop.wall.asset = bench_scene_ref("dd:locus.studio/textures/walls/stone_masonry.png", 256, 64);
 
     struct map_area_geom geom = {0};
     struct mesh fill = {0}, border = {0}, wall_mesh = {0};
@@ -206,7 +194,7 @@ static bool bench_map_area_build_scatter(const struct bench_ctx *ctx, bench_samp
     };
     for (size_t i = 0; i < array_len(uris); ++i) {
         arr_push(&sop.scatter.palette, ((struct map_scatter_entry) {
-            .asset = mapio_ref(uris[i], 128, 128),
+            .asset = bench_scene_ref(uris[i], 128, 128),
             .weight = 1.0,
         }));
     }
@@ -248,7 +236,7 @@ static bool bench_map_wall_split_and_lights(const struct bench_ctx *ctx, bench_s
 {
     struct map_wall wall = map_wall_default();
     wall.id = make_map_id(map_kind_wall, 1);
-    wall.style.asset = mapio_ref("dd:locus.studio/textures/walls/stone_masonry.png", 256, 64);
+    wall.style.asset = bench_scene_ref("dd:locus.studio/textures/walls/stone_masonry.png", 256, 64);
 
     constexpr size_t segs_n = 64;
     for (size_t i = 0; i <= segs_n; ++i) {
@@ -311,12 +299,13 @@ static bool bench_map_wall_split_and_lights(const struct bench_ctx *ctx, bench_s
     return true;
 }
 
-static bool bench_map_brush_dab_apply_common(
-        const struct bench_ctx *ctx, enum map_brush_mode mode, bench_sample_arr *out)
+static bool bench_map_brush_dab_apply(
+        const struct bench_ctx *ctx, bench_sample_arr *out)
 {
+    enum map_brush_mode mode = (enum map_brush_mode) ctx->case_arg;
     constexpr size_t dabs = 100;
     struct map_brush br = map_brush_default();
-    br.asset = mapio_ref("dd:locus.studio/textures/terrain/stone_flagstone.png", 256, 256);
+    br.asset = bench_scene_ref("dd:locus.studio/textures/terrain/stone_flagstone.png", 256, 256);
 
     if (mode == map_brush_smooth) {
         struct map_brush_dab seed_dab = {
@@ -361,16 +350,6 @@ static bool bench_map_brush_dab_apply_common(
 
     map_brush_free(&br);
     return true;
-}
-
-static bool bench_map_brush_dab_paint_noise(const struct bench_ctx *ctx, bench_sample_arr *out)
-{
-    return bench_map_brush_dab_apply_common(ctx, map_brush_paint, out);
-}
-
-static bool bench_map_brush_dab_smooth(const struct bench_ctx *ctx, bench_sample_arr *out)
-{
-    return bench_map_brush_dab_apply_common(ctx, map_brush_smooth, out);
 }
 
 static bool bench_map_grid_snap_hex(const struct bench_ctx *ctx, bench_sample_arr *out)
@@ -458,15 +437,15 @@ static bool bench_io_locus_save_load_mem(const struct bench_ctx *ctx, bench_samp
 // -----------------------------------------------------------------------------
 
 static const struct bench_case cpu_map_io_cases[] = {
-    { "map_curve_flatten",         "map_io", "ns", false, bench_map_curve_flatten },
-    { "map_area_build_floor_wall", "map_io", "ns", false, bench_map_area_build_floor_wall },
-    { "map_area_apply_bool",       "map_io", "ns", false, bench_map_area_apply_bool },
-    { "map_area_build_scatter",    "map_io", "ns", false, bench_map_area_build_scatter },
-    { "map_wall_split_and_lights", "map_io", "ns", false, bench_map_wall_split_and_lights },
-    { "map_brush_dab_paint_noise", "map_io", "ns", false, bench_map_brush_dab_paint_noise },
-    { "map_brush_dab_smooth",      "map_io", "ns", false, bench_map_brush_dab_smooth },
-    { "map_grid_snap_hex",         "map_io", "ns", false, bench_map_grid_snap_hex },
-    { "io_locus_save_load_mem",    "map_io", "ns", false, bench_io_locus_save_load_mem },
+    { "map_curve_flatten",         "map_io", "ns", false, bench_map_curve_flatten,         0 },
+    { "map_area_build_floor_wall", "map_io", "ns", false, bench_map_area_build_floor_wall, 0 },
+    { "map_area_apply_bool",       "map_io", "ns", false, bench_map_area_apply_bool,       0 },
+    { "map_area_build_scatter",    "map_io", "ns", false, bench_map_area_build_scatter,    0 },
+    { "map_wall_split_and_lights", "map_io", "ns", false, bench_map_wall_split_and_lights, 0 },
+    { "map_brush_dab_paint_noise", "map_io", "ns", false, bench_map_brush_dab_apply, map_brush_paint },
+    { "map_brush_dab_smooth",      "map_io", "ns", false, bench_map_brush_dab_apply, map_brush_smooth },
+    { "map_grid_snap_hex",         "map_io", "ns", false, bench_map_grid_snap_hex,         0 },
+    { "io_locus_save_load_mem",    "map_io", "ns", false, bench_io_locus_save_load_mem,    0 },
 };
 
 int main(int argc, char *const argv[])

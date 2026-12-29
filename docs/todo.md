@@ -91,17 +91,19 @@ the stage section when empty). Tasks are tagged by execution tier (see
   - **Stage 1 (`Bench`) baseline anchors** (Ryzen 9 7900X + RX 7800 XT
     `/dev/dri/renderD128`, `.bench/`):
     - `Cows` (`debug_2026-12-29_12-03-43.txt`, `1280×800` headless): `pan_lit`
-      `5.92 ms` (`gpu=5.85 ms`, `light_accum=5.27 ms`, `dirty=0x1f`), `zoom_lit`
-      `6.12 ms` (`dirty=0x1f`), `light_drag` `5.78 ms` (`light_accum=5.34 ms`,
-      `dirty=0x30` confirming static-light rebake), `object_move` `6.27 ms`,
-      `static_hover_lit` `0.40 ms` (`72` draws, `dirty=0x00`),
-      `cold_light_and_export` `17.95 ms`.
-    - Synthetic (`medium_cows` / `large_dungeon`): `pan_lit` `12.27` / `13.42 ms`,
-      `light_drag` `12.00` / `13.13 ms` (`dirty=0x30`), `static_hover_lit`
-      `0.38` / `1.18 ms` (`769` draws), `assets_drawer_scroll_search`
-      `24.80 ms`; CPU outliers `io_locus_save_load_mem` `313.57 ms`,
-      `assets_query_fuzzy_50k` `110.31 ms`, `map_brush_dab_smooth` `17.68 ms`,
-      `bvh_build_10k` `11.59 ms`, `vis_poly_512_walls` `11.13 ms`.
+      `5.85 ms` (`gpu=5.76 ms`, `light_accum=5.16 ms`, `canvas_flush=0.08 ms`,
+      `dirty=0x1f`), `zoom_lit` `6.23 ms` (`dirty=0x1f`), `light_drag` `5.59 ms`
+      (`light_accum=5.20 ms`, `dirty=0x30` confirming static-light rebake),
+      `object_move` `6.41 ms`, `static_hover_lit` `0.45 ms` (`72` draws,
+      `dirty=0x00`), `cold_light_and_export` `17.26 ms`, `brush_and_area_bool`
+      `11.85 ms` (`gpu=10.18 ms`, `27` brush uploads).
+    - Synthetic (`medium_cows` / `large_dungeon`): `pan_lit` `12.24` / `13.67 ms`,
+      `light_drag` `11.94` / `13.33 ms` (`dirty=0x30`), `static_hover_lit`
+      `0.41` / `1.14 ms` (`769` draws), `brush_and_area_bool` `27.27` /
+      `27.66 ms` (`gpu=24.33` / `25.56 ms`), `assets_drawer_scroll_search`
+      `24.97 ms`; CPU outliers `io_locus_save_load_mem` `320.04 ms`,
+      `assets_query_fuzzy_50k` `114.21 ms`, `map_brush_dab_smooth` `17.95 ms`,
+      `bvh_build_10k` `11.64 ms`, `vis_poly_512_walls` `11.22 ms`.
   - **Hard invariants & targets**:
     - *No-Surprises WYSIWYG visual fidelity*: editor-only optimizations may
       reduce resolution or sampling fidelity (while print/export always renders

@@ -24,8 +24,8 @@ struct bench_ctx
     struct str drm_node;
     struct str map_path;
     struct str assets_dir;
-    struct str perf_ctl;
-    struct str perf_ack;
+    struct { struct str ctl, ack; } perf;
+    uint64_t case_arg;
 };
 
 struct bench_sample
@@ -35,8 +35,11 @@ struct bench_sample
     double gpu_ns;
     uint64_t vram_bytes;
     struct engine_perf_counters counts;
-    uint64_t stage_cpu_ns[engine_perf_stage_len];
-    uint64_t stage_gpu_ns[engine_perf_stage_len];
+    struct
+    {
+        uint64_t cpu_ns[engine_perf_stage_len];
+        uint64_t gpu_ns[engine_perf_stage_len];
+    } stage;
 };
 typedef arr(struct bench_sample) bench_sample_arr;
 
@@ -49,6 +52,7 @@ struct bench_case
     const char *unit;
     bool is_gpu;
     bench_fn run;
+    uint64_t arg;
 };
 
 

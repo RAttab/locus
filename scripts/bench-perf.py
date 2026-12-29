@@ -82,36 +82,54 @@ def _atomic_write_text(dst: Path, text: str) -> None:
     os.replace(tmp, dst)
 
 
+def _atomic_write_bytes(dst: Path, data: bytes) -> None:
+    """Atomically write raw `data` bytes to `dst` via sibling temp file and os.replace()."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(f".{dst.name}.tmp.{os.getpid()}")
+    tmp.write_bytes(data)
+    os.replace(tmp, dst)
+
+
 def _safe_stem(name: str) -> str:
+    """Sanitize a benchmark case or path fragment into a safe filename stem."""
     return SAFE_STEM_RE.sub("_", name).strip("_") or "case"
 
 
-def _resolve_case_binary(bin_dir: Path, case: str, suite: str | None) -> Path:
-    """Locate which benchmark binary owns `case` via `--list`."""
+def _resolve_case_binary(
+    bin_dir: Path,
+    case: str,
+    suite: str | None,
+    map_path: str | None = None,
+) -> Path:
+    """Locate the unique benchmark binary and case owning `case` via `--list`."""
     candidates = [suite] if suite else list(DEFAULT_SUITES)
     needle = case.lower()
-    matches: list[Path] = []
+    matches: list[tuple[Path, str]] = []
 
     for s in candidates:
         bp = bin_dir / s
         if not bp.is_file():
             continue
-        proc = subprocess.run([str(bp), "--list"], capture_output=True, text=True, check=False)
+        list_cmd = [str(bp), "--list"]
+        if map_path:
+            list_cmd.extend(["--map", map_path])
+        proc = subprocess.run(list_cmd, capture_output=True, text=True, check=False)
         if proc.returncode != 0:
             continue
         for line in proc.stdout.splitlines():
             full = line.split("\t", 1)[0].strip()
             short = full.split("/", 1)[-1]
             if needle == full.lower() or needle == short.lower() or needle in full.lower():
-                matches.append(bp)
-                break
+                matches.append((bp, full))
 
     if not matches:
         raise PerfToolError(f"no benchmark case matching '{case}' in {bin_dir}")
-    if len(matches) > 1 and not suite:
-        names = ", ".join(p.name for p in matches)
-        raise PerfToolError(f"case '{case}' matched multiple suites ({names}); pass --suite")
-    return matches[0]
+    if len(matches) > 1:
+        opts = ", ".join(f"{bp.name}:{full}" for bp, full in matches)
+        raise PerfToolError(
+            f"case '{case}' matched multiple cases ({opts}); pass an exact <group>/<name>"
+        )
+    return matches[0][0]
 
 
 def _bench_extra_args(args: argparse.Namespace) -> list[str]:
@@ -189,7 +207,7 @@ def _run_stat_pass(bin_path: Path, events: str, bench_args: list[str]) -> dict[s
 def cmd_stat(args: argparse.Namespace) -> int:
     """Run two un-multiplexed FIFO-gated `perf stat` passes and print derived ratios."""
     _require_tool("perf")
-    bin_path = _resolve_case_binary(Path(args.bin_dir), args.case, args.suite)
+    bin_path = _resolve_case_binary(Path(args.bin_dir), args.case, args.suite, args.map)
     extra = _bench_extra_args(args)
 
     pass_a = _run_stat_pass(bin_path, STAT_PASS_A, extra)
@@ -264,7 +282,7 @@ def _build_flame_svg(perf_data: Path, out_dir: Path, title: str) -> Path:
         )
 
     folded_path = out_dir / "stacks.folded"
-    folded_path.write_bytes(col_proc.stdout)
+    _atomic_write_bytes(folded_path, col_proc.stdout)
 
     svg_proc = subprocess.run(
         ["inferno-flamegraph", "--title", title],
@@ -276,14 +294,16 @@ def _build_flame_svg(perf_data: Path, out_dir: Path, title: str) -> Path:
         )
 
     svg_path = out_dir / "flamegraph.svg"
-    svg_path.write_bytes(svg_proc.stdout)
+    _atomic_write_bytes(svg_path, svg_proc.stdout)
     return svg_path
 
 
 def cmd_flame(args: argparse.Namespace) -> int:
     """Record FIFO-gated `perf record` samples and render an Inferno SVG flamegraph."""
+    if args.freq <= 0:
+        raise PerfToolError("--freq must be > 0")
     _require_tool("perf")
-    bin_path = _resolve_case_binary(Path(args.bin_dir), args.case, args.suite)
+    bin_path = _resolve_case_binary(Path(args.bin_dir), args.case, args.suite, args.map)
     extra = _bench_extra_args(args)
 
     ts = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
@@ -316,10 +336,16 @@ def cmd_flame(args: argparse.Namespace) -> int:
 
 def cmd_flame_live(args: argparse.Namespace) -> int:
     """Profile a live `build/locus` invocation directly and emit an Inferno SVG flamegraph."""
+    if args.freq <= 0:
+        raise PerfToolError("--freq must be > 0")
     _require_tool("perf")
     locus_bin = Path(args.locus)
     if not locus_bin.is_file():
         raise PerfToolError(f"locus binary not found: {locus_bin}")
+
+    locus_args = list(args.locus_args)
+    if locus_args and locus_args[0] == "--":
+        locus_args = locus_args[1:]
 
     ts = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
     out_dir = FLAME_DIR / f"{ts}_live"
@@ -330,7 +356,7 @@ def cmd_flame_live(args: argparse.Namespace) -> int:
         "perf", "record", "-e", "cycles:u", "-F", str(args.freq),
         "--user-callchains", "--call-graph", "dwarf,16384",
         "-o", str(perf_data),
-        "--", str(locus_bin), *args.locus_args,
+        "--", str(locus_bin), *locus_args,
     ]
     proc = subprocess.run(cmd, check=False)
     if proc.returncode != 0 and not perf_data.is_file():
@@ -342,6 +368,7 @@ def cmd_flame_live(args: argparse.Namespace) -> int:
 
 
 def _resolve_folded(raw: str) -> Path:
+    """Resolve a stacks.folded file path or parent flame directory."""
     p = Path(raw)
     if p.is_dir():
         p = p / "stacks.folded"
@@ -354,6 +381,11 @@ def cmd_flame_diff(args: argparse.Namespace) -> int:
     """Generate a differential Inferno SVG comparing two `stacks.folded` profiles."""
     _require_tool("inferno-diff-folded", "install with: sudo pacman -S inferno")
     _require_tool("inferno-flamegraph", "install with: sudo pacman -S inferno")
+
+    ts = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
+    out_svg = Path(args.out) if args.out else (FLAME_DIR / f"{ts}_diff" / "diff.svg")
+    if out_svg.is_dir():
+        raise PerfToolError(f"output path is a directory: {out_svg}")
 
     fa = _resolve_folded(args.a)
     fb = _resolve_folded(args.b)
@@ -375,10 +407,7 @@ def cmd_flame_diff(args: argparse.Namespace) -> int:
             f"inferno-flamegraph failed: {svg_proc.stderr.decode('utf-8', 'replace')}"
         )
 
-    ts = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
-    out_svg = Path(args.out) if args.out else (FLAME_DIR / f"{ts}_diff" / "diff.svg")
-    out_svg.parent.mkdir(parents=True, exist_ok=True)
-    out_svg.write_bytes(svg_proc.stdout)
+    _atomic_write_bytes(out_svg, svg_proc.stdout)
     print(f"Differential flamegraph: {out_svg}")
     return 0
 
@@ -405,6 +434,7 @@ def cmd_annotate(args: argparse.Namespace) -> int:
 
 
 def _add_case_args(ap: argparse.ArgumentParser) -> None:
+    """Attach shared case-selection and benchmark override flags to perf subcommands."""
     ap.add_argument("--bin-dir", default="build/bench", help="Directory containing bench binaries")
     ap.add_argument("--suite", help="Override suite binary name")
     ap.add_argument("--case", required=True, help="Benchmark case name or <group>/<name>")

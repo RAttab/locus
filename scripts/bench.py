@@ -138,7 +138,11 @@ def collect_host_env(pin_core: int | None) -> HostEnv:
             file=sys.stderr,
         )
     sha, dirty = _git_status()
-    used_core = pin_core if (pin_core is not None and shutil.which("taskset")) else None
+    used_core = (
+        pin_core
+        if (pin_core is not None and pin_core >= 0 and shutil.which("taskset"))
+        else None
+    )
     return HostEnv(
         cpu_model=_read_cpu_model(),
         cpu_count=os.cpu_count() or 1,
@@ -149,6 +153,20 @@ def collect_host_env(pin_core: int | None) -> HostEnv:
         git_dirty=dirty,
         pinned_core=used_core,
     )
+
+
+def _resolve_requested_core(core: int | None) -> int | None:
+    """Validate --core (must be >= -1) and return it."""
+    if core is not None and core < -1:
+        raise BenchError(f"invalid --core {core} (expected >= -1)")
+    return core
+
+
+def _effective_suite_core(suite: str, requested_core: int | None) -> int | None:
+    """Resolve taskset core for `suite` (CPU suites default to 0, GPU suites unpinned)."""
+    if requested_core is not None:
+        return None if requested_core == -1 else requested_core
+    return None if suite.startswith("gpu_") else 0
 
 
 def _atomic_write_text(dst: Path, text: str) -> None:
@@ -259,7 +277,7 @@ def _mann_whitney_u_pvalue(a: list[float], b: list[float]) -> float:
 
     u1 = ranks_a - 0.5 * n1 * (n1 + 1)
     mean_u = 0.5 * n1 * n2
-    var_term = (n * (n - 1) - tie_corr / n) if n > 1 else 0.0
+    var_term = ((n + 1.0) - tie_corr / (n * (n - 1))) if n > 1 else 0.0
     sigma = math.sqrt(max(0.0, n1 * n2 * var_term / 12.0))
     if sigma <= 0.0:
         return 1.0
@@ -294,7 +312,7 @@ def _bootstrap_ratio_ci(a: list[float], b: list[float]) -> tuple[float, float]:
 def _build_bench_cmd(bin_path: Path, args: argparse.Namespace, core: int | None) -> list[str]:
     """Construct the argv list for invoking a compiled benchmark binary."""
     cmd: list[str] = []
-    if core is not None:
+    if core is not None and core >= 0 and shutil.which("taskset"):
         cmd.extend(["taskset", "-c", str(core)])
     cmd.append(str(bin_path))
     cmd.append("--json")
@@ -412,6 +430,7 @@ def _print_env_header(env: HostEnv, gl_info: dict[str, object] | None) -> None:
 
 
 def _mean_field(samples: list[dict[str, object]], key: str) -> float:
+    """Return the arithmetic mean of numeric field `key` across sample dicts."""
     return statistics.fmean(float(s.get(key, 0.0)) for s in samples)
 
 
@@ -467,12 +486,34 @@ def _print_report(env: HostEnv, records: list[CaseRecord]) -> None:
             _print_gpu_details(rec)
 
 
+def _case_stats_dict(r: CaseRecord) -> dict[str, object]:
+    """Serialize full CaseStats and GPU summary fields for persistence."""
+    return {
+        "n": r.stats.n,
+        "median_ns": r.stats.median,
+        "mad_ns": r.stats.mad,
+        "iqr_ns": r.stats.iqr,
+        "p5_ns": r.stats.p5,
+        "p50_ns": r.stats.p50,
+        "p95_ns": r.stats.p95,
+        "p99_ns": r.stats.p99,
+        "trimmed_mean_ns": r.stats.trimmed_mean,
+        "ci_lo_ns": r.stats.ci_lo,
+        "ci_hi_ns": r.stats.ci_hi,
+        "cv_pct": r.stats.cv_pct,
+        "noisy": r.stats.noisy,
+        "is_gpu": r.is_gpu,
+        "gpu_ns": _mean_field(r.samples, "gpu_ns") if r.is_gpu else 0.0,
+    }
+
+
 def _save_run(
     env: HostEnv,
     raw_suites: list[dict[str, object]],
     records: list[CaseRecord],
 ) -> None:
     """Persist latest.json and append one commit-keyed summary row to .bench/history.jsonl."""
+    stats_map = {r.full_name: _case_stats_dict(r) for r in records}
     payload = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "env": {
@@ -485,6 +526,7 @@ def _save_run(
             "git_dirty": env.git_dirty,
             "pinned_core": env.pinned_core,
         },
+        "stats": stats_map,
         "suites": raw_suites,
     }
     _atomic_write_text(BENCH_DIR / "latest.json", json.dumps(payload, indent=2) + "\n")
@@ -493,16 +535,7 @@ def _save_run(
         "timestamp": payload["timestamp"],
         "git_sha": env.git_sha,
         "git_dirty": env.git_dirty,
-        "cases": {
-            r.full_name: {
-                "median_ns": r.stats.median,
-                "p95_ns": r.stats.p95,
-                "cv_pct": r.stats.cv_pct,
-                "is_gpu": r.is_gpu,
-                "gpu_ns": _mean_field(r.samples, "gpu_ns") if r.is_gpu else 0.0,
-            }
-            for r in records
-        },
+        "cases": stats_map,
     }
     BENCH_DIR.mkdir(parents=True, exist_ok=True)
     with (BENCH_DIR / "history.jsonl").open("a", encoding="utf-8") as fh:
@@ -516,8 +549,14 @@ def _save_run(
 
 def cmd_run(args: argparse.Namespace) -> int:
     """Execute selected benchmark suites and print + save statistical summaries."""
-    env = collect_host_env(args.core)
+    req_core = _resolve_requested_core(args.core)
     suites = tuple(args.suite) if args.suite else DEFAULT_SUITES
+    env_core = (
+        (None if req_core == -1 else req_core)
+        if req_core is not None
+        else (None if all(s.startswith("gpu_") for s in suites) else 0)
+    )
+    env = collect_host_env(env_core)
     bin_dir = Path(args.bin_dir)
 
     raw_suites: list[dict[str, object]] = []
@@ -525,7 +564,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     allow_sw = getattr(args, "software", False) or (getattr(args, "gpu", None) == "software")
 
     for suite in suites:
-        data, recs = _run_binary(bin_dir / suite, args, env.pinned_core, allow_sw)
+        suite_core = _effective_suite_core(suite, req_core)
+        data, recs = _run_binary(bin_dir / suite, args, suite_core, allow_sw)
         raw_suites.append(data)
         all_records.extend(recs)
 
@@ -544,23 +584,18 @@ def cmd_map(args: argparse.Namespace) -> int:
     if not map_path.is_file():
         raise BenchError(f"map file not found: {map_path}")
 
-    env = collect_host_env(args.core)
-    allow_sw = getattr(args, "software", False) or (getattr(args, "gpu", None) == "software")
-    data, recs = _run_binary(Path(args.bin_dir) / "gpu_editor", args, env.pinned_core, allow_sw)
-    if not recs:
-        raise BenchError("no map benchmark cases matched")
-
-    _print_report(env, recs)
-    if not args.no_save:
-        _save_run(env, [data], recs)
-    return 0
+    args.suite = ["gpu_editor"]
+    return cmd_run(args)
 
 
 def _load_saved_records(json_path: Path) -> dict[str, CaseRecord]:
     """Load CaseRecord map from either a saved bench.py latest.json or raw binary JSON."""
     if not json_path.is_file():
         raise BenchError(f"JSON file not found: {json_path}")
-    data = json.loads(json_path.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(json_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise BenchError(f"failed reading {json_path}: {exc}") from exc
     if not isinstance(data, dict):
         raise BenchError(f"invalid JSON object in {json_path}")
     suites = data.get("suites") if isinstance(data.get("suites"), list) else [data]
@@ -572,8 +607,12 @@ def _load_saved_records(json_path: Path) -> dict[str, CaseRecord]:
     return out
 
 
-def _collect_ab_dirs(args: argparse.Namespace, core: int | None) -> tuple[dict[str, CaseRecord], dict[str, CaseRecord]]:
+def _collect_ab_dirs(
+    args: argparse.Namespace, req_core: int | None
+) -> tuple[dict[str, CaseRecord], dict[str, CaseRecord]]:
     """Run interleaved randomized A/B rounds across two benchmark build directories."""
+    if args.rounds < 1:
+        raise BenchError("--rounds must be >= 1")
     dir_a, dir_b = Path(args.a), Path(args.b)
     if not dir_a.is_dir() or not dir_b.is_dir():
         raise BenchError("both --a and --b must be existing benchmark binary directories")
@@ -592,7 +631,8 @@ def _collect_ab_dirs(args: argparse.Namespace, core: int | None) -> tuple[dict[s
             order.reverse()
         for _, bdir, bucket in order:
             for suite in suites:
-                _, recs = _run_binary(bdir / suite, args, core, allow_sw)
+                suite_core = _effective_suite_core(suite, req_core)
+                _, recs = _run_binary(bdir / suite, args, suite_core, allow_sw)
                 for rec in recs:
                     bucket.setdefault(rec.full_name, []).extend(rec.samples)
                     meta[rec.full_name] = rec
@@ -614,12 +654,12 @@ def _collect_ab_dirs(args: argparse.Namespace, core: int | None) -> tuple[dict[s
 
 def cmd_compare(args: argparse.Namespace) -> int:
     """Compare two benchmark runs (saved JSONs or live interleaved A/B directories)."""
-    env = collect_host_env(args.core)
+    req_core = _resolve_requested_core(args.core)
     if args.a_json and args.b_json:
         rec_a = _load_saved_records(Path(args.a_json))
         rec_b = _load_saved_records(Path(args.b_json))
     elif args.a and args.b:
-        rec_a, rec_b = _collect_ab_dirs(args, env.pinned_core)
+        rec_a, rec_b = _collect_ab_dirs(args, req_core)
     else:
         raise BenchError("specify either (--a DIR_A --b DIR_B) or (--a-json A --b-json B)")
 
@@ -652,35 +692,53 @@ def cmd_compare(args: argparse.Namespace) -> int:
 
 def cmd_trend(args: argparse.Namespace) -> int:
     """Print longitudinal commit-keyed deltas from .bench/history.jsonl."""
+    if args.limit < 1:
+        raise BenchError("--limit must be >= 1")
     hist_path = BENCH_DIR / "history.jsonl"
     if not hist_path.is_file():
         raise BenchError(f"no history found at {hist_path}")
 
+    try:
+        raw_text = hist_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise BenchError(f"failed reading {hist_path}: {exc}") from exc
+
     entries: list[dict[str, object]] = []
-    for line in hist_path.read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            entries.append(json.loads(line))
+    for lineno, line in enumerate(raw_text.splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise BenchError(f"invalid JSON in {hist_path}:{lineno}: {exc}") from exc
+        if not isinstance(obj, dict):
+            raise BenchError(f"invalid history entry object in {hist_path}:{lineno}")
+        entries.append(obj)
     if not entries:
         raise BenchError("history.jsonl is empty")
 
     entries = entries[-args.limit :]
     latest = entries[-1]
-    latest_cases = latest.get("cases") or {}
+    latest_cases = latest.get("cases")
     if not isinstance(latest_cases, dict):
         raise BenchError("invalid history entry format")
 
     filt = (args.filter or "").lower()
-    keys = sorted(k for k in latest_cases if not filt or filt in k.lower())
+    keys = sorted(
+        k for k, v in latest_cases.items()
+        if isinstance(v, dict) and (not filt or filt in k.lower())
+    )
     if not keys:
         raise BenchError("no matching cases in history")
 
     prev = entries[-2] if len(entries) >= 2 else None
-    prev_cases = (prev.get("cases") or {}) if prev else {}
+    prev_raw = prev.get("cases") if prev else None
+    prev_cases = prev_raw if isinstance(prev_raw, dict) else {}
     print(f"Trend ({len(entries)} runs, latest={latest.get('git_sha')}):")
     for k in keys:
         cur_med = float(latest_cases[k]["median_ns"])
         delta_s = ""
-        if k in prev_cases:
+        if k in prev_cases and isinstance(prev_cases[k], dict):
             p_med = float(prev_cases[k]["median_ns"])
             pct = ((cur_med - p_med) / p_med * 100.0) if p_med > 0.0 else 0.0
             delta_s = f" (vs prev {pct:+.2f}%)"
@@ -705,7 +763,12 @@ def _add_common_exec_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--drm-node", help="Explicit EGL DRM render node")
     ap.add_argument("--assets-dir", help="Isolated asset packs directory")
     ap.add_argument("--software", action="store_true", help="Allow llvmpipe/software GL")
-    ap.add_argument("--core", type=int, default=0, help="Pin process to CPU core via taskset")
+    ap.add_argument(
+        "--core",
+        type=int,
+        default=None,
+        help="Pin CPU process to core via taskset (-1 to unpin; GPU suites default unpinned)",
+    )
     ap.add_argument("--no-save", action="store_true", help="Do not write .bench/latest.json")
 
 

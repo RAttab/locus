@@ -4,48 +4,43 @@
 */
 
 #include "scenes.h"
+#include "io.h"
 
 
 // -----------------------------------------------------------------------------
 // asset ref & curve helpers
 // -----------------------------------------------------------------------------
 
-static struct map_asset_ref scene_ref(const char *uri_cstr, uint32_t w, uint32_t h)
+struct rect2 { double x, y, w, h; };
+
+static inline struct rect2 make_rect2(double x, double y, double w, double h)
 {
-    struct str uri = make_str_cstr(uri_cstr);
-    struct map_asset_ref ref = {
-        .asset_id = map_asset_uri_id(uri),
-        .w = w,
-        .h = h,
-    };
-    strbuf_set(&ref.uri, uri);
-    return ref;
+    return (struct rect2) { .x = x, .y = y, .w = w, .h = h };
 }
 
-static struct map_curve scene_rect_curve(double x, double y, double w, double h)
+static struct map_curve scene_rect_curve(struct rect2 r)
 {
     struct map_curve c = { .closed = true };
-    map_curve_push(&c, make_pt(x, y));
-    map_curve_push(&c, make_pt(x + w, y));
-    map_curve_push(&c, make_pt(x + w, y + h));
-    map_curve_push(&c, make_pt(x, y + h));
+    map_curve_push(&c, make_pt(r.x, r.y));
+    map_curve_push(&c, make_pt(r.x + r.w, r.y));
+    map_curve_push(&c, make_pt(r.x + r.w, r.y + r.h));
+    map_curve_push(&c, make_pt(r.x, r.y + r.h));
     return c;
 }
 
 static void scene_add_room_walls(
-        struct map *m, map_id layer_id,
-        double x, double y, double w, double h,
+        struct map *m, map_id layer_id, struct rect2 r,
         const char *wall_uri, map_id *out_walls)
 {
     struct pt corners[4] = {
-        make_pt(x, y),
-        make_pt(x + w, y),
-        make_pt(x + w, y + h),
-        make_pt(x, y + h),
+        make_pt(r.x, r.y),
+        make_pt(r.x + r.w, r.y),
+        make_pt(r.x + r.w, r.y + r.h),
+        make_pt(r.x, r.y + r.h),
     };
     for (size_t i = 0; i < 4; ++i) {
         struct map_wall wall = map_wall_default();
-        wall.style.asset = scene_ref(wall_uri, 256, 64);
+        wall.style.asset = bench_scene_ref(wall_uri, 256, 64);
         map_curve_push(&wall.curve, corners[i]);
         map_curve_push(&wall.curve, corners[(i + 1U) % 4U]);
         map_id wid = map_add_wall(m, layer_id, &wall);
@@ -60,7 +55,7 @@ static void scene_add_hosted_portal(
         enum map_portal_light light_state, const char *uri_cstr)
 {
     struct map_portal ptl = map_portal_default();
-    ptl.asset = scene_ref(uri_cstr, 256, 64);
+    ptl.asset = bench_scene_ref(uri_cstr, 256, 64);
     ptl.host.id = wall_id;
     ptl.host.seg = (struct map_seg_pos) { .ix = 0, .t = t };
     ptl.light.state = light_state;
@@ -93,7 +88,7 @@ static void scene_add_object(
         double x, double y, const char *uri_cstr, uint32_t w, uint32_t h)
 {
     struct map_object obj = map_object_default();
-    obj.asset = scene_ref(uri_cstr, w, h);
+    obj.asset = bench_scene_ref(uri_cstr, w, h);
     obj.pos = make_pt(x, y);
     obj.angle = rng_f64(rng) * 2.0 * M_PI;
     obj.scale = 0.75 + rng_f64(rng) * 0.6;
@@ -104,17 +99,18 @@ static void scene_add_object(
 
 static void scene_add_path(
         struct map *m, map_id layer_id, struct rng *rng,
-        double x0, double y0, double dx, double dy, size_t pts_n,
-        const char *uri_cstr)
+        struct pt p0, struct pt p1, size_t pts_n, const char *uri_cstr)
 {
     struct map_path path = map_path_default();
-    path.style.asset = scene_ref(uri_cstr, 256, 128);
+    path.style.asset = bench_scene_ref(uri_cstr, 256, 128);
     path.curve.catmull_rom = true;
     for (size_t i = 0; i < pts_n; ++i) {
         double t = (double) i / (double) locus_max(pts_n - 1U, (size_t) 1U);
         double jx = (rng_f64(rng) - 0.5) * 0.8;
         double jy = (rng_f64(rng) - 0.5) * 0.8;
-        map_curve_push(&path.curve, make_pt(x0 + dx * t + jx, y0 + dy * t + jy));
+        map_curve_push(&path.curve, make_pt(
+                p0.x + (p1.x - p0.x) * t + jx,
+                p0.y + (p1.y - p0.y) * t + jy));
     }
     map_id pid = map_add_path(m, layer_id, &path);
     map_path_free(&path);
@@ -123,13 +119,12 @@ static void scene_add_path(
 
 static void scene_add_roofed_area(
         struct map *m, map_id lvl_id, map_id floor_layer_id, map_id wall_layer_id,
-        double x, double y, double w, double h,
-        const char *floor_uri, const char *wall_uri)
+        struct rect2 r, const char *floor_uri, const char *wall_uri)
 {
     struct map_area area = map_area_default();
     area.roofed = true;
-    area.origin = make_pt(x, y);
-    struct map_curve ring = scene_rect_curve(x, y, w, h);
+    area.origin = make_pt(r.x, r.y);
+    struct map_curve ring = scene_rect_curve(r);
     (void) map_area_add_ring(&area, &ring);
     map_curve_free(&ring);
     map_id aid = map_add_area(m, lvl_id, &area);
@@ -137,13 +132,13 @@ static void scene_add_roofed_area(
     assert(aid != map_id_nil);
 
     struct map_area_op fop = map_area_op_default(map_area_op_floor);
-    fop.floor.asset = scene_ref(floor_uri, 256, 256);
+    fop.floor.asset = bench_scene_ref(floor_uri, 256, 256);
     assert(map_add_area_op(m, aid, floor_layer_id, &fop) != map_id_nil);
     map_area_op_free(&fop);
 
     if (wall_uri && wall_layer_id != map_id_nil) {
         struct map_area_op wop = map_area_op_default(map_area_op_wall);
-        wop.wall.asset = scene_ref(wall_uri, 256, 64);
+        wop.wall.asset = bench_scene_ref(wall_uri, 256, 64);
         assert(map_add_area_op(m, aid, wall_layer_id, &wop) != map_id_nil);
         map_area_op_free(&wop);
     }
@@ -151,11 +146,11 @@ static void scene_add_roofed_area(
 
 static void scene_paint_brush(
         struct map *m, map_id layer_id, struct rng *rng,
-        const char *uri_cstr, double x0, double y0, double x1, double y1,
+        const char *uri_cstr, struct pt p0, struct pt p1,
         size_t steps, double radius)
 {
     struct map_brush br = map_brush_default();
-    br.asset = scene_ref(uri_cstr, 256, 256);
+    br.asset = bench_scene_ref(uri_cstr, 256, 256);
     map_id bid = map_add_brush(m, layer_id, &br);
     map_brush_free(&br);
     assert(bid != map_id_nil);
@@ -171,12 +166,12 @@ static void scene_paint_brush(
         .noise = 0.4,
     };
     double acc = 0.0;
-    struct pt prev = make_pt(x0, y0);
+    struct pt prev = p0;
     for (size_t i = 0; i <= steps; ++i) {
         double t = (double) i / (double) locus_max(steps, (size_t) 1U);
         struct pt cur = make_pt(
-                x0 + (x1 - x0) * t + (rng_f64(rng) - 0.5) * 0.6,
-                y0 + (y1 - y0) * t + (rng_f64(rng) - 0.5) * 0.6);
+                p0.x + (p1.x - p0.x) * t + (rng_f64(rng) - 0.5) * 0.6,
+                p0.y + (p1.y - p0.y) * t + (rng_f64(rng) - 0.5) * 0.6);
         if (i == 0) (void) map_brush_dab_apply(live, nullptr, cur, &dab);
         else        (void) map_brush_stroke_seg(live, nullptr, prev, cur, &dab, &acc);
         prev = cur;
@@ -232,61 +227,6 @@ static struct map *scene_alloc_grid(
 // synthetic map scenes
 // -----------------------------------------------------------------------------
 
-struct map *bench_scene_small_lit(uint64_t seed)
-{
-    struct rng rng = make_rng(seed);
-    static constexpr double heights[] = { 0.0, 1.0, 2.5, 3.0 };
-    map_id lvl_id = map_id_nil;
-    map_id layers[4] = {0};
-    struct map *m = scene_alloc_grid("small_lit", 16, 12, heights, 4, &lvl_id, layers);
-
-    struct map_level *lvl = map_level(m, lvl_id);
-    map_level_set_bg(
-            lvl, str_lit("dd:locus.studio/textures/terrain/mossy_cobble.png"),
-            256, 256, 1.0, rgba_white(), false);
-    lvl->lighting.shadows.obj_shadows = true;
-    lvl->lighting.shadows.soft_obj_shadows = true;
-    lvl->lighting.shadows.smooth_obj_edges = true;
-    lvl->lighting.ao.enabled = true;
-
-    scene_add_roofed_area(
-            m, lvl_id, layers[0], map_id_nil, 4.0, 3.0, 8.0, 6.0,
-            "dd:locus.studio/textures/materials/mossy_cobble_tile.png", nullptr);
-
-    map_id walls[4] = {0};
-    scene_add_room_walls(
-            m, layers[2], 4.0, 3.0, 8.0, 6.0,
-            "dd:locus.studio/textures/walls/stone_masonry.png", walls);
-    scene_add_hosted_portal(
-            m, layers[2], walls[0], 0.5, map_portal_window,
-            "dd:locus.studio/textures/portals/arched_window.png");
-    scene_add_hosted_portal(
-            m, layers[2], walls[2], 0.5, map_portal_closed,
-            "dd:locus.studio/textures/portals/oak_door.png");
-
-    scene_add_path(
-            m, layers[0], &rng, 1.0, 10.5, 14.0, -1.5, 8,
-            "dd:locus.studio/textures/paths/cobble_road.png");
-
-    static const char *const objs[] = {
-        "dd:locus.studio/textures/objects/wooden_table.png",
-        "dd:locus.studio/textures/objects/iron_brazier.png",
-        "dd:locus.studio/textures/objects/colorable/velvet_chair.png",
-    };
-    for (size_t i = 0; i < 25; ++i) {
-        double x = 1.5 + rng_f64(&rng) * 13.0;
-        double y = 1.5 + rng_f64(&rng) * 9.0;
-        scene_add_object(m, layers[1 + (i % 2U)], &rng, x, y, objs[i % array_len(objs)], 128, 128);
-    }
-
-    for (size_t i = 0; i < 4; ++i) {
-        double lx = 3.0 + (double) (i % 2U) * 10.0;
-        double ly = 3.0 + (double) (i / 2U) * 6.0;
-        scene_add_light_pt(m, lvl_id, &rng, lx, ly, 5.5f, 1.5f, make_rgba(255, 190, 110, 255));
-    }
-    return m;
-}
-
 struct map *bench_scene_medium_cows(uint64_t seed)
 {
     struct rng rng = make_rng(seed);
@@ -326,12 +266,12 @@ struct map *bench_scene_medium_cows(uint64_t seed)
     lvl->lighting.ao.strength = 0.45f;
 
     scene_add_roofed_area(
-            m, lvl_id, layers[0], map_id_nil, 11.0, 2.5, 9.5, 7.5,
+            m, lvl_id, layers[0], map_id_nil, make_rect2(11.0, 2.5, 9.5, 7.5),
             "dd:locus.studio/textures/materials/mossy_cobble_tile.png", nullptr);
 
     map_id walls[4] = {0};
     scene_add_room_walls(
-            m, layers[2], 11.0, 2.5, 9.5, 7.5,
+            m, layers[2], make_rect2(11.0, 2.5, 9.5, 7.5),
             "dd:locus.studio/textures/walls/stone_masonry.png", walls);
     for (size_t w = 0; w < 4; ++w) {
         scene_add_hosted_portal(
@@ -346,10 +286,10 @@ struct map *bench_scene_medium_cows(uint64_t seed)
             "dd:locus.studio/textures/portals/oak_door.png");
 
     scene_add_path(
-            m, layers[0], &rng, 1.0, 12.0, 20.0, -3.5, 10,
+            m, layers[0], &rng, make_pt(1.0, 12.0), make_pt(21.0, 8.5), 10,
             "dd:locus.studio/textures/paths/cobble_road.png");
     scene_add_path(
-            m, layers[0], &rng, 2.0, 3.5, 7.0, 10.0, 9,
+            m, layers[0], &rng, make_pt(2.0, 3.5), make_pt(9.0, 13.5), 9,
             "dd:locus.studio/textures/paths/river_stream.png");
 
     static const char *const brush_uris[] = {
@@ -359,7 +299,8 @@ struct map *bench_scene_medium_cows(uint64_t seed)
     for (size_t b = 0; b < 4; ++b) {
         scene_paint_brush(
                 m, layers[b % 2U], &rng, brush_uris[b % 2U],
-                2.0 + (double) b * 4.5, 2.0, 5.0 + (double) b * 4.2, 13.5, 10, 1.4);
+                make_pt(2.0 + (double) b * 4.5, 2.0),
+                make_pt(5.0 + (double) b * 4.2, 13.5), 10, 1.4);
     }
 
     static const char *const objs[] = {
@@ -413,17 +354,16 @@ struct map *bench_scene_large_dungeon(uint64_t seed)
     // 32 rooms -> 128 wall segments + doors/windows + 8 roofed areas.
     for (size_t ry = 0; ry < 4; ++ry) {
         for (size_t rx = 0; rx < 8; ++rx) {
-            double x = 3.0 + (double) rx * 7.0;
-            double y = 3.0 + (double) ry * 14.0;
-            double w = 5.2, h = 10.5;
+            struct rect2 r = make_rect2(
+                    3.0 + (double) rx * 7.0, 3.0 + (double) ry * 14.0, 5.2, 10.5);
             if (((rx + ry) & 1U) == 0U && ry < 2) {
                 scene_add_roofed_area(
-                        m, lvl_id, layers[0], map_id_nil, x, y, w, h,
+                        m, lvl_id, layers[0], map_id_nil, r,
                         "dd:locus.dungeon/textures/terrain/basalt_floor.png", nullptr);
             }
             map_id walls[4] = {0};
             scene_add_room_walls(
-                    m, layers[2], x, y, w, h,
+                    m, layers[2], r,
                     "dd:locus.dungeon/textures/walls/obsidian_wall.png", walls);
             scene_add_hosted_portal(
                     m, layers[2], walls[0], 0.5, map_portal_window,
@@ -435,15 +375,17 @@ struct map *bench_scene_large_dungeon(uint64_t seed)
     }
 
     for (size_t p = 0; p < 6; ++p) {
+        double y0 = 6.0 + (double) p * 9.0;
         scene_add_path(
-                m, layers[0], &rng, 2.0, 6.0 + (double) p * 9.0, 56.0, 2.0, 14,
+                m, layers[0], &rng, make_pt(2.0, y0), make_pt(58.0, y0 + 2.0), 14,
                 "dd:locus.dungeon/textures/paths/lava_crack.png");
     }
 
     for (size_t b = 0; b < 6; ++b) {
         scene_paint_brush(
                 m, layers[b % 2U], &rng, "dd:locus.studio/textures/terrain/stone_flagstone.png",
-                4.0 + (double) b * 9.0, 4.0, 8.0 + (double) b * 8.0, 54.0, 16, 2.2);
+                make_pt(4.0 + (double) b * 9.0, 4.0),
+                make_pt(8.0 + (double) b * 8.0, 54.0), 16, 2.2);
     }
 
     static const char *const objs[] = {
@@ -485,56 +427,6 @@ struct map *bench_scene_large_dungeon(uint64_t seed)
     return m;
 }
 
-struct map *bench_scene_brush_heavy(uint64_t seed)
-{
-    struct rng rng = make_rng(seed);
-    static constexpr double heights[] = { 0.0, 1.0, 2.0, 3.0 };
-    map_id lvl_id = map_id_nil;
-    map_id layers[4] = {0};
-    struct map *m = scene_alloc_grid("brush_heavy", 40, 40, heights, 4, &lvl_id, layers);
-
-    static const char *const brush_uris[] = {
-        "dd:locus.studio/textures/terrain/stone_flagstone.png",
-        "dd:locus.studio/textures/terrain/mossy_cobble.png",
-        "dd:locus.dungeon/textures/terrain/basalt_floor.png",
-    };
-    for (size_t b = 0; b < 6; ++b) {
-        scene_paint_brush(
-                m, layers[b % 3U], &rng, brush_uris[b % array_len(brush_uris)],
-                2.0, 4.0 + (double) b * 5.5, 38.0, 5.0 + (double) b * 5.5, 36, 2.6);
-    }
-
-    // Multi-ring concave areas with holes.
-    for (size_t a = 0; a < 3; ++a) {
-        double ox = 4.0 + (double) a * 11.0;
-        double oy = 6.0;
-        struct map_area area = map_area_default();
-        area.origin = make_pt(ox, oy);
-        struct map_curve outer = { .closed = true };
-        map_curve_push(&outer, make_pt(ox, oy));
-        map_curve_push(&outer, make_pt(ox + 9.0, oy));
-        map_curve_push(&outer, make_pt(ox + 9.0, oy + 24.0));
-        map_curve_push(&outer, make_pt(ox + 5.0, oy + 14.0));
-        map_curve_push(&outer, make_pt(ox, oy + 24.0));
-        (void) map_area_add_ring(&area, &outer);
-        map_curve_free(&outer);
-
-        struct map_curve hole = scene_rect_curve(ox + 2.0, oy + 3.0, 4.0, 5.0);
-        (void) map_area_add_ring(&area, &hole);
-        map_curve_free(&hole);
-
-        map_id aid = map_add_area(m, lvl_id, &area);
-        map_area_free(&area);
-        assert(aid != map_id_nil);
-
-        struct map_area_op fop = map_area_op_default(map_area_op_floor);
-        fop.floor.asset = scene_ref("dd:locus.studio/textures/materials/mossy_cobble_tile.png", 256, 256);
-        assert(map_add_area_op(m, aid, layers[0], &fop) != map_id_nil);
-        map_area_op_free(&fop);
-    }
-    return m;
-}
-
 
 // -----------------------------------------------------------------------------
 // map / debug dump extraction & synthetic assets.idx
@@ -556,36 +448,14 @@ static bool scene_extract_locus_map(struct str src, struct strbuf *out_sexp)
     }
     if (pos >= src.len) return false;
 
-    size_t depth = 0;
-    bool in_str = false;
-    bool in_comment = false;
-    size_t end = SIZE_MAX;
+    struct tokenizer tok = {0};
+    token_init_err(
+            &tok, "<dump>", src.str + pos + 1U, src.len - (pos + 1U),
+            nullptr, nullptr);
+    if (!token_goto_close(&tok, nullptr)) return false;
 
-    for (size_t i = pos; i < src.len; ++i) {
-        char c = src.str[i];
-        if (in_comment) {
-            if (c == '\n') in_comment = false;
-            continue;
-        }
-        if (in_str) {
-            if (c == '\\' && i + 1U < src.len) { ++i; continue; }
-            if (c == '"') in_str = false;
-            continue;
-        }
-        if (c == ';') { in_comment = true; continue; }
-        if (c == '"') { in_str = true; continue; }
-        if (c == '(') { depth++; continue; }
-        if (c == ')') {
-            if (depth == 0) return false;
-            depth--;
-            if (depth == 0) {
-                end = i + 1U;
-                break;
-            }
-        }
-    }
-
-    if (end == SIZE_MAX || depth != 0) return false;
+    size_t end = (size_t) (tok.it - src.str);
+    if (end <= pos || end > src.len) return false;
     strbuf_set(out_sexp, str_slice(src, pos, end));
     return true;
 }
@@ -597,7 +467,7 @@ bool bench_load_map_or_dump(struct str path, struct strbuf *out_sexp)
     if (str_empty(path)) return false;
 
     locus_cleanup(strbuf_free) struct strbuf raw = {0};
-    if (!file_read_all(path, file_read_default_max, &raw)) return false;
+    if (!file_read_all(path, io_locus_max_bytes, &raw)) return false;
 
     struct str view = strbuf_str(&raw);
     if (str_starts_with(view, str_lit("timestamp:")))

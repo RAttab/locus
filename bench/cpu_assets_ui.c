@@ -43,17 +43,32 @@ static bool bench_assets_idx_open_50k(const struct bench_ctx *ctx, bench_sample_
     return true;
 }
 
+struct bench_assets_50k
+{
+    struct strbuf blob;
+    struct assets_catalog cat;
+    struct assets_cfg cfg;
+};
+
+static void bench_assets_50k_free(struct bench_assets_50k *a)
+{
+    assets_cfg_free(&a->cfg);
+    assets_catalog_free(&a->cat);
+    strbuf_free(&a->blob);
+}
+
+static bool bench_assets_50k_init(uint64_t seed, struct bench_assets_50k *out)
+{
+    if (!bench_build_synthetic_assets_idx(seed, 50000, &out->blob)) return false;
+    if (!assets_idx_open_mem(out->blob.str, out->blob.len, &out->cat)) return false;
+    assets_cfg_init(&out->cfg, str_nil());
+    return true;
+}
+
 static bool bench_assets_query_fuzzy_50k(const struct bench_ctx *ctx, bench_sample_arr *out)
 {
-    constexpr size_t count = 50000;
-    locus_cleanup(strbuf_free) struct strbuf blob = {0};
-    if (!bench_build_synthetic_assets_idx(ctx->seed, count, &blob)) return false;
-
-    locus_cleanup(assets_catalog_free) struct assets_catalog cat = {0};
-    if (!assets_idx_open_mem(blob.str, blob.len, &cat)) return false;
-
-    locus_cleanup(assets_cfg_free) struct assets_cfg cfg = {0};
-    assets_cfg_init(&cfg, str_nil());
+    locus_cleanup(bench_assets_50k_free) struct bench_assets_50k a = {0};
+    if (!bench_assets_50k_init(ctx->seed, &a)) return false;
 
     static const char *const terms[] = {
         "ancient pilar",
@@ -68,7 +83,7 @@ static bool bench_assets_query_fuzzy_50k(const struct bench_ctx *ctx, bench_samp
             .text = make_str_cstr(terms[w % array_len(terms)]),
             .fuzzy_threshold = 0.65f,
         };
-        assets_catalog_query(&cat, &cfg, opts, &res);
+        assets_catalog_query(&a.cat, &a.cfg, opts, &res);
         bench_sink_u64(res.ids.len);
     }
 
@@ -81,7 +96,7 @@ static bool bench_assets_query_fuzzy_50k(const struct bench_ctx *ctx, bench_samp
                 .text = make_str_cstr(terms[q]),
                 .fuzzy_threshold = 0.65f,
             };
-            assets_catalog_query(&cat, &cfg, opts, &res);
+            assets_catalog_query(&a.cat, &a.cfg, opts, &res);
             hits += res.ids.len;
         }
         sys_ts t1 = sys_now();
@@ -98,15 +113,8 @@ static bool bench_assets_query_fuzzy_50k(const struct bench_ctx *ctx, bench_samp
 
 static bool bench_assets_query_tag_csr_50k(const struct bench_ctx *ctx, bench_sample_arr *out)
 {
-    constexpr size_t count = 50000;
-    locus_cleanup(strbuf_free) struct strbuf blob = {0};
-    if (!bench_build_synthetic_assets_idx(ctx->seed, count, &blob)) return false;
-
-    locus_cleanup(assets_catalog_free) struct assets_catalog cat = {0};
-    if (!assets_idx_open_mem(blob.str, blob.len, &cat)) return false;
-
-    locus_cleanup(assets_cfg_free) struct assets_cfg cfg = {0};
-    assets_cfg_init(&cfg, str_nil());
+    locus_cleanup(bench_assets_50k_free) struct bench_assets_50k a = {0};
+    if (!bench_assets_50k_init(ctx->seed, &a)) return false;
 
     static const struct str tag_sets[][3] = {
         { str_lit("stone"), str_lit("dungeon"), str_lit("ruin") },
@@ -121,7 +129,7 @@ static bool bench_assets_query_tag_csr_50k(const struct bench_ctx *ctx, bench_sa
             .tags = tag_sets[0],
             .tags_len = 3,
         };
-        assets_catalog_query(&cat, &cfg, opts, &res);
+        assets_catalog_query(&a.cat, &a.cfg, opts, &res);
         bench_sink_u64(res.ids.len);
     }
 
@@ -135,7 +143,7 @@ static bool bench_assets_query_tag_csr_50k(const struct bench_ctx *ctx, bench_sa
                 .tags_len = 3,
                 .pack_id = str_lit("pack_00"),
             };
-            assets_catalog_query(&cat, &cfg, opts, &res);
+            assets_catalog_query(&a.cat, &a.cfg, opts, &res);
             hits += res.ids.len;
         }
         sys_ts t1 = sys_now();
@@ -281,6 +289,23 @@ static bool bench_ui_tree_walk_5k(const struct bench_ctx *ctx, bench_sample_arr 
 // render_light cpu culling benchmark (non-GL)
 // -----------------------------------------------------------------------------
 
+static void bench_light_cull_step(
+        struct render_light *rl,
+        const struct render_light_wall *walls, size_t wall_n,
+        const struct render_light_src *srcs, size_t light_n)
+{
+    render_light_walls_clear(rl);
+    for (size_t i = 0; i < wall_n; ++i)
+        render_light_wall(rl, walls[i]);
+    render_light_srcs_clear(rl);
+    for (size_t i = 0; i < light_n - 5U; ++i)
+        render_light_add(rl, srcs[i]);
+    render_light_dyn_clear(rl);
+    for (size_t i = light_n - 5U; i < light_n; ++i)
+        render_light_dyn_add(rl, srcs[i]);
+    render_light_solve(rl);
+}
+
 static bool bench_light_cull_50l_500w(const struct bench_ctx *ctx, bench_sample_arr *out)
 {
     constexpr size_t wall_n = 500;
@@ -327,32 +352,13 @@ static bool bench_light_cull_50l_500w(const struct bench_ctx *ctx, bench_sample_
         }));
     }
 
-    for (uint32_t w = 0; w < ctx->warmup; ++w) {
-        render_light_walls_clear(rl);
-        for (size_t i = 0; i < wall_n; ++i)
-            render_light_wall(rl, walls.v[i]);
-        render_light_srcs_clear(rl);
-        for (size_t i = 0; i < light_n - 5U; ++i)
-            render_light_add(rl, srcs.v[i]);
-        render_light_dyn_clear(rl);
-        for (size_t i = light_n - 5U; i < light_n; ++i)
-            render_light_dyn_add(rl, srcs.v[i]);
-        render_light_solve(rl);
-    }
+    for (uint32_t w = 0; w < ctx->warmup; ++w)
+        bench_light_cull_step(rl, walls.v, wall_n, srcs.v, light_n);
 
     bench_perf_enable(ctx);
     for (uint32_t it = 0; it < ctx->iters; ++it) {
         sys_ts t0 = sys_now();
-        render_light_walls_clear(rl);
-        for (size_t i = 0; i < wall_n; ++i)
-            render_light_wall(rl, walls.v[i]);
-        render_light_srcs_clear(rl);
-        for (size_t i = 0; i < light_n - 5U; ++i)
-            render_light_add(rl, srcs.v[i]);
-        render_light_dyn_clear(rl);
-        for (size_t i = light_n - 5U; i < light_n; ++i)
-            render_light_dyn_add(rl, srcs.v[i]);
-        render_light_solve(rl);
+        bench_light_cull_step(rl, walls.v, wall_n, srcs.v, light_n);
         sys_ts t1 = sys_now();
         bench_sink_u64(render_light_tex(rl));
 
@@ -373,12 +379,12 @@ static bool bench_light_cull_50l_500w(const struct bench_ctx *ctx, bench_sample_
 // -----------------------------------------------------------------------------
 
 static const struct bench_case cpu_assets_ui_cases[] = {
-    { "assets_idx_open_50k",    "assets_ui", "ns", false, bench_assets_idx_open_50k },
-    { "assets_query_fuzzy_50k", "assets_ui", "ns", false, bench_assets_query_fuzzy_50k },
-    { "assets_query_tag_csr_50k","assets_ui","ns", false, bench_assets_query_tag_csr_50k },
-    { "ui_layout_solve_deep",   "assets_ui", "ns", false, bench_ui_layout_solve_deep },
-    { "ui_tree_walk_5k",        "assets_ui", "ns", false, bench_ui_tree_walk_5k },
-    { "light_cull_50l_500w",    "assets_ui", "ns", false, bench_light_cull_50l_500w },
+    { "assets_idx_open_50k",    "assets_ui", "ns", false, bench_assets_idx_open_50k,    0 },
+    { "assets_query_fuzzy_50k", "assets_ui", "ns", false, bench_assets_query_fuzzy_50k, 0 },
+    { "assets_query_tag_csr_50k","assets_ui","ns", false, bench_assets_query_tag_csr_50k,0 },
+    { "ui_layout_solve_deep",   "assets_ui", "ns", false, bench_ui_layout_solve_deep,   0 },
+    { "ui_tree_walk_5k",        "assets_ui", "ns", false, bench_ui_tree_walk_5k,        0 },
+    { "light_cull_50l_500w",    "assets_ui", "ns", false, bench_light_cull_50l_500w,    0 },
 };
 
 int main(int argc, char *const argv[])

@@ -25,6 +25,19 @@ enum gpu_scene_kind : uint8_t
     gpu_scene_from_map,
 };
 
+enum gpu_scenario_kind : uint8_t
+{
+    gpu_scen_pan_lit = 0,
+    gpu_scen_zoom_lit,
+    gpu_scen_light_drag,
+    gpu_scen_object_move,
+    gpu_scen_static_hover_lit,
+    gpu_scen_cold_light_and_export,
+    gpu_scen_brush_and_area_bool,
+};
+
+#define gpu_case_arg(sk_, scen_) (((uint64_t) (sk_) << 8) | (uint64_t) (scen_))
+
 static void gpu_host_event(void *)
 {
     chrome_event();
@@ -35,20 +48,46 @@ static void gpu_host_render(void *)
     chrome_render();
 }
 
-static void gpu_record_frame(bench_sample_arr *out, double wall_ns)
+static uint64_t gpu_latest_seq(void)
 {
     const struct engine_perf_frame *f = engine_perf_latest_ready();
+    return f ? f->seq : 0ULL;
+}
+
+static void gpu_record_frames_since(
+        uint64_t prev_seq, double wall_ns, bench_sample_arr *out)
+{
+    engine_perf_flush();
+    const struct engine_perf_frame *frames[engine_perf_hist_cap] = {0};
+    size_t n = engine_perf_history(frames, engine_perf_hist_cap, true);
+
     struct engine_vram_stats vram = engine_vram_snapshot(false);
     struct bench_sample s = {
         .value_ns = wall_ns,
         .vram_bytes = vram.total_bytes,
     };
-    if (f) {
-        s.cpu_ns = (double) f->total.cpu_ns;
-        s.gpu_ns = (double) f->total.gpu_ns;
-        s.counts = f->counts;
-        memcpy(s.stage_cpu_ns, f->stage.cpu_ns, sizeof(s.stage_cpu_ns));
-        memcpy(s.stage_gpu_ns, f->stage.gpu_ns, sizeof(s.stage_gpu_ns));
+
+    for (size_t i = 0; i < n; ++i) {
+        const struct engine_perf_frame *f = frames[i];
+        if (f->seq <= prev_seq) continue;
+
+        s.cpu_ns += (double) f->total.cpu_ns;
+        s.gpu_ns += (double) f->total.gpu_ns;
+        s.counts.render.draws += f->counts.render.draws;
+        s.counts.render.quads += f->counts.render.quads;
+        s.counts.render.tris += f->counts.render.tris;
+        s.counts.cache.mesh_hits += f->counts.cache.mesh_hits;
+        s.counts.cache.mesh_misses += f->counts.cache.mesh_misses;
+        s.counts.cache.brush_uploads += f->counts.cache.brush_uploads;
+        s.counts.light.walls = locus_max(s.counts.light.walls, f->counts.light.walls);
+        s.counts.light.wall_idx = locus_max(s.counts.light.wall_idx, f->counts.light.wall_idx);
+        s.counts.light.statics = locus_max(s.counts.light.statics, f->counts.light.statics);
+        s.counts.light.dyns = locus_max(s.counts.light.dyns, f->counts.light.dyns);
+        s.counts.light.dirty |= f->counts.light.dirty;
+        for (size_t st = 0; st < engine_perf_stage_len; ++st) {
+            s.stage.cpu_ns[st] += f->stage.cpu_ns[st];
+            s.stage.gpu_ns[st] += f->stage.gpu_ns[st];
+        }
     }
     arr_push(out, s);
 }
@@ -182,23 +221,62 @@ static map_id gpu_find_or_add_object(void)
     return id;
 }
 
-static void gpu_find_or_add_brush_area(
-        map_id *out_layer, map_id *out_brush, map_id *out_area, struct bbox *out_box)
+struct gpu_brush_area_target
+{
+    map_id layer_id, brush_id, area_id;
+    struct bbox box;
+};
+
+static struct gpu_brush_area_target gpu_find_or_add_brush_area(void)
 {
     const struct map *m = session_map();
     const struct map_level *lvl = map_active_level_c(m);
     assert(lvl);
 
-    *out_layer = lvl->active_layer;
-    *out_brush = (lvl->brushes.len > 0) ? lvl->brushes.v[0].id : map_id_nil;
-    if (*out_brush == map_id_nil) {
-        struct map_brush br = map_brush_default();
-        *out_brush = session_add_brush(*out_layer, &br);
-        map_brush_free(&br);
+    struct gpu_brush_area_target t = {
+        .layer_id = map_id_nil,
+        .brush_id = map_id_nil,
+        .area_id = (lvl->areas.len > 0) ? lvl->areas.v[0].id : map_id_nil,
+    };
+
+    for (size_t i = 0; i < lvl->brushes.len; ++i) {
+        const struct map_brush *br = &lvl->brushes.v[i];
+        const struct map_layer *lyr = map_layer_c(m, br->layer_id, nullptr);
+        if (lyr && lyr->visible && !lyr->locked) {
+            t.brush_id = br->id;
+            t.layer_id = br->layer_id;
+            break;
+        }
     }
 
-    *out_area = (lvl->areas.len > 0) ? lvl->areas.v[0].id : map_id_nil;
-    if (*out_area == map_id_nil) {
+    if (t.brush_id == map_id_nil) {
+        const struct map_layer *active = map_layer_c(m, lvl->active_layer, nullptr);
+        if (active && active->visible && !active->locked) {
+            t.layer_id = active->id;
+        }
+        else {
+            for (size_t i = 0; i < lvl->layers.len; ++i) {
+                if (lvl->layers.v[i].visible && !lvl->layers.v[i].locked) {
+                    t.layer_id = lvl->layers.v[i].id;
+                    break;
+                }
+            }
+        }
+        if (t.layer_id == map_id_nil) {
+            t.layer_id = lvl->active_layer;
+            (void) session_set_layer_visible(t.layer_id, true);
+            (void) session_set_layer_locked(t.layer_id, false);
+        }
+
+        struct map_brush br = map_brush_default();
+        br.asset = bench_scene_ref(
+                "dd:locus.studio/textures/terrain/mossy_cobble.png", 256, 256);
+        t.brush_id = session_add_brush(t.layer_id, &br);
+        map_brush_free(&br);
+        assert(t.brush_id != map_id_nil);
+    }
+
+    if (t.area_id == map_id_nil) {
         struct map_area area = map_area_default();
         area.origin = make_pt(4.0, 4.0);
         struct map_curve ring = { .closed = true };
@@ -208,13 +286,15 @@ static void gpu_find_or_add_brush_area(
         map_curve_push(&ring, make_pt(4.0, 10.0));
         (void) map_area_add_ring(&area, &ring);
         map_curve_free(&ring);
-        *out_area = session_add_area(lvl->id, &area);
+        t.area_id = session_add_area(lvl->id, &area);
         map_area_free(&area);
+        assert(t.area_id != map_id_nil);
     }
 
-    const struct map_area *live_a = map_area_get_c(session_map(), *out_area);
+    const struct map_area *live_a = map_area_get_c(session_map(), t.area_id);
     assert(live_a);
-    *out_box = map_area_bounds(live_a);
+    t.box = map_area_bounds(live_a);
+    return t;
 }
 
 
@@ -237,12 +317,13 @@ static bool run_pan_lit(const struct bench_ctx *ctx, enum gpu_scene_kind sk, ben
     bench_perf_enable(ctx);
     for (uint32_t it = 0; it < ctx->iters; ++it) {
         double a = (double) (it + ctx->warmup) * 0.35;
+        uint64_t prev_seq = gpu_latest_seq();
         sys_ts t0 = sys_now();
         session_set_cam_center(make_pt(base.x + 2.5 * sin(a), base.y + 1.5 * cos(a)));
         engine_step();
         engine_perf_flush();
         sys_ts t1 = sys_now();
-        gpu_record_frame(out, (double) (t1 - t0));
+        gpu_record_frames_since(prev_seq, (double) (t1 - t0), out);
     }
     bench_perf_disable(ctx);
 
@@ -265,12 +346,13 @@ static bool run_zoom_lit(const struct bench_ctx *ctx, enum gpu_scene_kind sk, be
     bench_perf_enable(ctx);
     for (uint32_t it = 0; it < ctx->iters; ++it) {
         double z = base_z * (1.0 + 0.30 * sin((double) (it + ctx->warmup) * 0.4));
+        uint64_t prev_seq = gpu_latest_seq();
         sys_ts t0 = sys_now();
         session_set_zoom(z);
         engine_step();
         engine_perf_flush();
         sys_ts t1 = sys_now();
-        gpu_record_frame(out, (double) (t1 - t0));
+        gpu_record_frames_since(prev_seq, (double) (t1 - t0), out);
     }
     bench_perf_disable(ctx);
 
@@ -299,13 +381,14 @@ static bool run_light_drag(const struct bench_ctx *ctx, enum gpu_scene_kind sk, 
     bench_perf_enable(ctx);
     for (uint32_t it = 0; it < ctx->iters; ++it) {
         double sign = (it & 1U) ? -1.0 : 1.0;
+        uint64_t prev_seq = gpu_latest_seq();
         sys_ts t0 = sys_now();
         editor_set_dyn_light(lid);
         (void) session_move_entities(&lid, 1, 0.25 * sign, 0.15 * sign, ckey);
         engine_step();
         engine_perf_flush();
         sys_ts t1 = sys_now();
-        gpu_record_frame(out, (double) (t1 - t0));
+        gpu_record_frames_since(prev_seq, (double) (t1 - t0), out);
     }
     bench_perf_disable(ctx);
 
@@ -332,12 +415,13 @@ static bool run_object_move(const struct bench_ctx *ctx, enum gpu_scene_kind sk,
     bench_perf_enable(ctx);
     for (uint32_t it = 0; it < ctx->iters; ++it) {
         double sign = (it & 1U) ? -1.0 : 1.0;
+        uint64_t prev_seq = gpu_latest_seq();
         sys_ts t0 = sys_now();
         (void) session_move_entities(&oid, 1, 0.25 * sign, 0.15 * sign, ckey);
         engine_step();
         engine_perf_flush();
         sys_ts t1 = sys_now();
-        gpu_record_frame(out, (double) (t1 - t0));
+        gpu_record_frames_since(prev_seq, (double) (t1 - t0), out);
     }
     bench_perf_disable(ctx);
 
@@ -370,12 +454,13 @@ static bool run_static_hover_lit(
         struct pos mp = make_pos(
                 cx + (unit) llround(80.0 * cos(a)),
                 cy + (unit) llround(60.0 * sin(a)));
+        uint64_t prev_seq = gpu_latest_seq();
         sys_ts t0 = sys_now();
         ev_inject_mouse(mp, true);
         engine_step();
         engine_perf_flush();
         sys_ts t1 = sys_now();
-        gpu_record_frame(out, (double) (t1 - t0));
+        gpu_record_frames_since(prev_seq, (double) (t1 - t0), out);
     }
     bench_perf_disable(ctx);
 
@@ -407,6 +492,7 @@ static bool run_cold_light_and_export(
 
     bench_perf_enable(ctx);
     for (uint32_t it = 0; it < ctx->iters; ++it) {
+        uint64_t prev_seq = gpu_latest_seq();
         sys_ts t0 = sys_now();
         (void) session_set_layer_visible(layer_id, false);
         (void) session_set_layer_visible(layer_id, true);
@@ -418,7 +504,7 @@ static bool run_cold_light_and_export(
                 true, true, false, &img);
         sys_ts t1 = sys_now();
         bench_sink_u64(ok ? img.w : 0U);
-        gpu_record_frame(out, (double) (t1 - t0));
+        gpu_record_frames_since(prev_seq, (double) (t1 - t0), out);
         if (!ok) {
             bench_perf_disable(ctx);
             gpu_teardown();
@@ -432,11 +518,10 @@ static bool run_cold_light_and_export(
 }
 
 static void gpu_run_brush_bool_step(
-        map_id layer_id, map_id brush_id, map_id area_id,
-        struct bbox abox, const struct map_curve *operand)
+        const struct gpu_brush_area_target *t, const struct map_curve *operand)
 {
-    double cx = 0.5 * (abox.x0 + abox.x1);
-    double cy = 0.5 * (abox.y0 + abox.y1);
+    double cx = 0.5 * (t->box.x0 + t->box.x1);
+    double cy = 0.5 * (t->box.y0 + t->box.y1);
     struct map_brush_dab dab = {
         .mode = map_brush_paint,
         .radius = 1.6,
@@ -445,18 +530,21 @@ static void gpu_run_brush_bool_step(
         .noise = 0.5,
     };
 
-    if (session_brush_stroke_begin(layer_id, brush_id, nullptr, false) != map_id_nil) {
-        for (size_t k = 0; k < 4; ++k) {
-            double off = -0.9 + (double) k * 0.6;
-            (void) session_brush_stroke_dab(make_pt(cx + off, cy + off * 0.5), &dab);
-        }
-        (void) session_brush_stroke_commit(str_lit("bench_brush"));
+    map_id sid = session_brush_stroke_begin(t->layer_id, t->brush_id, nullptr, false);
+    assert(sid != map_id_nil);
+    for (size_t k = 0; k < 4; ++k) {
+        double off = -0.9 + (double) k * 0.6;
+        bool ok = session_brush_stroke_dab(make_pt(cx + off, cy + off * 0.5), &dab);
+        assert(ok);
     }
+    hist_id bh = session_brush_stroke_commit(str_lit("bench_brush"));
+    assert(bh != hist_id_nil);
     engine_step();
 
-    (void) session_area_apply_bool(area_id, operand, map_area_bool_union);
+    enum map_area_bool_status bst = session_area_apply_bool(
+            t->area_id, operand, map_area_bool_union);
+    assert(bst == map_area_bool_ok);
     engine_step();
-    engine_perf_flush();
 }
 
 static bool run_brush_and_area_bool(
@@ -464,37 +552,41 @@ static bool run_brush_and_area_bool(
 {
     if (!gpu_setup(ctx, sk)) return false;
 
-    map_id layer_id = map_id_nil, brush_id = map_id_nil, area_id = map_id_nil;
-    struct bbox abox = {0};
-    gpu_find_or_add_brush_area(&layer_id, &brush_id, &area_id, &abox);
+    struct gpu_brush_area_target target = gpu_find_or_add_brush_area();
+    engine_step();
+    engine_perf_flush();
 
-    double cx = 0.5 * (abox.x0 + abox.x1);
-    double cy = 0.5 * (abox.y0 + abox.y1);
+    double cx = 0.5 * (target.box.x0 + target.box.x1);
+    double cy = 0.5 * (target.box.y0 + target.box.y1);
     struct map_curve operand = { .closed = true };
     map_curve_push(&operand, make_pt(cx - 1.0, cy - 1.0));
-    map_curve_push(&operand, make_pt(abox.x1 + 1.5, cy - 1.0));
-    map_curve_push(&operand, make_pt(abox.x1 + 1.5, cy + 1.5));
+    map_curve_push(&operand, make_pt(target.box.x1 + 1.5, cy - 1.0));
+    map_curve_push(&operand, make_pt(target.box.x1 + 1.5, cy + 1.5));
     map_curve_push(&operand, make_pt(cx - 1.0, cy + 1.5));
 
     for (uint32_t w = 0; w < ctx->warmup; ++w) {
-        gpu_run_brush_bool_step(layer_id, brush_id, area_id, abox, &operand);
-        session_undo();
-        session_undo();
+        hist_id mark = hist_current(session_hist());
+        gpu_run_brush_bool_step(&target, &operand);
+        session_jump_hist(mark);
         engine_step();
+        engine_perf_flush();
     }
 
-    bench_perf_enable(ctx);
     for (uint32_t it = 0; it < ctx->iters; ++it) {
+        hist_id mark = hist_current(session_hist());
+        uint64_t prev_seq = gpu_latest_seq();
+        bench_perf_enable(ctx);
         sys_ts t0 = sys_now();
-        gpu_run_brush_bool_step(layer_id, brush_id, area_id, abox, &operand);
+        gpu_run_brush_bool_step(&target, &operand);
+        engine_perf_flush();
         sys_ts t1 = sys_now();
-        gpu_record_frame(out, (double) (t1 - t0));
+        bench_perf_disable(ctx);
+        gpu_record_frames_since(prev_seq, (double) (t1 - t0), out);
 
-        session_undo();
-        session_undo();
+        session_jump_hist(mark);
         engine_step();
+        engine_perf_flush();
     }
-    bench_perf_disable(ctx);
 
     map_curve_free(&operand);
     gpu_teardown();
@@ -506,10 +598,37 @@ static bool run_brush_and_area_bool(
 // scenario 8: assets drawer scroll & search
 // -----------------------------------------------------------------------------
 
+struct gpu_assets_drawer_ui
+{
+    struct pos search_pos;
+    struct pos clear_pos;
+    struct pos grid_pos;
+    bool has_clear;
+};
+
 static void gpu_type_cstr(const char *s)
 {
     for (const unsigned char *p = (const unsigned char *) s; *p; ++p)
         ev_inject_text((uint32_t) *p);
+}
+
+static void gpu_assets_drawer_step(
+        const struct gpu_assets_drawer_ui *ui, const char *query, double scroll_y)
+{
+    if (ui->has_clear) {
+        ev_inject_mouse(ui->clear_pos, true);
+        ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+        ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+        engine_step();
+    }
+    ev_inject_mouse(ui->search_pos, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    gpu_type_cstr(query);
+    engine_step();
+    ev_inject_mouse(ui->grid_pos, true);
+    ev_inject_scroll(0.0, scroll_y);
+    engine_step();
 }
 
 static bool bench_assets_drawer_scroll_search(
@@ -522,16 +641,16 @@ static bool bench_assets_drawer_scroll_search(
     chrome_drain_assets();
     engine_perf_flush();
 
-    struct pos search_pos = {0}, clear_pos = {0}, grid_pos = {0};
-    if (!chrome_elem_pos(chrome_view_assets, str_lit("assets_search"), &search_pos) ||
-        !chrome_elem_pos(chrome_view_assets, str_lit("assets_grid"), &grid_pos))
+    struct gpu_assets_drawer_ui ui = {0};
+    if (!chrome_elem_pos(chrome_view_assets, str_lit("assets_search"), &ui.search_pos) ||
+        !chrome_elem_pos(chrome_view_assets, str_lit("assets_grid"), &ui.grid_pos))
     {
         err("assets drawer elements not found");
         gpu_teardown();
         return false;
     }
-    bool has_clear = chrome_elem_pos(
-            chrome_view_assets, str_lit("assets_search_clear"), &clear_pos);
+    ui.has_clear = chrome_elem_pos(
+            chrome_view_assets, str_lit("assets_search_clear"), &ui.clear_pos);
 
     static const char *const queries[] = {
         "stone",
@@ -541,43 +660,19 @@ static bool bench_assets_drawer_scroll_search(
     };
 
     for (uint32_t w = 0; w < ctx->warmup; ++w) {
-        if (has_clear) {
-            ev_inject_mouse(clear_pos, true);
-            ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
-            ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-            engine_step();
-        }
-        ev_inject_mouse(search_pos, true);
-        ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
-        ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-        gpu_type_cstr(queries[w % array_len(queries)]);
-        engine_step();
-        ev_inject_mouse(grid_pos, true);
-        ev_inject_scroll(0.0, -3.0);
-        engine_step();
+        gpu_assets_drawer_step(&ui, queries[w % array_len(queries)], -3.0);
         engine_perf_flush();
     }
 
     bench_perf_enable(ctx);
     for (uint32_t it = 0; it < ctx->iters; ++it) {
+        uint64_t prev_seq = gpu_latest_seq();
         sys_ts t0 = sys_now();
-        if (has_clear) {
-            ev_inject_mouse(clear_pos, true);
-            ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
-            ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-            engine_step();
-        }
-        ev_inject_mouse(search_pos, true);
-        ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
-        ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-        gpu_type_cstr(queries[it % array_len(queries)]);
-        engine_step();
-        ev_inject_mouse(grid_pos, true);
-        ev_inject_scroll(0.0, (it & 1U) ? 3.0 : -3.0);
-        engine_step();
+        gpu_assets_drawer_step(
+                &ui, queries[it % array_len(queries)], (it & 1U) ? 3.0 : -3.0);
         engine_perf_flush();
         sys_ts t1 = sys_now();
-        gpu_record_frame(out, (double) (t1 - t0));
+        gpu_record_frames_since(prev_seq, (double) (t1 - t0), out);
     }
     bench_perf_disable(ctx);
 
@@ -587,65 +682,53 @@ static bool bench_assets_drawer_scroll_search(
 
 
 // -----------------------------------------------------------------------------
-// case wrappers & main
+// dispatcher & main
 // -----------------------------------------------------------------------------
 
-#define GPU_CASE_WRAPPER(fn_, suffix_, sk_)                                     \
-    static bool fn_##_##suffix_(const struct bench_ctx *ctx, bench_sample_arr *out) \
-    {                                                                           \
-        return fn_(ctx, (sk_), out);                                            \
+static bool bench_gpu_scenario(const struct bench_ctx *ctx, bench_sample_arr *out)
+{
+    enum gpu_scene_kind sk = (enum gpu_scene_kind) ((ctx->case_arg >> 8) & 0xFFU);
+    enum gpu_scenario_kind scen = (enum gpu_scenario_kind) (ctx->case_arg & 0xFFU);
+
+    switch (scen)
+    {
+    case gpu_scen_pan_lit:               return run_pan_lit(ctx, sk, out);
+    case gpu_scen_zoom_lit:              return run_zoom_lit(ctx, sk, out);
+    case gpu_scen_light_drag:            return run_light_drag(ctx, sk, out);
+    case gpu_scen_object_move:           return run_object_move(ctx, sk, out);
+    case gpu_scen_static_hover_lit:      return run_static_hover_lit(ctx, sk, out);
+    case gpu_scen_cold_light_and_export: return run_cold_light_and_export(ctx, sk, out);
+    case gpu_scen_brush_and_area_bool:   return run_brush_and_area_bool(ctx, sk, out);
+    default:                             return false;
     }
-
-GPU_CASE_WRAPPER(run_pan_lit,               cows, gpu_scene_medium_cows)
-GPU_CASE_WRAPPER(run_zoom_lit,              cows, gpu_scene_medium_cows)
-GPU_CASE_WRAPPER(run_light_drag,            cows, gpu_scene_medium_cows)
-GPU_CASE_WRAPPER(run_object_move,           cows, gpu_scene_medium_cows)
-GPU_CASE_WRAPPER(run_static_hover_lit,      cows, gpu_scene_medium_cows)
-GPU_CASE_WRAPPER(run_cold_light_and_export, cows, gpu_scene_medium_cows)
-GPU_CASE_WRAPPER(run_brush_and_area_bool,   cows, gpu_scene_medium_cows)
-
-GPU_CASE_WRAPPER(run_pan_lit,               dungeon, gpu_scene_large_dungeon)
-GPU_CASE_WRAPPER(run_zoom_lit,              dungeon, gpu_scene_large_dungeon)
-GPU_CASE_WRAPPER(run_light_drag,            dungeon, gpu_scene_large_dungeon)
-GPU_CASE_WRAPPER(run_object_move,           dungeon, gpu_scene_large_dungeon)
-GPU_CASE_WRAPPER(run_static_hover_lit,      dungeon, gpu_scene_large_dungeon)
-GPU_CASE_WRAPPER(run_cold_light_and_export, dungeon, gpu_scene_large_dungeon)
-GPU_CASE_WRAPPER(run_brush_and_area_bool,   dungeon, gpu_scene_large_dungeon)
-
-GPU_CASE_WRAPPER(run_pan_lit,               map, gpu_scene_from_map)
-GPU_CASE_WRAPPER(run_zoom_lit,              map, gpu_scene_from_map)
-GPU_CASE_WRAPPER(run_light_drag,            map, gpu_scene_from_map)
-GPU_CASE_WRAPPER(run_object_move,           map, gpu_scene_from_map)
-GPU_CASE_WRAPPER(run_static_hover_lit,      map, gpu_scene_from_map)
-GPU_CASE_WRAPPER(run_cold_light_and_export, map, gpu_scene_from_map)
-GPU_CASE_WRAPPER(run_brush_and_area_bool,   map, gpu_scene_from_map)
+}
 
 static const struct bench_case gpu_editor_cases[] = {
-    { "pan_lit",                    "medium_cows",   "ns", true, run_pan_lit_cows },
-    { "zoom_lit",                   "medium_cows",   "ns", true, run_zoom_lit_cows },
-    { "light_drag",                 "medium_cows",   "ns", true, run_light_drag_cows },
-    { "object_move",                "medium_cows",   "ns", true, run_object_move_cows },
-    { "static_hover_lit",           "medium_cows",   "ns", true, run_static_hover_lit_cows },
-    { "cold_light_and_export",      "medium_cows",   "ns", true, run_cold_light_and_export_cows },
-    { "brush_and_area_bool",        "medium_cows",   "ns", true, run_brush_and_area_bool_cows },
+    { "pan_lit",                    "medium_cows",   "ns", true, bench_gpu_scenario, gpu_case_arg(gpu_scene_medium_cows, gpu_scen_pan_lit) },
+    { "zoom_lit",                   "medium_cows",   "ns", true, bench_gpu_scenario, gpu_case_arg(gpu_scene_medium_cows, gpu_scen_zoom_lit) },
+    { "light_drag",                 "medium_cows",   "ns", true, bench_gpu_scenario, gpu_case_arg(gpu_scene_medium_cows, gpu_scen_light_drag) },
+    { "object_move",                "medium_cows",   "ns", true, bench_gpu_scenario, gpu_case_arg(gpu_scene_medium_cows, gpu_scen_object_move) },
+    { "static_hover_lit",           "medium_cows",   "ns", true, bench_gpu_scenario, gpu_case_arg(gpu_scene_medium_cows, gpu_scen_static_hover_lit) },
+    { "cold_light_and_export",      "medium_cows",   "ns", true, bench_gpu_scenario, gpu_case_arg(gpu_scene_medium_cows, gpu_scen_cold_light_and_export) },
+    { "brush_and_area_bool",        "medium_cows",   "ns", true, bench_gpu_scenario, gpu_case_arg(gpu_scene_medium_cows, gpu_scen_brush_and_area_bool) },
 
-    { "pan_lit",                    "large_dungeon", "ns", true, run_pan_lit_dungeon },
-    { "zoom_lit",                   "large_dungeon", "ns", true, run_zoom_lit_dungeon },
-    { "light_drag",                 "large_dungeon", "ns", true, run_light_drag_dungeon },
-    { "object_move",                "large_dungeon", "ns", true, run_object_move_dungeon },
-    { "static_hover_lit",           "large_dungeon", "ns", true, run_static_hover_lit_dungeon },
-    { "cold_light_and_export",      "large_dungeon", "ns", true, run_cold_light_and_export_dungeon },
-    { "brush_and_area_bool",        "large_dungeon", "ns", true, run_brush_and_area_bool_dungeon },
+    { "pan_lit",                    "large_dungeon", "ns", true, bench_gpu_scenario, gpu_case_arg(gpu_scene_large_dungeon, gpu_scen_pan_lit) },
+    { "zoom_lit",                   "large_dungeon", "ns", true, bench_gpu_scenario, gpu_case_arg(gpu_scene_large_dungeon, gpu_scen_zoom_lit) },
+    { "light_drag",                 "large_dungeon", "ns", true, bench_gpu_scenario, gpu_case_arg(gpu_scene_large_dungeon, gpu_scen_light_drag) },
+    { "object_move",                "large_dungeon", "ns", true, bench_gpu_scenario, gpu_case_arg(gpu_scene_large_dungeon, gpu_scen_object_move) },
+    { "static_hover_lit",           "large_dungeon", "ns", true, bench_gpu_scenario, gpu_case_arg(gpu_scene_large_dungeon, gpu_scen_static_hover_lit) },
+    { "cold_light_and_export",      "large_dungeon", "ns", true, bench_gpu_scenario, gpu_case_arg(gpu_scene_large_dungeon, gpu_scen_cold_light_and_export) },
+    { "brush_and_area_bool",        "large_dungeon", "ns", true, bench_gpu_scenario, gpu_case_arg(gpu_scene_large_dungeon, gpu_scen_brush_and_area_bool) },
 
-    { "assets_drawer_scroll_search", "ui_drawer",    "ns", true, bench_assets_drawer_scroll_search },
+    { "assets_drawer_scroll_search", "ui_drawer",    "ns", true, bench_assets_drawer_scroll_search, 0 },
 
-    { "pan_lit",                    "map",           "ns", true, run_pan_lit_map },
-    { "zoom_lit",                   "map",           "ns", true, run_zoom_lit_map },
-    { "light_drag",                 "map",           "ns", true, run_light_drag_map },
-    { "object_move",                "map",           "ns", true, run_object_move_map },
-    { "static_hover_lit",           "map",           "ns", true, run_static_hover_lit_map },
-    { "cold_light_and_export",      "map",           "ns", true, run_cold_light_and_export_map },
-    { "brush_and_area_bool",        "map",           "ns", true, run_brush_and_area_bool_map },
+    { "pan_lit",                    "map",           "ns", true, bench_gpu_scenario, gpu_case_arg(gpu_scene_from_map, gpu_scen_pan_lit) },
+    { "zoom_lit",                   "map",           "ns", true, bench_gpu_scenario, gpu_case_arg(gpu_scene_from_map, gpu_scen_zoom_lit) },
+    { "light_drag",                 "map",           "ns", true, bench_gpu_scenario, gpu_case_arg(gpu_scene_from_map, gpu_scen_light_drag) },
+    { "object_move",                "map",           "ns", true, bench_gpu_scenario, gpu_case_arg(gpu_scene_from_map, gpu_scen_object_move) },
+    { "static_hover_lit",           "map",           "ns", true, bench_gpu_scenario, gpu_case_arg(gpu_scene_from_map, gpu_scen_static_hover_lit) },
+    { "cold_light_and_export",      "map",           "ns", true, bench_gpu_scenario, gpu_case_arg(gpu_scene_from_map, gpu_scen_cold_light_and_export) },
+    { "brush_and_area_bool",        "map",           "ns", true, bench_gpu_scenario, gpu_case_arg(gpu_scene_from_map, gpu_scen_brush_and_area_bool) },
 };
 
 int main(int argc, char *const argv[])

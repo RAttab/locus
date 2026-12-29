@@ -398,6 +398,21 @@ static bool bench_vis_poly_512_walls(const struct bench_ctx *ctx, bench_sample_a
     return true;
 }
 
+static bool geom_curve_cubic_simplify_step(
+        const pt_arr *knots, size_t segs_n, pt_arr *flat, pt_arr *simp)
+{
+    arr_clear(flat);
+    for (size_t i = 0; i < segs_n; ++i) {
+        struct pt p0 = knots->v[i];
+        struct pt p3 = knots->v[i + 1U];
+        struct pt c1 = make_pt(p0.x + 0.5, p0.y + 0.7);
+        struct pt c2 = make_pt(p3.x - 0.5, p3.y - 0.7);
+        if (i == 0) arr_push(flat, p0);
+        curve_cubic_to(flat, p0, c1, c2, p3, 0.005);
+    }
+    return curve_simplify_open(flat->v, flat->len, 0.02, simp);
+}
+
 static bool bench_curve_cubic_simplify_path(const struct bench_ctx *ctx, bench_sample_arr *out)
 {
     constexpr size_t segs_n = 64;
@@ -412,32 +427,14 @@ static bool bench_curve_cubic_simplify_path(const struct bench_ctx *ctx, bench_s
     pt_arr flat = {0};
     pt_arr simp = {0};
     for (uint32_t w = 0; w < ctx->warmup; ++w) {
-        arr_clear(&flat);
-        for (size_t i = 0; i < segs_n; ++i) {
-            struct pt p0 = knots.v[i];
-            struct pt p3 = knots.v[i + 1U];
-            struct pt c1 = make_pt(p0.x + 0.5, p0.y + 0.7);
-            struct pt c2 = make_pt(p3.x - 0.5, p3.y - 0.7);
-            if (i == 0) arr_push(&flat, p0);
-            curve_cubic_to(&flat, p0, c1, c2, p3, 0.005);
-        }
-        (void) curve_simplify_open(flat.v, flat.len, 0.02, &simp);
+        (void) geom_curve_cubic_simplify_step(&knots, segs_n, &flat, &simp);
         bench_sink_u64(simp.len);
     }
 
     bench_perf_enable(ctx);
     for (uint32_t it = 0; it < ctx->iters; ++it) {
         sys_ts t0 = sys_now();
-        arr_clear(&flat);
-        for (size_t i = 0; i < segs_n; ++i) {
-            struct pt p0 = knots.v[i];
-            struct pt p3 = knots.v[i + 1U];
-            struct pt c1 = make_pt(p0.x + 0.5, p0.y + 0.7);
-            struct pt c2 = make_pt(p3.x - 0.5, p3.y - 0.7);
-            if (i == 0) arr_push(&flat, p0);
-            curve_cubic_to(&flat, p0, c1, c2, p3, 0.005);
-        }
-        bool ok = curve_simplify_open(flat.v, flat.len, 0.02, &simp);
+        bool ok = geom_curve_cubic_simplify_step(&knots, segs_n, &flat, &simp);
         sys_ts t1 = sys_now();
         bench_sink_u64(ok ? simp.len : 0U);
 
@@ -458,16 +455,16 @@ static bool bench_curve_cubic_simplify_path(const struct bench_ctx *ctx, bench_s
 // -----------------------------------------------------------------------------
 
 static const struct bench_case cpu_geom_cases[] = {
-    { "bvh_build_10k",             "geom", "ns", false, bench_bvh_build_10k },
-    { "bvh_update_churn",          "geom", "ns", false, bench_bvh_update_churn },
-    { "bvh_query_bbox_10k",        "geom", "ns", false, bench_bvh_query_bbox_10k },
-    { "bvh_query_nearest_10k",     "geom", "ns", false, bench_bvh_query_nearest_10k },
-    { "poly_bool_union_rooms",     "geom", "ns", false, bench_poly_bool_union_rooms },
-    { "poly_sweep_disk_250",       "geom", "ns", false, bench_poly_sweep_disk_250 },
-    { "poly_roughen_1k",           "geom", "ns", false, bench_poly_roughen_1k },
-    { "poly_triangulate_holed",    "geom", "ns", false, bench_poly_triangulate_holed },
-    { "vis_poly_512_walls",        "geom", "ns", false, bench_vis_poly_512_walls },
-    { "curve_cubic_simplify_path", "geom", "ns", false, bench_curve_cubic_simplify_path },
+    { "bvh_build_10k",             "geom", "ns", false, bench_bvh_build_10k,             0 },
+    { "bvh_update_churn",          "geom", "ns", false, bench_bvh_update_churn,          0 },
+    { "bvh_query_bbox_10k",        "geom", "ns", false, bench_bvh_query_bbox_10k,        0 },
+    { "bvh_query_nearest_10k",     "geom", "ns", false, bench_bvh_query_nearest_10k,     0 },
+    { "poly_bool_union_rooms",     "geom", "ns", false, bench_poly_bool_union_rooms,     0 },
+    { "poly_sweep_disk_250",       "geom", "ns", false, bench_poly_sweep_disk_250,       0 },
+    { "poly_roughen_1k",           "geom", "ns", false, bench_poly_roughen_1k,           0 },
+    { "poly_triangulate_holed",    "geom", "ns", false, bench_poly_triangulate_holed,    0 },
+    { "vis_poly_512_walls",        "geom", "ns", false, bench_vis_poly_512_walls,        0 },
+    { "curve_cubic_simplify_path", "geom", "ns", false, bench_curve_cubic_simplify_path, 0 },
 };
 
 int main(int argc, char *const argv[])

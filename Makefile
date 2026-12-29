@@ -349,7 +349,7 @@ san-%: $(PREFIX)/san/test/%
 	@$< $(TEST_ARGS)
 
 .PHONY: san
-san: $(foreach test,$(TEST),san-$(test))
+san: $(foreach test,$(TEST),san-$(test)) $(foreach b,$(BENCH),$(PREFIX)/san/bench/$(b))
 
 
 # -----------------------------------------------------------------------------
@@ -476,12 +476,12 @@ check: cmds-check style-check all san valgrind analyze
 bench-build: $(foreach b,$(BENCH),$(PREFIX)/bench/$(b))
 
 .PHONY: bench
-bench: bench-build
-	@python3 scripts/bench.py run --bin-dir $(PREFIX)/bench $(BENCH_ARGS)
+bench: bench-build visual-assets
+	@python3 scripts/bench.py run --bin-dir $(PREFIX)/bench --assets-dir $(PREFIX)/visual/assets $(BENCH_ARGS)
 
 .PHONY: bench-quick
-bench-quick: bench-build
-	@python3 scripts/bench.py quick --bin-dir $(PREFIX)/bench $(BENCH_ARGS)
+bench-quick: bench-build visual-assets
+	@python3 scripts/bench.py quick --bin-dir $(PREFIX)/bench --assets-dir $(PREFIX)/visual/assets $(BENCH_ARGS)
 
 .PHONY: bench-compare
 bench-compare:
@@ -500,20 +500,20 @@ bench-trend:
 	@python3 scripts/bench.py trend $(BENCH_ARGS)
 
 .PHONY: bench-stat
-bench-stat: bench-build
+bench-stat: bench-build visual-assets
 	@if [ -z "$(CASE)" ]; then \
 		echo "error: CASE=<case> is required (e.g. make bench-stat CASE=bvh_query_bbox_10k)" >&2; \
 		exit 2; \
 	fi
-	@python3 scripts/bench-perf.py stat --bin-dir $(PREFIX)/bench --case "$(CASE)" $(PERF_ARGS)
+	@python3 scripts/bench-perf.py stat --bin-dir $(PREFIX)/bench --case "$(CASE)" $(if $(MAP),--map "$(MAP)",--assets-dir $(PREFIX)/visual/assets) $(PERF_ARGS)
 
 .PHONY: bench-flame
-bench-flame: bench-build
+bench-flame: bench-build visual-assets
 	@if [ -z "$(CASE)" ]; then \
 		echo "error: CASE=<case> is required (e.g. make bench-flame CASE=poly_bool_union_rooms)" >&2; \
 		exit 2; \
 	fi
-	@python3 scripts/bench-perf.py flame --bin-dir $(PREFIX)/bench --case "$(CASE)" $(PERF_ARGS)
+	@python3 scripts/bench-perf.py flame --bin-dir $(PREFIX)/bench --case "$(CASE)" $(if $(MAP),--map "$(MAP)",--assets-dir $(PREFIX)/visual/assets) $(PERF_ARGS)
 
 .PHONY: bench-flame-live
 bench-flame-live: $(PREFIX)/locus

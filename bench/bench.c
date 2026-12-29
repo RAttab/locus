@@ -7,6 +7,7 @@
 
 #include <fcntl.h>
 #include <getopt.h>
+#include <signal.h>
 #include <unistd.h>
 
 
@@ -88,12 +89,14 @@ static bool bench_read_ack(int fd)
 
 static bool bench_perf_open(const struct bench_ctx *ctx)
 {
-    if (str_empty(ctx->perf_ctl) || str_empty(ctx->perf_ack)) return true;
+    if (str_empty(ctx->perf.ctl) || str_empty(ctx->perf.ack)) return true;
+
+    signal(SIGPIPE, SIG_IGN);
 
     locus_cleanup(strbuf_free) struct strbuf ctl_p = {0};
     locus_cleanup(strbuf_free) struct strbuf ack_p = {0};
-    strbuf_set(&ctl_p, ctx->perf_ctl);
-    strbuf_set(&ack_p, ctx->perf_ack);
+    strbuf_set(&ctl_p, ctx->perf.ctl);
+    strbuf_set(&ack_p, ctx->perf.ack);
 
     int ctl_fd = open(strbuf_cstr(&ctl_p), O_WRONLY);
     if (ctl_fd < 0) {
@@ -177,7 +180,6 @@ struct bench_cli_args
     struct bench_ctx ctx;
     struct str filter;
     bool list;
-    bool json;
     bool has_iters;
     bool has_warmup;
 };
@@ -227,7 +229,6 @@ static struct bench_cli_args bench_parse_args(int argc, char *const argv[])
             .iters = 25,
             .gpu = engine_gpu_discrete,
         },
-        .json = true,
     };
 
     struct option longopts[] = {
@@ -256,7 +257,7 @@ static struct bench_cli_args bench_parse_args(int argc, char *const argv[])
         case bench_opt_list:     { args.list = true; break; }
         case bench_opt_filter:   { args.filter = make_str_cstr(optarg); break; }
         case bench_opt_quick:    { args.ctx.quick = true; break; }
-        case bench_opt_json:     { args.json = true; break; }
+        case bench_opt_json:     { break; }
         case bench_opt_drm_node: { args.ctx.drm_node = make_str_cstr(optarg); break; }
         case bench_opt_map:      { args.ctx.map_path = make_str_cstr(optarg); break; }
         case bench_opt_assets_dir: { args.ctx.assets_dir = make_str_cstr(optarg); break; }
@@ -293,8 +294,8 @@ static struct bench_cli_args bench_parse_args(int argc, char *const argv[])
             struct str_split cut = str_rcut_char(raw, ':');
             if (!cut.ok || str_empty(cut.head) || str_empty(cut.tail))
                 bench_usage(2, "invalid --perf-ctl (expected <ctl_fifo>:<ack_fifo>)");
-            args.ctx.perf_ctl = cut.head;
-            args.ctx.perf_ack = cut.tail;
+            args.ctx.perf.ctl = cut.head;
+            args.ctx.perf.ack = cut.tail;
             break;
         }
         case '?':
@@ -360,12 +361,12 @@ static void bench_emit_sample(struct json_writer *jw, const struct bench_sample 
 
     json_w_field_arr_open(jw, "stage_cpu_ns");
     for (size_t i = 0; i < engine_perf_stage_len; ++i)
-        json_w_u64(jw, s->stage_cpu_ns[i]);
+        json_w_u64(jw, s->stage.cpu_ns[i]);
     json_w_arr_close(jw);
 
     json_w_field_arr_open(jw, "stage_gpu_ns");
     for (size_t i = 0; i < engine_perf_stage_len; ++i)
-        json_w_u64(jw, s->stage_gpu_ns[i]);
+        json_w_u64(jw, s->stage.gpu_ns[i]);
     json_w_arr_close(jw);
     json_w_obj_close(jw);
 }
@@ -375,8 +376,7 @@ static void bench_emit_json(
         const struct bench_ctx *ctx,
         const bench_case_result_arr *results)
 {
-    long nproc = sysconf(_SC_NPROCESSORS_ONLN);
-    uint64_t cpu_count = nproc > 0 ? (uint64_t) nproc : 1ULL;
+    uint64_t cpu_count = (uint64_t) worker_cpu_count();
 
     locus_cleanup(strbuf_free) struct strbuf out = {0};
     struct json_writer jw = {0};
@@ -458,8 +458,10 @@ int bench_main(
         const struct bench_case *c = &cases[i];
         if (!bench_case_matches(c, args.filter, has_map)) continue;
 
+        struct bench_ctx case_ctx = args.ctx;
+        case_ctx.case_arg = c->arg;
         struct bench_case_result res = { .spec = c };
-        if (!c->run(&args.ctx, &res.samples)) {
+        if (!c->run(&case_ctx, &res.samples)) {
             arr_free(&res.samples);
             ok = false;
             break;
@@ -468,8 +470,7 @@ int bench_main(
     }
 
     bench_perf_close();
-    if (ok && args.json)
-        bench_emit_json(suite, &args.ctx, &results);
+    if (ok) bench_emit_json(suite, &args.ctx, &results);
 
     for (size_t i = 0; i < results.len; ++i)
         arr_free(&results.v[i].samples);
