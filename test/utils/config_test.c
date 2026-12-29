@@ -2191,38 +2191,35 @@ static void config_fuzz_check_idempotency(
     expect_eq(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
 }
 
+struct config_fuzz_hdr
+{
+    int64_t ver;
+    uint64_t u64;
+    uint64_t hex;
+    double f64;
+    bool flag;
+    struct str sym;
+    struct str str;
+};
+
 static void config_fuzz_check_header_fields(
-        struct writer *out,
-        int64_t hdr_ver,
-        uint64_t hdr_u64,
-        uint64_t hdr_hex,
-        double hdr_f64,
-        bool hdr_bool,
-        struct str hdr_sym,
-        struct str hdr_str)
+        const struct config_fuzz_hdr *h, struct writer *out)
 {
     writer_open_form(out, "header");
-    writer_field_i64(out, "version", hdr_ver);
-    writer_field_u64(out, "count", hdr_u64);
-    writer_field_hex(out, "flags", hdr_hex);
-    writer_field_f64(out, "scale", hdr_f64);
-    writer_field_bool(out, "enabled", hdr_bool);
-    writer_field_sym(out, "tag", hdr_sym);
-    writer_field_str(out, "note", hdr_str);
+    writer_field_i64(out, "version", h->ver);
+    writer_field_u64(out, "count", h->u64);
+    writer_field_hex(out, "flags", h->hex);
+    writer_field_f64(out, "scale", h->f64);
+    writer_field_bool(out, "enabled", h->flag);
+    writer_field_sym(out, "tag", h->sym);
+    writer_field_str(out, "note", h->str);
     writer_open_form(out, "opt");
     writer_field_sym(out, "mode", str_lit("fast"));
     writer_close_nl(out);
 }
 
 static void config_fuzz_verify_header_fields(
-        struct reader *in,
-        int64_t hdr_ver,
-        uint64_t hdr_u64,
-        uint64_t hdr_hex,
-        double hdr_f64,
-        bool hdr_bool,
-        struct str hdr_sym,
-        struct str hdr_str)
+        struct reader *in, const struct config_fuzz_hdr *h)
 {
     static const struct reader_table tbl[] = {
         { str_lit("slow"), 1 },
@@ -2234,38 +2231,38 @@ static void config_fuzz_verify_header_fields(
     int64_t got_ver = 0;
     uint64_t got_u64 = 0, got_hex = 0, got_tbl = 0;
     double got_f64 = 0.0;
-    bool got_bool = !hdr_bool;
+    bool got_bool = !h->flag;
     struct str got_sym = {0}, key = {0};
     locus_cleanup(strbuf_free) struct strbuf got_str = {0};
 
     expect(reader_next_form(in, &key) && str_eq(key, str_lit("version")) &&
            reader_i64(in, &got_ver) && reader_close(in));
-    expect_eq(got_ver, hdr_ver);
+    expect_eq(got_ver, h->ver);
 
     expect(reader_next_form(in, &key) && str_eq(key, str_lit("count")) &&
            reader_u64(in, &got_u64) && reader_close(in));
-    expect_eq(got_u64, hdr_u64);
+    expect_eq(got_u64, h->u64);
 
     expect(reader_next_form(in, &key) && str_eq(key, str_lit("flags")) &&
            reader_u64(in, &got_hex) && reader_close(in));
-    expect_eq(got_hex, hdr_hex);
+    expect_eq(got_hex, h->hex);
 
     expect(reader_next_form(in, &key) && str_eq(key, str_lit("scale")) &&
            reader_f64(in, &got_f64) && reader_close(in));
     expect(isfinite(got_f64));
-    expect_near(got_f64, hdr_f64 == 0.0 ? 0.0 : hdr_f64, fabs(hdr_f64) * 1e-12 + 1e-300);
+    expect_near(got_f64, h->f64 == 0.0 ? 0.0 : h->f64, fabs(h->f64) * 1e-12 + 1e-300);
 
     expect(reader_next_form(in, &key) && str_eq(key, str_lit("enabled")) &&
            reader_bool(in, &got_bool) && reader_close(in));
-    expect_eq(got_bool, hdr_bool);
+    expect_eq(got_bool, h->flag);
 
     expect(reader_next_form(in, &key) && str_eq(key, str_lit("tag")) &&
            reader_sym(in, &got_sym) && reader_close(in));
-    expect(str_eq(got_sym, hdr_sym));
+    expect(str_eq(got_sym, h->sym));
 
     expect(reader_next_form(in, &key) && str_eq(key, str_lit("note")) &&
            reader_str(in, &got_str) && reader_close(in));
-    expect(str_eq(strbuf_str(&got_str), hdr_str));
+    expect(str_eq(strbuf_str(&got_str), h->str));
 
     expect(reader_try_open(in) && reader_expect(in, "opt"));
     expect(reader_open(in) && reader_expect(in, "mode"));
@@ -2273,8 +2270,8 @@ static void config_fuzz_verify_header_fields(
     expect_eq(got_tbl, 2U);
     expect(reader_table_find(str_lit("fast"), tbl, array_len(tbl), &got_tbl));
     expect_eq(got_tbl, 2U);
-    expect(!reader_table_find(hdr_sym, tbl, array_len(tbl), &got_tbl) ||
-           str_eq(hdr_sym, str_lit("slow")) || str_eq(hdr_sym, str_lit("fast")));
+    expect(!reader_table_find(h->sym, tbl, array_len(tbl), &got_tbl) ||
+           str_eq(h->sym, str_lit("slow")) || str_eq(h->sym, str_lit("fast")));
     expect(reader_close(in) && reader_close(in));
 }
 
@@ -2344,18 +2341,17 @@ static void config_fuzz_iter_disk(
         const char *bak_path,
         bool large)
 {
-    int64_t hdr_ver = test_fuzz_edge_i64(fz);
-    uint64_t hdr_u64 = test_fuzz_edge_u64(fz);
-    uint64_t hdr_hex = test_fuzz_edge_u64(fz);
-    double hdr_f64 = config_fuzz_gen_f64(fz);
-    bool hdr_bool = test_fuzz_bool(fz);
-
     char hdr_tag[config_fuzz_sym_max + 1] = {0};
-    size_t hdr_tag_len = config_fuzz_gen_sym(fz, hdr_tag, sizeof(hdr_tag));
     char hdr_note[config_fuzz_str_max + 1] = {0};
-    size_t hdr_note_len = config_fuzz_gen_str(fz, hdr_note, sizeof(hdr_note));
-    struct str hdr_sym = make_str(hdr_tag, hdr_tag_len);
-    struct str hdr_str = make_str(hdr_note, hdr_note_len);
+    struct config_fuzz_hdr hdr = {
+        .ver = test_fuzz_edge_i64(fz),
+        .u64 = test_fuzz_edge_u64(fz),
+        .hex = test_fuzz_edge_u64(fz),
+        .f64 = config_fuzz_gen_f64(fz),
+        .flag = test_fuzz_bool(fz),
+        .sym = make_str(hdr_tag, config_fuzz_gen_sym(fz, hdr_tag, sizeof(hdr_tag))),
+        .str = make_str(hdr_note, config_fuzz_gen_str(fz, hdr_note, sizeof(hdr_note))),
+    };
 
     if (!file_exists(make_str_cstr(path))) {
         locus_cleanup(config_close) struct config seed_cfg = {0};
@@ -2382,8 +2378,7 @@ static void config_fuzz_iter_disk(
         struct writer *out = config_write(&wcfg, path);
         require_not_null(out);
 
-        config_fuzz_check_header_fields(
-                out, hdr_ver, hdr_u64, hdr_hex, hdr_f64, hdr_bool, hdr_sym, hdr_str);
+        config_fuzz_check_header_fields(&hdr, out);
         config_fuzz_write_node(out, nodes, 0);
         writer_close_nl(out);
         expect(writer_ok(out));
@@ -2403,8 +2398,7 @@ static void config_fuzz_iter_disk(
     struct reader *rin = config_read(&rcfg, path);
     require_not_null(rin);
 
-    config_fuzz_verify_header_fields(
-            rin, hdr_ver, hdr_u64, hdr_hex, hdr_f64, hdr_bool, hdr_sym, hdr_str);
+    config_fuzz_verify_header_fields(rin, &hdr);
     config_fuzz_verify_node(rin, nodes, 0);
     expect(reader_close(rin));
     expect(reader_peek_eof(rin));

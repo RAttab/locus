@@ -8,30 +8,33 @@
 // helpers
 // -----------------------------------------------------------------------------
 
+struct splitter_drag_case
+{
+    enum ui_dir dir;
+    bool invert;
+    unit init;
+    unit min;
+    unit max;
+    struct pos delta;
+    struct { unit val; bool changed; } exp;
+};
+
 static void splitter_check_drag_case(
-        struct test_loc loc,
-        enum ui_dir dir,
-        bool invert,
-        unit init_val,
-        unit min_val,
-        unit max_val,
-        struct pos delta,
-        unit exp_val,
-        bool exp_changed)
+        struct test_loc loc, const struct splitter_drag_case *c)
 {
     test_scope_push(loc, "dir=%u inv=%d init=%ld min=%ld max=%ld d=(%ld,%ld)",
-                    dir, invert, init_val, min_val, max_val, delta.x, delta.y);
+                    c->dir, c->invert, c->init, c->min, c->max, c->delta.x, c->delta.y);
     ui_test_begin();
 
-    unit size = init_val;
+    unit size = c->init;
     struct ui_layout_tree tree = {0};
     ui_layout_tree_init(&tree, nullptr);
 
     struct ui_splitter sp = ui_splitter(
-            .dir = dir, .target = &size, .min = min_val, .max = max_val,
-            .reset_val = 200, .invert = invert);
+            .dir = c->dir, .target = &size, .min = c->min, .max = c->max,
+            .reset_val = 200, .invert = c->invert);
     ui_layout_build_tree(&tree) {
-        if (dir == ui_dir_row) {
+        if (c->dir == ui_dir_row) {
             ui_row(.align = ui_align_stretch) { ui_item(&sp); }
         }
         else {
@@ -50,10 +53,10 @@ static void splitter_check_drag_case(
     ev_inject_reset();
 
     // Drag outside initial hit zone still tracks via pointer capture.
-    ev_inject_mouse(make_pos(start.x + delta.x, start.y + delta.y), true);
-    expect_eq(ui_splitter_event(&sp), exp_changed);
-    expect_eq(size, exp_val);
-    expect_eq(tree.dirty, exp_changed);
+    ev_inject_mouse(make_pos(start.x + c->delta.x, start.y + c->delta.y), true);
+    expect_eq(ui_splitter_event(&sp), c->exp.changed);
+    expect_eq(size, c->exp.val);
+    expect_eq(tree.dirty, c->exp.changed);
 
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     expect(!ui_splitter_event(&sp));
@@ -97,31 +100,19 @@ static void t_splitter_measure_and_render(void)
 
 static void t_splitter_drag_clamp_and_invert(void)
 {
-    splitter_check_drag_case(
-            test_loc_here(), ui_dir_row, false, 200, 120, 320,
-            make_pos(45, 0), 245, true);
-    splitter_check_drag_case(
-            test_loc_here(), ui_dir_row, false, 200, 120, 320,
-            make_pos(200, 0), 320, true);
-    splitter_check_drag_case(
-            test_loc_here(), ui_dir_row, false, 200, 120, 320,
-            make_pos(-200, 0), 120, true);
-
-    // Inverted right-side panel: dragging left (+negative x) grows panel width.
-    splitter_check_drag_case(
-            test_loc_here(), ui_dir_row, true, 200, 120, 320,
-            make_pos(-50, 0), 250, true);
-    splitter_check_drag_case(
-            test_loc_here(), ui_dir_row, true, 200, 120, 320,
-            make_pos(90, 0), 120, true);
-
-    // Vertical drag in ui_col.
-    splitter_check_drag_case(
-            test_loc_here(), ui_dir_col, false, 150, 80, 260,
-            make_pos(0, 40), 190, true);
-    splitter_check_drag_case(
-            test_loc_here(), ui_dir_col, false, 150, 80, 260,
-            make_pos(0, 0), 150, false);
+    static const struct splitter_drag_case cases[] = {
+        { ui_dir_row, false, 200, 120, 320, { 45, 0 }, { 245, true } },
+        { ui_dir_row, false, 200, 120, 320, { 200, 0 }, { 320, true } },
+        { ui_dir_row, false, 200, 120, 320, { -200, 0 }, { 120, true } },
+        // Inverted right-side panel: dragging left (+negative x) grows panel width.
+        { ui_dir_row, true, 200, 120, 320, { -50, 0 }, { 250, true } },
+        { ui_dir_row, true, 200, 120, 320, { 90, 0 }, { 120, true } },
+        // Vertical drag in ui_col.
+        { ui_dir_col, false, 150, 80, 260, { 0, 40 }, { 190, true } },
+        { ui_dir_col, false, 150, 80, 260, { 0, 0 }, { 150, false } },
+    };
+    for (size_t i = 0; i < array_len(cases); ++i)
+        splitter_check_drag_case(test_loc_here(), &cases[i]);
 }
 
 static void t_splitter_dblclick_reset_and_disabled(void)

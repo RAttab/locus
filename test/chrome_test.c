@@ -228,21 +228,6 @@ static void chrome_ws_asset_fixture_close(struct chrome_ws_asset_fixture *f)
     *f = (struct chrome_ws_asset_fixture) {0};
 }
 
-static void chrome_ws_asset_fixture_write_png(
-        struct test_loc loc, struct str base, const char *rel, struct rgba col)
-{
-    locus_cleanup(image_free) struct image img = image_new(24, 24);
-    for (size_t i = 0; i < 24U * 24U; ++i) img.px[i] = col;
-    locus_cleanup(image_buf_free) struct image_buf png = image_encode(
-            &img, (struct image_opts) { .format = image_format_png, .lossless = true });
-    require(png.data);
-
-    locus_cleanup(strbuf_free) struct strbuf p = {0};
-    path_join(&p, base, make_str_cstr(rel));
-    require(dir_create_all(path_parent(strbuf_str(&p))));
-    test_write_file(loc, strbuf_cstr(&p), png.data, png.len);
-}
-
 static void chrome_ws_asset_fixture_reset(struct chrome_ws_asset_fixture *f, bool need_scan)
 {
     session_set_assets_db(nullptr);
@@ -257,14 +242,14 @@ static void chrome_ws_asset_fixture_reset(struct chrome_ws_asset_fixture *f, boo
         path_join(&f->root_dir, d, str_lit("root"));
         path_join(&f->idx_path, strbuf_str(&f->cache_dir), str_lit("assets.idx"));
 
-        chrome_ws_asset_fixture_write_png(test_loc_here(), strbuf_str(&f->root_dir),
-                "textures/terrain/cobble_floor.png", make_rgba(120, 120, 130, 255));
-        chrome_ws_asset_fixture_write_png(test_loc_here(), strbuf_str(&f->root_dir),
-                "textures/walls/stone_wall.png", make_rgba(150, 145, 140, 255));
-        chrome_ws_asset_fixture_write_png(test_loc_here(), strbuf_str(&f->root_dir),
-                "textures/walls/stone_wall_end.png", make_rgba(160, 155, 150, 255));
-        chrome_ws_asset_fixture_write_png(test_loc_here(), strbuf_str(&f->root_dir),
-                "textures/lights/lantern_glow.png", make_rgba(255, 210, 120, 255));
+        test_chrome_write_png(test_loc_here(), strbuf_str(&f->root_dir),
+                "textures/terrain/cobble_floor.png", 24, make_rgba(120, 120, 130, 255));
+        test_chrome_write_png(test_loc_here(), strbuf_str(&f->root_dir),
+                "textures/walls/stone_wall.png", 24, make_rgba(150, 145, 140, 255));
+        test_chrome_write_png(test_loc_here(), strbuf_str(&f->root_dir),
+                "textures/walls/stone_wall_end.png", 24, make_rgba(160, 155, 150, 255));
+        test_chrome_write_png(test_loc_here(), strbuf_str(&f->root_dir),
+                "textures/lights/lantern_glow.png", 24, make_rgba(255, 210, 120, 255));
 
         f->id_floor = assets_uri_id(str_lit("fs:default/textures/terrain/cobble_floor.png"));
         f->id_wall = assets_uri_id(str_lit("fs:default/textures/walls/stone_wall.png"));

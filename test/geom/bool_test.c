@@ -144,16 +144,18 @@ static double bool_fuzz_grid_area_eps(
     return fmax(eps, 2.0 * perim * q_step + 4.0 * q_verts * q_step * q_step);
 }
 
+struct bool_alg_expect
+{
+    const struct poly *n;
+    const struct poly *d;
+    double au;
+    double an;
+    double ax;
+    struct { double input, op; } eps;
+};
+
 static void bool_check_algebra_symm(
-        const struct poly *a,
-        const struct poly *b,
-        const struct poly *n,
-        const struct poly *d,
-        double au,
-        double an,
-        double ax,
-        double input_eps,
-        double op_eps)
+        const struct poly *a, const struct poly *b, const struct bool_alg_expect *exp)
 {
     locus_cleanup(poly_free) struct poly u_ba = {0};
     locus_cleanup(poly_free) struct poly n_ba = {0};
@@ -164,18 +166,18 @@ static void bool_check_algebra_symm(
     expect(poly_bool(b, a, poly_bool_diff, &d_ba));
     expect(poly_bool(b, a, poly_bool_xor, &x_ba));
 
-    expect_near(poly_area(&u_ba), au, op_eps);
-    expect_near(poly_area(&n_ba), an, op_eps);
-    expect_near(poly_area(&x_ba), ax, op_eps);
-    expect_near(poly_area(&d_ba) + an, poly_area(b), input_eps);
+    expect_near(poly_area(&u_ba), exp->au, exp->eps.op);
+    expect_near(poly_area(&n_ba), exp->an, exp->eps.op);
+    expect_near(poly_area(&x_ba), exp->ax, exp->eps.op);
+    expect_near(poly_area(&d_ba) + exp->an, poly_area(b), exp->eps.input);
 
     // (A\B) U (B\A) == A^B and (A\B) U (A&B) == A.
     locus_cleanup(poly_free) struct poly u_diffs = {0};
     locus_cleanup(poly_free) struct poly u_da_n = {0};
-    expect(poly_bool(d, &d_ba, poly_bool_union, &u_diffs));
-    expect(poly_bool(d, n, poly_bool_union, &u_da_n));
-    expect_near(poly_area(&u_diffs), ax, op_eps);
-    expect_near(poly_area(&u_da_n), poly_area(a), input_eps);
+    expect(poly_bool(exp->d, &d_ba, poly_bool_union, &u_diffs));
+    expect(poly_bool(exp->d, exp->n, poly_bool_union, &u_da_n));
+    expect_near(poly_area(&u_diffs), exp->ax, exp->eps.op);
+    expect_near(poly_area(&u_da_n), poly_area(a), exp->eps.input);
 }
 
 static void bool_check_algebra_tol(
@@ -209,7 +211,10 @@ static void bool_check_algebra_tol(
     expect_near(poly_area(&d) + an, poly_area(a), input_eps);
     expect_near(ax, au - an, op_eps);
 
-    bool_check_algebra_symm(a, b, &n, &d, au, an, ax, input_eps, op_eps);
+    bool_check_algebra_symm(a, b, &(struct bool_alg_expect) {
+        .n = &n, .d = &d, .au = au, .an = an, .ax = ax,
+        .eps = { .input = input_eps, .op = op_eps },
+    });
 
     locus_cleanup(poly_free) struct poly u2 = {0};
     expect(poly_clean(&u, &u2));

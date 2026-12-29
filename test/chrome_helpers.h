@@ -116,3 +116,19 @@ static inline bool test_chrome_rects_differ(
     }
     return false;
 }
+
+static inline void test_chrome_write_png(
+        struct test_loc loc, struct str base, const char *rel,
+        uint32_t size, struct rgba col)
+{
+    locus_cleanup(image_free) struct image img = image_new(size, size);
+    for (size_t i = 0; i < (size_t) size * size; ++i) img.px[i] = col;
+    locus_cleanup(image_buf_free) struct image_buf png = image_encode(
+            &img, (struct image_opts) { .format = image_format_png, .lossless = true });
+    require(png.data);
+
+    locus_cleanup(strbuf_free) struct strbuf p = {0};
+    path_join(&p, base, make_str_cstr(rel));
+    require(dir_create_all(path_parent(strbuf_str(&p))));
+    test_write_file(loc, strbuf_cstr(&p), png.data, png.len);
+}

@@ -549,16 +549,20 @@ static void t_headless_render_target_srgb_unpremul(void)
     engine_close();
 }
 
+struct headless_blur_gl_state
+{
+    GLuint fbo;
+    GLint vp[4];
+    GLuint tex0;
+    GLuint vao;
+    GLuint prog;
+    bool scissor;
+    bool blend;
+    bool srgb;
+};
+
 static void headless_check_blur_gl_state(
-        struct test_loc loc,
-        GLuint exp_fbo,
-        const GLint exp_vp[4],
-        GLuint exp_tex0,
-        GLuint exp_vao,
-        GLuint exp_prog,
-        bool exp_scissor,
-        bool exp_blend,
-        bool exp_srgb)
+        struct test_loc loc, const struct headless_blur_gl_state *exp)
 {
     test_scope_push(loc, "blur gl state");
     GLint got_fbo = 0, got_vp[4] = {0}, got_tex0 = 0, got_vao = 0, got_prog = 0;
@@ -568,20 +572,20 @@ static void headless_check_blur_gl_state(
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &got_vao);
     glGetIntegerv(GL_CURRENT_PROGRAM, &got_prog);
 
-    expect_eq((GLuint) got_fbo, exp_fbo);
-    expect_eq(got_vp[0], exp_vp[0]);
-    expect_eq(got_vp[1], exp_vp[1]);
-    expect_eq(got_vp[2], exp_vp[2]);
-    expect_eq(got_vp[3], exp_vp[3]);
-    expect_eq((GLuint) got_tex0, exp_tex0);
-    expect_eq((GLuint) got_vao, exp_vao);
-    expect_eq((GLuint) got_prog, exp_prog);
+    expect_eq((GLuint) got_fbo, exp->fbo);
+    expect_eq(got_vp[0], exp->vp[0]);
+    expect_eq(got_vp[1], exp->vp[1]);
+    expect_eq(got_vp[2], exp->vp[2]);
+    expect_eq(got_vp[3], exp->vp[3]);
+    expect_eq((GLuint) got_tex0, exp->tex0);
+    expect_eq((GLuint) got_vao, exp->vao);
+    expect_eq((GLuint) got_prog, exp->prog);
     bool got_scissor = glIsEnabled(GL_SCISSOR_TEST) == GL_TRUE;
     bool got_blend = glIsEnabled(GL_BLEND) == GL_TRUE;
     bool got_srgb = glIsEnabled(GL_FRAMEBUFFER_SRGB) == GL_TRUE;
-    expect_eq(got_scissor, exp_scissor);
-    expect_eq(got_blend, exp_blend);
-    expect_eq(got_srgb, exp_srgb);
+    expect_eq(got_scissor, exp->scissor);
+    expect_eq(got_blend, exp->blend);
+    expect_eq(got_srgb, exp->srgb);
     expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
     test_scope_pop();
 }
@@ -635,9 +639,16 @@ static void t_headless_render_target_blur(void)
     glDisable(GL_FRAMEBUFFER_SRGB);
 
     render_target_blur(dst, src, scratch, 6.0f);
-    headless_check_blur_gl_state(
-            test_loc_here(), src->resolve.fbo, sent_vp,
-            dummy_tex, dummy_vao, blur_prog, true, true, false);
+    headless_check_blur_gl_state(test_loc_here(), &(struct headless_blur_gl_state) {
+        .fbo = src->resolve.fbo,
+        .vp = { sent_vp[0], sent_vp[1], sent_vp[2], sent_vp[3] },
+        .tex0 = dummy_tex,
+        .vao = dummy_vao,
+        .prog = blur_prog,
+        .scissor = true,
+        .blend = true,
+        .srgb = false,
+    });
 
     // Restore clean defaults before readback.
     glDisable(GL_SCISSOR_TEST);
