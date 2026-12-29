@@ -198,7 +198,7 @@ static bool light_oracle_ray_seg(
     double ox = a.x - p.x, oy = a.y - p.y;
     double s = (ox * ey - oy * ex) / denom;
     double u = (ox * dir.y - oy * dir.x) / denom;
-    if (s <= 1e-6 || s >= max_s || u < -1e-6 || u > 1.0 + 1e-6) return false;
+    if (s <= 1e-6 || s >= max_s || u < 0.0 || u > 1.0) return false;
     *out_s = s;
     return true;
 }

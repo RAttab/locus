@@ -1121,33 +1121,36 @@ static void t_light_oracle_deep_regressions(void)
             .walls = walls, .walls_len = array_len(walls),
             .objs = objs, .objs_len = array_len(objs),
         };
-        const struct render_light_env env = {
-            .ambient = { .out = { .color = rgba_white(), .intensity = 0.04f } },
-            .sun = {
-                .on = true, .color = rgba_white(), .intensity = 0.85f,
-                .azimuth = az, .elevation = el, .angular_radius = 0.0f,
-            },
-        };
-        light_oracle_upload_walls(rl, sc.walls, sc.walls_len);
-        light_oracle_deep_upload_objs(rl, &obj_rts, sc.objs, sc.objs_len);
-        render_light_set_env(rl, env);
-        render_light_srcs_clear(rl);
-        locus_cleanup(image_free) struct image gpu = light_oracle_solve_read(vp, rl, albedo, comp);
-        locus_cleanup(image_free) struct image cpu = light_oracle_render_scene(
-                &sc, &env, nullptr, 0U, (struct light_oracle_render_opts) {
-                    .vp = vp, .world_area = wa, .sun_samples = 1U,
-                    .hard_walls = true, .soft_objs = false, .parallel = true,
-                });
-        // Pixel (40, 18) lies on the horizontal wall edge; (110, 117) on the box edge.
-        expect_le(light_oracle_rgb_max_diff(*image_at(&gpu, 40U, 18U), *image_at(&cpu, 40U, 18U)), 2);
-        expect_le(light_oracle_rgb_max_diff(*image_at(&gpu, 110U, 117U), *image_at(&cpu, 110U, 117U)), 2);
-        light_oracle_check_deep(
-                test_loc_here(), "regress_hard_sun_grazing_horiz_edge", &sc, wa, &gpu, &cpu,
-                (struct light_oracle_deep_gate) {
-                    .edge_margin_px = 2.0,
-                    .raw_leak_thresh = 16, .raw_max_rmse = 2.0, .raw_max_leaks = 8U,
-                    .box_leak_thresh = 16, .box_max_rmse = 2.0, .box_max_leaks = 16U,
-                });
+        static constexpr float sun_radii[] = { 0.0f, 5e-6f };
+        for (size_t ri = 0; ri < array_len(sun_radii); ++ri) {
+            const struct render_light_env env = {
+                .ambient = { .out = { .color = rgba_white(), .intensity = 0.04f } },
+                .sun = {
+                    .on = true, .color = rgba_white(), .intensity = 0.85f,
+                    .azimuth = az, .elevation = el, .angular_radius = sun_radii[ri],
+                },
+            };
+            light_oracle_upload_walls(rl, sc.walls, sc.walls_len);
+            light_oracle_deep_upload_objs(rl, &obj_rts, sc.objs, sc.objs_len);
+            render_light_set_env(rl, env);
+            render_light_srcs_clear(rl);
+            locus_cleanup(image_free) struct image gpu = light_oracle_solve_read(vp, rl, albedo, comp);
+            locus_cleanup(image_free) struct image cpu = light_oracle_render_scene(
+                    &sc, &env, nullptr, 0U, (struct light_oracle_render_opts) {
+                        .vp = vp, .world_area = wa, .sun_samples = 1U,
+                        .hard_walls = true, .soft_objs = false, .parallel = true,
+                    });
+            // Pixel (40, 18) lies on the horizontal wall edge; (110, 117) on the box edge.
+            expect_le(light_oracle_rgb_max_diff(*image_at(&gpu, 40U, 18U), *image_at(&cpu, 40U, 18U)), 2);
+            expect_le(light_oracle_rgb_max_diff(*image_at(&gpu, 110U, 117U), *image_at(&cpu, 110U, 117U)), 2);
+            light_oracle_check_deep(
+                    test_loc_here(), "regress_hard_sun_grazing_horiz_edge", &sc, wa, &gpu, &cpu,
+                    (struct light_oracle_deep_gate) {
+                        .edge_margin_px = 2.0,
+                        .raw_leak_thresh = 16, .raw_max_rmse = 2.0, .raw_max_leaks = 8U,
+                        .box_leak_thresh = 16, .box_max_rmse = 2.0, .box_max_leaks = 16U,
+                    });
+        }
     }
 
     render_light_free(rl);

@@ -434,10 +434,10 @@ float wall_vertical_occ(
     float z_ray = ctx.z_recv + x_hit * ctx.slope;
     float s_z;
     if (chord_w > 0.0) {
-        float dz = max(x_hit * ctx.pen_slope * chord_w, 1e-4);
+        float dz = pen_dz(x_hit, ctx.pen_slope * chord_w);
         float e0 = z_ray - dz, e1 = z_ray + dz;
-        s_z = (e1 > e0) ? clamp((w_h - e0) / (e1 - e0), 0.0, 1.0)
-                        : ((w_h >= z_ray) ? 1.0 : 0.0);
+        s_z = (dz > 0.0 && e1 > e0) ? clamp((w_h - e0) / (e1 - e0), 0.0, 1.0)
+                                    : ((w_h >= z_ray) ? 1.0 : 0.0);
     }
     else {
         float dz = pen_dz(x_hit, ctx.pen_slope);
@@ -491,7 +491,7 @@ vec3 eval_walls_hard(wall_eval_ctx ctx, uint wall_off, uint wall_cnt)
         if (max3(tint) <= 1e-5) return vec3(0.0);
     }
     if (ctx.check_transit) {
-        if (ctx.pen_slope <= 1e-4) {
+        if (ctx.pen_slope <= 1e-5) {
             float tr = eval_roof_transit_ray(ctx, ctx.d_hat, occ_max, ctx.j_u);
             tint *= transit_atten_scale(ctx, tr);
         }
@@ -532,8 +532,8 @@ bool wall_classify_height(
     if (is_inf) return true;
     float z0 = ctx.z_recv + x_min_ab * ctx.slope;
     float z1 = ctx.z_recv + x_max_ab * ctx.slope;
-    float dz0 = max(x_min_ab * ctx.pen_slope, 1e-4);
-    float dz1 = max(x_max_ab * ctx.pen_slope, 1e-4);
+    float dz0 = pen_dz(x_min_ab, ctx.pen_slope);
+    float dz1 = pen_dz(x_max_ab, ctx.pen_slope);
     if (w_h >= max(z0 + dz0, z1 + dz1)) {
         full_h = true;
         return true;
@@ -875,7 +875,7 @@ obj_vis_res eval_obj_visibility_rays(
         res.avg = 1.0;
         return res;
     }
-    if ((u_flags & flag_soft_objs) == 0u || horiz_slope <= 1e-4) {
+    if ((u_flags & flag_soft_objs) == 0u || horiz_slope <= 1e-5) {
         float v = march_height_field(p, z_recv, d_hat, s_limit, slope, pen_slope, delta_s, eps_z);
         for (int k = 0; k < obj_vis_bins; ++k) res.v[k] = v;
         res.avg = v;
@@ -975,11 +975,15 @@ float eval_cone_mask(gpu_light l, vec2 d_from_light)
     float spread = l.dir_spread_soft.z;             // [rad] cone half-angle
     if (spread <= 0.0) return 1.0;
 
-    float gamma = acos(clamp(dot(d_from_light, l.dir_spread_soft.xy), -1.0, 1.0)); // [rad]
+    float dot_v = clamp(dot(d_from_light, l.dir_spread_soft.xy), -1.0, 1.0);
     float soft = l.dir_spread_soft.w;               // [rad] edge feather width
+    // Hard cone uses dot_v >= cos(spread) directly (monotone on spread in (0, pi))
+    // to avoid degree-3 GPU acos() polynomial bias (~1.6e-5 rad) clipping pixels
+    // inside the beam boundary.
     if (soft <= 1e-5) {
-        return (gamma <= spread) ? 1.0 : 0.0;
+        return (dot_v >= cos(spread)) ? 1.0 : 0.0;
     }
+    float gamma = acos(dot_v);                      // [rad]
     return 1.0 - smoothstep(max(spread - soft, 0.0), spread, gamma);
 }
 
@@ -1038,7 +1042,7 @@ float eval_roof_sun_vis(vec2 p, float z_recv, vec2 d_hat, float slope, float pen
 
     float s_roof = (u_roof_h - z_recv) / max(slope, 1e-4);
     vec2 q_center = p + d_hat * s_roof;
-    if (pen_slope <= 1e-4) return 1.0 - sample_roof(q_center);
+    if (pen_slope <= 1e-5) return 1.0 - sample_roof(q_center);
 
     vec2 perp = vec2(-d_hat.y, d_hat.x);
     float j_ang = ign(gl_FragCoord.xy + vec2(43.0, 19.0)) * 6.2831853; // [rad]
@@ -1226,7 +1230,8 @@ vec4 eval_sun_pass(vec2 p, float delta_s)
     float z_recv = sample_z_recv(p);                // [world]
     vec2 d_hat = u_sun_dir.xy;                      // unit XY vector toward sun
     float slope = u_sun_dir.z;                      // tan(elevation)
-    float pen_slope = u_sun_dir.w;                  // tan(angular_radius)
+    // Snap sub-threshold penumbra slopes (<= 1e-5) to exact 0 to match CPU oracle binary ray.
+    float pen_slope = (u_sun_dir.w > 1e-5) ? u_sun_dir.w : 0.0; // tan(angular_radius)
     float eps_z = 1e-3 + 1e-3 * z_recv;             // [world] self-shadow bias
 
     float v_roof = eval_roof_sun_vis(p, z_recv, d_hat, slope, pen_slope);
@@ -1303,8 +1308,9 @@ vec4 eval_local_pass(vec2 p, vec2 px_world, float delta_px, float delta_s)
     bool hard = (u_flags & flag_hard_wall) != 0u;
     float z_recv = sample_z_recv(p);                // [world]
     // Floor emitter radius at half a lightmap pixel for crisp 1 [px] AA edges in soft
-    // mode; honor raw source_radius in hard-wall mode (matches CPU oracle).
+    // mode; honor raw source_radius in hard-wall mode (matches CPU oracle 1e-5 cutoff).
     float r_eff = hard ? l.pos_z_rs.w : max(l.pos_z_rs.w, 0.5 * delta_px); // [world]
+    if (r_eff <= 1e-5) r_eff = 0.0;
     float slope = (l.pos_z_rs.z - z_recv) / d;      // dz / d toward light elevation
     float pen_slope = r_eff / d;                    // angular penumbra slope
     // Cap horizontal soft-ray fan so large emitters (r_s > d) never stretch ray_lim
