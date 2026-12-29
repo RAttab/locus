@@ -8,54 +8,9 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-static void drawers_click_pos(struct pos p)
+static inline void drawers_drag_pos(struct pos a, struct pos b)
 {
-    ev_inject_mouse(p, true);
-    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
-    engine_step();
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    engine_step();
-}
-
-static void drawers_drag_pos(struct pos a, struct pos b)
-{
-    ev_inject_mouse(a, true);
-    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
-    engine_step();
-    ev_inject_mouse(b, true);
-    engine_step();
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    engine_step();
-}
-
-static void drawers_type_str(const char *s)
-{
-    for (const unsigned char *p = (const unsigned char *) s; *p; ++p)
-        ev_inject_text((uint32_t) *p);
-    engine_step();
-}
-
-static void drawers_replace_input(enum chrome_view view, const char *elem, const char *text)
-{
-    panels_test_click_elem(test_loc_here(), view, elem);
-    panels_test_press_key('a', ev_mods_ctrl);
-    drawers_type_str(text);
-}
-
-static void drawers_pick_dropdown(
-        struct test_loc loc, enum chrome_view view, const char *elem, size_t item_ix)
-{
-    test_scope_push(loc, "dd=%s.%s[%zu]", chrome_view_str(view), elem, item_ix);
-    panels_test_click_elem(loc, view, elem);
-    struct rect mr = chrome_elem_rect(view, str_lit("menu"));
-    require(expect_gt(mr.w, 0));
-    unit y = mr.y + ui_st.menu.pad.h + (unit) item_ix * ui_st.menu.row.h + ui_st.menu.row.h / 2;
-    ev_inject_mouse(make_pos(mr.x + mr.w / 2, y), true);
-    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
-    engine_step();
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    engine_step();
-    test_scope_pop();
+    test_chrome_drag_at(ev_button_left, a, b, ev_mods_nil);
 }
 
 static struct ui_widget *drawers_widget(enum chrome_view view, const char *id)
@@ -94,7 +49,7 @@ static void t_drawers_map_grid_and_resize(void)
     require_not_null(mp);
 
     // Rename map on Return.
-    drawers_replace_input(chrome_view_map, "map_name", "Sunken Crypt");
+    test_chrome_replace_input(chrome_view_map, "map_name", "Sunken Crypt");
     panels_test_press_key(ev_key_return, ev_mods_nil);
     expect_str_eq(strbuf_cstr(&m->name), "Sunken Crypt");
 
@@ -122,7 +77,7 @@ static void t_drawers_map_grid_and_resize(void)
 
     // Invalid crop disables Apply and sets error preview; Reset restores deltas to 0.
     uint32_t w0 = m->grid.w, h0 = m->grid.h;
-    drawers_replace_input(chrome_view_map, "map_d_left", "-100");
+    test_chrome_replace_input(chrome_view_map, "map_d_left", "-100");
     struct ui_button *btn_apply = (struct ui_button *) ui_layout_find_id(&mp->layout, str_lit("map_resize_apply"));
     struct ui_label *lbl_prev = (struct ui_label *) ui_layout_find_id(&mp->layout, str_lit("map_resize_preview"));
     require_not_null(btn_apply);
@@ -136,10 +91,10 @@ static void t_drawers_map_grid_and_resize(void)
     expect_eq(lbl_prev->s, &ui_st.label.mono_sm);
 
     // Valid 4-edge expand updates dimensions and resets deltas to 0.
-    drawers_replace_input(chrome_view_map, "map_d_left", "2");
-    drawers_replace_input(chrome_view_map, "map_d_top", "1");
-    drawers_replace_input(chrome_view_map, "map_d_right", "3");
-    drawers_replace_input(chrome_view_map, "map_d_bottom", "4");
+    test_chrome_replace_input(chrome_view_map, "map_d_left", "2");
+    test_chrome_replace_input(chrome_view_map, "map_d_top", "1");
+    test_chrome_replace_input(chrome_view_map, "map_d_right", "3");
+    test_chrome_replace_input(chrome_view_map, "map_d_bottom", "4");
     expect(!btn_apply->w.disabled);
     panels_test_click_elem(test_loc_here(), chrome_view_map, "map_resize_apply");
     expect_eq(m->grid.w, w0 + 5U);
@@ -157,7 +112,7 @@ static void t_drawers_map_grid_and_resize(void)
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_map, str_lit("map_snap_div"))));
     expect(rect_is_nil(chrome_elem_rect(chrome_view_map, str_lit("map_hex_center"))));
 
-    drawers_pick_dropdown(test_loc_here(), chrome_view_map, "map_grid_kind", 1);
+    test_chrome_pick_dropdown(test_loc_here(), chrome_view_map, "map_grid_kind", 1);
     expect_eq(m->grid.kind, map_grid_hex_pointy);
     expect(rect_is_nil(chrome_elem_rect(chrome_view_map, str_lit("map_snap_div"))));
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_map, str_lit("map_hex_center"))));
@@ -168,29 +123,29 @@ static void t_drawers_map_grid_and_resize(void)
     expect(!(m->grid.snap.hex & map_hex_snap_vertex));
 
     // Switch back to Square and set snap division 1/2.
-    drawers_pick_dropdown(test_loc_here(), chrome_view_map, "map_grid_kind", 0);
+    test_chrome_pick_dropdown(test_loc_here(), chrome_view_map, "map_grid_kind", 0);
     expect_eq(m->grid.kind, map_grid_square);
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_map, str_lit("map_snap_div"))));
     expect(rect_is_nil(chrome_elem_rect(chrome_view_map, str_lit("map_hex_center"))));
-    drawers_pick_dropdown(test_loc_here(), chrome_view_map, "map_snap_div", 1);
+    test_chrome_pick_dropdown(test_loc_here(), chrome_view_map, "map_snap_div", 1);
     expect_eq(m->grid.snap.div, map_snap_half);
 
     // PPI chip & input, unit, cell scale, cell size 0.5", line style, Show Grid, color popover.
     panels_test_click_elem(test_loc_here(), chrome_view_map, "map_ppi_150");
     expect_eq(m->grid.ppi, 150U);
 
-    drawers_pick_dropdown(test_loc_here(), chrome_view_map, "map_unit", 1); // m
+    test_chrome_pick_dropdown(test_loc_here(), chrome_view_map, "map_unit", 1); // m
     expect_eq(m->grid.unit, map_unit_m);
     expect_near(m->grid.cell.scale, 1.524, 1e-6);
 
-    drawers_replace_input(chrome_view_map, "map_cell_scale", "2.5");
+    test_chrome_replace_input(chrome_view_map, "map_cell_scale", "2.5");
     panels_test_press_key(ev_key_return, ev_mods_nil);
     expect_near(m->grid.cell.scale, 2.5, 1e-6);
 
     panels_test_click_elem(test_loc_here(), chrome_view_map, "map_cell_in_half");
     expect_near(m->grid.cell.in, 0.5, 1e-6);
 
-    drawers_pick_dropdown(test_loc_here(), chrome_view_map, "map_line_style", 1); // Dashed
+    test_chrome_pick_dropdown(test_loc_here(), chrome_view_map, "map_line_style", 1); // Dashed
     expect_eq(m->grid.line, map_grid_line_dashed);
 
     panels_test_click_elem(test_loc_here(), chrome_view_map, "map_grid_visible");
@@ -258,7 +213,7 @@ static void t_drawers_scene_levels_and_layers(void)
     panels_test_click_elem(test_loc_here(), chrome_view_scene, "scene_lvl_blur_below");
     expect(map_level_c(m, lvl2_id)->bg.blur_below);
 
-    drawers_replace_input(chrome_view_scene, "scene_lvl_name", "Upper");
+    test_chrome_replace_input(chrome_view_scene, "scene_lvl_name", "Upper");
     panels_test_press_key(ev_key_return, ev_mods_nil);
     expect_str_eq(strbuf_cstr(&map_level_c(m, lvl2_id)->name), "Upper");
 
@@ -353,7 +308,7 @@ static void t_drawers_scene_levels_and_layers(void)
     struct ui_input *flt = (struct ui_input *) ui_layout_find_id(&sp->layout, str_lit("scene_filter"));
     require_not_null(flt);
     expect_eq(ui_focus_element(), &flt->w);
-    drawers_type_str("walls");
+    test_chrome_type_str("walls");
     expect_lt(tree->nodes.len, full_nodes);
     expect_ge(tree->nodes.len, 1U);
 
@@ -370,7 +325,7 @@ static void t_drawers_scene_levels_and_layers(void)
     size_t add_ix = map_layer_index(lvl, added_lyr);
     require(add_ix > 0 && add_ix < lvl->layers.len);
 
-    drawers_replace_input(chrome_view_scene, "scene_lyr_name", "Secret");
+    test_chrome_replace_input(chrome_view_scene, "scene_lyr_name", "Secret");
     panels_test_press_key(ev_key_return, ev_mods_nil);
     expect_str_eq(strbuf_cstr(&map_layer_c(m, added_lyr, nullptr)->name), "Secret");
 
@@ -394,7 +349,7 @@ static void t_drawers_scene_levels_and_layers(void)
     require(added_node != ui_tree_node_nil);
     expect_eq(tree->nodes.v[added_node].meta.len, 0U);
 
-    drawers_pick_dropdown(test_loc_here(), chrome_view_scene, "scene_lyr_slot", 1); // [1]
+    test_chrome_pick_dropdown(test_loc_here(), chrome_view_scene, "scene_lyr_slot", 1); // [1]
     expect_eq(map_layer_c(m, added_lyr, nullptr)->slot, 1U);
 
     panels_test_click_elem(test_loc_here(), chrome_view_scene, "scene_lyr_vis");
@@ -416,12 +371,12 @@ static void t_drawers_scene_levels_and_layers(void)
     bool other_vis0 = map_layer_c(m, other_lyr, nullptr)->visible;
     unit eye_x = tree_r.x + tree->s->pad.w + ui_gap_md + ui_icon_sm + ui_gap_sm + ui_icon_sm / 2;
     unit eye_y = tree_r.y + tree->s->pad.h + (unit) target_row * tree->row_h + tree->row_h / 2 - tree->scroll.y.off;
-    drawers_click_pos(make_pos(eye_x, eye_y));
+    test_chrome_click_pos(make_pos(eye_x, eye_y));
     expect_eq(lvl->active_layer, added_lyr);
     expect_eq(map_layer_c(m, other_lyr, nullptr)->visible, (bool) !other_vis0);
     expect_eq(tree->nodes.v[target_row].icon.left.id, other_vis0 ? icon_eye_off : icon_eye);
     expect_eq(tree->nodes.v[target_row].icon.left.muted, other_vis0);
-    drawers_click_pos(make_pos(eye_x, eye_y));
+    test_chrome_click_pos(make_pos(eye_x, eye_y));
     expect_eq(lvl->active_layer, added_lyr);
     expect_eq(map_layer_c(m, other_lyr, nullptr)->visible, other_vis0);
     expect_eq(tree->nodes.v[target_row].icon.left.id, other_vis0 ? icon_eye : icon_eye_off);
@@ -537,7 +492,7 @@ static void t_drawers_history_branching_and_bookmarks(void)
     // Ctrl+B focuses hist_bm_input; adding a bookmark reveals Bookmarks section.
     panels_test_press_key('b', ev_mods_ctrl);
     expect_eq(ui_focus_element(), &bm_in->w);
-    drawers_type_str("attic_bm");
+    test_chrome_type_str("attic_bm");
     panels_test_press_key(ev_key_return, ev_mods_nil);
     expect_eq(hist_bookmark_count(h), 1U);
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_history, str_lit("hist_bm_sec"))));
@@ -723,7 +678,7 @@ static void t_drawers_map_regressions(void)
     engine_step();
     struct rect map_pr = chrome_elem_rect(chrome_view_map, str_lit("panel"));
     require(expect_gt(map_pr.w, 0));
-    drawers_click_pos(make_pos(map_pr.x + 16, map_pr.y + 12));
+    test_chrome_click_pos(make_pos(map_pr.x + 16, map_pr.y + 12));
     struct ui_panel *mp = ui_focus_panel();
     require_not_null(mp);
     struct map *m = session_map();
@@ -743,14 +698,14 @@ static void t_drawers_map_regressions(void)
     require_not_null(lbl_prev);
 
     // 1. Clicking 0.5" / 1.0" presets while map_cell_in is focused commits & syncs without revert.
-    drawers_replace_input(chrome_view_map, "map_cell_in", "2.5");
+    test_chrome_replace_input(chrome_view_map, "map_cell_in", "2.5");
     expect_eq(ui_focus_element(), &in_cell_in->w);
     panels_test_click_elem(test_loc_here(), chrome_view_map, "map_cell_in_half");
     expect_near(m->grid.cell.in, 0.5, 1e-9);
     expect_str_eq(strbuf_cstr(&in_cell_in->buf), "0.5");
     expect_ne(ui_focus_element(), &in_cell_in->w);
 
-    drawers_replace_input(chrome_view_map, "map_cell_in", "3");
+    test_chrome_replace_input(chrome_view_map, "map_cell_in", "3");
     expect_eq(ui_focus_element(), &in_cell_in->w);
     panels_test_click_elem(test_loc_here(), chrome_view_map, "map_cell_in_1");
     expect_near(m->grid.cell.in, 1.0, 1e-9);
@@ -790,7 +745,7 @@ static void t_drawers_map_regressions(void)
     expect(!btn_chalf->checked);
 
     // 2. Focusing map_cell_scale with "1.23456" does NOT truncate or push spurious undo.
-    drawers_replace_input(chrome_view_map, "map_cell_scale", "1.23456");
+    test_chrome_replace_input(chrome_view_map, "map_cell_scale", "1.23456");
     panels_test_press_key(ev_key_return, ev_mods_nil);
     expect_near(m->grid.cell.scale, 1.23456, 1e-9);
     expect_str_eq(strbuf_cstr(&in_scale->buf), "1.23456");
@@ -808,46 +763,46 @@ static void t_drawers_map_regressions(void)
     panels_test_press_key(ev_key_escape, ev_mods_nil);
 
     // 3. ppi / cell_in > 32768 px rejected cleanly (20 * 300 * 10 = 60000 > 32768).
-    drawers_replace_input(chrome_view_map, "map_cell_in", "10");
+    test_chrome_replace_input(chrome_view_map, "map_cell_in", "10");
     panels_test_press_key(ev_key_return, ev_mods_nil);
     expect_near(m->grid.cell.in, 1.0, 1e-9);
     expect_str_eq(strbuf_cstr(&in_cell_in->buf), "1");
 
-    drawers_replace_input(chrome_view_map, "map_cell_in", "2");
+    test_chrome_replace_input(chrome_view_map, "map_cell_in", "2");
     panels_test_press_key(ev_key_return, ev_mods_nil);
     expect_near(m->grid.cell.in, 2.0, 1e-9);
-    drawers_replace_input(chrome_view_map, "map_ppi", "1000"); // 20 * 1000 * 2 = 40000 > 32768
+    test_chrome_replace_input(chrome_view_map, "map_ppi", "1000"); // 20 * 1000 * 2 = 40000 > 32768
     panels_test_press_key(ev_key_return, ev_mods_nil);
     expect_eq(m->grid.ppi, 300U);
     expect_str_eq(strbuf_cstr(&in_ppi->buf), "300");
 
     // 4. "+-5" double sign rejected; resize distinguishes > 32768 px vs < 1 px.
     panels_test_click_elem(test_loc_here(), chrome_view_map, "map_sec_resize");
-    drawers_replace_input(chrome_view_map, "map_d_left", "+-5");
+    test_chrome_replace_input(chrome_view_map, "map_d_left", "+-5");
     expect(btn_apply->w.disabled);
     expect_eq(lbl_prev->s, &ui_st.label.error);
     expect_not_null(strstr(ui_str_str(&lbl_prev->str).str, "Invalid delta"));
     panels_test_click_elem(test_loc_here(), chrome_view_map, "map_resize_reset");
 
-    drawers_replace_input(chrome_view_map, "map_d_right", "200");
+    test_chrome_replace_input(chrome_view_map, "map_d_right", "200");
     expect(btn_apply->w.disabled);
     expect_not_null(strstr(ui_str_str(&lbl_prev->str).str, "32768"));
     panels_test_click_elem(test_loc_here(), chrome_view_map, "map_resize_reset");
 
-    drawers_replace_input(chrome_view_map, "map_ppi", "16");
+    test_chrome_replace_input(chrome_view_map, "map_ppi", "16");
     panels_test_press_key(ev_key_return, ev_mods_nil);
-    drawers_replace_input(chrome_view_map, "map_cell_in", "0.01");
+    test_chrome_replace_input(chrome_view_map, "map_cell_in", "0.01");
     panels_test_press_key(ev_key_return, ev_mods_nil);
     char crop_to_one[16] = {0};
     snprintf(crop_to_one, sizeof(crop_to_one), "-%u", m->grid.w - 1U);
-    drawers_replace_input(chrome_view_map, "map_d_left", crop_to_one);
+    test_chrome_replace_input(chrome_view_map, "map_d_left", crop_to_one);
     expect(btn_apply->w.disabled);
     expect_not_null(strstr(ui_str_str(&lbl_prev->str).str, "< 1"));
 
     // 5. Hiding Map drawer while editing map_name commits rename and clears was_focused.
     struct ui_input *in_map_name = (struct ui_input *) ui_layout_find_id(&mp->layout, str_lit("map_name"));
     require_not_null(in_map_name);
-    drawers_replace_input(chrome_view_map, "map_name", "HiddenMapName");
+    test_chrome_replace_input(chrome_view_map, "map_name", "HiddenMapName");
     expect_eq(ui_focus_element(), &in_map_name->w);
     chrome_hide(chrome_view_map);
     expect_str_eq(strbuf_cstr(&m->name), "HiddenMapName");
@@ -884,11 +839,11 @@ static void t_drawers_scene_regressions(void)
     map_id lvl2 = m->active_level;
     require(expect_ne(lvl2, lvl1));
 
-    drawers_replace_input(chrome_view_scene, "scene_lvl_name", "UpperKeep");
+    test_chrome_replace_input(chrome_view_scene, "scene_lvl_name", "UpperKeep");
     expect_eq(ui_focus_element(), &lvl_in->w);
     struct rect lvls_r = chrome_elem_rect(chrome_view_scene, str_lit("scene_levels"));
     // Row 0 is top level (lvl2), Row 1 is lvl1.
-    drawers_click_pos(make_pos(lvls_r.x + 24, lvls_r.y + ui_pad_well.h + ui_row_h + ui_row_h / 2));
+    test_chrome_click_pos(make_pos(lvls_r.x + 24, lvls_r.y + ui_pad_well.h + ui_row_h + ui_row_h / 2));
     expect_eq(m->active_level, lvl1);
     expect_str_eq(strbuf_cstr(&map_level_c(m, lvl2)->name), "UpperKeep");
     expect_str_eq(strbuf_cstr(&map_level_c(m, lvl1)->name), "Level 1");
@@ -921,10 +876,10 @@ static void t_drawers_scene_regressions(void)
     engine_step();
     struct strbuf sec_orig = strbuf_clone(&map_layer_c(m, sec_lyr, nullptr)->name);
 
-    drawers_replace_input(chrome_view_scene, "scene_lyr_name", "RenamedTop");
+    test_chrome_replace_input(chrome_view_scene, "scene_lyr_name", "RenamedTop");
     expect_eq(ui_focus_element(), &lyr_in->w);
     // Row 0 is top_lyr, Row 1 is sec_lyr.
-    drawers_click_pos(make_pos(tree_r.x + 24, tree_r.y + ui_pad_well.h + ui_row_h + ui_row_h / 2));
+    test_chrome_click_pos(make_pos(tree_r.x + 24, tree_r.y + ui_pad_well.h + ui_row_h + ui_row_h / 2));
     expect_eq(lvl->active_layer, sec_lyr);
     expect_str_eq(strbuf_cstr(&map_layer_c(m, top_lyr, nullptr)->name), "RenamedTop");
     expect_str_eq(strbuf_cstr(&map_layer_c(m, sec_lyr, nullptr)->name), strbuf_cstr(&sec_orig));
@@ -942,7 +897,7 @@ static void t_drawers_scene_regressions(void)
     //    on the original level instead of silently reverting it.
     map_id orig_lvl_id = m->active_level;
     map_id orig_lyr_id = map_active_level_c(m)->active_layer;
-    drawers_replace_input(chrome_view_scene, "scene_lyr_name", "KeepName");
+    test_chrome_replace_input(chrome_view_scene, "scene_lyr_name", "KeepName");
     panels_test_click_elem(test_loc_here(), chrome_view_scene, "scene_lvl_add");
     expect_ne(m->active_level, orig_lvl_id);
     expect_str_eq(strbuf_cstr(&map_layer_c(m, orig_lyr_id, nullptr)->name), "KeepName");
@@ -962,10 +917,10 @@ static void t_drawers_scene_regressions(void)
     }
     require(prev_vis_ix != SIZE_MAX);
 
-    drawers_replace_input(chrome_view_scene, "scene_lyr_name", "LayerOnCurLvl");
+    test_chrome_replace_input(chrome_view_scene, "scene_lyr_name", "LayerOnCurLvl");
     expect_eq(ui_focus_element(), &lyr_in->w);
     lvls_r = chrome_elem_rect(chrome_view_scene, str_lit("scene_levels"));
-    drawers_click_pos(make_pos(
+    test_chrome_click_pos(make_pos(
             lvls_r.x + 24,
             lvls_r.y + ui_pad_well.h + (unit) prev_vis_ix * lvl_list->row_h - lvl_list->scroll.y.off + lvl_list->row_h / 2));
     expect_eq(m->active_level, prev_lvl_id);
@@ -994,7 +949,7 @@ static void t_drawers_scene_regressions(void)
     }
     map_id owned_lyr = act_lvl->active_layer;
     struct strbuf slot2_name0 = strbuf_clone(&map_layer_c(m, slot2_lyr, nullptr)->name);
-    drawers_replace_input(chrome_view_scene, "scene_lyr_name", "AltSwitchOwned");
+    test_chrome_replace_input(chrome_view_scene, "scene_lyr_name", "AltSwitchOwned");
     expect_eq(ui_focus_element(), &lyr_in->w);
     panels_test_press_key('2', ev_mods_alt);
     engine_step();
@@ -1007,7 +962,7 @@ static void t_drawers_scene_regressions(void)
 
     // 8. Drawer hide while editing scene_lvl_name or scene_lyr_name commits rename and clears was_focused.
     map_id hide_lvl = m->active_level;
-    drawers_replace_input(chrome_view_scene, "scene_lvl_name", "HiddenLvlName");
+    test_chrome_replace_input(chrome_view_scene, "scene_lvl_name", "HiddenLvlName");
     chrome_hide(chrome_view_scene);
     expect_str_eq(strbuf_cstr(&map_level_c(m, hide_lvl)->name), "HiddenLvlName");
     expect(!lvl_in->was_focused);
@@ -1015,7 +970,7 @@ static void t_drawers_scene_regressions(void)
     chrome_show(chrome_view_scene);
     engine_step();
     map_id hide_lyr = map_active_level_c(m)->active_layer;
-    drawers_replace_input(chrome_view_scene, "scene_lyr_name", "HiddenLyrName");
+    test_chrome_replace_input(chrome_view_scene, "scene_lyr_name", "HiddenLyrName");
     chrome_hide(chrome_view_scene);
     expect_str_eq(strbuf_cstr(&map_layer_c(m, hide_lyr, nullptr)->name), "HiddenLyrName");
     expect(!lyr_in->was_focused);
@@ -1114,7 +1069,7 @@ static void t_drawers_history_deep_and_menu(void)
 
     struct rect mr = chrome_elem_rect(chrome_view_history, str_lit("menu"));
     require(expect_gt(mr.w, 0));
-    drawers_click_pos(make_pos(mr.x + mr.w / 2, mr.y + ui_st.menu.pad.h + ui_st.menu.row.h / 2));
+    test_chrome_click_pos(make_pos(mr.x + mr.w / 2, mr.y + ui_st.menu.pad.h + ui_st.menu.row.h / 2));
     hist_id jumped = hist_current(h);
     expect_ne(jumped, tip_id);
 
@@ -1129,8 +1084,8 @@ static void t_drawers_history_deep_and_menu(void)
 
     mr = chrome_elem_rect(chrome_view_history, str_lit("menu"));
     require(expect_gt(mr.w, 0));
-    drawers_click_pos(make_pos(mr.x + mr.w / 2, mr.y + ui_st.menu.pad.h + ui_st.menu.row.h + ui_st.menu.row.h / 2));
-    drawers_type_str("tip_ctx");
+    test_chrome_click_pos(make_pos(mr.x + mr.w / 2, mr.y + ui_st.menu.pad.h + ui_st.menu.row.h + ui_st.menu.row.h / 2));
+    test_chrome_type_str("tip_ctx");
     panels_test_press_key(ev_key_return, ev_mods_nil);
     expect_eq(hist_bookmark_count(h), 1U);
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_history, str_lit("hist_bm_sec"))));
@@ -1145,7 +1100,7 @@ static void t_drawers_history_deep_and_menu(void)
 
     mr = chrome_elem_rect(chrome_view_history, str_lit("menu"));
     require(expect_gt(mr.w, 0));
-    drawers_click_pos(make_pos(mr.x + mr.w / 2, mr.y + ui_st.menu.pad.h + 2 * ui_st.menu.row.h + ui_st.menu.row.h / 2));
+    test_chrome_click_pos(make_pos(mr.x + mr.w / 2, mr.y + ui_st.menu.pad.h + 2 * ui_st.menu.row.h + ui_st.menu.row.h / 2));
     expect_eq(hist_bookmark_count(h), 0U);
     expect_eq(ui_list_selected(bm_list), 0U);
     expect_eq(bm_list->scroll.y.off, 0);
@@ -1181,7 +1136,7 @@ static void t_drawers_scene_new_map_stale_rename(void)
     expect(session_set_active_layer(floor_id));
     engine_step();
 
-    drawers_replace_input(chrome_view_scene, "scene_lyr_name", "CorruptedFloor");
+    test_chrome_replace_input(chrome_view_scene, "scene_lyr_name", "CorruptedFloor");
     expect_eq(ui_focus_element(), &lyr_in->w);
     expect(lyr_in->was_focused);
 
@@ -1303,7 +1258,7 @@ static void t_drawers_scene_floor_audition(void)
     require_not_null(agrid);
     require(expect_ge(agrid->count, 2U));
     struct rect tile0 = ui_tile_grid_tile_rect(agrid, 0);
-    drawers_click_pos(make_pos(tile0.x + tile0.w / 2, tile0.y + tile0.h / 2));
+    test_chrome_click_pos(make_pos(tile0.x + tile0.w / 2, tile0.y + tile0.h / 2));
 
     expect_eq(session_picking_level_bg(), lvl1);
     expect_eq(chrome_slot(chrome_slot_right), chrome_view_assets);
@@ -1367,7 +1322,7 @@ static void t_drawers_scene_floor_audition(void)
     // 6. Audition + draft scale + click Apply commits floor & scale as 1 single undo step.
     panels_test_click_elem(test_loc_here(), chrome_view_scene, "scene_lvl_bg_pick");
     tile0 = ui_tile_grid_tile_rect(agrid, 0);
-    drawers_click_pos(make_pos(tile0.x + tile0.w / 2, tile0.y + tile0.h / 2));
+    test_chrome_click_pos(make_pos(tile0.x + tile0.w / 2, tile0.y + tile0.h / 2));
     sc_r = chrome_elem_rect(chrome_view_scene, str_lit("scene_lvl_bg_scale"));
     ev_inject_mouse(make_pos(sc_r.x + 8, sc_r.y + sc_r.h / 2), true);
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
@@ -1398,7 +1353,7 @@ static void t_drawers_scene_floor_audition(void)
     panels_test_click_elem(test_loc_here(), chrome_view_scene, "scene_lvl_bg_pick");
     expect_eq(ui_tile_grid_selected(agrid), first_id);
     struct rect tile1 = ui_tile_grid_tile_rect(agrid, 1);
-    drawers_click_pos(make_pos(tile1.x + tile1.w / 2, tile1.y + tile1.h / 2));
+    test_chrome_click_pos(make_pos(tile1.x + tile1.w / 2, tile1.y + tile1.h / 2));
     expect(session_pick_level_bg_preview(lvl1, &prev));
     expect_eq(prev.asset_id, second_id);
 
@@ -1427,7 +1382,7 @@ static void t_drawers_scene_floor_audition(void)
     engine_step();
     panels_test_click_elem(test_loc_here(), chrome_view_scene, "scene_lvl_bg_pick");
     tile1 = ui_tile_grid_tile_rect(agrid, 1);
-    drawers_click_pos(make_pos(tile1.x + tile1.w / 2, tile1.y + tile1.h / 2));
+    test_chrome_click_pos(make_pos(tile1.x + tile1.w / 2, tile1.y + tile1.h / 2));
     panels_test_click_elem(test_loc_here(), chrome_view_editor, "canvas");
     panels_test_press_key(ev_key_return, ev_mods_nil);
     expect_eq(session_picking_level_bg(), map_id_nil);
@@ -1437,8 +1392,8 @@ static void t_drawers_scene_floor_audition(void)
     panels_test_click_elem(test_loc_here(), chrome_view_scene, "scene_lvl_bg_pick");
     tile0 = ui_tile_grid_tile_rect(agrid, 0);
     struct pos t0_mid = make_pos(tile0.x + tile0.w / 2, tile0.y + tile0.h / 2);
-    drawers_click_pos(t0_mid);
-    drawers_click_pos(t0_mid);
+    test_chrome_click_pos(t0_mid);
+    test_chrome_click_pos(t0_mid);
     expect_eq(session_picking_level_bg(), map_id_nil);
     expect_eq(assets_uri_id(strbuf_str(&map_level_c(m, lvl1)->bg.asset.uri)), first_id);
 
@@ -1464,7 +1419,7 @@ static void drawers_focus_panel_title(struct test_loc loc, enum chrome_view view
     struct rect pr = chrome_elem_rect(view, str_lit("panel"));
     require(expect_gt(pr.w, 0));
     require(expect_gt(pr.h, 0));
-    drawers_click_pos(make_pos(pr.x + 16, pr.y + 12));
+    test_chrome_click_pos(make_pos(pr.x + 16, pr.y + 12));
     require_not_null(ui_focus_panel());
     test_scope_pop();
 }
@@ -1629,7 +1584,7 @@ static void t_drawers_scene_missing_assets_banner(void)
     // Switch to another tool, then click row 0 ("missing_chair.png") -> selects obj_id + Select tool.
     chrome_workspace_set_tool(session_tool_object, false);
     engine_step();
-    drawers_click_pos(make_pos(list_r.x + 24, list_r.y + ui_pad_well.h + ui_row_h / 2));
+    test_chrome_click_pos(make_pos(list_r.x + 24, list_r.y + ui_pad_well.h + ui_row_h / 2));
     expect_eq(session_tool(), session_tool_select);
     require(expect_eq(session_select_count(), 1U));
     expect_eq(session_select_ids()[0], obj_id);

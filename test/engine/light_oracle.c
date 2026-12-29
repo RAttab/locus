@@ -249,36 +249,48 @@ static bool light_oracle_ray_hits_roof_vol(
     return false;
 }
 
+struct light_oracle_ray
+{
+    struct pt p;
+    double z_recv;
+    struct pt dir;
+    struct pt wdir;
+    struct pt odir;
+    double slope;
+    double max_s;
+    double roof_back;
+    bool check_roof;
+};
+
 // Tests whether a 3D ray from (p, z_recv) along horizontal unit direction `odir` with
 // vertical slope `dz/ds = slope` hits any 3D box/cylinder object before `max_s`.
 static bool light_oracle_ray_hits_objs(
-        const struct light_oracle_scene *sc,
-        struct pt p, double z_recv, struct pt odir, double slope, double max_s)
+        const struct light_oracle_scene *sc, const struct light_oracle_ray *ray)
 {
-    double eps_z = 1e-3 + 1e-3 * z_recv;
+    double eps_z = 1e-3 + 1e-3 * ray->z_recv;
     for (size_t i = 0; i < sc->objs_len; ++i) {
         const struct light_oracle_obj *o = &sc->objs[i];
         double s_lo = 0.0, s_hi = 0.0;
         if (o->kind == light_oracle_obj_box) {
             struct light_oracle_rect rc = { o->x0, o->y0, o->x1, o->y1 };
-            if (!light_oracle_ray_box_slab(rc, p, odir, 1e-5, max_s, &s_lo, &s_hi))
+            if (!light_oracle_ray_box_slab(rc, ray->p, ray->odir, 1e-5, ray->max_s, &s_lo, &s_hi))
                 continue;
         }
         else {
-            double fx = p.x - o->x0, fy = p.y - o->y0;
-            double b = fx * odir.x + fy * odir.y;
+            double fx = ray->p.x - o->x0, fy = ray->p.y - o->y0;
+            double b = fx * ray->odir.x + fy * ray->odir.y;
             double c = fx * fx + fy * fy - o->x1 * o->x1;
             double disc = b * b - c;
             if (disc <= 0.0) continue;
             double sq = sqrt(disc);
             s_lo = locus_max(-b - sq, 1e-5);
-            s_hi = locus_min(-b + sq, max_s);
+            s_hi = locus_min(-b + sq, ray->max_s);
             if (s_hi <= s_lo + 1e-5) continue;
         }
         // Skip self-shadowing when starting on top of this object (matches z_recv + eps_z).
-        if (s_lo <= 2e-5 && z_recv + eps_z >= (double) o->height) continue;
-        double z_lo = z_recv + s_lo * slope;
-        double z_hi = z_recv + s_hi * slope;
+        if (s_lo <= 2e-5 && ray->z_recv + eps_z >= (double) o->height) continue;
+        double z_lo = ray->z_recv + s_lo * ray->slope;
+        double z_hi = ray->z_recv + s_hi * ray->slope;
         if (locus_min(z_lo, z_hi) < (double) o->height - eps_z) return true;
     }
     return false;
@@ -288,23 +300,24 @@ static bool light_oracle_ray_hits_objs(
 // directions `dir` (roof) / `wdir` (walls) / `odir` (objects) with vertical slope `slope`.
 static void light_oracle_trace_ray_ex(
         const struct light_oracle_scene *sc,
-        struct pt p, double z_recv, struct pt dir, struct pt wdir, struct pt odir,
-        double slope, double max_s, double roof_back, bool check_roof, float out_rgb[3])
+        const struct light_oracle_ray *ray, float out_rgb[3])
 {
     out_rgb[0] = out_rgb[1] = out_rgb[2] = 1.0f;
 
     double s_r = 0.0;
-    bool has_roof_plane = check_roof && sc->roof.active && sc->roof.height > 0.0f &&
-        z_recv < (double) sc->roof.height && slope > 1e-6;
+    bool has_roof_plane = ray->check_roof && sc->roof.active && sc->roof.height > 0.0f &&
+        ray->z_recv < (double) sc->roof.height && ray->slope > 1e-6;
     if (has_roof_plane) {
-        s_r = ((double) sc->roof.height - z_recv) / slope;
-        if (s_r < max_s && light_oracle_in_roof(&sc->roof, p.x + dir.x * s_r, p.y + dir.y * s_r)) {
+        s_r = ((double) sc->roof.height - ray->z_recv) / ray->slope;
+        if (s_r < ray->max_s &&
+            light_oracle_in_roof(&sc->roof, ray->p.x + ray->dir.x * s_r, ray->p.y + ray->dir.y * s_r))
+        {
             out_rgb[0] = out_rgb[1] = out_rgb[2] = 0.0f;
             return;
         }
     }
 
-    if (sc->objs_len > 0 && light_oracle_ray_hits_objs(sc, p, z_recv, odir, slope, max_s)) {
+    if (sc->objs_len > 0 && light_oracle_ray_hits_objs(sc, ray)) {
         out_rgb[0] = out_rgb[1] = out_rgb[2] = 0.0f;
         return;
     }
@@ -312,20 +325,20 @@ static void light_oracle_trace_ray_ex(
     for (size_t i = 0; i < sc->walls_len; ++i) {
         const struct light_oracle_wall *w = &sc->walls[i];
         double s_w = 0.0;
-        if (!light_oracle_ray_seg(p, wdir, max_s, w->a, w->b, &s_w)) continue;
+        if (!light_oracle_ray_seg(ray->p, ray->wdir, ray->max_s, w->a, w->b, &s_w)) continue;
         if (!w->infinite) {
-            double z_hit = z_recv + s_w * slope;
+            double z_hit = ray->z_recv + s_w * ray->slope;
             if (z_hit > (double) w->height) {
                 // When hard_walls splits roof dir != wall wdir, a ray from under a roof
                 // can cross the wall at s_w slightly past s_r along wdir while missing
                 // the roof edge along dir; keep the roof-wall junction watertight.
-                double s_in = fmax(s_w - roof_back, 0.0);
+                double s_in = fmax(s_w - ray->roof_back, 0.0);
                 bool split_seal = has_roof_plane
-                    && (dir.x != wdir.x || dir.y != wdir.y)
+                    && (ray->dir.x != ray->wdir.x || ray->dir.y != ray->wdir.y)
                     && w->height >= sc->roof.height - 1e-3f
-                    && light_oracle_in_roof(&sc->roof, p.x, p.y)
+                    && light_oracle_in_roof(&sc->roof, ray->p.x, ray->p.y)
                     && light_oracle_in_roof(
-                            &sc->roof, p.x + wdir.x * s_in, p.y + wdir.y * s_in);
+                            &sc->roof, ray->p.x + ray->wdir.x * s_in, ray->p.y + ray->wdir.y * s_in);
                 if (!split_seal) continue;
             }
         }
@@ -409,15 +422,18 @@ static void light_oracle_eval_sun_px(
         struct pt odir = rc->opts.soft_objs ? rdir : cdir;
         double rslope = locus_max(slope0 + v * pen, 1e-4);
 
+        struct light_oracle_ray ray = {
+            .p = p, .z_recv = z_recv, .dir = rdir, .wdir = wdir, .odir = odir,
+            .slope = rslope, .max_s = 1e9, .roof_back = roof_back,
+        };
         float t[3] = {0};
         if (rc->sc->roof.active && rc->sc->roof.height <= 0.0f) {
             if (in_roof) continue;
-            light_oracle_trace_ray_ex(
-                    rc->sc, p, z_recv, rdir, wdir, odir, rslope, 1e9, roof_back, false, t);
+            light_oracle_trace_ray_ex(rc->sc, &ray, t);
         }
         else {
-            light_oracle_trace_ray_ex(
-                    rc->sc, p, z_recv, rdir, wdir, odir, rslope, 1e9, roof_back, true, t);
+            ray.check_roof = true;
+            light_oracle_trace_ray_ex(rc->sc, &ray, t);
             float sky = 1.0f;
             if (rc->sc->roof.active && rc->sc->roof.height > 0.0f &&
                 z_recv < (double) rc->sc->roof.height)
@@ -537,9 +553,12 @@ static void light_oracle_eval_local_px(
 
         double z_s = locus_max((double) src->z + v * r_eff, 0.0);
         double slope = (z_s - z_recv) / locus_max(rd, 1e-4);
+        struct light_oracle_ray ray = {
+            .p = p, .z_recv = z_recv, .dir = rdir, .wdir = rdir, .odir = odir,
+            .slope = slope, .max_s = rd,
+        };
         float t[3] = {0};
-        light_oracle_trace_ray_ex(
-                rc->sc, p, z_recv, rdir, rdir, odir, slope, rd, 0.0, false, t);
+        light_oracle_trace_ray_ex(rc->sc, &ray, t);
         for (int c = 0; c < 3; ++c) acc[c] += t[c];
     }
 
@@ -876,39 +895,42 @@ static struct rgba light_oracle_heat_color(int err)
     return make_rgba(r, g, b, 255);
 }
 
+struct light_oracle_triptych_opts
+{
+    const char *label;
+    const struct light_oracle_scene *sc;
+    struct render_proj world_area;
+    double edge_margin_px;
+    const struct image *gpu;
+    const struct image *cpu;
+    uint32_t mark_x;
+    uint32_t mark_y;
+};
+
 static void light_oracle_save_triptych(
-        const char *label,
-        const struct light_oracle_scene *sc,
-        struct render_proj world_area,
-        double edge_margin_px,
-        const struct image *gpu,
-        const struct image *cpu,
-        uint32_t mark_x,
-        uint32_t mark_y,
-        char *out_path,
-        size_t out_cap)
+        const struct light_oracle_triptych_opts *o, char *out_path, size_t out_cap)
 {
     (void) dir_create_all(str_lit("build/oracle"));
-    snprintf(out_path, out_cap, "build/oracle/%s.png", label);
+    snprintf(out_path, out_cap, "build/oracle/%s.png", o->label);
 
-    const uint32_t w = gpu->w, h = gpu->h, gap = 2;
-    const double sx = world_area.w / (double) w;
-    const double sy = world_area.h / (double) h;
-    const double margin_w = edge_margin_px * locus_max(sx, sy);
+    const uint32_t w = o->gpu->w, h = o->gpu->h, gap = 2;
+    const double sx = o->world_area.w / (double) w;
+    const double sy = o->world_area.h / (double) h;
+    const double margin_w = o->edge_margin_px * locus_max(sx, sy);
 
     locus_cleanup(image_free) struct image tri = image_new(w * 3U + gap * 2U, h);
     struct rgba div_c = make_rgba(48, 60, 82, 255);
     for (uint32_t y = 0; y < h; ++y) {
-        double py = world_area.y + ((double) y + 0.5) * sy;
+        double py = o->world_area.y + ((double) y + 0.5) * sy;
         for (uint32_t x = 0; x < w; ++x) {
-            struct rgba g = *image_at((struct image *) gpu, x, y);
-            struct rgba c = *image_at((struct image *) cpu, x, y);
+            struct rgba g = *image_at((struct image *) o->gpu, x, y);
+            struct rgba c = *image_at((struct image *) o->cpu, x, y);
             *image_at(&tri, x, y) = g;
             *image_at(&tri, w + gap + x, y) = c;
 
-            struct pt p = make_pt(world_area.x + ((double) x + 0.5) * sx, py);
+            struct pt p = make_pt(o->world_area.x + ((double) x + 0.5) * sx, py);
             struct rgba hm;
-            if (light_oracle_near_edge(sc, p, margin_w)) {
+            if (light_oracle_near_edge(o->sc, p, margin_w)) {
                 hm = make_rgba(16, 26, 44, 255);
             }
             else {
@@ -925,12 +947,12 @@ static void light_oracle_save_triptych(
     // Mark worst pixel with a small cyan crosshair on the heatmap panel.
     for (int d = -4; d <= 4; ++d) {
         if (d == 0) continue;
-        int hx = (int) mark_x + d;
-        int hy = (int) mark_y + d;
+        int hx = (int) o->mark_x + d;
+        int hy = (int) o->mark_y + d;
         if (hx >= 0 && (uint32_t) hx < w)
-            *image_at(&tri, (w + gap) * 2U + (uint32_t) hx, mark_y) = make_rgba(56, 224, 255, 255);
+            *image_at(&tri, (w + gap) * 2U + (uint32_t) hx, o->mark_y) = make_rgba(56, 224, 255, 255);
         if (hy >= 0 && (uint32_t) hy < h)
-            *image_at(&tri, (w + gap) * 2U + mark_x, (uint32_t) hy) = make_rgba(56, 224, 255, 255);
+            *image_at(&tri, (w + gap) * 2U + o->mark_x, (uint32_t) hy) = make_rgba(56, 224, 255, 255);
     }
 
     (void) image_save(&tri, make_str_cstr(out_path));
@@ -957,6 +979,33 @@ struct light_oracle_deep_bufs
     uint8_t *box_c;
 };
 
+static bool light_oracle_box3_mean(
+        const struct image *gpu, const struct image *cpu,
+        const struct light_oracle_deep_bufs *bufs, uint32_t x, uint32_t y,
+        struct rgba *out_g, struct rgba *out_c)
+{
+    int gr = 0, gg = 0, gb = 0;
+    int cr = 0, cg = 0, cb = 0;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            uint32_t nx = (uint32_t) ((int) x + dx);
+            uint32_t ny = (uint32_t) ((int) y + dy);
+            if (!bufs->valid[(size_t) ny * bufs->w + nx]) return false;
+            struct rgba g = *image_at((struct image *) gpu, nx, ny);
+            struct rgba c = *image_at((struct image *) cpu, nx, ny);
+            gr += g.r; gg += g.g; gb += g.b;
+            cr += c.r; cg += c.g; cb += c.b;
+        }
+    }
+    *out_g = make_rgba(
+            (uint8_t) ((gr + 4) / 9), (uint8_t) ((gg + 4) / 9),
+            (uint8_t) ((gb + 4) / 9), 255);
+    *out_c = make_rgba(
+            (uint8_t) ((cr + 4) / 9), (uint8_t) ((cg + 4) / 9),
+            (uint8_t) ((cb + 4) / 9), 255);
+    return true;
+}
+
 // 3x3 box-filtered mean comparison averages out zero-mean IGN dither to expose
 // tiny systematic bias, center-tap cliffs, and sub-cell staircases.
 static struct light_oracle_diff light_oracle_compare_box3(
@@ -971,29 +1020,10 @@ static struct light_oracle_diff light_oracle_compare_box3(
 
     for (uint32_t y = 2; y + 2 < h; ++y) {
         for (uint32_t x = 2; x + 2 < w; ++x) {
-            bool ok = true;
-            int gr = 0, gg = 0, gb = 0;
-            int cr = 0, cg = 0, cb = 0;
-            for (int dy = -1; dy <= 1 && ok; ++dy) {
-                for (int dx = -1; dx <= 1; ++dx) {
-                    uint32_t nx = (uint32_t) ((int) x + dx);
-                    uint32_t ny = (uint32_t) ((int) y + dy);
-                    if (!bufs->valid[(size_t) ny * w + nx]) { ok = false; break; }
-                    struct rgba g = *image_at((struct image *) gpu, nx, ny);
-                    struct rgba c = *image_at((struct image *) cpu, nx, ny);
-                    gr += g.r; gg += g.g; gb += g.b;
-                    cr += c.r; cg += c.g; cb += c.b;
-                }
-            }
-            if (!ok) continue;
+            struct rgba mg = {0}, mc = {0};
+            if (!light_oracle_box3_mean(gpu, cpu, bufs, x, y, &mg, &mc)) continue;
             size_t idx = (size_t) y * w + x;
             bufs->bvalid[idx] = 1;
-            struct rgba mg = make_rgba(
-                    (uint8_t) ((gr + 4) / 9), (uint8_t) ((gg + 4) / 9),
-                    (uint8_t) ((gb + 4) / 9), 255);
-            struct rgba mc = make_rgba(
-                    (uint8_t) ((cr + 4) / 9), (uint8_t) ((cg + 4) / 9),
-                    (uint8_t) ((cb + 4) / 9), 255);
             bufs->box_g[idx * 3U + 0] = mg.r;
             bufs->box_g[idx * 3U + 1] = mg.g;
             bufs->box_g[idx * 3U + 2] = mg.b;
@@ -1116,8 +1146,11 @@ static void light_oracle_check_deep(
             ? d.box.max_x : d.raw.max_x;
         uint32_t my = (d.box.over_thresh > gate.box_max_leaks || d.box.rmse > gate.box_max_rmse)
             ? d.box.max_y : d.raw.max_y;
-        light_oracle_save_triptych(
-                label, sc, world_area, gate.edge_margin_px, gpu, cpu, mx, my, dump, sizeof(dump));
+        light_oracle_save_triptych(&(struct light_oracle_triptych_opts) {
+            .label = label, .sc = sc, .world_area = world_area,
+            .edge_margin_px = gate.edge_margin_px,
+            .gpu = gpu, .cpu = cpu, .mark_x = mx, .mark_y = my,
+        }, dump, sizeof(dump));
     }
 
     test_scope_push(

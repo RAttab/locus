@@ -1125,6 +1125,17 @@ static void curve_fuzz_ellipse(struct test_fuzz *fz, pt_arr *out)
     curve_check_ellipse_out(test_loc_here(), center, rx, ry, angle, tol, out, 0);
 }
 
+static double curve_pt_polyline_dist(struct pt p, const struct pt *poly, size_t len)
+{
+    if (len == 1) return pt_dist(p, poly[0]);
+    double best = INFINITY;
+    for (size_t s = 0; s + 1 < len; ++s) {
+        double d = geom_pt_seg_dist(p, poly[s], poly[s + 1]);
+        if (d < best) best = d;
+    }
+    return best;
+}
+
 static void curve_fuzz_simplify(struct test_fuzz *fz, pt_arr *out)
 {
     size_t n = (size_t) test_fuzz_range(fz, 1, 24);
@@ -1137,19 +1148,8 @@ static void curve_fuzz_simplify(struct test_fuzz *fz, pt_arr *out)
         require(out->len >= 1 && out->len <= n);
         curve_check_all_finite(test_loc_here(), out->v, out->len);
         // Every input vertex must lie within <= tol of some kept chord (or endpoint).
-        for (size_t i = 0; i < n; ++i) {
-            double best = INFINITY;
-            if (out->len == 1) {
-                best = pt_dist(pts[i], out->v[0]);
-            }
-            else {
-                for (size_t s = 0; s + 1 < out->len; ++s) {
-                    double d = geom_pt_seg_dist(pts[i], out->v[s], out->v[s + 1]);
-                    if (d < best) best = d;
-                }
-            }
-            expect_le(best, tol + 1e-7);
-        }
+        for (size_t i = 0; i < n; ++i)
+            expect_le(curve_pt_polyline_dist(pts[i], out->v, out->len), tol + 1e-7);
     }
 
     bool want_cw = test_fuzz_bool(fz);

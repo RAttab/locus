@@ -8,13 +8,6 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-static void shortcuts_type_str(const char *s)
-{
-    for (const unsigned char *p = (const unsigned char *) s; *p; ++p)
-        ev_inject_text((uint32_t) *p);
-    engine_step();
-}
-
 static struct ui_panel *shortcuts_modal_panel(void)
 {
     if (!expect(chrome_shortcuts_is_open())) return nullptr;
@@ -139,7 +132,7 @@ static void t_shortcuts_views_and_focus_suppression(void)
     // Typing 'g' while sc->ui.name is focused inserts 'g' instead of toggling snap.
     chrome_status_log(st_info, str_nil());
     chrome_test_press_key('g', ev_mods_nil);
-    shortcuts_type_str("g");
+    test_chrome_type_str("g");
     expect(!chrome_status_log_active());
     struct ui_input *name_in = ui_focus_element();
     require_not_null(name_in);
@@ -347,7 +340,7 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
     // 3. Live filtering matches label, name, category, scope label, and shortcut/hint.
     chrome_test_click_elem(test_loc_here(), chrome_view_shortcuts, "tab_all");
     chrome_test_click_elem(test_loc_here(), chrome_view_shortcuts, "filter");
-    shortcuts_type_str("right-drag");
+    test_chrome_type_str("right-drag");
     expect_eq(table->rows.len, 1U);
     expect_not_null(shortcuts_find_row(table, chrome_cmd_editor_hint_pan));
     expect_str_eq(ui_str_str(&summary->str).str, "1 shortcut");

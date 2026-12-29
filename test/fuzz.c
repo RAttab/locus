@@ -74,11 +74,6 @@ static uint64_t test_splitmix64(uint64_t *x)
     return z ^ (z >> 31);
 }
 
-static uint64_t test_splitmix64_mix(uint64_t x)
-{
-    return test_splitmix64(&x);
-}
-
 static uint64_t test_fnv1a_64(const char *s)
 {
     uint64_t h = 0xcbf29ce484222325ULL;
@@ -143,8 +138,8 @@ struct test_fuzz test_fuzz_open_at(struct test_loc loc, size_t default_iters)
     };
 
     size_t seq = test_ctx.fuzz.seq++;
-    fz.case_seed = test_splitmix64_mix(
-            fz.root_seed ^ test_fnv1a_64(test_ctx.runner.case_name) ^ seq);
+    uint64_t seed_in = fz.root_seed ^ test_fnv1a_64(test_ctx.runner.case_name) ^ seq;
+    fz.case_seed = test_splitmix64(&seed_in);
 
     uint64_t sm = fz.case_seed;
     for (size_t i = 0; i < 4; ++i)

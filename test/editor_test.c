@@ -20,6 +20,8 @@
 #include "editor/render.h"
 #include "editor/internal.h"
 
+#include "chrome_helpers.h"
+
 
 // Defined by GLAD in src/engine.c (liblocus.a); declared directly to keep
 // test/editor_test.c free of GL headers.
@@ -83,12 +85,9 @@ static void editor_test_headless_end(void)
     engine_close();
 }
 
-static void editor_test_press_key(uint16_t key, enum ev_mods mods)
+static inline void editor_test_press_key(uint16_t key, enum ev_mods mods)
 {
-    ev_inject_key(key, ev_state_down, mods);
-    engine_step();
-    ev_inject_key(key, ev_state_up, mods);
-    engine_step();
+    test_chrome_press_key(key, mods);
 }
 
 static void editor_scroll_at(struct pos p, double dy, enum ev_mods mods)
@@ -100,55 +99,21 @@ static void editor_scroll_at(struct pos p, double dy, enum ev_mods mods)
     ev_inject_mods(ev_mods_nil);
 }
 
-static void editor_drag_at(
+static inline void editor_drag_at(
         enum ev_button_code btn, struct pos a, struct pos b, enum ev_mods mods)
 {
-    ev_inject_mouse(a, true);
-    ev_inject_button(btn, ev_state_down, mods);
-    engine_step();
-    ev_inject_mouse(b, true);
-    engine_step();
-    ev_inject_button(btn, ev_state_up, mods);
-    engine_step();
+    test_chrome_drag_at(btn, a, b, mods);
 }
 
-static bool editor_rects_differ(const struct image *a, const struct image *b, struct rect r)
+static inline bool editor_rects_differ(
+        const struct image *a, const struct image *b, struct rect r)
 {
-    uint32_t x0 = (uint32_t) locus_max(r.x, (unit) 0);
-    uint32_t y0 = (uint32_t) locus_max(r.y, (unit) 0);
-    uint32_t x1 = (uint32_t) locus_min(r.x + r.w, (unit) a->w);
-    uint32_t y1 = (uint32_t) locus_min(r.y + r.h, (unit) a->h);
-
-    for (uint32_t y = y0; y < y1; ++y) {
-        for (uint32_t x = x0; x < x1; ++x) {
-            struct rgba pa = *image_at((struct image *) a, x, y);
-            struct rgba pb = *image_at((struct image *) b, x, y);
-            if (pa.r != pb.r || pa.g != pb.g || pa.b != pb.b || pa.a != pb.a)
-                return true;
-        }
-    }
-    return false;
+    return test_chrome_rects_differ(a, b, r);
 }
 
-static void editor_test_check_stderr(struct test_loc loc)
+static inline void editor_test_check_stderr(struct test_loc loc)
 {
-    size_t cap = test_stderr_read(nullptr, 0);
-    if (!cap) return;
-
-    test_scope_push(loc, "stderr");
-    char *err_buf = mem_array_alloc_t(char, cap + 1);
-    size_t err_len = test_stderr_read(err_buf, cap + 1);
-    struct str it = make_str(err_buf, locus_min(err_len, cap));
-    struct str line = {0};
-    while (str_next_line(&it, &line)) {
-        expect_f((str_contains(line, str_lit("[gl:")) &&
-                        str_contains(line, str_lit(":info]"))) ||
-                        str_starts_with(line, str_lit("<inf> ")) ||
-                        str_starts_with(line, str_lit("<wrn> ")),
-                "unexpected stderr: %.*s", (int) line.len, line.str);
-    }
-    mem_free(err_buf);
-    test_scope_pop();
+    test_stderr_check_gl(loc, true, true);
 }
 
 

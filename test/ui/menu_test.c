@@ -497,13 +497,6 @@ static void t_menu_overlapping_submenu_zorder(void)
     engine_close();
 }
 
-static void menu_type_str(const char *s)
-{
-    for (const unsigned char *p = (const unsigned char *) s; *p; ++p)
-        ev_inject_text((uint32_t) *p);
-    ui_overlay_event();
-}
-
 static void menu_open_searchable_sample(const void *owner)
 {
     ui_menu_begin(nullptr, owner, make_pos(40, 40));
@@ -532,7 +525,7 @@ static void t_menu_searchable_filter_and_keys(void)
     ui_test_check_render_flush(test_loc_here());
 
     // Case-insensitive substring "core" matches Core Pack (1) and Alpha Core (5), skipping disabled (3).
-    menu_type_str("CoRe");
+    ui_test_overlay_type_str("CoRe");
     ev_inject_key(ev_key_down, ev_state_down, ev_mods_nil);
     ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
     ui_overlay_event();
@@ -541,12 +534,12 @@ static void t_menu_searchable_filter_and_keys(void)
 
     // Space in query types into search box (does not activate menu); Return picks match.
     menu_open_searchable_sample(&owner);
-    menu_type_str("tavern");
+    ui_test_overlay_type_str("tavern");
     ev_inject_key(ev_key_space, ev_state_down, ev_mods_nil);
     ev_inject_text(' ');
     ui_overlay_event();
     expect(ui_menu_is_open(&owner));
-    menu_type_str("props");
+    ui_test_overlay_type_str("props");
     ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
     ui_overlay_event();
     expect(!ui_menu_is_open(nullptr));
@@ -554,7 +547,7 @@ static void t_menu_searchable_filter_and_keys(void)
 
     // Zero matches -> renders "No matches", Return stays open, Backspace restores all items.
     menu_open_searchable_sample(&owner);
-    menu_type_str("zzzz");
+    ui_test_overlay_type_str("zzzz");
     ui_overlay_render();
     ui_test_check_render_flush(test_loc_here());
 
@@ -575,7 +568,7 @@ static void t_menu_searchable_filter_and_keys(void)
 
     // Clicking filtered item selects it; Escape closes without result.
     menu_open_searchable_sample(&owner);
-    menu_type_str("zeta");
+    ui_test_overlay_type_str("zeta");
     r0 = ui_menu_rect(0);
     list_top = r0.y + ui_st.menu.pad.h + ui_st.input.base.height + ui_gap_xs;
     ev_inject_mouse(make_pos(r0.x + r0.w / 2, list_top + ui_st.menu.row.h / 2), true);
@@ -585,7 +578,7 @@ static void t_menu_searchable_filter_and_keys(void)
     expect_eq(ui_menu_poll(&owner), 4U);
 
     menu_open_searchable_sample(&owner);
-    menu_type_str("pack");
+    ui_test_overlay_type_str("pack");
     ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
     ui_overlay_event();
     expect(!ui_menu_is_open(nullptr));
@@ -640,7 +633,7 @@ static void t_menu_searchable_drag_focus_and_submenu(void)
     expect(ui_focus_is_text_input());
 
     // Typing still filters after drag-release outside pane.
-    menu_type_str("Entry 39");
+    ui_test_overlay_type_str("Entry 39");
     ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
     ui_overlay_event();
     expect(!ui_menu_is_open(nullptr));

@@ -18,3 +18,4 @@ struct test_stderr_state
 
 size_t test_stderr_read(char *dst, size_t cap);
 void test_stderr_clear(void);
+void test_stderr_check_gl(struct test_loc loc, bool ok, bool allow_inf_wrn);

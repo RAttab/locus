@@ -107,6 +107,47 @@ static void mcurve_check_flat_invariants(
     test_scope_pop();
 }
 
+static void mcurve_check_roundtrip_t(
+        const struct map_curve_flat *f, const struct map_curve_sample *samp,
+        uint32_t seg_ix, double seg_t)
+{
+    double seg_len = f->seg.s1.v[seg_ix] - f->seg.s0.v[seg_ix];
+    double s_ulp = DBL_EPSILON * locus_max(1.0, fabs(f->seg.s1.v[seg_ix]));
+    if (seg_len <= fmax(1e-9, 16.0 * s_ulp)) return;
+
+    double bt = locus_bound(seg_t, 0.0, 1.0);
+    if (bt == 0.0) {
+        expect((samp->seg.ix == seg_ix && fabs(samp->seg.t) <= 1e-9) ||
+               (seg_ix > 0 && samp->seg.ix == seg_ix - 1 &&
+                fabs(samp->seg.t - 1.0) <= 1e-9));
+        return;
+    }
+    if (bt == 1.0) {
+        expect((samp->seg.ix == seg_ix && fabs(samp->seg.t - 1.0) <= 1e-9) ||
+               (samp->seg.ix == seg_ix + 1 && fabs(samp->seg.t) <= 1e-9));
+        return;
+    }
+    if (fmin(bt, 1.0 - bt) * seg_len <= 4.0 * s_ulp) return;
+
+    expect_eq(samp->seg.ix, seg_ix);
+    // seg_to_arc -> eval_arc passes a single cumulative double s, so
+    // an edge of arc length edge_ds and span edge_dt incurs up to
+    // 0.5 * ulp(s) * (edge_dt / edge_ds) quantization error.
+    double edge_ds = seg_len;
+    double edge_dt = 1.0;
+    for (size_t e = 0; e < f->edge.seg.len; ++e) {
+        if (f->edge.seg.v[e] == seg_ix && bt <= f->edge.t1.v[e]) {
+            edge_ds = f->arc_s.v[e + 1] - f->arc_s.v[e];
+            edge_dt = f->edge.t1.v[e] - f->edge.t0.v[e];
+            break;
+        }
+    }
+    double t_eps = (edge_ds > 0.0)
+        ? (1e-7 + 4.0 * s_ulp * (edge_dt / edge_ds))
+        : (1e-7 + edge_dt);
+    expect_near(samp->seg.t, bt, t_eps);
+}
+
 static void mcurve_check_roundtrip(
         struct test_loc loc, const struct map_curve_flat *f,
         uint32_t seg_ix, double seg_t)
@@ -125,41 +166,7 @@ static void mcurve_check_roundtrip(
         expect_near(pt_len(samp.tan), 1.0, 1e-9);
     expect_near(samp.arc_s, s, 1e-12);
 
-    double seg_len = f->seg.s1.v[seg_ix] - f->seg.s0.v[seg_ix];
-    double s_ulp = DBL_EPSILON * locus_max(1.0, fabs(f->seg.s1.v[seg_ix]));
-    if (seg_len > fmax(1e-9, 16.0 * s_ulp)) {
-        double bt = locus_bound(seg_t, 0.0, 1.0);
-        if (bt > 0.0 && bt < 1.0) {
-            if (fmin(bt, 1.0 - bt) * seg_len > 4.0 * s_ulp) {
-                expect_eq(samp.seg.ix, seg_ix);
-                // seg_to_arc -> eval_arc passes a single cumulative double s, so
-                // an edge of arc length edge_ds and span edge_dt incurs up to
-                // 0.5 * ulp(s) * (edge_dt / edge_ds) quantization error.
-                double edge_ds = seg_len;
-                double edge_dt = 1.0;
-                for (size_t e = 0; e < f->edge.seg.len; ++e) {
-                    if (f->edge.seg.v[e] == seg_ix && bt <= f->edge.t1.v[e]) {
-                        edge_ds = f->arc_s.v[e + 1] - f->arc_s.v[e];
-                        edge_dt = f->edge.t1.v[e] - f->edge.t0.v[e];
-                        break;
-                    }
-                }
-                double t_eps = (edge_ds > 0.0)
-                    ? (1e-7 + 4.0 * s_ulp * (edge_dt / edge_ds))
-                    : (1e-7 + edge_dt);
-                expect_near(samp.seg.t, bt, t_eps);
-            }
-        }
-        else if (bt == 0.0) {
-            expect((samp.seg.ix == seg_ix && fabs(samp.seg.t) <= 1e-9) ||
-                   (seg_ix > 0 && samp.seg.ix == seg_ix - 1 &&
-                    fabs(samp.seg.t - 1.0) <= 1e-9));
-        }
-        else {
-            expect((samp.seg.ix == seg_ix && fabs(samp.seg.t - 1.0) <= 1e-9) ||
-                   (samp.seg.ix == seg_ix + 1 && fabs(samp.seg.t) <= 1e-9));
-        }
-    }
+    mcurve_check_roundtrip_t(f, &samp, seg_ix, seg_t);
 
     struct map_curve_sample hit = {0};
     double d2 = -1.0;

@@ -504,6 +504,29 @@ static void t_editor_curve_direct_handles(void)
 // headless GL entity rendering, caps, portals & alpha_mask Highlight Tint
 // -----------------------------------------------------------------------------
 
+static void curve_render_check_portal_zorder(
+        struct test_loc loc, struct pos placed_s, struct pos hover_s,
+        bool toggle_cut, bool check_hover_red, bool expect_red_high)
+{
+    test_scope_push(loc, "toggle=%d check_red=%d", toggle_cut, check_hover_red);
+    if (toggle_cut) editor_test_press_key('c', ev_mods_nil);
+    ev_inject_mouse(hover_s, true);
+    engine_step();
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    locus_cleanup(image_free) struct image img = engine_capture();
+
+    struct rgba placed_px = *image_at(&img, (uint32_t) placed_s.x, (uint32_t) (placed_s.y - 10));
+    expect_lt(placed_px.r, 20);
+    expect_lt(placed_px.g, 20);
+    expect_lt(placed_px.b, 20);
+    if (check_hover_red) {
+        struct rgba hov_px = *image_at(&img, (uint32_t) hover_s.x, (uint32_t) (hover_s.y - 16));
+        if (expect_red_high) expect_gt(hov_px.r, 95);
+        else expect_lt(hov_px.r, 60);
+    }
+    test_scope_pop();
+}
+
 static void t_editor_render_entities_and_highlight(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
@@ -1036,31 +1059,11 @@ static void t_editor_render_entities_and_highlight(void)
 
         struct pos placed_s = editor_world_to_screen(make_pt(13.5, 18.0));
         struct pos hover_s = editor_world_to_screen(make_pt(16.5, 18.0));
-        ev_inject_mouse(hover_s, true);
-        engine_step();
-        expect_eq(glad_glGetError(), editor_gl_no_error);
-        locus_cleanup(image_free) struct image img_wall_cut = engine_capture();
-
         // Opaque black placed portal at dy=-10px must stay above the bright red wall (r>180).
-        struct rgba p_cut_px = *image_at(&img_wall_cut, (uint32_t) placed_s.x, (uint32_t) (placed_s.y - 10));
-        expect_lt(p_cut_px.r, 20);
-        expect_lt(p_cut_px.g, 20);
-        expect_lt(p_cut_px.b, 20);
-
-        // Toggle Cut Wall OFF ('c') and hover again: uncut wall must still stay beneath placed portal.
-        editor_test_press_key('c', ev_mods_nil);
-        ev_inject_mouse(hover_s, true);
-        engine_step();
-        expect_eq(glad_glGetError(), editor_gl_no_error);
-        locus_cleanup(image_free) struct image img_wall_nocut = engine_capture();
-
-        struct rgba p_nocut_px = *image_at(&img_wall_nocut, (uint32_t) placed_s.x, (uint32_t) (placed_s.y - 10));
-        struct rgba hov_nocut_px = *image_at(&img_wall_nocut, (uint32_t) hover_s.x, (uint32_t) (hover_s.y - 16));
-        expect_lt(p_nocut_px.r, 20);
-        expect_lt(p_nocut_px.g, 20);
-        expect_lt(p_nocut_px.b, 20);
-        // Translucent untextured preview portal over uncut bright red wall blends to r~111 (vs <60 when cut).
-        expect_gt(hov_nocut_px.r, 95);
+        curve_render_check_portal_zorder(test_loc_here(), placed_s, hover_s, false, false, false);
+        // Toggle Cut Wall OFF ('c') and hover again: uncut wall stays beneath placed portal,
+        // translucent preview over uncut red wall blends to r~111 (vs <60 when cut).
+        curve_render_check_portal_zorder(test_loc_here(), placed_s, hover_s, true, true, true);
 
         // Same check on an Area Wall op host (both cut_wall=false and cut_wall=true).
         struct map_area aw_area = map_area_default();
@@ -1097,28 +1100,9 @@ static void t_editor_render_entities_and_highlight(void)
         struct pos aw_ptl_s = editor_world_to_screen(make_pt(13.5, 22.0));
         struct pos aw_hov_s = editor_world_to_screen(make_pt(16.5, 22.0));
 
-        // Area wall preview with Cut Wall OFF.
-        ev_inject_mouse(aw_hov_s, true);
-        engine_step();
-        expect_eq(glad_glGetError(), editor_gl_no_error);
-        locus_cleanup(image_free) struct image img_aw_nocut = engine_capture();
-        struct rgba aw_p_nc = *image_at(&img_aw_nocut, (uint32_t) aw_ptl_s.x, (uint32_t) (aw_ptl_s.y - 10));
-        expect_lt(aw_p_nc.r, 20);
-        expect_lt(aw_p_nc.g, 20);
-        expect_lt(aw_p_nc.b, 20);
-
-        // Toggle Cut Wall back ON ('c') and preview on Area Wall op: gap cuts, placed portal stays on top.
-        editor_test_press_key('c', ev_mods_nil);
-        ev_inject_mouse(aw_hov_s, true);
-        engine_step();
-        expect_eq(glad_glGetError(), editor_gl_no_error);
-        locus_cleanup(image_free) struct image img_aw_cut = engine_capture();
-        struct rgba aw_p_c = *image_at(&img_aw_cut, (uint32_t) aw_ptl_s.x, (uint32_t) (aw_ptl_s.y - 10));
-        struct rgba aw_gap_c = *image_at(&img_aw_cut, (uint32_t) aw_hov_s.x, (uint32_t) (aw_hov_s.y - 16));
-        expect_lt(aw_p_c.r, 20);
-        expect_lt(aw_p_c.g, 20);
-        expect_lt(aw_p_c.b, 20);
-        expect_lt(aw_gap_c.r, 60);
+        // Area wall preview with Cut Wall OFF, then toggle back ON ('c'): gap cuts, placed stays on top.
+        curve_render_check_portal_zorder(test_loc_here(), aw_ptl_s, aw_hov_s, false, false, false);
+        curve_render_check_portal_zorder(test_loc_here(), aw_ptl_s, aw_hov_s, true, true, false);
 
         chrome_workspace_set_tool(session_tool_select, false);
         engine_step();
