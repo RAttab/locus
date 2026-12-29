@@ -38,6 +38,7 @@
 #include "utils/image_probe.c"
 #include "utils/image_scale.c"
 #include "utils/htable.c"
+#include "utils/config_reader.c"
 #include "utils/config.c"
 #include "utils/config_splice.c"
 #include "utils/token.c"

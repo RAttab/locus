@@ -19,5 +19,7 @@
 #include "io/locus/read.c"
 #include "io/locus/read_map.c"
 #include "io/dd/util.c"
+#include "io/dd/import_entities.c"
 #include "io/dd/import.c"
+#include "io/dd/export_entities.c"
 #include "io/dd/export.c"

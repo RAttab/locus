@@ -28,6 +28,7 @@
 #include "map/history.c"
 #include "map/map.c"
 #include "map/map_entities.c"
+#include "map/map_entities_ops.c"
 #include "map/map_objects.c"
 #include "map/map_lights.c"
 #include "map/map_groups.c"

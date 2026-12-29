@@ -38,6 +38,8 @@
 #include "panels/prefs/prefs.c"
 #include "panels/export/ui.c"
 #include "panels/export/preview.c"
+#include "panels/export/plan.c"
+#include "panels/export/jobs.c"
 #include "panels/export/export.c"
 #include "panels/showcase/ui.c"
 #include "panels/showcase/showcase.c"
