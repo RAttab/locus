@@ -34,3 +34,4 @@ When revisiting a settled decision, write a new ADR and mark the old record
 | [ADR-0020](0020-level-lighting-cookies-presets-and-gizmo.md) | 2026-12-23 | Level Lighting, Shadowed Cookies, Ambiance Presets & Elevation Gizmo | Accepted | [Gizmo](mocks/0012-lighting-gizmo.html) |
 | [ADR-0021](0021-io-module-persistence-and-export.md) | 2026-12-25 | Pure Headless `io` Module, `.locus` & Dungeondraft I/O, Export Presets & Session Restore | Accepted | — |
 | [ADR-0022](0022-terrain-brush-and-area-brush.md) | 2026-12-28 | Sparse `R8` Terrain Brush Masks, GPU Chunk Atlas & Multi-Ring Area Circle Brush | Accepted | [Brush](mocks/0010-terrain-brush.html) |
+| [ADR-0023](0023-bench-and-perf-hud.md) | 2026-12-29 | Two-Tier Telemetry, VRAM Accounting, `F3` Performance HUD & `bench/` Suite | Accepted | [Perf HUD](mocks/0023-perf-hud.html) |

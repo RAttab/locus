@@ -5,9 +5,9 @@ description: Four-track pre-gate and on-demand code review checklists for Locusâ
 
 # Code Review Checklists (Parallel `pro` Pre-Gate Audits)
 
-Pre-gate review runs as **parallel `pro` tracks** over `master..<stage>` so
-correctness/bug hunting, whole-codebase reuse/cohesion, and structural
-simplification do not compete for attention. All tracks inspect
+Pre-gate review runs as **parallel `Gemini Carbon (High)` tracks** over
+`master..<stage>` so correctness/bug hunting, whole-codebase reuse/cohesion, and
+structural simplification do not compete for attention. All tracks inspect
 `git log --stat master..<stage>` and `git diff master..<stage>` (skip line-by-line
 review of generated `src/engine/glad/gl.{h,c}` except verifying the requested OpenGL
 version header).

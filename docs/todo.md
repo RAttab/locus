@@ -84,100 +84,110 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Perf — Codebase Performance & Benchmarking Pass
+## Bench — Benchmarking Suite, `perf` Flamegraphs & Live Performance HUD
 
-- **`[design]` Hot-loop inventory & CPU/GPU benchmarking suite spec (`bench`,
-  `engine`, `geom`, `map`, `io`, `assets`, `ui`, `editor`, `res/shaders`)**:
-  - Audit `src/{utils,geom,map,io,assets,ui,editor,engine}/` and `res/shaders/`
-    to catalog hot CPU loops (geometry/BVH/booleans/triangulation, map rebuilds
-    & serialization, asset search/decode/upload, UI layout/hit-testing, canvas
-    submission) and hot GPU passes (height stamping, mips, AO, light accum,
-    bilateral denoise, composite, blur-below, and UI/canvas quads).
-  - Design a lightweight reusable benchmarking tool-suite (`bench/` +
-    `make bench`) aimed at surfacing problem spots and tracking performance
-    trends over time across both CPU workloads and headless EGL GPU/shader
-    passes (`GL_TIME_ELAPSED` timer queries on dense synthetic maps):
-    - **Confounding-variable controls**: core pinning, CPU governor / turbo /
-      thermal & GPU steady-state warm-up checks, interleaved/randomized A/B
-      run ordering, cache-hot vs. cache-cold isolation, deterministic seeds,
-      explicit GPU sync fences, and captured machine/build metadata.
-    - **Statistical rigor & trend history**: full distribution reporting
-      (median, MAD/IQR, p5/p50/p95/p99, trimmed mean, bootstrap CIs,
-      non-parametric A/B significance tests, outlier/noise flags, allocations,
-      and draw-call/batch counts) plus commit-keyed history storage for
-      longitudinal regression and trend tracking.
-    - **Hardware counters & flamegraphs (`perf`)**: integrate Linux `perf stat`
-      hardware/system metrics (cycles, IPC, L1/LLC cache misses, branch
-      mispredictions, page faults, context switches) and `perf record -g`
-      flamegraph generation for both benchmark runs and live/scripted editor
-      sessions on large maps to visually pinpoint call-stack hotspots.
-  - Spec an unattended continuous/overnight optimization loop (analogous to
-    `afl-fuzz`, e.g., a workspace skill + driver script) that benchmarks,
-    identifies top hotspots, verifies candidate wins against statistical
-    significance + `make check` / `make visual` / lighting oracle, and logs
-    trend deltas.
-  - Spec a toggleable in-app live performance & VRAM HUD (`engine`, `assets`,
-    `editor`, `chrome`) covering:
-    - **VRAM usage gauge & breakdown**: tracked byte totals across asset GPU
-      LRU ([`src/assets/cache.c`](../src/assets/cache.c)), paged `GL_R8` brush
-      chunk atlas ([`src/editor/render_brush.c`](../src/editor/render_brush.c)),
-      lighting & offscreen render targets
-      ([`src/engine/light_gl.c`](../src/engine/light_gl.c),
-      [`src/engine/render_target.c`](../src/engine/render_target.c)),
-      font/icon atlases ([`src/engine/fonts.c`](../src/engine/fonts.c),
-      [`src/engine/icons.c`](../src/engine/icons.c)), and SSBOs/VBOs
-      ([`src/engine/render.c`](../src/engine/render.c)), alongside optional
-      driver VRAM queries (`GL_NVX_gpu_memory_info` / `GL_ATI_meminfo`) where
-      available.
-    - **Frame timing histogram & per-stage breakdown**: rolling frame-time
-      histogram / stacked timeline combining CPU wall-clock scopes and
-      double-buffered/ring-buffered `GL_TIME_ELAPSED` GPU timer queries (no
-      mid-frame stalls) broken down by stage (events/UI layout, mesh/geometry
-      cache rebuild, brush atlas uploads, canvas draw submission, height/AO/
-      light-accum/denoise/composite passes, blur-below, and UI/swap).
-- **`[neon]` Implement CPU & GPU/shader benchmarking suite, trend store & baseline
-  (`bench`, `Makefile`, `.agents/skills`)**:
-  - Build the approved benchmarking library, confounding-variable harness,
-    statistical reporter / A/B comparator, `perf` hardware-counter & flamegraph
-    capture helpers, commit-keyed trend log, `Makefile` targets, and overnight
-    perf-loop driver/skill.
-  - Author initial micro/macro benchmark suites covering the cataloged CPU hot
-    loops and headless EGL shader/render passes (dense maps with hundreds of
-    objects/walls/portals/lights, roofed areas, soft penumbras, and large asset
-    drawers) and record the initial reproducible CPU + GPU baseline.
-- **`[neon]` Live VRAM gauge & per-stage frame-timing histogram HUD (`engine`,
-  `assets`, `editor`, `chrome`)**:
-  - Instrument GPU memory accounting in
-    [`src/engine/textures.c`](../src/engine/textures.c),
-    [`src/engine/render_target.c`](../src/engine/render_target.c),
-    [`src/engine/light_gl.c`](../src/engine/light_gl.c),
-    [`src/engine/render.c`](../src/engine/render.c),
-    [`src/assets/cache.c`](../src/assets/cache.c), and
-    [`src/editor/render_brush.c`](../src/editor/render_brush.c), plus
-    asynchronous ring-buffered GPU timer queries and CPU stage timers in
-    [`src/engine/engine.c`](../src/engine/engine.c) /
-    [`src/editor/render.c`](../src/editor/render.c).
-  - Render the toggleable VRAM gauge (with category breakdown) and rolling
-    frame-timing histogram (with stacked per-stage CPU/GPU breakdown) in the
-    chrome overlay without perturbing idle frame cost when disabled; add unit
-    tests covering accounting invariants (alloc/free symmetry) and timer ring
-    wrap-around.
-- **`[design]` Architectural optimization plan (`engine`, `geom`, `map`, `io`,
-  `assets`, `ui`, `editor`, `res/shaders`)**:
-  - Review the measured CPU and GPU/shader baselines to rank structural
-    bottlenecks, prioritizing **architectural improvements over
-    micro-optimizations** (e.g., algorithmic/spatial-index complexity,
-    caching & dirty-region invalidation, render-pass / shader pipeline
-    restructuring, draw-call batching, and async decode/upload architecture)
-    where the largest durable gains live.
-- **`[neon]` Implement ranked architectural CPU, GPU/shader & memory improvements
-  (`engine`, `geom`, `map`, `io`, `assets`, `ui`, `editor`, `res/shaders`)**:
-  - Apply the approved architectural improvements (and iterate via the
-    continuous overnight perf loop) without sacrificing correctness, visual
-    fidelity, or code clarity.
-  - Verify statistically significant before/after benchmark deltas, trend-log
-    updates, `make check`, `make visual`, and lighting oracle differential
-    fuzzing.
+- **`[neon]` Two-tier CPU/GPU telemetry, VRAM accounting & headless GPU selection
+  (`engine`, `assets`, `editor`, `panels`)**:
+  - Implement `src/engine/perf.{h,c}` (Tier-1 always-on coarse CPU/GPU frame
+    timers + `seq`-matched 120-frame ring, 2-bit source-masked Tier-2 active-
+    stage stack with telescoping 4×256 `GL_TIMESTAMP` markers, draw/light/cache
+    counters, uniform `.vram_cat` exact mipmap/MSAA/buffer accounting across
+    `textures.c`, `render_target.c`, `light_gl.c`, `render.c`, `fonts.c`,
+    `icons.c`, `atlas.c`, `assets/cache.c`, `editor/render_light.c`, and
+    `panels/light/light.c`, plus extension-guarded `GL_NVX_gpu_memory_info`
+    `0x9047`/`0x9049` & `GL_ATI_meminfo` queries).
+  - Add `EGL_EXT_device_type` multi-GPU headless EGL selection (respecting
+    `LIBGL_ALWAYS_SOFTWARE`) + `engine_gl_info()` in `src/engine/headless.c`
+    and initialize `perf_init()` before `engine.headless.target` allocation.
+  - Add isolated unit tests in `test/engine/perf_test.c` covering VRAM
+    alloc/free symmetry, nested active-stage non-double-counting, query ring
+    wrap-around, disabled Tier-2 zero-op invariant, and non-GL mock safety.
+- **`[neon]` Live `F3` floating Perf/VRAM HUD & `F12` dump telemetry
+  (`res/icons`, `chrome`, `engine`)**:
+  - Add `pause`, `play`, and `gauge` Tabler icons to
+    [`res/icons/manifest.toml`](../res/icons/manifest.toml) (`make icons`),
+    implement `src/chrome/perf_hud.{h,c}` registered as `chrome_view_perf_hud`
+    (`.slots = chrome_slot_nil, .no_auto_show = true`), wire `view.perf_hud`
+    (`F3`) in [`src/chrome/cmds.toml`](../src/chrome/cmds.toml) / `rail.c`
+    (row 8, preserving `workspace_test.c` & `file_ops_test.c` row indices) /
+    `chrome.c`, add read-only `chrome_opts.mount_user_assets`, and append
+    `perf:` telemetry to [`src/chrome/debug_dump.c`](../src/chrome/debug_dump.c).
+  - Add `test/chrome/perf_hud_test.c` and `test/chrome/captures/perf_hud.cfg`
+    verified via `make visual` at `1x` & `2x`.
+- **`[neon]` Top-level `bench/` CPU & GPU suite, `perf` flamegraphs & initial baseline
+  (`bench`, `scripts`, `Makefile`)**:
+  - Implement top-level `bench/` (`bench.{h,c}`, `scenes.{h,c}`, `cpu_geom.c`,
+    `cpu_map_io.c`, `cpu_assets_ui.c`, `gpu_editor.c`), `scripts/bench.py`
+    (quick/full/map/compare/trend, `.bench/` git-ignored trend log),
+    `scripts/bench-perf.py` (FIFO-gated `perf stat` HW counters, `perf record`
+    + `inferno` SVG/differential flamegraphs, and `perf annotate`), and
+    `Makefile` targets (`bench`, `bench-quick`, `bench-compare`, `bench-map`,
+    `bench-stat`, `bench-flame`, `bench-flame-live`, `bench-annotate`,
+    `bench-trend`, `bench-build`, plus `$(PREFIX)/bench` in `all` and
+    `bench/*.c` in `ANALYZE_SRCS`).
+  - Record reproducible initial CPU + GPU baselines across all synthetic suites
+    and `Cows.locus` to validate the tooling and anchor Stage 2 (`Perf`).
+
+---
+
+## Perf — Architectural CPU, GPU/Shader & Adaptive Quality Optimizations
+
+- **`[design]` Architectural optimization & auto-adaptive quality plan (`engine`,
+  `geom`, `map`, `io`, `assets`, `ui`, `editor`, `panels`, `res/shaders`)**:
+  - **Hard invariants & targets**:
+    - *No-Surprises WYSIWYG visual fidelity*: editor-only optimizations may
+      reduce resolution or sampling fidelity (while print/export always renders
+      at full oracle quality), **never** omit or drop visible lighting features
+      (shadows, AO, roof blocking, lights). Keep `editor_render_export_parity`
+      and `make oracle-deep-fuzz` green.
+    - *Workload-aware smoothness*: occasional spikes on heavy structural map
+      edits are acceptable; interactive operations (pan, zoom, drag, hover,
+      brush) should feel fluid (soft targets: `60+ FPS` / `<16 ms` on large
+      `60×60` 50-light maps, `120+ FPS` / `<8 ms` on medium Cows-class maps).
+  - Rank structural bottlenecks directly from Stage 1 (`Bench`) baselines and
+    flamegraphs, prioritizing **lossless architectural & caching wins first**:
+    - Fix `editor_light_on_session_change()` setting `rt->dirty.env = true` on
+      `session_topic_lights` (which triggers `render_light_set_env()` ->
+      `light_dirty_static()` and currently defeats `dyn_light_id` drag
+      isolation on every light-drag frame).
+    - Decouple continuous pan and zoom from full lighting invalidation and
+      per-zoom-step GL texture destruction/reallocation in
+      [`src/editor/render_light.c`](../src/editor/render_light.c) and
+      [`src/engine/light.c`](../src/engine/light.c) (world-space / overscan
+      cached lightmap & height scrolling, resize hysteresis).
+    - Eliminate wasted work on static hover (`ev_mouse_move_fn()` unconditional
+      `engine_redraw()`, per-frame `editor_light_check_heights_tex()` and
+      `editor_light_sync_sources()` asset scans, redundant full-canvas albedo
+      re-rendering when scene/camera are clean).
+    - Add BVH spatial culling to `editor_render_entities()`
+      ([`src/editor/render_entities.c`](../src/editor/render_entities.c)) and
+      `light_cull_pack_src()`
+      ([`src/engine/light_cull.c`](../src/engine/light_cull.c)), and narrow
+      `editor_mesh_cache_invalidate()` so single-entity moves do not wipe every
+      cached mesh on the level.
+    - Optimize hottest shader loops in
+      [`res/shaders/light_accum.frag`](../res/shaders/light_accum.frag) (5–15×
+      `eval_obj_visibility_rays` height marches, `32×128` roof transit loops,
+      redundant second `eval_walls_soft` / `eval_sun_roof_walls_joint` passes)
+      and [`res/shaders/light_ao.frag`](../res/shaders/light_ao.frag)
+      (un-culled linear wall loop), plus reduce per-pass buffer orphaning in
+      `render_orphan_reserve()` and per-stamp GL state save/restore in
+      `light_gl_stamp_height()`.
+  - Spec **auto-adaptive live editing quality** built atop Stage 1's always-on
+    Tier-1 frame timer:
+    - Zero-reallocation dynamic sub-viewport lightmap scaling (`1.0x` → `0.75x`
+      → `0.5x`) triggered with hysteresis on consecutive slow interactive
+      frames, smoothly settling back to full `1.0x` once interaction stops.
+    - Expose `Auto` / `1.0x` / `0.5x` in `Preferences → General` while always
+      keeping offscreen print/image export at full `1.0x` oracle quality.
+- **`[neon]` Implement ranked architectural CPU, GPU/shader & adaptive quality wins
+  (`engine`, `geom`, `map`, `io`, `assets`, `ui`, `editor`, `panels`, `res/shaders`)**:
+  - Implement approved lossless architectural, caching, culling, and shader
+    optimizations in atomic checkpoints, followed by auto-adaptive live quality.
+  - Verify statistically significant before/after deltas via
+    `make bench-compare` (including `Cows.locus`), record updated `.bench/`
+    trend entries, and pass `make check`, `make visual`, and
+    `make oracle-deep-fuzz`.
 
 ---
 

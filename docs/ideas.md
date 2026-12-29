@@ -378,3 +378,27 @@ RDP simplification and preview throttling:
     cached `swept` polygon (or trigger a full clean `poly_sweep_disk()` rebuild on
     mouse release) so live preview and committed cave geometry stay bit-exact.
 
+---
+
+## Unattended Overnight Performance Optimization Loop (`bench` / `.agents/skills`)
+
+If manual/agent-guided optimization passes in Stage 2 (`Perf`) leave a long tail
+of incremental shader, cache, or geometry tuning where unattended multi-round
+experimentation would pay off:
+
+- **Mechanism**: Add a workspace skill (`.agents/skills/perf-loop/SKILL.md`) and
+  driver script (`scripts/perf-loop.py`) analogous to
+  [`afl-fuzz`](../.agents/skills/afl-fuzz/SKILL.md) that runs `make bench` +
+  `perf` flamegraphs, proposes scoped optimizations on top hotspots, validates
+  statistically significant wins via interleaved `make bench-compare` plus
+  `make check`, `make visual`, and `make oracle-deep-fuzz`, and logs accepted
+  deltas into `.bench/history.jsonl`.
+- **Caveats to account for**:
+  - **Metric gaming & fidelity drift**: Automated loops can overfit synthetic
+    benchmarks or silently trade visual quality for speed unless strictly gated
+    by `make visual`, `make oracle-deep-fuzz`, and real-map (`--map`) checks.
+  - **Noise & false positives**: On turbo/powersave desktops, minor (<3%) wins
+    can be thermal noise; enforce interleaved A/B Mann-Whitney significance plus
+    a minimum effect-size threshold before accepting candidate patches.
+
+
