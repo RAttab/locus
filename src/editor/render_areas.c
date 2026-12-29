@@ -59,7 +59,9 @@ const struct map_area_geom *editor_cache_area_geom(
     bool fresh = false;
     struct editor_area_geom_entry *e = editor_area_cache_slot(
             &ed->cache, area->id, tol, &fresh);
+    engine_perf_count_mesh_cache(fresh);
     if (!fresh) {
+        engine_perf_scope(engine_perf_stage_mesh_cache, false);
         e->valid = map_area_eval_geom(area, tol, &e->geom);
         e->gen = ed->cache.gen;
         e->tol = tol;
@@ -114,7 +116,9 @@ static void editor_render_area_floor(const struct editor_area_op_rc *a)
     bool fresh = false;
     struct editor_mesh_entry *e = editor_mesh_cache_slot(
             &rc->ed->cache, op->id, rc->tol, pgen, &fresh);
+    engine_perf_count_mesh_cache(fresh);
     if (!fresh) {
+        engine_perf_scope(engine_perf_stage_mesh_cache, false);
         e->valid = map_area_build_floor(
                 a->area, geom, eff, rc->tol, &e->mesh, &e->border_mesh);
         e->gen = rc->ed->cache.gen;
@@ -227,7 +231,9 @@ static void editor_render_area_wall(const struct editor_area_op_rc *a)
     bool fresh = false;
     struct editor_mesh_entry *e = editor_mesh_cache_slot(
             &rc->ed->cache, op->id, rc->tol, pgen, &fresh);
+    engine_perf_count_mesh_cache(fresh);
     if (!fresh) {
+        engine_perf_scope(engine_perf_stage_mesh_cache, false);
         locus_cleanup(editor_pick_portals_free) struct editor_pick_portals pp = {0};
         const struct map_portal *const *cut_ptls = !rc->use_proj_px
             ? editor_resolve_anchored_pick_portals(&anchored, &pp)
@@ -283,7 +289,9 @@ static void editor_render_area_path(const struct editor_area_op_rc *a)
     bool fresh = false;
     struct editor_mesh_entry *e = editor_mesh_cache_slot(
             &rc->ed->cache, op->id, rc->tol, pgen, &fresh);
+    engine_perf_count_mesh_cache(fresh);
     if (!fresh) {
+        engine_perf_scope(engine_perf_stage_mesh_cache, false);
         e->valid = map_area_build_path(a->area, geom, eff, rc->tol, &e->mesh);
         e->gen = rc->ed->cache.gen;
         e->pick_gen = pgen;
@@ -447,7 +455,9 @@ static void editor_render_area_scatter(const struct editor_area_op_rc *a)
     bool fresh = false;
     struct editor_mesh_entry *e = editor_mesh_cache_slot(
             &rc->ed->cache, op->id, rc->tol, pgen, &fresh);
+    engine_perf_count_mesh_cache(fresh);
     if (!fresh) {
+        engine_perf_scope(engine_perf_stage_mesh_cache, false);
         e->valid = map_area_build_scatter(a->area, a->geom, eff, &e->scatter);
         e->gen = rc->ed->cache.gen;
         e->pick_gen = pgen;

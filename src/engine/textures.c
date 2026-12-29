@@ -64,6 +64,20 @@ static inline struct rgba textures_premul_px(struct rgba c, bool linear_color)
             c.a);
 }
 
+static uint64_t textures_mip_bytes(
+        uint32_t w, uint32_t h, GLsizei levels, uint32_t bpp)
+{
+    uint64_t total = 0;
+    uint32_t lw = w;
+    uint32_t lh = h;
+    for (GLsizei l = 0; l < levels; ++l) {
+        total += (uint64_t) lw * (uint64_t) lh * (uint64_t) bpp;
+        lw = locus_max(lw >> 1, 1U);
+        lh = locus_max(lh >> 1, 1U);
+    }
+    return total;
+}
+
 uint32_t render_tex_alloc(const struct image *img, struct render_tex_alloc_opts opts)
 {
     assert(img && !image_is_nil(*img));
@@ -96,10 +110,12 @@ uint32_t render_tex_alloc(const struct image *img, struct render_tex_alloc_opts 
     glTextureParameteri(tex, GL_TEXTURE_MIN_FILTER, textures_gl_min_filter(opts.filter, levels > 1));
     glTextureParameteri(tex, GL_TEXTURE_MAG_FILTER, textures_gl_mag_filter(opts.filter));
 
+    perf_vram_tex_add(tex, opts.vram_cat, textures_mip_bytes(img->w, img->h, levels, 4U));
     return (uint32_t) tex;
 }
 
-uint32_t render_tex_r8_alloc(uint32_t w, uint32_t h)
+static uint32_t textures_r8_alloc_cat(
+        uint32_t w, uint32_t h, enum engine_vram_cat cat)
 {
     assert(w > 0 && h > 0 && w <= INT32_MAX && h <= INT32_MAX);
     if (!engine_has_gl()) return 1U;
@@ -116,7 +132,13 @@ uint32_t render_tex_r8_alloc(uint32_t w, uint32_t h)
     glTextureParameteri(tex, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTextureParameteri(tex, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 
+    perf_vram_tex_add(tex, cat, (uint64_t) w * (uint64_t) h);
     return (uint32_t) tex;
+}
+
+uint32_t render_tex_r8_alloc(uint32_t w, uint32_t h)
+{
+    return textures_r8_alloc_cat(w, h, engine_vram_other);
 }
 
 void render_tex_r8_update(
@@ -136,6 +158,7 @@ void render_tex_free(uint32_t tex)
 {
     if (!tex || !engine_has_gl()) return;
 
+    perf_vram_tex_del((GLuint) tex);
     GLuint id = (GLuint) tex;
     glDeleteTextures(1, &id);
 }

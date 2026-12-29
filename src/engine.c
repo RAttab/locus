@@ -37,6 +37,7 @@ static void headless_close(void);
 #include "engine/glad/gl.c"
 #include "engine/threads.c"
 #include "engine/events.c"
+#include "engine/perf.c"
 #include "engine/shaders.c"
 #include "engine/textures.c"
 #include "engine/atlas.c"

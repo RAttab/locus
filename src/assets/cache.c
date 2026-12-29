@@ -570,23 +570,30 @@ static struct cache_lru *cache_lru_for(
 static struct render_tex_alloc_opts cache_upload_opts(
         enum assets_cache_tier tier, enum asset_kind kind)
 {
-    if (tier == cache_tier_preview) return (struct render_tex_alloc_opts) {0};
+    if (tier == cache_tier_preview) {
+        return (struct render_tex_alloc_opts) {
+            .vram_cat = engine_vram_assets_lru,
+        };
+    }
     switch (kind) {
     case asset_kind_floor:
         return (struct render_tex_alloc_opts) {
             .wrap_x = render_wrap_repeat,
             .wrap_y = render_wrap_repeat,
+            .vram_cat = engine_vram_assets_lru,
         };
     case asset_kind_path:
     case asset_kind_wall:
         return (struct render_tex_alloc_opts) {
             .wrap_x = render_wrap_repeat,
             .wrap_y = render_wrap_clamp,
+            .vram_cat = engine_vram_assets_lru,
         };
     default:
         return (struct render_tex_alloc_opts) {
             .wrap_x = render_wrap_clamp,
             .wrap_y = render_wrap_clamp,
+            .vram_cat = engine_vram_assets_lru,
         };
     }
 }

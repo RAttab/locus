@@ -19,6 +19,7 @@ struct render_atlas
 {
     struct { uint32_t page, slot, pad, cols, per_page; } geom;
     enum render_atlas_fmt fmt;
+    enum engine_vram_cat vram_cat;
     size_t live_pages;
     size_t used_slots;
     arr(struct render_atlas_page) pages;
@@ -28,7 +29,9 @@ static uint32_t render_atlas_alloc_tex(const struct render_atlas *a)
 {
     switch (a->fmt)
     {
-    case render_atlas_fmt_r8: { return render_tex_r8_alloc(a->geom.page, a->geom.page); }
+    case render_atlas_fmt_r8: {
+        return textures_r8_alloc_cat(a->geom.page, a->geom.page, a->vram_cat);
+    }
     default: { assert(false); return 0; }
     }
 }
@@ -88,6 +91,7 @@ struct render_atlas *render_atlas_alloc(struct render_atlas_opts opts)
     a->geom.cols = cols;
     a->geom.per_page = (uint32_t) per_page;
     a->fmt = opts.fmt;
+    a->vram_cat = opts.vram_cat;
     return a;
 }
 

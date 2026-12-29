@@ -349,7 +349,10 @@ static struct editor_mesh_entry *editor_ensure_entity_entry(
     uint64_t pgen = allow_pick ? session_pick_gen() : 0;
     bool fresh = false;
     struct editor_mesh_entry *e = editor_mesh_cache_slot(&ed->cache, id, tol, pgen, &fresh);
+    engine_perf_count_mesh_cache(fresh);
     if (fresh) return e->valid ? e : nullptr;
+
+    engine_perf_scope(engine_perf_stage_mesh_cache, false);
 
     if (kind == map_kind_path) {
         const struct map_path *path = map_path_get_c(m, id);

@@ -266,9 +266,11 @@ static void panels_light_ensure_targets(
     if (!lx->sc.albedo) {
         lx->sc.albedo = render_target_alloc((struct render_target_opts) {
             .viewport = want_px, .area = alb_area, .fmt = render_target_fmt_srgb8,
+            .vram_cat = engine_vram_lighting_rts,
         });
         lx->sc.roof_mask = render_target_alloc((struct render_target_opts) {
             .viewport = want_px, .area = world, .fmt = render_target_fmt_r8,
+            .vram_cat = engine_vram_lighting_rts,
         });
         lx->sc.rl = render_light_alloc(panels_light_quality_opts(lx, want_px, world_proj));
         lx->canvas.px = want_px;

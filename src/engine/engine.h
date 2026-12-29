@@ -77,12 +77,22 @@ void engine_quit(void);
 // headless
 // -----------------------------------------------------------------------------
 
+enum engine_gpu_pref : uint8_t
+{
+    engine_gpu_auto = 0,
+    engine_gpu_discrete,
+    engine_gpu_integrated,
+    engine_gpu_software,
+};
+
 struct engine_headless_opts
 {
     struct dim size;           // {0} -> 1280x800 logical DIPs
     struct engine_scale scale; // {0} -> {1.0f, 1.0f}
     uint8_t samples;           // 0 -> default (4), or explicit MSAA sample count
     bool no_msaa;              // true -> force 0 MSAA samples
+    enum engine_gpu_pref gpu;
+    struct str drm_node;
 };
 
 [[nodiscard]] bool engine_init_headless(struct engine_headless_opts opts);

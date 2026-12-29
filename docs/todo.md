@@ -86,22 +86,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Bench — Benchmarking Suite, `perf` Flamegraphs & Live Performance HUD
 
-- **`[neon]` Two-tier CPU/GPU telemetry, VRAM accounting & headless GPU selection
-  (`engine`, `assets`, `editor`, `panels`)**:
-  - Implement `src/engine/perf.{h,c}` (Tier-1 always-on coarse CPU/GPU frame
-    timers + `seq`-matched 120-frame ring, 2-bit source-masked Tier-2 active-
-    stage stack with telescoping 4×256 `GL_TIMESTAMP` markers, draw/light/cache
-    counters, uniform `.vram_cat` exact mipmap/MSAA/buffer accounting across
-    `textures.c`, `render_target.c`, `light_gl.c`, `render.c`, `fonts.c`,
-    `icons.c`, `atlas.c`, `assets/cache.c`, `editor/render_light.c`, and
-    `panels/light/light.c`, plus extension-guarded `GL_NVX_gpu_memory_info`
-    `0x9047`/`0x9049` & `GL_ATI_meminfo` queries).
-  - Add `EGL_EXT_device_type` multi-GPU headless EGL selection (respecting
-    `LIBGL_ALWAYS_SOFTWARE`) + `engine_gl_info()` in `src/engine/headless.c`
-    and initialize `perf_init()` before `engine.headless.target` allocation.
-  - Add isolated unit tests in `test/engine/perf_test.c` covering VRAM
-    alloc/free symmetry, nested active-stage non-double-counting, query ring
-    wrap-around, disabled Tier-2 zero-op invariant, and non-GL mock safety.
 - **`[neon]` Live `F3` floating Perf/VRAM HUD & `F12` dump telemetry
   (`res/icons`, `chrome`, `engine`)**:
   - Add `pause`, `play`, and `gauge` Tabler icons to

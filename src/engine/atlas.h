@@ -26,6 +26,7 @@ struct render_atlas_opts
     uint32_t slot_px; // Square slot pitch in pixels (> 2 * pad_px)
     uint32_t pad_px;  // Per-side border excluded from inner content rect
     enum render_atlas_fmt fmt;
+    enum engine_vram_cat vram_cat;
 };
 
 struct render_atlas_view

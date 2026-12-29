@@ -102,44 +102,236 @@ static bool egl_try_display(EGLDisplay dpy)
     return false;
 }
 
-// Acquire a windowless EGL display + OpenGL 4.5 Core context without touching
-// X11 or Wayland:
-// 1. Try Mesa's surfaceless platform first (works on Mesa GPU drivers and
-//    llvmpipe with zero display server or DRM master access).
-// 2. Fall back to enumerating EGL devices (EGL_EXT_device_enumeration /
-//    EGL_EXT_platform_device), which is required on proprietary drivers (e.g.
-//    NVIDIA) or multi-GPU hosts where the surfaceless platform is absent.
-static bool egl_init_context(void)
+enum egl_dev_kind : uint8_t
 {
-    if (egl_try_display(egl_platform_display(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY)))
-        return true;
+    egl_dev_unknown = 0,
+    egl_dev_discrete,
+    egl_dev_integrated,
+    egl_dev_software,
+};
 
-    PFNEGLQUERYDEVICESEXTPROC query_devices =
-        (PFNEGLQUERYDEVICESEXTPROC) eglGetProcAddress("eglQueryDevicesEXT");
-    if (!query_devices) return false;
+static enum egl_dev_kind egl_sysfs_kind(const char *node_cstr)
+{
+    if (!node_cstr || !node_cstr[0]) return egl_dev_unknown;
+    struct str base = path_base(make_str_cstr(node_cstr));
+    if (str_empty(base)) return egl_dev_unknown;
+
+    locus_cleanup(strbuf_free) struct strbuf path = {0};
+    locus_cleanup(strbuf_free) struct strbuf buf = {0};
+
+    strbuf_setf(&path, "/sys/class/drm/%.*s/device/mem_info_vram_total", str_fmt(base));
+    if (file_read_all(strbuf_str(&path), 64, &buf)) {
+        uint64_t vram = 0;
+        if (str_parse_u64(str_trim(strbuf_str(&buf)), &vram)) {
+            if (vram >= (2ULL << 30)) return egl_dev_discrete;
+            if (vram > 0) return egl_dev_integrated;
+        }
+    }
+
+    strbuf_setf(&path, "/sys/class/drm/%.*s/device/vendor", str_fmt(base));
+    if (file_read_all(strbuf_str(&path), 64, &buf)) {
+        if (str_eq_ci(str_trim(strbuf_str(&buf)), str_lit("0x10de")))
+            return egl_dev_discrete;
+    }
+
+    return egl_dev_unknown;
+}
+
+static enum egl_dev_kind egl_classify_device(
+        EGLDeviceEXT dev,
+        const char *dev_exts,
+        const char *render_node,
+        const char *dev_node,
+        PFNEGLQUERYDEVICEATTRIBEXTPROC query_attr)
+{
+    if (egl_has_ext(dev_exts, str_lit("EGL_EXT_device_type")) && query_attr) {
+        EGLAttrib dtype = 0;
+        if (query_attr(dev, EGL_DEVICE_TYPE_EXT, &dtype)) {
+            if (dtype == EGL_DEVICE_TYPE_DISCRETE_GPU_EXT) return egl_dev_discrete;
+            if (dtype == EGL_DEVICE_TYPE_INTEGRATED_GPU_EXT) return egl_dev_integrated;
+            if (dtype == EGL_DEVICE_TYPE_CPU_EXT) return egl_dev_software;
+        }
+    }
+
+    if (egl_has_ext(dev_exts, str_lit("EGL_MESA_device_software")))
+        return egl_dev_software;
+
+    enum egl_dev_kind kind = egl_sysfs_kind(render_node);
+    if (kind != egl_dev_unknown) return kind;
+    return egl_sysfs_kind(dev_node);
+}
+
+static bool egl_node_matches(struct str want, const char *node_cstr)
+{
+    if (!node_cstr || !node_cstr[0]) return false;
+    struct str node = make_str_cstr(node_cstr);
+    if (str_eq(node, want)) return true;
+    return !str_has_char(want, '/') && str_eq(path_base(node), want);
+}
+
+static bool egl_try_device_candidate(EGLDeviceEXT dev, const char *node_cstr)
+{
+    if (!egl_try_display(egl_platform_display(EGL_PLATFORM_DEVICE_EXT, dev)))
+        return false;
+    if (node_cstr && node_cstr[0])
+        strbuf_set_cstr(&engine.headless.drm_node, node_cstr);
+    return true;
+}
+
+// Acquire a windowless EGL display + OpenGL 4.5 Core context without touching
+// X11 or Wayland. Enumerates EGL_EXT_device_enumeration first so multi-GPU
+// hosts and explicit --gpu / drm_node preferences select deterministically
+// before falling back to EGL_PLATFORM_SURFACELESS_MESA when permitted.
+static bool egl_init_context(struct engine_headless_opts opts)
+{
+    enum engine_gpu_pref pref = opts.gpu;
+    if (pref == engine_gpu_auto) {
+        const char *sw = getenv("LIBGL_ALWAYS_SOFTWARE");
+        if (sw && sw[0] && !str_eq(make_str_cstr(sw), str_lit("0")))
+            pref = engine_gpu_software;
+    }
+
+    const char *client_exts = eglQueryString(EGL_NO_DISPLAY, EGL_EXTENSIONS);
+    bool has_dev_enum = egl_has_ext(client_exts, str_lit("EGL_EXT_device_enumeration"))
+                     || egl_has_ext(client_exts, str_lit("EGL_EXT_device_base"));
+
+    PFNEGLQUERYDEVICESEXTPROC query_devices = has_dev_enum
+        ? (PFNEGLQUERYDEVICESEXTPROC) eglGetProcAddress("eglQueryDevicesEXT")
+        : nullptr;
+    PFNEGLQUERYDEVICESTRINGEXTPROC query_str = has_dev_enum
+        ? (PFNEGLQUERYDEVICESTRINGEXTPROC) eglGetProcAddress("eglQueryDeviceStringEXT")
+        : nullptr;
+    PFNEGLQUERYDEVICEATTRIBEXTPROC query_attr = has_dev_enum
+        ? (PFNEGLQUERYDEVICEATTRIBEXTPROC) eglGetProcAddress("eglQueryDeviceAttribEXT")
+        : nullptr;
+
+    struct egl_candidate
+    {
+        EGLDeviceEXT dev;
+        struct { const char *render, *dev, *chosen; } node;
+        enum egl_dev_kind kind;
+    };
 
     EGLint num_devices = 0;
-    if (!query_devices(0, nullptr, &num_devices) || num_devices <= 0)
-        return false;
+    EGLDeviceEXT *devices = nullptr;
+    struct egl_candidate *cands = nullptr;
 
-    EGLDeviceEXT *devices = mem_array_alloc_t(*devices, (size_t) num_devices);
-    if (!devices) return false;
-    bool ok = false;
-    if (query_devices(num_devices, devices, &num_devices)) {
+    if (query_devices && query_devices(0, nullptr, &num_devices) && num_devices > 0) {
+        devices = mem_array_alloc_t(*devices, (size_t) num_devices);
+        cands = mem_array_alloc_t(*cands, (size_t) num_devices);
+        if (!devices || !cands || !query_devices(num_devices, devices, &num_devices))
+            num_devices = 0;
+
         for (EGLint i = 0; i < num_devices; ++i) {
-            if (egl_try_display(egl_platform_display(EGL_PLATFORM_DEVICE_EXT, devices[i]))) {
+            const char *rn = query_str ? query_str(devices[i], EGL_DRM_RENDER_NODE_FILE_EXT) : nullptr;
+            const char *dn = query_str ? query_str(devices[i], EGL_DRM_DEVICE_FILE_EXT) : nullptr;
+            const char *dexts = query_str ? query_str(devices[i], EGL_EXTENSIONS) : nullptr;
+            cands[i] = (struct egl_candidate) {
+                .dev = devices[i],
+                .node = {
+                    .render = rn,
+                    .dev = dn,
+                    .chosen = (rn && rn[0]) ? rn : ((dn && dn[0]) ? dn : nullptr),
+                },
+                .kind = egl_classify_device(devices[i], dexts, rn, dn, query_attr),
+            };
+        }
+    }
+
+    bool ok = false;
+    if (!str_empty(opts.drm_node)) {
+        bool matched = false;
+        for (EGLint i = 0; i < num_devices; ++i) {
+            if (!egl_node_matches(opts.drm_node, cands[i].node.render) &&
+                !egl_node_matches(opts.drm_node, cands[i].node.dev))
+            {
+                continue;
+            }
+            matched = true;
+            if (egl_try_device_candidate(cands[i].dev, cands[i].node.chosen)) {
+                ok = true;
+                break;
+            }
+        }
+        if (!ok) {
+            if (matched) errf("EGL device matching drm_node '%.*s' failed to initialize", str_fmt(opts.drm_node));
+            else         errf("no EGL device matching drm_node '%.*s'", str_fmt(opts.drm_node));
+        }
+        mem_free(cands);
+        mem_free(devices);
+        return ok;
+    }
+
+    static constexpr enum egl_dev_kind auto_tiers[] = {
+        egl_dev_discrete, egl_dev_integrated, egl_dev_unknown, egl_dev_software,
+    };
+    static constexpr enum egl_dev_kind discrete_tiers[] = {
+        egl_dev_discrete,
+    };
+    static constexpr enum egl_dev_kind integrated_tiers[] = {
+        egl_dev_integrated, egl_dev_unknown, egl_dev_discrete,
+    };
+    static constexpr enum egl_dev_kind software_tiers[] = {
+        egl_dev_software,
+    };
+
+    const enum egl_dev_kind *tiers = auto_tiers;
+    size_t tier_len = array_len(auto_tiers);
+    bool allow_surfaceless = true;
+
+    switch (pref)
+    {
+    case engine_gpu_auto: {
+        tiers = auto_tiers;
+        tier_len = array_len(auto_tiers);
+        allow_surfaceless = true;
+        break;
+    }
+    case engine_gpu_discrete: {
+        tiers = discrete_tiers;
+        tier_len = array_len(discrete_tiers);
+        allow_surfaceless = false;
+        break;
+    }
+    case engine_gpu_integrated: {
+        tiers = integrated_tiers;
+        tier_len = array_len(integrated_tiers);
+        allow_surfaceless = false;
+        break;
+    }
+    case engine_gpu_software: {
+        tiers = software_tiers;
+        tier_len = array_len(software_tiers);
+        allow_surfaceless = true;
+        break;
+    }
+    default: { assert(false); break; }
+    }
+
+    for (size_t t = 0; t < tier_len && !ok; ++t) {
+        for (EGLint i = 0; i < num_devices; ++i) {
+            if (cands[i].kind != tiers[t]) continue;
+            if (egl_try_device_candidate(cands[i].dev, cands[i].node.chosen)) {
                 ok = true;
                 break;
             }
         }
     }
 
+    mem_free(cands);
     mem_free(devices);
-    return ok;
+
+    if (ok) return true;
+    if (!allow_surfaceless) {
+        err("no matching hardware EGL device available");
+        return false;
+    }
+    return egl_try_display(egl_platform_display(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY));
 }
 
 static void headless_close(void)
 {
+    strbuf_free(&engine.headless.drm_node);
     if (engine.headless.display == EGL_NO_DISPLAY) return;
 
     eglMakeCurrent(engine.headless.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -196,7 +388,7 @@ bool engine_init_headless(struct engine_headless_opts opts)
         return false;
     }
 
-    if (!egl_init_context()) {
+    if (!egl_init_context(opts)) {
         err("failed to initialize headless EGL OpenGL 4.5 context");
         return false;
     }
@@ -208,6 +400,10 @@ bool engine_init_headless(struct engine_headless_opts opts)
     }
 
     engine.gl.ready = true;
+    perf_init();
+    if (!strbuf_empty(&engine.headless.drm_node))
+        perf_set_drm_node(strbuf_str(&engine.headless.drm_node));
+
     GLint max_tex = 0, max_rbo = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex);
     glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &max_rbo);
@@ -221,6 +417,7 @@ bool engine_init_headless(struct engine_headless_opts opts)
     if (max_dim <= 0 || vp_w > max_dim || vp_h > max_dim ||
         vp_w > image_dim_max || vp_h > image_dim_max || !bytes_ok) {
         errf("headless viewport %ldx%ld exceeds limits (max_dim=%d)", vp_w, vp_h, max_dim);
+        perf_close();
         engine.gl.ready = false;
         headless_close();
         engine_reset_fields();

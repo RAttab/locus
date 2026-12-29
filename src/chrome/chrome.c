@@ -399,6 +399,7 @@ static void chrome_workspace_debug_dump(void);
 
 void chrome_event(void)
 {
+    engine_perf_scope(engine_perf_stage_events_ui, false);
     session_tick();
     uint32_t cmd_gen = ui_cmd_gen();
     if (cmd_gen != chrome.cmd_gen) {
@@ -506,21 +507,24 @@ void chrome_render(void)
     chrome_render_view(back_v, canvas_r, &cursor_panel);
 
     {
-        render_layer_push_max();
-        chrome_render_view(chrome_view_rail, rail_r, &cursor_panel);
-        chrome_render_view(chrome_view_status, st_r, &cursor_panel);
-        chrome_render_view(left_v, left_r, &cursor_panel);
-        chrome_render_view(right_v, right_r, &cursor_panel);
-        render_layer_pop();
-    }
+        engine_perf_scope(engine_perf_stage_events_ui, false);
+        {
+            render_layer_push_max();
+            chrome_render_view(chrome_view_rail, rail_r, &cursor_panel);
+            chrome_render_view(chrome_view_status, st_r, &cursor_panel);
+            chrome_render_view(left_v, left_r, &cursor_panel);
+            chrome_render_view(right_v, right_r, &cursor_panel);
+            render_layer_pop();
+        }
 
-    chrome_flush_open_modals();
-    ui_overlay_render();
+        chrome_flush_open_modals();
+        ui_overlay_render();
 
-    {
-        render_layer_push_max();
-        ui_tooltip_render();
-        render_layer_pop();
+        {
+            render_layer_push_max();
+            ui_tooltip_render();
+            render_layer_pop();
+        }
     }
 
     chrome.cursor_panel = cursor_panel;

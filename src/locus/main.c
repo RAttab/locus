@@ -235,6 +235,7 @@ static int run_headless(const struct args *args)
             .size = args->size,
             .scale = { args->scale, args->scale },
             .no_msaa = args->no_msaa,
+            .gpu = args->software ? engine_gpu_software : engine_gpu_auto,
         }))
         return 1;
 

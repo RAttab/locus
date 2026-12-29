@@ -260,6 +260,7 @@ static void fonts_ensure_gl(void)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glBindTexture(GL_TEXTURE_2D, 0);
 
+    perf_vram_add(engine_vram_fonts_icons, (uint64_t) font_atlas_w * (uint64_t) font_atlas_h);
     mem_free(zeros);
 }
 
@@ -279,8 +280,10 @@ static void fonts_close(void)
 {
     fonts_sys_close();
 
-    if (fonts.atlas.tex && engine_has_gl())
+    if (fonts.atlas.tex && engine_has_gl()) {
         glDeleteTextures(1, &fonts.atlas.tex);
+        perf_vram_sub(engine_vram_fonts_icons, (uint64_t) font_atlas_w * (uint64_t) font_atlas_h);
+    }
 
     htable_free(&fonts.glyphs.map);
     arr_free(&fonts.glyphs.list);

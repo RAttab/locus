@@ -37,6 +37,7 @@ static struct
         EGLContext context;
         EGLSurface surface;
         struct render_target *target;
+        struct strbuf drm_node;
     } headless;
 
     struct
@@ -68,6 +69,7 @@ static void engine_reset_fields(void)
         .context = EGL_NO_CONTEXT,
         .surface = EGL_NO_SURFACE,
         .target = nullptr,
+        .drm_node = {0},
     };
     engine.cursor = (typeof(engine.cursor)) {0};
     engine.host = (struct engine_host) {0};
@@ -232,6 +234,7 @@ void engine_close(void)
     fonts_close();
     shaders_close();
     events_close();
+    perf_close();
 
     if (engine.window) window_close();
     else headless_close();
@@ -274,23 +277,29 @@ void engine_populate(void)
 void engine_step(void)
 {
     assert(engine.init);
+    perf_frame_begin();
 
     engine.wake.next = 0;
     engine.cursor.next = engine_cursor_arrow;
     if (engine.host.event) engine.host.event(engine.host.ctx);
 
     if (engine.headless.target) {
+        perf_gpu_begin();
         render_target_begin(engine.headless.target, rgba_black());
         if (engine.host.render) engine.host.render(engine.host.ctx);
         render_target_end();
+        perf_gpu_end();
     }
     else if (engine.view.viewport.w > 0 && engine.view.viewport.h > 0) {
+        perf_gpu_begin();
         render_clear();
         if (engine.host.render) engine.host.render(engine.host.ctx);
         render_draw();
+        perf_gpu_end();
     }
 
     events_clear();
+    perf_frame_end();
 }
 
 bool engine_wake_pending(sys_ts since, sys_ts delay, sys_ts now)
@@ -310,6 +319,7 @@ bool engine_wake_pending(sys_ts since, sys_ts delay, sys_ts now)
 void engine_test_init(struct rect area)
 {
     engine_reset_fields();
+    perf_init();
     engine.init = true;
     engine.view.area = area;
     engine.view.win = rect_dim(area);
@@ -332,6 +342,7 @@ void engine_test_close(void)
     render_close();
     icons_close();
     fonts_close();
+    perf_close();
     engine_reset_fields();
 }
 
