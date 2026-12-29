@@ -6,11 +6,11 @@ Usage:
 
 Detectors (all token-based, advisory exit 0):
   file_size        .c file exceeds 700 lines (skipped on test/ and GLSL)
-  func_size        non-trivial function exceeds 60 lines (exempts flat init, switch, ui_layout, t_*)
-  nesting          control-flow nesting depth >= 5, or depth == 4 on functions >= 45 lines
-  param_count      C function takes >= 8 flat parameters (skipped on GLSL)
-  shared_params    sibling static helpers in a file share >= 4 params (at least one >= 6 params; skips <= 6L flat wrappers)
-  static_cluster   non-callback static helpers across files share suffix + full signature (same-module requires >= 2 params)
+  func_size        non-trivial function exceeds 60 lines (exempts flat init, switch, ui_layout, t_*, and <= 120L d<=1 test helpers)
+  nesting          control-flow nesting depth >= 5, or depth == 4 on non-t_* functions >= 45 lines
+  param_count      non-callback C function takes >= 8 flat parameters (skipped on GLSL)
+  shared_params    sibling static helpers in a file share >= 4 non-test_loc params (at least one >= 6 params; skips <= 6L flat wrappers)
+  static_cluster   non-callback static helpers across files share suffix + full signature + body similarity (same-module requires >= 2 params)
   passthrough      1-call static pass-through wrapper called once in the same file
   step_comments    numbered '// 1.' / '// 2.' step comments inside functions > 40 lines
   reentrancy_bool  boolean re-entrancy suppression flag (suppress_*, ignore_*, in_sync, etc.)
@@ -71,12 +71,14 @@ PASSTHROUGH_DISALLOWED_OPS = frozenset({
 # Default hotspot thresholds matching docs/style.md and code-review Track C.
 FILE_MAX_LINES = 700
 FUNC_MAX_LINES = 60
+FUNC_TEST_FLAT_MAX_LINES = 120
 FUNC_MAX_NESTING = 3
 NESTING_D4_MIN_LINES = 45
 FUNC_MAX_PARAMS = 8
 SHARED_PARAM_MIN = 4
 SHARED_PARAM_CLUSTER_MAX_PARAMS = 6
 SHARED_PARAM_WRAPPER_LINES = 6
+STATIC_CLUSTER_MIN_JACCARD = 0.35
 STEP_COMMENT_MIN_LINES = 40
 PASSTHROUGH_MAX_LINES = 4
 PASSTHROUGH_MAX_TOKS = 25
@@ -89,7 +91,9 @@ LAYERING_SINGLE_CALL_MIN_LINES = 25
 CLONE_WINDOW = 32
 CLONE_STRIDE = 4
 CLONE_MIN_SPAN = 56
-CLONE_MIN_LINES = 6
+CLONE_MIN_LINES = 8
+CLONE_TEST_CASE_MIN_SPAN = 96
+CLONE_TEST_CASE_MIN_LINES = 12
 CLONE_MAX_BUCKET = 12
 CLONE_OVERLAP_RATIO = 0.7
 
@@ -123,14 +127,18 @@ CLONE_LOGIC_KEYWORDS = CTRL_KEYWORDS | {"return"}
 # `ui_layout_find_id(..., str_lit(...))`, or `expect_eq(test_loc_here(), ...)`
 # lists are not misclassified as logic clones.
 CLONE_TRIVIAL_CALLEES = frozenset({
-    "str_lit", "make_str", "make_pos", "make_dim", "make_rect", "make_pt",
-    "make_rgba", "test_loc_here", "array_len",
+    "str_lit", "make_str", "make_str_cstr", "strbuf_str", "strbuf_cstr", "path_join",
+    "make_pos", "make_dim", "make_rect", "make_pt", "make_rgba",
+    "test_loc_here", "test_scope_push", "test_scope_pop", "array_len",
     "ui_button", "ui_label", "ui_input", "ui_slider", "ui_checkbox",
     "ui_dropdown", "ui_color", "ui_list", "ui_tree", "ui_table", "ui_tabs",
     "ui_tile_grid", "ui_progress", "ui_splitter", "ui_sep", "ui_sep_section",
     "ui_help", "ui_link", "ui_section_w", "ui_scroll_new",
     "ui_str_buf_new", "ui_str_c", "ui_str_s", "ui_str_v",
 })
+
+# Test assertion prefixes excluded as trivial callees in `tree == "test"` clones.
+CLONE_TEST_TRIVIAL_PREFIXES = ("expect", "require")
 
 # Lifecycle/callback suffixes excluded from passthrough wrapper flagging.
 PASSTHROUGH_SKIP_SUFFIXES = (
@@ -607,7 +615,7 @@ def build_module_symbols(files: list[FileInfo]) -> ModuleSyms:
 
 
 def _check_shared_params(fi: FileInfo) -> list[Finding]:
-    """Flag clusters of sibling `static` helpers sharing >= SHARED_PARAM_MIN params."""
+    """Flag clusters of sibling `static` helpers sharing >= SHARED_PARAM_MIN non-test_loc params."""
     statics = [
         fn for fn in fi.funcs
         if fn.is_static
@@ -616,7 +624,10 @@ def _check_shared_params(fi: FileInfo) -> list[Finding]:
     ]
     if len(statics) < 2:
         return []
-    param_sets = [frozenset((p.type_norm, p.name) for p in fn.params if p.name) for fn in statics]
+    param_sets = [
+        frozenset((p.type_norm, p.name) for p in fn.params if p.name and p.type_norm != "struct test_loc")
+        for fn in statics
+    ]
     groups: dict[frozenset[tuple[str, str]], set[str]] = defaultdict(set)
     for a in range(len(statics)):
         for b in range(a + 1, len(statics)):
@@ -629,7 +640,7 @@ def _check_shared_params(fi: FileInfo) -> list[Finding]:
     findings: list[Finding] = []
     reported: set[str] = set()
     for shared, names in sorted(groups.items(), key=lambda kv: (-len(kv[1]), -len(kv[0]))):
-        if names.issubset(reported):
+        if len(names & reported) * 2 >= len(names):
             continue
         max_total = max(len(fn_by_name[nm].params) for nm in names)
         if len(shared) < SHARED_PARAM_MIN + 1 and max_total < SHARED_PARAM_CLUSTER_MAX_PARAMS:
@@ -663,13 +674,15 @@ def run_size_nesting_params(files: list[FileInfo], rules: frozenset[str]) -> lis
                 ))
         for fn in fi.funcs:
             body_lines = fn.end_line - fn.start_line + 1
+            is_test_case = fi.tree == "test" and fn.name.startswith("t_")
             if (
                 "func_size" in rules
                 and body_lines > FUNC_MAX_LINES
                 and fn.nesting > 0
                 and not fn.is_switch_dispatch
                 and not fn.is_ui_layout
-                and not (fi.tree == "test" and fn.name.startswith("t_"))
+                and not is_test_case
+                and not (fi.tree == "test" and fn.nesting <= 1 and body_lines <= FUNC_TEST_FLAT_MAX_LINES)
             ):
                 findings.append(Finding(
                     fi.tree, "func_size", body_lines, f"{body_lines:3d}L  d={fn.nesting}",
@@ -677,14 +690,19 @@ def run_size_nesting_params(files: list[FileInfo], rules: frozenset[str]) -> lis
                 ))
             if "nesting" in rules and (
                 fn.nesting > FUNC_MAX_NESTING + 1
-                or (fn.nesting > FUNC_MAX_NESTING and body_lines >= NESTING_D4_MIN_LINES)
+                or (not is_test_case and fn.nesting > FUNC_MAX_NESTING and body_lines >= NESTING_D4_MIN_LINES)
             ):
                 findings.append(Finding(
                     fi.tree, "nesting", fn.nesting * 1000 + body_lines,
                     f"d={fn.nesting}  {body_lines:3d}L",
                     f"{fi.rel}:{fn.header_line}", f"{fn.name}()", fset,
                 ))
-            if "param_count" in rules and not fn.is_glsl and len(fn.params) >= FUNC_MAX_PARAMS:
+            if (
+                "param_count" in rules
+                and not fn.is_glsl
+                and not (fn.is_static and fn.addr_taken)
+                and len(fn.params) >= FUNC_MAX_PARAMS
+            ):
                 findings.append(Finding(
                     fi.tree, "param_count", len(fn.params), f"{len(fn.params):2d} params",
                     f"{fi.rel}:{fn.header_line}", f"{fn.name}()", fset,
@@ -746,8 +764,58 @@ def run_reentrancy_bools(files: list[FileInfo]) -> list[Finding]:
     return findings
 
 
+def _func_body_sig(toks: list[Tok], fn: Func) -> tuple[frozenset[str], frozenset[str]]:
+    """Extract semantic body tokens (callees & fields; fallback to ops for pure math) and direct callees."""
+    body = toks[fn.body_start + 1 : fn.body_end - 1]
+    n = len(body)
+    sem: set[str] = set()
+    ops: set[str] = set()
+    callees: set[str] = set()
+    for i, tk in enumerate(body):
+        if tk.kind == "id":
+            if i + 1 < n and body[i + 1].val == "(":
+                sem.add("@" + tk.val)
+                callees.add(tk.val)
+            elif i > 0 and body[i - 1].val in (".", "->"):
+                sem.add("." + tk.val)
+            elif tk.val in C_KEYWORDS:
+                ops.add(tk.val)
+        elif tk.kind == "sym" and tk.val not in ("(", ")", "{", "}", ";", ",", "."):
+            ops.add(tk.val)
+    return frozenset(sem if len(sem) >= 2 else (sem | ops)), frozenset(callees)
+
+
+def _cluster_max_jaccard(
+    fns: list[Func], sigs: dict[tuple[str, str], tuple[frozenset[str], frozenset[str]]],
+) -> float:
+    """Return max body-token Jaccard similarity across cross-file pairs in `fns`."""
+    best = 0.0
+    for i in range(len(fns)):
+        bi = sigs[(fns[i].rel, fns[i].name)][0]
+        if not bi:
+            continue
+        for j in range(i + 1, len(fns)):
+            if fns[i].rel == fns[j].rel:
+                continue
+            bj = sigs[(fns[j].rel, fns[j].name)][0]
+            if not bj:
+                continue
+            sim = len(bi & bj) / len(bi | bj)
+            if sim > best:
+                best = sim
+    return best
+
+
 def run_static_clusters(files: list[FileInfo]) -> list[Finding]:
-    """Group non-callback `static` helpers across files by shared suffix and full signature."""
+    """Group non-callback `static` helpers across files by suffix, signature, and body similarity."""
+    body_sigs: dict[tuple[str, str], tuple[frozenset[str], frozenset[str]]] = {}
+    for fi in files:
+        if fi.is_glsl or fi.rel.endswith(".h"):
+            continue
+        for fn in fi.funcs:
+            if fn.is_static and not fn.is_inline and not fn.addr_taken and not fn.name.startswith("t_"):
+                body_sigs[(fi.rel, fn.name)] = _func_body_sig(fi.toks, fn)
+
     findings: list[Finding] = []
     for tree in ("src", "test"):
         by_key: dict[tuple[str, tuple[str, ...], str], list[Func]] = defaultdict(list)
@@ -771,17 +839,25 @@ def run_static_clusters(files: list[FileInfo]) -> list[Finding]:
 
         seen_sets: list[set[tuple[str, str]]] = []
         items = sorted(by_key.items(), key=lambda kv: (-len(kv[1]), -len(kv[0][0]), kv[0][0]))
-        for (suf, param_sig, ret), fns in items:
+        for (suf, param_sig, ret), raw_fns in items:
+            # Drop thin wrappers that directly call another member of the same cluster.
+            names_in_cluster = {f.name for f in raw_fns}
+            fns = [
+                f for f in raw_fns
+                if not (body_sigs[(f.rel, f.name)][1] & (names_in_cluster - {f.name}))
+            ]
             unique_files = frozenset(f.rel for f in fns)
             if len(unique_files) < 2:
                 continue
             fn_ids = {(f.rel, f.name) for f in fns}
             if any(fn_ids.issubset(s) for s in seen_sets):
                 continue
-            seen_sets.append(fn_ids)
             unique_mods = {f.mod for f in fns}
             if len(unique_mods) == 1 and len(param_sig) <= 1:
                 continue
+            if _cluster_max_jaccard(fns, body_sigs) < STATIC_CLUSTER_MIN_JACCARD:
+                continue
+            seen_sets.append(fn_ids)
             score = len(unique_mods) * 100 + len(unique_files) * 10 + len(suf)
             sig = f"{ret}({', '.join(param_sig) or 'void'})"
             ordered = sorted(fns, key=lambda f: (f.rel, f.header_line))
@@ -946,8 +1022,10 @@ def _build_clone_streams(files: list[FileInfo], tree: str, vocab: _CloneVocab) -
                     if tk.val in kws or tk.val in STD_TYPES:
                         codes.append(vocab.intern(tk.val, is_ctrl=tk.val in CLONE_LOGIC_KEYWORDS))
                     elif idx + 1 < bn and body[idx + 1].val == "(":
-                        is_sig_call = tk.val not in CLONE_TRIVIAL_CALLEES
-                        codes.append(vocab.intern("@" + tk.val, is_callee=is_sig_call))
+                        is_trivial = tk.val in CLONE_TRIVIAL_CALLEES or (
+                            tree == "test" and tk.val.startswith(CLONE_TEST_TRIVIAL_PREFIXES)
+                        )
+                        codes.append(vocab.intern("@" + tk.val, is_callee=not is_trivial))
                     elif idx > 0 and body[idx - 1].val in (".", "->"):
                         codes.append(vocab.intern("." + tk.val))
                     else:
@@ -1076,9 +1154,17 @@ def _collect_clone_edges(
     used: list[tuple[int, int, int, int, int, int]] = []
     clean: list[_CloneEdge] = []
     for e in raw:
+        fa, fb = streams[e.sa].fn, streams[e.sb].fn
+        both_tc = (
+            fa.tree == "test" and fa.name.startswith("t_") and fb.name.startswith("t_")
+        )
+        min_span = CLONE_TEST_CASE_MIN_SPAN if both_tc else CLONE_MIN_SPAN
+        min_lines = CLONE_TEST_CASE_MIN_LINES if both_tc else CLONE_MIN_LINES
+        if e.span < min_span:
+            continue
         la0, la1 = streams[e.sa].lines[e.pa], streams[e.sa].lines[e.pa + e.span - 1]
         lb0, lb1 = streams[e.sb].lines[e.pb], streams[e.sb].lines[e.pb + e.span - 1]
-        if (la1 - la0 + 1) < CLONE_MIN_LINES or (lb1 - lb0 + 1) < CLONE_MIN_LINES:
+        if (la1 - la0 + 1) < min_lines or (lb1 - lb0 + 1) < min_lines:
             continue
         if not _has_clone_logic(streams[e.sa].codes, e.pa, e.span, vocab):
             continue
@@ -1158,7 +1244,7 @@ def _emit_clone_clusters(
         f0 = streams[s0].fn
         l0, l1 = streams[s0].lines[p0], streams[s0].lines[p1 - 1]
         findings.append(Finding(
-            tree, "clones", round(avg_span * (1.0 + math.log2(len(members)))),
+            tree, "clones", round(avg_span * (1.0 + 0.5 * math.log2(len(members)))),
             f"{len(members)}x {avg_span:3d} toks ({l1 - l0 + 1}L, {kind})",
             f"{f0.rel}:{l0}-{l1}",
             "",
@@ -1204,7 +1290,7 @@ def load_files(rels: list[str]) -> list[FileInfo]:
 
 def run_audits(files: list[FileInfo], rules: frozenset[str]) -> list[Finding]:
     """Run the selected smell detectors across parsed `files`."""
-    if rules & {"static_cluster", "passthrough", "layering"}:
+    if rules & {"param_count", "static_cluster", "passthrough", "layering"}:
         populate_static_usage(files)
 
     findings: list[Finding] = []
@@ -1285,16 +1371,17 @@ def print_report(
     *,
     summary: bool,
     top_n: int | None,
-    file_count: int,
-    changed_count: int | None,
+    tree_counts: dict[str, int],
+    changed_counts: dict[str, int] | None,
     color: bool,
 ) -> None:
     """Format ranked findings partitioned into `src` (including shaders) and `test`."""
-    scope = f"{file_count} files"
-    if changed_count is not None:
-        scope = f"{changed_count} changed files (indexed {file_count})"
-
+    total_files = sum(tree_counts.values())
     if not findings:
+        if changed_counts is not None:
+            scope = f"{sum(changed_counts.values())} changed files (indexed {total_files})"
+        else:
+            scope = f"{total_files} files"
         print(f"No smell hotspots found ({scope}).")
         return
 
@@ -1306,6 +1393,11 @@ def print_report(
         for f in tf:
             by_rule[f.rule].append(f)
 
+        t_files = tree_counts.get(tree, 0)
+        if changed_counts is not None:
+            scope = f"{changed_counts.get(tree, 0)} changed files (indexed {t_files})"
+        else:
+            scope = f"{t_files} files"
         banner = _ansi("1;32", f"=== {label} ({len(tf)} findings, {scope}) ===", color)
         print(banner)
         if summary:
@@ -1365,13 +1457,22 @@ def main() -> int:
     if changed_set is not None:
         findings = [f for f in findings if f.files & changed_set]
 
+    tree_counts: dict[str, int] = defaultdict(int)
+    for fi in files:
+        tree_counts[fi.tree] += 1
+    changed_counts: dict[str, int] | None = None
+    if changed_set is not None:
+        changed_counts = defaultdict(int)
+        for rel in changed_set:
+            changed_counts[file_tree_mod(rel)[0]] += 1
+
     use_color = not args.no_color and sys.stdout.isatty() and "NO_COLOR" not in os.environ
     print_report(
         findings,
         summary=args.summary,
         top_n=None if args.all else args.top,
-        file_count=len(files),
-        changed_count=len(changed_set) if changed_set is not None else None,
+        tree_counts=tree_counts,
+        changed_counts=changed_counts,
         color=use_color,
     )
     return 0
