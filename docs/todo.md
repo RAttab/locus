@@ -86,18 +86,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Bench — Benchmarking Suite, `perf` Flamegraphs & Live Performance HUD
 
-- **`[neon]` Live `F3` floating Perf/VRAM HUD & `F12` dump telemetry
-  (`res/icons`, `chrome`, `engine`)**:
-  - Add `pause`, `play`, and `gauge` Tabler icons to
-    [`res/icons/manifest.toml`](../res/icons/manifest.toml) (`make icons`),
-    implement `src/chrome/perf_hud.{h,c}` registered as `chrome_view_perf_hud`
-    (`.slots = chrome_slot_nil, .no_auto_show = true`), wire `view.perf_hud`
-    (`F3`) in [`src/chrome/cmds.toml`](../src/chrome/cmds.toml) / `rail.c`
-    (row 8, preserving `workspace_test.c` & `file_ops_test.c` row indices) /
-    `chrome.c`, add read-only `chrome_opts.mount_user_assets`, and append
-    `perf:` telemetry to [`src/chrome/debug_dump.c`](../src/chrome/debug_dump.c).
-  - Add `test/chrome/perf_hud_test.c` and `test/chrome/captures/perf_hud.cfg`
-    verified via `make visual` at `1x` & `2x`.
 - **`[neon]` Top-level `bench/` CPU & GPU suite, `perf` flamegraphs & initial baseline
   (`bench`, `scripts`, `Makefile`)**:
   - Implement top-level `bench/` (`bench.{h,c}`, `scenes.{h,c}`, `cpu_geom.c`,

@@ -46,6 +46,7 @@ enum chrome_view : uint8_t
     chrome_view_new_map,
     chrome_view_prefs,
     chrome_view_export,
+    chrome_view_perf_hud,
 
     chrome_view_len,
 };
@@ -89,6 +90,7 @@ struct chrome_view_state
     uint32_t topics, dirty;
     bool no_auto_show;
     bool default_back;
+    bool visible;
     struct ui_panel *panel;
     struct ui_modal *modal;
 
@@ -121,6 +123,7 @@ bool chrome_is_user_cfg(void);
 void *chrome_state(enum chrome_view);
 enum chrome_view chrome_slot(enum chrome_slot);
 bool chrome_view_exists(enum chrome_view);
+bool chrome_visible(enum chrome_view);
 struct ui_panel *chrome_cursor_panel(void);
 bool chrome_point_occluded(struct pos p);
 struct ui_panel *chrome_drawer_alloc(
@@ -174,3 +177,5 @@ void chrome_log(enum status_type, const char *fmt, ...);
 void chrome_rail_init(struct chrome_view_state *);
 void chrome_status_init(struct chrome_view_state *);
 void chrome_shortcuts_init(struct chrome_view_state *);
+void chrome_perf_hud_init(struct chrome_view_state *);
+void chrome_perf_hud_dump(struct strbuf *out);

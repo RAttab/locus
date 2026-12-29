@@ -322,6 +322,16 @@ static const struct ui_cmd_spec chrome_builtin_cmds[chrome_cmd_builtin_len] = {
         .flags    = ui_cmd_flag_nil,
         .shortcut = { 0 },
     },
+    [chrome_cmd_view_perf_hud] = {
+        .name     = str_lit("view.perf_hud"),
+        .label    = str_lit("Toggle Performance HUD"),
+        .category = str_lit("View"),
+        .icon     = icon_gauge,
+        .scope    = chrome_scope_global,
+        .kind     = ui_cmd_toggle,
+        .flags    = ui_cmd_flag_nil,
+        .shortcut = { .key = ev_key_f3, .mods = ev_mods_nil },
+    },
     [chrome_cmd_help_shortcuts] = {
         .name     = str_lit("help.shortcuts"),
         .label    = str_lit("Shortcuts & Controls"),

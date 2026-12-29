@@ -81,6 +81,8 @@ static void chrome_debug_dump_header(struct strbuf *out, const char *ts)
     for (size_t i = 0; i < session_select_count(); ++i)
         strbuf_fmt(out, " 0x%llx", (unsigned long long) session_select_ids()[i]);
     strbuf_append(out, str_lit("\n"));
+
+    chrome_perf_hud_dump(out);
 }
 
 static void chrome_debug_dump_views(struct strbuf *out)

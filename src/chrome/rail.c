@@ -131,6 +131,7 @@ static void chrome_rail_open_menu(struct chrome_rail *rail)
     ui_menu_sep();
     ui_menu_cmd(chrome_cmd_app_prefs, .text = "Preferences & Presets");
     ui_menu_cmd(chrome_cmd_help_shortcuts);
+    ui_menu_cmd(chrome_cmd_view_perf_hud, .checked = chrome_visible(chrome_view_perf_hud));
     ui_menu_sep();
     ui_menu_cmd(chrome_cmd_app_quit);
 
@@ -170,6 +171,7 @@ static void chrome_rail_poll_menu(struct chrome_rail *rail)
     }
     case chrome_cmd_app_prefs:      { chrome_show(chrome_view_prefs); break; }
     case chrome_cmd_help_shortcuts: { chrome_show(chrome_view_shortcuts); break; }
+    case chrome_cmd_view_perf_hud:  { chrome_toggle(chrome_view_perf_hud); break; }
     case chrome_cmd_app_quit:       { chrome_file_request_quit(); break; }
     default:                        { break; }
     }
