@@ -354,6 +354,148 @@ bool poly_contains(const struct poly *poly, struct pt p)
     return (explicit_depth > 0) ^ auto_in;
 }
 
+static struct bbox poly_ring_view_bounds(struct poly_ring_view v)
+{
+    if (!bbox_empty(v.bounds)) return v.bounds;
+    return bbox_from_pts(v.pts, v.len);
+}
+
+double poly_ring_dist(const struct pt *pts, size_t len, struct pt p)
+{
+    if (!pts || len < 2 || !pt_finite(p) || !geom_pts_finite(pts, len))
+        return INFINITY;
+
+    double best = INFINITY;
+    for (size_t i = 0; i < len; ++i) {
+        double d = geom_pt_seg_dist(p, pts[i], pts[(i + 1) % len]);
+        if (d < best) best = d;
+        if (best <= 0.0) return 0.0;
+    }
+    return best;
+}
+
+bool poly_rings_intersect(
+        struct poly_ring_view a, struct poly_ring_view b,
+        poly_ring_hit_fn opt_cb, void *opt_ctx)
+{
+    if (!a.pts || !b.pts || a.len < 2 || b.len < 2) return false;
+    struct bbox ab_all = poly_ring_view_bounds(a);
+    struct bbox bb_all = poly_ring_view_bounds(b);
+    if (!bbox_intersects(ab_all, bb_all)) return false;
+
+    bool hit = false;
+    for (size_t ea = 0; ea < a.len; ++ea) {
+        struct pt a0 = a.pts[ea];
+        struct pt a1 = a.pts[(ea + 1) % a.len];
+        struct bbox ab = bbox_expand(bbox_from_pt(a0), a1);
+        if (!bbox_intersects(ab, bb_all)) continue;
+
+        for (size_t eb = 0; eb < b.len; ++eb) {
+            struct pt b0 = b.pts[eb];
+            struct pt b1 = b.pts[(eb + 1) % b.len];
+            if (!bbox_intersects(ab, bbox_expand(bbox_from_pt(b0), b1))) continue;
+            if (!geom_segs_intersect(a0, a1, b0, b1)) continue;
+
+            hit = true;
+            if (!opt_cb) return true;
+            opt_cb(ea, eb, opt_ctx);
+        }
+    }
+    return hit;
+}
+
+bool poly_ring_intersects_poly(
+        struct poly_ring_view ring,
+        const struct poly *p,
+        const poly_ring_meta_arr *opt_meta)
+{
+    if (!ring.pts || ring.len < 2 || !p || !p->rings.len) return false;
+    struct bbox r_bb = poly_ring_view_bounds(ring);
+
+    for (size_t i = 0; i < p->rings.len; ++i) {
+        struct poly_ring pr = geom_poly_ring(p, (uint32_t) i);
+        if (pr.len < 3) continue;
+        struct bbox pr_bb = (opt_meta && i < opt_meta->len && opt_meta->v[i].valid)
+            ? opt_meta->v[i].bounds : bbox_nil();
+        struct poly_ring_view pv = make_poly_ring_view(p->verts.v + pr.off, pr.len, pr_bb);
+        if (poly_rings_intersect(make_poly_ring_view(ring.pts, ring.len, r_bb), pv, nullptr, nullptr))
+            return true;
+    }
+    return false;
+}
+
+static inline struct pt poly_pt_blend(struct pt a, struct pt b, double t)
+{
+    double u = 1.0 - t;
+    return make_pt(a.x * u + b.x * t, a.y * u + b.y * t);
+}
+
+static bool poly_ring_edge_overlaps_other(
+        const struct pt *a, size_t a_len,
+        const struct pt *b, size_t b_len,
+        double tol)
+{
+    for (size_t i = 0; i < a_len; ++i) {
+        struct pt p0 = a[i];
+        struct pt p1 = a[(i + 1) % a_len];
+        if (pt_dist(p0, p1) <= tol) continue;
+        struct pt q1 = poly_pt_blend(p0, p1, 1.0 / 3.0);
+        struct pt q2 = poly_pt_blend(p0, p1, 2.0 / 3.0);
+        if (poly_ring_dist(b, b_len, q1) <= tol && poly_ring_dist(b, b_len, q2) <= tol)
+            return true;
+    }
+    return false;
+}
+
+bool poly_rings_share_edge(
+        struct poly_ring_view a, struct poly_ring_view b, double tol)
+{
+    if (!a.pts || !b.pts || a.len < 3 || b.len < 3 || !isfinite(tol) || tol < 0.0)
+        return false;
+    if (!geom_pts_finite(a.pts, a.len) || !geom_pts_finite(b.pts, b.len))
+        return false;
+    struct bbox ab = poly_ring_view_bounds(a);
+    struct bbox bb = poly_ring_view_bounds(b);
+    if (!bbox_intersects(bbox_pad(ab, tol), bb)) return false;
+
+    return poly_ring_edge_overlaps_other(a.pts, a.len, b.pts, b.len, tol) ||
+           poly_ring_edge_overlaps_other(b.pts, b.len, a.pts, a.len, tol);
+}
+
+bool poly_rings_match(
+        struct poly_ring_view a, struct poly_ring_view b, double tol)
+{
+    if (!a.pts || !b.pts || a.len < 3 || b.len < 3 || !isfinite(tol) || tol < 0.0)
+        return false;
+    if (!geom_pts_finite(a.pts, a.len) || !geom_pts_finite(b.pts, b.len))
+        return false;
+
+    struct bbox ab = poly_ring_view_bounds(a);
+    struct bbox bb = poly_ring_view_bounds(b);
+    if (fabs(ab.x0 - bb.x0) > tol || fabs(ab.y0 - bb.y0) > tol ||
+        fabs(ab.x1 - bb.x1) > tol || fabs(ab.y1 - bb.y1) > tol)
+        return false;
+
+    double mag_a = 0.0, mag_b = 0.0;
+    double area_a = fabs(geom_ring_area_mag_stride(a.pts, sizeof(a.pts[0]), a.len, &mag_a));
+    double area_b = fabs(geom_ring_area_mag_stride(b.pts, sizeof(b.pts[0]), b.len, &mag_b));
+    if (!isfinite(mag_a) || !isfinite(mag_b)) return false;
+    double area_tol = 1e-3 * fmax(1.0, fmax(area_a, area_b));
+    if (fabs(area_a - area_b) > area_tol) return false;
+
+    for (size_t i = 0; i < a.len; ++i) {
+        if (poly_ring_dist(b.pts, b.len, a.pts[i]) > tol) return false;
+        struct pt mid = pt_mid(a.pts[i], a.pts[(i + 1) % a.len]);
+        if (poly_ring_dist(b.pts, b.len, mid) > tol) return false;
+    }
+    for (size_t i = 0; i < b.len; ++i) {
+        if (poly_ring_dist(a.pts, a.len, b.pts[i]) > tol) return false;
+        struct pt mid = pt_mid(b.pts[i], b.pts[(i + 1) % b.len]);
+        if (poly_ring_dist(a.pts, a.len, mid) > tol) return false;
+    }
+    return true;
+}
+
 // Strokes all resolved rings as closed ribbon loops. Enforces CW outer and CCW
 // hole winding before delegating to path_extrude_ring_append() so n_left
 // consistently points outward on outer walls and inward into holes.

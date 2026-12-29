@@ -3745,7 +3745,17 @@ static void t_render_masked_staging(void)
     bad.mask_rect = make_rect(-1, 1, 64, 64);
     render_masked(l, 10U, make_rect(0, 0, 10, 10), bad);
     bad = base_opts;
+    bad.mask_rect = make_rect((unit) UINT16_MAX + 1, 1, 64, 64);
+    render_masked(l, 10U, make_rect(0, 0, 10, 10), bad);
+    bad = base_opts;
+    bad.mask_rect = make_rect(1, (unit) UINT16_MAX + 1, 64, 64);
+    render_masked(l, 10U, make_rect(0, 0, 10, 10), bad);
+    bad = base_opts;
     bad.uv_center = make_pt(NAN, 0.5);
+    render_masked(l, 10U, make_rect(0, 0, 10, 10), bad);
+    bad = base_opts;
+    bad.uv_center = make_pt(2e38, 0.0);
+    bad.uv_half_dx = make_pt(2e38, 0.0);
     render_masked(l, 10U, make_rect(0, 0, 10, 10), bad);
     render_check_layer_empty(test_loc_here(), l);
 
@@ -3887,13 +3897,24 @@ static void t_render_masked_gl(void)
     });
     require(expect_ne(wash_tex, 0U));
 
-    // Mipmapped linear floor texture to verify uniform derivative hoisting across discard edges.
-    const struct rgba mip_col = make_rgba(80, 200, 120, 255);
+    // Mipmapped linear checkerboard floor texture so mip 2 (average of c0/c1)
+    // differs sharply from mip 0 texels, verifying uniform derivative hoisting
+    // across discard edges.
+    const struct rgba mip_c0 = make_rgba(20, 40, 220, 255);
+    const struct rgba mip_c1 = make_rgba(220, 200, 40, 255);
+    float mip_l0[4] = {0}, mip_l1[4] = {0};
+    rgba_to_linear_premul(mip_c0, mip_l0);
+    rgba_to_linear_premul(mip_c1, mip_l1);
+    const struct rgba mip_avg = make_rgba(
+            linear_to_srgb_u8(0.5f * (mip_l0[0] + mip_l1[0])),
+            linear_to_srgb_u8(0.5f * (mip_l0[1] + mip_l1[1])),
+            linear_to_srgb_u8(0.5f * (mip_l0[2] + mip_l1[2])),
+            255);
     locus_cleanup(image_free) struct image mip_img = image_new(4, 4);
     require(!image_is_nil(mip_img));
     for (uint32_t y = 0; y < 4; ++y) {
         for (uint32_t x = 0; x < 4; ++x)
-            *image_at(&mip_img, x, y) = mip_col;
+            *image_at(&mip_img, x, y) = ((x ^ y) & 1U) ? mip_c1 : mip_c0;
     }
     uint32_t mip_tex = render_tex_alloc(&mip_img, (struct render_tex_alloc_opts) {
         .wrap_x = render_wrap_repeat,
@@ -3994,14 +4015,43 @@ static void t_render_masked_gl(void)
     //   Bottom half (y=112, wash alpha=0): even m=255 leaves bg untouched.
     engine_check_px(test_loc_here(), &out, 54, 112, bg, 1);
 
-    // (d) Mipmapped linear floor across discard/painted edge:
+    // (d) Mipmapped linear checkerboard across discard/painted edge:
+    //   uv_half = (16, 16) over 64px => 0.5 cycles/px => 2 texels/px => mip 1/2 average,
+    //   NOT raw mip-0 checkerboard texels.
     engine_check_px(test_loc_here(), &out, 74, 96, bg, 1);
     engine_check_px(test_loc_here(), &out, 84, 96,
-            render_masked_expected(bg, mip_col, rgba_white(), 128, false), 2);
+            render_masked_expected(bg, mip_avg, rgba_white(), 128, false), 4);
     engine_check_px(test_loc_here(), &out, 96, 96,
-            render_masked_expected(bg, mip_col, rgba_white(), 128, false), 2);
-    engine_check_px(test_loc_here(), &out, 108, 96, mip_col, 1);
-    engine_check_px(test_loc_here(), &out, 118, 96, mip_col, 1);
+            render_masked_expected(bg, mip_avg, rgba_white(), 128, false), 4);
+    engine_check_px(test_loc_here(), &out, 108, 96, mip_avg, 4);
+    engine_check_px(test_loc_here(), &out, 118, 96, mip_avg, 4);
+
+    // (e) Semi-transparent tint (a < 255) and render_blend_copy discard preservation:
+    //   m == 0 discards instead of overwriting bg with 0; m == 255 writes tint_semi.
+    const struct rgba tint_semi = make_rgba(200, 100, 60, 128);
+    render_target_begin(rt, bg);
+    l = render_layer_push(1);
+    render_masked(l, 0U, make_rect(0, 0, 64, 64), (struct render_masked_opts) {
+        .mask_tex = mask_tex,
+        .mask_rect = mask_rect,
+        .tint = tint_semi,
+    });
+    render_masked(l, 0U, make_rect(64, 0, 64, 64), (struct render_masked_opts) {
+        .mask_tex = mask_tex,
+        .mask_rect = mask_rect,
+        .tint = tint_a,
+        .blend = render_blend_copy,
+    });
+    render_layer_pop();
+    render_target_end();
+
+    locus_cleanup(image_free) struct image out2 = render_target_read(rt);
+    require(!image_is_nil(out2));
+    engine_check_px(test_loc_here(), &out2, 10, 32, bg, 1);
+    engine_check_px(test_loc_here(), &out2, 54, 32,
+            render_masked_expected(bg, rgba_white(), tint_semi, 255, false), 2);
+    engine_check_px(test_loc_here(), &out2, 74, 32, bg, 1);
+    engine_check_px(test_loc_here(), &out2, 118, 32, tint_a, 1);
 
     render_target_free(rt);
     render_tex_free(mip_tex);

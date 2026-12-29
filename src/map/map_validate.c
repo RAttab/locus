@@ -120,12 +120,7 @@ static bool map_validate_bvh_leaf_entity(
     }
     if (kind == map_kind_area || kind == map_kind_area_op)
         return map_validate_bvh_area_leaf(lvl, leaf, id, kind);
-    if (kind == map_kind_brush) {
-        for (size_t i = 0; i < lvl->brushes.len; ++i) {
-            if (lvl->brushes.v[i].id == id) return false;
-        }
-        return true;
-    }
+    if (kind == map_kind_brush) return false;
     return true;
 }
 

@@ -622,7 +622,7 @@ static void t_map_restore_and_setters(void)
     expect(map_validate(m));
 
     // Detach and restore level preserving ID, child layer IDs, BVH, and index.
-    map_id ent_id = map_new_id(m, map_kind_brush);
+    uint64_t ent_id = m->next_id_seq++;
     bvh_node bnode = bvh_insert(&map_level(m, upper_id)->spatial, make_bbox(1, 2, 5, 6), ent_id);
     expect_ne(bnode, bvh_nil);
     map_level_set_bg(map_level(m, upper_id), str_lit("dd:bg/floor.png"), 64, 64, 2.0, rgba_white(), true);
@@ -902,10 +902,10 @@ static void t_map_resize_and_shift_hooks(void)
     // Overhanging art outside [0..W]x[0..H] must survive resize & shift cleanly.
     bvh_node overhang = bvh_insert(
             &lvl0->spatial, make_bbox(-5.0, -3.0, -1.0, 2.0),
-            map_new_id(m, map_kind_brush));
+            m->next_id_seq++);
     bvh_node inside = bvh_insert(
             &lvl1->spatial, make_bbox(2.0, 4.0, 6.0, 8.0),
-            map_new_id(m, map_kind_brush));
+            m->next_id_seq++);
 
     struct map_test_shift_probe probe = {0};
     size_t removed_calls = 0;
@@ -991,8 +991,8 @@ static void t_map_hist_resize_undo(void)
     // bits under naive inverse shift, so snapshot restore must be bit-exact.
     struct bbox orig0 = make_bbox(1e-12, -1e-12, 1.0 + 1e-12, 2.0 - 1e-12);
     struct bbox orig1 = make_bbox(3.25, 4.5, 7.75, 9.125);
-    bvh_node n0 = bvh_insert(&lvl0->spatial, orig0, map_new_id(m, map_kind_brush));
-    bvh_node n1 = bvh_insert(&lvl1->spatial, orig1, map_new_id(m, map_kind_brush));
+    bvh_node n0 = bvh_insert(&lvl0->spatial, orig0, m->next_id_seq++);
+    bvh_node n1 = bvh_insert(&lvl1->spatial, orig1, m->next_id_seq++);
 
     struct map_test_shift_probe probe = {0};
     map_add_shift_hook(m, map_test_shift_hook_cb, &probe);
@@ -1072,13 +1072,13 @@ static void t_map_hist_resize_undo(void)
 
     // BVH slot-reuse ABA regression & post-resize added level revert.
     struct bbox aba_orig = make_bbox(1.0, 1.0, 2.0, 2.0);
-    map_id aba_id1 = map_new_id(m, map_kind_brush);
+    uint64_t aba_id1 = m->next_id_seq++;
     bvh_node aba_n = bvh_insert(&lvl0->spatial, aba_orig, aba_id1);
     expect_ne(map_hist_resize(m, hist, 5, 5, 0, 0), hist_id_nil);
 
     bvh_remove(&lvl0->spatial, aba_n);
     struct bbox aba_new = make_bbox(20.0, 20.0, 22.0, 22.0);
-    map_id aba_id2 = map_new_id(m, map_kind_brush);
+    uint64_t aba_id2 = m->next_id_seq++;
     bvh_node reused_n = bvh_insert(&lvl0->spatial, aba_new, aba_id2);
     expect_eq(reused_n, aba_n);
 
@@ -1087,7 +1087,7 @@ static void t_map_hist_resize_undo(void)
     struct map_level *post_lvl = map_level(m, post_lvl_id);
     bvh_node post_n = bvh_insert(
             &post_lvl->spatial, make_bbox(10.0, 10.0, 12.0, 12.0),
-            map_new_id(m, map_kind_brush));
+            m->next_id_seq++);
 
     expect(hist_undo(hist, m));
     expect_eq(bvh_val(&lvl0->spatial, reused_n), aba_id2);
@@ -1391,7 +1391,7 @@ static void map_fuzz_op_bvh(struct test_fuzz *fz, struct map_fuzz_state *s)
     uint64_t op = test_fuzz_range(fz, 0, 2);
     if (op == 0 || !lvl->spatial.len) {
         if (lvl->spatial.len < 64 && s->m->next_id_seq <= map_id_seq_mask)
-            (void) bvh_insert(&lvl->spatial, box, map_new_id(s->m, map_kind_brush));
+            (void) bvh_insert(&lvl->spatial, box, s->m->next_id_seq++);
         return;
     }
 
@@ -1474,6 +1474,66 @@ static void t_map_fuzz(void)
     }
 }
 
+struct map_test_free_probe
+{
+    uintptr_t seen;
+    size_t calls;
+};
+
+static void map_test_free_hook_cb(const struct map *m, void *ctx)
+{
+    struct map_test_free_probe *p = ctx;
+    p->seen = (uintptr_t) m;
+    p->calls++;
+}
+
+static void map_test_free_hook_self_del(const struct map *m, void *ctx)
+{
+    size_t *calls = ctx;
+    (*calls)++;
+    map_del_free_hook((struct map *) m, map_test_free_hook_self_del, ctx);
+}
+
+static void t_map_free_hooks(void)
+{
+    struct map *m = map_alloc((struct map_opts) {0});
+    require_not_null(m);
+
+    struct map_test_free_probe probe = {0};
+    struct map_test_free_probe removed = {0};
+    struct map_test_free_probe after = {0};
+    size_t self_calls = 0;
+
+    // Duplicate registration is deduplicated; removed hook does not fire;
+    // re-entrant self-deletion never skips subsequent hooks.
+    map_add_free_hook(m, map_test_free_hook_cb, &probe);
+    map_add_free_hook(m, map_test_free_hook_cb, &probe);
+    map_add_free_hook(m, map_test_free_hook_cb, &removed);
+    map_del_free_hook(m, map_test_free_hook_cb, &removed);
+    map_add_free_hook(m, map_test_free_hook_self_del, &self_calls);
+    map_add_free_hook(m, map_test_free_hook_cb, &after);
+    map_add_free_hook(m, map_test_free_hook_cb, &probe); // still deduplicated
+
+    // > 16 hooks exercises the heap-snapshot fallback in map_fire_free_hooks().
+    struct map_test_free_probe extras[18] = {0};
+    for (size_t i = 0; i < array_len(extras); ++i)
+        map_add_free_hook(m, map_test_free_hook_cb, &extras[i]);
+
+    uintptr_t addr = (uintptr_t) m;
+    map_free(m);
+
+    expect_eq(probe.calls, 1U);
+    expect_eq(probe.seen, addr);
+    expect_eq(removed.calls, 0U);
+    expect_eq(self_calls, 1U);
+    expect_eq(after.calls, 1U);
+    expect_eq(after.seen, addr);
+    for (size_t i = 0; i < array_len(extras); ++i) {
+        expect_eq(extras[i].calls, 1U);
+        expect_eq(extras[i].seen, addr);
+    }
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -1487,6 +1547,7 @@ static const struct test_case map_tests[] = {
     test_case(map_levels_and_layers),
     test_case(map_resize_and_shift_hooks),
     test_case(map_hist_resize_undo),
+    test_case(map_free_hooks),
     test_fuzz_case(map_cfg_fuzz),
     test_fuzz_case(map_fuzz),
 };

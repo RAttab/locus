@@ -39,6 +39,7 @@ static void headless_close(void);
 #include "engine/events.c"
 #include "engine/shaders.c"
 #include "engine/textures.c"
+#include "engine/atlas.c"
 #include "engine/fonts.c"
 #include "engine/fonts_sys.c"
 #include "engine/icons_db.c"

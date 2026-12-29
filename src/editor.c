@@ -26,7 +26,6 @@
 #include "editor/render_brush.c"
 #include "editor/tool_panel.c"
 #include "editor/palette_ui.c"
-#include "editor/tools/stub.c"
 #include "editor/tools/brush.c"
 #include "editor/tools/brush_ui.c"
 #include "editor/tools/brush_canvas.c"

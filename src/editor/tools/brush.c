@@ -18,13 +18,6 @@ enum brush_ckey : uint64_t
     brush_ckey_tint,
 };
 
-enum brush_patch_field : uint8_t
-{
-    brush_field_scale = 0,
-    brush_field_angle,
-    brush_field_tint,
-};
-
 struct brush_mask_row
 {
     map_id brush_id;
@@ -132,32 +125,29 @@ static map_id brush_tool_find_matching_mask(
 }
 
 static void brush_tool_apply_material(
-        struct brush_tool *bt, enum brush_patch_field field,
+        struct brush_tool *bt, enum session_brush_prop_mask field,
         struct str label, uint64_t ckey)
 {
-    uint32_t mask = 0;
     struct session_brush_props props = {0};
     switch (field)
     {
-    case brush_field_scale: {
-        mask = session_brush_prop_scale;
+    case session_brush_prop_scale: {
         props.scale = ui_slider_value(&bt->ui.scale);
         if (!bt->inspect.active) bt->defaults.scale = props.scale;
         break;
     }
-    case brush_field_angle: {
-        mask = session_brush_prop_angle;
+    case session_brush_prop_angle: {
         double deg = ui_slider_value(&bt->ui.angle);
         props.angle = editor_deg_to_rad(deg >= 360.0 ? 0.0 : deg);
         if (!bt->inspect.active) bt->defaults.angle = props.angle;
         break;
     }
-    case brush_field_tint: {
-        mask = session_brush_prop_tint;
+    case session_brush_prop_tint: {
         props.tint = ui_color_value(&bt->ui.tint);
         if (!bt->inspect.active) bt->defaults.tint = props.tint;
         break;
     }
+    default: { return; }
     }
 
     const struct map *m = session_map();
@@ -172,7 +162,7 @@ static void brush_tool_apply_material(
         if (editor_entity_unlocked(m, ids[i])) arr_push(&valid, ids[i]);
     }
     if (valid.len)
-        (void) session_set_brushes_props(valid.v, valid.len, mask, &props, ckey, label);
+        (void) session_set_brushes_props(valid.v, valid.len, field, &props, ckey, label);
 }
 
 
@@ -225,8 +215,11 @@ static void brush_tool_sync(void *ctx, uint32_t dirty)
 
         for (size_t i = 0; i < map_brush_mode_len; ++i)
             ui_button_set_checked(&bt->ui.mode[i], bt->mode == i);
+        bool in_erase = (bt->mode == map_brush_erase);
         ui_button_set_checked(&bt->ui.erase.active, !bt->erase_all);
         ui_button_set_checked(&bt->ui.erase.all, bt->erase_all);
+        ui_widget_disabled(&bt->ui.erase.active, !in_erase);
+        ui_widget_disabled(&bt->ui.erase.all, !in_erase);
 
         ui_slider_set(&bt->ui.radius, bt->dab.radius);
         ui_slider_set(&bt->ui.softness, bt->dab.softness * 100.0);
@@ -310,20 +303,20 @@ static void brush_tool_panel_event(void *ctx)
 
     enum ui_slider_ev s_ev = ui_slider_poll(&bt->ui.scale);
     if (s_ev & ui_slider_ev_changed)
-        brush_tool_apply_material(bt, brush_field_scale, str_lit("Edit Brush Scale"), brush_ckey_scale);
+        brush_tool_apply_material(bt, session_brush_prop_scale, str_lit("Edit Brush Scale"), brush_ckey_scale);
     if (s_ev & ui_slider_ev_done) session_coalesce_break();
 
     enum ui_slider_ev a_ev = ui_slider_poll(&bt->ui.angle);
     if (a_ev & ui_slider_ev_changed)
-        brush_tool_apply_material(bt, brush_field_angle, str_lit("Edit Brush Angle"), brush_ckey_angle);
+        brush_tool_apply_material(bt, session_brush_prop_angle, str_lit("Edit Brush Angle"), brush_ckey_angle);
     if (a_ev & ui_slider_ev_done) session_coalesce_break();
 
     enum ui_color_ev c_ev = ui_color_poll(&bt->ui.tint);
     if (c_ev & ui_color_ev_changed)
-        brush_tool_apply_material(bt, brush_field_tint, str_lit("Edit Brush Tint"), brush_ckey_tint);
+        brush_tool_apply_material(bt, session_brush_prop_tint, str_lit("Edit Brush Tint"), brush_ckey_tint);
     if (c_ev & ui_color_ev_done) session_coalesce_break();
 
-    if (bt->inspect.active) return;
+    if (bt->inspect.active || bt->stroke.active) return;
 
     for (size_t i = 0; i < map_brush_mode_len; ++i) {
         if (!ui_button_event(&bt->ui.mode[i])) continue;
@@ -407,6 +400,7 @@ static void brush_tool_free(void *ctx)
     if (!bt) return;
     brush_tool_cancel_drag(bt);
     brush_clear_mask_rows(bt);
+    ui_label_free(&bt->ui.masks.empty);
     strbuf_free(&bt->masks.sig);
     map_brush_free(&bt->defaults);
     arr_free(&bt->inspect.ids);

@@ -18,6 +18,8 @@ constexpr uint64_t select_tree_areas_group  = (0xFFULL << 56) | 1ULL;
 constexpr uint64_t select_tree_groups_group = (0xFFULL << 56) | 2ULL;
 constexpr uint64_t select_tree_lights_group = (0xFFULL << 56) | 3ULL;
 
+constexpr size_t select_kind_count = 9;
+
 enum select_kind_bit : uint16_t
 {
     select_kind_path   = 1U << 0,
@@ -29,7 +31,7 @@ enum select_kind_bit : uint16_t
     select_kind_text   = 1U << 6,
     select_kind_light  = 1U << 7,
     select_kind_brush  = 1U << 8,
-    select_kind_all    = 0x1FFU,
+    select_kind_all    = (1U << select_kind_count) - 1U,
 };
 
 enum select_drag_kind : uint8_t
@@ -110,7 +112,7 @@ struct select_tool
         struct
         {
             struct ui_section sec;
-            struct ui_button kinds[9], reset;
+            struct ui_button kinds[select_kind_count], reset;
             struct ui_dropdown layer;
         } filter;
 

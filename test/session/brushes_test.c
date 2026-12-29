@@ -377,6 +377,39 @@ static void t_session_brushes_live_strokes(void)
     expect(!session_brush_stroke_active());
     expect(map_brush_eq(map_brush_get_c(m, m1), &post_e1));
 
+    // 8. Contradictory all_layer_masks + explicit brush/create_src rejected cleanly.
+    expect(session_set_active_level(lvl0));
+    expect_eq(session_brush_stroke_begin(lyr1, m1, nullptr, true), map_id_nil);
+    expect_eq(session_brush_stroke_begin(lyr1, map_id_nil, &create_src, true), map_id_nil);
+
+    // 9. Mutating uncommitted auto-created brush via props/reorder or adding a level
+    //    auto-cancels the active stroke cleanly without wedging undo history.
+    map_id uc_b = session_brush_stroke_begin(lyr0, map_id_nil, &create_src, false);
+    require(uc_b);
+    expect(session_brush_stroke_dab(make_pt(1.5, 1.5), &paint_dab));
+    struct session_brush_props p_scale = { .scale = 2.0 };
+    expect(!session_set_brushes_props(
+            &uc_b, 1, session_brush_prop_scale, &p_scale, 0, str_nil()));
+    expect(!session_brush_stroke_active());
+    expect_null(map_brush_get_c(m, uc_b));
+    expect(map_validate(m));
+
+    uc_b = session_brush_stroke_begin(lyr1, map_id_nil, &create_src, false);
+    require(uc_b);
+    expect(!session_reorder_entities(&uc_b, 1, map_zorder_back));
+    expect(!session_brush_stroke_active());
+    expect_null(map_brush_get_c(m, uc_b));
+    expect(map_validate(m));
+
+    uc_b = session_brush_stroke_begin(lyr0, map_id_nil, &create_src, false);
+    require(uc_b);
+    map_id lvl2 = session_add_level(str_lit("Attic"), 2);
+    require(lvl2);
+    expect(!session_brush_stroke_active());
+    expect_null(map_brush_get_c(m, uc_b));
+    session_undo();
+    expect(map_validate(m));
+
     session_test_end(&log);
 }
 

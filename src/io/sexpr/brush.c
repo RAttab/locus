@@ -173,26 +173,53 @@ typedef arr(struct io_brush_tile_rect) io_brush_tile_rect_arr;
 struct io_brush_r_state
 {
     io_brush_tile_rect_arr seen;
-    uint64_t decoded_px;
+    struct bvh tree;
+    uint64_t local_decoded_px;
+    uint64_t *decoded_px;
 };
 
 static void io_brush_r_state_free(struct io_brush_r_state *st)
 {
+    bvh_free(&st->tree);
     arr_free(&st->seen);
     *st = (struct io_brush_r_state) {0};
 }
 
-static bool io_brush_tile_rect_push(
-        io_brush_tile_rect_arr *seen, struct io_brush_tile_rect rect)
+struct io_brush_overlap_ctx
 {
-    if (seen->len >= map_brush_max_chunks) return false;
-    for (size_t i = 0; i < seen->len; ++i) {
-        struct io_brush_tile_rect r = seen->v[i];
-        if (rect.x0 < r.x1 && r.x0 < rect.x1 &&
-            rect.y0 < r.y1 && r.y0 < rect.y1)
-            return false;
+    const io_brush_tile_rect_arr *seen;
+    struct io_brush_tile_rect rect;
+    bool hit;
+};
+
+static bool io_brush_overlap_visit(
+        bvh_node, struct bbox, uint64_t val, void *raw)
+{
+    struct io_brush_overlap_ctx *octx = raw;
+    struct io_brush_tile_rect r = octx->seen->v[(size_t) val];
+    if (octx->rect.x0 < r.x1 && r.x0 < octx->rect.x1 &&
+        octx->rect.y0 < r.y1 && r.y0 < octx->rect.y1)
+    {
+        octx->hit = true;
+        return false;
     }
-    arr_push(seen, rect);
+    return true;
+}
+
+static bool io_brush_tile_rect_push(
+        struct io_brush_r_state *st, struct io_brush_tile_rect rect)
+{
+    if (st->seen.len >= map_brush_max_chunks) return false;
+    struct bbox q = make_bbox(
+            (double) rect.x0, (double) rect.y0,
+            (double) rect.x1, (double) rect.y1);
+    struct io_brush_overlap_ctx octx = { .seen = &st->seen, .rect = rect };
+    (void) bvh_query_bbox(&st->tree, q, io_brush_overlap_visit, &octx);
+    if (octx.hit) return false;
+
+    size_t idx = st->seen.len;
+    if (bvh_insert(&st->tree, q, (uint64_t) idx) == bvh_nil) return false;
+    arr_push(&st->seen, rect);
     return true;
 }
 
@@ -248,7 +275,7 @@ static bool io_r_brush_tile(
         return false;
 
     uint64_t tile_px = (uint64_t) info.w * (uint64_t) info.h;
-    if (tile_px > io_brush_max_decode_px - st->decoded_px) return false;
+    if (tile_px > io_brush_max_decode_px - *st->decoded_px) return false;
 
     if (ox_px < io_brush_min_px || oy_px < io_brush_min_px ||
         ox_px > io_brush_max_px - (int64_t) (info.w - 1) ||
@@ -261,8 +288,8 @@ static bool io_r_brush_tile(
         .x1 = ox_px + (int64_t) info.w,
         .y1 = oy_px + (int64_t) info.h,
     };
-    if (!io_brush_tile_rect_push(&st->seen, rect)) return false;
-    st->decoded_px += tile_px;
+    if (!io_brush_tile_rect_push(st, rect)) return false;
+    *st->decoded_px += tile_px;
 
     locus_cleanup(image_free) struct image img = image_decode(raw.v, raw.len);
     if (image_is_nil(img) || img.w != info.w || img.h != info.h) return false;
@@ -278,6 +305,8 @@ static bool io_r_brush_tiles(
     htable_clear(&out->chunk_index);
 
     locus_cleanup(io_brush_r_state_free) struct io_brush_r_state st = {0};
+    st.decoded_px = (ctx && ctx->brush_decoded_px)
+        ? ctx->brush_decoded_px : &st.local_decoded_px;
     struct str tk = {0};
     while (reader_next_form(in, &tk)) {
         if (str_eq(tk, str_lit("tile"))) {

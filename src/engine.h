@@ -16,5 +16,6 @@
 #include "engine/icons_db.h"
 #include "engine/icons.h"
 #include "engine/render.h"
+#include "engine/atlas.h"
 #include "engine/light.h"
 #include "engine/events.h"

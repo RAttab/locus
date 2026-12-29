@@ -50,3 +50,17 @@ static inline struct pt curve_quad_from_midpoint(
             2.0 * mid.x - 0.5 * (p0.x + p2.x),
             2.0 * mid.y - 0.5 * (p0.y + p2.y));
 }
+
+// Iterative Ramer-Douglas-Peucker polyline simplification (Ramer 1972;
+// Douglas & Peucker 1973; see algos/curves.html#rdp).
+// Deduplicates consecutive finite points and clears/fills out (tol >= 0).
+// Open-arc variant preserves endpoints and returns true iff out->len >= 1.
+[[nodiscard]] bool curve_simplify_open(
+        const struct pt *pts, size_t len, double tol, pt_arr *out);
+
+// Closed-loop RDP via antipodal 2-anchor split [0, i1] & [i1, n] (mod n),
+// enforcing >= 3 vertices, non-degenerate signed area above 1e-12 plus
+// floating-point cancellation bound, and Y-down winding
+// (want_cw == true -> CW outer, false -> CCW hole).
+[[nodiscard]] bool curve_simplify_closed(
+        const struct pt *pts, size_t len, double tol, bool want_cw, pt_arr *out);

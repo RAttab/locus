@@ -183,6 +183,19 @@ bool geom_segs_intersect(
     return false;
 }
 
+static double geom_pt_dist_safe(struct pt p, struct pt q)
+{
+    int shift = 0;
+    double dx = p.x - q.x;
+    double dy = p.y - q.y;
+    if (!f64_all_finite(dx, dy)) {
+        shift = 1;
+        dx = 0.5 * p.x - 0.5 * q.x;
+        dy = 0.5 * p.y - 0.5 * q.y;
+    }
+    return ldexp(hypot(dx, dy), shift);
+}
+
 double geom_pt_seg_dist(struct pt p, struct pt a, struct pt b)
 {
     if (!pt_finite(p) || !pt_finite(a) || !pt_finite(b)) return NAN;
@@ -209,9 +222,14 @@ double geom_pt_seg_dist(struct pt p, struct pt a, struct pt b)
     struct pt ab_s = make_pt(ldexp(abx, -exp), ldexp(aby, -exp));
     struct pt ap_s = make_pt(ldexp(apx, -exp), ldexp(apy, -exp));
     double l2 = pt_dot(ab_s, ab_s);
-    double t = (l2 > 0.0) ? locus_bound(pt_dot(ap_s, ab_s) / l2, 0.0, 1.0) : 0.0;
-    struct pt d = pt_sub(ap_s, pt_scale(ab_s, t));
-    return ldexp(hypot(d.x, d.y), exp + shift);
+    if (l2 == 0.0) return geom_pt_dist_safe(p, a);
+
+    double dot = pt_dot(ap_s, ab_s);
+    if (dot <= 0.0) return geom_pt_dist_safe(p, a);
+    if (dot >= l2) return geom_pt_dist_safe(p, b);
+
+    double perp = fabs(pt_cross(ap_s, ab_s)) / hypot(ab_s.x, ab_s.y);
+    return ldexp(perp, exp + shift);
 }
 
 static bool geom_pt_in_tri_cw(
@@ -254,26 +272,52 @@ static bool geom_ring_contains_stride(
     return inside;
 }
 
-// Shoelace signed area anchored at v[0] to reduce cancellation at large
-// coordinates. In Y-down (+X right, +Y down), CW > 0 and CCW < 0.
-static double geom_ring_area_stride(const void *base, size_t stride, size_t len)
+// Shoelace signed area anchored at the lexicographically smallest (x, y) vertex
+// so cancellation is reduced at large coordinates AND the anchor stays invariant
+// under cyclic rotation and arr_reverse(). When opt_out_mag is non-null, writes
+// 0.5 * sum(|ax*by| + |ay*bx|) to bound floating-point cancellation noise.
+// In Y-down (+X right, +Y down), CW > 0 and CCW < 0.
+static double geom_ring_area_mag_stride(
+        const void *base, size_t stride, size_t len, double *opt_out_mag)
 {
+    if (opt_out_mag) *opt_out_mag = 0.0;
     if (!base || len < 3) return 0.0;
 
     struct pt o = geom_stride_pt(base, stride, 0);
-    struct pt prev = geom_stride_pt(base, stride, 1);
-    if (!pt_finite(o) || !pt_finite(prev)) return 0.0;
+    if (!pt_finite(o)) {
+        if (opt_out_mag) *opt_out_mag = INFINITY;
+        return 0.0;
+    }
+    for (size_t i = 1; i < len; ++i) {
+        struct pt p = geom_stride_pt(base, stride, i);
+        if (!pt_finite(p)) {
+            if (opt_out_mag) *opt_out_mag = INFINITY;
+            return 0.0;
+        }
+        if (p.x < o.x || (p.x == o.x && p.y < o.y)) o = p;
+    }
 
     double sum = 0.0;
-    for (size_t i = 1; i + 1 < len; ++i) {
-        struct pt cur = geom_stride_pt(base, stride, i + 1);
-        if (!pt_finite(cur)) return 0.0;
-        sum += pt_cross(pt_sub(prev, o), pt_sub(cur, o));
-        prev = cur;
+    double mag = 0.0;
+    struct pt a = pt_sub(geom_stride_pt(base, stride, 0), o);
+    for (size_t i = 0; i < len; ++i) {
+        struct pt b = pt_sub(geom_stride_pt(base, stride, (i + 1) % len), o);
+        double p1 = a.x * b.y;
+        double p2 = a.y * b.x;
+        sum += p1 - p2;
+        mag += fabs(p1) + fabs(p2);
+        a = b;
     }
 
     double area = 0.5 * sum;
+    double half_mag = 0.5 * mag;
+    if (opt_out_mag) *opt_out_mag = isfinite(half_mag) ? half_mag : INFINITY;
     return isfinite(area) ? area : 0.0;
+}
+
+static double geom_ring_area_stride(const void *base, size_t stride, size_t len)
+{
+    return geom_ring_area_mag_stride(base, stride, len, nullptr);
 }
 
 // Horizontal band (y0, y1) of height dy = y1 - y0 between two consecutive
@@ -520,4 +564,56 @@ static size_t geom_arc_steps(
     double raw = ceil(fabs(sweep) / step);
     if (!isfinite(raw) || raw >= (double) max_steps) return max_steps;
     return locus_bound((size_t) raw, min_steps, max_steps);
+}
+
+
+// -----------------------------------------------------------------------------
+// procedural noise
+// -----------------------------------------------------------------------------
+
+// Stafford Mix13 64-bit integer lattice hash mapped onto [-1.0, 1.0).
+static inline double geom_noise_lattice_val(int64_t ix, int64_t iy)
+{
+    uint64_t h = (uint64_t) ix * 0x9E3779B185EBCA87ULL
+               ^ (uint64_t) iy * 0xC2B2AE3D27D4EB4FULL
+               ^ 0x165667B19E3779F9ULL;
+    h ^= h >> 30;
+    h *= 0xBF58476D1CE4E5B9ULL;
+    h ^= h >> 27;
+    h *= 0x94D049BB133111EBULL;
+    h ^= h >> 31;
+    return ((double) (h >> 11) * (1.0 / 9007199254740992.0)) * 2.0 - 1.0;
+}
+
+static double geom_noise_value_1(double x, double y)
+{
+    int64_t ix = (int64_t) floor(x);
+    int64_t iy = (int64_t) floor(y);
+    double fx = x - (double) ix;
+    double fy = y - (double) iy;
+
+    double ux = fx * fx * (3.0 - 2.0 * fx);
+    double uy = fy * fy * (3.0 - 2.0 * fy);
+
+    double v00 = geom_noise_lattice_val(ix, iy);
+    double v10 = geom_noise_lattice_val(ix + 1, iy);
+    double v01 = geom_noise_lattice_val(ix, iy + 1);
+    double v11 = geom_noise_lattice_val(ix + 1, iy + 1);
+
+    double vx0 = v00 + (v10 - v00) * ux;
+    double vx1 = v01 + (v11 - v01) * ux;
+    return vx0 + (vx1 - vx0) * uy;
+}
+
+// 2-octave fractional Brownian motion (lacunarity 2, gain 0.5, normalized by 2/3 + 1/3).
+double geom_noise_fbm2(double x, double y)
+{
+    if (!f64_all_finite(x, y)) return 0.0;
+    // Wrap extreme coordinates before octave 2 scaling so |x| >= DBL_MAX / 2 stays finite.
+    if (fabs(x) >= 1e15) x = fmod(x, 65536.0);
+    if (fabs(y) >= 1e15) y = fmod(y, 65536.0);
+    double o1 = geom_noise_value_1(x, y);
+    // Offset octave 2 to break radial symmetry around (0, 0).
+    double o2 = geom_noise_value_1(x * 2.0 + 17.3, y * 2.0 - 31.7);
+    return (2.0 / 3.0) * o1 + (1.0 / 3.0) * o2;
 }

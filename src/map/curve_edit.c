@@ -533,3 +533,36 @@ bool map_curve_flip(
     copy = (struct map_curve) {0};
     return true;
 }
+
+struct map_curve map_curve_reverse(const struct map_curve *src)
+{
+    assert(src);
+    size_t n = src->pts.len;
+    if (n <= 1) return map_curve_clone(src);
+
+    size_t seg_n = map_curve_seg_count(src);
+    struct map_curve dst = {
+        .closed = src->closed,
+        .catmull_rom = src->catmull_rom,
+    };
+    arr_resize(&dst.pts, n);
+    arr_resize(&dst.segs, n);
+
+    for (size_t k = 0; k < n; ++k)
+        dst.pts.v[k] = src->pts.v[n - 1 - k];
+
+    for (size_t k = 0; k < seg_n; ++k) {
+        size_t s = src->closed ? ((n - 2 - k + n) % n) : (seg_n - 1 - k);
+        struct map_curve_seg seg = src->segs.v[s];
+        if (seg.kind == map_seg_bulge) {
+            seg.bulge = -seg.bulge;
+        }
+        else if (seg.kind == map_seg_cubic) {
+            struct pt tmp = seg.c1;
+            seg.c1 = seg.c2;
+            seg.c2 = tmp;
+        }
+        dst.segs.v[k] = seg;
+    }
+    return dst;
+}

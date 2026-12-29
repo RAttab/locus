@@ -245,3 +245,13 @@ static inline double geom_pt_seg_dist2(struct pt p, struct pt a, struct pt b)
     struct pt d = pt_sub(ap_s, pt_scale(ab_s, t));
     return ldexp(pt_dot(d, d), 2 * (exp + shift));
 }
+
+
+// -----------------------------------------------------------------------------
+// procedural noise
+// -----------------------------------------------------------------------------
+
+// Deterministic 2-octave Hermite value-noise fBm in [-1.0, 1.0] using Stafford
+// Mix13 lattice hashing and cubic smoothstep interpolation (Perlin/Musgrave
+// fractional Brownian motion; see algos/polygons.html#sweep-roughen).
+[[nodiscard]] double geom_noise_fbm2(double x, double y);

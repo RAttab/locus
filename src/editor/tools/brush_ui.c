@@ -254,7 +254,7 @@ static void brush_tool_build_layout(struct brush_tool *bt)
                     ui_field("Noise",    &bt->ui.noise);
                 }
 
-                ui_rule();
+                ui_rule(.pad = ui_gap_lg);
 
                 ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
                     ui_header("Layer Masks");
@@ -268,7 +268,7 @@ static void brush_tool_build_layout(struct brush_tool *bt)
                        .radius = ui_radius_ctrl, .scroll = &bt->ui.masks.scroll,
                        .handle = &bt->nodes.masks.list) {}
 
-                ui_rule();
+                ui_rule(.pad = ui_gap_lg);
             }
 
             ui_header("Material");

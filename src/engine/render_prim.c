@@ -451,6 +451,11 @@ void render_masked(
     if (!pt_finite(opts.uv_center) || !pt_finite(opts.uv_half_dx) || !pt_finite(opts.uv_half_dy))
         return;
 
+    // Guard worst-case corner UV sums and dFdx/dFdy finite differences in float32.
+    double max_u = fabs(opts.uv_center.x) + fabs(opts.uv_half_dx.x) + fabs(opts.uv_half_dy.x);
+    double max_v = fabs(opts.uv_center.y) + fabs(opts.uv_half_dx.y) + fabs(opts.uv_half_dy.y);
+    if (!isfinite((float) (2.0 * max_u)) || !isfinite((float) (2.0 * max_v))) return;
+
     struct render_xform xf = {0};
     if (!render_xform_init(opts.area, &xf)) return;
 
@@ -460,6 +465,9 @@ void render_masked(
     float cx = (float) center.x, cy = (float) center.y;
     float hw = (float) half.x, hh = (float) half.y;
     if (!f64_all_finite(cx, cy) || !f32_is_pos(hw) || !f32_is_pos(hh)) return;
+    if (!isfinite((float) (fabs(center.x) + half.x)) ||
+        !isfinite((float) (fabs(center.y) + half.y)))
+        return;
 
     struct rgba tint = rgba_is_nil(opts.tint) ? rgba_white() : opts.tint;
     uint32_t mask_org = ((uint32_t) opts.mask_rect.x & 0xFFFFu)

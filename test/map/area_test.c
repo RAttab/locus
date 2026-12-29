@@ -1072,9 +1072,14 @@ static void t_area_shape_brush(void)
 
     // 6. Extreme span (0, 0) -> (1e20, 0) with roughness = 0.5 avoids float-cast-overflow UB.
     struct pt huge_pts[2] = { { 0.0, 0.0 }, { 1e20, 0.0 } };
-    (void) map_area_shape_brush(huge_pts, 2, (struct map_area_brush_opts) {
+    if (map_area_shape_brush(huge_pts, 2, (struct map_area_brush_opts) {
         .radius = 1.0, .roughness = 0.5, .rdp_tol = 0.02,
-    }, &rings);
+    }, &rings)) {
+        area_check_brush_geom(test_loc_here(), &rings, &geom);
+    }
+    else {
+        expect_eq(rings.len, 0UL);
+    }
 
     // 7. Tight loop with large rdp_tol = 0.5 stays clean (!geom.has_error).
     struct pt tight_pts[5] = {

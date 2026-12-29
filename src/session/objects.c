@@ -641,6 +641,7 @@ bool session_reorder_entities(
         const map_id *ids, size_t len, enum map_zorder_op op)
 {
     if (!sess.map || !ids || !len || op > map_zorder_back) return false;
+    session_brush_stroke_cancel_impl(true);
 
     locus_cleanup(htable_free) struct htable seen = {0};
     locus_cleanup(arr_cleanup) map_id_arr leaves = {0};

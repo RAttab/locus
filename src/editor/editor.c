@@ -11,7 +11,18 @@
 static void editor_tool_panel_init(struct chrome_view_state *, struct editor *);
 static void editor_tool_panel_mount_slot(struct editor *, enum session_tool);
 static void editor_light_on_session_change(struct editor *, uint32_t dirty);
-static const struct editor_tool_ops editor_stub_tool_ops;
+
+static const struct editor_tool_ops *const editor_default_tool_ops[session_tool_len] = {
+    [session_tool_select] = &editor_select_tool_ops,
+    [session_tool_area]   = &editor_area_tool_ops,
+    [session_tool_brush]  = &editor_brush_tool_ops,
+    [session_tool_path]   = &editor_path_tool_ops,
+    [session_tool_wall]   = &editor_wall_tool_ops,
+    [session_tool_portal] = &editor_portal_tool_ops,
+    [session_tool_object] = &editor_object_tool_ops,
+    [session_tool_text]   = &editor_text_tool_ops,
+    [session_tool_light]  = &editor_light_tool_ops,
+};
 
 static const struct editor_tool_ops *editor_tool_ops_table[session_tool_len] = {0};
 static struct editor *editor_active = nullptr;
@@ -58,7 +69,11 @@ void editor_render_invalidate(void)
 static const struct editor_tool_ops *editor_ops_for(enum session_tool tool)
 {
     assert(tool < session_tool_len);
-    return editor_tool_ops_table[tool] ? editor_tool_ops_table[tool] : &editor_stub_tool_ops;
+    const struct editor_tool_ops *ops = editor_tool_ops_table[tool]
+        ? editor_tool_ops_table[tool]
+        : editor_default_tool_ops[tool];
+    assert(ops);
+    return ops;
 }
 
 static struct editor_tool_slot *editor_active_slot(struct editor *ed)
@@ -279,24 +294,10 @@ static struct editor *editor_alloc(void)
 
 static void editor_init_tools(void)
 {
-    if (!editor_tool_ops_table[session_tool_select])
-        editor_tool_ops_table[session_tool_select] = &editor_select_tool_ops;
-    if (!editor_tool_ops_table[session_tool_area])
-        editor_tool_ops_table[session_tool_area] = &editor_area_tool_ops;
-    if (!editor_tool_ops_table[session_tool_brush])
-        editor_tool_ops_table[session_tool_brush] = &editor_brush_tool_ops;
-    if (!editor_tool_ops_table[session_tool_path])
-        editor_tool_ops_table[session_tool_path] = &editor_path_tool_ops;
-    if (!editor_tool_ops_table[session_tool_wall])
-        editor_tool_ops_table[session_tool_wall] = &editor_wall_tool_ops;
-    if (!editor_tool_ops_table[session_tool_portal])
-        editor_tool_ops_table[session_tool_portal] = &editor_portal_tool_ops;
-    if (!editor_tool_ops_table[session_tool_object])
-        editor_tool_ops_table[session_tool_object] = &editor_object_tool_ops;
-    if (!editor_tool_ops_table[session_tool_text])
-        editor_tool_ops_table[session_tool_text] = &editor_text_tool_ops;
-    if (!editor_tool_ops_table[session_tool_light])
-        editor_tool_ops_table[session_tool_light] = &editor_light_tool_ops;
+    for (size_t i = 0; i < session_tool_len; ++i) {
+        if (!editor_tool_ops_table[i])
+            editor_tool_ops_table[i] = editor_default_tool_ops[i];
+    }
 }
 
 void editor_register(void)
@@ -857,7 +858,7 @@ bool editor_find_wall_snap(
         .m = m,
         .lvl = lvl,
         .world = world,
-        .tol = editor_curve_tol(editor_px_per_cell()),
+        .tol = editor_curve_canvas_tol,
         .max_d2 = max_d2,
         .best = { .d2 = max_d2 },
     };

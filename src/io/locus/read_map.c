@@ -346,7 +346,13 @@ bool io_locus_load_mem(
     struct reader *in = io_locus_open_mem(&cfg, name, src, &nbuf, opt_out_rep);
     if (!in) return false;
 
-    struct io_sexpr_r_ctx ctx = { .strict = false, .by_seq = true, .rep = opt_out_rep };
+    uint64_t brush_decoded_px = 0;
+    struct io_sexpr_r_ctx ctx = {
+        .strict = false,
+        .by_seq = true,
+        .rep = opt_out_rep,
+        .brush_decoded_px = &brush_decoded_px,
+    };
     locus_cleanup(io_locus_load_state_free) struct io_locus_load_state st = {
         .parsed = { .map = mem_alloc_t(st.parsed.map) },
     };

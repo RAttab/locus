@@ -452,7 +452,6 @@ static void t_brush_regressions(void)
             .name = str_lit("SyncSpatial"),
         });
         require_not_null(m);
-        expect_ne(m->doc_id, 0ULL);
         expect(map_active_layer_c(m) == map_active_layer(m));
 
         map_id lyr0 = map_active_layer_c(m)->id;
@@ -492,6 +491,8 @@ static void t_brush_regressions(void)
         expect_gt(c2->gen, g_pre);
 
         locus_cleanup(map_brush_free) struct map_brush cloned = map_brush_clone(&b);
+        expect_eq(cloned.chunks.v[0]->gen, c2->gen);
+        expect(map_brush_dab_apply(&cloned, nullptr, make_pt(0.5, 0.5), &dab));
         expect_gt(cloned.chunks.v[0]->gen, c2->gen);
     }
 
@@ -531,6 +532,37 @@ static void t_brush_regressions(void)
         expect_null(map_brush_chunk_get_c(&full, -1, 0));
         expect_eq(map_brush_chunk_get_c(&full, 0, 0)->px[32 * 64 + 0], 255);
         expect(map_brush_valid(&full));
+
+        // 4b. Chunk-swapping stroke at map_brush_max_chunks: erase (0, 0) and paint (-1, 0)
+        // stays at 16384 chunks and its XOR+RLE delta undoes/redoes cleanly (self-inverse).
+        locus_cleanup(map_brush_free) struct map_brush pre_swap = map_brush_clone(&full);
+        locus_cleanup(map_brush_stroke_free) struct map_brush_stroke swap_s = {0};
+        struct map_brush_dab erase_all = brush_test_make_dab(map_brush_erase, 2.0, 0.0, 1.0, 0.0);
+        struct map_brush_dab paint_one = brush_test_make_dab(map_brush_paint, 0.4, 0.0, 1.0, 0.0);
+        expect(map_brush_dab_apply(&full, &swap_s, make_pt(1.0, 1.0), &erase_all));
+        expect_null(map_brush_chunk_get_c(&full, 0, 0));
+        expect_eq(full.chunks.len, map_brush_max_chunks - 1);
+        expect(map_brush_dab_apply(&full, &swap_s, make_pt(-1.0, 1.0), &paint_one));
+        expect_not_null(map_brush_chunk_get_c(&full, -1, 0));
+        expect_eq(full.chunks.len, map_brush_max_chunks);
+
+        locus_cleanup(map_brush_free) struct map_brush post_swap = map_brush_clone(&full);
+        locus_cleanup(map_brush_delta_free) struct map_brush_delta swap_d = {0};
+        require(map_brush_stroke_finish(&full, &swap_s, &swap_d));
+        expect(map_brush_delta_apply(&full, &swap_d));
+        expect(map_brush_eq(&full, &pre_swap));
+        expect(map_brush_delta_apply(&full, &swap_d));
+        expect(map_brush_eq(&full, &post_swap));
+
+        // 4c. Paint dab straddling 2 missing chunks at map_brush_max_chunks - 1 fails atomically.
+        expect(map_brush_dab_apply(&full, nullptr, make_pt(-1.0, 1.0), &erase_all));
+        expect_eq(full.chunks.len, map_brush_max_chunks - 1);
+        struct map_brush_dab straddle = brush_test_make_dab(map_brush_paint, 0.8, 0.0, 1.0, 0.0);
+        expect(!map_brush_dab_apply(&full, nullptr, make_pt(-2.0, -1.0), &straddle));
+        expect_eq(full.chunks.len, map_brush_max_chunks - 1);
+        expect_null(map_brush_chunk_get_c(&full, -1, -1));
+        expect_null(map_brush_chunk_get_c(&full, -2, -1));
+        expect(map_brush_valid(&full));
     }
 
     // 5. map_brush_delta_apply rejects duplicate (cx, cy) and ignores all-zero missing chunk.
@@ -538,12 +570,8 @@ static void t_brush_regressions(void)
         locus_cleanup(map_brush_free) struct map_brush b = map_brush_default();
         struct map_brush_delta dup = {0};
         for (int i = 0; i < 2; ++i) {
-            struct map_brush_chunk_delta cd = { .cx = 0, .cy = 0 };
-            arr_push(&cd.rle, 0x80);
-            arr_push(&cd.rle, 0xFF);
-            arr_push(&cd.rle, 0x7F);
             // Encode 4096 bytes: 1 literal (0xFF) + 4095 zeros (31 * 128 + 127).
-            arr_clear(&cd.rle);
+            struct map_brush_chunk_delta cd = { .cx = 0, .cy = 0 };
             arr_push(&cd.rle, 0x80);
             arr_push(&cd.rle, 0xFF);
             for (int r = 0; r < 31; ++r) arr_push(&cd.rle, 127);
@@ -566,20 +594,20 @@ static void t_brush_regressions(void)
         map_brush_delta_free(&zero_d);
     }
 
-    // 6. map_noise_fbm2 edge cases: +/-1e308, NaN, +/-Inf, subnormals, -0.0.
+    // 6. geom_noise_fbm2 edge cases: +/-1e308, NaN, +/-Inf, subnormals, -0.0.
     {
         static constexpr double vals[] = {
             1e308, -1e308, DBL_TRUE_MIN, -DBL_TRUE_MIN, -0.0, 0.0,
         };
         for (size_t i = 0; i < array_len(vals); ++i) {
-            double v = map_noise_fbm2(vals[i], -vals[i]);
+            double v = geom_noise_fbm2(vals[i], -vals[i]);
             expect(isfinite(v));
             expect_ge(v, -1.0);
             expect_le(v, 1.0);
         }
-        expect_near(map_noise_fbm2(NAN, 0.0), 0.0, 0.0);
-        expect_near(map_noise_fbm2(0.0, INFINITY), 0.0, 0.0);
-        expect_near(map_noise_fbm2(-INFINITY, 1.0), 0.0, 0.0);
+        expect_near(geom_noise_fbm2(NAN, 0.0), 0.0, 0.0);
+        expect_near(geom_noise_fbm2(0.0, INFINITY), 0.0, 0.0);
+        expect_near(geom_noise_fbm2(-INFINITY, 1.0), 0.0, 0.0);
     }
 }
 
@@ -738,10 +766,16 @@ static void t_brush_validate_failures(void)
     arr_push(&lvl->layers.v[0].items, saved_item);
     expect(map_validate(m));
 
-    // 5. Mistakenly inserted into spatial BVH.
+    // 5. Mistakenly inserted into spatial BVH (both live and stale/bogus brush IDs).
     bvh_node bad_node = bvh_insert(&lvl->spatial, make_bbox(0, 0, 2, 2), bid);
     expect(!map_validate(m));
     bvh_remove(&lvl->spatial, bad_node);
+    expect(map_validate(m));
+
+    map_id bogus_bid = make_map_id(map_kind_brush, 999999U);
+    bvh_node bogus_node = bvh_insert(&lvl->spatial, make_bbox(0, 0, 2, 2), bogus_bid);
+    expect(!map_validate(m));
+    bvh_remove(&lvl->spatial, bogus_node);
     expect(map_validate(m));
 }
 

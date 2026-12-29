@@ -26,16 +26,19 @@ static void brush_tool_poll_cmds(struct brush_tool *bt)
     switch (cmd)
     {
     case chrome_cmd_brush_mode_paint: {
+        if (bt->stroke.active) break;
         bt->mode = map_brush_paint;
         brush_tool_sync(bt, 0);
         break;
     }
     case chrome_cmd_brush_mode_erase: {
+        if (bt->stroke.active) break;
         bt->mode = map_brush_erase;
         brush_tool_sync(bt, 0);
         break;
     }
     case chrome_cmd_brush_mode_smooth: {
+        if (bt->stroke.active) break;
         bt->mode = map_brush_smooth;
         brush_tool_sync(bt, 0);
         break;
@@ -123,7 +126,10 @@ static void brush_tool_stroke_begin_click(
     if (bt->target_id == map_id_nil && eff_mode == map_brush_paint)
         bt->target_id = sid;
 
-    (void) session_brush_stroke_dab(wp, &dab);
+    if (!session_brush_stroke_dab(wp, &dab)) {
+        chrome_log(st_warn, "Brush chunk limit reached");
+        brush_tool_cancel_drag(bt);
+    }
 }
 
 static void brush_tool_stroke_update(
@@ -147,7 +153,11 @@ static void brush_tool_stroke_update(
     struct map_brush_dab dab = bt->dab;
     dab.mode = bt->stroke.mode;
     if (!pt_eq(wp, bt->stroke.last_w)) {
-        (void) session_brush_stroke_seg(bt->stroke.last_w, wp, &dab, &bt->stroke.acc_dist);
+        if (!session_brush_stroke_seg(bt->stroke.last_w, wp, &dab, &bt->stroke.acc_dist)) {
+            chrome_log(st_warn, "Brush chunk limit reached");
+            brush_tool_cancel_drag(bt);
+            return;
+        }
         bt->stroke.last_w = wp;
     }
 

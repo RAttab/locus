@@ -235,9 +235,51 @@ static void map_init_default_layers(
 // lifecycle & IDs
 // -----------------------------------------------------------------------------
 
+void map_add_free_hook(struct map *m, map_free_fn fn, void *ctx)
+{
+    assert(m && fn);
+    for (size_t i = 0; i < m->free_hooks.len; ++i) {
+        if (m->free_hooks.v[i].fn == fn && m->free_hooks.v[i].ctx == ctx)
+            return;
+    }
+    arr_push(&m->free_hooks, ((struct map_free_hook) { .fn = fn, .ctx = ctx }));
+}
+
+void map_del_free_hook(struct map *m, map_free_fn fn, void *ctx)
+{
+    assert(m && fn);
+    for (size_t i = 0; i < m->free_hooks.len; ++i) {
+        if (m->free_hooks.v[i].fn == fn && m->free_hooks.v[i].ctx == ctx) {
+            arr_erase(&m->free_hooks, i);
+            return;
+        }
+    }
+}
+
+static void map_fire_free_hooks(struct map *m)
+{
+    if (!m->free_hooks.len) return;
+
+    struct map_free_hook stack_buf[16];
+    locus_cleanup(arr_cleanup) arr(struct map_free_hook) heap_buf = {0};
+    const struct map_free_hook *hooks = stack_buf;
+    size_t n = m->free_hooks.len;
+    if (n <= array_len(stack_buf)) {
+        memcpy(stack_buf, m->free_hooks.v, n * sizeof(stack_buf[0]));
+    }
+    else {
+        arr_append(&heap_buf, m->free_hooks.v, n);
+        hooks = heap_buf.v;
+    }
+
+    for (size_t i = 0; i < n; ++i)
+        hooks[i].fn(m, hooks[i].ctx);
+}
+
 void map_free(struct map *m)
 {
     if (!m) return;
+    map_fire_free_hooks(m);
     for (size_t i = 0; i < m->levels.len; ++i)
         map_level_free(&m->levels.v[i]);
     arr_free(&m->levels);
@@ -245,11 +287,10 @@ void map_free(struct map *m)
     map_palette_free(&m->palette);
     htable_free(&m->id_index);
     arr_free(&m->shift_hooks);
+    arr_free(&m->free_hooks);
     strbuf_free(&m->name);
     mem_free(m);
 }
-
-static _Atomic uint64_t map_next_doc_id = 1;
 
 struct map *map_alloc(struct map_opts opts)
 {
@@ -259,7 +300,6 @@ struct map *map_alloc(struct map_opts opts)
     assert(map_grid_valid(&grid));
 
     struct map *m = mem_alloc_t(m);
-    m->doc_id = atomic_fetch_add_explicit(&map_next_doc_id, 1, memory_order_relaxed);
     strbuf_set(&m->name, opts.name.len ? opts.name : str_lit("Untitled"));
     m->grid = grid;
     m->palette = opts.palette ? map_palette_clone(opts.palette) : map_palette_default();

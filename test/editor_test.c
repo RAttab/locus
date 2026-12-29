@@ -984,12 +984,11 @@ static void t_editor_tool_ops_and_tool_panel(void)
     chrome_workspace_set_tool(session_tool_area, true);
     engine_step();
 
-    // Clearing area ops back to nullptr restores built-in stub cleanly without leaks.
+    // Clearing area ops back to nullptr restores the default Area tool cleanly without leaks.
     editor_set_tool_ops(session_tool_area, nullptr);
     engine_step();
     expect_null(editor_spy_area);
-    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("tool_name"))));
-    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("area.tool_shortcut"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("area.shape_rect"))));
 
     editor_test_end();
     expect_null(editor_spy_wall);

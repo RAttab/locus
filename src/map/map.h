@@ -101,10 +101,17 @@ typedef arr(struct map_level) map_level_arr;
 
 struct map;
 typedef void (*map_shift_fn)(struct map *m, double dx, double dy, void *ctx);
+typedef void (*map_free_fn)(const struct map *m, void *ctx);
 
 struct map_shift_hook
 {
     map_shift_fn fn;
+    void *ctx;
+};
+
+struct map_free_hook
+{
+    map_free_fn fn;
     void *ctx;
 };
 
@@ -126,10 +133,10 @@ struct map
     map_id active_level;
     map_layer_def_arr default_layers;
 
-    uint64_t doc_id;               // Monotonic per-document ID for cache invalidation
     uint64_t next_id_seq;          // Monotonic >= 1; never decremented
     struct htable id_index;        // map_id -> packed lookup
     arr(struct map_shift_hook) shift_hooks;
+    arr(struct map_free_hook) free_hooks;
 };
 
 
@@ -340,6 +347,8 @@ void map_area_portals_collect(
 // non-destructive 4-edge resize & validation
 // -----------------------------------------------------------------------------
 
+void map_add_free_hook(struct map *, map_free_fn, void *ctx);
+void map_del_free_hook(struct map *, map_free_fn, void *ctx);
 void map_add_shift_hook(struct map *, map_shift_fn, void *ctx);
 void map_del_shift_hook(struct map *, map_shift_fn, void *ctx);
 

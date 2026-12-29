@@ -99,6 +99,7 @@ void map_curve_arr_free(map_curve_arr *);
         struct map_curve *, struct pt pivot, double d_angle, double scale_factor);
 [[nodiscard]] bool map_curve_flip(
         struct map_curve *, struct pt origin, bool flip_x, bool flip_y);
+[[nodiscard]] struct map_curve map_curve_reverse(const struct map_curve *);
 [[nodiscard]] struct bbox map_curve_ctrl_bounds(const struct map_curve *);
 
 

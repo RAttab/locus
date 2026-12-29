@@ -267,6 +267,15 @@ static bool session_push_brushes_props(
     if (!sess.map || !ids || !len || !props) return false;
     if (!session_brush_props_valid(mask, props)) return false;
 
+    if (sess.brush_stroke.active && sess.brush_stroke.created.id != map_id_nil) {
+        for (size_t i = 0; i < len; ++i) {
+            if (ids[i] == sess.brush_stroke.created.id) {
+                session_brush_stroke_cancel_impl(true);
+                break;
+            }
+        }
+    }
+
     locus_cleanup(htable_free) struct htable seen = {0};
     bool any_changed = false;
     for (size_t i = 0; i < len; ++i) {
@@ -468,6 +477,8 @@ map_id session_brush_stroke_begin(
     if (!sess.init || !sess.map) return map_id_nil;
 
     if (all_layer_masks) {
+        if (opt_brush_id != map_id_nil || opt_create_src != nullptr)
+            return map_id_nil;
         const struct map_layer *lyr = nullptr;
         if (!session_brush_layer_editable(layer_id, &lyr)) return map_id_nil;
         bool has_brush = false;

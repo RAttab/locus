@@ -5,8 +5,6 @@
 
 #include "map.h"
 
-#include <stdatomic.h>
-
 #include "map/util.c"
 #include "map/grid.c"
 #include "map/curve.c"
@@ -21,6 +19,7 @@
 #include "map/group.c"
 #include "map/area.c"
 #include "map/area_shapes.c"
+#include "map/area_bool_emit.c"
 #include "map/area_bool.c"
 #include "map/area_extrude.c"
 #include "map/area_scatter.c"

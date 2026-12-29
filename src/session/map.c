@@ -267,6 +267,7 @@ map_id session_add_level(struct str name, size_t at_ix)
 {
     if (!sess.map || !map_valid_name(name) || sess.map->levels.len >= map_max_levels)
         return map_id_nil;
+    session_brush_stroke_cancel_impl(true);
 
     locus_cleanup(map_light_preset_def_free) struct map_light_preset_def ldef =
         map_light_preset_cfg_resolve_default(&sess.light_presets);

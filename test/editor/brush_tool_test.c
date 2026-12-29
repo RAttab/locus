@@ -250,17 +250,28 @@ static void t_editor_brush_tool_workflow(void)
     expect_eq(brush_test_sum_alpha(map_brush_get_c(m, b2)), b2_sum);
     uint64_t b1_after_active_erase = brush_test_sum_alpha(map_brush_get_c(m, b1));
 
-    // 9. Erase All + Alt+Drag erases across BOTH b1 and b2 without overwriting targeted top mask b2.
+    // 9. Erase scope is disabled outside Erase mode; in Erase mode, All erases across BOTH b1 and b2
+    // without overwriting targeted top mask b2.
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "brush.mask_0", ev_mods_nil);
-    tools_test_click_elem(test_loc_here(), chrome_view_tool, "brush.erase_all", ev_mods_nil);
+    struct ui_button *b_erase_active = brush_test_btn(tp, "brush.erase_active");
     struct ui_button *b_erase_all = brush_test_btn(tp, "brush.erase_all");
+    require_not_null(b_erase_active);
     require_not_null(b_erase_all);
+    expect(b_erase_active->w.disabled);
+    expect(b_erase_all->w.disabled);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "brush.erase_all", ev_mods_nil);
+    expect(!ui_button_checked(b_erase_all));
+
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "brush.mode_erase", ev_mods_nil);
+    expect(!b_erase_active->w.disabled);
+    expect(!b_erase_all->w.disabled);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "brush.erase_all", ev_mods_nil);
     expect(ui_button_checked(b_erase_all));
     editor_drag_at(
             ev_button_left,
             editor_world_to_screen(make_pt(5.0, 4.0)),
             editor_world_to_screen(make_pt(5.0, 4.0)),
-            ev_mods_alt);
+            ev_mods_nil);
     uint64_t b1_after_all = brush_test_sum_alpha(map_brush_get_c(m, b1));
     uint64_t b2_after_all = brush_test_sum_alpha(map_brush_get_c(m, b2));
     expect_lt(b1_after_all, b1_after_active_erase);
@@ -271,9 +282,12 @@ static void t_editor_brush_tool_workflow(void)
             ev_button_left,
             editor_world_to_screen(make_pt(5.0, 4.0)),
             editor_world_to_screen(make_pt(5.0, 4.0)),
-            ev_mods_alt);
+            ev_mods_nil);
     expect_lt(brush_test_sum_alpha(map_brush_get_c(m, b2)), b2_after_all);
     expect_eq(brush_test_sum_alpha(map_brush_get_c(m, b1)), b1_after_all);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "brush.mode_paint", ev_mods_nil);
+    expect(b_erase_active->w.disabled);
+    expect(b_erase_all->w.disabled);
 
     // 10. Reorder & Delete mask rows in Layer Masks list.
     // Top row (index 0) is b2; click mask_down_0 moves b2 below b1 -> b1 becomes top (index 0).
@@ -528,7 +542,7 @@ static void t_editor_brush_headless_render(void)
     engine_step();
     struct editor *ed = chrome_state(chrome_view_editor);
     require_not_null(ed);
-    expect_eq(ed->brush_gpu.pages.len, 1U);
+    expect_eq(render_atlas_page_count(ed->brush_gpu.atlas), 1U);
     expect_ge(map_brush_get_c(m, b_tex)->chunks.len, 2U);
 
     locus_cleanup(image_free) struct image img_green = engine_capture();
@@ -572,10 +586,10 @@ static void t_editor_brush_headless_render(void)
     expect(px_hi.r != px_g.r || px_hi.g != px_g.g || px_hi.b != px_g.b);
 
     // 4. Deleting a brush sweeps its cached slots back to free list on next render.
-    uint32_t free_before = ed->brush_gpu.pages.v[0].free_count;
+    size_t used_before = render_atlas_slot_count(ed->brush_gpu.atlas);
     require(session_del_entities(&b_miss, 1));
     engine_step();
-    expect_gt(ed->brush_gpu.pages.v[0].free_count, free_before);
+    expect_lt(render_atlas_slot_count(ed->brush_gpu.atlas), used_before);
 
     // 5. Chunk gen ABA: paint chunk (3,2) at P1, render, erase to empty + prune,
     //    repaint different pixels P2 in chunk (3,2), render -> GPU renders P2, not stale P1.
@@ -606,6 +620,7 @@ static void t_editor_brush_headless_render(void)
     expect_gt(px_aba1.g, 150);
     expect_lt(px_aba1.r, 80);
 
+    size_t slots_before_erase = render_atlas_slot_count(ed->brush_gpu.atlas);
     require(expect_ne(session_brush_stroke_begin(lvl->active_layer, b_aba, nullptr, false), map_id_nil));
     struct map_brush_dab erase_dab = {
         .mode = map_brush_erase, .radius = 1.5, .softness = 0.0, .strength = 1.0,
@@ -614,6 +629,7 @@ static void t_editor_brush_headless_render(void)
     require(expect_ne(session_brush_stroke_commit(str_lit("ABA Erase")), hist_id_nil));
     expect_eq(map_brush_get_c(m, b_aba)->chunks.len, 0U);
     engine_step();
+    expect_lt(render_atlas_slot_count(ed->brush_gpu.atlas), slots_before_erase);
 
     require(expect_ne(session_brush_stroke_begin(lvl->active_layer, b_aba, nullptr, false), map_id_nil));
     require(session_brush_stroke_dab(make_pt(7.5, 5.5), &small_dab));
@@ -631,20 +647,167 @@ static void t_editor_brush_headless_render(void)
     // 6. Switching to a new level drops cached brushes for the inactive level,
     //    while rendering an inactive level (blur_below / export) retains its cache
     //    across passes without thrashing.
-    expect_gt(ed->brush_gpu.brushes.len, 0U);
+    require(expect_eq(ed->brush_gpu.docs.len, 1U));
+    expect_gt(ed->brush_gpu.docs.v[0].brushes.len, 0U);
     map_id lvl2 = session_add_level(str_lit("Upper"), 1);
     require(expect_ne(lvl2, map_id_nil));
     engine_step();
-    expect_eq(ed->brush_gpu.brushes.len, 0U);
+    expect_eq(ed->brush_gpu.docs.v[0].brushes.len, 0U);
 
     // Enable blur_below on Upper and verify Lower's brush stays cached across
     // repeated renders on Upper (no per-pass eviction thrash).
     expect(session_set_level_bg(lvl2, str_nil(), 0, 0, 1.0, rgba_white(), true, 0));
     engine_step();
-    size_t cached_below = ed->brush_gpu.brushes.len;
+    size_t cached_below = ed->brush_gpu.docs.v[0].brushes.len;
     expect_gt(cached_below, 0U);
     engine_step();
-    expect_eq(ed->brush_gpu.brushes.len, cached_below);
+    expect_eq(ed->brush_gpu.docs.v[0].brushes.len, cached_below);
+
+    // 7. Separate extreme-origin (INT32_MAX) and tiny-scale (1e-300) brushes render
+    //    cleanly, exercising both editor_brush_draw_chunk's int32 guard and
+    //    editor_brush_prepare_draw's float32 UV/scale guard.
+    map_id upper_lyr = map_active_level_c(m)->active_layer;
+    struct map_brush ext_b = map_brush_default();
+    ext_b.origin = (typeof(ext_b.origin)) { INT32_MAX, INT32_MAX };
+    ext_b.scale = 1.0;
+    struct map_brush_chunk *ec = map_brush_chunk_ensure(&ext_b, 1, 1);
+    require_not_null(ec);
+    ec->px[0] = 255;
+    ec->non_zero = 1;
+    map_id b_ext = session_add_brush(upper_lyr, &ext_b);
+    map_brush_free(&ext_b);
+    require(expect_ne(b_ext, map_id_nil));
+    {
+        double ox = (double) INT32_MAX;
+        locus_cleanup(image_free) struct image ext_img = {0};
+        require(expect(editor_render_level_image(
+                ed, m, lvl2, make_bbox(ox, ox, ox + 8.0, ox + 8.0), make_dim(32, 32),
+                false, false, false, &ext_img)));
+    }
+
+    struct map_brush tiny_b = map_brush_default();
+    tiny_b.origin = (typeof(tiny_b.origin)) { 0, 0 };
+    tiny_b.scale = 1e-300;
+    struct map_brush_chunk *tc = map_brush_chunk_ensure(&tiny_b, 1, 1);
+    require_not_null(tc);
+    tc->px[0] = 255;
+    tc->non_zero = 1;
+    map_id b_tiny = session_add_brush(upper_lyr, &tiny_b);
+    map_brush_free(&tiny_b);
+    require(expect_ne(b_tiny, map_id_nil));
+    session_select_set(&b_tiny, 1);
+    engine_step();
+
+    // 8. Two live maps share ed->brush_gpu.atlas without flushing each other,
+    //    isolate ed->cache even when entity map_ids collide, and map_free(m2)
+    //    immediately releases only m2's atlas slots via free_hook.
+    session_select_clear();
+    struct map_path pm = map_path_default();
+    pm.style.scale = 2.0;
+    pm.style.tint = make_rgba(220, 40, 40, 255);
+    map_curve_push(&pm.curve, make_pt(2.2, 3.5));
+    map_curve_push(&pm.curve, make_pt(3.8, 3.5));
+    map_id p_m = session_add_path(upper_lyr, &pm);
+    map_path_free(&pm);
+    require(expect_ne(p_m, map_id_nil));
+    engine_step();
+
+    size_t m1_slots = render_atlas_slot_count(ed->brush_gpu.atlas);
+    expect_gt(m1_slots, 0U);
+    struct map *m2 = map_alloc((struct map_opts) {0});
+    require_not_null(m2);
+    struct map_level *m2_lvl = map_active_level(m2);
+    require_not_null(m2_lvl);
+    struct map_brush b2_src = map_brush_default();
+    struct map_brush_chunk *b2_c = map_brush_chunk_ensure(&b2_src, 0, 0);
+    require_not_null(b2_c);
+    memset(b2_c->px, 255, sizeof(b2_c->px));
+    b2_c->non_zero = map_brush_chunk_bytes;
+    map_id b2_id = map_add_brush(m2, m2_lvl->active_layer, &b2_src);
+    map_brush_free(&b2_src);
+    require(expect_ne(b2_id, map_id_nil));
+
+    // Advance m2's entity IDs so p_m2 collides with p_m in ed->cache.
+    struct map_path pm2 = map_path_default();
+    pm2.style.scale = 2.0;
+    pm2.style.tint = make_rgba(40, 60, 220, 255);
+    map_curve_push(&pm2.curve, make_pt(2.2, 1.0));
+    map_curve_push(&pm2.curve, make_pt(3.8, 1.0));
+    map_id p_m2 = map_id_nil;
+    for (size_t k = 0; k < 256; ++k) {
+        map_id id = map_add_path(m2, m2_lvl->active_layer, &pm2);
+        require(expect_ne(id, map_id_nil));
+        if (id == p_m) {
+            p_m2 = id;
+            break;
+        }
+        require(map_del_entity(m2, id));
+    }
+    map_path_free(&pm2);
+    require(expect_eq(p_m2, p_m));
+
+    editor_brush_gpu_track(ed, m2);
+    locus_cleanup(image_free) struct image m2_img = {0};
+    require(expect(editor_render_level_image(
+            ed, m2, m2_lvl->id, make_bbox(0.0, 0.0, 4.0, 4.0), make_dim(64, 64),
+            false, false, false, &m2_img)));
+    expect_eq(ed->brush_gpu.docs.len, 2U);
+    expect_eq(render_atlas_slot_count(ed->brush_gpu.atlas), m1_slots + 1U);
+
+    // m2_img (16 px/cell over [0..4]): (3.0, 1.0) -> (48, 16) is blue; (3.0, 3.5) -> (48, 56) is bg.
+    struct rgba m2_hit = *image_at(&m2_img, 48, 16);
+    struct rgba m2_miss = *image_at(&m2_img, 48, 56);
+    expect_gt(m2_hit.b, 150);
+    expect_lt(m2_hit.r, 80);
+    expect_lt(m2_miss.b, 100);
+
+    // m's cached mesh at (3.0, 3.5) remains intact and unpoisoned by m2.
+    engine_step();
+    locus_cleanup(image_free) struct image img_m1 = engine_capture();
+    struct pos m1_px = editor_world_to_screen(make_pt(3.0, 3.5));
+    struct rgba m1_hit = *image_at(&img_m1, (uint32_t) m1_px.x, (uint32_t) m1_px.y);
+    expect_gt(m1_hit.r, 150);
+    expect_lt(m1_hit.b, 80);
+
+    // Freeing m2 immediately releases only m2's slot; m1 stays warm.
+    map_free(m2);
+    expect_eq(ed->brush_gpu.docs.len, 1U);
+    expect_eq(ed->brush_gpu.docs.v[0].m, m);
+    expect_eq(render_atlas_slot_count(ed->brush_gpu.atlas), m1_slots);
+
+    // 9. Untracked const map export drops its temporary doc bucket + atlas slots on return,
+    //    and reverse teardown (editor_brush_gpu_free before map_free) unhooks cleanly.
+    struct map *m3 = map_alloc((struct map_opts) {0});
+    require_not_null(m3);
+    struct map_level *m3_lvl = map_active_level(m3);
+    require_not_null(m3_lvl);
+    struct map_brush b3_src = map_brush_default();
+    struct map_brush_chunk *b3_c = map_brush_chunk_ensure(&b3_src, 0, 0);
+    require_not_null(b3_c);
+    memset(b3_c->px, 255, sizeof(b3_c->px));
+    b3_c->non_zero = map_brush_chunk_bytes;
+    require(expect_ne(map_add_brush(m3, m3_lvl->active_layer, &b3_src), map_id_nil));
+    map_brush_free(&b3_src);
+
+    locus_cleanup(image_free) struct image m3_img = {0};
+    require(expect(editor_render_level_image(
+            ed, m3, m3_lvl->id, make_bbox(0.0, 0.0, 4.0, 4.0), make_dim(64, 64),
+            false, false, false, &m3_img)));
+    expect_eq(ed->brush_gpu.docs.len, 1U);
+    expect_eq(render_atlas_slot_count(ed->brush_gpu.atlas), m1_slots);
+
+    struct editor *tmp_ed = mem_alloc_t(tmp_ed);
+    require_not_null(tmp_ed);
+    editor_brush_gpu_track(tmp_ed, m3);
+    locus_cleanup(image_free) struct image m3_tmp_img = {0};
+    require(expect(editor_render_level_image(
+            tmp_ed, m3, m3_lvl->id, make_bbox(0.0, 0.0, 4.0, 4.0), make_dim(64, 64),
+            false, false, false, &m3_tmp_img)));
+    expect_eq(render_atlas_slot_count(tmp_ed->brush_gpu.atlas), 1U);
+    editor_brush_gpu_free(tmp_ed);
+    editor_mesh_cache_free(tmp_ed);
+    mem_free(tmp_ed);
+    map_free(m3);
 
     expect_eq(glad_glGetError(), editor_gl_no_error);
     editor_test_check_stderr(test_loc_here());

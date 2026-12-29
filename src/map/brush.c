@@ -8,13 +8,6 @@
 // internal helpers
 // -----------------------------------------------------------------------------
 
-static _Atomic uint64_t map_brush_next_gen = 1;
-
-static uint64_t map_brush_alloc_gen(void)
-{
-    return atomic_fetch_add_explicit(&map_brush_next_gen, 1, memory_order_relaxed);
-}
-
 static inline bool map_brush_chunk_coords_ok(int32_t cx, int32_t cy)
 {
     return cx >= -map_brush_chunk_limit && cx < map_brush_chunk_limit
@@ -91,7 +84,6 @@ struct map_brush map_brush_clone(const struct map_brush *src)
             const struct map_brush_chunk *sc = src->chunks.v[i];
             struct map_brush_chunk *dc = mem_alloc_t(dc);
             *dc = *sc;
-            dc->gen = map_brush_alloc_gen();
             arr_push(&dst.chunks, dc);
             struct htable_ret r = htable_put(
                     &dst.chunk_index, map_brush_chunk_key(dc->cx, dc->cy),
@@ -199,7 +191,7 @@ struct map_brush_chunk *map_brush_chunk_ensure(
     if (!c) return nullptr;
     c->cx = cx;
     c->cy = cy;
-    c->gen = map_brush_alloc_gen();
+    c->gen = ++b->gen;
 
     size_t ix = b->chunks.len;
     arr_push(&b->chunks, c);
@@ -243,6 +235,7 @@ size_t map_brush_prune_empty(struct map_brush *b)
         b->chunks.len--;
         pruned++;
     }
+    if (pruned) b->gen++;
     return pruned;
 }
 

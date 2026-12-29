@@ -5,47 +5,104 @@
 
 
 // -----------------------------------------------------------------------------
-// paged GL_R8 chunk atlas cache
+// per-map brush chunk cache (backed by engine render_atlas)
 // -----------------------------------------------------------------------------
 
-static void editor_brush_release_slot(struct editor_brush_gpu *bg, size_t gix)
-{
-    assert(gix < bg->slots.len);
-    struct editor_brush_slot *sl = &bg->slots.v[gix];
-    assert(sl->page_ix < bg->pages.len);
-    struct editor_brush_page *pg = &bg->pages.v[sl->page_ix];
+static void editor_brush_on_map_free(const struct map *m, void *ctx);
 
-    if (!bits_test(&pg->free, sl->slot_ix)) {
-        bits_set(&pg->free, sl->slot_ix);
-        pg->free_count++;
+static struct editor_brush_doc *editor_brush_doc_find(
+        struct editor_brush_gpu *bg, const struct map *m, size_t *opt_out_ix)
+{
+    for (size_t i = 0; i < bg->docs.len; ++i) {
+        if (bg->docs.v[i].m == m) {
+            if (opt_out_ix) *opt_out_ix = i;
+            return &bg->docs.v[i];
+        }
     }
-    uint32_t page_ix = sl->page_ix;
-    uint32_t slot_ix = sl->slot_ix;
-    *sl = (struct editor_brush_slot) {
-        .page_ix = page_ix,
-        .slot_ix = slot_ix,
-    };
+    return nullptr;
 }
 
-static void editor_brush_release_cache_entry(struct editor_brush_gpu *bg, size_t ix)
+static struct editor_brush_doc *editor_brush_doc_ensure(
+        struct editor_brush_gpu *bg, const struct map *m)
 {
-    struct editor_brush_cache *bc = &bg->brushes.v[ix];
-    for (const struct htable_bucket *it = htable_next(&bc->chunks, nullptr);
-         it; it = htable_next(&bc->chunks, it))
-    {
-        editor_brush_release_slot(bg, (size_t) (it->value - 1U));
-    }
-    htable_free(&bc->chunks);
-    (void) htable_del(&bg->index, bc->brush_id);
+    struct editor_brush_doc *doc = editor_brush_doc_find(bg, m, nullptr);
+    if (doc) return doc;
 
-    size_t last = bg->brushes.len - 1U;
+    doc = arr_add(&bg->docs);
+    *doc = (struct editor_brush_doc) {
+        .m = m,
+        .last_level_id = m->active_level,
+    };
+    return doc;
+}
+
+static void editor_brush_release_chunk_entry(
+        struct editor_brush_gpu *bg, struct editor_brush_cache *bc, size_t ix)
+{
+    assert(ix < bc->entries.len);
+    render_atlas_slot_free(bg->atlas, bc->entries.v[ix].slot);
+
+    size_t last = bc->entries.len - 1U;
     if (ix != last) {
-        bg->brushes.v[ix] = bg->brushes.v[last];
+        bc->entries.v[ix] = bc->entries.v[last];
         struct htable_ret xr = htable_xchg(
-                &bg->index, bg->brushes.v[ix].brush_id, (uint64_t) ix + 1U);
+                &bc->chunks, bc->entries.v[ix].key, (uint64_t) ix + 1U);
         assert(xr.ok);
     }
-    bg->brushes.len--;
+    bc->entries.len--;
+}
+
+static void editor_brush_release_cache_entry(
+        struct editor_brush_gpu *bg, struct editor_brush_doc *doc, size_t ix)
+{
+    struct editor_brush_cache *bc = &doc->brushes.v[ix];
+    for (size_t i = 0; i < bc->entries.len; ++i)
+        render_atlas_slot_free(bg->atlas, bc->entries.v[i].slot);
+    arr_free(&bc->entries);
+    htable_free(&bc->chunks);
+    (void) htable_del(&doc->index, bc->id);
+
+    size_t last = doc->brushes.len - 1U;
+    if (ix != last) {
+        doc->brushes.v[ix] = doc->brushes.v[last];
+        struct htable_ret xr = htable_xchg(
+                &doc->index, doc->brushes.v[ix].id, (uint64_t) ix + 1U);
+        assert(xr.ok);
+    }
+    doc->brushes.len--;
+}
+
+static void editor_brush_release_doc(
+        struct editor *ed, size_t ix, bool del_hook)
+{
+    struct editor_brush_gpu *bg = &ed->brush_gpu;
+    struct editor_brush_doc *doc = &bg->docs.v[ix];
+    if (del_hook && doc->hook_map)
+        map_del_free_hook(doc->hook_map, editor_brush_on_map_free, ed);
+
+    for (size_t i = 0; i < doc->brushes.len; ++i) {
+        struct editor_brush_cache *bc = &doc->brushes.v[i];
+        for (size_t j = 0; j < bc->entries.len; ++j)
+            render_atlas_slot_free(bg->atlas, bc->entries.v[j].slot);
+        arr_free(&bc->entries);
+        htable_free(&bc->chunks);
+    }
+    arr_free(&doc->brushes);
+    htable_free(&doc->index);
+
+    size_t last = bg->docs.len - 1U;
+    if (ix != last)
+        bg->docs.v[ix] = bg->docs.v[last];
+    bg->docs.len--;
+}
+
+static void editor_brush_on_map_free(const struct map *m, void *ctx)
+{
+    struct editor *ed = ctx;
+    if (!ed || !m) return;
+    size_t ix = 0;
+    if (editor_brush_doc_find(&ed->brush_gpu, m, &ix))
+        editor_brush_release_doc(ed, ix, false);
 }
 
 void editor_brush_gpu_free(struct editor *ed)
@@ -53,59 +110,65 @@ void editor_brush_gpu_free(struct editor *ed)
     if (!ed) return;
     struct editor_brush_gpu *bg = &ed->brush_gpu;
 
-    for (size_t i = 0; i < bg->brushes.len; ++i)
-        htable_free(&bg->brushes.v[i].chunks);
-    arr_free(&bg->brushes);
-    htable_free(&bg->index);
-
-    for (size_t i = 0; i < bg->pages.len; ++i) {
-        bits_free(&bg->pages.v[i].free);
-        render_tex_free(bg->pages.v[i].tex);
-    }
-    arr_free(&bg->pages);
-    arr_free(&bg->slots);
+    while (bg->docs.len > 0)
+        editor_brush_release_doc(ed, bg->docs.len - 1U, true);
+    arr_free(&bg->docs);
+    render_atlas_free(bg->atlas);
     *bg = (struct editor_brush_gpu) {0};
+}
+
+void editor_brush_gpu_track(struct editor *ed, struct map *m)
+{
+    if (!ed || !m) return;
+    struct editor_brush_doc *doc = editor_brush_doc_ensure(&ed->brush_gpu, m);
+    if (!doc->hook_map) {
+        doc->hook_map = m;
+        map_add_free_hook(m, editor_brush_on_map_free, ed);
+    }
+}
+
+void editor_brush_gpu_drop_map(struct editor *ed, const struct map *m)
+{
+    if (!ed || !m) return;
+    size_t ix = 0;
+    if (editor_brush_doc_find(&ed->brush_gpu, m, &ix))
+        editor_brush_release_doc(ed, ix, true);
 }
 
 void editor_brush_gpu_sweep(struct editor *ed, const struct map *m)
 {
     if (!ed || !m) return;
     struct editor_brush_gpu *bg = &ed->brush_gpu;
+    struct editor_brush_doc *doc = editor_brush_doc_find(bg, m, nullptr);
+    if (!doc) return;
 
-    if (bg->last_doc_id != m->doc_id) {
-        while (bg->brushes.len > 0)
-            editor_brush_release_cache_entry(bg, bg->brushes.len - 1U);
-        bg->last_doc_id = m->doc_id;
-        bg->last_level_id = m->active_level;
-        return;
-    }
+    bool level_changed = (doc->last_level_id != m->active_level);
+    doc->last_level_id = m->active_level;
 
-    bool level_changed = (bg->last_level_id != m->active_level);
-    bg->last_level_id = m->active_level;
-
-    for (size_t i = 0; i < bg->brushes.len; ) {
-        map_id bid = bg->brushes.v[i].brush_id;
-        if (!map_brush_get_c(m, bid) ||
+    for (size_t i = 0; i < doc->brushes.len; ) {
+        map_id bid = doc->brushes.v[i].id;
+        const struct map_brush *br = map_brush_get_c(m, bid);
+        if (!br || !br->chunks.len ||
             (level_changed && map_entity_level_id(m, bid) != m->active_level))
-            editor_brush_release_cache_entry(bg, i);
+            editor_brush_release_cache_entry(bg, doc, i);
         else
             ++i;
     }
 }
 
 static struct editor_brush_cache *editor_brush_cache_ensure(
-        struct editor_brush_gpu *bg, map_id brush_id)
+        struct editor_brush_doc *doc, map_id brush_id)
 {
-    struct htable_ret r = htable_get(&bg->index, brush_id);
+    struct htable_ret r = htable_get(&doc->index, brush_id);
     if (r.ok)
-        return &bg->brushes.v[(size_t) (r.value - 1U)];
+        return &doc->brushes.v[(size_t) (r.value - 1U)];
 
-    size_t ix = bg->brushes.len;
-    struct editor_brush_cache *bc = arr_add(&bg->brushes);
+    size_t ix = doc->brushes.len;
+    struct editor_brush_cache *bc = arr_add(&doc->brushes);
     *bc = (struct editor_brush_cache) {
-        .brush_id = brush_id,
+        .id = brush_id,
     };
-    struct htable_ret pr = htable_put(&bg->index, brush_id, (uint64_t) ix + 1U);
+    struct htable_ret pr = htable_put(&doc->index, brush_id, (uint64_t) ix + 1U);
     assert(pr.ok);
     return bc;
 }
@@ -115,7 +178,7 @@ static void editor_brush_prune_stale_chunks(
         struct editor_brush_cache *bc,
         const struct map_brush *b)
 {
-    if (bc->brush_gen == b->gen && bc->chunks.len <= b->chunks.len)
+    if (bc->gen == b->gen && bc->chunks.len <= b->chunks.len)
         return;
 
     locus_cleanup(arr_cleanup) arr(uint64_t) dead = {0};
@@ -128,48 +191,22 @@ static void editor_brush_prune_stale_chunks(
 
     for (size_t i = 0; i < dead.len; ++i) {
         struct htable_ret dr = htable_del(&bc->chunks, dead.v[i]);
-        if (dr.ok) editor_brush_release_slot(bg, (size_t) (dr.value - 1U));
+        if (dr.ok) editor_brush_release_chunk_entry(bg, bc, (size_t) (dr.value - 1U));
     }
-    bc->brush_gen = b->gen;
+    bc->gen = b->gen;
 }
 
-static bool editor_brush_alloc_slot(struct editor_brush_gpu *bg, size_t *out_gix)
+static struct render_atlas *editor_brush_atlas_ensure(struct editor_brush_gpu *bg)
 {
-    for (size_t pi = 0; pi < bg->pages.len; ++pi) {
-        struct editor_brush_page *pg = &bg->pages.v[pi];
-        if (!pg->free_count) continue;
-        size_t slot_ix = bits_next(&pg->free, 0);
-        if (slot_ix < editor_brush_slots_per_page) {
-            bits_unset(&pg->free, slot_ix);
-            pg->free_count--;
-            *out_gix = pi * editor_brush_slots_per_page + slot_ix;
-            return true;
-        }
+    if (!bg->atlas) {
+        bg->atlas = render_atlas_alloc((struct render_atlas_opts) {
+            .page_px = editor_brush_atlas_px,
+            .slot_px = editor_brush_slot_px,
+            .pad_px = 1U,
+            .fmt = render_atlas_fmt_r8,
+        });
     }
-
-    uint32_t tex = render_tex_r8_alloc(editor_brush_atlas_px, editor_brush_atlas_px);
-    if (!tex) return false;
-
-    size_t pi = bg->pages.len;
-    struct editor_brush_page *pg = arr_add(&bg->pages);
-    pg->tex = tex;
-    bits_init(&pg->free);
-    bits_grow(&pg->free, editor_brush_slots_per_page);
-    for (size_t i = 0; i < editor_brush_slots_per_page; ++i)
-        bits_set(&pg->free, i);
-    pg->free_count = editor_brush_slots_per_page;
-
-    size_t base = bg->slots.len;
-    arr_resize(&bg->slots, base + editor_brush_slots_per_page);
-    for (size_t i = 0; i < editor_brush_slots_per_page; ++i) {
-        bg->slots.v[base + i].page_ix = (uint32_t) pi;
-        bg->slots.v[base + i].slot_ix = (uint32_t) i;
-    }
-
-    bits_unset(&pg->free, 0);
-    pg->free_count--;
-    *out_gix = base;
-    return true;
+    return bg->atlas;
 }
 
 static void editor_brush_nb_gens(
@@ -185,7 +222,7 @@ static void editor_brush_nb_gens(
     }
 }
 
-static const struct editor_brush_slot *editor_brush_ensure_chunk_slot(
+static render_atlas_slot editor_brush_ensure_chunk_slot(
         struct editor_brush_gpu *bg,
         struct editor_brush_cache *bc,
         const struct map_brush *b,
@@ -195,37 +232,34 @@ static const struct editor_brush_slot *editor_brush_ensure_chunk_slot(
     uint64_t nb_gen[8] = {0};
     editor_brush_nb_gens(b, c, nb_gen);
 
-    struct editor_brush_slot *sl = nullptr;
+    struct editor_brush_chunk_entry *ce = nullptr;
     struct htable_ret r = htable_get(&bc->chunks, key);
     if (r.ok) {
-        sl = &bg->slots.v[(size_t) (r.value - 1U)];
-        if (sl->valid && sl->gen == c->gen &&
-            memcmp(sl->nb_gen, nb_gen, sizeof(nb_gen)) == 0)
-        {
-            return sl;
-        }
+        ce = &bc->entries.v[(size_t) (r.value - 1U)];
+        if (ce->gen == c->gen && memcmp(ce->nb_gen, nb_gen, sizeof(nb_gen)) == 0)
+            return ce->slot;
     }
     else {
-        size_t gix = 0;
-        if (!editor_brush_alloc_slot(bg, &gix)) return nullptr;
-        struct htable_ret pr = htable_put(&bc->chunks, key, (uint64_t) gix + 1U);
+        struct render_atlas *atlas = editor_brush_atlas_ensure(bg);
+        if (!atlas) return render_atlas_slot_nil;
+        render_atlas_slot slot = render_atlas_slot_alloc(atlas);
+        if (slot == render_atlas_slot_nil) return render_atlas_slot_nil;
+
+        size_t ix = bc->entries.len;
+        ce = arr_add(&bc->entries);
+        ce->key = key;
+        ce->slot = slot;
+        struct htable_ret pr = htable_put(&bc->chunks, key, (uint64_t) ix + 1U);
         assert(pr.ok);
-        sl = &bg->slots.v[gix];
     }
 
     uint8_t buf[editor_brush_slot_px * editor_brush_slot_px];
     map_brush_sample_border(b, c, buf);
-    uint32_t col = sl->slot_ix % editor_brush_atlas_cols;
-    uint32_t row = sl->slot_ix / editor_brush_atlas_cols;
-    render_tex_r8_update(
-            bg->pages.v[sl->page_ix].tex,
-            col * editor_brush_slot_px, row * editor_brush_slot_px,
-            editor_brush_slot_px, editor_brush_slot_px, buf);
+    render_atlas_slot_upload(bg->atlas, ce->slot, buf);
 
-    sl->gen = c->gen;
-    memcpy(sl->nb_gen, nb_gen, sizeof(nb_gen));
-    sl->valid = true;
-    return sl;
+    ce->gen = c->gen;
+    memcpy(ce->nb_gen, nb_gen, sizeof(nb_gen));
+    return ce->slot;
 }
 
 
@@ -278,10 +312,16 @@ static bool editor_brush_prepare_draw(
 
     double tile_w = map_asset_natural_dim(aw, 1.0) * eff->scale;
     double tile_h = map_asset_natural_dim(ah, 1.0) * eff->scale;
-    if (!f64_is_pos(tile_w) || !f64_is_pos(tile_h)) return false;
+    if (!f32_is_pos((float) tile_w) || !f32_is_pos((float) tile_h)) return false;
 
     double ca = cos(eff->angle);
     double sa = sin(eff->angle);
+    struct pt uv_dx = make_pt(ca / tile_w, -sa / tile_h);
+    struct pt uv_dy = make_pt(sa / tile_w, ca / tile_h);
+    if (!isfinite((float) uv_dx.x) || !isfinite((float) uv_dx.y) ||
+        !isfinite((float) uv_dy.x) || !isfinite((float) uv_dy.y))
+        return false;
+
     *out = (struct editor_brush_draw_ctx) {
         .tex = tex,
         .base_col = base_col,
@@ -294,8 +334,8 @@ static bool editor_brush_prepare_draw(
         .sa = sa,
         // Match mesh_uv(): local = pt_rot(p - origin, cos(a), -sin(a)) / (tile_w, tile_h).
         .uv_half = {
-            .dx = make_pt(ca / tile_w, -sa / tile_h),
-            .dy = make_pt(sa / tile_w, ca / tile_h),
+            .dx = uv_dx,
+            .dy = uv_dy,
         },
     };
     return true;
@@ -304,23 +344,23 @@ static bool editor_brush_prepare_draw(
 static void editor_brush_draw_chunk(
         const struct editor_render_ctx *rc,
         const struct editor_brush_draw_ctx *dc,
-        const struct editor_brush_slot *sl,
+        render_atlas_slot slot,
         int64_t x0,
         int64_t y0)
 {
-    uint32_t mask_tex = rc->ed->brush_gpu.pages.v[sl->page_ix].tex;
-    uint32_t col = sl->slot_ix % editor_brush_atlas_cols;
-    uint32_t row = sl->slot_ix / editor_brush_atlas_cols;
-    struct rect mask_rect = make_rect(
-            (unit) (col * editor_brush_slot_px + 1U),
-            (unit) (row * editor_brush_slot_px + 1U),
-            map_brush_chunk_px, map_brush_chunk_px);
+    struct render_atlas_view view = render_atlas_slot_view(rc->ed->brush_gpu.atlas, slot);
+    if (!view.tex) return;
+
+    if (x0 < INT32_MIN || x0 > INT32_MAX - (int64_t) map_brush_chunk_cells ||
+        y0 < INT32_MIN || y0 > INT32_MAX - (int64_t) map_brush_chunk_cells)
+        return;
 
     struct pt rel = make_pt(
             ((double) x0 + 1.0) - dc->origin_w.x,
             ((double) y0 + 1.0) - dc->origin_w.y);
     struct pt local = pt_rot(rel, dc->ca, -dc->sa);
     struct pt uv_center = make_pt(local.x / dc->tile.w, local.y / dc->tile.h);
+    if (!pt_finite(uv_center)) return;
     uv_center.x -= floor(uv_center.x);
     uv_center.y -= floor(uv_center.y);
 
@@ -330,8 +370,8 @@ static void editor_brush_draw_chunk(
 
     if (dc->draw_base) {
         render_masked(rc->layers.base, dc->tex.tex, dst, (struct render_masked_opts) {
-            .mask_tex = mask_tex,
-            .mask_rect = mask_rect,
+            .mask_tex = view.tex,
+            .mask_rect = view.rect,
             .uv_center = uv_center,
             .uv_half_dx = dc->uv_half.dx,
             .uv_half_dy = dc->uv_half.dy,
@@ -341,14 +381,38 @@ static void editor_brush_draw_chunk(
     }
     if (dc->do_hi) {
         render_masked(rc->layers.hi, dc->tex.tex, dst, (struct render_masked_opts) {
-            .mask_tex = mask_tex,
-            .mask_rect = mask_rect,
+            .mask_tex = view.tex,
+            .mask_rect = view.rect,
             .uv_center = uv_center,
             .uv_half_dx = dc->uv_half.dx,
             .uv_half_dy = dc->uv_half.dy,
             .tint = dc->hi_col,
             .alpha_mask = true,
             .area = rc->world_proj,
+        });
+    }
+}
+
+static void editor_brush_draw_select_outline(
+        const struct editor_render_ctx *rc, map_id id, struct bbox bb)
+{
+    if (!rc->draw_overlays || id == map_id_nil || !session_is_selected(id) ||
+        bbox_empty(bb))
+    {
+        return;
+    }
+    struct pos p0 = editor_ctx_world_to_screen(rc, make_pt(bb.x0, bb.y0));
+    struct pos p1 = editor_ctx_world_to_screen(rc, make_pt(bb.x1, bb.y1));
+    int64_t sx0 = locus_min((int64_t) p0.x, (int64_t) p1.x);
+    int64_t sy0 = locus_min((int64_t) p0.y, (int64_t) p1.y);
+    int64_t sw = locus_max((int64_t) p0.x, (int64_t) p1.x) - sx0;
+    int64_t sh = locus_max((int64_t) p0.y, (int64_t) p1.y) - sy0;
+    if (sw > 0 && sh > 0 && sw <= INT32_MAX && sh <= INT32_MAX) {
+        render_rect(rc->layers.ov,
+                make_rect((unit) sx0, (unit) sy0, (unit) sw, (unit) sh),
+                (struct render_rect_opts) {
+            .stroke = editor_st.select.outline.color,
+            .stroke_width = editor_st.select.outline.width,
         });
     }
 }
@@ -362,6 +426,8 @@ void editor_render_brush_one(
     if (!bbox_empty(rc->vis.world) && !bbox_empty(bb) && !bbox_intersects(bb, rc->vis.world))
         return;
 
+    editor_brush_draw_select_outline(rc, b->id, bb);
+
     locus_cleanup(map_asset_ref_free) struct map_asset_ref pick_ref = {0};
     const struct map_asset_ref *eff_ref = nullptr;
     editor_resolve_entity_asset(rc, b->id, &b->asset, &pick_ref, &eff_ref);
@@ -373,7 +439,8 @@ void editor_render_brush_one(
     struct editor_brush_draw_ctx dc = {0};
     if (!editor_brush_prepare_draw(rc, &eff, draw_hi, &dc)) return;
 
-    struct editor_brush_cache *bc = editor_brush_cache_ensure(&rc->ed->brush_gpu, b->id);
+    struct editor_brush_doc *doc = editor_brush_doc_ensure(&rc->ed->brush_gpu, rc->m);
+    struct editor_brush_cache *bc = editor_brush_cache_ensure(doc, b->id);
     editor_brush_prune_stale_chunks(&rc->ed->brush_gpu, bc, b);
 
     for (size_t i = 0; i < b->chunks.len; ++i) {
@@ -389,10 +456,10 @@ void editor_render_brush_one(
         if (!bbox_empty(rc->vis.world) && !bbox_intersects(cb, rc->vis.world))
             continue;
 
-        const struct editor_brush_slot *sl =
+        render_atlas_slot slot =
             editor_brush_ensure_chunk_slot(&rc->ed->brush_gpu, bc, b, chunk);
-        if (!sl) continue;
+        if (slot == render_atlas_slot_nil) continue;
 
-        editor_brush_draw_chunk(rc, &dc, sl, x0, y0);
+        editor_brush_draw_chunk(rc, &dc, slot, x0, y0);
     }
 }

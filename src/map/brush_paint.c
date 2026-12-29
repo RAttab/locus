@@ -33,7 +33,7 @@ static double map_brush_dab_falloff(
 
     if (dab->noise > 0.0) {
         double freq = 2.5 / locus_max(dab->radius, 0.25);
-        double n = map_noise_fbm2(lx_pix * freq, ly_pix * freq);
+        double n = geom_noise_fbm2(lx_pix * freq, ly_pix * freq);
         d += dab->noise * 0.45 * n;
     }
 
@@ -124,6 +124,54 @@ static struct map_brush_px_box map_brush_chunk_px_bounds(
     };
 }
 
+static bool map_brush_dab_chunk_would_paint(
+        const struct map_brush_dab_ctx *ctx, int32_t cx, int32_t cy)
+{
+    struct map_brush_px_box pxb = map_brush_chunk_px_bounds(ctx, cx, cy);
+    double ox = (double) cx * (double) map_brush_chunk_cells;
+    double oy = (double) cy * (double) map_brush_chunk_cells;
+    constexpr double inv_ppc = 1.0 / (double) map_brush_ppc;
+
+    for (uint32_t py = pxb.y0; py <= pxb.y1; ++py) {
+        double ly_pix = oy + ((double) py + 0.5) * inv_ppc;
+        for (uint32_t px = pxb.x0; px <= pxb.x1; ++px) {
+            double lx_pix = ox + ((double) px + 0.5) * inv_ppc;
+            double fall = map_brush_dab_falloff(
+                    ctx->dab, lx_pix, ly_pix, ctx->center.x, ctx->center.y);
+            double a = fall * ctx->dab->strength;
+            if (a <= 0.0) continue;
+
+            long val = lround(255.0 * a);
+            if (fall > 0.25 && ctx->dab->strength > 0.0 && val == 0L) val = 1L;
+            if (val > 0L) return true;
+        }
+    }
+    return false;
+}
+
+static bool map_brush_dab_paint_fits(const struct map_brush_dab_ctx *ctx)
+{
+    uint64_t nx = (uint64_t) ((int64_t) ctx->chunk_box.cx1 - (int64_t) ctx->chunk_box.cx0 + 1);
+    uint64_t ny = (uint64_t) ((int64_t) ctx->chunk_box.cy1 - (int64_t) ctx->chunk_box.cy0 + 1);
+    if (nx <= map_brush_max_chunks && ny <= map_brush_max_chunks &&
+        ctx->b->chunks.len + nx * ny <= map_brush_max_chunks)
+    {
+        return true;
+    }
+
+    size_t new_chunks = 0;
+    for (int32_t cy = ctx->chunk_box.cy0; cy <= ctx->chunk_box.cy1; ++cy) {
+        for (int32_t cx = ctx->chunk_box.cx0; cx <= ctx->chunk_box.cx1; ++cx) {
+            if (map_brush_chunk_get_c(ctx->b, cx, cy)) continue;
+            if (!map_brush_dab_chunk_would_paint(ctx, cx, cy)) continue;
+            new_chunks++;
+            if (ctx->b->chunks.len + new_chunks > map_brush_max_chunks)
+                return false;
+        }
+    }
+    return true;
+}
+
 static bool map_brush_dab_chunk(
         const struct map_brush_dab_ctx *ctx, int32_t cx, int32_t cy,
         bool *out_changed, bool *out_prune)
@@ -180,7 +228,7 @@ static bool map_brush_dab_chunk(
     }
 
     if (changed) {
-        c->gen = map_brush_alloc_gen();
+        c->gen = ++ctx->b->gen;
         *out_changed = true;
         if (c->non_zero == 0) *out_prune = true;
     }
@@ -288,7 +336,7 @@ static bool map_brush_dab_smooth(
         }
         memcpy(c->px, t->px, sizeof(c->px));
         if (map_brush_chunk_recount(c) == 0) need_prune = true;
-        c->gen = map_brush_alloc_gen();
+        c->gen = ++ctx->b->gen;
         *out_changed = true;
     }
 
@@ -343,6 +391,8 @@ bool map_brush_dab_apply(
         ok = map_brush_dab_smooth(&ctx, &any_changed);
     }
     else {
+        if (dab->mode == map_brush_paint && !map_brush_dab_paint_fits(&ctx))
+            return false;
         for (int32_t cy = ctx.chunk_box.cy0; cy <= ctx.chunk_box.cy1 && ok; ++cy) {
             for (int32_t cx = ctx.chunk_box.cx0; cx <= ctx.chunk_box.cx1; ++cx) {
                 if (!map_brush_dab_chunk(&ctx, cx, cy, &any_changed, &need_prune)) {
@@ -598,7 +648,7 @@ void map_brush_stroke_rollback(
         assert(c);
         memcpy(c->px, orig->px, sizeof(c->px));
         (void) map_brush_chunk_recount(c);
-        c->gen = map_brush_alloc_gen();
+        c->gen = ++b->gen;
     }
     b->gen++;
 }
@@ -631,6 +681,30 @@ bool map_brush_delta_empty(const struct map_brush_delta *d)
     return !d || d->chunks.len == 0;
 }
 
+static bool map_brush_rle_xor_becomes_zero(
+        const uint8_t *rle, size_t len, const uint8_t px[map_brush_chunk_bytes])
+{
+    size_t off = 0;
+    size_t pos = 0;
+    while (off < len) {
+        uint8_t hdr = rle[off++];
+        size_t run = (size_t) (hdr & 0x7FU) + 1;
+        if (hdr & 0x80U) {
+            for (size_t k = 0; k < run; ++k) {
+                if ((px[pos + k] ^ rle[off + k]) != 0) return false;
+            }
+            off += run;
+        }
+        else {
+            for (size_t k = 0; k < run; ++k) {
+                if (px[pos + k] != 0) return false;
+            }
+        }
+        pos += run;
+    }
+    return true;
+}
+
 bool map_brush_delta_apply(
         struct map_brush *b, const struct map_brush_delta *d)
 {
@@ -638,7 +712,10 @@ bool map_brush_delta_apply(
     if (!d->chunks.len) return true;
 
     locus_cleanup(map_brush_hset_cleanup) struct hset *seen = nullptr;
+    locus_cleanup(bits_free) struct bits is_new = {0};
+    bits_grow(&is_new, d->chunks.len);
     size_t new_chunks = 0;
+    size_t freed_chunks = 0;
     for (size_t i = 0; i < d->chunks.len; ++i) {
         const struct map_brush_chunk_delta *cd = &d->chunks.v[i];
         if (!map_brush_chunk_coords_ok(cd->cx, cd->cy)) return false;
@@ -648,30 +725,52 @@ bool map_brush_delta_apply(
         if (hset_test(seen, key)) return false;
         seen = hset_put(seen, key);
 
-        if (!map_brush_chunk_get_c(b, cd->cx, cd->cy) &&
-            map_brush_rle_has_nz(cd->rle.v, cd->rle.len))
-            new_chunks++;
+        const struct map_brush_chunk *cur = map_brush_chunk_get_c(b, cd->cx, cd->cy);
+        if (!cur) {
+            if (map_brush_rle_has_nz(cd->rle.v, cd->rle.len)) {
+                bits_set(&is_new, i);
+                new_chunks++;
+            }
+        }
+        else if (map_brush_rle_xor_becomes_zero(cd->rle.v, cd->rle.len, cur->px)) {
+            freed_chunks++;
+        }
     }
-    if (b->chunks.len + new_chunks > map_brush_max_chunks) return false;
+    if (b->chunks.len - freed_chunks + new_chunks > map_brush_max_chunks)
+        return false;
 
     bool any_changed = false;
     bool need_prune = false;
+
+    // Pass 1: apply deltas to existing chunks and prune emptied ones first so
+    // chunk-swapping strokes at map_brush_max_chunks stay self-inverse.
     for (size_t i = 0; i < d->chunks.len; ++i) {
+        if (bits_has(&is_new, i)) continue;
         const struct map_brush_chunk_delta *cd = &d->chunks.v[i];
         if (!map_brush_rle_has_nz(cd->rle.v, cd->rle.len)) continue;
-
         struct map_brush_chunk *c = map_brush_chunk_get(b, cd->cx, cd->cy);
-        if (!c) {
-            c = map_brush_chunk_ensure(b, cd->cx, cd->cy);
-            assert(c);
-        }
+        assert(c);
+
         map_brush_rle_apply_xor(cd->rle.v, cd->rle.len, c->px);
         if (map_brush_chunk_recount(c) == 0) need_prune = true;
-        c->gen = map_brush_alloc_gen();
+        c->gen = ++b->gen;
+        any_changed = true;
+    }
+    if (need_prune) (void) map_brush_prune_empty(b);
+
+    // Pass 2: allocate and populate newly created chunks.
+    for (size_t i = 0; i < d->chunks.len; ++i) {
+        if (!bits_has(&is_new, i)) continue;
+        const struct map_brush_chunk_delta *cd = &d->chunks.v[i];
+
+        struct map_brush_chunk *c = map_brush_chunk_ensure(b, cd->cx, cd->cy);
+        assert(c);
+        map_brush_rle_apply_xor(cd->rle.v, cd->rle.len, c->px);
+        (void) map_brush_chunk_recount(c);
+        c->gen = ++b->gen;
         any_changed = true;
     }
 
-    if (need_prune) (void) map_brush_prune_empty(b);
     if (any_changed) b->gen++;
     return true;
 }

@@ -42,10 +42,15 @@ static double curve_dist_point_polyline(
 
 static double curve_ring_signed_area(const struct pt *pts, size_t len)
 {
+    if (!pts || len < 3) return 0.0;
+    struct pt o = pts[0];
+    for (size_t i = 1; i < len; ++i) {
+        if (pts[i].x < o.x || (pts[i].x == o.x && pts[i].y < o.y)) o = pts[i];
+    }
     double sum = 0.0;
     for (size_t i = 0; i < len; ++i) {
-        struct pt a = pts[i];
-        struct pt b = pts[(i + 1) % len];
+        struct pt a = pt_sub(pts[i], o);
+        struct pt b = pt_sub(pts[(i + 1) % len], o);
         sum += pt_cross(a, b);
     }
     return 0.5 * sum;
@@ -1120,6 +1125,43 @@ static void curve_fuzz_ellipse(struct test_fuzz *fz, pt_arr *out)
     curve_check_ellipse_out(test_loc_here(), center, rx, ry, angle, tol, out, 0);
 }
 
+static void curve_fuzz_simplify(struct test_fuzz *fz, pt_arr *out)
+{
+    size_t n = (size_t) test_fuzz_range(fz, 1, 24);
+    struct pt pts[24];
+    for (size_t i = 0; i < n; ++i)
+        pts[i] = curve_fuzz_pt(fz, false);
+    double tol = test_fuzz_f64(fz, 0.0, 25.0);
+
+    if (curve_simplify_open(pts, n, tol, out)) {
+        require(out->len >= 1 && out->len <= n);
+        curve_check_all_finite(test_loc_here(), out->v, out->len);
+        // Every input vertex must lie within <= tol of some kept chord (or endpoint).
+        for (size_t i = 0; i < n; ++i) {
+            double best = INFINITY;
+            if (out->len == 1) {
+                best = pt_dist(pts[i], out->v[0]);
+            }
+            else {
+                for (size_t s = 0; s + 1 < out->len; ++s) {
+                    double d = geom_pt_seg_dist(pts[i], out->v[s], out->v[s + 1]);
+                    if (d < best) best = d;
+                }
+            }
+            expect_le(best, tol + 1e-7);
+        }
+    }
+
+    bool want_cw = test_fuzz_bool(fz);
+    if (curve_simplify_closed(pts, n, tol, want_cw, out)) {
+        require(out->len >= 3 && out->len <= n);
+        curve_check_all_finite(test_loc_here(), out->v, out->len);
+        double area = curve_ring_signed_area(out->v, out->len);
+        if (want_cw) expect_gt(area, 1e-12);
+        else expect_lt(area, -1e-12);
+    }
+}
+
 static void t_curve_fuzz(void)
 {
     locus_cleanup(arr_cleanup) pt_arr out = {0};
@@ -1127,16 +1169,161 @@ static void t_curve_fuzz(void)
 
     while (test_fuzz_next(&fz)) {
         test_stderr_clear();
-        switch (test_fuzz_range(&fz, 0, 4))
+        switch (test_fuzz_range(&fz, 0, 5))
         {
         case 0: { curve_fuzz_bulge(&fz, &out); break; }
         case 1: { curve_fuzz_quad(&fz, &out); break; }
         case 2: { curve_fuzz_cubic(&fz, &out); break; }
         case 3: { curve_fuzz_catmull(&fz, &out); break; }
-        default: { curve_fuzz_ellipse(&fz, &out); break; }
+        case 4: { curve_fuzz_ellipse(&fz, &out); break; }
+        default: { curve_fuzz_simplify(&fz, &out); break; }
         }
         char err[128] = {0};
         expect_eq(test_stderr_read(err, sizeof(err)), 0U);
+    }
+}
+
+
+// -----------------------------------------------------------------------------
+// Ramer-Douglas-Peucker simplification
+// -----------------------------------------------------------------------------
+
+static void t_curve_simplify(void)
+{
+    locus_cleanup(arr_cleanup) pt_arr out = {0};
+
+    // 1. Open-arc RDP collapses collinear samples and preserves sharp corners.
+    {
+        static const struct pt pts[] = {
+            { 0.0, 0.0 },
+            { 2.0, 0.02 },
+            { 5.0, -0.01 },
+            { 10.0, 0.0 },
+            { 10.0, 4.0 },
+            { 10.0, 10.0 },
+        };
+        require(curve_simplify_open(pts, array_len(pts), 0.1, &out));
+        require(expect_eq(out.len, 3U));
+        expect(pt_eq(out.v[0], make_pt(0.0, 0.0)));
+        expect(pt_eq(out.v[1], make_pt(10.0, 0.0)));
+        expect(pt_eq(out.v[2], make_pt(10.0, 10.0)));
+    }
+
+    // 2. Hairpin U-turn uses segment distance (not infinite line distance) so apex survives.
+    {
+        static const struct pt hairpin[] = {
+            { 0.0, 0.0 },
+            { 10.0, 0.0 },
+            { 0.1, 0.0 },
+        };
+        require(curve_simplify_open(hairpin, array_len(hairpin), 0.5, &out));
+        require(expect_eq(out.len, 3U));
+        expect(pt_eq(out.v[1], make_pt(10.0, 0.0)));
+    }
+
+    // 3. Closed-loop RDP via antipodal 2-anchor split, CW/CCW winding, and large-tol fallback.
+    {
+        static const struct pt ccw_sq[] = {
+            { 0.0, 0.0 }, { 0.0, 5.0 }, { 0.0, 10.0 },
+            { 5.0, 10.0 }, { 10.0, 10.0 },
+            { 10.0, 5.0 }, { 10.0, 0.0 },
+            { 5.0, 0.0 }, { 0.0, 0.0 },
+        };
+        require(curve_simplify_closed(ccw_sq, array_len(ccw_sq), 0.05, true, &out));
+        require(expect_eq(out.len, 4U));
+        expect_near(curve_ring_signed_area(out.v, out.len), 100.0, 1e-9);
+
+        require(curve_simplify_closed(ccw_sq, array_len(ccw_sq), 0.05, false, &out));
+        require(expect_eq(out.len, 4U));
+        expect_near(curve_ring_signed_area(out.v, out.len), -100.0, 1e-9);
+
+        // Huge tolerance must still keep >= 3 non-collinear vertices.
+        require(curve_simplify_closed(ccw_sq, array_len(ccw_sq), 1e6, true, &out));
+        expect_ge(out.len, 3U);
+        expect_gt(curve_ring_signed_area(out.v, out.len), 1.0);
+
+        // Needle triangle with area 5e-9 > 1e-12 survives fallback even when d^2 = 1e-20.
+        static const struct pt needle[] = {
+            { 0.0, 0.0 }, { 100.0, 0.0 }, { 50.0, 1e-10 },
+        };
+        require(curve_simplify_closed(needle, array_len(needle), 100.0, true, &out));
+        expect_eq(out.len, 3U);
+        expect_near(curve_ring_signed_area(out.v, out.len), 5e-9, 1e-15);
+    }
+
+    // 4. Scale-safe extreme tolerance (> 1e154) does not overflow tol^2 to +Inf.
+    {
+        static const struct pt huge[] = {
+            { 0.0, 0.0 }, { 1e200, 0.0 }, { 1e200, 1e200 },
+        };
+        require(curve_simplify_open(huge, array_len(huge), 1e155, &out));
+        expect_eq(out.len, 3U);
+        expect(pt_eq(out.v[1], make_pt(1e200, 0.0)));
+    }
+
+    // 5. Floating-point cancellation and reversal-invariant shoelace anchor regressions.
+    {
+        // Zero-area self-retraced spike with distant anchor must reject cleanly.
+        static const struct pt spike[] = {
+            { 39.21568627450961, 39.21553627108483 },
+            { 0.0, 0.0 },
+            { 0.0, 1e6 },
+            { -1960.936898860484, 572.0221251267503 },
+            { 0.0, 1e6 },
+            { 0.0, -1e6 },
+            { 0.0, 0.0 },
+        };
+        expect(!curve_simplify_closed(spike, array_len(spike), 0.0, false, &out));
+
+        // Sign-flipped cancellation loop with exact area ~6.7e-18 << 1e-12 rejects cleanly.
+        static const struct pt cancel[] = {
+            { 22.125842524509608, 39.21509785395028 },
+            { 0.0, 0.0 },
+            { 1e-6, 1e-6 },
+            { -2000.0, -1999.9999999999866 },
+            { 0.0, 0.0 },
+        };
+        expect(!curve_simplify_closed(cancel, array_len(cancel), 0.0, false, &out));
+
+        // Boundary-rounding 1e-6 loop (exact area < 1e-12) rejects cleanly.
+        static const struct pt boundary[] = {
+            { 0.0, -1e-6 }, { 1e-6, 0.0 }, { -1e-6, -1e-6 }, { 0.0, 0.0 },
+            { 0.0, 1e-6 }, { -1e-6, 0.0 }, { -1e-6, -1e-6 }, { -1e-6, 0.0 },
+            { -1e-6, -1e-6 }, { 0.0, 0.0 },
+        };
+        expect(!curve_simplify_closed(boundary, array_len(boundary), 0.0, false, &out));
+
+        // Tiny valid triangle far from origin preserves exact positive area.
+        static const struct pt far_tri[] = {
+            { -1843.137254901961, -1843.137254901961 },
+            { -1843.137254901961, -1843.1372549051441 },
+            { -1843.1277181587968, -1843.137254901961 },
+        };
+        require(curve_simplify_closed(far_tri, array_len(far_tri), 0.0, true, &out));
+        expect_gt(curve_ring_signed_area(out.v, out.len), 1e-11);
+
+        // Tiny triangle + distant collinear outlier preserves exact area across arr_reverse.
+        static const struct pt rev_outlier[] = {
+            { -1843.137254901961, -1843.137254901961 },
+            { -1843.1277181587968, -1843.137254901961 },
+            { -1843.137254901961, -1843.137254907587 },
+            { 1262.7450980392156, -1843.137254901961 },
+            { -1843.137254901961, -1843.137254901961 },
+        };
+        require(curve_simplify_closed(rev_outlier, array_len(rev_outlier), 0.0, true, &out));
+        expect_gt(curve_ring_signed_area(out.v, out.len), 1e-11);
+    }
+
+    // 6. Invalid/degenerate inputs reject cleanly.
+    {
+        static const struct pt bad[] = { { 0.0, 0.0 }, { NAN, 1.0 }, { 2.0, 0.0 } };
+        static const struct pt col[] = { { 0.0, 0.0 }, { 1.0, 0.0 }, { 2.0, 0.0 } };
+        expect(!curve_simplify_open(nullptr, 3, 0.1, &out));
+        expect(!curve_simplify_open(bad, 3, 0.1, &out));
+        expect(!curve_simplify_open(col, 3, -0.1, &out));
+        expect(!curve_simplify_closed(bad, 3, 0.1, true, &out));
+        expect(!curve_simplify_closed(col, 3, 0.1, true, &out));
+        expect(!curve_simplify_closed(col, 2, 0.1, true, &out));
     }
 }
 
@@ -1152,5 +1339,6 @@ static const struct test_case curve_tests[] = {
     test_case(curve_ellipse),
     test_case(curve_splitters),
     test_case(curve_non_finite_noop),
+    test_case(curve_simplify),
     test_fuzz_case(curve_fuzz),
 };
