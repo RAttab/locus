@@ -315,17 +315,23 @@ static bool path_join_valid_outer_miter(
     return prev_ok && next_ok;
 }
 
+struct path_join_bisector
+{
+    struct pt m;
+    double denom;
+};
+
 // When an outer miter succeeds but the shared inner miter exceeded one side's
 // available rail length, trim each inner rail independently up to 99% of its
 // remaining budget so sharp corners neither overshoot nor collapse to zero area.
 static void path_join_trim_miter_inner(
         struct path_seg *prev, struct path_seg *next,
-        struct pt p, struct pt m, double denom,
+        struct pt p, struct path_join_bisector bis,
         double off_in, bool left_outer)
 {
-    if (denom <= path_denom_eps || off_in == 0.0) return;
+    if (bis.denom <= path_denom_eps || off_in == 0.0) return;
 
-    struct pt delta = pt_scale(m, off_in / denom);
+    struct pt delta = pt_scale(bis.m, off_in / bis.denom);
     if (!pt_finite(delta)) return;
 
     double d_back = -pt_dot(delta, prev->dir);
@@ -355,24 +361,30 @@ static void path_join_trim_miter_inner(
     }
 }
 
+struct path_join_rem
+{
+    double prev;
+    double next;
+};
+
 static bool path_join_clip_inner_prop(
         const struct path_extrude_ctx *ctx,
         struct path_seg *prev, struct path_seg *next,
-        struct pt m, double denom, double rem_prev, double rem_next,
+        struct path_join_bisector bis, struct path_join_rem rem,
         double scale_r, struct path_join_draw *draw, double *out_scale)
 {
     bool left_outer = draw->out.left;
     for (int tries = 0; tries < 8; ++tries) {
         double s = (tries == 7) ? 0.0 : scale_r;
         struct pt cand_r = (s > 1e-6)
-            ? pt_add(draw->p, pt_scale(m, (draw->in.off * s) / denom))
+            ? pt_add(draw->p, pt_scale(bis.m, (draw->in.off * s) / bis.denom))
             : draw->p;
         if (!pt_finite(cand_r)) { scale_r *= 0.5; continue; }
 
         double rb = -pt_dot(pt_sub(cand_r, draw->p), prev->dir);
         double rf = pt_dot(pt_sub(cand_r, draw->p), next->dir);
         if (rb >= -1e-9 && rf >= -1e-9 &&
-            rb <= rem_prev + 1e-9 && rf <= rem_next + 1e-9 &&
+            rb <= rem.prev + 1e-9 && rf <= rem.next + 1e-9 &&
             path_seg_inner_quad_ok(prev, true, left_outer, cand_r) &&
             path_seg_inner_quad_ok(next, false, left_outer, cand_r))
         {
@@ -397,7 +409,7 @@ static bool path_join_clip_inner_prop(
 static double path_join_clamp_inner(
         const struct path_extrude_ctx *ctx,
         struct path_seg *prev, struct path_seg *next,
-        struct pt m, double denom, struct path_join_draw *draw)
+        struct path_join_bisector bis, struct path_join_draw *draw)
 {
     bool left_outer = draw->out.left;
     double off_in = draw->in.off;
@@ -405,11 +417,11 @@ static double path_join_clamp_inner(
     path_rail_attrs(!left_outer, &draw->in.v, &draw->in.edge);
     draw->in.clamped = true;
 
-    if (denom <= path_denom_eps || off_in == 0.0) return 0.0;
+    if (bis.denom <= path_denom_eps || off_in == 0.0) return 0.0;
 
     // Compute projection deltas before adding P so |P| >> |delta| cannot cancel,
     // then verify the rounded cand stays inside [0, avail] and on the inner side.
-    struct pt delta = pt_scale(m, off_in / denom);
+    struct pt delta = pt_scale(bis.m, off_in / bis.denom);
     struct pt cand = pt_add(draw->p, delta);
     if (!pt_finite(cand) || pt_eq(cand, draw->p)) return 0.0;
 
@@ -418,12 +430,14 @@ static double path_join_clamp_inner(
     struct pt actual = pt_sub(cand, draw->p);
     double act_back = -pt_dot(actual, prev->dir);
     double act_fwd = pt_dot(actual, next->dir);
-    double rem_prev = prev->len - (left_outer ? prev->start.r.used : prev->start.l.used);
-    double rem_next = next->len - (left_outer ? next->end.r.used : next->end.l.used);
+    struct path_join_rem rem = {
+        .prev = prev->len - (left_outer ? prev->start.r.used : prev->start.l.used),
+        .next = next->len - (left_outer ? next->end.r.used : next->end.l.used),
+    };
     double bud_prev = left_outer ? prev->end.r.budget : prev->end.l.budget;
     double bud_next = left_outer ? next->start.r.budget : next->start.l.budget;
-    double avail_prev = fmin(rem_prev, bud_prev);
-    double avail_next = fmin(rem_next, bud_next);
+    double avail_prev = fmin(rem.prev, bud_prev);
+    double avail_next = fmin(rem.next, bud_next);
     bool full_ok =
         (d_back >= 0.0 && d_fwd >= 0.0 && d_back <= avail_prev && d_fwd <= avail_next) &&
         (act_back >= 0.0 && act_fwd >= 0.0 && act_back <= avail_prev && act_fwd <= avail_next) &&
@@ -449,7 +463,7 @@ static double path_join_clamp_inner(
         double max_d = fmin(fmax(0.0, avail_prev), fmax(0.0, avail_next));
         double scale_r = full_ok ? 0.5 : locus_bound(max_d / d_back, 0.0, 1.0);
         if (path_join_clip_inner_prop(
-                ctx, prev, next, m, denom, rem_prev, rem_next, scale_r, draw, &scale))
+                ctx, prev, next, bis, rem, scale_r, draw, &scale))
         {
             draw->in.clamped = false;
         }
@@ -472,17 +486,17 @@ static void path_join_emit_bevel(
 static bool path_join_try_miter(
         const struct path_extrude_ctx *ctx,
         struct path_seg *prev, struct path_seg *next,
-        struct pt p, struct pt m, double denom,
+        struct pt p, struct path_join_bisector bis,
         double off_out, bool left_outer)
 {
-    if (denom <= path_denom_eps || (1.0 / denom) > ctx->miter_limit)
+    if (bis.denom <= path_denom_eps || (1.0 / bis.denom) > ctx->miter_limit)
         return false;
 
-    struct pt m_out = pt_madd(p, m, off_out / denom);
+    struct pt m_out = pt_madd(p, bis.m, off_out / bis.denom);
     if (!path_join_valid_outer_miter(prev, next, p, m_out, left_outer))
         return false;
 
-    if ((1.0 / denom) > 0.75 * ctx->miter_limit) {
+    if ((1.0 / bis.denom) > 0.75 * ctx->miter_limit) {
         path_diag_mark(ctx, prev->src_seg, path_limit_warn, path_limit_flag_miter_limit);
         path_diag_mark(ctx, next->src_seg, path_limit_warn, path_limit_flag_miter_limit);
     }
@@ -601,7 +615,7 @@ static double path_extrude_join(
     // where 1 / denom = 1 / cos(bend/2) is the miter-to-half-width ratio.
     // In Y-down, cross_t > 0 turns right so the left side (+off_l) is outer.
     struct pt m = pt_norm(pt_add(prev->norm, next->norm));
-    double denom = pt_dot(m, prev->norm);
+    struct path_join_bisector bis = { .m = m, .denom = pt_dot(m, prev->norm) };
     bool left_outer = (cross_t > 0.0);
     double off_out = (left_outer ? ctx->off.l : ctx->off.r) * w_scale;
     double off_in = (left_outer ? ctx->off.r : ctx->off.l) * w_scale;
@@ -612,7 +626,7 @@ static double path_extrude_join(
         .in = { .off = off_in },
         .out = { .off = off_out, .left = left_outer },
     };
-    double inner_scale = path_join_clamp_inner(ctx, prev, next, m, denom, draw);
+    double inner_scale = path_join_clamp_inner(ctx, prev, next, bis, draw);
     if (off_out == 0.0) { *draw = (struct path_join_draw) {0}; return 0.0; }
 
     enum path_join eff_join = ctx->join;
@@ -621,13 +635,13 @@ static double path_extrude_join(
         // clipped the inner rail: extending the outer spike across a collapsed
         // inner corner shears the connecting segment into a void.
         bool acute_clipped = (ctx->off.l > 0.0 && ctx->off.r < 0.0 &&
-                              denom > path_denom_eps && (1.0 / denom) > 1.5 &&
+                              bis.denom > path_denom_eps && (1.0 / bis.denom) > 1.5 &&
                               (draw->in.clamped || inner_scale < 0.5));
         if (!acute_clipped &&
-            path_join_try_miter(ctx, prev, next, p, m, denom, off_out, left_outer))
+            path_join_try_miter(ctx, prev, next, p, bis, off_out, left_outer))
         {
             if (draw->in.clamped)
-                path_join_trim_miter_inner(prev, next, p, m, denom, off_in, left_outer);
+                path_join_trim_miter_inner(prev, next, p, bis, off_in, left_outer);
             *draw = (struct path_join_draw) {0};
             return 0.0;
         }

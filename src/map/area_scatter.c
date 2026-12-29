@@ -157,36 +157,51 @@ static bool map_scatter_accept_contain(
     return true;
 }
 
-static bool map_scatter_neighbor_clear(
-        const struct htable *cells, const map_area_scatter_item_arr *items,
-        int64_t cx, int64_t cy, int64_t cx0, int64_t cy0,
-        struct pt pos, double min_dist, double min_d2)
-{
-    static const int64_t offs[4][2] = {
-        { -1, -1 }, { 0, -1 }, { 1, -1 }, { -1, 0 },
-    };
-    for (size_t k = 0; k < 4; ++k) {
-        int64_t nx = cx + offs[k][0];
-        int64_t ny = cy + offs[k][1];
-        if (nx < cx0 || ny < cy0) continue;
-        struct htable_ret hr = htable_get(
-                cells, map_scatter_grid_key(nx, ny, cx0, cy0));
-        if (!hr.ok) continue;
-        struct pt prev = items->v[hr.value].pos;
-        double d2 = pt_dist2(prev, pos);
-        bool too_close = f64_all_finite(min_d2, d2)
-            ? (d2 < min_d2)
-            : (pt_dist(prev, pos) < min_dist);
-        if (too_close) return false;
-    }
-    return true;
-}
-
 struct map_scatter_grid
 {
     double step;
     struct { int64_t min, max; } cx, cy;
 };
+
+struct map_scatter_ctx
+{
+    struct pt origin;
+    struct map_scatter_grid grid;
+    const struct poly *tpoly;
+    const struct bbox *ring_bbs;
+    const struct map_area_scatter_op *sc;
+    double total_w;
+    double min_dist;
+    double min_d2;
+    double half_spread;
+    struct htable *cells;
+    map_area_scatter_item_arr *out;
+};
+
+static bool map_scatter_neighbor_clear(
+        const struct map_scatter_ctx *ctx, int64_t cx, int64_t cy, struct pt pos)
+{
+    static const int64_t offs[4][2] = {
+        { -1, -1 }, { 0, -1 }, { 1, -1 }, { -1, 0 },
+    };
+    int64_t cx0 = ctx->grid.cx.min;
+    int64_t cy0 = ctx->grid.cy.min;
+    for (size_t k = 0; k < 4; ++k) {
+        int64_t nx = cx + offs[k][0];
+        int64_t ny = cy + offs[k][1];
+        if (nx < cx0 || ny < cy0) continue;
+        struct htable_ret hr = htable_get(
+                ctx->cells, map_scatter_grid_key(nx, ny, cx0, cy0));
+        if (!hr.ok) continue;
+        struct pt prev = ctx->out->v[hr.value].pos;
+        double d2 = pt_dist2(prev, pos);
+        bool too_close = f64_all_finite(ctx->min_d2, d2)
+            ? (d2 < ctx->min_d2)
+            : (pt_dist(prev, pos) < ctx->min_dist);
+        if (too_close) return false;
+    }
+    return true;
+}
 
 static bool map_scatter_grid_plan(
         struct bbox tbb, struct pt origin, double density, double margin,
@@ -245,6 +260,58 @@ static bool map_scatter_grid_plan(
     return true;
 }
 
+static void map_scatter_try_cell(
+        const struct map_scatter_ctx *ctx, int64_t cx, int64_t cy)
+{
+    const struct map_area_scatter_op *sc = ctx->sc;
+    struct { uint64_t seed; int64_t cx, cy; } key = { sc->seed, cx, cy };
+    uint64_t h = hash_bytes(hash_init(), &key, sizeof(key));
+    struct rng r = make_rng(h ? h : 1ULL);
+
+    double jx = (rng_f64(&r) * 2.0 - 1.0) * ctx->half_spread;
+    double jy = (rng_f64(&r) * 2.0 - 1.0) * ctx->half_spread;
+    struct pt pos = make_pt(
+            ctx->origin.x + ((double) cx + 0.5 + jx) * ctx->grid.step,
+            ctx->origin.y + ((double) cy + 0.5 + jy) * ctx->grid.step);
+    if (!pt_finite(pos)) return;
+
+    if (!sc->contain) {
+        if (!map_scatter_accept_margin(ctx->tpoly, ctx->ring_bbs, pos, sc->margin))
+            return;
+    }
+    else if (!poly_contains(ctx->tpoly, pos)) {
+        return;
+    }
+    if (!map_scatter_neighbor_clear(ctx, cx, cy, pos)) return;
+
+    uint32_t asset_ix = map_scatter_pick_asset(&sc->palette, ctx->total_w, &r);
+    double scale = sc->scale.min + rng_f64(&r) * (sc->scale.max - sc->scale.min);
+    double angle = sc->rot.min + rng_f64(&r) * (sc->rot.max - sc->rot.min);
+    bool flip_x = sc->flip.h ? (rng_f64(&r) < 0.5) : false;
+    bool flip_y = sc->flip.v ? (rng_f64(&r) < 0.5) : false;
+
+    if (sc->contain) {
+        const struct map_asset_ref *a = &sc->palette.v[asset_ix].asset;
+        double hw = 0.5 * map_asset_natural_dim(a->w, 1.0) * scale;
+        double hh = 0.5 * map_asset_natural_dim(a->h, 1.0) * scale;
+        if (!map_scatter_accept_contain(
+                ctx->tpoly, ctx->ring_bbs, pos, hw, hh, angle, sc->margin))
+            return;
+    }
+
+    size_t item_ix = ctx->out->len;
+    arr_push(ctx->out, ((struct map_area_scatter_item) {
+        .asset_ix = asset_ix,
+        .pos = pos,
+        .angle = angle,
+        .scale = scale,
+        .flip = { .x = flip_x, .y = flip_y },
+    }));
+    (void) htable_put(
+            ctx->cells, map_scatter_grid_key(cx, cy, ctx->grid.cx.min, ctx->grid.cy.min),
+            (uint64_t) item_ix);
+}
+
 
 // -----------------------------------------------------------------------------
 // map_area_build_scatter
@@ -292,68 +359,27 @@ bool map_area_build_scatter(
     }
 
     double min_dist = grid.step * 0.45 * (1.0 - 0.5 * (1.0 - op->scatter.spread));
-    double min_d2 = min_dist * min_dist;
-    double half_spread = 0.5 * op->scatter.spread;
-
     locus_cleanup(htable_free) struct htable cells = {0};
-    size_t visited = 0;
+    struct map_scatter_ctx ctx = {
+        .origin = area->origin,
+        .grid = grid,
+        .tpoly = &tpoly,
+        .ring_bbs = ring_bbs.v,
+        .sc = &op->scatter,
+        .total_w = total_w,
+        .min_dist = min_dist,
+        .min_d2 = min_dist * min_dist,
+        .half_spread = 0.5 * op->scatter.spread,
+        .cells = &cells,
+        .out = out,
+    };
 
+    size_t visited = 0;
     for (int64_t cy = grid.cy.min; cy <= grid.cy.max && visited < map_area_scatter_max_cells; ++cy) {
         for (int64_t cx = grid.cx.min; cx <= grid.cx.max && visited < map_area_scatter_max_cells; ++cx) {
             if (out->len >= map_area_scatter_max_items) return true;
             visited++;
-
-            struct { uint64_t seed; int64_t cx, cy; } key = { op->scatter.seed, cx, cy };
-            uint64_t h = hash_bytes(hash_init(), &key, sizeof(key));
-            struct rng r = make_rng(h ? h : 1ULL);
-
-            double jx = (rng_f64(&r) * 2.0 - 1.0) * half_spread;
-            double jy = (rng_f64(&r) * 2.0 - 1.0) * half_spread;
-            struct pt pos = make_pt(
-                    area->origin.x + ((double) cx + 0.5 + jx) * grid.step,
-                    area->origin.y + ((double) cy + 0.5 + jy) * grid.step);
-            if (!pt_finite(pos)) continue;
-
-            if (!op->scatter.contain) {
-                if (!map_scatter_accept_margin(&tpoly, ring_bbs.v, pos, op->scatter.margin))
-                    continue;
-            }
-            else if (!poly_contains(&tpoly, pos)) {
-                continue;
-            }
-            if (!map_scatter_neighbor_clear(
-                    &cells, out, cx, cy, grid.cx.min, grid.cy.min, pos, min_dist, min_d2))
-                continue;
-
-            uint32_t asset_ix = map_scatter_pick_asset(
-                    &op->scatter.palette, total_w, &r);
-            double scale = op->scatter.scale.min +
-                rng_f64(&r) * (op->scatter.scale.max - op->scatter.scale.min);
-            double angle = op->scatter.rot.min +
-                rng_f64(&r) * (op->scatter.rot.max - op->scatter.rot.min);
-            bool flip_x = op->scatter.flip.h ? (rng_f64(&r) < 0.5) : false;
-            bool flip_y = op->scatter.flip.v ? (rng_f64(&r) < 0.5) : false;
-
-            if (op->scatter.contain) {
-                const struct map_asset_ref *a = &op->scatter.palette.v[asset_ix].asset;
-                double hw = 0.5 * map_asset_natural_dim(a->w, 1.0) * scale;
-                double hh = 0.5 * map_asset_natural_dim(a->h, 1.0) * scale;
-                if (!map_scatter_accept_contain(
-                        &tpoly, ring_bbs.v, pos, hw, hh, angle, op->scatter.margin))
-                    continue;
-            }
-
-            size_t item_ix = out->len;
-            arr_push(out, ((struct map_area_scatter_item) {
-                .asset_ix = asset_ix,
-                .pos = pos,
-                .angle = angle,
-                .scale = scale,
-                .flip = { .x = flip_x, .y = flip_y },
-            }));
-            (void) htable_put(
-                    &cells, map_scatter_grid_key(cx, cy, grid.cx.min, grid.cy.min),
-                    (uint64_t) item_ix);
+            map_scatter_try_cell(&ctx, cx, cy);
         }
     }
     return true;

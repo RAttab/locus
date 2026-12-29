@@ -654,14 +654,18 @@ static void vis_dp_build_cands(
     }
 }
 
+struct vis_dp_bound
+{
+    bool has;
+    struct pt pt;
+};
+
 static bool vis_dp_solve_chain(
         struct pt origin,
         const struct vis_dp_cands *cands,
         size_t len,
-        bool has_left,
-        struct pt left_pt,
-        bool has_right,
-        struct pt right_pt,
+        struct vis_dp_bound left,
+        struct vis_dp_bound right,
         vis_dp_step_arr *dp,
         uint8_t *choices,
         struct vis_dp_cost *out_cost)
@@ -672,9 +676,9 @@ static bool vis_dp_solve_chain(
 
     for (uint8_t c = 0; c < cands[0].len; ++c) {
         struct vis_dp_cost cost = { .err2 = cands[0].err2[c] };
-        if (has_left) vis_dp_edge_cost(origin, left_pt, cands[0].w[c], &cost);
-        if (len == 1 && has_right)
-            vis_dp_edge_cost(origin, cands[0].w[c], right_pt, &cost);
+        if (left.has) vis_dp_edge_cost(origin, left.pt, cands[0].w[c], &cost);
+        if (len == 1 && right.has)
+            vis_dp_edge_cost(origin, cands[0].w[c], right.pt, &cost);
         dp->v[0].cost[c] = cost;
         dp->v[0].prev[c] = 0;
     }
@@ -689,8 +693,8 @@ static bool vis_dp_solve_chain(
                 struct vis_dp_cost cand = dp->v[t - 1].cost[p];
                 cand.err2 += cands[t].err2[c];
                 vis_dp_edge_cost(origin, cands[t - 1].w[p], cands[t].w[c], &cand);
-                if (t + 1 == len && has_right)
-                    vis_dp_edge_cost(origin, cands[t].w[c], right_pt, &cand);
+                if (t + 1 == len && right.has)
+                    vis_dp_edge_cost(origin, cands[t].w[c], right.pt, &cand);
                 if (!have || vis_dp_cost_lt(cand, best)) {
                     have = true;
                     best = cand;
@@ -732,7 +736,7 @@ struct vis_dp_win
     size_t l;
     size_t len;
     size_t mod;
-    struct { bool has; struct pt pt; } left, right;
+    struct vis_dp_bound left, right;
     uint32_t cur_bad;
 };
 
@@ -807,9 +811,9 @@ static bool vis_dp_solve_cycle(
     bool have = false;
     for (uint8_t c0 = 0; c0 < cands->v[0].len; ++c0) {
         struct vis_dp_cost tail_cost = {0};
-        struct pt anchor = cands->v[0].w[c0];
+        struct vis_dp_bound anchor = { .has = true, .pt = cands->v[0].w[c0] };
         if (!vis_dp_solve_chain(
-                    origin, cands->v + 1, len - 1, true, anchor, true, anchor,
+                    origin, cands->v + 1, len - 1, anchor, anchor,
                     dp, choices->v + 1, &tail_cost)) {
             return false;
         }
@@ -859,8 +863,7 @@ static bool vis_world_repair_window(
         ? vis_dp_solve_cycle(
                 rc->origin, rc->cands, rc->dp, rc->choices, rc->best_choices, &best_cost)
         : vis_dp_solve_chain(
-                rc->origin, rc->cands->v, win.len,
-                win.left.has, win.left.pt, win.right.has, win.right.pt,
+                rc->origin, rc->cands->v, win.len, win.left, win.right,
                 rc->dp, rc->best_choices->v, &best_cost);
     if (!ok) return false;
     if (best_cost.bad > 0 && (!allow_partial || best_cost.bad >= win.cur_bad))
