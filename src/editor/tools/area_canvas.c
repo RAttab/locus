@@ -57,15 +57,16 @@ static void area_canvas_draw_ring_poly_outline(
 
 static void area_canvas_draw_curves_preview(
         render_layer base, const struct map_curve *curves, size_t len,
-        struct rect area_rect, struct rgba line_col, double ppc)
+        struct rect area_rect, struct rgba line_col)
 {
     if (!curves || !len) return;
-    double tol = editor_curve_tol(ppc);
     locus_cleanup(poly_free) struct poly poly = {0};
 
     for (size_t i = 0; i < len; ++i) {
         locus_cleanup(map_curve_flat_free) struct map_curve_flat flat = {0};
-        if (!map_curve_flatten(&curves[i], tol, &flat) || flat.pts.len < 3) continue;
+        if (!map_curve_flatten(&curves[i], editor_curve_canvas_tol, &flat) ||
+            flat.pts.len < 3)
+            continue;
 
         poly_add_ring(&poly, flat.pts.v, flat.pts.len, poly_ring_auto);
         area_canvas_draw_ring_poly_outline(
@@ -78,14 +79,6 @@ static void area_canvas_draw_curves_preview(
             .color = wash, .area = editor_world_proj(area_rect),
         });
     }
-}
-
-static void area_canvas_draw_curve_preview(
-        render_layer base, const struct map_curve *curve,
-        struct rect area_rect, struct rgba line_col, double ppc)
-{
-    if (!curve) return;
-    area_canvas_draw_curves_preview(base, curve, 1, area_rect, line_col, ppc);
 }
 
 static void area_canvas_commit_curves(
@@ -141,13 +134,6 @@ static void area_canvas_commit_curves(
     }
 }
 
-static void area_canvas_commit_curve(
-        struct area_tool *at, const struct map *m, const struct map_curve *curve, bool alt_held)
-{
-    if (!curve || !curve->closed || curve->pts.len < 3) return;
-    area_canvas_commit_curves(at, m, curve, 1, alt_held);
-}
-
 static struct map_area_brush_opts area_canvas_brush_opts(
         const struct area_tool *at, double ppc)
 {
@@ -167,6 +153,7 @@ static void area_canvas_rebuild_brush_preview(struct area_tool *at, double ppc)
     if (!at->drag.freehand.len) {
         map_curve_arr_free(&at->brush.preview.curves);
         at->brush.preview.pts_len = 0;
+        at->brush.preview.ppc = 0.0;
         return;
     }
     struct map_area_brush_opts bopts = area_canvas_brush_opts(at, ppc);
@@ -176,6 +163,7 @@ static void area_canvas_rebuild_brush_preview(struct area_tool *at, double ppc)
         map_curve_arr_free(&at->brush.preview.curves);
     }
     at->brush.preview.pts_len = at->drag.freehand.len;
+    at->brush.preview.ppc = ppc;
 }
 
 
@@ -238,9 +226,8 @@ static void area_canvas_pick_event(
         return;
     }
 
-    double ppc = editor_px_per_cell();
     const struct map_area_geom *geom = editor_active
-        ? editor_cache_area_geom(editor_active, area, editor_curve_tol(ppc)) : nullptr;
+        ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol) : nullptr;
     if (!geom) return;
 
     struct pos mp = ev_mouse_pos();
@@ -249,6 +236,7 @@ static void area_canvas_pick_event(
     if (!in_area) return;
 
     struct pt wp = editor_screen_to_world(mp);
+    double ppc = editor_px_per_cell();
     bool by_isl = (op->kind == map_area_op_floor || op->kind == map_area_op_scatter);
     uint32_t hit = map_area_ring_nil;
     if (by_isl)
@@ -311,9 +299,8 @@ static void area_canvas_pick_render(
         ? map_area_op_get_c(m, at->active.op, &area) : nullptr;
     if (!op || !area) return;
 
-    double ppc = editor_px_per_cell();
     const struct map_area_geom *geom = editor_active
-        ? editor_cache_area_geom(editor_active, area, editor_curve_tol(ppc)) : nullptr;
+        ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol) : nullptr;
     if (!geom) return;
 
     bool by_isl = (op->kind == map_area_op_floor || op->kind == map_area_op_scatter);
@@ -479,7 +466,7 @@ static map_id area_canvas_hit_area(
     const struct map_level *lvl = m ? map_active_level_c(m) : nullptr;
     if (!lvl || !editor_active) return map_id_nil;
 
-    double tol = editor_curve_tol(ppc);
+    double tol = editor_curve_canvas_tol;
     double hit_r = f64_is_pos(ppc) ? locus_max(8.0 / ppc, 0.12) : 0.2;
     for (size_t i = lvl->areas.len; i-- > 0;) {
         const struct map_area *area = &lvl->areas.v[i];
@@ -511,21 +498,33 @@ static bool area_canvas_try_select_at(
     return true;
 }
 
+constexpr double area_brush_sample_px       = 6.0;
+constexpr double area_freehand_sample_px    = 4.0;
+constexpr size_t area_brush_throttle_pts    = 128;
+constexpr size_t area_brush_throttle_stride = 4;
+
+static void area_canvas_sample_drag_pt(
+        struct area_tool *at, struct pos mp, struct pt wp, double step_px)
+{
+    double dx = (double) mp.x - (double) at->drag.px.last.x;
+    double dy = (double) mp.y - (double) at->drag.px.last.y;
+    if ((dx * dx + dy * dy) >= (step_px * step_px)) {
+        arr_push(&at->drag.freehand, wp);
+        at->drag.px.last = mp;
+    }
+}
+
 static void area_canvas_update_brush_drag(
         struct area_tool *at, const struct map *m, struct pos mp, double ppc)
 {
     struct pt wp = editor_screen_to_world(mp);
     bool alt = ev_mods_has(ev_mods(), ev_mods_alt);
 
-    double dx = (double) mp.x - (double) at->drag.px.last.x;
-    double dy = (double) mp.y - (double) at->drag.px.last.y;
-    if ((dx * dx + dy * dy) >= 36.0) {
-        arr_push(&at->drag.freehand, wp);
-        at->drag.px.last = mp;
-    }
-    if (at->drag.freehand.len != at->brush.preview.pts_len) {
-        bool throttle = (at->drag.freehand.len > 128) &&
-            ((at->drag.freehand.len - at->brush.preview.pts_len) < 4);
+    area_canvas_sample_drag_pt(at, mp, wp, area_brush_sample_px);
+    if (at->drag.freehand.len != at->brush.preview.pts_len || at->brush.preview.ppc != ppc) {
+        bool throttle = (at->brush.preview.ppc == ppc) &&
+            (at->drag.freehand.len > area_brush_throttle_pts) &&
+            ((at->drag.freehand.len - at->brush.preview.pts_len) < area_brush_throttle_stride);
         if (!throttle)
             area_canvas_rebuild_brush_preview(at, ppc);
     }
@@ -535,15 +534,44 @@ static void area_canvas_update_brush_drag(
         {
             arr_push(&at->drag.freehand, wp);
         }
-        locus_cleanup(map_curve_arr_free) map_curve_arr rings = {0};
-        struct map_area_brush_opts bopts = area_canvas_brush_opts(at, ppc);
-        if (map_area_shape_brush(
-                at->drag.freehand.v, at->drag.freehand.len, bopts, &rings))
-        {
-            area_canvas_commit_curves(at, m, rings.v, rings.len, alt);
+        if (at->drag.freehand.len != at->brush.preview.pts_len || at->brush.preview.ppc != ppc)
+            area_canvas_rebuild_brush_preview(at, ppc);
+        if (at->brush.preview.curves.len > 0) {
+            area_canvas_commit_curves(
+                    at, m, at->brush.preview.curves.v, at->brush.preview.curves.len, alt);
         }
         area_canvas_cancel_drag(at);
     }
+}
+
+static void area_canvas_update_freehand_drag(
+        struct area_tool *at, const struct map *m, struct pos mp, double ppc)
+{
+    struct pt wp = editor_screen_to_world(mp);
+    bool alt = ev_mods_has(ev_mods(), ev_mods_alt);
+    constexpr double fh_step2 = area_freehand_sample_px * area_freehand_sample_px;
+
+    area_canvas_sample_drag_pt(at, mp, wp, area_freehand_sample_px);
+    if (!editor_left_released()) return;
+
+    double total_dx = (double) mp.x - (double) at->drag.px.start.x;
+    double total_dy = (double) mp.y - (double) at->drag.px.start.y;
+    bool is_click = (total_dx * total_dx + total_dy * total_dy) <= fh_step2
+        && at->drag.freehand.len <= 2;
+    if (is_click && !at->inspect.active) {
+        at->drag.active = false;
+        arr_clear(&at->drag.freehand);
+        (void) area_canvas_try_select_at(at, m, wp, ppc);
+        return;
+    }
+
+    arr_push(&at->drag.freehand, wp);
+    locus_cleanup(map_curve_free) struct map_curve curve = {0};
+    double tol = f64_is_pos(ppc) ? locus_bound(4.0 / ppc, 0.02, 0.25) : 0.08;
+    if (map_area_shape_freehand(at->drag.freehand.v, at->drag.freehand.len, tol, &curve))
+        area_canvas_commit_curves(at, m, &curve, 1, alt);
+    at->drag.active = false;
+    arr_clear(&at->drag.freehand);
 }
 
 static void area_canvas_update_shape_drag(
@@ -558,45 +586,20 @@ static void area_canvas_update_shape_drag(
         area_canvas_update_brush_drag(at, m, mp, ppc);
         return;
     }
-
-    struct pt wp = editor_screen_to_world(mp);
-    bool alt = ev_mods_has(ev_mods(), ev_mods_alt);
-
     if (at->drag.shape == area_shape_freehand) {
-        double dx = (double) mp.x - (double) at->drag.px.last.x;
-        double dy = (double) mp.y - (double) at->drag.px.last.y;
-        if ((dx * dx + dy * dy) >= 16.0) {
-            arr_push(&at->drag.freehand, wp);
-            at->drag.px.last = mp;
-        }
-        if (editor_left_released()) {
-            double total_dx = (double) mp.x - (double) at->drag.px.start.x;
-            double total_dy = (double) mp.y - (double) at->drag.px.start.y;
-            bool is_click = (total_dx * total_dx + total_dy * total_dy) <= 16.0
-                && at->drag.freehand.len <= 2;
-            if (is_click && !at->inspect.active) {
-                at->drag.active = false;
-                arr_clear(&at->drag.freehand);
-                (void) area_canvas_try_select_at(at, m, wp, ppc);
-                return;
-            }
-            arr_push(&at->drag.freehand, wp);
-            locus_cleanup(map_curve_free) struct map_curve curve = {0};
-            double tol = f64_is_pos(ppc) ? locus_bound(4.0 / ppc, 0.02, 0.25) : 0.08;
-            if (map_area_shape_freehand(at->drag.freehand.v, at->drag.freehand.len, tol, &curve))
-                area_canvas_commit_curve(at, m, &curve, alt);
-            at->drag.active = false;
-            arr_clear(&at->drag.freehand);
-        }
+        area_canvas_update_freehand_drag(at, m, mp, ppc);
         return;
     }
 
+    struct pt wp = editor_screen_to_world(mp);
+    bool alt = ev_mods_has(ev_mods(), ev_mods_alt);
     at->drag.w.cur = editor_snap_curve_pt(m, wp, map_id_nil, SIZE_MAX, ppc).world;
     if (editor_left_released()) {
+        constexpr double click_px2 = area_freehand_sample_px * area_freehand_sample_px;
         double dx = (double) mp.x - (double) at->drag.px.start.x;
         double dy = (double) mp.y - (double) at->drag.px.start.y;
         at->drag.active = false;
-        if (!at->inspect.active && (dx * dx + dy * dy) <= 16.0) {
+        if (!at->inspect.active && (dx * dx + dy * dy) <= click_px2) {
             (void) area_canvas_try_select_at(at, m, wp, ppc);
             return;
         }
@@ -604,7 +607,7 @@ static void area_canvas_update_shape_drag(
         bool ok = (at->drag.shape == area_shape_ellipse)
             ? map_area_shape_ellipse(at->drag.w.start, at->drag.w.cur, &curve)
             : map_area_shape_rect(at->drag.w.start, at->drag.w.cur, &curve);
-        if (ok) area_canvas_commit_curve(at, m, &curve, alt);
+        if (ok) area_canvas_commit_curves(at, m, &curve, 1, alt);
     }
 }
 
@@ -652,7 +655,7 @@ static bool area_canvas_try_ring_edit(
         return false;
 
     const struct map_area_geom *geom = editor_active
-        ? editor_cache_area_geom(editor_active, area, editor_curve_tol(ppc)) : nullptr;
+        ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol) : nullptr;
     if (!geom) return false;
 
     uint32_t hit_ring = map_area_ring_nil;
@@ -684,7 +687,7 @@ static void area_canvas_draw_curve_event(
         struct map_curve c = map_curve_clone(&at->curve.draft);
         c.closed = true;
         editor_curve_clear(&at->curve);
-        area_canvas_commit_curve(at, m, &c, ev_mods_has(ev_mods(), ev_mods_alt));
+        area_canvas_commit_curves(at, m, &c, 1, ev_mods_has(ev_mods(), ev_mods_alt));
         map_curve_free(&c);
     }
     else {
@@ -824,7 +827,7 @@ static void area_canvas_render_drag(
     if (at->drag.shape == area_shape_brush) {
         area_canvas_draw_curves_preview(
                 base, at->brush.preview.curves.v, at->brush.preview.curves.len,
-                area_rect, col, ppc);
+                area_rect, col);
     }
     else if (at->drag.shape == area_shape_freehand && at->drag.freehand.len >= 2) {
         const typeof(editor_st.area.preview) *ps = &editor_st.area.preview;
@@ -846,7 +849,7 @@ static void area_canvas_render_drag(
         bool ok = (at->drag.shape == area_shape_ellipse)
             ? map_area_shape_ellipse(at->drag.w.start, at->drag.w.cur, &pv)
             : map_area_shape_rect(at->drag.w.start, at->drag.w.cur, &pv);
-        if (ok) area_canvas_draw_curve_preview(base, &pv, area_rect, col, ppc);
+        if (ok) area_canvas_draw_curves_preview(base, &pv, 1, area_rect, col);
     }
     render_clip_pop();
 }
@@ -872,7 +875,7 @@ static void area_canvas_render_impl(
         if (at->curve.draft.pts.len >= 3) {
             struct rgba col = area_canvas_preview_color(at, area);
             render_clip_push(area_rect);
-            area_canvas_draw_curve_preview(base, &at->curve.draft, area_rect, col, ppc);
+            area_canvas_draw_curves_preview(base, &at->curve.draft, 1, area_rect, col);
             render_clip_pop();
         }
         editor_curve_render(&at->curve, base + 1, area_rect);

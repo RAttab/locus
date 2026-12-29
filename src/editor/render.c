@@ -692,8 +692,9 @@ static void editor_render_highlight(
 
 void editor_canvas_render(struct editor *ed, struct rect area)
 {
-    const struct map *m = session_map();
+    struct map *m = session_map();
     if (area.w <= 0 || area.h <= 0 || !m) return;
+    editor_brush_gpu_track(ed, m);
 
     const struct map_level *lvl = map_active_level_c(m);
     struct editor_render_ctx rctx = {
@@ -867,6 +868,15 @@ bool editor_render_level_image(
         local_ed = mem_alloc_t(local_ed);
         ed = local_ed;
     }
+    bool was_tracked = false;
+    if (!local_ed) {
+        for (size_t i = 0; i < ed->brush_gpu.docs.len; ++i) {
+            if (ed->brush_gpu.docs.v[i].m == m && ed->brush_gpu.docs.v[i].hook_map) {
+                was_tracked = true;
+                break;
+            }
+        }
+    }
 
     struct rect area = make_rect(0, 0, px.w, px.h);
     double ppc_x = (double) px.w / ww;
@@ -895,6 +905,15 @@ bool editor_render_level_image(
             mem_free(local_ed);
         }
         return false;
+    }
+
+    // Isolate ed->cache when rendering a map other than the active session map
+    // so matching map_id sequences across two live maps never alias cached meshes.
+    bool swap_cache = (!local_ed && m != session_map());
+    struct editor_mesh_cache saved_cache = {0};
+    if (swap_cache) {
+        saved_cache = ed->cache;
+        ed->cache = (struct editor_mesh_cache) {0};
     }
 
     struct render_target *blur_dst = nullptr;
@@ -946,10 +965,17 @@ bool editor_render_level_image(
 
     render_target_free(blur_dst);
     render_target_free(tile_rt);
+    if (swap_cache) {
+        editor_mesh_cache_free(ed);
+        ed->cache = saved_cache;
+    }
     if (local_ed) {
         editor_brush_gpu_free(local_ed);
         editor_mesh_cache_free(local_ed);
         mem_free(local_ed);
+    }
+    else if (!was_tracked) {
+        editor_brush_gpu_drop_map(ed, m);
     }
     return ok && !image_is_nil(*out);
 }

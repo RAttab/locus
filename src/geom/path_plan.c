@@ -50,21 +50,28 @@ static bool path_seg_inner_quad_ok(
 // inner-rail budget planning
 // -----------------------------------------------------------------------------
 
+struct path_inner_side
+{
+    double req;  // Raw inner-miter pull-back needed to prevent quad inversion
+    double warn; // Seam-compensated pull-back for smooth-curve tight-bend warnings
+};
+
 static void path_plan_rail_budget(
         const struct path_extrude_ctx *ctx, uint32_t src_seg,
-        double req_s, double req_e, double lim, double warn_lim,
+        struct path_inner_side start, struct path_inner_side end,
+        double lim, double warn_lim,
         double *bud_s, double *bud_e)
 {
-    double max_r = fmax(req_s, req_e);
+    double max_r = fmax(start.req, end.req);
     if (!(max_r > 0.0)) return;
-    double sum = req_s + req_e;
+    double sum = start.req + end.req;
     if (!isfinite(sum) || sum > lim) {
-        double denom = (req_s / max_r) + (req_e / max_r);
-        *bud_s = (req_s / max_r) * (lim / denom);
-        *bud_e = (req_e / max_r) * (lim / denom);
+        double denom = (start.req / max_r) + (end.req / max_r);
+        *bud_s = (start.req / max_r) * (lim / denom);
+        *bud_e = (end.req / max_r) * (lim / denom);
         path_diag_mark(ctx, src_seg, path_limit_over, path_limit_flag_tight_inner);
     }
-    else if (sum > warn_lim) {
+    else if (start.warn + end.warn > warn_lim) {
         path_diag_mark(ctx, src_seg, path_limit_warn, path_limit_flag_tight_inner);
     }
 }
@@ -77,9 +84,15 @@ static void path_extrude_plan_inner(
 {
     if (!(ctx->off.l > 0.0 && ctx->off.r < 0.0) || n < 2) return;
 
-    struct path_inner_req { struct { double l, r; } start, end; };
+    struct path_inner_req { struct { struct path_inner_side l, r; } start, end; };
     locus_cleanup(arr_cleanup) arr(struct path_inner_req) req = {0};
     arr_resize(&req, n);
+
+    // Shallow bends (dot > 0.85, < ~32 deg) on tessellated smooth curves span
+    // 0.5 * (prev->len + next->len); normalize the warn pull-back against the
+    // midpoint span when the neighbor is longer so 2:1 adaptive subdivision
+    // depth transitions do not inflate tight-bend warnings by 1.25x.
+    constexpr double path_smooth_join_dot = 0.85;
 
     size_t joins = closed ? n : (n - 1);
     for (size_t k = 0; k < joins; ++k) {
@@ -104,15 +117,22 @@ static void path_extrude_plan_inner(
         struct pt delta = pt_scale(m, off_in / denom);
         if (!pt_finite(delta)) continue;
 
+        double avg_len = 0.5 * prev->len + 0.5 * next->len;
         double d_back = -pt_dot(delta, prev->dir);
         double d_fwd = pt_dot(delta, next->dir);
         if (f64_is_pos(d_back)) {
-            if (left_outer) req.v[i_prev].end.r = d_back;
-            else            req.v[i_prev].end.l = d_back;
+            double w_back = (dot_t > path_smooth_join_dot && avg_len > prev->len)
+                ? (d_back * (prev->len / avg_len)) : d_back;
+            struct path_inner_side s = { .req = d_back, .warn = w_back };
+            if (left_outer) req.v[i_prev].end.r = s;
+            else            req.v[i_prev].end.l = s;
         }
         if (f64_is_pos(d_fwd)) {
-            if (left_outer) req.v[i_next].start.r = d_fwd;
-            else            req.v[i_next].start.l = d_fwd;
+            double w_fwd = (dot_t > path_smooth_join_dot && avg_len > next->len)
+                ? (d_fwd * (next->len / avg_len)) : d_fwd;
+            struct path_inner_side s = { .req = d_fwd, .warn = w_fwd };
+            if (left_outer) req.v[i_next].start.r = s;
+            else            req.v[i_next].start.l = s;
         }
     }
 

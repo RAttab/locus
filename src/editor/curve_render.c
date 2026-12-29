@@ -160,7 +160,7 @@ static void editor_curve_render_centerline(
         const struct map *m = session_map();
         const struct map_area *area = m ? map_area_get_c(m, ce->entity_id) : nullptr;
         const struct map_area_geom *geom = (editor_active && area)
-            ? editor_cache_area_geom(editor_active, area, editor_curve_tol(ppc))
+            ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol)
             : nullptr;
 
         if (area) {
@@ -174,7 +174,7 @@ static void editor_curve_render_centerline(
                 }
                 else {
                     locus_cleanup(map_curve_flat_free) struct map_curve_flat sib_flat = {0};
-                    if (map_curve_flatten(&ring->curve, editor_curve_tol(ppc), &sib_flat))
+                    if (map_curve_flatten(&ring->curve, editor_curve_canvas_tol, &sib_flat))
                         editor_curve_draw_ring_outline(base, &sib_flat, sib->color, sib->width, ppc);
                 }
             }
@@ -213,7 +213,7 @@ static void editor_curve_render_centerline(
     locus_cleanup(arr_cleanup) pt_arr tmp = {0};
     arr_push(&tmp, p0);
     curve_cubic_to(&tmp, p0, ce->draw.c1, pt_lerp(p0, p1, 2.0 / 3.0), p1,
-            editor_curve_tol(ppc));
+            editor_curve_canvas_tol);
     for (size_t i = 0; i + 1 < tmp.len; ++i) {
         render_line(base, (struct line) {
             editor_world_to_screen(tmp.v[i]),

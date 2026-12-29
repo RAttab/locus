@@ -327,9 +327,7 @@ static bool editor_light_build_roof_mask(
     }
     if (!any_raw) return false;
 
-    struct render_proj est_area = editor_light_roof_area(raw_bb);
-    struct dim est_vp = editor_light_roof_vp(est_area);
-    double tol = editor_curve_tol((double) est_vp.w / est_area.w);
+    double tol = editor_curve_canvas_tol;
 
     locus_cleanup(editor_poly_arr_free) editor_poly_arr polys = {0};
     bool any_poly = false;
@@ -505,7 +503,7 @@ static void editor_light_upload_heights(
     struct bbox pad_bbox = make_bbox(
             pad_area.x, pad_area.y, pad_area.x + pad_area.w, pad_area.y + pad_area.h);
     double h_ppc = (double) h_vp.w / pad_area.w;
-    double h_tol = editor_curve_tol(h_ppc);
+    double h_tol = editor_curve_canvas_tol;
 
     for (size_t li = 0; li < lvl->layers.len; ++li) {
         const struct map_layer *layer = &lvl->layers.v[li];

@@ -63,11 +63,10 @@ static bool select_hit_portal(
 }
 
 static bool select_hit_curve_strip(
-        const struct map_curve *curve, double width,
-        struct pt world, double ppc, double tol_w)
+        const struct map_curve *curve, double width, struct pt world, double tol_w)
 {
     locus_cleanup(map_curve_flat_free) struct map_curve_flat flat = {0};
-    if (!map_curve_flatten(curve, editor_curve_tol(ppc), &flat)) return false;
+    if (!map_curve_flatten(curve, editor_curve_canvas_tol, &flat)) return false;
 
     struct map_curve_sample smp = {0};
     if (!map_curve_closest(&flat, world, &smp, nullptr)) return false;
@@ -125,9 +124,8 @@ static map_id select_pick_layer_portals(
 static map_id select_pick_layer_items(
         const struct select_tool *st, const struct map *m,
         const struct map_level *lvl, const struct map_layer *lyr,
-        struct pt world, double ppc, double tol_w)
+        struct pt world, double tol_w)
 {
-    double tol = editor_curve_tol(ppc);
     bool at_root = (select_active_group(st) == map_id_nil);
 
     for (size_t ii = lyr->items.len; ii > 0; --ii) {
@@ -143,7 +141,7 @@ static map_id select_pick_layer_items(
             const struct map_area_op *op = map_area_op_get_c(m, id, &area);
             if (!op || !area) continue;
             const struct map_area_geom *geom = editor_active
-                ? editor_cache_area_geom(editor_active, area, tol) : nullptr;
+                ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol) : nullptr;
             if (geom && map_area_op_contains(geom, op, world, tol_w)) return area->id;
             continue;
         }
@@ -153,13 +151,12 @@ static map_id select_pick_layer_items(
 
         if (kind == map_kind_wall) {
             const struct map_wall *w = map_wall_get_c(m, id);
-            if (w && select_hit_curve_strip(
-                    &w->curve, map_wall_thickness(w), world, ppc, tol_w))
+            if (w && select_hit_curve_strip(&w->curve, map_wall_thickness(w), world, tol_w))
                 return target;
         }
         else if (kind == map_kind_path) {
             const struct map_path *p = map_path_get_c(m, id);
-            if (p && select_hit_curve_strip(&p->curve, map_path_width(p), world, ppc, tol_w))
+            if (p && select_hit_curve_strip(&p->curve, map_path_width(p), world, tol_w))
                 return target;
         }
         else if (kind == map_kind_object) {
@@ -196,19 +193,18 @@ static map_id select_pick_at(
 
         map_id hit = select_pick_layer_portals(st, m, lyr, world, tol_w);
         if (hit) return hit;
-        hit = select_pick_layer_items(st, m, lvl, lyr, world, ppc, tol_w);
+        hit = select_pick_layer_items(st, m, lvl, lyr, world, tol_w);
         if (hit) return hit;
     }
 
     if (select_active_group(st) == map_id_nil &&
         (st->kind_mask & select_kind_area) != 0 && st->layer_scope == select_layer_all)
     {
-        double tol = editor_curve_tol(ppc);
         for (size_t ai = lvl->areas.len; ai > 0; --ai) {
             const struct map_area *area = &lvl->areas.v[ai - 1U];
             if (area->ops.len > 0) continue;
             const struct map_area_geom *geom = editor_active
-                ? editor_cache_area_geom(editor_active, area, tol) : nullptr;
+                ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol) : nullptr;
             if (!geom) continue;
             if (map_area_hit_outline(geom, world, tol_w, nullptr, nullptr) ||
                 map_area_hit_island(geom, world, nullptr))
@@ -674,7 +670,7 @@ static void select_enter_double_click(
     if (hk == map_kind_area) {
         const struct map_area *area = map_area_get_c(m, hit);
         const struct map_area_geom *geom = (editor_active && area)
-            ? editor_cache_area_geom(editor_active, area, editor_curve_tol(ppc)) : nullptr;
+            ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol) : nullptr;
         uint32_t ring_id = map_area_ring_nil;
         if (geom &&
             !map_area_hit_outline(geom, wp, locus_max(12.0 / ppc, 0.25), &ring_id, nullptr))

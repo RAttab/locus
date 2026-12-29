@@ -386,6 +386,22 @@ static void t_editor_area_ops_border_pick_bake_and_scatter(void)
             ui_layout_find_id(&tp_sel->layout, str_lit("select.objects_count"));
         require_not_null(cnt_lbl);
         expect(str_contains(ui_str_str(&cnt_lbl->str), str_lit("(+4 ops)")));
+
+        // Verify Select All / Clear / count label stay strictly inside the drawer
+        // even when resized down to min_w.
+        unit prev_w = tp_sel->w.w;
+        tp_sel->w.w = tp_sel->resize.min.w;
+        engine_step();
+        struct rect cnt_r = chrome_elem_rect(chrome_view_tool, str_lit("select.objects_count"));
+        struct rect all_r = chrome_elem_rect(chrome_view_tool, str_lit("select.select_all"));
+        struct rect clr_r = chrome_elem_rect(chrome_view_tool, str_lit("select.select_clear"));
+        expect(!rect_is_nil(cnt_r));
+        expect_ge(cnt_r.x, tp_sel->content.x);
+        expect_le(cnt_r.x + cnt_r.w, tp_sel->content.x + tp_sel->content.w);
+        expect_le(all_r.x + all_r.w, tp_sel->content.x + tp_sel->content.w);
+        expect_le(clr_r.x + clr_r.w, tp_sel->content.x + tp_sel->content.w);
+        tp_sel->w.w = prev_w;
+        engine_step();
     }
     chrome_workspace_set_tool(session_tool_area, true);
     session_select_set(&aid, 1);

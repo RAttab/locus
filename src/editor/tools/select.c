@@ -72,7 +72,7 @@ static void select_sync_filters(struct select_tool *st)
     }
     const struct map_level *lvl = m ? map_active_level_c(m) : nullptr;
 
-    for (size_t i = 0; i < 9; ++i)
+    for (size_t i = 0; i < array_len(st->ui.filter.kinds); ++i)
         ui_button_set_checked(&st->ui.filter.kinds[i], (st->kind_mask & (1U << i)) != 0);
 
     editor_populate_layer_dropdown(&st->ui.filter.layer, lvl, true, false);
@@ -418,7 +418,7 @@ static void select_tool_panel_elem_list(void *ctx, ui_id_arr *out)
 
 static void select_filter_event(struct select_tool *st)
 {
-    for (size_t i = 0; i < 9; ++i) {
+    for (size_t i = 0; i < array_len(st->ui.filter.kinds); ++i) {
         if (!ui_button_event(&st->ui.filter.kinds[i])) continue;
         enum select_kind_bit bit = (enum select_kind_bit) (1U << i);
         if (ev_mods_has(ev_mods(), ev_mods_shift) || ev_mods_has(ev_mods(), ev_mods_alt))
@@ -613,7 +613,7 @@ static void select_tool_build_layout(struct select_tool *st)
                 }
                 ui_col(.w = ui_grow(1), .gap = ui_gap_md, .handle = &st->ui.filter.sec.content) {
                     ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
-                        for (size_t i = 0; i < 9; ++i)
+                        for (size_t i = 0; i < array_len(st->ui.filter.kinds); ++i)
                             ui_item(&st->ui.filter.kinds[i], .w = ui_grow(1));
                     }
                     ui_form(44, .gap_y = ui_gap_xs) { ui_field("Layer", &st->ui.filter.layer); }
@@ -625,11 +625,10 @@ static void select_tool_build_layout(struct select_tool *st)
             ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm, .handle = &st->nodes.objects) {
                 ui_item(&st->ui.search, .w = ui_grow(1));
                 ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
-                    ui_item(&st->ui.sel.all);
-                    ui_item(&st->ui.sel.clear);
-                    ui_spacer();
-                    ui_item(&st->ui.count_lbl);
+                    ui_item(&st->ui.sel.all, .w = ui_grow(1));
+                    ui_item(&st->ui.sel.clear, .w = ui_grow(1));
                 }
+                ui_item(&st->ui.count_lbl, .w = ui_grow(1));
                 ui_item(&st->ui.tree, .w = ui_grow(1), .h = ui_grow(1));
             }
 

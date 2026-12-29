@@ -619,7 +619,14 @@ void ui_panel_render(struct ui_panel *panel, struct rect area)
     if (panel->kind != ui_panel_menu)
         ui_panel_render_titlebar(panel, layer_bg, layer_fg, focused);
 
-    ui_layout_render(&panel->layout, panel->content);
+    if (panel->content.w > 0 && panel->content.h > 0) {
+        render_clip_push(panel->content);
+        ui_layout_render(&panel->layout, panel->content);
+        render_clip_pop();
+    }
+    else {
+        ui_layout_solve(&panel->layout, panel->content);
+    }
 
     render_layer layer_border = render_layer_push_max();
     render_rect(layer_border, panel->w.r, (struct render_rect_opts) {

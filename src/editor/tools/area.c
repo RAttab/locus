@@ -68,6 +68,7 @@ struct area_tool
         {
             map_curve_arr curves; // cached live multi-ring preview curves
             size_t pts_len;
+            double ppc;
         } preview;
     } brush;
 
@@ -400,9 +401,8 @@ static void area_tool_sync(void *ctx, uint32_t)
     ui_button_set_checked(&at->ui.roofed, area->roofed);
     ui_widget_disabled(&at->ui.roofed, !unlocked);
 
-    double tol = editor_curve_tol(editor_px_per_cell());
     const struct map_area_geom *geom = editor_active
-        ? editor_cache_area_geom(editor_active, area, tol) : nullptr;
+        ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol) : nullptr;
     size_t isl_n = geom ? area_geom_island_count(geom) : area->rings.len;
     size_t ring_n = area->rings.len;
     strbuf_setf(ui_set(&at->ui.summary), "%zu island%s \xc2\xb7 %zu ring%s",

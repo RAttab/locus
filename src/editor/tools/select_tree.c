@@ -285,11 +285,10 @@ static void select_tree_sync_areas(struct select_tree_ctx *ctx)
             (struct ui_tree_add_opts) { .icon = icon_polygon });
     strbuf_set_cstr(gsb, "Areas");
 
-    double tol = editor_curve_tol(editor_px_per_cell());
     for (size_t i = 0; i < matches.len; ++i) {
         const struct map_area *area = matches.v[i];
         const struct map_area_geom *geom = editor_active
-            ? editor_cache_area_geom(editor_active, area, tol) : nullptr;
+            ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol) : nullptr;
         bool has_err = geom && geom->has_error;
         bool area_hit = select_tree_matches_query(ctx->m, ctx->db, area->id, ctx->query);
 

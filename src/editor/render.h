@@ -15,9 +15,9 @@ constexpr render_layer editor_tool_layers       = 4;
 constexpr size_t editor_mesh_cache_cap          = 2048;
 constexpr uint32_t editor_brush_atlas_px        = 1024;
 constexpr uint32_t editor_brush_slot_px         = map_brush_chunk_px + 2U;
-constexpr uint32_t editor_brush_atlas_cols      = editor_brush_atlas_px / editor_brush_slot_px;
-constexpr uint32_t editor_brush_slots_per_page  =
-    editor_brush_atlas_cols * editor_brush_atlas_cols;
+// Zoom-invariant world-space curve tolerance for live editing, picking, lighting,
+// and ribbon limit warnings (sub-pixel through ~400% zoom).
+constexpr double editor_curve_canvas_tol        = 0.003;
 
 struct editor;
 
@@ -59,37 +59,35 @@ struct editor_mesh_cache
     uint64_t frame;
 };
 
-struct editor_brush_page
+struct editor_brush_chunk_entry
 {
-    uint32_t tex;
-    struct bits free;
-    uint32_t free_count;
-};
-
-struct editor_brush_slot
-{
-    uint32_t page_ix;
-    uint32_t slot_ix;
+    uint64_t key;
+    render_atlas_slot slot;
     uint64_t gen;
     uint64_t nb_gen[8];
-    bool valid;
 };
 
 struct editor_brush_cache
 {
-    map_id brush_id;
-    uint64_t brush_gen;
-    struct htable chunks; // map_brush_chunk_key(cx, cy) -> global_slot_ix + 1
+    map_id id;
+    uint64_t gen;
+    arr(struct editor_brush_chunk_entry) entries;
+    struct htable chunks; // map_brush_chunk_key(cx, cy) -> entries_ix + 1
+};
+
+struct editor_brush_doc
+{
+    const struct map *m;
+    struct map *hook_map; // Non-null iff map_add_free_hook() is registered on m
+    map_id last_level_id;
+    arr(struct editor_brush_cache) brushes;
+    struct htable index; // map_id (brush_id) -> brushes_ix + 1
 };
 
 struct editor_brush_gpu
 {
-    uint64_t last_doc_id;
-    map_id last_level_id;
-    arr(struct editor_brush_page) pages;
-    arr(struct editor_brush_slot) slots;
-    arr(struct editor_brush_cache) brushes;
-    struct htable index; // map_id (brush_id) -> brushes_ix + 1
+    struct render_atlas *atlas;
+    arr(struct editor_brush_doc) docs;
 };
 
 enum editor_ent_pass : uint8_t
@@ -152,6 +150,8 @@ map_id editor_dyn_light(void);
 void editor_mesh_cache_free(struct editor *);
 void editor_mesh_cache_invalidate(struct editor_mesh_cache *);
 void editor_brush_gpu_free(struct editor *);
+void editor_brush_gpu_track(struct editor *, struct map *);
+void editor_brush_gpu_drop_map(struct editor *, const struct map *);
 void editor_brush_gpu_sweep(struct editor *, const struct map *);
 void editor_render_invalidate(void);
 

@@ -761,6 +761,65 @@ static void t_panel_elem_list_ids_and_popup_teardown(void)
 }
 
 
+static void panel_clip_gl_render(void *ctx)
+{
+    struct ui_panel *p = ctx;
+    render_layer l = render_layer_push(1);
+    render_rect(l, engine_area(), (struct render_rect_opts) { .fill = rgba_black() });
+    if (p) ui_panel_render(p, make_rect(0, 0, 100, 100));
+    render_layer_pop();
+}
+
+static void t_panel_clips_overflowing_content(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(256, 128),
+        .no_msaa = true,
+    })));
+    ev_inject_reset();
+    ui_init();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(100, 100), "clip");
+    require_not_null(p);
+    struct ui_button left = ui_button(.text = "Left");
+    struct ui_label wide = ui_label(.text = "WWWWWWWWWWWWWWWWWWWWWWWWWWWW");
+    ui_layout_build(p) {
+        ui_row(.w = ui_grow(1), .gap = ui_gap_xs) {
+            ui_item(&left);
+            ui_item(&wide);
+        }
+    }
+    engine_set_host((struct engine_host) {
+        .ctx = p,
+        .render = panel_clip_gl_render,
+    });
+
+    engine_step();
+    locus_cleanup(image_free) struct image cap = engine_capture();
+    require(!image_is_nil(cap));
+    expect_gt(wide.w.x + wide.w.w, p->w.x + p->w.w);
+
+    // Every pixel outside panel->w.r (x >= 102) must remain pure black background.
+    bool leaked = false;
+    for (uint32_t y = 0; y < 100 && !leaked; ++y) {
+        for (uint32_t x = 102; x < 240; ++x) {
+            struct rgba px = *image_at(&cap, x, y);
+            if (px.r || px.g || px.b) {
+                leaked = true;
+                break;
+            }
+        }
+    }
+    expect(!leaked);
+
+    engine_set_host((struct engine_host) {0});
+    ui_panel_free(p);
+    ui_close();
+    engine_close();
+    ev_inject_reset();
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -781,4 +840,5 @@ static const struct test_case panel_tests[] = {
     test_case(panel_framed_move_and_anchored_resize),
     test_case(panel_tiny_close_rect_clamped),
     test_case(panel_elem_list_ids_and_popup_teardown),
+    test_case(panel_clips_overflowing_content),
 };
