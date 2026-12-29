@@ -306,6 +306,38 @@ static void io_dd_w_one_wall(
     json_w_obj_close(w);
 }
 
+static void io_dd_w_baked_wall(
+        struct io_dd_export_ctx *ctx,
+        const struct map_area_bake_wall_result *baked, size_t wi)
+{
+    locus_cleanup(arr_cleanup) map_portal_ref_arr w_ptls = {0};
+    for (size_t pi = 0; pi < baked->portals.len; ++pi) {
+        if (baked->portals.v[pi].wall_ix != wi) continue;
+        const struct map_portal *p = map_portal_get_c(
+                ctx->m, baked->portals.v[pi].portal_id);
+        if (p) arr_push(&w_ptls, p);
+    }
+    io_dd_w_one_wall(ctx, &baked->walls.v[wi], w_ptls.v, w_ptls.len);
+}
+
+static void io_dd_w_area_walls(
+        struct io_dd_export_ctx *ctx, const struct map_area *area,
+        const map_portal_ref_arr *hosted)
+{
+    for (size_t oi = 0; oi < area->ops.len && ctx->ok; ++oi) {
+        const struct map_area_op *op = &area->ops.v[oi];
+        if (op->kind != map_area_op_wall) continue;
+
+        locus_cleanup(map_area_bake_wall_result_free)
+        struct map_area_bake_wall_result baked = {0};
+        if (!map_area_bake_wall(area, op, hosted->v, hosted->len, &baked))
+            continue;
+
+        for (size_t wi = 0; wi < baked.walls.len && ctx->ok; ++wi)
+            io_dd_w_baked_wall(ctx, &baked, wi);
+    }
+}
+
 static void io_dd_w_walls(struct io_dd_export_ctx *ctx, const struct map_level *lvl)
 {
     if (!ctx->ok) return;
@@ -321,26 +353,7 @@ static void io_dd_w_walls(struct io_dd_export_ctx *ctx, const struct map_level *
     for (size_t ai = 0; ai < lvl->areas.len && ctx->ok; ++ai) {
         const struct map_area *area = &lvl->areas.v[ai];
         map_area_portals_collect(ctx->m, area->id, &hosted);
-        for (size_t oi = 0; oi < area->ops.len && ctx->ok; ++oi) {
-            const struct map_area_op *op = &area->ops.v[oi];
-            if (op->kind != map_area_op_wall) continue;
-
-            locus_cleanup(map_area_bake_wall_result_free)
-            struct map_area_bake_wall_result baked = {0};
-            if (!map_area_bake_wall(area, op, hosted.v, hosted.len, &baked))
-                continue;
-
-            for (size_t wi = 0; wi < baked.walls.len && ctx->ok; ++wi) {
-                locus_cleanup(arr_cleanup) map_portal_ref_arr w_ptls = {0};
-                for (size_t pi = 0; pi < baked.portals.len; ++pi) {
-                    if (baked.portals.v[pi].wall_ix != wi) continue;
-                    const struct map_portal *p = map_portal_get_c(
-                            ctx->m, baked.portals.v[pi].portal_id);
-                    if (p) arr_push(&w_ptls, p);
-                }
-                io_dd_w_one_wall(ctx, &baked.walls.v[wi], w_ptls.v, w_ptls.len);
-            }
-        }
+        io_dd_w_area_walls(ctx, area, &hosted);
     }
     if (ctx->ok) json_w_arr_close(&ctx->w);
 }

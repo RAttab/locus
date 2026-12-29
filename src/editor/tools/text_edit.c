@@ -516,33 +516,42 @@ void editor_text_edit_event(struct rect area)
 // rendering
 // -----------------------------------------------------------------------------
 
+struct text_edit_rc {
+    struct font_spec spec;
+    struct dim box_px;
+    struct pt sp;
+    struct str s;
+    enum font_align align;
+    double angle;
+    double ca;
+    double sa;
+};
+
 static struct pt text_edit_local_to_screen(
-        struct pt sp, struct dim box_px, double lx, double ly, double ca, double sa)
+        const struct text_edit_rc *trc, double lx, double ly)
 {
-    double rx = lx - 0.5 * (double) box_px.w;
-    double ry = ly - 0.5 * (double) box_px.h;
-    return pt_add(sp, pt_rot(make_pt(rx, ry), ca, sa));
+    double rx = lx - 0.5 * (double) trc->box_px.w;
+    double ry = ly - 0.5 * (double) trc->box_px.h;
+    return pt_add(trc->sp, pt_rot(make_pt(rx, ry), trc->ca, trc->sa));
 }
 
 static void text_edit_render_selection(
-        render_layer layer, struct font_spec spec, struct dim box_px,
-        struct pt sp, struct str s, size_t lo, size_t hi,
-        enum font_align align, double angle, double ca, double sa)
+        render_layer layer, const struct text_edit_rc *trc, size_t lo, size_t hi)
 {
-    if (lo >= hi || !s.len) return;
-    struct font_metrics fm = font_metrics(spec);
+    if (lo >= hi || !trc->s.len) return;
+    struct font_metrics fm = font_metrics(trc->spec);
     size_t line_start = 0;
 
-    while (line_start <= s.len) {
-        const char *nl = (line_start < s.len)
-            ? memchr(s.str + line_start, '\n', s.len - line_start) : nullptr;
-        size_t line_end = nl ? (size_t) (nl - s.str) : s.len;
+    while (line_start <= trc->s.len) {
+        const char *nl = (line_start < trc->s.len)
+            ? memchr(trc->s.str + line_start, '\n', trc->s.len - line_start) : nullptr;
+        size_t line_end = nl ? (size_t) (nl - trc->s.str) : trc->s.len;
 
         if (hi > line_start && lo <= line_end) {
             size_t seg_lo = locus_max(lo, line_start);
             size_t seg_hi = locus_min(hi, line_end);
-            struct pos p0 = font_cursor_aligned(spec, s, seg_lo, align);
-            struct pos p1 = font_cursor_aligned(spec, s, seg_hi, align);
+            struct pos p0 = font_cursor_aligned(trc->spec, trc->s, seg_lo, trc->align);
+            struct pos p1 = font_cursor_aligned(trc->spec, trc->s, seg_hi, trc->align);
             unit x1 = p1.x;
             if (hi > line_end && x1 == p0.x)
                 x1 += locus_max(fm.space_w, (unit) 4);
@@ -550,17 +559,16 @@ static void text_edit_render_selection(
             unit w_px = locus_max(x1 - p0.x, (unit) 1);
             unit h_px = locus_max(fm.line_h, (unit) 1);
             struct pt c = text_edit_local_to_screen(
-                    sp, box_px,
+                    trc,
                     0.5 * ((double) p0.x + (double) x1),
-                    (double) p0.y + 0.5 * (double) h_px,
-                    ca, sa);
+                    (double) p0.y + 0.5 * (double) h_px);
             struct rect r = make_rect(
                     editor_clamp_screen_px(c.x - 0.5 * (double) w_px),
                     editor_clamp_screen_px(c.y - 0.5 * (double) h_px),
                     w_px, h_px);
             render_rect(layer, r, (struct render_rect_opts) {
                 .fill = editor_st.text.select,
-                .angle = (float) angle,
+                .angle = (float) trc->angle,
             });
         }
 
@@ -570,9 +578,8 @@ static void text_edit_render_selection(
 }
 
 static void text_edit_render_caret(
-        render_layer layer, struct font_spec spec, struct dim box_px,
-        struct pt sp, struct str s, size_t caret,
-        enum font_align align, double ca, double sa, sys_ts blink_t0)
+        render_layer layer, const struct text_edit_rc *trc,
+        size_t caret, sys_ts blink_t0)
 {
     sys_ts blink = editor_st.text.blink;
     if (blink > 0) {
@@ -583,12 +590,11 @@ static void text_edit_render_caret(
         if ((phase % 2) != 0) return;
     }
 
-    struct font_metrics fm = font_metrics(spec);
-    struct pos cp = font_cursor_aligned(spec, s, caret, align);
-    struct pt p_top = text_edit_local_to_screen(
-            sp, box_px, (double) cp.x, (double) cp.y, ca, sa);
+    struct font_metrics fm = font_metrics(trc->spec);
+    struct pos cp = font_cursor_aligned(trc->spec, trc->s, caret, trc->align);
+    struct pt p_top = text_edit_local_to_screen(trc, (double) cp.x, (double) cp.y);
     struct pt p_bot = text_edit_local_to_screen(
-            sp, box_px, (double) cp.x, (double) (cp.y + fm.line_h), ca, sa);
+            trc, (double) cp.x, (double) (cp.y + fm.line_h));
 
     render_line(layer, (struct line) {
         make_pos(editor_clamp_screen_px(p_top.x), editor_clamp_screen_px(p_top.y)),
@@ -623,13 +629,20 @@ void editor_text_edit_render(render_layer base, struct rect area)
     struct rect edit_dst = editor_ctx_quad_rect(
             &rc, txt->pos, fmax(box_w, 0.5 * txt->font.size), fmax(box_h, txt->font.size));
 
-    struct pt sp = session_world_to_screen_pt(txt->pos);
-    struct pos spos = make_pos(editor_clamp_screen_px(sp.x), editor_clamp_screen_px(sp.y));
-    struct font_spec spec = editor_text_font_spec(txt, ppc);
     struct str s = strbuf_str(&te->buf);
-    struct dim box_px = font_measure(spec, s);
-    enum font_align align = (enum font_align) txt->font.align;
-    double ca = cos(txt->angle), sa = sin(txt->angle);
+    struct font_spec spec = editor_text_font_spec(txt, ppc);
+    struct text_edit_rc trc = {
+        .spec = spec,
+        .box_px = font_measure(spec, s),
+        .sp = session_world_to_screen_pt(txt->pos),
+        .s = s,
+        .align = (enum font_align) txt->font.align,
+        .angle = txt->angle,
+        .ca = cos(txt->angle),
+        .sa = sin(txt->angle),
+    };
+    struct pos spos = make_pos(
+            editor_clamp_screen_px(trc.sp.x), editor_clamp_screen_px(trc.sp.y));
 
     render_clip_push(area);
 
@@ -645,7 +658,7 @@ void editor_text_edit_render(render_layer base, struct rect area)
 
     size_t lo = 0, hi = 0;
     text_edit_sel_range(te, &lo, &hi);
-    text_edit_render_selection(base + 1, spec, box_px, sp, s, lo, hi, align, txt->angle, ca, sa);
+    text_edit_render_selection(base + 1, &trc, lo, hi);
 
     render_rect(base + 1, edit_dst, (struct render_rect_opts) {
         .stroke = editor_st.text.edit_frame.color,
@@ -661,12 +674,12 @@ void editor_text_edit_render(render_layer base, struct rect area)
             .halo = txt->halo.enabled ? txt->halo.color : rgba_nil(),
             .halo_width = halo_w,
             .angle = (float) txt->angle,
-            .align = align,
+            .align = trc.align,
             .centered = true,
         });
     }
 
-    text_edit_render_caret(base + 3, spec, box_px, sp, s, te->caret, align, ca, sa, te->blink_t0);
+    text_edit_render_caret(base + 3, &trc, te->caret, te->blink_t0);
 
     render_clip_pop();
 }

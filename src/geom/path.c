@@ -273,30 +273,42 @@ static void path_emit_tri_oriented(
     else path_emit_tri(ctx, a, c, b);
 }
 
-// Emits a circular arc fan around center, interpolating u linearly from u_start
-// to u_end across the sweep, optionally connecting pre-emitted start_idx /
-// end_idx vertices (pass UINT32_MAX to emit endpoint rim verts).
-static void path_emit_arc_fan(
-        struct path_extrude_ctx *ctx, struct pt center, double r,
-        double a0, double delta, size_t steps, bool forward,
-        float u_start, float u_end, float v, float edge, struct rgba col,
-        uint32_t center_idx, uint32_t start_idx, uint32_t end_idx)
+struct path_arc_fan
 {
-    uint32_t prev_rim = start_idx;
-    size_t s_begin = (start_idx == UINT32_MAX) ? 0 : 1;
-    size_t s_limit = (end_idx == UINT32_MAX) ? (steps + 1) : steps;
+    struct pt center;
+    double r;
+    double a0;
+    double delta;
+    size_t steps;
+    bool forward;
+    struct { float start, end; } u;
+    float v;
+    float edge;
+    struct rgba col;
+    struct { uint32_t center, start, end; } idx;
+};
+
+// Emits a circular arc fan around center, interpolating u linearly from u.start
+// to u.end across the sweep, optionally connecting pre-emitted idx.start /
+// idx.end vertices (pass UINT32_MAX to emit endpoint rim verts).
+static void path_emit_arc_fan(
+        struct path_extrude_ctx *ctx, const struct path_arc_fan *fan)
+{
+    uint32_t prev_rim = fan->idx.start;
+    size_t s_begin = (fan->idx.start == UINT32_MAX) ? 0 : 1;
+    size_t s_limit = (fan->idx.end == UINT32_MAX) ? (fan->steps + 1) : fan->steps;
     for (size_t s = s_begin; s < s_limit; ++s) {
-        double t = (double) s / (double) steps;
-        double a = a0 + delta * t;
-        float u = u_start + (u_end - u_start) * (float) t;
+        double t = (double) s / (double) fan->steps;
+        double a = fan->a0 + fan->delta * t;
+        float u = fan->u.start + (fan->u.end - fan->u.start) * (float) t;
         uint32_t r_idx = path_emit_vert_col(
-                ctx, pt_polar(center, r, a), u, v, edge, col);
+                ctx, pt_polar(fan->center, fan->r, a), u, fan->v, fan->edge, fan->col);
         if (prev_rim != UINT32_MAX)
-            path_emit_tri_oriented(ctx, forward, center_idx, prev_rim, r_idx);
+            path_emit_tri_oriented(ctx, fan->forward, fan->idx.center, prev_rim, r_idx);
         prev_rim = r_idx;
     }
-    if (end_idx != UINT32_MAX && prev_rim != UINT32_MAX)
-        path_emit_tri_oriented(ctx, forward, center_idx, prev_rim, end_idx);
+    if (fan->idx.end != UINT32_MAX && prev_rim != UINT32_MAX)
+        path_emit_tri_oriented(ctx, fan->forward, fan->idx.center, prev_rim, fan->idx.end);
 }
 
 // Projects vertex u along seg->dir at sharp corners so tiled textures keep

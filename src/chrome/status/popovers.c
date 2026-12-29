@@ -128,6 +128,30 @@ static void chrome_status_pop_click_row(
     chrome_status_pop_close(pop);
 }
 
+static void chrome_status_pop_update_hover(
+        struct chrome_status_pop *pop, struct rect vp, struct pos mp, size_t count)
+{
+    pop->hover.row = SIZE_MAX;
+    pop->hover.part = chrome_status_part_body;
+    if (!rect_contains(vp, mp)) return;
+
+    unit rel_y = mp.y - (vp.y - pop->scroll.y.off);
+    if (rel_y < 0) return;
+
+    size_t vis_ix = (size_t) (rel_y / ui_row_h);
+    if (vis_ix >= count) return;
+
+    pop->hover.row = vis_ix;
+    if (!pop->is_layer) return;
+
+    unit ry = vp.y - pop->scroll.y.off + (unit) vis_ix * ui_row_h;
+    struct rect row_r = make_rect(vp.x, ry, vp.w, ui_row_h);
+    struct rect eye_r = {0}, lock_r = {0};
+    chrome_status_layer_icon_rects(row_r, &eye_r, &lock_r);
+    if (rect_contains(eye_r, mp)) pop->hover.part = chrome_status_part_eye;
+    else if (rect_contains(lock_r, mp)) pop->hover.part = chrome_status_part_lock;
+}
+
 static void chrome_status_pop_event(void *ctx)
 {
     struct chrome_status_pop *pop = ctx;
@@ -142,26 +166,7 @@ static void chrome_status_pop_event(void *ctx)
 
     struct pos mp = ev_mouse_pos();
     struct rect vp = ui_scroll_viewport(&pop->scroll);
-    pop->hover.row = SIZE_MAX;
-    pop->hover.part = chrome_status_part_body;
-
-    if (rect_contains(vp, mp)) {
-        unit rel_y = mp.y - (vp.y - pop->scroll.y.off);
-        if (rel_y >= 0) {
-            size_t vis_ix = (size_t) (rel_y / ui_row_h);
-            if (vis_ix < count) {
-                pop->hover.row = vis_ix;
-                if (pop->is_layer) {
-                    unit ry = vp.y - pop->scroll.y.off + (unit) vis_ix * ui_row_h;
-                    struct rect row_r = make_rect(vp.x, ry, vp.w, ui_row_h);
-                    struct rect eye_r = {0}, lock_r = {0};
-                    chrome_status_layer_icon_rects(row_r, &eye_r, &lock_r);
-                    if (rect_contains(eye_r, mp)) pop->hover.part = chrome_status_part_eye;
-                    else if (rect_contains(lock_r, mp)) pop->hover.part = chrome_status_part_lock;
-                }
-            }
-        }
-    }
+    chrome_status_pop_update_hover(pop, vp, mp, count);
 
     ev_foreach_button(ev) {
         if (ev->button != ev_button_left || ev->state != ev_state_down) continue;

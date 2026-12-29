@@ -307,6 +307,42 @@ void map_curve_move_vert(struct map_curve *c, size_t vert_ix, struct pt pos)
     }
 }
 
+struct map_curve_opp_handle {
+    bool ok;
+    bool update;
+    size_t ix;
+    struct pt pos;
+};
+
+static struct map_curve_opp_handle map_curve_calc_opp_handle(
+        const struct map_curve *c, size_t v_ix, uint8_t handle_ix, struct pt pos)
+{
+    struct map_curve_opp_handle r = { .ok = true };
+    if (!c->pts.v[v_ix].smooth) return r;
+
+    size_t n = c->pts.len;
+    bool has_opp = (handle_ix == 1)
+        ? (c->closed || v_ix > 0) : (c->closed || v_ix + 1 < n);
+    if (!has_opp) return r;
+
+    size_t opp_ix = (handle_ix == 1) ? ((v_ix + n - 1) % n) : v_ix;
+    const struct map_curve_seg *opp = &c->segs.v[opp_ix];
+    if (opp->kind != map_seg_cubic) return r;
+
+    struct pt anchor = c->pts.v[v_ix].pos;
+    struct pt dir = pt_norm(pt_sub(pt_scale(pos, 0.5), pt_scale(anchor, 0.5)));
+    struct pt opp_h = (handle_ix == 1) ? opp->c2 : opp->c1;
+    double opp_len = pt_dist(anchor, opp_h);
+    if (pt_is_nil(dir) || !isfinite(opp_len) || opp_len <= 1e-12) return r;
+
+    struct pt opp_pos = pt_madd(anchor, dir, -opp_len);
+    if (!pt_finite(opp_pos)) return (struct map_curve_opp_handle) { .ok = false };
+
+    return (struct map_curve_opp_handle) {
+        .ok = true, .update = true, .ix = opp_ix, .pos = opp_pos,
+    };
+}
+
 void map_curve_move_handle(
         struct map_curve *c, uint32_t seg_ix, uint8_t handle_ix,
         struct pt pos, bool keep_smooth)
@@ -329,36 +365,18 @@ void map_curve_move_handle(
     }
 
     size_t v_ix = (handle_ix == 1) ? seg_ix : ((seg_ix + 1) % n);
-    bool update_opp = false;
-    size_t opp_ix = 0;
-    struct pt opp_pos = {0};
-
-    if (keep_smooth && c->pts.v[v_ix].smooth) {
-        bool has_opp = (handle_ix == 1)
-            ? (c->closed || v_ix > 0) : (c->closed || v_ix + 1 < n);
-        if (has_opp) {
-            opp_ix = (handle_ix == 1) ? ((v_ix + n - 1) % n) : v_ix;
-            const struct map_curve_seg *opp = &c->segs.v[opp_ix];
-            if (opp->kind == map_seg_cubic) {
-                struct pt anchor = c->pts.v[v_ix].pos;
-                struct pt dir = pt_norm(pt_sub(pt_scale(pos, 0.5), pt_scale(anchor, 0.5)));
-                struct pt opp_h = (handle_ix == 1) ? opp->c2 : opp->c1;
-                double opp_len = pt_dist(anchor, opp_h);
-                if (!pt_is_nil(dir) && isfinite(opp_len) && opp_len > 1e-12) {
-                    opp_pos = pt_madd(anchor, dir, -opp_len);
-                    if (!pt_finite(opp_pos)) return;
-                    update_opp = true;
-                }
-            }
-        }
+    struct map_curve_opp_handle opp = { .ok = true };
+    if (keep_smooth) {
+        opp = map_curve_calc_opp_handle(c, v_ix, handle_ix, pos);
+        if (!opp.ok) return;
     }
 
     c->segs.v[seg_ix] = next_seg;
     map_curve_clear_seg_fillets(c, seg_ix);
     if (!keep_smooth) c->pts.v[v_ix].smooth = false;
-    else if (update_opp) {
-        if (handle_ix == 1) c->segs.v[opp_ix].c2 = opp_pos;
-        else c->segs.v[opp_ix].c1 = opp_pos;
+    else if (opp.update) {
+        if (handle_ix == 1) c->segs.v[opp.ix].c2 = opp.pos;
+        else c->segs.v[opp.ix].c1 = opp.pos;
     }
 }
 

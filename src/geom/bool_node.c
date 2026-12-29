@@ -51,28 +51,27 @@ static int bool_cmp_seg_idx_x(const void *pa, const void *pb, void *ctx)
     return (ia > ib) - (ia < ib);
 }
 
-static void bool_record_split_pt(
-        const struct bool_seg *segs,
-        uint32_t seg_id,
-        struct bool_pt xpt,
-        bool_split_arr *pending)
+struct bool_stage1_ctx
 {
-    struct bool_seg s = segs[seg_id];
+    const struct bool_seg *segs;
+    bool_pt_arr *hot_pts;
+    bool_split_arr *pending;
+};
+
+static void bool_record_split_pt(
+        const struct bool_stage1_ctx *ctx, uint32_t seg_id, struct bool_pt xpt)
+{
+    struct bool_seg s = ctx->segs[seg_id];
     if (bool_pt_eq(xpt, s.p0) || bool_pt_eq(xpt, s.p1)) return;
-    arr_push(pending, ((struct bool_split) { .seg = seg_id, .pt = xpt }));
+    arr_push(ctx->pending, ((struct bool_split) { .seg = seg_id, .pt = xpt }));
 }
 
 static void bool_cross_vert_pair(
-        const struct bool_seg *segs,
-        uint32_t a_id,
-        uint32_t b_id,
-        int64_t a_min_y,
-        int64_t a_max_y,
-        bool_pt_arr *hot_pts,
-        bool_split_arr *pending)
+        const struct bool_stage1_ctx *ctx,
+        uint32_t a_id, uint32_t b_id, int64_t a_min_y, int64_t a_max_y)
 {
-    struct bool_seg a = segs[a_id];
-    struct bool_seg b = segs[b_id];
+    struct bool_seg a = ctx->segs[a_id];
+    struct bool_seg b = ctx->segs[b_id];
     int64_t x_s = b.p0.x;
     if (a.p0.x >= x_s || a.p1.x <= x_s) return;
 
@@ -85,22 +84,17 @@ static void bool_cross_vert_pair(
     y_int = i64_clamp(y_int, b.p0.y, b.p1.y);
     y_int = i64_clamp(y_int, a_min_y, a_max_y);
     struct bool_pt xpt = { .x = x_s, .y = y_int };
-    arr_push(hot_pts, xpt);
-    bool_record_split_pt(segs, a_id, xpt, pending);
-    bool_record_split_pt(segs, b_id, xpt, pending);
+    arr_push(ctx->hot_pts, xpt);
+    bool_record_split_pt(ctx, a_id, xpt);
+    bool_record_split_pt(ctx, b_id, xpt);
 }
 
 static void bool_cross_sloped_pair(
-        const struct bool_seg *segs,
-        uint32_t a_id,
-        uint32_t b_id,
-        int64_t min_y,
-        int64_t max_y,
-        bool_pt_arr *hot_pts,
-        bool_split_arr *pending)
+        const struct bool_stage1_ctx *ctx,
+        uint32_t a_id, uint32_t b_id, int64_t min_y, int64_t max_y)
 {
-    struct bool_seg a = segs[a_id];
-    struct bool_seg b = segs[b_id];
+    struct bool_seg a = ctx->segs[a_id];
+    struct bool_seg b = ctx->segs[b_id];
     int64_t rx = a.p1.x - a.p0.x;
     int64_t ry = a.p1.y - a.p0.y;
     int64_t sx = b.p1.x - b.p0.x;
@@ -128,9 +122,9 @@ static void bool_cross_sloped_pair(
     };
     xpt.x = i64_clamp(xpt.x, locus_max(a.p0.x, b.p0.x), locus_min(a.p1.x, b.p1.x));
     xpt.y = i64_clamp(xpt.y, min_y, max_y);
-    arr_push(hot_pts, xpt);
-    bool_record_split_pt(segs, a_id, xpt, pending);
-    bool_record_split_pt(segs, b_id, xpt, pending);
+    arr_push(ctx->hot_pts, xpt);
+    bool_record_split_pt(ctx, a_id, xpt);
+    bool_record_split_pt(ctx, b_id, xpt);
 }
 
 // Exact __int128 intersection test between an active non-vertical segment a
@@ -138,14 +132,10 @@ static void bool_cross_sloped_pair(
 // points into hot_pts and pending without mutating any segments mid-sweep.
 // See algos/booleans.html (1. Phase 1 — Two-Stage Hot-Pixel Snap Rounding (Noding)).
 static void bool_stage1_cross_pair(
-        const struct bool_seg *segs,
-        uint32_t a_id,
-        uint32_t b_id,
-        bool_pt_arr *hot_pts,
-        bool_split_arr *pending)
+        const struct bool_stage1_ctx *ctx, uint32_t a_id, uint32_t b_id)
 {
-    struct bool_seg a = segs[a_id];
-    struct bool_seg b = segs[b_id];
+    struct bool_seg a = ctx->segs[a_id];
+    struct bool_seg b = ctx->segs[b_id];
     int64_t a_min_y = locus_min(a.p0.y, a.p1.y);
     int64_t a_max_y = locus_max(a.p0.y, a.p1.y);
     int64_t b_min_y = locus_min(b.p0.y, b.p1.y);
@@ -155,13 +145,12 @@ static void bool_stage1_cross_pair(
         return;
 
     if (b.p0.x == b.p1.x) {
-        bool_cross_vert_pair(segs, a_id, b_id, a_min_y, a_max_y, hot_pts, pending);
+        bool_cross_vert_pair(ctx, a_id, b_id, a_min_y, a_max_y);
         return;
     }
     bool_cross_sloped_pair(
-            segs, a_id, b_id,
-            locus_max(a_min_y, b_min_y), locus_min(a_max_y, b_max_y),
-            hot_pts, pending);
+            ctx, a_id, b_id,
+            locus_max(a_min_y, b_min_y), locus_min(a_max_y, b_max_y));
 }
 
 // Tests whether segment s traverses the open unit hot-pixel square centered at
@@ -278,6 +267,9 @@ static void bool_collect_crossings(
         bool_pt_arr *hot_pts,
         bool_split_arr *pending)
 {
+    struct bool_stage1_ctx ctx = {
+        .segs = segs->v, .hot_pts = hot_pts, .pending = pending,
+    };
     arr_clear(active);
     for (size_t i = 0; i < order->len; ++i) {
         uint32_t s_id = order->v[i];
@@ -292,7 +284,7 @@ static void bool_collect_crossings(
         }
 
         for (size_t a_i = 0; a_i < active->len; ++a_i)
-            bool_stage1_cross_pair(segs->v, active->v[a_i], s_id, hot_pts, pending);
+            bool_stage1_cross_pair(&ctx, active->v[a_i], s_id);
 
         if (s.p0.x < s.p1.x) arr_push(active, s_id);
     }

@@ -284,96 +284,100 @@ void editor_render_text_one(
 // object & bundle previews + offscreen bundle thumbnail
 // -----------------------------------------------------------------------------
 
+struct editor_bundle_rc {
+    const struct editor_render_ctx *rc;
+    const struct map_bundle *b;
+    struct map_bundle_stamp_opts opts;
+    double scale;
+    double ca;
+    double sa;
+    uint8_t alpha_mul;
+    bool flip_odd;
+};
+
 static void editor_bundle_xform_portal(
-        struct map_portal *p, const struct map_bundle *b,
-        struct map_bundle_stamp_opts opts, double scale, double ca, double sa,
-        bool hosted, uint8_t alpha_mul)
+        const struct editor_bundle_rc *brc, struct map_portal *p, bool hosted)
 {
-    p->scale *= scale;
+    p->scale *= brc->scale;
     if (!hosted) {
-        (void) map_bundle_xform_pt(p->pos, b->origin, opts, scale, ca, sa, &p->pos);
-        if (opts.flip.x) { p->angle = f64_pi - p->angle; p->flipped = !p->flipped; }
-        if (opts.flip.y) { p->angle = -p->angle; p->flipped = !p->flipped; }
-        p->angle += opts.angle;
+        (void) map_bundle_xform_pt(
+                p->pos, brc->b->origin, brc->opts, brc->scale, brc->ca, brc->sa, &p->pos);
+        if (brc->opts.flip.x) { p->angle = f64_pi - p->angle; p->flipped = !p->flipped; }
+        if (brc->opts.flip.y) { p->angle = -p->angle; p->flipped = !p->flipped; }
+        p->angle += brc->opts.angle;
     }
     else {
-        p->host.offset *= scale;
-        if (opts.flip.x != opts.flip.y) {
+        p->host.offset *= brc->scale;
+        if (brc->flip_odd) {
             p->host.offset = -p->host.offset;
             p->flipped = !p->flipped;
         }
     }
-    p->light.tint.a = editor_scale_alpha(p->light.tint.a, alpha_mul);
+    p->light.tint.a = editor_scale_alpha(p->light.tint.a, brc->alpha_mul);
 }
 
 static void editor_bundle_render_hosted_wall_portals(
-        const struct editor_render_ctx *rc, const struct map_bundle *b,
-        uint32_t host_local_id, const struct map_wall *host_w, uint32_t area_op_ix,
-        struct map_bundle_stamp_opts opts, double scale, double ca, double sa,
-        uint8_t alpha_mul)
+        const struct editor_bundle_rc *brc, uint32_t host_local_id,
+        const struct map_wall *host_w, uint32_t area_op_ix)
 {
-    for (size_t j = 0; j < b->items.len; ++j) {
-        const struct map_bundle_item *pj = &b->items.v[j];
+    for (size_t j = 0; j < brc->b->items.len; ++j) {
+        const struct map_bundle_item *pj = &brc->b->items.v[j];
         if (pj->kind != map_kind_portal || pj->host_local_id != host_local_id)
             continue;
         if (area_op_ix != UINT32_MAX && pj->area_op_ix != area_op_ix)
             continue;
         locus_cleanup(map_portal_free) struct map_portal p = map_portal_clone(&pj->portal);
-        editor_bundle_xform_portal(&p, b, opts, scale, ca, sa, true, alpha_mul);
-        editor_render_portal_ctx(rc, &p, host_w, nullptr, false, alpha_mul);
+        editor_bundle_xform_portal(brc, &p, true);
+        editor_render_portal_ctx(brc->rc, &p, host_w, nullptr, false, brc->alpha_mul);
     }
 }
 
 static void editor_bundle_render_area(
-        const struct editor_render_ctx *rc, const struct map_bundle *b,
-        const struct map_bundle_item *it, struct map_bundle_stamp_opts opts,
-        double scale, double ca, double sa, uint8_t alpha_mul)
+        const struct editor_bundle_rc *brc, const struct map_bundle_item *it)
 {
     locus_cleanup(map_area_free) struct map_area a = map_area_clone(&it->area);
-    if (!map_bundle_xform_pt(a.origin, b->origin, opts, scale, ca, sa, &a.origin))
+    if (!map_bundle_xform_pt(
+            a.origin, brc->b->origin, brc->opts, brc->scale, brc->ca, brc->sa, &a.origin))
         return;
     for (size_t r = 0; r < a.rings.len; ++r) {
-        if (!map_bundle_xform_curve(&a.rings.v[r].curve, b->origin, opts, scale))
+        if (!map_bundle_xform_curve(&a.rings.v[r].curve, brc->b->origin, brc->opts, brc->scale))
             return;
     }
 
-    bool flip_odd = (opts.flip.x != opts.flip.y);
     for (size_t j = 0; j < a.ops.len; ++j) {
         struct map_area_op *op = &a.ops.v[j];
         if (op->kind == map_area_op_floor) {
-            if (flip_odd) {
+            if (brc->flip_odd) {
                 op->floor.rotation = -op->floor.rotation;
                 op->floor.border.flip = !op->floor.border.flip;
             }
-            op->floor.rotation += opts.angle;
-            op->floor.tint.a = editor_scale_alpha(op->floor.tint.a, alpha_mul);
+            op->floor.rotation += brc->opts.angle;
+            op->floor.tint.a = editor_scale_alpha(op->floor.tint.a, brc->alpha_mul);
         }
         else if (op->kind == map_area_op_wall) {
-            if (flip_odd) op->wall.flip = !op->wall.flip;
-            op->wall.tint.a = editor_scale_alpha(op->wall.tint.a, alpha_mul);
+            if (brc->flip_odd) op->wall.flip = !op->wall.flip;
+            op->wall.tint.a = editor_scale_alpha(op->wall.tint.a, brc->alpha_mul);
         }
         else if (op->kind == map_area_op_path) {
-            if (flip_odd) op->path.flip = !op->path.flip;
-            op->path.tint.a = editor_scale_alpha(op->path.tint.a, alpha_mul);
+            if (brc->flip_odd) op->path.flip = !op->path.flip;
+            op->path.tint.a = editor_scale_alpha(op->path.tint.a, brc->alpha_mul);
         }
         else if (op->kind == map_area_op_scatter) {
-            op->scatter.tint.a = editor_scale_alpha(op->scatter.tint.a, alpha_mul);
+            op->scatter.tint.a = editor_scale_alpha(op->scatter.tint.a, brc->alpha_mul);
         }
     }
 
     locus_cleanup(map_area_geom_free) struct map_area_geom geom = {0};
-    if (!map_area_eval_geom(&a, rc->tol, &geom)) return;
+    if (!map_area_eval_geom(&a, brc->rc->tol, &geom)) return;
 
     for (size_t j = 0; j < a.ops.len; ++j) {
         const struct map_area_op *op = &a.ops.v[j];
-        editor_render_area_op_direct(rc, &a, &geom, op, map_id_nil);
+        editor_render_area_op_direct(brc->rc, &a, &geom, op, map_id_nil);
         if (op->kind != map_area_op_wall) continue;
         for (size_t r = 0; r < a.rings.len; ++r) {
             if (!map_area_op_targets_ring(op, a.rings.v[r].id)) continue;
             struct map_wall hw = map_area_op_wall_view(op, &a.rings.v[r]);
-            editor_bundle_render_hosted_wall_portals(
-                    rc, b, it->local_id, &hw, (uint32_t) j,
-                    opts, scale, ca, sa, alpha_mul);
+            editor_bundle_render_hosted_wall_portals(brc, it->local_id, &hw, (uint32_t) j);
         }
     }
 }
@@ -382,10 +386,16 @@ static void editor_bundle_render_items(
         const struct editor_render_ctx *rc, const struct map_bundle *b,
         struct map_bundle_stamp_opts opts, uint8_t alpha_mul)
 {
-    double scale = (opts.scale == 0.0) ? 1.0 : opts.scale;
-    double ca = (opts.angle != 0.0) ? cos(opts.angle) : 1.0;
-    double sa = (opts.angle != 0.0) ? sin(opts.angle) : 0.0;
-    bool flip_odd = (opts.flip.x != opts.flip.y);
+    struct editor_bundle_rc brc = {
+        .rc = rc,
+        .b = b,
+        .opts = opts,
+        .scale = (opts.scale == 0.0) ? 1.0 : opts.scale,
+        .ca = (opts.angle != 0.0) ? cos(opts.angle) : 1.0,
+        .sa = (opts.angle != 0.0) ? sin(opts.angle) : 0.0,
+        .alpha_mul = alpha_mul,
+        .flip_odd = (opts.flip.x != opts.flip.y),
+    };
 
     for (size_t i = 0; i < b->items.len; ++i) {
         const struct map_bundle_item *it = &b->items.v[i];
@@ -393,8 +403,9 @@ static void editor_bundle_render_items(
         {
         case map_kind_object: {
             locus_cleanup(map_object_free) struct map_object o = map_object_clone(&it->object);
-            if (!map_bundle_xform_pt(o.pos, b->origin, opts, scale, ca, sa, &o.pos)) break;
-            o.scale *= scale;
+            if (!map_bundle_xform_pt(o.pos, b->origin, opts, brc.scale, brc.ca, brc.sa, &o.pos))
+                break;
+            o.scale *= brc.scale;
             if (opts.flip.x) { o.angle = -o.angle; o.flip.x = !o.flip.x; }
             if (opts.flip.y) { o.angle = -o.angle; o.flip.y = !o.flip.y; }
             o.angle += opts.angle;
@@ -404,13 +415,14 @@ static void editor_bundle_render_items(
         }
         case map_kind_text: {
             locus_cleanup(map_text_free) struct map_text t = map_text_clone(&it->text);
-            if (!map_bundle_xform_pt(t.pos, b->origin, opts, scale, ca, sa, &t.pos)) break;
-            double nsz = locus_bound(t.font.size * scale, map_text_min_size, map_text_max_size);
+            if (!map_bundle_xform_pt(t.pos, b->origin, opts, brc.scale, brc.ca, brc.sa, &t.pos))
+                break;
+            double nsz = locus_bound(t.font.size * brc.scale, map_text_min_size, map_text_max_size);
             double ratio = nsz / t.font.size;
             t.font.size = nsz;
             if (t.cached_dim.w > 0.0) t.cached_dim.w *= ratio;
             if (t.cached_dim.h > 0.0) t.cached_dim.h *= ratio;
-            if (flip_odd) t.angle = -t.angle;
+            if (brc.flip_odd) t.angle = -t.angle;
             t.angle += opts.angle;
             t.color.a = editor_scale_alpha(t.color.a, alpha_mul);
             t.box.fill.a = editor_scale_alpha(t.box.fill.a, alpha_mul);
@@ -419,16 +431,16 @@ static void editor_bundle_render_items(
         }
         case map_kind_path: {
             locus_cleanup(map_path_free) struct map_path p = map_path_clone(&it->path);
-            if (!map_bundle_xform_curve(&p.curve, b->origin, opts, scale)) break;
-            if (flip_odd) p.style.flip = !p.style.flip;
+            if (!map_bundle_xform_curve(&p.curve, b->origin, opts, brc.scale)) break;
+            if (brc.flip_odd) p.style.flip = !p.style.flip;
             p.style.tint.a = editor_scale_alpha(p.style.tint.a, alpha_mul);
             editor_draw_path_preview_ctx(rc, &p, false, nullptr);
             break;
         }
         case map_kind_wall: {
             locus_cleanup(map_wall_free) struct map_wall w = map_wall_clone(&it->wall);
-            if (!map_bundle_xform_curve(&w.curve, b->origin, opts, scale)) break;
-            if (flip_odd) w.style.flip = !w.style.flip;
+            if (!map_bundle_xform_curve(&w.curve, b->origin, opts, brc.scale)) break;
+            if (brc.flip_odd) w.style.flip = !w.style.flip;
             w.style.tint.a = editor_scale_alpha(w.style.tint.a, alpha_mul);
             locus_cleanup(arr_cleanup) map_portal_arr p_clones = {0};
             locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
@@ -436,7 +448,7 @@ static void editor_bundle_render_items(
                 const struct map_bundle_item *pj = &b->items.v[j];
                 if (pj->kind != map_kind_portal || pj->host_local_id != it->local_id) continue;
                 struct map_portal p = map_portal_clone(&pj->portal);
-                editor_bundle_xform_portal(&p, b, opts, scale, ca, sa, true, alpha_mul);
+                editor_bundle_xform_portal(&brc, &p, true);
                 arr_push(&p_clones, p);
             }
             for (size_t j = 0; j < p_clones.len; ++j)
@@ -451,12 +463,12 @@ static void editor_bundle_render_items(
         case map_kind_portal: {
             if (it->host_local_id != 0) break;
             locus_cleanup(map_portal_free) struct map_portal p = map_portal_clone(&it->portal);
-            editor_bundle_xform_portal(&p, b, opts, scale, ca, sa, false, alpha_mul);
+            editor_bundle_xform_portal(&brc, &p, false);
             editor_render_portal_ctx(rc, &p, nullptr, nullptr, false, alpha_mul);
             break;
         }
         case map_kind_area: {
-            editor_bundle_render_area(rc, b, it, opts, scale, ca, sa, alpha_mul);
+            editor_bundle_render_area(&brc, it);
             break;
         }
         default: { break; }

@@ -131,10 +131,12 @@ static void path_extrude_reversal_round(
             ctx, p, u_join, ctx->center.v, ctx->center.edge, col);
     float du = (float) ((0.5 * M_PI * r) / ctx->tile_len);
     if (!isfinite(du)) du = 0.0f;
-    path_emit_arc_fan(
-            ctx, p, r, a0, delta, steps, is_left,
-            u_join - du, u_join + du, rim_v, rim_edge, col,
-            c_idx, UINT32_MAX, UINT32_MAX);
+    path_emit_arc_fan(ctx, &(struct path_arc_fan) {
+        .center = p, .r = r, .a0 = a0, .delta = delta, .steps = steps,
+        .forward = is_left, .u = { u_join - du, u_join + du },
+        .v = rim_v, .edge = rim_edge, .col = col,
+        .idx = { c_idx, UINT32_MAX, UINT32_MAX },
+    });
 }
 
 
@@ -250,9 +252,12 @@ static void path_extrude_round_join(
     if (!path_has_budget(ctx, steps + 9)) return;
 
     struct path_join_base b = path_join_emit_base(ctx, prev, next, d);
-    path_emit_arc_fan(
-            ctx, d->p, r_arc, a0, delta, steps, d->out.left,
-            b.u_a, b.u_b, b.out.v, b.out.edge, d->col, b.p, b.o1, b.o2);
+    path_emit_arc_fan(ctx, &(struct path_arc_fan) {
+        .center = d->p, .r = r_arc, .a0 = a0, .delta = delta, .steps = steps,
+        .forward = d->out.left, .u = { b.u_a, b.u_b },
+        .v = b.out.v, .edge = b.out.edge, .col = d->col,
+        .idx = { b.p, b.o1, b.o2 },
+    });
 }
 
 static void path_seg_set_inner(

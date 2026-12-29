@@ -149,6 +149,25 @@ static void editor_curve_draw_ring_outline(
     }
 }
 
+static void editor_curve_render_area_siblings(
+        render_layer base, const struct map_area *area,
+        const struct map_area_geom *geom, uint32_t active_ring_id, double ppc)
+{
+    const struct editor_stroke_style *sib = &editor_st.curve.line.sibling;
+    for (size_t i = 0; i < area->rings.len; ++i) {
+        const struct map_area_ring *ring = &area->rings.v[i];
+        if (ring->id == active_ring_id) continue;
+        const struct map_area_ring_geom *rg = map_area_geom_find_ring(geom, ring->id);
+        if (rg) {
+            editor_curve_draw_ring_outline(base, &rg->flat, sib->color, sib->width, ppc);
+            continue;
+        }
+        locus_cleanup(map_curve_flat_free) struct map_curve_flat sib_flat = {0};
+        if (map_curve_flatten(&ring->curve, editor_curve_canvas_tol, &sib_flat))
+            editor_curve_draw_ring_outline(base, &sib_flat, sib->color, sib->width, ppc);
+    }
+}
+
 static void editor_curve_render_centerline(
         const struct editor_curve_edit *ce, render_layer base, double ppc)
 {
@@ -163,22 +182,8 @@ static void editor_curve_render_centerline(
             ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol)
             : nullptr;
 
-        if (area) {
-            const struct editor_stroke_style *sib = &editor_st.curve.line.sibling;
-            for (size_t i = 0; i < area->rings.len; ++i) {
-                const struct map_area_ring *ring = &area->rings.v[i];
-                if (ring->id == ce->ring_id) continue;
-                const struct map_area_ring_geom *rg = map_area_geom_find_ring(geom, ring->id);
-                if (rg) {
-                    editor_curve_draw_ring_outline(base, &rg->flat, sib->color, sib->width, ppc);
-                }
-                else {
-                    locus_cleanup(map_curve_flat_free) struct map_curve_flat sib_flat = {0};
-                    if (map_curve_flatten(&ring->curve, editor_curve_canvas_tol, &sib_flat))
-                        editor_curve_draw_ring_outline(base, &sib_flat, sib->color, sib->width, ppc);
-                }
-            }
-        }
+        if (area)
+            editor_curve_render_area_siblings(base, area, geom, ce->ring_id, ppc);
 
         const struct map_area_ring_geom *rg = map_area_geom_find_ring(geom, ce->ring_id);
         if (rg) {

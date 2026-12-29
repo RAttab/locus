@@ -824,52 +824,57 @@ static bool vis_dp_solve_cycle(
     return have;
 }
 
-static bool vis_world_repair_window(
-        struct pt origin,
-        struct vis_opts opts,
-        bool clamp_bounds,
-        vis_world_pt_arr *wpts,
-        bool *apex_open,
-        size_t b0,
-        size_t pad,
-        bool allow_partial,
-        vis_dp_cands_arr *cands,
-        vis_dp_step_arr *dp,
-        vis_u8_arr *choices,
-        vis_u8_arr *best_choices,
-        bool *applied)
+struct vis_world_repair_ctx
 {
-    *applied = false;
-    struct vis_dp_win win = vis_world_window_bounds(wpts, *apex_open, origin, b0, pad);
+    struct pt origin;
+    struct vis_opts opts;
+    bool clamp_bounds;
+    vis_world_pt_arr *wpts;
+    bool *apex_open;
+    vis_dp_cands_arr *cands;
+    vis_dp_step_arr *dp;
+    vis_u8_arr *choices;
+    vis_u8_arr *best_choices;
+};
 
-    arr_resize(cands, win.len);
-    arr_resize(choices, win.len);
-    arr_resize(best_choices, win.len);
+static bool vis_world_repair_window(
+        struct vis_world_repair_ctx *rc,
+        size_t b0, size_t pad, bool allow_partial, bool *out_applied)
+{
+    *out_applied = false;
+    struct vis_dp_win win = vis_world_window_bounds(
+            rc->wpts, *rc->apex_open, rc->origin, b0, pad);
+
+    arr_resize(rc->cands, win.len);
+    arr_resize(rc->choices, win.len);
+    arr_resize(rc->best_choices, win.len);
     for (size_t t = 0; t < win.len; ++t) {
         vis_dp_build_cands(
-                wpts->v[(win.l + t) % win.mod], origin, opts, clamp_bounds, &cands->v[t]);
+                rc->wpts->v[(win.l + t) % win.mod],
+                rc->origin, rc->opts, rc->clamp_bounds, &rc->cands->v[t]);
     }
 
     struct vis_dp_cost best_cost = {0};
-    bool ok = (!*apex_open && win.len == win.mod)
-        ? vis_dp_solve_cycle(origin, cands, dp, choices, best_choices, &best_cost)
+    bool ok = (!*rc->apex_open && win.len == win.mod)
+        ? vis_dp_solve_cycle(
+                rc->origin, rc->cands, rc->dp, rc->choices, rc->best_choices, &best_cost)
         : vis_dp_solve_chain(
-                origin, cands->v, win.len,
+                rc->origin, rc->cands->v, win.len,
                 win.left.has, win.left.pt, win.right.has, win.right.pt,
-                dp, best_choices->v, &best_cost);
+                rc->dp, rc->best_choices->v, &best_cost);
     if (!ok) return false;
     if (best_cost.bad > 0 && (!allow_partial || best_cost.bad >= win.cur_bad))
         return true;
 
     for (size_t t = 0; t < win.len; ++t)
-        wpts->v[(win.l + t) % win.mod].w = cands->v[t].w[best_choices->v[t]];
+        rc->wpts->v[(win.l + t) % win.mod].w = rc->cands->v[t].w[rc->best_choices->v[t]];
 
-    size_t n = wpts->len;
-    bool pinched = *apex_open && n >= 3 && pt_eq(wpts->v[0].w, wpts->v[n - 2].w);
+    size_t n = rc->wpts->len;
+    bool pinched = *rc->apex_open && n >= 3 && pt_eq(rc->wpts->v[0].w, rc->wpts->v[n - 2].w);
     if (best_cost.dup > 0 || pinched)
-        vis_world_dedup_close(wpts, apex_open, origin);
+        vis_world_dedup_close(rc->wpts, rc->apex_open, rc->origin);
 
-    *applied = true;
+    *out_applied = true;
     return true;
 }
 
@@ -890,6 +895,11 @@ static bool vis_world_repair(
     locus_cleanup(arr_cleanup) vis_dp_step_arr dp = {0};
     locus_cleanup(arr_cleanup) vis_u8_arr choices = {0};
     locus_cleanup(arr_cleanup) vis_u8_arr best_choices = {0};
+    struct vis_world_repair_ctx rc = {
+        .origin = origin, .opts = opts, .clamp_bounds = clamp_bounds,
+        .wpts = wpts, .apex_open = apex_open,
+        .cands = &cands, .dp = &dp, .choices = &choices, .best_choices = &best_choices,
+    };
 
     size_t max_iters = 2 * wpts->len + 16;
     for (size_t iter = 0; iter < max_iters; ++iter) {
@@ -900,11 +910,8 @@ static bool vis_world_repair(
         bool applied = false;
         for (size_t pi = 0; pi < array_len(pads); ++pi) {
             bool allow_partial = (pi + 1 == array_len(pads));
-            if (!vis_world_repair_window(
-                        origin, opts, clamp_bounds, wpts, apex_open, b0, pads[pi],
-                        allow_partial, &cands, &dp, &choices, &best_choices, &applied)) {
+            if (!vis_world_repair_window(&rc, b0, pads[pi], allow_partial, &applied))
                 return false;
-            }
             if (applied) break;
         }
         if (!applied) return false;
