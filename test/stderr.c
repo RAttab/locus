@@ -62,6 +62,59 @@ void test_stderr_clear(void)
     funlockfile(stderr);
 }
 
+static bool test_stderr_line_allowed(const char *line, size_t len, bool allow_inf_wrn)
+{
+    if (allow_inf_wrn && len >= 6 &&
+        (memcmp(line, "<inf> ", 6) == 0 || memcmp(line, "<wrn> ", 6) == 0))
+        return true;
+
+    const char *gl = nullptr;
+    for (size_t i = 0; i + 4 <= len; ++i) {
+        if (memcmp(line + i, "[gl:", 4) == 0) { gl = line + i; break; }
+    }
+    if (!gl) return false;
+    for (size_t i = 0; i + 6 <= len; ++i) {
+        if (memcmp(line + i, ":info]", 6) == 0) return true;
+    }
+    return false;
+}
+
+void test_stderr_check_gl(struct test_loc loc, bool ok, bool allow_inf_wrn)
+{
+    size_t cap = test_stderr_read(nullptr, 0);
+
+    test_scope_push(loc, "stderr ok=%d", ok);
+    if (!ok) {
+        expect_gt(cap, 0U);
+        test_scope_pop();
+        return;
+    }
+
+    if (cap) {
+        char *err_buf = mem_array_alloc_t(char, cap + 1);
+        size_t err_len = test_stderr_read(err_buf, cap + 1);
+        if (err_len > cap) {
+            mem_free(err_buf);
+            cap = err_len;
+            err_buf = mem_array_alloc_t(char, cap + 1);
+            err_len = test_stderr_read(err_buf, cap + 1);
+        }
+
+        size_t total = err_len < cap ? err_len : cap;
+        size_t off = 0;
+        while (off < total) {
+            const char *nl = memchr(err_buf + off, '\n', total - off);
+            size_t len = nl ? (size_t) (nl - (err_buf + off)) : (total - off);
+            if (len > 0 && err_buf[off + len - 1] == '\r') len--;
+            expect_f(test_stderr_line_allowed(err_buf + off, len, allow_inf_wrn),
+                    "unexpected stderr: %.*s", (int) len, err_buf + off);
+            off = nl ? (size_t) (nl - err_buf) + 1U : total;
+        }
+        mem_free(err_buf);
+    }
+    test_scope_pop();
+}
+
 
 // -----------------------------------------------------------------------------
 // capture lifecycle

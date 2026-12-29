@@ -253,6 +253,32 @@ static bool io_locus_r_export(
     return true;
 }
 
+static bool io_locus_r_levels(
+        const struct io_sexpr_r_ctx *ctx, struct reader *in,
+        struct io_locus_load_state *st)
+{
+    if (st->has_levels) return false;
+    st->has_levels = true;
+    struct map *m = st->parsed.map;
+    struct str lk = {0};
+    while (reader_next_form(in, &lk)) {
+        if (str_eq(lk, str_lit("level"))) {
+            if (m->levels.len >= map_max_levels) return false;
+            locus_cleanup(map_level_free) struct map_level lvl = {0};
+            locus_cleanup(io_locus_lvl_pending_free) struct io_locus_lvl_pending lp = {0};
+            if (!io_locus_r_level(ctx, in, &lvl, &lp)) return false;
+            arr_push(&m->levels, lvl);
+            arr_push(&st->pend, lp);
+            lvl = (struct map_level) {0};
+            lp = (struct io_locus_lvl_pending) {0};
+        }
+        else if (!io_r_skip_unknown(ctx, in, lk)) {
+            return false;
+        }
+    }
+    return reader_ok(in) && reader_close(in);
+}
+
 static bool io_locus_r_top_field(
         const struct io_sexpr_r_ctx *ctx, struct reader *in, struct str key,
         struct io_locus_load_state *st)
@@ -301,27 +327,8 @@ static bool io_locus_r_top_field(
     }
     if (str_eq(key, str_lit("default-layers")))
         return reader_skip_rest(in) && reader_close(in);
-    if (str_eq(key, str_lit("levels"))) {
-        if (st->has_levels) return false;
-        st->has_levels = true;
-        struct str lk = {0};
-        while (reader_next_form(in, &lk)) {
-            if (str_eq(lk, str_lit("level"))) {
-                if (m->levels.len >= map_max_levels) return false;
-                locus_cleanup(map_level_free) struct map_level lvl = {0};
-                locus_cleanup(io_locus_lvl_pending_free) struct io_locus_lvl_pending lp = {0};
-                if (!io_locus_r_level(ctx, in, &lvl, &lp)) return false;
-                arr_push(&m->levels, lvl);
-                arr_push(&st->pend, lp);
-                lvl = (struct map_level) {0};
-                lp = (struct io_locus_lvl_pending) {0};
-            }
-            else if (!io_r_skip_unknown(ctx, in, lk)) {
-                return false;
-            }
-        }
-        return reader_ok(in) && reader_close(in);
-    }
+    if (str_eq(key, str_lit("levels")))
+        return io_locus_r_levels(ctx, in, st);
     if (str_eq(key, str_lit("embedded-assets"))) {
         if (st->parsed.had_embeds) return false;
         st->parsed.had_embeds = true;

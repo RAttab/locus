@@ -219,7 +219,7 @@ struct session_hist_area_ring
     map_id area_id;
     uint32_t ring_id;
     struct map_curve prev, next;
-    struct { session_portal_anchor_arr prev, next; } portals;
+    struct session_portal_anchors portals;
 };
 
 static bool session_hist_area_ring_set(struct session_hist_area_ring *c, struct map *m, bool use_next)
@@ -277,20 +277,7 @@ static bool session_hist_area_ring_coalesce(void *prev_raw, void *next_raw)
     struct session_hist_area_ring *p = prev_raw;
     struct session_hist_area_ring *n = next_raw;
     if (p->area_id != n->area_id || p->ring_id != n->ring_id) return false;
-
-    map_curve_free(&p->next);
-    p->next = n->next;
-    n->next = (struct map_curve) {0};
-
-    for (size_t i = 0; i < n->portals.prev.len; ++i) {
-        if (session_find_portal_anchor(&p->portals.prev, n->portals.prev.v[i].id) == SIZE_MAX)
-            arr_push(&p->portals.prev, n->portals.prev.v[i]);
-    }
-    for (size_t i = 0; i < n->portals.next.len; ++i) {
-        size_t ix = session_find_portal_anchor(&p->portals.next, n->portals.next.v[i].id);
-        if (ix != SIZE_MAX) p->portals.next.v[ix] = n->portals.next.v[i];
-        else arr_push(&p->portals.next, n->portals.next.v[i]);
-    }
+    session_hist_curve_merge_delta(&p->next, &n->next, &p->portals, &n->portals);
     return true;
 }
 
@@ -486,15 +473,7 @@ bool session_area_ring_insert_vert(
     for (size_t k = 0; k < area->ops.len; ++k) {
         if (area->ops.v[k].kind != map_area_op_wall) continue;
         map_host_portals_collect(sess.map, area->ops.v[k].id, ring_id, &anchored);
-        for (size_t i = 0; i < anchored.len; ++i) {
-            const struct map_portal *ptl = anchored.v[i];
-            arr_push(&c->portals.prev, ((struct session_portal_anchor) {
-                ptl->id, ptl->host.seg }));
-            struct map_portal tmp = *ptl;
-            map_portal_remap_insert(&tmp, seg_ix, seg_t);
-            arr_push(&c->portals.next, ((struct session_portal_anchor) {
-                ptl->id, tmp.host.seg }));
-        }
+        session_collect_insert_portals(&anchored, seg_ix, seg_t, &c->portals);
     }
 
     if (!session_area_ring_validate_candidate(area, ring_id, &c->next, &c->portals.next)) {

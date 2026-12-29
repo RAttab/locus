@@ -324,39 +324,23 @@ void ui_list_rebuild_end(struct ui_list_rebuild_guard *g)
 
 static void ui_list_drag_target(struct ui_list *list, struct rect vp, struct pos mp)
 {
-    if (list->scroll.y.content > vp.h && list->row_h > 0) {
-        unit edge = locus_max((unit) 1, list->row_h / 2);
-        unit step = locus_max((unit) 1, list->row_h / 4);
-        unit prev = list->scroll.y.off;
-        if (mp.y < vp.y + edge)
-            ui_scroll_to(&list->scroll, list->scroll.x.off, prev - step);
-        else if (mp.y > vp.y + vp.h - edge)
-            ui_scroll_to(&list->scroll, list->scroll.x.off, prev + step);
-        if (list->scroll.y.off != prev) engine_redraw();
-    }
-
-    size_t n = list->entries.len;
-    unit content_bot = vp.y + (unit) n * list->row_h - list->scroll.y.off - 1;
-    unit max_y = locus_min(vp.y + vp.h - 1, content_bot);
-    if (!n || list->row_h <= 0 || vp.h <= 0 || max_y < vp.y) {
+    struct ui_scroll_drag_hit hit = ui_scroll_drag_row(
+            &list->scroll, vp, mp, list->row_h, list->entries.len);
+    if (!hit.ok) {
         list->drag.dst_row = SIZE_MAX;
         list->drag.pos = ui_list_drop_nil;
         return;
     }
 
-    unit cy = locus_bound(mp.y, vp.y, max_y);
-    unit rel_y = (cy - vp.y) + list->scroll.y.off;
-    size_t row = locus_min((size_t) (rel_y / list->row_h), n - 1U);
-    const struct ui_list_entry *dst = &list->entries.v[row];
+    const struct ui_list_entry *dst = &list->entries.v[hit.row];
     if (dst->disabled || dst->user == list->drag.src_user) {
         list->drag.dst_row = SIZE_MAX;
         list->drag.pos = ui_list_drop_nil;
         return;
     }
 
-    unit in_row = rel_y - (unit) row * list->row_h;
-    list->drag.dst_row = row;
-    list->drag.pos = (in_row * 2 < list->row_h) ? ui_list_drop_before : ui_list_drop_after;
+    list->drag.dst_row = hit.row;
+    list->drag.pos = (hit.in_row * 2 < list->row_h) ? ui_list_drop_before : ui_list_drop_after;
 }
 
 static void ui_list_drag_update(struct ui_list *list, struct rect vp)

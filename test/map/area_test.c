@@ -44,19 +44,6 @@ static struct map_area area_make_box(double x0, double y0, double x1, double y1)
     return a;
 }
 
-static void area_check_mesh_finite(struct test_loc loc, const struct mesh *m)
-{
-    test_scope_push(loc, "verts=%zu elems=%zu", m->verts.len, m->elems.len);
-    expect(m->elems.len % 3 == 0);
-    for (size_t i = 0; i < m->verts.len; ++i) {
-        expect(isfinite(m->verts.v[i].x) && isfinite(m->verts.v[i].y));
-        expect(isfinite(m->verts.v[i].u) && isfinite(m->verts.v[i].v));
-    }
-    for (size_t i = 0; i < m->elems.len; ++i)
-        expect_lt(m->elems.v[i], (uint32_t) m->verts.len);
-    test_scope_pop();
-}
-
 static double area_mesh_signed_tri_sum(const struct mesh *m)
 {
     double sum = 0.0;
@@ -1369,8 +1356,8 @@ static void t_area_extruders_and_bake(void)
     locus_cleanup(mesh_free) struct mesh fill = {0};
     locus_cleanup(mesh_free) struct mesh border = {0};
     expect(map_area_build_floor(&a, &geom, &fop, 0.02, &fill, &border));
-    area_check_mesh_finite(test_loc_here(), &fill);
-    area_check_mesh_finite(test_loc_here(), &border);
+    map_test_check_mesh_finite(test_loc_here(), &fill);
+    map_test_check_mesh_finite(test_loc_here(), &border);
     expect_near(area_mesh_signed_tri_sum(&fill), 100.0 - 16.0, 1e-4);
     expect_gt(border.elems.len, 0UL);
     expect(border.edge_aa);
@@ -1407,7 +1394,7 @@ static void t_area_extruders_and_bake(void)
     locus_cleanup(mesh_free) struct mesh wmesh = {0};
     locus_cleanup(arr_cleanup) map_wall_cap_arr wcaps = {0};
     expect(map_area_build_wall(&a, &geom, &wop, ptrs, 1, 0.02, &wmesh, &wcaps));
-    area_check_mesh_finite(test_loc_here(), &wmesh);
+    map_test_check_mesh_finite(test_loc_here(), &wmesh);
     expect_gt(wmesh.elems.len, 0UL);
     expect_eq(wcaps.len, 2UL); // Open cut on ring 1 -> 2 jamb caps; ring 2 closed loop -> 0 caps
 
@@ -1435,7 +1422,7 @@ static void t_area_extruders_and_bake(void)
 
     locus_cleanup(mesh_free) struct mesh pmesh = {0};
     expect(map_area_build_path(&a, &geom, &pop, 0.02, &pmesh));
-    area_check_mesh_finite(test_loc_here(), &pmesh);
+    map_test_check_mesh_finite(test_loc_here(), &pmesh);
     expect_gt(pmesh.elems.len, 0UL);
 
     locus_cleanup(area_cleanup_paths) map_path_arr pbake = {0};
@@ -2448,6 +2435,42 @@ static void area_fuzz_op_resize(struct test_fuzz *fz, struct area_fuzz_state *s)
         expect(hist_undo(s->hist, s->m));
 }
 
+static void area_fuzz_check_area_ops(
+        struct map *m, const struct map_area *a, const struct map_area_geom *geom)
+{
+    locus_cleanup(mesh_free) struct mesh mesh = {0};
+    locus_cleanup(mesh_free) struct mesh border = {0};
+    locus_cleanup(arr_cleanup) map_wall_cap_arr caps = {0};
+    locus_cleanup(arr_cleanup) map_area_scatter_item_arr items = {0};
+
+    for (size_t i = 0; i < a->ops.len; ++i) {
+        const struct map_area_op *op = &a->ops.v[i];
+        if (op->kind == map_area_op_floor) {
+            expect(map_area_build_floor(a, geom, op, 0.05, &mesh, &border));
+            map_test_check_mesh_finite(test_loc_here(), &mesh);
+            map_test_check_mesh_finite(test_loc_here(), &border);
+        }
+        else if (op->kind == map_area_op_wall) {
+            locus_cleanup(arr_cleanup) map_portal_ref_arr hp = {0};
+            map_host_portals_collect(m, op->id, 0, &hp);
+            expect(map_area_build_wall(a, geom, op, hp.v, hp.len, 0.05, &mesh, &caps));
+            map_test_check_mesh_finite(test_loc_here(), &mesh);
+        }
+        else if (op->kind == map_area_op_path) {
+            expect(map_area_build_path(a, geom, op, 0.05, &mesh));
+            map_test_check_mesh_finite(test_loc_here(), &mesh);
+        }
+        else {
+            expect(map_area_build_scatter(a, geom, op, &items));
+            expect_le(items.len, map_area_scatter_max_items);
+            for (size_t k = 0; k < items.len; ++k) {
+                expect(pt_finite(items.v[k].pos));
+                expect(isfinite(items.v[k].angle) && isfinite(items.v[k].scale));
+            }
+        }
+    }
+}
+
 static void area_fuzz_check_invariants(struct test_loc loc, struct area_fuzz_state *s)
 {
     test_scope_push(loc, "areas_fuzz");
@@ -2458,42 +2481,11 @@ static void area_fuzz_check_invariants(struct test_loc loc, struct area_fuzz_sta
 
     struct map_level *lvl = map_level(s->m, s->level_id);
     if (lvl) {
-        locus_cleanup(mesh_free) struct mesh mesh = {0};
-        locus_cleanup(mesh_free) struct mesh border = {0};
-        locus_cleanup(arr_cleanup) map_wall_cap_arr caps = {0};
-        locus_cleanup(arr_cleanup) map_area_scatter_item_arr items = {0};
-
         for (size_t ai = 0; ai < lvl->areas.len; ++ai) {
             const struct map_area *a = &lvl->areas.v[ai];
             locus_cleanup(map_area_geom_free) struct map_area_geom geom = {0};
             expect(map_area_eval_geom(a, 0.05, &geom));
-
-            for (size_t i = 0; i < a->ops.len; ++i) {
-                const struct map_area_op *op = &a->ops.v[i];
-                if (op->kind == map_area_op_floor) {
-                    expect(map_area_build_floor(a, &geom, op, 0.05, &mesh, &border));
-                    area_check_mesh_finite(test_loc_here(), &mesh);
-                    area_check_mesh_finite(test_loc_here(), &border);
-                }
-                else if (op->kind == map_area_op_wall) {
-                    locus_cleanup(arr_cleanup) map_portal_ref_arr hp = {0};
-                    map_host_portals_collect(s->m, op->id, 0, &hp);
-                    expect(map_area_build_wall(a, &geom, op, hp.v, hp.len, 0.05, &mesh, &caps));
-                    area_check_mesh_finite(test_loc_here(), &mesh);
-                }
-                else if (op->kind == map_area_op_path) {
-                    expect(map_area_build_path(a, &geom, op, 0.05, &mesh));
-                    area_check_mesh_finite(test_loc_here(), &mesh);
-                }
-                else {
-                    expect(map_area_build_scatter(a, &geom, op, &items));
-                    expect_le(items.len, map_area_scatter_max_items);
-                    for (size_t k = 0; k < items.len; ++k) {
-                        expect(pt_finite(items.v[k].pos));
-                        expect(isfinite(items.v[k].angle) && isfinite(items.v[k].scale));
-                    }
-                }
-            }
+            area_fuzz_check_area_ops(s->m, a, &geom);
         }
     }
     test_scope_pop();

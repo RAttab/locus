@@ -24,34 +24,6 @@ struct editor_prefab_modal
 
 static_assert(offsetof(struct editor_prefab_modal, modal) == 0);
 
-static void editor_prefab_slug(struct str name, struct strbuf *out)
-{
-    strbuf_clear(out);
-    bool prev_sep = false;
-
-    for (size_t i = 0; i < name.len && out->len < editor_prefab_slug_max; ++i) {
-        unsigned char c = (unsigned char) name.str[i];
-        if (c >= 'A' && c <= 'Z') c = (unsigned char) (c + ('a' - 'A'));
-
-        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
-            strbuf_push(out, (char) c);
-            prev_sep = false;
-        }
-        else if (!strbuf_empty(out) && !prev_sep) {
-            strbuf_push(out, '_');
-            prev_sep = true;
-        }
-    }
-
-    while (!strbuf_empty(out)) {
-        char tail = out->str[out->len - 1U];
-        if (tail != '_' && tail != '-') break;
-        out->len--;
-        out->str[out->len] = '\0';
-    }
-    if (strbuf_empty(out)) strbuf_set_cstr(out, "prefab");
-}
-
 static void editor_prefab_modal_submit(struct editor_prefab_modal *pm)
 {
     struct str name = str_trim(ui_input_str(&pm->ui.name));
@@ -95,7 +67,7 @@ static void editor_prefab_modal_submit(struct editor_prefab_modal *pm)
     locus_cleanup(strbuf_free) struct strbuf slug = {0};
     locus_cleanup(strbuf_free) struct strbuf file_name = {0};
     locus_cleanup(strbuf_free) struct strbuf path = {0};
-    editor_prefab_slug(name, &slug);
+    str_append_slug(name, editor_prefab_slug_max, true, str_lit("prefab"), &slug);
     strbuf_setf(&file_name, "%.*s.prefab", str_fmt(strbuf_str(&slug)));
     path_join(&path, dir, strbuf_str(&file_name));
     for (uint32_t suffix = 2; file_exists(strbuf_str(&path)); ++suffix) {

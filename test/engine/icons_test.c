@@ -53,14 +53,9 @@ static size_t icons_check_mono_tint(
         for (uint32_t x = (uint32_t) r.x; x < (uint32_t) (r.x + r.w); ++x) {
             struct rgba c = *image_at((struct image *) img, x, y);
             uint8_t vals[3] = { c.r, c.g, c.b };
-            for (int k = 0; k < 3; ++k) {
-                if (k == ch) {
-                    if (vals[k] >= min_ch) ++lit;
-                }
-                else {
-                    expect_le(vals[k], 2U);
-                }
-            }
+            if (vals[ch] >= min_ch) ++lit;
+            expect_le(vals[(ch + 1) % 3], 2U);
+            expect_le(vals[(ch + 2) % 3], 2U);
         }
     }
     test_scope_pop();

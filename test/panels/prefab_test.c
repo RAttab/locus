@@ -38,21 +38,6 @@ static void prefab_test_write_prefab(
     map_bundle_free(&b);
 }
 
-static void prefab_test_write_png(
-        struct test_loc loc, struct str base, const char *rel, struct rgba col)
-{
-    locus_cleanup(image_free) struct image img = image_new(32, 32);
-    for (size_t i = 0; i < 32U * 32U; ++i) img.px[i] = col;
-    locus_cleanup(image_buf_free) struct image_buf png = image_encode(
-            &img, (struct image_opts) { .format = image_format_png, .lossless = true });
-    require(png.data);
-
-    locus_cleanup(strbuf_free) struct strbuf p = {0};
-    path_join(&p, base, make_str_cstr(rel));
-    require(dir_create_all(path_parent(strbuf_str(&p))));
-    test_write_file(loc, strbuf_cstr(&p), png.data, png.len);
-}
-
 
 // -----------------------------------------------------------------------------
 // tests
@@ -76,12 +61,12 @@ static void t_assets_prefab_filter_delete_and_stamp_set(void)
     require(dir_create_all(strbuf_str(&root)));
     require(dir_create_all(strbuf_str(&prefabs)));
 
-    prefab_test_write_png(test_loc_here(), strbuf_str(&root),
-            "objects/crate.png", make_rgba(140, 100, 60, 255));
-    prefab_test_write_png(test_loc_here(), strbuf_str(&root),
-            "objects/barrel.png", make_rgba(110, 80, 50, 255));
-    prefab_test_write_png(test_loc_here(), strbuf_str(&root),
-            "objects/torch.png", make_rgba(220, 150, 40, 255));
+    test_chrome_write_png(test_loc_here(), strbuf_str(&root),
+            "objects/crate.png", 32, make_rgba(140, 100, 60, 255));
+    test_chrome_write_png(test_loc_here(), strbuf_str(&root),
+            "objects/barrel.png", 32, make_rgba(110, 80, 50, 255));
+    test_chrome_write_png(test_loc_here(), strbuf_str(&root),
+            "objects/torch.png", 32, make_rgba(220, 150, 40, 255));
     prefab_test_write_prefab(
             test_loc_here(), strbuf_str(&prefabs), "camp.prefab", "Camp");
 

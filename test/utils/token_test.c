@@ -1147,6 +1147,19 @@ static void token_fuzz_ref_advance(
     }
 }
 
+static void token_fuzz_skip_quoted(const char *src, size_t len, size_t *pos)
+{
+    (*pos)++;
+    while (*pos < len && src[*pos] != '"' && src[*pos] != '\n') {
+        if (src[*pos] == '\\') {
+            (*pos)++;
+            if (*pos >= len || src[*pos] == '\n') break;
+        }
+        (*pos)++;
+    }
+    if (*pos < len && src[*pos] == '"') (*pos)++;
+}
+
 static bool token_fuzz_ref_goto_close(
         const char *src, size_t len, size_t *pos)
 {
@@ -1160,15 +1173,7 @@ static bool token_fuzz_ref_goto_close(
             continue;
         }
         if (src[*pos] == '"') {
-            (*pos)++;
-            while (*pos < len && src[*pos] != '"' && src[*pos] != '\n') {
-                if (src[*pos] == '\\') {
-                    (*pos)++;
-                    if (*pos >= len || src[*pos] == '\n') break;
-                }
-                (*pos)++;
-            }
-            if (*pos < len && src[*pos] == '"') (*pos)++;
+            token_fuzz_skip_quoted(src, len, pos);
             continue;
         }
         if (src[*pos] == '%') {
@@ -1182,17 +1187,8 @@ static bool token_fuzz_ref_goto_close(
         }
         if (src[*pos] == '$') {
             (*pos)++;
-            if (*pos < len && src[*pos] == '"') {
-                (*pos)++;
-                while (*pos < len && src[*pos] != '"' && src[*pos] != '\n') {
-                    if (src[*pos] == '\\') {
-                        (*pos)++;
-                        if (*pos >= len || src[*pos] == '\n') break;
-                    }
-                    (*pos)++;
-                }
-                if (*pos < len && src[*pos] == '"') (*pos)++;
-            }
+            if (*pos < len && src[*pos] == '"')
+                token_fuzz_skip_quoted(src, len, pos);
             continue;
         }
         if (src[*pos] == '(') depth++;

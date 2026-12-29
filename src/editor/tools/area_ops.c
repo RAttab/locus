@@ -386,6 +386,45 @@ static void area_ops_path_event(
     }
 }
 
+static void area_ops_scatter_params_event(
+        struct area_tool *at, const struct map_area_op *op, struct map_area_op *next)
+{
+    struct editor_scatter_vals sv = {
+        .scale = { next->scatter.scale.min, next->scatter.scale.max },
+        .rot = { next->scatter.rot.min, next->scatter.rot.max },
+        .flip = { next->scatter.flip.h, next->scatter.flip.v },
+        .tint = next->scatter.tint,
+        .custom_color = next->scatter.custom_color,
+    };
+    struct editor_scatter_ev sev = editor_scatter_ui_event(&at->ui.scatter.params, &sv);
+    if (sev.changed) {
+        next->scatter.scale.min = sv.scale.min;
+        next->scatter.scale.max = sv.scale.max;
+        next->scatter.rot.min = sv.rot.min;
+        next->scatter.rot.max = sv.rot.max;
+        next->scatter.flip.h = sv.flip.h;
+        next->scatter.flip.v = sv.flip.v;
+        next->scatter.tint = sv.tint;
+        next->scatter.custom_color = sv.custom_color;
+
+        static const struct { uint64_t ckey; const char *lbl; } meta[] = {
+            [editor_scatter_field_scale_min]    = { area_op_ckey_ssmin,   "Edit Scatter Scale"        },
+            [editor_scatter_field_scale_max]    = { area_op_ckey_ssmax,   "Edit Scatter Scale"        },
+            [editor_scatter_field_rot_min]      = { area_op_ckey_srmin,   "Edit Scatter Rotation"     },
+            [editor_scatter_field_rot_max]      = { area_op_ckey_srmax,   "Edit Scatter Rotation"     },
+            [editor_scatter_field_flip_h]       = { 0,                    "Toggle Scatter Flip H"     },
+            [editor_scatter_field_flip_v]       = { 0,                    "Toggle Scatter Flip V"     },
+            [editor_scatter_field_tint]         = { area_op_ckey_stint,   "Edit Scatter Tint"         },
+            [editor_scatter_field_custom_color] = { area_op_ckey_sccolor, "Edit Scatter Custom Color" },
+        };
+        if (sev.field > editor_scatter_field_none && sev.field < array_len(meta)) {
+            (void) session_set_area_op_props(
+                    op->id, next, make_str_cstr(meta[sev.field].lbl), meta[sev.field].ckey);
+        }
+    }
+    if (sev.done) session_coalesce_break();
+}
+
 static void area_ops_scatter_event(
         struct area_tool *at, const struct map_area_op *op, struct map_area_op *next)
 {
@@ -455,40 +494,7 @@ static void area_ops_scatter_event(
         if (ev & ui_slider_ev_done) session_coalesce_break();
     }
 
-    struct editor_scatter_vals sv = {
-        .scale = { next->scatter.scale.min, next->scatter.scale.max },
-        .rot = { next->scatter.rot.min, next->scatter.rot.max },
-        .flip = { next->scatter.flip.h, next->scatter.flip.v },
-        .tint = next->scatter.tint,
-        .custom_color = next->scatter.custom_color,
-    };
-    struct editor_scatter_ev sev = editor_scatter_ui_event(&at->ui.scatter.params, &sv);
-    if (sev.changed) {
-        next->scatter.scale.min = sv.scale.min;
-        next->scatter.scale.max = sv.scale.max;
-        next->scatter.rot.min = sv.rot.min;
-        next->scatter.rot.max = sv.rot.max;
-        next->scatter.flip.h = sv.flip.h;
-        next->scatter.flip.v = sv.flip.v;
-        next->scatter.tint = sv.tint;
-        next->scatter.custom_color = sv.custom_color;
-
-        static const struct { uint64_t ckey; const char *lbl; } meta[] = {
-            [editor_scatter_field_scale_min]    = { area_op_ckey_ssmin,   "Edit Scatter Scale"        },
-            [editor_scatter_field_scale_max]    = { area_op_ckey_ssmax,   "Edit Scatter Scale"        },
-            [editor_scatter_field_rot_min]      = { area_op_ckey_srmin,   "Edit Scatter Rotation"     },
-            [editor_scatter_field_rot_max]      = { area_op_ckey_srmax,   "Edit Scatter Rotation"     },
-            [editor_scatter_field_flip_h]       = { 0,                    "Toggle Scatter Flip H"     },
-            [editor_scatter_field_flip_v]       = { 0,                    "Toggle Scatter Flip V"     },
-            [editor_scatter_field_tint]         = { area_op_ckey_stint,   "Edit Scatter Tint"         },
-            [editor_scatter_field_custom_color] = { area_op_ckey_sccolor, "Edit Scatter Custom Color" },
-        };
-        if (sev.field > editor_scatter_field_none && sev.field < array_len(meta)) {
-            (void) session_set_area_op_props(
-                    op->id, next, make_str_cstr(meta[sev.field].lbl), meta[sev.field].ckey);
-        }
-    }
-    if (sev.done) session_coalesce_break();
+    area_ops_scatter_params_event(at, op, next);
 
     if (ui_checkbox_event(&at->ui.scatter.contain)) {
         next->scatter.contain = ui_checkbox_checked(&at->ui.scatter.contain);

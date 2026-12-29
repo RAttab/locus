@@ -88,4 +88,5 @@ static int vis_tree_cmp_vals(
 
 #include "geom/vis_prep.c"
 #include "geom/vis_node.c"
+#include "geom/vis_sweep.c"
 #include "geom/vis.c"

@@ -250,51 +250,56 @@ static void bool_extract_loop_cycle(
     }
 }
 
-static void bool_walk_contour(
-        bool_dir_arr *edges,
-        size_t start_e,
-        const struct bits *is_pinch,
-        bool_u32_arr *seen_pos,
-        bool_loop_arr *stk,
-        bool_rpt_arr *ring_buf,
-        bool_rpt_arr *strip_buf,
-        struct bool_grid grid,
-        struct poly *out)
+struct bool_chain_ctx
 {
-    arr_clear(stk);
+    bool_dir_arr *edges;
+    const struct bits *is_pinch;
+    bool_u32_arr *seen_pos;
+    bool_loop_arr *stk;
+    bool_rpt_arr *ring_buf;
+    bool_rpt_arr *strip_buf;
+    struct bool_grid grid;
+    struct poly *out;
+};
+
+static void bool_walk_contour(struct bool_chain_ctx *cc, size_t start_e)
+{
+    arr_clear(cc->stk);
     size_t cur_e = start_e;
-    struct bool_pt start_u = edges->v[cur_e].u;
+    struct bool_pt start_u = cc->edges->v[cur_e].u;
 
-    for (size_t steps = 0; steps < edges->len; ++steps) {
-        edges->v[cur_e].used = true;
-        struct bool_pt u = edges->v[cur_e].u;
-        struct bool_pt v = edges->v[cur_e].v;
-        uint32_t uid = edges->v[cur_e].u_id;
+    for (size_t steps = 0; steps < cc->edges->len; ++steps) {
+        cc->edges->v[cur_e].used = true;
+        struct bool_pt u = cc->edges->v[cur_e].u;
+        struct bool_pt v = cc->edges->v[cur_e].v;
+        uint32_t uid = cc->edges->v[cur_e].u_id;
 
-        uint32_t prev_pos = seen_pos->v[uid];
+        uint32_t prev_pos = cc->seen_pos->v[uid];
         if (prev_pos != bool_nil) {
-            bool_extract_loop_cycle(stk, prev_pos, seen_pos, ring_buf);
-            stk->len = prev_pos + 1;
-            bool_emit_simple_ring(ring_buf->v, ring_buf->len, grid, strip_buf, out);
+            bool_extract_loop_cycle(cc->stk, prev_pos, cc->seen_pos, cc->ring_buf);
+            cc->stk->len = prev_pos + 1;
+            bool_emit_simple_ring(
+                    cc->ring_buf->v, cc->ring_buf->len, cc->grid, cc->strip_buf, cc->out);
         }
         else {
-            seen_pos->v[uid] = (uint32_t) stk->len;
-            arr_push(stk, ((struct bool_loop_node) {
-                .pt = u, .vid = uid, .pinch = bits_has(is_pinch, uid),
+            cc->seen_pos->v[uid] = (uint32_t) cc->stk->len;
+            arr_push(cc->stk, ((struct bool_loop_node) {
+                .pt = u, .vid = uid, .pinch = bits_has(cc->is_pinch, uid),
             }));
         }
 
         if (bool_pt_eq(v, start_u)) break;
-        cur_e = bool_pick_next_edge(edges, u, v);
+        cur_e = bool_pick_next_edge(cc->edges, u, v);
         if (cur_e == SIZE_MAX) break;
     }
 
-    if (stk->len >= 3) {
-        bool_extract_loop_cycle(stk, 0, nullptr, ring_buf);
-        bool_emit_simple_ring(ring_buf->v, ring_buf->len, grid, strip_buf, out);
+    if (cc->stk->len >= 3) {
+        bool_extract_loop_cycle(cc->stk, 0, nullptr, cc->ring_buf);
+        bool_emit_simple_ring(
+                cc->ring_buf->v, cc->ring_buf->len, cc->grid, cc->strip_buf, cc->out);
     }
-    for (size_t k = 0; k < stk->len; ++k)
-        seen_pos->v[stk->v[k].vid] = bool_nil;
+    for (size_t k = 0; k < cc->stk->len; ++k)
+        cc->seen_pos->v[cc->stk->v[k].vid] = bool_nil;
 }
 
 // Walks directed half-edges into closed simple rings. Revisiting a vertex on
@@ -320,11 +325,14 @@ static void bool_chain_contours(
     locus_cleanup(arr_cleanup) bool_loop_arr stk = {0};
     locus_cleanup(arr_cleanup) bool_rpt_arr ring_buf = {0};
     locus_cleanup(arr_cleanup) bool_rpt_arr strip_buf = {0};
+    struct bool_chain_ctx cc = {
+        .edges = edges, .is_pinch = &is_pinch, .seen_pos = &seen_pos,
+        .stk = &stk, .ring_buf = &ring_buf, .strip_buf = &strip_buf,
+        .grid = grid, .out = out,
+    };
 
     for (size_t start_e = 0; start_e < edges->len; ++start_e) {
         if (edges->v[start_e].used) continue;
-        bool_walk_contour(
-                edges, start_e, &is_pinch, &seen_pos, &stk,
-                &ring_buf, &strip_buf, grid, out);
+        bool_walk_contour(&cc, start_e);
     }
 }

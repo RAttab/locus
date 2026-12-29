@@ -111,123 +111,149 @@ bool map_bundle_xform_curve(
     return true;
 }
 
+struct map_bundle_stamp_ctx
+{
+    struct map *m;
+    const struct map_level *lvl;
+    const struct map_bundle *b;
+    const map_id *new_ids;
+    struct map_bundle_stamp_opts opts;
+    double scale;
+    double ca;
+    double sa;
+    map_id fallback_id;
+    bool flip_odd;
+};
+
+static map_id map_bundle_stamp_portal(
+        const struct map_bundle_stamp_ctx *sc,
+        const struct map_bundle_item *it, map_id layer_id)
+{
+    locus_cleanup(map_portal_free) struct map_portal p = map_portal_clone(&it->portal);
+    p.scale *= sc->scale;
+    if (it->host_local_id == 0) {
+        if (!map_bundle_xform_pt(
+                p.pos, sc->b->origin, sc->opts, sc->scale, sc->ca, sc->sa, &p.pos))
+            return map_id_nil;
+        if (sc->opts.flip.x) { p.angle = f64_pi - p.angle; p.flipped = !p.flipped; }
+        if (sc->opts.flip.y) { p.angle = -p.angle; p.flipped = !p.flipped; }
+        p.angle += sc->opts.angle;
+        return map_add_portal(sc->m, layer_id, &p);
+    }
+
+    map_id host_new = sc->new_ids[it->host_local_id];
+    if (map_id_kind(host_new) == map_kind_area) {
+        const struct map_area *area = map_area_get_c(sc->m, host_new);
+        if (!area || it->area_op_ix >= area->ops.len) return map_id_nil;
+        host_new = area->ops.v[it->area_op_ix].id;
+    }
+    p.host.id = host_new;
+    p.host.offset *= sc->scale;
+    if (sc->flip_odd) { p.host.offset = -p.host.offset; p.flipped = !p.flipped; }
+    return map_add_portal(sc->m, layer_id, &p);
+}
+
+static map_id map_bundle_stamp_area(
+        const struct map_bundle_stamp_ctx *sc, const struct map_bundle_item *it)
+{
+    locus_cleanup(map_area_free) struct map_area a = map_area_clone(&it->area);
+    if (!map_bundle_xform_pt(
+            a.origin, sc->b->origin, sc->opts, sc->scale, sc->ca, sc->sa, &a.origin))
+        return map_id_nil;
+    for (size_t r = 0; r < a.rings.len; ++r) {
+        if (!map_bundle_xform_curve(
+                &a.rings.v[r].curve, sc->b->origin, sc->opts, sc->scale))
+            return map_id_nil;
+    }
+    for (size_t j = 0; j < a.ops.len; ++j) {
+        struct map_area_op *op = &a.ops.v[j];
+        op->layer_id = map_bundle_resolve_layer(
+                sc->lvl, op->layer_id, strbuf_str(&it->op_layer_names.v[j]),
+                sc->opts.prefer_src_layer_id, sc->fallback_id);
+        if (op->kind == map_area_op_floor) {
+            if (sc->flip_odd) {
+                op->floor.rotation = -op->floor.rotation;
+                op->floor.border.flip = !op->floor.border.flip;
+            }
+            op->floor.rotation += sc->opts.angle;
+        }
+        else if (op->kind == map_area_op_wall && sc->flip_odd) {
+            op->wall.flip = !op->wall.flip;
+        }
+        else if (op->kind == map_area_op_path && sc->flip_odd) {
+            op->path.flip = !op->path.flip;
+        }
+    }
+    return map_add_area(sc->m, sc->lvl->id, &a);
+}
+
 static map_id map_bundle_stamp_leaf(
-        struct map *m, const struct map_level *lvl,
-        const struct map_bundle *b, const struct map_bundle_item *it,
-        const map_id *new_ids, struct map_bundle_stamp_opts opts,
-        double scale, double ca, double sa, map_id fallback_id)
+        const struct map_bundle_stamp_ctx *sc, const struct map_bundle_item *it)
 {
     map_id layer_id = map_bundle_resolve_layer(
-            lvl, it->src_layer_id, strbuf_str(&it->layer_name),
-            opts.prefer_src_layer_id, fallback_id);
-    bool flip_odd = (opts.flip.x != opts.flip.y);
+            sc->lvl, it->src_layer_id, strbuf_str(&it->layer_name),
+            sc->opts.prefer_src_layer_id, sc->fallback_id);
 
     switch (it->kind)
     {
     case map_kind_object: {
         locus_cleanup(map_object_free) struct map_object o = map_object_clone(&it->object);
-        if (!map_bundle_xform_pt(o.pos, b->origin, opts, scale, ca, sa, &o.pos))
+        if (!map_bundle_xform_pt(
+                o.pos, sc->b->origin, sc->opts, sc->scale, sc->ca, sc->sa, &o.pos))
             return map_id_nil;
-        o.scale *= scale;
-        if (opts.flip.x) { o.angle = -o.angle; o.flip.x = !o.flip.x; }
-        if (opts.flip.y) { o.angle = -o.angle; o.flip.y = !o.flip.y; }
-        o.angle += opts.angle;
-        return map_add_object(m, layer_id, &o);
+        o.scale *= sc->scale;
+        if (sc->opts.flip.x) { o.angle = -o.angle; o.flip.x = !o.flip.x; }
+        if (sc->opts.flip.y) { o.angle = -o.angle; o.flip.y = !o.flip.y; }
+        o.angle += sc->opts.angle;
+        return map_add_object(sc->m, layer_id, &o);
     }
     case map_kind_text: {
         locus_cleanup(map_text_free) struct map_text t = map_text_clone(&it->text);
-        if (!map_bundle_xform_pt(t.pos, b->origin, opts, scale, ca, sa, &t.pos))
+        if (!map_bundle_xform_pt(
+                t.pos, sc->b->origin, sc->opts, sc->scale, sc->ca, sc->sa, &t.pos))
             return map_id_nil;
         double nsz = locus_bound(
-                t.font.size * scale, map_text_min_size, map_text_max_size);
+                t.font.size * sc->scale, map_text_min_size, map_text_max_size);
         double ratio = nsz / t.font.size;
         t.font.size = nsz;
         if (t.cached_dim.w > 0.0) t.cached_dim.w *= ratio;
         if (t.cached_dim.h > 0.0) t.cached_dim.h *= ratio;
-        if (flip_odd) t.angle = -t.angle;
-        t.angle += opts.angle;
-        return map_add_text(m, layer_id, &t);
+        if (sc->flip_odd) t.angle = -t.angle;
+        t.angle += sc->opts.angle;
+        return map_add_text(sc->m, layer_id, &t);
     }
     case map_kind_light: {
         locus_cleanup(map_light_free) struct map_light l = map_light_clone(&it->light);
-        if (!map_bundle_xform_pt(l.pos, b->origin, opts, scale, ca, sa, &l.pos))
+        if (!map_bundle_xform_pt(
+                l.pos, sc->b->origin, sc->opts, sc->scale, sc->ca, sc->sa, &l.pos))
             return map_id_nil;
         double a = (double) l.angle;
-        if (opts.flip.x) a = f64_pi - a;
-        if (opts.flip.y) a = -a;
-        a += opts.angle;
+        if (sc->opts.flip.x) a = f64_pi - a;
+        if (sc->opts.flip.y) a = -a;
+        a += sc->opts.angle;
         l.angle = (float) a;
         if (!isfinite(l.angle)) return map_id_nil;
-        if (!map_light_transform(&l, l.pos, 0.0, scale))
+        if (!map_light_transform(&l, l.pos, 0.0, sc->scale))
             return map_id_nil;
-        return map_add_light(m, lvl->id, &l);
+        return map_add_light(sc->m, sc->lvl->id, &l);
     }
     case map_kind_path: {
         locus_cleanup(map_path_free) struct map_path p = map_path_clone(&it->path);
-        if (!map_bundle_xform_curve(&p.curve, b->origin, opts, scale))
+        if (!map_bundle_xform_curve(&p.curve, sc->b->origin, sc->opts, sc->scale))
             return map_id_nil;
-        if (flip_odd) p.style.flip = !p.style.flip;
-        return map_add_path(m, layer_id, &p);
+        if (sc->flip_odd) p.style.flip = !p.style.flip;
+        return map_add_path(sc->m, layer_id, &p);
     }
     case map_kind_wall: {
         locus_cleanup(map_wall_free) struct map_wall w = map_wall_clone(&it->wall);
-        if (!map_bundle_xform_curve(&w.curve, b->origin, opts, scale))
+        if (!map_bundle_xform_curve(&w.curve, sc->b->origin, sc->opts, sc->scale))
             return map_id_nil;
-        if (flip_odd) w.style.flip = !w.style.flip;
-        return map_add_wall(m, layer_id, &w);
+        if (sc->flip_odd) w.style.flip = !w.style.flip;
+        return map_add_wall(sc->m, layer_id, &w);
     }
-    case map_kind_portal: {
-        locus_cleanup(map_portal_free) struct map_portal p = map_portal_clone(&it->portal);
-        p.scale *= scale;
-        if (it->host_local_id == 0) {
-            if (!map_bundle_xform_pt(p.pos, b->origin, opts, scale, ca, sa, &p.pos))
-                return map_id_nil;
-            if (opts.flip.x) { p.angle = f64_pi - p.angle; p.flipped = !p.flipped; }
-            if (opts.flip.y) { p.angle = -p.angle; p.flipped = !p.flipped; }
-            p.angle += opts.angle;
-            return map_add_portal(m, layer_id, &p);
-        }
-        map_id host_new = new_ids[it->host_local_id];
-        if (map_id_kind(host_new) == map_kind_area) {
-            const struct map_area *area = map_area_get_c(m, host_new);
-            if (!area || it->area_op_ix >= area->ops.len) return map_id_nil;
-            host_new = area->ops.v[it->area_op_ix].id;
-        }
-        p.host.id = host_new;
-        p.host.offset *= scale;
-        if (flip_odd) { p.host.offset = -p.host.offset; p.flipped = !p.flipped; }
-        return map_add_portal(m, layer_id, &p);
-    }
-    case map_kind_area: {
-        locus_cleanup(map_area_free) struct map_area a = map_area_clone(&it->area);
-        if (!map_bundle_xform_pt(a.origin, b->origin, opts, scale, ca, sa, &a.origin))
-            return map_id_nil;
-        for (size_t r = 0; r < a.rings.len; ++r) {
-            if (!map_bundle_xform_curve(&a.rings.v[r].curve, b->origin, opts, scale))
-                return map_id_nil;
-        }
-        for (size_t j = 0; j < a.ops.len; ++j) {
-            struct map_area_op *op = &a.ops.v[j];
-            op->layer_id = map_bundle_resolve_layer(
-                    lvl, op->layer_id, strbuf_str(&it->op_layer_names.v[j]),
-                    opts.prefer_src_layer_id, fallback_id);
-            if (op->kind == map_area_op_floor) {
-                if (flip_odd) {
-                    op->floor.rotation = -op->floor.rotation;
-                    op->floor.border.flip = !op->floor.border.flip;
-                }
-                op->floor.rotation += opts.angle;
-            }
-            else if (op->kind == map_area_op_wall && flip_odd) {
-                op->wall.flip = !op->wall.flip;
-            }
-            else if (op->kind == map_area_op_path && flip_odd) {
-                op->path.flip = !op->path.flip;
-            }
-        }
-        return map_add_area(m, lvl->id, &a);
-    }
-    default: { return map_id_nil; }
+    case map_kind_portal: { return map_bundle_stamp_portal(sc, it, layer_id); }
+    case map_kind_area:   { return map_bundle_stamp_area(sc, it); }
+    default:              { return map_id_nil; }
     }
 }
 
@@ -258,6 +284,54 @@ static void map_bundle_rollback(struct map *m, const map_id_arr *created)
     }
 }
 
+static bool map_bundle_item_is_top_groupable(
+        const struct map_bundle *b, const struct map_bundle_item *it)
+{
+    if (it->group_local_id != 0 || it->kind == map_kind_area) return false;
+    if (it->kind == map_kind_portal && it->host_local_id != 0 &&
+        b->items.v[it->host_local_id - 1].kind == map_kind_area)
+        return false;
+    return true;
+}
+
+static void map_bundle_stamp_sync_groups(
+        struct map *m, map_id lvl_id, map_id parent_group_id,
+        const map_id_arr *created)
+{
+    struct map_level *lvl = map_level(m, lvl_id);
+    assert(lvl);
+    for (size_t i = created->len; i > 0; --i) {
+        map_id id = created->v[i - 1];
+        if (map_id_kind(id) != map_kind_group) continue;
+        struct map_group *g = map_group_get(m, id);
+        if (!g) continue;
+        struct bbox bb = map_group_bounds(m, id);
+        if (bbox_valid(bb))
+            (void) bvh_update(&lvl->spatial, g->spatial_node, bb);
+    }
+    map_sync_group_chain_spatial(m, parent_group_id);
+}
+
+static void map_bundle_stamp_collect_top(
+        const struct map_bundle *b, const map_id *new_ids,
+        map_id wrap_id, map_id_arr *out_top)
+{
+    for (size_t i = 0; i < b->items.len; ++i) {
+        const struct map_bundle_item *it = &b->items.v[i];
+        if (it->kind == map_kind_area)
+            arr_push(out_top, new_ids[it->local_id]);
+    }
+    if (wrap_id != map_id_nil) {
+        arr_push(out_top, wrap_id);
+        return;
+    }
+    for (size_t i = 0; i < b->items.len; ++i) {
+        const struct map_bundle_item *it = &b->items.v[i];
+        if (map_bundle_item_is_top_groupable(b, it))
+            arr_push(out_top, new_ids[it->local_id]);
+    }
+}
+
 static bool map_bundle_stamp_groups(
         struct map *m, const struct map_bundle *b, map_id lvl_id,
         struct map_bundle_stamp_opts opts, map_id *new_ids, map_id_arr *created,
@@ -266,11 +340,7 @@ static bool map_bundle_stamp_groups(
     size_t top_groupable_count = 0;
     size_t first_top_groupable_ix = 0;
     for (size_t i = 0; i < b->items.len; ++i) {
-        const struct map_bundle_item *it = &b->items.v[i];
-        if (it->group_local_id != 0 || it->kind == map_kind_area) continue;
-        if (it->kind == map_kind_portal && it->host_local_id != 0 &&
-            b->items.v[it->host_local_id - 1].kind == map_kind_area)
-            continue;
+        if (!map_bundle_item_is_top_groupable(b, &b->items.v[i])) continue;
         if (top_groupable_count == 0) first_top_groupable_ix = i;
         top_groupable_count++;
     }
@@ -334,38 +404,8 @@ static bool map_bundle_stamp_groups(
         if (!map_group_hosted_portal_ok(m, ptl, ptl->group_id)) return false;
     }
 
-    // Sync created group BVHs bottom-up (children before parents), then parent chain once.
-    struct map_level *lvl = map_level(m, lvl_id);
-    assert(lvl);
-    for (size_t i = created->len; i > 0; --i) {
-        map_id id = created->v[i - 1];
-        if (map_id_kind(id) != map_kind_group) continue;
-        struct map_group *g = map_group_get(m, id);
-        if (!g) continue;
-        struct bbox bb = map_group_bounds(m, id);
-        if (bbox_valid(bb))
-            (void) bvh_update(&lvl->spatial, g->spatial_node, bb);
-    }
-    map_sync_group_chain_spatial(m, opts.parent_group_id);
-
-    for (size_t i = 0; i < b->items.len; ++i) {
-        const struct map_bundle_item *it = &b->items.v[i];
-        if (it->kind == map_kind_area)
-            arr_push(out_top, new_ids[it->local_id]);
-    }
-    if (wrap_id != map_id_nil) {
-        arr_push(out_top, wrap_id);
-    }
-    else {
-        for (size_t i = 0; i < b->items.len; ++i) {
-            const struct map_bundle_item *it = &b->items.v[i];
-            if (it->group_local_id != 0 || it->kind == map_kind_area) continue;
-            if (it->kind == map_kind_portal && it->host_local_id != 0 &&
-                b->items.v[it->host_local_id - 1].kind == map_kind_area)
-                continue;
-            arr_push(out_top, new_ids[it->local_id]);
-        }
-    }
+    map_bundle_stamp_sync_groups(m, lvl_id, opts.parent_group_id, created);
+    map_bundle_stamp_collect_top(b, new_ids, wrap_id, out_top);
     return true;
 }
 
@@ -400,14 +440,23 @@ bool map_bundle_stamp(
     locus_cleanup(arr_cleanup) map_id_arr top_ids = {0};
     arr_resize(&new_ids, b->items.len + 1);
 
-    double ca = (opts.angle != 0.0) ? cos(opts.angle) : 1.0;
-    double sa = (opts.angle != 0.0) ? sin(opts.angle) : 0.0;
+    struct map_bundle_stamp_ctx sc = {
+        .m = m,
+        .lvl = lvl,
+        .b = b,
+        .new_ids = new_ids.v,
+        .opts = opts,
+        .scale = scale,
+        .ca = (opts.angle != 0.0) ? cos(opts.angle) : 1.0,
+        .sa = (opts.angle != 0.0) ? sin(opts.angle) : 0.0,
+        .fallback_id = fallback_id,
+        .flip_odd = (opts.flip.x != opts.flip.y),
+    };
 
     for (size_t i = 0; i < b->items.len; ++i) {
         const struct map_bundle_item *it = &b->items.v[i];
         if (it->kind == map_kind_group) continue;
-        map_id nid = map_bundle_stamp_leaf(
-                m, lvl, b, it, new_ids.v, opts, scale, ca, sa, fallback_id);
+        map_id nid = map_bundle_stamp_leaf(&sc, it);
         if (nid == map_id_nil) {
             map_bundle_rollback(m, &created);
             return false;

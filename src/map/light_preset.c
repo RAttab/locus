@@ -390,70 +390,76 @@ static bool map_light_env_skip_unknown(struct reader *in, bool strict)
     return reader_skip_rest(in) && reader_close(in);
 }
 
-static bool map_light_preset_read_amb(
-        struct reader *in, struct strbuf *scratch,
-        bool compact_defaults, bool strict, struct map_light_amb *out)
+struct map_light_read_ctx
 {
-    if (compact_defaults) out->enabled = true;
+    struct reader *in;
+    struct strbuf *scratch;
+    bool compact_defaults;
+    bool strict;
+};
+
+static bool map_light_preset_read_amb(
+        const struct map_light_read_ctx *rc, struct map_light_amb *out)
+{
+    if (rc->compact_defaults) out->enabled = true;
     struct str key = {0};
-    while (reader_next_form(in, &key)) {
+    while (reader_next_form(rc->in, &key)) {
         if (str_eq(key, str_lit("enabled"))) {
-            if (!reader_bool(in, &out->enabled) || !reader_close(in)) return false;
+            if (!reader_bool(rc->in, &out->enabled) || !reader_close(rc->in)) return false;
         }
         else if (str_eq(key, str_lit("color"))) {
-            if (!map_cfg_read_rgba(in, scratch, "ambient color", &out->color))
+            if (!map_cfg_read_rgba(rc->in, rc->scratch, "ambient color", &out->color))
                 return false;
         }
         else if (str_eq(key, str_lit("intensity"))) {
-            if (!map_light_preset_read_f32(in, "ambient intensity", &out->intensity))
+            if (!map_light_preset_read_f32(rc->in, "ambient intensity", &out->intensity))
                 return false;
         }
-        else if (!map_light_env_skip_unknown(in, strict)) {
+        else if (!map_light_env_skip_unknown(rc->in, rc->strict)) {
             return false;
         }
     }
-    return reader_ok(in) && reader_close(in);
+    return reader_ok(rc->in) && reader_close(rc->in);
 }
 
 static bool map_light_preset_read_sun(
-        struct reader *in, struct strbuf *scratch,
-        bool compact_defaults, bool strict, struct map_light_env *env)
+        const struct map_light_read_ctx *rc, struct map_light_env *env)
 {
-    if (compact_defaults) env->sun.enabled = true;
+    if (rc->compact_defaults) env->sun.enabled = true;
     struct str key = {0};
-    while (reader_next_form(in, &key)) {
+    while (reader_next_form(rc->in, &key)) {
         if (str_eq(key, str_lit("enabled"))) {
-            if (!reader_bool(in, &env->sun.enabled) || !reader_close(in)) return false;
+            if (!reader_bool(rc->in, &env->sun.enabled) || !reader_close(rc->in)) return false;
         }
         else if (str_eq(key, str_lit("color"))) {
-            if (!map_cfg_read_rgba(in, scratch, "sun color", &env->sun.color))
+            if (!map_cfg_read_rgba(rc->in, rc->scratch, "sun color", &env->sun.color))
                 return false;
         }
         else if (str_eq(key, str_lit("intensity"))) {
-            if (!map_light_preset_read_f32(in, "sun intensity", &env->sun.intensity))
+            if (!map_light_preset_read_f32(rc->in, "sun intensity", &env->sun.intensity))
                 return false;
         }
         else if (str_eq(key, str_lit("indoor"))) {
-            if (!map_light_preset_read_f32(in, "sun indoor", &env->sun.indoor))
+            if (!map_light_preset_read_f32(rc->in, "sun indoor", &env->sun.indoor))
                 return false;
         }
         else if (str_eq(key, str_lit("azimuth"))) {
-            if (!map_light_preset_read_f32(in, "sun azimuth", &env->sun.azimuth))
+            if (!map_light_preset_read_f32(rc->in, "sun azimuth", &env->sun.azimuth))
                 return false;
         }
         else if (str_eq(key, str_lit("elevation"))) {
-            if (!map_light_preset_read_f32(in, "sun elevation", &env->sun.elevation))
+            if (!map_light_preset_read_f32(rc->in, "sun elevation", &env->sun.elevation))
                 return false;
         }
         else if (str_eq(key, str_lit("softness"))) {
-            if (!map_light_preset_read_f32(in, "sun softness", &env->sun.softness))
+            if (!map_light_preset_read_f32(rc->in, "sun softness", &env->sun.softness))
                 return false;
         }
-        else if (!map_light_env_skip_unknown(in, strict)) {
+        else if (!map_light_env_skip_unknown(rc->in, rc->strict)) {
             return false;
         }
     }
-    return reader_ok(in) && reader_close(in);
+    return reader_ok(rc->in) && reader_close(rc->in);
 }
 
 static bool map_light_preset_read_shadows_ao(
@@ -562,36 +568,31 @@ static bool map_light_preset_read_grade(
 }
 
 static bool map_light_env_read_field(
-        struct reader *in, struct strbuf *scratch, struct str key,
-        bool compact_defaults, bool strict,
+        const struct map_light_read_ctx *rc, struct str key,
         struct map_light_env *env, bool *out_matched)
 {
     *out_matched = true;
     if (str_eq(key, str_lit("ambient"))) {
         struct str ak = {0};
-        while (reader_next_form(in, &ak)) {
+        while (reader_next_form(rc->in, &ak)) {
             if (str_eq(ak, str_lit("out"))) {
-                if (!map_light_preset_read_amb(
-                        in, scratch, compact_defaults, strict, &env->ambient.out))
-                    return false;
+                if (!map_light_preset_read_amb(rc, &env->ambient.out)) return false;
             }
             else if (str_eq(ak, str_lit("in"))) {
-                if (!map_light_preset_read_amb(
-                        in, scratch, compact_defaults, strict, &env->ambient.in))
-                    return false;
+                if (!map_light_preset_read_amb(rc, &env->ambient.in)) return false;
             }
-            else if (!map_light_env_skip_unknown(in, strict)) {
+            else if (!map_light_env_skip_unknown(rc->in, rc->strict)) {
                 return false;
             }
         }
-        return reader_ok(in) && reader_close(in);
+        return reader_ok(rc->in) && reader_close(rc->in);
     }
     if (str_eq(key, str_lit("sun")))
-        return map_light_preset_read_sun(in, scratch, compact_defaults, strict, env);
+        return map_light_preset_read_sun(rc, env);
     if (str_eq(key, str_lit("shadows")) || str_eq(key, str_lit("ao")))
-        return map_light_preset_read_shadows_ao(in, key, compact_defaults, strict, env);
+        return map_light_preset_read_shadows_ao(rc->in, key, rc->compact_defaults, rc->strict, env);
     if (str_eq(key, str_lit("grade")))
-        return map_light_preset_read_grade(in, strict, env);
+        return map_light_preset_read_grade(rc->in, rc->strict, env);
 
     *out_matched = false;
     return true;
@@ -608,10 +609,13 @@ bool map_light_env_read(
     out->ao.enabled = false;
 
     locus_cleanup(strbuf_free) struct strbuf scratch = {0};
+    struct map_light_read_ctx rc = {
+        .in = in, .scratch = &scratch, .compact_defaults = true, .strict = strict,
+    };
     struct str key = {0};
     while (reader_next_form(in, &key)) {
         bool matched = false;
-        if (!map_light_env_read_field(in, &scratch, key, true, strict, out, &matched))
+        if (!map_light_env_read_field(&rc, key, out, &matched))
             return false;
         if (!matched && !map_light_env_skip_unknown(in, strict))
             return false;
@@ -624,16 +628,19 @@ static bool map_light_preset_read_item(
 {
     *out = (struct map_light_preset_def) { .env = map_light_env_default() };
     locus_cleanup(strbuf_free) struct strbuf scratch = {0};
+    struct map_light_read_ctx rc = {
+        .in = in, .scratch = &scratch, .compact_defaults = false, .strict = false,
+    };
     struct str key = {0};
 
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("name"))) {
-            if (!map_preset_read_name(in, "invalid lighting preset name", &out->name))
+            if (!map_cfg_read_name(in, "invalid lighting preset name", &out->name))
                 return false;
             continue;
         }
         bool matched = false;
-        if (!map_light_env_read_field(in, &scratch, key, false, false, &out->env, &matched))
+        if (!map_light_env_read_field(&rc, key, &out->env, &matched))
             return false;
         if (!matched && (!reader_skip_rest(in) || !reader_close(in)))
             return false;
@@ -659,7 +666,7 @@ static bool map_light_preset_read_form(
 
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("default"))) {
-            if (!map_preset_read_name(
+            if (!map_cfg_read_name(
                     in, "invalid default lighting preset name", &out->default_name))
                 return false;
         }
@@ -686,9 +693,9 @@ static bool map_light_preset_read_form(
     return reader_ok(in) && reader_close(in);
 }
 
-static bool map_light_preset_cfg_load_reader(
-        struct reader *in, struct map_light_preset_cfg *out)
+static bool map_light_preset_cfg_load_reader(struct reader *in, void *ctx)
 {
+    struct map_light_preset_cfg *out = ctx;
     locus_cleanup(map_light_preset_cfg_free) struct map_light_preset_cfg parsed = {0};
     bool found = false;
     struct str form = {0};
@@ -719,78 +726,41 @@ bool map_light_preset_cfg_load_mem(
         struct map_light_preset_cfg *out, struct str name, struct str src)
 {
     assert(out);
-    if (!src.len) {
-        map_light_preset_cfg_default(out);
-        return true;
-    }
-    assert(src.str);
-
-    locus_cleanup(strbuf_free) struct strbuf name_buf = {0};
-    if (name.len) strbuf_set(&name_buf, name);
-
-    locus_cleanup(config_close) struct config cfg = {0};
-    struct reader *in = config_read_mem(
-            &cfg, name_buf.len ? strbuf_cstr(&name_buf) : "<mem>", src.str, src.len);
-    if (!in || !map_light_preset_cfg_load_reader(in, out)) {
-        map_light_preset_cfg_default(out);
-        return false;
-    }
-    return true;
+    bool empty = false;
+    bool ok = config_load_mem(name, src, map_light_preset_cfg_load_reader, out, &empty);
+    if (!ok || empty) map_light_preset_cfg_default(out);
+    return ok;
 }
 
 bool map_light_preset_cfg_load(
         struct map_light_preset_cfg *out, struct str path)
 {
     assert(out);
-    locus_cleanup(config_close) struct config cfg = {0};
-    struct reader *in = nullptr;
     bool missing = false;
-    if (config_open_file(&cfg, path, &in, &missing)) {
-        if (missing) {
-            map_light_preset_cfg_default(out);
-            return true;
-        }
-        if (map_light_preset_cfg_load_reader(in, out)) return true;
-    }
-    map_light_preset_cfg_default(out);
-    return false;
+    bool ok = config_load_file(path, map_light_preset_cfg_load_reader, out, &missing);
+    if (!ok || missing) map_light_preset_cfg_default(out);
+    return ok;
+}
+
+static bool map_light_preset_cfg_item_valid(const void *p)
+{
+    return map_light_preset_def_valid(p);
 }
 
 static bool map_light_preset_cfg_validate(const struct map_light_preset_cfg *cfg)
 {
+    static_assert(offsetof(struct map_light_preset_def, name) == 0);
     if (!cfg) return false;
-    if (cfg->user.len > map_max_user_light_presets) {
-        errf("too many user lighting presets: %zu", cfg->user.len);
-        return false;
-    }
-    if (!strbuf_empty(&cfg->default_name)) {
-        struct str def_raw = strbuf_str(&cfg->default_name);
-        if (!map_valid_name(def_raw) || !str_trim(def_raw).len) {
-            err("invalid default lighting preset name");
-            return false;
-        }
-    }
-
-    for (size_t i = 0; i < cfg->user.len; ++i) {
-        const struct map_light_preset_def *d = &cfg->user.v[i];
-        if (!map_light_preset_def_valid(d)) {
-            errf("invalid user lighting preset at index %zu", i);
-            return false;
-        }
-        struct str nm = str_trim(strbuf_str(&d->name));
-        if (map_light_preset_is_builtin_name(nm)) {
-            errf("user lighting preset '%.*s' collides with built-in",
-                    str_fmt_n(nm, 64));
-            return false;
-        }
-        for (size_t j = 0; j < i; ++j) {
-            if (str_eq_ci(nm, str_trim(strbuf_str(&cfg->user.v[j].name)))) {
-                errf("duplicate user lighting preset '%.*s'", str_fmt_n(nm, 64));
-                return false;
-            }
-        }
-    }
-    return true;
+    return map_cfg_validate_names(&(struct map_cfg_name_spec) {
+        .kind = "lighting presets",
+        .default_name = &cfg->default_name,
+        .items = cfg->user.v,
+        .count = cfg->user.len,
+        .stride = sizeof(*cfg->user.v),
+        .max_count = map_max_user_light_presets,
+        .is_builtin = map_light_preset_is_builtin_name,
+        .item = { .valid = map_light_preset_cfg_item_valid, .label = "lighting preset" },
+    });
 }
 
 static void map_light_write_color(

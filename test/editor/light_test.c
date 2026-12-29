@@ -696,9 +696,9 @@ static void t_editor_light_headless_render(void)
     require(assets_db_scan_sync(db));
     session_set_assets_db(db);
 
-    area_test_drain_tex(db, "fs:default/textures/terrain/bright_floor.png");
-    area_test_drain_tex(db, "fs:default/textures/objects/tall_pillar.png");
-    area_test_drain_tex(db, "fs:default/textures/objects/gm_note.png");
+    editor_test_drain_tex(db, "fs:default/textures/terrain/bright_floor.png");
+    editor_test_drain_tex(db, "fs:default/textures/objects/tall_pillar.png");
+    editor_test_drain_tex(db, "fs:default/textures/objects/gm_note.png");
 
     struct map *m = session_map();
     struct map_level *lvl = map_active_level(m);
@@ -1102,7 +1102,7 @@ static void light_test_async_height_tex_regression(void)
     require_not_null(db);
     require(assets_db_scan_sync(db));
     session_set_assets_db(db);
-    area_test_drain_tex(db, "fs:default/textures/terrain/bright_floor.png");
+    editor_test_drain_tex(db, "fs:default/textures/terrain/bright_floor.png");
 
     struct map *m = session_map();
     struct map_level *lvl = map_active_level(m);
@@ -1179,7 +1179,7 @@ static void light_test_async_height_tex_regression(void)
     }
 
     // Drain async texture and step frames without panning or editing -> border shadow clears!
-    area_test_drain_tex(db, "fs:default/textures/objects/thin_post.png");
+    editor_test_drain_tex(db, "fs:default/textures/objects/thin_post.png");
     engine_step();
     engine_step();
     expect_eq(glad_glGetError(), editor_gl_no_error);
@@ -1227,7 +1227,7 @@ static void t_editor_light_headless_regressions(void)
     assets_db_set_canvas_budget(db, 300U * 1024U);
     session_set_assets_db(db);
 
-    area_test_drain_tex(db, "fs:default/textures/terrain/dark_floor.png");
+    editor_test_drain_tex(db, "fs:default/textures/terrain/dark_floor.png");
 
     struct map *m = session_map();
     struct map_level *lvl = map_active_level(m);
@@ -1274,7 +1274,7 @@ static void t_editor_light_headless_regressions(void)
     engine_step();
     expect_eq(glad_glGetError(), editor_gl_no_error);
 
-    area_test_drain_tex(db, "fs:default/textures/lights/cookie_a.png");
+    editor_test_drain_tex(db, "fs:default/textures/lights/cookie_a.png");
     engine_step();
     expect_eq(glad_glGetError(), editor_gl_no_error);
     {
@@ -1285,11 +1285,11 @@ static void t_editor_light_headless_regressions(void)
 
     // 2. Evict cookie texture via 512x512 GPU LRU pressure while lighting stays enabled,
     //    then re-drain cookie and confirm no GL errors and green cookie lighting returns.
-    area_test_drain_tex(db, "fs:default/textures/objects/evict_0.png");
+    editor_test_drain_tex(db, "fs:default/textures/objects/evict_0.png");
     engine_step();
     expect_eq(glad_glGetError(), editor_gl_no_error);
 
-    area_test_drain_tex(db, "fs:default/textures/lights/cookie_a.png");
+    editor_test_drain_tex(db, "fs:default/textures/lights/cookie_a.png");
     engine_step();
     expect_eq(glad_glGetError(), editor_gl_no_error);
     {
@@ -1428,7 +1428,7 @@ static void t_editor_light_roof_zoom_invariant(void)
     require_not_null(db);
     require(assets_db_scan_sync(db));
     session_set_assets_db(db);
-    area_test_drain_tex(db, "fs:default/textures/terrain/bright_floor.png");
+    editor_test_drain_tex(db, "fs:default/textures/terrain/bright_floor.png");
 
     struct map *m = session_map();
     int32_t d_right = (m->grid.w < 64) ? (int32_t) (64 - m->grid.w) : 0;

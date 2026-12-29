@@ -304,34 +304,42 @@ static bool scan_emit_pack_entries(
     return true;
 }
 
-static void scan_record_pack(
-        struct scan_state *st, const struct scan_pack_hdr *hdr,
-        struct str disk_path, uint64_t size, int64_t mtime,
-        uint32_t root_ix, uint32_t pack_ix, uint32_t entry_start, uint32_t entry_count)
+struct scan_pack_record
 {
-    assets_scan_link_range(st->out, entry_start, entry_count);
+    const struct scan_pack_hdr *hdr;
+    struct str disk_path;
+    uint64_t size;
+    int64_t mtime;
+    uint32_t root_ix;
+    uint32_t pack_ix;
+    struct { uint32_t start, count; } entries;
+};
+
+static void scan_record_pack(struct scan_state *st, const struct scan_pack_record *rec)
+{
+    assets_scan_link_range(st->out, rec->entries.start, rec->entries.count);
     arr_push(&st->out->packs, (struct assets_pack_rec) {
-        .pack_id = assets_builder_add_str(st->out, strbuf_str(&hdr->id)),
-        .name = assets_builder_add_str(st->out, strbuf_str(&hdr->name)),
-        .author = assets_builder_add_str(st->out, strbuf_str(&hdr->author)),
-        .version = assets_builder_add_str(st->out, strbuf_str(&hdr->version)),
-        .disk_path = assets_builder_add_str(st->out, disk_path),
+        .pack_id = assets_builder_add_str(st->out, strbuf_str(&rec->hdr->id)),
+        .name = assets_builder_add_str(st->out, strbuf_str(&rec->hdr->name)),
+        .author = assets_builder_add_str(st->out, strbuf_str(&rec->hdr->author)),
+        .version = assets_builder_add_str(st->out, strbuf_str(&rec->hdr->version)),
+        .disk_path = assets_builder_add_str(st->out, rec->disk_path),
         .color = {
-            .min_redness = hdr->color.min_redness,
-            .red_tolerance = hdr->color.red_tolerance,
-            .min_saturation = hdr->color.min_saturation,
+            .min_redness = rec->hdr->color.min_redness,
+            .red_tolerance = rec->hdr->color.red_tolerance,
+            .min_saturation = rec->hdr->color.min_saturation,
         },
-        .root_ix = root_ix,
-        .entry_count = entry_count,
-        .has_color = hdr->color.enabled ? 1U : 0U,
+        .root_ix = rec->root_ix,
+        .entry_count = rec->entries.count,
+        .has_color = rec->hdr->color.enabled ? 1U : 0U,
         .is_pack_file = 1U,
     });
     arr_push(&st->out->sources, (struct assets_source_stamp) {
-        .path = assets_builder_add_str(st->out, disk_path),
-        .size = size,
-        .mtime = mtime,
-        .pack_ix = pack_ix,
-        .entries = { .start = entry_start, .count = entry_count },
+        .path = assets_builder_add_str(st->out, rec->disk_path),
+        .size = rec->size,
+        .mtime = rec->mtime,
+        .pack_ix = rec->pack_ix,
+        .entries = { .start = rec->entries.start, .count = rec->entries.count },
         .is_pack_file = 1U,
     });
     scan_add_sources_done(st->ctx, 1U);
@@ -370,9 +378,12 @@ static bool scan_process_pack(
             st, &pck, &hdr, &meta, disk_path, pack_ix, &entry_count);
     if (!ok) return false;
 
-    scan_record_pack(
-            st, &hdr, disk_path, finfo.size, finfo.mtime,
-            root_ix, pack_ix, entry_start, entry_count);
+    scan_record_pack(st, &(struct scan_pack_record) {
+        .hdr = &hdr, .disk_path = disk_path,
+        .size = finfo.size, .mtime = finfo.mtime,
+        .root_ix = root_ix, .pack_ix = pack_ix,
+        .entries = { .start = entry_start, .count = entry_count },
+    });
     return true;
 }
 
@@ -511,42 +522,52 @@ static uint32_t scan_ensure_loose_pack(
     return ix;
 }
 
+struct scan_loose_root_ctx
+{
+    uint32_t ix;
+    struct str id;
+    struct str disk_path;
+    enum asset_kind fallback_kind;
+    uint32_t *pack_ix;
+    struct strbuf *uri;
+};
+
 static bool scan_process_loose_item(
         struct scan_state *st, const struct scan_file_item *it,
-        uint32_t root_ix, struct str root_id, struct str root_disk_path,
-        enum asset_kind fallback_kind, uint32_t *pack_ix, struct strbuf *uri)
+        const struct scan_loose_root_ctx *root)
 {
     struct str rel = strbuf_str(&it->rel_path);
     bool is_dd = false;
-    enum asset_kind kind = fallback_kind;
+    enum asset_kind kind = root->fallback_kind;
     enum asset_flags flags = asset_flag_nil;
-    if (!scan_classify_loose(rel, fallback_kind, &is_dd, &kind, &flags)) {
+    if (!scan_classify_loose(rel, root->fallback_kind, &is_dd, &kind, &flags)) {
         scan_add_sources_done(st->ctx, 1U);
         return false;
     }
 
-    scan_build_uri(uri, str_lit("fs:"), root_id, rel);
-    asset_id id = assets_uri_id(strbuf_str(uri));
+    scan_build_uri(root->uri, str_lit("fs:"), root->id, rel);
+    asset_id id = assets_uri_id(strbuf_str(root->uri));
     if (hset_test(st->seen_ids, id)) {
         scan_add_sources_done(st->ctx, 1U);
         return false;
     }
     st->seen_ids = hset_put(st->seen_ids, id);
-    *pack_ix = scan_ensure_loose_pack(st, *pack_ix, root_ix, root_id, root_disk_path);
+    *root->pack_ix = scan_ensure_loose_pack(
+            st, *root->pack_ix, root->ix, root->id, root->disk_path);
 
     uint32_t w = 0, h = 0, tag_off = 0, tag_len = 0;
     scan_probe_loose_dims(st, it, &w, &h);
     if (!is_dd) scan_append_loose_tags(st->out, rel, &tag_off, &tag_len);
 
     uint32_t entry_ix = scan_emit_entry(st, (struct scan_entry_args) {
-        .id = id, .uri = strbuf_str(uri), .rel = rel,
-        .disk_path = strbuf_str(&it->path), .pack_ix = *pack_ix,
+        .id = id, .uri = strbuf_str(root->uri), .rel = rel,
+        .disk_path = strbuf_str(&it->path), .pack_ix = *root->pack_ix,
         .w = w, .h = h, .tag = { .off = tag_off, .len = tag_len },
         .kind = kind, .flags = flags,
     });
     arr_push(&st->out->sources, (struct assets_source_stamp) {
         .path = assets_builder_add_str(st->out, strbuf_str(&it->path)),
-        .size = it->size, .mtime = it->mtime, .pack_ix = *pack_ix,
+        .size = it->size, .mtime = it->mtime, .pack_ix = *root->pack_ix,
         .entries = { .start = entry_ix, .count = 1U }, .is_pack_file = 0U,
     });
     scan_add_sources_done(st->ctx, 1U);
@@ -566,14 +587,14 @@ static bool scan_process_loose_root(
     uint32_t entry_start = (uint32_t) st->out->entries.len;
     uint32_t added = 0;
     locus_cleanup(strbuf_free) struct strbuf uri = {0};
+    struct scan_loose_root_ctx root = {
+        .ix = root_ix, .id = root_id, .disk_path = root_disk_path,
+        .fallback_kind = fallback_kind, .pack_ix = &pack_ix, .uri = &uri,
+    };
 
     for (size_t i = 0; i < count; ++i) {
         if (scan_cancelled(st->ctx)) return false;
-        if (scan_process_loose_item(
-                st, &items[i], root_ix, root_id, root_disk_path,
-                fallback_kind, &pack_ix, &uri)) {
-            added++;
-        }
+        if (scan_process_loose_item(st, &items[i], &root)) added++;
     }
 
     if (pack_ix != UINT32_MAX) {
@@ -736,28 +757,34 @@ static void scan_init_ctx(struct assets_scan_ctx *ctx)
     atomic_store_explicit(&ctx->packs_error, 0U, memory_order_relaxed);
 }
 
+struct scan_roots_out
+{
+    strbuf_arr *root_paths;
+    struct strbuf *norm_prefabs;
+    scan_file_item_arr *packs;
+    scan_file_item_arr *loose;
+    scan_file_item_arr *prefabs;
+};
+
 static bool scan_collect_roots(
         const struct assets_cfg *cfg, struct str prefabs_dir,
-        struct assets_scan_ctx *ctx, strbuf_arr *root_paths,
-        struct strbuf *norm_prefabs,
-        scan_file_item_arr *packs, scan_file_item_arr *loose,
-        scan_file_item_arr *prefabs)
+        struct assets_scan_ctx *ctx, struct scan_roots_out *out)
 {
-    arr_resize(root_paths, cfg->roots.len);
+    arr_resize(out->root_paths, cfg->roots.len);
     for (size_t i = 0; i < cfg->roots.len; ++i) {
         if (scan_cancelled(ctx)) return false;
 
         const struct assets_root_cfg *r = &cfg->roots.v[i];
         if (!r->enabled) continue;
 
-        if (!assets_norm_root_path(strbuf_str(&r->path), &root_paths->v[i])) continue;
+        if (!assets_norm_root_path(strbuf_str(&r->path), &out->root_paths->v[i])) continue;
 
-        struct str rdir = strbuf_str(&root_paths->v[i]);
+        struct str rdir = strbuf_str(&out->root_paths->v[i]);
         if (!path_is_dir(rdir)) continue;
 
         struct scan_walk_ctx wc = {
             .scan_ctx = ctx, .root_ix = (uint32_t) i,
-            .packs = packs, .loose = loose,
+            .packs = out->packs, .loose = out->loose,
         };
         (void) dir_walk(
                 rdir, (struct dir_walk_opts) { .show_hidden = false },
@@ -766,12 +793,12 @@ static bool scan_collect_roots(
     }
 
     if (!str_empty(prefabs_dir)) {
-        if (assets_norm_root_path(prefabs_dir, norm_prefabs)) {
-            struct str pdir = strbuf_str(norm_prefabs);
+        if (assets_norm_root_path(prefabs_dir, out->norm_prefabs)) {
+            struct str pdir = strbuf_str(out->norm_prefabs);
             if (path_is_dir(pdir)) {
                 struct scan_walk_ctx wc = {
                     .scan_ctx = ctx, .root_ix = UINT32_MAX,
-                    .prefabs = prefabs,
+                    .prefabs = out->prefabs,
                 };
                 (void) dir_walk(
                         pdir, (struct dir_walk_opts) { .show_hidden = false, .max_depth = 1U },
@@ -781,11 +808,11 @@ static bool scan_collect_roots(
         }
     }
 
-    arr_sort(packs, scan_file_item_cmp);
-    arr_sort(loose, scan_file_item_cmp);
-    arr_sort(prefabs, scan_file_item_cmp);
+    arr_sort(out->packs, scan_file_item_cmp);
+    arr_sort(out->loose, scan_file_item_cmp);
+    arr_sort(out->prefabs, scan_file_item_cmp);
     if (ctx) {
-        uint32_t total = (uint32_t) (packs->len + loose->len + prefabs->len);
+        uint32_t total = (uint32_t) (out->packs->len + out->loose->len + out->prefabs->len);
         atomic_store_explicit(&ctx->sources.total, total, memory_order_relaxed);
     }
     return true;
@@ -808,9 +835,10 @@ bool assets_scan_build(
     locus_cleanup(strbuf_arr_free) strbuf_arr root_paths = {0};
     locus_cleanup(strbuf_free) struct strbuf norm_prefabs = {0};
 
-    bool ok = scan_collect_roots(
-            cfg, prefabs_dir, ctx, &root_paths, &norm_prefabs,
-            &packs, &loose, &prefabs);
+    bool ok = scan_collect_roots(cfg, prefabs_dir, ctx, &(struct scan_roots_out) {
+        .root_paths = &root_paths, .norm_prefabs = &norm_prefabs,
+        .packs = &packs, .loose = &loose, .prefabs = &prefabs,
+    });
     struct scan_state st = { .cfg = cfg, .prev = prev, .ctx = ctx, .out = out };
     if (ok) scan_prev_build(&st);
 

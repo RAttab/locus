@@ -180,13 +180,6 @@ static void assets_test_inject_fixture(
     if (out) *out = db;
 }
 
-static void assets_test_type_str(const char *s)
-{
-    for (const unsigned char *p = (const unsigned char *) s; *p; ++p)
-        ev_inject_text((uint32_t) *p);
-    engine_step();
-}
-
 static void assets_test_sleep_ms(unsigned ms)
 {
     sys_sleep_until(sys_now() + (uint64_t) ms * sys_msec);
@@ -320,13 +313,13 @@ static void t_assets_search_filters_and_tile_size(void)
     require_not_null(fw);
     expect(rect_eq(fw->r, chrome_elem_rect(chrome_view_assets, str_lit("assets_search"))));
 
-    assets_test_type_str("#masonry -end");
+    test_chrome_type_str("#masonry -end");
     expect_eq(grid->count, 1U);
     expect_str_eq(ui_str_str(&summary->str).str, "1 / 3 assets");
     expect(ui_tile_grid_select(grid, f.id_wall));
 
     panels_test_press_key('a', ev_mods_ctrl);
-    assets_test_type_str("@core_pack");
+    test_chrome_type_str("@core_pack");
     expect_eq(grid->count, 2U);
 
     // Clear search via the clear button and test kind buttons.
@@ -570,13 +563,13 @@ static void t_assets_context_menu_tags_and_jump(void)
 
     expect_gt(chrome_elem_rect(chrome_view_assets, str_lit("tags_modal")).w, 0);
     expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("preview_popover"))));
-    assets_test_type_str("boss_room, fortified");
+    test_chrome_type_str("boss_room, fortified");
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "tags_ok");
     expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("tags_modal"))));
 
     // Search #boss_room finds moss_wall and clears non-matching moss_floor.
     panels_test_press_key('f', ev_mods_ctrl);
-    assets_test_type_str("#boss_room");
+    test_chrome_type_str("#boss_room");
     expect_eq(grid->count, 1U);
     expect(ui_tile_grid_select(grid, moss_wall_id));
 
@@ -661,7 +654,7 @@ static void t_assets_libraries_modal(void)
     require_not_null(path_in);
     ui_input_focus(path_in);
     panels_test_press_key('a', ev_mods_ctrl);
-    assets_test_type_str(strbuf_cstr(&f.root_extra));
+    test_chrome_type_str(strbuf_cstr(&f.root_extra));
     panels_test_press_key(ev_key_return, ev_mods_nil);
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "file_dialog.ok");
     expect(rect_is_nil(chrome_elem_rect(chrome_view_assets, str_lit("file_dialog"))));
@@ -976,7 +969,7 @@ static void t_assets_tags_section_and_pack_search(void)
     expect_str_eq(strbuf_cstr(&pack_list->entries.v[2].str), "Zeta Pack");
 
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_pack_search");
-    assets_test_type_str("zeta");
+    test_chrome_type_str("zeta");
     require(expect_eq(pack_list->entries.len, 1U));
     assets_test_click_list_row(pack_list, 0);
     expect_str_eq(ui_str_str(&packs_sec->str).str, "Packs (1)");
@@ -1085,7 +1078,7 @@ static void t_assets_tags_section_and_pack_search(void)
     // 5. Search in assets_tag_search filters visible tags while preserving active filters;
     //    clearing search restores full list AND saved scroll offset.
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tag_search");
-    assets_test_type_str("mas");
+    test_chrome_type_str("mas");
     expect_eq(tag_list->entries.len, 1U);
     expect_str_eq(strbuf_cstr(&tag_list->entries.v[0].str), "masonry");
     expect_str_eq(ui_str_str(&tags_sec->str).str, "Tags (2)");
@@ -1210,7 +1203,7 @@ static void t_assets_tags_section_and_pack_search(void)
 
     // 7. Companion jump drops blocking active tag filters and updates header/icons.
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tag_search");
-    assets_test_type_str("masonry");
+    test_chrome_type_str("masonry");
     assets_test_click_list_row(tag_list, 0);
     expect_eq(grid->count, 2U);
     expect_str_eq(ui_str_str(&tags_sec->str).str, "Tags (1)");
@@ -1255,7 +1248,7 @@ static void t_assets_tags_section_and_pack_search(void)
     engine_step();
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
-    assets_test_type_str("crypt, masonry, Archway");
+    test_chrome_type_str("crypt, masonry, Archway");
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "tags_ok");
 
     require(expect_eq(tag_list->entries.len, 19U));
@@ -1398,7 +1391,7 @@ static void t_assets_many_catalog_tags_and_custom_tags(void)
     // Filter by "zzz_custom" via Tags section search + toggle + search "-floor".
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_sec");
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tag_search");
-    assets_test_type_str("zzz_custom");
+    test_chrome_type_str("zzz_custom");
     struct ui_list *tag_list = (struct ui_list *)
         ui_layout_find_id(&ap->layout, str_lit("assets_tags_list"));
     require_not_null(tag_list);
@@ -1407,7 +1400,7 @@ static void t_assets_many_catalog_tags_and_custom_tags(void)
     expect_str_eq(ui_str_str(&tags_sec->str).str, "Tags (1)");
 
     panels_test_press_key('f', ev_mods_ctrl);
-    assets_test_type_str("-floor");
+    test_chrome_type_str("-floor");
     require(expect_eq(grid->count, 1U));
 
     // Jump to stone_floor: chrome_assets_has_tag must find "zzz_custom" at index 40 and keep filter.
@@ -1872,12 +1865,12 @@ static void t_assets_libs_table_sorting(void)
 
     // 3. Pack filter input filters by name and author live, and clearing restores all 4 rows.
     ui_input_focus(pack_filter);
-    assets_test_type_str("amy");
+    test_chrome_type_str("amy");
     expect_eq(packs->rows.len, 1U);
     expect_str_eq(strbuf_cstr(&packs->rows.v[0].cells[1]), "Omega Pack");
 
     panels_test_press_key('a', ev_mods_ctrl);
-    assets_test_type_str("beta");
+    test_chrome_type_str("beta");
     expect_eq(packs->rows.len, 1U);
     expect_str_eq(strbuf_cstr(&packs->rows.v[0].cells[1]), "Beta Pack");
 
@@ -1918,7 +1911,7 @@ static void t_assets_ui_state_persistence(void)
 
     // 1. Type main search, toggle kind, fav_only, color_only, and change fuzzy slider to 90%.
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_search");
-    assets_test_type_str("oak");
+    test_chrome_type_str("oak");
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_kind_obj");
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_fav");
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_color");
@@ -1928,7 +1921,7 @@ static void t_assets_ui_state_persistence(void)
     require_not_null(fuzzy_sl);
     expect_eq(ui_slider_i32(fuzzy_sl), 75);
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_fuzzy");
-    assets_test_type_str("90");
+    test_chrome_type_str("90");
     panels_test_press_key(ev_key_return, ev_mods_nil);
     expect_eq(ui_slider_i32(fuzzy_sl), 90);
 
@@ -1959,7 +1952,7 @@ static void t_assets_ui_state_persistence(void)
     assets_test_click_list_row(tag_list, 0); // ambient
     assets_test_click_list_row(tag_list, 1); // masonry
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tag_search");
-    assets_test_type_str("mas");
+    test_chrome_type_str("mas");
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_relevant");
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_tags_fav");
 
@@ -1986,7 +1979,7 @@ static void t_assets_ui_state_persistence(void)
 
     assets_test_click_list_row(pack_list, 0); // Core Pack
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_pack_search");
-    assets_test_type_str("core");
+    test_chrome_type_str("core");
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_packs_selected");
     engine_step();
 
@@ -2226,7 +2219,7 @@ static void t_assets_libs_cache_section(void)
 
     // Filter out all grid tiles so background tile decoding doesn't race deterministic disk checks.
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_search");
-    assets_test_type_str("no_such_asset_xyz");
+    test_chrome_type_str("no_such_asset_xyz");
     require(assets_db_thumb_cache_clear(db));
 
     // Open Libraries modal before any thumbnails exist on disk -> 0 B · 0 files & button disabled.
@@ -2369,7 +2362,7 @@ static void t_assets_layout_rebalance_and_readd(void)
     require_not_null(path_in);
     ui_input_focus(path_in);
     panels_test_press_key('a', ev_mods_ctrl);
-    assets_test_type_str(strbuf_cstr(&f.root_extra));
+    test_chrome_type_str(strbuf_cstr(&f.root_extra));
     panels_test_press_key(ev_key_return, ev_mods_nil);
     panels_test_click_elem(test_loc_here(), chrome_view_assets, "file_dialog.ok");
     expect(assets_test_wait_scan_idle(db));
@@ -2450,7 +2443,7 @@ static void t_assets_round5_regressions(void)
 
         // Filter grid to 0 tiles and clear disk cache before opening libs_modal.
         panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_search");
-        assets_test_type_str("no_such_asset_xyz");
+        test_chrome_type_str("no_such_asset_xyz");
         require(assets_db_thumb_cache_clear(db));
 
         panels_test_click_elem(test_loc_here(), chrome_view_assets, "assets_libs");

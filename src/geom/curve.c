@@ -241,24 +241,31 @@ void curve_cubic_to(
 // Centripetal Catmull-Rom (alpha = 0.5) knot intervals d_i = ||P_i - P_{i-1}||^0.5
 // prevent cusps and self-intersecting loops on uneven point spacing.
 // See algos/curves.html (3. Centripetal Catmull-Rom Spline (α = 0.5)).
-static struct pt curve_catmull_handle(
+struct pt curve_catmull_handle(
         struct pt prev, struct pt curr, struct pt next,
         double d_prev, double d_next)
 {
-    if (d_prev <= curve_knot_eps || !isfinite(d_prev))
-        return pt_lerp(curr, next, 1.0 / 3.0);
+    constexpr double t = 1.0 / 3.0;
+    struct pt fb = pt_lerp(curr, next, t);
+    if (!pt_finite(fb)) {
+        constexpr double u = 1.0 - t;
+        fb = make_pt(u * curr.x + t * next.x, u * curr.y + t * next.y);
+    }
+
+    if (d_prev <= curve_knot_eps || !isfinite(d_prev) || !isfinite(d_next))
+        return fb;
 
     // Analytical cubic Bézier handle matching C^1 centripetal tangent at curr:
     //   H = curr + (d_prev^2*(next - curr) + d_next^2*(curr - prev)) / (3*d_prev*(d_prev + d_next))
     double denom = 3.0 * d_prev * (d_prev + d_next);
-    if (!f64_is_pos(denom)) return pt_lerp(curr, next, 1.0 / 3.0);
+    if (!f64_is_pos(denom)) return fb;
     double w_next = (d_prev * d_prev) / denom;
     double w_prev = (d_next * d_next) / denom;
 
     struct pt h = make_pt(
             curr.x + w_next * (next.x - curr.x) + w_prev * (curr.x - prev.x),
             curr.y + w_next * (next.y - curr.y) + w_prev * (curr.y - prev.y));
-    return pt_finite(h) ? h : pt_lerp(curr, next, 1.0 / 3.0);
+    return pt_finite(h) ? h : fb;
 }
 
 static inline struct pt curve_catmull_ghost(struct pt a, struct pt b)

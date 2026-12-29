@@ -156,7 +156,7 @@ struct bbox map_group_bounds(const struct map *m, map_id group_id)
 // group CRUD (add, restore, ungroup)
 // -----------------------------------------------------------------------------
 
-static uint32_t map_group_ancestor_depth(const struct map *m, map_id group_id)
+uint32_t map_group_ancestor_depth(const struct map *m, map_id group_id)
 {
     uint32_t d = 0;
     map_id cur = group_id;
@@ -370,17 +370,7 @@ bool map_ungroup(struct map *m, map_id group_id)
         if (parent) map_group_members_push_unique(parent, mid);
     }
 
-    if (bvh_valid(&lvl->spatial, g->spatial_node))
-        bvh_remove(&lvl->spatial, g->spatial_node);
-    (void) htable_del(&m->id_index, group_id);
-
-    map_group_free(g);
-    size_t last = lvl->groups.len - 1;
-    if (grp_ix != last) {
-        lvl->groups.v[grp_ix] = lvl->groups.v[last];
-        map_index_put(m, lvl->groups.v[grp_ix].id, map_pack_entity_ix(lvl_ix, grp_ix));
-    }
-    lvl->groups.len--;
+    map_remove_group_slot(m, lvl_ix, grp_ix);
     map_sync_group_chain_spatial(m, parent_id);
     return true;
 }
@@ -390,9 +380,72 @@ bool map_ungroup(struct map *m, map_id group_id)
 // entity transform
 // -----------------------------------------------------------------------------
 
+struct map_leaf_xform
+{
+    map_id group_id;
+    struct pt pivot;
+    double d_angle;
+    double scale_factor;
+};
+
+static bool map_portal_transform_leaf_ok(
+        const struct map *m, map_id id, const struct map_leaf_xform *xf)
+{
+    const struct map_portal *ptl = map_portal_get_c(m, id);
+    if (!ptl) return false;
+    locus_cleanup(map_portal_free) struct map_portal tmp = map_portal_clone(ptl);
+
+    if (ptl->host.id != map_id_nil) {
+        if (xf->group_id == map_id_nil) return false;
+        tmp.scale *= xf->scale_factor;
+        tmp.host.offset *= xf->scale_factor;
+        if (!map_portal_valid(&tmp)) return false;
+        if (map_entity_in_group(m, ptl->host.id, xf->group_id)) return true;
+
+        struct map_wall host_tmp = {0};
+        const struct map_wall *host = nullptr;
+        return map_resolve_portal_host(m, &tmp, &host_tmp, &host) &&
+               bbox_valid(map_portal_bounds(&tmp, host));
+    }
+
+    if (!map_transform_pose(&tmp.pos, &tmp.angle, xf->pivot, xf->d_angle, xf->scale_factor))
+        return false;
+    tmp.scale *= xf->scale_factor;
+    return map_portal_valid(&tmp) && bbox_valid(map_portal_bounds(&tmp, nullptr));
+}
+
+static bool map_wall_transform_leaf_ok(
+        const struct map *m, map_id id, const struct map_leaf_xform *xf)
+{
+    const struct map_wall *w = map_wall_get_c(m, id);
+    if (!w) return false;
+    locus_cleanup(map_wall_free) struct map_wall tmp = map_wall_clone(w);
+    if (!map_curve_transform(&tmp.curve, xf->pivot, xf->d_angle, xf->scale_factor) ||
+        !bbox_valid(map_wall_bounds(&tmp)))
+        return false;
+
+    locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
+    map_wall_portals_collect(m, id, &anchored);
+    for (size_t i = 0; i < anchored.len; ++i) {
+        const struct map_portal *ptl = anchored.v[i];
+        if (xf->group_id != map_id_nil && xf->scale_factor != 1.0 &&
+            map_entity_in_group(m, ptl->id, xf->group_id))
+        {
+            locus_cleanup(map_portal_free) struct map_portal p_tmp = map_portal_clone(ptl);
+            p_tmp.scale *= xf->scale_factor;
+            p_tmp.host.offset *= xf->scale_factor;
+            if (!map_portal_valid(&p_tmp) || !bbox_valid(map_portal_bounds(&p_tmp, &tmp)))
+                return false;
+        }
+        else if (!bbox_valid(map_portal_bounds(ptl, &tmp))) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool map_entity_transform_leaf_ok(
-        const struct map *m, map_id id, map_id group_id, struct pt pivot,
-        double d_angle, double scale_factor)
+        const struct map *m, map_id id, const struct map_leaf_xform *xf)
 {
     switch (map_id_kind(id))
     {
@@ -400,110 +453,68 @@ static bool map_entity_transform_leaf_ok(
         const struct map_object *o = map_object_get_c(m, id);
         if (!o) return false;
         locus_cleanup(map_object_free) struct map_object tmp = map_object_clone(o);
-        return map_object_transform(&tmp, pivot, d_angle, scale_factor);
+        return map_object_transform(&tmp, xf->pivot, xf->d_angle, xf->scale_factor);
     }
     case map_kind_text: {
         const struct map_text *t = map_text_get_c(m, id);
         if (!t) return false;
         locus_cleanup(map_text_free) struct map_text tmp = map_text_clone(t);
-        return map_text_transform(&tmp, pivot, d_angle, scale_factor);
+        return map_text_transform(&tmp, xf->pivot, xf->d_angle, xf->scale_factor);
     }
     case map_kind_light: {
         const struct map_light *l = map_light_get_c(m, id);
         if (!l) return false;
         locus_cleanup(map_light_free) struct map_light tmp = map_light_clone(l);
-        return map_light_transform(&tmp, pivot, d_angle, scale_factor);
+        return map_light_transform(&tmp, xf->pivot, xf->d_angle, xf->scale_factor);
     }
     case map_kind_portal: {
-        const struct map_portal *ptl = map_portal_get_c(m, id);
-        if (!ptl) return false;
-        if (ptl->host.id != map_id_nil) {
-            if (group_id == map_id_nil) return false;
-            locus_cleanup(map_portal_free) struct map_portal tmp = map_portal_clone(ptl);
-            tmp.scale *= scale_factor;
-            tmp.host.offset *= scale_factor;
-            if (!map_portal_valid(&tmp)) return false;
-            if (!map_entity_in_group(m, ptl->host.id, group_id)) {
-                struct map_wall host_tmp = {0};
-                const struct map_wall *host = nullptr;
-                if (!map_resolve_portal_host(m, &tmp, &host_tmp, &host) ||
-                    !bbox_valid(map_portal_bounds(&tmp, host)))
-                    return false;
-            }
-            return true;
-        }
-        locus_cleanup(map_portal_free) struct map_portal tmp = map_portal_clone(ptl);
-        if (!map_transform_pose(&tmp.pos, &tmp.angle, pivot, d_angle, scale_factor))
-            return false;
-        tmp.scale *= scale_factor;
-        return map_portal_valid(&tmp) && bbox_valid(map_portal_bounds(&tmp, nullptr));
+        return map_portal_transform_leaf_ok(m, id, xf);
     }
     case map_kind_path: {
         const struct map_path *p = map_path_get_c(m, id);
         if (!p) return false;
         locus_cleanup(map_path_free) struct map_path tmp = map_path_clone(p);
-        return map_curve_transform(&tmp.curve, pivot, d_angle, scale_factor)
+        return map_curve_transform(&tmp.curve, xf->pivot, xf->d_angle, xf->scale_factor)
             && bbox_valid(map_path_bounds(&tmp));
     }
     case map_kind_wall: {
-        const struct map_wall *w = map_wall_get_c(m, id);
-        if (!w) return false;
-        locus_cleanup(map_wall_free) struct map_wall tmp = map_wall_clone(w);
-        if (!map_curve_transform(&tmp.curve, pivot, d_angle, scale_factor) ||
-            !bbox_valid(map_wall_bounds(&tmp)))
-            return false;
-        locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
-        map_wall_portals_collect(m, id, &anchored);
-        for (size_t i = 0; i < anchored.len; ++i) {
-            const struct map_portal *ptl = anchored.v[i];
-            if (group_id != map_id_nil && scale_factor != 1.0 &&
-                map_entity_in_group(m, ptl->id, group_id))
-            {
-                locus_cleanup(map_portal_free) struct map_portal p_tmp = map_portal_clone(ptl);
-                p_tmp.scale *= scale_factor;
-                p_tmp.host.offset *= scale_factor;
-                if (!map_portal_valid(&p_tmp) || !bbox_valid(map_portal_bounds(&p_tmp, &tmp)))
-                    return false;
-            }
-            else if (!bbox_valid(map_portal_bounds(ptl, &tmp))) {
-                return false;
-            }
-        }
-        return true;
+        return map_wall_transform_leaf_ok(m, id, xf);
     }
     default: { return false; }
     }
 }
 
 static bool map_entity_transform_leaf_apply(
-        struct map *m, map_id id, map_id group_id, struct pt pivot,
-        double d_angle, double scale_factor)
+        struct map *m, map_id id, const struct map_leaf_xform *xf)
 {
     switch (map_id_kind(id))
     {
     case map_kind_object: {
         struct map_object *o = map_object_get(m, id);
-        if (!o || !map_object_transform(o, pivot, d_angle, scale_factor)) return false;
+        if (!o || !map_object_transform(o, xf->pivot, xf->d_angle, xf->scale_factor))
+            return false;
         return map_entity_sync_spatial(m, id);
     }
     case map_kind_text: {
         struct map_text *t = map_text_get(m, id);
-        if (!t || !map_text_transform(t, pivot, d_angle, scale_factor)) return false;
+        if (!t || !map_text_transform(t, xf->pivot, xf->d_angle, xf->scale_factor))
+            return false;
         return map_entity_sync_spatial(m, id);
     }
     case map_kind_light: {
         struct map_light *l = map_light_get(m, id);
-        if (!l || !map_light_transform(l, pivot, d_angle, scale_factor)) return false;
+        if (!l || !map_light_transform(l, xf->pivot, xf->d_angle, xf->scale_factor))
+            return false;
         return map_entity_sync_spatial(m, id);
     }
     case map_kind_portal: {
         struct map_portal *ptl = map_portal_get(m, id);
         if (!ptl) return false;
         if (ptl->host.id != map_id_nil) {
-            if (group_id == map_id_nil) return false;
-            if (scale_factor == 1.0) return true;
-            double ns = ptl->scale * scale_factor;
-            double noff = ptl->host.offset * scale_factor;
+            if (xf->group_id == map_id_nil) return false;
+            if (xf->scale_factor == 1.0) return true;
+            double ns = ptl->scale * xf->scale_factor;
+            double noff = ptl->host.offset * xf->scale_factor;
             if (!f64_is_pos(ns) || !isfinite(noff)) return false;
             ptl->scale = ns;
             ptl->host.offset = noff;
@@ -511,8 +522,9 @@ static bool map_entity_transform_leaf_apply(
         }
         struct pt pos = ptl->pos;
         double angle = ptl->angle;
-        if (!map_transform_pose(&pos, &angle, pivot, d_angle, scale_factor)) return false;
-        double scale = ptl->scale * scale_factor;
+        if (!map_transform_pose(&pos, &angle, xf->pivot, xf->d_angle, xf->scale_factor))
+            return false;
+        double scale = ptl->scale * xf->scale_factor;
         if (!f64_is_pos(scale)) return false;
         ptl->pos = pos;
         ptl->angle = angle;
@@ -521,13 +533,13 @@ static bool map_entity_transform_leaf_apply(
     }
     case map_kind_path: {
         struct map_path *p = map_path_get(m, id);
-        if (!p || !map_curve_transform(&p->curve, pivot, d_angle, scale_factor))
+        if (!p || !map_curve_transform(&p->curve, xf->pivot, xf->d_angle, xf->scale_factor))
             return false;
         return map_entity_sync_spatial(m, id);
     }
     case map_kind_wall: {
         struct map_wall *w = map_wall_get(m, id);
-        if (!w || !map_curve_transform(&w->curve, pivot, d_angle, scale_factor))
+        if (!w || !map_curve_transform(&w->curve, xf->pivot, xf->d_angle, xf->scale_factor))
             return false;
         return map_entity_sync_spatial(m, id);
     }
@@ -545,9 +557,14 @@ bool map_entity_transform(
 
     enum map_kind kind = map_id_kind(id);
     if (kind != map_kind_group) {
-        if (!map_entity_transform_leaf_ok(m, id, map_id_nil, pivot, d_angle, scale_factor))
-            return false;
-        return map_entity_transform_leaf_apply(m, id, map_id_nil, pivot, d_angle, scale_factor);
+        struct map_leaf_xform xf = {
+            .group_id = map_id_nil,
+            .pivot = pivot,
+            .d_angle = d_angle,
+            .scale_factor = scale_factor,
+        };
+        if (!map_entity_transform_leaf_ok(m, id, &xf)) return false;
+        return map_entity_transform_leaf_apply(m, id, &xf);
     }
 
     if (!map_group_get_c(m, id)) return false;
@@ -555,23 +572,26 @@ bool map_entity_transform(
     map_group_collect_leaves(m, id, &leaves);
     if (!leaves.len) return true;
 
+    struct map_leaf_xform xf = {
+        .group_id = id,
+        .pivot = pivot,
+        .d_angle = d_angle,
+        .scale_factor = scale_factor,
+    };
     for (size_t i = 0; i < leaves.len; ++i) {
-        if (!map_entity_transform_leaf_ok(m, leaves.v[i], id, pivot, d_angle, scale_factor))
-            return false;
+        if (!map_entity_transform_leaf_ok(m, leaves.v[i], &xf)) return false;
     }
 
     // Apply non-portals (including walls) first, then portals so hosted portal
     // BVH sync sees both the transformed wall curve and scaled portal size.
     for (size_t i = 0; i < leaves.len; ++i) {
         if (map_id_kind(leaves.v[i]) == map_kind_portal) continue;
-        bool ok = map_entity_transform_leaf_apply(
-                m, leaves.v[i], id, pivot, d_angle, scale_factor);
+        bool ok = map_entity_transform_leaf_apply(m, leaves.v[i], &xf);
         assert(ok);
     }
     for (size_t i = 0; i < leaves.len; ++i) {
         if (map_id_kind(leaves.v[i]) != map_kind_portal) continue;
-        bool ok = map_entity_transform_leaf_apply(
-                m, leaves.v[i], id, pivot, d_angle, scale_factor);
+        bool ok = map_entity_transform_leaf_apply(m, leaves.v[i], &xf);
         assert(ok);
     }
     return true;

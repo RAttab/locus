@@ -53,14 +53,21 @@ static inline bool render_radii_equal(double a, double b)
     return fabs(a - b) <= 1e-6 * fmax(a, b);
 }
 
-// Projects an axis-aligned or rotated rectangle (optional rounded corners and
-// inset border) into pass-relative physical pixels and packs a single SDF quad.
-void render_rect(render_layer layer, struct rect dst, struct render_rect_opts opts)
+struct render_rect_box
 {
-    if (dst.w <= 0 || dst.h <= 0) return;
+    bool ok;
+    float cx, cy, hw, hh, r, stroke_px;
+    double scale;
+};
+
+static struct render_rect_box render_rect_box_init(
+        struct rect dst, struct render_proj area, float radius,
+        struct rgba stroke, float stroke_width)
+{
+    if (dst.w <= 0 || dst.h <= 0) return (struct render_rect_box) {0};
 
     struct render_xform xf = {0};
-    if (!render_xform_init(opts.area, &xf)) return;
+    if (!render_xform_init(area, &xf)) return (struct render_rect_box) {0};
 
     // Subtract projection origin in double to preserve precision at large world
     // coordinates, then convert to center + half-extents in physical pixels.
@@ -69,18 +76,32 @@ void render_rect(render_layer layer, struct rect dst, struct render_rect_opts op
     struct pt half = bbox_half(box);
     float cx = (float) center.x, cy = (float) center.y;
     float hw = (float) half.x, hh = (float) half.y;
-    if (!f64_all_finite(cx, cy) || !f32_is_pos(hw) || !f32_is_pos(hh)) return;
+    if (!f64_all_finite(cx, cy) || !f32_is_pos(hw) || !f32_is_pos(hh))
+        return (struct render_rect_box) {0};
 
     // Clamp corner radius to half the shortest side so sd_round_box never inverts.
-    float r = f32_pos_or(opts.radius * (float) xf.s, 0.0f);
-    r = locus_min(r, locus_min(hw, hh));
+    float r = f32_pos_or(radius * (float) xf.s, 0.0f);
+    return (struct render_rect_box) {
+        .ok = true,
+        .cx = cx, .cy = cy, .hw = hw, .hh = hh,
+        .r = locus_min(r, locus_min(hw, hh)),
+        .stroke_px = render_stroke_px(stroke, stroke_width, xf.s),
+        .scale = xf.s,
+    };
+}
 
-    float stroke_px = render_stroke_px(opts.stroke, opts.stroke_width, xf.s);
+// Projects an axis-aligned or rotated rectangle (optional rounded corners and
+// inset border) into pass-relative physical pixels and packs a single SDF quad.
+void render_rect(render_layer layer, struct rect dst, struct render_rect_opts opts)
+{
+    struct render_rect_box b = render_rect_box_init(
+            dst, opts.area, opts.radius, opts.stroke, opts.stroke_width);
+    if (!b.ok) return;
 
     float cos_a = 1.0f, sin_a = 0.0f;
     render_angle(opts.angle, &cos_a, &sin_a);
     float dash[3] = {0};
-    render_dash_px(opts.dash, xf.s, dash);
+    render_dash_px(opts.dash, b.scale, dash);
 
     // Packing for quad_prim.frag (quad_kind_rect):
     //   rect = (cx, cy, half_w, half_h)
@@ -88,8 +109,8 @@ void render_rect(render_layer layer, struct rect dst, struct render_rect_opts op
     //   aux1 = (cos_a, sin_a, dash_phase, 0)
     //   meta = (fill_rgba, stroke_rgba, render_quad_rect, 0)
     struct gpu_quad q = {
-        .rect = { cx, cy, hw, hh },
-        .aux0 = { r, stroke_px, dash[0], dash[1] },
+        .rect = { b.cx, b.cy, b.hw, b.hh },
+        .aux0 = { b.r, b.stroke_px, dash[0], dash[1] },
         .aux1 = { cos_a, sin_a, dash[2], 0.0f },
         .meta = { rgba_pack(opts.fill), rgba_pack(opts.stroke), render_quad_rect, 0u },
     };
@@ -100,22 +121,11 @@ void render_rect(render_layer layer, struct rect dst, struct render_rect_opts op
 // corners and inset border (zero scissor batch breaks).
 void render_checker(render_layer layer, struct rect dst, struct render_checker_opts opts)
 {
-    if (dst.w <= 0 || dst.h <= 0) return;
+    struct render_rect_box b = render_rect_box_init(
+            dst, opts.area, opts.radius, opts.stroke, opts.stroke_width);
+    if (!b.ok) return;
 
-    struct render_xform xf = {0};
-    if (!render_xform_init(opts.area, &xf)) return;
-
-    struct bbox box = render_xform_rect(&xf, dst);
-    struct pt center = bbox_center(box);
-    struct pt half = bbox_half(box);
-    float cx = (float) center.x, cy = (float) center.y;
-    float hw = (float) half.x, hh = (float) half.y;
-    if (!f64_all_finite(cx, cy) || !f32_is_pos(hw) || !f32_is_pos(hh)) return;
-
-    float r = f32_pos_or(opts.radius * (float) xf.s, 0.0f);
-    r = locus_min(r, locus_min(hw, hh));
-    float stroke_px = render_stroke_px(opts.stroke, opts.stroke_width, xf.s);
-    float cell_px = f32_pos_or((float) ((double) f32_pos_or(opts.cell, 8.0f) * xf.s), 1.0f);
+    float cell_px = f32_pos_or((float) ((double) f32_pos_or(opts.cell, 8.0f) * b.scale), 1.0f);
 
     // Packing for quad_prim.frag (quad_kind_checker):
     //   rect = (cx, cy, half_w, half_h)
@@ -123,12 +133,12 @@ void render_checker(render_layer layer, struct rect dst, struct render_checker_o
     //   aux1 = (1, 0, 0, 0)
     //   meta = (a_rgba, b_rgba, render_quad_checker, stroke_rgba)
     struct gpu_quad q = {
-        .rect = { cx, cy, hw, hh },
-        .aux0 = { r, stroke_px, cell_px, 0.0f },
+        .rect = { b.cx, b.cy, b.hw, b.hh },
+        .aux0 = { b.r, b.stroke_px, cell_px, 0.0f },
         .aux1 = { 1.0f, 0.0f, 0.0f, 0.0f },
         .meta = {
             rgba_pack(opts.a), rgba_pack(opts.b),
-            render_quad_checker, stroke_px > 0.0f ? rgba_pack(opts.stroke) : 0u,
+            render_quad_checker, b.stroke_px > 0.0f ? rgba_pack(opts.stroke) : 0u,
         },
     };
     render_push_quad(layer, render_cmd_quad_prim, opts.blend, 0, &q);

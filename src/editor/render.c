@@ -834,6 +834,52 @@ static bool editor_export_blur_below(
     return true;
 }
 
+static void editor_local_ed_free(struct editor *ed)
+{
+    if (!ed) return;
+    editor_brush_gpu_free(ed);
+    editor_mesh_cache_free(ed);
+    mem_free(ed);
+}
+
+static bool editor_render_level_tile(
+        const struct editor_render_ctx *rctx, struct render_target *tile_rt,
+        bool show_lighting, struct editor_level_render_opts ropts)
+{
+    if (!show_lighting) {
+        render_target_begin(tile_rt, editor_st.canvas.bg);
+        {
+            render_layer l = render_layer_push(editor_level_layers);
+            editor_render_level_unlit(rctx, l, ropts);
+            render_layer_pop();
+        }
+        render_target_end();
+        return true;
+    }
+
+    struct editor_light_rt light_rt = {0};
+    bool ok = editor_light_sync_rt(rctx, &light_rt, (struct editor_light_sync_opts) {
+        .eng_scale = { 1.0f, 1.0f },
+        .vp_scale = 1.0,
+        .wall_ppc = rctx->ppc,
+        .light_scale = 1.0f,
+        .allow_pick = false,
+        .track_async = false,
+    });
+    if (ok) {
+        editor_render_level_albedo(rctx, light_rt.albedo, nullptr, !ropts.blur_dst);
+        render_target_begin(tile_rt, editor_st.canvas.bg);
+        {
+            render_layer l = render_layer_push(editor_level_layers);
+            editor_render_level_lit_composite(rctx, &light_rt, l, ropts);
+            render_layer_pop();
+        }
+        render_target_end();
+    }
+    editor_light_rt_free(&light_rt);
+    return ok;
+}
+
 bool editor_render_level_image(
         void *ctx, const struct map *m, map_id level_id,
         struct bbox world_rect, struct dim px,
@@ -899,11 +945,7 @@ bool editor_render_level_image(
         .fmt = render_target_fmt_srgb8,
     });
     if (!tile_rt) {
-        if (local_ed) {
-            editor_brush_gpu_free(local_ed);
-            editor_mesh_cache_free(local_ed);
-            mem_free(local_ed);
-        }
+        editor_local_ed_free(local_ed);
         return false;
     }
 
@@ -928,39 +970,7 @@ bool editor_render_level_image(
         .draw_overlays = false,
     };
 
-    bool ok = true;
-    if (show_lighting) {
-        struct editor_light_rt light_rt = {0};
-        ok = editor_light_sync_rt(&rctx, &light_rt, (struct editor_light_sync_opts) {
-            .eng_scale = { 1.0f, 1.0f },
-            .vp_scale = 1.0,
-            .wall_ppc = rctx.ppc,
-            .light_scale = 1.0f,
-            .allow_pick = false,
-            .track_async = false,
-        });
-        if (ok) {
-            editor_render_level_albedo(&rctx, light_rt.albedo, nullptr, !blur_dst);
-            render_target_begin(tile_rt, editor_st.canvas.bg);
-            {
-                render_layer l = render_layer_push(editor_level_layers);
-                editor_render_level_lit_composite(&rctx, &light_rt, l, ropts);
-                render_layer_pop();
-            }
-            render_target_end();
-        }
-        editor_light_rt_free(&light_rt);
-    }
-    else {
-        render_target_begin(tile_rt, editor_st.canvas.bg);
-        {
-            render_layer l = render_layer_push(editor_level_layers);
-            editor_render_level_unlit(&rctx, l, ropts);
-            render_layer_pop();
-        }
-        render_target_end();
-    }
-
+    bool ok = editor_render_level_tile(&rctx, tile_rt, show_lighting, ropts);
     if (ok) *out = render_target_read(tile_rt);
 
     render_target_free(blur_dst);
@@ -969,13 +979,7 @@ bool editor_render_level_image(
         editor_mesh_cache_free(ed);
         ed->cache = saved_cache;
     }
-    if (local_ed) {
-        editor_brush_gpu_free(local_ed);
-        editor_mesh_cache_free(local_ed);
-        mem_free(local_ed);
-    }
-    else if (!was_tracked) {
-        editor_brush_gpu_drop_map(ed, m);
-    }
+    if (local_ed) editor_local_ed_free(local_ed);
+    else if (!was_tracked) editor_brush_gpu_drop_map(ed, m);
     return ok && !image_is_nil(*out);
 }

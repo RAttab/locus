@@ -273,30 +273,42 @@ static void path_emit_tri_oriented(
     else path_emit_tri(ctx, a, c, b);
 }
 
-// Emits a circular arc fan around center, interpolating u linearly from u_start
-// to u_end across the sweep, optionally connecting pre-emitted start_idx /
-// end_idx vertices (pass UINT32_MAX to emit endpoint rim verts).
-static void path_emit_arc_fan(
-        struct path_extrude_ctx *ctx, struct pt center, double r,
-        double a0, double delta, size_t steps, bool forward,
-        float u_start, float u_end, float v, float edge, struct rgba col,
-        uint32_t center_idx, uint32_t start_idx, uint32_t end_idx)
+struct path_arc_fan
 {
-    uint32_t prev_rim = start_idx;
-    size_t s_begin = (start_idx == UINT32_MAX) ? 0 : 1;
-    size_t s_limit = (end_idx == UINT32_MAX) ? (steps + 1) : steps;
+    struct pt center;
+    double r;
+    double a0;
+    double delta;
+    size_t steps;
+    bool forward;
+    struct { float start, end; } u;
+    float v;
+    float edge;
+    struct rgba col;
+    struct { uint32_t center, start, end; } idx;
+};
+
+// Emits a circular arc fan around center, interpolating u linearly from u.start
+// to u.end across the sweep, optionally connecting pre-emitted idx.start /
+// idx.end vertices (pass UINT32_MAX to emit endpoint rim verts).
+static void path_emit_arc_fan(
+        struct path_extrude_ctx *ctx, const struct path_arc_fan *fan)
+{
+    uint32_t prev_rim = fan->idx.start;
+    size_t s_begin = (fan->idx.start == UINT32_MAX) ? 0 : 1;
+    size_t s_limit = (fan->idx.end == UINT32_MAX) ? (fan->steps + 1) : fan->steps;
     for (size_t s = s_begin; s < s_limit; ++s) {
-        double t = (double) s / (double) steps;
-        double a = a0 + delta * t;
-        float u = u_start + (u_end - u_start) * (float) t;
+        double t = (double) s / (double) fan->steps;
+        double a = fan->a0 + fan->delta * t;
+        float u = fan->u.start + (fan->u.end - fan->u.start) * (float) t;
         uint32_t r_idx = path_emit_vert_col(
-                ctx, pt_polar(center, r, a), u, v, edge, col);
+                ctx, pt_polar(fan->center, fan->r, a), u, fan->v, fan->edge, fan->col);
         if (prev_rim != UINT32_MAX)
-            path_emit_tri_oriented(ctx, forward, center_idx, prev_rim, r_idx);
+            path_emit_tri_oriented(ctx, fan->forward, fan->idx.center, prev_rim, r_idx);
         prev_rim = r_idx;
     }
-    if (end_idx != UINT32_MAX && prev_rim != UINT32_MAX)
-        path_emit_tri_oriented(ctx, forward, center_idx, prev_rim, end_idx);
+    if (fan->idx.end != UINT32_MAX && prev_rim != UINT32_MAX)
+        path_emit_tri_oriented(ctx, fan->forward, fan->idx.center, prev_rim, fan->idx.end);
 }
 
 // Projects vertex u along seg->dir at sharp corners so tiled textures keep
@@ -390,26 +402,28 @@ static void path_init_ctx(
 // segment quad & taper-triangle emission
 // -----------------------------------------------------------------------------
 
-static void path_extrude_emit_quad_tris(
-        struct path_extrude_ctx *ctx,
-        uint32_t v0, struct pt p0,
-        uint32_t v1, struct pt p1,
-        uint32_t v2, struct pt p2,
-        uint32_t v3, struct pt p3)
+struct path_quad_vert
 {
-    double a0 = pt_orient(p0, p1, p2);
-    double a1 = pt_orient(p0, p2, p3);
+    uint32_t idx;
+    struct pt p;
+};
+
+static void path_extrude_emit_quad_tris(
+        struct path_extrude_ctx *ctx, const struct path_quad_vert q[4])
+{
+    double a0 = pt_orient(q[0].p, q[1].p, q[2].p);
+    double a1 = pt_orient(q[0].p, q[2].p, q[3].p);
     if (a0 < 0.0 || a1 < 0.0) {
-        double b0 = pt_orient(p0, p1, p3);
-        double b1 = pt_orient(p1, p2, p3);
+        double b0 = pt_orient(q[0].p, q[1].p, q[3].p);
+        double b1 = pt_orient(q[1].p, q[2].p, q[3].p);
         if (b0 >= 0.0 && b1 >= 0.0) {
-            path_emit_tri(ctx, v0, v1, v3);
-            path_emit_tri(ctx, v1, v2, v3);
+            path_emit_tri(ctx, q[0].idx, q[1].idx, q[3].idx);
+            path_emit_tri(ctx, q[1].idx, q[2].idx, q[3].idx);
             return;
         }
     }
-    path_emit_tri(ctx, v0, v1, v2);
-    path_emit_tri(ctx, v0, v2, v3);
+    path_emit_tri(ctx, q[0].idx, q[1].idx, q[2].idx);
+    path_emit_tri(ctx, q[0].idx, q[2].idx, q[3].idx);
 }
 
 // Emits a triangle-tapered end using projective v/edge weights (q = 0 at the
@@ -504,10 +518,12 @@ static void path_extrude_emit_seg_quad(
             uint32_t c1 = path_emit_vert_col_q(ctx, mid1,   u_c1, v_c1,   e_c1,      q_e, e->col);
             uint32_t v2 = path_emit_vert_col_q(ctx, e->r.p, u_er, e->r.v, e->r.edge, q_e, e->col);
             uint32_t v3 = path_emit_vert_col_q(ctx, s->r.p, u_sr, s->r.v, s->r.edge, q_s, s->col);
-            path_extrude_emit_quad_tris(
-                    ctx, v0, s->l.p, v1, e->l.p, c1, mid1, c0, mid0);
-            path_extrude_emit_quad_tris(
-                    ctx, c0, mid0, c1, mid1, v2, e->r.p, v3, s->r.p);
+            path_extrude_emit_quad_tris(ctx, (const struct path_quad_vert[4]) {
+                { v0, s->l.p }, { v1, e->l.p }, { c1, mid1 }, { c0, mid0 },
+            });
+            path_extrude_emit_quad_tris(ctx, (const struct path_quad_vert[4]) {
+                { c0, mid0 }, { c1, mid1 }, { v2, e->r.p }, { v3, s->r.p },
+            });
             return;
         }
     }
@@ -517,8 +533,9 @@ static void path_extrude_emit_seg_quad(
     uint32_t v1 = path_emit_vert_col_q(ctx, e->l.p, u_el, e->l.v, e->l.edge, q_e, e->col);
     uint32_t v2 = path_emit_vert_col_q(ctx, e->r.p, u_er, e->r.v, e->r.edge, q_e, e->col);
     uint32_t v3 = path_emit_vert_col_q(ctx, s->r.p, u_sr, s->r.v, s->r.edge, q_s, s->col);
-    path_extrude_emit_quad_tris(
-            ctx, v0, s->l.p, v1, e->l.p, v2, e->r.p, v3, s->r.p);
+    path_extrude_emit_quad_tris(ctx, (const struct path_quad_vert[4]) {
+        { v0, s->l.p }, { v1, e->l.p }, { v2, e->r.p }, { v3, s->r.p },
+    });
 }
 
 static void path_extrude_finish(

@@ -352,6 +352,24 @@ static bool map_del_text_entity(struct map *m, map_id id)
     return true;
 }
 
+static void map_remove_group_slot(
+        struct map *m, size_t lvl_ix, size_t grp_ix)
+{
+    struct map_level *lvl = &m->levels.v[lvl_ix];
+    struct map_group *g = &lvl->groups.v[grp_ix];
+    if (bvh_valid(&lvl->spatial, g->spatial_node))
+        bvh_remove(&lvl->spatial, g->spatial_node);
+    (void) htable_del(&m->id_index, g->id);
+
+    map_group_free(g);
+    size_t last = lvl->groups.len - 1;
+    if (grp_ix != last) {
+        lvl->groups.v[grp_ix] = lvl->groups.v[last];
+        map_index_put(m, lvl->groups.v[grp_ix].id, map_pack_entity_ix(lvl_ix, grp_ix));
+    }
+    lvl->groups.len--;
+}
+
 static bool map_del_group_entity(struct map *m, map_id id)
 {
     size_t lvl_ix = 0, grp_ix = 0;
@@ -362,17 +380,7 @@ static bool map_del_group_entity(struct map *m, map_id id)
     if (g->members.len > 0) return false;
 
     map_id parent_id = g->group_id;
-    if (bvh_valid(&lvl->spatial, g->spatial_node))
-        bvh_remove(&lvl->spatial, g->spatial_node);
-    (void) htable_del(&m->id_index, id);
-
-    map_group_free(g);
-    size_t last = lvl->groups.len - 1;
-    if (grp_ix != last) {
-        lvl->groups.v[grp_ix] = lvl->groups.v[last];
-        map_index_put(m, lvl->groups.v[grp_ix].id, map_pack_entity_ix(lvl_ix, grp_ix));
-    }
-    lvl->groups.len--;
+    map_remove_group_slot(m, lvl_ix, grp_ix);
     map_group_detach_deleted(m, parent_id, id);
     return true;
 }
@@ -402,50 +410,6 @@ static bool map_sync_text_spatial(struct map *m, map_id id)
     if (!bbox_valid(bb)) return false;
     (void) bvh_update(&lvl->spatial, t->spatial_node, bb);
     map_sync_group_chain_spatial(m, t->group_id);
-    return true;
-}
-
-static bool map_set_object_layer(struct map *m, map_id id, map_id new_layer_id)
-{
-    size_t lvl_ix = 0, ent_ix = 0;
-    if (!map_lookup_entity_ix(m, id, map_kind_object, &lvl_ix, &ent_ix))
-        return false;
-    size_t dst_lvl = 0, dst_layer = 0;
-    if (!map_lookup_layer_ix(m, new_layer_id, &dst_lvl, &dst_layer) || dst_lvl != lvl_ix)
-        return false;
-
-    struct map_level *lvl = &m->levels.v[lvl_ix];
-    struct map_object *o = &lvl->objects.v[ent_ix];
-    if (o->layer_id == new_layer_id) return true;
-
-    size_t src_lvl = 0, src_layer = 0;
-    bool ok = map_lookup_layer_ix(m, o->layer_id, &src_lvl, &src_layer);
-    assert(ok && src_lvl == lvl_ix);
-    map_layer_remove_item(&lvl->layers.v[src_layer], id);
-    arr_push(&lvl->layers.v[dst_layer].items, id);
-    o->layer_id = new_layer_id;
-    return true;
-}
-
-static bool map_set_text_layer(struct map *m, map_id id, map_id new_layer_id)
-{
-    size_t lvl_ix = 0, ent_ix = 0;
-    if (!map_lookup_entity_ix(m, id, map_kind_text, &lvl_ix, &ent_ix))
-        return false;
-    size_t dst_lvl = 0, dst_layer = 0;
-    if (!map_lookup_layer_ix(m, new_layer_id, &dst_lvl, &dst_layer) || dst_lvl != lvl_ix)
-        return false;
-
-    struct map_level *lvl = &m->levels.v[lvl_ix];
-    struct map_text *t = &lvl->texts.v[ent_ix];
-    if (t->layer_id == new_layer_id) return true;
-
-    size_t src_lvl = 0, src_layer = 0;
-    bool ok = map_lookup_layer_ix(m, t->layer_id, &src_lvl, &src_layer);
-    assert(ok && src_lvl == lvl_ix);
-    map_layer_remove_item(&lvl->layers.v[src_layer], id);
-    arr_push(&lvl->layers.v[dst_layer].items, id);
-    t->layer_id = new_layer_id;
     return true;
 }
 

@@ -19,6 +19,32 @@
 // shared helpers
 // -----------------------------------------------------------------------------
 
+static void utils_check_rgba_eq(
+        struct test_loc loc, struct rgba got, struct rgba exp)
+{
+    test_scope_push(loc, "got=(%u,%u,%u,%u) exp=(%u,%u,%u,%u)",
+                    got.r, got.g, got.b, got.a, exp.r, exp.g, exp.b, exp.a);
+    expect_eq(got.r, exp.r);
+    expect_eq(got.g, exp.g);
+    expect_eq(got.b, exp.b);
+    expect_eq(got.a, exp.a);
+    test_scope_pop();
+}
+
+static void utils_check_no_tmp(struct test_loc loc, const char *dir_path)
+{
+    test_scope_push(loc, "dir=%s", dir_path);
+    locus_cleanup(dir_entry_arr_free) dir_entry_arr entries = {0};
+    require(dir_list(make_str_cstr(dir_path),
+            (struct dir_list_opts) { .show_hidden = true }, &entries));
+    for (size_t i = 0; i < entries.len; ++i) {
+        struct str name = strbuf_str(&entries.v[i].name);
+        expect(!str_starts_with(name, str_lit(".tmp.")));
+        expect(!str_starts_with(name, str_lit(".bak.")));
+    }
+    test_scope_pop();
+}
+
 static void utils_find_colliding_keys(
         uint64_t *out, size_t n, uint64_t mask, uint64_t match, uint64_t seed)
 {

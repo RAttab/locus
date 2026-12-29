@@ -45,12 +45,21 @@ Opt-out comments:
 """
 
 import argparse
-import os
 import re
-import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from clex import (
+    C_KEYWORDS,
+    GLSL_EXTS,
+    Tok,
+    collect_changed_files,
+    collect_files,
+    skip_balanced,
+    split_top_level,
+    tokenize,
+)
 
 # -----------------------------------------------------------------------------
 # rules & allowlists
@@ -70,18 +79,6 @@ GLSL_RULES = frozenset({
 HARD_RULES = TEXT_RULES | TOKEN_RULES | GLSL_RULES
 STRUCTURAL_RULES = frozenset({"struct_grouping", "out_params", "header_size"})
 ALL_RULES = HARD_RULES | STRUCTURAL_RULES
-
-# Supported C/header and GLSL shader file extensions scanned by collect_files().
-C_EXTS = (".h", ".c")
-GLSL_EXTS = (".vert", ".frag", ".comp")
-CHECKED_EXTS = C_EXTS + GLSL_EXTS
-
-# Third-party trees and generated tables excluded entirely by should_skip().
-SKIP_DIRS = ("src/engine/glad/",)
-SKIP_FILES = frozenset({
-    "src/chrome/cmd_db.h", "src/chrome/cmd_db.c",
-    "src/engine/icons_db.h", "src/engine/icons_db.c",
-})
 
 # Parameterized X-macro headers (included repeatedly; exempt from #pragma once,
 # file banners, unity_include, and no_ifdef_in_func).
@@ -143,16 +140,6 @@ HEADER_MAX_LINES = 400
 # Pure white/black RGB triples permitted in UI make_rgba() calls for alpha tints
 # and dark overlays (no_chrome_rgb).
 WHITE_BLACK_RGB = frozenset({("255", "255", "255"), ("0", "0", "0"), ("0xff", "0xff", "0xff")})
-
-# C23 keywords ignored when identifying declarator names in struct fields and
-# function parameter lists (extract_struct_fields, parse_param_info, check_out_params).
-C_KEYWORDS = frozenset("""
-    auto bool break case char const constexpr continue default do double else
-    enum extern false float for goto if inline int long nullptr register
-    restrict return short signed sizeof static static_assert struct switch
-    thread_local true typedef typeof typeof_unqual union unsigned void volatile
-    while alignas alignof _Generic _Atomic
-""".split())
 
 # Raw libc string and heap calls disallowed outside UNBOUNDED_API_ALLOW (no_unbounded_api).
 UNBOUNDED_FUNCS = frozenset("strlen strcpy strcat sprintf malloc calloc realloc free".split())
@@ -230,8 +217,6 @@ SYMMETRIC_SUFFIX_PAIRS = (
     ("_prev", "_next"), ("_start", "_end"), ("_in", "_out"),
 )
 
-# Inline opt-out tag parser: matches '// style: flat, ignore' in _record_tags().
-TAG_RE = re.compile(r"style:\s*([a-z0-9_,-]+)")
 # Traditional '#ifndef GUARD' header-guard detector in check_text_rules().
 IFNDEF_RE = re.compile(r"^\s*#ifndef\s+([A-Za-z_][A-Za-z0-9_]*)\s*$")
 # Extracts the directive keyword (e.g. 'include', 'pragma', 'ifdef') in _check_pp_token().
@@ -240,29 +225,6 @@ PP_DIRECTIVE_RE = re.compile(r"^#\s*([a-z]+)\b")
 PRAGMA_ONCE_RE = re.compile(r"^#\s*pragma\s+once\b")
 # Matches allowed X-macro template instantiations inside submodule files.
 XHEADER_INC_RE = re.compile(r'"utils/avlx\.h"')
-
-# C23 lexer pattern. Matched left-to-right; horizontal whitespace between tokens
-# is skipped automatically by the regex engine (sym excludes \s).
-TOKEN_RE = re.compile(
-    r"""
-    (?P<pp>   ^[ \t]*\#(?:\\\r?\n|[^\n])*)                         # preprocessor directive (including \ continuations)
-    | (?P<nl> \n)                                                  # newline (counted for accurate line numbers)
-    | (?P<lcom> //[^\n]*)                                          # single-line comment (scanned for // style: tags)
-    | (?P<bcom> /\*[\s\S]*?(?:\*/|$))                              # block comment (scanned for /* style: */ tags)
-    | (?P<str>  "(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*') # string or char literal (treated as opaque)
-    | (?P<id>   [A-Za-z_][A-Za-z0-9_]*)                            # identifier or keyword
-    | (?P<num>  [0-9][A-Za-z0-9_.']*)                              # numeric literal (hex, float, C23 ' digit sep)
-    | (?P<sym>  \.\.\.|\[\[|\]\]|::|->|==|!=|<=|>=|&&|\|\||[^\s])  # multi-char ops/C23 attrs or single punctuation
-    """,
-    re.MULTILINE | re.VERBOSE,
-)
-
-
-@dataclass(frozen=True, slots=True)
-class Tok:
-    kind: str  # 'id', 'num', 'sym', 'str', 'pp'
-    val: str
-    line: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,146 +251,6 @@ class FileCtx:
         if self.has_tag(line, rule) or (tag is not None and self.has_tag(line, tag)):
             return
         self.findings.append(Finding(self.rel, line, rule, msg))
-
-
-# -----------------------------------------------------------------------------
-# file discovery
-# -----------------------------------------------------------------------------
-
-
-def norm_rel(path: str | Path) -> str:
-    """Normalize `path` to a POSIX relative path without a leading './'."""
-    return Path(path).as_posix().removeprefix("./")
-
-
-def should_skip(rel: str) -> bool:
-    """Return True for third-party or generated C files excluded from style checks."""
-    return rel in SKIP_FILES or rel.startswith(SKIP_DIRS)
-
-
-def collect_files(paths: list[str]) -> list[str]:
-    """Expand CLI file/directory arguments into sorted, deduplicated C/GLSL paths."""
-    seen: set[str] = set()
-    out: list[str] = []
-
-    def add(rel: str) -> None:
-        if rel.endswith(CHECKED_EXTS) and not should_skip(rel) and rel not in seen:
-            seen.add(rel)
-            out.append(rel)
-
-    default_paths = [p for p in ("src", "res/shaders") if Path(p).exists()]
-    for p in paths or default_paths:
-        path = Path(p)
-        if path.is_file():
-            add(norm_rel(path))
-        elif path.is_dir():
-            for root, dirs, files in os.walk(path):
-                dirs[:] = [d for d in sorted(dirs) if not d.startswith(".")]
-                for name in sorted(files):
-                    if not name.startswith("."):
-                        add(norm_rel(Path(root, name)))
-    return out
-
-
-def collect_changed_files(base: str) -> list[str]:
-    """Return modified and untracked src/**/*.{h,c} and res/shaders/* files vs `base`."""
-    files: set[str] = set()
-    cmds = (
-        ["git", "diff", "--name-only", "--diff-filter=ACMR", base, "--", "src", "res/shaders"],
-        ["git", "ls-files", "--others", "--exclude-standard", "--", "src", "res/shaders"],
-    )
-    for cmd in cmds:
-        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if res.returncode != 0:
-            raise RuntimeError(res.stderr.strip() or f"command failed: {' '.join(cmd)}")
-        for ln in res.stdout.splitlines():
-            rel = norm_rel(ln.strip())
-            if rel.endswith(CHECKED_EXTS) and Path(rel).is_file() and not should_skip(rel):
-                files.add(rel)
-    return sorted(files)
-
-
-# -----------------------------------------------------------------------------
-# c23 lexer & token helpers
-# -----------------------------------------------------------------------------
-
-
-def _record_tags(tags: dict[int, set[str]], text: str, line: int) -> None:
-    """Extract comma-separated 'style: ...' opt-out tags from a comment into `tags[line]`."""
-    m = TAG_RE.search(text)
-    if not m:
-        return
-    bucket = tags.setdefault(line, set())
-    for part in m.group(1).split(","):
-        if part := part.strip():
-            bucket.add(part)
-
-
-def tokenize(src: str) -> tuple[list[Tok], dict[int, set[str]]]:
-    """Lex C source into tokens and per-line style opt-out tags."""
-    toks: list[Tok] = []
-    tags: dict[int, set[str]] = {}
-    line = 1
-
-    for m in TOKEN_RE.finditer(src):
-        kind = m.lastgroup
-        val = m.group()
-        if kind == "nl":
-            line += 1
-            continue
-        if kind == "lcom":
-            _record_tags(tags, val, line)
-            continue
-        if kind == "bcom":
-            _record_tags(tags, val, line)
-            line += val.count("\n")
-            continue
-        if kind == "pp":
-            for offset, sub in enumerate(val.splitlines()):
-                if "//" in sub or "/*" in sub:
-                    _record_tags(tags, sub, line + offset)
-            toks.append(Tok("pp", val.strip(), line))
-            line += val.count("\n")
-            continue
-        if kind == "str":
-            toks.append(Tok("str", val[0], line))
-            line += val.count("\n")
-            continue
-        assert kind is not None
-        toks.append(Tok(kind, val, line))
-
-    return toks, tags
-
-
-def skip_balanced(toks: list[Tok], i: int, open_s: str, close_s: str) -> int:
-    """Starting at toks[i] == open_s, return index right after matching close_s."""
-    depth = 0
-    for j in range(i, len(toks)):
-        if toks[j].kind == "sym":
-            if toks[j].val == open_s:
-                depth += 1
-            elif toks[j].val == close_s:
-                depth -= 1
-                if depth == 0:
-                    return j + 1
-    return len(toks)
-
-
-def split_top_level(toks: list[Tok]) -> list[list[Tok]]:
-    """Split tokens on top-level commas outside (), [], and [[...]]."""
-    parts: list[list[Tok]] = [[]]
-    depth = 0
-    for tk in toks:
-        if tk.kind == "sym":
-            if tk.val in ("(", "[", "[["):
-                depth += 1
-            elif tk.val in (")", "]", "]]"):
-                depth = max(0, depth - 1)
-            elif tk.val == "," and depth == 0:
-                parts.append([])
-                continue
-        parts[-1].append(tk)
-    return parts
 
 
 # -----------------------------------------------------------------------------

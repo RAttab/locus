@@ -8,69 +8,24 @@
 // (map-presets ...) codec
 // -----------------------------------------------------------------------------
 
-static bool map_preset_read_grid_kind(struct reader *in, enum map_grid_kind *out)
-{
-    locus_cleanup(strbuf_free) struct strbuf scratch = {0};
-    struct str s = {0};
-    if (!reader_sym_or_str(in, &scratch, &s) || !reader_close(in)) return false;
-
-    for (enum map_grid_kind k = 0; k < map_grid_kind_len; ++k) {
-        if (str_eq_ci(s, map_grid_kind_str(k))) {
-            *out = k;
-            return true;
-        }
-    }
-    reader_errf(in, "invalid grid kind '%.*s'", str_fmt_n(s, 64));
-    return false;
-}
-
-static bool map_preset_read_unit(struct reader *in, enum map_unit *out)
-{
-    locus_cleanup(strbuf_free) struct strbuf scratch = {0};
-    struct str s = {0};
-    if (!reader_sym_or_str(in, &scratch, &s) || !reader_close(in)) return false;
-
-    for (enum map_unit u = 0; u < map_unit_len; ++u) {
-        if (str_eq_ci(s, map_unit_str(u))) {
-            *out = u;
-            return true;
-        }
-    }
-    reader_errf(in, "invalid grid unit '%.*s'", str_fmt_n(s, 64));
-    return false;
-}
-
-static bool map_preset_read_size_mode(struct reader *in, enum map_size_mode *out)
-{
-    locus_cleanup(strbuf_free) struct strbuf scratch = {0};
-    struct str s = {0};
-    if (!reader_sym_or_str(in, &scratch, &s) || !reader_close(in)) return false;
-
-    for (enum map_size_mode m = 0; m < map_size_mode_len; ++m) {
-        if (str_eq_ci(s, map_size_mode_str(m))) {
-            *out = m;
-            return true;
-        }
-    }
-    reader_errf(in, "invalid sizing mode '%.*s'", str_fmt_n(s, 64));
-    return false;
-}
-
-static bool map_preset_read_paper_unit(struct reader *in, enum map_paper_unit *out)
-{
-    locus_cleanup(strbuf_free) struct strbuf scratch = {0};
-    struct str s = {0};
-    if (!reader_sym_or_str(in, &scratch, &s) || !reader_close(in)) return false;
-
-    for (enum map_paper_unit u = 0; u < map_paper_unit_len; ++u) {
-        if (str_eq_ci(s, map_paper_unit_str(u))) {
-            *out = u;
-            return true;
-        }
-    }
-    reader_errf(in, "invalid paper unit '%.*s'", str_fmt_n(s, 64));
-    return false;
-}
+#define map_preset_read_enum(in_, enum_ty_, len_, str_fn_, label_, out_) ({              \
+    struct reader *in_r_ = (in_);                                                        \
+    enum_ty_ *out_p_ = (out_);                                                           \
+    locus_cleanup(strbuf_free) struct strbuf scratch_ = {0};                             \
+    struct str s_ = {0};                                                                 \
+    bool ok_ = false;                                                                    \
+    if (reader_sym_or_str(in_r_, &scratch_, &s_) && reader_close(in_r_)) {               \
+        for (enum_ty_ v_ = 0; v_ < (len_); ++v_) {                                       \
+            if (str_eq_ci(s_, str_fn_(v_))) {                                            \
+                *out_p_ = v_;                                                            \
+                ok_ = true;                                                              \
+                break;                                                                   \
+            }                                                                            \
+        }                                                                                \
+        if (!ok_) reader_errf(in_r_, "invalid %s '%.*s'", (label_), str_fmt_n(s_, 64));  \
+    }                                                                                    \
+    ok_;                                                                                 \
+})
 
 static bool map_preset_read_paper(struct reader *in, enum map_paper_id *out)
 {
@@ -91,22 +46,6 @@ static bool map_preset_read_paper(struct reader *in, enum map_paper_id *out)
     return false;
 }
 
-static bool map_preset_read_unit_system(struct reader *in, enum map_unit_system *out)
-{
-    locus_cleanup(strbuf_free) struct strbuf scratch = {0};
-    struct str s = {0};
-    if (!reader_sym_or_str(in, &scratch, &s) || !reader_close(in)) return false;
-
-    for (enum map_unit_system u = 0; u < map_unit_system_len; ++u) {
-        if (str_eq_ci(s, map_unit_system_str(u))) {
-            *out = u;
-            return true;
-        }
-    }
-    reader_errf(in, "invalid unit system '%.*s'", str_fmt_n(s, 64));
-    return false;
-}
-
 static bool map_preset_read_u32_range(
         struct reader *in, const char *field, uint32_t min, uint32_t max, uint32_t *out)
 {
@@ -120,7 +59,7 @@ static bool map_preset_read_u32_range(
     return true;
 }
 
-static bool map_preset_read_name(
+bool map_cfg_read_name(
         struct reader *in, const char *err_msg, struct strbuf *out)
 {
     locus_cleanup(strbuf_free) struct strbuf scratch = {0};
@@ -159,6 +98,69 @@ static bool map_preset_read_nonneg_f64(struct reader *in, const char *field, dou
     return true;
 }
 
+struct map_preset_paper_seen
+{
+    bool w;
+    bool h;
+    bool unit;
+};
+
+static bool map_preset_read_item_field(
+        struct reader *in, struct str key,
+        struct map_preset_paper_seen *seen, struct map_preset_def *out)
+{
+    if (str_eq(key, str_lit("name")))
+        return map_cfg_read_name(in, "invalid preset name", &out->name);
+    if (str_eq(key, str_lit("mode"))) {
+        return map_preset_read_enum(
+                in, enum map_size_mode, map_size_mode_len,
+                map_size_mode_str, "sizing mode", &out->mode);
+    }
+    if (str_eq(key, str_lit("w")))
+        return map_preset_read_u32_range(in, "preset w", 1, map_grid_max_dim, &out->w);
+    if (str_eq(key, str_lit("h")))
+        return map_preset_read_u32_range(in, "preset h", 1, map_grid_max_dim, &out->h);
+    if (str_eq(key, str_lit("paper")))
+        return map_preset_read_paper(in, &out->paper.id);
+    if (str_eq(key, str_lit("paper-unit"))) {
+        seen->unit = true;
+        return map_preset_read_enum(
+                in, enum map_paper_unit, map_paper_unit_len,
+                map_paper_unit_str, "paper unit", &out->paper.unit);
+    }
+    if (str_eq(key, str_lit("paper-w"))) {
+        seen->w = true;
+        return map_preset_read_pos_f64(in, "paper-w", &out->paper.w_in);
+    }
+    if (str_eq(key, str_lit("paper-h"))) {
+        seen->h = true;
+        return map_preset_read_pos_f64(in, "paper-h", &out->paper.h_in);
+    }
+    if (str_eq(key, str_lit("margin")))
+        return map_preset_read_nonneg_f64(in, "margin", &out->paper.margin_in);
+    if (str_eq(key, str_lit("kind"))) {
+        return map_preset_read_enum(
+                in, enum map_grid_kind, map_grid_kind_len,
+                map_grid_kind_str, "grid kind", &out->kind);
+    }
+    if (str_eq(key, str_lit("unit"))) {
+        return map_preset_read_enum(
+                in, enum map_unit, map_unit_len,
+                map_unit_str, "grid unit", &out->unit);
+    }
+    if (str_eq(key, str_lit("cell-scale")))
+        return map_preset_read_pos_f64(in, "cell-scale", &out->cell.scale);
+    if (str_eq(key, str_lit("cell-in")))
+        return map_preset_read_pos_f64(in, "cell-in", &out->cell.in);
+    if (str_eq(key, str_lit("ppi"))) {
+        return map_preset_read_u32_range(
+                in, "ppi", map_grid_min_ppi, map_grid_max_ppi, &out->ppi);
+    }
+    if (str_eq(key, str_lit("export-preset")))
+        return map_cfg_read_name(in, "invalid export preset name", &out->export_preset);
+    return reader_skip_rest(in) && reader_close(in);
+}
+
 static bool map_preset_read_item(struct reader *in, struct map_preset_def *out)
 {
     *out = (struct map_preset_def) {
@@ -183,79 +185,18 @@ static bool map_preset_read_item(struct reader *in, struct map_preset_def *out)
     };
 
     struct str key = {0};
-    bool has_pw = false, has_ph = false, has_punit = false;
-
+    struct map_preset_paper_seen seen = {0};
     while (reader_next_form(in, &key)) {
-        if (str_eq(key, str_lit("name"))) {
-            if (!map_preset_read_name(in, "invalid preset name", &out->name)) return false;
-        }
-        else if (str_eq(key, str_lit("mode"))) {
-            if (!map_preset_read_size_mode(in, &out->mode)) return false;
-        }
-        else if (str_eq(key, str_lit("w"))) {
-            if (!map_preset_read_u32_range(in, "preset w", 1, map_grid_max_dim, &out->w))
-                return false;
-        }
-        else if (str_eq(key, str_lit("h"))) {
-            if (!map_preset_read_u32_range(in, "preset h", 1, map_grid_max_dim, &out->h))
-                return false;
-        }
-        else if (str_eq(key, str_lit("paper"))) {
-            if (!map_preset_read_paper(in, &out->paper.id)) return false;
-        }
-        else if (str_eq(key, str_lit("paper-unit"))) {
-            if (!map_preset_read_paper_unit(in, &out->paper.unit)) return false;
-            has_punit = true;
-        }
-        else if (str_eq(key, str_lit("paper-w"))) {
-            if (!map_preset_read_pos_f64(in, "paper-w", &out->paper.w_in)) return false;
-            has_pw = true;
-        }
-        else if (str_eq(key, str_lit("paper-h"))) {
-            if (!map_preset_read_pos_f64(in, "paper-h", &out->paper.h_in)) return false;
-            has_ph = true;
-        }
-        else if (str_eq(key, str_lit("margin"))) {
-            if (!map_preset_read_nonneg_f64(in, "margin", &out->paper.margin_in)) return false;
-        }
-        else if (str_eq(key, str_lit("kind"))) {
-            if (!map_preset_read_grid_kind(in, &out->kind)) return false;
-        }
-        else if (str_eq(key, str_lit("unit"))) {
-            if (!map_preset_read_unit(in, &out->unit)) return false;
-        }
-        else if (str_eq(key, str_lit("cell-scale"))) {
-            if (!map_preset_read_pos_f64(in, "cell-scale", &out->cell.scale)) return false;
-        }
-        else if (str_eq(key, str_lit("cell-in"))) {
-            if (!map_preset_read_pos_f64(in, "cell-in", &out->cell.in)) return false;
-        }
-        else if (str_eq(key, str_lit("ppi"))) {
-            if (!map_preset_read_u32_range(
-                    in, "ppi", map_grid_min_ppi, map_grid_max_ppi, &out->ppi))
-            {
-                return false;
-            }
-        }
-        else if (str_eq(key, str_lit("export-preset"))) {
-            if (!map_preset_read_name(
-                    in, "invalid export preset name", &out->export_preset))
-            {
-                return false;
-            }
-        }
-        else if (!reader_skip_rest(in) || !reader_close(in)) {
-            return false;
-        }
+        if (!map_preset_read_item_field(in, key, &seen, out)) return false;
     }
     if (!reader_ok(in) || !reader_close(in)) return false;
 
     if (out->mode == map_size_print && out->paper.id != map_paper_custom) {
         const struct map_paper *p = map_paper_get(out->paper.id);
         if (p) {
-            if (!has_pw) out->paper.w_in = p->w_in;
-            if (!has_ph) out->paper.h_in = p->h_in;
-            if (!has_punit) out->paper.unit = p->unit;
+            if (!seen.w) out->paper.w_in = p->w_in;
+            if (!seen.h) out->paper.h_in = p->h_in;
+            if (!seen.unit) out->paper.unit = p->unit;
         }
     }
 
@@ -281,10 +222,15 @@ static bool map_preset_read_form(struct reader *in, struct map_preset_cfg *out)
 
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("units"))) {
-            if (!map_preset_read_unit_system(in, &out->units)) return false;
+            if (!map_preset_read_enum(
+                    in, enum map_unit_system, map_unit_system_len,
+                    map_unit_system_str, "unit system", &out->units))
+            {
+                return false;
+            }
         }
         else if (str_eq(key, str_lit("default"))) {
-            if (!map_preset_read_name(in, "invalid default preset name", &out->default_name))
+            if (!map_cfg_read_name(in, "invalid default preset name", &out->default_name))
                 return false;
         }
         else if (str_eq(key, str_lit("preset"))) {
@@ -309,9 +255,9 @@ static bool map_preset_read_form(struct reader *in, struct map_preset_cfg *out)
     return reader_ok(in) && reader_close(in);
 }
 
-static bool map_preset_cfg_load_reader(
-        struct reader *in, struct map_preset_cfg *out)
+static bool map_preset_cfg_load_reader(struct reader *in, void *ctx)
 {
+    struct map_preset_cfg *out = ctx;
     locus_cleanup(map_preset_cfg_free) struct map_preset_cfg parsed = {0};
     bool found = false;
     struct str form = {0};
@@ -342,80 +288,87 @@ bool map_preset_cfg_load_mem(
         struct map_preset_cfg *out, struct str name, struct str src)
 {
     assert(out);
-    if (!src.len) {
-        map_preset_cfg_default(out);
-        return true;
-    }
-    assert(src.str);
-
-    locus_cleanup(strbuf_free) struct strbuf name_buf = {0};
-    if (name.len) strbuf_set(&name_buf, name);
-
-    locus_cleanup(config_close) struct config cfg = {0};
-    struct reader *in = config_read_mem(
-            &cfg, name_buf.len ? strbuf_cstr(&name_buf) : "<mem>", src.str, src.len);
-    if (!in || !map_preset_cfg_load_reader(in, out)) {
-        map_preset_cfg_default(out);
-        return false;
-    }
-    return true;
+    bool empty = false;
+    bool ok = config_load_mem(name, src, map_preset_cfg_load_reader, out, &empty);
+    if (!ok || empty) map_preset_cfg_default(out);
+    return ok;
 }
 
 bool map_preset_cfg_load(struct map_preset_cfg *out, struct str path)
 {
     assert(out);
-    locus_cleanup(config_close) struct config cfg = {0};
-    struct reader *in = nullptr;
     bool missing = false;
-    if (config_open_file(&cfg, path, &in, &missing)) {
-        if (missing) {
-            map_preset_cfg_default(out);
-            return true;
-        }
-        if (map_preset_cfg_load_reader(in, out)) return true;
-    }
-    map_preset_cfg_default(out);
-    return false;
+    bool ok = config_load_file(path, map_preset_cfg_load_reader, out, &missing);
+    if (!ok || missing) map_preset_cfg_default(out);
+    return ok;
 }
 
-static bool map_preset_cfg_validate(const struct map_preset_cfg *cfg)
+bool map_cfg_validate_names(const struct map_cfg_name_spec *s)
 {
-    if (!cfg) return false;
-    if (cfg->units >= map_unit_system_len) {
-        errf("invalid unit system: %u", cfg->units);
+    assert(s && s->kind && s->is_builtin && s->stride >= sizeof(struct strbuf));
+    if (s->count > s->max_count) {
+        errf("too many user %s: %zu", s->kind, s->count);
         return false;
     }
-    if (cfg->user.len > map_max_user_presets) {
-        errf("too many user presets: %zu", cfg->user.len);
-        return false;
-    }
-    if (!strbuf_empty(&cfg->default_name)) {
-        struct str def_raw = strbuf_str(&cfg->default_name);
+    if (s->default_name && !strbuf_empty(s->default_name)) {
+        struct str def_raw = strbuf_str(s->default_name);
         if (!map_valid_name(def_raw) || !str_trim(def_raw).len) {
-            err("invalid default preset name");
+            errf("invalid default %s name", s->kind);
             return false;
         }
     }
 
-    for (size_t i = 0; i < cfg->user.len; ++i) {
-        const struct map_preset_def *d = &cfg->user.v[i];
-        if (!map_preset_def_valid(d, nullptr)) {
-            errf("invalid user preset at index %zu", i);
-            return false;
-        }
-        struct str nm = str_trim(strbuf_str(&d->name));
-        if (map_preset_is_builtin_name(nm)) {
-            errf("user preset '%.*s' collides with built-in", str_fmt_n(nm, 64));
+    const uint8_t *base = s->items;
+    for (size_t i = 0; i < s->count; ++i) {
+        const struct strbuf *ni_buf = (const struct strbuf *) (base + i * s->stride);
+        struct str nm = str_trim(strbuf_str(ni_buf));
+        if (!nm.len || s->is_builtin(nm)) {
+            errf("user %s '%.*s' collides with built-in", s->kind, str_fmt_n(nm, 64));
             return false;
         }
         for (size_t j = 0; j < i; ++j) {
-            if (str_eq_ci(nm, str_trim(strbuf_str(&cfg->user.v[j].name)))) {
-                errf("duplicate user preset '%.*s'", str_fmt_n(nm, 64));
+            const struct strbuf *nj_buf = (const struct strbuf *) (base + j * s->stride);
+            if (str_eq_ci(nm, str_trim(strbuf_str(nj_buf)))) {
+                errf("duplicate user %s '%.*s'", s->kind, str_fmt_n(nm, 64));
+                return false;
+            }
+        }
+    }
+
+    if (s->item.valid) {
+        for (size_t i = 0; i < s->count; ++i) {
+            if (!s->item.valid(base + i * s->stride)) {
+                if (s->item.label) errf("invalid user %s at index %zu", s->item.label, i);
                 return false;
             }
         }
     }
     return true;
+}
+
+static bool map_preset_cfg_item_valid(const void *p)
+{
+    return map_preset_def_valid(p, nullptr);
+}
+
+static bool map_preset_cfg_validate(const struct map_preset_cfg *cfg)
+{
+    static_assert(offsetof(struct map_preset_def, name) == 0);
+    if (!cfg) return false;
+    if (cfg->units >= map_unit_system_len) {
+        errf("invalid unit system: %u", cfg->units);
+        return false;
+    }
+    return map_cfg_validate_names(&(struct map_cfg_name_spec) {
+        .kind = "presets",
+        .default_name = &cfg->default_name,
+        .items = cfg->user.v,
+        .count = cfg->user.len,
+        .stride = sizeof(*cfg->user.v),
+        .max_count = map_max_user_presets,
+        .is_builtin = map_preset_is_builtin_name,
+        .item = { .valid = map_preset_cfg_item_valid, .label = "preset" },
+    });
 }
 
 bool map_preset_cfg_save_mem(
@@ -498,13 +451,6 @@ static void map_cfg_write_rgba(struct writer *w, const char *key, struct rgba c)
     writer_field_str(w, key, strbuf_str(&hex));
 }
 
-static uint32_t map_prefs_clamp_gpu_mb(uint64_t mb)
-{
-    return (uint32_t) locus_bound(
-            mb, (uint64_t) map_prefs_gpu_cache_min_mb,
-            (uint64_t) map_prefs_gpu_cache_max_mb);
-}
-
 void map_prefs_cfg_default(struct map_prefs_cfg *out)
 {
     assert(out);
@@ -565,8 +511,9 @@ static bool map_prefs_read_form(struct reader *in, struct map_prefs_cfg *out)
     return reader_ok(in) && reader_close(in);
 }
 
-static bool map_prefs_cfg_load_reader(struct reader *in, struct map_prefs_cfg *out)
+static bool map_prefs_cfg_load_reader(struct reader *in, void *ctx)
 {
+    struct map_prefs_cfg *out = ctx;
     struct map_prefs_cfg parsed = {0};
     map_prefs_cfg_default(&parsed);
     bool found = false;
@@ -596,40 +543,19 @@ bool map_prefs_cfg_load_mem(
         struct map_prefs_cfg *out, struct str name, struct str src)
 {
     assert(out);
-    if (!src.len) {
-        map_prefs_cfg_default(out);
-        return true;
-    }
-    assert(src.str);
-
-    locus_cleanup(strbuf_free) struct strbuf name_buf = {0};
-    if (name.len) strbuf_set(&name_buf, name);
-
-    locus_cleanup(config_close) struct config cfg = {0};
-    struct reader *in = config_read_mem(
-            &cfg, name_buf.len ? strbuf_cstr(&name_buf) : "<mem>", src.str, src.len);
-    if (!in || !map_prefs_cfg_load_reader(in, out)) {
-        map_prefs_cfg_default(out);
-        return false;
-    }
-    return true;
+    bool empty = false;
+    bool ok = config_load_mem(name, src, map_prefs_cfg_load_reader, out, &empty);
+    if (!ok || empty) map_prefs_cfg_default(out);
+    return ok;
 }
 
 bool map_prefs_cfg_load(struct map_prefs_cfg *out, struct str path)
 {
     assert(out);
-    locus_cleanup(config_close) struct config cfg = {0};
-    struct reader *in = nullptr;
     bool missing = false;
-    if (config_open_file(&cfg, path, &in, &missing)) {
-        if (missing) {
-            map_prefs_cfg_default(out);
-            return true;
-        }
-        if (map_prefs_cfg_load_reader(in, out)) return true;
-    }
-    map_prefs_cfg_default(out);
-    return false;
+    bool ok = config_load_file(path, map_prefs_cfg_load_reader, out, &missing);
+    if (!ok || missing) map_prefs_cfg_default(out);
+    return ok;
 }
 
 bool map_prefs_cfg_save_mem(const struct map_prefs_cfg *cfg, struct strbuf *out)
@@ -665,3 +591,5 @@ bool map_prefs_cfg_save(const struct map_prefs_cfg *cfg, struct str path)
 
     return config_splice_form(path, str_lit("prefs"), strbuf_str(&form_buf));
 }
+
+#undef map_preset_read_enum

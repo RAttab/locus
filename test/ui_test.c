@@ -53,6 +53,13 @@ static void ui_test_overlay_dblclick(struct rect r)
     ev_inject_reset();
 }
 
+static void ui_test_overlay_type_str(const char *s)
+{
+    for (const unsigned char *p = (const unsigned char *) s; *p; ++p)
+        ev_inject_text((uint32_t) *p);
+    ui_overlay_event();
+}
+
 static void ui_test_check_stderr_empty(struct test_loc loc)
 {
     char err[256] = {0};

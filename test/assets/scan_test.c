@@ -17,16 +17,6 @@ static struct image_buf scan_test_encode_img(
     return image_encode(&img, (struct image_opts) { .format = fmt, .lossless = true });
 }
 
-static bool scan_test_has_tag(
-        const struct assets_catalog *cat, const struct assets_entry_rec *e, struct str tag)
-{
-    for (uint32_t i = 0; i < e->tags.len; ++i) {
-        struct str t = assets_catalog_str(cat, cat->tags.v[cat->asset_tags.v[e->tags.off + i]]);
-        if (str_eq_ci(t, tag)) return true;
-    }
-    return false;
-}
-
 static bool scan_test_has_link(
         const struct assets_catalog *cat, const struct assets_entry_rec *e,
         asset_id target, enum asset_link_kind kind)
@@ -259,8 +249,8 @@ static void t_scan_packs_and_links(void)
             assets_catalog_find(&cat, assets_uri_id(str_lit("dd:alpha_pack/textures/objects/chair.png")));
     require_not_null(chair);
     expect_eq(chair->tags.len, 2U);
-    expect(scan_test_has_tag(&cat, chair, str_lit("furniture")));
-    expect(scan_test_has_tag(&cat, chair, str_lit("tavern")));
+    expect(assets_test_has_tag(&cat, chair, str_lit("furniture")));
+    expect(assets_test_has_tag(&cat, chair, str_lit("tavern")));
 
     // Bidirectional companion links & directory disambiguation
     scan_check_bilink(test_loc_here(), &cat,
@@ -392,8 +382,8 @@ static void t_scan_loose_and_incremental(void)
             assets_catalog_find(&cat1, assets_uri_id(str_lit("fs:default/furniture/tavern/barrel.png")));
     require_not_null(barrel);
     expect_eq(barrel->tags.len, 2U);
-    expect(scan_test_has_tag(&cat1, barrel, str_lit("furniture")));
-    expect(scan_test_has_tag(&cat1, barrel, str_lit("tavern")));
+    expect(assets_test_has_tag(&cat1, barrel, str_lit("furniture")));
+    expect(assets_test_has_tag(&cat1, barrel, str_lit("tavern")));
 
     // Overwrite cached.dungeondraft_pack AND barrel.png with same-length garbage,
     // restoring original (mtime, size) to prove incremental rescan reuses prev without opening.
@@ -491,11 +481,11 @@ static void t_scan_tag_sets_pool_growth(void)
             &cat, assets_uri_id(str_lit("dd:pool_pack/textures/objects/relic.png")));
     require_not_null(relic);
     expect_eq(relic->tags.len, 5U);
-    expect(scan_test_has_tag(&cat, relic, str_lit("set_key_alpha_00")));
-    expect(scan_test_has_tag(&cat, relic, str_lit("set_key_alpha_07")));
-    expect(scan_test_has_tag(&cat, relic, str_lit("set_key_beta_15")));
-    expect(scan_test_has_tag(&cat, relic, str_lit("alphaset")));
-    expect(scan_test_has_tag(&cat, relic, str_lit("betaset")));
+    expect(assets_test_has_tag(&cat, relic, str_lit("set_key_alpha_00")));
+    expect(assets_test_has_tag(&cat, relic, str_lit("set_key_alpha_07")));
+    expect(assets_test_has_tag(&cat, relic, str_lit("set_key_beta_15")));
+    expect(assets_test_has_tag(&cat, relic, str_lit("alphaset")));
+    expect(assets_test_has_tag(&cat, relic, str_lit("betaset")));
 }
 
 static void t_scan_pack_json_slashes(void)
@@ -546,7 +536,7 @@ static void t_scan_pack_json_slashes(void)
     const struct assets_entry_rec *gem = assets_catalog_find(
             &cat, assets_uri_id(str_lit("dd:foo_id/textures/objects/gem.png")));
     require_not_null(gem);
-    expect(scan_test_has_tag(&cat, gem, str_lit("crystal")));
+    expect(assets_test_has_tag(&cat, gem, str_lit("crystal")));
     expect_not_null(assets_catalog_find(
             &cat, assets_uri_id(str_lit("dd:bar_id/textures/objects/coin.png"))));
 }

@@ -124,6 +124,8 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make cmds-check` | Verifies [`src/chrome/cmd_db.{h,c}`](../src/chrome/cmd_db.h) match `src/chrome/cmds.toml` without writing. |
 | `make style-check` | Runs [`scripts/check-style.py`](../scripts/check-style.py) across `src/` (all 13 `docs/style.md` rules including `struct_grouping` and `out_params`). |
 | `make style-audit` | Runs [`scripts/check-style.py`](../scripts/check-style.py) `--changed` (all 13 rules on modified/untracked `src/` files). |
+| `make smells` | Runs the advisory [`scripts/check-smells.py`](../scripts/check-smells.py) hotspot & clone auditor across `src/`, `res/shaders/`, and `test/` (partitioned top-15 output; exit `0`). |
+| `make smells-audit` | Runs [`scripts/check-smells.py`](../scripts/check-smells.py) `--changed` (indexes full repo and filters findings/clusters touching changed files). |
 | `make test` | Build and execute test suites listed in `$(TEST)` (default: `utils geom map assets session ui chrome panels editor engine`). |
 | `make test-<name>` | Build and run a single module test binary `build/test/<name>` (e.g., `make test-utils`). |
 | `make san` | Build and execute `$(TEST)` suites under ASan + UBSan (`build/san/test/`). |

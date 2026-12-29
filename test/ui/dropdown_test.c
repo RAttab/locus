@@ -14,13 +14,6 @@ static const struct ui_dropdown_item dropdown_sample_items[] = {
     { .id = 3, .text = "Disabled Opt", .disabled = true },
 };
 
-static void dropdown_type_str(const char *s)
-{
-    for (const unsigned char *p = (const unsigned char *) s; *p; ++p)
-        ev_inject_text((uint32_t) *p);
-    ui_overlay_event();
-}
-
 
 // -----------------------------------------------------------------------------
 // cases
@@ -284,7 +277,7 @@ static void t_dropdown_searchable(void)
     expect(ui_menu_is_open(&dd));
     expect(ui_focus_is_text_input());
 
-    dropdown_type_str("DUNGEON");
+    ui_test_overlay_type_str("DUNGEON");
     ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
     ui_overlay_event();
     expect(!ui_menu_is_open(nullptr));
@@ -299,7 +292,7 @@ static void t_dropdown_searchable(void)
     (void) ui_dropdown_event(&dd);
     expect(ui_menu_is_open(&dd));
 
-    dropdown_type_str("tavern set");
+    ui_test_overlay_type_str("tavern set");
     expect(ui_menu_is_open(&dd));
     struct rect mr = ui_menu_rect(0);
     unit list_top = mr.y + ui_st.menu.pad.h + ui_st.input.base.height + ui_gap_xs;
@@ -318,7 +311,7 @@ static void t_dropdown_searchable(void)
     (void) ui_dropdown_event(&dd);
     expect(ui_menu_is_open(&dd));
 
-    dropdown_type_str("zzzz");
+    ui_test_overlay_type_str("zzzz");
     ui_dropdown_render(&dd);
     ui_overlay_render();
     ui_test_check_render_flush(test_loc_here());

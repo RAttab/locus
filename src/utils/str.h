@@ -294,3 +294,6 @@ size_t str_utf8_next(struct str s, size_t pos);
 [[nodiscard]] struct str str_utf8_trunc(struct str s, size_t max_bytes);
 size_t strbuf_push_utf8(struct strbuf *, uint32_t cp);
 size_t strbuf_insert_utf8(struct strbuf *, size_t pos, uint32_t cp);
+void str_append_slug(
+        struct str in, size_t max_len, bool keep_sep, struct str fallback,
+        struct strbuf *out);

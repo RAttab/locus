@@ -198,38 +198,18 @@ static double geom_pt_dist_safe(struct pt p, struct pt q)
 
 double geom_pt_seg_dist(struct pt p, struct pt a, struct pt b)
 {
-    if (!pt_finite(p) || !pt_finite(a) || !pt_finite(b)) return NAN;
+    struct geom_seg_frame f = geom_pt_seg_frame(p, a, b);
+    if (!f.ok) return f.fallback;
 
-    int shift = 0;
-    double abx = b.x - a.x;
-    double aby = b.y - a.y;
-    double apx = p.x - a.x;
-    double apy = p.y - a.y;
-    if (!f64_all_finite(abx, aby, apx, apy)) {
-        shift = 1;
-        abx = 0.5 * b.x - 0.5 * a.x;
-        aby = 0.5 * b.y - 0.5 * a.y;
-        apx = 0.5 * p.x - 0.5 * a.x;
-        apy = 0.5 * p.y - 0.5 * a.y;
-    }
-
-    double m = fmax(fmax(fabs(abx), fabs(aby)), fmax(fabs(apx), fabs(apy)));
-    if (!isfinite(m)) return INFINITY;
-    if (m == 0.0) return 0.0;
-
-    int exp = 0;
-    (void) frexp(m, &exp);
-    struct pt ab_s = make_pt(ldexp(abx, -exp), ldexp(aby, -exp));
-    struct pt ap_s = make_pt(ldexp(apx, -exp), ldexp(apy, -exp));
-    double l2 = pt_dot(ab_s, ab_s);
+    double l2 = pt_dot(f.ab, f.ab);
     if (l2 == 0.0) return geom_pt_dist_safe(p, a);
 
-    double dot = pt_dot(ap_s, ab_s);
+    double dot = pt_dot(f.ap, f.ab);
     if (dot <= 0.0) return geom_pt_dist_safe(p, a);
     if (dot >= l2) return geom_pt_dist_safe(p, b);
 
-    double perp = fabs(pt_cross(ap_s, ab_s)) / hypot(ab_s.x, ab_s.y);
-    return ldexp(perp, exp + shift);
+    double perp = fabs(pt_cross(f.ap, f.ab)) / hypot(f.ab.x, f.ab.y);
+    return ldexp(perp, f.shift);
 }
 
 static bool geom_pt_in_tri_cw(

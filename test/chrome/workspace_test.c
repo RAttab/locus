@@ -5,38 +5,6 @@
 
 
 // -----------------------------------------------------------------------------
-// helpers
-// -----------------------------------------------------------------------------
-
-static void chrome_click_pos(struct pos p)
-{
-    ev_inject_mouse(p, true);
-    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
-    engine_step();
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    engine_step();
-}
-
-static void chrome_drag_at(
-        enum ev_button_code btn, struct pos a, struct pos b, enum ev_mods mods)
-{
-    ev_inject_mouse(a, true);
-    ev_inject_button(btn, ev_state_down, mods);
-    engine_step();
-    ev_inject_mouse(b, true);
-    engine_step();
-    ev_inject_button(btn, ev_state_up, mods);
-    engine_step();
-}
-
-static void chrome_type_str(const char *s)
-{
-    for (size_t i = 0; s[i]; ++i)
-        ev_inject_text((uint32_t) (unsigned char) s[i]);
-    engine_step();
-}
-
-// -----------------------------------------------------------------------------
 // chrome_rail
 // -----------------------------------------------------------------------------
 
@@ -53,7 +21,7 @@ static void t_workspace_rail_menu_tools_and_compact(void)
 
     unit y_export = menu_r.y + ui_st.menu.pad.h + 5 * ui_st.menu.row.h + ui_st.menu.sep.h +
                     ui_st.menu.row.h / 2;
-    chrome_click_pos(make_pos(menu_r.x + menu_r.w / 2, y_export));
+    test_chrome_click_pos(make_pos(menu_r.x + menu_r.w / 2, y_export));
     expect(rect_is_nil(chrome_elem_rect(chrome_view_rail, str_lit("menu"))));
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_export, str_lit("modal"))));
     chrome_test_press_key(ev_key_escape, ev_mods_nil);
@@ -64,7 +32,7 @@ static void t_workspace_rail_menu_tools_and_compact(void)
     require(expect_gt(menu_r.w, 0));
     unit y_sc = menu_r.y + ui_st.menu.pad.h + 7 * ui_st.menu.row.h + 2 * ui_st.menu.sep.h +
                 ui_st.menu.row.h / 2;
-    chrome_click_pos(make_pos(menu_r.x + menu_r.w / 2, y_sc));
+    test_chrome_click_pos(make_pos(menu_r.x + menu_r.w / 2, y_sc));
     expect(rect_is_nil(chrome_elem_rect(chrome_view_rail, str_lit("menu"))));
     expect(chrome_shortcuts_is_open());
     chrome_test_press_key(ev_key_escape, ev_mods_nil);
@@ -143,7 +111,7 @@ static void t_workspace_status_popovers_hints_log_and_zoom(void)
     require(expect_gt(lvl_pop.w, 0));
 
     unit y_l1 = lvl_pop.y + ui_pad_menu.h + ui_row_h + ui_row_h / 2;
-    chrome_click_pos(make_pos(lvl_pop.x + lvl_pop.w / 2, y_l1));
+    test_chrome_click_pos(make_pos(lvl_pop.x + lvl_pop.w / 2, y_l1));
     expect_eq(m->active_level, lvl1);
     expect(rect_is_nil(chrome_elem_rect(chrome_view_status, str_lit("level_popover"))));
 
@@ -168,16 +136,16 @@ static void t_workspace_status_popovers_hints_log_and_zoom(void)
     unit eye_x = lock_x - ui_gap_xs - icon_sz;
     unit row0_y = lay_pop.y + ui_pad_menu.h + ui_row_h / 2;
 
-    chrome_click_pos(make_pos(eye_x, row0_y));
+    test_chrome_click_pos(make_pos(eye_x, row0_y));
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_status, str_lit("layer_popover"))));
     expect_eq(map_layer_c(m, top_layer_id, nullptr)->visible, (bool) !orig_vis);
 
-    chrome_click_pos(make_pos(lock_x, row0_y));
+    test_chrome_click_pos(make_pos(lock_x, row0_y));
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_status, str_lit("layer_popover"))));
     expect_eq(map_layer_c(m, top_layer_id, nullptr)->locked, (bool) !orig_lock);
 
     unit row1_y = row0_y + ui_row_h;
-    chrome_click_pos(make_pos(lay_pop.x + ui_pad_menu.w + 24, row1_y));
+    test_chrome_click_pos(make_pos(lay_pop.x + ui_pad_menu.w + 24, row1_y));
     expect(rect_is_nil(chrome_elem_rect(chrome_view_status, str_lit("layer_popover"))));
     expect_eq(l1->active_layer, second_layer_id);
 
@@ -185,7 +153,7 @@ static void t_workspace_status_popovers_hints_log_and_zoom(void)
     chrome_test_click_elem(test_loc_here(), chrome_view_status, "status_layer");
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_status, str_lit("layer_popover"))));
     struct rect canvas = chrome_elem_rect(chrome_view_editor, str_lit("canvas"));
-    chrome_click_pos(make_pos(canvas.x + canvas.w / 2, canvas.y + 40));
+    test_chrome_click_pos(make_pos(canvas.x + canvas.w / 2, canvas.y + 40));
     expect(rect_is_nil(chrome_elem_rect(chrome_view_status, str_lit("layer_popover"))));
 
     // 3. Live Hints track active tool and ruler scope.
@@ -257,7 +225,7 @@ static void t_workspace_status_popovers_hints_log_and_zoom(void)
     require(expect_gt(zm.w, 0));
     unit y_200 = zm.y + ui_st.menu.pad.h + 4 * ui_st.menu.row.h + ui_st.menu.sep.h +
                  ui_st.menu.row.h / 2;
-    chrome_click_pos(make_pos(zm.x + zm.w / 2, y_200));
+    test_chrome_click_pos(make_pos(zm.x + zm.w / 2, y_200));
     expect_near(session_zoom(), 2.0, 0.001);
 
     // 6. All 6 status toggle buttons toggle session viewport flags.
@@ -613,7 +581,7 @@ static void t_workspace_tools_drawers_and_assets_context(void)
 
     // Per-tool filter profile isolation & persistence + resized width preservation.
     chrome_test_click_elem(test_loc_here(), chrome_view_assets, "assets_search");
-    chrome_type_str("cobble");
+    test_chrome_type_str("cobble");
     chrome_test_press_key(ev_key_escape, ev_mods_nil);
     struct ui_panel *ap = ui_focus_panel();
     require_not_null(ap);
@@ -623,7 +591,7 @@ static void t_workspace_tools_drawers_and_assets_context(void)
     expect_eq(grid->count, 1U);
 
     struct rect ap_before = chrome_elem_rect(chrome_view_assets, str_lit("panel"));
-    chrome_drag_at(
+    test_chrome_drag_at(
             ev_button_left,
             make_pos(ap_before.x, ap_before.y + ap_before.h / 2),
             make_pos(ap_before.x - 60, ap_before.y + ap_before.h / 2),

@@ -298,27 +298,33 @@ static void ui_panel_update_move(struct ui_panel *panel)
     }
 }
 
+struct ui_panel_axis_resize {
+    bool near;
+    bool far;
+    struct { unit pos, len; } start;
+    struct { unit pos, len; } area;
+    struct { unit min, max; } lim;
+    unit delta;
+    unit cur_size;
+};
+
 static bool ui_panel_resize_axis(
-        bool on_near, bool on_far, bool clamp_area,
-        unit start_pos, unit start_len, unit delta,
-        unit area_pos, unit area_len, unit min_v, unit max_v,
-        unit *cur_pos, unit cur_size, unit *out_len)
+        struct ui_panel_axis_resize r, unit *cur_pos, unit *out_len)
 {
-    if (!on_near && !on_far) return false;
+    if (!r.near && !r.far) return false;
 
-    if (clamp_area) {
-        unit avail = on_near
-            ? locus_max((start_pos + start_len) - area_pos, min_v)
-            : locus_max((area_pos + area_len) - start_pos, min_v);
-        max_v = max_v > 0 ? locus_min(max_v, avail) : avail;
-    }
+    unit avail = r.near
+        ? locus_max((r.start.pos + r.start.len) - r.area.pos, r.lim.min)
+        : locus_max((r.area.pos + r.area.len) - r.start.pos, r.lim.min);
+    unit max_v = r.lim.max > 0 ? locus_min(r.lim.max, avail) : avail;
 
-    unit next = ui_panel_clamp_axis(start_len, on_far ? delta : -delta, min_v, max_v);
+    unit next = ui_panel_clamp_axis(
+            r.start.len, r.far ? r.delta : -r.delta, r.lim.min, max_v);
     *out_len = next;
 
-    bool changed = (next != cur_size);
-    if (on_near) {
-        unit npos = start_pos + (start_len - next);
+    bool changed = (next != r.cur_size);
+    if (r.near) {
+        unit npos = r.start.pos + (r.start.len - next);
         if (npos != *cur_pos) { *cur_pos = npos; changed = true; }
     }
     return changed;
@@ -342,16 +348,24 @@ static void ui_panel_update_resize(struct ui_panel *panel)
     struct dim next = dim_nil();
 
     bool changed = false;
-    changed |= ui_panel_resize_axis(
-            (panel->resize.active & ui_panel_edge_left) != 0,
-            (panel->resize.active & ui_panel_edge_right) != 0,
-            true, sr.x, sr.w, dx, area.x, area.w,
-            min_w, panel->resize.max.w, &panel->w.x, panel->w.size.w, &next.w);
-    changed |= ui_panel_resize_axis(
-            (panel->resize.active & ui_panel_edge_top) != 0,
-            (panel->resize.active & ui_panel_edge_bottom) != 0,
-            true, sr.y, sr.h, dy, area.y, area.h,
-            min_h, panel->resize.max.h, &panel->w.y, panel->w.size.h, &next.h);
+    changed |= ui_panel_resize_axis((struct ui_panel_axis_resize) {
+        .near = (panel->resize.active & ui_panel_edge_left) != 0,
+        .far = (panel->resize.active & ui_panel_edge_right) != 0,
+        .start = { sr.x, sr.w },
+        .area = { area.x, area.w },
+        .lim = { min_w, panel->resize.max.w },
+        .delta = dx,
+        .cur_size = panel->w.size.w,
+    }, &panel->w.x, &next.w);
+    changed |= ui_panel_resize_axis((struct ui_panel_axis_resize) {
+        .near = (panel->resize.active & ui_panel_edge_top) != 0,
+        .far = (panel->resize.active & ui_panel_edge_bottom) != 0,
+        .start = { sr.y, sr.h },
+        .area = { area.y, area.h },
+        .lim = { min_h, panel->resize.max.h },
+        .delta = dy,
+        .cur_size = panel->w.size.h,
+    }, &panel->w.y, &next.h);
 
     if (changed) ui_panel_resize(panel, next);
 }

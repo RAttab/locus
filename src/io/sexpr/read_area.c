@@ -8,38 +8,53 @@
 // area & area_op readers
 // -----------------------------------------------------------------------------
 
+static bool io_r_scatter_entry(
+        const struct io_sexpr_r_ctx *ctx, struct reader *in,
+        struct map_area_scatter_op *sc)
+{
+    locus_cleanup(map_asset_ref_free) struct map_asset_ref asset = {0};
+    double weight = 0.0;
+    struct str fk = {0};
+    while (reader_next_form(in, &fk)) {
+        if (str_eq(fk, str_lit("asset"))) {
+            if (!io_r_asset(in, &asset)) return false;
+        }
+        else if (str_eq(fk, str_lit("weight"))) {
+            if (!io_r_f64(in, &weight) || !reader_close(in)) return false;
+        }
+        else if (!io_r_skip_unknown(ctx, in, fk)) {
+            return false;
+        }
+    }
+    if (!reader_ok(in) || !reader_close(in)) return false;
+    struct map_scatter_entry e = { .weight = weight };
+    map_asset_ref_copy(&e.asset, &asset);
+    arr_push(&sc->palette, e);
+    return true;
+}
+
+static bool io_r_scatter_palette(
+        const struct io_sexpr_r_ctx *ctx, struct reader *in,
+        struct map_area_scatter_op *sc)
+{
+    for (size_t i = 0; i < sc->palette.len; ++i)
+        map_asset_ref_free(&sc->palette.v[i].asset);
+    arr_clear(&sc->palette);
+
+    struct str ek = {0};
+    while (reader_next_form(in, &ek)) {
+        if (!str_eq(ek, str_lit("entry"))) return false;
+        if (!io_r_scatter_entry(ctx, in, sc)) return false;
+    }
+    return reader_ok(in) && reader_close(in);
+}
+
 static bool io_r_scatter_op(
         const struct io_sexpr_r_ctx *ctx, struct reader *in,
         struct str key, struct map_area_scatter_op *sc)
 {
-    if (str_eq(key, str_lit("palette"))) {
-        for (size_t i = 0; i < sc->palette.len; ++i)
-            map_asset_ref_free(&sc->palette.v[i].asset);
-        arr_clear(&sc->palette);
-        struct str ek = {0};
-        while (reader_next_form(in, &ek)) {
-            if (!str_eq(ek, str_lit("entry"))) return false;
-            locus_cleanup(map_asset_ref_free) struct map_asset_ref asset = {0};
-            double weight = 0.0;
-            struct str fk = {0};
-            while (reader_next_form(in, &fk)) {
-                if (str_eq(fk, str_lit("asset"))) {
-                    if (!io_r_asset(in, &asset)) return false;
-                }
-                else if (str_eq(fk, str_lit("weight"))) {
-                    if (!io_r_f64(in, &weight) || !reader_close(in)) return false;
-                }
-                else if (!io_r_skip_unknown(ctx, in, fk)) {
-                    return false;
-                }
-            }
-            if (!reader_ok(in) || !reader_close(in)) return false;
-            struct map_scatter_entry e = { .weight = weight };
-            map_asset_ref_copy(&e.asset, &asset);
-            arr_push(&sc->palette, e);
-        }
-        return reader_ok(in) && reader_close(in);
-    }
+    if (str_eq(key, str_lit("palette")))
+        return io_r_scatter_palette(ctx, in, sc);
     if (str_eq(key, str_lit("seed")))
         return reader_u64(in, &sc->seed) && reader_close(in);
     if (str_eq(key, str_lit("density")))

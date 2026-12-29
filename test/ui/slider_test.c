@@ -16,40 +16,44 @@ static void slider_type_str(struct ui_slider *sl, const char *str)
     }
 }
 
+struct slider_drag_case
+{
+    double init;
+    double min;
+    double max;
+    double step;
+    enum ev_mods mods;
+    unit dx;
+    struct { double val; bool changed; } exp;
+};
+
 static void slider_check_drag_case(
-        struct test_loc loc,
-        double init_val,
-        double min_val,
-        double max_val,
-        double step,
-        enum ev_mods mods,
-        unit dx,
-        double exp_val,
-        bool exp_changed)
+        struct test_loc loc, const struct slider_drag_case *c)
 {
     test_scope_push(loc, "init=%.2f [%.2f,%.2f] step=%.2f mods=%u dx=%ld",
-                    init_val, min_val, max_val, step, mods, dx);
+                    c->init, c->min, c->max, c->step, c->mods, c->dx);
     ui_test_begin();
 
     struct ui_slider sl = ui_slider(
-            .value = init_val, .min = min_val, .max = max_val, .step = step, .precision = 2);
+            .value = c->init, .min = c->min, .max = c->max,
+            .step = c->step, .precision = 2);
     sl.w.r = make_rect(10, 10, 200, sl.w.size.h);
 
     struct pos start = make_pos(sl.w.x + 100, sl.w.y + sl.w.h / 2);
     ev_inject_mouse(start, true);
-    ev_inject_button(ev_button_left, ev_state_down, mods);
+    ev_inject_button(ev_button_left, ev_state_down, c->mods);
     expect(!ui_slider_event(&sl));
     expect(ui_capture_is(&sl.w));
     ev_inject_reset();
 
-    ev_inject_mouse(make_pos(start.x + dx, start.y), true);
-    expect_eq(ui_slider_event(&sl), exp_changed);
-    expect_near(ui_slider_value(&sl), exp_val, 1e-6);
+    ev_inject_mouse(make_pos(start.x + c->dx, start.y), true);
+    expect_eq(ui_slider_event(&sl), c->exp.changed);
+    expect_near(ui_slider_value(&sl), c->exp.val, 1e-6);
 
-    ev_inject_button(ev_button_left, ev_state_up, mods);
+    ev_inject_button(ev_button_left, ev_state_up, c->mods);
     expect(!ui_slider_event(&sl));
     expect(!ui_capture_any());
-    expect_eq(sl.editing, (bool) !exp_changed);
+    expect_eq(sl.editing, (bool) !c->exp.changed);
 
     ui_slider_free(&sl);
     ui_test_end();
@@ -129,19 +133,21 @@ static void t_slider_modes_and_render(void)
 
 static void t_slider_drag_scrub_modifiers(void)
 {
-    // Below 3 DIP threshold: does not scrub.
-    slider_check_drag_case(test_loc_here(), 50.0, 0.0, 100.0, 1.0, ev_mods_nil, 2, 50.0, false);
-
-    // Bounded scrub across 200px width: +50px -> +25.0; Shift -> +2.5; Ctrl -> snap to step.
-    slider_check_drag_case(test_loc_here(), 20.0, 0.0, 100.0, 5.0, ev_mods_nil, 50, 45.0, true);
-    slider_check_drag_case(test_loc_here(), 20.0, 0.0, 100.0, 5.0, ev_mods_shift, 50, 22.5, true);
-    slider_check_drag_case(test_loc_here(), 20.0, 0.0, 100.0, 10.0, ev_mods_ctrl, 34, 40.0, true);
-    slider_check_drag_case(test_loc_here(), 20.0, 0.0, 100.0, 1.0, ev_mods_nil, 500, 100.0, true);
-    slider_check_drag_case(test_loc_here(), 20.0, 0.0, 100.0, 1.0, ev_mods_nil, -500, 0.0, true);
-
-    // Unbounded scrub: step per 2 DIP (step=2, dx=10 -> +10; Shift -> +1).
-    slider_check_drag_case(test_loc_here(), 10.0, 0.0, 0.0, 2.0, ev_mods_nil, 10, 20.0, true);
-    slider_check_drag_case(test_loc_here(), 10.0, 0.0, 0.0, 2.0, ev_mods_shift, 10, 11.0, true);
+    static const struct slider_drag_case cases[] = {
+        // Below 3 DIP threshold: does not scrub.
+        { 50.0, 0.0, 100.0, 1.0, ev_mods_nil, 2, { 50.0, false } },
+        // Bounded scrub across 200px width: +50px -> +25.0; Shift -> +2.5; Ctrl -> snap to step.
+        { 20.0, 0.0, 100.0, 5.0, ev_mods_nil, 50, { 45.0, true } },
+        { 20.0, 0.0, 100.0, 5.0, ev_mods_shift, 50, { 22.5, true } },
+        { 20.0, 0.0, 100.0, 10.0, ev_mods_ctrl, 34, { 40.0, true } },
+        { 20.0, 0.0, 100.0, 1.0, ev_mods_nil, 500, { 100.0, true } },
+        { 20.0, 0.0, 100.0, 1.0, ev_mods_nil, -500, { 0.0, true } },
+        // Unbounded scrub: step per 2 DIP (step=2, dx=10 -> +10; Shift -> +1).
+        { 10.0, 0.0, 0.0, 2.0, ev_mods_nil, 10, { 20.0, true } },
+        { 10.0, 0.0, 0.0, 2.0, ev_mods_shift, 10, { 11.0, true } },
+    };
+    for (size_t i = 0; i < array_len(cases); ++i)
+        slider_check_drag_case(test_loc_here(), &cases[i]);
 }
 
 static void t_slider_inline_edit(void)

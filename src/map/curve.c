@@ -480,27 +480,6 @@ static inline struct pt map_curve_lerp_safe(struct pt a, struct pt b, double t)
     return make_pt(u * a.x + t * b.x, u * a.y + t * b.y);
 }
 
-static struct pt map_curve_catmull_handle(
-        struct pt prev, struct pt curr, struct pt next,
-        double d_prev, double d_next)
-{
-    struct pt fb = map_curve_lerp_safe(curr, next, 1.0 / 3.0);
-    double sum_d = d_prev + d_next;
-    if (d_prev <= map_curve_knot_eps || !isfinite(d_prev) ||
-        !isfinite(d_next) || !f64_is_pos(sum_d))
-    {
-        return fb;
-    }
-
-    double w_next = d_prev / (3.0 * sum_d);
-    double w_prev = (d_next / (3.0 * d_prev)) * (d_next / sum_d);
-
-    struct pt h = make_pt(
-            curr.x + w_next * (next.x - curr.x) + w_prev * (curr.x - prev.x),
-            curr.y + w_next * (next.y - curr.y) + w_prev * (curr.y - prev.y));
-    return pt_finite(h) ? h : fb;
-}
-
 static bool map_curve_flatten_catmull(
         const struct map_curve *c, double tol,
         pt_arr *tmp, map_curve_f64_arr *cum, struct map_curve_flat *out)
@@ -535,8 +514,8 @@ static bool map_curve_flatten_catmull(
         double d2 = sqrt(dist12);
         double d3 = sqrt(pt_dist(p2, p3));
         if (d2 > map_curve_knot_eps) {
-            struct pt c1 = map_curve_catmull_handle(p0, p1, p2, d1, d2);
-            struct pt c2 = map_curve_catmull_handle(p3, p2, p1, d3, d2);
+            struct pt c1 = curve_catmull_handle(p0, p1, p2, d1, d2);
+            struct pt c2 = curve_catmull_handle(p3, p2, p1, d3, d2);
             arr_clear(tmp);
             curve_cubic_to(tmp, p1, c1, c2, p2, tol);
             if (!map_curve_push_subspan(out, p1, tmp->v, tmp->len, (uint32_t) i, 0.0, 1.0, cum))

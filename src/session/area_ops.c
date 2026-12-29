@@ -455,8 +455,9 @@ static bool session_detach_wall_op_tx(
             arr_push(&pids, bp->portal_id);
             arr_push(&pvals, np);
         }
-        bool ok = session_push_portals_props(
-                pids.v, pids.len, pvals.v, str_lit("Detach Wall Op"), 0, false, nullptr);
+        bool ok = session_push_portals_props(&(struct session_props_req) {
+            .ids = pids.v, .len = pids.len, .label = str_lit("Detach Wall Op"),
+        }, pvals.v, nullptr);
         for (size_t k = 0; k < pvals.len; ++k) map_portal_free(&pvals.v[k]);
         if (!ok) return false;
     }

@@ -337,6 +337,59 @@ static void t_light_oracle_cpu_raytracer_local(void)
 // 3. Whole-image physical & mathematical invariants across oblique angles
 // -----------------------------------------------------------------------------
 
+static int light_oracle_max_box_r(
+        const struct image *img, struct rect box, struct pos *out_at)
+{
+    int max_v = 0;
+    struct pos at = {0};
+    for (unit y = box.y; y <= box.y + box.h; ++y) {
+        for (unit x = box.x; x <= box.x + box.w; ++x) {
+            int v = image_at((struct image *) img, (uint32_t) x, (uint32_t) y)->r;
+            if (v > max_v) { max_v = v; at = make_pos(x, y); }
+        }
+    }
+    *out_at = at;
+    return max_v;
+}
+
+static void light_oracle_check_watertight_room(
+        struct dim vp, struct render_light *rl,
+        struct render_target *albedo, struct render_target *roof,
+        const struct render_light_composite_opts *comp)
+{
+    static const float az_list[] = { 0.31f, 0.55f, 1.13f, 2.09f, 3.71f, 5.17f };
+    static const float el_list[] = { 0.40f, 0.85f };
+    for (size_t ai = 0; ai < array_len(az_list); ++ai) {
+        for (size_t ei = 0; ei < array_len(el_list); ++ei) {
+            bool hard = ((ai + ei) & 1U) != 0U;
+            render_light_set_quality(rl, (struct render_light_opts) {
+                .disable_contact_ao = true,
+                .disable_obj_shadows = true,
+                .hard_wall_shadows = hard,
+            });
+            render_light_set_env(rl, (struct render_light_env) {
+                .roof_mask = roof,
+                .roof_area = make_render_proj(0.0, 0.0, 64.0, 64.0),
+                .roof_height = 14.0f,
+                .sun = {
+                    .on = true, .color = rgba_white(), .intensity = 1.0f,
+                    .azimuth = az_list[ai], .elevation = el_list[ei],
+                    .angular_radius = 0.07f, .indoor_atten = 0.0f,
+                },
+            });
+            locus_cleanup(image_free) struct image img =
+                    light_oracle_solve_read(vp, rl, albedo, *comp);
+            struct pos at = {0};
+            int max_in = light_oracle_max_box_r(&img, make_rect(18, 18, 28, 28), &at);
+            test_scope_push(
+                    test_loc_here(), "watertight az=%.2f el=%.2f hard=%d leak=%d at (%ld,%ld)",
+                    (double) az_list[ai], (double) el_list[ei], (int) hard, max_in, at.x, at.y);
+            expect_le(max_in, 2);
+            test_scope_pop();
+        }
+    }
+}
+
 static void t_light_oracle_whole_image_invariants(void)
 {
     const struct dim vp = make_dim(64, 64);
@@ -368,44 +421,7 @@ static void t_light_oracle_whole_image_invariants(void)
         { .a = make_pt(16, 48), .b = make_pt(16, 16), .height = 14.0f, .opacity = 1.0f },
     };
     light_oracle_upload_walls(rl, closed_walls, array_len(closed_walls));
-
-    static const float az_list[] = { 0.31f, 0.55f, 1.13f, 2.09f, 3.71f, 5.17f };
-    static const float el_list[] = { 0.40f, 0.85f };
-    for (size_t ai = 0; ai < array_len(az_list); ++ai) {
-        for (size_t ei = 0; ei < array_len(el_list); ++ei) {
-            bool hard = ((ai + ei) & 1U) != 0U;
-            render_light_set_quality(rl, (struct render_light_opts) {
-                .disable_contact_ao = true,
-                .disable_obj_shadows = true,
-                .hard_wall_shadows = hard,
-            });
-            render_light_set_env(rl, (struct render_light_env) {
-                .roof_mask = roof,
-                .roof_area = make_render_proj(0.0, 0.0, 64.0, 64.0),
-                .roof_height = 14.0f,
-                .sun = {
-                    .on = true, .color = rgba_white(), .intensity = 1.0f,
-                    .azimuth = az_list[ai], .elevation = el_list[ei],
-                    .angular_radius = 0.07f, .indoor_atten = 0.0f,
-                },
-            });
-            locus_cleanup(image_free) struct image img =
-                    light_oracle_solve_read(vp, rl, albedo, comp);
-            int max_in = 0;
-            uint32_t lx = 0, ly = 0;
-            for (uint32_t y = 18; y <= 46; ++y) {
-                for (uint32_t x = 18; x <= 46; ++x) {
-                    int v = image_at(&img, x, y)->r;
-                    if (v > max_in) { max_in = v; lx = x; ly = y; }
-                }
-            }
-            test_scope_push(
-                    test_loc_here(), "watertight az=%.2f el=%.2f hard=%d leak=%d at (%u,%u)",
-                    (double) az_list[ai], (double) el_list[ei], (int) hard, max_in, lx, ly);
-            expect_le(max_in, 2);
-            test_scope_pop();
-        }
-    }
+    light_oracle_check_watertight_room(vp, rl, albedo, roof, &comp);
 
     // B. Single shadowed south window (solid north/east/west walls): ZERO sun leak
     //    anywhere in the shadowed exterior wake south of y=48 (even at indoor_atten=0).
@@ -838,6 +854,68 @@ static void light_oracle_fuzz_push_seg(
     };
 }
 
+static size_t light_oracle_build_sun_cmp_walls(
+        const struct light_oracle_scene *sc, const struct pt corners[4],
+        const struct render_light_env *env, bool hard_walls,
+        size_t cap, struct light_oracle_wall *out_walls)
+{
+    bool crisp_sun = tanf(env->sun.angular_radius) <= 1e-5f;
+    bool hard_wall_ray = hard_walls || crisp_sun;
+    if (!sc->roof.active && !hard_wall_ray) return 0;
+
+    memcpy(out_walls, sc->walls, sc->walls_len * sizeof(out_walls[0]));
+    size_t n = sc->walls_len;
+    double d_x = -(double) cosf(env->sun.azimuth);
+    double d_y = -(double) sinf(env->sun.azimuth);
+    double inv_tan = 1.0 / (double) tanf(env->sun.elevation);
+
+    if (sc->roof.active) {
+        // Also skip the 1-px GL_LINEAR bilinear roof-mask boundary projected onto the floor.
+        double s_r = (double) sc->roof.height * inv_tan;
+        double sx = d_x * s_r;
+        double sy = d_y * s_r;
+        struct pt rc[4] = {
+            make_pt(sc->roof.x0 - sx, sc->roof.y0 - sy),
+            make_pt(sc->roof.x1 - sx, sc->roof.y0 - sy),
+            make_pt(sc->roof.x1 - sx, sc->roof.y1 - sy),
+            make_pt(sc->roof.x0 - sx, sc->roof.y1 - sy),
+        };
+        for (size_t i = 0; i < 4; ++i)
+            out_walls[n++] = (struct light_oracle_wall) { .a = rc[i], .b = rc[(i + 1) & 3U] };
+        // On a razor-sharp 1-ray sun with under-roof transit attenuation, the 2 outer
+        // silhouette corner rays also graze the 1-px GL_LINEAR roof-mask corner.
+        if (env->sun.indoor_atten > 0.0f && crisp_sun) {
+            size_t c0 = (sx * sy >= 0.0) ? 1U : 0U;
+            out_walls[n++] = (struct light_oracle_wall) { .a = corners[c0], .b = rc[c0] };
+            out_walls[n++] = (struct light_oracle_wall) {
+                .a = corners[c0 + 2U], .b = rc[c0 + 2U],
+            };
+        }
+    }
+
+    // On any single-ray hard wall shadow (hard_walls or crisp_sun), exact 45 deg
+    // wall-endpoint rays straddle float32 vs float64 sign flips at pixel centers;
+    // exclude their 1-px ridge.
+    if (hard_wall_ray) {
+        for (size_t i = 0; i < sc->walls_len && n + 2 <= cap; ++i) {
+            double sh = sc->walls[i].infinite ? 96.0 : (double) sc->walls[i].height * inv_tan;
+            double wx = d_x * sh;
+            double wy = d_y * sh;
+            out_walls[n++] = (struct light_oracle_wall) {
+                .a = sc->walls[i].a,
+                .b = make_pt(sc->walls[i].a.x - wx, sc->walls[i].a.y - wy),
+            };
+            out_walls[n++] = (struct light_oracle_wall) {
+                .a = sc->walls[i].b,
+                .b = make_pt(sc->walls[i].b.x - wx, sc->walls[i].b.y - wy),
+            };
+        }
+    }
+
+    assert(n <= cap);
+    return n;
+}
+
 static void light_oracle_fuzz_sun(
         struct test_fuzz *fz, struct light_oracle_fuzz_ctx *ctx)
 {
@@ -921,55 +999,9 @@ static void light_oracle_fuzz_sun(
 
     struct light_oracle_scene cmp_sc = sc;
     struct light_oracle_wall cmp_walls[64];
-    size_t cmp_n = sc.walls_len;
-    bool crisp_sun = tanf(env.sun.angular_radius) <= 1e-5f;
-    bool hard_wall_ray = hard_walls || crisp_sun;
-    bool use_cmp = roofed || hard_wall_ray;
-    if (use_cmp) {
-        memcpy(cmp_walls, sc.walls, sc.walls_len * sizeof(cmp_walls[0]));
-        double d_x = -(double) cosf(env.sun.azimuth);
-        double d_y = -(double) sinf(env.sun.azimuth);
-        double inv_tan = 1.0 / (double) tanf(env.sun.elevation);
-        if (roofed) {
-            // Also skip the 1-px GL_LINEAR bilinear roof-mask boundary projected onto the floor.
-            double s_r = (double) roof_h * inv_tan;
-            double sx = d_x * s_r;
-            double sy = d_y * s_r;
-            struct pt rc[4] = {
-                make_pt(x0 - sx, y0 - sy), make_pt(x1 - sx, y0 - sy),
-                make_pt(x1 - sx, y1 - sy), make_pt(x0 - sx, y1 - sy),
-            };
-            for (size_t i = 0; i < 4; ++i)
-                cmp_walls[cmp_n++] = (struct light_oracle_wall) { .a = rc[i], .b = rc[(i + 1) & 3U] };
-            // On a razor-sharp 1-ray sun with under-roof transit attenuation, the 2 outer
-            // silhouette corner rays also graze the 1-px GL_LINEAR roof-mask corner.
-            if (env.sun.indoor_atten > 0.0f && crisp_sun) {
-                size_t c0 = (sx * sy >= 0.0) ? 1U : 0U;
-                cmp_walls[cmp_n++] = (struct light_oracle_wall) { .a = corners[c0], .b = rc[c0] };
-                cmp_walls[cmp_n++] = (struct light_oracle_wall) {
-                    .a = corners[c0 + 2U], .b = rc[c0 + 2U],
-                };
-            }
-        }
-        // On any single-ray hard wall shadow (hard_walls or crisp_sun), exact 45 deg
-        // wall-endpoint rays straddle float32 vs float64 sign flips at pixel centers;
-        // exclude their 1-px ridge.
-        if (hard_wall_ray) {
-            for (size_t i = 0; i < sc.walls_len && cmp_n + 2 <= array_len(cmp_walls); ++i) {
-                double sh = sc.walls[i].infinite ? 96.0 : (double) sc.walls[i].height * inv_tan;
-                double wx = d_x * sh;
-                double wy = d_y * sh;
-                cmp_walls[cmp_n++] = (struct light_oracle_wall) {
-                    .a = sc.walls[i].a,
-                    .b = make_pt(sc.walls[i].a.x - wx, sc.walls[i].a.y - wy),
-                };
-                cmp_walls[cmp_n++] = (struct light_oracle_wall) {
-                    .a = sc.walls[i].b,
-                    .b = make_pt(sc.walls[i].b.x - wx, sc.walls[i].b.y - wy),
-                };
-            }
-        }
-        assert(cmp_n <= array_len(cmp_walls));
+    size_t cmp_n = light_oracle_build_sun_cmp_walls(
+            &sc, corners, &env, hard_walls, array_len(cmp_walls), cmp_walls);
+    if (cmp_n) {
         cmp_sc.walls = cmp_walls;
         cmp_sc.walls_len = cmp_n;
     }
@@ -985,6 +1017,95 @@ static void light_oracle_fuzz_sun(
     test_scope_pop();
 }
 
+static struct pt light_oracle_fuzz_build_local_walls(
+        struct test_fuzz *fz, struct light_oracle_fuzz_walls *walls,
+        bool is_lwall, float wall_h, bool infinite)
+{
+    if (is_lwall) {
+        double cx = (double) test_fuzz_irange(fz, 18, 30);
+        double cy = (double) test_fuzz_irange(fz, 18, 30);
+        double x_end = (cx >= 24.0) ? 4.0 : 44.0;
+        double y_end = (cy >= 24.0) ? 4.0 : 44.0;
+        bool win2 = test_fuzz_bool(fz);
+        light_oracle_fuzz_push_seg(
+                fz, walls, make_pt(x_end, cy), make_pt(cx, cy), wall_h, infinite, true);
+        light_oracle_fuzz_push_seg(
+                fz, walls, make_pt(cx, cy), make_pt(cx, y_end), wall_h, infinite, win2);
+
+        double lx = test_fuzz_bool(fz)
+            ? test_fuzz_f64(fz, 5.0, cx - 5.5) : test_fuzz_f64(fz, cx + 5.5, 43.0);
+        double ly = test_fuzz_bool(fz)
+            ? test_fuzz_f64(fz, 5.0, cy - 5.5) : test_fuzz_f64(fz, cy + 5.5, 43.0);
+        return make_pt(lx, ly);
+    }
+
+    bool vert = test_fuzz_bool(fz);
+    double coord = (double) test_fuzz_irange(fz, 18, 30);
+    double mid = (double) test_fuzz_irange(fz, 20, 28);
+    bool two_win = test_fuzz_bool(fz);
+    struct pt p0 = vert ? make_pt(coord, 4.0)  : make_pt(4.0, coord);
+    struct pt pm = vert ? make_pt(coord, mid)  : make_pt(mid, coord);
+    struct pt p1 = vert ? make_pt(coord, 44.0) : make_pt(44.0, coord);
+    if (two_win) {
+        light_oracle_fuzz_push_seg(fz, walls, p0, pm, wall_h, infinite, true);
+        light_oracle_fuzz_push_seg(fz, walls, pm, p1, wall_h, infinite, true);
+    }
+    else {
+        light_oracle_fuzz_push_seg(fz, walls, p0, p1, wall_h, infinite, true);
+    }
+    double side = test_fuzz_bool(fz)
+        ? test_fuzz_f64(fz, 5.0, coord - 5.5) : test_fuzz_f64(fz, coord + 5.5, 43.0);
+    double along = test_fuzz_f64(fz, 8.0, 40.0);
+    return vert ? make_pt(side, along) : make_pt(along, side);
+}
+
+static size_t light_oracle_build_local_cmp_walls(
+        const struct light_oracle_scene *sc, const struct render_light_src *src,
+        bool hard_walls, size_t cap, struct light_oracle_wall *out_walls)
+{
+    bool hard_cone = src->spread > 0.0f && src->cone_soft <= 1e-5f;
+    if (!hard_cone && !hard_walls) return 0;
+
+    memcpy(out_walls, sc->walls, sc->walls_len * sizeof(out_walls[0]));
+    size_t n = sc->walls_len;
+    if (hard_cone) {
+        // Exclude the 2 zero-width hard-cone boundary rays where float32 vs float64
+        // dot(d, dir) == cos(spread) ties can flip at exact diagonal pixel centers.
+        double a_lo = (double) src->angle - (double) src->spread;
+        double a_hi = (double) src->angle + (double) src->spread;
+        out_walls[n++] = (struct light_oracle_wall) {
+            .a = src->pos,
+            .b = make_pt(src->pos.x + cos(a_lo) * (double) src->radius,
+                         src->pos.y + sin(a_lo) * (double) src->radius),
+        };
+        out_walls[n++] = (struct light_oracle_wall) {
+            .a = src->pos,
+            .b = make_pt(src->pos.x + cos(a_hi) * (double) src->radius,
+                         src->pos.y + sin(a_hi) * (double) src->radius),
+        };
+    }
+    if (hard_walls) {
+        // Exclude zero-width hard-wall endpoint shadow rays where float32 light pos
+        // rounding vs float64 can flip sign along exact diagonal corner rays.
+        for (size_t i = 0; i < sc->walls_len && n + 2 <= cap; ++i) {
+            struct pt eps[2] = { sc->walls[i].a, sc->walls[i].b };
+            for (size_t k = 0; k < 2; ++k) {
+                double ex = eps[k].x - src->pos.x;
+                double ey = eps[k].y - src->pos.y;
+                double d = hypot(ex, ey);
+                if (d <= 1e-4 || d >= (double) src->radius) continue;
+                out_walls[n++] = (struct light_oracle_wall) {
+                    .a = eps[k],
+                    .b = make_pt(src->pos.x + (ex / d) * (double) src->radius,
+                                 src->pos.y + (ey / d) * (double) src->radius),
+                };
+            }
+        }
+    }
+    assert(n <= cap);
+    return n;
+}
+
 static void light_oracle_fuzz_local(
         struct test_fuzz *fz, struct light_oracle_fuzz_ctx *ctx)
 {
@@ -992,70 +1113,8 @@ static void light_oracle_fuzz_local(
     bool infinite = test_fuzz_chance(fz, 1, 3);
     float wall_h = (float) test_fuzz_f64(fz, 5.0, 16.0);
     struct light_oracle_fuzz_walls walls = {0};
-    double lx = 0.0, ly = 0.0;
-
-    if (!is_lwall) {
-        bool vert = test_fuzz_bool(fz);
-        double coord = (double) test_fuzz_irange(fz, 18, 30);
-        double mid = (double) test_fuzz_irange(fz, 20, 28);
-        bool two_win = test_fuzz_bool(fz);
-        if (vert) {
-            if (two_win) {
-                light_oracle_fuzz_push_seg(
-                        fz, &walls, make_pt(coord, 4.0), make_pt(coord, mid),
-                        wall_h, infinite, true);
-                light_oracle_fuzz_push_seg(
-                        fz, &walls, make_pt(coord, mid), make_pt(coord, 44.0),
-                        wall_h, infinite, true);
-            }
-            else {
-                light_oracle_fuzz_push_seg(
-                        fz, &walls, make_pt(coord, 4.0), make_pt(coord, 44.0),
-                        wall_h, infinite, true);
-            }
-            lx = test_fuzz_bool(fz)
-                ? test_fuzz_f64(fz, 5.0, coord - 5.5)
-                : test_fuzz_f64(fz, coord + 5.5, 43.0);
-            ly = test_fuzz_f64(fz, 8.0, 40.0);
-        }
-        else {
-            if (two_win) {
-                light_oracle_fuzz_push_seg(
-                        fz, &walls, make_pt(4.0, coord), make_pt(mid, coord),
-                        wall_h, infinite, true);
-                light_oracle_fuzz_push_seg(
-                        fz, &walls, make_pt(mid, coord), make_pt(44.0, coord),
-                        wall_h, infinite, true);
-            }
-            else {
-                light_oracle_fuzz_push_seg(
-                        fz, &walls, make_pt(4.0, coord), make_pt(44.0, coord),
-                        wall_h, infinite, true);
-            }
-            lx = test_fuzz_f64(fz, 8.0, 40.0);
-            ly = test_fuzz_bool(fz)
-                ? test_fuzz_f64(fz, 5.0, coord - 5.5)
-                : test_fuzz_f64(fz, coord + 5.5, 43.0);
-        }
-    }
-    else {
-        double cx = (double) test_fuzz_irange(fz, 18, 30);
-        double cy = (double) test_fuzz_irange(fz, 18, 30);
-        double x_end = (cx >= 24.0) ? 4.0 : 44.0;
-        double y_end = (cy >= 24.0) ? 4.0 : 44.0;
-        bool win2 = test_fuzz_bool(fz);
-        light_oracle_fuzz_push_seg(
-                fz, &walls, make_pt(x_end, cy), make_pt(cx, cy), wall_h, infinite, true);
-        light_oracle_fuzz_push_seg(
-                fz, &walls, make_pt(cx, cy), make_pt(cx, y_end), wall_h, infinite, win2);
-
-        lx = test_fuzz_bool(fz)
-            ? test_fuzz_f64(fz, 5.0, cx - 5.5)
-            : test_fuzz_f64(fz, cx + 5.5, 43.0);
-        ly = test_fuzz_bool(fz)
-            ? test_fuzz_f64(fz, 5.0, cy - 5.5)
-            : test_fuzz_f64(fz, cy + 5.5, 43.0);
-    }
+    struct pt lpos = light_oracle_fuzz_build_local_walls(fz, &walls, is_lwall, wall_h, infinite);
+    double lx = lpos.x, ly = lpos.y;
 
     struct light_oracle_scene sc = { .walls = walls.v, .walls_len = walls.len };
     bool hard_walls = test_fuzz_bool(fz);
@@ -1100,47 +1159,11 @@ static void light_oracle_fuzz_local(
 
     struct light_oracle_scene cmp_sc = sc;
     struct light_oracle_wall cmp_walls[24];
-    bool hard_cone = src.spread > 0.0f && src.cone_soft <= 1e-5f;
-    if (hard_cone || hard_walls) {
-        memcpy(cmp_walls, sc.walls, sc.walls_len * sizeof(cmp_walls[0]));
-        size_t n = sc.walls_len;
-        if (hard_cone) {
-            // Exclude the 2 zero-width hard-cone boundary rays where float32 vs float64
-            // dot(d, dir) == cos(spread) ties can flip at exact diagonal pixel centers.
-            double a_lo = (double) src.angle - (double) src.spread;
-            double a_hi = (double) src.angle + (double) src.spread;
-            cmp_walls[n++] = (struct light_oracle_wall) {
-                .a = src.pos,
-                .b = make_pt(src.pos.x + cos(a_lo) * (double) src.radius,
-                             src.pos.y + sin(a_lo) * (double) src.radius),
-            };
-            cmp_walls[n++] = (struct light_oracle_wall) {
-                .a = src.pos,
-                .b = make_pt(src.pos.x + cos(a_hi) * (double) src.radius,
-                             src.pos.y + sin(a_hi) * (double) src.radius),
-            };
-        }
-        if (hard_walls) {
-            // Exclude zero-width hard-wall endpoint shadow rays where float32 light pos
-            // rounding vs float64 can flip sign along exact diagonal corner rays.
-            for (size_t i = 0; i < sc.walls_len && n + 2 <= array_len(cmp_walls); ++i) {
-                struct pt eps[2] = { sc.walls[i].a, sc.walls[i].b };
-                for (size_t k = 0; k < 2; ++k) {
-                    double ex = eps[k].x - src.pos.x;
-                    double ey = eps[k].y - src.pos.y;
-                    double d = hypot(ex, ey);
-                    if (d <= 1e-4 || d >= (double) src.radius) continue;
-                    cmp_walls[n++] = (struct light_oracle_wall) {
-                        .a = eps[k],
-                        .b = make_pt(src.pos.x + (ex / d) * (double) src.radius,
-                                     src.pos.y + (ey / d) * (double) src.radius),
-                    };
-                }
-            }
-        }
-        assert(n <= array_len(cmp_walls));
+    size_t cmp_n = light_oracle_build_local_cmp_walls(
+            &sc, &src, hard_walls, array_len(cmp_walls), cmp_walls);
+    if (cmp_n) {
         cmp_sc.walls = cmp_walls;
-        cmp_sc.walls_len = n;
+        cmp_sc.walls_len = cmp_n;
     }
 
     struct light_oracle_diff d = light_oracle_compare(&cmp_sc, &gpu, &cpu, 1.8, 52);

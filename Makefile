@@ -180,6 +180,16 @@ style-audit:
 	@echo -e "\e[32m[style]\e[0m audit"
 	@python3 scripts/check-style.py --changed
 
+.PHONY: smells
+smells:
+	@echo -e "\e[32m[smells]\e[0m report"
+	@python3 scripts/check-smells.py
+
+.PHONY: smells-audit
+smells-audit:
+	@echo -e "\e[32m[smells]\e[0m audit"
+	@python3 scripts/check-smells.py --changed
+
 
 # -----------------------------------------------------------------------------
 # flavors

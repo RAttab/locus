@@ -258,32 +258,49 @@ static bool io_r_curve(
     return true;
 }
 
+struct io_r_curve_style_fields
+{
+    struct map_asset_ref *asset;
+    double *scale;
+    double *miter_limit;
+    bool *flip;
+    enum path_join *join;
+    struct rgba *tint;
+};
+
+static int io_r_curve_style_common(
+        struct reader *in, struct str key, const struct io_r_curve_style_fields *f)
+{
+    if (str_eq(key, str_lit("asset")))
+        return io_r_asset(in, f->asset) ? 1 : -1;
+    if (str_eq(key, str_lit("scale")))
+        return (io_r_f64(in, f->scale) && reader_close(in)) ? 1 : -1;
+    if (str_eq(key, str_lit("miter-limit")))
+        return (io_r_f64(in, f->miter_limit) && reader_close(in)) ? 1 : -1;
+    if (str_eq(key, str_lit("flip")))
+        return (reader_bool(in, f->flip) && reader_close(in)) ? 1 : -1;
+    if (str_eq(key, str_lit("join")))
+        return io_r_join(in, f->join) ? 1 : -1;
+    if (str_eq(key, str_lit("tint")))
+        return io_r_rgba(in, f->tint) ? 1 : -1;
+    return 0;
+}
+
 static bool io_r_path_style(
         const struct io_sexpr_r_ctx *ctx, struct reader *in, struct map_path_style *out)
 {
     map_path_style_free(out);
     *out = map_path_style_default();
+    const struct io_r_curve_style_fields common = {
+        .asset = &out->asset, .scale = &out->scale, .miter_limit = &out->miter_limit,
+        .flip = &out->flip, .join = &out->join, .tint = &out->tint,
+    };
     struct str key = {0};
     while (reader_next_form(in, &key)) {
-        if (str_eq(key, str_lit("asset"))) {
-            if (!io_r_asset(in, &out->asset)) return false;
-        }
-        else if (str_eq(key, str_lit("scale"))) {
-            if (!io_r_f64(in, &out->scale) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("miter-limit"))) {
-            if (!io_r_f64(in, &out->miter_limit) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("flip"))) {
-            if (!reader_bool(in, &out->flip) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("join"))) {
-            if (!io_r_join(in, &out->join)) return false;
-        }
-        else if (str_eq(key, str_lit("tint"))) {
-            if (!io_r_rgba(in, &out->tint)) return false;
-        }
-        else if (str_eq(key, str_lit("start"))) {
+        int r = io_r_curve_style_common(in, key, &common);
+        if (r < 0) return false;
+        if (r > 0) continue;
+        if (str_eq(key, str_lit("start"))) {
             if (!io_r_end_opts(in, &out->ends.start)) return false;
         }
         else if (str_eq(key, str_lit("end"))) {
@@ -359,27 +376,16 @@ static bool io_r_wall_style(
 {
     map_wall_style_free(out);
     *out = map_wall_style_default();
+    const struct io_r_curve_style_fields common = {
+        .asset = &out->asset, .scale = &out->scale, .miter_limit = &out->miter_limit,
+        .flip = &out->flip, .join = &out->join, .tint = &out->tint,
+    };
     struct str key = {0};
     while (reader_next_form(in, &key)) {
-        if (str_eq(key, str_lit("asset"))) {
-            if (!io_r_asset(in, &out->asset)) return false;
-        }
-        else if (str_eq(key, str_lit("scale"))) {
-            if (!io_r_f64(in, &out->scale) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("miter-limit"))) {
-            if (!io_r_f64(in, &out->miter_limit) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("join"))) {
-            if (!io_r_join(in, &out->join)) return false;
-        }
-        else if (str_eq(key, str_lit("flip"))) {
-            if (!reader_bool(in, &out->flip) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("tint"))) {
-            if (!io_r_rgba(in, &out->tint)) return false;
-        }
-        else if (str_eq(key, str_lit("end-cap"))) {
+        int r = io_r_curve_style_common(in, key, &common);
+        if (r < 0) return false;
+        if (r > 0) continue;
+        if (str_eq(key, str_lit("end-cap"))) {
             if (!io_r_wall_end_cap(ctx, in, out)) return false;
         }
         else if (str_eq(key, str_lit("light"))) {

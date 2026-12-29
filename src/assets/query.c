@@ -105,27 +105,31 @@ static uint32_t query_score_tag_one(struct str tag, struct str needle, uint32_t 
     return str_contains_ci(tag, needle) ? locus_max(best, 800U) : best;
 }
 
-static uint32_t query_score_tags(
-        const struct assets_catalog *cat, const struct assets_entry_rec *e,
-        const struct assets_user_tag_cfg *utags, struct str needle)
+struct query_entry_ctx {
+    const struct assets_catalog *cat;
+    const struct assets_entry_rec *e;
+    const struct assets_pack_rec *p;
+    const struct assets_user_tag_cfg *utags;
+};
+
+static uint32_t query_score_tags(const struct query_entry_ctx *ec, struct str needle)
 {
     uint32_t best = 0;
-    for (uint32_t k = 0; k < e->tags.len && best < 1200U; ++k)
-        best = query_score_tag_one(assets_catalog_entry_tag(cat, e, k), needle, best);
+    for (uint32_t k = 0; k < ec->e->tags.len && best < 1200U; ++k)
+        best = query_score_tag_one(assets_catalog_entry_tag(ec->cat, ec->e, k), needle, best);
 
-    if (!utags || best >= 1200U) return best;
-    for (size_t k = 0; k < utags->tags.len && best < 1200U; ++k)
-        best = query_score_tag_one(strbuf_str(&utags->tags.v[k]), needle, best);
+    if (!ec->utags || best >= 1200U) return best;
+    for (size_t k = 0; k < ec->utags->tags.len && best < 1200U; ++k)
+        best = query_score_tag_one(strbuf_str(&ec->utags->tags.v[k]), needle, best);
     return best;
 }
 
-static uint32_t query_score_pack(
-        const struct assets_catalog *cat, const struct assets_pack_rec *p, struct str needle)
+static uint32_t query_score_pack(const struct query_entry_ctx *ec, struct str needle)
 {
     struct str fields[3] = {
-        assets_catalog_str(cat, p->pack_id),
-        assets_catalog_str(cat, p->name),
-        assets_catalog_str(cat, p->author),
+        assets_catalog_str(ec->cat, ec->p->pack_id),
+        assets_catalog_str(ec->cat, ec->p->name),
+        assets_catalog_str(ec->cat, ec->p->author),
     };
     uint32_t best = 0;
     for (size_t i = 0; i < array_len(fields); ++i) {
@@ -185,46 +189,42 @@ static float query_word_osa_sim(
 }
 
 static float query_best_tag_osa_sim(
-        const struct assets_catalog *cat, const struct assets_entry_rec *e,
-        const struct assets_user_tag_cfg *utags,
-        const struct query_tok *tok, float threshold)
+        const struct query_entry_ctx *ec, const struct query_tok *tok, float threshold)
 {
     float best = 0.0f;
-    for (uint32_t k = 0; k < e->tags.len; ++k) {
+    for (uint32_t k = 0; k < ec->e->tags.len; ++k) {
         float s = query_word_osa_sim(
-                assets_catalog_entry_tag(cat, e, k), tok->val, tok->mask, threshold);
+                assets_catalog_entry_tag(ec->cat, ec->e, k), tok->val, tok->mask, threshold);
         if (s > best) best = s;
     }
-    if (!utags) return best;
-    for (size_t k = 0; k < utags->tags.len; ++k) {
+    if (!ec->utags) return best;
+    for (size_t k = 0; k < ec->utags->tags.len; ++k) {
         float s = query_word_osa_sim(
-                strbuf_str(&utags->tags.v[k]), tok->val, tok->mask, threshold);
+                strbuf_str(&ec->utags->tags.v[k]), tok->val, tok->mask, threshold);
         if (s > best) best = s;
     }
     return best;
 }
 
 static uint32_t query_score_fuzzy(
-        const struct assets_catalog *cat, const struct assets_entry_rec *e,
-        const struct assets_pack_rec *p, const struct assets_user_tag_cfg *utags,
-        const struct query_tok *tok, float threshold)
+        const struct query_entry_ctx *ec, const struct query_tok *tok, float threshold)
 {
     if (threshold >= 1.0f) return 0U;
 
     uint32_t best = 0U;
     float name_sim = query_word_osa_sim(
-            assets_catalog_str(cat, e->name), tok->val, tok->mask, threshold);
+            assets_catalog_str(ec->cat, ec->e->name), tok->val, tok->mask, threshold);
     if (name_sim > 0.0f)
         best = 100U + (uint32_t) lroundf(name_sim * 90.0f);
 
-    float tag_sim = query_best_tag_osa_sim(cat, e, utags, tok, threshold);
+    float tag_sim = query_best_tag_osa_sim(ec, tok, threshold);
     if (tag_sim > 0.0f)
         best = locus_max(best, 40U + (uint32_t) lroundf(tag_sim * 50.0f));
 
     struct str pfields[3] = {
-        assets_catalog_str(cat, p->pack_id),
-        assets_catalog_str(cat, p->name),
-        assets_catalog_str(cat, p->author),
+        assets_catalog_str(ec->cat, ec->p->pack_id),
+        assets_catalog_str(ec->cat, ec->p->name),
+        assets_catalog_str(ec->cat, ec->p->author),
     };
     float pack_sim = 0.0f;
     for (size_t i = 0; i < array_len(pfields); ++i) {
@@ -238,41 +238,38 @@ static uint32_t query_score_fuzzy(
 }
 
 static uint32_t query_score_plain(
-        const struct assets_catalog *cat, const struct assets_entry_rec *e,
-        const struct assets_pack_rec *p, const struct assets_user_tag_cfg *utags,
-        const struct query_tok *tok, float threshold)
+        const struct query_entry_ctx *ec, const struct query_tok *tok, float threshold)
 {
     struct str needle = tok->val;
-    struct str name = assets_catalog_str(cat, e->name);
+    struct str name = assets_catalog_str(ec->cat, ec->e->name);
     uint32_t primary = 0;
     if (str_eq_ci(name, needle)) primary = 10000U;
     else if (str_starts_with_ci(name, needle)) primary = 5000U;
     else if (str_contains_ci(name, needle)) primary = 2500U;
 
-    uint32_t tag_score = query_score_tags(cat, e, utags, needle);
-    uint32_t pack_score = query_score_pack(cat, p, needle);
+    uint32_t tag_score = query_score_tags(ec, needle);
+    uint32_t pack_score = query_score_pack(ec, needle);
     if (pack_score > 400U) pack_score = 400U;
-    uint32_t rel_score = str_contains_ci(assets_catalog_str(cat, e->rel_path), needle) ? 200U : 0U;
+    uint32_t rel_score = str_contains_ci(
+            assets_catalog_str(ec->cat, ec->e->rel_path), needle) ? 200U : 0U;
 
     primary = locus_max(primary, tag_score);
     primary = locus_max(primary, pack_score);
     primary = locus_max(primary, rel_score);
-    if (!primary) return query_score_fuzzy(cat, e, p, utags, tok, threshold);
+    if (!primary) return query_score_fuzzy(ec, tok, threshold);
 
     uint32_t tie = (tag_score ? 10U : 0U) + (pack_score ? 5U : 0U) + (rel_score ? 1U : 0U);
     return primary + tie;
 }
 
 static uint32_t query_score_token(
-        const struct assets_catalog *cat, const struct assets_entry_rec *e,
-        const struct assets_pack_rec *p, const struct assets_user_tag_cfg *utags,
-        const struct query_tok *tok)
+        const struct query_entry_ctx *ec, const struct query_tok *tok)
 {
     switch (tok->kind)
     {
-    case qtok_tag:   { return query_score_tags(cat, e, utags, tok->val); }
-    case qtok_pack:  { return query_score_pack(cat, p, tok->val); }
-    case qtok_plain: { return query_score_plain(cat, e, p, utags, tok, 1.0f); }
+    case qtok_tag:   { return query_score_tags(ec, tok->val); }
+    case qtok_pack:  { return query_score_pack(ec, tok->val); }
+    case qtok_plain: { return query_score_plain(ec, tok, 1.0f); }
     default:         { assert(false); }
     }
 }
@@ -282,45 +279,57 @@ static uint32_t query_score_token(
 // (`plain_matched * 20000 + plain_sum`), so matching more query words always
 // outranks matching fewer even when fuzzy matches are involved.
 // See algos/search.html (Multi-Word OR & Coverage-Dominant Relevance Ranking).
-static bool query_eval_entry(
-        const struct assets_catalog *cat, const struct assets_cfg *cfg,
-        const struct assets_query_opts *opts, const struct bits *pack_mask,
-        const struct query_tok *toks, size_t tok_len,
-        uint32_t entry_ix, uint32_t *score_out)
+struct query_eval_ctx
 {
-    const struct assets_entry_rec *e = &cat->entries.v[entry_ix];
-    if (assets_catalog_pack_disabled(cat, e->pack_ix)) return false;
-    if (!opts->include_wall_ends && (e->flags & asset_flag_wall_end)) return false;
-    if (opts->kind != asset_kind_nil && e->kind != opts->kind) return false;
-    if (opts->kind_mask && !(opts->kind_mask & asset_kind_bit(e->kind))) return false;
-    if (pack_mask && !bits_test(pack_mask, e->pack_ix)) return false;
-    if (opts->colorable_only && !(e->flags & asset_flag_colorable)) return false;
-    if (opts->favorites_only && (!cfg || !hset_test(cfg->fav.set, e->id))) return false;
+    const struct assets_catalog *cat;
+    const struct assets_cfg *cfg;
+    const struct assets_query_opts *opts;
+    const struct bits *pack_mask;
+    const struct query_tok *toks;
+    size_t tok_len;
+};
 
-    if (!tok_len) { *score_out = 1U; return true; }
+static bool query_eval_entry(
+        const struct query_eval_ctx *q, uint32_t entry_ix, uint32_t *score_out)
+{
+    const struct assets_entry_rec *e = &q->cat->entries.v[entry_ix];
+    if (assets_catalog_pack_disabled(q->cat, e->pack_ix)) return false;
+    if (!q->opts->include_wall_ends && (e->flags & asset_flag_wall_end)) return false;
+    if (q->opts->kind != asset_kind_nil && e->kind != q->opts->kind) return false;
+    if (q->opts->kind_mask && !(q->opts->kind_mask & asset_kind_bit(e->kind))) return false;
+    if (q->pack_mask && !bits_test(q->pack_mask, e->pack_ix)) return false;
+    if (q->opts->colorable_only && !(e->flags & asset_flag_colorable)) return false;
+    if (q->opts->favorites_only && (!q->cfg || !hset_test(q->cfg->fav.set, e->id))) return false;
 
-    const struct assets_pack_rec *p = &cat->packs.v[e->pack_ix];
-    const struct assets_user_tag_cfg *utags = query_user_tags(cfg, e->id);
-    float threshold = query_fuzzy_threshold(opts->fuzzy_threshold);
+    if (!q->tok_len) { *score_out = 1U; return true; }
+
+    struct query_entry_ctx ec = {
+        .cat = q->cat,
+        .e = e,
+        .p = &q->cat->packs.v[e->pack_ix],
+        .utags = query_user_tags(q->cfg, e->id),
+    };
+    float threshold = query_fuzzy_threshold(q->opts->fuzzy_threshold);
     uint32_t total = 0;
     uint32_t plain_total = 0;
     uint32_t plain_matched = 0;
     uint32_t plain_sum = 0;
 
-    for (size_t i = 0; i < tok_len; ++i) {
-        if (toks[i].neg) {
-            if (query_score_token(cat, e, p, utags, &toks[i]) > 0U) return false;
+    for (size_t i = 0; i < q->tok_len; ++i) {
+        const struct query_tok *tok = &q->toks[i];
+        if (tok->neg) {
+            if (query_score_token(&ec, tok) > 0U) return false;
             continue;
         }
-        if (toks[i].kind != qtok_plain) {
-            uint32_t s = query_score_token(cat, e, p, utags, &toks[i]);
+        if (tok->kind != qtok_plain) {
+            uint32_t s = query_score_token(&ec, tok);
             if (!s) return false;
             total = u32_saturate_add(total, s);
             continue;
         }
 
         plain_total++;
-        uint32_t s = query_score_plain(cat, e, p, utags, &toks[i], threshold);
+        uint32_t s = query_score_plain(&ec, tok, threshold);
         if (s > 0U) {
             plain_matched++;
             plain_sum = u32_saturate_add(plain_sum, s);
@@ -490,18 +499,16 @@ static bool query_build_pack_mask(
 }
 
 static void query_collect_hits(
-        const struct assets_catalog *cat, const struct assets_cfg *cfg,
-        const struct assets_query_opts *opts, const struct bits *pack_mask,
-        const struct query_tok *toks, size_t tok_len, query_hit_arr *hits)
+        const struct query_eval_ctx *q, query_hit_arr *hits)
 {
     locus_cleanup(arr_cleanup) query_u32_arr cand = {0};
-    bool has_tag = query_collect_union_tags(cat, cfg, opts, &cand);
+    bool has_tag = query_collect_union_tags(q->cat, q->cfg, q->opts, &cand);
 
-    size_t n = has_tag ? cand.len : cat->entries.len;
+    size_t n = has_tag ? cand.len : q->cat->entries.len;
     for (size_t i = 0; i < n; ++i) {
         uint32_t ix = has_tag ? cand.v[i] : (uint32_t) i;
         uint32_t score = 0;
-        if (query_eval_entry(cat, cfg, opts, pack_mask, toks, tok_len, ix, &score))
+        if (query_eval_entry(q, ix, &score))
             arr_push(hits, (struct query_hit) { .ix = ix, .score = score });
     }
 }
@@ -521,7 +528,11 @@ static bool query_run_pipeline(
 
     locus_cleanup(arr_cleanup) query_tok_arr toks = {0};
     query_parse_tokens(opts->text, &toks);
-    query_collect_hits(cat, cfg, opts, has_pack ? &pack_mask : nullptr, toks.v, toks.len, hits);
+    query_collect_hits(&(struct query_eval_ctx) {
+        .cat = cat, .cfg = cfg, .opts = opts,
+        .pack_mask = has_pack ? &pack_mask : nullptr,
+        .toks = toks.v, .tok_len = toks.len,
+    }, hits);
     return hits->len > 0U;
 }
 

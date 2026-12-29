@@ -8,11 +8,6 @@
 // options & paper helpers
 // -----------------------------------------------------------------------------
 
-static bool io_print_f64_near(double a, double b)
-{
-    return fabs(a - b) <= 1e-6 * fmax(1.0, fmax(fabs(a), fabs(b)));
-}
-
 static bool io_print_paper_dim(
         const struct io_print_opts *opts, double *out_w_in, double *out_h_in)
 {
@@ -123,7 +118,7 @@ bool io_print_opts_eq(
     }
 
     if (a->scope != b->scope || a->ppi != b->ppi ||
-        !io_print_f64_near(a->cell_in, b->cell_in) ||
+        !f64_near_rel(a->cell_in, b->cell_in, 1e-6) ||
         a->show.grid != b->show.grid ||
         a->show.lighting != b->show.lighting ||
         a->show.non_print != b->show.non_print ||
@@ -136,15 +131,15 @@ bool io_print_opts_eq(
 
     if (a->tile.paper != b->tile.paper ||
         a->tile.orient != b->tile.orient ||
-        !io_print_f64_near(a->tile.margin_in, b->tile.margin_in) ||
-        !io_print_f64_near(a->tile.overlap_in, b->tile.overlap_in) ||
+        !f64_near_rel(a->tile.margin_in, b->tile.margin_in, 1e-6) ||
+        !f64_near_rel(a->tile.overlap_in, b->tile.overlap_in, 1e-6) ||
         a->tile.crop_marks != b->tile.crop_marks)
     {
         return false;
     }
     if (a->tile.paper == map_paper_custom) {
-        return io_print_f64_near(a->tile.custom.w_in, b->tile.custom.w_in)
-            && io_print_f64_near(a->tile.custom.h_in, b->tile.custom.h_in);
+        return f64_near_rel(a->tile.custom.w_in, b->tile.custom.w_in, 1e-6)
+            && f64_near_rel(a->tile.custom.h_in, b->tile.custom.h_in, 1e-6);
     }
     return true;
 }
@@ -520,26 +515,6 @@ struct io_print_rec io_print_recommend(
     return rec;
 }
 
-static void io_print_append_slug(struct str level_name, struct strbuf *out)
-{
-    size_t start_len = out->len;
-    bool prev_us = false;
-    for (size_t i = 0; i < level_name.len; ++i) {
-        char c = level_name.str[i];
-        if (str_is_alnum(c)) {
-            strbuf_push(out, str_lower_case(c));
-            prev_us = false;
-        }
-        else if (!prev_us && out->len > start_len) {
-            strbuf_push(out, '_');
-            prev_us = true;
-        }
-    }
-    while (out->len > start_len && out->str[out->len - 1U] == '_')
-        strbuf_trunc(out, out->len - 1U);
-    if (out->len == start_len) strbuf_append_cstr(out, "level");
-}
-
 bool io_print_sheet_path(
         struct str base_path, struct str level_name, bool multi_level,
         const struct io_print_sheet *opt_sheet, bool multi_sheet,
@@ -558,7 +533,7 @@ bool io_print_sheet_path(
 
     if (multi_level) {
         strbuf_push(out, '_');
-        io_print_append_slug(level_name, out);
+        str_append_slug(level_name, 0, false, str_lit("level"), out);
     }
     if (multi_sheet && opt_sheet)
         strbuf_fmt(out, "_r%uc%u", opt_sheet->row, opt_sheet->col);

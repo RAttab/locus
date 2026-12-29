@@ -8,7 +8,8 @@
 // shape builders
 // -----------------------------------------------------------------------------
 
-bool map_area_shape_rect(struct pt a, struct pt b, struct map_curve *out)
+static bool map_area_shape_rect_bounds(
+        struct pt a, struct pt b, struct map_curve *out, struct bbox *out_bb)
 {
     if (!out) return false;
     map_curve_free(out);
@@ -20,30 +21,32 @@ bool map_area_shape_rect(struct pt a, struct pt b, struct map_curve *out)
     double y1 = locus_max(a.y, b.y);
     if (!f64_is_pos(x1 - x0) || !f64_is_pos(y1 - y0)) return false;
 
+    *out_bb = make_bbox(x0, y0, x1, y1);
+    return true;
+}
+
+bool map_area_shape_rect(struct pt a, struct pt b, struct map_curve *out)
+{
+    struct bbox bb = {0};
+    if (!map_area_shape_rect_bounds(a, b, out, &bb)) return false;
+
     out->closed = true;
-    map_curve_push(out, make_pt(x0, y0));
-    map_curve_push(out, make_pt(x1, y0));
-    map_curve_push(out, make_pt(x1, y1));
-    map_curve_push(out, make_pt(x0, y1));
+    map_curve_push(out, make_pt(bb.x0, bb.y0));
+    map_curve_push(out, make_pt(bb.x1, bb.y0));
+    map_curve_push(out, make_pt(bb.x1, bb.y1));
+    map_curve_push(out, make_pt(bb.x0, bb.y1));
     return map_curve_valid(out);
 }
 
 bool map_area_shape_ellipse(struct pt a, struct pt b, struct map_curve *out)
 {
-    if (!out) return false;
-    map_curve_free(out);
-    if (!pt_finite(a) || !pt_finite(b)) return false;
+    struct bbox bb = {0};
+    if (!map_area_shape_rect_bounds(a, b, out, &bb)) return false;
 
-    double x0 = locus_min(a.x, b.x);
-    double x1 = locus_max(a.x, b.x);
-    double y0 = locus_min(a.y, b.y);
-    double y1 = locus_max(a.y, b.y);
-    if (!f64_is_pos(x1 - x0) || !f64_is_pos(y1 - y0)) return false;
-
-    double cx = 0.5 * x0 + 0.5 * x1;
-    double cy = 0.5 * y0 + 0.5 * y1;
-    double rx = 0.5 * x1 - 0.5 * x0;
-    double ry = 0.5 * y1 - 0.5 * y0;
+    double cx = 0.5 * bb.x0 + 0.5 * bb.x1;
+    double cy = 0.5 * bb.y0 + 0.5 * bb.y1;
+    double rx = 0.5 * bb.x1 - 0.5 * bb.x0;
+    double ry = 0.5 * bb.y1 - 0.5 * bb.y0;
     if (!f64_all_finite(cx, cy) || !f64_is_pos(rx) || !f64_is_pos(ry))
         return false;
 

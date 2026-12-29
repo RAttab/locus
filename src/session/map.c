@@ -415,42 +415,53 @@ static const struct hist_ops session_hist_bg_ops = {
     .free = session_hist_bg_free,
 };
 
+struct session_level_bg_req
+{
+    map_id level_id;
+    struct str uri;
+    uint32_t w;
+    uint32_t h;
+    double scale;
+    struct rgba tint;
+    bool blur_below;
+    uint64_t coalesce_key;
+    bool emit_now;
+};
+
 static bool session_push_level_bg(
-        map_id level_id, struct str uri, uint32_t w, uint32_t h,
-        double scale, struct rgba tint, bool blur_below, uint64_t coalesce_key,
-        bool emit_now, bool *changed_out)
+        const struct session_level_bg_req *req, bool *changed_out)
 {
     if (changed_out) *changed_out = false;
-    if (!sess.map || str_has_char(uri, '\0')) return false;
-    const struct map_level *lvl = map_level_c(sess.map, level_id);
+    if (!sess.map || str_has_char(req->uri, '\0')) return false;
+    const struct map_level *lvl = map_level_c(sess.map, req->level_id);
     if (!lvl) return false;
 
-    double norm_scale = f64_is_pos(scale) ? scale : 1.0;
-    if (str_eq(strbuf_str(&lvl->bg.asset.uri), uri) &&
-        lvl->bg.asset.w == w && lvl->bg.asset.h == h &&
-        lvl->bg.scale == norm_scale && rgba_eq(lvl->bg.tint, tint) &&
-        lvl->bg.blur_below == blur_below)
+    double norm_scale = f64_is_pos(req->scale) ? req->scale : 1.0;
+    if (str_eq(strbuf_str(&lvl->bg.asset.uri), req->uri) &&
+        lvl->bg.asset.w == req->w && lvl->bg.asset.h == req->h &&
+        lvl->bg.scale == norm_scale && rgba_eq(lvl->bg.tint, req->tint) &&
+        lvl->bg.blur_below == req->blur_below)
     {
         return true;
     }
 
     struct session_hist_bg *c = mem_alloc_t(c);
     *c = (struct session_hist_bg) {
-        .level_id = level_id,
+        .level_id = req->level_id,
         .prev = {
             .uri = strbuf_clone(&lvl->bg.asset.uri),
             .w = lvl->bg.asset.w, .h = lvl->bg.asset.h,
             .scale = lvl->bg.scale, .tint = lvl->bg.tint, .blur_below = lvl->bg.blur_below,
         },
         .next = {
-            .uri = strbuf_from(uri),
-            .w = w, .h = h,
-            .scale = norm_scale, .tint = tint, .blur_below = blur_below,
+            .uri = strbuf_from(req->uri),
+            .w = req->w, .h = req->h,
+            .scale = norm_scale, .tint = req->tint, .blur_below = req->blur_below,
         },
     };
     bool ok = session_push_hist(
-            &session_hist_bg_ops, c, str_lit("Level Background"), coalesce_key, sizeof(*c),
-            session_topic_levels | session_topic_history, emit_now);
+            &session_hist_bg_ops, c, str_lit("Level Background"), req->coalesce_key, sizeof(*c),
+            session_topic_levels | session_topic_history, req->emit_now);
     if (ok && changed_out) *changed_out = true;
     return ok;
 }
@@ -459,8 +470,11 @@ bool session_set_level_bg(
         map_id level_id, struct str uri, uint32_t w, uint32_t h,
         double scale, struct rgba tint, bool blur_below, uint64_t coalesce_key)
 {
-    return session_push_level_bg(
-            level_id, uri, w, h, scale, tint, blur_below, coalesce_key, true, nullptr);
+    return session_push_level_bg(&(struct session_level_bg_req) {
+        .level_id = level_id, .uri = uri, .w = w, .h = h,
+        .scale = scale, .tint = tint, .blur_below = blur_below,
+        .coalesce_key = coalesce_key, .emit_now = true,
+    }, nullptr);
 }
 
 bool session_set_active_level(map_id level_id)

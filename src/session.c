@@ -15,6 +15,7 @@
 #include "session/map.c"
 #include "session/layers.c"
 #include "session/entities.c"
+#include "session/entities_del.c"
 #include "session/entity_props.c"
 #include "session/text.c"
 #include "session/lights.c"

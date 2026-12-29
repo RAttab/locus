@@ -32,8 +32,9 @@ in `build/test/<mod>` (or `build/san/test/<mod>` under sanitizers) linked agains
     alongside the assertion diagnostics.
 - Tests verifying logged diagnostics can inspect or reset the active capture
   buffer via `test_stderr_read(dst, cap)` (flushes `stderr`, copies up to
-  `cap - 1` NUL-terminated bytes, returns total captured bytes) and
-  `test_stderr_clear()`.
+  `cap - 1` NUL-terminated bytes, returns total captured bytes),
+  `test_stderr_clear()`, and `test_stderr_check_gl(loc, gl_err)` (asserts
+  `GL_NO_ERROR` and zero captured `stderr`).
 - **Do not scrape `stdout`/`stderr` for positive assertions**: Reserve
   `test_stderr_read()` strictly for negative-path diagnostic checks (verifying
   an error/warning was emitted) and zero-stderr guards on valid paths. To verify
@@ -98,7 +99,10 @@ in `build/test/<mod>` (or `build/san/test/<mod>` under sanitizers) linked agains
     `#include`s each `"<mod>/<comp>_test.c"` in alphabetical order.
   - Defines any helpers shared across multiple component suites (e.g.,
     `utils_find_colliding_keys` in [`utils_test.c`](utils_test.c); cross-module
-    filesystem helpers like `test_join_path` live in [`fs.h`](fs.h)).
+    filesystem helpers like `test_join_path` live in [`fs.h`](fs.h), and shared
+    chrome/panels/editor interaction & fixture helpers like
+    `test_chrome_{click_pos,drag_at,type_str,press_key,click_elem,replace_input,pick_dropdown,check_view_elems,rects_differ,write_png}`
+    live in [`chrome_helpers.h`](chrome_helpers.h)).
   - Registers every component suite with `test_suite(<comp>)` inside
     `static const struct test_suite suites[]` in `main()`.
 - **Component suite (`test/<mod>/<comp>_test.c`)**:

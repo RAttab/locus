@@ -20,29 +20,37 @@ static void textures_check_rgba(
     test_scope_pop();
 }
 
-static void textures_check_params(
-        struct test_loc loc,
-        uint32_t w,
-        uint32_t h,
-        struct render_tex_alloc_opts opts,
-        GLint exp_fmt,
-        GLint exp_levels,
-        GLint exp_wrap_x,
-        GLint exp_wrap_y,
-        GLint exp_min,
-        GLint exp_mag)
+struct textures_param_spec
 {
-    test_scope_push(loc, "%ux%u wrap=(%u,%u) filter=%u lin=%d nomip=%d",
-            w, h, opts.wrap_x, opts.wrap_y, opts.filter, opts.linear_color, opts.no_mipmaps);
+    uint32_t w;
+    uint32_t h;
+    struct render_tex_alloc_opts opts;
+    struct {
+        GLint fmt;
+        GLint levels;
+        struct { GLint x, y; } wrap;
+        GLint min;
+        GLint mag;
+    } exp;
+};
 
-    locus_cleanup(image_free) struct image img = image_new(w, h);
+static void textures_check_params(
+        struct test_loc loc, const struct textures_param_spec *spec)
+{
+    const struct render_tex_alloc_opts opts = spec->opts;
+    test_scope_push(loc, "%ux%u wrap=(%u,%u) filter=%u lin=%d nomip=%d",
+            spec->w, spec->h, opts.wrap_x, opts.wrap_y, opts.filter,
+            opts.linear_color, opts.no_mipmaps);
+
+    locus_cleanup(image_free) struct image img = image_new(spec->w, spec->h);
     require(!image_is_nil(img));
-    for (size_t i = 0; i < (size_t) w * h; ++i)
+    for (size_t i = 0; i < (size_t) spec->w * spec->h; ++i)
         img.px[i] = make_rgba(128, 64, 32, 255);
 
     uint32_t tex = render_tex_alloc(&img, opts);
     engine_check_tex_params(
-            loc, tex, exp_fmt, exp_levels, exp_wrap_x, exp_wrap_y, exp_min, exp_mag);
+            loc, tex, spec->exp.fmt, spec->exp.levels,
+            spec->exp.wrap.x, spec->exp.wrap.y, spec->exp.min, spec->exp.mag);
 
     render_tex_free(tex);
     expect(glIsTexture(tex) == GL_FALSE);
@@ -171,71 +179,42 @@ static void t_textures_wrap_filter_mipmaps(void)
     })));
 
     // Wrap modes + mipmapped linear (8x8 -> 4 levels).
-    textures_check_params(
-            test_loc_here(), 8, 8,
-            (struct render_tex_alloc_opts) {
-                .wrap_x = render_wrap_clamp, .wrap_y = render_wrap_clamp,
-            },
-            GL_SRGB8_ALPHA8, 4, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE,
-            GL_LINEAR_MIPMAP_LINEAR, GL_LINEAR);
-    textures_check_params(
-            test_loc_here(), 8, 8,
-            (struct render_tex_alloc_opts) {
-                .wrap_x = render_wrap_repeat, .wrap_y = render_wrap_repeat,
-            },
-            GL_SRGB8_ALPHA8, 4, GL_REPEAT, GL_REPEAT,
-            GL_LINEAR_MIPMAP_LINEAR, GL_LINEAR);
-    textures_check_params(
-            test_loc_here(), 8, 8,
-            (struct render_tex_alloc_opts) {
-                .wrap_x = render_wrap_mirror, .wrap_y = render_wrap_mirror,
-            },
-            GL_SRGB8_ALPHA8, 4, GL_MIRRORED_REPEAT, GL_MIRRORED_REPEAT,
-            GL_LINEAR_MIPMAP_LINEAR, GL_LINEAR);
-    textures_check_params(
-            test_loc_here(), 8, 8,
-            (struct render_tex_alloc_opts) {
-                .wrap_x = render_wrap_repeat, .wrap_y = render_wrap_clamp,
-            },
-            GL_SRGB8_ALPHA8, 4, GL_REPEAT, GL_CLAMP_TO_EDGE,
-            GL_LINEAR_MIPMAP_LINEAR, GL_LINEAR);
-    textures_check_params(
-            test_loc_here(), 8, 8,
-            (struct render_tex_alloc_opts) {
-                .wrap_x = render_wrap_mirror, .wrap_y = render_wrap_repeat,
-            },
-            GL_SRGB8_ALPHA8, 4, GL_MIRRORED_REPEAT, GL_REPEAT,
-            GL_LINEAR_MIPMAP_LINEAR, GL_LINEAR);
-
-    // Nearest + mipmaps and no_mipmaps variants.
-    textures_check_params(
-            test_loc_here(), 8, 8,
-            (struct render_tex_alloc_opts) { .filter = render_filter_nearest },
-            GL_SRGB8_ALPHA8, 4, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE,
-            GL_NEAREST_MIPMAP_NEAREST, GL_NEAREST);
-    textures_check_params(
-            test_loc_here(), 8, 8,
-            (struct render_tex_alloc_opts) { .no_mipmaps = true },
-            GL_SRGB8_ALPHA8, 1, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE, GL_LINEAR, GL_LINEAR);
-    textures_check_params(
-            test_loc_here(), 8, 8,
-            (struct render_tex_alloc_opts) {
-                .filter = render_filter_nearest,
-                .linear_color = true,
-                .no_mipmaps = true,
-            },
-            GL_RGBA8, 1, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE, GL_NEAREST, GL_NEAREST);
-
-    // Non-power-of-two (7x5 -> stdc_bit_width(7) == 3) and 1x1 (single level).
-    textures_check_params(
-            test_loc_here(), 7, 5,
-            (struct render_tex_alloc_opts) {0},
-            GL_SRGB8_ALPHA8, 3, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE,
-            GL_LINEAR_MIPMAP_LINEAR, GL_LINEAR);
-    textures_check_params(
-            test_loc_here(), 1, 1,
-            (struct render_tex_alloc_opts) { .filter = render_filter_nearest },
-            GL_SRGB8_ALPHA8, 1, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE, GL_NEAREST, GL_NEAREST);
+    static const struct textures_param_spec cases[] = {
+        { 8, 8, { .wrap_x = render_wrap_clamp, .wrap_y = render_wrap_clamp },
+          { GL_SRGB8_ALPHA8, 4, { GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE },
+            GL_LINEAR_MIPMAP_LINEAR, GL_LINEAR } },
+        { 8, 8, { .wrap_x = render_wrap_repeat, .wrap_y = render_wrap_repeat },
+          { GL_SRGB8_ALPHA8, 4, { GL_REPEAT, GL_REPEAT },
+            GL_LINEAR_MIPMAP_LINEAR, GL_LINEAR } },
+        { 8, 8, { .wrap_x = render_wrap_mirror, .wrap_y = render_wrap_mirror },
+          { GL_SRGB8_ALPHA8, 4, { GL_MIRRORED_REPEAT, GL_MIRRORED_REPEAT },
+            GL_LINEAR_MIPMAP_LINEAR, GL_LINEAR } },
+        { 8, 8, { .wrap_x = render_wrap_repeat, .wrap_y = render_wrap_clamp },
+          { GL_SRGB8_ALPHA8, 4, { GL_REPEAT, GL_CLAMP_TO_EDGE },
+            GL_LINEAR_MIPMAP_LINEAR, GL_LINEAR } },
+        { 8, 8, { .wrap_x = render_wrap_mirror, .wrap_y = render_wrap_repeat },
+          { GL_SRGB8_ALPHA8, 4, { GL_MIRRORED_REPEAT, GL_REPEAT },
+            GL_LINEAR_MIPMAP_LINEAR, GL_LINEAR } },
+        // Nearest + mipmaps and no_mipmaps variants.
+        { 8, 8, { .filter = render_filter_nearest },
+          { GL_SRGB8_ALPHA8, 4, { GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE },
+            GL_NEAREST_MIPMAP_NEAREST, GL_NEAREST } },
+        { 8, 8, { .no_mipmaps = true },
+          { GL_SRGB8_ALPHA8, 1, { GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE },
+            GL_LINEAR, GL_LINEAR } },
+        { 8, 8, { .filter = render_filter_nearest, .linear_color = true, .no_mipmaps = true },
+          { GL_RGBA8, 1, { GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE },
+            GL_NEAREST, GL_NEAREST } },
+        // Non-power-of-two (7x5 -> stdc_bit_width(7) == 3) and 1x1 (single level).
+        { 7, 5, {0},
+          { GL_SRGB8_ALPHA8, 3, { GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE },
+            GL_LINEAR_MIPMAP_LINEAR, GL_LINEAR } },
+        { 1, 1, { .filter = render_filter_nearest },
+          { GL_SRGB8_ALPHA8, 1, { GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE },
+            GL_NEAREST, GL_NEAREST } },
+    };
+    for (size_t i = 0; i < array_len(cases); ++i)
+        textures_check_params(test_loc_here(), &cases[i]);
 
     engine_close();
 }

@@ -30,6 +30,45 @@ static uint32_t query_test_add_tags(
     return (uint32_t) n;
 }
 
+struct query_test_spec
+{
+    const char *uri;
+    const char *name;
+    const char *rel;
+    uint32_t pack_ix;
+    enum asset_kind kind;
+    enum asset_flags flags;
+    const char *tags[2];
+    size_t ntags;
+};
+
+static const struct query_test_spec query_test_specs[8] = {
+    // 0: exact stem "stone"
+    { "dd:dungeon_core/textures/objects/stone.png", "stone", "textures/objects/stone.png",
+      0, asset_kind_object, asset_flag_from_pack, { "rock" }, 1 },
+    // 1: prefix stem "stone_wall"
+    { "dd:dungeon_core/textures/walls/stone_wall.png", "stone_wall", "textures/walls/stone_wall.png",
+      0, asset_kind_wall, asset_flag_from_pack | asset_flag_colorable, { "wall" }, 1 },
+    // 2: substring stem "old_stone_arch"
+    { "dd:dungeon_core/textures/portals/old_stone_arch.png", "old_stone_arch", "textures/portals/old_stone_arch.png",
+      0, asset_kind_portal, asset_flag_from_pack, { "arch" }, 1 },
+    // 3: tag match "stone" (stem is "pillar")
+    { "dd:dungeon_core/textures/objects/pillar.png", "pillar", "textures/objects/pillar.png",
+      0, asset_kind_object, asset_flag_from_pack, { "Stone", "dungeon" }, 2 },
+    // 4: pack/author match "StoneForge" (stem is "torch", no "stone" in name/tags/rel)
+    { "dd:dungeon_core/textures/lights/torch.png", "torch", "textures/lights/torch.png",
+      0, asset_kind_light, asset_flag_from_pack, { "fire" }, 1 },
+    // 5: rel_path match "stone" (in OakWorks pack, name is "flag", rel_path contains "stone_set")
+    { "dd:tavern_props/textures/objects/stone_set/flag.png", "flag", "textures/objects/stone_set/flag.png",
+      1, asset_kind_object, asset_flag_from_pack | asset_flag_colorable, { "cloth" }, 1 },
+    // 6: tavern pack (name "barrel", gets user tag "stone" + favorite)
+    { "dd:tavern_props/textures/objects/barrel.png", "barrel", "textures/objects/barrel.png",
+      1, asset_kind_object, asset_flag_from_pack, { "wood" }, 1 },
+    // 7: disabled pack entry
+    { "dd:disabled_pack/textures/objects/stone_idol.png", "stone_idol", "textures/objects/stone_idol.png",
+      2, asset_kind_object, asset_flag_from_pack, { "stone" }, 1 },
+};
+
 static void query_test_build_env(struct query_test_env *env)
 {
     *env = (struct query_test_env) {0};
@@ -58,62 +97,27 @@ static void query_test_build_env(struct query_test_env *env)
         .is_pack_file = 1U,
     });
 
-    struct {
-        const char *uri;
-        const char *name;
-        const char *rel;
-        uint32_t pack_ix;
-        enum asset_kind kind;
-        enum asset_flags flags;
-        const char *tags[2];
-        size_t ntags;
-    } specs[8] = {
-        // 0: exact stem "stone"
-        { "dd:dungeon_core/textures/objects/stone.png", "stone", "textures/objects/stone.png",
-          0, asset_kind_object, asset_flag_from_pack, { "rock" }, 1 },
-        // 1: prefix stem "stone_wall"
-        { "dd:dungeon_core/textures/walls/stone_wall.png", "stone_wall", "textures/walls/stone_wall.png",
-          0, asset_kind_wall, asset_flag_from_pack | asset_flag_colorable, { "wall" }, 1 },
-        // 2: substring stem "old_stone_arch"
-        { "dd:dungeon_core/textures/portals/old_stone_arch.png", "old_stone_arch", "textures/portals/old_stone_arch.png",
-          0, asset_kind_portal, asset_flag_from_pack, { "arch" }, 1 },
-        // 3: tag match "stone" (stem is "pillar")
-        { "dd:dungeon_core/textures/objects/pillar.png", "pillar", "textures/objects/pillar.png",
-          0, asset_kind_object, asset_flag_from_pack, { "Stone", "dungeon" }, 2 },
-        // 4: pack/author match "StoneForge" (stem is "torch", no "stone" in name/tags/rel)
-        { "dd:dungeon_core/textures/lights/torch.png", "torch", "textures/lights/torch.png",
-          0, asset_kind_light, asset_flag_from_pack, { "fire" }, 1 },
-        // 5: rel_path match "stone" (in OakWorks pack, name is "flag", rel_path contains "stone_set")
-        { "dd:tavern_props/textures/objects/stone_set/flag.png", "flag", "textures/objects/stone_set/flag.png",
-          1, asset_kind_object, asset_flag_from_pack | asset_flag_colorable, { "cloth" }, 1 },
-        // 6: tavern pack (name "barrel", gets user tag "stone" + favorite)
-        { "dd:tavern_props/textures/objects/barrel.png", "barrel", "textures/objects/barrel.png",
-          1, asset_kind_object, asset_flag_from_pack, { "wood" }, 1 },
-        // 7: disabled pack entry
-        { "dd:disabled_pack/textures/objects/stone_idol.png", "stone_idol", "textures/objects/stone_idol.png",
-          2, asset_kind_object, asset_flag_from_pack, { "stone" }, 1 },
-    };
-
-    for (size_t i = 0; i < array_len(specs); ++i) {
-        struct str uri = make_str_cstr(specs[i].uri);
+    for (size_t i = 0; i < array_len(query_test_specs); ++i) {
+        const struct query_test_spec *sp = &query_test_specs[i];
+        struct str uri = make_str_cstr(sp->uri);
         asset_id id = assets_uri_id(uri);
         env->ids[i] = id;
 
         struct str tstrs[2] = {0};
-        for (size_t k = 0; k < specs[i].ntags; ++k)
-            tstrs[k] = make_str_cstr(specs[i].tags[k]);
+        for (size_t k = 0; k < sp->ntags; ++k)
+            tstrs[k] = make_str_cstr(sp->tags[k]);
         uint32_t tag_off = 0;
-        uint32_t tag_len = query_test_add_tags(&b, tstrs, specs[i].ntags, &tag_off);
+        uint32_t tag_len = query_test_add_tags(&b, tstrs, sp->ntags, &tag_off);
 
         arr_push(&b.entries, (struct assets_entry_rec) {
             .id = id,
             .uri = assets_builder_add_str(&b, uri),
-            .name = assets_builder_add_str(&b, make_str_cstr(specs[i].name)),
-            .rel_path = assets_builder_add_str(&b, make_str_cstr(specs[i].rel)),
-            .pack_ix = specs[i].pack_ix,
+            .name = assets_builder_add_str(&b, make_str_cstr(sp->name)),
+            .rel_path = assets_builder_add_str(&b, make_str_cstr(sp->rel)),
+            .pack_ix = sp->pack_ix,
             .tags = { .off = tag_off, .len = tag_len },
-            .kind = specs[i].kind,
-            .flags = specs[i].flags,
+            .kind = sp->kind,
+            .flags = sp->flags,
         });
     }
 
@@ -124,13 +128,13 @@ static void query_test_build_env(struct query_test_env *env)
     assets_cfg_set_pack_disabled(&env->cfg, str_lit("disabled_pack"), true);
     assets_catalog_apply_cfg(&env->cat, &env->cfg);
 
-    struct str u6 = make_str_cstr(specs[6].uri);
+    struct str u6 = make_str_cstr(query_test_specs[6].uri);
     const struct str ut6[] = { str_lit("CustomStone"), str_lit("tavern") };
     assets_cfg_set_user_tags(&env->cfg, env->ids[6], u6, ut6, array_len(ut6));
     expect(assets_cfg_toggle_favorite(&env->cfg, env->ids[6], u6));
 
     // Also add user tag matching an existing catalog tag ("rock") on entry 0 to test deduplication
-    struct str u0 = make_str_cstr(specs[0].uri);
+    struct str u0 = make_str_cstr(query_test_specs[0].uri);
     const struct str ut0[] = { str_lit("rock") };
     assets_cfg_set_user_tags(&env->cfg, env->ids[0], u0, ut0, array_len(ut0));
 }

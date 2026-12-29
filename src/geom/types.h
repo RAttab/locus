@@ -215,9 +215,19 @@ bool geom_segs_strict_cross(struct pt a, struct pt b, struct pt c, struct pt d);
 bool geom_segs_intersect(struct pt a, struct pt b, struct pt c, struct pt d);
 double geom_pt_seg_dist(struct pt p, struct pt a, struct pt b);
 
-static inline double geom_pt_seg_dist2(struct pt p, struct pt a, struct pt b)
+struct geom_seg_frame
 {
-    if (!pt_finite(p) || !pt_finite(a) || !pt_finite(b)) return NAN;
+    struct pt ab, ap;
+    int shift;
+    double fallback;
+    bool ok;
+};
+
+static inline struct geom_seg_frame geom_pt_seg_frame(
+        struct pt p, struct pt a, struct pt b)
+{
+    if (!pt_finite(p) || !pt_finite(a) || !pt_finite(b))
+        return (struct geom_seg_frame) { .fallback = NAN };
 
     int shift = 0;
     double abx = b.x - a.x;
@@ -233,17 +243,28 @@ static inline double geom_pt_seg_dist2(struct pt p, struct pt a, struct pt b)
     }
 
     double m = fmax(fmax(fabs(abx), fabs(aby)), fmax(fabs(apx), fabs(apy)));
-    if (!isfinite(m)) return INFINITY;
-    if (m == 0.0) return 0.0;
+    if (!isfinite(m)) return (struct geom_seg_frame) { .fallback = INFINITY };
+    if (m == 0.0) return (struct geom_seg_frame) { .fallback = 0.0 };
 
     int exp = 0;
     (void) frexp(m, &exp);
-    struct pt ab_s = make_pt(ldexp(abx, -exp), ldexp(aby, -exp));
-    struct pt ap_s = make_pt(ldexp(apx, -exp), ldexp(apy, -exp));
-    double l2 = pt_dot(ab_s, ab_s);
-    double t = (l2 > 0.0) ? locus_bound(pt_dot(ap_s, ab_s) / l2, 0.0, 1.0) : 0.0;
-    struct pt d = pt_sub(ap_s, pt_scale(ab_s, t));
-    return ldexp(pt_dot(d, d), 2 * (exp + shift));
+    return (struct geom_seg_frame) {
+        .ab = make_pt(ldexp(abx, -exp), ldexp(aby, -exp)),
+        .ap = make_pt(ldexp(apx, -exp), ldexp(apy, -exp)),
+        .shift = exp + shift,
+        .ok = true,
+    };
+}
+
+static inline double geom_pt_seg_dist2(struct pt p, struct pt a, struct pt b)
+{
+    struct geom_seg_frame f = geom_pt_seg_frame(p, a, b);
+    if (!f.ok) return f.fallback;
+
+    double l2 = pt_dot(f.ab, f.ab);
+    double t = (l2 > 0.0) ? locus_bound(pt_dot(f.ap, f.ab) / l2, 0.0, 1.0) : 0.0;
+    struct pt d = pt_sub(f.ap, pt_scale(f.ab, t));
+    return ldexp(pt_dot(d, d), 2 * f.shift);
 }
 
 

@@ -8,13 +8,6 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-static void file_dialog_type_str(const char *s)
-{
-    for (const char *p = s; *p; ++p)
-        ev_inject_text((uint32_t) (unsigned char) *p);
-    ui_overlay_event();
-}
-
 static struct rect file_dialog_list_row_rect(const struct ui_list *list, size_t idx)
 {
     struct rect vp = ui_scroll_viewport(&list->scroll);
@@ -313,7 +306,7 @@ static void t_file_dialog_folder_and_nav(void)
     expect_eq(ui_focus_element(), &fd->path.w);
 
     ui_input_clear(&fd->path);
-    file_dialog_type_str("AlphaDir");
+    ui_test_overlay_type_str("AlphaDir");
     ev_inject_key(ev_key_return, ev_state_down, ev_mods_nil);
     ui_overlay_event();
     ev_inject_reset();
@@ -351,7 +344,7 @@ static void t_file_dialog_mkdir_and_cancel(void)
     ui_test_overlay_click(ui_file_dialog_elem(fd, str_lit("new_dir")));
     expect(ui_node_is_visible(ui_modal_layout(&fd->modal), fd->mkdir.node));
     expect(!rect_is_nil(ui_file_dialog_elem(fd, str_lit("mkdir_name"))));
-    file_dialog_type_str("CreatedSub");
+    ui_test_overlay_type_str("CreatedSub");
     ui_test_overlay_click(ui_file_dialog_elem(fd, str_lit("mkdir_create")));
     expect(!ui_node_is_visible(ui_modal_layout(&fd->modal), fd->mkdir.node));
 
@@ -526,7 +519,7 @@ static void t_file_dialog_validation_and_mkdir_escape(void)
     // Open inline mkdir bar, reject "..", Shift+Escape does not close dialog, Escape closes bar.
     ui_test_overlay_click(ui_file_dialog_elem(fd, str_lit("new_dir")));
     expect(ui_node_is_visible(ui_modal_layout(&fd->modal), fd->mkdir.node));
-    file_dialog_type_str("..");
+    ui_test_overlay_type_str("..");
     ui_test_overlay_click(ui_file_dialog_elem(fd, str_lit("mkdir_create")));
     expect(ui_node_is_visible(ui_modal_layout(&fd->modal), fd->mkdir.node));
 
@@ -977,7 +970,7 @@ static void file_dialog_fuzz_op_key_text(
             ui_input_set(&fd->path, test_fuzz_bool(fz) ? s->root : "/nonexistent_locus_fuzz");
         }
         else {
-            file_dialog_type_str(txt);
+            ui_test_overlay_type_str(txt);
             ev_inject_reset();
         }
     }
@@ -1299,23 +1292,10 @@ static void t_file_dialog_preview_builtin_and_custom(void)
 static void fd_gl_host_event(void *) { ui_overlay_event(); }
 static void fd_gl_host_render(void *) { ui_overlay_render(); }
 
-static void file_dialog_gl_check_stderr(struct test_loc loc)
+static inline void file_dialog_gl_check_stderr(struct test_loc loc)
 {
-    test_scope_push(loc, "gl_stderr");
-    size_t cap = test_stderr_read(nullptr, 0);
-    if (cap) {
-        char *buf = mem_array_alloc_t(char, cap + 1);
-        size_t len = test_stderr_read(buf, cap + 1);
-        struct str it = make_str(buf, locus_min(len, cap));
-        struct str line = {0};
-        while (str_next_line(&it, &line)) {
-            expect_f(str_contains(line, str_lit("[gl:")) && str_contains(line, str_lit(":info]")),
-                    "unexpected stderr: %.*s", str_fmt(line));
-        }
-        mem_free(buf);
-        test_stderr_clear();
-    }
-    test_scope_pop();
+    test_stderr_check_gl(loc, true, false);
+    test_stderr_clear();
 }
 
 static void t_file_dialog_preview_headless_gl(void)

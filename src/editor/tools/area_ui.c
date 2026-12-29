@@ -31,6 +31,64 @@ static void area_clear_op_rows(struct area_tool *at)
     strbuf_clear(&at->ops.sig);
 }
 
+static struct area_op_row *area_op_row_alloc(
+        const struct map *m, const struct map_area *area,
+        const struct map_area_geom *geom, size_t i, bool area_unlocked)
+{
+    const struct map_area_op *op = &area->ops.v[i];
+    struct area_op_row *r = mem_alloc_t(r);
+    r->op_id = op->id;
+    r->row = ui_node_nil;
+    snprintf(r->id.sel,  sizeof(r->id.sel),  "op_%zu", i);
+    snprintf(r->id.up,   sizeof(r->id.up),   "op_up_%zu", i);
+    snprintf(r->id.down, sizeof(r->id.down), "op_down_%zu", i);
+    snprintf(r->id.del,  sizeof(r->id.del),  "op_del_%zu", i);
+
+    struct str op_name = !strbuf_empty(&op->name)
+        ? strbuf_str(&op->name) : make_str_cstr(area_op_kind_label(op->kind));
+    const struct map_layer *lyr = m ? map_layer_c(m, op->layer_id, nullptr) : nullptr;
+    struct str lyr_name = lyr ? strbuf_str(&lyr->name) : str_lit("Layer");
+    bool op_unlocked = editor_entity_unlocked(m, op->id);
+
+    size_t tot = 0;
+    size_t inc = area_op_target_counts(geom, op, &tot);
+    bool trunc = false;
+    struct str lyr_pfx = editor_utf8_prefix_cp(lyr_name, 8, &trunc);
+    if (trunc) lyr_pfx = editor_utf8_prefix_cp(lyr_name, 7, nullptr);
+    struct ui_str tstr = ui_str_buf_new(40);
+    if (op->target.mode == map_area_target_all) {
+        strbuf_setf(&tstr.buf, "%.*s%s \xc2\xb7 All",
+                str_fmt(lyr_pfx), trunc ? "\xe2\x80\xa6" : "");
+    }
+    else {
+        strbuf_setf(&tstr.buf, "%.*s%s \xc2\xb7 %zu/%zu",
+                str_fmt(lyr_pfx), trunc ? "\xe2\x80\xa6" : "", inc, tot);
+    }
+
+    r->select = ui_button(
+            .str = editor_ui_str_copy(op_name),
+            .icon = area_op_kind_icon(op->kind),
+            .icon_px = ui_icon_sm,
+            .style = &ui_st.button.bare,
+            .id = r->id.sel);
+    r->select.align = ui_align_start;
+    r->target = ui_label(.str = tstr, .align = ui_align_end, .variant = ui_label_caption);
+    r->up = ui_button(
+            .icon = icon_chevron_up, .icon_px = 12, .variant = ui_btn_toolbar,
+            .id = r->id.up, .tooltip = "Move extrusion up");
+    r->down = ui_button(
+            .icon = icon_chevron_down, .icon_px = 12, .variant = ui_btn_toolbar,
+            .id = r->id.down, .tooltip = "Move extrusion down");
+    r->del = ui_button(
+            .icon = icon_trash, .icon_px = 12, .variant = ui_btn_toolbar,
+            .id = r->id.del, .tooltip = "Delete extrusion");
+
+    ui_widget_disabled(&r->up, !area_unlocked || i == 0);
+    ui_widget_disabled(&r->down, !area_unlocked || i + 1 >= area->ops.len);
+    ui_widget_disabled(&r->del, !op_unlocked);
+    return r;
+}
+
 static void area_sync_ops_list(
         struct area_tool *at,
         const struct map *m,
@@ -82,63 +140,8 @@ static void area_sync_ops_list(
 
     ui_layout_rebuild(&at->layout, at->nodes.op.list) {
         for (size_t i = 0; i < area->ops.len; ++i) {
-            const struct map_area_op *op = &area->ops.v[i];
-            struct area_op_row *r = mem_alloc_t(r);
-            r->op_id = op->id;
-            r->row = ui_node_nil;
-            snprintf(r->id.sel,  sizeof(r->id.sel),  "op_%zu", i);
-            snprintf(r->id.up,   sizeof(r->id.up),   "op_up_%zu", i);
-            snprintf(r->id.down, sizeof(r->id.down), "op_down_%zu", i);
-            snprintf(r->id.del,  sizeof(r->id.del),  "op_del_%zu", i);
-
-            struct str op_name = !strbuf_empty(&op->name)
-                ? strbuf_str(&op->name)
-                : make_str_cstr(area_op_kind_label(op->kind));
-            const struct map_layer *lyr = m ? map_layer_c(m, op->layer_id, nullptr) : nullptr;
-            struct str lyr_name = lyr ? strbuf_str(&lyr->name) : str_lit("Layer");
-            bool op_unlocked = editor_entity_unlocked(m, op->id);
-            bool active = (op->id == at->active.op);
-
-            size_t tot = 0;
-            size_t inc = area_op_target_counts(geom, op, &tot);
-            bool trunc = false;
-            struct str lyr_pfx = editor_utf8_prefix_cp(lyr_name, 8, &trunc);
-            if (trunc) lyr_pfx = editor_utf8_prefix_cp(lyr_name, 7, nullptr);
-            struct ui_str tstr = ui_str_buf_new(40);
-            if (op->target.mode == map_area_target_all) {
-                strbuf_setf(&tstr.buf, "%.*s%s \xc2\xb7 All",
-                        str_fmt(lyr_pfx), trunc ? "\xe2\x80\xa6" : "");
-            }
-            else {
-                strbuf_setf(&tstr.buf, "%.*s%s \xc2\xb7 %zu/%zu",
-                        str_fmt(lyr_pfx), trunc ? "\xe2\x80\xa6" : "", inc, tot);
-            }
-
-            r->select = ui_button(
-                    .str = editor_ui_str_copy(op_name),
-                    .icon = area_op_kind_icon(op->kind),
-                    .icon_px = ui_icon_sm,
-                    .style = &ui_st.button.bare,
-                    .id = r->id.sel);
-            r->select.align = ui_align_start;
-            r->target = ui_label(
-                    .str = tstr,
-                    .align = ui_align_end,
-                    .variant = ui_label_caption);
-            r->up = ui_button(
-                    .icon = icon_chevron_up, .icon_px = 12, .variant = ui_btn_toolbar,
-                    .id = r->id.up, .tooltip = "Move extrusion up");
-            r->down = ui_button(
-                    .icon = icon_chevron_down, .icon_px = 12, .variant = ui_btn_toolbar,
-                    .id = r->id.down, .tooltip = "Move extrusion down");
-            r->del = ui_button(
-                    .icon = icon_trash, .icon_px = 12, .variant = ui_btn_toolbar,
-                    .id = r->id.del, .tooltip = "Delete extrusion");
-
-            ui_widget_disabled(&r->up, !area_unlocked || i == 0);
-            ui_widget_disabled(&r->down, !area_unlocked || i + 1 >= area->ops.len);
-            ui_widget_disabled(&r->del, !op_unlocked);
-
+            struct area_op_row *r = area_op_row_alloc(m, area, geom, i, area_unlocked);
+            bool active = (r->op_id == at->active.op);
             arr_push(&at->ops.rows, r);
 
             ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .pad = make_dim(2, 1),

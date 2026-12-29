@@ -137,10 +137,16 @@ struct config
     } impl;
 };
 
+typedef bool (*config_load_fn)(struct reader *in, void *ctx);
+
 [[nodiscard]] bool config_locus_path(struct strbuf *out);
 [[nodiscard]] bool config_resolve_path(struct str *path_io, struct strbuf *resolved);
 [[nodiscard]] bool config_open_file(
         struct config *, struct str path, struct reader **out_in, bool *out_missing);
+[[nodiscard]] bool config_load_mem(
+        struct str name, struct str src, config_load_fn load, void *ctx, bool *out_empty);
+[[nodiscard]] bool config_load_file(
+        struct str path, config_load_fn load, void *ctx, bool *out_missing);
 
 [[nodiscard]] struct reader *config_read(struct config *, const char *path);
 [[nodiscard]] struct reader *config_read_mem(
@@ -156,14 +162,26 @@ void config_close(struct config *);
 // splice
 // -----------------------------------------------------------------------------
 
+struct config_splice_op
+{
+    struct str form_name;
+    struct str replacement;
+};
+
 // Scans top-level S-expression forms named `form_name` in `src` and replaces the
 // first with `replacement` (or appends it if absent; removes all matching forms if
 // `replacement` is empty), preserving all unrelated forms, comments, and whitespace.
 [[nodiscard]] bool config_splice_form_mem(
         struct str name, struct str src, struct str form_name,
         struct str replacement, struct strbuf *out);
+[[nodiscard]] bool config_splice_forms_mem(
+        struct str name, struct str src,
+        const struct config_splice_op *ops, size_t len, struct strbuf *out);
 
-// Atomically updates `form_name` in `path` (creating parent dirs if needed).
-// If the file does not exist and `replacement` is empty, succeeds as a no-op.
+// Atomically updates one or more top-level forms in `path` (creating parent dirs
+// if needed). If the file does not exist and all replacements are empty, succeeds
+// as a no-op.
 [[nodiscard]] bool config_splice_form(
         struct str path, struct str form_name, struct str replacement);
+[[nodiscard]] bool config_splice_forms(
+        struct str path, const struct config_splice_op *ops, size_t len);

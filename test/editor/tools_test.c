@@ -33,28 +33,15 @@ static void tools_test_click_elem(
     test_scope_pop();
 }
 
-static void tools_test_pick_dropdown(
+static inline void tools_test_pick_dropdown(
         struct test_loc loc, enum chrome_view view, const char *elem, size_t item_ix)
 {
-    test_scope_push(loc, "dd=%s.%s[%zu]", chrome_view_str(view), elem, item_ix);
-    tools_test_click_elem(loc, view, elem, ev_mods_nil);
-    struct rect mr = chrome_elem_rect(view, str_lit("menu"));
-    require(expect_gt(mr.w, 0));
-    unit y = mr.y + ui_st.menu.pad.h + (unit) item_ix * ui_st.menu.row.h + ui_st.menu.row.h / 2;
-    struct pos row_p = make_pos(mr.x + mr.w / 2, y);
-    ev_inject_mouse(row_p, true);
-    engine_step();
-    struct rect mr_hover = chrome_elem_rect(view, str_lit("menu"));
-    require(expect_gt(mr_hover.w, 0));
-    tools_test_click_pos(row_p, ev_mods_nil, 1);
-    test_scope_pop();
+    test_chrome_pick_dropdown(loc, view, elem, item_ix);
 }
 
-static void tools_test_type_str(const char *s)
+static inline void tools_test_type_str(const char *s)
 {
-    for (const unsigned char *p = (const unsigned char *) s; *p; ++p)
-        ev_inject_text((uint32_t) *p);
-    engine_step();
+    test_chrome_type_str(s);
 }
 
 static void tools_test_set_slider(

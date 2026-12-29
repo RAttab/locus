@@ -222,6 +222,20 @@ static void panels_map_event_map_and_resize(struct panels_map *mp)
     }
 }
 
+static void panels_map_commit_grid_prop(
+        const struct map_grid *cand, bool valid, uint32_t fev,
+        uint64_t ckey, uint32_t ev_bit, uint32_t *revert_mask)
+{
+    if (valid && panels_map_grid_dim_ok(cand)) {
+        if (fev & panels_grid_ev_discrete) session_coalesce_break();
+        (void) session_set_grid_props(
+                cand, (fev & panels_grid_ev_discrete) ? 0 : ckey);
+        return;
+    }
+    if (fev & panels_grid_ev_discrete)
+        *revert_mask |= ev_bit;
+}
+
 static void panels_map_event_grid_form(struct panels_map *mp, const struct map *m)
 {
     struct panels_grid_form *gf = &mp->grid_form;
@@ -257,37 +271,20 @@ static void panels_map_event_grid_form(struct panels_map *mp, const struct map *
     }
     if (fev & panels_grid_ev_cell_in) {
         double cin = 0.0;
-        bool committed = false;
-        if (panels_grid_form_get_cell_in(gf, &cin)) {
-            struct map_grid test = m->grid;
-            test.cell.in = cin;
-            if (panels_map_grid_dim_ok(&test)) {
-                if (fev & panels_grid_ev_discrete) session_coalesce_break();
-                (void) session_set_grid_props(
-                        &test, (fev & panels_grid_ev_discrete) ? 0 : panels_map_ckey_cell_in);
-                committed = true;
-            }
-        }
-        if (!committed && (fev & panels_grid_ev_discrete))
-            revert_mask |= panels_grid_ev_cell_in;
+        struct map_grid test = m->grid;
+        bool ok = panels_grid_form_get_cell_in(gf, &cin);
+        test.cell.in = cin;
+        panels_map_commit_grid_prop(
+                &test, ok, fev, panels_map_ckey_cell_in, panels_grid_ev_cell_in, &revert_mask);
     }
     if (fev & panels_grid_ev_ppi) {
         uint32_t ppi = 0;
-        bool committed = false;
-        if (ui_input_get_u32(&gf->ui.ppi.input, &ppi) &&
-            ppi >= map_grid_min_ppi && ppi <= map_grid_max_ppi)
-        {
-            struct map_grid test = m->grid;
-            test.ppi = ppi;
-            if (panels_map_grid_dim_ok(&test)) {
-                if (fev & panels_grid_ev_discrete) session_coalesce_break();
-                (void) session_set_grid_props(
-                        &test, (fev & panels_grid_ev_discrete) ? 0 : panels_map_ckey_ppi);
-                committed = true;
-            }
-        }
-        if (!committed && (fev & panels_grid_ev_discrete))
-            revert_mask |= panels_grid_ev_ppi;
+        struct map_grid test = m->grid;
+        bool ok = ui_input_get_u32(&gf->ui.ppi.input, &ppi) &&
+            ppi >= map_grid_min_ppi && ppi <= map_grid_max_ppi;
+        test.ppi = ppi;
+        panels_map_commit_grid_prop(
+                &test, ok, fev, panels_map_ckey_ppi, panels_grid_ev_ppi, &revert_mask);
     }
 
     if (fev & panels_grid_ev_break_coal) session_coalesce_break();

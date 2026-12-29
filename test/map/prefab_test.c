@@ -19,7 +19,7 @@ static void prefab_build_sample_scene(
 {
     map_id lvl_id = m->active_level;
 
-    // 1. Object + Text inside inner group, plus Wall + hosted Portal in outer group.
+    // Object + Text inside inner group, plus Wall + hosted Portal in outer group.
     locus_cleanup(map_object_free) struct map_object o = map_object_default();
     strbuf_set_cstr(&o.name, "Crate");
     map_asset_ref_set(&o.asset, str_lit("pack://objs/crate.png"), 256, 256);
@@ -59,7 +59,7 @@ static void prefab_build_sample_scene(
     map_id outer_g = map_add_group(m, lvl_id, str_lit("Vignette"), map_id_nil, outer_mems, 4);
     require(inner_g && outer_g);
 
-    // 2. Area with Floor + Wall op + Area-hosted Portal.
+    // Area with Floor + Wall op + Area-hosted Portal.
     locus_cleanup(map_area_free) struct map_area area = map_area_default();
     strbuf_set_cstr(&area.name, "Alcove");
     area.origin = make_pt(10.0, 14.0);

@@ -1396,26 +1396,33 @@ static void chrome_fuzz_check_box_in_panel(
     test_scope_pop();
 }
 
+static bool chrome_fuzz_any_rect_eq(const struct rect *rs, size_t n, struct rect target)
+{
+    for (size_t i = 0; i < n; ++i) {
+        if (!rect_is_nil(rs[i]) && rect_eq(target, rs[i])) return true;
+    }
+    return false;
+}
+
 static void chrome_fuzz_check_focus_and_overlays(
         struct test_loc loc, struct rect rail_panel, struct rect st_panel, struct rect sc_panel)
 {
     test_scope_push(loc, "focus_overlays");
-
     expect_eq(ui_overlay_blocks_panel(nullptr), ui_overlay_active());
 
-    struct rect modal_r = chrome_elem_rect(chrome_view_showcase, str_lit("modal"));
-    struct rect fd_r = chrome_elem_rect(chrome_view_showcase, str_lit("file_dialog"));
-    struct rect sc_modal_r = chrome_elem_rect(chrome_view_shortcuts, str_lit("modal"));
-    struct rect nm_modal_r = chrome_elem_rect(chrome_view_new_map, str_lit("modal"));
-    struct rect pr_modal_r = chrome_elem_rect(chrome_view_prefs, str_lit("modal"));
-    struct rect ex_modal_r = chrome_elem_rect(chrome_view_export, str_lit("modal"));
-    struct rect ex_fd_r = chrome_elem_rect(chrome_view_export, str_lit("file_dialog"));
-    struct rect ax_tags_r = chrome_elem_rect(chrome_view_assets, str_lit("tags_modal"));
-    struct rect ax_libs_r = chrome_elem_rect(chrome_view_assets, str_lit("libs_modal"));
-    struct rect ax_fd_r = chrome_elem_rect(chrome_view_assets, str_lit("file_dialog"));
-    struct rect st_lvl_r = chrome_elem_rect(chrome_view_status, str_lit("level_popover"));
-    struct rect st_lay_r = chrome_elem_rect(chrome_view_status, str_lit("layer_popover"));
-    struct rect file_modal_r = chrome_file_modal_rect();
+    const struct rect modals[] = {
+        chrome_elem_rect(chrome_view_showcase, str_lit("modal")),
+        chrome_elem_rect(chrome_view_showcase, str_lit("file_dialog")),
+        chrome_elem_rect(chrome_view_shortcuts, str_lit("modal")),
+        chrome_elem_rect(chrome_view_new_map, str_lit("modal")),
+        chrome_elem_rect(chrome_view_prefs, str_lit("modal")),
+        chrome_elem_rect(chrome_view_export, str_lit("modal")),
+        chrome_elem_rect(chrome_view_export, str_lit("file_dialog")),
+        chrome_elem_rect(chrome_view_assets, str_lit("tags_modal")),
+        chrome_elem_rect(chrome_view_assets, str_lit("libs_modal")),
+        chrome_elem_rect(chrome_view_assets, str_lit("file_dialog")),
+        chrome_file_modal_rect(),
+    };
 
     bool any_menu =
         !rect_is_nil(chrome_elem_rect(chrome_view_showcase, str_lit("file_dialog.menu"))) ||
@@ -1441,19 +1448,18 @@ static void chrome_fuzz_check_focus_and_overlays(
     }
 
     bool any_popup = any_menu || any_color_popover ||
-        !rect_is_nil(st_lvl_r) || !rect_is_nil(st_lay_r);
+        !rect_is_nil(chrome_elem_rect(chrome_view_status, str_lit("level_popover"))) ||
+        !rect_is_nil(chrome_elem_rect(chrome_view_status, str_lit("layer_popover")));
 
-    if (!rect_is_nil(modal_r) || !rect_is_nil(fd_r) || !rect_is_nil(sc_modal_r) ||
-        !rect_is_nil(nm_modal_r) || !rect_is_nil(pr_modal_r) ||
-        !rect_is_nil(ex_modal_r) || !rect_is_nil(ex_fd_r) ||
-        !rect_is_nil(ax_tags_r) || !rect_is_nil(ax_libs_r) || !rect_is_nil(ax_fd_r) ||
-        !rect_is_nil(file_modal_r)) {
-        expect(ui_overlay_has_modal());
-        expect(ui_overlay_active());
+    for (size_t i = 0; i < array_len(modals); ++i) {
+        if (!rect_is_nil(modals[i])) {
+            expect(ui_overlay_has_modal());
+            expect(ui_overlay_active());
+            break;
+        }
     }
     expect_eq(ui_overlay_active(), (bool) (ui_overlay_has_modal() || any_popup));
-    if (ui_color_is_open(nullptr) || ui_menu_is_open(nullptr))
-        expect(any_popup);
+    if (ui_color_is_open(nullptr) || ui_menu_is_open(nullptr)) expect(any_popup);
 
     const struct ui_panel *fp = ui_focus_panel();
     if (ui_overlay_has_modal()) expect_not_null(fp);
@@ -1461,8 +1467,7 @@ static void chrome_fuzz_check_focus_and_overlays(
         bool popup_focus = (fp->kind == ui_panel_menu) && !ui_overlay_blocks_panel(fp) &&
             (ui_color_is_open(nullptr) || ui_menu_is_open(nullptr));
         if (!popup_focus) expect_ne(fp->kind, ui_panel_menu);
-        if (!ui_overlay_active())
-            expect(!ui_overlay_blocks_panel(fp));
+        if (!ui_overlay_active()) expect(!ui_overlay_blocks_panel(fp));
         if (ui_overlay_has_modal()) {
             if (any_popup) {
                 expect_ge(ui_overlay_count(), 2U);
@@ -1471,46 +1476,31 @@ static void chrome_fuzz_check_focus_and_overlays(
             else {
                 expect(!ui_overlay_blocks_panel(fp));
             }
-            if (!popup_focus) {
-                expect((!rect_is_nil(modal_r) && rect_eq(fp->w.r, modal_r)) ||
-                       (!rect_is_nil(fd_r) && rect_eq(fp->w.r, fd_r)) ||
-                       (!rect_is_nil(sc_modal_r) && rect_eq(fp->w.r, sc_modal_r)) ||
-                       (!rect_is_nil(nm_modal_r) && rect_eq(fp->w.r, nm_modal_r)) ||
-                       (!rect_is_nil(pr_modal_r) && rect_eq(fp->w.r, pr_modal_r)) ||
-                       (!rect_is_nil(ex_modal_r) && rect_eq(fp->w.r, ex_modal_r)) ||
-                       (!rect_is_nil(ex_fd_r) && rect_eq(fp->w.r, ex_fd_r)) ||
-                       (!rect_is_nil(ax_tags_r) && rect_eq(fp->w.r, ax_tags_r)) ||
-                       (!rect_is_nil(ax_libs_r) && rect_eq(fp->w.r, ax_libs_r)) ||
-                       (!rect_is_nil(ax_fd_r) && rect_eq(fp->w.r, ax_fd_r)) ||
-                       (!rect_is_nil(file_modal_r) && rect_eq(fp->w.r, file_modal_r)));
-            }
+            if (!popup_focus)
+                expect(chrome_fuzz_any_rect_eq(modals, array_len(modals), fp->w.r));
         }
     }
 
-    struct rect ax_panel = chrome_elem_rect(chrome_view_assets, str_lit("panel"));
-    struct rect tl_panel = chrome_elem_rect(chrome_view_tool, str_lit("panel"));
-    struct rect map_panel = chrome_elem_rect(chrome_view_map, str_lit("panel"));
-    struct rect scn_panel = chrome_elem_rect(chrome_view_scene, str_lit("panel"));
-    struct rect hist_panel = chrome_elem_rect(chrome_view_history, str_lit("panel"));
+    const struct rect panels[] = {
+        rail_panel, st_panel, sc_panel,
+        chrome_elem_rect(chrome_view_assets, str_lit("panel")),
+        chrome_elem_rect(chrome_view_tool, str_lit("panel")),
+        chrome_elem_rect(chrome_view_map, str_lit("panel")),
+        chrome_elem_rect(chrome_view_scene, str_lit("panel")),
+        chrome_elem_rect(chrome_view_history, str_lit("panel")),
+    };
     const struct ui_panel *cp = chrome_cursor_panel();
     if (cp) {
         expect(ui_widget_valid(&cp->w));
         expect(cp->visible);
         expect(rect_contains(cp->w.r, ev_mouse_pos()));
-        expect(rect_eq(cp->w.r, rail_panel) || rect_eq(cp->w.r, st_panel) ||
-               rect_eq(cp->w.r, sc_panel) || rect_eq(cp->w.r, ax_panel) ||
-               rect_eq(cp->w.r, tl_panel) || rect_eq(cp->w.r, map_panel) ||
-               rect_eq(cp->w.r, scn_panel) || rect_eq(cp->w.r, hist_panel));
+        expect(chrome_fuzz_any_rect_eq(panels, array_len(panels), cp->w.r));
     }
     else {
-        if (!rect_is_nil(rail_panel)) expect(!rect_contains(rail_panel, ev_mouse_pos()));
-        if (!rect_is_nil(st_panel)) expect(!rect_contains(st_panel, ev_mouse_pos()));
-        if (!rect_is_nil(sc_panel)) expect(!rect_contains(sc_panel, ev_mouse_pos()));
-        if (!rect_is_nil(ax_panel)) expect(!rect_contains(ax_panel, ev_mouse_pos()));
-        if (!rect_is_nil(tl_panel)) expect(!rect_contains(tl_panel, ev_mouse_pos()));
-        if (!rect_is_nil(map_panel)) expect(!rect_contains(map_panel, ev_mouse_pos()));
-        if (!rect_is_nil(scn_panel)) expect(!rect_contains(scn_panel, ev_mouse_pos()));
-        if (!rect_is_nil(hist_panel)) expect(!rect_contains(hist_panel, ev_mouse_pos()));
+        for (size_t i = 0; i < array_len(panels); ++i) {
+            if (!rect_is_nil(panels[i]))
+                expect(!rect_contains(panels[i], ev_mouse_pos()));
+        }
     }
 
     test_scope_pop();

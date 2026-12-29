@@ -8,6 +8,17 @@
 // tabs, inspector header & sync
 // -----------------------------------------------------------------------------
 
+static bool select_leaf_reorderable(const struct map *m, map_id id)
+{
+    enum map_kind k = map_id_kind(id);
+    if (k == map_kind_light) return false;
+    if (k == map_kind_portal) {
+        const struct map_portal *ptl = map_portal_get_c(m, id);
+        if (!ptl || ptl->host.id != map_id_nil) return false;
+    }
+    return editor_entity_unlocked(m, id);
+}
+
 static bool select_has_reorderable_sel(
         const struct map *m, const map_id *ids, size_t n)
 {
@@ -20,21 +31,11 @@ static bool select_has_reorderable_sel(
         if (k == map_kind_group) {
             map_group_collect_leaves(m, ids[i], &leaves);
             for (size_t j = 0; j < leaves.len; ++j) {
-                enum map_kind lk = map_id_kind(leaves.v[j]);
-                if (lk == map_kind_light) continue;
-                if (lk == map_kind_portal) {
-                    const struct map_portal *ptl = map_portal_get_c(m, leaves.v[j]);
-                    if (!ptl || ptl->host.id != map_id_nil) continue;
-                }
-                if (editor_entity_unlocked(m, leaves.v[j])) return true;
+                if (select_leaf_reorderable(m, leaves.v[j])) return true;
             }
             continue;
         }
-        if (k == map_kind_portal) {
-            const struct map_portal *ptl = map_portal_get_c(m, ids[i]);
-            if (!ptl || ptl->host.id != map_id_nil) continue;
-        }
-        if (editor_entity_unlocked(m, ids[i])) return true;
+        if (select_leaf_reorderable(m, ids[i])) return true;
     }
     return false;
 }

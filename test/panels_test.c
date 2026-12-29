@@ -16,6 +16,8 @@
 #include "panels.h"
 #include "panels/grid_form.h"
 
+#include "chrome_helpers.h"
+
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -216,95 +218,31 @@ static void panels_test_headless_end(void)
     engine_close();
 }
 
-static void panels_test_check_stderr(struct test_loc loc, bool ok)
+static inline void panels_test_check_stderr(struct test_loc loc, bool ok)
 {
-    size_t cap = test_stderr_read(nullptr, 0);
-
-    test_scope_push(loc, "stderr ok=%d", ok);
-    if (!ok) {
-        expect_gt(cap, 0U);
-        test_scope_pop();
-        return;
-    }
-
-    if (cap) {
-        char *err_buf = mem_array_alloc_t(char, cap + 1);
-        size_t err_len = test_stderr_read(err_buf, cap + 1);
-        if (err_len > cap) {
-            mem_free(err_buf);
-            cap = err_len;
-            err_buf = mem_array_alloc_t(char, cap + 1);
-            err_len = test_stderr_read(err_buf, cap + 1);
-        }
-
-        struct str it = make_str(err_buf, locus_min(err_len, cap));
-        struct str line = {0};
-        while (str_next_line(&it, &line)) {
-            expect_f((str_contains(line, str_lit("[gl:")) &&
-                            str_contains(line, str_lit(":info]"))) ||
-                            str_starts_with(line, str_lit("<inf> ")) ||
-                            str_starts_with(line, str_lit("<wrn> ")),
-                    "unexpected stderr: %.*s", (int) line.len, line.str);
-        }
-        mem_free(err_buf);
-    }
-    test_scope_pop();
+    test_stderr_check_gl(loc, ok, true);
 }
 
-static void panels_test_check_view_elems(enum chrome_view view, ui_id_arr *ids)
+static inline void panels_test_check_view_elems(enum chrome_view view, ui_id_arr *ids)
 {
-    arr_clear(ids);
-    chrome_elem_list(view, ids);
-    for (size_t i = 0; i < ids->len; ++i) {
-        struct str id = make_str_cstr(ids->v[i]);
-        struct rect r = chrome_elem_rect(view, id);
-        expect_gt(r.w, 0);
-        expect_gt(r.h, 0);
-        struct pos p = {0};
-        expect(chrome_elem_pos(view, id, &p));
-        expect_eq(p.x, r.x + r.w / 2);
-        expect_eq(p.y, r.y + r.h / 2);
-    }
-    expect(rect_is_nil(chrome_elem_rect(view, str_lit("__bogus_fuzz_id__"))));
+    test_chrome_check_view_elems(view, ids);
 }
 
-static void panels_test_click_elem(struct test_loc loc, enum chrome_view view, const char *elem)
+static inline void panels_test_click_elem(
+        struct test_loc loc, enum chrome_view view, const char *elem)
 {
-    test_scope_push(loc, "click=%s.%s", chrome_view_str(view), elem);
-    struct pos p = {0};
-    require(chrome_elem_pos(view, make_str_cstr(elem), &p));
-    ev_inject_mouse(p, true);
-    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
-    engine_step();
-    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
-    engine_step();
-    test_scope_pop();
+    test_chrome_click_elem(loc, view, elem);
 }
 
-static void panels_test_press_key(uint16_t key, enum ev_mods mods)
+static inline void panels_test_press_key(uint16_t key, enum ev_mods mods)
 {
-    ev_inject_key(key, ev_state_down, mods);
-    engine_step();
-    ev_inject_key(key, ev_state_up, mods);
-    engine_step();
+    test_chrome_press_key(key, mods);
 }
 
-static bool panels_test_rects_differ(const struct image *a, const struct image *b, struct rect r)
+static inline bool panels_test_rects_differ(
+        const struct image *a, const struct image *b, struct rect r)
 {
-    uint32_t x0 = (uint32_t) locus_max(r.x, (unit) 0);
-    uint32_t y0 = (uint32_t) locus_max(r.y, (unit) 0);
-    uint32_t x1 = (uint32_t) locus_min(r.x + r.w, (unit) a->w);
-    uint32_t y1 = (uint32_t) locus_min(r.y + r.h, (unit) a->h);
-
-    for (uint32_t y = y0; y < y1; ++y) {
-        for (uint32_t x = x0; x < x1; ++x) {
-            struct rgba pa = *image_at((struct image *) a, x, y);
-            struct rgba pb = *image_at((struct image *) b, x, y);
-            if (pa.r != pb.r || pa.g != pb.g || pa.b != pb.b || pa.a != pb.a)
-                return true;
-        }
-    }
-    return false;
+    return test_chrome_rects_differ(a, b, r);
 }
 
 static void panels_test_check_state(struct test_loc loc)

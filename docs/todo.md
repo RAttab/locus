@@ -274,37 +274,23 @@ the stage section when empty). Tasks are tagged by execution tier (see
   bracing, declarations, comments, and GLSL formatting) and run a consistency
   pass across `src/`, `test/`, and `res/shaders/` (evaluating automated check
   tooling if helpful).
-- **LLM code-smell & duplication auditor (`scripts/check-smells.py`, `Makefile`,
-  `code-review`)**:
-  - Build an advisory stdlib-Python audit script (`scripts/check-smells.py`,
-    reusing the C23 lexer from
-    [`scripts/check-style.py`](../scripts/check-style.py), with `--changed`,
-    `--summary`, and ranked top-N hotspot output) to catch myopic LLM edits
-    across `src/`:
-    - **Token-shingle clone detector**: α-rename local variables/params (keeping
-      keywords, types, and callees), hash rolling `K`-token windows
-      (`K ≈ 28..40`), merge adjacent hits into maximal duplicate blocks, and
-      rank cross-file/cross-function clusters.
-    - **Layering / hoisting detector**: flag `>= 15`-line `static` functions in
-      higher modules (`map`, `io`, `session`, `editor`, `panels`) that reference
-      zero owning-module symbols and only operate on lower-layer types (`geom`,
-      `utils`, `engine`).
-    - **Reinvented `static` utility clustering**: group `static` helpers by
-      shared suffix + arity/return type (`*_u32_in`, `*_hset_cleanup`,
-      `*_fire_hooks`, `*_dist2`).
-    - **Size, nesting & parameter-sprawl hotspots**: report `.c` files `> ~700`
-      lines, functions `> ~60` lines or `> 3` nesting levels, `>= 6` flat
-      params, and sibling `static` helpers repeating `>= 4` shared params
-      (`*_ctx` candidates).
-    - **Magic literals & single-caller wrappers**: flag non-trivial repeated
-      numeric literals / hardcoded array loop bounds (outside `constexpr` and
-      `style.c`) and 1–3 line single-caller pass-through `static` wrappers
-      (skipping address-taken callbacks).
-  - Keep it advisory (wired as an optional Make target and fed into Track B/C
-    of [`code-review`](../.agents/skills/code-review/SKILL.md), not blocking
-    `make check`), suppressing intentional structural idioms (`switch` dispatch
-    tables, `ui_layout` DSL blocks, `*_free`/`*_cleanup` shims) and tuning
-    thresholds against `src/` for a crisp, high-signal report.
+- **LLM code-smell auditor — heavier & parser-level follow-up passes
+  (`scripts/check-smells.py`)**:
+  Extend the advisory token-based v1 auditor in
+  [`scripts/check-smells.py`](../scripts/check-smells.py) (which already covers
+  `file_size`, `func_size`, `nesting`, `param_count`, `shared_params`,
+  `static_cluster`, `passthrough`, `step_comments`, `reentrancy_bool`,
+  `layering`, and α-renamed `clones`) with deferred heavier/noisier passes if
+  real review pain calls for them:
+  - **Magic literals & hardcoded loop bounds**: flag non-trivial repeated
+    numeric literals / hardcoded array loop bounds outside `constexpr`,
+    `style.c`, lookup tables, and test fixtures with low-noise allowlisting.
+  - **Scope-aware `sizeof(type)` check**: flag `sizeof(type)` when a matching
+    local variable or parameter is already in scope (preferring `sizeof(var)` /
+    `sizeof(*ptr)`).
+  - **Optional inline suppression & semantic checks**: evaluate `// smell:`
+    opt-out tags and parser/AST-backed checks (dead struct fields, unused
+    parameters across TUs, type-aware hoisting).
 - **Consistent `engine_has_gl()` handling across render calls (`engine`)**: Audit
   every `render_*`, `render_target_*`, `render_light_*`, `render_tex_*`,
   `font_*`, and `icon_*` entry point so non-GL mock mode (`!engine_has_gl()`)
