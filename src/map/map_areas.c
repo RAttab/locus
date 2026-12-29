@@ -387,21 +387,10 @@ static bool map_set_area_op_layer(
     struct map_area_op_ix ix = {0};
     if (!map_lookup_area_op_ix(m, op_id, &ix)) return false;
 
-    size_t dst_lvl = 0, dst_layer = 0;
-    if (!map_lookup_layer_ix(m, new_layer_id, &dst_lvl, &dst_layer) || dst_lvl != ix.lvl_ix)
-        return false;
-
     struct map_level *lvl = &m->levels.v[ix.lvl_ix];
     struct map_area_op *op = &lvl->areas.v[ix.area_ix].ops.v[ix.op_ix];
-    if (op->layer_id == new_layer_id) return true;
-
-    size_t src_lvl = 0, src_layer = 0;
-    bool ok = map_lookup_layer_ix(m, op->layer_id, &src_lvl, &src_layer);
-    assert(ok && src_lvl == ix.lvl_ix);
-
-    map_layer_remove_item(&lvl->layers.v[src_layer], op_id);
-    arr_push(&lvl->layers.v[dst_layer].items, op_id);
-    op->layer_id = new_layer_id;
+    if (!map_move_layer_item(m, ix.lvl_ix, op_id, &op->layer_id, new_layer_id))
+        return false;
 
     if (op->kind == map_area_op_wall) {
         for (size_t i = 0; i < lvl->portals.len; ++i) {

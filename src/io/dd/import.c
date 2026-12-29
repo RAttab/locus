@@ -397,6 +397,49 @@ static void io_dd_import_wall_portals(
     }
 }
 
+static bool io_dd_read_points(
+        const struct json_doc *doc, json_node_t node, struct str key,
+        pt_arr *out_pts, bool *opt_out_loop)
+{
+    struct str pts_s = {0};
+    size_t min_pts = opt_out_loop ? 2 : 3;
+    if (!json_get_str(doc, node, key, &pts_s) ||
+        !io_dd_parse_vec2_arr(pts_s, out_pts) || out_pts->len < min_pts)
+    {
+        return false;
+    }
+
+    bool loop = true;
+    if (opt_out_loop) {
+        loop = false;
+        (void) json_get_bool(doc, node, str_lit("loop"), &loop);
+    }
+    if (loop && out_pts->len > min_pts &&
+        pt_dist2(out_pts->v[0], out_pts->v[out_pts->len - 1]) <= 1e-6)
+    {
+        out_pts->len--;
+    }
+    if (opt_out_loop) {
+        if (out_pts->len < 3) loop = false;
+        *opt_out_loop = loop;
+    }
+    return out_pts->len >= min_pts;
+}
+
+static bool io_dd_read_pos(
+        const struct json_doc *doc, json_node_t node, struct pt *out_pos)
+{
+    struct str pos_s = {0};
+    struct pt pos_px = {0};
+    if (!json_get_str(doc, node, str_lit("position"), &pos_s) ||
+        !io_dd_parse_vec2(pos_s, &pos_px))
+    {
+        return false;
+    }
+    *out_pos = pt_scale(pos_px, 1.0 / map_asset_ppc);
+    return true;
+}
+
 static void io_dd_import_walls(struct io_dd_import_ctx *ctx, json_node_t j_lvl)
 {
     const struct json_doc *doc = ctx->doc;
@@ -405,19 +448,9 @@ static void io_dd_import_walls(struct io_dd_import_ctx *ctx, json_node_t j_lvl)
 
     locus_cleanup(arr_cleanup) pt_arr pts = {0};
     json_foreach(doc, j_walls, j_wall) {
-        struct str pts_s = {0};
-        if (!json_get_str(doc, j_wall, str_lit("points"), &pts_s) ||
-            !io_dd_parse_vec2_arr(pts_s, &pts) || pts.len < 2)
-            continue;
-
         bool loop = false;
-        (void) json_get_bool(doc, j_wall, str_lit("loop"), &loop);
-        if (loop && pts.len > 2 &&
-            pt_dist2(pts.v[0], pts.v[pts.len - 1]) <= 1e-6)
-        {
-            pts.len--;
-        }
-        if (pts.len < 3) loop = false;
+        if (!io_dd_read_points(doc, j_wall, str_lit("points"), &pts, &loop))
+            continue;
 
         locus_cleanup(map_wall_free) struct map_wall w = map_wall_default();
         w.curve.closed = loop;
@@ -489,14 +522,11 @@ static void io_dd_import_objects(struct io_dd_import_ctx *ctx, json_node_t j_lvl
     if (json_type(doc, j_objs) != json_arr) return;
 
     json_foreach(doc, j_objs, j_obj) {
-        struct str pos_s = {0};
-        struct pt pos_px = {0};
-        if (!json_get_str(doc, j_obj, str_lit("position"), &pos_s) ||
-            !io_dd_parse_vec2(pos_s, &pos_px))
-            continue;
+        struct pt pos = {0};
+        if (!io_dd_read_pos(doc, j_obj, &pos)) continue;
 
         locus_cleanup(map_object_free) struct map_object o = map_object_default();
-        o.pos = pt_scale(pos_px, 1.0 / map_asset_ppc);
+        o.pos = pos;
 
         double rot = 0.0;
         if (json_get_f64(doc, j_obj, str_lit("rotation"), &rot) && isfinite(rot))
@@ -561,16 +591,9 @@ static void io_dd_import_paths(struct io_dd_import_ctx *ctx, json_node_t j_lvl)
 
     locus_cleanup(arr_cleanup) pt_arr pts = {0};
     json_foreach(doc, j_paths, j_path) {
-        struct str pts_s = {0};
-        if (!json_get_str(doc, j_path, str_lit("edit_points"), &pts_s) ||
-            !io_dd_parse_vec2_arr(pts_s, &pts) || pts.len < 2)
-            continue;
-
         bool loop = false;
-        (void) json_get_bool(doc, j_path, str_lit("loop"), &loop);
-        if (loop && pts.len > 2 && pt_dist2(pts.v[0], pts.v[pts.len - 1]) <= 1e-6)
-            pts.len--;
-        if (pts.len < 3) loop = false;
+        if (!io_dd_read_points(doc, j_path, str_lit("edit_points"), &pts, &loop))
+            continue;
 
         locus_cleanup(map_path_free) struct map_path p = map_path_default();
         p.curve.closed = loop;
@@ -618,14 +641,8 @@ static void io_dd_import_patterns(struct io_dd_import_ctx *ctx, json_node_t j_lv
 
     locus_cleanup(arr_cleanup) pt_arr pts = {0};
     json_foreach(doc, j_pats, j_pat) {
-        struct str pts_s = {0};
-        if (!json_get_str(doc, j_pat, str_lit("points"), &pts_s) ||
-            !io_dd_parse_vec2_arr(pts_s, &pts) || pts.len < 3)
+        if (!io_dd_read_points(doc, j_pat, str_lit("points"), &pts, nullptr))
             continue;
-
-        if (pts.len > 3 && pt_dist2(pts.v[0], pts.v[pts.len - 1]) <= 1e-6)
-            pts.len--;
-        if (pts.len < 3) continue;
 
         locus_cleanup(map_curve_free) struct map_curve ring = { .closed = true };
         io_dd_transform_pts(doc, j_pat, "shape_rotation", &pts, &ring);
@@ -678,15 +695,12 @@ static void io_dd_import_lights(struct io_dd_import_ctx *ctx, json_node_t j_lvl)
     if (json_type(doc, j_lights) != json_arr) return;
 
     json_foreach(doc, j_lights, j_light) {
-        struct str pos_s = {0};
-        struct pt pos_px = {0};
-        if (!json_get_str(doc, j_light, str_lit("position"), &pos_s) ||
-            !io_dd_parse_vec2(pos_s, &pos_px))
-            continue;
+        struct pt pos = {0};
+        if (!io_dd_read_pos(doc, j_light, &pos)) continue;
 
         locus_cleanup(map_light_free) struct map_light l =
             map_light_default(map_light_point);
-        l.pos = pt_scale(pos_px, 1.0 / map_asset_ppc);
+        l.pos = pos;
         l.z = 2.5f;
         l.falloff = map_light_falloff_smooth;
 
@@ -739,14 +753,11 @@ static void io_dd_import_texts(struct io_dd_import_ctx *ctx, json_node_t j_lvl)
     if (json_type(doc, j_texts) != json_arr) return;
 
     json_foreach(doc, j_texts, j_text) {
-        struct str pos_s = {0};
-        struct pt pos_px = {0};
-        if (!json_get_str(doc, j_text, str_lit("position"), &pos_s) ||
-            !io_dd_parse_vec2(pos_s, &pos_px))
-            continue;
+        struct pt pos = {0};
+        if (!io_dd_read_pos(doc, j_text, &pos)) continue;
 
         locus_cleanup(map_text_free) struct map_text t = map_text_default();
-        t.pos = pt_scale(pos_px, 1.0 / map_asset_ppc);
+        t.pos = pos;
         t.halo.enabled = false;
 
         struct str txt = {0};

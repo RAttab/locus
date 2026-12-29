@@ -321,41 +321,65 @@ bool map_preset_cfg_load(struct map_preset_cfg *out, struct str path)
     return ok;
 }
 
+bool map_cfg_validate_names(const struct map_cfg_name_spec *s)
+{
+    assert(s && s->kind && s->is_builtin && s->stride >= sizeof(struct strbuf));
+    if (s->count > s->max_count) {
+        errf("too many user %s: %zu", s->kind, s->count);
+        return false;
+    }
+    if (s->default_name && !strbuf_empty(s->default_name)) {
+        struct str def_raw = strbuf_str(s->default_name);
+        if (!map_valid_name(def_raw) || !str_trim(def_raw).len) {
+            errf("invalid default %s name", s->kind);
+            return false;
+        }
+    }
+
+    const uint8_t *base = s->items;
+    for (size_t i = 0; i < s->count; ++i) {
+        const struct strbuf *ni_buf = (const struct strbuf *) (base + i * s->stride);
+        struct str nm = str_trim(strbuf_str(ni_buf));
+        if (!nm.len || s->is_builtin(nm)) {
+            errf("user %s '%.*s' collides with built-in", s->kind, str_fmt_n(nm, 64));
+            return false;
+        }
+        for (size_t j = 0; j < i; ++j) {
+            const struct strbuf *nj_buf = (const struct strbuf *) (base + j * s->stride);
+            if (str_eq_ci(nm, str_trim(strbuf_str(nj_buf)))) {
+                errf("duplicate user %s '%.*s'", s->kind, str_fmt_n(nm, 64));
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 static bool map_preset_cfg_validate(const struct map_preset_cfg *cfg)
 {
+    static_assert(offsetof(struct map_preset_def, name) == 0);
     if (!cfg) return false;
     if (cfg->units >= map_unit_system_len) {
         errf("invalid unit system: %u", cfg->units);
         return false;
     }
-    if (cfg->user.len > map_max_user_presets) {
-        errf("too many user presets: %zu", cfg->user.len);
+    if (!map_cfg_validate_names(&(struct map_cfg_name_spec) {
+            .kind = "presets",
+            .default_name = &cfg->default_name,
+            .items = cfg->user.v,
+            .count = cfg->user.len,
+            .stride = sizeof(*cfg->user.v),
+            .max_count = map_max_user_presets,
+            .is_builtin = map_preset_is_builtin_name,
+        }))
+    {
         return false;
-    }
-    if (!strbuf_empty(&cfg->default_name)) {
-        struct str def_raw = strbuf_str(&cfg->default_name);
-        if (!map_valid_name(def_raw) || !str_trim(def_raw).len) {
-            err("invalid default preset name");
-            return false;
-        }
     }
 
     for (size_t i = 0; i < cfg->user.len; ++i) {
-        const struct map_preset_def *d = &cfg->user.v[i];
-        if (!map_preset_def_valid(d, nullptr)) {
+        if (!map_preset_def_valid(&cfg->user.v[i], nullptr)) {
             errf("invalid user preset at index %zu", i);
             return false;
-        }
-        struct str nm = str_trim(strbuf_str(&d->name));
-        if (map_preset_is_builtin_name(nm)) {
-            errf("user preset '%.*s' collides with built-in", str_fmt_n(nm, 64));
-            return false;
-        }
-        for (size_t j = 0; j < i; ++j) {
-            if (str_eq_ci(nm, str_trim(strbuf_str(&cfg->user.v[j].name)))) {
-                errf("duplicate user preset '%.*s'", str_fmt_n(nm, 64));
-                return false;
-            }
         }
     }
     return true;

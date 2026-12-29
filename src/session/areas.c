@@ -473,15 +473,7 @@ bool session_area_ring_insert_vert(
     for (size_t k = 0; k < area->ops.len; ++k) {
         if (area->ops.v[k].kind != map_area_op_wall) continue;
         map_host_portals_collect(sess.map, area->ops.v[k].id, ring_id, &anchored);
-        for (size_t i = 0; i < anchored.len; ++i) {
-            const struct map_portal *ptl = anchored.v[i];
-            arr_push(&c->portals.prev, ((struct session_portal_anchor) {
-                ptl->id, ptl->host.seg }));
-            struct map_portal tmp = *ptl;
-            map_portal_remap_insert(&tmp, seg_ix, seg_t);
-            arr_push(&c->portals.next, ((struct session_portal_anchor) {
-                ptl->id, tmp.host.seg }));
-        }
+        session_collect_insert_portals(&anchored, seg_ix, seg_t, &c->portals);
     }
 
     if (!session_area_ring_validate_candidate(area, ring_id, &c->next, &c->portals.next)) {

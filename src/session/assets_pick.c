@@ -364,8 +364,16 @@ void session_pick_set_level_bg_props(double scale, struct rgba tint)
     session_emit(session_topic_pick);
 }
 
+struct session_pick_apply_ctx
+{
+    asset_id aid;
+    struct str uri;
+    uint32_t w, h;
+    bool *changed;
+};
+
 static bool session_pick_apply_brushes(
-        const map_id_arr *ids, struct str uri, uint32_t w, uint32_t h, bool *changed)
+        const map_id_arr *ids, const struct session_pick_apply_ctx *ctx)
 {
     locus_cleanup(arr_cleanup) map_id_arr valid = {0};
     for (size_t i = 0; i < ids->len; ++i) {
@@ -374,16 +382,16 @@ static bool session_pick_apply_brushes(
     if (!valid.len) return false;
 
     struct session_brush_props props = {0};
-    map_asset_ref_set(&props.asset, uri, w, h);
+    map_asset_ref_set(&props.asset, ctx->uri, ctx->w, ctx->h);
     bool ok = session_push_brushes_props(
             valid.v, valid.len, session_brush_prop_asset, &props,
-            0, str_lit("Change Brush Asset"), false, changed);
+            0, str_lit("Change Brush Asset"), false, ctx->changed);
     map_asset_ref_free(&props.asset);
     return ok;
 }
 
 static bool session_pick_apply_objects(
-        const map_id_arr *ids, struct str uri, uint32_t w, uint32_t h, bool *changed)
+        const map_id_arr *ids, const struct session_pick_apply_ctx *ctx)
 {
     locus_cleanup(arr_cleanup) map_id_arr valid = {0};
     locus_cleanup(arr_cleanup) map_object_arr vals = {0};
@@ -391,19 +399,19 @@ static bool session_pick_apply_objects(
         const struct map_object *cur = map_object_get_c(sess.map, ids->v[i]);
         if (!cur) continue;
         struct map_object next = map_object_clone(cur);
-        map_asset_ref_set(&next.asset, uri, w, h);
+        map_asset_ref_set(&next.asset, ctx->uri, ctx->w, ctx->h);
         arr_push(&valid, ids->v[i]);
         arr_push(&vals, next);
     }
     bool ok = valid.len
         && session_push_objects_props(
-                valid.v, valid.len, vals.v, str_lit("Change Object Asset"), 0, false, changed);
+                valid.v, valid.len, vals.v, str_lit("Change Object Asset"), 0, false, ctx->changed);
     for (size_t i = 0; i < vals.len; ++i) map_object_free(&vals.v[i]);
     return ok;
 }
 
 static bool session_pick_apply_paths(
-        const map_id_arr *ids, struct str uri, uint32_t w, uint32_t h, bool *changed)
+        const map_id_arr *ids, const struct session_pick_apply_ctx *ctx)
 {
     locus_cleanup(arr_cleanup) map_id_arr valid = {0};
     locus_cleanup(arr_cleanup) map_path_arr vals = {0};
@@ -411,19 +419,19 @@ static bool session_pick_apply_paths(
         const struct map_path *cur = map_path_get_c(sess.map, ids->v[i]);
         if (!cur) continue;
         struct map_path next = map_path_clone(cur);
-        map_asset_ref_set(&next.style.asset, uri, w, h);
+        map_asset_ref_set(&next.style.asset, ctx->uri, ctx->w, ctx->h);
         arr_push(&valid, ids->v[i]);
         arr_push(&vals, next);
     }
     bool ok = valid.len
         && session_push_paths_props(
-                valid.v, valid.len, vals.v, str_lit("Change Path Asset"), 0, false, changed);
+                valid.v, valid.len, vals.v, str_lit("Change Path Asset"), 0, false, ctx->changed);
     for (size_t i = 0; i < vals.len; ++i) map_path_free(&vals.v[i]);
     return ok;
 }
 
 static bool session_pick_apply_walls(
-        const map_id_arr *ids, asset_id aid, struct str uri, uint32_t w, uint32_t h, bool *changed)
+        const map_id_arr *ids, const struct session_pick_apply_ctx *ctx)
 {
     locus_cleanup(map_asset_ref_free) struct map_asset_ref end_cap = {0};
     bool resolved_end = false;
@@ -434,10 +442,10 @@ static bool session_pick_apply_walls(
         const struct map_wall *cur = map_wall_get_c(sess.map, ids->v[i]);
         if (!cur) continue;
         struct map_wall next = map_wall_clone(cur);
-        map_asset_ref_set(&next.style.asset, uri, w, h);
-        if (!str_eq(strbuf_str(&cur->style.asset.uri), uri)) {
+        map_asset_ref_set(&next.style.asset, ctx->uri, ctx->w, ctx->h);
+        if (!str_eq(strbuf_str(&cur->style.asset.uri), ctx->uri)) {
             if (!resolved_end) {
-                (void) session_resolve_wall_end(aid, &end_cap);
+                (void) session_resolve_wall_end(ctx->aid, &end_cap);
                 resolved_end = true;
             }
             map_asset_ref_copy(&next.style.end_cap.asset, &end_cap);
@@ -447,13 +455,13 @@ static bool session_pick_apply_walls(
     }
     bool ok = valid.len
         && session_push_walls_props(
-                valid.v, valid.len, vals.v, str_lit("Change Wall Asset"), 0, false, changed);
+                valid.v, valid.len, vals.v, str_lit("Change Wall Asset"), 0, false, ctx->changed);
     for (size_t i = 0; i < vals.len; ++i) map_wall_free(&vals.v[i]);
     return ok;
 }
 
 static bool session_pick_apply_portals(
-        const map_id_arr *ids, struct str uri, uint32_t w, uint32_t h, bool *changed)
+        const map_id_arr *ids, const struct session_pick_apply_ctx *ctx)
 {
     locus_cleanup(arr_cleanup) map_id_arr valid = {0};
     locus_cleanup(arr_cleanup) map_portal_arr vals = {0};
@@ -461,19 +469,19 @@ static bool session_pick_apply_portals(
         const struct map_portal *cur = map_portal_get_c(sess.map, ids->v[i]);
         if (!cur) continue;
         struct map_portal next = map_portal_clone(cur);
-        map_asset_ref_set(&next.asset, uri, w, h);
+        map_asset_ref_set(&next.asset, ctx->uri, ctx->w, ctx->h);
         arr_push(&valid, ids->v[i]);
         arr_push(&vals, next);
     }
     bool ok = valid.len
         && session_push_portals_props(
-                valid.v, valid.len, vals.v, str_lit("Change Portal Asset"), 0, false, changed);
+                valid.v, valid.len, vals.v, str_lit("Change Portal Asset"), 0, false, ctx->changed);
     for (size_t i = 0; i < vals.len; ++i) map_portal_free(&vals.v[i]);
     return ok;
 }
 
 static bool session_pick_apply_lights(
-        const map_id_arr *ids, struct str uri, uint32_t w, uint32_t h, bool *changed)
+        const map_id_arr *ids, const struct session_pick_apply_ctx *ctx)
 {
     locus_cleanup(arr_cleanup) map_id_arr valid = {0};
     locus_cleanup(arr_cleanup) map_light_arr vals = {0};
@@ -481,20 +489,20 @@ static bool session_pick_apply_lights(
         const struct map_light *cur = map_light_get_c(sess.map, ids->v[i]);
         if (!cur) continue;
         struct map_light next = map_light_clone(cur);
-        map_asset_ref_set(&next.cookie, uri, w, h);
+        map_asset_ref_set(&next.cookie, ctx->uri, ctx->w, ctx->h);
         arr_push(&valid, ids->v[i]);
         arr_push(&vals, next);
     }
     bool ok = valid.len
         && session_push_lights_props(
-                valid.v, valid.len, vals.v, str_lit("Change Light Cookie"), 0, false, changed);
+                valid.v, valid.len, vals.v, str_lit("Change Light Cookie"), 0, false, ctx->changed);
     for (size_t i = 0; i < vals.len; ++i) map_light_free(&vals.v[i]);
     return ok;
 }
 
 static bool session_pick_apply_area_op(
-        map_id op_id, struct str uri, uint32_t w, uint32_t h,
-        const struct map_asset_ref *linked, bool *changed)
+        map_id op_id, const struct map_asset_ref *linked,
+        const struct session_pick_apply_ctx *ctx)
 {
     const struct map_area_op *cur = map_area_op_get_c(sess.map, op_id, nullptr);
     if (!cur) return false;
@@ -502,17 +510,17 @@ static bool session_pick_apply_area_op(
     struct map_area_op next = map_area_op_clone(cur);
     struct str lbl = str_lit("Change Area Asset");
     if (cur->kind == map_area_op_floor) {
-        map_asset_ref_set(&next.floor.asset, uri, w, h);
+        map_asset_ref_set(&next.floor.asset, ctx->uri, ctx->w, ctx->h);
         map_asset_ref_copy(&next.floor.border.asset, linked);
         lbl = str_lit("Change Area Floor Asset");
     }
     else if (cur->kind == map_area_op_wall) {
-        map_asset_ref_set(&next.wall.asset, uri, w, h);
+        map_asset_ref_set(&next.wall.asset, ctx->uri, ctx->w, ctx->h);
         map_asset_ref_copy(&next.wall.end_cap.asset, linked);
         lbl = str_lit("Change Area Wall Asset");
     }
     else if (cur->kind == map_area_op_path) {
-        map_asset_ref_set(&next.path.asset, uri, w, h);
+        map_asset_ref_set(&next.path.asset, ctx->uri, ctx->w, ctx->h);
         lbl = str_lit("Change Area Path Asset");
     }
     else {
@@ -520,7 +528,7 @@ static bool session_pick_apply_area_op(
         return false;
     }
 
-    bool ok = session_push_area_op_props(op_id, &next, lbl, 0, false, changed);
+    bool ok = session_push_area_op_props(op_id, &next, lbl, 0, false, ctx->changed);
     map_area_op_free(&next);
     return ok;
 }
@@ -558,21 +566,26 @@ bool session_pick_apply(void)
     bool ok = false;
     bool changed = false;
 
+    struct session_pick_apply_ctx apply_ctx = {
+        .aid = sess.assets.pick.asset_id,
+        .uri = strbuf_str(&sess.assets.pick.uri),
+        .w = sess.assets.pick.w,
+        .h = sess.assets.pick.h,
+        .changed = &changed,
+    };
+
     if (kind == session_pick_level_bg) {
         map_id level_id = sess.assets.pick.level_id;
         const struct map_level *lvl = sess.map ? map_level_c(sess.map, level_id) : nullptr;
         ok = lvl && session_push_level_bg(
-                level_id, strbuf_str(&sess.assets.pick.uri),
-                sess.assets.pick.w, sess.assets.pick.h,
+                level_id, apply_ctx.uri, apply_ctx.w, apply_ctx.h,
                 sess.assets.pick.scale, sess.assets.pick.tint,
                 lvl->bg.blur_below, 0, false, &changed);
         if (changed) topics |= session_topic_levels | session_topic_history;
     }
     else if (kind == session_pick_area_op && sess.map) {
         ok = session_pick_apply_area_op(
-                sess.assets.pick.op_id, strbuf_str(&sess.assets.pick.uri),
-                sess.assets.pick.w, sess.assets.pick.h,
-                &sess.assets.pick.linked_asset, &changed);
+                sess.assets.pick.op_id, &sess.assets.pick.linked_asset, &apply_ctx);
         if (changed) topics |= session_topic_entities | session_topic_history;
     }
     else if (kind == session_pick_scatter_palette && sess.map) {
@@ -586,37 +599,19 @@ bool session_pick_apply(void)
         ok = true;
     }
     else if (sess.map) {
-        struct str u = strbuf_str(&sess.assets.pick.uri);
         enum asset_kind ent_kind = sess.assets.pick.ent_kind;
-        if (ent_kind == asset_kind_floor) {
-            ok = session_pick_apply_brushes(
-                    &sess.assets.pick.entity_ids, u,
-                    sess.assets.pick.w, sess.assets.pick.h, &changed);
-        }
-        else if (ent_kind == asset_kind_object) {
-            ok = session_pick_apply_objects(
-                    &sess.assets.pick.entity_ids, u,
-                    sess.assets.pick.w, sess.assets.pick.h, &changed);
-        }
-        else if (ent_kind == asset_kind_path) {
-            ok = session_pick_apply_paths(
-                    &sess.assets.pick.entity_ids, u,
-                    sess.assets.pick.w, sess.assets.pick.h, &changed);
-        }
-        else if (ent_kind == asset_kind_wall) {
-            ok = session_pick_apply_walls(
-                    &sess.assets.pick.entity_ids, sess.assets.pick.asset_id, u,
-                    sess.assets.pick.w, sess.assets.pick.h, &changed);
-        }
-        else if (ent_kind == asset_kind_portal) {
-            ok = session_pick_apply_portals(
-                    &sess.assets.pick.entity_ids, u,
-                    sess.assets.pick.w, sess.assets.pick.h, &changed);
-        }
+        if (ent_kind == asset_kind_floor)
+            ok = session_pick_apply_brushes(&sess.assets.pick.entity_ids, &apply_ctx);
+        else if (ent_kind == asset_kind_object)
+            ok = session_pick_apply_objects(&sess.assets.pick.entity_ids, &apply_ctx);
+        else if (ent_kind == asset_kind_path)
+            ok = session_pick_apply_paths(&sess.assets.pick.entity_ids, &apply_ctx);
+        else if (ent_kind == asset_kind_wall)
+            ok = session_pick_apply_walls(&sess.assets.pick.entity_ids, &apply_ctx);
+        else if (ent_kind == asset_kind_portal)
+            ok = session_pick_apply_portals(&sess.assets.pick.entity_ids, &apply_ctx);
         else if (ent_kind == asset_kind_light) {
-            ok = session_pick_apply_lights(
-                    &sess.assets.pick.entity_ids, u,
-                    sess.assets.pick.w, sess.assets.pick.h, &changed);
+            ok = session_pick_apply_lights(&sess.assets.pick.entity_ids, &apply_ctx);
             if (changed) topics |= session_topic_lights | session_topic_history;
         }
         if (ent_kind != asset_kind_light && changed)

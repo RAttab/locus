@@ -88,25 +88,3 @@ static bool map_del_brush_entity(struct map *m, map_id id)
     lvl->brushes.len--;
     return true;
 }
-
-static bool map_set_brush_layer(struct map *m, map_id id, map_id new_layer_id)
-{
-    size_t lvl_ix = 0, ent_ix = 0;
-    if (!map_lookup_entity_ix(m, id, map_kind_brush, &lvl_ix, &ent_ix))
-        return false;
-    size_t dst_lvl = 0, dst_layer = 0;
-    if (!map_lookup_layer_ix(m, new_layer_id, &dst_lvl, &dst_layer) || dst_lvl != lvl_ix)
-        return false;
-
-    struct map_level *lvl = &m->levels.v[lvl_ix];
-    struct map_brush *br = &lvl->brushes.v[ent_ix];
-    if (br->layer_id == new_layer_id) return true;
-
-    size_t src_lvl = 0, src_layer = 0;
-    bool ok = map_lookup_layer_ix(m, br->layer_id, &src_lvl, &src_layer);
-    assert(ok && src_lvl == lvl_ix);
-    map_layer_remove_item(&lvl->layers.v[src_layer], id);
-    arr_push(&lvl->layers.v[dst_layer].items, id);
-    br->layer_id = new_layer_id;
-    return true;
-}

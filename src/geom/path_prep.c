@@ -68,6 +68,49 @@ static void path_suffix_lens(const pt_arr *pts, geom_f64_arr *suf)
         suf->v[i] = suf->v[i + 1] + pt_dist(pts->v[i], pts->v[i + 1]);
 }
 
+struct path_taper_split_ctx
+{
+    pt_arr split;
+    path_u32_arr split_ix;
+    struct pt prev;
+    struct { double len; bool has; } start, end;
+    double dup_eps;
+    bool has_ix;
+};
+
+static void path_taper_push_interior(
+        struct path_taper_split_ctx *st, struct pt q, struct pt b, uint32_t seg_src)
+{
+    if (pt_dist(st->prev, q) <= st->dup_eps || pt_dist(q, b) <= st->dup_eps)
+        return;
+    arr_push(&st->split, q);
+    if (st->has_ix) arr_push(&st->split_ix, seg_src);
+    st->prev = q;
+}
+
+static void path_taper_split_seg(
+        struct path_taper_split_ctx *st,
+        struct pt a, struct pt b, uint32_t seg_src,
+        double s_acc, double e_acc, double e_next)
+{
+    double seg_len = pt_dist(a, b);
+    if (seg_len <= st->dup_eps) return;
+
+    double s_next = s_acc + seg_len;
+    bool do_s = st->start.has && st->start.len > s_acc && st->start.len < s_next;
+    bool do_e = st->end.has && st->end.len > e_next && st->end.len < e_acc;
+    double t_s = do_s ? ((st->start.len - s_acc) / seg_len) : 0.0;
+
+    if (do_s)
+        path_taper_push_interior(st, pt_lerp(a, b, t_s), b, seg_src);
+
+    if (do_e && (!st->start.has || s_next > st->start.len)) {
+        double u_e = (st->end.len - e_next) / seg_len;
+        if (!do_s || t_s + u_e < 1.0)
+            path_taper_push_interior(st, pt_lerp(b, a, u_e), b, seg_src);
+    }
+}
+
 static void path_taper_split_pts(
         pt_arr *clean, path_u32_arr *src_ix,
         double len_s, double len_e, double total_len, double dup_eps)
@@ -79,80 +122,59 @@ static void path_taper_split_pts(
     locus_cleanup(arr_cleanup) geom_f64_arr suf = {0};
     path_suffix_lens(clean, &suf);
 
-    pt_arr split = {0};
-    path_u32_arr split_ix = {0};
-    arr_reserve(&split, clean->len + 2);
-    if (src_ix) arr_reserve(&split_ix, clean->len + 2);
-    struct pt prev = clean->v[0];
-    arr_push(&split, prev);
-    if (src_ix) arr_push(&split_ix, src_ix->v[0]);
+    struct path_taper_split_ctx st = {
+        .prev = clean->v[0],
+        .start = { .len = len_s, .has = has_s },
+        .end = { .len = len_e, .has = has_e },
+        .dup_eps = dup_eps,
+        .has_ix = (src_ix != nullptr),
+    };
+    arr_reserve(&st.split, clean->len + 2);
+    arr_push(&st.split, st.prev);
+    if (src_ix) {
+        arr_reserve(&st.split_ix, clean->len + 2);
+        arr_push(&st.split_ix, src_ix->v[0]);
+    }
 
     double s_acc = 0.0;
     for (size_t i = 0; i + 1 < clean->len; ++i) {
         struct pt a = clean->v[i];
         struct pt b = clean->v[i + 1];
         uint32_t seg_src = src_ix ? src_ix->v[i] : 0U;
-        double seg_len = pt_dist(a, b);
-        double s_next = s_acc + seg_len;
-        double e_next = suf.v[i + 1];
-        double e_acc = suf.v[i];
+        path_taper_split_seg(&st, a, b, seg_src, s_acc, suf.v[i], suf.v[i + 1]);
 
-        if (seg_len > dup_eps) {
-            bool do_s = has_s && len_s > s_acc && len_s < s_next;
-            bool do_e = has_e && len_e > e_next && len_e < e_acc;
-            double t_s = do_s ? ((len_s - s_acc) / seg_len) : 0.0;
-            if (do_s) {
-                struct pt qs = pt_lerp(a, b, t_s);
-                if (pt_dist(prev, qs) > dup_eps && pt_dist(qs, b) > dup_eps) {
-                    arr_push(&split, qs);
-                    if (src_ix) arr_push(&split_ix, seg_src);
-                    prev = qs;
-                }
-            }
-            if (do_e && (!has_s || s_next > len_s)) {
-                double u_e = (len_e - e_next) / seg_len;
-                if (!do_s || t_s + u_e < 1.0) {
-                    struct pt qe = pt_lerp(b, a, u_e);
-                    if (pt_dist(prev, qe) > dup_eps && pt_dist(qe, b) > dup_eps) {
-                        arr_push(&split, qe);
-                        if (src_ix) arr_push(&split_ix, seg_src);
-                        prev = qe;
-                    }
-                }
-            }
+        if (pt_dist(st.prev, b) > dup_eps) {
+            arr_push(&st.split, b);
+            if (src_ix) arr_push(&st.split_ix, src_ix->v[i + 1]);
+            st.prev = b;
         }
-        if (pt_dist(prev, b) > dup_eps) {
-            arr_push(&split, b);
-            if (src_ix) arr_push(&split_ix, src_ix->v[i + 1]);
-            prev = b;
-        }
-        s_acc = s_next;
+        s_acc += pt_dist(a, b);
     }
 
-    if (clean->len == 2 && split.len == 2 && len_s > 0.0 && len_e > 0.0) {
+    if (clean->len == 2 && st.split.len == 2 && len_s > 0.0 && len_e > 0.0) {
         struct pt a = clean->v[0];
         struct pt b = clean->v[1];
         struct pt mid = pt_mid(a, b);
         if (f64_is_pos(pt_dist(a, mid)) && f64_is_pos(pt_dist(mid, b))) {
-            split.len = 0;
-            arr_push(&split, a);
-            arr_push(&split, mid);
-            arr_push(&split, b);
+            st.split.len = 0;
+            arr_push(&st.split, a);
+            arr_push(&st.split, mid);
+            arr_push(&st.split, b);
             if (src_ix) {
                 uint32_t s0 = src_ix->v[0], s1 = src_ix->v[1];
-                split_ix.len = 0;
-                arr_push(&split_ix, s0);
-                arr_push(&split_ix, s0);
-                arr_push(&split_ix, s1);
+                st.split_ix.len = 0;
+                arr_push(&st.split_ix, s0);
+                arr_push(&st.split_ix, s0);
+                arr_push(&st.split_ix, s1);
             }
         }
     }
 
     arr_free(clean);
-    *clean = split;
+    *clean = st.split;
     if (src_ix) {
         arr_free(src_ix);
-        *src_ix = split_ix;
+        *src_ix = st.split_ix;
     }
 }
 

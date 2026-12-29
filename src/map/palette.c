@@ -541,33 +541,22 @@ bool map_palette_cfg_load(struct map_palette_cfg *out, struct str path)
 
 static bool map_palette_cfg_validate(const struct map_palette_cfg *cfg)
 {
+    static_assert(offsetof(struct map_palette, name) == 0);
     if (!cfg) return false;
-    if (cfg->user.len > map_max_user_palettes) {
-        errf("too many user color palettes: %zu", cfg->user.len);
+    if (!map_cfg_validate_names(&(struct map_cfg_name_spec) {
+            .kind = "color palettes",
+            .default_name = &cfg->default_name,
+            .items = cfg->user.v,
+            .count = cfg->user.len,
+            .stride = sizeof(*cfg->user.v),
+            .max_count = map_max_user_palettes,
+            .is_builtin = map_palette_is_builtin_name,
+        }))
+    {
         return false;
     }
-    if (!strbuf_empty(&cfg->default_name)) {
-        struct str def_raw = strbuf_str(&cfg->default_name);
-        if (!map_valid_name(def_raw) || !str_trim(def_raw).len) {
-            err("invalid default color palette name");
-            return false;
-        }
-    }
     for (size_t i = 0; i < cfg->user.len; ++i) {
-        const struct map_palette *p = &cfg->user.v[i];
-        if (!map_palette_valid(p, true)) return false;
-        struct str ni = str_trim(strbuf_str(&p->name));
-        if (!ni.len || map_palette_is_builtin_name(ni)) {
-            err("invalid or colliding user color palette name");
-            return false;
-        }
-        for (size_t j = 0; j < i; ++j) {
-            struct str nj = str_trim(strbuf_str(&cfg->user.v[j].name));
-            if (str_eq_ci(ni, nj)) {
-                err("duplicate user color palette name");
-                return false;
-            }
-        }
+        if (!map_palette_valid(&cfg->user.v[i], true)) return false;
     }
     return true;
 }

@@ -274,6 +274,21 @@ bool session_set_walls_curve_flags(
     return true;
 }
 
+static void session_collect_insert_portals(
+        const map_portal_ref_arr *anchored, uint32_t seg_ix, double seg_t,
+        struct session_portal_anchors *out)
+{
+    for (size_t i = 0; i < anchored->len; ++i) {
+        const struct map_portal *ptl = anchored->v[i];
+        arr_push(&out->prev, ((struct session_portal_anchor) {
+            ptl->id, ptl->host.seg }));
+        struct map_portal tmp = *ptl;
+        map_portal_remap_insert(&tmp, seg_ix, seg_t);
+        arr_push(&out->next, ((struct session_portal_anchor) {
+            ptl->id, tmp.host.seg }));
+    }
+}
+
 bool session_curve_insert_vert(
         map_id id, uint32_t seg_ix, double seg_t, size_t *out_vert_ix)
 {
@@ -297,15 +312,7 @@ bool session_curve_insert_vert(
     if (map_id_kind(id) == map_kind_wall) {
         locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
         map_wall_portals_collect(sess.map, id, &anchored);
-        for (size_t i = 0; i < anchored.len; ++i) {
-            const struct map_portal *ptl = anchored.v[i];
-            arr_push(&c->portals.prev, ((struct session_portal_anchor) {
-                ptl->id, ptl->host.seg }));
-            struct map_portal tmp = *ptl;
-            map_portal_remap_insert(&tmp, seg_ix, seg_t);
-            arr_push(&c->portals.next, ((struct session_portal_anchor) {
-                ptl->id, tmp.host.seg }));
-        }
+        session_collect_insert_portals(&anchored, seg_ix, seg_t, &c->portals);
     }
 
     if (!session_push_hist(

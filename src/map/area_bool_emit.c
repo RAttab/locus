@@ -170,6 +170,38 @@ static bool map_area_bool_ring_untouched(
     return (bool_op == map_area_bool_intersect) ? in_op : !in_op;
 }
 
+static void map_area_bool_preserve_match(
+        struct map_area_bool_emit_ctx *ec, size_t out_ix, size_t rx,
+        uint32_t *kept_id, size_t *ln_ix)
+{
+    const struct map_area_bool_ctx *bctx = ec->bctx;
+    const struct map_area_ring *sr = &bctx->src.area->rings.v[rx];
+    bits_set(&ec->kept.src, rx);
+    bits_set(&ec->matched_src, rx);
+
+    if (*kept_id == map_area_ring_nil) {
+        arr_push(&bctx->dst->rings, ((struct map_area_ring) {
+            .id = sr->id,
+            .curve = map_curve_clone(&sr->curve),
+        }));
+        bits_set(&ec->kept.out, out_ix);
+        *kept_id = sr->id;
+        return;
+    }
+
+    if (*ln_ix == SIZE_MAX) {
+        *ln_ix = bctx->lineage->len;
+        arr_push(bctx->lineage, ((struct map_area_bool_lineage) {
+            .new_id = *kept_id,
+            .is_hole = ec->meta->v[out_ix].is_hole,
+        }));
+    }
+    struct map_area_bool_lineage *ln = &bctx->lineage->v[*ln_ix];
+    map_area_u32_push_uniq(&ln->src.perim, sr->id);
+    if (!ln->is_hole)
+        map_area_u32_push_uniq(&ln->src.surf, sr->id);
+}
+
 // Pass 1: preserve untouched rings verbatim (keeping exact ring_id and curve).
 // If duplicate coincident source rings match the same output ring (has_error
 // area), keep the first verbatim and map duplicates -> kept_id in lineage.
@@ -188,8 +220,9 @@ static void map_area_bool_preserve_rings(struct map_area_bool_emit_ctx *ec)
         size_t ln_ix = SIZE_MAX;
 
         for (size_t c = 0; c < ec->touched.len; ++c) {
-            for (size_t k = 0; k < ec->touched.v[c]->ring_ixs.len; ++k) {
-                size_t rx = ec->touched.v[c]->ring_ixs.v[k];
+            const struct map_area_bool_comp *comp = ec->touched.v[c];
+            for (size_t k = 0; k < comp->ring_ixs.len; ++k) {
+                size_t rx = comp->ring_ixs.v[k];
                 if (bits_has(&ec->kept.src, rx)) continue;
                 const struct map_area_ring_geom *rg = &bctx->src.geom->rings.v[rx];
                 if (ec->meta->v[i].is_hole != rg->is_hole) continue;
@@ -201,34 +234,51 @@ static void map_area_bool_preserve_rings(struct map_area_bool_emit_ctx *ec)
                 if (!poly_rings_match(cand, src_rv, map_area_bool_match_eps))
                     continue;
 
-                const struct map_area_ring *sr = &bctx->src.area->rings.v[rx];
-                bits_set(&ec->kept.src, rx);
-                bits_set(&ec->matched_src, rx);
-
-                if (kept_id == map_area_ring_nil) {
-                    arr_push(&bctx->dst->rings, ((struct map_area_ring) {
-                        .id = sr->id,
-                        .curve = map_curve_clone(&sr->curve),
-                    }));
-                    bits_set(&ec->kept.out, i);
-                    kept_id = sr->id;
-                }
-                else {
-                    if (ln_ix == SIZE_MAX) {
-                        ln_ix = bctx->lineage->len;
-                        arr_push(bctx->lineage, ((struct map_area_bool_lineage) {
-                            .new_id = kept_id,
-                            .is_hole = ec->meta->v[i].is_hole,
-                        }));
-                    }
-                    struct map_area_bool_lineage *ln = &bctx->lineage->v[ln_ix];
-                    map_area_u32_push_uniq(&ln->src.perim, sr->id);
-                    if (!ln->is_hole)
-                        map_area_u32_push_uniq(&ln->src.surf, sr->id);
-                }
+                map_area_bool_preserve_match(ec, i, rx, &kept_id, &ln_ix);
             }
         }
     }
+}
+
+static bool map_area_bool_link_comp(
+        struct map_area_bool_emit_ctx *ec, const struct map_area_bool_comp *comp,
+        struct poly_ring_view rv, struct pt interior,
+        const struct poly *out_ring_poly, struct map_area_bool_lineage *ln)
+{
+    const struct map_area_bool_ctx *bctx = ec->bctx;
+
+    for (size_t k = 0; k < comp->ring_ixs.len; ++k) {
+        size_t rx = comp->ring_ixs.v[k];
+        if (bits_has(&ec->kept.src, rx)) continue;
+        const struct map_area_ring_geom *rg = &bctx->src.geom->rings.v[rx];
+        struct poly_ring_view src_rv = make_poly_ring_view(
+                rg->flat.pts.v, rg->flat.pts.len, rg->flat.bounds);
+        if (poly_rings_share_edge(rv, src_rv, map_area_bool_match_eps)) {
+            map_area_u32_push_uniq(&ln->src.perim, rg->ring_id);
+            bits_set(&ec->matched_src, rx);
+        }
+    }
+
+    if (ln->is_hole) return true;
+
+    const struct map_area_ring_geom *og = &bctx->src.geom->rings.v[comp->outer_ix];
+    struct pt comp_int = map_area_src_ring_sample_pt(bctx->src.geom, comp->outer_ix);
+    struct poly_ring_view og_rv = make_poly_ring_view(
+            og->flat.pts.v, og->flat.pts.len, og->flat.bounds);
+    bool surf_hit = poly_rings_share_edge(rv, og_rv, map_area_bool_match_eps) ||
+        poly_contains(&comp->poly, interior);
+    if (!surf_hit && comp->poly.rings.len > 1) {
+        locus_cleanup(poly_free) struct poly tmp = {0};
+        if (!poly_bool(&comp->poly, out_ring_poly, poly_bool_intersect, &tmp))
+            return false;
+        surf_hit = (tmp.rings.len > 0);
+    }
+    else if (!surf_hit && poly_contains(&comp->poly, comp_int)) {
+        surf_hit = poly_contains(out_ring_poly, comp_int);
+    }
+    if (surf_hit)
+        map_area_u32_push_uniq(&ln->src.surf, og->ring_id);
+    return true;
 }
 
 // Pass 2: emit genuinely modified/new rings and compute per-ring geometric lineage.
@@ -262,39 +312,11 @@ static bool map_area_bool_emit_new_rings(struct map_area_bool_emit_ctx *ec)
         };
 
         for (size_t c = 0; c < ec->touched.len; ++c) {
-            const struct map_area_bool_comp *comp = ec->touched.v[c];
-            for (size_t k = 0; k < comp->ring_ixs.len; ++k) {
-                size_t rx = comp->ring_ixs.v[k];
-                if (bits_has(&ec->kept.src, rx)) continue;
-                const struct map_area_ring_geom *rg = &bctx->src.geom->rings.v[rx];
-                struct poly_ring_view src_rv = make_poly_ring_view(
-                        rg->flat.pts.v, rg->flat.pts.len, rg->flat.bounds);
-                if (poly_rings_share_edge(rv, src_rv, map_area_bool_match_eps)) {
-                    map_area_u32_push_uniq(&ln.src.perim, rg->ring_id);
-                    bits_set(&ec->matched_src, rx);
-                }
-            }
-
-            if (!ln.is_hole) {
-                const struct map_area_ring_geom *og = &bctx->src.geom->rings.v[comp->outer_ix];
-                struct pt comp_int = map_area_src_ring_sample_pt(bctx->src.geom, comp->outer_ix);
-                struct poly_ring_view og_rv = make_poly_ring_view(
-                        og->flat.pts.v, og->flat.pts.len, og->flat.bounds);
-                bool surf_hit = poly_rings_share_edge(rv, og_rv, map_area_bool_match_eps) ||
-                    poly_contains(&comp->poly, ec->meta->v[i].interior);
-                if (!surf_hit) {
-                    if (comp->poly.rings.len > 1) {
-                        locus_cleanup(poly_free) struct poly tmp = {0};
-                        if (!poly_bool(&comp->poly, &out_ring_poly, poly_bool_intersect, &tmp))
-                            return false;
-                        surf_hit = (tmp.rings.len > 0);
-                    }
-                    else if (poly_contains(&comp->poly, comp_int)) {
-                        surf_hit = poly_contains(&out_ring_poly, comp_int);
-                    }
-                }
-                if (surf_hit)
-                    map_area_u32_push_uniq(&ln.src.surf, og->ring_id);
+            if (!map_area_bool_link_comp(
+                    ec, ec->touched.v[c], rv, ec->meta->v[i].interior,
+                    &out_ring_poly, &ln))
+            {
+                return false;
             }
         }
 

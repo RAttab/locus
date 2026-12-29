@@ -344,6 +344,48 @@ static void token_lex_number(struct tokenizer *tok, struct token *token)
     token->value.u = val;
 }
 
+struct token_quoted_opts
+{
+    const char *first;
+    const char *unterm;
+    enum token_type type;
+    char end_ch;
+    bool ok;
+    bool escaped;
+};
+
+static bool token_expect_open_quote(
+        struct tokenizer *tok, struct token *token, char prefix)
+{
+    if (token_inc(tok) == '"') return true;
+    token_errf(tok, "expected '\"' after '%c'", prefix);
+    while (!token_eof(tok) && !token_is_delim(*tok->it))
+        token_inc(tok);
+    token->type = token_nil;
+    return false;
+}
+
+static void token_finish_quoted(
+        struct tokenizer *tok, struct token *token, struct token_quoted_opts q)
+{
+    if (token_eof(tok) || q.end_ch != '"') {
+        if (q.ok) token_err(tok, q.unterm);
+        token->type = token_nil;
+        return;
+    }
+
+    size_t inner_len = (size_t) (tok->it - (q.first + 1));
+    token_inc(tok);
+    if (!q.ok) {
+        token->type = token_nil;
+        return;
+    }
+
+    token->type = q.type;
+    if (q.escaped) token->flags |= token_flag_escaped;
+    token->value.s = make_str(q.first + 1, inner_len);
+}
+
 static void token_lex_string(struct tokenizer *tok, struct token *token)
 {
     const char *first = tok->it;
@@ -372,22 +414,10 @@ static void token_lex_string(struct tokenizer *tok, struct token *token)
         c = token_inc(tok);
     }
 
-    if (token_eof(tok) || c != '"') {
-        if (ok) token_err(tok, "unterminated string");
-        token->type = token_nil;
-        return;
-    }
-
-    size_t inner_len = (size_t) (tok->it - (first + 1));
-    token_inc(tok);
-    if (!ok) {
-        token->type = token_nil;
-        return;
-    }
-
-    token->type = token_string;
-    if (escaped) token->flags |= token_flag_escaped;
-    token->value.s = make_str(first + 1, inner_len);
+    token_finish_quoted(tok, token, (struct token_quoted_opts) {
+        .first = first, .unterm = "unterminated string",
+        .type = token_string, .end_ch = c, .ok = ok, .escaped = escaped,
+    });
 }
 
 static bool token_is_color_delim(char c)
@@ -439,57 +469,46 @@ static bool token_is_bytes_char(unsigned char c)
 
 static void token_lex_bytes(struct tokenizer *tok, struct token *token)
 {
-    if (token_inc(tok) != '"') {
-        token_err(tok, "expected '\"' after '%'");
-        while (!token_eof(tok) && !token_is_delim(*tok->it))
-            token_inc(tok);
-        token->type = token_nil;
-        return;
-    }
+    if (!token_expect_open_quote(tok, token, '%')) return;
 
     const char *first = tok->it;
     char c = token_inc(tok);
     bool ok = true;
 
     while (!token_eof(tok) && c != '"') {
-        if (unlikely(!token_is_bytes_char((unsigned char) c))) {
-            if (ok) {
-                if ((unsigned char) c < 0x20 || (unsigned char) c >= 0x7F)
-                    token_errf(tok, "invalid byte 0x%02x in bytes literal", (unsigned char) c);
-                else
-                    token_errf(tok, "invalid character '%c' in bytes literal", c);
-                ok = false;
-            }
+        if (unlikely(!token_is_bytes_char((unsigned char) c)) && ok) {
+            if ((unsigned char) c < 0x20 || (unsigned char) c >= 0x7F)
+                token_errf(tok, "invalid byte 0x%02x in bytes literal", (unsigned char) c);
+            else
+                token_errf(tok, "invalid character '%c' in bytes literal", c);
+            ok = false;
         }
         c = token_inc(tok);
     }
 
-    if (token_eof(tok) || c != '"') {
-        if (ok) token_err(tok, "unterminated bytes literal");
-        token->type = token_nil;
-        return;
-    }
+    token_finish_quoted(tok, token, (struct token_quoted_opts) {
+        .first = first, .unterm = "unterminated bytes literal",
+        .type = token_bytes, .end_ch = c, .ok = ok,
+    });
+}
 
-    size_t inner_len = (size_t) (tok->it - (first + 1));
-    token_inc(tok);
-    if (!ok) {
-        token->type = token_nil;
-        return;
-    }
+static bool token_lex_path_escape(struct tokenizer *tok, bool *ok)
+{
+    char esc = token_inc(tok);
+    if (token_eof(tok) || esc == '\n') return false;
+    if (esc == '"' || esc == '\\' || !*ok) return true;
 
-    token->type = token_bytes;
-    token->value.s = make_str(first + 1, inner_len);
+    if ((unsigned char) esc < 0x20 || (unsigned char) esc == 0x7F)
+        token_errf(tok, "invalid path escape: 0x%02x", (unsigned char) esc);
+    else
+        token_errf(tok, "invalid path escape: \\%c", esc);
+    *ok = false;
+    return true;
 }
 
 static void token_lex_path(struct tokenizer *tok, struct token *token)
 {
-    if (token_inc(tok) != '"') {
-        token_err(tok, "expected '\"' after '$'");
-        while (!token_eof(tok) && !token_is_delim(*tok->it))
-            token_inc(tok);
-        token->type = token_nil;
-        return;
-    }
+    if (!token_expect_open_quote(tok, token, '$')) return;
 
     const char *first = tok->it;
     char c = token_inc(tok);
@@ -499,43 +518,19 @@ static void token_lex_path(struct tokenizer *tok, struct token *token)
     while (!token_eof(tok) && c != '"' && c != '\n') {
         if (c == '\\') {
             escaped = true;
-            char esc = token_inc(tok);
-            if (token_eof(tok) || esc == '\n') break;
-            if (esc != '"' && esc != '\\') {
-                if (ok) {
-                    if ((unsigned char) esc < 0x20 || (unsigned char) esc == 0x7F)
-                        token_errf(tok, "invalid path escape: 0x%02x", (unsigned char) esc);
-                    else
-                        token_errf(tok, "invalid path escape: \\%c", esc);
-                    ok = false;
-                }
-            }
+            if (!token_lex_path_escape(tok, &ok)) break;
         }
-        else if (unlikely((unsigned char) c < 0x20)) {
-            if (ok) {
-                token_errf(tok, "invalid control char in path: 0x%02x", (unsigned char) c);
-                ok = false;
-            }
+        else if (unlikely((unsigned char) c < 0x20) && ok) {
+            token_errf(tok, "invalid control char in path: 0x%02x", (unsigned char) c);
+            ok = false;
         }
         c = token_inc(tok);
     }
 
-    if (token_eof(tok) || c != '"') {
-        if (ok) token_err(tok, "unterminated path");
-        token->type = token_nil;
-        return;
-    }
-
-    size_t inner_len = (size_t) (tok->it - (first + 1));
-    token_inc(tok);
-    if (!ok) {
-        token->type = token_nil;
-        return;
-    }
-
-    token->type = token_path;
-    if (escaped) token->flags |= token_flag_escaped;
-    token->value.s = make_str(first + 1, inner_len);
+    token_finish_quoted(tok, token, (struct token_quoted_opts) {
+        .first = first, .unterm = "unterminated path",
+        .type = token_path, .end_ch = c, .ok = ok, .escaped = escaped,
+    });
 }
 
 struct token *token_next(struct tokenizer *tok, struct token *token)

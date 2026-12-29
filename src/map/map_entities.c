@@ -30,7 +30,6 @@ static bool map_sync_area_op_spatial(struct map *m, map_id op_id);
 static bool map_set_area_op_layer(struct map *m, map_id op_id, map_id new_layer_id);
 
 static bool map_del_brush_entity(struct map *m, map_id id);
-static bool map_set_brush_layer(struct map *m, map_id id, map_id new_layer_id);
 
 static bool map_del_object_entity(struct map *m, map_id id);
 static bool map_del_text_entity(struct map *m, map_id id);
@@ -41,8 +40,6 @@ static bool map_sync_text_spatial(struct map *m, map_id id);
 static bool map_sync_light_spatial(struct map *m, map_id id);
 static bool map_sync_group_spatial(struct map *m, map_id id);
 static void map_sync_group_chain_spatial(struct map *m, map_id group_id);
-static bool map_set_object_layer(struct map *m, map_id id, map_id new_layer_id);
-static bool map_set_text_layer(struct map *m, map_id id, map_id new_layer_id);
 static bool map_restore_group_link_ok(
         const struct map *m, size_t lvl_ix, map_id group_id,
         const struct map_portal *opt_ptl);
@@ -825,55 +822,62 @@ bool map_entity_sync_spatial(struct map *m, map_id id)
     return true;
 }
 
+static bool map_move_layer_item(
+        struct map *m, size_t lvl_ix, map_id id,
+        map_id *layer_id, map_id new_layer_id)
+{
+    size_t dst_lvl = 0, dst_layer = 0;
+    if (!map_lookup_layer_ix(m, new_layer_id, &dst_lvl, &dst_layer) || dst_lvl != lvl_ix)
+        return false;
+    if (*layer_id == new_layer_id) return true;
+
+    struct map_level *lvl = &m->levels.v[lvl_ix];
+    size_t src_lvl = 0, src_layer = 0;
+    bool ok = map_lookup_layer_ix(m, *layer_id, &src_lvl, &src_layer);
+    assert(ok && src_lvl == lvl_ix);
+
+    map_layer_remove_item(&lvl->layers.v[src_layer], id);
+    arr_push(&lvl->layers.v[dst_layer].items, id);
+    *layer_id = new_layer_id;
+    return true;
+}
+
 bool map_entity_set_layer(struct map *m, map_id id, map_id new_layer_id)
 {
     assert(m);
     enum map_kind kind = map_id_kind(id);
     if (!map_is_entity_kind(kind) || kind == map_kind_area ||
         kind == map_kind_group || kind == map_kind_light)
+    {
         return false;
-    if (kind == map_kind_brush) return map_set_brush_layer(m, id, new_layer_id);
+    }
     if (kind == map_kind_area_op) return map_set_area_op_layer(m, id, new_layer_id);
-    if (kind == map_kind_object) return map_set_object_layer(m, id, new_layer_id);
-    if (kind == map_kind_text) return map_set_text_layer(m, id, new_layer_id);
 
     size_t lvl_ix = 0, ent_ix = 0;
     if (!map_lookup_entity_ix(m, id, kind, &lvl_ix, &ent_ix)) return false;
 
-    size_t dst_lvl_ix = 0, dst_layer_ix = 0;
-    if (!map_lookup_layer_ix(m, new_layer_id, &dst_lvl_ix, &dst_layer_ix)) return false;
-    if (dst_lvl_ix != lvl_ix) return false;
-
     struct map_level *lvl = &m->levels.v[lvl_ix];
-    map_id old_layer_id = map_id_nil;
-    if (kind == map_kind_path) {
-        old_layer_id = lvl->paths.v[ent_ix].layer_id;
-    }
-    else if (kind == map_kind_wall) {
-        old_layer_id = lvl->walls.v[ent_ix].layer_id;
-    }
-    else {
+    map_id *layer_id = nullptr;
+    switch (kind)
+    {
+    case map_kind_path:   { layer_id = &lvl->paths.v[ent_ix].layer_id; break; }
+    case map_kind_wall:   { layer_id = &lvl->walls.v[ent_ix].layer_id; break; }
+    case map_kind_brush:  { layer_id = &lvl->brushes.v[ent_ix].layer_id; break; }
+    case map_kind_object: { layer_id = &lvl->objects.v[ent_ix].layer_id; break; }
+    case map_kind_text:   { layer_id = &lvl->texts.v[ent_ix].layer_id; break; }
+    case map_kind_portal:
+    {
         if (lvl->portals.v[ent_ix].host.id != map_id_nil) return false;
-        old_layer_id = lvl->portals.v[ent_ix].layer_id;
+        layer_id = &lvl->portals.v[ent_ix].layer_id;
+        break;
+    }
+    default: { assert(false); return false; }
     }
 
-    if (old_layer_id == new_layer_id) return true;
+    if (!map_move_layer_item(m, lvl_ix, id, layer_id, new_layer_id))
+        return false;
 
-    size_t src_lvl_ix = 0, src_layer_ix = 0;
-    bool ok = map_lookup_layer_ix(m, old_layer_id, &src_lvl_ix, &src_layer_ix);
-    assert(ok && src_lvl_ix == lvl_ix);
-
-    map_layer_remove_item(&lvl->layers.v[src_layer_ix], id);
-    arr_push(&lvl->layers.v[dst_layer_ix].items, id);
-
-    if (kind == map_kind_path) {
-        lvl->paths.v[ent_ix].layer_id = new_layer_id;
-    }
-    else if (kind == map_kind_portal) {
-        lvl->portals.v[ent_ix].layer_id = new_layer_id;
-    }
-    else {
-        lvl->walls.v[ent_ix].layer_id = new_layer_id;
+    if (kind == map_kind_wall) {
         for (size_t i = 0; i < lvl->portals.len; ++i) {
             if (lvl->portals.v[i].host.id == id)
                 lvl->portals.v[i].layer_id = new_layer_id;
