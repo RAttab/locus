@@ -38,16 +38,6 @@ static struct map_curve mcurve_make_poly(
     return c;
 }
 
-static void mcurve_check_pt_near(
-        struct test_loc loc, struct pt got, struct pt exp, double eps)
-{
-    test_scope_push(loc, "got=(%.12g,%.12g) exp=(%.12g,%.12g)",
-            got.x, got.y, exp.x, exp.y);
-    expect_near(got.x, exp.x, eps);
-    expect_near(got.y, exp.y, eps);
-    test_scope_pop();
-}
-
 static void mcurve_check_flat_invariants(
         struct test_loc loc, const struct map_curve *c,
         const struct map_curve_flat *f)
@@ -172,7 +162,7 @@ static void mcurve_check_roundtrip(
     double d2 = -1.0;
     require(map_curve_closest(f, samp.pos, &hit, &d2));
     expect_le(d2, 1e-12 * locus_max(1.0, bbox_max_abs(f->bounds)));
-    mcurve_check_pt_near(loc, hit.pos, samp.pos, 1e-6);
+    map_test_check_pt_near(loc, hit.pos, samp.pos, 1e-6);
     test_scope_pop();
 }
 
@@ -317,7 +307,7 @@ static void t_map_curve_flatten_kinds(void)
         require(map_curve_seg_to_arc(&f, 0, 0.5, &qs));
         require(map_curve_eval_arc(&f, qs, &qmid));
         struct pt qexp = mcurve_eval_quad(line[0], make_pt(10.0, -12.0), line[1], 0.5);
-        mcurve_check_pt_near(test_loc_here(), qmid.pos, qexp, 0.25);
+        map_test_check_pt_near(test_loc_here(), qmid.pos, qexp, 0.25);
 
         // S-curve cubic.
         c.segs.v[0] = (struct map_curve_seg) {
@@ -350,7 +340,7 @@ static void t_map_curve_flatten_kinds(void)
         curve_catmull_rom(&ref, knots, 4, false, 0.05);
         require(expect_eq(f.pts.len, ref.len));
         for (size_t i = 0; i < ref.len; ++i)
-            mcurve_check_pt_near(test_loc_here(), f.pts.v[i], ref.v[i], 1e-12);
+            map_test_check_pt_near(test_loc_here(), f.pts.v[i], ref.v[i], 1e-12);
     }
 
     // Invalid input leaves output cleanly zeroed.
@@ -388,7 +378,7 @@ static void t_map_curve_fillets(void)
         expect(!map_curve_fillet_max(&c, 2, &r_max, &bis));
         require(map_curve_fillet_max(&c, 1, &r_max, &bis));
         expect_near(r_max, 10.0, 1e-12);
-        mcurve_check_pt_near(
+        map_test_check_pt_near(
                 test_loc_here(), bis, make_pt(-M_SQRT1_2, M_SQRT1_2), 1e-12);
 
         locus_cleanup(map_curve_flat_free) struct map_curve_flat f = {0};
@@ -540,8 +530,8 @@ static void t_map_curve_queries(void)
     double d2 = 0.0;
     require(map_curve_closest(&f, make_pt(6.0, -4.0), &hit, &d2));
     expect_near(d2, 16.0, 1e-12);
-    mcurve_check_pt_near(test_loc_here(), hit.pos, make_pt(6.0, 0.0), 1e-12);
-    mcurve_check_pt_near(test_loc_here(), hit.tan, make_pt(1.0, 0.0), 1e-12);
+    map_test_check_pt_near(test_loc_here(), hit.pos, make_pt(6.0, 0.0), 1e-12);
+    map_test_check_pt_near(test_loc_here(), hit.tan, make_pt(1.0, 0.0), 1e-12);
     expect_eq(hit.seg.ix, 0U);
     expect_near(hit.seg.t, 0.5, 1e-12);
 
@@ -655,11 +645,11 @@ static void mcurve_check_insert_preserves(
     struct pt p0 = orig->pts.v[seg_ix].pos;
     struct pt p1 = orig->pts.v[(seg_ix + 1) % orig->pts.len].pos;
     if (orig_s->kind == map_seg_quad) {
-        mcurve_check_pt_near(loc, split.pts.v[ins_ix].pos,
+        map_test_check_pt_near(loc, split.pts.v[ins_ix].pos,
                 mcurve_eval_quad(p0, orig_s->c1, p1, seg_t), 1e-11);
     }
     else if (orig_s->kind == map_seg_cubic) {
-        mcurve_check_pt_near(loc, split.pts.v[ins_ix].pos,
+        map_test_check_pt_near(loc, split.pts.v[ins_ix].pos,
                 mcurve_eval_cubic(p0, orig_s->c1, orig_s->c2, p1, seg_t), 1e-11);
     }
 
@@ -742,9 +732,9 @@ static void t_map_curve_edits(void)
         struct pt old_c2 = c.segs.v[0].c2;
         struct pt old_c1 = c.segs.v[1].c1;
         map_curve_move_vert(&c, 1, make_pt(13.0, -2.0));
-        mcurve_check_pt_near(test_loc_here(), c.segs.v[0].c2,
+        map_test_check_pt_near(test_loc_here(), c.segs.v[0].c2,
                 pt_add(old_c2, make_pt(3.0, -2.0)), 1e-12);
-        mcurve_check_pt_near(test_loc_here(), c.segs.v[1].c1,
+        map_test_check_pt_near(test_loc_here(), c.segs.v[1].c1,
                 pt_add(old_c1, make_pt(3.0, -2.0)), 1e-12);
 
         // move_handle with keep_smooth rotates opposite handle & preserves its length.
@@ -769,15 +759,15 @@ static void t_map_curve_edits(void)
             .kind = map_seg_quad, .c1 = make_pt(10.0, -8.0),
         };
         map_curve_move_vert(&c, 1, make_pt(24.0, 0.0));
-        mcurve_check_pt_near(test_loc_here(), c.segs.v[0].c1, make_pt(12.0, -8.0), 1e-12);
+        map_test_check_pt_near(test_loc_here(), c.segs.v[0].c1, make_pt(12.0, -8.0), 1e-12);
 
         map_curve_move_handle(&c, 0, 1, make_pt(11.0, -10.0), false);
         expect_eq(c.segs.v[0].kind, map_seg_quad);
-        mcurve_check_pt_near(test_loc_here(), c.segs.v[0].c1, make_pt(11.0, -10.0), 1e-12);
+        map_test_check_pt_near(test_loc_here(), c.segs.v[0].c1, make_pt(11.0, -10.0), 1e-12);
 
         map_curve_move_handle(&c, 0, 2, make_pt(19.0, 6.0), false);
         expect_eq(c.segs.v[0].kind, map_seg_cubic);
-        mcurve_check_pt_near(test_loc_here(), c.segs.v[0].c2, make_pt(19.0, 6.0), 1e-12);
+        map_test_check_pt_near(test_loc_here(), c.segs.v[0].c2, make_pt(19.0, 6.0), 1e-12);
     }
 
     // bend_cubic passes through target at parameter t.
@@ -788,13 +778,13 @@ static void t_map_curve_edits(void)
         expect_eq(c.segs.v[0].kind, map_seg_cubic);
         struct pt eval = mcurve_eval_cubic(
                 c.pts.v[0].pos, c.segs.v[0].c1, c.segs.v[0].c2, c.pts.v[1].pos, 0.3);
-        mcurve_check_pt_near(test_loc_here(), eval, target, 1e-11);
+        map_test_check_pt_near(test_loc_here(), eval, target, 1e-11);
 
         struct pt target2 = make_pt(14.0, 5.5);
         map_curve_bend_cubic(&c, 0, 0.75, target2);
         eval = mcurve_eval_cubic(
                 c.pts.v[0].pos, c.segs.v[0].c1, c.segs.v[0].c2, c.pts.v[1].pos, 0.75);
-        mcurve_check_pt_near(test_loc_here(), eval, target2, 1e-11);
+        map_test_check_pt_near(test_loc_here(), eval, target2, 1e-11);
     }
 
     // set_closed unconditionally resets segs[last] to map_seg_line on toggle.

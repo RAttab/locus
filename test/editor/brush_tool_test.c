@@ -24,19 +24,6 @@ static void brush_test_write_tex(
     test_write_file(test_loc_here(), strbuf_cstr(&p), png.data, png.len);
 }
 
-static void brush_test_drain_tex(struct assets_db *db, const char *uri_cstr)
-{
-    asset_id aid = assets_uri_id(make_str_cstr(uri_cstr));
-    for (int i = 0; i < 200; ++i) {
-        (void) assets_db_poll(db);
-        struct assets_tex tx = assets_db_tex_get(db, aid);
-        if (tx.tex != 0U && !tx.pending) return;
-        engine_step();
-        sys_sleep_until(sys_now() + 2U * sys_msec);
-    }
-    require(expect_ne(assets_db_tex_get(db, aid).tex, 0U));
-}
-
 static uint64_t brush_test_sum_alpha(const struct map_brush *br)
 {
     uint64_t sum = 0;
@@ -514,8 +501,8 @@ static void t_editor_brush_headless_render(void)
     require_not_null(db);
     require(assets_db_scan_sync(db));
     session_set_assets_db(db);
-    brush_test_drain_tex(db, "fs:default/textures/terrain/green.png");
-    brush_test_drain_tex(db, "fs:default/textures/terrain/red.png");
+    editor_test_drain_tex(db, "fs:default/textures/terrain/green.png");
+    editor_test_drain_tex(db, "fs:default/textures/terrain/red.png");
 
     struct map *m = session_map();
     struct map_level *lvl = map_active_level(m);

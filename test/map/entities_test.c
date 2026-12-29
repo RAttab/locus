@@ -26,20 +26,6 @@ static struct map_curve ent_make_line_curve(const struct pt *pts, size_t len, bo
     return c;
 }
 
-static void ent_check_mesh_finite(struct test_loc loc, const struct mesh *m)
-{
-    test_scope_push(loc, "verts=%zu elems=%zu", m->verts.len, m->elems.len);
-    expect(m->elems.len % 3 == 0);
-    for (size_t i = 0; i < m->verts.len; ++i) {
-        expect(isfinite(m->verts.v[i].x) && isfinite(m->verts.v[i].y));
-        expect(isfinite(m->verts.v[i].u) && isfinite(m->verts.v[i].v));
-    }
-    for (size_t i = 0; i < m->elems.len; ++i)
-        expect_lt(m->elems.v[i], (uint32_t) m->verts.len);
-    test_scope_pop();
-}
-
-
 // -----------------------------------------------------------------------------
 // path tests
 // -----------------------------------------------------------------------------
@@ -79,7 +65,7 @@ static void t_map_path_mesh(void)
     locus_cleanup(mesh_free) struct mesh mesh = {0};
     locus_cleanup(map_curve_flat_free) struct map_curve_flat flat = {0};
     expect(map_path_build_mesh(&p, 0.02, &mesh, &flat));
-    ent_check_mesh_finite(test_loc_here(), &mesh);
+    map_test_check_mesh_finite(test_loc_here(), &mesh);
     expect(mesh.edge_aa);
     expect_gt(mesh.elems.len, 0UL);
     expect_eq(flat.seg.s0.len, 2UL);
@@ -168,7 +154,7 @@ static void t_map_wall_split_and_caps(void)
 
     // 0 portals on open wall -> 1 run, 2 caps.
     expect(map_wall_build_split(&w, nullptr, 0, 0.02, (struct map_wall_out) { .mesh = &mesh, .caps = &caps }));
-    ent_check_mesh_finite(test_loc_here(), &mesh);
+    map_test_check_mesh_finite(test_loc_here(), &mesh);
     expect(mesh.edge_aa);
     expect_eq(caps.len, 2UL);
     expect(caps.v[0].start_cap && !caps.v[1].start_cap);
@@ -210,7 +196,7 @@ static void t_map_wall_split_and_caps(void)
     p2.scale = 2.0; // [3.5, 5.5] -> merged [2, 5.5]
     const struct map_portal *ptrs[2] = { &p1, &p2 };
     expect(map_wall_build_split(&w, ptrs, 2, 0.02, (struct map_wall_out) { .mesh = &mesh, .caps = &caps }));
-    ent_check_mesh_finite(test_loc_here(), &mesh);
+    map_test_check_mesh_finite(test_loc_here(), &mesh);
     expect_eq(caps.len, 4UL);
     expect_near(caps.v[1].pos.x, 2.0, 1e-9);
     expect_near(caps.v[2].pos.x, 5.5, 1e-9);
@@ -230,7 +216,7 @@ static void t_map_wall_split_and_caps(void)
 
     // 0 portals on closed loop -> 1 closed loop, 0 end caps.
     expect(map_wall_build_split(&loop, nullptr, 0, 0.02, (struct map_wall_out) { .mesh = &mesh, .caps = &caps }));
-    ent_check_mesh_finite(test_loc_here(), &mesh);
+    map_test_check_mesh_finite(test_loc_here(), &mesh);
     expect_gt(mesh.elems.len, 0UL);
     expect_eq(caps.len, 0UL);
 
@@ -240,7 +226,7 @@ static void t_map_wall_split_and_caps(void)
     p1.host.seg.t = 0.5; // arc s = 6.0, cutout [5.0, 7.0]
     p1.scale = 2.0;
     expect(map_wall_build_split(&loop, &ptrs[0], 1, 0.02, (struct map_wall_out) { .mesh = &mesh, .caps = &caps }));
-    ent_check_mesh_finite(test_loc_here(), &mesh);
+    map_test_check_mesh_finite(test_loc_here(), &mesh);
     expect_eq(caps.len, 2UL);
     // Watertight single-run miter join around (0,0) -> 5 centerline-split trapezoidal segments = 60 indices,
     // plus miter vertex (-0.125, -0.125).
@@ -263,7 +249,7 @@ static void t_map_wall_split_and_caps(void)
     p1.host.seg.t = 0.0;
     p1.scale = 2.0;
     expect(map_wall_build_split(&loop, &ptrs[0], 1, 0.02, (struct map_wall_out) { .mesh = &mesh, .caps = &caps }));
-    ent_check_mesh_finite(test_loc_here(), &mesh);
+    map_test_check_mesh_finite(test_loc_here(), &mesh);
     expect_eq(caps.len, 2UL);
     expect_near(caps.v[0].pos.x, 1.0, 1e-9);
     expect_near(caps.v[0].pos.y, 0.0, 1e-9);
@@ -455,7 +441,7 @@ static void t_map_wall_and_portal_lights(void)
 
         locus_cleanup(map_curve_flat_free) struct map_curve_flat bflat = {0};
         expect(map_wall_build_split(&bw, bptrs, 1, 0.02, (struct map_wall_out) { .mesh = &mesh, .caps = &caps, .flat = &bflat }));
-        ent_check_mesh_finite(test_loc_here(), &mesh);
+        map_test_check_mesh_finite(test_loc_here(), &mesh);
     }
 
     // Subnormal opacity (< FLT_TRUE_MIN) underflowing float must emit 0 lights.
@@ -951,7 +937,7 @@ static void t_map_wall_split_fuzz(void)
         locus_cleanup(arr_cleanup) map_wall_cap_arr caps = {0};
         locus_cleanup(map_curve_flat_free) struct map_curve_flat flat = {0};
         expect(map_wall_build_split(mw, anchored.v, anchored.len, 0.02, (struct map_wall_out) { .mesh = &mesh, .caps = &caps, .flat = &flat }));
-        ent_check_mesh_finite(test_loc_here(), &mesh);
+        map_test_check_mesh_finite(test_loc_here(), &mesh);
 
         for (size_t i = 0; i < caps.len; ++i) {
             expect(pt_finite(caps.v[i].pos));

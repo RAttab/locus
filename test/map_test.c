@@ -12,6 +12,34 @@
 
 
 // -----------------------------------------------------------------------------
+// shared helpers
+// -----------------------------------------------------------------------------
+
+static void map_test_check_pt_near(
+        struct test_loc loc, struct pt got, struct pt exp, double eps)
+{
+    test_scope_push(loc, "got=(%.12g,%.12g) exp=(%.12g,%.12g)",
+            got.x, got.y, exp.x, exp.y);
+    expect_near(got.x, exp.x, eps);
+    expect_near(got.y, exp.y, eps);
+    test_scope_pop();
+}
+
+static void map_test_check_mesh_finite(struct test_loc loc, const struct mesh *m)
+{
+    test_scope_push(loc, "verts=%zu elems=%zu", m->verts.len, m->elems.len);
+    expect(m->elems.len % 3 == 0);
+    for (size_t i = 0; i < m->verts.len; ++i) {
+        expect(isfinite(m->verts.v[i].x) && isfinite(m->verts.v[i].y));
+        expect(isfinite(m->verts.v[i].u) && isfinite(m->verts.v[i].v));
+    }
+    for (size_t i = 0; i < m->elems.len; ++i)
+        expect_lt(m->elems.v[i], (uint32_t) m->verts.len);
+    test_scope_pop();
+}
+
+
+// -----------------------------------------------------------------------------
 // suites
 // -----------------------------------------------------------------------------
 

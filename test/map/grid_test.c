@@ -8,16 +8,6 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-static void grid_check_pt_near(
-        struct test_loc loc, struct pt got, struct pt exp, double eps)
-{
-    test_scope_push(loc, "got=(%.12g,%.12g) exp=(%.12g,%.12g)",
-            got.x, got.y, exp.x, exp.y);
-    expect_near(got.x, exp.x, eps);
-    expect_near(got.y, exp.y, eps);
-    test_scope_pop();
-}
-
 static void grid_check_preset_case(
         struct test_loc loc, enum map_preset_id id, const char *key,
         uint32_t w, uint32_t h, uint32_t ppi)
@@ -58,7 +48,7 @@ static void grid_check_hex_cell_roundtrip(
 
     struct pt center = map_grid_cell_center(g, cell);
     struct pt ax_center = map_grid_axial_center(g, ax);
-    grid_check_pt_near(loc, center, ax_center, 1e-12);
+    map_test_check_pt_near(loc, center, ax_center, 1e-12);
 
     struct map_cell hit = map_grid_pt_to_cell(g, center);
     expect_eq(hit.col, cell.col);
@@ -333,9 +323,9 @@ static void t_grid_square_transforms(void)
     expect_eq(ax.r, 7);
     expect(map_cell_eq(map_axial_to_cell(g.kind, ax), c));
 
-    grid_check_pt_near(test_loc_here(),
+    map_test_check_pt_near(test_loc_here(),
             map_grid_cell_center(&g, make_map_cell(0, 0)), make_pt(0.5, 0.5), 1e-12);
-    grid_check_pt_near(test_loc_here(),
+    map_test_check_pt_near(test_loc_here(),
             map_grid_cell_center(&g, make_map_cell(-1, -2)), make_pt(-0.5, -1.5), 1e-12);
 
     expect(map_cell_eq(map_grid_pt_to_cell(&g, make_pt(0.0, 0.0)), make_map_cell(0, 0)));
@@ -357,27 +347,27 @@ static void t_grid_hex_transforms(void)
     // Pointy-top hex (odd-r).
     struct map_grid gp = map_grid_default();
     gp.kind = map_grid_hex_pointy;
-    grid_check_pt_near(test_loc_here(),
+    map_test_check_pt_near(test_loc_here(),
             map_grid_cell_center(&gp, make_map_cell(0, 0)), make_pt(0.5, r), 1e-12);
     // Odd row 1 shifts +0.5 in X; negative odd row -1 ALSO shifts +0.5 in X.
-    grid_check_pt_near(test_loc_here(),
+    map_test_check_pt_near(test_loc_here(),
             map_grid_cell_center(&gp, make_map_cell(0, 1)), make_pt(1.0, 2.5 * r), 1e-12);
-    grid_check_pt_near(test_loc_here(),
+    map_test_check_pt_near(test_loc_here(),
             map_grid_cell_center(&gp, make_map_cell(0, -1)), make_pt(1.0, -0.5 * r), 1e-12);
-    grid_check_pt_near(test_loc_here(),
+    map_test_check_pt_near(test_loc_here(),
             map_grid_cell_center(&gp, make_map_cell(0, -2)), make_pt(0.5, -2.0 * r), 1e-12);
 
     // Flat-top hex (odd-q).
     struct map_grid gf = map_grid_default();
     gf.kind = map_grid_hex_flat;
-    grid_check_pt_near(test_loc_here(),
+    map_test_check_pt_near(test_loc_here(),
             map_grid_cell_center(&gf, make_map_cell(0, 0)), make_pt(r, 0.5), 1e-12);
     // Odd col 1 shifts +0.5 in Y; negative odd col -1 ALSO shifts +0.5 in Y.
-    grid_check_pt_near(test_loc_here(),
+    map_test_check_pt_near(test_loc_here(),
             map_grid_cell_center(&gf, make_map_cell(1, 0)), make_pt(2.5 * r, 1.0), 1e-12);
-    grid_check_pt_near(test_loc_here(),
+    map_test_check_pt_near(test_loc_here(),
             map_grid_cell_center(&gf, make_map_cell(-1, 0)), make_pt(-0.5 * r, 1.0), 1e-12);
-    grid_check_pt_near(test_loc_here(),
+    map_test_check_pt_near(test_loc_here(),
             map_grid_cell_center(&gf, make_map_cell(-2, 0)), make_pt(-2.0 * r, 0.5), 1e-12);
 
     // Round-trip sweeps including negative overhangs.
@@ -413,7 +403,7 @@ static void t_grid_hex_transforms(void)
             expect_near(pt_dist(center, verts[i]), r, 1e-12);
             expect_near(pt_dist(verts[i], verts[next]), r, 1e-12);
             expect_near(pt_dist(center, edges[i]), 0.5, 1e-12);
-            grid_check_pt_near(test_loc_here(), edges[i], pt_mid(verts[i], verts[next]), 1e-12);
+            map_test_check_pt_near(test_loc_here(), edges[i], pt_mid(verts[i], verts[next]), 1e-12);
         }
     }
 }
@@ -481,21 +471,21 @@ static void t_grid_snap_square_and_hex(void)
 {
     struct map_grid gs = map_grid_default();
     gs.snap.div = map_snap_full;
-    grid_check_pt_near(test_loc_here(),
+    map_test_check_pt_near(test_loc_here(),
             map_grid_snap(&gs, make_pt(2.3, -1.6)), make_pt(2.0, -2.0), 1e-12);
 
     gs.snap.div = map_snap_half;
-    grid_check_pt_near(test_loc_here(),
+    map_test_check_pt_near(test_loc_here(),
             map_grid_snap(&gs, make_pt(2.3, -1.6)), make_pt(2.5, -1.5), 1e-12);
 
     gs.snap.div = map_snap_quarter;
-    grid_check_pt_near(test_loc_here(),
+    map_test_check_pt_near(test_loc_here(),
             map_grid_snap(&gs, make_pt(2.14, -1.62)), make_pt(2.25, -1.5), 1e-12);
-    grid_check_pt_near(test_loc_here(),
+    map_test_check_pt_near(test_loc_here(),
             map_grid_snap(&gs, make_pt(1e308, -1e308)), make_pt(1e308, -1e308), 0.0);
 
     gs.snap.div = 0;
-    grid_check_pt_near(test_loc_here(),
+    map_test_check_pt_near(test_loc_here(),
             map_grid_snap(&gs, make_pt(2.3, -1.6)), make_pt(2.0, -2.0), 1e-12);
     struct pt sq_neg0 = map_grid_snap(&gs, make_pt(-0.0, -0.0));
     expect(sq_neg0.x == 0.0 && !signbit(sq_neg0.x));
@@ -508,19 +498,19 @@ static void t_grid_snap_square_and_hex(void)
     gp.kind = map_grid_hex_pointy;
     gp.snap.hex = map_hex_snap_nil;
     struct pt raw = make_pt(1.234, 2.567);
-    grid_check_pt_near(test_loc_here(), map_grid_snap(&gp, raw), raw, 0.0);
+    map_test_check_pt_near(test_loc_here(), map_grid_snap(&gp, raw), raw, 0.0);
 
     // Center snap inside cell (0,0).
     gp.snap.hex = map_hex_snap_center;
     struct pt c00 = map_grid_cell_center(&gp, make_map_cell(0, 0));
-    grid_check_pt_near(test_loc_here(),
+    map_test_check_pt_near(test_loc_here(),
             map_grid_snap(&gp, make_pt(c00.x + 0.12, c00.y - 0.15)), c00, 1e-12);
 
     // Vertex snap near vertex 1 of (0, 0).
     gp.snap.hex = map_hex_snap_vertex;
     struct pt verts[6] = {0};
     map_grid_hex_vertices(&gp, make_map_cell(0, 0), verts);
-    grid_check_pt_near(test_loc_here(),
+    map_test_check_pt_near(test_loc_here(),
             map_grid_snap(&gp, make_pt(verts[1].x + 0.02, verts[1].y - 0.04)),
             verts[1], 1e-12);
 
@@ -528,7 +518,7 @@ static void t_grid_snap_square_and_hex(void)
     gp.snap.hex = map_hex_snap_edge;
     struct pt edges[6] = {0};
     map_grid_hex_edges(&gp, make_map_cell(0, 0), edges);
-    grid_check_pt_near(test_loc_here(),
+    map_test_check_pt_near(test_loc_here(),
             map_grid_snap(&gp, make_pt(edges[5].x - 0.03, edges[5].y + 0.02)),
             edges[5], 1e-12);
 
@@ -542,11 +532,11 @@ static void t_grid_snap_square_and_hex(void)
     expect(pt_finite(map_grid_snap(&gf, make_pt(1e308, -1e308))));
 
     struct pt sub_pt = make_pt(0.5, 1e-320);
-    grid_check_pt_near(test_loc_here(),
+    map_test_check_pt_near(test_loc_here(),
             map_grid_snap(&gp, sub_pt), make_pt(0.5, 0.0), 1e-12);
     struct pt sub_gf = map_grid_snap(&gf, sub_pt);
     expect(pt_finite(sub_gf));
-    grid_check_pt_near(test_loc_here(),
+    map_test_check_pt_near(test_loc_here(),
             sub_gf, grid_hex_snap_oracle(&gf, sub_pt), 1e-12);
 }
 
@@ -696,7 +686,7 @@ static void grid_fuzz_one(struct test_fuzz *fz)
             size_t next = (i + 1) % 6;
             expect_near(pt_dist(center, verts[i]), r, 1e-12);
             expect_near(pt_dist(center, edges[i]), 0.5, 1e-12);
-            grid_check_pt_near(test_loc_here(), edges[i], pt_mid(verts[i], verts[next]), 1e-12);
+            map_test_check_pt_near(test_loc_here(), edges[i], pt_mid(verts[i], verts[next]), 1e-12);
         }
     }
 
@@ -706,7 +696,7 @@ static void grid_fuzz_one(struct test_fuzz *fz)
         expect_le(pt_dist(world, snapped), 0.5 * sqrt(2.0) * step + 1e-12);
     }
     else if (g.snap.hex == map_hex_snap_nil) {
-        grid_check_pt_near(test_loc_here(), snapped, world, 0.0);
+        map_test_check_pt_near(test_loc_here(), snapped, world, 0.0);
     }
     else {
         struct pt oracle = grid_hex_snap_oracle(&g, world);

@@ -454,6 +454,45 @@ static void light_oracle_eval_sun_px(
     for (int c = 0; c < 3; ++c) lin[c] += rc->sun_col[c] * acc[c] * inv_n;
 }
 
+static float light_oracle_eval_local_rad_cone(
+        const struct render_light_src *src, double tx, double ty, double d,
+        float out_rad[3])
+{
+    float col_c[3] = {0}, col_e[3] = {0};
+    light_oracle_scale_rgb(src->center, src->intensity, col_c);
+    light_oracle_scale_rgb(src->edge, src->intensity, col_e);
+    float r_out = src->radius;
+    float r_core = src->core_radius;
+    float k_core = (src->falloff > 0.0f) ? src->falloff : 1.0f;
+    float k_halo = (src->halo_falloff > 0.0f) ? src->halo_falloff : 1.0f;
+
+    if (r_core > 0.0f) {
+        if (d <= (double) r_core) {
+            float t = powf(locus_bound(1.0f - (float) d / r_core, 0.0f, 1.0f), k_core);
+            for (int c = 0; c < 3; ++c) out_rad[c] = col_e[c] + (col_c[c] - col_e[c]) * t;
+        }
+        else {
+            float span = locus_max(r_out - r_core, 1e-4f);
+            float t = powf(locus_bound(1.0f - ((float) d - r_core) / span, 0.0f, 1.0f), k_halo);
+            for (int c = 0; c < 3; ++c) out_rad[c] = col_e[c] * t;
+        }
+    }
+    else {
+        float t = powf(locus_bound(1.0f - (float) d / locus_max(r_out, 1e-4f), 0.0f, 1.0f), k_core);
+        for (int c = 0; c < 3; ++c) out_rad[c] = col_c[c] * t;
+    }
+
+    if (src->spread <= 0.0f || d <= 1e-4) return 1.0f;
+    double ldx = cos((double) src->angle), ldy = sin((double) src->angle);
+    double dot_v = locus_bound((-tx * ldx - ty * ldy) / d, -1.0, 1.0);
+    double gamma = acos(dot_v);
+    if (src->cone_soft <= 1e-5f)
+        return (gamma <= (double) src->spread) ? 1.0f : 0.0f;
+    double lo = locus_max((double) src->spread - (double) src->cone_soft, 0.0);
+    double t = locus_bound((gamma - lo) / ((double) src->spread - lo), 0.0, 1.0);
+    return (float) (1.0 - t * t * (3.0 - 2.0 * t));
+}
+
 static void light_oracle_eval_local_px(
         const struct light_oracle_render_ctx *rc,
         const struct render_light_src *src,
@@ -461,47 +500,10 @@ static void light_oracle_eval_local_px(
 {
     double tx = src->pos.x - p.x, ty = src->pos.y - p.y;
     double d = hypot(tx, ty);
-    float r_out = src->radius;
-    if (d >= (double) r_out) return;
-
-    float col_c[3] = {0}, col_e[3] = {0};
-    light_oracle_scale_rgb(src->center, src->intensity, col_c);
-    light_oracle_scale_rgb(src->edge, src->intensity, col_e);
-    float r_core = src->core_radius;
-    float k_core = (src->falloff > 0.0f) ? src->falloff : 1.0f;
-    float k_halo = (src->halo_falloff > 0.0f) ? src->halo_falloff : 1.0f;
+    if (d >= (double) src->radius) return;
 
     float rad[3] = {0};
-    if (r_core > 0.0f) {
-        if (d <= (double) r_core) {
-            float t = powf(locus_bound(1.0f - (float) d / r_core, 0.0f, 1.0f), k_core);
-            for (int c = 0; c < 3; ++c) rad[c] = col_e[c] + (col_c[c] - col_e[c]) * t;
-        }
-        else {
-            float span = locus_max(r_out - r_core, 1e-4f);
-            float t = powf(locus_bound(1.0f - ((float) d - r_core) / span, 0.0f, 1.0f), k_halo);
-            for (int c = 0; c < 3; ++c) rad[c] = col_e[c] * t;
-        }
-    }
-    else {
-        float t = powf(locus_bound(1.0f - (float) d / locus_max(r_out, 1e-4f), 0.0f, 1.0f), k_core);
-        for (int c = 0; c < 3; ++c) rad[c] = col_c[c] * t;
-    }
-
-    float cone = 1.0f;
-    if (src->spread > 0.0f && d > 1e-4) {
-        double ldx = cos((double) src->angle), ldy = sin((double) src->angle);
-        double dot_v = locus_bound((-tx * ldx - ty * ldy) / d, -1.0, 1.0);
-        double gamma = acos(dot_v);
-        if (src->cone_soft <= 1e-5f) {
-            cone = (gamma <= (double) src->spread) ? 1.0f : 0.0f;
-        }
-        else {
-            double lo = locus_max((double) src->spread - (double) src->cone_soft, 0.0);
-            double t = locus_bound((gamma - lo) / ((double) src->spread - lo), 0.0, 1.0);
-            cone = (float) (1.0 - t * t * (3.0 - 2.0 * t));
-        }
-    }
+    float cone = light_oracle_eval_local_rad_cone(src, tx, ty, d, rad);
     if (cone <= 0.0f) return;
 
     if (d <= 1e-4) {

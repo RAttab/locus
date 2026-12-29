@@ -28,6 +28,15 @@ struct pck_test_spec
     uint32_t entry_flags;
 };
 
+static bool assets_test_has_tag(
+        const struct assets_catalog *cat, const struct assets_entry_rec *e, struct str tag)
+{
+    for (uint32_t i = 0; i < e->tags.len; ++i) {
+        if (str_eq_ci(assets_catalog_entry_tag(cat, e, i), tag)) return true;
+    }
+    return false;
+}
+
 static void pck_test_push_u32(struct strbuf *b, uint32_t v)
 {
     uint8_t raw[4] = {

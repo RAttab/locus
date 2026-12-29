@@ -601,9 +601,9 @@ static void tabs_fuzz_op_render(struct test_fuzz *fz, struct tabs_fuzz_state *s)
     }
 }
 
-static void tabs_fuzz_op_click(struct test_fuzz *fz, struct tabs_fuzz_state *s)
+static struct pos tabs_fuzz_pick_click_pos(
+        struct test_fuzz *fz, const struct ui_tabs *tabs)
 {
-    struct ui_tabs *tabs = &s->tabs;
     struct pos p = make_pos(
             tabs->w.x + (unit) test_fuzz_irange(fz, -10, locus_max(tabs->w.w + 10, (unit) 16)),
             tabs->w.y + (unit) test_fuzz_irange(fz, -4, locus_max(tabs->w.h + 4, (unit) 8)));
@@ -644,6 +644,13 @@ static void tabs_fuzz_op_click(struct test_fuzz *fz, struct tabs_fuzz_state *s)
     }
     default: { break; }
     }
+    return p;
+}
+
+static void tabs_fuzz_op_click(struct test_fuzz *fz, struct tabs_fuzz_state *s)
+{
+    struct ui_tabs *tabs = &s->tabs;
+    struct pos p = tabs_fuzz_pick_click_pos(fz, tabs);
 
     uint64_t prev_sel = ui_tabs_selected(tabs);
     bool was_active = ui_widget_active(&tabs->w);

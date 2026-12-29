@@ -7,18 +7,6 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-static void color_check_rgba_eq(
-        struct test_loc loc, struct rgba got, struct rgba exp)
-{
-    test_scope_push(loc, "got=(%u,%u,%u,%u) exp=(%u,%u,%u,%u)",
-                    got.r, got.g, got.b, got.a, exp.r, exp.g, exp.b, exp.a);
-    expect_eq(got.r, exp.r);
-    expect_eq(got.g, exp.g);
-    expect_eq(got.b, exp.b);
-    expect_eq(got.a, exp.a);
-    test_scope_pop();
-}
-
 static void color_check_hsv_from_rgb_case(
         struct test_loc loc,
         struct rgba rgb,
@@ -45,7 +33,7 @@ static void color_check_hsv_to_rgb_case(
 {
     test_scope_push(loc, "hsv=(%.6f,%.6f,%.6f)", h, s, v);
     struct rgba got = hsv_to_rgb((struct hsv) { .h = h, .s = s, .v = v });
-    color_check_rgba_eq(loc, got, exp);
+    utils_check_rgba_eq(loc, got, exp);
     test_scope_pop();
 }
 
@@ -58,7 +46,7 @@ static void t_color_rgba(void)
 {
     struct rgba nil = rgba_nil();
     expect(rgba_is_nil(nil));
-    color_check_rgba_eq(test_loc_here(), nil, make_rgba(0, 0, 0, 0));
+    utils_check_rgba_eq(test_loc_here(), nil, make_rgba(0, 0, 0, 0));
 
     expect(!rgba_is_nil(make_rgba(1, 0, 0, 0)));
     expect(!rgba_is_nil(make_rgba(0, 1, 0, 0)));
@@ -66,14 +54,14 @@ static void t_color_rgba(void)
     expect(!rgba_is_nil(make_rgba(0, 0, 0, 1)));
     expect(!rgba_is_nil(rgba_black()));
 
-    color_check_rgba_eq(test_loc_here(), rgba_gray_a(0x42, 0x80), make_rgba(0x42, 0x42, 0x42, 0x80));
-    color_check_rgba_eq(test_loc_here(), rgba_gray(0x77), make_rgba(0x77, 0x77, 0x77, 0xFF));
-    color_check_rgba_eq(test_loc_here(), rgba_white(), make_rgba(0xFF, 0xFF, 0xFF, 0xFF));
-    color_check_rgba_eq(test_loc_here(), rgba_black(), make_rgba(0x00, 0x00, 0x00, 0xFF));
-    color_check_rgba_eq(test_loc_here(), rgba_red(), make_rgba(0xCC, 0x00, 0x00, 0xFF));
-    color_check_rgba_eq(test_loc_here(), rgba_green(), make_rgba(0x00, 0xCC, 0x00, 0xFF));
-    color_check_rgba_eq(test_loc_here(), rgba_blue(), make_rgba(0x00, 0x00, 0xCC, 0xFF));
-    color_check_rgba_eq(test_loc_here(), rgba_yellow(), make_rgba(0xCC, 0xCC, 0x00, 0xFF));
+    utils_check_rgba_eq(test_loc_here(), rgba_gray_a(0x42, 0x80), make_rgba(0x42, 0x42, 0x42, 0x80));
+    utils_check_rgba_eq(test_loc_here(), rgba_gray(0x77), make_rgba(0x77, 0x77, 0x77, 0xFF));
+    utils_check_rgba_eq(test_loc_here(), rgba_white(), make_rgba(0xFF, 0xFF, 0xFF, 0xFF));
+    utils_check_rgba_eq(test_loc_here(), rgba_black(), make_rgba(0x00, 0x00, 0x00, 0xFF));
+    utils_check_rgba_eq(test_loc_here(), rgba_red(), make_rgba(0xCC, 0x00, 0x00, 0xFF));
+    utils_check_rgba_eq(test_loc_here(), rgba_green(), make_rgba(0x00, 0xCC, 0x00, 0xFF));
+    utils_check_rgba_eq(test_loc_here(), rgba_blue(), make_rgba(0x00, 0x00, 0xCC, 0xFF));
+    utils_check_rgba_eq(test_loc_here(), rgba_yellow(), make_rgba(0xCC, 0xCC, 0x00, 0xFF));
 }
 
 static void t_color_pack(void)
@@ -91,16 +79,16 @@ static void t_color_pack(void)
 static void t_color_mul(void)
 {
     struct rgba a = make_rgba(0x80, 0xCC, 0x33, 0x40);
-    color_check_rgba_eq(test_loc_here(), rgba_mul(a, rgba_white()), a);
-    color_check_rgba_eq(test_loc_here(), rgba_mul(rgba_white(), a), a);
-    color_check_rgba_eq(test_loc_here(), rgba_mul(a, rgba_nil()), rgba_nil());
-    color_check_rgba_eq(test_loc_here(), rgba_mul(rgba_nil(), a), rgba_nil());
+    utils_check_rgba_eq(test_loc_here(), rgba_mul(a, rgba_white()), a);
+    utils_check_rgba_eq(test_loc_here(), rgba_mul(rgba_white(), a), a);
+    utils_check_rgba_eq(test_loc_here(), rgba_mul(a, rgba_nil()), rgba_nil());
+    utils_check_rgba_eq(test_loc_here(), rgba_mul(rgba_nil(), a), rgba_nil());
 
     // Rounding: (128 * 128 + 127) / 255 = 16511 / 255 = 64
     // (200 * 100 + 127) / 255 = 20127 / 255 = 78
     // (255 * 1 + 127) / 255 = 382 / 255 = 1
     // (127 * 255 + 127) / 255 = 127
-    color_check_rgba_eq(
+    utils_check_rgba_eq(
             test_loc_here(),
             rgba_mul(make_rgba(128, 200, 255, 127), make_rgba(128, 100, 1, 255)),
             make_rgba(64, 78, 1, 127));
@@ -120,22 +108,22 @@ static void t_color_hex(void)
 
     struct rgba c = {0};
     expect(rgba_parse_hex(str_lit("#38BDF8"), &c));
-    color_check_rgba_eq(test_loc_here(), c, make_rgba(0x38, 0xBD, 0xF8, 0xFF));
+    utils_check_rgba_eq(test_loc_here(), c, make_rgba(0x38, 0xBD, 0xF8, 0xFF));
 
     expect(rgba_parse_hex(str_lit("1a2b3c"), &c));
-    color_check_rgba_eq(test_loc_here(), c, make_rgba(0x1A, 0x2B, 0x3C, 0xFF));
+    utils_check_rgba_eq(test_loc_here(), c, make_rgba(0x1A, 0x2B, 0x3C, 0xFF));
 
     expect(rgba_parse_hex(str_lit("#aB12cD34"), &c));
-    color_check_rgba_eq(test_loc_here(), c, make_rgba(0xAB, 0x12, 0xCD, 0x34));
+    utils_check_rgba_eq(test_loc_here(), c, make_rgba(0xAB, 0x12, 0xCD, 0x34));
 
     expect(rgba_parse_hex(str_lit("00ff807f"), &c));
-    color_check_rgba_eq(test_loc_here(), c, make_rgba(0x00, 0xFF, 0x80, 0x7F));
+    utils_check_rgba_eq(test_loc_here(), c, make_rgba(0x00, 0xFF, 0x80, 0x7F));
 
     // Roundtrip via rgba_fmt_hex
     struct rgba orig = make_rgba(0x09, 0xAF, 0x5C, 0x01);
     rgba_fmt_hex(orig, &sb);
     expect(rgba_parse_hex(strbuf_str(&sb), &c));
-    color_check_rgba_eq(test_loc_here(), c, orig);
+    utils_check_rgba_eq(test_loc_here(), c, orig);
 
     // Invalid inputs leave `out` untouched and return false
     struct rgba sentinel = make_rgba(0x11, 0x22, 0x33, 0x44);
@@ -155,7 +143,7 @@ static void t_color_hex(void)
     expect(!rgba_parse_hex(str_lit("#112233 0"), &c));
     expect(!rgba_parse_hex(str_lit(" #112233"), &c));
     expect(!rgba_parse_hex(str_lit("#112233 "), &c));
-    color_check_rgba_eq(test_loc_here(), c, sentinel);
+    utils_check_rgba_eq(test_loc_here(), c, sentinel);
 }
 
 
@@ -231,7 +219,7 @@ static void t_color_linear_premul(void)
             float premul[4] = {0};
             rgba_to_linear_premul(in, premul);
             struct rgba back = rgba_unpremul_srgb(premul);
-            color_check_rgba_eq(test_loc_here(), back, in);
+            utils_check_rgba_eq(test_loc_here(), back, in);
         }
     }
 }
@@ -239,27 +227,27 @@ static void t_color_linear_premul(void)
 static void t_color_unpremul_srgb_cases(void)
 {
     // Non-positive or NaN alpha yields rgba_nil()
-    color_check_rgba_eq(test_loc_here(), rgba_unpremul_srgb((const float[4]) { 0.5f, 0.5f, 0.5f, 0.0f }), rgba_nil());
-    color_check_rgba_eq(test_loc_here(), rgba_unpremul_srgb((const float[4]) { 0.5f, 0.5f, 0.5f, -0.25f }), rgba_nil());
-    color_check_rgba_eq(test_loc_here(), rgba_unpremul_srgb((const float[4]) { 0.5f, 0.5f, 0.5f, -INFINITY }), rgba_nil());
-    color_check_rgba_eq(test_loc_here(), rgba_unpremul_srgb((const float[4]) { 0.5f, 0.5f, 0.5f, NAN }), rgba_nil());
+    utils_check_rgba_eq(test_loc_here(), rgba_unpremul_srgb((const float[4]) { 0.5f, 0.5f, 0.5f, 0.0f }), rgba_nil());
+    utils_check_rgba_eq(test_loc_here(), rgba_unpremul_srgb((const float[4]) { 0.5f, 0.5f, 0.5f, -0.25f }), rgba_nil());
+    utils_check_rgba_eq(test_loc_here(), rgba_unpremul_srgb((const float[4]) { 0.5f, 0.5f, 0.5f, -INFINITY }), rgba_nil());
+    utils_check_rgba_eq(test_loc_here(), rgba_unpremul_srgb((const float[4]) { 0.5f, 0.5f, 0.5f, NAN }), rgba_nil());
 
     // HDR / out-of-range / NaN channels with mid-alpha
-    color_check_rgba_eq(
+    utils_check_rgba_eq(
             test_loc_here(),
             rgba_unpremul_srgb((const float[4]) { 1.0f, 0.25f, -0.5f, 0.5f }),
             make_rgba(255, 188, 0, 128));
-    color_check_rgba_eq(
+    utils_check_rgba_eq(
             test_loc_here(),
             rgba_unpremul_srgb((const float[4]) { NAN, 0.5f, 0.0f, 0.5f }),
             make_rgba(0, 255, 0, 128));
 
     // Alpha >= 1.0 clamps output alpha to 255 while un-premultiplying by actual alpha
-    color_check_rgba_eq(
+    utils_check_rgba_eq(
             test_loc_here(),
             rgba_unpremul_srgb((const float[4]) { 0.5f, 0.0f, 1.5f, 1.5f }),
             make_rgba(156, 0, 255, 255));
-    color_check_rgba_eq(
+    utils_check_rgba_eq(
             test_loc_here(),
             rgba_unpremul_srgb((const float[4]) { 0.5f, 0.5f, 0.5f, INFINITY }),
             make_rgba(0, 0, 0, 255));
@@ -268,26 +256,26 @@ static void t_color_unpremul_srgb_cases(void)
 static void t_color_unpremul_srgb_u8_cases(void)
 {
     // Alpha 0 -> rgba_nil()
-    color_check_rgba_eq(
+    utils_check_rgba_eq(
             test_loc_here(),
             rgba_unpremul_srgb_u8(make_rgba(200, 100, 50, 0)),
             rgba_nil());
 
     // Alpha 255 -> exact identity fast path
-    color_check_rgba_eq(
+    utils_check_rgba_eq(
             test_loc_here(),
             rgba_unpremul_srgb_u8(make_rgba(1, 127, 254, 255)),
             make_rgba(1, 127, 254, 255));
 
     // Mid-alpha un-premultiply in linear space (188 -> lin 0.503 -> /0.502 -> 255;
     // 138 -> lin 0.254 -> /0.502 -> 189; 128 -> lin 0.216 -> /0.502 -> 175)
-    color_check_rgba_eq(
+    utils_check_rgba_eq(
             test_loc_here(),
             rgba_unpremul_srgb_u8(make_rgba(188, 128, 138, 128)),
             make_rgba(255, 175, 189, 128));
 
     // Premultiplied RGB exceeding alpha clamps to 255
-    color_check_rgba_eq(
+    utils_check_rgba_eq(
             test_loc_here(),
             rgba_unpremul_srgb_u8(make_rgba(255, 188, 0, 128)),
             make_rgba(255, 255, 0, 128));
@@ -490,8 +478,8 @@ static void color_fuzz_rgba_ops(struct test_fuzz *fz, struct rgba c)
     struct rgba flipped = make_rgba(c.r ^ 1u, c.g, c.b, c.a);
     expect(!rgba_eq(c, flipped));
 
-    color_check_rgba_eq(test_loc_here(), rgba_gray(c.r), make_rgba(c.r, c.r, c.r, 0xFF));
-    color_check_rgba_eq(test_loc_here(), rgba_gray_a(c.r, c.a), make_rgba(c.r, c.r, c.r, c.a));
+    utils_check_rgba_eq(test_loc_here(), rgba_gray(c.r), make_rgba(c.r, c.r, c.r, 0xFF));
+    utils_check_rgba_eq(test_loc_here(), rgba_gray_a(c.r, c.a), make_rgba(c.r, c.r, c.r, c.a));
 }
 
 static void color_fuzz_srgb(struct test_fuzz *fz)
@@ -551,7 +539,7 @@ static void color_fuzz_premul_f32(struct test_fuzz *fz, struct rgba c)
 
     struct rgba back = rgba_unpremul_srgb(premul);
     if (c.a == 0) {
-        color_check_rgba_eq(test_loc_here(), back, rgba_nil());
+        utils_check_rgba_eq(test_loc_here(), back, rgba_nil());
     }
     else {
         expect_eq(back.a, c.a);
@@ -568,7 +556,7 @@ static void color_fuzz_premul_f32(struct test_fuzz *fz, struct rgba c)
     };
     struct rgba up_raw = rgba_unpremul_srgb(raw_premul);
     if (!(raw_premul[3] > 0.0f)) {
-        color_check_rgba_eq(test_loc_here(), up_raw, rgba_nil());
+        utils_check_rgba_eq(test_loc_here(), up_raw, rgba_nil());
         return;
     }
 
@@ -582,8 +570,8 @@ static void color_fuzz_premul_f32(struct test_fuzz *fz, struct rgba c)
 static void color_fuzz_premul_u8(struct test_fuzz *fz, struct rgba c)
 {
     struct rgba up_u8 = rgba_unpremul_srgb_u8(c);
-    if (c.a == 0) color_check_rgba_eq(test_loc_here(), up_u8, rgba_nil());
-    else if (c.a == 255) color_check_rgba_eq(test_loc_here(), up_u8, c);
+    if (c.a == 0) utils_check_rgba_eq(test_loc_here(), up_u8, rgba_nil());
+    else if (c.a == 255) utils_check_rgba_eq(test_loc_here(), up_u8, c);
     else {
         expect_eq(up_u8.a, c.a);
         expect_ge(up_u8.r, c.r);
@@ -646,7 +634,7 @@ static void color_fuzz_hsv(struct test_fuzz *fz, struct rgba c)
     float ds = (float) test_fuzz_f64(fz, 0.0, 1.0);
     float dv = (float) test_fuzz_f64(fz, 0.0, 1.0);
     int k = (int) test_fuzz_irange(fz, -4, 4);
-    color_check_rgba_eq(
+    utils_check_rgba_eq(
             test_loc_here(),
             hsv_to_rgb((struct hsv) { .h = dh + (float) k, .s = ds, .v = dv }),
             hsv_to_rgb((struct hsv) { .h = dh, .s = ds, .v = dv }));
@@ -655,12 +643,12 @@ static void color_fuzz_hsv(struct test_fuzz *fz, struct rgba c)
         .h = (float) test_fuzz_f64(fz, -2.0, 2.0), .s = 0.0f, .v = dv,
     });
     uint8_t gv = (uint8_t) locus_bound(lround((double) dv * 255.0), 0L, 255L);
-    color_check_rgba_eq(test_loc_here(), gray, make_rgba(gv, gv, gv, 255));
+    utils_check_rgba_eq(test_loc_here(), gray, make_rgba(gv, gv, gv, 255));
 
     struct rgba blk = hsv_to_rgb((struct hsv) {
         .h = (float) test_fuzz_f64(fz, -2.0, 2.0), .s = ds, .v = 0.0f,
     });
-    color_check_rgba_eq(test_loc_here(), blk, rgba_black());
+    utils_check_rgba_eq(test_loc_here(), blk, rgba_black());
 
     struct rgba clamped = hsv_to_rgb((struct hsv) {
         .h = (float) test_fuzz_f64(fz, -4.0, 4.0),

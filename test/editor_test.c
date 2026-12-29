@@ -33,6 +33,19 @@ constexpr unsigned int editor_gl_no_error = 0U;
 // shared helpers
 // -----------------------------------------------------------------------------
 
+static void editor_test_drain_tex(struct assets_db *db, const char *uri_cstr)
+{
+    asset_id aid = assets_uri_id(make_str_cstr(uri_cstr));
+    for (int i = 0; i < 200; ++i) {
+        (void) assets_db_poll(db);
+        struct assets_tex tx = assets_db_tex_get(db, aid);
+        if (tx.tex != 0U && !tx.pending) return;
+        engine_step();
+        sys_sleep_until(sys_now() + 2U * sys_msec);
+    }
+    require(expect_ne(assets_db_tex_get(db, aid).tex, 0U));
+}
+
 static void editor_test_host_event(void *)
 {
     chrome_event();

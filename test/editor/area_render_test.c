@@ -168,19 +168,6 @@ static void area_test_write_tex(
     test_write_file(test_loc_here(), strbuf_cstr(&p), png.data, png.len);
 }
 
-static void area_test_drain_tex(struct assets_db *db, const char *uri_cstr)
-{
-    asset_id aid = assets_uri_id(make_str_cstr(uri_cstr));
-    for (int i = 0; i < 200; ++i) {
-        (void) assets_db_poll(db);
-        struct assets_tex tx = assets_db_tex_get(db, aid);
-        if (tx.tex != 0U && !tx.pending) return;
-        engine_step();
-        sys_sleep_until(sys_now() + 2U * sys_msec);
-    }
-    require(expect_ne(assets_db_tex_get(db, aid).tex, 0U));
-}
-
 static void t_editor_area_headless_render(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
@@ -213,11 +200,11 @@ static void t_editor_area_headless_render(void)
     require(assets_db_scan_sync(db));
     session_set_assets_db(db);
 
-    area_test_drain_tex(db, "fs:default/textures/terrain/wood_floor.png");
-    area_test_drain_tex(db, "fs:default/textures/paths/floor_border.png");
-    area_test_drain_tex(db, "fs:default/textures/walls/stone_wall.png");
-    area_test_drain_tex(db, "fs:default/textures/paths/trim_path.png");
-    area_test_drain_tex(db, "fs:default/textures/objects/crate.png");
+    editor_test_drain_tex(db, "fs:default/textures/terrain/wood_floor.png");
+    editor_test_drain_tex(db, "fs:default/textures/paths/floor_border.png");
+    editor_test_drain_tex(db, "fs:default/textures/walls/stone_wall.png");
+    editor_test_drain_tex(db, "fs:default/textures/paths/trim_path.png");
+    editor_test_drain_tex(db, "fs:default/textures/objects/crate.png");
 
     struct map *m = session_map();
     struct map_level *lvl = map_active_level(m);
@@ -380,7 +367,7 @@ static void t_editor_area_headless_render(void)
     // 4. Live-audition pick preview for Floor op & Scatter palette, then cancel.
     area_test_write_tex(root, "textures/terrain/alt_floor.png", 32, make_rgba(200, 120, 40, 255));
     expect(assets_db_scan_sync(db));
-    area_test_drain_tex(db, "fs:default/textures/terrain/alt_floor.png");
+    editor_test_drain_tex(db, "fs:default/textures/terrain/alt_floor.png");
     expect(chrome_workspace_begin_area_op_pick(fop_id, asset_kind_floor));
     expect(session_pick_preview_asset(assets_uri_id(str_lit("fs:default/textures/terrain/alt_floor.png"))));
     engine_step();

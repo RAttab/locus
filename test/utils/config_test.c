@@ -4,25 +4,6 @@
 */
 
 // -----------------------------------------------------------------------------
-// helpers
-// -----------------------------------------------------------------------------
-
-static void config_check_no_tmp(struct test_loc loc, const char *dir_path)
-{
-    test_scope_push(loc, "dir=%s", dir_path);
-    locus_cleanup(dir_entry_arr_free) dir_entry_arr entries = {0};
-    require(dir_list(make_str_cstr(dir_path),
-            (struct dir_list_opts) { .show_hidden = true }, &entries));
-    for (size_t i = 0; i < entries.len; ++i) {
-        struct str name = strbuf_str(&entries.v[i].name);
-        expect(!str_starts_with(name, str_lit(".tmp.")));
-        expect(!str_starts_with(name, str_lit(".bak.")));
-    }
-    test_scope_pop();
-}
-
-
-// -----------------------------------------------------------------------------
 // round-trip, write_mem, & growth tests
 // -----------------------------------------------------------------------------
 
@@ -43,7 +24,7 @@ static void t_config_write_read_roundtrip(void)
         struct writer *out = config_write(&wcfg, path);
         require_not_null(out);
         expect(!file_exists(make_str_cstr(path)));
-        config_check_no_tmp(test_loc_here(), dir.path);
+        utils_check_no_tmp(test_loc_here(), dir.path);
         expect(writer_ok(out));
 
         writer_open_form(out, "header");
@@ -79,7 +60,7 @@ static void t_config_write_read_roundtrip(void)
     }
 
     expect(file_exists(make_str_cstr(path)));
-    config_check_no_tmp(test_loc_here(), dir.path);
+    utils_check_no_tmp(test_loc_here(), dir.path);
 
     locus_cleanup(config_close) struct config rcfg = {0};
     struct reader *in = config_read(&rcfg, path);
@@ -355,7 +336,7 @@ static void t_config_backup_swap_and_abort(void)
         require_not_null(out3);
         writer_field_i64(out3, "generation", 999);
     }
-    config_check_no_tmp(test_loc_here(), dir.path);
+    utils_check_no_tmp(test_loc_here(), dir.path);
 
     {
         locus_cleanup(config_close) struct config r2 = {0};

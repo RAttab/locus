@@ -33,18 +33,6 @@ static struct image image_test_make_pattern(
     return img;
 }
 
-static void image_check_rgba_eq(
-        struct test_loc loc, struct rgba got, struct rgba exp)
-{
-    test_scope_push(loc, "got=(%u,%u,%u,%u) exp=(%u,%u,%u,%u)",
-                    got.r, got.g, got.b, got.a, exp.r, exp.g, exp.b, exp.a);
-    expect_eq(got.r, exp.r);
-    expect_eq(got.g, exp.g);
-    expect_eq(got.b, exp.b);
-    expect_eq(got.a, exp.a);
-    test_scope_pop();
-}
-
 static void image_check_exact(
         struct test_loc loc,
         const struct image *got,
@@ -127,20 +115,6 @@ static uint32_t image_test_crc32(const uint8_t *buf, size_t len)
     return crc ^ 0xFFFFFFFFU;
 }
 
-static void image_check_no_tmp(struct test_loc loc, const char *dir_path)
-{
-    test_scope_push(loc, "dir=%s", dir_path);
-    locus_cleanup(dir_entry_arr_free) dir_entry_arr entries = {0};
-    require(dir_list(make_str_cstr(dir_path),
-            (struct dir_list_opts) { .show_hidden = true }, &entries));
-    for (size_t i = 0; i < entries.len; ++i) {
-        struct str name = strbuf_str(&entries.v[i].name);
-        expect(!str_starts_with(name, str_lit(".tmp.")));
-        expect(!str_starts_with(name, str_lit(".bak.")));
-    }
-    test_scope_pop();
-}
-
 static void image_test_write_be32(uint8_t *dst, uint32_t v)
 {
     dst[0] = (uint8_t) (v >> 24);
@@ -171,20 +145,20 @@ static void t_image_lifecycle(void)
     expect_eq(img.h, 3U);
     expect_eq(img.dpi.x, 0U);
     expect_eq(img.dpi.y, 0U);
-    image_check_rgba_eq(test_loc_here(), *image_at(&img, 0, 0), rgba_nil());
-    image_check_rgba_eq(test_loc_here(), *image_at(&img, 3, 2), rgba_nil());
+    utils_check_rgba_eq(test_loc_here(), *image_at(&img, 0, 0), rgba_nil());
+    utils_check_rgba_eq(test_loc_here(), *image_at(&img, 3, 2), rgba_nil());
 
     *image_at(&img, 2, 1) = make_rgba(11, 22, 33, 44);
     img.dpi.x = 300;
     img.dpi.y = 150;
-    image_check_rgba_eq(test_loc_here(), img.px[1 * 4 + 2], make_rgba(11, 22, 33, 44));
+    utils_check_rgba_eq(test_loc_here(), img.px[1 * 4 + 2], make_rgba(11, 22, 33, 44));
 
     // Clone copies pixels and metadata independently.
     struct image copy = image_clone(&img);
     require(!image_is_nil(copy));
     image_check_exact(test_loc_here(), &copy, &img, 300, 150);
     *image_at(&copy, 2, 1) = make_rgba(99, 88, 77, 66);
-    image_check_rgba_eq(test_loc_here(), *image_at(&img, 2, 1), make_rgba(11, 22, 33, 44));
+    utils_check_rgba_eq(test_loc_here(), *image_at(&img, 2, 1), make_rgba(11, 22, 33, 44));
 
     // Nil clone & double free safety.
     struct image clone_nil = image_clone(nullptr);
@@ -249,7 +223,7 @@ static void t_image_flip_y(void)
 
             for (uint32_t y = 0; y < h; ++y) {
                 for (uint32_t x = 0; x < orig.w; ++x) {
-                    image_check_rgba_eq(
+                    utils_check_rgba_eq(
                             test_loc_here(),
                             *image_at(&flipped, x, y),
                             *image_at(&orig, x, h - 1 - y));
@@ -434,25 +408,25 @@ static void t_image_png_roundtrip(void)
     require(!image_is_nil(dec_rgb));
     expect_eq(dec_rgb.w, 2U);
     expect_eq(dec_rgb.h, 1U);
-    image_check_rgba_eq(test_loc_here(), *image_at(&dec_rgb, 0, 0), make_rgba(10, 20, 30, 255));
-    image_check_rgba_eq(test_loc_here(), *image_at(&dec_rgb, 1, 0), make_rgba(40, 50, 60, 255));
+    utils_check_rgba_eq(test_loc_here(), *image_at(&dec_rgb, 0, 0), make_rgba(10, 20, 30, 255));
+    utils_check_rgba_eq(test_loc_here(), *image_at(&dec_rgb, 1, 0), make_rgba(40, 50, 60, 255));
 
     locus_cleanup(image_free) struct image dec_gray =
             image_decode(image_seed_png_gray, sizeof(image_seed_png_gray));
     require(!image_is_nil(dec_gray));
-    image_check_rgba_eq(test_loc_here(), *image_at(&dec_gray, 0, 0), make_rgba(100, 100, 100, 255));
-    image_check_rgba_eq(test_loc_here(), *image_at(&dec_gray, 1, 0), make_rgba(200, 200, 200, 255));
+    utils_check_rgba_eq(test_loc_here(), *image_at(&dec_gray, 0, 0), make_rgba(100, 100, 100, 255));
+    utils_check_rgba_eq(test_loc_here(), *image_at(&dec_gray, 1, 0), make_rgba(200, 200, 200, 255));
 
     locus_cleanup(image_free) struct image dec_pal =
             image_decode(image_seed_png_pal, sizeof(image_seed_png_pal));
     require(!image_is_nil(dec_pal));
-    image_check_rgba_eq(test_loc_here(), *image_at(&dec_pal, 0, 0), make_rgba(1, 2, 3, 128));
-    image_check_rgba_eq(test_loc_here(), *image_at(&dec_pal, 1, 0), make_rgba(4, 5, 6, 255));
+    utils_check_rgba_eq(test_loc_here(), *image_at(&dec_pal, 0, 0), make_rgba(1, 2, 3, 128));
+    utils_check_rgba_eq(test_loc_here(), *image_at(&dec_pal, 1, 0), make_rgba(4, 5, 6, 255));
 
     locus_cleanup(image_free) struct image dec_u16 =
             image_decode(image_seed_png_u16, sizeof(image_seed_png_u16));
     require(!image_is_nil(dec_u16));
-    image_check_rgba_eq(test_loc_here(), *image_at(&dec_u16, 0, 0), make_rgba(0x12, 0x56, 0x9A, 0xDE));
+    utils_check_rgba_eq(test_loc_here(), *image_at(&dec_u16, 0, 0), make_rgba(0x12, 0x56, 0x9A, 0xDE));
 
     // 5. Gray+Alpha, sub-8-bit Gray+tRNS, and Adam7 interlaced PNGs.
     locus_cleanup(image_free) struct image dec_ga =
@@ -460,18 +434,18 @@ static void t_image_png_roundtrip(void)
     require(!image_is_nil(dec_ga));
     expect_eq(dec_ga.w, 2U);
     expect_eq(dec_ga.h, 1U);
-    image_check_rgba_eq(test_loc_here(), *image_at(&dec_ga, 0, 0), make_rgba(50, 50, 50, 128));
-    image_check_rgba_eq(test_loc_here(), *image_at(&dec_ga, 1, 0), make_rgba(210, 210, 210, 255));
+    utils_check_rgba_eq(test_loc_here(), *image_at(&dec_ga, 0, 0), make_rgba(50, 50, 50, 128));
+    utils_check_rgba_eq(test_loc_here(), *image_at(&dec_ga, 1, 0), make_rgba(210, 210, 210, 255));
 
     locus_cleanup(image_free) struct image dec_g2 =
             image_decode(image_seed_png_gray2_trns, sizeof(image_seed_png_gray2_trns));
     require(!image_is_nil(dec_g2));
     expect_eq(dec_g2.w, 4U);
     expect_eq(dec_g2.h, 1U);
-    image_check_rgba_eq(test_loc_here(), *image_at(&dec_g2, 0, 0), make_rgba(0x00, 0x00, 0x00, 255));
-    image_check_rgba_eq(test_loc_here(), *image_at(&dec_g2, 1, 0), make_rgba(0x55, 0x55, 0x55, 0));
-    image_check_rgba_eq(test_loc_here(), *image_at(&dec_g2, 2, 0), make_rgba(0xAA, 0xAA, 0xAA, 255));
-    image_check_rgba_eq(test_loc_here(), *image_at(&dec_g2, 3, 0), make_rgba(0xFF, 0xFF, 0xFF, 255));
+    utils_check_rgba_eq(test_loc_here(), *image_at(&dec_g2, 0, 0), make_rgba(0x00, 0x00, 0x00, 255));
+    utils_check_rgba_eq(test_loc_here(), *image_at(&dec_g2, 1, 0), make_rgba(0x55, 0x55, 0x55, 0));
+    utils_check_rgba_eq(test_loc_here(), *image_at(&dec_g2, 2, 0), make_rgba(0xAA, 0xAA, 0xAA, 255));
+    utils_check_rgba_eq(test_loc_here(), *image_at(&dec_g2, 3, 0), make_rgba(0xFF, 0xFF, 0xFF, 255));
 
     locus_cleanup(image_free) struct image dec_adam7 =
             image_decode(image_seed_png_adam7, sizeof(image_seed_png_adam7));
@@ -485,7 +459,7 @@ static void t_image_png_roundtrip(void)
                     (uint8_t) ((y * 53 + 20) & 0xFF),
                     (uint8_t) (((x + y) * 31 + 30) & 0xFF),
                     ((x + y) % 2) ? 200 : 255);
-            image_check_rgba_eq(test_loc_here(), *image_at(&dec_adam7, x, y), exp);
+            utils_check_rgba_eq(test_loc_here(), *image_at(&dec_adam7, x, y), exp);
         }
     }
 }
@@ -590,7 +564,7 @@ static void t_image_file_io(void)
             image_test_make_pattern(11, 9, 300, 300, true);
     expect(image_save(&src1, make_str_cstr(png_path)));
     expect(file_exists(make_str_cstr(png_path)));
-    image_check_no_tmp(test_loc_here(), dir.path);
+    utils_check_no_tmp(test_loc_here(), dir.path);
     expect(!file_exists(make_str_cstr(bak_path)));
 
     locus_cleanup(image_free) struct image load1 = image_load(make_str_cstr(png_path));
@@ -600,7 +574,7 @@ static void t_image_file_io(void)
     locus_cleanup(image_free) struct image src2 =
             image_test_make_pattern(5, 7, 72, 72, true);
     expect(image_save(&src2, make_str_cstr(png_path)));
-    image_check_no_tmp(test_loc_here(), dir.path);
+    utils_check_no_tmp(test_loc_here(), dir.path);
     expect(!file_exists(make_str_cstr(bak_path)));
 
     locus_cleanup(image_free) struct image load2 = image_load(make_str_cstr(png_path));
@@ -690,7 +664,7 @@ static void t_image_file_io(void)
     test_stderr_clear();
     expect(!image_save(&src1, make_str_cstr(target_dir)));
     expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
-    image_check_no_tmp(test_loc_here(), dir.path);
+    utils_check_no_tmp(test_loc_here(), dir.path);
 }
 
 static void t_image_decode_errors(void)
@@ -987,7 +961,7 @@ static void t_image_downscale(void)
     *image_at(&bleed_src, 1, 1) = make_rgba(255, 0, 0, 255);
     locus_cleanup(image_free) struct image bleed_dst = image_downscale_exact(&bleed_src, 1, 1);
     require(!image_is_nil(bleed_dst));
-    image_check_rgba_eq(test_loc_here(), *image_at(&bleed_dst, 0, 0), make_rgba(255, 0, 0, 128));
+    utils_check_rgba_eq(test_loc_here(), *image_at(&bleed_dst, 0, 0), make_rgba(255, 0, 0, 128));
 
     // 2. Linear gamma check: opaque black + opaque white -> ~188 sRGB, not 128.
     locus_cleanup(image_free) struct image gamma_src = image_new(4, 4);
@@ -1030,7 +1004,7 @@ static void t_image_downscale(void)
     expect_eq(dst_4x3.dpi.x, 144U);
     expect_eq(dst_4x3.dpi.y, 288U);
     for (size_t i = 0; i < (size_t) dst_4x3.w * dst_4x3.h; ++i)
-        image_check_rgba_eq(test_loc_here(), dst_4x3.px[i], tint);
+        utils_check_rgba_eq(test_loc_here(), dst_4x3.px[i], tint);
 
     locus_cleanup(image_free) struct image pat_100x50 =
             image_test_make_pattern(100, 50, 300, 300, true);
@@ -1049,7 +1023,7 @@ static void t_image_downscale(void)
     locus_cleanup(image_free) struct image trans_dst = image_downscale_exact(&trans_src, 2, 2);
     require(!image_is_nil(trans_dst));
     for (size_t i = 0; i < 4; ++i)
-        image_check_rgba_eq(test_loc_here(), trans_dst.px[i], rgba_nil());
+        utils_check_rgba_eq(test_loc_here(), trans_dst.px[i], rgba_nil());
 
     // 5. Non-upscale clone preserves exact pixels and DPI, and upscale requests fail.
     locus_cleanup(image_free) struct image small =

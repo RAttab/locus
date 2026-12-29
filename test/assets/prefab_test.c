@@ -8,15 +8,6 @@
 // helpers
 // -----------------------------------------------------------------------------
 
-static bool prefab_test_has_tag(
-        const struct assets_catalog *cat, const struct assets_entry_rec *e, struct str tag)
-{
-    for (uint32_t i = 0; i < e->tags.len; ++i) {
-        if (str_eq_ci(assets_catalog_entry_tag(cat, e, i), tag)) return true;
-    }
-    return false;
-}
-
 static void prefab_test_write(
         struct test_loc loc, struct str dir, const char *filename,
         const char *name, const char *tags_sexpr,
@@ -110,8 +101,8 @@ static void t_prefab_scan_and_incremental(void)
     expect_eq(eb->w, 640U);
     expect_eq(eb->h, 384U);
     expect_eq(eb->tags.len, 2U);
-    expect(prefab_test_has_tag(&cat1, eb, str_lit("tavern")));
-    expect(prefab_test_has_tag(&cat1, eb, str_lit("furniture")));
+    expect(assets_test_has_tag(&cat1, eb, str_lit("tavern")));
+    expect(assets_test_has_tag(&cat1, eb, str_lit("furniture")));
 
     // Empty name falls back to <stem>; dim clamps to [1..32768].
     asset_id id_camp = assets_uri_id(str_lit("prefab:campfire"));
@@ -134,7 +125,7 @@ static void t_prefab_scan_and_incremental(void)
     expect(str_eq(assets_catalog_str(&cat2, eb2->name), str_lit("Tavern Booth")));
     expect_eq(eb2->w, 640U);
     expect_eq(eb2->h, 384U);
-    expect(prefab_test_has_tag(&cat2, eb2, str_lit("tavern")));
+    expect(assets_test_has_tag(&cat2, eb2, str_lit("tavern")));
 
     assets_cfg_free(&cfg);
 }
