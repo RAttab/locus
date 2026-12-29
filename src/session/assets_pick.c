@@ -424,8 +424,9 @@ static bool session_pick_apply_paths(
         arr_push(&vals, next);
     }
     bool ok = valid.len
-        && session_push_paths_props(
-                valid.v, valid.len, vals.v, str_lit("Change Path Asset"), 0, false, ctx->changed);
+        && session_push_paths_props(&(struct session_props_req) {
+            .ids = valid.v, .len = valid.len, .label = str_lit("Change Path Asset"),
+        }, vals.v, ctx->changed);
     for (size_t i = 0; i < vals.len; ++i) map_path_free(&vals.v[i]);
     return ok;
 }
@@ -454,8 +455,9 @@ static bool session_pick_apply_walls(
         arr_push(&vals, next);
     }
     bool ok = valid.len
-        && session_push_walls_props(
-                valid.v, valid.len, vals.v, str_lit("Change Wall Asset"), 0, false, ctx->changed);
+        && session_push_walls_props(&(struct session_props_req) {
+            .ids = valid.v, .len = valid.len, .label = str_lit("Change Wall Asset"),
+        }, vals.v, ctx->changed);
     for (size_t i = 0; i < vals.len; ++i) map_wall_free(&vals.v[i]);
     return ok;
 }
@@ -474,8 +476,9 @@ static bool session_pick_apply_portals(
         arr_push(&vals, next);
     }
     bool ok = valid.len
-        && session_push_portals_props(
-                valid.v, valid.len, vals.v, str_lit("Change Portal Asset"), 0, false, ctx->changed);
+        && session_push_portals_props(&(struct session_props_req) {
+            .ids = valid.v, .len = valid.len, .label = str_lit("Change Portal Asset"),
+        }, vals.v, ctx->changed);
     for (size_t i = 0; i < vals.len; ++i) map_portal_free(&vals.v[i]);
     return ok;
 }
@@ -577,10 +580,12 @@ bool session_pick_apply(void)
     if (kind == session_pick_level_bg) {
         map_id level_id = sess.assets.pick.level_id;
         const struct map_level *lvl = sess.map ? map_level_c(sess.map, level_id) : nullptr;
-        ok = lvl && session_push_level_bg(
-                level_id, apply_ctx.uri, apply_ctx.w, apply_ctx.h,
-                sess.assets.pick.scale, sess.assets.pick.tint,
-                lvl->bg.blur_below, 0, false, &changed);
+        ok = lvl && session_push_level_bg(&(struct session_level_bg_req) {
+            .level_id = level_id, .uri = apply_ctx.uri,
+            .w = apply_ctx.w, .h = apply_ctx.h,
+            .scale = sess.assets.pick.scale, .tint = sess.assets.pick.tint,
+            .blur_below = lvl->bg.blur_below,
+        }, &changed);
         if (changed) topics |= session_topic_levels | session_topic_history;
     }
     else if (kind == session_pick_area_op && sess.map) {

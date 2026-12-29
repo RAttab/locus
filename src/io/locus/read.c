@@ -426,31 +426,37 @@ static bool io_locus_r_level_bg(
         return reader_ok(in) && reader_close(in);                                    \
     } while (false)
 
-static bool io_locus_r_portals(
-        const struct io_sexpr_r_ctx *ctx, struct reader *in,
-        struct map_level *lvl, struct io_locus_lvl_pending *pend)
+struct io_locus_lvl_ctx
+{
+    const struct io_sexpr_r_ctx *ctx;
+    struct reader *in;
+    struct map_level *lvl;
+    struct io_locus_lvl_pending *pend;
+};
+
+static bool io_locus_r_portals(const struct io_locus_lvl_ctx *lc)
 {
     struct str ek = {0};
-    while (reader_next_form(in, &ek)) {
+    while (reader_next_form(lc->in, &ek)) {
         if (str_eq(ek, str_lit("portal"))) {
             locus_cleanup(map_portal_free) struct map_portal item = {0};
             locus_cleanup(io_sexpr_r_meta_free) struct io_sexpr_r_meta meta = {0};
-            if (!io_r_portal(ctx, in, &item, &meta)) return false;
+            if (!io_r_portal(lc->ctx, lc->in, &item, &meta)) return false;
             if (meta.host.is_area_op) {
-                arr_push(&pend->ptl_hosts, ((struct io_locus_ptl_host_pending) {
-                    .ptl_ix = lvl->portals.len,
+                arr_push(&lc->pend->ptl_hosts, ((struct io_locus_ptl_host_pending) {
+                    .ptl_ix = lc->lvl->portals.len,
                     .area_seq = meta.host.area_seq,
                     .op_ix = meta.host.area_op_ix,
                 }));
             }
-            arr_push(&lvl->portals, item);
+            arr_push(&lc->lvl->portals, item);
             item = (struct map_portal) {0};
         }
-        else if (!io_r_skip_unknown(ctx, in, ek)) {
+        else if (!io_r_skip_unknown(lc->ctx, lc->in, ek)) {
             return false;
         }
     }
-    return reader_ok(in) && reader_close(in);
+    return reader_ok(lc->in) && reader_close(lc->in);
 }
 
 enum io_locus_lvl_seen : uint16_t
@@ -475,10 +481,12 @@ static bool io_locus_mark_seen(uint16_t *seen, enum io_locus_lvl_seen bit)
 }
 
 static bool io_locus_r_level_section(
-        const struct io_sexpr_r_ctx *ctx, struct reader *in,
-        struct str key, uint16_t *seen,
-        struct map_level *lvl, struct io_locus_lvl_pending *pend)
+        const struct io_locus_lvl_ctx *lc, struct str key, uint16_t *seen)
 {
+    const struct io_sexpr_r_ctx *ctx = lc->ctx;
+    struct reader *in = lc->in;
+    struct map_level *lvl = lc->lvl;
+
     if (str_eq(key, str_lit("paths"))) {
         if (!io_locus_mark_seen(seen, io_locus_lvl_paths)) return false;
         io_locus_r_list_impl("path", &lvl->paths, struct map_path, io_r_path, map_path_free);
@@ -489,7 +497,7 @@ static bool io_locus_r_level_section(
     }
     if (str_eq(key, str_lit("portals"))) {
         if (!io_locus_mark_seen(seen, io_locus_lvl_portals)) return false;
-        return io_locus_r_portals(ctx, in, lvl, pend);
+        return io_locus_r_portals(lc);
     }
     if (str_eq(key, str_lit("objects"))) {
         if (!io_locus_mark_seen(seen, io_locus_lvl_objects)) return false;
@@ -574,7 +582,11 @@ static bool io_locus_r_level(
             }
             if (!reader_ok(in) || !reader_close(in)) return false;
         }
-        else if (!io_locus_r_level_section(ctx, in, key, &seen, lvl, pend)) {
+        else if (!io_locus_r_level_section(
+                &(struct io_locus_lvl_ctx) {
+                    .ctx = ctx, .in = in, .lvl = lvl, .pend = pend,
+                }, key, &seen))
+        {
             return false;
         }
     }

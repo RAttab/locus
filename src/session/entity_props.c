@@ -222,18 +222,27 @@ static const struct hist_ops session_hist_props_ops = {
     .free = session_hist_props_free,
 };
 
+struct session_props_req
+{
+    const map_id *ids;
+    size_t len;
+    struct str label;
+    uint64_t coalesce_key;
+    bool emit_now;
+};
+
 static bool session_push_paths_props(
-        const map_id *ids, size_t len, const struct map_path *vals,
-        struct str label, uint64_t coalesce_key, bool emit_now, bool *changed_out)
+        const struct session_props_req *req, const struct map_path *vals,
+        bool *changed_out)
 {
     if (changed_out) *changed_out = false;
-    if (!sess.map || !ids || !vals || !len) return false;
+    if (!sess.map || !req->ids || !vals || !req->len) return false;
 
     locus_cleanup(htable_free) struct htable seen = {0};
     bool any_changed = false;
-    for (size_t i = 0; i < len; ++i) {
-        const struct map_path *cur = map_path_get_c(sess.map, ids[i]);
-        if (!cur || !htable_put(&seen, ids[i], 1).ok) return false;
+    for (size_t i = 0; i < req->len; ++i) {
+        const struct map_path *cur = map_path_get_c(sess.map, req->ids[i]);
+        if (!cur || !htable_put(&seen, req->ids[i], 1).ok) return false;
         if (!map_path_valid(&vals[i]) || !bbox_valid(map_path_bounds(&vals[i]))) return false;
         struct map_path probe = vals[i];
         probe.group_id = cur->group_id;
@@ -243,13 +252,13 @@ static bool session_push_paths_props(
 
     struct session_hist_props *c = mem_alloc_t(c);
     c->kind = map_kind_path;
-    c->len = len;
-    c->ids = mem_array_alloc_t(*c->ids, len);
-    c->prev.paths = mem_array_alloc_t(*c->prev.paths, len);
-    c->next.paths = mem_array_alloc_t(*c->next.paths, len);
-    for (size_t i = 0; i < len; ++i) {
-        c->ids[i] = ids[i];
-        c->prev.paths[i] = map_path_clone(map_path_get_c(sess.map, ids[i]));
+    c->len = req->len;
+    c->ids = mem_array_alloc_t(*c->ids, req->len);
+    c->prev.paths = mem_array_alloc_t(*c->prev.paths, req->len);
+    c->next.paths = mem_array_alloc_t(*c->next.paths, req->len);
+    for (size_t i = 0; i < req->len; ++i) {
+        c->ids[i] = req->ids[i];
+        c->prev.paths[i] = map_path_clone(map_path_get_c(sess.map, req->ids[i]));
         c->next.paths[i] = map_path_clone(&vals[i]);
         c->next.paths[i].id = c->prev.paths[i].id;
         c->next.paths[i].layer_id = c->prev.paths[i].layer_id;
@@ -257,31 +266,31 @@ static bool session_push_paths_props(
         c->next.paths[i].spatial_node = c->prev.paths[i].spatial_node;
     }
 
-    struct str lbl = label.len ? label : str_lit("Edit Paths");
+    struct str lbl = req->label.len ? req->label : str_lit("Edit Paths");
     bool ok = session_push_hist(
-            &session_hist_props_ops, c, lbl, coalesce_key,
-            sizeof(*c) + len * 2 * sizeof(*c->prev.paths),
-            session_topic_entities | session_topic_history, emit_now);
+            &session_hist_props_ops, c, lbl, req->coalesce_key,
+            sizeof(*c) + req->len * 2 * sizeof(*c->prev.paths),
+            session_topic_entities | session_topic_history, req->emit_now);
     if (ok && changed_out) *changed_out = true;
     return ok;
 }
 
 static bool session_push_walls_props(
-        const map_id *ids, size_t len, const struct map_wall *vals,
-        struct str label, uint64_t coalesce_key, bool emit_now, bool *changed_out)
+        const struct session_props_req *req, const struct map_wall *vals,
+        bool *changed_out)
 {
     if (changed_out) *changed_out = false;
-    if (!sess.map || !ids || !vals || !len) return false;
+    if (!sess.map || !req->ids || !vals || !req->len) return false;
 
     locus_cleanup(htable_free) struct htable seen = {0};
     locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
     bool any_changed = false;
-    for (size_t i = 0; i < len; ++i) {
-        const struct map_wall *cur = map_wall_get_c(sess.map, ids[i]);
-        if (!cur || !htable_put(&seen, ids[i], 1).ok) return false;
+    for (size_t i = 0; i < req->len; ++i) {
+        const struct map_wall *cur = map_wall_get_c(sess.map, req->ids[i]);
+        if (!cur || !htable_put(&seen, req->ids[i], 1).ok) return false;
         if (!map_wall_valid(&vals[i]) || !bbox_valid(map_wall_bounds(&vals[i]))) return false;
         size_t segs = map_curve_seg_count(&vals[i].curve);
-        map_wall_portals_collect(sess.map, ids[i], &anchored);
+        map_wall_portals_collect(sess.map, req->ids[i], &anchored);
         for (size_t j = 0; j < anchored.len; ++j) {
             if (anchored.v[j]->host.seg.ix >= segs) return false;
         }
@@ -293,13 +302,13 @@ static bool session_push_walls_props(
 
     struct session_hist_props *c = mem_alloc_t(c);
     c->kind = map_kind_wall;
-    c->len = len;
-    c->ids = mem_array_alloc_t(*c->ids, len);
-    c->prev.walls = mem_array_alloc_t(*c->prev.walls, len);
-    c->next.walls = mem_array_alloc_t(*c->next.walls, len);
-    for (size_t i = 0; i < len; ++i) {
-        c->ids[i] = ids[i];
-        c->prev.walls[i] = map_wall_clone(map_wall_get_c(sess.map, ids[i]));
+    c->len = req->len;
+    c->ids = mem_array_alloc_t(*c->ids, req->len);
+    c->prev.walls = mem_array_alloc_t(*c->prev.walls, req->len);
+    c->next.walls = mem_array_alloc_t(*c->next.walls, req->len);
+    for (size_t i = 0; i < req->len; ++i) {
+        c->ids[i] = req->ids[i];
+        c->prev.walls[i] = map_wall_clone(map_wall_get_c(sess.map, req->ids[i]));
         c->next.walls[i] = map_wall_clone(&vals[i]);
         c->next.walls[i].id = c->prev.walls[i].id;
         c->next.walls[i].layer_id = c->prev.walls[i].layer_id;
@@ -307,11 +316,11 @@ static bool session_push_walls_props(
         c->next.walls[i].spatial_node = c->prev.walls[i].spatial_node;
     }
 
-    struct str lbl = label.len ? label : str_lit("Edit Walls");
+    struct str lbl = req->label.len ? req->label : str_lit("Edit Walls");
     bool ok = session_push_hist(
-            &session_hist_props_ops, c, lbl, coalesce_key,
-            sizeof(*c) + len * 2 * sizeof(*c->prev.walls),
-            session_topic_entities | session_topic_history, emit_now);
+            &session_hist_props_ops, c, lbl, req->coalesce_key,
+            sizeof(*c) + req->len * 2 * sizeof(*c->prev.walls),
+            session_topic_entities | session_topic_history, req->emit_now);
     if (ok && changed_out) *changed_out = true;
     return ok;
 }
@@ -346,30 +355,30 @@ static bool session_validate_portal_prop(
 }
 
 static bool session_push_portals_props(
-        const map_id *ids, size_t len, const struct map_portal *vals,
-        struct str label, uint64_t coalesce_key, bool emit_now, bool *changed_out)
+        const struct session_props_req *req, const struct map_portal *vals,
+        bool *changed_out)
 {
     if (changed_out) *changed_out = false;
-    if (!sess.map || !ids || !vals || !len) return false;
+    if (!sess.map || !req->ids || !vals || !req->len) return false;
 
     locus_cleanup(htable_free) struct htable seen = {0};
     bool any_changed = false;
-    for (size_t i = 0; i < len; ++i) {
-        const struct map_portal *cur = map_portal_get_c(sess.map, ids[i]);
-        if (!cur || !htable_put(&seen, ids[i], 1).ok) return false;
+    for (size_t i = 0; i < req->len; ++i) {
+        const struct map_portal *cur = map_portal_get_c(sess.map, req->ids[i]);
+        if (!cur || !htable_put(&seen, req->ids[i], 1).ok) return false;
         if (!session_validate_portal_prop(cur, &vals[i], &any_changed)) return false;
     }
     if (!any_changed) return true;
 
     struct session_hist_props *c = mem_alloc_t(c);
     c->kind = map_kind_portal;
-    c->len = len;
-    c->ids = mem_array_alloc_t(*c->ids, len);
-    c->prev.portals = mem_array_alloc_t(*c->prev.portals, len);
-    c->next.portals = mem_array_alloc_t(*c->next.portals, len);
-    for (size_t i = 0; i < len; ++i) {
-        c->ids[i] = ids[i];
-        c->prev.portals[i] = map_portal_clone(map_portal_get_c(sess.map, ids[i]));
+    c->len = req->len;
+    c->ids = mem_array_alloc_t(*c->ids, req->len);
+    c->prev.portals = mem_array_alloc_t(*c->prev.portals, req->len);
+    c->next.portals = mem_array_alloc_t(*c->next.portals, req->len);
+    for (size_t i = 0; i < req->len; ++i) {
+        c->ids[i] = req->ids[i];
+        c->prev.portals[i] = map_portal_clone(map_portal_get_c(sess.map, req->ids[i]));
         c->next.portals[i] = map_portal_clone(&vals[i]);
         c->next.portals[i].id = c->prev.portals[i].id;
         c->next.portals[i].group_id = c->prev.portals[i].group_id;
@@ -383,11 +392,11 @@ static bool session_push_portals_props(
         }
     }
 
-    struct str lbl = label.len ? label : str_lit("Edit Portals");
+    struct str lbl = req->label.len ? req->label : str_lit("Edit Portals");
     bool ok = session_push_hist(
-            &session_hist_props_ops, c, lbl, coalesce_key,
-            sizeof(*c) + len * 2 * sizeof(*c->prev.portals),
-            session_topic_entities | session_topic_history, emit_now);
+            &session_hist_props_ops, c, lbl, req->coalesce_key,
+            sizeof(*c) + req->len * 2 * sizeof(*c->prev.portals),
+            session_topic_entities | session_topic_history, req->emit_now);
     if (ok && changed_out) *changed_out = true;
     return ok;
 }
@@ -396,19 +405,28 @@ bool session_set_paths_props(
         const map_id *ids, size_t len, const struct map_path *vals,
         struct str label, uint64_t coalesce_key)
 {
-    return session_push_paths_props(ids, len, vals, label, coalesce_key, true, nullptr);
+    return session_push_paths_props(&(struct session_props_req) {
+        .ids = ids, .len = len, .label = label,
+        .coalesce_key = coalesce_key, .emit_now = true,
+    }, vals, nullptr);
 }
 
 bool session_set_walls_props(
         const map_id *ids, size_t len, const struct map_wall *vals,
         struct str label, uint64_t coalesce_key)
 {
-    return session_push_walls_props(ids, len, vals, label, coalesce_key, true, nullptr);
+    return session_push_walls_props(&(struct session_props_req) {
+        .ids = ids, .len = len, .label = label,
+        .coalesce_key = coalesce_key, .emit_now = true,
+    }, vals, nullptr);
 }
 
 bool session_set_portals_props(
         const map_id *ids, size_t len, const struct map_portal *vals,
         struct str label, uint64_t coalesce_key)
 {
-    return session_push_portals_props(ids, len, vals, label, coalesce_key, true, nullptr);
+    return session_push_portals_props(&(struct session_props_req) {
+        .ids = ids, .len = len, .label = label,
+        .coalesce_key = coalesce_key, .emit_now = true,
+    }, vals, nullptr);
 }
