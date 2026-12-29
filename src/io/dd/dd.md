@@ -1,7 +1,8 @@
 # Dungeondraft Format 3 (`.dungeondraft_map`) Reference
 
 Technical specification for Dungeondraft Format 3 map files and their bidirectional
-mapping in [`src/io/dd/`](dd.h) (`util.c`, `import.c`, `export.c`).
+mapping in [`src/io/dd/`](dd.h) (`util.c`, `import_entities.c`, `import.c`,
+`export_entities.c`, `export.c`).
 
 ## Container & Value Conventions
 
