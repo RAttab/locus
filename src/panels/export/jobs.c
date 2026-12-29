@@ -7,6 +7,20 @@
 // file dialog, print job execution & portable export
 // -----------------------------------------------------------------------------
 
+static void panels_export_job_clear(struct panels_export *ex)
+{
+    for (size_t i = 0; i < ex->job.items.len; ++i)
+        strbuf_free(&ex->job.items.v[i].level_name);
+    arr_clear(&ex->job.items);
+    io_print_plan_free(&ex->job.plan);
+    strbuf_clear(&ex->job.base_path);
+    ex->job.active = false;
+    ex->job.cursor = 0;
+    ex->job.ok_count = 0;
+    ex->job.warn_count = 0;
+    ui_progress_set(&ex->ui.print.progress.bar, 0.0f);
+}
+
 static void panels_export_default_filename(
         const struct map *m, const char *suffix, const char *ext, struct strbuf *out)
 {

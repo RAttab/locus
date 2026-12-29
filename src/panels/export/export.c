@@ -203,6 +203,13 @@ static const struct ui_modal_ops panels_export_modal_ops = {
 // lifecycle, sync & elem
 // -----------------------------------------------------------------------------
 
+static void panels_export_free(void *);
+static void panels_export_show(void *);
+static void panels_export_hide(void *);
+static void panels_export_sync(void *, uint32_t dirty);
+static struct rect panels_export_elem(void *, struct str elem);
+static void panels_export_elem_list(void *, ui_id_arr *out);
+
 static void panels_export_init(struct chrome_view_state *state)
 {
     struct panels_export *ex = mem_alloc_t(ex);

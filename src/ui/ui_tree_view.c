@@ -4,6 +4,70 @@
 */
 
 // -----------------------------------------------------------------------------
+// view helpers
+// -----------------------------------------------------------------------------
+
+static bool ui_tree_has_icon_right(const struct ui_tree *tree)
+{
+    for (size_t i = 0; i < tree->nodes.len; ++i) {
+        if (icon_valid(tree->nodes.v[i].icon.right)) return true;
+    }
+    return false;
+}
+
+static unit ui_tree_row_right_x(
+        const struct ui_tree_node *node, struct rect row_r, unit tx, bool reserve_icon_right)
+{
+    unit right_x = row_r.x + row_r.w - ui_gap_md;
+    unit icon_px = ui_widget_row_icon_px(row_r.h);
+    unit icon_rx = 0;
+    if ((icon_valid(node->icon.right) || reserve_icon_right) &&
+        ui_widget_row_right_icon_x(row_r, ui_gap_md, tx, icon_px, &icon_rx))
+    {
+        right_x = icon_rx - ui_gap_sm;
+    }
+    if (icon_valid(node->badge.id) && icon_px > 0 && right_x - icon_px >= tx)
+        right_x -= icon_px + ui_gap_sm;
+    return right_x;
+}
+
+static struct rect ui_tree_icon_rect(
+        const struct ui_tree *tree,
+        const struct ui_tree_node *node,
+        struct rect row_r,
+        bool reserve_icon_right)
+{
+    if (node->thumb.tex != 0 || !icon_valid(node->icon.left.id)) return rect_nil();
+    unit icon_px = ui_widget_row_icon_px(row_r.h);
+    if (icon_px <= 0) return rect_nil();
+
+    unit x = row_r.x + ui_gap_md + (unit) node->depth * tree->s->indent + ui_tree_toggle_w();
+    unit right_x = ui_tree_row_right_x(node, row_r, x, reserve_icon_right);
+    if (x + icon_px > right_x) return rect_nil();
+
+    unit pad_l = node->leaf ? ui_gap_xs : 0;
+    unit pad_r = ui_gap_xs;
+    return make_rect(x - pad_l, row_r.y, icon_px + pad_l + pad_r, row_r.h);
+}
+
+static ui_tree_node ui_tree_row(const struct ui_tree *tree, size_t row)
+{
+    ui_tree_node index = tree->nodes.len ? 0 : ui_tree_node_nil;
+    for (size_t i = 1; i <= row && index != ui_tree_node_nil; ++i)
+        index = ui_tree_next(tree, index);
+    return index;
+}
+
+static void ui_tree_set_open(struct ui_tree *tree, struct ui_tree_node *node, bool open)
+{
+    if (node->leaf || node->open == open) return;
+    node->open = open;
+    if (!open) (void) hset_del(tree->open, node->user);
+    else tree->open = hset_put(tree->open, node->user);
+}
+
+
+// -----------------------------------------------------------------------------
 // event
 // -----------------------------------------------------------------------------
 

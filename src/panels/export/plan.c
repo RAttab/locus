@@ -7,31 +7,10 @@
 constexpr uint64_t panels_export_user_base = 1000U;
 constexpr uint64_t panels_export_custom_id = 999U;
 
-static void panels_export_free(void *);
-static void panels_export_show(void *);
-static void panels_export_hide(void *);
-static void panels_export_sync(void *, uint32_t dirty);
-static struct rect panels_export_elem(void *, struct str elem);
-static void panels_export_elem_list(void *, ui_id_arr *out);
-
 
 // -----------------------------------------------------------------------------
 // presets, plan & summary sync
 // -----------------------------------------------------------------------------
-
-static void panels_export_job_clear(struct panels_export *ex)
-{
-    for (size_t i = 0; i < ex->job.items.len; ++i)
-        strbuf_free(&ex->job.items.v[i].level_name);
-    arr_clear(&ex->job.items);
-    io_print_plan_free(&ex->job.plan);
-    strbuf_clear(&ex->job.base_path);
-    ex->job.active = false;
-    ex->job.cursor = 0;
-    ex->job.ok_count = 0;
-    ex->job.warn_count = 0;
-    ui_progress_set(&ex->ui.print.progress.bar, 0.0f);
-}
 
 static void panels_export_set_save_as_open(struct panels_export *ex, bool open)
 {
