@@ -137,10 +137,16 @@ struct config
     } impl;
 };
 
+typedef bool (*config_load_fn)(struct reader *in, void *ctx);
+
 [[nodiscard]] bool config_locus_path(struct strbuf *out);
 [[nodiscard]] bool config_resolve_path(struct str *path_io, struct strbuf *resolved);
 [[nodiscard]] bool config_open_file(
         struct config *, struct str path, struct reader **out_in, bool *out_missing);
+[[nodiscard]] bool config_load_mem(
+        struct str name, struct str src, config_load_fn load, void *ctx, bool *out_empty);
+[[nodiscard]] bool config_load_file(
+        struct str path, config_load_fn load, void *ctx, bool *out_missing);
 
 [[nodiscard]] struct reader *config_read(struct config *, const char *path);
 [[nodiscard]] struct reader *config_read_mem(

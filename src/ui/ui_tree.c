@@ -555,42 +555,26 @@ static void ui_tree_drag_cancel(struct ui_tree *tree)
 
 static void ui_tree_drag_target(struct ui_tree *tree, struct rect vp, struct pos mp)
 {
-    if (tree->scroll.y.content > vp.h && tree->row_h > 0) {
-        unit edge = locus_max((unit) 1, tree->row_h / 2);
-        unit step = locus_max((unit) 1, tree->row_h / 4);
-        unit prev = tree->scroll.y.off;
-        if (mp.y < vp.y + edge)
-            ui_scroll_to(&tree->scroll, tree->scroll.x.off, prev - step);
-        else if (mp.y > vp.y + vp.h - edge)
-            ui_scroll_to(&tree->scroll, tree->scroll.x.off, prev + step);
-        if (tree->scroll.y.off != prev) engine_redraw();
-    }
-
-    size_t vis_n = ui_tree_visible_count(tree);
-    unit content_bot = vp.y + (unit) vis_n * tree->row_h - tree->scroll.y.off - 1;
-    unit max_y = locus_min(vp.y + vp.h - 1, content_bot);
-    if (!vis_n || tree->row_h <= 0 || vp.h <= 0 || max_y < vp.y) {
+    struct ui_scroll_drag_hit hit = ui_scroll_drag_row(
+            &tree->scroll, vp, mp, tree->row_h, ui_tree_visible_count(tree));
+    if (!hit.ok) {
         tree->drag.dst_node = ui_tree_node_nil;
         tree->drag.pos = ui_tree_drop_none;
         return;
     }
 
-    unit cy = locus_bound(mp.y, vp.y, max_y);
-    unit rel_y = (cy - vp.y) + tree->scroll.y.off;
-    size_t row_ix = locus_min((size_t) (rel_y / tree->row_h), vis_n - 1U);
-    ui_tree_node dst = ui_tree_row(tree, row_ix);
+    ui_tree_node dst = ui_tree_row(tree, hit.row);
     if (dst == ui_tree_node_nil || tree->nodes.v[dst].user == tree->drag.src_user) {
         tree->drag.dst_node = ui_tree_node_nil;
         tree->drag.pos = ui_tree_drop_none;
         return;
     }
 
-    unit in_row = rel_y - (unit) row_ix * tree->row_h;
     enum ui_tree_drop_pos pos = ui_tree_drop_none;
-    if (in_row * 4 < tree->row_h) pos = ui_tree_drop_before;
-    else if (in_row * 4 >= tree->row_h * 3) pos = ui_tree_drop_after;
+    if (hit.in_row * 4 < tree->row_h) pos = ui_tree_drop_before;
+    else if (hit.in_row * 4 >= tree->row_h * 3) pos = ui_tree_drop_after;
     else if (!tree->nodes.v[dst].leaf) pos = ui_tree_drop_into;
-    else pos = (in_row * 2 < tree->row_h) ? ui_tree_drop_before : ui_tree_drop_after;
+    else pos = (hit.in_row * 2 < tree->row_h) ? ui_tree_drop_before : ui_tree_drop_after;
 
     tree->drag.dst_node = dst;
     tree->drag.pos = pos;

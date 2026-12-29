@@ -342,6 +342,13 @@ struct map_prefs_cfg
     bool nonprint_outline; // Show dashed outline on non-printable text (default true)
 };
 
+static inline uint32_t map_prefs_clamp_gpu_mb(uint64_t mb)
+{
+    return (uint32_t) locus_bound(
+            mb, (uint64_t) map_prefs_gpu_cache_min_mb,
+            (uint64_t) map_prefs_gpu_cache_max_mb);
+}
+
 static inline float map_prefs_snap_light_scale(double v)
 {
     if (!f64_is_pos(v)) return map_prefs_light_scale_def;
@@ -363,6 +370,9 @@ static inline uint32_t map_prefs_snap_autosave_sec(uint64_t sec)
     }
     return best;
 }
+
+[[nodiscard]] bool map_cfg_read_name(
+        struct reader *in, const char *err_msg, struct strbuf *out);
 
 void map_prefs_cfg_default(struct map_prefs_cfg *out);
 [[nodiscard]] bool map_prefs_cfg_load(struct map_prefs_cfg *out, struct str path);

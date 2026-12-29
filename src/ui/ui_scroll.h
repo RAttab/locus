@@ -60,6 +60,17 @@ void ui_scroll_ensure_visible(struct ui_scroll *, unit pos, unit len, bool verti
 void ui_scroll_page_up(struct ui_scroll *);
 void ui_scroll_page_down(struct ui_scroll *);
 
+struct ui_scroll_drag_hit
+{
+    bool ok;
+    size_t row;
+    unit in_row;
+};
+
+struct ui_scroll_drag_hit ui_scroll_drag_row(
+        struct ui_scroll *, struct rect vp, struct pos mp,
+        unit row_h, size_t count);
+
 static inline struct rect ui_scroll_viewport(const struct ui_scroll *s)
 {
     return s->viewport;

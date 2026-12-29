@@ -15,13 +15,16 @@ struct session_portal_anchor
 };
 typedef arr(struct session_portal_anchor) session_portal_anchor_arr;
 
+struct session_portal_anchors
+{
+    session_portal_anchor_arr prev, next;
+};
+
 struct session_hist_curve
 {
     map_id id;
     struct map_curve prev, next;
-    struct {
-        session_portal_anchor_arr prev, next;
-    } portals;
+    struct session_portal_anchors portals;
 };
 
 static bool session_hist_curve_set(
@@ -98,28 +101,34 @@ static size_t session_find_portal_anchor(
     return SIZE_MAX;
 }
 
+static void session_hist_curve_merge_delta(
+        struct map_curve *dst_next, struct map_curve *src_next,
+        struct session_portal_anchors *dst, const struct session_portal_anchors *src)
+{
+    map_curve_free(dst_next);
+    *dst_next = *src_next;
+    *src_next = (struct map_curve) {0};
+
+    // Keep earliest prev anchors (first-write wins per portal ID).
+    for (size_t i = 0; i < src->prev.len; ++i) {
+        if (session_find_portal_anchor(&dst->prev, src->prev.v[i].id) == SIZE_MAX)
+            arr_push(&dst->prev, src->prev.v[i]);
+    }
+
+    // Merge latest next anchors (last-write wins per portal ID).
+    for (size_t i = 0; i < src->next.len; ++i) {
+        size_t ix = session_find_portal_anchor(&dst->next, src->next.v[i].id);
+        if (ix != SIZE_MAX) dst->next.v[ix] = src->next.v[i];
+        else arr_push(&dst->next, src->next.v[i]);
+    }
+}
+
 static bool session_hist_curve_coalesce(void *prev_raw, void *next_raw)
 {
     struct session_hist_curve *p = prev_raw;
     struct session_hist_curve *n = next_raw;
     if (p->id != n->id) return false;
-
-    map_curve_free(&p->next);
-    p->next = n->next;
-    n->next = (struct map_curve) {0};
-
-    // Keep earliest prev anchors (first-write wins per portal ID).
-    for (size_t i = 0; i < n->portals.prev.len; ++i) {
-        if (session_find_portal_anchor(&p->portals.prev, n->portals.prev.v[i].id) == SIZE_MAX)
-            arr_push(&p->portals.prev, n->portals.prev.v[i]);
-    }
-
-    // Merge latest next anchors (last-write wins per portal ID).
-    for (size_t i = 0; i < n->portals.next.len; ++i) {
-        size_t ix = session_find_portal_anchor(&p->portals.next, n->portals.next.v[i].id);
-        if (ix != SIZE_MAX) p->portals.next.v[ix] = n->portals.next.v[i];
-        else arr_push(&p->portals.next, n->portals.next.v[i]);
-    }
+    session_hist_curve_merge_delta(&p->next, &n->next, &p->portals, &n->portals);
     return true;
 }
 

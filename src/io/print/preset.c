@@ -428,21 +428,6 @@ static bool io_export_orient_parse(struct str s, enum io_print_orient *out)
     return false;
 }
 
-static bool io_export_read_name(
-        struct reader *in, const char *err_msg, struct strbuf *out)
-{
-    locus_cleanup(strbuf_free) struct strbuf scratch = {0};
-    struct str s = {0};
-    if (!reader_str_view(in, &scratch, &s) || !reader_close(in)) return false;
-    struct str trimmed = str_trim(s);
-    if (!trimmed.len || str_has_char(trimmed, '\0')) {
-        reader_err(in, err_msg);
-        return false;
-    }
-    strbuf_set(out, str_utf8_trunc(trimmed, map_name_max));
-    return true;
-}
-
 static bool io_export_read_f64_nonneg(
         struct reader *in, const char *field, double *out)
 {
@@ -603,7 +588,7 @@ static bool io_export_read_item(
 
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("name"))) {
-            if (!io_export_read_name(in, "invalid export preset name", &out->name))
+            if (!map_cfg_read_name(in, "invalid export preset name", &out->name))
                 return false;
             continue;
         }
@@ -634,7 +619,7 @@ static bool io_export_read_form(
 
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("default"))) {
-            if (!io_export_read_name(
+            if (!map_cfg_read_name(
                     in, "invalid default export preset name", &out->default_name))
             {
                 return false;
@@ -664,9 +649,9 @@ static bool io_export_read_form(
     return reader_ok(in) && reader_close(in);
 }
 
-static bool io_export_cfg_load_reader(
-        struct reader *in, struct io_export_preset_cfg *out)
+static bool io_export_cfg_load_reader(struct reader *in, void *ctx)
 {
+    struct io_export_preset_cfg *out = ctx;
     locus_cleanup(io_export_preset_cfg_free)
         struct io_export_preset_cfg parsed = {0};
     bool found = false;
@@ -698,41 +683,20 @@ bool io_export_preset_cfg_load_mem(
         struct io_export_preset_cfg *out, struct str name, struct str src)
 {
     assert(out);
-    if (!src.len) {
-        io_export_preset_cfg_default(out);
-        return true;
-    }
-    assert(src.str);
-
-    locus_cleanup(strbuf_free) struct strbuf name_buf = {0};
-    if (name.len) strbuf_set(&name_buf, name);
-
-    locus_cleanup(config_close) struct config cfg = {0};
-    struct reader *in = config_read_mem(
-            &cfg, name_buf.len ? strbuf_cstr(&name_buf) : "<mem>", src.str, src.len);
-    if (!in || !io_export_cfg_load_reader(in, out)) {
-        io_export_preset_cfg_default(out);
-        return false;
-    }
-    return true;
+    bool empty = false;
+    bool ok = config_load_mem(name, src, io_export_cfg_load_reader, out, &empty);
+    if (!ok || empty) io_export_preset_cfg_default(out);
+    return ok;
 }
 
 bool io_export_preset_cfg_load(
         struct io_export_preset_cfg *out, struct str path)
 {
     assert(out);
-    locus_cleanup(config_close) struct config cfg = {0};
-    struct reader *in = nullptr;
     bool missing = false;
-    if (config_open_file(&cfg, path, &in, &missing)) {
-        if (missing) {
-            io_export_preset_cfg_default(out);
-            return true;
-        }
-        if (io_export_cfg_load_reader(in, out)) return true;
-    }
-    io_export_preset_cfg_default(out);
-    return false;
+    bool ok = config_load_file(path, io_export_cfg_load_reader, out, &missing);
+    if (!ok || missing) io_export_preset_cfg_default(out);
+    return ok;
 }
 
 static bool io_export_cfg_validate(const struct io_export_preset_cfg *cfg)

@@ -18,6 +18,11 @@ void curve_cubic_to(
         struct pt p0, struct pt c1, struct pt c2, struct pt p3,
         double tol);
 
+// Computes centripetal Catmull-Rom (alpha = 0.5) cubic Bézier handle at curr.
+struct pt curve_catmull_handle(
+        struct pt prev, struct pt curr, struct pt next,
+        double d_prev, double d_next);
+
 // Appends full spline sequence (deduplicating pts[0] if matching out's tail;
 // when closed == true, omits trailing duplicate of pts[0]).
 void curve_catmull_rom(

@@ -204,8 +204,9 @@ static bool map_cfg_read_layers_form(
     return true;
 }
 
-static bool map_cfg_load_reader(struct reader *in, map_layer_def_arr *out)
+static bool map_cfg_load_reader(struct reader *in, void *ctx)
 {
+    map_layer_def_arr *out = ctx;
     locus_cleanup(map_layer_def_arr_free) map_layer_def_arr parsed = {0};
     bool found = false;
     struct str form = {0};
@@ -236,40 +237,19 @@ bool map_layer_cfg_load_mem(
         map_layer_def_arr *out, struct str name, struct str src)
 {
     assert(out);
-    if (!src.len) {
-        map_layer_cfg_default(out);
-        return true;
-    }
-    assert(src.str);
-
-    locus_cleanup(strbuf_free) struct strbuf name_buf = {0};
-    if (name.len) strbuf_set(&name_buf, name);
-
-    locus_cleanup(config_close) struct config cfg = {0};
-    struct reader *in = config_read_mem(
-            &cfg, name_buf.len ? strbuf_cstr(&name_buf) : "<mem>", src.str, src.len);
-    if (!in || !map_cfg_load_reader(in, out)) {
-        map_layer_cfg_default(out);
-        return false;
-    }
-    return true;
+    bool empty = false;
+    bool ok = config_load_mem(name, src, map_cfg_load_reader, out, &empty);
+    if (!ok || empty) map_layer_cfg_default(out);
+    return ok;
 }
 
 bool map_layer_cfg_load(map_layer_def_arr *out, struct str path)
 {
     assert(out);
-    locus_cleanup(config_close) struct config cfg = {0};
-    struct reader *in = nullptr;
     bool missing = false;
-    if (config_open_file(&cfg, path, &in, &missing)) {
-        if (missing) {
-            map_layer_cfg_default(out);
-            return true;
-        }
-        if (map_cfg_load_reader(in, out)) return true;
-    }
-    map_layer_cfg_default(out);
-    return false;
+    bool ok = config_load_file(path, map_cfg_load_reader, out, &missing);
+    if (!ok || missing) map_layer_cfg_default(out);
+    return ok;
 }
 
 static bool map_cfg_validate_defs(const map_layer_def_arr *defs)

@@ -164,13 +164,6 @@ static_assert(map_prefs_gpu_cache_min_mb == assets_gpu_canvas_min_mb);
 static_assert(map_prefs_gpu_cache_def_mb == assets_gpu_canvas_def_mb);
 static_assert(map_prefs_gpu_cache_max_mb == assets_gpu_canvas_max_mb);
 
-static uint32_t session_clamp_gpu_mb(uint64_t mb)
-{
-    return (uint32_t) locus_bound(
-            mb, (uint64_t) map_prefs_gpu_cache_min_mb,
-            (uint64_t) map_prefs_gpu_cache_max_mb);
-}
-
 static void session_sync_gpu_budget(void)
 {
     if (!sess.assets.db) return;
@@ -751,7 +744,7 @@ bool session_apply_prefs(struct session_prefs_update u)
         u.default_layers ? u.default_layers : &sess.default_layers;
 
     struct map_prefs_cfg next_prefs = u.prefs ? *u.prefs : sess.prefs;
-    next_prefs.gpu_cache_mb = session_clamp_gpu_mb(next_prefs.gpu_cache_mb);
+    next_prefs.gpu_cache_mb = map_prefs_clamp_gpu_mb(next_prefs.gpu_cache_mb);
     next_prefs.autosave_sec = map_prefs_snap_autosave_sec(next_prefs.autosave_sec);
     next_prefs.light_scale = map_prefs_snap_light_scale((double) next_prefs.light_scale);
     bool light_scale_changed = (next_prefs.light_scale != sess.prefs.light_scale);

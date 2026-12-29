@@ -849,6 +849,44 @@ bool config_open_file(
     return *out_in != nullptr;
 }
 
+bool config_load_mem(
+        struct str name, struct str src,
+        config_load_fn load, void *ctx, bool *out_empty)
+{
+    assert(load);
+    if (out_empty) *out_empty = false;
+    if (!src.len) {
+        if (out_empty) *out_empty = true;
+        return true;
+    }
+    assert(src.str);
+
+    locus_cleanup(strbuf_free) struct strbuf name_buf = {0};
+    if (name.len) strbuf_set(&name_buf, name);
+
+    locus_cleanup(config_close) struct config cfg = {0};
+    struct reader *in = config_read_mem(
+            &cfg, name_buf.len ? strbuf_cstr(&name_buf) : "<mem>", src.str, src.len);
+    return in && load(in, ctx);
+}
+
+bool config_load_file(
+        struct str path, config_load_fn load, void *ctx, bool *out_missing)
+{
+    assert(load);
+    if (out_missing) *out_missing = false;
+
+    locus_cleanup(config_close) struct config cfg = {0};
+    struct reader *in = nullptr;
+    bool missing = false;
+    if (!config_open_file(&cfg, path, &in, &missing)) return false;
+    if (missing) {
+        if (out_missing) *out_missing = true;
+        return true;
+    }
+    return load(in, ctx);
+}
+
 static struct writer *writer_init_mem(
         struct config *cfg, enum config_mode mode, struct strbuf *out)
 {

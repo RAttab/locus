@@ -628,7 +628,7 @@ static bool map_light_preset_read_item(
 
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("name"))) {
-            if (!map_preset_read_name(in, "invalid lighting preset name", &out->name))
+            if (!map_cfg_read_name(in, "invalid lighting preset name", &out->name))
                 return false;
             continue;
         }
@@ -659,7 +659,7 @@ static bool map_light_preset_read_form(
 
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("default"))) {
-            if (!map_preset_read_name(
+            if (!map_cfg_read_name(
                     in, "invalid default lighting preset name", &out->default_name))
                 return false;
         }
@@ -686,9 +686,9 @@ static bool map_light_preset_read_form(
     return reader_ok(in) && reader_close(in);
 }
 
-static bool map_light_preset_cfg_load_reader(
-        struct reader *in, struct map_light_preset_cfg *out)
+static bool map_light_preset_cfg_load_reader(struct reader *in, void *ctx)
 {
+    struct map_light_preset_cfg *out = ctx;
     locus_cleanup(map_light_preset_cfg_free) struct map_light_preset_cfg parsed = {0};
     bool found = false;
     struct str form = {0};
@@ -719,41 +719,20 @@ bool map_light_preset_cfg_load_mem(
         struct map_light_preset_cfg *out, struct str name, struct str src)
 {
     assert(out);
-    if (!src.len) {
-        map_light_preset_cfg_default(out);
-        return true;
-    }
-    assert(src.str);
-
-    locus_cleanup(strbuf_free) struct strbuf name_buf = {0};
-    if (name.len) strbuf_set(&name_buf, name);
-
-    locus_cleanup(config_close) struct config cfg = {0};
-    struct reader *in = config_read_mem(
-            &cfg, name_buf.len ? strbuf_cstr(&name_buf) : "<mem>", src.str, src.len);
-    if (!in || !map_light_preset_cfg_load_reader(in, out)) {
-        map_light_preset_cfg_default(out);
-        return false;
-    }
-    return true;
+    bool empty = false;
+    bool ok = config_load_mem(name, src, map_light_preset_cfg_load_reader, out, &empty);
+    if (!ok || empty) map_light_preset_cfg_default(out);
+    return ok;
 }
 
 bool map_light_preset_cfg_load(
         struct map_light_preset_cfg *out, struct str path)
 {
     assert(out);
-    locus_cleanup(config_close) struct config cfg = {0};
-    struct reader *in = nullptr;
     bool missing = false;
-    if (config_open_file(&cfg, path, &in, &missing)) {
-        if (missing) {
-            map_light_preset_cfg_default(out);
-            return true;
-        }
-        if (map_light_preset_cfg_load_reader(in, out)) return true;
-    }
-    map_light_preset_cfg_default(out);
-    return false;
+    bool ok = config_load_file(path, map_light_preset_cfg_load_reader, out, &missing);
+    if (!ok || missing) map_light_preset_cfg_default(out);
+    return ok;
 }
 
 static bool map_light_preset_cfg_validate(const struct map_light_preset_cfg *cfg)

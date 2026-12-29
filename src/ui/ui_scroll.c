@@ -154,6 +154,36 @@ void ui_scroll_page_down(struct ui_scroll *scroll)
     ui_scroll_by(scroll, 0, locus_max(scroll->y.view, scroll->step));
 }
 
+struct ui_scroll_drag_hit ui_scroll_drag_row(
+        struct ui_scroll *scroll, struct rect vp, struct pos mp,
+        unit row_h, size_t count)
+{
+    if (scroll->y.content > vp.h && row_h > 0) {
+        unit edge = locus_max((unit) 1, row_h / 2);
+        unit step = locus_max((unit) 1, row_h / 4);
+        unit prev = scroll->y.off;
+        if (mp.y < vp.y + edge)
+            ui_scroll_to(scroll, scroll->x.off, prev - step);
+        else if (mp.y > vp.y + vp.h - edge)
+            ui_scroll_to(scroll, scroll->x.off, prev + step);
+        if (scroll->y.off != prev) engine_redraw();
+    }
+
+    unit content_bot = vp.y + (unit) count * row_h - scroll->y.off - 1;
+    unit max_y = locus_min(vp.y + vp.h - 1, content_bot);
+    if (!count || row_h <= 0 || vp.h <= 0 || max_y < vp.y)
+        return (struct ui_scroll_drag_hit) {0};
+
+    unit cy = locus_bound(mp.y, vp.y, max_y);
+    unit rel_y = (cy - vp.y) + scroll->y.off;
+    size_t row = locus_min((size_t) (rel_y / row_h), count - 1U);
+    return (struct ui_scroll_drag_hit) {
+        .ok = true,
+        .row = row,
+        .in_row = rel_y - (unit) row * row_h,
+    };
+}
+
 
 // -----------------------------------------------------------------------------
 // event / render

@@ -462,7 +462,7 @@ static bool map_palette_read_form(struct reader *in, struct map_palette_cfg *out
     struct str key = {0};
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("default"))) {
-            if (!map_preset_read_name(
+            if (!map_cfg_read_name(
                     in, "invalid default color palette name", &out->default_name))
                 return false;
         }
@@ -491,9 +491,9 @@ static bool map_palette_read_form(struct reader *in, struct map_palette_cfg *out
     return reader_ok(in) && reader_close(in);
 }
 
-static bool map_palette_cfg_load_reader(
-        struct reader *in, struct map_palette_cfg *out)
+static bool map_palette_cfg_load_reader(struct reader *in, void *ctx)
 {
+    struct map_palette_cfg *out = ctx;
     locus_cleanup(map_palette_cfg_free) struct map_palette_cfg parsed = {0};
     bool found = false;
     struct str form = {0};
@@ -524,40 +524,19 @@ bool map_palette_cfg_load_mem(
         struct map_palette_cfg *out, struct str name, struct str src)
 {
     assert(out);
-    if (!src.len) {
-        map_palette_cfg_default(out);
-        return true;
-    }
-    assert(src.str);
-
-    locus_cleanup(strbuf_free) struct strbuf name_buf = {0};
-    if (name.len) strbuf_set(&name_buf, name);
-
-    locus_cleanup(config_close) struct config cfg = {0};
-    struct reader *in = config_read_mem(
-            &cfg, name_buf.len ? strbuf_cstr(&name_buf) : "<mem>", src.str, src.len);
-    if (!in || !map_palette_cfg_load_reader(in, out)) {
-        map_palette_cfg_default(out);
-        return false;
-    }
-    return true;
+    bool empty = false;
+    bool ok = config_load_mem(name, src, map_palette_cfg_load_reader, out, &empty);
+    if (!ok || empty) map_palette_cfg_default(out);
+    return ok;
 }
 
 bool map_palette_cfg_load(struct map_palette_cfg *out, struct str path)
 {
     assert(out);
-    locus_cleanup(config_close) struct config cfg = {0};
-    struct reader *in = nullptr;
     bool missing = false;
-    if (config_open_file(&cfg, path, &in, &missing)) {
-        if (missing) {
-            map_palette_cfg_default(out);
-            return true;
-        }
-        if (map_palette_cfg_load_reader(in, out)) return true;
-    }
-    map_palette_cfg_default(out);
-    return false;
+    bool ok = config_load_file(path, map_palette_cfg_load_reader, out, &missing);
+    if (!ok || missing) map_palette_cfg_default(out);
+    return ok;
 }
 
 static bool map_palette_cfg_validate(const struct map_palette_cfg *cfg)
