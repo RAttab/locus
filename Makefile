@@ -442,7 +442,7 @@ check: cmds-check style-check all san valgrind analyze
 
 VISUAL_BASE    ?= master
 VISUAL_SCRIPTS ?=
-VISUAL_HIDPI   ?= workspace curves objects_stress lighting_stress
+VISUAL_HIDPI   ?= workspace curves objects_stress lighting_stress brush_stress
 VISUAL_SIZE    ?= 1280x800
 
 .PHONY: visual-assets

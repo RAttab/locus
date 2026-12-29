@@ -449,3 +449,199 @@ void curve_cubic_split(
 
     *out = res;
 }
+
+
+// -----------------------------------------------------------------------------
+// Ramer-Douglas-Peucker simplification
+// -----------------------------------------------------------------------------
+//
+// References:
+//   - Urs Ramer, "An iterative procedure for the polygonal approximation of
+//     plane curves", Computer Graphics and Image Processing 1(3), 1972.
+//   - David H. Douglas & Thomas K. Peucker, "Algorithms for the reduction of
+//     the number of points required to represent a digitized line or its
+//     caricature", The Canadian Cartographer 10(2), 1973.
+//   - See algos/curves.html#rdp for derivations, diagrams, and edge cases.
+//
+// Complexity & invariants:
+//   - Expected O(n log n), worst-case O(n^2) time; O(n) heap stack & bitset
+//     (iterative explicit stack prevents recursion overflow on long strokes).
+//   - Every kept vertex is an original input point (no vertices synthesized)
+//     emitted in strict original index order via the `keep` bitset.
+//   - Every dropped vertex lies within <= tol of its covering chord under
+//     clamped segment distance (geom_pt_seg_dist2). Using clamped segment
+//     distance rather than infinite-line distance preserves U-turns/hairpins.
+//   - Passing tol == 0.0 strips strictly collinear interior points (d2 == 0)
+//     while keeping every vertex with non-zero deviation.
+//   - RDP bounds vertex-to-chord deviation (<= tol) but does NOT guarantee
+//     topological simplicity on tight concavities; callers requiring simple
+//     polygons must follow up with poly_clean() / self-hit checks.
+
+struct curve_rdp_span
+{
+    size_t a, b;
+};
+typedef arr(struct curve_rdp_span) curve_rdp_span_arr;
+
+// Rejects non-finite points and collapses consecutive duplicates within 1e-9
+// world units (plus wrap-around duplicates matching pts[0] when closed).
+static bool curve_dedup_pts(
+        const struct pt *pts, size_t len, bool closed, pt_arr *out)
+{
+    arr_clear(out);
+    arr_reserve(out, len);
+    for (size_t i = 0; i < len; ++i) {
+        if (!pt_finite(pts[i])) return false;
+        if (out->len > 0 && pt_dist2(*arr_last(out), pts[i]) <= 1e-18)
+            continue;
+        arr_push(out, pts[i]);
+    }
+    if (closed) {
+        while (out->len > 1 && pt_dist2(*arr_last(out), out->v[0]) <= 1e-18)
+            out->len--;
+    }
+    return out->len > 0;
+}
+
+// Explicit-stack iterative Ramer-Douglas-Peucker pass over half-open interior
+// indices (a, b) with endpoints pa = pts[a] and pb = pts[b % len].
+// Indexing b modulo pts->len lets closed-loop callers pass [i1, len] directly
+// to wrap back to pts[0] without copying or rotating the vertex array.
+static void curve_rdp_arc(
+        const pt_arr *pts, size_t a, size_t b, double tol,
+        struct bits *keep, curve_rdp_span_arr *stack)
+{
+    arr_clear(stack);
+    arr_push(stack, ((struct curve_rdp_span) { .a = a, .b = b }));
+
+    while (stack->len > 0) {
+        struct curve_rdp_span span = arr_pop(stack);
+        if (span.b <= span.a + 1) continue;
+
+        struct pt pa = pts->v[span.a];
+        struct pt pb = pts->v[span.b % pts->len];
+        size_t best_ix = span.a;
+        double best_d = -1.0;
+
+        for (size_t k = span.a + 1; k < span.b; ++k) {
+            // Scale-safe clamped segment distance (frexp/ldexp + hypot in geom_pt_seg_dist)
+            // avoids tol*tol overflow (> 1e154) and subnormal underflow (< 1e-154).
+            double d = geom_pt_seg_dist(pts->v[k], pa, pb);
+            if (d > best_d) {
+                best_d = d;
+                best_ix = k;
+            }
+        }
+        if (best_d > tol) {
+            bits_set(keep, best_ix);
+            arr_push(stack, ((struct curve_rdp_span) { .a = span.a, .b = best_ix }));
+            arr_push(stack, ((struct curve_rdp_span) { .a = best_ix, .b = span.b }));
+        }
+    }
+}
+
+static size_t curve_farthest_pt(const pt_arr *pts, struct pt origin)
+{
+    size_t best = 1;
+    double max_d = -1.0;
+    for (size_t i = 1; i < pts->len; ++i) {
+        // pt_dist uses hypot() so extreme coordinates (~1e155) do not tie at +Inf.
+        double d = pt_dist(origin, pts->v[i]);
+        if (d > max_d) {
+            max_d = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
+static bool curve_collect_kept(
+        const pt_arr *pts, const struct bits *keep, pt_arr *out)
+{
+    arr_clear(out);
+    arr_reserve(out, pts->len);
+    for (size_t i = 0; i < pts->len; ++i) {
+        if (bits_has(keep, i)) arr_push(out, pts->v[i]);
+    }
+    return out->len > 0;
+}
+
+bool curve_simplify_open(
+        const struct pt *pts, size_t len, double tol, pt_arr *out)
+{
+    if (!out) return false;
+    arr_clear(out);
+    if (!pts || !len || !isfinite(tol) || tol < 0.0) return false;
+
+    locus_cleanup(arr_cleanup) pt_arr dedup = {0};
+    if (!curve_dedup_pts(pts, len, false, &dedup)) return false;
+
+    // 1-point and 2-point polylines have no interior vertices to simplify;
+    // returning len == 1 lets single-click disk sweeps pass through cleanly.
+    if (dedup.len < 3) {
+        arr_copy(out, &dedup);
+        return true;
+    }
+
+    locus_cleanup(bits_free) struct bits keep = {0};
+    bits_grow(&keep, dedup.len);
+    bits_set(&keep, 0);
+    bits_set(&keep, dedup.len - 1);
+
+    locus_cleanup(arr_cleanup) curve_rdp_span_arr stack = {0};
+    curve_rdp_arc(&dedup, 0, dedup.len - 1, tol, &keep, &stack);
+    return curve_collect_kept(&dedup, &keep, out);
+}
+
+bool curve_simplify_closed(
+        const struct pt *pts, size_t len, double tol, bool want_cw, pt_arr *out)
+{
+    if (!out) return false;
+    arr_clear(out);
+    if (!pts || len < 3 || !isfinite(tol) || tol < 0.0) return false;
+
+    locus_cleanup(arr_cleanup) pt_arr dedup = {0};
+    if (!curve_dedup_pts(pts, len, true, &dedup) || dedup.len < 3)
+        return false;
+
+    // Split the closed loop at antipodal anchors (0, i1) so neither half-arc
+    // has a degenerate zero-length chord (0 -> 0).
+    size_t i1 = curve_farthest_pt(&dedup, dedup.v[0]);
+    locus_cleanup(bits_free) struct bits keep = {0};
+    bits_grow(&keep, dedup.len);
+    bits_set(&keep, 0);
+    bits_set(&keep, i1);
+
+    locus_cleanup(arr_cleanup) curve_rdp_span_arr stack = {0};
+    curve_rdp_arc(&dedup, 0, i1, tol, &keep, &stack);
+    curve_rdp_arc(&dedup, i1, dedup.len, tol, &keep, &stack);
+    (void) curve_collect_kept(&dedup, &keep, out);
+
+    // If a large tolerance drops every interior vertex on both half-arcs, lock
+    // the single vertex farthest from chord (P0, Pi1) to keep the widest
+    // non-degenerate triangle instead of collapsing a valid ring.
+    if (out->len < 3) {
+        size_t best_k = SIZE_MAX;
+        double best_d = 0.0;
+        for (size_t i = 1; i < dedup.len; ++i) {
+            if (i == i1) continue;
+            double d = geom_pt_seg_dist(dedup.v[i], dedup.v[0], dedup.v[i1]);
+            if (d > best_d) { best_d = d; best_k = i; }
+        }
+        if (best_k == SIZE_MAX) { arr_clear(out); return false; }
+        bits_set(&keep, best_k);
+        (void) curve_collect_kept(&dedup, &keep, out);
+    }
+
+    double mag = 0.0;
+    double area = geom_ring_area_mag_stride(
+            out->v, sizeof(out->v[0]), out->len, &mag);
+    double eps = 1e-12 + 16.0 * (double) out->len * DBL_EPSILON * mag;
+    if (!isfinite(area) || !isfinite(mag) || !isfinite(eps) || fabs(area) <= eps) {
+        arr_clear(out);
+        return false;
+    }
+    if ((want_cw && area < 0.0) || (!want_cw && area > 0.0))
+        arr_reverse(out);
+    return true;
+}

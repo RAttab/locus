@@ -33,8 +33,9 @@ scene    = { label = "Scene",    kind = "panel",  view = "scene" }
 history  = { label = "History",  kind = "panel",  view = "history" }
 
 "editor.select"    = { label = "Select",          kind = "mode", parent = "editor" }
-"editor.area"      = { label = "Area",            kind = "mode", parent = "editor" }
-"editor.area_pick" = { label = "Pick Area Rings", kind = "mode", parent = "editor" }
+"editor.area"       = { label = "Area",              kind = "mode", parent = "editor" }
+"editor.area_brush" = { label = "Area Circle Brush", kind = "mode", parent = "editor.area" }
+"editor.area_pick"  = { label = "Pick Area Rings",   kind = "mode", parent = "editor" }
 "editor.brush"  = { label = "Brush",  kind = "mode", parent = "editor" }
 "editor.path"   = { label = "Path",   kind = "mode", parent = "editor" }
 "editor.wall"   = { label = "Wall",   kind = "mode", parent = "editor" }
@@ -78,7 +79,7 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 
 "tool.select"       = { label = "Select Tool",           category = "Tools",    icon = "select",    kind = "toggle", shortcut = "V" }
 "tool.area"         = { label = "Area Tool",             category = "Tools",    icon = "polygon",   kind = "toggle", shortcut = "A" }
-"tool.brush"        = { label = "Brush Tool",            category = "Tools",    icon = "brush",     kind = "toggle", shortcut = "B" }
+"tool.brush"        = { label = "Brush Tool",            category = "Tools",    icon = "paint",     kind = "toggle", shortcut = "B" }
 "tool.path"         = { label = "Path Tool",             category = "Tools",    icon = "curve",     kind = "toggle", shortcut = "P" }
 "tool.wall"         = { label = "Wall Tool",             category = "Tools",    icon = "wall",      kind = "toggle", shortcut = "W" }
 "tool.portal"       = { label = "Portal Tool",           category = "Tools",    icon = "door",      kind = "toggle", shortcut = "D" }
@@ -135,6 +136,7 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "area.shape_ellipse"  = { label = "Ellipse",            kind = "toggle", icon = "circle",         shortcut = "E" }
 "area.shape_curve"    = { label = "Curve / Polygon",    kind = "toggle", icon = "curve",          shortcut = "C" }
 "area.shape_freehand" = { label = "Freehand",           kind = "toggle", icon = "brush",          shortcut = "F" }
+"area.shape_brush"    = { label = "Circle Brush",       kind = "toggle", icon = "paint",          shortcut = "Shift+B" }
 "area.bool_new"       = { label = "New Area",           kind = "toggle", icon = "polygon",        shortcut = "1" }
 "area.bool_union"     = { label = "Union",              kind = "toggle", icon = "bool_union",     shortcut = "2" }
 "area.bool_subtract"  = { label = "Subtract",           kind = "toggle", icon = "bool_subtract",  shortcut = "3" }
@@ -142,15 +144,23 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "area.auto_smooth"    = { label = "Toggle Auto-Smooth", kind = "toggle", icon = "curve",          shortcut = "S" }
 "area.cancel"         = { label = "Cancel / Deselect",  icon = "close",  shortcut = "Escape" }
 "area.hint_draw"      = { label = "Draw Area",          kind = "hint",   icon = "polygon",        hint = "{mouse_left} / {mouse_left:Drag}: Draw · {key_shift}: Snap" }
-"area.hint_bool"      = { label = "Boolean Ops",        kind = "hint",   icon = "bool_union",     hint = "Alt+{mouse_left:Drag}: Subtract · Esc: Deselect · {mouse_wheel}: Zoom" }
+"area.hint_bool"      = { label = "Boolean Ops",        kind = "hint",   icon = "bool_union",     hint = "Alt+{mouse_left:Drag}: Subtract · Esc: Deselect" }
+
+[cmds."editor.area_brush"]
+"area_brush.hint_draw" = { label = "Paint Area",     kind = "hint", icon = "paint", hint = "{mouse_left} / {mouse_left:Drag}: Paint · Alt+{mouse_left:Drag}: Subtract · Esc: Deselect" }
+"area_brush.hint_size" = { label = "Brush Settings", kind = "hint", icon = "paint", hint = "{mouse_wheel}: Radius · {key_shift}+{mouse_wheel}: Roughness" }
 
 [cmds."editor.area_pick"]
 "area_pick.done" = { label = "Done Picking",       icon = "check",  shortcut = "Escape" }
 "area_pick.hint" = { label = "Pick Area Targets",  kind = "hint", icon = "select", hint = "{mouse_left}: Toggle Island/Ring · Esc / {key_enter}: Done" }
 
 [cmds."editor.brush"]
-"brush.hint_paint" = { label = "Paint Terrain",  kind = "hint", icon = "brush", hint = "{mouse_left:Drag}: Paint · Alt+{mouse_left:Drag}: Erase" }
-"brush.hint_size"  = { label = "Brush Settings", kind = "hint", icon = "brush", hint = "{mouse_wheel}: Size · {key_shift}: Soft · Alt: Strength" }
+"brush.mode_paint"  = { label = "Paint Mode",           kind = "toggle", icon = "paint",  shortcut = "1" }
+"brush.mode_erase"  = { label = "Erase Mode",           kind = "toggle", icon = "eraser", shortcut = "2" }
+"brush.mode_smooth" = { label = "Smooth Mode",          kind = "toggle", icon = "blur",   shortcut = "3" }
+"brush.cancel"      = { label = "Cancel Stroke / Exit",                  icon = "close",  shortcut = "Escape" }
+"brush.hint_paint"  = { label = "Paint Terrain",        kind = "hint",   icon = "paint",  hint = "{mouse_left:Drag}: Paint · Alt+{mouse_left:Drag}: Erase" }
+"brush.hint_size"   = { label = "Brush Settings",       kind = "hint",   icon = "paint",  hint = "{mouse_wheel}: Size · {key_shift}+{mouse_wheel}: Soft · Alt+{mouse_wheel}: Strength" }
 
 [cmds."editor.path"]
 "path.flip"        = { label = "Toggle Flip",        kind = "toggle", icon = "flip_h",  shortcut = "F" }

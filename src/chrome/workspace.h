@@ -123,6 +123,8 @@ bool chrome_workspace_area_bool(void);
 void chrome_workspace_set_area_bool(bool active);
 bool chrome_workspace_area_inspect(void);
 void chrome_workspace_set_area_inspect(bool active);
+bool chrome_workspace_area_brush(void);
+void chrome_workspace_set_area_brush(bool active);
 void chrome_workspace_clear_area_modes(void);
 void chrome_workspace_toggle_left(enum chrome_view drawer_view);
 void chrome_workspace_toggle_assets(void);

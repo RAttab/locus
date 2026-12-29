@@ -22,6 +22,7 @@ enum render_quad_kind : uint32_t
     render_quad_ellipse = 4,
     render_quad_checker = 5,
     render_quad_grid = 6,
+    render_quad_masked = 7,
 };
 
 static inline float render_stroke_px(struct rgba stroke, float width, double scale)
@@ -433,6 +434,65 @@ void render_tex(render_layer layer, uint32_t tex, struct rect dst, struct render
         },
     };
     render_push_quad(layer, render_cmd_quad_tex, opts.blend, (GLuint) tex, &q);
+}
+
+// Emits an unpadded masked quad compositing an optional floor texture (with
+// affine UV basis) and tint through a GL_R8 mask atlas sub-rectangle.
+void render_masked(
+        render_layer layer, uint32_t tex, struct rect dst, struct render_masked_opts opts)
+{
+    if (!opts.mask_tex || dst.w <= 0 || dst.h <= 0 ||
+        opts.mask_rect.w <= 0 || opts.mask_rect.h <= 0 ||
+        opts.mask_rect.x < 0 || opts.mask_rect.y < 0)
+    {
+        return;
+    }
+    if (opts.mask_rect.x > UINT16_MAX || opts.mask_rect.y > UINT16_MAX) return;
+    if (!pt_finite(opts.uv_center) || !pt_finite(opts.uv_half_dx) || !pt_finite(opts.uv_half_dy))
+        return;
+
+    // Guard worst-case corner UV sums and dFdx/dFdy finite differences in float32.
+    double max_u = fabs(opts.uv_center.x) + fabs(opts.uv_half_dx.x) + fabs(opts.uv_half_dy.x);
+    double max_v = fabs(opts.uv_center.y) + fabs(opts.uv_half_dx.y) + fabs(opts.uv_half_dy.y);
+    if (!isfinite((float) (2.0 * max_u)) || !isfinite((float) (2.0 * max_v))) return;
+
+    struct render_xform xf = {0};
+    if (!render_xform_init(opts.area, &xf)) return;
+
+    struct bbox box = render_xform_rect(&xf, dst);
+    struct pt center = bbox_center(box);
+    struct pt half = bbox_half(box);
+    float cx = (float) center.x, cy = (float) center.y;
+    float hw = (float) half.x, hh = (float) half.y;
+    if (!f64_all_finite(cx, cy) || !f32_is_pos(hw) || !f32_is_pos(hh)) return;
+    if (!isfinite((float) (fabs(center.x) + half.x)) ||
+        !isfinite((float) (fabs(center.y) + half.y)))
+        return;
+
+    struct rgba tint = rgba_is_nil(opts.tint) ? rgba_white() : opts.tint;
+    uint32_t mask_org = ((uint32_t) opts.mask_rect.x & 0xFFFFu)
+        | (((uint32_t) opts.mask_rect.y & 0xFFFFu) << 16u);
+    uint32_t flags = (tex ? 1u : 0u) | (opts.alpha_mask ? 2u : 0u);
+
+    // Packing for brush_mask.vert / brush_mask.frag (render_quad_masked):
+    //   rect = (cx, cy, half_w, half_h)
+    //   aux0 = (uv_center.x, uv_center.y, uv_half_dx.x, uv_half_dx.y)
+    //   aux1 = (uv_half_dy.x, uv_half_dy.y, mask_w_px, mask_h_px)
+    //   meta = (tint_rgba, mask_x | (mask_y << 16), render_quad_masked, flags)
+    struct gpu_quad q = {
+        .rect = { cx, cy, hw, hh },
+        .aux0 = {
+            (float) opts.uv_center.x, (float) opts.uv_center.y,
+            (float) opts.uv_half_dx.x, (float) opts.uv_half_dx.y,
+        },
+        .aux1 = {
+            (float) opts.uv_half_dy.x, (float) opts.uv_half_dy.y,
+            (float) opts.mask_rect.w, (float) opts.mask_rect.h,
+        },
+        .meta = { rgba_pack(tint), mask_org, render_quad_masked, flags },
+    };
+    render_push_quad_ex(
+            layer, render_cmd_quad_masked, opts.blend, (GLuint) tex, (GLuint) opts.mask_tex, &q);
 }
 
 // Emits a DPI-scaled UI icon centered with preserved square aspect ratio inside

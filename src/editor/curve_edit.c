@@ -17,8 +17,8 @@ static uint64_t editor_curve_next_coalesce_key(void)
 
 static void editor_curve_reflatten(struct editor_curve_edit *ce)
 {
-    double tol = editor_curve_tol(editor_px_per_cell());
-    if (ce->draft.pts.len < 2 || !map_curve_flatten(&ce->draft, tol, &ce->flat))
+    if (ce->draft.pts.len < 2 ||
+        !map_curve_flatten(&ce->draft, editor_curve_canvas_tol, &ce->flat))
         map_curve_flat_free(&ce->flat);
 }
 

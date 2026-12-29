@@ -84,6 +84,46 @@ double poly_area(const struct poly *);
 struct bbox poly_bounds(const struct poly *);
 bool poly_contains(const struct poly *, struct pt);
 
+// Non-owning closed-ring view (edge i connects pts[i] -> pts[(i + 1) % len]).
+// Set bounds to bbox_nil() to compute bounds on demand.
+struct poly_ring_view
+{
+    const struct pt *pts;
+    size_t len;
+    struct bbox bounds;
+};
+
+static inline struct poly_ring_view make_poly_ring_view(
+        const struct pt *pts, size_t len, struct bbox bounds)
+{
+    return (struct poly_ring_view) { .pts = pts, .len = len, .bounds = bounds };
+}
+
+// Minimum Euclidean distance from p to the closed boundary of pts[0..len-1],
+// or INFINITY on empty/non-finite inputs.
+double poly_ring_dist(const struct pt *pts, size_t len, struct pt p);
+
+// Returns true iff closed ring A intersects closed ring B. When opt_cb is
+// non-null, invokes it for every intersecting edge pair (ea, eb) instead of
+// stopping on the first hit.
+typedef void (*poly_ring_hit_fn)(size_t ea, size_t eb, void *ctx);
+bool poly_rings_intersect(
+        struct poly_ring_view a, struct poly_ring_view b,
+        poly_ring_hit_fn opt_cb, void *opt_ctx);
+bool poly_ring_intersects_poly(
+        struct poly_ring_view ring,
+        const struct poly *, const poly_ring_meta_arr *opt_meta);
+
+// Returns true iff two closed rings share at least one overlapping boundary
+// edge segment within tol (tested at edge trisection points).
+bool poly_rings_share_edge(
+        struct poly_ring_view a, struct poly_ring_view b, double tol);
+
+// Symmetric geometric equivalence within tol: matching bboxes, areas (within
+// relative 1e-3 tolerance), and bidirectional vertex/midpoint distances <= tol.
+bool poly_rings_match(
+        struct poly_ring_view a, struct poly_ring_view b, double tol);
+
 // Strokes all resolved outer (CW) & hole (CCW) rings as closed loops into out.
 void poly_extrude_rings(
         const struct poly *, struct path_extrude_opts, struct mesh *out);
@@ -91,3 +131,27 @@ void poly_extrude_rings(
 // Clears out and triangulates all outer/island components with holes.
 // Returns true iff at least one valid triangle was produced.
 [[nodiscard]] bool poly_triangulate(const struct poly *, struct mesh *out);
+
+
+// -----------------------------------------------------------------------------
+// sweep & boundary roughening
+// -----------------------------------------------------------------------------
+
+// Minkowski sum of a polyline spine with a disk of radius r via spine RDP,
+// rounded capsule tessellation, and balanced binary-tree poly_bool_union
+// reduction (preserving interior holes; see algos/polygons.html#sweep-roughen).
+[[nodiscard]] bool poly_sweep_disk(
+        const struct pt *pts, size_t len, double radius, struct poly *out);
+
+struct poly_roughen_opts
+{
+    double step; // Max subdivided edge length [world] (> 0)
+    double freq; // Spatial frequency of 2-octave fBm noise (> 0)
+    double amp;  // Max outward normal displacement [world] (>= 0)
+};
+
+// Subdivides valid rings to <= step, perturbs vertices along outward normals
+// using geom_noise_fbm2(), drops inverted rings, and resolves self-crossings
+// via poly_clean() (supports out == src; see algos/polygons.html#sweep-roughen).
+[[nodiscard]] bool poly_roughen(
+        const struct poly *src, struct poly_roughen_opts opts, struct poly *out);

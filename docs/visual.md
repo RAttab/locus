@@ -294,7 +294,11 @@ and rendering artifacts:
 ### Pre-Ship Visual Checklist
 
 - [ ] Zero widgets, chips, popups, or text overflowing or clipping past panel/viewport bounds.
-- [ ] Canvas geometry (paths, tapers, walls, end-caps, portals, Bezier handles, highlight wash) renders cleanly without kinks, spikes, seams, or contrast loss.
-- [ ] All text, icons, and thumbnails stay crisp, optically centered, and legible over their wells/scrims at both `1x` and `2x` HiDPI.
-- [ ] Focus rings, hover states, active toggles, live-audition amber (`pick.*`), and disabled states are immediately distinguishable without glow or gradients.
-- [ ] Zero forbidden LLM UI smells (eyebrows, pulsing static badges, cardception, emojis, marketing copy, or ad-hoc per-view RGB literals).
+- [ ] Canvas geometry (paths, tapers, walls, end-caps, portals, Bezier handles,
+  highlight wash) renders cleanly without kinks, spikes, seams, or contrast loss.
+- [ ] All text, icons, and thumbnails stay crisp, optically centered, and legible
+  over their wells/scrims at both `1x` and `2x` HiDPI.
+- [ ] Focus rings, hover states, active toggles, live-audition amber (`pick.*`), and
+  disabled states are immediately distinguishable without glow or gradients.
+- [ ] Zero forbidden LLM UI smells (eyebrows, pulsing static badges, cardception,
+  emojis, marketing copy, or ad-hoc per-view RGB literals).

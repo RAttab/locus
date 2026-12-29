@@ -97,6 +97,7 @@ static void engine_check_tex_params(
 // suites
 // -----------------------------------------------------------------------------
 
+#include "engine/atlas_test.c"
 #include "engine/events_test.c"
 #include "engine/fonts_test.c"
 #include "engine/fonts_sys_test.c"
@@ -120,6 +121,7 @@ static void engine_check_tex_params(
 int main(int argc, char **argv)
 {
     static const struct test_suite suites[] = {
+        test_suite(atlas),
         test_suite(events),
         test_suite(fonts),
         test_suite(fonts_sys),

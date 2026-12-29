@@ -13,6 +13,7 @@ struct io_sexpr_r_ctx
     bool strict;
     bool by_seq;
     struct io_report *rep;
+    uint64_t *brush_decoded_px; // Optional map-wide brush tile pixel decode budget
 };
 
 enum io_meta_flags : uint8_t

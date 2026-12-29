@@ -554,6 +554,238 @@ static void t_poly_pt_seg_dist(void)
     expect(isnan(geom_pt_seg_dist(make_pt(0.0, 0.0), make_pt(INFINITY, 0.0), make_pt(1.0, 0.0))));
 }
 
+static void t_poly_sweep_and_roughen(void)
+{
+    // 1. geom_noise_fbm2: deterministic, bounded in [-1, 1], finite on extremes.
+    {
+        double a = geom_noise_fbm2(3.25, -7.5);
+        double b = geom_noise_fbm2(3.25, -7.5);
+        expect_near(a, b, 0.0);
+        expect_ge(a, -1.0);
+        expect_le(a, 1.0);
+        expect_near(geom_noise_fbm2(NAN, 1.0), 0.0, 0.0);
+        expect_near(geom_noise_fbm2(1.0, INFINITY), 0.0, 0.0);
+        double huge = geom_noise_fbm2(1e308, -1e308);
+        expect(isfinite(huge));
+        expect_ge(huge, -1.0);
+        expect_le(huge, 1.0);
+    }
+
+    // 2. Single-point disk sweep -> circle with area near pi * r^2.
+    {
+        struct pt c = make_pt(4.0, 5.0);
+        locus_cleanup(poly_free) struct poly out = {0};
+        require(poly_sweep_disk(&c, 1, 2.0, &out));
+        expect_eq(out.rings.len, 1U);
+        expect_near(poly_area(&out), M_PI * 4.0, 0.25);
+        expect(poly_contains(&out, c));
+        expect(!poly_contains(&out, make_pt(4.0, 7.2)));
+    }
+
+    // 3. Straight 2-point capsule sweep -> area near pi*r^2 + 2*r*L.
+    {
+        static const struct pt seg[] = { { 0.0, 0.0 }, { 6.0, 0.0 } };
+        locus_cleanup(poly_free) struct poly out = {0};
+        require(poly_sweep_disk(seg, 2, 1.0, &out));
+        expect_eq(out.rings.len, 1U);
+        expect_near(poly_area(&out), M_PI + 12.0, 0.25);
+        expect(poly_contains(&out, make_pt(3.0, 0.5)));
+        expect(!poly_contains(&out, make_pt(3.0, 1.2)));
+    }
+
+    // 4. Closed loop around a central pillar produces 1 outer ring + 1 hole ring.
+    {
+        static const struct pt loop[] = {
+            { 0.0, 0.0 }, { 8.0, 0.0 }, { 8.0, 8.0 }, { 0.0, 8.0 }, { 0.0, 0.0 },
+        };
+        locus_cleanup(poly_free) struct poly out = {0};
+        require(poly_sweep_disk(loop, array_len(loop), 1.0, &out));
+        locus_cleanup(arr_cleanup) poly_ring_meta_arr meta = {0};
+        poly_classify(&out, &meta);
+        size_t outers = 0, holes = 0;
+        for (size_t i = 0; i < meta.len; ++i) {
+            if (!meta.v[i].valid) continue;
+            if (meta.v[i].is_hole) holes++;
+            else outers++;
+        }
+        expect_eq(outers, 1U);
+        expect_eq(holes, 1U);
+        expect(poly_contains(&out, make_pt(0.0, 4.0)));
+        expect(!poly_contains(&out, make_pt(4.0, 4.0))); // Pillar hole
+    }
+
+    // 5. poly_roughen preserves holes, perturbs vertices, and supports in-place out == src.
+    {
+        locus_cleanup(poly_free) struct poly p = {0};
+        poly_add_rect(&p, 0.0, 0.0, 20.0, 20.0, poly_ring_outer);
+        poly_add_rect(&p, 7.0, 7.0, 6.0, 6.0, poly_ring_hole);
+        double base_area = poly_area(&p);
+
+        locus_cleanup(poly_free) struct poly clean = {0};
+        require(poly_roughen(&p, (struct poly_roughen_opts) {
+            .step = 1.0, .freq = 0.5, .amp = 0.0,
+        }, &clean));
+        expect_near(poly_area(&clean), base_area, 1e-6);
+
+        require(poly_roughen(&p, (struct poly_roughen_opts) {
+            .step = 0.5, .freq = 0.5, .amp = 0.4,
+        }, &p));
+        expect_gt(p.verts.len, 24U);
+        expect(poly_contains(&p, make_pt(2.0, 2.0)));
+        expect(!poly_contains(&p, make_pt(10.0, 10.0)));
+        expect_gt(poly_area(&p), base_area * 0.8);
+        expect_lt(poly_area(&p), base_area * 1.2);
+    }
+
+    // 6. Invalid, sub-ULP, and empty inputs behave consistently.
+    {
+        struct pt bad = make_pt(NAN, 0.0);
+        locus_cleanup(poly_free) struct poly out = {0};
+        expect(!poly_sweep_disk(nullptr, 1, 1.0, &out));
+        expect(!poly_sweep_disk(&bad, 1, 1.0, &out));
+        expect(!poly_sweep_disk(&bad, 1, 0.0, &out));
+
+        // Sub-ULP radius at (1e6, 1e6) collapses all cap vertices onto endpoints -> reject zero-area ring.
+        static const struct pt far_pt[] = { { 1e6, 1e6 }, { 1e6 + 10.0, 1e6 } };
+        expect(!poly_sweep_disk(far_pt, 1, 1e-12, &out));
+        expect_eq(out.rings.len, 0U);
+        expect(!poly_sweep_disk(far_pt, 2, 1e-12, &out));
+        expect_eq(out.rings.len, 0U);
+
+        // Empty polygon returns true for both amp == 0 and amp > 0; NaN ring returns false for both.
+        locus_cleanup(poly_free) struct poly empty = {0};
+        expect(poly_roughen(&empty, (struct poly_roughen_opts) { 1.0, 1.0, 0.0 }, &out));
+        expect_eq(out.rings.len, 0U);
+        expect(poly_roughen(&empty, (struct poly_roughen_opts) { 1.0, 1.0, 0.2 }, &out));
+        expect_eq(out.rings.len, 0U);
+
+        locus_cleanup(poly_free) struct poly with_nan = {0};
+        poly_add_rect(&with_nan, 0.0, 0.0, 10.0, 10.0, poly_ring_outer);
+        poly_add_rect(&with_nan, 20.0, 0.0, 10.0, 10.0, poly_ring_outer);
+        with_nan.verts.v[5].x = NAN;
+        expect(!poly_roughen(&with_nan, (struct poly_roughen_opts) { 1.0, 1.0, 0.0 }, &out));
+        expect(!poly_roughen(&with_nan, (struct poly_roughen_opts) { 1.0, 1.0, 0.2 }, &out));
+
+        expect(!poly_roughen(nullptr, (struct poly_roughen_opts) { 1.0, 1.0, 0.2 }, &out));
+        expect(!poly_roughen(&out, (struct poly_roughen_opts) { 0.0, 1.0, 0.2 }, &out));
+        expect(!poly_roughen(&out, (struct poly_roughen_opts) { 1.0, 1.0, -0.1 }, &out));
+    }
+}
+
+static void poly_test_count_hit(size_t ea, size_t eb, void *ctx)
+{
+    size_t *hits = ctx;
+    (void) ea;
+    (void) eb;
+    (*hits)++;
+}
+
+static void t_poly_ring_predicates(void)
+{
+    static const struct pt sq0[] = {
+        { 0.0, 0.0 }, { 10.0, 0.0 }, { 10.0, 10.0 }, { 0.0, 10.0 },
+    };
+    // Subdivided + rotated version of sq0 (same boundary, extra midpoint vertices).
+    static const struct pt sq0_sub[] = {
+        { 10.0, 0.0 }, { 10.0, 5.0 }, { 10.0, 10.0 }, { 0.0, 10.0 },
+        { 0.0, 0.0 }, { 5.0, 0.0 },
+    };
+    // Adjacent square sharing edge x = 10 on y in [2, 8].
+    static const struct pt sq_adj[] = {
+        { 10.0, 2.0 }, { 20.0, 2.0 }, { 20.0, 8.0 }, { 10.0, 8.0 },
+    };
+    // Overlapping square crossing sq0 on two edges (4 edge intersections total? 2 crossings).
+    static const struct pt sq_cross[] = {
+        { 5.0, 5.0 }, { 15.0, 5.0 }, { 15.0, 15.0 }, { 5.0, 15.0 },
+    };
+    // Disjoint square.
+    static const struct pt sq_far[] = {
+        { 30.0, 0.0 }, { 40.0, 0.0 }, { 40.0, 10.0 }, { 30.0, 10.0 },
+    };
+
+    // 1. poly_ring_dist: on boundary, interior, exterior, and invalid inputs.
+    expect_near(poly_ring_dist(sq0, 4, make_pt(5.0, 0.0)), 0.0, 1e-12);
+    expect_near(poly_ring_dist(sq0, 4, make_pt(3.0, 4.0)), 3.0, 1e-12);
+    expect_near(poly_ring_dist(sq0, 4, make_pt(13.0, 14.0)), 5.0, 1e-12);
+    expect(isinf(poly_ring_dist(nullptr, 4, make_pt(0.0, 0.0))));
+    expect(isinf(poly_ring_dist(sq0, 1, make_pt(0.0, 0.0))));
+    expect(isinf(poly_ring_dist(sq0, 4, make_pt(NAN, 0.0))));
+
+    // 2. poly_rings_intersect & poly_ring_intersects_poly.
+    struct poly_ring_view v0 = make_poly_ring_view(sq0, 4, bbox_nil());
+    struct poly_ring_view v_cross = make_poly_ring_view(sq_cross, 4, bbox_nil());
+    struct poly_ring_view v_far = make_poly_ring_view(sq_far, 4, bbox_nil());
+    struct poly_ring_view v_adj = make_poly_ring_view(sq_adj, 4, bbox_nil());
+
+    expect(poly_rings_intersect(v0, v_cross, nullptr, nullptr));
+    expect(!poly_rings_intersect(v0, v_far, nullptr, nullptr));
+    size_t hits = 0;
+    expect(poly_rings_intersect(v0, v_cross, poly_test_count_hit, &hits));
+    expect_eq(hits, 2U);
+
+    locus_cleanup(poly_free) struct poly p = {0};
+    poly_add_ring(&p, sq_far, 4, poly_ring_outer);
+    locus_cleanup(arr_cleanup) poly_ring_meta_arr meta = {0};
+    poly_classify(&p, &meta);
+    expect(!poly_ring_intersects_poly(v0, &p, &meta));
+    poly_add_ring(&p, sq_cross, 4, poly_ring_outer);
+    poly_classify(&p, &meta);
+    expect(poly_ring_intersects_poly(v0, &p, &meta));
+    expect(poly_ring_intersects_poly(v0, &p, nullptr));
+
+    // 3. poly_rings_share_edge: collinear shared edge vs crossing-only vs disjoint.
+    expect(poly_rings_share_edge(v0, v_adj, 1e-4));
+    expect(!poly_rings_share_edge(v0, v_cross, 1e-4));
+    expect(!poly_rings_share_edge(v0, v_far, 1e-4));
+    expect(!poly_rings_share_edge(v0, v_adj, -1.0));
+
+    // 4. poly_rings_match: subdivided + rotated identical ring matches; shifted/different fails.
+    struct poly_ring_view v0_sub = make_poly_ring_view(sq0_sub, array_len(sq0_sub), bbox_nil());
+    expect(poly_rings_match(v0, v0_sub, 1e-4));
+    expect(!poly_rings_match(v0, v_adj, 1e-4));
+    expect(!poly_rings_match(v0, v_cross, 1e-4));
+
+    // Identical bbox but carved notch (different area & interior edge) must NOT match.
+    static const struct pt sq_notched[] = {
+        { 0.0, 0.0 }, { 10.0, 0.0 }, { 10.0, 10.0 }, { 5.0, 10.0 },
+        { 5.0, 5.0 }, { 0.0, 10.0 },
+    };
+    struct poly_ring_view v_notch = make_poly_ring_view(
+            sq_notched, array_len(sq_notched), bbox_nil());
+    expect(!poly_rings_match(v0, v_notch, 1e-4));
+
+    // Symmetry: adding a zero-area interior diagonal chord must fail in BOTH argument orders.
+    static const struct pt sq_chord[] = {
+        { 0.0, 0.0 }, { 10.0, 0.0 }, { 10.0, 10.0 }, { 0.0, 10.0 },
+        { 0.0, 0.0 }, { 10.0, 10.0 }, { 0.0, 0.0 },
+    };
+    struct poly_ring_view v_chord = make_poly_ring_view(
+            sq_chord, array_len(sq_chord), bbox_nil());
+    expect(!poly_rings_match(v0, v_chord, 1e-4));
+    expect(!poly_rings_match(v_chord, v0, 1e-4));
+
+    // Non-finite ring vertex returns INFINITY from poly_ring_dist and false from share_edge/match.
+    static const struct pt ring_nan[] = {
+        { 2.0, 0.0 }, { 8.0, 0.0 }, { NAN, NAN },
+    };
+    expect(isinf(poly_ring_dist(ring_nan, 3, make_pt(5.0, 0.0))));
+    struct poly_ring_view v_nan = make_poly_ring_view(ring_nan, 3, bbox_nil());
+    expect(!poly_rings_share_edge(v0, v_nan, 1e-4));
+    expect(!poly_rings_match(v0, v_nan, 1e-4));
+
+    // Extreme ±1e308 coordinates: share_edge stays overflow-safe; area-overflow rings reject match.
+    static const struct pt huge_a[] = {
+        { -1e308, 0.0 }, { 1e308, 0.0 }, { 1e308, 10.0 }, { -1e308, 10.0 },
+    };
+    static const struct pt huge_b[] = {
+        { -1e308, 0.0 }, { 1e308, 0.0 }, { 1e308, -10.0 }, { -1e308, -10.0 },
+    };
+    struct poly_ring_view vh_a = make_poly_ring_view(huge_a, 4, bbox_nil());
+    struct poly_ring_view vh_b = make_poly_ring_view(huge_b, 4, bbox_nil());
+    expect(poly_rings_share_edge(vh_a, vh_b, 1e-4));
+    expect(!poly_rings_match(vh_a, vh_a, 1e-4));
+}
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -567,4 +799,6 @@ static const struct test_case poly_tests[] = {
     test_case(poly_extrude_rings),
     test_case(poly_many_rings),
     test_case(poly_pt_seg_dist),
+    test_case(poly_sweep_and_roughen),
+    test_case(poly_ring_predicates),
 };

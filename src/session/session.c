@@ -136,11 +136,24 @@ static struct
         map_id level_id;
     } clipboard;
     arr(asset_id) stamp_set;
+
+    struct
+    {
+        bool active;
+        bool dirty;
+        map_id layer_id;
+        struct { map_id id; struct map_brush snap; } created;
+        arr(struct session_brush_stroke_target {
+            map_id brush_id;
+            struct map_brush_stroke stroke;
+        }) targets;
+    } brush_stroke;
 } sess = {0};
 
 static void session_pick_clear(void);
 static void session_restore_tool_assets_ctx(void);
 static void session_mount_file_embeds(void);
+static void session_brush_stroke_cancel_impl(bool emit);
 
 
 // -----------------------------------------------------------------------------
@@ -385,6 +398,7 @@ static void session_apply_reset_map(struct map *owned, bool emit_change)
     struct map *next_map = owned ? owned : session_alloc_default_map();
     assert(map_validate(next_map));
 
+    session_brush_stroke_cancel_impl(false);
     hist_free(sess.hist);
     map_free(sess.map);
     sess.map = next_map;
@@ -450,6 +464,7 @@ void session_close(void)
 {
     if (!sess.init) return;
 
+    session_brush_stroke_cancel_impl(false);
     assets_db_free(sess.assets.db);
     session_pick_clear();
     strbuf_free(&sess.assets.pick.uri);

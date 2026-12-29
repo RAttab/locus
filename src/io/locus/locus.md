@@ -184,7 +184,8 @@ with `~/.locus/locus.cfg` `(export-presets ...)`:
   (texts (text ...) ...)
   (lights (light ...) ...)
   (groups (group ...) ...)
-  (areas (area ...) ...))
+  (areas (area ...) ...)
+  (brushes (brush ...) ...))
 ```
 
 ### `(layer ...)`
@@ -200,7 +201,8 @@ with `~/.locus/locus.cfg` `(export-presets ...)`:
   (printable true)
   (items                 ; omitted when empty; bottom-to-top Z-order
     (area-op 10 0)       ; (area-op <area_seq> <op_ix>)
-    (wall 11)            ; (<kind> <entity_seq>)
+    (brush 23)           ; (<kind> <entity_seq>)
+    (wall 11)
     (object 12)))
 ```
 
@@ -429,6 +431,20 @@ Legacy verbose forms `(host none)`, `(cut <bool> <scale>)`, and 3-arg
       ;   (flip <h> <v>) (contain true)
       ;   (tint #FFFFFFFF) [(custom-color #RRGGBBAA)] (margin 0.0)
     )))
+```
+
+### `(brush ...)`
+
+```lisp
+(brush
+  (id 23) (layer 2) (name "Moss")
+  (asset $"..." 512 512) ; omitted when empty URI
+  (origin 0 0)           ; integer grid-cell anchor
+  (scale 1.0)
+  (angle 0.0)
+  (tint #FFFFFFFF)
+  (tiles                 ; omitted when no non-zero chunks
+    (tile 0 0 %"<base64>"))) ; <= 4096x4096 px lossless WebP macro-tiles
 ```
 
 ---

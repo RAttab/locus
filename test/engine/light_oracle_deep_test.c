@@ -1083,6 +1083,76 @@ static void t_light_oracle_deep_regressions(void)
                 });
     }
 
+    // I. Crisp zero-radius sun grazing horizontal wall and box shadow edges
+    //    within |z_ray - h| < 1e-4 (guards pen_dz() returning exact 0.0 when
+    //    pen_slope <= 0 instead of softening a whole horizontal row to ~175 sRGB).
+    {
+        const struct render_proj wa = make_render_proj(0.0, 0.0, 7.0, 7.0);
+        const double px_w = wa.w / (double) vp.w;
+        const float az = 4.033820f;
+        const double dy_s = -sin((double) az);
+        const double y_wall = 1.421875;
+        const double y_box = 5.031250; // exact height-buffer texel row 138
+        const double py_row18 = 18.5 * px_w;
+        const double py_row117 = 117.5 * px_w;
+        // Pick box_h = 1.5f (exact in GL_RG16F) and tune el so march_height_field()
+        // (nudging 0.005 * delta_s past row 138 with eps_z = 1e-3) hits z_ray = box_h - 5e-6.
+        const float box_h = 1.5f;
+        const double s_box_nudge = (y_box - py_row117) / dy_s + 0.005 * px_w;
+        const float el = (float) atan(((double) box_h - 1e-3 - 5e-6) / s_box_nudge);
+        const double slope = tan((double) el);
+        const float wall_h = (float) (((y_wall - py_row18) / dy_s) * slope + 5e-6);
+
+        render_light_resize(rl, vp, wa);
+        render_light_set_quality(rl, (struct render_light_opts) {
+            .disable_contact_ao = true, .disable_obj_shadows = false,
+            .hard_wall_shadows = true, .soft_obj_shadows = false,
+        });
+        const struct light_oracle_wall walls[] = {
+            { .a = make_pt(0.75, y_wall), .b = make_pt(3.0, y_wall), .height = wall_h, .opacity = 1.0f },
+        };
+        const struct light_oracle_obj objs[] = {
+            // Snap all 4 box edges to the height-buffer texel grid (96, 138, 151, 165).
+            { .kind = light_oracle_obj_box,
+              .x0 = 96.0 * px_w, .y0 = y_box, .x1 = 151.0 * px_w, .y1 = 165.0 * px_w,
+              .height = box_h },
+        };
+        const struct light_oracle_scene sc = {
+            .walls = walls, .walls_len = array_len(walls),
+            .objs = objs, .objs_len = array_len(objs),
+        };
+        static constexpr float sun_radii[] = { 0.0f, 5e-6f };
+        for (size_t ri = 0; ri < array_len(sun_radii); ++ri) {
+            const struct render_light_env env = {
+                .ambient = { .out = { .color = rgba_white(), .intensity = 0.04f } },
+                .sun = {
+                    .on = true, .color = rgba_white(), .intensity = 0.85f,
+                    .azimuth = az, .elevation = el, .angular_radius = sun_radii[ri],
+                },
+            };
+            light_oracle_upload_walls(rl, sc.walls, sc.walls_len);
+            light_oracle_deep_upload_objs(rl, &obj_rts, sc.objs, sc.objs_len);
+            render_light_set_env(rl, env);
+            render_light_srcs_clear(rl);
+            locus_cleanup(image_free) struct image gpu = light_oracle_solve_read(vp, rl, albedo, comp);
+            locus_cleanup(image_free) struct image cpu = light_oracle_render_scene(
+                    &sc, &env, nullptr, 0U, (struct light_oracle_render_opts) {
+                        .vp = vp, .world_area = wa, .sun_samples = 1U,
+                        .hard_walls = true, .soft_objs = false, .parallel = true,
+                    });
+            // Pixel (40, 18) lies on the horizontal wall edge; (110, 117) on the box edge.
+            expect_le(light_oracle_rgb_max_diff(*image_at(&gpu, 40U, 18U), *image_at(&cpu, 40U, 18U)), 2);
+            expect_le(light_oracle_rgb_max_diff(*image_at(&gpu, 110U, 117U), *image_at(&cpu, 110U, 117U)), 2);
+            light_oracle_check_deep(
+                    test_loc_here(), "regress_hard_sun_grazing_horiz_edge", &sc, wa, &gpu, &cpu,
+                    (struct light_oracle_deep_gate) {
+                        .edge_margin_px = 2.0,
+                        .raw_leak_thresh = 16, .raw_max_rmse = 2.0, .raw_max_leaks = 8U,
+                        .box_leak_thresh = 16, .box_max_rmse = 2.0, .box_max_leaks = 16U,
+                    });
+        }
+    }
+
     render_light_free(rl);
     render_target_free(albedo);
     expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
@@ -1457,12 +1527,15 @@ static void t_light_oracle_deep_fuzz(void)
         char label[64];
         snprintf(label, sizeof(label), "deep_fuzz_iter%zu", fz.iter);
         double px_w = world_sz / (double) ctx.vp.w;
-        // Sub-pixel cylinder sun penumbra (mid-shadow half-width < 1 px) behaves
-        // like a hard edge under GL_NEAREST Amanatides-Woo square-cell corner dilation.
+        // Narrow cylinder sun penumbra (mid-shadow half-width < 2.5 px) behaves
+        // like a shifted hard edge on the near half of the shadow under GL_NEAREST
+        // Amanatides-Woo square-cell corner dilation: 0.5*(|dx|+|dy|)*px_w <= 0.71 px,
+        // plus ~0.12 px from alpha_cut=0.2 on the 128x128 AA circle (~0.83 px worst case,
+        // >= 33% of a 2.5 px half-width; matches local_on's 2.5 * px_w cutoff below).
         bool narrow_sun_obj = objs_len > 1U && objs[1].kind == light_oracle_obj_cyl
             && env.sun.on
             && (0.5 * (double) objs[1].height / (double) tanf(env.sun.elevation))
-                * (double) tanf(env.sun.angular_radius) < px_w;
+                * (double) tanf(env.sun.angular_radius) < 2.5 * px_w;
         bool has_hard_edge = hard_walls
             || (use_objs && !soft_objs)
             || (env.sun.on && env.sun.angular_radius <= 1e-5f)

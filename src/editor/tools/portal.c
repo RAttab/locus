@@ -439,7 +439,7 @@ static void portal_tool_canvas_event(void *ctx, struct rect area)
             const struct map_wall *host = nullptr;
             if (!map_resolve_portal_host(m, &ptl->preview, &host_tmp, &host)) return;
             map_curve_flat_free(&ptl->drag.flat);
-            if (!map_curve_flatten(&host->curve, editor_curve_tol(ppc), &ptl->drag.flat) ||
+            if (!map_curve_flatten(&host->curve, editor_curve_canvas_tol, &ptl->drag.flat) ||
                 !map_curve_seg_to_arc(&ptl->drag.flat, snap.smp.seg.ix, snap.smp.seg.t, &ptl->drag.arc_s))
             {
                 map_curve_flat_free(&ptl->drag.flat);

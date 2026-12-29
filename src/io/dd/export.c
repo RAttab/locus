@@ -23,7 +23,7 @@ struct io_dd_export_ctx
     } packs;
     struct
     {
-        bool group, cone, light_z, lossy_uri, hex_grid;
+        bool group, cone, light_z, lossy_uri, hex_grid, brush;
         struct { bool pattern, outline; } hole;
         struct { bool rot, halo; } text;
     } warned;
@@ -69,12 +69,19 @@ static void io_dd_next_id(struct io_dd_export_ctx *ctx, struct strbuf *out)
     strbuf_setf(out, "%lx", ctx->next_node_id++);
 }
 
-static void io_dd_warn_once(
-        struct io_dd_export_ctx *ctx, bool *flag, const char *msg)
+static void io_dd_warn_kind_once(
+        struct io_dd_export_ctx *ctx, bool *flag,
+        enum io_warn_kind kind, const char *msg)
 {
     if (*flag || !ctx->rep) return;
     *flag = true;
-    io_report_warn(ctx->rep, io_warn_lossy_export, 1, make_str_cstr(msg));
+    io_report_warn(ctx->rep, kind, 1, make_str_cstr(msg));
+}
+
+static void io_dd_warn_once(
+        struct io_dd_export_ctx *ctx, bool *flag, const char *msg)
+{
+    io_dd_warn_kind_once(ctx, flag, io_warn_lossy_export, msg);
 }
 
 static void io_dd_track_pack(struct io_dd_export_ctx *ctx, struct str pack_id)
@@ -115,7 +122,7 @@ static void io_dd_scan_uri_pack(struct io_dd_export_ctx *ctx, struct str raw)
 static void io_dd_collect_pack_cb(
         void *ctx, enum io_asset_slot slot, const struct map_asset_ref *ref, map_id)
 {
-    if (!ref || slot == io_asset_slot_bg ||
+    if (!ref || slot == io_asset_slot_bg || slot == io_asset_slot_brush ||
         slot == io_asset_slot_wall_end || slot == io_asset_slot_area_border)
     {
         return;
@@ -856,6 +863,10 @@ static void io_dd_w_level(
     if (lvl->groups.len > 0) {
         io_dd_warn_once(ctx, &ctx->warned.group,
                 "Nested groups flattened on Dungeondraft export");
+    }
+    if (lvl->brushes.len > 0) {
+        io_dd_warn_kind_once(ctx, &ctx->warned.brush, io_warn_unsupported_feature,
+                "Terrain brush masks are not exported to Dungeondraft maps");
     }
 
     char idx_key[32] = {0};

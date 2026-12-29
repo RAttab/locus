@@ -10,10 +10,11 @@ Hard C rules (--hard):
   pragma_once        #pragma once in headers (never #ifndef guards)
   no_types_c         no types.c files (types.h is for types/enums/forward decls only)
   unity_include      no #include inside src/<mod>/*.{h,c}
-  no_raw_compiler    no __attribute__, __builtin_*, or non-once #pragma outside common.h/bits.h
+  no_raw_compiler    no __attribute__, __builtin_*, _Atomic, or non-once #pragma outside common.h/bits.h
   no_null            no NULL token (use nullptr)
   fixed_enum         named enums declare ': <type>'; no anonymous enum constants
   no_unbounded_api   no strlen/strcpy/strcat/sprintf/malloc/calloc/realloc/free or arr(bool)
+  no_concurrency     no atomics/threads (<stdatomic.h>, <pthread.h>, <threads.h>, locus_atomic, thread_local, _Thread_local, atomic_*, pthread_*, mtx_*, thrd_*, cnd_*) outside common/utils/engine/assets
   no_subsystem_close no process-wide singleton *_close() calls outside owning lifecycle files
   no_ifdef_in_func   no #ifdef/#ifndef/#if inside function/block bodies
   snake_case         struct/enum names in snake_case
@@ -59,7 +60,7 @@ from pathlib import Path
 TEXT_RULES = frozenset({"tabs", "banner", "pragma_once", "no_types_c"})
 TOKEN_RULES = frozenset({
     "unity_include", "no_raw_compiler", "no_null", "fixed_enum",
-    "no_unbounded_api", "no_subsystem_close", "no_ifdef_in_func", "snake_case",
+    "no_unbounded_api", "no_concurrency", "no_subsystem_close", "no_ifdef_in_func", "snake_case",
     "no_chrome_rgb", "editor_style", "style_metrics",
 })
 GLSL_RULES = frozenset({
@@ -103,6 +104,13 @@ UNBOUNDED_API_ALLOW = frozenset({
     "src/utils/str.h", "src/utils/str.c", "src/utils/str_f64.c", "src/utils/str_fmt.c",
     "src/utils/strbuf.h", "src/utils/strbuf.c",
 })
+
+# Core modules permitted to use threads and atomics (no_concurrency).
+CONCURRENCY_ALLOW_PREFIXES = (
+    "src/common.", "src/utils.", "src/utils/",
+    "src/engine.", "src/engine/", "src/assets.", "src/assets/",
+)
+CONCURRENCY_HDR_RE = re.compile(r"<(?:stdatomic|pthread|threads)\.h>")
 
 # UI paths exempted from no_chrome_rgb (physical light presets & style singletons).
 CHROME_RGB_EXEMPT_PREFIXES = (
@@ -491,6 +499,15 @@ def _check_pp_token(ctx: FileCtx, tok: Tok, depth: int, is_subfile: bool) -> Non
     if directive == "include" and is_subfile and ctx.rel not in UNITY_INCLUDE_ALLOW:
         if not XHEADER_INC_RE.search(text):
             ctx.emit(tok.line, "unity_include", f"no #include inside submodule file ({text})")
+    if (
+        directive == "include"
+        and not ctx.rel.startswith(CONCURRENCY_ALLOW_PREFIXES)
+        and CONCURRENCY_HDR_RE.search(text)
+    ):
+        ctx.emit(
+            tok.line, "no_concurrency",
+            f"concurrency header {text} outside common/utils/engine/assets (keep higher modules single-threaded)",
+        )
     if directive == "pragma" and not PRAGMA_ONCE_RE.match(text) and ctx.rel not in RAW_COMPILER_ALLOW:
         ctx.emit(tok.line, "no_raw_compiler", f"raw #pragma outside common.h ({text})")
     if directive in ("ifdef", "ifndef", "if") and depth >= 1 and ctx.rel not in X_HEADERS:
@@ -620,11 +637,24 @@ def _check_id_token(
     if t.val == "NULL":
         ctx.emit(t.line, "no_null", "use nullptr instead of NULL")
     elif ctx.rel not in RAW_COMPILER_ALLOW and (
-        t.val in ("__attribute__", "__attribute") or t.val.startswith("__builtin_")
+        t.val in ("__attribute__", "__attribute", "_Atomic") or t.val.startswith("__builtin_")
     ):
-        ctx.emit(t.line, "no_raw_compiler", f"raw {t.val} in module code (wrap in src/common.h or use C23 [[...]])")
+        hint = (
+            "use locus_atomic from src/common.h"
+            if t.val == "_Atomic"
+            else "wrap in src/common.h or use C23 [[...]]"
+        )
+        ctx.emit(t.line, "no_raw_compiler", f"raw {t.val} in module code ({hint})")
     elif t.val in UNBOUNDED_FUNCS or t.val == "arr":
         _check_unbounded_api(ctx, toks, i)
+    elif not ctx.rel.startswith(CONCURRENCY_ALLOW_PREFIXES) and (
+        t.val in ("locus_atomic", "thread_local", "_Thread_local")
+        or t.val.startswith(("atomic_", "pthread_", "mtx_", "thrd_", "cnd_"))
+    ):
+        ctx.emit(
+            t.line, "no_concurrency",
+            f"concurrency primitive '{t.val}' outside common/utils/engine/assets (keep higher modules single-threaded)",
+        )
     elif ctx.rel.endswith(".c") and t.val in SUBSYSTEM_CLOSE_ALLOW:
         nxt = toks[i + 1] if i + 1 < len(toks) else None
         prev = toks[i - 1] if i > 0 else None

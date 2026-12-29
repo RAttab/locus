@@ -267,6 +267,7 @@ map_id session_add_level(struct str name, size_t at_ix)
 {
     if (!sess.map || !map_valid_name(name) || sess.map->levels.len >= map_max_levels)
         return map_id_nil;
+    session_brush_stroke_cancel_impl(true);
 
     locus_cleanup(map_light_preset_def_free) struct map_light_preset_def ldef =
         map_light_preset_cfg_resolve_default(&sess.light_presets);
@@ -289,6 +290,7 @@ bool session_del_level(map_id level_id)
 {
     if (!sess.map || sess.map->levels.len <= 1 || !map_level_c(sess.map, level_id))
         return false;
+    session_brush_stroke_cancel_impl(true);
 
     struct session_hist_level_op *c = mem_alloc_t(c);
     *c = (struct session_hist_level_op) { .is_del = true, .level_id = level_id };
@@ -465,6 +467,8 @@ bool session_set_active_level(map_id level_id)
 {
     if (!sess.map) return false;
     if (sess.map->active_level == level_id) return true;
+    if (!map_level_c(sess.map, level_id)) return false;
+    session_brush_stroke_cancel_impl(true);
     if (!map_set_active_level(sess.map, level_id)) return false;
 
     uint32_t topics = session_topic_levels | session_topic_layers;

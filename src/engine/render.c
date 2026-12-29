@@ -40,6 +40,7 @@ enum render_cmd_kind : uint8_t
     render_cmd_quad_prim,
     render_cmd_quad_tex,
     render_cmd_quad_font,
+    render_cmd_quad_masked,
     render_cmd_mesh,
     render_cmd_light_composite,
 };
@@ -379,6 +380,7 @@ static enum render_shader render_cmd_shader(enum render_cmd_kind kind)
     case render_cmd_quad_prim: { return shader_quad_prim; }
     case render_cmd_quad_tex:  { return shader_quad_tex; }
     case render_cmd_quad_font:       { return shader_quad_font; }
+    case render_cmd_quad_masked:     { return shader_brush_mask; }
     case render_cmd_mesh:            { return shader_mesh; }
     case render_cmd_light_composite: { return shader_light_composite; }
     default: { assert(false); return shader_nil; }

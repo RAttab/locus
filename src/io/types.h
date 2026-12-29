@@ -101,6 +101,7 @@ static_assert(sizeof(enum io_embed_link_kind) == 1);
 enum io_asset_slot : uint8_t
 {
     io_asset_slot_bg = 0,
+    io_asset_slot_brush,
     io_asset_slot_path,
     io_asset_slot_wall,
     io_asset_slot_wall_end,

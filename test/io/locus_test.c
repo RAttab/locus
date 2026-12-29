@@ -103,6 +103,13 @@ static void io_locus_assert_level_eq(
             expect_eq(a->areas.v[i].ops.v[j].layer_id, b->areas.v[i].ops.v[j].layer_id);
         }
     }
+
+    require(expect_eq(a->brushes.len, b->brushes.len));
+    for (size_t i = 0; i < a->brushes.len; ++i) {
+        expect_eq(a->brushes.v[i].id, b->brushes.v[i].id);
+        expect_eq(a->brushes.v[i].layer_id, b->brushes.v[i].layer_id);
+        expect(map_brush_eq(&a->brushes.v[i], &b->brushes.v[i]));
+    }
 }
 
 static void io_locus_assert_map_eq(const struct map *a, const struct map *b)
@@ -1028,6 +1035,339 @@ static void t_locus_export_prefs(void)
             str_lit("bad_exp.locus"), make_str_cstr(bad_exp), &loaded, &rep));
 }
 
+static bool io_locus_mock_brush_read_asset(
+        void *, struct str uri, struct io_embed_asset *out)
+{
+    if (str_eq(uri, str_lit("pack://floors/moss.png")) ||
+        str_eq(uri, str_lit("pack://floors/cobble.png")))
+    {
+        strbuf_set(&out->uri, uri);
+        out->kind = io_embed_kind_floor;
+        out->w = 256;
+        out->h = 256;
+        static const uint8_t data[] = { 11, 22, 33, 44 };
+        arr_append(&out->bytes, data, sizeof(data));
+        return true;
+    }
+    return false;
+}
+
+static void io_locus_make_webp_b64(
+        uint32_t w, uint32_t h, uint8_t fill_r, struct strbuf *out_b64)
+{
+    strbuf_clear(out_b64);
+    locus_cleanup(image_free) struct image img = image_new(w, h);
+    require(!image_is_nil(img));
+    size_t total = (size_t) w * (size_t) h;
+    struct rgba c = make_rgba(fill_r, fill_r, fill_r, 255);
+    for (size_t i = 0; i < total; ++i) img.px[i] = c;
+    locus_cleanup(image_buf_free) struct image_buf enc = image_encode(&img, (struct image_opts) {
+        .format = image_format_webp,
+        .lossless = true,
+    });
+    require(enc.data && enc.len > 0);
+    b64_encode(enc.data, enc.len, out_b64);
+}
+
+static void t_locus_brushes_roundtrip_and_embeds(void)
+{
+    locus_cleanup(io_locus_test_cleanup_map) struct map *m = map_alloc((struct map_opts) {
+        .name = str_lit("BrushKeep"),
+    });
+    require_not_null(m);
+
+    struct map_level *lvl = map_active_level(m);
+    map_id lyr0 = lvl->layers.v[0].id;
+    map_id lyr1 = lvl->layers.v[1].id;
+
+    // 1. Empty brush mask (0 chunks, preserves metadata & Z-order).
+    locus_cleanup(map_brush_free) struct map_brush b_empty = map_brush_default();
+    strbuf_set_cstr(&b_empty.name, "Empty Grass");
+    map_asset_ref_set(&b_empty.asset, str_lit("pack://floors/grass.png"), 512, 512);
+    b_empty.origin = (typeof(b_empty.origin)) { .x = -3, .y = 7 };
+    b_empty.scale = 1.5;
+    b_empty.angle = 0.75;
+    b_empty.tint = make_rgba(120, 200, 140, 220);
+    map_id bid_empty = map_add_brush(m, lyr0, &b_empty);
+    require(expect_ne(bid_empty, map_id_nil));
+
+    // 2. Single-chunk & cross-chunk painted/erased/smoothed mask with negative coords & non-zero origin.
+    locus_cleanup(map_brush_free) struct map_brush b_paint = map_brush_default();
+    strbuf_set_cstr(&b_paint.name, "Moss Path");
+    map_asset_ref_set(&b_paint.asset, str_lit("pack://floors/moss.png"), 256, 256);
+    b_paint.origin = (typeof(b_paint.origin)) { .x = 4, .y = -5 };
+    b_paint.scale = 0.85;
+    b_paint.angle = -0.35;
+    b_paint.tint = make_rgba(190, 210, 170, 255);
+
+    struct map_brush_dab dab_paint = {
+        .mode = map_brush_paint, .radius = 1.6, .softness = 0.35, .strength = 0.9, .noise = 0.1,
+    };
+    double acc = 0.0;
+    expect(map_brush_stroke_seg(
+            &b_paint, nullptr, make_pt(1.0, -7.5), make_pt(5.2, -3.8), &dab_paint, &acc));
+    struct map_brush_dab dab_erase = {
+        .mode = map_brush_erase, .radius = 0.6, .softness = 0.25, .strength = 1.0,
+    };
+    expect(map_brush_dab_apply(&b_paint, nullptr, make_pt(2.5, -6.0), &dab_erase));
+    struct map_brush_dab dab_smooth = {
+        .mode = map_brush_smooth, .radius = 1.0, .softness = 0.5, .strength = 0.7,
+    };
+    expect(map_brush_dab_apply(&b_paint, nullptr, make_pt(3.5, -5.0), &dab_smooth));
+    (void) map_brush_prune_empty(&b_paint);
+    expect_not_null(map_brush_chunk_get_c(&b_paint, -1, -1));
+    expect_not_null(map_brush_chunk_get_c(&b_paint, 0, 0));
+    map_id bid_paint = map_add_brush(m, lyr1, &b_paint);
+    require(expect_ne(bid_paint, map_id_nil));
+
+    // 3. Multi-macro-tile mask spanning > 4096 px (cx = +100 inserted before cx = -100).
+    locus_cleanup(map_brush_free) struct map_brush b_far = map_brush_default();
+    strbuf_set_cstr(&b_far.name, "Far Tiles");
+    map_asset_ref_set(&b_far.asset, str_lit("pack://floors/cobble.png"), 256, 256);
+    struct map_brush_chunk *c_pos = map_brush_chunk_ensure(&b_far, 100, 10);
+    struct map_brush_chunk *c_neg0 = map_brush_chunk_ensure(&b_far, -100, -10);
+    struct map_brush_chunk *c_neg1 = map_brush_chunk_ensure(&b_far, -99, -10);
+    require(c_pos && c_neg0 && c_neg1);
+    c_pos->px[0] = 200;
+    c_pos->px[64 * 64 - 1] = 77;
+    c_neg0->px[5 * 64 + 9] = 123;
+    c_neg1->px[63 * 64 + 0] = 255;
+    (void) map_brush_chunk_recount(c_pos);
+    (void) map_brush_chunk_recount(c_neg0);
+    (void) map_brush_chunk_recount(c_neg1);
+    map_id bid_far = map_add_brush(m, lyr0, &b_far);
+    require(expect_ne(bid_far, map_id_nil));
+
+    // Mix object + brushes on lyr0 and adjust Z-order.
+    locus_cleanup(map_object_free) struct map_object obj = map_object_default();
+    obj.pos = make_pt(2.0, 2.0);
+    map_id oid = map_add_object(m, lyr0, &obj);
+    require(expect_ne(oid, map_id_nil));
+    expect(map_layer_reorder_items(m, lyr0, &bid_far, 1, map_zorder_front));
+    expect(map_layer_reorder_items(m, lyr0, &oid, 1, map_zorder_back));
+    require(map_validate(m));
+
+    // Save portable with mock resolver (grass.png missing -> warning; moss + cobble embedded).
+    struct io_asset_resolver res = { .read_asset = io_locus_mock_brush_read_asset };
+    locus_cleanup(strbuf_free) struct strbuf saved1 = {0};
+    locus_cleanup(io_report_free) struct io_report rep = {0};
+    expect(io_locus_save_mem(m, (struct io_locus_save_opts) {
+        .portable = true,
+        .res = &res,
+    }, &saved1, &rep));
+    expect_eq(rep.missing_assets, 1U);
+    expect_eq(io_report_warn_count(&rep), 1U);
+
+    struct str s1 = strbuf_str(&saved1);
+    expect(str_contains(s1, str_lit("(brushes")));
+    expect(str_contains(s1, str_lit("(tile -6400 -640 %\"")));
+    expect(str_contains(s1, str_lit("(tile 6400 640 %\"")));
+
+    // Load and verify exact pixel-for-pixel & metadata equality + portable embeds.
+    locus_cleanup(io_locus_load_out_free) struct io_locus_load_out loaded = {0};
+    expect(io_locus_load_mem(str_lit("<brushes>"), s1, &loaded, &rep));
+    require_not_null(loaded.map);
+    expect(loaded.had_embeds);
+    expect_eq(loaded.embeds.len, 2UL);
+    io_locus_assert_map_eq(loaded.map, m);
+
+    // Deterministic re-save idempotency (save -> load -> save produces identical bytes).
+    locus_cleanup(strbuf_free) struct strbuf saved2 = {0};
+    expect(io_locus_save_mem(loaded.map, (struct io_locus_save_opts) {
+        .portable = true,
+        .res = &res,
+    }, &saved2, &rep));
+    expect_str_eq(strbuf_cstr(&saved1), strbuf_cstr(&saved2));
+}
+
+static void t_locus_brush_rejections(void)
+{
+    locus_cleanup(strbuf_free) struct strbuf tile64_b64 = {0};
+    io_locus_make_webp_b64(64, 64, 42, &tile64_b64);
+
+    locus_cleanup(strbuf_free) struct strbuf zero64_b64 = {0};
+    io_locus_make_webp_b64(64, 64, 0, &zero64_b64);
+
+    locus_cleanup(strbuf_free) struct strbuf png64_b64 = {0};
+    {
+        locus_cleanup(image_free) struct image png_img = image_new(64, 64);
+        require(!image_is_nil(png_img));
+        struct rgba c = make_rgba(42, 42, 42, 255);
+        for (size_t i = 0; i < 64UL * 64UL; ++i) png_img.px[i] = c;
+        locus_cleanup(image_buf_free) struct image_buf png_enc = image_encode(&png_img, (struct image_opts) {
+            .format = image_format_png,
+        });
+        require(png_enc.data && png_enc.len > 0);
+        b64_encode(png_enc.data, png_enc.len, &png64_b64);
+    }
+
+    locus_cleanup(strbuf_free) struct strbuf tile4096_b64 = {0};
+    io_locus_make_webp_b64(4096, 4096, 99, &tile4096_b64);
+
+    // Craft a minimal valid PNG signature + IHDR claiming 8192x8192 (> 4096 px cap).
+    static const uint8_t huge_png_hdr[33] = {
+        0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a,
+        0, 0, 0, 13, 'I', 'H', 'D', 'R',
+        0, 0, 0x20, 0, 0, 0, 0x20, 0,
+        8, 6, 0, 0, 0, 0, 0, 0, 0,
+    };
+    locus_cleanup(strbuf_free) struct strbuf huge_png_b64 = {0};
+    b64_encode(huge_png_hdr, sizeof(huge_png_hdr), &huge_png_b64);
+
+    static const char *const bad_cases[] = {
+        // Negative scale
+        "(locus-map (version 1) (name \"x\") (next-id-seq 10) (active-level 1)"
+        " (grid (w 10) (h 10))"
+        " (levels (level (id 1) (name \"L\") (active-layer 2)"
+        "  (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (items (brush 3))))"
+        "  (brushes (brush (id 3) (layer 2) (origin 0 0) (scale -1.0) (angle 0.0) (tint #FFFFFFFF))))))",
+        // Zero scale
+        "(locus-map (version 1) (name \"x\") (next-id-seq 10) (active-level 1)"
+        " (grid (w 10) (h 10))"
+        " (levels (level (id 1) (name \"L\") (active-layer 2)"
+        "  (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (items (brush 3))))"
+        "  (brushes (brush (id 3) (layer 2) (origin 0 0) (scale 0.0) (angle 0.0) (tint #FFFFFFFF))))))",
+        // Non-numeric / NaN scale
+        "(locus-map (version 1) (name \"x\") (next-id-seq 10) (active-level 1)"
+        " (grid (w 10) (h 10))"
+        " (levels (level (id 1) (name \"L\") (active-layer 2)"
+        "  (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (items (brush 3))))"
+        "  (brushes (brush (id 3) (layer 2) (origin 0 0) (scale nan) (angle 0.0) (tint #FFFFFFFF))))))",
+        // Non-finite / non-numeric angle
+        "(locus-map (version 1) (name \"x\") (next-id-seq 10) (active-level 1)"
+        " (grid (w 10) (h 10))"
+        " (levels (level (id 1) (name \"L\") (active-layer 2)"
+        "  (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (items (brush 3))))"
+        "  (brushes (brush (id 3) (layer 2) (origin 0 0) (scale 1.0) (angle inf) (tint #FFFFFFFF))))))",
+        // Missing layer_id
+        "(locus-map (version 1) (name \"x\") (next-id-seq 10) (active-level 1)"
+        " (grid (w 10) (h 10))"
+        " (levels (level (id 1) (name \"L\") (active-layer 2)"
+        "  (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (items (brush 3))))"
+        "  (brushes (brush (id 3) (origin 0 0) (scale 1.0) (angle 0.0) (tint #FFFFFFFF))))))",
+        // Nonexistent layer_id
+        "(locus-map (version 1) (name \"x\") (next-id-seq 10) (active-level 1)"
+        " (grid (w 10) (h 10))"
+        " (levels (level (id 1) (name \"L\") (active-layer 2)"
+        "  (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (items (brush 3))))"
+        "  (brushes (brush (id 3) (layer 999) (origin 0 0) (scale 1.0) (angle 0.0) (tint #FFFFFFFF))))))",
+        // Corrupt WebP bytes
+        "(locus-map (version 1) (name \"x\") (next-id-seq 10) (active-level 1)"
+        " (grid (w 10) (h 10))"
+        " (levels (level (id 1) (name \"L\") (active-layer 2)"
+        "  (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (items (brush 3))))"
+        "  (brushes (brush (id 3) (layer 2) (origin 0 0) (scale 1.0) (angle 0.0) (tint #FFFFFFFF)"
+        "   (tiles (tile 0 0 %\"bm90LXdlYnA=\")))))))",
+        // Truncated WebP header
+        "(locus-map (version 1) (name \"x\") (next-id-seq 10) (active-level 1)"
+        " (grid (w 10) (h 10))"
+        " (levels (level (id 1) (name \"L\") (active-layer 2)"
+        "  (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (items (brush 3))))"
+        "  (brushes (brush (id 3) (layer 2) (origin 0 0) (scale 1.0) (angle 0.0) (tint #FFFFFFFF)"
+        "   (tiles (tile 0 0 %\"UklGRgAA\")))))))",
+        // Duplicate (brushes ...) section
+        "(locus-map (version 1) (name \"x\") (next-id-seq 10) (active-level 1)"
+        " (grid (w 10) (h 10))"
+        " (levels (level (id 1) (name \"L\") (active-layer 2)"
+        "  (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (items)))"
+        "  (brushes) (brushes))))",
+    };
+
+    locus_cleanup(io_locus_load_out_free) struct io_locus_load_out out = {0};
+    locus_cleanup(io_report_free) struct io_report rep = {0};
+    for (size_t i = 0; i < array_len(bad_cases); ++i) {
+        expect(!io_locus_load_mem(
+                str_lit("<bad_brush>"), make_str_cstr(bad_cases[i]), &out, &rep));
+        expect_null(out.map);
+    }
+
+    // Out-of-range tile coords (below -limit*64 and crossing +limit*64 - 1), duplicate/overlapping tiles,
+    // oversized 8192x8192 tile, and > map_brush_max_chunks (5 x 4096x4096 tiles = 20480 chunks).
+    locus_cleanup(strbuf_free) struct strbuf doc = {0};
+    int64_t min_px = -(int64_t) map_brush_chunk_limit * (int64_t) map_brush_chunk_px;
+    int64_t max_px = (int64_t) map_brush_chunk_limit * (int64_t) map_brush_chunk_px - 1;
+
+    static const char prefix[] =
+        "(locus-map (version 1) (name \"x\") (next-id-seq 10) (active-level 1)"
+        " (grid (w 10) (h 10))"
+        " (levels (level (id 1) (name \"L\") (active-layer 2)"
+        "  (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (items (brush 3))))"
+        "  (brushes (brush (id 3) (layer 2) (origin 0 0) (scale 1.0) (angle 0.0) (tint #FFFFFFFF)"
+        "   (tiles ";
+    static const char suffix[] = "))))))";
+
+    // Out-of-range negative ox_px
+    strbuf_setf(&doc, "%s(tile %ld 0 %%\"%.*s\")%s",
+            prefix, min_px - 1, str_fmt(strbuf_str(&tile64_b64)), suffix);
+    expect(!io_locus_load_mem(str_lit("<oob_neg>"), strbuf_str(&doc), &out, &rep));
+    expect_null(out.map);
+
+    // Out-of-range positive ox_px + w - 1 > max_px
+    strbuf_setf(&doc, "%s(tile %ld 0 %%\"%.*s\")%s",
+            prefix, max_px - 16, str_fmt(strbuf_str(&tile64_b64)), suffix);
+    expect(!io_locus_load_mem(str_lit("<oob_pos>"), strbuf_str(&doc), &out, &rep));
+    expect_null(out.map);
+
+    // Duplicate exact tile (0, 0)
+    strbuf_setf(&doc, "%s(tile 0 0 %%\"%.*s\") (tile 0 0 %%\"%.*s\")%s",
+            prefix, str_fmt(strbuf_str(&tile64_b64)),
+            str_fmt(strbuf_str(&tile64_b64)), suffix);
+    expect(!io_locus_load_mem(str_lit("<dup_tile>"), strbuf_str(&doc), &out, &rep));
+    expect_null(out.map);
+
+    // Partially overlapping tile (0, 0) and (32, 0)
+    strbuf_setf(&doc, "%s(tile 0 0 %%\"%.*s\") (tile 32 0 %%\"%.*s\")%s",
+            prefix, str_fmt(strbuf_str(&tile64_b64)),
+            str_fmt(strbuf_str(&tile64_b64)), suffix);
+    expect(!io_locus_load_mem(str_lit("<ovl_tile>"), strbuf_str(&doc), &out, &rep));
+    expect_null(out.map);
+
+    // Hostile oversized 8192x8192 PNG header
+    strbuf_setf(&doc, "%s(tile 0 0 %%\"%.*s\")%s",
+            prefix, str_fmt(strbuf_str(&huge_png_b64)), suffix);
+    expect(!io_locus_load_mem(str_lit("<huge_tile>"), strbuf_str(&doc), &out, &rep));
+    expect_null(out.map);
+
+    // Valid 64x64 PNG tile rejected (WebP format required)
+    strbuf_setf(&doc, "%s(tile 0 0 %%\"%s\")%s",
+            prefix, strbuf_cstr(&png64_b64), suffix);
+    expect(!io_locus_load_mem(str_lit("<png_tile>"), strbuf_str(&doc), &out, &rep));
+    expect_null(out.map);
+
+    // All-zero 64x64 WebP tile rejected as empty
+    strbuf_setf(&doc, "%s(tile 0 0 %%\"%.*s\")%s",
+            prefix, str_fmt(strbuf_str(&zero64_b64)), suffix);
+    expect(!io_locus_load_mem(str_lit("<zero_tile>"), strbuf_str(&doc), &out, &rep));
+    expect_null(out.map);
+
+    // Exceeding map_brush_max_chunks (5 x 4096x4096 non-zero tiles = 20480 > 16384 chunks)
+    strbuf_set_cstr(&doc, prefix);
+    for (int i = 0; i < 5; ++i) {
+        strbuf_fmt(&doc, "(tile %d 0 %%\"%.*s\")",
+                i * 4096, str_fmt(strbuf_str(&tile4096_b64)));
+    }
+    strbuf_append_cstr(&doc, suffix);
+    expect(!io_locus_load_mem(str_lit("<too_many_chunks>"), strbuf_str(&doc), &out, &rep));
+    expect_null(out.map);
+
+    // Duplicate (tiles ...) inside one (brush ...) replaces previous chunks cleanly without leaks.
+    strbuf_setf(&doc,
+            "(locus-map (version 1) (name \"x\") (next-id-seq 10) (active-level 1)"
+            " (grid (w 10) (h 10))"
+            " (levels (level (id 1) (name \"L\") (active-layer 2)"
+            "  (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (items (brush 3))))"
+            "  (brushes (brush (id 3) (layer 2) (origin 0 0) (scale 1.0) (angle 0.0) (tint #FFFFFFFF)"
+            "   (tiles (tile 0 0 %%\"%.*s\"))"
+            "   (tiles (tile 64 0 %%\"%.*s\")))))))",
+            str_fmt(strbuf_str(&tile64_b64)),
+            str_fmt(strbuf_str(&tile64_b64)));
+    expect(io_locus_load_mem(str_lit("<dup_tiles>"), strbuf_str(&doc), &out, &rep));
+    require_not_null(out.map);
+    require(expect_eq(out.map->levels.v[0].brushes.len, 1U));
+    expect_null(map_brush_chunk_get_c(&out.map->levels.v[0].brushes.v[0], 0, 0));
+    expect_not_null(map_brush_chunk_get_c(&out.map->levels.v[0].brushes.v[0], 1, 0));
+}
+
 
 // -----------------------------------------------------------------------------
 // fuzz: io_locus_fuzz
@@ -1049,6 +1389,40 @@ static void io_locus_fuzz_one_raw(struct str src)
         }, &re, &rep));
     }
     (void) io_locus_probe_mem(str_lit("<fuzz>"), src, &meta, &thumb);
+}
+
+static void io_locus_fuzz_add_brush(struct test_fuzz *fz, struct map *m, map_id lyr)
+{
+    locus_cleanup(map_brush_free) struct map_brush b = map_brush_default();
+    if (test_fuzz_bool(fz)) strbuf_set_cstr(&b.name, "FzBrush");
+    if (test_fuzz_bool(fz)) map_asset_ref_set(&b.asset, str_lit("p://floor.png"), 256, 256);
+    b.origin.x = (int32_t) test_fuzz_irange(fz, -20, 20);
+    b.origin.y = (int32_t) test_fuzz_irange(fz, -20, 20);
+    b.scale = test_fuzz_f64(fz, 0.25, 3.0);
+    b.angle = test_fuzz_f64(fz, -3.14, 3.14);
+    b.tint = make_rgba(
+            (uint8_t) test_fuzz_range(fz, 0, 255),
+            (uint8_t) test_fuzz_range(fz, 0, 255),
+            (uint8_t) test_fuzz_range(fz, 0, 255),
+            (uint8_t) test_fuzz_range(fz, 1, 255));
+
+    size_t nc = test_fuzz_range(fz, 0, 3);
+    for (size_t i = 0; i < nc; ++i) {
+        int32_t bx = (int32_t) test_fuzz_irange(fz, -2, 1);
+        int32_t by = (int32_t) test_fuzz_irange(fz, -2, 1);
+        int32_t cx = bx * 64 + (int32_t) test_fuzz_range(fz, 0, 2);
+        int32_t cy = by * 64 + (int32_t) test_fuzz_range(fz, 0, 2);
+        struct map_brush_chunk *c = map_brush_chunk_ensure(&b, cx, cy);
+        require_not_null(c);
+        size_t np = test_fuzz_range(fz, 1, 8);
+        for (size_t p = 0; p < np; ++p) {
+            size_t idx = test_fuzz_index(fz, map_brush_chunk_bytes);
+            c->px[idx] = (uint8_t) test_fuzz_range(fz, 0, 255);
+        }
+        (void) map_brush_chunk_recount(c);
+    }
+    (void) map_brush_prune_empty(&b);
+    expect_ne(map_add_brush(m, lyr, &b), map_id_nil);
 }
 
 static void t_io_locus_fuzz(void)
@@ -1076,6 +1450,7 @@ static void t_io_locus_fuzz(void)
             o.scale = test_fuzz_f64(&fz, 0.5, 2.0);
             expect_ne(map_add_object(m, lyr, &o), map_id_nil);
         }
+        if (test_fuzz_bool(&fz)) io_locus_fuzz_add_brush(&fz, m, lyr);
         if (test_fuzz_bool(&fz)) {
             locus_cleanup(map_light_free) struct map_light l = map_light_default(map_light_point);
             l.pos = make_pt(test_fuzz_f64(&fz, -5, 5), test_fuzz_f64(&fz, -5, 5));
@@ -1098,8 +1473,8 @@ static void t_io_locus_fuzz(void)
         }
 
         locus_cleanup(io_locus_load_out_free) struct io_locus_load_out loaded = {0};
-        expect(io_locus_load_mem(str_lit("<fz>"), strbuf_str(&saved), &loaded, &rep));
-        io_locus_assert_map_eq(loaded.map, m);
+        if (expect(io_locus_load_mem(str_lit("<fz>"), strbuf_str(&saved), &loaded, &rep)))
+            io_locus_assert_map_eq(loaded.map, m);
 
         char err[128] = {0};
         expect_eq(test_stderr_read(err, sizeof(err)), 0U);
@@ -1117,5 +1492,7 @@ static const struct test_case locus_tests[] = {
     test_case(locus_portable_embeds_and_fallback),
     test_case(locus_version_unknown_and_rejections),
     test_case(locus_export_prefs),
+    test_case(locus_brushes_roundtrip_and_embeds),
+    test_case(locus_brush_rejections),
     test_fuzz_case(io_locus_fuzz),
 };

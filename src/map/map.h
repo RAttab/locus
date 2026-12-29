@@ -57,7 +57,7 @@ struct map_layer
     bool visible;
     bool locked;
     bool printable;
-    map_id_arr items; // Bottom-to-top Z-order (paths, walls, freestanding portals, objects, texts, area_ops)
+    map_id_arr items; // Bottom-to-top Z-order (brushes, paths, walls, freestanding portals, objects, texts, area_ops)
 };
 typedef arr(struct map_layer) map_layer_arr;
 
@@ -95,15 +95,23 @@ struct map_level
     map_light_arr lights;
     map_group_arr groups;
     map_area_arr areas;
+    map_brush_arr brushes;
 };
 typedef arr(struct map_level) map_level_arr;
 
 struct map;
 typedef void (*map_shift_fn)(struct map *m, double dx, double dy, void *ctx);
+typedef void (*map_free_fn)(const struct map *m, void *ctx);
 
 struct map_shift_hook
 {
     map_shift_fn fn;
+    void *ctx;
+};
+
+struct map_free_hook
+{
+    map_free_fn fn;
     void *ctx;
 };
 
@@ -128,6 +136,7 @@ struct map
     uint64_t next_id_seq;          // Monotonic >= 1; never decremented
     struct htable id_index;        // map_id -> packed lookup
     arr(struct map_shift_hook) shift_hooks;
+    arr(struct map_free_hook) free_hooks;
 };
 
 
@@ -175,6 +184,7 @@ void map_level_set_bg(
 [[nodiscard]] const struct map_layer *map_layer_c(
         const struct map *, map_id layer_id, const struct map_level **out_lvl);
 [[nodiscard]] struct map_layer *map_active_layer(struct map *);
+[[nodiscard]] const struct map_layer *map_active_layer_c(const struct map *);
 [[nodiscard]] bool map_set_active_layer(struct map *, map_id layer_id);
 [[nodiscard]] size_t map_layer_index(const struct map_level *, map_id);
 
@@ -226,6 +236,8 @@ void map_layer_free(struct map_layer *);
 [[nodiscard]] const struct map_light *map_light_get_c(const struct map *, map_id id);
 [[nodiscard]] struct map_group *map_group_get(struct map *, map_id id);
 [[nodiscard]] const struct map_group *map_group_get_c(const struct map *, map_id id);
+[[nodiscard]] struct map_brush *map_brush_get(struct map *, map_id id);
+[[nodiscard]] const struct map_brush *map_brush_get_c(const struct map *, map_id id);
 [[nodiscard]] struct map_curve *map_entity_curve(struct map *, map_id id);
 [[nodiscard]] const struct map_curve *map_entity_curve_c(const struct map *, map_id id);
 [[nodiscard]] bool map_entity_curve_bounds_ok(
@@ -245,6 +257,8 @@ void map_layer_free(struct map_layer *);
         struct map *, map_id layer_id, const struct map_text *src);
 [[nodiscard]] map_id map_add_light(
         struct map *, map_id level_id, const struct map_light *src);
+[[nodiscard]] map_id map_add_brush(
+        struct map *, map_id layer_id, const struct map_brush *src);
 
 [[nodiscard]] bool map_restore_path(struct map *, const struct map_path *src);
 [[nodiscard]] bool map_restore_wall(struct map *, const struct map_wall *src);
@@ -253,6 +267,7 @@ void map_layer_free(struct map_layer *);
 [[nodiscard]] bool map_restore_text(struct map *, const struct map_text *src);
 [[nodiscard]] bool map_restore_light(
         struct map *, map_id level_id, const struct map_light *src);
+[[nodiscard]] bool map_restore_brush(struct map *, const struct map_brush *src);
 [[nodiscard]] bool map_level_set_lighting(
         struct map *, map_id level_id, const struct map_light_env *env);
 
@@ -332,6 +347,8 @@ void map_area_portals_collect(
 // non-destructive 4-edge resize & validation
 // -----------------------------------------------------------------------------
 
+void map_add_free_hook(struct map *, map_free_fn, void *ctx);
+void map_del_free_hook(struct map *, map_free_fn, void *ctx);
 void map_add_shift_hook(struct map *, map_shift_fn, void *ctx);
 void map_del_shift_hook(struct map *, map_shift_fn, void *ctx);
 

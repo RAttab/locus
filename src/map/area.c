@@ -553,35 +553,33 @@ void map_area_geom_free(struct map_area_geom *g)
     *g = (struct map_area_geom) {0};
 }
 
+struct map_area_cross_ctx
+{
+    const struct map_curve_flat *fa, *fb;
+    struct map_area_ring_geom *ra, *rb;
+};
+
+static void map_area_record_cross_hit(size_t ea, size_t eb, void *ctx)
+{
+    struct map_area_cross_ctx *c = ctx;
+    if (c->ra && ea < c->fa->edge.seg.len)
+        arr_push(&c->ra->cross_hits, c->fa->edge.seg.v[ea]);
+    if (c->rb && eb < c->fb->edge.seg.len)
+        arr_push(&c->rb->cross_hits, c->fb->edge.seg.v[eb]);
+}
+
 static bool map_area_rings_intersect_edges(
         const struct map_curve_flat *fa, const struct map_curve_flat *fb,
         struct map_area_ring_geom *opt_ra, struct map_area_ring_geom *opt_rb)
 {
-    if (!bbox_intersects(fa->bounds, fb->bounds)) return false;
-    size_t na = fa->edge.seg.len;
-    size_t nb = fb->edge.seg.len;
-    if (!na || !nb) return false;
+    if (!fa->edge.seg.len || !fb->edge.seg.len) return false;
+    struct poly_ring_view va = make_poly_ring_view(fa->pts.v, fa->edge.seg.len, fa->bounds);
+    struct poly_ring_view vb = make_poly_ring_view(fb->pts.v, fb->edge.seg.len, fb->bounds);
+    if (!opt_ra && !opt_rb)
+        return poly_rings_intersect(va, vb, nullptr, nullptr);
 
-    bool hit = false;
-    for (size_t ea = 0; ea < na; ++ea) {
-        struct pt a0 = fa->pts.v[ea];
-        struct pt a1 = fa->pts.v[(ea + 1) % fa->pts.len];
-        struct bbox ab = bbox_expand(bbox_from_pt(a0), a1);
-        if (!bbox_intersects(ab, fb->bounds)) continue;
-
-        for (size_t eb = 0; eb < nb; ++eb) {
-            struct pt b0 = fb->pts.v[eb];
-            struct pt b1 = fb->pts.v[(eb + 1) % fb->pts.len];
-            if (!bbox_intersects(ab, bbox_expand(bbox_from_pt(b0), b1))) continue;
-            if (!geom_segs_intersect(a0, a1, b0, b1)) continue;
-
-            hit = true;
-            if (!opt_ra && !opt_rb) return true;
-            if (opt_ra) arr_push(&opt_ra->cross_hits, fa->edge.seg.v[ea]);
-            if (opt_rb) arr_push(&opt_rb->cross_hits, fb->edge.seg.v[eb]);
-        }
-    }
-    return hit;
+    struct map_area_cross_ctx ctx = { .fa = fa, .fb = fb, .ra = opt_ra, .rb = opt_rb };
+    return poly_rings_intersect(va, vb, map_area_record_cross_hit, &ctx);
 }
 
 bool map_area_eval_geom(

@@ -120,6 +120,7 @@ static bool map_validate_bvh_leaf_entity(
     }
     if (kind == map_kind_area || kind == map_kind_area_op)
         return map_validate_bvh_area_leaf(lvl, leaf, id, kind);
+    if (kind == map_kind_brush) return false;
     return true;
 }
 
@@ -372,9 +373,9 @@ static bool map_validate_level_entities(
         const struct map *m, const struct map_level *lvl,
         size_t lvl_ix, bool check_index, size_t *out_ids)
 {
-    if (!lvl->paths.len && !lvl->walls.len && !lvl->portals.len &&
-        !lvl->objects.len && !lvl->texts.len && !lvl->lights.len &&
-        !lvl->groups.len && !lvl->areas.len)
+    if (!lvl->brushes.len && !lvl->paths.len && !lvl->walls.len &&
+        !lvl->portals.len && !lvl->objects.len && !lvl->texts.len &&
+        !lvl->lights.len && !lvl->groups.len && !lvl->areas.len)
     {
         for (size_t j = 0; j < lvl->layers.len; ++j) {
             if (lvl->layers.v[j].items.len) return false;
@@ -440,6 +441,15 @@ static bool map_validate_level_entities(
             bvh_val(&lvl->spatial, t->spatial_node) != t->id)
             return false;
         if (!htable_put(&ctx.item_layers, t->id, t->layer_id).ok) return false;
+    }
+
+    for (size_t i = 0; i < lvl->brushes.len; ++i) {
+        const struct map_brush *br = &lvl->brushes.v[i];
+        if (!map_validate_entity_id(&ctx, br->id, map_kind_brush, i))
+            return false;
+        if (!map_brush_valid(br) || !map_level_find_layer(lvl, br->layer_id))
+            return false;
+        if (!htable_put(&ctx.item_layers, br->id, br->layer_id).ok) return false;
     }
 
     if (!map_validate_level_lights(&ctx)) return false;

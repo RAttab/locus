@@ -18,7 +18,8 @@ build/locus -H -o out.png   # Headless EGL screenshot capture
 
 - [`AGENTS.md`](AGENTS.md) — Project invariants, commands, and stage workflow
 - [`docs/project.md`](docs/project.md) — Vision, core map tools, and current status
-- [`docs/architecture.md`](docs/architecture.md) — Module graph, lifecycle, rendering, and coordinates
+- [`docs/architecture.md`](docs/architecture.md) — Module graph, lifecycle,
+  rendering, and coordinates
 - [`docs/build.md`](docs/build.md) — Dependencies, `#embed` pipeline, and Make targets
 - [`docs/style.md`](docs/style.md) — C23 and Makefile coding conventions
 - [`test/testing.md`](test/testing.md) — Unit testing, fuzzing, and AFL++ harness

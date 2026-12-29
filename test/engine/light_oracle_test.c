@@ -113,6 +113,34 @@ static void t_light_oracle_cpu_raytracer_sun(void)
     struct light_oracle_diff dc = light_oracle_compare(&sc_c, &gpu_c, &cpu_c, 1.5, 48);
     light_oracle_check_diff(test_loc_here(), "sun_scene_c_hard_lwall", &dc, 7.0, 8U);
 
+    // Regression: unroofed L-wall corner (29, 8) grazed 5.4e-6 outside by a crisp
+    // zero-radius 45 deg sun (az = pi/4 + 1.5e-6) must stay lit on both GPU & CPU
+    // (guards against +/-1e-6 segment endpoint fattening in light_oracle_ray_seg()).
+    {
+        const struct light_oracle_wall corner_w[] = {
+            { .a = make_pt(6, 8),  .b = make_pt(29, 8),  .height = 8.4f, .opacity = 1.0f },
+            { .a = make_pt(29, 8), .b = make_pt(29, 33), .height = 8.4f, .opacity = 1.0f },
+        };
+        const struct light_oracle_scene sc_g = {
+            .walls = corner_w, .walls_len = array_len(corner_w),
+        };
+        light_oracle_upload_walls(rl, sc_g.walls, sc_g.walls_len);
+        struct render_light_env env_g = env;
+        env_g.roof_mask = nullptr;
+        env_g.roof_height = 0.0f;
+        env_g.sun.azimuth = (float) (M_PI * 0.25 + 1.5e-6);
+        env_g.sun.elevation = 0.35f;
+        env_g.sun.angular_radius = 0.0f;
+        render_light_set_env(rl, env_g);
+        locus_cleanup(image_free) struct image gg = light_oracle_solve_read(vp, rl, albedo, comp);
+        locus_cleanup(image_free) struct image cg = light_oracle_render_sun(vp, &sc_g, &env_g, false);
+        struct rgba gp = *image_at(&gg, 31U, 10U);
+        struct rgba cp = *image_at(&cg, 31U, 10U);
+        expect_gt(gp.r, 180U);
+        expect_gt(cp.r, 180U);
+        expect_le(light_oracle_rgb_max_diff(gp, cp), 2);
+    }
+
     render_target_free(roof_a);
     render_light_free(rl);
     render_target_free(albedo);
@@ -203,6 +231,100 @@ static void t_light_oracle_cpu_raytracer_local(void)
     locus_cleanup(image_free) struct image cpu_spot = light_oracle_render_local(vp, &sc, &spot_src, true);
     struct light_oracle_diff dp = light_oracle_compare(&sc, &gpu_spot, &cpu_spot, 1.5, 48);
     light_oracle_check_diff(test_loc_here(), "local_spot_hard", &dp, 8.0, 8U);
+
+    // Regression: hard_wall_shadows local light with source_radius < 0.5 * delta_px
+    // (including <= 0.05 * delta_px and 0.0) grazing a finite-height horizontal wall.
+    // Guards both eval_local_pass() honoring raw source_radius in hard mode and
+    // light_oracle_eval_local_px() sampling vertical penumbras whenever r_eff > 1e-5.
+    {
+        const double l_x = 30.9, l_y = 36.9, l_z = 10.4, w_y = 26.0;
+        const float z_ray = (float) (((w_y - 14.5) / (l_y - 14.5)) * l_z);
+        const struct { const char *name; float rs, dz; bool expect_lit; } cases[] = {
+            { "local_hard_tiny_rs_grazing", 0.03168f, 0.0018f, true  },
+            { "local_hard_tiny_rs_blocked", 0.03168f, 0.10f,   false },
+            { "local_hard_zero_rs_blocked", 0.0f,     0.01f,   false },
+            { "local_hard_subthresh_rs",    5e-6f,    5e-6f,   false },
+        };
+        for (size_t i = 0; i < array_len(cases); ++i) {
+            test_scope_push(test_loc_here(), "%s rs=%.5f dz=%.4f",
+                    cases[i].name, (double) cases[i].rs, (double) cases[i].dz);
+            const struct light_oracle_wall hw = {
+                .a = make_pt(4.0, w_y), .b = make_pt(60.0, w_y),
+                .height = z_ray + cases[i].dz, .opacity = 1.0f,
+            };
+            const struct light_oracle_scene hsc = { .walls = &hw, .walls_len = 1U };
+            const struct render_light_src hsrc = {
+                .pos = make_pt(l_x, l_y),
+                .z = (float) l_z,
+                .radius = 36.0f,
+                .core_radius = 12.0f,
+                .falloff = 1.1f,
+                .halo_falloff = 1.2f,
+                .source_radius = cases[i].rs,
+                .center = rgba_white(),
+                .edge = make_rgba(210, 185, 155, 255),
+                .intensity = 0.95f,
+            };
+            light_oracle_upload_walls(rl, hsc.walls, hsc.walls_len);
+            render_light_srcs_clear(rl);
+            render_light_add(rl, hsrc);
+            locus_cleanup(image_free) struct image hgpu = light_oracle_solve_read(vp, rl, albedo, comp);
+            locus_cleanup(image_free) struct image hcpu = light_oracle_render_local(vp, &hsc, &hsrc, true);
+
+            struct rgba gp = *image_at(&hgpu, 29U, 14U);
+            struct rgba cp = *image_at(&hcpu, 29U, 14U);
+            if (cases[i].expect_lit) {
+                expect_gt(gp.r, 40U);
+                expect_gt(cp.r, 40U);
+                expect_le(light_oracle_rgb_max_diff(gp, cp), 10);
+            }
+            else {
+                expect_le(gp.r, 1U);
+                expect_le(cp.r, 1U);
+            }
+            struct light_oracle_diff hd = light_oracle_compare(&hsc, &hgpu, &hcpu, 1.8, 52);
+            light_oracle_check_diff(
+                    test_loc_here(), cases[i].name, &hd, cases[i].expect_lit ? 8.0 : 4.0, 4U);
+            test_scope_pop();
+        }
+    }
+
+    // Regression: hard-edged spotlight (cone_soft == 0) whose beam edge passes ~1.1e-5 rad
+    // outside pixels (26,26)..(34,34) must stay lit on GPU (guards against degree-3 GPU
+    // acos() polynomial +1.6e-5 rad bias in eval_cone_mask()).
+    {
+        const struct light_oracle_scene empty_sc = {0};
+        const double lx = 38.3653, ly = 38.3652;
+        const float spread = 0.45f;
+        const float ang = (float) (atan2(24.0 - ly, 24.0 - lx) - (double) spread);
+        const struct render_light_src ssrc = {
+            .pos = make_pt(lx, ly),
+            .z = 4.0f,
+            .radius = 44.5f,
+            .core_radius = 12.0f,
+            .falloff = 1.0f,
+            .halo_falloff = 1.0f,
+            .source_radius = 0.0f,
+            .angle = ang,
+            .spread = spread,
+            .cone_soft = 0.0f,
+            .center = rgba_white(),
+            .edge = rgba_white(),
+            .intensity = 1.0f,
+        };
+        light_oracle_upload_walls(rl, nullptr, 0U);
+        render_light_srcs_clear(rl);
+        render_light_add(rl, ssrc);
+        locus_cleanup(image_free) struct image sgpu = light_oracle_solve_read(vp, rl, albedo, comp);
+        locus_cleanup(image_free) struct image scpu = light_oracle_render_local(vp, &empty_sc, &ssrc, false);
+        for (uint32_t k = 26U; k <= 34U; ++k) {
+            struct rgba gp = *image_at(&sgpu, k, k);
+            struct rgba cp = *image_at(&scpu, k, k);
+            expect_gt(gp.r, 150U);
+            expect_gt(cp.r, 150U);
+            expect_le(light_oracle_rgb_max_diff(gp, cp), 2);
+        }
+    }
 
     render_light_free(rl);
     render_target_free(albedo);
@@ -798,32 +920,58 @@ static void light_oracle_fuzz_sun(
             light_oracle_render_sun(ctx->vp, &sc, &env, hard_walls);
 
     struct light_oracle_scene cmp_sc = sc;
-    struct light_oracle_wall cmp_walls[24];
-    if (roofed) {
-        // Also skip the 1-px GL_LINEAR bilinear roof-mask boundary projected onto the floor.
-        double s_r = (double) roof_h / (double) tanf(env.sun.elevation);
-        double sx = -(double) cosf(env.sun.azimuth) * s_r;
-        double sy = -(double) sinf(env.sun.azimuth) * s_r;
+    struct light_oracle_wall cmp_walls[64];
+    size_t cmp_n = sc.walls_len;
+    bool crisp_sun = tanf(env.sun.angular_radius) <= 1e-5f;
+    bool hard_wall_ray = hard_walls || crisp_sun;
+    bool use_cmp = roofed || hard_wall_ray;
+    if (use_cmp) {
         memcpy(cmp_walls, sc.walls, sc.walls_len * sizeof(cmp_walls[0]));
-        size_t n = sc.walls_len;
-        struct pt rc[4] = {
-            make_pt(x0 - sx, y0 - sy), make_pt(x1 - sx, y0 - sy),
-            make_pt(x1 - sx, y1 - sy), make_pt(x0 - sx, y1 - sy),
-        };
-        for (size_t i = 0; i < 4; ++i)
-            cmp_walls[n++] = (struct light_oracle_wall) { .a = rc[i], .b = rc[(i + 1) & 3U] };
-        // On a razor-sharp 1-ray sun with under-roof transit attenuation, the 2 outer
-        // silhouette corner rays also graze the 1-px GL_LINEAR roof-mask corner.
-        if (env.sun.indoor_atten > 0.0f && env.sun.angular_radius == 0.0f) {
-            size_t c0 = (sx * sy >= 0.0) ? 1U : 0U;
-            cmp_walls[n++] = (struct light_oracle_wall) { .a = corners[c0], .b = rc[c0] };
-            cmp_walls[n++] = (struct light_oracle_wall) {
-                .a = corners[c0 + 2U], .b = rc[c0 + 2U],
+        double d_x = -(double) cosf(env.sun.azimuth);
+        double d_y = -(double) sinf(env.sun.azimuth);
+        double inv_tan = 1.0 / (double) tanf(env.sun.elevation);
+        if (roofed) {
+            // Also skip the 1-px GL_LINEAR bilinear roof-mask boundary projected onto the floor.
+            double s_r = (double) roof_h * inv_tan;
+            double sx = d_x * s_r;
+            double sy = d_y * s_r;
+            struct pt rc[4] = {
+                make_pt(x0 - sx, y0 - sy), make_pt(x1 - sx, y0 - sy),
+                make_pt(x1 - sx, y1 - sy), make_pt(x0 - sx, y1 - sy),
             };
+            for (size_t i = 0; i < 4; ++i)
+                cmp_walls[cmp_n++] = (struct light_oracle_wall) { .a = rc[i], .b = rc[(i + 1) & 3U] };
+            // On a razor-sharp 1-ray sun with under-roof transit attenuation, the 2 outer
+            // silhouette corner rays also graze the 1-px GL_LINEAR roof-mask corner.
+            if (env.sun.indoor_atten > 0.0f && crisp_sun) {
+                size_t c0 = (sx * sy >= 0.0) ? 1U : 0U;
+                cmp_walls[cmp_n++] = (struct light_oracle_wall) { .a = corners[c0], .b = rc[c0] };
+                cmp_walls[cmp_n++] = (struct light_oracle_wall) {
+                    .a = corners[c0 + 2U], .b = rc[c0 + 2U],
+                };
+            }
         }
-        assert(n <= array_len(cmp_walls));
+        // On any single-ray hard wall shadow (hard_walls or crisp_sun), exact 45 deg
+        // wall-endpoint rays straddle float32 vs float64 sign flips at pixel centers;
+        // exclude their 1-px ridge.
+        if (hard_wall_ray) {
+            for (size_t i = 0; i < sc.walls_len && cmp_n + 2 <= array_len(cmp_walls); ++i) {
+                double sh = sc.walls[i].infinite ? 96.0 : (double) sc.walls[i].height * inv_tan;
+                double wx = d_x * sh;
+                double wy = d_y * sh;
+                cmp_walls[cmp_n++] = (struct light_oracle_wall) {
+                    .a = sc.walls[i].a,
+                    .b = make_pt(sc.walls[i].a.x - wx, sc.walls[i].a.y - wy),
+                };
+                cmp_walls[cmp_n++] = (struct light_oracle_wall) {
+                    .a = sc.walls[i].b,
+                    .b = make_pt(sc.walls[i].b.x - wx, sc.walls[i].b.y - wy),
+                };
+            }
+        }
+        assert(cmp_n <= array_len(cmp_walls));
         cmp_sc.walls = cmp_walls;
-        cmp_sc.walls_len = n;
+        cmp_sc.walls_len = cmp_n;
     }
 
     struct light_oracle_diff d = light_oracle_compare(&cmp_sc, &gpu, &cpu, 1.8, 52);
@@ -950,7 +1098,52 @@ static void light_oracle_fuzz_local(
     locus_cleanup(image_free) struct image cpu =
             light_oracle_render_local(ctx->vp, &sc, &src, hard_walls);
 
-    struct light_oracle_diff d = light_oracle_compare(&sc, &gpu, &cpu, 1.8, 52);
+    struct light_oracle_scene cmp_sc = sc;
+    struct light_oracle_wall cmp_walls[24];
+    bool hard_cone = src.spread > 0.0f && src.cone_soft <= 1e-5f;
+    if (hard_cone || hard_walls) {
+        memcpy(cmp_walls, sc.walls, sc.walls_len * sizeof(cmp_walls[0]));
+        size_t n = sc.walls_len;
+        if (hard_cone) {
+            // Exclude the 2 zero-width hard-cone boundary rays where float32 vs float64
+            // dot(d, dir) == cos(spread) ties can flip at exact diagonal pixel centers.
+            double a_lo = (double) src.angle - (double) src.spread;
+            double a_hi = (double) src.angle + (double) src.spread;
+            cmp_walls[n++] = (struct light_oracle_wall) {
+                .a = src.pos,
+                .b = make_pt(src.pos.x + cos(a_lo) * (double) src.radius,
+                             src.pos.y + sin(a_lo) * (double) src.radius),
+            };
+            cmp_walls[n++] = (struct light_oracle_wall) {
+                .a = src.pos,
+                .b = make_pt(src.pos.x + cos(a_hi) * (double) src.radius,
+                             src.pos.y + sin(a_hi) * (double) src.radius),
+            };
+        }
+        if (hard_walls) {
+            // Exclude zero-width hard-wall endpoint shadow rays where float32 light pos
+            // rounding vs float64 can flip sign along exact diagonal corner rays.
+            for (size_t i = 0; i < sc.walls_len && n + 2 <= array_len(cmp_walls); ++i) {
+                struct pt eps[2] = { sc.walls[i].a, sc.walls[i].b };
+                for (size_t k = 0; k < 2; ++k) {
+                    double ex = eps[k].x - src.pos.x;
+                    double ey = eps[k].y - src.pos.y;
+                    double d = hypot(ex, ey);
+                    if (d <= 1e-4 || d >= (double) src.radius) continue;
+                    cmp_walls[n++] = (struct light_oracle_wall) {
+                        .a = eps[k],
+                        .b = make_pt(src.pos.x + (ex / d) * (double) src.radius,
+                                     src.pos.y + (ey / d) * (double) src.radius),
+                    };
+                }
+            }
+        }
+        assert(n <= array_len(cmp_walls));
+        cmp_sc.walls = cmp_walls;
+        cmp_sc.walls_len = n;
+    }
+
+    struct light_oracle_diff d = light_oracle_compare(&cmp_sc, &gpu, &cpu, 1.8, 52);
     test_scope_push(
             test_loc_here(),
             "fuzz_local lwall=%d inf=%d wh=%.1f pos=(%.1f,%.1f) z=%.1f r=%.1f rs=%.2f sp=%.2f hard=%d",

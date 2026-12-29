@@ -946,6 +946,78 @@ static void t_map_curve_overflow_and_eq(void)
     }
 }
 
+static void t_map_curve_reverse(void)
+{
+    // Open curve with line, bulge, quad, and cubic segments: double reverse is identity.
+    const struct pt open_pts[] = {
+        { 0.0, 0.0 }, { 4.0, 0.0 }, { 8.0, 2.0 }, { 12.0, 0.0 }, { 16.0, 4.0 },
+    };
+    locus_cleanup(map_curve_free) struct map_curve open = mcurve_make_poly(open_pts, 5, false);
+    open.segs.v[1] = (struct map_curve_seg) { .kind = map_seg_bulge, .bulge = 0.4 };
+    open.segs.v[2] = (struct map_curve_seg) {
+        .kind = map_seg_quad, .c1 = make_pt(10.0, -3.0),
+    };
+    open.segs.v[3] = (struct map_curve_seg) {
+        .kind = map_seg_cubic, .c1 = make_pt(13.0, 1.0), .c2 = make_pt(15.0, 3.0),
+    };
+
+    locus_cleanup(map_curve_free) struct map_curve open_rev = map_curve_reverse(&open);
+    expect(map_curve_valid(&open_rev));
+    expect_eq(open_rev.segs.v[0].kind, map_seg_cubic);
+    expect(pt_eq(open_rev.segs.v[0].c1, open.segs.v[3].c2));
+    expect(pt_eq(open_rev.segs.v[0].c2, open.segs.v[3].c1));
+    expect_eq(open_rev.segs.v[2].kind, map_seg_bulge);
+    expect_near(open_rev.segs.v[2].bulge, -0.4, 1e-12);
+
+    locus_cleanup(map_curve_free) struct map_curve open_rt = map_curve_reverse(&open_rev);
+    expect(map_curve_eq(&open_rt, &open));
+
+    // Closed curve reverses signed area and double reverse restores exact curve.
+    const struct pt ring_pts[] = {
+        { 0.0, 0.0 }, { 10.0, 0.0 }, { 10.0, 10.0 }, { 0.0, 10.0 },
+    };
+    locus_cleanup(map_curve_free) struct map_curve closed = mcurve_make_poly(ring_pts, 4, true);
+    closed.segs.v[0] = (struct map_curve_seg) { .kind = map_seg_bulge, .bulge = 0.25 };
+    closed.segs.v[2] = (struct map_curve_seg) {
+        .kind = map_seg_cubic, .c1 = make_pt(7.0, 12.0), .c2 = make_pt(3.0, 12.0),
+    };
+
+    locus_cleanup(map_curve_free) struct map_curve closed_rev = map_curve_reverse(&closed);
+    expect(map_curve_valid(&closed_rev));
+    locus_cleanup(map_curve_flat_free) struct map_curve_flat f0 = {0}, f1 = {0};
+    require(map_curve_flatten(&closed, 0.1, &f0));
+    require(map_curve_flatten(&closed_rev, 0.1, &f1));
+    locus_cleanup(poly_free) struct poly p0 = {0}, p1 = {0};
+    poly_add_ring(&p0, f0.pts.v, f0.pts.len, poly_ring_outer);
+    poly_add_ring(&p1, f1.pts.v, f1.pts.len, poly_ring_outer);
+    expect_near(poly_ring_signed_area(&p1, 0), -poly_ring_signed_area(&p0, 0), 1e-6);
+
+    locus_cleanup(map_curve_free) struct map_curve closed_rt = map_curve_reverse(&closed_rev);
+    expect(map_curve_eq(&closed_rt, &closed));
+
+    // n == 2 closed curve + vertex fillet/smooth preservation + n <= 1 trivial curve.
+    const struct pt two_pts[] = { { 0.0, 0.0 }, { 6.0, 0.0 } };
+    locus_cleanup(map_curve_free) struct map_curve c2 = mcurve_make_poly(two_pts, 2, true);
+    c2.pts.v[0].fillet = 0.5;
+    c2.pts.v[1].smooth = true;
+    c2.segs.v[0] = (struct map_curve_seg) { .kind = map_seg_bulge, .bulge = 0.6 };
+    c2.segs.v[1] = (struct map_curve_seg) { .kind = map_seg_bulge, .bulge = -0.2 };
+    locus_cleanup(map_curve_free) struct map_curve c2_rev = map_curve_reverse(&c2);
+    expect(map_curve_valid(&c2_rev));
+    expect(c2_rev.pts.v[0].smooth);
+    expect_near(c2_rev.pts.v[1].fillet, 0.5, 1e-12);
+    expect_near(c2_rev.segs.v[0].bulge, -0.6, 1e-12);
+    expect_near(c2_rev.segs.v[1].bulge, 0.2, 1e-12);
+    locus_cleanup(map_curve_free) struct map_curve c2_rt = map_curve_reverse(&c2_rev);
+    expect(map_curve_eq(&c2_rt, &c2));
+
+    locus_cleanup(map_curve_free) struct map_curve c1 = {0};
+    map_curve_push(&c1, make_pt(1.0, 2.0));
+    locus_cleanup(map_curve_free) struct map_curve c1_rev = map_curve_reverse(&c1);
+    expect_eq(c1_rev.pts.len, 1U);
+    expect(pt_eq(c1_rev.pts.v[0].pos, make_pt(1.0, 2.0)));
+}
+
 
 // -----------------------------------------------------------------------------
 // fuzz
@@ -1127,5 +1199,6 @@ static const struct test_case curve_tests[] = {
     test_case(map_curve_self_hits),
     test_case(map_curve_edits),
     test_case(map_curve_overflow_and_eq),
+    test_case(map_curve_reverse),
     test_fuzz_case(map_curve_fuzz),
 };

@@ -198,7 +198,7 @@ static bool light_oracle_ray_seg(
     double ox = a.x - p.x, oy = a.y - p.y;
     double s = (ox * ey - oy * ex) / denom;
     double u = (ox * dir.y - oy * dir.x) / denom;
-    if (s <= 1e-6 || s >= max_s || u < -1e-6 || u > 1.0 + 1e-6) return false;
+    if (s <= 1e-6 || s >= max_s || u < 0.0 || u > 1.0) return false;
     *out_s = s;
     return true;
 }
@@ -498,11 +498,11 @@ static void light_oracle_eval_local_px(
         ? (double) src->source_radius : locus_max((double) src->source_radius, min_r);
     size_t nu_cfg = rc->opts.local_u ? rc->opts.local_u : 9U;
     size_t nv_cfg = rc->opts.local_v ? rc->opts.local_v : 3U;
-    bool use_u_wall = !rc->opts.hard_walls && r_eff > 0.05 * rc->delta_px;
+    bool use_u_wall = !rc->opts.hard_walls && r_eff > 1e-5;
     double r_obj_eff = locus_min((double) src->source_radius, 0.70 * d);
     bool use_u_obj = rc->opts.soft_objs && r_obj_eff > 1e-5;
     bool use_u = use_u_wall || use_u_obj;
-    bool use_v = r_eff > 0.05 * rc->delta_px;
+    bool use_v = r_eff > 1e-5;
     size_t n_samples = 1U;
     if (use_u && use_v) n_samples = nu_cfg * nv_cfg;
     else if (use_v) n_samples = locus_max(nv_cfg * 8U, 48U);

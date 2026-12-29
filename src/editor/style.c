@@ -315,6 +315,7 @@ static void editor_style_init_area(struct editor_style *s)
             .isect = ui_st.status.warn,
             .wash_alpha = editor_wash_base,
             .outline_w = editor_stroke_em,
+            .cursor = { .alpha = editor_alpha_strong, .dot_r = 2.0 },
             .close = { .alpha = editor_alpha_mid, .width = editor_stroke_base },
         },
         .pick = {
@@ -448,6 +449,22 @@ static void editor_style_init_light(struct editor_style *s)
     s->light.tabs.pad = make_dim(ui_gap_sm, ui_gap_sm);
 }
 
+static void editor_style_init_brush(struct editor_style *s)
+{
+    s->brush = (typeof(s->brush)) {
+        .paint  = { .color = rgba_alpha(ui_st.accent.fg,    editor_alpha_strong), .width = editor_stroke_base },
+        .erase  = { .color = rgba_alpha(ui_st.status.error, editor_alpha_strong), .width = editor_stroke_base },
+        .smooth = { .color = rgba_alpha(ui_st.fg.muted,     editor_alpha_strong), .width = editor_stroke_base },
+        .locked = { .color = rgba_alpha(ui_st.status.warn,  editor_alpha_strong), .width = editor_stroke_base },
+        .center_dot = { .r = 2.0 },
+        .inner = {
+            .alpha = editor_alpha_dim,
+            .width = editor_stroke_hairline,
+            .dash = { .len = 4.0f, .gap = 4.0f },
+        },
+    };
+}
+
 static void editor_style_init_panel(struct editor_style *s)
 {
     s->panel = (typeof(s->panel)) {
@@ -461,6 +478,7 @@ static void editor_style_init_panel(struct editor_style *s)
         .lbl_w = {
             .layer = 56,
             .area = 78,
+            .brush = 68,
             .path = 56,
             .wall = 64,
             .portal = 64,
@@ -469,6 +487,7 @@ static void editor_style_init_panel(struct editor_style *s)
             .light = 82,
         },
         .area_ops_max_h = 128,
+        .brush_masks_max_h = 120,
     };
 }
 
@@ -482,5 +501,6 @@ static void editor_style_init(void)
     editor_style_init_area(s);
     editor_style_init_overlay(s);
     editor_style_init_light(s);
+    editor_style_init_brush(s);
     editor_style_init_panel(s);
 }

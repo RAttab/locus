@@ -984,12 +984,11 @@ static void t_editor_tool_ops_and_tool_panel(void)
     chrome_workspace_set_tool(session_tool_area, true);
     engine_step();
 
-    // Clearing area ops back to nullptr restores built-in stub cleanly without leaks.
+    // Clearing area ops back to nullptr restores the default Area tool cleanly without leaks.
     editor_set_tool_ops(session_tool_area, nullptr);
     engine_step();
     expect_null(editor_spy_area);
-    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("tool_name"))));
-    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("area.tool_shortcut"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("area.shape_rect"))));
 
     editor_test_end();
     expect_null(editor_spy_wall);
@@ -1079,6 +1078,7 @@ static void t_editor_focus_and_space_pan(void)
 #include "editor/select_objects_test.c"
 #include "editor/text_tool_test.c"
 #include "editor/light_test.c"
+#include "editor/brush_tool_test.c"
 #include "editor/render_export_test.c"
 
 
@@ -1113,6 +1113,7 @@ static const struct test_case editor_tests[] = {
     test_case(editor_area_ops_border_pick_bake_and_scatter),
     test_case(editor_area_select_integration),
     test_case(editor_area_edge_cases),
+    test_case(editor_area_circle_brush),
     test_case(editor_object_tool_workflow),
     test_case(editor_area_scatter_color_and_bake),
     test_case(editor_objects_and_text_headless_render),
@@ -1132,6 +1133,9 @@ static const struct test_case editor_tests[] = {
     test_case(editor_light_interaction_regressions),
     test_case(editor_light_headless_regressions),
     test_case(editor_light_roof_zoom_invariant),
+    test_case(editor_brush_tool_workflow),
+    test_case(editor_brush_select_integration),
+    test_case(editor_brush_headless_render),
     test_case(editor_render_export_tile_and_thumb),
     test_case(editor_render_export_regressions),
     test_case(editor_render_export_parity),

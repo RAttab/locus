@@ -410,7 +410,7 @@ static bool session_move_collect_leaf(
     if (kind == map_kind_nil) return true;
     *saw_valid = true;
     if (!htable_put(seen, id, 1).ok) return true;
-    if (kind == map_kind_area_op) return true;
+    if (kind == map_kind_area_op || kind == map_kind_brush) return true;
 
     if (kind == map_kind_area)
         return session_move_collect_area(c, id, dx, dy);
@@ -698,6 +698,9 @@ static bool session_push_entities_layer(
 
 bool session_set_entities_layer(const map_id *ids, size_t len, map_id layer_id)
 {
+    if (!sess.map || !ids || !len || !map_layer_c(sess.map, layer_id, nullptr))
+        return false;
+    session_brush_stroke_cancel_impl(true);
     return session_push_entities_layer(ids, len, layer_id, true);
 }
 
@@ -729,6 +732,7 @@ typedef arr(struct session_del_group_entry) session_del_group_arr;
 struct session_hist_del_ents
 {
     map_id level_id;
+    map_brush_arr brushes;
     map_path_arr paths;
     map_wall_arr walls;
     map_portal_arr portals;
@@ -739,6 +743,7 @@ struct session_hist_del_ents
     session_area_op_snap_arr ops;
     session_del_group_arr groups;
     map_group_arr pruned_groups;
+    session_layer_order_arr prev_orders;
 };
 
 static uint32_t session_del_group_depth(const struct map *m, map_id group_id)
@@ -774,7 +779,7 @@ static bool session_hist_del_ents_apply(void *raw, void *doc)
     struct session_hist_del_ents *c = raw;
     struct map *m = doc;
     size_t n_portals = 0, n_ops = 0, n_areas = 0, n_walls = 0;
-    size_t n_paths = 0, n_objs = 0, n_texts = 0, n_lights = 0;
+    size_t n_paths = 0, n_objs = 0, n_texts = 0, n_brushes = 0, n_lights = 0;
     size_t n_groups = 0, n_pruned = 0;
 
     for (; n_portals < c->portals.len; ++n_portals) {
@@ -798,6 +803,9 @@ static bool session_hist_del_ents_apply(void *raw, void *doc)
     for (; n_texts < c->texts.len; ++n_texts) {
         if (!map_del_entity(m, c->texts.v[n_texts].id)) goto fail;
     }
+    for (; n_brushes < c->brushes.len; ++n_brushes) {
+        if (!map_del_entity(m, c->brushes.v[n_brushes].id)) goto fail;
+    }
     for (; n_lights < c->lights.len; ++n_lights) {
         if (!map_del_entity(m, c->lights.v[n_lights].id)) goto fail;
     }
@@ -819,6 +827,8 @@ fail:
     }
     for (size_t i = n_lights; i > 0; --i)
         (void) map_restore_light(m, c->level_id, &c->lights.v[i - 1]);
+    for (size_t i = n_brushes; i > 0; --i)
+        (void) map_restore_brush(m, &c->brushes.v[i - 1]);
     for (size_t i = n_texts; i > 0; --i)
         (void) map_restore_text(m, &c->texts.v[i - 1]);
     for (size_t i = n_objs; i > 0; --i)
@@ -836,6 +846,7 @@ fail:
     }
     for (size_t i = n_portals; i > 0; --i)
         (void) map_restore_portal(m, &c->portals.v[i - 1]);
+    session_layer_orders_restore(m, &c->prev_orders);
     return false;
 }
 
@@ -844,7 +855,7 @@ static bool session_hist_del_ents_revert(void *raw, void *doc)
     struct session_hist_del_ents *c = raw;
     struct map *m = doc;
     size_t n_pruned = 0, n_groups = 0;
-    size_t n_paths = 0, n_walls = 0, n_objs = 0, n_texts = 0, n_lights = 0;
+    size_t n_brushes = 0, n_paths = 0, n_walls = 0, n_objs = 0, n_texts = 0, n_lights = 0;
     size_t n_areas = 0, n_ops = 0, n_portals = 0;
 
     for (; n_pruned < c->pruned_groups.len; ++n_pruned) {
@@ -856,6 +867,9 @@ static bool session_hist_del_ents_revert(void *raw, void *doc)
         if (!session_del_restore_empty_group(
                 m, c->level_id, &c->groups.v[n_groups].group))
             goto fail;
+    }
+    for (; n_brushes < c->brushes.len; ++n_brushes) {
+        if (!map_restore_brush(m, &c->brushes.v[n_brushes])) goto fail;
     }
     for (; n_paths < c->paths.len; ++n_paths) {
         if (!map_restore_path(m, &c->paths.v[n_paths])) goto fail;
@@ -886,6 +900,7 @@ static bool session_hist_del_ents_revert(void *raw, void *doc)
     for (; n_portals < c->portals.len; ++n_portals) {
         if (!map_restore_portal(m, &c->portals.v[n_portals])) goto fail;
     }
+    session_layer_orders_restore(m, &c->prev_orders);
     return true;
 
 fail:
@@ -897,6 +912,7 @@ fail:
     for (size_t i = n_objs; i > 0; --i) (void) map_del_entity(m, c->objects.v[i - 1].id);
     for (size_t i = n_walls; i > 0; --i) (void) map_del_entity(m, c->walls.v[i - 1].id);
     for (size_t i = n_paths; i > 0; --i) (void) map_del_entity(m, c->paths.v[i - 1].id);
+    for (size_t i = n_brushes; i > 0; --i) (void) map_del_entity(m, c->brushes.v[i - 1].id);
     for (size_t i = n_groups; i > 0; --i)
         (void) map_del_entity(m, c->groups.v[i - 1].group.id);
     for (size_t i = n_pruned; i > 0; --i) {
@@ -909,6 +925,7 @@ fail:
 static void session_hist_del_ents_free(void *raw)
 {
     struct session_hist_del_ents *c = raw;
+    for (size_t i = 0; i < c->brushes.len; ++i) map_brush_free(&c->brushes.v[i]);
     for (size_t i = 0; i < c->paths.len; ++i) map_path_free(&c->paths.v[i]);
     for (size_t i = 0; i < c->walls.len; ++i) map_wall_free(&c->walls.v[i]);
     for (size_t i = 0; i < c->portals.len; ++i) map_portal_free(&c->portals.v[i]);
@@ -920,6 +937,7 @@ static void session_hist_del_ents_free(void *raw)
     for (size_t i = 0; i < c->groups.len; ++i) map_group_free(&c->groups.v[i].group);
     for (size_t i = 0; i < c->pruned_groups.len; ++i)
         map_group_free(&c->pruned_groups.v[i]);
+    arr_free(&c->brushes);
     arr_free(&c->paths);
     arr_free(&c->walls);
     arr_free(&c->portals);
@@ -930,6 +948,7 @@ static void session_hist_del_ents_free(void *raw)
     arr_free(&c->ops);
     arr_free(&c->groups);
     arr_free(&c->pruned_groups);
+    session_layer_orders_free(&c->prev_orders);
     mem_free(c);
 }
 
@@ -959,7 +978,10 @@ static bool session_del_collect_one(
     if (!c->level_id) c->level_id = lvl_id;
     else if (lvl_id != c->level_id) return false;
 
-    if (kind == map_kind_path) {
+    if (kind == map_kind_brush) {
+        arr_push(&c->brushes, map_brush_clone(map_brush_get_c(sess.map, id)));
+    }
+    else if (kind == map_kind_path) {
         arr_push(&c->paths, map_path_clone(map_path_get_c(sess.map, id)));
     }
     else if (kind == map_kind_wall) {
@@ -1032,9 +1054,17 @@ static void session_del_collect_pruned_groups(
     }
 }
 
+static void session_del_snap_layer(
+        struct htable *seen_layers, map_id lid, session_layer_order_arr *out)
+{
+    if (lid && htable_put(seen_layers, lid, 1).ok)
+        session_layer_orders_snap_push(sess.map, lid, out);
+}
+
 bool session_del_entities(const map_id *ids, size_t len)
 {
     if (!sess.map || !ids || !len) return false;
+    session_brush_stroke_cancel_impl(true);
 
     locus_cleanup(htable_free) struct htable seen = {0};
     struct session_hist_del_ents *c = mem_alloc_t(c);
@@ -1076,7 +1106,29 @@ bool session_del_entities(const map_id *ids, size_t len)
 
     session_del_collect_pruned_groups(c, &seen);
 
-    size_t total = c->paths.len + c->walls.len + c->portals.len
+    locus_cleanup(htable_free) struct htable seen_layers = {0};
+    for (size_t i = 0; i < c->brushes.len; ++i)
+        session_del_snap_layer(&seen_layers, c->brushes.v[i].layer_id, &c->prev_orders);
+    for (size_t i = 0; i < c->paths.len; ++i)
+        session_del_snap_layer(&seen_layers, c->paths.v[i].layer_id, &c->prev_orders);
+    for (size_t i = 0; i < c->walls.len; ++i)
+        session_del_snap_layer(&seen_layers, c->walls.v[i].layer_id, &c->prev_orders);
+    for (size_t i = 0; i < c->portals.len; ++i) {
+        if (c->portals.v[i].host.id == map_id_nil)
+            session_del_snap_layer(&seen_layers, c->portals.v[i].layer_id, &c->prev_orders);
+    }
+    for (size_t i = 0; i < c->objects.len; ++i)
+        session_del_snap_layer(&seen_layers, c->objects.v[i].layer_id, &c->prev_orders);
+    for (size_t i = 0; i < c->texts.len; ++i)
+        session_del_snap_layer(&seen_layers, c->texts.v[i].layer_id, &c->prev_orders);
+    for (size_t i = 0; i < c->ops.len; ++i)
+        session_del_snap_layer(&seen_layers, c->ops.v[i].op.layer_id, &c->prev_orders);
+    for (size_t i = 0; i < c->areas.len; ++i) {
+        for (size_t j = 0; j < c->areas.v[i].ops.len; ++j)
+            session_del_snap_layer(&seen_layers, c->areas.v[i].ops.v[j].layer_id, &c->prev_orders);
+    }
+
+    size_t total = c->brushes.len + c->paths.len + c->walls.len + c->portals.len
         + c->objects.len + c->texts.len + c->lights.len
         + c->areas.len + c->ops.len + c->groups.len;
     if (!total) {
@@ -1087,10 +1139,14 @@ bool session_del_entities(const map_id *ids, size_t len)
     uint32_t topics = session_topic_entities | session_topic_history;
     if (c->lights.len > 0) topics |= session_topic_lights;
 
+    size_t brush_bytes = c->brushes.len * sizeof(*c->brushes.v);
+    for (size_t i = 0; i < c->brushes.len; ++i)
+        brush_bytes += session_brush_mem_bytes(&c->brushes.v[i]);
+
     struct str lbl = total == 1 ? str_lit("Delete Entity") : str_lit("Delete Entities");
     return session_push_hist(
             &session_hist_del_ents_ops, c, lbl, 0,
-            sizeof(*c) + c->paths.len * sizeof(*c->paths.v)
+            sizeof(*c) + brush_bytes + c->paths.len * sizeof(*c->paths.v)
                 + c->walls.len * sizeof(*c->walls.v)
                 + c->portals.len * sizeof(*c->portals.v)
                 + c->objects.len * sizeof(*c->objects.v)

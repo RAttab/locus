@@ -117,6 +117,9 @@ void map_level_free(struct map_level *lvl)
     for (size_t i = 0; i < lvl->areas.len; ++i)
         map_area_free(&lvl->areas.v[i]);
     arr_free(&lvl->areas);
+    for (size_t i = 0; i < lvl->brushes.len; ++i)
+        map_brush_free(&lvl->brushes.v[i]);
+    arr_free(&lvl->brushes);
     for (size_t i = 0; i < lvl->layers.len; ++i)
         map_layer_free(&lvl->layers.v[i]);
     arr_free(&lvl->layers);
@@ -232,9 +235,51 @@ static void map_init_default_layers(
 // lifecycle & IDs
 // -----------------------------------------------------------------------------
 
+void map_add_free_hook(struct map *m, map_free_fn fn, void *ctx)
+{
+    assert(m && fn);
+    for (size_t i = 0; i < m->free_hooks.len; ++i) {
+        if (m->free_hooks.v[i].fn == fn && m->free_hooks.v[i].ctx == ctx)
+            return;
+    }
+    arr_push(&m->free_hooks, ((struct map_free_hook) { .fn = fn, .ctx = ctx }));
+}
+
+void map_del_free_hook(struct map *m, map_free_fn fn, void *ctx)
+{
+    assert(m && fn);
+    for (size_t i = 0; i < m->free_hooks.len; ++i) {
+        if (m->free_hooks.v[i].fn == fn && m->free_hooks.v[i].ctx == ctx) {
+            arr_erase(&m->free_hooks, i);
+            return;
+        }
+    }
+}
+
+static void map_fire_free_hooks(struct map *m)
+{
+    if (!m->free_hooks.len) return;
+
+    struct map_free_hook stack_buf[16];
+    locus_cleanup(arr_cleanup) arr(struct map_free_hook) heap_buf = {0};
+    const struct map_free_hook *hooks = stack_buf;
+    size_t n = m->free_hooks.len;
+    if (n <= array_len(stack_buf)) {
+        memcpy(stack_buf, m->free_hooks.v, n * sizeof(stack_buf[0]));
+    }
+    else {
+        arr_append(&heap_buf, m->free_hooks.v, n);
+        hooks = heap_buf.v;
+    }
+
+    for (size_t i = 0; i < n; ++i)
+        hooks[i].fn(m, hooks[i].ctx);
+}
+
 void map_free(struct map *m)
 {
     if (!m) return;
+    map_fire_free_hooks(m);
     for (size_t i = 0; i < m->levels.len; ++i)
         map_level_free(&m->levels.v[i]);
     arr_free(&m->levels);
@@ -242,6 +287,7 @@ void map_free(struct map *m)
     map_palette_free(&m->palette);
     htable_free(&m->id_index);
     arr_free(&m->shift_hooks);
+    arr_free(&m->free_hooks);
     strbuf_free(&m->name);
     mem_free(m);
 }
@@ -511,10 +557,15 @@ const struct map_layer *map_layer_c(
 
 struct map_layer *map_active_layer(struct map *m)
 {
+    return (struct map_layer *) map_active_layer_c(m);
+}
+
+const struct map_layer *map_active_layer_c(const struct map *m)
+{
     assert(m);
-    struct map_level *lvl = map_active_level(m);
+    const struct map_level *lvl = map_active_level_c(m);
     if (!lvl) return nullptr;
-    return map_layer(m, lvl->active_layer, nullptr);
+    return map_layer_c(m, lvl->active_layer, nullptr);
 }
 
 bool map_set_active_layer(struct map *m, map_id layer_id)
@@ -759,6 +810,11 @@ bool map_index_rebuild_level(struct map *m, size_t lvl_ix, uint64_t *out_max_seq
                     m, a->ops.v[j].id, map_pack_area_op_ix(lvl_ix, i, j), out_max_seq))
                 return false;
         }
+    }
+    for (size_t i = 0; i < lvl->brushes.len; ++i) {
+        if (!map_index_put_seq(
+                m, lvl->brushes.v[i].id, map_pack_entity_ix(lvl_ix, i), out_max_seq))
+            return false;
     }
     return true;
 }

@@ -679,6 +679,15 @@ static void t_editor_render_export_parity(void)
     require_not_null(lvl1);
     map_id print_layer = lvl1->active_layer;
 
+    locus_cleanup(map_layer_def_free) struct map_layer_def shadow_def = {
+        .name = strbuf_from(str_lit("Raised")),
+        .visible = true,
+        .printable = true,
+        .shadow_h = 1.5,
+    };
+    map_id shadow_layer = session_add_layer(lvl1->id, &shadow_def, lvl1->layers.len);
+    require(expect_ne(shadow_layer, map_id_nil));
+
     locus_cleanup(map_layer_def_free) struct map_layer_def np_def = {
         .name = strbuf_from(str_lit("GM")),
         .visible = true,
@@ -691,6 +700,26 @@ static void t_editor_render_export_parity(void)
     require(expect_ne(export_test_add_rect_floor(
             lvl1->id, print_layer, make_pt(1.0, 1.0), make_pt(11.0, 7.0),
             make_rgba(65, 175, 95, 255)), map_id_nil));
+
+    // Painted Terrain Brush masks on shadow_h == 0 and shadow_h > 0 layers.
+    struct map_brush floor_br = map_brush_default();
+    floor_br.tint = make_rgba(110, 145, 210, 255);
+    map_id br0 = session_brush_stroke_begin(print_layer, map_id_nil, &floor_br, false);
+    map_brush_free(&floor_br);
+    require(expect_ne(br0, map_id_nil));
+    struct map_brush_dab br_dab = {
+        .mode = map_brush_paint, .radius = 0.9, .softness = 0.35, .strength = 1.0,
+    };
+    require(session_brush_stroke_dab(make_pt(3.0, 2.2), &br_dab));
+    require(expect_ne(session_brush_stroke_commit(str_lit("Paint Floor")), hist_id_nil));
+
+    struct map_brush raised_br = map_brush_default();
+    raised_br.tint = make_rgba(180, 120, 80, 255);
+    map_id br1 = session_brush_stroke_begin(shadow_layer, map_id_nil, &raised_br, false);
+    map_brush_free(&raised_br);
+    require(expect_ne(br1, map_id_nil));
+    require(session_brush_stroke_dab(make_pt(6.2, 2.4), &br_dab));
+    require(expect_ne(session_brush_stroke_commit(str_lit("Paint Raised")), hist_id_nil));
 
     // Shadow-casting wall and printable object + non-printable GM object.
     struct map_wall wall = map_wall_default();

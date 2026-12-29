@@ -898,8 +898,9 @@ static void t_session_assets_and_pick(void)
 // suite & main
 // -----------------------------------------------------------------------------
 
-#include "session/entities_test.c"
 #include "session/areas_test.c"
+#include "session/brushes_test.c"
+#include "session/entities_test.c"
 #include "session/objects_test.c"
 #include "session/lights_test.c"
 #include "session/io_test.c"
@@ -921,6 +922,7 @@ static const struct test_case session_tests[] = {
     test_case(session_areas_ops_detach_and_layers),
     test_case(session_areas_pick_modes),
     test_case(session_areas_regressions),
+    test_case(session_areas_bool_curves),
     test_case(session_objects_and_text_props),
     test_case(session_transform_and_zorder),
     test_case(session_move_entities_to_layer_pos),
@@ -929,6 +931,11 @@ static const struct test_case session_tests[] = {
     test_case(session_scatter_bake_and_object_pick),
     test_case(session_lights_and_level_env),
     test_case(session_light_cookie_pick_and_presets),
+    test_case(session_brushes_add_and_props),
+    test_case(session_brushes_live_strokes),
+    test_case(session_brushes_cascades_and_zorder),
+    test_case(session_brushes_asset_pick),
+    test_case(session_brushes_stroke_interruptions),
     test_case(session_load_save_and_sticky_portable),
     test_case(session_resolver_and_collect_missing),
     test_case(session_export_presets_cfg),

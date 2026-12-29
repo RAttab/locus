@@ -66,5 +66,6 @@ mouse-centric grammar without sub-mode clutter.
 
 - Reshaping a dungeon room updates its floor, walls, border path, rubble
   scatter, and `roof_mask` simultaneously in real time.
-- Portals placed on live Area walls must anchor parametrically along wall rings
-  so they survive non-destructive edits cleanly (see [ADR-0011](0011-walls-portals-props-and-text.md)).
+- Portals placed on live Area walls must anchor parametrically along wall rings so
+  they survive non-destructive edits cleanly (see
+  [ADR-0011](0011-walls-portals-props-and-text.md)).

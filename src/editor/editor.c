@@ -11,7 +11,18 @@
 static void editor_tool_panel_init(struct chrome_view_state *, struct editor *);
 static void editor_tool_panel_mount_slot(struct editor *, enum session_tool);
 static void editor_light_on_session_change(struct editor *, uint32_t dirty);
-static const struct editor_tool_ops editor_stub_tool_ops;
+
+static const struct editor_tool_ops *const editor_default_tool_ops[session_tool_len] = {
+    [session_tool_select] = &editor_select_tool_ops,
+    [session_tool_area]   = &editor_area_tool_ops,
+    [session_tool_brush]  = &editor_brush_tool_ops,
+    [session_tool_path]   = &editor_path_tool_ops,
+    [session_tool_wall]   = &editor_wall_tool_ops,
+    [session_tool_portal] = &editor_portal_tool_ops,
+    [session_tool_object] = &editor_object_tool_ops,
+    [session_tool_text]   = &editor_text_tool_ops,
+    [session_tool_light]  = &editor_light_tool_ops,
+};
 
 static const struct editor_tool_ops *editor_tool_ops_table[session_tool_len] = {0};
 static struct editor *editor_active = nullptr;
@@ -58,7 +69,11 @@ void editor_render_invalidate(void)
 static const struct editor_tool_ops *editor_ops_for(enum session_tool tool)
 {
     assert(tool < session_tool_len);
-    return editor_tool_ops_table[tool] ? editor_tool_ops_table[tool] : &editor_stub_tool_ops;
+    const struct editor_tool_ops *ops = editor_tool_ops_table[tool]
+        ? editor_tool_ops_table[tool]
+        : editor_default_tool_ops[tool];
+    assert(ops);
+    return ops;
 }
 
 static struct editor_tool_slot *editor_active_slot(struct editor *ed)
@@ -142,6 +157,7 @@ static void editor_view_free(void *state)
     editor_light_gizmo_cancel();
     editor_light_free(ed);
     editor_blur_free(ed);
+    editor_brush_gpu_free(ed);
     editor_mesh_cache_free(ed);
     editor_release(ed);
 }
@@ -278,22 +294,10 @@ static struct editor *editor_alloc(void)
 
 static void editor_init_tools(void)
 {
-    if (!editor_tool_ops_table[session_tool_select])
-        editor_tool_ops_table[session_tool_select] = &editor_select_tool_ops;
-    if (!editor_tool_ops_table[session_tool_area])
-        editor_tool_ops_table[session_tool_area] = &editor_area_tool_ops;
-    if (!editor_tool_ops_table[session_tool_path])
-        editor_tool_ops_table[session_tool_path] = &editor_path_tool_ops;
-    if (!editor_tool_ops_table[session_tool_wall])
-        editor_tool_ops_table[session_tool_wall] = &editor_wall_tool_ops;
-    if (!editor_tool_ops_table[session_tool_portal])
-        editor_tool_ops_table[session_tool_portal] = &editor_portal_tool_ops;
-    if (!editor_tool_ops_table[session_tool_object])
-        editor_tool_ops_table[session_tool_object] = &editor_object_tool_ops;
-    if (!editor_tool_ops_table[session_tool_text])
-        editor_tool_ops_table[session_tool_text] = &editor_text_tool_ops;
-    if (!editor_tool_ops_table[session_tool_light])
-        editor_tool_ops_table[session_tool_light] = &editor_light_tool_ops;
+    for (size_t i = 0; i < session_tool_len; ++i) {
+        if (!editor_tool_ops_table[i])
+            editor_tool_ops_table[i] = editor_default_tool_ops[i];
+    }
 }
 
 void editor_register(void)
@@ -394,10 +398,59 @@ struct str editor_utf8_prefix_cp(struct str s, size_t max_cps, bool *out_trunc)
     return make_str(s.str, (size_t) (it - s.str));
 }
 
+static void editor_layer_dropdown_label(
+        const struct map_layer *l, struct strbuf *out)
+{
+    strbuf_clear(out);
+    if (l->slot > 0) strbuf_fmt(out, "[%u] ", l->slot == 10 ? 0U : l->slot);
+    strbuf_append(out, strbuf_str(&l->name));
+}
+
+static bool editor_layer_dropdown_matches(
+        const struct ui_dropdown *dd, const struct map_level *lvl,
+        bool include_scopes, bool disable_locked)
+{
+    if (dd->items.v) return false;
+    size_t scopes = include_scopes ? 2U : 0U;
+    size_t want = scopes + (lvl ? lvl->layers.len : 0U);
+    if (dd->dyn.len != want) return false;
+
+    if (include_scopes) {
+        static const struct { uint64_t id; struct str label; } s_items[2] = {
+            { 1, str_lit("All Layers") },
+            { 2, str_lit("Active Layer") },
+        };
+        for (size_t i = 0; i < 2; ++i) {
+            const struct ui_dropdown_dyn *d = &dd->dyn.v[i];
+            if (d->id != s_items[i].id || d->icon != icon_nil || d->disabled ||
+                !str_eq(strbuf_str(&d->text), s_items[i].label))
+                return false;
+        }
+    }
+    if (!lvl) return true;
+
+    locus_cleanup(strbuf_free) struct strbuf sb = {0};
+    for (size_t vis = 0; vis < lvl->layers.len; ++vis) {
+        const struct map_layer *l = &lvl->layers.v[lvl->layers.len - 1U - vis];
+        const struct ui_dropdown_dyn *d = &dd->dyn.v[scopes + vis];
+        enum icon_id icon = (disable_locked && l->locked) ? icon_lock : icon_nil;
+        bool disabled = disable_locked && l->locked;
+        if (d->id != l->id || d->icon != icon || d->disabled != disabled)
+            return false;
+        editor_layer_dropdown_label(l, &sb);
+        if (!str_eq(strbuf_str(&d->text), strbuf_str(&sb)))
+            return false;
+    }
+    return true;
+}
+
 void editor_populate_layer_dropdown(
         struct ui_dropdown *dd, const struct map_level *lvl,
         bool include_scopes, bool disable_locked)
 {
+    if (editor_layer_dropdown_matches(dd, lvl, include_scopes, disable_locked))
+        return;
+
     ui_dropdown_clear(dd);
     if (include_scopes) {
         ui_dropdown_add(dd, (struct ui_dropdown_item) { .id = 1, .text = "All Layers" });
@@ -408,9 +461,7 @@ void editor_populate_layer_dropdown(
     locus_cleanup(strbuf_free) struct strbuf sb = {0};
     for (size_t vis = 0; vis < lvl->layers.len; ++vis) {
         const struct map_layer *l = &lvl->layers.v[lvl->layers.len - 1U - vis];
-        strbuf_clear(&sb);
-        if (l->slot > 0) strbuf_fmt(&sb, "[%u] ", l->slot == 10 ? 0U : l->slot);
-        strbuf_append(&sb, strbuf_str(&l->name));
+        editor_layer_dropdown_label(l, &sb);
         ui_dropdown_add(dd, (struct ui_dropdown_item) {
             .id = l->id,
             .str = strbuf_str(&sb),
@@ -807,7 +858,7 @@ bool editor_find_wall_snap(
         .m = m,
         .lvl = lvl,
         .world = world,
-        .tol = editor_curve_tol(editor_px_per_cell()),
+        .tol = editor_curve_canvas_tol,
         .max_d2 = max_d2,
         .best = { .d2 = max_d2 },
     };

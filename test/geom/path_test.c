@@ -2467,6 +2467,47 @@ static void t_path_extrude_corner_uv_and_inner_width(void)
         path_check_mesh_valid(test_loc_here(), &m_tap, true);
         expect_ge(path_signed_area(&m_tap), -1e-9);
     }
+
+    // Smooth Catmull-Rom curve with h/R < 0.70 must not trigger spurious
+    // tight-bend warnings at adaptive 2:1 subdivision depth seams across tolerances.
+    {
+        static const struct pt knots[] = {
+            { 11.978938876361589,  7.084877929322964 },
+            { 10.283029414918117,  8.005733662286682 },
+            { 10.119493152510042,  9.834314768864140 },
+            { 10.564488710354857, 12.345361130988447 },
+            { 11.851797288405926, 14.141236060862163 },
+            { 12.153758559800622, 16.461570041052980 },
+        };
+        static constexpr double tols[] = { 0.0015, 0.003, 0.006, 0.008 };
+        double width = 302.0 / 256.0;
+        for (size_t ti = 0; ti < array_len(tols); ++ti) {
+            locus_cleanup(path_free) struct path cr = {0};
+            curve_catmull_rom(&cr.pts, knots, array_len(knots), false, tols[ti]);
+            locus_cleanup(mesh_free) struct mesh m_cr = {0};
+            locus_cleanup(path_extrude_diag_free) struct path_extrude_diag d_cr = {0};
+            path_extrude(&cr, (struct path_extrude_opts) {
+                .width = width, .join = path_join_round, .tol = tols[ti], .diag = &d_cr,
+            }, &m_cr);
+            path_check_mesh_valid(test_loc_here(), &m_cr, true);
+            expect_eq(d_cr.worst, path_limit_ok);
+        }
+
+        // Sharp U-turn polyline (two 90-deg corners on a 1.2-cell bridge, width=1.0)
+        // still triggers tight_inner warning.
+        locus_cleanup(path_free) struct path ut = {0};
+        path_push(&ut, make_pt(0.0, 0.0));
+        path_push(&ut, make_pt(5.0, 0.0));
+        path_push(&ut, make_pt(5.0, 1.2));
+        path_push(&ut, make_pt(0.0, 1.2));
+        locus_cleanup(mesh_free) struct mesh m_ut = {0};
+        locus_cleanup(path_extrude_diag_free) struct path_extrude_diag d_ut = {0};
+        path_extrude(&ut, (struct path_extrude_opts) {
+            .width = 1.0, .join = path_join_round, .diag = &d_ut,
+        }, &m_ut);
+        expect_eq(d_ut.worst, path_limit_warn);
+        expect((d_ut.flags & path_limit_flag_tight_inner) != 0);
+    }
 }
 
 

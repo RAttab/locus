@@ -119,6 +119,7 @@ struct editor
 
     struct editor_light_rt light;
     struct editor_mesh_cache cache;
+    struct editor_brush_gpu brush_gpu;
 };
 
 
@@ -150,6 +151,7 @@ void editor_set_portal_preview(const struct map_portal *ptl);
 
 extern const struct editor_tool_ops editor_select_tool_ops;
 extern const struct editor_tool_ops editor_area_tool_ops;
+extern const struct editor_tool_ops editor_brush_tool_ops;
 extern const struct editor_tool_ops editor_path_tool_ops;
 extern const struct editor_tool_ops editor_wall_tool_ops;
 extern const struct editor_tool_ops editor_portal_tool_ops;

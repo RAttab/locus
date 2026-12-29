@@ -5,7 +5,9 @@ description: Keeps all Locus markdown documentation and workspace skills synchro
 
 # Sync Docs
 
-Keep repository documentation accurate, terse, and present-tense per [`docs/copy.md`](../../../docs/copy.md). Never leave stale symbols, old versions, removed files, or broken links behind.
+Keep repository documentation accurate, terse, and present-tense per
+[`docs/copy.md`](../../../docs/copy.md). Never leave stale symbols, old versions,
+removed files, or broken links behind.
 
 ## Change → Affected Docs Matrix
 
@@ -24,7 +26,9 @@ Check every row that matches `git diff --stat master` (or your current commit):
 
 ## Verification Steps
 
-1. **Grep for removed or renamed terms** across all docs and skills (replace `<old_term>` with any deleted files, renamed functions, bumped versions, or retired formats):
+1. **Grep for removed or renamed terms** across all docs and skills (replace
+   `<old_term>` with any deleted files, renamed functions, bumped versions, or
+   retired formats):
    ```sh
    grep -rnE "<old_symbol_1>|<old_symbol_2>" AGENTS.md README.md docs/ src/*.md res/res.md test/testing.md algos/ .agents/skills/
    ```
@@ -34,5 +38,8 @@ Check every row that matches `git diff --stat master` (or your current commit):
    ```
    Must exit `0` with no broken link errors.
 3. **Check `docs/copy.md` compliance**:
-   - Present tense describing current reality (future intent goes in `docs/project.md`, actionable plans in `docs/todo.md`, speculative notes in `docs/ideas.md`).
-   - Terse tables/bullets, ~80-col prose wrapping, backticks for symbols/paths, relative Markdown links between repo files.
+   - Present tense describing current reality (future intent goes in
+     `docs/project.md`, actionable plans in `docs/todo.md`, speculative notes in
+     `docs/ideas.md`).
+   - Terse tables/bullets, ~80-col prose wrapping, backticks for symbols/paths,
+     relative Markdown links between repo files.

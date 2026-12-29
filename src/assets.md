@@ -86,14 +86,15 @@ texture LRU caches (depends on `common`, `utils`, and `engine`).
   and per-context `(ui-profiles ...)` filter profiles (`assets_cfg_ui_for()`,
   `assets_cfg_set_ui_for()`, `assets_db_set_ui_profile()`) via
   [`utils/config`](utils.md).
-- `assets_query()` / `assets_catalog_query()` evaluate kind, optional allowed-kind bitmask (`opts.kind_mask`, built with `asset_kind_bit()`, scoping `All` results and relevant packs/tags facets), multi-pack union
-  (OR) filters (`opts.pack_id` and/or `opts.packs` / `opts.packs_len`),
-  colorable, favorites, and `include_wall_ends` (default `false`, hiding
-  `asset_flag_wall_end` companions while keeping `assets_db_info()` and
-  `assets_db_links()` unfiltered), multi-tag union (OR) filters (`opts.tag`
-  and/or `opts.tags` / `opts.tags_len`), plus whitespace-separated `-exclude`,
-  `#tag`, `@pack`, and plain tokens, seeding candidates from CSR `tag_idx.postings`
-  when any tag filter is active.
+- `assets_query()` / `assets_catalog_query()` evaluate kind, optional allowed-kind
+  bitmask (`opts.kind_mask`, built with `asset_kind_bit()`, scoping `All` results
+  and relevant packs/tags facets), multi-pack union (OR) filters (`opts.pack_id`
+  and/or `opts.packs` / `opts.packs_len`), colorable, favorites, and
+  `include_wall_ends` (default `false`, hiding `asset_flag_wall_end` companions
+  while keeping `assets_db_info()` and `assets_db_links()` unfiltered), multi-tag
+  union (OR) filters (`opts.tag` and/or `opts.tags` / `opts.tags_len`), plus
+  whitespace-separated `-exclude`, `#tag`, `@pack`, and plain tokens, seeding
+  candidates from CSR `tag_idx.postings` when any tag filter is active.
 - `assets_db_matching_packs()` and `assets_db_matching_tags()` run the same
   filter pipeline to return the deduplicated `pack_id`s or catalog + custom user
   tags present on matching assets for cross-facet relevance filtering.
@@ -112,22 +113,23 @@ texture LRU caches (depends on `common`, `utils`, and `engine`).
   strictly ahead of thumbnail jobs (`worker_prio_normal`) and drops stale queued
   thumbnails via `worker_pool_filter()` whenever `viewport_gen` advances (all
   inflight/failed tracking stays single-threaded on the main thread).
-- Thumbnails (`128×128`, `assets_thumb_px`; `512×128`, `assets_thumb_strip_w` for path/wall strips with lazy stale-thumb upgrade) read/write sharded WebP files at
+- Thumbnails (`128×128`, `assets_thumb_px`; `512×128`, `assets_thumb_strip_w` for
+  path/wall strips with lazy stale-thumb upgrade) read/write sharded WebP files at
   `<cache_dir>/thumbs/<top-byte-hex>/<id-hex>.webp` (quality `85`,
   `file_write_atomic()`); hover previews downscale on demand up to `1024px`
   (`assets_preview_max_px`) without disk caching; canvas textures
   (`assets_db_tex_get()`) keep native resolution up to `4096px`
-  (`assets_canvas_max_px`) without disk caching, upload with kind-derived GL
-  wrap modes (`floor -> repeat/repeat` on both canvas textures and thumbnails,
+  (`assets_canvas_max_px`) without disk caching, upload with kind-derived GL wrap
+  modes (`floor -> repeat/repeat` on both canvas textures and thumbnails,
   `path`/`wall -> repeat/clamp` on canvas textures, others `clamp/clamp`), and
-  return any already-cached thumbnail with `.pending = true`
-  while decoding. `assets_db_thumb_cache_stats()` reports disk usage (`bytes`,
-  `files`) under `<cache_dir>/thumbs`, and `assets_db_thumb_cache_clear()` stops
-  decode workers, flushes queued/GPU thumbnails (preserving `previews` and
-  `canvas` LRUs), and removes all cached WebP shards while preserving
-  `assets.idx`. `assets_db_progress()` also exposes a monotonic `thumbs.gen`
-  counter bumped on disk thumbnail writes and cache clears so UI panels can
-  refresh cache stats reliably even when small batches complete within one poll.
+  return any already-cached thumbnail with `.pending = true` while decoding.
+  `assets_db_thumb_cache_stats()` reports disk usage (`bytes`, `files`) under
+  `<cache_dir>/thumbs`, and `assets_db_thumb_cache_clear()` stops decode workers,
+  flushes queued/GPU thumbnails (preserving `previews` and `canvas` LRUs), and
+  removes all cached WebP shards while preserving `assets.idx`.
+  `assets_db_progress()` also exposes a monotonic `thumbs.gen` counter bumped on
+  disk thumbnail writes and cache clears so UI panels can refresh cache stats
+  reliably even when small batches complete within one poll.
 - `assets_db_poll()` uploads up to `cache_poll_batch_max` (`8`) ready images per
   frame via `render_tex_alloc()` into bounded main-thread GPU LRU caches
   (`thumbs` cap `512`, `previews` cap `8`, `canvas` cap `2048` and estimated

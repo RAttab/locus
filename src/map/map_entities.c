@@ -10,10 +10,10 @@
 
 static bool map_is_entity_kind(enum map_kind kind)
 {
-    return kind == map_kind_path || kind == map_kind_wall ||
-        kind == map_kind_portal || kind == map_kind_object ||
-        kind == map_kind_group || kind == map_kind_text ||
-        kind == map_kind_light ||
+    return kind == map_kind_brush || kind == map_kind_path ||
+        kind == map_kind_wall || kind == map_kind_portal ||
+        kind == map_kind_object || kind == map_kind_group ||
+        kind == map_kind_text || kind == map_kind_light ||
         kind == map_kind_area || kind == map_kind_area_op;
 }
 
@@ -28,6 +28,9 @@ static bool map_del_area_entity(struct map *m, map_id area_id);
 static bool map_sync_area_spatial(struct map *m, map_id area_id);
 static bool map_sync_area_op_spatial(struct map *m, map_id op_id);
 static bool map_set_area_op_layer(struct map *m, map_id op_id, map_id new_layer_id);
+
+static bool map_del_brush_entity(struct map *m, map_id id);
+static bool map_set_brush_layer(struct map *m, map_id id, map_id new_layer_id);
 
 static bool map_del_object_entity(struct map *m, map_id id);
 static bool map_del_text_entity(struct map *m, map_id id);
@@ -111,6 +114,8 @@ static void map_reindex_entities(struct map *m, size_t lvl_ix)
         for (size_t j = 0; j < a->ops.len; ++j)
             map_index_put(m, a->ops.v[j].id, map_pack_area_op_ix(lvl_ix, i, j));
     }
+    for (size_t i = 0; i < lvl->brushes.len; ++i)
+        map_index_put(m, lvl->brushes.v[i].id, map_pack_entity_ix(lvl_ix, i));
 }
 
 static void map_unindex_entities(struct map *m, const struct map_level *lvl)
@@ -135,6 +140,8 @@ static void map_unindex_entities(struct map *m, const struct map_level *lvl)
         for (size_t j = 0; j < a->ops.len; ++j)
             (void) htable_del(&m->id_index, a->ops.v[j].id);
     }
+    for (size_t i = 0; i < lvl->brushes.len; ++i)
+        (void) htable_del(&m->id_index, lvl->brushes.v[i].id);
 }
 
 static void map_layer_remove_item(struct map_layer *layer, map_id id)
@@ -189,6 +196,15 @@ static void map_del_layer_entities(struct map *m, struct map_level *lvl, map_id 
     for (size_t i = 0; i < lvl->texts.len; ) {
         if (lvl->texts.v[i].layer_id == layer_id) {
             bool ok = map_del_entity(m, lvl->texts.v[i].id);
+            assert(ok);
+        }
+        else {
+            ++i;
+        }
+    }
+    for (size_t i = 0; i < lvl->brushes.len; ) {
+        if (lvl->brushes.v[i].layer_id == layer_id) {
+            bool ok = map_del_entity(m, lvl->brushes.v[i].id);
             assert(ok);
         }
         else {
@@ -253,6 +269,10 @@ map_id map_entity_layer_id(const struct map *m, map_id id)
     assert(m);
     switch (map_id_kind(id))
     {
+    case map_kind_brush: {
+        const struct map_brush *br = map_brush_get_c(m, id);
+        return br ? br->layer_id : map_id_nil;
+    }
     case map_kind_path: {
         const struct map_path *p = map_path_get_c(m, id);
         return p ? p->layer_id : map_id_nil;
@@ -376,6 +396,10 @@ const struct map_asset_ref *map_entity_asset_c(const struct map *m, map_id id)
     if (!m || !id) return nullptr;
     switch (map_id_kind(id))
     {
+    case map_kind_brush: {
+        const struct map_brush *br = map_brush_get_c(m, id);
+        return br ? &br->asset : nullptr;
+    }
     case map_kind_path: {
         const struct map_path *p = map_path_get_c(m, id);
         return p ? &p->style.asset : nullptr;
@@ -647,6 +671,7 @@ bool map_del_entity(struct map *m, map_id id)
     assert(m);
     enum map_kind kind = map_id_kind(id);
     if (!map_is_entity_kind(kind)) return false;
+    if (kind == map_kind_brush) return map_del_brush_entity(m, id);
     if (kind == map_kind_area) return map_del_area_entity(m, id);
     if (kind == map_kind_area_op) return map_del_area_op(m, id);
     if (kind == map_kind_object) return map_del_object_entity(m, id);
@@ -748,6 +773,7 @@ bool map_entity_sync_spatial(struct map *m, map_id id)
     assert(m);
     enum map_kind kind = map_id_kind(id);
     if (!map_is_entity_kind(kind)) return false;
+    if (kind == map_kind_brush) return false;
     if (kind == map_kind_area) return map_sync_area_spatial(m, id);
     if (kind == map_kind_area_op) return map_sync_area_op_spatial(m, id);
     if (kind == map_kind_object) return map_sync_object_spatial(m, id);
@@ -806,6 +832,7 @@ bool map_entity_set_layer(struct map *m, map_id id, map_id new_layer_id)
     if (!map_is_entity_kind(kind) || kind == map_kind_area ||
         kind == map_kind_group || kind == map_kind_light)
         return false;
+    if (kind == map_kind_brush) return map_set_brush_layer(m, id, new_layer_id);
     if (kind == map_kind_area_op) return map_set_area_op_layer(m, id, new_layer_id);
     if (kind == map_kind_object) return map_set_object_layer(m, id, new_layer_id);
     if (kind == map_kind_text) return map_set_text_layer(m, id, new_layer_id);

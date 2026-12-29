@@ -120,6 +120,14 @@ void map_curve_free(struct map_curve *c)
     *c = (struct map_curve) {0};
 }
 
+void map_curve_arr_free(map_curve_arr *a)
+{
+    if (!a) return;
+    for (size_t i = 0; i < a->len; ++i)
+        map_curve_free(&a->v[i]);
+    arr_free(a);
+}
+
 struct map_curve map_curve_clone(const struct map_curve *src)
 {
     struct map_curve dst = {0};

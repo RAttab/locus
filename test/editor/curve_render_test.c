@@ -1165,6 +1165,34 @@ static void t_editor_render_entities_and_highlight(void)
     map_wall_free(&pv_w);
     map_portal_free(&pv_ptl);
 
+    // Curve limit warnings must be zoom-invariant across camera zoom changes.
+    {
+        struct map_path zp = map_path_default();
+        zp.curve.catmull_rom = true;
+        zp.style.asset.w = 2654;
+        zp.style.asset.h = 302;
+        map_curve_push(&zp.curve, make_pt(11.978938876361589,  7.084877929322964));
+        map_curve_push(&zp.curve, make_pt(10.283029414918117,  8.005733662286682));
+        map_curve_push(&zp.curve, make_pt(10.119493152510042,  9.834314768864140));
+        map_curve_push(&zp.curve, make_pt(10.564488710354857, 12.345361130988447));
+        map_curve_push(&zp.curve, make_pt(11.851797288405926, 14.141236060862163));
+        map_curve_push(&zp.curve, make_pt(12.153758559800622, 16.461570041052980));
+        map_id zpid = session_add_path(
+                map_active_level_c(session_map())->active_layer, &zp);
+        map_path_free(&zp);
+        require(expect_ne(zpid, map_id_nil));
+
+        static constexpr double zooms[] = { 0.5, 1.3002, 1.4953, 2.2741, 4.0 };
+        for (size_t zi = 0; zi < array_len(zooms); ++zi) {
+            session_set_zoom(zooms[zi]);
+            engine_step();
+            enum path_limit_flags zf = path_limit_flag_none;
+            expect_eq(editor_entity_limit(zpid, &zf), path_limit_ok);
+            expect_eq(zf, path_limit_flag_none);
+        }
+        session_set_zoom(1.0);
+    }
+
     editor_render_invalidate();
     editor_test_check_stderr(test_loc_here());
     editor_test_headless_end();

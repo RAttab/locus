@@ -18,26 +18,26 @@ executable.
 ├── scripts/               # Maintenance scripts (afl-seeds.sh, algos.py, compress-video.py, oracle-fuzz.py, update-glad.sh, check-docs.py, check-style.py, update-icons.py, update-cmds.py, gen-test-assets.py, visual-diff.py)
 ├── docs/                  # Project, architecture, build, style, visual, copy, todo, ideas docs
 ├── algos/                 # Offline HTML math/algorithm learning guides (`algos.css`, `highlight.js`, `*.html`)
-├── res/                   # Fonts, UI icon atlas, and GLSL shaders (`blur.frag`, etc.; embedded via C23 #embed)
+├── res/                   # Fonts, UI icon atlas, and GLSL shaders (`blur.frag`, `brush_mask.{vert,frag}`, etc.; embedded via C23 #embed)
 │   └── res.md             # Resource inventory and format guide
 ├── src/
 │   ├── common.h / .c      # Compiler macros, mem_* allocators, stdc bit/ckdint
 │   ├── locus.h / .c       # Workspace bootstrap header & application TU
 │   ├── locus/             # CLI parsing and windowed/headless startup (main.c)
 │   ├── editor.h / .c      # Map editor canvas & tool-host umbrella header & unity TU
-│   ├── editor/            # Canvas pan/zoom/ruler (`canvas.c`), entity/area/object/bundle/grid/light renderer (`render*.c`), curve handles (`curve_*.c`), `tool_panel.c`, `tools/{select*,area*,path,wall,portal,object,text,text_edit,light*,prefab_modal,stub}.c`
+│   ├── editor/            # Canvas pan/zoom/ruler (`canvas.c`), entity/area/object/brush/bundle/grid/light renderer (`render*.c`, `render_brush.c`), curve handles (`curve_*.c`), `tool_panel.c`, `tools/{select*,area*,brush*,path,wall,portal,object,text,text_edit,light*,prefab_modal}.c`
 │   ├── panels.h / .c      # Standalone drawers & modals umbrella header & unity TU
 │   ├── panels/            # Drawers/modals (`map/`, `scene/`, `history/`, `assets/`, `new_map/`, `export/`, `prefs/` incl. `palettes.c`, `showcase/`, `light/`) & shared `grid_form`/`print_form`/`palette_grid`
 │   ├── map.h / .c         # Map domain umbrella header & unity TU
-│   ├── map/               # World grid/presets, `palette.{h,c}`, curves (`curve*.c`), entities (`path/wall/portal/object/text/group/light*/area*.c`), core map model (`map*.c`, `map_{objects,groups,lights}.c`), bundles (`bundle*.c`), branching history (`history.c`)
+│   ├── map/               # World grid/presets, `palette.{h,c}`, curves (`curve*.c`), entities (`path/wall/portal/object/text/group/light*/area*/brush*.c`), core map model (`map*.c`, `map_{objects,groups,lights,brushes}.c`), bundles (`bundle*.c`), branching history (`history.c`)
 │   ├── io.h / .c          # Pure headless persistence umbrella header & unity TU
-│   ├── io/                # Format & report types (`types.h`, `io.{h,c}`), shared S-expr codec (`sexpr/`), `.prefab` v1 (`prefab/`), `.locus` v1 (`locus/`), Dungeondraft v3 (`dd/`), print tiling & presets (`print/`)
+│   ├── io/                # Format & report types (`types.h`, `io.{h,c}`), shared S-expr codec (`sexpr/` incl. `brush.c`), `.prefab` v1 (`prefab/`), `.locus` v1 (`locus/`), Dungeondraft v3 (`dd/`), print tiling & presets (`print/`)
 │   ├── geom.h / .c        # 2D geometry umbrella header & unity TU
-│   ├── geom/              # Dynamic BVH (`bvh.c`), curves, paths, polygons (`poly.c` with `poly_classify`), triangulation, booleans, and visibility
+│   ├── geom/              # Dynamic BVH (`bvh.c`), curves & RDP (`curve.c`), paths, polygons (`poly.c`, `poly_sweep.c`), triangulation, booleans, noise (`util.c`), and visibility
 │   ├── chrome.h / .c      # Application chrome & workspace shell umbrella header & unity TU
 │   ├── chrome/            # Screen slots, view registry, builtin commands (cmds.toml -> cmd_db.{h,c}), config persistence (`cmd_cfg.c`, `session_cfg.c`), `autosave.c`, `file_ops.c`, shortcuts modal, rail (`rail.c`), status/, `asset_slot.c`, `workspace.c`, `script.c`
 │   ├── session.h / .c     # Headless workspace session hub umbrella header & unity TU
-│   ├── session/           # Document/hist_tree ownership, presets/default-layers/prefs cfg, selection, assets_db + pick draft (`assets_pick.c`), tool table, camera/toggles/cursor, `session_topic_*` emission (`session.c`, `io.c`, `select.c`, `assets*.c`, `hist.c`, `map.c`, `layers.c`, `entities.c`, `entity_props.c`, `curves.c`, `areas.c`, `area_ops.c`, `objects.c`, `text.c`, `groups.c`, `lights.c`, `clipboard.c`)
+│   ├── session/           # Document/hist_tree ownership, presets/default-layers/prefs cfg, selection, assets_db + pick draft (`assets_pick.c`), tool table, camera/toggles/cursor, `session_topic_*` emission (`session.c`, `io.c`, `select.c`, `assets*.c`, `hist.c`, `map.c`, `layers.c`, `entities.c`, `entity_props.c`, `curves.c`, `areas.c`, `area_ops.c`, `brushes.c`, `objects.c`, `text.c`, `groups.c`, `lights.c`, `clipboard.c`)
 │   ├── assets.h / .c      # Assets database umbrella header & unity TU
 │   ├── assets/            # PCK reader, Dungeondraft/loose/prefab scanner (`scan*.c`, `scan_prefab.c`), portable `embed.c`, mmap assets.idx, ranked search, WebP cache & GPU LRU
 │   ├── ui.h / .c          # UI widget toolkit umbrella header & unity TU
@@ -58,15 +58,15 @@ executable.
 | **`common`** | `src/common.h`, `src/common.c` | Base C23/GCC attributes, type-safe `locus_*` macros, `<endian.h>` unaligned `read_u{32,64}_{le,be}`, zero-initializing `mem_*` allocators, `dbg`/`dbgf` macros. | *(covered below)* |
 | **`utils`** | `src/utils.h`, `src/utils.c` | General-purpose containers & OS utilities (depends only on `common`): `arr`, `avlx`, `htable`, `hset`, `bits`, `b64`, `config`/`token`, `json`, `fs`, `mfile`/`mread`, `str`, `image`, `color`, `rng`/`hash`, `time`, `err`. | [src/utils.md](../src/utils.md) |
 | **`assets`** | `src/assets.h`, `src/assets.c` | Asset catalog & browser backend: Godot PCK v1/v2 reader (`pck`), loose, `.dungeondraft_pack`, & prefab scanner + companion linker (`scan*`, `scan_prefab.c`), portable embedded fallback payloads (`embed.c`), `mmap`-backed binary `assets.idx` (`index`), `~/.locus/assets.cfg` persistence (`cfg`, `cfg_ui`), ranked multi-token search (`query`), priority decode workers + sharded WebP disk cache + bounded GPU LRU (`cache.c`), and `assets_db` lifecycle/query API (`assets.c`, `assets_ops.c`). | [src/assets.md](../src/assets.md) |
-| **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW HiDPI window + headless EGL (`window.c`, `window_cfg.c`, `headless.c`), 256-slot input queue, GLAD OpenGL 4.5 DSA SSBO quad/mesh renderer (`render_target` MSAA/resolve FBOs, scissor clips, linear/sRGB compositing), GPU 2D HDR lighting/shadows/AO (`light*.c`), hybrid raster/SDF `2048x2048` `GL_R8` font atlas + lazy system font discovery (`fonts.c`, `fonts_sys.c`), embedded HiDPI UI icon atlas (`icons*.{h,c}`), `render_tex_alloc()` + `utils/image` textures, one-shot `worker` threads & persistent priority `worker_pool`. | [src/engine.md](../src/engine.md) |
+| **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW HiDPI window + headless EGL (`window.c`, `window_cfg.c`, `headless.c`), 256-slot input queue, GLAD OpenGL 4.5 DSA SSBO quad/mesh renderer (`render_target` MSAA/resolve FBOs, scissor clips, linear/sRGB compositing), GPU 2D HDR lighting/shadows/AO (`light*.c`), hybrid raster/SDF `2048x2048` `GL_R8` font atlas + lazy system font discovery (`fonts.c`, `fonts_sys.c`), embedded HiDPI UI icon atlas (`icons*.{h,c}`), `render_tex_alloc()` + `utils/image` textures, paged GPU tile-atlas allocator (`atlas.{h,c}`), one-shot `worker` threads & persistent priority `worker_pool`. | [src/engine.md](../src/engine.md) |
 | **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state widget toolkit with retained 2-pass DSL `ui_layout_tree`, `ui_overlay` popup/modal stack, `ui_capture`/`ui_shortcut`, hierarchical `ui_scope`/`ui_cmd` dispatch & remapping, dark drafting `ui_st` theme (`label`, `button`, `link`, `input`, `list`, `table`, `tree`, `tile_grid`, `tabs`, `checkbox`, `sep`, `section`, `progress`, `splitter`, `slider`, `menu`, `dropdown`, `color`, `modal`, `dialog`, `file_dialog`, `panel`, `scroll`, `tooltip`). | [src/ui.md](../src/ui.md) |
-| **`editor`** | `src/editor.h`, `src/editor.c` | Primary `chrome_slot_back` editor canvas (`canvas.c`, `render*.c`, including `render_areas.c`, `render_objects.c`, `render_light.c`), shared direct curve handles (`curve_*.c`, including `curve_target.c`), left tool-options & reused Inspector host (`tool_panel.c`), `Save as Prefab` modal (`prefab_modal.c`), `Select`/`Area`/`Path`/`Wall`/`Portal`/`Object`/`Text`/`Light` tools (`tools/select*.c`, `tools/area*.c`, `tools/{path,wall,portal,object,text,text_edit}.c`, `tools/light*.c`), and `tools/stub.c` placeholder (`Brush`), strictly isolated from `panels`. | [src/editor.md](../src/editor.md) |
+| **`editor`** | `src/editor.h`, `src/editor.c` | Primary `chrome_slot_back` editor canvas (`canvas.c`, `render*.c`, including `render_areas.c`, `render_objects.c`, `render_brush.c`, `render_light.c`), shared direct curve handles (`curve_*.c`, including `curve_target.c`), left tool-options & reused Inspector host (`tool_panel.c`), `Save as Prefab` modal (`prefab_modal.c`), `Select`/`Area`/`Brush`/`Path`/`Wall`/`Portal`/`Object`/`Text`/`Light` tools (`tools/select*.c`, `tools/area*.c`, `tools/brush*.c`, `tools/{path,wall,portal,object,text,text_edit}.c`, `tools/light*.c`), strictly isolated from `panels`. | [src/editor.md](../src/editor.md) |
 | **`panels`** | `src/panels.h`, `src/panels.c` | Standalone drawers, modals, and secondary views (`map/`, `scene/`, `history/`, `assets/`, `new_map/`, `export/`, `prefs/` including `export.c` and `palettes.c`, `showcase/`, `light/`, plus shared `grid_form`/`print_form`/`palette_grid`) wired via [`session`](../src/session.md) and [`chrome`](../src/chrome.md), strictly isolated from `editor`. | [src/panels.md](../src/panels.md) |
 | **`chrome`** | `src/chrome.h`, `src/chrome.c` | View registry & slot/topic fanout (`chrome_show_arg`, `fn.sync`), fixed chrome (`chrome_rail`, `chrome_status`, `chrome_shortcuts`), `chrome_workspace` coordination, file lifecycle (`file_ops.c`, `autosave.c`, `session_cfg.c`), shared `chrome_asset_slot` helper, `chrome_script` automation, `cmds.toml` command manifest, `~/.locus/locus.cfg` persistence, and status logging. | [src/chrome.md](../src/chrome.md) |
 | **`session`** | `src/session.h`, `src/session.c` | Pure headless workspace state hub (zero `ui`/`chrome`/`engine`/`panels`/`editor` includes or link dependencies): owns `map`, `hist_tree`, history-backed mutators (`entities`, `entity_props`, `curves`, `areas`, `area_ops`, `objects`, `text`, `groups`, `clipboard`), document persistence (`io.c`), presets/default layers persistence, `assets_db` + `assets_ctx` + `selected_asset` + live-audition `pick` draft (`assets_pick.c`), active tool metadata, viewport toggles, numeric camera/cursor, `session_tick()`, and `session_topic_*` emission. | [src/session.md](../src/session.md) |
 | **`io`** | `src/io.h`, `src/io.c` | Pure headless persistence module (zero `assets`/`engine`/`ui`/`chrome` dependencies): canonical S-expression entity/`map_light_env` codec (`sexpr/`), `.prefab` v1 bundle persistence (`prefab/`), `.locus` v1 map document persistence with header-first probes & portable `(embedded-assets ...)` (`locus/`), bidirectional Dungeondraft v3 `.dungeondraft_map` codec (`dd/`), print-sheet tiling & `(export-presets ...)` (`print/`), and warning/error reporting (`io_report`). | [src/io.md](../src/io.md) |
-| **`map`** | `src/map.h`, `src/map.c` | Headless TTRPG map domain model: tagged `map_id` & decoupled `map_asset_ref` (`types`), square/hex grid transforms (`grid`), ISO/US/ANSI paper catalog, built-in/user presets & `(map-presets ...)` codec (`preset`), color palettes (`palette.{h,c}`), curves (`curve*.c`), entity/area models (`path/wall/portal/object/text/group/light*/area*.c`), group/bundle capture & stamping (`bundle*.c`), branching undo/redo tree with nested tx, LCA jump, bookmarks & soft byte-budget pruning (`history`), multi-level `map`/`map_level`/`map_layer` model with per-level `bvh`, `map_{entities,areas,objects,groups,validate}.c`, & non-destructive 4-edge `map_resize()` / `map_hist_resize()` (`map_resize`), and 10-slot `~/.locus/locus.cfg` `(default-layers ...)` codec (`map_cfg`). | [src/map.md](../src/map.md) |
-| **`geom`** | `src/geom.h`, `src/geom.c` | Standalone 2D geometry library: `pt`, `bbox`, dynamic AABB tree (`bvh`), `mesh`, adaptive curve flattening (`curve`), path stroke extrusion (`path`), multi-ring polygons with `poly_classify` & Morton Z-order earcut triangulation (`poly`, `poly_tri`), Martinez-Rueda-Feito boolean operations (`bool`), and CPU 2D visibility polygons (`vis`). | [src/geom.md](../src/geom.md) |
+| **`map`** | `src/map.h`, `src/map.c` | Headless TTRPG map domain model: tagged `map_id` & decoupled `map_asset_ref` (`types`), square/hex grid transforms (`grid`), ISO/US/ANSI paper catalog, built-in/user presets & `(map-presets ...)` codec (`preset`), color palettes (`palette.{h,c}`), curves (`curve*.c`), entity/area/brush models (`path/wall/portal/object/text/group/light*/area*/brush*.c`), group/bundle capture & stamping (`bundle*.c`), branching undo/redo tree with nested tx, LCA jump, bookmarks & soft byte-budget pruning (`history`), multi-level `map`/`map_level`/`map_layer` model with per-level `bvh`, `map_{entities,areas,objects,groups,brushes,validate}.c`, & non-destructive 4-edge `map_resize()` / `map_hist_resize()` (`map_resize`), and 10-slot `~/.locus/locus.cfg` `(default-layers ...)` codec (`map_cfg`). | [src/map.md](../src/map.md) |
+| **`geom`** | `src/geom.h`, `src/geom.c` | Standalone 2D geometry library: `pt`, `bbox`, dynamic AABB tree (`bvh`), `mesh`, adaptive curve flattening & iterative RDP (`curve`), path stroke extrusion (`path`), multi-ring polygons with `poly_classify`, disk Minkowski sweep & fBm roughening (`poly`, `poly_sweep`, `util`), Morton Z-order earcut triangulation (`poly_tri`), Martinez-Rueda-Feito boolean operations (`bool`), and CPU 2D visibility polygons (`vis`). | [src/geom.md](../src/geom.md) |
 | **`locus`** | `src/locus.h`, `src/locus.c`, `src/locus/main.c` | CLI flag parsing (`getopt_long`) and windowed/headless lifecycle (`engine_populate` -> `engine_init` -> `locus_chrome_init(true)` -> `engine_loop` -> `locus_chrome_close()` + `engine_close`, or `engine_init_headless` -> `locus_chrome_init(false)` -> scripts/shot -> `locus_chrome_close()` + `engine_close`). | [src/locus.md](../src/locus.md) |
 
 ```mermaid
@@ -100,10 +100,11 @@ flowchart TD
     utils["utils (arr, containers, config, json, image, fs, str, rng)"] --> common["common (macros & mem_*)"]
 ```
 
-> **Host & log inversion**: `engine` stays strictly below `ui` and `chrome`,
-> driving frames through `engine_set_host()` (`struct engine_host { event, render, close_req, ctx }`)
-> wired by `locus` (`chrome_event()` / `chrome_render()`). Similarly, `ui` stays strictly
-> below `chrome`, emitting clipboard copy notifications through `ui_set_log_fn()`
+> **Host & log inversion**: `engine` stays strictly below `ui` and `chrome`, driving
+> frames through `engine_set_host()`
+> (`struct engine_host { event, render, close_req, ctx }`) wired by `locus`
+> (`chrome_event()` / `chrome_render()`). Similarly, `ui` stays strictly below
+> `chrome`, emitting clipboard copy notifications through `ui_set_log_fn()`
 > registered in `chrome_init()`.
 
 ## Unity Build Model
@@ -202,13 +203,15 @@ Every active tick in `engine_step_frame()` / `engine_step()` runs two phases:
      zeroes `ev->type` in place). Focused or hovered panels swallow remaining
      key/mouse events in `ui_panel_event_consume()`.
 
-2. **Render Phase (`render_clear()` -> `chrome_render()` -> `render_draw()`, or wrapped in `render_target_begin()`/`end()` in headless mode)**:
+2. **Render Phase (`render_clear()` -> `chrome_render()` -> `render_draw()`, or
+   wrapped in `render_target_begin()`/`end()` in headless mode)**:
    - Drawing is staged on CPU per pass (`render_pass_cap = 4`) into
      `pass->buf[layer]` (`128` max layers), storing `gpu_quad` instances,
      `gpu_mesh_vert`/`uint32_t` mesh geometry, and coalesced `render_cmd` ranges
      (`render_cmd_quad_prim`, `render_cmd_quad_tex`, `render_cmd_quad_font`,
-     `render_cmd_mesh`, `render_cmd_light_composite`) for hardware `glScissor` clips (`render_clip_push`/`pop`,
-     max depth `16`), `render_blend` modes, and texture bindings.
+     `render_cmd_mesh`, `render_cmd_light_composite`) for hardware `glScissor` clips
+     (`render_clip_push`/`pop`, max depth `16`), `render_blend` modes, and texture
+     bindings.
    - Callers bracket draw calls with `render_layer_push(n)` /
      `render_layer_pop()`; layers flush sequentially `[0, layers.max)` with
      `GL_FRAMEBUFFER_SRGB` and linear premultiplied blending (default
@@ -276,7 +279,7 @@ Task-specific playbooks live under `.agents/skills/`:
 | :--- | :--- |
 | [`stage-loop`](../.agents/skills/stage-loop/SKILL.md) | End-to-end roadmap stage execution, `[design]` approval gate, subagent checkpoints, review gate, and `--no-ff` merge. |
 | [`debug`](../.agents/skills/debug/SKILL.md) | `pro`-model diagnosis and fixes for non-trivial bugs, fuzz/AFL failures, sanitizer crashes, and hangs. |
-| [`code-review`](../.agents/skills/code-review/SKILL.md) | Three-track pre-gate and on-demand code review checklists (Correctness, Integration/Reuse, Simplification). |
+| [`code-review`](../.agents/skills/code-review/SKILL.md) | Four-track pre-gate and on-demand code review checklists (Correctness, Integration/Reuse, Simplification, Visual). |
 | [`sync-docs`](../.agents/skills/sync-docs/SKILL.md) | Synchronizing markdown docs and workspace skills with code changes and verifying relative links. |
 | [`backlog`](../.agents/skills/backlog/SKILL.md) | Adding, updating, or promoting actionable TODOs in `docs/todo.md` and parked notes in `docs/ideas.md`. |
 | [`new-test`](../.agents/skills/new-test/SKILL.md) | Adding module/component unit tests, fuzzers, AFL targets, and mutation checks. |

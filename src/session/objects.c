@@ -641,6 +641,7 @@ bool session_reorder_entities(
         const map_id *ids, size_t len, enum map_zorder_op op)
 {
     if (!sess.map || !ids || !len || op > map_zorder_back) return false;
+    session_brush_stroke_cancel_impl(true);
 
     locus_cleanup(htable_free) struct htable seen = {0};
     locus_cleanup(arr_cleanup) map_id_arr leaves = {0};
@@ -700,7 +701,7 @@ bool session_entity_is_movable_layer_item(const struct map *m, map_id id)
 {
     if (!m || !id) return false;
     enum map_kind kind = map_entity_kind(m, id);
-    if (kind == map_kind_path || kind == map_kind_wall ||
+    if (kind == map_kind_brush || kind == map_kind_path || kind == map_kind_wall ||
         kind == map_kind_object || kind == map_kind_text)
         return true;
     if (kind == map_kind_portal) {
@@ -771,6 +772,11 @@ bool session_move_entities_to_layer_pos(
     if (!sess.map || !sess.hist || !ids || !len) return false;
     const struct map_level *dst_lvl = nullptr;
     const struct map_layer *dst_lyr = map_layer_c(sess.map, target_layer_id, &dst_lvl);
+    if (!dst_lyr || !dst_lvl || dst_lvl->id != sess.map->active_level || dst_lyr->locked)
+        return false;
+
+    session_brush_stroke_cancel_impl(true);
+    dst_lyr = map_layer_c(sess.map, target_layer_id, &dst_lvl);
     if (!dst_lyr || !dst_lvl || dst_lvl->id != sess.map->active_level || dst_lyr->locked)
         return false;
 

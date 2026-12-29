@@ -25,7 +25,9 @@ struct render_proj editor_world_proj(struct rect area)
 
 double editor_curve_tol(double ppc)
 {
-    return f64_is_pos(ppc) ? locus_bound(0.5 / ppc, 1e-4, 0.05) : 0.02;
+    return f64_is_pos(ppc)
+        ? locus_bound(0.5 / ppc, 1e-4, editor_curve_canvas_tol)
+        : editor_curve_canvas_tol;
 }
 
 void editor_mesh_cache_invalidate(struct editor_mesh_cache *c)
@@ -395,8 +397,8 @@ const struct map_curve_flat *editor_entity_flat(map_id id)
 {
     const struct map *m = session_map();
     if (!editor_active || !m || !id) return nullptr;
-    double tol = editor_curve_tol(editor_px_per_cell());
-    struct editor_mesh_entry *e = editor_ensure_entity_entry(editor_active, m, id, tol, true);
+    struct editor_mesh_entry *e = editor_ensure_entity_entry(
+            editor_active, m, id, editor_curve_canvas_tol, true);
     return e ? &e->flat : nullptr;
 }
 
@@ -834,7 +836,11 @@ static void editor_render_entity_item(
     }
 
     bool hi_ent = editor_render_hi_entity(rc, layer->id, id);
-    if (kind == map_kind_path) {
+    if (kind == map_kind_brush) {
+        const struct map_brush *br = map_brush_get_c(rc->m, id);
+        if (br) editor_render_brush_one(rc, br, hi_ent);
+    }
+    else if (kind == map_kind_path) {
         const struct map_path *p = map_path_get_c(rc->m, id);
         if (p) editor_render_path_item(rc, p, hi_ent);
     }
@@ -881,9 +887,10 @@ void editor_render_entities(const struct editor_render_ctx *ctx)
 
     struct editor_render_ctx rc = *ctx;
     rc.ed->cache.frame++;
+    editor_brush_gpu_sweep(rc.ed, rc.m);
     if (!rc.use_proj_px) {
         rc.ppc = editor_px_per_cell();
-        rc.tol = editor_curve_tol(rc.ppc);
+        rc.tol = editor_curve_canvas_tol;
         rc.world_proj = editor_world_proj(rc.area);
     }
     if (rc.pass == editor_ent_lit_albedo || rc.pass == editor_ent_heights_only)
@@ -927,7 +934,7 @@ struct editor_render_ctx editor_preview_render_ctx(render_layer base)
     return (struct editor_render_ctx) {
         .world_proj = editor_world_proj(editor_canvas_rect()),
         .ppc = ppc,
-        .tol = editor_curve_tol(ppc),
+        .tol = editor_curve_canvas_tol,
         .layers = { .base = base, .hi = base, .ov = base },
     };
 }

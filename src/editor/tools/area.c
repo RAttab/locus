@@ -8,6 +8,8 @@
 // constants & tool state
 // -----------------------------------------------------------------------------
 
+constexpr double area_brush_radius_min = 0.15;
+constexpr double area_brush_radius_max = 8.0;
 
 enum area_shape_mode : uint8_t
 {
@@ -15,6 +17,7 @@ enum area_shape_mode : uint8_t
     area_shape_ellipse,
     area_shape_curve,
     area_shape_freehand,
+    area_shape_brush,
     area_shape_len,
 };
 
@@ -58,6 +61,19 @@ struct area_tool
 
     struct
     {
+        double radius;         // default 1.0 [cells], range [0.15..8.0]
+        double roughness;      // default 0.25 [0..1]
+        bool smooth;           // default true; toggled by Auto-Smooth (S)
+        struct
+        {
+            map_curve_arr curves; // cached live multi-ring preview curves
+            size_t pts_len;
+            double ppc;
+        } preview;
+    } brush;
+
+    struct
+    {
         bool active;
         bool bool_active;
         map_id_arr ids;
@@ -72,7 +88,7 @@ struct area_tool
 
     struct
     {
-        ui_node create_strip, bool_new, empty_hint;
+        ui_node create_strip, bool_new, brush_ctrls, empty_hint;
         struct { ui_node props, error; } area;
         struct { ui_node list, header, bake; } op;
         struct
@@ -89,6 +105,7 @@ struct area_tool
     {
         struct ui_button shape[area_shape_len];
         struct ui_button bool_btn[area_bool_len];
+        struct { struct ui_slider radius, roughness; } brush;
         struct ui_label empty_hint;
         struct ui_input name;
         struct ui_button roofed;
@@ -342,6 +359,15 @@ static void area_tool_sync(void *ctx, uint32_t)
         ui_widget_disabled(&at->ui.bool_btn[i], at->inspect.active && !unlocked);
     }
 
+    ui_node_visible(&at->layout, at->nodes.brush_ctrls, at->shape == area_shape_brush);
+    ui_slider_set(&at->ui.brush.radius, at->brush.radius);
+    ui_slider_set(&at->ui.brush.roughness, at->brush.roughness * 100.0);
+    ui_widget_disabled(&at->ui.brush.radius, at->inspect.active && !unlocked);
+    ui_widget_disabled(&at->ui.brush.roughness, at->inspect.active && !unlocked);
+    bool brush_active = (at->shape == area_shape_brush) &&
+        (at->inspect.active ? at->inspect.bool_active : (session_tool() == session_tool_area));
+    chrome_workspace_set_area_brush(brush_active);
+
     bool multi_inspect = at->inspect.active && at->inspect.ids.len != 1;
     bool show_create = !at->inspect.active || (area != nullptr);
     bool show_hint = (!at->inspect.active && !area) || multi_inspect;
@@ -375,9 +401,8 @@ static void area_tool_sync(void *ctx, uint32_t)
     ui_button_set_checked(&at->ui.roofed, area->roofed);
     ui_widget_disabled(&at->ui.roofed, !unlocked);
 
-    double tol = editor_curve_tol(editor_px_per_cell());
     const struct map_area_geom *geom = editor_active
-        ? editor_cache_area_geom(editor_active, area, tol) : nullptr;
+        ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol) : nullptr;
     size_t isl_n = geom ? area_geom_island_count(geom) : area->rings.len;
     size_t ring_n = area->rings.len;
     strbuf_setf(ui_set(&at->ui.summary), "%zu island%s \xc2\xb7 %zu ring%s",
@@ -564,6 +589,14 @@ static void area_tool_panel_event(void *ctx)
         area_tool_sync(at, 0);
     }
 
+    if (ui_slider_poll(&at->ui.brush.radius) & ui_slider_ev_changed) {
+        at->brush.radius = locus_bound(
+                ui_slider_value(&at->ui.brush.radius),
+                area_brush_radius_min, area_brush_radius_max);
+    }
+    if (ui_slider_poll(&at->ui.brush.roughness) & ui_slider_ev_changed)
+        at->brush.roughness = locus_bound(ui_slider_value(&at->ui.brush.roughness) / 100.0, 0.0, 1.0);
+
     const struct map_area *area = area_tool_active_area(at, m);
     if (!area) return;
 
@@ -604,6 +637,10 @@ static void area_tool_panel_event(void *ctx)
 static void *area_tool_init(enum session_tool)
 {
     struct area_tool *at = mem_alloc_t(at);
+    at->brush.radius = 1.0;
+    at->brush.roughness = 0.25;
+    at->brush.smooth = true;
+    at->nodes.brush_ctrls = ui_node_nil;
     area_tool_build_layout(at);
     return at;
 }
@@ -635,6 +672,7 @@ static void area_tool_exit(void *ctx)
     area_canvas_cancel_drag(at);
     editor_curve_clear(&at->curve);
     chrome_workspace_set_area_pick(false);
+    chrome_workspace_set_area_brush(false);
     area_tool_sync(at, 0);
 }
 
@@ -646,6 +684,7 @@ static void area_tool_set_inspect(void *ctx, const map_id *ids, size_t len)
         at->inspect.bool_active = false;
         chrome_workspace_set_area_bool(false);
         chrome_workspace_set_area_inspect(false);
+        chrome_workspace_set_area_brush(false);
         ui_widget_set_cmd(&at->ui.bool_btn[area_bool_new], chrome_cmd_area_bool_new);
         arr_clear(&at->inspect.ids);
         return;
@@ -658,6 +697,7 @@ static void area_tool_set_inspect(void *ctx, const map_id *ids, size_t len)
     if (!same_single) {
         at->inspect.bool_active = false;
         chrome_workspace_set_area_bool(false);
+        chrome_workspace_set_area_brush(false);
         area_canvas_cancel_drag(at);
         editor_curve_clear(&at->curve);
     }

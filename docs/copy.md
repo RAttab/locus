@@ -21,7 +21,8 @@ agents. Optimize for reading speed and accuracy.
 
 - **Markdown**: GitHub-Flavored Markdown (GFM). One `#` H1 title per file; `##`
   and `###` for sections. No frontmatter unless required by tooling.
-- **Line width**: Wrap prose at ~80 columns where practical; do not wrap tables,
+- **Line width**: Wrap prose at ~80 columns where practical (enforced at a
+  hard 100-column ceiling by `scripts/check-docs.py`); do not wrap tables,
   URLs, or code blocks awkwardly just to fit.
 - **Code spans**: Put types (`struct map_grid`), functions (`chrome_show()`), macros
   (`locus_alloc`), CLI flags, and paths (`src/engine/fonts.c`) in backticks.

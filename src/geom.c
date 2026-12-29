@@ -55,6 +55,7 @@ static void bool_tree_aug_vals(
 #include "geom/bool_sweep.c"
 #include "geom/bool_chain.c"
 #include "geom/bool.c"
+#include "geom/poly_sweep.c"
 
 // Instantiate pool-backed AVL tree for 2D visibility sweep active wall status
 // (comparator implemented in geom/vis.c).

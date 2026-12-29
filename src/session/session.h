@@ -323,6 +323,46 @@ bool session_entity_is_movable_layer_item(const struct map *, map_id);
 
 
 // -----------------------------------------------------------------------------
+// brush mutators & live stroke
+// -----------------------------------------------------------------------------
+
+enum session_brush_prop_mask : uint32_t
+{
+    session_brush_prop_name  = 1U << 0,
+    session_brush_prop_asset = 1U << 1,
+    session_brush_prop_scale = 1U << 2,
+    session_brush_prop_angle = 1U << 3,
+    session_brush_prop_tint  = 1U << 4,
+};
+
+struct session_brush_props
+{
+    struct str name;
+    struct map_asset_ref asset;
+    double scale;
+    double angle;
+    struct rgba tint;
+};
+
+[[nodiscard]] map_id session_add_brush(map_id layer_id, const struct map_brush *src);
+[[nodiscard]] bool session_set_brushes_props(
+        const map_id *ids, size_t len, enum session_brush_prop_mask mask,
+        const struct session_brush_props *props,
+        uint64_t coalesce_key, struct str label);
+
+[[nodiscard]] map_id session_brush_stroke_begin(
+        map_id layer_id, map_id opt_brush_id,
+        const struct map_brush *opt_create_src, bool all_layer_masks);
+[[nodiscard]] bool session_brush_stroke_dab(
+        struct pt world, const struct map_brush_dab *dab);
+[[nodiscard]] bool session_brush_stroke_seg(
+        struct pt from, struct pt to, const struct map_brush_dab *dab, double *acc_dist);
+[[nodiscard]] hist_id session_brush_stroke_commit(struct str label);
+void session_brush_stroke_cancel(void);
+[[nodiscard]] bool session_brush_stroke_active(void);
+
+
+// -----------------------------------------------------------------------------
 // area mutators
 // -----------------------------------------------------------------------------
 
@@ -337,6 +377,9 @@ bool session_entity_is_movable_layer_item(const struct map *, map_id);
         map_id area_id, uint32_t ring_id, size_t vert_ix);
 [[nodiscard]] enum map_area_bool_status session_area_apply_bool(
         map_id area_id, const struct map_curve *operand, enum map_area_bool_op op);
+[[nodiscard]] enum map_area_bool_status session_area_apply_bool_curves(
+        map_id area_id, const struct map_curve *operands, size_t operand_len,
+        enum map_area_bool_op op);
 
 [[nodiscard]] map_id session_add_area_op(
         map_id area_id, map_id layer_id, const struct map_area_op *src);

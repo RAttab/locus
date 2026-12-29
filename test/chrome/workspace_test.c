@@ -36,14 +36,6 @@ static void chrome_type_str(const char *s)
     engine_step();
 }
 
-static struct ui_label *chrome_tool_label(const char *id)
-{
-    struct ui_panel *p = ui_focus_panel();
-    if (!p) return nullptr;
-    return (struct ui_label *) ui_layout_find_id(&p->layout, make_str_cstr(id));
-}
-
-
 // -----------------------------------------------------------------------------
 // chrome_rail
 // -----------------------------------------------------------------------------
@@ -595,18 +587,15 @@ static void t_workspace_tools_drawers_and_assets_context(void)
     engine_step();
     expect_eq(chrome_slot(chrome_slot_left), chrome_view_tool);
 
-    // Switching tool via keyboard keeps chrome_view_tool open and activates Brush stub + Area subtree.
+    // Switching tool via keyboard keeps chrome_view_tool open and activates Brush + Area subtrees.
     chrome_test_press_key('b', ev_mods_nil);
     engine_step();
     expect_eq(session_tool(), session_tool_brush);
     expect_eq(session_assets_ctx(), session_assets_ctx_brush);
-    chrome_test_click_elem(test_loc_here(), chrome_view_tool, "panel");
-    struct ui_label *b_name = chrome_tool_label("brush.tool_name");
-    struct ui_label *b_sc = chrome_tool_label("brush.tool_shortcut");
-    require_not_null(b_name);
-    require_not_null(b_sc);
-    expect_str_eq(ui_str_str(&b_name->str).str, "Brush");
-    expect_str_eq(ui_str_str(&b_sc->str).str, "B");
+    chrome_test_click_elem(test_loc_here(), chrome_view_tool, "brush.mode_paint");
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("brush.mode_paint"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("brush.radius"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_tool, str_lit("brush.brush_asset"))));
 
     chrome_test_press_key('a', ev_mods_nil);
     engine_step();
@@ -898,6 +887,27 @@ static void t_workspace_area_pick_and_op_pick(void)
     chrome_workspace_set_area_pick(true);
     chrome_show(chrome_view_light);
     expect(!chrome_workspace_area_pick());
+
+    // area_brush scope activates exclusive Circle Brush hints, yields to ruler, and clears on tool switch.
+    chrome_show(chrome_view_editor);
+    chrome_workspace_set_tool(session_tool_area, false);
+    chrome_workspace_set_area_brush(true);
+    expect(chrome_workspace_area_brush());
+    expect(ui_scope_is_active(chrome_scope_editor_area_brush));
+    {
+        ui_cmd_t hints[8] = {0};
+        size_t nh = ui_cmd_active_hints(hints, array_len(hints));
+        require(expect_ge(nh, 2U));
+        expect_eq(hints[0], chrome_cmd_area_brush_hint_draw);
+        expect_eq(hints[1], chrome_cmd_area_brush_hint_size);
+    }
+    session_set_ruler(true);
+    expect(!ui_scope_is_active(chrome_scope_editor_area_brush));
+    session_set_ruler(false);
+    expect(ui_scope_is_active(chrome_scope_editor_area_brush));
+    chrome_workspace_set_tool(session_tool_select, false);
+    expect(!chrome_workspace_area_brush());
+    expect(!ui_scope_is_active(chrome_scope_editor_area_brush));
 
     chrome_ws_asset_fixture_close(&f);
     chrome_test_end();

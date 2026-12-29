@@ -279,12 +279,24 @@ void map_area_op_toggle_target(struct map_area_op *, uint32_t ring_id);
 // shapes, evaluation, hit testing, & booleans
 // -----------------------------------------------------------------------------
 
+struct map_area_brush_opts
+{
+    double radius;      // [cells] > 0 (clamped to [map_brush_min_radius..map_brush_max_radius])
+    double roughness;   // [0..1] 0 = smooth circular sweep, >0 = rocky cave perturbation
+    double rdp_tol;     // [cells] >= 0 closed-loop RDP simplification tolerance
+    bool catmull_rom;   // Output Catmull-Rom curve flag
+};
+
 [[nodiscard]] bool map_area_shape_rect(
         struct pt a, struct pt b, struct map_curve *out);
 [[nodiscard]] bool map_area_shape_ellipse(
         struct pt a, struct pt b, struct map_curve *out);
 [[nodiscard]] bool map_area_shape_freehand(
         const struct pt *pts, size_t len, double rdp_tol, struct map_curve *out);
+[[nodiscard]] bool map_area_shape_brush(
+        const struct pt *pts, size_t len,
+        struct map_area_brush_opts opts,
+        map_curve_arr *out_rings);
 
 void map_area_geom_free(struct map_area_geom *);
 [[nodiscard]] bool map_area_eval_geom(
@@ -309,6 +321,13 @@ void map_area_bool_result_free(struct map_area_bool_result *);
 [[nodiscard]] bool map_area_apply_bool(
         const struct map_area *src,
         const struct map_curve *operand,
+        enum map_area_bool_op,
+        const struct map_portal *const *hosted_portals, size_t hosted_len,
+        double tol,
+        struct map_area_bool_result *out);
+[[nodiscard]] bool map_area_apply_bool_curves(
+        const struct map_area *src,
+        const struct map_curve *operands, size_t operand_len,
         enum map_area_bool_op,
         const struct map_portal *const *hosted_portals, size_t hosted_len,
         double tol,

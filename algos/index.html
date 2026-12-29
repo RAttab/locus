@@ -41,12 +41,13 @@
 
     <a class="card" href="polygons.html">
       <h2>Polygons &amp; Triangulation</h2>
-      <p>P<sub>0</sub>-anchored Y-down shoelace area, multi-slab interior-point even-odd nesting, 3-phase Eberly hole bridging, ear-clipping with Morton Z-order indexing &amp; 3-pass recovery, <code>mesh_uv()</code> world-space tiled UVs, and 4&#x00D7; MSAA fill AA.</p>
+      <p>P<sub>0</sub>-anchored Y-down shoelace area, multi-slab interior-point even-odd nesting, 3-phase Eberly hole bridging, ear-clipping with Morton Z-order indexing &amp; 3-pass recovery, <code>mesh_uv()</code> world-space tiled UVs, 4&#x00D7; MSAA fill AA, and polyline-disk Minkowski sweep with fBm boundary roughening.</p>
       <div class="tags">
         <span class="tag">geom/poly</span>
         <span class="tag">geom/poly_tri</span>
         <span class="tag">Eberly</span>
         <span class="tag">Morton Z</span>
+        <span class="tag">Disk Sweep &amp; fBm</span>
       </div>
     </a>
 
@@ -62,12 +63,13 @@
 
     <a class="card" href="curves.html">
       <h2>Curves &amp; Flattening</h2>
-      <p>Minimal-control map editing curves: per-edge circular bulge, quadratic &amp; cubic B&#x00E9;zier de Casteljau subdivision with exact flatness bounds, and centripetal Catmull-Rom splines (&#x03B1; = 0.5) lowered analytically to cubics.</p>
+      <p>Minimal-control map editing curves: per-edge circular bulge, quadratic &amp; cubic B&#x00E9;zier de Casteljau subdivision with exact flatness bounds, centripetal Catmull-Rom splines (&#x03B1; = 0.5) lowered analytically to cubics, and iterative open-arc &amp; closed-loop Ramer&#x2013;Douglas&#x2013;Peucker (RDP) simplification.</p>
       <div class="tags">
         <span class="tag">geom/curve</span>
         <span class="tag">Bulge</span>
         <span class="tag">B&#x00E9;zier</span>
         <span class="tag">Catmull-Rom</span>
+        <span class="tag">RDP</span>
       </div>
     </a>
 
@@ -104,12 +106,13 @@
 
     <a class="card" href="shaders.html">
       <h2>Shaders &amp; GPU Pipeline</h2>
-      <p>Empty-VAO 64-byte SSBO quad pulling &amp; <code>+1 px</code> AA padding, analytic SDF primitives (boxes, capsules, rings, spotlight cones &amp; dual-zone halos), hybrid raster/SDF text with outer halos, <code>fwidth(v_edge)</code> ribbon AA, IEC sRGB &#x2194; linear premul conversion, and all 5 blend modes.</p>
+      <p>Empty-VAO 64-byte SSBO quad pulling &amp; <code>+1 px</code> AA padding, analytic SDF primitives (boxes, capsules, rings, spotlight cones &amp; dual-zone halos), hybrid raster/SDF text with outer halos, <code>fwidth(v_edge)</code> ribbon AA, IEC sRGB &#x2194; linear premul conversion, all 5 blend modes, and paged <code>GL_R8</code> masked terrain brushes with explicit <code>textureGrad()</code>.</p>
       <div class="tags">
         <span class="tag">quad.vert</span>
         <span class="tag">quad_prim.frag</span>
         <span class="tag">quad_font.frag</span>
         <span class="tag">mesh.frag</span>
+        <span class="tag">brush_mask.frag</span>
       </div>
     </a>
 

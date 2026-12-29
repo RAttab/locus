@@ -63,22 +63,49 @@ Read only what your task requires:
 
 ### Submodule Guides
 
-- [`src/geom.md`](src/geom.md) — 2D geometry primitives, dynamic BVH (`bvh`), curves, offset paths, multi-ring polygons, earcut triangulation, Martinez-Rueda-Feito booleans, and CPU visibility polygons (`vis`).
+- [`src/geom.md`](src/geom.md) — 2D geometry primitives, dynamic BVH (`bvh`),
+  curves, offset paths, multi-ring polygons, earcut triangulation,
+  Martinez-Rueda-Feito booleans, and CPU visibility polygons (`vis`).
 - [`src/locus.md`](src/locus.md) — CLI parsing and windowed/headless startup/shutdown sequence.
-- [`src/map.md`](src/map.md) — Headless map domain module (`map/types`, square/hex `map/grid`, branching `map/history`, multi-level/layer `map/map` with per-level `bvh` & 4-edge resize, and `map/map_cfg` `(default-layers ...)`).
-- [`src/io.md`](src/io.md) — Pure headless persistence module (`.locus` v1 & `.prefab` v1 — see [`src/io/locus/locus.md`](src/io/locus/locus.md), `.dungeondraft_map` v3 — see [`src/io/dd/dd.md`](src/io/dd/dd.md), print-sheet tiling, export presets, shared S-expression codec, and warning/error reporting).
-- [`src/assets.md`](src/assets.md) — Indexed asset database (`assets_db`), Godot PCK v1/v2 reader, `.dungeondraft_pack` scanner, `mmap` `assets.idx`, ranked search, sharded WebP disk cache, and GPU LRU.
-- [`src/chrome.md`](src/chrome.md) — Concrete application chrome (`chrome_rail`, `chrome_status`, `chrome_shortcuts`), slots, `chrome_workspace` coordination, shared `chrome_asset_slot` helper, `cmds.toml` command manifest, `~/.locus/locus.cfg` persistence, status logging, and S-expression automation scripts.
-- [`src/panels.md`](src/panels.md) — Standalone drawers, modals, and secondary views (`map`, `scene`, `history`, `assets`, `new_map`, `export`, `prefs`, `showcase`, `light`) isolated from `editor`.
-- [`src/editor.md`](src/editor.md) — Primary `chrome_slot_back` editor canvas (`canvas`, `render`), shared left `tool_panel`, and modular `editor_tool_ops` vtable (`tools/stub`) isolated from `panels`.
-- [`src/session.md`](src/session.md) — Pure headless workspace state hub (`map`, `hist_tree`, presets/default layers, `assets_db` + `pick` draft, tool metadata, camera/toggles/cursor, and `session_topic_*` emission).
-- [`src/ui.md`](src/ui.md) — Retained-state widget toolkit with declarative `ui_layout` tree, overlay stack, `ui_scope`/`ui_cmd` dispatch & remapping, `ui_str`, focus, and `ui_st` styles.
-- [`src/engine.md`](src/engine.md) — GLFW windowed/headless EGL lifecycle, GL 4.5 DSA SSBO quad/mesh renderer (`render_target`), GPU 2D lighting/shadows (`render_light`), hybrid raster/SDF FreeType atlas, embedded HiDPI UI icon atlas (`icons`/`render_icon`), one-shot `worker` threads & priority `worker_pool`.
-- [`src/utils.md`](src/utils.md) — `arr`, `avlx`, `htable`, `hset`, `bits`, `config`/`token`, `json`, `fs`, `mfile`/`mread`, `str`, `image`, `color`, `rng`, `err`.
+- [`src/map.md`](src/map.md) — Headless map domain module (`map/types`, square/hex
+  `map/grid`, branching `map/history`, multi-level/layer `map/map` with per-level
+  `bvh` & 4-edge resize, and `map/map_cfg` `(default-layers ...)`).
+- [`src/io.md`](src/io.md) — Pure headless persistence module (`.locus` v1 &
+  `.prefab` v1 — see [`src/io/locus/locus.md`](src/io/locus/locus.md),
+  `.dungeondraft_map` v3 — see [`src/io/dd/dd.md`](src/io/dd/dd.md), print-sheet
+  tiling, export presets, shared S-expression codec, and warning/error reporting).
+- [`src/assets.md`](src/assets.md) — Indexed asset database (`assets_db`), Godot PCK
+  v1/v2 reader, `.dungeondraft_pack` scanner, `mmap` `assets.idx`, ranked search,
+  sharded WebP disk cache, and GPU LRU.
+- [`src/chrome.md`](src/chrome.md) — Concrete application chrome (`chrome_rail`,
+  `chrome_status`, `chrome_shortcuts`), slots, `chrome_workspace` coordination,
+  shared `chrome_asset_slot` helper, `cmds.toml` command manifest,
+  `~/.locus/locus.cfg` persistence, status logging, and S-expression automation
+  scripts.
+- [`src/panels.md`](src/panels.md) — Standalone drawers, modals, and secondary views
+  (`map`, `scene`, `history`, `assets`, `new_map`, `export`, `prefs`, `showcase`,
+  `light`) isolated from `editor`.
+- [`src/editor.md`](src/editor.md) — Primary `chrome_slot_back` editor canvas
+  (`canvas`, `render`), shared left `tool_panel`, and modular `editor_tool_ops`
+  vtable isolated from `panels`.
+- [`src/session.md`](src/session.md) — Pure headless workspace state hub (`map`,
+  `hist_tree`, presets/default layers, `assets_db` + `pick` draft, tool metadata,
+  camera/toggles/cursor, and `session_topic_*` emission).
+- [`src/ui.md`](src/ui.md) — Retained-state widget toolkit with declarative
+  `ui_layout` tree, overlay stack, `ui_scope`/`ui_cmd` dispatch & remapping,
+  `ui_str`, focus, and `ui_st` styles.
+- [`src/engine.md`](src/engine.md) — GLFW windowed/headless EGL lifecycle, GL 4.5
+  DSA SSBO quad/mesh renderer (`render_target`), GPU 2D lighting/shadows
+  (`render_light`), hybrid raster/SDF FreeType atlas, embedded HiDPI UI icon atlas
+  (`icons`/`render_icon`), one-shot `worker` threads & priority `worker_pool`.
+- [`src/utils.md`](src/utils.md) — `arr`, `avlx`, `htable`, `hset`, `bits`,
+  `config`/`token`, `json`, `fs`, `mfile`/`mread`, `str`, `image`, `color`, `rng`,
+  `err`.
 
 ## Common Commands
 
-Pass `-j16` to `make` by default (e.g. `make -j16 check`, `make -j16 test-assets`) for faster parallel builds and checks.
+Pass `-j16` to `make` by default (e.g. `make -j16 check`, `make -j16 test-assets`)
+for faster parallel builds and checks.
 
 ```sh
 make locus                  # Build standalone build/locus binary
@@ -191,8 +218,9 @@ make clean                  # Wipe and recreate build/
 - **Debugging**: Load [`debug`](.agents/skills/debug/SKILL.md) (routes
   non-trivial bug, fuzz/AFL, hang, and geometric/algorithmic debugging to
   `Model: "pro"`).
-- **Pre-gate & on-demand audits**: Load [`code-review`](.agents/skills/code-review/SKILL.md)
-  (parallel Correctness + Integration/Reuse + Simplification + Visual `pro` reviewers on `master..<stage>`).
+- **Pre-gate & on-demand audits**: Load
+  [`code-review`](.agents/skills/code-review/SKILL.md) (parallel Correctness +
+  Integration/Reuse + Simplification + Visual `pro` reviewers on `master..<stage>`).
 - **Documentation & backlog**: Load [`sync-docs`](.agents/skills/sync-docs/SKILL.md)
   for doc/skill sync and [`backlog`](.agents/skills/backlog/SKILL.md) for adding
   or promoting TODOs and IDEAs.

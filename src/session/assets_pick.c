@@ -49,6 +49,7 @@ struct session_pick_meta
 static const struct session_pick_meta *session_pick_entity_meta(enum asset_kind kind)
 {
     static const struct session_pick_meta table[] = {
+        [asset_kind_floor]  = { map_kind_brush,  session_assets_ctx_brush,  "Brush",  "Brushes" },
         [asset_kind_object] = { map_kind_object, session_assets_ctx_object, "Object", "Objects" },
         [asset_kind_path]   = { map_kind_path,   session_assets_ctx_path,   "Path",   "Paths"   },
         [asset_kind_wall]   = { map_kind_wall,   session_assets_ctx_wall,   "Wall",   "Walls"   },
@@ -363,6 +364,24 @@ void session_pick_set_level_bg_props(double scale, struct rgba tint)
     session_emit(session_topic_pick);
 }
 
+static bool session_pick_apply_brushes(
+        const map_id_arr *ids, struct str uri, uint32_t w, uint32_t h, bool *changed)
+{
+    locus_cleanup(arr_cleanup) map_id_arr valid = {0};
+    for (size_t i = 0; i < ids->len; ++i) {
+        if (map_brush_get_c(sess.map, ids->v[i])) arr_push(&valid, ids->v[i]);
+    }
+    if (!valid.len) return false;
+
+    struct session_brush_props props = {0};
+    map_asset_ref_set(&props.asset, uri, w, h);
+    bool ok = session_push_brushes_props(
+            valid.v, valid.len, session_brush_prop_asset, &props,
+            0, str_lit("Change Brush Asset"), false, changed);
+    map_asset_ref_free(&props.asset);
+    return ok;
+}
+
 static bool session_pick_apply_objects(
         const map_id_arr *ids, struct str uri, uint32_t w, uint32_t h, bool *changed)
 {
@@ -569,7 +588,12 @@ bool session_pick_apply(void)
     else if (sess.map) {
         struct str u = strbuf_str(&sess.assets.pick.uri);
         enum asset_kind ent_kind = sess.assets.pick.ent_kind;
-        if (ent_kind == asset_kind_object) {
+        if (ent_kind == asset_kind_floor) {
+            ok = session_pick_apply_brushes(
+                    &sess.assets.pick.entity_ids, u,
+                    sess.assets.pick.w, sess.assets.pick.h, &changed);
+        }
+        else if (ent_kind == asset_kind_object) {
             ok = session_pick_apply_objects(
                     &sess.assets.pick.entity_ids, u,
                     sess.assets.pick.w, sess.assets.pick.h, &changed);
