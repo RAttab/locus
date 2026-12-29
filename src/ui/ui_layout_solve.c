@@ -539,27 +539,33 @@ static struct rect ui_grid_cell_item_rect(
     return make_rect(x, y, w, h);
 }
 
+struct ui_grid_row_ctx
+{
+    struct ui_layout_tree *tree;
+    const struct ui_node *n;
+    uint8_t ncols;
+    struct { const unit *x, *w; } col;
+};
+
 static void ui_grid_arrange_row(
-        struct ui_layout_tree *tree, const struct ui_node *n,
-        ui_node row_head, ui_node row_end, uint8_t ncols,
-        const unit col_x[ui_grid_max_cols], const unit col_w[ui_grid_max_cols],
-        unit cur_y, unit row_h)
+        const struct ui_grid_row_ctx *gc,
+        ui_node row_head, ui_node row_end, unit cur_y, unit row_h)
 {
     uint8_t col = 0;
-    for (ui_node c = row_head; c != row_end; c = tree->nodes.v[c].tree.next) {
-        struct ui_node *cn = &tree->nodes.v[c];
+    for (ui_node c = row_head; c != row_end; c = gc->tree->nodes.v[c].tree.next) {
+        struct ui_node *cn = &gc->tree->nodes.v[c];
         if (!cn->visible) {
-            ui_layout_clear_rects(tree, c);
+            ui_layout_clear_rects(gc->tree, c);
             continue;
         }
 
-        uint8_t span = ui_grid_span(cn, ncols);
-        unit cell_w = (unit) (span - 1) * n->box.gap.x;
-        for (uint8_t k = 0; k < span; ++k) cell_w += col_w[col + k];
+        uint8_t span = ui_grid_span(cn, gc->ncols);
+        unit cell_w = (unit) (span - 1) * gc->n->box.gap.x;
+        for (uint8_t k = 0; k < span; ++k) cell_w += gc->col.w[col + k];
 
-        struct rect cell = make_rect(col_x[col], cur_y, cell_w, row_h);
-        cn->out.rect = ui_grid_cell_item_rect(n, cn, cell, n->grid.cols[col]);
-        ui_layout_arrange(tree, c, cn->out.rect);
+        struct rect cell = make_rect(gc->col.x[col], cur_y, cell_w, row_h);
+        cn->out.rect = ui_grid_cell_item_rect(gc->n, cn, cell, gc->n->grid.cols[col]);
+        ui_layout_arrange(gc->tree, c, cn->out.rect);
         col += span;
     }
 }
@@ -589,12 +595,15 @@ static void ui_layout_arrange_grid(
         cur_x += col_w[c] + gap_x;
     }
 
+    struct ui_grid_row_ctx gc = {
+        .tree = tree, .n = n, .ncols = ncols, .col = { .x = col_x, .w = col_w },
+    };
     unit cur_y = in.y;
     ui_node row_head = n->tree.first;
     while (row_head != ui_node_nil) {
         unit row_h = 0;
         ui_node row_end = ui_grid_row_end(tree, row_head, ncols, &row_h);
-        ui_grid_arrange_row(tree, n, row_head, row_end, ncols, col_x, col_w, cur_y, row_h);
+        ui_grid_arrange_row(&gc, row_head, row_end, cur_y, row_h);
         cur_y += row_h + gap_y;
         row_head = row_end;
     }

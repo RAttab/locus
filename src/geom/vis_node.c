@@ -556,22 +556,20 @@ static bool vis_node_segments(
 
         arr_sort(&splits, vis_cmp_split_seg);
         arr_clear(&next);
-        size_t applied = 0;
+        struct vis_split_emit_ctx ec = {
+            .u_min = u_min, .keep_orient = keep_orient, .pts = &pts, .next = &next,
+        };
         size_t k = 0;
         for (uint32_t i = 0; i < (uint32_t) snapped.len; ++i) {
             size_t k0 = k;
             while (k < splits.len && splits.v[k].seg == i)
                 k++;
             if (k == k0) vis_push_noded_piece(u_min, snapped.v[i], keep_orient, &next);
-            else {
-                vis_apply_seg_splits(
-                        u_min, snapped.v[i], splits.v, k0, k,
-                        keep_orient, &pts, &next, &applied);
-            }
+            else vis_apply_seg_splits(&ec, snapped.v[i], splits.v, k0, k);
         }
 
-        if (!changed && !applied) return true;
-        *total_splits += applied;
+        if (!changed && !ec.applied) return true;
+        *total_splits += ec.applied;
         if (*total_splits > split_budget) return false;
         arr_copy(segs, &next);
         if (segs->len > split_budget) return false;

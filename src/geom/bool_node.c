@@ -199,17 +199,20 @@ static int bool_cmp_split_by_seg(const void *pa, const void *pb, void *ctx)
     return (a->pt.y > b->pt.y) ? -1 : 1;
 }
 
+struct bool_node_state
+{
+    bool_seg_arr *segs;
+    size_t splits;
+    size_t split_budget;
+    bool need_resweep;
+};
+
 static bool bool_slice_seg_splits(
-        bool_seg_arr *segs,
-        const struct bool_split *splits_v,
-        size_t i,
-        size_t j,
-        bool *need_resweep,
-        size_t *splits,
-        size_t split_budget)
+        struct bool_node_state *ns,
+        const struct bool_split *splits_v, size_t i, size_t j)
 {
     uint32_t sid = splits_v[i].seg;
-    struct bool_seg s = segs->v[sid];
+    struct bool_seg s = ns->segs->v[sid];
     if (s.dead) return true;
 
     struct bool_pt cur = s.p0;
@@ -218,40 +221,35 @@ static bool bool_slice_seg_splits(
         struct bool_pt nxt = splits_v[k].pt;
         if (bool_pt_eq(nxt, cur) || bool_pt_eq(nxt, s.p1)) continue;
         if (!seg_cut) {
-            segs->v[sid].dead = true;
+            ns->segs->v[sid].dead = true;
             seg_cut = true;
         }
-        (*splits)++;
-        if (*splits > split_budget) return false;
-        arr_push(segs, bool_make_canon_seg(cur, nxt, s.da, s.db));
+        ns->splits++;
+        if (ns->splits > ns->split_budget) return false;
+        arr_push(ns->segs, bool_make_canon_seg(cur, nxt, s.da, s.db));
         cur = nxt;
     }
     if (seg_cut) {
         if (!bool_pt_eq(cur, s.p1))
-            arr_push(segs, bool_make_canon_seg(cur, s.p1, s.da, s.db));
-        *need_resweep = true;
+            arr_push(ns->segs, bool_make_canon_seg(cur, s.p1, s.da, s.db));
+        ns->need_resweep = true;
     }
     return true;
 }
 
 static bool bool_apply_pending_splits(
-        bool_seg_arr *segs,
-        bool_split_arr *pending,
-        bool *need_resweep,
-        size_t *splits,
-        size_t split_budget)
+        struct bool_node_state *ns, bool_split_arr *pending)
 {
     if (!pending->len) return true;
 
-    arr_sort_r(pending, bool_cmp_split_by_seg, segs->v);
+    arr_sort_r(pending, bool_cmp_split_by_seg, ns->segs->v);
 
     size_t i = 0;
     while (i < pending->len) {
         uint32_t sid = pending->v[i].seg;
         size_t j = i + 1;
         while (j < pending->len && pending->v[j].seg == sid) j++;
-        if (!bool_slice_seg_splits(
-                    segs, pending->v, i, j, need_resweep, splits, split_budget))
+        if (!bool_slice_seg_splits(ns, pending->v, i, j))
             return false;
         i = j;
     }
@@ -325,16 +323,12 @@ static void bool_snap_hot_pixels(
 //            midpoint-bend leapfrog avalanches).
 //   Stage 2: Sort/deduplicate hot_pts and snap every edge traversing any open
 //            1x1 hot pixel in batch, then slice monotonically along x.
-static bool bool_noding_pass(
-        bool_seg_arr *segs,
-        bool *need_resweep,
-        size_t *splits,
-        size_t split_budget)
+static bool bool_noding_pass(struct bool_node_state *ns)
 {
-    *need_resweep = false;
-    if (!segs->len) return true;
+    ns->need_resweep = false;
+    if (!ns->segs->len) return true;
 
-    size_t n = segs->len;
+    size_t n = ns->segs->len;
     locus_cleanup(arr_cleanup) bool_u32_arr order = {0};
     locus_cleanup(arr_cleanup) bool_u32_arr active = {0};
     locus_cleanup(arr_cleanup) bool_pt_arr hot_pts = {0};
@@ -344,36 +338,34 @@ static bool bool_noding_pass(
     arr_reserve(&hot_pts, n * 2);
     for (uint32_t i = 0; i < (uint32_t) n; ++i) {
         arr_push(&order, i);
-        arr_push(&hot_pts, segs->v[i].p0);
-        arr_push(&hot_pts, segs->v[i].p1);
+        arr_push(&hot_pts, ns->segs->v[i].p0);
+        arr_push(&hot_pts, ns->segs->v[i].p1);
     }
-    arr_sort_r(&order, bool_cmp_seg_idx_x, segs->v);
+    arr_sort_r(&order, bool_cmp_seg_idx_x, ns->segs->v);
 
-    bool_collect_crossings(segs, &order, &active, &hot_pts, &pending);
+    bool_collect_crossings(ns->segs, &order, &active, &hot_pts, &pending);
     arr_sort(&hot_pts, bool_cmp_pt_qsort);
     arr_unique(&hot_pts, bool_cmp_pt_qsort);
-    bool_snap_hot_pixels(segs, &order, &hot_pts, &active, &pending);
+    bool_snap_hot_pixels(ns->segs, &order, &hot_pts, &active, &pending);
 
-    return bool_apply_pending_splits(segs, &pending, need_resweep, splits, split_budget);
+    return bool_apply_pending_splits(ns, &pending);
 }
 
 // Repeats noding + deduplication until snap-rounding introduces zero slope
 // perturbations (need_resweep == false), bounded by pass and split limits.
 static bool bool_node_all(bool_seg_arr *segs, size_t split_budget)
 {
-    size_t splits = 0;
-    bool need_resweep = false;
+    struct bool_node_state ns = { .segs = segs, .split_budget = split_budget };
     for (size_t pass = 0; pass < bool_max_noding_passes; ++pass) {
         bool_compact_dedup_segs(segs);
         if (!segs->len) return true;
 
-        need_resweep = false;
-        if (!bool_noding_pass(segs, &need_resweep, &splits, split_budget))
-            return false;
-        if (!need_resweep) break;
+        ns.need_resweep = false;
+        if (!bool_noding_pass(&ns)) return false;
+        if (!ns.need_resweep) break;
     }
 
-    if (need_resweep) return false;
+    if (ns.need_resweep) return false;
     bool_compact_dedup_segs(segs);
     return true;
 }

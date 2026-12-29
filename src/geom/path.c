@@ -402,26 +402,28 @@ static void path_init_ctx(
 // segment quad & taper-triangle emission
 // -----------------------------------------------------------------------------
 
-static void path_extrude_emit_quad_tris(
-        struct path_extrude_ctx *ctx,
-        uint32_t v0, struct pt p0,
-        uint32_t v1, struct pt p1,
-        uint32_t v2, struct pt p2,
-        uint32_t v3, struct pt p3)
+struct path_quad_vert
 {
-    double a0 = pt_orient(p0, p1, p2);
-    double a1 = pt_orient(p0, p2, p3);
+    uint32_t idx;
+    struct pt p;
+};
+
+static void path_extrude_emit_quad_tris(
+        struct path_extrude_ctx *ctx, const struct path_quad_vert q[4])
+{
+    double a0 = pt_orient(q[0].p, q[1].p, q[2].p);
+    double a1 = pt_orient(q[0].p, q[2].p, q[3].p);
     if (a0 < 0.0 || a1 < 0.0) {
-        double b0 = pt_orient(p0, p1, p3);
-        double b1 = pt_orient(p1, p2, p3);
+        double b0 = pt_orient(q[0].p, q[1].p, q[3].p);
+        double b1 = pt_orient(q[1].p, q[2].p, q[3].p);
         if (b0 >= 0.0 && b1 >= 0.0) {
-            path_emit_tri(ctx, v0, v1, v3);
-            path_emit_tri(ctx, v1, v2, v3);
+            path_emit_tri(ctx, q[0].idx, q[1].idx, q[3].idx);
+            path_emit_tri(ctx, q[1].idx, q[2].idx, q[3].idx);
             return;
         }
     }
-    path_emit_tri(ctx, v0, v1, v2);
-    path_emit_tri(ctx, v0, v2, v3);
+    path_emit_tri(ctx, q[0].idx, q[1].idx, q[2].idx);
+    path_emit_tri(ctx, q[0].idx, q[2].idx, q[3].idx);
 }
 
 // Emits a triangle-tapered end using projective v/edge weights (q = 0 at the
@@ -516,10 +518,12 @@ static void path_extrude_emit_seg_quad(
             uint32_t c1 = path_emit_vert_col_q(ctx, mid1,   u_c1, v_c1,   e_c1,      q_e, e->col);
             uint32_t v2 = path_emit_vert_col_q(ctx, e->r.p, u_er, e->r.v, e->r.edge, q_e, e->col);
             uint32_t v3 = path_emit_vert_col_q(ctx, s->r.p, u_sr, s->r.v, s->r.edge, q_s, s->col);
-            path_extrude_emit_quad_tris(
-                    ctx, v0, s->l.p, v1, e->l.p, c1, mid1, c0, mid0);
-            path_extrude_emit_quad_tris(
-                    ctx, c0, mid0, c1, mid1, v2, e->r.p, v3, s->r.p);
+            path_extrude_emit_quad_tris(ctx, (const struct path_quad_vert[4]) {
+                { v0, s->l.p }, { v1, e->l.p }, { c1, mid1 }, { c0, mid0 },
+            });
+            path_extrude_emit_quad_tris(ctx, (const struct path_quad_vert[4]) {
+                { c0, mid0 }, { c1, mid1 }, { v2, e->r.p }, { v3, s->r.p },
+            });
             return;
         }
     }
@@ -529,8 +533,9 @@ static void path_extrude_emit_seg_quad(
     uint32_t v1 = path_emit_vert_col_q(ctx, e->l.p, u_el, e->l.v, e->l.edge, q_e, e->col);
     uint32_t v2 = path_emit_vert_col_q(ctx, e->r.p, u_er, e->r.v, e->r.edge, q_e, e->col);
     uint32_t v3 = path_emit_vert_col_q(ctx, s->r.p, u_sr, s->r.v, s->r.edge, q_s, s->col);
-    path_extrude_emit_quad_tris(
-            ctx, v0, s->l.p, v1, e->l.p, v2, e->r.p, v3, s->r.p);
+    path_extrude_emit_quad_tris(ctx, (const struct path_quad_vert[4]) {
+        { v0, s->l.p }, { v1, e->l.p }, { v2, e->r.p }, { v3, s->r.p },
+    });
 }
 
 static void path_extrude_finish(

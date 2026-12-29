@@ -543,10 +543,17 @@ static void io_dd_w_objects(struct io_dd_export_ctx *ctx, const struct map_level
     if (ctx->ok) json_w_arr_close(&ctx->w);
 }
 
+struct io_dd_pattern_ctx
+{
+    struct io_dd_export_ctx *ctx;
+    const struct map_level *lvl;
+    const struct map_area_op *op;
+    struct str uri;
+};
+
 static void io_dd_w_pattern_ring(
-        struct io_dd_export_ctx *ctx, const struct map_level *lvl,
-        const struct map_area_op *op, const struct poly *tpoly,
-        const struct poly_ring *pr, struct str uri)
+        const struct io_dd_pattern_ctx *pc, const struct poly *tpoly,
+        const struct poly_ring *pr)
 {
     if (pr->len < 3) return;
 
@@ -554,24 +561,24 @@ static void io_dd_w_pattern_ring(
     arr_reserve(&px_pts, pr->len);
     for (uint32_t k = 0; k < pr->len; ++k) {
         struct pt px = {0};
-        if (!io_dd_scale_pt(ctx, tpoly->verts.v[pr->off + k], &px)) return;
+        if (!io_dd_scale_pt(pc->ctx, tpoly->verts.v[pr->off + k], &px)) return;
         arr_push(&px_pts, px);
     }
 
     locus_cleanup(strbuf_free) struct strbuf nid = {0};
-    io_dd_next_id(ctx, &nid);
+    io_dd_next_id(pc->ctx, &nid);
 
-    struct json_writer *w = &ctx->w;
+    struct json_writer *w = &pc->ctx->w;
     json_w_obj_open(w);
     io_dd_w_vec2(w, "position", make_pt(0.0, 0.0));
     json_w_field_f64(w, "shape_rotation", 0.0);
     io_dd_w_vec2(w, "scale", make_pt(1.0, 1.0));
     io_dd_w_vec2_arr(w, "points", px_pts.v, px_pts.len);
-    json_w_field_i64(w, "layer", io_dd_export_layer_z(lvl, op->layer_id));
-    io_dd_w_argb(w, "color", op->floor.tint);
-    json_w_field_bool(w, "outline", op->floor.border.enabled);
-    json_w_field_str(w, "texture", uri);
-    json_w_field_f64(w, "rotation", op->floor.rotation);
+    json_w_field_i64(w, "layer", io_dd_export_layer_z(pc->lvl, pc->op->layer_id));
+    io_dd_w_argb(w, "color", pc->op->floor.tint);
+    json_w_field_bool(w, "outline", pc->op->floor.border.enabled);
+    json_w_field_str(w, "texture", pc->uri);
+    json_w_field_f64(w, "rotation", pc->op->floor.rotation);
     json_w_field_str(w, "node_id", strbuf_str(&nid));
     json_w_obj_close(w);
 }
@@ -674,27 +681,25 @@ static bool io_dd_try_bisect_hole(
 }
 
 static void io_dd_w_pattern_outer_rings(
-        struct io_dd_export_ctx *ctx, const struct map_level *lvl,
-        const struct map_area_op *op, const struct poly *p,
-        const poly_ring_meta_arr *meta, struct str uri)
+        const struct io_dd_pattern_ctx *pc, const struct poly *p,
+        const poly_ring_meta_arr *meta)
 {
-    for (size_t ri = 0; ri < p->rings.len && ctx->ok; ++ri) {
+    for (size_t ri = 0; ri < p->rings.len && pc->ctx->ok; ++ri) {
         if (meta->v[ri].valid && !meta->v[ri].is_hole)
-            io_dd_w_pattern_ring(ctx, lvl, op, p, &p->rings.v[ri], uri);
+            io_dd_w_pattern_ring(pc, p, &p->rings.v[ri]);
     }
 }
 
 static void io_dd_w_pattern_poly(
-        struct io_dd_export_ctx *ctx, const struct map_level *lvl,
-        const struct map_area_op *op, const struct poly *tpoly, struct str uri)
+        const struct io_dd_pattern_ctx *pc, const struct poly *tpoly)
 {
     bool has_hole = false;
     for (size_t ri = 0; ri < tpoly->rings.len; ++ri) {
         if (tpoly->rings.v[ri].role == poly_ring_hole) { has_hole = true; break; }
     }
     if (!has_hole) {
-        for (size_t ri = 0; ri < tpoly->rings.len && ctx->ok; ++ri)
-            io_dd_w_pattern_ring(ctx, lvl, op, tpoly, &tpoly->rings.v[ri], uri);
+        for (size_t ri = 0; ri < tpoly->rings.len && pc->ctx->ok; ++ri)
+            io_dd_w_pattern_ring(pc, tpoly, &tpoly->rings.v[ri]);
         return;
     }
 
@@ -704,12 +709,12 @@ static void io_dd_w_pattern_poly(
 
     size_t splits = 0;
     bool did_split = false;
-    while (stack.len > 0 && ctx->ok) {
+    while (stack.len > 0 && pc->ctx->ok) {
         locus_cleanup(poly_free) struct poly cur = arr_pop(&stack);
         size_t first_hole = SIZE_MAX;
         size_t n_holes = io_dd_poly_hole_info(&cur, &meta, &first_hole);
         if (n_holes == 0) {
-            io_dd_w_pattern_outer_rings(ctx, lvl, op, &cur, &meta, uri);
+            io_dd_w_pattern_outer_rings(pc, &cur, &meta);
             continue;
         }
 
@@ -725,13 +730,13 @@ static void io_dd_w_pattern_poly(
             continue;
         }
 
-        io_dd_warn_once(ctx, &ctx->warned.hole.pattern,
+        io_dd_warn_once(pc->ctx, &pc->ctx->warned.hole.pattern,
                 "Area hole rings omitted from Dungeondraft patterns");
-        io_dd_w_pattern_outer_rings(ctx, lvl, op, &cur, &meta, uri);
+        io_dd_w_pattern_outer_rings(pc, &cur, &meta);
     }
 
-    if (did_split && op->floor.border.enabled) {
-        io_dd_warn_once(ctx, &ctx->warned.hole.outline,
+    if (did_split && pc->op->floor.border.enabled) {
+        io_dd_warn_once(pc->ctx, &pc->ctx->warned.hole.outline,
                 "Area with holes split into multiple Dungeondraft patterns");
     }
 }
@@ -760,7 +765,10 @@ static void io_dd_w_patterns(struct io_dd_export_ctx *ctx, const struct map_leve
 
             locus_cleanup(strbuf_free) struct strbuf uri = {0};
             io_dd_prep_uri(ctx, strbuf_str(&op->floor.asset.uri), &uri);
-            io_dd_w_pattern_poly(ctx, lvl, op, &tpoly, strbuf_str(&uri));
+            struct io_dd_pattern_ctx pc = {
+                .ctx = ctx, .lvl = lvl, .op = op, .uri = strbuf_str(&uri),
+            };
+            io_dd_w_pattern_poly(&pc, &tpoly);
         }
     }
     if (ctx->ok) json_w_arr_close(w);

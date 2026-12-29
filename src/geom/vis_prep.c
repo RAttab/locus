@@ -587,43 +587,45 @@ static inline void vis_push_noded_piece(
     else vis_emit_orient_split_umin(u_min, seg, next);
 }
 
-static void vis_apply_seg_splits(
-        struct pt u_min,
-        struct vis_seg_w s,
-        const struct vis_split *splits,
-        size_t k0,
-        size_t k1,
-        bool keep_orient,
-        pt_arr *pts,
-        vis_seg_w_arr *next,
-        size_t *applied)
+struct vis_split_emit_ctx
 {
-    arr_clear(pts);
+    struct pt u_min;
+    bool keep_orient;
+    pt_arr *pts;
+    vis_seg_w_arr *next;
+    size_t applied;
+};
+
+static void vis_apply_seg_splits(
+        struct vis_split_emit_ctx *ec, struct vis_seg_w s,
+        const struct vis_split *splits, size_t k0, size_t k1)
+{
+    arr_clear(ec->pts);
     for (size_t k = k0; k < k1; ++k)
-        arr_push(pts, splits[k].p);
-    arr_sort_r(pts, vis_cmp_pt_proj, &s);
+        arr_push(ec->pts, splits[k].p);
+    arr_sort_r(ec->pts, vis_cmp_pt_proj, &s);
 
     struct pt prev = s.a;
-    for (size_t m = 0; m < pts->len; ++m) {
-        struct pt p = pts->v[m];
+    for (size_t m = 0; m < ec->pts->len; ++m) {
+        struct pt p = ec->pts->v[m];
         if (pt_eq(p, prev) || pt_eq(p, s.b)) continue;
         if (!vis_pt_strict_proj(prev, s.b, p)) continue;
         bool is_first = pt_eq(prev, s.a);
-        vis_push_noded_piece(u_min, (struct vis_seg_w) {
+        vis_push_noded_piece(ec->u_min, (struct vis_seg_w) {
             .a = prev,
             .b = p,
             .a_is_zero = is_first && s.a_is_zero,
             .end_at_umin = is_first && s.end_at_umin,
-        }, keep_orient, next);
+        }, ec->keep_orient, ec->next);
         prev = p;
-        (*applied)++;
+        ec->applied++;
     }
     bool tail_first = pt_eq(prev, s.a);
-    vis_push_noded_piece(u_min, (struct vis_seg_w) {
+    vis_push_noded_piece(ec->u_min, (struct vis_seg_w) {
         .a = prev,
         .b = s.b,
         .a_is_zero = tail_first && s.a_is_zero,
         .b_is_2pi = s.b_is_2pi,
         .end_at_umin = tail_first && s.end_at_umin,
-    }, keep_orient, next);
+    }, ec->keep_orient, ec->next);
 }

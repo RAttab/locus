@@ -304,34 +304,42 @@ static bool scan_emit_pack_entries(
     return true;
 }
 
-static void scan_record_pack(
-        struct scan_state *st, const struct scan_pack_hdr *hdr,
-        struct str disk_path, uint64_t size, int64_t mtime,
-        uint32_t root_ix, uint32_t pack_ix, uint32_t entry_start, uint32_t entry_count)
+struct scan_pack_record
 {
-    assets_scan_link_range(st->out, entry_start, entry_count);
+    const struct scan_pack_hdr *hdr;
+    struct str disk_path;
+    uint64_t size;
+    int64_t mtime;
+    uint32_t root_ix;
+    uint32_t pack_ix;
+    struct { uint32_t start, count; } entries;
+};
+
+static void scan_record_pack(struct scan_state *st, const struct scan_pack_record *rec)
+{
+    assets_scan_link_range(st->out, rec->entries.start, rec->entries.count);
     arr_push(&st->out->packs, (struct assets_pack_rec) {
-        .pack_id = assets_builder_add_str(st->out, strbuf_str(&hdr->id)),
-        .name = assets_builder_add_str(st->out, strbuf_str(&hdr->name)),
-        .author = assets_builder_add_str(st->out, strbuf_str(&hdr->author)),
-        .version = assets_builder_add_str(st->out, strbuf_str(&hdr->version)),
-        .disk_path = assets_builder_add_str(st->out, disk_path),
+        .pack_id = assets_builder_add_str(st->out, strbuf_str(&rec->hdr->id)),
+        .name = assets_builder_add_str(st->out, strbuf_str(&rec->hdr->name)),
+        .author = assets_builder_add_str(st->out, strbuf_str(&rec->hdr->author)),
+        .version = assets_builder_add_str(st->out, strbuf_str(&rec->hdr->version)),
+        .disk_path = assets_builder_add_str(st->out, rec->disk_path),
         .color = {
-            .min_redness = hdr->color.min_redness,
-            .red_tolerance = hdr->color.red_tolerance,
-            .min_saturation = hdr->color.min_saturation,
+            .min_redness = rec->hdr->color.min_redness,
+            .red_tolerance = rec->hdr->color.red_tolerance,
+            .min_saturation = rec->hdr->color.min_saturation,
         },
-        .root_ix = root_ix,
-        .entry_count = entry_count,
-        .has_color = hdr->color.enabled ? 1U : 0U,
+        .root_ix = rec->root_ix,
+        .entry_count = rec->entries.count,
+        .has_color = rec->hdr->color.enabled ? 1U : 0U,
         .is_pack_file = 1U,
     });
     arr_push(&st->out->sources, (struct assets_source_stamp) {
-        .path = assets_builder_add_str(st->out, disk_path),
-        .size = size,
-        .mtime = mtime,
-        .pack_ix = pack_ix,
-        .entries = { .start = entry_start, .count = entry_count },
+        .path = assets_builder_add_str(st->out, rec->disk_path),
+        .size = rec->size,
+        .mtime = rec->mtime,
+        .pack_ix = rec->pack_ix,
+        .entries = { .start = rec->entries.start, .count = rec->entries.count },
         .is_pack_file = 1U,
     });
     scan_add_sources_done(st->ctx, 1U);
@@ -370,9 +378,12 @@ static bool scan_process_pack(
             st, &pck, &hdr, &meta, disk_path, pack_ix, &entry_count);
     if (!ok) return false;
 
-    scan_record_pack(
-            st, &hdr, disk_path, finfo.size, finfo.mtime,
-            root_ix, pack_ix, entry_start, entry_count);
+    scan_record_pack(st, &(struct scan_pack_record) {
+        .hdr = &hdr, .disk_path = disk_path,
+        .size = finfo.size, .mtime = finfo.mtime,
+        .root_ix = root_ix, .pack_ix = pack_ix,
+        .entries = { .start = entry_start, .count = entry_count },
+    });
     return true;
 }
 

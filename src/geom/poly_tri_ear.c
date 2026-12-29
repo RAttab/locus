@@ -191,13 +191,21 @@ static bool tri_invades_ear(
            o_ca >= -tri_orient_tol(c, a, p);
 }
 
-static inline bool tri_node_invades_ear_box(
-        const struct tri_node *pool, uint32_t p, uint32_t a_idx, uint32_t c_idx,
-        struct pt a, struct pt b, struct pt c, struct bbox bb, bool strict)
+struct tri_ear_box
 {
-    return p != a_idx && p != c_idx &&
-           bbox_contains(bb, tri_node_pt(pool, p)) &&
-           tri_invades_ear(pool, p, a, b, c, strict);
+    uint32_t a_idx;
+    uint32_t c_idx;
+    struct pt a, b, c;
+    struct bbox bb;
+    bool strict;
+};
+
+static inline bool tri_node_invades_ear_box(
+        const struct tri_node *pool, uint32_t p, const struct tri_ear_box *eb)
+{
+    return p != eb->a_idx && p != eb->c_idx &&
+           bbox_contains(eb->bb, tri_node_pt(pool, p)) &&
+           tri_invades_ear(pool, p, eb->a, eb->b, eb->c, eb->strict);
 }
 
 // Ear validity test: b must be strictly convex (orient(a, b, c) > 0) and contain
@@ -215,37 +223,37 @@ static bool tri_is_ear(
 
     if (tri_turn_orient(a, b, c) <= 0.0) return false;
 
-    struct bbox bb = bbox_expand(bbox_expand(bbox_from_pt(a), b), c);
+    struct tri_ear_box eb = {
+        .a_idx = a_idx, .c_idx = c_idx,
+        .a = a, .b = b, .c = c,
+        .bb = bbox_expand(bbox_expand(bbox_from_pt(a), b), c),
+        .strict = strict,
+    };
     if (!z_indexed) {
         for (uint32_t p = pool[c_idx].next; p != a_idx; p = pool[p].next) {
-            if (tri_node_invades_ear_box(pool, p, a_idx, c_idx, a, b, c, bb, strict))
-                return false;
+            if (tri_node_invades_ear_box(pool, p, &eb)) return false;
         }
         return true;
     }
 
-    uint32_t min_z = tri_z_order(bb.x0, bb.y0);
-    uint32_t max_z = tri_z_order(bb.x1, bb.y1);
+    uint32_t min_z = tri_z_order(eb.bb.x0, eb.bb.y0);
+    uint32_t max_z = tri_z_order(eb.bb.x1, eb.bb.y1);
     uint32_t p = pool[ear].next_z;
     uint32_t n = pool[ear].prev_z;
 
     while (p != tri_nil && pool[p].z <= max_z &&
            n != tri_nil && pool[n].z >= min_z) {
-        if (tri_node_invades_ear_box(pool, p, a_idx, c_idx, a, b, c, bb, strict))
-            return false;
+        if (tri_node_invades_ear_box(pool, p, &eb)) return false;
         p = pool[p].next_z;
-        if (tri_node_invades_ear_box(pool, n, a_idx, c_idx, a, b, c, bb, strict))
-            return false;
+        if (tri_node_invades_ear_box(pool, n, &eb)) return false;
         n = pool[n].prev_z;
     }
     while (p != tri_nil && pool[p].z <= max_z) {
-        if (tri_node_invades_ear_box(pool, p, a_idx, c_idx, a, b, c, bb, strict))
-            return false;
+        if (tri_node_invades_ear_box(pool, p, &eb)) return false;
         p = pool[p].next_z;
     }
     while (n != tri_nil && pool[n].z >= min_z) {
-        if (tri_node_invades_ear_box(pool, n, a_idx, c_idx, a, b, c, bb, strict))
-            return false;
+        if (tri_node_invades_ear_box(pool, n, &eb)) return false;
         n = pool[n].prev_z;
     }
     return true;
