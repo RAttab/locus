@@ -40,6 +40,9 @@ Read only what your task requires:
 - **Working list & backlog**: [`docs/todo.md`](docs/todo.md) — Ordered
   `[design]` / `[neon]` / `[hydrogen]` foundation stages, audited bugs, and
   editor roadmap (parked speculative notes live in [`docs/ideas.md`](docs/ideas.md)).
+- **Optimization benchmark log**: [`docs/perf_log.md`](docs/perf_log.md) —
+  Per-checkpoint CPU/GPU/iGPU/`llvmpipe`/real-map benchmark deltas and
+  cumulative Stage 2 (`Perf`) speedups.
 - **Testing rules**: [`test/testing.md`](test/testing.md) — Isolated suites,
   parameterized `check_*` helpers, fuzz/AFL harness, mandatory failure
   assertions, and Valgrind.

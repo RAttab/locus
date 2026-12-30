@@ -45,6 +45,7 @@ agents. Optimize for reading speed and accuracy.
 | [`docs/copy.md`](copy.md) | Documentation writing and maintenance rules (this file). |
 | [`docs/adr/index.md`](adr/index.md) | Append-only Architecture Decision Records (rationale, rejected options, and offline HTML UI mocks in `docs/adr/mocks/`). |
 | [`docs/todo.md`](todo.md) | Actionable backlog of build blockers, audited bugs, cleanup items, and roadmap tasks. |
+| [`docs/perf_log.md`](perf_log.md) | Per-checkpoint benchmark impact ledger across dGPU, real-map, iGPU, `llvmpipe`, and CPU tiers. |
 | [`docs/ideas.md`](ideas.md) | Parked speculative ideas and design notes with trigger conditions and caveats. |
 | [`algos/index.html`](../algos/index.html) | Index of offline visual learning guides (inline SVGs + MathML, shared `algos.css` + `highlight.js`, validated by `scripts/algos.py`) for geometry, rendering, and shader algorithms (`algos/*.html`). |
 | `src/*.md` | Per-module fast-orientation guide: file table, core types, data flow, and sharp edges. |

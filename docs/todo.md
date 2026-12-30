@@ -87,114 +87,84 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ## Perf — Architectural CPU, GPU/Shader & Adaptive Quality Optimizations
 
-- **`[design]` Architectural optimization & auto-adaptive quality plan (`engine`,
-  `geom`, `map`, `io`, `assets`, `ui`, `editor`, `panels`, `res/shaders`)**:
-  - **Stage 1 (`Bench`) baseline anchors** (Ryzen 9 7900X + RX 7800 XT
-    `/dev/dri/renderD128`, `.bench/`):
-    - `Cows` (`debug_2026-12-29_12-03-43.txt`, `1280×800` headless): `pan_lit`
-      `5.85 ms` (`gpu=5.76 ms`, `light_accum=5.16 ms`, `canvas_flush=0.08 ms`,
-      `dirty=0x1f`), `zoom_lit` `6.23 ms` (`dirty=0x1f`), `light_drag` `5.59 ms`
-      (`light_accum=5.20 ms`, `dirty=0x30` confirming static-light rebake),
-      `object_move` `6.41 ms`, `static_hover_lit` `0.45 ms` (`72` draws,
-      `dirty=0x00`), `cold_light_and_export` `17.26 ms`, `brush_and_area_bool`
-      `11.85 ms` (`gpu=10.18 ms`, `27` brush uploads).
-    - Synthetic (`medium_cows` / `large_dungeon`): `pan_lit` `12.24` / `13.67 ms`
-      (`pan_unlit` `0.35` / `1.11 ms`), `light_drag` `11.94` / `13.33 ms`
-      (`dirty=0x30`), `sun_drag` `13.55` / `13.75 ms`, `portal_toggle` `14.54` /
-      `18.26 ms` (also unnecessarily dirties `H` heights), `blur_below_pan`
-      `6.06 ms` (`blur_below=5.45 ms`), `static_hover_lit` `0.41` / `1.14 ms`
-      (`769` draws), `brush_and_area_bool` `27.27` / `27.66 ms`
-      (`gpu=24.33` / `25.56 ms`), `assets_drawer_scroll_search` `24.97 ms`.
-    - Isolated GPU & low-resource / software OpenGL (`engine_gpu`):
-      `light_dyn_1` `1.07 ms` dGPU / `12.06 ms` 2-CU iGPU (`light_denoise=6.67 ms`)
-      / `26.14 ms` `llvmpipe` (`light_denoise=16.37 ms`), `light_dyn_5` `2.22` /
-      `34.91 ms`, `light_static_50l_500w` `18.63` / `259.13 ms`,
-      `light_heights_250` `17.10` / `327.54 ms`, `render_quads_10k` `0.90` /
-      `3.43 ms`.
-    - CPU outliers: `io/locus_save_load_mem` `320.04 ms` (vs
-      `utils/sexp_tokenize_locus` `~2 ms` & `sexp_write_f64_50k` `~5 ms`,
-      isolating domain/map reconstruction), `assets/query_fuzzy_50k` `114.21 ms`
-      (vs `utils/str_fuzzy_osa_50k` `~3.7 ms`), `map/brush_dab_smooth` `17.95 ms`,
-      `geom/bvh_build_10k` `11.64 ms`, `geom/vis_poly_512_walls` `11.22 ms`.
-  - **Hard invariants & targets**:
-    - *No-Surprises WYSIWYG visual fidelity*: editor-only optimizations may
-      reduce resolution or sampling fidelity (while print/export always renders
-      at full oracle quality), **never** omit or drop visible lighting features
-      (shadows, AO, roof blocking, lights). Keep `editor_render_export_parity`
-      and `make oracle-deep-fuzz` green.
-    - *Workload-aware smoothness*: occasional spikes on heavy structural map
-      edits are acceptable; interactive operations (pan, zoom, drag, hover,
-      brush) should feel fluid (soft targets: `60+ FPS` / `<16 ms` on large
-      `60×60` 50-light maps, `120+ FPS` / `<8 ms` on medium Cows-class maps).
-    - *Low-resource GPU & software OpenGL (`llvmpipe`) usability*: Locus must
-      remain interactive on low-end/integrated GPUs (`make bench-igpu`) and
-      software OpenGL (`make bench-sw`) via suitable live degradation mechanics
-      (down to `0.25x` lightmap scale, reduced march steps / simplified live
-      shadow/denoise quality during interaction while keeping WYSIWYG feature
-      visibility and full `1.0x` oracle print/image export).
-  - Rank structural bottlenecks directly from Stage 1 (`Bench`) baselines and
-    flamegraphs, prioritizing **lossless architectural & caching wins first**:
-    - Fix `editor_light_on_session_change()` setting `rt->dirty.env = true` on
-      `session_topic_lights` (which triggers `render_light_set_env()` ->
-      `light_dirty_static()` and currently defeats `dyn_light_id` drag
-      isolation on every light-drag frame).
-    - Decouple continuous pan and zoom from full lighting invalidation and
-      per-zoom-step GL texture destruction/reallocation in
-      [`src/editor/render_light.c`](../src/editor/render_light.c) and
-      [`src/engine/light.c`](../src/engine/light.c) (world-space / overscan
-      cached lightmap & height scrolling, resize hysteresis).
-    - Eliminate wasted work on static hover (`ev_mouse_move_fn()` unconditional
-      `engine_redraw()`, per-frame `editor_light_check_heights_tex()` and
-      `editor_light_sync_sources()` asset scans, redundant full-canvas albedo
-      re-rendering when scene/camera are clean).
-    - Eliminate per-drag-frame CPU spikes spotted by `large_dungeon/light_drag`
-      flamegraphs: avoid full `select_tree_sync()` + `font_measure()` item-tree
-      rebuilds on every drag step in `chrome_event` and avoid full-level
-      `map_validate()` / `map_validate_level_entities()` hash-table rebuilds on
-      every `session_move_entities()` drag update (e.g., incremental or
-      debug-only/tx-commit validation).
-    - Add BVH spatial culling to `editor_render_entities()`
-      ([`src/editor/render_entities.c`](../src/editor/render_entities.c)) and
-      `light_cull_pack_src()`
-      ([`src/engine/light_cull.c`](../src/engine/light_cull.c)), and narrow
-      `editor_mesh_cache_invalidate()` so single-entity moves do not wipe every
-      cached mesh on the level.
-    - Optimize hottest shader loops in
-      [`res/shaders/light_accum.frag`](../res/shaders/light_accum.frag) (5–15×
-      `eval_obj_visibility_rays` height marches, `32×128` roof transit loops,
-      redundant second `eval_walls_soft` / `eval_sun_roof_walls_joint` passes)
-      and [`res/shaders/light_ao.frag`](../res/shaders/light_ao.frag)
-      (un-culled linear wall loop), plus reduce per-pass buffer orphaning in
-      `render_orphan_reserve()` and per-stamp GL state save/restore in
-      `light_gl_stamp_height()`.
-  - Spec **auto-adaptive live editing quality & software / constrained-GPU setup**
-    built atop Stage 1's always-on Tier-1 frame timer and `engine_gl_info()`:
-    - Zero-reallocation dynamic sub-viewport lightmap scaling (`1.0x` → `0.75x`
-      → `0.5x` → `0.25x`) triggered with hysteresis on consecutive slow
-      interactive frames, smoothly settling back to full target scale once
-      interaction stops.
-    - **Software-only OpenGL (`llvmpipe`) & old/integrated/constrained GPU
-      setup**: auto-detect `engine_gl_info().is_software`, low VRAM budgets, and
-      sustained GPU frame pressure to select conservative live defaults
-      (starting at lower lightmap scale such as `0.5x`/`0.25x`, reduced raymarch
-      steps, live hard-wall / single-ray object shadow / denoise degradation
-      during active interaction—note `light_denoise` alone is 55–63% of dynamic
-      light frames on iGPU/`llvmpipe`—smaller MSAA/LRU texture caps, and
-      optional live settle-to-full-quality when idle), without ever dropping
-      visible lighting features or altering full `1.0x` oracle print/image
-      export.
-    - Expose `Auto` / `1.0x` / `0.5x` / `0.25x` (and low-resource/software
-      override) in `Preferences → General` while always keeping offscreen
-      print/image export at full `1.0x` oracle quality.
-- **`[neon]` Implement ranked architectural CPU, GPU/shader & adaptive quality wins
-  (`engine`, `geom`, `map`, `io`, `assets`, `ui`, `editor`, `panels`, `res/shaders`)**:
-  - Implement approved lossless architectural, caching, culling, and shader
-    optimizations in atomic checkpoints, followed by auto-adaptive live quality
-    and software / constrained-GPU setup.
-  - Verify statistically significant before/after deltas via
-    `make bench-compare` (including `Cows.locus`), `make bench-igpu`, and
-    `make bench-sw`, record updated `.bench/` trend entries, and pass
-    `make check`, `make visual`, and `make oracle-deep-fuzz`.
+Settled design: [ADR-0024](adr/0024-perf-lighting-cache-quality-and-vram-lru.md).
+Benchmark deltas logged per checkpoint in [`docs/perf_log.md`](perf_log.md).
+
+- **`[neon]` CP-1 — Lossless dirty-flag, hover, drag-CPU & asset-gen fixes
+  (`engine`, `map`, `assets`, `session`, `ui`, `editor`, `panels`)**:
+  - Restore `dyn_light_id` isolation (`map_light_env_eq` / `light_env_eq` +
+    `roof_gen`, plus `Select` single-light drag isolation).
+  - Add granular `session_light_edit` domain delta (fixing `portal_toggle`,
+    `shadow_h == 0` brushes, and upper-level edits); decouple `assets_db->gen`
+    from UI profile edits & debounce `assets.cfg` (fixing
+    `assets_drawer_scroll_search`).
+  - Deduplicate sub-DIP mouse moves (`ev_mouse_move_fn`), bump `tex_gen` on LRU
+    evictions, retain `rt->albedo`, and fast-skip clean printable layers in
+    `editor_ent_unlit_screen`.
+  - Add `m->tree_gen` + lazy `select_tree_sync()` + `O(1)` `ui_tree_intrinsic()`;
+    replace `O(N^2)` `map_validate_level_bvh_leaves()` with `O(1)` bijection +
+    SWAR `map_brush_count_nz()` + targeted `map_validate_entity()` on coalesced
+    drag steps; add per-entity mesh cache generations and directional 1-px brush
+    chunk `border_sig[8]`.
+- **`[neon]` CP-2 — Spatial culling, hot shader loops & GL streaming
+  (`engine`, `editor`, `res/shaders`)**:
+  - Add BVH spatial culling in [`src/editor/render_entities.c`](../src/editor/render_entities.c)
+    and [`src/engine/light_cull.c`](../src/engine/light_cull.c) (plus sun
+    frustum culling and `16×16` AO wall binning).
+  - Optimize [`res/shaders/light_ao.frag`](../res/shaders/light_ao.frag),
+    [`res/shaders/light_accum.frag`](../res/shaders/light_accum.frag) (single-pass
+    walls & joint roof, `GL_RG8` `(min, max)` roof mip leaping, 2×2 max-mip
+    object raymarch pre-check, division hoisting), and
+    [`res/shaders/light_denoise.frag`](../res/shaders/light_denoise.frag)
+    (uniform spatial LUT, integer `texelFetch`, empty-mip skip, scissored dyn
+    denoise).
+  - Replace per-pass buffer orphaning with cursor-append `render_stream_buf`
+    (`render.c` / `render_flush.c`), batch Pass 1 heights (`32 B` vert), and
+    consolidate `light_gl_save()` / `restore()` to one scope per solve.
+- **`[neon]` CP-3 — World-space tiled static lightmap, progressive time-slicing
+  & overscan below-level blur (`engine`, `editor`, `res/shaders`)**:
+  - Implement `render_light_cache` (`GL_TEXTURE_2D_ARRAY` `272×272` = `256 + 8`
+    gutter, `u_noise_offset` IGN alignment, `render_cmd_light_tiles` 1-draw
+    composite, Po2 zoom-LOD hysteresis & fallback, 3D regional + ray-corridor
+    invalidation, stationary-height `dyn.rl`, GPU-EMA progressive time-slicing)
+    in `src/engine/light_cache{,_gl}.c` and `src/editor/render_light_tiles.c`.
+  - Split `src/editor/render_blur.c` with `1.5×` overscan world-anchored
+    below-level blur cache and lower-level edit isolation; keep
+    `editor_render_level_image()` untiled at `1.0x` oracle quality.
+- **`[neon]` CP-4 — `Lighting Quality` profiles, conservative GPU auto-detect &
+  interaction-scoped Draft mode (`engine`, `map`, `session`, `editor`, `panels`,
+  `chrome`)**:
+  - Replace `light_scale` with `map_light_quality` (`auto`/`high`/`medium`/`low`)
+    and `map_draft_mode` (`auto`/`on`/`off`) + legacy `(light-scale ...)` config
+    migration.
+  - Add `src/engine/perf_hw.c` conservative Linux GPU classifier and
+    `src/editor/light_quality.c` zero-oscillation sticky Draft state machine
+    (`200 ms` idle settle + `editor_settle_draft()`).
+  - Update `Preferences -> General` (inline resolved `Auto (...)` labels),
+    `F3` Performance HUD, and `F12` debug dump.
+- **`[neon]` CP-5 — VRAM-aware byte-budgeted LRU & full-res export scope
+  (`assets`, `session`, `panels`, `chrome`, `editor`)**:
+  - Split `src/assets/cache_disk.c`; replace `512 MiB` default, item-count caps,
+    and `canvas_frame.blocked` with `Auto` VRAM-aware byte budgets across
+    `canvas`/`thumbs`/`previews`, two-phase frame-generation soft working-set
+    protection, one-time status-bar over-budget notice, tier-scaled
+    `canvas_max_px`, and `assets_export_scope(db)` full-res export isolation.
+- **`[neon]` CP-6 — Standalone CPU outliers (`utils`, `geom`, `map`, `io`, `assets`)**:
+  - `.locus` `512×512` brush packing + `opts.lossless_level` VP8L preset `1` +
+    chunk-block scatter + `op_by_seq` + `bvh_build_bulk()`.
+  - `assets/query.c` 36-bit bitmask + `max_word_len` prefilter, per-query
+    interned tag/pack score tables, `str_contains_ci` first-char guard, and
+    64-bit prefix `sort_key`.
+  - `map/brush_dab_smooth` separable `[1,4,6,4,1]` Gaussian + uniform-chunk /
+    circle-AABB / `r2` band gating.
+  - `geom/bvh` min-heap best-first SAH + `bvh_reserve()` / `bvh_build_bulk()`;
+    `geom/vis` Shewchuk `double` forward-error filters + localized `+u_min` check.
+- **`[neon]` CP-7 — `algos/` visual guides, cumulative benchmark log & final
+  verification (`algos`, `docs`)**:
+  - Author `algos/lighting_cache.html` + targeted subsections in `lighting.html`,
+    `bvh.html`, `search.html`, and `shaders.html`, update `algos/index.html`,
+    validate with `scripts/algos.py` and `scripts/check-docs.py`, and finalize
+    cumulative 5-tier deltas in [`docs/perf_log.md`](perf_log.md).
 
 ---
 
