@@ -513,16 +513,23 @@ static void t_editor_render_export_regressions(void)
     require(expect_ne(session_add_area_op(scat_aid, layer, &scat_op), map_id_nil));
     map_area_op_free(&scat_op);
 
-    // Render only [0..4]x[0..4] so off_obj/off_ptl/off_scat are strictly off-screen.
+    // Render only [0..4]x[0..4] via export scope: on_id renders synchronously into
+    // cull_tile without polluting lru.canvas, and off_* remain uncached.
+    uint32_t canvas_before = assets_db_gpu_stats(db).canvas.count;
     locus_cleanup(image_free) struct image cull_tile = {0};
     require(editor_render_level_image(
             nullptr, m, lvl->id, make_bbox(0.0, 0.0, 4.0, 4.0), make_dim(128, 128),
             false, false, false, &cull_tile));
-    sys_ts deadline = sys_now() + 5 * sys_sec;
-    while (assets_db_pending(db) && sys_now() < deadline) {
-        sys_sleep_until(sys_now() + 2 * sys_msec);
-        (void) assets_db_poll(db);
-    }
+    struct rgba px_on = *image_at(&cull_tile, 64, 64);
+    expect_gt(px_on.r, 180);
+    expect_lt(px_on.g, 80);
+    expect_eq(assets_db_gpu_stats(db).canvas.count, canvas_before);
+
+    // Live canvas zoomed on (2, 2) enqueues only on_id, never off_obj/off_ptl/off_scat.
+    session_set_cam_center(make_pt(2.0, 2.0));
+    session_set_zoom(2.0);
+    engine_step();
+    chrome_drain_assets();
 
     struct assets_tex t_on = assets_db_tex_get(db, on_id);
     expect_ne(t_on.tex, 0U);
@@ -540,7 +547,7 @@ static void t_editor_render_export_regressions(void)
     expect_eq(t_off_scat.tex, 0U);
     expect(t_off_scat.pending);
 
-    deadline = sys_now() + 5 * sys_sec;
+    sys_ts deadline = sys_now() + 5 * sys_sec;
     while (assets_db_pending(db) && sys_now() < deadline) {
         sys_sleep_until(sys_now() + 2 * sys_msec);
         (void) assets_db_poll(db);

@@ -640,6 +640,31 @@ static void perf_hud_render_counts(
             make_str_cstr(b4), ui_st.fg.base,
             make_str_cstr(b5), in_draft ? ui_st.status.warn : ui_st.fg.muted);
     y += st->row_h;
+
+    char b6[32] = {0}, b7[48] = {0};
+    struct assets_db *db = session_assets_db();
+    struct assets_gpu_stats gst = db ? assets_db_gpu_stats(db) : (struct assets_gpu_stats) {0};
+    if (db && gst.canvas_max_px > 0)
+        snprintf(b6, sizeof(b6), "MaxTex %upx", gst.canvas_max_px);
+    else
+        snprintf(b6, sizeof(b6), "MaxTex --");
+
+    if (db) {
+        unsigned long long used_m = (unsigned long long) ((gst.canvas.used + (1ULL << 19)) >> 20);
+        unsigned long long bud_m = (unsigned long long) (gst.canvas.budget >> 20);
+        if (gst.auto_budget)
+            snprintf(b7, sizeof(b7), "LRU %lluM / Auto(%lluM)", used_m, bud_m);
+        else
+            snprintf(b7, sizeof(b7), "LRU %lluM / %lluM", used_m, bud_m);
+    }
+    else {
+        snprintf(b7, sizeof(b7), "LRU --");
+    }
+
+    perf_hud_render_pair_row(l + 1, make_rect(x, y, w, st->row_h),
+            make_str_cstr(b6), ui_st.fg.muted,
+            make_str_cstr(b7), gst.over_budget ? ui_st.status.warn : ui_st.fg.muted);
+    y += st->row_h;
     *y_io = y;
 }
 

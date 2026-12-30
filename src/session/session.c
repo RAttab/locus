@@ -392,15 +392,30 @@ static void session_record_ent_light_edit(
 // internal helpers
 // -----------------------------------------------------------------------------
 
+static_assert(map_prefs_gpu_cache_auto_mb == 0U);
 static_assert(map_prefs_gpu_cache_min_mb == assets_gpu_canvas_min_mb);
 static_assert(map_prefs_gpu_cache_def_mb == assets_gpu_canvas_def_mb);
 static_assert(map_prefs_gpu_cache_max_mb == assets_gpu_canvas_max_mb);
 
-static void session_sync_gpu_budget(void)
+static uint32_t session_quality_canvas_max_px(enum map_light_quality q)
+{
+    switch (q)
+    {
+    case map_light_quality_high:   { return assets_canvas_max_px_high; }
+    case map_light_quality_medium: { return assets_canvas_max_px_medium; }
+    case map_light_quality_low:    { return assets_canvas_max_px_low; }
+    case map_light_quality_auto:
+    default:                       { return 0U; }
+    }
+}
+
+static void session_sync_gpu_policy(void)
 {
     if (!sess.assets.db) return;
-    assets_db_set_canvas_budget(
-            sess.assets.db, (size_t) sess.prefs.gpu_cache_mb * 1024ULL * 1024ULL);
+    assets_db_set_gpu_policy(
+            sess.assets.db,
+            sess.prefs.gpu_cache_mb,
+            session_quality_canvas_max_px(sess.prefs.light_quality));
 }
 
 static bool session_entity_on_active_level(map_id id)
@@ -625,7 +640,7 @@ void session_init(struct session_opts opts)
 
     sess.assets.db = assets_db_alloc(opts.assets);
     assert(sess.assets.db);
-    session_sync_gpu_budget();
+    session_sync_gpu_policy();
     sess.assets.last_db_gen = assets_db_gen(sess.assets.db);
     if (opts.scan_async) assets_db_scan_async(sess.assets.db);
 }
@@ -826,7 +841,7 @@ void session_set_cfg_path(struct str path)
     struct map_prefs_cfg prev_prefs = sess.prefs;
     strbuf_set(&sess.cfg_path, path);
     session_load_cfg();
-    session_sync_gpu_budget();
+    session_sync_gpu_policy();
     if (sess.map)
         map_layer_def_arr_copy(&sess.map->default_layers, &sess.default_layers);
 
@@ -953,7 +968,7 @@ bool session_apply_prefs(struct session_prefs_update u)
     if (u.export_presets) io_export_preset_cfg_copy(&sess.export_presets, u.export_presets);
     if (u.palettes) map_palette_cfg_copy(&sess.palettes, u.palettes);
     sess.prefs = next_prefs;
-    session_sync_gpu_budget();
+    session_sync_gpu_policy();
 
     uint32_t topics = session_topic_presets | session_topic_viewport;
     if (quality_changed) topics |= session_topic_lights;

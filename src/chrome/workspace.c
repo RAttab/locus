@@ -52,6 +52,14 @@ static struct
         struct strbuf cache;
         bool init;
     } title;
+    struct
+    {
+        const struct map *map;
+        size_t budget;
+        uint32_t max_px;
+        uint8_t over_frames;
+        bool warned;
+    } vram_notice;
     strbuf_arr recent;
 } chrome_ws = {0};
 
@@ -190,6 +198,7 @@ void chrome_workspace_reset(void)
     chrome_ws.curve_edit = false;
     chrome_ws.group_edit = false;
     chrome_ws.text_edit = false;
+    chrome_ws.vram_notice = (typeof(chrome_ws.vram_notice)) {0};
     session_pick_cancel();
     chrome_workspace_clear_area_modes();
     chrome_file_ops_reset();
@@ -256,6 +265,43 @@ void chrome_workspace_poll_background(void)
     chrome_file_ops_poll();
     chrome_autosave_poll();
     chrome_autosave_tick();
+}
+
+void chrome_workspace_check_vram_notice(void)
+{
+    struct assets_db *db = session_assets_db();
+    if (!db) return;
+
+    struct assets_gpu_stats st = assets_db_gpu_stats(db);
+    const struct map *m = session_map();
+    if (chrome_ws.vram_notice.map != m ||
+        chrome_ws.vram_notice.budget != st.canvas.budget ||
+        chrome_ws.vram_notice.max_px != st.canvas_max_px)
+    {
+        chrome_ws.vram_notice = (typeof(chrome_ws.vram_notice)) {
+            .map = m,
+            .budget = st.canvas.budget,
+            .max_px = st.canvas_max_px,
+        };
+    }
+
+    if (!st.over_budget) {
+        chrome_ws.vram_notice.over_frames = 0;
+        return;
+    }
+
+    if (chrome_ws.vram_notice.over_frames < 2U)
+        chrome_ws.vram_notice.over_frames++;
+
+    if (chrome_ws.vram_notice.over_frames >= 2U && !chrome_ws.vram_notice.warned) {
+        chrome_ws.vram_notice.warned = true;
+        size_t used_mb = (st.canvas.working_set + (1ULL << 20) - 1ULL) >> 20;
+        size_t budget_mb = st.canvas.budget >> 20;
+        chrome_log(st_warn,
+                "Visible textures (%zu MiB) exceed %zu MiB cache budget \xe2\x80\x94 "
+                "adjust Texture Cache or Lighting Quality in Preferences",
+                used_mb, budget_mb);
+    }
 }
 
 void chrome_workspace_event(void)

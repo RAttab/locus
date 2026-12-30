@@ -323,6 +323,7 @@ void map_light_preset_cfg_default(struct map_light_preset_cfg *out);
 // -----------------------------------------------------------------------------
 
 constexpr struct rgba map_default_highlight_tint = { 0x38, 0xBD, 0xF8, 0x73 }; // #38BDF873
+constexpr uint32_t map_prefs_gpu_cache_auto_mb   = 0;
 constexpr uint32_t map_prefs_gpu_cache_min_mb    = 64;
 constexpr uint32_t map_prefs_gpu_cache_def_mb    = 512;
 constexpr uint32_t map_prefs_gpu_cache_max_mb    = 8192;
@@ -361,7 +362,7 @@ enum map_draft_mode map_draft_mode_parse(struct str);
 struct map_prefs_cfg
 {
     struct rgba highlight_tint;
-    uint32_t gpu_cache_mb;                // Clamped [64 .. 8192] MiB
+    uint32_t gpu_cache_mb;                // 0 = Auto, or clamped [64 .. 8192] MiB
     uint32_t autosave_sec;                // 0 = off, or snapped {30, 60, 120, 300, 600, 900, 1800} (default 120)
     enum map_light_quality light_quality; // Auto, High, Medium, or Low (default Auto)
     enum map_draft_mode draft_mode;       // Auto, On, or Off (default Auto)
@@ -371,6 +372,7 @@ struct map_prefs_cfg
 
 static inline uint32_t map_prefs_clamp_gpu_mb(uint64_t mb)
 {
+    if (!mb) return map_prefs_gpu_cache_auto_mb;
     return (uint32_t) locus_bound(
             mb, (uint64_t) map_prefs_gpu_cache_min_mb,
             (uint64_t) map_prefs_gpu_cache_max_mb);

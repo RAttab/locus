@@ -16,14 +16,19 @@ constexpr asset_id asset_id_nil = 0;
 constexpr uint32_t assets_thumb_px = 128;
 constexpr uint32_t assets_thumb_strip_w = 512;
 constexpr uint32_t assets_preview_max_px = 1024;
-constexpr uint32_t assets_canvas_max_px = 4096;
-constexpr size_t assets_gpu_thumb_cap = 512;
-constexpr size_t assets_gpu_preview_cap = 8;
-constexpr size_t assets_gpu_canvas_cap = 2048;
+constexpr uint32_t assets_canvas_max_px_high = 4096;
+constexpr uint32_t assets_canvas_max_px_medium = 2048;
+constexpr uint32_t assets_canvas_max_px_low = 1024;
+constexpr uint32_t assets_canvas_max_px = assets_canvas_max_px_high;
+constexpr uint32_t assets_gpu_auto_min_mb = 256;
+constexpr uint32_t assets_gpu_auto_max_mb = 4096;
 constexpr uint32_t assets_gpu_canvas_min_mb = 64;
 constexpr uint32_t assets_gpu_canvas_def_mb = 512;
 constexpr uint32_t assets_gpu_canvas_max_mb = 8192;
 constexpr size_t assets_gpu_canvas_bytes = (size_t) assets_gpu_canvas_def_mb * 1024ULL * 1024ULL;
+constexpr size_t assets_gpu_thumb_min_bytes = 32ULL * 1024ULL * 1024ULL;
+constexpr size_t assets_gpu_thumb_max_bytes = 128ULL * 1024ULL * 1024ULL;
+constexpr size_t assets_gpu_preview_bytes = 32ULL * 1024ULL * 1024ULL;
 constexpr float assets_fuzzy_min = 0.50f;
 constexpr float assets_fuzzy_default = 0.75f;
 
@@ -105,10 +110,10 @@ struct assets_db_opts
     bool read_only;          // true -> skip all disk writes (cfg/idx/thumbs/prefabs)
     struct
     {
-        size_t thumb_cap;    // 0 -> assets_gpu_thumb_cap
-        size_t preview_cap;  // 0 -> assets_gpu_preview_cap
-        size_t canvas_cap;   // 0 -> assets_gpu_canvas_cap
-        size_t canvas_bytes; // 0 -> assets_gpu_canvas_bytes
+        size_t thumb_bytes;     // 0 -> Auto (clamp(canvas/16, 32 MiB, 128 MiB))
+        size_t preview_bytes;   // 0 -> Auto (32 MiB)
+        size_t canvas_bytes;    // 0 -> Auto (from engine_gpu_profile().auto_cache_mb)
+        uint32_t canvas_max_px; // 0 -> Auto (from engine_gpu_profile().tier)
     } gpu;
 };
 

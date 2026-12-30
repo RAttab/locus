@@ -733,10 +733,28 @@ static void t_map_prefs_cfg(void)
     struct map_prefs_cfg cfg = {0};
     map_prefs_cfg_default(&cfg);
     expect(rgba_eq(cfg.highlight_tint, map_default_highlight_tint));
-    expect_eq(cfg.gpu_cache_mb, map_prefs_gpu_cache_def_mb);
+    expect_eq(cfg.gpu_cache_mb, map_prefs_gpu_cache_auto_mb);
     expect_eq(cfg.autosave_sec, map_prefs_autosave_def_sec);
     expect_eq(cfg.light_quality, map_light_quality_auto);
     expect_eq(cfg.draft_mode, map_draft_auto);
+
+    // Default saves (gpu-cache-mb auto) and reloads as 0 (auto), case-insensitively.
+    locus_cleanup(strbuf_free) struct strbuf auto_saved = {0};
+    expect(map_prefs_cfg_save_mem(&cfg, &auto_saved));
+    expect(str_contains(strbuf_str(&auto_saved), str_lit("(gpu-cache-mb auto)")));
+    struct map_prefs_cfg auto_loaded = {0};
+    expect(map_prefs_cfg_load_mem(&auto_loaded, str_lit("<auto>"), strbuf_str(&auto_saved)));
+    expect_eq(auto_loaded.gpu_cache_mb, map_prefs_gpu_cache_auto_mb);
+    expect(map_prefs_cfg_load_mem(&auto_loaded, str_lit("<auto_ci>"),
+            str_lit("(prefs (gpu-cache-mb AUTO))\n")));
+    expect_eq(auto_loaded.gpu_cache_mb, map_prefs_gpu_cache_auto_mb);
+    expect(map_prefs_cfg_load_mem(&auto_loaded, str_lit("<legacy>"),
+            str_lit("(prefs (gpu-cache-mb 512))\n")));
+    expect_eq(auto_loaded.gpu_cache_mb, 512U);
+    test_stderr_clear();
+    expect(!map_prefs_cfg_load_mem(&auto_loaded, str_lit("<bad_gpu>"),
+            str_lit("(prefs (gpu-cache-mb bogus))\n")));
+    test_stderr_clear();
 
     // Save/load round-trip and clamping.
     cfg.highlight_tint = make_rgba(0x12, 0x34, 0x56, 0x78);

@@ -57,6 +57,18 @@ static void panels_prefs_sync_draft_ui(struct panels_prefs *pr)
     ui_button_set_checked(&pr->ui.general.draft.off, dm == map_draft_off);
 }
 
+static void panels_prefs_sync_gpu_cache_ui(struct panels_prefs *pr)
+{
+    struct engine_gpu_profile prof = engine_gpu_profile();
+    uint32_t auto_mb = map_prefs_clamp_gpu_mb(prof.auto_cache_mb);
+    strbuf_setf(ui_set(&pr->ui.general.gpu_cache.auto_btn), "Auto (%u MiB)", auto_mb);
+
+    bool is_auto = (pr->draft.prefs.gpu_cache_mb == map_prefs_gpu_cache_auto_mb);
+    ui_button_set_checked(&pr->ui.general.gpu_cache.auto_btn, is_auto);
+    uint32_t disp_mb = is_auto ? auto_mb : map_prefs_clamp_gpu_mb(pr->draft.prefs.gpu_cache_mb);
+    ui_slider_set(&pr->ui.general.gpu_cache.slider, (double) disp_mb);
+}
+
 static uint64_t panels_prefs_autosave_id(uint32_t sec)
 {
     uint32_t snapped = map_prefs_snap_autosave_sec(sec);
@@ -151,9 +163,16 @@ static void panels_prefs_event_general(struct panels_prefs *pr)
         pr->save_err = nullptr;
         pr->draft.prefs.highlight_tint = ui_color_value(&pr->ui.general.hi_tint);
     }
-    if (ui_slider_event(&pr->ui.general.gpu_cache)) {
+    if (ui_button_event(&pr->ui.general.gpu_cache.auto_btn)) {
         pr->save_err = nullptr;
-        pr->draft.prefs.gpu_cache_mb = ui_slider_u32(&pr->ui.general.gpu_cache);
+        pr->draft.prefs.gpu_cache_mb = map_prefs_gpu_cache_auto_mb;
+        panels_prefs_sync_gpu_cache_ui(pr);
+    }
+    if (ui_slider_event(&pr->ui.general.gpu_cache.slider)) {
+        pr->save_err = nullptr;
+        pr->draft.prefs.gpu_cache_mb =
+            map_prefs_clamp_gpu_mb(ui_slider_u32(&pr->ui.general.gpu_cache.slider));
+        ui_button_set_checked(&pr->ui.general.gpu_cache.auto_btn, false);
     }
     if (ui_dropdown_event(&pr->ui.general.autosave)) {
         pr->save_err = nullptr;
@@ -270,8 +289,12 @@ static void panels_prefs_build_layout(struct panels_prefs *pr)
                     }
                     ui_field("Highlight Tint", &pr->ui.general.hi_tint,
                             .help = "Wash color applied to selected items or the active layer when Highlight Selection / Active Layer (Shift+H) is enabled.");
-                    ui_field("Texture Cache", &pr->ui.general.gpu_cache,
-                            .help = "GPU VRAM budget (in MiB) for full-resolution canvas textures. Raise this on large maps with many assets if textures reload while panning.");
+                    ui_text("Texture Cache", .variant = ui_label_small);
+                    ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
+                        ui_item(&pr->ui.general.gpu_cache.auto_btn);
+                        ui_item(&pr->ui.general.gpu_cache.slider, .w = ui_grow(1));
+                        ui_help("GPU VRAM budget (in MiB) for canvas textures. Auto sizes the cache for your GPU; raise this on large maps with many assets if textures reload while panning.");
+                    }
                     ui_field("Lighting Quality", &pr->ui.general.light_quality,
                             .help = "Live viewport lighting resolution and shadow fidelity. Auto chooses High, Medium, or Low for your GPU; image and print exports always render at High (1.0x).");
                     ui_text("Draft While Editing", .variant = ui_label_small);
@@ -357,7 +380,7 @@ static void panels_prefs_show_arg(void *state, uint64_t tab_id)
     pr->draft.prefs.draft_mode = map_prefs_clamp_draft_mode(pr->draft.prefs.draft_mode);
     pr->draft.prefs.autosave_sec = map_prefs_snap_autosave_sec(pr->draft.prefs.autosave_sec);
     ui_color_set(&pr->ui.general.hi_tint, pr->draft.prefs.highlight_tint);
-    ui_slider_set(&pr->ui.general.gpu_cache, (double) pr->draft.prefs.gpu_cache_mb);
+    panels_prefs_sync_gpu_cache_ui(pr);
     (void) ui_dropdown_select(&pr->ui.general.autosave, panels_prefs_autosave_id(pr->draft.prefs.autosave_sec));
     ui_checkbox_set_checked(&pr->ui.general.backup, pr->draft.prefs.backup_on_save);
     ui_checkbox_set_checked(&pr->ui.general.nonprint_outline, pr->draft.prefs.nonprint_outline);
@@ -445,11 +468,14 @@ static void panels_prefs_init(struct chrome_view_state *state)
                     .off      = ui_button(.text = "Off",  .toggle = true, .id = "draft_off"),
                 },
                 .hi_tint   = ui_color(.value = map_default_highlight_tint, .alpha = true, .show_hex = true, .palette = ui_color_palette_generic, .id = "hi_tint"),
-                .gpu_cache = ui_slider(
-                        .value = (double) map_prefs_gpu_cache_def_mb,
-                        .min = (double) map_prefs_gpu_cache_min_mb,
-                        .max = (double) map_prefs_gpu_cache_max_mb,
-                        .step = 64.0, .precision = 0, .unit = " MiB", .id = "gpu_cache"),
+                .gpu_cache = {
+                    .auto_btn = ui_button(.str = ui_str_buf_new(32), .toggle = true, .id = "gpu_cache_auto"),
+                    .slider = ui_slider(
+                            .value = (double) map_prefs_gpu_cache_def_mb,
+                            .min = (double) map_prefs_gpu_cache_min_mb,
+                            .max = (double) map_prefs_gpu_cache_max_mb,
+                            .step = 64.0, .precision = 0, .unit = " MiB", .id = "gpu_cache"),
+                },
                 .autosave = ui_dropdown(
                         .items = panels_prefs_autosave_items,
                         .len = array_len(panels_prefs_autosave_items),

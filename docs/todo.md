@@ -90,13 +90,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 Settled design: [ADR-0024](adr/0024-perf-lighting-cache-quality-and-vram-lru.md).
 Benchmark deltas logged per checkpoint in [`docs/perf_log.md`](perf_log.md).
 
-- **`[neon]` CP-5 — VRAM-aware byte-budgeted LRU & full-res export scope
-  (`assets`, `session`, `panels`, `chrome`, `editor`)**:
-  - Split `src/assets/cache_disk.c`; replace `512 MiB` default, item-count caps,
-    and `canvas_frame.blocked` with `Auto` VRAM-aware byte budgets across
-    `canvas`/`thumbs`/`previews`, two-phase frame-generation soft working-set
-    protection, one-time status-bar over-budget notice, tier-scaled
-    `canvas_max_px`, and `assets_export_scope(db)` full-res export isolation.
 - **`[neon]` CP-6 — Standalone CPU outliers (`utils`, `geom`, `map`, `io`, `assets`)**:
   - `.locus` `512×512` brush packing + `opts.lossless_level` VP8L preset `1` +
     chunk-block scatter + `op_by_seq` + `bvh_build_bulk()`.

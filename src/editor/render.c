@@ -628,6 +628,8 @@ bool editor_render_level_image(
     if (lvl_ix == SIZE_MAX) return false;
     const struct map_level *lvl = &m->levels.v[lvl_ix];
 
+    assets_export_scope(session_assets_db());
+
     struct editor *local_ed = nullptr;
     struct editor *ed = ctx;
     if (!ed) {

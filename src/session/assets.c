@@ -95,7 +95,7 @@ void session_set_assets_db(struct assets_db *owned)
         ? owned
         : assets_db_alloc((struct assets_db_opts) { .no_default_root = true });
     assert(sess.assets.db);
-    session_sync_gpu_budget();
+    session_sync_gpu_policy();
 
     sess.assets.ctx = session_assets_ctx_nil;
     sess.assets.default_kind = asset_kind_nil;

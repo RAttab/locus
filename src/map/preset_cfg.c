@@ -456,7 +456,7 @@ void map_prefs_cfg_default(struct map_prefs_cfg *out)
     assert(out);
     *out = (struct map_prefs_cfg) {
         .highlight_tint = map_default_highlight_tint,
-        .gpu_cache_mb = map_prefs_gpu_cache_def_mb,
+        .gpu_cache_mb = map_prefs_gpu_cache_auto_mb,
         .autosave_sec = map_prefs_autosave_def_sec,
         .light_quality = map_light_quality_auto,
         .draft_mode = map_draft_auto,
@@ -478,9 +478,20 @@ static bool map_prefs_read_form(struct reader *in, struct map_prefs_cfg *out)
                 return false;
         }
         else if (str_eq(key, str_lit("gpu-cache-mb"))) {
-            uint64_t v = 0;
-            if (!reader_u64(in, &v) || !reader_close(in)) return false;
-            out->gpu_cache_mb = map_prefs_clamp_gpu_mb(v);
+            if (reader_peek(in) == token_symbol) {
+                struct str sym = {0};
+                if (!reader_sym(in, &sym) || !reader_close(in)) return false;
+                if (!str_eq_ci(sym, str_lit("auto"))) {
+                    reader_errf(in, "invalid gpu-cache-mb '%.*s'", str_fmt_n(sym, 64));
+                    return false;
+                }
+                out->gpu_cache_mb = map_prefs_gpu_cache_auto_mb;
+            }
+            else {
+                uint64_t v = 0;
+                if (!reader_u64(in, &v) || !reader_close(in)) return false;
+                out->gpu_cache_mb = map_prefs_clamp_gpu_mb(v);
+            }
         }
         else if (str_eq(key, str_lit("autosave-sec"))) {
             uint64_t v = 0;
@@ -593,7 +604,11 @@ bool map_prefs_cfg_save_mem(const struct map_prefs_cfg *cfg, struct strbuf *out)
 
     writer_open_form(w, "prefs");
     map_cfg_write_rgba(w, "highlight-tint", cfg->highlight_tint);
-    writer_field_u64(w, "gpu-cache-mb", map_prefs_clamp_gpu_mb(cfg->gpu_cache_mb));
+    uint32_t gpu_mb = map_prefs_clamp_gpu_mb(cfg->gpu_cache_mb);
+    if (gpu_mb == map_prefs_gpu_cache_auto_mb)
+        writer_field_sym(w, "gpu-cache-mb", str_lit("auto"));
+    else
+        writer_field_u64(w, "gpu-cache-mb", gpu_mb);
     writer_field_u64(w, "autosave-sec", map_prefs_snap_autosave_sec(cfg->autosave_sec));
     writer_field_sym(w, "light-quality", map_light_quality_str(light_quality));
     writer_field_sym(w, "draft-mode", map_draft_mode_str(draft_mode));

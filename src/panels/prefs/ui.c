@@ -128,7 +128,7 @@ struct panels_prefs
             struct ui_dropdown light_quality;
             struct { struct ui_button auto_btn, on, off; } draft;
             struct ui_color hi_tint;
-            struct ui_slider gpu_cache;
+            struct { struct ui_button auto_btn; struct ui_slider slider; } gpu_cache;
             struct ui_dropdown autosave;
             struct ui_checkbox backup;
             struct ui_checkbox nonprint_outline;

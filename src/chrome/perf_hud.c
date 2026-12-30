@@ -74,7 +74,7 @@ static unit perf_hud_want_height(const struct chrome_perf_hud *hud, bool has_vra
     if (!hud->expanded) return h;
 
     unit stages_h = (unit) (1U + engine_perf_stage_len) * st->row_h;
-    unit counts_h = 3 * st->row_h;
+    unit counts_h = 4 * st->row_h;
     unit vram_rows = (unit) (has_vram_other ? engine_vram_len : (engine_vram_len - 1U));
     unit vram_tbl_h = (3 + vram_rows) * st->row_h;
     return h + st->pad + stages_h + st->pad + counts_h + st->pad + vram_tbl_h;
@@ -637,4 +637,28 @@ void chrome_perf_hud_dump(struct strbuf *out)
         strbuf_fmt(out, " %.*s=%s", str_fmt(cname), strbuf_cstr(&sz_cat));
     }
     strbuf_push(out, '\n');
+
+    struct assets_db *db = session_assets_db();
+    if (db) {
+        struct assets_gpu_stats gst = assets_db_gpu_stats(db);
+        size_t bud_mb = gst.canvas.budget >> 20;
+        locus_cleanup(strbuf_free) struct strbuf sz_lru = {0};
+        locus_cleanup(strbuf_free) struct strbuf sz_ws = {0};
+        (void) file_fmt_size(&sz_lru, gst.canvas.used);
+        (void) file_fmt_size(&sz_ws, gst.canvas.working_set);
+        if (gst.auto_budget) {
+            strbuf_fmt(out,
+                    "perf: gpu_cache=auto(%zuMiB) lru_used=%s working_set=%s "
+                    "max_px=%u over_budget=%d\n",
+                    bud_mb, strbuf_cstr(&sz_lru), strbuf_cstr(&sz_ws),
+                    gst.canvas_max_px, (int) gst.over_budget);
+        }
+        else {
+            strbuf_fmt(out,
+                    "perf: gpu_cache=%zuMiB lru_used=%s working_set=%s "
+                    "max_px=%u over_budget=%d\n",
+                    bud_mb, strbuf_cstr(&sz_lru), strbuf_cstr(&sz_ws),
+                    gst.canvas_max_px, (int) gst.over_budget);
+        }
+    }
 }

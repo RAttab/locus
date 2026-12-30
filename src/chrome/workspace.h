@@ -61,6 +61,7 @@ void chrome_workspace_init(void);
 void chrome_workspace_reset(void);
 void chrome_workspace_close(void);
 void chrome_workspace_poll_background(void);
+void chrome_workspace_check_vram_notice(void);
 void chrome_workspace_event(void);
 void chrome_workspace_startup(struct str cli_map_path);
 void chrome_workspace_shutdown(void);

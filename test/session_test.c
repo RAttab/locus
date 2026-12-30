@@ -478,7 +478,7 @@ static void t_session_presets_and_cfg_persistence(void)
     expect_eq(session_unit_system(), map_units_imperial);
     expect_null(map_preset_cfg_find_user_c(session_presets(), str_lit("My Metric Grid")));
     expect(rgba_eq(session_highlight_tint(), map_default_highlight_tint));
-    expect_eq(session_gpu_cache_mb(), map_prefs_gpu_cache_def_mb);
+    expect_eq(session_gpu_cache_mb(), map_prefs_gpu_cache_auto_mb);
 
     // Invalid session_apply_prefs() inputs must not mutate in-memory state or emit topics.
     enum map_unit_system saved_units = session_unit_system();
@@ -582,7 +582,7 @@ static void t_session_presets_and_cfg_persistence(void)
     expect_eq(session_default_layers()->len, saved_layers);
     expect_eq(session_map()->default_layers.len, saved_map_layers);
     expect(rgba_eq(session_highlight_tint(), map_default_highlight_tint));
-    expect_eq(session_gpu_cache_mb(), map_prefs_gpu_cache_def_mb);
+    expect_eq(session_gpu_cache_mb(), map_prefs_gpu_cache_auto_mb);
 
     // session_upsert_preset() also leaves sess.presets unchanged on save failure.
     test_stderr_clear();

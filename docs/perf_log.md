@@ -233,3 +233,22 @@ and CPU micro-benchmarks.
 | `large_dungeon/zoom_lit` | `llvmpipe` | 474.683 ms | 12.210 ms | **-97.4%** | [0.025, 0.030] | 0.0122* | `WHMAS` -> `-` | `39×` (`82 FPS`) |
 | `large_dungeon/light_drag` | `llvmpipe` | 307.291 ms | 6.615 ms | **-97.8%** | [0.020, 0.023] | 0.0122* | `SD` -> `D` | `46×` (`151 FPS`) |
 | `ui_drawer/assets_drawer_scroll_search` | `llvmpipe` | 849.914 ms | 20.547 ms | **-97.6%** | [0.023, 0.025] | 0.0122* | `WHMAS` -> `-` | `41×` faster |
+
+### CP-5 — VRAM-Aware Byte-Budgeted LRU & Full-Res Export Scope
+
+- **Changes**: Replaced hardcoded `512 MiB` canvas default, arbitrary count caps
+  (`512` thumbs / `8` previews / `2048` canvas), and `canvas_frame.blocked`
+  refusal with `Auto` VRAM-aware byte budgets (`[256..4096]` MiB, `(gpu-cache-mb
+  auto)` in `locus.cfg`) across `canvas`, `thumbs` (`32..128 MiB`), and
+  `previews` (`32 MiB`); split `assets/cache_{disk,lru,policy}.c`; implemented
+  two-phase frame-generation soft working-set protection (`frame_end()` evicts
+  stale off-screen textures while never refusing/evicting active-frame textures)
+  + one-time status-bar `st_warn` after 2 over-budget frames; added tier-scaled
+  `canvas_max_px` (`4096`/`2048`/`1024`) with selective `full_res` eviction and
+  depth-counted synchronous `assets_export_scope(db)` for full-res export; added
+  `Auto (<N> MiB)` toggle in Preferences and live `LRU` / `MaxTex` telemetry in
+  `F3` HUD & `F12` dumps.
+- **Gates**: `./scripts/check-docs.py`, `python3 scripts/check-style.py --changed`,
+  `python3 scripts/check-smells.py --changed`,
+  `make -j16 TEST="map assets session chrome panels editor" check`, DAG
+  isolation (`session.o`), and 4 mutation checks all green.
