@@ -10,17 +10,9 @@
 
 static bool image_probe_png(const uint8_t *b, size_t len, struct image_info *out)
 {
-    // 8-byte PNG signature + 25-byte IHDR chunk (len + type + 13B data + CRC).
     struct mread r = mread_mem(b, len);
-    uint32_t ihdr_len = 0, w = 0, h = 0;
-    const uint8_t *ihdr_type = nullptr;
-    if (!mread_skip(&r, 8) ||
-        !mread_u32_be(&r, &ihdr_len) || ihdr_len != 13 ||
-        !(ihdr_type = mread_ptr(&r, 4)) || memcmp(ihdr_type, "IHDR", 4) != 0 ||
-        !mread_u32_be(&r, &w) || !mread_u32_be(&r, &h) ||
-        !mread_skip(&r, 9))
-        return false;
-    if (!image_calc_bytes(w, h, nullptr)) return false;
+    uint32_t w = 0, h = 0;
+    if (!image_png_parse_ihdr(&r, &w, &h)) return false;
 
     uint32_t chunk_len = 0;
     while (mread_u32_be(&r, &chunk_len)) {

@@ -776,6 +776,31 @@ static void t_image_decode_errors(void)
             }
         }
     }
+
+    // Unknown ancillary chunk before IHDR violates ISO/IEC 15948 §5.6 and must
+    // be rejected by both image_probe() and image_decode() (libpng otherwise
+    // skips it under PNG_HANDLE_CHUNK_NEVER).
+    test_scope("png_chunk_before_ihdr") {
+        constexpr size_t extra = 12; // 4B len(0) + 4B "pHYr" + 4B CRC
+        uint8_t *mut = mem_alloc(png_ok.len + extra);
+        if (expect_not_null(mut)) {
+            memcpy(mut, png_ok.data, 8);
+            image_test_write_be32(mut + 8, 0);
+            memcpy(mut + 12, "pHYr", 4);
+            image_test_write_be32(mut + 16, image_test_crc32(mut + 12, 4));
+            memcpy(mut + 8 + extra, png_ok.data + 8, png_ok.len - 8);
+
+            struct image_info info = {0};
+            expect(!image_probe(mut, png_ok.len + extra, &info));
+
+            test_stderr_clear();
+            struct image bad = image_decode(mut, png_ok.len + extra);
+            expect(image_is_nil(bad));
+            expect_gt(test_stderr_read(err_buf, sizeof(err_buf)), 0U);
+            image_free(&bad);
+            mem_free(mut);
+        }
+    }
 }
 
 
