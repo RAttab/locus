@@ -9,11 +9,12 @@
 // -----------------------------------------------------------------------------
 
 static struct ui_tree_thumb select_ref_thumb(
-        struct assets_db *db, const struct map_asset_ref *ref)
+        struct assets_db *db, const struct map_asset_ref *ref, bool *out_pending)
 {
     if (!db || !ref || strbuf_empty(&ref->uri)) return (struct ui_tree_thumb) {0};
     asset_id aid = ref->asset_id ? ref->asset_id : assets_uri_id(strbuf_str(&ref->uri));
     struct assets_tex tx = aid ? assets_db_thumb_get(db, aid, 0U) : (struct assets_tex) {0};
+    if (out_pending && tx.pending) *out_pending = true;
     if (!tx.tex) return (struct ui_tree_thumb) {0};
     return (struct ui_tree_thumb) {
         .tex = tx.tex, .uv = tx.uv,
@@ -23,7 +24,7 @@ static struct ui_tree_thumb select_ref_thumb(
 }
 
 static struct ui_tree_thumb select_entity_thumb(
-        const struct map *m, struct assets_db *db, map_id id)
+        const struct map *m, struct assets_db *db, map_id id, bool *out_pending)
 {
     const struct map_asset_ref *ref = map_entity_asset_c(m, id);
     if (!ref && map_id_kind(id) == map_kind_area_op) {
@@ -31,7 +32,7 @@ static struct ui_tree_thumb select_entity_thumb(
         if (op && op->kind == map_area_op_scatter && op->scatter.palette.len)
             ref = &op->scatter.palette.v[0].asset;
     }
-    return select_ref_thumb(db, ref);
+    return select_ref_thumb(db, ref, out_pending);
 }
 
 struct select_tree_ctx
@@ -41,6 +42,7 @@ struct select_tree_ctx
     const struct map_level *lvl;
     struct assets_db *db;
     struct str query;
+    bool had_pending_thumbs;
     struct
     {
         struct htable head;
@@ -297,7 +299,7 @@ static ui_tree_node select_tree_add_entity(
         .icon_right = select_kind_icon(kind),
         .badge = badge,
         .badge_tint = badge_tint,
-        .thumb = select_entity_thumb(ctx->m, ctx->db, id),
+        .thumb = select_entity_thumb(ctx->m, ctx->db, id, &ctx->had_pending_thumbs),
         .meta = meta,
     });
     select_entity_format_name(ctx->m, ctx->db, id, sb);
@@ -344,18 +346,20 @@ static void select_tree_sync_areas(struct select_tree_ctx *ctx)
         for (size_t k = 0; k < area->ops.len; ++k) {
             const struct map_area_op *op = &area->ops.v[k];
             if (!select_tree_area_op_matches(ctx, op, area_hit)) continue;
+            bool has_portals = select_tree_collect_host_portals(ctx, op->id, true);
+            if (has_portals) select_tree_ensure_open(st, op->id);
             ui_tree_node op_node = ui_tree_index(&st->ui.tree);
             struct strbuf *osb = ui_tree_add_opts(&st->ui.tree, area_node, op->id,
                     (struct ui_tree_add_opts) {
                         .icon = area_op_kind_icon(op->kind),
                         .icon_right = area_op_kind_icon(op->kind),
-                        .thumb = select_entity_thumb(ctx->m, ctx->db, op->id),
+                        .thumb = select_entity_thumb(
+                                ctx->m, ctx->db, op->id, &ctx->had_pending_thumbs),
                     });
             select_entity_format_name(ctx->m, ctx->db, op->id, osb);
             st->shown.ops++;
 
-            if (!select_tree_collect_host_portals(ctx, op->id, true)) continue;
-            select_tree_ensure_open(st, op->id);
+            if (!has_portals) continue;
             for (size_t pi = 0; pi < ctx->anchored.len; ++pi) {
                 map_id pid = ctx->anchored.v[pi]->id;
                 if (select_tree_item_matches(ctx, pid))
@@ -494,13 +498,14 @@ static void select_tree_sync_layer(
         map_id id = lyr->items.v[ii - 1U];
         bool ungrouped = (map_entity_group_id(ctx->m, id) == map_id_nil);
         bool show_item = ungrouped && select_tree_item_matches(ctx, id);
+        bool has_portals = select_tree_collect_host_portals(ctx, id, show_area_ptls);
+        if (show_item && has_portals) select_tree_ensure_open(st, id);
+
         ui_tree_node item_node = show_item
             ? select_tree_add_entity(ctx, lyr_node, id, false)
             : ui_tree_node_nil;
 
-        if (!select_tree_collect_host_portals(ctx, id, show_area_ptls)) continue;
-        if (show_item) select_tree_ensure_open(st, id);
-
+        if (!has_portals) continue;
         ui_tree_node p_parent = show_item ? item_node : lyr_node;
         for (size_t pi = 0; pi < ctx->anchored.len; ++pi) {
             map_id pid = ctx->anchored.v[pi]->id;
@@ -536,9 +541,16 @@ static void select_tree_sync(struct select_tool *st)
 
     struct assets_db *db = session_assets_db();
     uint64_t assets_gen = db ? assets_db_gen(db) : 0U;
+    uint64_t tex_gen = db ? assets_db_tex_gen(db) : 0U;
     uint64_t single_sel = (session_select_count() == 1) ? session_select_ids()[0] : 0;
 
+    bool stale_thumbs = st->tree_cache.had_pending_thumbs &&
+                        (tex_gen != st->tree_cache.tex_gen || !(db && assets_db_pending(db)));
+    bool edit_ok = select_tool_is_dragging(st) || st->tree_cache.edit_gen == m->edit_gen;
+
     bool cache_hit = st->tree_cache.valid
+        && !stale_thumbs
+        && edit_ok
         && st->tree_cache.m == m
         && st->tree_cache.lvl_id == lvl->id
         && st->tree_cache.tree_gen == m->tree_gen
@@ -577,7 +589,10 @@ static void select_tree_sync(struct select_tool *st)
         st->tree_cache.m = m;
         st->tree_cache.lvl_id = lvl->id;
         st->tree_cache.tree_gen = m->tree_gen;
+        st->tree_cache.edit_gen = m->edit_gen;
         st->tree_cache.assets_gen = assets_gen;
+        st->tree_cache.tex_gen = db ? assets_db_tex_gen(db) : 0U;
+        st->tree_cache.had_pending_thumbs = ctx.had_pending_thumbs;
         st->tree_cache.kind_mask = st->kind_mask;
         st->tree_cache.layer_scope = st->layer_scope;
         strbuf_set(&st->tree_cache.search, strbuf_str(&st->ui.search.buf));

@@ -1101,6 +1101,7 @@ static const struct test_case editor_tests[] = {
     test_case(editor_select_obb_gizmo_and_zorder),
     test_case(editor_select_tree_drag_drop),
     test_case(editor_tab_cycle_smoke),
+    test_case(editor_select_portal_hosts_start_open),
     test_case(editor_clipboard_and_save_prefab),
     test_case(editor_text_tool_inline_editing),
     test_case(editor_text_inspector_and_select_edit),
@@ -1116,6 +1117,9 @@ static const struct test_case editor_tests[] = {
     test_case(editor_light_tiled_pan_edit_and_dyn_isolation),
     test_case(editor_blur_overscan_zoom_hysteresis),
     test_case(editor_light_draft_state_machine),
+    test_case(editor_light_catalog_refresh_invalidation),
+    test_case(editor_light_roof_height_and_lights_banding),
+    test_case(editor_light_wall_drag_and_roofed_union),
     test_case(editor_brush_tool_workflow),
     test_case(editor_brush_select_integration),
     test_case(editor_brush_headless_render),
@@ -1123,6 +1127,7 @@ static const struct test_case editor_tests[] = {
     test_case(editor_render_export_tile_and_thumb),
     test_case(editor_render_export_regressions),
     test_case(editor_render_export_parity),
+    test_case(editor_render_bundle_thumb_cold_lru),
 };
 
 int main(int argc, char **argv)

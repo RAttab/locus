@@ -284,6 +284,7 @@ map_id session_add_level(struct str name, size_t at_ix)
         .name = strbuf_from(name),
         .init_lighting = ldef.env,
     };
+    session_delta_mark_begin();
     session_record_light_edit((struct session_light_edit) {
         .level_id = map_id_nil,
         .domains = session_light_dom_global,
@@ -308,6 +309,7 @@ bool session_del_level(map_id level_id)
 
     struct session_hist_level_op *c = mem_alloc_t(c);
     *c = (struct session_hist_level_op) { .is_del = true, .level_id = level_id };
+    session_delta_mark_begin();
     session_record_light_edit((struct session_light_edit) {
         .level_id = map_id_nil,
         .domains = session_light_dom_global,
@@ -354,6 +356,7 @@ bool session_move_level(map_id level_id, size_t to_ix)
 
     struct session_hist_move *c = mem_alloc_t(c);
     *c = (struct session_hist_move) { .id = level_id, .from_ix = from_ix, .to_ix = to_ix };
+    session_delta_mark_begin();
     session_record_light_edit((struct session_light_edit) {
         .level_id = map_id_nil,
         .domains = session_light_dom_global,
@@ -487,6 +490,7 @@ static bool session_push_level_bg(
             .scale = norm_scale, .tint = req->tint, .blur_below = req->blur_below,
         },
     };
+    session_delta_mark_begin();
     session_record_light_edit((struct session_light_edit) {
         .level_id = req->level_id,
         .domains = session_light_dom_albedo,
@@ -522,6 +526,7 @@ bool session_set_active_level(map_id level_id)
     if (session_prune_selection_internal())
         topics |= session_topic_selection;
     if (!session_pick_targets_valid()) {
+        session_pick_record_light_edit();
         session_pick_clear();
         session_restore_tool_assets_ctx();
         topics |= session_topic_pick | session_topic_assets;

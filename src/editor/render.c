@@ -7,7 +7,6 @@
 // -----------------------------------------------------------------------------
 // visibility & below-level blur decls
 // -----------------------------------------------------------------------------
-struct editor_level_render_opts;
 static bool editor_prepare_below_blur(
         const struct editor_render_ctx *ctx, bool lit,
         struct editor_light_tier_params q, struct uv *out_uv);
@@ -496,6 +495,14 @@ void editor_canvas_render(struct editor *ed, struct rect area)
         .show_non_print = true,
         .draw_overlays = true,
     };
+
+    if (ui_overlay_has_modal() &&
+        (editor_light_is_holding(ed) ||
+         ed->light.dyn_light_id != map_id_nil ||
+         ed->pan.active))
+    {
+        editor_cancel_drags(ed);
+    }
 
     struct render_proj cam_world = editor_light_cam_world(area);
     struct editor_light_tier_params q = editor_light_eval_quality(ed, sys_now(), cam_world);

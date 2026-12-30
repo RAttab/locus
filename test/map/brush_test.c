@@ -628,6 +628,30 @@ static void t_brush_regressions(void)
         expect_near(geom_noise_fbm2(0.0, INFINITY), 0.0, 0.0);
         expect_near(geom_noise_fbm2(-INFINITY, 1.0), 0.0, 0.0);
     }
+
+    // 7. map_entity_bump_gen never rewinds br->gen backward when br->gen > m->edit_gen.
+    {
+        locus_cleanup(brush_test_cleanup_map) struct map *m = map_alloc((struct map_opts) {
+            .name = str_lit("BumpGen"),
+        });
+        require_not_null(m);
+        map_id lyr0 = map_active_layer_c(m)->id;
+        locus_cleanup(map_brush_free) struct map_brush src = map_brush_default();
+        map_id bid = map_add_brush(m, lyr0, &src);
+        require(expect_ne(bid, map_id_nil));
+
+        struct map_brush *br = map_brush_get(m, bid);
+        require_not_null(br);
+        struct map_brush_dab dab = brush_test_make_dab(map_brush_paint, 0.5, 0.5, 1.0, 0.0);
+        for (int i = 0; i < 8; ++i)
+            expect(map_brush_dab_apply(br, nullptr, make_pt(1.0 + 0.1 * i, 1.0), &dab));
+        require(expect_gt(br->gen, m->edit_gen));
+
+        uint64_t gen_before = br->gen;
+        map_entity_bump_gen(m, bid);
+        expect_gt(br->gen, gen_before);
+        expect_eq(m->edit_gen, br->gen);
+    }
 }
 
 static void t_brush_document_and_resize(void)
@@ -840,6 +864,23 @@ static void t_brush_smooth_uniform_and_separable(void)
     // Cross-chunk bleed into (1, 0) at x=0 and x=1 from (0,0) x=63 (255).
     expect_eq(c1_after->px[32 * 64 + 0], (uint8_t) ((255U * 24U + 128U) >> 8));
     expect_eq(c1_after->px[32 * 64 + 1], (uint8_t) ((255U * 6U + 128U) >> 8));
+
+    // 3. All-255 neighbor chunk (-1, 0) next to unallocated (nullptr) center chunk (0, 0):
+    //    smoothing inside (0, 0) allocates the center chunk and bleeds in from (-1, 0).
+    locus_cleanup(map_brush_free) struct map_brush nb = map_brush_default();
+    struct map_brush_chunk *nb_left = map_brush_chunk_ensure(&nb, -1, 0);
+    require_not_null(nb_left);
+    memset(nb_left->px, 255, sizeof(nb_left->px));
+    (void) map_brush_chunk_recount(nb_left);
+    require(expect_null(map_brush_chunk_get_c(&nb, 0, 0)));
+
+    struct map_brush_dab sm_nb = brush_test_make_dab(map_brush_smooth, 0.5, 0.0, 1.0, 0.0);
+    expect(map_brush_dab_apply(&nb, nullptr, make_pt(0.05, 1.0), &sm_nb));
+    const struct map_brush_chunk *nb_mid = map_brush_chunk_get_c(&nb, 0, 0);
+    require_not_null(nb_mid);
+    expect_eq(nb_mid->px[32 * 64 + 0], 80);
+    expect_eq(nb_mid->px[32 * 64 + 1], 16);
+    expect(map_brush_valid(&nb));
 }
 
 

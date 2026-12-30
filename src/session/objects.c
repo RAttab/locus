@@ -66,6 +66,7 @@ static map_id session_push_add_object(
     c->layer_id = layer_id;
     c->snap = map_object_clone(src);
 
+    session_delta_mark_begin();
     float mh = 0.0f;
     bool inf = false;
     enum session_light_domain dom = session_light_caster_dom(sess.map, layer_id, &mh, &inf);
@@ -188,6 +189,7 @@ static bool session_push_objects_props(
 
     locus_cleanup(htable_free) struct htable seen = {0};
     bool any_changed = false;
+    session_delta_mark_begin();
     for (size_t i = 0; i < len; ++i) {
         const struct map_object *cur = map_object_get_c(sess.map, ids[i]);
         if (!cur || !htable_put(&seen, ids[i], 1).ok) return false;
@@ -205,6 +207,7 @@ static bool session_push_objects_props(
     c->ids = mem_array_alloc_t(*c->ids, len);
     c->snaps.prev = mem_array_alloc_t(*c->snaps.prev, len);
     c->snaps.next = mem_array_alloc_t(*c->snaps.next, len);
+    session_delta_mark_begin();
     for (size_t i = 0; i < len; ++i) {
         c->ids[i] = ids[i];
         c->snaps.prev[i] = map_object_clone(map_object_get_c(sess.map, ids[i]));
@@ -215,7 +218,8 @@ static bool session_push_objects_props(
         c->snaps.next[i].spatial_node = c->snaps.prev[i].spatial_node;
 
         session_val_track(c->ids[i]);
-        float mh = 0.0f;
+        session_delta_mark_begin();
+    float mh = 0.0f;
         bool inf = false;
         enum session_light_domain dom = session_light_caster_dom(
                 sess.map, c->snaps.prev[i].layer_id, &mh, &inf);
@@ -507,6 +511,7 @@ bool session_transform_entities(
     locus_cleanup(arr_cleanup) map_id_arr non_portals = {0};
     locus_cleanup(arr_cleanup) map_id_arr portals = {0};
 
+    session_delta_mark_begin();
     for (size_t i = 0; i < len; ++i) {
         if (map_entity_kind(sess.map, ids[i]) == map_kind_group) {
             if (session_entity_locked(ids[i])) continue;
@@ -548,28 +553,34 @@ bool session_transform_entities(
     }
 
     uint32_t topics = session_topic_entities | session_topic_history;
+    locus_cleanup(arr_cleanup) map_id_arr item_ids = {0};
+    locus_cleanup(arr_cleanup) arr(struct session_light_edit) prevs = {0};
+    arr_reserve(&item_ids, c->items.len);
+    arr_reserve(&prevs, c->items.len);
     for (size_t i = 0; i < c->items.len; ++i) {
         map_id id = c->items.v[i].id;
         session_val_track(id);
-        if (map_id_kind(id) == map_kind_light) {
-            struct map_light probe = map_light_clone(&c->items.v[i].prev.light);
-            struct bbox ubb = session_light_reach_box(&probe);
-            if (map_light_transform(&probe, pivot, d_angle, scale_factor))
-                ubb = bbox_union(ubb, session_light_reach_box(&probe));
-            map_light_free(&probe);
-            session_record_ent_light_edit(sess.map, id, ubb);
+        arr_push(&item_ids, id);
+        struct session_light_edit ed = {0};
+        (void) session_capture_ent_light_edit(sess.map, id, bbox_nil(), &ed);
+        arr_push(&prevs, ed);
+        if (map_id_kind(id) == map_kind_light)
             topics |= session_topic_lights;
-        }
-        else {
-            session_record_ent_light_edit(sess.map, id, bbox_nil());
-        }
     }
 
     struct str lbl = label.len ? label : str_lit("Transform Entities");
-    return session_push_hist(
+    if (!session_push_hist(
             &session_hist_xform_ops, c, lbl, coalesce_key,
             sizeof(*c) + c->items.len * sizeof(*c->items.v),
-            topics, true);
+            0, false))
+    {
+        return false;
+    }
+
+    for (size_t i = 0; i < item_ids.len; ++i)
+        session_record_ent_light_merge(&prevs.v[i], sess.map, item_ids.v[i]);
+    session_emit_post_hist(topics);
+    return true;
 }
 
 
@@ -687,6 +698,7 @@ bool session_reorder_entities(
     locus_cleanup(arr_cleanup) map_id_arr leaves = {0};
     session_zorder_bucket_arr buckets = {0};
 
+    session_delta_mark_begin();
     for (size_t i = 0; i < len; ++i) {
         if (map_entity_kind(sess.map, ids[i]) == map_kind_group) {
             if (session_entity_locked(ids[i])) continue;
@@ -727,6 +739,7 @@ bool session_reorder_entities(
         return false;
     }
 
+    session_delta_mark_begin();
     size_t mem_bytes = sizeof(*c) + c->layers.len * sizeof(*c->layers.v);
     for (size_t i = 0; i < c->layers.len; ++i) {
         mem_bytes += (c->layers.v[i].prev.len + c->layers.v[i].next.len) * sizeof(map_id);
@@ -833,6 +846,7 @@ bool session_move_entities_to_layer_pos(
     locus_cleanup(arr_cleanup) map_id_arr moved = {0};
     locus_cleanup(arr_cleanup) map_id_arr need_layer = {0};
 
+    session_delta_mark_begin();
     for (size_t i = 0; i < len; ++i) {
         map_id id = ids[i];
         if (!session_entity_on_active_level(id) ||
@@ -848,12 +862,12 @@ bool session_move_entities_to_layer_pos(
 
     struct str lbl = need_layer.len
         ? str_lit("Move to Layer") : str_lit("Reorder Z-Order");
-    hist_tx_begin(sess.hist, lbl);
+    session_tx_begin(lbl);
 
     if (need_layer.len &&
         !session_push_entities_layer(need_layer.v, need_layer.len, target_layer_id, false))
     {
-        hist_tx_abort(sess.hist, sess.map);
+        session_tx_abort();
         return false;
     }
 
@@ -861,12 +875,12 @@ bool session_move_entities_to_layer_pos(
     if (!session_push_layer_place_order(
             target_layer_id, &moved, &moved_set, insert_ix, &order_changed))
     {
-        hist_tx_abort(sess.hist, sess.map);
+        session_tx_abort();
         return false;
     }
 
     bool any_changed = (need_layer.len > 0) || order_changed;
-    if (!hist_tx_end(sess.hist, 0) || !any_changed) return false;
+    if (!session_tx_end(0) || !any_changed) return false;
 
     session_record_light_edit((struct session_light_edit) {
         .level_id = map_entity_level_id(sess.map, target_layer_id),

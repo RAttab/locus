@@ -92,17 +92,12 @@ struct editor_light_rt
     } roof;
 
     map_id dyn_light_id;
+    bool heights_pending_bake;
     struct
     {
         struct bbox box;
         bool all;
     } pending_light;
-    struct
-    {
-        sys_ts cpu;
-        sys_ts gpu;
-        bool override;
-    } budget;
     struct
     {
         bool albedo;
@@ -124,6 +119,7 @@ struct editor_light_rt
         struct engine_scale eng_scale;
         struct editor_light_tier_params q;
         double wall_ppc;
+        float roof_height;
         bool obj_shadows;
         bool smooth_obj_edges;
         bool has_env;

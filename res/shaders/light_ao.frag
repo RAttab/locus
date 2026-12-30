@@ -3,7 +3,7 @@
 // Fragment shader for Pass 2 height-aware contact Ambient Occlusion (GL_R8).
 // Evaluates 8-direction jittered 2-ring HBAO over the Pass 1 object height
 // buffer combined with analytic wall-segment contact AO, writing scalar [0..1]
-// AO visibility into channel R (light_gl_run_ao() in src/engine/light_gl.c).
+// AO visibility into channel R (light_gl_run_ao_exec() in src/engine/light_gl_passes.c).
 // Coordinate spaces: fragment [px] in [0, u_light_vp], receiver [world]
 // relative to world_area origin (Y-down), height texture [uv] (bottom-up FBO).
 // See algos/lighting.html (Section 5.1).
@@ -42,6 +42,7 @@ uniform uint u_wall_count;   // number of active wall segments (0 = skip wall AO
 uniform uint u_ao_grid_base; // base index in wall_idx[] for 16x16 (off, cnt) AO grid
 uniform int u_has_objs;      // [0|1] non-zero when Pass 1 stamped object heights
 uniform int u_fast_ao;       // [0|1] non-zero for 4-dir 1-ring fast live AO
+uniform vec2 u_noise_offset; // [px] screen-to-world IGN phase offset
 
 out vec4 fs_ao;              // GL_R8: (ao [0..1], 0, 0, 1); 1.0 = unoccluded
 
@@ -57,10 +58,12 @@ const float rot45_cs = 0.7071067811865475; // cos(pi/4) = sin(pi/4)
 // -----------------------------------------------------------------------------
 
 // Jimenez (SIGGRAPH 2014) Interleaved Gradient Noise in [0..1) from pixel
-// coordinates `px` [px]; decorrelates per-pixel sampling angles without banding.
+// coordinates `px` [px] shifted by `u_noise_offset`; decorrelates per-pixel
+// sampling angles without world-grid tile seams.
 float ign(vec2 px)
 {
-    return fract(52.9829189 * fract(0.06711056 * px.x + 0.00583715 * px.y));
+    vec2 q = px + u_noise_offset;
+    return fract(52.9829189 * fract(0.06711056 * q.x + 0.00583715 * q.y));
 }
 
 // Maps [world] position `q` (Y-down) into height buffer [uv] (bottom-up FBO).

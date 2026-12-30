@@ -64,7 +64,7 @@ static void perf_test_host_render(void *raw)
     if (ctx->overflow_queries) {
         engine_perf_scope(engine_perf_stage_albedo, true);
         perf_test_gpu_work(ctx->rt, make_rgba(200, 60, 40, 255));
-        for (size_t i = 0; i < 32U; ++i) {
+        for (size_t i = 0; i < 600U; ++i) {
             engine_perf_scope(engine_perf_stage_light_accum, true);
             if (i == 0) perf_test_gpu_work(ctx->rt, make_rgba(40, 180, 220, 255));
         }
@@ -598,16 +598,19 @@ static void t_perf_gpu_telescoping_and_midframe_toggle(void)
     engine_close();
 }
 
-static void perf_test_write_sysfs_page(struct str path, const char *val)
+static void perf_test_write_sysfs_page(struct str path, const char *val, size_t page_bytes)
 {
-    char page[4096];
-    memset(page, ' ', sizeof(page));
-    size_t n = strlen(val);
-    assert(n + 1U < sizeof(page));
+    char *page = mem_alloc(page_bytes);
+    require_not_null(page);
+    memset(page, ' ', page_bytes);
+    size_t n = strnlen(val, page_bytes);
+    assert(n + 1U < page_bytes);
     memcpy(page, val, n);
     page[n] = '\n';
-    page[sizeof(page) - 1U] = '\n';
-    require(expect(file_write_atomic(path, page, sizeof(page), false)));
+    page[page_bytes - 1U] = '\n';
+    bool ok = file_write_atomic(path, page, page_bytes, false);
+    mem_free(page);
+    require(expect(ok));
 }
 
 static void t_perf_egl_sysfs_page_sized(void)
@@ -621,22 +624,37 @@ static void t_perf_egl_sysfs_page_sized(void)
     strbuf_setf(&p, "%.*s/renderD128/device", str_fmt(root));
     require(expect(dir_create_all(strbuf_str(&p))));
     strbuf_setf(&p, "%.*s/renderD128/device/mem_info_vram_total", str_fmt(root));
-    perf_test_write_sysfs_page(strbuf_str(&p), "17179869184");
+    perf_test_write_sysfs_page(strbuf_str(&p), "17179869184", 4096U);
 
     strbuf_setf(&p, "%.*s/renderD129/device", str_fmt(root));
     require(expect(dir_create_all(strbuf_str(&p))));
     strbuf_setf(&p, "%.*s/renderD129/device/mem_info_vram_total", str_fmt(root));
-    perf_test_write_sysfs_page(strbuf_str(&p), "536870912");
+    perf_test_write_sysfs_page(strbuf_str(&p), "536870912", 16384U);
 
     strbuf_setf(&p, "%.*s/renderD130/device", str_fmt(root));
     require(expect(dir_create_all(strbuf_str(&p))));
     strbuf_setf(&p, "%.*s/renderD130/device/vendor", str_fmt(root));
-    perf_test_write_sysfs_page(strbuf_str(&p), "0x10de");
+    perf_test_write_sysfs_page(strbuf_str(&p), "0x10de", 65536U);
+
+    strbuf_setf(&p, "%.*s/renderD132/device", str_fmt(root));
+    require(expect(dir_create_all(strbuf_str(&p))));
+    strbuf_setf(&p, "%.*s/renderD132/device/vendor", str_fmt(root));
+    perf_test_write_sysfs_page(strbuf_str(&p), "0x1002", 65537U);
 
     expect_eq(egl_sysfs_kind_at(root, "/dev/dri/renderD128"), egl_dev_discrete);
     expect_eq(egl_sysfs_kind_at(root, "/dev/dri/renderD129"), egl_dev_integrated);
     expect_eq(egl_sysfs_kind_at(root, "/dev/dri/renderD130"), egl_dev_discrete);
     expect_eq(egl_sysfs_kind_at(root, "/dev/dri/renderD131"), egl_dev_unknown);
+    expect_eq(egl_sysfs_kind_at(root, "/dev/dri/renderD132"), egl_dev_unknown);
+
+    locus_cleanup(strbuf_free) struct strbuf val = {0};
+    expect(perf_hw_read_sysfs_str_at(root, str_lit("renderD128"), "mem_info_vram_total", &val));
+    expect_str_eq(strbuf_cstr(&val), "17179869184");
+    expect(perf_hw_read_sysfs_str_at(root, str_lit("renderD129"), "mem_info_vram_total", &val));
+    expect_str_eq(strbuf_cstr(&val), "536870912");
+    expect(perf_hw_read_sysfs_str_at(root, str_lit("renderD130"), "vendor", &val));
+    expect_str_eq(strbuf_cstr(&val), "0x10de");
+    expect(!perf_hw_read_sysfs_str_at(root, str_lit("renderD132"), "vendor", &val));
 }
 
 struct perf_fifo_mock

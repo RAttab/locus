@@ -296,6 +296,7 @@ static bool session_push_paths_props(
     c->ids = mem_array_alloc_t(*c->ids, req->len);
     c->prev.paths = mem_array_alloc_t(*c->prev.paths, req->len);
     c->next.paths = mem_array_alloc_t(*c->next.paths, req->len);
+    session_delta_mark_begin();
     for (size_t i = 0; i < req->len; ++i) {
         c->ids[i] = req->ids[i];
         c->prev.paths[i] = map_path_clone(map_path_get_c(sess.map, req->ids[i]));
@@ -361,6 +362,8 @@ static bool session_push_walls_props(
     c->ids = mem_array_alloc_t(*c->ids, req->len);
     c->prev.walls = mem_array_alloc_t(*c->prev.walls, req->len);
     c->next.walls = mem_array_alloc_t(*c->next.walls, req->len);
+    locus_cleanup(arr_cleanup) arr(struct session_light_edit) prevs = {0};
+    arr_reserve(&prevs, req->len);
     for (size_t i = 0; i < req->len; ++i) {
         c->ids[i] = req->ids[i];
         c->prev.walls[i] = map_wall_clone(map_wall_get_c(sess.map, req->ids[i]));
@@ -371,22 +374,26 @@ static bool session_push_walls_props(
         c->next.walls[i].spatial_node = c->prev.walls[i].spatial_node;
 
         session_val_track(c->ids[i]);
-        struct bbox b0 = map_wall_bounds(&c->prev.walls[i]);
-        struct bbox b1 = map_wall_bounds(&c->next.walls[i]);
-        session_record_light_edit((struct session_light_edit) {
-            .level_id = map_entity_level_id(sess.map, c->ids[i]),
-            .domains = session_light_wall_dom(sess.map, c->prev.walls[i].layer_id, true),
-            .box = bbox_union(b0, b1),
-        });
+        struct session_light_edit ed = {0};
+        (void) session_capture_ent_light_edit(sess.map, c->ids[i], bbox_nil(), &ed);
+        arr_push(&prevs, ed);
     }
 
     struct str lbl = req->label.len ? req->label : str_lit("Edit Walls");
-    bool ok = session_push_hist(
+    if (!session_push_hist(
             &session_hist_props_ops, c, lbl, req->coalesce_key,
             sizeof(*c) + req->len * 2 * sizeof(*c->prev.walls),
-            session_topic_entities | session_topic_history, req->emit_now);
-    if (ok && changed_out) *changed_out = true;
-    return ok;
+            0, false))
+    {
+        return false;
+    }
+
+    for (size_t i = 0; i < req->len; ++i)
+        session_record_ent_light_merge(&prevs.v[i], sess.map, req->ids[i]);
+    if (req->emit_now)
+        session_emit_post_hist(session_topic_entities | session_topic_history);
+    if (changed_out) *changed_out = true;
+    return true;
 }
 
 static bool session_validate_portal_prop(
@@ -440,6 +447,8 @@ static bool session_push_portals_props(
     c->ids = mem_array_alloc_t(*c->ids, req->len);
     c->prev.portals = mem_array_alloc_t(*c->prev.portals, req->len);
     c->next.portals = mem_array_alloc_t(*c->next.portals, req->len);
+    locus_cleanup(arr_cleanup) arr(struct session_light_edit) edits = {0};
+    arr_reserve(&edits, req->len);
     for (size_t i = 0; i < req->len; ++i) {
         c->ids[i] = req->ids[i];
         c->prev.portals[i] = map_portal_clone(map_portal_get_c(sess.map, req->ids[i]));
@@ -458,30 +467,47 @@ static bool session_push_portals_props(
         session_val_track(c->ids[i]);
         bool geom_diff = !session_portal_geom_eq(&c->prev.portals[i], &c->next.portals[i]);
         bool light_diff = !session_portal_light_eq(&c->prev.portals[i], &c->next.portals[i]);
+        enum map_wall_height wh_prev = session_portal_wall_height(sess.map, &c->prev.portals[i]);
+        enum map_wall_height wh_next = session_portal_wall_height(sess.map, &c->next.portals[i]);
+        float mh = 0.0f;
+        bool inf = false;
         enum session_light_domain dom = session_light_dom_none;
         if (geom_diff) {
-            dom = session_light_wall_dom(sess.map, c->prev.portals[i].layer_id, true)
-                | session_light_wall_dom(sess.map, c->next.portals[i].layer_id, true);
+            dom = session_light_wall_dom(sess.map, c->prev.portals[i].layer_id, wh_prev, true, &mh, &inf)
+                | session_light_wall_dom(sess.map, c->next.portals[i].layer_id, wh_next, true, &mh, &inf);
         }
         else if (light_diff) {
-            dom = session_light_wall_dom(sess.map, c->next.portals[i].layer_id, false);
+            dom = session_light_wall_dom(sess.map, c->next.portals[i].layer_id, wh_next, false, &mh, &inf);
         }
-        if (dom != session_light_dom_none) {
-            session_record_light_edit((struct session_light_edit) {
-                .level_id = map_entity_level_id(sess.map, c->ids[i]),
-                .domains = dom,
-                .box = map_entity_bounds(sess.map, c->ids[i]),
-            });
-        }
+        arr_push(&edits, ((struct session_light_edit) {
+            .level_id = map_entity_level_id(sess.map, c->ids[i]),
+            .domains = dom,
+            .inf_height = inf,
+            .max_h = mh,
+            .box = dom != session_light_dom_none
+                ? map_entity_bounds(sess.map, c->ids[i]) : bbox_nil(),
+        }));
     }
 
     struct str lbl = req->label.len ? req->label : str_lit("Edit Portals");
-    bool ok = session_push_hist(
+    if (!session_push_hist(
             &session_hist_props_ops, c, lbl, req->coalesce_key,
             sizeof(*c) + req->len * 2 * sizeof(*c->prev.portals),
-            session_topic_entities | session_topic_history, req->emit_now);
-    if (ok && changed_out) *changed_out = true;
-    return ok;
+            0, false))
+    {
+        return false;
+    }
+
+    for (size_t i = 0; i < req->len; ++i) {
+        if (edits.v[i].domains == session_light_dom_none) continue;
+        struct bbox next_box = map_entity_bounds(sess.map, req->ids[i]);
+        edits.v[i].box = session_bbox_union_opt(edits.v[i].box, next_box);
+        session_record_light_edit(edits.v[i]);
+    }
+    if (req->emit_now)
+        session_emit_post_hist(session_topic_entities | session_topic_history);
+    if (changed_out) *changed_out = true;
+    return true;
 }
 
 bool session_set_paths_props(

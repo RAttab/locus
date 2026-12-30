@@ -153,15 +153,24 @@ static bool session_push_entities_layer(
     for (size_t i = 0; i < c->prev_orders.len; ++i)
         mem_bytes += c->prev_orders.v[i].items.len * sizeof(*c->prev_orders.v[i].items.v);
 
+    session_delta_mark_begin();
     for (size_t i = 0; i < c->items.len; ++i) {
         map_id id = c->items.v[i].id;
         enum map_kind kind = map_entity_kind(sess.map, id);
         float mh = 0.0f;
         bool inf = false;
         enum session_light_domain dom = session_light_dom_none;
-        if (kind == map_kind_wall || kind == map_kind_portal) {
-            dom = session_light_wall_dom(sess.map, c->items.v[i].prev_layer, true)
-                | session_light_wall_dom(sess.map, layer_id, true);
+        if (kind == map_kind_wall) {
+            const struct map_wall *w = map_wall_get_c(sess.map, id);
+            enum map_wall_height wh = w ? w->style.light.height : map_wall_height_layer;
+            dom = session_light_wall_dom(sess.map, c->items.v[i].prev_layer, wh, true, &mh, &inf)
+                | session_light_wall_dom(sess.map, layer_id, wh, true, &mh, &inf);
+        }
+        else if (kind == map_kind_portal) {
+            const struct map_portal *p = map_portal_get_c(sess.map, id);
+            enum map_wall_height wh = session_portal_wall_height(sess.map, p);
+            dom = session_light_wall_dom(sess.map, c->items.v[i].prev_layer, wh, true, &mh, &inf)
+                | session_light_wall_dom(sess.map, layer_id, wh, true, &mh, &inf);
         }
         else if (kind == map_kind_text) {
             dom = session_light_dom_albedo;
@@ -184,7 +193,7 @@ static bool session_push_entities_layer(
             .domains = dom,
             .inf_height = inf,
             .max_h = mh,
-            .box = map_entity_bounds(sess.map, id),
+            .box = session_ent_light_bounds(sess.map, id),
         });
     }
 
@@ -412,6 +421,7 @@ fail:
 static void session_hist_del_ents_free(void *raw)
 {
     struct session_hist_del_ents *c = raw;
+    session_delta_mark_begin();
     for (size_t i = 0; i < c->brushes.len; ++i) map_brush_free(&c->brushes.v[i]);
     for (size_t i = 0; i < c->paths.len; ++i) map_path_free(&c->paths.v[i]);
     for (size_t i = 0; i < c->walls.len; ++i) map_wall_free(&c->walls.v[i]);
@@ -594,6 +604,7 @@ bool session_del_entities(const map_id *ids, size_t len)
     session_del_collect_pruned_groups(c, &seen);
 
     locus_cleanup(htable_free) struct htable seen_layers = {0};
+    session_delta_mark_begin();
     for (size_t i = 0; i < c->brushes.len; ++i)
         session_del_snap_layer(&seen_layers, c->brushes.v[i].layer_id, &c->prev_orders);
     for (size_t i = 0; i < c->paths.len; ++i)
@@ -626,6 +637,7 @@ bool session_del_entities(const map_id *ids, size_t len)
     uint32_t topics = session_topic_entities | session_topic_history;
     if (c->lights.len > 0) topics |= session_topic_lights;
 
+    session_delta_mark_begin();
     for (size_t i = 0; i < c->brushes.len; ++i)
         session_record_ent_light_edit(sess.map, c->brushes.v[i].id, bbox_nil());
     for (size_t i = 0; i < c->paths.len; ++i)
@@ -646,6 +658,7 @@ bool session_del_entities(const map_id *ids, size_t len)
         session_record_ent_light_edit(sess.map, c->ops.v[i].op.id, bbox_nil());
 
     size_t brush_bytes = c->brushes.len * sizeof(*c->brushes.v);
+    session_delta_mark_begin();
     for (size_t i = 0; i < c->brushes.len; ++i)
         brush_bytes += session_brush_mem_bytes(&c->brushes.v[i]);
 

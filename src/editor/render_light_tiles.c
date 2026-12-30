@@ -100,11 +100,8 @@ static struct bbox editor_light_wedge_box(
             lpos.x - (double) r_out, lpos.y - (double) r_out,
             lpos.x + (double) r_out, lpos.y + (double) r_out);
     struct bbox src_pad = (r_src > 0.0f) ? bbox_pad(occl, (double) r_src) : occl;
-    if (lpos.x >= src_pad.x0 && lpos.x <= src_pad.x1 &&
-        lpos.y >= src_pad.y0 && lpos.y <= src_pad.y1)
-    {
+    if (bbox_contains(src_pad, lpos))
         return disk;
-    }
 
     struct pt corners[4] = {
         make_pt(src_pad.x0, src_pad.y0),
@@ -253,7 +250,7 @@ static void editor_light_invalidate_wall_edit(
                     rt->cache, box, sun_dir, pen_slope, bbox_nil());
         }
         else if (fin_h > 0.0f) {
-            float roof_h = editor_light_roof_height(lvl);
+            float roof_h = locus_max(rt->last.roof_height, editor_light_roof_height(lvl));
             struct bbox sun_box = editor_light_sun_sweep(
                     &lvl->lighting, box, fmaxf(fin_h, roof_h));
             render_light_cache_invalidate_box(rt->cache, sun_box, false);
@@ -333,7 +330,7 @@ static void editor_light_invalidate_edit(
             render_light_cache_invalidate_all(rt->cache, false);
         }
         else {
-            float rh = editor_light_roof_height(lvl);
+            float rh = locus_max(rt->last.roof_height, editor_light_roof_height(lvl));
             render_light_cache_invalidate_box(
                     rt->cache, editor_light_sun_sweep(&lvl->lighting, e->box, rh), false);
         }
@@ -405,9 +402,37 @@ static void editor_light_on_session_change(struct editor *ed, uint32_t dirty)
         editor_blur_on_session_edit(ed, below_id, e);
     }
 
-    if ((dirty & session_topic_entities) && edit_len == 0) {
-        editor_light_dirty_all(rt);
-        if (rt->cache) render_light_cache_invalidate_all(rt->cache, true);
+    if (edit_len == 0 &&
+        (dirty & (session_topic_entities | session_topic_layers |
+                  session_topic_lights | session_topic_levels |
+                  session_topic_pick)))
+    {
+        bool albedo_dirty = (dirty & (session_topic_entities |
+                                      session_topic_layers |
+                                      session_topic_levels |
+                                      session_topic_pick)) != 0;
+        if (albedo_dirty) {
+            editor_light_dirty_all(rt);
+            editor_blur_invalidate(ed);
+        }
+        else {
+            rt->dirty.env = true;
+            rt->dirty.quality = true;
+            rt->dirty.statics = true;
+            rt->dirty.dyn = true;
+            rt->pending_light.all = true;
+            if (ed->blur.light.cache || ed->blur.light.rl) {
+                ed->blur.light.dirty.env = true;
+                ed->blur.light.dirty.quality = true;
+                ed->blur.light.dirty.statics = true;
+                ed->blur.light.dirty.dyn = true;
+                ed->blur.light.pending_light.all = true;
+                if (ed->blur.light.cache)
+                    render_light_cache_invalidate_all(ed->blur.light.cache, false);
+                ed->blur.cache.valid = false;
+            }
+        }
+        if (rt->cache) render_light_cache_invalidate_all(rt->cache, albedo_dirty);
     }
 
     if ((dirty & (session_topic_lights | session_topic_layers | session_topic_entities)) &&
@@ -469,6 +494,11 @@ static void editor_light_stamp_tile_cb(
         .pad_area = pad_area,
         .grow_only = true,
     });
+    struct assets_db *db = session_assets_db();
+    if (db && assets_db_pending(db)) {
+        sc->rt->heights_pending_bake = true;
+        engine_redraw();
+    }
 }
 
 static bool editor_light_ensure_cache(
@@ -478,12 +508,8 @@ static bool editor_light_ensure_cache(
         struct render_proj cam_world,
         struct editor_light_sync_opts opts)
 {
-    sys_ts cpu_b = rt->budget.override
-        ? rt->budget.cpu
-        : ((opts.sync_cache || engine_is_headless()) ? 0ULL : 8ULL * sys_msec);
-    sys_ts gpu_b = rt->budget.override
-        ? rt->budget.gpu
-        : ((opts.sync_cache || engine_is_headless()) ? 0ULL : 10ULL * sys_msec);
+    sys_ts cpu_b = (opts.sync_cache || engine_is_headless()) ? 0ULL : 8ULL * sys_msec;
+    sys_ts gpu_b = (opts.sync_cache || engine_is_headless()) ? 0ULL : 10ULL * sys_msec;
 
     if (!rt->cache) {
         rt->cache = render_light_cache_alloc((struct render_light_cache_opts) {
@@ -539,6 +565,18 @@ static bool editor_light_sync_cache(
         editor_light_sync_walls_to(rt, ctx->lvl, editor_curve_canvas_tol, opts.wall_ppc, true);
 
     if (opts.track_async) {
+        struct assets_db *db = session_assets_db();
+        uint64_t tex_gen = db ? assets_db_tex_gen(db) : 0U;
+        bool still_pending = db && assets_db_pending(db);
+        if (rt->heights_pending_bake &&
+            (tex_gen != rt->last.heights.tex_gen || !still_pending))
+        {
+            render_light_cache_invalidate_all(rt->cache, true);
+            rt->last.heights.tex_gen = tex_gen;
+            if (!still_pending) rt->heights_pending_bake = false;
+        }
+        if (rt->heights_pending_bake) engine_redraw();
+
         struct bbox pad_bbox = make_bbox(
                 cam_world.x - editor_light_overscan, cam_world.y - editor_light_overscan,
                 cam_world.x + cam_world.w + editor_light_overscan,

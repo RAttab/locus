@@ -43,6 +43,9 @@ static void light_gl_run_ao_exec(struct render_light *rl)
     glUniform1ui(rl->locs.ao.grid_base, rl->gpu.ao.grid_base);
     glUniform1i(rl->locs.ao.has_objs, rl->cache.has_objs ? 1 : 0);
     glUniform1i(rl->locs.ao.fast_ao, rl->opts.fast_ao ? 1 : 0);
+    glUniform2f(
+            rl->locs.ao.noise_offset,
+            rl->opts.noise_offset.x, rl->opts.noise_offset.y);
 
     glBindTextureUnit(0, rl->height.tex);
     if (rl->gpu.ao.wall_cnt) {

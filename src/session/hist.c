@@ -56,18 +56,24 @@ static bool session_validate_doc(bool coalesced)
     return map_validate(sess.map);
 }
 
-static void session_post_hist_ex(uint32_t topics, bool coalesced)
+static void session_emit_post_hist(uint32_t topics)
 {
-    assert(session_validate_doc(coalesced));
     if (session_prune_selection_internal())
         topics |= session_topic_selection;
 
     if (!session_pick_targets_valid()) {
+        session_pick_record_light_edit();
         session_pick_clear();
         session_restore_tool_assets_ctx();
         topics |= session_topic_pick | session_topic_assets;
     }
     session_emit(topics);
+}
+
+static void session_post_hist_ex(uint32_t topics, bool coalesced)
+{
+    assert(session_validate_doc(coalesced));
+    session_emit_post_hist(topics);
 }
 
 static void session_post_hist(uint32_t topics)
@@ -82,6 +88,31 @@ static size_t session_brush_mem_bytes(const struct map_brush *b)
         + b->chunks.len * (sizeof(*b->chunks.v) + sizeof(*b->chunks.v[0]));
 }
 
+static void session_tx_begin(struct str label)
+{
+    if (!hist_in_tx(sess.hist))
+        sess.delta.tx_mark = session_delta_capture();
+    hist_tx_begin(sess.hist, label);
+}
+
+static void session_tx_abort(void)
+{
+    hist_tx_abort(sess.hist, sess.map);
+    if (!hist_in_tx(sess.hist))
+        session_delta_restore(&sess.delta.tx_mark);
+    sess.delta.push_mark = (struct session_delta_snap) {0};
+}
+
+static hist_id session_tx_end(uint64_t coalesce_key)
+{
+    hist_id id = hist_tx_end(sess.hist, coalesce_key);
+    if (!hist_in_tx(sess.hist)) {
+        if (!id) session_delta_restore(&sess.delta.tx_mark);
+        else sess.delta.tx_mark = (struct session_delta_snap) {0};
+    }
+    return id;
+}
+
 static hist_id session_push_hist_ex(
         const struct hist_ops *ops,
         void *cmd,
@@ -94,6 +125,10 @@ static hist_id session_push_hist_ex(
 {
     hist_id prev_id = hist_current(sess.hist);
     bool in_tx = hist_in_tx(sess.hist);
+    struct session_delta_snap entry_mark = sess.delta.push_mark.active
+        ? sess.delta.push_mark : session_delta_capture();
+    sess.delta.push_mark = (struct session_delta_snap) {0};
+
     hist_id id = hist_push(sess.hist, sess.map, ops, cmd, (struct hist_push_opts) {
         .label = label,
         .coalesce_key = coalesce_key,
@@ -102,6 +137,7 @@ static hist_id session_push_hist_ex(
     });
     if (!id) {
         session_val_reset();
+        session_delta_restore(&entry_mark);
         return hist_id_nil;
     }
     bool coalesced = (coalesce_key != 0 && !in_tx && id == prev_id);

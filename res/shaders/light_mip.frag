@@ -11,7 +11,7 @@
 //     Dynamic Height Field Rendering" (ACM I3D 2008) for conservative max-height
 //     mip pyramids enabling empty-space leaping during heightfield raymarching.
 //   - Khronos OpenGL 4.5 Specification §9.3.1 (Rendering Feedback Loops):
-//     light_gl_build_mips() in src/engine/light_gl.c pins GL_TEXTURE_BASE_LEVEL
+//     light_gl_build_mips_exec() in src/engine/light_gl.c pins GL_TEXTURE_BASE_LEVEL
 //     and GL_TEXTURE_MAX_LEVEL to (lvl - 1) per pass so sampling level 0 reads
 //     strictly from (lvl - 1) while writing into attachment mip (lvl).
 

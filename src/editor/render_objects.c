@@ -572,6 +572,8 @@ struct image editor_render_bundle_thumb(const struct map_bundle *bundle, uint32_
         return (struct image) {0};
     if (!engine_has_gl()) return (struct image) {0};
 
+    assets_export_scope(session_assets_db());
+
     struct bbox bb = editor_bundle_tight_bounds(bundle);
     double span = fmax(fmax(bbox_w(bb), bbox_h(bb)), 1e-3);
     double ppc = ((double) size_px * 0.84) / span;

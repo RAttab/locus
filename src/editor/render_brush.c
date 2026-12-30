@@ -214,43 +214,38 @@ static uint32_t editor_brush_edge_sig(const struct map_brush_chunk *c, size_t di
 {
     if (!c || !c->non_zero) return 0U;
     constexpr uint32_t w = map_brush_chunk_px;
-    uint32_t nz = 0;
-    uint32_t h = 2166136261U;
+    const uint8_t *edge = nullptr;
+    uint8_t col[w] = {0};
+
     switch (dir)
     {
     case 0: { return c->px[0]; }
     case 2: { return c->px[w - 1U]; }
     case 5: { return c->px[(w - 1U) * w]; }
     case 7: { return c->px[(w - 1U) * w + (w - 1U)]; }
-    case 1: {
-        const uint8_t *row = &c->px[0];
-        for (uint32_t x = 0; x < w; ++x) {
-            nz |= row[x];
-            h = (h ^ row[x]) * 16777619U;
-        }
-        break;
-    }
+    case 1:
     case 6: {
-        const uint8_t *row = &c->px[(w - 1U) * w];
-        for (uint32_t x = 0; x < w; ++x) {
-            nz |= row[x];
-            h = (h ^ row[x]) * 16777619U;
-        }
+        edge = (dir == 1) ? &c->px[0] : &c->px[(w - 1U) * w];
         break;
     }
     case 3:
     case 4: {
         uint32_t x = (dir == 3) ? 0U : (w - 1U);
-        for (uint32_t y = 0; y < w; ++y) {
-            uint8_t v = c->px[y * w + x];
-            nz |= v;
-            h = (h ^ v) * 16777619U;
-        }
+        for (uint32_t y = 0; y < w; ++y)
+            col[y] = c->px[y * w + x];
+        edge = col;
         break;
     }
     default: { return 0U; }
     }
-    return nz ? (h ? h : 1U) : 0U;
+
+    uint8_t nz = 0U;
+    for (uint32_t i = 0; i < w; ++i)
+        nz |= edge[i];
+    if (!nz) return 0U;
+
+    uint32_t h = (uint32_t) hash_bytes(hash_init(), edge, w);
+    return h ? h : 1U;
 }
 
 static void editor_brush_nb_sigs(

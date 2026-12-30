@@ -292,7 +292,7 @@ bool session_ungroup_selection(void)
         }
     }
 
-    hist_tx_begin(sess.hist, str_lit("Ungroup"));
+    session_tx_begin(str_lit("Ungroup"));
     for (size_t i = 0; i < targets.len; ++i) {
         struct session_hist_ungroup *c = mem_alloc_t(c);
         c->level_id = sess.map->active_level;
@@ -301,11 +301,11 @@ bool session_ungroup_selection(void)
                 &session_hist_ungroup_ops, c, str_lit("Ungroup"), 0,
                 sizeof(*c), 0, false))
         {
-            hist_tx_abort(sess.hist, sess.map);
+            session_tx_abort();
             return false;
         }
     }
-    if (!hist_tx_end(sess.hist, 0)) return false;
+    if (!session_tx_end(0)) return false;
 
     arr_clear(&sess.sel);
     for (size_t i = 0; i < children.len; ++i) {

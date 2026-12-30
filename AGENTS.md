@@ -220,8 +220,9 @@ make clean                  # Wipe and recreate build/
    must stay on the single shared level/lighting/blur-below pipeline (see
    [`src/editor.md`](src/editor.md) Contracts). Never duplicate rendering logic
    for offscreen export; only render target/projection, live performance/caching
-   toggles (e.g. `light_scale`, persistent RTs), explicit export toggles, and
-   interactive editor overlays may differ.
+   toggles (e.g. `map_light_quality` / Draft mode, tiled `light_cache`,
+   persistent RTs), explicit export toggles, and interactive editor overlays may
+   differ.
 
 ## Workflow Skills
 

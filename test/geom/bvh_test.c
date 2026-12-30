@@ -557,6 +557,27 @@ static void t_bvh_bulk_and_reserve(void)
                   bvh_query_nearest(&inc, qp, 30.0, &hi));
         if (hb.node != bvh_nil) expect_near(hb.dist2, hi.dist2, 0.0);
     }
+
+    // Post-bulk dynamic update, remove, and insert keep tree valid and queryable.
+    struct bbox moved_micro = bbox_shift(items[0].box, 0.05, 0.05);
+    expect(!bvh_update(&bulk, nodes[0], moved_micro));
+    bvh_check_box_eq(test_loc_here(), bvh_bbox(&bulk, nodes[0]), moved_micro);
+
+    struct bbox moved_macro = make_bbox(500.0, 500.0, 502.0, 502.0);
+    expect(bvh_update(&bulk, nodes[1], moved_macro));
+    bvh_check_box_eq(test_loc_here(), bvh_bbox(&bulk, nodes[1]), moved_macro);
+    expect_eq(bvh_query_pt(&bulk, make_pt(501.0, 501.0), nullptr, nullptr), 1UL);
+
+    bvh_remove(&bulk, nodes[2]);
+    expect(!bvh_valid(&bulk, nodes[2]));
+    expect_eq(bvh_len(&bulk), (uint32_t) (n - 1U));
+    expect(bvh_validate(&bulk));
+
+    bvh_node added = bvh_insert(&bulk, make_bbox(-500.0, -500.0, -498.0, -498.0), 9999U);
+    expect(bvh_valid(&bulk, added));
+    expect_eq(bvh_len(&bulk), (uint32_t) n);
+    expect_eq(bvh_query_pt(&bulk, make_pt(-499.0, -499.0), nullptr, nullptr), 1UL);
+    expect(bvh_validate(&bulk));
 }
 
 

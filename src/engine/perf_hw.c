@@ -8,7 +8,7 @@
 // state & probe types
 // -----------------------------------------------------------------------------
 
-constexpr size_t perf_hw_sysfs_max_bytes = 4096;
+constexpr size_t perf_hw_sysfs_max_bytes = 65536;
 constexpr size_t perf_hw_short_name_max = 28;
 constexpr uint64_t perf_hw_gib = (1ULL << 30);
 
@@ -365,17 +365,23 @@ static struct perf_hw_result perf_hw_classify(const struct perf_hw_probe *in)
 // linux drm / sysfs probing
 // -----------------------------------------------------------------------------
 
-static bool perf_hw_read_sysfs_str(struct str base, const char *attr, struct strbuf *out)
+static bool perf_hw_read_sysfs_str_at(
+        struct str drm_root, struct str base, const char *attr, struct strbuf *out)
 {
     strbuf_clear(out);
     if (!base.len) return false;
     locus_cleanup(strbuf_free) struct strbuf path = {0};
     locus_cleanup(strbuf_free) struct strbuf raw = {0};
-    strbuf_setf(&path, "/sys/class/drm/%.*s/device/%s", str_fmt(base), attr);
+    strbuf_setf(&path, "%.*s/%.*s/device/%s", str_fmt(drm_root), str_fmt(base), attr);
     if (!file_read_all(strbuf_str(&path), perf_hw_sysfs_max_bytes, &raw))
         return false;
     strbuf_set(out, str_trim(strbuf_str(&raw)));
     return out->len > 0;
+}
+
+static bool perf_hw_read_sysfs_str(struct str base, const char *attr, struct strbuf *out)
+{
+    return perf_hw_read_sysfs_str_at(str_lit("/sys/class/drm"), base, attr, out);
 }
 
 static uint64_t perf_hw_read_sysfs_u64(struct str base, const char *attr)

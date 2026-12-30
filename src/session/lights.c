@@ -57,6 +57,7 @@ bool session_set_level_lighting(
         .prev = lvl->lighting,
         .next = *env,
     };
+    session_delta_mark_begin();
     session_record_light_edit((struct session_light_edit) {
         .level_id = level_id,
         .domains = session_light_dom_env,
@@ -129,6 +130,7 @@ map_id session_add_light(map_id level_id, const struct map_light *src)
     struct session_hist_add_light *c = mem_alloc_t(c);
     c->level_id = level_id;
     c->snap = map_light_clone(src);
+    session_delta_mark_begin();
     session_record_light_edit((struct session_light_edit) {
         .level_id = level_id,
         .domains = session_light_dom_lights,
@@ -269,6 +271,7 @@ static bool session_push_lights_props(
     c->ids = mem_array_alloc_t(*c->ids, len);
     c->snaps.prev = mem_array_alloc_t(*c->snaps.prev, len);
     c->snaps.next = mem_array_alloc_t(*c->snaps.next, len);
+    session_delta_mark_begin();
     for (size_t i = 0; i < len; ++i) {
         c->ids[i] = ids[i];
         c->snaps.prev[i] = map_light_clone(map_light_get_c(sess.map, ids[i]));

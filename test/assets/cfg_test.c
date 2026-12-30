@@ -572,6 +572,9 @@ static void t_cfg_ui_profiles_roundtrip_and_db(void)
     path_join(&root_dir, make_str_cstr(dir.path), str_lit("root"));
     require(dir_create_all(strbuf_str(&root_dir)));
 
+    engine_test_init(make_rect(0, 0, 128, 128));
+    (void) engine_test_take_wake();
+
     struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
         .cfg_path = strbuf_str(&cfg_path),
         .cache_dir = strbuf_str(&cache_dir),
@@ -581,13 +584,19 @@ static void t_cfg_ui_profiles_roundtrip_and_db(void)
 
     uint32_t gen0 = assets_db_gen(db);
     assets_db_set_ui_profile(db, str_lit("level_bg"), &area_ui);
+    expect_gt(engine_test_take_wake(), 0ULL);
     assets_db_set_tile_size(db, 96);
+    expect_gt(engine_test_take_wake(), 0ULL);
+    (void) assets_db_poll(db);
+    expect_gt(engine_test_take_wake(), 0ULL);
     expect(assets_db_toggle_favorite_pack(db, str_lit("Core Pack")));
     expect(assets_db_is_favorite_pack(db, str_lit("Core Pack")));
     expect_eq(assets_db_gen(db), gen0);
 
     // Flush explicitly writes debounced ui_profile / tile_size to assets.cfg without waiting 500ms.
     assets_db_flush_cfg(db);
+    (void) assets_db_poll(db);
+    expect_eq(engine_test_take_wake(), 0ULL);
 
     locus_cleanup(assets_cfg_free) struct assets_cfg flushed = {0};
     assets_cfg_init(&flushed, strbuf_str(&root_dir));
@@ -599,6 +608,7 @@ static void t_cfg_ui_profiles_roundtrip_and_db(void)
     expect_str_eq(strbuf_cstr(&r_fl->search), "cobble");
 
     assets_db_free(db);
+    engine_test_close();
 
     locus_cleanup(assets_cfg_free) struct assets_cfg reloaded = {0};
     assets_cfg_init(&reloaded, strbuf_str(&root_dir));

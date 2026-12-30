@@ -57,6 +57,14 @@ static bool session_export_state_eq(
     return !a->has_opts || io_print_opts_eq(&a->opts, &b->opts);
 }
 
+struct session_delta_snap
+{
+    bool active;
+    size_t len;
+    enum session_light_domain domains;
+    struct session_light_edit head, tail;
+};
+
 static struct
 {
     bool init;
@@ -154,6 +162,7 @@ static struct
         struct session_light_edit entries[64];
         size_t len;
         enum session_light_domain domains;
+        struct session_delta_snap push_mark, tx_mark;
     } delta;
 
     struct
@@ -174,6 +183,40 @@ void session_clear_dirty(void)
 {
     sess.delta.len = 0;
     sess.delta.domains = session_light_dom_none;
+    sess.delta.push_mark = (struct session_delta_snap) {0};
+    sess.delta.tx_mark = (struct session_delta_snap) {0};
+}
+
+static struct session_delta_snap session_delta_capture(void)
+{
+    struct session_delta_snap s = {
+        .active = true,
+        .len = sess.delta.len,
+        .domains = sess.delta.domains,
+    };
+    if (sess.delta.len > 0) {
+        s.head = sess.delta.entries[0];
+        s.tail = sess.delta.entries[sess.delta.len - 1];
+    }
+    return s;
+}
+
+static void session_delta_restore(struct session_delta_snap *s)
+{
+    if (!s->active) return;
+    sess.delta.len = s->len;
+    sess.delta.domains = s->domains;
+    if (s->len > 0) {
+        sess.delta.entries[0] = s->head;
+        sess.delta.entries[s->len - 1] = s->tail;
+    }
+    *s = (struct session_delta_snap) {0};
+}
+
+static void session_delta_mark_begin(void)
+{
+    if (!sess.delta.push_mark.active)
+        sess.delta.push_mark = session_delta_capture();
 }
 
 const struct session_light_edit *session_light_edits(size_t *out_len)
@@ -268,12 +311,46 @@ static enum session_light_domain session_light_caster_dom(
     return session_light_dom_albedo;
 }
 
+static void session_resolve_wall_height(
+        const struct map_layer *l, enum map_wall_height wall_h,
+        float *out_h, bool *out_inf)
+{
+    if (!l || !l->visible || !l->printable) return;
+    if (wall_h == map_wall_height_infinite || isinf(l->shadow_h)) {
+        if (out_inf) *out_inf = true;
+        return;
+    }
+    float h = locus_max(0.0f, (float) l->shadow_h);
+    if (out_h && h > *out_h) *out_h = h;
+}
+
+static enum map_wall_height session_portal_wall_height(
+        const struct map *m, const struct map_portal *p)
+{
+    if (!p || p->host.id == map_id_nil) return map_wall_height_layer;
+    enum map_kind hk = map_id_kind(p->host.id);
+    if (hk == map_kind_wall) {
+        const struct map_wall *w = map_wall_get_c(m, p->host.id);
+        return w ? w->style.light.height : map_wall_height_layer;
+    }
+    if (hk == map_kind_area_op) {
+        const struct map_area_op *op = map_area_op_get_c(m, p->host.id, nullptr);
+        return (op && op->kind == map_area_op_wall)
+            ? op->wall.light.height : map_wall_height_layer;
+    }
+    return map_wall_height_layer;
+}
+
 static enum session_light_domain session_light_wall_dom(
-        const struct map *m, map_id layer_id, bool albedo)
+        const struct map *m, map_id layer_id, enum map_wall_height wall_h,
+        bool albedo, float *out_h, bool *out_inf)
 {
     const struct map_layer *l = map_layer_c(m, layer_id, nullptr);
     enum session_light_domain dom = albedo ? session_light_dom_albedo : session_light_dom_none;
-    if (l && l->visible && l->printable) dom |= session_light_dom_walls;
+    if (l && l->visible && l->printable) {
+        dom |= session_light_dom_walls;
+        session_resolve_wall_height(l, wall_h, out_h, out_inf);
+    }
     return dom;
 }
 
@@ -288,6 +365,7 @@ static enum session_light_domain session_light_area_dom(
         if (!l || !l->visible || !l->printable) continue;
         if (op->kind == map_area_op_wall) {
             dom |= session_light_dom_walls;
+            session_resolve_wall_height(l, op->wall.light.height, out_h, out_inf);
         }
         else if (op->kind == map_area_op_path || op->kind == map_area_op_scatter) {
             float h = 0.0f;
@@ -305,7 +383,7 @@ static enum session_light_domain session_light_area_op_dom(
         const struct map *m, const struct map_area_op *op, float *out_h, bool *out_inf)
 {
     if (op->kind == map_area_op_wall)
-        return session_light_wall_dom(m, op->layer_id, true);
+        return session_light_wall_dom(m, op->layer_id, op->wall.light.height, true, out_h, out_inf);
     if (op->kind == map_area_op_floor)
         return session_light_dom_albedo;
     return session_light_caster_dom(m, op->layer_id, out_h, out_inf);
@@ -319,22 +397,72 @@ static struct bbox session_light_reach_box(const struct map_light *l)
     return bbox_valid(mb) ? bbox_union(mb, lb) : lb;
 }
 
-static void session_record_ent_light_edit(
-        const struct map *m, map_id id, struct bbox opt_box)
+static struct bbox session_bbox_union_opt(struct bbox a, struct bbox b)
 {
-    if (!m || !id) return;
+    if (bbox_is_nil(a)) return b;
+    if (bbox_is_nil(b)) return a;
+    return bbox_union(a, b);
+}
+
+static void session_collect_portals_bounds(
+        const struct map *m, const map_portal_ref_arr *refs, struct bbox *io_box)
+{
+    for (size_t i = 0; i < refs->len; ++i) {
+        struct bbox pbb = map_entity_bounds(m, refs->v[i]->id);
+        if (bbox_valid(pbb) && !bbox_is_nil(pbb))
+            *io_box = session_bbox_union_opt(*io_box, pbb);
+    }
+}
+
+static struct bbox session_ent_light_bounds(const struct map *m, map_id id)
+{
     enum map_kind kind = map_entity_kind(m, id);
-    if (kind == map_kind_nil) return;
-    if (kind == map_kind_group) {
-        locus_cleanup(arr_cleanup) map_id_arr leaves = {0};
-        map_group_collect_leaves(m, id, &leaves);
-        for (size_t i = 0; i < leaves.len; ++i)
-            session_record_ent_light_edit(m, leaves.v[i], bbox_nil());
-        return;
+    if (kind == map_kind_light) {
+        const struct map_light *l = map_light_get_c(m, id);
+        return l ? session_light_reach_box(l) : map_entity_bounds(m, id);
     }
 
+    struct bbox bb = map_entity_bounds(m, id);
+    if (kind == map_kind_wall) {
+        locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
+        map_wall_portals_collect(m, id, &anchored);
+        session_collect_portals_bounds(m, &anchored, &bb);
+    }
+    else if (kind == map_kind_area) {
+        const struct map_area *area = map_area_get_c(m, id);
+        if (area) {
+            for (size_t i = 0; i < area->ops.len; ++i) {
+                struct bbox obb = map_area_op_bounds(area, &area->ops.v[i]);
+                if (bbox_valid(obb) && !bbox_is_nil(obb))
+                    bb = session_bbox_union_opt(bb, obb);
+            }
+        }
+        locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
+        map_area_portals_collect(m, id, &anchored);
+        session_collect_portals_bounds(m, &anchored, &bb);
+    }
+    else if (kind == map_kind_area_op) {
+        const struct map_area_op *op = map_area_op_get_c(m, id, nullptr);
+        if (op && op->kind == map_area_op_wall) {
+            locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
+            map_host_portals_collect(m, id, 0, &anchored);
+            session_collect_portals_bounds(m, &anchored, &bb);
+        }
+    }
+    return bb;
+}
+
+static bool session_capture_ent_light_edit(
+        const struct map *m, map_id id, struct bbox opt_box,
+        struct session_light_edit *out)
+{
+    *out = (struct session_light_edit) {0};
+    if (!m || !id) return false;
+    enum map_kind kind = map_entity_kind(m, id);
+    if (kind == map_kind_nil) return false;
+
     map_id lvl_id = map_entity_level_id(m, id);
-    struct bbox box = bbox_is_nil(opt_box) ? map_entity_bounds(m, id) : opt_box;
+    struct bbox box = bbox_is_nil(opt_box) ? session_ent_light_bounds(m, id) : opt_box;
     float mh = 0.0f;
     bool inf = false;
     enum session_light_domain dom = session_light_dom_none;
@@ -347,9 +475,16 @@ static void session_record_ent_light_edit(
         dom = session_light_caster_dom(m, map_entity_layer_id(m, id), &mh, &inf);
         break;
     }
-    case map_kind_wall:
+    case map_kind_wall: {
+        const struct map_wall *w = map_wall_get_c(m, id);
+        enum map_wall_height wh = w ? w->style.light.height : map_wall_height_layer;
+        dom = session_light_wall_dom(m, map_entity_layer_id(m, id), wh, true, &mh, &inf);
+        break;
+    }
     case map_kind_portal: {
-        dom = session_light_wall_dom(m, map_entity_layer_id(m, id), true);
+        const struct map_portal *p = map_portal_get_c(m, id);
+        enum map_wall_height wh = session_portal_wall_height(m, p);
+        dom = session_light_wall_dom(m, map_entity_layer_id(m, id), wh, true, &mh, &inf);
         break;
     }
     case map_kind_text: {
@@ -357,10 +492,7 @@ static void session_record_ent_light_edit(
         break;
     }
     case map_kind_light: {
-        const struct map_light *l = map_light_get_c(m, id);
         dom = session_light_dom_lights;
-        if (l && bbox_is_nil(opt_box))
-            box = session_light_reach_box(l);
         break;
     }
     case map_kind_area: {
@@ -376,15 +508,55 @@ static void session_record_ent_light_edit(
     default: { break; }
     }
 
-    if (dom != session_light_dom_none) {
-        session_record_light_edit((struct session_light_edit) {
-            .level_id = lvl_id,
-            .domains = dom,
-            .inf_height = inf,
-            .max_h = mh,
-            .box = box,
-        });
+    if (dom == session_light_dom_none) return false;
+    *out = (struct session_light_edit) {
+        .level_id = lvl_id,
+        .domains = dom,
+        .inf_height = inf,
+        .max_h = mh,
+        .box = box,
+    };
+    return true;
+}
+
+static void session_record_ent_light_edit(
+        const struct map *m, map_id id, struct bbox opt_box)
+{
+    if (!m || !id) return;
+    if (map_entity_kind(m, id) == map_kind_group) {
+        locus_cleanup(arr_cleanup) map_id_arr leaves = {0};
+        map_group_collect_leaves(m, id, &leaves);
+        for (size_t i = 0; i < leaves.len; ++i)
+            session_record_ent_light_edit(m, leaves.v[i], bbox_nil());
+        return;
     }
+
+    struct session_light_edit ed = {0};
+    if (session_capture_ent_light_edit(m, id, opt_box, &ed))
+        session_record_light_edit(ed);
+}
+
+static void session_record_ent_light_merge(
+        const struct session_light_edit *prev, const struct map *m, map_id id)
+{
+    struct session_light_edit next = {0};
+    bool has_next = session_capture_ent_light_edit(m, id, bbox_nil(), &next);
+    if (!has_next && prev->domains == session_light_dom_none) return;
+    if (!has_next) {
+        session_record_light_edit(*prev);
+        return;
+    }
+    if (prev->domains == session_light_dom_none) {
+        session_record_light_edit(next);
+        return;
+    }
+    session_record_light_edit((struct session_light_edit) {
+        .level_id = next.level_id ? next.level_id : prev->level_id,
+        .domains = prev->domains | next.domains,
+        .inf_height = prev->inf_height || next.inf_height,
+        .max_h = locus_max(prev->max_h, next.max_h),
+        .box = session_bbox_union_opt(prev->box, next.box),
+    });
 }
 
 

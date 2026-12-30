@@ -182,7 +182,7 @@ struct render_light
         struct
         {
             GLint light_vp, world_rect, pad_rect, params;
-            GLint wall_count, grid_base, has_objs, fast_ao;
+            GLint wall_count, grid_base, has_objs, fast_ao, noise_offset;
         } ao;
         struct
         {
@@ -372,15 +372,15 @@ void render_light_set_quality(struct render_light *rl, struct render_light_opts 
     bool res_changed = (fabsf(next.scale - rl->opts.scale) > 1e-6f ||
                         fabsf(next.overscan - rl->opts.overscan) > 1e-6f);
     bool ao_changed = (next.disable_contact_ao != rl->opts.disable_contact_ao ||
-                       next.fast_ao != rl->opts.fast_ao);
+                       next.fast_ao != rl->opts.fast_ao ||
+                       next.noise_offset.x != rl->opts.noise_offset.x ||
+                       next.noise_offset.y != rl->opts.noise_offset.y);
     bool pass_changed = (next.disable_obj_shadows != rl->opts.disable_obj_shadows ||
                          next.hard_wall_shadows != rl->opts.hard_wall_shadows ||
                          next.soft_obj_shadows != rl->opts.soft_obj_shadows ||
                          next.max_march_steps != rl->opts.max_march_steps ||
                          next.roof_sun_taps != rl->opts.roof_sun_taps ||
-                         next.max_transit_steps != rl->opts.max_transit_steps ||
-                         next.noise_offset.x != rl->opts.noise_offset.x ||
-                         next.noise_offset.y != rl->opts.noise_offset.y);
+                         next.max_transit_steps != rl->opts.max_transit_steps);
     bool denoise_changed = (next.denoise_shadows != rl->opts.denoise_shadows);
 
     rl->opts = next;

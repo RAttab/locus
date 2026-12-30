@@ -103,7 +103,7 @@ void map_entity_bump_gen(struct map *m, map_id id)
     }
     case map_kind_brush: {
         struct map_brush *br = map_brush_get(m, id);
-        if (br) br->gen = ++m->edit_gen;
+        if (br) m->edit_gen = br->gen = locus_max(br->gen, m->edit_gen) + 1U;
         break;
     }
     default: { break; }

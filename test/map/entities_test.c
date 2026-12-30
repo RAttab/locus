@@ -686,6 +686,17 @@ static void t_map_entities_crud_and_resize(void)
     struct bbox p_exp = map_portal_bounds(map_portal_get_c(m, hpid), w1_mut);
     expect_mem_eq(&p_bvh, &p_exp, sizeof(p_exp));
 
+    // Sync spatial on hosted portal bumps host->cut_gen and updates portal BVH bounds.
+    uint64_t cg_before = w1_mut->cut_gen;
+    struct map_portal *hp_mut = map_portal_get(m, hpid);
+    require_not_null(hp_mut);
+    hp_mut->host.seg.t = 0.25;
+    expect(map_entity_sync_spatial(m, hpid));
+    expect_gt(w1_mut->cut_gen, cg_before);
+    p_bvh = bvh_bbox(&lvl->spatial, hp_mut->spatial_node);
+    p_exp = map_portal_bounds(hp_mut, w1_mut);
+    expect_mem_eq(&p_bvh, &p_exp, sizeof(p_exp));
+
     // Swap-remove reindex check across multiple walls.
     map_id wid3 = map_add_wall(m, lyr0, &w_src);
     expect_ne(wid3, map_id_nil);

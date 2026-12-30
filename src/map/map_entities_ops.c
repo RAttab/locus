@@ -394,6 +394,7 @@ bool map_entity_sync_spatial(struct map *m, map_id id)
         struct bbox bb = map_portal_bounds(ptl, host);
         if (!bbox_valid(bb)) return false;
         (void) bvh_update(&lvl->spatial, ptl->spatial_node, bb);
+        if (ptl->host.id != map_id_nil) map_bump_cut_gen(m, ptl->host.id);
         map_sync_group_chain_spatial(m, ptl->group_id);
         return true;
     }

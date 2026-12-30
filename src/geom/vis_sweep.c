@@ -138,7 +138,8 @@ static int vis_tree_cmp_vals(
 
     double tol_da = 8.0 * DBL_EPSILON * m_da;
     double tol_db = 8.0 * DBL_EPSILON * m_db;
-    if (isfinite(m_da) && isfinite(m_db) && m_da >= 0x1p-960 && m_db >= 0x1p-960 &&
+    if (isfinite(m_na) && isfinite(m_nb) && m_na >= 0x1p-960 && m_nb >= 0x1p-960 &&
+        isfinite(m_da) && isfinite(m_db) && m_da >= 0x1p-960 && m_db >= 0x1p-960 &&
         den_a_d > tol_da && den_b_d > tol_db) {
         double diff_d = num_a_d * den_b_d - num_b_d * den_a_d;
         double mag = m_na * m_db + m_nb * m_da;

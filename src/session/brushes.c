@@ -65,6 +65,7 @@ map_id session_add_brush(map_id layer_id, const struct map_brush *src)
     c->layer_id = layer_id;
     c->snap = map_brush_clone(src);
 
+    session_delta_mark_begin();
     float mh = 0.0f;
     bool inf = false;
     enum session_light_domain dom = session_light_caster_dom(sess.map, layer_id, &mh, &inf);
@@ -150,7 +151,7 @@ static bool session_apply_brush_meta(
     dst->scale = src->scale;
     dst->angle = src->angle;
     dst->tint = src->tint;
-    dst->gen = ++m->edit_gen;
+    m->edit_gen = dst->gen = locus_max(dst->gen, m->edit_gen) + 1U;
     if (tree_diff) map_bump_tree_gen(m);
     return true;
 }
@@ -305,6 +306,7 @@ static bool session_push_brushes_props(
     c->ids = mem_array_alloc_t(*c->ids, len);
     c->snaps.prev = mem_array_alloc_t(*c->snaps.prev, len);
     c->snaps.next = mem_array_alloc_t(*c->snaps.next, len);
+    session_delta_mark_begin();
     for (size_t i = 0; i < len; ++i) {
         c->ids[i] = ids[i];
         c->snaps.prev[i] = session_brush_meta_capture(map_brush_get_c(sess.map, ids[i]));
@@ -733,6 +735,7 @@ hist_id session_brush_stroke_commit(struct str label)
         return hist_id_nil;
     }
 
+    session_delta_mark_begin();
     float mh = 0.0f;
     bool inf = false;
     enum session_light_domain dom = session_light_caster_dom(

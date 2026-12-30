@@ -2,7 +2,7 @@
 
 // Fragment shader for Pass 1 object height buffer (GL_RG16F with GL_MAX blend).
 // Stamps (height [world], opacity [0..1]) into RG channels so overlapping
-// objects combine order-independently via GL_MAX (light_gl_stamp_height() in
+// objects combine order-independently via GL_MAX (light_gl_flush_heights_exec() in
 // src/engine/light_gl.c). In sprite-texture mode, discards texels below
 // alpha_cut so transparent or anti-aliased fringes never stamp full-height spikes.
 // See algos/lighting.html (Section 4.1).

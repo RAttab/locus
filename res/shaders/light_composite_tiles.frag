@@ -4,14 +4,28 @@
 // cached static lightmap tile array, and optional dynamic lightmap overlay,
 // applying exact shadow_floor, exposure, style_bands, soft-shoulder tonemap,
 // and shadow_desat grading in a single draw call.
-// Driven by quad.vert (render_light_cache_composite() in src/engine/light_cache.c).
+// Driven by quad.vert (render_light_cache_composite() in src/engine/light_cache_gl.c
+// and light_composite_pack_quad() in src/engine/light.c).
+// Coordinate spaces: fragment [px] in [0, u_viewport], tile [uv] in
+// [0.5/272 .. 271.5/272], radiance [linear HDR] -> [linear premul] RGBA.
+// See algos/lighting_cache.html and algos/lighting.html (Section 5.3).
+//
+// References:
+//   - Reinhard, Stark, Shirley & Ferwerda, "Photographic Tone Reproduction for
+//     Digital Images" (ACM SIGGRAPH 2002) for rational highlight compression.
+//   - Lottes, "Advanced Techniques and Optimization of HDR Color Pipelines"
+//     (GDC 2016) for hue-preserving max-channel HDR tone mapping.
+//   - ITU-R BT.709-6 luminance weights (0.2126, 0.7152, 0.0722).
 
+// Matches struct gpu_quad in src/engine/render.c (64 bytes, std430).
+// Holds a leading header quad (grading options) followed by visible tile quads.
 struct gpu_quad
 {
-    vec4 rect;
-    vec4 aux0;
-    vec4 aux1;
-    uvec4 meta;
+    vec4 rect;  // [px] header: (dst_x0, dst_y0, 1/dst_w, 1/dst_h); tile: (cx, cy, half_w, half_h)
+    vec4 aux0;  // tile: [uv] (u0, v0, u1, v1) or [linear HDR] fallback ambient RGBA
+    vec4 aux1;  // header: (cos_a, sin_a, exposure, shoulder_knee [1e-4..1]); tile: (1, 0, 0, 0)
+    uvec4 meta; // header: (floatBits(shadow_desat), floatBits(shadow_floor), kind, bands|(scope<<8)|(soft<<16))
+                // tile: (layer_or_fallback, hdr_rel_offset, quad_kind, 0)
 };
 
 layout(std430, binding = 0) readonly buffer quad_buf
@@ -50,6 +64,8 @@ const vec3 purkinje_tint = vec3(0.90, 0.98, 1.24);
 // helpers
 // -----------------------------------------------------------------------------
 
+// Clamps [linear HDR] RGB into finite non-negative half-float bounds [0, 65504],
+// mapping NaN -> 0.0 and +Inf -> 65504.0 so HDR overflows never poison grading.
 vec3 sanitize_hdr(vec3 c)
 {
     vec3 inf_val = mix(vec3(0.0), vec3(65504.0), greaterThan(c, vec3(0.0)));
@@ -58,6 +74,10 @@ vec3 sanitize_hdr(vec3 c)
     return clamp(safe, vec3(0.0), vec3(65504.0));
 }
 
+// Step B — Stylized Banding: compresses HDR luminance into perceptual [0, 1)
+// via sqrt(L / (L + 1)), steps across `bands` soft-edged tiers (scoped globally
+// or to roofed interiors via `roof`), inverts back to [linear HDR], and rescales
+// `e_exp` uniformly so floor/wall artwork stays sharp.
 vec3 apply_style_bands(vec3 e_exp, float roof, uint meta_w, inout float l_light)
 {
     uint bands = meta_w & 0xFFu;
@@ -80,6 +100,9 @@ vec3 apply_style_bands(vec3 e_exp, float roof, uint meta_w, inout float l_light)
     return e_exp * scale;
 }
 
+// Step C — Identity-knee rational soft shoulder on peak channel m_c (Reinhard 2002 /
+// Lottes 2016): exact identity for m_c <= k, rational rolloff into [k, 1) above k,
+// scaling RGB uniformly by (mapped / m_c) to preserve hue/saturation.
 vec3 tonemap_soft_shoulder(vec3 c_lin, float k)
 {
     float m_c = max(c_lin.r, max(c_lin.g, c_lin.b)); // [linear HDR] peak channel
@@ -101,6 +124,9 @@ vec3 tonemap_soft_shoulder(vec3 c_lin, float k)
     return (m_c > 1e-6) ? (c_lin * (mapped / m_c)) : vec3(0.0);
 }
 
+// Step D — Shadow Desaturation / Purkinje Cool Shift: blends low-irradiance
+// shadows (l_light < 0.35 [linear HDR]) toward BT.709 luminance * purkinje_tint
+// while leaving brightly lit regions vivid.
 vec3 apply_shadow_desat(vec3 c_out, float l_light, float shadow_desat)
 {
     if (shadow_desat <= 0.0) return c_out;

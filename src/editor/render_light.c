@@ -135,6 +135,8 @@ static bool editor_light_ensure_albedo(
     return true;
 }
 
+static float editor_light_roof_height(const struct map_level *);
+
 static void editor_light_track_level_flags(
         struct editor_light_rt *rt, const struct map_level *lvl,
         struct editor_light_tier_params q, bool use_cache)
@@ -143,8 +145,33 @@ static void editor_light_track_level_flags(
         rt->last.lvl_id = lvl->id;
         rt->dyn_light_id = map_id_nil;
         rt->last.has_env = false;
+        rt->heights_pending_bake = false;
         editor_light_dirty_all(rt);
         if (use_cache && rt->cache) render_light_cache_invalidate_all(rt->cache, true);
+    }
+
+    float roof_height = editor_light_roof_height(lvl);
+    if (roof_height != rt->last.roof_height) {
+        rt->dirty.env = true;
+        rt->last.roof_height = roof_height;
+    }
+
+    if (!rt->last.has_env || !map_light_env_eq(&lvl->lighting, &rt->last.env)) {
+        const struct map_light_env *prev = &rt->last.env;
+        const struct map_light_env *cur = &lvl->lighting;
+        rt->dirty.env = true;
+        rt->dirty.quality = true;
+        if (!rt->last.has_env ||
+            cur->grade.bands != prev->grade.bands ||
+            cur->grade.scope != prev->grade.scope ||
+            cur->grade.band_soft != prev->grade.band_soft)
+        {
+            rt->dirty.statics = true;
+            rt->dirty.dyn = true;
+            rt->pending_light.all = true;
+        }
+        rt->last.env = *cur;
+        rt->last.has_env = true;
     }
 
     if (lvl->lighting.shadows.obj_shadows != rt->last.obj_shadows) {
@@ -359,6 +386,7 @@ static void editor_light_sync_env_to(
     else           render_light_set_env(rt->rl, env);
     rt->last.env = lvl->lighting;
     rt->last.has_env = true;
+    rt->last.roof_height = env.roof_height;
     rt->dirty.env = false;
 }
 

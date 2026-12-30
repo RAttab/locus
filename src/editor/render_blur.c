@@ -7,8 +7,6 @@
 // 32-layer render_light_cache on multi-level maps) and untiled export blur.
 
 
-struct editor_level_render_opts;
-
 static void editor_render_level_albedo(
         const struct editor_render_ctx *, struct editor_light_rt *,
         const struct session_pick_preview *, bool draw_well);
@@ -337,7 +335,8 @@ static bool editor_prepare_below_blur(
     uint64_t end_tex_gen = db ? assets_db_tex_gen(db) : 0U;
     bool pending = (db && assets_db_pending(db)) ||
                    (lit && (ed->blur.light.last.src.pending ||
-                            ed->blur.light.last.heights.pending));
+                            ed->blur.light.last.heights.pending ||
+                            ed->blur.light.heights_pending_bake));
     ed->blur.render_count++;
     ed->blur.cache = (typeof(ed->blur.cache)) {
         .m = ctx->m,

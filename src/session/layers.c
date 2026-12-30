@@ -416,6 +416,7 @@ bool session_del_layer(map_id layer_id)
     struct session_hist_layer_op *c = mem_alloc_t(c);
     *c = (struct session_hist_layer_op) { .is_del = true, .layer_id = layer_id };
     if (l->items.len > 0) {
+        session_delta_mark_begin();
         session_record_light_edit((struct session_light_edit) {
             .level_id = lvl->id,
             .domains = session_light_dom_global,
@@ -441,6 +442,7 @@ bool session_move_layer(map_id layer_id, size_t to_ix)
 
     struct session_hist_move *c = mem_alloc_t(c);
     *c = (struct session_hist_move) { .id = layer_id, .from_ix = from_ix, .to_ix = to_ix };
+    session_delta_mark_begin();
     session_record_light_edit((struct session_light_edit) {
         .level_id = lvl->id,
         .domains = session_light_dom_albedo,
@@ -576,11 +578,14 @@ bool session_set_layer_height(map_id layer_id, double shadow_h, uint64_t coalesc
         .prev = { .f64 = l->shadow_h }, .next = { .f64 = norm_h },
     };
     if (l->visible && l->printable) {
+        session_delta_mark_begin();
+        float h0 = isinf(l->shadow_h) ? 0.0f : (float) l->shadow_h;
+        float h1 = isinf(norm_h) ? 0.0f : (float) norm_h;
         session_record_light_edit((struct session_light_edit) {
             .level_id = map_entity_level_id(sess.map, layer_id),
             .domains = session_light_dom_heights | session_light_dom_walls | session_light_dom_env,
             .inf_height = isinf(norm_h) || isinf(l->shadow_h),
-            .max_h = isinf(norm_h) ? 0.0f : (float) norm_h,
+            .max_h = locus_max(h0, h1),
             .box = bbox_nil(),
         });
     }
@@ -606,6 +611,7 @@ static bool session_set_layer_flag(
         .prev = { .b = cur }, .next = { .b = next_val },
     };
     if (prop == session_hist_prop_visible || prop == session_hist_prop_printable) {
+        session_delta_mark_begin();
         session_record_light_edit((struct session_light_edit) {
             .level_id = map_entity_level_id(sess.map, layer_id),
             .domains = session_light_dom_albedo | session_light_dom_walls

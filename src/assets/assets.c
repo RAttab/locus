@@ -72,6 +72,8 @@ struct str asset_link_kind_str(enum asset_link_kind kind)
 // internal types & helpers
 // -----------------------------------------------------------------------------
 
+constexpr sys_ts cfg_flush_delay = 500 * sys_msec;
+
 struct assets_scan_job
 {
     struct worker *worker;
@@ -297,9 +299,11 @@ bool assets_db_poll(struct assets_db *db)
     assert(db);
     assets_cache_poll(&db->cache);
 
-    constexpr sys_ts cfg_flush_delay = 500 * sys_msec;
-    if (db->flush.dirty && sys_now() >= u64_saturate_add(db->flush.dirty_ts, cfg_flush_delay))
+    if (db->flush.dirty &&
+        !engine_wake_pending(db->flush.dirty_ts, cfg_flush_delay, sys_now()))
+    {
         assets_db_flush_cfg(db);
+    }
 
     if (!db->scan || !worker_done(db->scan->worker)) return false;
 

@@ -927,3 +927,61 @@ static void t_editor_render_export_parity(void)
     editor_test_check_stderr(test_loc_here());
     editor_test_headless_end();
 }
+
+static void t_editor_render_bundle_thumb_cold_lru(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_bundle_cold_XXXXXX");
+    require(tmp.ok);
+
+    char root[PATH_MAX] = {0}, cfg[PATH_MAX] = {0}, cache[PATH_MAX] = {0};
+    test_join_path(root, sizeof(root), tmp.path, "root");
+    test_join_path(cfg, sizeof(cfg), tmp.path, "assets.cfg");
+    test_join_path(cache, sizeof(cache), tmp.path, "cache");
+    area_test_write_tex(root, "objects/props/bundle_crate.png", 64, make_rgba(240, 60, 45, 255));
+
+    editor_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(320, 240),
+        .no_msaa = true,
+    });
+    test_stderr_clear();
+
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = make_str_cstr(cfg),
+        .cache_dir = make_str_cstr(cache),
+        .default_root = make_str_cstr(root),
+    });
+    require_not_null(db);
+    require(assets_db_scan_sync(db));
+    session_set_assets_db(db);
+
+    // Canvas LRU must start cold (0 entries) before calling editor_render_bundle_thumb().
+    expect_eq(assets_db_gpu_stats(db).canvas.count, 0U);
+
+    locus_cleanup(map_bundle_free) struct map_bundle bundle = {0};
+    struct map_bundle_item *it = arr_add(&bundle.items);
+    it->kind = map_kind_object;
+    it->local_id = 1;
+    it->object = map_object_default();
+    it->object.pos = make_pt(0.0, 0.0);
+    it->object.scale = 1.0;
+    map_asset_ref_set(&it->object.asset,
+            str_lit("fs:default/objects/props/bundle_crate.png"), 64, 64);
+    bundle.dim.w = 1.0;
+    bundle.dim.h = 1.0;
+
+    locus_cleanup(image_free) struct image thumb = editor_render_bundle_thumb(&bundle, 128);
+    require(!image_is_nil(thumb));
+    expect_eq(thumb.w, 128U);
+    expect_eq(thumb.h, 128U);
+
+    struct rgba center = *image_at(&thumb, 64, 64);
+    expect_gt(center.r, 180);
+    expect_lt(center.g, 90);
+    expect_gt(center.a, 200);
+    expect_eq(assets_db_gpu_stats(db).canvas.count, 0U);
+
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    editor_test_check_stderr(test_loc_here());
+    editor_test_headless_end();
+}

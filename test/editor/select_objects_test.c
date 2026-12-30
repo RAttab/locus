@@ -1091,3 +1091,87 @@ static void t_editor_tab_cycle_smoke(void)
 
     editor_test_end();
 }
+
+static void t_editor_select_portal_hosts_start_open(void)
+{
+    editor_test_begin();
+    chrome_workspace_set_tool(session_tool_brush, true);
+    engine_step();
+
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    // 1. Standalone wall hosting a portal.
+    struct map_wall w = map_wall_default();
+    map_curve_push(&w.curve, make_pt(2.0, 2.0));
+    map_curve_push(&w.curve, make_pt(6.0, 2.0));
+    map_id wid = session_add_wall(lvl->active_layer, &w);
+    map_wall_free(&w);
+    require(expect_ne(wid, map_id_nil));
+
+    struct map_portal pw = map_portal_default();
+    pw.host.id = wid;
+    pw.host.seg = (struct map_seg_pos) { .ix = 0, .t = 0.5 };
+    map_id pid_w = session_add_portal(lvl->active_layer, &pw);
+    map_portal_free(&pw);
+    require(expect_ne(pid_w, map_id_nil));
+
+    // 2. Area with wall op hosting a portal.
+    struct map_area area = map_area_default();
+    struct map_curve rc = { .closed = true };
+    map_curve_push(&rc, make_pt(2.0, 5.0));
+    map_curve_push(&rc, make_pt(6.0, 5.0));
+    map_curve_push(&rc, make_pt(6.0, 8.0));
+    map_curve_push(&rc, make_pt(2.0, 8.0));
+    uint32_t ring_id = map_area_add_ring(&area, &rc);
+    map_curve_free(&rc);
+    require(expect_ne(ring_id, map_area_ring_nil));
+    map_id aid = session_add_area(lvl->id, &area);
+    map_area_free(&area);
+    require(expect_ne(aid, map_id_nil));
+
+    struct map_area_op wop = map_area_op_default(map_area_op_wall);
+    map_id op_id = session_add_area_op(aid, lvl->active_layer, &wop);
+    map_area_op_free(&wop);
+    require(expect_ne(op_id, map_id_nil));
+
+    struct map_portal pop = map_portal_default();
+    pop.host.id = op_id;
+    pop.host.ring = ring_id;
+    pop.host.seg = (struct map_seg_pos) { .ix = 0, .t = 0.5 };
+    map_id pid_op = session_add_portal(lvl->active_layer, &pop);
+    map_portal_free(&pop);
+    require(expect_ne(pid_op, map_id_nil));
+
+    // First open of Select -> Items must start with both portal-hosting nodes expanded.
+    session_select_clear();
+    chrome_workspace_set_tool(session_tool_select, true);
+    engine_step();
+
+    editor_focus_panel_title(test_loc_here(), chrome_view_tool);
+    struct ui_panel *tp = ui_focus_panel();
+    require_not_null(tp);
+    struct ui_tree *tree = (struct ui_tree *) ui_layout_find_id(
+            &tp->layout, str_lit("select.select_tree"));
+    require_not_null(tree);
+
+    ui_tree_node n_wall = ui_tree_user(tree, wid);
+    ui_tree_node n_pw = ui_tree_user(tree, pid_w);
+    ui_tree_node n_op = ui_tree_user(tree, op_id);
+    ui_tree_node n_pop = ui_tree_user(tree, pid_op);
+    require(expect_ne(n_wall, ui_tree_node_nil));
+    require(expect_ne(n_pw, ui_tree_node_nil));
+    require(expect_ne(n_op, ui_tree_node_nil));
+    require(expect_ne(n_pop, ui_tree_node_nil));
+
+    expect(!ui_tree_at(tree, n_wall)->leaf);
+    expect(ui_tree_at(tree, n_wall)->open);
+    expect_eq(ui_tree_at(tree, n_pw)->parent, n_wall);
+
+    expect(!ui_tree_at(tree, n_op)->leaf);
+    expect(ui_tree_at(tree, n_op)->open);
+    expect_eq(ui_tree_at(tree, n_pop)->parent, n_op);
+
+    editor_test_end();
+}

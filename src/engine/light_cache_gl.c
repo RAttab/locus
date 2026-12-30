@@ -20,7 +20,7 @@ struct light_cache_slot
     int32_t tx, ty;
     uint32_t layer;
     struct { uint32_t prev, next; } lru;
-    uint64_t last_frame;
+    struct { uint64_t active, fallback; } frame;
     bool occupied;
     bool valid;
     bool dirty;
@@ -84,7 +84,7 @@ struct render_light_cache
     {
         sys_ts cpu, gpu;
         double est_gpu_ns;
-        struct { uint64_t min_seq; uint32_t baked; } pending_gpu;
+        struct { uint64_t seq; uint32_t baked; } ring[4];
     } budget;
 
     struct
@@ -175,22 +175,29 @@ static struct light_cache_slot *light_cache_lookup(
     return s;
 }
 
+static inline int32_t light_cache_clamp_tile_coord(double v)
+{
+    double f = floor(v);
+    if (!isfinite(f)) f = (f > 0.0) ? 5e8 : ((f < 0.0) ? -5e8 : 0.0);
+    return (int32_t) (int64_t) locus_bound(f, -5e8, 5e8);
+}
+
 static struct light_cache_bounds light_cache_tile_bounds(
         float base_ppc, int32_t k, struct render_proj area)
 {
     double w = light_cache_tile_span(base_ppc, k);
     double eps = 1e-9 * w;
-    int64_t x0 = (int64_t) floor(area.x / w);
-    int64_t y0 = (int64_t) floor(area.y / w);
-    int64_t x1 = (int64_t) floor((area.x + area.w - eps) / w);
-    int64_t y1 = (int64_t) floor((area.y + area.h - eps) / w);
-    if (x1 < x0) x1 = x0;
-    if (y1 < y0) y1 = y0;
+    int32_t tx0 = light_cache_clamp_tile_coord(area.x / w);
+    int32_t ty0 = light_cache_clamp_tile_coord(area.y / w);
+    int32_t tx1 = light_cache_clamp_tile_coord((area.x + area.w - eps) / w);
+    int32_t ty1 = light_cache_clamp_tile_coord((area.y + area.h - eps) / w);
+    if (tx1 < tx0) tx1 = tx0;
+    if (ty1 < ty0) ty1 = ty0;
     return (struct light_cache_bounds) {
-        .tx0 = (int32_t) locus_bound(x0, -500000000LL, 500000000LL),
-        .ty0 = (int32_t) locus_bound(y0, -500000000LL, 500000000LL),
-        .tx1 = (int32_t) locus_bound(x1, -500000000LL, 500000000LL),
-        .ty1 = (int32_t) locus_bound(y1, -500000000LL, 500000000LL),
+        .tx0 = tx0,
+        .ty0 = ty0,
+        .tx1 = tx1,
+        .ty1 = ty1,
     };
 }
 
@@ -311,10 +318,12 @@ static struct render_light_opts light_cache_gl_bake_opts(
     bopts.world_area = world_area;
     bopts.scale = 1.0f;
     bopts.overscan = c->overscan;
-    bopts.noise_offset.x = (float) (tx0 * (int32_t) render_light_tile_inner_px
-            - (int32_t) render_light_tile_gutter_px);
-    bopts.noise_offset.y = (float) (-(ty1 + 1) * (int32_t) render_light_tile_inner_px
-            - (int32_t) render_light_tile_gutter_px);
+    int64_t nox = (int64_t) tx0 * (int64_t) render_light_tile_inner_px
+        - (int64_t) render_light_tile_gutter_px;
+    int64_t noy = -((int64_t) ty1 + 1LL) * (int64_t) render_light_tile_inner_px
+        - (int64_t) render_light_tile_gutter_px;
+    bopts.noise_offset.x = (float) nox;
+    bopts.noise_offset.y = (float) noy;
     return bopts;
 }
 
@@ -541,13 +550,23 @@ static void light_cache_push_quad(
     double vh = cc->world_area.h;
     double bx0 = cc->box.x0;
     double by0 = cc->box.y0;
-    double bw = cc->box.x1 - cc->box.x0;
-    double bh = cc->box.y1 - cc->box.y0;
+    double bx1 = cc->box.x1;
+    double by1 = cc->box.y1;
+    double bw = bx1 - bx0;
+    double bh = by1 - by0;
 
-    double sx0 = bx0 + ((w_clip.x0 - cc->world_area.x) / vw) * bw;
-    double sx1 = bx0 + ((w_clip.x1 - cc->world_area.x) / vw) * bw;
-    double sy0 = by0 + ((w_clip.y0 - cc->world_area.y) / vh) * bh;
-    double sy1 = by0 + ((w_clip.y1 - cc->world_area.y) / vh) * bh;
+    // Snap tile edges to integer screen pixels so binary32 center +- half_size
+    // stays exact across shared tile boundaries (eliminating 1-ULP seam cracks).
+    double raw_sx0 = bx0 + ((w_clip.x0 - cc->world_area.x) / vw) * bw;
+    double raw_sx1 = bx0 + ((w_clip.x1 - cc->world_area.x) / vw) * bw;
+    double raw_sy0 = by0 + ((w_clip.y0 - cc->world_area.y) / vh) * bh;
+    double raw_sy1 = by0 + ((w_clip.y1 - cc->world_area.y) / vh) * bh;
+
+    double sx0 = locus_bound(round(raw_sx0), bx0, bx1);
+    double sx1 = locus_bound(round(raw_sx1), bx0, bx1);
+    double sy0 = locus_bound(round(raw_sy0), by0, by1);
+    double sy1 = locus_bound(round(raw_sy1), by0, by1);
+    if (sx1 <= sx0 || sy1 <= sy0) return;
 
     float cx = (float) (0.5 * (sx0 + sx1));
     float cy = (float) (0.5 * (sy0 + sy1));
@@ -568,19 +587,25 @@ static void light_cache_push_quad(
         q.aux0[3] = 0.0f;
     }
     else {
+        double wx0 = cc->world_area.x + ((sx0 - bx0) / bw) * vw;
+        double wx1 = cc->world_area.x + ((sx1 - bx0) / bw) * vw;
+        double wy0 = cc->world_area.y + ((sy0 - by0) / bh) * vh;
+        double wy1 = cc->world_area.y + ((sy1 - by0) / bh) * vh;
         double tw = tile_box.x1 - tile_box.x0;
         double th = tile_box.y1 - tile_box.y0;
-        double rx0 = (w_clip.x0 - tile_box.x0) / tw;
-        double ry0 = (w_clip.y0 - tile_box.y0) / th;
-        double rx1 = (w_clip.x1 - tile_box.x0) / tw;
-        double ry1 = (w_clip.y1 - tile_box.y0) / th;
+        double rx0 = (wx0 - tile_box.x0) / tw;
+        double ry0 = (wy0 - tile_box.y0) / th;
+        double rx1 = (wx1 - tile_box.x0) / tw;
+        double ry1 = (wy1 - tile_box.y0) / th;
         float inv_full = 1.0f / (float) render_light_tile_full_px;
         float g = (float) render_light_tile_gutter_px;
         float inner = (float) render_light_tile_inner_px;
-        q.aux0[0] = (g + inner * (float) rx0) * inv_full;
-        q.aux0[1] = (g + inner - inner * (float) ry0) * inv_full;
-        q.aux0[2] = (g + inner * (float) rx1) * inv_full;
-        q.aux0[3] = (g + inner - inner * (float) ry1) * inv_full;
+        float uv_lo = 0.5f * inv_full;
+        float uv_hi = ((float) render_light_tile_full_px - 0.5f) * inv_full;
+        q.aux0[0] = locus_bound((g + inner * (float) rx0) * inv_full, uv_lo, uv_hi);
+        q.aux0[1] = locus_bound((g + inner - inner * (float) ry0) * inv_full, uv_lo, uv_hi);
+        q.aux0[2] = locus_bound((g + inner * (float) rx1) * inv_full, uv_lo, uv_hi);
+        q.aux0[3] = locus_bound((g + inner - inner * (float) ry1) * inv_full, uv_lo, uv_hi);
     }
 
     arr_push(&cc->quads, q);
@@ -664,6 +689,13 @@ static void light_cache_emit_visible(struct light_cache_comp_ctx *cc)
             cc->world_area.x, cc->world_area.y,
             cc->world_area.x + cc->world_area.w,
             cc->world_area.y + cc->world_area.h);
+
+    int64_t nx = (int64_t) tb.tx1 - (int64_t) tb.tx0 + 1LL;
+    int64_t ny = (int64_t) tb.ty1 - (int64_t) tb.ty0 + 1LL;
+    if (nx <= 0LL || ny <= 0LL || nx > 4096LL || ny > 4096LL || nx * ny > 4096LL) {
+        light_cache_push_quad(cc, view_box, view_box, UINT32_MAX);
+        return;
+    }
 
     for (int32_t ty = tb.ty0; ty <= tb.ty1; ++ty) {
         for (int32_t tx = tb.tx0; tx <= tb.tx1; ++tx) {

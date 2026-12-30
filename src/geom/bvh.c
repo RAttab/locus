@@ -498,6 +498,7 @@ void bvh_build_bulk(
         bvh_node *opt_out_nodes)
 {
     assert(b && isfinite(b->fat_pad) && b->fat_pad >= 0.0);
+    assert(len <= UINT32_MAX);
     assert(!len || items);
 
     bvh_clear(b);

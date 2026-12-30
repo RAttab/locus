@@ -38,6 +38,18 @@ struct vis_split
 };
 typedef arr(struct vis_split) vis_split_arr;
 
+struct vis_umin_cuts
+{
+    pt_arr pts;
+    arr(uint32_t) segs;
+};
+
+static void vis_umin_cuts_free(struct vis_umin_cuts *c)
+{
+    arr_free(&c->pts);
+    arr_free(&c->segs);
+}
+
 static inline vis_f128 vis_cross128(struct pt a, struct pt b)
 {
     return (vis_f128) a.x * (vis_f128) b.y - (vis_f128) a.y * (vis_f128) b.x;
@@ -282,7 +294,8 @@ static bool vis_add_enclosure(
 // +u_min via t = (a x u_min) / ((a x u_min) + (u_min x b)) so all sweep
 // intervals live cleanly in [0, 2*pi] (algos/lighting.html, Sec. 2.2 & 2.4).
 static void vis_emit_orient_split_umin(
-        struct pt u_min, struct vis_seg_w s, pt_arr *opt_cuts, vis_seg_w_arr *out)
+        struct pt u_min, struct vis_seg_w s,
+        struct vis_umin_cuts *opt_cuts, vis_seg_w_arr *out)
 {
     if (pt_eq(s.a, s.b)) return;
     int cs = vis_cross_sign(s.a, s.b);
@@ -339,9 +352,14 @@ static void vis_emit_orient_split_umin(
         return;
     }
 
-    if (opt_cuts) arr_push(opt_cuts, p_cut);
+    uint32_t base = (uint32_t) out->len;
     arr_push(out, ((struct vis_seg_w) { .a = s.a, .b = p_cut, .b_is_2pi = true }));
     arr_push(out, ((struct vis_seg_w) { .a = p_cut, .b = s.b, .a_is_zero = true }));
+    if (opt_cuts) {
+        arr_push(&opt_cuts->pts, p_cut);
+        arr_push(&opt_cuts->segs, base);
+        arr_push(&opt_cuts->segs, base + 1U);
+    }
 }
 
 

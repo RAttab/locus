@@ -64,6 +64,7 @@ map_id session_add_text(map_id layer_id, const struct map_text *src)
     struct session_hist_add_text *c = mem_alloc_t(c);
     c->layer_id = layer_id;
     c->snap = map_text_clone(src);
+    session_delta_mark_begin();
     session_record_light_edit((struct session_light_edit) {
         .level_id = map_entity_level_id(sess.map, layer_id),
         .domains = session_light_dom_albedo,
@@ -193,6 +194,7 @@ bool session_set_texts_props(
     c->ids = mem_array_alloc_t(*c->ids, len);
     c->snaps.prev = mem_array_alloc_t(*c->snaps.prev, len);
     c->snaps.next = mem_array_alloc_t(*c->snaps.next, len);
+    session_delta_mark_begin();
     for (size_t i = 0; i < len; ++i) {
         c->ids[i] = ids[i];
         c->snaps.prev[i] = map_text_clone(map_text_get_c(sess.map, ids[i]));

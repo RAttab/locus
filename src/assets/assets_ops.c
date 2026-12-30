@@ -402,6 +402,7 @@ void assets_db_set_tile_size(struct assets_db *db, unit tile_size)
     db->cfg.tile_size = tile_size;
     db->flush.dirty = true;
     db->flush.dirty_ts = sys_now();
+    engine_wake_at(u64_saturate_add(db->flush.dirty_ts, cfg_flush_delay));
 }
 
 void assets_db_set_ui_cfg(struct assets_db *db, const struct assets_ui_cfg *ui)
@@ -416,4 +417,5 @@ void assets_db_set_ui_profile(
     assets_cfg_set_ui_for(&db->cfg, context, ui);
     db->flush.dirty = true;
     db->flush.dirty_ts = sys_now();
+    engine_wake_at(u64_saturate_add(db->flush.dirty_ts, cfg_flush_delay));
 }

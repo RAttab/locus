@@ -613,15 +613,47 @@ static bool vis_node_segments(
     return false;
 }
 
-static bool vis_cuts_overlap_segs(const vis_seg_w_arr *segs, const pt_arr *cuts)
+static bool vis_seg_pair_crosses(
+        const struct vis_seg_w *segs, uint32_t i, uint32_t j)
 {
-    if (!cuts->len) return false;
+    struct pt a = segs[i].a, b = segs[i].b;
+    struct pt c = segs[j].a, d = segs[j].b;
 
-    struct bbox cuts_bb = bbox_from_pt(cuts->v[0]);
-    double max_cut_r = vis_node_cluster_eps * vis_pt_scale(cuts->v[0]);
-    for (size_t k = 1; k < cuts->len; ++k) {
-        cuts_bb = bbox_expand(cuts_bb, cuts->v[k]);
-        max_cut_r = locus_max(max_cut_r, vis_node_cluster_eps * vis_pt_scale(cuts->v[k]));
+    if (locus_max(a.x, b.x) < locus_min(c.x, d.x) ||
+        locus_max(c.x, d.x) < locus_min(a.x, b.x) ||
+        locus_max(a.y, b.y) < locus_min(c.y, d.y) ||
+        locus_max(c.y, d.y) < locus_min(a.y, b.y)) {
+        return false;
+    }
+
+    if ((pt_eq(a, c) && pt_eq(b, d)) || (pt_eq(a, d) && pt_eq(b, c)))
+        return false;
+
+    int o1 = vis_orient_sign(a, b, c);
+    int o2 = vis_orient_sign(a, b, d);
+    int o3 = vis_orient_sign(c, d, a);
+    int o4 = vis_orient_sign(c, d, b);
+
+    bool opp12 = (o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0);
+    bool opp34 = (o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0);
+    if (opp12 && opp34) return true;
+
+    return (o1 == 0 && vis_strict_seg_interior(a, b, c)) ||
+           (o2 == 0 && vis_strict_seg_interior(a, b, d)) ||
+           (o3 == 0 && vis_strict_seg_interior(c, d, a)) ||
+           (o4 == 0 && vis_strict_seg_interior(c, d, b));
+}
+
+static bool vis_cuts_overlap_segs(
+        const vis_seg_w_arr *segs, const struct vis_umin_cuts *cuts)
+{
+    if (!cuts->pts.len) return false;
+
+    struct bbox cuts_bb = bbox_from_pt(cuts->pts.v[0]);
+    double max_cut_r = vis_node_cluster_eps * vis_pt_scale(cuts->pts.v[0]);
+    for (size_t k = 1; k < cuts->pts.len; ++k) {
+        cuts_bb = bbox_expand(cuts_bb, cuts->pts.v[k]);
+        max_cut_r = locus_max(max_cut_r, vis_node_cluster_eps * vis_pt_scale(cuts->pts.v[k]));
     }
 
     for (size_t i = 0; i < segs->len; ++i) {
@@ -635,12 +667,21 @@ static bool vis_cuts_overlap_segs(const vis_seg_w_arr *segs, const pt_arr *cuts)
             sy1 + pad < cuts_bb.y0 || sy0 - pad > cuts_bb.y1)
             continue;
 
-        for (size_t k = 0; k < cuts->len; ++k) {
-            struct pt p = cuts->v[k];
+        for (size_t k = 0; k < cuts->pts.len; ++k) {
+            struct pt p = cuts->pts.v[k];
             if (pt_eq(s.a, p) || pt_eq(s.b, p)) continue;
             double r = locus_max(
                     vis_node_cluster_eps * vis_pt_scale(p), vis_seg_snap_bound_r(s));
             if (p.x >= sx0 - r && p.x <= sx1 + r && p.y >= sy0 - r && p.y <= sy1 + r)
+                return true;
+        }
+    }
+
+    for (size_t k = 0; k < cuts->segs.len; ++k) {
+        uint32_t ci = cuts->segs.v[k];
+        for (size_t j = 0; j < segs->len; ++j) {
+            if (j == ci) continue;
+            if (vis_seg_pair_crosses(segs->v, ci, (uint32_t) j))
                 return true;
         }
     }
@@ -678,7 +719,7 @@ static bool vis_prepare_segments(
 
     arr_clear(out_segs);
     arr_reserve(out_segs, raw.len + 8);
-    locus_cleanup(arr_cleanup) pt_arr cuts = {0};
+    locus_cleanup(vis_umin_cuts_free) struct vis_umin_cuts cuts = {0};
     for (size_t i = 0; i < raw.len; ++i)
         vis_emit_orient_split_umin(u_min, raw.v[i], &cuts, out_segs);
 

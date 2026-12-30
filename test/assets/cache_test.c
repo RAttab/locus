@@ -1466,6 +1466,92 @@ static void t_cache_embeds_read_raw_and_find_by_rel(void)
     assets_db_clear_embeds(db);
 }
 
+static void t_cache_evict_after_vgen_bump(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_cache_vgen_evict_XXXXXX");
+    require(dir.ok);
+
+    locus_cleanup(strbuf_free) struct strbuf cache_dir = {0};
+    locus_cleanup(strbuf_free) struct strbuf prefabs_dir = {0};
+    locus_cleanup(strbuf_free) struct strbuf root_dir = {0};
+    path_join(&cache_dir, make_str_cstr(dir.path), str_lit("cache"));
+    path_join(&prefabs_dir, make_str_cstr(dir.path), str_lit("prefabs"));
+    path_join(&root_dir, make_str_cstr(dir.path), str_lit("assets"));
+    require(dir_create_all(strbuf_str(&prefabs_dir)));
+    require(dir_create_all(strbuf_str(&root_dir)));
+
+    locus_cleanup(image_buf_free) struct image_buf webp =
+            cache_encode_solid(32, 32, make_rgba(200, 60, 80, 255), image_format_webp);
+    locus_cleanup(image_buf_free) struct image_buf png =
+            cache_encode_solid(32, 32, make_rgba(60, 140, 200, 255), image_format_png);
+    require(webp.data && png.data);
+
+    locus_cleanup(strbuf_free) struct strbuf b64 = {0};
+    b64_encode(webp.data, webp.len, &b64);
+    locus_cleanup(strbuf_free) struct strbuf pbody = {0};
+    strbuf_fmt(&pbody,
+            "(prefab\n"
+            "  (version 1)\n"
+            "  (name \"Evict Target\")\n"
+            "  (dim 1.0000 1.0000)\n"
+            "  (thumb %%\"%.*s\")\n"
+            "  (items\n"
+            "    (object (local-id 1) (group 0) (layer \"Mid Objects\") (name \"Box\")\n"
+            "      (asset $\"fs:d/box.png\" 64 64) (pos 1.0 1.0) (angle 0.0) (scale 1.0)\n"
+            "      (flip false false) (tint #FFFFFFFF))))\n",
+            str_fmt(strbuf_str(&b64)));
+    locus_cleanup(strbuf_free) struct strbuf pfile = {0};
+    path_join(&pfile, strbuf_str(&prefabs_dir), str_lit("target.prefab"));
+    test_write_file(test_loc_here(), strbuf_cstr(&pfile), pbody.str, pbody.len);
+    cache_write_img_file(test_loc_here(), strbuf_str(&root_dir), "other.png", &png);
+
+    engine_test_init(make_rect(0, 0, 128, 128));
+    locus_cleanup(cache_db_cleanup) struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cache_dir = strbuf_str(&cache_dir),
+        .prefabs_dir = strbuf_str(&prefabs_dir),
+        .default_root = strbuf_str(&root_dir),
+        .no_default_root = true,
+    });
+    require_not_null(db);
+    require(assets_db_add_root(db, strbuf_str(&root_dir), asset_kind_object));
+    require(assets_db_scan_sync(db));
+
+    locus_cleanup(assets_query_res_free) struct assets_query_res qr = {0};
+    assets_query(db, (struct assets_query_opts) { .kind = asset_kind_prefab }, &qr);
+    require(expect_eq(assets_db_result_count(&qr), 1U));
+    asset_id pid = assets_db_result_id(&qr, 0);
+
+    struct str rid = strbuf_str(&assets_db_cfg(db)->roots.v[0].id);
+    locus_cleanup(strbuf_free) struct strbuf other_uri = {0};
+    strbuf_setf(&other_uri, "fs:%.*s/other.png", str_fmt(rid));
+    asset_id oid = assets_uri_id(strbuf_str(&other_uri));
+
+    // Enqueue prefab thumb decode at vgen=1, immediately bump vgen=2 (clearing inflight set),
+    // then delete prefab (removing file + calling assets_cache_evict_id).
+    expect(assets_db_thumb_get(db, pid, 1U).pending);
+    expect(assets_db_thumb_get(db, oid, 2U).pending);
+    expect(assets_db_delete_prefab(db, pid));
+
+    char webp_rel[64] = {0};
+    snprintf(webp_rel, sizeof(webp_rel), "thumbs/%02x/%016llx.webp",
+            (unsigned) ((pid >> 56) & 0xFFU), (unsigned long long) pid);
+    locus_cleanup(strbuf_free) struct strbuf thumb_path = {0};
+    path_join(&thumb_path, strbuf_str(&cache_dir), make_str_cstr(webp_rel));
+    expect(!file_exists(strbuf_str(&thumb_path)));
+
+    // Drain any remaining worker activity and confirm stale worker did NOT write <id>.webp.
+    for (int i = 0; i < 50; ++i) {
+        (void) assets_db_poll(db);
+        cache_sleep_ms(2U);
+    }
+    expect(!file_exists(strbuf_str(&thumb_path)));
+
+    assets_db_free(db);
+    db = nullptr;
+    engine_test_close();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -1484,4 +1570,5 @@ static const struct test_case cache_tests[] = {
     test_case(cache_canvas_max_px_and_export_scope),
     test_case(cache_canvas_headless_gl_wrap),
     test_case(cache_embeds_read_raw_and_find_by_rel),
+    test_case(cache_evict_after_vgen_bump),
 };

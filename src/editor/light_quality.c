@@ -138,16 +138,9 @@ bool editor_draft_step(
         st->last_activity_ts = in.now;
     }
 
-    bool cooldown = false;
-    if (!in.hold && st->in_gesture) {
-        if (st->active) {
-            cooldown = engine_wake_pending(
-                    st->last_activity_ts, editor_draft_settle_ns, in.now);
-        }
-        else if (in.now >= st->last_activity_ts) {
-            cooldown = (in.now - st->last_activity_ts) < editor_draft_settle_ns;
-        }
-    }
+    bool cooldown = !in.hold && st->in_gesture &&
+                    in.now >= st->last_activity_ts &&
+                    (in.now - st->last_activity_ts) < editor_draft_settle_ns;
 
     if (!gesture && !cooldown) {
         st->in_gesture = false;
@@ -158,12 +151,10 @@ bool editor_draft_step(
 
     if (in.mode == map_draft_on) {
         st->active = true;
-        return true;
     }
-
-    if (!st->active && in.ready.has &&
-        in.ready.seq >= st->gesture_seq &&
-        (!st->has_eval || in.ready.seq > st->last_eval_seq))
+    else if (!st->active && in.ready.has &&
+             in.ready.seq >= st->gesture_seq &&
+             (!st->has_eval || in.ready.seq > st->last_eval_seq))
     {
         st->has_eval = true;
         st->last_eval_seq = in.ready.seq;
@@ -177,6 +168,9 @@ bool editor_draft_step(
             st->slow_streak = 0;
         }
     }
+
+    if (st->active && !in.hold)
+        (void) engine_wake_pending(st->last_activity_ts, editor_draft_settle_ns, in.now);
 
     return st->active;
 }

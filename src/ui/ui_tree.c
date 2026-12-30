@@ -249,8 +249,11 @@ ui_tree_node ui_tree_select(struct ui_tree *tree, uint64_t user)
         node = &tree->nodes.v[node->parent];
     }
 
-    if (opened && tree->w.w > 0 && tree->w.h > 0)
-        ui_tree_sync_scroll(tree);
+    if (opened) {
+        ui_widget_dirty(tree);
+        if (tree->w.w > 0 && tree->w.h > 0)
+            ui_tree_sync_scroll(tree);
+    }
 
     if (tree->scroll.y.view > 0) {
         size_t row = ui_tree_row_of(tree, index);

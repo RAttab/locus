@@ -45,7 +45,9 @@ static struct render_light_env light_sanitize_env(struct render_light_env env)
 {
     env.ambient.out.intensity = light_sanitize_amb_intensity(env.ambient.out.intensity);
     env.ambient.in.intensity = light_sanitize_amb_intensity(env.ambient.in.intensity);
-    if (env.roof_mask && !render_proj_is_nil(env.roof_area)) {
+    if (env.roof_mask) {
+        if (render_proj_is_nil(env.roof_area))
+            env.roof_area = render_proj_rect(render_target_area(env.roof_mask));
         assert(f64_all_finite(env.roof_area.x, env.roof_area.y));
         assert(f64_is_pos(env.roof_area.w) && f64_is_pos(env.roof_area.h));
         assert(f32_is_pos((float) env.roof_area.w) && f32_is_pos((float) env.roof_area.h));
@@ -209,6 +211,11 @@ static void light_sort_u32_slice(uint32_t *v, size_t n)
     qsort(v, n, sizeof(v[0]), light_cmp_u32);
 }
 
+static inline int light_grid_cell(double v, double inv_cell)
+{
+    return (int) locus_bound(floor(v * inv_cell), 0.0, 15.0);
+}
+
 static void light_wall_grid_build(struct render_light *rl)
 {
     rl->wall_grid.active = false;
@@ -221,10 +228,10 @@ static void light_wall_grid_build(struct render_light *rl)
 
     for (size_t i = 0; i < n; ++i) {
         const struct gpu_wall *w = &rl->gpu.walls.v[i];
-        int cx0 = locus_bound((int) floor(fmin((double) w->ab[0], (double) w->ab[2]) * inv_cw), 0, 15);
-        int cy0 = locus_bound((int) floor(fmin((double) w->ab[1], (double) w->ab[3]) * inv_ch), 0, 15);
-        int cx1 = locus_bound((int) floor(fmax((double) w->ab[0], (double) w->ab[2]) * inv_cw), 0, 15);
-        int cy1 = locus_bound((int) floor(fmax((double) w->ab[1], (double) w->ab[3]) * inv_ch), 0, 15);
+        int cx0 = light_grid_cell(fmin((double) w->ab[0], (double) w->ab[2]), inv_cw);
+        int cy0 = light_grid_cell(fmin((double) w->ab[1], (double) w->ab[3]), inv_ch);
+        int cx1 = light_grid_cell(fmax((double) w->ab[0], (double) w->ab[2]), inv_cw);
+        int cy1 = light_grid_cell(fmax((double) w->ab[1], (double) w->ab[3]), inv_ch);
         for (int cy = cy0; cy <= cy1; ++cy) {
             for (int cx = cx0; cx <= cx1; ++cx)
                 cell_cnt[cy * 16 + cx]++;
@@ -243,10 +250,10 @@ static void light_wall_grid_build(struct render_light *rl)
     arr_resize(&rl->wall_grid.idx, total);
     for (size_t i = 0; i < n; ++i) {
         const struct gpu_wall *w = &rl->gpu.walls.v[i];
-        int cx0 = locus_bound((int) floor(fmin((double) w->ab[0], (double) w->ab[2]) * inv_cw), 0, 15);
-        int cy0 = locus_bound((int) floor(fmin((double) w->ab[1], (double) w->ab[3]) * inv_ch), 0, 15);
-        int cx1 = locus_bound((int) floor(fmax((double) w->ab[0], (double) w->ab[2]) * inv_cw), 0, 15);
-        int cy1 = locus_bound((int) floor(fmax((double) w->ab[1], (double) w->ab[3]) * inv_ch), 0, 15);
+        int cx0 = light_grid_cell(fmin((double) w->ab[0], (double) w->ab[2]), inv_cw);
+        int cy0 = light_grid_cell(fmin((double) w->ab[1], (double) w->ab[3]), inv_ch);
+        int cx1 = light_grid_cell(fmax((double) w->ab[0], (double) w->ab[2]), inv_cw);
+        int cy1 = light_grid_cell(fmax((double) w->ab[1], (double) w->ab[3]), inv_ch);
         for (int cy = cy0; cy <= cy1; ++cy) {
             for (int cx = cx0; cx <= cx1; ++cx)
                 rl->wall_grid.idx.v[cell_write[cy * 16 + cx]++] = (uint32_t) i;
@@ -375,10 +382,10 @@ static void light_cull_ao_grid(struct render_light *rl)
         if (bx1 < 0.0 || bx0 > ww || by1 < 0.0 || by0 > wh) continue;
 
         arr_push(&rl->gpu.sort_idx, (uint32_t) i);
-        int cx0 = locus_bound((int) floor(bx0 * inv_cw), 0, 15);
-        int cy0 = locus_bound((int) floor(by0 * inv_ch), 0, 15);
-        int cx1 = locus_bound((int) floor(bx1 * inv_cw), 0, 15);
-        int cy1 = locus_bound((int) floor(by1 * inv_ch), 0, 15);
+        int cx0 = light_grid_cell(bx0, inv_cw);
+        int cy0 = light_grid_cell(by0, inv_ch);
+        int cx1 = light_grid_cell(bx1, inv_cw);
+        int cy1 = light_grid_cell(by1, inv_ch);
 
         for (int cy = cy0; cy <= cy1; ++cy) {
             for (int cx = cx0; cx <= cx1; ++cx)
@@ -410,10 +417,10 @@ static void light_cull_ao_grid(struct render_light *rl)
         double bx1 = fmax((double) w->ab[0], (double) w->ab[2]) + pad;
         double by1 = fmax((double) w->ab[1], (double) w->ab[3]) + pad;
 
-        int cx0 = locus_bound((int) floor(bx0 * inv_cw), 0, 15);
-        int cy0 = locus_bound((int) floor(by0 * inv_ch), 0, 15);
-        int cx1 = locus_bound((int) floor(bx1 * inv_cw), 0, 15);
-        int cy1 = locus_bound((int) floor(by1 * inv_ch), 0, 15);
+        int cx0 = light_grid_cell(bx0, inv_cw);
+        int cy0 = light_grid_cell(by0, inv_ch);
+        int cx1 = light_grid_cell(bx1, inv_cw);
+        int cy1 = light_grid_cell(by1, inv_ch);
 
         for (int cy = cy0; cy <= cy1; ++cy) {
             for (int cx = cx0; cx <= cx1; ++cx)
@@ -422,6 +429,58 @@ static void light_cull_ao_grid(struct render_light *rl)
     }
 
     rl->gpu.ao.wall_cnt = (uint32_t) rl->gpu.sort_idx.len;
+}
+
+static uint32_t light_cull_src_walls(
+        struct render_light *rl, struct pt l_pt, double r_cull, uint32_t wall_off)
+{
+    if (!rl->gpu.walls.len) return 0;
+
+    double r_cull2 = r_cull * r_cull;
+    if (rl->wall_grid.active) {
+        if (++rl->wall_grid.seen.gen == 0u) {
+            memset(rl->wall_grid.seen.stamp.v, 0,
+                   rl->wall_grid.seen.stamp.len * sizeof(rl->wall_grid.seen.stamp.v[0]));
+            rl->wall_grid.seen.gen = 1u;
+        }
+        uint32_t gen = rl->wall_grid.seen.gen;
+        double inv_cw = 16.0 / rl->opts.world_area.w;
+        double inv_ch = 16.0 / rl->opts.world_area.h;
+        int ux0 = light_grid_cell(l_pt.x - r_cull, inv_cw);
+        int uy0 = light_grid_cell(l_pt.y - r_cull, inv_ch);
+        int ux1 = light_grid_cell(l_pt.x + r_cull, inv_cw);
+        int uy1 = light_grid_cell(l_pt.y + r_cull, inv_ch);
+
+        for (int cy = uy0; cy <= uy1; ++cy) {
+            for (int cx = ux0; cx <= ux1; ++cx) {
+                uint32_t off = rl->wall_grid.cell[cy * 16 + cx].off;
+                uint32_t cnt = rl->wall_grid.cell[cy * 16 + cx].cnt;
+                for (uint32_t k = 0; k < cnt; ++k) {
+                    uint32_t wi = rl->wall_grid.idx.v[off + k];
+                    if (rl->wall_grid.seen.stamp.v[wi] == gen) continue;
+                    rl->wall_grid.seen.stamp.v[wi] = gen;
+                    const struct gpu_wall *w = &rl->gpu.walls.v[wi];
+                    double d2 = light_pt_seg_dist2(
+                            l_pt, make_pt(w->ab[0], w->ab[1]), make_pt(w->ab[2], w->ab[3]));
+                    if (d2 <= r_cull2)
+                        arr_push(&rl->gpu.wall_idx, wi);
+                }
+            }
+        }
+        size_t wall_cnt_sz = rl->gpu.wall_idx.len - wall_off;
+        if (wall_cnt_sz > 1)
+            light_sort_u32_slice(rl->gpu.wall_idx.v + wall_off, wall_cnt_sz);
+        return (uint32_t) wall_cnt_sz;
+    }
+
+    for (size_t i = 0; i < rl->gpu.walls.len; ++i) {
+        const struct gpu_wall *w = &rl->gpu.walls.v[i];
+        double d2 = light_pt_seg_dist2(
+                l_pt, make_pt(w->ab[0], w->ab[1]), make_pt(w->ab[2], w->ab[3]));
+        if (d2 <= r_cull2)
+            arr_push(&rl->gpu.wall_idx, (uint32_t) i);
+    }
+    return (uint32_t) (rl->gpu.wall_idx.len - wall_off);
 }
 
 static void light_cull_pack_src(struct render_light *rl, const struct render_light_src *s)
@@ -442,56 +501,8 @@ static void light_cull_pack_src(struct render_light *rl, const struct render_lig
     if (!visible) return;
 
     uint32_t wall_off = (uint32_t) rl->gpu.wall_idx.len;
-    if (rl->gpu.walls.len) {
-        double r_cull = (double) s->radius + (double) s->source_radius;
-        double r_cull2 = r_cull * r_cull;
-        struct pt l_pt = make_pt(lx, ly);
-
-        if (rl->wall_grid.active) {
-            if (++rl->wall_grid.seen.gen == 0u) {
-                memset(rl->wall_grid.seen.stamp.v, 0,
-                       rl->wall_grid.seen.stamp.len * sizeof(rl->wall_grid.seen.stamp.v[0]));
-                rl->wall_grid.seen.gen = 1u;
-            }
-            uint32_t gen = rl->wall_grid.seen.gen;
-            double inv_cw = 16.0 / ww;
-            double inv_ch = 16.0 / wh;
-            int ux0 = locus_bound((int) floor((lx - r_cull) * inv_cw), 0, 15);
-            int uy0 = locus_bound((int) floor((ly - r_cull) * inv_ch), 0, 15);
-            int ux1 = locus_bound((int) floor((lx + r_cull) * inv_cw), 0, 15);
-            int uy1 = locus_bound((int) floor((ly + r_cull) * inv_ch), 0, 15);
-
-            for (int cy = uy0; cy <= uy1; ++cy) {
-                for (int cx = ux0; cx <= ux1; ++cx) {
-                    uint32_t off = rl->wall_grid.cell[cy * 16 + cx].off;
-                    uint32_t cnt = rl->wall_grid.cell[cy * 16 + cx].cnt;
-                    for (uint32_t k = 0; k < cnt; ++k) {
-                        uint32_t wi = rl->wall_grid.idx.v[off + k];
-                        if (rl->wall_grid.seen.stamp.v[wi] == gen) continue;
-                        rl->wall_grid.seen.stamp.v[wi] = gen;
-                        const struct gpu_wall *w = &rl->gpu.walls.v[wi];
-                        double d2 = light_pt_seg_dist2(
-                                l_pt, make_pt(w->ab[0], w->ab[1]), make_pt(w->ab[2], w->ab[3]));
-                        if (d2 <= r_cull2)
-                            arr_push(&rl->gpu.wall_idx, wi);
-                    }
-                }
-            }
-            size_t wall_cnt_sz = rl->gpu.wall_idx.len - wall_off;
-            if (wall_cnt_sz > 1)
-                light_sort_u32_slice(rl->gpu.wall_idx.v + wall_off, wall_cnt_sz);
-        }
-        else {
-            for (size_t i = 0; i < rl->gpu.walls.len; ++i) {
-                const struct gpu_wall *w = &rl->gpu.walls.v[i];
-                double d2 = light_pt_seg_dist2(
-                        l_pt, make_pt(w->ab[0], w->ab[1]), make_pt(w->ab[2], w->ab[3]));
-                if (d2 <= r_cull2)
-                    arr_push(&rl->gpu.wall_idx, (uint32_t) i);
-            }
-        }
-    }
-    uint32_t wall_cnt = (uint32_t) rl->gpu.wall_idx.len - wall_off;
+    double r_cull = (double) s->radius + (double) s->source_radius;
+    uint32_t wall_cnt = light_cull_src_walls(rl, make_pt(lx, ly), r_cull, wall_off);
 
     float c_lin[4] = {0}, e_lin[4] = {0};
     rgba_to_linear_premul(s->center, c_lin);

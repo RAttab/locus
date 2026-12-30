@@ -137,6 +137,7 @@ map_id session_add_area(map_id level_id, const struct map_area *src)
     c->level_id = level_id;
     c->snap = map_area_clone(src);
 
+    session_delta_mark_begin();
     float mh = 0.0f;
     bool inf = false;
     enum session_light_domain dom = session_light_area_dom(sess.map, src, &mh, &inf);
@@ -223,6 +224,7 @@ bool session_set_area_props(map_id area_id, struct str name, bool roofed)
     c->next.name = strbuf_from(name);
     c->next.roofed = roofed;
     if (a->roofed != roofed) {
+        session_delta_mark_begin();
         session_record_light_edit((struct session_light_edit) {
             .level_id = map_entity_level_id(sess.map, area_id),
             .domains = session_light_dom_roof | session_light_dom_albedo,
@@ -474,12 +476,22 @@ bool session_set_area_ring_curve(
     }
 
     session_val_track(area_id);
-    session_record_ent_light_edit(sess.map, area_id, bbox_nil());
+    for (size_t i = 0; i < c->portals.next.len; ++i)
+        session_val_track(c->portals.next.v[i].id);
+
+    struct session_light_edit prev = {0};
+    (void) session_capture_ent_light_edit(sess.map, area_id, bbox_nil(), &prev);
 
     struct str lbl = label.len ? label : str_lit("Edit Area Curve");
-    return session_push_hist(
-            &session_hist_area_ring_ops, c, lbl, coalesce_key, sizeof(*c),
-            session_topic_entities | session_topic_history, true);
+    if (!session_push_hist(
+            &session_hist_area_ring_ops, c, lbl, coalesce_key, sizeof(*c), 0, false))
+    {
+        return false;
+    }
+
+    session_record_ent_light_merge(&prev, sess.map, area_id);
+    session_emit_post_hist(session_topic_entities | session_topic_history);
+    return true;
 }
 
 bool session_area_ring_insert_vert(
@@ -517,14 +529,17 @@ bool session_area_ring_insert_vert(
         return false;
     }
 
-    session_record_ent_light_edit(sess.map, area_id, bbox_nil());
+    struct session_light_edit prev = {0};
+    (void) session_capture_ent_light_edit(sess.map, area_id, bbox_nil(), &prev);
 
     if (!session_push_hist(
             &session_hist_area_ring_ops, c, str_lit("Insert Area Vertex"), 0, sizeof(*c),
-            session_topic_entities | session_topic_history, true))
+            0, false))
     {
         return false;
     }
+    session_record_ent_light_merge(&prev, sess.map, area_id);
+    session_emit_post_hist(session_topic_entities | session_topic_history);
     if (out_vert_ix) *out_vert_ix = vert_ix;
     return true;
 }
@@ -556,11 +571,18 @@ bool session_area_ring_del_vert(map_id area_id, uint32_t ring_id, size_t vert_ix
         return false;
     }
 
-    session_record_ent_light_edit(sess.map, area_id, bbox_nil());
+    struct session_light_edit prev = {0};
+    (void) session_capture_ent_light_edit(sess.map, area_id, bbox_nil(), &prev);
 
-    return session_push_hist(
+    if (!session_push_hist(
             &session_hist_area_ring_ops, c, str_lit("Delete Area Vertex"), 0, sizeof(*c),
-            session_topic_entities | session_topic_history, true);
+            0, false))
+    {
+        return false;
+    }
+    session_record_ent_light_merge(&prev, sess.map, area_id);
+    session_emit_post_hist(session_topic_entities | session_topic_history);
+    return true;
 }
 
 
@@ -762,19 +784,31 @@ enum map_area_bool_status session_area_apply_bool_curves(
         arr_push(&c->next.portals, next_p);
     }
 
+    struct session_light_edit prev = {0};
+    (void) session_capture_ent_light_edit(sess.map, area_id, bbox_nil(), &prev);
+
+    locus_cleanup(arr_cleanup) map_id_arr detached_portals = {0};
+    for (size_t i = 0; i < c->next.portals.len; ++i) {
+        if (c->next.portals.v[i].host.id == map_id_nil)
+            arr_push(&detached_portals, c->next.portals.v[i].id);
+    }
+
     static const struct str bool_labels[] = {
         [map_area_bool_union]     = str_lit("Area Union"),
         [map_area_bool_subtract]  = str_lit("Area Subtract"),
         [map_area_bool_intersect] = str_lit("Area Intersect"),
     };
     struct str lbl = (op <= map_area_bool_intersect) ? bool_labels[op] : str_lit("Area Boolean");
-    session_record_ent_light_edit(sess.map, area_id, bbox_nil());
     if (!session_push_hist(
-            &session_hist_area_bool_ops, c, lbl, 0, sizeof(*c),
-            session_topic_entities | session_topic_history, true))
+            &session_hist_area_bool_ops, c, lbl, 0, sizeof(*c), 0, false))
     {
         return map_area_bool_invalid;
     }
+
+    session_record_ent_light_merge(&prev, sess.map, area_id);
+    for (size_t i = 0; i < detached_portals.len; ++i)
+        session_record_ent_light_edit(sess.map, detached_portals.v[i], bbox_nil());
+    session_emit_post_hist(session_topic_entities | session_topic_history);
     return map_area_bool_ok;
 }
 

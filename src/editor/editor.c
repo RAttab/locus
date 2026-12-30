@@ -237,7 +237,7 @@ static void editor_view_sync(void *state, uint32_t dirty)
     }
     if ((dirty & session_topic_viewport) && !session_ruler())
         ed->ruler_drag = (typeof(ed->ruler_drag)) {0};
-    if (dirty & (session_topic_map_meta | session_topic_levels))
+    if (dirty & (session_topic_map_meta | session_topic_levels | session_topic_catalog))
         editor_mesh_cache_invalidate(&ed->cache);
 }
 
@@ -322,6 +322,7 @@ void editor_register(void)
             | session_topic_history
             | session_topic_selection
             | session_topic_assets
+            | session_topic_catalog
             | session_topic_lights,
         .default_back = true,
         .fn = {

@@ -110,8 +110,8 @@ enum egl_dev_kind : uint8_t
     egl_dev_software,
 };
 
-// Linux sysfs (kernfs) reports st_size == PAGE_SIZE (4096) even for short values.
-constexpr size_t egl_sysfs_max_bytes = 4096;
+// Linux sysfs (kernfs) reports st_size == PAGE_SIZE (up to 65536 on 64K-page hosts).
+constexpr size_t egl_sysfs_max_bytes = 65536;
 
 static enum egl_dev_kind egl_sysfs_kind_at(struct str drm_root, const char *node_cstr)
 {

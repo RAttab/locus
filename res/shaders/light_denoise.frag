@@ -2,7 +2,7 @@
 
 // Fragment shader for optional separable 2-pass joint bilateral lightmap
 // denoise filter (horizontal then vertical over GL_RGBA16F HDR lightmap),
-// paired with light_fs.vert (light_gl_run_denoise() in src/engine/light_gl.c).
+// paired with light_fs.vert (light_gl_run_denoise_exec() in src/engine/light_gl_passes.c).
 // Smooths 5-ray IGN dither and wide soft-penumbra grain while stopping across
 // sharp luminance jumps (opaque walls), height discontinuities (objects), and
 // indoor/outdoor roof boundaries.
@@ -113,12 +113,13 @@ bool roof_span_uniform(vec2 p_lo, vec2 p_hi)
     vec2 uv_min = vec2(t0.x, 1.0 - t1.y);
     vec2 uv_max = vec2(t1.x, 1.0 - t0.y);
 
-    ivec2 p0_min = clamp(ivec2(floor(uv_min * vec2(u_roof_vp))) - 1, ivec2(0), u_roof_vp - 1);
-    ivec2 p0_max = clamp(ivec2(ceil(uv_max * vec2(u_roof_vp))) + 1, ivec2(0), u_roof_vp - 1);
+    ivec2 sz = max(u_roof_vp, ivec2(1));
+    ivec2 p0_min = clamp(ivec2(floor(uv_min * vec2(sz))) - 1, ivec2(0), sz - 1);
+    ivec2 p0_max = clamp(ivec2(ceil(uv_max * vec2(sz))) + 1, ivec2(0), sz - 1);
     ivec2 span = p0_max - p0_min + 1;
     int m = (span.x <= 1 && span.y <= 1)
         ? 0 : clamp(findMSB(max(span.x, span.y) - 1) + 1, 0, u_mip_cfg.y);
-    ivec2 mip_sz = max(u_roof_vp >> m, ivec2(1));
+    ivec2 mip_sz = max(sz >> m, ivec2(1));
     ivec2 c0 = min(p0_min >> m, mip_sz - 1);
     ivec2 c1 = min(p0_max >> m, mip_sz - 1);
 
@@ -131,6 +132,10 @@ bool roof_span_uniform(vec2 p_lo, vec2 p_hi)
     return (hi - lo) <= 1e-4;
 }
 
+// Evaluates one neighbor tap `px_i` [px] with spatial weight `ws` into `sum`
+// [linear HDR] and `w_sum`. Rejects out-of-bounds taps, height jumps (> 0.15
+// [world]), and roof-mask boundaries (> 0.25), and applies relative-luminance
+// bilateral weighting against center luma `lum0` [linear HDR].
 void accum_denoise_tap(
         ivec2 px_i, ivec2 vp, float ws, bool is_h_pass,
         bool check_height, float h0, bool check_roof, float r0, float lum0,

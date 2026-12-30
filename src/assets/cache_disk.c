@@ -113,9 +113,17 @@ static struct image cache_decode_scaled(
     return image_downscale(&img, max_w, max_h);
 }
 
+static bool cache_thumb_vgen_current(const locus_atomic uint64_t *vgen_state, uint32_t vgen)
+{
+    if (!vgen_state || vgen == 0U) return true;
+    uint32_t cur = (uint32_t) (atomic_load_explicit(vgen_state, memory_order_acquire) >> 32);
+    return cur == vgen;
+}
+
 static struct image cache_decode_thumb(
         struct str cache_dir, const struct cache_src *src,
-        bool read_only, bool *out_saved)
+        bool read_only, const locus_atomic uint64_t *vgen_state, uint32_t vgen,
+        bool *out_saved)
 {
     if (out_saved) *out_saved = false;
     uint32_t max_w = assets_thumb_px, max_h = assets_thumb_px;
@@ -143,7 +151,7 @@ static struct image cache_decode_thumb(
     if (image_is_nil(thumb)) return fallback;
 
     image_free(&fallback);
-    if (!read_only && !strbuf_empty(&cpath)) {
+    if (!read_only && !strbuf_empty(&cpath) && cache_thumb_vgen_current(vgen_state, vgen)) {
         bool saved = cache_save_thumb_webp(strbuf_str(&cpath), &thumb);
         if (out_saved) *out_saved = saved;
     }

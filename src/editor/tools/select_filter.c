@@ -69,10 +69,13 @@ struct select_tool
         const struct map *m;
         map_id lvl_id;
         uint64_t tree_gen;
+        uint64_t edit_gen;
         uint64_t assets_gen;
+        uint64_t tex_gen;
         enum select_kind_bit kind_mask;
         map_id layer_scope;
         struct strbuf search;
+        bool had_pending_thumbs;
         bool dirty;
         bool valid;
     } tree_cache;
@@ -161,6 +164,7 @@ struct select_tool
 static void select_switch_tab(struct select_tool *, uint64_t tab);
 static void select_focus_search(struct select_tool *);
 static void select_sync_filters(struct select_tool *);
+static bool select_tool_is_dragging(const void *);
 
 
 // -----------------------------------------------------------------------------

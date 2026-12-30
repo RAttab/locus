@@ -2,7 +2,7 @@
 
 // Vertex shader for Pass 1 object height buffer (GL_RG16F).
 // Transforms world-space sprite quads and object polygons into the
-// overscan-padded height FBO (light_gl_stamp_height() in src/engine/light_gl.c).
+// overscan-padded height FBO (light_gl_flush_heights_exec() in src/engine/light_gl.c).
 // Input coordinates are [world] relative to world_area origin (Y-down), mapped
 // to bottom-up [NDC] matching OpenGL FBO texture orientation.
 // See algos/lighting.html (Section 4.1).

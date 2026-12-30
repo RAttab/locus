@@ -70,6 +70,7 @@ map_id session_add_area_op(map_id area_id, map_id layer_id, const struct map_are
     c->layer_id = layer_id;
     c->snap = map_area_op_clone(src);
 
+    session_delta_mark_begin();
     float mh = 0.0f;
     bool inf = false;
     struct map_area_op probe = *src;
@@ -174,6 +175,7 @@ static bool session_push_del_area_op(map_id op_id, bool emit_now)
             arr_push(&c->portals, map_portal_clone(anchored.v[i]));
     }
 
+    session_delta_mark_begin();
     session_record_ent_light_edit(sess.map, op_id, bbox_nil());
 
     return session_push_hist(
@@ -415,14 +417,32 @@ static bool session_push_area_op_props(
         }
     }
 
-    struct str lbl = label.len ? label : str_lit("Edit Area Op");
+    struct session_light_edit prev = {0};
+    (void) session_capture_ent_light_edit(sess.map, op_id, bbox_nil(), &prev);
+
+    locus_cleanup(arr_cleanup) map_id_arr detached_portals = {0};
+    arr_reserve(&detached_portals, c->portals.next.len);
     session_val_track(op_id);
-    session_record_ent_light_edit(sess.map, op_id, bbox_nil());
-    bool ok = session_push_hist(
-            &session_hist_area_op_props_ops, c, lbl, coalesce_key, sizeof(*c),
-            session_topic_entities | session_topic_history, emit_now);
-    if (ok && changed_out) *changed_out = true;
-    return ok;
+    for (size_t i = 0; i < c->portals.next.len; ++i) {
+        map_id pid = c->portals.next.v[i].id;
+        session_val_track(pid);
+        arr_push(&detached_portals, pid);
+    }
+
+    struct str lbl = label.len ? label : str_lit("Edit Area Op");
+    if (!session_push_hist(
+            &session_hist_area_op_props_ops, c, lbl, coalesce_key, sizeof(*c), 0, false))
+    {
+        return false;
+    }
+
+    session_record_ent_light_merge(&prev, sess.map, op_id);
+    for (size_t i = 0; i < detached_portals.len; ++i)
+        session_record_ent_light_edit(sess.map, detached_portals.v[i], bbox_nil());
+    if (emit_now)
+        session_emit_post_hist(session_topic_entities | session_topic_history);
+    if (changed_out) *changed_out = true;
+    return true;
 }
 
 bool session_set_area_op_props(
@@ -575,7 +595,7 @@ bool session_detach_area_op(map_id op_id, map_id_arr *opt_out_ids)
     enum map_area_op_kind kind = op->kind;
     struct str lbl = (kind == map_area_op_wall) ? str_lit("Detach Wall Op")
         : (kind == map_area_op_path ? str_lit("Detach Path Op") : str_lit("Detach Scatter Op"));
-    hist_tx_begin(sess.hist, lbl);
+    session_tx_begin(lbl);
 
     locus_cleanup(arr_cleanup) map_id_arr baked_ids = {0};
     bool ok = false;
@@ -587,10 +607,10 @@ bool session_detach_area_op(map_id op_id, map_id_arr *opt_out_ids)
         ok = session_detach_scatter_op_tx(area, op, &baked_ids);
 
     if (!ok) {
-        hist_tx_abort(sess.hist, sess.map);
+        session_tx_abort();
         return false;
     }
-    if (!hist_tx_end(sess.hist, 0)) return false;
+    if (!session_tx_end(0)) return false;
 
     if (opt_out_ids) {
         arr_clear(opt_out_ids);

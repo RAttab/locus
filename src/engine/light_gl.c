@@ -102,6 +102,7 @@ static void light_gl_query_locs(struct render_light *rl)
     rl->locs.ao.grid_base = glGetUniformLocation(pao, "u_ao_grid_base");
     rl->locs.ao.has_objs = glGetUniformLocation(pao, "u_has_objs");
     rl->locs.ao.fast_ao = glGetUniformLocation(pao, "u_fast_ao");
+    rl->locs.ao.noise_offset = glGetUniformLocation(pao, "u_noise_offset");
 
     GLuint pa = shader_get(shader_light_accum)->id;
     rl->locs.accum.pass_mode = glGetUniformLocation(pa, "u_pass_mode");

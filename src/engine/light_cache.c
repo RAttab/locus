@@ -64,10 +64,23 @@ static struct light_cache_slot *light_cache_acquire_slot(
         }
     }
     else {
+        uint64_t seq = c->state.frame_seq;
+        uint64_t best_frame = UINT64_MAX;
         for (uint32_t cur = c->lru.tail; cur; cur = c->slots[cur - 1U].lru.prev) {
-            if (c->slots[cur - 1U].last_frame != c->state.frame_seq) {
+            const struct light_cache_slot *cs = &c->slots[cur - 1U];
+            if (cs->frame.active == seq || cs->frame.fallback == seq) continue;
+            uint64_t f = locus_max(cs->frame.active, cs->frame.fallback);
+            if (!pick_1 || f < best_frame) {
                 pick_1 = cur;
-                break;
+                best_frame = f;
+            }
+        }
+        if (!pick_1) {
+            for (uint32_t cur = c->lru.tail; cur; cur = c->slots[cur - 1U].lru.prev) {
+                if (c->slots[cur - 1U].frame.active != seq) {
+                    pick_1 = cur;
+                    break;
+                }
             }
         }
         if (!pick_1) return nullptr;
@@ -85,7 +98,7 @@ static struct light_cache_slot *light_cache_acquire_slot(
     s->occupied = true;
     s->valid = false;
     s->dirty = true;
-    s->last_frame = c->state.frame_seq;
+    s->frame = (typeof(s->frame)) { .active = c->state.frame_seq, .fallback = 0ULL };
     struct htable_ret pr = htable_put(&c->index, light_cache_key(k, tx, ty), pick_1);
     assert(pr.ok);
     light_cache_lru_push_head(c, pick_1);
@@ -286,10 +299,18 @@ void render_light_cache_invalidate_box(
     assert(c);
     if (!bbox_valid(world_box) || bbox_empty(world_box)) return;
 
+    bool pad_overscan = dirty_dyn_heights
+        && !c->quality.disable_obj_shadows
+        && c->overscan > 0.0f;
+
     for (uint32_t i = 0; i < c->pool.cap; ++i) {
         struct light_cache_slot *s = &c->slots[i];
         if (!s->occupied || s->dirty) continue;
         struct bbox sbox = light_cache_tile_pad_box(c->base_ppc, s->k, s->tx, s->ty);
+        if (pad_overscan) {
+            double pad = (double) c->overscan + 1.0 / light_cache_ppc(c->base_ppc, s->k);
+            sbox = bbox_pad(sbox, pad);
+        }
         if (bbox_intersects(sbox, world_box)) s->dirty = true;
     }
 
@@ -384,37 +405,83 @@ void render_light_cache_invalidate_ray_corridor(
 // progressive solve & fallback protection
 // -----------------------------------------------------------------------------
 
-static void light_cache_update_lod(struct render_light_cache *c, float target_ppc)
+static void light_cache_update_lod(
+        struct render_light_cache *c, float target_ppc, struct render_proj world_area)
 {
     double eff_ppc = f64_pos_or((double) target_ppc, (double) c->base_ppc);
     double f = log2(eff_ppc / (double) c->base_ppc);
-    if (c->lod.has_k) {
-        if (f >= (double) c->lod.k - 0.65 && f <= (double) c->lod.k + 0.65)
-            return;
+    int32_t k = c->lod.k;
+    if (!c->lod.has_k || f < (double) k - 0.65 || f > (double) k + 0.65)
+        k = locus_bound((int32_t) llround(f), light_cache_min_lod, light_cache_max_lod);
+
+    // Step LOD down if visible tiles exceed pool capacity so zooming out or
+    // enlarging the viewport cannot thrash/saturate the tile pool.
+    while (k > light_cache_min_lod) {
+        struct light_cache_bounds tb = light_cache_tile_bounds(c->base_ppc, k, world_area);
+        int64_t nx = (int64_t) tb.tx1 - (int64_t) tb.tx0 + 1LL;
+        int64_t ny = (int64_t) tb.ty1 - (int64_t) tb.ty0 + 1LL;
+        if (nx <= (int64_t) c->pool.cap && ny <= (int64_t) c->pool.cap &&
+            nx * ny <= (int64_t) c->pool.cap)
+        {
+            break;
+        }
+        k--;
     }
-    c->lod.k = locus_bound((int32_t) llround(f), light_cache_min_lod, light_cache_max_lod);
+
+    c->lod.k = k;
     c->lod.has_k = true;
 }
 
 static void light_cache_sample_gpu_ema(struct render_light_cache *c)
 {
-    if (!c->budget.pending_gpu.baked) return;
-    const struct engine_perf_frame *f = engine_perf_latest_ready();
-    if (!f || f->seq < c->budget.pending_gpu.min_seq) return;
-
-    uint64_t gpu_ns =
-        f->stage.gpu_ns[engine_perf_stage_light_heights] +
-        f->stage.gpu_ns[engine_perf_stage_light_ao] +
-        f->stage.gpu_ns[engine_perf_stage_light_accum] +
-        f->stage.gpu_ns[engine_perf_stage_light_denoise];
-    if (!gpu_ns) gpu_ns = f->total.gpu_ns;
-    if (gpu_ns > 0ULL) {
-        double per_tile = locus_bound(
-                (double) gpu_ns / (double) c->budget.pending_gpu.baked,
-                50000.0, 100000000.0);
-        c->budget.est_gpu_ns = 0.75 * c->budget.est_gpu_ns + 0.25 * per_tile;
+    bool any = false;
+    for (size_t i = 0; i < array_len(c->budget.ring); ++i) {
+        if (c->budget.ring[i].baked > 0U && c->budget.ring[i].seq > 0ULL) {
+            any = true;
+            break;
+        }
     }
-    c->budget.pending_gpu.baked = 0;
+    if (!any) return;
+
+    const struct engine_perf_frame *hist[16] = {0};
+    size_t n = engine_perf_history(hist, array_len(hist), true);
+    if (!n) return;
+
+    uint64_t cur_seq = engine_perf_cur_seq();
+    for (size_t i = 0; i < array_len(c->budget.ring); ++i) {
+        auto slot = &c->budget.ring[i];
+        if (!slot->baked || !slot->seq) continue;
+
+        const struct engine_perf_frame *match = nullptr;
+        for (size_t j = n; j > 0; --j) {
+            if (hist[j - 1U]->seq == slot->seq) {
+                match = hist[j - 1U];
+                break;
+            }
+        }
+        if (!match) {
+            if (cur_seq > slot->seq + engine_perf_hist_cap) {
+                slot->seq = 0ULL;
+                slot->baked = 0U;
+            }
+            continue;
+        }
+
+        uint64_t gpu_ns =
+            match->stage.gpu_ns[engine_perf_stage_light_heights] +
+            match->stage.gpu_ns[engine_perf_stage_light_ao] +
+            match->stage.gpu_ns[engine_perf_stage_light_accum] +
+            match->stage.gpu_ns[engine_perf_stage_light_denoise];
+        if (!gpu_ns) gpu_ns = match->total.gpu_ns;
+        if (gpu_ns > 0ULL) {
+            double per_tile = locus_bound(
+                    (double) gpu_ns / (double) slot->baked,
+                    50000.0, 100000000.0);
+            c->budget.est_gpu_ns = 0.75 * c->budget.est_gpu_ns + 0.25 * per_tile;
+        }
+        slot->seq = 0ULL;
+        slot->baked = 0U;
+    }
 }
 
 static void light_cache_protect_fallbacks(
@@ -425,7 +492,7 @@ static void light_cache_protect_fallbacks(
         int32_t aty = light_cache_floor_div_pow2(ty, dk);
         struct light_cache_slot *anc = light_cache_lookup(c, k - dk, atx, aty);
         if (anc && anc->valid) {
-            anc->last_frame = c->state.frame_seq;
+            anc->frame.fallback = c->state.frame_seq;
             light_cache_lru_touch(c, anc);
             return;
         }
@@ -437,7 +504,7 @@ static void light_cache_protect_fallbacks(
                 struct light_cache_slot *ch = light_cache_lookup(
                         c, k + 1, tx * 2 + cx, ty * 2 + cy);
                 if (ch && ch->valid) {
-                    ch->last_frame = c->state.frame_seq;
+                    ch->frame.fallback = c->state.frame_seq;
                     light_cache_lru_touch(c, ch);
                 }
             }
@@ -456,34 +523,84 @@ static int light_cache_cmp_todo(const void *a, const void *b)
     return 0;
 }
 
+static void light_cache_visit_tile(
+        struct render_light_cache *c, int32_t k, double w, struct pt focus,
+        int32_t tx, int32_t ty)
+{
+    struct light_cache_slot *s = light_cache_lookup(c, k, tx, ty);
+    if (s) {
+        s->frame.active = c->state.frame_seq;
+        light_cache_lru_touch(c, s);
+        if (s->valid && !s->dirty) return;
+    }
+    else {
+        light_cache_protect_fallbacks(c, k, tx, ty);
+    }
+
+    struct pt ctr = make_pt(((double) tx + 0.5) * w, ((double) ty + 0.5) * w);
+    arr_push(&c->todo, ((struct light_cache_todo) {
+        .tx = tx,
+        .ty = ty,
+        .dist2 = pt_dist2(ctr, focus),
+    }));
+}
+
 static void light_cache_collect_todo(
         struct render_light_cache *c, int32_t k, double w, struct pt focus,
         struct render_proj world_area)
 {
     struct light_cache_bounds tb = light_cache_tile_bounds(c->base_ppc, k, world_area);
+    int64_t nx = (int64_t) tb.tx1 - (int64_t) tb.tx0 + 1LL;
+    int64_t ny = (int64_t) tb.ty1 - (int64_t) tb.ty0 + 1LL;
+    bool oversub = (nx > (int64_t) c->pool.cap) || (ny > (int64_t) c->pool.cap)
+        || (nx * ny > (int64_t) c->pool.cap);
+
     arr_clear(&c->todo);
-    for (int32_t ty = tb.ty0; ty <= tb.ty1; ++ty) {
-        for (int32_t tx = tb.tx0; tx <= tb.tx1; ++tx) {
-            struct light_cache_slot *s = light_cache_lookup(c, k, tx, ty);
-            if (s && s->valid && !s->dirty) {
-                s->last_frame = c->state.frame_seq;
-                light_cache_lru_touch(c, s);
-                continue;
-            }
-            if (s) {
-                s->last_frame = c->state.frame_seq;
-                light_cache_lru_touch(c, s);
-            }
-            else {
-                light_cache_protect_fallbacks(c, k, tx, ty);
-            }
-            struct pt ctr = make_pt(((double) tx + 0.5) * w, ((double) ty + 0.5) * w);
-            arr_push(&c->todo, ((struct light_cache_todo) {
-                .tx = tx,
-                .ty = ty,
-                .dist2 = pt_dist2(ctr, focus),
-            }));
+    if (!oversub) {
+        for (int32_t ty = tb.ty0; ty <= tb.ty1; ++ty) {
+            for (int32_t tx = tb.tx0; tx <= tb.tx1; ++tx)
+                light_cache_visit_tile(c, k, w, focus, tx, ty);
         }
+    }
+    else {
+        int32_t cx = locus_bound(
+                light_cache_clamp_tile_coord(focus.x / w), tb.tx0, tb.tx1);
+        int32_t cy = locus_bound(
+                light_cache_clamp_tile_coord(focus.y / w), tb.ty0, tb.ty1);
+        int32_t r = 0;
+        while (r < (int32_t) c->pool.cap) {
+            int32_t wx0 = (int32_t) locus_max((int64_t) tb.tx0, (int64_t) cx - r);
+            int32_t wx1 = (int32_t) locus_min((int64_t) tb.tx1, (int64_t) cx + r);
+            int32_t wy0 = (int32_t) locus_max((int64_t) tb.ty0, (int64_t) cy - r);
+            int32_t wy1 = (int32_t) locus_min((int64_t) tb.ty1, (int64_t) cy + r);
+            int64_t wx = (int64_t) wx1 - (int64_t) wx0 + 1LL;
+            int64_t wy = (int64_t) wy1 - (int64_t) wy0 + 1LL;
+            if (wx * wy >= (int64_t) c->pool.cap) break;
+            r++;
+        }
+        int32_t r_search = (int32_t) ceil((double) r * 1.5) + 1;
+        int32_t sx0 = (int32_t) locus_max((int64_t) tb.tx0, (int64_t) cx - r_search);
+        int32_t sx1 = (int32_t) locus_min((int64_t) tb.tx1, (int64_t) cx + r_search);
+        int32_t sy0 = (int32_t) locus_max((int64_t) tb.ty0, (int64_t) cy - r_search);
+        int32_t sy1 = (int32_t) locus_min((int64_t) tb.ty1, (int64_t) cy + r_search);
+
+        arr(struct light_cache_todo) cands = {0};
+        for (int32_t ty = sy0; ty <= sy1; ++ty) {
+            for (int32_t tx = sx0; tx <= sx1; ++tx) {
+                struct pt ctr = make_pt(((double) tx + 0.5) * w, ((double) ty + 0.5) * w);
+                arr_push(&cands, ((struct light_cache_todo) {
+                    .tx = tx,
+                    .ty = ty,
+                    .dist2 = pt_dist2(ctr, focus),
+                }));
+            }
+        }
+        if (cands.len > 1U)
+            qsort(cands.v, cands.len, sizeof(cands.v[0]), light_cache_cmp_todo);
+        size_t keep = locus_min(cands.len, (size_t) c->pool.cap);
+        for (size_t i = 0; i < keep; ++i)
+            light_cache_visit_tile(c, k, w, focus, cands.v[i].tx, cands.v[i].ty);
+        arr_free(&cands);
     }
 
     if (c->todo.len > 1U)
@@ -540,7 +657,7 @@ static bool light_cache_can_batch(
     size_t avail = (size_t) (c->pool.cap - c->resident_count);
     for (uint32_t i = 0; i < c->pool.cap && avail < need; ++i) {
         const struct light_cache_slot *s = &c->slots[i];
-        if (s->occupied && s->last_frame != c->state.frame_seq) avail++;
+        if (s->occupied && s->frame.active != c->state.frame_seq) avail++;
     }
     if (need > avail) return false;
 
@@ -569,12 +686,24 @@ static uint32_t light_cache_solve_batch(
         light_cache_gl_copy_batch_tile(c, s->layer, td->tx - tb.tx0, tb.ty1 - td->ty);
         s->valid = true;
         s->dirty = false;
-        s->last_frame = c->state.frame_seq;
+        s->frame.active = c->state.frame_seq;
         light_cache_lru_touch(c, s);
         c->state.baked_count++;
         baked++;
     }
     return baked;
+}
+
+static bool light_cache_has_evictable_capacity(
+        const struct render_light_cache *c, const struct light_cache_todo *next)
+{
+    if (c->resident_count < c->pool.cap) return true;
+    if (next && light_cache_lookup(c, c->lod.k, next->tx, next->ty)) return true;
+    for (uint32_t i = 0; i < c->pool.cap; ++i) {
+        if (c->slots[i].occupied && c->slots[i].frame.active != c->state.frame_seq)
+            return true;
+    }
+    return false;
 }
 
 void render_light_cache_solve(
@@ -591,7 +720,7 @@ void render_light_cache_solve(
     c->state.frame_seq++;
     c->state.view = view;
     light_cache_sample_gpu_ema(c);
-    light_cache_update_lod(c, view.target_ppc);
+    light_cache_update_lod(c, view.target_ppc, view.world_area);
 
     int32_t k = c->lod.k;
     double w = light_cache_tile_span(c->base_ppc, k);
@@ -606,12 +735,20 @@ void render_light_cache_solve(
 
     sys_ts t0 = sys_now();
     bool sync_mode = (c->budget.cpu == 0 && c->budget.gpu == 0);
+    bool saturated = false;
     uint32_t baked = 0;
     struct light_cache_bounds batch_tb = {0};
 
     if (light_cache_can_batch(c, sync_mode, &batch_tb)) {
         baked = light_cache_solve_batch(c, k, batch_tb, stamp_fn, stamp_ctx);
-        c->state.pending = c->todo.len - baked;
+        if (baked < c->todo.len &&
+            light_cache_has_evictable_capacity(c, &c->todo.v[baked]))
+        {
+            c->state.pending = c->todo.len - baked;
+        }
+        else {
+            c->state.pending = 0U;
+        }
         arr_clear(&c->todo);
     }
     else {
@@ -626,7 +763,10 @@ void render_light_cache_solve(
 
             const struct light_cache_todo *td = &c->todo.v[i];
             struct light_cache_slot *s = light_cache_acquire_slot(c, k, td->tx, td->ty);
-            if (!s) break;
+            if (!s) {
+                saturated = true;
+                break;
+            }
 
             struct render_proj pad_world = make_render_proj(
                     (double) td->tx * w - g, (double) td->ty * w - g,
@@ -640,19 +780,29 @@ void render_light_cache_solve(
 
             s->valid = true;
             s->dirty = false;
-            s->last_frame = c->state.frame_seq;
+            s->frame.active = c->state.frame_seq;
             light_cache_lru_touch(c, s);
             c->state.baked_count++;
             baked++;
         }
-        c->state.pending = c->todo.len - baked;
+        if (!saturated && baked < c->todo.len &&
+            light_cache_has_evictable_capacity(c, &c->todo.v[baked]))
+        {
+            c->state.pending = c->todo.len - baked;
+        }
+        else {
+            c->state.pending = 0U;
+        }
     }
     if (c->state.pending > 0U) engine_redraw();
 
     if (baked > 0U) {
-        const struct engine_perf_frame *last = engine_perf_latest_ready();
-        c->budget.pending_gpu.baked = baked;
-        c->budget.pending_gpu.min_seq = last ? (last->seq + 1ULL) : 1ULL;
+        uint64_t seq = engine_perf_cur_seq();
+        if (seq > 0ULL) {
+            auto slot = &c->budget.ring[seq % array_len(c->budget.ring)];
+            if (slot->seq == seq) slot->baked += baked;
+            else *slot = (typeof(*slot)) { .seq = seq, .baked = baked };
+        }
     }
 
     light_cache_gl_solve_dyn(c, view, stamp_fn, stamp_ctx);

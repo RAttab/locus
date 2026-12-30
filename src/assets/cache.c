@@ -77,6 +77,12 @@ struct assets_cache
         locus_atomic uint32_t gen;      // Bumped on disk thumb writes & cache clears
     } thumbs;
 
+    struct
+    {
+        uint64_t pushed;
+        locus_atomic uint64_t finished;
+    } jobs;
+
     // Main-thread-only tracking sets (no locking needed)
     struct
     {
@@ -91,13 +97,15 @@ struct assets_cache
 // worker_pool callbacks & tracking helpers
 // -----------------------------------------------------------------------------
 
-static void cache_job_drop(void *raw, void *)
+static void cache_job_drop(void *raw, void *ctx)
 {
     struct cache_job *job = raw;
     if (!job) return;
+    struct assets_cache *c = ctx;
     strbuf_free(&job->disk_path);
     arr_free(&job->embed_bytes);
     mem_free(job);
+    if (c) atomic_fetch_add_explicit(&c->jobs.finished, 1U, memory_order_release);
 }
 
 static void cache_result_drop(void *raw, void *)
@@ -140,7 +148,8 @@ static struct image cache_worker_decode(
     {
     case cache_tier_thumb: {
         return cache_decode_thumb(
-                strbuf_str(&c->cache_dir), &src, c->read_only, out_saved);
+                strbuf_str(&c->cache_dir), &src, c->read_only,
+                &c->thumbs.state, job->viewport_gen, out_saved);
     }
     case cache_tier_preview: {
         uint32_t px = job->max_px ? job->max_px : assets_preview_max_px;
@@ -165,7 +174,7 @@ static void *cache_worker_run(void *raw, void *ctx)
     if (job->tier == cache_tier_thumb && job->viewport_gen != 0U
      && (uint32_t) (atomic_load_explicit(&c->thumbs.state, memory_order_acquire) >> 32)
         != job->viewport_gen) {
-        cache_job_drop(job, nullptr);
+        cache_job_drop(job, c);
         return nullptr;
     }
 
@@ -179,7 +188,7 @@ static void *cache_worker_run(void *raw, void *ctx)
         while (true) {
             if ((uint32_t) (cur >> 32) != job->viewport_gen) {
                 image_free(&img);
-                cache_job_drop(job, nullptr);
+                cache_job_drop(job, c);
                 return nullptr;
             }
             uint64_t next = cache_thumbs_pack(
@@ -201,7 +210,7 @@ static void *cache_worker_run(void *raw, void *ctx)
         .full_res = full_res,
         .img = img,
     };
-    cache_job_drop(job, nullptr);
+    cache_job_drop(job, c);
     return res;
 }
 
@@ -368,6 +377,13 @@ static void assets_cache_evict_mem(struct assets_cache *c, asset_id id)
 static void assets_cache_evict_id(struct assets_cache *c, asset_id id)
 {
     if (id == asset_id_nil) return;
+    if (!cache_id_inflight(c, id) &&
+        (worker_pool_pending(c->pool) > 0 ||
+         c->jobs.pushed != atomic_load_explicit(&c->jobs.finished, memory_order_acquire)))
+    {
+        worker_pool_stop(c->pool);
+        cache_clear_tracking(c);
+    }
     assets_cache_evict_mem(c, id);
 
     locus_cleanup(strbuf_free) struct strbuf cpath = {0};
@@ -535,6 +551,7 @@ static bool assets_cache_enqueue(
     }
     enum worker_prio prio = (tier == cache_tier_thumb)
         ? worker_prio_normal : worker_prio_high;
+    c->jobs.pushed++;
     worker_pool_push(c->pool, prio, job);
     return true;
 }
@@ -572,6 +589,6 @@ static bool assets_cache_decode_thumb_sync(
         bool read_only, struct image *out, bool *out_saved)
 {
     assert(out);
-    *out = cache_decode_thumb(cache_dir, src, read_only, out_saved);
+    *out = cache_decode_thumb(cache_dir, src, read_only, nullptr, 0U, out_saved);
     return !image_is_nil(*out);
 }

@@ -549,6 +549,7 @@ void render_target_blur(
     float step_x = 1.0f / (float) scratch->viewport.w;
     float step_y = 1.0f / (float) dst->viewport.h;
     render_blur_pass(&locs, scratch, src->resolve.tex, step_x, 0.0f, radius_px);
+    scratch->gen++;
     render_blur_pass(&locs, dst, scratch->resolve.tex, 0.0f, step_y, radius_px);
     dst->gen++;
 }
