@@ -18,6 +18,7 @@
 #include "editor/curve_edit.c"
 #include "editor/curve_target.c"
 #include "editor/curve_render.c"
+#include "editor/light_quality.c"
 #include "editor/render_light_heights.c"
 #include "editor/render_light.c"
 #include "editor/render_light_tiles.c"

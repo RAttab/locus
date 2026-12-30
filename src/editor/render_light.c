@@ -54,22 +54,26 @@ static struct render_proj editor_light_cam_world(struct rect area)
 }
 
 static struct render_light_opts editor_light_make_opts(
-        const struct map_level *lvl, struct dim vp, struct render_proj cam_world, float scale)
+        const struct map_level *lvl, struct dim vp,
+        struct render_proj cam_world, struct editor_light_tier_params q)
 {
     bool smooth = lvl->lighting.shadows.smooth_obj_edges;
     return (struct render_light_opts) {
         .viewport = vp,
         .world_area = cam_world,
-        .scale = scale,
+        .scale = q.scale,
         .overscan = editor_light_overscan,
         .alpha_cut = smooth ? 0.50f : 0.20f,
         .disable_obj_shadows = !lvl->lighting.shadows.obj_shadows,
         .disable_contact_ao = !lvl->lighting.ao.enabled,
-        .hard_wall_shadows = lvl->lighting.shadows.hard_walls,
+        .hard_wall_shadows = q.force_hard_walls || lvl->lighting.shadows.hard_walls,
         .crisp_obj_alpha = smooth,
-        .soft_obj_shadows = lvl->lighting.shadows.soft_obj_shadows,
-        .denoise_shadows = lvl->lighting.shadows.denoise_shadows,
-        .max_march_steps = 64,
+        .soft_obj_shadows = q.allow_soft_objs && lvl->lighting.shadows.soft_obj_shadows,
+        .denoise_shadows = q.allow_denoise && lvl->lighting.shadows.denoise_shadows,
+        .fast_ao = q.fast_ao,
+        .max_march_steps = q.max_march_steps,
+        .roof_sun_taps = q.roof_sun_taps,
+        .max_transit_steps = q.max_transit_steps,
     };
 }
 
@@ -78,7 +82,7 @@ struct editor_light_sync_opts
     struct engine_scale eng_scale;
     double vp_scale;
     double wall_ppc;
-    float light_scale;
+    struct editor_light_tier_params quality;
     bool allow_pick;
     bool track_async;
     uint32_t cache_layers;
@@ -132,7 +136,8 @@ static bool editor_light_ensure_albedo(
 }
 
 static void editor_light_track_level_flags(
-        struct editor_light_rt *rt, const struct map_level *lvl, float light_scale, bool use_cache)
+        struct editor_light_rt *rt, const struct map_level *lvl,
+        struct editor_light_tier_params q, bool use_cache)
 {
     if (lvl->id != rt->last.lvl_id) {
         rt->last.lvl_id = lvl->id;
@@ -154,8 +159,8 @@ static void editor_light_track_level_flags(
         rt->last.smooth_obj_edges = lvl->lighting.shadows.smooth_obj_edges;
     }
 
-    if (fabsf(light_scale - rt->last.scale) > 1e-6f) {
-        rt->last.scale = light_scale;
+    if (!editor_light_tier_params_eq(q, rt->last.q)) {
+        rt->last.q = q;
         rt->dirty.quality = true;
         if (!use_cache) {
             rt->dirty.heights = true;
@@ -180,13 +185,13 @@ static bool editor_light_ensure_targets(
             return false;
         }
         rt->rl = render_light_alloc(
-                editor_light_make_opts(lvl, want_px, cam_world, opts.light_scale));
+                editor_light_make_opts(lvl, want_px, cam_world, opts.quality));
         if (!rt->rl) {
             editor_light_rt_free(rt);
             return false;
         }
         rt->last.cam_world = cam_world;
-        rt->last.scale = opts.light_scale;
+        rt->last.q = opts.quality;
         rt->last.lvl_id = lvl->id;
         rt->last.obj_shadows = lvl->lighting.shadows.obj_shadows;
         rt->last.smooth_obj_edges = lvl->lighting.shadows.smooth_obj_edges;
@@ -194,7 +199,7 @@ static bool editor_light_ensure_targets(
         return true;
     }
 
-    editor_light_track_level_flags(rt, lvl, opts.light_scale, false);
+    editor_light_track_level_flags(rt, lvl, opts.quality, false);
 
     bool vp_changed = (rt->last.vp.w != want_px.w || rt->last.vp.h != want_px.h ||
                        !rect_eq(rt->last.area, area));
@@ -583,7 +588,7 @@ static bool editor_light_sync_rt(
 
     if (rt->dirty.quality) {
         render_light_set_quality(
-                rt->rl, editor_light_make_opts(ctx->lvl, rt->last.vp, cam_world, opts.light_scale));
+                rt->rl, editor_light_make_opts(ctx->lvl, rt->last.vp, cam_world, opts.quality));
         rt->dirty.quality = false;
     }
     if (rt->dirty.roof) editor_light_sync_roof(ctx->ed, rt, ctx->lvl);

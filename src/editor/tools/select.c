@@ -748,6 +748,17 @@ static void select_tool_cancel_drag(void *ctx)
     editor_area_bool_cancel_drag();
 }
 
+static bool select_tool_is_dragging(const void *ctx)
+{
+    const struct select_tool *st = ctx;
+    return st->drag.kind == select_drag_move ||
+           st->drag.kind == select_drag_portal ||
+           select_gizmo_dragging(st) ||
+           st->curve.drag.active ||
+           st->curve.draw.pulling ||
+           editor_area_bool_is_dragging();
+}
+
 static void select_tool_exit(void *ctx)
 {
     struct select_tool *st = ctx;
@@ -780,5 +791,6 @@ const struct editor_tool_ops editor_select_tool_ops = {
         .render    = select_tool_canvas_render,
     },
     .cancel_drag     = select_tool_cancel_drag,
+    .is_dragging     = select_tool_is_dragging,
     .inspect_tool    = select_tool_inspect_tool,
 };

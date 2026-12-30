@@ -326,7 +326,7 @@ static void t_session_light_cookie_pick_and_presets(void)
     session_undo();
     expect_eq(map_light_get_c(m, lid)->cookie.asset_id, id_candle);
 
-    // 2. Lighting presets + light_scale round-trip & default level lighting inheritance.
+    // 2. Lighting presets + light_quality / draft_mode round-trip & default level lighting inheritance.
     locus_cleanup(map_light_preset_def_free) struct map_light_preset_def lp =
         map_light_preset_def_from_builtin(map_light_preset_night);
     strbuf_set_cstr(&lp.name, "Crypt Mood");
@@ -342,7 +342,8 @@ static void t_session_light_cookie_pick_and_presets(void)
     strbuf_set_cstr(&next_lp.default_name, "Crypt Mood");
 
     struct map_prefs_cfg next_prefs = *session_prefs();
-    next_prefs.light_scale = map_prefs_light_scale_half;
+    next_prefs.light_quality = map_light_quality_medium;
+    next_prefs.draft_mode = map_draft_on;
 
     session_test_log_reset(&log);
     expect(session_apply_prefs((struct session_prefs_update) {
@@ -350,39 +351,49 @@ static void t_session_light_cookie_pick_and_presets(void)
     }));
     expect_eq(log.topics,
             session_topic_presets | session_topic_viewport | session_topic_lights);
-    expect_near((double) session_light_scale(), 0.5, 1e-6);
+    expect_eq(session_light_quality(), map_light_quality_medium);
+    expect_eq(session_draft_mode(), map_draft_on);
 
-    // New level & fresh session inherit "Crypt Mood" default lighting + 0.5x light_scale.
+    // New level & fresh session inherit "Crypt Mood" default lighting + quality/draft prefs.
     map_id lvl1 = session_add_level(str_lit("Crypt"), 1);
     require(expect_ne(lvl1, map_id_nil));
     expect(map_light_env_eq(&map_level_c(m, lvl1)->lighting, &lp.env));
 
     session_test_end(&log);
     session_test_begin(&log, strbuf_str(&cfg_p));
-    expect_near((double) session_light_scale(), 0.5, 1e-6);
+    expect_eq(session_light_quality(), map_light_quality_medium);
+    expect_eq(session_draft_mode(), map_draft_on);
     expect_not_null(map_light_preset_cfg_find_user_c(
             session_light_presets(), str_lit("Crypt Mood")));
     expect(map_light_env_eq(
             &map_level_c(session_map(), session_map()->active_level)->lighting,
             &lp.env));
 
-    // 3. light_scale snap boundaries via session_apply_prefs & map_prefs_snap_light_scale.
-    expect_near((double) map_prefs_snap_light_scale(0.74), 0.5, 1e-6);
-    expect_near((double) map_prefs_snap_light_scale(0.75), 1.0, 1e-6);
-    expect_near((double) map_prefs_snap_light_scale(0.0), 1.0, 1e-6);
-    expect_near((double) map_prefs_snap_light_scale(-1.0), 1.0, 1e-6);
-    expect_near((double) map_prefs_snap_light_scale(NAN), 1.0, 1e-6);
+    // 3. Invalid quality/draft values clamp safely & legacy light-scale migration helpers work.
+    expect_eq(map_prefs_migrate_light_scale(0.25), map_light_quality_low);
+    expect_eq(map_prefs_migrate_light_scale(0.374), map_light_quality_low);
+    expect_eq(map_prefs_migrate_light_scale(0.375), map_light_quality_medium);
+    expect_eq(map_prefs_migrate_light_scale(0.74), map_light_quality_medium);
+    expect_eq(map_prefs_migrate_light_scale(0.75), map_light_quality_auto);
+    expect_eq(map_prefs_migrate_light_scale(0.0), map_light_quality_auto);
+    expect_eq(map_prefs_migrate_light_scale(-1.0), map_light_quality_auto);
+    expect_eq(map_prefs_migrate_light_scale(NAN), map_light_quality_auto);
 
     struct map_prefs_cfg snap_prefs = *session_prefs();
-    snap_prefs.light_scale = 0.74f;
+    snap_prefs.light_quality = map_light_quality_low;
+    snap_prefs.draft_mode = map_draft_off;
+    session_test_log_reset(&log);
     expect(session_apply_prefs((struct session_prefs_update) { .prefs = &snap_prefs }));
-    expect_near((double) session_light_scale(), 0.5, 1e-6);
-    snap_prefs.light_scale = 0.75f;
+    expect_eq(log.topics,
+            session_topic_presets | session_topic_viewport | session_topic_lights);
+    expect_eq(session_light_quality(), map_light_quality_low);
+    expect_eq(session_draft_mode(), map_draft_off);
+
+    snap_prefs.light_quality = (enum map_light_quality) 99;
+    snap_prefs.draft_mode = (enum map_draft_mode) 99;
     expect(session_apply_prefs((struct session_prefs_update) { .prefs = &snap_prefs }));
-    expect_near((double) session_light_scale(), 1.0, 1e-6);
-    snap_prefs.light_scale = -1.0f;
-    expect(session_apply_prefs((struct session_prefs_update) { .prefs = &snap_prefs }));
-    expect_near((double) session_light_scale(), 1.0, 1e-6);
+    expect_eq(session_light_quality(), map_light_quality_auto);
+    expect_eq(session_draft_mode(), map_draft_auto);
 
     // 4. Multi-light props edit partial rollback & size_bytes accounting.
     m = session_map();

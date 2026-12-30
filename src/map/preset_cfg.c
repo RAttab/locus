@@ -458,7 +458,8 @@ void map_prefs_cfg_default(struct map_prefs_cfg *out)
         .highlight_tint = map_default_highlight_tint,
         .gpu_cache_mb = map_prefs_gpu_cache_def_mb,
         .autosave_sec = map_prefs_autosave_def_sec,
-        .light_scale = map_prefs_light_scale_def,
+        .light_quality = map_light_quality_auto,
+        .draft_mode = map_draft_auto,
         .backup_on_save = true,
         .nonprint_outline = true,
     };
@@ -469,6 +470,7 @@ static bool map_prefs_read_form(struct reader *in, struct map_prefs_cfg *out)
     map_prefs_cfg_default(out);
     locus_cleanup(strbuf_free) struct strbuf scratch = {0};
     struct str key = {0};
+    bool seen_quality = false;
 
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("highlight-tint"))) {
@@ -485,6 +487,23 @@ static bool map_prefs_read_form(struct reader *in, struct map_prefs_cfg *out)
             if (!reader_u64(in, &v) || !reader_close(in)) return false;
             out->autosave_sec = map_prefs_snap_autosave_sec(v);
         }
+        else if (str_eq(key, str_lit("light-quality"))) {
+            seen_quality = true;
+            if (!map_preset_read_enum(
+                    in, enum map_light_quality, map_light_quality_len,
+                    map_light_quality_str, "light quality", &out->light_quality))
+            {
+                return false;
+            }
+        }
+        else if (str_eq(key, str_lit("draft-mode"))) {
+            if (!map_preset_read_enum(
+                    in, enum map_draft_mode, map_draft_mode_len,
+                    map_draft_mode_str, "draft mode", &out->draft_mode))
+            {
+                return false;
+            }
+        }
         else if (str_eq(key, str_lit("light-scale"))) {
             double v = 0.0;
             if (!reader_f64(in, &v) || !reader_close(in)) return false;
@@ -492,7 +511,7 @@ static bool map_prefs_read_form(struct reader *in, struct map_prefs_cfg *out)
                 reader_errf(in, "invalid light-scale %g", v);
                 return false;
             }
-            out->light_scale = map_prefs_snap_light_scale(v);
+            if (!seen_quality) out->light_quality = map_prefs_migrate_light_scale(v);
         }
         else if (str_eq(key, str_lit("backup-on-save"))) {
             bool v = true;
@@ -567,13 +586,17 @@ bool map_prefs_cfg_save_mem(const struct map_prefs_cfg *cfg, struct strbuf *out)
     struct writer *w = config_write_mem(&c, out);
     if (!w) return false;
 
-    float light_scale = map_prefs_snap_light_scale((double) cfg->light_scale);
+    enum map_light_quality light_quality =
+        map_prefs_clamp_light_quality(cfg->light_quality);
+    enum map_draft_mode draft_mode =
+        map_prefs_clamp_draft_mode(cfg->draft_mode);
 
     writer_open_form(w, "prefs");
     map_cfg_write_rgba(w, "highlight-tint", cfg->highlight_tint);
     writer_field_u64(w, "gpu-cache-mb", map_prefs_clamp_gpu_mb(cfg->gpu_cache_mb));
     writer_field_u64(w, "autosave-sec", map_prefs_snap_autosave_sec(cfg->autosave_sec));
-    writer_field_f64(w, "light-scale", (double) light_scale);
+    writer_field_sym(w, "light-quality", map_light_quality_str(light_quality));
+    writer_field_sym(w, "draft-mode", map_draft_mode_str(draft_mode));
     writer_field_bool(w, "backup-on-save", cfg->backup_on_save);
     writer_field_bool(w, "nonprint-outline", cfg->nonprint_outline);
     writer_close(w);

@@ -193,3 +193,43 @@ and CPU micro-benchmarks.
 | `large_dungeon/zoom_lit` | iGPU | 280.944 ms | 3.420 ms | **-98.8%** | [0.010, 0.017] | 0.0000** | `WHMAS` -> `WMAS` | `82×` faster |
 | `large_dungeon/portal_toggle` | iGPU | 265.107 ms | 31.335 ms | **-88.2%** | [0.117, 0.120] | 0.0000** | `WHMAS` -> `WMAS` | Regional tiles |
 | `large_dungeon/object_move` | iGPU | 264.818 ms | 55.970 ms | **-78.9%** | [0.210, 0.212] | 0.0000** | `WHMAS` -> `MAS` | Regional tiles |
+
+### CP-4 — `Lighting Quality` Profiles, Conservative GPU Auto-Detect & Interaction-Scoped Draft Mode
+
+- **Changes**: Replaced `light_scale` with `map_light_quality`
+  (`auto`/`high`/`medium`/`low`) and `map_draft_mode` (`auto`/`on`/`off`) +
+  legacy `(light-scale ...)` migration (`map/preset{,_cfg}.c`); added
+  conservative Linux GPU classifier `engine/perf_hw.c` (`Auto` -> `High` RX 7800
+  XT, `Medium` 2-CU Raphael iGPU, `Low` `llvmpipe`); added zero-oscillation
+  sticky interaction-scoped Draft state machine (`editor/light_quality.c`,
+  `200 ms` idle settle via `engine_wake_pending()`, `chrome_set_draft_settler`
+  for deterministic headless shots); updated `Preferences -> General` (inline
+  resolved `Auto (...)` labels), `F3` Performance HUD, and `F12` dump.
+- **Gates**: `./scripts/check-docs.py`, `python3 scripts/check-style.py --changed`,
+  `make -j16 TEST="engine map session chrome panels editor" check`, DAG
+  isolation (`map.o`/`session.o`), and 4 mutation checks all green.
+
+| Case | Tier | Base | CP-4 | Delta | 95% Ratio CI | p-val | Dirty (A->B) | Notes |
+| :--- | :---: | ---: | ---: | ---: | :---: | ---: | :---: | :--- |
+| `medium_cows/pan_lit` | iGPU | 291.847 ms | 2.329 ms | **-99.2%** | [0.008, 0.008] | 0.0000** | `WHMAS` -> `-` | `Auto -> Medium (0.5x)`, `125×` |
+| `medium_cows/light_drag` | iGPU | 290.616 ms | 2.216 ms | **-99.2%** | [0.007, 0.008] | 0.0000** | `SD` -> `D` | `131×` faster |
+| `medium_cows/sun_drag` | iGPU | 235.290 ms | 45.889 ms | **-80.5%** | [0.185, 0.205] | 0.0000** | `S` | Down from `492 ms` in CP-3 (`10.7×`) |
+| `medium_cows/portal_toggle` | iGPU | 298.005 ms | 39.538 ms | **-86.7%** | [0.132, 0.133] | 0.0000** | `WHMAS` -> `WAS` | `7.5×` faster |
+| `medium_cows/object_move` | iGPU | 299.796 ms | 27.068 ms | **-91.0%** | [0.090, 0.091] | 0.0000** | `WHMAS` -> `MAS` | `11.1×` faster |
+| `medium_cows/brush_and_area_bool` | iGPU | 631.373 ms | 112.875 ms | **-82.1%** | [0.178, 0.179] | 0.0000** | `WHMAS` -> `MAS` | Down from `1085 ms` in CP-3 |
+| `large_dungeon/pan_lit` | iGPU | 267.695 ms | 2.851 ms | **-98.9%** | [0.010, 0.011] | 0.0000** | `WHMAS` -> `-` | `94×` faster |
+| `large_dungeon/light_drag` | iGPU | 242.218 ms | 1.762 ms | **-99.3%** | [0.007, 0.008] | 0.0000** | `SD` -> `D` | `137×` faster |
+| `large_dungeon/sun_drag` | iGPU | 273.955 ms | 67.528 ms | **-75.4%** | [0.242, 0.251] | 0.0000** | `S` | `4.1×` faster |
+| `large_dungeon/portal_toggle` | iGPU | 265.107 ms | 19.637 ms | **-92.6%** | [0.074, 0.075] | 0.0000** | `WHMAS` -> `WMAS` | `13.5×` faster |
+| `large_dungeon/object_move` | iGPU | 264.818 ms | 22.293 ms | **-91.6%** | [0.083, 0.086] | 0.0000** | `WHMAS` -> `MAS` | `11.9×` faster |
+| `medium_cows/pan_lit` | `llvmpipe` | 405.850 ms | 9.059 ms | **-97.8%** | [0.021, 0.024] | 0.0122* | `WHMAS` -> `-` | `Auto -> Low (0.25x)`, `45×` (`110 FPS`) |
+| `medium_cows/zoom_lit` | `llvmpipe` | 524.286 ms | 10.026 ms | **-98.1%** | [0.018, 0.021] | 0.0122* | `WHMAS` -> `-` | `52×` (`100 FPS`) |
+| `medium_cows/light_drag` | `llvmpipe` | 364.005 ms | 7.151 ms | **-98.0%** | [0.019, 0.020] | 0.0122* | `SD` -> `D` | `51×` (`140 FPS`) |
+| `medium_cows/blur_below_pan` | `llvmpipe` | 134.197 ms | 7.910 ms | **-94.1%** | [0.052, 0.064] | 0.0122* | `WHMASB` -> `-` | `17×` (`126 FPS`) |
+| `medium_cows/portal_toggle` | `llvmpipe` | 415.051 ms | 14.874 ms | **-96.4%** | [0.035, 0.037] | 0.0122* | `WHMAS` -> `WAS` | `28×` (`67 FPS`) |
+| `medium_cows/sun_drag` | `llvmpipe` | 388.786 ms | 19.219 ms | **-95.1%** | [0.047, 0.051] | 0.0122* | `S` | `20×` (`52 FPS`) |
+| `medium_cows/brush_and_area_bool` | `llvmpipe` | 909.853 ms | 68.210 ms | **-92.5%** | [0.074, 0.078] | 0.0122* | `WHMAS` -> `MAS` | `13×` faster |
+| `large_dungeon/pan_lit` | `llvmpipe` | 374.465 ms | 11.347 ms | **-97.0%** | [0.029, 0.032] | 0.0122* | `WHMAS` -> `-` | `33×` (`88 FPS`) |
+| `large_dungeon/zoom_lit` | `llvmpipe` | 474.683 ms | 12.210 ms | **-97.4%** | [0.025, 0.030] | 0.0122* | `WHMAS` -> `-` | `39×` (`82 FPS`) |
+| `large_dungeon/light_drag` | `llvmpipe` | 307.291 ms | 6.615 ms | **-97.8%** | [0.020, 0.023] | 0.0122* | `SD` -> `D` | `46×` (`151 FPS`) |
+| `ui_drawer/assets_drawer_scroll_search` | `llvmpipe` | 849.914 ms | 20.547 ms | **-97.6%** | [0.023, 0.025] | 0.0122* | `WHMAS` -> `-` | `41×` faster |

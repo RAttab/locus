@@ -945,6 +945,13 @@ void editor_area_bool_cancel_drag(void)
         editor_curve_clear(&at->curve);
 }
 
+bool editor_area_bool_is_dragging(void)
+{
+    const struct area_tool *at = area_tool_state();
+    return at && at->inspect.active && at->inspect.bool_active &&
+           area_tool_is_dragging(at);
+}
+
 bool editor_area_inspect_poll_cmds(struct editor_curve_edit *ce, bool *out_cancel)
 {
     if (out_cancel) *out_cancel = false;

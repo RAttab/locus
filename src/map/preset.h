@@ -4,6 +4,7 @@
 */
 
 #pragma once
+// style: large-header
 
 
 // -----------------------------------------------------------------------------
@@ -325,21 +326,47 @@ constexpr struct rgba map_default_highlight_tint = { 0x38, 0xBD, 0xF8, 0x73 }; /
 constexpr uint32_t map_prefs_gpu_cache_min_mb    = 64;
 constexpr uint32_t map_prefs_gpu_cache_def_mb    = 512;
 constexpr uint32_t map_prefs_gpu_cache_max_mb    = 8192;
-constexpr float map_prefs_light_scale_def        = 1.0f;
-constexpr float map_prefs_light_scale_half       = 0.5f;
 constexpr uint32_t map_prefs_autosave_off_sec    = 0;
 constexpr uint32_t map_prefs_autosave_min_sec    = 30;
 constexpr uint32_t map_prefs_autosave_def_sec    = 120;
 constexpr uint32_t map_prefs_autosave_max_sec    = 1800;
 
+enum map_light_quality : uint8_t
+{
+    map_light_quality_auto = 0,
+    map_light_quality_high,
+    map_light_quality_medium,
+    map_light_quality_low,
+    map_light_quality_len,
+};
+static_assert(sizeof(enum map_light_quality) == 1);
+
+enum map_draft_mode : uint8_t
+{
+    map_draft_auto = 0,
+    map_draft_on,
+    map_draft_off,
+    map_draft_mode_len,
+};
+static_assert(sizeof(enum map_draft_mode) == 1);
+
+struct str map_light_quality_str(enum map_light_quality);
+struct str map_light_quality_label(enum map_light_quality);
+enum map_light_quality map_light_quality_parse(struct str);
+
+struct str map_draft_mode_str(enum map_draft_mode);
+struct str map_draft_mode_label(enum map_draft_mode);
+enum map_draft_mode map_draft_mode_parse(struct str);
+
 struct map_prefs_cfg
 {
     struct rgba highlight_tint;
-    uint32_t gpu_cache_mb; // Clamped [64 .. 8192] MiB
-    uint32_t autosave_sec; // 0 = off, or snapped {30, 60, 120, 300, 600, 900, 1800} (default 120)
-    float light_scale;     // 0.5f or 1.0f
-    bool backup_on_save;   // Keep .bak copy before overwriting maps (default true)
-    bool nonprint_outline; // Show dashed outline on non-printable text (default true)
+    uint32_t gpu_cache_mb;                // Clamped [64 .. 8192] MiB
+    uint32_t autosave_sec;                // 0 = off, or snapped {30, 60, 120, 300, 600, 900, 1800} (default 120)
+    enum map_light_quality light_quality; // Auto, High, Medium, or Low (default Auto)
+    enum map_draft_mode draft_mode;       // Auto, On, or Off (default Auto)
+    bool backup_on_save;                  // Keep .bak copy before overwriting maps (default true)
+    bool nonprint_outline;                // Show dashed outline on non-printable text (default true)
 };
 
 static inline uint32_t map_prefs_clamp_gpu_mb(uint64_t mb)
@@ -349,10 +376,24 @@ static inline uint32_t map_prefs_clamp_gpu_mb(uint64_t mb)
             (uint64_t) map_prefs_gpu_cache_max_mb);
 }
 
-static inline float map_prefs_snap_light_scale(double v)
+static inline enum map_light_quality map_prefs_clamp_light_quality(
+        enum map_light_quality q)
 {
-    if (!f64_is_pos(v)) return map_prefs_light_scale_def;
-    return (v < 0.75) ? map_prefs_light_scale_half : map_prefs_light_scale_def;
+    return (q < map_light_quality_len) ? q : map_light_quality_auto;
+}
+
+static inline enum map_draft_mode map_prefs_clamp_draft_mode(
+        enum map_draft_mode m)
+{
+    return (m < map_draft_mode_len) ? m : map_draft_auto;
+}
+
+static inline enum map_light_quality map_prefs_migrate_light_scale(double v)
+{
+    if (!f64_is_pos(v)) return map_light_quality_auto;
+    if (v < 0.375) return map_light_quality_low;
+    if (v < 0.75) return map_light_quality_medium;
+    return map_light_quality_auto;
 }
 
 static inline uint32_t map_prefs_snap_autosave_sec(uint64_t sec)

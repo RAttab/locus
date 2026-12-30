@@ -516,6 +516,12 @@ static void t_perf_hud_record_shortcut_and_button(void)
     expect(!engine_perf_rec_active());
     expect(file_exists(strbuf_str(&out_p)));
 
+    locus_cleanup(strbuf_free) struct strbuf dump = {0};
+    chrome_perf_hud_dump(&dump);
+    expect(str_contains(strbuf_str(&dump), str_lit("quality=")));
+    expect(str_contains(strbuf_str(&dump), str_lit("draft=")));
+    expect(str_contains(strbuf_str(&dump), str_lit("eff_scale=")));
+
     chrome_ws_test_headless_end();
     engine_perf_rec_set_out(str_nil());
 }

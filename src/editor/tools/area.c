@@ -725,6 +725,12 @@ void editor_area_focus_op(map_id op_id)
     at->active.pending_op = op_id;
 }
 
+static bool area_tool_is_dragging(const void *ctx)
+{
+    const struct area_tool *at = ctx;
+    return at->drag.active || at->curve.drag.active || at->curve.draw.pulling;
+}
+
 const struct editor_tool_ops editor_area_tool_ops = {
     .topics = session_topic_assets
         | session_topic_selection
@@ -747,6 +753,7 @@ const struct editor_tool_ops editor_area_tool_ops = {
         .render    = area_canvas_render,
     },
     .cancel_drag     = area_canvas_cancel_drag,
+    .is_dragging     = area_tool_is_dragging,
     .set_inspect     = area_tool_set_inspect,
     .debug_dump      = area_canvas_debug_dump,
 };

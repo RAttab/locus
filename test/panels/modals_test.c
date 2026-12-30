@@ -215,10 +215,17 @@ static void t_modals_prefs(void)
     require(expect(!rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("modal")))));
     require(expect(!rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("prefs_units_metric")))));
 
-    // Switch global unit system to Metric and adjust Highlight Tint, Texture Cache, Lightmap Scale, Autosave, Map Backups.
+    // Switch global unit system to Metric and adjust Highlight Tint, Texture Cache, Quality, Draft, Autosave, Map Backups.
     panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_units_metric");
-    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_scale_half");
-    expect_near(session_light_scale(), map_prefs_light_scale_def, 1e-6); // draft until Apply
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_quality");
+    struct rect lq_menu = chrome_elem_rect(chrome_view_prefs, str_lit("menu"));
+    require(expect_gt(lq_menu.w, 0));
+    // Index 2 = "Medium (0.5x)".
+    test_chrome_click_pos(make_pos(lq_menu.x + lq_menu.w / 2,
+            lq_menu.y + ui_st.menu.pad.h + 2 * ui_st.menu.row.h + ui_st.menu.row.h / 2));
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_draft_on");
+    expect_eq(session_light_quality(), map_light_quality_auto); // draft until Apply
+    expect_eq(session_draft_mode(), map_draft_auto);            // draft until Apply
     expect_eq(session_autosave_sec(), map_prefs_autosave_def_sec);
     panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_autosave");
     struct rect as_menu = chrome_elem_rect(chrome_view_prefs, str_lit("menu"));
@@ -377,7 +384,8 @@ static void t_modals_prefs(void)
     expect_eq(session_default_layers()->len, 11U);
     expect(rgba_eq(session_highlight_tint(), picked_tint));
     expect_eq(session_gpu_cache_mb(), picked_cache);
-    expect_near(session_light_scale(), map_prefs_light_scale_half, 1e-6);
+    expect_eq(session_light_quality(), map_light_quality_medium);
+    expect_eq(session_draft_mode(), map_draft_on);
     expect_eq(session_autosave_sec(), 300U);
     expect(!session_backup_on_save());
     expect(!session_nonprint_outline());
@@ -391,7 +399,8 @@ static void t_modals_prefs(void)
     expect(map_prefs_cfg_load(&loaded_prefs, make_str_cstr(cfg_file)));
     expect(rgba_eq(loaded_prefs.highlight_tint, picked_tint));
     expect_eq(loaded_prefs.gpu_cache_mb, picked_cache);
-    expect_near(loaded_prefs.light_scale, map_prefs_light_scale_half, 1e-6);
+    expect_eq(loaded_prefs.light_quality, map_light_quality_medium);
+    expect_eq(loaded_prefs.draft_mode, map_draft_on);
     expect_eq(loaded_prefs.autosave_sec, 300U);
     expect(!loaded_prefs.backup_on_save);
     expect(!loaded_prefs.nonprint_outline);
@@ -880,18 +889,18 @@ static void t_modals_prefs_lights(void)
     session_set_cfg_path(make_str_cstr(cfg_file));
     engine_step();
 
-    // General tab Lightmap Scale switches cleanly 1.0x -> 0.5x -> 1.0x and saves.
+    // General tab Lighting Quality & Draft toggle switch cleanly and save.
     chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_general);
     engine_step();
-    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_scale_half");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_draft_off");
     panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_apply");
-    expect_near(session_light_scale(), map_prefs_light_scale_half, 1e-6);
+    expect_eq(session_draft_mode(), map_draft_off);
 
     chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_general);
     engine_step();
-    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_scale_1");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_draft_auto");
     panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_apply");
-    expect_near(session_light_scale(), map_prefs_light_scale_def, 1e-6);
+    expect_eq(session_draft_mode(), map_draft_auto);
 
     // Open Lighting Presets tab directly.
     chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_light_presets);
@@ -1148,15 +1157,15 @@ static void t_modals_prefs_lights(void)
     expect_eq(ul->lighting.ao.enabled, saved_ao);
     expect_eq(ul->lighting.grade.bands, 3U);
 
-    // Cancel discards draft light_scale & light_presets changes.
+    // Cancel discards draft quality/draft & light_presets changes.
     chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_general);
     engine_step();
-    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_scale_half");
+    panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_draft_on");
     panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_tab_lights");
     panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_light_add");
     panels_test_click_elem(test_loc_here(), chrome_view_prefs, "prefs_cancel");
     expect(rect_is_nil(chrome_elem_rect(chrome_view_prefs, str_lit("modal"))));
-    expect_near(session_light_scale(), map_prefs_light_scale_def, 1e-6);
+    expect_eq(session_draft_mode(), map_draft_auto);
     expect_eq(session_light_presets()->user.len, 1U);
 
     panels_test_end();

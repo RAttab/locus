@@ -40,8 +40,7 @@ bool session_dirty(void);
 void session_reset_map(struct map *owned);
 struct str session_map_export_preset(void);
 void session_set_map_export_preset(struct str name);
-bool session_map_export_opts(
-        struct io_print_opts *out, struct str *opt_out_preset);
+bool session_map_export_opts(struct io_print_opts *out, struct str *opt_out_preset);
 void session_set_map_export_opts(
         const struct io_print_opts *, struct str preset);
 void session_set_cfg_path(struct str path);
@@ -83,7 +82,8 @@ const struct map_prefs_cfg *session_prefs(void);
 struct rgba session_highlight_tint(void);
 uint32_t session_gpu_cache_mb(void);
 uint32_t session_autosave_sec(void);
-float session_light_scale(void);
+enum map_light_quality session_light_quality(void);
+enum map_draft_mode session_draft_mode(void);
 bool session_backup_on_save(void);
 bool session_nonprint_outline(void);
 bool session_upsert_preset(const struct map_preset_def *);

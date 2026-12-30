@@ -338,7 +338,7 @@ static void perf_hud_render_guide(
 
 static void perf_hud_render_histogram(
         const struct chrome_perf_hud *hud, render_layer l,
-        const struct perf_hud_frame_set *fs)
+        const struct perf_hud_frame_set *fs, const struct engine_perf_frame *disp_f)
 {
     const typeof(chrome_st.perf_hud) *st = &chrome_st.perf_hud;
     const struct chrome_perf_hud_geom *g = &hud->geom;
@@ -376,11 +376,20 @@ static void perf_hud_render_histogram(
     unit right_w = font_measure(ui_st.font.mono_sm, right_s).w;
     unit left_w = locus_max(g->hist.meta.w - right_w - ui_gap_sm, (unit) 0);
     if (left_w > 0) {
+        struct str left_s = make_str_cstr(left_buf);
+        unit ltxt_w = font_measure(ui_st.font.mono_sm, left_s).w;
         ui_widget_render_text_clipped(
                 l + 1, ui_st.font.mono_sm,
-                make_rect(g->hist.meta.x, g->hist.meta.y, left_w, g->hist.meta.h),
-                make_str_cstr(left_buf),
-                hud->paused ? ui_st.accent.fg : ui_st.fg.muted);
+                make_rect(g->hist.meta.x, g->hist.meta.y,
+                        locus_min(ltxt_w, left_w), g->hist.meta.h),
+                left_s, hud->paused ? ui_st.accent.fg : ui_st.fg.muted);
+        if (disp_f && disp_f->counts.light.draft && ltxt_w < left_w) {
+            ui_widget_render_text_clipped(
+                    l + 1, ui_st.font.mono_sm,
+                    make_rect(g->hist.meta.x + ltxt_w, g->hist.meta.y,
+                            left_w - ltxt_w, g->hist.meta.h),
+                    str_lit(" \xc2\xb7 DRAFT"), ui_st.status.warn);
+        }
     }
     if (g->hist.meta.w >= right_w) {
         perf_hud_render_right(
@@ -596,6 +605,41 @@ static void perf_hud_render_counts(
     perf_hud_render_pair_row(l + 1, make_rect(x, y, w, st->row_h),
             make_str_cstr(b2), ui_st.fg.base, make_str_cstr(b3), ui_st.fg.muted);
     y += st->row_h;
+
+    char b4[48] = {0}, b5[24] = {0};
+    enum map_light_quality cfg_q = session_light_quality();
+    enum map_draft_mode cfg_d = session_draft_mode();
+    float scale = disp_f ? disp_f->counts.light.scale : 0.0f;
+    const char *scale_s = (scale <= 0.0f) ? "--"
+        : (scale < 0.375f) ? "0.25x" : ((scale < 0.75f) ? "0.5x" : "1.0x");
+
+    if (cfg_q == map_light_quality_auto) {
+        enum engine_gpu_tier prof_t = engine_gpu_profile().tier;
+        enum engine_gpu_tier res_t = (prof_t == engine_gpu_tier_high || prof_t == engine_gpu_tier_low)
+            ? prof_t : engine_gpu_tier_medium;
+        struct str ts = engine_gpu_tier_str(res_t);
+        snprintf(b4, sizeof(b4), "Qual Auto(%.*s) %s", str_fmt(ts), scale_s);
+    }
+    else {
+        enum engine_gpu_tier res_t = (cfg_q == map_light_quality_high) ? engine_gpu_tier_high
+            : (cfg_q == map_light_quality_medium) ? engine_gpu_tier_medium : engine_gpu_tier_low;
+        struct str ts = engine_gpu_tier_str(res_t);
+        snprintf(b4, sizeof(b4), "Qual %.*s %s", str_fmt(ts), scale_s);
+    }
+
+    bool in_draft = disp_f && disp_f->counts.light.draft;
+    if (in_draft) {
+        snprintf(b5, sizeof(b5), "DRAFT");
+    }
+    else {
+        struct str ds = map_draft_mode_label(cfg_d);
+        snprintf(b5, sizeof(b5), "Draft %.*s", str_fmt(ds));
+    }
+
+    perf_hud_render_pair_row(l + 1, make_rect(x, y, w, st->row_h),
+            make_str_cstr(b4), ui_st.fg.base,
+            make_str_cstr(b5), in_draft ? ui_st.status.warn : ui_st.fg.muted);
+    y += st->row_h;
     *y_io = y;
 }
 
@@ -714,7 +758,7 @@ static void chrome_perf_hud_render(void *state, struct rect area)
 
     if (g->body.h > 0 && g->body.w > 0) {
         render_clip_push(g->body);
-        perf_hud_render_histogram(hud, l + 1, &fs);
+        perf_hud_render_histogram(hud, l + 1, &fs, disp_f);
         perf_hud_render_vram_bar(hud, l + 1, &vram);
 
         if (hud->expanded) {

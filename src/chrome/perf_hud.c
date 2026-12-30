@@ -74,7 +74,7 @@ static unit perf_hud_want_height(const struct chrome_perf_hud *hud, bool has_vra
     if (!hud->expanded) return h;
 
     unit stages_h = (unit) (1U + engine_perf_stage_len) * st->row_h;
-    unit counts_h = 2 * st->row_h;
+    unit counts_h = 3 * st->row_h;
     unit vram_rows = (unit) (has_vram_other ? engine_vram_len : (engine_vram_len - 1U));
     unit vram_tbl_h = (3 + vram_rows) * st->row_h;
     return h + st->pad + stages_h + st->pad + counts_h + st->pad + vram_tbl_h;
@@ -566,24 +566,36 @@ void chrome_perf_hud_dump(struct strbuf *out)
     struct engine_vram_stats vram = engine_vram_snapshot(true);
 
     struct str ren = gl.renderer.len ? gl.renderer : str_lit("N/A");
-    strbuf_fmt(out, "perf: renderer=\"%.*s\" software=%d detailed=%d\n",
+    struct str qual_s = map_light_quality_str(session_light_quality());
+    struct str draft_s = map_draft_mode_str(session_draft_mode());
+    float eff_scale = f ? f->counts.light.scale : 0.0f;
+    bool in_draft = f && f->counts.light.draft;
+    strbuf_fmt(out,
+            "perf: renderer=\"%.*s\" software=%d detailed=%d "
+            "quality=%.*s draft=%.*s eff_scale=%.2f in_draft=%d\n",
             str_fmt(ren),
             (int) gl.is_software,
-            (int) (f ? f->detailed : engine_perf_detailed()));
+            (int) (f ? f->detailed : engine_perf_detailed()),
+            str_fmt(qual_s),
+            str_fmt(draft_s),
+            (double) eff_scale,
+            (int) in_draft);
 
     if (f) {
         char dirty_buf[24] = {0};
         perf_hud_fmt_dirty(f->counts.light.dirty, dirty_buf, sizeof(dirty_buf));
         strbuf_fmt(out,
                 "perf: frame=%llu cpu_ms=%.3f gpu_ms=%.3f swap_ms=%.3f "
-                "draws=%u quads=%u tris=%u lights=%u/%u walls=%u(%u) dirty=%s\n",
+                "draws=%u quads=%u tris=%u lights=%u/%u walls=%u(%u) dirty=%s "
+                "eff_scale=%.2f draft=%d\n",
                 (unsigned long long) f->seq,
                 (double) f->total.cpu_ns / 1e6,
                 (double) f->total.gpu_ns / 1e6,
                 (double) f->total.swap_ns / 1e6,
                 f->counts.render.draws, f->counts.render.quads, f->counts.render.tris,
                 f->counts.light.statics, f->counts.light.dyns,
-                f->counts.light.walls, f->counts.light.wall_idx, dirty_buf);
+                f->counts.light.walls, f->counts.light.wall_idx, dirty_buf,
+                (double) f->counts.light.scale, (int) f->counts.light.draft);
 
         if (f->detailed) {
             strbuf_append(out, str_lit("perf: stages_ms:"));

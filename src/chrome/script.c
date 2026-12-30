@@ -478,18 +478,23 @@ static bool chrome_script_cmd_drag(struct chrome_script_ctx *ctx, struct reader 
 
 void chrome_drain_assets(void)
 {
+    bool need_step = false;
     struct assets_db *db = session_assets_db();
-    if (!db || !assets_db_pending(db)) return;
-
-    constexpr sys_ts timeout = 10 * sys_sec;
-    sys_ts deadline = sys_now() + timeout;
-    while (assets_db_pending(db) && sys_now() < deadline) {
-        sys_sleep_until(sys_now() + 2 * sys_msec);
-        engine_step();
+    if (db && assets_db_pending(db)) {
+        constexpr sys_ts timeout = 10 * sys_sec;
+        sys_ts deadline = sys_now() + timeout;
+        while (assets_db_pending(db) && sys_now() < deadline) {
+            sys_sleep_until(sys_now() + 2 * sys_msec);
+            engine_step();
+        }
+        need_step = true;
     }
-    // Render one final frame after the last upload completes so all newly
-    // uploaded thumbnails and canvas textures appear in the framebuffer.
-    engine_step();
+
+    // Settle interactive Draft quality so scripted captures match steady-state output.
+    if (chrome.draft_settler.fn && chrome.draft_settler.fn(chrome.draft_settler.ctx))
+        need_step = true;
+
+    if (need_step) engine_step();
 }
 
 static bool chrome_script_resolve_shot_path(

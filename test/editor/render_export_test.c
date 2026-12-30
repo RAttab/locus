@@ -670,9 +670,9 @@ static void t_editor_render_export_parity(void)
     chrome_hide(chrome_view_tool);
     test_stderr_clear();
 
-    // Pin live lighting scale to 1.0x so live canvas matches full-res export.
+    // Pin live lighting quality to High (1.0x) so live canvas matches full-res export.
     struct map_prefs_cfg prefs = *session_prefs();
-    prefs.light_scale = 1.0f;
+    prefs.light_quality = map_light_quality_high;
     require(session_apply_prefs((struct session_prefs_update) { .prefs = &prefs }));
 
     struct map *m = session_map();

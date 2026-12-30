@@ -31,6 +31,7 @@ struct editor_tool_ops
         void (*render)(void *tool, render_layer base, struct rect area);
     } canvas;
     void (*cancel_drag)(void *tool);
+    bool (*is_dragging)(const void *tool);
     // Implemented by Select: returns session_tool_{path,wall,portal} when Inspector shows
     // homogeneous editable entities, else session_tool_select.
     enum session_tool (*inspect_tool)(const void *tool);
@@ -43,6 +44,7 @@ struct editor_tool_ops
 
 void editor_register(void);
 void editor_set_tool_ops(enum session_tool, const struct editor_tool_ops *);
+void editor_settle_draft(void);
 
 [[nodiscard]] bool editor_render_level_image(
         void *ctx, const struct map *, map_id level_id,

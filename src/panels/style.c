@@ -73,6 +73,7 @@ static void panels_style_init(void)
         .prefs = {
             .modal = { .size = make_dim(760, 560), .min = make_dim(660, 460) },
             .lbl_w = 104,
+            .gen_lbl_w = 128,
             .list_w = 230,
         },
         .export = {

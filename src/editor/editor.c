@@ -11,6 +11,7 @@
 static void editor_tool_panel_init(struct chrome_view_state *, struct editor *);
 static void editor_tool_panel_mount_slot(struct editor *, enum session_tool);
 static void editor_light_on_session_change(struct editor *, uint32_t dirty);
+static bool editor_settle_draft_cb(void *ctx);
 
 static const struct editor_tool_ops *const editor_default_tool_ops[session_tool_len] = {
     [session_tool_select] = &editor_select_tool_ops,
@@ -149,6 +150,7 @@ static void editor_view_free(void *state)
         ed->tool.entered = false;
     }
     if (editor_active == ed) {
+        chrome_set_draft_settler(nullptr, nullptr);
         editor_set_curve_edit_entity(map_id_nil);
         ed->preview_portal = nullptr;
         editor_active = nullptr;
@@ -304,6 +306,7 @@ void editor_register(void)
     editor_init_tools();
     struct editor *ed = editor_alloc();
     editor_active = ed;
+    chrome_set_draft_settler(editor_settle_draft_cb, ed);
 
     struct chrome_view_state editor_vs = {
         .state = ed,

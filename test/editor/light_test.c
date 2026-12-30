@@ -1877,3 +1877,193 @@ static void t_editor_blur_overscan_zoom_hysteresis(void)
     editor_test_check_stderr(test_loc_here());
     editor_test_headless_end();
 }
+
+static void t_editor_light_draft_state_machine(void)
+{
+    // 1. Tier defaults & draft overlay matrix (never disables shadows/AO).
+    struct editor_light_tier_params high = editor_light_tier_defaults(engine_gpu_tier_high);
+    expect_near(high.scale, 1.0f, 1e-6f);
+    expect(high.allow_denoise);
+    expect(!high.force_hard_walls);
+    expect(high.allow_soft_objs);
+    expect_eq(high.max_march_steps, 64U);
+    expect(!high.fast_ao);
+    expect_eq(high.roof_sun_taps, 32U);
+    expect_eq(high.max_transit_steps, 128U);
+    expect(!high.draft);
+
+    struct editor_light_tier_params med = editor_light_tier_defaults(engine_gpu_tier_medium);
+    expect_near(med.scale, 0.5f, 1e-6f);
+    expect(!med.allow_denoise);
+    expect(!med.force_hard_walls);
+    expect(!med.allow_soft_objs);
+    expect_eq(med.max_march_steps, 32U);
+    expect(!med.fast_ao);
+    expect_eq(med.roof_sun_taps, 16U);
+    expect_eq(med.max_transit_steps, 64U);
+    expect(!med.draft);
+
+    struct editor_light_tier_params low = editor_light_tier_defaults(engine_gpu_tier_low);
+    expect_near(low.scale, 0.25f, 1e-6f);
+    expect(!low.allow_denoise);
+    expect(low.force_hard_walls);
+    expect(!low.allow_soft_objs);
+    expect_eq(low.max_march_steps, 24U);
+    expect(low.fast_ao);
+    expect_eq(low.roof_sun_taps, 8U);
+    expect_eq(low.max_transit_steps, 32U);
+    expect(!low.draft);
+
+    struct editor_light_tier_params high_d = editor_light_apply_draft(high);
+    expect(high_d.draft);
+    expect_near(high_d.scale, 0.5f, 1e-6f);
+    expect(!high_d.allow_denoise);
+    expect(high_d.force_hard_walls);
+    expect(!high_d.allow_soft_objs);
+    expect_eq(high_d.max_march_steps, 24U);
+    expect(high_d.fast_ao);
+    expect_eq(high_d.roof_sun_taps, 8U);
+    expect_eq(high_d.max_transit_steps, 32U);
+
+    struct editor_light_tier_params med_d = editor_light_apply_draft(med);
+    expect(med_d.draft);
+    expect_near(med_d.scale, 0.25f, 1e-6f);
+
+    // 2. Auto sticky activation: 2x >16.6 ms, ignores pre-gesture frames, zero oscillation.
+    struct editor_draft_state st = {0};
+    sys_ts t0 = 1000ULL * sys_msec;
+    // Gesture opens at seq=10; stale slow frame seq=9 (<10) MUST be ignored.
+    expect(!editor_draft_step(&st, (struct editor_draft_step_in) {
+        .mode = map_draft_auto, .base_tier = engine_gpu_tier_high,
+        .hold = true, .now = t0, .cur_seq = 10ULL,
+        .ready = { .has = true, .seq = 9ULL, .frame_ns = 50ULL * sys_msec },
+    }));
+    // 1st in-gesture slow frame (18 ms > 16.6 ms): still false, slow_streak=1.
+    expect(!editor_draft_step(&st, (struct editor_draft_step_in) {
+        .mode = map_draft_auto, .base_tier = engine_gpu_tier_high,
+        .hold = true, .now = t0 + 18ULL * sys_msec, .cur_seq = 11ULL,
+        .ready = { .has = true, .seq = 10ULL, .frame_ns = 18ULL * sys_msec },
+    }));
+    // Repeated evaluation of same ready_seq=10 does not double-count.
+    expect(!editor_draft_step(&st, (struct editor_draft_step_in) {
+        .mode = map_draft_auto, .base_tier = engine_gpu_tier_high,
+        .hold = true, .now = t0 + 20ULL * sys_msec, .cur_seq = 11ULL,
+        .ready = { .has = true, .seq = 10ULL, .frame_ns = 18ULL * sys_msec },
+    }));
+    // 2nd consecutive in-gesture slow frame (seq=11, 17 ms): activates draft!
+    expect(editor_draft_step(&st, (struct editor_draft_step_in) {
+        .mode = map_draft_auto, .base_tier = engine_gpu_tier_high,
+        .hold = true, .now = t0 + 36ULL * sys_msec, .cur_seq = 12ULL,
+        .ready = { .has = true, .seq = 11ULL, .frame_ns = 17ULL * sys_msec },
+    }));
+    // Subsequent fast 2 ms frames while dragging MUST stay draft (zero oscillation).
+    for (uint64_t s = 12ULL; s <= 15ULL; ++s) {
+        expect(editor_draft_step(&st, (struct editor_draft_step_in) {
+            .mode = map_draft_auto, .base_tier = engine_gpu_tier_high,
+            .hold = true, .now = t0 + (40ULL + s) * sys_msec, .cur_seq = s + 1ULL,
+            .ready = { .has = true, .seq = s, .frame_ns = 2ULL * sys_msec },
+        }));
+    }
+    // Release hold -> stays active during 200 ms cooldown, settles at >= 200 ms.
+    sys_ts rel_ts = t0 + 55ULL * sys_msec;
+    expect(editor_draft_step(&st, (struct editor_draft_step_in) {
+        .mode = map_draft_auto, .base_tier = engine_gpu_tier_high,
+        .hold = false, .now = rel_ts + 100ULL * sys_msec, .cur_seq = 16ULL,
+        .ready = { .has = true, .seq = 15ULL, .frame_ns = 2ULL * sys_msec },
+    }));
+    expect(!editor_draft_step(&st, (struct editor_draft_step_in) {
+        .mode = map_draft_auto, .base_tier = engine_gpu_tier_high,
+        .hold = false, .now = rel_ts + 200ULL * sys_msec, .cur_seq = 17ULL,
+        .ready = { .has = true, .seq = 16ULL, .frame_ns = 2ULL * sys_msec },
+    }));
+
+    // 3. Single >=33.3 ms spike triggers immediately; slow-fast-slow resets streak.
+    st = (struct editor_draft_state) {0};
+    expect(!editor_draft_step(&st, (struct editor_draft_step_in) {
+        .mode = map_draft_auto, .base_tier = engine_gpu_tier_medium,
+        .hold = true, .now = t0, .cur_seq = 20ULL,
+        .ready = { .has = true, .seq = 20ULL, .frame_ns = 18ULL * sys_msec },
+    }));
+    expect(!editor_draft_step(&st, (struct editor_draft_step_in) {
+        .mode = map_draft_auto, .base_tier = engine_gpu_tier_medium,
+        .hold = true, .now = t0 + 10ULL * sys_msec, .cur_seq = 21ULL,
+        .ready = { .has = true, .seq = 21ULL, .frame_ns = 5ULL * sys_msec },
+    }));
+    expect(!editor_draft_step(&st, (struct editor_draft_step_in) {
+        .mode = map_draft_auto, .base_tier = engine_gpu_tier_medium,
+        .hold = true, .now = t0 + 20ULL * sys_msec, .cur_seq = 22ULL,
+        .ready = { .has = true, .seq = 22ULL, .frame_ns = 18ULL * sys_msec },
+    }));
+    expect(editor_draft_step(&st, (struct editor_draft_step_in) {
+        .mode = map_draft_auto, .base_tier = engine_gpu_tier_medium,
+        .hold = true, .now = t0 + 30ULL * sys_msec, .cur_seq = 23ULL,
+        .ready = { .has = true, .seq = 23ULL, .frame_ns = 34ULL * sys_msec },
+    }));
+
+    // 4. Low tier no-op floor & Off mode never activate draft.
+    st = (struct editor_draft_state) {0};
+    expect(!editor_draft_step(&st, (struct editor_draft_step_in) {
+        .mode = map_draft_on, .base_tier = engine_gpu_tier_low,
+        .hold = true, .now = t0, .cur_seq = 30ULL,
+        .ready = { .has = true, .seq = 30ULL, .frame_ns = 100ULL * sys_msec },
+    }));
+    expect(!editor_draft_step(&st, (struct editor_draft_step_in) {
+        .mode = map_draft_off, .base_tier = engine_gpu_tier_high,
+        .hold = true, .now = t0, .cur_seq = 31ULL,
+        .ready = { .has = true, .seq = 31ULL, .frame_ns = 100ULL * sys_msec },
+    }));
+
+    // 5. Live headless integration: High + Draft On triggers during pan, Low stays no-op,
+    //    and editor_settle_draft() settles immediately.
+    editor_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(640, 480),
+        .no_msaa = true,
+    });
+    test_stderr_clear();
+
+    struct editor *ed = chrome_state(chrome_view_editor);
+    require_not_null(ed);
+    struct map_prefs_cfg prefs = *session_prefs();
+    prefs.light_quality = map_light_quality_high;
+    prefs.draft_mode = map_draft_on;
+    require(session_apply_prefs((struct session_prefs_update) { .prefs = &prefs }));
+    session_set_lighting(true);
+    engine_step();
+    engine_perf_flush();
+
+    const struct engine_perf_frame *f = engine_perf_latest_ready();
+    require_not_null(f);
+    expect_near(f->counts.light.scale, 1.0f, 1e-6f);
+    expect(!f->counts.light.draft);
+
+    // Camera impulse enters draft on High (0.5x + draft = true), then settles on drain.
+    session_set_cam_center(make_pt(10.0, 9.0));
+    engine_step();
+    engine_perf_flush();
+    f = engine_perf_latest_ready();
+    require_not_null(f);
+    expect_near(f->counts.light.scale, 0.5f, 1e-6f);
+    expect(f->counts.light.draft);
+
+    chrome_drain_assets();
+    engine_perf_flush();
+    f = engine_perf_latest_ready();
+    require_not_null(f);
+    expect_near(f->counts.light.scale, 1.0f, 1e-6f);
+    expect(!f->counts.light.draft);
+
+    // Low quality ignores Draft even with camera impulse.
+    prefs.light_quality = map_light_quality_low;
+    prefs.draft_mode = map_draft_on;
+    require(session_apply_prefs((struct session_prefs_update) { .prefs = &prefs }));
+    session_set_cam_center(make_pt(11.0, 9.0));
+    engine_step();
+    engine_perf_flush();
+    f = engine_perf_latest_ready();
+    require_not_null(f);
+    expect_near(f->counts.light.scale, 0.25f, 1e-6f);
+    expect(!f->counts.light.draft);
+
+    editor_test_check_stderr(test_loc_here());
+    editor_test_headless_end();
+}

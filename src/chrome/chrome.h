@@ -80,6 +80,7 @@ typedef void (*chrome_render_fn) (void *, struct rect area);
 typedef struct rect (*chrome_elem_fn) (void *, struct str elem);
 typedef void (*chrome_elem_list_fn) (void *, ui_id_arr *out);
 typedef void (*chrome_debug_fn) (void *, struct strbuf *out);
+typedef bool (*chrome_draft_settle_fn) (void *);
 
 struct chrome_view_state
 {
@@ -117,6 +118,7 @@ void chrome_close(void);
 void chrome_register(const struct chrome_view_state *);
 void chrome_set_level_renderer(io_level_render_fn fn, void *ctx);
 io_level_render_fn chrome_level_renderer(void **out_ctx);
+void chrome_set_draft_settler(chrome_draft_settle_fn fn, void *ctx);
 bool chrome_close_req(void *ctx);
 bool chrome_is_user_cfg(void);
 

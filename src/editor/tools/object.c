@@ -459,6 +459,11 @@ static void object_tool_cancel_drag(void *ctx)
     ((struct object_tool *) ctx)->drag.active = false;
 }
 
+static bool object_tool_is_dragging(const void *ctx)
+{
+    return ((const struct object_tool *) ctx)->drag.active;
+}
+
 static void object_tool_exit(void *ctx)
 {
     struct object_tool *ot = ctx;
@@ -504,6 +509,7 @@ const struct editor_tool_ops editor_object_tool_ops = {
     .panel  = { .event = object_tool_panel_event },
     .canvas = { .event = object_tool_canvas_event, .render = object_tool_canvas_render },
     .cancel_drag   = object_tool_cancel_drag,
+    .is_dragging   = object_tool_is_dragging,
     .set_inspect   = object_tool_set_inspect,
 };
 

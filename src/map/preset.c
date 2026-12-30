@@ -493,3 +493,65 @@ bool map_preset_cfg_remove(struct map_preset_cfg *cfg, struct str name)
     }
     return false;
 }
+
+struct str map_light_quality_str(enum map_light_quality q)
+{
+    switch (q)
+    {
+    case map_light_quality_auto:   { return str_lit("auto"); }
+    case map_light_quality_high:   { return str_lit("high"); }
+    case map_light_quality_medium: { return str_lit("medium"); }
+    case map_light_quality_low:    { return str_lit("low"); }
+    default:                       { return str_lit("?"); }
+    }
+}
+
+struct str map_light_quality_label(enum map_light_quality q)
+{
+    switch (q)
+    {
+    case map_light_quality_auto:   { return str_lit("Auto"); }
+    case map_light_quality_high:   { return str_lit("High (1.0x)"); }
+    case map_light_quality_medium: { return str_lit("Medium (0.5x)"); }
+    case map_light_quality_low:    { return str_lit("Low (0.25x)"); }
+    default:                       { return str_lit("?"); }
+    }
+}
+
+enum map_light_quality map_light_quality_parse(struct str s)
+{
+    for (enum map_light_quality q = 0; q < map_light_quality_len; ++q) {
+        if (str_eq_ci(s, map_light_quality_str(q))) return q;
+    }
+    return map_light_quality_auto;
+}
+
+struct str map_draft_mode_str(enum map_draft_mode m)
+{
+    switch (m)
+    {
+    case map_draft_auto: { return str_lit("auto"); }
+    case map_draft_on:   { return str_lit("on"); }
+    case map_draft_off:  { return str_lit("off"); }
+    default:             { return str_lit("?"); }
+    }
+}
+
+struct str map_draft_mode_label(enum map_draft_mode m)
+{
+    switch (m)
+    {
+    case map_draft_auto: { return str_lit("Auto"); }
+    case map_draft_on:   { return str_lit("On"); }
+    case map_draft_off:  { return str_lit("Off"); }
+    default:             { return str_lit("?"); }
+    }
+}
+
+enum map_draft_mode map_draft_mode_parse(struct str s)
+{
+    for (enum map_draft_mode m = 0; m < map_draft_mode_len; ++m) {
+        if (str_eq_ci(s, map_draft_mode_str(m))) return m;
+    }
+    return map_draft_auto;
+}

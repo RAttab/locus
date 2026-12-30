@@ -90,17 +90,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 Settled design: [ADR-0024](adr/0024-perf-lighting-cache-quality-and-vram-lru.md).
 Benchmark deltas logged per checkpoint in [`docs/perf_log.md`](perf_log.md).
 
-- **`[neon]` CP-4 — `Lighting Quality` profiles, conservative GPU auto-detect &
-  interaction-scoped Draft mode (`engine`, `map`, `session`, `editor`, `panels`,
-  `chrome`)**:
-  - Replace `light_scale` with `map_light_quality` (`auto`/`high`/`medium`/`low`)
-    and `map_draft_mode` (`auto`/`on`/`off`) + legacy `(light-scale ...)` config
-    migration.
-  - Add `src/engine/perf_hw.c` conservative Linux GPU classifier and
-    `src/editor/light_quality.c` zero-oscillation sticky Draft state machine
-    (`200 ms` idle settle + `editor_settle_draft()`).
-  - Update `Preferences -> General` (inline resolved `Auto (...)` labels),
-    `F3` Performance HUD, and `F12` debug dump.
 - **`[neon]` CP-5 — VRAM-aware byte-budgeted LRU & full-res export scope
   (`assets`, `session`, `panels`, `chrome`, `editor`)**:
   - Split `src/assets/cache_disk.c`; replace `512 MiB` default, item-count caps,

@@ -743,12 +743,13 @@ const struct map_light_preset_cfg *session_light_presets(void) { return &sess.li
 const struct io_export_preset_cfg *session_export_presets(void) { return &sess.export_presets; }
 const struct map_palette_cfg *session_palettes(void) { return &sess.palettes; }
 const struct map_prefs_cfg *session_prefs(void) { return &sess.prefs; }
-struct rgba session_highlight_tint(void)  { return sess.prefs.highlight_tint; }
-uint32_t session_gpu_cache_mb(void)       { return sess.prefs.gpu_cache_mb; }
-uint32_t session_autosave_sec(void)       { return sess.prefs.autosave_sec; }
-float session_light_scale(void)           { return sess.prefs.light_scale; }
-bool session_backup_on_save(void)         { return sess.prefs.backup_on_save; }
-bool session_nonprint_outline(void)       { return sess.prefs.nonprint_outline; }
+struct rgba session_highlight_tint(void)           { return sess.prefs.highlight_tint; }
+uint32_t session_gpu_cache_mb(void)                { return sess.prefs.gpu_cache_mb; }
+uint32_t session_autosave_sec(void)                { return sess.prefs.autosave_sec; }
+enum map_light_quality session_light_quality(void) { return sess.prefs.light_quality; }
+enum map_draft_mode session_draft_mode(void)       { return sess.prefs.draft_mode; }
+bool session_backup_on_save(void)                  { return sess.prefs.backup_on_save; }
+bool session_nonprint_outline(void)                { return sess.prefs.nonprint_outline; }
 const map_layer_def_arr *session_default_layers(void) { return &sess.default_layers; }
 
 struct str session_map_export_preset(void)
@@ -829,15 +830,17 @@ void session_set_cfg_path(struct str path)
     if (sess.map)
         map_layer_def_arr_copy(&sess.map->default_layers, &sess.default_layers);
 
+    bool quality_changed =
+        prev_prefs.light_quality != sess.prefs.light_quality ||
+        prev_prefs.draft_mode != sess.prefs.draft_mode;
     uint32_t topics = session_topic_presets;
     if (!rgba_eq(prev_prefs.highlight_tint, sess.prefs.highlight_tint) ||
         prev_prefs.gpu_cache_mb != sess.prefs.gpu_cache_mb ||
-        prev_prefs.light_scale != sess.prefs.light_scale ||
+        quality_changed ||
         prev_prefs.nonprint_outline != sess.prefs.nonprint_outline)
     {
         topics |= session_topic_viewport;
-        if (prev_prefs.light_scale != sess.prefs.light_scale)
-            topics |= session_topic_lights;
+        if (quality_changed) topics |= session_topic_lights;
     }
     session_emit(topics);
 }
@@ -924,8 +927,11 @@ bool session_apply_prefs(struct session_prefs_update u)
     struct map_prefs_cfg next_prefs = u.prefs ? *u.prefs : sess.prefs;
     next_prefs.gpu_cache_mb = map_prefs_clamp_gpu_mb(next_prefs.gpu_cache_mb);
     next_prefs.autosave_sec = map_prefs_snap_autosave_sec(next_prefs.autosave_sec);
-    next_prefs.light_scale = map_prefs_snap_light_scale((double) next_prefs.light_scale);
-    bool light_scale_changed = (next_prefs.light_scale != sess.prefs.light_scale);
+    next_prefs.light_quality = map_prefs_clamp_light_quality(next_prefs.light_quality);
+    next_prefs.draft_mode = map_prefs_clamp_draft_mode(next_prefs.draft_mode);
+    bool quality_changed =
+        next_prefs.light_quality != sess.prefs.light_quality ||
+        next_prefs.draft_mode != sess.prefs.draft_mode;
 
     locus_cleanup(map_layer_def_arr_free) map_layer_def_arr norm_layers = {0};
     map_layer_def_arr_copy(&norm_layers, eff_layers);
@@ -950,7 +956,7 @@ bool session_apply_prefs(struct session_prefs_update u)
     session_sync_gpu_budget();
 
     uint32_t topics = session_topic_presets | session_topic_viewport;
-    if (light_scale_changed) topics |= session_topic_lights;
+    if (quality_changed) topics |= session_topic_lights;
     session_emit(topics);
     return true;
 }

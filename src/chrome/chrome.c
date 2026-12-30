@@ -76,6 +76,7 @@ static struct
     struct chrome_view_state views[chrome_view_len];
     struct ui_panel *cursor_panel;
     struct { io_level_render_fn fn; void *ctx; } level_renderer;
+    struct { chrome_draft_settle_fn fn; void *ctx; } draft_settler;
 } chrome = { .init = false };
 
 static void chrome_ui_log_cb(struct str msg, void *)
@@ -250,6 +251,12 @@ io_level_render_fn chrome_level_renderer(void **out_ctx)
 {
     if (out_ctx) *out_ctx = chrome.level_renderer.ctx;
     return chrome.level_renderer.fn;
+}
+
+void chrome_set_draft_settler(chrome_draft_settle_fn fn, void *ctx)
+{
+    chrome.draft_settler.fn = fn;
+    chrome.draft_settler.ctx = ctx;
 }
 
 bool chrome_render_map_thumb(uint32_t max_px, u8_arr *out_webp)

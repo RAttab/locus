@@ -42,6 +42,7 @@ static struct str engine_headless_drm_node(void);
 #include "engine/threads.c"
 #include "engine/events.c"
 #include "engine/perf.c"
+#include "engine/perf_hw.c"
 #include "engine/perf_rec.c"
 #include "engine/shaders.c"
 #include "engine/textures.c"

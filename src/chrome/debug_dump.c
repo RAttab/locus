@@ -34,12 +34,18 @@ static void chrome_debug_dump_header(struct strbuf *out, const char *ts)
 
     locus_cleanup(strbuf_free) struct strbuf hi_hex = {0};
     rgba_fmt_hex(hi_tint, &hi_hex);
+    struct str qual_s = map_light_quality_str(session_light_quality());
+    struct str draft_s = map_draft_mode_str(session_draft_mode());
+    const struct engine_perf_frame *pf = engine_perf_latest_ready();
+    float eff_scale = pf ? pf->counts.light.scale : 0.0f;
     strbuf_fmt(out,
-            "toggles: snap=%d grid=%d light=%d ruler=%d coords=%d hi=%d hi_tint=%s gpu_cache_mb=%u\n",
+            "toggles: snap=%d grid=%d light=%d ruler=%d coords=%d hi=%d hi_tint=%s "
+            "gpu_cache_mb=%u quality=%.*s draft=%.*s eff_scale=%.2f\n",
             (int) session_snap(), (int) session_grid(), (int) session_lighting(),
             (int) session_ruler(), (int) session_coords_on_cursor(),
             (int) session_highlight_active(),
-            strbuf_cstr(&hi_hex), session_gpu_cache_mb());
+            strbuf_cstr(&hi_hex), session_gpu_cache_mb(),
+            str_fmt(qual_s), str_fmt(draft_s), (double) eff_scale);
 
     const struct ui_panel *fp = ui_focus_panel();
     const struct ui_widget *fw = ui_focus_element();

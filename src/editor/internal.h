@@ -24,6 +24,57 @@ struct editor_vis_portal
     uint32_t next; // 1-based next index in editor.vis.portals (0 = tail)
 };
 
+struct editor_light_tier_params
+{
+    enum engine_gpu_tier base_tier;
+    float scale;
+    uint16_t max_march_steps;
+    uint8_t roof_sun_taps;
+    uint8_t max_transit_steps;
+    bool allow_denoise;
+    bool force_hard_walls;
+    bool allow_soft_objs;
+    bool fast_ao;
+    bool draft;
+};
+
+struct editor_draft_step_in
+{
+    enum map_draft_mode mode;
+    enum engine_gpu_tier base_tier;
+    bool hold;
+    bool cam_impulse;
+    sys_ts now;
+    uint64_t cur_seq;
+    struct { bool has; uint64_t seq, frame_ns; } ready;
+};
+
+struct editor_draft_state
+{
+    bool active;
+    bool in_gesture;
+    uint8_t slow_streak;
+    uint64_t gesture_seq;
+    uint64_t last_eval_seq;
+    bool has_eval;
+    sys_ts last_activity_ts;
+    struct render_proj last_cam;
+    bool has_cam;
+    void *ui_drag_widget;
+    struct
+    {
+        bool active;
+        enum map_light_quality quality;
+        enum map_draft_mode draft;
+    } force;
+};
+
+enum engine_gpu_tier editor_light_resolve_tier(enum map_light_quality);
+struct editor_light_tier_params editor_light_tier_defaults(enum engine_gpu_tier);
+struct editor_light_tier_params editor_light_oracle_quality(void);
+struct editor_light_tier_params editor_light_apply_draft(struct editor_light_tier_params);
+bool editor_draft_step(struct editor_draft_state *, struct editor_draft_step_in);
+
 struct editor_light_rt
 {
     struct render_target *albedo;
@@ -71,7 +122,7 @@ struct editor_light_rt
         struct render_proj cam_world;
         struct dim vp;
         struct engine_scale eng_scale;
-        float scale;
+        struct editor_light_tier_params q;
         double wall_ppc;
         bool obj_shadows;
         bool smooth_obj_edges;
@@ -166,13 +217,14 @@ struct editor
             struct engine_scale eng_scale;
             uint64_t tex_gen;
             double ppc;
-            float light_scale;
+            struct editor_light_tier_params q;
             bool lighting;
             bool had_pending;
             bool valid;
         } cache;
     } blur;
 
+    struct editor_draft_state quality;
     struct editor_light_rt light;
     struct editor_mesh_cache cache;
     struct editor_brush_gpu brush_gpu;
@@ -268,6 +320,7 @@ void editor_area_pick_canvas_render(render_layer base, struct rect area);
 void editor_area_bool_canvas_event(struct rect area);
 void editor_area_bool_canvas_render(render_layer base, struct rect area);
 void editor_area_bool_cancel_drag(void);
+bool editor_area_bool_is_dragging(void);
 bool editor_area_inspect_poll_cmds(struct editor_curve_edit *ce, bool *out_cancel);
 
 void editor_populate_layer_dropdown(

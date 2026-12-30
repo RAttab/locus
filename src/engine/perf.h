@@ -53,6 +53,16 @@ enum engine_vram_driver : uint8_t
     engine_vram_driver_ati,
 };
 
+enum engine_gpu_tier : uint8_t
+{
+    engine_gpu_tier_nil = 0,
+    engine_gpu_tier_high,   // Discrete GPU with > 1 GiB dedicated VRAM
+    engine_gpu_tier_medium, // Integrated/UMA/SoC GPU, unknown VRAM, or <= 1 GiB dedicated VRAM
+    engine_gpu_tier_low,    // Software rasterizer (llvmpipe, softpipe, swrast, lavapipe)
+    engine_gpu_tier_len,
+};
+static_assert(sizeof(enum engine_gpu_tier) == 1);
+
 enum engine_perf_light_bits : uint8_t
 {
     engine_perf_light_walls   = 1u << 0,
@@ -73,7 +83,13 @@ enum engine_perf_light_bits : uint8_t
 struct engine_perf_counters
 {
     struct { uint32_t draws, quads, tris; } render;
-    struct { uint32_t walls, wall_idx, statics, dyns; enum engine_perf_light_bits dirty; } light;
+    struct
+    {
+        uint32_t walls, wall_idx, statics, dyns;
+        float scale;
+        bool draft;
+        enum engine_perf_light_bits dirty;
+    } light;
     struct { uint32_t mesh_hits, mesh_misses, brush_uploads; } cache;
 };
 
@@ -113,6 +129,19 @@ struct engine_gl_info
     bool is_software;
 };
 
+struct engine_gpu_profile
+{
+    enum engine_gpu_tier tier;
+    struct str short_name;
+    uint64_t dedicated_vram_bytes;
+    uint64_t gtt_bytes;
+    uint64_t sys_ram_bytes;
+    uint32_t auto_cache_mb; // [256 .. 4096] MiB (64-MiB aligned); 512 fallback without GL
+    uint32_t max_tex_px;    // GL_MAX_TEXTURE_SIZE clamped to [1024 .. image_dim_max]
+    bool is_software;
+    bool is_integrated;
+};
+
 
 // -----------------------------------------------------------------------------
 // api
@@ -147,6 +176,8 @@ void engine_perf_count_brush_upload(uint32_t chunks);
 void engine_perf_count_light_domain(enum engine_perf_light_bits bits);
 void engine_perf_count_light_scene(
         uint32_t walls, uint32_t wall_idx, uint32_t statics, uint32_t dyns);
+void engine_perf_count_light_quality(float scale, bool draft);
+uint64_t engine_perf_cur_seq(void);
 
 void engine_perf_poll_gpu(void);
 void engine_perf_flush(void);
@@ -157,6 +188,8 @@ size_t engine_perf_history(
 
 struct engine_vram_stats engine_vram_snapshot(bool query_driver);
 struct engine_gl_info engine_gl_info(void);
+struct engine_gpu_profile engine_gpu_profile(void);
+struct str engine_gpu_tier_str(enum engine_gpu_tier);
 
 struct str engine_perf_stage_name(enum engine_perf_stage stage);
 struct str engine_vram_cat_name(enum engine_vram_cat cat);

@@ -14,12 +14,47 @@ static void panels_prefs_sync_units_ui(struct panels_prefs *pr)
     ui_button_set_checked(&pr->ui.general.units.met, pr->draft.presets.units == map_units_metric);
 }
 
-static void panels_prefs_sync_light_scale_ui(struct panels_prefs *pr)
+static void panels_prefs_populate_light_quality(struct panels_prefs *pr)
 {
-    bool is_half = map_prefs_snap_light_scale((double) pr->draft.prefs.light_scale)
-        == map_prefs_light_scale_half;
-    ui_button_set_checked(&pr->ui.general.light_scale.full, !is_half);
-    ui_button_set_checked(&pr->ui.general.light_scale.half, is_half);
+    ui_dropdown_clear(&pr->ui.general.light_quality);
+
+    struct engine_gpu_profile prof = engine_gpu_profile();
+    locus_cleanup(strbuf_free) struct strbuf auto_lbl = {0};
+    if (prof.tier != engine_gpu_tier_nil && prof.tier < engine_gpu_tier_len) {
+        struct str tier_s = engine_gpu_tier_str(prof.tier);
+        if (prof.short_name.len > 0) {
+            strbuf_setf(&auto_lbl, "Auto (%.*s \xe2\x80\x94 %.*s)",
+                    str_fmt(tier_s), str_fmt(prof.short_name));
+        }
+        else {
+            strbuf_setf(&auto_lbl, "Auto (%.*s)", str_fmt(tier_s));
+        }
+    }
+    else {
+        strbuf_set_cstr(&auto_lbl, "Auto");
+    }
+
+    ui_dropdown_add(&pr->ui.general.light_quality, (struct ui_dropdown_item) {
+        .id = (uint64_t) map_light_quality_auto + 1U,
+        .str = strbuf_str(&auto_lbl),
+    });
+    for (enum map_light_quality q = map_light_quality_high; q < map_light_quality_len; ++q) {
+        ui_dropdown_add(&pr->ui.general.light_quality, (struct ui_dropdown_item) {
+            .id = (uint64_t) q + 1U,
+            .str = map_light_quality_label(q),
+        });
+    }
+
+    enum map_light_quality cur = map_prefs_clamp_light_quality(pr->draft.prefs.light_quality);
+    (void) ui_dropdown_select(&pr->ui.general.light_quality, (uint64_t) cur + 1U);
+}
+
+static void panels_prefs_sync_draft_ui(struct panels_prefs *pr)
+{
+    enum map_draft_mode dm = map_prefs_clamp_draft_mode(pr->draft.prefs.draft_mode);
+    ui_button_set_checked(&pr->ui.general.draft.auto_btn, dm == map_draft_auto);
+    ui_button_set_checked(&pr->ui.general.draft.on, dm == map_draft_on);
+    ui_button_set_checked(&pr->ui.general.draft.off, dm == map_draft_off);
 }
 
 static uint64_t panels_prefs_autosave_id(uint32_t sec)
@@ -87,18 +122,29 @@ static void panels_prefs_event_general(struct panels_prefs *pr)
         panels_print_form_set_units(&pr->exp.form, pr->draft.presets.units);
     }
 
-    bool ls_changed = false;
-    if (ui_button_event(&pr->ui.general.light_scale.full)) {
-        pr->draft.prefs.light_scale = map_prefs_light_scale_def;
-        ls_changed = true;
-    }
-    if (ui_button_event(&pr->ui.general.light_scale.half)) {
-        pr->draft.prefs.light_scale = map_prefs_light_scale_half;
-        ls_changed = true;
-    }
-    if (ls_changed) {
+    if (ui_dropdown_event(&pr->ui.general.light_quality)) {
         pr->save_err = nullptr;
-        panels_prefs_sync_light_scale_ui(pr);
+        uint64_t id = ui_dropdown_selected(&pr->ui.general.light_quality);
+        if (id >= 1U && id <= (uint64_t) map_light_quality_len)
+            pr->draft.prefs.light_quality = (enum map_light_quality) (id - 1U);
+    }
+
+    bool dm_changed = false;
+    if (ui_button_event(&pr->ui.general.draft.auto_btn)) {
+        pr->draft.prefs.draft_mode = map_draft_auto;
+        dm_changed = true;
+    }
+    if (ui_button_event(&pr->ui.general.draft.on)) {
+        pr->draft.prefs.draft_mode = map_draft_on;
+        dm_changed = true;
+    }
+    if (ui_button_event(&pr->ui.general.draft.off)) {
+        pr->draft.prefs.draft_mode = map_draft_off;
+        dm_changed = true;
+    }
+    if (dm_changed) {
+        pr->save_err = nullptr;
+        panels_prefs_sync_draft_ui(pr);
     }
 
     if (ui_color_event(&pr->ui.general.hi_tint)) {
@@ -215,7 +261,7 @@ static void panels_prefs_build_layout(struct panels_prefs *pr)
 
             ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_md,
                    .handle = &pr->node.general) {
-                ui_form(panels_st.prefs.lbl_w) {
+                ui_form(panels_st.prefs.gen_lbl_w) {
                     ui_text("Unit System", .variant = ui_label_small);
                     ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
                         ui_item(&pr->ui.general.units.imp, .w = ui_grow(1));
@@ -226,11 +272,14 @@ static void panels_prefs_build_layout(struct panels_prefs *pr)
                             .help = "Wash color applied to selected items or the active layer when Highlight Selection / Active Layer (Shift+H) is enabled.");
                     ui_field("Texture Cache", &pr->ui.general.gpu_cache,
                             .help = "GPU VRAM budget (in MiB) for full-resolution canvas textures. Raise this on large maps with many assets if textures reload while panning.");
-                    ui_text("Lightmap Scale", .variant = ui_label_small);
+                    ui_field("Lighting Quality", &pr->ui.general.light_quality,
+                            .help = "Live viewport lighting resolution and shadow fidelity. Auto chooses High, Medium, or Low for your GPU; image and print exports always render at High (1.0x).");
+                    ui_text("Draft While Editing", .variant = ui_label_small);
                     ui_row(.w = ui_grow(1), .gap = ui_gap_xs, .align = ui_align_center) {
-                        ui_item(&pr->ui.general.light_scale.full, .w = ui_grow(1));
-                        ui_item(&pr->ui.general.light_scale.half, .w = ui_grow(1));
-                        ui_help("Resolution of the live viewport lighting pass (1.0x crisp shadows, 0.5x faster on large screens). Image and print exports always render at full 1.0x.");
+                        ui_item(&pr->ui.general.draft.auto_btn, .w = ui_grow(1));
+                        ui_item(&pr->ui.general.draft.on, .w = ui_grow(1));
+                        ui_item(&pr->ui.general.draft.off, .w = ui_grow(1));
+                        ui_help("Temporarily step down live lighting detail during active camera or tool drags, then settle back cleanly when idle. Auto engages only when frames exceed 16.6 ms; Low stays unchanged.");
                     }
                     ui_field("Autosave", &pr->ui.general.autosave,
                             .help = "Maximum interval between crash-recovery snapshots while a map has unsaved changes (also saves sooner after an idle pause). Set to Off to disable.");
@@ -304,14 +353,16 @@ static void panels_prefs_show_arg(void *state, uint64_t tab_id)
     panels_prefs_open_palettes(pr);
 
     pr->draft.prefs = *session_prefs();
-    pr->draft.prefs.light_scale = map_prefs_snap_light_scale((double) pr->draft.prefs.light_scale);
+    pr->draft.prefs.light_quality = map_prefs_clamp_light_quality(pr->draft.prefs.light_quality);
+    pr->draft.prefs.draft_mode = map_prefs_clamp_draft_mode(pr->draft.prefs.draft_mode);
     pr->draft.prefs.autosave_sec = map_prefs_snap_autosave_sec(pr->draft.prefs.autosave_sec);
     ui_color_set(&pr->ui.general.hi_tint, pr->draft.prefs.highlight_tint);
     ui_slider_set(&pr->ui.general.gpu_cache, (double) pr->draft.prefs.gpu_cache_mb);
     (void) ui_dropdown_select(&pr->ui.general.autosave, panels_prefs_autosave_id(pr->draft.prefs.autosave_sec));
     ui_checkbox_set_checked(&pr->ui.general.backup, pr->draft.prefs.backup_on_save);
     ui_checkbox_set_checked(&pr->ui.general.nonprint_outline, pr->draft.prefs.nonprint_outline);
-    panels_prefs_sync_light_scale_ui(pr);
+    panels_prefs_populate_light_quality(pr);
+    panels_prefs_sync_draft_ui(pr);
 
     if (tab_id < chrome_prefs_tab_general || tab_id > chrome_prefs_tab_palettes)
         tab_id = chrome_prefs_tab_general;
@@ -387,9 +438,11 @@ static void panels_prefs_init(struct chrome_view_state *state)
                     .imp = ui_button(.text = "Imperial (in, ft)", .toggle = true, .id = "units_imperial"),
                     .met = ui_button(.text = "Metric (mm, m)",    .toggle = true, .id = "units_metric"),
                 },
-                .light_scale = {
-                    .full = ui_button(.text = "1.0x", .toggle = true, .id = "light_scale_1"),
-                    .half = ui_button(.text = "0.5x", .toggle = true, .id = "light_scale_half"),
+                .light_quality = ui_dropdown(.id = "light_quality"),
+                .draft = {
+                    .auto_btn = ui_button(.text = "Auto", .toggle = true, .id = "draft_auto"),
+                    .on       = ui_button(.text = "On",   .toggle = true, .id = "draft_on"),
+                    .off      = ui_button(.text = "Off",  .toggle = true, .id = "draft_off"),
                 },
                 .hi_tint   = ui_color(.value = map_default_highlight_tint, .alpha = true, .show_hex = true, .palette = ui_color_palette_generic, .id = "hi_tint"),
                 .gpu_cache = ui_slider(

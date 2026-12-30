@@ -9,7 +9,8 @@
 // -----------------------------------------------------------------------------
 struct editor_level_render_opts;
 static bool editor_prepare_below_blur(
-        const struct editor_render_ctx *ctx, bool lit, struct uv *out_uv);
+        const struct editor_render_ctx *ctx, bool lit,
+        struct editor_light_tier_params q, struct uv *out_uv);
 static bool editor_export_blur_below(
         const struct editor_render_ctx *ctx, bool show_lighting, struct render_target **out_dst);
 
@@ -496,14 +497,18 @@ void editor_canvas_render(struct editor *ed, struct rect area)
         .draw_overlays = true,
     };
 
+    struct render_proj cam_world = editor_light_cam_world(area);
+    struct editor_light_tier_params q = editor_light_eval_quality(ed, sys_now(), cam_world);
+    engine_perf_count_light_quality(q.scale, q.draft);
+
     if (session_lighting() && lvl) {
-        if (!preview_bg && editor_prepare_below_blur(&rctx, true, &ropts.blur_uv))
+        if (!preview_bg && editor_prepare_below_blur(&rctx, true, q, &ropts.blur_uv))
             ropts.blur_dst = ed->blur.dst;
         if (editor_light_sync_cache(&rctx, &ed->light, (struct editor_light_sync_opts) {
                 .eng_scale = engine_scale(),
                 .vp_scale = 1.0,
                 .wall_ppc = editor_px_per_cell(),
-                .light_scale = session_light_scale(),
+                .quality = q,
                 .allow_pick = true,
                 .track_async = true,
             }))
@@ -513,7 +518,7 @@ void editor_canvas_render(struct editor *ed, struct rect area)
         }
     }
     else {
-        if (!preview_bg && editor_prepare_below_blur(&rctx, false, &ropts.blur_uv))
+        if (!preview_bg && editor_prepare_below_blur(&rctx, false, q, &ropts.blur_uv))
             ropts.blur_dst = ed->blur.dst;
         editor_render_level_unlit(&rctx, l + 1, ropts);
     }
@@ -577,7 +582,7 @@ static bool editor_render_level_tile(
         .eng_scale = { 1.0f, 1.0f },
         .vp_scale = 1.0,
         .wall_ppc = rctx->ppc,
-        .light_scale = 1.0f,
+        .quality = editor_light_oracle_quality(),
         .allow_pick = false,
         .track_async = false,
     });

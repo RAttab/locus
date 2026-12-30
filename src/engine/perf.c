@@ -14,6 +14,9 @@ constexpr size_t perf_stack_cap = 16;
 
 static void perf_rec_on_frame(const struct engine_perf_frame *f);
 static void perf_rec_close(void);
+static void perf_hw_init(void);
+static void perf_hw_close(void);
+static struct str perf_hw_drm_node(void);
 
 struct perf_gpu_slot
 {
@@ -150,36 +153,40 @@ static void perf_init(void)
     enum engine_perf_src saved_mask = perf.detailed_mask;
     perf = (typeof(perf)) { .detailed_mask = saved_mask };
 
-    if (!engine_has_gl()) return;
+    if (engine_has_gl()) {
+        const char *ren = (const char *) glGetString(GL_RENDERER);
+        const char *ven = (const char *) glGetString(GL_VENDOR);
+        const char *ver = (const char *) glGetString(GL_VERSION);
+        if (ren) strbuf_set_cstr(&perf.gl.renderer, ren);
+        if (ven) strbuf_set_cstr(&perf.gl.vendor, ven);
+        if (ver) strbuf_set_cstr(&perf.gl.version, ver);
 
-    const char *ren = (const char *) glGetString(GL_RENDERER);
-    const char *ven = (const char *) glGetString(GL_VENDOR);
-    const char *ver = (const char *) glGetString(GL_VERSION);
-    if (ren) strbuf_set_cstr(&perf.gl.renderer, ren);
-    if (ven) strbuf_set_cstr(&perf.gl.vendor, ven);
-    if (ver) strbuf_set_cstr(&perf.gl.version, ver);
+        struct str ren_s = strbuf_str(&perf.gl.renderer);
+        perf.gl.is_software = str_contains_ci(ren_s, str_lit("llvmpipe"))
+                           || str_contains_ci(ren_s, str_lit("softpipe"))
+                           || str_contains_ci(ren_s, str_lit("swrast"))
+                           || str_contains_ci(ren_s, str_lit("lavapipe"));
 
-    struct str ren_s = strbuf_str(&perf.gl.renderer);
-    perf.gl.is_software = str_contains_ci(ren_s, str_lit("llvmpipe"))
-                       || str_contains_ci(ren_s, str_lit("softpipe"))
-                       || str_contains_ci(ren_s, str_lit("swrast"));
-
-    GLint num_ext = 0;
-    glGetIntegerv(GL_NUM_EXTENSIONS, &num_ext);
-    for (GLint i = 0; i < num_ext; ++i) {
-        const char *ext = (const char *) glGetStringi(GL_EXTENSIONS, (GLuint) i);
-        if (!ext) continue;
-        struct str es = make_str_cstr(ext);
-        if (str_eq(es, str_lit("GL_NVX_gpu_memory_info")))
-            perf.gl.has_nvx_meminfo = true;
-        else if (str_eq(es, str_lit("GL_ATI_meminfo")))
-            perf.gl.has_ati_meminfo = true;
+        GLint num_ext = 0;
+        glGetIntegerv(GL_NUM_EXTENSIONS, &num_ext);
+        for (GLint i = 0; i < num_ext; ++i) {
+            const char *ext = (const char *) glGetStringi(GL_EXTENSIONS, (GLuint) i);
+            if (!ext) continue;
+            struct str es = make_str_cstr(ext);
+            if (str_eq(es, str_lit("GL_NVX_gpu_memory_info")))
+                perf.gl.has_nvx_meminfo = true;
+            else if (str_eq(es, str_lit("GL_ATI_meminfo")))
+                perf.gl.has_ati_meminfo = true;
+        }
     }
+
+    perf_hw_init();
 }
 
 static void perf_close(void)
 {
     perf_rec_close();
+    perf_hw_close();
     if (engine_has_gl()) {
         for (size_t i = 0; i < perf_gpu_ring_cap; ++i) {
             struct perf_gpu_slot *slot = &perf.gpu.ring[i];
@@ -467,6 +474,18 @@ void engine_perf_count_light_scene(
     perf.cur.counts.light.dyns = dyns;
 }
 
+void engine_perf_count_light_quality(float scale, bool draft)
+{
+    if (!perf.in_frame) return;
+    perf.cur.counts.light.scale = scale;
+    perf.cur.counts.light.draft = draft;
+}
+
+uint64_t engine_perf_cur_seq(void)
+{
+    return perf.seq;
+}
+
 void engine_perf_poll_gpu(void)
 {
     perf_gpu_drain(false);
@@ -550,11 +569,13 @@ struct engine_vram_stats engine_vram_snapshot(bool query_driver)
 struct engine_gl_info engine_gl_info(void)
 {
     if (!engine_has_gl()) return (struct engine_gl_info) {0};
+    struct str drm = engine_headless_drm_node();
+    if (!drm.len) drm = perf_hw_drm_node();
     return (struct engine_gl_info) {
         .renderer = strbuf_str(&perf.gl.renderer),
         .vendor = strbuf_str(&perf.gl.vendor),
         .version = strbuf_str(&perf.gl.version),
-        .drm_node = engine_headless_drm_node(),
+        .drm_node = drm,
         .is_software = perf.gl.is_software,
     };
 }

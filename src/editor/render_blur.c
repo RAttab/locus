@@ -236,7 +236,7 @@ static bool editor_blur_cache_hit(
         double cur_ppc,
         struct engine_scale sc,
         bool lit,
-        float lscale,
+        struct editor_light_tier_params q,
         uint64_t tex_gen,
         bool assets_pending)
 {
@@ -251,7 +251,7 @@ static bool editor_blur_cache_hit(
         ed->blur.cache.eng_scale.x != sc.x ||
         ed->blur.cache.eng_scale.y != sc.y ||
         ed->blur.cache.lighting != lit ||
-        fabsf(ed->blur.cache.light_scale - lscale) > 1e-6f)
+        (lit && !editor_light_tier_params_eq(ed->blur.cache.q, q)))
     {
         return false;
     }
@@ -276,7 +276,8 @@ static bool editor_blur_cache_hit(
 }
 
 static bool editor_prepare_below_blur(
-        const struct editor_render_ctx *ctx, bool lit, struct uv *out_uv)
+        const struct editor_render_ctx *ctx, bool lit,
+        struct editor_light_tier_params q, struct uv *out_uv)
 {
     *out_uv = uv_fbo();
     const struct map_level *below_lvl = editor_blur_below_level(ctx);
@@ -288,7 +289,7 @@ static bool editor_prepare_below_blur(
 
     struct render_proj cam_world = editor_light_cam_world(ctx->area);
     struct engine_scale sc = engine_scale();
-    float lscale = lit ? session_light_scale() : 0.0f;
+    struct editor_light_tier_params use_q = lit ? q : (struct editor_light_tier_params) {0};
     struct assets_db *db = session_assets_db();
     uint64_t tex_gen = db ? assets_db_tex_gen(db) : 0U;
     bool assets_pending = db && assets_db_pending(db);
@@ -300,7 +301,7 @@ static bool editor_prepare_below_blur(
     }
 
     if (!resized && editor_blur_cache_hit(
-            ctx, below_lvl, cam_world, cur_ppc, sc, lit, lscale, tex_gen, assets_pending))
+            ctx, below_lvl, cam_world, cur_ppc, sc, lit, use_q, tex_gen, assets_pending))
     {
         *out_uv = editor_blur_sub_uv(cam_world, ed->blur.cache.blur.world);
         return true;
@@ -324,7 +325,7 @@ static bool editor_prepare_below_blur(
         .light = &ed->blur.light,
         .light_opts = {
             .eng_scale = sc, .vp_scale = 0.5, .wall_ppc = cur_ppc,
-            .light_scale = lscale, .allow_pick = false, .track_async = true,
+            .quality = use_q, .allow_pick = false, .track_async = true,
             .cache_layers = 32U, .sync_cache = true,
         },
         .world_proj = blur_world,
@@ -347,7 +348,7 @@ static bool editor_prepare_below_blur(
         .eng_scale = sc,
         .tex_gen = end_tex_gen,
         .ppc = cur_ppc,
-        .light_scale = lscale,
+        .q = use_q,
         .lighting = lit,
         .had_pending = pending,
         .valid = ok,
@@ -395,7 +396,7 @@ static bool editor_export_blur_below(
             .eng_scale = sc,
             .vp_scale = 0.5,
             .wall_ppc = ctx->ppc,
-            .light_scale = 1.0f,
+            .quality = editor_light_oracle_quality(),
             .allow_pick = false,
             .track_async = false,
         },

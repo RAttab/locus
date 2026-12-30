@@ -410,6 +410,13 @@ static void editor_light_on_session_change(struct editor *ed, uint32_t dirty)
         if (rt->cache) render_light_cache_invalidate_all(rt->cache, true);
     }
 
+    if ((dirty & (session_topic_lights | session_topic_layers | session_topic_entities)) &&
+        ui_capture_any() && !ed->pan.active)
+    {
+        void *w = ui_capture_widget();
+        if (w) ed->quality.ui_drag_widget = w;
+    }
+
     if (dirty & session_topic_lights) {
         if (!lvl || !rt->last.has_env || !map_light_env_eq(&lvl->lighting, &rt->last.env)) {
             rt->dirty.env = true;
@@ -420,10 +427,12 @@ static void editor_light_on_session_change(struct editor *ed, uint32_t dirty)
     }
 
     if (dirty & session_topic_viewport) {
-        float lscale = session_light_scale();
-        if (lscale != rt->last.scale) rt->dirty.quality = true;
+        struct editor_light_tier_params base =
+            editor_light_tier_defaults(editor_light_resolve_tier(session_light_quality()));
+        if (!editor_light_tier_params_eq(base, rt->last.q))
+            rt->dirty.quality = true;
         if (ed->blur.cache.valid && ed->blur.cache.lighting &&
-            lscale != ed->blur.cache.light_scale)
+            !editor_light_tier_params_eq(base, ed->blur.cache.q))
         {
             ed->blur.cache.valid = false;
             if (ed->blur.light.rl || ed->blur.light.cache)
@@ -483,11 +492,11 @@ static bool editor_light_ensure_cache(
             .overscan = editor_light_overscan,
             .cpu_budget = cpu_b,
             .gpu_budget = gpu_b,
-            .quality = editor_light_make_opts(ctx->lvl, want_px, cam_world, opts.light_scale),
+            .quality = editor_light_make_opts(ctx->lvl, want_px, cam_world, opts.quality),
         });
         if (!rt->cache) return false;
         rt->last.lvl_id = ctx->lvl->id;
-        rt->last.scale = opts.light_scale;
+        rt->last.q = opts.quality;
         rt->last.obj_shadows = ctx->lvl->lighting.shadows.obj_shadows;
         rt->last.smooth_obj_edges = ctx->lvl->lighting.shadows.smooth_obj_edges;
         editor_light_dirty_all(rt);
@@ -514,13 +523,13 @@ static bool editor_light_sync_cache(
         return false;
     }
 
-    editor_light_track_level_flags(rt, ctx->lvl, opts.light_scale, true);
+    editor_light_track_level_flags(rt, ctx->lvl, opts.quality, true);
     rt->last.cam_world = cam_world;
     if (rt->dirty.quality) {
         render_light_cache_set_quality(rt->cache, (struct render_light_cache_opts) {
             .base_ppc = 64.0f,
             .overscan = editor_light_overscan,
-            .quality = editor_light_make_opts(ctx->lvl, want_px, cam_world, opts.light_scale),
+            .quality = editor_light_make_opts(ctx->lvl, want_px, cam_world, opts.quality),
         });
         rt->dirty.quality = false;
     }
@@ -550,7 +559,7 @@ static bool editor_light_sync_cache(
         .viewport = want_px,
         .world_area = cam_world,
         .focus_world = make_pt(cam_world.x + 0.5 * cam_world.w, cam_world.y + 0.5 * cam_world.h),
-        .target_ppc = (float) (((double) want_px.w / cam_world.w) * (double) opts.light_scale),
+        .target_ppc = (float) (((double) want_px.w / cam_world.w) * (double) opts.quality.scale),
     };
     render_light_cache_solve(rt->cache, view, editor_light_stamp_tile_cb, &stamp_ctx);
     return true;
