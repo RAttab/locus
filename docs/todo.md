@@ -85,20 +85,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Perf — Architectural CPU, GPU/Shader & Adaptive Quality Optimizations
-
-Settled design: [ADR-0024](adr/0024-perf-lighting-cache-quality-and-vram-lru.md).
-Benchmark deltas logged per checkpoint in [`docs/perf_log.md`](perf_log.md).
-
-- **`[neon]` CP-7 — `algos/` visual guides, cumulative benchmark log & final
-  verification (`algos`, `docs`)**:
-  - Author `algos/lighting_cache.html` + targeted subsections in `lighting.html`,
-    `bvh.html`, `search.html`, and `shaders.html`, update `algos/index.html`,
-    validate with `scripts/algos.py` and `scripts/check-docs.py`, and finalize
-    cumulative 5-tier deltas in [`docs/perf_log.md`](perf_log.md).
-
----
-
 ## Backlog
 
 - **Polish Preferences → General tab (`panels/prefs`)**:
@@ -106,9 +92,10 @@ Benchmark deltas logged per checkpoint in [`docs/perf_log.md`](perf_log.md).
   Preferences tab (`General`, [`src/panels/prefs/ui.c`](../src/panels/prefs/ui.c)
   / [`src/panels/prefs/prefs.c`](../src/panels/prefs/prefs.c))—organizing units,
   canvas/display toggles (`Highlight Tint`, `Non-Print Frame`), performance
-  (`Texture Cache`, `Lightmap Scale`), and persistence (`Map Backups`,
-  `Autosave`) into clean sections with consistent control alignment and visual
-  polish per [`docs/visual.md`](visual.md) (sketching an HTML/SVG mock first).
+  (`Texture Cache`, `Lighting Quality`, `Draft While Editing`), and persistence
+  (`Map Backups`, `Autosave`) into clean sections with consistent control
+  alignment and visual polish per [`docs/visual.md`](visual.md) (sketching an
+  HTML/SVG mock first).
 - **Uniform preset controls & string import/export (`chrome`, `panels`, `editor`, `map`, `io`)**:
   - Extract a single consistent preset-selector bar pattern (dropdown +
     `Update` / inline `Save As` / `Manage…` affordances, state syncing, and

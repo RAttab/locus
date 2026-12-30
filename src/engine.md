@@ -306,7 +306,8 @@ textures, and worker threads & priority pools.
   stationary-height dynamic light overlay (`cache->dyn.rl` stamped once per
   `height_world` and added in `light_composite_tiles.frag`), and progressive
   CPU/`engine_perf_latest_ready()` GPU-EMA time-slicing (`budget == 0` sync)
-  drawn in one `render_cmd_light_tiles` call.
+  drawn in one `render_cmd_light_tiles` call (see
+  [`../algos/lighting_cache.html`](../algos/lighting_cache.html)).
 
 ### 7. Worker Threads & Pools (`threads.h`, `threads.c`)
 - `worker_cpu_count()` queries `_SC_NPROCESSORS_ONLN` (minimum `1`).

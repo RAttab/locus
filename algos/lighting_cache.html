@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Locus Algorithms — Cached &amp; Adaptive 2.5D Lighting</title>
+<link rel="stylesheet" href="algos.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="top-row">
+      <h1>Cached &amp; Adaptive 2.5D Lighting</h1>
+      <div class="pages">
+        <a href="index.html">&#x2190; Index</a>
+        <a href="lighting.html">2D Lighting &amp; Shadows</a>
+        <a href="lighting_cache.html" class="active">Lighting Cache &amp; Tiers</a>
+        <a href="raytracing.html">3D Ray-Tracer Oracle</a>
+        <a href="blur.html">Gaussian Blur</a>
+        <a href="shaders.html">Shaders</a>
+      </div>
+    </div>
+    <nav>
+      <a href="#glossary">Glossary</a>
+      <a href="#dirty-lattice">1. Dirty Lattice &amp; Dyn Split</a>
+      <a href="#tiled-lightmap">2. Tiled Lightmap Array</a>
+      <a href="#spatial-culling">3. Culling &amp; Mip Leaping</a>
+      <a href="#quality-and-lru">4. Tiers, Draft, Blur &amp; LRU</a>
+    </nav>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- GLOSSARY                                                              -->
+  <!-- ===================================================================== -->
+  <section id="glossary">
+    <h2>Plain-English Glossary &amp; Architecture Map</h2>
+    <div class="intuition">
+      <div class="intuition-title">Start Here</div>
+      <p>
+        Evaluating 2.5D soft shadows, contact AO, and heightfield raymarching across every pixel of a
+        1440p screen on every camera pan or brush stroke wastes GPU time when the world itself hasn't
+        changed. Locus solves this by separating <strong>what changed</strong> (a 7-bit dirty-domain
+        lattice), <strong>where static light lives</strong> (a world-space <code>272&#x00D7;272</code>
+        <code>GL_TEXTURE_2D_ARRAY</code> tile pool with dyadic zoom-LODs), <strong>what each pass
+        tests</strong> (BVH/grid culling and min/max mip leaping), and <strong>how fast the GPU
+        should work</strong> (conservative hardware tiers, zero-oscillation interaction Draft mode,
+        <code>1.5&#x00D7;</code> overscan below-level blur, and working-set-aware VRAM LRU).
+      </p>
+    </div>
+
+    <div class="syms">
+      <div class="syms-title">Core Symbols &amp; Constants</div>
+      <table>
+        <tr>
+          <td><code>session_light_domain</code></td>
+          <td>7-bit dirty lattice emitted by <code>session</code> mutations: <code>albedo</code> (<code>1&lt;&lt;0</code>), <code>walls</code> (<code>1&lt;&lt;1</code>), <code>heights</code> (<code>1&lt;&lt;2</code>), <code>roof</code> (<code>1&lt;&lt;3</code>), <code>lights</code> (<code>1&lt;&lt;4</code>), <code>env</code> (<code>1&lt;&lt;5</code>), <code>global</code> (<code>1&lt;&lt;6</code>); <code>dyn</code> tracks the isolated live-dragged <code>dyn_light_id</code>.</td>
+        </tr>
+        <tr>
+          <td><code>256 + 2&#x00D7;8 = 272 px</code></td>
+          <td>World-space static lightmap tile resolution: <code>render_light_tile_inner_px = 256</code> composited texels surrounded by <code>render_light_tile_gutter_px = 8</code> padding per edge (<code>render_light_tile_full_px = 272</code>).</td>
+        </tr>
+        <tr>
+          <td><code>k &#x2208; [&#x2212;3..+3]</code></td>
+          <td>Dyadic power-of-2 zoom-LOD level (<code>light_cache_min_lod = -3</code> to <code>light_cache_max_lod = 3</code>), baking at density <code>ppc(k) = base_ppc &#x00B7; 2<sup>k</sup></code> (default <code>base_ppc = 64</code> px/cell).</td>
+        </tr>
+        <tr>
+          <td><code>editor_draft_state</code></td>
+          <td>Sticky interaction-scoped Draft mode state machine (<code>Auto</code> / <code>On</code> / <code>Off</code>): engages on <code>2 &#x00D7; &gt;16.6 ms</code> or <code>1 &#x00D7; &#x2265;33.3 ms</code> gesture frames and settles <code>200 ms</code> after input stops.</td>
+        </tr>
+        <tr>
+          <td><code>cache_lru</code> tiers</td>
+          <td>Pure byte-budgeted GPU texture LRUs in <code>assets/cache_lru.c</code>: <code>canvas</code> (Auto <code>256..4096 MiB</code>), <code>thumbs</code> (<code>32..128 MiB</code>), <code>previews</code> (<code>32 MiB</code>), and ephemeral <code>export.lru</code> inside <code>assets_export_scope(db)</code>.</td>
+        </tr>
+      </table>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- SECTION 1: DIRTY LATTICE & DYNAMIC LIGHT SPLIT                        -->
+  <!-- ===================================================================== -->
+  <section id="dirty-lattice">
+    <h2>1. Fine-Grained Dirty Lattice &amp; Dynamic Light Split</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>
+        Previously, editing a brush stroke on an unshadowed layer or toggling a door could mark the
+        entire lighting environment dirty, flushing every cached pass and static lightmap tile.
+        <code>session_light_edit</code> records both <em>which</em> domain bits changed and the
+        affected world bounding box (plus <code>max_h</code> / <code>inf_height</code>), so
+        non-occluding edits never touch lightmaps and dragging a single torch updates only the
+        dynamic overlay.
+      </p>
+    </div>
+
+    <div class="syms">
+      <div class="syms-title">Symbol Glossary — Dirty Domains &amp; Superposition</div>
+      <table>
+        <tr>
+          <td><math><msub><mi>E</mi><mi>static</mi></msub><mo>,</mo><msub><mi>E</mi><mi>dyn</mi></msub></math></td>
+          <td>Linear HDR irradiance from ambient + sun + stationary lights (<math><msub><mi>E</mi><mi>static</mi></msub></math>, baked in cached tiles) and from the actively dragged light <code>dyn_light_id</code> (<math><msub><mi>E</mi><mi>dyn</mi></msub></math>, evaluated in <code>cache-&gt;dyn.rl</code>).</td>
+        </tr>
+        <tr>
+          <td><math><mi>B</mi><mo>(</mo><mo>&#x22C5;</mo><mo>)</mo></math></td>
+          <td>Separable joint bilateral denoise operator (<code>light_denoise.frag</code>) at a fixed joint edge-stopping guide (heights, roof, luminance).</td>
+        </tr>
+        <tr>
+          <td><code>map_light_env_eq</code></td>
+          <td>Structural equality guard preventing <code>session_topic_lights</code> (emitted on single-light drags) from falsely dirtying <code>rt-&gt;dirty.env</code> and invalidating static tiles.</td>
+        </tr>
+      </table>
+    </div>
+
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mi>E</mi><mi>HDR</mi></msub>
+          <mo>=</mo>
+          <msub><mi>E</mi><mi>static</mi></msub><mo>+</mo><msub><mi>E</mi><mi>dyn</mi></msub>
+          <mo>,</mo><mspace width="1.6em"/>
+          <msub><mi>E</mi><mi>total</mi></msub>
+          <mo>&#x2248;</mo>
+          <mi>B</mi><mo>(</mo><msub><mi>E</mi><mi>static</mi></msub><mo>)</mo>
+          <mo>+</mo>
+          <mi>B</mi><mo>(</mo><msub><mi>E</mi><mi>dyn</mi></msub><mo>)</mo>
+        </mrow>
+      </math>
+      <div class="eq-note">
+        Because HDR radiance accumulates linearly before Pass 4 tone mapping (<code>tonemap_soft_shoulder</code>),
+        isolating <code>dyn_light_id</code> into <code>cache-&gt;dyn.rl</code> keeps every static tile
+        intact while moving the light at 120+ FPS. In tiled compositing (<code>light_composite_tiles.frag</code>),
+        <code>tile_lm.rgb + dyn_lm.rgb</code> sums directly at full precision; in untiled <code>render_light</code>,
+        <code>denoise.base</code> caches <math><mi>B</mi><mo>(</mo><msub><mi>E</mi><mi>static</mi></msub><mo>)</mo></math>
+        while scissored bilateral passes update only the dynamic light rectangle.
+      </div>
+    </div>
+
+    <div class="diagram" id="fig-dirty-lattice">
+      <svg viewBox="0 0 940 310" width="940" height="310" xmlns="http://www.w3.org/2000/svg"
+           font-family="ui-sans-serif, system-ui, sans-serif">
+        <defs>
+          <marker id="dl-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#60a5fa"/>
+          </marker>
+          <marker id="dl-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#34d399"/>
+          </marker>
+          <marker id="dl-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#fbbf24"/>
+          </marker>
+          <marker id="dl-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#c084fc"/>
+          </marker>
+        </defs>
+
+        <rect width="940" height="310" rx="10" fill="#0d1118" stroke="#2a3345"/>
+        <text x="22" y="28" fill="#f8fafc" font-size="13.5" font-weight="700">Fine-Grained session_light_edit Dependency DAG</text>
+        <text x="22" y="46" fill="#94a3b8" font-size="11.5">Only downstream GPU domains matching an edit's domain bits and 3D world reach are invalidated</text>
+
+        <!-- Column headers -->
+        <text x="128" y="72" text-anchor="middle" fill="#94a3b8" font-size="11" font-weight="700">SESSION MUTATION</text>
+        <text x="415" y="72" text-anchor="middle" fill="#94a3b8" font-size="11" font-weight="700">DIRTY BIT + REACH</text>
+        <text x="748" y="72" text-anchor="middle" fill="#94a3b8" font-size="11" font-weight="700">GPU / CACHE WORK TRIGGERED</text>
+
+        <!-- Row 1: shadow_h == 0 brush -> albedo only -->
+        <rect x="22" y="84" width="212" height="44" rx="6" fill="#161c26" stroke="#34d399" stroke-width="1.4"/>
+        <text x="128" y="103" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700">Brush / Path (shadow_h == 0)</text>
+        <text x="128" y="119" text-anchor="middle" fill="#94a3b8" font-size="10">Also: Text, UI profile saves (db-&gt;gen)</text>
+        <line x1="234" y1="106" x2="298" y2="106" stroke="#34d399" stroke-width="1.8" marker-end="url(#dl-green)"/>
+
+        <rect x="304" y="84" width="222" height="44" rx="6" fill="#161c26" stroke="#34d399" stroke-width="1.4"/>
+        <text x="415" y="103" text-anchor="middle" fill="#34d399" font-size="11.5" font-weight="700">dom_albedo only</text>
+        <text x="415" y="119" text-anchor="middle" fill="#94a3b8" font-size="10">Zero lighting domains dirtied</text>
+        <line x1="526" y1="106" x2="588" y2="106" stroke="#34d399" stroke-width="1.8" marker-end="url(#dl-green)"/>
+
+        <rect x="594" y="84" width="322" height="44" rx="6" fill="#111622" stroke="#34d399" stroke-width="1.4"/>
+        <text x="755" y="103" text-anchor="middle" fill="#e2e8f0" font-size="11.5" font-weight="700">Re-render albedo FBO + 1-draw Composite</text>
+        <text x="755" y="119" text-anchor="middle" fill="#6ee7b7" font-size="10">0 static lightmap tiles rebaked; 0 height stamps</text>
+
+        <!-- Row 2: Portal light.* / Wall -> walls -->
+        <rect x="22" y="140" width="212" height="44" rx="6" fill="#161c26" stroke="#60a5fa" stroke-width="1.4"/>
+        <text x="128" y="159" text-anchor="middle" fill="#93c5fd" font-size="11.5" font-weight="700">Wall / Portal light.* Toggle</text>
+        <text x="128" y="175" text-anchor="middle" fill="#94a3b8" font-size="10">Open / Closed / Window state or curve</text>
+        <line x1="234" y1="162" x2="298" y2="162" stroke="#60a5fa" stroke-width="1.8" marker-end="url(#dl-blue)"/>
+
+        <rect x="304" y="140" width="222" height="44" rx="6" fill="#161c26" stroke="#60a5fa" stroke-width="1.4"/>
+        <text x="415" y="159" text-anchor="middle" fill="#60a5fa" font-size="11.5" font-weight="700">dom_walls (+ albedo)</text>
+        <text x="415" y="175" text-anchor="middle" fill="#94a3b8" font-size="10">AO pad &#x222A; light wedges &#x222A; sun corridor</text>
+        <line x1="526" y1="162" x2="588" y2="162" stroke="#60a5fa" stroke-width="1.8" marker-end="url(#dl-blue)"/>
+
+        <rect x="594" y="140" width="322" height="44" rx="6" fill="#111622" stroke="#60a5fa" stroke-width="1.4"/>
+        <text x="755" y="159" text-anchor="middle" fill="#e2e8f0" font-size="11.5" font-weight="700">Re-pack wall SSBO + dirty reach tiles only</text>
+        <text x="755" y="175" text-anchor="middle" fill="#93c5fd" font-size="10">Heights &amp; roofs stay intact; off-reach tiles cached</text>
+
+        <!-- Row 3: shadow_h > 0 object / roof -> heights / roof -->
+        <rect x="22" y="196" width="212" height="44" rx="6" fill="#161c26" stroke="#c084fc" stroke-width="1.4"/>
+        <text x="128" y="215" text-anchor="middle" fill="#d8b4fe" font-size="11.5" font-weight="700">Object / Area.roofed Edit</text>
+        <text x="128" y="231" text-anchor="middle" fill="#94a3b8" font-size="10">shadow_h &gt; 0 prop or roof polygon</text>
+        <line x1="234" y1="218" x2="298" y2="218" stroke="#c084fc" stroke-width="1.8" marker-end="url(#dl-purple)"/>
+
+        <rect x="304" y="196" width="222" height="44" rx="6" fill="#161c26" stroke="#c084fc" stroke-width="1.4"/>
+        <text x="415" y="215" text-anchor="middle" fill="#c084fc" font-size="11.5" font-weight="700">dom_heights / dom_roof</text>
+        <text x="415" y="231" text-anchor="middle" fill="#94a3b8" font-size="10">bbox + overscan &#x222A; sun sweep(max_h)</text>
+        <line x1="526" y1="218" x2="588" y2="218" stroke="#c084fc" stroke-width="1.8" marker-end="url(#dl-purple)"/>
+
+        <rect x="594" y="196" width="322" height="44" rx="6" fill="#111622" stroke="#c084fc" stroke-width="1.4"/>
+        <text x="755" y="215" text-anchor="middle" fill="#e2e8f0" font-size="11.5" font-weight="700">Dirty overlapping tiles + dyn.height / roof mip</text>
+        <text x="755" y="231" text-anchor="middle" fill="#d8b4fe" font-size="10">Only shadow-casting tiles rebake on next solve</text>
+
+        <!-- Row 4: dyn_light_id drag -> dyn only -->
+        <rect x="22" y="252" width="212" height="44" rx="6" fill="#161c26" stroke="#fbbf24" stroke-width="1.4"/>
+        <text x="128" y="271" text-anchor="middle" fill="#fde68a" font-size="11.5" font-weight="700">dyn_light_id Gizmo Drag</text>
+        <text x="128" y="287" text-anchor="middle" fill="#94a3b8" font-size="10">Move, resize, aim, or scrub light z</text>
+        <line x1="234" y1="274" x2="298" y2="274" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#dl-amber)"/>
+
+        <rect x="304" y="252" width="222" height="44" rx="6" fill="#161c26" stroke="#fbbf24" stroke-width="1.4"/>
+        <text x="415" y="271" text-anchor="middle" fill="#fbbf24" font-size="11.5" font-weight="700">dom_lights (env guarded)</text>
+        <text x="415" y="287" text-anchor="middle" fill="#94a3b8" font-size="10">map_light_env_eq() keeps env clean</text>
+        <line x1="526" y1="274" x2="588" y2="274" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#dl-amber)"/>
+
+        <rect x="594" y="252" width="322" height="44" rx="6" fill="#111622" stroke="#fbbf24" stroke-width="1.4"/>
+        <text x="755" y="271" text-anchor="middle" fill="#e2e8f0" font-size="11.5" font-weight="700">cache-&gt;dyn.rl only (stationary heights!)</text>
+        <text x="755" y="287" text-anchor="middle" fill="#fde68a" font-size="10">0 static tiles dirtied; albedo retained when clean</text>
+      </svg>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- SECTION 2: TILED LIGHTMAP ARRAY                                       -->
+  <!-- ===================================================================== -->
+  <section id="tiled-lightmap">
+    <h2>2. World-Space Tiled Static Lightmap (<code>GL_TEXTURE_2D_ARRAY</code>)</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>
+        Panning across a map shouldn't re-raymarch lighting that was already computed one second ago.
+        <code>render_light_cache</code> stores static irradiance in world-aligned <code>256&#x00D7;256</code>
+        tiles inside a single <code>GL_RGBA16F</code> <code>GL_TEXTURE_2D_ARRAY</code> pool. Each
+        layer bakes a <code>272&#x00D7;272</code> patch with an <code>8 px</code> border gutter and a
+        world-locked Interleaved Gradient Noise (IGN) phase, so bilateral denoising produces identical
+        filtered values across adjacent tile seams and panning becomes a 1-draw-call GPU quad batch.
+      </p>
+    </div>
+
+    <div class="syms">
+      <div class="syms-title">Symbol Glossary — Tile Geometry, IGN Alignment &amp; LOD Quadtree</div>
+      <table>
+        <tr>
+          <td><math><msub><mi>W</mi><mi>in</mi></msub><mo>,</mo><mi>G</mi><mo>,</mo><msub><mi>W</mi><mi>full</mi></msub></math></td>
+          <td>Tile inner pixel span (<math><mn>256</mn></math>), gutter padding per side (<math><mn>8</mn></math>), and full layer size (<math><mn>272</mn></math>).</td>
+        </tr>
+        <tr>
+          <td><math><msub><mi>R</mi><mi>denoise</mi></msub></math></td>
+          <td>Bilateral filter half-width (<code>light_denoise_radius = 4</code> px in <code>light_denoise.frag</code>), giving <math><mi>G</mi><mo>=</mo><mn>8</mn><mo>&#x2265;</mo><msub><mi>R</mi><mi>denoise</mi></msub><mo>+</mo><mn>1</mn><mo>=</mo><mn>5</mn></math>.</td>
+        </tr>
+        <tr>
+          <td><math><mo>(</mo><msub><mi>t</mi><mi>x</mi></msub><mo>,</mo><msub><mi>t</mi><mi>y</mi></msub><mo>)</mo><mo>,</mo><mi>k</mi></math></td>
+          <td>Integer tile coordinates and dyadic zoom-LOD exponent <math><mi>k</mi><mo>&#x2208;</mo><mo>[</mo><mo>&#x2212;</mo><mn>3..3</mn><mo>]</mo></math> packed into 64-bit key <code>light_cache_key(k, tx, ty)</code>.</td>
+        </tr>
+        <tr>
+          <td><math><msub><mi>u</mi><mi>noise_offset</mi></msub></math></td>
+          <td>2D IGN phase offset anchoring <code>gl_FragCoord.xy</code> in bottom-up FBO coordinates to a shared world-texel integer lattice across single-tile and batched bakes.</td>
+        </tr>
+        <tr>
+          <td><math><mi>f</mi></math></td>
+          <td>Continuous log-density octave <math><msub><mi>log</mi><mn>2</mn></msub><mo>(</mo><msub><mi>ppc</mi><mi>target</mi></msub><mo>/</mo><msub><mi>ppc</mi><mi>base</mi></msub><mo>)</mo></math> with <math><mo>&#x00B1;</mo><mn>0.65</mn></math> hysteresis around <math><mi>k</mi></math> (a <math><mo>&#x00B1;</mo><mn>0.15</mn></math>-octave deadband past the <math><mi>k</mi><mo>&#x00B1;</mo><mn>0.5</mn></math> boundary).</td>
+        </tr>
+      </table>
+    </div>
+
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <mi>G</mi><mo>=</mo><mn>8</mn><mo>&#x2265;</mo><msub><mi>R</mi><mi>denoise</mi></msub><mo>+</mo><mn>1</mn><mo>=</mo><mn>5</mn><mo>,</mo>
+          <mspace width="1.4em"/>
+          <msub><mi>u</mi><mi>noise_offset</mi></msub>
+          <mo>=</mo>
+          <mrow><mo>(</mo>
+            <msub><mi>t</mi><mrow><mi>x</mi><mn>0</mn></mrow></msub><mo>&#x22C5;</mo><mn>256</mn><mo>&#x2212;</mo><mn>8</mn><mo>,</mo><mspace width="0.4em"/>
+            <mo>&#x2212;</mo><mo>(</mo><msub><mi>t</mi><mrow><mi>y</mi><mn>1</mn></mrow></msub><mo>+</mo><mn>1</mn><mo>)</mo><mo>&#x22C5;</mo><mn>256</mn><mo>&#x2212;</mo><mn>8</mn>
+          <mo>)</mo></mrow>
+        </mrow>
+      </math>
+      <div class="eq-note">
+        <strong>Exact Gutter &amp; IGN Proof:</strong> Along a shared vertical seam between tile
+        <code>(tx, ty)</code> and <code>(tx + 1, ty)</code>, pixel <code>x<sub>in</sub> = 255</code> of tile
+        <code>tx</code> sits at FBO texel <code>255 + 8 = 263</code>, so its <code>&#x00B1;4 px</code>
+        bilateral footprint reads <code>[259..267]</code>—strictly inside the baked <code>[0..272)</code>
+        patch (with <code>+1</code> texel margin for <code>GL_LINEAR</code> compositing). Because
+        OpenGL <code>gl_FragCoord.y</code> is bottom-up, a union batch spanning <code>[ty0..ty1]</code>
+        places tile <code>ty</code> at FBO offset <code>dy_fbo = ty1 &#x2212; ty</code>, so
+        <code>gl_FragCoord.xy + u_noise_offset</code> equals the exact same global texel coordinate
+        <code>(tx&#x00B7;256 + ix, &#x2212;(ty+1)&#x00B7;256 + iy)</code> in both single-tile bakes and
+        <code>glCopyImageSubData()</code> union batches!
+      </div>
+    </div>
+
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mi>s</mi><mi>max</mi></msub><mo>=</mo><mfrac><msub><mi>h</mi><mi>eff</mi></msub><mrow><mi>max</mi><mo>(</mo><mi>tan</mi><mi>&#x03B8;</mi><mo>&#x2212;</mo><mi>tan</mi><msub><mi>&#x03B2;</mi><mi>sun</mi></msub><mo>,</mo><mspace width="0.2em"/><msup><mn>10</mn><mrow><mo>&#x2212;</mo><mn>4</mn></mrow></msup><mo>)</mo></mrow></mfrac>
+          <mo>,</mo><mspace width="1.5em"/>
+          <mi>v</mi><mo>&#x2208;</mo><mrow><mo>[</mo><msub><mi>v</mi><mrow><mn>0</mn><mo>,</mo><mi>min</mi></mrow></msub><mo>&#x2212;</mo><msub><mi>p</mi><mi>s</mi></msub><mo>,</mo><mspace width="0.3em"/><msub><mi>v</mi><mrow><mn>0</mn><mo>,</mo><mi>max</mi></mrow></msub><mo>+</mo><msub><mi>p</mi><mi>s</mi></msub><mo>]</mo></mrow>
+          <mspace width="0.5em"/><mtext>with </mtext><msub><mi>p</mi><mi>s</mi></msub><mo>=</mo><mi>max</mi><mo>(</mo><mn>0</mn><mo>,</mo><msub><mi>u</mi><mi>max</mi></msub><mo>&#x2212;</mo><msub><mi>u</mi><mrow><mn>0</mn><mo>,</mo><mi>min</mi></mrow></msub><mo>)</mo><mo>&#x22C5;</mo><mi>tan</mi><msub><mi>&#x03B2;</mi><mi>sun</mi></msub>
+        </mrow>
+      </math>
+      <div class="eq-note">
+        Finite-height walls and props invalidate only tiles inside their local light wedges and
+        bounded sun sweep <code>s_max</code>. Infinite-height walls (<code>h = &#x221E;</code>) invalidate
+        the full directional ray corridor (<code>render_light_cache_invalidate_ray_corridor()</code>)
+        projected onto sun axis <math><mi>d</mi></math> and perpendicular <math><mi>n</mi></math> with
+        penumbra expansion <math><msub><mi>p</mi><mi>s</mi></msub></math>. Multi-tile viewport fills batch
+        into one <code>batch.rl</code> render when coherent, or progressive time-slice under an
+        <code>8 ms</code> CPU / <code>10 ms</code> GPU-EMA budget (<code>0.75&#x00B7;est + 0.25&#x00B7;sample</code>
+        from <code>engine_perf_latest_ready()</code>) with <code>engine_redraw()</code> continuation
+        (<code>budget == 0</code> stays synchronous for headless/unit tests).
+      </div>
+    </div>
+
+    <div class="diagram" id="fig-tiled-lightmap">
+      <svg viewBox="0 0 940 315" width="940" height="315" xmlns="http://www.w3.org/2000/svg"
+           font-family="ui-sans-serif, system-ui, sans-serif">
+        <defs>
+          <marker id="tl-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#fbbf24"/>
+          </marker>
+          <marker id="tl-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#38bdf8"/>
+          </marker>
+        </defs>
+
+        <rect width="940" height="315" rx="10" fill="#0d1118" stroke="#2a3345"/>
+        <rect x="14" y="14" width="446" height="287" rx="8" fill="#131924" stroke="#263042"/>
+        <rect x="474" y="14" width="452" height="287" rx="8" fill="#131924" stroke="#263042"/>
+
+        <text x="28" y="36" fill="#f8fafc" font-size="13" font-weight="700">A. 272&#x00D7;272 Tile Gutter &amp; World-Locked IGN Seam</text>
+        <text x="488" y="36" fill="#f8fafc" font-size="13" font-weight="700">B. Dyadic Zoom-LOD Hysteresis &amp; 4-Tier Fallback</text>
+
+        <!-- Left panel: Two adjacent 272x272 tiles overlapping across seam -->
+        <!-- Tile A outer: (38, 66, 174, 174), inner: (54, 82, 142, 142) -->
+        <rect x="38" y="66" width="174" height="174" rx="4" fill="#60a5fa" fill-opacity="0.08" stroke="#60a5fa" stroke-width="1.4" stroke-dasharray="4 3"/>
+        <rect x="54" y="82" width="142" height="142" fill="#1e293b" stroke="#60a5fa" stroke-width="1.8"/>
+        <text x="125" y="148" text-anchor="middle" fill="#93c5fd" font-size="12" font-weight="700">Tile (tx, ty)</text>
+        <text x="125" y="166" text-anchor="middle" fill="#94a3b8" font-size="10.5">256&#x00D7;256 inner</text>
+
+        <!-- Tile B outer: (180, 66, 174, 174), inner: (196, 82, 142, 142) -->
+        <rect x="180" y="66" width="174" height="174" rx="4" fill="#34d399" fill-opacity="0.08" stroke="#34d399" stroke-width="1.4" stroke-dasharray="4 3"/>
+        <rect x="196" y="82" width="142" height="142" fill="#1e293b" stroke="#34d399" stroke-width="1.8"/>
+        <text x="267" y="148" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="700">Tile (tx+1, ty)</text>
+        <text x="267" y="166" text-anchor="middle" fill="#94a3b8" font-size="10.5">256&#x00D7;256 inner</text>
+
+        <!-- Highlight seam & bilateral support [-4..+4] inside 8px gutter -->
+        <line x1="196" y1="60" x2="196" y2="248" stroke="#fbbf24" stroke-width="2" stroke-dasharray="3 2"/>
+        <rect x="188" y="102" width="16" height="24" fill="#fbbf24" fill-opacity="0.22" stroke="#fbbf24" stroke-width="1.2"/>
+        <text x="196" y="54" text-anchor="middle" fill="#fde68a" font-size="10.5" font-weight="700">Seam (G = 8 px &#x2265; R+1 = 5)</text>
+
+        <!-- Pool callout box bottom-left -->
+        <rect x="34" y="250" width="406" height="40" rx="6" fill="#0f1520" stroke="#263042"/>
+        <text x="46" y="267" fill="#cbd5e1" font-size="10.5">Pool: <tspan fill="#38bdf8" font-weight="700">GL_RGBA16F GL_TEXTURE_2D_ARRAY</tspan> (128 dGPU / 48 sw)</text>
+        <text x="46" y="282" fill="#94a3b8" font-size="10">Batch glCopyImageSubData -> (tx&#x2212;tx0)&#x00B7;256, (ty1&#x2212;ty)&#x00B7;256; 1-draw composite</text>
+
+        <!-- Right panel: LOD hysteresis & 4-tier fallback -->
+        <text x="494" y="64" fill="#cbd5e1" font-size="11.5" font-weight="600">Hysteresis deadband (switch only past |f &#x2212; k| &gt; 0.65):</text>
+        <line x1="504" y1="96" x2="898" y2="96" stroke="#475569" stroke-width="2"/>
+        <!-- k zone [-0.65..+0.65] -->
+        <rect x="598" y="84" width="206" height="24" rx="4" fill="#34d399" fill-opacity="0.16" stroke="#34d399" stroke-width="1.4"/>
+        <text x="701" y="100" text-anchor="middle" fill="#6ee7b7" font-size="10.5" font-weight="700">Hold k (&#x00B1;0.65 octaves)</text>
+        <line x1="701" y1="108" x2="701" y2="117" stroke="#94a3b8" stroke-dasharray="3 2"/>
+        <text x="701" y="128" text-anchor="middle" fill="#94a3b8" font-size="10">f = k</text>
+        <text x="598" y="128" text-anchor="middle" fill="#fbbf24" font-size="10">k&#x2212;0.65</text>
+        <text x="804" y="128" text-anchor="middle" fill="#fbbf24" font-size="10">k+0.65</text>
+
+        <!-- 4-Tier Composite Fallback ladder -->
+        <text x="494" y="156" fill="#cbd5e1" font-size="11.5" font-weight="600">4-Tier Quadtree Composite Fallback (zero pop-in):</text>
+
+        <rect x="494" y="168" width="194" height="52" rx="6" fill="#161c26" stroke="#34d399" stroke-width="1.4"/>
+        <text x="591" y="188" text-anchor="middle" fill="#6ee7b7" font-size="11" font-weight="700">1. Exact (k, tx, ty)</text>
+        <text x="591" y="206" text-anchor="middle" fill="#94a3b8" font-size="10">Clean or stale valid slot</text>
+
+        <rect x="708" y="168" width="198" height="52" rx="6" fill="#161c26" stroke="#60a5fa" stroke-width="1.4"/>
+        <text x="807" y="188" text-anchor="middle" fill="#93c5fd" font-size="11" font-weight="700">2. Nearest Ancestor</text>
+        <text x="807" y="206" text-anchor="middle" fill="#94a3b8" font-size="10">k &#x2212; dk, floor(t / 2^dk)</text>
+
+        <rect x="494" y="232" width="194" height="52" rx="6" fill="#161c26" stroke="#fbbf24" stroke-width="1.4"/>
+        <text x="591" y="252" text-anchor="middle" fill="#fde68a" font-size="11" font-weight="700">3. 2&#x00D7;2 Children (k + 1)</text>
+        <text x="591" y="270" text-anchor="middle" fill="#94a3b8" font-size="10">Sub-quads (2tx+cx, 2ty+cy)</text>
+
+        <rect x="708" y="232" width="198" height="52" rx="6" fill="#161c26" stroke="#94a3b8" stroke-width="1.2"/>
+        <text x="807" y="252" text-anchor="middle" fill="#cbd5e1" font-size="11" font-weight="700">4. Ambient Fallback</text>
+        <text x="807" y="270" text-anchor="middle" fill="#94a3b8" font-size="10">layer = 0xFFFFFFFFu</text>
+
+        <line x1="688" y1="194" x2="704" y2="194" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#tl-cyan)"/>
+        <line x1="807" y1="220" x2="598" y2="232" stroke="#38bdf8" stroke-width="1.4" marker-end="url(#tl-cyan)"/>
+        <line x1="688" y1="258" x2="704" y2="258" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#tl-cyan)"/>
+      </svg>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- SECTION 3: SPATIAL CULLING, MIP LEAPING & SCISSORED DENOISE           -->
+  <!-- ===================================================================== -->
+  <section id="spatial-culling">
+    <h2>3. Spatial Culling, Mip Leaping &amp; Scissored Denoise</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>
+        Even inside a dirty tile or active frame, most pixels sit over empty floor, far from walls,
+        or wholly under open sky / solid roof. Five lightweight spatial structures prune irrelevant
+        CPU entity loops, GPU wall loops, 32-tap roof checks, heightfield raymarches, and bilateral
+        denoise pixels without dropping a single visual feature.
+      </p>
+    </div>
+
+    <div class="syms">
+      <div class="syms-title">Culling &amp; Mip Acceleration Structures</div>
+      <table>
+        <tr>
+          <td>Editor BVH + Portal Buckets</td>
+          <td><code>editor_vis_cull_begin()</code> queries <code>lvl-&gt;spatial</code> when <code>total_items &gt; 32</code> and buckets hosted portals into <code>portal_heads</code> (<code>O(1)</code> per wall instead of scanning all portals).</td>
+        </tr>
+        <tr>
+          <td><code>16&#x00D7;16</code> Wall &amp; AO Grids</td>
+          <td><code>light_wall_grid_build()</code> (for <code>walls &gt; 64</code>) deduplicates light circle-wall culling via monotonic <code>seen.stamp</code> generations; <code>light_cull_ao_grid()</code> packs 256 <code>(off, cnt)</code> cells into <code>wall_idx[]</code> for <code>light_ao.frag</code>.</td>
+        </tr>
+        <tr>
+          <td><code>GL_RG8</code> Roof Mip</td>
+          <td><code>light_roof_mip.frag</code> builds a <code>(min_roof, max_roof)</code> pyramid; <code>roof_cone_minmax()</code> skips the 32-tap Vogel disc whenever <code>r_max &#x2264; 0.001</code> or <code>(strictly_in &amp;&amp; r_min &#x2265; 0.999)</code>, and <code>roof_span_uniform()</code> skips per-tap roof fetches in <code>light_denoise.frag</code>.</td>
+        </tr>
+        <tr>
+          <td><code>2&#x00D7;2</code> Height Mip Pre-Check</td>
+          <td><code>eval_obj_visibility_rays()</code> queries <code>1..4</code> texels at mip <code>m = findMSB(max(span) &#x2212; 1) + 1</code> over <code>conv(p, p_L, p_R)</code>: returns <code>1.0</code> immediately if <code>h_fan_max &#x2264; z_recv</code> and tightens <code>s_limit</code> otherwise.</td>
+        </tr>
+        <tr>
+          <td>Scissored Dyn Denoise</td>
+          <td><code>light_gl_denoise_dyn_box()</code> pads dynamic light bounds by <code>2&#x00B7;R = 8 px</code> (H pass) and <code>R = 4 px</code> (V pass), restoring previous pixels via <code>glCopyImageSubData()</code> from <code>denoise.base</code>.</td>
+        </tr>
+      </table>
+    </div>
+
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <mi>m</mi><mo>=</mo><mi>clamp</mi><mo>(</mo><mrow><mo>&#x230A;</mo><msub><mi>log</mi><mn>2</mn></msub><mo>(</mo><mi>max</mi><mo>(</mo><msub><mi>span</mi><mi>x</mi></msub><mo>,</mo><msub><mi>span</mi><mi>y</mi></msub><mo>)</mo><mo>&#x2212;</mo><mn>1</mn><mo>)</mo><mo>&#x230B;</mo></mrow><mo>+</mo><mn>1</mn><mo>,</mo><mspace width="0.25em"/><mn>0</mn><mo>,</mo><mspace width="0.25em"/><msub><mi>m</mi><mi>max</mi></msub><mo>)</mo>
+          <mo>,</mo><mspace width="1.5em"/>
+          <msub><mi>s</mi><mi>fan</mi></msub><mo>=</mo><mfrac><mrow><msub><mi>h</mi><mi>fan_max</mi></msub><mo>&#x2212;</mo><msub><mi>z</mi><mi>recv</mi></msub><mo>&#x2212;</mo><msub><mi>&#x03B5;</mi><mi>z</mi></msub></mrow><mrow><msub><mi>slope</mi><mi>min</mi></msub><mo>&#x2212;</mo><msub><mi>pen</mi><mi>slope</mi></msub></mrow></mfrac>
+        </mrow>
+      </math>
+      <div class="eq-note">
+        Because mip level <math><mi>m</mi></math> covers at most a <math><mn>2&#x00D7;2</mn></math> texel
+        footprint around the entire convex ray fan, 4 <code>texelFetch()</code> calls bound every
+        possible object height along the light ray before entering the raymarch loop.
+      </div>
+    </div>
+
+    <div class="diagram" id="fig-spatial-culling">
+      <svg viewBox="0 0 940 270" width="940" height="270" xmlns="http://www.w3.org/2000/svg"
+           font-family="ui-sans-serif, system-ui, sans-serif">
+        <rect width="940" height="270" rx="10" fill="#0d1118" stroke="#2a3345"/>
+        <rect x="14" y="14" width="296" height="242" rx="8" fill="#131924" stroke="#263042"/>
+        <rect x="322" y="14" width="296" height="242" rx="8" fill="#131924" stroke="#263042"/>
+        <rect x="630" y="14" width="296" height="242" rx="8" fill="#131924" stroke="#263042"/>
+
+        <!-- Panel A: 16x16 grid + O(1) portal buckets -->
+        <text x="28" y="36" fill="#f8fafc" font-size="12.5" font-weight="700">1. BVH + 16&#x00D7;16 Wall / AO Grid</text>
+        <g transform="translate(52, 52)">
+          <rect x="0" y="0" width="144" height="144" fill="#0b0f16" stroke="#475569"/>
+          <g stroke="#1e293b" stroke-width="1">
+            <line x1="36" y1="0" x2="36" y2="144"/><line x1="72" y1="0" x2="72" y2="144"/><line x1="108" y1="0" x2="108" y2="144"/>
+            <line x1="0" y1="36" x2="144" y2="36"/><line x1="0" y1="72" x2="144" y2="72"/><line x1="0" y1="108" x2="144" y2="108"/>
+          </g>
+          <rect x="36" y="36" width="72" height="72" fill="#fbbf24" fill-opacity="0.14" stroke="#fbbf24"/>
+          <circle cx="72" cy="72" r="34" fill="none" stroke="#fbbf24" stroke-dasharray="4 3"/>
+          <line x1="42" y1="54" x2="96" y2="92" stroke="#60a5fa" stroke-width="3" stroke-linecap="round"/>
+          <circle cx="69" cy="73" r="4" fill="#34d399"/>
+        </g>
+        <text x="28" y="218" fill="#93c5fd" font-size="10.8" font-weight="600">walls &gt; 64: seen.stamp[wi] == gen</text>
+        <text x="28" y="236" fill="#94a3b8" font-size="10.2">AO cell (off, cnt) + O(1) portal_heads</text>
+
+        <!-- Panel B: 2x2 Mip Pre-Checks (Roof + Height) -->
+        <text x="336" y="36" fill="#f8fafc" font-size="12.5" font-weight="700">2. 2&#x00D7;2 Mip Pre-Checks (Roof &amp; Obj)</text>
+        <g transform="translate(338, 54)">
+          <rect x="0" y="0" width="120" height="120" fill="#0b0f16" stroke="#475569"/>
+          <!-- 2x2 cells in mip m -->
+          <rect x="2" y="2" width="57" height="57" fill="#c084fc" fill-opacity="0.12" stroke="#c084fc" stroke-dasharray="3 2"/>
+          <rect x="61" y="2" width="57" height="57" fill="#c084fc" fill-opacity="0.12" stroke="#c084fc" stroke-dasharray="3 2"/>
+          <rect x="2" y="61" width="57" height="57" fill="#c084fc" fill-opacity="0.12" stroke="#c084fc" stroke-dasharray="3 2"/>
+          <rect x="61" y="61" width="57" height="57" fill="#c084fc" fill-opacity="0.12" stroke="#c084fc" stroke-dasharray="3 2"/>
+          <!-- Ray fan conv(p, p_L, p_R) -->
+          <polygon points="24,96 104,18 110,56" fill="#34d399" fill-opacity="0.22" stroke="#34d399" stroke-width="1.5"/>
+          <circle cx="24" cy="96" r="3.5" fill="#fbbf24"/>
+          <text x="134" y="32" fill="#d8b4fe" font-size="10.8" font-weight="700">Roof GL_RG8</text>
+          <text x="134" y="48" fill="#94a3b8" font-size="10">(min, max) at mip m</text>
+          <text x="134" y="80" fill="#6ee7b7" font-size="10.8" font-weight="700">Height GL_RG16F</text>
+          <text x="134" y="96" fill="#94a3b8" font-size="10">4 taps &#x2192; skip / cap s</text>
+        </g>
+        <text x="336" y="218" fill="#6ee7b7" font-size="10.8" font-weight="600">Uniform sky/roof skips 32 Vogel taps</text>
+        <text x="336" y="236" fill="#94a3b8" font-size="10.2">h_fan_max &#x2264; z_recv skips raymarch</text>
+
+        <!-- Panel C: Scissored Dyn Denoise -->
+        <text x="644" y="36" fill="#f8fafc" font-size="12.5" font-weight="700">3. Scissored Dynamic Denoise</text>
+        <g transform="translate(652, 54)">
+          <rect x="0" y="0" width="252" height="140" rx="5" fill="#0b0f16" stroke="#334155"/>
+          <text x="10" y="18" fill="#64748b" font-size="10">Cached denoise.base (static)</text>
+          <!-- H-pass scissor (+8px) -->
+          <rect x="78" y="28" width="108" height="92" rx="4" fill="#fb923c" fill-opacity="0.12" stroke="#fb923c" stroke-dasharray="4 2"/>
+          <!-- V-pass scissor (+4px) -->
+          <rect x="90" y="40" width="84" height="68" rx="4" fill="#fbbf24" fill-opacity="0.16" stroke="#fbbf24" stroke-width="1.4"/>
+          <!-- Dyn light box -->
+          <rect x="102" y="52" width="60" height="44" rx="4" fill="#34d399" fill-opacity="0.20" stroke="#34d399" stroke-width="1.5"/>
+          <circle cx="132" cy="74" r="4" fill="#fef3c7"/>
+          <text x="132" y="132" text-anchor="middle" fill="#fde68a" font-size="9.5">H: +2R (8px) &#x2192; V: +R (4px)</text>
+        </g>
+        <text x="644" y="218" fill="#fde68a" font-size="10.8" font-weight="600">Restore prev_box via glCopyImageSubData</text>
+        <text x="644" y="236" fill="#94a3b8" font-size="10.2">Zero full-screen denoise on torch drag</text>
+      </svg>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- SECTION 4: QUALITY TIERS, DRAFT MODE, BLUR OVERSCAN & VRAM LRU        -->
+  <!-- ===================================================================== -->
+  <section id="quality-and-lru">
+    <h2>4. Adaptive Tiers, Draft State Machine, Blur Overscan &amp; VRAM LRU</h2>
+    <div class="intuition">
+      <div class="intuition-title">Intuition</div>
+      <p>
+        Live FPS adaptation that upgrades and downgrades mid-frame risks ugly oscillation loops.
+        Instead, Locus classifies GPU capability once at startup, engages a <em>sticky</em> Draft
+        overlay only while an interactive gesture is actually running slowly, caches multi-level
+        below-blur in a <code>1.5&#x00D7;</code> world-anchored buffer, and protects every live
+        on-screen texture inside a two-phase byte-budgeted VRAM LRU.
+      </p>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Hardware / Quality Tier</th>
+          <th>Scale</th>
+          <th>Wall Shadows</th>
+          <th>Obj Shadows</th>
+          <th>Denoise</th>
+          <th>March / Roof / Transit</th>
+          <th>Canvas Max Px</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>High</strong> (dGPU &gt; 1 GiB)</td>
+          <td><code>1.0&#x00D7;</code></td>
+          <td>Level (32-col soft)</td>
+          <td>Level (5&#x2013;15 ray)</td>
+          <td>Level</td>
+          <td><code>64 / 32 / 128</code></td>
+          <td><code>4096 px</code></td>
+        </tr>
+        <tr>
+          <td><strong>Medium</strong> (iGPU / &#x2264; 1 GiB)</td>
+          <td><code>0.5&#x00D7;</code></td>
+          <td>Soft 32-col</td>
+          <td>1-ray crisp</td>
+          <td>Off</td>
+          <td><code>32 / 16 / 64</code></td>
+          <td><code>2048 px</code></td>
+        </tr>
+        <tr>
+          <td><strong>Low</strong> (<code>llvmpipe</code> / SW GL)</td>
+          <td><code>0.25&#x00D7;</code></td>
+          <td>Hard single-ray</td>
+          <td>1-ray + <code>fast_ao</code></td>
+          <td>Off</td>
+          <td><code>24 / 8 / 32</code></td>
+          <td><code>1024 px</code></td>
+        </tr>
+        <tr>
+          <td><strong>Draft Overlay</strong> (gesture)</td>
+          <td><code>max(0.25, 0.5&#x00D7;s)</code></td>
+          <td>Hard single-ray</td>
+          <td>1-ray + <code>fast_ao</code></td>
+          <td>Off</td>
+          <td><code>24 / 8 / 32</code></td>
+          <td>Unchanged</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mi>B</mi><mi>auto</mi></msub>
+          <mo>=</mo>
+          <msub><mrow><mo>&#x230A;</mo><mi>clamp</mi><mo>(</mo><mi>mem</mi><mo>,</mo><mspace width="0.25em"/><mn>256</mn><mo>,</mo><mspace width="0.25em"/><mn>4096</mn><mo>)</mo><mo>&#x230B;</mo></mrow><mn>64</mn></msub>
+          <mtext> MiB</mtext>
+          <mo>,</mo><mspace width="1.4em"/>
+          <msub><mi>t</mi><mi>settle</mi></msub><mo>=</mo><mn>200</mn><mtext> ms</mtext>
+          <mspace width="0.6em"/><mo>(</mo><mtext>via </mtext><mi>engine_wake_pending</mi><mo>)</mo>
+        </mrow>
+      </math>
+      <div class="eq-note">
+        <code>perf_hw_classify()</code> sets <code>mem = min(vram/3, 3&#x00B7;free/5)</code> on dGPUs,
+        <code>min(ram/8, gtt/2)</code> (capped at <code>2048 MiB</code>) on iGPUs, and <code>ram/8</code>
+        (capped at <code>1024 MiB</code>) on software GL, aligned down to <code>64 MiB</code>.
+        On-screen textures stamped with <code>n-&gt;frame.last == frame.gen</code> are immune to
+        mid-frame eviction (<code>cache_lru_trim_protected(&amp;lru, frame.gen)</code>), while
+        <code>assets_export_scope(db)</code> peeks <code>full_res</code> live textures and isolates
+        synchronous full-res decodes in an ephemeral <code>export.lru</code> freed on scope exit.
+      </div>
+    </div>
+
+    <div class="diagram" id="fig-quality-and-lru">
+      <svg viewBox="0 0 940 285" width="940" height="285" xmlns="http://www.w3.org/2000/svg"
+           font-family="ui-sans-serif, system-ui, sans-serif">
+        <defs>
+          <marker id="ql-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#fbbf24"/>
+          </marker>
+          <marker id="ql-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#34d399"/>
+          </marker>
+          <marker id="ql-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#60a5fa"/>
+          </marker>
+        </defs>
+
+        <rect width="940" height="285" rx="10" fill="#0d1118" stroke="#2a3345"/>
+        <rect x="14" y="14" width="446" height="257" rx="8" fill="#131924" stroke="#263042"/>
+        <rect x="474" y="14" width="452" height="257" rx="8" fill="#131924" stroke="#263042"/>
+
+        <!-- Left: Zero-oscillation Draft FSM -->
+        <text x="28" y="36" fill="#f8fafc" font-size="13" font-weight="700">A. Sticky Interaction-Scoped Draft FSM</text>
+
+        <rect x="34" y="54" width="122" height="54" rx="8" fill="#161c26" stroke="#34d399" stroke-width="1.6"/>
+        <text x="95" y="77" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="700">Full Tier</text>
+        <text x="95" y="95" text-anchor="middle" fill="#94a3b8" font-size="10">Idle / Fast</text>
+
+        <rect x="302" y="54" width="142" height="54" rx="8" fill="#161c26" stroke="#fbbf24" stroke-width="1.8"/>
+        <text x="373" y="77" text-anchor="middle" fill="#fde68a" font-size="12" font-weight="700">Sticky Draft</text>
+        <text x="373" y="95" text-anchor="middle" fill="#fbbf24" font-size="10">No mid-drag upgrade</text>
+
+        <!-- Full -> Draft -->
+        <path d="M 156 69 L 298 69" fill="none" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#ql-amber)"/>
+        <text x="227" y="61" text-anchor="middle" fill="#fde68a" font-size="9.5">2&#x00D7; &gt;16.6ms or 1&#x00D7; &#x2265;33.3ms</text>
+
+        <!-- Draft -> Full -->
+        <path d="M 302 96 L 160 96" fill="none" stroke="#34d399" stroke-width="1.8" marker-end="url(#ql-green)"/>
+        <text x="227" y="126" text-anchor="middle" fill="#6ee7b7" font-size="9.5">200 ms idle (engine_wake_pending)</text>
+
+        <!-- 1.5x Blur Overscan mini-diagram below FSM -->
+        <text x="34" y="158" fill="#cbd5e1" font-size="11.5" font-weight="700">1.5&#x00D7; World-Anchored Below-Level Blur:</text>
+        <rect x="54" y="168" width="188" height="86" rx="4" fill="#60a5fa" fill-opacity="0.10" stroke="#60a5fa" stroke-dasharray="4 3"/>
+        <rect x="86" y="182" width="124" height="58" rx="3" fill="#1e293b" stroke="#34d399" stroke-width="1.5"/>
+        <text x="148" y="210" text-anchor="middle" fill="#6ee7b7" font-size="10.5" font-weight="700">Viewport</text>
+        <text x="148" y="224" text-anchor="middle" fill="#94a3b8" font-size="9.5">pan inside &#x2192; 0 re-blur</text>
+        <text x="256" y="194" fill="#93c5fd" font-size="10">+0.25W/H margin/side</text>
+        <text x="256" y="212" fill="#94a3b8" font-size="10">&#x00B1;20% zoom + 120ms crisp</text>
+        <text x="256" y="230" fill="#94a3b8" font-size="10">32-layer light_cache</text>
+
+        <!-- Right: Two-Phase Working-Set VRAM LRU + Export Scope -->
+        <text x="488" y="36" fill="#f8fafc" font-size="13" font-weight="700">B. Two-Phase Working-Set LRU &amp; Export Isolation</text>
+
+        <!-- LRU linked list blocks -->
+        <text x="494" y="64" fill="#cbd5e1" font-size="11" font-weight="600">lru.canvas (Head MRU &#x2192; Tail LRU):</text>
+        <rect x="494" y="74" width="102" height="44" rx="5" fill="#34d399" fill-opacity="0.16" stroke="#34d399"/>
+        <text x="545" y="94" text-anchor="middle" fill="#6ee7b7" font-size="10.5" font-weight="700">On-Screen A</text>
+        <text x="545" y="109" text-anchor="middle" fill="#94a3b8" font-size="9.5">frame == gen</text>
+
+        <rect x="606" y="74" width="102" height="44" rx="5" fill="#34d399" fill-opacity="0.16" stroke="#34d399"/>
+        <text x="657" y="94" text-anchor="middle" fill="#6ee7b7" font-size="10.5" font-weight="700">On-Screen B</text>
+        <text x="657" y="109" text-anchor="middle" fill="#94a3b8" font-size="9.5">frame == gen</text>
+
+        <rect x="718" y="74" width="92" height="44" rx="5" fill="#1c2432" stroke="#475569"/>
+        <text x="764" y="94" text-anchor="middle" fill="#cbd5e1" font-size="10.5">Off-Screen C</text>
+        <text x="764" y="109" text-anchor="middle" fill="#94a3b8" font-size="9.5">frame &lt; gen</text>
+
+        <rect x="820" y="74" width="90" height="44" rx="5" fill="#ef4444" fill-opacity="0.14" stroke="#ef4444" stroke-dasharray="4 2"/>
+        <text x="865" y="94" text-anchor="middle" fill="#fca5a5" font-size="10.5" font-weight="700">Evict Tail</text>
+        <text x="865" y="109" text-anchor="middle" fill="#fca5a5" font-size="9.5">frame &lt; gen</text>
+
+        <text x="494" y="138" fill="#6ee7b7" font-size="10">Phase 1 (frame): pin frame.last = frame.gen; Phase 2 (frame_end): trim only frame &lt; gen</text>
+
+        <!-- Export Scope box -->
+        <rect x="494" y="156" width="414" height="98" rx="6" fill="#0f1520" stroke="#60a5fa" stroke-width="1.4"/>
+        <text x="508" y="176" fill="#93c5fd" font-size="11.5" font-weight="700">assets_export_scope(db) — Full-Res Export Parity</text>
+        <text x="508" y="196" fill="#cbd5e1" font-size="10.5">1. Reuse live canvas tex only if n-&gt;full_res == true (zero quality loss)</text>
+        <text x="508" y="214" fill="#cbd5e1" font-size="10.5">2. Sync-decode capped/cold assets up to hw_max into ephemeral export.lru</text>
+        <text x="508" y="232" fill="#6ee7b7" font-size="10.5">3. Scope exit frees export.lru immediately; live lru.canvas stays untouched</text>
+      </svg>
+    </div>
+  </section>
+
+  <footer>
+    Locus Algorithm Visual References &#x2014; <a href="index.html">Back to Index</a>
+  </footer>
+</div>
+</body>
+</html>

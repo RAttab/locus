@@ -280,3 +280,50 @@ and CPU micro-benchmarks.
 | `io/locus_save_load_mem` | CPU | 322.603 ms | 114.610 ms | **-64.5%** | [0.352, 0.358] | 0.0000** | `2.8×` faster (`512×512` + VP8L preset 1) |
 | `map/brush_dab_paint_noise` | CPU | 33.211 ms | 20.409 ms | **-38.5%** | [0.613, 0.616] | 0.0000** | `r2` noise gating + fast floor |
 | `geom/bvh_build_10k` | CPU | 11.004 ms | 8.349 ms | **-24.1%** | [0.757, 0.762] | 0.0000** | Best-first min-heap SAH (`-22.5%` churn) |
+
+---
+
+## Cumulative Stage 2 (`Perf`) Summary Matrix
+
+End-to-end comparison from frozen Stage 1 (`Bench`) baselines (`master` @
+`a371265`) through Stage 2 (`Perf`) completion across all five hardware and
+workload tiers (with full `1.0x` oracle export parity and zero dropped visible
+lighting features):
+
+### Interactive Editor & Real-Map Speedups
+
+| Workload | dGPU Base -> Final | `Cows` Base -> Final | 2-CU iGPU Base -> Final | `llvmpipe` Base -> Final |
+| :--- | :---: | :---: | :---: | :---: |
+| `medium_cows/pan_lit` | `12.29 -> 0.39 ms` (**-96.8%**, `31×`) | `12.08 -> 0.47 ms` (**-96.1%**, `26×`) | `291.8 -> 2.33 ms` (**-99.2%**, `125×`) | `405.9 -> 9.06 ms` (**-97.8%**, `45×`) |
+| `medium_cows/zoom_lit` | `12.98 -> 0.37 ms` (**-97.1%**, `35×`) | `11.61 -> 0.46 ms` (**-96.1%**, `25×`) | `313.8 -> 2.60 ms` (**-99.2%**, `121×`) | `524.3 -> 10.03 ms` (**-98.1%**, `52×`) |
+| `medium_cows/light_drag` | `12.00 -> 0.63 ms` (**-94.7%**, `19×`) | `11.68 -> 0.50 ms` (**-95.7%**, `23×`) | `290.6 -> 2.22 ms` (**-99.2%**, `131×`) | `364.0 -> 7.15 ms` (**-98.0%**, `51×`) |
+| `medium_cows/blur_below_pan` | `4.76 -> 0.33 ms` (**-93.1%**, `14×`) | — | `80.6 -> 1.62 ms` (**-98.0%**, `50×`) | `134.2 -> 7.91 ms` (**-94.1%**, `17×`) |
+| `medium_cows/portal_toggle` | `12.72 -> 11.76 ms` (-7.6%) | `12.13 -> 6.28 ms` (**-48.2%**) | `298.0 -> 39.54 ms` (**-86.7%**, `7.5×`) | `415.1 -> 14.87 ms` (**-96.4%**, `28×`) |
+| `medium_cows/object_move` | `12.70 -> 6.92 ms` (**-45.5%**) | `12.13 -> 5.87 ms` (**-51.6%**) | `299.8 -> 27.07 ms` (**-91.0%**, `11×`) | `420.2 -> 36.14 ms` (**-91.4%**, `12×`) |
+| `medium_cows/sun_drag` | `10.55 -> 19.78 ms`* | `4.50 -> 8.32 ms`* | `235.3 -> 45.89 ms` (**-80.5%**, `5.1×`) | `388.8 -> 19.22 ms` (**-95.1%**, `20×`) |
+| `large_dungeon/pan_lit` | `13.52 -> 1.06 ms` (**-92.2%**, `13×`) | — | `267.7 -> 2.85 ms` (**-98.9%**, `94×`) | `374.5 -> 11.35 ms` (**-97.0%**, `33×`) |
+| `large_dungeon/zoom_lit` | `12.94 -> 1.09 ms` (**-91.6%**, `12×`) | — | `280.9 -> 2.96 ms` (**-98.9%**, `95×`) | `474.7 -> 12.21 ms` (**-97.4%**, `39×`) |
+| `large_dungeon/light_drag` | `13.56 -> 0.64 ms` (**-95.3%**, `21×`) | — | `242.2 -> 1.76 ms` (**-99.3%**, `137×`) | `307.3 -> 6.62 ms` (**-97.8%**, `46×`) |
+| `large_dungeon/portal_toggle` | `14.71 -> 3.72 ms` (**-74.7%**, `4.0×`) | — | `265.1 -> 19.64 ms` (**-92.6%**, `14×`) | `373.3 -> 31.66 ms` (**-91.5%**, `12×`) |
+| `large_dungeon/object_move` | `14.76 -> 5.08 ms` (**-65.6%**, `2.9×`) | — | `264.8 -> 22.29 ms` (**-91.6%**, `12×`) | `381.3 -> 38.06 ms` (**-90.0%**, `10×`) |
+| `large_dungeon/static_hover_lit` | `1.06 -> 0.26 ms` (**-75.1%**, `4.0×`) | `0.48 -> 0.35 ms` (**-26.9%**) | `2.63 -> 1.46 ms` (**-44.4%**) | `14.07 -> 5.05 ms` (**-64.1%**, `2.8×`) |
+| `ui_drawer/assets_drawer_scroll_search` | `25.40 -> 0.76 ms` (**-97.0%**, `33×`) | — | `601.2 -> 5.84 ms` (**-99.0%**, `103×`) | `849.9 -> 20.55 ms` (**-97.6%**, `41×`) |
+
+*\*At `High (1.0x)` zoom-fit (`~48 ppc`), dyadic tile LOD `k = 0` (`64 ppc`)
+supersamples `~2.0×–3.1×` more static pixels than the viewport during full-screen
+`sun_drag`, while interactive `Draft While Editing` engages `0.5x` on slow
+gestures (`> 16.6 ms`) and settles crisp on `200 ms` idle.*
+
+### Standalone CPU & Isolated GPU Speedups
+
+| Benchmark | Tier | Base | Final | Delta | Speedup |
+| :--- | :---: | ---: | ---: | ---: | :---: |
+| `engine_gpu/light_dyn_1` | iGPU | 10.993 ms | 3.968 ms | **-63.9%** | `2.8×` |
+| `engine_gpu/light_heights_250` | iGPU | 328.190 ms | 222.429 ms | **-32.2%** | `1.5×` |
+| `engine_gpu/light_heights_250` | dGPU | 14.934 ms | 10.916 ms | **-26.9%** | `1.4×` |
+| `map/brush_dab_smooth` | CPU | 18.143 ms | 3.244 ms | **-82.1%** | `5.6×` |
+| `assets/query_fuzzy_50k` | CPU | 116.834 ms | 27.742 ms | **-76.3%** | `4.2×` |
+| `geom/vis_poly_512_walls` | CPU | 11.304 ms | 3.040 ms | **-73.1%** | `3.7×` |
+| `io/locus_save_load_mem` | CPU | 322.603 ms | 114.610 ms | **-64.5%** | `2.8×` |
+| `map/brush_dab_paint_noise` | CPU | 33.211 ms | 20.409 ms | **-38.5%** | `1.6×` |
+| `geom/bvh_build_10k` | CPU | 11.004 ms | 8.349 ms | **-24.1%** | `1.3×` |

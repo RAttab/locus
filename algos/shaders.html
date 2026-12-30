@@ -23,6 +23,7 @@
       <a href="#mesh-ribbon">4. Meshes &amp; Ribbon AA</a>
       <a href="#color-blend">5. sRGB &amp; Blend Modes</a>
       <a href="#brush-mask">6. Masked Terrain Brushes</a>
+      <a href="#brush-border-sig">6.1 Border Sig &amp; Smooth</a>
       <a href="#references">References</a>
     </nav>
   </header>
@@ -1100,6 +1101,83 @@
     <div class="callout-amber">
       <strong>Why <code>dFdx</code>/<code>dFdy</code> Must Be Hoisted Before <code>discard</code>:</strong>
       GPUs evaluate fragment shaders in <code>2&#xD7;2</code> pixel quads and compute implicit texture LOD derivatives by differencing neighbors within the quad. Calling <code>texture(u_tex, v_floor_uv)</code> <em>after</em> <code>if (m &lt;= 0.0) discard;</code> places it in non-uniform control flow, where discarded neighbor lanes can produce undefined mip levels along soft mask boundaries. Computing <code>dFdx</code>/<code>dFdy</code> unconditionally at the top of <code>main()</code> and sampling with explicit <code>textureGrad()</code> keeps mip selection exact at every zoom level.
+    </div>
+
+    <h3 id="brush-border-sig">6.1 Directional 8-Way <code>border_sig[8]</code> Halo Culling &amp; Separable Integer Smooth</h3>
+    <p>
+      Because each <code>66&#x00D7;66</code> atlas slot includes a 1-pixel halo gathered from all 8 neighboring chunks, a naive upload check would re-upload all 8 neighbor slots whenever a brush stroke edits a chunk—even if the stroke stayed strictly inside the chunk's interior. In <code>src/editor/render_brush.c</code>, <code>editor_brush_edge_sig()</code> caches 8 directional signatures <code>border_sig[8]</code> per uploaded chunk (raw <code>uint8_t</code> for the 4 corner pixels, FNV-1a hash of the 64 boundary pixels for the 4 edges, or <code>0</code> when empty). <code>editor_brush_nb_sigs()</code> inspects only <code>nce-&gt;border_sig[7 &#x2212; i]</code> on each neighbor, skipping <code>map_brush_sample_border()</code> and GPU atlas uploads unless an actual touching edge changed.
+    </p>
+    <p>
+      On the CPU brush-smoothing path (<code>map_brush_smooth_tile_eval()</code> in <code>src/map/brush_paint.c</code>), Locus gathers a <code>68&#x00D7;68</code> pre-dab padded tile and evaluates a separable 2-pass integer <code>[1, 4, 6, 4, 1]</code> binomial Gaussian restricted strictly to the dab's dirty pixel box <code>[pxb.x0..pxb.x1] &#x00D7; [pxb.y0..pxb.y1]</code> using squared-distance falloff (<code>dx&#x00B2; + dy&#x00B2;</code>):
+    </p>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mi>h</mi><mi>row</mi></msub><mo>[</mo><mi>y</mi><mo>,</mo><mi>x</mi><mo>]</mo>
+          <mo>=</mo>
+          <msub><mi>p</mi><mn>0</mn></msub><mo>+</mo><mn>4</mn><msub><mi>p</mi><mn>1</mn></msub><mo>+</mo><mn>6</mn><msub><mi>p</mi><mn>2</mn></msub><mo>+</mo><mn>4</mn><msub><mi>p</mi><mn>3</mn></msub><mo>+</mo><msub><mi>p</mi><mn>4</mn></msub>
+          <mo>,</mo><mspace width="1.4em"/>
+          <mi>blur</mi><mo>=</mo>
+          <mrow><mo>&#x230A;</mo><mfrac><mrow><msub><mi>h</mi><mn>0</mn></msub><mo>+</mo><mn>4</mn><msub><mi>h</mi><mn>1</mn></msub><mo>+</mo><mn>6</mn><msub><mi>h</mi><mn>2</mn></msub><mo>+</mo><mn>4</mn><msub><mi>h</mi><mn>3</mn></msub><mo>+</mo><msub><mi>h</mi><mn>4</mn></msub><mo>+</mo><mn>128</mn></mrow><mn>256</mn></mfrac><mo>&#x230B;</mo></mrow>
+        </mrow>
+      </math>
+      <div class="eq-note">Evaluating the 1D horizontal sum across rows <code>[y0..y1 + 4]</code> into <code>uint16_t hrow[68][64]</code> cuts work from 25 loads/pixel to 10 integer multiply-adds/pixel while matching <code>1/256</code> rounded 5&#x00D7;5 Gaussian weights bit-for-bit across chunk borders.</div>
+    </div>
+    <div class="diagram" id="fig-brush-border-sig">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 220" width="880" height="220" font-family="ui-sans-serif, system-ui, sans-serif">
+        <rect width="880" height="220" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+        <text x="22" y="28" fill="#f1f5f9" font-size="13.5" font-weight="700">1. 8-Way Directional border_sig[8] Halo Culling</text>
+        <line x1="440" y1="18" x2="440" y2="202" stroke="#2a3345" stroke-width="1.4"/>
+        <text x="460" y="28" fill="#f1f5f9" font-size="13.5" font-weight="700">2. Separable [1, 4, 6, 4, 1] Chunk Smooth</text>
+
+        <!-- Left: 3x3 chunk border_sig diagram -->
+        <g transform="translate(52, 48)">
+          <rect x="0" y="0" width="120" height="120" fill="#111622" stroke="#475569"/>
+          <!-- Corners (0, 2, 5, 7) -->
+          <rect x="2" y="2" width="18" height="18" rx="2" fill="#fbbf24" fill-opacity="0.28" stroke="#fbbf24"/>
+          <text x="11" y="15" text-anchor="middle" fill="#fde68a" font-size="9.5" font-weight="700">0</text>
+          <rect x="100" y="2" width="18" height="18" rx="2" fill="#fbbf24" fill-opacity="0.28" stroke="#fbbf24"/>
+          <text x="109" y="15" text-anchor="middle" fill="#fde68a" font-size="9.5" font-weight="700">2</text>
+          <rect x="2" y="100" width="18" height="18" rx="2" fill="#fbbf24" fill-opacity="0.28" stroke="#fbbf24"/>
+          <text x="11" y="113" text-anchor="middle" fill="#fde68a" font-size="9.5" font-weight="700">5</text>
+          <rect x="100" y="100" width="18" height="18" rx="2" fill="#fbbf24" fill-opacity="0.28" stroke="#fbbf24"/>
+          <text x="109" y="113" text-anchor="middle" fill="#fde68a" font-size="9.5" font-weight="700">7</text>
+
+          <!-- Edges (1, 3, 4, 6) -->
+          <rect x="24" y="2" width="72" height="18" rx="2" fill="#38bdf8" fill-opacity="0.22" stroke="#38bdf8"/>
+          <text x="60" y="15" text-anchor="middle" fill="#7dd3fc" font-size="9.5" font-weight="700">1 (N FNV)</text>
+          <rect x="24" y="100" width="72" height="18" rx="2" fill="#38bdf8" fill-opacity="0.22" stroke="#38bdf8"/>
+          <text x="60" y="113" text-anchor="middle" fill="#7dd3fc" font-size="9.5" font-weight="700">6 (S FNV)</text>
+          <rect x="2" y="24" width="18" height="72" rx="2" fill="#38bdf8" fill-opacity="0.22" stroke="#38bdf8"/>
+          <text x="11" y="63" text-anchor="middle" fill="#7dd3fc" font-size="9.5" font-weight="700">3</text>
+          <rect x="100" y="24" width="18" height="72" rx="2" fill="#38bdf8" fill-opacity="0.22" stroke="#38bdf8"/>
+          <text x="109" y="63" text-anchor="middle" fill="#7dd3fc" font-size="9.5" font-weight="700">4</text>
+
+          <!-- Interior paint -->
+          <circle cx="60" cy="60" r="22" fill="#34d399" fill-opacity="0.22" stroke="#34d399" stroke-width="1.5"/>
+          <text x="60" y="64" text-anchor="middle" fill="#6ee7b7" font-size="9.5" font-weight="700">interior</text>
+        </g>
+        <text x="196" y="72" fill="#cbd5e1" font-size="11" font-weight="700">Opposite index: opp = 7 &#x2212; i</text>
+        <text x="196" y="94" fill="#fde68a" font-size="10.5">&#x2022; 0,2,5,7: raw corner uint8_t</text>
+        <text x="196" y="114" fill="#7dd3fc" font-size="10.5">&#x2022; 1,3,4,6: FNV-1a 64-px edge</text>
+        <text x="196" y="138" fill="#6ee7b7" font-size="10.5">&#x2022; Interior dab &#x2192; 0 neighbor</text>
+        <text x="196" y="154" fill="#6ee7b7" font-size="10.5">  atlas re-uploads!</text>
+        <text x="24" y="198" fill="#94a3b8" font-size="10.5">nb_sig[8] memcmp skips redundant 66&#x00D7;66 texture uploads.</text>
+
+        <!-- Right: 68x68 smooth pad -> [pxb] -->
+        <g transform="translate(468, 44)">
+          <rect x="0" y="0" width="120" height="120" rx="4" fill="#111622" stroke="#fbbf24" stroke-dasharray="4 3"/>
+          <rect x="12" y="12" width="96" height="96" fill="#1c2432" stroke="#475569"/>
+          <rect x="32" y="32" width="56" height="56" rx="4" fill="#34d399" fill-opacity="0.22" stroke="#34d399" stroke-width="1.6"/>
+          <text x="60" y="64" text-anchor="middle" fill="#6ee7b7" font-size="10.5" font-weight="700">[pxb]</text>
+          <text x="60" y="137" text-anchor="middle" fill="#fde68a" font-size="9.5">68&#x00D7;68 pre-dab apron (+2 px)</text>
+        </g>
+        <text x="614" y="72" fill="#cbd5e1" font-size="11" font-weight="700">2-Pass Integer Kernel:</text>
+        <text x="614" y="94" fill="#93c5fd" font-size="10.5">1. H-pass &#x2192; hrow[68][64] (u16)</text>
+        <text x="614" y="114" fill="#6ee7b7" font-size="10.5">2. V-pass on [pxb] &#x2192; (sum+128)&gt;&gt;8</text>
+        <text x="614" y="138" fill="#cbd5e1" font-size="10.5">3. dx&#x00B2;+dy&#x00B2; falloff blend</text>
+        <text x="460" y="198" fill="#94a3b8" font-size="10.5">Order-independent across chunks; exact 1/256 weights.</text>
+      </svg>
     </div>
   </section>
 

@@ -129,6 +129,17 @@
       </div>
     </a>
 
+    <a class="card" href="lighting_cache.html">
+      <h2>Cached &amp; Adaptive 2.5D Lighting</h2>
+      <p>Fine-grained <code>session_light_edit</code> dirty lattice &amp; <code>dyn_light_id</code> split, world-space <code>272&#x00D7;272</code> <code>GL_TEXTURE_2D_ARRAY</code> static lightmap cache with dyadic zoom-LOD hysteresis &amp; world-locked IGN, BVH/grid culling &amp; 2&#x00D7;2 max-mip leaping, conservative GPU tiers, sticky Draft mode, 1.5&#x00D7; blur overscan, and working-set VRAM LRU.</p>
+      <div class="tags">
+        <span class="tag">light_cache</span>
+        <span class="tag">Dirty Lattice</span>
+        <span class="tag">LOD &amp; Mip Leap</span>
+        <span class="tag">Draft &amp; VRAM LRU</span>
+      </div>
+    </a>
+
     <a class="card" href="raytracing.html">
       <h2>3D Ray-Tracer Oracle &amp; Differential Testing</h2>
       <p>First-principles guide to Locus's brute-force CPU 3D ray-tracer oracle (<code>test/engine/light_oracle.c</code>): backward ray tracing, exact ray&#x2013;wall/roof &amp; Kay&#x2013;Kajiya slab intersections, R2 QMC + Shirley&#x2013;Chiu disc sampling (24/208 sun &amp; 27/256 local rays), Fast vs. multi-threaded Deep tiers (<code>worker_spawn()</code>), and why the Dec 24 NW corner bug motivated zoomed sub-cell verification.</p>

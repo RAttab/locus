@@ -57,9 +57,11 @@ compile or link dependencies on [`panels`](panels.md).
   `editor_render_below_level()`, `editor_light_sync_cache()` / `editor_light_sync_rt()`,
   `editor_render_level_albedo()`, `editor_render_level_lit_composite()`,
   `editor_render_level_unlit()`). Live canvas composites via the world-space
-  tiled `render_light_cache` (`render_light_tiles.c`) and `1.5×` overscan blur
-  (`render_blur.c`), while offscreen export (`editor_render_level_image()`)
-  always uses untiled `1.0x` `render_light`. Never duplicate or fork scene/lighting/blur
+  tiled `render_light_cache` (`render_light_tiles.c`), `1.5×` overscan blur
+  (`render_blur.c`), and sticky interaction Draft mode (`light_quality.c`; see
+  [`../algos/lighting_cache.html`](../algos/lighting_cache.html)), while
+  offscreen export (`editor_render_level_image()`) always uses untiled `1.0x`
+  `render_light`. Never duplicate or fork scene/lighting/blur
   rendering steps between live canvas and export—add every visual feature to the shared
   helpers so what appears on the canvas matches the exported output. The only
   permitted divergences between live canvas and export are: (1) render target

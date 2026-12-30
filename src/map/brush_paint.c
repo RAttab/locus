@@ -381,11 +381,11 @@ static bool map_brush_smooth_tile_eval(
             uint32_t sum = (uint32_t) hrow[py][px]
                     + 4U * hrow[py + 1U][px] + 6U * hrow[py + 2U][px]
                     + 4U * hrow[py + 3U][px] + (uint32_t) hrow[py + 4U][px];
-            uint32_t blur = (sum + 128U) >> 8;
+            double blur = (double) sum * (1.0 / 256.0);
 
             size_t idx = py * map_brush_chunk_px + px;
             uint8_t dst = out_tile->px[idx];
-            int val = (int) ((double) dst + ((double) blur - (double) dst) * a + 0.5);
+            int val = (int) ((double) dst + (blur - (double) dst) * a + 0.5);
             uint8_t next = (uint8_t) locus_bound(val, 0, 255);
             if (next != dst) {
                 out_tile->px[idx] = next;

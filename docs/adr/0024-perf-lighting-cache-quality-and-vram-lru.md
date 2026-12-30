@@ -112,7 +112,8 @@ OpenGL (`llvmpipe`), asset VRAM management, and standalone CPU subsystems:
      `geom/bvh` (min-heap best-first SAH + exact-median `bvh_build_bulk()`),
      and `geom/vis` (Shewchuk `double` forward-error filters ahead of
      `_Float128` + localized `+u_min` check).
-   - Document optimization algorithms in `algos/lighting_cache.html` and sibling
+   - Document optimization algorithms in
+     [algos/lighting_cache.html](../../algos/lighting_cache.html) and sibling
      `algos/` pages, and record per-checkpoint benchmark deltas in
      [`docs/perf_log.md`](../perf_log.md).
 
