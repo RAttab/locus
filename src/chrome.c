@@ -14,6 +14,8 @@
 #include "chrome/cmd_db.c"
 
 static void chrome_perf_hud_init(struct chrome_view_state *);
+static void chrome_perf_hud_toggle_pause(void);
+static void chrome_perf_hud_toggle_record(void);
 
 #include "chrome/chrome.c"
 #include "chrome/debug_dump.c"

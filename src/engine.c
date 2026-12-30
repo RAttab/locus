@@ -12,7 +12,10 @@
 #include <EGL/eglext.h>
 
 #include <stdatomic.h>
+#include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
+#include <time.h>
 #include <unistd.h>
 #include <errno.h>
 
@@ -39,6 +42,7 @@ static struct str engine_headless_drm_node(void);
 #include "engine/threads.c"
 #include "engine/events.c"
 #include "engine/perf.c"
+#include "engine/perf_rec.c"
 #include "engine/shaders.c"
 #include "engine/textures.c"
 #include "engine/atlas.c"

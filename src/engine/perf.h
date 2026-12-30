@@ -16,6 +16,7 @@ enum engine_perf_src : uint8_t
 {
     engine_perf_src_hud   = 1u << 0,
     engine_perf_src_bench = 1u << 1,
+    engine_perf_src_rec   = 1u << 2,
 };
 
 enum engine_perf_stage : uint8_t
@@ -160,3 +161,44 @@ struct engine_gl_info engine_gl_info(void);
 struct str engine_perf_stage_name(enum engine_perf_stage stage);
 struct str engine_vram_cat_name(enum engine_vram_cat cat);
 struct str engine_vram_driver_str(enum engine_vram_driver driver);
+
+
+// -----------------------------------------------------------------------------
+// linux perf fifo control & live recording
+// -----------------------------------------------------------------------------
+
+struct engine_perf_rec_stats
+{
+    double med_ms, p95_ms, max_ms;
+};
+
+struct engine_perf_rec_summary
+{
+    size_t frames;
+    size_t dropped;
+    double duration_ms;
+    struct engine_perf_rec_stats cpu;
+    struct engine_perf_rec_stats gpu;
+    struct engine_perf_rec_stats swap;
+    struct
+    {
+        struct engine_perf_rec_stats cpu[engine_perf_stage_len];
+        struct engine_perf_rec_stats gpu[engine_perf_stage_len];
+    } stage;
+    struct { double draws, quads, tris; } render_avg;
+    enum engine_perf_light_bits light_dirty;
+};
+
+[[nodiscard]] bool engine_perf_ctl_open(struct str ctl_path, struct str ack_path);
+void engine_perf_ctl_close(void);
+bool engine_perf_ctl_connected(void);
+[[nodiscard]] bool engine_perf_ctl_set(bool enable);
+
+void engine_perf_rec_set_out(struct str path);
+bool engine_perf_rec_active(void);
+size_t engine_perf_rec_len(void);
+[[nodiscard]] bool engine_perf_rec_start(void);
+[[nodiscard]] bool engine_perf_rec_stop(
+        struct str out_path,
+        struct engine_perf_rec_summary *out_summary,
+        struct strbuf *out_written);

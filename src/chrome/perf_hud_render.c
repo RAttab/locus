@@ -119,6 +119,30 @@ static void perf_hud_render_btn(
 }
 
 
+static void perf_hud_render_rec_btn(
+        render_layer l_bg, render_layer l_fg, struct rect r,
+        bool active, bool hover, bool pressed)
+{
+    if (!active) {
+        perf_hud_render_btn(l_bg, l_fg, r, icon_circle, false, hover, pressed);
+        return;
+    }
+    if (r.w <= 0 || r.h <= 0) return;
+
+    struct rgba bg = rgba_alpha(ui_st.status.error, hover ? 80 : 52);
+    render_rect(l_bg, r, (struct render_rect_opts) {
+        .fill = bg, .stroke = ui_st.status.error,
+        .stroke_width = 1.0f, .radius = ui_radius_row,
+    });
+    unit dot = locus_min((unit) 8, locus_max(r.w - 8, (unit) 4));
+    struct rect dr = make_rect(
+            r.x + (r.w - dot) / 2, r.y + (r.h - dot) / 2, dot, dot);
+    render_rect(l_fg, dr, (struct render_rect_opts) {
+        .fill = ui_st.status.error, .radius = (float) dot * 0.5f,
+    });
+}
+
+
 // -----------------------------------------------------------------------------
 // header, histogram & vram bar
 // -----------------------------------------------------------------------------
@@ -141,9 +165,18 @@ static void perf_hud_render_header(
     render_rect(l + 1, make_rect(g->hdr.x, g->hdr.y + g->hdr.h - 1, g->hdr.w, 1),
             (struct render_rect_opts) { .fill = ui_st.border.base });
 
+    bool rec = engine_perf_rec_active();
     char title_buf[64] = {0};
     struct rgba title_fg = ui_st.fg.muted;
-    if (hud->paused) {
+    if (rec) {
+        size_t rec_n = engine_perf_rec_len();
+        if (engine_perf_ctl_connected())
+            snprintf(title_buf, sizeof(title_buf), "Rec(perf) \xc2\xb7 %zuf", rec_n);
+        else
+            snprintf(title_buf, sizeof(title_buf), "Rec \xc2\xb7 %zuf", rec_n);
+        title_fg = ui_st.status.error;
+    }
+    else if (hud->paused) {
         if (disp_f) {
             snprintf(title_buf, sizeof(title_buf),
                     "Paused \xc2\xb7 %.1f ms", perf_hud_frame_ms(disp_f));
@@ -163,8 +196,9 @@ static void perf_hud_render_header(
         snprintf(title_buf, sizeof(title_buf), "CPU -- \xc2\xb7 GPU -- ms");
     }
 
-    unit right_limit = (g->btn.pause.w > 0) ? (g->btn.pause.x - ui_gap_sm)
-                                            : (g->hdr.x + g->hdr.w - st->pad);
+    unit right_limit = (g->btn.record.w > 0) ? (g->btn.record.x - ui_gap_sm)
+                     : (g->btn.pause.w > 0)  ? (g->btn.pause.x - ui_gap_sm)
+                                             : (g->hdr.x + g->hdr.w - st->pad);
     unit title_w = locus_max(right_limit - (g->hdr.x + st->pad), (unit) 0);
     if (title_w > 0) {
         ui_widget_render_text_clipped(
@@ -173,28 +207,31 @@ static void perf_hud_render_header(
                 make_str_cstr(title_buf), title_fg);
     }
 
+    bool captured = ui_capture_is(&hud->capture_w);
+    perf_hud_render_rec_btn(l + 1, l + 2, g->btn.record, rec,
+            hud->btn.hover == perf_hud_btn_record,
+            captured && hud->btn.pressed == perf_hud_btn_record);
     perf_hud_render_btn(l + 1, l + 2, g->btn.pause,
             hud->paused ? icon_play : icon_pause, hud->paused,
             hud->btn.hover == perf_hud_btn_pause,
-            hud->btn.pressed == perf_hud_btn_pause);
+            captured && hud->btn.pressed == perf_hud_btn_pause);
     perf_hud_render_btn(l + 1, l + 2, g->btn.reset,
             icon_refresh, false,
             hud->btn.hover == perf_hud_btn_reset,
-            hud->btn.pressed == perf_hud_btn_reset);
+            captured && hud->btn.pressed == perf_hud_btn_reset);
     perf_hud_render_btn(l + 1, l + 2, g->btn.expand,
             hud->expanded ? icon_chevron_up : icon_chevron_down, hud->expanded,
             hud->btn.hover == perf_hud_btn_expand,
-            hud->btn.pressed == perf_hud_btn_expand);
+            captured && hud->btn.pressed == perf_hud_btn_expand);
 }
 
 static void perf_hud_render_hist_bar_stacked(
-        const struct perf_hud_frame_set *fs, render_layer l,
-        struct rect bars, struct rect col_r,
+        double scale_ms, render_layer l, struct rect col_r,
         const struct engine_perf_frame *f, uint64_t stage_sum_ns,
         double total_ms, unit total_px, bool dim)
 {
     const typeof(chrome_st.perf_hud) *st = &chrome_st.perf_hud;
-    unit bot = bars.y + bars.h;
+    unit bot = col_r.y + col_r.h;
     unit cur_y = bot;
     uint64_t denom_ns = (f->total.gpu_ns > stage_sum_ns) ? f->total.gpu_ns : stage_sum_ns;
 
@@ -202,9 +239,9 @@ static void perf_hud_render_hist_bar_stacked(
         uint64_t sns = f->stage.gpu_ns[s];
         if (!sns) continue;
         double seg_ms = ((double) sns / (double) denom_ns) * total_ms;
-        unit seg_h = (unit) llround((seg_ms / fs->scale_ms) * (double) bars.h);
+        unit seg_h = (unit) llround((seg_ms / scale_ms) * (double) col_r.h);
         if (seg_h <= 0) continue;
-        unit top_y = locus_max(cur_y - seg_h, bars.y);
+        unit top_y = locus_max(cur_y - seg_h, col_r.y);
         unit draw_h = cur_y - top_y;
         if (draw_h <= 0) continue;
 
@@ -215,7 +252,7 @@ static void perf_hud_render_hist_bar_stacked(
         cur_y = top_y;
     }
 
-    unit top_target = locus_max(bot - total_px, bars.y);
+    unit top_target = locus_max(bot - total_px, col_r.y);
     if (cur_y > top_target) {
         struct rgba rem = ui_st.fg.disabled;
         if (dim) rem = rgba_alpha(rem, st->bar_dim.a);
@@ -252,7 +289,7 @@ static void perf_hud_render_hist_bar(
 
     if (f->detailed && stage_sum_ns > 0) {
         perf_hud_render_hist_bar_stacked(
-                fs, l, bars, make_rect(x0, bars.y, bw, bars.h),
+                fs->scale_ms, l, make_rect(x0, bars.y, bw, bars.h),
                 f, stage_sum_ns, total_ms, total_px, dimming && !selected);
     }
     else if (total_px > 0) {

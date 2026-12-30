@@ -273,7 +273,9 @@ void chrome_workspace_event(void)
     if (ui_cmd_poll(chrome_cmd_view_light)) {
         chrome_show(chrome_slot(chrome_slot_back) == chrome_view_light ? chrome_view_editor : chrome_view_light);
     }
-    if (ui_cmd_poll(chrome_cmd_view_perf_hud))  chrome_toggle(chrome_view_perf_hud);
+    if (ui_cmd_poll(chrome_cmd_view_perf_hud))        chrome_toggle(chrome_view_perf_hud);
+    if (ui_cmd_poll(chrome_cmd_view_perf_hud_pause))  chrome_perf_hud_toggle_pause();
+    if (ui_cmd_poll(chrome_cmd_view_perf_hud_record)) chrome_perf_hud_toggle_record();
     if (ui_cmd_poll(chrome_cmd_help_shortcuts)) chrome_show(chrome_view_shortcuts);
 }
 

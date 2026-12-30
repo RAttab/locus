@@ -12,6 +12,7 @@
 #include <float.h>
 #include <math.h>
 #include <sched.h>
+#include <sys/stat.h>
 
 
 // -----------------------------------------------------------------------------

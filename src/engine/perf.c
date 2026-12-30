@@ -9,8 +9,11 @@
 // -----------------------------------------------------------------------------
 
 constexpr size_t perf_gpu_ring_cap = 4;
-constexpr uint16_t perf_gpu_queries_cap = 1024;
+constexpr uint16_t perf_gpu_queries_cap = 256;
 constexpr size_t perf_stack_cap = 16;
+
+static void perf_rec_on_frame(const struct engine_perf_frame *f);
+static void perf_rec_close(void);
 
 struct perf_gpu_slot
 {
@@ -120,6 +123,7 @@ static bool perf_gpu_drain_slot(struct perf_gpu_slot *slot, bool blocking)
                 f->stage.gpu_ns[st] += ts[i] - ts[i - 1U];
         }
         f->gpu_ready = true;
+        perf_rec_on_frame(f);
     }
 
     slot->pending = false;
@@ -175,6 +179,7 @@ static void perf_init(void)
 
 static void perf_close(void)
 {
+    perf_rec_close();
     if (engine_has_gl()) {
         for (size_t i = 0; i < perf_gpu_ring_cap; ++i) {
             struct perf_gpu_slot *slot = &perf.gpu.ring[i];
@@ -267,6 +272,8 @@ static void perf_frame_end(void)
     perf.hist.frames[perf.cur.seq % engine_perf_hist_cap] = perf.cur;
     perf.hist.seq = perf.cur.seq;
     perf.in_frame = false;
+    if (perf.cur.gpu_ready)
+        perf_rec_on_frame(&perf.hist.frames[perf.cur.seq % engine_perf_hist_cap]);
 }
 
 
@@ -361,13 +368,11 @@ struct engine_perf_scope_guard engine_perf_scope_begin(
         enum engine_perf_stage stage, bool gpu_timer, bool exclusive)
 {
     assert(stage < engine_perf_stage_len);
-    if (!perf.in_frame || !perf.cur.detailed || perf.stack.len >= perf_stack_cap)
+    if (!perf.in_frame || !perf.cur.detailed)
         return (struct engine_perf_scope_guard) {0};
-
-    for (size_t i = 0; i < perf.stack.len; ++i) {
-        if (perf.stack.entries[i].exclusive)
-            return (struct engine_perf_scope_guard) {0};
-    }
+    if (perf.stack.len > 0 && perf.stack.entries[perf.stack.len - 1U].exclusive)
+        return (struct engine_perf_scope_guard) {0};
+    assert(perf.stack.len < perf_stack_cap);
 
     sys_ts now = sys_now();
     if (perf.stack.len > 0) {
@@ -380,14 +385,13 @@ struct engine_perf_scope_guard engine_perf_scope_begin(
     if (gpu_timer && perf.gpu.open) {
         struct perf_gpu_slot *slot = &perf.gpu.ring[perf.gpu.head];
         // Reserve 1 begin + 1 end + gpu_depth open ancestor ends + 1 perf_gpu_end().
-        if (slot->q_len + (uint16_t) perf.stack.gpu_depth + 3U <= perf_gpu_queries_cap) {
-            enum engine_perf_stage prev_gpu = perf_active_gpu_stage();
-            glQueryCounter(slot->queries[slot->q_len], GL_TIMESTAMP);
-            slot->span_stage[slot->q_len - 1U] = prev_gpu;
-            slot->q_len++;
-            perf.stack.gpu_depth++;
-            gpu_active = true;
-        }
+        assert(slot->q_len + (uint16_t) perf.stack.gpu_depth + 3U <= perf_gpu_queries_cap);
+        enum engine_perf_stage prev_gpu = perf_active_gpu_stage();
+        glQueryCounter(slot->queries[slot->q_len], GL_TIMESTAMP);
+        slot->span_stage[slot->q_len - 1U] = prev_gpu;
+        slot->q_len++;
+        perf.stack.gpu_depth++;
+        gpu_active = true;
     }
 
     uint8_t prev_depth = (uint8_t) perf.stack.len;
@@ -408,7 +412,7 @@ void engine_perf_scope_end(struct engine_perf_scope_guard *g)
 {
     if (!g || !g->active) return;
     g->active = false;
-    if (!perf.in_frame || perf.stack.len == 0) return;
+    assert(perf.in_frame && perf.stack.len > 0);
     assert(perf.stack.len == (size_t) g->prev_depth + 1U);
 
     sys_ts now = sys_now();

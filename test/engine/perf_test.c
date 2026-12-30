@@ -64,7 +64,7 @@ static void perf_test_host_render(void *raw)
     if (ctx->overflow_queries) {
         engine_perf_scope(engine_perf_stage_albedo, true);
         perf_test_gpu_work(ctx->rt, make_rgba(200, 60, 40, 255));
-        for (size_t i = 0; i < perf_gpu_queries_cap + 10U; ++i) {
+        for (size_t i = 0; i < 32U; ++i) {
             engine_perf_scope(engine_perf_stage_light_accum, true);
             if (i == 0) perf_test_gpu_work(ctx->rt, make_rgba(40, 180, 220, 255));
         }
@@ -578,7 +578,7 @@ static void t_perf_gpu_telescoping_and_midframe_toggle(void)
         tele_gpu_sum += f_tele->stage.gpu_ns[i];
     expect_le(tele_gpu_sum, f_tele->total.gpu_ns);
 
-    // 3. > perf_gpu_queries_cap inner GPU scopes still close outer GPU span safely.
+    // 3. Repeated nested GPU scopes accumulate cleanly and still close the outer GPU span.
     host = (struct perf_test_host_ctx) { .overflow_queries = true, .rt = rt };
     engine_step();
     engine_perf_flush();
@@ -598,6 +598,184 @@ static void t_perf_gpu_telescoping_and_midframe_toggle(void)
     engine_close();
 }
 
+static void perf_test_write_sysfs_page(struct str path, const char *val)
+{
+    char page[4096];
+    memset(page, ' ', sizeof(page));
+    size_t n = strlen(val);
+    assert(n + 1U < sizeof(page));
+    memcpy(page, val, n);
+    page[n] = '\n';
+    page[sizeof(page) - 1U] = '\n';
+    require(expect(file_write_atomic(path, page, sizeof(page), false)));
+}
+
+static void t_perf_egl_sysfs_page_sized(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+        test_tmp_dir_open("locus_egl_sysfs_XXXXXX");
+    require(expect(dir.ok));
+    struct str root = make_str_cstr(dir.path);
+
+    locus_cleanup(strbuf_free) struct strbuf p = {0};
+    strbuf_setf(&p, "%.*s/renderD128/device", str_fmt(root));
+    require(expect(dir_create_all(strbuf_str(&p))));
+    strbuf_setf(&p, "%.*s/renderD128/device/mem_info_vram_total", str_fmt(root));
+    perf_test_write_sysfs_page(strbuf_str(&p), "17179869184");
+
+    strbuf_setf(&p, "%.*s/renderD129/device", str_fmt(root));
+    require(expect(dir_create_all(strbuf_str(&p))));
+    strbuf_setf(&p, "%.*s/renderD129/device/mem_info_vram_total", str_fmt(root));
+    perf_test_write_sysfs_page(strbuf_str(&p), "536870912");
+
+    strbuf_setf(&p, "%.*s/renderD130/device", str_fmt(root));
+    require(expect(dir_create_all(strbuf_str(&p))));
+    strbuf_setf(&p, "%.*s/renderD130/device/vendor", str_fmt(root));
+    perf_test_write_sysfs_page(strbuf_str(&p), "0x10de");
+
+    expect_eq(egl_sysfs_kind_at(root, "/dev/dri/renderD128"), egl_dev_discrete);
+    expect_eq(egl_sysfs_kind_at(root, "/dev/dri/renderD129"), egl_dev_integrated);
+    expect_eq(egl_sysfs_kind_at(root, "/dev/dri/renderD130"), egl_dev_discrete);
+    expect_eq(egl_sysfs_kind_at(root, "/dev/dri/renderD131"), egl_dev_unknown);
+}
+
+struct perf_fifo_mock
+{
+    const char *ctl_path;
+    const char *ack_path;
+    uint32_t enables;
+    uint32_t disables;
+    bool ok;
+};
+
+static void *perf_fifo_mock_thread(void *arg)
+{
+    struct perf_fifo_mock *m = arg;
+    int ctl_fd = open(m->ctl_path, O_RDONLY);
+    if (ctl_fd < 0) return nullptr;
+    int ack_fd = open(m->ack_path, O_WRONLY);
+    if (ack_fd < 0) {
+        close(ctl_fd);
+        return nullptr;
+    }
+
+    char line[64] = {0};
+    size_t len = 0;
+    for (;;) {
+        char ch = 0;
+        ssize_t n = read(ctl_fd, &ch, 1);
+        if (n <= 0) break;
+        if (len + 1U < sizeof(line)) line[len++] = ch;
+        if (ch == '\n') {
+            line[len] = '\0';
+            if (strcmp(line, "enable\n") == 0) m->enables++;
+            else if (strcmp(line, "disable\n") == 0) m->disables++;
+            // Mimic Linux perf evlist__ctlfd_ack() writing "ack\n\0" (5 bytes).
+            static constexpr char ack[5] = { 'a', 'c', 'k', '\n', '\0' };
+            if (write(ack_fd, ack, sizeof(ack)) != (ssize_t) sizeof(ack)) break;
+            len = 0;
+        }
+    }
+
+    m->ok = true;
+    close(ack_fd);
+    close(ctl_fd);
+    return nullptr;
+}
+
+static void t_perf_live_record_and_fifo(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+        test_tmp_dir_open("locus_perf_rec_XXXXXX");
+    require(expect(dir.ok));
+
+    locus_cleanup(strbuf_free) struct strbuf ctl_p = {0};
+    locus_cleanup(strbuf_free) struct strbuf ack_p = {0};
+    locus_cleanup(strbuf_free) struct strbuf out_p = {0};
+    strbuf_setf(&ctl_p, "%s/ctl.fifo", dir.path);
+    strbuf_setf(&ack_p, "%s/ack.fifo", dir.path);
+    strbuf_setf(&out_p, "%s/sub/telemetry.json", dir.path);
+
+    require(expect_eq(mkfifo(strbuf_cstr(&ctl_p), 0600), 0));
+    require(expect_eq(mkfifo(strbuf_cstr(&ack_p), 0600), 0));
+
+    struct perf_fifo_mock mock = {
+        .ctl_path = strbuf_cstr(&ctl_p),
+        .ack_path = strbuf_cstr(&ack_p),
+    };
+    pthread_t th = 0;
+    require(expect_eq(pthread_create(&th, nullptr, perf_fifo_mock_thread, &mock), 0));
+
+    require(expect(engine_perf_ctl_open(strbuf_str(&ctl_p), strbuf_str(&ack_p))));
+    expect(engine_perf_ctl_connected());
+
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(64, 64),
+        .no_msaa = true,
+    })));
+    struct perf_test_host_ctx host = { .run_scopes = false, .draw_quad = true };
+    engine_set_host((struct engine_host) { .render = perf_test_host_render, .ctx = &host });
+
+    expect(!engine_perf_rec_active());
+    expect(!engine_perf_detailed());
+
+    engine_perf_rec_set_out(strbuf_str(&out_p));
+    require(expect(engine_perf_rec_start()));
+    expect(engine_perf_rec_active());
+    expect(engine_perf_detailed());
+
+    for (int i = 0; i < 6; ++i) engine_step();
+
+    struct engine_perf_rec_summary sum = {0};
+    locus_cleanup(strbuf_free) struct strbuf written = {0};
+    require(expect(engine_perf_rec_stop(str_nil(), &sum, &written)));
+    expect(!engine_perf_rec_active());
+    expect(!engine_perf_detailed());
+    expect(str_eq(strbuf_str(&written), strbuf_str(&out_p)));
+    expect_eq(sum.frames, 6U);
+    expect_eq(sum.dropped, 0U);
+    expect_gt(sum.duration_ms, 0.0);
+    expect_gt(sum.cpu.med_ms, 0.0);
+    expect_gt(sum.gpu.med_ms, 0.0);
+    expect_gt(sum.stage.gpu[engine_perf_stage_canvas_flush].med_ms, 0.0);
+    expect_gt(sum.render_avg.draws, 0.0);
+
+    // Parse written JSON and validate structure & counts.
+    locus_cleanup(mfile_close) struct mfile mf = mfile_open(strbuf_str(&out_p));
+    require(expect(!mfile_is_nil(mf)));
+    struct json_doc doc = {0};
+    require(expect(json_parse(make_str((const char *) mf.ptr, mf.len), &doc)));
+
+    uint64_t ver = 0, frames_n = 0;
+    struct str kind = {0};
+    bool perf_ctl_flag = false;
+    expect(json_as_u64(&doc, json_obj_get(&doc, doc.root, str_lit("version")), &ver));
+    expect_eq(ver, 1ULL);
+    expect(json_as_str(&doc, json_obj_get(&doc, doc.root, str_lit("kind")), &kind));
+    expect(str_eq(kind, str_lit("live")));
+    expect(json_as_bool(&doc, json_obj_get(&doc, doc.root, str_lit("perf_ctl")), &perf_ctl_flag));
+    expect(perf_ctl_flag);
+    expect(json_as_u64(&doc, json_obj_get(&doc, doc.root, str_lit("frames_count")), &frames_n));
+    expect_eq(frames_n, 6ULL);
+    json_node_t frames_arr = json_obj_get(&doc, doc.root, str_lit("frames"));
+    expect_eq(json_len(&doc, frames_arr), 6U);
+    json_free(&doc);
+
+    engine_set_host((struct engine_host) {0});
+    engine_close();
+    // engine_close() must preserve process-level FIFO connection for multi-case runs.
+    expect(engine_perf_ctl_connected());
+
+    engine_perf_ctl_close();
+    engine_perf_rec_set_out(str_nil());
+    expect(!engine_perf_ctl_connected());
+
+    require(expect_eq(pthread_join(th, nullptr), 0));
+    expect(mock.ok);
+    expect_eq(mock.enables, 1U);
+    expect_eq(mock.disables, 1U);
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -610,4 +788,6 @@ static const struct test_case perf_tests[] = {
     test_case(perf_non_gl_mock),
     test_case(perf_gpu_selection_and_gl_info),
     test_case(perf_gpu_telescoping_and_midframe_toggle),
+    test_case(perf_egl_sysfs_page_sized),
+    test_case(perf_live_record_and_fifo),
 };

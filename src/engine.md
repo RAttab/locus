@@ -16,7 +16,7 @@ textures, and worker threads & priority pools.
 | [`engine/window_cfg.c`](engine/window_cfg.c) | Window geometry & monitor state persistence (`engine_config_path()`, `engine_window_cfg_*`, `engine_window_resolve_placement()`, `engine_window_capture_cfg()`) storing `(window ...)` in `~/.locus/locus.cfg` via `config_splice_form()`. |
 | [`engine/window.c`](engine/window.c) | Windowed GLFW OpenGL 4.5 initialization/teardown, `~/.locus/locus.cfg` window geometry restore/save, resize/pos/maximize/DPI/focus callbacks, native cursors, OS clipboard, and event-blocking `engine_loop()` / wake / quit. |
 | [`engine/headless.c`](engine/headless.c) | Headless EGL OpenGL 4.5 initialization/teardown (`eglQueryDevicesEXT` + `EGL_EXT_device_type` multi-GPU selection -> `EGL_PLATFORM_SURFACELESS_MESA` fallback, honoring `LIBGL_ALWAYS_SOFTWARE`), `engine_init_headless()`, `engine_is_headless()`, and `engine_capture()`. |
-| [`engine/perf.h`](engine/perf.h) / [`.c`](engine/perf.c) | Two-tier CPU/GPU telemetry (always-on Tier-1 frame work/swap/async `GL_TIMESTAMP` ring + 120-frame history; source-masked Tier-2 10-stage active stack with telescoping `GL_TIMESTAMP` boundaries + draw/light/cache counters), exact 7-category VRAM accounting (`htable`-tracked textures, targets, lighting RTs, atlases, fonts/icons, streaming buffers) + extension-guarded `NVX_gpu_memory_info` / `ATI_meminfo` driver queries, and `engine_gl_info()`. |
+| [`engine/perf.h`](engine/perf.h), [`perf.c`](engine/perf.c), [`perf_rec.c`](engine/perf_rec.c) | Two-tier CPU/GPU telemetry (always-on Tier-1 frame work/swap/async `GL_TIMESTAMP` ring + 120-frame history; source-masked Tier-2 10-stage active stack with telescoping `GL_TIMESTAMP` boundaries + draw/light/cache counters), exact 7-category VRAM accounting (`htable`-tracked textures, targets, lighting RTs, atlases, fonts/icons, streaming buffers) + extension-guarded `NVX_gpu_memory_info` / `ATI_meminfo` driver queries, `engine_gl_info()`, Linux `perf` FIFO control (`engine_perf_ctl_*`), and live frame/GPU telemetry recording & JSON export (`engine_perf_rec_*`). |
 | [`engine/events.h`](engine/events.h) / [`.c`](engine/events.c) | Per-frame 256-event consumptive input queue (`ev_key`, `ev_text`, `ev_button`, fractional `ev_scroll` with `mods`), live `ev_mods()`, pre-consumption activity latch (`ev_had_activity()`), mouse delta/DPI projection, and `ev_inject_*` synthetic event API (`ev_inject_clear()`, `ev_inject_reset()`, `ev_inject_mods()`). |
 | [`engine/shaders.c`](engine/shaders.c) | Embeds (`#embed`), compiles, and links GLSL 450 shader programs (`quad_prim`, `quad_tex`, `quad_font`, `mesh`, `brush_mask`, `light_height`, `light_mip`, `light_ao`, `light_accum`, `light_denoise`, `light_composite`, `blur`) in `shaders_init()`. |
 | [`engine/textures.c`](engine/textures.c) | Allocates premultiplied mipmapped `GL_TEXTURE_2D`s (`GL_SRGB8_ALPHA8` or `GL_RGBA8`) from `struct image` via OpenGL 4.5 DSA in `render_tex_alloc()` / `render_tex_free()`, plus single-channel `GL_R8` masks via `render_tex_r8_alloc()` / `render_tex_r8_update()`. |
@@ -59,10 +59,11 @@ textures, and worker threads & priority pools.
   so idle CPU/GPU usage is zero; `engine_redraw()` sets an atomic flag and
   calls `glfwPostEmptyEvent()` for cross-thread wakeups.
 - **Headless EGL context (`engine_init_headless`)**: Initializes an OpenGL 4.5
-  Core context without a window via `EGL_PLATFORM_SURFACELESS_MESA` (falling
-  back to `EGL_PLATFORM_DEVICE_EXT` via `eglQueryDevicesEXT`), using
-  `EGL_NO_SURFACE` when `EGL_KHR_surfaceless_context` is advertised or a 1x1
-  pbuffer otherwise. Decouples `engine_has_gl()` from `engine.window` and adds
+  Core context without a window via `EGL_PLATFORM_DEVICE_EXT`
+  (`eglQueryDevicesEXT` for multi-GPU / `gpu` preference / `drm_node` selection,
+  falling back to `EGL_PLATFORM_SURFACELESS_MESA`), using `EGL_NO_SURFACE` when
+  `EGL_KHR_surfaceless_context` is advertised or a 1x1 pbuffer otherwise.
+  Decouples `engine_has_gl()` from `engine.window` and adds
   `engine_is_headless()`, `engine_should_quit()`, `engine_set_host()`, `engine_step()`
   (drives `host.event()` -> offscreen `render_target` `host.render()` -> `events_clear()`),
   and `engine_capture()` (reads back the headless root target or windowed front

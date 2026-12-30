@@ -11,7 +11,7 @@
 PREFIX ?= build
 TEST ?= utils geom map io assets session ui chrome panels editor engine
 TEST_ARGS ?=
-BENCH ?= cpu_geom cpu_map_io cpu_assets_ui gpu_editor
+BENCH ?= utils geom map io assets ui engine editor
 BENCH_ARGS ?=
 MAP ?=
 PERF_ARGS ?=
@@ -483,6 +483,14 @@ bench: bench-build visual-assets
 bench-quick: bench-build visual-assets
 	@python3 scripts/bench.py quick --bin-dir $(PREFIX)/bench --assets-dir $(PREFIX)/visual/assets $(BENCH_ARGS)
 
+.PHONY: bench-igpu
+bench-igpu: bench-build visual-assets
+	@python3 scripts/bench.py quick --bin-dir $(PREFIX)/bench --assets-dir $(PREFIX)/visual/assets --suite engine --suite editor --gpu integrated $(BENCH_ARGS)
+
+.PHONY: bench-sw
+bench-sw: bench-build visual-assets
+	@python3 scripts/bench.py quick --bin-dir $(PREFIX)/bench --assets-dir $(PREFIX)/visual/assets --suite engine --suite editor --gpu software --iters 2 --warmup 1 $(BENCH_ARGS)
+
 .PHONY: bench-compare
 bench-compare:
 	@python3 scripts/bench.py compare $(BENCH_ARGS)
@@ -519,6 +527,18 @@ bench-flame: bench-build visual-assets
 bench-flame-live: $(PREFIX)/locus
 	@python3 scripts/bench-perf.py flame-live --locus $(PREFIX)/locus $(PERF_ARGS)
 
+.PHONY: bench-stat-live
+bench-stat-live: $(PREFIX)/locus
+	@python3 scripts/bench-perf.py stat-live --locus $(PREFIX)/locus $(PERF_ARGS)
+
+.PHONY: bench-live-report
+bench-live-report:
+	@if [ -z "$(FILE)" ]; then \
+		echo "error: FILE=<path> is required (e.g. make bench-live-report FILE=.bench/live/live_*.json)" >&2; \
+		exit 2; \
+	fi
+	@python3 scripts/bench-perf.py report "$(FILE)"
+
 .PHONY: bench-flame-diff
 bench-flame-diff:
 	@python3 scripts/bench-perf.py flame-diff $(PERF_ARGS)
@@ -526,6 +546,10 @@ bench-flame-diff:
 .PHONY: bench-annotate
 bench-annotate:
 	@python3 scripts/bench-perf.py annotate $(PERF_ARGS)
+
+.PHONY: bench-clean
+bench-clean:
+	@python3 scripts/bench-perf.py clean $(PERF_ARGS)
 
 bench-%: $(PREFIX)/bench/%
 	@echo -e "\e[32m[bench]\e[0m $@"

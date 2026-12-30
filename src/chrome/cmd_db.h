@@ -63,6 +63,8 @@ enum chrome_cmd_id : uint32_t
     chrome_cmd_view_showcase,
     chrome_cmd_view_light,
     chrome_cmd_view_perf_hud,
+    chrome_cmd_view_perf_hud_pause,
+    chrome_cmd_view_perf_hud_record,
     chrome_cmd_help_shortcuts,
     chrome_cmd_debug_screenshot,
     chrome_cmd_view_map,

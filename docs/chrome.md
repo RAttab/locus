@@ -56,7 +56,7 @@ derived dynamically from `ui_cmd_shortcut()` when bound to a single key.
 
 | Group | Item | Key | Action |
 | :--- | :--- | :--- | :--- |
-| **App** | **Locus Menu (`≡`)** | — | Dropdown: New (`Ctrl+N`), Open (`Ctrl+O`), Save (`Ctrl+S`), Save As (`Ctrl+Shift+S`), Export (`Ctrl+E`), Performance HUD (`F3`), Preferences & Presets (`Ctrl+,`), Shortcuts (`?`), Quit. |
+| **App** | **Locus Menu (`≡`)** | — | Dropdown: New (`Ctrl+N`), Open (`Ctrl+O`), Save (`Ctrl+S`), Save As (`Ctrl+Shift+S`), Export (`Ctrl+E`), Preferences & Presets (`Ctrl+,`), Shortcuts (`?`), Performance HUD (`F3`), Quit. |
 | **Tools** | **Select / Edit** | `V` | Collapsible Selection Filters (Kind + Layer scope), searchable `Items` tree (`Areas` & `Groups` top groups + Layer hierarchy, `16×16` thumbs, Layer bulk-select, cross-layer/Z-order drag-and-drop) & `Inspector` (reusing active entity tool controls, including in-place Area boolean reshaping), canvas pick/marquee/move/portal-slide, and double-click curve/text/group edit. |
 | | **Area** | `A` | Abstract multi-ring shape creation (`R` Rect, `E` Ellipse, `C` Curve/Poly, `F` Freehand, `Shift+B` Circle Brush with `Radius`/`Roughness`), booleans (`1`–`4`, auto-switching to `Union` after creating an Area, `Alt+Drag` Subtract), curve editing, and live extrusions/scatters (`[All \| Pick]` ring/island targeting). |
 | | **Terrain Brush** | `B` | Stacked per-layer sparse `R8` soft-mask floor brush (`1` Paint / `2` Erase with `Active`/`All` scope / `3` Smooth, `floor` assets, per-layer mask stack). |
@@ -249,7 +249,7 @@ surface in the `?` Shortcuts modal, and are user-remappable in
 | `Alt+Drag` | `Brush` / `Area` | Momentary Erase (`Brush`) / Subtract (`Area`) (`Shift` inverts grid snap). |
 | `Ctrl+Z` / `Ctrl+Shift+Z` (`Ctrl+Y`) | Global | Undo / Redo along active history branch. |
 | `Ctrl+G` / `Ctrl+Shift+G` | `Select` | Group / Ungroup selection. |
-| `F3` | Global | Toggle Performance HUD. |
+| `F3` / `Shift+F3` / `Ctrl+Shift+F3` | Global | Toggle Performance HUD (`F3`), pause/resume HUD capture (`Shift+F3`, opening paused if hidden), or start/stop live frame/GPU telemetry + Linux `perf` FIFO recording (`Ctrl+Shift+F3`). |
 | `?` | Global | Open Shortcuts & Controls reference modal. |
 | `F12` | Everywhere (incl. modals/popups/text edit) | Save a full-UI debug screenshot and active-level geometry/state dump to `debug/debug_<timestamp>.{png,txt}`. |
 

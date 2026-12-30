@@ -33,6 +33,8 @@ an optional positional `[map_file]` argument after options):
 | `--assets-dir` | `<dir>` | Optional | Load isolated assets root `<dir>` synchronously without touching `~/.locus` assets/cache (works in both windowed and headless modes). |
 | `--dpi` | `<N>` | Yes | Default print DPI in `0..65535` for scripts and `--shot` (default `0`). |
 | `--software` | *(none)* | Yes | Set `LIBGL_ALWAYS_SOFTWARE=1` before GL/EGL initialization. |
+| `--perf-ctl` | `<ctl>:<ack>` | Optional | Connect to Linux `perf` `--control=fifo:<ctl>,<ack>` FIFOs so live recording (`Ctrl+Shift+F3` / HUD Record button) gates `perf` around interactive bursts. |
+| `--perf-out` | `<path>` | Optional | Set default output path for live frame/GPU telemetry JSON (defaults to `.bench/live/live_<timestamp>.json`). |
 
 ## Startup & Shutdown Sequence
 

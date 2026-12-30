@@ -57,7 +57,7 @@ static void chrome_style_init(void)
             },
         },
         .perf_hud = {
-            .w = { .compact = 248, .expanded = 344 },
+            .w = { .compact = 268, .expanded = 344 },
             .margin = 8,
             .pad = 8,
             .btn_sz = 20,

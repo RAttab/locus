@@ -20,6 +20,7 @@ static void chrome_perf_hud_elem_list(void *, ui_id_arr *out);
 enum chrome_perf_hud_btn : uint8_t
 {
     perf_hud_btn_nil = 0,
+    perf_hud_btn_record,
     perf_hud_btn_pause,
     perf_hud_btn_reset,
     perf_hud_btn_expand,
@@ -31,7 +32,7 @@ struct chrome_perf_hud_geom
     struct rect panel;
     struct rect hdr;
     struct rect body;
-    struct { struct rect pause, reset, expand; } btn;
+    struct { struct rect record, pause, reset, expand; } btn;
     struct { struct rect well, meta, bars; } hist;
     struct rect vram_bar;
 };
@@ -87,7 +88,9 @@ static void perf_hud_compute_hdr_btns(struct rect hdr, struct chrome_perf_hud_ge
 
     unit by = hdr.y + (hdr.h - btn_sz) / 2;
     unit bx = hdr.x + hdr.w - st->pad;
-    struct rect *slots[3] = { &out->btn.expand, &out->btn.reset, &out->btn.pause };
+    struct rect *slots[4] = {
+        &out->btn.expand, &out->btn.reset, &out->btn.pause, &out->btn.record,
+    };
     for (size_t i = 0; i < array_len(slots); ++i) {
         if (bx - btn_sz < hdr.x + st->pad) break;
         *slots[i] = make_rect(bx - btn_sz, by, btn_sz, btn_sz);
@@ -311,6 +314,7 @@ static enum chrome_perf_hud_btn perf_hud_hit_btn(
         const struct chrome_perf_hud *hud, struct pos mp)
 {
     const struct chrome_perf_hud_geom *g = &hud->geom;
+    if (g->btn.record.w > 0 && rect_contains(g->btn.record, mp)) return perf_hud_btn_record;
     if (g->btn.pause.w > 0 && rect_contains(g->btn.pause, mp))   return perf_hud_btn_pause;
     if (g->btn.reset.w > 0 && rect_contains(g->btn.reset, mp))   return perf_hud_btn_reset;
     if (g->btn.expand.w > 0 && rect_contains(g->btn.expand, mp)) return perf_hud_btn_expand;
@@ -323,6 +327,15 @@ static void perf_hud_set_hover_tooltip(const struct chrome_perf_hud *hud)
     const struct chrome_perf_hud_geom *g = &hud->geom;
     switch (hud->btn.hover)
     {
+    case perf_hud_btn_record: {
+        const char *tip = engine_perf_rec_active()
+            ? "Stop Recording (Ctrl+Shift+F3)"
+            : (engine_perf_ctl_connected()
+                    ? "Record Profile + perf (Ctrl+Shift+F3)"
+                    : "Record Telemetry (Ctrl+Shift+F3)");
+        ui_tooltip_set(g->btn.record, ui_str_c(tip));
+        break;
+    }
     case perf_hud_btn_pause: {
         ui_tooltip_set(g->btn.pause,
                 ui_str_c(hud->paused ? "Resume Sampling" : "Pause & Inspect"));
@@ -344,6 +357,9 @@ static void perf_hud_set_hover_tooltip(const struct chrome_perf_hud *hud)
 static void perf_hud_handle_buttons(
         struct chrome_perf_hud *hud, struct pos mp, enum chrome_perf_hud_btn hover)
 {
+    if (!ui_capture_is(&hud->capture_w))
+        hud->btn.pressed = perf_hud_btn_nil;
+
     bool in_panel = rect_contains(hud->geom.panel, mp);
     ev_foreach_button(ev) {
         if (ev->button != ev_button_left) {
@@ -364,7 +380,8 @@ static void perf_hud_handle_buttons(
             ui_capture_release(&hud->capture_w);
             ev_consume_button(ev);
             if (pressed == hover) {
-                if (pressed == perf_hud_btn_pause) perf_hud_toggle_pause(hud);
+                if (pressed == perf_hud_btn_record) chrome_perf_hud_toggle_record();
+                else if (pressed == perf_hud_btn_pause) perf_hud_toggle_pause(hud);
                 else if (pressed == perf_hud_btn_reset) perf_hud_reset_peaks(hud);
                 else if (pressed == perf_hud_btn_expand) {
                     hud->expanded = !hud->expanded;
@@ -456,6 +473,7 @@ static struct rect chrome_perf_hud_elem(void *state, struct str elem)
 
     const struct chrome_perf_hud_geom *g = &hud->geom;
     if (str_empty(elem) || str_eq(elem, str_lit("panel"))) return g->panel;
+    if (str_eq(elem, str_lit("record")))    return g->btn.record;
     if (str_eq(elem, str_lit("pause")))     return g->btn.pause;
     if (str_eq(elem, str_lit("reset")))     return g->btn.reset;
     if (str_eq(elem, str_lit("expand")))    return g->btn.expand;
@@ -465,11 +483,54 @@ static struct rect chrome_perf_hud_elem(void *state, struct str elem)
 
 static void chrome_perf_hud_elem_list(void *state, ui_id_arr *out)
 {
-    static const char *const ids[] = { "panel", "pause", "reset", "expand", "histogram" };
+    static const char *const ids[] = {
+        "panel", "record", "pause", "reset", "expand", "histogram",
+    };
     for (size_t i = 0; i < array_len(ids); ++i) {
         struct rect r = chrome_perf_hud_elem(state, make_str_cstr(ids[i]));
         if (r.w > 0 && r.h > 0) arr_push(out, ids[i]);
     }
+}
+
+static void chrome_perf_hud_toggle_pause(void)
+{
+    if (!chrome_view_exists(chrome_view_perf_hud)) return;
+    struct chrome_perf_hud *hud = chrome.views[chrome_view_perf_hud].state;
+    if (!hud) return;
+
+    if (!chrome_view_visible(chrome_view_perf_hud))
+        chrome_show(chrome_view_perf_hud);
+    perf_hud_toggle_pause(hud);
+    engine_redraw();
+}
+
+static void chrome_perf_hud_toggle_record(void)
+{
+    if (engine_perf_rec_active()) {
+        struct engine_perf_rec_summary sum = {0};
+        locus_cleanup(strbuf_free) struct strbuf written = {0};
+        bool ok = engine_perf_rec_stop(str_nil(), &sum, &written);
+        if (ok && written.len > 0) {
+            chrome_log(st_info,
+                    "Perf saved: %s (%zu frames, GPU med %.1f / p95 %.1f ms)",
+                    strbuf_cstr(&written), sum.frames,
+                    sum.gpu.med_ms, sum.gpu.p95_ms);
+        }
+        else {
+            chrome_log(st_error, "Failed to save perf telemetry");
+        }
+    }
+    else {
+        if (engine_perf_rec_start()) {
+            chrome_log(st_info, engine_perf_ctl_connected()
+                    ? "Perf recording started (+ Linux perf) — Ctrl+Shift+F3 to stop"
+                    : "Perf recording started — Ctrl+Shift+F3 to stop");
+        }
+        else {
+            chrome_log(st_error, "Failed to start perf recording");
+        }
+    }
+    engine_redraw();
 }
 
 static void chrome_perf_hud_init(struct chrome_view_state *state)

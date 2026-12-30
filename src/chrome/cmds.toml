@@ -63,7 +63,9 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "view.assets"    = { label = "Toggle Assets",        category = "View", icon = "assets",    kind = "toggle", shortcut = "X" }
 "view.showcase"  = { label = "Toggle Showcase",      category = "View", icon = "showcase",  kind = "toggle" }
 "view.light"     = { label = "Toggle Lighting",      category = "View", icon = "light",     kind = "toggle" }
-"view.perf_hud"  = { label = "Toggle Performance HUD", category = "View", icon = "gauge",   kind = "toggle", shortcut = "F3" }
+"view.perf_hud"        = { label = "Toggle Performance HUD",     category = "View", icon = "gauge",  kind = "toggle", shortcut = "F3" }
+"view.perf_hud_pause"  = { label = "Pause Performance HUD",      category = "View", icon = "pause",  kind = "toggle", shortcut = "Shift+F3" }
+"view.perf_hud_record" = { label = "Record Performance Profile", category = "View", icon = "circle", kind = "toggle", shortcut = "Ctrl+Shift+F3" }
 "help.shortcuts"   = { label = "Shortcuts & Controls", category = "Help",  icon = "info",     fixed = true, shortcut = "?" }
 "debug.screenshot" = { label = "Debug Screenshot",     category = "Debug", icon = "info",     fixed = true, shortcut = "F12" }
 

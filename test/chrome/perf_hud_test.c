@@ -31,6 +31,17 @@ static void t_perf_hud_toggles_and_detailed_lifecycle(void)
     expect(!engine_perf_detailed());
     expect(rect_is_nil(chrome_elem_rect(chrome_view_perf_hud, str_lit("panel"))));
 
+    // Shift+F3 while hidden opens HUD immediately and enables Tier-2 profiling.
+    chrome_test_press_key(ev_key_f3, ev_mods_shift);
+    engine_step();
+    expect(chrome_visible(chrome_view_perf_hud));
+    expect(engine_perf_detailed());
+
+    chrome_test_press_key(ev_key_f3, ev_mods_nil);
+    engine_step();
+    expect(!chrome_visible(chrome_view_perf_hud));
+    expect(!engine_perf_detailed());
+
     // Rail menu row 8 toggles perf_hud and reflects checked state.
     chrome_test_click_elem(test_loc_here(), chrome_view_rail, "menu_btn");
     struct rect menu_r = chrome_elem_rect(chrome_view_rail, str_lit("menu"));
@@ -77,12 +88,12 @@ static void t_perf_hud_interactions_and_layout(void)
 
     struct rect compact_r = chrome_elem_rect(chrome_view_perf_hud, str_lit("panel"));
     require(expect_gt(compact_r.w, 0));
-    expect_eq(compact_r.w, 248);
+    expect_eq(compact_r.w, 268);
 
     // Check exposed element list.
     locus_cleanup(arr_cleanup) ui_id_arr ids = {0};
     chrome_elem_list(chrome_view_perf_hud, &ids);
-    expect_eq(ids.len, 5U);
+    expect_eq(ids.len, 6U);
 
     // Occlusion inside HUD vs outside HUD, and clicks over HUD do not leak to canvas.
     struct pos in_hud = make_pos(compact_r.x + 12, compact_r.y + 12);
@@ -115,7 +126,7 @@ static void t_perf_hud_interactions_and_layout(void)
     chrome_hide(chrome_view_assets);
     engine_step();
 
-    // Click Expand -> width transitions from 248 to 344 and visuals change.
+    // Click Expand -> width transitions from 268 to 344 and visuals change.
     locus_cleanup(image_free) struct image img_compact = engine_capture();
     chrome_test_click_elem(test_loc_here(), chrome_view_perf_hud, "expand");
     engine_step();
@@ -143,12 +154,28 @@ static void t_perf_hud_interactions_and_layout(void)
     locus_cleanup(image_free) struct image img_bar_older = engine_capture();
     expect(chrome_test_rects_differ(&img_bar_newest, &img_bar_older, exp_r));
 
-    // Click Reset Peaks, then Resume, then Collapse.
+    // Click Reset Peaks, then Resume, then verify Shift+F3 toggles the Pause button state, then Collapse.
+    struct rect pause_r = chrome_elem_rect(chrome_view_perf_hud, str_lit("pause"));
+    require(expect_gt(pause_r.w, 0));
     chrome_test_click_elem(test_loc_here(), chrome_view_perf_hud, "reset");
     chrome_test_click_elem(test_loc_here(), chrome_view_perf_hud, "pause");
+    ev_inject_mouse(outside_hud, true);
+    engine_step();
+    locus_cleanup(image_free) struct image img_resumed = engine_capture();
+
+    chrome_test_press_key(ev_key_f3, ev_mods_shift);
+    engine_step();
+    locus_cleanup(image_free) struct image img_shift_paused = engine_capture();
+    expect(chrome_test_rects_differ(&img_resumed, &img_shift_paused, pause_r));
+
+    chrome_test_press_key(ev_key_f3, ev_mods_shift);
+    engine_step();
+    locus_cleanup(image_free) struct image img_shift_resumed = engine_capture();
+    expect(chrome_test_rects_differ(&img_shift_paused, &img_shift_resumed, pause_r));
+
     chrome_test_click_elem(test_loc_here(), chrome_view_perf_hud, "expand");
     engine_step();
-    expect_eq(chrome_elem_rect(chrome_view_perf_hud, str_lit("panel")).w, 248);
+    expect_eq(chrome_elem_rect(chrome_view_perf_hud, str_lit("panel")).w, 268);
 
     // Verify F12 dump telemetry output.
     locus_cleanup(strbuf_free) struct strbuf dump = {0};
@@ -326,7 +353,7 @@ static void t_perf_hud_overlap_isolation(void)
     });
     engine_step();
 
-    // Open Scene on the left (w=250, x=[38..288]) and F3 HUD (w=248, x=[84..332]) so
+    // Open Scene on the left (w=250, x=[38..288]) and F3 HUD (w=268, x=[64..332]) so
     // HUD's pause button and Scene's right resize grip both fall inside the overlap.
     chrome_show_slot(chrome_view_scene, chrome_slot_left);
     chrome_test_press_key(ev_key_f3, ev_mods_nil);
@@ -408,6 +435,91 @@ static void t_perf_hud_paused_reset_peaks(void)
     chrome_ws_test_headless_end();
 }
 
+static void t_perf_hud_modal_steals_capture(void)
+{
+    chrome_ws_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(1280, 800),
+        .no_msaa = true,
+    });
+    engine_step();
+
+    chrome_test_press_key(ev_key_f3, ev_mods_nil);
+    chrome_hide(chrome_view_tool);
+    engine_step();
+
+    struct rect panel_r = chrome_elem_rect(chrome_view_perf_hud, str_lit("panel"));
+    require(expect_eq(panel_r.w, 268));
+    struct pos exp_p = {0};
+    require(expect(chrome_elem_pos(chrome_view_perf_hud, str_lit("expand"), &exp_p)));
+
+    // Press left button on Expand, then open Shortcuts modal mid-click (stealing capture).
+    ev_inject_mouse(exp_p, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+
+    chrome_test_press_key('?', ev_mods_nil);
+    require(expect(ui_overlay_has_modal()));
+
+    // Release while modal is open, then dismiss modal with Escape.
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    chrome_test_press_key(ev_key_escape, ev_mods_nil);
+    require(expect(!ui_overlay_has_modal()));
+
+    // A fresh drag starting on canvas and ending over Expand must NOT trigger a phantom click.
+    struct rect canvas_r = session_canvas_rect();
+    ev_inject_mouse(make_pos(canvas_r.x + 80, canvas_r.y + 80), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(exp_p, true);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+
+    expect_eq(chrome_elem_rect(chrome_view_perf_hud, str_lit("panel")).w, 268);
+
+    chrome_ws_test_headless_end();
+}
+
+static void t_perf_hud_record_shortcut_and_button(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+        test_tmp_dir_open("locus_hud_rec_XXXXXX");
+    require(expect(dir.ok));
+
+    locus_cleanup(strbuf_free) struct strbuf out_p = {0};
+    strbuf_setf(&out_p, "%s/live.json", dir.path);
+    engine_perf_rec_set_out(strbuf_str(&out_p));
+
+    chrome_ws_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(1280, 800),
+        .no_msaa = true,
+    });
+    engine_step();
+
+    // Ctrl+Shift+F3 starts recording even while the Perf HUD is hidden.
+    expect(!chrome_visible(chrome_view_perf_hud));
+    expect(!engine_perf_rec_active());
+    chrome_test_press_key(ev_key_f3, ev_mods_ctrl | ev_mods_shift);
+    expect(engine_perf_rec_active());
+    expect(engine_perf_detailed());
+
+    for (int i = 0; i < 4; ++i) engine_step();
+
+    // Open HUD via F3, verify Record button is exposed, and click it to stop & save.
+    chrome_test_press_key(ev_key_f3, ev_mods_nil);
+    engine_step();
+    struct rect rec_r = chrome_elem_rect(chrome_view_perf_hud, str_lit("record"));
+    require(expect_gt(rec_r.w, 0));
+
+    chrome_test_click_elem(test_loc_here(), chrome_view_perf_hud, "record");
+    engine_step();
+    expect(!engine_perf_rec_active());
+    expect(file_exists(strbuf_str(&out_p)));
+
+    chrome_ws_test_headless_end();
+    engine_perf_rec_set_out(str_nil());
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -420,4 +532,6 @@ static const struct test_case perf_hud_tests[] = {
     test_case(perf_hud_mount_user_assets_opts),
     test_case(perf_hud_overlap_isolation),
     test_case(perf_hud_paused_reset_peaks),
+    test_case(perf_hud_modal_steals_capture),
+    test_case(perf_hud_record_shortcut_and_button),
 };
