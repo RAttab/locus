@@ -46,6 +46,9 @@ version header).
 - **Bounds & off-by-one**: Verify capacity asserts (`<= cap` vs `< cap`),
   `uint32_t`/`GLsizei` count ceilings, buffer/string NUL termination, and
   zero-length inputs.
+- **Linux pseudo-files (`sysfs`/`procfs`)**: Never cap `file_read_max()` below
+  `8192` bytes when reading `/sys/...` or `/proc/...` files—Linux `sysfs`
+  reports `st_size == 4096` even for 10-byte values, causing `EFBIG`.
 - **Concurrency, lifecycle, rollback & re-entrancy**: Check lazy/global init and
   teardown ordering and locking; check undo/revert paths for ABA slot/handle
   aliasing and partial-rollback atomicity; check callback/hook lists for mutation or
@@ -117,6 +120,10 @@ version header).
   a `ui_modal` (`Save As`, `New Folder`) consume `Escape` locally before
   `ui_overlay_handle_escape()`, and modals running active multi-frame/background
   jobs set `ui_modal_panel(&m)->closable = !busy`.
+- **Custom `ui_capture` press hygiene**: Non-`ui_button` interactive overlays or
+  widgets that hold a local `pressed` state must reset it whenever
+  `!ui_capture_is(&w)` so a modal or popup stealing capture mid-click cannot
+  trigger a phantom click on a later release.
 - **Custom widget dirtying**: Verify custom widgets whose setters mutate their
   measured `w.size` call `ui_widget_dirty(w)` so `ui_layout_solve()` does not skip
   re-measure.

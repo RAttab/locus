@@ -57,6 +57,7 @@ Read only what your task requires:
   [`backlog`](.agents/skills/backlog/SKILL.md),
   [`new-test`](.agents/skills/new-test/SKILL.md),
   [`afl-fuzz`](.agents/skills/afl-fuzz/SKILL.md),
+  [`bench`](.agents/skills/bench/SKILL.md),
   [`add-resource`](.agents/skills/add-resource/SKILL.md),
   [`new-view`](.agents/skills/new-view/SKILL.md), and
   [`ui-capture`](.agents/skills/ui-capture/SKILL.md).
@@ -139,9 +140,14 @@ make visual                 # Run delta-checked headless visual review + HTML ga
 make visual-assets          # Generate synthetic SVG test asset packs in build/visual/assets/
 make bench                  # Run CPU + headless EGL GPU benchmark suite & record .bench/ trend
 make bench-quick            # Fast iteration benchmark run (~10s)
+make bench-igpu             # Run engine + editor GPU suites on integrated GPU (--gpu integrated)
+make bench-sw               # Run engine + editor GPU suites on Mesa llvmpipe (--gpu software)
 make bench-map MAP=<path>   # Benchmark real .locus map or F12 debug dump on discrete GPU
 make bench-stat CASE=<case> # FIFO-gated perf stat HW counters (IPC, L1D/LLC/branch miss %)
 make bench-flame CASE=<case># FIFO-gated perf record + inferno SVG flamegraph under .bench/flames/
+make bench-flame-live       # Hotkey-gated (Ctrl+Shift+F3) live build/locus flamegraph + telemetry
+make bench-stat-live        # Hotkey-gated (Ctrl+Shift+F3) live build/locus perf stat + telemetry
+make bench-clean            # Wipe ephemeral .bench/{flames,perf,live} (keeps history & latest)
 make clean                  # Wipe and recreate build/
 ./scripts/check-docs.py     # Verify relative Markdown links & algos/*.html SVG/anchor invariants
 ./scripts/algos.py preview algos/<page>.html  # Extract & render inline SVGs to PNGs via rsvg-convert

@@ -16,7 +16,8 @@ Check every row that matches `git diff --stat master` (or your current commit):
 | What Changed | Files to Inspect & Update |
 | :--- | :--- |
 | Added, deleted, renamed, or split `src/<mod>/*.{h,c}` | `src/<mod>.md`, [`src/io/locus/locus.md`](../../../src/io/locus/locus.md) (for `src/io/{locus,sexpr,prefab}/*`), [`src/io/dd/dd.md`](../../../src/io/dd/dd.md) (for `src/io/dd/*`), [`docs/architecture.md`](../../../docs/architecture.md) (file tree & module notes), and any referencing `algos/*.html` |
-| Dependencies, Make targets, GL version, shaders, or embedded assets | `Makefile`, [`docs/build.md`](../../../docs/build.md), [`AGENTS.md`](../../../AGENTS.md), [`README.md`](../../../README.md), [`res/res.md`](../../../res/res.md), `.agents/skills/add-resource/SKILL.md` |
+| Dependencies, Make targets, GL version, shaders, or embedded assets | `Makefile`, [`docs/build.md`](../../../docs/build.md) (including runtime & dev dependency tables), [`AGENTS.md`](../../../AGENTS.md), [`README.md`](../../../README.md), [`res/res.md`](../../../res/res.md), `.agents/skills/add-resource/SKILL.md` |
+| Benchmarks, profiling scripts, or telemetry (`bench/*`, `scripts/bench*.py`) | [`docs/build.md`](../../../docs/build.md), [`docs/architecture.md`](../../../docs/architecture.md), [`src/engine.md`](../../../src/engine.md), [`src/locus.md`](../../../src/locus.md), `.agents/skills/bench/SKILL.md` |
 | Public API idioms, naming suffixes, lifecycle rules, or C23 style | [`docs/style.md`](../../../docs/style.md), `src/<mod>.md`, [`AGENTS.md`](../../../AGENTS.md) |
 | CLI flags, headless mode, UX views, slots, or script commands | [`src/locus.md`](../../../src/locus.md), [`src/chrome.md`](../../../src/chrome.md), [`docs/chrome.md`](../../../docs/chrome.md), `.agents/skills/ui-capture/SKILL.md`, `.agents/skills/new-view/SKILL.md` |
 | UI widgets, layout, focus, or styles | [`src/ui.md`](../../../src/ui.md) |
