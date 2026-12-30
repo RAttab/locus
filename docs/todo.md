@@ -97,13 +97,24 @@ the stage section when empty). Tasks are tagged by execution tier (see
       `object_move` `6.41 ms`, `static_hover_lit` `0.45 ms` (`72` draws,
       `dirty=0x00`), `cold_light_and_export` `17.26 ms`, `brush_and_area_bool`
       `11.85 ms` (`gpu=10.18 ms`, `27` brush uploads).
-    - Synthetic (`medium_cows` / `large_dungeon`): `pan_lit` `12.24` / `13.67 ms`,
-      `light_drag` `11.94` / `13.33 ms` (`dirty=0x30`), `static_hover_lit`
-      `0.41` / `1.14 ms` (`769` draws), `brush_and_area_bool` `27.27` /
-      `27.66 ms` (`gpu=24.33` / `25.56 ms`), `assets_drawer_scroll_search`
-      `24.97 ms`; CPU outliers `io_locus_save_load_mem` `320.04 ms`,
-      `assets_query_fuzzy_50k` `114.21 ms`, `map_brush_dab_smooth` `17.95 ms`,
-      `bvh_build_10k` `11.64 ms`, `vis_poly_512_walls` `11.22 ms`.
+    - Synthetic (`medium_cows` / `large_dungeon`): `pan_lit` `12.24` / `13.67 ms`
+      (`pan_unlit` `0.35` / `1.11 ms`), `light_drag` `11.94` / `13.33 ms`
+      (`dirty=0x30`), `sun_drag` `13.55` / `13.75 ms`, `portal_toggle` `14.54` /
+      `18.26 ms` (also unnecessarily dirties `H` heights), `blur_below_pan`
+      `6.06 ms` (`blur_below=5.45 ms`), `static_hover_lit` `0.41` / `1.14 ms`
+      (`769` draws), `brush_and_area_bool` `27.27` / `27.66 ms`
+      (`gpu=24.33` / `25.56 ms`), `assets_drawer_scroll_search` `24.97 ms`.
+    - Isolated GPU & low-resource / software OpenGL (`engine_gpu`):
+      `light_dyn_1` `1.07 ms` dGPU / `12.06 ms` 2-CU iGPU (`light_denoise=6.67 ms`)
+      / `26.14 ms` `llvmpipe` (`light_denoise=16.37 ms`), `light_dyn_5` `2.22` /
+      `34.91 ms`, `light_static_50l_500w` `18.63` / `259.13 ms`,
+      `light_heights_250` `17.10` / `327.54 ms`, `render_quads_10k` `0.90` /
+      `3.43 ms`.
+    - CPU outliers: `io/locus_save_load_mem` `320.04 ms` (vs
+      `utils/sexp_tokenize_locus` `~2 ms` & `sexp_write_f64_50k` `~5 ms`,
+      isolating domain/map reconstruction), `assets/query_fuzzy_50k` `114.21 ms`
+      (vs `utils/str_fuzzy_osa_50k` `~3.7 ms`), `map/brush_dab_smooth` `17.95 ms`,
+      `geom/bvh_build_10k` `11.64 ms`, `geom/vis_poly_512_walls` `11.22 ms`.
   - **Hard invariants & targets**:
     - *No-Surprises WYSIWYG visual fidelity*: editor-only optimizations may
       reduce resolution or sampling fidelity (while print/export always renders
@@ -114,6 +125,12 @@ the stage section when empty). Tasks are tagged by execution tier (see
       edits are acceptable; interactive operations (pan, zoom, drag, hover,
       brush) should feel fluid (soft targets: `60+ FPS` / `<16 ms` on large
       `60×60` 50-light maps, `120+ FPS` / `<8 ms` on medium Cows-class maps).
+    - *Low-resource GPU & software OpenGL (`llvmpipe`) usability*: Locus must
+      remain interactive on low-end/integrated GPUs (`make bench-igpu`) and
+      software OpenGL (`make bench-sw`) via suitable live degradation mechanics
+      (down to `0.25x` lightmap scale, reduced march steps / simplified live
+      shadow/denoise quality during interaction while keeping WYSIWYG feature
+      visibility and full `1.0x` oracle print/image export).
   - Rank structural bottlenecks directly from Stage 1 (`Bench`) baselines and
     flamegraphs, prioritizing **lossless architectural & caching wins first**:
     - Fix `editor_light_on_session_change()` setting `rt->dirty.env = true` on
@@ -129,6 +146,12 @@ the stage section when empty). Tasks are tagged by execution tier (see
       `engine_redraw()`, per-frame `editor_light_check_heights_tex()` and
       `editor_light_sync_sources()` asset scans, redundant full-canvas albedo
       re-rendering when scene/camera are clean).
+    - Eliminate per-drag-frame CPU spikes spotted by `large_dungeon/light_drag`
+      flamegraphs: avoid full `select_tree_sync()` + `font_measure()` item-tree
+      rebuilds on every drag step in `chrome_event` and avoid full-level
+      `map_validate()` / `map_validate_level_entities()` hash-table rebuilds on
+      every `session_move_entities()` drag update (e.g., incremental or
+      debug-only/tx-commit validation).
     - Add BVH spatial culling to `editor_render_entities()`
       ([`src/editor/render_entities.c`](../src/editor/render_entities.c)) and
       `light_cull_pack_src()`
@@ -143,21 +166,34 @@ the stage section when empty). Tasks are tagged by execution tier (see
       (un-culled linear wall loop), plus reduce per-pass buffer orphaning in
       `render_orphan_reserve()` and per-stamp GL state save/restore in
       `light_gl_stamp_height()`.
-  - Spec **auto-adaptive live editing quality** built atop Stage 1's always-on
-    Tier-1 frame timer:
+  - Spec **auto-adaptive live editing quality & software / constrained-GPU setup**
+    built atop Stage 1's always-on Tier-1 frame timer and `engine_gl_info()`:
     - Zero-reallocation dynamic sub-viewport lightmap scaling (`1.0x` → `0.75x`
-      → `0.5x`) triggered with hysteresis on consecutive slow interactive
-      frames, smoothly settling back to full `1.0x` once interaction stops.
-    - Expose `Auto` / `1.0x` / `0.5x` in `Preferences → General` while always
-      keeping offscreen print/image export at full `1.0x` oracle quality.
+      → `0.5x` → `0.25x`) triggered with hysteresis on consecutive slow
+      interactive frames, smoothly settling back to full target scale once
+      interaction stops.
+    - **Software-only OpenGL (`llvmpipe`) & old/integrated/constrained GPU
+      setup**: auto-detect `engine_gl_info().is_software`, low VRAM budgets, and
+      sustained GPU frame pressure to select conservative live defaults
+      (starting at lower lightmap scale such as `0.5x`/`0.25x`, reduced raymarch
+      steps, live hard-wall / single-ray object shadow / denoise degradation
+      during active interaction—note `light_denoise` alone is 55–63% of dynamic
+      light frames on iGPU/`llvmpipe`—smaller MSAA/LRU texture caps, and
+      optional live settle-to-full-quality when idle), without ever dropping
+      visible lighting features or altering full `1.0x` oracle print/image
+      export.
+    - Expose `Auto` / `1.0x` / `0.5x` / `0.25x` (and low-resource/software
+      override) in `Preferences → General` while always keeping offscreen
+      print/image export at full `1.0x` oracle quality.
 - **`[neon]` Implement ranked architectural CPU, GPU/shader & adaptive quality wins
   (`engine`, `geom`, `map`, `io`, `assets`, `ui`, `editor`, `panels`, `res/shaders`)**:
   - Implement approved lossless architectural, caching, culling, and shader
-    optimizations in atomic checkpoints, followed by auto-adaptive live quality.
+    optimizations in atomic checkpoints, followed by auto-adaptive live quality
+    and software / constrained-GPU setup.
   - Verify statistically significant before/after deltas via
-    `make bench-compare` (including `Cows.locus`), record updated `.bench/`
-    trend entries, and pass `make check`, `make visual`, and
-    `make oracle-deep-fuzz`.
+    `make bench-compare` (including `Cows.locus`), `make bench-igpu`, and
+    `make bench-sw`, record updated `.bench/` trend entries, and pass
+    `make check`, `make visual`, and `make oracle-deep-fuzz`.
 
 ---
 

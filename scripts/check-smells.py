@@ -47,7 +47,7 @@ from clex import (
 # -----------------------------------------------------------------------------
 
 # Default source trees scanned when no positional paths are given.
-DEFAULT_ROOTS = ("src", "res/shaders", "test")
+DEFAULT_ROOTS = ("src", "res/shaders", "bench", "test")
 
 # Active rule registry validated by resolve_rules().
 ALL_RULES = frozenset({
@@ -1416,7 +1416,7 @@ def print_report(
 def parse_args() -> argparse.Namespace:
     """Build and parse CLI arguments for `check-smells.py`."""
     ap = argparse.ArgumentParser(description="Locus advisory LLM code-smell & duplication auditor")
-    ap.add_argument("paths", nargs="*", help="Files or directories to audit (default: src, res/shaders, test)")
+    ap.add_argument("paths", nargs="*", help="Files or directories to audit (default: src, res/shaders, bench, test)")
     ap.add_argument(
         "--changed", nargs="?", const="master", metavar="REF",
         help="Index repo and filter hotspots to findings touching files changed vs REF (default: master)",
@@ -1437,7 +1437,7 @@ def main() -> int:
         if args.top < 1:
             raise ValueError("--top must be >= 1")
         rules = resolve_rules(args.rules)
-        roots = ("src", "res/shaders") if args.no_tests else DEFAULT_ROOTS
+        roots = ("src", "res/shaders", "bench") if args.no_tests else DEFAULT_ROOTS
         changed_set: frozenset[str] | None = None
         if args.changed is not None:
             changed_roots = tuple(args.paths) if args.paths else roots

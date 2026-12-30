@@ -5,9 +5,9 @@ description: Runs Locus in headless EGL mode to execute S-expression UI scripts 
 
 # UI Capture
 
-Run `build/locus` headlessly via EGL (`EGL_PLATFORM_SURFACELESS_MESA`, falling back
-to `EGL_PLATFORM_DEVICE_EXT`) to script input/visibility changes and inspect
-rendered frames.
+Run `build/locus` headlessly via EGL (`EGL_PLATFORM_DEVICE_EXT` via
+`eglQueryDevicesEXT`, falling back to `EGL_PLATFORM_SURFACELESS_MESA`) to script
+input/visibility changes and inspect rendered frames.
 
 ## Build & CLI Flags (`src/locus/main.c`, `src/engine/headless.c`)
 
@@ -46,7 +46,7 @@ are valid no-ops):
 | `<btn>` | `left` \| `right` \| `middle` | Mouse button (`enum ev_button_code`). |
 | `<mods>` | Zero or more of `alt`, `ctrl`, `shift` | Bitwise-ORed `enum ev_mods`. |
 | `<key>` | Printable ASCII char/string (`a`, `"-"`, `" "`) or name | Specials: `space`, `escape`, `return`, `tab`, `backspace`, `insert`, `delete`, `right`, `left`, `down`, `up`, `page_up`, `page_down`, `home`, `end`, `f1`..`f12`. |
-| `<view>` | Registered `chrome_view_str()` name (e.g. `rail`, `status`, `editor`, `tool`, `map`, `scene`, `history`, `showcase`, `assets`, `light`, `shortcuts`, `new_map`, `export`, `prefs`) | Must be registered in `chrome.views[]`. |
+| `<view>` | Registered `chrome_view_str()` name (e.g. `rail`, `status`, `editor`, `tool`, `map`, `scene`, `history`, `showcase`, `assets`, `light`, `shortcuts`, `new_map`, `export`, `prefs`, `perf_hud`) | Must be registered in `chrome.views[]`. |
 | `<slot>` | `back` \| `right` \| `left` | Must be supported in `chrome.views[view].slots`. |
 
 ### Command Reference
@@ -92,10 +92,10 @@ are valid no-ops):
    - For HiDPI checks, add `-x 2` (`--scale 2`) and inspect physical resolution (`2560x1600`).
    - For multi-step workflows, pipe via `-s -` or pass a `.cfg` file with
      `-s path/to/script.cfg`, or append `-o /tmp/out.png` for a final capture.
-   - Curated Workspace, Export, Curves, Assets, and Widget capture scripts live in
-     `test/chrome/captures/` (`workspace.cfg`, `workspace_drawers.cfg`,
-     `export_modal.cfg`, `assets.cfg`, `curves.cfg`, `ribbon_stress.cfg`,
-     `widgets.cfg`).
+   - Curated Workspace, Export, Curves, Assets, Perf HUD, and Widget capture
+     scripts live in `test/chrome/captures/` (`workspace.cfg`,
+     `workspace_drawers.cfg`, `export_modal.cfg`, `assets.cfg`, `curves.cfg`,
+     `ribbon_stress.cfg`, `perf_hud.cfg`, `widgets.cfg`).
    - **Asset picking in `.cfg` scripts**: Never rely on multi-row/multi-column pixel
      offsets inside `assets.assets_grid` when a test depends on a specific named
      asset (grid/strip mode or tile-size changes silently pick different assets).

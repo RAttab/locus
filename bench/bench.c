@@ -5,9 +5,7 @@
 
 #include "bench.h"
 
-#include <fcntl.h>
 #include <getopt.h>
-#include <signal.h>
 #include <unistd.h>
 
 
@@ -17,10 +15,6 @@
 
 static struct
 {
-    int ctl_fd;
-    int ack_fd;
-    bool open;
-    bool enabled;
     struct
     {
         bool recorded;
@@ -30,7 +24,7 @@ static struct
         struct strbuf drm_node;
         bool is_software;
     } gl;
-} bench_state = { .ctl_fd = -1, .ack_fd = -1 };
+} bench_state = {0};
 
 static void bench_gl_reset(void)
 {
@@ -53,105 +47,167 @@ void bench_record_gl_info(void)
     bench_state.gl.recorded = true;
 }
 
-static bool bench_write_all(int fd, const char *buf, size_t len)
-{
-    size_t off = 0;
-    while (off < len) {
-        ssize_t n = write(fd, buf + off, len - off);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            return false;
-        }
-        off += (size_t) n;
-    }
-    return true;
-}
-
-static bool bench_read_ack(int fd)
-{
-    char buf[64] = {0};
-    size_t len = 0;
-    while (len + 1U < sizeof(buf)) {
-        char ch = 0;
-        ssize_t n = read(fd, &ch, 1);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            return false;
-        }
-        if (n == 0) break;
-        // Linux perf's evlist__ctlfd_ack writes sizeof("ack\n") including NUL.
-        if (ch == '\0') continue;
-        buf[len++] = ch;
-        if (ch == '\n') break;
-    }
-    return len >= 3 && strncmp(buf, "ack", 3) == 0;
-}
-
 static bool bench_perf_open(const struct bench_ctx *ctx)
 {
-    if (str_empty(ctx->perf.ctl) || str_empty(ctx->perf.ack)) return true;
-
-    signal(SIGPIPE, SIG_IGN);
-
-    locus_cleanup(strbuf_free) struct strbuf ctl_p = {0};
-    locus_cleanup(strbuf_free) struct strbuf ack_p = {0};
-    strbuf_set(&ctl_p, ctx->perf.ctl);
-    strbuf_set(&ack_p, ctx->perf.ack);
-
-    int ctl_fd = open(strbuf_cstr(&ctl_p), O_WRONLY);
-    if (ctl_fd < 0) {
-        errf_errno("unable to open perf ctl fifo '%s'", strbuf_cstr(&ctl_p));
-        return false;
-    }
-    int ack_fd = open(strbuf_cstr(&ack_p), O_RDONLY);
-    if (ack_fd < 0) {
-        errf_errno("unable to open perf ack fifo '%s'", strbuf_cstr(&ack_p));
-        close(ctl_fd);
-        return false;
-    }
-
-    bench_state.ctl_fd = ctl_fd;
-    bench_state.ack_fd = ack_fd;
-    bench_state.open = true;
-    return true;
+    return engine_perf_ctl_open(ctx->perf.ctl, ctx->perf.ack);
 }
 
 static void bench_perf_close(void)
 {
-    if (bench_state.enabled) {
-        (void) bench_write_all(bench_state.ctl_fd, "disable\n", 8);
-        (void) bench_read_ack(bench_state.ack_fd);
-        bench_state.enabled = false;
-    }
-    if (bench_state.ctl_fd >= 0) {
-        close(bench_state.ctl_fd);
-        bench_state.ctl_fd = -1;
-    }
-    if (bench_state.ack_fd >= 0) {
-        close(bench_state.ack_fd);
-        bench_state.ack_fd = -1;
-    }
-    bench_state.open = false;
+    engine_perf_ctl_close();
 }
 
-void bench_perf_enable(const struct bench_ctx *ctx)
+static void bench_perf_enable(void)
 {
-    if (!ctx || !bench_state.open || bench_state.enabled) return;
-    if (!bench_write_all(bench_state.ctl_fd, "enable\n", 7))
-        fail_errno("failed writing enable to perf ctl fifo");
-    if (!bench_read_ack(bench_state.ack_fd))
-        fail("failed reading ack from perf ack fifo");
-    bench_state.enabled = true;
+    if (!engine_perf_ctl_set(true))
+        fail("failed enabling perf ctl fifo");
 }
 
-void bench_perf_disable(const struct bench_ctx *ctx)
+static void bench_perf_disable(void)
 {
-    if (!ctx || !bench_state.open || !bench_state.enabled) return;
-    if (!bench_write_all(bench_state.ctl_fd, "disable\n", 8))
-        fail_errno("failed writing disable to perf ctl fifo");
-    if (!bench_read_ack(bench_state.ack_fd))
-        fail("failed reading ack from perf ack fifo");
-    bench_state.enabled = false;
+    if (!engine_perf_ctl_set(false))
+        fail("failed disabling perf ctl fifo");
+}
+
+
+// -----------------------------------------------------------------------------
+// sampling loop
+// -----------------------------------------------------------------------------
+
+static uint64_t bench_gpu_latest_seq(void)
+{
+    const struct engine_perf_frame *f = engine_perf_latest_ready();
+    return f ? f->seq : 0ULL;
+}
+
+static void bench_gpu_record_frames(
+        uint64_t prev_seq, double wall_ns, bench_sample_arr *out)
+{
+    const struct engine_perf_frame *frames[engine_perf_hist_cap] = {0};
+    size_t n = engine_perf_history(frames, engine_perf_hist_cap, true);
+
+    struct engine_vram_stats vram = engine_vram_snapshot(false);
+    struct bench_sample s = {
+        .value_ns = wall_ns,
+        .vram_bytes = vram.total_bytes,
+    };
+
+    for (size_t i = 0; i < n; ++i) {
+        const struct engine_perf_frame *f = frames[i];
+        if (f->seq <= prev_seq) continue;
+
+        s.cpu_ns += (double) f->total.cpu_ns;
+        s.gpu_ns += (double) f->total.gpu_ns;
+        s.counts.render.draws += f->counts.render.draws;
+        s.counts.render.quads += f->counts.render.quads;
+        s.counts.render.tris += f->counts.render.tris;
+        s.counts.cache.mesh_hits += f->counts.cache.mesh_hits;
+        s.counts.cache.mesh_misses += f->counts.cache.mesh_misses;
+        s.counts.cache.brush_uploads += f->counts.cache.brush_uploads;
+        s.counts.light.walls = locus_max(s.counts.light.walls, f->counts.light.walls);
+        s.counts.light.wall_idx = locus_max(s.counts.light.wall_idx, f->counts.light.wall_idx);
+        s.counts.light.statics = locus_max(s.counts.light.statics, f->counts.light.statics);
+        s.counts.light.dyns = locus_max(s.counts.light.dyns, f->counts.light.dyns);
+        s.counts.light.dirty |= f->counts.light.dirty;
+        for (size_t st = 0; st < engine_perf_stage_len; ++st) {
+            s.stage.cpu_ns[st] += f->stage.cpu_ns[st];
+            s.stage.gpu_ns[st] += f->stage.gpu_ns[st];
+        }
+    }
+    arr_push(out, s);
+}
+
+static void bench_loop_record(struct bench_loop *lp, sys_ts t1, bool disable_perf)
+{
+    if (lp->is_gpu) {
+        engine_perf_flush();
+        t1 = bench_now();
+    }
+    double dt = (double) (t1 - lp->t0);
+    lp->timing = false;
+    if (disable_perf) bench_perf_disable();
+
+    constexpr size_t bench_min_time_sample_cap = 4096;
+    if (lp->ctx->min_time_ns > 0 && lp->out->len >= bench_min_time_sample_cap)
+        return;
+
+    if (lp->is_gpu)
+        bench_gpu_record_frames(lp->prev_seq, dt, lp->out);
+    else
+        arr_push(lp->out, ((struct bench_sample) { .value_ns = dt, .cpu_ns = dt }));
+}
+
+struct bench_loop bench_loop_begin(
+        const struct bench_ctx *ctx, bench_sample_arr *out)
+{
+    assert(ctx && out);
+    return (struct bench_loop) {
+        .ctx = ctx,
+        .out = out,
+        .is_gpu = ctx->is_gpu,
+    };
+}
+
+void bench_loop_pause_at(struct bench_loop *lp, sys_ts t1)
+{
+    assert(lp && lp->started && !lp->paused);
+    lp->paused = true;
+
+    if (lp->timing)
+        bench_loop_record(lp, t1, true);
+    else if (lp->is_gpu)
+        engine_perf_flush();
+}
+
+void bench_loop_end(struct bench_loop *lp)
+{
+    if (!lp || !lp->ctx) return;
+    lp->timing = false;
+    bench_perf_disable();
+}
+
+bool bench_loop_advance(struct bench_loop *lp, sys_ts t1)
+{
+    assert(lp && lp->ctx && lp->out);
+
+    if (lp->started) {
+        if (lp->timing)
+            bench_loop_record(lp, t1, false);
+        else if (lp->is_gpu)
+            engine_perf_flush();
+        lp->step++;
+    }
+    else {
+        if (lp->is_gpu) engine_perf_flush();
+        lp->started = true;
+        lp->step = 0;
+    }
+
+    uint64_t total = (uint64_t) lp->ctx->warmup + (uint64_t) lp->ctx->iters;
+    if ((uint64_t) lp->step >= total) {
+        if (lp->ctx->min_time_ns == 0 || !lp->timed_t0) {
+            bench_loop_end(lp);
+            return false;
+        }
+        sys_ts now = bench_now();
+        if (now >= lp->timed_t0 && (now - lp->timed_t0) >= lp->ctx->min_time_ns) {
+            bench_loop_end(lp);
+            return false;
+        }
+    }
+
+    lp->paused = false;
+    if (lp->step < lp->ctx->warmup) {
+        lp->timing = false;
+        return true;
+    }
+
+    if (!lp->timed_t0) lp->timed_t0 = bench_now();
+    if (lp->is_gpu)
+        lp->prev_seq = bench_gpu_latest_seq();
+    bench_perf_enable();
+    lp->timing = true;
+    return true;
 }
 
 
@@ -165,6 +221,7 @@ enum bench_cli_opt : int
     bench_opt_filter,
     bench_opt_iters,
     bench_opt_warmup,
+    bench_opt_min_time,
     bench_opt_quick,
     bench_opt_seed,
     bench_opt_gpu,
@@ -198,6 +255,7 @@ struct bench_cli_args
         "      --filter <substr>      Case-insensitive filter on <group>/<name> or <name>\n"
         "      --iters <N>            Timed iterations per case\n"
         "      --warmup <N>           Warmup iterations per case\n"
+        "      --min-time <secs>      Minimum timed wall duration per case (for profiling)\n"
         "      --quick                Use shorter quick iteration counts\n"
         "      --seed <u64>           Deterministic PRNG seed\n"
         "      --gpu <pref>           auto|discrete|integrated|software\n"
@@ -237,6 +295,7 @@ static struct bench_cli_args bench_parse_args(int argc, char *const argv[])
         { .val = bench_opt_filter,   .name = "filter",     .has_arg = required_argument },
         { .val = bench_opt_iters,    .name = "iters",      .has_arg = required_argument },
         { .val = bench_opt_warmup,   .name = "warmup",     .has_arg = required_argument },
+        { .val = bench_opt_min_time, .name = "min-time",   .has_arg = required_argument },
         { .val = bench_opt_quick,    .name = "quick",      .has_arg = no_argument },
         { .val = bench_opt_seed,     .name = "seed",       .has_arg = required_argument },
         { .val = bench_opt_gpu,      .name = "gpu",        .has_arg = required_argument },
@@ -277,6 +336,13 @@ static struct bench_cli_args bench_parse_args(int argc, char *const argv[])
             args.has_warmup = true;
             break;
         }
+        case bench_opt_min_time: {
+            double secs = 0.0;
+            if (!str_parse_f64(make_str_cstr(optarg), &secs) || secs < 0.0 || secs > 3600.0)
+                bench_usage(2, "invalid --min-time (expected seconds in [0, 3600])");
+            args.ctx.min_time_ns = (uint64_t) (secs * 1e9);
+            break;
+        }
         case bench_opt_seed: {
             uint64_t v = 0;
             if (!str_parse_u64(make_str_cstr(optarg), &v))
@@ -314,9 +380,7 @@ static struct bench_cli_args bench_parse_args(int argc, char *const argv[])
 static bool bench_case_matches(
         const struct bench_case *c, struct str filter, bool has_map)
 {
-    bool is_map_group = str_eq(make_str_cstr(c->group), str_lit("map"));
-    if (has_map && !is_map_group) return false;
-    if (!has_map && is_map_group) return false;
+    if (has_map != c->needs_map) return false;
 
     if (str_empty(filter)) return true;
 
@@ -459,6 +523,7 @@ int bench_main(
         if (!bench_case_matches(c, args.filter, has_map)) continue;
 
         struct bench_ctx case_ctx = args.ctx;
+        case_ctx.is_gpu = c->is_gpu;
         case_ctx.case_arg = c->arg;
         struct bench_case_result res = { .spec = c };
         if (!c->run(&case_ctx, &res.samples)) {

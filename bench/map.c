@@ -1,4 +1,4 @@
-/* cpu_map_io.c
+/* map.c
    Rémi Attab (remi.attab@gmail.com), 29 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -6,14 +6,13 @@
 #include "bench.h"
 #include "scenes.h"
 #include "map.h"
-#include "io.h"
 
 
 // -----------------------------------------------------------------------------
 // helpers
 // -----------------------------------------------------------------------------
 
-static struct map_area mapio_make_holed_area(void)
+static struct map_area map_bench_make_holed_area(void)
 {
     struct map_area area = map_area_default();
     area.origin = make_pt(2.0, 2.0);
@@ -46,7 +45,7 @@ static struct map_area mapio_make_holed_area(void)
 // curve & area benchmarks
 // -----------------------------------------------------------------------------
 
-static bool bench_map_curve_flatten(const struct bench_ctx *ctx, bench_sample_arr *out)
+static bool bench_curve_flatten(const struct bench_ctx *ctx, bench_sample_arr *out)
 {
     struct map_curve c = { .closed = false };
     constexpr size_t npts = 128;
@@ -69,31 +68,20 @@ static bool bench_map_curve_flatten(const struct bench_ctx *ctx, bench_sample_ar
     }
 
     struct map_curve_flat flat = {0};
-    for (uint32_t w = 0; w < ctx->warmup; ++w) {
-        (void) map_curve_flatten(&c, 0.005, &flat);
-        bench_sink_u64(flat.pts.len);
-    }
-
-    bench_perf_enable(ctx);
-    for (uint32_t it = 0; it < ctx->iters; ++it) {
-        sys_ts t0 = sys_now();
+    locus_cleanup(bench_loop_end) struct bench_loop lp = bench_loop_begin(ctx, out);
+    while (bench_loop_next(&lp)) {
         bool ok = map_curve_flatten(&c, 0.005, &flat);
-        sys_ts t1 = sys_now();
         bench_sink_u64(ok ? flat.pts.len : 0U);
-
-        double dt = (double) (t1 - t0);
-        arr_push(out, ((struct bench_sample) { .value_ns = dt, .cpu_ns = dt }));
     }
-    bench_perf_disable(ctx);
 
     map_curve_flat_free(&flat);
     map_curve_free(&c);
     return true;
 }
 
-static bool bench_map_area_build_floor_wall(const struct bench_ctx *ctx, bench_sample_arr *out)
+static bool bench_area_build_floor_wall(const struct bench_ctx *ctx, bench_sample_arr *out)
 {
-    struct map_area area = mapio_make_holed_area();
+    struct map_area area = map_bench_make_holed_area();
     struct map_area_op fop = map_area_op_default(map_area_op_floor);
     fop.floor.asset = bench_scene_ref("dd:locus.studio/textures/materials/mossy_cobble_tile.png", 256, 256);
     fop.floor.border.enabled = true;
@@ -106,26 +94,13 @@ static bool bench_map_area_build_floor_wall(const struct bench_ctx *ctx, bench_s
     struct mesh fill = {0}, border = {0}, wall_mesh = {0};
     map_wall_cap_arr caps = {0};
 
-    for (uint32_t w = 0; w < ctx->warmup; ++w) {
-        (void) map_area_eval_geom(&area, 0.01, &geom);
-        (void) map_area_build_floor(&area, &geom, &fop, 0.01, &fill, &border);
-        (void) map_area_build_wall(&area, &geom, &wop, nullptr, 0, 0.01, &wall_mesh, &caps);
-        bench_sink_u64(fill.elems.len + wall_mesh.elems.len);
-    }
-
-    bench_perf_enable(ctx);
-    for (uint32_t it = 0; it < ctx->iters; ++it) {
-        sys_ts t0 = sys_now();
+    locus_cleanup(bench_loop_end) struct bench_loop lp = bench_loop_begin(ctx, out);
+    while (bench_loop_next(&lp)) {
         bool ok = map_area_eval_geom(&area, 0.01, &geom)
                && map_area_build_floor(&area, &geom, &fop, 0.01, &fill, &border)
                && map_area_build_wall(&area, &geom, &wop, nullptr, 0, 0.01, &wall_mesh, &caps);
-        sys_ts t1 = sys_now();
         bench_sink_u64(ok ? (fill.elems.len + border.elems.len + wall_mesh.elems.len) : 0U);
-
-        double dt = (double) (t1 - t0);
-        arr_push(out, ((struct bench_sample) { .value_ns = dt, .cpu_ns = dt }));
     }
-    bench_perf_disable(ctx);
 
     arr_free(&caps);
     mesh_free(&wall_mesh);
@@ -138,9 +113,9 @@ static bool bench_map_area_build_floor_wall(const struct bench_ctx *ctx, bench_s
     return true;
 }
 
-static bool bench_map_area_apply_bool(const struct bench_ctx *ctx, bench_sample_arr *out)
+static bool bench_area_apply_bool(const struct bench_ctx *ctx, bench_sample_arr *out)
 {
-    struct map_area area = mapio_make_holed_area();
+    struct map_area area = map_bench_make_holed_area();
     struct map_curve op_curve = { .closed = true };
     map_curve_push(&op_curve, make_pt(18.0, 6.0));
     map_curve_push(&op_curve, make_pt(30.0, 6.0));
@@ -154,25 +129,14 @@ static bool bench_map_area_apply_bool(const struct bench_ctx *ctx, bench_sample_
     const struct map_portal *hosted[1] = { &ptl };
 
     struct map_area_bool_result res = {0};
-    for (uint32_t w = 0; w < ctx->warmup; ++w) {
-        (void) map_area_apply_bool(&area, &op_curve, map_area_bool_union, hosted, 1, 0.01, &res);
-        bench_sink_u64(res.next.rings.len);
-        map_area_bool_result_free(&res);
-    }
-
-    bench_perf_enable(ctx);
-    for (uint32_t it = 0; it < ctx->iters; ++it) {
-        sys_ts t0 = sys_now();
+    locus_cleanup(bench_loop_end) struct bench_loop lp = bench_loop_begin(ctx, out);
+    while (bench_loop_next(&lp)) {
         bool ok = map_area_apply_bool(
                 &area, &op_curve, map_area_bool_union, hosted, 1, 0.01, &res);
-        sys_ts t1 = sys_now();
         bench_sink_u64(ok ? res.next.rings.len : 0U);
+        bench_loop_pause(&lp);
         map_area_bool_result_free(&res);
-
-        double dt = (double) (t1 - t0);
-        arr_push(out, ((struct bench_sample) { .value_ns = dt, .cpu_ns = dt }));
     }
-    bench_perf_disable(ctx);
 
     map_portal_free(&ptl);
     map_curve_free(&op_curve);
@@ -180,9 +144,9 @@ static bool bench_map_area_apply_bool(const struct bench_ctx *ctx, bench_sample_
     return true;
 }
 
-static bool bench_map_area_build_scatter(const struct bench_ctx *ctx, bench_sample_arr *out)
+static bool bench_area_build_scatter(const struct bench_ctx *ctx, bench_sample_arr *out)
 {
-    struct map_area area = mapio_make_holed_area();
+    struct map_area area = map_bench_make_holed_area();
     struct map_area_op sop = map_area_op_default(map_area_op_scatter);
     sop.scatter.seed = ctx->seed ? ctx->seed : 1ULL;
     sop.scatter.density = 2.5;
@@ -203,22 +167,11 @@ static bool bench_map_area_build_scatter(const struct bench_ctx *ctx, bench_samp
     assert(map_area_eval_geom(&area, 0.01, &geom));
     map_area_scatter_item_arr items = {0};
 
-    for (uint32_t w = 0; w < ctx->warmup; ++w) {
-        (void) map_area_build_scatter(&area, &geom, &sop, &items);
-        bench_sink_u64(items.len);
-    }
-
-    bench_perf_enable(ctx);
-    for (uint32_t it = 0; it < ctx->iters; ++it) {
-        sys_ts t0 = sys_now();
+    locus_cleanup(bench_loop_end) struct bench_loop lp = bench_loop_begin(ctx, out);
+    while (bench_loop_next(&lp)) {
         bool ok = map_area_build_scatter(&area, &geom, &sop, &items);
-        sys_ts t1 = sys_now();
         bench_sink_u64(ok ? items.len : 0U);
-
-        double dt = (double) (t1 - t0);
-        arr_push(out, ((struct bench_sample) { .value_ns = dt, .cpu_ns = dt }));
     }
-    bench_perf_disable(ctx);
 
     arr_free(&items);
     map_area_geom_free(&geom);
@@ -229,10 +182,10 @@ static bool bench_map_area_build_scatter(const struct bench_ctx *ctx, bench_samp
 
 
 // -----------------------------------------------------------------------------
-// wall, brush, grid & io benchmarks
+// wall, brush & grid benchmarks
 // -----------------------------------------------------------------------------
 
-static bool bench_map_wall_split_and_lights(const struct bench_ctx *ctx, bench_sample_arr *out)
+static bool bench_wall_split_and_lights(const struct bench_ctx *ctx, bench_sample_arr *out)
 {
     struct map_wall wall = map_wall_default();
     wall.id = make_map_id(map_kind_wall, 1);
@@ -265,29 +218,15 @@ static bool bench_map_wall_split_and_lights(const struct bench_ctx *ctx, bench_s
     struct map_curve_flat flat = {0};
     map_light_wall_arr lwalls = {0};
 
-    for (uint32_t w = 0; w < ctx->warmup; ++w) {
-        (void) map_wall_build_split(&wall, ptrs, portal_n, 0.01, (struct map_wall_out) {
-            .mesh = &mesh, .caps = &caps, .flat = &flat,
-        });
-        map_wall_extract_lights(&wall, 3.0, ptrs, portal_n, 0.01, &lwalls);
-        bench_sink_u64(mesh.elems.len + lwalls.len);
-    }
-
-    bench_perf_enable(ctx);
-    for (uint32_t it = 0; it < ctx->iters; ++it) {
+    locus_cleanup(bench_loop_end) struct bench_loop lp = bench_loop_begin(ctx, out);
+    while (bench_loop_next(&lp)) {
         arr_clear(&lwalls);
-        sys_ts t0 = sys_now();
         bool ok = map_wall_build_split(&wall, ptrs, portal_n, 0.01, (struct map_wall_out) {
             .mesh = &mesh, .caps = &caps, .flat = &flat,
         });
         map_wall_extract_lights(&wall, 3.0, ptrs, portal_n, 0.01, &lwalls);
-        sys_ts t1 = sys_now();
         bench_sink_u64(ok ? (mesh.elems.len + lwalls.len) : 0U);
-
-        double dt = (double) (t1 - t0);
-        arr_push(out, ((struct bench_sample) { .value_ns = dt, .cpu_ns = dt }));
     }
-    bench_perf_disable(ctx);
 
     arr_free(&lwalls);
     map_curve_flat_free(&flat);
@@ -299,13 +238,12 @@ static bool bench_map_wall_split_and_lights(const struct bench_ctx *ctx, bench_s
     return true;
 }
 
-static bool bench_map_brush_dab_apply(
-        const struct bench_ctx *ctx, bench_sample_arr *out)
+static bool bench_brush_dab_apply(const struct bench_ctx *ctx, bench_sample_arr *out)
 {
     enum map_brush_mode mode = (enum map_brush_mode) ctx->case_arg;
     constexpr size_t dabs = 100;
-    struct map_brush br = map_brush_default();
-    br.asset = bench_scene_ref("dd:locus.studio/textures/terrain/stone_flagstone.png", 256, 256);
+    struct map_brush seed_br = map_brush_default();
+    seed_br.asset = bench_scene_ref("dd:locus.studio/textures/terrain/stone_flagstone.png", 256, 256);
 
     if (mode == map_brush_smooth) {
         struct map_brush_dab seed_dab = {
@@ -313,7 +251,7 @@ static bool bench_map_brush_dab_apply(
         };
         for (size_t i = 0; i < 64; ++i) {
             struct pt p = make_pt(6.0 + (double) (i % 8U) * 1.1, 6.0 + (double) (i / 8U) * 1.1);
-            (void) map_brush_dab_apply(&br, nullptr, p, &seed_dab);
+            (void) map_brush_dab_apply(&seed_br, nullptr, p, &seed_dab);
         }
     }
 
@@ -325,34 +263,26 @@ static bool bench_map_brush_dab_apply(
         .noise = (mode == map_brush_paint) ? 0.6 : 0.0,
     };
 
-    for (uint32_t w = 0; w < ctx->warmup; ++w) {
-        for (size_t i = 0; i < dabs; ++i) {
-            struct pt p = make_pt(7.0 + (double) (i % 10U) * 0.7, 7.0 + (double) (i / 10U) * 0.7);
-            (void) map_brush_dab_apply(&br, nullptr, p, &dab);
-        }
-    }
-
-    bench_perf_enable(ctx);
-    for (uint32_t it = 0; it < ctx->iters; ++it) {
+    struct map_brush br = map_brush_clone(&seed_br);
+    locus_cleanup(bench_loop_end) struct bench_loop lp = bench_loop_begin(ctx, out);
+    while (bench_loop_next(&lp)) {
         uint64_t ok_n = 0;
-        sys_ts t0 = sys_now();
         for (size_t i = 0; i < dabs; ++i) {
             struct pt p = make_pt(7.0 + (double) (i % 10U) * 0.7, 7.0 + (double) (i / 10U) * 0.7);
             if (map_brush_dab_apply(&br, nullptr, p, &dab)) ok_n++;
         }
-        sys_ts t1 = sys_now();
         bench_sink_u64(ok_n + br.chunks.len);
-
-        double dt = (double) (t1 - t0);
-        arr_push(out, ((struct bench_sample) { .value_ns = dt, .cpu_ns = dt }));
+        bench_loop_pause(&lp);
+        map_brush_free(&br);
+        br = map_brush_clone(&seed_br);
     }
-    bench_perf_disable(ctx);
 
     map_brush_free(&br);
+    map_brush_free(&seed_br);
     return true;
 }
 
-static bool bench_map_grid_snap_hex(const struct bench_ctx *ctx, bench_sample_arr *out)
+static bool bench_grid_snap_hex(const struct bench_ctx *ctx, bench_sample_arr *out)
 {
     constexpr size_t queries = 10000;
     struct map_grid grid = map_grid_default();
@@ -367,7 +297,8 @@ static bool bench_map_grid_snap_hex(const struct bench_ctx *ctx, bench_sample_ar
     for (size_t i = 0; i < queries; ++i)
         arr_push(&pts, make_pt(rng_f64(&rng) * 64.0, rng_f64(&rng) * 64.0));
 
-    for (uint32_t w = 0; w < ctx->warmup; ++w) {
+    locus_cleanup(bench_loop_end) struct bench_loop lp = bench_loop_begin(ctx, out);
+    while (bench_loop_next(&lp)) {
         double acc = 0.0;
         for (size_t i = 0; i < queries; ++i) {
             struct pt sp = map_grid_snap(&grid, pts.v[i]);
@@ -375,59 +306,8 @@ static bool bench_map_grid_snap_hex(const struct bench_ctx *ctx, bench_sample_ar
         }
         bench_sink_f64(acc);
     }
-
-    bench_perf_enable(ctx);
-    for (uint32_t it = 0; it < ctx->iters; ++it) {
-        double acc = 0.0;
-        sys_ts t0 = sys_now();
-        for (size_t i = 0; i < queries; ++i) {
-            struct pt sp = map_grid_snap(&grid, pts.v[i]);
-            acc += sp.x + sp.y;
-        }
-        sys_ts t1 = sys_now();
-        bench_sink_f64(acc);
-
-        double dt = (double) (t1 - t0);
-        arr_push(out, ((struct bench_sample) { .value_ns = dt, .cpu_ns = dt }));
-    }
-    bench_perf_disable(ctx);
 
     arr_free(&pts);
-    return true;
-}
-
-static bool bench_io_locus_save_load_mem(const struct bench_ctx *ctx, bench_sample_arr *out)
-{
-    struct map *m = bench_scene_large_dungeon(ctx->seed);
-    struct strbuf sexp = {0};
-
-    for (uint32_t w = 0; w < ctx->warmup; ++w) {
-        struct io_locus_load_out lout = {0};
-        (void) io_locus_save_mem(m, (struct io_locus_save_opts) { .portable = false }, &sexp, nullptr);
-        (void) io_locus_load_mem(str_lit("dungeon.locus"), strbuf_str(&sexp), &lout, nullptr);
-        bench_sink_u64(sexp.len + (lout.map ? lout.map->levels.len : 0U));
-        io_locus_load_out_free(&lout);
-    }
-
-    bench_perf_enable(ctx);
-    for (uint32_t it = 0; it < ctx->iters; ++it) {
-        struct io_locus_load_out lout = {0};
-        sys_ts t0 = sys_now();
-        bool ok = io_locus_save_mem(
-                m, (struct io_locus_save_opts) { .portable = false }, &sexp, nullptr)
-            && io_locus_load_mem(
-                str_lit("dungeon.locus"), strbuf_str(&sexp), &lout, nullptr);
-        sys_ts t1 = sys_now();
-        bench_sink_u64(ok ? (sexp.len + (lout.map ? lout.map->next_id_seq : 0U)) : 0U);
-        io_locus_load_out_free(&lout);
-
-        double dt = (double) (t1 - t0);
-        arr_push(out, ((struct bench_sample) { .value_ns = dt, .cpu_ns = dt }));
-    }
-    bench_perf_disable(ctx);
-
-    strbuf_free(&sexp);
-    map_free(m);
     return true;
 }
 
@@ -436,19 +316,18 @@ static bool bench_io_locus_save_load_mem(const struct bench_ctx *ctx, bench_samp
 // main
 // -----------------------------------------------------------------------------
 
-static const struct bench_case cpu_map_io_cases[] = {
-    { "map_curve_flatten",         "map_io", "ns", false, bench_map_curve_flatten,         0 },
-    { "map_area_build_floor_wall", "map_io", "ns", false, bench_map_area_build_floor_wall, 0 },
-    { "map_area_apply_bool",       "map_io", "ns", false, bench_map_area_apply_bool,       0 },
-    { "map_area_build_scatter",    "map_io", "ns", false, bench_map_area_build_scatter,    0 },
-    { "map_wall_split_and_lights", "map_io", "ns", false, bench_map_wall_split_and_lights, 0 },
-    { "map_brush_dab_paint_noise", "map_io", "ns", false, bench_map_brush_dab_apply, map_brush_paint },
-    { "map_brush_dab_smooth",      "map_io", "ns", false, bench_map_brush_dab_apply, map_brush_smooth },
-    { "map_grid_snap_hex",         "map_io", "ns", false, bench_map_grid_snap_hex,         0 },
-    { "io_locus_save_load_mem",    "map_io", "ns", false, bench_io_locus_save_load_mem,    0 },
+static const struct bench_case map_cases[] = {
+    { .name = "curve_flatten",         .group = "map", .unit = "ns", .run = bench_curve_flatten },
+    { .name = "area_build_floor_wall", .group = "map", .unit = "ns", .run = bench_area_build_floor_wall },
+    { .name = "area_apply_bool",       .group = "map", .unit = "ns", .run = bench_area_apply_bool },
+    { .name = "area_build_scatter",    .group = "map", .unit = "ns", .run = bench_area_build_scatter },
+    { .name = "wall_split_and_lights", .group = "map", .unit = "ns", .run = bench_wall_split_and_lights },
+    { .name = "brush_dab_paint_noise", .group = "map", .unit = "ns", .run = bench_brush_dab_apply, .arg = map_brush_paint },
+    { .name = "brush_dab_smooth",      .group = "map", .unit = "ns", .run = bench_brush_dab_apply, .arg = map_brush_smooth },
+    { .name = "grid_snap_hex",         .group = "map", .unit = "ns", .run = bench_grid_snap_hex },
 };
 
 int main(int argc, char *const argv[])
 {
-    return bench_main("cpu_map_io", cpu_map_io_cases, array_len(cpu_map_io_cases), argc, argv);
+    return bench_main("map", map_cases, array_len(map_cases), argc, argv);
 }

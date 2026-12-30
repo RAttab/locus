@@ -110,7 +110,10 @@ enum egl_dev_kind : uint8_t
     egl_dev_software,
 };
 
-static enum egl_dev_kind egl_sysfs_kind(const char *node_cstr)
+// Linux sysfs (kernfs) reports st_size == PAGE_SIZE (4096) even for short values.
+constexpr size_t egl_sysfs_max_bytes = 4096;
+
+static enum egl_dev_kind egl_sysfs_kind_at(struct str drm_root, const char *node_cstr)
 {
     if (!node_cstr || !node_cstr[0]) return egl_dev_unknown;
     struct str base = path_base(make_str_cstr(node_cstr));
@@ -119,8 +122,9 @@ static enum egl_dev_kind egl_sysfs_kind(const char *node_cstr)
     locus_cleanup(strbuf_free) struct strbuf path = {0};
     locus_cleanup(strbuf_free) struct strbuf buf = {0};
 
-    strbuf_setf(&path, "/sys/class/drm/%.*s/device/mem_info_vram_total", str_fmt(base));
-    if (file_read_all(strbuf_str(&path), 64, &buf)) {
+    strbuf_setf(&path, "%.*s/%.*s/device/mem_info_vram_total",
+            str_fmt(drm_root), str_fmt(base));
+    if (file_read_all(strbuf_str(&path), egl_sysfs_max_bytes, &buf)) {
         uint64_t vram = 0;
         if (str_parse_u64(str_trim(strbuf_str(&buf)), &vram)) {
             if (vram >= (2ULL << 30)) return egl_dev_discrete;
@@ -128,13 +132,19 @@ static enum egl_dev_kind egl_sysfs_kind(const char *node_cstr)
         }
     }
 
-    strbuf_setf(&path, "/sys/class/drm/%.*s/device/vendor", str_fmt(base));
-    if (file_read_all(strbuf_str(&path), 64, &buf)) {
+    strbuf_setf(&path, "%.*s/%.*s/device/vendor",
+            str_fmt(drm_root), str_fmt(base));
+    if (file_read_all(strbuf_str(&path), egl_sysfs_max_bytes, &buf)) {
         if (str_eq_ci(str_trim(strbuf_str(&buf)), str_lit("0x10de")))
             return egl_dev_discrete;
     }
 
     return egl_dev_unknown;
+}
+
+static enum egl_dev_kind egl_sysfs_kind(const char *node_cstr)
+{
+    return egl_sysfs_kind_at(str_lit("/sys/class/drm"), node_cstr);
 }
 
 static enum egl_dev_kind egl_classify_device(

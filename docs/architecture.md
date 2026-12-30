@@ -35,7 +35,7 @@ executable.
 │   ├── geom.h / .c        # 2D geometry umbrella header & unity TU
 │   ├── geom/              # Dynamic BVH (`bvh.c`), curves & RDP (`curve.c`), paths, polygons (`poly.c`, `poly_sweep.c`), triangulation, booleans, noise (`util.c`), and visibility
 │   ├── chrome.h / .c      # Application chrome & workspace shell umbrella header & unity TU
-│   ├── chrome/            # Screen slots, view registry, builtin commands (cmds.toml -> cmd_db.{h,c}), config persistence (`cmd_cfg.c`, `session_cfg.c`), `autosave.c`, `file_ops.c`, shortcuts modal, rail (`rail.c`), status/, `asset_slot.c`, `workspace.c`, `script.c`
+│   ├── chrome/            # Screen slots, view registry, builtin commands (cmds.toml -> cmd_db.{h,c}), config persistence (`cmd_cfg.c`, `session_cfg.c`), `autosave.c`, `file_ops.c`, shortcuts modal, rail (`rail.c`), status/, `perf_hud*.c`, `asset_slot.c`, `workspace.c`, `script.c`
 │   ├── session.h / .c     # Headless workspace session hub umbrella header & unity TU
 │   ├── session/           # Document/hist_tree ownership, presets/default-layers/prefs cfg, selection, assets_db + pick draft (`assets_pick.c`), tool table, camera/toggles/cursor, `session_topic_*` emission (`session.c`, `io.c`, `select.c`, `assets*.c`, `hist.c`, `map.c`, `layers.c`, `entities*.c`, `entity_props.c`, `curves.c`, `areas.c`, `area_ops.c`, `brushes.c`, `objects.c`, `text.c`, `groups.c`, `lights.c`, `clipboard.c`)
 │   ├── assets.h / .c      # Assets database umbrella header & unity TU
@@ -43,10 +43,10 @@ executable.
 │   ├── ui.h / .c          # UI widget toolkit umbrella header & unity TU
 │   ├── ui/                # Retained layout DSL, widgets, overlays, scopes/commands, focus, clipboard, style, file dialog (`ui_file_dialog.c`, `ui_file_dialog_event.c`, `ui_file_preview.c`)
 │   ├── engine.h / .c      # Platform/GPU umbrella header & unity TU
-│   ├── engine/            # GLFW window, headless EGL, events, GL 4.5 renderer, fonts (`fonts.c`, `fonts_sys.c`), icons, workers
+│   ├── engine/            # GLFW window, headless EGL, events, GL 4.5 renderer, two-tier telemetry & VRAM (`perf.{h,c}`), fonts (`fonts.c`, `fonts_sys.c`), icons, workers
 │   ├── utils.h / .c       # Foundational utilities umbrella header & unity TU
 │   └── utils/             # Containers, mmap I/O, S-expr config, JSON (`json*.c`, `json_write.c`), base64 (`b64.c`), image, RNG, str (`str.c`, `strbuf.c`, `str_conv.c`, `str_f64.c`)
-├── bench/                 # Isolated CPU micro-benchmarks & headless EGL GPU/editor macro suites (`bench.{h,c}`, `scenes.{h,c}`, `cpu_*.c`, `gpu_editor.c`)
+├── bench/                 # Isolated per-module CPU & headless EGL GPU/editor benchmark suites (`bench.{h,c}`, `scenes.{h,c}`, `<mod>.c`)
 └── test/                  # Unity test harness, per-module suites (*_test.c), fuzz/AFL driver
     ├── corpus/            # Checked-in AFL++ seed corpora per fuzz case
     └── testing.md         # Testing and fuzzing guidelines
@@ -59,11 +59,11 @@ executable.
 | **`common`** | `src/common.h`, `src/common.c` | Base C23/GCC attributes, type-safe `locus_*` macros, `<endian.h>` unaligned `read_u{32,64}_{le,be}`, zero-initializing `mem_*` allocators, `dbg`/`dbgf` macros. | *(covered below)* |
 | **`utils`** | `src/utils.h`, `src/utils.c` | General-purpose containers & OS utilities (depends only on `common`): `arr`, `avlx`, `htable`, `hset`, `bits`, `b64`, `config`/`token`, `json`, `fs`, `mfile`/`mread`, `str`, `image`, `color`, `rng`/`hash`, `time`, `err`. | [src/utils.md](../src/utils.md) |
 | **`assets`** | `src/assets.h`, `src/assets.c` | Asset catalog & browser backend: Godot PCK v1/v2 reader (`pck`), loose, `.dungeondraft_pack`, & prefab scanner + companion linker (`scan*`, `scan_prefab.c`), portable embedded fallback payloads (`embed.c`), `mmap`-backed binary `assets.idx` (`index`), `~/.locus/assets.cfg` persistence (`cfg`, `cfg_ui`), ranked multi-token search (`query`), priority decode workers + sharded WebP disk cache + bounded GPU LRU (`cache.c`), and `assets_db` lifecycle/query API (`assets.c`, `assets_ops.c`). | [src/assets.md](../src/assets.md) |
-| **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW HiDPI window + headless EGL (`window.c`, `window_cfg.c`, `headless.c`), 256-slot input queue, GLAD OpenGL 4.5 DSA SSBO quad/mesh renderer (`render_target` MSAA/resolve FBOs, scissor clips, linear/sRGB compositing), GPU 2D HDR lighting/shadows/AO (`light*.c`), hybrid raster/SDF `2048x2048` `GL_R8` font atlas + lazy system font discovery (`fonts.c`, `fonts_sys.c`), embedded HiDPI UI icon atlas (`icons*.{h,c}`), `render_tex_alloc()` + `utils/image` textures, paged GPU tile-atlas allocator (`atlas.{h,c}`), one-shot `worker` threads & persistent priority `worker_pool`. | [src/engine.md](../src/engine.md) |
+| **`engine`** | `src/engine.h`, `src/engine.c` | OS & hardware abstraction: GLFW HiDPI window + headless EGL (`window.c`, `window_cfg.c`, `headless.c`), 256-slot input queue, GLAD OpenGL 4.5 DSA SSBO quad/mesh renderer (`render_target` MSAA/resolve FBOs, scissor clips, linear/sRGB compositing), GPU 2D HDR lighting/shadows/AO (`light*.c`), two-tier CPU/GPU telemetry & VRAM accounting (`perf.{h,c}`), hybrid raster/SDF `2048x2048` `GL_R8` font atlas + lazy system font discovery (`fonts.c`, `fonts_sys.c`), embedded HiDPI UI icon atlas (`icons*.{h,c}`), `render_tex_alloc()` + `utils/image` textures, paged GPU tile-atlas allocator (`atlas.{h,c}`), one-shot `worker` threads & persistent priority `worker_pool`. | [src/engine.md](../src/engine.md) |
 | **`ui`** | `src/ui.h`, `src/ui.c` | Retained-state widget toolkit with retained 2-pass DSL `ui_layout_tree`, `ui_overlay` popup/modal stack, `ui_capture`/`ui_shortcut`, hierarchical `ui_scope`/`ui_cmd` dispatch & remapping, dark drafting `ui_st` theme (`label`, `button`, `link`, `input`, `list`, `table`, `tree`, `tile_grid`, `tabs`, `checkbox`, `sep`, `section`, `progress`, `splitter`, `slider`, `menu`, `dropdown`, `color`, `modal`, `dialog`, `file_dialog`, `panel`, `scroll`, `tooltip`). | [src/ui.md](../src/ui.md) |
 | **`editor`** | `src/editor.h`, `src/editor.c` | Primary `chrome_slot_back` editor canvas (`canvas.c`, `render*.c`, including `render_assets.c`, `render_areas.c`, `render_objects.c`, `render_brush.c`, `render_light.c`), shared direct curve handles (`curve_*.c`, including `curve_target.c`), left tool-options & reused Inspector host (`tool_panel.c`), `Save as Prefab` modal (`prefab_modal.c`), `Select`/`Area`/`Brush`/`Path`/`Wall`/`Portal`/`Object`/`Text`/`Light` tools (`tools/select*.c`, `tools/area*.c`, `tools/brush*.c`, `tools/{path,wall,portal,object*,text,text_edit}.c`, `tools/light*.c`), strictly isolated from `panels`. | [src/editor.md](../src/editor.md) |
 | **`panels`** | `src/panels.h`, `src/panels.c` | Standalone drawers, modals, and secondary views (`map/`, `scene/`, `history/`, `assets/`, `new_map/`, `export/`, `prefs/` including `export.c` and `palettes.c`, `showcase/`, `light/`, plus shared `grid_form`/`print_form`/`palette_grid`) wired via [`session`](../src/session.md) and [`chrome`](../src/chrome.md), strictly isolated from `editor`. | [src/panels.md](../src/panels.md) |
-| **`chrome`** | `src/chrome.h`, `src/chrome.c` | View registry & slot/topic fanout (`chrome_show_arg`, `fn.sync`), fixed chrome (`chrome_rail`, `chrome_status`, `chrome_shortcuts`), `chrome_workspace` coordination, file lifecycle (`file_ops.c`, `autosave.c`, `session_cfg.c`), shared `chrome_asset_slot` helper, `chrome_script` automation, `cmds.toml` command manifest, `~/.locus/locus.cfg` persistence, and status logging. | [src/chrome.md](../src/chrome.md) |
+| **`chrome`** | `src/chrome.h`, `src/chrome.c` | View registry & slot/topic fanout (`chrome_show_arg`, `fn.sync`), fixed chrome (`chrome_rail`, `chrome_status`, `chrome_shortcuts`), floating `perf_hud*.c` overlay, `chrome_workspace` coordination, file lifecycle (`file_ops.c`, `autosave.c`, `session_cfg.c`), shared `chrome_asset_slot` helper, `chrome_script` automation, `cmds.toml` command manifest, `~/.locus/locus.cfg` persistence, and status logging. | [src/chrome.md](../src/chrome.md) |
 | **`session`** | `src/session.h`, `src/session.c` | Pure headless workspace state hub (zero `ui`/`chrome`/`engine`/`panels`/`editor` includes or link dependencies): owns `map`, `hist_tree`, history-backed mutators (`entities`, `entity_props`, `curves`, `areas`, `area_ops`, `objects`, `text`, `groups`, `clipboard`), document persistence (`io.c`), presets/default layers persistence, `assets_db` + `assets_ctx` + `selected_asset` + live-audition `pick` draft (`assets_pick.c`), active tool metadata, viewport toggles, numeric camera/cursor, `session_tick()`, and `session_topic_*` emission. | [src/session.md](../src/session.md) |
 | **`io`** | `src/io.h`, `src/io.c` | Pure headless persistence module (zero `assets`/`engine`/`ui`/`chrome` dependencies): canonical S-expression entity/`map_light_env` codec (`sexpr/`), `.prefab` v1 bundle persistence (`prefab/`), `.locus` v1 map document persistence with header-first probes & portable `(embedded-assets ...)` (`locus/`), bidirectional Dungeondraft v3 `.dungeondraft_map` codec (`dd/`), print-sheet tiling & `(export-presets ...)` (`print/`), and warning/error reporting (`io_report`). | [src/io.md](../src/io.md) |
 | **`map`** | `src/map.h`, `src/map.c` | Headless TTRPG map domain model: tagged `map_id` & decoupled `map_asset_ref` (`types`), square/hex grid transforms (`grid`), ISO/US/ANSI paper catalog, built-in/user presets & `(map-presets ...)` codec (`preset`), color palettes (`palette.{h,c}`), curves (`curve*.c`), entity/area/brush models (`path/wall/portal/object/text/group/light*/area*/brush*.c`), group/bundle capture & stamping (`bundle*.c`), branching undo/redo tree with nested tx, LCA jump, bookmarks & soft byte-budget pruning (`history`), multi-level `map`/`map_level`/`map_layer` model with per-level `bvh`, `map_{entities,areas,objects,groups,brushes,validate}.c`, & non-destructive 4-edge `map_resize()` / `map_hist_resize()` (`map_resize`), and 10-slot `~/.locus/locus.cfg` `(default-layers ...)` codec (`map_cfg`). | [src/map.md](../src/map.md) |
@@ -130,8 +130,8 @@ Each subsystem compiles **one `.c` file** into `build/obj/<mod>.o` by
 
 `build/liblocus.a` archives `common.o`, `utils.o`, `geom.o`, `map.o`, `io.o`, `assets.o`,
 `session.o`, `ui.o`, `chrome.o`, `panels.o`, `editor.o`, and `engine.o` (which embeds
-`res/` assets into `.rodata` via C23 `#embed`). Both `build/locus` and
-`build/test/*` link against `liblocus.a` (with explicit non-UI/non-engine link
+`res/` assets into `.rodata` via C23 `#embed`). `build/locus`, `build/test/*`, and
+`build/bench/*` link against `liblocus.a` (with explicit non-UI/non-engine link
 rules in `Makefile` for `test/engine`, `test/session`, and `test/io`).
 
 ## Runtime Lifecycle & Threading
@@ -161,8 +161,9 @@ Activated by `-H`/`--headless`, `-S`/`--size`, `-x`/`--scale`, `--no-msaa`,
 `-s`/`--script`, `-e`/`--eval`, `-o`/`--shot`, `--dpi`, or `--software`:
 
 1. **`engine_init_headless()`** (`engine/headless.c`): Acquires an offscreen
-   OpenGL 4.5 Core context via `EGL_PLATFORM_SURFACELESS_MESA` (falling back to
-   `EGL_PLATFORM_DEVICE_EXT`), binds an offscreen `render_target` sized to
+   OpenGL 4.5 Core context via `EGL_PLATFORM_DEVICE_EXT` (`eglQueryDevicesEXT`
+   with discrete/integrated/software GPU selection, falling back to
+   `EGL_PLATFORM_SURFACELESS_MESA`), binds an offscreen `render_target` sized to
    `size * scale`, and initializes subsystems without touching `~/.locus`,
    followed by `chrome_init()` and `engine_set_host()`.
 2. **Script & capture execution**: Runs `--script` (`chrome_script_run_file()`),
@@ -279,7 +280,7 @@ Task-specific playbooks live under `.agents/skills/`:
 | Skill | Scope |
 | :--- | :--- |
 | [`stage-loop`](../.agents/skills/stage-loop/SKILL.md) | End-to-end roadmap stage execution, `[design]` approval gate, subagent checkpoints, review gate, and `--no-ff` merge. |
-| [`debug`](../.agents/skills/debug/SKILL.md) | `pro`-model diagnosis and fixes for non-trivial bugs, fuzz/AFL failures, sanitizer crashes, and hangs. |
+| [`debug`](../.agents/skills/debug/SKILL.md) | `Gemini Carbon (High)` diagnosis and fixes for non-trivial bugs, fuzz/AFL failures, sanitizer crashes, and hangs. |
 | [`code-review`](../.agents/skills/code-review/SKILL.md) | Four-track pre-gate and on-demand code review checklists (Correctness, Integration/Reuse, Simplification, Visual). |
 | [`sync-docs`](../.agents/skills/sync-docs/SKILL.md) | Synchronizing markdown docs and workspace skills with code changes and verifying relative links. |
 | [`backlog`](../.agents/skills/backlog/SKILL.md) | Adding, updating, or promoting actionable TODOs in `docs/todo.md` and parked notes in `docs/ideas.md`. |

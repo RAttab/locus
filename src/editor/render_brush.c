@@ -254,7 +254,7 @@ static render_atlas_slot editor_brush_ensure_chunk_slot(
         assert(pr.ok);
     }
 
-    engine_perf_scope(engine_perf_stage_brush_upload, true);
+    engine_perf_scope(engine_perf_stage_brush_upload, false);
     engine_perf_count_brush_upload(1U);
 
     uint8_t buf[editor_brush_slot_px * editor_brush_slot_px];

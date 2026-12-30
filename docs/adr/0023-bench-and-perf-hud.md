@@ -72,10 +72,11 @@ performance & VRAM HUD.
      `EGL_MESA_device_software`, `mem_info_vram_total`, and NVIDIA vendor ID.
      Treats `auto` as `software` whenever `LIBGL_ALWAYS_SOFTWARE` is enabled so
      `--software`, `make visual`, and AFL stay stderr-clean.
-4. **Live `F3` floating Performance HUD (`src/chrome/perf_hud.{h,c}`)**:
+4. **Live `F3` floating Performance HUD (`src/chrome/perf_hud.c`, `src/chrome/perf_hud_render.c`)**:
    - Registered as slotless `chrome_view_perf_hud` (`.slots = chrome_slot_nil`,
-     `.no_auto_show = true`), toggled via `view.perf_hud` (`F3`, `icon_gauge`)
-     and Locus `≡` menu row 8 (after `Shortcuts`, preserving hardcoded menu
+     `.no_auto_show = true`), toggled via `view.perf_hud` (`F3`, `icon_gauge`),
+     paused/resumed via `view.perf_hud_pause` (`Shift+F3`), and listed in
+     Locus `≡` menu row 8 (after `Shortcuts`, preserving hardcoded menu
      coordinates in `file_ops_test.c` and `workspace_test.c`), anchored
      top-right of the canvas (auto-shifted left of `chrome_slot_right`), drawn
      above drawers and below overlays/modals/tooltips, and hooked into
@@ -86,12 +87,13 @@ performance & VRAM HUD.
      `play`, `gauge`), and `F12` `debug_dump.c` telemetry output. Never spins
      `engine_redraw()` when idle.
 5. **Top-level `bench/` suite & Linux `perf` + `inferno` workflow**:
-   - Isolated top-level `bench/` binaries (`cpu_geom`, `cpu_map_io`,
-     `cpu_assets_ui`, `gpu_editor`) linking `build/liblocus.a`, included in
-     `all` and `ANALYZE_SRCS` so `make check` prevents bit-rot.
-   - `gpu_editor` covers 8 interactive scenarios (`pan_lit`, `zoom_lit`,
-     `light_drag`, `object_move`, `static_hover_lit`, `cold_light_and_export`,
-     `brush_and_area_bool`, `assets_drawer_scroll_search`) across synthetic
+   - Isolated top-level per-module `bench/` binaries (`utils`, `geom`, `map`,
+     `io`, `assets`, `ui`, `engine`, `editor`) linking `build/liblocus.a`,
+     included in `all` and `ANALYZE_SRCS` so `make check` prevents bit-rot.
+   - `editor` covers interactive scenarios (`pan_lit`, `pan_unlit`, `zoom_lit`,
+     `light_drag`, `sun_drag`, `portal_toggle`, `object_move`,
+     `static_hover_lit`, `cold_light_and_export`, `brush_and_area_bool`,
+     `blur_below_pan`, `assets_drawer_scroll_search`) across synthetic
      scenes and `--map <path.locus>` (using read-only
      `chrome_opts.mount_user_assets` to load `~/.locus/assets.cfg` +
      `assets.idx` without writing `~/.locus/locus.cfg`).

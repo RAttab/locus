@@ -1,4 +1,4 @@
-/* cpu_geom.c
+/* geom.c
    Rémi Attab (remi.attab@gmail.com), 29 Dec 2026
    FreeBSD-style copyright and disclaimer apply
 */
@@ -38,29 +38,16 @@ static bool bench_bvh_build_10k(const struct bench_ctx *ctx, bench_sample_arr *o
         arr_push(&boxes, make_bbox(px, py, px + hw, py + hh));
     }
 
-    for (uint32_t w = 0; w < ctx->warmup; ++w) {
+    locus_cleanup(bench_loop_end) struct bench_loop lp = bench_loop_begin(ctx, out);
+    while (bench_loop_next(&lp)) {
         struct bvh b = {0};
-        bvh_init(&b);
-        for (size_t i = 0; i < count; ++i)
-            bench_sink_u64(bvh_insert(&b, boxes.v[i], (uint64_t) (i + 1U)));
-        bvh_free(&b);
-    }
-
-    bench_perf_enable(ctx);
-    for (uint32_t it = 0; it < ctx->iters; ++it) {
-        struct bvh b = {0};
-        sys_ts t0 = sys_now();
         bvh_init(&b);
         for (size_t i = 0; i < count; ++i)
             (void) bvh_insert(&b, boxes.v[i], (uint64_t) (i + 1U));
-        sys_ts t1 = sys_now();
         bench_sink_u64(bvh_len(&b));
+        bench_loop_pause(&lp);
         bvh_free(&b);
-
-        double dt = (double) (t1 - t0);
-        arr_push(out, ((struct bench_sample) { .value_ns = dt, .cpu_ns = dt }));
     }
-    bench_perf_disable(ctx);
 
     arr_free(&boxes);
     return true;
@@ -75,35 +62,19 @@ static bool bench_bvh_update_churn(const struct bench_ctx *ctx, bench_sample_arr
     struct bvh b = {0};
     geom_fill_bvh(&b, &rng, count, nodes);
 
-    for (uint32_t w = 0; w < ctx->warmup; ++w) {
-        for (size_t u = 0; u < updates; ++u) {
-            size_t ix = (size_t) rng_uni(&rng, 0, count);
-            struct bbox cur = bvh_bbox(&b, nodes[ix]);
-            double dx = (rng_f64(&rng) - 0.5) * (u % 8U == 0U ? 3.0 : 0.15);
-            double dy = (rng_f64(&rng) - 0.5) * (u % 8U == 0U ? 3.0 : 0.15);
-            (void) bvh_update(&b, nodes[ix], make_bbox(cur.x0 + dx, cur.y0 + dy, cur.x1 + dx, cur.y1 + dy));
-        }
-    }
-
-    bench_perf_enable(ctx);
-    for (uint32_t it = 0; it < ctx->iters; ++it) {
+    locus_cleanup(bench_loop_end) struct bench_loop lp = bench_loop_begin(ctx, out);
+    while (bench_loop_next(&lp)) {
         uint64_t reinserts = 0;
-        sys_ts t0 = sys_now();
         for (size_t u = 0; u < updates; ++u) {
-            size_t ix = (u * 997U + it * 31U) % count;
+            size_t ix = (u * 997U + lp.step * 31U) % count;
             struct bbox cur = bvh_bbox(&b, nodes[ix]);
             double dx = ((u & 1U) ? 0.12 : -0.12) * ((u % 8U == 0U) ? 12.0 : 1.0);
             double dy = ((u & 2U) ? 0.12 : -0.12) * ((u % 8U == 0U) ? 12.0 : 1.0);
             if (bvh_update(&b, nodes[ix], make_bbox(cur.x0 + dx, cur.y0 + dy, cur.x1 + dx, cur.y1 + dy)))
                 reinserts++;
         }
-        sys_ts t1 = sys_now();
         bench_sink_u64(reinserts);
-
-        double dt = (double) (t1 - t0);
-        arr_push(out, ((struct bench_sample) { .value_ns = dt, .cpu_ns = dt }));
     }
-    bench_perf_disable(ctx);
 
     bvh_free(&b);
     mem_free(nodes);
@@ -132,26 +103,13 @@ static bool bench_bvh_query_bbox_10k(const struct bench_ctx *ctx, bench_sample_a
         qboxes[i] = make_bbox(px, py, px + 22.0, py + 16.0);
     }
 
-    for (uint32_t w = 0; w < ctx->warmup; ++w) {
+    locus_cleanup(bench_loop_end) struct bench_loop lp = bench_loop_begin(ctx, out);
+    while (bench_loop_next(&lp)) {
         uint64_t acc = 0;
         for (size_t i = 0; i < queries; ++i)
             acc += bvh_query_bbox(&b, qboxes[i], geom_count_cb, &acc);
         bench_sink_u64(acc);
     }
-
-    bench_perf_enable(ctx);
-    for (uint32_t it = 0; it < ctx->iters; ++it) {
-        uint64_t acc = 0;
-        sys_ts t0 = sys_now();
-        for (size_t i = 0; i < queries; ++i)
-            acc += bvh_query_bbox(&b, qboxes[i], geom_count_cb, &acc);
-        sys_ts t1 = sys_now();
-        bench_sink_u64(acc);
-
-        double dt = (double) (t1 - t0);
-        arr_push(out, ((struct bench_sample) { .value_ns = dt, .cpu_ns = dt }));
-    }
-    bench_perf_disable(ctx);
 
     bvh_free(&b);
     return true;
@@ -169,30 +127,16 @@ static bool bench_bvh_query_nearest_10k(const struct bench_ctx *ctx, bench_sampl
     for (size_t i = 0; i < queries; ++i)
         qpts[i] = make_pt(rng_f64(&rng) * 200.0, rng_f64(&rng) * 200.0);
 
-    for (uint32_t w = 0; w < ctx->warmup; ++w) {
-        struct bvh_hit hit = {0};
-        for (size_t i = 0; i < queries; ++i) {
-            if (bvh_query_nearest(&b, qpts[i], 25.0, &hit))
-                bench_sink_f64(hit.dist2);
-        }
-    }
-
-    bench_perf_enable(ctx);
-    for (uint32_t it = 0; it < ctx->iters; ++it) {
+    locus_cleanup(bench_loop_end) struct bench_loop lp = bench_loop_begin(ctx, out);
+    while (bench_loop_next(&lp)) {
         double sum_d2 = 0.0;
         struct bvh_hit hit = {0};
-        sys_ts t0 = sys_now();
         for (size_t i = 0; i < queries; ++i) {
             if (bvh_query_nearest(&b, qpts[i], 25.0, &hit))
                 sum_d2 += hit.dist2;
         }
-        sys_ts t1 = sys_now();
         bench_sink_f64(sum_d2);
-
-        double dt = (double) (t1 - t0);
-        arr_push(out, ((struct bench_sample) { .value_ns = dt, .cpu_ns = dt }));
     }
-    bench_perf_disable(ctx);
 
     bvh_free(&b);
     return true;
@@ -214,28 +158,17 @@ static bool bench_poly_bool_union_rooms(const struct bench_ctx *ctx, bench_sampl
         poly_add_rect(&rooms[i], rx, ry, 4.5, 4.5, poly_ring_outer);
     }
 
-    for (uint32_t w = 0; w < ctx->warmup; ++w) {
-        struct poly acc = poly_clone(&rooms[0]);
+    struct poly acc = poly_clone(&rooms[0]);
+    locus_cleanup(bench_loop_end) struct bench_loop lp = bench_loop_begin(ctx, out);
+    while (bench_loop_next(&lp)) {
         for (size_t i = 1; i < room_n; ++i)
             (void) poly_bool(&acc, &rooms[i], poly_bool_union, &acc);
         bench_sink_u64(acc.verts.len);
+        bench_loop_pause(&lp);
         poly_free(&acc);
+        acc = poly_clone(&rooms[0]);
     }
-
-    bench_perf_enable(ctx);
-    for (uint32_t it = 0; it < ctx->iters; ++it) {
-        struct poly acc = poly_clone(&rooms[0]);
-        sys_ts t0 = sys_now();
-        for (size_t i = 1; i < room_n; ++i)
-            (void) poly_bool(&acc, &rooms[i], poly_bool_union, &acc);
-        sys_ts t1 = sys_now();
-        bench_sink_u64(acc.verts.len);
-        poly_free(&acc);
-
-        double dt = (double) (t1 - t0);
-        arr_push(out, ((struct bench_sample) { .value_ns = dt, .cpu_ns = dt }));
-    }
-    bench_perf_disable(ctx);
+    poly_free(&acc);
 
     for (size_t i = 0; i < room_n; ++i)
         poly_free(&rooms[i]);
@@ -252,22 +185,11 @@ static bool bench_poly_sweep_disk_250(const struct bench_ctx *ctx, bench_sample_
     }
 
     struct poly res = {0};
-    for (uint32_t w = 0; w < ctx->warmup; ++w) {
-        (void) poly_sweep_disk(spine, pts_n, 0.75, &res);
-        bench_sink_u64(res.verts.len);
-    }
-
-    bench_perf_enable(ctx);
-    for (uint32_t it = 0; it < ctx->iters; ++it) {
-        sys_ts t0 = sys_now();
+    locus_cleanup(bench_loop_end) struct bench_loop lp = bench_loop_begin(ctx, out);
+    while (bench_loop_next(&lp)) {
         bool ok = poly_sweep_disk(spine, pts_n, 0.75, &res);
-        sys_ts t1 = sys_now();
         bench_sink_u64(ok ? res.verts.len : 0U);
-
-        double dt = (double) (t1 - t0);
-        arr_push(out, ((struct bench_sample) { .value_ns = dt, .cpu_ns = dt }));
     }
-    bench_perf_disable(ctx);
 
     poly_free(&res);
     return true;
@@ -287,22 +209,11 @@ static bool bench_poly_roughen_1k(const struct bench_ctx *ctx, bench_sample_arr 
 
     struct poly_roughen_opts opts = { .step = 0.25, .freq = 1.4, .amp = 0.45 };
     struct poly res = {0};
-    for (uint32_t w = 0; w < ctx->warmup; ++w) {
-        (void) poly_roughen(&src, opts, &res);
-        bench_sink_u64(res.verts.len);
-    }
-
-    bench_perf_enable(ctx);
-    for (uint32_t it = 0; it < ctx->iters; ++it) {
-        sys_ts t0 = sys_now();
+    locus_cleanup(bench_loop_end) struct bench_loop lp = bench_loop_begin(ctx, out);
+    while (bench_loop_next(&lp)) {
         bool ok = poly_roughen(&src, opts, &res);
-        sys_ts t1 = sys_now();
         bench_sink_u64(ok ? res.verts.len : 0U);
-
-        double dt = (double) (t1 - t0);
-        arr_push(out, ((struct bench_sample) { .value_ns = dt, .cpu_ns = dt }));
     }
-    bench_perf_disable(ctx);
 
     poly_free(&res);
     poly_free(&src);
@@ -333,22 +244,11 @@ static bool bench_poly_triangulate_holed(const struct bench_ctx *ctx, bench_samp
     }
 
     struct mesh mesh = {0};
-    for (uint32_t w = 0; w < ctx->warmup; ++w) {
-        (void) poly_triangulate(&poly, &mesh);
-        bench_sink_u64(mesh.elems.len);
-    }
-
-    bench_perf_enable(ctx);
-    for (uint32_t it = 0; it < ctx->iters; ++it) {
-        sys_ts t0 = sys_now();
+    locus_cleanup(bench_loop_end) struct bench_loop lp = bench_loop_begin(ctx, out);
+    while (bench_loop_next(&lp)) {
         bool ok = poly_triangulate(&poly, &mesh);
-        sys_ts t1 = sys_now();
         bench_sink_u64(ok ? mesh.elems.len : 0U);
-
-        double dt = (double) (t1 - t0);
-        arr_push(out, ((struct bench_sample) { .value_ns = dt, .cpu_ns = dt }));
     }
-    bench_perf_disable(ctx);
 
     mesh_free(&mesh);
     poly_free(&poly);
@@ -376,22 +276,11 @@ static bool bench_vis_poly_512_walls(const struct bench_ctx *ctx, bench_sample_a
 
     struct vis_opts opts = { .max_radius = 22.0, .tol = 0.1 };
     struct poly vis = {0};
-    for (uint32_t w = 0; w < ctx->warmup; ++w) {
-        (void) vis_poly(make_pt(0.0, 0.0), segs.v, segs.len, opts, &vis);
-        bench_sink_u64(vis.verts.len);
-    }
-
-    bench_perf_enable(ctx);
-    for (uint32_t it = 0; it < ctx->iters; ++it) {
-        sys_ts t0 = sys_now();
+    locus_cleanup(bench_loop_end) struct bench_loop lp = bench_loop_begin(ctx, out);
+    while (bench_loop_next(&lp)) {
         bool ok = vis_poly(make_pt(0.0, 0.0), segs.v, segs.len, opts, &vis);
-        sys_ts t1 = sys_now();
         bench_sink_u64(ok ? vis.verts.len : 0U);
-
-        double dt = (double) (t1 - t0);
-        arr_push(out, ((struct bench_sample) { .value_ns = dt, .cpu_ns = dt }));
     }
-    bench_perf_disable(ctx);
 
     poly_free(&vis);
     arr_free(&segs);
@@ -426,22 +315,11 @@ static bool bench_curve_cubic_simplify_path(const struct bench_ctx *ctx, bench_s
 
     pt_arr flat = {0};
     pt_arr simp = {0};
-    for (uint32_t w = 0; w < ctx->warmup; ++w) {
-        (void) geom_curve_cubic_simplify_step(&knots, segs_n, &flat, &simp);
-        bench_sink_u64(simp.len);
-    }
-
-    bench_perf_enable(ctx);
-    for (uint32_t it = 0; it < ctx->iters; ++it) {
-        sys_ts t0 = sys_now();
+    locus_cleanup(bench_loop_end) struct bench_loop lp = bench_loop_begin(ctx, out);
+    while (bench_loop_next(&lp)) {
         bool ok = geom_curve_cubic_simplify_step(&knots, segs_n, &flat, &simp);
-        sys_ts t1 = sys_now();
         bench_sink_u64(ok ? simp.len : 0U);
-
-        double dt = (double) (t1 - t0);
-        arr_push(out, ((struct bench_sample) { .value_ns = dt, .cpu_ns = dt }));
     }
-    bench_perf_disable(ctx);
 
     arr_free(&simp);
     arr_free(&flat);
@@ -454,20 +332,20 @@ static bool bench_curve_cubic_simplify_path(const struct bench_ctx *ctx, bench_s
 // main
 // -----------------------------------------------------------------------------
 
-static const struct bench_case cpu_geom_cases[] = {
-    { "bvh_build_10k",             "geom", "ns", false, bench_bvh_build_10k,             0 },
-    { "bvh_update_churn",          "geom", "ns", false, bench_bvh_update_churn,          0 },
-    { "bvh_query_bbox_10k",        "geom", "ns", false, bench_bvh_query_bbox_10k,        0 },
-    { "bvh_query_nearest_10k",     "geom", "ns", false, bench_bvh_query_nearest_10k,     0 },
-    { "poly_bool_union_rooms",     "geom", "ns", false, bench_poly_bool_union_rooms,     0 },
-    { "poly_sweep_disk_250",       "geom", "ns", false, bench_poly_sweep_disk_250,       0 },
-    { "poly_roughen_1k",           "geom", "ns", false, bench_poly_roughen_1k,           0 },
-    { "poly_triangulate_holed",    "geom", "ns", false, bench_poly_triangulate_holed,    0 },
-    { "vis_poly_512_walls",        "geom", "ns", false, bench_vis_poly_512_walls,        0 },
-    { "curve_cubic_simplify_path", "geom", "ns", false, bench_curve_cubic_simplify_path, 0 },
+static const struct bench_case geom_cases[] = {
+    { .name = "bvh_build_10k",             .group = "geom", .unit = "ns", .run = bench_bvh_build_10k },
+    { .name = "bvh_update_churn",          .group = "geom", .unit = "ns", .run = bench_bvh_update_churn },
+    { .name = "bvh_query_bbox_10k",        .group = "geom", .unit = "ns", .run = bench_bvh_query_bbox_10k },
+    { .name = "bvh_query_nearest_10k",     .group = "geom", .unit = "ns", .run = bench_bvh_query_nearest_10k },
+    { .name = "poly_bool_union_rooms",     .group = "geom", .unit = "ns", .run = bench_poly_bool_union_rooms },
+    { .name = "poly_sweep_disk_250",       .group = "geom", .unit = "ns", .run = bench_poly_sweep_disk_250 },
+    { .name = "poly_roughen_1k",           .group = "geom", .unit = "ns", .run = bench_poly_roughen_1k },
+    { .name = "poly_triangulate_holed",    .group = "geom", .unit = "ns", .run = bench_poly_triangulate_holed },
+    { .name = "vis_poly_512_walls",        .group = "geom", .unit = "ns", .run = bench_vis_poly_512_walls },
+    { .name = "curve_cubic_simplify_path", .group = "geom", .unit = "ns", .run = bench_curve_cubic_simplify_path },
 };
 
 int main(int argc, char *const argv[])
 {
-    return bench_main("cpu_geom", cpu_geom_cases, array_len(cpu_geom_cases), argc, argv);
+    return bench_main("geom", geom_cases, array_len(geom_cases), argc, argv);
 }

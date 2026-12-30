@@ -19,7 +19,9 @@ struct bench_ctx
     uint64_t seed;
     uint32_t warmup;
     uint32_t iters;
+    uint64_t min_time_ns;
     bool quick;
+    bool is_gpu;
     enum engine_gpu_pref gpu;
     struct str drm_node;
     struct str map_path;
@@ -51,6 +53,7 @@ struct bench_case
     const char *group;
     const char *unit;
     bool is_gpu;
+    bool needs_map;
     bench_fn run;
     uint64_t arg;
 };
@@ -77,9 +80,54 @@ static inline void bench_sink_ptr(const void *v)
     asm volatile("" : "+g"(v) : : "memory");
 }
 
-void bench_perf_enable(const struct bench_ctx *);
-void bench_perf_disable(const struct bench_ctx *);
+static inline sys_ts bench_now(void)
+{
+    asm volatile("" : : : "memory");
+    sys_ts t = sys_now();
+    asm volatile("" : : : "memory");
+    return t;
+}
+
 void bench_record_gl_info(void);
+
+
+// -----------------------------------------------------------------------------
+// sampling loop
+// -----------------------------------------------------------------------------
+
+struct bench_loop
+{
+    const struct bench_ctx *ctx;
+    bench_sample_arr *out;
+    uint32_t step;
+    bool is_gpu;
+    bool started;
+    bool timing;
+    bool paused;
+    sys_ts t0;
+    sys_ts timed_t0;
+    uint64_t prev_seq;
+};
+
+struct bench_loop bench_loop_begin(
+        const struct bench_ctx *ctx, bench_sample_arr *out);
+bool bench_loop_advance(struct bench_loop *lp, sys_ts t1);
+void bench_loop_pause_at(struct bench_loop *lp, sys_ts t1);
+void bench_loop_end(struct bench_loop *lp);
+
+static inline bool bench_loop_next(struct bench_loop *lp)
+{
+    sys_ts t1 = (lp->timing && !lp->is_gpu) ? bench_now() : 0;
+    if (!bench_loop_advance(lp, t1)) return false;
+    if (lp->timing) lp->t0 = bench_now();
+    return true;
+}
+
+static inline void bench_loop_pause(struct bench_loop *lp)
+{
+    sys_ts t1 = (lp->timing && !lp->is_gpu) ? bench_now() : 0;
+    bench_loop_pause_at(lp, t1);
+}
 
 
 // -----------------------------------------------------------------------------
