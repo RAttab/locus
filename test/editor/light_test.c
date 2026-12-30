@@ -640,6 +640,7 @@ static void t_editor_light_select_integration_and_clipboard(void)
     require(expect_eq(session_select_count(), 1U));
     map_id gid = session_select_ids()[0];
     expect_eq(map_id_kind(gid), map_kind_group);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.tab_objects", ev_mods_nil);
     expect_ne(ui_tree_user(tree, gid), ui_tree_node_nil);
     expect_ne(ui_tree_user(tree, lid), ui_tree_node_nil);
 
@@ -1604,6 +1605,114 @@ static void t_editor_light_roof_zoom_invariant(void)
     locus_cleanup(image_free) struct image img_unroofed = engine_capture();
     struct rgba unroofed_px = light_test_sample(&img_unroofed, win_7x);
     expect_gt(light_test_luma(unroofed_px), 400U);
+
+    editor_test_check_stderr(test_loc_here());
+    editor_test_headless_end();
+}
+
+static void t_editor_light_perf_cache_isolation(void)
+{
+    editor_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(800, 600),
+        .no_msaa = true,
+    });
+    test_stderr_clear();
+
+    struct editor *ed = chrome_state(chrome_view_editor);
+    require_not_null(ed);
+    struct map *m = session_map();
+    struct map_level *lvl0 = map_active_level(m);
+    require_not_null(lvl0);
+
+    map_id lyr0 = lvl0->active_layer;
+    struct map_wall w = map_wall_default();
+    map_curve_push(&w.curve, make_pt(2.0, 2.0));
+    map_curve_push(&w.curve, make_pt(10.0, 2.0));
+    map_id wid = session_add_wall(lyr0, &w);
+    map_wall_free(&w);
+    require(expect_ne(wid, map_id_nil));
+
+    struct map_portal ptl = map_portal_default();
+    ptl.host.id = wid;
+    ptl.host.seg = (struct map_seg_pos) { .ix = 0, .t = 0.5 };
+    map_id pid = session_add_portal(lyr0, &ptl);
+    map_portal_free(&ptl);
+    require(expect_ne(pid, map_id_nil));
+
+    struct map_light ls = map_light_default(map_light_point);
+    ls.pos = make_pt(6.0, 6.0);
+    ls.radius.outer = 4.0f;
+    map_id lid = session_add_light(lvl0->id, &ls);
+    map_light_free(&ls);
+    require(expect_ne(lid, map_id_nil));
+
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(6.0, 6.0));
+    session_set_lighting(true);
+    chrome_workspace_set_tool(session_tool_select, false);
+    engine_step();
+
+    // 1. Retained albedo stays cached across idle hover frames.
+    uint64_t alb0 = ed->light.alb.render_count;
+    expect_eq(alb0, 1ULL);
+    struct pos center_px = editor_world_to_screen(make_pt(6.0, 6.0));
+    ev_inject_mouse(make_pos(center_px.x + 12, center_px.y + 8), true);
+    engine_step();
+    ev_inject_mouse(make_pos(center_px.x + 24, center_px.y + 12), true);
+    engine_step();
+    expect_eq(ed->light.alb.render_count, alb0);
+
+    // 2. Portal light-only toggle does not re-render albedo.
+    struct map_portal p_mut = map_portal_clone(map_portal_get_c(m, pid));
+    p_mut.light.state = map_portal_open;
+    expect(session_set_portals_props(&pid, 1, &p_mut, str_lit("Portal Open"), 0));
+    map_portal_free(&p_mut);
+    engine_step();
+    expect_eq(ed->light.alb.render_count, alb0);
+
+    // 3. Sun change does not re-render albedo.
+    struct map_light_env env = lvl0->lighting;
+    env.sun.azimuth += 0.3f;
+    expect(session_set_level_lighting(lvl0->id, &env, str_lit("Sun"), 0));
+    engine_step();
+    expect_eq(ed->light.alb.render_count, alb0);
+
+    // 4. Select drag on single light sets dyn_light_id (no statics dirty / albedo re-render) and clears on up.
+    struct pos lpos = editor_world_to_screen(make_pt(6.0, 6.0));
+    ev_inject_mouse(lpos, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(make_pos(lpos.x + 20, lpos.y), true);
+    engine_step();
+    expect_eq(editor_dyn_light(), lid);
+    expect(!ed->light.dirty.statics);
+    expect_eq(ed->light.alb.render_count, alb0);
+
+    ev_inject_mouse(make_pos(lpos.x + 40, lpos.y), true);
+    engine_step();
+    expect_eq(editor_dyn_light(), lid);
+    expect(!ed->light.dirty.statics);
+    expect_eq(ed->light.alb.render_count, alb0);
+
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_eq(editor_dyn_light(), map_id_nil);
+
+    // 5. Blur-below isolation: editing upper level does not invalidate blur cache.
+    map_id lvl1 = session_add_level(str_lit("Upper"), 1);
+    require(expect_ne(lvl1, map_id_nil));
+    expect(session_set_level_bg(lvl1, str_nil(), 0, 0, 1.0, rgba_white(), true, 0));
+    engine_step();
+    uint64_t blur0 = ed->blur.render_count;
+    expect_ge(blur0, 1ULL);
+
+    struct map_object up_obj = map_object_default();
+    up_obj.pos = make_pt(4.0, 4.0);
+    map_id up_oid = session_add_object(map_active_level_c(m)->active_layer, &up_obj);
+    map_object_free(&up_obj);
+    require(expect_ne(up_oid, map_id_nil));
+    engine_step();
+    expect_eq(ed->blur.render_count, blur0);
 
     editor_test_check_stderr(test_loc_here());
     editor_test_headless_end();

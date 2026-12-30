@@ -332,9 +332,10 @@ static void cache_lru_touch(struct cache_lru *lru, struct cache_lru_node *n)
     cache_lru_push_front(lru, n);
 }
 
-static void cache_lru_free(struct cache_lru *lru)
+static void cache_lru_free(struct cache_lru *lru, uint64_t *tex_gen)
 {
     struct cache_lru_node *it = lru->head;
+    bool had_entries = (it != nullptr);
     while (it) {
         struct cache_lru_node *next = it->next;
         render_tex_free(it->tex);
@@ -343,6 +344,7 @@ static void cache_lru_free(struct cache_lru *lru)
     }
     htable_free(&lru->map);
     *lru = (struct cache_lru) {0};
+    if (had_entries && tex_gen) (*tex_gen)++;
 }
 
 static bool cache_lru_get(
@@ -377,7 +379,7 @@ static size_t cache_tex_bytes(uint32_t w, uint32_t h)
     return (size_t) locus_max(bytes, (uint64_t) 1ULL);
 }
 
-static void cache_lru_evict_tail(struct cache_lru *lru)
+static void cache_lru_evict_tail(struct cache_lru *lru, uint64_t *tex_gen)
 {
     struct cache_lru_node *victim = lru->tail;
     assert(victim);
@@ -388,9 +390,11 @@ static void cache_lru_evict_tail(struct cache_lru *lru)
     lru->bytes.used -= victim->bytes;
     lru->len--;
     mem_free(victim);
+    if (tex_gen) (*tex_gen)++;
 }
 
-static void cache_lru_evict_id(struct cache_lru *lru, asset_id id)
+static void cache_lru_evict_id(
+        struct cache_lru *lru, asset_id id, uint64_t *tex_gen)
 {
     if (id == asset_id_nil) return;
     struct htable_ret r = htable_get(&lru->map, id);
@@ -404,20 +408,23 @@ static void cache_lru_evict_id(struct cache_lru *lru, asset_id id)
     lru->bytes.used -= n->bytes;
     lru->len--;
     mem_free(n);
+    if (tex_gen) (*tex_gen)++;
 }
 
-static void cache_lru_trim(struct cache_lru *lru, size_t min_len)
+static void cache_lru_trim(
+        struct cache_lru *lru, size_t min_len, uint64_t *tex_gen)
 {
     while (lru->tail && lru->len > min_len &&
            (lru->len > lru->cap ||
             (lru->bytes.budget > 0 && lru->bytes.used > lru->bytes.budget)))
     {
-        cache_lru_evict_tail(lru);
+        cache_lru_evict_tail(lru, tex_gen);
     }
 }
 
 static void cache_lru_put(
-        struct cache_lru *lru, asset_id id, uint32_t tex, uint32_t w, uint32_t h)
+        struct cache_lru *lru, asset_id id, uint32_t tex, uint32_t w, uint32_t h,
+        uint64_t *tex_gen)
 {
     if (!tex) return;
     assert(lru->cap > 0);
@@ -435,7 +442,7 @@ static void cache_lru_put(
         n->bytes = bytes;
         lru->bytes.used += bytes;
         cache_lru_touch(lru, n);
-        cache_lru_trim(lru, 1U);
+        cache_lru_trim(lru, 1U, tex_gen);
         return;
     }
 
@@ -449,7 +456,7 @@ static void cache_lru_put(
     (void) htable_put(&lru->map, id, (uint64_t) (uintptr_t) n);
     lru->bytes.used += bytes;
     lru->len++;
-    cache_lru_trim(lru, 1U);
+    cache_lru_trim(lru, 1U, tex_gen);
 }
 
 
@@ -663,9 +670,9 @@ static void assets_cache_free(struct assets_cache *c)
 
     worker_pool_free(c->pool);
     cache_clear_tracking(c);
-    cache_lru_free(&c->lru.thumbs);
-    cache_lru_free(&c->lru.previews);
-    cache_lru_free(&c->lru.canvas);
+    cache_lru_free(&c->lru.thumbs, &c->tex_gen);
+    cache_lru_free(&c->lru.previews, &c->tex_gen);
+    cache_lru_free(&c->lru.canvas, &c->tex_gen);
     strbuf_free(&c->cache_dir);
     *c = (struct assets_cache) { .canvas_frame = { .gen = 1U } };
 }
@@ -696,9 +703,9 @@ static void assets_cache_evict_mem(struct assets_cache *c, asset_id id)
         cache_clear_tracking(c);
     }
 
-    cache_lru_evict_id(&c->lru.thumbs, id);
-    cache_lru_evict_id(&c->lru.previews, id);
-    cache_lru_evict_id(&c->lru.canvas, id);
+    cache_lru_evict_id(&c->lru.thumbs, id, &c->tex_gen);
+    cache_lru_evict_id(&c->lru.previews, id, &c->tex_gen);
+    cache_lru_evict_id(&c->lru.canvas, id, &c->tex_gen);
     c->canvas_frame.bytes = (typeof(c->canvas_frame.bytes)) {0};
     c->canvas_frame.blocked = false;
     c->canvas_frame.gen++;
@@ -774,7 +781,7 @@ static void assets_cache_poll(struct assets_cache *c)
         uint32_t h = res->img.h;
         uint32_t tex = render_tex_alloc(&res->img, cache_upload_opts(res->tier, res->kind));
         if (tex) {
-            cache_lru_put(cache_lru_for(c, res->tier), res->id, tex, w, h);
+            cache_lru_put(cache_lru_for(c, res->tier), res->id, tex, w, h, &c->tex_gen);
             c->tex_gen++;
         }
         else {
@@ -884,7 +891,7 @@ static void assets_cache_set_canvas_budget(struct assets_cache *c, size_t bytes)
     c->lru.canvas.bytes.budget = cache_clamp_canvas_budget(bytes);
     c->canvas_frame.bytes = (typeof(c->canvas_frame.bytes)) {0};
     c->canvas_frame.blocked = false;
-    cache_lru_trim(&c->lru.canvas, 0U);
+    cache_lru_trim(&c->lru.canvas, 0U, &c->tex_gen);
 }
 
 static void assets_cache_progress(
@@ -907,7 +914,7 @@ static bool assets_cache_clear_thumbs(struct assets_cache *c)
     cache_clear_tracking(c);
 
     size_t thumb_cap = c->lru.thumbs.cap;
-    cache_lru_free(&c->lru.thumbs);
+    cache_lru_free(&c->lru.thumbs, &c->tex_gen);
     c->lru.thumbs.cap = thumb_cap;
 
     bool ok = c->read_only || cache_disk_clear_thumbs(strbuf_str(&c->cache_dir));

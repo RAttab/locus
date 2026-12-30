@@ -78,16 +78,25 @@ static bool map_brushes_can_shift(const struct map *m, int64_t d_left, int64_t d
 }
 
 static void map_shift_level_entities(
-        struct map_level *lvl, int64_t d_left, int64_t d_top)
+        struct map *m, struct map_level *lvl, int64_t d_left, int64_t d_top)
 {
     double dx = (double) d_left;
     double dy = (double) d_top;
-    for (size_t i = 0; i < lvl->paths.len; ++i)
+    for (size_t i = 0; i < lvl->paths.len; ++i) {
         (void) map_curve_shift(&lvl->paths.v[i].curve, dx, dy);
-    for (size_t i = 0; i < lvl->walls.len; ++i)
+        lvl->paths.v[i].gen = ++m->edit_gen;
+    }
+    for (size_t i = 0; i < lvl->walls.len; ++i) {
         (void) map_curve_shift(&lvl->walls.v[i].curve, dx, dy);
-    for (size_t i = 0; i < lvl->areas.len; ++i)
-        (void) map_area_shift(&lvl->areas.v[i], dx, dy);
+        lvl->walls.v[i].gen = ++m->edit_gen;
+    }
+    for (size_t i = 0; i < lvl->areas.len; ++i) {
+        struct map_area *a = &lvl->areas.v[i];
+        (void) map_area_shift(a, dx, dy);
+        a->gen = ++m->edit_gen;
+        for (size_t j = 0; j < a->ops.len; ++j)
+            a->ops.v[j].gen = ++m->edit_gen;
+    }
     for (size_t i = 0; i < lvl->brushes.len; ++i) {
         lvl->brushes.v[i].origin.x = (int32_t) ((int64_t) lvl->brushes.v[i].origin.x + d_left);
         lvl->brushes.v[i].origin.y = (int32_t) ((int64_t) lvl->brushes.v[i].origin.y + d_top);
@@ -120,7 +129,7 @@ static bool map_shift_all_levels(struct map *m, int64_t d_left, int64_t d_top)
         return false;
     }
     for (size_t i = 0; i < m->levels.len; ++i)
-        map_shift_level_entities(&m->levels.v[i], d_left, d_top);
+        map_shift_level_entities(m, &m->levels.v[i], d_left, d_top);
     return true;
 }
 

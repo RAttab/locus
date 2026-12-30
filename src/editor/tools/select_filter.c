@@ -62,7 +62,20 @@ struct select_tool
     struct hset *seen_nodes;
     map_id last_tree_anchor;
     struct { size_t items, ops; } shown;
-    size_t last_tab_sel_count;
+    struct { size_t sel_count; bool is_obj; } last_tab;
+
+    struct
+    {
+        const struct map *m;
+        map_id lvl_id;
+        uint64_t tree_gen;
+        uint64_t assets_gen;
+        enum select_kind_bit kind_mask;
+        map_id layer_scope;
+        struct strbuf search;
+        bool dirty;
+        bool valid;
+    } tree_cache;
 
     map_id_arr group_stack;
     map_id foc_group_name;

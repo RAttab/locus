@@ -90,22 +90,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 Settled design: [ADR-0024](adr/0024-perf-lighting-cache-quality-and-vram-lru.md).
 Benchmark deltas logged per checkpoint in [`docs/perf_log.md`](perf_log.md).
 
-- **`[neon]` CP-1 — Lossless dirty-flag, hover, drag-CPU & asset-gen fixes
-  (`engine`, `map`, `assets`, `session`, `ui`, `editor`, `panels`)**:
-  - Restore `dyn_light_id` isolation (`map_light_env_eq` / `light_env_eq` +
-    `roof_gen`, plus `Select` single-light drag isolation).
-  - Add granular `session_light_edit` domain delta (fixing `portal_toggle`,
-    `shadow_h == 0` brushes, and upper-level edits); decouple `assets_db->gen`
-    from UI profile edits & debounce `assets.cfg` (fixing
-    `assets_drawer_scroll_search`).
-  - Deduplicate sub-DIP mouse moves (`ev_mouse_move_fn`), bump `tex_gen` on LRU
-    evictions, retain `rt->albedo`, and fast-skip clean printable layers in
-    `editor_ent_unlit_screen`.
-  - Add `m->tree_gen` + lazy `select_tree_sync()` + `O(1)` `ui_tree_intrinsic()`;
-    replace `O(N^2)` `map_validate_level_bvh_leaves()` with `O(1)` bijection +
-    SWAR `map_brush_count_nz()` + targeted `map_validate_entity()` on coalesced
-    drag steps; add per-entity mesh cache generations and directional 1-px brush
-    chunk `border_sig[8]`.
 - **`[neon]` CP-2 — Spatial culling, hot shader loops & GL streaming
   (`engine`, `editor`, `res/shaders`)**:
   - Add BVH spatial culling in [`src/editor/render_entities.c`](../src/editor/render_entities.c)

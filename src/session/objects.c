@@ -65,6 +65,18 @@ static map_id session_push_add_object(
     struct session_hist_add_object *c = mem_alloc_t(c);
     c->layer_id = layer_id;
     c->snap = map_object_clone(src);
+
+    float mh = 0.0f;
+    bool inf = false;
+    enum session_light_domain dom = session_light_caster_dom(sess.map, layer_id, &mh, &inf);
+    session_record_light_edit((struct session_light_edit) {
+        .level_id = map_entity_level_id(sess.map, layer_id),
+        .domains = dom,
+        .inf_height = inf,
+        .max_h = mh,
+        .box = map_object_bounds(src),
+    });
+
     if (!session_push_hist(
             &session_hist_add_object_ops, c, str_lit("Add Object"), 0, sizeof(*c),
             session_topic_entities | session_topic_history, emit_now))
@@ -91,6 +103,8 @@ static bool session_apply_object_snap(
 {
     struct map_object *dst = map_object_get(m, id);
     if (!dst) return false;
+    bool tree_diff = !str_eq(strbuf_str(&dst->name), strbuf_str(&src->name))
+        || !map_asset_ref_eq(&dst->asset, &src->asset);
     map_id saved_id = dst->id;
     map_id saved_layer = dst->layer_id;
     map_id saved_group = dst->group_id;
@@ -102,6 +116,7 @@ static bool session_apply_object_snap(
     dst->layer_id = saved_layer;
     dst->group_id = saved_group;
     dst->spatial_node = saved_node;
+    if (tree_diff) map_bump_tree_gen(m);
     return map_entity_sync_spatial(m, id);
 }
 
@@ -198,6 +213,21 @@ static bool session_push_objects_props(
         c->snaps.next[i].layer_id = c->snaps.prev[i].layer_id;
         c->snaps.next[i].group_id = c->snaps.prev[i].group_id;
         c->snaps.next[i].spatial_node = c->snaps.prev[i].spatial_node;
+
+        session_val_track(c->ids[i]);
+        float mh = 0.0f;
+        bool inf = false;
+        enum session_light_domain dom = session_light_caster_dom(
+                sess.map, c->snaps.prev[i].layer_id, &mh, &inf);
+        struct bbox b0 = map_object_bounds(&c->snaps.prev[i]);
+        struct bbox b1 = map_object_bounds(&c->snaps.next[i]);
+        session_record_light_edit((struct session_light_edit) {
+            .level_id = map_entity_level_id(sess.map, c->ids[i]),
+            .domains = dom,
+            .inf_height = inf,
+            .max_h = mh,
+            .box = bbox_union(b0, b1),
+        });
     }
 
     struct str lbl = label.len ? label : str_lit("Edit Objects");
@@ -519,10 +549,11 @@ bool session_transform_entities(
 
     uint32_t topics = session_topic_entities | session_topic_history;
     for (size_t i = 0; i < c->items.len; ++i) {
-        if (map_id_kind(c->items.v[i].id) == map_kind_light) {
+        map_id id = c->items.v[i].id;
+        session_val_track(id);
+        session_record_ent_light_edit(sess.map, id, bbox_nil());
+        if (map_id_kind(id) == map_kind_light)
             topics |= session_topic_lights;
-            break;
-        }
     }
 
     struct str lbl = label.len ? label : str_lit("Transform Entities");
@@ -688,8 +719,17 @@ bool session_reorder_entities(
     }
 
     size_t mem_bytes = sizeof(*c) + c->layers.len * sizeof(*c->layers.v);
-    for (size_t i = 0; i < c->layers.len; ++i)
+    for (size_t i = 0; i < c->layers.len; ++i) {
         mem_bytes += (c->layers.v[i].prev.len + c->layers.v[i].next.len) * sizeof(map_id);
+        const struct map_layer *l = map_layer_c(sess.map, c->layers.v[i].layer_id, nullptr);
+        if (l && l->visible && l->printable) {
+            session_record_light_edit((struct session_light_edit) {
+                .level_id = map_entity_level_id(sess.map, c->layers.v[i].layer_id),
+                .domains = session_light_dom_albedo,
+                .box = bbox_nil(),
+            });
+        }
+    }
 
     return session_push_hist(
             &session_hist_zorder_ops, c, session_zorder_label(op), 0,
@@ -819,6 +859,13 @@ bool session_move_entities_to_layer_pos(
     bool any_changed = (need_layer.len > 0) || order_changed;
     if (!hist_tx_end(sess.hist, 0) || !any_changed) return false;
 
+    session_record_light_edit((struct session_light_edit) {
+        .level_id = map_entity_level_id(sess.map, target_layer_id),
+        .domains = session_light_dom_global,
+        .inf_height = true,
+        .max_h = INFINITY,
+        .box = bbox_nil(),
+    });
     session_post_hist(session_topic_entities | session_topic_history);
     return true;
 }

@@ -257,8 +257,10 @@ static void assets_make_root_id(
     }
 }
 
-static bool assets_db_persist_cfg(const struct assets_db *db)
+static bool assets_db_persist_cfg(struct assets_db *db)
 {
+    db->flush.dirty = false;
+    db->flush.dirty_ts = 0;
     if (db->read_only || strbuf_empty(&db->paths.cfg)) return true;
     return assets_cfg_save(&db->cfg, strbuf_str(&db->paths.cfg));
 }
@@ -267,6 +269,13 @@ static bool assets_db_touch_cfg(struct assets_db *db)
 {
     db->gen++;
     return assets_db_persist_cfg(db);
+}
+
+void assets_db_flush_cfg(struct assets_db *db)
+{
+    assert(db);
+    if (!db->flush.dirty) return;
+    (void) assets_db_persist_cfg(db);
 }
 
 bool assets_db_add_root(
@@ -337,7 +346,7 @@ bool assets_db_toggle_favorite(struct assets_db *db, asset_id id)
 
     bool fav = assets_cfg_toggle_favorite(
             &db->cfg, id, assets_catalog_str(&db->catalog, e->uri));
-    (void) assets_db_touch_cfg(db);
+    (void) assets_db_persist_cfg(db);
     return fav;
 }
 
@@ -353,7 +362,7 @@ bool assets_db_toggle_favorite_pack(struct assets_db *db, struct str pack_id)
     if (str_empty(pack_id)) return false;
 
     bool fav = assets_cfg_toggle_favorite_pack(&db->cfg, pack_id);
-    (void) assets_db_touch_cfg(db);
+    (void) assets_db_persist_cfg(db);
     return fav;
 }
 
@@ -370,7 +379,7 @@ bool assets_db_toggle_favorite_tag(struct assets_db *db, struct str tag)
     if (!tag.len) return false;
 
     bool fav = assets_cfg_toggle_favorite_tag(&db->cfg, tag);
-    (void) assets_db_touch_cfg(db);
+    (void) assets_db_persist_cfg(db);
     return fav;
 }
 
@@ -389,9 +398,10 @@ bool assets_db_set_user_tags(
 void assets_db_set_tile_size(struct assets_db *db, unit tile_size)
 {
     assert(db);
-    if (tile_size < 0) return;
+    if (tile_size < 0 || db->cfg.tile_size == tile_size) return;
     db->cfg.tile_size = tile_size;
-    (void) assets_db_touch_cfg(db);
+    db->flush.dirty = true;
+    db->flush.dirty_ts = sys_now();
 }
 
 void assets_db_set_ui_cfg(struct assets_db *db, const struct assets_ui_cfg *ui)
@@ -404,5 +414,6 @@ void assets_db_set_ui_profile(
 {
     assert(db && ui);
     assets_cfg_set_ui_for(&db->cfg, context, ui);
-    (void) assets_db_touch_cfg(db);
+    db->flush.dirty = true;
+    db->flush.dirty_ts = sys_now();
 }

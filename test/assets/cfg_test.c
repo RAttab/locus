@@ -581,7 +581,23 @@ static void t_cfg_ui_profiles_roundtrip_and_db(void)
 
     uint32_t gen0 = assets_db_gen(db);
     assets_db_set_ui_profile(db, str_lit("level_bg"), &area_ui);
-    expect_gt(assets_db_gen(db), gen0);
+    assets_db_set_tile_size(db, 96);
+    expect(assets_db_toggle_favorite_pack(db, str_lit("Core Pack")));
+    expect(assets_db_is_favorite_pack(db, str_lit("Core Pack")));
+    expect_eq(assets_db_gen(db), gen0);
+
+    // Flush explicitly writes debounced ui_profile / tile_size to assets.cfg without waiting 500ms.
+    assets_db_flush_cfg(db);
+
+    locus_cleanup(assets_cfg_free) struct assets_cfg flushed = {0};
+    assets_cfg_init(&flushed, strbuf_str(&root_dir));
+    require(assets_cfg_load(&flushed, strbuf_str(&cfg_path)));
+    const struct assets_ui_cfg *r_fl = assets_cfg_ui_for(&flushed, str_lit("level_bg"));
+    require_not_null(r_fl);
+    expect_eq(flushed.tile_size, 96);
+    expect_eq(r_fl->kind, asset_kind_floor);
+    expect_str_eq(strbuf_cstr(&r_fl->search), "cobble");
+
     assets_db_free(db);
 
     locus_cleanup(assets_cfg_free) struct assets_cfg reloaded = {0};

@@ -148,12 +148,233 @@ static struct
             struct map_brush_stroke stroke;
         }) targets;
     } brush_stroke;
+
+    struct
+    {
+        struct session_light_edit entries[64];
+        size_t len;
+        enum session_light_domain domains;
+    } delta;
+
+    struct
+    {
+        map_id ids[64];
+        size_t len;
+        bool overflow;
+    } val;
 } sess = {0};
 
 static void session_pick_clear(void);
+static void session_pick_record_light_edit(void);
 static void session_restore_tool_assets_ctx(void);
 static void session_mount_file_embeds(void);
 static void session_brush_stroke_cancel_impl(bool emit);
+
+void session_clear_dirty(void)
+{
+    sess.delta.len = 0;
+    sess.delta.domains = session_light_dom_none;
+}
+
+const struct session_light_edit *session_light_edits(size_t *out_len)
+{
+    if (out_len) *out_len = sess.delta.len;
+    return sess.delta.entries;
+}
+
+enum session_light_domain session_light_domains(void)
+{
+    return sess.delta.domains;
+}
+
+static void session_val_reset(void)
+{
+    sess.val.len = 0;
+    sess.val.overflow = false;
+}
+
+static void session_val_track(map_id id)
+{
+    if (!id || sess.val.overflow) return;
+    for (size_t i = 0; i < sess.val.len; ++i) {
+        if (sess.val.ids[i] == id) return;
+    }
+    if (sess.val.len < array_len(sess.val.ids))
+        sess.val.ids[sess.val.len++] = id;
+    else
+        sess.val.overflow = true;
+}
+
+static void session_record_light_edit(struct session_light_edit ed)
+{
+    if (ed.domains == session_light_dom_none) return;
+    if ((ed.domains & session_light_dom_global) && ed.level_id == map_id_nil) {
+        sess.delta.entries[0] = (struct session_light_edit) {
+            .level_id = map_id_nil,
+            .domains = sess.delta.domains | ed.domains | session_light_dom_global,
+            .inf_height = true,
+            .max_h = INFINITY,
+            .box = bbox_nil(),
+        };
+        sess.delta.len = 1;
+        sess.delta.domains = sess.delta.entries[0].domains;
+        return;
+    }
+
+    sess.delta.domains |= ed.domains;
+    if (sess.delta.len > 0) {
+        struct session_light_edit *last = &sess.delta.entries[sess.delta.len - 1];
+        if (last->level_id == ed.level_id && last->domains == ed.domains) {
+            last->inf_height |= ed.inf_height;
+            if (ed.max_h > last->max_h) last->max_h = ed.max_h;
+            if (!bbox_is_nil(ed.box))
+                last->box = bbox_is_nil(last->box) ? ed.box : bbox_union(last->box, ed.box);
+            return;
+        }
+    }
+
+    if (sess.delta.len >= array_len(sess.delta.entries)) {
+        sess.delta.entries[0] = (struct session_light_edit) {
+            .level_id = map_id_nil,
+            .domains = sess.delta.domains | session_light_dom_global,
+            .inf_height = true,
+            .max_h = INFINITY,
+            .box = bbox_nil(),
+        };
+        sess.delta.len = 1;
+        sess.delta.domains = sess.delta.entries[0].domains;
+        return;
+    }
+
+    sess.delta.entries[sess.delta.len++] = ed;
+}
+
+static enum session_light_domain session_light_caster_dom(
+        const struct map *m, map_id layer_id, float *out_h, bool *out_inf)
+{
+    const struct map_layer *l = map_layer_c(m, layer_id, nullptr);
+    if (l && l->visible && l->printable) {
+        float h = 0.0f;
+        if (map_light_resolve_height(l->shadow_h, &h)) {
+            if (isinf(h)) {
+                if (out_inf) *out_inf = true;
+            }
+            else if (out_h && h > *out_h) {
+                *out_h = h;
+            }
+            return session_light_dom_heights | session_light_dom_albedo;
+        }
+    }
+    return session_light_dom_albedo;
+}
+
+static enum session_light_domain session_light_wall_dom(
+        const struct map *m, map_id layer_id, bool albedo)
+{
+    const struct map_layer *l = map_layer_c(m, layer_id, nullptr);
+    enum session_light_domain dom = albedo ? session_light_dom_albedo : session_light_dom_none;
+    if (l && l->visible && l->printable) dom |= session_light_dom_walls;
+    return dom;
+}
+
+static enum session_light_domain session_light_area_dom(
+        const struct map *m, const struct map_area *area, float *out_h, bool *out_inf)
+{
+    enum session_light_domain dom = session_light_dom_albedo;
+    if (area->roofed) dom |= session_light_dom_roof;
+    for (size_t i = 0; i < area->ops.len; ++i) {
+        const struct map_area_op *op = &area->ops.v[i];
+        const struct map_layer *l = map_layer_c(m, op->layer_id, nullptr);
+        if (!l || !l->visible || !l->printable) continue;
+        if (op->kind == map_area_op_wall) {
+            dom |= session_light_dom_walls;
+        }
+        else if (op->kind == map_area_op_path || op->kind == map_area_op_scatter) {
+            float h = 0.0f;
+            if (map_light_resolve_height(l->shadow_h, &h)) {
+                dom |= session_light_dom_heights;
+                if (isinf(h)) *out_inf = true;
+                else if (h > *out_h) *out_h = h;
+            }
+        }
+    }
+    return dom;
+}
+
+static enum session_light_domain session_light_area_op_dom(
+        const struct map *m, const struct map_area_op *op, float *out_h, bool *out_inf)
+{
+    if (op->kind == map_area_op_wall)
+        return session_light_wall_dom(m, op->layer_id, true);
+    if (op->kind == map_area_op_floor)
+        return session_light_dom_albedo;
+    return session_light_caster_dom(m, op->layer_id, out_h, out_inf);
+}
+
+static void session_record_ent_light_edit(
+        const struct map *m, map_id id, struct bbox opt_box)
+{
+    if (!m || !id) return;
+    enum map_kind kind = map_entity_kind(m, id);
+    if (kind == map_kind_nil) return;
+    if (kind == map_kind_group) {
+        locus_cleanup(arr_cleanup) map_id_arr leaves = {0};
+        map_group_collect_leaves(m, id, &leaves);
+        for (size_t i = 0; i < leaves.len; ++i)
+            session_record_ent_light_edit(m, leaves.v[i], bbox_nil());
+        return;
+    }
+
+    map_id lvl_id = map_entity_level_id(m, id);
+    struct bbox box = bbox_is_nil(opt_box) ? map_entity_bounds(m, id) : opt_box;
+    float mh = 0.0f;
+    bool inf = false;
+    enum session_light_domain dom = session_light_dom_none;
+
+    switch (kind)
+    {
+    case map_kind_brush:
+    case map_kind_path:
+    case map_kind_object: {
+        dom = session_light_caster_dom(m, map_entity_layer_id(m, id), &mh, &inf);
+        break;
+    }
+    case map_kind_wall:
+    case map_kind_portal: {
+        dom = session_light_wall_dom(m, map_entity_layer_id(m, id), true);
+        break;
+    }
+    case map_kind_text: {
+        dom = session_light_dom_albedo;
+        break;
+    }
+    case map_kind_light: {
+        dom = session_light_dom_lights;
+        break;
+    }
+    case map_kind_area: {
+        const struct map_area *a = map_area_get_c(m, id);
+        if (a) dom = session_light_area_dom(m, a, &mh, &inf);
+        break;
+    }
+    case map_kind_area_op: {
+        const struct map_area_op *op = map_area_op_get_c(m, id, nullptr);
+        if (op) dom = session_light_area_op_dom(m, op, &mh, &inf);
+        break;
+    }
+    default: { break; }
+    }
+
+    if (dom != session_light_dom_none) {
+        session_record_light_edit((struct session_light_edit) {
+            .level_id = lvl_id,
+            .domains = dom,
+            .inf_height = inf,
+            .max_h = mh,
+            .box = box,
+        });
+    }
+}
 
 
 // -----------------------------------------------------------------------------
@@ -363,6 +584,8 @@ static void session_apply_reset_map(struct map *owned, bool emit_change)
 
     sess.cam.center = make_pt(0.5 * (double) sess.map->grid.w, 0.5 * (double) sess.map->grid.h);
     sess.cam.zoom = session_default_zoom;
+    session_val_reset();
+    session_clear_dirty();
 
     if (emit_change) session_emit(topics);
 }
@@ -463,6 +686,7 @@ void session_set_tool(enum session_tool tool)
         topics |= session_topic_viewport;
     }
     if (sess.assets.pick.kind != session_pick_nil) {
+        session_pick_record_light_edit();
         session_pick_clear();
         topics |= session_topic_pick;
     }

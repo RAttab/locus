@@ -41,6 +41,7 @@ map_id map_add_brush(struct map *m, map_id layer_id, const struct map_brush *src
     arr_push(&lvl->brushes, copy);
     arr_push(&lvl->layers.v[layer_ix].items, copy.id);
     map_index_put(m, copy.id, map_pack_entity_ix(lvl_ix, ent_ix));
+    m->tree_gen++;
     return copy.id;
 }
 
@@ -61,6 +62,7 @@ bool map_restore_brush(struct map *m, const struct map_brush *src)
     arr_push(&lvl->brushes, copy);
     arr_push(&lvl->layers.v[layer_ix].items, copy.id);
     map_index_put(m, copy.id, map_pack_entity_ix(lvl_ix, ent_ix));
+    m->tree_gen++;
     return true;
 }
 
@@ -86,5 +88,6 @@ static bool map_del_brush_entity(struct map *m, map_id id)
         map_index_put(m, lvl->brushes.v[ent_ix].id, map_pack_entity_ix(lvl_ix, ent_ix));
     }
     lvl->brushes.len--;
+    m->tree_gen++;
     return true;
 }

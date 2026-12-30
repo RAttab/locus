@@ -29,12 +29,14 @@ struct editor_light_rt
     {
         struct render_target *mask;
         struct render_proj area;
+        uint64_t gen;
         bool active;
     } roof;
 
     map_id dyn_light_id;
     struct
     {
+        bool albedo;
         bool walls;
         bool heights;
         bool roof;
@@ -55,12 +57,44 @@ struct editor_light_rt
         double wall_ppc;
         bool obj_shadows;
         bool smooth_obj_edges;
-        uint64_t cookie_hash;
-        uint64_t statics_hash;
-        uint64_t heights_tex_hash;
-        bool pending_cookies;
-        bool pending_heights;
+        bool has_env;
+        struct map_light_env env;
+        struct
+        {
+            uint64_t tex_gen;
+            uint64_t pick_gen;
+            uint64_t tex_hash;
+            bool pending;
+        } heights;
+        struct
+        {
+            uint64_t tex_gen;
+            uint64_t pick_gen;
+            uint64_t cookie_hash;
+            uint64_t statics_hash;
+            bool pending;
+        } src;
     } last;
+
+    struct
+    {
+        uint64_t render_count;
+        struct
+        {
+            const struct map *m;
+            map_id lvl_id;
+            map_id text_edit_id;
+            struct rect area;
+            struct render_proj cam_world;
+            struct engine_scale eng_scale;
+            uint64_t tex_gen;
+            uint64_t pick_gen;
+            bool draw_well;
+            bool has_bg_preview;
+            bool had_pending;
+            bool valid;
+        } cache;
+    } alb;
 };
 
 struct editor

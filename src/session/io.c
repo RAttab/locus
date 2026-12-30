@@ -268,6 +268,8 @@ static void session_adopt_loaded_map(
 
     session_mount_file_embeds();
     session_cam_fit();
+    session_val_reset();
+    session_clear_dirty();
     session_emit(session_topic_all);
 }
 

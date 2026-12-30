@@ -16,9 +16,22 @@ static inline bool map_brush_chunk_coords_ok(int32_t cx, int32_t cy)
 
 static uint32_t map_brush_count_nz(const uint8_t px[map_brush_chunk_bytes])
 {
+    static_assert(map_brush_chunk_bytes == 4096);
     uint32_t nz = 0;
-    for (size_t i = 0; i < map_brush_chunk_bytes; ++i)
-        nz += (px[i] != 0);
+    const uint8_t *p = px;
+    // 32 blocks * 16 uint64_t words = 4096 bytes; 16 * 8 = 128 <= 255 prevents overflow.
+    for (size_t blk = 0; blk < 32; ++blk) {
+        uint64_t acc = 0;
+        for (size_t i = 0; i < 16; ++i) {
+            uint64_t w = 0;
+            memcpy(&w, p, sizeof(w));
+            p += sizeof(w);
+            uint64_t m = (w | ((w & 0x7F7F7F7F7F7F7F7FULL) + 0x7F7F7F7F7F7F7F7FULL))
+                & 0x8080808080808080ULL;
+            acc += (m >> 7);
+        }
+        nz += (uint32_t) ((acc * 0x0101010101010101ULL) >> 56);
+    }
     return nz;
 }
 

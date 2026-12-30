@@ -153,6 +153,41 @@ static bool session_push_entities_layer(
     for (size_t i = 0; i < c->prev_orders.len; ++i)
         mem_bytes += c->prev_orders.v[i].items.len * sizeof(*c->prev_orders.v[i].items.v);
 
+    for (size_t i = 0; i < c->items.len; ++i) {
+        map_id id = c->items.v[i].id;
+        enum map_kind kind = map_entity_kind(sess.map, id);
+        float mh = 0.0f;
+        bool inf = false;
+        enum session_light_domain dom = session_light_dom_none;
+        if (kind == map_kind_wall || kind == map_kind_portal) {
+            dom = session_light_wall_dom(sess.map, c->items.v[i].prev_layer, true)
+                | session_light_wall_dom(sess.map, layer_id, true);
+        }
+        else if (kind == map_kind_text) {
+            dom = session_light_dom_albedo;
+        }
+        else if (kind == map_kind_area_op) {
+            const struct map_area_op *op = map_area_op_get_c(sess.map, id, nullptr);
+            if (op) {
+                struct map_area_op dst_op = *op;
+                dst_op.layer_id = layer_id;
+                dom = session_light_area_op_dom(sess.map, op, &mh, &inf)
+                    | session_light_area_op_dom(sess.map, &dst_op, &mh, &inf);
+            }
+        }
+        else {
+            dom = session_light_caster_dom(sess.map, c->items.v[i].prev_layer, &mh, &inf)
+                | session_light_caster_dom(sess.map, layer_id, &mh, &inf);
+        }
+        session_record_light_edit((struct session_light_edit) {
+            .level_id = dst_lvl->id,
+            .domains = dom,
+            .inf_height = inf,
+            .max_h = mh,
+            .box = map_entity_bounds(sess.map, id),
+        });
+    }
+
     return session_push_hist(
             &session_hist_ents_layer_ops, c, str_lit("Move to Layer"), 0,
             mem_bytes,
@@ -590,6 +625,25 @@ bool session_del_entities(const map_id *ids, size_t len)
 
     uint32_t topics = session_topic_entities | session_topic_history;
     if (c->lights.len > 0) topics |= session_topic_lights;
+
+    for (size_t i = 0; i < c->brushes.len; ++i)
+        session_record_ent_light_edit(sess.map, c->brushes.v[i].id, bbox_nil());
+    for (size_t i = 0; i < c->paths.len; ++i)
+        session_record_ent_light_edit(sess.map, c->paths.v[i].id, bbox_nil());
+    for (size_t i = 0; i < c->walls.len; ++i)
+        session_record_ent_light_edit(sess.map, c->walls.v[i].id, bbox_nil());
+    for (size_t i = 0; i < c->portals.len; ++i)
+        session_record_ent_light_edit(sess.map, c->portals.v[i].id, bbox_nil());
+    for (size_t i = 0; i < c->objects.len; ++i)
+        session_record_ent_light_edit(sess.map, c->objects.v[i].id, bbox_nil());
+    for (size_t i = 0; i < c->texts.len; ++i)
+        session_record_ent_light_edit(sess.map, c->texts.v[i].id, bbox_nil());
+    for (size_t i = 0; i < c->lights.len; ++i)
+        session_record_ent_light_edit(sess.map, c->lights.v[i].id, bbox_nil());
+    for (size_t i = 0; i < c->areas.len; ++i)
+        session_record_ent_light_edit(sess.map, c->areas.v[i].id, bbox_nil());
+    for (size_t i = 0; i < c->ops.len; ++i)
+        session_record_ent_light_edit(sess.map, c->ops.v[i].op.id, bbox_nil());
 
     size_t brush_bytes = c->brushes.len * sizeof(*c->brushes.v);
     for (size_t i = 0; i < c->brushes.len; ++i)

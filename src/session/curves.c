@@ -35,6 +35,9 @@ static bool session_hist_curve_set(
     if (kind == map_kind_path) {
         struct map_path *p = map_path_get(m, id);
         if (!p) return false;
+        bool tree_diff = p->curve.pts.len != curve->pts.len
+            || p->curve.closed != curve->closed
+            || p->curve.catmull_rom != curve->catmull_rom;
         struct map_curve old_curve = p->curve;
         p->curve = map_curve_clone(curve);
         if (!map_entity_sync_spatial(m, id)) {
@@ -43,11 +46,15 @@ static bool session_hist_curve_set(
             return false;
         }
         map_curve_free(&old_curve);
+        if (tree_diff) map_bump_tree_gen(m);
         return true;
     }
 
     struct map_wall *w = map_wall_get(m, id);
     if (!w) return false;
+    bool tree_diff = w->curve.pts.len != curve->pts.len
+        || w->curve.closed != curve->closed
+        || w->curve.catmull_rom != curve->catmull_rom;
     locus_cleanup(arr_cleanup) session_portal_anchor_arr old_portals = {0};
     arr_reserve(&old_portals, portals_len);
     for (size_t i = 0; i < portals_len; ++i) {
@@ -75,6 +82,8 @@ static bool session_hist_curve_set(
         return false;
     }
     map_curve_free(&old_curve);
+    if (portals_len > 0) map_bump_cut_gen(m, id);
+    if (tree_diff) map_bump_tree_gen(m);
     return true;
 }
 
@@ -211,6 +220,9 @@ bool session_set_entity_curve(
         return false;
     }
 
+    session_val_track(id);
+    session_record_ent_light_edit(sess.map, id, bbox_nil());
+
     struct str lbl = label.len ? label : str_lit("Edit Curve");
     return session_push_hist(
             &session_hist_curve_ops, c, lbl, coalesce_key, sizeof(*c),
@@ -255,6 +267,7 @@ bool session_set_walls_curve_flags(
             ok = false;
             break;
         }
+        session_record_ent_light_edit(sess.map, id, bbox_nil());
         if (!session_push_hist(&session_hist_curve_ops, c, lbl, 0, sizeof(*c), 0, false)) {
             ok = false;
             break;
@@ -315,6 +328,8 @@ bool session_curve_insert_vert(
         session_collect_insert_portals(&anchored, seg_ix, seg_t, &c->portals);
     }
 
+    session_record_ent_light_edit(sess.map, id, bbox_nil());
+
     if (!session_push_hist(
             &session_hist_curve_ops, c, str_lit("Insert Vertex"), 0, sizeof(*c),
             session_topic_entities | session_topic_history, true))
@@ -346,6 +361,8 @@ bool session_curve_del_vert(map_id id, size_t vert_ix)
         session_hist_curve_free(c);
         return false;
     }
+
+    session_record_ent_light_edit(sess.map, id, bbox_nil());
 
     return session_push_hist(
             &session_hist_curve_ops, c, str_lit("Delete Vertex"), 0, sizeof(*c),

@@ -24,8 +24,14 @@ struct editor;
 struct editor_mesh_entry
 {
     map_id id;
-    uint64_t gen;
-    uint64_t pick_gen;
+    struct
+    {
+        uint64_t cache;
+        uint64_t ent;
+        uint64_t host;
+        uint64_t area;
+        uint64_t pick;
+    } gen;
     uint64_t frame_used;
     double tol;
     struct mesh mesh;
@@ -39,7 +45,11 @@ struct editor_mesh_entry
 struct editor_area_geom_entry
 {
     map_id id;
-    uint64_t gen;
+    struct
+    {
+        uint64_t cache;
+        uint64_t area;
+    } gen;
     uint64_t frame_used;
     double tol;
     struct map_area_geom geom;
@@ -48,6 +58,7 @@ struct editor_area_geom_entry
 
 struct editor_mesh_cache
 {
+    const struct map *last_map;
     arr(struct editor_mesh_entry) entries;
     struct htable index; // map_id -> entry_ix + 1
     struct
@@ -64,7 +75,8 @@ struct editor_brush_chunk_entry
     uint64_t key;
     render_atlas_slot slot;
     uint64_t gen;
-    uint64_t nb_gen[8];
+    uint32_t border_sig[8];
+    uint32_t nb_sig[8];
 };
 
 struct editor_brush_cache

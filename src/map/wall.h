@@ -65,6 +65,8 @@ struct map_wall
     map_id group_id;
     bvh_node spatial_node;
     locus_pad(4);
+    uint64_t gen;
+    uint64_t cut_gen;
 
     struct strbuf name;
     struct map_curve curve;

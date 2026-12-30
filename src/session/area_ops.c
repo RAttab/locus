@@ -69,6 +69,20 @@ map_id session_add_area_op(map_id area_id, map_id layer_id, const struct map_are
     c->area_id = area_id;
     c->layer_id = layer_id;
     c->snap = map_area_op_clone(src);
+
+    float mh = 0.0f;
+    bool inf = false;
+    struct map_area_op probe = *src;
+    probe.layer_id = layer_id;
+    enum session_light_domain dom = session_light_area_op_dom(sess.map, &probe, &mh, &inf);
+    session_record_light_edit((struct session_light_edit) {
+        .level_id = map_entity_level_id(sess.map, area_id),
+        .domains = dom,
+        .inf_height = inf,
+        .max_h = mh,
+        .box = map_area_op_bounds(area, src),
+    });
+
     if (!session_push_hist(
             &session_hist_add_area_op_ops, c, str_lit("Add Area Op"), 0, sizeof(*c),
             session_topic_entities | session_topic_history, true))
@@ -160,6 +174,8 @@ static bool session_push_del_area_op(map_id op_id, bool emit_now)
             arr_push(&c->portals, map_portal_clone(anchored.v[i]));
     }
 
+    session_record_ent_light_edit(sess.map, op_id, bbox_nil());
+
     return session_push_hist(
             &session_hist_del_area_op_ops, c, str_lit("Delete Area Op"), 0, sizeof(*c),
             session_topic_entities | session_topic_history, emit_now);
@@ -203,6 +219,7 @@ bool session_move_area_op(map_id op_id, size_t to_ix)
 
     struct session_hist_move_area_op *c = mem_alloc_t(c);
     *c = (struct session_hist_move_area_op) { .op_id = op_id, .from_ix = from_ix, .to_ix = to_ix };
+    session_record_ent_light_edit(sess.map, op_id, bbox_nil());
     return session_push_hist(
             &session_hist_move_area_op_ops, c, str_lit("Reorder Area Op"), 0, sizeof(*c),
             session_topic_entities | session_topic_history, true);
@@ -221,17 +238,34 @@ struct session_hist_area_op_props
 };
 
 static void session_area_op_copy_state(
-        struct map_area_op *dst, const struct map_area_op *src)
+        struct map *m, struct map_area_op *dst, const struct map_area_op *src)
 {
+    bool tree_diff = !str_eq(strbuf_str(&dst->name), strbuf_str(&src->name))
+        || dst->target.mode != src->target.mode
+        || dst->target.ring_ids.len != src->target.ring_ids.len;
+    if (!tree_diff && dst->target.ring_ids.len) {
+        tree_diff = memcmp(dst->target.ring_ids.v, src->target.ring_ids.v,
+                dst->target.ring_ids.len * sizeof(dst->target.ring_ids.v[0])) != 0;
+    }
+    if (!tree_diff && dst->kind == map_area_op_floor)
+        tree_diff = !map_asset_ref_eq(&dst->floor.asset, &src->floor.asset);
+    else if (!tree_diff && dst->kind == map_area_op_wall)
+        tree_diff = !map_asset_ref_eq(&dst->wall.asset, &src->wall.asset);
+    else if (!tree_diff && dst->kind == map_area_op_path)
+        tree_diff = !map_asset_ref_eq(&dst->path.asset, &src->path.asset);
+
     map_id saved_id = dst->id;
     map_id saved_layer = dst->layer_id;
     bvh_node saved_node = dst->spatial_node;
+    uint64_t saved_cut_gen = dst->cut_gen;
 
     map_area_op_free(dst);
     *dst = map_area_op_clone(src);
     dst->id = saved_id;
     dst->layer_id = saved_layer;
     dst->spatial_node = saved_node;
+    dst->cut_gen = saved_cut_gen;
+    if (tree_diff) map_bump_tree_gen(m);
 }
 
 static bool session_hist_area_op_props_set(
@@ -248,16 +282,16 @@ static bool session_hist_area_op_props_set(
 
     if (portals->len != revert_portals->len) return false;
 
-    session_area_op_copy_state(dst, target_op);
+    session_area_op_copy_state(m, dst, target_op);
     size_t applied = 0;
     if (!session_apply_portal_snaps(m, portals, &applied)) {
-        session_area_op_copy_state(dst, revert_op);
+        session_area_op_copy_state(m, dst, revert_op);
         session_rollback_portal_snaps(m, revert_portals, applied);
         (void) map_entity_sync_spatial(m, c->op_id);
         return false;
     }
     if (!map_entity_sync_spatial(m, c->op_id)) {
-        session_area_op_copy_state(dst, revert_op);
+        session_area_op_copy_state(m, dst, revert_op);
         session_rollback_portal_snaps(m, revert_portals, revert_portals->len);
         (void) map_entity_sync_spatial(m, c->op_id);
         return false;
@@ -382,6 +416,8 @@ static bool session_push_area_op_props(
     }
 
     struct str lbl = label.len ? label : str_lit("Edit Area Op");
+    session_val_track(op_id);
+    session_record_ent_light_edit(sess.map, op_id, bbox_nil());
     bool ok = session_push_hist(
             &session_hist_area_op_props_ops, c, lbl, coalesce_key, sizeof(*c),
             session_topic_entities | session_topic_history, emit_now);

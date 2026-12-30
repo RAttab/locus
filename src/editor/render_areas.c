@@ -9,7 +9,7 @@
 // -----------------------------------------------------------------------------
 
 static struct editor_area_geom_entry *editor_area_cache_slot(
-        struct editor_mesh_cache *c, map_id id, double tol, bool *out_fresh)
+        struct editor_mesh_cache *c, map_id id, uint64_t area_gen, double tol, bool *out_fresh)
 {
     struct htable_ret r = htable_get(&c->area.index, id);
     struct editor_area_geom_entry *e = nullptr;
@@ -17,7 +17,9 @@ static struct editor_area_geom_entry *editor_area_cache_slot(
     if (r.ok) {
         size_t ix = (size_t) (r.value - 1U);
         e = &c->area.entries.v[ix];
-        if (e->gen == c->gen && fabs(e->tol - tol) <= 0.25 * e->tol && e->valid) {
+        if (e->gen.cache == c->gen && e->gen.area == area_gen &&
+            fabs(e->tol - tol) <= 0.25 * e->tol && e->valid)
+        {
             e->frame_used = c->frame;
             *out_fresh = true;
             return e;
@@ -58,12 +60,13 @@ const struct map_area_geom *editor_cache_area_geom(
 
     bool fresh = false;
     struct editor_area_geom_entry *e = editor_area_cache_slot(
-            &ed->cache, area->id, tol, &fresh);
+            &ed->cache, area->id, area->gen, tol, &fresh);
     engine_perf_count_mesh_cache(fresh);
     if (!fresh) {
         engine_perf_scope(engine_perf_stage_mesh_cache, false);
         e->valid = map_area_eval_geom(area, tol, &e->geom);
-        e->gen = ed->cache.gen;
+        e->gen.cache = ed->cache.gen;
+        e->gen.area = area->gen;
         e->tol = tol;
     }
     return e->valid ? &e->geom : nullptr;
@@ -112,17 +115,26 @@ static void editor_render_area_floor(const struct editor_area_op_rc *a)
         eff = &eff_buf;
     }
 
-    uint64_t pgen = !rc->use_proj_px ? session_pick_gen() : 0;
+    uint64_t pgen = (!rc->use_proj_px && session_picking_area_op(op->id))
+        ? session_pick_gen() : 0;
+    struct editor_mesh_key key = {
+        .ent = op->gen,
+        .area = a->area->gen,
+        .pick = pgen,
+    };
     bool fresh = false;
     struct editor_mesh_entry *e = editor_mesh_cache_slot(
-            &rc->ed->cache, op->id, rc->tol, pgen, &fresh);
+            &rc->ed->cache, rc->m, op->id, rc->tol, key, &fresh);
     engine_perf_count_mesh_cache(fresh);
     if (!fresh) {
         engine_perf_scope(engine_perf_stage_mesh_cache, false);
         e->valid = map_area_build_floor(
                 a->area, geom, eff, rc->tol, &e->mesh, &e->border_mesh);
-        e->gen = rc->ed->cache.gen;
-        e->pick_gen = pgen;
+        e->gen.cache = rc->ed->cache.gen;
+        e->gen.ent = key.ent;
+        e->gen.host = 0U;
+        e->gen.area = key.area;
+        e->gen.pick = pgen;
         e->tol = rc->tol;
     }
     if (!e->valid) return;
@@ -227,10 +239,18 @@ static void editor_render_area_wall(const struct editor_area_op_rc *a)
     locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
     map_host_portals_collect(rc->m, op->id, 0, &anchored);
 
-    uint64_t pgen = !rc->use_proj_px ? session_pick_gen() : 0;
+    uint64_t pgen = (!rc->use_proj_px &&
+                     (session_picking_area_op(op->id) || session_picking_portal_host(op->id)))
+        ? session_pick_gen() : 0;
+    struct editor_mesh_key key = {
+        .ent = op->gen,
+        .host = op->cut_gen,
+        .area = a->area->gen,
+        .pick = pgen,
+    };
     bool fresh = false;
     struct editor_mesh_entry *e = editor_mesh_cache_slot(
-            &rc->ed->cache, op->id, rc->tol, pgen, &fresh);
+            &rc->ed->cache, rc->m, op->id, rc->tol, key, &fresh);
     engine_perf_count_mesh_cache(fresh);
     if (!fresh) {
         engine_perf_scope(engine_perf_stage_mesh_cache, false);
@@ -240,8 +260,11 @@ static void editor_render_area_wall(const struct editor_area_op_rc *a)
             : anchored.v;
         e->valid = map_area_build_wall(
                 a->area, a->geom, eff, cut_ptls, anchored.len, rc->tol, &e->mesh, &e->caps);
-        e->gen = rc->ed->cache.gen;
-        e->pick_gen = pgen;
+        e->gen.cache = rc->ed->cache.gen;
+        e->gen.ent = key.ent;
+        e->gen.host = key.host;
+        e->gen.area = key.area;
+        e->gen.pick = pgen;
         e->tol = rc->tol;
     }
 
@@ -285,16 +308,25 @@ static void editor_render_area_path(const struct editor_area_op_rc *a)
         eff = &eff_buf;
     }
 
-    uint64_t pgen = !rc->use_proj_px ? session_pick_gen() : 0;
+    uint64_t pgen = (!rc->use_proj_px && session_picking_area_op(op->id))
+        ? session_pick_gen() : 0;
+    struct editor_mesh_key key = {
+        .ent = op->gen,
+        .area = a->area->gen,
+        .pick = pgen,
+    };
     bool fresh = false;
     struct editor_mesh_entry *e = editor_mesh_cache_slot(
-            &rc->ed->cache, op->id, rc->tol, pgen, &fresh);
+            &rc->ed->cache, rc->m, op->id, rc->tol, key, &fresh);
     engine_perf_count_mesh_cache(fresh);
     if (!fresh) {
         engine_perf_scope(engine_perf_stage_mesh_cache, false);
         e->valid = map_area_build_path(a->area, geom, eff, rc->tol, &e->mesh);
-        e->gen = rc->ed->cache.gen;
-        e->pick_gen = pgen;
+        e->gen.cache = rc->ed->cache.gen;
+        e->gen.ent = key.ent;
+        e->gen.host = 0U;
+        e->gen.area = key.area;
+        e->gen.pick = pgen;
         e->tol = rc->tol;
     }
     if (!e->valid || !e->mesh.elems.len) return;
@@ -451,16 +483,25 @@ static void editor_render_area_scatter(const struct editor_area_op_rc *a)
         eff = &eff_buf;
     }
 
-    uint64_t pgen = !rc->use_proj_px ? session_pick_gen() : 0;
+    uint64_t pgen = (!rc->use_proj_px && session_picking_area_op(op->id))
+        ? session_pick_gen() : 0;
+    struct editor_mesh_key key = {
+        .ent = op->gen,
+        .area = a->area->gen,
+        .pick = pgen,
+    };
     bool fresh = false;
     struct editor_mesh_entry *e = editor_mesh_cache_slot(
-            &rc->ed->cache, op->id, rc->tol, pgen, &fresh);
+            &rc->ed->cache, rc->m, op->id, rc->tol, key, &fresh);
     engine_perf_count_mesh_cache(fresh);
     if (!fresh) {
         engine_perf_scope(engine_perf_stage_mesh_cache, false);
         e->valid = map_area_build_scatter(a->area, a->geom, eff, &e->scatter);
-        e->gen = rc->ed->cache.gen;
-        e->pick_gen = pgen;
+        e->gen.cache = rc->ed->cache.gen;
+        e->gen.ent = key.ent;
+        e->gen.host = 0U;
+        e->gen.area = key.area;
+        e->gen.pick = pgen;
         e->tol = rc->tol;
     }
     if (!e->valid) return;

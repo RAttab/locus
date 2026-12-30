@@ -903,7 +903,17 @@ static void t_tree_thumb_and_multi_select(void)
     image_free(&green_img);
     require(expect_ne(green_tex, 0U));
 
-    struct ui_tree gl_tree = ui_tree(.multi_select = true);
+    // Intrinsic width opt-in: default measure_width=false stays O(1) baseline even for long text.
+    struct ui_tree compact_tree = ui_tree();
+    strbuf_set_cstr(
+            ui_tree_add(&compact_tree, ui_tree_node_nil, 201),
+            "Very Long Node Label That Would Exceed Default Minimum Intrinsic Width");
+    expect(!compact_tree.measure_width);
+    expect_eq(compact_tree.w.ops->measure(&compact_tree.w, dim_nil()).w,
+            (unit) 140 + compact_tree.s->pad.w * 2);
+    ui_tree_free(&compact_tree);
+
+    struct ui_tree gl_tree = ui_tree(.multi_select = true, .measure_width = true);
     gl_tree.w.r = make_rect(0, 0, vp.w, vp.h);
     strbuf_set_cstr(
             ui_tree_add_opts(&gl_tree, ui_tree_node_nil, 101,

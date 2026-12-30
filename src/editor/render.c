@@ -377,12 +377,41 @@ struct editor_level_render_opts
 
 static void editor_render_level_albedo(
         const struct editor_render_ctx *ctx,
-        struct render_target *albedo,
+        struct editor_light_rt *rt,
         const struct session_pick_preview *bg_preview,
         bool draw_well)
 {
+    struct assets_db *db = session_assets_db();
+    uint64_t tex_gen = db ? assets_db_tex_gen(db) : 0U;
+    bool assets_pending = db && assets_db_pending(db);
+    struct render_proj cam_world = editor_ctx_light_world(ctx);
+    struct engine_scale sc = rt->last.eng_scale;
+    map_id text_edit_id = !ctx->use_proj_px ? editor_text_edit_entity() : map_id_nil;
+    uint64_t pick_gen = !ctx->use_proj_px ? session_pick_gen() : 0U;
+    bool has_bg_preview = (bg_preview != nullptr);
+    map_id lvl_id = ctx->lvl ? ctx->lvl->id : map_id_nil;
+
+    bool stale_assets = rt->alb.cache.had_pending &&
+                        (tex_gen != rt->alb.cache.tex_gen || !assets_pending);
+    bool hit = !rt->dirty.albedo &&
+               !stale_assets &&
+               rt->alb.cache.valid &&
+               render_target_tex(rt->albedo) != 0 &&
+               rt->alb.cache.m == ctx->m &&
+               rt->alb.cache.lvl_id == lvl_id &&
+               rt->alb.cache.text_edit_id == text_edit_id &&
+               rect_eq(rt->alb.cache.area, ctx->area) &&
+               render_proj_eq(rt->alb.cache.cam_world, cam_world) &&
+               rt->alb.cache.eng_scale.x == sc.x &&
+               rt->alb.cache.eng_scale.y == sc.y &&
+               rt->alb.cache.tex_gen == tex_gen &&
+               rt->alb.cache.pick_gen == pick_gen &&
+               rt->alb.cache.draw_well == draw_well &&
+               rt->alb.cache.has_bg_preview == has_bg_preview;
+    if (hit) return;
+
     engine_perf_scope(engine_perf_stage_albedo, true);
-    render_target_begin(albedo, rgba_nil());
+    render_target_begin(rt->albedo, rgba_nil());
     if (ctx->vis.frame.w > 0 && ctx->vis.frame.h > 0) {
         render_layer al = render_layer_push(3);
         render_clip_push(ctx->vis.frame);
@@ -404,6 +433,23 @@ static void editor_render_level_albedo(
         render_layer_pop();
     }
     render_target_end();
+
+    rt->dirty.albedo = false;
+    rt->alb.render_count++;
+    rt->alb.cache = (typeof(rt->alb.cache)) {
+        .m = ctx->m,
+        .lvl_id = lvl_id,
+        .text_edit_id = text_edit_id,
+        .area = ctx->area,
+        .cam_world = cam_world,
+        .eng_scale = sc,
+        .tex_gen = db ? assets_db_tex_gen(db) : 0U,
+        .pick_gen = pick_gen,
+        .draw_well = draw_well,
+        .has_bg_preview = has_bg_preview,
+        .had_pending = db && assets_db_pending(db),
+        .valid = render_target_tex(rt->albedo) != 0,
+    };
 }
 
 static void editor_render_level_unlit(
@@ -512,7 +558,7 @@ static bool editor_render_below_level(
     if (opts.lit) {
         if (!editor_light_sync_rt(&below, opts.light, opts.light_opts))
             return false;
-        editor_render_level_albedo(&below, opts.light->albedo, nullptr, true);
+        editor_render_level_albedo(&below, opts.light, nullptr, true);
 
         render_target_begin(opts.dst, rgba_nil());
         {
@@ -590,8 +636,8 @@ static bool editor_prepare_below_blur(const struct editor_render_ctx *ctx, bool 
 
     uint64_t end_tex_gen = db ? assets_db_tex_gen(db) : 0U;
     bool pending = (db && assets_db_pending(db)) ||
-                   (lit && (ed->blur.light.last.pending_cookies ||
-                            ed->blur.light.last.pending_heights));
+                   (lit && (ed->blur.light.last.src.pending ||
+                            ed->blur.light.last.heights.pending));
     ed->blur.render_count++;
     ed->blur.cache = (typeof(ed->blur.cache)) {
         .m = ctx->m,
@@ -741,7 +787,7 @@ void editor_canvas_render(struct editor *ed, struct rect area)
                 .track_async = true,
             }))
         {
-            editor_render_level_albedo(&rctx, ed->light.albedo, ropts.bg_preview, !ropts.blur_dst);
+            editor_render_level_albedo(&rctx, &ed->light, ropts.bg_preview, !ropts.blur_dst);
             editor_render_level_lit_composite(&rctx, &ed->light, l + 1, ropts);
         }
     }
@@ -871,7 +917,7 @@ static bool editor_render_level_tile(
         .track_async = false,
     });
     if (ok) {
-        editor_render_level_albedo(rctx, light_rt.albedo, nullptr, !ropts.blur_dst);
+        editor_render_level_albedo(rctx, &light_rt, nullptr, !ropts.blur_dst);
         render_target_begin(tile_rt, editor_st.canvas.bg);
         {
             render_layer l = render_layer_push(editor_level_layers);

@@ -31,9 +31,34 @@ static bool session_pick_targets_valid(void)
     return true;
 }
 
-static void session_post_hist(uint32_t topics)
+#ifndef __SANITIZE_ADDRESS__
+static inline bool session_hist_coalesce_validate_fast(void) { return true; }
+#else
+static inline bool session_hist_coalesce_validate_fast(void) { return false; }
+#endif
+
+static bool session_validate_doc(bool coalesced)
 {
-    assert(map_validate(sess.map));
+    if (session_hist_coalesce_validate_fast() &&
+        coalesced && !sess.val.overflow && sess.val.len > 0)
+    {
+        for (size_t i = 0; i < sess.val.len; ++i) {
+            if (!map_validate_entity(sess.map, sess.val.ids[i])) {
+                session_val_reset();
+                return false;
+            }
+        }
+        session_val_reset();
+        return true;
+    }
+    (void) coalesced;
+    session_val_reset();
+    return map_validate(sess.map);
+}
+
+static void session_post_hist_ex(uint32_t topics, bool coalesced)
+{
+    assert(session_validate_doc(coalesced));
     if (session_prune_selection_internal())
         topics |= session_topic_selection;
 
@@ -43,6 +68,11 @@ static void session_post_hist(uint32_t topics)
         topics |= session_topic_pick | session_topic_assets;
     }
     session_emit(topics);
+}
+
+static void session_post_hist(uint32_t topics)
+{
+    session_post_hist_ex(topics, false);
 }
 
 static size_t session_brush_mem_bytes(const struct map_brush *b)
@@ -62,15 +92,21 @@ static hist_id session_push_hist_ex(
         bool emit_now,
         bool already_applied)
 {
+    hist_id prev_id = hist_current(sess.hist);
+    bool in_tx = hist_in_tx(sess.hist);
     hist_id id = hist_push(sess.hist, sess.map, ops, cmd, (struct hist_push_opts) {
         .label = label,
         .coalesce_key = coalesce_key,
         .mem_bytes = mem_bytes,
         .already_applied = already_applied,
     });
-    if (!id) return hist_id_nil;
-    if (emit_now) session_post_hist(topics);
-    else assert(map_validate(sess.map));
+    if (!id) {
+        session_val_reset();
+        return hist_id_nil;
+    }
+    bool coalesced = (coalesce_key != 0 && !in_tx && id == prev_id);
+    if (emit_now) session_post_hist_ex(topics, coalesced);
+    else assert(session_validate_doc(coalesced));
     return id;
 }
 
@@ -118,6 +154,13 @@ void session_undo(void)
     if (!sess.hist || !sess.map) return;
     session_brush_stroke_cancel_impl(true);
     if (!hist_undo(sess.hist, sess.map)) return;
+    session_record_light_edit((struct session_light_edit) {
+        .level_id = map_id_nil,
+        .domains = session_light_dom_global,
+        .inf_height = true,
+        .max_h = INFINITY,
+        .box = bbox_nil(),
+    });
     session_post_hist(session_hist_nav_topics);
 }
 
@@ -126,6 +169,13 @@ void session_redo(void)
     if (!sess.hist || !sess.map) return;
     session_brush_stroke_cancel_impl(true);
     if (!hist_redo(sess.hist, sess.map)) return;
+    session_record_light_edit((struct session_light_edit) {
+        .level_id = map_id_nil,
+        .domains = session_light_dom_global,
+        .inf_height = true,
+        .max_h = INFINITY,
+        .box = bbox_nil(),
+    });
     session_post_hist(session_hist_nav_topics);
 }
 
@@ -134,6 +184,13 @@ void session_jump_hist(hist_id target)
     if (!sess.hist || !sess.map) return;
     session_brush_stroke_cancel_impl(true);
     if (!hist_jump(sess.hist, sess.map, target)) return;
+    session_record_light_edit((struct session_light_edit) {
+        .level_id = map_id_nil,
+        .domains = session_light_dom_global,
+        .inf_height = true,
+        .max_h = INFINITY,
+        .box = bbox_nil(),
+    });
     session_post_hist(session_hist_nav_topics);
 }
 

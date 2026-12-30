@@ -86,4 +86,35 @@ and CPU micro-benchmarks.
 
 ## Checkpoint Ledger
 
-*(Appended after each `[neon]` checkpoint CP-1 .. CP-7.)*
+### CP-1 — Lossless Dirty-Flag, Hover, Drag-CPU & Asset-Gen Fixes
+
+- **Changes**: `light_env_eq` + `roof_gen` guard restoring `dyn_light_id`
+  isolation; granular `session_light_edit` domain delta (`portal_toggle` drops
+  `H`, `shadow_h == 0` brushes drop lighting, upper-level edits skip
+  `blur_below`); `assets_db->gen` decoupled from UI profile saves + 500 ms
+  debounced `assets.cfg`; sub-DIP mouse dedup + `tex_gen` eviction bump +
+  retained `rt->albedo`; `m->tree_gen` + lazy `select_tree_sync()` + `O(1)`
+  `ui_tree_intrinsic()`; `O(1)` `map_validate` bijection + SWAR `count_nz` +
+  targeted coalesced drag validation; per-entity mesh cache generations; 8-way
+  1-px brush `border_sig[8]`.
+- **Gates**: `make -j16 TEST="engine map assets session ui editor panels" check`
+  (unit + ASan/UBSan + Valgrind + `-fanalyzer` + style + mutation checks) green.
+- **Note**: CP-1 dGPU run executed under `powersave` governor (baseline was
+  `performance`), so unchanged full-rebake cases show higher wall-clock medians
+  while dirty masks, draws, and targeted cases reflect true algorithmic deltas.
+
+| Case | Tier | Base | CP-1 | Delta | 95% Ratio CI | p-val | Dirty (A->B) | Top Stage (A->B) |
+| :--- | :---: | ---: | ---: | ---: | :---: | ---: | :---: | :--- |
+| `medium_cows/light_drag` | dGPU | 12.003 ms | 593.85 us | **-95.1%** | [0.048, 0.053] | 0.0000** | `SD` -> `D` | light_accum 11.40ms -> 0.30ms |
+| `large_dungeon/light_drag` | dGPU | 13.556 ms | 566.81 us | **-95.8%** | [0.040, 0.055] | 0.0000** | `SD` -> `D` | light_accum 11.57ms -> 0.15ms |
+| `map/light_drag` (`Cows`) | map | 11.676 ms | 356.09 us | **-97.0%** | [0.029, 0.068] | 0.0000** | `SD` -> `D` | light_accum 4.50ms -> canvas 0.08ms |
+| `ui_drawer/assets_drawer_scroll_search` | dGPU | 25.400 ms | 684.61 us | **-97.3%** | [0.025, 0.029] | 0.0000** | `WHMAS` -> `-` | light_accum 22.75ms -> canvas 0.30ms |
+| `large_dungeon/static_hover_lit` | dGPU | 1.064 ms | 236.95 us | **-77.7%** | [0.216, 0.227] | 0.0000** | `-` | albedo 0.39ms -> canvas 0.07ms (`769->62` draws) |
+| `medium_cows/static_hover_lit` | dGPU | 390.34 us | 226.72 us | **-41.9%** | [0.567, 0.606] | 0.0000** | `-` | albedo 0.08ms -> canvas 0.08ms (`128->62` draws) |
+| `map/static_hover_lit` (`Cows`) | map | 479.42 us | 257.31 us | **-46.3%** | [0.481, 0.557] | 0.0000** | `-` | canvas 0.09ms -> 0.10ms |
+| `map/brush_and_area_bool` (`Cows`) | map | 19.584 ms | 13.389 ms | **-31.6%** | [0.587, 0.820] | 0.0001** | `WHMAS` | light_accum 8.89ms -> 5.87ms |
+| `large_dungeon/brush_and_area_bool` | dGPU | 29.151 ms | 28.638 ms | -1.8% | [0.965, 0.990] | 0.0000** | `WHMAS` -> `HMAS` | light_accum 22.75ms -> 11.85ms |
+| `medium_cows/portal_toggle` | dGPU | 12.724 ms | 19.695 ms | +54.8%* | [1.519, 2.074] | 0.0000** | `WHMAS` -> `WAS` | Dropped `H` heights & `148` draws (`215->66`) |
+| `large_dungeon/portal_toggle` | dGPU | 14.710 ms | 19.572 ms | +33.1%* | [1.309, 1.344] | 0.0000** | `WHMAS` -> `WAS` | Dropped `H` heights & `1309` draws (`1375->66`) |
+| `map/portal_toggle` (`Cows`) | map | 12.129 ms | 11.408 ms | -5.9% | [0.412, 1.907] | 0.0012** | `WHMAS` -> `WAS` | Dropped `H` heights |
+| `map/object_move` (`Cows`) | map | 12.126 ms | 11.344 ms | -6.4% | [0.468, 1.949] | 0.0104* | `WHMAS` -> `HMAS` | Dropped `W` walls |

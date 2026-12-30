@@ -1985,6 +1985,7 @@ static void t_assets_ui_state_persistence(void)
 
     // 4. Reload from disk into a fresh assets_db WITHOUT scanning yet -> restored active filters
     //    must survive empty catalog, then remain intact once scan completes!
+    assets_db_flush_cfg(session_assets_db());
     struct assets_db *db2 = assets_db_alloc((struct assets_db_opts) {
         .cfg_path = strbuf_str(&f.cfg_path),
         .cache_dir = strbuf_str(&f.cache_dir),

@@ -389,6 +389,13 @@ void editor_render_entities(const struct editor_render_ctx *ctx)
         if (!layer->visible) continue;
         if (rc.pass == editor_ent_lit_albedo && !layer->printable) continue;
         if (rc.pass == editor_ent_heights_only && layer->id != rc.only_layer_id) continue;
+        if (rc.pass == editor_ent_unlit_screen && layer->printable &&
+            !rc.hi.active && !rc.hi.has_sel &&
+            session_tool() != session_tool_portal &&
+            (!rc.ed || !rc.ed->preview_portal))
+        {
+            continue;
+        }
         rc.skip_base = (rc.pass == editor_ent_unlit_screen && layer->printable);
 
         for (size_t ii = 0; ii < layer->items.len; ++ii)

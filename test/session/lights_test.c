@@ -437,3 +437,108 @@ static void t_session_light_cookie_pick_and_presets(void)
 
     session_test_end(&log);
 }
+
+static void t_session_light_edit_domains(void)
+{
+    struct session_test_log log = {0};
+    session_test_begin(&log, str_nil());
+
+    struct map *m = session_map();
+    map_id lvl0 = m->active_level;
+
+    struct map_layer_def l0_def = {
+        .name = strbuf_from(str_lit("FlatFloor")), .shadow_h = 0.0,
+        .visible = true, .printable = true,
+    };
+    struct map_layer_def lh_def = {
+        .name = strbuf_from(str_lit("TallProps")), .shadow_h = 2.0,
+        .visible = true, .printable = true,
+    };
+    map_id flat_lyr = session_add_layer(lvl0, &l0_def, SIZE_MAX);
+    map_id tall_lyr = session_add_layer(lvl0, &lh_def, SIZE_MAX);
+    map_layer_def_free(&l0_def);
+    map_layer_def_free(&lh_def);
+    require(flat_lyr != map_id_nil && tall_lyr != map_id_nil);
+    session_clear_dirty();
+
+    expect_eq(session_light_domains(), session_light_dom_none);
+    size_t elen = 99;
+    expect_not_null(session_light_edits(&elen));
+    expect_eq(elen, 0U);
+
+    // 1. shadow_h == 0 object/brush edit -> albedo only.
+    struct map_object o0 = map_object_default();
+    o0.pos = make_pt(2.0, 2.0);
+    map_id flat_oid = session_add_object(flat_lyr, &o0);
+    map_object_free(&o0);
+    require(expect_ne(flat_oid, map_id_nil));
+    expect_eq(session_light_domains(), session_light_dom_albedo);
+    session_clear_dirty();
+
+    struct map_brush b0 = map_brush_default();
+    map_id bid = session_brush_stroke_begin(flat_lyr, map_id_nil, &b0, false);
+    map_brush_free(&b0);
+    require(expect_ne(bid, map_id_nil));
+    struct map_brush_dab dab = { .mode = map_brush_paint, .radius = 1.0, .strength = 1.0 };
+    expect(session_brush_stroke_dab(make_pt(4.0, 4.0), &dab));
+    expect_eq(session_light_domains(), session_light_dom_albedo);
+    expect_ne(session_brush_stroke_commit(str_lit("FlatBrush")), hist_id_nil);
+    session_clear_dirty();
+
+    // 2. shadow_h > 0 object -> heights | albedo.
+    struct map_object o1 = map_object_default();
+    o1.pos = make_pt(6.0, 2.0);
+    map_id tall_oid = session_add_object(tall_lyr, &o1);
+    map_object_free(&o1);
+    require(expect_ne(tall_oid, map_id_nil));
+    expect_eq(session_light_domains(), session_light_dom_heights | session_light_dom_albedo);
+    session_clear_dirty();
+
+    // 3. Portal light.*-only toggle -> walls only; pose change -> walls | albedo.
+    struct map_wall w = map_wall_default();
+    map_curve_push(&w.curve, make_pt(2.0, 8.0));
+    map_curve_push(&w.curve, make_pt(8.0, 8.0));
+    map_id wid = session_add_wall(tall_lyr, &w);
+    map_wall_free(&w);
+    require(expect_ne(wid, map_id_nil));
+    session_clear_dirty();
+
+    struct map_portal ptl = map_portal_default();
+    ptl.host.id = wid;
+    ptl.host.seg = (struct map_seg_pos) { .ix = 0, .t = 0.5 };
+    map_id pid = session_add_portal(tall_lyr, &ptl);
+    map_portal_free(&ptl);
+    require(expect_ne(pid, map_id_nil));
+    expect_eq(session_light_domains(), session_light_dom_walls | session_light_dom_albedo);
+    session_clear_dirty();
+
+    struct map_portal p_light = map_portal_clone(map_portal_get_c(m, pid));
+    p_light.light.state = map_portal_open;
+    expect(session_set_portals_props(&pid, 1, &p_light, str_lit("Toggle Portal"), 0));
+    map_portal_free(&p_light);
+    expect_eq(session_light_domains(), session_light_dom_walls);
+    session_clear_dirty();
+
+    struct map_portal p_pose = map_portal_clone(map_portal_get_c(m, pid));
+    p_pose.flipped = !p_pose.flipped;
+    expect(session_set_portals_props(&pid, 1, &p_pose, str_lit("Flip Portal"), 0));
+    map_portal_free(&p_pose);
+    expect_eq(session_light_domains(), session_light_dom_walls | session_light_dom_albedo);
+    session_clear_dirty();
+
+    // 4. Light entity edit -> lights only; env edit -> env only.
+    locus_cleanup(map_light_free) struct map_light ls =
+        session_test_make_light(make_pt(5.0, 5.0), map_light_point, str_nil());
+    map_id lid = session_add_light(lvl0, &ls);
+    require(expect_ne(lid, map_id_nil));
+    expect_eq(session_light_domains(), session_light_dom_lights);
+    session_clear_dirty();
+
+    struct map_light_env env = map_level_c(m, lvl0)->lighting;
+    env.sun.azimuth += 0.25f;
+    expect(session_set_level_lighting(lvl0, &env, str_lit("Sun"), 0));
+    expect_eq(session_light_domains(), session_light_dom_env);
+    session_clear_dirty();
+
+    session_test_end(&log);
+}

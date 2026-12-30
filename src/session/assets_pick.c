@@ -244,6 +244,25 @@ bool session_pick_begin_stamp_set(void)
 // preview, toggle, apply & cancel
 // -----------------------------------------------------------------------------
 
+static void session_pick_record_light_edit(void)
+{
+    enum session_pick_kind kind = sess.assets.pick.kind;
+    if (kind == session_pick_level_bg) {
+        session_record_light_edit((struct session_light_edit) {
+            .level_id = sess.assets.pick.level_id,
+            .domains = session_light_dom_albedo,
+            .box = bbox_nil(),
+        });
+    }
+    else if (kind == session_pick_area_op || kind == session_pick_scatter_palette) {
+        session_record_ent_light_edit(sess.map, sess.assets.pick.op_id, bbox_nil());
+    }
+    else if (kind == session_pick_entity) {
+        for (size_t i = 0; i < sess.assets.pick.entity_ids.len; ++i)
+            session_record_ent_light_edit(sess.map, sess.assets.pick.entity_ids.v[i], bbox_nil());
+    }
+}
+
 bool session_pick_preview_asset(asset_id aid)
 {
     assert(sess.init);
@@ -259,6 +278,7 @@ bool session_pick_preview_asset(asset_id aid)
         sess.assets.pick.h = 0;
         sess.assets.pick.has_asset = true;
         sess.assets.pick.gen++;
+        session_pick_record_light_edit();
         session_emit(session_topic_pick);
         return true;
     }
@@ -292,6 +312,7 @@ bool session_pick_preview_asset(asset_id aid)
             map_asset_ref_clear(&sess.assets.pick.linked_asset);
     }
     sess.assets.pick.gen++;
+    session_pick_record_light_edit();
 
     session_emit(session_topic_pick);
     return true;
@@ -350,6 +371,7 @@ bool session_pick_toggle_asset(asset_id aid)
     }
 
     sess.assets.pick.gen++;
+    session_pick_record_light_edit();
     session_emit(session_topic_pick);
     return true;
 }
@@ -361,6 +383,8 @@ void session_pick_set_level_bg_props(double scale, struct rgba tint)
 
     sess.assets.pick.scale = locus_bound(scale, 0.1, 8.0);
     sess.assets.pick.tint = tint;
+    sess.assets.pick.gen++;
+    session_pick_record_light_edit();
     session_emit(session_topic_pick);
 }
 
@@ -638,6 +662,7 @@ void session_pick_cancel(void)
     assert(sess.init);
     if (sess.assets.pick.kind == session_pick_nil) return;
 
+    session_pick_record_light_edit();
     session_pick_clear();
     session_restore_tool_assets_ctx();
     session_emit(session_topic_pick | session_topic_assets);
@@ -678,6 +703,20 @@ bool session_picking_area_op(map_id op_id)
     return (sess.assets.pick.kind == session_pick_area_op ||
             sess.assets.pick.kind == session_pick_scatter_palette)
         && op_id && sess.assets.pick.op_id == op_id;
+}
+
+bool session_picking_portal_host(map_id host_id)
+{
+    if (sess.assets.pick.kind != session_pick_entity ||
+        sess.assets.pick.ent_kind != asset_kind_portal ||
+        !sess.map || host_id == map_id_nil)
+        return false;
+    for (size_t i = 0; i < sess.assets.pick.entity_ids.len; ++i) {
+        const struct map_portal *ptl =
+            map_portal_get_c(sess.map, sess.assets.pick.entity_ids.v[i]);
+        if (ptl && ptl->host.id == host_id) return true;
+    }
+    return false;
 }
 
 bool session_pick_has_asset(asset_id aid)

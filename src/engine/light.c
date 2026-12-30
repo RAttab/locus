@@ -340,10 +340,34 @@ void render_light_clear(struct render_light *rl)
     render_light_dyn_clear(rl);
 }
 
+static bool light_env_eq(
+        const struct render_light_env *a, const struct render_light_env *b)
+{
+    return a->ambient.out.intensity == b->ambient.out.intensity
+        && rgba_eq(a->ambient.out.color, b->ambient.out.color)
+        && a->ambient.in.intensity == b->ambient.in.intensity
+        && rgba_eq(a->ambient.in.color, b->ambient.in.color)
+        && a->roof_mask == b->roof_mask
+        && a->roof_gen == b->roof_gen
+        && render_proj_eq(a->roof_area, b->roof_area)
+        && a->roof_height == b->roof_height
+        && a->sun.on == b->sun.on
+        && rgba_eq(a->sun.color, b->sun.color)
+        && a->sun.intensity == b->sun.intensity
+        && a->sun.indoor_atten == b->sun.indoor_atten
+        && a->sun.azimuth == b->sun.azimuth
+        && a->sun.elevation == b->sun.elevation
+        && a->sun.angular_radius == b->sun.angular_radius
+        && a->ao.radius == b->ao.radius
+        && a->ao.strength == b->ao.strength;
+}
+
 void render_light_set_env(struct render_light *rl, struct render_light_env env)
 {
     assert(rl);
     struct render_light_env clean = light_sanitize_env(env);
+    if (light_env_eq(&clean, &rl->env)) return;
+
     if (fabsf(clean.ao.radius - rl->env.ao.radius) > 1e-6f ||
         fabsf(clean.ao.strength - rl->env.ao.strength) > 1e-6f)
     {

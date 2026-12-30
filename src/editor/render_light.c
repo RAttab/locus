@@ -44,6 +44,7 @@ map_id editor_dyn_light(void)
 
 static void editor_light_dirty_all(struct editor_light_rt *rt)
 {
+    rt->dirty.albedo = true;
     rt->dirty.walls = true;
     rt->dirty.heights = true;
     rt->dirty.roof = true;
@@ -51,6 +52,27 @@ static void editor_light_dirty_all(struct editor_light_rt *rt)
     rt->dirty.quality = true;
     rt->dirty.statics = true;
     rt->dirty.dyn = true;
+}
+
+static void editor_light_apply_dom(
+        struct editor_light_rt *rt,
+        enum session_light_domain dom,
+        bool allow_dyn_isolation)
+{
+    if (dom & session_light_dom_global) {
+        editor_light_dirty_all(rt);
+        return;
+    }
+    if (dom & session_light_dom_albedo)  rt->dirty.albedo = true;
+    if (dom & session_light_dom_walls)   rt->dirty.walls = true;
+    if (dom & session_light_dom_heights) rt->dirty.heights = true;
+    if (dom & session_light_dom_roof)    rt->dirty.roof = true;
+    if (dom & session_light_dom_env)     rt->dirty.env = true;
+    if (dom & session_light_dom_lights) {
+        rt->dirty.dyn = true;
+        if (!allow_dyn_isolation || rt->dyn_light_id == map_id_nil)
+            rt->dirty.statics = true;
+    }
 }
 
 static void editor_blur_invalidate(struct editor *ed)
@@ -64,43 +86,76 @@ static void editor_light_on_session_change(struct editor *ed, uint32_t dirty)
 {
     if (!ed) return;
     struct editor_light_rt *rt = &ed->light;
+    const struct map *m = session_map();
+    const struct map_level *lvl = m ? map_active_level_c(m) : nullptr;
 
-    constexpr uint32_t scene_topics = session_topic_entities
-        | session_topic_layers
-        | session_topic_levels
-        | session_topic_map_meta
-        | session_topic_pick
-        | session_topic_assets;
-
-    if (dirty & (session_topic_map_meta | session_topic_layers |
-                 session_topic_levels | session_topic_assets))
-        editor_blur_invalidate(ed);
+    map_id below_id = map_id_nil;
+    if (m && lvl && strbuf_empty(&lvl->bg.asset.uri) && lvl->bg.blur_below) {
+        size_t lvl_ix = map_level_index(m, lvl->id);
+        if (lvl_ix > 0 && lvl_ix != SIZE_MAX)
+            below_id = m->levels.v[lvl_ix - 1U].id;
+    }
 
     if (dirty & session_topic_levels)
         rt->dyn_light_id = map_id_nil;
 
-    if (dirty & scene_topics) {
-        rt->dirty.walls = true;
-        rt->dirty.heights = true;
-        rt->dirty.roof = true;
-        rt->dirty.env = true;
-        rt->dirty.statics = true;
-        rt->dirty.dyn = true;
+    if (rt->dyn_light_id != map_id_nil &&
+        (!m || !lvl || !map_light_get_c(m, rt->dyn_light_id) ||
+         map_entity_level_id(m, rt->dyn_light_id) != lvl->id))
+    {
+        rt->dyn_light_id = map_id_nil;
     }
 
-    if (dirty & session_topic_lights) {
-        const struct map *m = session_map();
-        const struct map_level *lvl = m ? map_active_level_c(m) : nullptr;
-        rt->dirty.env = true;
-        rt->dirty.quality = true;
-        rt->dirty.dyn = true;
+    if (dirty & session_topic_map_meta) {
+        editor_blur_invalidate(ed);
+        editor_light_dirty_all(rt);
+    }
 
-        if (rt->dyn_light_id != map_id_nil &&
-            (!m || !lvl || !map_light_get_c(m, rt->dyn_light_id) ||
-             map_entity_level_id(m, rt->dyn_light_id) != lvl->id))
-        {
-            rt->dyn_light_id = map_id_nil;
+    if (dirty & session_topic_catalog) {
+        rt->dirty.albedo = true;
+        rt->dirty.heights = true;
+        rt->dirty.statics = true;
+        rt->dirty.dyn = true;
+        ed->blur.cache.valid = false;
+        if (ed->blur.light.rl) {
+            ed->blur.light.dirty.albedo = true;
+            ed->blur.light.dirty.heights = true;
+            ed->blur.light.dirty.statics = true;
+            ed->blur.light.dirty.dyn = true;
         }
+    }
+
+    size_t edit_len = 0;
+    const struct session_light_edit *edits = session_light_edits(&edit_len);
+    for (size_t i = 0; i < edit_len; ++i) {
+        const struct session_light_edit *e = &edits[i];
+        if (!lvl || e->level_id == map_id_nil || e->level_id == lvl->id)
+            editor_light_apply_dom(rt, e->domains, true);
+
+        bool hit_blur = (e->level_id == map_id_nil) ||
+            (below_id != map_id_nil && e->level_id == below_id) ||
+            (ed->blur.cache.valid && e->level_id == ed->blur.cache.lvl_id);
+        if (hit_blur) {
+            if (e->domains & session_light_dom_global) {
+                editor_blur_invalidate(ed);
+            }
+            else if (e->domains != session_light_dom_none) {
+                ed->blur.cache.valid = false;
+                if (ed->blur.light.rl)
+                    editor_light_apply_dom(&ed->blur.light, e->domains, false);
+            }
+        }
+    }
+
+    if ((dirty & session_topic_entities) && edit_len == 0)
+        editor_light_dirty_all(rt);
+
+    if (dirty & session_topic_lights) {
+        if (!lvl || !rt->last.has_env || !map_light_env_eq(&lvl->lighting, &rt->last.env)) {
+            rt->dirty.env = true;
+            rt->dirty.quality = true;
+        }
+        rt->dirty.dyn = true;
         if (rt->dyn_light_id == map_id_nil)
             rt->dirty.statics = true;
     }
@@ -208,6 +263,7 @@ static bool editor_light_ensure_targets(
     if (lvl->id != rt->last.lvl_id) {
         rt->last.lvl_id = lvl->id;
         rt->dyn_light_id = map_id_nil;
+        rt->last.has_env = false;
         editor_light_dirty_all(rt);
     }
 
@@ -239,17 +295,20 @@ static bool editor_light_ensure_targets(
         rt->last.eng_scale = sc;
         rt->last.vp = want_px;
         rt->last.area = area;
+        rt->dirty.albedo = true;
     }
     else if (vp_changed) {
         render_target_resize(rt->albedo, want_px, area);
         rt->last.vp = want_px;
         rt->last.area = area;
+        rt->dirty.albedo = true;
     }
     if (vp_changed || cam_changed) {
         render_light_resize(rt->rl, want_px, cam_world);
         rt->last.cam_world = cam_world;
         rt->dirty.heights = true;
         rt->dirty.env = true;
+        rt->dirty.statics = true;
         rt->dirty.dyn = true;
     }
     if (cam_changed) {
@@ -302,8 +361,10 @@ static struct dim editor_light_roof_vp(struct render_proj roof_area)
 
 static void editor_light_clear_roof(struct editor_light_rt *rt)
 {
-    if (rt->roof.active || !render_proj_is_nil(rt->roof.area))
+    if (rt->roof.active || !render_proj_is_nil(rt->roof.area)) {
+        rt->roof.gen++;
         rt->dirty.env = true;
+    }
     rt->roof.active = false;
     rt->roof.area = render_proj_nil();
     rt->dirty.roof = false;
@@ -397,6 +458,7 @@ static void editor_light_sync_roof(
         return;
     }
 
+    rt->roof.gen++;
     if (!rt->roof.active || !render_proj_eq(rt->roof.area, roof_area))
         rt->dirty.env = true;
     rt->roof.active = true;
@@ -586,7 +648,8 @@ static void editor_light_apply_env(
         struct render_light *rl,
         const struct map_level *lvl,
         const struct render_target *roof_mask,
-        struct render_proj roof_area)
+        struct render_proj roof_area,
+        uint64_t roof_gen)
 {
     const struct map_light_env *le = &lvl->lighting;
     render_light_set_env(rl, (struct render_light_env) {
@@ -602,6 +665,7 @@ static void editor_light_apply_env(
         },
         .roof_mask = roof_mask,
         .roof_area = roof_area,
+        .roof_gen = roof_gen,
         .roof_height = editor_light_roof_height(lvl),
         .sun = {
             .on = le->sun.enabled,
@@ -623,7 +687,10 @@ static void editor_light_sync_env(
         struct editor_light_rt *rt, const struct map_level *lvl)
 {
     editor_light_apply_env(
-            rt->rl, lvl, rt->roof.active ? rt->roof.mask : nullptr, rt->roof.area);
+            rt->rl, lvl, rt->roof.active ? rt->roof.mask : nullptr,
+            rt->roof.area, rt->roof.active ? rt->roof.gen : 0U);
+    rt->last.env = lvl->lighting;
+    rt->last.has_env = true;
     rt->dirty.env = false;
 }
 
@@ -741,12 +808,20 @@ static void editor_light_sync_sources(
         struct editor_light_rt *rt, const struct map_level *lvl,
         struct bbox pad_bbox, bool allow_pick, bool track_async)
 {
+    struct assets_db *db = session_assets_db();
+    uint64_t tex_gen = db ? assets_db_tex_gen(db) : 0U;
+    uint64_t pick_gen = allow_pick ? session_pick_gen() : 0U;
+    if (!rt->dirty.statics && !rt->dirty.dyn && !rt->last.src.pending &&
+        tex_gen == rt->last.src.tex_gen && pick_gen == rt->last.src.pick_gen)
+    {
+        return;
+    }
+
+    const struct map_light_env *env = &lvl->lighting;
     uint64_t cookie_hash = hash_init();
     uint64_t statics_hash = hash_init();
     bool any_pending = false;
-    const struct map_light_env *env = &lvl->lighting;
 
-    // Scan every lit frame so GPU LRU evictions and async uploads invalidate both buckets.
     for (size_t i = 0; i < lvl->lights.len; ++i) {
         const struct map_light *l = &lvl->lights.v[i];
         if (!l->enabled || !(l->intensity > 0.0f)) continue;
@@ -758,18 +833,21 @@ static void editor_light_sync_sources(
 
     bool rebuild_statics = rt->dirty.statics;
     bool rebuild_dyn = rt->dirty.dyn;
-    if (cookie_hash != rt->last.cookie_hash || any_pending != rt->last.pending_cookies) {
+    if (cookie_hash != rt->last.src.cookie_hash || any_pending != rt->last.src.pending) {
         rebuild_statics = true;
         rebuild_dyn = true;
-        rt->last.cookie_hash = cookie_hash;
-        rt->last.pending_cookies = any_pending;
+        rt->last.src.cookie_hash = cookie_hash;
+        rt->last.src.pending = any_pending;
     }
-    if (statics_hash != rt->last.statics_hash) {
+    if (statics_hash != rt->last.src.statics_hash) {
         rebuild_statics = true;
-        rt->last.statics_hash = statics_hash;
+        rt->last.src.statics_hash = statics_hash;
     }
 
     if (!rebuild_statics && !rebuild_dyn) {
+        rt->last.src.tex_gen = db ? assets_db_tex_gen(db) : 0U;
+        rt->last.src.pick_gen = pick_gen;
+        rt->last.src.pending = any_pending;
         if (any_pending && track_async) engine_redraw();
         return;
     }
@@ -792,6 +870,9 @@ static void editor_light_sync_sources(
 
     rt->dirty.statics = false;
     rt->dirty.dyn = false;
+    rt->last.src.tex_gen = db ? assets_db_tex_gen(db) : 0U;
+    rt->last.src.pick_gen = pick_gen;
+    rt->last.src.pending = any_pending;
     if (any_pending && track_async) engine_redraw();
 }
 
@@ -917,11 +998,21 @@ static void editor_light_check_heights_tex(
 {
     if (!lvl->lighting.shadows.obj_shadows) return;
 
+    struct assets_db *db = session_assets_db();
+    uint64_t tex_gen = db ? assets_db_tex_gen(db) : 0U;
+    uint64_t pick_gen = allow_pick ? session_pick_gen() : 0U;
+    if (!rt->dirty.heights && !rt->last.heights.pending &&
+        tex_gen == rt->last.heights.tex_gen &&
+        pick_gen == rt->last.heights.pick_gen)
+    {
+        return;
+    }
+
     struct render_proj pad_area = render_light_pad_area(rt->rl);
     if (!f64_is_pos(pad_area.w) || !f64_is_pos(pad_area.h)) return;
 
     struct editor_light_heights_hash_ctx hc = {
-        .db = session_assets_db(),
+        .db = db,
         .m = m,
         .pad_bbox = make_bbox(
                 pad_area.x, pad_area.y, pad_area.x + pad_area.w, pad_area.y + pad_area.h),
@@ -937,10 +1028,12 @@ static void editor_light_check_heights_tex(
             editor_light_hash_height_item(&hc, layer->items.v[ii]);
     }
 
-    if (hc.hash != rt->last.heights_tex_hash || (rt->last.pending_heights && !hc.any_pending))
+    if (hc.hash != rt->last.heights.tex_hash || (rt->last.heights.pending && !hc.any_pending))
         rt->dirty.heights = true;
-    rt->last.heights_tex_hash = hc.hash;
-    rt->last.pending_heights = hc.any_pending;
+    rt->last.heights.tex_gen = db ? assets_db_tex_gen(db) : 0U;
+    rt->last.heights.pick_gen = pick_gen;
+    rt->last.heights.tex_hash = hc.hash;
+    rt->last.heights.pending = hc.any_pending;
     if (hc.any_pending) engine_redraw();
 }
 

@@ -115,6 +115,7 @@ struct assets_db
     struct assets_progress last_scan;
     uint32_t gen;
     bool read_only;
+    struct { bool dirty; sys_ts dirty_ts; } flush;
 };
 
 static void assets_embed_store_free(struct assets_embed_store *);
@@ -279,6 +280,7 @@ void assets_db_free(struct assets_db *db)
 {
     if (!db) return;
     assets_db_cancel_scan(db);
+    assets_db_flush_cfg(db);
     assets_cache_free(&db->cache);
     assets_embed_store_free(&db->embeds);
     assets_catalog_free(&db->catalog);
@@ -294,6 +296,10 @@ bool assets_db_poll(struct assets_db *db)
 {
     assert(db);
     assets_cache_poll(&db->cache);
+
+    constexpr sys_ts cfg_flush_delay = 500 * sys_msec;
+    if (db->flush.dirty && sys_now() >= u64_saturate_add(db->flush.dirty_ts, cfg_flush_delay))
+        assets_db_flush_cfg(db);
 
     if (!db->scan || !worker_done(db->scan->worker)) return false;
 

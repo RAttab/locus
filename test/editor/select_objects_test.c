@@ -90,6 +90,7 @@ static void t_editor_select_filters_groups_tree_and_isolation(void)
     expect_eq(session_select_ids()[0], o_free);
 
     tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.filter_text", ev_mods_alt);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.tab_objects", ev_mods_nil);
     expect_eq(ui_tree_user(tree, o_free), ui_tree_node_nil);
     expect_ne(ui_tree_user(tree, t_free), ui_tree_node_nil);
     tools_test_click_pos(editor_world_to_screen(make_pt(10.0, 6.0)), ev_mods_nil, 1);

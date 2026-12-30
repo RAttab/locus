@@ -511,18 +511,30 @@ static void t_cache_headless_gl_eviction(void)
         ids[i] = assets_uri_id(strbuf_str(&u));
     }
 
+    uint64_t tgen0 = assets_db_tex_gen(db);
     struct assets_tex t0 = cache_wait_tex(db, ids[0], false, 1U);
+    uint64_t tgen1 = assets_db_tex_gen(db);
+    expect_gt(tgen1, tgen0);
     struct assets_tex t1 = cache_wait_tex(db, ids[1], false, 1U);
+    uint64_t tgen2 = assets_db_tex_gen(db);
+    expect_gt(tgen2, tgen1);
     expect(!t0.pending && t0.tex != 0U);
     expect(!t1.pending && t1.tex != 0U);
     expect(glIsTexture(t0.tex) == GL_TRUE);
     expect(glIsTexture(t1.tex) == GL_TRUE);
 
+    // Put + evict_tail on ids[2] advances tex_gen cleanly (put and eviction both bump tex_gen).
     struct assets_tex t2 = cache_wait_tex(db, ids[2], false, 1U);
+    uint64_t tgen3 = assets_db_tex_gen(db);
+    expect_gt(tgen3, tgen2 + 1U);
     expect(!t2.pending && t2.tex != 0U);
     expect(glIsTexture(t2.tex) == GL_TRUE);
     expect(glIsTexture(t0.tex) == GL_FALSE); // Evicted LRU GL texture deleted
     expect(glIsTexture(t1.tex) == GL_TRUE);
+
+    // Thumb cache clear / LRU free also bumps tex_gen.
+    expect(assets_db_thumb_cache_clear(db));
+    expect_gt(assets_db_tex_gen(db), tgen3);
 
     assets_db_free(db);
     expect(glIsTexture(t1.tex) == GL_FALSE);

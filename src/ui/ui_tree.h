@@ -82,6 +82,7 @@ struct ui_tree_opts
     unit row_h;
     bool multi_select;
     bool draggable;
+    bool measure_width;
     const char *id;
     const char *tooltip;
 };
@@ -91,6 +92,7 @@ struct ui_tree
     struct ui_widget w;
     const struct ui_tree_style *s;
     unit row_h;
+    bool measure_width;
 
     struct ui_scroll scroll;
     arr(struct ui_tree_node) nodes;

@@ -41,12 +41,46 @@ struct select_tree_ctx
     const struct map_level *lvl;
     struct assets_db *db;
     struct str query;
+    struct
+    {
+        struct htable head;
+        arr(size_t) next;
+        bool built;
+    } portals;
     map_portal_ref_arr anchored;
 };
 
 static void select_tree_ctx_free(struct select_tree_ctx *ctx)
 {
+    htable_free(&ctx->portals.head);
+    arr_free(&ctx->portals.next);
     arr_free(&ctx->anchored);
+}
+
+static void select_tree_ensure_portal_buckets(struct select_tree_ctx *ctx)
+{
+    if (ctx->portals.built) return;
+    ctx->portals.built = true;
+    if (!ctx->lvl || !ctx->lvl->portals.len) return;
+
+    arr_resize(&ctx->portals.next, ctx->lvl->portals.len);
+    // Reverse pass prepends in reverse, preserving forward lvl->portals order.
+    for (size_t i = ctx->lvl->portals.len; i > 0; --i) {
+        size_t pix = i - 1U;
+        const struct map_portal *ptl = &ctx->lvl->portals.v[pix];
+        if (ptl->host.id == map_id_nil) continue;
+
+        uint64_t next_1b = 0;
+        struct htable_ret hr = htable_get(&ctx->portals.head, ptl->host.id);
+        if (hr.ok) {
+            next_1b = hr.value;
+            (void) htable_xchg(&ctx->portals.head, ptl->host.id, (uint64_t) pix + 1U);
+        }
+        else {
+            (void) htable_put(&ctx->portals.head, ptl->host.id, (uint64_t) pix + 1U);
+        }
+        ctx->portals.next.v[pix] = (size_t) next_1b;
+    }
 }
 
 static bool select_tree_matches_query(
@@ -67,6 +101,7 @@ static bool select_tree_item_matches(const struct select_tree_ctx *ctx, map_id i
 static bool select_tree_collect_host_portals(
         struct select_tree_ctx *ctx, map_id host_id, bool allow_area_op)
 {
+    if (!ctx->lvl || !ctx->lvl->portals.len) return false;
     enum map_kind hk = map_id_kind(host_id);
     if (hk == map_kind_area_op) {
         if (!allow_area_op) return false;
@@ -77,8 +112,11 @@ static bool select_tree_collect_host_portals(
         return false;
     }
 
+    select_tree_ensure_portal_buckets(ctx);
     arr_clear(&ctx->anchored);
-    map_host_portals_collect(ctx->m, host_id, 0, &ctx->anchored);
+    struct htable_ret hr = htable_get(&ctx->portals.head, host_id);
+    for (size_t cur = hr.ok ? (size_t) hr.value : 0U; cur > 0U; cur = ctx->portals.next.v[cur - 1U])
+        arr_push(&ctx->anchored, &ctx->lvl->portals.v[cur - 1U]);
     return ctx->anchored.len > 0;
 }
 
@@ -475,36 +513,77 @@ static void select_tree_sync_layer(
 
 static void select_tree_sync(struct select_tool *st)
 {
+    bool tree_visible = chrome_slot(chrome_slot_left) == chrome_view_tool
+        && session_tool() == session_tool_select
+        && ui_tabs_selected(&st->ui.tabs) == select_tab_objects;
+    if (!tree_visible) {
+        st->tree_cache.dirty = true;
+        return;
+    }
+
     const struct map *m = session_map();
     if (m != st->last_map) {
         hset_clear(st->seen_nodes);
         hset_clear(st->ui.tree.open);
         st->last_map = m;
+        st->tree_cache.valid = false;
     }
     const struct map_level *lvl = m ? map_active_level_c(m) : nullptr;
-    if (!lvl) return;
-
-    strbuf_set(&st->search_last, strbuf_str(&st->ui.search.buf));
-    st->shown = (typeof(st->shown)) {0};
-
-    uint64_t single_sel = (session_select_count() == 1) ? session_select_ids()[0] : 0;
-    locus_cleanup(select_tree_ctx_free) struct select_tree_ctx ctx = {
-        .st = st, .m = m, .lvl = lvl,
-        .db = session_assets_db(),
-        .query = str_trim(strbuf_str(&st->ui.search.buf)),
-    };
-
-    ui_tree_rebuild(&st->ui.tree, single_sel, true) {
-        select_tree_sync_areas(&ctx);
-        select_tree_sync_groups(&ctx);
-        select_tree_sync_lights(&ctx);
-        for (size_t vis = 0; vis < lvl->layers.len; ++vis) {
-            const struct map_layer *lyr = &lvl->layers.v[lvl->layers.len - 1U - vis];
-            select_tree_sync_layer(&ctx, lyr);
-        }
+    if (!lvl) {
+        st->tree_cache.valid = false;
+        return;
     }
 
-    ui_tree_set_multi(&st->ui.tree, session_select_ids(), session_select_count());
+    struct assets_db *db = session_assets_db();
+    uint64_t assets_gen = db ? assets_db_gen(db) : 0U;
+    uint64_t single_sel = (session_select_count() == 1) ? session_select_ids()[0] : 0;
+
+    bool cache_hit = st->tree_cache.valid
+        && st->tree_cache.m == m
+        && st->tree_cache.lvl_id == lvl->id
+        && st->tree_cache.tree_gen == m->tree_gen
+        && st->tree_cache.assets_gen == assets_gen
+        && st->tree_cache.kind_mask == st->kind_mask
+        && st->tree_cache.layer_scope == st->layer_scope
+        && str_eq(strbuf_str(&st->tree_cache.search), strbuf_str(&st->ui.search.buf));
+
+    strbuf_set(&st->search_last, strbuf_str(&st->ui.search.buf));
+    st->tree_cache.dirty = false;
+
+    if (cache_hit) {
+        if (single_sel) (void) ui_tree_select(&st->ui.tree, single_sel);
+        else            ui_tree_deselect(&st->ui.tree);
+        ui_tree_set_multi(&st->ui.tree, session_select_ids(), session_select_count());
+    }
+    else {
+        st->shown = (typeof(st->shown)) {0};
+        locus_cleanup(select_tree_ctx_free) struct select_tree_ctx ctx = {
+            .st = st, .m = m, .lvl = lvl,
+            .db = db,
+            .query = str_trim(strbuf_str(&st->ui.search.buf)),
+        };
+
+        ui_tree_rebuild(&st->ui.tree, single_sel, true) {
+            select_tree_sync_areas(&ctx);
+            select_tree_sync_groups(&ctx);
+            select_tree_sync_lights(&ctx);
+            for (size_t vis = 0; vis < lvl->layers.len; ++vis) {
+                const struct map_layer *lyr = &lvl->layers.v[lvl->layers.len - 1U - vis];
+                select_tree_sync_layer(&ctx, lyr);
+            }
+        }
+
+        ui_tree_set_multi(&st->ui.tree, session_select_ids(), session_select_count());
+        st->tree_cache.m = m;
+        st->tree_cache.lvl_id = lvl->id;
+        st->tree_cache.tree_gen = m->tree_gen;
+        st->tree_cache.assets_gen = assets_gen;
+        st->tree_cache.kind_mask = st->kind_mask;
+        st->tree_cache.layer_scope = st->layer_scope;
+        strbuf_set(&st->tree_cache.search, strbuf_str(&st->ui.search.buf));
+        st->tree_cache.valid = true;
+    }
+
     if (st->shown.ops > 0) {
         strbuf_setf(ui_set(&st->ui.count_lbl), "%zu (+%zu op%s) \xc2\xb7 %zu sel",
                 st->shown.items, st->shown.ops, st->shown.ops == 1 ? "" : "s",

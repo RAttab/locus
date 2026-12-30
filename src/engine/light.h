@@ -43,6 +43,7 @@ struct render_light_env // style: flat
     } ambient;
 
     const struct render_target *roof_mask; // Optional R8 target: 0 = outdoors, 1 = indoors
+    uint64_t roof_gen;                     // Monotonic version of roof_mask contents (0 if unused)
     struct render_proj roof_area;          // World rect for roof_mask (nil -> render_target_area)
     float roof_height;                     // > 0 (clamped <= 65000): casts roof-plane sun shadow at z = roof_height (0 = mask-only)
 

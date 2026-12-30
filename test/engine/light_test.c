@@ -701,6 +701,20 @@ static void t_light_caching_resize_scale_and_edge_inputs(void)
             vp, rl, albedo, (struct render_light_composite_opts) {0});
     expect_mem_eq(with_dyn.px, both_static.px, (size_t) vp.w * vp.h * sizeof(struct rgba));
 
+    // 1b. light_env_eq() + roof_gen no-op guard in render_light_set_env().
+    struct render_light_env guard_env = {
+        .ambient = { .out = { .color = make_rgba(20, 20, 20, 255), .intensity = 1.0f } },
+        .roof_gen = 42ULL,
+    };
+    render_light_set_env(rl, guard_env);
+    render_light_solve(rl);
+    expect(!rl->dirty.static_pass && !rl->dirty.final_pass && !rl->dirty.ao);
+    render_light_set_env(rl, guard_env);
+    expect(!rl->dirty.static_pass && !rl->dirty.final_pass && !rl->dirty.ao);
+    guard_env.roof_gen = 43ULL;
+    render_light_set_env(rl, guard_env);
+    expect(rl->dirty.static_pass);
+
     // 2. Half-scale quality + resize + large 2^31 world coordinates.
     render_light_set_quality(rl, (struct render_light_opts) { .scale = 0.5f, .disable_contact_ao = true });
     expect_eq(rl->vp.light.w, 64);

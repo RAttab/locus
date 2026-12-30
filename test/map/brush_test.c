@@ -228,6 +228,25 @@ static void t_brush_chunks_and_border_sample(void)
     struct map_brush_chunk *c_mid = map_brush_chunk_get(&b, 0, 0);
     memset(c_mid->px, 0, sizeof(c_mid->px));
     expect_eq(map_brush_chunk_recount(c_mid), 0U);
+
+    // SWAR count_nz edge byte patterns (0x01, 0x7F, 0x80, 0xFF) & full-chunk boundary.
+    static const uint8_t swar_bytes[] = { 0x01, 0x7F, 0x80, 0xFF };
+    for (size_t s = 0; s < array_len(swar_bytes); ++s) {
+        memset(c_mid->px, swar_bytes[s], sizeof(c_mid->px));
+        expect_eq(map_brush_chunk_recount(c_mid), (uint32_t) map_brush_chunk_bytes);
+        c_mid->px[0] = 0;
+        c_mid->px[7] = 0;
+        c_mid->px[64] = 0;
+        c_mid->px[map_brush_chunk_bytes - 1U] = 0;
+        expect_eq(map_brush_chunk_recount(c_mid), (uint32_t) map_brush_chunk_bytes - 4U);
+    }
+    memset(c_mid->px, 0, sizeof(c_mid->px));
+    c_mid->px[1] = 0x80;
+    c_mid->px[128] = 0x01;
+    c_mid->px[4095] = 0x7F;
+    expect_eq(map_brush_chunk_recount(c_mid), 3U);
+    memset(c_mid->px, 0, sizeof(c_mid->px));
+    expect_eq(map_brush_chunk_recount(c_mid), 0U);
     expect_eq(map_brush_prune_empty(&b), 1UL);
     expect_null(map_brush_chunk_get(&b, 0, 0));
     expect_eq(b.chunks.len, 8UL);

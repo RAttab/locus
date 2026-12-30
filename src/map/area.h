@@ -109,6 +109,8 @@ struct map_area_op
     bvh_node spatial_node;
     enum map_area_op_kind kind;
     locus_pad(3);
+    uint64_t gen;
+    uint64_t cut_gen;
     struct strbuf name;
 
     struct {
@@ -133,6 +135,7 @@ struct map_area
     uint32_t next_ring_id; // Monotonic >= 1; never decremented
     bool roofed;           // Interior / Roofed flag
     locus_pad(7);
+    uint64_t gen;
     struct pt origin;      // Anchor for Floor UVs & Scatter hash
     struct strbuf name;
     map_area_ring_arr rings;

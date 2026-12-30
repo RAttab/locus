@@ -43,6 +43,16 @@ static size_t ui_tree_visible_count(const struct ui_tree *tree)
     return n;
 }
 
+static size_t ui_tree_visible_cap(const struct ui_tree *tree, size_t max_rows)
+{
+    if (!tree->nodes.len || !max_rows) return 0;
+    size_t n = 1;
+    ui_tree_node index = 0;
+    while (n < max_rows && (index = ui_tree_next(tree, index)) != ui_tree_node_nil)
+        n++;
+    return n;
+}
+
 static size_t ui_tree_row_of(const struct ui_tree *tree, ui_tree_node target)
 {
     if (!tree->nodes.len || target >= tree->nodes.len) return SIZE_MAX;
@@ -68,24 +78,26 @@ static void ui_tree_sync_scroll(struct ui_tree *tree)
 static struct dim ui_tree_intrinsic(const struct ui_tree *tree)
 {
     unit max_w = 0;
-    unit icon_sz = ui_icon_sm;
-    unit thumb_sz = ui_tree_thumb_px(tree->row_h);
-    unit toggle_w = ui_tree_toggle_w();
-    unit pad_x = ui_gap_md;
+    if (tree->measure_width) {
+        unit icon_sz = ui_icon_sm;
+        unit thumb_sz = ui_tree_thumb_px(tree->row_h);
+        unit toggle_w = ui_tree_toggle_w();
+        unit pad_x = ui_gap_md;
 
-    for (size_t i = 0; i < tree->nodes.len; ++i) {
-        const struct ui_tree_node *n = &tree->nodes.v[i];
-        unit w = pad_x * 2 + (unit) n->depth * tree->s->indent + toggle_w;
-        if (n->thumb.tex != 0 && thumb_sz > 0) w += thumb_sz + ui_gap_sm;
-        else if (icon_valid(n->icon.left.id)) w += icon_sz + ui_gap_sm;
-        if (n->str.len) w += font_measure(tree->s->idle.font, strbuf_str(&n->str)).w;
-        if (n->meta.len) w += font_measure(ui_st.font.mono_sm, strbuf_str(&n->meta)).w + ui_gap_md;
-        if (icon_valid(n->badge.id)) w += icon_sz + ui_gap_sm;
-        if (icon_valid(n->icon.right)) w += icon_sz + ui_gap_sm;
-        max_w = locus_max(max_w, w);
+        for (size_t i = 0; i < tree->nodes.len; ++i) {
+            const struct ui_tree_node *n = &tree->nodes.v[i];
+            unit w = pad_x * 2 + (unit) n->depth * tree->s->indent + toggle_w;
+            if (n->thumb.tex != 0 && thumb_sz > 0) w += thumb_sz + ui_gap_sm;
+            else if (icon_valid(n->icon.left.id)) w += icon_sz + ui_gap_sm;
+            if (n->str.len) w += font_measure(tree->s->idle.font, strbuf_str(&n->str)).w;
+            if (n->meta.len) w += font_measure(ui_st.font.mono_sm, strbuf_str(&n->meta)).w + ui_gap_md;
+            if (icon_valid(n->badge.id)) w += icon_sz + ui_gap_sm;
+            if (icon_valid(n->icon.right)) w += icon_sz + ui_gap_sm;
+            max_w = locus_max(max_w, w);
+        }
     }
 
-    size_t vis_rows = locus_bound(ui_tree_visible_count(tree), (size_t) 1, (size_t) 8);
+    size_t vis_rows = locus_bound(ui_tree_visible_cap(tree, 8), (size_t) 1, (size_t) 8);
     unit w = locus_max(max_w, (unit) 140) + tree->s->pad.w * 2;
     unit h = ((unit) vis_rows * tree->row_h) + tree->s->pad.h * 2;
     return make_dim(w, h);
@@ -152,6 +164,7 @@ struct ui_tree ui_tree_new(struct ui_tree_opts opts)
     struct ui_tree tree = {
         .s = s,
         .row_h = row_h,
+        .measure_width = opts.measure_width,
         .multi = { .enabled = opts.multi_select },
         .drag = { .enabled = opts.draggable, .dst_node = ui_tree_node_nil },
         .scroll = ui_scroll_new(ui_scroll_vert),

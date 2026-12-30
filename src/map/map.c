@@ -66,6 +66,65 @@ static bool map_validate_level_entities(
         const struct map *m, const struct map_level *lvl,
         size_t lvl_ix, bool check_index, size_t *out_ids);
 
+void map_bump_tree_gen(struct map *m)
+{
+    assert(m);
+    m->tree_gen++;
+}
+
+void map_entity_bump_gen(struct map *m, map_id id)
+{
+    assert(m);
+    switch (map_id_kind(id))
+    {
+    case map_kind_path: {
+        struct map_path *p = map_path_get(m, id);
+        if (p) p->gen = ++m->edit_gen;
+        break;
+    }
+    case map_kind_wall: {
+        struct map_wall *w = map_wall_get(m, id);
+        if (w) w->gen = ++m->edit_gen;
+        break;
+    }
+    case map_kind_area: {
+        struct map_area *a = map_area_get(m, id);
+        if (a) {
+            a->gen = ++m->edit_gen;
+            for (size_t j = 0; j < a->ops.len; ++j)
+                a->ops.v[j].gen = ++m->edit_gen;
+        }
+        break;
+    }
+    case map_kind_area_op: {
+        struct map_area_op *op = map_area_op_get(m, id, nullptr);
+        if (op) op->gen = ++m->edit_gen;
+        break;
+    }
+    case map_kind_brush: {
+        struct map_brush *br = map_brush_get(m, id);
+        if (br) br->gen = ++m->edit_gen;
+        break;
+    }
+    default: { break; }
+    }
+}
+
+void map_bump_cut_gen(struct map *m, map_id host_id)
+{
+    assert(m);
+    if (host_id == map_id_nil) return;
+    enum map_kind hk = map_id_kind(host_id);
+    if (hk == map_kind_wall) {
+        struct map_wall *w = map_wall_get(m, host_id);
+        if (w) w->cut_gen = ++m->edit_gen;
+    }
+    else if (hk == map_kind_area_op) {
+        struct map_area_op *op = map_area_op_get(m, host_id, nullptr);
+        if (op) op->cut_gen = ++m->edit_gen;
+    }
+}
+
 void map_layer_free(struct map_layer *layer)
 {
     if (!layer) return;
@@ -304,6 +363,8 @@ struct map *map_alloc(struct map_opts opts)
     m->grid = grid;
     m->palette = opts.palette ? map_palette_clone(opts.palette) : map_palette_default();
     m->next_id_seq = 1;
+    m->tree_gen = 1;
+    m->edit_gen = 1;
     map_init_default_layers(m, opts.default_layers, opts.default_layers_len);
 
     map_id lvl_id = map_add_level(m, str_lit("Level 1"), 0);
@@ -404,6 +465,7 @@ map_id map_add_level(struct map *m, struct str name, size_t at_ix)
     arr_insert(&m->levels, at_ix, lvl);
 
     map_reindex_levels(m, at_ix, m->levels.len);
+    m->tree_gen++;
     return lvl.id;
 }
 
@@ -433,6 +495,7 @@ bool map_detach_level(
         size_t next_ix = ix < m->levels.len ? ix : m->levels.len - 1;
         m->active_level = m->levels.v[next_ix].id;
     }
+    m->tree_gen++;
     return true;
 }
 
@@ -482,6 +545,7 @@ bool map_restore_level(
     arr_insert(&m->levels, at_ix, *owned_lvl);
     *owned_lvl = (struct map_level) {0};
     map_reindex_levels(m, at_ix, m->levels.len);
+    m->tree_gen++;
     return true;
 }
 
@@ -499,6 +563,7 @@ bool map_move_level(struct map *m, map_id id, size_t to_ix)
     size_t lo = locus_min(from_ix, to_ix);
     size_t hi = locus_max(from_ix, to_ix) + 1;
     map_reindex_levels(m, lo, hi);
+    m->tree_gen++;
     return true;
 }
 
@@ -513,6 +578,7 @@ bool map_level_set_name(struct map *m, map_id level_id, struct str name)
     locus_cleanup(strbuf_free) struct strbuf copy = {0};
     name = strbuf_unalias(&lvl->name, name, &copy);
     strbuf_set(&lvl->name, name);
+    m->tree_gen++;
     return true;
 }
 
@@ -609,6 +675,7 @@ map_id map_add_layer(
     arr_insert(&lvl->layers, at_ix, layer);
 
     map_reindex_layers(m, lvl_ix, at_ix);
+    m->tree_gen++;
     return layer.id;
 }
 
@@ -631,6 +698,7 @@ bool map_del_layer(struct map *m, map_id layer_id)
         size_t next_ix = layer_ix < lvl->layers.len ? layer_ix : lvl->layers.len - 1;
         lvl->active_layer = lvl->layers.v[next_ix].id;
     }
+    m->tree_gen++;
     return true;
 }
 
@@ -656,6 +724,7 @@ bool map_restore_layer(
     map_clear_sibling_slot(lvl, copy.slot, copy.id);
     arr_insert(&lvl->layers, at_ix, copy);
     map_reindex_layers(m, lvl_ix, at_ix);
+    m->tree_gen++;
     return true;
 }
 
@@ -672,6 +741,7 @@ bool map_move_layer(struct map *m, map_id layer_id, size_t to_ix)
     arr_move(&lvl->layers, from_ix, to_ix);
 
     map_reindex_layers(m, lvl_ix, locus_min(from_ix, to_ix));
+    m->tree_gen++;
     return true;
 }
 
@@ -686,6 +756,7 @@ bool map_layer_set_slot(struct map *m, map_id layer_id, uint8_t slot)
 
     map_clear_sibling_slot(lvl, slot, layer_id);
     layer->slot = slot;
+    m->tree_gen++;
     return true;
 }
 
@@ -712,6 +783,7 @@ bool map_layer_set_name(struct map *m, map_id layer_id, struct str name)
     locus_cleanup(strbuf_free) struct strbuf copy = {0};
     name = strbuf_unalias(&layer->name, name, &copy);
     strbuf_set(&layer->name, name);
+    m->tree_gen++;
     return true;
 }
 
@@ -721,6 +793,7 @@ bool map_layer_set_visible(struct map *m, map_id layer_id, bool visible)
     struct map_layer *layer = map_layer(m, layer_id, nullptr);
     if (!layer) return false;
     layer->visible = visible;
+    m->tree_gen++;
     return true;
 }
 
@@ -730,6 +803,7 @@ bool map_layer_set_locked(struct map *m, map_id layer_id, bool locked)
     struct map_layer *layer = map_layer(m, layer_id, nullptr);
     if (!layer) return false;
     layer->locked = locked;
+    m->tree_gen++;
     return true;
 }
 
@@ -739,6 +813,7 @@ bool map_layer_set_printable(struct map *m, map_id layer_id, bool printable)
     struct map_layer *layer = map_layer(m, layer_id, nullptr);
     if (!layer) return false;
     layer->printable = printable;
+    m->tree_gen++;
     return true;
 }
 

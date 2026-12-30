@@ -28,6 +28,7 @@ static inline struct pos make_pos(unit x, unit y)
 
 static inline struct pos pos_nil(void) { return make_pos(0, 0); }
 static inline bool pos_is_nil(struct pos p) { return !p.x && !p.y; }
+static inline bool pos_eq(struct pos a, struct pos b) { return a.x == b.x && a.y == b.y; }
 
 static inline struct pos pos_add(struct pos p, unit x, unit y)
 {

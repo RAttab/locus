@@ -1535,6 +1535,79 @@ static void t_map_free_hooks(void)
 }
 
 
+static void t_map_validate_entity_and_tree_gen(void)
+{
+    struct map *m = map_alloc((struct map_opts) { .name = str_lit("ValTree") });
+    require_not_null(m);
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+    map_id lyr_id = lvl->active_layer;
+
+    uint64_t tg0 = m->tree_gen;
+    struct map_wall w_src = map_wall_default();
+    map_curve_push(&w_src.curve, make_pt(1.0, 1.0));
+    map_curve_push(&w_src.curve, make_pt(5.0, 1.0));
+    map_id wid = map_add_wall(m, lyr_id, &w_src);
+    map_wall_free(&w_src);
+    require(expect_ne(wid, map_id_nil));
+    expect_gt(m->tree_gen, tg0);
+
+    struct map_light l_src = map_light_default(map_light_point);
+    l_src.pos = make_pt(3.0, 3.0);
+    map_id lid = map_add_light(m, lvl->id, &l_src);
+    map_light_free(&l_src);
+    require(expect_ne(lid, map_id_nil));
+
+    struct map_object o_src = map_object_default();
+    o_src.pos = make_pt(4.0, 4.0);
+    map_id oid = map_add_object(m, lyr_id, &o_src);
+    map_object_free(&o_src);
+    require(expect_ne(oid, map_id_nil));
+
+    // Pose/spatial sync & light value updates do not bump tree_gen.
+    uint64_t tg1 = m->tree_gen;
+    struct map_object *obj = map_object_get(m, oid);
+    require_not_null(obj);
+    obj->pos.x += 2.0;
+    expect(map_entity_sync_spatial(m, oid));
+    struct map_light *lt = map_light_get(m, lid);
+    require_not_null(lt);
+    lt->pos.x += 1.0;
+    lt->intensity = 2.0f;
+    expect(map_entity_sync_spatial(m, lid));
+    expect_eq(m->tree_gen, tg1);
+
+    // Layer visibility & structural entity deletion bump tree_gen.
+    expect(map_layer_set_visible(m, lyr_id, false));
+    expect_gt(m->tree_gen, tg1);
+    expect(map_layer_set_visible(m, lyr_id, true));
+
+    // map_validate_entity checks individual entities accurately and catches corruption.
+    expect(map_validate_entity(m, wid));
+    expect(map_validate_entity(m, oid));
+    expect(map_validate_entity(m, lid));
+    expect(!map_validate_entity(m, map_id_nil));
+    expect(!map_validate_entity(m, wid + 1000U));
+
+    struct map_wall *w = map_wall_get(m, wid);
+    require_not_null(w);
+    bvh_node saved_node = w->spatial_node;
+    w->spatial_node = bvh_nil;
+    test_stderr_clear();
+    expect(!map_validate_entity(m, wid));
+    test_stderr_clear();
+    w->spatial_node = saved_node;
+    expect(map_validate_entity(m, wid));
+    expect(map_validate(m));
+
+    uint64_t tg2 = m->tree_gen;
+    expect(map_del_entity(m, oid));
+    expect_gt(m->tree_gen, tg2);
+    expect(!map_validate_entity(m, oid));
+    map_free(m);
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -1548,6 +1621,7 @@ static const struct test_case map_tests[] = {
     test_case(map_resize_and_shift_hooks),
     test_case(map_hist_resize_undo),
     test_case(map_free_hooks),
+    test_case(map_validate_entity_and_tree_gen),
     test_fuzz_case(map_cfg_fuzz),
     test_fuzz_case(map_fuzz),
 };

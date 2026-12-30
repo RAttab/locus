@@ -591,6 +591,7 @@ void chrome_render(void)
 
     chrome.cursor_panel = cursor_panel;
     if (session_assets_db()) assets_db_frame_end(session_assets_db());
+    session_clear_dirty();
 }
 
 
