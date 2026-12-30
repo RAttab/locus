@@ -10,7 +10,7 @@ the build pipeline).
 | :--- | :--- | :--- | :--- |
 | `res/font/` | 3 `IbmPlexSans{Regular,Bold,Italic}.otf` + 16 `IbmPlexMono*.otf` faces, `info.txt`, `license.txt` | `db_font_{ui,mono}_{regular,bold,italic}` | [`src/engine/fonts.c`](../src/engine/fonts.c) |
 | `res/icons/` | `manifest.toml`, `atlas.webp`, `custom/{locus_emblem,mouse_left,mouse_right,mouse_wheel,key_arrows}.svg` (plus gitignored `upstream/` cache) | `db_icons_atlas` | [`src/engine/icons_db.c`](../src/engine/icons_db.c), [`src/engine/icons.c`](../src/engine/icons.c) |
-| `res/shaders/` | `quad.vert`, `quad_{prim,tex,font}.frag`, `mesh.{vert,frag}`, `brush_mask.{vert,frag}`, `light_height.{vert,frag}`, `light_fs.vert`, `light_{mip,roof_mip,ao,denoise,composite}.frag`, `light_accum.{vert,frag}`, `blur.frag` | `db_shader_{quad_vert,quad_prim_frag,quad_tex_frag,quad_font_frag,mesh_vert,mesh_frag,brush_mask_vert,brush_mask_frag,light_*,blur_frag}` | [`src/engine/shaders.c`](../src/engine/shaders.c) |
+| `res/shaders/` | `quad.vert`, `quad_{prim,tex,font}.frag`, `mesh.{vert,frag}`, `brush_mask.{vert,frag}`, `light_height.{vert,frag}`, `light_fs.vert`, `light_{mip,roof_mip,ao,denoise,composite,composite_tiles}.frag`, `light_accum.{vert,frag}`, `blur.frag` | `db_shader_{quad_vert,quad_prim_frag,quad_tex_frag,quad_font_frag,mesh_vert,mesh_frag,brush_mask_vert,brush_mask_frag,light_*,blur_frag}` | [`src/engine/shaders.c`](../src/engine/shaders.c) |
 
 ## Formats & Constraints
 
@@ -113,6 +113,11 @@ the build pipeline).
     `2..6` stylized irradiance banding, max-channel identity-knee rational
     soft-shoulder tone mapping, and Purkinje cool shadow desaturation
     preserving premultiplied alpha.
+  - `light_composite_tiles` (`quad.vert` + `light_composite_tiles.frag`): Pass 4
+    single-draw batched composite over `u_albedo` (`binding = 0`), cached static
+    lightmap tile array `u_tile_arr` (`GL_TEXTURE_2D_ARRAY`, `binding = 1`), and
+    optional dynamic lightmap overlay `u_dyn_light` (`binding = 2`), adding
+    `E_static + E_dyn` and applying identical grading math to `light_composite`.
   - `blur` (`light_fs.vert` + `blur.frag`): Two-pass separable Gaussian blur
     over linear premultiplied `u_src` textures (`render_target_blur()`; see
     [`../algos/blur.html`](../algos/blur.html)).

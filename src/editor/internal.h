@@ -30,6 +30,7 @@ struct editor_light_rt
     struct render_target *h_scratch;
     struct render_target *h_blur;
     struct render_light *rl;
+    struct render_light_cache *cache;
 
     struct
     {
@@ -40,6 +41,17 @@ struct editor_light_rt
     } roof;
 
     map_id dyn_light_id;
+    struct
+    {
+        struct bbox box;
+        bool all;
+    } pending_light;
+    struct
+    {
+        sys_ts cpu;
+        sys_ts gpu;
+        bool override;
+    } budget;
     struct
     {
         bool albedo;
@@ -142,14 +154,18 @@ struct editor
         struct dim vp;
         struct engine_scale eng_scale;
         uint64_t render_count;
+        sys_ts zoom_ts;
+        double last_zoom_ppc;
         struct
         {
             const struct map *m;
             map_id lvl_id;
             struct rect area;
             struct render_proj cam_world;
+            struct { struct render_proj world; double ppc; } blur;
             struct engine_scale eng_scale;
             uint64_t tex_gen;
+            double ppc;
             float light_scale;
             bool lighting;
             bool had_pending;
@@ -170,6 +186,9 @@ struct editor
 };
 
 void editor_vis_cull_free(struct editor *);
+void editor_render_canvas_overlays(
+        const struct editor *ed, const struct map *m,
+        render_layer layer_bg, render_layer layer_fg, struct rect area);
 
 
 // -----------------------------------------------------------------------------

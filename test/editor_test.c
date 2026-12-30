@@ -1113,6 +1113,8 @@ static const struct test_case editor_tests[] = {
     test_case(editor_light_headless_regressions),
     test_case(editor_light_roof_zoom_invariant),
     test_case(editor_light_perf_cache_isolation),
+    test_case(editor_light_tiled_pan_edit_and_dyn_isolation),
+    test_case(editor_blur_overscan_zoom_hysteresis),
     test_case(editor_brush_tool_workflow),
     test_case(editor_brush_select_integration),
     test_case(editor_brush_headless_render),

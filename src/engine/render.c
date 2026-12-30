@@ -43,6 +43,7 @@ enum render_cmd_kind : uint8_t
     render_cmd_quad_masked,
     render_cmd_mesh,
     render_cmd_light_composite,
+    render_cmd_light_tiles,
 };
 
 struct render_cmd
@@ -54,6 +55,7 @@ struct render_cmd
     uint32_t count;
     GLuint texture;
     GLuint texture2;
+    GLuint texture3;
     bool has_clip;
     struct rect clip;
 };
@@ -277,11 +279,13 @@ static void render_buf_push_cmd(struct render_layer_buf *buf, struct render_cmd 
 {
     struct render_cmd *last = arr_last(&buf->cmds);
     if (likely(last
+            && cmd.kind != render_cmd_light_tiles
             && last->kind == cmd.kind
             && last->blend == cmd.blend
             && last->flags == cmd.flags
             && last->texture == cmd.texture
             && last->texture2 == cmd.texture2
+            && last->texture3 == cmd.texture3
             && last->has_clip == cmd.has_clip
             && (!cmd.has_clip || rect_eq(last->clip, cmd.clip))))
     {
@@ -333,6 +337,55 @@ static void render_push_quad(
         const struct gpu_quad *quad)
 {
     render_push_quad_ex(layer, kind, blend, texture, 0, quad);
+}
+
+static void render_push_light_tiles(
+        render_layer layer,
+        GLuint albedo_tex,
+        GLuint tile_arr_tex,
+        GLuint dyn_tex,
+        const struct gpu_quad *hdr_quad,
+        const struct gpu_quad *tile_quads,
+        size_t tile_count)
+{
+    if (!tile_count) return;
+    struct render_pass *pass = render_active_pass();
+    assert(layer < pass->layers.top);
+
+    struct rect clip = {0};
+    bool has_clip = false;
+    if (!render_clip_visible(&clip, &has_clip)) return;
+    if (!render_quad_finite(hdr_quad)) return;
+
+    struct render_layer_buf *buf = &pass->buf[layer];
+    assert(buf->quads.len + 1U + tile_count <= UINT32_MAX);
+
+    arr_push(&buf->quads, *hdr_quad);
+    uint32_t first_off = (uint32_t) buf->quads.len;
+    uint32_t emitted = 0;
+    for (size_t i = 0; i < tile_count; ++i) {
+        if (!render_quad_finite(&tile_quads[i])) continue;
+        struct gpu_quad q = tile_quads[i];
+        q.meta[1] = 1U + emitted;
+        arr_push(&buf->quads, q);
+        emitted++;
+    }
+    if (!emitted) {
+        arr_pop(&buf->quads);
+        return;
+    }
+
+    render_buf_push_cmd(buf, (struct render_cmd) {
+        .kind = render_cmd_light_tiles,
+        .blend = render_blend_over,
+        .offset = first_off,
+        .count = emitted,
+        .texture = albedo_tex,
+        .texture2 = tile_arr_tex,
+        .texture3 = dyn_tex,
+        .has_clip = has_clip,
+        .clip = clip,
+    });
 }
 
 

@@ -132,7 +132,7 @@ map_id session_add_light(map_id level_id, const struct map_light *src)
     session_record_light_edit((struct session_light_edit) {
         .level_id = level_id,
         .domains = session_light_dom_lights,
-        .box = map_light_bounds(src),
+        .box = session_light_reach_box(src),
     });
     if (!session_push_hist(
             &session_hist_add_light_ops, c, str_lit("Add Light"), 0, sizeof(*c),
@@ -278,8 +278,8 @@ static bool session_push_lights_props(
         c->snaps.next[i].spatial_node = c->snaps.prev[i].spatial_node;
 
         session_val_track(c->ids[i]);
-        struct bbox b0 = map_light_bounds(&c->snaps.prev[i]);
-        struct bbox b1 = map_light_bounds(&c->snaps.next[i]);
+        struct bbox b0 = session_light_reach_box(&c->snaps.prev[i]);
+        struct bbox b1 = session_light_reach_box(&c->snaps.next[i]);
         session_record_light_edit((struct session_light_edit) {
             .level_id = map_entity_level_id(sess.map, c->ids[i]),
             .domains = session_light_dom_lights,

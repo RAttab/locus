@@ -132,6 +132,7 @@ static enum render_shader render_cmd_shader(enum render_cmd_kind kind)
     case render_cmd_quad_masked:     { return shader_brush_mask; }
     case render_cmd_mesh:            { return shader_mesh; }
     case render_cmd_light_composite: { return shader_light_composite; }
+    case render_cmd_light_tiles:     { return shader_light_composite_tiles; }
     default: { assert(false); return shader_nil; }
     }
 }
@@ -224,6 +225,7 @@ struct render_flush_state
     enum render_blend blend;
     GLuint tex;
     GLuint tex2;
+    GLuint tex3;
     bool scissor;
     struct rect clip;
     uint32_t mesh_flags;
@@ -289,6 +291,11 @@ static void render_flush_state(struct render_flush_state *st, const struct rende
     if (cmd->texture2 && cmd->texture2 != st->tex2) {
         glBindTextureUnit(1, cmd->texture2);
         st->tex2 = cmd->texture2;
+    }
+
+    if (cmd->texture3 && cmd->texture3 != st->tex3) {
+        glBindTextureUnit(2, cmd->texture3);
+        st->tex3 = cmd->texture3;
     }
 
     if (cmd->kind == render_cmd_mesh && cmd->flags != st->mesh_flags) {
@@ -357,6 +364,7 @@ static void render_pass_flush_exec(struct render_pass *pass)
     if (st.blend != render_blend_over) render_apply_blend(render_blend_over);
     if (st.tex) glBindTextureUnit(0, 0);
     if (st.tex2) glBindTextureUnit(1, 0);
+    if (st.tex3) glBindTextureUnit(2, 0);
     if (st.vao) glBindVertexArray(0);
     if (st.prog) glUseProgram(0);
 }

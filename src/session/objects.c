@@ -551,9 +551,18 @@ bool session_transform_entities(
     for (size_t i = 0; i < c->items.len; ++i) {
         map_id id = c->items.v[i].id;
         session_val_track(id);
-        session_record_ent_light_edit(sess.map, id, bbox_nil());
-        if (map_id_kind(id) == map_kind_light)
+        if (map_id_kind(id) == map_kind_light) {
+            struct map_light probe = map_light_clone(&c->items.v[i].prev.light);
+            struct bbox ubb = session_light_reach_box(&probe);
+            if (map_light_transform(&probe, pivot, d_angle, scale_factor))
+                ubb = bbox_union(ubb, session_light_reach_box(&probe));
+            map_light_free(&probe);
+            session_record_ent_light_edit(sess.map, id, ubb);
             topics |= session_topic_lights;
+        }
+        else {
+            session_record_ent_light_edit(sess.map, id, bbox_nil());
+        }
     }
 
     struct str lbl = label.len ? label : str_lit("Transform Entities");

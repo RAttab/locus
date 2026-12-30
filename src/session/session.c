@@ -311,6 +311,14 @@ static enum session_light_domain session_light_area_op_dom(
     return session_light_caster_dom(m, op->layer_id, out_h, out_inf);
 }
 
+static struct bbox session_light_reach_box(const struct map_light *l)
+{
+    double r = f64_pos_or((double) l->radius.outer, 0.0);
+    struct bbox mb = map_light_bounds(l);
+    struct bbox lb = make_bbox(l->pos.x - r, l->pos.y - r, l->pos.x + r, l->pos.y + r);
+    return bbox_valid(mb) ? bbox_union(mb, lb) : lb;
+}
+
 static void session_record_ent_light_edit(
         const struct map *m, map_id id, struct bbox opt_box)
 {
@@ -349,7 +357,10 @@ static void session_record_ent_light_edit(
         break;
     }
     case map_kind_light: {
+        const struct map_light *l = map_light_get_c(m, id);
         dom = session_light_dom_lights;
+        if (l && bbox_is_nil(opt_box))
+            box = session_light_reach_box(l);
         break;
     }
     case map_kind_area: {

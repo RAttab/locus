@@ -1717,3 +1717,163 @@ static void t_editor_light_perf_cache_isolation(void)
     editor_test_check_stderr(test_loc_here());
     editor_test_headless_end();
 }
+
+static void t_editor_light_tiled_pan_edit_and_dyn_isolation(void)
+{
+    editor_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(800, 600),
+        .no_msaa = true,
+    });
+    test_stderr_clear();
+
+    struct editor *ed = chrome_state(chrome_view_editor);
+    require_not_null(ed);
+    struct map *m = session_map();
+    require_not_null(m);
+    if (m->grid.w < 16 || m->grid.h < 12)
+        require(session_resize_map(0, 0, 16 - m->grid.w, 12 - m->grid.h));
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    struct map_light_env env = map_light_env_default();
+    env.sun.enabled = false;
+    expect(session_set_level_lighting(lvl->id, &env, str_lit("Local"), 0));
+
+    struct map_wall w = map_wall_default();
+    map_curve_push(&w.curve, make_pt(0.5, 2.5));
+    map_curve_push(&w.curve, make_pt(1.5, 2.5));
+    require(expect_ne(session_add_wall(lvl->active_layer, &w), map_id_nil));
+    map_wall_free(&w);
+
+    struct map_light la = map_light_default(map_light_point);
+    la.pos = make_pt(1.5, 1.5);
+    la.radius.outer = 1.0f;
+    la.radius.core = 0.3f;
+    la.intensity = 1.4f;
+    map_id lid_a = session_add_light(lvl->id, &la);
+    map_light_free(&la);
+    require(expect_ne(lid_a, map_id_nil));
+
+    struct map_light lb = map_light_default(map_light_point);
+    lb.pos = make_pt(9.5, 1.5);
+    lb.radius.outer = 1.0f;
+    lb.radius.core = 0.3f;
+    lb.intensity = 1.6f;
+    map_id lid_b = session_add_light(lvl->id, &lb);
+    map_light_free(&lb);
+    require(expect_ne(lid_b, map_id_nil));
+
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(5.8, 2.5));
+    session_set_lighting(true);
+    chrome_workspace_set_tool(session_tool_select, false);
+    engine_step();
+
+    require_not_null(ed->light.cache);
+    uint64_t baked0 = render_light_cache_baked_count(ed->light.cache);
+    expect_ge(baked0, 4ULL);
+    expect_eq(render_light_cache_pending(ed->light.cache), 0U);
+
+    // 1. Pan slightly inside already-cached tiles -> 0 tile bakes.
+    session_set_cam_center(make_pt(5.9, 2.6));
+    engine_step();
+    expect_eq(render_light_cache_baked_count(ed->light.cache), baked0);
+
+    // 2. Regional edit on light A (radius=1.0 inside tile (0, 0)) rebakes ONLY 1 tile.
+    struct map_light la_mut = map_light_clone(map_light_get_c(m, lid_a));
+    la_mut.intensity = 2.0f;
+    expect(session_set_lights_props(&lid_a, 1, &la_mut, str_lit("Edit A"), 0));
+    map_light_free(&la_mut);
+    engine_step();
+    uint64_t baked1 = render_light_cache_baked_count(ed->light.cache);
+    expect_eq(baked1, baked0 + 1ULL);
+
+    // 3. Dragging light B isolates ONLY tile(s) overlapping B (<= 2) and runs 0 static bakes during drag.
+    struct pos b_px = editor_world_to_screen(make_pt(9.5, 1.5));
+    ev_inject_mouse(b_px, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(make_pos(b_px.x + 12, b_px.y), true);
+    engine_step();
+    expect_eq(editor_dyn_light(), lid_b);
+    uint64_t baked_drag = render_light_cache_baked_count(ed->light.cache);
+    expect_le(baked_drag - baked1, 2ULL);
+
+    ev_inject_mouse(make_pos(b_px.x + 24, b_px.y + 8), true);
+    engine_step();
+    expect_eq(render_light_cache_baked_count(ed->light.cache), baked_drag);
+
+    ev_inject_mouse(make_pos(b_px.x + 32, b_px.y + 12), true);
+    engine_step();
+    expect_eq(render_light_cache_baked_count(ed->light.cache), baked_drag);
+
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_eq(editor_dyn_light(), map_id_nil);
+    uint64_t baked_end = render_light_cache_baked_count(ed->light.cache);
+    expect_gt(baked_end, baked_drag);
+    expect_le(baked_end - baked_drag, 2ULL);
+
+    editor_test_check_stderr(test_loc_here());
+    editor_test_headless_end();
+}
+
+static void t_editor_blur_overscan_zoom_hysteresis(void)
+{
+    editor_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(800, 600),
+        .no_msaa = true,
+    });
+    test_stderr_clear();
+
+    struct editor *ed = chrome_state(chrome_view_editor);
+    require_not_null(ed);
+    struct map *m = session_map();
+    require_not_null(m);
+    if (m->grid.w < 16 || m->grid.h < 12)
+        require(session_resize_map(0, 0, 16 - m->grid.w, 12 - m->grid.h));
+    struct map_level *lvl1 = map_active_level(m);
+    require_not_null(lvl1);
+
+    struct map_light pt = map_light_default(map_light_point);
+    pt.pos = make_pt(6.0, 6.0);
+    pt.radius.outer = 4.0f;
+    pt.intensity = 1.6f;
+    require(expect_ne(session_add_light(lvl1->id, &pt), map_id_nil));
+    map_light_free(&pt);
+
+    map_id lvl2 = session_add_level(str_lit("Upper"), 1);
+    require(expect_ne(lvl2, map_id_nil));
+    expect(session_set_level_bg(lvl2, str_nil(), 0, 0, 1.0, rgba_white(), true, 0));
+    expect(session_set_active_level(lvl2));
+
+    session_set_lighting(true);
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(8.0, 6.0));
+    engine_step();
+    uint64_t blur0 = ed->blur.render_count;
+    expect_ge(blur0, 1ULL);
+    require_not_null(ed->blur.light.cache);
+
+    // Small pan inside 25% overscan safe rect hits cache (0 re-renders).
+    session_set_cam_center(make_pt(8.4, 6.0));
+    engine_step();
+    expect_eq(ed->blur.render_count, blur0);
+
+    // Zoom within +-20% (+10%) hits cache immediately and schedules 120 ms idle crisp-refresh.
+    session_set_zoom(1.10);
+    engine_step();
+    expect_eq(ed->blur.render_count, blur0);
+
+    sys_sleep_until(sys_now() + 135U * sys_msec);
+    engine_step();
+    expect_eq(ed->blur.render_count, blur0 + 1U);
+
+    // Zoom exceeding +-20% (+32% from 1.10 -> 1.45) re-anchors immediately.
+    session_set_zoom(1.45);
+    engine_step();
+    expect_eq(ed->blur.render_count, blur0 + 2U);
+
+    editor_test_check_stderr(test_loc_here());
+    editor_test_headless_end();
+}

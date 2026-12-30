@@ -3557,9 +3557,605 @@ static void t_light_scissored_dyn_denoise_parity(void)
 }
 
 
-// -----------------------------------------------------------------------------
-// suite
-// -----------------------------------------------------------------------------
+struct light_test_stamp_state
+{
+    const struct poly *obj;
+    float height;
+    uint32_t calls;
+};
+
+static void light_test_stamp_cb(
+        struct render_light *baker, struct render_proj pad_area, void *raw)
+{
+    (void) pad_area;
+    struct light_test_stamp_state *st = raw;
+    st->calls++;
+    if (st->obj) render_light_obj_poly(baker, st->obj, st->height, 1.0f);
+}
+
+static struct image light_cache_composite_read(
+        struct dim vp,
+        const struct render_light_cache *c,
+        const struct render_target *albedo,
+        struct render_light_composite_opts opts)
+{
+    struct render_target *out = render_target_alloc((struct render_target_opts) {
+        .viewport = vp,
+        .fmt = render_target_fmt_srgb8,
+        .samples = 0,
+    });
+    assert(out);
+
+    render_target_begin(out, rgba_black());
+    render_layer l = render_layer_push(1);
+    render_light_cache_composite(l, c, albedo, make_rect(0, 0, vp.w, vp.h), opts);
+    render_layer_pop();
+    render_target_end();
+
+    struct image img = render_target_read(out);
+    render_target_free(out);
+    assert(!image_is_nil(img));
+    return img;
+}
+
+static void t_light_cache_lod_lru_fallback_budget_stub(void)
+{
+    engine_test_begin();
+
+    struct render_target *albedo = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(128, 128),
+        .fmt = render_target_fmt_srgb8,
+    });
+    require_not_null(albedo);
+
+    struct render_light_cache *c = render_light_cache_alloc((struct render_light_cache_opts) {
+        .max_layers = 9U,
+        .base_ppc = 64.0f,
+        .overscan = 4.0f,
+        .cpu_budget = 0,
+        .gpu_budget = 0,
+    });
+    require_not_null(c);
+
+    // 1. Dyadic zoom-LOD hysteresis (k in [-3..+3], deadband +-0.65 octaves).
+    struct render_light_cache_view v = {
+        .viewport = make_dim(128, 128),
+        .world_area = make_render_proj(0.5, 0.5, 2.0, 2.0),
+        .focus_world = make_pt(1.5, 1.5),
+        .target_ppc = 64.0f,
+    };
+    render_light_cache_solve(c, v, nullptr, nullptr);
+    expect_eq(render_light_cache_lod(c), 0);
+
+    v.target_ppc = (float) (64.0 * exp2(0.55));
+    render_light_cache_solve(c, v, nullptr, nullptr);
+    expect_eq(render_light_cache_lod(c), 0);
+
+    v.target_ppc = (float) (64.0 * exp2(-0.55));
+    render_light_cache_solve(c, v, nullptr, nullptr);
+    expect_eq(render_light_cache_lod(c), 0);
+
+    v.target_ppc = (float) (64.0 * exp2(0.75));
+    render_light_cache_solve(c, v, nullptr, nullptr);
+    expect_eq(render_light_cache_lod(c), 1);
+
+    v.target_ppc = (float) (64.0 * exp2(0.45));
+    render_light_cache_solve(c, v, nullptr, nullptr);
+    expect_eq(render_light_cache_lod(c), 1);
+
+    v.target_ppc = 4.0f;
+    render_light_cache_solve(c, v, nullptr, nullptr);
+    expect_eq(render_light_cache_lod(c), -3);
+
+    v.target_ppc = 1024.0f;
+    render_light_cache_solve(c, v, nullptr, nullptr);
+    expect_eq(render_light_cache_lod(c), 3);
+
+    // 2. Regional box and ray-corridor invalidation on 3x3 tiles at k = 0.
+    render_light_cache_free(c);
+    c = render_light_cache_alloc((struct render_light_cache_opts) {
+        .max_layers = 9U,
+        .base_ppc = 64.0f,
+        .overscan = 4.0f,
+    });
+    require_not_null(c);
+    v = (struct render_light_cache_view) {
+        .viewport = make_dim(768, 768),
+        .world_area = make_render_proj(0.0, 0.0, 12.0, 12.0),
+        .focus_world = make_pt(2.0, 2.0),
+        .target_ppc = 64.0f,
+    };
+    render_light_cache_solve(c, v, nullptr, nullptr);
+    uint64_t b0 = render_light_cache_baked_count(c);
+    expect_eq(b0, 9ULL);
+    expect_eq(render_light_cache_resident_count(c), 9U);
+
+    // Steady solve does 0 bakes.
+    render_light_cache_solve(c, v, nullptr, nullptr);
+    expect_eq(render_light_cache_baked_count(c), b0);
+
+    // Single interior box at (1, 1) dirties only tile (0, 0).
+    render_light_cache_invalidate_box(c, make_bbox(1.0, 1.0, 1.5, 1.5), false);
+    render_light_cache_solve(c, v, nullptr, nullptr);
+    expect_eq(render_light_cache_baked_count(c), b0 + 1ULL);
+    b0 = render_light_cache_baked_count(c);
+
+    // Ray corridor along +X from (1, 1)..(1.5, 1.5) dirties row ty=0 (3 tiles), not ty=1..2.
+    render_light_cache_invalidate_ray_corridor(
+            c, make_bbox(1.0, 1.0, 1.5, 1.5), make_pt(1.0, 0.0), 0.0, bbox_nil());
+    render_light_cache_solve(c, v, nullptr, nullptr);
+    expect_eq(render_light_cache_baked_count(c), b0 + 3ULL);
+    b0 = render_light_cache_baked_count(c);
+
+    // Clipping corridor to [0..4] invalidates only tile (0, 0).
+    render_light_cache_invalidate_ray_corridor(
+            c, make_bbox(1.0, 1.0, 1.5, 1.5), make_pt(1.0, 0.0), 0.0,
+            make_bbox(0.0, 0.0, 3.5, 3.5));
+    render_light_cache_solve(c, v, nullptr, nullptr);
+    expect_eq(render_light_cache_baked_count(c), b0 + 1ULL);
+
+    // 3. Progressive budget > 0 bakes >= 1 tile nearest focus per step until pending == 0.
+    render_light_cache_invalidate_all(c, false);
+    render_light_cache_set_budget(c, 1ULL, 1ULL);
+    v = (struct render_light_cache_view) {
+        .viewport = make_dim(256, 256),
+        .world_area = make_render_proj(2.0, 2.0, 4.0, 4.0),
+        .focus_world = make_pt(2.5, 2.5),
+        .target_ppc = 64.0f,
+    };
+    b0 = render_light_cache_baked_count(c);
+    render_light_cache_solve(c, v, nullptr, nullptr);
+    expect_eq(render_light_cache_baked_count(c), b0 + 1ULL);
+    expect_eq(render_light_cache_pending(c), 3U);
+    render_light_cache_solve(c, v, nullptr, nullptr);
+    expect_eq(render_light_cache_baked_count(c), b0 + 2ULL);
+    expect_eq(render_light_cache_pending(c), 2U);
+    render_light_cache_solve(c, v, nullptr, nullptr);
+    expect_eq(render_light_cache_baked_count(c), b0 + 3ULL);
+    expect_eq(render_light_cache_pending(c), 1U);
+    render_light_cache_solve(c, v, nullptr, nullptr);
+    expect_eq(render_light_cache_baked_count(c), b0 + 4ULL);
+    expect_eq(render_light_cache_pending(c), 0U);
+
+    // 4. LRU eviction & non-GL composite stub.
+    render_light_cache_set_budget(c, 0, 0);
+    v.world_area = make_render_proj(12.0, 12.0, 8.0, 8.0);
+    render_light_cache_solve(c, v, nullptr, nullptr);
+    expect_le(render_light_cache_resident_count(c), 9U);
+
+    render_layer l = render_layer_push(1);
+    render_light_cache_composite(
+            l, c, albedo, make_rect(0, 0, 128, 128),
+            (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    render_layer_pop();
+
+    render_light_cache_free(c);
+    render_target_free(albedo);
+    engine_test_end();
+}
+
+static void t_light_cache_gl_seam_fallback_and_dyn_overlay(void)
+{
+    const struct dim vp = make_dim(256, 256);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+    uint64_t vram0 = engine_vram_snapshot(false).bytes[engine_vram_lighting_rts];
+
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    const struct render_proj view_w = make_render_proj(2.0, 2.0, 4.0, 4.0);
+
+    locus_cleanup(poly_free) struct poly obj = {0};
+    poly_add_rect(&obj, 3.6, 3.4, 0.8, 0.5, poly_ring_outer);
+    struct light_test_stamp_state st = { .obj = &obj, .height = 2.0f };
+
+    struct render_light_env env = {
+        .ambient = { .out = { .color = make_rgba(25, 30, 40, 255), .intensity = 0.25f } },
+        .sun = {
+            .on = true, .color = make_rgba(255, 240, 210, 255), .intensity = 0.8f,
+            .azimuth = 0.45f, .elevation = 0.8f, .angular_radius = 0.04f,
+        },
+        .ao = { .radius = 0.5f, .strength = 0.3f },
+    };
+    struct render_light_wall w = {
+        .a = make_pt(3.5, 4.0), .b = make_pt(4.5, 4.0), .height = 3.0f, .opacity = 1.0f,
+    };
+    struct render_light_src src = {
+        .pos = make_pt(3.8, 3.2), .z = 1.8f, .radius = 2.4f, .source_radius = 0.35f,
+        .center = make_rgba(255, 190, 110, 255), .intensity = 1.4f,
+    };
+    struct render_light_opts qopts = {
+        .viewport = vp,
+        .world_area = view_w,
+        .overscan = 4.0f,
+        .denoise_shadows = true,
+        .soft_obj_shadows = true,
+    };
+    const struct render_light_composite_opts comp = { .shoulder_knee = 1.0f };
+
+    // 1. Cross-tile seam & full parity vs untiled reference (4 tiles meeting at (4.0, 4.0) == px (128, 128)).
+    struct render_light_cache *c = render_light_cache_alloc((struct render_light_cache_opts) {
+        .max_layers = 8U,
+        .base_ppc = 64.0f,
+        .overscan = 4.0f,
+        .quality = qopts,
+    });
+    require_not_null(c);
+    render_light_cache_set_env(c, env);
+    render_light_cache_wall(c, w);
+    render_light_cache_add(c, src);
+
+    struct render_light_cache_view cview = {
+        .viewport = vp,
+        .world_area = view_w,
+        .focus_world = make_pt(4.0, 4.0),
+        .target_ppc = 64.0f,
+    };
+    render_light_cache_solve(c, cview, light_test_stamp_cb, &st);
+    uint64_t baked0 = render_light_cache_baked_count(c);
+    expect_eq(baked0, 4ULL);
+
+    struct render_light_opts ref_opts = qopts;
+    ref_opts.noise_offset = (typeof(ref_opts.noise_offset)) { 128.0f, -384.0f };
+    struct render_light *ref = render_light_alloc(ref_opts);
+    require_not_null(ref);
+    render_light_set_env(ref, env);
+    render_light_wall(ref, w);
+    render_light_add(ref, src);
+    render_light_obj_poly(ref, &obj, st.height, 1.0f);
+
+    locus_cleanup(image_free) struct image tile_img =
+        light_cache_composite_read(vp, c, albedo, comp);
+    locus_cleanup(image_free) struct image ref_img =
+        light_solve_and_read(vp, ref, albedo, comp);
+
+    int inner_max_diff = 0;
+    int seam_diff = 0;
+    for (uint32_t y = 0; y < (uint32_t) vp.h; ++y) {
+        for (uint32_t x = 0; x < (uint32_t) vp.w; ++x) {
+            struct rgba a = *image_at(&tile_img, x, y);
+            struct rgba b = *image_at(&ref_img, x, y);
+            int d = locus_max(
+                    locus_max(abs((int) a.r - (int) b.r), abs((int) a.g - (int) b.g)),
+                    locus_max(abs((int) a.b - (int) b.b), abs((int) a.a - (int) b.a)));
+            if (x >= 4U && x < (uint32_t) vp.w - 4U &&
+                y >= 4U && y < (uint32_t) vp.h - 4U)
+            {
+                inner_max_diff = locus_max(inner_max_diff, d);
+            }
+            if ((x >= 126U && x <= 130U) || (y >= 126U && y <= 130U))
+                seam_diff = locus_max(seam_diff, d);
+        }
+    }
+    expect_le(seam_diff, 2);
+    expect_le(inner_max_diff, 2);
+
+    // 2. Stationary-height dynamic light overlay: 0 static bakes and 0 extra height stamps during drag.
+    uint32_t stamps_before_dyn = st.calls;
+    static constexpr struct pt dyn_pts[] = {
+        { 3.0, 4.8 }, { 4.8, 4.6 }, { 5.0, 3.0 },
+    };
+    for (size_t i = 0; i < array_len(dyn_pts); ++i) {
+        struct render_light_src dsrc = {
+            .pos = dyn_pts[i], .z = 1.5f, .radius = 1.8f, .source_radius = 0.25f,
+            .center = make_rgba(80, 180, 255, 255), .intensity = 1.3f,
+        };
+        render_light_cache_dyn_clear(c);
+        render_light_cache_dyn_add(c, dsrc);
+        render_light_cache_solve(c, cview, light_test_stamp_cb, &st);
+        expect_eq(render_light_cache_baked_count(c), baked0);
+        expect_eq(st.calls, stamps_before_dyn + 1U);
+
+        locus_cleanup(image_free) struct image tdyn =
+            light_cache_composite_read(vp, c, albedo, comp);
+        uint32_t px = (uint32_t) lround((dyn_pts[i].x - view_w.x) * 64.0);
+        uint32_t py = (uint32_t) lround((dyn_pts[i].y - view_w.y) * 64.0);
+        expect_gt(image_at(&tdyn, px, py)->b, image_at(&tile_img, px, py)->b + 30);
+    }
+
+    render_light_cache_dyn_clear(c);
+    render_light_cache_solve(c, cview, light_test_stamp_cb, &st);
+    locus_cleanup(image_free) struct image restored =
+        light_cache_composite_read(vp, c, albedo, comp);
+    expect_mem_eq(tile_img.px, restored.px, (size_t) vp.w * vp.h * sizeof(struct rgba));
+
+    // Dynamic light overlay exact E_static + E_dyn parity vs untiled render_light when
+    // denoise_shadows = false and IGN phases match (source_radius = 0, soft_obj_shadows = false).
+    qopts.denoise_shadows = false;
+    qopts.soft_obj_shadows = false;
+    render_light_cache_set_quality(c, (struct render_light_cache_opts) {
+        .base_ppc = 64.0f,
+        .overscan = 4.0f,
+        .quality = qopts,
+    });
+    struct render_light_src crisp_dyn = {
+        .pos = make_pt(3.0, 4.8), .z = 1.5f, .radius = 1.8f,
+        .center = make_rgba(80, 180, 255, 255), .intensity = 1.3f,
+    };
+    render_light_cache_dyn_clear(c);
+    render_light_cache_dyn_add(c, crisp_dyn);
+    render_light_cache_solve(c, cview, light_test_stamp_cb, &st);
+    locus_cleanup(image_free) struct image cdyn_crisp =
+        light_cache_composite_read(vp, c, albedo, comp);
+
+    ref_opts.denoise_shadows = false;
+    ref_opts.soft_obj_shadows = false;
+    render_light_set_quality(ref, ref_opts);
+    render_light_dyn_clear(ref);
+    render_light_dyn_add(ref, crisp_dyn);
+    locus_cleanup(image_free) struct image rdyn_crisp =
+        light_solve_and_read(vp, ref, albedo, comp);
+
+    int crisp_diff = 0;
+    for (uint32_t y = 4U; y < (uint32_t) vp.h - 4U; ++y) {
+        for (uint32_t x = 4U; x < (uint32_t) vp.w - 4U; ++x) {
+            struct rgba a = *image_at(&cdyn_crisp, x, y);
+            struct rgba b = *image_at(&rdyn_crisp, x, y);
+            int d = locus_max(
+                    locus_max(abs((int) a.r - (int) b.r), abs((int) a.g - (int) b.g)),
+                    abs((int) a.b - (int) b.b));
+            crisp_diff = locus_max(crisp_diff, d);
+        }
+    }
+    expect_le(crisp_diff, 3);
+
+    // 3. Multi-LOD parent (Tier 2), child (Tier 3), and ambient (Tier 4) GPU fallbacks.
+    render_light_free(ref);
+    render_light_cache_free(c);
+
+    c = render_light_cache_alloc((struct render_light_cache_opts) {
+        .max_layers = 8U,
+        .base_ppc = 64.0f,
+        .overscan = 0.0f,
+        .quality = (struct render_light_opts) { .disable_contact_ao = true },
+    });
+    require_not_null(c);
+    render_light_cache_set_env(c, (struct render_light_env) {
+        .ambient = { .out = { .color = make_rgba(20, 220, 40, 255), .intensity = 1.0f } },
+    });
+    struct render_light_cache_view lod0 = {
+        .viewport = vp,
+        .world_area = make_render_proj(0.0, 0.0, 4.0, 4.0),
+        .focus_world = make_pt(1.0, 1.0),
+        .target_ppc = 64.0f,
+    };
+    render_light_cache_solve(c, lod0, nullptr, nullptr);
+    expect_eq(render_light_cache_baked_count(c), 1ULL);
+
+    // Switch to k = 1 with 1-tile budget after changing env to red: quadrant (0, 0) turns red,
+    // while unbaked quadrants fall back to valid k = 0 green ancestor (Tier 2).
+    render_light_cache_set_budget(c, 1ULL, 1ULL);
+    render_light_cache_set_quality(c, (struct render_light_cache_opts) {
+        .base_ppc = 64.0f,
+        .overscan = 0.0f,
+        .quality = (struct render_light_opts) { .disable_contact_ao = true },
+    });
+    cview = (struct render_light_cache_view) {
+        .viewport = vp,
+        .world_area = make_render_proj(0.0, 0.0, 4.0, 4.0),
+        .focus_world = make_pt(0.5, 0.5),
+        .target_ppc = 128.0f,
+    };
+    // Make k=0 stay valid green while only 1 k=1 tile is baked via direct box/solve:
+    // invalidate_all would mark k=0 dirty (still valid!), and Tier 1/2 uses valid=true.
+    render_light_cache_set_env(c, (struct render_light_env) {
+        .ambient = { .out = { .color = make_rgba(220, 30, 30, 255), .intensity = 1.0f } },
+    });
+    render_light_cache_solve(c, cview, nullptr, nullptr);
+    expect_eq(render_light_cache_lod(c), 1);
+    expect_eq(render_light_cache_pending(c), 3U);
+
+    locus_cleanup(image_free) struct image tier2 =
+        light_cache_composite_read(vp, c, albedo, comp);
+    expect_gt(image_at(&tier2, 32, 32)->r, 180);   // baked red (1, 0, 0)
+    expect_gt(image_at(&tier2, 200, 200)->g, 180); // Tier 2 stale green ancestor (0, 0, 0)
+
+    // Fresh cache with child (1, 0, 0) baked blue; then switch to k = 0 over [0..8] x [0..4]
+    // with 1-tile budget focused at (6, 2): tile (0, 1, 0) bakes red while unbaked (0, 0, 0)
+    // exercises Tier 3 child (1, 0, 0) blue in top-left and Tier 4 ambient red in bottom-right.
+    render_light_cache_free(c);
+    c = render_light_cache_alloc((struct render_light_cache_opts) {
+        .max_layers = 8U,
+        .base_ppc = 64.0f,
+        .overscan = 0.0f,
+        .quality = (struct render_light_opts) { .disable_contact_ao = true },
+    });
+    render_light_cache_set_env(c, (struct render_light_env) {
+        .ambient = { .out = { .color = make_rgba(30, 60, 220, 255), .intensity = 1.0f } },
+    });
+    render_light_cache_solve(c, (struct render_light_cache_view) {
+        .viewport = make_dim(128, 128),
+        .world_area = make_render_proj(0.0, 0.0, 2.0, 2.0),
+        .focus_world = make_pt(1.0, 1.0),
+        .target_ppc = 128.0f,
+    }, nullptr, nullptr);
+    render_light_cache_set_env(c, (struct render_light_env) {
+        .ambient = { .out = { .color = make_rgba(200, 40, 40, 255), .intensity = 1.0f } },
+    });
+    render_light_cache_set_budget(c, 1ULL, 1ULL);
+    render_light_cache_solve(c, (struct render_light_cache_view) {
+        .viewport = vp,
+        .world_area = make_render_proj(0.0, 0.0, 8.0, 4.0),
+        .focus_world = make_pt(6.0, 2.0),
+        .target_ppc = 64.0f,
+    }, nullptr, nullptr);
+    expect_eq(render_light_cache_lod(c), 0);
+    expect_eq(render_light_cache_pending(c), 1U);
+    locus_cleanup(image_free) struct image tier34 =
+        light_cache_composite_read(vp, c, albedo, comp);
+    expect_gt(image_at(&tier34, 32, 64)->b, 160);   // Tier 3 child (1, 0, 0) blue in [0..2] x [0..2]
+    expect_gt(image_at(&tier34, 96, 192)->r, 160);  // Tier 4 ambient fallback in [2..4] x [2..4]
+    expect_gt(image_at(&tier34, 192, 128)->r, 160); // Tier 1 baked (0, 1, 0) red in [4..8] x [0..4]
+
+    render_light_cache_free(c);
+    render_target_free(albedo);
+    expect_eq(engine_vram_snapshot(false).bytes[engine_vram_lighting_rts], vram0);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_light_cache_batch_sun_drag_and_parity(void)
+{
+    const struct dim vp = make_dim(768, 512);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+    uint64_t vram0 = engine_vram_snapshot(false).bytes[engine_vram_lighting_rts];
+
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    const struct render_proj view_w = make_render_proj(4.0, 4.0, 12.0, 8.0);
+
+    locus_cleanup(poly_free) struct poly obj = {0};
+    poly_add_rect(&obj, 9.6, 7.6, 1.2, 0.9, poly_ring_outer);
+    struct light_test_stamp_state st_batch = { .obj = &obj, .height = 2.5f };
+    struct light_test_stamp_state st_tile = { .obj = &obj, .height = 2.5f };
+
+    struct render_light_env env = {
+        .ambient = { .out = { .color = make_rgba(25, 30, 40, 255), .intensity = 0.25f } },
+        .sun = {
+            .on = true, .color = make_rgba(255, 240, 210, 255), .intensity = 0.75f,
+            .azimuth = 0.35f, .elevation = 0.75f, .angular_radius = 0.0f,
+        },
+    };
+    struct render_light_wall w = {
+        .a = make_pt(7.5, 8.1), .b = make_pt(12.5, 8.1), .height = 3.0f, .opacity = 1.0f,
+    };
+    struct render_light_src src = {
+        .pos = make_pt(6.25, 6.25), .z = 1.8f, .radius = 1.2f, .source_radius = 0.25f,
+        .center = make_rgba(255, 190, 110, 255), .intensity = 1.25f,
+    };
+    struct render_light_opts qopts = {
+        .viewport = vp,
+        .world_area = view_w,
+        .overscan = 4.0f,
+        .disable_contact_ao = true,
+        .hard_wall_shadows = true,
+        .denoise_shadows = false,
+        .soft_obj_shadows = false,
+    };
+    struct render_light_cache_view cview = {
+        .viewport = vp,
+        .world_area = view_w,
+        .focus_world = make_pt(10.0, 8.0),
+        .target_ppc = 64.0f,
+    };
+    const struct render_light_composite_opts comp = { .shoulder_knee = 1.0f };
+
+    struct render_light_cache *c_batch = render_light_cache_alloc((struct render_light_cache_opts) {
+        .max_layers = 16U,
+        .base_ppc = 64.0f,
+        .overscan = 4.0f,
+        .quality = qopts,
+    });
+    require_not_null(c_batch);
+    render_light_cache_set_env(c_batch, env);
+    render_light_cache_wall(c_batch, w);
+    // 1. Initial 3x2 batch bake at sun azimuth 0.35 stamps heights once (sun + obj + wall).
+    render_light_cache_solve(c_batch, cview, light_test_stamp_cb, &st_batch);
+    expect_eq(render_light_cache_baked_count(c_batch), 6ULL);
+    expect_eq(render_light_cache_pending(c_batch), 0U);
+    expect_eq(st_batch.calls, 1U);
+    expect_not_null(c_batch->batch.rl);
+    expect(c_batch->batch.heights_valid);
+    expect(!c_batch->batch.walls_dirty);
+    expect(!c_batch->batch.srcs_dirty);
+
+    // 2. sun_drag env change keeps cached heights & walls intact (stamp_calls stays 1).
+    env.sun.azimuth = 1.15f;
+    render_light_cache_set_env(c_batch, env);
+    expect(c_batch->batch.heights_valid);
+    expect(!c_batch->batch.walls_dirty);
+    expect(!c_batch->batch.srcs_dirty);
+
+    render_light_cache_solve(c_batch, cview, light_test_stamp_cb, &st_batch);
+    expect_eq(render_light_cache_baked_count(c_batch), 12ULL);
+    expect_eq(render_light_cache_pending(c_batch), 0U);
+    expect_eq(st_batch.calls, 1U);
+
+    locus_cleanup(image_free) struct image batch_img =
+        light_cache_composite_read(vp, c_batch, albedo, comp);
+
+    // 3. Per-tile reference via progressive 1-tile baker must match batch output bit-for-bit.
+    struct render_light_cache *c_tile = render_light_cache_alloc((struct render_light_cache_opts) {
+        .max_layers = 16U,
+        .base_ppc = 64.0f,
+        .overscan = 4.0f,
+        .cpu_budget = 1ULL,
+        .gpu_budget = 1ULL,
+        .quality = qopts,
+    });
+    require_not_null(c_tile);
+    render_light_cache_set_env(c_tile, env);
+    render_light_cache_wall(c_tile, w);
+    for (uint32_t i = 0; i < 6U; ++i)
+        render_light_cache_solve(c_tile, cview, light_test_stamp_cb, &st_tile);
+    expect_eq(render_light_cache_baked_count(c_tile), 6ULL);
+    expect_eq(render_light_cache_pending(c_tile), 0U);
+    expect_eq(st_tile.calls, 6U);
+
+    locus_cleanup(image_free) struct image tile_img =
+        light_cache_composite_read(vp, c_tile, albedo, comp);
+
+    int max_diff = 0;
+    for (uint32_t y = 0; y < (uint32_t) vp.h; ++y) {
+        for (uint32_t x = 0; x < (uint32_t) vp.w; ++x) {
+            struct rgba a = *image_at(&batch_img, x, y);
+            struct rgba b = *image_at(&tile_img, x, y);
+            int d = locus_max(
+                    locus_max(abs((int) a.r - (int) b.r), abs((int) a.g - (int) b.g)),
+                    locus_max(abs((int) a.b - (int) b.b), abs((int) a.a - (int) b.a)));
+            max_diff = locus_max(max_diff, d);
+        }
+    }
+    expect_eq(max_diff, 0);
+
+    // 3b. Adding a static local light + invalidating updates srcs_dirty without re-stamping heights.
+    render_light_cache_add(c_batch, src);
+    render_light_cache_invalidate_all(c_batch, false);
+    expect(c_batch->batch.heights_valid);
+    expect(c_batch->batch.srcs_dirty);
+    render_light_cache_solve(c_batch, cview, light_test_stamp_cb, &st_batch);
+    expect_eq(st_batch.calls, 1U);
+    expect(!c_batch->batch.srcs_dirty);
+
+    render_light_cache_add(c_tile, src);
+    render_light_cache_invalidate_all(c_tile, false);
+    for (uint32_t i = 0; i < 6U; ++i)
+        render_light_cache_solve(c_tile, cview, light_test_stamp_cb, &st_tile);
+
+    locus_cleanup(image_free) struct image batch_src_img =
+        light_cache_composite_read(vp, c_batch, albedo, comp);
+    locus_cleanup(image_free) struct image tile_src_img =
+        light_cache_composite_read(vp, c_tile, albedo, comp);
+    int src_max_diff = 0;
+    for (uint32_t y = 0; y < (uint32_t) vp.h; ++y) {
+        for (uint32_t x = 0; x < (uint32_t) vp.w; ++x) {
+            struct rgba a = *image_at(&batch_src_img, x, y);
+            struct rgba b = *image_at(&tile_src_img, x, y);
+            int d = locus_max(
+                    locus_max(abs((int) a.r - (int) b.r), abs((int) a.g - (int) b.g)),
+                    locus_max(abs((int) a.b - (int) b.b), abs((int) a.a - (int) b.a)));
+            src_max_diff = locus_max(src_max_diff, d);
+        }
+    }
+    expect_le(src_max_diff, 1);
+
+    // 4. invalidate_box(..., dirty_dyn_heights = true) only clears batch.heights_valid on overlap.
+    render_light_cache_invalidate_box(c_batch, make_bbox(-20.0, -20.0, -10.0, -10.0), true);
+    expect(c_batch->batch.heights_valid);
+    render_light_cache_invalidate_box(c_batch, make_bbox(9.0, 7.0, 10.0, 8.0), true);
+    expect(!c_batch->batch.heights_valid);
+    render_light_cache_solve(c_batch, cview, light_test_stamp_cb, &st_batch);
+    expect_eq(st_batch.calls, 2U);
+    expect(c_batch->batch.heights_valid);
+
+    render_light_cache_free(c_tile);
+    render_light_cache_free(c_batch);
+    render_target_free(albedo);
+    expect_eq(engine_vram_snapshot(false).bytes[engine_vram_lighting_rts], vram0);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
 
 static const struct test_case light_tests[] = {
     test_case(light_ambient_and_tonemap),
@@ -3592,4 +4188,7 @@ static const struct test_case light_tests[] = {
     test_case(light_wall_bvh_and_ao_grid),
     test_case(light_h_batch_coalescing_and_layer_flush),
     test_case(light_scissored_dyn_denoise_parity),
+    test_case(light_cache_lod_lru_fallback_budget_stub),
+    test_case(light_cache_gl_seam_fallback_and_dyn_overlay),
+    test_case(light_cache_batch_sun_drag_and_parity),
 };

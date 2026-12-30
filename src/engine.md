@@ -18,7 +18,7 @@ textures, and worker threads & priority pools.
 | [`engine/headless.c`](engine/headless.c) | Headless EGL OpenGL 4.5 initialization/teardown (`eglQueryDevicesEXT` + `EGL_EXT_device_type` multi-GPU selection -> `EGL_PLATFORM_SURFACELESS_MESA` fallback, honoring `LIBGL_ALWAYS_SOFTWARE`), `engine_init_headless()`, `engine_is_headless()`, and `engine_capture()`. |
 | [`engine/perf.h`](engine/perf.h), [`perf.c`](engine/perf.c), [`perf_rec.c`](engine/perf_rec.c) | Two-tier CPU/GPU telemetry (always-on Tier-1 frame work/swap/async `GL_TIMESTAMP` ring + 120-frame history; source-masked Tier-2 10-stage active stack with telescoping `GL_TIMESTAMP` boundaries + draw/light/cache counters), exact 7-category VRAM accounting (`htable`-tracked textures, targets, lighting RTs, atlases, fonts/icons, streaming buffers) + extension-guarded `NVX_gpu_memory_info` / `ATI_meminfo` driver queries, `engine_gl_info()`, Linux `perf` FIFO control (`engine_perf_ctl_*`), and live frame/GPU telemetry recording & JSON export (`engine_perf_rec_*`). |
 | [`engine/events.h`](engine/events.h) / [`.c`](engine/events.c) | Per-frame 256-event consumptive input queue (`ev_key`, `ev_text`, `ev_button`, fractional `ev_scroll` with `mods`), live `ev_mods()`, pre-consumption activity latch (`ev_had_activity()`), mouse delta/DPI projection, and `ev_inject_*` synthetic event API (`ev_inject_clear()`, `ev_inject_reset()`, `ev_inject_mods()`). |
-| [`engine/shaders.c`](engine/shaders.c) | Embeds (`#embed`), compiles, and links GLSL 450 shader programs (`quad_prim`, `quad_tex`, `quad_font`, `mesh`, `brush_mask`, `light_height`, `light_mip`, `light_roof_mip`, `light_ao`, `light_accum`, `light_denoise`, `light_composite`, `blur`) in `shaders_init()`. |
+| [`engine/shaders.c`](engine/shaders.c) | Embeds (`#embed`), compiles, and links GLSL 450 shader programs (`quad_prim`, `quad_tex`, `quad_font`, `mesh`, `brush_mask`, `light_height`, `light_mip`, `light_roof_mip`, `light_ao`, `light_accum`, `light_denoise`, `light_composite`, `light_composite_tiles`, `blur`) in `shaders_init()`. |
 | [`engine/textures.c`](engine/textures.c) | Allocates premultiplied mipmapped `GL_TEXTURE_2D`s (`GL_SRGB8_ALPHA8` or `GL_RGBA8`) from `struct image` via OpenGL 4.5 DSA in `render_tex_alloc()` / `render_tex_free()`, plus single-channel `GL_R8` masks via `render_tex_r8_alloc()` / `render_tex_r8_update()`. |
 | [`engine/atlas.h`](engine/atlas.h) / [`.c`](engine/atlas.c) | Generic paged GPU tile-atlas allocator (`render_atlas_alloc`/`free`, `render_atlas_slot_{alloc,free,upload,view}`, `render_atlas_{page_count,slot_count,vram_bytes}`) with per-page `struct bits` free tracking, automatic empty-page reclamation (keeping 1 warm page), and inset content-rect lookup. |
 | [`engine/fonts.h`](engine/fonts.h) / [`.c`](engine/fonts.c) | FreeType face loader (`#embed` + dynamic `arr(struct font_face_slot)` via `font_load_mem()`/`font_load_file()`), hybrid `GL_R8` raster + `FT_RENDER_MODE_SDF` shelf-packed `2048x2048` atlas with 64-bit wyhash glyph keys, and alignment-aware UTF-8 measurement/cursor/hit-test API (`font_align`, `font_cursor_aligned()`, `font_hit_test_aligned()`). |
@@ -30,7 +30,7 @@ textures, and worker threads & priority pools.
 | [`engine/render_mesh.c`](engine/render_mesh.c) | Unified [`geom`](geom.md) triangle mesh staging (`render_mesh`) and immediate `render_poly` / `render_path` helpers. |
 | [`engine/render_text.c`](engine/render_text.c) | Raster pixel-snapped and rotated/haloed SDF text quad emission (`render_text` with `align` & `centered` box layout). |
 | [`engine/render_target.c`](engine/render_target.c) | Nested offscreen MSAA/resolve FBOs (`render_target_fmt` + optional stencil), linear/sRGB readback (`render_target_read`), compositing (`render_target_draw`), and separable Gaussian blur (`render_target_blur`; see [`../algos/blur.html`](../algos/blur.html)). |
-| [`engine/light.h`](engine/light.h), [`light.c`](engine/light.c), [`light_gl.c`](engine/light_gl.c), [`light_gl_passes.c`](engine/light_gl_passes.c), [`light_submit.c`](engine/light_submit.c), [`light_cull.c`](engine/light_cull.c) | Reusable `render_light` GPU 2D lighting/shadow pipeline: batched `GL_RG16F` height buffer + `2x2 max()` mip pyramid, `GL_RG8` roof `(min, max)` mip pyramid, `16×16` wall grid + binned `GL_R8` contact AO, `std430` culled wall/light SSBOs, `GL_RGBA16F` HDR accumulation, scissored dynamic-light bilateral denoise, and soft-shoulder `render_light_composite()`. |
+| [`engine/light.h`](engine/light.h), [`light.c`](engine/light.c), [`light_gl.c`](engine/light_gl.c), [`light_gl_passes.c`](engine/light_gl_passes.c), [`light_submit.c`](engine/light_submit.c), [`light_cull.c`](engine/light_cull.c), [`light_cache.c`](engine/light_cache.c), [`light_cache_gl.c`](engine/light_cache_gl.c) | Reusable `render_light` GPU 2D lighting/shadow pipeline and world-space tiled static lightmap cache (`render_light_cache_*`): batched `GL_RG16F` height buffer + `2x2 max()` mip pyramid, `GL_RG8` roof `(min, max)` mip pyramid, `16×16` wall grid + binned `GL_R8` contact AO, `std430` culled wall/light SSBOs, `GL_RGBA16F` HDR accumulation, scissored dynamic-light bilateral denoise, `272×272` `GL_TEXTURE_2D_ARRAY` tile pool with dyadic Po2 LOD hysteresis, progressive time-slicing, and batched 1-draw `render_light_cache_composite()`. |
 | [`engine/threads.h`](engine/threads.h) / [`.c`](engine/threads.c) | All Locus threading primitives: one-shot `worker` threads (`worker_spawn`/`join`/`free`/`cancel`) and persistent priority-queued `worker_pool` (`worker_pool_alloc`/`push`/`filter`/`poll`/`pending`/`stop`/`free`) with automatic `engine_redraw()` wakeups. |
 
 ## Subsystems
@@ -166,7 +166,8 @@ textures, and worker threads & priority pools.
   `128` layers (`pass->buf[layer]`) storing `gpu_quad` instances (64 bytes, SSBO
   `binding = 0`), `gpu_mesh_vert`/`uint32_t` mesh geometry (VBO/EBO), and coalesced
   `render_cmd` ranges (`render_cmd_quad_prim`, `render_cmd_quad_tex`,
-  `render_cmd_quad_font`, `render_cmd_mesh`, `render_cmd_light_composite`).
+  `render_cmd_quad_font`, `render_cmd_mesh`, `render_cmd_light_composite`,
+  `render_cmd_light_tiles`).
   Consecutive commands coalesce only when kind, blend, flags, texture, and clip
   match, preserving exact intra-layer submission order without depth testing.
 - **Linear / sRGB premultiplied compositing**: Enables `GL_FRAMEBUFFER_SRGB`.
@@ -283,15 +284,29 @@ textures, and worker threads & priority pools.
   per-column exact ray-wall height union and glass transmittance (`col_occ[]` /
   `col_tint[]`, or `hard_wall_shadows`), RGB stained-glass `tint` & `opacity`,
   per-wall `bleed`, and jittered mip-accelerated 3D raymarching.
-- **Pass-level caching & compositing (Pass 4)**: Domain dirty bits (`walls`, `mips`,
-  `ao`, `static_pass`, `final_pass`) skip unchanged passes across
-  `render_light_solve()`, and `render_light_dyn_*()` isolates moving lights from
-  cached static lighting. `render_light_composite()` stages
+- **Pass-level caching, tiled static cache & compositing (Pass 4)**: Domain
+  dirty bits (`walls`, `mips`, `ao`, `static_pass`, `final_pass`) skip unchanged
+  passes across `render_light_solve()`, and `render_light_dyn_*()` isolates
+  moving lights from cached static lighting. `render_light_composite()` stages
   `render_cmd_light_composite` into `render.c` to apply optional `shadow_floor`
   lift, `style_bands` (`2..6`, scoped to `all` or `indoors` via lightmap alpha with
   configurable `band_soft`) irradiance quantization, `exposure * E_HDR` scaling,
   max-channel identity-knee (`k = 0.80` default, `1.0` raw clamp) rational
-  soft-shoulder tone mapping, and `shadow_desat` Purkinje cool shadow desaturation.
+  soft-shoulder tone mapping, and `shadow_desat` Purkinje cool shadow
+  desaturation.
+- **World-space tiled static lightmap cache (`light_cache.c`, `light_cache_gl.c`)**:
+  `render_light_cache_alloc()` / `_free()` / `_solve()` / `_composite()` manage
+  a shared `272×272` (`256 px` inner + `8 px` cross-tile denoise gutter)
+  `render_light` baker backed by a `GL_RGBA16F` `GL_TEXTURE_2D_ARRAY` pool
+  (`128` layers default / `48` on software GL, tracked in `engine_vram_lighting_rts`),
+  dyadic zoom-LOD buckets `k ∈ [-3..+3]` (`±0.65`-octave hysteresis deadband),
+  world-locked IGN `noise_offset`, `htable` + 1-based doubly-linked LRU eviction,
+  4-tier multi-LOD compositing fallback (exact -> ancestor -> `2×2` children ->
+  ambient), regional `invalidate_box()` / `invalidate_ray_corridor()`,
+  stationary-height dynamic light overlay (`cache->dyn.rl` stamped once per
+  `height_world` and added in `light_composite_tiles.frag`), and progressive
+  CPU/`engine_perf_latest_ready()` GPU-EMA time-slicing (`budget == 0` sync)
+  drawn in one `render_cmd_light_tiles` call.
 
 ### 7. Worker Threads & Pools (`threads.h`, `threads.c`)
 - `worker_cpu_count()` queries `_SC_NPROCESSORS_ONLN` (minimum `1`).

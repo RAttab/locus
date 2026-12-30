@@ -170,3 +170,74 @@ void render_light_composite(
         render_layer, const struct render_light *,
         const struct render_target *albedo, struct rect dst,
         struct render_light_composite_opts);
+
+
+// -----------------------------------------------------------------------------
+// world-space tiled static lightmap cache
+// -----------------------------------------------------------------------------
+
+constexpr uint32_t render_light_tile_inner_px  = 256U;
+constexpr uint32_t render_light_tile_gutter_px = 8U;
+constexpr uint32_t render_light_tile_full_px   =
+    render_light_tile_inner_px + 2U * render_light_tile_gutter_px;
+
+struct render_light_cache;
+
+typedef void (*render_light_stamp_fn)(
+        struct render_light *baker, struct render_proj pad_area, void *ctx);
+
+struct render_light_cache_opts
+{
+    uint32_t max_layers;
+    float base_ppc;
+    float overscan;
+    sys_ts cpu_budget;
+    sys_ts gpu_budget;
+    struct render_light_opts quality;
+};
+
+struct render_light_cache_view
+{
+    struct dim viewport;
+    struct render_proj world_area;
+    struct pt focus_world;
+    float target_ppc;
+};
+
+void render_light_cache_free(struct render_light_cache *);
+locus_alloc(render_light_cache_free)
+struct render_light_cache *render_light_cache_alloc(struct render_light_cache_opts);
+void render_light_cache_set_quality(
+        struct render_light_cache *, struct render_light_cache_opts);
+void render_light_cache_set_env(struct render_light_cache *, struct render_light_env);
+void render_light_cache_set_budget(
+        struct render_light_cache *, sys_ts cpu_budget, sys_ts gpu_budget);
+
+void render_light_cache_walls_clear(struct render_light_cache *);
+void render_light_cache_wall(struct render_light_cache *, struct render_light_wall);
+void render_light_cache_srcs_clear(struct render_light_cache *);
+void render_light_cache_add(struct render_light_cache *, struct render_light_src);
+void render_light_cache_dyn_clear(struct render_light_cache *);
+void render_light_cache_dyn_add(struct render_light_cache *, struct render_light_src);
+
+void render_light_cache_invalidate_all(
+        struct render_light_cache *, bool dirty_dyn_heights);
+void render_light_cache_invalidate_box(
+        struct render_light_cache *, struct bbox world_box, bool dirty_dyn_heights);
+void render_light_cache_invalidate_ray_corridor(
+        struct render_light_cache *,
+        struct bbox origin_box, struct pt dir_unit, double pen_slope,
+        struct bbox clip_bounds);
+
+void render_light_cache_solve(
+        struct render_light_cache *, struct render_light_cache_view,
+        render_light_stamp_fn, void *stamp_ctx);
+void render_light_cache_composite(
+        render_layer, const struct render_light_cache *,
+        const struct render_target *albedo, struct rect dst,
+        struct render_light_composite_opts);
+
+size_t render_light_cache_pending(const struct render_light_cache *);
+uint64_t render_light_cache_baked_count(const struct render_light_cache *);
+int32_t render_light_cache_lod(const struct render_light_cache *);
+uint32_t render_light_cache_resident_count(const struct render_light_cache *);

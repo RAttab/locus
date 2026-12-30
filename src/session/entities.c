@@ -551,16 +551,25 @@ bool session_move_entities(
     for (size_t i = 0; i < c->items.len; ++i) {
         map_id id = c->items.v[i].id;
         session_val_track(id);
-        struct bbox pbb = map_entity_bounds(sess.map, id);
-        struct bbox nbb = bbox_is_nil(pbb)
-            ? bbox_nil()
-            : make_bbox(pbb.x0 + dx, pbb.y0 + dy, pbb.x1 + dx, pbb.y1 + dy);
-        struct bbox ubb = bbox_is_nil(pbb) ? bbox_nil() : bbox_union(pbb, nbb);
-        session_record_ent_light_edit(sess.map, id, ubb);
-        if (map_id_kind(id) == map_kind_light)
+        if (map_id_kind(id) == map_kind_light) {
+            const struct map_light *l = map_light_get_c(sess.map, id);
+            struct bbox pbb = l ? session_light_reach_box(l) : map_entity_bounds(sess.map, id);
+            struct bbox nbb = bbox_is_nil(pbb)
+                ? bbox_nil()
+                : make_bbox(pbb.x0 + dx, pbb.y0 + dy, pbb.x1 + dx, pbb.y1 + dy);
+            struct bbox ubb = bbox_is_nil(pbb) ? bbox_nil() : bbox_union(pbb, nbb);
+            session_record_ent_light_edit(sess.map, id, ubb);
             moved_light = true;
-        else
+        }
+        else {
+            struct bbox pbb = map_entity_bounds(sess.map, id);
+            struct bbox nbb = bbox_is_nil(pbb)
+                ? bbox_nil()
+                : make_bbox(pbb.x0 + dx, pbb.y0 + dy, pbb.x1 + dx, pbb.y1 + dy);
+            struct bbox ubb = bbox_is_nil(pbb) ? bbox_nil() : bbox_union(pbb, nbb);
+            session_record_ent_light_edit(sess.map, id, ubb);
             moved_non_light = true;
+        }
     }
 
     uint32_t topics = session_topic_history;

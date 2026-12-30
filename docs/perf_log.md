@@ -154,3 +154,42 @@ and CPU micro-benchmarks.
 | `medium_cows/light_drag` | iGPU | 290.616 ms | 6.724 ms | **-97.7%** | [0.023, 0.023] | 0.0000** | `SD` -> `D` | light_accum 287.5 -> 4.58ms |
 | `large_dungeon/light_drag` | iGPU | 242.218 ms | 2.412 ms | **-99.0%** | [0.010, 0.010] | 0.0000** | `SD` -> `D` | light_accum 237.5 -> canvas 1.16ms |
 | `ui_drawer/assets_drawer_scroll_search` | iGPU | 601.249 ms | 5.495 ms | **-99.1%** | [0.009, 0.009] | 0.0000** | `WHMAS` -> `-` | light_accum 574.6 -> canvas 4.85ms |
+
+### CP-3 — World-Space Tiled Static Lightmap, Progressive Time-Slicing & Overscan Below-Level Blur
+
+- **Changes**: `render_light_cache` (`GL_TEXTURE_2D_ARRAY` `272×272` = `256 + 8`
+  gutter, `u_noise_offset` IGN phase alignment, `render_cmd_light_tiles` 1-draw
+  composite via `light_composite_tiles.frag`, dyadic Po2 zoom-LOD hysteresis &
+  4-tier multi-LOD fallback, 3D regional shadow-reach + ray-corridor
+  invalidation, stationary-height `dyn.rl` overlay, union-bbox `batch.rl` baker
+  preserving cached heights/AO/walls across `sun_drag`, and GPU-EMA progressive
+  time-slicing) in `engine/light_cache{,_gl}.c` and `editor/render_light_{heights,tiles}.c`;
+  `1.5×` overscan world-anchored below-level blur in `editor/render_blur.c`;
+  raised `perf_gpu_queries_cap` to `1024` with graceful saturation; kept
+  offscreen `editor_render_level_image()` strictly untiled at `1.0x` oracle
+  quality.
+- **Gates**: `make shaders`, `./scripts/check-docs.py`,
+  `python3 scripts/check-style.py --changed`, `make -j16 TEST="engine session editor" check`,
+  `make -j16 oracle-deep`, and `editor_render_export_parity` all green.
+
+| Case | Tier | Base | CP-3 | Delta | 95% Ratio CI | p-val | Dirty (A->B) | Top Stage (A->B) |
+| :--- | :---: | ---: | ---: | ---: | :---: | ---: | :---: | :--- |
+| `medium_cows/pan_lit` | dGPU | 12.286 ms | 393.40 us | **-96.8%** | [0.030, 0.036] | 0.0000** | `WHMAS` | light_accum 11.15ms -> canvas 0.10ms |
+| `medium_cows/zoom_lit` | dGPU | 12.978 ms | 371.96 us | **-97.1%** | [0.027, 0.033] | 0.0000** | `WHMAS` | light_accum 11.21ms -> 0.36ms |
+| `medium_cows/blur_below_pan` | dGPU | 4.758 ms | 328.25 us | **-93.1%** | [0.064, 0.075] | 0.0000** | `WHMASB` -> `WAS` | blur_below 4.12ms -> canvas 0.10ms |
+| `medium_cows/object_move` | dGPU | 12.695 ms | 6.923 ms | **-45.5%** | [0.534, 0.558] | 0.0000** | `WHMAS` -> `MAS` | light_accum 11.43 -> 5.26ms |
+| `large_dungeon/pan_lit` | dGPU | 13.522 ms | 1.055 ms | **-92.2%** | [0.076, 0.081] | 0.0000** | `WHMAS` -> `-` | light_accum 10.92ms -> albedo 0.42ms |
+| `large_dungeon/zoom_lit` | dGPU | 12.942 ms | 1.091 ms | **-91.6%** | [0.080, 0.089] | 0.0000** | `WHMAS` | light_accum 9.71ms -> albedo 0.49ms |
+| `large_dungeon/portal_toggle` | dGPU | 14.710 ms | 3.724 ms | **-74.7%** | [0.246, 0.262] | 0.0000** | `WHMAS` -> `WMAS` | light_accum 11.38 -> 2.24ms |
+| `large_dungeon/object_move` | dGPU | 14.762 ms | 5.076 ms | **-65.6%** | [0.335, 0.354] | 0.0000** | `WHMAS` -> `MAS` | light_accum 11.34 -> 2.93ms |
+| `map/pan_lit` (`Cows`) | map | 12.082 ms | 469.06 us | **-96.1%** | [0.037, 0.083] | 0.0000** | `WHMAS` -> `WMAS` | light_accum 4.61ms -> canvas 0.14ms |
+| `map/zoom_lit` (`Cows`) | map | 11.611 ms | 458.32 us | **-96.1%** | [0.036, 0.067] | 0.0000** | `WHMAS` -> `WMAS` | light_accum 4.67ms -> 0.31ms |
+| `map/object_move` (`Cows`) | map | 12.126 ms | 5.873 ms | **-51.6%** | [0.454, 1.012] | 0.0007** | `WHMAS` -> `MAS` | Regional tiles |
+| `map/portal_toggle` (`Cows`) | map | 12.129 ms | 6.281 ms | **-48.2%** | [0.484, 1.079] | 0.0153* | `WHMAS` -> `WAS` | Regional tiles |
+| `medium_cows/pan_lit` | iGPU | 291.847 ms | 2.396 ms | **-99.2%** | [0.008, 0.008] | 0.0000** | `WHMAS` -> `-` | `122×` faster (`278.9ms -> 1.46ms`) |
+| `medium_cows/zoom_lit` | iGPU | 313.824 ms | 2.700 ms | **-99.1%** | [0.007, 0.012] | 0.0000** | `WHMAS` -> `WMAS` | `116×` faster |
+| `medium_cows/blur_below_pan` | iGPU | 80.555 ms | 1.718 ms | **-97.9%** | [0.021, 0.022] | 0.0000** | `WHMASB` -> `-` | `47×` faster (`77.45ms -> 1.37ms`) |
+| `large_dungeon/pan_lit` | iGPU | 267.695 ms | 2.823 ms | **-98.9%** | [0.010, 0.011] | 0.0000** | `WHMAS` -> `-` | `95×` faster |
+| `large_dungeon/zoom_lit` | iGPU | 280.944 ms | 3.420 ms | **-98.8%** | [0.010, 0.017] | 0.0000** | `WHMAS` -> `WMAS` | `82×` faster |
+| `large_dungeon/portal_toggle` | iGPU | 265.107 ms | 31.335 ms | **-88.2%** | [0.117, 0.120] | 0.0000** | `WHMAS` -> `WMAS` | Regional tiles |
+| `large_dungeon/object_move` | iGPU | 264.818 ms | 55.970 ms | **-78.9%** | [0.210, 0.212] | 0.0000** | `WHMAS` -> `MAS` | Regional tiles |

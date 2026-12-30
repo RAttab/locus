@@ -52,6 +52,7 @@ flat out vec4 v_rect;    // [px] (cx, cy, half_w, half_h)
 flat out vec4 v_aux0;    // kind-specific (see header)
 flat out vec4 v_aux1;    // (cos_a, sin_a, kind-specific; see header)
 flat out uvec4 v_meta;   // (rgba0, rgba1, kind, flags_or_rgba2)
+flat out uint v_quad_id; // index into quads[] SSBO
 
 // Must match enum render_quad_kind in render_prim.c.
 const uint quad_kind_tex = 0u;
@@ -126,4 +127,5 @@ void main()
     v_aux0 = q.aux0;
     v_aux1 = q.aux1;
     v_meta = q.meta;
+    v_quad_id = quad_id;
 }

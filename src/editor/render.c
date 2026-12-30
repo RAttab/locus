@@ -5,61 +5,13 @@
 
 
 // -----------------------------------------------------------------------------
-// helpers & blur targets
+// visibility & below-level blur decls
 // -----------------------------------------------------------------------------
-
-void editor_blur_free(struct editor *ed)
-{
-    if (!ed) return;
-    render_target_free(ed->blur.dst);
-    render_target_free(ed->blur.scratch);
-    editor_light_rt_free(&ed->blur.light);
-    ed->blur = (typeof(ed->blur)) {0};
-}
-
-static struct dim editor_blur_half_vp(struct rect area, struct engine_scale sc)
-{
-    return make_dim(
-            locus_max((unit) 1, (unit) lround(0.5 * (double) area.w * sc.x)),
-            locus_max((unit) 1, (unit) lround(0.5 * (double) area.h * sc.y)));
-}
-
-static bool editor_blur_ensure(struct editor *ed, struct rect area)
-{
-    struct engine_scale sc = engine_scale();
-    struct dim half_vp = editor_blur_half_vp(area, sc);
-
-    bool scale_changed = (sc.x != ed->blur.eng_scale.x || sc.y != ed->blur.eng_scale.y);
-    if (!ed->blur.dst || !ed->blur.scratch || scale_changed) {
-        render_target_free(ed->blur.dst);
-        render_target_free(ed->blur.scratch);
-        ed->blur.dst = render_target_alloc((struct render_target_opts) {
-            .viewport = half_vp, .area = area, .scale = sc, .fmt = render_target_fmt_srgb8,
-        });
-        ed->blur.scratch = render_target_alloc((struct render_target_opts) {
-            .viewport = half_vp, .area = area, .scale = sc, .fmt = render_target_fmt_srgb8,
-        });
-        if (!ed->blur.dst || !ed->blur.scratch) {
-            render_target_free(ed->blur.dst);
-            render_target_free(ed->blur.scratch);
-            ed->blur.dst = nullptr;
-            ed->blur.scratch = nullptr;
-            return false;
-        }
-        ed->blur.vp = half_vp;
-        ed->blur.eng_scale = sc;
-        return true;
-    }
-
-    if (ed->blur.vp.w != half_vp.w || ed->blur.vp.h != half_vp.h ||
-        !rect_eq(render_target_area(ed->blur.dst), area))
-    {
-        render_target_resize(ed->blur.dst, half_vp, area);
-        render_target_resize(ed->blur.scratch, half_vp, area);
-        ed->blur.vp = half_vp;
-    }
-    return true;
-}
+struct editor_level_render_opts;
+static bool editor_prepare_below_blur(
+        const struct editor_render_ctx *ctx, bool lit, struct uv *out_uv);
+static bool editor_export_blur_below(
+        const struct editor_render_ctx *ctx, bool show_lighting, struct render_target **out_dst);
 
 static struct bbox editor_vis_world(const struct map *m, struct rect vis_frame)
 {
@@ -94,28 +46,6 @@ static void editor_ctx_init_vis(struct editor_render_ctx *ctx, struct rect *opt_
     else {
         ctx->vis.world = editor_vis_world(ctx->m, ctx->vis.frame);
     }
-}
-
-static struct dim editor_pill_dim(const struct editor_pill_style *s, struct str text)
-{
-    struct dim td = font_measure(s->font, text);
-    return make_dim(td.w + s->pad.w * 2, td.h + s->pad.h * 2);
-}
-
-static void editor_draw_pill(
-        render_layer layer_bg, render_layer layer_fg,
-        struct pos p, struct str text, const struct editor_pill_style *s)
-{
-    struct dim d = editor_pill_dim(s, text);
-    struct rect box = make_rect(p.x, p.y, d.w, d.h);
-    render_rect(layer_bg, box, (struct render_rect_opts) {
-        .fill = s->bg,
-        .stroke = s->border.color,
-        .stroke_width = s->border.width,
-        .radius = s->radius,
-    });
-    render_text(layer_fg, s->font, make_pos(box.x + s->pad.w, box.y + s->pad.h), text,
-            (struct render_text_opts) { .fg = s->fg });
 }
 
 
@@ -367,6 +297,7 @@ static void editor_render_level_bg(
 struct editor_level_render_opts
 {
     const struct render_target *blur_dst;
+    struct uv blur_uv;
     const struct session_pick_preview *bg_preview;
     enum editor_ent_pass pass;
     bool draw_well;
@@ -465,8 +396,11 @@ static void editor_render_level_unlit(
                 (struct render_rect_opts) { .fill = editor_st.canvas.well });
     }
     if (opts.blur_dst && render_target_tex(opts.blur_dst)) {
-        render_target_draw(base + 1, opts.blur_dst, ctx->area,
-                (struct render_tex_opts) { .tint = editor_st.canvas.blur.tint });
+        struct uv buv = uv_is_nil(opts.blur_uv) ? uv_fbo() : opts.blur_uv;
+        render_target_draw(base + 1, opts.blur_dst, ctx->area, (struct render_tex_opts) {
+            .tint = editor_st.canvas.blur.tint,
+            .uv = buv,
+        });
     }
 
     editor_render_level_bg(ctx, base + 2, opts.bg_preview);
@@ -495,15 +429,18 @@ static void editor_render_level_lit_composite(
 {
     bool has_frame = ctx->vis.frame.w > 0 && ctx->vis.frame.h > 0;
     if (opts.blur_dst && render_target_tex(opts.blur_dst) && has_frame) {
+        struct uv buv = uv_is_nil(opts.blur_uv) ? uv_fbo() : opts.blur_uv;
         render_clip_push(ctx->vis.frame);
         render_rect(base, ctx->vis.frame,
                 (struct render_rect_opts) { .fill = editor_st.canvas.well });
-        render_target_draw(base + 1, opts.blur_dst, ctx->area,
-                (struct render_tex_opts) { .tint = editor_st.canvas.blur.tint });
+        render_target_draw(base + 1, opts.blur_dst, ctx->area, (struct render_tex_opts) {
+            .tint = editor_st.canvas.blur.tint,
+            .uv = buv,
+        });
         render_clip_pop();
     }
 
-    editor_light_composite(base + 2, rt->rl, rt->albedo, ctx->area, &ctx->lvl->lighting);
+    editor_light_composite_rt(base + 2, rt, rt->albedo, ctx->area, &ctx->lvl->lighting);
 
     if (has_frame) {
         render_clip_push(ctx->vis.frame);
@@ -523,222 +460,6 @@ static void editor_render_level_lit_composite(
     }
 }
 
-static const struct map_level *editor_blur_below_level(const struct editor_render_ctx *ctx)
-{
-    const struct map_level *lvl = ctx ? ctx->lvl : nullptr;
-    if (!lvl || !strbuf_empty(&lvl->bg.asset.uri) || !lvl->bg.blur_below ||
-        ctx->vis.frame.w <= 0 || ctx->vis.frame.h <= 0)
-    {
-        return nullptr;
-    }
-    size_t lvl_ix = map_level_index(ctx->m, lvl->id);
-    if (lvl_ix == 0 || lvl_ix == SIZE_MAX) return nullptr;
-    return &ctx->m->levels.v[lvl_ix - 1];
-}
-
-struct editor_blur_render_opts
-{
-    struct render_target *dst;
-    struct render_target *scratch;
-    struct editor_light_rt *light;
-    struct editor_light_sync_opts light_opts;
-    bool lit;
-};
-
-static bool editor_render_below_level(
-        const struct editor_render_ctx *ctx,
-        const struct map_level *below_lvl,
-        struct editor_blur_render_opts opts)
-{
-    struct editor_render_ctx below = *ctx;
-    below.lvl = below_lvl;
-    below.pass = editor_ent_lit_albedo;
-    below.draw_overlays = false;
-
-    if (opts.lit) {
-        if (!editor_light_sync_rt(&below, opts.light, opts.light_opts))
-            return false;
-        editor_render_level_albedo(&below, opts.light, nullptr, true);
-
-        render_target_begin(opts.dst, rgba_nil());
-        {
-            render_layer bl = render_layer_push(1);
-            editor_light_composite(bl, opts.light->rl, opts.light->albedo,
-                    below.area, &below_lvl->lighting);
-            render_layer_pop();
-        }
-        render_target_end();
-    }
-    else {
-        render_target_begin(opts.dst, rgba_nil());
-        {
-            render_layer bl = render_layer_push(editor_level_layers);
-            editor_render_level_unlit(&below, bl, (struct editor_level_render_opts) {
-                .pass = editor_ent_lit_albedo,
-                .draw_well = true,
-            });
-            render_layer_pop();
-        }
-        render_target_end();
-    }
-
-    render_target_blur(opts.dst, opts.dst, opts.scratch, editor_st.canvas.blur.radius);
-    return render_target_tex(opts.dst) != 0;
-}
-
-static bool editor_prepare_below_blur(const struct editor_render_ctx *ctx, bool lit)
-{
-    const struct map_level *below_lvl = editor_blur_below_level(ctx);
-    if (!below_lvl) return false;
-
-    struct editor *ed = ctx->ed;
-    if (!editor_blur_ensure(ed, ctx->area)) return false;
-
-    struct render_proj cam_world = editor_light_cam_world(ctx->area);
-    struct engine_scale sc = engine_scale();
-    float lscale = lit ? session_light_scale() : 0.0f;
-    struct assets_db *db = session_assets_db();
-    uint64_t tex_gen = db ? assets_db_tex_gen(db) : 0U;
-    bool assets_pending = db && assets_db_pending(db);
-    bool stale_assets = ed->blur.cache.had_pending &&
-                        (tex_gen != ed->blur.cache.tex_gen || !assets_pending);
-
-    bool hit = ed->blur.cache.valid &&
-               !stale_assets &&
-               render_target_tex(ed->blur.dst) != 0 &&
-               ed->blur.cache.m == ctx->m &&
-               ed->blur.cache.lvl_id == below_lvl->id &&
-               rect_eq(ed->blur.cache.area, ctx->area) &&
-               render_proj_eq(ed->blur.cache.cam_world, cam_world) &&
-               ed->blur.cache.eng_scale.x == sc.x &&
-               ed->blur.cache.eng_scale.y == sc.y &&
-               ed->blur.cache.lighting == lit &&
-               fabsf(ed->blur.cache.light_scale - lscale) <= 1e-6f;
-    if (hit) return true;
-
-    engine_perf_scope_exclusive(engine_perf_stage_blur_below, true);
-    engine_perf_count_light_domain(engine_perf_light_blur);
-
-    bool ok = editor_render_below_level(ctx, below_lvl, (struct editor_blur_render_opts) {
-        .dst = ed->blur.dst,
-        .scratch = ed->blur.scratch,
-        .light = &ed->blur.light,
-        .light_opts = {
-            .eng_scale = sc,
-            .vp_scale = 0.5,
-            .wall_ppc = editor_px_per_cell(),
-            .light_scale = lscale,
-            .allow_pick = false,
-            .track_async = true,
-        },
-        .lit = lit,
-    });
-
-    uint64_t end_tex_gen = db ? assets_db_tex_gen(db) : 0U;
-    bool pending = (db && assets_db_pending(db)) ||
-                   (lit && (ed->blur.light.last.src.pending ||
-                            ed->blur.light.last.heights.pending));
-    ed->blur.render_count++;
-    ed->blur.cache = (typeof(ed->blur.cache)) {
-        .m = ctx->m,
-        .lvl_id = below_lvl->id,
-        .area = ctx->area,
-        .cam_world = cam_world,
-        .eng_scale = sc,
-        .tex_gen = end_tex_gen,
-        .light_scale = lscale,
-        .lighting = lit,
-        .had_pending = pending,
-        .valid = ok,
-    };
-    return ok;
-}
-
-
-// -----------------------------------------------------------------------------
-// overlays: ruler, cursor coords & highlight
-// -----------------------------------------------------------------------------
-
-static void editor_render_ruler(
-        const struct editor *ed, const struct map *m,
-        render_layer layer_bg, render_layer layer_fg, struct rect area)
-{
-    if (!session_ruler() || !ed->ruler_drag.has_measure) return;
-
-    const typeof(editor_st.overlay.ruler) *rs = &editor_st.overlay.ruler;
-    struct pos sa = editor_world_to_screen(ed->ruler_drag.start);
-    struct pos sb = editor_world_to_screen(ed->ruler_drag.end);
-    render_line(layer_bg, (struct line) { sa, sb }, (struct render_line_opts) {
-        .a_fg = rs->line.color, .width = rs->line.width, .cap = render_cap_round,
-    });
-    struct render_circle_opts copts = {
-        .center = rs->end.fill,
-        .stroke = rs->end.stroke.color,
-        .stroke_width = rs->end.stroke.width,
-    };
-    render_circle(layer_bg, sa, rs->end.radius, copts);
-    render_circle(layer_bg, sb, rs->end.radius, copts);
-
-    double cells = pt_dist(ed->ruler_drag.start, ed->ruler_drag.end);
-    double dist = cells * m->grid.cell.scale;
-    locus_cleanup(strbuf_free) struct strbuf lbl = {0};
-    if (m->grid.unit == map_unit_cells) {
-        strbuf_setf(&lbl, "%.1f cells", cells);
-    }
-    else {
-        struct str u = map_unit_str(m->grid.unit);
-        strbuf_setf(&lbl, "%.1f %.*s \xc2\xb7 %.1f cells", dist, str_fmt(u), cells);
-    }
-
-    struct dim pd = editor_pill_dim(&rs->pill, strbuf_str(&lbl));
-    struct pos lp = make_pos(
-            locus_bound((sa.x + sb.x) / 2 + 8, area.x + 4, locus_max(area.x + 4, area.x + area.w - pd.w - 4)),
-            locus_bound((sa.y + sb.y) / 2 - pd.h - 8, area.y + 4, locus_max(area.y + 4, area.y + area.h - pd.h - 4)));
-    editor_draw_pill(layer_bg, layer_fg, lp, strbuf_str(&lbl), &rs->pill);
-}
-
-static void editor_render_coords(
-        const struct map *m,
-        render_layer layer_bg, render_layer layer_fg, struct rect area)
-{
-    if (!session_coords_on_cursor()) return;
-    struct pos mp = ev_mouse_pos();
-    if (chrome_point_occluded(mp) || !rect_contains(area, mp)) return;
-
-    const typeof(editor_st.overlay.coords) *cs = &editor_st.overlay.coords;
-    struct render_line_opts copts = {
-        .a_fg = cs->cross.color, .width = cs->cross.width, .cap = render_cap_butt,
-    };
-    render_line(layer_bg, (struct line) { make_pos(mp.x - cs->arm, mp.y), make_pos(mp.x + cs->arm, mp.y) }, copts);
-    render_line(layer_bg, (struct line) { make_pos(mp.x, mp.y - cs->arm), make_pos(mp.x, mp.y + cs->arm) }, copts);
-
-    struct map_cell cell = map_grid_pt_to_cell(&m->grid, editor_screen_to_world(mp));
-    locus_cleanup(strbuf_free) struct strbuf buf = {0};
-    map_grid_fmt_cell(cell, &buf);
-
-    struct dim pd = editor_pill_dim(&cs->pill, strbuf_str(&buf));
-    struct pos lp = make_pos(
-            locus_bound(mp.x + 12, area.x + 4, locus_max(area.x + 4, area.x + area.w - pd.w - 4)),
-            locus_bound(mp.y + 12, area.y + 4, locus_max(area.y + 4, area.y + area.h - pd.h - 4)));
-    editor_draw_pill(layer_bg, layer_fg, lp, strbuf_str(&buf), &cs->pill);
-}
-
-static void editor_render_highlight(
-        const struct map *m, render_layer layer_bg, render_layer layer_fg, struct rect area)
-{
-    if (!session_highlight_active()) return;
-    const struct map_layer *layer = map_active_layer((struct map *) m);
-    if (!layer) return;
-
-    const struct editor_pill_style *ps = &editor_st.overlay.highlight.pill;
-    locus_cleanup(strbuf_free) struct strbuf lbl = {0};
-    strbuf_setf(&lbl, "Active: %.*s", str_fmt(strbuf_str(&layer->name)));
-    struct dim pd = editor_pill_dim(ps, strbuf_str(&lbl));
-    struct pos lp = make_pos(
-            locus_max(area.x + 8, area.x + area.w - pd.w - 8),
-            area.y + 8);
-    editor_draw_pill(layer_bg, layer_fg, lp, strbuf_str(&lbl), ps);
-}
 
 void editor_canvas_render(struct editor *ed, struct rect area)
 {
@@ -776,9 +497,9 @@ void editor_canvas_render(struct editor *ed, struct rect area)
     };
 
     if (session_lighting() && lvl) {
-        if (!preview_bg && editor_prepare_below_blur(&rctx, true))
+        if (!preview_bg && editor_prepare_below_blur(&rctx, true, &ropts.blur_uv))
             ropts.blur_dst = ed->blur.dst;
-        if (editor_light_sync_rt(&rctx, &ed->light, (struct editor_light_sync_opts) {
+        if (editor_light_sync_cache(&rctx, &ed->light, (struct editor_light_sync_opts) {
                 .eng_scale = engine_scale(),
                 .vp_scale = 1.0,
                 .wall_ppc = editor_px_per_cell(),
@@ -792,7 +513,7 @@ void editor_canvas_render(struct editor *ed, struct rect area)
         }
     }
     else {
-        if (!preview_bg && editor_prepare_below_blur(&rctx, false))
+        if (!preview_bg && editor_prepare_below_blur(&rctx, false, &ropts.blur_uv))
             ropts.blur_dst = ed->blur.dst;
         editor_render_level_unlit(&rctx, l + 1, ropts);
     }
@@ -816,9 +537,7 @@ void editor_canvas_render(struct editor *ed, struct rect area)
         });
     }
 
-    editor_render_ruler(ed, m, ov, ov + 1, area);
-    editor_render_coords(m, ov, ov + 1, area);
-    editor_render_highlight(m, ov, ov + 1, area);
+    editor_render_canvas_overlays(ed, m, ov, ov + 1, area);
 
     render_clip_pop();
     render_layer_pop();
@@ -828,61 +547,6 @@ void editor_canvas_render(struct editor *ed, struct rect area)
 // -----------------------------------------------------------------------------
 // offscreen level image rendering
 // -----------------------------------------------------------------------------
-
-static bool editor_export_blur_below(
-        const struct editor_render_ctx *ctx,
-        bool show_lighting,
-        struct render_target **out_dst)
-{
-    *out_dst = nullptr;
-    const struct map_level *below_lvl = editor_blur_below_level(ctx);
-    if (!below_lvl) return false;
-
-    struct engine_scale sc = { 1.0f, 1.0f };
-    struct dim half_vp = editor_blur_half_vp(ctx->area, sc);
-    struct render_target *dst = render_target_alloc((struct render_target_opts) {
-        .viewport = half_vp,
-        .area = ctx->area,
-        .scale = sc,
-        .fmt = render_target_fmt_srgb8,
-    });
-    struct render_target *scratch = render_target_alloc((struct render_target_opts) {
-        .viewport = half_vp,
-        .area = ctx->area,
-        .scale = sc,
-        .fmt = render_target_fmt_srgb8,
-    });
-    if (!dst || !scratch) {
-        render_target_free(dst);
-        render_target_free(scratch);
-        return false;
-    }
-
-    struct editor_light_rt light_rt = {0};
-    bool ok = editor_render_below_level(ctx, below_lvl, (struct editor_blur_render_opts) {
-        .dst = dst,
-        .scratch = scratch,
-        .light = &light_rt,
-        .light_opts = {
-            .eng_scale = sc,
-            .vp_scale = 0.5,
-            .wall_ppc = ctx->ppc,
-            .light_scale = 1.0f,
-            .allow_pick = false,
-            .track_async = false,
-        },
-        .lit = show_lighting,
-    });
-    editor_light_rt_free(&light_rt);
-    render_target_free(scratch);
-
-    if (!ok) {
-        render_target_free(dst);
-        return false;
-    }
-    *out_dst = dst;
-    return true;
-}
 
 static void editor_local_ed_free(struct editor *ed)
 {

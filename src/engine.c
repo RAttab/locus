@@ -61,6 +61,8 @@ static struct str engine_headless_drm_node(void);
 #include "engine/light_gl_passes.c"
 #include "engine/light_submit.c"
 #include "engine/light_cull.c"
+#include "engine/light_cache_gl.c"
+#include "engine/light_cache.c"
 #include "engine/engine.c"
 #include "engine/window_cfg.c"
 #include "engine/window.c"

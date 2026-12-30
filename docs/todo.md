@@ -90,16 +90,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 Settled design: [ADR-0024](adr/0024-perf-lighting-cache-quality-and-vram-lru.md).
 Benchmark deltas logged per checkpoint in [`docs/perf_log.md`](perf_log.md).
 
-- **`[neon]` CP-3 — World-space tiled static lightmap, progressive time-slicing
-  & overscan below-level blur (`engine`, `editor`, `res/shaders`)**:
-  - Implement `render_light_cache` (`GL_TEXTURE_2D_ARRAY` `272×272` = `256 + 8`
-    gutter, `u_noise_offset` IGN alignment, `render_cmd_light_tiles` 1-draw
-    composite, Po2 zoom-LOD hysteresis & fallback, 3D regional + ray-corridor
-    invalidation, stationary-height `dyn.rl`, GPU-EMA progressive time-slicing)
-    in `src/engine/light_cache{,_gl}.c` and `src/editor/render_light_tiles.c`.
-  - Split `src/editor/render_blur.c` with `1.5×` overscan world-anchored
-    below-level blur cache and lower-level edit isolation; keep
-    `editor_render_level_image()` untiled at `1.0x` oracle quality.
 - **`[neon]` CP-4 — `Lighting Quality` profiles, conservative GPU auto-detect &
   interaction-scoped Draft mode (`engine`, `map`, `session`, `editor`, `panels`,
   `chrome`)**:

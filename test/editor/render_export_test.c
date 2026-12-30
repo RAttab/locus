@@ -263,11 +263,20 @@ static void t_editor_render_export_tile_and_thumb(void)
     engine_step();
     expect_eq(ed->blur.render_count, blur_c0);
 
-    // Panning and undo invalidate and re-render the cached blur.
+    // Small 0.5-cell pan stays inside the 1.5x overscan safe rect (0 blur re-renders,
+    // visibly shifted pixels), while panning past the 25% margin re-anchors (+1 render).
     session_set_cam_center(make_pt(8.5, 6.0));
+    engine_step();
+    expect_eq(ed->blur.render_count, blur_c0);
+    locus_cleanup(image_free) struct image live_blur_pan = engine_capture();
+    require(!image_is_nil(live_blur_pan));
+    expect(editor_rects_differ(&live_blur, &live_blur_pan, make_rect(100, 100, 400, 300)));
+
+    session_set_cam_center(make_pt(12.5, 6.0));
     engine_step();
     expect_eq(ed->blur.render_count, blur_c0 + 1U);
 
+    session_set_cam_center(make_pt(8.5, 6.0));
     session_undo();
     engine_step();
     expect_eq(ed->blur.render_count, blur_c0 + 2U);
@@ -811,7 +820,12 @@ static void t_editor_render_export_parity(void)
     export_test_check_parity(
             test_loc_here(), "lvl1 unlit", &live_unlit, cv, &exp_unlit, inner_screen, 1);
 
-    // 2. Level 1 lit (grid + non-print, 1.0x light scale): live canvas == export tile.
+    // 2. Level 1 lit (grid + non-print, 1.0x light scale):
+    //    - At zoom = 0.75 (48 ppc export vs 64 ppc Po2 live tile cache + world-locked IGN),
+    //      the ~0.5 px caster silhouette ring on br1 shifts by a sub-texel, while >99.5% of
+    //      the canvas (and all floor/wall/object samples) agree within tol = 2.
+    //    - At zoom = 1.0 (64 ppc matching tile bucket k = 0) with denoise smoothing IGN phase,
+    //      live canvas matches untiled export pixel-for-pixel (mismatches == 0, tol = 2).
     session_set_lighting(true);
     session_set_grid(true);
     engine_step();
@@ -820,8 +834,49 @@ static void t_editor_render_export_parity(void)
     require(editor_render_level_image(
             nullptr, m, lvl1->id, world_rect, rect_dim(cv),
             true, true, true, &exp_lit));
+    size_t lit_div = 0;
+    size_t lit_tot = (size_t) inner_screen.w * (size_t) inner_screen.h;
+    for (unit y = inner_screen.y; y < inner_screen.y + inner_screen.h; ++y) {
+        for (unit x = inner_screen.x; x < inner_screen.x + inner_screen.w; ++x) {
+            struct rgba a = *image_at(&live_lit, (uint32_t) x, (uint32_t) y);
+            struct rgba b = *image_at(&exp_lit, (uint32_t) (x - cv.x), (uint32_t) (y - cv.y));
+            uint32_t d = locus_max(
+                    locus_max((uint32_t) abs((int) a.r - (int) b.r),
+                              (uint32_t) abs((int) a.g - (int) b.g)),
+                    locus_max((uint32_t) abs((int) a.b - (int) b.b),
+                              (uint32_t) abs((int) a.a - (int) b.a)));
+            if (d > 2U) lit_div++;
+        }
+    }
+    expect_lt(lit_div * 200U, lit_tot);
+
+    struct map_light_env env_denoise = env;
+    env_denoise.shadows.denoise_shadows = true;
+    expect(session_set_level_lighting(lvl1->id, &env_denoise, str_lit("NightDenoise"), 0));
+    session_set_zoom(1.0);
+    engine_step();
+    double ppc_1x = editor_px_per_cell();
+    double cw_1x = (double) cv.w / ppc_1x;
+    double ch_1x = (double) cv.h / ppc_1x;
+    struct bbox world_1x = make_bbox(
+            cam.x - 0.5 * cw_1x, cam.y - 0.5 * ch_1x,
+            cam.x + 0.5 * cw_1x, cam.y + 0.5 * ch_1x);
+    struct pos fp0_1x = editor_world_to_screen(make_pt(0.0, 0.0));
+    struct pos fp1_1x = editor_world_to_screen(make_pt((double) m->grid.w, (double) m->grid.h));
+    struct rect inner_1x = rect_intersect(cv, make_rect(
+            fp0_1x.x + 4, fp0_1x.y + 4,
+            locus_max(fp1_1x.x - fp0_1x.x - 8, (unit) 0),
+            locus_max(fp1_1x.y - fp0_1x.y - 8, (unit) 0)));
+    locus_cleanup(image_free) struct image live_1x = engine_capture();
+    locus_cleanup(image_free) struct image exp_1x = {0};
+    require(editor_render_level_image(
+            nullptr, m, lvl1->id, world_1x, rect_dim(cv),
+            true, true, true, &exp_1x));
     export_test_check_parity(
-            test_loc_here(), "lvl1 lit", &live_lit, cv, &exp_lit, inner_screen, 2);
+            test_loc_here(), "lvl1 lit 1.0x", &live_1x, cv, &exp_1x, inner_1x, 2);
+
+    expect(session_set_level_lighting(lvl1->id, &env, str_lit("Night"), 0));
+    session_set_zoom(0.75);
 
     // 3. Level 2 unlit blur-below with grid enabled: lower level must NOT bake grid lines
     //    into the blurred target, and live canvas must match export.

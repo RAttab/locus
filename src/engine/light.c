@@ -527,6 +527,42 @@ uint32_t render_light_tex(const struct render_light *rl)
     return (uint32_t) rl->accum.tex;
 }
 
+static void light_composite_pack_quad(
+        struct render_light_composite_opts opts,
+        float x0, float y0, float w_or_inv, float h_or_inv,
+        struct uv uv,
+        struct gpu_quad *out)
+{
+    float exposure = f32_pos_or(opts.exposure, 1.0f);
+    float knee = f32_is_pos(opts.shoulder_knee)
+        ? locus_min(opts.shoulder_knee, 1.0f) : 0.80f;
+    float shadow_desat = isfinite(opts.shadow_desat)
+        ? locus_bound(opts.shadow_desat, 0.0f, 1.0f) : 0.0f;
+    float shadow_floor = isfinite(opts.shadow_floor)
+        ? locus_bound(opts.shadow_floor, 0.0f, 0.5f) : 0.0f;
+    uint32_t bands = (opts.scope != render_light_bands_lights && opts.style_bands >= 2U)
+        ? (uint32_t) locus_min(opts.style_bands, (uint8_t) 6U) : 0u;
+    uint32_t scope = (opts.scope == render_light_bands_indoors) ? 1u : 0u;
+    float band_soft = isfinite(opts.band_soft)
+        ? locus_bound(opts.band_soft, 0.0f, 1.0f) : 0.0f;
+    uint32_t soft_u8 = (uint32_t) lroundf(band_soft * 255.0f);
+    uint32_t band_meta = (bands & 0xFFu) | ((scope & 0xFFu) << 8u) | ((soft_u8 & 0xFFu) << 16u);
+
+    uint32_t desat_bits = 0u, floor_bits = 0u;
+    static_assert(sizeof(desat_bits) == sizeof(shadow_desat));
+    memcpy(&desat_bits, &shadow_desat, sizeof(desat_bits));
+    memcpy(&floor_bits, &shadow_floor, sizeof(floor_bits));
+
+    // Keep aux1.xy = (1.0, 0.0) since quad.vert applies aux1.xy as (cos_a, sin_a)
+    // vertex rotation; pack shadow grading floats into unused meta.xy bitfields.
+    *out = (struct gpu_quad) {
+        .rect = { x0, y0, w_or_inv, h_or_inv },
+        .aux0 = { uv.u0, uv.v0, uv.u1, uv.v1 },
+        .aux1 = { 1.0f, 0.0f, exposure, knee },
+        .meta = { desat_bits, floor_bits, render_quad_tex, band_meta },
+    };
+}
+
 void render_light_composite(
         render_layer layer,
         const struct render_light *rl,
@@ -552,37 +588,10 @@ void render_light_composite(
     struct bbox box = render_xform_rect(&xf, dst);
     struct pt center = bbox_center(box);
     struct pt half = bbox_half(box);
-
-    float exposure = f32_pos_or(opts.exposure, 1.0f);
-    float knee = f32_is_pos(opts.shoulder_knee)
-        ? locus_min(opts.shoulder_knee, 1.0f)
-        : 0.80f;
-    float shadow_desat = isfinite(opts.shadow_desat)
-        ? locus_bound(opts.shadow_desat, 0.0f, 1.0f) : 0.0f;
-    float shadow_floor = isfinite(opts.shadow_floor)
-        ? locus_bound(opts.shadow_floor, 0.0f, 0.5f) : 0.0f;
-    uint32_t bands = (opts.scope != render_light_bands_lights && opts.style_bands >= 2U)
-        ? (uint32_t) locus_min(opts.style_bands, (uint8_t) 6U) : 0u;
-    uint32_t scope = (opts.scope == render_light_bands_indoors) ? 1u : 0u;
-    float band_soft = isfinite(opts.band_soft)
-        ? locus_bound(opts.band_soft, 0.0f, 1.0f) : 0.0f;
-    uint32_t soft_u8 = (uint32_t) lroundf(band_soft * 255.0f);
-    uint32_t band_meta = (bands & 0xFFu) | ((scope & 0xFFu) << 8u) | ((soft_u8 & 0xFFu) << 16u);
-
-    uint32_t desat_bits = 0u, floor_bits = 0u;
-    static_assert(sizeof(desat_bits) == sizeof(shadow_desat));
-    memcpy(&desat_bits, &shadow_desat, sizeof(desat_bits));
-    memcpy(&floor_bits, &shadow_floor, sizeof(floor_bits));
-    struct uv uv = uv_fbo();
-
-    // Keep aux1.xy = (1.0, 0.0) since quad.vert applies aux1.xy as (cos_a, sin_a)
-    // vertex rotation; pack shadow grading floats into unused meta.xy bitfields.
-    struct gpu_quad q = {
-        .rect = { (float) center.x, (float) center.y, (float) half.x, (float) half.y },
-        .aux0 = { uv.u0, uv.v0, uv.u1, uv.v1 },
-        .aux1 = { 1.0f, 0.0f, exposure, knee },
-        .meta = { desat_bits, floor_bits, render_quad_tex, band_meta },
-    };
+    struct gpu_quad q = {0};
+    light_composite_pack_quad(
+            opts, (float) center.x, (float) center.y, (float) half.x, (float) half.y,
+            uv_fbo(), &q);
     render_push_quad_ex(
             layer, render_cmd_light_composite, render_blend_over,
             (GLuint) render_target_tex(albedo), (GLuint) render_light_tex(rl), &q);
