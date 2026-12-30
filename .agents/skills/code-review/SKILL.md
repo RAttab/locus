@@ -3,14 +3,15 @@ name: code-review
 description: Four-track pre-gate and on-demand code review checklists for Locus—Track A (Correctness, Safety & Contracts), Track B (Codebase Integration, Reuse, Style & Docs, with mandatory pre-read of `src/utils.md`, `src/common.h`, and module guides), Track C (Simplification, Decomposition & Structural Clarity), and Track D (Visual Quality & Style Audit via delta-checked headless captures against `docs/visual.md`). Load when auditing `git log -p master..<stage>` or reviewing substantial changes.
 ---
 
-# Code Review Checklists (Parallel `pro` Pre-Gate Audits)
+# Code Review Checklists (Parallel Pre-Gate Audits)
 
-Pre-gate review runs as **parallel `Gemini Carbon (High)` tracks** over
-`master..<stage>` so correctness/bug hunting, whole-codebase reuse/cohesion, and
-structural simplification do not compete for attention. All tracks inspect
-`git log --stat master..<stage>` and `git diff master..<stage>` (skip line-by-line
-review of generated `src/engine/glad/gl.{h,c}` except verifying the requested OpenGL
-version header).
+Pre-gate review runs as **parallel tracks** over `master..<stage>` — **Track A
+(Correctness)** on `Model: "Gemini Carbon (High)"` and **Tracks B, C, and D** on
+`Model: "flash"` — so deep correctness/bug hunting, whole-codebase reuse/cohesion,
+structural simplification, and visual audits do not compete for attention. All
+tracks inspect `git log --stat master..<stage>` and `git diff master..<stage>`
+(skip line-by-line review of generated `src/engine/glad/gl.{h,c}` except verifying
+the requested OpenGL version header).
 
 - **Shard Track A on large diffs**: When `master..<stage>` exceeds `~1,500` LOC or
   spans multiple independent subsystems, fan out **Track A** into parallel

@@ -30,8 +30,8 @@ parent) so workers never stall on permission prompts:
 | Tag | Subagent `Model` | Scope |
 | :--- | :--- | :--- |
 | **`[hydrogen]`** | `"flash_lite"` | Mechanical file/code deletions, include sweeps, lifecycle renames, C23 keyword/attribute passes, formatting. |
-| **`[neon]`** | `"flash"` | Nontrivial C implementation, build/Makefile wiring, trivial fixes, unit/fuzz tests, mutation verification (`Workspace: "share"` for disjoint parallel modules). |
-| **`[design]`**, Debugging, & Pre-Gate Audits | `"Gemini Carbon (High)"` | Architectural design specs/tradeoffs, non-trivial bug/fuzz/algorithmic debugging ([`debug`](../debug/SKILL.md)), and parallel pre-review diff audits. |
+| **`[neon]`** & Tracks B/C/D Audits | `"flash"` | Nontrivial C implementation, build/Makefile wiring, trivial fixes, unit/fuzz tests, mutation verification (`Workspace: "share"` for disjoint parallel modules), and Track B/C/D code-review audits. |
+| **`[design]`**, Debugging, & Track A Audit | `"Gemini Carbon (High)"` | Architectural design specs/tradeoffs, non-trivial bug/fuzz/algorithmic debugging ([`debug`](../debug/SKILL.md)), and Track A correctness pre-review audits. |
 
 ## Per-Stage Loop
 
@@ -95,12 +95,12 @@ Execute each sub-task via its tagged subagent tier (`flash_lite` / `flash`):
    decision).
 6. Create an **atomic commit** on `<stage>` prefixed with `<Stage>: ...`.
 
-### 4. Parallel `pro` Pre-Gate Audits
+### 4. Parallel Pre-Gate Audits
 On non-trivial implementation stages (skip on pure deletion or formatting stages),
 once `make check` passes:
-1. Spawn clean-context `research` subagents with
-   `Model: "Gemini Carbon (High)"` **in parallel** over `master..<stage>`, each
-   following its assigned track in
+1. Spawn clean-context `research` subagents **in parallel** over `master..<stage>`,
+   with **Track A** on `Model: "Gemini Carbon (High)"` and **Tracks B, C, and D**
+   on `Model: "flash"`, each following its assigned track in
    [`code-review`](../code-review/SKILL.md):
    - **Track A (`Correctness Reviewer`)**: C23 safety/UB, extreme float regimes,
      concurrency/rollback/re-entrancy, GL/shader/color invariants, UI/UX contracts,

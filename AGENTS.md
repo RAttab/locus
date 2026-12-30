@@ -232,9 +232,9 @@ make clean                  # Wipe and recreate build/
   non-trivial bug, fuzz/AFL, hang, and geometric/algorithmic debugging to
   `Model: "Gemini Carbon (High)"`).
 - **Pre-gate & on-demand audits**: Load
-  [`code-review`](.agents/skills/code-review/SKILL.md) (parallel Correctness +
-  Integration/Reuse + Simplification + Visual `Gemini Carbon (High)` reviewers
-  on `master..<stage>`).
+  [`code-review`](.agents/skills/code-review/SKILL.md) (parallel Correctness on
+  `Gemini Carbon (High)` + Integration/Reuse, Simplification, and Visual on
+  `flash` over `master..<stage>`).
 - **Documentation & backlog**: Load [`sync-docs`](.agents/skills/sync-docs/SKILL.md)
   for doc/skill sync and [`backlog`](.agents/skills/backlog/SKILL.md) for adding
   or promoting TODOs and IDEAs.
