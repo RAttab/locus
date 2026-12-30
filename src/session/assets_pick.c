@@ -77,6 +77,8 @@ bool session_pick_begin_level_bg(map_id level_id)
     if (!lvl) return false;
 
     uint32_t topics = session_pick_begin_topics();
+    if (sess.assets.pick.kind != session_pick_nil)
+        session_pick_record_light_edit();
     session_pick_clear();
     sess.assets.pick.kind = session_pick_level_bg;
     sess.assets.pick.gen++;
@@ -121,6 +123,8 @@ bool session_pick_begin_entities(const map_id *ids, size_t len, enum asset_kind 
     }
 
     uint32_t topics = session_pick_begin_topics();
+    if (sess.assets.pick.kind != session_pick_nil)
+        session_pick_record_light_edit();
     session_pick_clear();
     sess.assets.pick.kind = session_pick_entity;
     sess.assets.pick.gen++;
@@ -174,6 +178,8 @@ bool session_pick_begin_area_op(map_id op_id, enum asset_kind kind)
     }
 
     uint32_t topics = session_pick_begin_topics();
+    if (sess.assets.pick.kind != session_pick_nil)
+        session_pick_record_light_edit();
     session_pick_clear();
     sess.assets.pick.kind = session_pick_area_op;
     sess.assets.pick.gen++;
@@ -198,6 +204,8 @@ bool session_pick_begin_scatter_palette(map_id op_id)
     if (!op || op->kind != map_area_op_scatter) return false;
 
     uint32_t topics = session_pick_begin_topics();
+    if (sess.assets.pick.kind != session_pick_nil)
+        session_pick_record_light_edit();
     session_pick_clear();
     sess.assets.pick.kind = session_pick_scatter_palette;
     sess.assets.pick.gen++;
@@ -223,6 +231,8 @@ bool session_pick_begin_stamp_set(void)
     assert(sess.init);
 
     uint32_t topics = session_pick_begin_topics();
+    if (sess.assets.pick.kind != session_pick_nil)
+        session_pick_record_light_edit();
     session_pick_clear();
     sess.assets.pick.kind = session_pick_stamp_set;
     sess.assets.pick.gen++;
@@ -648,6 +658,8 @@ bool session_pick_apply(void)
     }
 
     if (ok || !sess.map || !session_pick_targets_valid()) {
+        if (!ok && sess.assets.pick.kind != session_pick_nil)
+            session_pick_record_light_edit();
         session_pick_clear();
         session_restore_tool_assets_ctx();
         topics |= session_topic_pick | session_topic_assets;

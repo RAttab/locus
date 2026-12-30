@@ -744,8 +744,11 @@ static struct ui_layout_tree *select_tool_layout(void *ctx)
 static void select_tool_cancel_drag(void *ctx)
 {
     struct select_tool *st = ctx;
+    bool was_dragging = select_tool_is_dragging(st);
     select_cancel_local_drag(st);
     editor_area_bool_cancel_drag();
+    if (was_dragging && !select_tool_is_dragging(st))
+        select_tree_sync(st);
 }
 
 static bool select_tool_is_dragging(const void *ctx)

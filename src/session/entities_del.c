@@ -421,7 +421,6 @@ fail:
 static void session_hist_del_ents_free(void *raw)
 {
     struct session_hist_del_ents *c = raw;
-    session_delta_mark_begin();
     for (size_t i = 0; i < c->brushes.len; ++i) map_brush_free(&c->brushes.v[i]);
     for (size_t i = 0; i < c->paths.len; ++i) map_path_free(&c->paths.v[i]);
     for (size_t i = 0; i < c->walls.len; ++i) map_wall_free(&c->walls.v[i]);
@@ -604,7 +603,6 @@ bool session_del_entities(const map_id *ids, size_t len)
     session_del_collect_pruned_groups(c, &seen);
 
     locus_cleanup(htable_free) struct htable seen_layers = {0};
-    session_delta_mark_begin();
     for (size_t i = 0; i < c->brushes.len; ++i)
         session_del_snap_layer(&seen_layers, c->brushes.v[i].layer_id, &c->prev_orders);
     for (size_t i = 0; i < c->paths.len; ++i)
@@ -658,7 +656,6 @@ bool session_del_entities(const map_id *ids, size_t len)
         session_record_ent_light_edit(sess.map, c->ops.v[i].op.id, bbox_nil());
 
     size_t brush_bytes = c->brushes.len * sizeof(*c->brushes.v);
-    session_delta_mark_begin();
     for (size_t i = 0; i < c->brushes.len; ++i)
         brush_bytes += session_brush_mem_bytes(&c->brushes.v[i]);
 

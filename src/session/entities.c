@@ -182,6 +182,7 @@ map_id session_add_portal(map_id layer_id, const struct map_portal *src)
     }
     struct bbox pbb = map_portal_bounds(src, host);
     if (!bbox_valid(pbb)) return map_id_nil;
+    struct bbox light_bb = session_portal_light_bounds(sess.map, src);
 
     struct session_hist_add_entity *c = mem_alloc_t(c);
     c->kind = map_kind_portal;
@@ -199,7 +200,7 @@ map_id session_add_portal(map_id layer_id, const struct map_portal *src)
         .domains = dom,
         .inf_height = inf,
         .max_h = mh,
-        .box = pbb,
+        .box = light_bb,
     });
 
     if (!session_push_hist(

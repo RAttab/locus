@@ -183,7 +183,7 @@ void render_light_cache_set_quality(
     c->quality = q;
     if (base_diff) c->lod.has_k = false;
     if (scale_diff || h_diff || bake_diff) c->dyn.dirty_quality = true;
-    if (h_diff) c->dyn.dirty_heights = true;
+    if (h_diff || scale_diff) c->dyn.dirty_heights = true;
     if (h_diff || scale_diff || base_diff) c->batch.heights_valid = false;
     if (bake_diff) render_light_cache_invalidate_all(c, h_diff);
 }
@@ -319,12 +319,19 @@ void render_light_cache_invalidate_box(
             c->dyn.dirty_heights = true;
         }
         else {
-            struct bbox dbox = bbox_pad(
-                    make_bbox(
-                            c->dyn.height.world.x, c->dyn.height.world.y,
-                            c->dyn.height.world.x + c->dyn.height.world.w,
-                            c->dyn.height.world.y + c->dyn.height.world.h),
-                    (double) c->overscan);
+            struct bbox dbox = {0};
+            if (c->dyn.rl) {
+                struct render_proj dpa = render_light_pad_area(c->dyn.rl);
+                dbox = make_bbox(dpa.x, dpa.y, dpa.x + dpa.w, dpa.y + dpa.h);
+            }
+            else {
+                dbox = bbox_pad(
+                        make_bbox(
+                                c->dyn.height.world.x, c->dyn.height.world.y,
+                                c->dyn.height.world.x + c->dyn.height.world.w,
+                                c->dyn.height.world.y + c->dyn.height.world.h),
+                        (double) c->overscan);
+            }
             if (bbox_intersects(dbox, world_box))
                 c->dyn.dirty_heights = true;
         }

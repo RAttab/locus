@@ -189,7 +189,6 @@ static bool session_push_objects_props(
 
     locus_cleanup(htable_free) struct htable seen = {0};
     bool any_changed = false;
-    session_delta_mark_begin();
     for (size_t i = 0; i < len; ++i) {
         const struct map_object *cur = map_object_get_c(sess.map, ids[i]);
         if (!cur || !htable_put(&seen, ids[i], 1).ok) return false;
@@ -218,8 +217,7 @@ static bool session_push_objects_props(
         c->snaps.next[i].spatial_node = c->snaps.prev[i].spatial_node;
 
         session_val_track(c->ids[i]);
-        session_delta_mark_begin();
-    float mh = 0.0f;
+        float mh = 0.0f;
         bool inf = false;
         enum session_light_domain dom = session_light_caster_dom(
                 sess.map, c->snaps.prev[i].layer_id, &mh, &inf);
@@ -511,7 +509,6 @@ bool session_transform_entities(
     locus_cleanup(arr_cleanup) map_id_arr non_portals = {0};
     locus_cleanup(arr_cleanup) map_id_arr portals = {0};
 
-    session_delta_mark_begin();
     for (size_t i = 0; i < len; ++i) {
         if (map_entity_kind(sess.map, ids[i]) == map_kind_group) {
             if (session_entity_locked(ids[i])) continue;
@@ -698,7 +695,6 @@ bool session_reorder_entities(
     locus_cleanup(arr_cleanup) map_id_arr leaves = {0};
     session_zorder_bucket_arr buckets = {0};
 
-    session_delta_mark_begin();
     for (size_t i = 0; i < len; ++i) {
         if (map_entity_kind(sess.map, ids[i]) == map_kind_group) {
             if (session_entity_locked(ids[i])) continue;
@@ -846,7 +842,6 @@ bool session_move_entities_to_layer_pos(
     locus_cleanup(arr_cleanup) map_id_arr moved = {0};
     locus_cleanup(arr_cleanup) map_id_arr need_layer = {0};
 
-    session_delta_mark_begin();
     for (size_t i = 0; i < len; ++i) {
         map_id id = ids[i];
         if (!session_entity_on_active_level(id) ||

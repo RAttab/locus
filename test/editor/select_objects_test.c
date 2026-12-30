@@ -719,6 +719,108 @@ static void t_editor_clipboard_and_save_prefab(void)
     expect(assets_db_info(db, pid_prefab_2, &pinfo));
     expect(str_eq(pinfo.name, str_lit("Guard Post!")));
 
+    // 6. Select -> Items: async thumbnail arrival (tex_gen bump + engine_step())
+    //    and post-drag edit_gen catch-up on mouse release / drag cancel.
+    char mug_png[PATH_MAX] = {0};
+    test_join_path(mug_png, sizeof(mug_png), dir_obj, "mug.png");
+    obj_test_write_png_color(mug_png, 128, 128, make_rgba(80, 140, 200, 255));
+    require(assets_db_scan_sync(db));
+    require(assets_db_thumb_cache_clear(db));
+
+    chrome_workspace_set_tool(session_tool_select, false);
+    chrome_show(chrome_view_tool);
+    session_select_clear();
+    engine_step();
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.tab_objects", ev_mods_nil);
+    engine_step();
+
+    struct ui_panel *tp = ui_focus_panel();
+    if (!tp) {
+        tools_test_click_elem(test_loc_here(), chrome_view_tool, "panel", ev_mods_nil);
+        tp = ui_focus_panel();
+    }
+    require_not_null(tp);
+    struct ui_tree *tree = (struct ui_tree *) ui_layout_find_id(
+            &tp->layout, str_lit("select.select_tree"));
+    require_not_null(tree);
+
+    uint64_t tgen0 = assets_db_tex_gen(db);
+    map_id mug_id = sel_test_add_obj(
+            lvl->active_layer, 9.0, 10.0, "Mug", "fs:default/objects/props/mug.png");
+    require(expect_ne(mug_id, map_id_nil));
+    engine_step();
+
+    ui_tree_node n_mug = ui_tree_node_nil;
+    for (int step = 0; step < 200; ++step) {
+        n_mug = ui_tree_user(tree, mug_id);
+        if (n_mug != ui_tree_node_nil && ui_tree_at(tree, n_mug)->thumb.tex != 0U)
+            break;
+        engine_step();
+        sys_sleep_until(sys_now() + 2U * sys_msec);
+    }
+    require(expect_ne(n_mug, ui_tree_node_nil));
+    expect_ne(ui_tree_at(tree, n_mug)->thumb.tex, 0U);
+    expect_gt(assets_db_tex_gen(db), tgen0);
+
+    struct map_wall wd = map_wall_default();
+    strbuf_set_cstr(&wd.name, "Drag Wall");
+    map_curve_push(&wd.curve, make_pt(2.0, 13.0));
+    map_curve_push(&wd.curve, make_pt(4.0, 13.0));
+    map_curve_push(&wd.curve, make_pt(6.0, 13.0));
+    map_id w_drag_id = session_add_wall(lvl->active_layer, &wd);
+    map_wall_free(&wd);
+    require(expect_ne(w_drag_id, map_id_nil));
+
+    session_set_cam_center(make_pt(6.0, 10.0));
+    engine_step();
+    tools_test_dblclick_pos(editor_world_to_screen(make_pt(4.0, 13.0)), ev_mods_nil);
+    tools_test_click_elem(test_loc_here(), chrome_view_tool, "select.tab_objects", ev_mods_nil);
+    engine_step();
+    ui_tree_node n_wd = ui_tree_user(tree, w_drag_id);
+    require(expect_ne(n_wd, ui_tree_node_nil));
+    expect_eq(ui_tree_at(tree, n_wd)->badge.id, icon_nil);
+
+    struct pos v2_pos = editor_world_to_screen(make_pt(6.0, 13.0));
+    struct pos fold_pos = editor_world_to_screen(make_pt(2.5, 13.0));
+    ev_inject_mouse(v2_pos, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(fold_pos, true);
+    engine_step();
+    n_wd = ui_tree_user(tree, w_drag_id);
+    require(expect_ne(n_wd, ui_tree_node_nil));
+    expect_eq(ui_tree_at(tree, n_wd)->badge.id, icon_nil);
+
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    n_wd = ui_tree_user(tree, w_drag_id);
+    require(expect_ne(n_wd, ui_tree_node_nil));
+    expect_eq(ui_tree_at(tree, n_wd)->badge.id, icon_warn);
+
+    session_undo();
+    engine_step();
+    n_wd = ui_tree_user(tree, w_drag_id);
+    require(expect_ne(n_wd, ui_tree_node_nil));
+    expect_eq(ui_tree_at(tree, n_wd)->badge.id, icon_nil);
+
+    tools_test_dblclick_pos(editor_world_to_screen(make_pt(4.0, 13.0)), ev_mods_nil);
+    require(expect_eq(editor_curve_edit_entity(), w_drag_id));
+    ev_inject_mouse(v2_pos, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(fold_pos, true);
+    engine_step();
+    n_wd = ui_tree_user(tree, w_drag_id);
+    require(expect_ne(n_wd, ui_tree_node_nil));
+    expect_eq(ui_tree_at(tree, n_wd)->badge.id, icon_nil);
+
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    n_wd = ui_tree_user(tree, w_drag_id);
+    require(expect_ne(n_wd, ui_tree_node_nil));
+    expect_eq(ui_tree_at(tree, n_wd)->badge.id, icon_warn);
+
     editor_test_check_stderr(test_loc_here());
     editor_test_headless_end();
 }

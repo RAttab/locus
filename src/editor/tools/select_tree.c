@@ -516,6 +516,18 @@ static void select_tree_sync_layer(
     }
 }
 
+static bool select_tree_cache_stale(const struct select_tool *st)
+{
+    struct assets_db *db = session_assets_db();
+    uint64_t tex_gen = db ? assets_db_tex_gen(db) : 0U;
+    bool stale_thumbs = st->tree_cache.had_pending_thumbs &&
+                        (tex_gen != st->tree_cache.tex_gen || !(db && assets_db_pending(db)));
+    const struct map *m = session_map();
+    return stale_thumbs ||
+           (m && !select_tool_is_dragging(st) &&
+            st->tree_cache.valid && st->tree_cache.edit_gen != m->edit_gen);
+}
+
 static void select_tree_sync(struct select_tool *st)
 {
     bool tree_visible = chrome_slot(chrome_slot_left) == chrome_view_tool
@@ -541,16 +553,10 @@ static void select_tree_sync(struct select_tool *st)
 
     struct assets_db *db = session_assets_db();
     uint64_t assets_gen = db ? assets_db_gen(db) : 0U;
-    uint64_t tex_gen = db ? assets_db_tex_gen(db) : 0U;
     uint64_t single_sel = (session_select_count() == 1) ? session_select_ids()[0] : 0;
 
-    bool stale_thumbs = st->tree_cache.had_pending_thumbs &&
-                        (tex_gen != st->tree_cache.tex_gen || !(db && assets_db_pending(db)));
-    bool edit_ok = select_tool_is_dragging(st) || st->tree_cache.edit_gen == m->edit_gen;
-
     bool cache_hit = st->tree_cache.valid
-        && !stale_thumbs
-        && edit_ok
+        && !select_tree_cache_stale(st)
         && st->tree_cache.m == m
         && st->tree_cache.lvl_id == lvl->id
         && st->tree_cache.tree_gen == m->tree_gen
@@ -783,8 +789,11 @@ static void select_tree_handle_drop(
 static void select_tree_event(struct select_tool *st)
 {
     (void) ui_input_poll(&st->ui.search);
-    if (!str_eq(strbuf_str(&st->ui.search.buf), strbuf_str(&st->search_last)))
+    if (!str_eq(strbuf_str(&st->ui.search.buf), strbuf_str(&st->search_last)) ||
+        select_tree_cache_stale(st))
+    {
         select_tree_sync(st);
+    }
 
     const struct map *m = session_map();
     if (ui_button_event(&st->ui.sel.all)) {

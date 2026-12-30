@@ -778,12 +778,9 @@ static void select_cancel_local_drag(struct select_tool *st)
     st->drag.hit_id = map_id_nil;
 }
 
-static void select_tool_canvas_event(void *ctx, struct rect area)
+static void select_tool_canvas_event_step(
+        struct select_tool *st, const struct map *m, struct rect area)
 {
-    struct select_tool *st = ctx;
-    const struct map *m = session_map();
-    if (!m) return;
-
     if (chrome_workspace_area_pick()) {
         select_cancel_local_drag(st);
         editor_area_pick_canvas_event(area);
@@ -837,6 +834,18 @@ static void select_tool_canvas_event(void *ctx, struct rect area)
 
     if (!ui_capture_any() && !chrome_point_occluded(mp) && rect_contains(area, mp))
         select_canvas_click(st, m, mp, ppc);
+}
+
+static void select_tool_canvas_event(void *ctx, struct rect area)
+{
+    struct select_tool *st = ctx;
+    const struct map *m = session_map();
+    if (!m) return;
+
+    bool was_dragging = select_tool_is_dragging(st);
+    select_tool_canvas_event_step(st, m, area);
+    if (was_dragging && !select_tool_is_dragging(st))
+        select_tree_sync(st);
 }
 
 static void select_render_group_isolation(

@@ -326,6 +326,20 @@ static void t_session_light_cookie_pick_and_presets(void)
     session_undo();
     expect_eq(map_light_get_c(m, lid)->cookie.asset_id, id_candle);
 
+    // Direct pick-to-pick replacement emits a dirty light edit for the reverted entity.
+    expect(session_pick_begin_entities(&lid, 1, asset_kind_light));
+    expect(session_pick_preview_asset(id_torch));
+    session_clear_dirty();
+    expect(session_pick_begin_stamp_set());
+    size_t pick_elen = 0;
+    const struct session_light_edit *pick_eds = session_light_edits(&pick_elen);
+    require(expect_eq(pick_elen, 1U));
+    expect_eq(pick_eds[0].level_id, lvl0);
+    expect_eq(pick_eds[0].domains, session_light_dom_lights);
+    expect(bbox_contains_bbox(pick_eds[0].box, map_entity_bounds(m, lid)));
+    session_pick_cancel();
+    session_clear_dirty();
+
     // 2. Lighting presets + light_quality / draft_mode round-trip & default level lighting inheritance.
     locus_cleanup(map_light_preset_def_free) struct map_light_preset_def lp =
         map_light_preset_def_from_builtin(map_light_preset_night);
@@ -741,6 +755,162 @@ static void t_session_light_edit_domains(void)
     require(expect_eq(elen, 1U));
     expect_eq(eds[0].level_id, lvl0);
     expect_eq(eds[0].domains, session_light_dom_heights | session_light_dom_albedo);
+    session_clear_dirty();
+
+    // 12. Coalescing bounded <-> nil preserves the unbounded bbox_nil() sentinel.
+    expect(session_set_active_level(lvl0));
+    session_clear_dirty();
+    struct map_object o_coal = map_object_default();
+    o_coal.pos = make_pt(2.5, 2.5);
+    map_id coal_oid = session_add_object(flat_lyr, &o_coal);
+    require(expect_ne(coal_oid, map_id_nil));
+    eds = session_light_edits(&elen);
+    require(expect_eq(elen, 1U));
+    expect(!bbox_is_nil(eds[0].box));
+
+    expect(session_set_level_bg(
+            lvl0, str_lit("fs:bg/a.png"), 64, 64, 1.0, rgba_white(), false, 0));
+    eds = session_light_edits(&elen);
+    require(expect_eq(elen, 1U));
+    expect_eq(eds[0].domains, session_light_dom_albedo);
+    expect(bbox_is_nil(eds[0].box));
+    session_clear_dirty();
+
+    expect(session_set_level_bg(
+            lvl0, str_lit("fs:bg/b.png"), 64, 64, 1.0, rgba_white(), false, 0));
+    eds = session_light_edits(&elen);
+    require(expect_eq(elen, 1U));
+    expect(bbox_is_nil(eds[0].box));
+
+    o_coal.pos = make_pt(3.5, 3.5);
+    map_id coal_oid2 = session_add_object(flat_lyr, &o_coal);
+    map_object_free(&o_coal);
+    require(expect_ne(coal_oid2, map_id_nil));
+    eds = session_light_edits(&elen);
+    require(expect_eq(elen, 1U));
+    expect_eq(eds[0].domains, session_light_dom_albedo);
+    expect(bbox_is_nil(eds[0].box));
+    session_clear_dirty();
+
+    // 13. No-op props edit must not leak push_mark across undo/aborted edits,
+    //     and tx rollback must restore all >= 3 prior dirty entries.
+    expect(session_set_objects_props(
+            &coal_oid2, 1, map_object_get_c(m, coal_oid2), str_lit("NoOp"), 0));
+    session_undo();
+    eds = session_light_edits(&elen);
+    require(expect_eq(elen, 1U));
+    expect_eq(session_light_domains(), session_light_dom_global);
+
+    map_id abort_walls[2] = { wid, 999999ULL };
+    expect(!session_set_walls_curve_flags(
+            abort_walls, 2, true, true, false, false, str_lit("AbortAfterUndo")));
+    eds = session_light_edits(&elen);
+    require(expect_eq(elen, 1U));
+    expect_eq(session_light_domains(), session_light_dom_global);
+    session_clear_dirty();
+
+    struct map_object o_snap = map_object_default();
+    o_snap.pos = make_pt(1.5, 1.5);
+    map_id snap_oid = session_add_object(flat_lyr, &o_snap);
+    map_object_free(&o_snap);
+    require(expect_ne(snap_oid, map_id_nil));
+
+    locus_cleanup(map_light_free) struct map_light snap_ls =
+        session_test_make_light(make_pt(2.0, 7.0), map_light_point, str_nil());
+    map_id snap_lid = session_add_light(lvl0, &snap_ls);
+    require(expect_ne(snap_lid, map_id_nil));
+
+    struct map_light_env snap_env = map_level_c(m, lvl0)->lighting;
+    snap_env.sun.azimuth += 0.1f;
+    expect(session_set_level_lighting(lvl0, &snap_env, str_lit("SnapEnv"), 0));
+
+    eds = session_light_edits(&elen);
+    require(expect_eq(elen, 3U));
+    struct session_light_edit saved_eds[3] = { eds[0], eds[1], eds[2] };
+
+    expect(!session_set_walls_curve_flags(
+            abort_walls, 2, true, true, false, false, str_lit("Abort3")));
+    eds = session_light_edits(&elen);
+    require(expect_eq(elen, 3U));
+    for (size_t i = 0; i < 3U; ++i) {
+        expect_eq(eds[i].level_id, saved_eds[i].level_id);
+        expect_eq(eds[i].domains, saved_eds[i].domains);
+        expect_eq(eds[i].inf_height, saved_eds[i].inf_height);
+        expect_near((double) eds[i].max_h, (double) saved_eds[i].max_h, 1e-6);
+        expect(bbox_eq(eds[i].box, saved_eds[i].box));
+    }
+    session_clear_dirty();
+
+    // Also verify full 64-entry delta snapshot restoration across overflow inside an aborted tx.
+    map_id lvl1_lyr = map_level_c(m, lvl1)->layers.v[0].id;
+    struct map_wall w_flat = map_wall_default();
+    map_curve_push(&w_flat.curve, make_pt(1.0, 12.0));
+    map_curve_push(&w_flat.curve, make_pt(5.0, 12.0));
+    map_id w_flat_id = session_add_wall(flat_lyr, &w_flat);
+    map_wall_free(&w_flat);
+    require(expect_ne(w_flat_id, map_id_nil));
+    session_clear_dirty();
+
+    for (size_t i = 0; i < 64U; ++i) {
+        struct map_object o_fill = map_object_default();
+        o_fill.pos = make_pt(1.0 + 0.1 * (double) i, 1.0);
+        map_id target_lyr = (i & 1U) ? lvl1_lyr : flat_lyr;
+        require(expect_ne(session_add_object(target_lyr, &o_fill), map_id_nil));
+        map_object_free(&o_fill);
+    }
+    eds = session_light_edits(&elen);
+    require(expect_eq(elen, 64U));
+    struct session_light_edit saved_e1 = eds[1];
+    struct session_light_edit saved_e31 = eds[31];
+
+    map_id abort_overflow[3] = { wid, w_flat_id, 999999ULL };
+    expect(!session_set_walls_curve_flags(
+            abort_overflow, 3, true, true, false, false, str_lit("Abort64")));
+    eds = session_light_edits(&elen);
+    require(expect_eq(elen, 64U));
+    expect_eq(eds[1].level_id, saved_e1.level_id);
+    expect_eq(eds[1].domains, saved_e1.domains);
+    expect(bbox_eq(eds[1].box, saved_e1.box));
+    expect_eq(eds[31].level_id, saved_e31.level_id);
+    expect_eq(eds[31].domains, saved_e31.domains);
+    expect(bbox_eq(eds[31].box, saved_e31.box));
+    session_clear_dirty();
+
+    // 14. Toggling light.state on an offset hosted portal covers both the offset
+    //     sprite and the host-wall centerline cutout.
+    struct map_wall w_off = map_wall_default();
+    map_curve_push(&w_off.curve, make_pt(2.0, 16.0));
+    map_curve_push(&w_off.curve, make_pt(10.0, 16.0));
+    map_id w_off_id = session_add_wall(tall_lyr, &w_off);
+    map_wall_free(&w_off);
+    require(expect_ne(w_off_id, map_id_nil));
+
+    struct map_portal p_off_s = map_portal_default();
+    p_off_s.host.id = w_off_id;
+    p_off_s.host.seg = (struct map_seg_pos) { .ix = 0, .t = 0.5 };
+    p_off_s.host.offset = 3.0;
+    p_off_s.cut.enabled = true;
+    p_off_s.cut.scale = 2.0;
+    map_id p_off_id = session_add_portal(tall_lyr, &p_off_s);
+    map_portal_free(&p_off_s);
+    require(expect_ne(p_off_id, map_id_nil));
+    session_clear_dirty();
+
+    struct map_portal p_off_next = map_portal_clone(map_portal_get_c(m, p_off_id));
+    p_off_next.light.state = map_portal_open;
+    expect(session_set_portals_props(
+            &p_off_id, 1, &p_off_next, str_lit("Toggle Offset Portal"), 0));
+    map_portal_free(&p_off_next);
+
+    eds = session_light_edits(&elen);
+    require(expect_eq(elen, 1U));
+    expect_eq(eds[0].domains, session_light_dom_walls);
+    struct bbox off_sprite_bb = map_entity_bounds(m, p_off_id);
+    expect(bbox_contains_bbox(eds[0].box, off_sprite_bb));
+    expect_le(eds[0].box.x0, 5.0);
+    expect_ge(eds[0].box.x1, 7.0);
+    expect_le(eds[0].box.y0, 16.0);
+    expect_ge(eds[0].box.y1, off_sprite_bb.y1);
     session_clear_dirty();
 
     session_test_end(&log);

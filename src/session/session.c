@@ -62,7 +62,7 @@ struct session_delta_snap
     bool active;
     size_t len;
     enum session_light_domain domains;
-    struct session_light_edit head, tail;
+    struct session_light_edit entries[64];
 };
 
 static struct
@@ -194,10 +194,8 @@ static struct session_delta_snap session_delta_capture(void)
         .len = sess.delta.len,
         .domains = sess.delta.domains,
     };
-    if (sess.delta.len > 0) {
-        s.head = sess.delta.entries[0];
-        s.tail = sess.delta.entries[sess.delta.len - 1];
-    }
+    if (s.len > 0)
+        memcpy(s.entries, sess.delta.entries, s.len * sizeof(s.entries[0]));
     return s;
 }
 
@@ -206,10 +204,8 @@ static void session_delta_restore(struct session_delta_snap *s)
     if (!s->active) return;
     sess.delta.len = s->len;
     sess.delta.domains = s->domains;
-    if (s->len > 0) {
-        sess.delta.entries[0] = s->head;
-        sess.delta.entries[s->len - 1] = s->tail;
-    }
+    if (s->len > 0)
+        memcpy(sess.delta.entries, s->entries, s->len * sizeof(sess.delta.entries[0]));
     *s = (struct session_delta_snap) {0};
 }
 
@@ -270,8 +266,8 @@ static void session_record_light_edit(struct session_light_edit ed)
         if (last->level_id == ed.level_id && last->domains == ed.domains) {
             last->inf_height |= ed.inf_height;
             if (ed.max_h > last->max_h) last->max_h = ed.max_h;
-            if (!bbox_is_nil(ed.box))
-                last->box = bbox_is_nil(last->box) ? ed.box : bbox_union(last->box, ed.box);
+            last->box = (bbox_is_nil(last->box) || bbox_is_nil(ed.box))
+                ? bbox_nil() : bbox_union(last->box, ed.box);
             return;
         }
     }
@@ -404,11 +400,35 @@ static struct bbox session_bbox_union_opt(struct bbox a, struct bbox b)
     return bbox_union(a, b);
 }
 
+static struct bbox session_portal_light_bounds(
+        const struct map *m, const struct map_portal *p)
+{
+    if (!m || !p) return bbox_nil();
+
+    struct map_wall host_tmp = {0};
+    const struct map_wall *host = nullptr;
+    if (p->host.id != map_id_nil &&
+        !map_resolve_portal_host(m, p, &host_tmp, &host))
+        return bbox_nil();
+
+    struct bbox bb = map_portal_bounds(p, host);
+    if (!bbox_valid(bb)) return bbox_nil();
+    if (!host) return bb;
+
+    struct map_portal base_p = *p;
+    base_p.host.offset = 0.0;
+    base_p.scale *= p->cut.enabled ? locus_max(1.0, p->cut.scale) : 1.0;
+    struct bbox cut_bb = map_portal_bounds(&base_p, host);
+    if (bbox_valid(cut_bb))
+        bb = bbox_union(bb, bbox_pad(cut_bb, 0.5 * map_wall_thickness(host)));
+    return bb;
+}
+
 static void session_collect_portals_bounds(
         const struct map *m, const map_portal_ref_arr *refs, struct bbox *io_box)
 {
     for (size_t i = 0; i < refs->len; ++i) {
-        struct bbox pbb = map_entity_bounds(m, refs->v[i]->id);
+        struct bbox pbb = session_portal_light_bounds(m, refs->v[i]);
         if (bbox_valid(pbb) && !bbox_is_nil(pbb))
             *io_box = session_bbox_union_opt(*io_box, pbb);
     }
@@ -420,6 +440,10 @@ static struct bbox session_ent_light_bounds(const struct map *m, map_id id)
     if (kind == map_kind_light) {
         const struct map_light *l = map_light_get_c(m, id);
         return l ? session_light_reach_box(l) : map_entity_bounds(m, id);
+    }
+    if (kind == map_kind_portal) {
+        const struct map_portal *p = map_portal_get_c(m, id);
+        return p ? session_portal_light_bounds(m, p) : bbox_nil();
     }
 
     struct bbox bb = map_entity_bounds(m, id);
@@ -555,7 +579,8 @@ static void session_record_ent_light_merge(
         .domains = prev->domains | next.domains,
         .inf_height = prev->inf_height || next.inf_height,
         .max_h = locus_max(prev->max_h, next.max_h),
-        .box = session_bbox_union_opt(prev->box, next.box),
+        .box = (bbox_is_nil(prev->box) || bbox_is_nil(next.box))
+            ? bbox_nil() : bbox_union(prev->box, next.box),
     });
 }
 

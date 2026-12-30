@@ -4367,8 +4367,117 @@ static void t_light_cache_invalidate_box_overscan(void)
     render_light_cache_solve(c, v, nullptr, nullptr);
     expect_eq(render_light_cache_baked_count(c), 2ULL);
 
+    // Dynamic overlay fringe: with scale = 0.25 and overscan = 0.02 on a 128x128 / 2x2 view
+    // (16 texels/world), raw pad = ceil(0.02 * 16) = 1 texel = 0.0625 world, so the
+    // texel-aligned render_light_pad_area(c->dyn.rl) reaches x = 2.5625 while unaligned
+    // bbox_pad(world, overscan) stops at 2.52.
+    render_light_cache_set_quality(c, (struct render_light_cache_opts) {
+        .base_ppc = 64.0f,
+        .overscan = 0.02f,
+        .quality = (struct render_light_opts) {
+            .scale = 0.25f,
+            .disable_obj_shadows = false,
+            .disable_contact_ao = true,
+        },
+    });
+    render_light_cache_dyn_add(c, (struct render_light_src) {
+        .pos = make_pt(1.5, 1.5), .radius = 1.0f, .center = rgba_white(),
+    });
+    render_light_cache_solve(c, v, nullptr, nullptr);
+    require_not_null(c->dyn.rl);
+    expect(c->dyn.height.has);
+    expect(!c->dyn.dirty_heights);
+    struct render_proj dpa = render_light_pad_area(c->dyn.rl);
+    expect_gt(dpa.x + dpa.w, 2.55);
+
+    render_light_cache_invalidate_box(c, make_bbox(2.53, 1.0, 2.55, 1.5), true);
+    expect(c->dyn.dirty_heights);
+
+    render_light_cache_solve(c, v, nullptr, nullptr);
+    expect(!c->dyn.dirty_heights);
+
+    render_light_cache_invalidate_box(c, make_bbox(2.60, 1.0, 2.65, 1.5), true);
+    expect(!c->dyn.dirty_heights);
+
     render_light_cache_free(c);
     engine_test_end();
+}
+
+static void t_light_cache_dyn_scale_retains_shadow(void)
+{
+    const struct dim vp = make_dim(128, 128);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+    uint64_t vram0 = engine_vram_snapshot(false).bytes[engine_vram_lighting_rts];
+
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    const struct render_proj view_w = make_render_proj(0.0, 0.0, 2.0, 2.0);
+
+    locus_cleanup(poly_free) struct poly obj = {0};
+    poly_add_rect(&obj, 0.9, 0.75, 0.2, 0.5, poly_ring_outer);
+    struct light_test_stamp_state st = { .obj = &obj, .height = 10.0f };
+
+    struct render_light_cache *c = render_light_cache_alloc((struct render_light_cache_opts) {
+        .max_layers = 4U,
+        .base_ppc = 64.0f,
+        .overscan = 0.0f,
+        .quality = (struct render_light_opts) {
+            .scale = 1.0f,
+            .disable_contact_ao = true,
+            .soft_obj_shadows = false,
+            .denoise_shadows = false,
+        },
+    });
+    require_not_null(c);
+    render_light_cache_set_env(c, (struct render_light_env) {
+        .ambient = { .out = { .color = rgba_black() } },
+    });
+    render_light_cache_dyn_add(c, (struct render_light_src) {
+        .pos = make_pt(0.5, 1.0), .z = 1.0f, .radius = 1.4f,
+        .center = rgba_white(), .intensity = 1.0f,
+    });
+
+    const struct render_light_cache_view cview = {
+        .viewport = vp,
+        .world_area = view_w,
+        .focus_world = make_pt(1.0, 1.0),
+        .target_ppc = 64.0f,
+    };
+    const struct render_light_composite_opts comp = { .shoulder_knee = 1.0f };
+
+    static constexpr float scales[] = { 1.0f, 0.5f, 1.0f };
+    for (size_t i = 0; i < array_len(scales); ++i) {
+        if (i > 0) {
+            render_light_cache_set_quality(c, (struct render_light_cache_opts) {
+                .base_ppc = 64.0f,
+                .overscan = 0.0f,
+                .quality = (struct render_light_opts) {
+                    .scale = scales[i],
+                    .disable_contact_ao = true,
+                    .soft_obj_shadows = false,
+                    .denoise_shadows = false,
+                },
+            });
+        }
+        uint32_t stamps_before = st.calls;
+        render_light_cache_solve(c, cview, light_test_stamp_cb, &st);
+        expect_gt(st.calls, stamps_before);
+        expect_not_null(c->dyn.rl);
+        expect(c->dyn.rl->cache.has_objs);
+        expect(!c->dyn.dirty_heights);
+
+        locus_cleanup(image_free) struct image img =
+            light_cache_composite_read(vp, c, albedo, comp);
+        expect_gt(image_at(&img, 32, 64)->r, 180);
+        engine_check_px(test_loc_here(), &img, 90, 64, rgba_black(), 2);
+    }
+
+    render_light_cache_free(c);
+    render_target_free(albedo);
+    expect_eq(engine_vram_snapshot(false).bytes[engine_vram_lighting_rts], vram0);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
 }
 
 static void t_light_cache_batch_ao_denoise_parity(void)
@@ -4579,6 +4688,7 @@ static const struct test_case light_tests[] = {
     test_case(light_cache_full_pool_lod_convergence),
     test_case(light_cache_oversubscribed_world_area),
     test_case(light_cache_invalidate_box_overscan),
+    test_case(light_cache_dyn_scale_retains_shadow),
     test_case(light_cache_batch_ao_denoise_parity),
     test_case(light_huge_finite_coords_no_ub),
 };

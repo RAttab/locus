@@ -109,6 +109,7 @@ static hist_id session_tx_end(uint64_t coalesce_key)
     if (!hist_in_tx(sess.hist)) {
         if (!id) session_delta_restore(&sess.delta.tx_mark);
         else sess.delta.tx_mark = (struct session_delta_snap) {0};
+        sess.delta.push_mark = (struct session_delta_snap) {0};
     }
     return id;
 }

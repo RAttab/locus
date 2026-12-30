@@ -479,13 +479,18 @@ static bool session_push_portals_props(
         else if (light_diff) {
             dom = session_light_wall_dom(sess.map, c->next.portals[i].layer_id, wh_next, false, &mh, &inf);
         }
+        struct bbox ed_box = bbox_nil();
+        if (dom != session_light_dom_none) {
+            struct bbox b0 = session_portal_light_bounds(sess.map, &c->prev.portals[i]);
+            struct bbox b1 = session_portal_light_bounds(sess.map, &c->next.portals[i]);
+            ed_box = (bbox_is_nil(b0) || bbox_is_nil(b1)) ? bbox_nil() : bbox_union(b0, b1);
+        }
         arr_push(&edits, ((struct session_light_edit) {
             .level_id = map_entity_level_id(sess.map, c->ids[i]),
             .domains = dom,
             .inf_height = inf,
             .max_h = mh,
-            .box = dom != session_light_dom_none
-                ? map_entity_bounds(sess.map, c->ids[i]) : bbox_nil(),
+            .box = ed_box,
         }));
     }
 
@@ -500,8 +505,6 @@ static bool session_push_portals_props(
 
     for (size_t i = 0; i < req->len; ++i) {
         if (edits.v[i].domains == session_light_dom_none) continue;
-        struct bbox next_box = map_entity_bounds(sess.map, req->ids[i]);
-        edits.v[i].box = session_bbox_union_opt(edits.v[i].box, next_box);
         session_record_light_edit(edits.v[i]);
     }
     if (req->emit_now)

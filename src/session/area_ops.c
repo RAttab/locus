@@ -221,6 +221,7 @@ bool session_move_area_op(map_id op_id, size_t to_ix)
 
     struct session_hist_move_area_op *c = mem_alloc_t(c);
     *c = (struct session_hist_move_area_op) { .op_id = op_id, .from_ix = from_ix, .to_ix = to_ix };
+    session_delta_mark_begin();
     session_record_ent_light_edit(sess.map, op_id, bbox_nil());
     return session_push_hist(
             &session_hist_move_area_op_ops, c, str_lit("Reorder Area Op"), 0, sizeof(*c),

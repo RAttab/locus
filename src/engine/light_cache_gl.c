@@ -469,6 +469,9 @@ static void light_cache_gl_solve_dyn(
     }
     else {
         if (c->dyn.dirty_quality) {
+            if (fabsf(dopts.scale - c->dyn.rl->opts.scale) > 1e-6f ||
+                fabsf(dopts.overscan - c->dyn.rl->opts.overscan) > 1e-6f)
+                c->dyn.dirty_heights = true;
             render_light_set_quality(c->dyn.rl, dopts);
             c->dyn.dirty_quality = false;
         }
