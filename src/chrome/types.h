@@ -25,7 +25,8 @@ static_assert(sizeof(enum status_type) == 1);
 struct chrome_opts
 {
     bool user_cfg;
-    struct str assets_dir; // Optional isolated assets root (skips ~/.locus assets/cache)
+    bool mount_user_assets; // Read-only mount ~/.locus assets.cfg & assets.idx when !user_cfg
+    struct str assets_dir;  // Optional isolated assets root (skips ~/.locus assets/cache)
 };
 
 struct chrome_script_opts

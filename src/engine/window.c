@@ -317,6 +317,7 @@ void engine_init(void)
 
     if (!gladLoadGL(glfwGetProcAddress)) fail("gladLoadGL");
     engine.gl.ready = true;
+    perf_init();
 
     glEnable(GL_DEBUG_OUTPUT);
     glDebugMessageCallback(&gl_error, nullptr);
@@ -433,16 +434,21 @@ static void engine_wake_reset(void)
 
 static void engine_step_frame(void)
 {
+    perf_frame_begin();
+
     engine.cursor.next = engine_cursor_arrow;
     if (engine.host.event) engine.host.event(engine.host.ctx);
 
     if (engine.view.viewport.w > 0 && engine.view.viewport.h > 0) {
+        perf_gpu_begin();
         render_clear();
         if (engine.host.render) engine.host.render(engine.host.ctx);
         render_draw();
+        perf_gpu_end();
     }
 
     engine_cursor_apply();
+    perf_frame_end();
 }
 
 void engine_loop(void)

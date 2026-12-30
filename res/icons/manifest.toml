@@ -59,6 +59,9 @@ help = "tabler:outline/help-circle"
 warn = "tabler:outline/alert-triangle"
 error = "tabler:outline/alert-circle"
 showcase = "tabler:outline/components"
+gauge = "tabler:outline/gauge"
+pause = "tabler:outline/player-pause"
+play = "tabler:outline/player-play"
 
 # Panels, viewport, & grid
 panel_left = "tabler:outline/layout-sidebar"

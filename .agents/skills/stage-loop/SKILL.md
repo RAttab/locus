@@ -31,7 +31,7 @@ parent) so workers never stall on permission prompts:
 | :--- | :--- | :--- |
 | **`[hydrogen]`** | `"flash_lite"` | Mechanical file/code deletions, include sweeps, lifecycle renames, C23 keyword/attribute passes, formatting. |
 | **`[neon]`** | `"flash"` | Nontrivial C implementation, build/Makefile wiring, trivial fixes, unit/fuzz tests, mutation verification (`Workspace: "share"` for disjoint parallel modules). |
-| **`[design]`**, Debugging, & Pre-Gate Audits | `"pro"` | Architectural design specs/tradeoffs, non-trivial bug/fuzz/algorithmic debugging ([`debug`](../debug/SKILL.md)), and parallel pre-review diff audits. |
+| **`[design]`**, Debugging, & Pre-Gate Audits | `"Gemini Carbon (High)"` | Architectural design specs/tradeoffs, non-trivial bug/fuzz/algorithmic debugging ([`debug`](../debug/SKILL.md)), and parallel pre-review diff audits. |
 
 ## Per-Stage Loop
 
@@ -43,7 +43,7 @@ git checkout -b <stage> master
 
 ### 2. Design Gate (`[design]` tasks)
 Before implementing `[design]` items:
-1. Run architectural analysis on `Model: "pro"` to evaluate credible alternatives
+1. Run architectural analysis on `Model: "Gemini Carbon (High)"` to evaluate credible alternatives
    with concise complexity/benefit tradeoffs, concrete C23 header declarations, and
    sample call-site code demonstrating API ergonomics. For algorithmic or
    multi-phase stages, specify upfront: (a) phase `.c` file breakdown (`<= ~700`
@@ -98,8 +98,9 @@ Execute each sub-task via its tagged subagent tier (`flash_lite` / `flash`):
 ### 4. Parallel `pro` Pre-Gate Audits
 On non-trivial implementation stages (skip on pure deletion or formatting stages),
 once `make check` passes:
-1. Spawn clean-context `research` subagents with `Model: "pro"` **in parallel** over
-   `master..<stage>`, each following its assigned track in
+1. Spawn clean-context `research` subagents with
+   `Model: "Gemini Carbon (High)"` **in parallel** over `master..<stage>`, each
+   following its assigned track in
    [`code-review`](../code-review/SKILL.md):
    - **Track A (`Correctness Reviewer`)**: C23 safety/UB, extreme float regimes,
      concurrency/rollback/re-entrancy, GL/shader/color invariants, UI/UX contracts,

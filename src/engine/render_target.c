@@ -16,6 +16,7 @@ struct render_target
     enum render_target_fmt fmt;
     uint8_t samples;
     bool stencil;
+    struct { size_t bytes; enum engine_vram_cat cat; } vram;
 
     struct
     {
@@ -31,6 +32,18 @@ struct render_target
         GLuint stencil_rbo;
     } resolve;
 };
+
+static uint32_t render_target_bpp(enum render_target_fmt fmt)
+{
+    switch (fmt)
+    {
+    case render_target_fmt_srgb8:   { return 4U; }
+    case render_target_fmt_rgba8:   { return 4U; }
+    case render_target_fmt_rgba16f: { return 8U; }
+    case render_target_fmt_r8:      { return 1U; }
+    default: { assert(false); return 4U; }
+    }
+}
 
 static inline bool render_target_is_linear_fmt(enum render_target_fmt fmt)
 {
@@ -115,11 +128,23 @@ static void render_target_init_gl(struct render_target *t)
         if (status != GL_FRAMEBUFFER_COMPLETE)
             failf("[gl:fbo] incomplete msaa framebuffer (0x%x)", status);
     }
+
+    uint64_t px = (uint64_t) w * (uint64_t) h;
+    uint64_t bpp = (uint64_t) render_target_bpp(t->fmt);
+    uint64_t bytes = px * bpp;
+    if (t->samples == 0 && t->stencil) bytes += px;
+    if (t->samples > 0) {
+        bytes += (uint64_t) t->samples * px * bpp;
+        if (t->stencil) bytes += (uint64_t) t->samples * px;
+    }
+    t->vram.bytes = (size_t) bytes;
+    perf_vram_add(t->vram.cat, t->vram.bytes);
 }
 
 static void render_target_destroy_gl(struct render_target *t)
 {
     if (engine_has_gl()) {
+        if (t->vram.bytes) perf_vram_sub(t->vram.cat, t->vram.bytes);
         if (t->msaa.fbo) glDeleteFramebuffers(1, &t->msaa.fbo);
         if (t->msaa.color_rbo) glDeleteRenderbuffers(1, &t->msaa.color_rbo);
         if (t->msaa.stencil_rbo) glDeleteRenderbuffers(1, &t->msaa.stencil_rbo);
@@ -129,6 +154,7 @@ static void render_target_destroy_gl(struct render_target *t)
         if (t->resolve.stencil_rbo) glDeleteRenderbuffers(1, &t->resolve.stencil_rbo);
     }
 
+    t->vram.bytes = 0;
     t->msaa = (typeof(t->msaa)) {0};
     t->resolve = (typeof(t->resolve)) {0};
 }
@@ -172,6 +198,7 @@ struct render_target *render_target_alloc(struct render_target_opts opts)
         .area = opts.area,
         .scale = opts.scale,
         .fmt = opts.fmt,
+        .vram = { .cat = opts.vram_cat ? opts.vram_cat : engine_vram_offscreen_fbos },
         .samples = samples,
         .stencil = opts.stencil,
     };
@@ -462,6 +489,7 @@ static void render_blur_pass(
     glUniform2f(locs->u_dir_step, step_x, step_y);
     glUniform1f(locs->u_radius, radius_px);
     glDrawArrays(GL_TRIANGLES, 0, 3);
+    perf_count_render_draw(1U, 0U, 1U);
 }
 
 void render_target_blur(

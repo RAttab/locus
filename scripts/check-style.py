@@ -144,6 +144,9 @@ WHITE_BLACK_RGB = frozenset({("255", "255", "255"), ("0", "0", "0"), ("0xff", "0
 # Raw libc string and heap calls disallowed outside UNBOUNDED_API_ALLOW (no_unbounded_api).
 UNBOUNDED_FUNCS = frozenset("strlen strcpy strcat sprintf malloc calloc realloc free".split())
 
+# Default scan roots when no CLI paths are given.
+DEFAULT_ROOTS: tuple[str, ...] = ("src", "res/shaders", "bench")
+
 # Process-wide singleton *_close() teardowns permitted only in their owning
 # lifecycle files (no_subsystem_close); maps function -> (allowed files, hint).
 SUBSYSTEM_CLOSE_ALLOW: dict[str, tuple[frozenset[str], str]] = {
@@ -477,7 +480,11 @@ def _check_id_token(
             t.line, "no_concurrency",
             f"concurrency primitive '{t.val}' outside common/utils/engine/assets (keep higher modules single-threaded)",
         )
-    elif ctx.rel.endswith(".c") and t.val in SUBSYSTEM_CLOSE_ALLOW:
+    elif (
+        ctx.rel.endswith(".c")
+        and not ctx.rel.startswith("bench/")
+        and t.val in SUBSYSTEM_CLOSE_ALLOW
+    ):
         nxt = toks[i + 1] if i + 1 < len(toks) else None
         prev = toks[i - 1] if i > 0 else None
         allowed, hint = SUBSYSTEM_CLOSE_ALLOW[t.val]
@@ -1124,11 +1131,11 @@ def resolve_rules(args: argparse.Namespace) -> frozenset[str]:
 def main() -> int:
     """Parse CLI arguments, run checks across target files, and report findings."""
     ap = argparse.ArgumentParser(description="Locus C23 style checker (docs/style.md)")
-    ap.add_argument("paths", nargs="*", help="Files or directories to check (default: src)")
+    ap.add_argument("paths", nargs="*", help="Files or directories to check (default: src, res/shaders, bench)")
     ap.add_argument("--hard", action="store_true", help="Run only zero-false-positive hard rules")
     ap.add_argument(
         "--changed", nargs="?", const="master", metavar="REF",
-        help="Check only modified/untracked src files vs git REF (default: master)",
+        help="Check only modified/untracked src/shaders/bench files vs git REF (default: master)",
     )
     ap.add_argument("--rules", help="Comma-separated subset of rules to run")
     ap.add_argument("--summary", action="store_true", help="Print per-rule hit counts")
@@ -1136,7 +1143,11 @@ def main() -> int:
 
     try:
         rules = resolve_rules(args)
-        files = collect_changed_files(args.changed) if args.changed is not None else collect_files(args.paths)
+        files = (
+            collect_changed_files(args.changed, DEFAULT_ROOTS)
+            if args.changed is not None
+            else collect_files(args.paths, DEFAULT_ROOTS)
+        )
     except (ValueError, RuntimeError) as exc:
         print(f"check-style.py: {exc}", file=sys.stderr)
         return 2

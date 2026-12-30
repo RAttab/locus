@@ -137,6 +137,11 @@ make icons                  # Rasterize & pack res/icons/atlas.webp + src/engine
 make cmds                   # Regenerate src/chrome/cmd_db.{h,c} from src/chrome/cmds.toml
 make visual                 # Run delta-checked headless visual review + HTML gallery
 make visual-assets          # Generate synthetic SVG test asset packs in build/visual/assets/
+make bench                  # Run CPU + headless EGL GPU benchmark suite & record .bench/ trend
+make bench-quick            # Fast iteration benchmark run (~10s)
+make bench-map MAP=<path>   # Benchmark real .locus map or F12 debug dump on discrete GPU
+make bench-stat CASE=<case> # FIFO-gated perf stat HW counters (IPC, L1D/LLC/branch miss %)
+make bench-flame CASE=<case># FIFO-gated perf record + inferno SVG flamegraph under .bench/flames/
 make clean                  # Wipe and recreate build/
 ./scripts/check-docs.py     # Verify relative Markdown links & algos/*.html SVG/anchor invariants
 ./scripts/algos.py preview algos/<page>.html  # Extract & render inline SVGs to PNGs via rsvg-convert
@@ -219,10 +224,11 @@ make clean                  # Wipe and recreate build/
   reply whose sole intent is explicit approval.
 - **Debugging**: Load [`debug`](.agents/skills/debug/SKILL.md) (routes
   non-trivial bug, fuzz/AFL, hang, and geometric/algorithmic debugging to
-  `Model: "pro"`).
+  `Model: "Gemini Carbon (High)"`).
 - **Pre-gate & on-demand audits**: Load
   [`code-review`](.agents/skills/code-review/SKILL.md) (parallel Correctness +
-  Integration/Reuse + Simplification + Visual `pro` reviewers on `master..<stage>`).
+  Integration/Reuse + Simplification + Visual `Gemini Carbon (High)` reviewers
+  on `master..<stage>`).
 - **Documentation & backlog**: Load [`sync-docs`](.agents/skills/sync-docs/SKILL.md)
   for doc/skill sync and [`backlog`](.agents/skills/backlog/SKILL.md) for adding
   or promoting TODOs and IDEAs.

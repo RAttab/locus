@@ -7,39 +7,77 @@ section via C23 `#embed`.
 
 ## Dependencies
 
-### Build-Time Tools
+Dependencies are separated into three tiers: **runtime** (non-dev libraries
+required to run a prebuilt `build/locus` binary), **core build** (tools and
+headers required for `make locus` and `make test`), and **dev / QA / bench**
+(optional tooling for `make check`, `make visual`, `make icons`, `make bench*`,
+and `make afl-*`).
 
-| Tool | Purpose |
-| :--- | :--- |
-| `gcc` | C compiler (`-std=gnu23`, `--embed-dir=.`, `_GNU_SOURCE`, `-march=native`). |
-| `make` | GNU Make build orchestration. |
-| `binutils` (`ar`) | Archiving `liblocus.a`. |
-| `pkg-config` | Resolving compiler and linker flags for external C libraries. |
-| `glslang` | Validating GLSL `#version 450 core` shaders in `res/shaders/`. |
-| `valgrind` | Memory-error and leak checking for `valgrind*` targets (optional for plain builds). |
-| `afl-gcc-fast`, `afl-fuzz` | Optional AFL++ compiler wrapper and fuzzer for coverage-guided `afl-*` targets. |
-| `python3`, `rsvg-convert`, `magick` | Regeneration tools for `make icons` / `make icons-fetch` and visual review (`make visual`, `make visual-assets`), plus `python3` for `make cmds` (not required for offline `make locus` builds). |
+### Runtime Dependencies (Non-Dev)
 
-### Linked Libraries & Runtime Requirements
+Shared libraries dynamically linked by `build/locus` (`DEPS` in
+[`Makefile`](../Makefile)):
 
-Resolved via `pkg-config` (`DEPS` in [`Makefile`](../Makefile)):
-
-| Dependency | `pkg-config` Name | Role |
-| :--- | :--- | :--- |
-| **GLFW 3** | `glfw3` | Resizable window management, monitor workarea/DPI queries, native cursors, clipboard, and keyboard/mouse/scroll input. |
-| **OpenGL 4.5** | `opengl` | Core-profile GPU rendering, `GL_KHR_debug`, 4x MSAA (GLAD 2.0.8 loader in [`src/engine/glad/`](../src/engine/glad), refreshed via [`scripts/update-glad.sh`](../scripts/update-glad.sh)). |
-| **EGL** | `egl` | Windowless OpenGL 4.5 context initialization for headless rendering and captures. |
-| **FreeType 2** | `freetype2` | In-memory OpenType (`.otf`) rasterization and `FT_RENDER_MODE_SDF` generation (`FT_Open_Face` with `FT_OPEN_MEMORY`). |
-| **libpng** | `libpng` | PNG image decoding/encoding with `pHYs` print DPI metadata. |
-| **libwebp** | `libwebp` | WebP lossy and lossless image decoding/encoding. |
-| **libjpeg-turbo** | `libturbojpeg` | JPEG image decoding/encoding with JFIF print DPI metadata. |
-| **glibc (`libm`, `pthread`)** | *(compiler flags `-lm -pthread`)* | Math routines, POSIX threads, and Linux syscalls (`mmap`, `memfd_create`, `getrandom`). |
+| Dependency | `pkg-config` Name | Arch Package | Role |
+| :--- | :--- | :--- | :--- |
+| **GLFW 3** | `glfw3` | `glfw` | Resizable window management, monitor workarea/DPI queries, native cursors, clipboard, and keyboard/mouse/scroll input. |
+| **OpenGL 4.5** | `opengl` | `libglvnd` (+ `mesa` / GPU driver) | Core-profile GPU rendering, `GL_KHR_debug`, 4x MSAA (GLAD 2.0.8 loader in [`src/engine/glad/`](../src/engine/glad), refreshed via [`scripts/update-glad.sh`](../scripts/update-glad.sh)). |
+| **EGL** | `egl` | `libglvnd` (+ `mesa` / GPU driver) | Windowless OpenGL 4.5 context initialization for headless rendering and captures. |
+| **FreeType 2** | `freetype2` | `freetype2` | In-memory OpenType (`.otf`) rasterization and `FT_RENDER_MODE_SDF` generation (`FT_Open_Face` with `FT_OPEN_MEMORY`). |
+| **libpng** | `libpng` | `libpng` | PNG image decoding/encoding with `pHYs` print DPI metadata. |
+| **libwebp** | `libwebp` | `libwebp` | WebP lossy and lossless image decoding/encoding. |
+| **libjpeg-turbo** | `libturbojpeg` | `libjpeg-turbo` | JPEG image decoding/encoding with JFIF print DPI metadata. |
+| **glibc (`libm`, `pthread`)** | *(compiler flags `-lm -pthread`)* | `glibc` | Math routines, POSIX threads, and Linux syscalls (`mmap`, `memfd_create`, `getrandom`). |
 
 **Runtime environment**:
-- Linux x86-64 with an OpenGL 4.5+ capable GPU/driver (or software Mesa via
-  `--software` in headless mode).
+- Linux x86-64 with an OpenGL 4.5+ capable GPU/driver (or software Mesa
+  `llvmpipe` via `--software` in headless mode).
 - `$HOME` set in the environment for windowed mode (`engine_populate()` creates
   `~/.locus`; headless mode skips `~/.locus`).
+
+### Core Build Dependencies
+
+Required to compile `make locus`, `make test`, and `make bench-build` (along
+with development headers for the runtime libraries above):
+
+| Tool | Arch Package | Purpose |
+| :--- | :--- | :--- |
+| `gcc` | `gcc` | C23+ compiler (`-std=gnu23`, `--embed-dir=.`, `_GNU_SOURCE`, `-march=native`). |
+| `make` | `make` | GNU Make build orchestration. |
+| `binutils` (`ar`) | `binutils` | Archiving `liblocus.a`. |
+| `pkg-config` | `pkgconf` | Resolving compiler and linker flags for external C libraries. |
+| `glslang` | `glslang` | Validating GLSL `#version 450 core` shaders in `res/shaders/`. |
+
+### Dev, QA, Visual, Benchmarking & Fuzzing Dependencies
+
+Required only for the full developer workflow (`make check`, `make visual`,
+`make icons`, `make cmds`, `make bench*`, `make afl-*`):
+
+| Category | Tool(s) | Arch Package | Targets / Scripts Enabled |
+| :--- | :--- | :--- | :--- |
+| **Code & doc checks** | `python3` | `python` | `make cmds`, `make cmds-check`, `make style-check`, `make smells`, `scripts/check-docs.py`, `scripts/bench*.py`, `scripts/visual-diff.py`, `scripts/oracle-fuzz.py`. |
+| **Memory & leak QA** | `valgrind`, `debuginfod-find` *(optional)* | `valgrind`, `debuginfod` | `make valgrind*`, `make check` (`debuginfod-find` caches `ld-linux` debuginfo for fast Valgrind EGL runs). |
+| **Icons, visual review & algos** | `rsvg-convert`, `magick` | `librsvg`, `imagemagick` | `make icons`, `make icons-fetch`, `make visual`, `make visual-assets`, `scripts/algos.py preview`. |
+| **CPU/GPU benchmarking** | `taskset`, `powerprofilesctl` *(optional)* | `util-linux`, `power-profiles-daemon` | `make bench*` (`powerprofilesctl` auto-holds the `performance` profile root-free during runs and restores on exit; enable `power-profiles-daemon.service`). |
+| **Hardware profiling & flamegraphs** | `perf`, `inferno-*` | `perf`, `inferno` | `make bench-stat`, `make bench-stat-live`, `make bench-flame`, `make bench-flame-live`, `make bench-flame-diff`, `make bench-annotate`, `make bench-live-report`. |
+| **Coverage-guided fuzzing** | `afl-gcc-fast`, `afl-fuzz` | `afl++` | `make afl-build`, `make afl-*`. |
+| **Optional debugging / interactive profiling** | `gdb`, `ffmpeg`, `samply`, `hotspot` *(AUR)* | `gdb`, `ffmpeg`, `samply` | Non-interactive crash traces, `scripts/compress-video.py`, ad-hoc interactive timeline/`perf.data` inspection. |
+
+#### Arch Linux Quick Setup
+
+```sh
+# Runtime + core build (`make locus`, `make test`)
+sudo pacman -S --needed gcc make binutils pkgconf glslang \
+    glfw libglvnd mesa freetype2 libpng libwebp libjpeg-turbo
+
+# Full dev / QA / visual / bench / profiling suite (`make check`, `make visual`, `make bench*`)
+sudo pacman -S --needed python valgrind debuginfod librsvg imagemagick \
+    util-linux power-profiles-daemon perf inferno gdb
+sudo systemctl enable --now power-profiles-daemon
+
+# Optional fuzzing & ad-hoc interactive profiling
+sudo pacman -S --needed afl++ samply ffmpeg
+```
 
 ## Portable Single-Binary Pipeline
 
@@ -112,7 +150,7 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 
 | Command | Effect |
 | :--- | :--- |
-| `make all` | Validate shaders, build `build/locus`, and run `$(TEST)`. |
+| `make all` | Validate shaders, build `build/locus`, build `bench/*`, and run `$(TEST)`. |
 | `make locus` | Build the standalone `build/locus` executable (compiles code, validates shaders, embeds resources). |
 | `make run` | Build and run `build/locus`. |
 | `make shaders` | Validate all `res/shaders/*` with `glslang --glsl-version 450`. |
@@ -122,9 +160,9 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make icons` | Depends on per-source fetch stamps, rasterizes `res/icons/manifest.toml` into `res/icons/atlas.webp`, regenerates `src/engine/icons_db.{h,c}`, and writes `build/icons/preview.png`. |
 | `make cmds` | Validates [`src/chrome/cmds.toml`](../src/chrome/cmds.toml) via [`scripts/update-cmds.py`](../scripts/update-cmds.py) and regenerates `src/chrome/cmd_db.{h,c}`. |
 | `make cmds-check` | Verifies [`src/chrome/cmd_db.{h,c}`](../src/chrome/cmd_db.h) match `src/chrome/cmds.toml` without writing. |
-| `make style-check` | Runs [`scripts/check-style.py`](../scripts/check-style.py) across `src/` (all 13 `docs/style.md` rules including `struct_grouping` and `out_params`). |
-| `make style-audit` | Runs [`scripts/check-style.py`](../scripts/check-style.py) `--changed` (all 13 rules on modified/untracked `src/` files). |
-| `make smells` | Runs the advisory [`scripts/check-smells.py`](../scripts/check-smells.py) hotspot & clone auditor across `src/`, `res/shaders/`, and `test/` (partitioned top-15 output; exit `0`). |
+| `make style-check` | Runs [`scripts/check-style.py`](../scripts/check-style.py) across `src/`, `res/shaders/`, and `bench/` (all `docs/style.md` rules including `struct_grouping` and `out_params`). |
+| `make style-audit` | Runs [`scripts/check-style.py`](../scripts/check-style.py) `--changed` (all rules on modified/untracked `src/`, `res/shaders/`, and `bench/` files). |
+| `make smells` | Runs the advisory [`scripts/check-smells.py`](../scripts/check-smells.py) hotspot & clone auditor across `src/`, `res/shaders/`, `bench/`, and `test/` (partitioned top-15 output; exit `0`). |
 | `make smells-audit` | Runs [`scripts/check-smells.py`](../scripts/check-smells.py) `--changed` (indexes full repo and filters findings/clusters touching changed files). |
 | `make test` | Build and execute test suites listed in `$(TEST)` (default: `utils geom map assets session ui chrome panels editor engine`). |
 | `make test-<name>` | Build and run a single module test binary `build/test/<name>` (e.g., `make test-utils`). |
@@ -144,7 +182,18 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `make afl-build` | Build AFL++ instrumented test binaries in `build/afl/test/`. |
 | `make afl-setup` | Run `sudo sysctl -w kernel.core_pattern=core` once per reboot for `afl-fuzz`. |
 | `make afl-<name> CASE=<case>` | Launch `afl-fuzz` persistent mode on `<case>` in `build/afl/test/<name>` (seeds from `test/corpus/<CASE>/` if present, `LIBGL_ALWAYS_SOFTWARE=1` via `AFL_ENV`, and `-t $(AFL_TIMEOUT)`). |
-| `make analyze` | Run `gcc -fanalyzer -fsyntax-only` over all top-level `src/`, `test/test.c`, and `test/*_test.c` TUs. |
+| `make analyze` | Run `gcc -fanalyzer -fsyntax-only` over all top-level `src/`, `test/test.c`, `test/*_test.c`, and `bench/*.c` TUs. |
+| `make bench-build` | Compile top-level `bench/` suites (`$(BENCH)`) into `build/bench/`. |
+| `make bench` / `make bench-quick` | Run CPU & headless EGL GPU benchmarks via [`scripts/bench.py`](../scripts/bench.py) (full stats + bootstrap CIs, or fast quick pass), appending to `.bench/history.jsonl`. |
+| `make bench-igpu` / `make bench-sw` | Run `engine` + `editor` GPU suites on the integrated GPU (`--gpu integrated`, saved to `.bench/latest-integrated.json`) or Mesa `llvmpipe` software OpenGL (`--gpu software`, `--iters 2 --warmup 1`, saved to `.bench/latest-software.json`; narrow via `BENCH_ARGS="--filter ..."`). |
+| `make bench-map MAP=<path>` | Benchmark interactive GPU/editor scenarios against a `.locus` file or `F12` debug dump (`debug/*.txt`). |
+| `make bench-compare` | Compare saved `.bench/` JSON baselines or run interleaved A/B benchmarks with Mann-Whitney U significance testing (`BENCH_ARGS`). |
+| `make bench-stat CASE=<case>` | Run FIFO-gated Linux `perf stat` un-multiplexed `:u` HW counter groups (`IPC`, branch/L1D/LLC/dTLB miss rates) via [`scripts/bench-perf.py`](../scripts/bench-perf.py) (`bench-stat-live` profiles live `build/locus`, hotkey-gated by default via `Ctrl+Shift+F3`, or `--all` / `--pid <pid>`). |
+| `make bench-flame CASE=<case>` | Capture FIFO-gated `perf record` + `inferno` SVG flamegraph under `.bench/flames/` (`bench-flame-live` profiles live `build/locus` hotkey-gated by default via `Ctrl+Shift+F3`, or `--all` / `--pid <pid>`, and prints GPU/stage telemetry; `bench-flame-diff` builds A/B differential SVGs). |
+| `make bench-live-report FILE=<path>` | Print a compact CPU/GPU/stage/VRAM summary for a recorded live telemetry JSON (`.bench/live/*.json` or `telemetry.json`). |
+| `make bench-annotate` | Dump source-interleaved `perf annotate --stdio` cycle breakdown over a recorded `perf.data` (defaults to `.bench/flames/latest`). |
+| `make bench-clean` | Remove ephemeral `.bench/{flames,perf,live}` captures while keeping `.bench/history*.jsonl` and `.bench/latest*.json` (pass `PERF_ARGS="--all"` for a full reset; `bench-perf.py` also auto-prunes to the latest 20 runs and strips `perf.data` beyond the newest 3). |
+| `make bench-trend` | Print commit-keyed longitudinal deltas from `.bench/history.jsonl`. |
 | `make check` | Aggregate pre-review gate running `cmds-check`, `style-check`, `all`, `san`, `valgrind`, and `analyze`. |
 | `make clean` | Delete `$(PREFIX)/` and recreate build directories. |
 
@@ -155,6 +204,10 @@ Each top-level module compiles as a **unity translation unit** using `BASE_CFLAG
 | `PREFIX` | `build` | Output directory for objects, processed resources, archives, and binaries. |
 | `TEST` | `utils geom map assets session ui chrome panels editor engine` | Space-separated list of module suites (`test/<name>_test.c`) run by `test`, `san`, `valgrind`, `fuzz*`, and `afl-build`. |
 | `TEST_ARGS` | *(empty)* | Extra CLI flags passed to test binaries (e.g., `make TEST_ARGS="-s arr -k basics" test-utils`). |
+| `BENCH` | `utils geom map io assets ui engine editor` | Space-separated list of per-module benchmark suites (`bench/<name>.c`) built by `bench-build` and `san`. |
+| `BENCH_ARGS` | *(empty)* | Extra CLI flags forwarded to `scripts/bench.py` (`bench`, `bench-quick`, `bench-compare`, `bench-map`, `bench-trend`) or standalone `bench-<suite>` targets. |
+| `MAP` | *(empty)* | `.locus` map or `F12` debug dump path for `make bench-map` (and optional map override for `bench-stat`/`bench-flame`). |
+| `PERF_ARGS` | *(empty)* | Extra CLI flags forwarded to `scripts/bench-perf.py` (`bench-stat`, `bench-flame*`, `bench-annotate`). |
 | `FUZZ_ITERS` | `2000` | Iteration count passed via `FUZZ_ARGS` (`--iters $(FUZZ_ITERS)`). |
 | `FUZZ_ARGS` | `--fuzz --seed random --iters $(FUZZ_ITERS)` | Flags passed to test binaries by `fuzz` and `fuzz-san` targets. |
 | `ORACLE_ITERS` | `64` | Iteration count for `make oracle-deep-fuzz`. |

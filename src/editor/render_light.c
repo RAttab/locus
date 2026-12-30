@@ -185,6 +185,7 @@ static bool editor_light_ensure_targets(
     if (!rt->rl) {
         rt->albedo = render_target_alloc((struct render_target_opts) {
             .viewport = want_px, .area = area, .scale = sc, .fmt = render_target_fmt_srgb8,
+            .vram_cat = engine_vram_lighting_rts,
         });
         rt->rl = render_light_alloc(
                 editor_light_make_opts(lvl, want_px, cam_world, opts.light_scale));
@@ -229,6 +230,7 @@ static bool editor_light_ensure_targets(
         render_target_free(rt->albedo);
         rt->albedo = render_target_alloc((struct render_target_opts) {
             .viewport = want_px, .area = area, .scale = sc, .fmt = render_target_fmt_srgb8,
+            .vram_cat = engine_vram_lighting_rts,
         });
         if (!rt->albedo) {
             editor_light_rt_free(rt);
@@ -360,6 +362,7 @@ static bool editor_light_build_roof_mask(
         *mask_io = render_target_alloc((struct render_target_opts) {
             .viewport = roof_vp, .area = roof_rect,
             .scale = { 1.0f, 1.0f }, .fmt = render_target_fmt_r8,
+            .vram_cat = engine_vram_lighting_rts,
         });
     }
     else if (render_target_viewport(*mask_io).w != roof_vp.w ||
@@ -473,6 +476,7 @@ static void editor_light_ensure_scratch_rt(
             .area = h_rect,
             .scale = { 1.0f, 1.0f },
             .fmt = render_target_fmt_rgba8,
+            .vram_cat = engine_vram_lighting_rts,
         });
     }
     else if (render_target_viewport(*target).w != h_vp.w ||
@@ -545,6 +549,8 @@ static void editor_light_sync_heights(
         struct editor *ed, struct editor_light_rt *rt,
         const struct map *m, const struct map_level *lvl)
 {
+    engine_perf_scope(engine_perf_stage_light_heights, true);
+    engine_perf_count_light_domain(engine_perf_light_heights);
     editor_light_upload_heights(ed, m, lvl, rt->rl, &rt->h_scratch, &rt->h_blur);
     rt->dirty.heights = false;
 }

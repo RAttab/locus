@@ -390,9 +390,11 @@ static enum render_shader render_cmd_shader(enum render_cmd_kind kind)
 static void render_orphan_reserve(GLuint buf, size_t *cap, size_t need_bytes)
 {
     if (need_bytes > *cap) {
+        size_t old_cap = *cap;
         size_t next = locus_max(*cap ? *cap * 2 : (size_t) 4096, need_bytes);
         glNamedBufferData(buf, (GLsizeiptr) next, nullptr, GL_STREAM_DRAW);
         *cap = next;
+        perf_vram_add(engine_vram_gpu_buffers, next - old_cap);
     }
     else {
         glNamedBufferData(buf, (GLsizeiptr) *cap, nullptr, GL_STREAM_DRAW);
@@ -593,6 +595,7 @@ static void render_flush_draw(
                 GL_UNSIGNED_INT,
                 elem_off,
                 (GLint) base_vert);
+        perf_count_render_draw(1U, 0U, cmd->count / 3U);
         return;
     }
 
@@ -600,9 +603,11 @@ static void render_flush_draw(
             GL_TRIANGLES,
             (GLint) ((base_quad + cmd->offset) * render_quad_verts),
             (GLsizei) (cmd->count * render_quad_verts));
+
+    perf_count_render_draw(1U, cmd->count, cmd->count * 2U);
 }
 
-static void render_pass_flush(struct render_pass *pass)
+static void render_pass_flush_exec(struct render_pass *pass)
 {
     if (!engine_has_gl() || !pass->layers.max) return;
 
@@ -636,6 +641,16 @@ static void render_pass_flush(struct render_pass *pass)
     if (st.tex2) glBindTextureUnit(1, 0);
     if (st.vao) glBindVertexArray(0);
     if (st.prog) glUseProgram(0);
+}
+
+static void render_pass_flush(struct render_pass *pass)
+{
+    if (render.pass_idx == 0) {
+        engine_perf_scope(engine_perf_stage_canvas_flush, true);
+        render_pass_flush_exec(pass);
+        return;
+    }
+    render_pass_flush_exec(pass);
 }
 
 
@@ -710,6 +725,8 @@ static void render_close(void)
     }
 
     if (engine_has_gl()) {
+        size_t buf_bytes = render.gl.quad.cap + render.gl.mesh.vbo.cap + render.gl.mesh.ebo.cap;
+        if (buf_bytes) perf_vram_sub(engine_vram_gpu_buffers, buf_bytes);
         if (render.gl.quad.vao) glDeleteVertexArrays(1, &render.gl.quad.vao);
         if (render.gl.quad.ssbo) glDeleteBuffers(1, &render.gl.quad.ssbo);
         if (render.gl.mesh.vao) glDeleteVertexArrays(1, &render.gl.mesh.vao);
@@ -745,8 +762,13 @@ void render_draw(void)
 
     render_pass_flush(pass);
 
-    if (engine_window() && !pass->target)
+    if (engine_window() && !pass->target && render.pass_idx == 0) {
+        perf_gpu_end();
+        sys_ts swap_t0 = sys_now();
         glfwSwapBuffers(engine_window());
+        sys_ts swap_t1 = sys_now();
+        perf_record_swap(swap_t1 >= swap_t0 ? (swap_t1 - swap_t0) : 0ULL);
+    }
 }
 
 render_layer render_layer_push(render_layer n)

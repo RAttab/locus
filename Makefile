@@ -11,6 +11,10 @@
 PREFIX ?= build
 TEST ?= utils geom map io assets session ui chrome panels editor engine
 TEST_ARGS ?=
+BENCH ?= utils geom map io assets ui engine editor
+BENCH_ARGS ?=
+MAP ?=
+PERF_ARGS ?=
 
 FUZZ_ITERS ?= 2000
 FUZZ_ARGS ?= --fuzz --seed random --iters $(FUZZ_ITERS)
@@ -107,7 +111,7 @@ OBJECTS_NO_UI := common utils geom map io assets session engine
 # -----------------------------------------------------------------------------
 
 .PHONY: all
-all: shaders locus test
+all: shaders locus test bench-build
 
 .PHONY: clean
 clean:
@@ -199,7 +203,7 @@ smells-audit:
 define build_flavor
 -include $$(wildcard $(1)/obj/*.d)
 
-$(1)/obj $(1)/test:
+$(1)/obj $(1)/test $(1)/bench:
 	@mkdir -p $$@
 
 $(1)/obj/%.o: src/%.c | $(1)/obj
@@ -245,6 +249,23 @@ $(1)/test/session: $(1)/obj/test-session.o $(1)/obj/test.o $$(foreach obj,$$(OBJ
 
 # Pure headless link check for io (forbids assets/engine/ui/chrome).
 $(1)/test/io: $(1)/obj/test-io.o $(1)/obj/test.o $$(foreach obj,$$(OBJECTS_NO_ENGINE),$(1)/obj/$$(obj).o) $(1)/obj/map.o $(1)/obj/io.o | $(1)/test
+	@echo -e "\e[32m[$(2)]\e[0m $$@"
+	@$$($(3)) -o $$@ $$^ $$(LIBS) $$($(4))
+
+$(1)/obj/bench.o: bench/bench.c | $(1)/obj
+	@echo -e "\e[32m[$(2)]\e[0m $$@"
+	@$$($(3)) -MMD -MP -c -o $$@ $$< $$($(4))
+
+$(1)/obj/bench-scenes.o: bench/scenes.c | $(1)/obj
+	@echo -e "\e[32m[$(2)]\e[0m $$@"
+	@$$($(3)) -MMD -MP -c -o $$@ $$< $$($(4))
+
+.PRECIOUS: $$(foreach b,$$(BENCH),$(1)/obj/bench-$$(b).o $(1)/bench/$$(b))
+$(1)/obj/bench-%.o: bench/%.c | $(1)/obj
+	@echo -e "\e[32m[$(2)]\e[0m $$@"
+	@$$($(3)) -MMD -MP -c -o $$@ $$< $$($(4))
+
+$(1)/bench/%: $(1)/obj/bench-%.o $(1)/obj/bench.o $(1)/obj/bench-scenes.o $(1)/liblocus.a | $(1)/bench
 	@echo -e "\e[32m[$(2)]\e[0m $$@"
 	@$$($(3)) -o $$@ $$^ $$(LIBS) $$($(4))
 endef
@@ -328,7 +349,7 @@ san-%: $(PREFIX)/san/test/%
 	@$< $(TEST_ARGS)
 
 .PHONY: san
-san: $(foreach test,$(TEST),san-$(test))
+san: $(foreach test,$(TEST),san-$(test)) $(foreach b,$(BENCH),$(PREFIX)/san/bench/$(b))
 
 
 # -----------------------------------------------------------------------------
@@ -426,7 +447,8 @@ ANALYZE_SRCS := \
 	src/locus.c \
 	$(foreach obj,$(OBJECTS_LOCUS),src/$(obj).c) \
 	test/test.c \
-	$(wildcard test/*_test.c)
+	$(wildcard test/*_test.c) \
+	$(wildcard bench/*.c)
 ANALYZE_STAMPS := $(patsubst %.c,$(PREFIX)/analyze/%.ok,$(ANALYZE_SRCS))
 
 -include $(patsubst %.ok,%.d,$(ANALYZE_STAMPS))
@@ -447,12 +469,100 @@ check: cmds-check style-check all san valgrind analyze
 
 
 # -----------------------------------------------------------------------------
+# bench & perf
+# -----------------------------------------------------------------------------
+
+.PHONY: bench-build
+bench-build: $(foreach b,$(BENCH),$(PREFIX)/bench/$(b))
+
+.PHONY: bench
+bench: bench-build visual-assets
+	@python3 scripts/bench.py run --bin-dir $(PREFIX)/bench --assets-dir $(PREFIX)/visual/assets $(BENCH_ARGS)
+
+.PHONY: bench-quick
+bench-quick: bench-build visual-assets
+	@python3 scripts/bench.py quick --bin-dir $(PREFIX)/bench --assets-dir $(PREFIX)/visual/assets $(BENCH_ARGS)
+
+.PHONY: bench-igpu
+bench-igpu: bench-build visual-assets
+	@python3 scripts/bench.py quick --bin-dir $(PREFIX)/bench --assets-dir $(PREFIX)/visual/assets --suite engine --suite editor --gpu integrated $(BENCH_ARGS)
+
+.PHONY: bench-sw
+bench-sw: bench-build visual-assets
+	@python3 scripts/bench.py quick --bin-dir $(PREFIX)/bench --assets-dir $(PREFIX)/visual/assets --suite engine --suite editor --gpu software --iters 2 --warmup 1 $(BENCH_ARGS)
+
+.PHONY: bench-compare
+bench-compare:
+	@python3 scripts/bench.py compare $(BENCH_ARGS)
+
+.PHONY: bench-map
+bench-map: bench-build
+	@if [ -z "$(MAP)" ]; then \
+		echo "error: MAP=<path> is required (e.g. make bench-map MAP=debug/dump.txt)" >&2; \
+		exit 2; \
+	fi
+	@python3 scripts/bench.py map --bin-dir $(PREFIX)/bench --map "$(MAP)" $(BENCH_ARGS)
+
+.PHONY: bench-trend
+bench-trend:
+	@python3 scripts/bench.py trend $(BENCH_ARGS)
+
+.PHONY: bench-stat
+bench-stat: bench-build visual-assets
+	@if [ -z "$(CASE)" ]; then \
+		echo "error: CASE=<case> is required (e.g. make bench-stat CASE=bvh_query_bbox_10k)" >&2; \
+		exit 2; \
+	fi
+	@python3 scripts/bench-perf.py stat --bin-dir $(PREFIX)/bench --case "$(CASE)" $(if $(MAP),--map "$(MAP)",--assets-dir $(PREFIX)/visual/assets) $(PERF_ARGS)
+
+.PHONY: bench-flame
+bench-flame: bench-build visual-assets
+	@if [ -z "$(CASE)" ]; then \
+		echo "error: CASE=<case> is required (e.g. make bench-flame CASE=poly_bool_union_rooms)" >&2; \
+		exit 2; \
+	fi
+	@python3 scripts/bench-perf.py flame --bin-dir $(PREFIX)/bench --case "$(CASE)" $(if $(MAP),--map "$(MAP)",--assets-dir $(PREFIX)/visual/assets) $(PERF_ARGS)
+
+.PHONY: bench-flame-live
+bench-flame-live: $(PREFIX)/locus
+	@python3 scripts/bench-perf.py flame-live --locus $(PREFIX)/locus $(PERF_ARGS)
+
+.PHONY: bench-stat-live
+bench-stat-live: $(PREFIX)/locus
+	@python3 scripts/bench-perf.py stat-live --locus $(PREFIX)/locus $(PERF_ARGS)
+
+.PHONY: bench-live-report
+bench-live-report:
+	@if [ -z "$(FILE)" ]; then \
+		echo "error: FILE=<path> is required (e.g. make bench-live-report FILE=.bench/live/live_*.json)" >&2; \
+		exit 2; \
+	fi
+	@python3 scripts/bench-perf.py report "$(FILE)"
+
+.PHONY: bench-flame-diff
+bench-flame-diff:
+	@python3 scripts/bench-perf.py flame-diff $(PERF_ARGS)
+
+.PHONY: bench-annotate
+bench-annotate:
+	@python3 scripts/bench-perf.py annotate $(PERF_ARGS)
+
+.PHONY: bench-clean
+bench-clean:
+	@python3 scripts/bench-perf.py clean $(PERF_ARGS)
+
+bench-%: $(PREFIX)/bench/%
+	@echo -e "\e[32m[bench]\e[0m $@"
+	@$< $(BENCH_ARGS)
+
+
+# -----------------------------------------------------------------------------
 # visual review
 # -----------------------------------------------------------------------------
 
 VISUAL_BASE    ?= master
 VISUAL_SCRIPTS ?=
-VISUAL_HIDPI   ?= workspace curves objects_stress lighting_stress brush_stress
+VISUAL_HIDPI   ?= workspace curves objects_stress lighting_stress brush_stress perf_hud
 VISUAL_SIZE    ?= 1280x800
 
 .PHONY: visual-assets

@@ -204,6 +204,7 @@ static struct render_atlas *editor_brush_atlas_ensure(struct editor_brush_gpu *b
             .slot_px = editor_brush_slot_px,
             .pad_px = 1U,
             .fmt = render_atlas_fmt_r8,
+            .vram_cat = engine_vram_brush_atlas,
         });
     }
     return bg->atlas;
@@ -252,6 +253,9 @@ static render_atlas_slot editor_brush_ensure_chunk_slot(
         struct htable_ret pr = htable_put(&bc->chunks, key, (uint64_t) ix + 1U);
         assert(pr.ok);
     }
+
+    engine_perf_scope(engine_perf_stage_brush_upload, false);
+    engine_perf_count_brush_upload(1U);
 
     uint8_t buf[editor_brush_slot_px * editor_brush_slot_px];
     map_brush_sample_border(b, c, buf);

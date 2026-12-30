@@ -222,6 +222,7 @@ struct render_tex_alloc_opts
     enum render_filter filter;
     bool linear_color; // false -> GL_SRGB8_ALPHA8 (default); true -> GL_RGBA8
     bool no_mipmaps;
+    enum engine_vram_cat vram_cat;
 };
 
 [[nodiscard]] uint32_t render_tex_alloc(
@@ -290,6 +291,7 @@ struct render_target_opts
     enum render_target_fmt fmt;
     uint8_t samples;           // 0 = no MSAA; >0 = MSAA (e.g. 4)
     bool stencil;
+    enum engine_vram_cat vram_cat;
 };
 
 void render_target_free(struct render_target *);

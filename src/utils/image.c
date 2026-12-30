@@ -330,8 +330,35 @@ static bool image_png_dec_run(struct image_png_dec *ctx)
     return true;
 }
 
+// Validates the 8-byte PNG signature + leading 25-byte IHDR chunk and advances r
+// past IHDR. Enforces ISO/IEC 15948 §5.6 (IHDR must be the first chunk), which
+// libpng otherwise relaxes for unknown ancillary chunks under PNG_HANDLE_CHUNK_NEVER.
+static bool image_png_parse_ihdr(
+        struct mread *r, uint32_t *out_w, uint32_t *out_h)
+{
+    uint32_t ihdr_len = 0, w = 0, h = 0;
+    const uint8_t *ihdr_type = nullptr;
+    if (!mread_skip(r, 8) ||
+        !mread_u32_be(r, &ihdr_len) || ihdr_len != 13 ||
+        !(ihdr_type = mread_ptr(r, 4)) || memcmp(ihdr_type, "IHDR", 4) != 0 ||
+        !mread_u32_be(r, &w) || !mread_u32_be(r, &h) ||
+        !mread_skip(r, 9))
+        return false;
+    if (!image_calc_bytes(w, h, nullptr)) return false;
+
+    if (out_w) *out_w = w;
+    if (out_h) *out_h = h;
+    return true;
+}
+
 static struct image image_decode_png(const void *data, size_t len)
 {
+    struct mread hdr = mread_mem(data, len);
+    if (!image_png_parse_ihdr(&hdr, nullptr, nullptr)) {
+        err("png: missing or invalid leading IHDR chunk");
+        return (struct image) {0};
+    }
+
     struct image_png_dec ctx = { .src = data, .len = len };
 
     ctx.png = png_create_read_struct(

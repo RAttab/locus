@@ -55,6 +55,27 @@ struct chrome_style
     {
         struct { struct dim size, min; } modal;
     } shortcuts;
+
+    struct
+    {
+        struct { unit compact, expanded; } w;
+        unit margin, pad, btn_sz, row_h;
+        struct { unit sz; float radius; } swatch;
+        struct { unit h; struct rgba bg; } hdr;
+        struct { unit compact_h, expanded_h, meta_h, pad; } hist;
+        struct rgba bg, well_bg, border, bar_dim;
+        struct { struct rgba ms8, ms16; unit dash, gap; } guide;
+        struct
+        {
+            unit col_w;
+            struct rgba col[engine_perf_stage_len];
+        } stage;
+        struct
+        {
+            unit h, pct_w, sz_w;
+            struct rgba col[engine_vram_len];
+        } vram;
+    } perf_hud;
 };
 
 static struct chrome_style chrome_st;

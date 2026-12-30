@@ -10,6 +10,7 @@
 #include "geom.h"
 
 #include "engine/types.h"
+#include "engine/perf.h"
 #include "engine/engine.h"
 #include "engine/threads.h"
 #include "engine/fonts.h"

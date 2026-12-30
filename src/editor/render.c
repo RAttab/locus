@@ -381,6 +381,7 @@ static void editor_render_level_albedo(
         const struct session_pick_preview *bg_preview,
         bool draw_well)
 {
+    engine_perf_scope(engine_perf_stage_albedo, true);
     render_target_begin(albedo, rgba_nil());
     if (ctx->vis.frame.w > 0 && ctx->vis.frame.h > 0) {
         render_layer al = render_layer_push(3);
@@ -568,6 +569,9 @@ static bool editor_prepare_below_blur(const struct editor_render_ctx *ctx, bool 
                ed->blur.cache.lighting == lit &&
                fabsf(ed->blur.cache.light_scale - lscale) <= 1e-6f;
     if (hit) return true;
+
+    engine_perf_scope_exclusive(engine_perf_stage_blur_below, true);
+    engine_perf_count_light_domain(engine_perf_light_blur);
 
     bool ok = editor_render_below_level(ctx, below_lvl, (struct editor_blur_render_opts) {
         .dst = ed->blur.dst,

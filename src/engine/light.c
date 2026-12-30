@@ -116,6 +116,7 @@ struct render_light
     {
         struct { GLuint tex, fbo; } scratch, out;
     } denoise;
+    size_t vram_tex_bytes;
 
     struct
     {
@@ -568,6 +569,9 @@ void render_light_solve(struct render_light *rl)
     if (!rl->dirty.walls && !rl->dirty.mips && !rl->dirty.ao &&
         !rl->dirty.static_pass && !rl->dirty.final_pass && !need_denoise)
     {
+        engine_perf_count_light_scene(
+                (uint32_t) rl->gpu.walls.len, (uint32_t) rl->gpu.wall_idx.len,
+                rl->gpu.static_cnt, rl->gpu.dyn_cnt);
         return;
     }
 
@@ -576,6 +580,7 @@ void render_light_solve(struct render_light *rl)
         light_gl_upload_buf(
                 rl->ssbo.walls.id, &rl->ssbo.walls.cap,
                 rl->gpu.walls.v, rl->gpu.walls.len * sizeof(rl->gpu.walls.v[0]));
+        engine_perf_count_light_domain(engine_perf_light_walls);
         rl->dirty.walls = false;
     }
 
@@ -616,6 +621,10 @@ void render_light_solve(struct render_light *rl)
         light_gl_run_denoise(rl);
         rl->dirty.denoise = false;
     }
+
+    engine_perf_count_light_scene(
+            (uint32_t) rl->gpu.walls.len, (uint32_t) rl->gpu.wall_idx.len,
+            rl->gpu.static_cnt, rl->gpu.dyn_cnt);
 }
 
 uint32_t render_light_tex(const struct render_light *rl)

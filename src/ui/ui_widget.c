@@ -73,6 +73,7 @@ static bool ui_widget_can_hover(const struct ui_widget *w)
     if (!ui_widget_active(w)) return false;
     if (w->panel && !w->panel->visible) return false;
     if (ui_capture_any() && !ui_capture_is(w)) return false;
+    if (w->panel && w->panel->occluded && !ui_capture_is(w)) return false;
     if (ui_overlay_blocks_panel(w->panel)) return false;
     return true;
 }

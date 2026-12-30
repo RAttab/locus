@@ -15,9 +15,9 @@ interaction design live in [`docs/chrome.md`](../docs/chrome.md).
 | File | Role |
 | :--- | :--- |
 | [`chrome.h`](chrome.h) | Umbrella header (`common.h`, `map.h`, `ui.h`, `assets/types.h`, `session.h`, `chrome/types.h`, `chrome/cmd_db.h`, `chrome/chrome.h`, `chrome/workspace.h`, `chrome/cmd.h`, `chrome/status/status.h`, `chrome/asset_slot.h`). |
-| [`chrome.c`](chrome.c) | Unity translation unit `#include`-ing `chrome/style.{h,c}`, `chrome/cmd_db.c`, `chrome/chrome.c`, `chrome/debug_dump.c`, `chrome/session_cfg.c`, `chrome/autosave.c`, `chrome/file_ops.c`, `chrome/workspace.c`, `chrome/cmd_cfg.c`, `chrome/shortcuts.c`, `chrome/rail.c`, `chrome/status/*.c`, `chrome/asset_slot.c`, and `chrome/script.c` (plus `"assets.h"` for `asset_slot.c` thumbnails). |
-| [`chrome/style.h`](chrome/style.h) / [`.c`](chrome/style.c) | Module-private `chrome_st` style & layout metric singleton initialized from `ui_st` in `chrome_init()` (`drawer`, `rail`, `status` + hint palettes, `asset_slot`, and `shortcuts` modal dimensions). |
-| [`chrome/types.h`](chrome/types.h) | `enum status_type : uint8_t` (`st_info`, `st_warn`, `st_error`), `struct chrome_opts` (`user_cfg`, optional isolated `assets_dir`), and `struct chrome_script_opts` (`default_dpi`, `shot_dir`, `disable_io`). |
+| [`chrome.c`](chrome.c) | Unity translation unit `#include`-ing `chrome/style.{h,c}`, `chrome/cmd_db.c`, `chrome/chrome.c`, `chrome/debug_dump.c`, `chrome/session_cfg.c`, `chrome/autosave.c`, `chrome/file_ops.c`, `chrome/workspace.c`, `chrome/cmd_cfg.c`, `chrome/shortcuts.c`, `chrome/rail.c`, `chrome/perf_hud.c`, `chrome/perf_hud_render.c`, `chrome/status/*.c`, `chrome/asset_slot.c`, and `chrome/script.c` (plus `"assets.h"` for `asset_slot.c` thumbnails). |
+| [`chrome/style.h`](chrome/style.h) / [`.c`](chrome/style.c) | Module-private `chrome_st` style & layout metric singleton initialized from `ui_st` in `chrome_init()` (`drawer`, `rail`, `status` + hint palettes, `asset_slot`, `shortcuts`, and `perf_hud` dimensions/colors). |
+| [`chrome/types.h`](chrome/types.h) | `enum status_type : uint8_t` (`st_info`, `st_warn`, `st_error`), `struct chrome_opts` (`user_cfg`, `mount_user_assets`, optional isolated `assets_dir`), and `struct chrome_script_opts` (`default_dpi`, `shot_dir`, `disable_io`). |
 | [`chrome/cmds.toml`](chrome/cmds.toml) | Declarative TOML manifest (`[scopes]` + per-scope `[cmds.<scope>]`) of built-in scopes and commands (regenerated via `make cmds` / [`scripts/update-cmds.py`](../scripts/update-cmds.py); `kind = "hint"` entries use explicit `{<icon>}` / `{<icon>:<text>}` macros validated against `res/icons/manifest.toml`). |
 | [`chrome/cmd_db.h`](chrome/cmd_db.h) / [`.c`](chrome/cmd_db.c) | Generated `chrome_scope_id`/`chrome_cmd_id` enums, `chrome_hint_tok*` types, and `chrome_builtin_scopes`/`chrome_builtin_scope_views`/`chrome_builtin_cmds`/`chrome_builtin_hint_*` tables (do not edit manually). |
 | [`chrome/chrome.h`](chrome/chrome.h) | Slot/view enums (`chrome_view_*`, `enum chrome_prefs_tab`) & parsers, `enum chrome_topic` (`chrome_topic_slots`, `chrome_topic_cmds`), `struct chrome_view_state` (including `.topics`, `.dirty`, `.default_back`, `.modal`, `.fn.{show_arg,sync,debug_dump}`), `chrome_init(struct chrome_opts)`/`chrome_close()`, `chrome_register`, `chrome_set_level_renderer()`/`chrome_level_renderer()`, `chrome_close_req()`, `chrome_is_user_cfg()`, `chrome_drawer_alloc`, visibility (`chrome_show_arg`, `chrome_sync_view`), element lookup, logging, and script runner APIs. |
@@ -31,7 +31,8 @@ interaction design live in [`docs/chrome.md`](../docs/chrome.md).
 | [`chrome/cmd_cfg.c`](chrome/cmd_cfg.c) | Built-in seeding into `ui_scope`/`ui_cmd` and delta-only `(keybindings ...)` persistence in `~/.locus/locus.cfg` (coexisting alongside [`engine`](engine.md)'s `(window ...)` form via `config_splice_form()`): `chrome_cmd_config_path`/`load`/`save`, fixed/hint rejection, unknown-command retention & conflict warnings across late `chrome_cmd_add()`, and `ui_cmd_epoch()` staleness check. |
 | [`chrome/shortcuts.c`](chrome/shortcuts.c) | First-class `?` shortcut reference modal (`chrome_shortcuts_init`, `chrome_shortcuts_is_open`) using `.modal = &s->modal` + `.topics = chrome_topic_cmds`, preserving pre-modal focus/scopes (`s->modal.prev_focus.panel->scope`), live filter `ui_input`, `All`/`Active`/`Conflicts` `ui_tabs`, 4-column `ui_table`, and conflict summary. |
 | [`chrome/asset_slot.h`](chrome/asset_slot.h) / [`.c`](chrome/asset_slot.c) | Reusable `34px`-tall left-panel asset slot widget (`struct chrome_asset_slot`, `chrome_asset_slot_new()`, `chrome_asset_slot_set()`, `chrome_asset_kind_icon()`) rendering a `26×26` thumbnail/placeholder swatch, name, and subtitle across `idle`, `active` (cool blue tool-binding), and `picking` (warm amber live-audition) modes with keyboard/mouse activation. |
-| [`chrome/rail.c`](chrome/rail.c) | Fixed `38px` left icon rail (`chrome_rail_init`, subscribed to `session_topic_tool \| chrome_topic_slots` with `fn.sync`, reading `chrome_tool_ui_info()`, Locus `≡` button `.id = "menu_btn"` + popup `"menu"` with New/Open/Recent Files submenu/Save/Save As/Export/Prefs/Shortcuts/Quit, 9 tool toggles `V..L`, 4 drawer toggles `M, Y, H, X`, and compact-height scaling). |
+| [`chrome/rail.c`](chrome/rail.c) | Fixed `38px` left icon rail (`chrome_rail_init`, subscribed to `session_topic_tool \| chrome_topic_slots` with `fn.sync`, reading `chrome_tool_ui_info()`, Locus `≡` button `.id = "menu_btn"` + popup `"menu"` with New/Open/Recent Files submenu/Save/Save As/Export/Prefs/Shortcuts/`F3` Performance HUD/Quit, 9 tool toggles `V..L`, 4 drawer toggles `M, Y, H, X`, and compact-height scaling). |
+| [`chrome/perf_hud.c`](chrome/perf_hud.c), [`chrome/perf_hud_render.c`](chrome/perf_hud_render.c) | Live `F3` floating Performance & VRAM HUD (`chrome_view_perf_hud`, `chrome_perf_hud_init()`, `chrome_perf_hud_dump()`): top-right auto-shifted panel above `chrome_slot_back` with `120`-frame stacked stage histogram, `Ctrl+Shift+F3` / Record button live telemetry + Linux `perf` FIFO gating, `Shift+F3` pause/inspect bar selection, peak reset, compact/expanded toggle, VRAM breakdown, and `F12` debug dump telemetry. |
 | [`chrome/status/status.h`](chrome/status/status.h), [`ui.c`](chrome/status/ui.c), [`popovers.c`](chrome/status/popovers.c), [`hints.c`](chrome/status/hints.c), [`status.c`](chrome/status/status.c) | Fixed `24px` bottom status bar (`chrome_status_init`, `chrome_status_close_popups()`, subscribed to `session_topic_{levels,layers,viewport,cursor,pick} \| chrome_topic_cmds \| chrome_topic_slots` with `fn.sync`): active level/layer quick-switch popovers with inline eye/lock toggles, centered structured `ui_cmd_active_hints()` strip (prioritizing `editor.pick` in warm-amber `ui_st.pick` styling, `editor.area_pick`, `chrome_workspace_area_bool()` with `editor.area_brush` when active and ruler off, `editor.text_edit`, `editor.curve_edit`, and `editor.group_edit`, while suppressing `editor.area` hints during `editor.area_brush` or plain `Select` inspection; temporarily overridden by `chrome_status_log*`), cursor coords, 6 toggles, and zoom menu. |
 | [`chrome/script.c`](chrome/script.c) | S-expression UI automation & visibility script runner (`chrome_script_run_mem_opts()`, `chrome_script_run_file_opts()`, `chrome_script_run_mem()`, `chrome_script_run_file()`, `chrome_drain_assets()`). |
 
@@ -55,6 +56,11 @@ objects and an active slot table `chrome.slots[chrome_slot_len]`:
     `Print / Image`, `Portable .locus`, and `Dungeondraft` tabs).
   - `chrome_view_prefs`: `Preferences & Presets` modal (`prefs.*`, opened via
     `chrome_show_arg(chrome_view_prefs, chrome_prefs_tab_*)`).
+- **Floating on-demand views** (`slots == chrome_slot_nil`, `panel == nullptr`,
+  `modal == nullptr`, `no_auto_show = true`, toggled via `chrome_visible()` /
+  `chrome_view_state.visible`):
+  - `chrome_view_perf_hud`: Top-right floating Performance & VRAM HUD (`F3`
+    toggle, `Shift+F3` pause/resume; auto-shifted left of `chrome_slot_right`).
 - **Dockable slots (`enum chrome_slot` bitmask)**:
   - `chrome_slot_back` (`1 << 0`): Canvas area beside `chrome_view_rail` and above
     `chrome_view_status` (`chrome_view_editor` marked `.default_back = true` on
@@ -67,9 +73,9 @@ objects and an active slot table `chrome.slots[chrome_slot_len]`:
     zero canvas reflow.
 
 `chrome_point_occluded(struct pos p)` returns `true` when `p` falls inside an active
-overlay (`ui_overlay_active()`), `chrome_view_rail`, `chrome_view_status`, or an active
-`chrome_slot_left` / `chrome_slot_right` drawer so `chrome_slot_back` views suppress canvas
-hover/clicks behind overlays.
+overlay (`ui_overlay_active()`), `chrome_view_perf_hud`, `chrome_view_rail`,
+`chrome_view_status`, or an active `chrome_slot_left` / `chrome_slot_right` drawer so
+`chrome_slot_back` views suppress canvas hover/clicks behind overlays.
 
 Each view registers a `struct chrome_view_state` via `chrome_register()`:
 - `state`: Opaque view-owned state pointer.
@@ -114,7 +120,7 @@ headless visual review scripts live in
 [`test/chrome/captures/`](../test/chrome/captures/) (`workspace.cfg`,
 `workspace_drawers.cfg`, `export_modal.cfg`, `assets.cfg`, `area_stress.cfg`,
 `brush_stress.cfg`, `curves.cfg`, `lighting_matrix.cfg`, `lighting_stress.cfg`,
-`objects_stress.cfg`, `ribbon_stress.cfg`, `widgets.cfg`), driven by `make visual`
+`objects_stress.cfg`, `ribbon_stress.cfg`, `widgets.cfg`, `perf_hud.cfg`), driven by `make visual`
 ([`scripts/visual-diff.py`](../scripts/visual-diff.py) +
 [`scripts/gen-test-assets.py`](../scripts/gen-test-assets.py)); see
 [`ui-capture`](../.agents/skills/ui-capture/SKILL.md).
@@ -138,7 +144,7 @@ headless visual review scripts live in
 | `<btn>` | `left` \| `right` \| `middle` | Mouse button code (`enum ev_button_code`). |
 | `<mods>` | Zero or more of `alt`, `ctrl`, `shift` | Bitwise-ORed into `enum ev_mods`. |
 | `<key>` | Printable char symbol/string (`a`, `"-"`, `" "`) or special name | Specials: `space`, `escape`, `return`, `tab`, `backspace`, `insert`, `delete`, `right`, `left`, `down`, `up`, `page_up`, `page_down`, `home`, `end`, `f1`..`f12`. |
-| `<view>` | `rail` \| `status` \| `editor` \| `tool` \| `map` \| `scene` \| `history` \| `showcase` \| `assets` \| `light` \| `shortcuts` \| `new_map` \| `export` \| `prefs` | Must be registered in `chrome.views[]`. |
+| `<view>` | `rail` \| `status` \| `editor` \| `tool` \| `map` \| `scene` \| `history` \| `showcase` \| `assets` \| `light` \| `shortcuts` \| `new_map` \| `export` \| `prefs` \| `perf_hud` | Must be registered in `chrome.views[]`. |
 | `<slot>` | `back` \| `right` \| `left` | Must be in `chrome.views[view].slots`. |
 
 ### Command Reference
@@ -171,8 +177,8 @@ panels consume clicks/keys before the canvas sees them:
 
 | Phase | Order |
 | :--- | :--- |
-| **`chrome_event()`** | `session_tick()` -> `chrome_topic_cmds` fanout + open-modal `fn.sync()` -> `ui_overlay_event()` (returns early if modal open) -> `ui_cmd_dispatch()` -> active `fn.sync()` + `fn.event()` across `rail`, `status`, `slot_left`, `slot_right`, `slot_back` -> `chrome_workspace_event()` |
-| **`chrome_render()`** | `fn.sync()` flush -> `slot_back` (canvas area right of `rail`, above `status`) -> `render_layer_push_max()` -> `rail`, `status`, `slot_left`, `slot_right` (overlay drawers) -> open-modal `fn.sync()` flush + `ui_overlay_render()` (popups/modals) -> `render_layer_push_max()` -> `ui_tooltip_render()` |
+| **`chrome_event()`** | `session_tick()` -> `chrome_topic_cmds` fanout + open-modal `fn.sync()` -> `ui_overlay_event()` (returns early if modal open) -> `ui_cmd_dispatch()` -> `chrome_view_perf_hud` (marks `slot_left`/`slot_right` `panel->occluded` on overlap) -> active `fn.sync()` + `fn.event()` across `rail`, `status`, `slot_left`, `slot_right`, `slot_back` -> `chrome_workspace_event()` |
+| **`chrome_render()`** | `fn.sync()` flush -> `slot_back` (canvas area right of `rail`, above `status`) -> `render_layer_push_max()` -> `rail`, `status`, `slot_left`, `slot_right` (overlay drawers) -> `render_layer_push_max()` -> `chrome_view_perf_hud` -> open-modal `fn.sync()` flush + `ui_overlay_render()` (popups/modals) -> `render_layer_push_max()` -> `ui_tooltip_render()` |
 
 If a view has an attached `panel`, `chrome_event()` runs `ui_panel_event()` before
 `state->fn.event()` (auto-hiding on close button or skipping if hidden/blocked

@@ -52,6 +52,7 @@ struct ui_panel
     bool visible;
     bool closable;
     bool movable;
+    bool occluded;
 
     struct ui_str title;
     struct rect close;

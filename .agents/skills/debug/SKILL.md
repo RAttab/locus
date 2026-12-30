@@ -9,9 +9,10 @@ description: Diagnoses and fixes non-trivial bugs, fuzz/AFL failures, sanitizer 
 
 Always run non-trivial debugging—especially geometric algorithms (`src/geom/`),
 rendering/shaders (`src/engine/`, `res/shaders/`), fuzz/AFL reproducers,
-memory/lifetime bugs, and hangs/timeouts—on **`Model: "pro"`** (delegate to a
-clean-context `self` subagent pinned to `Model: "pro"` so investigation and
-rebuild turns do not bloat the main conversation).
+memory/lifetime bugs, and hangs/timeouts—on **`Model: "Gemini Carbon (High)"`**
+(delegate to a clean-context `self` subagent pinned to
+`Model: "Gemini Carbon (High)"` so investigation and rebuild turns do not bloat
+the main conversation).
 
 Reserve `flash` strictly for trivial one-line build, include, or typo fixes
 where the root cause is already obvious. Never let a lighter model churn through

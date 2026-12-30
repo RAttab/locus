@@ -68,6 +68,7 @@ static void icons_init(void)
         .wrap_y = render_wrap_clamp,
         .filter = render_filter_linear,
         .no_mipmaps = true,
+        .vram_cat = engine_vram_fonts_icons,
     });
 }
 

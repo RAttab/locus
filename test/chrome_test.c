@@ -309,6 +309,7 @@ constexpr unsigned int chrome_gl_no_error = 0U;
 #include "chrome/cmd_cfg_test.c"
 #include "chrome/script_test.c"
 #include "chrome/shortcuts_test.c"
+#include "chrome/perf_hud_test.c"
 #include "chrome/chrome_test.c"
 
 
@@ -324,6 +325,7 @@ int main(int argc, char **argv)
         test_suite(cmd_cfg),
         test_suite(script),
         test_suite(shortcuts),
+        test_suite(perf_hud),
         test_suite(chrome),
     };
 

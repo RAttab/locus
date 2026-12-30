@@ -21,6 +21,8 @@ enum cli_opt : int
     cli_opt_software,
     cli_opt_assets_dir,
     cli_opt_shot_dir,
+    cli_opt_perf_ctl,
+    cli_opt_perf_out,
 };
 
 struct args
@@ -37,6 +39,7 @@ struct args
     const char *assets_dir;
     const char *map_file;
     struct { const char *path, *dir; } shot;
+    struct { struct str ctl, ack; const char *out; } perf;
 };
 
 
@@ -65,7 +68,9 @@ struct args
         "      --shot-dir <d>  Resolve relative (shot ...) paths under <d>\n"
         "      --assets-dir <d> Use isolated assets directory <d> (skips ~/.locus assets)\n"
         "      --dpi <N>       Default print DPI in [0, 65535] (default: 0)\n"
-        "      --software      Force software rendering (LIBGL_ALWAYS_SOFTWARE=1)\n";
+        "      --software      Force software rendering (LIBGL_ALWAYS_SOFTWARE=1)\n"
+        "      --perf-ctl <c>:<a...> Connect Linux perf --control=fifo:<c>,<a>\n"
+        "      --perf-out <p>  Default output path for live perf telemetry JSON\n";
     fputs(str, out);
     exit(code);
 }
@@ -144,6 +149,8 @@ static struct args parse_args(int argc, char *const argv[])
         { .val = cli_opt_assets_dir, .name = "assets-dir", .has_arg = required_argument },
         { .val = cli_opt_dpi,        .name = "dpi",        .has_arg = required_argument },
         { .val = cli_opt_software,   .name = "software",   .has_arg = no_argument },
+        { .val = cli_opt_perf_ctl,   .name = "perf-ctl",   .has_arg = required_argument },
+        { .val = cli_opt_perf_out,   .name = "perf-out",   .has_arg = required_argument },
         {0},
     };
 
@@ -203,6 +210,20 @@ static struct args parse_args(int argc, char *const argv[])
             break;
         }
         case cli_opt_software: { args.software = true; args.headless = true; break; }
+        case cli_opt_perf_ctl: {
+            if (!optarg || !optarg[0]) usage(1, "empty --perf-ctl");
+            struct str_split cut = str_cut_char(make_str_cstr(optarg), ':');
+            if (!cut.ok || str_empty(cut.head) || str_empty(cut.tail))
+                usage(1, "invalid --perf-ctl (expected <ctl_fifo>:<ack_fifo>)");
+            args.perf.ctl = cut.head;
+            args.perf.ack = cut.tail;
+            break;
+        }
+        case cli_opt_perf_out: {
+            if (!optarg || !optarg[0]) usage(1, "empty --perf-out path");
+            args.perf.out = optarg;
+            break;
+        }
         case '?':
         default: { usage(1, nullptr); }
         }
@@ -235,6 +256,7 @@ static int run_headless(const struct args *args)
             .size = args->size,
             .scale = { args->scale, args->scale },
             .no_msaa = args->no_msaa,
+            .gpu = args->software ? engine_gpu_software : engine_gpu_auto,
         }))
         return 1;
 
@@ -324,5 +346,18 @@ int main(int argc, char *const argv[])
 {
     struct args args = parse_args(argc, argv);
     locus_set_verbose(args.verbose);
-    return args.headless ? run_headless(&args) : run_windowed(&args);
+
+    if (args.perf.out)
+        engine_perf_rec_set_out(make_str_cstr(args.perf.out));
+    if (!str_empty(args.perf.ctl) &&
+        !engine_perf_ctl_open(args.perf.ctl, args.perf.ack))
+    {
+        engine_perf_rec_set_out(str_nil());
+        return 1;
+    }
+
+    int rc = args.headless ? run_headless(&args) : run_windowed(&args);
+    engine_perf_ctl_close();
+    engine_perf_rec_set_out(str_nil());
+    return rc;
 }

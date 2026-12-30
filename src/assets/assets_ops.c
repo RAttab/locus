@@ -259,7 +259,7 @@ static void assets_make_root_id(
 
 static bool assets_db_persist_cfg(const struct assets_db *db)
 {
-    if (strbuf_empty(&db->paths.cfg)) return true;
+    if (db->read_only || strbuf_empty(&db->paths.cfg)) return true;
     return assets_cfg_save(&db->cfg, strbuf_str(&db->paths.cfg));
 }
 

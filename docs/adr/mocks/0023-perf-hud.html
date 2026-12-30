@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Locus UI Mock — Live Performance &amp; VRAM HUD (F3)</title>
+<style>
+  :root {
+    --bg-canvas: #111317;
+    --bg-well: #121419;
+    --bg-panel: #191C22;
+    --bg-header: #1E222A;
+    --bg-ctrl: #242933;
+    --bg-ctrl-hover: #2D3340;
+    --border-subtle: #242933;
+    --border-base: #2E3440;
+    --border-strong: #444D5E;
+    --fg-base: #E2E6EE;
+    --fg-strong: #FFFFFF;
+    --fg-muted: #8E97A8;
+    --fg-disabled: #5A6270;
+    --accent-fg: #38BDF8;
+    --accent-bg: #1B3446;
+    --accent-border: #2C7CA8;
+    --ok: #4ADE80;
+    --warn: #E5A028;
+    --err: #EB6B6B;
+    --st-ui: #64748B;
+    --st-cpu: #38BDF8;
+    --st-brush: #F59E0B;
+    --st-albedo: #4ADE80;
+    --st-height: #A78BFA;
+    --st-ao: #2DD4BF;
+    --st-accum: #FB923C;
+    --st-denoise: #F472B6;
+    --st-blur: #818CF8;
+    --st-flush: #94A3B8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #0B0D10;
+    color: var(--fg-base);
+    font-family: "IBM Plex Sans", system-ui, sans-serif;
+    font-size: 12px;
+    padding: 20px;
+  }
+  .mono { font-family: "IBM Plex Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+  .wrap { max-width: 1260px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  h1 { font-size: 15px; color: var(--fg-strong); font-weight: 600; }
+  .sub { color: var(--fg-muted); margin-top: 3px; font-size: 12px; }
+  .grid {
+    display: grid;
+    grid-template-columns: 276px 360px 360px;
+    gap: 18px;
+    align-items: start;
+  }
+  .col-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--fg-base);
+    margin-bottom: 6px;
+  }
+  .col-note {
+    font-size: 11px;
+    color: var(--fg-muted);
+    margin-bottom: 8px;
+    line-height: 1.4;
+  }
+  .canvas-frame {
+    position: relative;
+    background:
+      radial-gradient(circle at 38% 54%, rgba(232, 138, 54, 0.22), transparent 52%),
+      linear-gradient(135deg, #27231C 0%, #1A1F26 100%);
+    border: 1px solid var(--border-base);
+    border-radius: 3px;
+    padding: 8px;
+    display: flex;
+    justify-content: flex-end;
+    min-height: 220px;
+  }
+  .canvas-frame.with-drawer {
+    padding-right: 0;
+    gap: 0;
+  }
+  .drawer-stub {
+    width: 44px;
+    margin-left: 8px;
+    background: var(--bg-panel);
+    border-left: 1px solid var(--border-base);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-top: 8px;
+    color: var(--fg-muted);
+    font-size: 10px;
+    flex-shrink: 0;
+  }
+  .hud {
+    background: rgba(25, 28, 34, 0.94);
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
+    overflow: hidden;
+    width: 100%;
+  }
+  .hud.compact { width: 248px; }
+  .hud.expanded { width: 344px; }
+  .hud-hdr {
+    height: 26px;
+    background: var(--bg-header);
+    border-bottom: 1px solid var(--border-base);
+    padding: 0 6px 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .hud-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--fg-strong);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .hud-sum {
+    font-size: 11px;
+    color: var(--fg-base);
+    white-space: nowrap;
+  }
+  .hud-sum .muted { color: var(--fg-muted); }
+  .hud-sum .ok { color: var(--ok); }
+  .hud-sum .warn { color: var(--warn); }
+  .hud-sum .err { color: var(--err); }
+  .hud-btns {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .hbtn {
+    width: 20px;
+    height: 20px;
+    border-radius: 2px;
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--fg-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .hbtn:hover {
+    background: var(--bg-ctrl-hover);
+    border-color: var(--border-base);
+    color: var(--fg-strong);
+  }
+  .hbtn.on {
+    background: var(--accent-bg);
+    border-color: var(--accent-border);
+    color: var(--fg-strong);
+  }
+  .hud-body {
+    padding: 6px 8px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .hist-well {
+    background: var(--bg-well);
+    border: 1px solid var(--border-base);
+    border-radius: 3px;
+    padding: 3px 4px 2px;
+  }
+  .hist-meta {
+    display: flex;
+    justify-content: space-between;
+    font-size: 10.5px;
+    color: var(--fg-muted);
+    margin-bottom: 2px;
+  }
+  .vram-row {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .vram-hdr {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+  }
+  .vram-hdr .lbl { color: var(--fg-muted); }
+  .vram-track {
+    height: 6px;
+    background: var(--bg-well);
+    border: 1px solid var(--border-base);
+    border-radius: 2px;
+    overflow: hidden;
+    display: flex;
+  }
+  .vseg { height: 100%; }
+  .sep {
+    height: 1px;
+    background: var(--border-subtle);
+    margin: 2px 0;
+  }
+  .sec-hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--fg-muted);
+  }
+  .tbl {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11px;
+  }
+  .tbl th {
+    text-align: right;
+    font-weight: 600;
+    color: var(--fg-muted);
+    padding: 1px 0 3px;
+    font-size: 10.5px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .tbl th:first-child { text-align: left; }
+  .tbl td {
+    padding: 2px 0;
+    text-align: right;
+    color: var(--fg-base);
+  }
+  .tbl td:first-child {
+    text-align: left;
+    color: var(--fg-base);
+  }
+  .tbl td.dim { color: var(--fg-muted); }
+  .tbl td.warn { color: var(--warn); }
+  .tbl td.err { color: var(--err); }
+  .sw {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 1px;
+    margin-right: 5px;
+    vertical-align: middle;
+  }
+  .kv-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px 10px;
+    font-size: 11px;
+  }
+  .kv {
+    display: flex;
+    justify-content: space-between;
+  }
+  .kv .k { color: var(--fg-muted); }
+  .spike-banner {
+    background: var(--accent-bg);
+    border: 1px solid var(--accent-border);
+    border-radius: 2px;
+    padding: 3px 6px;
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--fg-strong);
+  }
+  .gpu-line {
+    font-size: 10.5px;
+    color: var(--fg-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div>
+    <h1>Locus — Live Performance &amp; VRAM HUD (F3)</h1>
+    <div class="sub">Top-right floating canvas overlay, auto-shifted left of any open right drawer (Assets). Strictly dark drafting-table tokens from docs/visual.md.</div>
+  </div>
+
+  <div class="grid">
+    <!-- 1. COMPACT -->
+    <div>
+      <div class="col-label">1. Compact (Default, 248 px)</div>
+      <div class="col-note">Auto-shifts left of open right drawer. Always-on Tier-1 coarse history warm immediately on F3.</div>
+      <div class="canvas-frame with-drawer">
+        <div class="hud compact" style="align-self: flex-start;">
+          <div class="hud-hdr">
+            <div class="hud-sum mono">
+              <span class="muted">CPU</span> 2.1 <span class="muted">GPU</span> <span class="ok">6.4</span> <span class="muted">ms</span>
+            </div>
+            <div class="hud-btns">
+              <div class="hbtn" title="Pause capture"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></div>
+              <div class="hbtn" title="Reset peaks"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg></div>
+              <div class="hbtn" title="Expand details"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6l6 -6"/></svg></div>
+            </div>
+          </div>
+          <div class="hud-body">
+            <div class="hist-well">
+              <div class="hist-meta mono">
+                <span>120f · p95 14.2 ms</span>
+                <span>scale 24 ms · 8.3/16.6</span>
+              </div>
+              <svg width="222" height="52" viewBox="0 0 222 52" aria-label="Compact frame histogram">
+                <!-- 16.6ms (60Hz) and 8.3ms (120Hz) guide lines -->
+                <line x1="0" y1="16" x2="222" y2="16" stroke="#E5A028" stroke-opacity="0.55" stroke-width="1" stroke-dasharray="3,2"/>
+                <line x1="0" y1="34" x2="222" y2="34" stroke="#4ADE80" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="2,2"/>
+                <!-- Stacked GPU stage bars (60 visible bars @ 3px step) -->
+                <g id="bars-compact"></g>
+              </svg>
+            </div>
+            <div class="vram-row">
+              <div class="vram-hdr">
+                <span class="lbl">VRAM</span>
+                <span class="mono">418 MiB <span style="color:var(--fg-muted)">/ 16.0 GiB</span></span>
+              </div>
+              <div class="vram-track">
+                <div class="vseg" style="width:42%; background:var(--st-cpu);" title="Assets LRU"></div>
+                <div class="vseg" style="width:36%; background:var(--st-accum);" title="Lighting RTs"></div>
+                <div class="vseg" style="width:8%; background:var(--st-albedo);" title="Brush Atlas"></div>
+                <div class="vseg" style="width:6%; background:var(--st-blur);" title="Offscreen FBOs"></div>
+                <div class="vseg" style="width:4%; background:var(--st-flush);" title="Fonts/Icons/Buffers"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="drawer-stub">
+          <div style="writing-mode:vertical-rl; transform:rotate(180deg); margin-top:20px;">Assets</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. EXPANDED LIVE -->
+    <div>
+      <div class="col-label">2. Expanded Live (344 px)</div>
+      <div class="col-note">Tier-2 per-stage CPU/GPU timings (last / p95 / peak), render &amp; light counters, and categorized VRAM breakdown.</div>
+      <div class="canvas-frame">
+        <div class="hud expanded">
+          <div class="hud-hdr">
+            <div class="hud-title">
+              <span>Performance</span>
+              <span class="hud-sum mono"><span class="muted">CPU</span> 2.1 · <span class="muted">GPU</span> <span class="warn">15.8 ms</span></span>
+            </div>
+            <div class="hud-btns">
+              <div class="hbtn" title="Pause capture"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></div>
+              <div class="hbtn" title="Reset peaks"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg></div>
+              <div class="hbtn on" title="Collapse"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 15l6 -6l6 6"/></svg></div>
+            </div>
+          </div>
+          <div class="hud-body">
+            <div class="hist-well">
+              <div class="hist-meta mono">
+                <span>120f · swap 0.4 ms</span>
+                <span>scale 32 ms · 8.3/16.6</span>
+              </div>
+              <svg width="318" height="62" viewBox="0 0 318 62" aria-label="Expanded frame histogram">
+                <line x1="0" y1="30" x2="318" y2="30" stroke="#E5A028" stroke-opacity="0.55" stroke-width="1" stroke-dasharray="3,2"/>
+                <line x1="0" y1="46" x2="318" y2="46" stroke="#4ADE80" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="2,2"/>
+                <g id="bars-live"></g>
+              </svg>
+            </div>
+
+            <div class="sec-hdr">
+              <span>Stages (ms)</span>
+              <span class="mono" style="font-weight:400;">CPU / GPU</span>
+            </div>
+            <table class="tbl mono">
+              <thead>
+                <tr><th>Stage</th><th>CPU</th><th>GPU</th><th>p95</th><th>Peak</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><span class="sw" style="background:var(--st-ui)"></span>Events &amp; UI</td><td>0.31</td><td class="dim">—</td><td>0.45</td><td>0.92</td></tr>
+                <tr><td><span class="sw" style="background:var(--st-cpu)"></span>Mesh Cache</td><td>0.02</td><td class="dim">—</td><td>0.18</td><td>4.10</td></tr>
+                <tr><td><span class="sw" style="background:var(--st-brush)"></span>Brush Upload</td><td>0.00</td><td>0.00</td><td>0.00</td><td>0.84</td></tr>
+                <tr><td><span class="sw" style="background:var(--st-albedo)"></span>Albedo Pass</td><td>0.44</td><td>0.78</td><td>0.91</td><td>1.40</td></tr>
+                <tr><td><span class="sw" style="background:var(--st-height)"></span>Light: Heights</td><td>0.72</td><td>2.64</td><td>2.95</td><td>4.12</td></tr>
+                <tr><td><span class="sw" style="background:var(--st-ao)"></span>Light: AO</td><td>0.05</td><td>1.85</td><td>2.02</td><td>2.41</td></tr>
+                <tr><td><span class="sw" style="background:var(--st-accum)"></span>Light: Accum</td><td>0.19</td><td class="warn">9.42</td><td class="warn">10.10</td><td class="err">17.85</td></tr>
+                <tr><td><span class="sw" style="background:var(--st-denoise)"></span>Light: Denoise</td><td>0.00</td><td>0.00</td><td>0.00</td><td>0.00</td></tr>
+                <tr><td><span class="sw" style="background:var(--st-blur)"></span>Blur Below</td><td>0.00</td><td>0.00</td><td>0.00</td><td>1.95</td></tr>
+                <tr><td><span class="sw" style="background:var(--st-flush)"></span>Canvas &amp; UI</td><td>0.38</td><td>1.12</td><td>1.35</td><td>2.10</td></tr>
+              </tbody>
+            </table>
+
+            <div class="sep"></div>
+            <div class="kv-grid mono">
+              <div class="kv"><span class="k">Draws</span><span>48 (1.4k q)</span></div>
+              <div class="kv"><span class="k">Lights</span><span>17s / 0d</span></div>
+              <div class="kv"><span class="k">Walls</span><span>96 (412 idx)</span></div>
+              <div class="kv"><span class="k">Dirty</span><span>H M A S</span></div>
+            </div>
+
+            <div class="sep"></div>
+            <div class="sec-hdr">
+              <span>VRAM Breakdown</span>
+              <span class="mono" style="color:var(--fg-base); font-weight:400;">418 MiB tracked</span>
+            </div>
+            <div class="vram-track">
+              <div class="vseg" style="width:42%; background:var(--st-cpu);"></div>
+              <div class="vseg" style="width:36%; background:var(--st-accum);"></div>
+              <div class="vseg" style="width:8%; background:var(--st-albedo);"></div>
+              <div class="vseg" style="width:6%; background:var(--st-blur);"></div>
+              <div class="vseg" style="width:4%; background:var(--st-flush);"></div>
+            </div>
+            <table class="tbl mono">
+              <tbody>
+                <tr><td><span class="sw" style="background:var(--st-cpu)"></span>Assets LRU</td><td>184.2 MiB</td><td class="dim">2096 cap</td></tr>
+                <tr><td><span class="sw" style="background:var(--st-accum)"></span>Lighting RTs</td><td>152.6 MiB</td><td class="dim">1.0x</td></tr>
+                <tr><td><span class="sw" style="background:var(--st-albedo)"></span>Brush Atlas</td><td>32.0 MiB</td><td class="dim">32 pages</td></tr>
+                <tr><td><span class="sw" style="background:var(--st-blur)"></span>Offscreen FBOs</td><td>26.4 MiB</td><td class="dim">blur/root</td></tr>
+                <tr><td><span class="sw" style="background:var(--st-flush)"></span>Fonts &amp; Icons</td><td>11.4 MiB</td><td class="dim">2 atlases</td></tr>
+                <tr><td><span class="sw" style="background:var(--st-ui)"></span>GPU Buffers</td><td>11.2 MiB</td><td class="dim">SSBO/VBO</td></tr>
+                <tr><td class="dim">Driver Free</td><td colspan="2" class="dim">14.2 / 16.0 GiB (NVX)</td></tr>
+              </tbody>
+            </table>
+            <div class="gpu-line mono">GPU: AMD Radeon RX 7800 XT (radeonsi, navi32)</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. PAUSED + SPIKE BAR INSPECTION -->
+    <div>
+      <div class="col-label">3. Paused — Spike Bar Inspect</div>
+      <div class="col-note">Click Pause to freeze the 120-frame ring, then hover or click any spike bar to inspect that exact frame's stage costs.</div>
+      <div class="canvas-frame">
+        <div class="hud expanded">
+          <div class="hud-hdr">
+            <div class="hud-title">
+              <span>Performance</span>
+              <span class="hud-sum mono"><span style="color:var(--accent-fg)">Paused</span> · <span class="err">28.7 ms</span></span>
+            </div>
+            <div class="hud-btns">
+              <div class="hbtn on" title="Resume capture"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 4v16l13 -8z"/></svg></div>
+              <div class="hbtn" title="Reset peaks"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg></div>
+              <div class="hbtn on" title="Collapse"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 15l6 -6l6 6"/></svg></div>
+            </div>
+          </div>
+          <div class="hud-body">
+            <div class="hist-well">
+              <div class="hist-meta mono">
+                <span>Hover bar to inspect</span>
+                <span>frame -38</span>
+              </div>
+              <svg width="318" height="62" viewBox="0 0 318 62" aria-label="Paused spike histogram">
+                <line x1="0" y1="30" x2="318" y2="30" stroke="#E5A028" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3,2"/>
+                <line x1="0" y1="46" x2="318" y2="46" stroke="#4ADE80" stroke-opacity="0.35" stroke-width="1" stroke-dasharray="2,2"/>
+                <g id="bars-paused"></g>
+                <!-- Selected spike highlight cursor -->
+                <rect x="215" y="1" width="5" height="60" fill="none" stroke="#38BDF8" stroke-width="1"/>
+              </svg>
+            </div>
+
+            <div class="spike-banner mono">
+              <span>Frame -38 · Dirty: W H M A S</span>
+              <span>CPU 6.2 / GPU 28.7 ms</span>
+            </div>
+
+            <table class="tbl mono">
+              <thead>
+                <tr><th>Stage (Frame -38)</th><th>CPU</th><th>GPU</th><th>Share</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><span class="sw" style="background:var(--st-accum)"></span>Light: Accum</td><td>0.41</td><td class="err">17.85</td><td>62%</td></tr>
+                <tr><td><span class="sw" style="background:var(--st-height)"></span>Light: Heights</td><td>1.18</td><td class="warn">4.12</td><td>14%</td></tr>
+                <tr><td><span class="sw" style="background:var(--st-cpu)"></span>Mesh Cache</td><td class="warn">4.10</td><td class="dim">—</td><td class="dim">CPU</td></tr>
+                <tr><td><span class="sw" style="background:var(--st-ao)"></span>Light: AO</td><td>0.06</td><td>2.41</td><td>8%</td></tr>
+                <tr><td><span class="sw" style="background:var(--st-blur)"></span>Blur Below</td><td>0.22</td><td>1.95</td><td>7%</td></tr>
+                <tr><td><span class="sw" style="background:var(--st-flush)"></span>Canvas &amp; UI</td><td>0.24</td><td>1.42</td><td>5%</td></tr>
+                <tr><td><span class="sw" style="background:var(--st-albedo)"></span>Albedo Pass</td><td>0.38</td><td>0.95</td><td>3%</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function() {
+  const ns = "http://www.w3.org/2000/svg";
+  const colors = ["#94A3B8", "#4ADE80", "#2DD4BF", "#A78BFA", "#E5A028"];
+
+  function drawBars(id, count, w, h, maxMs, spikeIdx) {
+    const g = document.getElementById(id);
+    const step = w / count;
+    const bw = Math.max(1.5, step - 0.8);
+    for (let i = 0; i < count; i++) {
+      const isPan = (i >= 18 && i <= 34) || (i >= 52 && i <= 64);
+      const isSpike = (i === spikeIdx);
+      let segs;
+      if (isSpike) {
+        segs = [1.4, 1.0, 2.4, 6.1, 17.8]; // 28.7 ms spike
+      } else if (isPan) {
+        const j = Math.sin(i * 1.7) * 1.4;
+        segs = [1.1, 0.8, 1.9, 2.6 + j * 0.3, 9.4 + j];
+      } else {
+        const j = Math.cos(i * 0.9) * 0.3;
+        segs = [1.1 + j * 0.2, 0.8, 0.0, 0.0, 0.0];
+      }
+      let y = h;
+      for (let s = 0; s < segs.length; s++) {
+        if (segs[s] <= 0) continue;
+        const sh = Math.max(1, (segs[s] / maxMs) * (h - 2));
+        y -= sh;
+        const r = document.createElementNS(ns, "rect");
+        r.setAttribute("x", (i * step).toFixed(1));
+        r.setAttribute("y", Math.max(1, y).toFixed(1));
+        r.setAttribute("width", bw.toFixed(1));
+        r.setAttribute("height", sh.toFixed(1));
+        r.setAttribute("fill", colors[s]);
+        if (spikeIdx >= 0 && i !== spikeIdx) r.setAttribute("fill-opacity", "0.55");
+        g.appendChild(r);
+      }
+    }
+  }
+
+  drawBars("bars-compact", 74, 222, 52, 24, -1);
+  drawBars("bars-live", 90, 318, 62, 32, -1);
+  drawBars("bars-paused", 90, 318, 62, 32, 61);
+})();
+</script>
+</body>
+</html>
