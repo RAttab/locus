@@ -12,9 +12,10 @@ the stage section when empty). Tasks are tagged by execution tier (see
   renames, syntax/attribute passes, and formatting runs.
 - **`[neon]`** (`flash`): Nontrivial C implementation, build/Makefile wiring,
   bug fixes, unit test authoring, and mutation verification.
-- **`[design]`** (`pro` / Carbon `high`): Architectural spike, API header spec,
-  or naming table settled with human approval before handing implementation off
-  to `[neon]` or `[hydrogen]`.
+- **`[design]`** (`Gemini Carbon (High)` for algorithmic/shader/cross-cutting
+  architecture; `flash` for pattern-following UI/CRUD specs): Architectural
+  spike, API header spec, or naming table settled with human approval before
+  handing implementation off to `[neon]` or `[hydrogen]`.
 
 ---
 

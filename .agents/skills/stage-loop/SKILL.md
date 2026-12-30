@@ -30,8 +30,8 @@ parent) so workers never stall on permission prompts:
 | Tag | Subagent `Model` | Scope |
 | :--- | :--- | :--- |
 | **`[hydrogen]`** | `"flash_lite"` | Mechanical file/code deletions, include sweeps, lifecycle renames, C23 keyword/attribute passes, formatting. |
-| **`[neon]`** & Tracks B/C/D Audits | `"flash"` | Nontrivial C implementation, build/Makefile wiring, trivial fixes, unit/fuzz tests, mutation verification (`Workspace: "share"` for disjoint parallel modules), and Track B/C/D code-review audits. |
-| **`[design]`**, Debugging, & Track A Audit | `"Gemini Carbon (High)"` | Architectural design specs/tradeoffs, non-trivial bug/fuzz/algorithmic debugging ([`debug`](../debug/SKILL.md)), and Track A correctness pre-review audits. |
+| **`[neon]`**, Simple `[design]`, & Tracks B/C/D Audits | `"flash"` | Nontrivial C implementation, build/Makefile wiring, trivial fixes, unit/fuzz tests, mutation verification (`Workspace: "share"` for disjoint parallel modules), pattern-following/UI `[design]` specs, and Track B/C/D code-review audits. |
+| **Complex `[design]`**, Debugging, & Track A Audit | `"Gemini Carbon (High)"` | High-stakes `[design]` specs (algorithmic, geometry, shader/lighting, concurrency, persistence formats, or cross-cutting architecture), non-trivial bug/fuzz/algorithmic debugging ([`debug`](../debug/SKILL.md)), and Track A correctness pre-review audits. |
 
 ## Per-Stage Loop
 
@@ -43,7 +43,10 @@ git checkout -b <stage> master
 
 ### 2. Design Gate (`[design]` tasks)
 Before implementing `[design]` items:
-1. Run architectural analysis on `Model: "Gemini Carbon (High)"` to evaluate credible alternatives
+1. Run design analysis — on `Model: "Gemini Carbon (High)"` for algorithmic,
+   geometry, shader/lighting, concurrency, persistence-format, or cross-cutting
+   architectural specs, or on `Model: "flash"` for pattern-following UI, panel,
+   or standard CRUD feature specs — to evaluate credible alternatives
    with concise complexity/benefit tradeoffs, concrete C23 header declarations, and
    sample call-site code demonstrating API ergonomics. For algorithmic or
    multi-phase stages, specify upfront: (a) phase `.c` file breakdown (`<= ~700`

@@ -27,8 +27,9 @@ If the user's intent is ambiguous between TODO and IDEA, ask before choosing.
      commit prefix (`<Stage>: ...`).
 2. **Assign an execution tier tag** (required for active/upcoming stages; optional
    for high-level parked roadmap bullets):
-   - **`[design]`** (`Gemini Carbon (High)`): Architectural audit, API header spec, or tradeoff
-     decision requiring human approval before coding.
+   - **`[design]`** (`Gemini Carbon (High)` for algorithmic/shader/concurrency/cross-cutting
+     architecture; `flash` for pattern-following UI/CRUD specs): Design spec, API
+     header, or tradeoff decision requiring human approval before coding.
    - **`[neon]`** (`flash`): Nontrivial C implementation, build/Makefile wiring, bug
      fixes, tests, and mutation verification.
    - **`[hydrogen]`** (`flash_lite`): Pure mechanical deletions, include sweeps,
