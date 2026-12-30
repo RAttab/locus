@@ -90,16 +90,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 Settled design: [ADR-0024](adr/0024-perf-lighting-cache-quality-and-vram-lru.md).
 Benchmark deltas logged per checkpoint in [`docs/perf_log.md`](perf_log.md).
 
-- **`[neon]` CP-6 — Standalone CPU outliers (`utils`, `geom`, `map`, `io`, `assets`)**:
-  - `.locus` `512×512` brush packing + `opts.lossless_level` VP8L preset `1` +
-    chunk-block scatter + `op_by_seq` + `bvh_build_bulk()`.
-  - `assets/query.c` 36-bit bitmask + `max_word_len` prefilter, per-query
-    interned tag/pack score tables, `str_contains_ci` first-char guard, and
-    64-bit prefix `sort_key`.
-  - `map/brush_dab_smooth` separable `[1,4,6,4,1]` Gaussian + uniform-chunk /
-    circle-AABB / `r2` band gating.
-  - `geom/bvh` min-heap best-first SAH + `bvh_reserve()` / `bvh_build_bulk()`;
-    `geom/vis` Shewchuk `double` forward-error filters + localized `+u_min` check.
 - **`[neon]` CP-7 — `algos/` visual guides, cumulative benchmark log & final
   verification (`algos`, `docs`)**:
   - Author `algos/lighting_cache.html` + targeted subsections in `lighting.html`,

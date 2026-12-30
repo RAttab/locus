@@ -171,12 +171,44 @@ static bool assets_idx_validate_tables(const struct assets_catalog *cat, size_t 
     return true;
 }
 
+static uint64_t assets_entry_name_meta(struct str name)
+{
+    uint64_t mask = 0;
+    size_t cur_word = 0;
+    size_t max_word = 0;
+    for (size_t i = 0; i < name.len; ++i) {
+        unsigned char c = (unsigned char) str_lower_case(name.str[i]);
+        if (c >= 'a' && c <= 'z') {
+            mask |= 1ULL << (c - 'a');
+            cur_word++;
+            if (cur_word > max_word) max_word = cur_word;
+        }
+        else if (c >= '0' && c <= '9') {
+            mask |= 1ULL << (26U + (c - '0'));
+            cur_word++;
+            if (cur_word > max_word) max_word = cur_word;
+        }
+        else {
+            cur_word = 0;
+        }
+    }
+    uint8_t max_u8 = (uint8_t) locus_min(max_word, (size_t) UINT8_MAX);
+    return mask | ((uint64_t) max_u8 << 56);
+}
+
 static bool assets_idx_build_indexes(struct assets_catalog *cat, size_t total_tag_refs)
 {
-    if (cat->entries.len) htable_reserve(&cat->by_id, cat->entries.len);
+    if (cat->entries.len) {
+        htable_reserve(&cat->by_id, cat->entries.len);
+        arr_resize(&cat->search_meta, cat->entries.len);
+    }
     for (uint32_t i = 0; i < cat->entries.len; ++i) {
         const struct assets_entry_rec *e = &cat->entries.v[i];
         if (!htable_put(&cat->by_id, e->id, (uint64_t) i + 1U).ok) return false;
+        cat->search_meta.v[i] = (struct assets_search_meta) {
+            .name_mask = assets_entry_name_meta(assets_catalog_str(cat, e->name)),
+            .rel_mask = str_alnum_mask_ci(assets_catalog_str(cat, e->rel_path)),
+        };
     }
 
     if (cat->packs.len) htable_reserve(&cat->pack_idx.by_id, cat->packs.len);
@@ -241,6 +273,7 @@ void assets_catalog_free(struct assets_catalog *cat)
     mfile_close(&cat->map);
     strbuf_free(&cat->owned);
     htable_free(&cat->by_id);
+    arr_free(&cat->search_meta);
     htable_free(&cat->pack_idx.by_id);
     htable_free(&cat->tag_idx.by_name);
     arr_free(&cat->tag_idx.ranges);

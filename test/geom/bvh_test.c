@@ -460,6 +460,105 @@ static void t_bvh_clear_and_freelist(void)
     expect(bvh_validate(&dup));
 }
 
+static void t_bvh_bulk_and_reserve(void)
+{
+    // bvh_reserve pre-sizes pool without allocating pool[0] prematurely.
+    locus_cleanup(bvh_free) struct bvh res = {0};
+    bvh_init(&res);
+    bvh_reserve(&res, 0);
+    expect_eq(res.pool.cap, 0UL);
+    bvh_reserve(&res, 64);
+    expect_ge(res.pool.cap, 129UL);
+    expect_eq(res.pool.len, 0UL);
+    expect(bvh_validate(&res));
+
+    size_t cap_reserved = res.pool.cap;
+    for (uint64_t i = 0; i < 64; ++i) {
+        double x = (double) i * 2.0;
+        expect_ne(bvh_insert(&res, make_bbox(x, 0.0, x + 1.0, 1.0), i + 1U), bvh_nil);
+    }
+    expect_eq(res.pool.cap, cap_reserved);
+    expect(bvh_validate(&res));
+
+    // Empty and 1-item bulk builds.
+    locus_cleanup(bvh_free) struct bvh bulk = {0};
+    bvh_init(&bulk);
+    bvh_build_bulk(&bulk, nullptr, 0, nullptr);
+    expect(bvh_empty(&bulk));
+    expect(bvh_validate(&bulk));
+
+    struct bvh_bulk_item one = { .box = make_bbox(1.0, 2.0, 3.0, 4.0), .val = 77U };
+    bvh_node one_node = bvh_nil;
+    bvh_build_bulk(&bulk, &one, 1, &one_node);
+    expect_eq(bvh_len(&bulk), 1U);
+    expect_eq(bvh_height(&bulk), 0);
+    expect(bvh_valid(&bulk, one_node));
+    expect_eq(bvh_val(&bulk, one_node), 77U);
+    expect(bvh_validate(&bulk));
+
+    // Identical-centroid stress (200 boxes) + invalid boxes skipped cleanly.
+    struct bvh_bulk_item same[202] = {0};
+    bvh_node same_nodes[202] = {0};
+    same[0] = (struct bvh_bulk_item) { .box = make_bbox(5.0, 0.0, 1.0, 1.0), .val = 999U };
+    for (size_t i = 1; i <= 200; ++i)
+        same[i] = (struct bvh_bulk_item) { .box = make_bbox(10.0, 10.0, 12.0, 12.0), .val = i };
+    same[201] = (struct bvh_bulk_item) { .box = make_bbox(NAN, 0.0, 1.0, 1.0), .val = 1000U };
+    bvh_build_bulk(&bulk, same, array_len(same), same_nodes);
+    expect_eq(same_nodes[0], bvh_nil);
+    expect_eq(same_nodes[201], bvh_nil);
+    expect_eq(bvh_len(&bulk), 200U);
+    expect_le(bvh_height(&bulk), 8);
+    expect(bvh_validate(&bulk));
+    for (size_t i = 1; i <= 200; ++i) {
+        expect(bvh_valid(&bulk, same_nodes[i]));
+        expect_eq(bvh_val(&bulk, same_nodes[i]), i);
+    }
+
+    // Query parity vs incremental bvh_insert across 300 mixed boxes.
+    constexpr size_t n = 300;
+    struct bvh_bulk_item items[n] = {0};
+    bvh_node nodes[n] = {0};
+    locus_cleanup(bvh_free) struct bvh inc = {0};
+    bvh_init(&inc);
+    struct rng rng = make_rng(0xBADC0FFEULL);
+    for (size_t i = 0; i < n; ++i) {
+        double x = rng_f64(&rng) * 100.0 - 50.0;
+        double y = rng_f64(&rng) * 100.0 - 50.0;
+        double w = rng_f64(&rng) * 8.0;
+        double h = rng_f64(&rng) * 8.0;
+        items[i] = (struct bvh_bulk_item) {
+            .box = make_bbox(x, y, x + w, y + h),
+            .val = (uint64_t) (i + 1U),
+        };
+        expect_ne(bvh_insert(&inc, items[i].box, items[i].val), bvh_nil);
+    }
+
+    bvh_build_bulk(&bulk, items, n, nodes);
+    expect_eq(bvh_len(&bulk), (uint32_t) n);
+    expect(bvh_validate(&bulk));
+    for (size_t i = 0; i < n; ++i) {
+        expect(bvh_valid(&bulk, nodes[i]));
+        expect_eq(bvh_val(&bulk, nodes[i]), items[i].val);
+        bvh_check_box_eq(test_loc_here(), bvh_bbox(&bulk, nodes[i]), items[i].box);
+    }
+
+    for (int q = 0; q < 20; ++q) {
+        struct pt qp = make_pt(rng_f64(&rng) * 110.0 - 55.0, rng_f64(&rng) * 110.0 - 55.0);
+        struct bbox qb = make_bbox(qp.x, qp.y, qp.x + 15.0, qp.y + 12.0);
+        expect_eq(bvh_query_pt(&bulk, qp, nullptr, nullptr),
+                  bvh_query_pt(&inc, qp, nullptr, nullptr));
+        expect_eq(bvh_query_bbox(&bulk, qb, nullptr, nullptr),
+                  bvh_query_bbox(&inc, qb, nullptr, nullptr));
+        expect_eq(bvh_query_radius(&bulk, qp, 12.5, nullptr, nullptr),
+                  bvh_query_radius(&inc, qp, 12.5, nullptr, nullptr));
+
+        struct bvh_hit hb = {0}, hi = {0};
+        expect_eq(bvh_query_nearest(&bulk, qp, 30.0, &hb),
+                  bvh_query_nearest(&inc, qp, 30.0, &hi));
+        if (hb.node != bvh_nil) expect_near(hb.dist2, hi.dist2, 0.0);
+    }
+}
+
 
 // -----------------------------------------------------------------------------
 // fuzz oracle
@@ -765,5 +864,6 @@ static const struct test_case bvh_tests[] = {
     test_case(bvh_queries_and_nearest),
     test_case(bvh_extreme_radius_and_nearest),
     test_case(bvh_clear_and_freelist),
+    test_case(bvh_bulk_and_reserve),
     test_fuzz_case(bvh_fuzz),
 };

@@ -565,10 +565,19 @@ static inline double geom_noise_lattice_val(int64_t ix, int64_t iy)
     return ((double) (h >> 11) * (1.0 / 9007199254740992.0)) * 2.0 - 1.0;
 }
 
+static inline int64_t geom_fast_floor_i64(double x)
+{
+    if (likely(fabs(x) < 4.5e15)) {
+        int64_t ix = (int64_t) x;
+        return ix - (x < (double) ix);
+    }
+    return (int64_t) floor(x);
+}
+
 static double geom_noise_value_1(double x, double y)
 {
-    int64_t ix = (int64_t) floor(x);
-    int64_t iy = (int64_t) floor(y);
+    int64_t ix = geom_fast_floor_i64(x);
+    int64_t iy = geom_fast_floor_i64(y);
     double fx = x - (double) ix;
     double fy = y - (double) iy;
 

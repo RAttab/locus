@@ -502,6 +502,56 @@ static struct image image_decode_webp(const void *data, size_t len)
     return img;
 }
 
+static struct image_buf image_encode_webp_lossless_level(
+        const struct image *img, int level)
+{
+    WebPConfig cfg;
+    if (!WebPConfigInit(&cfg) || !WebPConfigLosslessPreset(&cfg, level)) {
+        err("failed to configure lossless webp preset");
+        return (struct image_buf) {0};
+    }
+    cfg.exact = 1;
+    if (!WebPValidateConfig(&cfg)) {
+        err("invalid lossless webp config");
+        return (struct image_buf) {0};
+    }
+
+    WebPPicture pic;
+    if (!WebPPictureInit(&pic)) {
+        err("failed to initialize webp picture");
+        return (struct image_buf) {0};
+    }
+    pic.use_argb = 1;
+    pic.width = (int) img->w;
+    pic.height = (int) img->h;
+
+    WebPMemoryWriter wrt;
+    WebPMemoryWriterInit(&wrt);
+    pic.writer = WebPMemoryWrite;
+    pic.custom_ptr = &wrt;
+
+    int stride = (int) ((size_t) img->w * sizeof(struct rgba));
+    bool ok = WebPPictureImportRGBA(&pic, (const uint8_t *) img->px, stride)
+        && WebPEncode(&cfg, &pic);
+    WebPPictureFree(&pic);
+    if (!ok || !wrt.mem || !wrt.size) {
+        WebPMemoryWriterClear(&wrt);
+        err("failed to encode lossless webp image");
+        return (struct image_buf) {0};
+    }
+
+    uint8_t *copy = mem_alloc(wrt.size);
+    if (!copy) {
+        WebPMemoryWriterClear(&wrt);
+        err("webp output alloc failed");
+        return (struct image_buf) {0};
+    }
+    memcpy(copy, wrt.mem, wrt.size);
+    size_t len = wrt.size;
+    WebPMemoryWriterClear(&wrt);
+    return (struct image_buf) { .data = copy, .len = len };
+}
+
 static struct image_buf image_encode_webp(
         const struct image *img, struct image_opts opts)
 {
@@ -509,6 +559,11 @@ static struct image_buf image_encode_webp(
         errf("webp dimensions exceed %upx limit: %ux%u",
                 image_webp_dim_max, img->w, img->h);
         return (struct image_buf) {0};
+    }
+
+    if (opts.lossless && opts.lossless_level > 0U) {
+        int level = locus_bound((int) opts.lossless_level - 1, 0, 9);
+        return image_encode_webp_lossless_level(img, level);
     }
 
     int w = (int) img->w;

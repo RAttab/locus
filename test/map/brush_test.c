@@ -798,6 +798,50 @@ static void t_brush_validate_failures(void)
     expect(map_validate(m));
 }
 
+static void t_brush_smooth_uniform_and_separable(void)
+{
+    // 1. Uniform solid-255 3x3 chunk neighborhood skips smooth without mutating gen or pixels.
+    locus_cleanup(map_brush_free) struct map_brush uni = map_brush_default();
+    for (int32_t cy = -1; cy <= 1; ++cy) {
+        for (int32_t cx = -1; cx <= 1; ++cx) {
+            struct map_brush_chunk *c = map_brush_chunk_ensure(&uni, cx, cy);
+            require_not_null(c);
+            memset(c->px, 255, sizeof(c->px));
+            (void) map_brush_chunk_recount(c);
+        }
+    }
+    uint64_t uni_gen = uni.gen;
+    uint64_t mid_gen = map_brush_chunk_get_c(&uni, 0, 0)->gen;
+    struct map_brush_dab sm_in = brush_test_make_dab(map_brush_smooth, 0.5, 0.0, 1.0, 0.0);
+    expect(map_brush_dab_apply(&uni, nullptr, make_pt(1.0, 1.0), &sm_in));
+    expect_eq(uni.gen, uni_gen);
+    expect_eq(map_brush_chunk_get_c(&uni, 0, 0)->gen, mid_gen);
+
+    // 2. Separable 2-pass [1, 4, 6, 4, 1] Gaussian parity on impulse + cross-chunk edge.
+    locus_cleanup(map_brush_free) struct map_brush b = map_brush_default();
+    struct map_brush_chunk *c0 = map_brush_chunk_ensure(&b, 0, 0);
+    require_not_null(c0);
+    c0->px[32 * 64 + 32] = 200;
+    c0->px[32 * 64 + 63] = 255;
+    (void) map_brush_chunk_recount(c0);
+
+    struct map_brush_dab sm = brush_test_make_dab(map_brush_smooth, 1.5, 0.0, 1.0, 0.0);
+    expect(map_brush_dab_apply(&b, nullptr, make_pt(1.5, 1.0), &sm));
+
+    // Impulse at (32, 32): center weight 36/256 -> (200 * 36 + 128) >> 8 = 28.
+    // Neighbor (33, 32): weight 24/256 -> (200 * 24 + 128) >> 8 = 19.
+    // Diagonal (33, 33): weight 16/256 -> (200 * 16 + 128) >> 8 = 13.
+    const struct map_brush_chunk *c0_after = map_brush_chunk_get_c(&b, 0, 0);
+    const struct map_brush_chunk *c1_after = map_brush_chunk_get_c(&b, 1, 0);
+    require(c0_after && c1_after);
+    expect_eq(c0_after->px[32 * 64 + 32], (uint8_t) ((200U * 36U + 128U) >> 8));
+    expect_eq(c0_after->px[32 * 64 + 33], (uint8_t) ((200U * 24U + 128U) >> 8));
+    expect_eq(c0_after->px[33 * 64 + 33], (uint8_t) ((200U * 16U + 128U) >> 8));
+    // Cross-chunk bleed into (1, 0) at x=0 and x=1 from (0,0) x=63 (255).
+    expect_eq(c1_after->px[32 * 64 + 0], (uint8_t) ((255U * 24U + 128U) >> 8));
+    expect_eq(c1_after->px[32 * 64 + 1], (uint8_t) ((255U * 6U + 128U) >> 8));
+}
+
 
 // -----------------------------------------------------------------------------
 // fuzz test
@@ -1004,5 +1048,6 @@ static const struct test_case brush_tests[] = {
     test_case(brush_document_and_resize),
     test_case(brush_validate_failures),
     test_case(brush_regressions),
+    test_case(brush_smooth_uniform_and_separable),
     test_fuzz_case(map_brush_fuzz),
 };

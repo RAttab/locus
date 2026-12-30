@@ -252,3 +252,31 @@ and CPU micro-benchmarks.
   `python3 scripts/check-smells.py --changed`,
   `make -j16 TEST="map assets session chrome panels editor" check`, DAG
   isolation (`session.o`), and 4 mutation checks all green.
+
+### CP-6 — Standalone CPU Outliers (`utils`, `geom`, `map`, `io`, `assets`)
+
+- **Changes**: Min-heap best-first SAH + `bvh_reserve()` / exact-median
+  `bvh_build_bulk()` (`geom/bvh.{h,c}`); Shewchuk `double` forward-error
+  predicates ahead of `_Float128`, cached `ev.half`, snap-gated `+u_min`
+  re-noding, and packed `active[]` (`geom/vis_{prep,node,sweep}.c`); separable
+  `[1,4,6,4,1]` Gaussian smooth, uniform-chunk/circle-AABB skip, `r2` band
+  gating, and branchless `geom_fast_floor_i64()` (`map/brush_paint.c`,
+  `geom/util.c`); `image_opts.lossless_level` (VP8L preset `1`), `512×512`
+  brush writer buckets + aligned `64×64` zero-skip scatter, `op_by_seq` hash
+  table, and `bvh_build_bulk()` (`utils/image.{h,c}`, `io/sexpr/brush.c`,
+  `io/locus/read_map.c`); `str_contains_ci` first-char guard, catalog
+  `search_meta` 36-bit bitmask + `max_word_len` prefilter, per-query interned
+  tag/pack score tables, dominance short-circuit, and 64-bit prefix `sort_key`
+  (`utils/str.c`, `assets/index.{h,c}`, `assets/query.c`).
+- **Gates**: `./scripts/check-docs.py`, `python3 scripts/check-style.py --changed`,
+  `make -j16 TEST="utils geom map io assets" check`, `fuzz-san FUZZ_ITERS=200`
+  (+ `400`-iter `bvh_fuzz` & `vis_fuzz`), and 6 mutation checks all green.
+
+| Case | Tier | Base | CP-6 | Delta | 95% Ratio CI | p-val | Notes |
+| :--- | :---: | ---: | ---: | ---: | :---: | ---: | :--- |
+| `map/brush_dab_smooth` | CPU | 18.143 ms | 3.244 ms | **-82.1%** | [0.178, 0.179] | 0.0000** | `5.6×` faster (separable + uniform skip) |
+| `assets/query_fuzzy_50k` | CPU | 116.834 ms | 27.742 ms | **-76.3%** | [0.237, 0.239] | 0.0000** | `4.2×` faster (`+1.88 ms` one-time open) |
+| `geom/vis_poly_512_walls` | CPU | 11.304 ms | 3.040 ms | **-73.1%** | [0.268, 0.270] | 0.0000** | `3.7×` faster (exact `_Float128` fallback) |
+| `io/locus_save_load_mem` | CPU | 322.603 ms | 114.610 ms | **-64.5%** | [0.352, 0.358] | 0.0000** | `2.8×` faster (`512×512` + VP8L preset 1) |
+| `map/brush_dab_paint_noise` | CPU | 33.211 ms | 20.409 ms | **-38.5%** | [0.613, 0.616] | 0.0000** | `r2` noise gating + fast floor |
+| `geom/bvh_build_10k` | CPU | 11.004 ms | 8.349 ms | **-24.1%** | [0.757, 0.762] | 0.0000** | Best-first min-heap SAH (`-22.5%` churn) |

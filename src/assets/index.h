@@ -95,6 +95,12 @@ static_assert(sizeof(struct assets_entry_rec) == 88);
 
 // Read-only catalog backed directly by mmap (mfile) or an aligned in-memory blob,
 // augmented with in-memory acceleration indexes built on load.
+struct assets_search_meta
+{
+    uint64_t name_mask; // bits 0..35: str_alnum_mask_ci(name); bits 56..63: max_word_len
+    uint64_t rel_mask;  // bits 0..35: str_alnum_mask_ci(rel_path)
+};
+
 struct assets_catalog
 {
     struct mfile map;    // Active when loaded from disk via assets_idx_open()
@@ -111,6 +117,7 @@ struct assets_catalog
 
     // Runtime acceleration indexes & overlays (in-memory only)
     struct htable by_id;                  // asset_id -> entry_ix + 1
+    arr(struct assets_search_meta) search_meta;
     struct
     {
         struct htable by_id;              // pack_id str_hash -> pack_ix + 1

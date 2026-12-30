@@ -485,6 +485,31 @@ static void t_image_webp_roundtrip(void)
     locus_cleanup(image_free) struct image dec_ll = image_decode(buf_ll.data, buf_ll.len);
     image_check_exact(test_loc_here(), &dec_ll, &src, 0, 0);
 
+    // Lossless levels 1..10 preserve bit-exact RGBA even under alpha == 0 (cfg.exact = 1).
+    locus_cleanup(image_free) struct image exact_src = image_new(16, 12);
+    require(!image_is_nil(exact_src));
+    for (uint32_t y = 0; y < exact_src.h; ++y) {
+        for (uint32_t x = 0; x < exact_src.w; ++x) {
+            uint8_t a = ((x + y) % 3 == 0) ? 0 : (uint8_t) (60 + x * 11);
+            *image_at(&exact_src, x, y) = make_rgba(
+                    (uint8_t) (10 + x * 13), (uint8_t) (20 + y * 17),
+                    (uint8_t) (30 + (x ^ y) * 7), a);
+        }
+    }
+    static constexpr uint8_t levels[] = { 1, 2, 6, 10 };
+    for (size_t i = 0; i < array_len(levels); ++i) {
+        locus_cleanup(image_buf_free) struct image_buf buf_lvl = image_encode(
+                &exact_src, (struct image_opts) {
+                    .format = image_format_webp,
+                    .lossless = true,
+                    .lossless_level = levels[i],
+                });
+        require_not_null(buf_lvl.data);
+        locus_cleanup(image_free) struct image dec_lvl =
+                image_decode(buf_lvl.data, buf_lvl.len);
+        image_check_exact(test_loc_here(), &dec_lvl, &exact_src, 0, 0);
+    }
+
     // Lossy mode on smooth gradient preserves dimensions and approximate color/alpha.
     locus_cleanup(image_free) struct image smooth = image_new(16, 16);
     require(!image_is_nil(smooth));

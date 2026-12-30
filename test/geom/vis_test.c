@@ -2701,6 +2701,43 @@ static void t_vis_bounds_1e160(void)
     }
 }
 
+static void t_vis_predicate_fallback_and_cut_snap(void)
+{
+    struct vis_opts opts = { .bounds = make_bbox(-50.0, -50.0, 50.0, 50.0) };
+
+    // 1. Near-collinear segments within double filter uncertainty (1e-16) force
+    //    _Float128 fallback in vis_orient_sign / vis_cross_sign / vis_tree_cmp_vals.
+    struct vis_seg near_col[] = {
+        { make_pt(10.0, -5.0), make_pt(10.0, 5.0) },
+        { make_pt(10.0 + 1e-16, -2.0), make_pt(10.0 + 2e-16, 4.0) },
+        { make_pt(20.0, 0.0), make_pt(20.0, 1e-15) },
+        { make_pt(-10.0, -10.0), make_pt(-10.0, 10.0) },
+    };
+    vis_check_reg_case(test_loc_here(), pt_nil(), near_col, array_len(near_col), opts);
+
+    // 2. +u_min cut vertex landing inside another segment's snap box triggers
+    //    the conditional second noding pass and preserves star-shaped output.
+    struct vis_seg cut_snap[] = {
+        { make_pt(10.0, -5.0), make_pt(10.0, 5.0) },
+        { make_pt(10.0 + 1e-16, 0.0), make_pt(15.0, 4.0) },
+        { make_pt(10.0 - 1e-16, -4.0), make_pt(10.0 - 1e-16, 4.0) },
+    };
+    vis_check_reg_case(test_loc_here(), pt_nil(), cut_snap, array_len(cut_snap), opts);
+
+    // 3. Large-coordinate (1e8) near-coincident vertices exercise vis_grid_search_bucket
+    //    and vis_seg_hits_hot_pt double fast-reject + _Float128 fallback.
+    struct pt big_o = make_pt(1e8, -1e8);
+    struct vis_opts big_opts = {
+        .bounds = make_bbox(big_o.x - 40.0, big_o.y - 40.0, big_o.x + 40.0, big_o.y + 40.0),
+    };
+    struct vis_seg big_segs[] = {
+        { make_pt(big_o.x + 8.0, big_o.y - 5.0), make_pt(big_o.x + 8.0, big_o.y + 5.0) },
+        { make_pt(big_o.x + 8.0 + 1e-7, big_o.y - 3.0), make_pt(big_o.x + 16.0, big_o.y + 3.0) },
+        { make_pt(big_o.x - 8.0, big_o.y - 6.0), make_pt(big_o.x - 8.0, big_o.y + 6.0) },
+    };
+    vis_check_reg_case(test_loc_here(), big_o, big_segs, array_len(big_segs), big_opts);
+}
+
 static void t_vis_fuzz(void)
 {
     locus_cleanup(poly_free) struct poly out = {0};
@@ -2728,5 +2765,6 @@ static const struct test_case vis_tests[] = {
     test_case(vis_regressions_afl),
     test_case(vis_errors_and_split_budget),
     test_case(vis_bounds_1e160),
+    test_case(vis_predicate_fallback_and_cut_snap),
     test_fuzz_case(vis_fuzz),
 };

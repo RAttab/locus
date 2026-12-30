@@ -49,6 +49,7 @@ struct image_opts
     uint32_t dpi;             // 0 -> fall back to img->dpi_{x,y} (if set)
     uint8_t quality;          // 0 -> default (90); 1..100 for lossy WebP/JPEG
     bool lossless;            // WebP lossless mode (PNG is always lossless)
+    uint8_t lossless_level;   // 0 -> default (6); 1..10 -> WebP lossless preset (level - 1)
 };
 
 struct image_info

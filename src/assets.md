@@ -74,8 +74,9 @@ texture LRU caches (depends on `common`, `utils`, and `engine`).
   full section bounds, alignment, and `payload_hash` validation (`assets_idx_open_mem()`
   mirrors from aligned `owned` memory).
 - Builds in-memory acceleration structures on open: `by_id` (`asset_id ->
-  entry_ix + 1`), `pack_idx.{by_id,disabled}` (overlaid `struct bits` flags,
-  never mutating mapped bytes), and `tag_idx.{by_name,ranges,postings}`
+  entry_ix + 1`), `search_meta` (36-bit `name_mask` + `max_word_len` and
+  `rel_mask` prefilters), `pack_idx.{by_id,disabled}` (overlaid `struct bits`
+  flags, never mutating mapped bytes), and `tag_idx.{by_name,ranges,postings}`
   (lowercase tag hash + inverted CSR index).
 
 ### 4. Config Persistence & Ranked Search (`cfg.{h,c}`, `cfg_ui.c`, `query.c`)
@@ -94,7 +95,9 @@ texture LRU caches (depends on `common`, `utils`, and `engine`).
   while keeping `assets_db_info()` and `assets_db_links()` unfiltered), multi-tag
   union (OR) filters (`opts.tag` and/or `opts.tags` / `opts.tags_len`), plus
   whitespace-separated `-exclude`, `#tag`, `@pack`, and plain tokens, seeding
-  candidates from CSR `tag_idx.postings` when any tag filter is active.
+  candidates from CSR `tag_idx.postings` when any tag filter is active, using
+  per-query interned tag/pack lookup tables, `search_meta` prefilters,
+  score-dominance short-circuiting, and a 64-bit lowercased prefix `sort_key`.
 - `assets_db_matching_packs()` and `assets_db_matching_tags()` run the same
   filter pipeline to return the deduplicated `pack_id`s or catalog + custom user
   tags present on matching assets for cross-facet relevance filtering.

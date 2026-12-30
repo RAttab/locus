@@ -929,6 +929,99 @@ static void t_query_kind_mask(void)
     expect_eq(assets_db_result_count(&res), 0U);
 }
 
+static void t_query_prefilter_tables_and_sort_key(void)
+{
+    locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b = {0};
+    arr_push(&b.packs, (struct assets_pack_rec) {
+        .pack_id = assets_builder_add_str(&b, str_lit("castle_pack")),
+        .name = assets_builder_add_str(&b, str_lit("Castle Pack")),
+        .author = assets_builder_add_str(&b, str_lit("BrickBuilder")),
+        .entry_count = 7U,
+        .is_pack_file = 1U,
+    });
+
+    const char *names[7] = {
+        "dungeon_floor_02",       // 0: >= 8-byte shared prefix, middle
+        "Dungeon_Floor_01",       // 1: >= 8-byte shared prefix, earliest (mixed case)
+        "dungeon_floor_10",       // 2: >= 8-byte shared prefix, latest
+        "dun",                    // 3: < 8-byte prefix (tests 0-padding of sort_key)
+        "dungeon",                // 4: 7-byte exact prefix
+        "ox",                     // 5: max_word_len = 2 (tests length/mask prefilter)
+        "torch_sconce",           // 6: fuzzy name target for "torhc" + tag/pack dominance
+    };
+    const char *tags[7] = {
+        "cobble", "cobble", "cobble", "brick", "brick", "tiny", "torhc_tag",
+    };
+
+    asset_id ids[7] = {0};
+    for (size_t i = 0; i < array_len(names); ++i) {
+        locus_cleanup(strbuf_free) struct strbuf uri = {0};
+        strbuf_setf(&uri, "dd:castle_pack/objects/%s.png", names[i]);
+        ids[i] = assets_uri_id(strbuf_str(&uri));
+        uint32_t tag_off = 0;
+        struct str t = make_str_cstr(tags[i]);
+        uint32_t tag_len = query_test_add_tags(&b, &t, 1U, &tag_off);
+
+        arr_push(&b.entries, (struct assets_entry_rec) {
+            .id = ids[i],
+            .uri = assets_builder_add_str(&b, strbuf_str(&uri)),
+            .name = assets_builder_add_str(&b, make_str_cstr(names[i])),
+            .rel_path = assets_builder_add_str(&b, make_str_cstr(names[i])),
+            .pack_ix = 0U,
+            .tags = { .off = tag_off, .len = tag_len },
+            .kind = asset_kind_object,
+        });
+    }
+
+    locus_cleanup(strbuf_free) struct strbuf blob = {0};
+    require(assets_idx_encode(&b, &blob));
+    locus_cleanup(assets_catalog_free) struct assets_catalog cat = {0};
+    require(assets_idx_open_mem(blob.str, blob.len, &cat));
+    expect_eq(cat.search_meta.len, 7U);
+    expect_eq((uint32_t) (cat.search_meta.v[5].name_mask >> 56), 2U);
+    expect_eq((uint32_t) (cat.search_meta.v[0].name_mask >> 56), 7U); // "dungeon"
+
+    locus_cleanup(assets_query_res_free) struct assets_query_res res = {0};
+
+    // 1. 64-bit prefix sort key + full str_cmp_ci fallback for >= 8-byte shared prefixes.
+    assets_catalog_query(&cat, nullptr, (struct assets_query_opts) {
+        .sort = assets_sort_name,
+    }, &res);
+    require(expect_eq(assets_db_result_count(&res), 7U));
+    expect_eq(assets_db_result_id(&res, 0), ids[3]); // "dun"
+    expect_eq(assets_db_result_id(&res, 1), ids[4]); // "dungeon"
+    expect_eq(assets_db_result_id(&res, 2), ids[1]); // "Dungeon_Floor_01"
+    expect_eq(assets_db_result_id(&res, 3), ids[0]); // "dungeon_floor_02"
+    expect_eq(assets_db_result_id(&res, 4), ids[2]); // "dungeon_floor_10"
+    expect_eq(assets_db_result_id(&res, 5), ids[5]); // "ox"
+    expect_eq(assets_db_result_id(&res, 6), ids[6]); // "torch_sconce"
+
+    // 2. max_word_len prefilter rejects "abcdefgh" against "ox" (max_word = 2),
+    //    while "ox" does not match fuzzy "ax" at 0.75 (diff=1, max_dist=0).
+    assets_catalog_query(&cat, nullptr, (struct assets_query_opts) {
+        .text = str_lit("abcdefgh"),
+        .fuzzy_threshold = 0.65f,
+    }, &res);
+    expect_eq(assets_db_result_count(&res), 0U);
+
+    // 3. Fuzzy score dominance & tag/pack lookup tables:
+    //    "torch" matches entry 6 by substring (2500) and "torhc" matches entry 6 by
+    //    fuzzy name (100+...) while not false-matching short words.
+    assets_catalog_query(&cat, nullptr, (struct assets_query_opts) {
+        .text = str_lit("torhc"),
+        .fuzzy_threshold = 0.75f,
+    }, &res);
+    require(expect_eq(assets_db_result_count(&res), 1U));
+    expect_eq(assets_db_result_id(&res, 0), ids[6]);
+
+    // 4. Pack table fuzzy match ("BrickBulder" -> author "BrickBuilder").
+    assets_catalog_query(&cat, nullptr, (struct assets_query_opts) {
+        .text = str_lit("BrickBulder"),
+        .fuzzy_threshold = 0.75f,
+    }, &res);
+    expect_eq(assets_db_result_count(&res), 7U);
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -943,4 +1036,5 @@ static const struct test_case query_tests[] = {
     test_case(query_fuzzy_and_or),
     test_case(query_wall_end_filtering),
     test_case(query_kind_mask),
+    test_case(query_prefilter_tables_and_sort_key),
 };

@@ -65,6 +65,32 @@ static inline vis_f128 vis_orient128(struct pt a, struct pt b, struct pt c)
     return abx * acy - aby * acx;
 }
 
+static inline int vis_cross_sign(struct pt a, struct pt b)
+{
+    double l = a.x * b.y;
+    double r = a.y * b.x;
+    double det = l - r;
+    double sum = fabs(l) + fabs(r);
+    double err = 4.4408920985006262e-16 * sum;
+    if (isfinite(err) && sum >= 0x1p-960 && fabs(det) > err)
+        return (det > 0.0) ? 1 : -1;
+    vis_f128 c = vis_cross128(a, b);
+    return (c > 0) - (c < 0);
+}
+
+static inline int vis_orient_sign(struct pt a, struct pt b, struct pt c)
+{
+    double l = (b.x - a.x) * (c.y - a.y);
+    double r = (b.y - a.y) * (c.x - a.x);
+    double det = l - r;
+    double sum = fabs(l) + fabs(r);
+    double err = 3.3306690738754716e-16 * sum;
+    if (isfinite(err) && sum >= 0x1p-960 && fabs(det) > err)
+        return (det > 0.0) ? 1 : -1;
+    vis_f128 o = vis_orient128(a, b, c);
+    return (o > 0) - (o < 0);
+}
+
 static inline int vis_cmp_u32(uint32_t a, uint32_t b)
 {
     return (a > b) - (a < b);
@@ -91,16 +117,16 @@ static inline struct pt vis_lerp128_clamped(struct pt a, struct pt b, vis_f128 t
 // See algos/lighting.html (2.3 Exact Ordering Without atan2 Traps).
 static inline int vis_half(struct pt v, struct pt u_min)
 {
-    vis_f128 c = vis_cross128(u_min, v);
-    if (c > 0) return 0;
-    if (c < 0) return 1;
+    int s = vis_cross_sign(u_min, v);
+    if (s > 0) return 0;
+    if (s < 0) return 1;
     return (vis_dot128(u_min, v) > 0) ? 0 : 1;
 }
 
 // Matches vertices aligned strictly with +u_min (u_min x v == 0, u_min . v > 0).
 static inline bool vis_on_umin(struct pt v, struct pt u_min)
 {
-    return vis_cross128(u_min, v) == 0 && vis_dot128(u_min, v) > 0;
+    return vis_cross_sign(u_min, v) == 0 && vis_dot128(u_min, v) > 0;
 }
 
 static inline int vis_cmp_ray(struct pt a, struct pt b, struct pt u_min)
@@ -108,10 +134,8 @@ static inline int vis_cmp_ray(struct pt a, struct pt b, struct pt u_min)
     int ha = vis_half(a, u_min);
     int hb = vis_half(b, u_min);
     if (ha != hb) return (ha < hb) ? -1 : 1;
-    vis_f128 c = vis_cross128(a, b);
-    if (c > 0) return -1;
-    if (c < 0) return 1;
-    return 0;
+    int s = vis_cross_sign(a, b);
+    return -s;
 }
 
 
@@ -258,19 +282,19 @@ static bool vis_add_enclosure(
 // +u_min via t = (a x u_min) / ((a x u_min) + (u_min x b)) so all sweep
 // intervals live cleanly in [0, 2*pi] (algos/lighting.html, Sec. 2.2 & 2.4).
 static void vis_emit_orient_split_umin(
-        struct pt u_min, struct vis_seg_w s, vis_seg_w_arr *out)
+        struct pt u_min, struct vis_seg_w s, pt_arr *opt_cuts, vis_seg_w_arr *out)
 {
     if (pt_eq(s.a, s.b)) return;
-    vis_f128 c = vis_cross128(s.a, s.b);
-    if (c == 0) return;
-    if (c < 0) {
+    int cs = vis_cross_sign(s.a, s.b);
+    if (cs == 0) return;
+    if (cs < 0) {
         s.a = locus_xchg(&s.b, s.a);
         s.a_is_zero = locus_xchg(&s.b_is_2pi, s.a_is_zero);
         s.end_at_umin = false;
     }
 
     if (s.end_at_umin) {
-        if (vis_cross128(u_min, s.b) > 0) {
+        if (vis_cross_sign(u_min, s.b) > 0) {
             arr_push(out, s);
             return;
         }
@@ -281,9 +305,9 @@ static void vis_emit_orient_split_umin(
     if (vis_on_umin(s.a, u_min)) s.a_is_zero = true;
     if (vis_on_umin(s.b, u_min)) s.b_is_2pi = true;
     if (s.a_is_zero && s.b_is_2pi) return;
-    if (s.a_is_zero && vis_dot128(u_min, s.b) > 0 && vis_cross128(u_min, s.b) <= 0)
+    if (s.a_is_zero && vis_dot128(u_min, s.b) > 0 && vis_cross_sign(u_min, s.b) <= 0)
         return;
-    if (s.b_is_2pi && vis_dot128(u_min, s.a) > 0 && vis_cross128(u_min, s.a) >= 0)
+    if (s.b_is_2pi && vis_dot128(u_min, s.a) > 0 && vis_cross_sign(u_min, s.a) >= 0)
         return;
 
     if (s.a_is_zero || s.b_is_2pi ||
@@ -297,17 +321,17 @@ static void vis_emit_orient_split_umin(
     struct pt p_cut = vis_lerp128_clamped(s.a, s.b, num / den);
     if (u_min.x == 1.0 && u_min.y == 0.0) p_cut.y = 0.0;
 
-    if (pt_eq(p_cut, s.a) || vis_cross128(s.a, p_cut) <= 0) {
-        if (vis_cross128(u_min, s.b) > 0)
+    if (pt_eq(p_cut, s.a) || vis_cross_sign(s.a, p_cut) <= 0) {
+        if (vis_cross_sign(u_min, s.b) > 0)
             arr_push(out, ((struct vis_seg_w) { .a = s.a, .b = s.b, .a_is_zero = true }));
         return;
     }
-    if (pt_eq(p_cut, s.b) || vis_cross128(p_cut, s.b) <= 0) {
-        if (vis_cross128(u_min, s.a) < 0)
+    if (pt_eq(p_cut, s.b) || vis_cross_sign(p_cut, s.b) <= 0) {
+        if (vis_cross_sign(u_min, s.a) < 0)
             arr_push(out, ((struct vis_seg_w) { .a = s.a, .b = s.b, .b_is_2pi = true }));
         // If s.b sits <= 0.5 ULP past rotated u_min so p_cut snapped onto s.b,
         // retain the crossing span [0, angle(s.b)] on u_min with no sub-ULP gap.
-        if (vis_cross128(u_min, s.b) > 0) {
+        if (vis_cross_sign(u_min, s.b) > 0) {
             arr_push(out, ((struct vis_seg_w) {
                 .a = s.a, .b = s.b, .a_is_zero = true, .end_at_umin = true,
             }));
@@ -315,6 +339,7 @@ static void vis_emit_orient_split_umin(
         return;
     }
 
+    if (opt_cuts) arr_push(opt_cuts, p_cut);
     arr_push(out, ((struct vis_seg_w) { .a = s.a, .b = p_cut, .b_is_2pi = true }));
     arr_push(out, ((struct vis_seg_w) { .a = p_cut, .b = s.b, .a_is_zero = true }));
 }
@@ -525,10 +550,10 @@ static void vis_cross_pair(
     struct pt a = segs[i].a, b = segs[i].b;
     struct pt c = segs[j].a, d = segs[j].b;
 
-    vis_f128 o1 = vis_orient128(a, b, c);
-    vis_f128 o2 = vis_orient128(a, b, d);
-    vis_f128 o3 = vis_orient128(c, d, a);
-    vis_f128 o4 = vis_orient128(c, d, b);
+    int o1 = vis_orient_sign(a, b, c);
+    int o2 = vis_orient_sign(a, b, d);
+    int o3 = vis_orient_sign(c, d, a);
+    int o4 = vis_orient_sign(c, d, b);
 
     bool opp12 = (o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0);
     bool opp34 = (o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0);
@@ -584,7 +609,7 @@ static inline void vis_push_noded_piece(
         vis_seg_w_arr *next)
 {
     if (!keep_orient) arr_push(next, seg);
-    else vis_emit_orient_split_umin(u_min, seg, next);
+    else vis_emit_orient_split_umin(u_min, seg, nullptr, next);
 }
 
 struct vis_split_emit_ctx
