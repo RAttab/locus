@@ -1074,6 +1074,7 @@ static const struct test_case editor_tests[] = {
     test_case(editor_curve_draw_workflow),
     test_case(editor_curve_direct_handles),
     test_case(editor_render_entities_and_highlight),
+    test_case(editor_bvh_cull_and_hosted_portal_parity),
     test_case(editor_path_tool_workflow),
     test_case(editor_wall_tool_workflow),
     test_case(editor_portal_tool_workflow),

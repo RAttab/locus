@@ -3267,6 +3267,295 @@ static void t_light_joint_bleed_and_distant_wall_seal(void)
     engine_close();
 }
 
+static void t_light_wall_bvh_and_ao_grid(void)
+{
+    const struct dim vp = make_dim(128, 128);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    const struct render_proj world = make_render_proj(20.0, 20.0, 40.0, 40.0);
+    const struct render_light_opts opts = {
+        .viewport = vp,
+        .world_area = world,
+    };
+    const struct render_light_env env = {
+        .ambient = { .out = { .color = rgba_white(), .intensity = 0.40f } },
+        .sun = {
+            .on = true,
+            .color = rgba_white(),
+            .intensity = 0.80f,
+            .azimuth = 0.0f,
+            .elevation = atanf(0.5f),
+            .angular_radius = 0.04f,
+        },
+        .ao = { .radius = 3.0f, .strength = 0.85f },
+    };
+
+    // Active walls that actually influence world_area [20..60] x [20..60].
+    const struct render_light_wall active_walls[] = {
+        // Upstream finite-height wall at x=15 whose shadow (len ~ 8.7) reaches x=20..23.7,
+        // while staying beyond ao.radius = 3.0 from world_area [20..60].
+        { .a = make_pt(15.0, 30.0), .b = make_pt(15.0, 50.0), .height = 4.0f, .opacity = 1.0f },
+        // In-view opaque wall casting both AO and local/sun shadows.
+        { .a = make_pt(35.0, 30.0), .b = make_pt(35.0, 50.0), .height = 2.0f, .opacity = 1.0f },
+    };
+    const struct render_light_src src = {
+        .pos = make_pt(30.0, 40.0),
+        .z = 3.0f,
+        .radius = 12.0f,
+        .source_radius = 0.5f,
+        .center = make_rgba(255, 220, 160, 255),
+        .intensity = 1.0f,
+    };
+
+    struct render_light *rl_culled = render_light_alloc(opts);
+    struct render_light *rl_ref = render_light_alloc(opts);
+    require_not_null(rl_culled);
+    require_not_null(rl_ref);
+
+    render_light_set_env(rl_culled, env);
+    render_light_set_env(rl_ref, env);
+    for (size_t i = 0; i < array_len(active_walls); ++i) {
+        render_light_wall(rl_culled, active_walls[i]);
+        render_light_wall(rl_ref, active_walls[i]);
+    }
+    // Add walls outside AO reach, outside local radius, downstream of sun, or far upstream finite.
+    render_light_wall(rl_culled, (struct render_light_wall) {
+        .a = make_pt(5.0, 30.0), .b = make_pt(5.0, 50.0), .height = 1.0f, .opacity = 1.0f,
+    });
+    render_light_wall(rl_culled, (struct render_light_wall) {
+        .a = make_pt(70.0, 25.0), .b = make_pt(70.0, 55.0), .height = 5.0f, .opacity = 1.0f,
+    });
+    for (size_t i = 0; i < 12U; ++i) {
+        double y = 100.0 + (double) i * 10.0;
+        render_light_wall(rl_culled, (struct render_light_wall) {
+            .a = make_pt(100.0, y), .b = make_pt(120.0, y), .height = 3.0f, .opacity = 1.0f,
+        });
+    }
+    render_light_add(rl_culled, src);
+    render_light_add(rl_ref, src);
+
+    const struct render_light_composite_opts comp = { .shoulder_knee = 1.0f };
+    locus_cleanup(image_free) struct image img_culled = light_solve_and_read(vp, rl_culled, albedo, comp);
+    locus_cleanup(image_free) struct image img_ref = light_solve_and_read(vp, rl_ref, albedo, comp);
+
+    // BVH + sun frustum + AO grid culling dropped all unreachable walls while matching pixel output.
+    expect_eq(rl_culled->gpu.sun_walls.cnt, 2U);
+    expect_eq(rl_culled->gpu.ao.wall_cnt, 1U);
+    require(expect_eq(rl_culled->gpu.lights.len, 1U));
+    expect_eq(rl_culled->gpu.lights.v[0].wall_slice[1], 1U);
+    expect_mem_eq(img_culled.px, img_ref.px, (size_t) vp.w * vp.h * sizeof(struct rgba));
+
+    render_light_free(rl_culled);
+    render_light_free(rl_ref);
+    render_target_free(albedo);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_light_h_batch_coalescing_and_layer_flush(void)
+{
+    const struct dim vp = make_dim(128, 128);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    struct render_light *rl = render_light_alloc((struct render_light_opts) {
+        .viewport = vp,
+        .world_area = render_proj_rect(make_rect(0, 0, 128, 128)),
+        .disable_contact_ao = true,
+    });
+    require_not_null(rl);
+
+    uint32_t tex_a = light_make_solid_tex(rgba_white());
+    uint32_t tex_b = light_make_solid_tex(rgba_white());
+
+    // Consecutive same-texture quads coalesce into 1 command; different tex/poly split.
+    render_light_obj_tex(rl, tex_a, render_proj_rect(make_rect(10, 20, 8, 8)),
+            (struct render_tex_opts) {0}, 6.0f, 1.0f);
+    render_light_obj_tex(rl, tex_a, render_proj_rect(make_rect(10, 40, 8, 8)),
+            (struct render_tex_opts) {0}, 6.0f, 1.0f);
+    expect_eq(rl->h_batch.cmds.len, 1U);
+    expect_eq(rl->h_batch.cmds.v[0].cnt, 12U);
+
+    render_light_obj_tex(rl, tex_b, render_proj_rect(make_rect(10, 60, 8, 8)),
+            (struct render_tex_opts) {0}, 6.0f, 1.0f);
+    expect_eq(rl->h_batch.cmds.len, 2U);
+
+    locus_cleanup(poly_free) struct poly pbox = {0};
+    poly_add_rect(&pbox, 10.0, 80.0, 8.0, 8.0, poly_ring_outer);
+    render_light_obj_poly(rl, &pbox, 6.0f, 1.0f);
+    expect_eq(rl->h_batch.cmds.len, 3U);
+
+    // Scratch layer flushes immediately inside render_light_obj_layer() so clearing
+    // the scratch RT right afterward preserves the stamped object height.
+    struct render_target *layer_rt = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(128, 128), .fmt = render_target_fmt_srgb8, .samples = 0,
+    });
+    require_not_null(layer_rt);
+    render_target_begin(layer_rt, rgba_nil());
+    {
+        render_layer l = render_layer_push(1);
+        render_rect(l, make_rect(10, 100, 8, 8), (struct render_rect_opts) { .fill = rgba_white() });
+        render_layer_pop();
+    }
+    render_target_end();
+    render_light_obj_layer(rl, layer_rt, render_proj_nil(), 6.0f, 1.0f);
+    expect_eq(rl->h_batch.cmds.len, 0U);
+
+    render_target_begin(layer_rt, rgba_nil());
+    render_target_end();
+
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = { .out = { .color = rgba_black() } },
+        .sun = {
+            .on = true, .color = rgba_white(), .intensity = 1.0f,
+            .azimuth = 0.0f, .elevation = atanf(0.5f),
+        },
+    });
+
+    locus_cleanup(image_free) struct image img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_eq(rl->h_batch.cmds.len, 0U);
+    expect_lt(image_at(&img, 24, 24)->r, 15);
+    expect_lt(image_at(&img, 24, 64)->r, 15);
+    expect_lt(image_at(&img, 24, 84)->r, 15);
+    expect_lt(image_at(&img, 24, 104)->r, 15);
+    expect_gt(image_at(&img, 24, 10)->r, 230);
+
+    render_target_free(layer_rt);
+    render_tex_free(tex_a);
+    render_tex_free(tex_b);
+    render_light_free(rl);
+    render_target_free(albedo);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void light_setup_dyn_denoise_scene(
+        struct render_light *rl, const struct render_target *roof, const struct poly *obj)
+{
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = {
+            .out = { .color = rgba_white(), .intensity = 0.08f },
+            .in  = { .color = rgba_white(), .intensity = 0.03f },
+        },
+        .roof_mask = roof,
+        .roof_height = 5.0f,
+        .sun = {
+            .on = true, .color = make_rgba(240, 225, 200, 255), .intensity = 0.6f,
+            .azimuth = 0.5f, .elevation = 0.7f, .angular_radius = 0.05f,
+        },
+    });
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(48.0, 24.0), .b = make_pt(48.0, 104.0), .height = 6.0f, .opacity = 1.0f,
+    });
+    render_light_obj_poly(rl, obj, 4.0f, 1.0f);
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(30.0, 64.0), .z = 4.0f, .radius = 36.0f, .source_radius = 2.0f,
+        .center = make_rgba(120, 180, 255, 255), .intensity = 0.9f,
+    });
+}
+
+static void t_light_scissored_dyn_denoise_parity(void)
+{
+    const struct dim vp = make_dim(128, 128);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    struct render_target *roof = render_target_alloc((struct render_target_opts) {
+        .viewport = vp, .fmt = render_target_fmt_r8, .samples = 0,
+    });
+    require_not_null(roof);
+    render_target_begin(roof, rgba_black());
+    {
+        render_layer l = render_layer_push(1);
+        render_rect(l, make_rect(16, 16, 40, 96), (struct render_rect_opts) { .fill = rgba_white() });
+        render_layer_pop();
+    }
+    render_target_end();
+
+    locus_cleanup(poly_free) struct poly obj = {0};
+    poly_add_rect(&obj, 70.0, 56.0, 10.0, 16.0, poly_ring_outer);
+
+    const struct render_light_opts opts = {
+        .viewport = vp,
+        .world_area = render_proj_rect(make_rect(0, 0, 128, 128)),
+        .disable_contact_ao = true,
+        .denoise_shadows = true,
+    };
+    const struct render_light_composite_opts comp = { .shoulder_knee = 1.0f };
+
+    struct render_light *rl = render_light_alloc(opts);
+    require_not_null(rl);
+    light_setup_dyn_denoise_scene(rl, roof, &obj);
+    locus_cleanup(image_free) struct image img_base = light_solve_and_read(vp, rl, albedo, comp);
+    expect(rl->denoise.base.valid);
+
+    static constexpr struct pt drag_pts[] = {
+        { 26.0, 30.0 },
+        { 58.0, 38.0 },
+        { 94.0, 74.0 },
+        { 40.0, 96.0 },
+    };
+
+    for (size_t i = 0; i <= array_len(drag_pts); ++i) {
+        bool has_dyn = i < array_len(drag_pts);
+        render_light_dyn_clear(rl);
+        struct render_light_src dyn = {0};
+        if (has_dyn) {
+            dyn = (struct render_light_src) {
+                .pos = drag_pts[i], .z = 3.0f, .radius = 22.0f, .source_radius = 1.5f,
+                .center = make_rgba(255, 160, 80, 255), .intensity = 1.1f,
+            };
+            render_light_dyn_add(rl, dyn);
+        }
+        locus_cleanup(image_free) struct image img_scissor = light_solve_and_read(vp, rl, albedo, comp);
+        expect_eq(rl->denoise.has_prev_dyn, has_dyn);
+
+        // Full-frame un-scissored reference solves dyn as static so base.valid is unused.
+        struct render_light *rl_ref = render_light_alloc(opts);
+        require_not_null(rl_ref);
+        light_setup_dyn_denoise_scene(rl_ref, roof, &obj);
+        if (has_dyn) render_light_add(rl_ref, dyn);
+        locus_cleanup(image_free) struct image img_full = light_solve_and_read(vp, rl_ref, albedo, comp);
+
+        int max_diff = 0;
+        for (uint32_t y = 0; y < (uint32_t) vp.h; ++y) {
+            for (uint32_t x = 0; x < (uint32_t) vp.w; ++x) {
+                struct rgba a = *image_at(&img_scissor, x, y);
+                struct rgba b = *image_at(&img_full, x, y);
+                int dr = abs((int) a.r - (int) b.r);
+                int dg = abs((int) a.g - (int) b.g);
+                int db = abs((int) a.b - (int) b.b);
+                int da = abs((int) a.a - (int) b.a);
+                max_diff = locus_max(max_diff, locus_max(locus_max(dr, dg), locus_max(db, da)));
+            }
+        }
+        expect_le(max_diff, 1);
+
+        // Explicitly confirm previous drag positions leave no stale trails outside active dyn box.
+        for (size_t j = 0; j < array_len(drag_pts); ++j) {
+            if (has_dyn && pt_dist(drag_pts[j], dyn.pos) <= 46.0) continue;
+            uint32_t px = (uint32_t) drag_pts[j].x;
+            uint32_t py = (uint32_t) drag_pts[j].y;
+            engine_check_px(test_loc_here(), &img_scissor, px, py, *image_at(&img_base, px, py), 1);
+        }
+        render_light_free(rl_ref);
+    }
+
+    render_light_free(rl);
+    render_target_free(roof);
+    render_target_free(albedo);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -3300,4 +3589,7 @@ static const struct test_case light_tests[] = {
     test_case(light_style_bands_scope_soft_and_per_light),
     test_case(light_roof_corner_penumbra_smooth),
     test_case(light_joint_bleed_and_distant_wall_seal),
+    test_case(light_wall_bvh_and_ao_grid),
+    test_case(light_h_batch_coalescing_and_layer_flush),
+    test_case(light_scissored_dyn_denoise_parity),
 };

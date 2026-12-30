@@ -237,7 +237,7 @@ static void editor_render_area_wall(const struct editor_area_op_rc *a)
     }
 
     locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
-    map_host_portals_collect(rc->m, op->id, 0, &anchored);
+    editor_vis_collect_host_portals(rc, op->id, &anchored);
 
     uint64_t pgen = (!rc->use_proj_px &&
                      (session_picking_area_op(op->id) || session_picking_portal_host(op->id)))
@@ -252,14 +252,25 @@ static void editor_render_area_wall(const struct editor_area_op_rc *a)
     struct editor_mesh_entry *e = editor_mesh_cache_slot(
             &rc->ed->cache, rc->m, op->id, rc->tol, key, &fresh);
     engine_perf_count_mesh_cache(fresh);
+
+    const struct map_portal *prev = !rc->use_proj_px ? rc->ed->preview_portal : nullptr;
+    bool preview_cut = prev && prev->cut.enabled && prev->host.id == op->id;
+
+    locus_cleanup(arr_cleanup) map_portal_ref_arr all_anchored = {0};
+    const map_portal_ref_arr *full_ptls = &anchored;
+    if (rc->ed->vis.active && (!fresh || preview_cut)) {
+        map_host_portals_collect(rc->m, op->id, 0, &all_anchored);
+        full_ptls = &all_anchored;
+    }
+
     if (!fresh) {
         engine_perf_scope(engine_perf_stage_mesh_cache, false);
         locus_cleanup(editor_pick_portals_free) struct editor_pick_portals pp = {0};
         const struct map_portal *const *cut_ptls = !rc->use_proj_px
-            ? editor_resolve_anchored_pick_portals(&anchored, &pp)
-            : anchored.v;
+            ? editor_resolve_anchored_pick_portals(full_ptls, &pp)
+            : full_ptls->v;
         e->valid = map_area_build_wall(
-                a->area, a->geom, eff, cut_ptls, anchored.len, rc->tol, &e->mesh, &e->caps);
+                a->area, a->geom, eff, cut_ptls, full_ptls->len, rc->tol, &e->mesh, &e->caps);
         e->gen.cache = rc->ed->cache.gen;
         e->gen.ent = key.ent;
         e->gen.host = key.host;
@@ -274,7 +285,7 @@ static void editor_render_area_wall(const struct editor_area_op_rc *a)
         bbox_intersects(bbox_pad(a->geom->bounds, pad), rc->vis.world);
 
     if (e->valid && vis && (!rc->skip_base || (a->draw_hi && rc->hi.tint.a > 0)))
-        editor_render_area_wall_body(a, eff, e, &anchored);
+        editor_render_area_wall_body(a, eff, e, full_ptls);
 
     for (size_t pi = 0; pi < anchored.len; ++pi) {
         const struct map_portal *ptl = anchored.v[pi];
@@ -666,6 +677,10 @@ void editor_render_empty_areas(const struct editor_render_ctx *rc)
     if (tool != session_tool_area && tool != session_tool_select) return;
 
     locus_cleanup(poly_free) struct poly clean_poly = {0};
-    for (size_t i = 0; i < rc->lvl->areas.len; ++i)
-        editor_render_area_overlay(rc, &rc->lvl->areas.v[i], &clean_poly);
+    for (size_t i = 0; i < rc->lvl->areas.len; ++i) {
+        const struct map_area *area = &rc->lvl->areas.v[i];
+        if (rc->ed->vis.active && !hset_test(rc->ed->vis.ids, area->id))
+            continue;
+        editor_render_area_overlay(rc, area, &clean_poly);
+    }
 }

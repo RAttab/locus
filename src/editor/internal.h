@@ -18,6 +18,12 @@ struct editor_tool_slot
     void *state;
 };
 
+struct editor_vis_portal
+{
+    const struct map_portal *ptl;
+    uint32_t next; // 1-based next index in editor.vis.portals (0 = tail)
+};
+
 struct editor_light_rt
 {
     struct render_target *albedo;
@@ -154,7 +160,16 @@ struct editor
     struct editor_light_rt light;
     struct editor_mesh_cache cache;
     struct editor_brush_gpu brush_gpu;
+    struct
+    {
+        struct hset *ids;
+        struct htable portal_heads; // host_id -> ((head_1based << 32) | tail_1based)
+        arr(struct editor_vis_portal) portals;
+        bool active;
+    } vis;
 };
+
+void editor_vis_cull_free(struct editor *);
 
 
 // -----------------------------------------------------------------------------

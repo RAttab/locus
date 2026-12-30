@@ -118,3 +118,39 @@ and CPU micro-benchmarks.
 | `large_dungeon/portal_toggle` | dGPU | 14.710 ms | 19.572 ms | +33.1%* | [1.309, 1.344] | 0.0000** | `WHMAS` -> `WAS` | Dropped `H` heights & `1309` draws (`1375->66`) |
 | `map/portal_toggle` (`Cows`) | map | 12.129 ms | 11.408 ms | -5.9% | [0.412, 1.907] | 0.0012** | `WHMAS` -> `WAS` | Dropped `H` heights |
 | `map/object_move` (`Cows`) | map | 12.126 ms | 11.344 ms | -6.4% | [0.468, 1.949] | 0.0104* | `WHMAS` -> `HMAS` | Dropped `W` walls |
+
+### CP-2 — Spatial Culling, Hot Shader Loops & GL Streaming
+
+- **Changes**: BVH visibility culling + `O(1)` hosted-portal bucketing in
+  `editor/render_{entities,areas}.c`; `16×16` uniform wall grid in
+  `engine/light_cull.c` + upstream finite-wall sun AABB culling + `16×16` AO
+  wall binning (`light_ao.frag`); `GL_RG8` `(min, max)` roof mip pyramid
+  (`light_roof_mip.frag`) + solar/transit leaping, 2×2 max-mip object raymarch
+  pre-check, `u_height_vp` shifts, hoisted `inv_v_tex0`, golden-angle rotation,
+  and scoped `eval_walls_soft()` (preventing VGPR spills on iGPU) in
+  `light_accum.frag`; uniform spatial LUT, integer `texelFetch`, empty-mip skip,
+  and scissored dynamic-light denoise in `light_denoise.frag`; ring-append
+  `render_stream_buf` (`render_flush.c`), batched 32 B Pass 1 heights, and
+  single-scope `light_gl_save()`.
+- **Gates**: `make shaders` (19 GLSL 450 shaders), `make -j16 TEST="engine editor" check`,
+  and `make -j16 oracle-deep` (all 6 deep raytracer parity suites) green.
+
+| Case | Tier | Base | CP-2 | Delta | 95% Ratio CI | p-val | Dirty (A->B) | Top Stage (A->B) |
+| :--- | :---: | ---: | ---: | ---: | :---: | ---: | :---: | :--- |
+| `engine_gpu/light_heights_250` | dGPU | 14.934 ms | 10.916 ms | **-26.9%** | [0.724, 0.737] | 0.0000** | `MASN` | `266 -> 17` draws; light_accum 13.45 -> 10.35ms |
+| `engine_gpu/light_static_50l_500w` | dGPU | 16.156 ms | 13.486 ms | **-16.5%** | [0.791, 0.855] | 0.0000** | `SN` | light_accum 15.71 -> 13.07ms |
+| `large_dungeon/portal_toggle` | dGPU | 14.710 ms | 8.454 ms | **-42.5%** | [0.566, 0.604] | 0.0000** | `WHMAS` -> `WAS` | light_accum 11.38 -> 8.19ms |
+| `large_dungeon/sun_drag` | dGPU | 12.889 ms | 8.575 ms | **-33.5%** | [0.641, 0.713] | 0.0000** | `S` | light_accum 10.83 -> 8.34ms |
+| `large_dungeon/brush_and_area_bool` | dGPU | 29.151 ms | 19.915 ms | **-31.7%** | [0.676, 0.703] | 0.0000** | `WHMAS` -> `HMAS` | light_accum 22.75 -> 16.13ms |
+| `large_dungeon/pan_lit` | dGPU | 13.522 ms | 10.456 ms | **-22.7%** | [0.730, 0.876] | 0.0000** | `WHMAS` | light_accum 10.92 -> 8.83ms |
+| `map/pan_lit` (`Cows`) | map | 12.082 ms | 5.947 ms | **-50.8%** | [0.461, 1.127] | 0.0117* | `WHMAS` | `5.95 ms` before tiled lightmaps |
+| `map/portal_toggle` (`Cows`) | map | 12.129 ms | 5.363 ms | **-55.8%** | [0.413, 0.912] | 0.0000** | `WHMAS` -> `WAS` | Dropped `H` heights |
+| `map/brush_and_area_bool` (`Cows`) | map | 19.584 ms | 9.062 ms | **-53.7%** | [0.438, 0.492] | 0.0000** | `WHMAS` | light_accum 8.89 -> 5.79ms |
+| `engine_gpu/light_dyn_1` | iGPU | 10.993 ms | 3.968 ms | **-63.9%** | [0.327, 0.408] | 0.0000** | `DN` | light_denoise 6.74ms -> light_accum 3.06ms |
+| `engine_gpu/light_heights_250` | iGPU | 328.190 ms | 222.429 ms | **-32.2%** | [0.677, 0.679] | 0.0000** | `MASN` | light_accum 300.5 -> 214.5ms |
+| `engine_gpu/light_static_50l_500w` | iGPU | 259.967 ms | 207.131 ms | **-20.3%** | [0.796, 0.799] | 0.0000** | `SN` | light_accum 252.3 -> 202.2ms |
+| `large_dungeon/pan_lit` | iGPU | 267.695 ms | 183.255 ms | **-31.5%** | [0.670, 0.699] | 0.0000** | `WHMAS` | light_accum 240.1 -> 172.8ms |
+| `large_dungeon/sun_drag` | iGPU | 273.955 ms | 187.970 ms | **-31.4%** | [0.674, 0.702] | 0.0000** | `S` | light_accum 264.9 -> 185.3ms |
+| `medium_cows/light_drag` | iGPU | 290.616 ms | 6.724 ms | **-97.7%** | [0.023, 0.023] | 0.0000** | `SD` -> `D` | light_accum 287.5 -> 4.58ms |
+| `large_dungeon/light_drag` | iGPU | 242.218 ms | 2.412 ms | **-99.0%** | [0.010, 0.010] | 0.0000** | `SD` -> `D` | light_accum 237.5 -> canvas 1.16ms |
+| `ui_drawer/assets_drawer_scroll_search` | iGPU | 601.249 ms | 5.495 ms | **-99.1%** | [0.009, 0.009] | 0.0000** | `WHMAS` -> `-` | light_accum 574.6 -> canvas 4.85ms |

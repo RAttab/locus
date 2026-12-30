@@ -181,6 +181,8 @@ struct rect editor_ctx_quad_rect(
         const struct editor_render_ctx *, struct pt center_w, double w_world, double h_world);
 
 void editor_render_entities(const struct editor_render_ctx *ctx);
+void editor_vis_collect_host_portals(
+        const struct editor_render_ctx *rc, map_id host_id, map_portal_ref_arr *out);
 const struct map_area_geom *editor_cache_area_geom(
         struct editor *, const struct map_area *, double tol);
 void editor_render_area_op(

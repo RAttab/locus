@@ -25,7 +25,11 @@ struct render_light_opts
     bool crisp_obj_alpha;         // Quality knob: smoothstep-ramp blurred sprite alpha to solid (Pass 1 stamp time)
     bool soft_obj_shadows;        // Quality knob: 5-ray IGN-jittered horizontal object penumbra
     bool denoise_shadows;         // Quality knob: 2-pass joint bilateral blur on HDR lightmap
+    bool fast_ao;                 // Quality knob: 4-dir 1-ring HBAO + binned wall AO
     uint16_t max_march_steps;     // 0 -> 64 (caps mip-accelerated raymarch iterations)
+    uint8_t roof_sun_taps;        // 0 -> 32 (8/16 for fast live tiers)
+    uint8_t max_transit_steps;    // 0 -> 128 (32/64 for fast live tiers)
+    struct { float x, y; } noise_offset; // World-grid IGN phase alignment (default {0, 0})
 };
 
 struct render_light_amb

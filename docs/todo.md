@@ -90,21 +90,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 Settled design: [ADR-0024](adr/0024-perf-lighting-cache-quality-and-vram-lru.md).
 Benchmark deltas logged per checkpoint in [`docs/perf_log.md`](perf_log.md).
 
-- **`[neon]` CP-2 — Spatial culling, hot shader loops & GL streaming
-  (`engine`, `editor`, `res/shaders`)**:
-  - Add BVH spatial culling in [`src/editor/render_entities.c`](../src/editor/render_entities.c)
-    and [`src/engine/light_cull.c`](../src/engine/light_cull.c) (plus sun
-    frustum culling and `16×16` AO wall binning).
-  - Optimize [`res/shaders/light_ao.frag`](../res/shaders/light_ao.frag),
-    [`res/shaders/light_accum.frag`](../res/shaders/light_accum.frag) (single-pass
-    walls & joint roof, `GL_RG8` `(min, max)` roof mip leaping, 2×2 max-mip
-    object raymarch pre-check, division hoisting), and
-    [`res/shaders/light_denoise.frag`](../res/shaders/light_denoise.frag)
-    (uniform spatial LUT, integer `texelFetch`, empty-mip skip, scissored dyn
-    denoise).
-  - Replace per-pass buffer orphaning with cursor-append `render_stream_buf`
-    (`render.c` / `render_flush.c`), batch Pass 1 heights (`32 B` vert), and
-    consolidate `light_gl_save()` / `restore()` to one scope per solve.
 - **`[neon]` CP-3 — World-space tiled static lightmap, progressive time-slicing
   & overscan below-level blur (`engine`, `editor`, `res/shaders`)**:
   - Implement `render_light_cache` (`GL_TEXTURE_2D_ARRAY` `272×272` = `256 + 8`

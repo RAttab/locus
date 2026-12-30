@@ -159,6 +159,7 @@ static void editor_view_free(void *state)
     editor_blur_free(ed);
     editor_brush_gpu_free(ed);
     editor_mesh_cache_free(ed);
+    editor_vis_cull_free(ed);
     editor_release(ed);
 }
 

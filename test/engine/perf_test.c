@@ -237,7 +237,7 @@ static void t_perf_vram_symmetry(void)
     render_light_solve(rl);
 
     uint64_t l_solved = engine_vram_snapshot(false).bytes[engine_vram_lighting_rts];
-    expect_eq(l_solved, l_base + 32ULL * 32ULL * 8ULL + 32ULL * 32ULL * 16ULL);
+    expect_eq(l_solved, l_base + 32ULL * 32ULL * 8ULL + 32ULL * 32ULL * 24ULL);
     expect_gt(engine_vram_snapshot(false).bytes[engine_vram_gpu_buffers], 0ULL);
 
     render_light_resize(rl, make_dim(48, 32), make_render_proj(0.0, 0.0, 12.0, 8.0));

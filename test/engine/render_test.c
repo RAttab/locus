@@ -4062,6 +4062,57 @@ static void t_render_masked_gl(void)
     engine_close();
 }
 
+static void t_render_stream_buf_ring_and_vram(void)
+{
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(64, 64), .no_msaa = true,
+    })));
+
+    uint64_t vram0 = engine_vram_snapshot(false).bytes[engine_vram_gpu_buffers];
+    struct render_stream_buf sb = {0};
+    glCreateBuffers(1, &sb.id);
+    require(expect_ne(sb.id, 0U));
+
+    // 1. Initial reserve allocates 4096B capacity and tracks VRAM delta.
+    size_t off0 = render_stream_reserve(&sb, 100U, 16U);
+    expect_eq(off0, 0U);
+    expect_eq(sb.cap, 4096U);
+    expect_eq(sb.head, 100U);
+    expect_eq(engine_vram_snapshot(false).bytes[engine_vram_gpu_buffers], vram0 + 4096U);
+
+    // 2. Subsequent reserve fitting inside cap sub-allocates aligned without orphaning/growing.
+    size_t off1 = render_stream_reserve(&sb, 200U, 64U);
+    expect_eq(off1, 128U);
+    expect_eq(sb.cap, 4096U);
+    expect_eq(sb.head, 328U);
+    expect_eq(engine_vram_snapshot(false).bytes[engine_vram_gpu_buffers], vram0 + 4096U);
+
+    size_t off2 = render_stream_reserve(&sb, 3700U, 64U);
+    expect_eq(off2, 384U);
+    expect_eq(sb.head, 4084U);
+    expect_eq(engine_vram_snapshot(false).bytes[engine_vram_gpu_buffers], vram0 + 4096U);
+
+    // 3. Overflowing remaining space wraps head to 0 without resizing cap or changing VRAM.
+    size_t off_wrap = render_stream_reserve(&sb, 64U, 16U);
+    expect_eq(off_wrap, 0U);
+    expect_eq(sb.cap, 4096U);
+    expect_eq(sb.head, 64U);
+    expect_eq(engine_vram_snapshot(false).bytes[engine_vram_gpu_buffers], vram0 + 4096U);
+
+    // 4. Oversize allocation doubles cap and adds exact VRAM delta.
+    size_t off_grow = render_stream_reserve(&sb, 5000U, 16U);
+    expect_eq(off_grow, 0U);
+    expect_eq(sb.cap, 8192U);
+    expect_eq(sb.head, 5000U);
+    expect_eq(engine_vram_snapshot(false).bytes[engine_vram_gpu_buffers], vram0 + 8192U);
+
+    glDeleteBuffers(1, &sb.id);
+    perf_vram_sub(engine_vram_gpu_buffers, sb.cap);
+    expect_eq(engine_vram_snapshot(false).bytes[engine_vram_gpu_buffers], vram0);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -4098,5 +4149,6 @@ static const struct test_case render_tests[] = {
     test_case(render_dash_and_grid_regressions_gl),
     test_case(render_masked_staging),
     test_case(render_masked_gl),
+    test_case(render_stream_buf_ring_and_vram),
     test_fuzz_case(render_fuzz),
 };

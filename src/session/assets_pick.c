@@ -719,6 +719,25 @@ bool session_picking_portal_host(map_id host_id)
     return false;
 }
 
+const map_id *session_pick_entity_ids(size_t *out_len)
+{
+    assert(out_len);
+    if (sess.assets.pick.kind != session_pick_entity) {
+        *out_len = 0;
+        return nullptr;
+    }
+    *out_len = sess.assets.pick.entity_ids.len;
+    return sess.assets.pick.entity_ids.v;
+}
+
+map_id session_pick_area_op_id(void)
+{
+    if (sess.assets.pick.kind != session_pick_area_op &&
+        sess.assets.pick.kind != session_pick_scatter_palette)
+        return map_id_nil;
+    return sess.assets.pick.op_id;
+}
+
 bool session_pick_has_asset(asset_id aid)
 {
     if (!aid) return false;

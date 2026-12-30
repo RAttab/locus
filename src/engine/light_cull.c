@@ -29,6 +29,10 @@ static struct render_light_opts light_sanitize_opts(struct render_light_opts opt
     opts.overscan = f32_pos_or(opts.overscan, 0.0f);
     opts.alpha_cut = locus_bound(f32_pos_or(opts.alpha_cut, 0.2f), 1e-4f, 1.0f);
     opts.max_march_steps = opts.max_march_steps ? opts.max_march_steps : 64;
+    opts.roof_sun_taps = opts.roof_sun_taps ? locus_min(opts.roof_sun_taps, (uint8_t) 64U) : 32U;
+    opts.max_transit_steps = opts.max_transit_steps ? locus_min(opts.max_transit_steps, (uint8_t) 128U) : 128U;
+    opts.noise_offset.x = f32_finite_or(opts.noise_offset.x, 0.0f);
+    opts.noise_offset.y = f32_finite_or(opts.noise_offset.y, 0.0f);
     return opts;
 }
 
@@ -181,6 +185,83 @@ static double light_pt_seg_dist2(struct pt p, struct pt a, struct pt b)
     return pt_dist2(p, pt_madd(a, ab, t));
 }
 
+static int light_cmp_u32(const void *a, const void *b)
+{
+    uint32_t ia = *(const uint32_t *) a;
+    uint32_t ib = *(const uint32_t *) b;
+    return (ia < ib) ? -1 : (ia > ib ? 1 : 0);
+}
+
+static void light_sort_u32_slice(uint32_t *v, size_t n)
+{
+    if (n <= 32) {
+        for (size_t i = 1; i < n; ++i) {
+            uint32_t key = v[i];
+            size_t j = i;
+            while (j > 0 && v[j - 1] > key) {
+                v[j] = v[j - 1];
+                --j;
+            }
+            v[j] = key;
+        }
+        return;
+    }
+    qsort(v, n, sizeof(v[0]), light_cmp_u32);
+}
+
+static void light_wall_grid_build(struct render_light *rl)
+{
+    rl->wall_grid.active = false;
+    size_t n = rl->gpu.walls.len;
+    if (n <= 64) return;
+
+    uint32_t cell_cnt[256] = {0};
+    double inv_cw = 16.0 / rl->opts.world_area.w;
+    double inv_ch = 16.0 / rl->opts.world_area.h;
+
+    for (size_t i = 0; i < n; ++i) {
+        const struct gpu_wall *w = &rl->gpu.walls.v[i];
+        int cx0 = locus_bound((int) floor(fmin((double) w->ab[0], (double) w->ab[2]) * inv_cw), 0, 15);
+        int cy0 = locus_bound((int) floor(fmin((double) w->ab[1], (double) w->ab[3]) * inv_ch), 0, 15);
+        int cx1 = locus_bound((int) floor(fmax((double) w->ab[0], (double) w->ab[2]) * inv_cw), 0, 15);
+        int cy1 = locus_bound((int) floor(fmax((double) w->ab[1], (double) w->ab[3]) * inv_ch), 0, 15);
+        for (int cy = cy0; cy <= cy1; ++cy) {
+            for (int cx = cx0; cx <= cx1; ++cx)
+                cell_cnt[cy * 16 + cx]++;
+        }
+    }
+
+    uint32_t total = 0;
+    uint32_t cell_write[256] = {0};
+    for (uint32_t c = 0; c < 256u; ++c) {
+        rl->wall_grid.cell[c].off = total;
+        rl->wall_grid.cell[c].cnt = cell_cnt[c];
+        cell_write[c] = total;
+        total += cell_cnt[c];
+    }
+
+    arr_resize(&rl->wall_grid.idx, total);
+    for (size_t i = 0; i < n; ++i) {
+        const struct gpu_wall *w = &rl->gpu.walls.v[i];
+        int cx0 = locus_bound((int) floor(fmin((double) w->ab[0], (double) w->ab[2]) * inv_cw), 0, 15);
+        int cy0 = locus_bound((int) floor(fmin((double) w->ab[1], (double) w->ab[3]) * inv_ch), 0, 15);
+        int cx1 = locus_bound((int) floor(fmax((double) w->ab[0], (double) w->ab[2]) * inv_cw), 0, 15);
+        int cy1 = locus_bound((int) floor(fmax((double) w->ab[1], (double) w->ab[3]) * inv_ch), 0, 15);
+        for (int cy = cy0; cy <= cy1; ++cy) {
+            for (int cx = cx0; cx <= cx1; ++cx)
+                rl->wall_grid.idx.v[cell_write[cy * 16 + cx]++] = (uint32_t) i;
+        }
+    }
+
+    if (rl->wall_grid.seen.stamp.len < n) {
+        arr_resize(&rl->wall_grid.seen.stamp, n);
+        memset(rl->wall_grid.seen.stamp.v, 0,
+               rl->wall_grid.seen.stamp.len * sizeof(rl->wall_grid.seen.stamp.v[0]));
+        rl->wall_grid.seen.gen = 0;
+    }
+    rl->wall_grid.active = true;
+}
+
 static void light_pack_walls(struct render_light *rl)
 {
     arr_clear(&rl->gpu.walls);
@@ -210,6 +291,8 @@ static void light_pack_walls(struct render_light *rl)
             .tint = { tint[0], tint[1], tint[2], 0.0f },
         }));
     }
+
+    light_wall_grid_build(rl);
 }
 
 static void light_cull_sun_walls(struct render_light *rl)
@@ -220,22 +303,125 @@ static void light_cull_sun_walls(struct render_light *rl)
         return;
     }
 
-    // Keep all walls that are not strictly downstream of the viewport away from the sun.
-    struct pt d = make_pt(
-            -(double) cosf(rl->env.sun.azimuth), -(double) sinf(rl->env.sun.azimuth));
+    // Keep all walls that are not strictly downstream of the viewport away from the sun
+    // and whose finite-height shadow AABB can reach world_area.
+    double vx = (double) cosf(rl->env.sun.azimuth);
+    double vy = (double) sinf(rl->env.sun.azimuth);
+    struct pt d = make_pt(-vx, -vy);
     struct pt center = make_pt(
             0.5 * rl->opts.world_area.w, 0.5 * rl->opts.world_area.h);
     double half_diag = 0.5 * hypot(rl->opts.world_area.w, rl->opts.world_area.h);
+
+    struct bbox world_rel = make_bbox(0.0, 0.0, rl->opts.world_area.w, rl->opts.world_area.h);
+    double tan_elev = (double) tanf(rl->env.sun.elevation);
+    float raw_pen = tanf(rl->env.sun.angular_radius);
+    double pen_slope = (raw_pen > 1e-5f) ? (double) raw_pen : 0.0;
+    double slope_min = fmax(tan_elev - pen_slope, 1e-4);
 
     for (size_t i = 0; i < rl->gpu.walls.len; ++i) {
         const struct gpu_wall *w = &rl->gpu.walls.v[i];
         double pa = pt_dot(pt_sub(make_pt(w->ab[0], w->ab[1]), center), d);
         double pb = pt_dot(pt_sub(make_pt(w->ab[2], w->ab[3]), center), d);
         if (locus_max(pa, pb) < -half_diag) continue;
+
+        uint32_t flags = (uint32_t) w->h_op_bleed[3];
+        if ((flags & light_wall_flag_inf) == 0u) {
+            struct bbox w_box = make_bbox(
+                    fmin((double) w->ab[0], (double) w->ab[2]),
+                    fmin((double) w->ab[1], (double) w->ab[3]),
+                    fmax((double) w->ab[0], (double) w->ab[2]),
+                    fmax((double) w->ab[1], (double) w->ab[3]));
+            double h_eff = fmax((double) w->h_op_bleed[0], (double) rl->env.roof_height);
+            double s_max = h_eff / slope_min;
+            struct bbox shadow_box = bbox_union(
+                    w_box,
+                    bbox_pad(bbox_shift(w_box, vx * s_max, vy * s_max),
+                             s_max * pen_slope + 1e-2));
+            if (!bbox_intersects(shadow_box, world_rel)) continue;
+        }
+
         arr_push(&rl->gpu.wall_idx, (uint32_t) i);
     }
 
     rl->gpu.sun_walls.cnt = (uint32_t) rl->gpu.wall_idx.len - rl->gpu.sun_walls.off;
+}
+
+static void light_cull_ao_grid(struct render_light *rl)
+{
+    rl->gpu.ao.grid_base = 0;
+    rl->gpu.ao.wall_cnt = 0;
+    if (rl->opts.disable_contact_ao || !rl->gpu.walls.len ||
+        rl->env.ao.radius <= 0.0f || rl->env.ao.strength <= 0.0f)
+    {
+        return;
+    }
+
+    double ww = rl->opts.world_area.w;
+    double wh = rl->opts.world_area.h;
+    double r_ao = fmax((double) rl->env.ao.radius, 1e-4);
+    double pad = r_ao + fmax(1e-4, 1e-5 * fmax(ww, wh));
+    double inv_cw = 16.0 / ww;
+    double inv_ch = 16.0 / wh;
+
+    arr_clear(&rl->gpu.sort_idx);
+    uint32_t cell_cnt[256] = {0};
+
+    for (size_t i = 0; i < rl->gpu.walls.len; ++i) {
+        const struct gpu_wall *w = &rl->gpu.walls.v[i];
+        double bx0 = fmin((double) w->ab[0], (double) w->ab[2]) - pad;
+        double by0 = fmin((double) w->ab[1], (double) w->ab[3]) - pad;
+        double bx1 = fmax((double) w->ab[0], (double) w->ab[2]) + pad;
+        double by1 = fmax((double) w->ab[1], (double) w->ab[3]) + pad;
+        if (bx1 < 0.0 || bx0 > ww || by1 < 0.0 || by0 > wh) continue;
+
+        arr_push(&rl->gpu.sort_idx, (uint32_t) i);
+        int cx0 = locus_bound((int) floor(bx0 * inv_cw), 0, 15);
+        int cy0 = locus_bound((int) floor(by0 * inv_ch), 0, 15);
+        int cx1 = locus_bound((int) floor(bx1 * inv_cw), 0, 15);
+        int cy1 = locus_bound((int) floor(by1 * inv_ch), 0, 15);
+
+        for (int cy = cy0; cy <= cy1; ++cy) {
+            for (int cx = cx0; cx <= cx1; ++cx)
+                cell_cnt[cy * 16 + cx]++;
+        }
+    }
+    if (!rl->gpu.sort_idx.len) return;
+
+    uint32_t base = (uint32_t) rl->gpu.wall_idx.len;
+    rl->gpu.ao.grid_base = base;
+    uint32_t cur = base + 512u;
+    uint32_t cell_write[256] = {0};
+    for (uint32_t c = 0; c < 256u; ++c) {
+        cell_write[c] = cur;
+        cur += cell_cnt[c];
+    }
+
+    arr_resize(&rl->gpu.wall_idx, cur);
+    for (uint32_t c = 0; c < 256u; ++c) {
+        rl->gpu.wall_idx.v[base + c * 2u] = cell_write[c];
+        rl->gpu.wall_idx.v[base + c * 2u + 1u] = cell_cnt[c];
+    }
+
+    for (size_t i = 0; i < rl->gpu.sort_idx.len; ++i) {
+        uint32_t wi = rl->gpu.sort_idx.v[i];
+        const struct gpu_wall *w = &rl->gpu.walls.v[wi];
+        double bx0 = fmin((double) w->ab[0], (double) w->ab[2]) - pad;
+        double by0 = fmin((double) w->ab[1], (double) w->ab[3]) - pad;
+        double bx1 = fmax((double) w->ab[0], (double) w->ab[2]) + pad;
+        double by1 = fmax((double) w->ab[1], (double) w->ab[3]) + pad;
+
+        int cx0 = locus_bound((int) floor(bx0 * inv_cw), 0, 15);
+        int cy0 = locus_bound((int) floor(by0 * inv_ch), 0, 15);
+        int cx1 = locus_bound((int) floor(bx1 * inv_cw), 0, 15);
+        int cy1 = locus_bound((int) floor(by1 * inv_ch), 0, 15);
+
+        for (int cy = cy0; cy <= cy1; ++cy) {
+            for (int cx = cx0; cx <= cx1; ++cx)
+                rl->gpu.wall_idx.v[cell_write[cy * 16 + cx]++] = wi;
+        }
+    }
+
+    rl->gpu.ao.wall_cnt = (uint32_t) rl->gpu.sort_idx.len;
 }
 
 static void light_cull_pack_src(struct render_light *rl, const struct render_light_src *s)
@@ -257,15 +443,52 @@ static void light_cull_pack_src(struct render_light *rl, const struct render_lig
 
     uint32_t wall_off = (uint32_t) rl->gpu.wall_idx.len;
     if (rl->gpu.walls.len) {
-        struct pt l_pt = make_pt(lx, ly);
         double r_cull = (double) s->radius + (double) s->source_radius;
         double r_cull2 = r_cull * r_cull;
-        for (size_t i = 0; i < rl->gpu.walls.len; ++i) {
-            const struct gpu_wall *w = &rl->gpu.walls.v[i];
-            double d2 = light_pt_seg_dist2(
-                    l_pt, make_pt(w->ab[0], w->ab[1]), make_pt(w->ab[2], w->ab[3]));
-            if (d2 <= r_cull2)
-                arr_push(&rl->gpu.wall_idx, (uint32_t) i);
+        struct pt l_pt = make_pt(lx, ly);
+
+        if (rl->wall_grid.active) {
+            if (++rl->wall_grid.seen.gen == 0u) {
+                memset(rl->wall_grid.seen.stamp.v, 0,
+                       rl->wall_grid.seen.stamp.len * sizeof(rl->wall_grid.seen.stamp.v[0]));
+                rl->wall_grid.seen.gen = 1u;
+            }
+            uint32_t gen = rl->wall_grid.seen.gen;
+            double inv_cw = 16.0 / ww;
+            double inv_ch = 16.0 / wh;
+            int ux0 = locus_bound((int) floor((lx - r_cull) * inv_cw), 0, 15);
+            int uy0 = locus_bound((int) floor((ly - r_cull) * inv_ch), 0, 15);
+            int ux1 = locus_bound((int) floor((lx + r_cull) * inv_cw), 0, 15);
+            int uy1 = locus_bound((int) floor((ly + r_cull) * inv_ch), 0, 15);
+
+            for (int cy = uy0; cy <= uy1; ++cy) {
+                for (int cx = ux0; cx <= ux1; ++cx) {
+                    uint32_t off = rl->wall_grid.cell[cy * 16 + cx].off;
+                    uint32_t cnt = rl->wall_grid.cell[cy * 16 + cx].cnt;
+                    for (uint32_t k = 0; k < cnt; ++k) {
+                        uint32_t wi = rl->wall_grid.idx.v[off + k];
+                        if (rl->wall_grid.seen.stamp.v[wi] == gen) continue;
+                        rl->wall_grid.seen.stamp.v[wi] = gen;
+                        const struct gpu_wall *w = &rl->gpu.walls.v[wi];
+                        double d2 = light_pt_seg_dist2(
+                                l_pt, make_pt(w->ab[0], w->ab[1]), make_pt(w->ab[2], w->ab[3]));
+                        if (d2 <= r_cull2)
+                            arr_push(&rl->gpu.wall_idx, wi);
+                    }
+                }
+            }
+            size_t wall_cnt_sz = rl->gpu.wall_idx.len - wall_off;
+            if (wall_cnt_sz > 1)
+                light_sort_u32_slice(rl->gpu.wall_idx.v + wall_off, wall_cnt_sz);
+        }
+        else {
+            for (size_t i = 0; i < rl->gpu.walls.len; ++i) {
+                const struct gpu_wall *w = &rl->gpu.walls.v[i];
+                double d2 = light_pt_seg_dist2(
+                        l_pt, make_pt(w->ab[0], w->ab[1]), make_pt(w->ab[2], w->ab[3]));
+                if (d2 <= r_cull2)
+                    arr_push(&rl->gpu.wall_idx, (uint32_t) i);
+            }
         }
     }
     uint32_t wall_cnt = (uint32_t) rl->gpu.wall_idx.len - wall_off;
@@ -337,4 +560,5 @@ static void light_cull_and_pack_all(struct render_light *rl)
     rl->gpu.static_cnt = (uint32_t) rl->gpu.lights.len;
     light_cull_pack_list(rl, rl->dyns.v, rl->dyns.len);
     rl->gpu.dyn_cnt = (uint32_t) rl->gpu.lights.len - rl->gpu.static_cnt;
+    light_cull_ao_grid(rl);
 }

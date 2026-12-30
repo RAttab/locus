@@ -191,6 +191,8 @@ map_id session_picking_level_bg(void);
 bool session_picking_entity(map_id entity_id);
 bool session_picking_area_op(map_id op_id);
 bool session_picking_portal_host(map_id host_id);
+const map_id *session_pick_entity_ids(size_t *out_len);
+map_id session_pick_area_op_id(void);
 bool session_pick_preview(struct session_pick_preview *out);
 bool session_pick_level_bg_preview(map_id level_id, struct session_pick_preview *out);
 bool session_pick_entity_asset(map_id entity_id, struct map_asset_ref *out);

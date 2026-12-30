@@ -889,6 +889,7 @@ static void editor_local_ed_free(struct editor *ed)
     if (!ed) return;
     editor_brush_gpu_free(ed);
     editor_mesh_cache_free(ed);
+    editor_vis_cull_free(ed);
     mem_free(ed);
 }
 
