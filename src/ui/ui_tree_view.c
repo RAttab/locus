@@ -466,31 +466,14 @@ static void ui_tree_render_row(
         bool hover,
         bool reserve_icon_right)
 {
-    struct font_spec font = tree->s->idle.font;
-    struct rgba fg = tree->s->idle.fg;
-    struct rgba bg = tree->s->idle.bg;
-
-    if (selected && hover) {
-        font = tree->s->selected_hover.font;
-        fg = tree->s->selected_hover.fg;
-        bg = tree->s->selected_hover.bg;
-    }
-    else if (selected) {
-        font = tree->s->selected.font;
-        fg = tree->s->selected.fg;
-        bg = tree->s->selected.bg;
-    }
-    else if (hover) {
-        font = tree->s->hover.font;
-        fg = tree->s->hover.fg;
-        bg = tree->s->hover.bg;
-    }
+    const struct ui_row_style *st = ui_widget_row_state(
+            &tree->s->rows, selected, hover, false);
 
     bool icon_hover = hover && node->icon.left.clickable &&
         rect_contains(ui_tree_icon_rect(tree, node, row_r, reserve_icon_right), ev_mouse_pos());
     struct rgba icon_tint = icon_hover
         ? ui_st.accent.fg
-        : (node->icon.left.muted ? ui_st.fg.muted : fg);
+        : (node->icon.left.muted ? ui_st.fg.muted : st->fg);
 
     unit x = row_r.x + ui_gap_md + (unit) node->depth * tree->s->indent;
     unit tx = x + ui_tree_toggle_w();
@@ -509,16 +492,16 @@ static void ui_tree_render_row(
     ui_widget_render_row(layer_bg, layer_fg, (struct ui_row_render_opts) {
         .row = row_r,
         .radius = tree->s->row.radius,
-        .font = font,
-        .fg = fg,
-        .bg = bg,
+        .font = st->font,
+        .fg = st->fg,
+        .bg = st->bg,
         .pad_x = ui_gap_md,
         .text_x = text_x,
         .icon = { .id = (node->thumb.tex != 0) ? icon_nil : node->icon.left.id, .tint = icon_tint },
         .badge = { .id = node->badge.id, .tint = node->badge.tint },
         .icon_right = {
             .id = node->icon.right,
-            .tint = fg,
+            .tint = st->fg,
             .reserve = reserve_icon_right,
         },
         .text = strbuf_str(&node->str),

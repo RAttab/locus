@@ -379,6 +379,17 @@ unit ui_widget_row_icon_px(unit h)
     return locus_bound(h - 2, (unit) 0, ui_icon_sm);
 }
 
+const struct ui_row_style *ui_widget_row_state(
+        const struct ui_row_states *rows, bool selected, bool hover, bool disabled)
+{
+    assert(rows);
+    if (disabled) return &rows->idle;
+    if (selected && hover) return &rows->selected_hover;
+    if (selected) return &rows->selected;
+    if (hover) return &rows->hover;
+    return &rows->idle;
+}
+
 void ui_widget_render_row(
         render_layer layer_bg, render_layer layer_fg, struct ui_row_render_opts opts)
 {

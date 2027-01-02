@@ -333,10 +333,12 @@ static void ui_style_init_value_controls(struct ui_style *s)
 
 static void ui_style_init_lists(struct ui_style *s)
 {
-    struct ui_row_style row_idle = { .font = s->font.small, .fg = s->fg.base, .bg = rgba_nil() };
-    struct ui_row_style row_hover = { .font = s->font.small, .fg = s->fg.strong, .bg = s->bg.ctrl.hover };
-    struct ui_row_style row_sel = { .font = s->font.small, .fg = s->fg.strong, .bg = s->select.bg };
-    struct ui_row_style row_sel_hover = { .font = s->font.small, .fg = s->fg.strong, .bg = s->select.hover };
+    struct ui_row_states rows = {
+        .idle = { .font = s->font.small, .fg = s->fg.base, .bg = rgba_nil() },
+        .hover = { .font = s->font.small, .fg = s->fg.strong, .bg = s->bg.ctrl.hover },
+        .selected = { .font = s->font.small, .fg = s->fg.strong, .bg = s->select.bg },
+        .selected_hover = { .font = s->font.small, .fg = s->fg.strong, .bg = s->select.hover },
+    };
 
     s->list = (struct ui_list_style) {
         .row = { .h = ui_row_h, .radius = ui_radius_row },
@@ -344,10 +346,7 @@ static void ui_style_init_lists(struct ui_style *s)
         .radius = ui_radius_ctrl,
         .bg = s->bg.well,
         .border = s->border.base,
-        .idle = row_idle,
-        .hover = row_hover,
-        .selected = row_sel,
-        .selected_hover = row_sel_hover,
+        .rows = rows,
         .drop = {
             .line = { .inset = 2, .h = 2, .color = s->accent.fg },
             .cap  = { .w = 4, .h = 3, .radius = 1.5f },
@@ -372,10 +371,7 @@ static void ui_style_init_lists(struct ui_style *s)
             .active = s->fg.strong,
             .sort_icon = s->accent.fg,
         },
-        .idle = row_idle,
-        .hover = row_hover,
-        .selected = row_sel,
-        .selected_hover = row_sel_hover,
+        .rows = rows,
     };
 
     s->tree = (struct ui_tree_style) {
@@ -385,10 +381,7 @@ static void ui_style_init_lists(struct ui_style *s)
         .radius = ui_radius_ctrl,
         .bg = s->bg.well,
         .border = s->border.base,
-        .idle = row_idle,
-        .hover = row_hover,
-        .selected = row_sel,
-        .selected_hover = row_sel_hover,
+        .rows = rows,
         .drop = {
             .line = { .inset = 2, .h = 2, .color = s->accent.fg },
             .cap  = { .w = 4, .h = 3, .radius = 1.5f },

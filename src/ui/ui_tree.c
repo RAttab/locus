@@ -89,7 +89,7 @@ static struct dim ui_tree_intrinsic(const struct ui_tree *tree)
             unit w = pad_x * 2 + (unit) n->depth * tree->s->indent + toggle_w;
             if (n->thumb.tex != 0 && thumb_sz > 0) w += thumb_sz + ui_gap_sm;
             else if (icon_valid(n->icon.left.id)) w += icon_sz + ui_gap_sm;
-            if (n->str.len) w += font_measure(tree->s->idle.font, strbuf_str(&n->str)).w;
+            if (n->str.len) w += font_measure(tree->s->rows.idle.font, strbuf_str(&n->str)).w;
             if (n->meta.len) w += font_measure(ui_st.font.mono_sm, strbuf_str(&n->meta)).w + ui_gap_md;
             if (icon_valid(n->badge.id)) w += icon_sz + ui_gap_sm;
             if (icon_valid(n->icon.right)) w += icon_sz + ui_gap_sm;

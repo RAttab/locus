@@ -241,7 +241,11 @@ static void t_map_curve_lifecycle(void)
 
     // Invalid/empty curve bounds and overflowing pad return invalid bbox (not bbox_nil()).
     locus_cleanup(map_curve_free) struct map_curve nil_c = {0};
+    expect(!bbox_valid(map_curve_ctrl_bounds(&nil_c)));
     expect(!bbox_valid(map_curve_bounds(&nil_c, 0.0)));
+    locus_cleanup(map_curve_free) struct map_curve nonfinite_c = {0};
+    map_curve_push(&nonfinite_c, make_pt(NAN, 0.0));
+    expect(!bbox_valid(map_curve_ctrl_bounds(&nonfinite_c)));
     locus_cleanup(map_curve_free) struct map_curve ovf_c = {0};
     map_curve_push(&ovf_c, make_pt(1e308, 0.0));
     map_curve_push(&ovf_c, make_pt(1.1e308, 0.0));

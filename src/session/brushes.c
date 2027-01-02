@@ -723,9 +723,9 @@ hist_id session_brush_stroke_commit(struct str label)
     session_record_caster_light_edit(stroke_layer, bbox_nil());
 
     struct str lbl = label.len ? label : str_lit("Brush Stroke");
-    return session_push_hist_applied(
+    return session_push_hist_ex(
             &session_hist_brush_stroke_ops, c, lbl, 0, sizeof(*c),
-            session_topic_entities | session_topic_history, true);
+            session_topic_entities | session_topic_history, true, true);
 
 fail:
     session_hist_brush_stroke_free(c);

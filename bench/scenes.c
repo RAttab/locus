@@ -273,7 +273,7 @@ struct map *bench_scene_medium_cows(uint64_t seed)
     scene_add_room_walls(
             m, layers[2], make_rect2(11.0, 2.5, 9.5, 7.5),
             "dd:locus.studio/textures/walls/stone_masonry.png", walls);
-    for (size_t w = 0; w < 4; ++w) {
+    for (size_t w = 0; w < array_len(walls); ++w) {
         scene_add_hosted_portal(
                 m, layers[2], walls[w], 0.25, map_portal_window,
                 "dd:locus.studio/textures/portals/arched_window.png");

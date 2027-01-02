@@ -407,7 +407,7 @@ static void t_cache_async_scan_preview_and_lru(void)
 
     asset_id ids[4] = {0};
     struct str rid = strbuf_str(&assets_db_cfg(db)->roots.v[0].id);
-    for (size_t i = 0; i < 4; ++i) {
+    for (size_t i = 0; i < array_len(ids); ++i) {
         locus_cleanup(strbuf_free) struct strbuf u = {0};
         strbuf_setf(&u, "fs:%.*s/%s", str_fmt(rid), names[i]);
         ids[i] = assets_uri_id(strbuf_str(&u));

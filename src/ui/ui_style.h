@@ -106,13 +106,18 @@ struct ui_input_style
 
 struct ui_row_style { struct font_spec font; struct rgba fg, bg; };
 
+struct ui_row_states
+{
+    struct ui_row_style idle, hover, selected, selected_hover;
+};
+
 struct ui_list_style
 {
     struct { unit h; float radius; } row;
     struct dim pad;
     float radius;
     struct rgba bg, border;
-    struct ui_row_style idle, hover, selected, selected_hover;
+    struct ui_row_states rows;
     struct
     {
         struct { unit inset, h; struct rgba color; } line;
@@ -133,7 +138,7 @@ struct ui_table_style
         struct font_spec font;
         struct rgba bg, hover, fg, active, sort_icon;
     } header;
-    struct ui_row_style idle, hover, selected, selected_hover;
+    struct ui_row_states rows;
 };
 
 struct ui_tree_style
@@ -143,7 +148,7 @@ struct ui_tree_style
     struct dim pad;
     float radius;
     struct rgba bg, border;
-    struct ui_row_style idle, hover, selected, selected_hover;
+    struct ui_row_states rows;
     struct
     {
         struct { unit inset, h; struct rgba color; } line;

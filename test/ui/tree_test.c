@@ -980,8 +980,8 @@ static void t_tree_thumb_and_multi_select(void)
     struct rgba px_idle  = img.px[(g_vp_y + 4 * g_row_h + g_row_h / 2) * (unit) img.w + bg_probe_x];
     expect_gt(px_multi.b, px_idle.b + 15);
     expect_gt(px_nsel.b, px_idle.b + 15);
-    expect_le(abs((int) px_multi.b - (int) ui_st.tree.selected.bg.b), 4);
-    expect_le(abs((int) px_nsel.b - (int) ui_st.tree.selected.bg.b), 4);
+    expect_le(abs((int) px_multi.b - (int) ui_st.tree.rows.selected.bg.b), 4);
+    expect_le(abs((int) px_nsel.b - (int) ui_st.tree.rows.selected.bg.b), 4);
 
     // Setting tree->selected in multi_select must NOT highlight Row 4 (only multi_sel highlights).
     gl_tree.selected = 105;

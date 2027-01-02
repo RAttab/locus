@@ -160,6 +160,11 @@ struct ui_icon_text_opts
 
 void ui_widget_render_icon_text(render_layer layer, struct ui_icon_text_opts opts);
 
+struct ui_row_style;
+struct ui_row_states;
+const struct ui_row_style *ui_widget_row_state(
+        const struct ui_row_states *rows, bool selected, bool hover, bool disabled);
+
 struct ui_row_render_opts
 {
     struct rect row;

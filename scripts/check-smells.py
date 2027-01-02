@@ -21,6 +21,7 @@ Detectors (all token-based, advisory exit 0):
   dead_api         non-static function declared in src/ header with zero external references
   dead_field       internal struct field that is written but never read
   gpu_perf_scope   raw GL draw/copy/blit/clear call in engine/editor outside engine_perf_scope(..., true)
+  bbox_nil_sentinel  bbox_nil() returned by *_bounds() or tested via bbox_valid(x)
 """
 
 import argparse
@@ -60,13 +61,13 @@ ALL_RULES = frozenset({
     "file_size", "func_size", "nesting", "param_count", "shared_params",
     "static_cluster", "passthrough", "step_comments", "reentrancy_bool",
     "literal_array_bound", "early_return", "layering", "clones",
-    "dead_api", "dead_field", "gpu_perf_scope",
+    "dead_api", "dead_field", "gpu_perf_scope", "bbox_nil_sentinel",
 })
 
 # Logical display order grouping duplication/hoisting rules before shape/complexity rules.
 RULE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Duplication & Hoisting", ("clones", "static_cluster", "layering", "passthrough")),
-    ("Dead Code & Contracts", ("dead_api", "dead_field", "gpu_perf_scope")),
+    ("Dead Code & Contracts", ("dead_api", "dead_field", "gpu_perf_scope", "bbox_nil_sentinel")),
     (
         "Complexity & Shape",
         (
@@ -142,6 +143,18 @@ REENTRANCY_NAME_RE = re.compile(
 # Decimal integer literal with optional C unsigned/long suffixes for literal_array_bound.
 DEC_INT_RE = re.compile(r"^([0-9]+)[uUlL]*$")
 LITERAL_ARRAY_MIN_BOUND = 3
+
+# Keywords that cannot start a type/declarator or immediately precede a declarator name.
+NON_DECL_PREV_KEYWORDS = frozenset({
+    "break", "case", "continue", "default", "do", "else", "for", "goto",
+    "if", "return", "sizeof", "static_assert", "switch", "while",
+})
+
+# Modules where *_bounds() intentionally returns bbox_nil() for empty geometry.
+BBOX_NIL_EXEMPT_MODS = frozenset({"geom", "test/geom"})
+
+# Predicates that disambiguate bbox_nil() from an invalid bbox when paired with bbox_valid(x).
+BBOX_NIL_SAFE_PREDS = frozenset({"bbox_empty", "bbox_is_nil"})
 
 # Early-return / guard-inversion line thresholds for early_return.
 EARLY_RETURN_GUARD_MIN_LINES = 10
@@ -334,6 +347,56 @@ class _CloneEdge:
     pa: int
     sb: int
     pb: int
+
+
+@dataclass(slots=True)
+class _DeclScanState:
+    paren: int = 0
+    bracket: int = 0
+    attr: int = 0
+    init_brace: int = 0
+    in_init: bool = False
+    in_decl: bool = False
+
+    def step_sym(self, val: str) -> None:
+        """Update paren, bracket, initializer, and declaration tracking for symbol `val`."""
+        if val == "(":
+            self.paren += 1
+        elif val == ")":
+            self.paren = max(0, self.paren - 1)
+        elif val == "[[":
+            self.attr += 1
+        elif val == "]]":
+            if self.attr > 0:
+                self.attr -= 1
+            else:
+                self.bracket = max(0, self.bracket - 2)
+        elif val == "[":
+            self.bracket += 1
+        elif val == "]":
+            self.bracket = max(0, self.bracket - 1)
+        elif val == "{":
+            if self.in_init:
+                self.init_brace += 1
+            else:
+                self.in_decl = False
+                self.bracket = 0
+        elif val == "}":
+            if self.in_init and self.init_brace > 0:
+                self.init_brace -= 1
+            else:
+                self.in_init = False
+                self.init_brace = 0
+                self.in_decl = False
+                self.bracket = 0
+        elif val == ";" and self.paren == 0 and self.init_brace == 0:
+            self.in_init = False
+            self.in_decl = False
+            self.bracket = 0
+        elif val == "=" and self.paren == 0 and self.bracket == 0 and self.init_brace == 0:
+            self.in_init = True
+        elif val == "," and self.paren == 0 and self.bracket == 0 and self.init_brace == 0:
+            self.in_init = False
 
 
 # -----------------------------------------------------------------------------
@@ -816,26 +879,54 @@ def _parse_dec_int(tok: Tok) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def _is_stmt_boundary(body: list[Tok], i: int) -> bool:
+    """Return True if `body[i]` begins a new statement or declaration."""
+    if i == 0:
+        return True
+    prev = body[i - 1]
+    return prev.val in (";", "{", "}", ":") or (prev.kind == "id" and prev.val == "else")
+
+
 def _collect_local_arrays(body: list[Tok]) -> dict[str, int]:
     """Collect local fixed-size 1D C array declarations `name[N]` (`N >= 3`) in `body`."""
     arrays: dict[str, int] = {}
     n = len(body)
-    for i in range(1, n - 3):
-        tk = body[i]
-        if tk.kind != "id" or tk.val in C_KEYWORDS:
+    st = _DeclScanState()
+    for i, tk in enumerate(body):
+        if tk.kind == "sym":
+            st.step_sym(tk.val)
             continue
-        if body[i + 1].val != "[" or body[i + 3].val != "]":
+        if st.paren != 0 or st.bracket != 0 or st.attr != 0 or st.in_init or tk.kind != "id":
             continue
-        # Must look like a declaration: preceded by a type/pointer/comma and followed by ; = ,
-        prev = body[i - 1]
-        if not ((prev.kind == "id" and prev.val not in CTRL_KEYWORDS and prev.val != "return")
-                or prev.val in ("*", ",")):
-            continue
-        if i + 4 >= n or body[i + 4].val not in (";", "=", ","):
-            continue
-        sz = _parse_dec_int(body[i + 2])
-        if sz is not None and sz >= LITERAL_ARRAY_MIN_BOUND:
-            arrays[tk.val] = sz
+
+        # Track multi-declarator statements (e.g. `GLint a = 0, b[4] = {0};`).
+        if (
+            not st.in_decl
+            and _is_stmt_boundary(body, i)
+            and tk.val not in NON_DECL_PREV_KEYWORDS
+            and i + 1 < n
+        ):
+            nxt = body[i + 1]
+            if (nxt.kind == "id" and nxt.val not in NON_DECL_PREV_KEYWORDS) or nxt.val == "*":
+                st.in_decl = True
+
+        if (
+            i > 0 and i + 4 < n
+            and tk.val not in C_KEYWORDS
+            and body[i + 1].val == "[" and body[i + 3].val == "]"
+            and body[i + 4].val in (";", "=", ",")
+        ):
+            prev = body[i - 1]
+            is_decl_prev = (
+                (prev.kind == "id" and prev.val not in NON_DECL_PREV_KEYWORDS)
+                or prev.val == "*"
+                or (prev.val == "," and st.in_decl)
+            )
+            if is_decl_prev:
+                sz = _parse_dec_int(body[i + 2])
+                if sz is not None and sz >= LITERAL_ARRAY_MIN_BOUND:
+                    arrays[tk.val] = sz
+                    st.in_decl = True
     return arrays
 
 
@@ -1795,6 +1886,150 @@ def run_gpu_perf_scope(files: list[FileInfo]) -> list[Finding]:
     return findings
 
 
+def _has_bbox_nil_guard(body: list[Tok], idx: int, var_name: str) -> bool:
+    """Return True if `bbox_empty(var_name)` or `bbox_is_nil(var_name)` shares the condition."""
+    lo = idx
+    p = 0
+    while lo > 0:
+        v = body[lo - 1].val
+        if v == ")":
+            p += 1
+        elif v == "(":
+            if p == 0:
+                break
+            p -= 1
+        elif p == 0 and v in (";", "{", "}"):
+            break
+        lo -= 1
+
+    hi = idx
+    p = 0
+    n = len(body)
+    while hi < n:
+        v = body[hi].val
+        if v == "(":
+            p += 1
+        elif v == ")":
+            if p == 0:
+                break
+            p -= 1
+        elif p == 0 and v in (";", "{", "}"):
+            break
+        hi += 1
+
+    return any(
+        body[k].kind == "id"
+        and body[k].val in BBOX_NIL_SAFE_PREDS
+        and body[k + 1].val == "("
+        and body[k + 2].kind == "id"
+        and body[k + 2].val == var_name
+        and body[k + 3].val == ")"
+        for k in range(lo, max(lo, hi - 3))
+    )
+
+
+def _check_bbox_nil_bounds_ret(fi: FileInfo, fn: Func, body: list[Tok], out: list[Finding]) -> None:
+    """Flag `return ... bbox_nil();` inside non-geom/non-light `*_bounds()` functions."""
+    if (
+        not fn.name.endswith("_bounds")
+        or fn.name.endswith("_light_bounds")
+        or fi.mod in BBOX_NIL_EXEMPT_MODS
+    ):
+        return
+    n = len(body)
+    fset = frozenset({fi.rel})
+    i = 0
+    while i < n:
+        if body[i].kind != "id" or body[i].val != "return":
+            i += 1
+            continue
+        p = 0
+        j = i + 1
+        while j < n and body[j].val != ";":
+            if body[j].val == "(":
+                p += 1
+            elif body[j].val == ")":
+                p = max(0, p - 1)
+            elif (
+                p == 0
+                and body[j].kind == "id"
+                and body[j].val == "bbox_nil"
+                and j + 1 < n
+                and body[j + 1].val == "("
+            ):
+                out.append(Finding(
+                    fi.tree, "bbox_nil_sentinel", 90.0, "return bbox_nil",
+                    f"{fi.rel}:{body[j].line}",
+                    f"{fn.name}() returns bbox_nil() where bbox_valid(bbox_nil()) is true — use map_bbox_invalid()",
+                    fset,
+                ))
+            j += 1
+        i = j + 1
+
+
+def _check_bbox_nil_var_valid(fi: FileInfo, fn: Func, body: list[Tok], out: list[Finding]) -> None:
+    """Flag `bbox_valid(x)` on a variable initialized/assigned `bbox_nil()` without `bbox_empty(x)`."""
+    n = len(body)
+    fset = frozenset({fi.rel})
+    declared: list[set[str]] = [set()]
+    nil_vars: list[set[str]] = [set()]
+
+    for i, tk in enumerate(body):
+        if tk.kind == "sym":
+            if tk.val == "{":
+                declared.append(set())
+                nil_vars.append(set())
+            elif tk.val == "}" and len(nil_vars) > 1:
+                declared.pop()
+                nil_vars.pop()
+            continue
+
+        if i > 0 and tk.kind == "id" and body[i - 1].val == "bbox" and tk.val not in C_KEYWORDS:
+            declared[-1].add(tk.val)
+
+        if (
+            i + 4 < n
+            and tk.kind == "id"
+            and (i == 0 or body[i - 1].val not in (".", "->"))
+            and body[i + 1].val == "="
+            and body[i + 2].kind == "id" and body[i + 2].val == "bbox_nil"
+            and body[i + 3].val == "(" and body[i + 4].val == ")"
+        ):
+            target_scope = next(
+                (s for s in range(len(declared) - 1, -1, -1) if tk.val in declared[s]),
+                len(nil_vars) - 1,
+            )
+            nil_vars[target_scope].add(tk.val)
+        elif (
+            i + 3 < n
+            and tk.kind == "id" and tk.val == "bbox_valid"
+            and body[i + 1].val == "("
+            and body[i + 2].kind == "id"
+            and body[i + 3].val == ")"
+        ):
+            vname = body[i + 2].val
+            if any(vname in sc for sc in nil_vars) and not _has_bbox_nil_guard(body, i, vname):
+                out.append(Finding(
+                    fi.tree, "bbox_nil_sentinel", 85.0, f"bbox_valid({vname})",
+                    f"{fi.rel}:{tk.line}",
+                    f"{fn.name}(): bbox_valid({vname}) on bbox_nil()-initialized var (pair with bbox_empty() or init map_bbox_invalid())",
+                    fset,
+                ))
+
+
+def run_bbox_nil_sentinels(files: list[FileInfo]) -> list[Finding]:
+    """Flag bbox_nil() treated as an invalid-bbox sentinel across *_bounds() and locals."""
+    findings: list[Finding] = []
+    for fi in files:
+        if fi.is_glsl:
+            continue
+        for fn in fi.funcs:
+            body = fi.toks[fn.body_start + 1 : fn.body_end - 1]
+            _check_bbox_nil_bounds_ret(fi, fn, body, findings)
+            _check_bbox_nil_var_valid(fi, fn, body, findings)
+    return findings
+
+
 # -----------------------------------------------------------------------------
 # runner, formatting & cli
 # -----------------------------------------------------------------------------
@@ -1842,6 +2077,8 @@ def run_audits(files: list[FileInfo], rules: frozenset[str]) -> list[Finding]:
         findings.extend(run_dead_api_and_fields(rules))
     if "gpu_perf_scope" in rules:
         findings.extend(run_gpu_perf_scope(files))
+    if "bbox_nil_sentinel" in rules:
+        findings.extend(run_bbox_nil_sentinels(files))
     return findings
 
 

@@ -272,7 +272,7 @@ loop introduced in the diff, and cross-check each against `src/utils.md`,
   `python3 scripts/check-style.py --changed` (covering `struct_grouping`,
   `out_params`, `editor_style`, `style_metrics`, `no_types_c`, `exempt_paths`,
   `shader_abi`, and all other hard rules) and
-  `python3 scripts/check-smells.py --changed --rules clones,static_cluster,layering,reentrancy_bool,literal_array_bound,dead_api,dead_field,gpu_perf_scope`
+  `python3 scripts/check-smells.py --changed --rules clones,static_cluster,layering,reentrancy_bool,literal_array_bound,dead_api,dead_field,gpu_perf_scope,bbox_nil_sentinel`
   (advisory cross-repo reuse/duplication/dead-code/contract hotspots;
   complexity/shape rules are owned by Track C). Treat `check-style.py` as binding
   and `check-smells.py` strictly as **advisory triage input**—inspect the source

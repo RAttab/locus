@@ -147,19 +147,6 @@ static hist_id session_push_hist_ex(
     return id;
 }
 
-static hist_id session_push_hist_applied(
-        const struct hist_ops *ops,
-        void *cmd,
-        struct str label,
-        uint64_t coalesce_key,
-        size_t mem_bytes,
-        uint32_t topics,
-        bool emit_now)
-{
-    return session_push_hist_ex(
-            ops, cmd, label, coalesce_key, mem_bytes, topics, emit_now, true);
-}
-
 static bool session_push_hist(
         const struct hist_ops *ops,
         void *cmd,
