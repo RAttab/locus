@@ -27,6 +27,7 @@ AFL_ENV := $(AFL_ENV) ASAN_OPTIONS=abort_on_error=1:symbolize=0:detect_leaks=0
 AFL_ENV := $(AFL_ENV) UBSAN_OPTIONS=abort_on_error=1:halt_on_error=1
 AFL_ARGS ?=
 unexport AFL_ARGS
+AFL_ROUND_ARGS ?=
 AFL_TIMEOUT_chrome_fuzz := 3000
 AFL_TIMEOUT_render_fuzz := 1000+
 AFL_TIMEOUT_script_fuzz := 500+
@@ -314,10 +315,14 @@ $(VG_DEBUGINFO)/.ready: $(wildcard $(VG_LD_SO))
 	@if command -v debuginfod-find >/dev/null 2>&1; then \
 		dbg=$$(debuginfod-find debuginfo $(VG_LD_SO) 2>/dev/null || true); \
 		if [ -n "$$dbg" ] && [ -f "$$dbg" ]; then \
-			ln -sf "$$dbg" $(VG_LD_DEBUG); \
+			cp -f "$$dbg" $(VG_LD_DEBUG); \
+			touch $@; \
+		else \
+			echo -e "\e[33m[valgrind]\e[0m debuginfod-find could not fetch ld.so debuginfo (offline?); retry with network" >&2; \
 		fi; \
+	else \
+		touch $@; \
 	fi
-	@touch $@
 
 valgrind-%: $(PREFIX)/vg/test/% $(VG_DEBUGINFO)/.ready
 	@echo -e "\e[32m[test]\e[0m $@"
@@ -426,6 +431,10 @@ afl-build: $(foreach test,$(TEST),$(PREFIX)/afl/test/$(test))
 afl-setup:
 	@echo -e "\e[32m[afl]\e[0m configuring kernel.core_pattern=core (resets on reboot)"
 	@sudo sysctl -w kernel.core_pattern=core
+
+.PHONY: afl-round
+afl-round:
+	@python3 scripts/afl-round.py $(AFL_ROUND_ARGS)
 
 afl-%: $(PREFIX)/afl/test/%
 	@if [ -z "$(CASE)" ]; then \

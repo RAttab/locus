@@ -292,7 +292,7 @@ bool session_ungroup_selection(void)
         }
     }
 
-    hist_tx_begin(sess.hist, str_lit("Ungroup"));
+    session_tx_begin(str_lit("Ungroup"));
     for (size_t i = 0; i < targets.len; ++i) {
         struct session_hist_ungroup *c = mem_alloc_t(c);
         c->level_id = sess.map->active_level;
@@ -301,11 +301,11 @@ bool session_ungroup_selection(void)
                 &session_hist_ungroup_ops, c, str_lit("Ungroup"), 0,
                 sizeof(*c), 0, false))
         {
-            hist_tx_abort(sess.hist, sess.map);
+            session_tx_abort();
             return false;
         }
     }
-    if (!hist_tx_end(sess.hist, 0)) return false;
+    if (!session_tx_end(0)) return false;
 
     arr_clear(&sess.sel);
     for (size_t i = 0; i < children.len; ++i) {
@@ -330,7 +330,10 @@ static bool session_hist_rename_group_set(
 {
     struct map_group *g = map_group_get(m, c->group_id);
     if (!g) return false;
-    strbuf_set(&g->name, strbuf_str(use_next ? &c->next : &c->prev));
+    struct str next_name = strbuf_str(use_next ? &c->next : &c->prev);
+    bool diff = !str_eq(strbuf_str(&g->name), next_name);
+    strbuf_set(&g->name, next_name);
+    if (diff) map_bump_tree_gen(m);
     return true;
 }
 
@@ -575,13 +578,13 @@ static bool session_push_stamp_bundle(
     {
         return false;
     }
-    if (out_has_lights) {
-        bool has_lights = false;
-        for (size_t i = 0; i < c->snaps.len; ++i) {
-            if (c->snaps.v[i].kind == map_kind_light) { has_lights = true; break; }
-        }
-        *out_has_lights = has_lights;
+    bool any_lights = false;
+    for (size_t i = 0; i < c->snaps.len; ++i) {
+        if (c->snaps.v[i].kind == map_kind_light) any_lights = true;
+        if (c->snaps.v[i].kind != map_kind_group)
+            session_record_ent_light_edit(sess.map, c->snaps.v[i].id, bbox_nil());
     }
+    if (out_has_lights) *out_has_lights = any_lights;
     if (out_top_ids) {
         arr_clear(out_top_ids);
         arr_append(out_top_ids, c->top_ids.v, c->top_ids.len);

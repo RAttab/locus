@@ -19,6 +19,44 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
+## LightAPI — Unify `render_light` & Tiled Cache Interface
+
+- **`[design]` Unify `render_light` and `render_light_cache` behind a single
+  `engine/light.h` facade**:
+  - Fold the tiled static lightmap cache (`render_light_cache`) into
+    `struct render_light` as an engine-internal mode (`opts.tiled` /
+    `opts.cache`), renaming the single-target solver privately inside
+    [`src/engine/`](../src/engine.md) (`light_pass`) so callers hold one handle
+    and one set of submission, invalidation, solve, and composite entrypoints
+    (`render_light_*`).
+  - Unify height stamping through the nullable `stamp_fn` callback on
+    `render_light_solve()` (keeping `render_light_obj_{layer,tex,poly}` valid
+    both inside `stamp_fn` and for direct-mode engine tests/oracles), and make
+    `render_light_wall_{path,poly}` work identically in direct and tiled modes.
+- **`[neon]` Migrate `engine`, `editor`, `bench`, and tests to the unified
+  `render_light` API**:
+  - Eliminate all `if (use_cache)` forks, dual `rt->rl`/`rt->cache` pointers,
+    and duplicate `editor_light_sync_rt()` / `editor_light_sync_cache()` paths
+    in [`src/editor/render_light.c`](../src/editor/render_light.c),
+    [`src/editor/render_light_tiles.c`](../src/editor/render_light_tiles.c),
+    and [`src/editor/render_blur.c`](../src/editor/render_blur.c).
+  - Update [`test/engine/light_test.c`](../test/engine/light_test.c),
+    [`test/editor/light_test.c`](../test/editor/light_test.c),
+    [`bench/engine.c`](../bench/engine.c), and docs.
+
+---
+
+## Smells — Repo-Wide Code Smell Sweep
+
+- **`[neon]` Re-run `make smells` across the entire codebase**:
+  - Run `python3 scripts/check-smells.py --all` across `src/`, `res/shaders/`,
+    `bench/`, and `test/` to pick up hits from the newly added
+    `literal_array_bound` and `early_return` rules alongside existing
+    `nesting`/`param_count`/`shared_params`/`clones` hotspots, triage by
+    payoff vs churn, and clean up actionable findings.
+
+---
+
 ## Guides — Non-Print Alignment Guides & Symmetry
 
 - **`[design]` Non-print guide model, snapping & mirror symmetry (`map/guide`,
@@ -85,119 +123,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Perf — Architectural CPU, GPU/Shader & Adaptive Quality Optimizations
-
-- **`[design]` Architectural optimization & auto-adaptive quality plan (`engine`,
-  `geom`, `map`, `io`, `assets`, `ui`, `editor`, `panels`, `res/shaders`)**:
-  - **Stage 1 (`Bench`) baseline anchors** (Ryzen 9 7900X + RX 7800 XT
-    `/dev/dri/renderD128`, `.bench/`):
-    - `Cows` (`debug_2026-12-29_12-03-43.txt`, `1280×800` headless): `pan_lit`
-      `5.85 ms` (`gpu=5.76 ms`, `light_accum=5.16 ms`, `canvas_flush=0.08 ms`,
-      `dirty=0x1f`), `zoom_lit` `6.23 ms` (`dirty=0x1f`), `light_drag` `5.59 ms`
-      (`light_accum=5.20 ms`, `dirty=0x30` confirming static-light rebake),
-      `object_move` `6.41 ms`, `static_hover_lit` `0.45 ms` (`72` draws,
-      `dirty=0x00`), `cold_light_and_export` `17.26 ms`, `brush_and_area_bool`
-      `11.85 ms` (`gpu=10.18 ms`, `27` brush uploads).
-    - Synthetic (`medium_cows` / `large_dungeon`): `pan_lit` `12.24` / `13.67 ms`
-      (`pan_unlit` `0.35` / `1.11 ms`), `light_drag` `11.94` / `13.33 ms`
-      (`dirty=0x30`), `sun_drag` `13.55` / `13.75 ms`, `portal_toggle` `14.54` /
-      `18.26 ms` (also unnecessarily dirties `H` heights), `blur_below_pan`
-      `6.06 ms` (`blur_below=5.45 ms`), `static_hover_lit` `0.41` / `1.14 ms`
-      (`769` draws), `brush_and_area_bool` `27.27` / `27.66 ms`
-      (`gpu=24.33` / `25.56 ms`), `assets_drawer_scroll_search` `24.97 ms`.
-    - Isolated GPU & low-resource / software OpenGL (`engine_gpu`):
-      `light_dyn_1` `1.07 ms` dGPU / `12.06 ms` 2-CU iGPU (`light_denoise=6.67 ms`)
-      / `26.14 ms` `llvmpipe` (`light_denoise=16.37 ms`), `light_dyn_5` `2.22` /
-      `34.91 ms`, `light_static_50l_500w` `18.63` / `259.13 ms`,
-      `light_heights_250` `17.10` / `327.54 ms`, `render_quads_10k` `0.90` /
-      `3.43 ms`.
-    - CPU outliers: `io/locus_save_load_mem` `320.04 ms` (vs
-      `utils/sexp_tokenize_locus` `~2 ms` & `sexp_write_f64_50k` `~5 ms`,
-      isolating domain/map reconstruction), `assets/query_fuzzy_50k` `114.21 ms`
-      (vs `utils/str_fuzzy_osa_50k` `~3.7 ms`), `map/brush_dab_smooth` `17.95 ms`,
-      `geom/bvh_build_10k` `11.64 ms`, `geom/vis_poly_512_walls` `11.22 ms`.
-  - **Hard invariants & targets**:
-    - *No-Surprises WYSIWYG visual fidelity*: editor-only optimizations may
-      reduce resolution or sampling fidelity (while print/export always renders
-      at full oracle quality), **never** omit or drop visible lighting features
-      (shadows, AO, roof blocking, lights). Keep `editor_render_export_parity`
-      and `make oracle-deep-fuzz` green.
-    - *Workload-aware smoothness*: occasional spikes on heavy structural map
-      edits are acceptable; interactive operations (pan, zoom, drag, hover,
-      brush) should feel fluid (soft targets: `60+ FPS` / `<16 ms` on large
-      `60×60` 50-light maps, `120+ FPS` / `<8 ms` on medium Cows-class maps).
-    - *Low-resource GPU & software OpenGL (`llvmpipe`) usability*: Locus must
-      remain interactive on low-end/integrated GPUs (`make bench-igpu`) and
-      software OpenGL (`make bench-sw`) via suitable live degradation mechanics
-      (down to `0.25x` lightmap scale, reduced march steps / simplified live
-      shadow/denoise quality during interaction while keeping WYSIWYG feature
-      visibility and full `1.0x` oracle print/image export).
-  - Rank structural bottlenecks directly from Stage 1 (`Bench`) baselines and
-    flamegraphs, prioritizing **lossless architectural & caching wins first**:
-    - Fix `editor_light_on_session_change()` setting `rt->dirty.env = true` on
-      `session_topic_lights` (which triggers `render_light_set_env()` ->
-      `light_dirty_static()` and currently defeats `dyn_light_id` drag
-      isolation on every light-drag frame).
-    - Decouple continuous pan and zoom from full lighting invalidation and
-      per-zoom-step GL texture destruction/reallocation in
-      [`src/editor/render_light.c`](../src/editor/render_light.c) and
-      [`src/engine/light.c`](../src/engine/light.c) (world-space / overscan
-      cached lightmap & height scrolling, resize hysteresis).
-    - Eliminate wasted work on static hover (`ev_mouse_move_fn()` unconditional
-      `engine_redraw()`, per-frame `editor_light_check_heights_tex()` and
-      `editor_light_sync_sources()` asset scans, redundant full-canvas albedo
-      re-rendering when scene/camera are clean).
-    - Eliminate per-drag-frame CPU spikes spotted by `large_dungeon/light_drag`
-      flamegraphs: avoid full `select_tree_sync()` + `font_measure()` item-tree
-      rebuilds on every drag step in `chrome_event` and avoid full-level
-      `map_validate()` / `map_validate_level_entities()` hash-table rebuilds on
-      every `session_move_entities()` drag update (e.g., incremental or
-      debug-only/tx-commit validation).
-    - Add BVH spatial culling to `editor_render_entities()`
-      ([`src/editor/render_entities.c`](../src/editor/render_entities.c)) and
-      `light_cull_pack_src()`
-      ([`src/engine/light_cull.c`](../src/engine/light_cull.c)), and narrow
-      `editor_mesh_cache_invalidate()` so single-entity moves do not wipe every
-      cached mesh on the level.
-    - Optimize hottest shader loops in
-      [`res/shaders/light_accum.frag`](../res/shaders/light_accum.frag) (5–15×
-      `eval_obj_visibility_rays` height marches, `32×128` roof transit loops,
-      redundant second `eval_walls_soft` / `eval_sun_roof_walls_joint` passes)
-      and [`res/shaders/light_ao.frag`](../res/shaders/light_ao.frag)
-      (un-culled linear wall loop), plus reduce per-pass buffer orphaning in
-      `render_orphan_reserve()` and per-stamp GL state save/restore in
-      `light_gl_stamp_height()`.
-  - Spec **auto-adaptive live editing quality & software / constrained-GPU setup**
-    built atop Stage 1's always-on Tier-1 frame timer and `engine_gl_info()`:
-    - Zero-reallocation dynamic sub-viewport lightmap scaling (`1.0x` → `0.75x`
-      → `0.5x` → `0.25x`) triggered with hysteresis on consecutive slow
-      interactive frames, smoothly settling back to full target scale once
-      interaction stops.
-    - **Software-only OpenGL (`llvmpipe`) & old/integrated/constrained GPU
-      setup**: auto-detect `engine_gl_info().is_software`, low VRAM budgets, and
-      sustained GPU frame pressure to select conservative live defaults
-      (starting at lower lightmap scale such as `0.5x`/`0.25x`, reduced raymarch
-      steps, live hard-wall / single-ray object shadow / denoise degradation
-      during active interaction—note `light_denoise` alone is 55–63% of dynamic
-      light frames on iGPU/`llvmpipe`—smaller MSAA/LRU texture caps, and
-      optional live settle-to-full-quality when idle), without ever dropping
-      visible lighting features or altering full `1.0x` oracle print/image
-      export.
-    - Expose `Auto` / `1.0x` / `0.5x` / `0.25x` (and low-resource/software
-      override) in `Preferences → General` while always keeping offscreen
-      print/image export at full `1.0x` oracle quality.
-- **`[neon]` Implement ranked architectural CPU, GPU/shader & adaptive quality wins
-  (`engine`, `geom`, `map`, `io`, `assets`, `ui`, `editor`, `panels`, `res/shaders`)**:
-  - Implement approved lossless architectural, caching, culling, and shader
-    optimizations in atomic checkpoints, followed by auto-adaptive live quality
-    and software / constrained-GPU setup.
-  - Verify statistically significant before/after deltas via
-    `make bench-compare` (including `Cows.locus`), `make bench-igpu`, and
-    `make bench-sw`, record updated `.bench/` trend entries, and pass
-    `make check`, `make visual`, and `make oracle-deep-fuzz`.
-
----
-
 ## Backlog
 
 - **Polish Preferences → General tab (`panels/prefs`)**:
@@ -205,18 +130,18 @@ the stage section when empty). Tasks are tagged by execution tier (see
   Preferences tab (`General`, [`src/panels/prefs/ui.c`](../src/panels/prefs/ui.c)
   / [`src/panels/prefs/prefs.c`](../src/panels/prefs/prefs.c))—organizing units,
   canvas/display toggles (`Highlight Tint`, `Non-Print Frame`), performance
-  (`Texture Cache`, `Lightmap Scale`), and persistence (`Map Backups`,
-  `Autosave`) into clean sections with consistent control alignment and visual
-  polish per [`docs/visual.md`](visual.md) (sketching an HTML/SVG mock first).
+  (`Texture Cache`, `Lighting Quality`, `Draft While Editing`), and persistence
+  (`Map Backups`, `Autosave`) into clean sections with consistent control
+  alignment and visual polish per [`docs/visual.md`](visual.md) (sketching an
+  HTML/SVG mock first).
 - **Uniform preset controls & string import/export (`chrome`, `panels`, `editor`, `map`, `io`)**:
   - Extract a single consistent preset-selector bar pattern (dropdown +
     `Update` / inline `Save As` / `Manage…` affordances, state syncing, and
     built-in vs. user labeling) shared across every preset picker outside
     Preferences—`New Map` ([`src/panels/new_map/new_map.c`](../src/panels/new_map/new_map.c)),
     `Map` palette ([`src/panels/map/map.c`](../src/panels/map/map.c)),
-    `Export` ([`src/panels/export/export.c`](../src/panels/export/export.c)),
-    `Light` tool Ambiance ([`src/editor/tools/light_tabs.c`](../src/editor/tools/light_tabs.c)),
-    and `Lighting` drawer ([`src/panels/light/light.c`](../src/panels/light/light.c)).
+    `Export` ([`src/panels/export/export.c`](../src/panels/export/export.c)), and
+    `Light` tool Ambiance ([`src/editor/tools/light_tabs.c`](../src/editor/tools/light_tabs.c)).
   - Add single-preset string export/import (versioned S-expression or compact
     copy-paste string via clipboard/dialog) for sharing presets across map
     ([`src/map/preset_cfg.c`](../src/map/preset_cfg.c)), lighting
@@ -291,14 +216,55 @@ the stage section when empty). Tasks are tagged by execution tier (see
   bracing, declarations, comments, and GLSL formatting) and run a consistency
   pass across `src/`, `test/`, and `res/shaders/` (evaluating automated check
   tooling if helpful).
+- **Audit & simplify generation-counter (`*_gen`) invalidation (`map`, `assets`,
+  `session`, `engine`, `editor`, `panels`, `ui`)**:
+  Audit all monotonic generation counters and `had_pending` / cache-busting
+  paths for subtle stale-cache bugs, missed bumps, cross-tier churn, or
+  unnecessary invalidation across
+  [`src/assets/assets.h`](../src/assets/assets.h) (`assets_db_gen`,
+  `assets_db_tex_gen`, `assets_db_canvas_tex_gen`, `thumbs.gen`, `frame.gen`,
+  `viewport_gen`), [`src/map/map.h`](../src/map/map.h) (`tree_gen`, `edit_gen`,
+  `cut_gen`, per-entity `.gen`),
+  [`src/session/session.h`](../src/session/session.h) (`session_pick_gen`),
+  [`src/engine/light.h`](../src/engine/light.h) (`roof_gen`, `rt_gen`),
+  [`src/editor/internal.h`](../src/editor/internal.h) (albedo, heights, sources,
+  roof, blur, mesh, and tree caches),
+  [`src/panels/export/plan.c`](../src/panels/export/plan.c), and
+  [`src/ui/ui_cmd.h`](../src/ui/ui_cmd.h) (`ui_cmd_gen`). Evaluate structural
+  improvements to reduce boilerplate and coupling (e.g., unifying overlapping
+  `*_gen` polling with typed invalidation topics/versions or a shared cache-key
+  pattern).
+- **Optimize Valgrind test runtime (`test/`, `Makefile`)**:
+  Profile per-case Valgrind wall-clock timings across the slowest headless-GL
+  suites ([`test/editor/light_test.c`](../test/editor/light_test.c),
+  [`test/engine/light_test.c`](../test/engine/light_test.c),
+  [`test/panels/`](../test/panels_test.c),
+  [`test/chrome/`](../test/chrome_test.c)) to cut `make check` tail latency
+  without losing leak or uninitialized-read coverage—e.g., sharing headless EGL
+  contexts across sibling cases where isolation allows, reducing redundant
+  multi-iteration pixel/readback loops under Valgrind (or `valgrind.h`
+  `RUNNING_ON_VALGRIND` / smaller test viewports), and auditing `Makefile`
+  Valgrind flags.
+- **Generic CSR / jagged-bucket container (`utils/csr`, `engine`, `assets`, `session`, `editor`)**:
+  Add a lightweight `csr(T)` container (`struct csr_row { uint32_t off, len; }`,
+  `csr_reset()`, `csr_count()`, `csr_build()`, `csr_push()`, `csr_row_ptr()`,
+  `csr_row_len()`, `csr_free()`) in `src/utils/csr.h` with isolated unit tests in
+  `test/utils/csr_test.c`, mirroring `arr(T)` for 2-pass count → prefix-sum →
+  scatter dense-row tables. Adopt it across
+  [`src/engine/light_cull.c`](../src/engine/light_cull.c) (`wall_grid`),
+  [`src/assets/scan_link.c`](../src/assets/scan_link.c) (replacing `entry_count`
+  temporary per-row `arr` heap allocations), and evaluate unifying other
+  jagged-bucket builders ([`src/session/objects.c`](../src/session/objects.c),
+  [`src/editor/tools/select_tree.c`](../src/editor/tools/select_tree.c)) while
+  keeping GPU SSBO slices (`light_cull_ao_grid()`) explicit.
 - **LLM code-smell auditor — heavier & parser-level follow-up passes
   (`scripts/check-smells.py`)**:
   Extend the advisory token-based v1 auditor in
   [`scripts/check-smells.py`](../scripts/check-smells.py) (which already covers
   `file_size`, `func_size`, `nesting`, `param_count`, `shared_params`,
   `static_cluster`, `passthrough`, `step_comments`, `reentrancy_bool`,
-  `layering`, and α-renamed `clones`) with deferred heavier/noisier passes if
-  real review pain calls for them:
+  `literal_array_bound`, `layering`, and α-renamed `clones`) with deferred
+  heavier/noisier passes if real review pain calls for them:
   - **Magic literals & hardcoded loop bounds**: flag non-trivial repeated
     numeric literals / hardcoded array loop bounds outside `constexpr`,
     `style.c`, lookup tables, and test fixtures with low-noise allowlisting.

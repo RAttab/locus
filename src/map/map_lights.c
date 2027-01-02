@@ -65,6 +65,7 @@ map_id map_add_light(
     size_t ent_ix = lvl->lights.len;
     arr_push(&lvl->lights, copy);
     map_index_put(m, copy.id, map_pack_entity_ix(lvl_ix, ent_ix));
+    m->tree_gen++;
     return copy.id;
 }
 
@@ -95,6 +96,7 @@ bool map_restore_light(
     arr_push(&lvl->lights, copy);
     map_index_put(m, copy.id, map_pack_entity_ix(lvl_ix, ent_ix));
     map_group_attach_restored(m, copy.group_id, copy.id);
+    m->tree_gen++;
     return true;
 }
 
@@ -120,6 +122,7 @@ static bool map_del_light_entity(struct map *m, map_id id)
     }
     lvl->lights.len--;
     map_group_detach_deleted(m, group_id, id);
+    m->tree_gen++;
     return true;
 }
 

@@ -234,7 +234,7 @@ static void editor_render_wall_item(
     }
 
     locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
-    map_wall_portals_collect(ctx->m, wall->id, &anchored);
+    editor_vis_collect_host_portals(ctx, wall->id, &anchored);
 
     struct map_wall eff = *wall;
     eff.style.asset = *eff_ref;
@@ -260,9 +260,15 @@ static void editor_render_wall_item(
         bool ok = true;
 
         if (preview_cut) {
+            locus_cleanup(arr_cleanup) map_portal_ref_arr all_ptls = {0};
+            const map_portal_ref_arr *src_ptls = &anchored;
+            if (ctx->ed->vis.active) {
+                map_wall_portals_collect(ctx->m, wall->id, &all_ptls);
+                src_ptls = &all_ptls;
+            }
             locus_cleanup(arr_cleanup) map_portal_ref_arr cut_ptls = {0};
-            arr_reserve(&cut_ptls, anchored.len + 1U);
-            if (anchored.len) arr_append(&cut_ptls, anchored.v, anchored.len);
+            arr_reserve(&cut_ptls, src_ptls->len + 1U);
+            if (src_ptls->len) arr_append(&cut_ptls, src_ptls->v, src_ptls->len);
             arr_push(&cut_ptls, prev);
             ok = map_wall_build_split(
                     &eff, cut_ptls.v, cut_ptls.len, ctx->tol,
@@ -366,6 +372,152 @@ static void editor_render_entity_item(
     }
 }
 
+static bool editor_vis_layer_active(
+        const struct editor_render_ctx *rc, const struct map_layer *layer)
+{
+    if (!layer->visible) return false;
+    if (rc->pass == editor_ent_lit_albedo && !layer->printable) return false;
+    if (rc->pass == editor_ent_heights_only && layer->id != rc->only_layer_id) return false;
+    if (rc->pass == editor_ent_unlit_screen && layer->printable &&
+        !rc->hi.active && !rc->hi.has_sel &&
+        session_tool() != session_tool_portal &&
+        (!rc->ed || !rc->ed->preview_portal))
+    {
+        return false;
+    }
+    return true;
+}
+
+void editor_vis_cull_free(struct editor *ed)
+{
+    if (!ed) return;
+    hset_free(ed->vis.ids);
+    htable_free(&ed->vis.portal_heads);
+    arr_free(&ed->vis.portals);
+    ed->vis = (typeof(ed->vis)) {0};
+}
+
+static void editor_vis_bucket_portal(
+        struct editor *ed, const struct map_portal *ptl)
+{
+    if (!ptl || !ptl->host.id) return;
+    ed->vis.ids = hset_put(ed->vis.ids, ptl->host.id);
+
+    uint32_t idx = (uint32_t) ed->vis.portals.len + 1U;
+    arr_push(&ed->vis.portals, ((struct editor_vis_portal) {
+        .ptl = ptl,
+        .next = 0U,
+    }));
+
+    struct htable_ret hr = htable_get(&ed->vis.portal_heads, ptl->host.id);
+    if (!hr.ok) {
+        (void) htable_put(&ed->vis.portal_heads, ptl->host.id, ((uint64_t) idx << 32) | idx);
+        return;
+    }
+
+    uint32_t head = (uint32_t) (hr.value >> 32);
+    uint32_t tail = (uint32_t) hr.value;
+    ed->vis.portals.v[tail - 1U].next = idx;
+    (void) htable_xchg(&ed->vis.portal_heads, ptl->host.id, ((uint64_t) head << 32) | idx);
+}
+
+struct editor_vis_query_ctx
+{
+    struct editor *ed;
+    const struct map *m;
+};
+
+static bool editor_vis_bvh_visit(
+        bvh_node node, struct bbox box, uint64_t val, void *raw)
+{
+    (void) node;
+    (void) box;
+    struct editor_vis_query_ctx *q = raw;
+    map_id id = (map_id) val;
+    if (!id) return true;
+
+    q->ed->vis.ids = hset_put(q->ed->vis.ids, id);
+    if (map_id_kind(id) == map_kind_portal) {
+        const struct map_portal *ptl = map_portal_get_c(q->m, id);
+        if (ptl && ptl->host.id)
+            editor_vis_bucket_portal(q->ed, ptl);
+    }
+    return true;
+}
+
+static void editor_vis_cull_begin(const struct editor_render_ctx *rc)
+{
+    struct editor *ed = rc->ed;
+    assert(!ed->vis.active);
+
+    if (bbox_empty(rc->vis.world)) return;
+
+    size_t total_items = 0;
+    for (size_t li = 0; li < rc->lvl->layers.len; ++li) {
+        const struct map_layer *layer = &rc->lvl->layers.v[li];
+        if (editor_vis_layer_active(rc, layer))
+            total_items += layer->items.len;
+    }
+    if (total_items <= 32) return;
+
+    if (!ed->vis.ids) ed->vis.ids = hset_alloc(64);
+    else hset_clear(ed->vis.ids);
+    htable_clear(&ed->vis.portal_heads);
+    arr_clear(&ed->vis.portals);
+    ed->vis.active = true;
+
+    struct editor_vis_query_ctx q = { .ed = ed, .m = rc->m };
+    (void) bvh_query_bbox(
+            &rc->lvl->spatial, bbox_pad(rc->vis.world, 1.5),
+            editor_vis_bvh_visit, &q);
+
+    if (!rc->use_proj_px && session_pick_active()) {
+        map_id op_id = session_pick_area_op_id();
+        if (op_id) ed->vis.ids = hset_put(ed->vis.ids, op_id);
+
+        size_t pick_len = 0;
+        const map_id *pick_ids = session_pick_entity_ids(&pick_len);
+        for (size_t i = 0; i < pick_len; ++i) {
+            map_id pid = pick_ids[i];
+            if (!pid || hset_test(ed->vis.ids, pid)) continue;
+            ed->vis.ids = hset_put(ed->vis.ids, pid);
+            if (map_id_kind(pid) == map_kind_portal) {
+                const struct map_portal *ptl = map_portal_get_c(rc->m, pid);
+                if (ptl && ptl->host.id)
+                    editor_vis_bucket_portal(ed, ptl);
+            }
+        }
+    }
+
+    if (!rc->use_proj_px && ed->preview_portal && ed->preview_portal->host.id)
+        ed->vis.ids = hset_put(ed->vis.ids, ed->preview_portal->host.id);
+}
+
+void editor_vis_collect_host_portals(
+        const struct editor_render_ctx *rc, map_id host_id, map_portal_ref_arr *out)
+{
+    assert(rc && rc->ed && out);
+    arr_clear(out);
+
+    if (!rc->ed->vis.active) {
+        if (map_id_kind(host_id) == map_kind_wall)
+            map_wall_portals_collect(rc->m, host_id, out);
+        else
+            map_host_portals_collect(rc->m, host_id, 0, out);
+        return;
+    }
+
+    struct htable_ret hr = htable_get(&rc->ed->vis.portal_heads, host_id);
+    if (!hr.ok) return;
+
+    uint32_t ix = (uint32_t) (hr.value >> 32);
+    while (ix) {
+        const struct editor_vis_portal *vp = &rc->ed->vis.portals.v[ix - 1U];
+        arr_push(out, vp->ptl);
+        ix = vp->next;
+    }
+}
+
 void editor_render_entities(const struct editor_render_ctx *ctx)
 {
     if (!ctx || !ctx->ed || !ctx->m || !ctx->lvl) return;
@@ -384,20 +536,29 @@ void editor_render_entities(const struct editor_render_ctx *ctx)
     rc.hi.has_sel = session_select_count() > 0;
     rc.hi.tint = rc.hi.active ? session_highlight_tint() : rgba_nil();
 
+    editor_vis_cull_begin(&rc);
+
     for (size_t li = 0; li < rc.lvl->layers.len; ++li) {
         const struct map_layer *layer = &rc.lvl->layers.v[li];
-        if (!layer->visible) continue;
-        if (rc.pass == editor_ent_lit_albedo && !layer->printable) continue;
-        if (rc.pass == editor_ent_heights_only && layer->id != rc.only_layer_id) continue;
+        if (!editor_vis_layer_active(&rc, layer)) continue;
         rc.skip_base = (rc.pass == editor_ent_unlit_screen && layer->printable);
 
-        for (size_t ii = 0; ii < layer->items.len; ++ii)
-            editor_render_entity_item(&rc, layer, layer->items.v[ii]);
+        for (size_t ii = 0; ii < layer->items.len; ++ii) {
+            map_id id = layer->items.v[ii];
+            if (rc.ed->vis.active &&
+                map_id_kind(id) != map_kind_brush &&
+                !hset_test(rc.ed->vis.ids, id))
+            {
+                continue;
+            }
+            editor_render_entity_item(&rc, layer, id);
+        }
     }
 
     rc.skip_base = false;
     if (rc.draw_overlays)
         editor_render_empty_areas(&rc);
+    rc.ed->vis.active = false;
 }
 
 

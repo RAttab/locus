@@ -84,7 +84,7 @@ struct panels_style
     struct
     {
         struct panels_modal_dim modal;
-        unit lbl_w, list_w;
+        unit lbl_w, gen_lbl_w, list_w;
     } prefs;
 
     struct

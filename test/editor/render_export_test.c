@@ -263,11 +263,20 @@ static void t_editor_render_export_tile_and_thumb(void)
     engine_step();
     expect_eq(ed->blur.render_count, blur_c0);
 
-    // Panning and undo invalidate and re-render the cached blur.
+    // Small 0.5-cell pan stays inside the 1.5x overscan safe rect (0 blur re-renders,
+    // visibly shifted pixels), while panning past the 25% margin re-anchors (+1 render).
     session_set_cam_center(make_pt(8.5, 6.0));
+    engine_step();
+    expect_eq(ed->blur.render_count, blur_c0);
+    locus_cleanup(image_free) struct image live_blur_pan = engine_capture();
+    require(!image_is_nil(live_blur_pan));
+    expect(editor_rects_differ(&live_blur, &live_blur_pan, make_rect(100, 100, 400, 300)));
+
+    session_set_cam_center(make_pt(12.5, 6.0));
     engine_step();
     expect_eq(ed->blur.render_count, blur_c0 + 1U);
 
+    session_set_cam_center(make_pt(8.5, 6.0));
     session_undo();
     engine_step();
     expect_eq(ed->blur.render_count, blur_c0 + 2U);
@@ -340,6 +349,7 @@ static void t_editor_render_export_regressions(void)
     char dir_obj[PATH_MAX] = {0}, red_png[PATH_MAX] = {0}, bg_png[PATH_MAX] = {0};
     char on_png[PATH_MAX] = {0}, off_obj_png[PATH_MAX] = {0};
     char off_ptl_png[PATH_MAX] = {0}, off_scat_png[PATH_MAX] = {0};
+    char off_cookie_png[PATH_MAX] = {0};
     test_join_path(root, sizeof(root), tmp.path, "root");
     test_join_path(cfg, sizeof(cfg), tmp.path, "assets.cfg");
     test_join_path(cache, sizeof(cache), tmp.path, "cache");
@@ -350,6 +360,7 @@ static void t_editor_render_export_regressions(void)
     test_join_path(off_obj_png, sizeof(off_obj_png), dir_obj, "off_obj.png");
     test_join_path(off_ptl_png, sizeof(off_ptl_png), dir_obj, "off_ptl.png");
     test_join_path(off_scat_png, sizeof(off_scat_png), dir_obj, "off_scat.png");
+    test_join_path(off_cookie_png, sizeof(off_cookie_png), dir_obj, "off_cookie.png");
     require(dir_create_all(make_str_cstr(dir_obj)));
 
     locus_cleanup(image_free) struct image red_img = image_new(32, 32);
@@ -362,6 +373,7 @@ static void t_editor_render_export_regressions(void)
     test_write_file(test_loc_here(), off_obj_png, png_buf.data, png_buf.len);
     test_write_file(test_loc_here(), off_ptl_png, png_buf.data, png_buf.len);
     test_write_file(test_loc_here(), off_scat_png, png_buf.data, png_buf.len);
+    test_write_file(test_loc_here(), off_cookie_png, png_buf.data, png_buf.len);
 
     locus_cleanup(image_free) struct image green_img = image_new(32, 32);
     for (size_t i = 0; i < 32U * 32U; ++i) green_img.px[i] = make_rgba(30, 235, 50, 255);
@@ -468,6 +480,15 @@ static void t_editor_render_export_regressions(void)
     asset_id off_obj_id = assets_uri_id(str_lit("fs:default/objects/props/off_obj.png"));
     asset_id off_ptl_id = assets_uri_id(str_lit("fs:default/objects/props/off_ptl.png"));
     asset_id off_scat_id = assets_uri_id(str_lit("fs:default/objects/props/off_scat.png"));
+    asset_id off_cookie_id = assets_uri_id(str_lit("fs:default/objects/props/off_cookie.png"));
+
+    struct map_light off_lt = map_light_default(map_light_point);
+    off_lt.pos = make_pt(14.5, 14.5);
+    off_lt.radius.outer = 1.5f;
+    off_lt.radius.core = 0.5f;
+    map_asset_ref_set(&off_lt.cookie, str_lit("fs:default/objects/props/off_cookie.png"), 0, 0);
+    require(expect_ne(session_add_light(lvl->id, &off_lt), map_id_nil));
+    map_light_free(&off_lt);
 
     struct map_object on_obj = map_object_default();
     on_obj.pos = make_pt(2.0, 2.0);
@@ -504,16 +525,25 @@ static void t_editor_render_export_regressions(void)
     require(expect_ne(session_add_area_op(scat_aid, layer, &scat_op), map_id_nil));
     map_area_op_free(&scat_op);
 
-    // Render only [0..4]x[0..4] so off_obj/off_ptl/off_scat are strictly off-screen.
+    // Render only [0..4]x[0..4] via export scope: on_id renders synchronously into
+    // cull_tile without polluting lru.canvas, and off_* remain uncached.
+    uint32_t canvas_before = assets_db_gpu_stats(db).canvas.count;
     locus_cleanup(image_free) struct image cull_tile = {0};
     require(editor_render_level_image(
             nullptr, m, lvl->id, make_bbox(0.0, 0.0, 4.0, 4.0), make_dim(128, 128),
             false, false, false, &cull_tile));
-    sys_ts deadline = sys_now() + 5 * sys_sec;
-    while (assets_db_pending(db) && sys_now() < deadline) {
-        sys_sleep_until(sys_now() + 2 * sys_msec);
-        (void) assets_db_poll(db);
-    }
+    struct rgba px_on = *image_at(&cull_tile, 64, 64);
+    expect_gt(px_on.r, 180);
+    expect_lt(px_on.g, 80);
+    expect_eq(assets_db_gpu_stats(db).canvas.count, canvas_before);
+
+    // Live canvas zoomed on (2, 2) with lighting on enqueues only on_id,
+    // never off_obj/off_ptl/off_scat/off_cookie.
+    session_set_lighting(true);
+    session_set_cam_center(make_pt(2.0, 2.0));
+    session_set_zoom(2.0);
+    engine_step();
+    chrome_drain_assets();
 
     struct assets_tex t_on = assets_db_tex_get(db, on_id);
     expect_ne(t_on.tex, 0U);
@@ -531,11 +561,36 @@ static void t_editor_render_export_regressions(void)
     expect_eq(t_off_scat.tex, 0U);
     expect(t_off_scat.pending);
 
-    deadline = sys_now() + 5 * sys_sec;
+    // Non-enqueuing peek must see off_cookie as unloaded without starting a decode.
+    struct assets_tex t_peek_cold = assets_db_tex_peek(db, off_cookie_id);
+    expect_eq(t_peek_cold.tex, 0U);
+    expect(!t_peek_cold.pending);
+
+    struct assets_tex t_off_cookie = assets_db_tex_get(db, off_cookie_id);
+    expect_eq(t_off_cookie.tex, 0U);
+    expect(t_off_cookie.pending);
+
+    sys_ts deadline = sys_now() + 5 * sys_sec;
     while (assets_db_pending(db) && sys_now() < deadline) {
         sys_sleep_until(sys_now() + 2 * sys_msec);
         (void) assets_db_poll(db);
     }
+
+    // Once off_cookie is resident, panning to (14.5, 14.5) and back to (2.0, 2.0)
+    // must keep its cookie bound via assets_db_tex_peek() (stable cookie.hash,
+    // no pan-out tile invalidation or unmasked rebake).
+    session_set_cam_center(make_pt(14.5, 14.5));
+    engine_step();
+    engine_step();
+    struct editor *ed_lt = chrome_state(chrome_view_editor);
+    require_not_null(ed_lt);
+    uint64_t cookie_hash_at_lt = ed_lt->light.last.src.cookie.hash;
+    expect_ne(cookie_hash_at_lt, 0ULL);
+
+    session_set_cam_center(make_pt(2.0, 2.0));
+    engine_step();
+    expect_eq(ed_lt->light.last.src.cookie.hash, cookie_hash_at_lt);
+    session_set_lighting(false);
 
     // 5. Overhanging lit export tile preserves unlit canvas.bg outside map bounds.
     struct map_light_env dark_env = map_light_env_default();
@@ -661,9 +716,9 @@ static void t_editor_render_export_parity(void)
     chrome_hide(chrome_view_tool);
     test_stderr_clear();
 
-    // Pin live lighting scale to 1.0x so live canvas matches full-res export.
+    // Pin live lighting quality to High (1.0x) so live canvas matches full-res export.
     struct map_prefs_cfg prefs = *session_prefs();
-    prefs.light_scale = 1.0f;
+    prefs.light_quality = map_light_quality_high;
     require(session_apply_prefs((struct session_prefs_update) { .prefs = &prefs }));
 
     struct map *m = session_map();
@@ -811,7 +866,12 @@ static void t_editor_render_export_parity(void)
     export_test_check_parity(
             test_loc_here(), "lvl1 unlit", &live_unlit, cv, &exp_unlit, inner_screen, 1);
 
-    // 2. Level 1 lit (grid + non-print, 1.0x light scale): live canvas == export tile.
+    // 2. Level 1 lit (grid + non-print, 1.0x light scale):
+    //    - At zoom = 0.75 (48 ppc export vs 64 ppc Po2 live tile cache + world-locked IGN),
+    //      the ~0.5 px caster silhouette ring on br1 shifts by a sub-texel, while >99.5% of
+    //      the canvas (and all floor/wall/object samples) agree within tol = 2.
+    //    - At zoom = 1.0 (64 ppc matching tile bucket k = 0) with denoise smoothing IGN phase,
+    //      live canvas matches untiled export pixel-for-pixel (mismatches == 0, tol = 2).
     session_set_lighting(true);
     session_set_grid(true);
     engine_step();
@@ -820,8 +880,49 @@ static void t_editor_render_export_parity(void)
     require(editor_render_level_image(
             nullptr, m, lvl1->id, world_rect, rect_dim(cv),
             true, true, true, &exp_lit));
+    size_t lit_div = 0;
+    size_t lit_tot = (size_t) inner_screen.w * (size_t) inner_screen.h;
+    for (unit y = inner_screen.y; y < inner_screen.y + inner_screen.h; ++y) {
+        for (unit x = inner_screen.x; x < inner_screen.x + inner_screen.w; ++x) {
+            struct rgba a = *image_at(&live_lit, (uint32_t) x, (uint32_t) y);
+            struct rgba b = *image_at(&exp_lit, (uint32_t) (x - cv.x), (uint32_t) (y - cv.y));
+            uint32_t d = locus_max(
+                    locus_max((uint32_t) abs((int) a.r - (int) b.r),
+                              (uint32_t) abs((int) a.g - (int) b.g)),
+                    locus_max((uint32_t) abs((int) a.b - (int) b.b),
+                              (uint32_t) abs((int) a.a - (int) b.a)));
+            if (d > 2U) lit_div++;
+        }
+    }
+    expect_lt(lit_div * 200U, lit_tot);
+
+    struct map_light_env env_denoise = env;
+    env_denoise.shadows.denoise_shadows = true;
+    expect(session_set_level_lighting(lvl1->id, &env_denoise, str_lit("NightDenoise"), 0));
+    session_set_zoom(1.0);
+    engine_step();
+    double ppc_1x = editor_px_per_cell();
+    double cw_1x = (double) cv.w / ppc_1x;
+    double ch_1x = (double) cv.h / ppc_1x;
+    struct bbox world_1x = make_bbox(
+            cam.x - 0.5 * cw_1x, cam.y - 0.5 * ch_1x,
+            cam.x + 0.5 * cw_1x, cam.y + 0.5 * ch_1x);
+    struct pos fp0_1x = editor_world_to_screen(make_pt(0.0, 0.0));
+    struct pos fp1_1x = editor_world_to_screen(make_pt((double) m->grid.w, (double) m->grid.h));
+    struct rect inner_1x = rect_intersect(cv, make_rect(
+            fp0_1x.x + 4, fp0_1x.y + 4,
+            locus_max(fp1_1x.x - fp0_1x.x - 8, (unit) 0),
+            locus_max(fp1_1x.y - fp0_1x.y - 8, (unit) 0)));
+    locus_cleanup(image_free) struct image live_1x = engine_capture();
+    locus_cleanup(image_free) struct image exp_1x = {0};
+    require(editor_render_level_image(
+            nullptr, m, lvl1->id, world_1x, rect_dim(cv),
+            true, true, true, &exp_1x));
     export_test_check_parity(
-            test_loc_here(), "lvl1 lit", &live_lit, cv, &exp_lit, inner_screen, 2);
+            test_loc_here(), "lvl1 lit 1.0x", &live_1x, cv, &exp_1x, inner_1x, 2);
+
+    expect(session_set_level_lighting(lvl1->id, &env, str_lit("Night"), 0));
+    session_set_zoom(0.75);
 
     // 3. Level 2 unlit blur-below with grid enabled: lower level must NOT bake grid lines
     //    into the blurred target, and live canvas must match export.
@@ -860,6 +961,64 @@ static void t_editor_render_export_parity(void)
     export_test_check_parity(
             test_loc_here(), "lvl2 blur lit",
             &live_blur_lit, cv, &exp_blur_lit, inner_screen, 2);
+
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    editor_test_check_stderr(test_loc_here());
+    editor_test_headless_end();
+}
+
+static void t_editor_render_bundle_thumb_cold_lru(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_bundle_cold_XXXXXX");
+    require(tmp.ok);
+
+    char root[PATH_MAX] = {0}, cfg[PATH_MAX] = {0}, cache[PATH_MAX] = {0};
+    test_join_path(root, sizeof(root), tmp.path, "root");
+    test_join_path(cfg, sizeof(cfg), tmp.path, "assets.cfg");
+    test_join_path(cache, sizeof(cache), tmp.path, "cache");
+    area_test_write_tex(root, "objects/props/bundle_crate.png", 64, make_rgba(240, 60, 45, 255));
+
+    editor_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(320, 240),
+        .no_msaa = true,
+    });
+    test_stderr_clear();
+
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = make_str_cstr(cfg),
+        .cache_dir = make_str_cstr(cache),
+        .default_root = make_str_cstr(root),
+    });
+    require_not_null(db);
+    require(assets_db_scan_sync(db));
+    session_set_assets_db(db);
+
+    // Canvas LRU must start cold (0 entries) before calling editor_render_bundle_thumb().
+    expect_eq(assets_db_gpu_stats(db).canvas.count, 0U);
+
+    locus_cleanup(map_bundle_free) struct map_bundle bundle = {0};
+    struct map_bundle_item *it = arr_add(&bundle.items);
+    it->kind = map_kind_object;
+    it->local_id = 1;
+    it->object = map_object_default();
+    it->object.pos = make_pt(0.0, 0.0);
+    it->object.scale = 1.0;
+    map_asset_ref_set(&it->object.asset,
+            str_lit("fs:default/objects/props/bundle_crate.png"), 64, 64);
+    bundle.dim.w = 1.0;
+    bundle.dim.h = 1.0;
+
+    locus_cleanup(image_free) struct image thumb = editor_render_bundle_thumb(&bundle, 128);
+    require(!image_is_nil(thumb));
+    expect_eq(thumb.w, 128U);
+    expect_eq(thumb.h, 128U);
+
+    struct rgba center = *image_at(&thumb, 64, 64);
+    expect_gt(center.r, 180);
+    expect_lt(center.g, 90);
+    expect_gt(center.a, 200);
+    expect_eq(assets_db_gpu_stats(db).canvas.count, 0U);
 
     expect_eq(glad_glGetError(), editor_gl_no_error);
     editor_test_check_stderr(test_loc_here());

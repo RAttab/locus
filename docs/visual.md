@@ -19,8 +19,7 @@ lighting remain the visual focus.
   `ui_st` ([`src/ui/ui_style.c`](../src/ui/ui_style.c)), and editor canvas
   renderers reference `editor_st` ([`src/editor/style.c`](../src/editor/style.c));
   never hardcode ad-hoc RGBA literals or magic stroke widths in
-  `src/{chrome,panels,editor}/` (scene artwork such as lighting markers in
-  `panels/light/light.c` is outside UI chrome).
+  `src/{chrome,panels,editor}/`.
 - **Explicit units (Imperial / Metric, keep PPI)**: Every non-grid-cell physical
   or world measurement in UI controls displays explicit units following the
   global `Imperial`/`Metric` preference (`Preferences → General`), except image

@@ -392,8 +392,10 @@ static void select_update_drag(
     bool stale_target = (st->drag.kind == select_drag_portal && !map_portal_get_c(m, st->drag.portal.id))
         || (st->drag.kind == select_drag_pending_move && map_entity_kind(m, st->drag.hit_id) == map_kind_nil);
     if (cur_hist != st->drag.hist || stale_target) {
-        if (st->drag.kind == select_drag_move || st->drag.kind == select_drag_portal)
+        if (st->drag.kind == select_drag_move || st->drag.kind == select_drag_portal) {
+            editor_set_dyn_light(map_id_nil);
             session_coalesce_break();
+        }
         st->drag.kind = select_drag_none;
         st->drag.hit_id = map_id_nil;
         return;
@@ -404,8 +406,15 @@ static void select_update_drag(
     double dy = (double) mp.y - (double) st->drag.start.px.y;
     bool moved = (dx * dx + dy * dy) > 16.0;
 
-    if (st->drag.kind == select_drag_pending_move && moved)
+    if (st->drag.kind == select_drag_pending_move && moved) {
         st->drag.kind = select_drag_move;
+        if (session_select_count() == 1 &&
+            map_id_kind(session_select_ids()[0]) == map_kind_light &&
+            editor_entity_unlocked(m, session_select_ids()[0]))
+        {
+            editor_set_dyn_light(session_select_ids()[0]);
+        }
+    }
 
     if (st->drag.kind == select_drag_move) {
         struct pt d = editor_effective_snap()
@@ -430,8 +439,10 @@ static void select_update_drag(
 
     if (!editor_left_released()) return;
 
-    if (st->drag.kind == select_drag_move || st->drag.kind == select_drag_portal)
+    if (st->drag.kind == select_drag_move || st->drag.kind == select_drag_portal) {
+        editor_set_dyn_light(map_id_nil);
         session_coalesce_break();
+    }
     else if (st->drag.kind == select_drag_pending_move && st->drag.hit_id != map_id_nil)
         session_select_set(&st->drag.hit_id, 1);
     else if (st->drag.kind == select_drag_marquee)
@@ -452,8 +463,10 @@ static void select_handle_cancel(struct select_tool *st)
         select_gizmo_dragging(st) ||
         editor_light_gizmo_dragging())
     {
-        if (st->drag.kind == select_drag_move || st->drag.kind == select_drag_portal)
+        if (st->drag.kind == select_drag_move || st->drag.kind == select_drag_portal) {
+            editor_set_dyn_light(map_id_nil);
             session_coalesce_break();
+        }
         st->drag.kind = select_drag_none;
         st->drag.hit_id = map_id_nil;
         select_gizmo_cancel(st);
@@ -757,6 +770,7 @@ static void select_cancel_local_drag(struct select_tool *st)
 {
     editor_curve_cancel_drag(&st->curve);
     select_gizmo_cancel(st);
+    editor_set_dyn_light(map_id_nil);
     editor_light_gizmo_cancel();
     if (st->drag.kind == select_drag_move || st->drag.kind == select_drag_portal)
         session_coalesce_break();
@@ -764,12 +778,9 @@ static void select_cancel_local_drag(struct select_tool *st)
     st->drag.hit_id = map_id_nil;
 }
 
-static void select_tool_canvas_event(void *ctx, struct rect area)
+static void select_tool_canvas_event_step(
+        struct select_tool *st, const struct map *m, struct rect area)
 {
-    struct select_tool *st = ctx;
-    const struct map *m = session_map();
-    if (!m) return;
-
     if (chrome_workspace_area_pick()) {
         select_cancel_local_drag(st);
         editor_area_pick_canvas_event(area);
@@ -823,6 +834,18 @@ static void select_tool_canvas_event(void *ctx, struct rect area)
 
     if (!ui_capture_any() && !chrome_point_occluded(mp) && rect_contains(area, mp))
         select_canvas_click(st, m, mp, ppc);
+}
+
+static void select_tool_canvas_event(void *ctx, struct rect area)
+{
+    struct select_tool *st = ctx;
+    const struct map *m = session_map();
+    if (!m) return;
+
+    bool was_dragging = select_tool_is_dragging(st);
+    select_tool_canvas_event_step(st, m, area);
+    if (was_dragging && !select_tool_is_dragging(st))
+        select_tree_sync(st);
 }
 
 static void select_render_group_isolation(

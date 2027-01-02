@@ -159,12 +159,12 @@ static void t_script_primitives_and_pos(void)
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_rail, str_lit("panel"))));
 
     // Pending input events must flush before imperative (chrome.*) commands so a
-    // prior release on rail.drawer_assets cannot retroactively undo (chrome.show light).
+    // prior release on rail.drawer_assets cannot retroactively undo (chrome.show showcase).
     static constexpr char src_chrome_event_order[] =
             "(mouse (pos rail.drawer_assets))\n"
             "(button up left)\n"
-            "(chrome.show light)\n"
-            "(mouse (pos light.sun))\n"
+            "(chrome.show showcase left)\n"
+            "(mouse (pos showcase.apply))\n"
             "(chrome.reset)\n"
             "(frame)\n";
     expect(chrome_script_run_mem("chrome_event_order",
@@ -243,10 +243,10 @@ static void t_script_shortcuts_and_fn_keys(void)
             "(press f9) (press f10) (press f11) (press f12)\n";
     expect(chrome_script_run_mem("press_fn", press_fn, sizeof(press_fn) - 1, 0));
 
-    // Showing light and pressing '?' opens shortcuts modal and exposes
+    // Showing editor and pressing '?' opens shortcuts modal and exposes
     // shortcuts.* elements for (pos shortcuts.*).
     static constexpr char chrome_sc[] =
-            "(chrome.show light back)\n"
+            "(chrome.show editor back)\n"
             "(press \"?\")\n"
             "(click left (pos shortcuts.tab_active))\n"
             "(click left (pos shortcuts.tab_conflicts))\n"
@@ -257,7 +257,7 @@ static void t_script_shortcuts_and_fn_keys(void)
             "(mouse (pos shortcuts.modal))\n"
             "(mouse (pos shortcuts.tabs))\n";
     expect(chrome_script_run_mem("chrome_sc", chrome_sc, sizeof(chrome_sc) - 1, 0));
-    expect_eq(chrome_slot(chrome_slot_back), chrome_view_light);
+    expect_eq(chrome_slot(chrome_slot_back), chrome_view_editor);
     expect(chrome_shortcuts_is_open());
 
     static constexpr char close_sc[] = "(click left (pos shortcuts.close))\n";
@@ -652,13 +652,12 @@ static void t_script_fuzz(void)
         "(text \"abc\\n\")",
         "(scroll (0.5 -1.5))",
         "(chrome.hide rail) (chrome.show rail)",
-        "(chrome.toggle showcase) (chrome.toggle light) (frame)",
-        "(chrome.show showcase left) (chrome.show light back) (chrome.reset) (frame)",
+        "(chrome.toggle showcase) (frame)",
+        "(chrome.show showcase left) (chrome.reset) (frame)",
         "(chrome.show showcase left) (click left (pos showcase.apply)) (press tab) (frame)",
         "(chrome.show showcase left) (click left (pos showcase.tab_lists)) (mouse (pos showcase.list)) (scroll (0 -2))",
         "(chrome.show showcase left) (click left (pos showcase.falloff)) (press escape)",
         "(chrome.show showcase left) (click left (pos showcase.tab_dialogs)) (click left (pos showcase.open_confirm)) (press escape)",
-        "(chrome.show light back) (click left (pos light.sun)) (drag left (pos light.canvas (-20 -10)) (pos light.canvas (20 10)) 2)",
         "; comment line\n(click left (pos \"rail.drawer_assets\")) ; inline comment\n(mouse (pos \"assets.assets_search\" (2 -1)))",
         "(shot \"out.png\" 150)",
         "(click left (pos rail.tool_wall))",

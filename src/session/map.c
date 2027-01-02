@@ -175,6 +175,13 @@ bool session_resize_map(int32_t d_left, int32_t d_top, int32_t d_right, int32_t 
 
     hist_id id = map_hist_resize(sess.map, sess.hist, d_left, d_top, d_right, d_bottom);
     if (!id) return false;
+    session_record_light_edit((struct session_light_edit) {
+        .level_id = map_id_nil,
+        .domains = session_light_dom_global,
+        .inf_height = true,
+        .max_h = INFINITY,
+        .box = bbox_nil(),
+    });
     uint32_t topics = session_topic_map_meta | session_topic_entities | session_topic_history;
     if (has_lights) topics |= session_topic_lights;
     session_post_hist(topics);
@@ -277,6 +284,14 @@ map_id session_add_level(struct str name, size_t at_ix)
         .name = strbuf_from(name),
         .init_lighting = ldef.env,
     };
+    session_delta_mark_begin();
+    session_record_light_edit((struct session_light_edit) {
+        .level_id = map_id_nil,
+        .domains = session_light_dom_global,
+        .inf_height = true,
+        .max_h = INFINITY,
+        .box = bbox_nil(),
+    });
     if (!session_push_hist(
             &session_hist_level_ops, c, str_lit("Add Level"), 0, sizeof(*c),
             session_topic_levels | session_topic_layers | session_topic_history, true))
@@ -294,6 +309,14 @@ bool session_del_level(map_id level_id)
 
     struct session_hist_level_op *c = mem_alloc_t(c);
     *c = (struct session_hist_level_op) { .is_del = true, .level_id = level_id };
+    session_delta_mark_begin();
+    session_record_light_edit((struct session_light_edit) {
+        .level_id = map_id_nil,
+        .domains = session_light_dom_global,
+        .inf_height = true,
+        .max_h = INFINITY,
+        .box = bbox_nil(),
+    });
     return session_push_hist(
             &session_hist_level_ops, c, str_lit("Delete Level"), 0, sizeof(*c),
             session_topic_levels | session_topic_layers | session_topic_history, true);
@@ -333,6 +356,14 @@ bool session_move_level(map_id level_id, size_t to_ix)
 
     struct session_hist_move *c = mem_alloc_t(c);
     *c = (struct session_hist_move) { .id = level_id, .from_ix = from_ix, .to_ix = to_ix };
+    session_delta_mark_begin();
+    session_record_light_edit((struct session_light_edit) {
+        .level_id = map_id_nil,
+        .domains = session_light_dom_global,
+        .inf_height = true,
+        .max_h = INFINITY,
+        .box = bbox_nil(),
+    });
     return session_push_hist(
             &session_hist_move_ops, c, str_lit("Move Level"), 0, sizeof(*c),
             session_topic_levels | session_topic_history, true);
@@ -459,6 +490,12 @@ static bool session_push_level_bg(
             .scale = norm_scale, .tint = req->tint, .blur_below = req->blur_below,
         },
     };
+    session_delta_mark_begin();
+    session_record_light_edit((struct session_light_edit) {
+        .level_id = req->level_id,
+        .domains = session_light_dom_albedo,
+        .box = bbox_nil(),
+    });
     bool ok = session_push_hist(
             &session_hist_bg_ops, c, str_lit("Level Background"), req->coalesce_key, sizeof(*c),
             session_topic_levels | session_topic_history, req->emit_now);
@@ -489,6 +526,7 @@ bool session_set_active_level(map_id level_id)
     if (session_prune_selection_internal())
         topics |= session_topic_selection;
     if (!session_pick_targets_valid()) {
+        session_pick_record_light_edit();
         session_pick_clear();
         session_restore_tool_assets_ctx();
         topics |= session_topic_pick | session_topic_assets;

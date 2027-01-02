@@ -68,11 +68,6 @@ static void t_shortcuts_builtin_seeding(void)
     expect_eq(stack[1], chrome_scope_editor);
     expect_eq(stack[2], chrome_scope_editor_select);
 
-    chrome_show(chrome_view_light);
-    expect_eq(ui_scope_active_stack(stack, array_len(stack)), 2U);
-    expect_eq(stack[0], chrome_scope_global);
-    expect_eq(stack[1], chrome_scope_light);
-
     chrome_show_slot(chrome_view_showcase, chrome_slot_left);
     struct pos btn_pos = {0};
     engine_step();
@@ -81,12 +76,13 @@ static void t_shortcuts_builtin_seeding(void)
     ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
-    expect_eq(ui_scope_active_stack(stack, array_len(stack)), 3U);
+    expect_eq(ui_scope_active_stack(stack, array_len(stack)), 4U);
     expect_eq(stack[0], chrome_scope_global);
-    expect_eq(stack[1], chrome_scope_light);
-    expect_eq(stack[2], chrome_scope_showcase);
+    expect_eq(stack[1], chrome_scope_editor);
+    expect_eq(stack[2], chrome_scope_editor_select);
+    expect_eq(stack[3], chrome_scope_showcase);
 
-    chrome_hide(chrome_view_light);
+    chrome_hide(chrome_view_editor);
     expect_eq(ui_scope_active_stack(stack, array_len(stack)), 2U);
     expect_eq(stack[0], chrome_scope_global);
     expect_eq(stack[1], chrome_scope_showcase);
@@ -164,20 +160,6 @@ static void t_shortcuts_views_and_focus_suppression(void)
     chrome_test_press_key('x', ev_mods_nil);
     expect_eq(chrome_slot(chrome_slot_right), chrome_view_nil);
 
-    // Show chrome_view_light explicitly; keys '1'..'7' dispatch and are consumed by chrome_light.
-    chrome_show(chrome_view_light);
-    engine_step();
-    expect_eq(chrome_slot(chrome_slot_back), chrome_view_light);
-
-    for (uint16_t k = '1'; k <= '7'; ++k) {
-        ev_inject_key(k, ev_state_down, ev_mods_nil);
-        engine_step();
-        expect_eq(ui_cmd_triggered(), chrome_cmd_nil);
-        expect_null(ev_next_key(nullptr));
-        ev_inject_key(k, ev_state_up, ev_mods_nil);
-        engine_step();
-    }
-
     // Hovering rail.drawer_assets shows "(X)"; rail.tool_light shows "(L)".
     struct pos assets_btn = {0};
     require(chrome_elem_pos(chrome_view_rail, str_lit("drawer_assets"), &assets_btn));
@@ -207,59 +189,6 @@ static void t_shortcuts_views_and_focus_suppression(void)
     chrome_show(chrome_view_rail);
 
     chrome_test_end();
-}
-
-static void t_shortcuts_light_buttons_headless(void)
-{
-    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
-            test_tmp_dir_open("/tmp/locus_shortcuts_lx_XXXXXX");
-    require(dir.ok);
-
-    chrome_ws_test_headless_begin((struct engine_headless_opts) {
-        .size = make_dim(1280, 800),
-        .no_msaa = true,
-    });
-
-    static constexpr char setup_src[] =
-            "(chrome.reset)\n"
-            "(chrome.show light)\n"
-            "(frame)\n";
-    expect(chrome_script_run_mem("setup", setup_src, sizeof(setup_src) - 1, 0));
-    expect_eq(chrome_slot(chrome_slot_back), chrome_view_light);
-
-    static const char *const ids[] = { "sun", "ao", "objs", "hard", "roof", "scale", "vis" };
-    struct rect rects[7] = {0};
-    for (size_t i = 0; i < array_len(ids); ++i) {
-        rects[i] = chrome_elem_rect(chrome_view_light, make_str_cstr(ids[i]));
-        expect_gt(rects[i].w, 0);
-        expect_gt(rects[i].h, 0);
-    }
-
-    char before_path[PATH_MAX] = {0};
-    char after_path[PATH_MAX] = {0};
-    test_join_path(before_path, sizeof(before_path), dir.path, "before.png");
-    test_join_path(after_path, sizeof(after_path), dir.path, "after.png");
-
-    locus_cleanup(strbuf_free) struct strbuf script = {0};
-    strbuf_fmt(&script,
-            "(shot \"%s\")\n"
-            "(press \"1\") (press \"2\") (press \"3\") (press \"4\")\n"
-            "(press \"5\") (press \"6\") (press \"7\")\n"
-            "(shot \"%s\")\n",
-            before_path, after_path);
-    expect(chrome_script_run_mem("toggle_1_7", strbuf_cstr(&script), script.len, 0));
-
-    chrome_ws_test_headless_end();
-
-    locus_cleanup(image_free) struct image img0 = image_load(make_str_cstr(before_path));
-    locus_cleanup(image_free) struct image img1 = image_load(make_str_cstr(after_path));
-    require(!image_is_nil(img0));
-    require(!image_is_nil(img1));
-
-    for (size_t i = 0; i < array_len(ids); ++i) {
-        expect_f(chrome_test_rects_differ(&img0, &img1, rects[i]),
-                "button %s did not visually toggle", ids[i]);
-    }
 }
 
 
@@ -317,23 +246,23 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
     expect_str_eq(ui_str_str(&summary->str).str, exp_summary);
     expect_eq(summary->s, &ui_st.label.muted);
 
-    const struct ui_table_row *r_torch = shortcuts_find_row(table, chrome_cmd_light_move_torch);
-    require_not_null(r_torch);
-    expect_str_eq(strbuf_cstr(&r_torch->cells[1]), "Lighting");
-    expect_str_eq(strbuf_cstr(&r_torch->cells[3]), "Left-Drag");
+    const struct ui_table_row *r_pan = shortcuts_find_row(table, chrome_cmd_editor_hint_pan);
+    require_not_null(r_pan);
+    expect_str_eq(strbuf_cstr(&r_pan->cells[1]), "Editor");
+    expect_str_eq(strbuf_cstr(&r_pan->cells[3]), "Space+Left-Drag / Right-Drag");
 
     const struct ui_table_row *r_fwd = shortcuts_find_row(table, chrome_cmd_showcase_fwd);
     require_not_null(r_fwd);
     expect_str_eq(strbuf_cstr(&r_fwd->cells[1]), "Showcase");
     expect_str_eq(strbuf_cstr(&r_fwd->cells[3]), "\xe2\x80\x94");
 
-    // 2. Active tab preserves pre-modal active scopes (Global + Editor + Select + Showcase = 80).
+    // 2. Active tab preserves pre-modal active scopes (Global + Editor + Select + Showcase = 79).
     chrome_test_click_elem(test_loc_here(), chrome_view_shortcuts, "tab_active");
-    expect_eq(table->rows.len, 80U);
-    expect_str_eq(ui_str_str(&summary->str).str, "80 shortcuts");
-    expect_null(shortcuts_find_row(table, chrome_cmd_light_sun));
+    expect_eq(table->rows.len, 79U);
+    expect_str_eq(ui_str_str(&summary->str).str, "79 shortcuts");
+    expect_null(shortcuts_find_row(table, chrome_cmd_assets_search));
     expect_not_null(shortcuts_find_row(table, chrome_cmd_showcase_dup));
-    expect_not_null(shortcuts_find_row(table, chrome_cmd_view_light));
+    expect_not_null(shortcuts_find_row(table, chrome_cmd_view_showcase));
     expect_not_null(shortcuts_find_row(table, chrome_cmd_tool_select));
     expect_not_null(shortcuts_find_row(table, chrome_cmd_select_hint_pick));
 
@@ -365,9 +294,9 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
     chrome_show(chrome_view_shortcuts);
     expect(chrome_shortcuts_is_open());
     chrome_test_click_elem(test_loc_here(), chrome_view_shortcuts, "tab_active");
-    expect_eq(table->rows.len, 80U);
+    expect_eq(table->rows.len, 79U);
     expect_not_null(shortcuts_find_row(table, chrome_cmd_showcase_dup));
-    expect_null(shortcuts_find_row(table, chrome_cmd_light_sun));
+    expect_null(shortcuts_find_row(table, chrome_cmd_assets_search));
     chrome_hide(chrome_view_shortcuts);
     expect(!chrome_shortcuts_is_open());
     expect_eq(ui_focus_panel(), prev_panel);
@@ -378,23 +307,23 @@ static void t_shortcuts_modal_open_filter_tabs_and_dismiss(void)
             "(click left (pos shortcuts.tab_active))\n";
     expect(chrome_script_run_mem("show_sc", script_show_sc, sizeof(script_show_sc) - 1, 0));
     expect(chrome_shortcuts_is_open());
-    expect_eq(table->rows.len, 80U);
+    expect_eq(table->rows.len, 79U);
     expect_not_null(shortcuts_find_row(table, chrome_cmd_showcase_dup));
-    expect_null(shortcuts_find_row(table, chrome_cmd_light_sun));
+    expect_null(shortcuts_find_row(table, chrome_cmd_assets_search));
     static constexpr char script_hide_sc[] = "(chrome.hide shortcuts)\n(frame)\n";
     expect(chrome_script_run_mem("hide_sc", script_hide_sc, sizeof(script_hide_sc) - 1, 0));
     expect(!chrome_shortcuts_is_open());
     expect_eq(ui_focus_panel(), prev_panel);
     expect_eq(ui_focus_element(), prev_elem);
 
-    // 6. Toggle Light + '?' opens modal with Global + Light + Showcase active (32);
+    // 6. Hiding editor + '?' opens modal with Global + Showcase active (23);
     //    chrome_reset() closes it.
-    chrome_toggle(chrome_view_light);
+    chrome_hide(chrome_view_editor);
     chrome_test_press_key('?', ev_mods_nil);
     expect(chrome_shortcuts_is_open());
 
     chrome_test_click_elem(test_loc_here(), chrome_view_shortcuts, "tab_active");
-    expect_eq(table->rows.len, 32U);
+    expect_eq(table->rows.len, 23U);
 
     chrome_reset();
     expect(!chrome_shortcuts_is_open());
@@ -424,7 +353,7 @@ static void t_shortcuts_modal_conflicts_custom_and_hierarchy(void)
             .name = str_lit("custom_area.square.draw"), .label = str_lit("Draw Square"), .category = str_lit("Area"),
             .scope = square, .shortcut = make_ui_shortcut('r', ev_mods_nil));
 
-    expect(ui_cmd_bind(chrome_cmd_view_light, make_ui_shortcut(ev_key_f6, ev_mods_nil)));
+    expect(ui_cmd_bind(chrome_cmd_app_quit, make_ui_shortcut(ev_key_f6, ev_mods_nil)));
     // Inject a same-scope conflict in Global ('s'+Ctrl) and verify Conflicts tab + warning.
     expect(ui_cmd_bind(chrome_cmd_view_showcase, make_ui_shortcut('s', ev_mods_ctrl)));
 
@@ -445,9 +374,9 @@ static void t_shortcuts_modal_conflicts_custom_and_hierarchy(void)
     expect_str_eq(strbuf_cstr(&r_sq->cells[1]), "Area / Square");
     expect_eq(r_sq->icon, icon_nil);
 
-    const struct ui_table_row *r_light = shortcuts_find_row(table, chrome_cmd_view_light);
-    require_not_null(r_light);
-    expect_str_eq(strbuf_cstr(&r_light->cells[3]), "F6 *");
+    const struct ui_table_row *r_quit = shortcuts_find_row(table, chrome_cmd_app_quit);
+    require_not_null(r_quit);
+    expect_str_eq(strbuf_cstr(&r_quit->cells[3]), "F6 *");
 
     const struct ui_table_row *r_save = shortcuts_find_row(table, chrome_cmd_file_save);
     require_not_null(r_save);
@@ -470,7 +399,7 @@ static void t_shortcuts_modal_conflicts_custom_and_hierarchy(void)
     expect_not_null(shortcuts_find_row(table, chrome_cmd_assets_favorite));
     expect_not_null(shortcuts_find_row(table, chrome_cmd_select_flip_v));
     expect_not_null(shortcuts_find_row(table, chrome_cmd_object_flip_v));
-    expect_null(shortcuts_find_row(table, chrome_cmd_view_light));
+    expect_null(shortcuts_find_row(table, chrome_cmd_app_quit));
     expect_null(shortcuts_find_row(table, chrome_cmd_wall_flip));
     expect_str_eq(ui_str_str(&summary->str).str, "14 shortcuts \xc2\xb7 1 conflict");
 
@@ -534,7 +463,7 @@ static void t_shortcuts_modal_stacking_and_popups(void)
     struct ui_panel *bg_panel = ui_panel_alloc_title(make_dim(180, 120), "Bg");
     require_not_null(bg_panel);
     ui_panel_hide(bg_panel);
-    chrome_show(chrome_view_light);
+    chrome_show(chrome_view_assets);
     ui_panel_show(bg_panel);
     ui_panel_focus(bg_panel);
     expect_eq(ui_focus_panel(), sc_p);
@@ -577,7 +506,6 @@ static void t_shortcuts_modal_stacking_and_popups(void)
 static const struct test_case shortcuts_tests[] = {
     test_case(shortcuts_builtin_seeding),
     test_case(shortcuts_views_and_focus_suppression),
-    test_case(shortcuts_light_buttons_headless),
     test_case(shortcuts_modal_open_filter_tabs_and_dismiss),
     test_case(shortcuts_modal_conflicts_custom_and_hierarchy),
     test_case(shortcuts_modal_stacking_and_popups),

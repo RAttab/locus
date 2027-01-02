@@ -39,7 +39,7 @@ struct map_brush_chunk
     uint32_t non_zero;
     locus_pad(4);
     uint64_t gen;
-    uint8_t px[map_brush_chunk_bytes];
+    alignas(8) uint8_t px[map_brush_chunk_bytes];
 };
 typedef arr(struct map_brush_chunk *) map_brush_chunk_arr;
 

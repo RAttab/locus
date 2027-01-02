@@ -118,6 +118,36 @@ static int vis_tree_cmp_vals(
         return vis_cmp_turn(ctx->u, sa, sb, ia, ib, sa.end_at_umin);
     }
 
+    double na1 = sa.a.x * sa.b.y, na2 = sa.a.y * sa.b.x;
+    double num_a_d = na1 - na2;
+    double m_na = fabs(na1) + fabs(na2);
+
+    double dxa_d = sa.b.x - sa.a.x, dya_d = sa.b.y - sa.a.y;
+    double da1 = ctx->u.x * dya_d, da2 = ctx->u.y * dxa_d;
+    double den_a_d = da1 - da2;
+    double m_da = fabs(da1) + fabs(da2);
+
+    double nb1 = sb.a.x * sb.b.y, nb2 = sb.a.y * sb.b.x;
+    double num_b_d = nb1 - nb2;
+    double m_nb = fabs(nb1) + fabs(nb2);
+
+    double dxb_d = sb.b.x - sb.a.x, dyb_d = sb.b.y - sb.a.y;
+    double db1 = ctx->u.x * dyb_d, db2 = ctx->u.y * dxb_d;
+    double den_b_d = db1 - db2;
+    double m_db = fabs(db1) + fabs(db2);
+
+    double tol_da = 8.0 * DBL_EPSILON * m_da;
+    double tol_db = 8.0 * DBL_EPSILON * m_db;
+    if (isfinite(m_na) && isfinite(m_nb) && m_na >= 0x1p-960 && m_nb >= 0x1p-960 &&
+        isfinite(m_da) && isfinite(m_db) && m_da >= 0x1p-960 && m_db >= 0x1p-960 &&
+        den_a_d > tol_da && den_b_d > tol_db) {
+        double diff_d = num_a_d * den_b_d - num_b_d * den_a_d;
+        double mag = m_na * m_db + m_nb * m_da;
+        double tol = 24.0 * DBL_EPSILON * mag;
+        if (isfinite(tol) && mag >= 0x1p-960 && fabs(diff_d) > tol)
+            return (diff_d < 0.0) ? -1 : 1;
+    }
+
     vis_f128 num_a = vis_cross128(sa.a, sa.b);
     vis_f128 den_a = vis_cross_sub128(ctx->u, sa.b, sa.a);
     vis_f128 num_b = vis_cross128(sb.a, sb.b);
@@ -167,43 +197,50 @@ struct vis_ev
     struct pt v;
     uint32_t seg;
     uint8_t ray_tag; // 0 = u_min start, 1 = (0, 2pi), 2 = u_min end (2pi)
+    uint8_t half;    // vis_half(v, u_min) precomputed for ray_tag == 1
     bool is_end;
 };
 typedef arr(struct vis_ev) vis_ev_arr;
 
-static int vis_cmp_ev(const void *pa, const void *pb, void *ctx)
+static int vis_cmp_ev(const void *pa, const void *pb)
 {
     const struct vis_ev *a = pa;
     const struct vis_ev *b = pb;
-    const struct pt *u_min = ctx;
 
     if (a->ray_tag != b->ray_tag) return (a->ray_tag < b->ray_tag) ? -1 : 1;
     if (a->ray_tag == 1) {
-        int c = vis_cmp_ray(a->v, b->v, *u_min);
-        if (c != 0) return c;
+        if (a->half != b->half) return (a->half < b->half) ? -1 : 1;
+        int c = vis_cross_sign(a->v, b->v);
+        if (c != 0) return -c;
     }
     if (a->is_end != b->is_end) return a->is_end ? -1 : 1;
     return vis_cmp_u32(a->seg, b->seg);
 }
 
-static inline bool vis_ev_same_ray(
-        struct vis_ev a, struct vis_ev b, struct pt u_min)
+static inline bool vis_ev_same_ray(struct vis_ev a, struct vis_ev b)
 {
     if (a.ray_tag != b.ray_tag) return false;
     if (a.ray_tag != 1) return true;
-    return vis_cmp_ray(a.v, b.v, u_min) == 0;
+    return a.half == b.half && vis_cross_sign(a.v, b.v) == 0;
 }
 
-static void vis_build_events(const vis_seg_w_arr *segs, vis_ev_arr *evs)
+static void vis_build_events(
+        const vis_seg_w_arr *segs, struct pt u_min, vis_ev_arr *evs)
 {
     arr_reserve(evs, segs->len * 2);
     for (uint32_t i = 0; i < (uint32_t) segs->len; ++i) {
         struct vis_seg_w s = segs->v[i];
+        uint8_t tag_a = s.a_is_zero ? 0 : 1;
+        uint8_t tag_b = s.b_is_2pi ? 2 : 1;
         arr_push(evs, ((struct vis_ev) {
-            .v = s.a, .seg = i, .ray_tag = s.a_is_zero ? 0 : 1, .is_end = false,
+            .v = s.a, .seg = i, .ray_tag = tag_a,
+            .half = (tag_a == 1) ? (uint8_t) vis_half(s.a, u_min) : 0,
+            .is_end = false,
         }));
         arr_push(evs, ((struct vis_ev) {
-            .v = s.b, .seg = i, .ray_tag = s.b_is_2pi ? 2 : 1, .is_end = true,
+            .v = s.b, .seg = i, .ray_tag = tag_b,
+            .half = (tag_b == 1) ? (uint8_t) vis_half(s.b, u_min) : 1,
+            .is_end = true,
         }));
     }
 }
@@ -273,8 +310,8 @@ static bool vis_run_sweep(
     if (!segs->len) return false;
 
     locus_cleanup(arr_cleanup) vis_ev_arr evs = {0};
-    vis_build_events(segs, &evs);
-    arr_sort_r(&evs, vis_cmp_ev, &u_min);
+    vis_build_events(segs, u_min, &evs);
+    arr_sort(&evs, vis_cmp_ev);
 
     locus_cleanup(vis_tree_free) struct vis_tree tree = {0};
     size_t idx = 0;
@@ -287,7 +324,7 @@ static bool vis_run_sweep(
         }
 
         size_t b1 = idx + 1;
-        while (b1 < evs.len && vis_ev_same_ray(e0, evs.v[b1], u_min))
+        while (b1 < evs.len && vis_ev_same_ray(e0, evs.v[b1]))
             b1++;
 
         uint32_t n_prev = vis_tree_first(&tree);

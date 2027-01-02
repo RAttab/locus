@@ -35,6 +35,9 @@ static bool session_hist_curve_set(
     if (kind == map_kind_path) {
         struct map_path *p = map_path_get(m, id);
         if (!p) return false;
+        bool tree_diff = p->curve.pts.len != curve->pts.len
+            || p->curve.closed != curve->closed
+            || p->curve.catmull_rom != curve->catmull_rom;
         struct map_curve old_curve = p->curve;
         p->curve = map_curve_clone(curve);
         if (!map_entity_sync_spatial(m, id)) {
@@ -43,11 +46,15 @@ static bool session_hist_curve_set(
             return false;
         }
         map_curve_free(&old_curve);
+        if (tree_diff) map_bump_tree_gen(m);
         return true;
     }
 
     struct map_wall *w = map_wall_get(m, id);
     if (!w) return false;
+    bool tree_diff = w->curve.pts.len != curve->pts.len
+        || w->curve.closed != curve->closed
+        || w->curve.catmull_rom != curve->catmull_rom;
     locus_cleanup(arr_cleanup) session_portal_anchor_arr old_portals = {0};
     arr_reserve(&old_portals, portals_len);
     for (size_t i = 0; i < portals_len; ++i) {
@@ -75,6 +82,8 @@ static bool session_hist_curve_set(
         return false;
     }
     map_curve_free(&old_curve);
+    if (portals_len > 0) map_bump_cut_gen(m, id);
+    if (tree_diff) map_bump_tree_gen(m);
     return true;
 }
 
@@ -211,10 +220,23 @@ bool session_set_entity_curve(
         return false;
     }
 
+    session_val_track(id);
+    for (size_t i = 0; i < c->portals.next.len; ++i)
+        session_val_track(c->portals.next.v[i].id);
+
+    struct session_light_edit prev = {0};
+    (void) session_capture_ent_light_edit(sess.map, id, bbox_nil(), &prev);
+
     struct str lbl = label.len ? label : str_lit("Edit Curve");
-    return session_push_hist(
-            &session_hist_curve_ops, c, lbl, coalesce_key, sizeof(*c),
-            session_topic_entities | session_topic_history, true);
+    if (!session_push_hist(
+            &session_hist_curve_ops, c, lbl, coalesce_key, sizeof(*c), 0, false))
+    {
+        return false;
+    }
+
+    session_record_ent_light_merge(&prev, sess.map, id);
+    session_emit_post_hist(session_topic_entities | session_topic_history);
+    return true;
 }
 
 bool session_set_walls_curve_flags(
@@ -227,7 +249,7 @@ bool session_set_walls_curve_flags(
     if (!set_closed && !set_catmull) return true;
 
     struct str lbl = label.len ? label : str_lit("Edit Walls");
-    hist_tx_begin(sess.hist, lbl);
+    session_tx_begin(lbl);
     bool any_changed = false;
     bool ok = true;
 
@@ -255,19 +277,23 @@ bool session_set_walls_curve_flags(
             ok = false;
             break;
         }
+
+        struct session_light_edit prev = {0};
+        (void) session_capture_ent_light_edit(sess.map, id, bbox_nil(), &prev);
         if (!session_push_hist(&session_hist_curve_ops, c, lbl, 0, sizeof(*c), 0, false)) {
             ok = false;
             break;
         }
+        session_record_ent_light_merge(&prev, sess.map, id);
         any_changed = true;
     }
 
     if (!ok) {
-        hist_tx_abort(sess.hist, sess.map);
+        session_tx_abort();
         return false;
     }
 
-    hist_id hid = hist_tx_end(sess.hist, 0);
+    hist_id hid = session_tx_end(0);
     if (!hid) return false;
     if (any_changed)
         session_post_hist(session_topic_entities | session_topic_history);
@@ -315,12 +341,16 @@ bool session_curve_insert_vert(
         session_collect_insert_portals(&anchored, seg_ix, seg_t, &c->portals);
     }
 
+    struct session_light_edit prev = {0};
+    (void) session_capture_ent_light_edit(sess.map, id, bbox_nil(), &prev);
+
     if (!session_push_hist(
-            &session_hist_curve_ops, c, str_lit("Insert Vertex"), 0, sizeof(*c),
-            session_topic_entities | session_topic_history, true))
+            &session_hist_curve_ops, c, str_lit("Insert Vertex"), 0, sizeof(*c), 0, false))
     {
         return false;
     }
+    session_record_ent_light_merge(&prev, sess.map, id);
+    session_emit_post_hist(session_topic_entities | session_topic_history);
     if (out_vert_ix) *out_vert_ix = vert_ix;
     return true;
 }
@@ -347,7 +377,15 @@ bool session_curve_del_vert(map_id id, size_t vert_ix)
         return false;
     }
 
-    return session_push_hist(
-            &session_hist_curve_ops, c, str_lit("Delete Vertex"), 0, sizeof(*c),
-            session_topic_entities | session_topic_history, true);
+    struct session_light_edit prev = {0};
+    (void) session_capture_ent_light_edit(sess.map, id, bbox_nil(), &prev);
+
+    if (!session_push_hist(
+            &session_hist_curve_ops, c, str_lit("Delete Vertex"), 0, sizeof(*c), 0, false))
+    {
+        return false;
+    }
+    session_record_ent_light_merge(&prev, sess.map, id);
+    session_emit_post_hist(session_topic_entities | session_topic_history);
+    return true;
 }

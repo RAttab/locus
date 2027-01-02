@@ -102,6 +102,19 @@ static map_id session_push_add_path(map_id layer_id, const struct map_path *src,
     c->kind = map_kind_path;
     c->layer_id = layer_id;
     c->snap.path = map_path_clone(src);
+
+    session_delta_mark_begin();
+    float mh = 0.0f;
+    bool inf = false;
+    enum session_light_domain dom = session_light_caster_dom(sess.map, layer_id, &mh, &inf);
+    session_record_light_edit((struct session_light_edit) {
+        .level_id = map_entity_level_id(sess.map, layer_id),
+        .domains = dom,
+        .inf_height = inf,
+        .max_h = mh,
+        .box = map_path_bounds(src),
+    });
+
     if (!session_push_hist(
             &session_hist_add_ops, c, str_lit("Add Path"), 0, sizeof(*c),
             session_topic_entities | session_topic_history, emit_now))
@@ -121,6 +134,20 @@ static map_id session_push_add_wall(map_id layer_id, const struct map_wall *src,
     c->kind = map_kind_wall;
     c->layer_id = layer_id;
     c->snap.wall = map_wall_clone(src);
+
+    session_delta_mark_begin();
+    float mh = 0.0f;
+    bool inf = false;
+    enum session_light_domain dom = session_light_wall_dom(
+            sess.map, layer_id, src->style.light.height, true, &mh, &inf);
+    session_record_light_edit((struct session_light_edit) {
+        .level_id = map_entity_level_id(sess.map, layer_id),
+        .domains = dom,
+        .inf_height = inf,
+        .max_h = mh,
+        .box = map_wall_bounds(src),
+    });
+
     if (!session_push_hist(
             &session_hist_add_ops, c, str_lit("Add Wall"), 0, sizeof(*c),
             session_topic_entities | session_topic_history, emit_now))
@@ -153,12 +180,29 @@ map_id session_add_portal(map_id layer_id, const struct map_portal *src)
     else if (!map_layer_c(sess.map, layer_id, nullptr)) {
         return map_id_nil;
     }
-    if (!bbox_valid(map_portal_bounds(src, host))) return map_id_nil;
+    struct bbox pbb = map_portal_bounds(src, host);
+    if (!bbox_valid(pbb)) return map_id_nil;
+    struct bbox light_bb = session_portal_light_bounds(sess.map, src);
 
     struct session_hist_add_entity *c = mem_alloc_t(c);
     c->kind = map_kind_portal;
     c->layer_id = layer_id;
     c->snap.portal = map_portal_clone(src);
+
+    session_delta_mark_begin();
+    float mh = 0.0f;
+    bool inf = false;
+    enum map_wall_height wh = host ? host->style.light.height : map_wall_height_layer;
+    enum session_light_domain dom = session_light_wall_dom(
+            sess.map, layer_id, wh, true, &mh, &inf);
+    session_record_light_edit((struct session_light_edit) {
+        .level_id = map_entity_level_id(sess.map, layer_id),
+        .domains = dom,
+        .inf_height = inf,
+        .max_h = mh,
+        .box = light_bb,
+    });
+
     if (!session_push_hist(
             &session_hist_add_ops, c, str_lit("Add Portal"), 0, sizeof(*c),
             session_topic_entities | session_topic_history, true))
@@ -519,13 +563,19 @@ bool session_move_entities(
         return saw_valid;
     }
 
+    session_delta_mark_begin();
     bool moved_non_light = false;
     bool moved_light = false;
     for (size_t i = 0; i < c->items.len; ++i) {
-        if (map_id_kind(c->items.v[i].id) == map_kind_light)
-            moved_light = true;
-        else
-            moved_non_light = true;
+        map_id id = c->items.v[i].id;
+        session_val_track(id);
+        struct bbox pbb = session_ent_light_bounds(sess.map, id);
+        struct bbox ubb = bbox_is_nil(pbb)
+            ? bbox_nil()
+            : bbox_union(pbb, bbox_shift(pbb, dx, dy));
+        session_record_ent_light_edit(sess.map, id, ubb);
+        if (map_id_kind(id) == map_kind_light) moved_light = true;
+        else moved_non_light = true;
     }
 
     uint32_t topics = session_topic_history;

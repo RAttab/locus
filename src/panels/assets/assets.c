@@ -448,6 +448,7 @@ static void panels_assets_free(void *state)
 {
     struct panels_assets *ax = state;
     panels_assets_flush_ui_cfg(ax, true);
+    if (session_assets_db()) assets_db_flush_cfg(session_assets_db());
     panels_assets_preview_reset(ax);
     panels_assets_libs_free(ax);
     ui_modal_free(&ax->ui.tags.modal);
@@ -482,6 +483,7 @@ static void panels_assets_hide(void *state)
 {
     struct panels_assets *ax = state;
     panels_assets_flush_ui_cfg(ax, true);
+    if (session_assets_db()) assets_db_flush_cfg(session_assets_db());
     panels_assets_close_popups(ax);
     panels_assets_pick_reset(ax);
     ui_tooltip_unset();
@@ -521,11 +523,15 @@ static void panels_assets_sync(void *state, uint32_t dirty)
 
 static void panels_assets_event_filters(struct panels_assets *ax)
 {
-    (void) ui_input_poll(&ax->ui.search.input);
+    enum ui_input_ev search_ev = ui_input_poll(&ax->ui.search.input);
     if (!str_eq(strbuf_str(&ax->ui.search.input.buf), strbuf_str(&ax->search_last))) {
         ui_widget_disabled(&ax->ui.search.clear, strbuf_empty(&ax->ui.search.input.buf));
         ax->dirty.query = true;
         ax->dirty.ui_cfg = true;
+    }
+    if (search_ev & (ui_input_ev_blurred | ui_input_ev_submitted)) {
+        panels_assets_flush_ui_cfg(ax, true);
+        if (session_assets_db()) assets_db_flush_cfg(session_assets_db());
     }
 
     if (ui_button_event(&ax->ui.search.clear)) {

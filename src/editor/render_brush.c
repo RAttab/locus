@@ -210,16 +210,69 @@ static struct render_atlas *editor_brush_atlas_ensure(struct editor_brush_gpu *b
     return bg->atlas;
 }
 
-static void editor_brush_nb_gens(
-        const struct map_brush *b, const struct map_brush_chunk *c, uint64_t out[8])
+static uint32_t editor_brush_edge_sig(const struct map_brush_chunk *c, size_t dir)
+{
+    if (!c || !c->non_zero) return 0U;
+    constexpr uint32_t w = map_brush_chunk_px;
+    const uint8_t *edge = nullptr;
+    uint8_t col[w] = {0};
+
+    switch (dir)
+    {
+    case 0: { return c->px[0]; }
+    case 2: { return c->px[w - 1U]; }
+    case 5: { return c->px[(w - 1U) * w]; }
+    case 7: { return c->px[(w - 1U) * w + (w - 1U)]; }
+    case 1:
+    case 6: {
+        edge = (dir == 1) ? &c->px[0] : &c->px[(w - 1U) * w];
+        break;
+    }
+    case 3:
+    case 4: {
+        uint32_t x = (dir == 3) ? 0U : (w - 1U);
+        for (uint32_t y = 0; y < w; ++y)
+            col[y] = c->px[y * w + x];
+        edge = col;
+        break;
+    }
+    default: { return 0U; }
+    }
+
+    uint8_t nz = 0U;
+    for (uint32_t i = 0; i < w; ++i)
+        nz |= edge[i];
+    if (!nz) return 0U;
+
+    uint32_t h = (uint32_t) hash_bytes(hash_init(), edge, w);
+    return h ? h : 1U;
+}
+
+static void editor_brush_nb_sigs(
+        const struct editor_brush_cache *bc,
+        const struct map_brush *b, const struct map_brush_chunk *c, uint32_t out[8])
 {
     static constexpr int32_t dx[8] = { -1, 0, 1, -1, 1, -1, 0, 1 };
     static constexpr int32_t dy[8] = { -1, -1, -1, 0, 0, 1, 1, 1 };
 
-    for (size_t i = 0; i < 8; ++i) {
-        const struct map_brush_chunk *nb =
-            map_brush_chunk_get_c(b, c->cx + dx[i], c->cy + dy[i]);
-        out[i] = nb ? nb->gen : 0;
+    for (size_t i = 0; i < array_len(dx); ++i) {
+        int32_t ncx = c->cx + dx[i];
+        int32_t ncy = c->cy + dy[i];
+        const struct map_brush_chunk *nb = map_brush_chunk_get_c(b, ncx, ncy);
+        if (!nb || !nb->non_zero) {
+            out[i] = 0U;
+            continue;
+        }
+        size_t opp = 7U - i;
+        struct htable_ret nr = htable_get(&bc->chunks, map_brush_chunk_key(ncx, ncy));
+        if (nr.ok) {
+            const struct editor_brush_chunk_entry *nce = &bc->entries.v[(size_t) (nr.value - 1U)];
+            if (nce->gen == nb->gen) {
+                out[i] = nce->border_sig[opp];
+                continue;
+            }
+        }
+        out[i] = editor_brush_edge_sig(nb, opp);
     }
 }
 
@@ -230,14 +283,14 @@ static render_atlas_slot editor_brush_ensure_chunk_slot(
         const struct map_brush_chunk *c)
 {
     uint64_t key = map_brush_chunk_key(c->cx, c->cy);
-    uint64_t nb_gen[8] = {0};
-    editor_brush_nb_gens(b, c, nb_gen);
+    uint32_t nb_sig[8] = {0};
+    editor_brush_nb_sigs(bc, b, c, nb_sig);
 
     struct editor_brush_chunk_entry *ce = nullptr;
     struct htable_ret r = htable_get(&bc->chunks, key);
     if (r.ok) {
         ce = &bc->entries.v[(size_t) (r.value - 1U)];
-        if (ce->gen == c->gen && memcmp(ce->nb_gen, nb_gen, sizeof(nb_gen)) == 0)
+        if (ce->gen == c->gen && memcmp(ce->nb_sig, nb_sig, sizeof(nb_sig)) == 0)
             return ce->slot;
     }
     else {
@@ -262,7 +315,9 @@ static render_atlas_slot editor_brush_ensure_chunk_slot(
     render_atlas_slot_upload(bg->atlas, ce->slot, buf);
 
     ce->gen = c->gen;
-    memcpy(ce->nb_gen, nb_gen, sizeof(nb_gen));
+    for (size_t d = 0; d < 8; ++d)
+        ce->border_sig[d] = editor_brush_edge_sig(c, d);
+    memcpy(ce->nb_sig, nb_sig, sizeof(nb_sig));
     return ce->slot;
 }
 
@@ -421,6 +476,25 @@ static void editor_brush_draw_select_outline(
     }
 }
 
+bool editor_brush_has_chunk_in_bbox(const struct map_brush *b, struct bbox box)
+{
+    if (!b || !b->chunks.len) return false;
+    if (bbox_empty(box)) return true;
+
+    for (size_t i = 0; i < b->chunks.len; ++i) {
+        const struct map_brush_chunk *chunk = b->chunks.v[i];
+        if (!chunk || !chunk->non_zero) continue;
+        int64_t x0 = (int64_t) b->origin.x + (int64_t) chunk->cx * (int64_t) map_brush_chunk_cells;
+        int64_t y0 = (int64_t) b->origin.y + (int64_t) chunk->cy * (int64_t) map_brush_chunk_cells;
+        struct bbox cb = make_bbox(
+                (double) x0, (double) y0,
+                (double) (x0 + (int64_t) map_brush_chunk_cells),
+                (double) (y0 + (int64_t) map_brush_chunk_cells));
+        if (bbox_intersects(cb, box)) return true;
+    }
+    return false;
+}
+
 void editor_render_brush_one(
         const struct editor_render_ctx *rc, const struct map_brush *b, bool draw_hi)
 {
@@ -431,6 +505,7 @@ void editor_render_brush_one(
         return;
 
     editor_brush_draw_select_outline(rc, b->id, bb);
+    if (!editor_brush_has_chunk_in_bbox(b, rc->vis.world)) return;
 
     locus_cleanup(map_asset_ref_free) struct map_asset_ref pick_ref = {0};
     const struct map_asset_ref *eff_ref = nullptr;

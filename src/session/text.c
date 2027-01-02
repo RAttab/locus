@@ -64,6 +64,12 @@ map_id session_add_text(map_id layer_id, const struct map_text *src)
     struct session_hist_add_text *c = mem_alloc_t(c);
     c->layer_id = layer_id;
     c->snap = map_text_clone(src);
+    session_delta_mark_begin();
+    session_record_light_edit((struct session_light_edit) {
+        .level_id = map_entity_level_id(sess.map, layer_id),
+        .domains = session_light_dom_albedo,
+        .box = map_text_bounds(src),
+    });
     if (!session_push_hist(
             &session_hist_add_text_ops, c, str_lit("Add Text"), 0, sizeof(*c),
             session_topic_entities | session_topic_history, true))
@@ -89,6 +95,7 @@ static bool session_apply_text_snap(struct map *m, map_id id, const struct map_t
 {
     struct map_text *dst = map_text_get(m, id);
     if (!dst) return false;
+    bool tree_diff = !str_eq(strbuf_str(&dst->text), strbuf_str(&src->text));
     map_id saved_id = dst->id;
     map_id saved_layer = dst->layer_id;
     map_id saved_group = dst->group_id;
@@ -100,6 +107,7 @@ static bool session_apply_text_snap(struct map *m, map_id id, const struct map_t
     dst->layer_id = saved_layer;
     dst->group_id = saved_group;
     dst->spatial_node = saved_node;
+    if (tree_diff) map_bump_tree_gen(m);
     return map_entity_sync_spatial(m, id);
 }
 
@@ -186,6 +194,7 @@ bool session_set_texts_props(
     c->ids = mem_array_alloc_t(*c->ids, len);
     c->snaps.prev = mem_array_alloc_t(*c->snaps.prev, len);
     c->snaps.next = mem_array_alloc_t(*c->snaps.next, len);
+    session_delta_mark_begin();
     for (size_t i = 0; i < len; ++i) {
         c->ids[i] = ids[i];
         c->snaps.prev[i] = map_text_clone(map_text_get_c(sess.map, ids[i]));
@@ -194,6 +203,15 @@ bool session_set_texts_props(
         c->snaps.next[i].layer_id = c->snaps.prev[i].layer_id;
         c->snaps.next[i].group_id = c->snaps.prev[i].group_id;
         c->snaps.next[i].spatial_node = c->snaps.prev[i].spatial_node;
+
+        session_val_track(c->ids[i]);
+        struct bbox b0 = map_text_bounds(&c->snaps.prev[i]);
+        struct bbox b1 = map_text_bounds(&c->snaps.next[i]);
+        session_record_light_edit((struct session_light_edit) {
+            .level_id = map_entity_level_id(sess.map, c->ids[i]),
+            .domains = session_light_dom_albedo,
+            .box = bbox_union(b0, b1),
+        });
     }
 
     struct str lbl = label.len ? label : str_lit("Edit Text");

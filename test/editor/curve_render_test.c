@@ -1181,3 +1181,78 @@ static void t_editor_render_entities_and_highlight(void)
     editor_test_check_stderr(test_loc_here());
     editor_test_headless_end();
 }
+
+static void t_editor_bvh_cull_and_hosted_portal_parity(void)
+{
+    editor_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(800, 600),
+        .no_msaa = true,
+    });
+    test_stderr_clear();
+
+    struct map *m = session_map();
+    require_not_null(m);
+    require(session_resize_map(0, 0, 64 - m->grid.w, 64 - m->grid.h));
+    const struct map_level *lvl = map_active_level_c(m);
+    require_not_null(lvl);
+    map_id lyr = lvl->active_layer;
+
+    // 1. Add visible paths plus an off-screen host wall (1, 30)->(1, 34) with a hosted
+    //    portal protruding into view at (8, 32). Total items <= 32 so BVH culling is OFF.
+    struct map_path p_vis = map_path_default();
+    p_vis.style.tint = make_rgba(220, 80, 60, 255);
+    map_curve_push(&p_vis.curve, make_pt(6.0, 30.0));
+    map_curve_push(&p_vis.curve, make_pt(10.0, 30.0));
+    require(expect_ne(session_add_path(lyr, &p_vis), map_id_nil));
+    map_path_free(&p_vis);
+
+    struct map_wall off_w = map_wall_default();
+    off_w.style.scale = 0.5;
+    map_curve_push(&off_w.curve, make_pt(1.0, 30.0));
+    map_curve_push(&off_w.curve, make_pt(1.0, 34.0));
+    map_id off_wid = session_add_wall(lyr, &off_w);
+    map_wall_free(&off_w);
+    require(expect_ne(off_wid, map_id_nil));
+
+    struct map_portal off_p = map_portal_default();
+    off_p.host.id = off_wid;
+    off_p.host.seg.ix = 0;
+    off_p.host.seg.t = 0.5;
+    off_p.host.offset = 7.0;
+    off_p.scale = 1.2;
+    require(expect_ne(session_add_portal(lyr, &off_p), map_id_nil));
+    map_portal_free(&off_p);
+
+    session_set_grid(false);
+    session_set_zoom(6.0);
+    session_set_cam_center(make_pt(8.0, 32.0));
+    engine_step();
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    expect_le(map_layer_c(m, lyr, nullptr)->items.len, 32U);
+    locus_cleanup(image_free) struct image img_uncull = engine_capture();
+
+    struct pos p_sc = editor_world_to_screen(make_pt(8.0, 32.0));
+    expect_gt(image_at(&img_uncull, (uint32_t) p_sc.x, (uint32_t) p_sc.y)->b, 55);
+
+    // 2. Push 36 out-of-viewport items (> 32 threshold) to activate BVH culling and O(1)
+    //    hosted-portal bucketing, and verify exact pixel identity with the un-culled capture.
+    for (size_t i = 0; i < 36U; ++i) {
+        struct map_path far_p = map_path_default();
+        double x = 30.0 + (double) (i % 6U) * 4.0;
+        double y = 30.0 + (double) (i / 6U) * 4.0;
+        map_curve_push(&far_p.curve, make_pt(x, y));
+        map_curve_push(&far_p.curve, make_pt(x + 2.0, y));
+        require(expect_ne(session_add_path(lyr, &far_p), map_id_nil));
+        map_path_free(&far_p);
+    }
+    expect_gt(map_layer_c(m, lyr, nullptr)->items.len, 32U);
+    engine_step();
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    locus_cleanup(image_free) struct image img_bvh = engine_capture();
+
+    expect_mem_eq(img_bvh.px, img_uncull.px, (size_t) img_uncull.w * img_uncull.h * sizeof(struct rgba));
+
+    editor_render_invalidate();
+    editor_test_check_stderr(test_loc_here());
+    editor_test_headless_end();
+}

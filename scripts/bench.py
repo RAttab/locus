@@ -573,9 +573,13 @@ def _print_gpu_verbose(rec: CaseRecord, stage_parts: list[str], color: bool) -> 
     widx = _mean_field(samples, "wall_idx")
     statics = _mean_field(samples, "statics")
     dyns = _mean_field(samples, "dyns")
+    lvram_mb = _mean_field(samples, "lighting_vram_bytes") / (1024.0 * 1024.0)
     head = style(f"    p95={fmt_ns(st.p95).strip()}  95% CI=", "2", color)
     tail = style(
-        f"  walls={walls:.0f}({widx:.0f})  lights={statics:.0f}s/{dyns:.0f}d", "2", color
+        f"  walls={walls:.0f}({widx:.0f})  lights={statics:.0f}s/{dyns:.0f}d"
+        f"  light_vram={lvram_mb:.1f}M",
+        "2",
+        color,
     )
     print(f"{head}{ci_s}{tail}")
     if stage_parts:
@@ -615,7 +619,7 @@ def _print_gpu_section(
     print()
     print(style(f"[{group}] ({n_lbl})", "1;36", color))
     hdr = (
-        f"  {'Case':<{name_w}} {'Median':>11}  {'CPU':>7}  {'GPU':>7}  "
+        f"  {'Case':<{name_w}} {'Median':>11}  {'p95':>11}  {'CPU':>7}  {'GPU':>7}  "
         f"{'Draws':>5}  {'Dirty':<6}  {'VRAM':>6}  {'Top Stage':<22}  {'CV%':>6}"
     )
     print(style(hdr, "2", color))
@@ -635,6 +639,8 @@ def _print_gpu_section(
 
         med_raw = f"{fmt_ns(st.median).strip():>11}"
         med_s = style(med_raw, gpu_ms_color(st.median / 1e6), color)
+        p95_raw = f"{fmt_ns(st.p95).strip():>11}"
+        p95_s = style(p95_raw, gpu_ms_color(st.p95 / 1e6), color)
 
         cv_s = f"{st.cv_pct:>5.1f}%"
         flag = style(" !", "33", color) if st.noisy else "  "
@@ -642,7 +648,7 @@ def _print_gpu_section(
             cv_s = style(cv_s, "33", color)
 
         print(
-            f"  {rec.name:<{name_w}} {med_s}  {_fmt_ms(cpu_ms):>7}  {_fmt_ms(gpu_ms):>7}  "
+            f"  {rec.name:<{name_w}} {med_s}  {p95_s}  {_fmt_ms(cpu_ms):>7}  {_fmt_ms(gpu_ms):>7}  "
             f"{draws:>5.0f}  {dirty_s:<6}  {vram_mb:>5.1f}M  {top_stage:<22}  {cv_s}{flag}"
         )
         if verbose:
@@ -711,8 +717,9 @@ def _save_run(
     records: list[CaseRecord],
     gpu_tag: str | None = None,
     is_map: bool = False,
+    map_path: str | None = None,
 ) -> None:
-    """Persist latest[-<tag>].json and append one commit-keyed row to history[-<gpu>].jsonl."""
+    """Persist latest[-<tag>].json and append one commit-keyed row to history[-<tag>].jsonl."""
     if is_map:
         suffix = "-map"
     elif gpu_tag in ("integrated", "software"):
@@ -737,17 +744,18 @@ def _save_run(
         "stats": stats_map,
         "suites": raw_suites,
     }
+    if map_path:
+        payload["map_path"] = map_path
     atomic_write_text(BENCH_DIR / f"latest{suffix}.json", json.dumps(payload, indent=2) + "\n")
 
-    if is_map:
-        return
-
-    hist_entry = {
+    hist_entry: dict[str, object] = {
         "timestamp": payload["timestamp"],
         "git_sha": env.git_sha,
         "git_dirty": env.git_dirty,
         "cases": stats_map,
     }
+    if map_path:
+        hist_entry["map_path"] = map_path
     BENCH_DIR.mkdir(parents=True, exist_ok=True)
     with (BENCH_DIR / f"history{suffix}.jsonl").open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(hist_entry) + "\n")
@@ -786,10 +794,11 @@ def cmd_run(args: argparse.Namespace) -> int:
         raise BenchError("no benchmark cases matched")
 
     _print_report(env, all_records, verbose=getattr(args, "verbose", False))
-    is_map = bool(getattr(args, "map", None))
+    map_path = getattr(args, "map", None)
+    is_map = bool(map_path)
     is_filtered = bool(getattr(args, "filter", None))
     if not args.no_save and (is_map or not is_filtered):
-        _save_run(env, raw_suites, all_records, gpu_pref, is_map=is_map)
+        _save_run(env, raw_suites, all_records, gpu_pref, is_map=is_map, map_path=map_path)
     return 0
 
 
@@ -868,6 +877,64 @@ def _collect_ab_dirs(
     return finalize(samples_a), finalize(samples_b)
 
 
+def _rec_dirty_str(rec: CaseRecord) -> str:
+    """Summarize unioned light dirty flags across all samples of a GPU case."""
+    dirty_or = 0
+    for s in rec.samples:
+        dirty_or |= int(s.get("dirty", 0))
+    return fmt_dirty(dirty_or)
+
+
+def _print_compare_md(
+    title_s: str,
+    by_group: dict[str, list[str]],
+    rec_a: dict[str, CaseRecord],
+    rec_b: dict[str, CaseRecord],
+) -> None:
+    """Emit a paste-ready GFM comparison table for docs/perf_log.md."""
+    any_gpu = any(rec_a[k].is_gpu or rec_b[k].is_gpu for ks in by_group.values() for k in ks)
+    print(f"<!-- Compare: {title_s} -->")
+    if any_gpu:
+        print(
+            "| Case | Base | New | Delta | 95% Ratio CI | p-val | Dirty (A->B) | Top Stage (A->B) |"
+        )
+        print("| :--- | ---: | ---: | ---: | :---: | ---: | :---: | :--- |")
+    else:
+        print("| Case | Base | New | Delta | 95% Ratio CI | p-val |")
+        print("| :--- | ---: | ---: | ---: | :---: | ---: |")
+
+    for group in sorted(by_group, key=_group_order_key):
+        for k in sorted(by_group[group]):
+            ra, rb = rec_a[k], rec_b[k]
+            va = [float(s["value_ns"]) for s in ra.samples]
+            vb = [float(s["value_ns"]) for s in rb.samples]
+            ma, mb = ra.stats.median, rb.stats.median
+            delta_pct = ((mb - ma) / ma * 100.0) if ma > 0.0 else 0.0
+            r_lo, r_hi = _bootstrap_ratio_ci(va, vb)
+            pval = _mann_whitney_u_pvalue(va, vb)
+            sig = "**" if pval < 0.01 else ("*" if pval < 0.05 else "")
+            if any_gpu:
+                if ra.is_gpu or rb.is_gpu:
+                    da, db = _rec_dirty_str(ra), _rec_dirty_str(rb)
+                    ta, _ = _top_stage_summary(ra)
+                    tb, _ = _top_stage_summary(rb)
+                    dirty_col = f"`{da}` -> `{db}`" if da != db else f"`{db}`"
+                    stage_col = f"{ta or '—'} -> {tb or '—'}"
+                else:
+                    dirty_col = "—"
+                    stage_col = "—"
+                print(
+                    f"| `{ra.full_name}` | {fmt_ns(ma).strip()} | {fmt_ns(mb).strip()} | "
+                    f"{delta_pct:+.1f}% | [{r_lo:.3f}, {r_hi:.3f}] | {pval:.4f}{sig} | "
+                    f"{dirty_col} | {stage_col} |"
+                )
+            else:
+                print(
+                    f"| `{ra.full_name}` | {fmt_ns(ma).strip()} | {fmt_ns(mb).strip()} | "
+                    f"{delta_pct:+.1f}% | [{r_lo:.3f}, {r_hi:.3f}] | {pval:.4f}{sig} |"
+                )
+
+
 def cmd_compare(args: argparse.Namespace) -> int:
     """Compare two benchmark runs (saved JSONs or live interleaved A/B directories)."""
     req_core = _resolve_requested_core(args.core)
@@ -889,6 +956,10 @@ def cmd_compare(args: argparse.Namespace) -> int:
     by_group: dict[str, list[str]] = {}
     for k in common:
         by_group.setdefault(rec_a[k].group, []).append(k)
+
+    if getattr(args, "markdown", False):
+        _print_compare_md(title_s, by_group, rec_a, rec_b)
+        return 0
 
     color = use_color()
     print(f"{style('Compare:', '1', color)} {title_s}")
@@ -1162,6 +1233,8 @@ def main() -> int:
     p_cmp.add_argument("--b-json", help="Saved JSON B")
     p_cmp.add_argument("--rounds", type=int, default=5, help="Interleaved A/B rounds")
     p_cmp.add_argument("--quick", action="store_true", help="Use quick iterations in A/B")
+    p_cmp.add_argument("--md", "--markdown", dest="markdown", action="store_true",
+                       help="Emit paste-ready GFM comparison table")
 
     p_tr = sub.add_parser("trend", help="Show commit-keyed performance trends")
     p_tr.add_argument("--filter", help="Case substring filter")

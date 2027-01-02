@@ -401,6 +401,8 @@ struct map_wall map_wall_clone(const struct map_wall *src)
         .layer_id = src->layer_id,
         .group_id = src->group_id,
         .spatial_node = src->spatial_node,
+        .gen = src->gen,
+        .cut_gen = src->cut_gen,
         .name = strbuf_clone(&src->name),
         .curve = map_curve_clone(&src->curve),
         .style = map_wall_style_clone(&src->style),

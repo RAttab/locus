@@ -579,13 +579,17 @@ static struct pos ev_mouse_convert(double x, double y)
 static void ev_mouse_move_fn(GLFWwindow *, double x, double y)
 {
     struct ev_mouse *ev = &events.mouse.ev;
-    ev->p = ev_mouse_convert(x, y);
+    struct pos next = ev_mouse_convert(x, y);
+    if (pos_eq(next, ev->p)) return;
+    ev->p = next;
     engine_redraw();
 }
 
 static void ev_mouse_enter_fn(GLFWwindow *, int entered)
 {
-    events.mouse.in = entered;
+    bool next = (entered != 0);
+    if (events.mouse.in == next) return;
+    events.mouse.in = next;
     engine_redraw();
 }
 

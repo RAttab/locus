@@ -30,7 +30,11 @@ enum gpu_scenario_kind : uint8_t
     gpu_scen_pan_lit = 0,
     gpu_scen_pan_unlit,
     gpu_scen_zoom_lit,
+    gpu_scen_zoom_lod_lit,
+    gpu_scen_zoom_live_lit,
     gpu_scen_light_drag,
+    gpu_scen_light_drag_zoomed,
+    gpu_scen_light_drag_commit,
     gpu_scen_sun_drag,
     gpu_scen_portal_toggle,
     gpu_scen_object_move,
@@ -51,7 +55,8 @@ static void gpu_host_render(void *)
     chrome_render();
 }
 
-static bool gpu_setup(const struct bench_ctx *ctx, enum gpu_scene_kind sk)
+static bool gpu_setup(
+        const struct bench_ctx *ctx, enum gpu_scene_kind sk, struct dim vp)
 {
     bool has_map = (sk == gpu_scene_from_map) && !str_empty(ctx->map_path);
     bool has_adir = !str_empty(ctx->assets_dir);
@@ -63,7 +68,7 @@ static bool gpu_setup(const struct bench_ctx *ctx, enum gpu_scene_kind sk)
     bool mount_user = has_map && !has_adir;
 
     if (!engine_init_headless((struct engine_headless_opts) {
-            .size = make_dim(1280, 800),
+            .size = vp,
             .scale = { 1.0f, 1.0f },
             .gpu = ctx->gpu,
             .drm_node = ctx->drm_node,
@@ -128,6 +133,7 @@ static bool gpu_setup(const struct bench_ctx *ctx, enum gpu_scene_kind sk)
 static void gpu_teardown(void)
 {
     editor_set_dyn_light(map_id_nil);
+    editor_set_live_budget(false);
     engine_perf_set_detailed(engine_perf_src_bench, false);
     engine_set_host((struct engine_host) {0});
     chrome_close();
@@ -300,6 +306,47 @@ static bool run_zoom_lit(const struct bench_ctx *ctx, bench_sample_arr *out)
     return true;
 }
 
+static bool run_zoom_lod_lit(const struct bench_ctx *ctx, bench_sample_arr *out)
+{
+    // Full exponential multi-LOD zoom sweep (<=0.35x -> >=6.0x) crossing all
+    // Po2 LOD thresholds (k = -2 -> -1 -> 0 -> +1) in synchronous bake mode so
+    // full tile-rebake / height-blur throughput is measured directly.
+    double base_z = session_zoom();
+    double z_lo = fmin(base_z * 0.6, 0.35);
+    double z_hi = fmax(base_z * 8.0, 6.0);
+    double ratio = z_hi / fmax(z_lo, 0.05);
+
+    locus_cleanup(bench_loop_end) struct bench_loop lp = bench_loop_begin(ctx, out);
+    while (bench_loop_next(&lp)) {
+        double phase = 0.5 - 0.5 * cos((double) lp.step * 0.55);
+        session_set_zoom(z_lo * pow(ratio, phase));
+        engine_step();
+    }
+    return true;
+}
+
+static bool run_zoom_live_lit(const struct bench_ctx *ctx, bench_sample_arr *out)
+{
+    // Real-world 1440p interactive wheel-zoom burst (0.4x -> 6.5x) with live
+    // time-slicing and 150ms zoom-settle LOD deferral enabled.
+    editor_set_live_budget(true);
+    engine_step();
+    engine_perf_flush();
+
+    double base_z = session_zoom();
+    double z_lo = fmin(base_z * 0.7, 0.4);
+    double z_hi = fmax(base_z * 8.5, 6.5);
+    double ratio = z_hi / fmax(z_lo, 0.05);
+
+    locus_cleanup(bench_loop_end) struct bench_loop lp = bench_loop_begin(ctx, out);
+    while (bench_loop_next(&lp)) {
+        double phase = 0.5 - 0.5 * cos((double) lp.step * 0.35);
+        session_set_zoom(z_lo * pow(ratio, phase));
+        engine_step();
+    }
+    return true;
+}
+
 static bool run_light_drag(const struct bench_ctx *ctx, bench_sample_arr *out)
 {
     map_id lid = gpu_find_or_add_light();
@@ -313,6 +360,64 @@ static bool run_light_drag(const struct bench_ctx *ctx, bench_sample_arr *out)
         double sign = (lp.step & 1U) ? -1.0 : 1.0;
         editor_set_dyn_light(lid);
         (void) session_move_entities(&lid, 1, 0.25 * sign, 0.15 * sign, ckey);
+        engine_step();
+    }
+    return true;
+}
+
+static bool run_light_drag_zoomed(const struct bench_ctx *ctx, bench_sample_arr *out)
+{
+    // Real-world 1440p deep-zoom (6.5x, ~416 dip/cell) live light drag with
+    // live budget active: catches uncapped dyn.rl resolution/height-RT bloat.
+    map_id lid = gpu_find_or_add_light();
+    assert(lid != map_id_nil);
+    const struct map_light *l = map_light_get_c(session_map(), lid);
+    assert(l);
+
+    editor_set_live_budget(true);
+    session_set_cam_center(l->pos);
+    session_set_zoom(6.5);
+    session_select_set(&lid, 1);
+    engine_step();
+    editor_set_dyn_light(lid);
+    engine_step();
+    engine_perf_flush();
+    uint64_t ckey = hist_ckey(session_ckey_ns_light, 3);
+
+    locus_cleanup(bench_loop_end) struct bench_loop lp = bench_loop_begin(ctx, out);
+    while (bench_loop_next(&lp)) {
+        double sign = (lp.step & 1U) ? -1.0 : 1.0;
+        editor_set_dyn_light(lid);
+        (void) session_move_entities(&lid, 1, 0.12 * sign, 0.08 * sign, ckey);
+        engine_step();
+    }
+    return true;
+}
+
+static bool run_light_drag_commit(const struct bench_ctx *ctx, bench_sample_arr *out)
+{
+    // Complete light-edit lifecycle (isolate -> drag -> commit/release) at
+    // 2.0x zoom (LOD k = +1) measuring start/end static tile rebake cost.
+    map_id lid = gpu_find_or_add_light();
+    assert(lid != map_id_nil);
+    const struct map_light *l = map_light_get_c(session_map(), lid);
+    assert(l);
+
+    editor_set_live_budget(true);
+    session_set_cam_center(l->pos);
+    session_set_zoom(2.0);
+    session_select_set(&lid, 1);
+    engine_step();
+    engine_perf_flush();
+    uint64_t ckey = hist_ckey(session_ckey_ns_light, 4);
+
+    locus_cleanup(bench_loop_end) struct bench_loop lp = bench_loop_begin(ctx, out);
+    while (bench_loop_next(&lp)) {
+        double sign = (lp.step & 1U) ? -1.0 : 1.0;
+        editor_set_dyn_light(lid);
+        (void) session_move_entities(&lid, 1, 0.20 * sign, 0.12 * sign, ckey);
+        engine_step();
+        editor_set_dyn_light(map_id_nil);
         engine_step();
     }
     return true;
@@ -477,7 +582,7 @@ static void gpu_assets_drawer_step(
 static bool bench_assets_drawer_scroll_search(
         const struct bench_ctx *ctx, bench_sample_arr *out)
 {
-    if (!gpu_setup(ctx, gpu_scene_medium_cows)) return false;
+    if (!gpu_setup(ctx, gpu_scene_medium_cows, make_dim(1280, 800))) return false;
 
     chrome_show(chrome_view_assets);
     engine_step();
@@ -569,7 +674,7 @@ static bool run_portal_toggle(const struct bench_ctx *ctx, bench_sample_arr *out
 
 static bool bench_blur_below_pan(const struct bench_ctx *ctx, bench_sample_arr *out)
 {
-    if (!gpu_setup(ctx, gpu_scene_medium_cows)) return false;
+    if (!gpu_setup(ctx, gpu_scene_medium_cows, make_dim(1280, 800))) return false;
 
     map_id upper_id = session_add_level(str_lit("Upper Floor"), 1);
     assert(upper_id != map_id_nil);
@@ -607,7 +712,9 @@ static bool bench_gpu_scenario(const struct bench_ctx *ctx, bench_sample_arr *ou
 {
     enum gpu_scene_kind sk = (enum gpu_scene_kind) ((ctx->case_arg >> 8) & 0xFFU);
     enum gpu_scenario_kind scen = (enum gpu_scenario_kind) (ctx->case_arg & 0xFFU);
-    if (!gpu_setup(ctx, sk)) return false;
+    bool hi_res = (scen == gpu_scen_zoom_live_lit || scen == gpu_scen_light_drag_zoomed);
+    struct dim vp = hi_res ? make_dim(2560, 1440) : make_dim(1280, 800);
+    if (!gpu_setup(ctx, sk, vp)) return false;
 
     bool ok = false;
     switch (scen)
@@ -615,7 +722,11 @@ static bool bench_gpu_scenario(const struct bench_ctx *ctx, bench_sample_arr *ou
     case gpu_scen_pan_lit:               { ok = run_pan_lit(ctx, out); break; }
     case gpu_scen_pan_unlit:             { ok = run_pan_unlit(ctx, out); break; }
     case gpu_scen_zoom_lit:              { ok = run_zoom_lit(ctx, out); break; }
+    case gpu_scen_zoom_lod_lit:          { ok = run_zoom_lod_lit(ctx, out); break; }
+    case gpu_scen_zoom_live_lit:         { ok = run_zoom_live_lit(ctx, out); break; }
     case gpu_scen_light_drag:            { ok = run_light_drag(ctx, out); break; }
+    case gpu_scen_light_drag_zoomed:     { ok = run_light_drag_zoomed(ctx, out); break; }
+    case gpu_scen_light_drag_commit:     { ok = run_light_drag_commit(ctx, out); break; }
     case gpu_scen_sun_drag:              { ok = run_sun_drag(ctx, out); break; }
     case gpu_scen_portal_toggle:         { ok = run_portal_toggle(ctx, out); break; }
     case gpu_scen_object_move:           { ok = run_object_move(ctx, out); break; }
@@ -633,7 +744,11 @@ static bool bench_gpu_scenario(const struct bench_ctx *ctx, bench_sample_arr *ou
     { .name = "pan_lit",               .group = (grp_), .unit = "ns", .is_gpu = true, .needs_map = (map_), .run = bench_gpu_scenario, .arg = gpu_case_arg((sk_), gpu_scen_pan_lit) }, \
     { .name = "pan_unlit",             .group = (grp_), .unit = "ns", .is_gpu = true, .needs_map = (map_), .run = bench_gpu_scenario, .arg = gpu_case_arg((sk_), gpu_scen_pan_unlit) }, \
     { .name = "zoom_lit",              .group = (grp_), .unit = "ns", .is_gpu = true, .needs_map = (map_), .run = bench_gpu_scenario, .arg = gpu_case_arg((sk_), gpu_scen_zoom_lit) }, \
+    { .name = "zoom_lod_lit",          .group = (grp_), .unit = "ns", .is_gpu = true, .needs_map = (map_), .run = bench_gpu_scenario, .arg = gpu_case_arg((sk_), gpu_scen_zoom_lod_lit) }, \
+    { .name = "zoom_live_lit",         .group = (grp_), .unit = "ns", .is_gpu = true, .needs_map = (map_), .run = bench_gpu_scenario, .arg = gpu_case_arg((sk_), gpu_scen_zoom_live_lit) }, \
     { .name = "light_drag",            .group = (grp_), .unit = "ns", .is_gpu = true, .needs_map = (map_), .run = bench_gpu_scenario, .arg = gpu_case_arg((sk_), gpu_scen_light_drag) }, \
+    { .name = "light_drag_zoomed",     .group = (grp_), .unit = "ns", .is_gpu = true, .needs_map = (map_), .run = bench_gpu_scenario, .arg = gpu_case_arg((sk_), gpu_scen_light_drag_zoomed) }, \
+    { .name = "light_drag_commit",     .group = (grp_), .unit = "ns", .is_gpu = true, .needs_map = (map_), .run = bench_gpu_scenario, .arg = gpu_case_arg((sk_), gpu_scen_light_drag_commit) }, \
     { .name = "sun_drag",              .group = (grp_), .unit = "ns", .is_gpu = true, .needs_map = (map_), .run = bench_gpu_scenario, .arg = gpu_case_arg((sk_), gpu_scen_sun_drag) }, \
     { .name = "portal_toggle",         .group = (grp_), .unit = "ns", .is_gpu = true, .needs_map = (map_), .run = bench_gpu_scenario, .arg = gpu_case_arg((sk_), gpu_scen_portal_toggle) }, \
     { .name = "object_move",           .group = (grp_), .unit = "ns", .is_gpu = true, .needs_map = (map_), .run = bench_gpu_scenario, .arg = gpu_case_arg((sk_), gpu_scen_object_move) }, \

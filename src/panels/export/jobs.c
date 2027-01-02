@@ -309,9 +309,14 @@ static void panels_export_step_job(struct panels_export *ex)
     }
 
     locus_cleanup(io_report_free) struct io_report rep = {0};
-    if (!io_print_export_sheet(
-            m, it->level_id, &ex->job.opts, sh, strbuf_str(&out_path),
-            render_fn, render_ctx, &rep))
+    bool ok = false;
+    {
+        assets_export_scope(session_assets_db());
+        ok = io_print_export_sheet(
+                m, it->level_id, &ex->job.opts, sh, strbuf_str(&out_path),
+                render_fn, render_ctx, &rep);
+    }
+    if (!ok)
     {
         chrome_log(st_error, "Export failed: %s",
                 rep.err.len ? strbuf_cstr(&rep.err) : "write error");

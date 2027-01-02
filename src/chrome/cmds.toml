@@ -5,7 +5,7 @@
 #   label  (required) Display name in UI/shortcuts modal
 #   kind   ("mode")   "global" | "canvas" | "mode" | "panel"
 #   parent ("global") Parent scope name (omitted for "global")
-#   view   ("nil")    Owning chrome_view suffix (e.g. "light", "showcase")
+#   view   ("nil")    Owning chrome_view suffix (e.g. "editor", "showcase")
 #
 # [cmds.<scope>."<name>"]:
 #   label    (required)    Display label in menus and shortcuts modal
@@ -24,7 +24,6 @@
 [scopes]
 global   = { label = "Global",   kind = "global" }
 editor   = { label = "Editor",   kind = "canvas", view = "editor" }
-light    = { label = "Lighting", kind = "canvas", view = "light" }
 showcase = { label = "Showcase", kind = "panel",  view = "showcase" }
 assets   = { label = "Assets",   kind = "panel",  view = "assets" }
 tool     = { label = "Tool",     kind = "panel",  view = "tool" }
@@ -62,7 +61,6 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "edit.redo_alt"  = { label = "Redo (Alt)",           category = "Edit", icon = "redo",      repeat = true, shortcut = "Ctrl+Y" }
 "view.assets"    = { label = "Toggle Assets",        category = "View", icon = "assets",    kind = "toggle", shortcut = "X" }
 "view.showcase"  = { label = "Toggle Showcase",      category = "View", icon = "showcase",  kind = "toggle" }
-"view.light"     = { label = "Toggle Lighting",      category = "View", icon = "light",     kind = "toggle" }
 "view.perf_hud"        = { label = "Toggle Performance HUD",     category = "View", icon = "gauge",  kind = "toggle", shortcut = "F3" }
 "view.perf_hud_pause"  = { label = "Pause Performance HUD",      category = "View", icon = "pause",  kind = "toggle", shortcut = "Shift+F3" }
 "view.perf_hud_record" = { label = "Record Performance Profile", category = "View", icon = "circle", kind = "toggle", shortcut = "Ctrl+Shift+F3" }
@@ -229,16 +227,6 @@ history  = { label = "History",  kind = "panel",  view = "history" }
 "assets.libraries" = { label = "Libraries & Packs", icon = "settings" }
 "assets.rescan"    = { label = "Rescan Libraries",  icon = "refresh",  shortcut = "F5" }
 "assets.favorite"  = { label = "Toggle Favorite",   kind = "toggle", icon = "star", shortcut = "Shift+F" }
-
-[cmds.light]
-"light.sun"        = { label = "Toggle Sunlight",           kind = "toggle", icon = "sun",        shortcut = "1" }
-"light.ao"         = { label = "Toggle Ambient Occlusion",  kind = "toggle", icon = "shadow",     shortcut = "2" }
-"light.objs"       = { label = "Toggle Object Shadows",     kind = "toggle", icon = "layers",     shortcut = "3" }
-"light.hard"       = { label = "Toggle Hard Shadows",       kind = "toggle", icon = "shadow",     shortcut = "4" }
-"light.roof"       = { label = "Toggle Roof Mask",          kind = "toggle", icon = "roof",       shortcut = "5" }
-"light.scale"      = { label = "Toggle Lightmap Scale",     kind = "toggle", icon = "settings",   shortcut = "6" }
-"light.vis"        = { label = "Toggle Visibility Polygon", kind = "toggle", icon = "visibility", shortcut = "7" }
-"light.move_torch" = { label = "Move Torch",                kind = "hint",   icon = "torch",      hint = "{mouse_left:Drag}" }
 
 [cmds.showcase]
 "showcase.dup"    = { label = "Duplicate",     icon = "copy",         shortcut = "Ctrl+D" }

@@ -18,6 +18,7 @@
       <a href="#osa-dp">1. OSA Edit Distance</a>
       <a href="#banded-dp">2. Ukkonen Banded DP</a>
       <a href="#prefilter">3. Length &amp; 36-Bit Mask Prefilters</a>
+      <a href="#catalog-prefilter">3.5 50k Catalog Funnel</a>
       <a href="#query-ranking">4. OR &amp; Coverage Ranking</a>
       <a href="#references">References</a>
     </nav>
@@ -705,6 +706,87 @@
   <text x="464" y="255" fill="#f87171" font-size="12" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">popcount(M("chair") &amp; ~M("table")) = 4 &gt; k=1</text>
   <text x="464" y="272" fill="#cbd5e1" font-size="11.5">Missing {c, h, i, r} &#x2192; rejected immediately, DP skipped!</text>
 </svg>
+    </div>
+
+    <h3 id="catalog-prefilter">3.5 50k-Entry Catalog Bitmask Funnel, Interned Tables &amp; 64-Bit Sort Keys</h3>
+    <p>
+      Scanning 50,000+ catalog entries on every keystroke requires avoiding string-pool dereferences,
+      redundant tag/pack fuzzy comparisons, and full string sorts. At catalog load time
+      (<code>src/assets/index.c</code>), <code>assets_entry_name_meta()</code> packs both the
+      36-bit alphanumeric mask (bits <code>0..35</code>) and <code>max_word_len = min(max_word, 255)</code>
+      (bits <code>56..63</code>) into a single 64-bit <code>meta.name_mask</code> per entry.
+      Each query then runs <code>query_tables_build()</code> once to pre-score every interned tag
+      and pack into flat <code>uint16_t</code> tables, short-circuits on score dominance in
+      <code>query_score_fuzzy()</code>, and sorts hits via 8-byte big-endian prefix keys
+      (<code>query_name_sort_key()</code>).
+    </p>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <mtext>name_mask</mtext>
+          <mo>=</mo>
+          <msub><mi>M</mi><mn>36</mn></msub><mo>(</mo><mtext>name</mtext><mo>)</mo>
+          <mo>&#x2223;</mo>
+          <mrow><mo>(</mo><mi>min</mi><mo>(</mo><msub><mi>w</mi><mtext>max</mtext></msub><mo>,</mo><mn>255</mn><mo>)</mo><mo>&#x226A;</mo><mn>56</mn><mo>)</mo></mrow>
+          <mo>,</mo><mspace width="1.2em"/>
+          <msub><mi>d</mi><mtext>up</mtext></msub>
+          <mo>=</mo>
+          <mo>&#x230A;</mo><mo>(</mo><mn>1</mn><mo>&#x2212;</mo><mi>T</mi><mo>)</mo><mo>&#x22C5;</mo><mi>max</mi><mo>(</mo><msub><mi>w</mi><mtext>max</mtext></msub><mo>,</mo><mo>|</mo><mi>q</mi><mo>|</mo><mo>)</mo><mo>&#x230B;</mo>
+        </mrow>
+      </math>
+      <div class="eq-note">
+        <code>query_name_may_fuzzy()</code> skips <code>str_osa_dist_ci()</code> whenever
+        <code>|q| &#x2212; w_max &gt; d_up</code> or
+        <code>popcount(M(q) &amp; ~name_mask) &gt; d_up</code>, while exact/substring checks in
+        <code>query_score_plain()</code> verify <code>(M(q) &amp; ~name_mask) == 0</code> first.
+        Dominance short-circuits in <code>query_score_fuzzy()</code> skip tag fuzzy lookups once
+        <code>best &#x2265; 100</code> and skip pack fuzzy lookups once <code>best &#x2265; 40</code>.
+      </div>
+    </div>
+    <div class="diagram" id="fig-catalog-prefilter">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 230" width="880" height="230" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+        <defs>
+          <marker id="cp-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#60a5fa"/>
+          </marker>
+        </defs>
+        <rect width="880" height="230" rx="10" fill="#111622" stroke="#2a3345"/>
+        <text x="22" y="28" fill="#f8fafc" font-size="13.5" font-weight="700">50k-Entry Catalog Query Funnel &amp; Packed name_mask</text>
+
+        <!-- Top: 64-bit name_mask layout -->
+        <rect x="22" y="42" width="440" height="32" rx="5" fill="#161c26" stroke="#60a5fa"/>
+        <text x="242" y="62" text-anchor="middle" fill="#93c5fd" font-size="11" font-weight="700">bits [0..35]: 36-bit ASCII alnum mask M_36(name)</text>
+        <rect x="466" y="42" width="180" height="32" rx="5" fill="#161c26" stroke="#334155"/>
+        <text x="556" y="62" text-anchor="middle" fill="#64748b" font-size="10.5">bits [36..55]: 0</text>
+        <rect x="650" y="42" width="208" height="32" rx="5" fill="#161c26" stroke="#fbbf24"/>
+        <text x="754" y="62" text-anchor="middle" fill="#fde68a" font-size="11" font-weight="700">bits [56..63]: max_word_len</text>
+
+        <!-- Funnel stages -->
+        <rect x="22" y="96" width="186" height="62" rx="6" fill="#161c26" stroke="#38bdf8"/>
+        <text x="115" y="118" text-anchor="middle" fill="#7dd3fc" font-size="11.5" font-weight="700">1. Interned Tables</text>
+        <text x="115" y="135" text-anchor="middle" fill="#94a3b8" font-size="10">1&#x00D7; tag/pack OSA tables</text>
+        <text x="115" y="149" text-anchor="middle" fill="#94a3b8" font-size="10">O(1) lookup per entry</text>
+        <line x1="208" y1="127" x2="232" y2="127" stroke="#60a5fa" stroke-width="1.8" marker-end="url(#cp-blue)"/>
+
+        <rect x="236" y="96" width="194" height="62" rx="6" fill="#161c26" stroke="#34d399"/>
+        <text x="333" y="118" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700">2. Bitmask + Len Gate</text>
+        <text x="333" y="135" text-anchor="middle" fill="#94a3b8" font-size="10">Exact: (M(q) &amp; ~meta) == 0</text>
+        <text x="333" y="149" text-anchor="middle" fill="#94a3b8" font-size="10">Fuzzy: popcnt &#x2264; d_up</text>
+        <line x1="430" y1="127" x2="454" y2="127" stroke="#60a5fa" stroke-width="1.8" marker-end="url(#cp-blue)"/>
+
+        <rect x="458" y="96" width="194" height="62" rx="6" fill="#161c26" stroke="#c084fc"/>
+        <text x="555" y="118" text-anchor="middle" fill="#d8b4fe" font-size="11.5" font-weight="700">3. Dominance Early-Out</text>
+        <text x="555" y="135" text-anchor="middle" fill="#94a3b8" font-size="10">name &#x2265;100 skips tag fuzzy</text>
+        <text x="555" y="149" text-anchor="middle" fill="#94a3b8" font-size="10">tag &#x2265;40 skips pack fuzzy</text>
+        <line x1="652" y1="127" x2="676" y2="127" stroke="#60a5fa" stroke-width="1.8" marker-end="url(#cp-blue)"/>
+
+        <rect x="680" y="96" width="178" height="62" rx="6" fill="#161c26" stroke="#fbbf24"/>
+        <text x="769" y="118" text-anchor="middle" fill="#fde68a" font-size="11.5" font-weight="700">4. 64-Bit sort_key</text>
+        <text x="769" y="135" text-anchor="middle" fill="#94a3b8" font-size="10">read_u64_be(lower8)</text>
+        <text x="769" y="149" text-anchor="middle" fill="#94a3b8" font-size="10">1-int compare in qsort</text>
+
+        <text x="22" y="198" fill="#cbd5e1" font-size="11.5">&#x2022; Over 95% of 50k entries are rejected in registers using search_meta[] alone, without touching string pool pages.</text>
+      </svg>
     </div>
   </section>
 

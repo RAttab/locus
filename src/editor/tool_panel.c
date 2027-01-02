@@ -342,7 +342,9 @@ static void editor_tool_panel_elem_list(void *state, ui_id_arr *out)
 
 static void editor_tool_panel_show(void *state)
 {
-    editor_tool_panel_sync(state, 0);
+    struct editor_tool_panel *tl = state;
+    uint32_t dirty = (session_tool() == session_tool_select) ? session_topic_selection : 0;
+    editor_tool_panel_sync(tl, dirty);
 }
 
 static void editor_tool_panel_hide(void *state)

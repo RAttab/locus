@@ -903,7 +903,17 @@ static void t_tree_thumb_and_multi_select(void)
     image_free(&green_img);
     require(expect_ne(green_tex, 0U));
 
-    struct ui_tree gl_tree = ui_tree(.multi_select = true);
+    // Intrinsic width opt-in: default measure_width=false stays O(1) baseline even for long text.
+    struct ui_tree compact_tree = ui_tree();
+    strbuf_set_cstr(
+            ui_tree_add(&compact_tree, ui_tree_node_nil, 201),
+            "Very Long Node Label That Would Exceed Default Minimum Intrinsic Width");
+    expect(!compact_tree.measure_width);
+    expect_eq(compact_tree.w.ops->measure(&compact_tree.w, dim_nil()).w,
+            (unit) 140 + compact_tree.s->pad.w * 2);
+    ui_tree_free(&compact_tree);
+
+    struct ui_tree gl_tree = ui_tree(.multi_select = true, .measure_width = true);
     gl_tree.w.r = make_rect(0, 0, vp.w, vp.h);
     strbuf_set_cstr(
             ui_tree_add_opts(&gl_tree, ui_tree_node_nil, 101,
@@ -1214,6 +1224,44 @@ static void t_tree_page_keys_and_mods(void)
     ui_test_end();
 }
 
+static void t_tree_select_expand_dirties_layout(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *panel = ui_panel_alloc_menu(make_dim(200, 120));
+    require_not_null(panel);
+
+    struct ui_tree tree = ui_tree();
+    ui_tree_node root = ui_tree_index(&tree);
+    strbuf_set_cstr(ui_tree_add(&tree, ui_tree_node_nil, 10), "Root");
+    strbuf_set_cstr(ui_tree_add(&tree, root, 11), "Child A");
+    strbuf_set_cstr(ui_tree_add(&tree, root, 12), "Child B");
+    strbuf_set_cstr(ui_tree_add(&tree, root, 13), "Child C");
+
+    unit h_collapsed = tree.w.ops->measure(&tree.w, dim_nil()).h;
+
+    ui_layout_build(panel) {
+        ui_item(&tree, .w = ui_grow(1), .h = ui_grow(1));
+    }
+    struct rect area = make_rect(0, 0, 200, 120);
+    ui_panel_solve(panel, area);
+    expect(!panel->layout.dirty);
+    expect(!ui_tree_at(&tree, root)->open);
+
+    expect_eq(ui_tree_select(&tree, 11), 1U);
+    expect(ui_tree_at(&tree, root)->open);
+    expect(panel->layout.dirty);
+
+    unit h_expanded = tree.w.ops->measure(&tree.w, dim_nil()).h;
+    expect_gt(h_expanded, h_collapsed);
+
+    ui_panel_solve(panel, area);
+    expect(!panel->layout.dirty);
+
+    ui_panel_free(panel);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -1230,5 +1278,6 @@ static const struct test_case tree_tests[] = {
     test_case(tree_rebuild_guard),
     test_case(tree_thumb_and_multi_select),
     test_case(tree_drag_drop),
+    test_case(tree_select_expand_dirties_layout),
     test_fuzz_case(tree_fuzz),
 };

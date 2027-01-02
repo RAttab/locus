@@ -89,13 +89,15 @@ void session_set_assets_db(struct assets_db *owned)
     assert(sess.init);
     if (owned && owned == sess.assets.db) return;
 
+    if (sess.assets.pick.kind != session_pick_nil)
+        session_pick_record_light_edit();
     session_pick_clear();
     assets_db_free(sess.assets.db);
     sess.assets.db = owned
         ? owned
         : assets_db_alloc((struct assets_db_opts) { .no_default_root = true });
     assert(sess.assets.db);
-    session_sync_gpu_budget();
+    session_sync_gpu_policy();
 
     sess.assets.ctx = session_assets_ctx_nil;
     sess.assets.default_kind = asset_kind_nil;

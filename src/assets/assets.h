@@ -107,8 +107,10 @@ locus_alloc(assets_db_free) struct assets_db *assets_db_alloc(struct assets_db_o
 bool assets_db_poll(struct assets_db *);
 void assets_db_frame_end(struct assets_db *);
 bool assets_db_pending(const struct assets_db *);
+bool assets_db_canvas_pending(const struct assets_db *);
 uint32_t assets_db_gen(const struct assets_db *);
 uint64_t assets_db_tex_gen(const struct assets_db *);
+uint64_t assets_db_canvas_tex_gen(const struct assets_db *);
 
 // Scanning & progress
 void assets_db_scan_async(struct assets_db *);
@@ -193,6 +195,7 @@ void assets_db_set_tile_size(struct assets_db *, unit tile_size);
 void assets_db_set_ui_cfg(struct assets_db *, const struct assets_ui_cfg *);
 void assets_db_set_ui_profile(
         struct assets_db *, struct str context, const struct assets_ui_cfg *);
+void assets_db_flush_cfg(struct assets_db *);
 
 
 // -----------------------------------------------------------------------------
@@ -205,16 +208,40 @@ struct assets_cache_stats
     size_t files;   // number of cached thumbnail files on disk
 };
 
+struct assets_gpu_stats // style: flat
+{
+    struct { size_t used, budget, working_set; uint32_t count; } canvas;
+    struct { size_t used, budget; uint32_t count; } thumbs;
+    struct { size_t used, budget; uint32_t count; } previews;
+    uint32_t canvas_max_px;
+    bool auto_budget;
+    bool over_budget;
+};
+
+struct assets_export_guard { struct assets_db *db; };
+
 // Pass viewport_gen == 0 for secondary UI callers (slots, tree icons, canvas fallbacks)
 // so they never cancel or evict the main asset browser's viewport_gen > 0 requests.
 struct assets_tex assets_db_thumb_get(struct assets_db *, asset_id, uint32_t viewport_gen);
 struct assets_tex assets_db_preview_get(struct assets_db *, asset_id);
-// Full-res canvas texture LRU (max 4096px, VRAM byte-budgeted, kind-derived GL wrap modes):
+// Canvas texture LRU (tier-scaled max_px, VRAM byte-budgeted, kind-derived GL wrap modes):
 //   floor -> (repeat, repeat); path/wall -> (repeat, clamp); portal/object/light -> (clamp, clamp).
 // Falls back to thumb (when available) with .pending == true while decoding on high-priority workers.
 struct assets_tex assets_db_tex_get(struct assets_db *, asset_id);
+// Non-enqueuing, non-LRU-promoting lookup for already-resident canvas/thumb textures.
+struct assets_tex assets_db_tex_peek(const struct assets_db *, asset_id);
+void assets_db_set_gpu_policy(struct assets_db *, uint32_t budget_mb, uint32_t canvas_max_px);
 // Updates canvas LRU VRAM byte budget live and evicts LRU tail entries if over budget.
 void assets_db_set_canvas_budget(struct assets_db *, size_t bytes);
+struct assets_gpu_stats assets_db_gpu_stats(const struct assets_db *);
+
+struct assets_export_guard assets_db_export_begin(struct assets_db *);
+void assets_db_export_end(struct assets_export_guard *);
+#define assets_export_scope(db_)                                                \
+    locus_cleanup(assets_db_export_end)                                         \
+    struct assets_export_guard locus_unique(exp_guard) =                        \
+        assets_db_export_begin(db_)
+
 bool assets_db_decode_thumb_sync(struct assets_db *, asset_id, struct image *out);
 struct assets_cache_stats assets_db_thumb_cache_stats(const struct assets_db *);
 bool assets_db_thumb_cache_clear(struct assets_db *);

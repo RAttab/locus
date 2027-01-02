@@ -686,6 +686,17 @@ static void t_map_entities_crud_and_resize(void)
     struct bbox p_exp = map_portal_bounds(map_portal_get_c(m, hpid), w1_mut);
     expect_mem_eq(&p_bvh, &p_exp, sizeof(p_exp));
 
+    // Sync spatial on hosted portal bumps host->cut_gen and updates portal BVH bounds.
+    uint64_t cg_before = w1_mut->cut_gen;
+    struct map_portal *hp_mut = map_portal_get(m, hpid);
+    require_not_null(hp_mut);
+    hp_mut->host.seg.t = 0.25;
+    expect(map_entity_sync_spatial(m, hpid));
+    expect_gt(w1_mut->cut_gen, cg_before);
+    p_bvh = bvh_bbox(&lvl->spatial, hp_mut->spatial_node);
+    p_exp = map_portal_bounds(hp_mut, w1_mut);
+    expect_mem_eq(&p_bvh, &p_exp, sizeof(p_exp));
+
     // Swap-remove reindex check across multiple walls.
     map_id wid3 = map_add_wall(m, lyr0, &w_src);
     expect_ne(wid3, map_id_nil);
@@ -733,28 +744,51 @@ static void t_map_prefs_cfg(void)
     struct map_prefs_cfg cfg = {0};
     map_prefs_cfg_default(&cfg);
     expect(rgba_eq(cfg.highlight_tint, map_default_highlight_tint));
-    expect_eq(cfg.gpu_cache_mb, map_prefs_gpu_cache_def_mb);
+    expect_eq(cfg.gpu_cache_mb, map_prefs_gpu_cache_auto_mb);
     expect_eq(cfg.autosave_sec, map_prefs_autosave_def_sec);
-    expect_near((double) cfg.light_scale, (double) map_prefs_light_scale_def, 1e-6);
+    expect_eq(cfg.light_quality, map_light_quality_auto);
+    expect_eq(cfg.draft_mode, map_draft_auto);
+
+    // Default saves (gpu-cache-mb auto) and reloads as 0 (auto), case-insensitively.
+    locus_cleanup(strbuf_free) struct strbuf auto_saved = {0};
+    expect(map_prefs_cfg_save_mem(&cfg, &auto_saved));
+    expect(str_contains(strbuf_str(&auto_saved), str_lit("(gpu-cache-mb auto)")));
+    struct map_prefs_cfg auto_loaded = {0};
+    expect(map_prefs_cfg_load_mem(&auto_loaded, str_lit("<auto>"), strbuf_str(&auto_saved)));
+    expect_eq(auto_loaded.gpu_cache_mb, map_prefs_gpu_cache_auto_mb);
+    expect(map_prefs_cfg_load_mem(&auto_loaded, str_lit("<auto_ci>"),
+            str_lit("(prefs (gpu-cache-mb AUTO))\n")));
+    expect_eq(auto_loaded.gpu_cache_mb, map_prefs_gpu_cache_auto_mb);
+    expect(map_prefs_cfg_load_mem(&auto_loaded, str_lit("<legacy>"),
+            str_lit("(prefs (gpu-cache-mb 512))\n")));
+    expect_eq(auto_loaded.gpu_cache_mb, 512U);
+    test_stderr_clear();
+    expect(!map_prefs_cfg_load_mem(&auto_loaded, str_lit("<bad_gpu>"),
+            str_lit("(prefs (gpu-cache-mb bogus))\n")));
+    test_stderr_clear();
 
     // Save/load round-trip and clamping.
     cfg.highlight_tint = make_rgba(0x12, 0x34, 0x56, 0x78);
     cfg.gpu_cache_mb = 16384; // Clamped to 8192
     cfg.autosave_sec = 300;
-    cfg.light_scale = map_prefs_light_scale_half;
+    cfg.light_quality = map_light_quality_medium;
+    cfg.draft_mode = map_draft_on;
     locus_cleanup(strbuf_free) struct strbuf saved = {0};
     expect(map_prefs_cfg_save_mem(&cfg, &saved));
     expect(str_contains(strbuf_str(&saved), str_lit("#12345678")));
     expect(str_contains(strbuf_str(&saved), str_lit("(gpu-cache-mb 8192)")));
     expect(str_contains(strbuf_str(&saved), str_lit("(autosave-sec 300)")));
-    expect(str_contains(strbuf_str(&saved), str_lit("(light-scale 0.5)")));
+    expect(str_contains(strbuf_str(&saved), str_lit("(light-quality medium)")));
+    expect(str_contains(strbuf_str(&saved), str_lit("(draft-mode on)")));
+    expect(!str_contains(strbuf_str(&saved), str_lit("light-scale")));
 
     struct map_prefs_cfg loaded = {0};
     expect(map_prefs_cfg_load_mem(&loaded, str_lit("<mem>"), strbuf_str(&saved)));
     expect(rgba_eq(loaded.highlight_tint, cfg.highlight_tint));
     expect_eq(loaded.gpu_cache_mb, 8192U);
     expect_eq(loaded.autosave_sec, 300U);
-    expect_near((double) loaded.light_scale, (double) map_prefs_light_scale_half, 1e-6);
+    expect_eq(loaded.light_quality, map_light_quality_medium);
+    expect_eq(loaded.draft_mode, map_draft_on);
 
     // Autosave off (0) and snapping of arbitrary values.
     expect(map_prefs_cfg_load_mem(&loaded, str_lit("<as_off>"),
@@ -772,6 +806,8 @@ static void t_map_prefs_cfg(void)
             str_lit("(window (w 800))\n(prefs (gpu-cache-mb 16) (unknown 42))\n")));
     expect_eq(loaded.gpu_cache_mb, map_prefs_gpu_cache_min_mb);
     expect_eq(loaded.autosave_sec, map_prefs_autosave_def_sec);
+    expect_eq(loaded.light_quality, map_light_quality_auto);
+    expect_eq(loaded.draft_mode, map_draft_auto);
     expect(rgba_eq(loaded.highlight_tint, map_default_highlight_tint));
 
     // Malformed hex fails and resets to defaults.
@@ -798,7 +834,8 @@ static void t_map_prefs_cfg(void)
     expect(map_prefs_cfg_load(&loaded, path_str));
     expect_eq(loaded.gpu_cache_mb, 8192U);
     expect_eq(loaded.autosave_sec, 300U);
-    expect_near((double) loaded.light_scale, (double) map_prefs_light_scale_half, 1e-6);
+    expect_eq(loaded.light_quality, map_light_quality_medium);
+    expect_eq(loaded.draft_mode, map_draft_on);
 }
 
 

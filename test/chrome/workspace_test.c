@@ -853,7 +853,7 @@ static void t_workspace_area_pick_and_op_pick(void)
 
     // Leaving editor clears area_pick automatically.
     chrome_workspace_set_area_pick(true);
-    chrome_show(chrome_view_light);
+    chrome_hide(chrome_view_editor);
     expect(!chrome_workspace_area_pick());
 
     // area_brush scope activates exclusive Circle Brush hints, yields to ruler, and clears on tool switch.

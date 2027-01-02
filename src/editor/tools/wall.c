@@ -555,6 +555,12 @@ static void wall_tool_cancel_drag(void *ctx)
     editor_curve_cancel_drag(&((struct wall_tool *) ctx)->curve);
 }
 
+static bool wall_tool_is_dragging(const void *ctx)
+{
+    const struct wall_tool *wt = ctx;
+    return wt->curve.drag.active || wt->curve.draw.pulling;
+}
+
 static void wall_tool_set_cmds(struct wall_tool *wt, bool enabled)
 {
     ui_widget_set_cmd(&wt->ui.flip,     enabled ? chrome_cmd_wall_flip        : chrome_cmd_select_flip_h);
@@ -625,6 +631,7 @@ const struct editor_tool_ops editor_wall_tool_ops = {
     .panel  = { .event = wall_tool_panel_event },
     .canvas = { .event = wall_tool_canvas_event, .render = wall_tool_canvas_render },
     .cancel_drag   = wall_tool_cancel_drag,
+    .is_dragging   = wall_tool_is_dragging,
     .set_inspect   = wall_tool_set_inspect,
     .debug_dump    = wall_tool_debug_dump,
 };

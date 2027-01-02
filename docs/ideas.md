@@ -401,4 +401,83 @@ experimentation would pay off:
     can be thermal noise; enforce interleaved A/B Mann-Whitney significance plus
     a minimum effect-size threshold before accepting candidate patches.
 
+---
+
+## Background-Thread / Shared-GL-Context Idle-Time Rendering (`engine` / `editor`)
+
+If single-threaded progressive tile baking (`render_light_cache`) still causes
+perceptible main-thread UI stalls during heavy cold-map pans, massive
+multi-level switches, or software-GL (`llvmpipe`) lighting bakes:
+
+- **Mechanism**: Create a secondary hidden GLFW/EGL OpenGL 4.5 context sharing
+  texture/buffer namespaces with the main context
+  ([`src/engine/window.c`](../src/engine/window.c),
+  [`src/engine/headless.c`](../src/engine/headless.c)) on a dedicated render
+  worker thread ([`src/engine/threads.h`](../src/engine/threads.h)). Snapshot
+  immutable scene/lighting tile jobs from the main thread during idle windows,
+  bake `GL_RGBA16F` tiles and offscreen below-level blur targets on the worker
+  context, insert a `glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0)`, and publish
+  completed layer handles back to the main thread via a lock-free ring +
+  `engine_redraw()` swap.
+- **Caveats to account for**:
+  - **Driver shared-context fragility**: Some Linux OpenGL drivers serialize
+    shared-context command queues internally or exhibit stalls/races on FBO
+    container objects (FBOs and VAOs are *not* shared across GL contexts—only
+    textures and buffers are).
+  - **Immutable scene snapshotting**: `struct map` and `assets_db` are
+    main-thread-owned; background height/albedo rendering requires either an
+    immutable draw-list snapshot or retaining asset textures pinned until the
+    worker fence signals, adding significant lifecycle complexity.
+
+---
+
+## GPU Compute-Shader Lighting & Tiled Wall-Binning Pipeline (`engine` / `res/shaders`)
+
+If extreme battlemaps (`> 500` analytic walls, `> 100` overlapping local lights,
+or 4K HiDPI viewports) saturate fragment-shader loops in
+[`light_accum.frag`](../res/shaders/light_accum.frag) even with BVH culling and
+world-space static tile caching:
+
+- **Mechanism**: Replace fragment-driven light/wall loops with OpenGL 4.5
+  compute shaders (`GL_COMPUTE_SHADER`, `16×16` workgroups in
+  [`src/engine/light_gl.c`](../src/engine/light_gl.c)): pass 1 bins walls and
+  local lights into per-workgroup shared memory (`shared uint wg_walls[...]`),
+  and pass 2 evaluates ambient, sun, and all overlapping local lights in a
+  single workgroup pass writing directly to `image2D` (`rgba16f`) with zero
+  overdraw or additive-blend bandwidth.
+- **Caveats to account for**:
+  - **Oracle & shader duplication**: Maintaining parity with
+    [`test/engine/light_oracle.c`](../test/engine/light_oracle.c) and existing
+    soft-penumbra / cookie / stained-glass semantics requires sharing GLSL math
+    modules or retiring the fragment path cleanly.
+  - **Software GL (`llvmpipe`) behavior**: Compute workgroup barriers and
+    `shared` memory patterns benchmark differently on `llvmpipe` than on discrete
+    GPUs and must be verified on both `make bench` and `make bench-sw`.
+
+---
+
+## Compressed GPU Texture Cache (`BC7` / `S3TC` / `ASTC`) (`assets` / `engine`)
+
+If massive multi-pack maps with hundreds of unique 2K–4K floor, roof, and prop
+textures still exceed live VRAM budgets on 2–4 GiB GPUs even with tier-scaled
+`canvas_max_px` and pure byte-budgeted LRU eviction:
+
+- **Mechanism**: Encode decoded canvas textures into block-compressed GPU formats
+  (`GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM` / BC7 on desktop GL 4.5, with BC3/DXT5
+  fallback) on [`src/assets/cache.c`](../src/assets/cache.c) worker threads (and
+  optionally persist pre-compressed blocks alongside `.webp` thumbnails in the
+  sharded disk cache), uploading via `glCompressedTextureSubImage2D()` in
+  [`src/engine/textures.c`](../src/engine/textures.c) to cut canvas asset VRAM
+  usage by ~4× (`1 B/px` vs. `4 B/px`).
+- **Caveats to account for**:
+  - **Encode latency & quality on thin alpha**: Fast CPU BC7 encoders still add
+    per-texture encode cost on cold loads and can introduce block artifacts on
+    crisp 1-px linework, alpha-cutout shadows (`alpha_cut`), or red-channel
+    recolorable sprites (`quad_tex.frag`), requiring careful opt-out for
+    recolorable assets and keeping uncompressed native decode for offscreen
+    export.
+  - **Mipmap generation**: Hardware `glGenerateTextureMipmap()` does not run on
+    compressed internal formats; CPU workers must box-downscale and compress
+    every mip level explicitly.
+
 

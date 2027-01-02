@@ -558,6 +558,12 @@ static void path_tool_exit(void *ctx)
 }
 static void path_tool_cancel_drag(void *ctx) { editor_curve_cancel_drag(&((struct path_tool *) ctx)->curve); }
 
+static bool path_tool_is_dragging(const void *ctx)
+{
+    const struct path_tool *pt = ctx;
+    return pt->curve.drag.active || pt->curve.draw.pulling;
+}
+
 static void path_tool_set_cmds(struct path_tool *pt, bool enabled)
 {
     ui_widget_set_cmd(&pt->ui.flip,    enabled ? chrome_cmd_path_flip        : chrome_cmd_select_flip_h);
@@ -625,6 +631,7 @@ const struct editor_tool_ops editor_path_tool_ops = {
     .panel  = { .event = path_tool_panel_event },
     .canvas = { .event = path_tool_canvas_event, .render = path_tool_canvas_render },
     .cancel_drag   = path_tool_cancel_drag,
+    .is_dragging   = path_tool_is_dragging,
     .set_inspect   = path_tool_set_inspect,
     .debug_dump    = path_tool_debug_dump,
 };

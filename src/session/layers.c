@@ -415,6 +415,16 @@ bool session_del_layer(map_id layer_id)
 
     struct session_hist_layer_op *c = mem_alloc_t(c);
     *c = (struct session_hist_layer_op) { .is_del = true, .layer_id = layer_id };
+    if (l->items.len > 0) {
+        session_delta_mark_begin();
+        session_record_light_edit((struct session_light_edit) {
+            .level_id = lvl->id,
+            .domains = session_light_dom_global,
+            .inf_height = true,
+            .max_h = INFINITY,
+            .box = bbox_nil(),
+        });
+    }
     return session_push_hist(
             &session_hist_layer_ops, c, str_lit("Delete Layer"), 0, sizeof(*c),
             topics, true);
@@ -432,6 +442,12 @@ bool session_move_layer(map_id layer_id, size_t to_ix)
 
     struct session_hist_move *c = mem_alloc_t(c);
     *c = (struct session_hist_move) { .id = layer_id, .from_ix = from_ix, .to_ix = to_ix };
+    session_delta_mark_begin();
+    session_record_light_edit((struct session_light_edit) {
+        .level_id = lvl->id,
+        .domains = session_light_dom_albedo,
+        .box = bbox_nil(),
+    });
     return session_push_hist(
             &session_hist_move_ops, c, str_lit("Move Layer"), 0, sizeof(*c),
             session_topic_layers | session_topic_history, true);
@@ -561,6 +577,18 @@ bool session_set_layer_height(map_id layer_id, double shadow_h, uint64_t coalesc
         .prop = session_hist_prop_height, .layer_id = layer_id,
         .prev = { .f64 = l->shadow_h }, .next = { .f64 = norm_h },
     };
+    if (l->visible && l->printable) {
+        session_delta_mark_begin();
+        float h0 = isinf(l->shadow_h) ? 0.0f : (float) l->shadow_h;
+        float h1 = isinf(norm_h) ? 0.0f : (float) norm_h;
+        session_record_light_edit((struct session_light_edit) {
+            .level_id = map_entity_level_id(sess.map, layer_id),
+            .domains = session_light_dom_heights | session_light_dom_walls | session_light_dom_env,
+            .inf_height = isinf(norm_h) || isinf(l->shadow_h),
+            .max_h = locus_max(h0, h1),
+            .box = bbox_nil(),
+        });
+    }
     return session_push_hist(
             &session_hist_layer_val_ops, c, str_lit("Layer Height"), coalesce_key, sizeof(*c),
             session_topic_layers | session_topic_history, true);
@@ -582,6 +610,17 @@ static bool session_set_layer_flag(
         .prop = prop, .layer_id = layer_id,
         .prev = { .b = cur }, .next = { .b = next_val },
     };
+    if (prop == session_hist_prop_visible || prop == session_hist_prop_printable) {
+        session_delta_mark_begin();
+        session_record_light_edit((struct session_light_edit) {
+            .level_id = map_entity_level_id(sess.map, layer_id),
+            .domains = session_light_dom_albedo | session_light_dom_walls
+                | session_light_dom_heights | session_light_dom_roof,
+            .inf_height = isinf(l->shadow_h),
+            .max_h = isinf(l->shadow_h) ? 0.0f : (float) l->shadow_h,
+            .box = bbox_nil(),
+        });
+    }
     return session_push_hist(
             &session_hist_layer_val_ops, c, label, 0, sizeof(*c),
             session_topic_layers | session_topic_history, true);

@@ -57,6 +57,12 @@ bool session_set_level_lighting(
         .prev = lvl->lighting,
         .next = *env,
     };
+    session_delta_mark_begin();
+    session_record_light_edit((struct session_light_edit) {
+        .level_id = level_id,
+        .domains = session_light_dom_env,
+        .box = bbox_nil(),
+    });
     struct str lbl = label.len ? label : str_lit("Level Lighting");
     return session_push_hist(
             &session_hist_level_lighting_ops, c, lbl, coalesce_key, sizeof(*c),
@@ -124,6 +130,12 @@ map_id session_add_light(map_id level_id, const struct map_light *src)
     struct session_hist_add_light *c = mem_alloc_t(c);
     c->level_id = level_id;
     c->snap = map_light_clone(src);
+    session_delta_mark_begin();
+    session_record_light_edit((struct session_light_edit) {
+        .level_id = level_id,
+        .domains = session_light_dom_lights,
+        .box = session_light_reach_box(src),
+    });
     if (!session_push_hist(
             &session_hist_add_light_ops, c, str_lit("Add Light"), 0, sizeof(*c),
             session_topic_lights | session_topic_history, true))
@@ -145,6 +157,8 @@ static bool session_apply_light_snap(
 {
     struct map_light *dst = map_light_get(m, id);
     if (!dst) return false;
+    bool tree_diff = !str_eq(strbuf_str(&dst->name), strbuf_str(&src->name))
+        || !map_asset_ref_eq(&dst->cookie, &src->cookie);
     bool sync_spatial = !pt_eq(dst->pos, src->pos) || dst->radius.source != src->radius.source;
     map_id saved_id = dst->id;
     map_id saved_group = dst->group_id;
@@ -155,6 +169,7 @@ static bool session_apply_light_snap(
     dst->id = saved_id;
     dst->group_id = saved_group;
     dst->spatial_node = saved_node;
+    if (tree_diff) map_bump_tree_gen(m);
     return !sync_spatial || map_entity_sync_spatial(m, id);
 }
 
@@ -256,6 +271,7 @@ static bool session_push_lights_props(
     c->ids = mem_array_alloc_t(*c->ids, len);
     c->snaps.prev = mem_array_alloc_t(*c->snaps.prev, len);
     c->snaps.next = mem_array_alloc_t(*c->snaps.next, len);
+    session_delta_mark_begin();
     for (size_t i = 0; i < len; ++i) {
         c->ids[i] = ids[i];
         c->snaps.prev[i] = map_light_clone(map_light_get_c(sess.map, ids[i]));
@@ -263,6 +279,15 @@ static bool session_push_lights_props(
         c->snaps.next[i].id = c->snaps.prev[i].id;
         c->snaps.next[i].group_id = c->snaps.prev[i].group_id;
         c->snaps.next[i].spatial_node = c->snaps.prev[i].spatial_node;
+
+        session_val_track(c->ids[i]);
+        struct bbox b0 = session_light_reach_box(&c->snaps.prev[i]);
+        struct bbox b1 = session_light_reach_box(&c->snaps.next[i]);
+        session_record_light_edit((struct session_light_edit) {
+            .level_id = map_entity_level_id(sess.map, c->ids[i]),
+            .domains = session_light_dom_lights,
+            .box = bbox_union(b0, b1),
+        });
     }
 
     struct str lbl = label.len ? label : str_lit("Edit Lights");

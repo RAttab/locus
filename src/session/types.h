@@ -108,6 +108,28 @@ struct session_opts
     void *ctx;
 };
 
+enum session_light_domain : uint8_t
+{
+    session_light_dom_none    = 0U,
+    session_light_dom_albedo  = 1U << 0,
+    session_light_dom_walls   = 1U << 1,
+    session_light_dom_heights = 1U << 2,
+    session_light_dom_roof    = 1U << 3,
+    session_light_dom_lights  = 1U << 4,
+    session_light_dom_env     = 1U << 5,
+    session_light_dom_global  = 1U << 6,
+};
+static_assert(sizeof(enum session_light_domain) == 1);
+
+struct session_light_edit
+{
+    map_id level_id;
+    enum session_light_domain domains;
+    bool inf_height;
+    float max_h;
+    struct bbox box;
+};
+
 struct session_pick_preview
 {
     bool has_asset;

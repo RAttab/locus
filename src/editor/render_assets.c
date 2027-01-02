@@ -59,16 +59,32 @@ void editor_mesh_cache_free(struct editor *ed)
     ed->cache = (struct editor_mesh_cache) {0};
 }
 
-static struct editor_mesh_entry *editor_mesh_cache_slot(
-        struct editor_mesh_cache *c, map_id id, double tol, uint64_t pick_gen, bool *out_fresh)
+struct editor_mesh_key
 {
+    uint64_t ent;
+    uint64_t host;
+    uint64_t area;
+    uint64_t pick;
+};
+
+static struct editor_mesh_entry *editor_mesh_cache_slot(
+        struct editor_mesh_cache *c, const struct map *m, map_id id,
+        double tol, struct editor_mesh_key key, bool *out_fresh)
+{
+    if (c->last_map != m) {
+        c->gen++;
+        c->last_map = m;
+    }
+
     struct htable_ret r = htable_get(&c->index, id);
     struct editor_mesh_entry *e = nullptr;
 
     if (r.ok) {
         size_t ix = (size_t) (r.value - 1U);
         e = &c->entries.v[ix];
-        if (e->gen == c->gen && e->pick_gen == pick_gen &&
+        if (e->gen.cache == c->gen && e->gen.ent == key.ent &&
+            e->gen.host == key.host && e->gen.area == key.area &&
+            e->gen.pick == key.pick &&
             fabs(e->tol - tol) <= 0.25 * e->tol && e->valid)
         {
             e->frame_used = c->frame;
@@ -176,7 +192,7 @@ static void editor_render_missing_cross(
         pt_add(pt_sub(center_w, ux), uy),
     };
     struct pos spts[4] = {0};
-    for (size_t i = 0; i < 4; ++i) {
+    for (size_t i = 0; i < array_len(spts); ++i) {
         struct pt sp = editor_ctx_world_to_screen_pt(rc, wpts[i]);
         if (!pt_finite(sp)) return;
         spts[i] = make_pos(editor_clamp_screen_px(sp.x), editor_clamp_screen_px(sp.y));
@@ -346,17 +362,28 @@ static struct editor_mesh_entry *editor_ensure_entity_entry(
     enum map_kind kind = map_id_kind(id);
     if (kind != map_kind_path && kind != map_kind_wall) return nullptr;
 
-    uint64_t pgen = allow_pick ? session_pick_gen() : 0;
+    const struct map_path *path = (kind == map_kind_path) ? map_path_get_c(m, id) : nullptr;
+    const struct map_wall *wall = (kind == map_kind_wall) ? map_wall_get_c(m, id) : nullptr;
+    if (!path && !wall) return nullptr;
+
+    uint64_t pgen = (allow_pick && (session_picking_entity(id) ||
+                                    (wall && session_picking_portal_host(id))))
+        ? session_pick_gen() : 0;
+    struct editor_mesh_key key = {
+        .ent = path ? path->gen : wall->gen,
+        .host = wall ? wall->cut_gen : 0U,
+        .pick = pgen,
+    };
+
     bool fresh = false;
-    struct editor_mesh_entry *e = editor_mesh_cache_slot(&ed->cache, id, tol, pgen, &fresh);
+    struct editor_mesh_entry *e = editor_mesh_cache_slot(
+            &ed->cache, m, id, tol, key, &fresh);
     engine_perf_count_mesh_cache(fresh);
     if (fresh) return e->valid ? e : nullptr;
 
     engine_perf_scope(engine_perf_stage_mesh_cache, false);
 
-    if (kind == map_kind_path) {
-        const struct map_path *path = map_path_get_c(m, id);
-        if (!path) { e->valid = false; return nullptr; }
+    if (path) {
         struct map_asset_ref pick_ref = {0};
         const struct map_asset_ref *eff_ref = &path->style.asset;
         if (allow_pick)
@@ -367,8 +394,6 @@ static struct editor_mesh_entry *editor_ensure_entity_entry(
         map_asset_ref_free(&pick_ref);
     }
     else {
-        const struct map_wall *wall = map_wall_get_c(m, id);
-        if (!wall) { e->valid = false; return nullptr; }
         struct map_asset_ref pick_ref = {0};
         const struct map_asset_ref *eff_ref = &wall->style.asset;
         if (allow_pick)
@@ -390,8 +415,11 @@ static struct editor_mesh_entry *editor_ensure_entity_entry(
         map_asset_ref_free(&pick_ref);
     }
 
-    e->gen = ed->cache.gen;
-    e->pick_gen = pgen;
+    e->gen.cache = ed->cache.gen;
+    e->gen.ent = key.ent;
+    e->gen.host = key.host;
+    e->gen.area = 0U;
+    e->gen.pick = pgen;
     e->tol = tol;
     return e->valid ? e : nullptr;
 }

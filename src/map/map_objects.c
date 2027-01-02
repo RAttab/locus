@@ -200,6 +200,7 @@ map_id map_add_object(struct map *m, map_id layer_id, const struct map_object *s
     arr_push(&lvl->objects, copy);
     arr_push(&lvl->layers.v[layer_ix].items, copy.id);
     map_index_put(m, copy.id, map_pack_entity_ix(lvl_ix, ent_ix));
+    m->tree_gen++;
     return copy.id;
 }
 
@@ -229,6 +230,7 @@ map_id map_add_text(struct map *m, map_id layer_id, const struct map_text *src)
     arr_push(&lvl->texts, copy);
     arr_push(&lvl->layers.v[layer_ix].items, copy.id);
     map_index_put(m, copy.id, map_pack_entity_ix(lvl_ix, ent_ix));
+    m->tree_gen++;
     return copy.id;
 }
 
@@ -259,6 +261,7 @@ bool map_restore_object(struct map *m, const struct map_object *src)
     arr_push(&lvl->layers.v[layer_ix].items, copy.id);
     map_index_put(m, copy.id, map_pack_entity_ix(lvl_ix, ent_ix));
     map_group_attach_restored(m, copy.group_id, copy.id);
+    m->tree_gen++;
     return true;
 }
 
@@ -289,6 +292,7 @@ bool map_restore_text(struct map *m, const struct map_text *src)
     arr_push(&lvl->layers.v[layer_ix].items, copy.id);
     map_index_put(m, copy.id, map_pack_entity_ix(lvl_ix, ent_ix));
     map_group_attach_restored(m, copy.group_id, copy.id);
+    m->tree_gen++;
     return true;
 }
 
@@ -319,6 +323,7 @@ static bool map_del_object_entity(struct map *m, map_id id)
     }
     lvl->objects.len--;
     map_group_detach_deleted(m, group_id, id);
+    m->tree_gen++;
     return true;
 }
 
@@ -349,6 +354,7 @@ static bool map_del_text_entity(struct map *m, map_id id)
     }
     lvl->texts.len--;
     map_group_detach_deleted(m, group_id, id);
+    m->tree_gen++;
     return true;
 }
 
@@ -382,6 +388,7 @@ static bool map_del_group_entity(struct map *m, map_id id)
     map_id parent_id = g->group_id;
     map_remove_group_slot(m, lvl_ix, grp_ix);
     map_group_detach_deleted(m, parent_id, id);
+    m->tree_gen++;
     return true;
 }
 

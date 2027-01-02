@@ -582,6 +582,11 @@ static void portal_tool_cancel_drag(void *ctx)
     editor_set_portal_preview(nullptr);
 }
 
+static bool portal_tool_is_dragging(const void *ctx)
+{
+    return ((const struct portal_tool *) ctx)->drag.active;
+}
+
 static void portal_tool_exit(void *ctx)
 {
     struct portal_tool *ptl = ctx;
@@ -629,5 +634,6 @@ const struct editor_tool_ops editor_portal_tool_ops = {
     .panel  = { .event = portal_tool_panel_event },
     .canvas = { .event = portal_tool_canvas_event, .render = portal_tool_canvas_render },
     .cancel_drag   = portal_tool_cancel_drag,
+    .is_dragging   = portal_tool_is_dragging,
     .set_inspect   = portal_tool_set_inspect,
 };

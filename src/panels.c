@@ -43,8 +43,6 @@
 #include "panels/export/export.c"
 #include "panels/showcase/ui.c"
 #include "panels/showcase/showcase.c"
-#include "panels/light/scene.c"
-#include "panels/light/light.c"
 
 void panels_register(void)
 {
@@ -60,7 +58,6 @@ void panels_register(void)
         panels_prefs_init,
         panels_export_init,
         panels_showcase_init,
-        panels_light_init,
     };
 
     for (size_t i = 0; i < array_len(inits); ++i) {

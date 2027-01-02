@@ -255,12 +255,12 @@ static void panels_test_check_state(struct test_loc loc)
     expect(right == chrome_view_nil || right == chrome_view_assets);
     expect(left == chrome_view_nil || left == chrome_view_tool || left == chrome_view_map ||
            left == chrome_view_scene || left == chrome_view_history || left == chrome_view_showcase);
-    expect(back == chrome_view_nil || back == chrome_view_editor || back == chrome_view_light);
+    expect(back == chrome_view_nil || back == chrome_view_editor);
 
     static constexpr enum chrome_view views[] = {
         chrome_view_rail, chrome_view_status, chrome_view_map,
         chrome_view_scene, chrome_view_history, chrome_view_showcase,
-        chrome_view_assets, chrome_view_light, chrome_view_shortcuts,
+        chrome_view_assets, chrome_view_shortcuts,
         chrome_view_new_map, chrome_view_prefs, chrome_view_export,
     };
     locus_cleanup(arr_cleanup) ui_id_arr ids = {0};
@@ -310,6 +310,7 @@ constexpr unsigned int panels_gl_no_error = 0U;
 #include "panels/assets_test.c"
 #include "panels/drawers_test.c"
 #include "panels/modals_test.c"
+#include "panels/prefs_test.c"
 #include "panels/showcase_light_test.c"
 #include "panels/prefab_test.c"
 
@@ -325,6 +326,7 @@ int main(int argc, char **argv)
         test_suite(prefab),
         test_suite(drawers),
         test_suite(modals),
+        test_suite(prefs),
         test_suite(showcase_light),
     };
 

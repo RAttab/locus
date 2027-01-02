@@ -10,6 +10,7 @@
 
 struct render_target
 {
+    uint64_t id, gen;
     struct dim viewport;
     struct rect area;
     struct engine_scale scale;
@@ -192,8 +193,11 @@ struct render_target *render_target_alloc(struct render_target_opts opts)
         else samples = (uint8_t) locus_min((GLint) samples, locus_min(max_samples, (GLint) UINT8_MAX));
     }
 
+    static uint64_t next_rt_id = 0U;
     struct render_target *t = mem_alloc_t(t);
     *t = (struct render_target) {
+        .id = ++next_rt_id,
+        .gen = 1U,
         .viewport = opts.viewport,
         .area = opts.area,
         .scale = opts.scale,
@@ -223,8 +227,19 @@ void render_target_resize(struct render_target *t, struct dim viewport, struct r
         return;
 
     t->viewport = viewport;
+    t->gen++;
     render_target_destroy_gl(t);
     render_target_init_gl(t);
+}
+
+static uint64_t render_target_id(const struct render_target *t)
+{
+    return t ? t->id : 0U;
+}
+
+static uint64_t render_target_gen(const struct render_target *t)
+{
+    return t ? t->gen : 0U;
 }
 
 struct dim render_target_viewport(const struct render_target *t)
@@ -306,6 +321,7 @@ void render_target_end(void)
     render_pass_reset(pass);
     render.pass_idx--;
     engine_view_pop(prev_view);
+    t->gen++;
 
     if (!engine_has_gl()) return;
 
@@ -526,11 +542,14 @@ void render_target_blur(
 
     if (radius_px <= 0.0f) {
         render_blur_pass(&locs, dst, src->resolve.tex, 0.0f, 0.0f, 0.0f);
+        dst->gen++;
         return;
     }
 
     float step_x = 1.0f / (float) scratch->viewport.w;
     float step_y = 1.0f / (float) dst->viewport.h;
     render_blur_pass(&locs, scratch, src->resolve.tex, step_x, 0.0f, radius_px);
+    scratch->gen++;
     render_blur_pass(&locs, dst, scratch->resolve.tex, 0.0f, step_y, radius_px);
+    dst->gen++;
 }

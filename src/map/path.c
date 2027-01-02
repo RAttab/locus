@@ -125,6 +125,7 @@ struct map_path map_path_clone(const struct map_path *src)
         .layer_id = src->layer_id,
         .group_id = src->group_id,
         .spatial_node = src->spatial_node,
+        .gen = src->gen,
         .name = strbuf_clone(&src->name),
         .curve = map_curve_clone(&src->curve),
         .style = map_path_style_clone(&src->style),

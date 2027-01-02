@@ -198,6 +198,8 @@ struct map_area_op map_area_op_clone(const struct map_area_op *src)
         .layer_id = src->layer_id,
         .spatial_node = src->spatial_node,
         .kind = src->kind,
+        .gen = src->gen,
+        .cut_gen = src->cut_gen,
         .name = strbuf_clone(&src->name),
         .target = { .mode = src->target.mode },
     };
@@ -365,6 +367,7 @@ struct map_area map_area_clone(const struct map_area *src)
         .spatial_node = src->spatial_node,
         .next_ring_id = src->next_ring_id,
         .roofed = src->roofed,
+        .gen = src->gen,
         .origin = src->origin,
         .name = strbuf_clone(&src->name),
     };

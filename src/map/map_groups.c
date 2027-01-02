@@ -274,6 +274,7 @@ static bool map_insert_group_common(
     if (parent) map_group_members_push_unique(parent, installed->id);
 
     (void) map_sync_group_spatial(m, installed->id);
+    m->tree_gen++;
     return true;
 }
 
@@ -372,6 +373,7 @@ bool map_ungroup(struct map *m, map_id group_id)
 
     map_remove_group_slot(m, lvl_ix, grp_ix);
     map_sync_group_chain_spatial(m, parent_id);
+    m->tree_gen++;
     return true;
 }
 
@@ -518,6 +520,7 @@ static bool map_entity_transform_leaf_apply(
             if (!f64_is_pos(ns) || !isfinite(noff)) return false;
             ptl->scale = ns;
             ptl->host.offset = noff;
+            map_bump_cut_gen(m, ptl->host.id);
             return map_entity_sync_spatial(m, id);
         }
         struct pt pos = ptl->pos;

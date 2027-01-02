@@ -29,9 +29,9 @@ parent) so workers never stall on permission prompts:
 
 | Tag | Subagent `Model` | Scope |
 | :--- | :--- | :--- |
-| **`[hydrogen]`** | `"flash_lite"` | Mechanical file/code deletions, include sweeps, lifecycle renames, C23 keyword/attribute passes, formatting. |
-| **`[neon]`**, Simple `[design]`, & Tracks B/C/D Audits | `"flash"` | Nontrivial C implementation, build/Makefile wiring, trivial fixes, unit/fuzz tests, mutation verification (`Workspace: "share"` for disjoint parallel modules), pattern-following/UI `[design]` specs, and Track B/C/D code-review audits. |
-| **Complex `[design]`**, Debugging, & Track A Audit | `"Gemini Carbon (High)"` | High-stakes `[design]` specs (algorithmic, geometry, shader/lighting, concurrency, persistence formats, or cross-cutting architecture), non-trivial bug/fuzz/algorithmic debugging ([`debug`](../debug/SKILL.md)), and Track A correctness pre-review audits. |
+| **`[hydrogen]`** & Mechanical Track A | `"flash_lite"` | Mechanical file/code deletions, include sweeps, lifecycle renames, C23 keyword/attribute passes, formatting, and mechanical Track A review slices (boilerplate wiring, prefs/config plumbing, call-site migrations, routine tests). |
+| **`[neon]`**, Simple `[design]`, Standard Track A, & Tracks B/C/D Audits | `"flash"` | Nontrivial C implementation, build/Makefile wiring, trivial fixes, unit/fuzz tests, mutation verification (`Workspace: "share"` for disjoint parallel modules), pattern-following/UI `[design]` specs, standard Track A slices (typical C/UI/editor/session logic), and Track B/C/D code-review audits. |
+| **Complex `[design]`**, Debugging, & High-Complexity Track A | `"Gemini Carbon (High)"` | High-stakes `[design]` specs (algorithmic, geometry, shader/lighting, concurrency, persistence formats, or cross-cutting architecture), non-trivial bug/fuzz/algorithmic debugging ([`debug`](../debug/SKILL.md)), and **only** high-complexity Track A targets (geometric algorithms, lighting/shaders, tricky concurrency/lifetimes, codecs, rollback state machines). |
 
 ## Per-Stage Loop
 
@@ -101,10 +101,21 @@ Execute each sub-task via its tagged subagent tier (`flash_lite` / `flash`):
 ### 4. Parallel Pre-Gate Audits
 On non-trivial implementation stages (skip on pure deletion or formatting stages),
 once `make check` passes:
+0. **Upfront `smells-audit` & review packet (parent, zero subagent cost)**: Run
+   `make smells-audit` and `python3 scripts/review-packet.py --base master` (or
+   `--base <stage>-draft` for follow-up passes) before spawning reviewers. Clear
+   obvious mechanical or high-severity hits (`literal_array_bound`, `dead_api`,
+   `dead_field`, `gpu_perf_scope`, `nesting >= 5`, `param_count >= 8`, trivial
+   passthroughs, or oversized newly added files) and hand each reviewer its
+   pre-computed shard file list and symbol/caller context so Track A/B/C focus
+   on real bugs and architecture instead of mechanical greps.
 1. Spawn clean-context `research` subagents **in parallel** over `master..<stage>`,
-   with **Track A** on `Model: "Gemini Carbon (High)"` and **Tracks B, C, and D**
-   on `Model: "flash"`, each following its assigned track in
-   [`code-review`](../code-review/SKILL.md):
+   using **adaptive model selection for Track A** (`Model: "Gemini Carbon (High)"`
+   only for high-complexity targets—geometric algorithms, lighting/shaders,
+   concurrency/lifetimes, codecs, rollback state machines; `Model: "flash"` for
+   standard logic; `Model: "flash_lite"` for mechanical code) and
+   `Model: "flash"` for **Tracks B, C, and D**, each following its assigned
+   track in [`code-review`](../code-review/SKILL.md):
    - **Track A (`Correctness Reviewer`)**: C23 safety/UB, extreme float regimes,
      concurrency/rollback/re-entrancy, GL/shader/color invariants, UI/UX contracts,
      and test/fuzz/Valgrind coverage. On large diffs (`> ~1,500` LOC or multiple
@@ -142,6 +153,11 @@ once `make check` passes:
    items).
 4. *(Optional / when requested)*: Run AFL++ fuzzing (`afl-fuzz`) on changed/added
    fuzz suites and fold any fixes before the review gate.
+5. **Post-review retro (continuous improvement)**: Run the **Post-Review Retro**
+   section of [`code-review`](../code-review/SKILL.md) over the accepted
+   findings and reviewer subagent transcripts, escalating reusable improvements
+   up the 4-layer ladder (`check-style.py`/`check-smells.py` → `test/` invariant
+   → skill/guide → `AGENTS.md`).
 
 ### 5. Code Review Gate (Uncommitted Working Tree)
 Once everything is green:

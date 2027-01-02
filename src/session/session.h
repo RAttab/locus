@@ -15,6 +15,9 @@ void session_close(void);
 bool session_initialized(void);
 void session_tick(void);
 void session_emit(uint32_t topics);
+const struct session_light_edit *session_light_edits(size_t *out_len);
+enum session_light_domain session_light_domains(void);
+void session_clear_dirty(void);
 
 
 // -----------------------------------------------------------------------------
@@ -37,8 +40,7 @@ bool session_dirty(void);
 void session_reset_map(struct map *owned);
 struct str session_map_export_preset(void);
 void session_set_map_export_preset(struct str name);
-bool session_map_export_opts(
-        struct io_print_opts *out, struct str *opt_out_preset);
+bool session_map_export_opts(struct io_print_opts *out, struct str *opt_out_preset);
 void session_set_map_export_opts(
         const struct io_print_opts *, struct str preset);
 void session_set_cfg_path(struct str path);
@@ -80,7 +82,8 @@ const struct map_prefs_cfg *session_prefs(void);
 struct rgba session_highlight_tint(void);
 uint32_t session_gpu_cache_mb(void);
 uint32_t session_autosave_sec(void);
-float session_light_scale(void);
+enum map_light_quality session_light_quality(void);
+enum map_draft_mode session_draft_mode(void);
 bool session_backup_on_save(void);
 bool session_nonprint_outline(void);
 bool session_upsert_preset(const struct map_preset_def *);
@@ -187,6 +190,9 @@ void session_pick_cancel(void);
 map_id session_picking_level_bg(void);
 bool session_picking_entity(map_id entity_id);
 bool session_picking_area_op(map_id op_id);
+bool session_picking_portal_host(map_id host_id);
+const map_id *session_pick_entity_ids(size_t *out_len);
+map_id session_pick_area_op_id(void);
 bool session_pick_preview(struct session_pick_preview *out);
 bool session_pick_level_bg_preview(map_id level_id, struct session_pick_preview *out);
 bool session_pick_entity_asset(map_id entity_id, struct map_asset_ref *out);

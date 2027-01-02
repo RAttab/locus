@@ -428,6 +428,12 @@ static void brush_tool_set_inspect(void *ctx, const map_id *ids, size_t len)
     arr_append(&bt->inspect.ids, ids, len);
 }
 
+static bool brush_tool_is_dragging(const void *ctx)
+{
+    const struct brush_tool *bt = ctx;
+    return bt && bt->stroke.active;
+}
+
 const struct editor_tool_ops editor_brush_tool_ops = {
     .topics = session_topic_assets
         | session_topic_selection
@@ -443,5 +449,6 @@ const struct editor_tool_ops editor_brush_tool_ops = {
     .panel       = { .event = brush_tool_panel_event },
     .canvas      = { .event = brush_tool_canvas_event, .render = brush_tool_canvas_render },
     .cancel_drag = brush_tool_cancel_drag,
+    .is_dragging = brush_tool_is_dragging,
     .set_inspect = brush_tool_set_inspect,
 };

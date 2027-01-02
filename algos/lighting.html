@@ -12,11 +12,15 @@
       <h1>Locus Algorithms — 2D Lighting, Visibility &amp; Height-Aware Shadows</h1>
       <div class="pages">
         <a href="index.html">&#x2190; Index</a>
+        <a href="lighting.html" class="active">2D Lighting &amp; Shadows</a>
+        <a href="lighting_cache.html">Lighting Cache &amp; Tiers</a>
+        <a href="raytracing.html">3D Ray-Tracer Oracle</a>
       </div>
     </div>
     <nav>
       <a href="#sec1-model">1. 2.5D Light Transport &amp; Pipeline</a>
       <a href="#sec2-vis">2. CPU Visibility Polygons</a>
+      <a href="#vis-fp-filter">2.5 FP Filter &amp; +u_min</a>
       <a href="#sec3-walls">3. GPU Wall Occlusion &amp; Penumbras</a>
       <a href="#sec4-objects">4. Object Height-Buffer Shadows</a>
       <a href="#sec5-ao-hdr">5. Contact AO, Denoise &amp; Mood Grading</a>
@@ -31,6 +35,13 @@
   <!-- ===================================================================== -->
   <section id="sec1-model">
     <h2>1. 2.5D Light Transport Model &amp; Pipeline Architecture</h2>
+
+    <div class="callout-amber">
+      <strong>Cached &amp; Adaptive Live Pipeline:</strong> For Locus's world-space tiled
+      <code>GL_TEXTURE_2D_ARRAY</code> static lightmap cache, <code>session_light_edit</code>
+      dirty-domain lattice, GPU mip leaping, hardware quality tiers, sticky Draft mode, and
+      VRAM LRU, see <a href="lighting_cache.html" style="color: var(--amber);">Cached &amp; Adaptive 2.5D Lighting</a>.
+    </div>
 
     <div class="intuition">
       <div class="intuition-title">Intuition</div>
@@ -1210,6 +1221,96 @@
       collinear walls aimed straight at <math><mi>O</mi></math> (dropped before sorting);
       duplicate overlapping walls (tie-broken deterministically by segment ID); empty wall list
       (returns the CW enclosure <math><mi>B</mi></math> directly).
+    </div>
+
+    <h3 id="vis-fp-filter">2.5 Shewchuk Forward-Error Filter &amp; Snap-Gated <code>+u_min</code> Cut Check</h3>
+    <p>
+      In <code>src/geom/vis_prep.c</code>, <code>vis_cross_sign()</code> and
+      <code>vis_orient_sign()</code> run an IEEE-754 <code>double</code> forward-error filter
+      before touching 113-bit software <code>_Float128</code> arithmetic (<code>vis_cross128()</code>,
+      <code>vis_orient128()</code>). With half-ULP unit roundoff
+      <math><mi>&#x03B5;</mi><mo>=</mo><msup><mn>2</mn><mrow><mo>&#x2212;</mo><mn>53</mn></mrow></msup></math>,
+      Shewchuk's deterministic error bound certifies the sign of
+      <math><mi>det</mi><mo>=</mo><mi>l</mi><mo>&#x2212;</mo><mi>r</mi></math> in 3 floating-point
+      instructions whenever <math><mo>|</mo><mi>l</mi><mo>|</mo><mo>+</mo><mo>|</mo><mi>r</mi><mo>|</mo></math>
+      is safe from subnormal underflow (<math><mo>&#x2265;</mo><msup><mn>2</mn><mrow><mo>&#x2212;</mo><mn>960</mn></mrow></msup></math>)
+      and overflow:
+    </p>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <mrow><mo>|</mo><mi>det</mi><mo>|</mo></mrow>
+          <mo>&gt;</mo>
+          <mo>(</mo><mn>3</mn><mo>+</mo><mn>16</mn><mi>&#x03B5;</mi><mo>)</mo><mi>&#x03B5;</mi>
+          <mo>&#x22C5;</mo>
+          <mo>(</mo><mrow><mo>|</mo><mi>l</mi><mo>|</mo></mrow><mo>+</mo><mrow><mo>|</mo><mi>r</mi><mo>|</mo></mrow><mo>)</mo>
+          <mspace width="1.2em"/><mo>&#x27F9;</mo><mspace width="1.2em"/>
+          <mi>sign</mi><mo>(</mo><msub><mi>det</mi><mn>128</mn></msub><mo>)</mo><mo>=</mo><mi>sign</mi><mo>(</mo><mi>det</mi><mo>)</mo>
+        </mrow>
+      </math>
+      <div class="eq-note">
+        <code>vis_orient_sign()</code> uses <code>3.3306690738754716e-16 &#xB7; (|l| + |r|)</code>
+        (<code>3&#x03B5;</code>) and <code>vis_cross_sign()</code> uses
+        <code>4.4408920985006262e-16 &#xB7; (|l| + |r|)</code> (<code>4&#x03B5;</code>), falling back
+        to <code>_Float128</code> only on near-collinear ties. Meanwhile,
+        <code>vis_prepare_segments()</code> (<code>src/geom/vis_node.c</code>) runs full noding
+        <em>before</em> splitting across <code>+u_min</code>, then invokes
+        <code>vis_cuts_overlap_segs(out_segs, &amp;cuts)</code> to skip the second
+        <code>vis_node_segments()</code> pass whenever no <code>+u_min</code> cut vertex lands near
+        another segment's snap radius.
+      </div>
+    </div>
+
+    <div class="diagram" id="fig-vis-fp-filter">
+      <svg viewBox="0 0 940 225" width="940" height="225" xmlns="http://www.w3.org/2000/svg"
+           font-family="ui-sans-serif, system-ui, sans-serif">
+        <defs>
+          <marker id="vf-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#34d399"/>
+          </marker>
+          <marker id="vf-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#fbbf24"/>
+          </marker>
+        </defs>
+        <rect width="940" height="225" rx="10" fill="#0d1118" stroke="#2a3345"/>
+        <rect x="14" y="14" width="450" height="197" rx="8" fill="#131924" stroke="#263042"/>
+        <rect x="476" y="14" width="450" height="197" rx="8" fill="#131924" stroke="#263042"/>
+
+        <text x="28" y="36" fill="#f8fafc" font-size="13" font-weight="700">A. Double Forward-Error Filter Ahead of _Float128</text>
+        <rect x="30" y="54" width="166" height="54" rx="6" fill="#161c26" stroke="#60a5fa"/>
+        <text x="113" y="76" text-anchor="middle" fill="#93c5fd" font-size="11.5" font-weight="700">det = l &#x2212; r (f64)</text>
+        <text x="113" y="94" text-anchor="middle" fill="#94a3b8" font-size="10">sum = |l| + |r| &#x2265; 2^-960</text>
+
+        <line x1="196" y1="70" x2="256" y2="70" stroke="#34d399" stroke-width="1.8" marker-end="url(#vf-green)"/>
+        <rect x="262" y="50" width="186" height="44" rx="6" fill="#34d399" fill-opacity="0.14" stroke="#34d399"/>
+        <text x="355" y="69" text-anchor="middle" fill="#6ee7b7" font-size="11" font-weight="700">|det| &gt; err (~99.9%)</text>
+        <text x="355" y="85" text-anchor="middle" fill="#cbd5e1" font-size="10">Return (det &gt; 0) ? 1 : &#x2212;1</text>
+
+        <line x1="196" y1="96" x2="256" y2="128" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#vf-amber)"/>
+        <rect x="262" y="108" width="186" height="44" rx="6" fill="#fbbf24" fill-opacity="0.12" stroke="#fbbf24"/>
+        <text x="355" y="127" text-anchor="middle" fill="#fde68a" font-size="11" font-weight="700">|det| &#x2264; err (near tie)</text>
+        <text x="355" y="143" text-anchor="middle" fill="#cbd5e1" font-size="10">Exact _Float128 fallback</text>
+        <text x="30" y="186" fill="#94a3b8" font-size="10.5">Eliminates soft-fp quad calls on almost every sweep comparison.</text>
+
+        <text x="490" y="36" fill="#f8fafc" font-size="13" font-weight="700">B. Snap-Gated Localized +u_min Re-Node</text>
+        <rect x="492" y="54" width="194" height="44" rx="6" fill="#161c26" stroke="#60a5fa"/>
+        <text x="589" y="73" text-anchor="middle" fill="#93c5fd" font-size="11" font-weight="700">1. Euclidean Node + +u_min Cut</text>
+        <text x="589" y="89" text-anchor="middle" fill="#94a3b8" font-size="10">Record cut vertices in cuts[]</text>
+
+        <line x1="686" y1="76" x2="722" y2="76" stroke="#34d399" stroke-width="1.8" marker-end="url(#vf-green)"/>
+        <rect x="728" y="54" width="182" height="44" rx="6" fill="#161c26" stroke="#c084fc"/>
+        <text x="819" y="73" text-anchor="middle" fill="#d8b4fe" font-size="11" font-weight="700">2. vis_cuts_overlap_segs</text>
+        <text x="819" y="89" text-anchor="middle" fill="#94a3b8" font-size="10">Cut near snap box r?</text>
+
+        <rect x="492" y="114" width="194" height="44" rx="6" fill="#34d399" fill-opacity="0.14" stroke="#34d399"/>
+        <text x="589" y="133" text-anchor="middle" fill="#6ee7b7" font-size="11" font-weight="700">No overlap (common)</text>
+        <text x="589" y="149" text-anchor="middle" fill="#cbd5e1" font-size="10">Dedup only; skip 2nd noding</text>
+
+        <rect x="728" y="114" width="182" height="44" rx="6" fill="#fbbf24" fill-opacity="0.12" stroke="#fbbf24"/>
+        <text x="819" y="133" text-anchor="middle" fill="#fde68a" font-size="11" font-weight="700">Overlap detected</text>
+        <text x="819" y="149" text-anchor="middle" fill="#cbd5e1" font-size="10">Re-node out_segs (keep_orient)</text>
+        <text x="490" y="186" fill="#94a3b8" font-size="10.5">Preserves exact topological robustness while halving O(M^2) pair scans.</text>
+      </svg>
     </div>
   </section>
 
@@ -3468,13 +3569,13 @@ render_light_composite(layer_map, rl, scene_albedo, view_rect, (struct render_li
         </tr>
         <tr>
           <td><code>src/engine/light.c</code></td>
-          <td>~340</td>
+          <td>~620</td>
           <td>Top-level <code>alloc</code>/<code>free</code>/<code>resize</code>/<code>begin</code>/<code>solve</code>/<code>composite</code> orchestration + <code>render.c</code> hook for Pass 4.</td>
         </tr>
         <tr>
-          <td><code>src/panels/light/{light,scene}.c</code></td>
-          <td>~280</td>
-          <td>Interactive lighting playground (mouse-drag torch, toggles for sun/AO/penumbra/scale/roof) + headless <code>chrome_script</code> visual captures.</td>
+          <td><code>src/editor/render_light*.c</code></td>
+          <td>~1500</td>
+          <td>Live canvas tiled cache integration, height/roof stamping, regional invalidation, and headless visual captures.</td>
         </tr>
         <tr>
           <td><code>test/geom/vis_test.c</code> &amp; <code>test/engine/light_test.c</code></td>

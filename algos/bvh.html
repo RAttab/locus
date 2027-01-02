@@ -19,6 +19,7 @@
       <a href="#layout">2. Flat Pool &amp; Node Layout</a>
       <a href="#fat-tight">3. Fat vs. Tight AABBs</a>
       <a href="#sah">4. SAH Branch &amp; Bound</a>
+      <a href="#sah-best-first">4.5 Best-First SAH &amp; Bulk</a>
       <a href="#balance">5. Height Balancing</a>
       <a href="#queries">6. Stack Queries &amp; Nearest</a>
       <a href="#references">References</a>
@@ -309,6 +310,79 @@
         <text x="455" y="114" fill="#cbd5e1" font-size="12">2. Pop B &#x2192; S tightens C_best before C is popped.</text>
         <text x="455" y="138" fill="#fca5a5" font-size="12">3. Pop C: C_lb(C) = q(L) + inherited(C) &#x2265; C_best &#x2192; skipped!</text>
         <text x="455" y="168" fill="#94a3b8" font-size="11.5">Stack depth is bounded by tree height H &#x2264; 46 (array[128]).</text>
+      </svg>
+    </div>
+
+    <h3 id="sah-best-first">4.5 Min-Heap Best-First SAH &amp; Height-Balanced <code>bvh_build_bulk()</code></h3>
+    <p>
+      Standard LIFO DFS can explore sub-optimal subtrees before finding a tight sibling.
+      <code>bvh_best_sibling()</code> in <code>src/geom/bvh.c</code> replaces the LIFO stack with
+      a stack-buffered min-heap (<code>struct bvh_heap</code>, <code>stack[128]</code> inline with
+      dynamic overflow) ordered by lowest <code>inherited(N)</code> cost: on popping node
+      <code>cur</code>, it evaluates both children immediately at push time (updating
+      <code>best</code> / <code>best_cost</code> early), skips pushing leaf children
+      (<code>height == 0</code>), and exits the loop as soon as
+      <code>q(L) + cur.inh &#x2265; best_cost</code>. For static level loads and <code>.locus</code>
+      deserialization, <code>bvh_build_bulk()</code> builds a strictly height-balanced tree
+      (<code>|h<sub>L</sub> &#x2212; h<sub>R</sub>| &#x2264; 1</code>) in <code>O(N log N)</code>
+      with zero rotations via exact-median quickselect (<code>bvh_bulk_nth()</code>) along the
+      widest centroid axis.
+    </p>
+    <div class="eq">
+      <math display="block">
+        <mrow>
+          <msub><mi>n</mi><mi>L</mi></msub><mo>=</mo><mrow><mo>&#x230A;</mo><mfrac><mi>n</mi><mn>2</mn></mfrac><mo>&#x230B;</mo></mrow><mo>,</mo>
+          <mspace width="0.8em"/>
+          <msub><mi>n</mi><mi>R</mi></msub><mo>=</mo><mrow><mo>&#x2308;</mo><mfrac><mi>n</mi><mn>2</mn></mfrac><mo>&#x2309;</mo></mrow>
+          <mspace width="1.2em"/><mo>&#x27F9;</mo><mspace width="1.2em"/>
+          <mrow><mo>|</mo><msub><mi>h</mi><mi>L</mi></msub><mo>&#x2212;</mo><msub><mi>h</mi><mi>R</mi></msub><mo>|</mo></mrow><mo>&#x2264;</mo><mn>1</mn>
+        </mrow>
+      </math>
+      <div class="eq-note">
+        Because every split divides <math><mi>n</mi></math> into <math><mo>&#x230A;</mo><mi>n</mi><mo>/</mo><mn>2</mn><mo>&#x230B;</mo></math>
+        and <math><mo>&#x2308;</mo><mi>n</mi><mo>/</mo><mn>2</mn><mo>&#x2309;</mo></math> (with
+        deterministic <code>orig_ix</code> tie-breaking on coincident centroids), every subtree
+        height satisfies <math><mi>h</mi><mo>=</mo><mo>&#x2308;</mo><msub><mi>log</mi><mn>2</mn></msub><mi>n</mi><mo>&#x2309;</mo></math>
+        by induction, avoiding <code>O(N log&#x00B2; N)</code> incremental SAH insertions and rotations.
+      </div>
+    </div>
+    <div class="diagram" id="fig-sah-best-first">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 215" width="880" height="215" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+        <rect width="880" height="215" rx="10" fill="#181e29" stroke="#2a3345" stroke-width="1.5"/>
+        <text x="24" y="28" fill="#f1f5f9" font-size="13.5" font-weight="700">1. LIFO DFS vs. Min-Heap Best-First SAH</text>
+        <line x1="440" y1="18" x2="440" y2="197" stroke="#2a3345" stroke-width="1.4"/>
+        <text x="460" y="28" fill="#f1f5f9" font-size="13.5" font-weight="700">2. bvh_build_bulk(): Exact-Median Top-Down</text>
+
+        <!-- Left: Min-Heap queue vs LIFO -->
+        <rect x="24" y="48" width="186" height="62" rx="6" fill="#111622" stroke="#f87171" stroke-dasharray="4 3"/>
+        <text x="117" y="70" text-anchor="middle" fill="#fca5a5" font-size="11.5" font-weight="700">LIFO Stack DFS</text>
+        <text x="117" y="88" text-anchor="middle" fill="#94a3b8" font-size="10.2">Can explore high-inh branch</text>
+        <text x="117" y="102" text-anchor="middle" fill="#94a3b8" font-size="10.2">before tightening C_best</text>
+
+        <rect x="228" y="48" width="194" height="62" rx="6" fill="#34d399" fill-opacity="0.12" stroke="#34d399" stroke-width="1.5"/>
+        <text x="325" y="70" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700">Min-Heap (key: inh)</text>
+        <text x="325" y="88" text-anchor="middle" fill="#cbd5e1" font-size="10.2">Smallest inherited bloat first;</text>
+        <text x="325" y="102" text-anchor="middle" fill="#6ee7b7" font-size="10.2">stops when q(L)+inh &#x2265; best</text>
+
+        <rect x="24" y="126" width="398" height="72" rx="6" fill="#111622" stroke="#60a5fa"/>
+        <text x="38" y="148" fill="#93c5fd" font-size="11.5" font-weight="700">Push-Time Optimization:</text>
+        <text x="38" y="168" fill="#cbd5e1" font-size="11">&#x2022; Eval c[0], c[1] on pop &#x2192; tighten best_cost early.</text>
+        <text x="38" y="186" fill="#cbd5e1" font-size="11">&#x2022; Never push height == 0 leaves onto heap (cuts heap ops in half).</text>
+
+        <!-- Right: Exact-median bulk split -->
+        <rect x="462" y="50" width="392" height="82" rx="6" fill="#111622" stroke="#475569"/>
+        <!-- Partitioned boxes -->
+        <rect x="478" y="64" width="38" height="28" rx="3" fill="#60a5fa" fill-opacity="0.24" stroke="#60a5fa"/>
+        <rect x="528" y="82" width="44" height="32" rx="3" fill="#60a5fa" fill-opacity="0.24" stroke="#60a5fa"/>
+        <rect x="588" y="62" width="40" height="30" rx="3" fill="#60a5fa" fill-opacity="0.24" stroke="#60a5fa"/>
+        <line x1="658" y1="50" x2="658" y2="132" stroke="#fbbf24" stroke-width="2" stroke-dasharray="4 3"/>
+        <text x="658" y="148" text-anchor="middle" fill="#fde68a" font-size="10.5" font-weight="700">mid = n / 2 (bvh_bulk_nth)</text>
+        <rect x="676" y="70" width="42" height="34" rx="3" fill="#34d399" fill-opacity="0.24" stroke="#34d399"/>
+        <rect x="734" y="60" width="44" height="28" rx="3" fill="#34d399" fill-opacity="0.24" stroke="#34d399"/>
+        <rect x="794" y="84" width="42" height="32" rx="3" fill="#34d399" fill-opacity="0.24" stroke="#34d399"/>
+
+        <text x="462" y="172" fill="#cbd5e1" font-size="11">1. Pick widest centroid span (X vs Y), Hoare quickselect at mid = n/2.</text>
+        <text x="462" y="190" fill="#6ee7b7" font-size="11">2. |h_L &#x2212; h_R| &#x2264; 1 by construction &#x2192; 0 rotations, O(N log N) build.</text>
       </svg>
     </div>
   </section>

@@ -54,6 +54,19 @@ void bvh_init(struct bvh *);
 void bvh_init_opts(struct bvh *, struct bvh_opts);
 void bvh_free(struct bvh *);
 void bvh_clear(struct bvh *);
+void bvh_reserve(struct bvh *, size_t leaf_cap);
+
+struct bvh_bulk_item
+{
+    struct bbox box;
+    uint64_t val;
+};
+
+// Rebuilds the tree top-down from valid items in O(n log n) via longest-axis
+// median partitioning, storing assigned leaf nodes in opt_out_nodes when non-null.
+void bvh_build_bulk(
+        struct bvh *, const struct bvh_bulk_item *items, size_t len,
+        bvh_node *opt_out_nodes);
 
 [[nodiscard]] inline uint32_t bvh_len(const struct bvh *b) { return b->len; }
 [[nodiscard]] inline bool bvh_empty(const struct bvh *b) { return b->len == 0; }

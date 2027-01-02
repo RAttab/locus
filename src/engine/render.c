@@ -54,6 +54,7 @@ struct render_cmd
     uint32_t count;
     GLuint texture;
     GLuint texture2;
+    GLuint texture3;
     bool has_clip;
     struct rect clip;
 };
@@ -110,23 +111,32 @@ struct render_blur_locs
 
 static_assert(sizeof(GLuint) == sizeof(uint32_t));
 
+struct render_stream_buf
+{
+    GLuint id;
+    size_t cap;
+    size_t head;
+};
+
 static struct
 {
     struct
     {
+        size_t ssbo_align;
         struct
         {
-            GLuint vao, ssbo;
-            size_t cap;
+            GLuint vao;
+            struct render_stream_buf ssbo;
         } quad;
 
         struct
         {
             GLuint vao;
-            struct { GLuint id; size_t cap; } vbo, ebo;
+            struct render_stream_buf vbo, ebo;
         } mesh;
 
         struct render_blur_locs blur;
+        GLuint dummy_tile_arr;
     } gl;
 
     struct mesh scratch;
@@ -134,6 +144,8 @@ static struct
     struct render_pass passes[render_pass_cap];
     size_t pass_idx;
 } render = {0};
+
+static void render_pass_flush(struct render_pass *pass);
 
 
 // -----------------------------------------------------------------------------
@@ -267,11 +279,13 @@ static void render_buf_push_cmd(struct render_layer_buf *buf, struct render_cmd 
 {
     struct render_cmd *last = arr_last(&buf->cmds);
     if (likely(last
+            && cmd.kind != render_cmd_light_composite
             && last->kind == cmd.kind
             && last->blend == cmd.blend
             && last->flags == cmd.flags
             && last->texture == cmd.texture
             && last->texture2 == cmd.texture2
+            && last->texture3 == cmd.texture3
             && last->has_clip == cmd.has_clip
             && (!cmd.has_clip || rect_eq(last->clip, cmd.clip))))
     {
@@ -325,342 +339,63 @@ static void render_push_quad(
     render_push_quad_ex(layer, kind, blend, texture, 0, quad);
 }
 
-
-// -----------------------------------------------------------------------------
-// flush & gl state
-// -----------------------------------------------------------------------------
-
-// Converts a top-down logical DIP clip rect (in engine_area()) into a bottom-up
-// physical framebuffer pixel rect { x, y, w, h } for glScissor().
-static void render_scissor_rect(struct rect clip, int32_t out[4])
+static void render_push_light_composite(
+        render_layer layer,
+        GLuint albedo_tex,
+        GLuint tile_arr_tex,
+        GLuint light_tex,
+        const struct gpu_quad *hdr_quad,
+        const struct gpu_quad *quads,
+        size_t quad_count)
 {
-    struct rect area = engine_area();
-    struct render_xform xf = {0};
-    if (clip.w <= 0 || clip.h <= 0 || area.w <= 0 || area.h <= 0 ||
-        !render_xform_init(render_proj_rect(area), &xf))
-    {
-        out[0] = out[1] = out[2] = out[3] = 0;
+    if (!quad_count) return;
+    struct render_pass *pass = render_active_pass();
+    assert(layer < pass->layers.top);
+
+    struct rect clip = {0};
+    bool has_clip = false;
+    if (!render_clip_visible(&clip, &has_clip)) return;
+    if (!render_quad_finite(hdr_quad)) return;
+
+    struct render_layer_buf *buf = &pass->buf[layer];
+    assert(buf->quads.len + 1U + quad_count <= UINT32_MAX);
+
+    arr_push(&buf->quads, *hdr_quad);
+    uint32_t first_off = (uint32_t) buf->quads.len;
+    uint32_t emitted = 0;
+    for (size_t i = 0; i < quad_count; ++i) {
+        if (!render_quad_finite(&quads[i])) continue;
+        struct gpu_quad q = quads[i];
+        q.meta[1] = 1U + emitted;
+        arr_push(&buf->quads, q);
+        emitted++;
+    }
+    if (!emitted) {
+        arr_pop(&buf->quads);
         return;
     }
 
-    struct bbox px = render_xform_rect(&xf, clip);
-    if (!bbox_finite(px)) {
-        out[0] = out[1] = out[2] = out[3] = 0;
-        return;
-    }
-
-    unit px0 = (unit) locus_bound(floor(px.x0), 0.0, (double) xf.vp.w);
-    unit px1 = (unit) locus_bound(ceil(px.x1), 0.0, (double) xf.vp.w);
-    unit py0 = (unit) locus_bound(floor(px.y0), 0.0, (double) xf.vp.h);
-    unit py1 = (unit) locus_bound(ceil(px.y1), 0.0, (double) xf.vp.h);
-
-    out[0] = (int32_t) px0;
-    out[1] = (int32_t) (xf.vp.h - py1);
-    out[2] = (int32_t) locus_max((unit) 0, px1 - px0);
-    out[3] = (int32_t) locus_max((unit) 0, py1 - py0);
-}
-
-static void render_apply_blend(enum render_blend blend)
-{
-    switch (blend)
-    {
-    case render_blend_over:  { glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); break; }
-    case render_blend_add:   { glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ONE_MINUS_DST_ALPHA, GL_ONE); break; }
-    case render_blend_mul:   { glBlendFunc(GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA); break; }
-    case render_blend_erase: { glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA); break; }
-    case render_blend_copy:  { glBlendFunc(GL_ONE, GL_ZERO); break; }
-    default: { assert(false); }
-    }
-}
-
-static enum render_shader render_cmd_shader(enum render_cmd_kind kind)
-{
-    switch (kind)
-    {
-    case render_cmd_quad_prim: { return shader_quad_prim; }
-    case render_cmd_quad_tex:  { return shader_quad_tex; }
-    case render_cmd_quad_font:       { return shader_quad_font; }
-    case render_cmd_quad_masked:     { return shader_brush_mask; }
-    case render_cmd_mesh:            { return shader_mesh; }
-    case render_cmd_light_composite: { return shader_light_composite; }
-    default: { assert(false); return shader_nil; }
-    }
-}
-
-static void render_orphan_reserve(GLuint buf, size_t *cap, size_t need_bytes)
-{
-    if (need_bytes > *cap) {
-        size_t old_cap = *cap;
-        size_t next = locus_max(*cap ? *cap * 2 : (size_t) 4096, need_bytes);
-        glNamedBufferData(buf, (GLsizeiptr) next, nullptr, GL_STREAM_DRAW);
-        *cap = next;
-        perf_vram_add(engine_vram_gpu_buffers, next - old_cap);
-    }
-    else {
-        glNamedBufferData(buf, (GLsizeiptr) *cap, nullptr, GL_STREAM_DRAW);
-    }
-}
-
-static GLuint render_gl_make_tex(
-        GLenum fmt, GLsizei w, GLsizei h, GLsizei levels, GLint min_f, GLint mag_f)
-{
-    GLuint tex = 0;
-    glCreateTextures(GL_TEXTURE_2D, 1, &tex);
-    glTextureStorage2D(tex, levels, fmt, w, h);
-    glTextureParameteri(tex, GL_TEXTURE_MIN_FILTER, min_f);
-    glTextureParameteri(tex, GL_TEXTURE_MAG_FILTER, mag_f);
-    glTextureParameteri(tex, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTextureParameteri(tex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    return tex;
-}
-
-static GLuint render_gl_make_fbo(
-        GLuint tex, GLint level, GLuint stencil_rbo, const char *tag)
-{
-    GLuint fbo = 0;
-    glCreateFramebuffers(1, &fbo);
-    glNamedFramebufferTexture(fbo, GL_COLOR_ATTACHMENT0, tex, level);
-    if (stencil_rbo) {
-        glNamedFramebufferRenderbuffer(
-                fbo, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, stencil_rbo);
-    }
-    GLenum status = glCheckNamedFramebufferStatus(fbo, GL_FRAMEBUFFER);
-    if (status != GL_FRAMEBUFFER_COMPLETE)
-        failf("[gl:%s] incomplete framebuffer (0x%x)", tag, status);
-    return fbo;
-}
-
-static bool render_pass_upload(
-        const struct render_pass *pass,
-        uint32_t base_quad[render_layer_cap],
-        uint32_t base_vert[render_layer_cap],
-        uint32_t base_elem[render_layer_cap])
-{
-    size_t total_quads = 0;
-    size_t total_verts = 0;
-    size_t total_elems = 0;
-
-    for (render_layer l = 0; l < pass->layers.max; ++l) {
-        const struct render_layer_buf *buf = &pass->buf[l];
-        base_quad[l] = (uint32_t) total_quads;
-        base_vert[l] = (uint32_t) total_verts;
-        base_elem[l] = (uint32_t) total_elems;
-        total_quads += buf->quads.len;
-        total_verts += buf->verts.len;
-        total_elems += buf->elems.len;
-    }
-
-    assert(total_quads <= INT32_MAX / render_quad_verts);
-    assert(total_verts <= UINT32_MAX);
-    assert(total_elems <= UINT32_MAX);
-
-    if (!total_quads && !total_elems) return false;
-
-    if (total_quads) {
-        render_orphan_reserve(
-                render.gl.quad.ssbo, &render.gl.quad.cap,
-                total_quads * sizeof(struct gpu_quad));
-        for (render_layer l = 0; l < pass->layers.max; ++l) {
-            const struct render_layer_buf *buf = &pass->buf[l];
-            if (!buf->quads.len) continue;
-            glNamedBufferSubData(
-                    render.gl.quad.ssbo,
-                    (GLintptr) ((size_t) base_quad[l] * sizeof(struct gpu_quad)),
-                    (GLsizeiptr) (buf->quads.len * sizeof(struct gpu_quad)),
-                    buf->quads.v);
-        }
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, render.gl.quad.ssbo);
-    }
-
-    if (total_verts && total_elems) {
-        render_orphan_reserve(
-                render.gl.mesh.vbo.id, &render.gl.mesh.vbo.cap,
-                total_verts * sizeof(struct gpu_mesh_vert));
-        render_orphan_reserve(
-                render.gl.mesh.ebo.id, &render.gl.mesh.ebo.cap,
-                total_elems * sizeof(uint32_t));
-        for (render_layer l = 0; l < pass->layers.max; ++l) {
-            const struct render_layer_buf *buf = &pass->buf[l];
-            if (!buf->verts.len || !buf->elems.len) continue;
-            glNamedBufferSubData(
-                    render.gl.mesh.vbo.id,
-                    (GLintptr) ((size_t) base_vert[l] * sizeof(struct gpu_mesh_vert)),
-                    (GLsizeiptr) (buf->verts.len * sizeof(struct gpu_mesh_vert)),
-                    buf->verts.v);
-            glNamedBufferSubData(
-                    render.gl.mesh.ebo.id,
-                    (GLintptr) ((size_t) base_elem[l] * sizeof(uint32_t)),
-                    (GLsizeiptr) (buf->elems.len * sizeof(uint32_t)),
-                    buf->elems.v);
-        }
-    }
-
-    return true;
-}
-
-struct render_flush_state
-{
-    struct dim vp;
-    enum render_cmd_kind kind;
-    GLuint vao;
-    GLuint prog;
-    enum render_blend blend;
-    GLuint tex;
-    GLuint tex2;
-    bool scissor;
-    struct rect clip;
-    uint32_t mesh_flags;
-};
-
-static bool render_flush_clip(struct render_flush_state *st, const struct render_cmd *cmd)
-{
-    if (!cmd->has_clip) {
-        if (st->scissor) {
-            glDisable(GL_SCISSOR_TEST);
-            st->scissor = false;
-        }
-        return true;
-    }
-
-    if (st->scissor && rect_eq(st->clip, cmd->clip))
-        return true;
-
-    int32_t sc[4] = {0};
-    render_scissor_rect(cmd->clip, sc);
-    if (sc[2] <= 0 || sc[3] <= 0) return false;
-
-    if (!st->scissor) {
-        glEnable(GL_SCISSOR_TEST);
-        st->scissor = true;
-    }
-    glScissor(sc[0], sc[1], sc[2], sc[3]);
-    st->clip = cmd->clip;
-    return true;
-}
-
-static void render_flush_state(struct render_flush_state *st, const struct render_cmd *cmd)
-{
-    if (cmd->blend != st->blend) {
-        render_apply_blend(cmd->blend);
-        st->blend = cmd->blend;
-    }
-
-    if (cmd->kind != st->kind) {
-        const struct shader_prog *prog = shader_get(render_cmd_shader(cmd->kind));
-        if (prog->id != st->prog) {
-            glUseProgram(prog->id);
-            glUniform2f(prog->u_viewport, (float) st->vp.w, (float) st->vp.h);
-            st->prog = prog->id;
-            if (cmd->kind == render_cmd_mesh) st->mesh_flags = UINT32_MAX;
-        }
-
-        GLuint vao = cmd->kind == render_cmd_mesh
-            ? render.gl.mesh.vao
-            : render.gl.quad.vao;
-        if (vao != st->vao) {
-            glBindVertexArray(vao);
-            st->vao = vao;
-        }
-        st->kind = cmd->kind;
-    }
-
-    if (cmd->texture && cmd->texture != st->tex) {
-        glBindTextureUnit(0, cmd->texture);
-        st->tex = cmd->texture;
-    }
-
-    if (cmd->texture2 && cmd->texture2 != st->tex2) {
-        glBindTextureUnit(1, cmd->texture2);
-        st->tex2 = cmd->texture2;
-    }
-
-    if (cmd->kind == render_cmd_mesh && cmd->flags != st->mesh_flags) {
-        glUniform1ui(shader_get(shader_mesh)->u_flags, cmd->flags);
-        st->mesh_flags = cmd->flags;
-    }
-}
-
-static void render_flush_draw(
-        const struct render_cmd *cmd,
-        uint32_t base_quad,
-        uint32_t base_vert,
-        uint32_t base_elem)
-{
-    if (cmd->kind == render_cmd_mesh) {
-        const void *elem_off = (const void *) (
-                (uintptr_t) (base_elem + cmd->offset) * sizeof(uint32_t));
-        glDrawElementsBaseVertex(
-                GL_TRIANGLES,
-                (GLsizei) cmd->count,
-                GL_UNSIGNED_INT,
-                elem_off,
-                (GLint) base_vert);
-        perf_count_render_draw(1U, 0U, cmd->count / 3U);
-        return;
-    }
-
-    glDrawArrays(
-            GL_TRIANGLES,
-            (GLint) ((base_quad + cmd->offset) * render_quad_verts),
-            (GLsizei) (cmd->count * render_quad_verts));
-
-    perf_count_render_draw(1U, cmd->count, cmd->count * 2U);
-}
-
-static void render_pass_flush_exec(struct render_pass *pass)
-{
-    if (!engine_has_gl() || !pass->layers.max) return;
-
-    struct dim vp = engine_viewport();
-    if (vp.w <= 0 || vp.h <= 0) return;
-
-    uint32_t base_quad[render_layer_cap] = {0};
-    uint32_t base_vert[render_layer_cap] = {0};
-    uint32_t base_elem[render_layer_cap] = {0};
-    if (!render_pass_upload(pass, base_quad, base_vert, base_elem)) return;
-
-    struct render_flush_state st = {
-        .vp = vp,
+    render_buf_push_cmd(buf, (struct render_cmd) {
+        .kind = render_cmd_light_composite,
         .blend = render_blend_over,
-        .mesh_flags = UINT32_MAX,
-    };
-
-    for (render_layer l = 0; l < pass->layers.max; ++l) {
-        const struct render_layer_buf *buf = &pass->buf[l];
-        for (size_t i = 0; i < buf->cmds.len; ++i) {
-            const struct render_cmd *cmd = &buf->cmds.v[i];
-            if (!cmd->count || !render_flush_clip(&st, cmd)) continue;
-            render_flush_state(&st, cmd);
-            render_flush_draw(cmd, base_quad[l], base_vert[l], base_elem[l]);
-        }
-    }
-
-    if (st.scissor) glDisable(GL_SCISSOR_TEST);
-    if (st.blend != render_blend_over) render_apply_blend(render_blend_over);
-    if (st.tex) glBindTextureUnit(0, 0);
-    if (st.tex2) glBindTextureUnit(1, 0);
-    if (st.vao) glBindVertexArray(0);
-    if (st.prog) glUseProgram(0);
+        .offset = first_off,
+        .count = emitted,
+        .texture = albedo_tex,
+        .texture2 = tile_arr_tex ? tile_arr_tex : render.gl.dummy_tile_arr,
+        .texture3 = light_tex,
+        .has_clip = has_clip,
+        .clip = clip,
+    });
 }
 
-static void render_pass_flush(struct render_pass *pass)
-{
-    if (render.pass_idx == 0) {
-        engine_perf_scope(engine_perf_stage_canvas_flush, true);
-        render_pass_flush_exec(pass);
-        return;
-    }
-    render_pass_flush_exec(pass);
-}
-
-
-// -----------------------------------------------------------------------------
-// render
-// -----------------------------------------------------------------------------
 
 static void render_init(void)
 {
     if (!engine_has_gl()) return;
+
+    GLint ssbo_align = 0;
+    glGetIntegerv(GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT, &ssbo_align);
+    render.gl.ssbo_align = (ssbo_align > 0) ? (size_t) ssbo_align : 256U;
 
     glEnable(GL_MULTISAMPLE);
     glDisable(GL_DEPTH_TEST);
@@ -671,7 +406,7 @@ static void render_init(void)
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 
     glCreateVertexArrays(1, &render.gl.quad.vao);
-    glCreateBuffers(1, &render.gl.quad.ssbo);
+    glCreateBuffers(1, &render.gl.quad.ssbo.id);
 
     glCreateVertexArrays(1, &render.gl.mesh.vao);
     glCreateBuffers(1, &render.gl.mesh.vbo.id);
@@ -710,6 +445,12 @@ static void render_init(void)
             offsetof(struct gpu_mesh_vert, q));
     glVertexArrayAttribBinding(render.gl.mesh.vao, 4, 0);
     glEnableVertexArrayAttrib(render.gl.mesh.vao, 4);
+
+    // 1x1x1 dummy array texture bound on unit 1 when light_composite runs in direct mode.
+    glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &render.gl.dummy_tile_arr);
+    glTextureStorage3D(render.gl.dummy_tile_arr, 1, GL_RGBA16F, 1, 1, 1);
+    glTextureParameteri(render.gl.dummy_tile_arr, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTextureParameteri(render.gl.dummy_tile_arr, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 }
 
 static void render_close(void)
@@ -725,13 +466,15 @@ static void render_close(void)
     }
 
     if (engine_has_gl()) {
-        size_t buf_bytes = render.gl.quad.cap + render.gl.mesh.vbo.cap + render.gl.mesh.ebo.cap;
+        size_t buf_bytes =
+            render.gl.quad.ssbo.cap + render.gl.mesh.vbo.cap + render.gl.mesh.ebo.cap;
         if (buf_bytes) perf_vram_sub(engine_vram_gpu_buffers, buf_bytes);
         if (render.gl.quad.vao) glDeleteVertexArrays(1, &render.gl.quad.vao);
-        if (render.gl.quad.ssbo) glDeleteBuffers(1, &render.gl.quad.ssbo);
+        if (render.gl.quad.ssbo.id) glDeleteBuffers(1, &render.gl.quad.ssbo.id);
         if (render.gl.mesh.vao) glDeleteVertexArrays(1, &render.gl.mesh.vao);
         if (render.gl.mesh.vbo.id) glDeleteBuffers(1, &render.gl.mesh.vbo.id);
         if (render.gl.mesh.ebo.id) glDeleteBuffers(1, &render.gl.mesh.ebo.id);
+        if (render.gl.dummy_tile_arr) glDeleteTextures(1, &render.gl.dummy_tile_arr);
     }
 
     mesh_free(&render.scratch);

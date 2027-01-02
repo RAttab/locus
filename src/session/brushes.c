@@ -64,6 +64,19 @@ map_id session_add_brush(map_id layer_id, const struct map_brush *src)
     struct session_hist_add_brush *c = mem_alloc_t(c);
     c->layer_id = layer_id;
     c->snap = map_brush_clone(src);
+
+    session_delta_mark_begin();
+    float mh = 0.0f;
+    bool inf = false;
+    enum session_light_domain dom = session_light_caster_dom(sess.map, layer_id, &mh, &inf);
+    session_record_light_edit((struct session_light_edit) {
+        .level_id = map_entity_level_id(sess.map, layer_id),
+        .domains = dom,
+        .inf_height = inf,
+        .max_h = mh,
+        .box = src->chunks.len ? map_brush_bounds(src) : bbox_nil(),
+    });
+
     if (!session_push_hist(
             &session_hist_add_brush_ops, c, str_lit("Add Brush"), 0, sizeof(*c),
             session_topic_entities | session_topic_history, true))
@@ -131,12 +144,15 @@ static bool session_apply_brush_meta(
 {
     struct map_brush *dst = map_brush_get(m, id);
     if (!dst) return false;
+    bool tree_diff = !str_eq(strbuf_str(&dst->name), strbuf_str(&src->name))
+        || !map_asset_ref_eq(&dst->asset, &src->asset);
     strbuf_set(&dst->name, strbuf_str(&src->name));
     map_asset_ref_copy(&dst->asset, &src->asset);
     dst->scale = src->scale;
     dst->angle = src->angle;
     dst->tint = src->tint;
-    dst->gen++;
+    m->edit_gen = dst->gen = locus_max(dst->gen, m->edit_gen) + 1U;
+    if (tree_diff) map_bump_tree_gen(m);
     return true;
 }
 
@@ -290,11 +306,26 @@ static bool session_push_brushes_props(
     c->ids = mem_array_alloc_t(*c->ids, len);
     c->snaps.prev = mem_array_alloc_t(*c->snaps.prev, len);
     c->snaps.next = mem_array_alloc_t(*c->snaps.next, len);
+    session_delta_mark_begin();
     for (size_t i = 0; i < len; ++i) {
         c->ids[i] = ids[i];
         c->snaps.prev[i] = session_brush_meta_capture(map_brush_get_c(sess.map, ids[i]));
         c->snaps.next[i] = session_brush_meta_clone(&c->snaps.prev[i]);
         session_brush_meta_apply_props(&c->snaps.next[i], mask, props);
+
+        session_val_track(c->ids[i]);
+        const struct map_brush *cur = map_brush_get_c(sess.map, c->ids[i]);
+        float mh = 0.0f;
+        bool inf = false;
+        enum session_light_domain dom = session_light_caster_dom(
+                sess.map, cur->layer_id, &mh, &inf);
+        session_record_light_edit((struct session_light_edit) {
+            .level_id = map_entity_level_id(sess.map, c->ids[i]),
+            .domains = dom,
+            .inf_height = inf,
+            .max_h = mh,
+            .box = cur->chunks.len ? map_brush_bounds(cur) : bbox_nil(),
+        });
     }
 
     struct str lbl = label.len ? label : str_lit("Edit Brushes");
@@ -443,9 +474,21 @@ static void session_brush_stroke_cancel_impl(bool emit)
         }
     }
 
+    map_id cancel_layer = sess.brush_stroke.layer_id;
     session_brush_stroke_clear_buffers();
     if (need_emit) {
         assert(map_validate(sess.map));
+        float mh = 0.0f;
+        bool inf = false;
+        enum session_light_domain dom = session_light_caster_dom(
+                sess.map, cancel_layer, &mh, &inf);
+        session_record_light_edit((struct session_light_edit) {
+            .level_id = map_entity_level_id(sess.map, cancel_layer),
+            .domains = dom,
+            .inf_height = inf,
+            .max_h = mh,
+            .box = bbox_nil(),
+        });
         session_emit(session_topic_entities);
     }
 }
@@ -573,6 +616,18 @@ bool session_brush_stroke_dab(struct pt world, const struct map_brush_dab *dab)
 
     if (any_changed) {
         sess.brush_stroke.dirty = true;
+        float mh = 0.0f;
+        bool inf = false;
+        enum session_light_domain dom = session_light_caster_dom(
+                sess.map, sess.brush_stroke.layer_id, &mh, &inf);
+        double r = locus_max(dab->radius, 0.5);
+        session_record_light_edit((struct session_light_edit) {
+            .level_id = map_entity_level_id(sess.map, sess.brush_stroke.layer_id),
+            .domains = dom,
+            .inf_height = inf,
+            .max_h = mh,
+            .box = make_bbox(world.x - r, world.y - r, world.x + r, world.y + r),
+        });
         session_emit(session_topic_entities);
     }
     return ok;
@@ -608,6 +663,20 @@ bool session_brush_stroke_seg(
     if (ok && acc_dist) *acc_dist = end_acc;
     if (any_changed) {
         sess.brush_stroke.dirty = true;
+        float mh = 0.0f;
+        bool inf = false;
+        enum session_light_domain dom = session_light_caster_dom(
+                sess.map, sess.brush_stroke.layer_id, &mh, &inf);
+        double r = locus_max(dab->radius, 0.5);
+        struct pt pts[2] = { from, to };
+        struct bbox seg_bb = bbox_pad(bbox_from_pts(pts, 2), r);
+        session_record_light_edit((struct session_light_edit) {
+            .level_id = map_entity_level_id(sess.map, sess.brush_stroke.layer_id),
+            .domains = dom,
+            .inf_height = inf,
+            .max_h = mh,
+            .box = seg_bb,
+        });
         session_emit(session_topic_entities);
     }
     return ok;
@@ -655,6 +724,7 @@ hist_id session_brush_stroke_commit(struct str label)
         }
     }
 
+    map_id stroke_layer = sess.brush_stroke.layer_id;
     c->created.id = sess.brush_stroke.created.id;
     c->created.snap = sess.brush_stroke.created.snap;
     sess.brush_stroke.created.snap = (struct map_brush) {0};
@@ -664,6 +734,19 @@ hist_id session_brush_stroke_commit(struct str label)
         session_hist_brush_stroke_free(c);
         return hist_id_nil;
     }
+
+    session_delta_mark_begin();
+    float mh = 0.0f;
+    bool inf = false;
+    enum session_light_domain dom = session_light_caster_dom(
+            sess.map, stroke_layer, &mh, &inf);
+    session_record_light_edit((struct session_light_edit) {
+        .level_id = map_entity_level_id(sess.map, stroke_layer),
+        .domains = dom,
+        .inf_height = inf,
+        .max_h = mh,
+        .box = bbox_nil(),
+    });
 
     struct str lbl = label.len ? label : str_lit("Brush Stroke");
     return session_push_hist_applied(

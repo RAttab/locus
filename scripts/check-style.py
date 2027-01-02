@@ -53,6 +53,8 @@ from pathlib import Path
 from clex import (
     C_KEYWORDS,
     GLSL_EXTS,
+    SKIP_DIRS,
+    SKIP_FILES,
     Tok,
     collect_changed_files,
     collect_files,
@@ -60,6 +62,7 @@ from clex import (
     split_top_level,
     tokenize,
 )
+from csym import SymIndex, build_index as build_sym_index
 
 # -----------------------------------------------------------------------------
 # rules & allowlists
@@ -76,7 +79,8 @@ GLSL_RULES = frozenset({
     "glsl_version", "glsl_naming", "glsl_no_define", "glsl_no_magic_abi",
     "glsl_interface_docs", "glsl_smoothstep", "glsl_nan_bounds", "glsl_atan2",
 })
-HARD_RULES = TEXT_RULES | TOKEN_RULES | GLSL_RULES
+REPO_RULES = frozenset({"exempt_paths", "shader_abi"})
+HARD_RULES = TEXT_RULES | TOKEN_RULES | GLSL_RULES | REPO_RULES
 STRUCTURAL_RULES = frozenset({"struct_grouping", "out_params", "header_size"})
 ALL_RULES = HARD_RULES | STRUCTURAL_RULES
 
@@ -90,16 +94,14 @@ UNITY_INCLUDE_ALLOW = frozenset({"src/locus/main.c"}) | X_HEADERS
 # Low-level files permitted to wrap raw __attribute__, __builtin_*, and #pragma
 # directives (no_raw_compiler).
 RAW_COMPILER_ALLOW = frozenset({
-    "src/common.h", "src/common.c", "src/utils/bits.h", "src/utils/thread.h",
+    "src/common.h", "src/common.c", "src/utils/bits.h",
 })
 
 # Low-level allocator/string/OS modules permitted to call raw libc string and
 # heap functions directly (no_unbounded_api).
 UNBOUNDED_API_ALLOW = frozenset({
-    "src/common.h", "src/common.c", "src/utils/err.c",
-    "src/utils/fs.c", "src/utils/fs_path.c",
-    "src/utils/str.h", "src/utils/str.c", "src/utils/str_f64.c", "src/utils/str_fmt.c",
-    "src/utils/strbuf.h", "src/utils/strbuf.c",
+    "src/common.h", "src/common.c", "src/utils/fs_path.c",
+    "src/utils/str.h", "src/utils/str.c", "src/utils/str_f64.c", "src/utils/strbuf.c",
 })
 
 # Core modules permitted to use threads and atomics (no_concurrency).
@@ -109,9 +111,8 @@ CONCURRENCY_ALLOW_PREFIXES = (
 )
 CONCURRENCY_HDR_RE = re.compile(r"<(?:stdatomic|pthread|threads)\.h>")
 
-# UI paths exempted from no_chrome_rgb (physical light presets & style singletons).
+# UI paths exempted from no_chrome_rgb (style singletons).
 CHROME_RGB_EXEMPT_PREFIXES = (
-    "src/panels/light/",
     "src/chrome/style.c",
     "src/panels/style.c",
     "src/editor/style.c",
@@ -136,6 +137,30 @@ EDITOR_CANVAS_RENDER_TYPES = frozenset({"render_layer", "editor_render_ctx"})
 
 # Maximum line count for non-X-macro headers before flagging a subsystem split (header_size).
 HEADER_MAX_LINES = 400
+
+# GLSL constant prefix -> C enum prefix map verified by check_shader_abi().
+GLSL_ABI_PREFIX_MAP: tuple[tuple[str, str], ...] = (
+    ("quad_kind_", "render_quad_"),
+    ("cap_", "render_cap_"),
+    ("grid_", "render_grid_"),
+    ("tex_flag_", "render_tex_flag_"),
+    ("mesh_flag_", "render_mesh_flag_"),
+    ("mask_flag_", "render_mask_flag_"),
+    ("pass_", "light_pass_"),
+    ("wall_flag_", "light_wall_flag_"),
+)
+
+# Shader embed path pattern in src/engine/shaders.c verified by check_shader_abi().
+SHADER_EMBED_RE = re.compile(r'"res/shaders/([a-z0-9_]+\.(?:vert|frag|comp))"')
+
+# Brace-expanded shader tokens in res/res.md (`light_{mip,ao}.frag`, `mesh.{vert,frag}`).
+RES_MD_SHADER_TOKEN_RE = re.compile(
+    r"`([a-z][a-z0-9_]*(?:\{[a-z0-9_,]+\})?[a-z0-9_]*\.(?:vert|frag|comp|\{(?:vert|frag|comp|,)+\}))`"
+)
+
+# Trailing comment identifier extractor for GLSL `const` ABI sync checks.
+LINE_COMMENT_ID_RE = re.compile(r"//(.*)$")
+IDENT_RE = re.compile(r"\b([a-z][a-z0-9_]{2,})\b")
 
 # Pure white/black RGB triples permitted in UI make_rgba() calls for alpha tints
 # and dark overlays (no_chrome_rgb).
@@ -539,11 +564,7 @@ def check_token_rules(ctx: FileCtx, toks: list[Tok]) -> None:
     is_subfile = len(parts) >= 3 and parts[0] == "src"
     ui_mod = parts[1] if (len(parts) >= 2 and parts[0] == "src" and parts[1] in ("chrome", "panels", "editor")) else ""
     is_chrome_ui = bool(ui_mod) and not ctx.rel.startswith(CHROME_RGB_EXEMPT_PREFIXES)
-    is_style_metrics_target = (
-        bool(ui_mod)
-        and ctx.rel not in UI_STYLE_FILES
-        and not ctx.rel.startswith("src/panels/light/")
-    )
+    is_style_metrics_target = bool(ui_mod) and ctx.rel not in UI_STYLE_FILES
     is_editor_nonstyle = (ui_mod == "editor" and ctx.rel not in EDITOR_STYLE_FILES)
 
     depth = 0
@@ -1117,6 +1138,176 @@ def check_file(rel: str, rules: frozenset[str]) -> list[Finding]:
     return [f for f in ctx.findings if f.rule in rules]
 
 
+# -----------------------------------------------------------------------------
+# repo-wide checks (exempt_paths & shader_abi)
+# -----------------------------------------------------------------------------
+
+
+def _expand_braces(token: str) -> list[str]:
+    """Expand single-level `{a,b}` brace groups in a shader filename token."""
+    m = re.search(r"\{([^{}]+)\}", token)
+    if not m:
+        return [token]
+    pre = token[:m.start()]
+    post = token[m.end():]
+    out: list[str] = []
+    for alt in m.group(1).split(","):
+        out.extend(_expand_braces(pre + alt + post))
+    return out
+
+
+def _exemption_exists(entry: str) -> bool:
+    """Return True if a path or prefix exemption matches at least one existing path."""
+    p = Path(entry)
+    if p.exists():
+        return True
+    # Handle stem prefixes like 'src/common.' matching src/common.h / src/common.c.
+    if entry.endswith("."):
+        return any(Path(f"{entry}{ext}").exists() for ext in ("h", "c"))
+    return False
+
+
+def check_exempt_paths() -> list[Finding]:
+    """Verify every hardcoded path exemption in check-style.py and clex.py exists on disk."""
+    groups: tuple[tuple[str, tuple[str, ...]], ...] = (
+        ("CHROME_RGB_EXEMPT_PREFIXES", CHROME_RGB_EXEMPT_PREFIXES),
+        ("UI_STYLE_FILES", tuple(sorted(UI_STYLE_FILES))),
+        ("EDITOR_STYLE_FILES", tuple(sorted(EDITOR_STYLE_FILES))),
+        ("CONCURRENCY_ALLOW_PREFIXES", CONCURRENCY_ALLOW_PREFIXES),
+        ("UNBOUNDED_API_ALLOW", tuple(sorted(UNBOUNDED_API_ALLOW))),
+        ("RAW_COMPILER_ALLOW", tuple(sorted(RAW_COMPILER_ALLOW))),
+        ("UNITY_INCLUDE_ALLOW", tuple(sorted(UNITY_INCLUDE_ALLOW))),
+        ("clex.SKIP_DIRS", SKIP_DIRS),
+        ("clex.SKIP_FILES", tuple(sorted(SKIP_FILES))),
+    )
+    findings: list[Finding] = []
+    for name, entries in groups:
+        for entry in entries:
+            if not _exemption_exists(entry):
+                findings.append(Finding(
+                    "scripts/check-style.py", 1, "exempt_paths",
+                    f"stale path exemption in {name}: '{entry}' does not exist",
+                ))
+    return findings
+
+
+def _check_shader_inventory(findings: list[Finding]) -> None:
+    """Cross-check res/shaders/* against src/engine/shaders.c and res/res.md."""
+    shader_dir = Path("res/shaders")
+    if not shader_dir.is_dir():
+        return
+    disk_shaders = sorted(
+        p.name for p in shader_dir.iterdir()
+        if p.is_file() and p.suffix in GLSL_EXTS
+    )
+    disk_set = set(disk_shaders)
+
+    shaders_c = Path("src/engine/shaders.c")
+    if shaders_c.is_file():
+        c_src = shaders_c.read_text(encoding="utf-8")
+        embedded = set(SHADER_EMBED_RE.findall(c_src))
+        for name in sorted(disk_set - embedded):
+            findings.append(Finding(
+                f"res/shaders/{name}", 1, "shader_abi",
+                "shader file is not embedded in src/engine/shaders.c",
+            ))
+        for name in sorted(embedded - disk_set):
+            findings.append(Finding(
+                "src/engine/shaders.c", 1, "shader_abi",
+                f"embedded shader 'res/shaders/{name}' does not exist",
+            ))
+
+    res_md = Path("res/res.md")
+    if res_md.is_file():
+        md_lines = res_md.read_text(encoding="utf-8").splitlines()
+        doc_shaders: dict[str, int] = {}
+        for lno, line in enumerate(md_lines, 1):
+            if "res/shaders/" not in line and not line.lstrip().startswith("| `res/shaders/`"):
+                continue
+            for m in RES_MD_SHADER_TOKEN_RE.finditer(line):
+                for exp in _expand_braces(m.group(1)):
+                    doc_shaders.setdefault(exp, lno)
+        if doc_shaders:
+            for name in sorted(disk_set - set(doc_shaders)):
+                findings.append(Finding(
+                    "res/res.md", 1, "shader_abi",
+                    f"shader '{name}' missing from res/res.md Directory Inventory",
+                ))
+            for name, lno in sorted(doc_shaders.items()):
+                if name not in disk_set:
+                    findings.append(Finding(
+                        "res/res.md", lno, "shader_abi",
+                        f"stale shader '{name}' in res/res.md does not exist in res/shaders/",
+                    ))
+
+
+def _check_shader_structs(idx: SymIndex, findings: list[Finding]) -> None:
+    """Verify every GLSL `struct gpu_*` matches a C `struct gpu_*` with `static_assert`."""
+    for sname, sdefs in sorted(idx.structs.items()):
+        if not sname.startswith("gpu_"):
+            continue
+        glsl_defs = [sd for sd in sdefs if sd.is_glsl]
+        c_defs = [sd for sd in sdefs if not sd.is_glsl]
+        for gd in glsl_defs:
+            if not c_defs:
+                findings.append(Finding(
+                    gd.file, gd.line, "shader_abi",
+                    f"GLSL 'struct {sname}' has no matching C 'struct {sname}' in src/engine/",
+                ))
+            elif sname not in idx.sizeof_asserts:
+                findings.append(Finding(
+                    gd.file, gd.line, "shader_abi",
+                    f"C 'struct {sname}' is missing static_assert(sizeof(struct {sname}) == ...)",
+                ))
+
+
+def _resolve_glsl_c_candidates(gname: str, src_line: str, enums: dict[str, int]) -> list[str]:
+    """Return C enum/constexpr names corresponding to a GLSL constant declaration."""
+    cm = LINE_COMMENT_ID_RE.search(src_line)
+    if cm:
+        hits = [cid for cid in IDENT_RE.findall(cm.group(1)) if cid in enums]
+        if hits:
+            return hits
+    if gname in enums:
+        return [gname]
+    for gpre, cpre in GLSL_ABI_PREFIX_MAP:
+        if gname.startswith(gpre):
+            cand = cpre + gname.removeprefix(gpre)
+            return [cand] if cand in enums else []
+    return []
+
+
+def _check_shader_consts(idx: SymIndex, findings: list[Finding]) -> None:
+    """Verify GLSL `const uint/int` values match C engine enum/constexpr definitions."""
+    line_cache: dict[str, list[str]] = {}
+    for gname, gdecls in sorted(idx.glsl_consts.items()):
+        for gd in gdecls:
+            if gd.value is None:
+                continue
+            lines = line_cache.get(gd.file)
+            if lines is None:
+                lines = Path(gd.file).read_text(encoding="utf-8").splitlines()
+                line_cache[gd.file] = lines
+            src_line = lines[gd.line - 1] if 1 <= gd.line <= len(lines) else ""
+            for cname in _resolve_glsl_c_candidates(gname, src_line, idx.enums):
+                c_val = idx.enums[cname]
+                if c_val != gd.value:
+                    findings.append(Finding(
+                        gd.file, gd.line, "shader_abi",
+                        f"GLSL '{gname} = {gd.value}' disagrees with C '{cname} = {c_val}'",
+                    ))
+
+
+def check_shader_abi() -> list[Finding]:
+    """Run GLSL<->C ABI struct, enum/constant, and shader inventory sync checks."""
+    findings: list[Finding] = []
+    _check_shader_inventory(findings)
+    idx = build_sym_index(("src/engine", "res/shaders"))
+    _check_shader_structs(idx, findings)
+    _check_shader_consts(idx, findings)
+    return findings
+
+
 def resolve_rules(args: argparse.Namespace) -> frozenset[str]:
     """Resolve and validate the active rule set from --rules / --hard CLI flags."""
     if not args.rules:
@@ -1155,6 +1346,13 @@ def main() -> int:
     all_findings: list[Finding] = []
     for rel in files:
         all_findings.extend(check_file(rel, rules))
+    if "exempt_paths" in rules and not args.paths:
+        all_findings.extend(check_exempt_paths())
+    if "shader_abi" in rules and (
+        not args.paths
+        or any(f.startswith(("res/shaders/", "src/engine/")) for f in files)
+    ):
+        all_findings.extend(check_shader_abi())
 
     counts: dict[str, int] = {}
     for f in all_findings:

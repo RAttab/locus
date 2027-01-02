@@ -14,8 +14,13 @@ Detectors (all token-based, advisory exit 0):
   passthrough      1-call static pass-through wrapper called once in the same file
   step_comments    numbered '// 1.' / '// 2.' step comments inside functions > 40 lines
   reentrancy_bool  boolean re-entrancy suppression flag (suppress_*, ignore_*, in_sync, etc.)
+  literal_array_bound  for-loop uses literal bound matching a local fixed-size array (prefer array_len())
+  early_return     redundant else-after-return, large trailing guard if, or terminal asymmetric if/else
   layering         static helper in higher module touching only lower-layer symbols (>= 15L multi-call or >= 25L single-call)
   clones           alpha-renamed token-shingle duplicate blocks (intra- and cross-function)
+  dead_api         non-static function declared in src/ header with zero external references
+  dead_field       internal struct field that is written but never read
+  gpu_perf_scope   raw GL draw/copy/blit/clear call in engine/editor outside engine_perf_scope(..., true)
 """
 
 import argparse
@@ -41,6 +46,7 @@ from clex import (
     strip_attrs,
     tokenize_with_comments,
 )
+from csym import build_index as build_sym_index
 
 # -----------------------------------------------------------------------------
 # rules, thresholds & allowlists
@@ -53,14 +59,39 @@ DEFAULT_ROOTS = ("src", "res/shaders", "bench", "test")
 ALL_RULES = frozenset({
     "file_size", "func_size", "nesting", "param_count", "shared_params",
     "static_cluster", "passthrough", "step_comments", "reentrancy_bool",
-    "layering", "clones",
+    "literal_array_bound", "early_return", "layering", "clones",
+    "dead_api", "dead_field", "gpu_perf_scope",
 })
 
 # Logical display order grouping duplication/hoisting rules before shape/complexity rules.
 RULE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Duplication & Hoisting", ("clones", "static_cluster", "layering", "passthrough")),
-    ("Complexity & Shape", ("nesting", "func_size", "file_size", "param_count", "shared_params", "step_comments", "reentrancy_bool")),
+    ("Dead Code & Contracts", ("dead_api", "dead_field", "gpu_perf_scope")),
+    (
+        "Complexity & Shape",
+        (
+            "nesting", "early_return", "func_size", "file_size", "param_count",
+            "shared_params", "step_comments", "reentrancy_bool", "literal_array_bound",
+        ),
+    ),
 )
+
+# Raw GL GPU work functions audited by gpu_perf_scope in src/engine/ and src/editor/.
+GPU_WORK_CALLS = frozenset({
+    "glCopyImageSubData",
+    "glBlitNamedFramebuffer",
+    "glClearNamedFramebufferfv",
+    "glDrawArrays",
+    "glDrawElements",
+    "render_target_blur",
+})
+
+# One-shot init/alloc/readback/clear helpers exempt from gpu_perf_scope.
+GPU_SCOPE_EXEMPT_FUNCS = frozenset({
+    "render_gl_init", "render_clear", "render_target_clear", "render_target_read",
+    "render_target_alloc", "render_target_resolve", "render_target_end",
+    "light_gl_clear_fbo",
+})
 
 # Operators disqualifying a call's argument list from being a trivial pass-through wrapper.
 PASSTHROUGH_DISALLOWED_OPS = frozenset({
@@ -107,6 +138,19 @@ STEP_COMMENT_RE = re.compile(
 REENTRANCY_NAME_RE = re.compile(
     r"^(?:suppress_|ignore_|skip_sync|in_sync|is_syncing|syncing$|reentrant|in_reentry|mute_)"
 )
+
+# Decimal integer literal with optional C unsigned/long suffixes for literal_array_bound.
+DEC_INT_RE = re.compile(r"^([0-9]+)[uUlL]*$")
+LITERAL_ARRAY_MIN_BOUND = 3
+
+# Early-return / guard-inversion line thresholds for early_return.
+EARLY_RETURN_GUARD_MIN_LINES = 10
+EARLY_RETURN_LOOP_GUARD_MIN_LINES = 12
+EARLY_RETURN_ELSE_MIN_LINES = 4
+EARLY_RETURN_SHORT_MAX_LINES = 3
+
+# Terminal jump keywords that exit the enclosing control path unconditionally.
+JUMP_KEYWORDS = frozenset({"return", "continue", "break"})
 
 # UI layout DSL macros from src/ui/ui_builder.h marking declarative layout builders.
 UI_LAYOUT_CALLS = frozenset({
@@ -764,6 +808,342 @@ def run_reentrancy_bools(files: list[FileInfo]) -> list[Finding]:
     return findings
 
 
+def _parse_dec_int(tok: Tok) -> int | None:
+    """Parse a decimal integer token with optional u/U/l/L suffix, or return None."""
+    if tok.kind != "num":
+        return None
+    m = DEC_INT_RE.match(tok.val)
+    return int(m.group(1)) if m else None
+
+
+def _collect_local_arrays(body: list[Tok]) -> dict[str, int]:
+    """Collect local fixed-size 1D C array declarations `name[N]` (`N >= 3`) in `body`."""
+    arrays: dict[str, int] = {}
+    n = len(body)
+    for i in range(1, n - 3):
+        tk = body[i]
+        if tk.kind != "id" or tk.val in C_KEYWORDS:
+            continue
+        if body[i + 1].val != "[" or body[i + 3].val != "]":
+            continue
+        # Must look like a declaration: preceded by a type/pointer/comma and followed by ; = ,
+        prev = body[i - 1]
+        if not ((prev.kind == "id" and prev.val not in CTRL_KEYWORDS and prev.val != "return")
+                or prev.val in ("*", ",")):
+            continue
+        if i + 4 >= n or body[i + 4].val not in (";", "=", ","):
+            continue
+        sz = _parse_dec_int(body[i + 2])
+        if sz is not None and sz >= LITERAL_ARRAY_MIN_BOUND:
+            arrays[tk.val] = sz
+    return arrays
+
+
+def _find_for_literal_bound(cond: list[Tok]) -> tuple[str, int, str] | None:
+    """Extract `(var, bound, raw_lit)` from a simple `var < N` loop condition."""
+    for i in range(len(cond) - 2):
+        if cond[i].kind != "id" or cond[i + 1].val != "<":
+            continue
+        if i > 0 and cond[i - 1].val in (".", "->"):
+            continue
+        bound = _parse_dec_int(cond[i + 2])
+        if bound is not None and bound >= LITERAL_ARRAY_MIN_BOUND:
+            return (cond[i].val, bound, cond[i + 2].val)
+    return None
+
+
+def _for_body_range(body: list[Tok], after_rparen: int) -> tuple[int, int]:
+    """Return `(start, end)` token slice covering the body of a `for (...)` statement."""
+    n = len(body)
+    if after_rparen >= n:
+        return (n, n)
+    if body[after_rparen].val == "{":
+        return (after_rparen, skip_balanced(body, after_rparen, "{", "}"))
+    j = after_rparen
+    while j < n and body[j].val != ";":
+        if body[j].val == "(":
+            j = skip_balanced(body, j, "(", ")")
+        else:
+            j += 1
+    return (after_rparen, min(j + 1, n))
+
+
+def _split_for_clauses(toks: list[Tok]) -> list[list[Tok]]:
+    """Split a `for (...)` header into semicolon-delimited top-level clauses."""
+    parts: list[list[Tok]] = [[]]
+    depth = 0
+    for tk in toks:
+        if tk.val in ("(", "[", "{"):
+            depth += 1
+        elif tk.val in (")", "]", "}"):
+            depth = max(0, depth - 1)
+        elif tk.val == ";" and depth == 0:
+            parts.append([])
+            continue
+        parts[-1].append(tk)
+    return parts
+
+
+def run_literal_array_bounds(files: list[FileInfo]) -> list[Finding]:
+    """Flag `for (i = 0; i < N; ...)` loops using literal `N` on a local `arr[N]`."""
+    findings: list[Finding] = []
+    for fi in files:
+        if fi.is_glsl:
+            continue
+        fset = frozenset({fi.rel})
+        for fn in fi.funcs:
+            body = fi.toks[fn.body_start + 1 : fn.body_end - 1]
+            arrays = _collect_local_arrays(body)
+            if not arrays:
+                continue
+            n = len(body)
+            for i in range(n - 2):
+                if body[i].kind != "id" or body[i].val != "for" or body[i + 1].val != "(":
+                    continue
+                close = skip_balanced(body, i + 1, "(", ")")
+                clauses = _split_for_clauses(body[i + 2 : close - 1])
+                if len(clauses) != 3:
+                    continue
+                parsed = _find_for_literal_bound(clauses[1])
+                if parsed is None:
+                    continue
+                var, bound, raw_lit = parsed
+                b0, b1 = _for_body_range(body, close)
+                matched = sorted({
+                    body[k].val
+                    for k in range(b0, max(b0, b1 - 3))
+                    if body[k].kind == "id"
+                    and arrays.get(body[k].val) == bound
+                    and body[k + 1].val == "["
+                    and body[k + 2].kind == "id"
+                    and body[k + 2].val == var
+                    and body[k + 3].val == "]"
+                })
+                if matched:
+                    arr_name = matched[0]
+                    findings.append(Finding(
+                        fi.tree, "literal_array_bound", bound, f"lit {raw_lit}",
+                        f"{fi.rel}:{body[i].line}",
+                        f"{fn.name}(): for ({var} < {raw_lit}) indexes {arr_name}[{bound}] — prefer array_len({arr_name})",
+                        fset,
+                    ))
+    return findings
+
+
+def _span_lines(toks: list[Tok], a: int, b: int) -> int:
+    """Return inclusive line count covered by token slice `toks[a:b]`."""
+    if a >= b:
+        return 0
+    return toks[b - 1].line - toks[a].line + 1
+
+
+def _has_ctrl_flow(toks: list[Tok], a: int, b: int) -> bool:
+    """Return True if `toks[a:b]` contains nested control-flow keywords."""
+    return any(toks[k].kind == "id" and toks[k].val in CTRL_KEYWORDS for k in range(a, b))
+
+
+def _skip_stmt(toks: list[Tok], i: int, end: int) -> int:
+    """Return index just past one C/GLSL statement starting at `i` within `toks[:end]`."""
+    if i >= end:
+        return end
+    tk = toks[i]
+    if tk.val == "{":
+        return min(skip_balanced(toks, i, "{", "}"), end)
+    if tk.kind == "id" and tk.val in ("if", "for", "while", "switch"):
+        if i + 1 < end and toks[i + 1].val == "(":
+            j = min(skip_balanced(toks, i + 1, "(", ")"), end)
+            j = _skip_stmt(toks, j, end)
+            if tk.val == "if" and j < end and toks[j].kind == "id" and toks[j].val == "else":
+                j = _skip_stmt(toks, j + 1, end)
+            return j
+    if tk.kind == "id" and tk.val == "do":
+        j = _skip_stmt(toks, i + 1, end)
+        if j < end and toks[j].kind == "id" and toks[j].val == "while":
+            j += 1
+            if j < end and toks[j].val == "(":
+                j = min(skip_balanced(toks, j, "(", ")"), end)
+            if j < end and toks[j].val == ";":
+                j += 1
+        return j
+    if tk.kind == "id" and tk.val in ("case", "default"):
+        j = i + 1
+        while j < end and toks[j].val != ":":
+            j += 1
+        return min(j + 1, end)
+    j = i
+    while j < end:
+        v = toks[j].val
+        if v == ";":
+            return j + 1
+        if v in ("(", "[", "{"):
+            close = {"(": ")", "[": "]", "{": "}"}[v]
+            j = min(skip_balanced(toks, j, v, close), end)
+            continue
+        if v == ":" and j == i + 1 and toks[i].kind == "id":
+            return j + 1
+        j += 1
+    return end
+
+
+def _block_stmts(toks: list[Tok], a: int, b: int) -> list[tuple[int, int]]:
+    """Split top-level statements inside `toks[a:b]` into `(start, end)` ranges."""
+    stmts: list[tuple[int, int]] = []
+    i = a
+    while i < b:
+        if toks[i].val == ";":
+            i += 1
+            continue
+        nxt = _skip_stmt(toks, i, b)
+        if nxt <= i:
+            break
+        stmts.append((i, nxt))
+        i = nxt
+    return stmts
+
+
+def _stmt_ends_with_jump(toks: list[Tok], a: int, b: int) -> bool:
+    """Return True if statement `toks[a:b]` terminates unconditionally in a jump."""
+    if a >= b:
+        return False
+    if toks[a].kind == "id" and toks[a].val in JUMP_KEYWORDS:
+        return True
+    if toks[a].val == "{" and toks[b - 1].val == "}":
+        inner = _block_stmts(toks, a + 1, b - 1)
+        return bool(inner) and _stmt_ends_with_jump(toks, inner[-1][0], inner[-1][1])
+    return False
+
+
+def _parse_if_stmt(toks: list[Tok], a: int, b: int) -> tuple[int, int, int, int] | None:
+    """Parse `if (...) <then> [else <els>]` into `(then_a, then_b, else_a, else_b)`."""
+    if a + 2 >= b or toks[a].kind != "id" or toks[a].val != "if" or toks[a + 1].val != "(":
+        return None
+    then_a = min(skip_balanced(toks, a + 1, "(", ")"), b)
+    if then_a >= b:
+        return None
+    then_b = _skip_stmt(toks, then_a, b)
+    if then_b < b and toks[then_b].kind == "id" and toks[then_b].val == "else":
+        else_a = then_b + 1
+        if else_a < b:
+            return (then_a, then_b, else_a, b)
+    return (then_a, then_b, -1, -1)
+
+
+def _scan_early_return_block(
+    fi: FileInfo,
+    fn: Func,
+    toks: list[Tok],
+    a: int,
+    b: int,
+    *,
+    is_void_root: bool,
+    is_loop_body: bool,
+    out: list[Finding],
+) -> None:
+    """Inspect statements in `toks[a:b]` for early-return and guard-inversion smells."""
+    stmts = _block_stmts(toks, a, b)
+    if not stmts:
+        return
+    fset = frozenset({fi.rel})
+
+    for idx, (sa, sb) in enumerate(stmts):
+        is_last = idx == len(stmts) - 1
+        tk = toks[sa]
+
+        if tk.kind == "id" and tk.val == "if":
+            parsed = _parse_if_stmt(toks, sa, sb)
+            if parsed is None:
+                continue
+            ta, tb, ea, eb = parsed
+            has_else = ea >= 0
+
+            # 1) Redundant `else { ... }` after a `then` branch ending in return/continue/break.
+            if (
+                has_else
+                and toks[ea].val == "{"
+                and _stmt_ends_with_jump(toks, ta, tb)
+                and _span_lines(toks, ea, eb) >= EARLY_RETURN_ELSE_MIN_LINES
+            ):
+                el = _span_lines(toks, ea, eb)
+                out.append(Finding(
+                    fi.tree, "early_return", float(el + 20), f"else {el}L",
+                    f"{fi.rel}:{toks[ea - 1].line}",
+                    f"{fn.name}(): redundant else after return/continue/break — un-indent",
+                    fset,
+                ))
+
+            # 2) Large trailing guard `if (cond) { ... }` with no `else` in void fn or loop.
+            elif not has_else and is_last and toks[ta].val == "{":
+                tl = _span_lines(toks, ta, tb)
+                nested = _has_ctrl_flow(toks, ta + 1, tb - 1)
+                if is_void_root and tl >= EARLY_RETURN_GUARD_MIN_LINES:
+                    out.append(Finding(
+                        fi.tree, "early_return", float(tl + (10 if nested else 0)), f"guard {tl}L",
+                        f"{fi.rel}:{tk.line}",
+                        f"{fn.name}(): trailing if ({tl}L) — invert to early return",
+                        fset,
+                    ))
+                elif is_loop_body and tl >= EARLY_RETURN_LOOP_GUARD_MIN_LINES and nested:
+                    out.append(Finding(
+                        fi.tree, "early_return", float(tl), f"loop-if {tl}L",
+                        f"{fi.rel}:{tk.line}",
+                        f"{fn.name}(): trailing loop if ({tl}L) — invert to continue",
+                        fset,
+                    ))
+
+            # 3) Terminal asymmetric `if (short) ... else { long nested }` in a void function.
+            elif has_else and is_last and is_void_root and toks[ea].val == "{":
+                tl = _span_lines(toks, ta, tb)
+                el = _span_lines(toks, ea, eb)
+                if (
+                    tl <= EARLY_RETURN_SHORT_MAX_LINES
+                    and el >= EARLY_RETURN_GUARD_MIN_LINES
+                    and _has_ctrl_flow(toks, ea + 1, eb - 1)
+                ):
+                    out.append(Finding(
+                        fi.tree, "early_return", float(el), f"asym-else {el}L",
+                        f"{fi.rel}:{tk.line}",
+                        f"{fn.name}(): terminal short if ({tl}L) / nested else ({el}L) — return early",
+                        fset,
+                    ))
+
+            # Recurse into braced `then` / `else` blocks for inner loops and else-after-return.
+            if toks[ta].val == "{":
+                _scan_early_return_block(
+                    fi, fn, toks, ta + 1, tb - 1,
+                    is_void_root=False, is_loop_body=False, out=out,
+                )
+            if has_else and toks[ea].val == "{":
+                _scan_early_return_block(
+                    fi, fn, toks, ea + 1, eb - 1,
+                    is_void_root=False, is_loop_body=False, out=out,
+                )
+            continue
+
+        if tk.kind == "id" and tk.val in ("for", "while") and sa + 1 < sb and toks[sa + 1].val == "(":
+            body_a = min(skip_balanced(toks, sa + 1, "(", ")"), sb)
+            if body_a < sb and toks[body_a].val == "{":
+                _scan_early_return_block(
+                    fi, fn, toks, body_a + 1, sb - 1,
+                    is_void_root=False, is_loop_body=True, out=out,
+                )
+
+
+def run_early_returns(files: list[FileInfo]) -> list[Finding]:
+    """Flag redundant else-after-return, large trailing guard ifs, and terminal asymmetric if/else."""
+    findings: list[Finding] = []
+    for fi in files:
+        for fn in fi.funcs:
+            if fn.name.startswith("t_") or fn.is_ui_layout:
+                continue
+            _scan_early_return_block(
+                fi, fn, fi.toks, fn.body_start + 1, fn.body_end - 1,
+                is_void_root=(fn.ret_norm == "void"),
+                is_loop_body=False,
+                out=findings,
+            )
+    return findings
+
+
 def _func_body_sig(toks: list[Tok], fn: Func) -> tuple[frozenset[str], frozenset[str]]:
     """Extract semantic body tokens (callees & fields; fallback to ops for pure math) and direct callees."""
     body = toks[fn.body_start + 1 : fn.body_end - 1]
@@ -1270,6 +1650,152 @@ def run_clones(files: list[FileInfo]) -> list[Finding]:
 
 
 # -----------------------------------------------------------------------------
+# dead_api, dead_field & gpu_perf_scope detectors (backed by csym.py)
+# -----------------------------------------------------------------------------
+
+
+def _run_dead_api(idx: SymIndex) -> list[Finding]:
+    """Flag non-static header APIs with zero references across src/test/bench."""
+    findings: list[Finding] = []
+    for name, dlist in sorted(idx.decls.items()):
+        if name == "main" or name.startswith("_"):
+            continue
+        hdr_decls = [
+            d for d in dlist
+            if d.kind == "func_decl" and not d.is_static and d.file.startswith("src/")
+        ]
+        if not hdr_decls or idx.ident_refs.get(name):
+            continue
+        decl_files = {d.file for d in dlist if d.kind in ("func_decl", "func_def")}
+        d0 = hdr_decls[0]
+        findings.append(Finding(
+            "src", "dead_api", 100.0, "0 callers",
+            f"{d0.file}:{d0.line}",
+            f"{name}() declared in header has zero references across src/test/bench",
+            frozenset(decl_files),
+        ))
+    return findings
+
+
+def _run_dead_fields(idx: SymIndex) -> list[Finding]:
+    """Flag internal struct fields that are written but never read."""
+    findings: list[Finding] = []
+    seen_fields: set[tuple[str, str, int]] = set()
+    for sname, sdefs in sorted(idx.structs.items()):
+        if sname.startswith("gpu_") or sname.endswith("_vert"):
+            continue
+        for sd in sdefs:
+            if sd.is_glsl or not sd.file.startswith("src/"):
+                continue
+            # Restrict to internal headers (`internal.h`, `types.h`) and `.c` files
+            # so public option structs with unused optional fields stay noise-free.
+            if sd.file.endswith(".h") and not sd.file.endswith(("/internal.h", "/types.h")):
+                continue
+            sub_parents = {
+                f.struct_name.rsplit(".", 1)[-1]
+                for f in sd.fields if "." in f.struct_name
+            }
+            for fld in sd.fields:
+                key = (fld.file, fld.name, fld.line)
+                if fld.name.startswith("_") or fld.name in sub_parents or key in seen_fields:
+                    continue
+                seen_fields.add(key)
+                refs = idx.field_refs.get(fld.name, ())
+                rds = sum(1 for r in refs if not r.is_write)
+                wrs = sum(1 for r in refs if r.is_write)
+                if wrs > 0 and rds == 0:
+                    findings.append(Finding(
+                        "src", "dead_field", 60.0 + wrs, f"write-only ({wrs}w/0r)",
+                        f"{fld.file}:{fld.line}",
+                        f"struct {fld.struct_name}.{fld.name} is written but never read",
+                        frozenset({fld.file}),
+                    ))
+    return findings
+
+
+def run_dead_api_and_fields(rules: frozenset[str]) -> list[Finding]:
+    """Flag zero-caller non-static header APIs and write-only internal struct fields."""
+    idx = build_sym_index()
+    findings: list[Finding] = []
+    if "dead_api" in rules:
+        findings.extend(_run_dead_api(idx))
+    if "dead_field" in rules:
+        findings.extend(_run_dead_fields(idx))
+    return findings
+
+
+def _fn_has_gpu_perf_scope(fi: FileInfo, fn: Func) -> bool:
+    """Return True if `fn` invokes `engine_perf_scope(..., true)`."""
+    toks = fi.toks
+    for i in range(fn.body_start, fn.body_end - 3):
+        if toks[i].kind == "id" and toks[i].val == "engine_perf_scope" and toks[i + 1].val == "(":
+            end = skip_balanced(toks, i + 1, "(", ")")
+            if any(toks[k].kind == "id" and toks[k].val == "true" for k in range(i + 2, end)):
+                return True
+    return False
+
+
+def _fn_callees(fi: FileInfo, fn: Func) -> set[str]:
+    """Return identifier names invoked with `(...)` inside `fn`."""
+    toks = fi.toks
+    out: set[str] = set()
+    for i in range(fn.body_start, fn.body_end - 1):
+        if toks[i].kind == "id" and toks[i + 1].val == "(":
+            out.add(toks[i].val)
+    return out
+
+
+def run_gpu_perf_scope(files: list[FileInfo]) -> list[Finding]:
+    """Flag raw GL GPU work in src/{engine,editor}/ not covered by engine_perf_scope(..., true)."""
+    target_files = [
+        fi for fi in files
+        if not fi.is_glsl and fi.rel.startswith(("src/engine/", "src/editor/"))
+    ]
+    scoped: set[str] = set()
+    callers_by_callee: dict[str, set[str]] = defaultdict(set)
+    gpu_hits: list[tuple[FileInfo, Func, str, int]] = []
+
+    for fi in target_files:
+        for fn in fi.funcs:
+            if _fn_has_gpu_perf_scope(fi, fn):
+                scoped.add(fn.name)
+            callees = _fn_callees(fi, fn)
+            for c in callees:
+                callers_by_callee[c].add(fn.name)
+            toks = fi.toks
+            for i in range(fn.body_start, fn.body_end - 1):
+                if toks[i].kind == "id" and toks[i].val in GPU_WORK_CALLS and toks[i + 1].val == "(":
+                    gpu_hits.append((fi, fn, toks[i].val, toks[i].line))
+
+    # Propagate scoped status down 3 call hops (e.g. scoped caller -> helper -> glDrawArrays).
+    covered = set(scoped)
+    for _ in range(3):
+        added = False
+        for callee, callers in callers_by_callee.items():
+            if callee not in covered and callers and callers.issubset(covered):
+                covered.add(callee)
+                added = True
+        if not added:
+            break
+
+    findings: list[Finding] = []
+    reported: set[tuple[str, str]] = set()
+    for fi, fn, call_name, line in gpu_hits:
+        if fn.name in GPU_SCOPE_EXEMPT_FUNCS or fn.name in covered:
+            continue
+        if (fi.rel, fn.name) in reported:
+            continue
+        reported.add((fi.rel, fn.name))
+        findings.append(Finding(
+            "src", "gpu_perf_scope", 80.0, call_name,
+            f"{fi.rel}:{line}",
+            f"{fn.name}() calls {call_name}() without an active engine_perf_scope(..., true)",
+            frozenset({fi.rel}),
+        ))
+    return findings
+
+
+# -----------------------------------------------------------------------------
 # runner, formatting & cli
 # -----------------------------------------------------------------------------
 
@@ -1300,6 +1826,10 @@ def run_audits(files: list[FileInfo], rules: frozenset[str]) -> list[Finding]:
         findings.extend(run_step_comments(files))
     if "reentrancy_bool" in rules:
         findings.extend(run_reentrancy_bools(files))
+    if "literal_array_bound" in rules:
+        findings.extend(run_literal_array_bounds(files))
+    if "early_return" in rules:
+        findings.extend(run_early_returns(files))
     if "static_cluster" in rules:
         findings.extend(run_static_clusters(files))
     if "passthrough" in rules:
@@ -1308,6 +1838,10 @@ def run_audits(files: list[FileInfo], rules: frozenset[str]) -> list[Finding]:
         findings.extend(run_layering(files, build_module_symbols(files)))
     if "clones" in rules:
         findings.extend(run_clones(files))
+    if rules & {"dead_api", "dead_field"}:
+        findings.extend(run_dead_api_and_fields(rules))
+    if "gpu_perf_scope" in rules:
+        findings.extend(run_gpu_perf_scope(files))
     return findings
 
 

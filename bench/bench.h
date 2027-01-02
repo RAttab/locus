@@ -35,7 +35,11 @@ struct bench_sample
     double value_ns;
     double cpu_ns;
     double gpu_ns;
-    uint64_t vram_bytes;
+    struct
+    {
+        uint64_t total_bytes;
+        uint64_t light_bytes;
+    } vram;
     struct engine_perf_counters counts;
     struct
     {

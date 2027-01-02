@@ -199,8 +199,11 @@ bool str_contains_ci(struct str s, struct str needle)
     if (!needle.len) return true;
     if (s.len < needle.len) return false;
 
+    char lo0 = str_lower_case(needle.str[0]);
+    struct str tail = make_str(needle.str + 1, needle.len - 1);
     for (size_t i = 0; i + needle.len <= s.len; ++i) {
-        if (str_eq_ci(make_str(s.str + i, needle.len), needle))
+        if (str_lower_case(s.str[i]) != lo0) continue;
+        if (str_eq_ci(make_str(s.str + i + 1, tail.len), tail))
             return true;
     }
     return false;

@@ -570,6 +570,11 @@ static void light_tool_cancel_drag(void *ctx)
     editor_light_gizmo_cancel();
 }
 
+static bool light_tool_is_dragging(const void *ctx)
+{
+    return ((const struct light_tool *) ctx)->create_drag.active;
+}
+
 static void light_tool_exit(void *ctx)
 {
     light_tool_cancel_drag(ctx);
@@ -618,5 +623,6 @@ const struct editor_tool_ops editor_light_tool_ops = {
         .render = light_tool_canvas_render,
     },
     .cancel_drag = light_tool_cancel_drag,
+    .is_dragging = light_tool_is_dragging,
     .set_inspect = light_tool_set_inspect,
 };

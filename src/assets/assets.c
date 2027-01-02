@@ -72,6 +72,8 @@ struct str asset_link_kind_str(enum asset_link_kind kind)
 // internal types & helpers
 // -----------------------------------------------------------------------------
 
+constexpr sys_ts cfg_flush_delay = 500 * sys_msec;
+
 struct assets_scan_job
 {
     struct worker *worker;
@@ -115,6 +117,7 @@ struct assets_db
     struct assets_progress last_scan;
     uint32_t gen;
     bool read_only;
+    struct { bool dirty; sys_ts dirty_ts; } flush;
 };
 
 static void assets_embed_store_free(struct assets_embed_store *);
@@ -279,6 +282,7 @@ void assets_db_free(struct assets_db *db)
 {
     if (!db) return;
     assets_db_cancel_scan(db);
+    assets_db_flush_cfg(db);
     assets_cache_free(&db->cache);
     assets_embed_store_free(&db->embeds);
     assets_catalog_free(&db->catalog);
@@ -294,6 +298,12 @@ bool assets_db_poll(struct assets_db *db)
 {
     assert(db);
     assets_cache_poll(&db->cache);
+
+    if (db->flush.dirty &&
+        !engine_wake_pending(db->flush.dirty_ts, cfg_flush_delay, sys_now()))
+    {
+        assets_db_flush_cfg(db);
+    }
 
     if (!db->scan || !worker_done(db->scan->worker)) return false;
 
@@ -329,6 +339,12 @@ bool assets_db_pending(const struct assets_db *db)
     return db->scan != nullptr || assets_cache_pending(&db->cache);
 }
 
+bool assets_db_canvas_pending(const struct assets_db *db)
+{
+    assert(db);
+    return assets_cache_canvas_pending(&db->cache);
+}
+
 uint32_t assets_db_gen(const struct assets_db *db)
 {
     assert(db);
@@ -338,7 +354,15 @@ uint32_t assets_db_gen(const struct assets_db *db)
 uint64_t assets_db_tex_gen(const struct assets_db *db)
 {
     assert(db);
-    return db->cache.tex_gen;
+    return db->cache.tex_gen[cache_tier_thumb]
+         + db->cache.tex_gen[cache_tier_preview]
+         + db->cache.tex_gen[cache_tier_canvas];
+}
+
+uint64_t assets_db_canvas_tex_gen(const struct assets_db *db)
+{
+    assert(db);
+    return db->cache.tex_gen[cache_tier_canvas];
 }
 
 struct str assets_db_prefabs_dir(const struct assets_db *db)
@@ -532,21 +556,68 @@ struct assets_tex assets_db_preview_get(struct assets_db *db, asset_id id)
 
 struct assets_tex assets_db_tex_get(struct assets_db *db, asset_id id)
 {
+    assert(db);
+    if (assets_cache_in_export(&db->cache)) {
+        struct assets_tex tex = {0};
+        if (assets_cache_export_get(&db->cache, id, &tex))
+            return tex;
+        struct cache_src src = {0};
+        if (!assets_db_resolve_src(db, id, &src))
+            return (struct assets_tex) {0};
+        return assets_cache_export_decode(&db->cache, &src);
+    }
+
     struct assets_tex tex = assets_db_lru_get(db, id, cache_tier_canvas, 0U);
     if (tex.tex) return tex;
 
     struct assets_tex thumb = {0};
-    if (cache_lru_get(&db->cache.lru.thumbs, id, 0U, nullptr, &thumb)) {
+    if (assets_cache_thumb_fallback(&db->cache, id, &thumb)) {
         thumb.pending = tex.pending;
         return thumb;
     }
     return tex;
 }
 
+struct assets_tex assets_db_tex_peek(const struct assets_db *db, asset_id id)
+{
+    assert(db);
+    struct assets_tex tex = {0};
+    if (assets_cache_peek_tex(&db->cache, id, &tex))
+        return tex;
+    return (struct assets_tex) {0};
+}
+
+void assets_db_set_gpu_policy(
+        struct assets_db *db, uint32_t budget_mb, uint32_t canvas_max_px)
+{
+    assert(db);
+    assets_cache_set_gpu_policy(&db->cache, budget_mb, canvas_max_px);
+}
+
 void assets_db_set_canvas_budget(struct assets_db *db, size_t bytes)
 {
     assert(db);
     assets_cache_set_canvas_budget(&db->cache, bytes);
+}
+
+struct assets_gpu_stats assets_db_gpu_stats(const struct assets_db *db)
+{
+    assert(db);
+    return assets_cache_gpu_stats(&db->cache);
+}
+
+struct assets_export_guard assets_db_export_begin(struct assets_db *db)
+{
+    if (!db) return (struct assets_export_guard) {0};
+    assets_cache_export_begin(&db->cache);
+    return (struct assets_export_guard) { .db = db };
+}
+
+void assets_db_export_end(struct assets_export_guard *guard)
+{
+    if (!guard || !guard->db) return;
+    assets_cache_export_end(&guard->db->cache);
+    guard->db = nullptr;
 }
 
 bool assets_db_decode_thumb_sync(

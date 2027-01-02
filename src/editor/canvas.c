@@ -539,3 +539,120 @@ void editor_canvas_event(struct editor *ed)
 
     if (ed->pan.active) engine_set_cursor(engine_cursor_hand);
 }
+
+
+// -----------------------------------------------------------------------------
+// overlays: pills, ruler, cursor coords & active layer badge
+// -----------------------------------------------------------------------------
+
+static struct dim editor_pill_dim(const struct editor_pill_style *s, struct str text)
+{
+    struct dim td = font_measure(s->font, text);
+    return make_dim(td.w + s->pad.w * 2, td.h + s->pad.h * 2);
+}
+
+static void editor_draw_pill(
+        render_layer layer_bg, render_layer layer_fg,
+        struct pos p, struct str text, const struct editor_pill_style *s)
+{
+    struct dim d = editor_pill_dim(s, text);
+    struct rect box = make_rect(p.x, p.y, d.w, d.h);
+    render_rect(layer_bg, box, (struct render_rect_opts) {
+        .fill = s->bg,
+        .stroke = s->border.color,
+        .stroke_width = s->border.width,
+        .radius = s->radius,
+    });
+    render_text(layer_fg, s->font, make_pos(box.x + s->pad.w, box.y + s->pad.h), text,
+            (struct render_text_opts) { .fg = s->fg });
+}
+
+static void editor_render_ruler(
+        const struct editor *ed, const struct map *m,
+        render_layer layer_bg, render_layer layer_fg, struct rect area)
+{
+    if (!session_ruler() || !ed->ruler_drag.has_measure) return;
+
+    const typeof(editor_st.overlay.ruler) *rs = &editor_st.overlay.ruler;
+    struct pos sa = editor_world_to_screen(ed->ruler_drag.start);
+    struct pos sb = editor_world_to_screen(ed->ruler_drag.end);
+    render_line(layer_bg, (struct line) { sa, sb }, (struct render_line_opts) {
+        .a_fg = rs->line.color, .width = rs->line.width, .cap = render_cap_round,
+    });
+    struct render_circle_opts copts = {
+        .center = rs->end.fill,
+        .stroke = rs->end.stroke.color,
+        .stroke_width = rs->end.stroke.width,
+    };
+    render_circle(layer_bg, sa, rs->end.radius, copts);
+    render_circle(layer_bg, sb, rs->end.radius, copts);
+
+    double cells = pt_dist(ed->ruler_drag.start, ed->ruler_drag.end);
+    double dist = cells * m->grid.cell.scale;
+    locus_cleanup(strbuf_free) struct strbuf lbl = {0};
+    if (m->grid.unit == map_unit_cells) {
+        strbuf_setf(&lbl, "%.1f cells", cells);
+    }
+    else {
+        struct str u = map_unit_str(m->grid.unit);
+        strbuf_setf(&lbl, "%.1f %.*s \xc2\xb7 %.1f cells", dist, str_fmt(u), cells);
+    }
+
+    struct dim pd = editor_pill_dim(&rs->pill, strbuf_str(&lbl));
+    struct pos lp = make_pos(
+            locus_bound((sa.x + sb.x) / 2 + 8, area.x + 4, locus_max(area.x + 4, area.x + area.w - pd.w - 4)),
+            locus_bound((sa.y + sb.y) / 2 - pd.h - 8, area.y + 4, locus_max(area.y + 4, area.y + area.h - pd.h - 4)));
+    editor_draw_pill(layer_bg, layer_fg, lp, strbuf_str(&lbl), &rs->pill);
+}
+
+static void editor_render_coords(
+        const struct map *m,
+        render_layer layer_bg, render_layer layer_fg, struct rect area)
+{
+    if (!session_coords_on_cursor()) return;
+    struct pos mp = ev_mouse_pos();
+    if (chrome_point_occluded(mp) || !rect_contains(area, mp)) return;
+
+    const typeof(editor_st.overlay.coords) *cs = &editor_st.overlay.coords;
+    struct render_line_opts copts = {
+        .a_fg = cs->cross.color, .width = cs->cross.width, .cap = render_cap_butt,
+    };
+    render_line(layer_bg, (struct line) { make_pos(mp.x - cs->arm, mp.y), make_pos(mp.x + cs->arm, mp.y) }, copts);
+    render_line(layer_bg, (struct line) { make_pos(mp.x, mp.y - cs->arm), make_pos(mp.x, mp.y + cs->arm) }, copts);
+
+    struct map_cell cell = map_grid_pt_to_cell(&m->grid, editor_screen_to_world(mp));
+    locus_cleanup(strbuf_free) struct strbuf buf = {0};
+    map_grid_fmt_cell(cell, &buf);
+
+    struct dim pd = editor_pill_dim(&cs->pill, strbuf_str(&buf));
+    struct pos lp = make_pos(
+            locus_bound(mp.x + 12, area.x + 4, locus_max(area.x + 4, area.x + area.w - pd.w - 4)),
+            locus_bound(mp.y + 12, area.y + 4, locus_max(area.y + 4, area.y + area.h - pd.h - 4)));
+    editor_draw_pill(layer_bg, layer_fg, lp, strbuf_str(&buf), &cs->pill);
+}
+
+static void editor_render_highlight(
+        const struct map *m, render_layer layer_bg, render_layer layer_fg, struct rect area)
+{
+    if (!session_highlight_active()) return;
+    const struct map_layer *layer = map_active_layer((struct map *) m);
+    if (!layer) return;
+
+    const struct editor_pill_style *ps = &editor_st.overlay.highlight.pill;
+    locus_cleanup(strbuf_free) struct strbuf lbl = {0};
+    strbuf_setf(&lbl, "Active: %.*s", str_fmt(strbuf_str(&layer->name)));
+    struct dim pd = editor_pill_dim(ps, strbuf_str(&lbl));
+    struct pos lp = make_pos(
+            locus_max(area.x + 8, area.x + area.w - pd.w - 8),
+            area.y + 8);
+    editor_draw_pill(layer_bg, layer_fg, lp, strbuf_str(&lbl), ps);
+}
+
+void editor_render_canvas_overlays(
+        const struct editor *ed, const struct map *m,
+        render_layer layer_bg, render_layer layer_fg, struct rect area)
+{
+    editor_render_ruler(ed, m, layer_bg, layer_fg, area);
+    editor_render_coords(m, layer_bg, layer_fg, area);
+    editor_render_highlight(m, layer_bg, layer_fg, area);
+}

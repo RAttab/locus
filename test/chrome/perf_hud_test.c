@@ -186,6 +186,10 @@ static void t_perf_hud_interactions_and_layout(void)
     expect(str_contains(ds, str_lit("perf: stages_ms:")));
     expect(str_contains(ds, str_lit("perf: vram ")));
     expect(str_contains(ds, str_lit("perf: vram_cats:")));
+    expect(str_contains(ds, str_lit("perf: gpu_cache=auto(")));
+    expect(str_contains(ds, str_lit("lru_used=")));
+    expect(str_contains(ds, str_lit("max_px=")));
+    expect(str_contains(ds, str_lit("over_budget=")));
 
     chrome_ws_test_headless_end();
 }
@@ -516,8 +520,111 @@ static void t_perf_hud_record_shortcut_and_button(void)
     expect(!engine_perf_rec_active());
     expect(file_exists(strbuf_str(&out_p)));
 
+    locus_cleanup(strbuf_free) struct strbuf dump = {0};
+    chrome_perf_hud_dump(&dump);
+    expect(str_contains(strbuf_str(&dump), str_lit("quality=")));
+    expect(str_contains(strbuf_str(&dump), str_lit("draft=")));
+    expect(str_contains(strbuf_str(&dump), str_lit("eff_scale=")));
+
     chrome_ws_test_headless_end();
     engine_perf_rec_set_out(str_nil());
+}
+
+static void t_perf_hud_vram_over_budget_notice(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_hud_vram_XXXXXX");
+    require(expect(tmp.ok));
+
+    locus_cleanup(strbuf_free) struct strbuf root_dir = {0};
+    path_join(&root_dir, make_str_cstr(tmp.path), str_lit("assets"));
+    test_chrome_write_png(test_loc_here(), strbuf_str(&root_dir),
+            "objects/props/crate.png", 64, make_rgba(180, 120, 60, 255));
+
+    chrome_ws_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(800, 600),
+        .no_msaa = true,
+    });
+    struct assets_db *db = session_assets_db();
+    require_not_null(db);
+    require(assets_db_add_root(db, strbuf_str(&root_dir), asset_kind_object));
+    require(assets_db_scan_sync(db));
+
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    struct str rid = strbuf_str(&assets_db_cfg(db)->roots.v[0].id);
+    locus_cleanup(strbuf_free) struct strbuf uri = {0};
+    strbuf_setf(&uri, "fs:%.*s/objects/props/crate.png", str_fmt(rid));
+    asset_id aid = assets_uri_id(strbuf_str(&uri));
+
+    struct map_object obj = map_object_default();
+    obj.pos = make_pt(m->grid.w * 0.5, m->grid.h * 0.5);
+    map_asset_ref_set(&obj.asset, strbuf_str(&uri), 64, 64);
+    require(expect_ne(session_add_object(lvl->active_layer, &obj), map_id_nil));
+    map_object_free(&obj);
+
+    // Pre-decode canvas texture so it draws immediately during engine_step().
+    (void) assets_db_tex_get(db, aid);
+    chrome_drain_assets();
+    expect(!assets_db_tex_get(db, aid).pending);
+
+    // Shrink budget below single 64x64 texture (21845 B), trigger enqueue, and wait
+    // for upload via assets_db_poll() so the next 2 rendered frames are deterministic.
+    assets_db_set_canvas_budget(db, 10000U);
+    engine_step();
+    sys_ts deadline = sys_now() + 5 * sys_sec;
+    while (assets_db_pending(db) && sys_now() < deadline) {
+        sys_sleep_until(sys_now() + 2 * sys_msec);
+        (void) assets_db_poll(db);
+    }
+    expect_eq(assets_db_gpu_stats(db).canvas.count, 1U);
+    expect(!chrome_status_log_active());
+
+    // Frame 1 over budget: no warning yet (requires 2 consecutive frames).
+    test_stderr_clear();
+    engine_step();
+    expect(assets_db_gpu_stats(db).over_budget);
+    expect(!chrome_status_log_active());
+
+    // Frame 2 consecutive over budget: emits one non-blocking st_warn notice.
+    engine_step();
+    expect(chrome_status_log_active());
+    char wlog[512] = {0};
+    expect_gt(test_stderr_read(wlog, sizeof(wlog)), 0U);
+    expect_not_null(strstr(wlog, "Visible textures"));
+    expect_not_null(strstr(wlog, "exceed"));
+
+    // Dismiss and step frame 3: does not spam again under unchanged budget.
+    chrome_test_click_elem(test_loc_here(), chrome_view_status, "center");
+    expect(!chrome_status_log_active());
+    test_stderr_clear();
+    engine_step();
+    expect(!chrome_status_log_active());
+
+    // Budget change re-arms notice: 1st frame silent, 2nd consecutive frame warns once.
+    assets_db_set_canvas_budget(db, 12000U);
+    engine_step();
+    deadline = sys_now() + 5 * sys_sec;
+    while (assets_db_pending(db) && sys_now() < deadline) {
+        sys_sleep_until(sys_now() + 2 * sys_msec);
+        (void) assets_db_poll(db);
+    }
+    engine_step();
+    expect(!chrome_status_log_active());
+    engine_step();
+    expect(chrome_status_log_active());
+
+    // Explicit MiB budget reflects in perf_hud_dump().
+    struct map_prefs_cfg prefs = *session_prefs();
+    prefs.gpu_cache_mb = 256;
+    expect(session_apply_prefs((struct session_prefs_update) { .prefs = &prefs }));
+    locus_cleanup(strbuf_free) struct strbuf dump = {0};
+    chrome_perf_hud_dump(&dump);
+    expect(str_contains(strbuf_str(&dump), str_lit("perf: gpu_cache=256MiB")));
+
+    chrome_ws_test_headless_end();
 }
 
 
@@ -534,4 +641,5 @@ static const struct test_case perf_hud_tests[] = {
     test_case(perf_hud_paused_reset_peaks),
     test_case(perf_hud_modal_steals_capture),
     test_case(perf_hud_record_shortcut_and_button),
+    test_case(perf_hud_vram_over_budget_notice),
 };

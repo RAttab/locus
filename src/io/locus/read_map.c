@@ -9,8 +9,17 @@
 // -----------------------------------------------------------------------------
 
 static map_id io_locus_resolve_area_op(
-        const struct map_level *lvl, uint64_t area_seq, uint32_t op_ix)
+        const struct map_level *lvl, const struct htable *op_by_seq,
+        uint64_t area_seq, uint32_t op_ix)
 {
+    if (!area_seq) return map_id_nil;
+    if (op_by_seq->cap > 0U) {
+        struct htable_ret r = htable_get(op_by_seq, area_seq);
+        if (!r.ok) return map_id_nil;
+        const struct map_area *a = &lvl->areas.v[r.value - 1U];
+        return (op_ix < a->ops.len) ? a->ops.v[op_ix].id : map_id_nil;
+    }
+
     map_id aid = make_map_id(map_kind_area, area_seq);
     for (size_t i = 0; i < lvl->areas.len; ++i) {
         if (lvl->areas.v[i].id != aid) continue;
@@ -23,9 +32,20 @@ static map_id io_locus_resolve_area_op(
 static bool io_locus_resolve_level_refs(
         struct map_level *lvl, const struct io_locus_lvl_pending *pend)
 {
+    locus_cleanup(htable_free) struct htable op_by_seq = {0};
+    if (lvl->areas.len > 4U) {
+        htable_reserve(&op_by_seq, lvl->areas.len);
+        for (size_t i = 0; i < lvl->areas.len; ++i) {
+            uint64_t seq = map_id_seq(lvl->areas.v[i].id);
+            if (!seq || !htable_put(&op_by_seq, seq, (uint64_t) i + 1U).ok)
+                return false;
+        }
+    }
+
     for (size_t i = 0; i < pend->ptl_hosts.len; ++i) {
         const struct io_locus_ptl_host_pending *ph = &pend->ptl_hosts.v[i];
-        map_id op_id = io_locus_resolve_area_op(lvl, ph->area_seq, ph->op_ix);
+        map_id op_id = io_locus_resolve_area_op(
+                lvl, &op_by_seq, ph->area_seq, ph->op_ix);
         if (op_id == map_id_nil) return false;
         lvl->portals.v[ph->ptl_ix].host.id = op_id;
     }
@@ -38,7 +58,7 @@ static bool io_locus_resolve_level_refs(
         for (size_t k = 0; k < lp->items.len; ++k) {
             const struct io_locus_item_ref *ref = &lp->items.v[k];
             map_id id = ref->is_area_op
-                ? io_locus_resolve_area_op(lvl, ref->area_seq, ref->op_ix)
+                ? io_locus_resolve_area_op(lvl, &op_by_seq, ref->area_seq, ref->op_ix)
                 : ref->id;
             if (id == map_id_nil) return false;
             arr_push(&lvl->layers.v[j].items, id);
@@ -47,51 +67,76 @@ static bool io_locus_resolve_level_refs(
     return true;
 }
 
-static bool io_locus_bvh_insert(
-        struct bvh *bvh, struct bbox bb, map_id id, bvh_node *out_node)
+struct io_locus_bvh_plan
+{
+    arr(struct bvh_bulk_item) items;
+    arr(bvh_node *) targets;
+};
+
+static void io_locus_bvh_plan_free(struct io_locus_bvh_plan *p)
+{
+    arr_free(&p->items);
+    arr_free(&p->targets);
+}
+
+static bool io_locus_bvh_push(
+        struct io_locus_bvh_plan *plan, struct bbox bb, map_id id, bvh_node *target)
 {
     if (!bbox_valid(bb)) return false;
-    bvh_node n = bvh_insert(bvh, bb, id);
-    if (n == bvh_nil) return false;
-    *out_node = n;
+    arr_push(&plan->items, ((struct bvh_bulk_item) { .box = bb, .val = id }));
+    arr_push(&plan->targets, target);
     return true;
 }
 
 static bool io_locus_build_level_bvh(struct map *m, struct map_level *lvl)
 {
+    size_t total = lvl->paths.len + lvl->walls.len + lvl->objects.len +
+        lvl->texts.len + lvl->lights.len + lvl->areas.len +
+        lvl->portals.len + lvl->groups.len;
+    for (size_t i = 0; i < lvl->areas.len; ++i)
+        total += lvl->areas.v[i].ops.len;
+    if (!total) {
+        bvh_clear(&lvl->spatial);
+        return true;
+    }
+
+    locus_cleanup(io_locus_bvh_plan_free) struct io_locus_bvh_plan plan = {0};
+    arr_reserve(&plan.items, total);
+    arr_reserve(&plan.targets, total);
+
     for (size_t i = 0; i < lvl->paths.len; ++i) {
         struct map_path *p = &lvl->paths.v[i];
-        if (!io_locus_bvh_insert(&lvl->spatial, map_path_bounds(p), p->id, &p->spatial_node))
+        if (!io_locus_bvh_push(&plan, map_path_bounds(p), p->id, &p->spatial_node))
             return false;
     }
     for (size_t i = 0; i < lvl->walls.len; ++i) {
         struct map_wall *w = &lvl->walls.v[i];
-        if (!io_locus_bvh_insert(&lvl->spatial, map_wall_bounds(w), w->id, &w->spatial_node))
+        if (!io_locus_bvh_push(&plan, map_wall_bounds(w), w->id, &w->spatial_node))
             return false;
     }
     for (size_t i = 0; i < lvl->objects.len; ++i) {
         struct map_object *o = &lvl->objects.v[i];
-        if (!io_locus_bvh_insert(&lvl->spatial, map_object_bounds(o), o->id, &o->spatial_node))
+        if (!io_locus_bvh_push(&plan, map_object_bounds(o), o->id, &o->spatial_node))
             return false;
     }
     for (size_t i = 0; i < lvl->texts.len; ++i) {
         struct map_text *t = &lvl->texts.v[i];
-        if (!io_locus_bvh_insert(&lvl->spatial, map_text_bounds(t), t->id, &t->spatial_node))
+        if (!io_locus_bvh_push(&plan, map_text_bounds(t), t->id, &t->spatial_node))
             return false;
     }
     for (size_t i = 0; i < lvl->lights.len; ++i) {
         struct map_light *l = &lvl->lights.v[i];
-        if (!io_locus_bvh_insert(&lvl->spatial, map_light_bounds(l), l->id, &l->spatial_node))
+        if (!io_locus_bvh_push(&plan, map_light_bounds(l), l->id, &l->spatial_node))
             return false;
     }
     for (size_t i = 0; i < lvl->areas.len; ++i) {
         struct map_area *a = &lvl->areas.v[i];
-        if (!io_locus_bvh_insert(&lvl->spatial, map_area_bounds(a), a->id, &a->spatial_node))
+        if (!io_locus_bvh_push(&plan, map_area_bounds(a), a->id, &a->spatial_node))
             return false;
         for (size_t j = 0; j < a->ops.len; ++j) {
             struct map_area_op *op = &a->ops.v[j];
-            if (!io_locus_bvh_insert(
-                    &lvl->spatial, map_area_op_bounds(a, op), op->id, &op->spatial_node))
+            if (!io_locus_bvh_push(
+                    &plan, map_area_op_bounds(a, op), op->id, &op->spatial_node))
                 return false;
         }
     }
@@ -102,16 +147,24 @@ static bool io_locus_build_level_bvh(struct map *m, struct map_level *lvl)
         if (ptl->host.id != map_id_nil &&
             !map_resolve_portal_host(m, ptl, &host_tmp, &host))
             return false;
-        if (!io_locus_bvh_insert(
-                &lvl->spatial, map_portal_bounds(ptl, host), ptl->id, &ptl->spatial_node))
+        if (!io_locus_bvh_push(
+                &plan, map_portal_bounds(ptl, host), ptl->id, &ptl->spatial_node))
             return false;
     }
     for (size_t i = 0; i < lvl->groups.len; ++i) {
         struct map_group *g = &lvl->groups.v[i];
         struct bbox bb = map_group_bounds(m, g->id);
-        if (!io_locus_bvh_insert(
-                &lvl->spatial, bbox_valid(bb) ? bb : bbox_nil(), g->id, &g->spatial_node))
+        if (!io_locus_bvh_push(
+                &plan, bbox_valid(bb) ? bb : bbox_nil(), g->id, &g->spatial_node))
             return false;
+    }
+
+    locus_cleanup(arr_cleanup) arr(bvh_node) nodes = {0};
+    arr_resize(&nodes, plan.items.len);
+    bvh_build_bulk(&lvl->spatial, plan.items.v, plan.items.len, nodes.v);
+    for (size_t i = 0; i < plan.items.len; ++i) {
+        if (nodes.v[i] == bvh_nil) return false;
+        *plan.targets.v[i] = nodes.v[i];
     }
     return true;
 }

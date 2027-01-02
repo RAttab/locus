@@ -52,18 +52,25 @@ slow multi-step `llvmpipe` inputs, `1000+` for `render_fuzz`, `500+` for
   AFL_NO_UI=1 make afl-<mod> CASE=<case> AFL_ARGS="-V 600 -b 20"
   AFL_NO_UI=1 make afl-chrome CASE=chrome_fuzz AFL_ARGS="-V 600 -t 3000 -b 0"
   ```
-- **Parallel campaigns across disjoint cases**: Check core count (`nproc`), build
-  once via `make afl-build`, then launch one background command per case pinned to
-  distinct `-b <cpu>` IDs (set `WaitMsBeforeAsync: 500` and
-  `NotificationTimeoutSeconds` above the `-V` limit so each campaign wakes you on
-  completion without polling):
+- **Parallel campaigns across disjoint cases (preferred — single wakeup)**: Build
+  once via `make afl-build`, then run one consolidated command via
+  `scripts/afl-round.py` (or `make afl-round AFL_ROUND_ARGS="..."`). It pins
+  each worker to a distinct CPU core (`-b`), prepares seeds via
+  `scripts/afl-seeds.sh`, optionally runs `scripts/oracle-fuzz.py` (`--oracle`),
+  waits for **all** workers to exit cleanly, and prints one summary table plus
+  exact `san-<mod>` replay commands—avoiding staggered multi-task wakeups:
   ```sh
-  AFL_NO_UI=1 make afl-engine CASE=render_fuzz AFL_ARGS="-V 1800 -b 22"
-  AFL_NO_UI=1 make afl-utils  CASE=color_fuzz  AFL_ARGS="-V 1800 -b 23"
+  ./scripts/afl-round.py --duration 1800 \
+      --case engine:render_fuzz:2 --case utils:color_fuzz --oracle
+  ./scripts/afl-round.py --duration 1800 --all --resume --oracle
+  ./scripts/afl-round.py --duration 600 --mods engine,geom --dry-run
+  ./scripts/afl-round.py --check-only --all
   ```
 - **Resuming or restarting after a >25 min run**: AFL++ protects existing sessions
-  >25 min from accidental overwrite. Pass `AFL_AUTORESUME=1` to resume from
-  `build/afl/out/<case>`, or `rm -rf build/afl/out/<case>` to start fresh.
+  >25 min from accidental overwrite. Pass `--resume` to `scripts/afl-round.py`
+  (or `AFL_AUTORESUME=1` for direct `make afl-<mod>`) to resume from
+  `build/afl/out/<case>`, or `--fresh` / `rm -rf build/afl/out/<case>` to start
+  fresh.
 
 ## Harness Pitfalls & Rules
 
@@ -168,17 +175,24 @@ optionally followed by `sleep-after-task`), run an iterative **build → paralle
    - **Round 2+ (deepening)**: Resume AFL++ with `AFL_AUTORESUME=1` so corpus and
      coverage carry over, stepping up to ~30–50 min rounds (`-V 1800`–`3000`,
      matching `ORACLE_DURATION`) until the remaining budget is consumed.
-   - Launch all campaigns in a round in parallel with `AFL_NO_UI=1`,
-     `WaitMsBeforeAsync: 500`, and `NotificationTimeoutSeconds` set slightly above
-     `-V` (e.g., `-V + 300`), and wait reactively for completion notifications
-     (never poll or `sleep`).
+   - Launch the entire round through **one** `scripts/afl-round.py` invocation
+     (with `WaitMsBeforeAsync: 500` and `NotificationTimeoutSeconds` set slightly
+     above `--duration`, e.g. `duration + 300`) so all AFL++ workers and
+     `--oracle` complete together in a single reactive wakeup (never poll,
+     `sleep`, or fan out 10+ separate background `run_command` tasks per round):
+     ```sh
+     # Round 1 (quick triage blitz):
+     ./scripts/afl-round.py --duration 600 --case engine:render_fuzz:2 \
+         --case chrome:chrome_fuzz:2 --case geom:poly_bool_fuzz --oracle --oracle-clear
+     # Round 2+ (deepening with corpus carryover):
+     ./scripts/afl-round.py --duration 1800 --resume --case engine:render_fuzz:2 \
+         --case chrome:chrome_fuzz:2 --case geom:poly_bool_fuzz --oracle
+     ```
 4. **Between-round triage, fix, and rebuild**:
-   - Wait until **all** running `afl-fuzz` and `oracle-fuzz.py` processes in the
-     round have exited before rebuilding any binary.
-   - Collect stats from `build/afl/out/<case>/default/fuzzer_stats` (and
-     `build/oracle-fuzz/stats.txt` when active) and inspect `crashes/`, `hangs/`,
-     and `build/oracle-fuzz/failures/` on every target (check actual files on disk,
-     not just cumulative `saved_crashes` under `AFL_AUTORESUME=1`).
+   - `scripts/afl-round.py` waits until **all** `afl-fuzz` and `oracle-fuzz.py`
+     processes have exited and prints the per-case stats table plus exact replay
+     commands for any on-disk `crashes/`, `hangs/`, and `oracle-fuzz/failures/`
+     (exiting `0` when clean, `1` when findings exist, `2` on config error).
    - If crashes, hangs, or deep-oracle failures are found:
      1. Replay AFL++ inputs under `san-<mod>` (and `valgrind-<mod>` if needed) with
         `TEST_ARGS="-x <case> --input <file>"`. For deep-oracle findings, inspect

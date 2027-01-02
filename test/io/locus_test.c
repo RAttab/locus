@@ -535,7 +535,7 @@ static void t_locus_roundtrip_and_grid_kinds(void)
     static const enum map_grid_kind kinds[3] = {
         map_grid_square, map_grid_hex_pointy, map_grid_hex_flat,
     };
-    for (size_t k = 0; k < 3; ++k) {
+    for (size_t k = 0; k < array_len(kinds); ++k) {
         struct map_grid g = map_grid_default();
         g.kind = kinds[k];
         if (g.kind == map_grid_square) g.snap.div = map_snap_quarter;
@@ -1368,6 +1368,92 @@ static void t_locus_brush_rejections(void)
     expect_not_null(map_brush_chunk_get_c(&out.map->levels.v[0].brushes.v[0], 1, 0));
 }
 
+static void t_locus_brush_macro_and_legacy_tiles(void)
+{
+    // 1. Multi-chunk scattered round-trip across 8x8 macro-tile packing buckets.
+    locus_cleanup(io_locus_test_cleanup_map) struct map *m = map_alloc((struct map_opts) {
+        .name = str_lit("MacroTiles"),
+    });
+    require_not_null(m);
+    struct map_level *lvl = map_active_level(m);
+    map_id lyr = lvl->layers.v[0].id;
+
+    locus_cleanup(map_brush_free) struct map_brush b = map_brush_default();
+    static const struct { int32_t cx, cy; uint8_t v; } pts[] = {
+        { 0, 0, 11 }, { 7, 7, 22 }, { 8, 0, 33 }, { 9, 1, 44 },
+        { -8, -8, 55 }, { -1, -1, 66 }, { -9, -1, 77 }, { 16, -9, 88 },
+    };
+    for (size_t i = 0; i < array_len(pts); ++i) {
+        struct map_brush_chunk *c = map_brush_chunk_ensure(&b, pts[i].cx, pts[i].cy);
+        require_not_null(c);
+        c->px[(i * 137U) % map_brush_chunk_bytes] = pts[i].v;
+        c->px[map_brush_chunk_bytes - 1U - i] = (uint8_t) (255U - pts[i].v);
+        (void) map_brush_chunk_recount(c);
+    }
+    expect_ne(map_add_brush(m, lyr, &b), map_id_nil);
+
+    locus_cleanup(strbuf_free) struct strbuf saved = {0};
+    locus_cleanup(io_report_free) struct io_report rep = {0};
+    expect(io_locus_save_mem(m, (struct io_locus_save_opts) {0}, &saved, &rep));
+
+    // Bucket (0,0) spans chunks 0..7 -> (tile 0 0 ...), bucket (1,0) spans 8..9 -> (tile 512 0 ...).
+    struct str s = strbuf_str(&saved);
+    expect(str_contains(s, str_lit("(tile 0 0 %\"")));
+    expect(str_contains(s, str_lit("(tile 512 0 %\"")));
+    expect(str_contains(s, str_lit("(tile -512 -512 %\"")));
+
+    locus_cleanup(io_locus_load_out_free) struct io_locus_load_out loaded = {0};
+    expect(io_locus_load_mem(str_lit("<macro>"), s, &loaded, &rep));
+    require_not_null(loaded.map);
+    io_locus_assert_map_eq(loaded.map, m);
+
+    // 2. Backward-compatible loading of > 512 px legacy tiles (aligned 1024x1024 + unaligned 700x700).
+    locus_cleanup(image_free) struct image big_img = image_new(1024, 1024);
+    require(!image_is_nil(big_img));
+    const struct rgba zero_px = make_rgba(0, 0, 0, 255);
+    for (size_t i = 0; i < 1024UL * 1024UL; ++i) big_img.px[i] = zero_px;
+    // Populate chunk (0, 0) and chunk (15, 15) only; middle chunks remain zero and must be skipped.
+    *image_at(&big_img, 5, 7) = make_rgba(111, 111, 111, 255);
+    *image_at(&big_img, 1020, 1021) = make_rgba(222, 222, 222, 255);
+    locus_cleanup(image_buf_free) struct image_buf big_enc = image_encode(&big_img, (struct image_opts) {
+        .format = image_format_webp, .lossless = true,
+    });
+    require(big_enc.data && big_enc.len > 0);
+    locus_cleanup(strbuf_free) struct strbuf big_b64 = {0};
+    b64_encode(big_enc.data, big_enc.len, &big_b64);
+
+    locus_cleanup(image_free) struct image unaligned_img = image_new(700, 700);
+    require(!image_is_nil(unaligned_img));
+    for (size_t i = 0; i < 700UL * 700UL; ++i) unaligned_img.px[i] = zero_px;
+    *image_at(&unaligned_img, 0, 0) = make_rgba(55, 55, 55, 255);
+    *image_at(&unaligned_img, 699, 699) = make_rgba(99, 99, 99, 255);
+    locus_cleanup(image_buf_free) struct image_buf un_enc = image_encode(&unaligned_img, (struct image_opts) {
+        .format = image_format_webp, .lossless = true,
+    });
+    require(un_enc.data && un_enc.len > 0);
+    locus_cleanup(strbuf_free) struct strbuf un_b64 = {0};
+    b64_encode(un_enc.data, un_enc.len, &un_b64);
+
+    locus_cleanup(strbuf_free) struct strbuf legacy_doc = {0};
+    strbuf_setf(&legacy_doc,
+            "(locus-map (version 1) (name \"leg\") (next-id-seq 10) (active-level 1)"
+            " (grid (w 20) (h 20))"
+            " (levels (level (id 1) (name \"L\") (active-layer 2)"
+            "  (layers (layer (id 2) (name \"F\") (shadow-h 0) (slot 1) (items (brush 3))))"
+            "  (brushes (brush (id 3) (layer 2) (origin 0 0) (scale 1.0) (angle 0.0) (tint #FFFFFFFF)"
+            "   (tiles (tile 0 0 %%\"%.*s\") (tile 1056 1056 %%\"%.*s\")))))))",
+            str_fmt(strbuf_str(&big_b64)), str_fmt(strbuf_str(&un_b64)));
+    expect(io_locus_load_mem(str_lit("<legacy>"), strbuf_str(&legacy_doc), &loaded, &rep));
+    require_not_null(loaded.map);
+    const struct map_brush *lb = &loaded.map->levels.v[0].brushes.v[0];
+    expect_eq(lb->chunks.len, 4UL); // (0,0), (15,15) from aligned 1024x1024; (16,16), (27,27) from unaligned
+    expect_eq(map_brush_chunk_get_c(lb, 0, 0)->px[7 * 64 + 5], 111);
+    expect_eq(map_brush_chunk_get_c(lb, 15, 15)->px[(1021 - 960) * 64 + (1020 - 960)], 222);
+    expect_null(map_brush_chunk_get_c(lb, 5, 5));
+    expect_eq(map_brush_chunk_get_c(lb, 16, 16)->px[32 * 64 + 32], 55);
+    expect_eq(map_brush_chunk_get_c(lb, 27, 27)->px[(1755 & 63) * 64 + (1755 & 63)], 99);
+}
+
 
 // -----------------------------------------------------------------------------
 // fuzz: io_locus_fuzz
@@ -1494,5 +1580,6 @@ static const struct test_case locus_tests[] = {
     test_case(locus_export_prefs),
     test_case(locus_brushes_roundtrip_and_embeds),
     test_case(locus_brush_rejections),
+    test_case(locus_brush_macro_and_legacy_tiles),
     test_fuzz_case(io_locus_fuzz),
 };

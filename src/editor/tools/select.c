@@ -90,8 +90,8 @@ static void select_sync_filters(struct select_tool *st)
 static void select_sync_tabs(struct select_tool *st)
 {
     size_t n = session_select_count();
-    if (st->ui.tabs.list.len >= 2 && n != st->last_tab_sel_count) {
-        st->last_tab_sel_count = n;
+    if (st->ui.tabs.list.len >= 2 && n != st->last_tab.sel_count) {
+        st->last_tab.sel_count = n;
         struct strbuf *sb = &st->ui.tabs.list.v[1].str;
         if (n > 0) strbuf_setf(sb, "Inspector (%zu)", n);
         else strbuf_set_cstr(sb, "Inspector");
@@ -99,9 +99,14 @@ static void select_sync_tabs(struct select_tool *st)
         ui_widget_dirty(&st->ui.tabs);
     }
     bool is_obj = (ui_tabs_selected(&st->ui.tabs) == select_tab_objects);
-    ui_node_visible(&st->layout, st->nodes.objects, is_obj);
-    ui_node_visible(&st->layout, st->nodes.inspector, !is_obj);
-    ui_layout_tree_dirty(&st->layout);
+    if (is_obj != st->last_tab.is_obj) {
+        ui_node_visible(&st->layout, st->nodes.objects, is_obj);
+        ui_node_visible(&st->layout, st->nodes.inspector, !is_obj);
+        ui_layout_tree_dirty(&st->layout);
+        st->last_tab.is_obj = is_obj;
+    }
+    if (is_obj && st->tree_cache.dirty)
+        select_tree_sync(st);
 }
 
 static void select_sync_insp_limits(
@@ -694,6 +699,7 @@ static void *select_tool_init(enum session_tool)
     *st = (struct select_tool) {
         .kind_mask = select_kind_all,
         .layer_scope = select_layer_all,
+        .last_tab = { .is_obj = true },
         .nodes = {
             .objects = ui_node_nil,
             .inspector = ui_node_nil,
@@ -724,6 +730,7 @@ static void select_tool_free(void *ctx)
     hset_free(st->seen_nodes);
     st->seen_nodes = nullptr;
     strbuf_free(&st->search_last);
+    strbuf_free(&st->tree_cache.search);
     ui_layout_free_widgets(&st->layout);
     ui_layout_tree_free(&st->layout);
     mem_free(st);
@@ -737,8 +744,22 @@ static struct ui_layout_tree *select_tool_layout(void *ctx)
 static void select_tool_cancel_drag(void *ctx)
 {
     struct select_tool *st = ctx;
+    bool was_dragging = select_tool_is_dragging(st);
     select_cancel_local_drag(st);
     editor_area_bool_cancel_drag();
+    if (was_dragging && !select_tool_is_dragging(st))
+        select_tree_sync(st);
+}
+
+static bool select_tool_is_dragging(const void *ctx)
+{
+    const struct select_tool *st = ctx;
+    return st->drag.kind == select_drag_move ||
+           st->drag.kind == select_drag_portal ||
+           select_gizmo_dragging(st) ||
+           st->curve.drag.active ||
+           st->curve.draw.pulling ||
+           editor_area_bool_is_dragging();
 }
 
 static void select_tool_exit(void *ctx)
@@ -773,5 +794,6 @@ const struct editor_tool_ops editor_select_tool_ops = {
         .render    = select_tool_canvas_render,
     },
     .cancel_drag     = select_tool_cancel_drag,
+    .is_dragging     = select_tool_is_dragging,
     .inspect_tool    = select_tool_inspect_tool,
 };

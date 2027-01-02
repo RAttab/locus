@@ -134,6 +134,8 @@ struct map
     map_layer_def_arr default_layers;
 
     uint64_t next_id_seq;          // Monotonic >= 1; never decremented
+    uint64_t tree_gen;             // Runtime structure/name/layer/order gen (for select_tree)
+    uint64_t edit_gen;             // Runtime monotonic entity gen counter
     struct htable id_index;        // map_id -> packed lookup
     arr(struct map_shift_hook) shift_hooks;
     arr(struct map_free_hook) free_hooks;
@@ -369,4 +371,9 @@ void map_del_shift_hook(struct map *, map_shift_fn, void *ctx);
 [[nodiscard]] bool map_index_rebuild_level(
         struct map *, size_t lvl_ix, uint64_t *out_max_seq);
 
+void map_bump_tree_gen(struct map *);
+void map_entity_bump_gen(struct map *, map_id id);
+void map_bump_cut_gen(struct map *, map_id host_id);
+
 [[nodiscard]] bool map_validate(const struct map *);
+[[nodiscard]] bool map_validate_entity(const struct map *, map_id id);

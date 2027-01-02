@@ -24,8 +24,14 @@ struct editor;
 struct editor_mesh_entry
 {
     map_id id;
-    uint64_t gen;
-    uint64_t pick_gen;
+    struct
+    {
+        uint64_t cache;
+        uint64_t ent;
+        uint64_t host;
+        uint64_t area;
+        uint64_t pick;
+    } gen;
     uint64_t frame_used;
     double tol;
     struct mesh mesh;
@@ -39,7 +45,11 @@ struct editor_mesh_entry
 struct editor_area_geom_entry
 {
     map_id id;
-    uint64_t gen;
+    struct
+    {
+        uint64_t cache;
+        uint64_t area;
+    } gen;
     uint64_t frame_used;
     double tol;
     struct map_area_geom geom;
@@ -48,6 +58,7 @@ struct editor_area_geom_entry
 
 struct editor_mesh_cache
 {
+    const struct map *last_map;
     arr(struct editor_mesh_entry) entries;
     struct htable index; // map_id -> entry_ix + 1
     struct
@@ -64,7 +75,8 @@ struct editor_brush_chunk_entry
     uint64_t key;
     render_atlas_slot slot;
     uint64_t gen;
-    uint64_t nb_gen[8];
+    uint32_t border_sig[8];
+    uint32_t nb_sig[8];
 };
 
 struct editor_brush_cache
@@ -147,12 +159,14 @@ void editor_blur_free(struct editor *);
 void editor_light_free(struct editor *);
 void editor_set_dyn_light(map_id id);
 map_id editor_dyn_light(void);
+void editor_set_live_budget(bool enable);
 void editor_mesh_cache_free(struct editor *);
 void editor_mesh_cache_invalidate(struct editor_mesh_cache *);
 void editor_brush_gpu_free(struct editor *);
 void editor_brush_gpu_track(struct editor *, struct map *);
 void editor_brush_gpu_drop_map(struct editor *, const struct map *);
 void editor_brush_gpu_sweep(struct editor *, const struct map *);
+bool editor_brush_has_chunk_in_bbox(const struct map_brush *, struct bbox);
 void editor_render_invalidate(void);
 
 struct render_proj editor_world_proj(struct rect area);
@@ -169,6 +183,8 @@ struct rect editor_ctx_quad_rect(
         const struct editor_render_ctx *, struct pt center_w, double w_world, double h_world);
 
 void editor_render_entities(const struct editor_render_ctx *ctx);
+void editor_vis_collect_host_portals(
+        const struct editor_render_ctx *rc, map_id host_id, map_portal_ref_arr *out);
 const struct map_area_geom *editor_cache_area_geom(
         struct editor *, const struct map_area *, double tol);
 void editor_render_area_op(

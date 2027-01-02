@@ -23,6 +23,7 @@ map_id map_add_path(struct map *m, map_id layer_id, const struct map_path *src)
     copy.id = map_new_id(m, map_kind_path);
     copy.layer_id = layer_id;
     copy.group_id = map_id_nil;
+    copy.gen = ++m->edit_gen;
     copy.spatial_node = bvh_insert(&lvl->spatial, bb, copy.id);
     if (copy.spatial_node == bvh_nil) {
         map_path_free(&copy);
@@ -33,6 +34,7 @@ map_id map_add_path(struct map *m, map_id layer_id, const struct map_path *src)
     arr_push(&lvl->paths, copy);
     arr_push(&lvl->layers.v[layer_ix].items, copy.id);
     map_index_put(m, copy.id, map_pack_entity_ix(lvl_ix, ent_ix));
+    m->tree_gen++;
     return copy.id;
 }
 
@@ -52,6 +54,8 @@ map_id map_add_wall(struct map *m, map_id layer_id, const struct map_wall *src)
     copy.id = map_new_id(m, map_kind_wall);
     copy.layer_id = layer_id;
     copy.group_id = map_id_nil;
+    copy.gen = ++m->edit_gen;
+    copy.cut_gen = ++m->edit_gen;
     copy.spatial_node = bvh_insert(&lvl->spatial, bb, copy.id);
     if (copy.spatial_node == bvh_nil) {
         map_wall_free(&copy);
@@ -62,6 +66,7 @@ map_id map_add_wall(struct map *m, map_id layer_id, const struct map_wall *src)
     arr_push(&lvl->walls, copy);
     arr_push(&lvl->layers.v[layer_ix].items, copy.id);
     map_index_put(m, copy.id, map_pack_entity_ix(lvl_ix, ent_ix));
+    m->tree_gen++;
     return copy.id;
 }
 
@@ -126,7 +131,10 @@ map_id map_add_portal(struct map *m, map_id layer_id, const struct map_portal *s
     arr_push(&lvl->portals, copy);
     if (host == nullptr)
         arr_push(&lvl->layers.v[layer_ix].items, copy.id);
+    else
+        map_bump_cut_gen(m, copy.host.id);
     map_index_put(m, copy.id, map_pack_entity_ix(lvl_ix, ent_ix));
+    m->tree_gen++;
     return copy.id;
 }
 
@@ -146,6 +154,7 @@ bool map_restore_path(struct map *m, const struct map_path *src)
 
     struct map_level *lvl = &m->levels.v[lvl_ix];
     struct map_path copy = map_path_clone(src);
+    copy.gen = ++m->edit_gen;
     copy.spatial_node = bvh_insert(&lvl->spatial, bb, copy.id);
     if (copy.spatial_node == bvh_nil) {
         map_path_free(&copy);
@@ -157,6 +166,7 @@ bool map_restore_path(struct map *m, const struct map_path *src)
     arr_push(&lvl->layers.v[layer_ix].items, copy.id);
     map_index_put(m, copy.id, map_pack_entity_ix(lvl_ix, ent_ix));
     map_group_attach_restored(m, copy.group_id, copy.id);
+    m->tree_gen++;
     return true;
 }
 
@@ -176,6 +186,8 @@ bool map_restore_wall(struct map *m, const struct map_wall *src)
 
     struct map_level *lvl = &m->levels.v[lvl_ix];
     struct map_wall copy = map_wall_clone(src);
+    copy.gen = ++m->edit_gen;
+    copy.cut_gen = ++m->edit_gen;
     copy.spatial_node = bvh_insert(&lvl->spatial, bb, copy.id);
     if (copy.spatial_node == bvh_nil) {
         map_wall_free(&copy);
@@ -187,6 +199,7 @@ bool map_restore_wall(struct map *m, const struct map_wall *src)
     arr_push(&lvl->layers.v[layer_ix].items, copy.id);
     map_index_put(m, copy.id, map_pack_entity_ix(lvl_ix, ent_ix));
     map_group_attach_restored(m, copy.group_id, copy.id);
+    m->tree_gen++;
     return true;
 }
 
@@ -221,8 +234,11 @@ bool map_restore_portal(struct map *m, const struct map_portal *src)
     arr_push(&lvl->portals, copy);
     if (host == nullptr)
         arr_push(&lvl->layers.v[layer_ix].items, copy.id);
+    else
+        map_bump_cut_gen(m, copy.host.id);
     map_index_put(m, copy.id, map_pack_entity_ix(lvl_ix, ent_ix));
     map_group_attach_restored(m, copy.group_id, copy.id);
+    m->tree_gen++;
     return true;
 }
 
@@ -253,6 +269,7 @@ bool map_del_entity(struct map *m, map_id id)
 
     map_id layer_id = map_id_nil;
     map_id group_id = map_id_nil;
+    map_id portal_host_id = map_id_nil;
     bvh_node node = bvh_nil;
     bool in_items = true;
 
@@ -270,8 +287,9 @@ bool map_del_entity(struct map *m, map_id id)
     else {
         layer_id = lvl->portals.v[ent_ix].layer_id;
         group_id = lvl->portals.v[ent_ix].group_id;
+        portal_host_id = lvl->portals.v[ent_ix].host.id;
         node = lvl->portals.v[ent_ix].spatial_node;
-        in_items = (lvl->portals.v[ent_ix].host.id == map_id_nil);
+        in_items = (portal_host_id == map_id_nil);
     }
 
     if (bvh_valid(&lvl->spatial, node)) bvh_remove(&lvl->spatial, node);
@@ -309,8 +327,11 @@ bool map_del_entity(struct map *m, map_id id)
             map_index_put(m, lvl->portals.v[ent_ix].id, map_pack_entity_ix(lvl_ix, ent_ix));
         }
         lvl->portals.len--;
+        if (portal_host_id != map_id_nil)
+            map_bump_cut_gen(m, portal_host_id);
     }
     map_group_detach_deleted(m, group_id, id);
+    m->tree_gen++;
     return true;
 }
 
@@ -358,6 +379,7 @@ bool map_entity_sync_spatial(struct map *m, map_id id)
         struct bbox bb = map_path_bounds(p);
         if (!bbox_valid(bb)) return false;
         (void) bvh_update(&lvl->spatial, p->spatial_node, bb);
+        p->gen = ++m->edit_gen;
         map_sync_group_chain_spatial(m, p->group_id);
         return true;
     }
@@ -372,6 +394,7 @@ bool map_entity_sync_spatial(struct map *m, map_id id)
         struct bbox bb = map_portal_bounds(ptl, host);
         if (!bbox_valid(bb)) return false;
         (void) bvh_update(&lvl->spatial, ptl->spatial_node, bb);
+        if (ptl->host.id != map_id_nil) map_bump_cut_gen(m, ptl->host.id);
         map_sync_group_chain_spatial(m, ptl->group_id);
         return true;
     }
@@ -380,6 +403,7 @@ bool map_entity_sync_spatial(struct map *m, map_id id)
     struct bbox bb = map_wall_bounds(w);
     if (!bbox_valid(bb)) return false;
     (void) bvh_update(&lvl->spatial, w->spatial_node, bb);
+    w->gen = ++m->edit_gen;
 
     for (size_t i = 0; i < lvl->portals.len; ++i) {
         struct map_portal *ptl = &lvl->portals.v[i];
@@ -454,6 +478,7 @@ bool map_entity_set_layer(struct map *m, map_id id, map_id new_layer_id)
                 lvl->portals.v[i].layer_id = new_layer_id;
         }
     }
+    m->tree_gen++;
     return true;
 }
 
@@ -615,9 +640,16 @@ bool map_layer_reorder_items(
     locus_cleanup(bits_free) struct bits sel = {0};
     if (!map_zorder_build_mask(layer, ids, len, &sel)) return false;
 
-    if (op == map_zorder_front || op == map_zorder_back)
-        return map_zorder_apply_extremum(layer, &sel, op == map_zorder_front);
-    return map_zorder_apply_step(layer, &sel, op == map_zorder_forward);
+    if (op == map_zorder_front || op == map_zorder_back) {
+        if (!map_zorder_apply_extremum(layer, &sel, op == map_zorder_front))
+            return false;
+        m->tree_gen++;
+        return true;
+    }
+    if (!map_zorder_apply_step(layer, &sel, op == map_zorder_forward))
+        return false;
+    m->tree_gen++;
+    return true;
 }
 
 bool map_layer_set_items_order(
@@ -644,6 +676,7 @@ bool map_layer_set_items_order(
 
     if (items != layer->items.v)
         memmove(layer->items.v, items, len * sizeof(items[0]));
+    m->tree_gen++;
     return true;
 }
 

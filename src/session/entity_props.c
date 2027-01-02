@@ -21,10 +21,38 @@ struct session_hist_props
     } prev, next;
 };
 
+static bool session_portal_geom_eq(
+        const struct map_portal *a, const struct map_portal *b)
+{
+    return a->layer_id == b->layer_id
+        && map_asset_ref_eq(&a->asset, &b->asset)
+        && a->host.id == b->host.id
+        && a->host.ring == b->host.ring
+        && a->host.seg.ix == b->host.seg.ix
+        && a->host.seg.t == b->host.seg.t
+        && a->host.offset == b->host.offset
+        && pt_eq(a->pos, b->pos)
+        && a->angle == b->angle
+        && a->scale == b->scale
+        && a->flipped == b->flipped
+        && a->cut.enabled == b->cut.enabled
+        && a->cut.scale == b->cut.scale;
+}
+
+static bool session_portal_light_eq(
+        const struct map_portal *a, const struct map_portal *b)
+{
+    return a->light.state == b->light.state
+        && rgba_eq(a->light.tint, b->light.tint)
+        && a->light.opacity == b->light.opacity;
+}
+
 static bool session_apply_path_snap(struct map *m, map_id id, const struct map_path *src)
 {
     struct map_path *dst = map_path_get(m, id);
     if (!dst) return false;
+    bool tree_diff = !str_eq(strbuf_str(&dst->name), strbuf_str(&src->name))
+        || !map_asset_ref_eq(&dst->style.asset, &src->style.asset);
     map_id saved_id = dst->id;
     map_id saved_layer = dst->layer_id;
     map_id saved_group = dst->group_id;
@@ -36,6 +64,7 @@ static bool session_apply_path_snap(struct map *m, map_id id, const struct map_p
     dst->layer_id = saved_layer;
     dst->group_id = saved_group;
     dst->spatial_node = saved_node;
+    if (tree_diff) map_bump_tree_gen(m);
     return map_entity_sync_spatial(m, id);
 }
 
@@ -43,10 +72,13 @@ static bool session_apply_wall_snap(struct map *m, map_id id, const struct map_w
 {
     struct map_wall *dst = map_wall_get(m, id);
     if (!dst) return false;
+    bool tree_diff = !str_eq(strbuf_str(&dst->name), strbuf_str(&src->name))
+        || !map_asset_ref_eq(&dst->style.asset, &src->style.asset);
     map_id saved_id = dst->id;
     map_id saved_layer = dst->layer_id;
     map_id saved_group = dst->group_id;
     bvh_node saved_node = dst->spatial_node;
+    uint64_t saved_cut_gen = dst->cut_gen;
 
     map_wall_free(dst);
     *dst = map_wall_clone(src);
@@ -54,6 +86,8 @@ static bool session_apply_wall_snap(struct map *m, map_id id, const struct map_w
     dst->layer_id = saved_layer;
     dst->group_id = saved_group;
     dst->spatial_node = saved_node;
+    dst->cut_gen = saved_cut_gen;
+    if (tree_diff) map_bump_tree_gen(m);
     return map_entity_sync_spatial(m, id);
 }
 
@@ -62,6 +96,9 @@ static bool session_apply_portal_snap(struct map *m, map_id id, const struct map
     struct map_portal *dst = map_portal_get(m, id);
     if (!dst) return false;
     if (dst->host.id == src->host.id && dst->layer_id == src->layer_id) {
+        bool tree_diff = !str_eq(strbuf_str(&dst->name), strbuf_str(&src->name))
+            || !map_asset_ref_eq(&dst->asset, &src->asset);
+        bool geom_diff = !session_portal_geom_eq(dst, src);
         map_id saved_id = dst->id;
         map_id saved_group = dst->group_id;
         bvh_node saved_node = dst->spatial_node;
@@ -70,6 +107,9 @@ static bool session_apply_portal_snap(struct map *m, map_id id, const struct map
         dst->id = saved_id;
         dst->group_id = saved_group;
         dst->spatial_node = saved_node;
+        if (tree_diff) map_bump_tree_gen(m);
+        if (geom_diff && dst->host.id != map_id_nil)
+            map_bump_cut_gen(m, dst->host.id);
         return map_entity_sync_spatial(m, id);
     }
 
@@ -256,6 +296,7 @@ static bool session_push_paths_props(
     c->ids = mem_array_alloc_t(*c->ids, req->len);
     c->prev.paths = mem_array_alloc_t(*c->prev.paths, req->len);
     c->next.paths = mem_array_alloc_t(*c->next.paths, req->len);
+    session_delta_mark_begin();
     for (size_t i = 0; i < req->len; ++i) {
         c->ids[i] = req->ids[i];
         c->prev.paths[i] = map_path_clone(map_path_get_c(sess.map, req->ids[i]));
@@ -264,6 +305,21 @@ static bool session_push_paths_props(
         c->next.paths[i].layer_id = c->prev.paths[i].layer_id;
         c->next.paths[i].group_id = c->prev.paths[i].group_id;
         c->next.paths[i].spatial_node = c->prev.paths[i].spatial_node;
+
+        session_val_track(c->ids[i]);
+        float mh = 0.0f;
+        bool inf = false;
+        enum session_light_domain dom = session_light_caster_dom(
+                sess.map, c->prev.paths[i].layer_id, &mh, &inf);
+        struct bbox b0 = map_path_bounds(&c->prev.paths[i]);
+        struct bbox b1 = map_path_bounds(&c->next.paths[i]);
+        session_record_light_edit((struct session_light_edit) {
+            .level_id = map_entity_level_id(sess.map, c->ids[i]),
+            .domains = dom,
+            .inf_height = inf,
+            .max_h = mh,
+            .box = bbox_union(b0, b1),
+        });
     }
 
     struct str lbl = req->label.len ? req->label : str_lit("Edit Paths");
@@ -306,6 +362,8 @@ static bool session_push_walls_props(
     c->ids = mem_array_alloc_t(*c->ids, req->len);
     c->prev.walls = mem_array_alloc_t(*c->prev.walls, req->len);
     c->next.walls = mem_array_alloc_t(*c->next.walls, req->len);
+    locus_cleanup(arr_cleanup) arr(struct session_light_edit) prevs = {0};
+    arr_reserve(&prevs, req->len);
     for (size_t i = 0; i < req->len; ++i) {
         c->ids[i] = req->ids[i];
         c->prev.walls[i] = map_wall_clone(map_wall_get_c(sess.map, req->ids[i]));
@@ -314,15 +372,28 @@ static bool session_push_walls_props(
         c->next.walls[i].layer_id = c->prev.walls[i].layer_id;
         c->next.walls[i].group_id = c->prev.walls[i].group_id;
         c->next.walls[i].spatial_node = c->prev.walls[i].spatial_node;
+
+        session_val_track(c->ids[i]);
+        struct session_light_edit ed = {0};
+        (void) session_capture_ent_light_edit(sess.map, c->ids[i], bbox_nil(), &ed);
+        arr_push(&prevs, ed);
     }
 
     struct str lbl = req->label.len ? req->label : str_lit("Edit Walls");
-    bool ok = session_push_hist(
+    if (!session_push_hist(
             &session_hist_props_ops, c, lbl, req->coalesce_key,
             sizeof(*c) + req->len * 2 * sizeof(*c->prev.walls),
-            session_topic_entities | session_topic_history, req->emit_now);
-    if (ok && changed_out) *changed_out = true;
-    return ok;
+            0, false))
+    {
+        return false;
+    }
+
+    for (size_t i = 0; i < req->len; ++i)
+        session_record_ent_light_merge(&prevs.v[i], sess.map, req->ids[i]);
+    if (req->emit_now)
+        session_emit_post_hist(session_topic_entities | session_topic_history);
+    if (changed_out) *changed_out = true;
+    return true;
 }
 
 static bool session_validate_portal_prop(
@@ -376,6 +447,8 @@ static bool session_push_portals_props(
     c->ids = mem_array_alloc_t(*c->ids, req->len);
     c->prev.portals = mem_array_alloc_t(*c->prev.portals, req->len);
     c->next.portals = mem_array_alloc_t(*c->next.portals, req->len);
+    locus_cleanup(arr_cleanup) arr(struct session_light_edit) edits = {0};
+    arr_reserve(&edits, req->len);
     for (size_t i = 0; i < req->len; ++i) {
         c->ids[i] = req->ids[i];
         c->prev.portals[i] = map_portal_clone(map_portal_get_c(sess.map, req->ids[i]));
@@ -390,15 +463,54 @@ static bool session_push_portals_props(
         else if (!c->next.portals[i].layer_id) {
             c->next.portals[i].layer_id = c->prev.portals[i].layer_id;
         }
+
+        session_val_track(c->ids[i]);
+        bool geom_diff = !session_portal_geom_eq(&c->prev.portals[i], &c->next.portals[i]);
+        bool light_diff = !session_portal_light_eq(&c->prev.portals[i], &c->next.portals[i]);
+        enum map_wall_height wh_prev = session_portal_wall_height(sess.map, &c->prev.portals[i]);
+        enum map_wall_height wh_next = session_portal_wall_height(sess.map, &c->next.portals[i]);
+        float mh = 0.0f;
+        bool inf = false;
+        enum session_light_domain dom = session_light_dom_none;
+        if (geom_diff) {
+            dom = session_light_wall_dom(sess.map, c->prev.portals[i].layer_id, wh_prev, true, &mh, &inf)
+                | session_light_wall_dom(sess.map, c->next.portals[i].layer_id, wh_next, true, &mh, &inf);
+        }
+        else if (light_diff) {
+            dom = session_light_wall_dom(sess.map, c->next.portals[i].layer_id, wh_next, false, &mh, &inf);
+        }
+        struct bbox ed_box = bbox_nil();
+        if (dom != session_light_dom_none) {
+            struct bbox b0 = session_portal_light_bounds(sess.map, &c->prev.portals[i]);
+            struct bbox b1 = session_portal_light_bounds(sess.map, &c->next.portals[i]);
+            ed_box = (bbox_is_nil(b0) || bbox_is_nil(b1)) ? bbox_nil() : bbox_union(b0, b1);
+        }
+        arr_push(&edits, ((struct session_light_edit) {
+            .level_id = map_entity_level_id(sess.map, c->ids[i]),
+            .domains = dom,
+            .inf_height = inf,
+            .max_h = mh,
+            .box = ed_box,
+        }));
     }
 
     struct str lbl = req->label.len ? req->label : str_lit("Edit Portals");
-    bool ok = session_push_hist(
+    if (!session_push_hist(
             &session_hist_props_ops, c, lbl, req->coalesce_key,
             sizeof(*c) + req->len * 2 * sizeof(*c->prev.portals),
-            session_topic_entities | session_topic_history, req->emit_now);
-    if (ok && changed_out) *changed_out = true;
-    return ok;
+            0, false))
+    {
+        return false;
+    }
+
+    for (size_t i = 0; i < req->len; ++i) {
+        if (edits.v[i].domains == session_light_dom_none) continue;
+        session_record_light_edit(edits.v[i]);
+    }
+    if (req->emit_now)
+        session_emit_post_hist(session_topic_entities | session_topic_history);
+    if (changed_out) *changed_out = true;
+    return true;
 }
 
 bool session_set_paths_props(

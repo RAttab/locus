@@ -2701,6 +2701,97 @@ static void t_vis_bounds_1e160(void)
     }
 }
 
+static void t_vis_predicate_fallback_and_cut_snap(void)
+{
+    struct vis_opts opts = { .bounds = make_bbox(-50.0, -50.0, 50.0, 50.0) };
+
+    // 1. Near-collinear segments within double filter uncertainty (1e-16) force
+    //    _Float128 fallback in vis_orient_sign / vis_cross_sign / vis_tree_cmp_vals.
+    struct vis_seg near_col[] = {
+        { make_pt(10.0, -5.0), make_pt(10.0, 5.0) },
+        { make_pt(10.0 + 1e-16, -2.0), make_pt(10.0 + 2e-16, 4.0) },
+        { make_pt(20.0, 0.0), make_pt(20.0, 1e-15) },
+        { make_pt(-10.0, -10.0), make_pt(-10.0, 10.0) },
+    };
+    vis_check_reg_case(test_loc_here(), pt_nil(), near_col, array_len(near_col), opts);
+
+    // 2. +u_min cut vertex landing inside another segment's snap box triggers
+    //    the conditional second noding pass and preserves star-shaped output.
+    struct vis_seg cut_snap[] = {
+        { make_pt(10.0, -5.0), make_pt(10.0, 5.0) },
+        { make_pt(10.0 + 1e-16, 0.0), make_pt(15.0, 4.0) },
+        { make_pt(10.0 - 1e-16, -4.0), make_pt(10.0 - 1e-16, 4.0) },
+    };
+    vis_check_reg_case(test_loc_here(), pt_nil(), cut_snap, array_len(cut_snap), opts);
+
+    // 3. Large-coordinate (1e8) near-coincident vertices exercise vis_grid_search_bucket
+    //    and vis_seg_hits_hot_pt double fast-reject + _Float128 fallback.
+    struct pt big_o = make_pt(1e8, -1e8);
+    struct vis_opts big_opts = {
+        .bounds = make_bbox(big_o.x - 40.0, big_o.y - 40.0, big_o.x + 40.0, big_o.y + 40.0),
+    };
+    struct vis_seg big_segs[] = {
+        { make_pt(big_o.x + 8.0, big_o.y - 5.0), make_pt(big_o.x + 8.0, big_o.y + 5.0) },
+        { make_pt(big_o.x + 8.0 + 1e-7, big_o.y - 3.0), make_pt(big_o.x + 16.0, big_o.y + 3.0) },
+        { make_pt(big_o.x - 8.0, big_o.y - 6.0), make_pt(big_o.x - 8.0, big_o.y + 6.0) },
+    };
+    vis_check_reg_case(test_loc_here(), big_o, big_segs, array_len(big_segs), big_opts);
+
+    // 4. Post-+u_min chord-tilt crossing far from p_cut: splitting segs[0] at y=0
+    //    shifts p_cut by ~0.5 ULP so (p_cut, s.b) crosses segs[1] near y=-40;
+    //    vis_cuts_overlap_segs() must detect the split sub-segment crossing and
+    //    run post-u_min noding so visibility never leaks past x ~ 10.0.
+    {
+        struct vis_opts tilt_opts = {
+            .bounds = make_bbox(-200.0, -200.0, 200.0, 200.0),
+        };
+        struct vis_seg tilt_segs[] = {
+            { make_pt(10.0, -100.0), make_pt(10.0 + 3.0 * 0x1p-49, 100.0) },
+            { make_pt(10.0 + 1.0 * 0x1p-49, -40.0), make_pt(50.0, -35.0) },
+        };
+        vis_check_reg_case(
+                test_loc_here(), pt_nil(), tilt_segs, array_len(tilt_segs), tilt_opts);
+
+        locus_cleanup(poly_free) struct poly tilt_out = {0};
+        expect(vis_poly(pt_nil(), tilt_segs, array_len(tilt_segs), tilt_opts, &tilt_out));
+        expect_eq(tilt_out.rings.len, 1U);
+        for (size_t i = 0; i < tilt_out.verts.len; ++i) {
+            struct pt v = tilt_out.verts.v[i];
+            if (v.y >= -45.0 && v.y <= -30.0)
+                expect_f(v.x <= 10.001, "leaked past x~10 at (%g, %g)", v.x, v.y);
+        }
+        expect(!poly_contains(&tilt_out, make_pt(25.0, -38.0)));
+    }
+
+    // 5. Subnormal numerator magnitudes (m_na, m_nb < 0x1p-960) paired with a
+    //    large event ray u ~ 0x1p900 must bypass the double filter in
+    //    vis_tree_cmp_vals() and order via exact 113-bit arithmetic.
+    {
+        double s = 0x1p-535;
+        struct pt front_end = make_pt((0.5 + 0x1p-8) * s, (1.25 - 0x1p-8) * s);
+        struct pt back_start = make_pt((0.875 + 0x1p-9) * s, (0.875 + 0x1p-9) * s);
+        struct vis_opts sub_opts = {
+            .bounds = make_bbox(-0x1p900, -0x1p900, 0x1p900, 0x1p900),
+        };
+        struct vis_seg sub_segs[] = {
+            { make_pt((1.5 + 0x1p-8) * s, (0.25 + 0x1p-8) * s), front_end },
+            { back_start, make_pt(0.25 * s, 2.0 * s) },
+        };
+        locus_cleanup(poly_free) struct poly sub_out = {0};
+        expect(vis_poly(pt_nil(), sub_segs, array_len(sub_segs), sub_opts, &sub_out));
+        expect_eq(sub_out.rings.len, 1U);
+
+        bool saw_front_end = false;
+        bool saw_back_start = false;
+        for (size_t i = 0; i < sub_out.verts.len; ++i) {
+            if (pt_eq(sub_out.verts.v[i], front_end)) saw_front_end = true;
+            if (pt_eq(sub_out.verts.v[i], back_start)) saw_back_start = true;
+        }
+        expect(saw_front_end);
+        expect(!saw_back_start);
+    }
+}
+
 static void t_vis_fuzz(void)
 {
     locus_cleanup(poly_free) struct poly out = {0};
@@ -2728,5 +2819,6 @@ static const struct test_case vis_tests[] = {
     test_case(vis_regressions_afl),
     test_case(vis_errors_and_split_budget),
     test_case(vis_bounds_1e160),
+    test_case(vis_predicate_fallback_and_cut_snap),
     test_fuzz_case(vis_fuzz),
 };

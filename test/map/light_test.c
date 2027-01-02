@@ -653,24 +653,46 @@ static void t_light_presets_and_prefs(void)
     expect(map_light_preset_cfg_load(&disk_lp, path_str));
     expect_eq(disk_lp.user.len, loaded.user.len);
 
-    // Prefs light-scale: missing -> 1.0f, snapping, & invalid rejection.
+    // Prefs light-quality + draft-mode & legacy light-scale migration.
     struct map_prefs_cfg prefs = {0};
     expect(map_prefs_cfg_load_mem(&prefs, str_lit("<old>"),
             str_lit("(prefs (gpu-cache-mb 512))")));
-    expect_near((double) prefs.light_scale, (double) map_prefs_light_scale_def, 1e-6);
+    expect_eq(prefs.light_quality, map_light_quality_auto);
+    expect_eq(prefs.draft_mode, map_draft_auto);
 
-    expect(map_prefs_cfg_load_mem(&prefs, str_lit("<snap>"),
-            str_lit("(prefs (light-scale 0.3))")));
-    expect_near((double) prefs.light_scale, (double) map_prefs_light_scale_half, 1e-6);
+    expect(map_prefs_cfg_load_mem(&prefs, str_lit("<legacy_low>"),
+            str_lit("(prefs (light-scale 0.25))")));
+    expect_eq(prefs.light_quality, map_light_quality_low);
 
-    expect(map_prefs_cfg_load_mem(&prefs, str_lit("<snap2>"),
-            str_lit("(prefs (light-scale 0.9))")));
-    expect_near((double) prefs.light_scale, (double) map_prefs_light_scale_def, 1e-6);
+    expect(map_prefs_cfg_load_mem(&prefs, str_lit("<legacy_med>"),
+            str_lit("(prefs (light-scale 0.5))")));
+    expect_eq(prefs.light_quality, map_light_quality_medium);
+
+    expect(map_prefs_cfg_load_mem(&prefs, str_lit("<legacy_auto>"),
+            str_lit("(prefs (light-scale 1.0))")));
+    expect_eq(prefs.light_quality, map_light_quality_auto);
+
+    // Explicit light-quality takes precedence over legacy light-scale in any order.
+    expect(map_prefs_cfg_load_mem(&prefs, str_lit("<explicit_before>"),
+            str_lit("(prefs (light-quality high) (light-scale 0.25))")));
+    expect_eq(prefs.light_quality, map_light_quality_high);
+
+    expect(map_prefs_cfg_load_mem(&prefs, str_lit("<explicit_after>"),
+            str_lit("(prefs (light-scale 0.25) (light-quality high))")));
+    expect_eq(prefs.light_quality, map_light_quality_high);
 
     test_stderr_clear();
     expect(!map_prefs_cfg_load_mem(&prefs, str_lit("<bad_ls>"),
             str_lit("(prefs (light-scale 0))")));
-    expect_near((double) prefs.light_scale, (double) map_prefs_light_scale_def, 1e-6);
+    expect_eq(prefs.light_quality, map_light_quality_auto);
+
+    expect(!map_prefs_cfg_load_mem(&prefs, str_lit("<bad_lq>"),
+            str_lit("(prefs (light-quality ultra))")));
+    expect_eq(prefs.light_quality, map_light_quality_auto);
+
+    expect(!map_prefs_cfg_load_mem(&prefs, str_lit("<bad_dm>"),
+            str_lit("(prefs (draft-mode always))")));
+    expect_eq(prefs.draft_mode, map_draft_auto);
     test_stderr_clear();
 }
 

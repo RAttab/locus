@@ -800,3 +800,70 @@ static void t_editor_brush_headless_render(void)
     editor_test_check_stderr(test_loc_here());
     editor_test_headless_end();
 }
+
+static void t_editor_brush_border_sig_isolation(void)
+{
+    editor_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(640, 480),
+        .no_msaa = true,
+    });
+    test_stderr_clear();
+    engine_perf_set_detailed(engine_perf_src_hud, true);
+
+    struct map *m = session_map();
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    session_set_grid(false);
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(2.0, 1.0));
+
+    struct map_brush src = map_brush_default();
+    map_id bid = session_brush_stroke_begin(lvl->active_layer, map_id_nil, &src, false);
+    map_brush_free(&src);
+    require(expect_ne(bid, map_id_nil));
+
+    // Seed interior cells in adjacent chunks (0, 0) [0..2) and (1, 0) [2..4).
+    struct map_brush_dab init_dab = { .mode = map_brush_paint, .radius = 0.35, .strength = 1.0 };
+    expect(session_brush_stroke_dab(make_pt(1.0, 1.0), &init_dab));
+    expect(session_brush_stroke_dab(make_pt(3.0, 1.0), &init_dab));
+    expect_ne(session_brush_stroke_commit(str_lit("Seed")), hist_id_nil);
+
+    engine_step();
+    engine_perf_flush();
+    const struct engine_perf_frame *f1 = engine_perf_latest_ready();
+    require_not_null(f1);
+    expect_eq(f1->counts.cache.brush_uploads, 2U);
+
+    // Interior edit inside chunk (1, 0) must NOT re-upload neighbor (0, 0) -> 1 upload.
+    require(expect_ne(session_brush_stroke_begin(lvl->active_layer, bid, nullptr, false), map_id_nil));
+    struct map_brush_dab int_dab = { .mode = map_brush_erase, .radius = 0.25, .strength = 1.0 };
+    expect(session_brush_stroke_dab(make_pt(3.0, 1.0), &int_dab));
+    expect_ne(session_brush_stroke_commit(str_lit("Interior")), hist_id_nil);
+
+    engine_step();
+    engine_perf_flush();
+    const struct engine_perf_frame *f2 = engine_perf_latest_ready();
+    require_not_null(f2);
+    expect_eq(f2->counts.cache.brush_uploads, 1U);
+
+    // Border edit touching x=0 seam of chunk (1, 0) ONLY updates neighbor (0, 0) via border_sig -> 2 uploads.
+    struct map_brush *br = map_brush_get(m, bid);
+    require_not_null(br);
+    struct map_brush_chunk *c1 = map_brush_chunk_get(br, 1, 0);
+    require_not_null(c1);
+    c1->px[32 * map_brush_chunk_px + 0] = 255;
+    (void) map_brush_chunk_recount(c1);
+    c1->gen = ++br->gen;
+    br->gen++;
+
+    engine_step();
+    engine_perf_flush();
+    const struct engine_perf_frame *f3 = engine_perf_latest_ready();
+    require_not_null(f3);
+    expect_eq(f3->counts.cache.brush_uploads, 2U);
+
+    engine_perf_set_detailed(engine_perf_src_hud, false);
+    editor_test_check_stderr(test_loc_here());
+    editor_test_headless_end();
+}

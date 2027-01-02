@@ -107,15 +107,19 @@ static bool map_insert_area_common(
     *copy = (struct map_area) {0};
 
     struct map_area *installed = &lvl->areas.v[area_ix];
+    installed->gen = ++m->edit_gen;
     map_index_put(m, installed->id, map_pack_entity_ix(lvl_ix, area_ix));
     for (size_t j = 0; j < installed->ops.len; ++j) {
         struct map_area_op *op = &installed->ops.v[j];
+        op->gen = ++m->edit_gen;
+        op->cut_gen = ++m->edit_gen;
         size_t lyr_lvl = 0, lyr_ix = 0;
         bool ok = map_lookup_layer_ix(m, op->layer_id, &lyr_lvl, &lyr_ix);
         assert(ok && lyr_lvl == lvl_ix);
         arr_push(&lvl->layers.v[lyr_ix].items, op->id);
         map_index_put(m, op->id, map_pack_area_op_ix(lvl_ix, area_ix, j));
     }
+    m->tree_gen++;
     return true;
 }
 
@@ -182,6 +186,8 @@ static map_id map_insert_area_op_common(
     if (!bbox_valid(bb)) return map_id_nil;
 
     if (is_new) copy->id = map_new_id(m, map_kind_area_op);
+    copy->gen = ++m->edit_gen;
+    copy->cut_gen = ++m->edit_gen;
     copy->spatial_node = bvh_insert(&lvl->spatial, bb, copy->id);
     if (copy->spatial_node == bvh_nil) return map_id_nil;
 
@@ -191,6 +197,7 @@ static map_id map_insert_area_op_common(
     *copy = (struct map_area_op) {0};
     arr_push(&lvl->layers.v[dst_layer].items, id);
     map_index_put(m, id, map_pack_area_op_ix(lvl_ix, area_ix, op_ix));
+    m->tree_gen++;
     return id;
 }
 
@@ -241,6 +248,7 @@ bool map_del_area_op(struct map *m, map_id op_id)
     map_area_op_free(op);
     arr_erase(&area->ops, ix.op_ix);
     map_reindex_area_ops(m, ix.lvl_ix, ix.area_ix, ix.op_ix);
+    m->tree_gen++;
     return true;
 }
 
@@ -273,6 +281,7 @@ static bool map_del_area_entity(struct map *m, map_id area_id)
         map_reindex_area_ops(m, lvl_ix, area_ix, 0);
     }
     lvl->areas.len--;
+    m->tree_gen++;
     return true;
 }
 
@@ -312,6 +321,7 @@ bool map_area_op_move(struct map *m, map_id op_id, size_t to_ix)
     assert(slots.len == ids.len);
     for (size_t k = 0; k < slots.len; ++k)
         layer->items.v[slots.v[k]] = ids.v[k];
+    m->tree_gen++;
     return true;
 }
 
@@ -347,6 +357,7 @@ static bool map_sync_area_op_spatial(struct map *m, map_id op_id)
     struct bbox bb = map_area_op_bounds(area, op);
     if (!bbox_valid(bb)) return false;
     (void) bvh_update(&lvl->spatial, op->spatial_node, bb);
+    op->gen = ++m->edit_gen;
     if (op->kind == map_area_op_wall)
         map_sync_host_portals(m, lvl, op->id);
     return true;
@@ -372,8 +383,10 @@ static bool map_sync_area_spatial(struct map *m, map_id area_id)
     }
 
     (void) bvh_update(&lvl->spatial, area->spatial_node, bb);
+    area->gen = ++m->edit_gen;
     for (size_t j = 0; j < area->ops.len; ++j) {
         struct map_area_op *op = &area->ops.v[j];
+        op->gen = ++m->edit_gen;
         (void) bvh_update(&lvl->spatial, op->spatial_node, obbs.v[j]);
         if (op->kind == map_area_op_wall)
             map_sync_host_portals(m, lvl, op->id);
@@ -398,6 +411,7 @@ static bool map_set_area_op_layer(
                 lvl->portals.v[i].layer_id = new_layer_id;
         }
     }
+    m->tree_gen++;
     return true;
 }
 

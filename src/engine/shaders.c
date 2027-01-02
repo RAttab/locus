@@ -18,6 +18,7 @@ enum render_shader : unsigned
     shader_mesh,
     shader_light_height,
     shader_light_mip,
+    shader_light_roof_mip,
     shader_light_ao,
     shader_light_accum,
     shader_light_denoise,
@@ -116,6 +117,10 @@ static constexpr uint8_t db_shader_light_mip_frag[] = {
 #embed "res/shaders/light_mip.frag"
 };
 
+static constexpr uint8_t db_shader_light_roof_mip_frag[] = {
+#embed "res/shaders/light_roof_mip.frag"
+};
+
 static constexpr uint8_t db_shader_light_ao_frag[] = {
 #embed "res/shaders/light_ao.frag"
 };
@@ -180,6 +185,12 @@ static const struct shader_spec shaders_db[shader_len] = {
         .name = "light_mip",
         .vert = shader_src_make("light_fs.vert", db_shader_light_fs_vert),
         .frag = shader_src_make("light_mip.frag", db_shader_light_mip_frag),
+        .no_viewport = true,
+    },
+    [shader_light_roof_mip] = {
+        .name = "light_roof_mip",
+        .vert = shader_src_make("light_fs.vert", db_shader_light_fs_vert),
+        .frag = shader_src_make("light_roof_mip.frag", db_shader_light_roof_mip_frag),
         .no_viewport = true,
     },
     [shader_light_ao] = {

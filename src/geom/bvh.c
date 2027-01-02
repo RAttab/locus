@@ -182,50 +182,117 @@ static void bvh_sync_up(struct bvh *b, bvh_node cur)
     }
 }
 
-// Branch-and-bound DFS minimizing SAH quarter-perimeter insertion cost.
-static bvh_node bvh_best_sibling(const struct bvh *b, struct bbox leaf_box)
+struct bvh_heap_item
 {
-    struct bvh_dfs_item
-    {
-        bvh_node node;
-        double inherited;
-    };
+    double inh;
+    bvh_node node;
+};
 
-    struct bvh_dfs_item stack[bvh_stack_cap];
-    size_t sp = 0;
-    stack[sp++] = (struct bvh_dfs_item) { .node = b->root, .inherited = 0.0 };
+struct bvh_heap
+{
+    struct bvh_heap_item *v;
+    size_t len, cap;
+    struct bvh_heap_item stack[bvh_stack_cap];
+    arr(struct bvh_heap_item) dyn;
+};
 
-    double leaf_q = bvh_qperim(leaf_box);
-    double best_cost = INFINITY;
-    bvh_node best = b->root;
+static inline void bvh_heap_free(struct bvh_heap *h)
+{
+    arr_free(&h->dyn);
+}
 
-    while (sp > 0) {
-        struct bvh_dfs_item it = stack[--sp];
-        if (leaf_q + it.inherited >= best_cost) continue;
+static inline bool bvh_heap_less(struct bvh_heap_item a, struct bvh_heap_item b)
+{
+    return (a.inh != b.inh) ? (a.inh < b.inh) : (a.node < b.node);
+}
 
-        const struct bvh_node_data *n = &b->pool.v[it.node];
-        double u_q = bvh_qperim(bbox_union(n->box, leaf_box));
-        double cost = u_q + it.inherited;
-        if (cost < best_cost) {
-            best_cost = cost;
-            best = it.node;
-        }
-        if (n->height == 0) continue;
-
-        double child_inh = it.inherited + (u_q - bvh_qperim(n->box));
-        if (leaf_q + child_inh >= best_cost) continue;
-
-        // Push higher-cost child first so lower-cost branch is popped first.
-        double l_q = bvh_qperim(bbox_union(b->pool.v[n->left].box, leaf_box));
-        double r_q = bvh_qperim(bbox_union(b->pool.v[n->right].box, leaf_box));
-        assert(sp + 2 <= bvh_stack_cap);
-        if (l_q <= r_q) {
-            stack[sp++] = (struct bvh_dfs_item) { n->right, child_inh };
-            stack[sp++] = (struct bvh_dfs_item) { n->left, child_inh };
+static void bvh_heap_push(struct bvh_heap *h, struct bvh_heap_item item)
+{
+    if (unlikely(h->len == h->cap)) {
+        size_t next_cap = h->cap * 2U;
+        if (h->v == h->stack) {
+            arr_reserve(&h->dyn, next_cap);
+            memcpy(h->dyn.v, h->stack, h->len * sizeof(*h->v));
         }
         else {
-            stack[sp++] = (struct bvh_dfs_item) { n->left, child_inh };
-            stack[sp++] = (struct bvh_dfs_item) { n->right, child_inh };
+            arr_reserve(&h->dyn, next_cap);
+        }
+        h->v = h->dyn.v;
+        h->cap = h->dyn.cap;
+    }
+
+    size_t i = h->len++;
+    while (i > 0) {
+        size_t p = (i - 1U) / 2U;
+        if (!bvh_heap_less(item, h->v[p])) break;
+        h->v[i] = h->v[p];
+        i = p;
+    }
+    h->v[i] = item;
+}
+
+static struct bvh_heap_item bvh_heap_pop(struct bvh_heap *h)
+{
+    struct bvh_heap_item top = h->v[0];
+    struct bvh_heap_item last = h->v[--h->len];
+    if (h->len == 0) return top;
+
+    size_t i = 0;
+    while (true) {
+        size_t l = 2U * i + 1U;
+        if (l >= h->len) break;
+        size_t r = l + 1U;
+        size_t best = (r < h->len && bvh_heap_less(h->v[r], h->v[l])) ? r : l;
+        if (!bvh_heap_less(h->v[best], last)) break;
+        h->v[i] = h->v[best];
+        i = best;
+    }
+    h->v[i] = last;
+    return top;
+}
+
+// Branch-and-bound best-first search minimizing SAH quarter-perimeter insertion cost.
+static bvh_node bvh_best_sibling(const struct bvh *b, struct bbox leaf_box)
+{
+    const struct bvh_node_data *v = b->pool.v;
+    double leaf_q = bvh_qperim(leaf_box);
+    bvh_node best = b->root;
+    double root_uq = bvh_qperim(bbox_union(v[best].box, leaf_box));
+    double best_cost = root_uq;
+    if (v[best].height == 0) return best;
+
+    double root_inh = root_uq - bvh_qperim(v[best].box);
+    if (!(leaf_q + root_inh < best_cost)) return best;
+
+    locus_cleanup(bvh_heap_free) struct bvh_heap heap = {
+        .cap = bvh_stack_cap,
+    };
+    heap.v = heap.stack;
+    bvh_heap_push(&heap, (struct bvh_heap_item) { .inh = root_inh, .node = best });
+
+    while (heap.len > 0) {
+        struct bvh_heap_item cur = bvh_heap_pop(&heap);
+        if (!(leaf_q + cur.inh < best_cost)) break;
+
+        const struct bvh_node_data *n = &v[cur.node];
+        bvh_node c[2] = { n->left, n->right };
+        double u_q[2] = {
+            bvh_qperim(bbox_union(v[c[0]].box, leaf_box)),
+            bvh_qperim(bbox_union(v[c[1]].box, leaf_box)),
+        };
+        double cost[2] = { u_q[0] + cur.inh, u_q[1] + cur.inh };
+
+        for (size_t k = 0; k < 2; ++k) {
+            if (cost[k] < best_cost) {
+                best_cost = cost[k];
+                best = c[k];
+            }
+        }
+        for (size_t k = 0; k < 2; ++k) {
+            if (v[c[k]].height == 0) continue;
+            double c_inh = cur.inh + (u_q[k] - bvh_qperim(v[c[k]].box));
+            if (leaf_q + c_inh < best_cost)
+                bvh_heap_push(&heap, (struct bvh_heap_item) { .inh = c_inh, .node = c[k] });
         }
     }
 
@@ -332,6 +399,130 @@ void bvh_clear(struct bvh *b)
     b->root = bvh_nil;
     b->free_head = bvh_nil;
     b->len = 0;
+}
+
+void bvh_reserve(struct bvh *b, size_t leaf_cap)
+{
+    assert(b);
+    if (leaf_cap == 0) return;
+    size_t need = 0;
+    assert(!ckd_mul(&need, leaf_cap, 2U) && !ckd_add(&need, need, 1U));
+    assert(need <= UINT32_MAX);
+    arr_reserve(&b->pool, need);
+}
+
+struct bvh_bulk_work
+{
+    struct pt center;
+    uint32_t orig_ix;
+};
+
+static inline bool bvh_bulk_less(
+        struct bvh_bulk_work a, struct bvh_bulk_work b, bool use_x)
+{
+    double va = use_x ? a.center.x : a.center.y;
+    double vb = use_x ? b.center.x : b.center.y;
+    if (va != vb) return va < vb;
+    return a.orig_ix < b.orig_ix;
+}
+
+static void bvh_bulk_nth(struct bvh_bulk_work *w, size_t n, size_t k, bool use_x)
+{
+    size_t lo = 0;
+    size_t hi = n - 1U;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2U;
+        if (bvh_bulk_less(w[mid], w[lo], use_x)) w[mid] = locus_xchg(&w[lo], w[mid]);
+        if (bvh_bulk_less(w[hi], w[lo], use_x))  w[hi] = locus_xchg(&w[lo], w[hi]);
+        if (bvh_bulk_less(w[hi], w[mid], use_x)) w[hi] = locus_xchg(&w[mid], w[hi]);
+
+        struct bvh_bulk_work pivot = w[mid];
+        size_t i = lo;
+        size_t j = hi;
+        while (true) {
+            while (bvh_bulk_less(w[i], pivot, use_x)) i++;
+            while (bvh_bulk_less(pivot, w[j], use_x)) j--;
+            if (i >= j) break;
+            w[i] = locus_xchg(&w[j], w[i]);
+            i++;
+            j--;
+        }
+        if (k <= j) hi = j;
+        else lo = j + 1U;
+    }
+}
+
+static bvh_node bvh_build_bulk_rec(
+        struct bvh *b, struct bvh_bulk_work *w, size_t n,
+        const struct bvh_bulk_item *items, bvh_node parent, bvh_node *opt_out_nodes)
+{
+    if (n == 1U) {
+        bvh_node u = bvh_alloc_node(b);
+        uint32_t ix = w[0].orig_ix;
+        struct bbox box = items[ix].box;
+        b->pool.v[u] = (struct bvh_node_data) {
+            .box = bvh_fatten(box, b->fat_pad, pt_nil()),
+            .parent = parent,
+            .height = 0,
+            .tight = box,
+            .val = items[ix].val,
+        };
+        if (opt_out_nodes) opt_out_nodes[ix] = u;
+        return u;
+    }
+
+    double min_x = w[0].center.x, max_x = min_x;
+    double min_y = w[0].center.y, max_y = min_y;
+    for (size_t i = 1; i < n; ++i) {
+        min_x = locus_min(min_x, w[i].center.x);
+        max_x = locus_max(max_x, w[i].center.x);
+        min_y = locus_min(min_y, w[i].center.y);
+        max_y = locus_max(max_y, w[i].center.y);
+    }
+    bool use_x = (0.5 * max_x - 0.5 * min_x) >= (0.5 * max_y - 0.5 * min_y);
+    size_t mid = n / 2U;
+    bvh_bulk_nth(w, n, mid, use_x);
+
+    bvh_node u = bvh_alloc_node(b);
+    b->pool.v[u].parent = parent;
+    bvh_node l = bvh_build_bulk_rec(b, w, mid, items, u, opt_out_nodes);
+    bvh_node r = bvh_build_bulk_rec(b, w + mid, n - mid, items, u, opt_out_nodes);
+    b->pool.v[u].left = l;
+    b->pool.v[u].right = r;
+    bvh_node_sync(b, u);
+    return u;
+}
+
+void bvh_build_bulk(
+        struct bvh *b, const struct bvh_bulk_item *items, size_t len,
+        bvh_node *opt_out_nodes)
+{
+    assert(b && isfinite(b->fat_pad) && b->fat_pad >= 0.0);
+    assert(len <= UINT32_MAX);
+    assert(!len || items);
+
+    bvh_clear(b);
+    if (!len) return;
+
+    if (opt_out_nodes) {
+        for (size_t i = 0; i < len; ++i)
+            opt_out_nodes[i] = bvh_nil;
+    }
+
+    locus_cleanup(arr_cleanup) arr(struct bvh_bulk_work) work = {0};
+    arr_reserve(&work, len);
+    for (size_t i = 0; i < len; ++i) {
+        if (!bbox_valid(items[i].box)) continue;
+        arr_push(&work, ((struct bvh_bulk_work) {
+            .center = bbox_center(items[i].box),
+            .orig_ix = (uint32_t) i,
+        }));
+    }
+    if (!work.len) return;
+
+    bvh_reserve(b, work.len);
+    b->root = bvh_build_bulk_rec(b, work.v, work.len, items, bvh_nil, opt_out_nodes);
+    b->len = (uint32_t) work.len;
 }
 
 int32_t bvh_height(const struct bvh *b)
