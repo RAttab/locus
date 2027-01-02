@@ -452,10 +452,11 @@ static void session_brush_stroke_cancel_impl(bool emit)
 
     bool need_emit = emit &&
         (sess.brush_stroke.created.id != map_id_nil || sess.brush_stroke.dirty);
+    bool deleted_created = false;
 
     if (sess.map) {
         if (sess.brush_stroke.created.id != map_id_nil) {
-            (void) map_del_entity(sess.map, sess.brush_stroke.created.id);
+            deleted_created = map_del_entity(sess.map, sess.brush_stroke.created.id);
         }
         else {
             for (size_t i = 0; i < sess.brush_stroke.targets.len; ++i) {
@@ -472,7 +473,8 @@ static void session_brush_stroke_cancel_impl(bool emit)
 
     assert(map_validate(sess.map));
     session_record_caster_light_edit(cancel_layer, bbox_nil());
-    session_emit(session_topic_entities);
+    if (deleted_created) session_emit_post_hist(session_topic_entities);
+    else session_emit(session_topic_entities);
 }
 
 void session_brush_stroke_cancel(void)
@@ -677,7 +679,7 @@ hist_id session_brush_stroke_commit(struct str label)
             session_brush_stroke_clear_buffers();
             if (br) (void) map_del_entity(sess.map, tmp_id);
             assert(map_validate(sess.map));
-            session_emit(session_topic_entities);
+            session_emit_post_hist(session_topic_entities);
             return hist_id_nil;
         }
     }

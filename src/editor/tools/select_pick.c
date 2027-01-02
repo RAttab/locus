@@ -141,7 +141,7 @@ static map_id select_pick_layer_items(
             const struct map_area_op *op = map_area_op_get_c(m, id, &area);
             if (!op || !area) continue;
             const struct map_area_geom *geom = editor_active
-                ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol) : nullptr;
+                ? editor_cache_area_geom(editor_active, m, area, editor_curve_canvas_tol) : nullptr;
             if (geom && map_area_op_contains(geom, op, world, tol_w)) return area->id;
             continue;
         }
@@ -204,7 +204,7 @@ static map_id select_pick_at(
             const struct map_area *area = &lvl->areas.v[ai - 1U];
             if (area->ops.len > 0) continue;
             const struct map_area_geom *geom = editor_active
-                ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol) : nullptr;
+                ? editor_cache_area_geom(editor_active, m, area, editor_curve_canvas_tol) : nullptr;
             if (!geom) continue;
             if (map_area_hit_outline(geom, world, tol_w, nullptr, nullptr) ||
                 map_area_hit_island(geom, world, nullptr))
@@ -684,7 +684,7 @@ static void select_enter_double_click(
 
     const struct map_area *area = map_area_get_c(m, hit);
     const struct map_area_geom *geom = (editor_active && area)
-        ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol) : nullptr;
+        ? editor_cache_area_geom(editor_active, m, area, editor_curve_canvas_tol) : nullptr;
     uint32_t ring_id = map_area_ring_nil;
     if (geom &&
         !map_area_hit_outline(geom, wp, locus_max(12.0 / ppc, 0.25), &ring_id, nullptr))

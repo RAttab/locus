@@ -474,5 +474,39 @@ static void t_session_export_presets_cfg(void)
     expect(session_dirty());
     expect(log.topics & session_topic_history);
 
+    // Loading a map cancels an active brush stroke cleanly without carrying stale handles.
+    {
+        locus_cleanup(strbuf_free) struct strbuf mem_out = {0};
+        locus_cleanup(io_report_free) struct io_report rep = {0};
+        require(session_save_locus_mem(false, nullptr, 0, &mem_out, &rep));
+
+        map_id lyr0 = map_active_level_c(session_map())->layers.v[0].id;
+        locus_cleanup(map_brush_free) struct map_brush bsrc = map_brush_default();
+        strbuf_set_cstr(&bsrc.name, "LiveStroke");
+        map_asset_ref_set(&bsrc.asset, str_lit("fs:d/live.png"), 256, 256);
+        map_id stroke_b = session_brush_stroke_begin(lyr0, map_id_nil, &bsrc, false);
+        require(expect_ne(stroke_b, map_id_nil));
+        struct map_brush_dab dab = {
+            .mode = map_brush_paint,
+            .radius = 0.5,
+            .softness = 0.5,
+            .strength = 0.8,
+        };
+        expect(session_brush_stroke_dab(make_pt(2.0, 2.0), &dab));
+        expect(session_brush_stroke_active());
+
+        expect(session_load_locus_mem(str_lit("<cancel-stroke>"), strbuf_str(&mem_out), &rep));
+        expect(!session_brush_stroke_active());
+        expect(map_validate(session_map()));
+
+        map_id new_lyr0 = map_active_level_c(session_map())->layers.v[0].id;
+        map_id post_b = session_brush_stroke_begin(new_lyr0, map_id_nil, &bsrc, false);
+        require(expect_ne(post_b, map_id_nil));
+        expect(session_brush_stroke_dab(make_pt(3.0, 3.0), &dab));
+        expect_ne(session_brush_stroke_commit(str_lit("Post Load")), hist_id_nil);
+        expect(!session_brush_stroke_active());
+        expect(map_validate(session_map()));
+    }
+
     session_test_end(&log);
 }

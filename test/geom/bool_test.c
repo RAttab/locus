@@ -1063,6 +1063,35 @@ static void t_bool_wide_coords_regression(void)
         expect_eq(out.rings.len, 1U);
         bool_check_wide_poly_valid(test_loc_here(), &out);
     }
+
+    // 3. Full +/-DBL_MAX box where quantized +/-2^29 * step overflows to +/-Inf before clamp.
+    {
+        static const struct pt max_box[] = {
+            { -DBL_MAX, -DBL_MAX }, { DBL_MAX, -DBL_MAX },
+            { DBL_MAX, DBL_MAX }, { -DBL_MAX, DBL_MAX },
+        };
+        static const struct pt mid_box[] = {
+            { -0.5 * DBL_MAX, -0.5 * DBL_MAX }, { 0.5 * DBL_MAX, -0.5 * DBL_MAX },
+            { 0.5 * DBL_MAX, 0.5 * DBL_MAX }, { -0.5 * DBL_MAX, 0.5 * DBL_MAX },
+        };
+        locus_cleanup(poly_free) struct poly a = {0};
+        locus_cleanup(poly_free) struct poly b = {0};
+        locus_cleanup(poly_free) struct poly out = {0};
+        poly_add_ring(&a, max_box, array_len(max_box), poly_ring_outer);
+        poly_add_ring(&b, mid_box, array_len(mid_box), poly_ring_outer);
+
+        expect(poly_clean(&a, &out));
+        expect_eq(out.rings.len, 1U);
+        bool_check_wide_poly_valid(test_loc_here(), &out);
+
+        expect(poly_bool(&a, &b, poly_bool_union, &out));
+        expect_eq(out.rings.len, 1U);
+        bool_check_wide_poly_valid(test_loc_here(), &out);
+
+        expect(poly_bool(&a, &b, poly_bool_diff, &out));
+        expect_eq(out.rings.len, 2U);
+        bool_check_wide_poly_valid(test_loc_here(), &out);
+    }
 }
 
 

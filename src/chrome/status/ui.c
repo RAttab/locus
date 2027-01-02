@@ -52,6 +52,7 @@ struct chrome_status_pop
 {
     bool open;
     bool is_layer;
+    struct ui_panel panel;
     struct rect rect;
     struct rect anchor;
     struct ui_scroll scroll;

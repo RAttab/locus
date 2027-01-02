@@ -74,6 +74,7 @@ static void assets_embed_copy_entry(
         arr_reserve(&dst->links, src->links_len);
         for (size_t k = 0; k < src->links_len; ++k) {
             const struct assets_embed_link *lk = &src->links[k];
+            if (str_empty(lk->target_uri) || assets_str_has_ctrl(lk->target_uri)) continue;
             asset_id tid = assets_uri_id(lk->target_uri);
             if (tid == asset_id_nil || lk->kind >= asset_link_len) continue;
             arr_push(&dst->links, ((struct assets_link) {
@@ -110,7 +111,9 @@ void assets_db_set_embeds(
 
     for (size_t i = 0; i < len; ++i) {
         const struct assets_embed_entry *src = &entries[i];
-        if (str_empty(src->uri) || !src->bytes || !src->bytes_len) continue;
+        if (str_empty(src->uri) || assets_str_has_ctrl(src->uri)
+         || !src->bytes || !src->bytes_len)
+            continue;
         asset_id id = assets_uri_id(src->uri);
         if (id == asset_id_nil) continue;
 

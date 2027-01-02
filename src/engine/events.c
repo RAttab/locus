@@ -599,8 +599,8 @@ const struct ev_mouse *ev_mouse(void)
 
     if (unlikely(events.mouse.update)) {
         events.mouse.update = false;
-        ev->d.x = ev->p.x - events.mouse.prev.x;
-        ev->d.y = ev->p.y - events.mouse.prev.y;
+        ev->d.x = unit_saturate_sub(ev->p.x, events.mouse.prev.x);
+        ev->d.y = unit_saturate_sub(ev->p.y, events.mouse.prev.y);
         events.mouse.prev = ev->p;
     }
 

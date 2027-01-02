@@ -65,16 +65,35 @@ struct editor_mesh_key
     uint64_t host;
     uint64_t area;
     uint64_t pick;
+    uint64_t dims;
 };
+
+static void editor_mesh_cache_sync(
+        struct editor_mesh_cache *c, const struct map *m)
+{
+    const struct assets_db *db = session_assets_db();
+    uint32_t db_gen = db ? assets_db_gen(db) : 0U;
+    if (c->last_map != m || c->last_db.ptr != db || c->last_db.gen != db_gen) {
+        c->gen++;
+        c->last_map = m;
+        c->last_db.ptr = db;
+        c->last_db.gen = db_gen;
+    }
+}
+
+static uint64_t editor_hash_ref_dims(uint64_t h, const struct map_asset_ref *ref)
+{
+    if (!ref) return h;
+    h = hash_value(h, ref->w);
+    h = hash_value(h, ref->h);
+    return h;
+}
 
 static struct editor_mesh_entry *editor_mesh_cache_slot(
         struct editor_mesh_cache *c, const struct map *m, map_id id,
         double tol, struct editor_mesh_key key, bool *out_fresh)
 {
-    if (c->last_map != m) {
-        c->gen++;
-        c->last_map = m;
-    }
+    editor_mesh_cache_sync(c, m);
 
     struct htable_ret r = htable_get(&c->index, id);
     struct editor_mesh_entry *e = nullptr;
@@ -84,7 +103,7 @@ static struct editor_mesh_entry *editor_mesh_cache_slot(
         e = &c->entries.v[ix];
         if (e->gen.cache == c->gen && e->gen.ent == key.ent &&
             e->gen.host == key.host && e->gen.area == key.area &&
-            e->gen.pick == key.pick &&
+            e->gen.pick == key.pick && e->gen.dims == key.dims &&
             fabs(e->tol - tol) <= 0.25 * e->tol && e->valid)
         {
             e->frame_used = c->frame;
@@ -332,27 +351,43 @@ static void editor_pick_portals_free(struct editor_pick_portals *pp)
     arr_free(&pp->refs);
 }
 
-static const struct map_portal *const *editor_resolve_anchored_pick_portals(
-        const map_portal_ref_arr *anchored, struct editor_pick_portals *out)
+static const struct map_portal *const *editor_resolve_cut_portals(
+        const map_portal_ref_arr *anchored, bool allow_pick,
+        struct editor_pick_portals *out)
 {
-    if (!anchored->len || !session_pick_active()) return anchored->v;
+    if (!anchored->len) return anchored->v;
+    bool picking = allow_pick && session_pick_active();
+    bool any_clone = false;
 
-    arr_reserve(&out->clones, anchored->len);
-    arr_reserve(&out->refs, anchored->len);
     for (size_t i = 0; i < anchored->len; ++i) {
+        const struct map_portal *p = anchored->v[i];
         struct map_asset_ref pr = {0};
-        if (session_pick_entity_asset(anchored->v[i]->id, &pr)) {
-            struct map_portal cp = map_portal_clone(anchored->v[i]);
+        bool picked = picking && session_pick_entity_asset(p->id, &pr);
+        const struct map_asset_ref *eff = picked ? &pr : &p->asset;
+        bool need_dims = (!eff->w || !eff->h) && !strbuf_empty(&eff->uri);
+        if (!picked && !need_dims) {
+            if (any_clone) arr_push(&out->refs, p);
+            continue;
+        }
+
+        if (!any_clone) {
+            arr_reserve(&out->clones, anchored->len);
+            arr_reserve(&out->refs, anchored->len);
+            for (size_t j = 0; j < i; ++j)
+                arr_push(&out->refs, anchored->v[j]);
+            any_clone = true;
+        }
+
+        struct map_portal cp = map_portal_clone(p);
+        if (picked) {
             map_asset_ref_free(&cp.asset);
             cp.asset = pr;
-            arr_push(&out->clones, cp);
-            arr_push(&out->refs, arr_last(&out->clones));
         }
-        else {
-            arr_push(&out->refs, anchored->v[i]);
-        }
+        editor_ref_fill_dims(&cp.asset);
+        arr_push(&out->clones, cp);
+        arr_push(&out->refs, arr_last(&out->clones));
     }
-    return out->refs.v;
+    return any_clone ? out->refs.v : anchored->v;
 }
 
 static struct editor_mesh_entry *editor_ensure_entity_entry(
@@ -366,6 +401,14 @@ static struct editor_mesh_entry *editor_ensure_entity_entry(
     const struct map_wall *wall = (kind == map_kind_wall) ? map_wall_get_c(m, id) : nullptr;
     if (!path && !wall) return nullptr;
 
+    locus_cleanup(map_asset_ref_free) struct map_asset_ref pick_ref = {0};
+    const struct map_asset_ref *eff_ref = path ? &path->style.asset : &wall->style.asset;
+    if (allow_pick)
+        editor_resolve_entity_asset(nullptr, id, eff_ref, &pick_ref, &eff_ref);
+
+    struct map_asset_ref eff_asset = *eff_ref;
+    editor_ref_fill_dims(&eff_asset);
+
     uint64_t pgen = (allow_pick && (session_picking_entity(id) ||
                                     (wall && session_picking_portal_host(id))))
         ? session_pick_gen() : 0;
@@ -373,6 +416,7 @@ static struct editor_mesh_entry *editor_ensure_entity_entry(
         .ent = path ? path->gen : wall->gen,
         .host = wall ? wall->cut_gen : 0U,
         .pick = pgen,
+        .dims = editor_hash_ref_dims(hash_init(), &eff_asset),
     };
 
     bool fresh = false;
@@ -384,35 +428,23 @@ static struct editor_mesh_entry *editor_ensure_entity_entry(
     engine_perf_scope(engine_perf_stage_mesh_cache, false);
 
     if (path) {
-        struct map_asset_ref pick_ref = {0};
-        const struct map_asset_ref *eff_ref = &path->style.asset;
-        if (allow_pick)
-            editor_resolve_entity_asset(nullptr, path->id, &path->style.asset, &pick_ref, &eff_ref);
         struct map_path eff = *path;
-        eff.style.asset = *eff_ref;
+        eff.style.asset = eff_asset;
         e->valid = map_path_build_mesh(&eff, tol, &e->mesh, &e->flat);
-        map_asset_ref_free(&pick_ref);
     }
     else {
-        struct map_asset_ref pick_ref = {0};
-        const struct map_asset_ref *eff_ref = &wall->style.asset;
-        if (allow_pick)
-            editor_resolve_entity_asset(nullptr, wall->id, &wall->style.asset, &pick_ref, &eff_ref);
-
         locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
         map_wall_portals_collect(m, wall->id, &anchored);
 
         locus_cleanup(editor_pick_portals_free) struct editor_pick_portals pp = {0};
-        const struct map_portal *const *cut_ptls = allow_pick
-            ? editor_resolve_anchored_pick_portals(&anchored, &pp)
-            : anchored.v;
+        const struct map_portal *const *cut_ptls = editor_resolve_cut_portals(
+                &anchored, allow_pick, &pp);
 
         struct map_wall eff = *wall;
-        eff.style.asset = *eff_ref;
+        eff.style.asset = eff_asset;
         e->valid = map_wall_build_split(
                 &eff, cut_ptls, anchored.len, tol,
                 (struct map_wall_out) { .mesh = &e->mesh, .caps = &e->caps, .flat = &e->flat });
-        map_asset_ref_free(&pick_ref);
     }
 
     e->gen.cache = ed->cache.gen;
@@ -420,6 +452,7 @@ static struct editor_mesh_entry *editor_ensure_entity_entry(
     e->gen.host = key.host;
     e->gen.area = 0U;
     e->gen.pick = pgen;
+    e->gen.dims = key.dims;
     e->tol = tol;
     return e->valid ? e : nullptr;
 }

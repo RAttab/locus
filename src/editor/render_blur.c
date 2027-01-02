@@ -374,23 +374,40 @@ static bool editor_prepare_below_blur(
 static bool editor_export_blur_below(
         const struct editor_render_ctx *ctx,
         bool show_lighting,
-        struct render_target **out_dst)
+        struct render_target **out_dst,
+        struct uv *out_uv)
 {
     *out_dst = nullptr;
+    *out_uv = uv_fbo();
     const struct map_level *below_lvl = editor_blur_below_level(ctx);
     if (!below_lvl) return false;
 
     struct engine_scale sc = { 1.0f, 1.0f };
     struct dim half_vp = editor_blur_half_vp(ctx->area, sc);
+    unit margin = (unit) ceil(3.0 * (double) editor_st.canvas.blur.radius);
+    struct dim ov_vp = make_dim(half_vp.w + 2 * margin, half_vp.h + 2 * margin);
+    struct rect ov_area = make_rect(
+            0, 0,
+            locus_max((unit) 1, (unit) lround((double) ov_vp.w / 0.5)),
+            locus_max((unit) 1, (unit) lround((double) ov_vp.h / 0.5)));
+
+    double tx_w = ctx->world_proj.w / (double) half_vp.w;
+    double tx_h = ctx->world_proj.h / (double) half_vp.h;
+    struct render_proj blur_world = make_render_proj(
+            ctx->world_proj.x - (double) margin * tx_w,
+            ctx->world_proj.y - (double) margin * tx_h,
+            (double) ov_vp.w * tx_w,
+            (double) ov_vp.h * tx_h);
+
     struct render_target *dst = render_target_alloc((struct render_target_opts) {
-        .viewport = half_vp,
-        .area = ctx->area,
+        .viewport = ov_vp,
+        .area = ov_area,
         .scale = sc,
         .fmt = render_target_fmt_srgb8,
     });
     struct render_target *scratch = render_target_alloc((struct render_target_opts) {
-        .viewport = half_vp,
-        .area = ctx->area,
+        .viewport = ov_vp,
+        .area = ov_area,
         .scale = sc,
         .fmt = render_target_fmt_srgb8,
     });
@@ -413,7 +430,7 @@ static bool editor_export_blur_below(
             .allow_pick = false,
             .track_async = false,
         },
-        .world_proj = ctx->world_proj,
+        .world_proj = blur_world,
         .ppc = ctx->ppc,
         .lit = show_lighting,
         .use_cache = false,
@@ -426,5 +443,6 @@ static bool editor_export_blur_below(
         return false;
     }
     *out_dst = dst;
+    *out_uv = editor_blur_sub_uv(ctx->world_proj, blur_world);
     return true;
 }

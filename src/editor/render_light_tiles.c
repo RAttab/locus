@@ -153,28 +153,25 @@ static bool editor_light_portal_wall_reach(
 {
     for (size_t i = 0; i < lvl->portals.len; ++i) {
         const struct map_portal *p = &lvl->portals.v[i];
-        const struct map_wall *host = p->host.id ? map_wall_get_c(m, p->host.id) : nullptr;
-        if (!bbox_intersects(map_portal_bounds(p, host), qbox)) continue;
+        struct map_wall host_tmp = {0};
+        const struct map_wall *host = nullptr;
+        if (p->host.id != map_id_nil && !map_resolve_portal_host(m, p, &host_tmp, &host))
+            continue;
+        struct bbox pbox = map_portal_bounds(p, host);
+        if (!bbox_valid(pbox) || !bbox_intersects(pbox, qbox)) continue;
         const struct map_layer *l = map_layer_c(m, p->layer_id, nullptr);
         if (!l || !l->visible || !l->printable || p->light.state == map_portal_open)
             continue;
         *found_io = true;
 
-        enum map_wall_height mh = map_wall_height_layer;
-        if (host) {
-            mh = host->style.light.height;
-        }
-        else if (p->host.id != map_id_nil && map_id_kind(p->host.id) == map_kind_area_op) {
-            const struct map_area_op *op = map_area_op_get_c(m, p->host.id, nullptr);
-            if (op && op->kind == map_area_op_wall) mh = op->wall.light.height;
-        }
+        enum map_wall_height mh = host ? host->style.light.height : map_wall_height_layer;
         if (mh == map_wall_height_infinite || isinf(l->shadow_h)) return true;
         if (l->shadow_h > 0.0) *out_h = fmaxf(*out_h, (float) l->shadow_h);
     }
     return false;
 }
 
-static bool editor_light_wall_reach_height(
+bool editor_light_wall_reach_height(
         const struct map *m, const struct map_level *lvl,
         struct bbox box, float *out_h)
 {
@@ -624,7 +621,7 @@ static bool editor_light_sync_cache(
         rt->dirty.quality = false;
     }
 
-    if (rt->dirty.roof) editor_light_sync_roof(ctx->ed, rt, ctx->lvl);
+    if (rt->dirty.roof) editor_light_sync_roof(ctx->ed, rt, ctx->m, ctx->lvl);
     if (rt->dirty.walls)
         editor_light_sync_walls_to(rt, ctx->lvl, editor_curve_canvas_tol, opts.wall_ppc, true);
     if (opts.track_async) editor_light_sync_cache_async(ctx, rt, cam_world, opts.allow_pick);

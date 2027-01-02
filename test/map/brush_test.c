@@ -688,6 +688,19 @@ static void t_brush_document_and_resize(void)
     expect(!map_kind_groupable(map_kind_brush));
     expect(map_validate(m));
 
+    // Empty brush & empty group return invalid bounds (not bbox_nil()).
+    locus_cleanup(map_brush_free) struct map_brush empty_src = map_brush_default();
+    map_id empty_bid = map_add_brush(m, lyr0, &empty_src);
+    require(expect_ne(empty_bid, map_id_nil));
+    expect(!bbox_valid(map_brush_bounds(&empty_src)));
+    expect(!bbox_valid(map_entity_bounds(m, empty_bid)));
+    map_id empty_gid = map_add_group(m, lvl->id, str_lit("Empty"), map_id_nil, nullptr, 0);
+    require(expect_ne(empty_gid, map_id_nil));
+    expect(!bbox_valid(map_group_bounds(m, empty_gid)));
+    expect(!bbox_valid(map_entity_bounds(m, empty_gid)));
+    expect(map_del_entity(m, empty_bid));
+    expect(map_del_entity(m, empty_gid));
+
     // Bundle capture excludes brushes.
     locus_cleanup(map_bundle_free) struct map_bundle bundle = {0};
     expect(!map_bundle_capture(m, &bid, 1, false, &bundle));

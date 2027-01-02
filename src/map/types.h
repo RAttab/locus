@@ -106,6 +106,8 @@ constexpr double map_portal_fallback_depth = 0.25;
 {
     if (!ref) return false;
     struct str uri = strbuf_str(&ref->uri);
-    if (str_has_char(uri, '\0')) return false;
+    for (size_t i = 0; i < uri.len; ++i) {
+        if ((unsigned char) uri.str[i] < 0x20) return false;
+    }
     return ref->asset_id == map_asset_uri_id(uri);
 }

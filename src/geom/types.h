@@ -32,7 +32,10 @@ static inline struct pt pt_scale(struct pt a, double s) { return make_pt(a.x * s
 
 static inline struct pt pt_lerp(struct pt a, struct pt b, double t)
 {
-    return make_pt(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+    struct pt p = make_pt(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+    if (unlikely(!pt_finite(p)))
+        return make_pt((1.0 - t) * a.x + t * b.x, (1.0 - t) * a.y + t * b.y);
+    return p;
 }
 
 static inline struct pt pt_mid(struct pt a, struct pt b)

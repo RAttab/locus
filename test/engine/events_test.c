@@ -649,6 +649,37 @@ static void t_events_space_and_mods_consistency(void)
     engine_test_end();
 }
 
+static void t_events_extreme_coords_no_ub(void)
+{
+    engine_test_begin();
+
+    ev_inject_mouse(make_pos(unit_min, unit_max), true);
+    (void) ev_mouse();
+
+    ev_inject_mouse(make_pos(unit_max, unit_min), true);
+    const struct ev_mouse *m1 = ev_mouse();
+    require_not_null(m1);
+    expect_eq(m1->d.x, unit_max);
+    expect_eq(m1->d.y, unit_min);
+
+    ev_inject_mouse(make_pos(unit_min, unit_max), true);
+    const struct ev_mouse *m2 = ev_mouse();
+    require_not_null(m2);
+    expect_eq(m2->d.x, unit_min);
+    expect_eq(m2->d.y, unit_max);
+
+    expect(ev_mouse_in(make_rect(unit_min, 0, unit_max, unit_max)));
+    expect(!ev_mouse_in(make_rect(0, 0, unit_max, unit_max)));
+
+    uint8_t dc = 0, uc = 0;
+    events_inject_click(ev_button_left, make_pos(unit_min, unit_max), ev_mods_nil, &dc, &uc);
+    expect_eq(dc, 1);
+    events_inject_click(ev_button_left, make_pos(unit_max, unit_min), ev_mods_nil, &dc, &uc);
+    expect_eq(dc, 1);
+
+    engine_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -668,4 +699,5 @@ static const struct test_case events_tests[] = {
     test_case(events_match_and_consume_helpers),
     test_case(events_function_keys),
     test_case(events_space_and_mods_consistency),
+    test_case(events_extreme_coords_no_ub),
 };

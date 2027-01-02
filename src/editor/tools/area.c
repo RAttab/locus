@@ -402,7 +402,7 @@ static void area_tool_sync(void *ctx, uint32_t)
     ui_widget_disabled(&at->ui.roofed, !unlocked);
 
     const struct map_area_geom *geom = editor_active
-        ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol) : nullptr;
+        ? editor_cache_area_geom(editor_active, m, area, editor_curve_canvas_tol) : nullptr;
     size_t isl_n = geom ? area_geom_island_count(geom) : area->rings.len;
     size_t ring_n = area->rings.len;
     strbuf_setf(ui_set(&at->ui.summary), "%zu island%s \xc2\xb7 %zu ring%s",

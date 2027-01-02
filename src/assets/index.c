@@ -107,6 +107,7 @@ static bool assets_idx_validate_tables(const struct assets_catalog *cat, size_t 
          || !assets_idx_valid_ref(p->version, pool_len)
          || !assets_idx_valid_ref(p->disk_path, pool_len))
             return false;
+        if (assets_str_has_ctrl(assets_catalog_str(cat, p->pack_id))) return false;
         if (!isfinite(p->color.min_redness)
          || !isfinite(p->color.red_tolerance)
          || !isfinite(p->color.min_saturation))
@@ -145,6 +146,7 @@ static bool assets_idx_validate_tables(const struct assets_catalog *cat, size_t 
          || !assets_idx_valid_ref(e->rel_path, pool_len)
          || !assets_idx_valid_ref(e->disk_path, pool_len))
             return false;
+        if (assets_str_has_ctrl(assets_catalog_str(cat, e->uri))) return false;
         if (e->pack_ix >= cat->packs.len || e->kind >= asset_kind_len) return false;
         pack_counts.v[e->pack_ix]++;
 

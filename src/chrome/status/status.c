@@ -99,14 +99,8 @@ void chrome_status_init(struct chrome_view_state *state)
     chrome_status_init_styles(st);
     panel->s = &st->style.panel;
 
-    st->pop.level = (struct chrome_status_pop) {
-        .is_layer = false,
-        .scroll = ui_scroll_new(ui_scroll_vert),
-    };
-    st->pop.layer = (struct chrome_status_pop) {
-        .is_layer = true,
-        .scroll = ui_scroll_new(ui_scroll_vert),
-    };
+    chrome_status_pop_init(&st->pop.level, false);
+    chrome_status_pop_init(&st->pop.layer, true);
 
     chrome_status_init_widgets(st, panel);
     chrome_status_build_layout(st);
@@ -288,4 +282,12 @@ void chrome_status_close_popups(void)
     struct chrome_status *st = chrome_state(chrome_view_status);
     chrome_status_pop_close(&st->pop.level);
     chrome_status_pop_close(&st->pop.layer);
+}
+
+unit chrome_status_pop_scroll_y(bool is_layer)
+{
+    if (!chrome_view_exists(chrome_view_status)) return 0;
+    const struct chrome_status *st = chrome_state(chrome_view_status);
+    const struct chrome_status_pop *pop = is_layer ? &st->pop.layer : &st->pop.level;
+    return pop->open ? pop->scroll.y.off : 0;
 }

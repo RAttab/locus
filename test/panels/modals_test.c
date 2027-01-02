@@ -683,6 +683,9 @@ static void t_modals_new_map_reset_on_reopen(void)
     expect_lt(chrome_elem_rect(chrome_view_new_map, str_lit("new_map_paper")).y, paper_r0.y);
 
     panels_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("new_map_preset_save"))));
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("modal"))));
+    panels_test_press_key(ev_key_escape, ev_mods_nil);
     expect(rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("modal"))));
 
     panels_test_press_key('n', ev_mods_ctrl);
@@ -1920,6 +1923,30 @@ static void t_modals_color_palettes(void)
     panels_test_end();
 }
 
+static void t_modals_new_map_save_as_escape(void)
+{
+    panels_test_begin();
+    engine_step();
+
+    chrome_show(chrome_view_new_map);
+    engine_step();
+    require(expect(!rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("modal")))));
+
+    panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_preset_save_as");
+    require(expect(!rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("new_map_preset_name")))));
+    test_chrome_type_str("Unsaved Preset");
+
+    panels_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(!rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("modal"))));
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("new_map_preset_name"))));
+    expect_eq(session_presets()->user.len, 0U);
+
+    panels_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("modal"))));
+
+    panels_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -1937,4 +1964,5 @@ static const struct test_case modals_tests[] = {
     test_case(modals_export),
     test_case(modals_prefs_export),
     test_case(modals_color_palettes),
+    test_case(modals_new_map_save_as_escape),
 };

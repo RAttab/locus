@@ -514,6 +514,7 @@ static bool map_restore_level_valid(
     if (!map_valid_id(m, lvl->id, map_kind_level)) return false;
     if (htable_get(&m->id_index, lvl->id).ok) return false;
     if (!map_valid_name(strbuf_str(&lvl->name))) return false;
+    if (!map_asset_ref_valid(&lvl->bg.asset)) return false;
     if (!f64_is_pos(lvl->bg.scale)) return false;
     if (!map_light_env_valid(&lvl->lighting)) return false;
     if (!bvh_validate(&lvl->spatial)) return false;

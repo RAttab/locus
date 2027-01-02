@@ -122,14 +122,18 @@ static bool io_collect_portable_embeds(
             io_report_set_err(opt_out_rep, str_lit("invalid embedded asset URI"));
             return false;
         }
+        size_t keep = 0;
         for (size_t k = 0; k < ea.links.len; ++k) {
             struct str target = strbuf_str(&ea.links.v[k].target_uri);
             if (!io_uri_path_valid(target)) {
-                io_report_set_err(opt_out_rep, str_lit("invalid embedded link URI"));
-                return false;
+                strbuf_free(&ea.links.v[k].target_uri);
+                continue;
             }
             io_uri_set_push(&set, target);
+            if (keep != k) ea.links.v[keep] = ea.links.v[k];
+            keep++;
         }
+        ea.links.len = keep;
 
         arr_push(out, ea);
         ea = (struct io_embed_asset) {0};

@@ -102,7 +102,15 @@ static inline bool geom_ray_cross_x(
         struct pt a, struct pt b, double y, double *out_x)
 {
     if ((a.y > y) == (b.y > y)) return false;
-    double x_int = a.x + (y - a.y) * (b.x - a.x) / (b.y - a.y);
+    double dy = b.y - a.y;
+    double num = y - a.y;
+    if (!isfinite(dy) || !isfinite(num)) {
+        dy = 0.5 * b.y - 0.5 * a.y;
+        num = 0.5 * y - 0.5 * a.y;
+    }
+    double t = num / dy;
+    double dx = b.x - a.x;
+    double x_int = isfinite(dx) ? (a.x + t * dx) : ((1.0 - t) * a.x + t * b.x);
     if (!isfinite(x_int)) return false;
     if (out_x) *out_x = x_int;
     return true;

@@ -245,7 +245,9 @@ void ui_list_set_icon(struct ui_list *list, uint64_t user, enum icon_id icon)
     assert(list);
     size_t idx = ui_list_find_index(list, user);
     if (idx == SIZE_MAX) return;
+    if (list->entries.v[idx].icon.left == icon) return;
     list->entries.v[idx].icon.left = icon;
+    ui_widget_dirty(list);
 }
 
 void ui_list_set_icon_right(struct ui_list *list, uint64_t user, enum icon_id icon, bool accent)
@@ -253,8 +255,11 @@ void ui_list_set_icon_right(struct ui_list *list, uint64_t user, enum icon_id ic
     assert(list);
     size_t idx = ui_list_find_index(list, user);
     if (idx == SIZE_MAX) return;
-    list->entries.v[idx].icon.right.id = icon;
-    list->entries.v[idx].icon.right.accent = accent;
+    auto right = &list->entries.v[idx].icon.right;
+    if (right->id == icon && right->accent == accent) return;
+    right->id = icon;
+    right->accent = accent;
+    ui_widget_dirty(list);
 }
 
 void ui_list_clear(struct ui_list *list)

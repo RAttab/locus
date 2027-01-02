@@ -348,6 +348,13 @@ static void t_color_hsv_to_rgb(void)
         color_check_hsv_to_rgb_case(test_loc_here(), 0.5f, bad[i], 1.0f, rgba_black());
         color_check_hsv_to_rgb_case(test_loc_here(), 0.5f, 1.0f, bad[i], rgba_black());
     }
+
+    // Large / negative finite v and s clamp cleanly to [0, 255] without lround() overflow.
+    color_check_hsv_to_rgb_case(test_loc_here(), 0.0f, 1.0f, 1e38f, make_rgba(255, 0, 0, 255));
+    color_check_hsv_to_rgb_case(test_loc_here(), 1.0f / 3.0f, 1.0f, 1e38f, make_rgba(0, 255, 0, 255));
+    color_check_hsv_to_rgb_case(test_loc_here(), 0.5f, 0.0f, 1e38f, make_rgba(255, 255, 255, 255));
+    color_check_hsv_to_rgb_case(test_loc_here(), 0.0f, 1e38f, 1e38f, make_rgba(255, 0, 0, 255));
+    color_check_hsv_to_rgb_case(test_loc_here(), 0.0f, 1.0f, -1e38f, make_rgba(0, 0, 0, 255));
 }
 
 static void t_color_hsv_roundtrip(void)

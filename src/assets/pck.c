@@ -50,6 +50,14 @@ static bool pck_has_dotdot_segment(struct str s)
     return false;
 }
 
+static inline bool assets_str_has_ctrl(struct str s)
+{
+    for (size_t i = 0; i < s.len; ++i) {
+        if ((unsigned char) s.str[i] < 0x20) return true;
+    }
+    return false;
+}
+
 static bool pck_normalize_path(struct str raw, struct str *out)
 {
     size_t len = raw.len;
@@ -57,7 +65,7 @@ static bool pck_normalize_path(struct str raw, struct str *out)
     if (!len) return false;
 
     struct str s = make_str(raw.str, len);
-    if (str_has_char(s, '\0')) return false;
+    if (assets_str_has_ctrl(s)) return false;
 
     s = assets_pck_strip_scheme(s);
     if (!s.len || pck_has_dotdot_segment(s)) return false;

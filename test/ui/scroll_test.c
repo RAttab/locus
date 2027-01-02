@@ -240,6 +240,37 @@ static void t_scroll_large_bounds_no_overflow(void)
     ui_test_end();
 }
 
+static void t_scroll_drag_capture_stolen_resets_axis(void)
+{
+    ui_test_begin();
+
+    struct ui_scroll s = ui_scroll_new(ui_scroll_vert);
+    ui_scroll_set_area(&s, make_rect(0, 0, 100, 200), make_dim(100, 800));
+    expect(s.y.show);
+
+    unit thumb_x = s.w.x + s.w.w - s.s->pad - (s.s->width / 2);
+    ev_inject_mouse(make_pos(thumb_x, 10), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    (void) ui_scroll_event(&s);
+    expect_eq(s.drag.axis, ui_scroll_vert);
+    expect(ui_capture_is(&s));
+    ev_inject_reset();
+
+    struct ui_widget thief = make_ui_widget(make_dim(10, 10));
+    ui_capture_set(&thief, ev_button_left);
+    expect(!ui_capture_is(&s));
+
+    ev_inject_mouse(make_pos(thumb_x, 90), true);
+    expect(!ui_scroll_event(&s));
+    expect_eq(s.drag.axis, ui_scroll_none);
+    expect_eq(s.y.off, 0);
+
+    ui_capture_release(&thief);
+    ui_widget_free(&thief);
+    ui_scroll_free(&s);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -253,4 +284,5 @@ static const struct test_case scroll_tests[] = {
     test_case(scroll_zero_dim),
     test_case(scroll_nonfinite_delta_ignored),
     test_case(scroll_large_bounds_no_overflow),
+    test_case(scroll_drag_capture_stolen_resets_axis),
 };

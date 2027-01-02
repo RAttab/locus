@@ -448,64 +448,66 @@ static bool light_gl_roof_mip_stale(const struct render_light *rl)
 
 static void light_gl_build_roof_mips_exec(struct render_light *rl)
 {
-    if (!engine_has_gl() || !rl->env.roof_mask) return;
+    if (!rl->env.roof_mask) return;
     struct dim rvp = render_target_viewport(rl->env.roof_mask);
     GLuint rtex = (GLuint) render_target_tex(rl->env.roof_mask);
     if (rvp.w <= 0 || rvp.h <= 0 || !rtex) return;
 
-    engine_perf_scope(engine_perf_stage_light_heights, true);
+    if (engine_has_gl()) {
+        engine_perf_scope(engine_perf_stage_light_heights, true);
 
-    if (!rl->roof_mip.tex || rl->roof_mip.vp.w != rvp.w || rl->roof_mip.vp.h != rvp.h) {
-        light_gl_destroy_roof_mip(rl);
-        GLsizei rw = (GLsizei) rvp.w;
-        GLsizei rh = (GLsizei) rvp.h;
-        GLsizei levels = locus_max((GLsizei) stdc_bit_width((uint64_t) locus_max(rw, rh)), 1);
-        rl->roof_mip.levels = levels;
-        rl->roof_mip.tex = render_gl_make_tex(
-                GL_RG8, rw, rh, levels, GL_NEAREST_MIPMAP_NEAREST, GL_NEAREST);
-        glCreateFramebuffers(1, &rl->roof_mip.fbo);
-        rl->roof_mip.vram_bytes = (size_t) textures_mip_bytes((uint32_t) rw, (uint32_t) rh, levels, 2U);
-        perf_vram_add(engine_vram_lighting_rts, rl->roof_mip.vram_bytes);
-    }
+        if (!rl->roof_mip.tex || rl->roof_mip.vp.w != rvp.w || rl->roof_mip.vp.h != rvp.h) {
+            light_gl_destroy_roof_mip(rl);
+            GLsizei rw = (GLsizei) rvp.w;
+            GLsizei rh = (GLsizei) rvp.h;
+            GLsizei levels = locus_max((GLsizei) stdc_bit_width((uint64_t) locus_max(rw, rh)), 1);
+            rl->roof_mip.levels = levels;
+            rl->roof_mip.tex = render_gl_make_tex(
+                    GL_RG8, rw, rh, levels, GL_NEAREST_MIPMAP_NEAREST, GL_NEAREST);
+            glCreateFramebuffers(1, &rl->roof_mip.fbo);
+            rl->roof_mip.vram_bytes = (size_t) textures_mip_bytes((uint32_t) rw, (uint32_t) rh, levels, 2U);
+            perf_vram_add(engine_vram_lighting_rts, rl->roof_mip.vram_bytes);
+        }
 
-    glDisable(GL_SCISSOR_TEST);
-    glDisable(GL_BLEND);
-    glDisable(GL_FRAMEBUFFER_SRGB);
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_BLEND);
+        glDisable(GL_FRAMEBUFFER_SRGB);
 
-    glUseProgram(shader_get(shader_light_roof_mip)->id);
-    glBindVertexArray(rl->fs_vao);
+        glUseProgram(shader_get(shader_light_roof_mip)->id);
+        glBindVertexArray(rl->fs_vao);
 
-    GLsizei sw = (GLsizei) rvp.w;
-    GLsizei sh = (GLsizei) rvp.h;
-    glNamedFramebufferTexture(rl->roof_mip.fbo, GL_COLOR_ATTACHMENT0, rl->roof_mip.tex, 0);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rl->roof_mip.fbo);
-    glViewport(0, 0, sw, sh);
-    glBindTextureUnit(0, rtex);
-    glUniform2i(rl->locs.roof_mip.src_size, sw, sh);
-    glUniform2i(rl->locs.roof_mip.dst_size, sw, sh);
-    glUniform1i(rl->locs.roof_mip.pass, 0);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    perf_count_render_draw(1U, 0U, 1U);
-
-    glBindTextureUnit(0, rl->roof_mip.tex);
-    glUniform1i(rl->locs.roof_mip.pass, 1);
-    for (GLsizei lvl = 1; lvl < rl->roof_mip.levels; ++lvl) {
-        GLsizei dw = locus_max(sw >> 1, 1);
-        GLsizei dh = locus_max(sh >> 1, 1);
-        glTextureParameteri(rl->roof_mip.tex, GL_TEXTURE_BASE_LEVEL, lvl - 1);
-        glTextureParameteri(rl->roof_mip.tex, GL_TEXTURE_MAX_LEVEL, lvl - 1);
-        glNamedFramebufferTexture(rl->roof_mip.fbo, GL_COLOR_ATTACHMENT0, rl->roof_mip.tex, lvl);
-        glViewport(0, 0, dw, dh);
+        GLsizei sw = (GLsizei) rvp.w;
+        GLsizei sh = (GLsizei) rvp.h;
+        glNamedFramebufferTexture(rl->roof_mip.fbo, GL_COLOR_ATTACHMENT0, rl->roof_mip.tex, 0);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rl->roof_mip.fbo);
+        glViewport(0, 0, sw, sh);
+        glBindTextureUnit(0, rtex);
         glUniform2i(rl->locs.roof_mip.src_size, sw, sh);
-        glUniform2i(rl->locs.roof_mip.dst_size, dw, dh);
+        glUniform2i(rl->locs.roof_mip.dst_size, sw, sh);
+        glUniform1i(rl->locs.roof_mip.pass, 0);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         perf_count_render_draw(1U, 0U, 1U);
-        sw = dw;
-        sh = dh;
-    }
 
-    glTextureParameteri(rl->roof_mip.tex, GL_TEXTURE_BASE_LEVEL, 0);
-    glTextureParameteri(rl->roof_mip.tex, GL_TEXTURE_MAX_LEVEL, rl->roof_mip.levels - 1);
+        glBindTextureUnit(0, rl->roof_mip.tex);
+        glUniform1i(rl->locs.roof_mip.pass, 1);
+        for (GLsizei lvl = 1; lvl < rl->roof_mip.levels; ++lvl) {
+            GLsizei dw = locus_max(sw >> 1, 1);
+            GLsizei dh = locus_max(sh >> 1, 1);
+            glTextureParameteri(rl->roof_mip.tex, GL_TEXTURE_BASE_LEVEL, lvl - 1);
+            glTextureParameteri(rl->roof_mip.tex, GL_TEXTURE_MAX_LEVEL, lvl - 1);
+            glNamedFramebufferTexture(rl->roof_mip.fbo, GL_COLOR_ATTACHMENT0, rl->roof_mip.tex, lvl);
+            glViewport(0, 0, dw, dh);
+            glUniform2i(rl->locs.roof_mip.src_size, sw, sh);
+            glUniform2i(rl->locs.roof_mip.dst_size, dw, dh);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            perf_count_render_draw(1U, 0U, 1U);
+            sw = dw;
+            sh = dh;
+        }
+
+        glTextureParameteri(rl->roof_mip.tex, GL_TEXTURE_BASE_LEVEL, 0);
+        glTextureParameteri(rl->roof_mip.tex, GL_TEXTURE_MAX_LEVEL, rl->roof_mip.levels - 1);
+    }
 
     rl->roof_mip.rt.id = render_target_id(rl->env.roof_mask);
     rl->roof_mip.rt.gen = render_target_gen(rl->env.roof_mask);

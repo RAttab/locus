@@ -183,10 +183,17 @@ struct path_taper_attr
 
 typedef arr(struct path_taper_attr) path_attr_arr;
 
+struct path_diag_ring
+{
+    size_t off, len;
+    bool flip;
+};
+
 struct path_extrude_ctx
 {
     struct mesh *out;
     struct path_extrude_diag *diag;
+    struct path_diag_ring ring_map;
     double width;
     double miter_limit;
     double tol;
@@ -200,6 +207,14 @@ struct path_extrude_ctx
     bool overflow;
 };
 
+static void path_diag_reset(struct path_extrude_diag *diag)
+{
+    if (!diag) return;
+    diag->worst = path_limit_ok;
+    diag->flags = path_limit_flag_none;
+    arr_clear(&diag->seg_level);
+}
+
 static void path_diag_mark(
         const struct path_extrude_ctx *ctx, uint32_t src_seg,
         enum path_limit_level lvl, enum path_limit_flags flag)
@@ -207,8 +222,14 @@ static void path_diag_mark(
     if (!ctx->diag || lvl == path_limit_ok) return;
     if (lvl > ctx->diag->worst) ctx->diag->worst = lvl;
     ctx->diag->flags |= flag;
-    if (src_seg < ctx->diag->seg_level.len && lvl > ctx->diag->seg_level.v[src_seg])
-        ctx->diag->seg_level.v[src_seg] = lvl;
+    if (src_seg >= ctx->ring_map.len) return;
+    size_t seg = ctx->ring_map.flip
+        ? ((src_seg + 1 < ctx->ring_map.len)
+            ? (ctx->ring_map.len - 2 - src_seg) : (ctx->ring_map.len - 1))
+        : src_seg;
+    size_t ix = ctx->ring_map.off + seg;
+    if (ix < ctx->diag->seg_level.len && lvl > ctx->diag->seg_level.v[ix])
+        ctx->diag->seg_level.v[ix] = lvl;
 }
 
 static bool path_has_budget(struct path_extrude_ctx *ctx, size_t extra_verts)
@@ -352,11 +373,13 @@ static struct path_extrude_opts path_norm_opts(struct path_extrude_opts opts)
 // and -n_left (right, v=1, edge=+1), plus centerline pivot (center.v, center.edge).
 static void path_init_ctx(
         struct path_extrude_ctx *ctx, bool closed,
-        struct path_extrude_opts opts, struct mesh *out)
+        struct path_extrude_opts opts, struct path_diag_ring diag_ring,
+        struct mesh *out)
 {
     *ctx = (struct path_extrude_ctx) {
         .out = out,
         .diag = opts.diag,
+        .ring_map = diag_ring,
         .width = opts.width,
         .miter_limit = opts.miter_limit,
         .tol = opts.tol,
@@ -592,7 +615,8 @@ static void path_join_emit_draw(
 // Rolls back out atomically on vertex-budget or non-finite overflow.
 static void path_extrude_ring_append(
         const struct pt *pts, size_t len, bool closed,
-        struct path_extrude_opts opts, struct mesh *out)
+        struct path_extrude_opts opts, struct path_diag_ring diag_ring,
+        struct mesh *out)
 {
     if (!out || !pts || !len || !f64_is_pos(opts.width)) return;
     if (!geom_pts_finite(pts, len)) return;
@@ -608,14 +632,16 @@ static void path_extrude_ring_append(
 
     if (opts.diag) {
         size_t in_segs = closed ? len : (len > 1 ? len - 1 : 0);
-        if (in_segs) arr_resize(&opts.diag->seg_level, in_segs);
+        size_t need = diag_ring.off + in_segs;
+        if (in_segs && opts.diag->seg_level.len < need)
+            arr_resize(&opts.diag->seg_level, need);
     }
 
     size_t base_verts = out->verts.len;
     size_t base_elems = out->elems.len;
 
     struct path_extrude_ctx ctx = {0};
-    path_init_ctx(&ctx, closed, opts, out);
+    path_init_ctx(&ctx, closed, opts, diag_ring, out);
 
     if (clean.len == 1) {
         if (!closed) path_extrude_single(&ctx, clean.v[0]);
@@ -675,13 +701,11 @@ static void path_extrude_ring_append(
 void path_extrude(
         const struct path *path, struct path_extrude_opts opts, struct mesh *out)
 {
-    if (opts.diag) {
-        opts.diag->worst = path_limit_ok;
-        opts.diag->flags = path_limit_flag_none;
-        arr_clear(&opts.diag->seg_level);
-    }
+    path_diag_reset(opts.diag);
     if (!out) return;
     mesh_clear(out);
     if (!path || !path->pts.len) return;
-    path_extrude_ring_append(path->pts.v, path->pts.len, path->closed, opts, out);
+    struct path_diag_ring diag_ring = { .off = 0, .len = path->pts.len };
+    path_extrude_ring_append(
+            path->pts.v, path->pts.len, path->closed, opts, diag_ring, out);
 }

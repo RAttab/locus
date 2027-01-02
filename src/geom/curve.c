@@ -127,10 +127,19 @@ struct curve_quad_seg
     size_t depth;
 };
 
+static inline bool curve_vec_within(double ex, double ey, double tol, double tol2)
+{
+    double err2 = ex * ex + ey * ey;
+    if (likely(isfinite(err2) && isfinite(tol2)))
+        return err2 <= tol2;
+    return hypot(ex, ey) <= tol;
+}
+
 // Exact quadratic chord deviation peaks at t = 0.5:
 //   B(0.5) - 0.5*(p0 + p2) = -0.25*(p0 - 2*p1 + p2)
-// Squared comparison ||dd||^2 <= 16 * tol^2 avoids sqrt. Also underpins
-// midpoint drag reconstruction curve_quad_from_midpoint() in curve.h.
+// Pre-scaled by 0.25 (|coeff| sum == 1.0) so +/-1e308 endpoints never overflow
+// before comparing against tol (with hypot fallback when squared norms overflow).
+// Also underpins curve_quad_from_midpoint() in curve.h.
 // See algos/curves.html (Quadratic Bézier (P0, P1, P2)).
 void curve_quad_to(
         pt_arr *out, struct pt p0, struct pt p1, struct pt p2, double tol)
@@ -139,7 +148,7 @@ void curve_quad_to(
     if (!isfinite(tol)) return;
 
     tol = curve_norm_tol(tol);
-    double tol2 = 16.0 * tol * tol;
+    double tol2 = tol * tol;
 
     struct curve_quad_seg stack[curve_stack_cap] = {
         [0] = { .p0 = p0, .p1 = p1, .p2 = p2, .depth = 0 },
@@ -149,11 +158,10 @@ void curve_quad_to(
     while (sp > 0) {
         struct curve_quad_seg s = stack[--sp];
 
-        double ddx = s.p0.x - 2.0 * s.p1.x + s.p2.x;
-        double ddy = s.p0.y - 2.0 * s.p1.y + s.p2.y;
-        double len2 = ddx * ddx + ddy * ddy;
+        double ex = 0.25 * s.p0.x - 0.5 * s.p1.x + 0.25 * s.p2.x;
+        double ey = 0.25 * s.p0.y - 0.5 * s.p1.y + 0.25 * s.p2.y;
 
-        if (s.depth >= curve_max_depth || len2 <= tol2) {
+        if (s.depth >= curve_max_depth || curve_vec_within(ex, ey, tol, tol2)) {
             arr_push(out, s.p2);
             continue;
         }
@@ -179,9 +187,22 @@ struct curve_cubic_seg
     size_t depth;
 };
 
+static inline bool curve_cubic_flat(
+        struct curve_cubic_seg s, double tol, double tol2)
+{
+    double e1x = (3.0 / 16.0) * s.c1.x - 0.125 * s.p0.x - 0.0625 * s.p3.x;
+    double e1y = (3.0 / 16.0) * s.c1.y - 0.125 * s.p0.y - 0.0625 * s.p3.y;
+    if (!curve_vec_within(e1x, e1y, tol, tol2)) return false;
+
+    double e2x = (3.0 / 16.0) * s.c2.x - 0.0625 * s.p0.x - 0.125 * s.p3.x;
+    double e2y = (3.0 / 16.0) * s.c2.y - 0.0625 * s.p0.y - 0.125 * s.p3.y;
+    return curve_vec_within(e2x, e2y, tol, tol2);
+}
+
 // Wang/Hain flatness bound: e1 = 3*(c1 - lerp(p0, p3, 1/3)) and
 // e2 = 3*(c2 - lerp(p0, p3, 2/3)) catch S-curve inflections where B(0.5) sits on
-// the chord; max(||e1||, ||e2||) <= 16 * tol maps to err2 <= 256 * tol^2.
+// the chord; max(||e1||, ||e2||) <= 16 * tol is pre-scaled by 1/16 (|coeff| sum
+// 3/8 <= 1.0) to compare against tol without overflowing near +/-1e308.
 // See algos/curves.html (Cubic Bézier (P0, C1, C2, P3)).
 void curve_cubic_to(
         pt_arr *out,
@@ -194,7 +215,7 @@ void curve_cubic_to(
     if (!isfinite(tol)) return;
 
     tol = curve_norm_tol(tol);
-    double tol2 = 256.0 * tol * tol;
+    double tol2 = tol * tol;
 
     struct curve_cubic_seg stack[curve_stack_cap] = {
         [0] = { .p0 = p0, .c1 = c1, .c2 = c2, .p3 = p3, .depth = 0 },
@@ -204,13 +225,7 @@ void curve_cubic_to(
     while (sp > 0) {
         struct curve_cubic_seg s = stack[--sp];
 
-        double e1x = 3.0 * s.c1.x - 2.0 * s.p0.x - s.p3.x;
-        double e1y = 3.0 * s.c1.y - 2.0 * s.p0.y - s.p3.y;
-        double e2x = 3.0 * s.c2.x - s.p0.x - 2.0 * s.p3.x;
-        double e2y = 3.0 * s.c2.y - s.p0.y - 2.0 * s.p3.y;
-        double err2 = locus_max(e1x * e1x + e1y * e1y, e2x * e2x + e2y * e2y);
-
-        if (s.depth >= curve_max_depth || err2 <= tol2) {
+        if (s.depth >= curve_max_depth || curve_cubic_flat(s, tol, tol2)) {
             arr_push(out, s.p3);
             continue;
         }

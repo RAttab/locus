@@ -168,6 +168,8 @@ bool session_resize_map(int32_t d_left, int32_t d_top, int32_t d_right, int32_t 
     if (!sess.map || !sess.hist) return false;
     if (!d_left && !d_top && !d_right && !d_bottom) return true;
 
+    session_brush_stroke_cancel_impl(true);
+
     bool has_lights = false;
     for (size_t i = 0; i < sess.map->levels.len; ++i) {
         if (sess.map->levels.v[i].lights.len > 0) { has_lights = true; break; }

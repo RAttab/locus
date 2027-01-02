@@ -2941,6 +2941,8 @@ static void check_oracle_live_vs_cold(
     }
 }
 
+static void t_editor_light_wave1a_regressions(void);
+
 static void t_editor_light_invalidation_oracle(void)
 {
     editor_test_headless_begin((struct engine_headless_opts) {
@@ -3152,6 +3154,316 @@ static void t_editor_light_invalidation_oracle(void)
 
     editor_set_portal_preview(nullptr);
     editor_set_dyn_light(map_id_nil);
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    editor_test_check_stderr(test_loc_here());
+    editor_test_headless_end();
+    t_editor_light_wave1a_regressions();
+}
+
+static void t_editor_light_wave1a_regressions(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_light_w1a_XXXXXX");
+    require(tmp.ok);
+
+    char root[PATH_MAX] = {0}, cfg[PATH_MAX] = {0}, cache[PATH_MAX] = {0};
+    test_join_path(root, sizeof(root), tmp.path, "root");
+    test_join_path(cfg, sizeof(cfg), tmp.path, "assets.cfg");
+    test_join_path(cache, sizeof(cache), tmp.path, "cache");
+    area_test_write_tex(root, "textures/lights/cookie.png", 64, make_rgba(255, 255, 255, 255));
+    area_test_write_tex(root, "objects/props/caster.png", 64, make_rgba(200, 160, 100, 255));
+
+    editor_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(800, 600),
+        .no_msaa = true,
+    });
+    test_stderr_clear();
+
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = make_str_cstr(cfg),
+        .cache_dir = make_str_cstr(cache),
+        .default_root = make_str_cstr(root),
+    });
+    require_not_null(db);
+    require(assets_db_scan_sync(db));
+    session_set_assets_db(db);
+    editor_test_drain_tex(db, "fs:default/textures/lights/cookie.png");
+    editor_test_drain_tex(db, "fs:default/objects/props/caster.png");
+
+    struct editor *ed = chrome_state(chrome_view_editor);
+    require_not_null(ed);
+    struct map *m = session_map();
+    require_not_null(m);
+    if (m->grid.w < 24 || m->grid.h < 24)
+        require(session_resize_map(0, 0, 24 - m->grid.w, 24 - m->grid.h));
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    struct map_prefs_cfg prefs = *session_prefs();
+    prefs.light_quality = map_light_quality_high;
+    require(session_apply_prefs((struct session_prefs_update) { .prefs = &prefs }));
+
+    map_id floor_area = area_test_add_rect(lvl->id, make_pt(0.5, 0.5), make_pt(23.5, 23.5));
+    require(expect_ne(floor_area, map_id_nil));
+    struct map_area_op fop = map_area_op_default(map_area_op_floor);
+    fop.floor.tint = make_rgba(210, 210, 210, 255);
+    require(expect_ne(session_add_area_op(floor_area, lvl->active_layer, &fop), map_id_nil));
+    map_area_op_free(&fop);
+
+    struct map_light_env env = map_light_env_default();
+    env.ambient.out = (struct map_light_amb) {
+        .enabled = true, .color = make_rgba(40, 48, 64, 255), .intensity = 0.20f,
+    };
+    env.ambient.in = env.ambient.out;
+    env.sun = (typeof(env.sun)) {
+        .enabled = true,
+        .color = rgba_white(),
+        .intensity = 1.5f,
+        .azimuth = 0.0f,
+        .elevation = 0.25f,
+        .softness = 0.04f,
+    };
+    env.shadows = (typeof(env.shadows)) {
+        .obj_shadows = true,
+        .smooth_obj_edges = true,
+        .soft_obj_shadows = true,
+    };
+    expect(session_set_level_lighting(lvl->id, &env, str_lit("W1A"), 0));
+
+    // 1. Finding 1: editor_light_sync_sources_to idle early-out & cookie_dirty bounds.
+    struct map_light la = map_light_default(map_light_point);
+    la.pos = make_pt(2.0, 2.0);
+    la.radius.outer = 1.0f;
+    la.radius.core = 0.2f;
+    la.intensity = 1.2f;
+    require(expect_ne(session_add_light(lvl->id, &la), map_id_nil));
+    map_light_free(&la);
+
+    struct map_light lb = map_light_default(map_light_point);
+    lb.pos = make_pt(18.0, 18.0);
+    lb.radius.outer = 1.0f;
+    lb.radius.core = 0.2f;
+    lb.intensity = 1.2f;
+    map_id lb_id = session_add_light(lvl->id, &lb);
+    map_light_free(&lb);
+    require(expect_ne(lb_id, map_id_nil));
+
+    session_set_lighting(true);
+    session_set_grid(false);
+    session_set_zoom(0.5);
+    session_set_cam_center(make_pt(12.0, 12.0));
+    chrome_workspace_set_tool(session_tool_select, false);
+    engine_step();
+    require_not_null(ed->light.cache);
+
+    // On idle step with no cookies, pending_light.box == bbox_nil() must NOT block early-out.
+    expect(!ed->light.last.src.cookie.has);
+    ed->light.last.src.cookie.poll = map_bbox_invalid();
+    engine_step();
+    expect(!bbox_valid(ed->light.last.src.cookie.poll));
+
+    // Live-picking a cookie on light lb at (18,18) radius 1.0 must invalidate ONLY
+    // lb's tile(s) (<= 2), never polluting dirty bounds back to (0,0).
+    uint64_t baked0 = render_light_cache_baked_count(ed->light.cache);
+    asset_id cookie_aid = assets_uri_id(str_lit("fs:default/textures/lights/cookie.png"));
+    require(session_pick_begin_entities(&lb_id, 1, asset_kind_light));
+    expect(session_pick_preview_asset(cookie_aid));
+    engine_step();
+    uint64_t baked1 = render_light_cache_baked_count(ed->light.cache);
+    expect_ge(baked1, baked0 + 1ULL);
+    expect_le(baked1 - baked0, 2ULL);
+    session_pick_cancel();
+    engine_step();
+
+    // 2. Finding 2: Area-hosted portal sun-shadow reach & invalidation parity.
+    struct map_layer_def cdef = {
+        .name = strbuf_from(str_lit("AreaPortals")),
+        .shadow_h = 2.0,
+        .visible = true,
+        .printable = true,
+    };
+    map_id caster_lyr = session_add_layer(lvl->id, &cdef, lvl->layers.len);
+    map_layer_def_free(&cdef);
+    require(expect_ne(caster_lyr, map_id_nil));
+
+    map_id wall_area = area_test_add_rect(lvl->id, make_pt(4.0, 6.0), make_pt(6.0, 12.0));
+    require(expect_ne(wall_area, map_id_nil));
+    uint32_t wall_ring = map_area_get_c(m, wall_area)->rings.v[0].id;
+
+    struct map_area_op wop = map_area_op_default(map_area_op_wall);
+    wop.wall.light.mode = map_wall_light_none;
+    wop.wall.light.height = map_wall_height_infinite;
+    map_id wop_id = session_add_area_op(wall_area, caster_lyr, &wop);
+    map_area_op_free(&wop);
+    require(expect_ne(wop_id, map_id_nil));
+
+    // Segment 1 of [4,6]..[6,12] rect is the right vertical edge (6,6)->(6,12);
+    // keep an open portal on the opposite left edge (seg 3) so horizontal sun rays reach seg 1.
+    struct map_portal ptl_in = map_portal_default();
+    ptl_in.host.id = wop_id;
+    ptl_in.host.ring = wall_ring;
+    ptl_in.host.seg = (struct map_seg_pos) { .ix = 3, .t = 0.5 };
+    ptl_in.scale = 2.5;
+    ptl_in.light.state = map_portal_open;
+    require(expect_ne(session_add_portal(caster_lyr, &ptl_in), map_id_nil));
+    map_portal_free(&ptl_in);
+
+    struct map_portal ptl = map_portal_default();
+    ptl.host.id = wop_id;
+    ptl.host.ring = wall_ring;
+    ptl.host.seg = (struct map_seg_pos) { .ix = 1, .t = 0.5 };
+    ptl.scale = 2.0;
+    ptl.light.state = map_portal_closed;
+    map_id pid = session_add_portal(caster_lyr, &ptl);
+    map_portal_free(&ptl);
+    require(expect_ne(pid, map_id_nil));
+
+    const struct map_portal *ptl_c = map_portal_get_c(m, pid);
+    require_not_null(ptl_c);
+    struct map_wall host_tmp = {0};
+    const struct map_wall *host = nullptr;
+    require(map_resolve_portal_host(m, ptl_c, &host_tmp, &host));
+    struct bbox pbox = map_portal_bounds(ptl_c, host);
+
+    // With op->wall.light.mode == map_wall_light_none, only editor_light_portal_wall_reach
+    // resolves the Area-hosted portal's height (infinite first, then finite 2.0).
+    float reach_h = 0.0f;
+    expect(editor_light_wall_reach_height(m, lvl, pbox, &reach_h));
+
+    struct map_area_op wop_fin = map_area_op_clone(map_area_op_get_c(m, wop_id, nullptr));
+    wop_fin.wall.light.height = map_wall_height_layer;
+    expect(session_set_area_op_props(wop_id, &wop_fin, str_lit("Finite"), 0));
+    map_area_op_free(&wop_fin);
+    reach_h = 0.0f;
+    expect(!editor_light_wall_reach_height(m, lvl, pbox, &reach_h));
+    expect_near(reach_h, 2.0f, 1e-4);
+
+    // Turn wall light on with infinite height, bake shadow, then open portal and verify parity.
+    struct map_area_op wop_on = map_area_op_clone(map_area_op_get_c(m, wop_id, nullptr));
+    wop_on.wall.light.mode = map_wall_light_opaque;
+    wop_on.wall.light.height = map_wall_height_infinite;
+    expect(session_set_area_op_props(wop_id, &wop_on, str_lit("Solid"), 0));
+    map_area_op_free(&wop_on);
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(11.0, 9.0));
+    engine_step();
+
+    struct rect canvas = editor_canvas_rect();
+    struct map_portal p_open = map_portal_clone(map_portal_get_c(m, pid));
+    p_open.light.state = map_portal_open;
+    {
+        locus_cleanup(image_free) struct image before = engine_capture();
+        expect(session_set_portals_props(&pid, 1, &p_open, str_lit("Open Area Portal"), 0));
+        engine_step();
+        check_light_cache_cold_parity(ed, canvas, &before, "area portal sun reach open");
+    }
+    map_portal_free(&p_open);
+
+    // 3. Finding 7: BVH height-caster culling & texture hashing across spatial types.
+    struct map_layer_def hdef = {
+        .name = strbuf_from(str_lit("HeightBVH")),
+        .shadow_h = 2.0,
+        .visible = true,
+        .printable = true,
+    };
+    map_id h_lyr = session_add_layer(lvl->id, &hdef, lvl->layers.len);
+    map_layer_def_free(&hdef);
+    require(expect_ne(h_lyr, map_id_nil));
+    const struct map_layer *hl = map_layer_c(m, h_lyr, nullptr);
+    require_not_null(hl);
+
+    // Non-casters: wall, unhosted portal, text, and a group spanning [1..10].
+    struct map_wall nw = map_wall_default();
+    map_curve_push(&nw.curve, make_pt(2.0, 2.0));
+    map_curve_push(&nw.curve, make_pt(4.0, 2.0));
+    map_id nwid = session_add_wall(h_lyr, &nw);
+    map_wall_free(&nw);
+    require(expect_ne(nwid, map_id_nil));
+
+    struct map_portal np = map_portal_default();
+    np.pos = make_pt(3.0, 3.0);
+    require(expect_ne(session_add_portal(h_lyr, &np), map_id_nil));
+    map_portal_free(&np);
+
+    struct map_text nt = map_text_default();
+    nt.pos = make_pt(2.0, 4.0);
+    strbuf_set_cstr(&nt.text, "Note");
+    require(expect_ne(session_add_text(h_lyr, &nt), map_id_nil));
+    map_text_free(&nt);
+
+    struct map_object grp_obj = map_object_default();
+    grp_obj.pos = make_pt(1.0, 1.0);
+    grp_obj.scale = 0.5;
+    map_id grp_oid = session_add_object(h_lyr, &grp_obj);
+    map_object_free(&grp_obj);
+    require(expect_ne(grp_oid, map_id_nil));
+
+    struct map_wall grp_w = map_wall_default();
+    map_curve_push(&grp_w.curve, make_pt(9.5, 9.5));
+    map_curve_push(&grp_w.curve, make_pt(10.5, 9.5));
+    map_id grp_wid = session_add_wall(h_lyr, &grp_w);
+    map_wall_free(&grp_w);
+    require(expect_ne(grp_wid, map_id_nil));
+
+    map_id members[2] = { grp_oid, grp_wid };
+    session_select_set(members, 2);
+    require(expect_ne(session_group_selection(str_lit("G"), map_id_nil), map_id_nil));
+    session_select_clear();
+
+    // Casters: object at (14, 14), path at (16..18, 2), area floor at [14..16]x[6..8], brush at (2..4, 14..16).
+    struct map_object cobj = map_object_default();
+    cobj.pos = make_pt(14.0, 14.0);
+    cobj.scale = 0.8;
+    map_asset_ref_set(&cobj.asset, str_lit("fs:default/objects/props/caster.png"), 64, 64);
+    require(expect_ne(session_add_object(h_lyr, &cobj), map_id_nil));
+    map_object_free(&cobj);
+
+    struct map_path cpath = map_path_default();
+    map_curve_push(&cpath.curve, make_pt(16.0, 2.0));
+    map_curve_push(&cpath.curve, make_pt(18.0, 2.0));
+    require(expect_ne(session_add_path(h_lyr, &cpath), map_id_nil));
+    map_path_free(&cpath);
+
+    map_id carea = area_test_add_rect(lvl->id, make_pt(14.0, 6.0), make_pt(16.0, 8.0));
+    require(expect_ne(carea, map_id_nil));
+    struct map_area_op cfop = map_area_op_default(map_area_op_floor);
+    require(expect_ne(session_add_area_op(carea, h_lyr, &cfop), map_id_nil));
+    map_area_op_free(&cfop);
+
+    struct map_brush cbr = map_brush_default();
+    map_id br_id = session_brush_stroke_begin(h_lyr, map_id_nil, &cbr, false);
+    map_brush_free(&cbr);
+    require(expect_ne(br_id, map_id_nil));
+    struct map_brush_dab bdab = {
+        .mode = map_brush_paint, .radius = 0.6, .softness = 0.2, .strength = 1.0,
+    };
+    require(session_brush_stroke_dab(make_pt(3.0, 15.0), &bdab));
+    require(expect_ne(session_brush_stroke_commit(str_lit("BrushCaster")), hist_id_nil));
+
+    // Re-fetch lvl/hl after session mutations.
+    lvl = map_active_level(m);
+    hl = map_layer_c(m, h_lyr, nullptr);
+    require_not_null(hl);
+
+    // Non-casters & group span interior must report false.
+    expect(!editor_light_layer_has_casters(m, lvl, hl, make_bbox(1.5, 1.5, 4.5, 4.5)));
+    expect(!editor_light_layer_has_casters(m, lvl, hl, make_bbox(4.5, 4.5, 6.5, 6.5)));
+    expect(!editor_light_layer_has_casters(m, lvl, hl, make_bbox(19.0, 19.0, 21.0, 21.0)));
+
+    // Each caster type inside pad_bbox reports true.
+    expect(editor_light_layer_has_casters(m, lvl, hl, make_bbox(13.5, 13.5, 14.5, 14.5)));
+    expect(editor_light_layer_has_casters(m, lvl, hl, make_bbox(15.5, 1.5, 18.5, 2.5)));
+    expect(editor_light_layer_has_casters(m, lvl, hl, make_bbox(14.5, 6.5, 15.5, 7.5)));
+    expect(editor_light_layer_has_casters(m, lvl, hl, make_bbox(2.5, 14.5, 3.5, 15.5)));
+
+    // Height texture hash check ignores empty/non-caster regions and detects textured caster.
+    struct editor_light_rt hrt = {0};
+    hrt.last.heights.tex_gen = 999ULL;
+    expect(!editor_light_check_heights_tex(&hrt, m, lvl, make_bbox(4.5, 4.5, 6.5, 6.5), false));
+    hrt.last.heights.tex_gen = 999ULL;
+    expect(editor_light_check_heights_tex(&hrt, m, lvl, make_bbox(13.5, 13.5, 14.5, 14.5), false));
+    expect(hrt.dirty.heights);
+
     expect_eq(glad_glGetError(), editor_gl_no_error);
     editor_test_check_stderr(test_loc_here());
     editor_test_headless_end();

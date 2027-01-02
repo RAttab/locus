@@ -849,6 +849,21 @@ static void t_dd_export_area_holes(void)
     map_free(m);
 }
 
+static bool dd_test_bad_resolve_dd(
+        void *, struct str pack_id, struct str rel_path,
+        struct io_dd_asset_match *out)
+{
+    if (str_eq(pack_id, str_lit("p1")))
+        strbuf_set_cstr(out->uri, "dd:p1/textures/objects/bad\n.png");
+    else if (str_empty(pack_id) && str_eq(rel_path, str_lit("textures/objects/chair.png")))
+        strbuf_set_cstr(out->uri, "dd:stock/textures/objects/bad\t.png");
+    else
+        return false;
+    out->w = 64;
+    out->h = 64;
+    return true;
+}
+
 static void t_dd_review_regressions(void)
 {
     // 1. Layer 900 imports with shadow_h == 0.0 and round-trips to 900; extreme light rotation
@@ -963,6 +978,28 @@ static void t_dd_review_regressions(void)
     struct str ext_pos = {0};
     expect(json_get_str(&ext_doc, json_arr_at(&ext_doc, ext_paths, 0), str_lit("position"), &ext_pos));
     expect(str_eq(ext_pos, str_lit("Vector2( 0, 0 )")));
+    map_free(m);
+
+    // 4. Resolver returning control bytes (< 0x20) in match.uri is rejected so .locus save succeeds.
+    static constexpr char j_bad_res[] =
+        "{\"header\":{\"version\":3},\"world\":{\"format\":3,\"width\":10,\"height\":10,"
+        "\"levels\":{\"0\":{\"label\":\"L0\",\"objects\":["
+        "{\"position\":\"Vector2(256, 256)\",\"texture\":\"res://packs/p1/textures/objects/chair.png\"},"
+        "{\"position\":\"Vector2(512, 256)\",\"texture\":\"res://textures/objects/chair.png\"}"
+        "]}}}}";
+    struct io_asset_resolver bad_res = { .resolve_dd = dd_test_bad_resolve_dd };
+    io_report_free(&rep);
+    m = nullptr;
+    require(io_dd_import_mem(
+            str_lit("bad_res.dungeondraft_map"),
+            make_str(j_bad_res, sizeof(j_bad_res) - 1), &bad_res, &m, &rep));
+    require(expect_eq(m->levels.v[0].objects.len, 2U));
+    expect_str_eq(strbuf_cstr(&m->levels.v[0].objects.v[0].asset.uri),
+            "dd:p1/textures/objects/chair.png");
+    expect_str_eq(strbuf_cstr(&m->levels.v[0].objects.v[1].asset.uri),
+            "res://textures/objects/chair.png");
+    locus_cleanup(strbuf_free) struct strbuf bad_res_locus = {0};
+    expect(io_locus_save_mem(m, (struct io_locus_save_opts) {0}, &bad_res_locus, &rep));
     map_free(m);
 }
 

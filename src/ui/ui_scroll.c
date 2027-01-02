@@ -323,6 +323,9 @@ static bool ui_scroll_start_drag(
 
 static bool ui_scroll_drag_buttons(struct ui_scroll *scroll)
 {
+    if (scroll->drag.axis != ui_scroll_none && !ui_capture_is(&scroll->w))
+        scroll->drag = (typeof(scroll->drag)) {0};
+
     bool changed = false;
     ev_foreach_button(ev) {
         if (ev->button != ev_button_left) continue;

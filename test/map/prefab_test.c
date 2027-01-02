@@ -290,6 +290,88 @@ static void t_prefab_bundle_capture_and_stamp(void)
     locus_cleanup(map_bundle_free) struct map_bundle bad_sib = map_bundle_clone(&nested_b);
     bad_sib.items.v[1].group_local_id = 0; // GIn now sibling of GOut!
     expect(!map_bundle_valid(&bad_sib));
+
+    // 7. Capturing [Wall, SubG(HostedPortal)] without their common OuterG clamps
+    //    portal's group_local_id so bundle stays valid & stampable.
+    {
+        map_id part_ids[2] = { nwid, ng_inner };
+        locus_cleanup(map_bundle_free) struct map_bundle part_b = {0};
+        expect(map_bundle_capture(mn, part_ids, 2, false, &part_b));
+        expect(map_bundle_valid(&part_b));
+        bool saw_portal = false;
+        for (size_t i = 0; i < part_b.items.len; ++i) {
+            if (part_b.items.v[i].kind == map_kind_portal) {
+                expect_ne(part_b.items.v[i].host_local_id, 0U);
+                expect_eq(part_b.items.v[i].group_local_id, 0U);
+                saw_portal = true;
+            }
+        }
+        expect(saw_portal);
+        locus_cleanup(arr_cleanup) map_id_arr p_top = {0};
+        locus_cleanup(arr_cleanup) map_id_arr p_all = {0};
+        expect(map_bundle_stamp(mn, &part_b, (struct map_bundle_stamp_opts) {
+            .pos = make_pt(10.0, 10.0),
+            .scale = 1.0,
+        }, &p_top, &p_all));
+        expect(map_validate(mn));
+    }
+
+    // Sibling subgroups [SubG_W{W}, SubG_P{P}] captured without common OuterG clamp P to SubG_W.
+    {
+        locus_cleanup(prefab_cleanup_map) struct map *ms = map_alloc((struct map_opts) {0});
+        require_not_null(ms);
+        struct map_level *slvl = map_active_level(ms);
+        map_id slyr = slvl->layers.v[6].id;
+
+        locus_cleanup(map_wall_free) struct map_wall sw = map_wall_default();
+        sw.curve = obj_make_line(make_pt(1.0, 1.0), make_pt(5.0, 1.0));
+        map_id swid = map_add_wall(ms, slyr, &sw);
+        locus_cleanup(map_portal_free) struct map_portal sp = map_portal_default();
+        sp.host.id = swid;
+        sp.host.seg.t = 0.5;
+        map_id spid = map_add_portal(ms, slyr, &sp);
+        require(swid && spid);
+
+        map_id sg_out = map_add_group(ms, slvl->id, str_lit("Out"), map_id_nil,
+                                      (map_id[]) { swid, spid }, 2);
+        map_id sg_w = map_add_group(ms, slvl->id, str_lit("GW"), sg_out, &swid, 1);
+        map_id sg_p = map_add_group(ms, slvl->id, str_lit("GP"), sg_out, &spid, 1);
+        expect(sg_out && sg_w);
+        expect_eq(sg_p, map_id_nil);
+    }
+
+    // 8. Empty group returns invalid bounds so bundle bounds ignore it instead of
+    //    stretching to (0, 0).
+    {
+        locus_cleanup(prefab_cleanup_map) struct map *me = map_alloc((struct map_opts) {0});
+        require_not_null(me);
+        struct map_level *elvl = map_active_level(me);
+        map_id elyr = elvl->layers.v[3].id;
+
+        map_id empty_g = map_add_group(me, elvl->id, str_lit("Empty"), map_id_nil, nullptr, 0);
+        require(expect_ne(empty_g, map_id_nil));
+        expect(!bbox_valid(map_group_bounds(me, empty_g)));
+        expect(!bbox_valid(map_entity_bounds(me, empty_g)));
+
+        locus_cleanup(map_bundle_free) struct map_bundle empty_only = {0};
+        expect(map_bundle_capture(me, &empty_g, 1, false, &empty_only));
+        expect(pt_eq(empty_only.origin, pt_nil()));
+        expect_near(empty_only.dim.w, 0.0, 0.0);
+        expect_near(empty_only.dim.h, 0.0, 0.0);
+
+        locus_cleanup(map_object_free) struct map_object obj =
+            obj_make_sample(str_lit("Far"), str_lit("p://far.png"), 256, 256,
+                    make_pt(20.0, 20.0), 0.0, 1.0);
+        map_id oid = map_add_object(me, elyr, &obj);
+        require(expect_ne(oid, map_id_nil));
+
+        locus_cleanup(map_bundle_free) struct map_bundle mixed_b = {0};
+        expect(map_bundle_capture(me, (map_id[]) { empty_g, oid }, 2, false, &mixed_b));
+        expect_near(mixed_b.origin.x, 20.0, 1e-9);
+        expect_near(mixed_b.origin.y, 20.0, 1e-9);
+        expect_near(mixed_b.dim.w, 1.0, 1e-9);
+        expect_near(mixed_b.dim.h, 1.0, 1e-9);
+    }
 }
 
 

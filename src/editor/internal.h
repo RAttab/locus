@@ -283,6 +283,13 @@ bool editor_light_gizmo_event(struct rect area);
 bool editor_light_gizmo_dragging(void);
 void editor_light_gizmo_cancel(void);
 void editor_light_handle_wheel(struct rect area);
+bool editor_light_wall_reach_height(
+        const struct map *, const struct map_level *, struct bbox box, float *out_h);
+bool editor_light_layer_has_casters(
+        const struct map *, const struct map_level *, const struct map_layer *, struct bbox pad_bbox);
+bool editor_light_check_heights_tex(
+        struct editor_light_rt *, const struct map *, const struct map_level *,
+        struct bbox pad_bbox, bool allow_pick);
 
 static inline double editor_rad_to_deg(double rad, bool wrap_360)
 {

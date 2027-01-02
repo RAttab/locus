@@ -543,6 +543,15 @@ static bool map_bundle_cap_emit_hosted_portal(
         struct htable_ret hr = htable_get(&ctx->id_to_local, p->host.id);
         if (hr.ok) {
             it.host_local_id = (uint32_t) hr.value;
+            if (it.group_local_id != 0) {
+                const struct map_bundle_item *h = &ctx->out->items.v[it.host_local_id - 1];
+                if (h->group_local_id == 0 ||
+                    (!map_bundle_group_anc(ctx->out, h->group_local_id, it.group_local_id) &&
+                     !map_bundle_group_anc(ctx->out, it.group_local_id, h->group_local_id)))
+                {
+                    it.group_local_id = h->group_local_id;
+                }
+            }
             it.portal.host.id = map_id_nil;
             it.portal.pos = pt_nil();
             it.portal.angle = 0.0;

@@ -428,7 +428,7 @@ bool map_wall_valid(const struct map_wall *w)
 
 struct bbox map_wall_bounds(const struct map_wall *w)
 {
-    if (!map_wall_valid(w)) return bbox_nil();
+    if (!map_wall_valid(w)) return map_bbox_invalid();
 
     double miter = map_join_miter_pad(w->style.join, w->style.miter_limit);
     return map_curve_bounds(&w->curve, 0.5 * map_wall_thickness(w) * miter);

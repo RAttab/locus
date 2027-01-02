@@ -74,15 +74,19 @@ bool map_portal_valid(const struct map_portal *p)
     if (!map_asset_ref_valid(&p->asset)) return false;
     if (!f64_is_pos(p->scale)) return false;
     double pw = map_portal_width(p);
-    if (!f64_is_pos(pw) || !f64_is_pos(map_portal_depth(p, nullptr))) return false;
+    double pd = map_portal_depth(p, nullptr);
+    if (!f64_is_pos(pw) || !f64_is_pos(pd)) return false;
+    if (!f64_is_pos(0.5 * pw) || !f64_is_pos(0.5 * pd)) return false;
     if (!f64_is_pos(p->cut.scale) || !f64_is_pos(pw * p->cut.scale) || !isfinite(p->host.offset))
         return false;
     if (p->light.state > map_portal_window) return false;
     if (!isfinite(p->light.opacity) || p->light.opacity < 0.0 || p->light.opacity > 1.0)
         return false;
 
-    if (p->host.id == map_id_nil)
-        return pt_finite(p->pos) && isfinite(p->angle);
+    if (p->host.id == map_id_nil) {
+        return pt_finite(p->pos) && isfinite(p->angle) &&
+            bbox_valid(map_obb_bounds(p->pos, pw, pd, p->angle));
+    }
 
     return isfinite(p->host.seg.t) && p->host.seg.t >= 0.0 && p->host.seg.t <= 1.0;
 }
@@ -126,8 +130,10 @@ static bool map_portal_pose_hosted(
         if (pt_is_nil(dir)) dir = smp_c.tan;
     }
     struct pt n_left = pt_perp_left(dir);
+    struct pt center = pt_madd(smp_c.pos, n_left, p->host.offset);
+    if (!pt_finite(center)) return false;
     *out = (struct map_portal_pose) {
-        .center = pt_madd(smp_c.pos, n_left, p->host.offset),
+        .center = center,
         .base_center = smp_c.pos,
         .angle = atan2(dir.y, dir.x),
         .width = pw,
@@ -229,9 +235,12 @@ void map_portal_extract_freestanding_light(
 
     struct pt dir = make_pt(cos(p->angle), sin(p->angle));
     double hw = 0.5 * map_portal_width(p);
+    struct pt a = pt_madd(p->pos, dir, -hw);
+    struct pt b = pt_madd(p->pos, dir, +hw);
+    if (!pt_finite(a) || !pt_finite(b)) return;
     arr_push(out, ((struct map_light_wall) {
-        .a = pt_madd(p->pos, dir, -hw),
-        .b = pt_madd(p->pos, dir, +hw),
+        .a = a,
+        .b = b,
         .height = h,
         .tint = tint,
         .opacity = op,

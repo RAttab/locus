@@ -31,6 +31,7 @@ struct editor_mesh_entry
         uint64_t host;
         uint64_t area;
         uint64_t pick;
+        uint64_t dims;
     } gen;
     uint64_t frame_used;
     double tol;
@@ -59,6 +60,7 @@ struct editor_area_geom_entry
 struct editor_mesh_cache
 {
     const struct map *last_map;
+    struct { const struct assets_db *ptr; uint32_t gen; } last_db;
     arr(struct editor_mesh_entry) entries;
     struct htable index; // map_id -> entry_ix + 1
     struct
@@ -186,7 +188,7 @@ void editor_render_entities(const struct editor_render_ctx *ctx);
 void editor_vis_collect_host_portals(
         const struct editor_render_ctx *rc, map_id host_id, map_portal_ref_arr *out);
 const struct map_area_geom *editor_cache_area_geom(
-        struct editor *, const struct map_area *, double tol);
+        struct editor *, const struct map *, const struct map_area *, double tol);
 void editor_render_area_op(
         const struct editor_render_ctx *, const struct map_area *,
         const struct map_area_op *, map_id layer_id);

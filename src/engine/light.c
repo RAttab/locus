@@ -461,11 +461,13 @@ static void light_solve_final(struct render_light *rl)
 void render_light_solve(struct render_light *rl)
 {
     assert(rl);
+    if (!rl->cache.has_objs) rl->dirty.mips = false;
     bool need_heights = rl->h_batch.cmds.len > 0;
     bool need_roof_mip = rl->env.roof_mask && light_gl_roof_mip_stale(rl);
+    bool need_mips = rl->dirty.mips && !rl->opts.disable_obj_shadows && rl->cache.has_objs;
     bool need_denoise = rl->opts.denoise_shadows && rl->dirty.denoise;
     if (!need_heights && !rl->dirty.walls && !need_roof_mip &&
-        !rl->dirty.mips && !rl->dirty.ao &&
+        !need_mips && !rl->dirty.ao &&
         !rl->dirty.static_pass && !rl->dirty.final_pass && !need_denoise)
     {
         engine_perf_count_light_scene(
@@ -495,11 +497,8 @@ void render_light_solve(struct render_light *rl)
     if (need_roof_mip)
         light_gl_build_roof_mips_exec(rl);
 
-    if (rl->dirty.mips && !rl->opts.disable_obj_shadows && rl->cache.has_objs) {
+    if (need_mips) {
         light_gl_build_mips_exec(rl);
-        rl->dirty.mips = false;
-    }
-    else if (!rl->cache.has_objs) {
         rl->dirty.mips = false;
     }
 

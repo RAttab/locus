@@ -347,7 +347,7 @@ static void select_tree_sync_areas(struct select_tree_ctx *ctx)
     for (size_t i = 0; i < matches.len; ++i) {
         const struct map_area *area = matches.v[i];
         const struct map_area_geom *geom = editor_active
-            ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol) : nullptr;
+            ? editor_cache_area_geom(editor_active, ctx->m, area, editor_curve_canvas_tol) : nullptr;
         bool has_err = geom && geom->has_error;
         bool area_hit = select_tree_matches_query(ctx->m, ctx->db, area->id, ctx->query);
 

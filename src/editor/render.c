@@ -11,7 +11,8 @@ static bool editor_prepare_below_blur(
         const struct editor_render_ctx *ctx, bool lit,
         struct editor_light_tier_params q, struct uv *out_uv);
 static bool editor_export_blur_below(
-        const struct editor_render_ctx *ctx, bool show_lighting, struct render_target **out_dst);
+        const struct editor_render_ctx *ctx, bool show_lighting,
+        struct render_target **out_dst, struct uv *out_uv);
 
 static struct bbox editor_vis_world(const struct map *m, struct rect vis_frame)
 {
@@ -244,7 +245,15 @@ static void editor_render_hex_grid(
     int64_t c1 = (int64_t) br.col + 2;
     int64_t r1 = (int64_t) br.row + 2;
     if (c1 < c0 || r1 < r0) return;
-    if ((c1 - c0 + 1) * (r1 - r0 + 1) > 16384) return;
+
+    constexpr int64_t editor_hex_grid_max_cells = 524288;
+    int64_t cols = 0, rows = 0, cells = 0;
+    if (ckd_sub(&cols, c1, c0) || ckd_add(&cols, cols, 1) ||
+        ckd_sub(&rows, r1, r0) || ckd_add(&rows, rows, 1) ||
+        ckd_mul(&cells, cols, rows) || cells > editor_hex_grid_max_cells)
+    {
+        return;
+    }
 
     unit arm = (unit) locus_bound(llround(s * 0.12), 2, 5);
     for (int64_t row = r0; row <= r1; ++row) {
@@ -710,10 +719,12 @@ bool editor_render_level_image(
     }
 
     struct render_target *blur_dst = nullptr;
-    (void) editor_export_blur_below(&rctx, show_lighting, &blur_dst);
+    struct uv blur_uv = uv_fbo();
+    (void) editor_export_blur_below(&rctx, show_lighting, &blur_dst, &blur_uv);
 
     struct editor_level_render_opts ropts = {
         .blur_dst = blur_dst,
+        .blur_uv = blur_uv,
         .pass = show_non_print ? editor_ent_all : editor_ent_lit_albedo,
         .draw_well = true,
         .show_grid = show_grid,

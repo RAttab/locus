@@ -239,6 +239,14 @@ static void t_map_curve_lifecycle(void)
     expect_near(shifted.x1, ctrl.x1 + 10.0, 1e-12);
     expect_near(shifted.y1, ctrl.y1 - 20.0, 1e-12);
 
+    // Invalid/empty curve bounds and overflowing pad return invalid bbox (not bbox_nil()).
+    locus_cleanup(map_curve_free) struct map_curve nil_c = {0};
+    expect(!bbox_valid(map_curve_bounds(&nil_c, 0.0)));
+    locus_cleanup(map_curve_free) struct map_curve ovf_c = {0};
+    map_curve_push(&ovf_c, make_pt(1e308, 0.0));
+    map_curve_push(&ovf_c, make_pt(1.1e308, 0.0));
+    expect(!bbox_valid(map_curve_bounds(&ovf_c, 1e308)));
+
     map_curve_free(&c);
     map_curve_free(&empty);
 }
@@ -930,7 +938,7 @@ static void t_map_curve_overflow_and_eq(void)
         map_curve_move_vert(&cq, 0, make_pt(1.7e308, 0.0)); // half = 0.35e308 -> 1.85e308 Inf
         expect(map_curve_eq(&cq, &snap_q));
 
-        // Cubic insert_vert overflow (c1 - p0 -> Inf) returns false without mutating curve.
+        // Cubic insert_vert near ±1e308 now stays finite via overflow-safe pt_lerp.
         const struct pt p_span[] = { { -1e308, 0.0 }, { 1e308, 0.0 } };
         locus_cleanup(map_curve_free) struct map_curve cs = mcurve_make_poly(p_span, 2, false);
         cs.segs.v[0] = (struct map_curve_seg) {
@@ -938,7 +946,7 @@ static void t_map_curve_overflow_and_eq(void)
             .c1 = make_pt(1e308, 1e307),
             .c2 = make_pt(-1e308, 1e307),
         };
-        expect(!map_curve_insert_vert(&cs, 0, 0.5, nullptr));
+        expect(map_curve_insert_vert(&cs, 0, 0.5, nullptr));
         expect(map_curve_valid(&cs));
     }
 }

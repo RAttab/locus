@@ -74,6 +74,19 @@ static void t_types_pt_arith(void)
     types_check_pt_near(test_loc_here(), pt_lerp(a, b, 0.5), make_pt(0.5, 2.0), 1e-12);
     types_check_pt_near(test_loc_here(), pt_lerp(a, b, 0.25), make_pt(1.75, -1.0), 1e-12);
     types_check_pt_near(test_loc_here(), pt_lerp(a, b, 2.0), make_pt(-7.0, 20.0), 1e-12);
+
+    // Overflow-safe fallback when (b - a) exceeds DBL_MAX.
+    struct pt lo = make_pt(-1e308, 1e308);
+    struct pt hi = make_pt(1e308, -1e308);
+    struct pt l0 = pt_lerp(lo, hi, 0.0);
+    struct pt l25 = pt_lerp(lo, hi, 0.25);
+    struct pt l50 = pt_lerp(lo, hi, 0.5);
+    struct pt l100 = pt_lerp(lo, hi, 1.0);
+    expect(pt_finite(l0) && pt_finite(l25) && pt_finite(l50) && pt_finite(l100));
+    expect(pt_eq(l0, lo));
+    expect(pt_eq(l50, pt_nil()));
+    expect(pt_eq(l100, hi));
+    types_check_pt_near(test_loc_here(), l25, make_pt(-0.5e308, 0.5e308), 1e294);
 }
 
 static void t_types_pt_metric_and_orient(void)

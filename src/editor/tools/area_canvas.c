@@ -220,7 +220,7 @@ static void area_canvas_pick_event(
     }
 
     const struct map_area_geom *geom = editor_active
-        ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol) : nullptr;
+        ? editor_cache_area_geom(editor_active, m, area, editor_curve_canvas_tol) : nullptr;
     if (!geom) return;
 
     struct pos mp = ev_mouse_pos();
@@ -293,7 +293,7 @@ static void area_canvas_pick_render(
     if (!op || !area) return;
 
     const struct map_area_geom *geom = editor_active
-        ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol) : nullptr;
+        ? editor_cache_area_geom(editor_active, m, area, editor_curve_canvas_tol) : nullptr;
     if (!geom) return;
 
     bool by_isl = (op->kind == map_area_op_floor || op->kind == map_area_op_scatter);
@@ -463,7 +463,7 @@ static map_id area_canvas_hit_area(
     double hit_r = f64_is_pos(ppc) ? locus_max(8.0 / ppc, 0.12) : 0.2;
     for (size_t i = lvl->areas.len; i-- > 0;) {
         const struct map_area *area = &lvl->areas.v[i];
-        const struct map_area_geom *geom = editor_cache_area_geom(editor_active, area, tol);
+        const struct map_area_geom *geom = editor_cache_area_geom(editor_active, m, area, tol);
         if (!geom || !bbox_contains(bbox_pad(geom->bounds, hit_r), world)) continue;
 
         uint32_t rid = map_area_ring_nil;
@@ -656,7 +656,7 @@ static bool area_canvas_try_ring_edit(
         return false;
 
     const struct map_area_geom *geom = editor_active
-        ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol) : nullptr;
+        ? editor_cache_area_geom(editor_active, m, area, editor_curve_canvas_tol) : nullptr;
     if (!geom) return false;
 
     uint32_t hit_ring = map_area_ring_nil;

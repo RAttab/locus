@@ -430,6 +430,39 @@ static inline struct pt poly_pt_blend(struct pt a, struct pt b, double t)
     return make_pt(a.x * u + b.x * t, a.y * u + b.y * t);
 }
 
+static bool poly_seg_proj_t(
+        struct pt p, struct pt a, struct pt b, double *out_t)
+{
+    struct geom_seg_frame f = geom_pt_seg_frame(p, a, b);
+    if (!f.ok) return false;
+    double l2 = pt_dot(f.ab, f.ab);
+    if (!(l2 > 0.0)) return false;
+    *out_t = pt_dot(f.ap, f.ab) / l2;
+    return isfinite(*out_t);
+}
+
+static bool poly_segs_overlap_tol(
+        struct pt a0, struct pt a1, struct pt b0, struct pt b1, double tol)
+{
+    double t0 = 0.0, t1 = 0.0;
+    if (!poly_seg_proj_t(b0, a0, a1, &t0) || !poly_seg_proj_t(b1, a0, a1, &t1))
+        return false;
+    if (t0 > t1) { double tmp = t0; t0 = t1; t1 = tmp; }
+
+    double t_lo = locus_max(t0, 0.0);
+    double t_hi = locus_min(t1, 1.0);
+    if (t_hi <= t_lo) return false;
+
+    struct pt o0 = poly_pt_blend(a0, a1, t_lo);
+    struct pt o1 = poly_pt_blend(a0, a1, t_hi);
+    if (geom_pt_dist_safe(o0, o1) <= tol) return false;
+
+    struct pt m1 = poly_pt_blend(o0, o1, 1.0 / 3.0);
+    struct pt m2 = poly_pt_blend(o0, o1, 2.0 / 3.0);
+    return geom_pt_seg_dist(m1, b0, b1) <= tol &&
+           geom_pt_seg_dist(m2, b0, b1) <= tol;
+}
+
 static bool poly_ring_edge_overlaps_other(
         const struct pt *a, size_t a_len,
         const struct pt *b, size_t b_len,
@@ -443,6 +476,14 @@ static bool poly_ring_edge_overlaps_other(
         struct pt q2 = poly_pt_blend(p0, p1, 2.0 / 3.0);
         if (poly_ring_dist(b, b_len, q1) <= tol && poly_ring_dist(b, b_len, q2) <= tol)
             return true;
+
+        struct bbox ab = bbox_pad(bbox_from_seg(p0, p1), tol);
+        for (size_t j = 0; j < b_len; ++j) {
+            struct pt b0 = b[j];
+            struct pt b1 = b[(j + 1) % b_len];
+            if (!bbox_intersects(ab, bbox_from_seg(b0, b1))) continue;
+            if (poly_segs_overlap_tol(p0, p1, b0, b1, tol)) return true;
+        }
     }
     return false;
 }
@@ -502,9 +543,13 @@ bool poly_rings_match(
 void poly_extrude_rings(
         const struct poly *poly, struct path_extrude_opts opts, struct mesh *out)
 {
+    path_diag_reset(opts.diag);
     if (!out) return;
     mesh_clear(out);
     if (!poly || !poly->rings.len || !f64_is_pos(opts.width)) return;
+
+    if (opts.diag && poly->verts.len)
+        arr_resize(&opts.diag->seg_level, poly->verts.len);
 
     locus_cleanup(geom_ring_buf_free) struct geom_ring_buf meta = {0};
     poly_classify_meta(poly, false, &meta);
@@ -523,14 +568,19 @@ void poly_extrude_rings(
             flip = meta.v[i].is_hole ? (signed_area > 0.0) : (signed_area < 0.0);
         }
 
+        struct path_diag_ring diag_ring = {
+            .off = r.off,
+            .len = r.len,
+            .flip = flip,
+        };
         if (!flip) {
-            path_extrude_ring_append(pts, r.len, true, opts, out);
+            path_extrude_ring_append(pts, r.len, true, opts, diag_ring, out);
             continue;
         }
 
         arr_clear(&rev);
         arr_append(&rev, pts, r.len);
         arr_reverse(&rev);
-        path_extrude_ring_append(rev.v, rev.len, true, opts, out);
+        path_extrude_ring_append(rev.v, rev.len, true, opts, diag_ring, out);
     }
 }

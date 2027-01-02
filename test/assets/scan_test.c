@@ -679,6 +679,263 @@ static void t_scan_wall_end_suffix_link(void)
 }
 
 
+static void scan_test_run_build(
+        struct test_loc loc, const struct assets_cfg *cfg, struct str prefabs_dir,
+        const struct assets_catalog *prev, struct assets_scan_ctx *opt_ctx,
+        struct assets_catalog *out)
+{
+    test_scope_push(loc, "scan_build");
+    locus_cleanup(assets_catalog_builder_free) struct assets_catalog_builder b = {0};
+    require(assets_scan_build(cfg, prefabs_dir, prev, opt_ctx, &b));
+    locus_cleanup(strbuf_free) struct strbuf blob = {0};
+    require(assets_idx_encode(&b, &blob));
+    require(assets_idx_open_mem(blob.str, blob.len, out));
+    test_scope_pop();
+}
+
+static bool scan_test_has_source(const struct assets_catalog *cat, const char *disk_path)
+{
+    struct str target = make_str_cstr(disk_path);
+    for (uint32_t i = 0; i < cat->sources.len; ++i) {
+        if (str_eq(assets_catalog_str(cat, cat->sources.v[i].path), target))
+            return true;
+    }
+    return false;
+}
+
+static const struct assets_pack_rec *scan_test_find_pack_by_disk(
+        const struct assets_catalog *cat, const char *disk_path)
+{
+    struct str target = make_str_cstr(disk_path);
+    for (uint32_t i = 0; i < cat->packs.len; ++i) {
+        if (str_eq(assets_catalog_str(cat, cat->packs.v[i].disk_path), target))
+            return &cat->packs.v[i];
+    }
+    return nullptr;
+}
+
+static void t_scan_shadowed_pack_recovery(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_scan_shadow_XXXXXX");
+    require(dir.ok);
+
+    locus_cleanup(image_buf_free) struct image_buf png4x4 =
+            scan_test_encode_img(4, 4, image_format_png);
+    locus_cleanup(image_buf_free) struct image_buf png8x8 =
+            scan_test_encode_img(8, 8, image_format_png);
+    require(png4x4.data && png8x8.data);
+
+    static const char pjson[] = "{ \"id\": \"shared_pack\", \"name\": \"Shared\" }";
+    const struct pck_test_item items_a[] = {
+        { "res://pack.json", pjson, sizeof(pjson) - 1U },
+        { "res://textures/objects/chair.png", png4x4.data, png4x4.len },
+    };
+    const struct pck_test_item items_b[] = {
+        { "res://pack.json", pjson, sizeof(pjson) - 1U },
+        { "res://textures/objects/chair.png", png8x8.data, png8x8.len },
+        { "res://textures/objects/table.png", png8x8.data, png8x8.len },
+        // Intra-pack duplicate path should NOT disable b_pack's stamp once unshadowed.
+        { "res://textures\\objects\\table.png", png8x8.data, png8x8.len },
+    };
+    const struct pck_test_item items_c[] = {
+        { "res://pack.json", pjson, sizeof(pjson) - 1U },
+        { "res://textures/objects/chair.png", png8x8.data, png8x8.len },
+    };
+
+    char path_a[PATH_MAX] = {0}, path_b[PATH_MAX] = {0}, path_c[PATH_MAX] = {0};
+    test_join_path(path_a, sizeof(path_a), dir.path, "a_pack.dungeondraft_pack");
+    test_join_path(path_b, sizeof(path_b), dir.path, "b_pack.dungeondraft_pack");
+    test_join_path(path_c, sizeof(path_c), dir.path, "c_pack.dungeondraft_pack");
+
+    locus_cleanup(assets_cfg_free) struct assets_cfg cfg = {0};
+    assets_cfg_init(&cfg, make_str_cstr(dir.path));
+
+    // 1. Fresh scan {a_pack, b_pack, c_pack}: b_pack (partial) & c_pack (full) are shadowed
+    //    so their assets_source_stamp must be omitted, allowing recovery when a_pack is removed.
+    pck_test_write_v1(test_loc_here(), path_a, items_a, array_len(items_a));
+    pck_test_write_v1(test_loc_here(), path_b, items_b, array_len(items_b));
+    pck_test_write_v1(test_loc_here(), path_c, items_c, array_len(items_c));
+
+    locus_cleanup(assets_catalog_free) struct assets_catalog cat1 = {0};
+    scan_test_run_build(test_loc_here(), &cfg, str_nil(), nullptr, nullptr, &cat1);
+
+    const struct assets_pack_rec *pb1 = scan_test_find_pack_by_disk(&cat1, path_b);
+    const struct assets_pack_rec *pc1 = scan_test_find_pack_by_disk(&cat1, path_c);
+    require_not_null(pb1);
+    require_not_null(pc1);
+    expect_eq(pb1->entry_count, 1U);
+    expect_eq(pc1->entry_count, 0U);
+    expect(scan_test_has_source(&cat1, path_a));
+    expect(!scan_test_has_source(&cat1, path_b));
+    expect(!scan_test_has_source(&cat1, path_c));
+    scan_check_entry(test_loc_here(), &cat1, str_lit("dd:shared_pack/textures/objects/chair.png"),
+            asset_kind_object, asset_flag_from_pack, 4U, 4U);
+    scan_check_entry(test_loc_here(), &cat1, str_lit("dd:shared_pack/textures/objects/table.png"),
+            asset_kind_object, asset_flag_from_pack, 8U, 8U);
+
+    // Remove a_pack and rescan with prev = &cat1 -> b_pack recovers chair.png (8x8) & gets stamped.
+    require(file_remove(make_str_cstr(path_a)));
+    locus_cleanup(assets_catalog_free) struct assets_catalog cat2 = {0};
+    scan_test_run_build(test_loc_here(), &cfg, str_nil(), &cat1, nullptr, &cat2);
+
+    const struct assets_pack_rec *pb2 = scan_test_find_pack_by_disk(&cat2, path_b);
+    const struct assets_pack_rec *pc2 = scan_test_find_pack_by_disk(&cat2, path_c);
+    require_not_null(pb2);
+    require_not_null(pc2);
+    expect_eq(pb2->entry_count, 2U);
+    expect_eq(pc2->entry_count, 0U);
+    expect(scan_test_has_source(&cat2, path_b));
+    expect(!scan_test_has_source(&cat2, path_c));
+    scan_check_entry(test_loc_here(), &cat2, str_lit("dd:shared_pack/textures/objects/chair.png"),
+            asset_kind_object, asset_flag_from_pack, 8U, 8U);
+
+    // Remove b_pack and rescan with prev = &cat2 -> c_pack recovers chair.png.
+    require(file_remove(make_str_cstr(path_b)));
+    locus_cleanup(assets_catalog_free) struct assets_catalog cat3 = {0};
+    scan_test_run_build(test_loc_here(), &cfg, str_nil(), &cat2, nullptr, &cat3);
+    const struct assets_pack_rec *pc3 = scan_test_find_pack_by_disk(&cat3, path_c);
+    require_not_null(pc3);
+    expect_eq(pc3->entry_count, 1U);
+    expect(scan_test_has_source(&cat3, path_c));
+    scan_check_entry(test_loc_here(), &cat3, str_lit("dd:shared_pack/textures/objects/chair.png"),
+            asset_kind_object, asset_flag_from_pack, 8U, 8U);
+
+    // 2. Cached b_pack before a_pack is added -> cached copy sees copied < ps->entries.count ->
+    //    omits b_pack source stamp -> removing a_pack recovers all b_pack assets.
+    require(file_remove(make_str_cstr(path_c)));
+    pck_test_write_v1(test_loc_here(), path_b, items_b, array_len(items_b));
+    locus_cleanup(assets_catalog_free) struct assets_catalog cat_cached = {0};
+    scan_test_run_build(test_loc_here(), &cfg, str_nil(), nullptr, nullptr, &cat_cached);
+    expect(scan_test_has_source(&cat_cached, path_b));
+
+    pck_test_write_v1(test_loc_here(), path_a, items_a, array_len(items_a));
+    locus_cleanup(assets_catalog_free) struct assets_catalog cat_shadowed = {0};
+    scan_test_run_build(test_loc_here(), &cfg, str_nil(), &cat_cached, nullptr, &cat_shadowed);
+    const struct assets_pack_rec *pb_sh = scan_test_find_pack_by_disk(&cat_shadowed, path_b);
+    require_not_null(pb_sh);
+    expect_eq(pb_sh->entry_count, 1U);
+    expect(scan_test_has_source(&cat_shadowed, path_a));
+    expect(!scan_test_has_source(&cat_shadowed, path_b));
+
+    require(file_remove(make_str_cstr(path_a)));
+    locus_cleanup(assets_catalog_free) struct assets_catalog cat_rec = {0};
+    scan_test_run_build(test_loc_here(), &cfg, str_nil(), &cat_shadowed, nullptr, &cat_rec);
+    const struct assets_pack_rec *pb_rec = scan_test_find_pack_by_disk(&cat_rec, path_b);
+    require_not_null(pb_rec);
+    expect_eq(pb_rec->entry_count, 2U);
+    expect(scan_test_has_source(&cat_rec, path_b));
+    scan_check_entry(test_loc_here(), &cat_rec, str_lit("dd:shared_pack/textures/objects/chair.png"),
+            asset_kind_object, asset_flag_from_pack, 8U, 8U);
+    scan_check_entry(test_loc_here(), &cat_rec, str_lit("dd:shared_pack/textures/objects/table.png"),
+            asset_kind_object, asset_flag_from_pack, 8U, 8U);
+}
+
+static void t_scan_ctrl_char_rejections(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_scan_ctrl_XXXXXX");
+    require(dir.ok);
+
+    locus_cleanup(image_buf_free) struct image_buf png4x4 =
+            scan_test_encode_img(4, 4, image_format_png);
+    require(png4x4.data);
+
+    struct str tmp = make_str_cstr(dir.path);
+    locus_cleanup(strbuf_free) struct strbuf root_dir = {0};
+    locus_cleanup(strbuf_free) struct strbuf prefabs_dir = {0};
+    path_join(&root_dir, tmp, str_lit("root"));
+    path_join(&prefabs_dir, tmp, str_lit("prefabs"));
+    require(dir_create_all(strbuf_str(&root_dir)));
+    require(dir_create_all(strbuf_str(&prefabs_dir)));
+
+    // 1. Pack with control byte in pack.json "id" -> rejected.
+    static const char bad_pjson[] = "{ \"id\": \"bad\\nid\", \"name\": \"Bad\" }";
+    const struct pck_test_item bad_id_items[] = {
+        { "res://pack.json", bad_pjson, sizeof(bad_pjson) - 1U },
+        { "res://textures/objects/chair.png", png4x4.data, png4x4.len },
+    };
+    char pck_bad_json[PATH_MAX] = {0};
+    test_join_path(pck_bad_json, sizeof(pck_bad_json), strbuf_cstr(&root_dir), "bad_json.dungeondraft_pack");
+    pck_test_write_v1(test_loc_here(), pck_bad_json, bad_id_items, array_len(bad_id_items));
+
+    // 2. Pack without "id" whose filename stem contains < 0x20 -> rejected.
+    const struct pck_test_item bad_stem_items[] = {
+        { "res://textures/objects/chair.png", png4x4.data, png4x4.len },
+    };
+    char pck_bad_stem[PATH_MAX] = {0};
+    test_join_path(pck_bad_stem, sizeof(pck_bad_stem), strbuf_cstr(&root_dir), "bad\x01stem.dungeondraft_pack");
+    pck_test_write_v1(test_loc_here(), pck_bad_stem, bad_stem_items, array_len(bad_stem_items));
+
+    // 3. Loose files: good.png admitted, bad\nimg.png skipped cleanly.
+    locus_cleanup(strbuf_free) struct strbuf p = {0};
+    path_join(&p, strbuf_str(&root_dir), str_lit("good.png"));
+    scan_test_write_img(test_loc_here(), strbuf_str(&p), &png4x4);
+    path_join(&p, strbuf_str(&root_dir), str_lit("bad\nimg.png"));
+    scan_test_write_img(test_loc_here(), strbuf_str(&p), &png4x4);
+
+    // 4. Prefabs: good.prefab admitted, bad\nprefab.prefab skipped cleanly.
+    prefab_test_write(test_loc_here(), strbuf_str(&prefabs_dir), "good.prefab",
+            "Good", "\"misc\"", 1.0, 1.0, nullptr);
+    prefab_test_write(test_loc_here(), strbuf_str(&prefabs_dir), "bad\nprefab.prefab",
+            "Bad", "\"misc\"", 1.0, 1.0, nullptr);
+
+    locus_cleanup(assets_cfg_free) struct assets_cfg cfg = {0};
+    assets_cfg_init(&cfg, strbuf_str(&root_dir));
+
+    struct assets_scan_ctx sctx = {0};
+    locus_cleanup(assets_catalog_free) struct assets_catalog cat = {0};
+    scan_test_run_build(test_loc_here(), &cfg, strbuf_str(&prefabs_dir), nullptr, &sctx, &cat);
+
+    expect_eq(sctx.packs_error, 2U);
+    expect_eq(sctx.sources.done, sctx.sources.total);
+    expect_eq(cat.entries.len, 2U);
+    expect_not_null(assets_catalog_find(&cat, assets_uri_id(str_lit("fs:default/good.png"))));
+    expect_not_null(assets_catalog_find(&cat, assets_uri_id(str_lit("prefab:good"))));
+    expect_null(assets_catalog_find(&cat, assets_uri_id(str_lit("fs:default/bad\nimg.png"))));
+    expect_null(assets_catalog_find(&cat, assets_uri_id(str_lit("prefab:bad\nprefab"))));
+
+    // 5. Embed ingestion rejects < 0x20 in embed URI and companion link target URIs.
+    locus_cleanup(cache_db_cleanup) struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .no_default_root = true,
+        .read_only = true,
+    });
+    require_not_null(db);
+
+    const struct assets_embed_link links[] = {
+        { .kind = asset_link_wall_end, .target_uri = str_lit("dd:p/bad\tlink.png") },
+        { .kind = asset_link_wall_end, .target_uri = str_lit("dd:p/good_end.png") },
+    };
+    const struct assets_embed_entry embeds[] = {
+        {
+            .uri = str_lit("dd:p/bad\nuri.png"),
+            .kind = asset_kind_object,
+            .bytes = png4x4.data,
+            .bytes_len = png4x4.len,
+        },
+        {
+            .uri = str_lit("dd:p/good.png"),
+            .kind = asset_kind_wall,
+            .links = links,
+            .links_len = array_len(links),
+            .bytes = png4x4.data,
+            .bytes_len = png4x4.len,
+        },
+    };
+    assets_db_set_embeds(db, embeds, array_len(embeds));
+
+    struct assets_info info = {0};
+    expect(!assets_db_info(db, assets_uri_id(str_lit("dd:p/bad\nuri.png")), &info));
+    require(assets_db_info(db, assets_uri_id(str_lit("dd:p/good.png")), &info));
+
+    struct assets_link out_links[4] = {0};
+    size_t nlinks = assets_db_links(db, assets_uri_id(str_lit("dd:p/good.png")),
+            out_links, array_len(out_links));
+    require(expect_eq(nlinks, 1U));
+    expect_eq(out_links[0].target, assets_uri_id(str_lit("dd:p/good_end.png")));
+}
+
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -690,4 +947,6 @@ static const struct test_case scan_tests[] = {
     test_case(scan_pack_json_slashes),
     test_case(scan_long_paths_uri),
     test_case(scan_wall_end_suffix_link),
+    test_case(scan_shadowed_pack_recovery),
+    test_case(scan_ctrl_char_rejections),
 };

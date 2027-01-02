@@ -211,6 +211,10 @@ static bool assets_cfg_read_root(struct reader *in, struct assets_cfg *cfg)
         reader_err(in, "root entry missing required id or path");
         return false;
     }
+    if (assets_str_has_ctrl(strbuf_str(&root.id))) {
+        reader_err(in, "root id contains control character");
+        return false;
+    }
 
     assets_cfg_upsert_root(cfg, &root);
     return true;

@@ -146,6 +146,7 @@ static void editor_render_path_item(
 
     struct map_path eff = *path;
     eff.style.asset = *eff_ref;
+    editor_ref_fill_dims(&eff.style.asset);
 
     double pad = map_path_width(&eff) * locus_max(path->style.miter_limit, 1.0);
     if (!bbox_empty(ctx->vis.world) &&
@@ -233,11 +234,17 @@ static void editor_render_wall_item(
         eff_cap = &pick_cap;
     }
 
+    struct map_asset_ref eff_cap_buf = *eff_cap;
+    editor_ref_fill_dims(&eff_cap_buf);
+    eff_cap = &eff_cap_buf;
+
     locus_cleanup(arr_cleanup) map_portal_ref_arr anchored = {0};
     editor_vis_collect_host_portals(ctx, wall->id, &anchored);
 
     struct map_wall eff = *wall;
     eff.style.asset = *eff_ref;
+    editor_ref_fill_dims(&eff.style.asset);
+    eff.style.end_cap.asset = eff_cap_buf;
 
     struct editor_mesh_entry *e = editor_ensure_entity_entry(
             ctx->ed, ctx->m, wall->id, ctx->tol, !ctx->use_proj_px);
@@ -266,10 +273,16 @@ static void editor_render_wall_item(
                 map_wall_portals_collect(ctx->m, wall->id, &all_ptls);
                 src_ptls = &all_ptls;
             }
+            locus_cleanup(editor_pick_portals_free) struct editor_pick_portals pp = {0};
+            const struct map_portal *const *base_ptls = editor_resolve_cut_portals(
+                    src_ptls, true, &pp);
+            struct map_portal prev_buf = *prev;
+            editor_ref_fill_dims(&prev_buf.asset);
+
             locus_cleanup(arr_cleanup) map_portal_ref_arr cut_ptls = {0};
             arr_reserve(&cut_ptls, src_ptls->len + 1U);
-            if (src_ptls->len) arr_append(&cut_ptls, src_ptls->v, src_ptls->len);
-            arr_push(&cut_ptls, prev);
+            if (src_ptls->len) arr_append(&cut_ptls, base_ptls, src_ptls->len);
+            arr_push(&cut_ptls, &prev_buf);
             ok = map_wall_build_split(
                     &eff, cut_ptls.v, cut_ptls.len, ctx->tol,
                     (struct map_wall_out) { .mesh = &split_mesh, .caps = &split_caps });
@@ -303,8 +316,10 @@ static void editor_render_wall_item(
     for (size_t pi = 0; pi < anchored.len; ++pi) {
         const struct map_portal *ptl = anchored.v[pi];
         if (!vis && !bbox_empty(ctx->vis.world)) {
-            double ppad = fmax(map_portal_width(ptl), 1.0);
-            struct bbox pb = map_portal_bounds(ptl, &eff);
+            struct map_portal p_eff = *ptl;
+            editor_ref_fill_dims(&p_eff.asset);
+            double ppad = fmax(map_portal_width(&p_eff), 1.0);
+            struct bbox pb = map_portal_bounds(&p_eff, &eff);
             if (!bbox_empty(pb) && !bbox_intersects(bbox_pad(pb, ppad), ctx->vis.world))
                 continue;
         }
@@ -343,8 +358,10 @@ static void editor_render_entity_item(
         const struct map_portal *ptl = map_portal_get_c(rc->m, id);
         if (!ptl) return;
         if (!bbox_empty(rc->vis.world)) {
-            double pad = fmax(map_portal_width(ptl), 1.0);
-            struct bbox pb = map_portal_bounds(ptl, nullptr);
+            struct map_portal p_eff = *ptl;
+            editor_ref_fill_dims(&p_eff.asset);
+            double pad = fmax(map_portal_width(&p_eff), 1.0);
+            struct bbox pb = map_portal_bounds(&p_eff, nullptr);
             if (!bbox_empty(pb) && !bbox_intersects(bbox_pad(pb, pad), rc->vis.world))
                 return;
         }
@@ -525,6 +542,7 @@ void editor_render_entities(const struct editor_render_ctx *ctx)
 
     struct editor_render_ctx rc = *ctx;
     rc.ed->cache.frame++;
+    editor_mesh_cache_sync(&rc.ed->cache, rc.m);
     editor_brush_gpu_sweep(rc.ed, rc.m);
     if (!rc.use_proj_px) {
         rc.ppc = editor_px_per_cell();
@@ -592,17 +610,20 @@ void editor_draw_path_preview_ctx(
 {
     if (!ctx || !path || !map_path_valid(path)) return;
 
+    struct map_path eff = *path;
+    editor_ref_fill_dims(&eff.style.asset);
+
     locus_cleanup(mesh_free) struct mesh mesh = {0};
     locus_cleanup(map_curve_flat_free) struct map_curve_flat flat = {0};
-    if (!map_path_build_mesh(path, ctx->tol, &mesh, &flat)) return;
+    if (!map_path_build_mesh(&eff, ctx->tol, &mesh, &flat)) return;
 
-    struct assets_tex ptex = editor_ent_tex(&path->style.asset);
-    bool missing = (ptex.tex == 0) && editor_asset_is_missing(&path->style.asset);
+    struct assets_tex ptex = editor_ent_tex(&eff.style.asset);
+    bool missing = (ptex.tex == 0) && editor_asset_is_missing(&eff.style.asset);
     editor_render_mesh(
-            ctx, &mesh, ptex, path->style.tint,
+            ctx, &mesh, ptex, eff.style.tint,
             editor_st.untex.path, missing, true, false);
     if (missing && !ctx->skip_base)
-        editor_render_missing_flat_outline(ctx, ctx->layers.base, &flat, path->style.tint.a);
+        editor_render_missing_flat_outline(ctx, ctx->layers.base, &flat, eff.style.tint.a);
 
     if (self_intersect_hi && !opt_flat && !ctx->use_proj_px &&
         flat.limit.level != path_limit_ok)
@@ -632,27 +653,35 @@ void editor_draw_wall_preview_ctx(
 {
     if (!ctx || !wall || !map_wall_valid(wall)) return;
 
+    struct map_wall eff = *wall;
+    editor_ref_fill_dims(&eff.style.asset);
+    editor_ref_fill_dims(&eff.style.end_cap.asset);
+
+    map_portal_ref_arr src_arr = { .v = (const struct map_portal **) anchored, .len = n, .cap = n };
+    locus_cleanup(editor_pick_portals_free) struct editor_pick_portals pp = {0};
+    const struct map_portal *const *cut_ptls = editor_resolve_cut_portals(&src_arr, false, &pp);
+
     locus_cleanup(mesh_free) struct mesh mesh = {0};
     locus_cleanup(arr_cleanup) map_wall_cap_arr caps = {0};
     locus_cleanup(map_curve_flat_free) struct map_curve_flat flat = {0};
     if (!map_wall_build_split(
-            wall, anchored, n, ctx->tol,
+            &eff, cut_ptls, n, ctx->tol,
             (struct map_wall_out) {
                 .mesh = &mesh, .caps = &caps, .flat = opt_flat ? &flat : nullptr,
             }))
         return;
 
-    struct assets_tex wtex = editor_ent_tex(&wall->style.asset);
-    bool missing = (wtex.tex == 0) && editor_asset_is_missing(&wall->style.asset);
+    struct assets_tex wtex = editor_ent_tex(&eff.style.asset);
+    bool missing = (wtex.tex == 0) && editor_asset_is_missing(&eff.style.asset);
     editor_render_mesh(
-            ctx, &mesh, wtex, wall->style.tint,
+            ctx, &mesh, wtex, eff.style.tint,
             editor_st.untex.wall, missing, true, false);
     if (missing && !ctx->skip_base && opt_flat)
-        editor_render_missing_flat_outline(ctx, ctx->layers.base, &flat, wall->style.tint.a);
+        editor_render_missing_flat_outline(ctx, ctx->layers.base, &flat, eff.style.tint.a);
 
-    struct assets_tex cap_tex = wall->style.end_cap.enabled
-        ? editor_ent_tex(&wall->style.end_cap.asset) : (struct assets_tex) {0};
-    editor_render_wall_caps(ctx, wall, &wall->style.end_cap.asset, cap_tex, &caps, false);
+    struct assets_tex cap_tex = eff.style.end_cap.enabled
+        ? editor_ent_tex(&eff.style.end_cap.asset) : (struct assets_tex) {0};
+    editor_render_wall_caps(ctx, &eff, &eff.style.end_cap.asset, cap_tex, &caps, false);
 
     if (opt_flat) {
         map_curve_flat_free(opt_flat);

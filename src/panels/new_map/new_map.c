@@ -381,7 +381,8 @@ static void panels_new_map_modal_event(struct ui_modal *m)
             nm->save_as.err = nullptr;
         bool cancel_pnm = ui_button_event(&nm->ui.preset.save_as.cancel);
         bool save_pnm = ui_button_event(&nm->ui.preset.save_as.save);
-        if (cancel_pnm)
+        bool esc_pnm = ev_key_press(ev_key_escape, ev_mods_nil);
+        if (cancel_pnm || esc_pnm || (pev & ui_input_ev_cancelled))
             panels_new_map_set_save_as_open(nm, false);
         else if (save_pnm || (pev & ui_input_ev_submitted))
             panels_new_map_save_user_preset(nm, ui_input_str(&nm->ui.preset.save_as.name));

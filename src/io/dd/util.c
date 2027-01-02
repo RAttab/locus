@@ -249,7 +249,7 @@ static void io_dd_import_uri(
         if (cut.ok && !str_empty(cut.head) && !str_empty(cut.tail)) {
             if (opt_res && opt_res->resolve_dd &&
                 opt_res->resolve_dd(opt_res->ctx, cut.head, cut.tail, &match) &&
-                !strbuf_empty(&buf))
+                !strbuf_empty(&buf) && io_uri_path_valid(strbuf_str(&buf)))
             {
                 map_asset_ref_set(out, strbuf_str(&buf), match.w, match.h);
                 return;
@@ -267,7 +267,7 @@ static void io_dd_import_uri(
         struct str rel = str_drop_head(raw, 6);
         if (opt_res && opt_res->resolve_dd &&
             opt_res->resolve_dd(opt_res->ctx, str_nil(), rel, &match) &&
-            !strbuf_empty(&buf))
+            !strbuf_empty(&buf) && io_uri_path_valid(strbuf_str(&buf)))
         {
             map_asset_ref_set(out, strbuf_str(&buf), match.w, match.h);
             return;
