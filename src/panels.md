@@ -3,10 +3,9 @@
 Standalone application drawers, modals, and secondary views built on
 [`chrome`](chrome.md), [`ui`](ui.md), and [`session`](session.md). Registers
 `chrome_view_map`, `chrome_view_scene`, `chrome_view_history`, `chrome_view_assets`,
-`chrome_view_new_map`, `chrome_view_export`, `chrome_view_prefs`,
-`chrome_view_showcase`, and `chrome_view_light` via a single public entrypoint
-(`panels_register()`) with zero compile or link dependencies on
-[`editor`](editor.md).
+`chrome_view_new_map`, `chrome_view_export`, `chrome_view_prefs`, and
+`chrome_view_showcase` via a single public entrypoint (`panels_register()`)
+with zero compile or link dependencies on [`editor`](editor.md).
 
 > [`panels.h`](panels.h) exposes `void panels_register(void);`.
 > [`panels.c`](panels.c) compiles all `panels/*/*.c` files
@@ -29,7 +28,6 @@ Standalone application drawers, modals, and secondary views built on
 | [`panels/export/ui.c`](panels/export/ui.c), [`preview.c`](panels/export/preview.c), [`plan.c`](panels/export/plan.c), [`jobs.c`](panels/export/jobs.c), [`export.c`](panels/export/export.c) | First-class `Export (Ctrl+E)` modal (`chrome_view_export`, `.id_prefix = "export_"`): `Print / Image` (per-map saved export prefs via `session_map_export_opts()` / `session_set_map_export_opts()` with fallback to linked-preset `session_map_export_preset()`, preset picker + inline save-as + `Manage…` link, shared `panels_print_form`, custom miniature sheet-tile preview widget, cached 4-quadrant `512×512` empirical BPP probe via `chrome_level_renderer()`, smart lossy auto-tune vs format/PPI `Apply Recommended` size-cap banner, and frame-paced tile-by-tile `ui_progress` queue wrapped in `assets_export_scope(session_assets_db())` via `chrome_level_renderer()` + `io_print_export_sheet()`) and `Map File` (`Portable .locus` via `io_locus_save()` with embedded thumbnail & map export prefs, plus `Dungeondraft` via `session_export_dd()` with inline export-limitations summary). |
 | [`panels/prefs/ui.c`](panels/prefs/ui.c), [`presets.c`](panels/prefs/presets.c), [`layers.c`](panels/prefs/layers.c), [`lights.c`](panels/prefs/lights.c), [`export.c`](panels/prefs/export.c), [`palettes.c`](panels/prefs/palettes.c), [`prefs.c`](panels/prefs/prefs.c) | First-class `Preferences & Presets` modal (`chrome_view_prefs`, `.id_prefix = "prefs_"`): General (`Imperial`/`Metric`, `Highlight Tint`, `Texture Cache` `Auto (<N> MiB)` toggle alongside `[64..8192 MiB]` slider, `Lighting Quality` `Auto`/`High`/`Medium`/`Low` dropdown with detected GPU badge, `Draft While Editing` `Auto`/`On`/`Off` toggle, `Autosave`, `Map Backups` `.bak` toggle, `Non-Print Frame` outline toggle), Map Presets CRUD (with `Default Export` dropdown linking to user/built-in export presets or `Auto`), 10-slot Default Layers editor (`ui_list_rebuild()`), Lighting Presets CRUD (`Dawn`/`Day`/`Dusk`/`Night`/`Dungeon` + user presets, including `Shadows`, `Contact AO`, and `Tone & Style` grading with `Style Bands`, `Band Scope`, `Band Soft`, and `?` help tooltips), Export Presets CRUD (built-in + user presets via shared `panels_print_form`), and Color Palettes CRUD (6 built-in curated palettes + up to 64 user palettes via `panels_palette_grid`), persisted via `session_apply_prefs()`. |
 | [`panels/showcase/ui.c`](panels/showcase/ui.c), [`showcase.c`](panels/showcase/showcase.c) | On-demand 3-tab widget showcase panel (`chrome_view_showcase`, `chrome_drawer_alloc()`): `Inspector`, `Lists`, and `Dialogs` tabs demonstrating standard `ui_panel_elem()` (`menu`, `<id>.swatch`, `<id>.popover`) and modal flows. |
-| [`panels/light/scene.c`](panels/light/scene.c), [`light.c`](panels/light/light.c) | Interactive 2D lighting sandbox (`chrome_view_light`, `chrome_slot_back`): courtyard + cutaway tavern scene with `render_light` sync, toggle bar (`sun`, `ao`, `objs`, `hard`, `roof`, `scale`, `vis`), and draggable torch. |
 
 ## Contracts
 

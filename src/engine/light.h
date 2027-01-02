@@ -180,6 +180,7 @@ constexpr uint32_t render_light_tile_inner_px  = 256U;
 constexpr uint32_t render_light_tile_gutter_px = 8U;
 constexpr uint32_t render_light_tile_full_px   =
     render_light_tile_inner_px + 2U * render_light_tile_gutter_px;
+constexpr float render_light_tile_base_ppc     = 64.0f;
 
 struct render_light_cache;
 
@@ -201,7 +202,13 @@ struct render_light_cache_view
     struct dim viewport;
     struct render_proj world_area;
     struct pt focus_world;
+    struct
+    {
+        struct bbox bounds; // Optional world bounds clamping idle prefetch (empty = unbounded)
+        bool idle;
+    } prefetch;
     float target_ppc;
+    bool defer_lod;
 };
 
 void render_light_cache_free(struct render_light_cache *);

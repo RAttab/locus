@@ -255,7 +255,7 @@ static void editor_brush_nb_sigs(
     static constexpr int32_t dx[8] = { -1, 0, 1, -1, 1, -1, 0, 1 };
     static constexpr int32_t dy[8] = { -1, -1, -1, 0, 0, 1, 1, 1 };
 
-    for (size_t i = 0; i < 8; ++i) {
+    for (size_t i = 0; i < array_len(dx); ++i) {
         int32_t ncx = c->cx + dx[i];
         int32_t ncy = c->cy + dy[i];
         const struct map_brush_chunk *nb = map_brush_chunk_get_c(b, ncx, ncy);
@@ -476,6 +476,25 @@ static void editor_brush_draw_select_outline(
     }
 }
 
+bool editor_brush_has_chunk_in_bbox(const struct map_brush *b, struct bbox box)
+{
+    if (!b || !b->chunks.len) return false;
+    if (bbox_empty(box)) return true;
+
+    for (size_t i = 0; i < b->chunks.len; ++i) {
+        const struct map_brush_chunk *chunk = b->chunks.v[i];
+        if (!chunk || !chunk->non_zero) continue;
+        int64_t x0 = (int64_t) b->origin.x + (int64_t) chunk->cx * (int64_t) map_brush_chunk_cells;
+        int64_t y0 = (int64_t) b->origin.y + (int64_t) chunk->cy * (int64_t) map_brush_chunk_cells;
+        struct bbox cb = make_bbox(
+                (double) x0, (double) y0,
+                (double) (x0 + (int64_t) map_brush_chunk_cells),
+                (double) (y0 + (int64_t) map_brush_chunk_cells));
+        if (bbox_intersects(cb, box)) return true;
+    }
+    return false;
+}
+
 void editor_render_brush_one(
         const struct editor_render_ctx *rc, const struct map_brush *b, bool draw_hi)
 {
@@ -486,6 +505,7 @@ void editor_render_brush_one(
         return;
 
     editor_brush_draw_select_outline(rc, b->id, bb);
+    if (!editor_brush_has_chunk_in_bbox(b, rc->vis.world)) return;
 
     locus_cleanup(map_asset_ref_free) struct map_asset_ref pick_ref = {0};
     const struct map_asset_ref *eff_ref = nullptr;

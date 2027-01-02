@@ -415,23 +415,29 @@ static void editor_light_composite_rt(
     else           render_light_composite(layer, rt->rl, albedo, area, opts);
 }
 
+static asset_id editor_light_cookie_aid(const struct map_light *l, bool allow_pick)
+{
+    locus_cleanup(map_asset_ref_free) struct map_asset_ref pick_ref = {0};
+    const struct map_asset_ref *eff = (allow_pick && session_pick_entity_asset(l->id, &pick_ref))
+        ? &pick_ref : &l->cookie;
+    if (strbuf_empty(&eff->uri)) return asset_id_nil;
+    return eff->asset_id ? eff->asset_id : assets_uri_id(strbuf_str(&eff->uri));
+}
+
 static struct assets_tex editor_light_resolve_cookie(
-        const struct map_light *l, bool allow_pick, uint64_t *hash, bool *pending)
+        const struct map_light *l, bool allow_pick, bool enqueue,
+        uint64_t *hash, bool *pending)
 {
     struct assets_db *db = session_assets_db();
     if (!db) return (struct assets_tex) {0};
 
-    locus_cleanup(map_asset_ref_free) struct map_asset_ref pick_ref = {0};
-    const struct map_asset_ref *eff = (allow_pick && session_pick_entity_asset(l->id, &pick_ref))
-        ? &pick_ref : &l->cookie;
-    if (strbuf_empty(&eff->uri)) return (struct assets_tex) {0};
-
-    asset_id aid = eff->asset_id ? eff->asset_id : assets_uri_id(strbuf_str(&eff->uri));
+    asset_id aid = editor_light_cookie_aid(l, allow_pick);
     if (!aid) return (struct assets_tex) {0};
 
-    struct assets_tex tex = assets_db_tex_get(db, aid);
-    if (!tex.tex) tex = assets_db_thumb_get(db, aid, 0U);
-    if (pending && tex.pending) *pending = true;
+    struct assets_tex tex = enqueue
+        ? assets_db_tex_get(db, aid)
+        : assets_db_tex_peek(db, aid);
+    if (enqueue && pending && tex.pending) *pending = true;
 
     if (hash) {
         *hash = hash_value(*hash, l->id);
@@ -479,9 +485,11 @@ static struct render_light_src editor_light_make_src(
 }
 
 static uint64_t editor_light_hash_src(
-        uint64_t h, const struct map_light *l, const struct map_light_env *env)
+        uint64_t h, const struct map_light *l, const struct map_light_env *env,
+        bool allow_pick)
 {
     uint8_t bands = editor_light_effective_bands(l, env);
+    asset_id cookie_aid = editor_light_cookie_aid(l, allow_pick);
     h = hash_value(h, l->id);
     h = hash_value(h, l->kind);
     h = hash_value(h, l->falloff);
@@ -494,43 +502,59 @@ static uint64_t editor_light_hash_src(
     h = hash_value(h, l->color);
     h = hash_value(h, l->angle);
     h = hash_value(h, l->cone);
+    h = hash_value(h, cookie_aid);
     return h;
+}
+
+static struct bbox editor_light_disk_bbox(const struct map_light *l)
+{
+    double r = f64_is_pos((double) l->radius.outer) ? (double) l->radius.outer : 0.0;
+    return make_bbox(l->pos.x - r, l->pos.y - r, l->pos.x + r, l->pos.y + r);
 }
 
 static bool editor_light_in_bbox(const struct map_light *l, struct bbox pad_bbox)
 {
     if (bbox_empty(pad_bbox)) return true;
-    double r = f64_is_pos((double) l->radius.outer) ? (double) l->radius.outer : 0.0;
-    struct bbox lb = make_bbox(l->pos.x - r, l->pos.y - r, l->pos.x + r, l->pos.y + r);
-    return bbox_intersects(lb, pad_bbox);
+    return bbox_intersects(editor_light_disk_bbox(l), pad_bbox);
 }
 
-static void editor_light_push_sources(
-        struct editor_light_rt *rt, const struct map_level *lvl,
-        struct bbox pad_bbox, bool allow_pick,
-        bool rebuild_statics, bool rebuild_dyn, bool use_cache)
+struct editor_light_src_sync
 {
+    struct editor_light_rt *rt;
+    const struct map_level *lvl;
+    struct bbox pad_bbox;
+    bool allow_pick;
+    bool use_cache;
+};
+
+static void editor_light_push_sources(
+        const struct editor_light_src_sync *s,
+        bool rebuild_statics, bool rebuild_dyn)
+{
+    struct editor_light_rt *rt = s->rt;
     if (rebuild_statics) {
-        if (use_cache) render_light_cache_srcs_clear(rt->cache);
-        else           render_light_srcs_clear(rt->rl);
+        if (s->use_cache) render_light_cache_srcs_clear(rt->cache);
+        else              render_light_srcs_clear(rt->rl);
     }
     if (rebuild_dyn) {
-        if (use_cache) render_light_cache_dyn_clear(rt->cache);
-        else           render_light_dyn_clear(rt->rl);
+        if (s->use_cache) render_light_cache_dyn_clear(rt->cache);
+        else              render_light_dyn_clear(rt->rl);
     }
 
-    const struct map_light_env *env = &lvl->lighting;
-    for (size_t i = 0; i < lvl->lights.len; ++i) {
-        const struct map_light *l = &lvl->lights.v[i];
+    const struct map_light_env *env = &s->lvl->lighting;
+    for (size_t i = 0; i < s->lvl->lights.len; ++i) {
+        const struct map_light *l = &s->lvl->lights.v[i];
         if (!l->enabled || !(l->intensity > 0.0f)) continue;
-        if (!use_cache && !editor_light_in_bbox(l, pad_bbox)) continue;
+        bool in_view = editor_light_in_bbox(l, s->pad_bbox);
+        if (!s->use_cache && !in_view) continue;
 
         bool is_dyn = (l->id == rt->dyn_light_id);
         if ((is_dyn && !rebuild_dyn) || (!is_dyn && !rebuild_statics)) continue;
 
-        struct assets_tex cookie = editor_light_resolve_cookie(l, allow_pick, nullptr, nullptr);
+        struct assets_tex cookie = editor_light_resolve_cookie(
+                l, s->allow_pick, in_view, nullptr, nullptr);
         struct render_light_src src = editor_light_make_src(l, env, cookie);
-        if (use_cache) {
+        if (s->use_cache) {
             if (is_dyn) render_light_cache_dyn_add(rt->cache, src);
             else        render_light_cache_add(rt->cache, src);
         }
@@ -544,46 +568,68 @@ static void editor_light_push_sources(
 }
 
 static void editor_light_sync_sources_to(
-        struct editor_light_rt *rt, const struct map_level *lvl,
-        struct bbox pad_bbox, bool allow_pick, bool track_async, bool use_cache)
+        const struct editor_light_src_sync *s, bool track_async)
 {
+    struct editor_light_rt *rt = s->rt;
     struct assets_db *db = session_assets_db();
-    uint64_t tex_gen = db ? assets_db_tex_gen(db) : 0U;
-    uint64_t pick_gen = allow_pick ? session_pick_gen() : 0U;
+    uint64_t tex_gen = db ? assets_db_canvas_tex_gen(db) : 0U;
+    uint64_t pick_gen = s->allow_pick ? session_pick_gen() : 0U;
+    bool cookie_pan = s->use_cache && rt->last.src.cookie.has &&
+                      (!bbox_valid(rt->last.src.cookie.poll) ||
+                       !bbox_eq(rt->last.src.cookie.poll, s->pad_bbox));
     if (!rt->dirty.statics && !rt->dirty.dyn && !rt->last.src.pending &&
+        !cookie_pan &&
         tex_gen == rt->last.src.tex_gen && pick_gen == rt->last.src.pick_gen &&
         !rt->pending_light.all && !bbox_valid(rt->pending_light.box))
     {
         return;
     }
 
-    const struct map_light_env *env = &lvl->lighting;
+    const struct map_light_env *env = &s->lvl->lighting;
     uint64_t cookie_hash = hash_init();
     uint64_t statics_hash = hash_init();
+    struct bbox cookie_dirty = bbox_nil();
+    bool any_cookie = false;
     bool any_pending = false;
 
-    for (size_t i = 0; i < lvl->lights.len; ++i) {
-        const struct map_light *l = &lvl->lights.v[i];
+    for (size_t i = 0; i < s->lvl->lights.len; ++i) {
+        const struct map_light *l = &s->lvl->lights.v[i];
         if (!l->enabled || !(l->intensity > 0.0f)) continue;
-        if (!use_cache && !editor_light_in_bbox(l, pad_bbox)) continue;
-        (void) editor_light_resolve_cookie(l, allow_pick, &cookie_hash, &any_pending);
+        bool in_view = editor_light_in_bbox(l, s->pad_bbox);
+        if (!s->use_cache && !in_view) continue;
+
+        if (editor_light_cookie_aid(l, s->allow_pick)) {
+            any_cookie = true;
+            struct assets_tex ctex = editor_light_resolve_cookie(
+                    l, s->allow_pick, in_view, &cookie_hash, in_view ? &any_pending : nullptr);
+            if (in_view || ctex.tex != 0U) {
+                struct bbox lb = editor_light_disk_bbox(l);
+                cookie_dirty = bbox_valid(cookie_dirty) ? bbox_union(cookie_dirty, lb) : lb;
+            }
+        }
         if (l->id != rt->dyn_light_id)
-            statics_hash = editor_light_hash_src(statics_hash, l, env);
+            statics_hash = editor_light_hash_src(statics_hash, l, env, s->allow_pick);
     }
 
     bool rebuild_statics = rt->dirty.statics;
     bool rebuild_dyn = rt->dirty.dyn;
-    if (cookie_hash != rt->last.src.cookie_hash || any_pending != rt->last.src.pending) {
+    if (cookie_hash != rt->last.src.cookie.hash) {
         rebuild_statics = true;
         rebuild_dyn = true;
-        rt->last.src.cookie_hash = cookie_hash;
-        rt->last.src.pending = any_pending;
-        if (use_cache) render_light_cache_invalidate_all(rt->cache, false);
+        rt->last.src.cookie.hash = cookie_hash;
+        if (s->use_cache) {
+            struct bbox inv = cookie_dirty;
+            if (bbox_valid(rt->last.src.cookie.dirty))
+                inv = bbox_valid(inv) ? bbox_union(inv, rt->last.src.cookie.dirty)
+                                      : rt->last.src.cookie.dirty;
+            if (bbox_valid(inv) && !bbox_empty(inv))
+                render_light_cache_invalidate_box(rt->cache, inv, false);
+        }
     }
     if (statics_hash != rt->last.src.statics_hash) {
         rebuild_statics = true;
         rt->last.src.statics_hash = statics_hash;
-        if (use_cache) {
+        if (s->use_cache) {
             if (rt->pending_light.all) {
                 render_light_cache_invalidate_all(rt->cache, false);
             }
@@ -594,13 +640,14 @@ static void editor_light_sync_sources_to(
     }
     rt->pending_light = (typeof(rt->pending_light)) {0};
 
-    if (rebuild_statics || rebuild_dyn) {
-        editor_light_push_sources(
-                rt, lvl, pad_bbox, allow_pick, rebuild_statics, rebuild_dyn, use_cache);
-    }
+    if (rebuild_statics || rebuild_dyn)
+        editor_light_push_sources(s, rebuild_statics, rebuild_dyn);
 
-    rt->last.src.tex_gen = db ? assets_db_tex_gen(db) : 0U;
+    rt->last.src.tex_gen = db ? assets_db_canvas_tex_gen(db) : 0U;
     rt->last.src.pick_gen = pick_gen;
+    rt->last.src.cookie.has = any_cookie;
+    rt->last.src.cookie.poll = s->pad_bbox;
+    rt->last.src.cookie.dirty = cookie_dirty;
     rt->last.src.pending = any_pending;
     if (any_pending && track_async) engine_redraw();
 }
@@ -633,8 +680,13 @@ static bool editor_light_sync_rt(
         (void) editor_light_check_heights_tex(rt, ctx->m, ctx->lvl, pad_bbox, opts.allow_pick);
     if (rt->dirty.heights) editor_light_sync_heights(ctx->ed, rt, ctx->m, ctx->lvl);
     if (rt->dirty.env)     editor_light_sync_env_to(rt, ctx->lvl, false);
-    editor_light_sync_sources_to(
-            rt, ctx->lvl, pad_bbox, opts.allow_pick, opts.track_async, false);
+    editor_light_sync_sources_to(&(struct editor_light_src_sync) {
+        .rt = rt,
+        .lvl = ctx->lvl,
+        .pad_bbox = pad_bbox,
+        .allow_pick = opts.allow_pick,
+        .use_cache = false,
+    }, opts.track_async);
 
     render_light_solve(rt->rl);
     return true;

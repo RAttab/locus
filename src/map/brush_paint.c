@@ -272,6 +272,44 @@ struct map_brush_smooth_tile
     uint8_t px[map_brush_chunk_bytes];
 };
 
+struct map_brush_smooth_out
+{
+    uint8_t *pad;
+    uint8_t min_v, max_v;
+};
+
+static void map_brush_smooth_copy_nb(
+        const struct map_brush_chunk *nb,
+        struct map_brush_px_box dst,
+        uint32_t sx0, uint32_t sy0,
+        struct map_brush_smooth_out *out)
+{
+    constexpr uint32_t w = map_brush_chunk_px;
+    constexpr uint32_t s = w + 4U;
+    uint32_t cw = dst.x1 - dst.x0;
+
+    if (!nb) {
+        out->min_v = 0U;
+        for (uint32_t y = dst.y0; y < dst.y1; ++y)
+            memset(&out->pad[y * s + dst.x0], 0, cw);
+        return;
+    }
+
+    uint8_t min_v = out->min_v, max_v = out->max_v;
+    for (uint32_t y = dst.y0; y < dst.y1; ++y) {
+        const uint8_t *src = &nb->px[(sy0 + (y - dst.y0)) * w + sx0];
+        uint8_t *row = &out->pad[y * s + dst.x0];
+        for (uint32_t k = 0; k < cw; ++k) {
+            uint8_t v = src[k];
+            row[k] = v;
+            min_v = locus_min(min_v, v);
+            max_v = locus_max(max_v, v);
+        }
+    }
+    out->min_v = min_v;
+    out->max_v = max_v;
+}
+
 static bool map_brush_smooth_gather(
         const struct map_brush *b, int32_t cx, int32_t cy,
         struct map_brush_px_box pxb, uint8_t pad[68 * 68],
@@ -294,46 +332,29 @@ static bool map_brush_smooth_gather(
     *out_center = nbs[1][1];
     if (!any) return false;
 
-    uint8_t min_v = 255U, max_v = 0U;
+    struct map_brush_smooth_out dst_out = { .pad = pad, .min_v = 255U, .max_v = 0U };
     static constexpr uint32_t p_lo[3] = { 0U, 2U, w + 2U };
     static constexpr uint32_t p_hi[3] = { 2U, w + 2U, s };
     static constexpr uint32_t s_off[3] = { w - 2U, 0U, 0U };
 
-    for (size_t oy = 0; oy < 3U; ++oy) {
+    for (size_t oy = 0; oy < array_len(p_lo); ++oy) {
         uint32_t iy0 = locus_max(p_lo[oy], ry0);
         uint32_t iy1 = locus_min(p_hi[oy], ry1);
         if (iy0 >= iy1) continue;
 
-        for (size_t ox = 0; ox < 3U; ++ox) {
+        uint32_t sy0 = s_off[oy] + (iy0 - p_lo[oy]);
+        for (size_t ox = 0; ox < array_len(p_lo); ++ox) {
             uint32_t ix0 = locus_max(p_lo[ox], rx0);
             uint32_t ix1 = locus_min(p_hi[ox], rx1);
             if (ix0 >= ix1) continue;
 
-            const struct map_brush_chunk *nb = nbs[oy][ox];
-            uint32_t cw = ix1 - ix0;
-            if (!nb) {
-                min_v = 0U;
-                for (uint32_t y = iy0; y < iy1; ++y)
-                    memset(&pad[y * s + ix0], 0, cw);
-                continue;
-            }
-
+            struct map_brush_px_box dst = { .x0 = ix0, .y0 = iy0, .x1 = ix1, .y1 = iy1 };
             uint32_t sx0 = s_off[ox] + (ix0 - p_lo[ox]);
-            for (uint32_t y = iy0; y < iy1; ++y) {
-                uint32_t sy = s_off[oy] + (y - p_lo[oy]);
-                const uint8_t *src = &nb->px[sy * w + sx0];
-                uint8_t *dst = &pad[y * s + ix0];
-                for (uint32_t k = 0; k < cw; ++k) {
-                    uint8_t v = src[k];
-                    dst[k] = v;
-                    if (v < min_v) min_v = v;
-                    if (v > max_v) max_v = v;
-                }
-            }
+            map_brush_smooth_copy_nb(nbs[oy][ox], dst, sx0, sy0, &dst_out);
         }
     }
 
-    return min_v < max_v;
+    return dst_out.min_v < dst_out.max_v;
 }
 
 static bool map_brush_smooth_tile_eval(
@@ -541,7 +562,7 @@ static bool map_brush_clip_seg(
         a.y - bounds.y0, bounds.y1 - a.y,
     };
 
-    for (size_t i = 0; i < 4; ++i) {
+    for (size_t i = 0; i < array_len(p); ++i) {
         if (p[i] == 0.0) {
             if (q[i] < 0.0) return false;
         }

@@ -88,14 +88,18 @@ static void assets_cache_set_gpu_policy(
     c->policy.canvas_max_px = next_max_px;
 
     if (next_max_px > prev_max_px) {
-        cache_lru_evict_if(&c->lru.canvas, cache_pred_not_full_res, nullptr, &c->tex_gen);
+        cache_lru_evict_if(
+                &c->lru.canvas, cache_pred_not_full_res, nullptr,
+                &c->tex_gen[cache_tier_canvas]);
     }
     else if (next_max_px < prev_max_px) {
-        cache_lru_evict_if(&c->lru.canvas, cache_pred_exceeds_px, &next_max_px, &c->tex_gen);
+        cache_lru_evict_if(
+                &c->lru.canvas, cache_pred_exceeds_px, &next_max_px,
+                &c->tex_gen[cache_tier_canvas]);
     }
 
-    cache_lru_trim_protected(&c->lru.canvas, UINT64_MAX, &c->tex_gen);
-    cache_lru_trim_protected(&c->lru.thumbs, UINT64_MAX, &c->tex_gen);
+    cache_lru_trim_protected(&c->lru.canvas, UINT64_MAX, &c->tex_gen[cache_tier_canvas]);
+    cache_lru_trim_protected(&c->lru.thumbs, UINT64_MAX, &c->tex_gen[cache_tier_thumb]);
     c->working_set.over_budget = (c->lru.canvas.bytes.budget > 0 &&
             c->working_set.last > c->lru.canvas.bytes.budget);
 }
@@ -105,8 +109,8 @@ static void assets_cache_set_canvas_budget(struct assets_cache *c, size_t bytes)
     c->lru.canvas.bytes.budget = cache_resolve_canvas_bytes(
             bytes, &c->policy.auto_budget);
     c->lru.thumbs.bytes.budget = cache_resolve_thumb_bytes(c);
-    cache_lru_trim_protected(&c->lru.canvas, UINT64_MAX, &c->tex_gen);
-    cache_lru_trim_protected(&c->lru.thumbs, UINT64_MAX, &c->tex_gen);
+    cache_lru_trim_protected(&c->lru.canvas, UINT64_MAX, &c->tex_gen[cache_tier_canvas]);
+    cache_lru_trim_protected(&c->lru.thumbs, UINT64_MAX, &c->tex_gen[cache_tier_thumb]);
     c->working_set.over_budget = (c->lru.canvas.bytes.budget > 0 &&
             c->working_set.last > c->lru.canvas.bytes.budget);
 }
@@ -186,8 +190,11 @@ static struct assets_tex assets_cache_export_decode(
 
     uint32_t w = img.w;
     uint32_t h = img.h;
+    struct cache_lru_entry ent = {
+        .id = src->id, .tex = tex, .w = w, .h = h, .full_res = full_res,
+    };
     cache_lru_put(
-            &c->export.lru, src->id, tex, w, h, full_res,
+            &c->export.lru, ent,
             c->export.frame_gen, c->export.frame_gen, nullptr);
     return (struct assets_tex) {
         .tex = tex,

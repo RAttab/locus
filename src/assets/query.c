@@ -218,6 +218,74 @@ static float query_word_osa_sim(
     return best;
 }
 
+struct query_tables_ctx
+{
+    const struct assets_catalog *cat;
+    const struct query_tok *toks;
+    size_t tok_len;
+};
+
+static uint16_t query_score_pack_fuzzy(
+        const struct assets_catalog *cat,
+        const struct assets_pack_rec *p,
+        const struct query_tok *tok,
+        float threshold)
+{
+    struct str pfields[3] = {
+        assets_catalog_str(cat, p->pack_id),
+        assets_catalog_str(cat, p->name),
+        assets_catalog_str(cat, p->author),
+    };
+    float best_sim = 0.0f;
+    for (size_t f = 0; f < array_len(pfields); ++f) {
+        float sim = query_word_osa_sim(pfields[f], tok->val, tok->mask, threshold);
+        if (sim > best_sim) best_sim = sim;
+    }
+    if (best_sim <= 0.0f) return 0U;
+    return (uint16_t) (10U + (uint32_t) lroundf(best_sim * 25.0f));
+}
+
+static void query_tables_fill_tags(
+        const struct query_tables_ctx *ctx, struct query_tables *out)
+{
+    const struct assets_catalog *cat = ctx->cat;
+    for (size_t ti = 0; ti < ctx->tok_len; ++ti) {
+        const struct query_tok *tok = &ctx->toks[ti];
+        if (tok->kind == qtok_pack) continue;
+        uint16_t *ex_row = &out->tag.exact.v[ti * cat->tags.len];
+        uint16_t *fz_row = out->tag.fuzzy.len ? &out->tag.fuzzy.v[ti * cat->tags.len] : nullptr;
+        bool do_fz = fz_row && !tok->neg && tok->kind == qtok_plain;
+        for (uint32_t k = 0; k < cat->tags.len; ++k) {
+            struct str tname = assets_catalog_str(cat, cat->tags.v[k]);
+            uint16_t s = (uint16_t) query_score_tag_one(tname, tok->val, 0U);
+            ex_row[k] = s;
+            if (!do_fz || s != 0U) continue;
+            float sim = query_word_osa_sim(tname, tok->val, tok->mask, out->threshold);
+            if (sim > 0.0f) fz_row[k] = (uint16_t) (40U + (uint32_t) lroundf(sim * 50.0f));
+        }
+    }
+}
+
+static void query_tables_fill_packs(
+        const struct query_tables_ctx *ctx, struct query_tables *out)
+{
+    const struct assets_catalog *cat = ctx->cat;
+    for (size_t ti = 0; ti < ctx->tok_len; ++ti) {
+        const struct query_tok *tok = &ctx->toks[ti];
+        if (tok->kind == qtok_tag) continue;
+        uint16_t *ex_row = &out->pack.exact.v[ti * cat->packs.len];
+        uint16_t *fz_row = out->pack.fuzzy.len ? &out->pack.fuzzy.v[ti * cat->packs.len] : nullptr;
+        bool do_fz = fz_row && !tok->neg && tok->kind == qtok_plain;
+        for (uint32_t pix = 0; pix < cat->packs.len; ++pix) {
+            const struct assets_pack_rec *p = &cat->packs.v[pix];
+            uint16_t s = (uint16_t) query_score_pack_raw(cat, p, tok->val);
+            ex_row[pix] = s;
+            if (do_fz && s == 0U)
+                fz_row[pix] = query_score_pack_fuzzy(cat, p, tok, out->threshold);
+        }
+    }
+}
+
 static void query_tables_build(
         const struct assets_catalog *cat,
         const struct query_tok *toks,
@@ -243,55 +311,17 @@ static void query_tables_build(
         }
     }
 
+    struct query_tables_ctx ctx = { .cat = cat, .toks = toks, .tok_len = tok_len };
     if (cat->tags.len && need_tag_ex) {
         arr_resize(&out->tag.exact, tok_len * cat->tags.len);
         if (need_tag_fz) arr_resize(&out->tag.fuzzy, tok_len * cat->tags.len);
-        for (size_t ti = 0; ti < tok_len; ++ti) {
-            if (toks[ti].kind == qtok_pack) continue;
-            uint16_t *ex_row = &out->tag.exact.v[ti * cat->tags.len];
-            uint16_t *fz_row = out->tag.fuzzy.len ? &out->tag.fuzzy.v[ti * cat->tags.len] : nullptr;
-            bool do_fz = fz_row && !toks[ti].neg && toks[ti].kind == qtok_plain;
-            for (uint32_t k = 0; k < cat->tags.len; ++k) {
-                struct str tname = assets_catalog_str(cat, cat->tags.v[k]);
-                uint16_t s = (uint16_t) query_score_tag_one(tname, toks[ti].val, 0U);
-                ex_row[k] = s;
-                if (do_fz && s == 0U) {
-                    float sim = query_word_osa_sim(tname, toks[ti].val, toks[ti].mask, threshold);
-                    if (sim > 0.0f) fz_row[k] = (uint16_t) (40U + (uint32_t) lroundf(sim * 50.0f));
-                }
-            }
-        }
+        query_tables_fill_tags(&ctx, out);
     }
 
     if (cat->packs.len && need_pack_ex) {
         arr_resize(&out->pack.exact, tok_len * cat->packs.len);
         if (need_pack_fz) arr_resize(&out->pack.fuzzy, tok_len * cat->packs.len);
-        for (size_t ti = 0; ti < tok_len; ++ti) {
-            if (toks[ti].kind == qtok_tag) continue;
-            uint16_t *ex_row = &out->pack.exact.v[ti * cat->packs.len];
-            uint16_t *fz_row = out->pack.fuzzy.len ? &out->pack.fuzzy.v[ti * cat->packs.len] : nullptr;
-            bool do_fz = fz_row && !toks[ti].neg && toks[ti].kind == qtok_plain;
-            for (uint32_t pix = 0; pix < cat->packs.len; ++pix) {
-                const struct assets_pack_rec *p = &cat->packs.v[pix];
-                uint16_t s = (uint16_t) query_score_pack_raw(cat, p, toks[ti].val);
-                ex_row[pix] = s;
-                if (do_fz && s == 0U) {
-                    struct str pfields[3] = {
-                        assets_catalog_str(cat, p->pack_id),
-                        assets_catalog_str(cat, p->name),
-                        assets_catalog_str(cat, p->author),
-                    };
-                    float best_sim = 0.0f;
-                    for (size_t f = 0; f < array_len(pfields); ++f) {
-                        float sim = query_word_osa_sim(
-                                pfields[f], toks[ti].val, toks[ti].mask, threshold);
-                        if (sim > best_sim) best_sim = sim;
-                    }
-                    if (best_sim > 0.0f)
-                        fz_row[pix] = (uint16_t) (10U + (uint32_t) lroundf(best_sim * 25.0f));
-                }
-            }
-        }
+        query_tables_fill_packs(&ctx, out);
     }
 }
 

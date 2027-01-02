@@ -18,6 +18,8 @@ constexpr uint32_t light_accum_flag_no_objs   = 2u;
 constexpr uint32_t light_accum_flag_hard_wall = 4u;
 constexpr uint32_t light_accum_flag_cookie    = 8u;
 constexpr uint32_t light_accum_flag_soft_objs = 16u;
+constexpr uint32_t light_grid_dim             = 16u;
+constexpr uint32_t light_grid_cells           = light_grid_dim * light_grid_dim;
 
 enum light_pass_mode : int32_t
 {
@@ -104,7 +106,7 @@ struct render_light
     arr(struct render_light_wall) walls;
     struct
     {
-        struct { uint32_t off, cnt; } cell[256];
+        struct { uint32_t off, cnt; } cell[light_grid_cells];
         arr(uint32_t) idx;
         struct { arr(uint32_t) stamp; uint32_t gen; } seen;
         bool active;
@@ -154,9 +156,6 @@ struct render_light
     struct
     {
         struct { GLuint tex, fbo; } scratch, out;
-        struct { GLuint tex; bool valid; } base;
-        bool has_prev_dyn;
-        int32_t prev_box[4];
     } denoise;
     size_t vram_tex_bytes;
 
@@ -218,6 +217,7 @@ static void light_gl_destroy_targets(struct render_light *rl);
 static void light_gl_ensure_static_lm(struct render_light *rl);
 static void light_gl_upload_stream(
         struct render_light_stream *s, const void *data, size_t bytes, size_t align);
+static void light_gl_clear_fbo(GLuint fbo, float v);
 static void light_gl_clear_height(struct render_light *rl);
 static void light_gl_flush_heights_exec(struct render_light *rl);
 static void light_gl_flush_heights(struct render_light *rl);
@@ -228,7 +228,7 @@ static void light_gl_run_ao_exec(struct render_light *rl);
 static void light_gl_run_static_exec(struct render_light *rl);
 static void light_gl_copy_tex(struct render_light *rl, GLuint src_tex, GLuint dst_tex);
 static void light_gl_run_dyn_exec(struct render_light *rl);
-static void light_gl_run_denoise_exec(struct render_light *rl, bool static_ran);
+static void light_gl_run_denoise_exec(struct render_light *rl);
 
 static struct render_light_opts light_sanitize_opts(struct render_light_opts opts);
 static struct render_light_env light_sanitize_env(struct render_light_env env);
@@ -406,26 +406,52 @@ void render_light_set_quality(struct render_light *rl, struct render_light_opts 
 // solve & composite
 // -----------------------------------------------------------------------------
 
+static bool light_is_zero_static(const struct render_light *rl)
+{
+    return !rl->gpu.static_cnt
+        && !rl->env.sun.on
+        && !rl->env.roof_mask
+        && rl->env.ambient.out.intensity <= 0.0f
+        && rl->env.ambient.in.intensity <= 0.0f;
+}
+
 static void light_solve_final(struct render_light *rl)
 {
     if (!rl->dirty.final_pass) return;
 
     if (rl->gpu.dyn_cnt) {
-        light_gl_ensure_static_lm(rl);
-        if (rl->cache.static_valid) {
-            light_gl_copy_tex(rl, rl->static_lm.tex, rl->accum.tex);
+        if (light_is_zero_static(rl)) {
+            if (engine_has_gl()) {
+                engine_perf_scope(engine_perf_stage_light_accum, true);
+                light_gl_clear_fbo(rl->accum.fbo, 0.0f);
+            }
+            rl->cache.static_valid = false;
         }
         else {
-            light_gl_copy_tex(rl, rl->accum.tex, rl->static_lm.tex);
-            rl->cache.static_valid = true;
+            light_gl_ensure_static_lm(rl);
+            if (rl->cache.static_valid) {
+                light_gl_copy_tex(rl, rl->static_lm.tex, rl->accum.tex);
+            }
+            else {
+                light_gl_copy_tex(rl, rl->accum.tex, rl->static_lm.tex);
+                rl->cache.static_valid = true;
+            }
         }
         light_gl_run_dyn_exec(rl);
         rl->cache.lightmap_is_static = false;
         rl->dirty.denoise = true;
     }
     else if (!rl->cache.lightmap_is_static) {
-        assert(rl->cache.static_valid);
-        light_gl_copy_tex(rl, rl->static_lm.tex, rl->accum.tex);
+        if (light_is_zero_static(rl)) {
+            if (engine_has_gl()) {
+                engine_perf_scope(engine_perf_stage_light_accum, true);
+                light_gl_clear_fbo(rl->accum.fbo, 0.0f);
+            }
+        }
+        else {
+            assert(rl->cache.static_valid);
+            light_gl_copy_tex(rl, rl->static_lm.tex, rl->accum.tex);
+        }
         rl->cache.lightmap_is_static = true;
         rl->dirty.denoise = true;
     }
@@ -449,7 +475,6 @@ void render_light_solve(struct render_light *rl)
     }
 
     if (need_roof_mip) light_dirty_static(rl);
-    bool static_ran = rl->dirty.static_pass;
     struct light_gl_saved saved = {0};
     bool has_gl = engine_has_gl();
     if (has_gl) saved = light_gl_save();
@@ -500,15 +525,13 @@ void render_light_solve(struct render_light *rl)
         rl->dirty.static_pass = false;
         rl->cache.lightmap_is_static = true;
         rl->cache.static_valid = false;
-        rl->denoise.base.valid = false;
-        rl->denoise.has_prev_dyn = false;
         rl->dirty.denoise = true;
     }
 
     light_solve_final(rl);
 
     if (rl->opts.denoise_shadows && rl->dirty.denoise) {
-        light_gl_run_denoise_exec(rl, static_ran);
+        light_gl_run_denoise_exec(rl);
         rl->dirty.denoise = false;
     }
 
@@ -527,12 +550,30 @@ uint32_t render_light_tex(const struct render_light *rl)
     return (uint32_t) rl->accum.tex;
 }
 
-static void light_composite_pack_quad(
+static bool light_composite_begin(
+        render_layer layer,
+        struct rect dst,
         struct render_light_composite_opts opts,
-        float x0, float y0, float w_or_inv, float h_or_inv,
-        struct uv uv,
-        struct gpu_quad *out)
+        struct bbox *out_box,
+        struct gpu_quad *out_hdr)
 {
+    if (dst.w <= 0 || dst.h <= 0) return false;
+
+    if (!engine_has_gl()) {
+        render_rect(layer, dst, (struct render_rect_opts) {
+            .fill = make_rgba(40, 44, 50, 255),
+        });
+        return false;
+    }
+
+    struct render_xform xf = {0};
+    if (!render_xform_init(render_proj_nil(), &xf)) return false;
+
+    struct bbox box = render_xform_rect(&xf, dst);
+    float bw = (float) (box.x1 - box.x0);
+    float bh = (float) (box.y1 - box.y0);
+    if (!f32_is_pos(bw) || !f32_is_pos(bh)) return false;
+
     float exposure = f32_pos_or(opts.exposure, 1.0f);
     float knee = f32_is_pos(opts.shoulder_knee)
         ? locus_min(opts.shoulder_knee, 1.0f) : 0.80f;
@@ -555,12 +596,13 @@ static void light_composite_pack_quad(
 
     // Keep aux1.xy = (1.0, 0.0) since quad.vert applies aux1.xy as (cos_a, sin_a)
     // vertex rotation; pack shadow grading floats into unused meta.xy bitfields.
-    *out = (struct gpu_quad) {
-        .rect = { x0, y0, w_or_inv, h_or_inv },
-        .aux0 = { uv.u0, uv.v0, uv.u1, uv.v1 },
+    *out_box = box;
+    *out_hdr = (struct gpu_quad) {
+        .rect = { (float) box.x0, (float) box.y0, 1.0f / bw, 1.0f / bh },
         .aux1 = { 1.0f, 0.0f, exposure, knee },
         .meta = { desat_bits, floor_bits, render_quad_tex, band_meta },
     };
+    return true;
 }
 
 void render_light_composite(
@@ -573,26 +615,26 @@ void render_light_composite(
     assert(rl);
     assert(albedo);
     assert(!render_target_is_active(albedo));
-    if (dst.w <= 0 || dst.h <= 0) return;
 
-    if (!engine_has_gl()) {
-        render_rect(layer, dst, (struct render_rect_opts) {
-            .fill = make_rgba(40, 44, 50, 255),
-        });
-        return;
-    }
+    struct bbox box = {0};
+    struct gpu_quad hdr_quad = {0};
+    if (!light_composite_begin(layer, dst, opts, &box, &hdr_quad)) return;
 
-    struct render_xform xf = {0};
-    if (!render_xform_init(render_proj_nil(), &xf)) return;
-
-    struct bbox box = render_xform_rect(&xf, dst);
     struct pt center = bbox_center(box);
     struct pt half = bbox_half(box);
-    struct gpu_quad q = {0};
-    light_composite_pack_quad(
-            opts, (float) center.x, (float) center.y, (float) half.x, (float) half.y,
-            uv_fbo(), &q);
-    render_push_quad_ex(
-            layer, render_cmd_light_composite, render_blend_over,
-            (GLuint) render_target_tex(albedo), (GLuint) render_light_tex(rl), &q);
+    constexpr uint32_t tile_layer_direct = 0xFFFFFFFEU;
+    struct gpu_quad q = {
+        .rect = { (float) center.x, (float) center.y, (float) half.x, (float) half.y },
+        .aux0 = { 0.0f, 1.0f, 1.0f, 0.0f },
+        .aux1 = { 1.0f, 0.0f, 0.0f, 0.0f },
+        .meta = { tile_layer_direct, 0U, render_quad_tex, 0U },
+    };
+    render_push_light_composite(
+            layer,
+            (GLuint) render_target_tex(albedo),
+            0U,
+            (GLuint) render_light_tex(rl),
+            &hdr_quad,
+            &q,
+            1U);
 }

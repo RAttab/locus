@@ -339,6 +339,12 @@ bool assets_db_pending(const struct assets_db *db)
     return db->scan != nullptr || assets_cache_pending(&db->cache);
 }
 
+bool assets_db_canvas_pending(const struct assets_db *db)
+{
+    assert(db);
+    return assets_cache_canvas_pending(&db->cache);
+}
+
 uint32_t assets_db_gen(const struct assets_db *db)
 {
     assert(db);
@@ -348,7 +354,15 @@ uint32_t assets_db_gen(const struct assets_db *db)
 uint64_t assets_db_tex_gen(const struct assets_db *db)
 {
     assert(db);
-    return db->cache.tex_gen;
+    return db->cache.tex_gen[cache_tier_thumb]
+         + db->cache.tex_gen[cache_tier_preview]
+         + db->cache.tex_gen[cache_tier_canvas];
+}
+
+uint64_t assets_db_canvas_tex_gen(const struct assets_db *db)
+{
+    assert(db);
+    return db->cache.tex_gen[cache_tier_canvas];
 }
 
 struct str assets_db_prefabs_dir(const struct assets_db *db)
@@ -562,6 +576,15 @@ struct assets_tex assets_db_tex_get(struct assets_db *db, asset_id id)
         return thumb;
     }
     return tex;
+}
+
+struct assets_tex assets_db_tex_peek(const struct assets_db *db, asset_id id)
+{
+    assert(db);
+    struct assets_tex tex = {0};
+    if (assets_cache_peek_tex(&db->cache, id, &tex))
+        return tex;
+    return (struct assets_tex) {0};
 }
 
 void assets_db_set_gpu_policy(

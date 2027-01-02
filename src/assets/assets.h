@@ -107,8 +107,10 @@ locus_alloc(assets_db_free) struct assets_db *assets_db_alloc(struct assets_db_o
 bool assets_db_poll(struct assets_db *);
 void assets_db_frame_end(struct assets_db *);
 bool assets_db_pending(const struct assets_db *);
+bool assets_db_canvas_pending(const struct assets_db *);
 uint32_t assets_db_gen(const struct assets_db *);
 uint64_t assets_db_tex_gen(const struct assets_db *);
+uint64_t assets_db_canvas_tex_gen(const struct assets_db *);
 
 // Scanning & progress
 void assets_db_scan_async(struct assets_db *);
@@ -226,6 +228,8 @@ struct assets_tex assets_db_preview_get(struct assets_db *, asset_id);
 //   floor -> (repeat, repeat); path/wall -> (repeat, clamp); portal/object/light -> (clamp, clamp).
 // Falls back to thumb (when available) with .pending == true while decoding on high-priority workers.
 struct assets_tex assets_db_tex_get(struct assets_db *, asset_id);
+// Non-enqueuing, non-LRU-promoting lookup for already-resident canvas/thumb textures.
+struct assets_tex assets_db_tex_peek(const struct assets_db *, asset_id);
 void assets_db_set_gpu_policy(struct assets_db *, uint32_t budget_mb, uint32_t canvas_max_px);
 // Updates canvas LRU VRAM byte budget live and evicts LRU tail entries if over budget.
 void assets_db_set_canvas_budget(struct assets_db *, size_t bytes);

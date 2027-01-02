@@ -1929,7 +1929,7 @@ static void t_editor_light_draft_state_machine(void)
     expect(med_d.draft);
     expect_near(med_d.scale, 0.25f, 1e-6f);
 
-    // 2. Auto sticky activation: 2x >16.6 ms, ignores pre-gesture frames, zero oscillation.
+    // 2. Auto sticky activation: 3x >25 ms, ignores pre-gesture frames, zero oscillation.
     struct editor_draft_state st = {0};
     sys_ts t0 = 1000ULL * sys_msec;
     (void) engine_test_take_wake();
@@ -1944,7 +1944,7 @@ static void t_editor_light_draft_state_machine(void)
     expect(editor_draft_step(&st, (struct editor_draft_step_in) {
         .mode = map_draft_auto, .base_tier = engine_gpu_tier_high,
         .hold = false, .cam_impulse = true, .now = t0, .cur_seq = 2ULL,
-        .ready = { .has = true, .seq = 2ULL, .frame_ns = 34ULL * sys_msec },
+        .ready = { .has = true, .seq = 2ULL, .frame_ns = 70ULL * sys_msec },
     }));
     expect_eq(engine_test_take_wake(), t0 + 200ULL * sys_msec);
 
@@ -1953,36 +1953,42 @@ static void t_editor_light_draft_state_machine(void)
     expect(!editor_draft_step(&st, (struct editor_draft_step_in) {
         .mode = map_draft_auto, .base_tier = engine_gpu_tier_high,
         .hold = true, .now = t0, .cur_seq = 10ULL,
-        .ready = { .has = true, .seq = 9ULL, .frame_ns = 50ULL * sys_msec },
+        .ready = { .has = true, .seq = 9ULL, .frame_ns = 80ULL * sys_msec },
     }));
-    // 1st in-gesture slow frame (18 ms > 16.6 ms): still false, slow_streak=1.
+    // 1st in-gesture slow frame (28 ms > 25 ms): still false, slow_streak=1.
     expect(!editor_draft_step(&st, (struct editor_draft_step_in) {
         .mode = map_draft_auto, .base_tier = engine_gpu_tier_high,
-        .hold = true, .now = t0 + 18ULL * sys_msec, .cur_seq = 11ULL,
-        .ready = { .has = true, .seq = 10ULL, .frame_ns = 18ULL * sys_msec },
+        .hold = true, .now = t0 + 28ULL * sys_msec, .cur_seq = 11ULL,
+        .ready = { .has = true, .seq = 10ULL, .frame_ns = 28ULL * sys_msec },
     }));
     // Repeated evaluation of same ready_seq=10 does not double-count.
     expect(!editor_draft_step(&st, (struct editor_draft_step_in) {
         .mode = map_draft_auto, .base_tier = engine_gpu_tier_high,
-        .hold = true, .now = t0 + 20ULL * sys_msec, .cur_seq = 11ULL,
-        .ready = { .has = true, .seq = 10ULL, .frame_ns = 18ULL * sys_msec },
+        .hold = true, .now = t0 + 30ULL * sys_msec, .cur_seq = 11ULL,
+        .ready = { .has = true, .seq = 10ULL, .frame_ns = 28ULL * sys_msec },
     }));
-    // 2nd consecutive in-gesture slow frame (seq=11, 17 ms): activates draft!
+    // 2nd consecutive slow frame (seq=11, 27 ms): still false, slow_streak=2.
+    expect(!editor_draft_step(&st, (struct editor_draft_step_in) {
+        .mode = map_draft_auto, .base_tier = engine_gpu_tier_high,
+        .hold = true, .now = t0 + 56ULL * sys_msec, .cur_seq = 12ULL,
+        .ready = { .has = true, .seq = 11ULL, .frame_ns = 27ULL * sys_msec },
+    }));
+    // 3rd consecutive in-gesture slow frame (seq=12, 26 ms): activates draft!
     expect(editor_draft_step(&st, (struct editor_draft_step_in) {
         .mode = map_draft_auto, .base_tier = engine_gpu_tier_high,
-        .hold = true, .now = t0 + 36ULL * sys_msec, .cur_seq = 12ULL,
-        .ready = { .has = true, .seq = 11ULL, .frame_ns = 17ULL * sys_msec },
+        .hold = true, .now = t0 + 82ULL * sys_msec, .cur_seq = 13ULL,
+        .ready = { .has = true, .seq = 12ULL, .frame_ns = 26ULL * sys_msec },
     }));
     // Subsequent fast 2 ms frames while dragging MUST stay draft (zero oscillation).
-    for (uint64_t s = 12ULL; s <= 15ULL; ++s) {
+    for (uint64_t s = 13ULL; s <= 15ULL; ++s) {
         expect(editor_draft_step(&st, (struct editor_draft_step_in) {
             .mode = map_draft_auto, .base_tier = engine_gpu_tier_high,
-            .hold = true, .now = t0 + (40ULL + s) * sys_msec, .cur_seq = s + 1ULL,
+            .hold = true, .now = t0 + (85ULL + s) * sys_msec, .cur_seq = s + 1ULL,
             .ready = { .has = true, .seq = s, .frame_ns = 2ULL * sys_msec },
         }));
     }
     // Release hold -> stays active during 200 ms cooldown, settles at >= 200 ms.
-    sys_ts rel_ts = t0 + 55ULL * sys_msec;
+    sys_ts rel_ts = t0 + 100ULL * sys_msec;
     expect(editor_draft_step(&st, (struct editor_draft_step_in) {
         .mode = map_draft_auto, .base_tier = engine_gpu_tier_high,
         .hold = false, .now = rel_ts + 100ULL * sys_msec, .cur_seq = 16ULL,
@@ -1994,27 +2000,27 @@ static void t_editor_light_draft_state_machine(void)
         .ready = { .has = true, .seq = 16ULL, .frame_ns = 2ULL * sys_msec },
     }));
 
-    // 3. Single >=33.3 ms spike triggers immediately; slow-fast-slow resets streak.
+    // 3. Single >=66.7 ms severe spike triggers immediately; slow-fast-slow resets streak.
     st = (struct editor_draft_state) {0};
     expect(!editor_draft_step(&st, (struct editor_draft_step_in) {
         .mode = map_draft_auto, .base_tier = engine_gpu_tier_medium,
         .hold = true, .now = t0, .cur_seq = 20ULL,
-        .ready = { .has = true, .seq = 20ULL, .frame_ns = 18ULL * sys_msec },
+        .ready = { .has = true, .seq = 20ULL, .frame_ns = 28ULL * sys_msec },
     }));
     expect(!editor_draft_step(&st, (struct editor_draft_step_in) {
         .mode = map_draft_auto, .base_tier = engine_gpu_tier_medium,
         .hold = true, .now = t0 + 10ULL * sys_msec, .cur_seq = 21ULL,
-        .ready = { .has = true, .seq = 21ULL, .frame_ns = 5ULL * sys_msec },
+        .ready = { .has = true, .seq = 21ULL, .frame_ns = 15ULL * sys_msec },
     }));
     expect(!editor_draft_step(&st, (struct editor_draft_step_in) {
         .mode = map_draft_auto, .base_tier = engine_gpu_tier_medium,
         .hold = true, .now = t0 + 20ULL * sys_msec, .cur_seq = 22ULL,
-        .ready = { .has = true, .seq = 22ULL, .frame_ns = 18ULL * sys_msec },
+        .ready = { .has = true, .seq = 22ULL, .frame_ns = 35ULL * sys_msec },
     }));
     expect(editor_draft_step(&st, (struct editor_draft_step_in) {
         .mode = map_draft_auto, .base_tier = engine_gpu_tier_medium,
         .hold = true, .now = t0 + 30ULL * sys_msec, .cur_seq = 23ULL,
-        .ready = { .has = true, .seq = 23ULL, .frame_ns = 34ULL * sys_msec },
+        .ready = { .has = true, .seq = 23ULL, .frame_ns = 70ULL * sys_msec },
     }));
 
     // 4. Low tier no-op floor & Off mode never activate draft.
@@ -2031,7 +2037,7 @@ static void t_editor_light_draft_state_machine(void)
     }));
 
     // 5. Live headless integration: High + Draft On triggers during pan, Low stays no-op,
-    //    and editor_settle_draft() settles immediately.
+    //    and chrome_drain_assets() settles immediately.
     editor_test_headless_begin((struct engine_headless_opts) {
         .size = make_dim(640, 480),
         .no_msaa = true,
@@ -2053,8 +2059,26 @@ static void t_editor_light_draft_state_machine(void)
     expect_near(f->counts.light.scale, 1.0f, 1e-6f);
     expect(!f->counts.light.draft);
 
-    // Camera impulse enters draft on High (0.5x + draft = true), then settles on drain.
+    // Pure camera pan/zoom is served by cached world-space light tiles and must NOT
+    // engage Draft (which would invalidate the entire tile pool twice).
     session_set_cam_center(make_pt(10.0, 9.0));
+    engine_step();
+    engine_perf_flush();
+    f = engine_perf_latest_ready();
+    require_not_null(f);
+    expect_near(f->counts.light.scale, 1.0f, 1e-6f);
+    expect(!f->counts.light.draft);
+
+    // Active light edit drag engages Draft on High (0.5x + draft = true), then settles.
+    struct map_level *lvl = map_active_level(session_map());
+    require_not_null(lvl);
+    struct map_light lt = map_light_default(map_light_point);
+    lt.pos = make_pt(10.0, 9.0);
+    lt.radius.outer = 4.0f;
+    map_id lid = session_add_light(lvl->id, &lt);
+    map_light_free(&lt);
+    require(lid != map_id_nil);
+    editor_set_dyn_light(lid);
     engine_step();
     engine_perf_flush();
     f = engine_perf_latest_ready();
@@ -2062,6 +2086,7 @@ static void t_editor_light_draft_state_machine(void)
     expect_near(f->counts.light.scale, 0.5f, 1e-6f);
     expect(f->counts.light.draft);
 
+    editor_set_dyn_light(map_id_nil);
     chrome_drain_assets();
     engine_perf_flush();
     f = engine_perf_latest_ready();
@@ -2069,17 +2094,18 @@ static void t_editor_light_draft_state_machine(void)
     expect_near(f->counts.light.scale, 1.0f, 1e-6f);
     expect(!f->counts.light.draft);
 
-    // Low quality ignores Draft even with camera impulse.
+    // Low quality ignores Draft even during active edit drag.
     prefs.light_quality = map_light_quality_low;
     prefs.draft_mode = map_draft_on;
     require(session_apply_prefs((struct session_prefs_update) { .prefs = &prefs }));
-    session_set_cam_center(make_pt(11.0, 9.0));
+    editor_set_dyn_light(lid);
     engine_step();
     engine_perf_flush();
     f = engine_perf_latest_ready();
     require_not_null(f);
     expect_near(f->counts.light.scale, 0.25f, 1e-6f);
     expect(!f->counts.light.draft);
+    editor_set_dyn_light(map_id_nil);
 
     editor_test_check_stderr(test_loc_here());
     editor_test_headless_end();
@@ -2448,6 +2474,684 @@ static void t_editor_light_wall_drag_and_roofed_union(void)
         expect_gt(light_test_luma(light_test_sample(&img_unroofed, p_roof_sweep)), 400U);
     }
 
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    editor_test_check_stderr(test_loc_here());
+    editor_test_headless_end();
+}
+
+static void t_editor_light_live_budget_zoom_and_telemetry(void)
+{
+    editor_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(1280, 800),
+        .no_msaa = true,
+    });
+    test_stderr_clear();
+
+    struct editor *ed = chrome_state(chrome_view_editor);
+    require_not_null(ed);
+    struct map *m = session_map();
+    require_not_null(m);
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    struct map_light_env env = map_light_env_default();
+    env.sun.enabled = true;
+    env.sun.intensity = 1.2f;
+    env.shadows.obj_shadows = true;
+    env.shadows.smooth_obj_edges = true;
+    expect(session_set_level_lighting(lvl->id, &env, str_lit("Live"), 0));
+    expect(session_set_layer_height(lvl->active_layer, 1.5, 0));
+
+    struct map_object obj = map_object_default();
+    obj.pos = make_pt(6.0, 4.0);
+    (void) session_add_object(lvl->active_layer, &obj);
+    map_object_free(&obj);
+
+    struct map_prefs_cfg prefs = *session_prefs();
+    prefs.light_quality = map_light_quality_high;
+    prefs.draft_mode = map_draft_auto;
+    require(session_apply_prefs((struct session_prefs_update) { .prefs = &prefs }));
+
+    // Exercise the real live-budget path (non-zero budgets, defer_lod, idle prefetch,
+    // GPU perf stage scoping) headlessly so live-only regressions cannot slip past CI.
+    ed->light.force_live_budget = true;
+    engine_perf_set_detailed(engine_perf_src_hud, true);
+    session_set_lighting(true);
+    session_set_cam_center(make_pt(8.0, 6.0));
+    session_set_zoom(1.0);
+    engine_step();
+    engine_perf_flush();
+
+    const double zooms[] = { 0.6, 0.85, 1.2, 1.7, 2.3, 1.4, 0.75 };
+    for (size_t i = 0; i < array_len(zooms); ++i) {
+        session_set_zoom(zooms[i]);
+        session_set_cam_center(make_pt(8.0 + (double) i * 0.4, 6.0 + (double) i * 0.3));
+        engine_step();
+        engine_perf_flush();
+
+        const struct engine_perf_frame *f = engine_perf_latest_ready();
+        require_not_null(f);
+        // Pure camera pan/zoom must never trigger Auto-Draft cache thrashing.
+        expect(!f->counts.light.draft);
+
+        // Verify GPU work on heavy lighting frames is attributed to named stages
+        // (no giant unscoped "grey" bar hiding height-blur or tile-copy work).
+        if (f->detailed && f->gpu_ready && f->total.gpu_ns >= 2ULL * sys_msec) {
+            uint64_t stage_sum = 0;
+            for (size_t s = 0; s < engine_perf_stage_len; ++s)
+                stage_sum += f->stage.gpu_ns[s];
+            expect_ge(stage_sum * 100ULL, f->total.gpu_ns * 70ULL);
+        }
+    }
+
+    // Lighting RTs VRAM must stay well below runaway 600 MB bloat.
+    uint64_t rt_bytes = engine_vram_snapshot(false).bytes[engine_vram_lighting_rts];
+    expect_lt(rt_bytes, 300ULL * 1024ULL * 1024ULL);
+
+    engine_perf_set_detailed(engine_perf_src_hud, false);
+    ed->light.force_live_budget = false;
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    editor_test_check_stderr(test_loc_here());
+    editor_test_headless_end();
+}
+
+static void check_light_cache_cold_parity(
+        struct editor *ed,
+        struct rect canvas,
+        const struct image *before,
+        const char *label)
+{
+    test_scope("%s", label) {
+        locus_cleanup(image_free) struct image img_inc = engine_capture();
+
+        uint32_t max_change = 0;
+        for (unit y = canvas.y; y < canvas.y + canvas.h; ++y) {
+            for (unit x = canvas.x; x < canvas.x + canvas.w; ++x) {
+                size_t ix = (size_t) y * (size_t) before->w + (size_t) x;
+                struct rgba a = before->px[ix];
+                struct rgba b = img_inc.px[ix];
+                uint32_t dr = (uint32_t) abs((int) a.r - (int) b.r);
+                uint32_t dg = (uint32_t) abs((int) a.g - (int) b.g);
+                uint32_t db = (uint32_t) abs((int) a.b - (int) b.b);
+                max_change = locus_max(max_change, locus_max(dr, locus_max(dg, db)));
+            }
+        }
+        expect_ge(max_change, 20U);
+
+        render_light_cache_invalidate_all(ed->light.cache, true);
+        engine_step();
+        locus_cleanup(image_free) struct image img_cold = engine_capture();
+
+        uint32_t max_diff = 0;
+        unit bad_x = 0, bad_y = 0;
+        struct rgba bad_inc = {0}, bad_cold = {0};
+        for (unit y = canvas.y; y < canvas.y + canvas.h; ++y) {
+            for (unit x = canvas.x; x < canvas.x + canvas.w; ++x) {
+                size_t ix = (size_t) y * (size_t) img_inc.w + (size_t) x;
+                struct rgba a = img_inc.px[ix];
+                struct rgba b = img_cold.px[ix];
+                uint32_t dr = (uint32_t) abs((int) a.r - (int) b.r);
+                uint32_t dg = (uint32_t) abs((int) a.g - (int) b.g);
+                uint32_t db = (uint32_t) abs((int) a.b - (int) b.b);
+                uint32_t d = locus_max(dr, locus_max(dg, db));
+                if (d > max_diff) {
+                    max_diff = d;
+                    bad_x = x;
+                    bad_y = y;
+                    bad_inc = a;
+                    bad_cold = b;
+                }
+            }
+        }
+        test_scope("at (%ld,%ld) inc=(%u,%u,%u) cold=(%u,%u,%u)",
+                (long) bad_x, (long) bad_y,
+                bad_inc.r, bad_inc.g, bad_inc.b,
+                bad_cold.r, bad_cold.g, bad_cold.b)
+        {
+            expect_le(max_diff, 1U);
+        }
+    }
+}
+
+static void t_editor_light_regional_invalidation_parity(void)
+{
+    editor_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(1024, 768),
+        .no_msaa = true,
+    });
+    test_stderr_clear();
+
+    struct editor *ed = chrome_state(chrome_view_editor);
+    require_not_null(ed);
+    struct map *m = session_map();
+    require_not_null(m);
+    if (m->grid.w < 24 || m->grid.h < 18)
+        require(session_resize_map(0, 0, 24 - m->grid.w, 18 - m->grid.h));
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    struct map_prefs_cfg prefs = *session_prefs();
+    prefs.light_quality = map_light_quality_high;
+    require(session_apply_prefs((struct session_prefs_update) { .prefs = &prefs }));
+
+    map_id floor_area = area_test_add_rect(lvl->id, make_pt(0.5, 0.5), make_pt(23.5, 17.5));
+    require(expect_ne(floor_area, map_id_nil));
+    struct map_area_op fop = map_area_op_default(map_area_op_floor);
+    fop.floor.tint = make_rgba(220, 220, 220, 255);
+    require(expect_ne(session_add_area_op(floor_area, lvl->active_layer, &fop), map_id_nil));
+    map_area_op_free(&fop);
+
+    // Separate caster layer with finite height so walls/objects cast long shadows.
+    struct map_layer_def cdef = {
+        .name = strbuf_from(str_lit("Casters")),
+        .shadow_h = 2.4,
+        .visible = true,
+        .printable = true,
+    };
+    map_id caster_lyr = session_add_layer(lvl->id, &cdef, lvl->layers.len);
+    map_layer_def_free(&cdef);
+    require(expect_ne(caster_lyr, map_id_nil));
+
+    // Diagonal soft sun + local point light spanning multiple 4x4 tiles at 1.0x zoom.
+    struct map_light_env env = map_light_env_default();
+    env.ambient.out = (struct map_light_amb) {
+        .enabled = true, .color = make_rgba(40, 48, 64, 255), .intensity = 0.20f,
+    };
+    env.ambient.in = env.ambient.out;
+    env.sun = (typeof(env.sun)) {
+        .enabled = true,
+        .color = rgba_white(),
+        .intensity = 1.4f,
+        .azimuth = 2.50f,
+        .elevation = 0.28f,
+        .softness = 0.08f,
+    };
+    env.shadows = (typeof(env.shadows)) {
+        .hard_walls = false,
+        .obj_shadows = true,
+        .smooth_obj_edges = true,
+        .soft_obj_shadows = true,
+    };
+    env.ao = (typeof(env.ao)) { .enabled = true, .radius = 0.85f, .strength = 0.45f };
+    expect(session_set_level_lighting(lvl->id, &env, str_lit("Parity"), 0));
+
+    struct map_light pt = map_light_default(map_light_point);
+    pt.pos = make_pt(14.5, 9.0);
+    pt.z = 1.5f;
+    pt.radius.outer = 7.5f;
+    pt.radius.core = 0.5f;
+    pt.radius.source = 0.35f;
+    pt.intensity = 1.6f;
+    pt.color.center = make_rgba(255, 220, 160, 255);
+    pt.color.edge = make_rgba(255, 180, 100, 255);
+    require(expect_ne(session_add_light(lvl->id, &pt), map_id_nil));
+    map_light_free(&pt);
+
+    session_set_lighting(true);
+    session_set_grid(false);
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(11.0, 9.0));
+    chrome_workspace_set_tool(session_tool_select, false);
+    engine_step();
+    require_not_null(ed->light.cache);
+    struct rect canvas = editor_canvas_rect();
+
+    // 1. Infinite-height wall moved & deleted under diagonal soft sun + local light.
+    struct map_wall inf_w = map_wall_default();
+    inf_w.style.light.height = map_wall_height_infinite;
+    map_curve_push(&inf_w.curve, make_pt(12.0, 6.5));
+    map_curve_push(&inf_w.curve, make_pt(12.0, 10.5));
+    map_id inf_wid = session_add_wall(caster_lyr, &inf_w);
+    map_wall_free(&inf_w);
+    require(expect_ne(inf_wid, map_id_nil));
+    engine_step();
+
+    {
+        locus_cleanup(image_free) struct image before = engine_capture();
+        expect(session_move_entities(&inf_wid, 1, 1.5, -1.0, 0));
+        engine_step();
+        check_light_cache_cold_parity(
+                ed, canvas, &before, "inf wall move");
+    }
+    {
+        locus_cleanup(image_free) struct image before = engine_capture();
+        expect(session_del_entities(&inf_wid, 1));
+        engine_step();
+        check_light_cache_cold_parity(
+                ed, canvas, &before, "inf wall delete");
+    }
+
+    // 2. Finite-height wall moved & deleted under low sun (editor_light_sun_sweep).
+    struct map_wall fin_w = map_wall_default();
+    fin_w.style.light.height = map_wall_height_layer;
+    map_curve_push(&fin_w.curve, make_pt(13.0, 7.0));
+    map_curve_push(&fin_w.curve, make_pt(13.0, 10.5));
+    map_id fin_wid = session_add_wall(caster_lyr, &fin_w);
+    map_wall_free(&fin_w);
+    require(expect_ne(fin_wid, map_id_nil));
+    engine_step();
+
+    {
+        locus_cleanup(image_free) struct image before = engine_capture();
+        expect(session_move_entities(&fin_wid, 1, -1.5, 1.2, 0));
+        engine_step();
+        check_light_cache_cold_parity(
+                ed, canvas, &before, "finite wall move");
+    }
+    {
+        locus_cleanup(image_free) struct image before = engine_capture();
+        expect(session_del_entities(&fin_wid, 1));
+        engine_step();
+        check_light_cache_cold_parity(
+                ed, canvas, &before, "finite wall delete");
+    }
+
+    // 3. Shadow-casting object moved & deleted under local light + low sun.
+    struct map_object obj = map_object_default();
+    obj.pos = make_pt(13.0, 8.5);
+    obj.scale = 1.5;
+    map_id oid = session_add_object(caster_lyr, &obj);
+    map_object_free(&obj);
+    require(expect_ne(oid, map_id_nil));
+    engine_step();
+
+    {
+        locus_cleanup(image_free) struct image before = engine_capture();
+        expect(session_move_entities(&oid, 1, -2.0, 1.5, 0));
+        engine_step();
+        check_light_cache_cold_parity(
+                ed, canvas, &before, "height object move");
+    }
+    {
+        locus_cleanup(image_free) struct image before = engine_capture();
+        expect(session_del_entities(&oid, 1));
+        engine_step();
+        check_light_cache_cold_parity(
+                ed, canvas, &before, "height object delete");
+    }
+
+    // 4. Local-light shadow wedge for height casters (sun off, large radius spanning
+    //    multiple tiles beyond overscan): moving/deleting the object must clear far shadows.
+    env.sun.enabled = false;
+    expect(session_set_level_lighting(lvl->id, &env, str_lit("NoSun"), 0));
+    struct map_light wide_pt = map_light_default(map_light_point);
+    wide_pt.pos = make_pt(2.0, 9.0);
+    wide_pt.z = 1.6f;
+    wide_pt.radius.outer = 15.0f;
+    wide_pt.radius.core = 0.5f;
+    wide_pt.radius.source = 0.25f;
+    wide_pt.intensity = 2.0f;
+    wide_pt.color.center = make_rgba(255, 240, 200, 255);
+    wide_pt.color.edge = make_rgba(255, 200, 140, 255);
+    require(expect_ne(session_add_light(lvl->id, &wide_pt), map_id_nil));
+    map_light_free(&wide_pt);
+
+    struct map_object far_obj = map_object_default();
+    far_obj.pos = make_pt(3.5, 9.0);
+    far_obj.scale = 1.2;
+    map_id far_oid = session_add_object(caster_lyr, &far_obj);
+    map_object_free(&far_obj);
+    require(expect_ne(far_oid, map_id_nil));
+    session_set_cam_center(make_pt(10.0, 9.0));
+    engine_step();
+
+    {
+        locus_cleanup(image_free) struct image before = engine_capture();
+        expect(session_del_entities(&far_oid, 1));
+        engine_step();
+        check_light_cache_cold_parity(
+                ed, canvas, &before, "wide local light height object delete");
+    }
+
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    editor_test_check_stderr(test_loc_here());
+    editor_test_headless_end();
+}
+
+static void t_editor_light_portal_preview_albedo_cache(void)
+{
+    editor_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(640, 480),
+        .no_msaa = true,
+    });
+    test_stderr_clear();
+
+    struct editor *ed = chrome_state(chrome_view_editor);
+    require_not_null(ed);
+    struct map *m = session_map();
+    require_not_null(m);
+    require(session_resize_map(0, 0, 16 - m->grid.w, 16 - m->grid.h));
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    map_id wall_lyr = lvl->active_layer;
+    struct map_wall w = map_wall_default();
+    w.style.scale = 0.6;
+    w.style.tint = make_rgba(235, 50, 40, 255);
+    map_curve_push(&w.curve, make_pt(4.0, 8.0));
+    map_curve_push(&w.curve, make_pt(12.0, 8.0));
+    map_id wid = session_add_wall(wall_lyr, &w);
+    map_wall_free(&w);
+    require(expect_ne(wid, map_id_nil));
+
+    struct map_light_env env = map_light_env_default();
+    env.ambient.out.enabled = true;
+    env.ambient.out.color = rgba_white();
+    env.ambient.out.intensity = 1.0f;
+    env.sun.enabled = false;
+    expect(session_set_level_lighting(lvl->id, &env, str_lit("Flat"), 0));
+
+    session_set_lighting(true);
+    session_set_grid(false);
+    session_set_zoom(2.0);
+    session_set_cam_center(make_pt(8.0, 8.0));
+    chrome_workspace_set_tool(session_tool_select, false);
+
+    // Warm rt->alb.cache with the solid wall.
+    engine_step();
+    engine_step();
+    struct pos mid = editor_world_to_screen(make_pt(8.0, 8.0));
+    locus_cleanup(image_free) struct image solid_img = engine_capture();
+    struct rgba px_solid = *image_at(&solid_img, (uint32_t) mid.x, (uint32_t) mid.y);
+    expect_gt(px_solid.r, 150);
+
+    // Activate an in-place wall-cut portal preview without emitting session topics:
+    // rt->alb.cache must miss and split the wall at (8, 8).
+    locus_cleanup(map_portal_free) struct map_portal prev = map_portal_default();
+    prev.host.id = wid;
+    prev.host.seg.ix = 0;
+    prev.host.seg.t = 0.5;
+    prev.scale = 1.5;
+    prev.cut.enabled = true;
+    editor_set_portal_preview(&prev);
+    engine_step();
+
+    locus_cleanup(image_free) struct image cut_img = engine_capture();
+    struct rgba px_cut = *image_at(&cut_img, (uint32_t) mid.x, (uint32_t) mid.y);
+    expect_lt(px_cut.r, 90);
+
+    // Moving the preview along the same wall must also bust rt->alb.cache.
+    prev.host.seg.t = 0.25;
+    editor_set_portal_preview(&prev);
+    engine_step();
+
+    struct pos qtr = editor_world_to_screen(make_pt(6.0, 8.0));
+    locus_cleanup(image_free) struct image moved_img = engine_capture();
+    struct rgba px_old = *image_at(&moved_img, (uint32_t) mid.x, (uint32_t) mid.y);
+    struct rgba px_new = *image_at(&moved_img, (uint32_t) qtr.x, (uint32_t) qtr.y);
+    expect_gt(px_old.r, 150);
+    expect_lt(px_new.r, 90);
+
+    // Clearing preview must restore the solid wall immediately.
+    editor_set_portal_preview(nullptr);
+    engine_step();
+
+    locus_cleanup(image_free) struct image restored_img = engine_capture();
+    struct rgba px_restored = *image_at(&restored_img, (uint32_t) mid.x, (uint32_t) mid.y);
+    expect_gt(px_restored.r, 150);
+
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    editor_test_check_stderr(test_loc_here());
+    editor_test_headless_end();
+}
+
+static void check_oracle_live_vs_cold(
+        struct editor *ed, struct rect canvas, const char *step_label)
+{
+    locus_cleanup(image_free) struct image live = engine_capture();
+
+    render_light_cache_invalidate_all(ed->light.cache, true);
+    ed->light.dirty.albedo = true;
+    engine_step();
+    locus_cleanup(image_free) struct image cold = engine_capture();
+
+    uint32_t max_diff = 0;
+    uint32_t diff_gt1 = 0;
+    unit bad_x = 0, bad_y = 0;
+    struct rgba a_bad = {0}, b_bad = {0};
+    for (unit y = canvas.y; y < canvas.y + canvas.h; ++y) {
+        for (unit x = canvas.x; x < canvas.x + canvas.w; ++x) {
+            size_t ix = (size_t) y * (size_t) live.w + (size_t) x;
+            struct rgba a = live.px[ix];
+            struct rgba b = cold.px[ix];
+            uint32_t dr = (uint32_t) abs((int) a.r - (int) b.r);
+            uint32_t dg = (uint32_t) abs((int) a.g - (int) b.g);
+            uint32_t db = (uint32_t) abs((int) a.b - (int) b.b);
+            uint32_t d = locus_max(dr, locus_max(dg, db));
+            if (d > 1U) diff_gt1++;
+            if (d > max_diff) {
+                max_diff = d;
+                bad_x = x;
+                bad_y = y;
+                a_bad = a;
+                b_bad = b;
+            }
+        }
+    }
+    // Sub-batch vs full-viewport batch bakes subtract different `world_area`
+    // origins before `float32` wall/height packing, which can straddle a
+    // denoised 32-column emitter bin by <= 3 LSB on isolated pixels; any missed
+    // invalidation produces a large (>= 20 LSB) region error.
+    test_scope("%s at (%ld,%ld) live=(%u,%u,%u) cold=(%u,%u,%u) gt1=%u",
+            step_label, (long) bad_x, (long) bad_y,
+            a_bad.r, a_bad.g, a_bad.b, b_bad.r, b_bad.g, b_bad.b, diff_gt1)
+    {
+        expect_le(max_diff, 3U);
+        expect_le(diff_gt1, 8U);
+    }
+}
+
+static void t_editor_light_invalidation_oracle(void)
+{
+    editor_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(640, 480),
+        .no_msaa = true,
+    });
+    test_stderr_clear();
+
+    struct editor *ed = chrome_state(chrome_view_editor);
+    require_not_null(ed);
+    struct map *m = session_map();
+    require_not_null(m);
+    if (m->grid.w < 20 || m->grid.h < 20)
+        require(session_resize_map(0, 0, 20 - m->grid.w, 20 - m->grid.h));
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    struct map_prefs_cfg prefs = *session_prefs();
+    prefs.light_quality = map_light_quality_high;
+    require(session_apply_prefs((struct session_prefs_update) { .prefs = &prefs }));
+
+    map_id floor_area = area_test_add_rect(lvl->id, make_pt(0.5, 0.5), make_pt(19.5, 19.5));
+    require(expect_ne(floor_area, map_id_nil));
+    struct map_area_op fop = map_area_op_default(map_area_op_floor);
+    fop.floor.tint = make_rgba(215, 215, 215, 255);
+    require(expect_ne(session_add_area_op(floor_area, lvl->active_layer, &fop), map_id_nil));
+    map_area_op_free(&fop);
+
+    map_id roof_area = area_test_add_rect(lvl->id, make_pt(5.0, 5.0), make_pt(11.0, 10.0));
+    require(expect_ne(roof_area, map_id_nil));
+    expect(session_set_area_props(roof_area, str_lit("Roof"), true));
+
+    struct map_layer_def cdef = {
+        .name = strbuf_from(str_lit("OracleCasters")),
+        .shadow_h = 2.0,
+        .visible = true,
+        .printable = true,
+    };
+    map_id caster_lyr = session_add_layer(lvl->id, &cdef, lvl->layers.len);
+    map_layer_def_free(&cdef);
+    require(expect_ne(caster_lyr, map_id_nil));
+
+    struct map_light_env env = map_light_env_default();
+    env.ambient.out = (struct map_light_amb) {
+        .enabled = true, .color = make_rgba(45, 55, 75, 255), .intensity = 0.25f,
+    };
+    env.ambient.in = (struct map_light_amb) {
+        .enabled = true, .color = make_rgba(25, 25, 35, 255), .intensity = 0.12f,
+    };
+    env.sun = (typeof(env.sun)) {
+        .enabled = true, .color = rgba_white(), .intensity = 1.3f,
+        .azimuth = 1.1f, .elevation = 0.35f, .softness = 0.06f,
+    };
+    env.shadows = (typeof(env.shadows)) {
+        .obj_shadows = true, .smooth_obj_edges = true, .soft_obj_shadows = true,
+    };
+    env.ao = (typeof(env.ao)) { .enabled = true, .radius = 0.8f, .strength = 0.4f };
+    expect(session_set_level_lighting(lvl->id, &env, str_lit("Oracle"), 0));
+
+    locus_cleanup(arr_cleanup) map_id_arr walls = {0};
+    locus_cleanup(arr_cleanup) map_id_arr objs = {0};
+    locus_cleanup(arr_cleanup) map_id_arr lights = {0};
+
+    // Seed initial wall, object, and wide local light.
+    struct map_wall w0 = map_wall_default();
+    w0.style.scale = 0.5;
+    w0.style.tint = make_rgba(200, 70, 50, 255);
+    map_curve_push(&w0.curve, make_pt(6.0, 8.0));
+    map_curve_push(&w0.curve, make_pt(13.0, 8.0));
+    map_id wid0 = session_add_wall(caster_lyr, &w0);
+    map_wall_free(&w0);
+    require(expect_ne(wid0, map_id_nil));
+    arr_push(&walls, wid0);
+
+    struct map_object o0 = map_object_default();
+    o0.pos = make_pt(9.0, 11.0);
+    o0.scale = 1.2;
+    map_id oid0 = session_add_object(caster_lyr, &o0);
+    map_object_free(&o0);
+    require(expect_ne(oid0, map_id_nil));
+    arr_push(&objs, oid0);
+
+    struct map_light l0 = map_light_default(map_light_point);
+    l0.pos = make_pt(4.0, 10.0);
+    l0.z = 1.8f;
+    l0.radius.outer = 14.0f;
+    l0.radius.core = 0.8f;
+    l0.radius.source = 0.3f;
+    l0.intensity = 1.8f;
+    l0.color.center = make_rgba(255, 225, 165, 255);
+    l0.color.edge = make_rgba(255, 175, 95, 255);
+    map_id lid0 = session_add_light(lvl->id, &l0);
+    map_light_free(&l0);
+    require(expect_ne(lid0, map_id_nil));
+    arr_push(&lights, lid0);
+
+    session_set_lighting(true);
+    session_set_grid(false);
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(10.0, 10.0));
+    chrome_workspace_set_tool(session_tool_select, false);
+    engine_step();
+    require_not_null(ed->light.cache);
+    struct rect canvas = editor_canvas_rect();
+
+    locus_cleanup(map_portal_free) struct map_portal prev_ptl = map_portal_default();
+    bool prev_active = false;
+    bool roof_on = true;
+    struct rng rng = make_rng(0x70C05A11ULL);
+
+    // Deterministic 20-step randomized mutation sequence covering every invalidation domain.
+    for (uint32_t step = 0; step < 20U; ++step) {
+        uint32_t op = (uint32_t) (rng_step(&rng) % 10U);
+        const char *label = "op";
+        if (op == 0U && walls.len < 4U) {
+            label = "add_wall";
+            struct map_wall nw = map_wall_default();
+            nw.style.light.height = (step & 1U) ? map_wall_height_infinite : map_wall_height_layer;
+            double x = 4.0 + (double) (rng_step(&rng) % 10U);
+            double y = 4.0 + (double) (rng_step(&rng) % 10U);
+            map_curve_push(&nw.curve, make_pt(x, y));
+            map_curve_push(&nw.curve, make_pt(x + 3.0, y + 1.5));
+            map_id id = session_add_wall(caster_lyr, &nw);
+            map_wall_free(&nw);
+            if (id != map_id_nil) arr_push(&walls, id);
+        }
+        else if (op == 1U && walls.len > 0U) {
+            label = "move_wall";
+            map_id wid = walls.v[rng_step(&rng) % walls.len];
+            if (map_wall_get_c(session_map(), wid)) {
+                double dx = ((double) (rng_step(&rng) % 5U) - 2.0) * 0.6;
+                double dy = ((double) (rng_step(&rng) % 5U) - 2.0) * 0.6;
+                (void) session_move_entities(&wid, 1, dx, dy, 0);
+            }
+        }
+        else if (op == 2U && objs.len < 4U) {
+            label = "add_obj";
+            struct map_object no = map_object_default();
+            no.pos = make_pt(
+                    4.0 + (double) (rng_step(&rng) % 12U),
+                    4.0 + (double) (rng_step(&rng) % 12U));
+            no.scale = 1.1;
+            map_id id = session_add_object(caster_lyr, &no);
+            map_object_free(&no);
+            if (id != map_id_nil) arr_push(&objs, id);
+        }
+        else if (op == 3U && objs.len > 0U) {
+            label = "move_or_del_obj";
+            size_t ix = (size_t) (rng_step(&rng) % objs.len);
+            map_id oid = objs.v[ix];
+            if (map_object_get_c(session_map(), oid)) {
+                if (objs.len > 1U && (step & 1U))
+                    (void) session_del_entities(&oid, 1);
+                else
+                    (void) session_move_entities(&oid, 1, 1.2, -0.9, 0);
+            }
+        }
+        else if (op == 4U) {
+            label = "toggle_roof";
+            roof_on = !roof_on;
+            (void) session_set_area_props(roof_area, str_lit("Roof"), roof_on);
+        }
+        else if (op == 5U && lights.len > 0U) {
+            label = "dyn_light_move";
+            map_id lid = lights.v[0];
+            if (map_light_get_c(session_map(), lid)) {
+                editor_set_dyn_light(lid);
+                (void) session_move_entities(&lid, 1, 1.1, 0.7, 0);
+                engine_step();
+                editor_set_dyn_light(map_id_nil);
+            }
+        }
+        else if (op == 6U) {
+            label = "portal_preview";
+            prev_active = !prev_active;
+            if (prev_active && walls.len > 0U && map_wall_get_c(session_map(), walls.v[0])) {
+                prev_ptl.host.id = walls.v[0];
+                prev_ptl.host.seg.ix = 0;
+                prev_ptl.host.seg.t = 0.25 + 0.5 * (double) (step & 1U);
+                prev_ptl.scale = 1.3;
+                prev_ptl.cut.enabled = true;
+                editor_set_portal_preview(&prev_ptl);
+            }
+            else {
+                prev_active = false;
+                editor_set_portal_preview(nullptr);
+            }
+        }
+        else if (op == 7U) {
+            label = "sun_update";
+            env.sun.enabled = (step % 3U != 0U);
+            env.sun.azimuth = 0.4f + 0.7f * (float) (step % 5U);
+            (void) session_set_level_lighting(lvl->id, &env, str_lit("SunStep"), 0);
+        }
+        else if (op == 8U) {
+            label = "layer_shadow_h";
+            double next_h = (step & 1U) ? 0.8 : 2.8;
+            (void) session_set_layer_height(caster_lyr, next_h, 0);
+        }
+        else {
+            label = "undo_redo";
+            if (step & 1U) (void) session_undo();
+            else           (void) session_redo();
+        }
+
+        engine_step();
+        check_oracle_live_vs_cold(ed, canvas, label);
+    }
+
+    editor_set_portal_preview(nullptr);
+    editor_set_dyn_light(map_id_nil);
     expect_eq(glad_glGetError(), editor_gl_no_error);
     editor_test_check_stderr(test_loc_here());
     editor_test_headless_end();

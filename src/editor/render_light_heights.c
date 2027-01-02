@@ -108,6 +108,7 @@ static void editor_light_hash_height_item(
         struct bbox bb = map_brush_bounds(br);
         if (!bbox_empty(hc->pad_bbox) && !bbox_empty(bb) && !bbox_intersects(bb, hc->pad_bbox))
             return;
+        if (!editor_brush_has_chunk_in_bbox(br, hc->pad_bbox)) return;
         locus_cleanup(map_asset_ref_free) struct map_asset_ref pick = {0};
         const struct map_asset_ref *eff =
             (hc->allow_pick && session_pick_entity_asset(id, &pick)) ? &pick : &br->asset;
@@ -138,7 +139,7 @@ static bool editor_light_check_heights_tex(
     if (!lvl->lighting.shadows.obj_shadows) return false;
 
     struct assets_db *db = session_assets_db();
-    uint64_t tex_gen = db ? assets_db_tex_gen(db) : 0U;
+    uint64_t tex_gen = db ? assets_db_canvas_tex_gen(db) : 0U;
     uint64_t pick_gen = allow_pick ? session_pick_gen() : 0U;
     if (!rt->dirty.heights && !rt->last.heights.pending &&
         tex_gen == rt->last.heights.tex_gen &&
@@ -166,7 +167,7 @@ static bool editor_light_check_heights_tex(
     bool changed = (hc.hash != rt->last.heights.tex_hash) ||
                    (rt->last.heights.pending && !hc.any_pending);
     if (changed) rt->dirty.heights = true;
-    rt->last.heights.tex_gen = db ? assets_db_tex_gen(db) : 0U;
+    rt->last.heights.tex_gen = db ? assets_db_canvas_tex_gen(db) : 0U;
     rt->last.heights.pick_gen = pick_gen;
     rt->last.heights.tex_hash = hc.hash;
     rt->last.heights.pending = hc.any_pending;
@@ -193,6 +194,11 @@ static bool editor_light_layer_has_casters(
         if (kind == map_kind_area_op) {
             const struct map_area_op *op = map_area_op_get_c(m, id, nullptr);
             if (!op || op->kind == map_area_op_wall) continue;
+        }
+        if (kind == map_kind_brush) {
+            const struct map_brush *br = map_brush_get_c(m, id);
+            if (!editor_brush_has_chunk_in_bbox(br, pad_bbox)) continue;
+            return true;
         }
         if (bbox_empty(pad_bbox)) return true;
         struct bbox eb = map_entity_bounds(m, id);
@@ -301,6 +307,10 @@ static void editor_light_stamp_layers(const struct editor_light_stamp_args *sa)
     if (!any_layer) return;
 
     bool smooth = sa->lvl->lighting.shadows.smooth_obj_edges;
+    if (!smooth && sa->rt->h_blur) {
+        render_target_free(sa->rt->h_blur);
+        sa->rt->h_blur = nullptr;
+    }
     if (!editor_light_ensure_scratch_rt(&sa->rt->h_scratch, sa->h_vp, sa->grow_only)) return;
     if (smooth && !editor_light_ensure_scratch_rt(&sa->rt->h_blur, sa->h_vp, sa->grow_only)) return;
 
@@ -367,7 +377,7 @@ static struct render_proj editor_light_roof_area(struct bbox bb)
 
 static struct dim editor_light_roof_vp(struct render_proj roof_area)
 {
-    constexpr double roof_target_ppc = 64.0;
+    constexpr double roof_target_ppc = session_base_px_per_cell;
     constexpr unit roof_min_px = 64;
     constexpr unit roof_max_px = 2048;
     double max_dim = fmax(roof_area.w, roof_area.h);
@@ -427,6 +437,7 @@ static bool editor_light_build_roof_mask(
         struct render_target **mask_io,
         struct render_proj *out_area)
 {
+    engine_perf_scope(engine_perf_stage_light_heights, true);
     *out_area = render_proj_nil();
     locus_cleanup(editor_poly_arr_free) editor_poly_arr polys = {0};
     struct bbox union_bb = bbox_nil();

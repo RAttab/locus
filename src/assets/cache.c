@@ -67,7 +67,7 @@ struct assets_cache
         struct cache_lru lru;
     } export;
 
-    uint64_t tex_gen; // Incremented on GPU texture upload completion
+    uint64_t tex_gen[cache_tier_len]; // Per-tier GPU texture upload/eviction generations
 
     uint32_t main_viewport_gen;         // Main-thread viewport generation
     struct
@@ -328,9 +328,9 @@ static void assets_cache_free(struct assets_cache *c)
 
     worker_pool_free(c->pool);
     cache_clear_tracking(c);
-    cache_lru_free(&c->lru.thumbs, &c->tex_gen);
-    cache_lru_free(&c->lru.previews, &c->tex_gen);
-    cache_lru_free(&c->lru.canvas, &c->tex_gen);
+    cache_lru_free(&c->lru.thumbs, &c->tex_gen[cache_tier_thumb]);
+    cache_lru_free(&c->lru.previews, &c->tex_gen[cache_tier_preview]);
+    cache_lru_free(&c->lru.canvas, &c->tex_gen[cache_tier_canvas]);
     cache_lru_free(&c->export.lru, nullptr);
     strbuf_free(&c->cache_dir);
     *c = (struct assets_cache) { .frame = { .gen = 1U, .ended = true } };
@@ -362,9 +362,9 @@ static void assets_cache_evict_mem(struct assets_cache *c, asset_id id)
         cache_clear_tracking(c);
     }
 
-    cache_lru_evict_id(&c->lru.thumbs, id, &c->tex_gen);
-    cache_lru_evict_id(&c->lru.previews, id, &c->tex_gen);
-    cache_lru_evict_id(&c->lru.canvas, id, &c->tex_gen);
+    cache_lru_evict_id(&c->lru.thumbs, id, &c->tex_gen[cache_tier_thumb]);
+    cache_lru_evict_id(&c->lru.previews, id, &c->tex_gen[cache_tier_preview]);
+    cache_lru_evict_id(&c->lru.canvas, id, &c->tex_gen[cache_tier_canvas]);
     cache_lru_evict_id(&c->export.lru, id, nullptr);
     c->working_set.cur = 0;
     c->frame.gen++;
@@ -403,11 +403,17 @@ static bool assets_cache_pending(const struct assets_cache *c)
     return false;
 }
 
+static bool assets_cache_canvas_pending(const struct assets_cache *c)
+{
+    return c->inflight.tier[cache_tier_canvas]
+        && c->inflight.tier[cache_tier_canvas]->len > 0;
+}
+
 static void assets_cache_frame_end(struct assets_cache *c)
 {
-    cache_lru_trim_protected(&c->lru.canvas, c->frame.gen, &c->tex_gen);
-    cache_lru_trim_protected(&c->lru.thumbs, c->frame.gen, &c->tex_gen);
-    cache_lru_trim_protected(&c->lru.previews, c->frame.gen, &c->tex_gen);
+    cache_lru_trim_protected(&c->lru.canvas, c->frame.gen, &c->tex_gen[cache_tier_canvas]);
+    cache_lru_trim_protected(&c->lru.thumbs, c->frame.gen, &c->tex_gen[cache_tier_thumb]);
+    cache_lru_trim_protected(&c->lru.previews, c->frame.gen, &c->tex_gen[cache_tier_preview]);
     c->working_set.last = c->working_set.cur;
     c->working_set.over_budget = (c->lru.canvas.bytes.budget > 0 &&
             c->working_set.last > c->lru.canvas.bytes.budget);
@@ -461,10 +467,13 @@ static void assets_cache_poll(struct assets_cache *c)
         uint32_t h = res->img.h;
         uint32_t tex = render_tex_alloc(&res->img, cache_upload_opts(res->tier, res->kind));
         if (tex) {
+            struct cache_lru_entry ent = {
+                .id = res->id, .tex = tex, .w = w, .h = h, .full_res = res->full_res,
+            };
             cache_lru_put(
-                    cache_lru_for(c, res->tier), res->id, tex, w, h,
-                    res->full_res, c->frame.gen, min_keep, &c->tex_gen);
-            c->tex_gen++;
+                    cache_lru_for(c, res->tier), ent,
+                    c->frame.gen, min_keep, &c->tex_gen[res->tier]);
+            c->tex_gen[res->tier]++;
         }
         else {
             c->failed[res->tier] = hset_put(c->failed[res->tier], res->id);
@@ -496,6 +505,16 @@ static bool assets_cache_thumb_fallback(
         struct assets_cache *c, asset_id id, struct assets_tex *out)
 {
     return cache_lru_get(&c->lru.thumbs, id, c->frame.gen, nullptr, out);
+}
+
+static bool assets_cache_peek_tex(
+        const struct assets_cache *c, asset_id id, struct assets_tex *out)
+{
+    if (c->export.depth > 0 && cache_lru_peek(&c->export.lru, id, false, out))
+        return true;
+    if (cache_lru_peek(&c->lru.canvas, id, false, out))
+        return true;
+    return cache_lru_peek(&c->lru.thumbs, id, false, out);
 }
 
 static bool assets_cache_enqueue(
@@ -576,7 +595,7 @@ static bool assets_cache_clear_thumbs(struct assets_cache *c)
     cache_clear_tracking(c);
 
     size_t thumb_budget = c->lru.thumbs.bytes.budget;
-    cache_lru_free(&c->lru.thumbs, &c->tex_gen);
+    cache_lru_free(&c->lru.thumbs, &c->tex_gen[cache_tier_thumb]);
     c->lru.thumbs.bytes.budget = thumb_budget;
 
     bool ok = c->read_only || cache_disk_clear_thumbs(strbuf_str(&c->cache_dir));

@@ -41,7 +41,6 @@ enum chrome_view : uint8_t
     chrome_view_history,
     chrome_view_showcase,
     chrome_view_assets,
-    chrome_view_light,
     chrome_view_shortcuts,
     chrome_view_new_map,
     chrome_view_prefs,

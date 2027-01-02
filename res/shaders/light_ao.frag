@@ -59,11 +59,17 @@ const float rot45_cs = 0.7071067811865475; // cos(pi/4) = sin(pi/4)
 
 // Jimenez (SIGGRAPH 2014) Interleaved Gradient Noise in [0..1) from pixel
 // coordinates `px` [px] shifted by `u_noise_offset`; decorrelates per-pixel
-// sampling angles without world-grid tile seams.
+// sampling angles without world-grid tile seams. Marked `precise` so driver
+// uniform-inlining variants cannot reassociate or FMA-contract differently.
 float ign(vec2 px)
 {
-    vec2 q = px + u_noise_offset;
-    return fract(52.9829189 * fract(0.06711056 * q.x + 0.00583715 * q.y));
+    precise vec2 q = px + u_noise_offset;
+    precise float gx = 0.06711056 * q.x;
+    precise float gy = 0.00583715 * q.y;
+    precise float g = fract(gx + gy);
+    precise float s = 52.9829189 * g;
+    precise float res = fract(s);
+    return res;
 }
 
 // Maps [world] position `q` (Y-down) into height buffer [uv] (bottom-up FBO).
@@ -199,10 +205,12 @@ void main()
     float r_ao = max(u_ao_params.x, 1e-4);          // [world] guard tiny positive radius
     float k_ao = clamp(u_ao_params.y, 0.0, 1.0);    // [0..1] AO darkening strength
 
-    // Map fragment [px] center -> FBO [uv] (bottom-up) -> [world] (Y-down).
-    vec2 fbo_uv = gl_FragCoord.xy / u_light_vp;     // [uv] bottom-up
-    vec2 t_world = vec2(fbo_uv.x, 1.0 - fbo_uv.y);  // [0..1] Y-down
-    vec2 p = u_world_rect.xy + t_world * u_world_rect.zw; // [world] Y-down
+    // Map fragment [px] center -> top-down [px] -> [world] (Y-down) via dyadic
+    // `px_world` so all tile batch sizes evaluate identical receiver coordinates.
+    precise vec2 px_world = u_world_rect.zw / u_light_vp;
+    precise vec2 px_td = vec2(gl_FragCoord.x, u_light_vp.y - gl_FragCoord.y);
+    precise vec2 p = u_world_rect.xy + px_td * px_world; // [world] Y-down
+    vec2 t_world = px_td / u_light_vp;                   // [0..1] Y-down
 
     // Receiver elevation `z_recv` ensures elevated roofs/tops are not occluded by
     // shorter neighbors; combine object and wall contact occlusion via max().

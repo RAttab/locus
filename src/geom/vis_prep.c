@@ -536,7 +536,7 @@ static void vis_cross_proper_pair(
     bool have_snap = false;
     vis_f128 best_d2 = 0;
     struct pt snapped = p;
-    for (size_t k = 0; k < 4; ++k) {
+    for (size_t k = 0; k < array_len(ends); ++k) {
         struct pt e = ends[k];
         if (e.x < ix0 || e.x > ix1 || e.y < iy0 || e.y > iy1) continue;
         if (!vis_pt_within_ulps(p, e)) continue;

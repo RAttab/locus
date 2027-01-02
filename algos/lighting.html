@@ -3569,13 +3569,13 @@ render_light_composite(layer_map, rl, scene_albedo, view_rect, (struct render_li
         </tr>
         <tr>
           <td><code>src/engine/light.c</code></td>
-          <td>~340</td>
+          <td>~620</td>
           <td>Top-level <code>alloc</code>/<code>free</code>/<code>resize</code>/<code>begin</code>/<code>solve</code>/<code>composite</code> orchestration + <code>render.c</code> hook for Pass 4.</td>
         </tr>
         <tr>
-          <td><code>src/panels/light/{light,scene}.c</code></td>
-          <td>~280</td>
-          <td>Interactive lighting playground (mouse-drag torch, toggles for sun/AO/penumbra/scale/roof) + headless <code>chrome_script</code> visual captures.</td>
+          <td><code>src/editor/render_light*.c</code></td>
+          <td>~1500</td>
+          <td>Live canvas tiled cache integration, height/roof stamping, regional invalidation, and headless visual captures.</td>
         </tr>
         <tr>
           <td><code>test/geom/vis_test.c</code> &amp; <code>test/engine/light_test.c</code></td>

@@ -832,7 +832,7 @@ static void t_session_light_edit_domains(void)
             abort_walls, 2, true, true, false, false, str_lit("Abort3")));
     eds = session_light_edits(&elen);
     require(expect_eq(elen, 3U));
-    for (size_t i = 0; i < 3U; ++i) {
+    for (size_t i = 0; i < array_len(saved_eds); ++i) {
         expect_eq(eds[i].level_id, saved_eds[i].level_id);
         expect_eq(eds[i].domains, saved_eds[i].domains);
         expect_eq(eds[i].inf_height, saved_eds[i].inf_height);

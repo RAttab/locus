@@ -44,7 +44,6 @@ struct editor_tool_ops
 
 void editor_register(void);
 void editor_set_tool_ops(enum session_tool, const struct editor_tool_ops *);
-void editor_settle_draft(void);
 
 [[nodiscard]] bool editor_render_level_image(
         void *ctx, const struct map *, map_id level_id,

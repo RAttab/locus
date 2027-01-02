@@ -349,6 +349,7 @@ static void t_editor_render_export_regressions(void)
     char dir_obj[PATH_MAX] = {0}, red_png[PATH_MAX] = {0}, bg_png[PATH_MAX] = {0};
     char on_png[PATH_MAX] = {0}, off_obj_png[PATH_MAX] = {0};
     char off_ptl_png[PATH_MAX] = {0}, off_scat_png[PATH_MAX] = {0};
+    char off_cookie_png[PATH_MAX] = {0};
     test_join_path(root, sizeof(root), tmp.path, "root");
     test_join_path(cfg, sizeof(cfg), tmp.path, "assets.cfg");
     test_join_path(cache, sizeof(cache), tmp.path, "cache");
@@ -359,6 +360,7 @@ static void t_editor_render_export_regressions(void)
     test_join_path(off_obj_png, sizeof(off_obj_png), dir_obj, "off_obj.png");
     test_join_path(off_ptl_png, sizeof(off_ptl_png), dir_obj, "off_ptl.png");
     test_join_path(off_scat_png, sizeof(off_scat_png), dir_obj, "off_scat.png");
+    test_join_path(off_cookie_png, sizeof(off_cookie_png), dir_obj, "off_cookie.png");
     require(dir_create_all(make_str_cstr(dir_obj)));
 
     locus_cleanup(image_free) struct image red_img = image_new(32, 32);
@@ -371,6 +373,7 @@ static void t_editor_render_export_regressions(void)
     test_write_file(test_loc_here(), off_obj_png, png_buf.data, png_buf.len);
     test_write_file(test_loc_here(), off_ptl_png, png_buf.data, png_buf.len);
     test_write_file(test_loc_here(), off_scat_png, png_buf.data, png_buf.len);
+    test_write_file(test_loc_here(), off_cookie_png, png_buf.data, png_buf.len);
 
     locus_cleanup(image_free) struct image green_img = image_new(32, 32);
     for (size_t i = 0; i < 32U * 32U; ++i) green_img.px[i] = make_rgba(30, 235, 50, 255);
@@ -477,6 +480,15 @@ static void t_editor_render_export_regressions(void)
     asset_id off_obj_id = assets_uri_id(str_lit("fs:default/objects/props/off_obj.png"));
     asset_id off_ptl_id = assets_uri_id(str_lit("fs:default/objects/props/off_ptl.png"));
     asset_id off_scat_id = assets_uri_id(str_lit("fs:default/objects/props/off_scat.png"));
+    asset_id off_cookie_id = assets_uri_id(str_lit("fs:default/objects/props/off_cookie.png"));
+
+    struct map_light off_lt = map_light_default(map_light_point);
+    off_lt.pos = make_pt(14.5, 14.5);
+    off_lt.radius.outer = 1.5f;
+    off_lt.radius.core = 0.5f;
+    map_asset_ref_set(&off_lt.cookie, str_lit("fs:default/objects/props/off_cookie.png"), 0, 0);
+    require(expect_ne(session_add_light(lvl->id, &off_lt), map_id_nil));
+    map_light_free(&off_lt);
 
     struct map_object on_obj = map_object_default();
     on_obj.pos = make_pt(2.0, 2.0);
@@ -525,7 +537,9 @@ static void t_editor_render_export_regressions(void)
     expect_lt(px_on.g, 80);
     expect_eq(assets_db_gpu_stats(db).canvas.count, canvas_before);
 
-    // Live canvas zoomed on (2, 2) enqueues only on_id, never off_obj/off_ptl/off_scat.
+    // Live canvas zoomed on (2, 2) with lighting on enqueues only on_id,
+    // never off_obj/off_ptl/off_scat/off_cookie.
+    session_set_lighting(true);
     session_set_cam_center(make_pt(2.0, 2.0));
     session_set_zoom(2.0);
     engine_step();
@@ -547,11 +561,36 @@ static void t_editor_render_export_regressions(void)
     expect_eq(t_off_scat.tex, 0U);
     expect(t_off_scat.pending);
 
+    // Non-enqueuing peek must see off_cookie as unloaded without starting a decode.
+    struct assets_tex t_peek_cold = assets_db_tex_peek(db, off_cookie_id);
+    expect_eq(t_peek_cold.tex, 0U);
+    expect(!t_peek_cold.pending);
+
+    struct assets_tex t_off_cookie = assets_db_tex_get(db, off_cookie_id);
+    expect_eq(t_off_cookie.tex, 0U);
+    expect(t_off_cookie.pending);
+
     sys_ts deadline = sys_now() + 5 * sys_sec;
     while (assets_db_pending(db) && sys_now() < deadline) {
         sys_sleep_until(sys_now() + 2 * sys_msec);
         (void) assets_db_poll(db);
     }
+
+    // Once off_cookie is resident, panning to (14.5, 14.5) and back to (2.0, 2.0)
+    // must keep its cookie bound via assets_db_tex_peek() (stable cookie.hash,
+    // no pan-out tile invalidation or unmasked rebake).
+    session_set_cam_center(make_pt(14.5, 14.5));
+    engine_step();
+    engine_step();
+    struct editor *ed_lt = chrome_state(chrome_view_editor);
+    require_not_null(ed_lt);
+    uint64_t cookie_hash_at_lt = ed_lt->light.last.src.cookie.hash;
+    expect_ne(cookie_hash_at_lt, 0ULL);
+
+    session_set_cam_center(make_pt(2.0, 2.0));
+    engine_step();
+    expect_eq(ed_lt->light.last.src.cookie.hash, cookie_hash_at_lt);
+    session_set_lighting(false);
 
     // 5. Overhanging lit export tile preserves unlit canvas.bg outside map bounds.
     struct map_light_env dark_env = map_light_env_default();

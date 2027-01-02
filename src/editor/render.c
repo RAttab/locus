@@ -90,7 +90,6 @@ static bool editor_render_bg_tex(
 
     asset_id id = aid ? aid : assets_uri_id(uri);
     struct assets_tex tex = assets_db_tex_get(db, id);
-    if (!tex.tex) tex = assets_db_thumb_get(db, id, 0U);
     struct assets_info info = {0};
     bool missing = (!tex.tex && id && !assets_db_info(db, id, &info));
     if (!tex.tex && !missing) return false;
@@ -306,6 +305,27 @@ struct editor_level_render_opts
     bool draw_overlays;
 };
 
+static uint64_t editor_hash_portal_preview(const struct map_portal *p)
+{
+    if (!p) return 0ULL;
+    uint64_t h = hash_init();
+    h = hash_value(h, p->host.id);
+    h = hash_value(h, p->host.ring);
+    h = hash_value(h, p->host.seg.ix);
+    h = hash_value(h, p->host.seg.t);
+    h = hash_value(h, p->host.offset);
+    h = hash_value(h, p->pos);
+    h = hash_value(h, p->angle);
+    h = hash_value(h, p->scale);
+    h = hash_value(h, p->flipped);
+    h = hash_value(h, p->cut.enabled);
+    h = hash_value(h, p->cut.scale);
+    h = hash_value(h, p->asset.asset_id);
+    h = hash_value(h, p->asset.w);
+    h = hash_value(h, p->asset.h);
+    return h ? h : 1ULL;
+}
+
 static void editor_render_level_albedo(
         const struct editor_render_ctx *ctx,
         struct editor_light_rt *rt,
@@ -313,12 +333,14 @@ static void editor_render_level_albedo(
         bool draw_well)
 {
     struct assets_db *db = session_assets_db();
-    uint64_t tex_gen = db ? assets_db_tex_gen(db) : 0U;
-    bool assets_pending = db && assets_db_pending(db);
+    uint64_t tex_gen = db ? assets_db_canvas_tex_gen(db) : 0U;
+    bool assets_pending = db && assets_db_canvas_pending(db);
     struct render_proj cam_world = editor_ctx_light_world(ctx);
     struct engine_scale sc = rt->last.eng_scale;
     map_id text_edit_id = !ctx->use_proj_px ? editor_text_edit_entity() : map_id_nil;
     uint64_t pick_gen = !ctx->use_proj_px ? session_pick_gen() : 0U;
+    uint64_t preview_hash = (!ctx->use_proj_px && ctx->ed)
+        ? editor_hash_portal_preview(ctx->ed->preview_portal) : 0ULL;
     bool has_bg_preview = (bg_preview != nullptr);
     map_id lvl_id = ctx->lvl ? ctx->lvl->id : map_id_nil;
 
@@ -337,6 +359,7 @@ static void editor_render_level_albedo(
                rt->alb.cache.eng_scale.y == sc.y &&
                rt->alb.cache.tex_gen == tex_gen &&
                rt->alb.cache.pick_gen == pick_gen &&
+               rt->alb.cache.preview_hash == preview_hash &&
                rt->alb.cache.draw_well == draw_well &&
                rt->alb.cache.has_bg_preview == has_bg_preview;
     if (hit) return;
@@ -374,11 +397,12 @@ static void editor_render_level_albedo(
         .area = ctx->area,
         .cam_world = cam_world,
         .eng_scale = sc,
-        .tex_gen = db ? assets_db_tex_gen(db) : 0U,
+        .tex_gen = db ? assets_db_canvas_tex_gen(db) : 0U,
         .pick_gen = pick_gen,
+        .preview_hash = preview_hash,
         .draw_well = draw_well,
         .has_bg_preview = has_bg_preview,
-        .had_pending = db && assets_db_pending(db),
+        .had_pending = db && assets_db_canvas_pending(db),
         .valid = render_target_tex(rt->albedo) != 0,
     };
 }
@@ -441,23 +465,22 @@ static void editor_render_level_lit_composite(
     }
 
     editor_light_composite_rt(base + 2, rt, rt->albedo, ctx->area, &ctx->lvl->lighting);
+    if (!has_frame) return;
 
-    if (has_frame) {
-        render_clip_push(ctx->vis.frame);
-        if (opts.show_grid)
-            editor_render_grid(base + 3, ctx, &ctx->m->grid);
+    render_clip_push(ctx->vis.frame);
+    if (opts.show_grid)
+        editor_render_grid(base + 3, ctx, &ctx->m->grid);
 
-        if (opts.show_non_print || opts.draw_overlays) {
-            struct editor_render_ctx scr = *ctx;
-            scr.pass = editor_ent_unlit_screen;
-            scr.draw_overlays = opts.draw_overlays;
-            scr.layers = (typeof(scr.layers)) {
-                .base = base + 4, .hi = base + 5, .ov = base + 6,
-            };
-            editor_render_entities(&scr);
-        }
-        render_clip_pop();
+    if (opts.show_non_print || opts.draw_overlays) {
+        struct editor_render_ctx scr = *ctx;
+        scr.pass = editor_ent_unlit_screen;
+        scr.draw_overlays = opts.draw_overlays;
+        scr.layers = (typeof(scr.layers)) {
+            .base = base + 4, .hi = base + 5, .ov = base + 6,
+        };
+        editor_render_entities(&scr);
     }
+    render_clip_pop();
 }
 
 
@@ -504,8 +527,7 @@ void editor_canvas_render(struct editor *ed, struct rect area)
         editor_cancel_drags(ed);
     }
 
-    struct render_proj cam_world = editor_light_cam_world(area);
-    struct editor_light_tier_params q = editor_light_eval_quality(ed, sys_now(), cam_world);
+    struct editor_light_tier_params q = editor_light_eval_quality(ed, sys_now());
     engine_perf_count_light_quality(q.scale, q.draft);
 
     if (session_lighting() && lvl) {

@@ -43,7 +43,6 @@ const char *chrome_view_str(enum chrome_view view)
     case chrome_view_history:   { return "history"; }
     case chrome_view_showcase:  { return "showcase"; }
     case chrome_view_assets:    { return "assets"; }
-    case chrome_view_light:     { return "light"; }
     case chrome_view_shortcuts: { return "shortcuts"; }
     case chrome_view_new_map:   { return "new_map"; }
     case chrome_view_prefs:     { return "prefs"; }

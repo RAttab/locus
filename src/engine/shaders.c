@@ -23,7 +23,6 @@ enum render_shader : unsigned
     shader_light_accum,
     shader_light_denoise,
     shader_light_composite,
-    shader_light_composite_tiles,
     shader_blur,
     shader_len,
 };
@@ -142,10 +141,6 @@ static constexpr uint8_t db_shader_light_composite_frag[] = {
 #embed "res/shaders/light_composite.frag"
 };
 
-static constexpr uint8_t db_shader_light_composite_tiles_frag[] = {
-#embed "res/shaders/light_composite_tiles.frag"
-};
-
 static constexpr uint8_t db_shader_blur_frag[] = {
 #embed "res/shaders/blur.frag"
 };
@@ -220,11 +215,6 @@ static const struct shader_spec shaders_db[shader_len] = {
         .name = "light_composite",
         .vert = shader_src_make("quad.vert", db_shader_quad_vert),
         .frag = shader_src_make("light_composite.frag", db_shader_light_composite_frag),
-    },
-    [shader_light_composite_tiles] = {
-        .name = "light_composite_tiles",
-        .vert = shader_src_make("quad.vert", db_shader_quad_vert),
-        .frag = shader_src_make("light_composite_tiles.frag", db_shader_light_composite_tiles_frag),
     },
     [shader_blur] = {
         .name = "blur",

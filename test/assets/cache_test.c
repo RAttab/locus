@@ -487,7 +487,7 @@ static void t_cache_headless_gl_eviction(void)
     require(img16.data);
 
     const char *names[3] = { "g0.png", "g1.png", "g2.png" };
-    for (size_t i = 0; i < 3; ++i)
+    for (size_t i = 0; i < array_len(names); ++i)
         cache_write_img_file(test_loc_here(), strbuf_str(&root_dir), names[i], &img16);
 
     require(expect(engine_init_headless((struct engine_headless_opts) {
@@ -505,7 +505,7 @@ static void t_cache_headless_gl_eviction(void)
 
     asset_id ids[3] = {0};
     struct str rid = strbuf_str(&assets_db_cfg(db)->roots.v[0].id);
-    for (size_t i = 0; i < 3; ++i) {
+    for (size_t i = 0; i < array_len(ids); ++i) {
         locus_cleanup(strbuf_free) struct strbuf u = {0};
         strbuf_setf(&u, "fs:%.*s/%s", str_fmt(rid), names[i]);
         ids[i] = assets_uri_id(strbuf_str(&u));
@@ -860,7 +860,7 @@ static void t_cache_canvas_tex_and_fallback(void)
     struct str rid = strbuf_str(&assets_db_cfg(db)->roots.v[0].id);
     const char *names[3] = { "strip.png", "over.png", "small.png" };
     asset_id ids[3] = {0};
-    for (size_t i = 0; i < 3; ++i) {
+    for (size_t i = 0; i < array_len(ids); ++i) {
         locus_cleanup(strbuf_free) struct strbuf u = {0};
         strbuf_setf(&u, "fs:%.*s/%s", str_fmt(rid), names[i]);
         ids[i] = assets_uri_id(strbuf_str(&u));
@@ -946,7 +946,7 @@ static void t_cache_canvas_budget_eviction(void)
     require(img64.data);
 
     const char *names[3] = { "b0.png", "b1.png", "b2.png" };
-    for (size_t i = 0; i < 3; ++i)
+    for (size_t i = 0; i < array_len(names); ++i)
         cache_write_img_file(test_loc_here(), strbuf_str(&root_dir), names[i], &img64);
 
     engine_test_init(make_rect(0, 0, 128, 128));
@@ -962,7 +962,7 @@ static void t_cache_canvas_budget_eviction(void)
 
     struct str rid = strbuf_str(&assets_db_cfg(db)->roots.v[0].id);
     asset_id ids[3] = {0};
-    for (size_t i = 0; i < 3; ++i) {
+    for (size_t i = 0; i < array_len(ids); ++i) {
         locus_cleanup(strbuf_free) struct strbuf u = {0};
         strbuf_setf(&u, "fs:%.*s/%s", str_fmt(rid), names[i]);
         ids[i] = assets_uri_id(strbuf_str(&u));
@@ -1091,7 +1091,7 @@ static void t_cache_canvas_max_px_and_export_scope(void)
     struct str rid = strbuf_str(&assets_db_cfg(db)->roots.v[0].id);
     const char *names[3] = { "s512.png", "s1536.png", "s2048.png" };
     asset_id ids[3] = {0};
-    for (size_t i = 0; i < 3; ++i) {
+    for (size_t i = 0; i < array_len(ids); ++i) {
         locus_cleanup(strbuf_free) struct strbuf u = {0};
         strbuf_setf(&u, "fs:%.*s/%s", str_fmt(rid), names[i]);
         ids[i] = assets_uri_id(strbuf_str(&u));
@@ -1552,6 +1552,76 @@ static void t_cache_evict_after_vgen_bump(void)
     engine_test_close();
 }
 
+static void t_cache_canvas_tier_gen_and_pending(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir dir =
+            test_tmp_dir_open("/tmp/locus_cache_cgen_XXXXXX");
+    require(dir.ok);
+
+    locus_cleanup(strbuf_free) struct strbuf cache_dir = {0};
+    locus_cleanup(strbuf_free) struct strbuf root_dir = {0};
+    path_join(&cache_dir, make_str_cstr(dir.path), str_lit("cache"));
+    path_join(&root_dir, make_str_cstr(dir.path), str_lit("assets"));
+    require(dir_create_all(strbuf_str(&root_dir)));
+
+    locus_cleanup(image_buf_free) struct image_buf png =
+            cache_encode_solid(32, 32, make_rgba(80, 180, 120, 255), image_format_png);
+    require(png.data);
+    cache_write_img_file(test_loc_here(), strbuf_str(&root_dir), "crate.png", &png);
+
+    engine_test_init(make_rect(0, 0, 128, 128));
+    locus_cleanup(cache_db_cleanup) struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cache_dir = strbuf_str(&cache_dir),
+        .default_root = strbuf_str(&root_dir),
+        .no_default_root = true,
+    });
+    require_not_null(db);
+    require(assets_db_add_root(db, strbuf_str(&root_dir), asset_kind_object));
+    require(assets_db_scan_sync(db));
+
+    struct str rid = strbuf_str(&assets_db_cfg(db)->roots.v[0].id);
+    locus_cleanup(strbuf_free) struct strbuf uri = {0};
+    strbuf_setf(&uri, "fs:%.*s/crate.png", str_fmt(rid));
+    asset_id id = assets_uri_id(strbuf_str(&uri));
+
+    uint64_t tg0 = assets_db_tex_gen(db);
+    uint64_t cg0 = assets_db_canvas_tex_gen(db);
+    expect(!assets_db_pending(db));
+    expect(!assets_db_canvas_pending(db));
+
+    // Thumbnail request marks db pending, NOT canvas pending, and never bumps canvas_tex_gen.
+    struct assets_tex th = assets_db_thumb_get(db, id, 1U);
+    expect(th.pending);
+    expect(assets_db_pending(db));
+    expect(!assets_db_canvas_pending(db));
+
+    for (int i = 0; i < 200 && assets_db_pending(db); ++i) {
+        (void) assets_db_poll(db);
+        cache_sleep_ms(2U);
+    }
+    expect(!assets_db_pending(db));
+    expect_gt(assets_db_tex_gen(db), tg0);
+    expect_eq(assets_db_canvas_tex_gen(db), cg0);
+
+    // Canvas request marks canvas pending and bumps both tex_gen and canvas_tex_gen.
+    uint64_t tg1 = assets_db_tex_gen(db);
+    struct assets_tex cv = assets_db_tex_get(db, id);
+    expect(cv.pending);
+    expect(assets_db_canvas_pending(db));
+
+    for (int i = 0; i < 200 && assets_db_canvas_pending(db); ++i) {
+        (void) assets_db_poll(db);
+        cache_sleep_ms(2U);
+    }
+    expect(!assets_db_canvas_pending(db));
+    expect_gt(assets_db_canvas_tex_gen(db), cg0);
+    expect_gt(assets_db_tex_gen(db), tg1);
+
+    assets_db_free(db);
+    db = nullptr;
+    engine_test_close();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -1571,4 +1641,5 @@ static const struct test_case cache_tests[] = {
     test_case(cache_canvas_headless_gl_wrap),
     test_case(cache_embeds_read_raw_and_find_by_rel),
     test_case(cache_evict_after_vgen_bump),
+    test_case(cache_canvas_tier_gen_and_pending),
 };

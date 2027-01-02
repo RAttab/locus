@@ -58,15 +58,7 @@ struct editor_draft_state
     uint64_t last_eval_seq;
     bool has_eval;
     sys_ts last_activity_ts;
-    struct render_proj last_cam;
-    bool has_cam;
     void *ui_drag_widget;
-    struct
-    {
-        bool active;
-        enum map_light_quality quality;
-        enum map_draft_mode draft;
-    } force;
 };
 
 enum engine_gpu_tier editor_light_resolve_tier(enum map_light_quality);
@@ -93,6 +85,7 @@ struct editor_light_rt
 
     map_id dyn_light_id;
     bool heights_pending_bake;
+    bool force_live_budget;
     struct
     {
         struct bbox box;
@@ -120,6 +113,8 @@ struct editor_light_rt
         struct editor_light_tier_params q;
         double wall_ppc;
         float roof_height;
+        uint64_t baked_count;
+        uint32_t idle_frames;
         bool obj_shadows;
         bool smooth_obj_edges;
         bool has_env;
@@ -135,8 +130,14 @@ struct editor_light_rt
         {
             uint64_t tex_gen;
             uint64_t pick_gen;
-            uint64_t cookie_hash;
             uint64_t statics_hash;
+            struct
+            {
+                uint64_t hash;
+                struct bbox poll;
+                struct bbox dirty;
+                bool has;
+            } cookie;
             bool pending;
         } src;
     } last;
@@ -154,6 +155,7 @@ struct editor_light_rt
             struct engine_scale eng_scale;
             uint64_t tex_gen;
             uint64_t pick_gen;
+            uint64_t preview_hash;
             bool draw_well;
             bool has_bg_preview;
             bool had_pending;

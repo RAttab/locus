@@ -59,12 +59,14 @@ vec3 sanitize_hdr(vec3 c)
     return clamp(safe, vec3(0.0), vec3(65504.0));
 }
 
-// Maps integer lightmap pixel `px` [px] (bottom-up FBO) to [world] (Y-down).
+// Maps integer lightmap pixel `px` [px] (bottom-up FBO) to [world] (Y-down)
+// via dyadic `px_world` so single-tile and multi-tile bakes match bit-for-bit.
 vec2 world_pos(ivec2 px)
 {
-    vec2 fbo_uv = (vec2(px) + 0.5) / u_light_vp;        // [uv] bottom-up texel center
-    vec2 t_world = vec2(fbo_uv.x, 1.0 - fbo_uv.y);      // [0..1] Y-down
-    return u_world_rect.xy + t_world * u_world_rect.zw; // [world] Y-down
+    precise vec2 px_world = u_world_rect.zw / u_light_vp;
+    precise vec2 px_td = vec2(float(px.x) + 0.5, u_light_vp.y - (float(px.y) + 0.5));
+    precise vec2 p = u_world_rect.xy + px_td * px_world;
+    return p;
 }
 
 // Samples [0..1] indoor roof coverage at [world] position `p`.

@@ -573,9 +573,13 @@ def _print_gpu_verbose(rec: CaseRecord, stage_parts: list[str], color: bool) -> 
     widx = _mean_field(samples, "wall_idx")
     statics = _mean_field(samples, "statics")
     dyns = _mean_field(samples, "dyns")
+    lvram_mb = _mean_field(samples, "lighting_vram_bytes") / (1024.0 * 1024.0)
     head = style(f"    p95={fmt_ns(st.p95).strip()}  95% CI=", "2", color)
     tail = style(
-        f"  walls={walls:.0f}({widx:.0f})  lights={statics:.0f}s/{dyns:.0f}d", "2", color
+        f"  walls={walls:.0f}({widx:.0f})  lights={statics:.0f}s/{dyns:.0f}d"
+        f"  light_vram={lvram_mb:.1f}M",
+        "2",
+        color,
     )
     print(f"{head}{ci_s}{tail}")
     if stage_parts:
@@ -615,7 +619,7 @@ def _print_gpu_section(
     print()
     print(style(f"[{group}] ({n_lbl})", "1;36", color))
     hdr = (
-        f"  {'Case':<{name_w}} {'Median':>11}  {'CPU':>7}  {'GPU':>7}  "
+        f"  {'Case':<{name_w}} {'Median':>11}  {'p95':>11}  {'CPU':>7}  {'GPU':>7}  "
         f"{'Draws':>5}  {'Dirty':<6}  {'VRAM':>6}  {'Top Stage':<22}  {'CV%':>6}"
     )
     print(style(hdr, "2", color))
@@ -635,6 +639,8 @@ def _print_gpu_section(
 
         med_raw = f"{fmt_ns(st.median).strip():>11}"
         med_s = style(med_raw, gpu_ms_color(st.median / 1e6), color)
+        p95_raw = f"{fmt_ns(st.p95).strip():>11}"
+        p95_s = style(p95_raw, gpu_ms_color(st.p95 / 1e6), color)
 
         cv_s = f"{st.cv_pct:>5.1f}%"
         flag = style(" !", "33", color) if st.noisy else "  "
@@ -642,7 +648,7 @@ def _print_gpu_section(
             cv_s = style(cv_s, "33", color)
 
         print(
-            f"  {rec.name:<{name_w}} {med_s}  {_fmt_ms(cpu_ms):>7}  {_fmt_ms(gpu_ms):>7}  "
+            f"  {rec.name:<{name_w}} {med_s}  {p95_s}  {_fmt_ms(cpu_ms):>7}  {_fmt_ms(gpu_ms):>7}  "
             f"{draws:>5.0f}  {dirty_s:<6}  {vram_mb:>5.1f}M  {top_stage:<22}  {cv_s}{flag}"
         )
         if verbose:

@@ -26,7 +26,6 @@ static void t_chrome_slot_and_view_parse(void)
     expect_eq(chrome_view_parse(str_lit("editor")), chrome_view_editor);
     expect_eq(chrome_view_parse(str_lit("showcase")), chrome_view_showcase);
     expect_eq(chrome_view_parse(str_lit("assets")), chrome_view_assets);
-    expect_eq(chrome_view_parse(str_lit("light")), chrome_view_light);
     expect_eq(chrome_view_parse(str_lit("shortcuts")), chrome_view_shortcuts);
     expect_eq(chrome_view_parse(str_lit("export")), chrome_view_export);
     expect_eq(chrome_view_parse(str_lit("nil")), chrome_view_nil);
@@ -1007,7 +1006,7 @@ static bool chrome_fuzz_write_elem_pos(struct test_fuzz *fz, struct chrome_fuzz_
     static constexpr enum chrome_view views[] = {
         chrome_view_rail, chrome_view_status, chrome_view_editor, chrome_view_tool,
         chrome_view_map, chrome_view_scene, chrome_view_history, chrome_view_showcase,
-        chrome_view_assets, chrome_view_light, chrome_view_shortcuts,
+        chrome_view_assets, chrome_view_shortcuts,
     };
 
     arr(struct { enum chrome_view view; const char *id; }) targets = {0};
@@ -1094,7 +1093,7 @@ static const char *chrome_fuzz_pick_view(
 {
     static const char *const views[] = {
         "rail", "status", "editor", "tool", "map", "scene", "history",
-        "showcase", "assets", "light", "shortcuts", "new_map", "prefs", "export",
+        "showcase", "assets", "shortcuts", "new_map", "prefs", "export",
     };
     size_t idx = test_fuzz_index(fz, array_len(views));
     *is_rail = (idx == 0);
@@ -1267,68 +1266,6 @@ static void chrome_fuzz_op_drag(struct test_fuzz *fz, struct chrome_fuzz_state *
     chrome_fuzz_write_button(fz, s->w);
     chrome_fuzz_write_pos(fz, s, test_fuzz_bool(fz));
     chrome_fuzz_write_pos(fz, s, test_fuzz_bool(fz));
-    if (test_fuzz_bool(fz))
-        writer_i64(s->w, test_fuzz_irange(fz, 1, 4));
-    writer_close(s->w);
-}
-
-static void chrome_fuzz_write_light_pos(
-        struct test_fuzz *fz, struct writer *w, const char *target, unit range)
-{
-    writer_open(w);
-    writer_sym_cstr(w, "pos");
-    writer_sym_cstr(w, target);
-    if (test_fuzz_bool(fz)) {
-        writer_open(w);
-        writer_i64(w, test_fuzz_irange(fz, -range, range));
-        writer_i64(w, test_fuzz_irange(fz, -range, range));
-        writer_close(w);
-    }
-    writer_close(w);
-}
-
-static void chrome_fuzz_op_light_click(struct test_fuzz *fz, struct chrome_fuzz_state *s)
-{
-    static const char *const always_fit[] = { "light.sun", "light.ao", "light.canvas" };
-    static const char *const full_fit[] = {
-        "light.sun", "light.ao", "light.objs", "light.hard",
-        "light.roof", "light.scale", "light.vis", "light.canvas",
-    };
-
-    bool hide_sides = test_fuzz_bool(fz);
-    if (hide_sides) {
-        writer_open_form(s->w, "chrome.hide");
-        writer_sym_cstr(s->w, "showcase");
-        writer_close(s->w);
-        writer_open_form(s->w, "chrome.hide");
-        writer_sym_cstr(s->w, "assets");
-        writer_close(s->w);
-    }
-    writer_open_form(s->w, "chrome.show");
-    writer_sym_cstr(s->w, "light");
-    writer_close(s->w);
-
-    const char *target = hide_sides
-        ? full_fit[test_fuzz_index(fz, array_len(full_fit))]
-        : always_fit[test_fuzz_index(fz, array_len(always_fit))];
-
-    writer_open_form(s->w, "click");
-    chrome_fuzz_write_button(fz, s->w);
-    chrome_fuzz_write_light_pos(fz, s->w, target, 8);
-    chrome_fuzz_write_mods(fz, s->w);
-    writer_close(s->w);
-}
-
-static void chrome_fuzz_op_light_drag(struct test_fuzz *fz, struct chrome_fuzz_state *s)
-{
-    writer_open_form(s->w, "chrome.show");
-    writer_sym_cstr(s->w, "light");
-    writer_close(s->w);
-
-    writer_open_form(s->w, "drag");
-    chrome_fuzz_write_button(fz, s->w);
-    chrome_fuzz_write_light_pos(fz, s->w, "light.canvas", 60);
-    chrome_fuzz_write_light_pos(fz, s->w, "light.canvas", 60);
     if (test_fuzz_bool(fz))
         writer_i64(s->w, test_fuzz_irange(fz, 1, 4));
     writer_close(s->w);
@@ -1554,47 +1491,6 @@ static void chrome_fuzz_check_showcase_layout(
     }
 }
 
-static void chrome_fuzz_check_light_layout(
-        struct test_loc loc,
-        struct chrome_fuzz_state *s,
-        struct rect rail_panel,
-        struct rect st_panel)
-{
-    static const char *const lx_bar[] = {
-        "sun", "ao", "objs", "hard", "roof", "scale", "vis", "status",
-    };
-    enum chrome_view back = chrome_slot(chrome_slot_back);
-    if (back != chrome_view_light) {
-        arr_clear(&s->ids);
-        chrome_elem_list(chrome_view_light, &s->ids);
-        expect_eq(s->ids.len, 0U);
-        return;
-    }
-
-    expect_eq(back, chrome_view_light);
-    struct rect area = make_rect(0, 0, 640, 400);
-    if (s->rail_visible) {
-        area.x = rail_panel.x + rail_panel.w;
-        area.w = 640 - area.x;
-    }
-    if (s->status_visible)
-        area.h = locus_max(st_panel.y - area.y, (unit) 0);
-
-    struct rect canvas = chrome_elem_rect(chrome_view_light, str_lit("canvas"));
-    chrome_fuzz_check_box_in_panel(loc, area, canvas);
-
-    struct rect sun = chrome_elem_rect(chrome_view_light, str_lit("sun"));
-    chrome_fuzz_check_box_in_panel(loc, area, sun);
-    expect_le(sun.y + sun.h, canvas.y);
-
-    for (size_t i = 0; i < array_len(lx_bar); ++i) {
-        struct rect r = chrome_elem_rect(chrome_view_light, make_str_cstr(lx_bar[i]));
-        if (rect_is_nil(r)) continue;
-        chrome_fuzz_check_box_in_panel(loc, area, r);
-        expect_le(r.y + r.h, canvas.y);
-    }
-}
-
 static void chrome_fuzz_check_invariants(struct test_loc loc, struct chrome_fuzz_state *s)
 {
     expect(config_commit(&s->cfg));
@@ -1635,7 +1531,6 @@ static void chrome_fuzz_check_invariants(struct test_loc loc, struct chrome_fuzz
     struct rect sc_panel = chrome_elem_rect(chrome_view_showcase, str_lit("panel"));
     chrome_fuzz_check_focus_and_overlays(loc, rail_panel, st_panel, sc_panel);
     chrome_fuzz_check_showcase_layout(loc, s, left, sc_panel);
-    chrome_fuzz_check_light_layout(loc, s, rail_panel, st_panel);
 
     chrome_fuzz_step_begin(s);
 }
@@ -1649,7 +1544,6 @@ static void chrome_fuzz_check_double_step(struct test_loc loc)
     struct rect rail0 = chrome_elem_rect(chrome_view_rail, str_lit("panel"));
     struct rect st0 = chrome_elem_rect(chrome_view_status, str_lit("panel"));
     struct rect sc0 = chrome_elem_rect(chrome_view_showcase, str_lit("panel"));
-    struct rect lx0 = chrome_elem_rect(chrome_view_light, str_lit("canvas"));
 
     engine_step();
 
@@ -1659,7 +1553,6 @@ static void chrome_fuzz_check_double_step(struct test_loc loc)
     expect(rect_eq(chrome_elem_rect(chrome_view_rail, str_lit("panel")), rail0));
     expect(rect_eq(chrome_elem_rect(chrome_view_status, str_lit("panel")), st0));
     expect(rect_eq(chrome_elem_rect(chrome_view_showcase, str_lit("panel")), sc0));
-    expect(rect_eq(chrome_elem_rect(chrome_view_light, str_lit("canvas")), lx0));
     test_scope_pop();
 }
 
@@ -1681,8 +1574,6 @@ static void t_chrome_fuzz(void)
         { 3, "text",        chrome_fuzz_op_text },
         { 2, "scroll",      chrome_fuzz_op_scroll },
         { 3, "drag",        chrome_fuzz_op_drag },
-        { 3, "light_click", chrome_fuzz_op_light_click },
-        { 2, "light_drag",  chrome_fuzz_op_light_drag },
         { 3, "frame",       chrome_fuzz_op_frame },
         { 4, "burst",       chrome_fuzz_op_burst },
     };

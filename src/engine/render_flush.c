@@ -132,7 +132,6 @@ static enum render_shader render_cmd_shader(enum render_cmd_kind kind)
     case render_cmd_quad_masked:     { return shader_brush_mask; }
     case render_cmd_mesh:            { return shader_mesh; }
     case render_cmd_light_composite: { return shader_light_composite; }
-    case render_cmd_light_tiles:     { return shader_light_composite_tiles; }
     default: { assert(false); return shader_nil; }
     }
 }

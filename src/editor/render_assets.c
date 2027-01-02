@@ -192,7 +192,7 @@ static void editor_render_missing_cross(
         pt_add(pt_sub(center_w, ux), uy),
     };
     struct pos spts[4] = {0};
-    for (size_t i = 0; i < 4; ++i) {
+    for (size_t i = 0; i < array_len(spts); ++i) {
         struct pt sp = editor_ctx_world_to_screen_pt(rc, wpts[i]);
         if (!pt_finite(sp)) return;
         spts[i] = make_pos(editor_clamp_screen_px(sp.x), editor_clamp_screen_px(sp.y));

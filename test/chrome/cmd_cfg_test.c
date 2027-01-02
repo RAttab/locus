@@ -55,7 +55,7 @@ static void t_cmd_cfg_roundtrip_keys(void)
     // Verify all printable ASCII (32..126) and special keys round-trip across modifiers.
     for (uint16_t k = 32; k <= 126; ++k) {
         enum ev_mods mods = (k == 'l' || k == 'L') ? ev_mods_ctrl : ev_mods_nil;
-        cmd_cfg_check_roundtrip_key(test_loc_here(), chrome_cmd_view_light, k, mods);
+        cmd_cfg_check_roundtrip_key(test_loc_here(), chrome_cmd_app_quit, k, mods);
     }
 
     static const uint16_t specials[] = {
@@ -79,20 +79,20 @@ static void t_cmd_cfg_roundtrip_keys(void)
 
     for (size_t si = 0; si < array_len(specials); ++si) {
         enum ev_mods mods = mod_combos[si % array_len(mod_combos)];
-        cmd_cfg_check_roundtrip_key(test_loc_here(), chrome_cmd_view_light, specials[si], mods);
+        cmd_cfg_check_roundtrip_key(test_loc_here(), chrome_cmd_app_quit, specials[si], mods);
     }
 
     // Symbol and string forms + Shift+/ -> '?' canonicalization + unbind + delta-only.
     static constexpr char mixed_cfg[] =
         "(keybindings\n"
-        "  (bind \"view.light\" shift \"/\")\n"
+        "  (bind \"app.quit\" shift \"/\")\n"
         "  (bind showcase.dup ctrl shift d)\n"
         "  (bind showcase.snap page_up)\n"
         "  (bind showcase.fwd page_down)\n"
         "  (unbind \"view.assets\"))\n";
     ui_cmd_reset_all_bindings();
     expect(chrome_cmd_config_load_mem("mixed", mixed_cfg, sizeof(mixed_cfg) - 1));
-    expect(ui_shortcut_eq(ui_cmd_shortcut(chrome_cmd_view_light), make_ui_shortcut('?', ev_mods_nil)));
+    expect(ui_shortcut_eq(ui_cmd_shortcut(chrome_cmd_app_quit), make_ui_shortcut('?', ev_mods_nil)));
     expect(ui_shortcut_eq(ui_cmd_shortcut(chrome_cmd_showcase_dup),
             make_ui_shortcut('d', ev_mods_ctrl | ev_mods_shift)));
     expect(ui_shortcut_eq(ui_cmd_shortcut(chrome_cmd_showcase_snap),
@@ -103,13 +103,13 @@ static void t_cmd_cfg_roundtrip_keys(void)
 
     locus_cleanup(strbuf_free) struct strbuf saved = {0};
     expect(chrome_cmd_config_save_mem(&saved));
-    expect_not_null(strstr(strbuf_cstr(&saved), "(bind \"view.light\" \"?\")"));
+    expect_not_null(strstr(strbuf_cstr(&saved), "(bind \"app.quit\" \"?\")"));
     expect_not_null(strstr(strbuf_cstr(&saved), "(bind \"showcase.dup\" ctrl shift d)"));
     expect_not_null(strstr(strbuf_cstr(&saved), "(bind \"showcase.snap\" page_up)"));
     expect_not_null(strstr(strbuf_cstr(&saved), "(bind \"showcase.fwd\" page_down)"));
     expect_not_null(strstr(strbuf_cstr(&saved), "(unbind \"view.assets\")"));
     expect_null(strstr(strbuf_cstr(&saved), "file.save"));
-    expect_null(strstr(strbuf_cstr(&saved), "light.sun"));
+    expect_null(strstr(strbuf_cstr(&saved), "assets.rescan"));
 
     // Resetting all bindings back to defaults yields empty delta-only output.
     ui_cmd_reset_all_bindings();
@@ -127,9 +127,9 @@ static void t_cmd_cfg_fixed_hint_and_conflicts(void)
         "(keybindings\n"
         "  (bind \"file.save\" ctrl \"k\")\n"
         "  (unbind \"file.new\")\n"
-        "  (bind \"light.move_torch\" \"m\")\n"
-        "  (unbind \"light.move_torch\")\n"
-        "  (bind \"view.light\" \"?\")\n"
+        "  (bind \"editor.hint_pan\" \"m\")\n"
+        "  (unbind \"editor.hint_pan\")\n"
+        "  (bind \"app.quit\" \"?\")\n"
         "  (bind \"showcase.snap\" ctrl \"d\"))\n";
 
     test_stderr_clear();
@@ -139,14 +139,14 @@ static void t_cmd_cfg_fixed_hint_and_conflicts(void)
     expect_gt(test_stderr_read(err, sizeof(err)), 0U);
     expect_not_null(strstr(err, "<wrn> cannot bind fixed or hint command 'file.save'"));
     expect_not_null(strstr(err, "<wrn> cannot unbind fixed or hint command 'file.new'"));
-    expect_not_null(strstr(err, "<wrn> cannot bind fixed or hint command 'light.move_torch'"));
-    expect_not_null(strstr(err, "<wrn> cannot unbind fixed or hint command 'light.move_torch'"));
+    expect_not_null(strstr(err, "<wrn> cannot bind fixed or hint command 'editor.hint_pan'"));
+    expect_not_null(strstr(err, "<wrn> cannot unbind fixed or hint command 'editor.hint_pan'"));
     expect_not_null(strstr(err, "<wrn> shortcut conflict"));
 
     expect(ui_shortcut_eq(ui_cmd_shortcut(chrome_cmd_file_save), make_ui_shortcut('s', ev_mods_ctrl)));
     expect(ui_shortcut_eq(ui_cmd_shortcut(chrome_cmd_file_new), make_ui_shortcut('n', ev_mods_ctrl)));
-    expect(ui_shortcut_is_nil(ui_cmd_shortcut(chrome_cmd_light_move_torch)));
-    expect(ui_shortcut_eq(ui_cmd_shortcut(chrome_cmd_view_light), make_ui_shortcut('?', ev_mods_nil)));
+    expect(ui_shortcut_is_nil(ui_cmd_shortcut(chrome_cmd_editor_hint_pan)));
+    expect(ui_shortcut_eq(ui_cmd_shortcut(chrome_cmd_app_quit), make_ui_shortcut('?', ev_mods_nil)));
     expect(ui_shortcut_eq(ui_cmd_shortcut(chrome_cmd_showcase_snap),
             make_ui_shortcut('d', ev_mods_ctrl)));
 
@@ -162,7 +162,7 @@ static void t_cmd_cfg_pending_unknowns(void)
         "  (bind \"future.tool\" ctrl \"t\")\n"
         "  (unbind \"future.toggle\")\n"
         "  (bind \"future.fixed\" \"x\")\n"
-        "  (bind \"view.light\" \"k\"))\n";
+        "  (bind \"app.quit\" \"k\"))\n";
     expect(chrome_cmd_config_load_mem("pending", src, sizeof(src) - 1));
 
     // Unresolved entries are retained across save -> reset -> load.
@@ -170,7 +170,7 @@ static void t_cmd_cfg_pending_unknowns(void)
     expect(chrome_cmd_config_save_mem(&saved));
     expect_not_null(strstr(strbuf_cstr(&saved), "(bind \"future.tool\" ctrl t)"));
     expect_not_null(strstr(strbuf_cstr(&saved), "(unbind \"future.toggle\")"));
-    expect_not_null(strstr(strbuf_cstr(&saved), "(bind \"view.light\" k)"));
+    expect_not_null(strstr(strbuf_cstr(&saved), "(bind \"app.quit\" k)"));
 
     // Late registration applies and consumes pending entries.
     ui_cmd_t tool = chrome_cmd(
@@ -270,15 +270,15 @@ static void t_cmd_cfg_disk_and_span_preserve(void)
         "(window (x 120) (y 80))\n"
         "\n"
         "(keybindings\n"
-        "  (bind \"view.light\" \"z\"))\n"
+        "  (bind \"app.quit\" \"z\"))\n"
         "\n"
         "; Trailing note\n";
     test_write_file(test_loc_here(), strbuf_cstr(&cfg_path), initial, sizeof(initial) - 1);
 
     expect(chrome_cmd_config_load(strbuf_cstr(&cfg_path)));
-    expect(ui_shortcut_eq(ui_cmd_shortcut(chrome_cmd_view_light), make_ui_shortcut('z', ev_mods_nil)));
+    expect(ui_shortcut_eq(ui_cmd_shortcut(chrome_cmd_app_quit), make_ui_shortcut('z', ev_mods_nil)));
 
-    expect(ui_cmd_bind(chrome_cmd_view_light, make_ui_shortcut('l', ev_mods_ctrl | ev_mods_shift)));
+    expect(ui_cmd_bind(chrome_cmd_app_quit, make_ui_shortcut('l', ev_mods_ctrl | ev_mods_shift)));
     expect(ui_cmd_unbind(chrome_cmd_view_assets));
 
     expect(chrome_cmd_config_save(strbuf_cstr(&cfg_path)));
@@ -287,7 +287,7 @@ static void t_cmd_cfg_disk_and_span_preserve(void)
 
     const char *s1 = strbuf_cstr(&disk1);
     expect_not_null(strstr(s1, "; User preferences\n(version 1)\n(window (x 120) (y 80))\n"));
-    expect_not_null(strstr(s1, "(bind \"view.light\" ctrl shift l)"));
+    expect_not_null(strstr(s1, "(bind \"app.quit\" ctrl shift l)"));
     expect_not_null(strstr(s1, "(unbind \"view.assets\")"));
     expect_not_null(strstr(s1, "\n; Trailing note\n"));
     expect_null(strstr(s1, "\"z\""));
@@ -314,19 +314,19 @@ static void t_cmd_cfg_disk_and_span_preserve(void)
 
     // Re-saving on a file without (keybindings ...) appends it cleanly on demand,
     // and saving to a missing nested subdir creates the parent directory.
-    expect(ui_cmd_bind(chrome_cmd_view_light, make_ui_shortcut('k', ev_mods_nil)));
+    expect(ui_cmd_bind(chrome_cmd_app_quit, make_ui_shortcut('k', ev_mods_nil)));
     expect(chrome_cmd_config_save(strbuf_cstr(&cfg_path)));
     expect(chrome_cmd_config_save(strbuf_cstr(&missing)));
 
     ui_cmd_reset_all_bindings();
     expect(chrome_cmd_config_load(strbuf_cstr(&missing)));
-    expect(ui_shortcut_eq(ui_cmd_shortcut(chrome_cmd_view_light), make_ui_shortcut('k', ev_mods_nil)));
+    expect(ui_shortcut_eq(ui_cmd_shortcut(chrome_cmd_app_quit), make_ui_shortcut('k', ev_mods_nil)));
 
     // Consecutive same-line (keybindings ...) blocks collapse cleanly when overrides are cleared.
     ui_cmd_reset_all_bindings();
     static constexpr char sameline_mid[] =
         "(version 1)\n"
-        "(keybindings (bind \"view.light\" \"z\"))   (keybindings (bind \"view.showcase\" \"x\"))\n"
+        "(keybindings (bind \"app.quit\" \"z\"))   (keybindings (bind \"view.showcase\" \"x\"))\n"
         "; Trailing\n";
     test_write_file(test_loc_here(), strbuf_cstr(&cfg_path), sameline_mid, sizeof(sameline_mid) - 1);
     expect(chrome_cmd_config_save(strbuf_cstr(&cfg_path)));
@@ -334,7 +334,7 @@ static void t_cmd_cfg_disk_and_span_preserve(void)
     expect_str_eq(strbuf_cstr(&disk3), "(version 1)\n; Trailing\n");
 
     static constexpr char sameline_top[] =
-        "(keybindings (bind \"view.light\" \"z\")) (keybindings (bind \"view.showcase\" \"x\"))\n";
+        "(keybindings (bind \"app.quit\" \"z\")) (keybindings (bind \"view.showcase\" \"x\"))\n";
     test_write_file(test_loc_here(), strbuf_cstr(&cfg_path), sameline_top, sizeof(sameline_top) - 1);
     expect(chrome_cmd_config_save(strbuf_cstr(&cfg_path)));
     require(cmd_cfg_read_file_str(strbuf_cstr(&cfg_path), &disk3));
@@ -366,7 +366,7 @@ static void t_cmd_cfg_window_coexistence(void)
     };
     expect(engine_window_cfg_save(&wcfg, path_s));
 
-    expect(ui_cmd_bind(chrome_cmd_view_light, make_ui_shortcut('k', ev_mods_ctrl)));
+    expect(ui_cmd_bind(chrome_cmd_app_quit, make_ui_shortcut('k', ev_mods_ctrl)));
     expect(chrome_cmd_config_save(path));
 
     // Update (window ...) again and verify (keybindings ...) still survives.
@@ -383,7 +383,7 @@ static void t_cmd_cfg_window_coexistence(void)
 
     ui_cmd_reset_all_bindings();
     expect(chrome_cmd_config_load(path));
-    expect(ui_shortcut_eq(ui_cmd_shortcut(chrome_cmd_view_light),
+    expect(ui_shortcut_eq(ui_cmd_shortcut(chrome_cmd_app_quit),
             make_ui_shortcut('k', ev_mods_ctrl)));
 
     // Clearing keybindings removes only (keybindings ...), preserving (window ...).
@@ -402,14 +402,14 @@ static void t_cmd_cfg_malformed(void)
     chrome_test_begin();
 
     // Syntax / type errors return false and leave existing bindings unchanged.
-    expect(ui_cmd_bind(chrome_cmd_view_light, make_ui_shortcut('k', ev_mods_nil)));
+    expect(ui_cmd_bind(chrome_cmd_app_quit, make_ui_shortcut('k', ev_mods_nil)));
 
     static const char *const bad_syntax[] = {
-        "(keybindings (bind \"view.light\" \"m\")",
-        "(keybindings (bind \"view.light",
+        "(keybindings (bind \"app.quit\" \"m\")",
+        "(keybindings (bind \"app.quit",
         "keybindings",
         "(keybindings foo)",
-        "(keybindings (bind \"view.light\" 123))",
+        "(keybindings (bind \"app.quit\" 123))",
         "(keybindings ))",
         "(other (nested \"ok\")",
     };
@@ -420,7 +420,7 @@ static void t_cmd_cfg_malformed(void)
             expect(!chrome_cmd_config_load_mem("bad_syntax", bad_syntax[i], strlen(bad_syntax[i])));
             char err[512] = {0};
             expect_gt(test_stderr_read(err, sizeof(err)), 0U);
-            expect(ui_shortcut_eq(ui_cmd_shortcut(chrome_cmd_view_light),
+            expect(ui_shortcut_eq(ui_cmd_shortcut(chrome_cmd_app_quit),
                     make_ui_shortcut('k', ev_mods_nil)));
         }
     }
@@ -430,18 +430,18 @@ static void t_cmd_cfg_malformed(void)
         "; leading comment\n"
         "(unknown_top (nested (inner 1)) \"quoted)\")\n"
         "(keybindings\n"
-        "  (bind \"view.light\" super \"s\")\n"
-        "  (bind \"view.light\" meta \"s\")\n"
-        "  (bind \"view.light\" \"not_a_key\")\n"
+        "  (bind \"app.quit\" super \"s\")\n"
+        "  (bind \"app.quit\" meta \"s\")\n"
+        "  (bind \"app.quit\" \"not_a_key\")\n"
         "  (bind)\n"
-        "  (bind \"view.light\")\n"
-        "  (bind \"view.light\" ctrl)\n"
-        "  (bind \"view.light\" ctrl ctrl \"m\")\n"
-        "  (bind \"view.light\" \"m\" \"extra\")\n"
+        "  (bind \"app.quit\")\n"
+        "  (bind \"app.quit\" ctrl)\n"
+        "  (bind \"app.quit\" ctrl ctrl \"m\")\n"
+        "  (bind \"app.quit\" \"m\" \"extra\")\n"
         "  (unbind)\n"
-        "  (unbind \"view.light\" \"extra\")\n"
+        "  (unbind \"app.quit\" \"extra\")\n"
         "  (bogus \"x\")\n"
-        "  (bind \"view.light\" \"m\"))\n";
+        "  (bind \"app.quit\" \"m\"))\n";
 
     test_stderr_clear();
     expect(chrome_cmd_config_load_mem("bad_entries", bad_entries, sizeof(bad_entries) - 1));
@@ -457,7 +457,7 @@ static void t_cmd_cfg_malformed(void)
     expect_not_null(strstr(wrn, "empty (unbind)"));
     expect_not_null(strstr(wrn, "unexpected arguments in (unbind"));
     expect_not_null(strstr(wrn, "unknown keybindings entry"));
-    expect(ui_shortcut_eq(ui_cmd_shortcut(chrome_cmd_view_light), make_ui_shortcut('m', ev_mods_nil)));
+    expect(ui_shortcut_eq(ui_cmd_shortcut(chrome_cmd_app_quit), make_ui_shortcut('m', ev_mods_nil)));
 
     // Over-long (>= 1024 B) and embedded-NUL command names in bind/unbind log <wrn>, skip,
     // do not pollute pending overrides, and leave valid sibling entries intact.
@@ -470,14 +470,14 @@ static void t_cmd_cfg_malformed(void)
     strbuf_append(&long_and_nul, make_str("bad\0cmd", 7));
     strbuf_append(&long_and_nul, str_lit("\" \"k\")\n  (unbind \""));
     strbuf_append(&long_and_nul, make_str("bad\0ub", 6));
-    strbuf_append(&long_and_nul, str_lit("\")\n  (bind \"view.light\" \"j\"))\n"));
+    strbuf_append(&long_and_nul, str_lit("\")\n  (bind \"app.quit\" \"j\"))\n"));
 
     test_stderr_clear();
     expect(chrome_cmd_config_load_mem("long_and_nul", long_and_nul.str, long_and_nul.len));
     expect_gt(test_stderr_read(wrn, sizeof(wrn)), 0U);
     expect_not_null(strstr(wrn, "invalid command name in (bind)"));
     expect_not_null(strstr(wrn, "invalid command name in (unbind)"));
-    expect(ui_shortcut_eq(ui_cmd_shortcut(chrome_cmd_view_light), make_ui_shortcut('j', ev_mods_nil)));
+    expect(ui_shortcut_eq(ui_cmd_shortcut(chrome_cmd_app_quit), make_ui_shortcut('j', ev_mods_nil)));
 
     locus_cleanup(strbuf_free) struct strbuf saved_clean = {0};
     expect(chrome_cmd_config_save_mem(&saved_clean));
@@ -496,8 +496,8 @@ static void t_cmd_cfg_malformed(void)
 static void cmd_cfg_fuzz_write_synth(struct test_fuzz *fz, struct strbuf *out)
 {
     static const char *const cmds[] = {
-        "view.light", "view.showcase", "showcase.dup", "showcase.snap",
-        "file.save", "light.move_torch", "future.unknown", "future.two",
+        "app.quit", "view.showcase", "showcase.dup", "showcase.snap",
+        "file.save", "editor.hint_pan", "future.unknown", "future.two",
     };
     static const char *const mods[] = { "ctrl", "alt", "shift", "super" };
     static const char *const specials[] = {
@@ -582,7 +582,7 @@ static void cmd_cfg_fuzz_check_one(const char *src, size_t len, const char *disk
     if (disk_path) {
         static constexpr char disk_seed[] =
             "; fuzz header\n(version 1)\n"
-            "(keybindings (bind \"view.light\" \"z\")) (keybindings (bind \"view.showcase\" \"x\"))\n";
+            "(keybindings (bind \"app.quit\" \"z\")) (keybindings (bind \"view.showcase\" \"x\"))\n";
         test_write_file(test_loc_here(), disk_path, disk_seed, sizeof(disk_seed) - 1);
         expect(chrome_cmd_config_save(disk_path));
         locus_cleanup(strbuf_free) struct strbuf d1 = {0};

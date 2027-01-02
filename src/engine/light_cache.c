@@ -3,9 +3,234 @@
    FreeBSD-style copyright and disclaimer apply
 */
 
-// World-space tiled static lightmap cache: dyadic zoom-LOD hysteresis,
-// 1-based LRU slot management, multi-LOD parent/child protection, regional &
-// ray-corridor invalidation, and progressive GPU-EMA time-slicing.
+// World-space tiled static lightmap cache: core state & tile coordinate math,
+// 1-based LRU slot management, lifecycle, domain setters, and regional /
+// ray-corridor invalidation.
+
+
+// -----------------------------------------------------------------------------
+// cache state & types
+// -----------------------------------------------------------------------------
+
+constexpr int32_t light_cache_min_lod = -3;
+constexpr int32_t light_cache_max_lod = 3;
+// Signed 30-bit range matching the packed (tx, ty) fields in light_cache_key().
+constexpr int32_t light_cache_min_coord = -(1 << 29);
+constexpr int32_t light_cache_max_coord = (1 << 29) - 1;
+
+struct light_cache_slot
+{
+    int32_t k;
+    int32_t tx, ty;
+    uint32_t layer;
+    struct { uint32_t prev, next; } lru;
+    struct { uint64_t active, fallback; } frame;
+    bool occupied;
+    bool valid;
+    bool dirty;
+};
+
+struct light_cache_todo
+{
+    int32_t tx, ty;
+    double dist2;
+};
+
+struct light_cache_bounds
+{
+    int32_t tx0, ty0, tx1, ty1;
+};
+
+struct light_tile_coord
+{
+    int32_t k, tx, ty;
+};
+
+struct render_light_cache
+{
+    float base_ppc;
+    float overscan;
+    struct render_light_opts quality;
+    struct render_light_env env;
+    struct { uint64_t id, rt_gen; } roof;
+
+    arr(struct render_light_wall) walls;
+    arr(struct render_light_src) statics;
+    arr(struct render_light_src) dyns;
+
+    struct
+    {
+        struct render_light *rl;
+        struct { bool walls, env, statics; } dirty;
+    } baker;
+
+    struct
+    {
+        struct render_light *rl;
+        int8_t lod;
+        int32_t tx0, ty0, nx, ny;
+        uint32_t idle_frames;
+        bool heights_valid;
+        bool walls_dirty;
+        bool srcs_dirty;
+    } batch;
+
+    struct
+    {
+        GLuint tex_arr;
+        GLuint zero_tex;
+        uint32_t cap;
+        size_t vram_bytes;
+    } pool;
+
+    struct light_cache_slot *slots;
+    uint32_t resident_count;
+    struct htable index;
+    struct { uint32_t head, tail; } lru;
+
+    arr(struct light_cache_todo) todo;
+
+    struct
+    {
+        sys_ts cpu, gpu;
+        double est_gpu_ns;
+        struct { uint64_t seq; uint32_t baked; } ring[4];
+    } budget;
+
+    struct
+    {
+        struct render_light *rl;
+        struct { struct render_proj world; struct dim vp; bool has; } height;
+        uint32_t idle_frames;
+        bool dirty_heights;
+        bool dirty_walls;
+        bool dirty_env;
+        bool dirty_quality;
+        bool dirty_lights;
+    } dyn;
+
+    struct
+    {
+        int32_t k;
+        float last_ppc;
+        sys_ts zoom_ts;
+        bool has_k;
+        bool zooming;
+    } lod;
+
+    struct
+    {
+        struct render_light_cache_view view;
+        uint64_t frame_seq;
+        uint64_t baked_count;
+        size_t pending;
+    } state;
+};
+
+static void light_cache_gl_init(struct render_light_cache *c, uint32_t max_layers);
+static void light_cache_gl_free(struct render_light_cache *c);
+
+
+// -----------------------------------------------------------------------------
+// shared geometry & lookup helpers
+// -----------------------------------------------------------------------------
+
+// Pack (k, tx, ty) into a non-zero 64-bit htable key:
+//   [63:60] = k + 4 (1..7, guaranteeing key != 0 as required by htable)
+//   [59:30] = tx (signed 30-bit)
+//   [29:0]  = ty (signed 30-bit)
+static inline uint64_t light_cache_key(int32_t k, int32_t tx, int32_t ty)
+{
+    assert(k >= light_cache_min_lod && k <= light_cache_max_lod);
+    assert(tx >= light_cache_min_coord && tx <= light_cache_max_coord);
+    assert(ty >= light_cache_min_coord && ty <= light_cache_max_coord);
+    uint64_t k_bits = (uint64_t) (k + 4) << 60;
+    uint64_t x_bits = ((uint64_t) tx & 0x3FFFFFFFULL) << 30;
+    uint64_t y_bits = ((uint64_t) ty & 0x3FFFFFFFULL);
+    return k_bits | x_bits | y_bits;
+}
+
+static inline double light_cache_ppc(float base_ppc, int32_t k)
+{
+    return (double) base_ppc * exp2((double) k);
+}
+
+static inline double light_cache_tile_span(float base_ppc, int32_t k)
+{
+    return (double) render_light_tile_inner_px / light_cache_ppc(base_ppc, k);
+}
+
+static inline double light_cache_gutter_span(float base_ppc, int32_t k)
+{
+    return (double) render_light_tile_gutter_px / light_cache_ppc(base_ppc, k);
+}
+
+static inline struct bbox light_cache_tile_inner_box(
+        float base_ppc, int32_t k, int32_t tx, int32_t ty)
+{
+    double w = light_cache_tile_span(base_ppc, k);
+    return make_bbox(
+            (double) tx * w, (double) ty * w,
+            (double) (tx + 1) * w, (double) (ty + 1) * w);
+}
+
+static inline struct bbox light_cache_tile_pad_box(
+        float base_ppc, int32_t k, int32_t tx, int32_t ty)
+{
+    double w = light_cache_tile_span(base_ppc, k);
+    double g = light_cache_gutter_span(base_ppc, k);
+    return make_bbox(
+            (double) tx * w - g, (double) ty * w - g,
+            (double) (tx + 1) * w + g, (double) (ty + 1) * w + g);
+}
+
+// Floor division by 2^shift toward -infinity so negative child tile pairs map
+// cleanly to their coarser parent (e.g. children {-2, -1} -> parent -1).
+static inline int32_t light_cache_floor_div_pow2(int32_t v, int32_t shift)
+{
+    int64_t s = 1LL << shift;
+    if (v >= 0) return (int32_t) ((int64_t) v / s);
+    return (int32_t) (-((-(int64_t) v + s - 1LL) / s));
+}
+
+static struct light_cache_slot *light_cache_lookup(
+        const struct render_light_cache *c, int32_t k, int32_t tx, int32_t ty)
+{
+    if (k < light_cache_min_lod || k > light_cache_max_lod) return nullptr;
+    if (tx < light_cache_min_coord || tx > light_cache_max_coord) return nullptr;
+    if (ty < light_cache_min_coord || ty > light_cache_max_coord) return nullptr;
+    struct htable_ret r = htable_get(&c->index, light_cache_key(k, tx, ty));
+    if (!r.ok) return nullptr;
+    struct light_cache_slot *s = &c->slots[r.value - 1U];
+    assert(s->occupied && s->k == k && s->tx == tx && s->ty == ty);
+    return s;
+}
+
+static inline int32_t light_cache_clamp_tile_coord(double v)
+{
+    double f = floor(v);
+    if (!isfinite(f)) f = (f > 0.0) ? 5e8 : ((f < 0.0) ? -5e8 : 0.0);
+    return (int32_t) (int64_t) locus_bound(f, -5e8, 5e8);
+}
+
+static struct light_cache_bounds light_cache_tile_bounds(
+        float base_ppc, int32_t k, struct render_proj area)
+{
+    double w = light_cache_tile_span(base_ppc, k);
+    double eps = 1e-9 * w;
+    int32_t tx0 = light_cache_clamp_tile_coord(area.x / w);
+    int32_t ty0 = light_cache_clamp_tile_coord(area.y / w);
+    int32_t tx1 = light_cache_clamp_tile_coord((area.x + area.w - eps) / w);
+    int32_t ty1 = light_cache_clamp_tile_coord((area.y + area.h - eps) / w);
+    if (tx1 < tx0) tx1 = tx0;
+    if (ty1 < ty0) ty1 = ty0;
+    return (struct light_cache_bounds) {
+        .tx0 = tx0,
+        .ty0 = ty0,
+        .tx1 = tx1,
+        .ty1 = ty1,
+    };
+}
 
 
 // -----------------------------------------------------------------------------
@@ -44,10 +269,40 @@ static void light_cache_lru_touch(
     light_cache_lru_push_head(c, slot_1);
 }
 
-static struct light_cache_slot *light_cache_acquire_slot(
-        struct render_light_cache *c, int32_t k, int32_t tx, int32_t ty)
+// Two-pass LRU victim selection:
+//   Pass 1: pick the stalest slot pinned by neither active nor fallback this frame.
+//   Pass 2: only when baking an active visible tile (allow_evict_fallback), fall
+//           back to evicting a current-frame fallback slot; idle prefetch passes
+//           false so it can never evict fallback tiles and thrash.
+static uint32_t light_cache_pick_victim(
+        struct render_light_cache *c, bool allow_evict_fallback)
 {
-    struct light_cache_slot *existing = light_cache_lookup(c, k, tx, ty);
+    uint64_t seq = c->state.frame_seq;
+    uint64_t best_frame = UINT64_MAX;
+    uint32_t pick_1 = 0;
+
+    for (uint32_t cur = c->lru.tail; cur; cur = c->slots[cur - 1U].lru.prev) {
+        const struct light_cache_slot *cs = &c->slots[cur - 1U];
+        if (cs->frame.active == seq || cs->frame.fallback == seq) continue;
+        uint64_t f = locus_max(cs->frame.active, cs->frame.fallback);
+        if (!pick_1 || f < best_frame) {
+            pick_1 = cur;
+            best_frame = f;
+        }
+    }
+    if (pick_1 || !allow_evict_fallback) return pick_1;
+
+    for (uint32_t cur = c->lru.tail; cur; cur = c->slots[cur - 1U].lru.prev) {
+        if (c->slots[cur - 1U].frame.active != seq) return cur;
+    }
+    return 0;
+}
+
+static struct light_cache_slot *light_cache_acquire_slot(
+        struct render_light_cache *c, struct light_tile_coord tc,
+        bool allow_evict_fallback)
+{
+    struct light_cache_slot *existing = light_cache_lookup(c, tc.k, tc.tx, tc.ty);
     if (existing) {
         light_cache_lru_touch(c, existing);
         return existing;
@@ -64,25 +319,7 @@ static struct light_cache_slot *light_cache_acquire_slot(
         }
     }
     else {
-        uint64_t seq = c->state.frame_seq;
-        uint64_t best_frame = UINT64_MAX;
-        for (uint32_t cur = c->lru.tail; cur; cur = c->slots[cur - 1U].lru.prev) {
-            const struct light_cache_slot *cs = &c->slots[cur - 1U];
-            if (cs->frame.active == seq || cs->frame.fallback == seq) continue;
-            uint64_t f = locus_max(cs->frame.active, cs->frame.fallback);
-            if (!pick_1 || f < best_frame) {
-                pick_1 = cur;
-                best_frame = f;
-            }
-        }
-        if (!pick_1) {
-            for (uint32_t cur = c->lru.tail; cur; cur = c->slots[cur - 1U].lru.prev) {
-                if (c->slots[cur - 1U].frame.active != seq) {
-                    pick_1 = cur;
-                    break;
-                }
-            }
-        }
+        pick_1 = light_cache_pick_victim(c, allow_evict_fallback);
         if (!pick_1) return nullptr;
 
         struct light_cache_slot *evict = &c->slots[pick_1 - 1U];
@@ -91,15 +328,17 @@ static struct light_cache_slot *light_cache_acquire_slot(
     }
 
     struct light_cache_slot *s = &c->slots[pick_1 - 1U];
-    s->k = k;
-    s->tx = tx;
-    s->ty = ty;
+    s->k = tc.k;
+    s->tx = tc.tx;
+    s->ty = tc.ty;
     s->layer = pick_1 - 1U;
     s->occupied = true;
     s->valid = false;
     s->dirty = true;
-    s->frame = (typeof(s->frame)) { .active = c->state.frame_seq, .fallback = 0ULL };
-    struct htable_ret pr = htable_put(&c->index, light_cache_key(k, tx, ty), pick_1);
+    s->frame = allow_evict_fallback
+        ? (typeof(s->frame)) { .active = c->state.frame_seq, .fallback = 0ULL }
+        : (typeof(s->frame)) { .active = 0ULL, .fallback = c->state.frame_seq };
+    struct htable_ret pr = htable_put(&c->index, light_cache_key(tc.k, tc.tx, tc.ty), pick_1);
     assert(pr.ok);
     light_cache_lru_push_head(c, pick_1);
     return s;
@@ -133,17 +372,24 @@ void render_light_cache_free(struct render_light_cache *c)
     mem_free(c);
 }
 
-struct render_light_cache *render_light_cache_alloc(
+[[gnu::noipa]] struct render_light_cache *render_light_cache_alloc(
         struct render_light_cache_opts opts)
 {
     struct render_light_cache *c = mem_alloc_t(c);
-    c->base_ppc = locus_bound(f32_pos_or(opts.base_ppc, 64.0f), 4.0f, 512.0f);
+    c->base_ppc = locus_bound(
+            f32_pos_or(opts.base_ppc, render_light_tile_base_ppc), 4.0f, 512.0f);
     c->overscan = f32_pos_or(opts.overscan, 0.0f);
     c->quality = light_cache_sanitize_quality(opts.quality);
     c->env = light_sanitize_env((struct render_light_env) {0});
     c->budget.cpu = opts.cpu_budget;
     c->budget.gpu = opts.gpu_budget;
-    c->budget.est_gpu_ns = engine_gl_info().is_software ? 4000000.0 : 400000.0;
+    enum engine_gpu_tier hw_tier = engine_gpu_profile().tier;
+    if (engine_gl_info().is_software || hw_tier == engine_gpu_tier_low)
+        c->budget.est_gpu_ns = 4000000.0;
+    else if (hw_tier == engine_gpu_tier_medium)
+        c->budget.est_gpu_ns = 1200000.0;
+    else
+        c->budget.est_gpu_ns = 180000.0;
 
     light_cache_gl_init(c, opts.max_layers);
     c->slots = mem_array_alloc_t(*c->slots, c->pool.cap);
@@ -299,6 +545,8 @@ void render_light_cache_invalidate_box(
     assert(c);
     if (!bbox_valid(world_box) || bbox_empty(world_box)) return;
 
+    // Object height edits can cast shadows from the extra overscan ring baked
+    // around each tile's height buffer (plus 1 texel for mip/bilinear filtering).
     bool pad_overscan = dirty_dyn_heights
         && !c->quality.disable_obj_shadows
         && c->overscan > 0.0f;
@@ -314,36 +562,36 @@ void render_light_cache_invalidate_box(
         if (bbox_intersects(sbox, world_box)) s->dirty = true;
     }
 
-    if (dirty_dyn_heights) {
-        if (!c->dyn.height.has) {
-            c->dyn.dirty_heights = true;
-        }
-        else {
-            struct bbox dbox = {0};
-            if (c->dyn.rl) {
-                struct render_proj dpa = render_light_pad_area(c->dyn.rl);
-                dbox = make_bbox(dpa.x, dpa.y, dpa.x + dpa.w, dpa.y + dpa.h);
-            }
-            else {
-                dbox = bbox_pad(
-                        make_bbox(
-                                c->dyn.height.world.x, c->dyn.height.world.y,
-                                c->dyn.height.world.x + c->dyn.height.world.w,
-                                c->dyn.height.world.y + c->dyn.height.world.h),
-                        (double) c->overscan);
-            }
-            if (bbox_intersects(dbox, world_box))
-                c->dyn.dirty_heights = true;
-        }
+    if (!dirty_dyn_heights) return;
 
-        if (c->batch.rl && c->batch.heights_valid) {
-            struct render_proj bpa = render_light_pad_area(c->batch.rl);
-            struct bbox bpad = make_bbox(
-                    bpa.x, bpa.y, bpa.x + bpa.w, bpa.y + bpa.h);
-            if (bbox_intersects(bpad, world_box))
-                c->batch.heights_valid = false;
-        }
+    if (c->batch.rl && c->batch.heights_valid) {
+        struct render_proj bpa = render_light_pad_area(c->batch.rl);
+        struct bbox bpad = make_bbox(
+                bpa.x, bpa.y, bpa.x + bpa.w, bpa.y + bpa.h);
+        if (bbox_intersects(bpad, world_box))
+            c->batch.heights_valid = false;
     }
+
+    if (!c->dyn.height.has) {
+        c->dyn.dirty_heights = true;
+        return;
+    }
+
+    struct bbox dbox = {0};
+    if (c->dyn.rl) {
+        struct render_proj dpa = render_light_pad_area(c->dyn.rl);
+        dbox = make_bbox(dpa.x, dpa.y, dpa.x + dpa.w, dpa.y + dpa.h);
+    }
+    else {
+        dbox = bbox_pad(
+                make_bbox(
+                        c->dyn.height.world.x, c->dyn.height.world.y,
+                        c->dyn.height.world.x + c->dyn.height.world.w,
+                        c->dyn.height.world.y + c->dyn.height.world.h),
+                (double) c->overscan);
+    }
+    if (bbox_intersects(dbox, world_box))
+        c->dyn.dirty_heights = true;
 }
 
 static inline void light_cache_proj_range(
@@ -357,6 +605,10 @@ static inline void light_cache_proj_range(
     *out_max = x_hi * axis.x + y_hi * axis.y;
 }
 
+// Invalidate every cached tile intersected by a sun shadow corridor sweeping
+// from origin_box along dir_unit, widening laterally by tan(angular_radius)
+// (pen_slope). Tested via separating-axis projections onto ray axis d
+// (downstream u >= u0_min) and its normal n (lateral penumbra half-width).
 void render_light_cache_invalidate_ray_corridor(
         struct render_light_cache *c,
         struct bbox origin_box,
@@ -405,414 +657,6 @@ void render_light_cache_invalidate_ray_corridor(
 
         s->dirty = true;
     }
-}
-
-
-// -----------------------------------------------------------------------------
-// progressive solve & fallback protection
-// -----------------------------------------------------------------------------
-
-static void light_cache_update_lod(
-        struct render_light_cache *c, float target_ppc, struct render_proj world_area)
-{
-    double eff_ppc = f64_pos_or((double) target_ppc, (double) c->base_ppc);
-    double f = log2(eff_ppc / (double) c->base_ppc);
-    int32_t k = c->lod.k;
-    if (!c->lod.has_k || f < (double) k - 0.65 || f > (double) k + 0.65)
-        k = locus_bound((int32_t) llround(f), light_cache_min_lod, light_cache_max_lod);
-
-    // Step LOD down if visible tiles exceed pool capacity so zooming out or
-    // enlarging the viewport cannot thrash/saturate the tile pool.
-    while (k > light_cache_min_lod) {
-        struct light_cache_bounds tb = light_cache_tile_bounds(c->base_ppc, k, world_area);
-        int64_t nx = (int64_t) tb.tx1 - (int64_t) tb.tx0 + 1LL;
-        int64_t ny = (int64_t) tb.ty1 - (int64_t) tb.ty0 + 1LL;
-        if (nx <= (int64_t) c->pool.cap && ny <= (int64_t) c->pool.cap &&
-            nx * ny <= (int64_t) c->pool.cap)
-        {
-            break;
-        }
-        k--;
-    }
-
-    c->lod.k = k;
-    c->lod.has_k = true;
-}
-
-static void light_cache_sample_gpu_ema(struct render_light_cache *c)
-{
-    bool any = false;
-    for (size_t i = 0; i < array_len(c->budget.ring); ++i) {
-        if (c->budget.ring[i].baked > 0U && c->budget.ring[i].seq > 0ULL) {
-            any = true;
-            break;
-        }
-    }
-    if (!any) return;
-
-    const struct engine_perf_frame *hist[16] = {0};
-    size_t n = engine_perf_history(hist, array_len(hist), true);
-    if (!n) return;
-
-    uint64_t cur_seq = engine_perf_cur_seq();
-    for (size_t i = 0; i < array_len(c->budget.ring); ++i) {
-        auto slot = &c->budget.ring[i];
-        if (!slot->baked || !slot->seq) continue;
-
-        const struct engine_perf_frame *match = nullptr;
-        for (size_t j = n; j > 0; --j) {
-            if (hist[j - 1U]->seq == slot->seq) {
-                match = hist[j - 1U];
-                break;
-            }
-        }
-        if (!match) {
-            if (cur_seq > slot->seq + engine_perf_hist_cap) {
-                slot->seq = 0ULL;
-                slot->baked = 0U;
-            }
-            continue;
-        }
-
-        uint64_t gpu_ns =
-            match->stage.gpu_ns[engine_perf_stage_light_heights] +
-            match->stage.gpu_ns[engine_perf_stage_light_ao] +
-            match->stage.gpu_ns[engine_perf_stage_light_accum] +
-            match->stage.gpu_ns[engine_perf_stage_light_denoise];
-        if (!gpu_ns) gpu_ns = match->total.gpu_ns;
-        if (gpu_ns > 0ULL) {
-            double per_tile = locus_bound(
-                    (double) gpu_ns / (double) slot->baked,
-                    50000.0, 100000000.0);
-            c->budget.est_gpu_ns = 0.75 * c->budget.est_gpu_ns + 0.25 * per_tile;
-        }
-        slot->seq = 0ULL;
-        slot->baked = 0U;
-    }
-}
-
-static void light_cache_protect_fallbacks(
-        struct render_light_cache *c, int32_t k, int32_t tx, int32_t ty)
-{
-    for (int32_t dk = 1; k - dk >= light_cache_min_lod; ++dk) {
-        int32_t atx = light_cache_floor_div_pow2(tx, dk);
-        int32_t aty = light_cache_floor_div_pow2(ty, dk);
-        struct light_cache_slot *anc = light_cache_lookup(c, k - dk, atx, aty);
-        if (anc && anc->valid) {
-            anc->frame.fallback = c->state.frame_seq;
-            light_cache_lru_touch(c, anc);
-            return;
-        }
-    }
-
-    if (k + 1 <= light_cache_max_lod) {
-        for (int32_t cy = 0; cy < 2; ++cy) {
-            for (int32_t cx = 0; cx < 2; ++cx) {
-                struct light_cache_slot *ch = light_cache_lookup(
-                        c, k + 1, tx * 2 + cx, ty * 2 + cy);
-                if (ch && ch->valid) {
-                    ch->frame.fallback = c->state.frame_seq;
-                    light_cache_lru_touch(c, ch);
-                }
-            }
-        }
-    }
-}
-
-static int light_cache_cmp_todo(const void *a, const void *b)
-{
-    const struct light_cache_todo *ta = a;
-    const struct light_cache_todo *tb = b;
-    if (ta->dist2 < tb->dist2) return -1;
-    if (ta->dist2 > tb->dist2) return 1;
-    if (ta->ty != tb->ty) return (ta->ty < tb->ty) ? -1 : 1;
-    if (ta->tx != tb->tx) return (ta->tx < tb->tx) ? -1 : 1;
-    return 0;
-}
-
-static void light_cache_visit_tile(
-        struct render_light_cache *c, int32_t k, double w, struct pt focus,
-        int32_t tx, int32_t ty)
-{
-    struct light_cache_slot *s = light_cache_lookup(c, k, tx, ty);
-    if (s) {
-        s->frame.active = c->state.frame_seq;
-        light_cache_lru_touch(c, s);
-        if (s->valid && !s->dirty) return;
-    }
-    else {
-        light_cache_protect_fallbacks(c, k, tx, ty);
-    }
-
-    struct pt ctr = make_pt(((double) tx + 0.5) * w, ((double) ty + 0.5) * w);
-    arr_push(&c->todo, ((struct light_cache_todo) {
-        .tx = tx,
-        .ty = ty,
-        .dist2 = pt_dist2(ctr, focus),
-    }));
-}
-
-static void light_cache_collect_todo(
-        struct render_light_cache *c, int32_t k, double w, struct pt focus,
-        struct render_proj world_area)
-{
-    struct light_cache_bounds tb = light_cache_tile_bounds(c->base_ppc, k, world_area);
-    int64_t nx = (int64_t) tb.tx1 - (int64_t) tb.tx0 + 1LL;
-    int64_t ny = (int64_t) tb.ty1 - (int64_t) tb.ty0 + 1LL;
-    bool oversub = (nx > (int64_t) c->pool.cap) || (ny > (int64_t) c->pool.cap)
-        || (nx * ny > (int64_t) c->pool.cap);
-
-    arr_clear(&c->todo);
-    if (!oversub) {
-        for (int32_t ty = tb.ty0; ty <= tb.ty1; ++ty) {
-            for (int32_t tx = tb.tx0; tx <= tb.tx1; ++tx)
-                light_cache_visit_tile(c, k, w, focus, tx, ty);
-        }
-    }
-    else {
-        int32_t cx = locus_bound(
-                light_cache_clamp_tile_coord(focus.x / w), tb.tx0, tb.tx1);
-        int32_t cy = locus_bound(
-                light_cache_clamp_tile_coord(focus.y / w), tb.ty0, tb.ty1);
-        int32_t r = 0;
-        while (r < (int32_t) c->pool.cap) {
-            int32_t wx0 = (int32_t) locus_max((int64_t) tb.tx0, (int64_t) cx - r);
-            int32_t wx1 = (int32_t) locus_min((int64_t) tb.tx1, (int64_t) cx + r);
-            int32_t wy0 = (int32_t) locus_max((int64_t) tb.ty0, (int64_t) cy - r);
-            int32_t wy1 = (int32_t) locus_min((int64_t) tb.ty1, (int64_t) cy + r);
-            int64_t wx = (int64_t) wx1 - (int64_t) wx0 + 1LL;
-            int64_t wy = (int64_t) wy1 - (int64_t) wy0 + 1LL;
-            if (wx * wy >= (int64_t) c->pool.cap) break;
-            r++;
-        }
-        int32_t r_search = (int32_t) ceil((double) r * 1.5) + 1;
-        int32_t sx0 = (int32_t) locus_max((int64_t) tb.tx0, (int64_t) cx - r_search);
-        int32_t sx1 = (int32_t) locus_min((int64_t) tb.tx1, (int64_t) cx + r_search);
-        int32_t sy0 = (int32_t) locus_max((int64_t) tb.ty0, (int64_t) cy - r_search);
-        int32_t sy1 = (int32_t) locus_min((int64_t) tb.ty1, (int64_t) cy + r_search);
-
-        arr(struct light_cache_todo) cands = {0};
-        for (int32_t ty = sy0; ty <= sy1; ++ty) {
-            for (int32_t tx = sx0; tx <= sx1; ++tx) {
-                struct pt ctr = make_pt(((double) tx + 0.5) * w, ((double) ty + 0.5) * w);
-                arr_push(&cands, ((struct light_cache_todo) {
-                    .tx = tx,
-                    .ty = ty,
-                    .dist2 = pt_dist2(ctr, focus),
-                }));
-            }
-        }
-        if (cands.len > 1U)
-            qsort(cands.v, cands.len, sizeof(cands.v[0]), light_cache_cmp_todo);
-        size_t keep = locus_min(cands.len, (size_t) c->pool.cap);
-        for (size_t i = 0; i < keep; ++i)
-            light_cache_visit_tile(c, k, w, focus, cands.v[i].tx, cands.v[i].ty);
-        arr_free(&cands);
-    }
-
-    if (c->todo.len > 1U)
-        qsort(c->todo.v, c->todo.len, sizeof(c->todo.v[0]), light_cache_cmp_todo);
-}
-
-static bool light_cache_can_batch(
-        const struct render_light_cache *c,
-        bool sync_mode,
-        struct light_cache_bounds *out_tb)
-{
-    if (!engine_has_gl()) return false;
-    if (c->todo.len < 2U) return false;
-    if (!sync_mode && c->todo.len < 4U) return false;
-    if (c->todo.len > c->pool.cap) return false;
-
-    if (!sync_mode) {
-        if (c->budget.cpu > 0 && c->budget.cpu < 100000ULL) return false;
-        if (c->budget.gpu > 0 && c->budget.est_gpu_ns > (double) c->budget.gpu)
-            return false;
-        bool est_allows = (c->budget.gpu > 0)
-            && ((double) c->todo.len * c->budget.est_gpu_ns <= (double) c->budget.gpu);
-        if (c->todo.len > 8U && !est_allows) return false;
-    }
-
-    int32_t tx0 = c->todo.v[0].tx;
-    int32_t tx1 = tx0;
-    int32_t ty0 = c->todo.v[0].ty;
-    int32_t ty1 = ty0;
-    for (size_t i = 1; i < c->todo.len; ++i) {
-        tx0 = locus_min(tx0, c->todo.v[i].tx);
-        tx1 = locus_max(tx1, c->todo.v[i].tx);
-        ty0 = locus_min(ty0, c->todo.v[i].ty);
-        ty1 = locus_max(ty1, c->todo.v[i].ty);
-    }
-
-    int64_t nx64 = (int64_t) tx1 - (int64_t) tx0 + 1LL;
-    int64_t ny64 = (int64_t) ty1 - (int64_t) ty0 + 1LL;
-    if (nx64 < 1LL || ny64 < 1LL || nx64 > 15LL || ny64 > 15LL) return false;
-
-    int64_t vp_w = nx64 * (int64_t) render_light_tile_inner_px
-        + 2LL * (int64_t) render_light_tile_gutter_px;
-    int64_t vp_h = ny64 * (int64_t) render_light_tile_inner_px
-        + 2LL * (int64_t) render_light_tile_gutter_px;
-    if (vp_w > 4096LL || vp_h > 4096LL) return false;
-    if (c->todo.len * 2U < (size_t) nx64 * (size_t) ny64) return false;
-
-    // Ensure enough free or evictable pool layers exist for every queued tile.
-    size_t need = 0;
-    for (size_t i = 0; i < c->todo.len; ++i) {
-        if (!light_cache_lookup(c, c->lod.k, c->todo.v[i].tx, c->todo.v[i].ty))
-            need++;
-    }
-    size_t avail = (size_t) (c->pool.cap - c->resident_count);
-    for (uint32_t i = 0; i < c->pool.cap && avail < need; ++i) {
-        const struct light_cache_slot *s = &c->slots[i];
-        if (s->occupied && s->frame.active != c->state.frame_seq) avail++;
-    }
-    if (need > avail) return false;
-
-    *out_tb = (struct light_cache_bounds) {
-        .tx0 = tx0, .ty0 = ty0, .tx1 = tx1, .ty1 = ty1,
-    };
-    return true;
-}
-
-static uint32_t light_cache_solve_batch(
-        struct render_light_cache *c,
-        int32_t k,
-        struct light_cache_bounds tb,
-        render_light_stamp_fn stamp_fn,
-        void *stamp_ctx)
-{
-    light_cache_gl_sync_batch(c, k, tb, stamp_fn, stamp_ctx);
-    render_light_solve(c->batch.rl);
-
-    uint32_t baked = 0;
-    for (size_t i = 0; i < c->todo.len; ++i) {
-        const struct light_cache_todo *td = &c->todo.v[i];
-        struct light_cache_slot *s = light_cache_acquire_slot(c, k, td->tx, td->ty);
-        if (!s) break;
-
-        light_cache_gl_copy_batch_tile(c, s->layer, td->tx - tb.tx0, tb.ty1 - td->ty);
-        s->valid = true;
-        s->dirty = false;
-        s->frame.active = c->state.frame_seq;
-        light_cache_lru_touch(c, s);
-        c->state.baked_count++;
-        baked++;
-    }
-    return baked;
-}
-
-static bool light_cache_has_evictable_capacity(
-        const struct render_light_cache *c, const struct light_cache_todo *next)
-{
-    if (c->resident_count < c->pool.cap) return true;
-    if (next && light_cache_lookup(c, c->lod.k, next->tx, next->ty)) return true;
-    for (uint32_t i = 0; i < c->pool.cap; ++i) {
-        if (c->slots[i].occupied && c->slots[i].frame.active != c->state.frame_seq)
-            return true;
-    }
-    return false;
-}
-
-void render_light_cache_solve(
-        struct render_light_cache *c,
-        struct render_light_cache_view view,
-        render_light_stamp_fn stamp_fn,
-        void *stamp_ctx)
-{
-    assert(c);
-    assert(view.viewport.w > 0 && view.viewport.h > 0);
-    assert(f64_all_finite(view.world_area.x, view.world_area.y));
-    assert(f64_is_pos(view.world_area.w) && f64_is_pos(view.world_area.h));
-
-    c->state.frame_seq++;
-    c->state.view = view;
-    light_cache_sample_gpu_ema(c);
-    light_cache_update_lod(c, view.target_ppc, view.world_area);
-
-    int32_t k = c->lod.k;
-    double w = light_cache_tile_span(c->base_ppc, k);
-    double g = light_cache_gutter_span(c->base_ppc, k);
-    struct pt focus = pt_finite(view.focus_world)
-        ? view.focus_world
-        : make_pt(
-                view.world_area.x + 0.5 * view.world_area.w,
-                view.world_area.y + 0.5 * view.world_area.h);
-
-    light_cache_collect_todo(c, k, w, focus, view.world_area);
-
-    sys_ts t0 = sys_now();
-    bool sync_mode = (c->budget.cpu == 0 && c->budget.gpu == 0);
-    bool saturated = false;
-    uint32_t baked = 0;
-    struct light_cache_bounds batch_tb = {0};
-
-    if (light_cache_can_batch(c, sync_mode, &batch_tb)) {
-        baked = light_cache_solve_batch(c, k, batch_tb, stamp_fn, stamp_ctx);
-        if (baked < c->todo.len &&
-            light_cache_has_evictable_capacity(c, &c->todo.v[baked]))
-        {
-            c->state.pending = c->todo.len - baked;
-        }
-        else {
-            c->state.pending = 0U;
-        }
-        arr_clear(&c->todo);
-    }
-    else {
-        for (size_t i = 0; i < c->todo.len; ++i) {
-            if (!sync_mode && baked > 0U) {
-                sys_ts elapsed = sys_now() - t0;
-                if (c->budget.cpu > 0 && elapsed >= c->budget.cpu) break;
-                if (c->budget.gpu > 0 &&
-                    (double) baked * c->budget.est_gpu_ns >= (double) c->budget.gpu)
-                    break;
-            }
-
-            const struct light_cache_todo *td = &c->todo.v[i];
-            struct light_cache_slot *s = light_cache_acquire_slot(c, k, td->tx, td->ty);
-            if (!s) {
-                saturated = true;
-                break;
-            }
-
-            struct render_proj pad_world = make_render_proj(
-                    (double) td->tx * w - g, (double) td->ty * w - g,
-                    w + 2.0 * g, w + 2.0 * g);
-            light_cache_gl_sync_baker(c, pad_world, td->tx, td->ty);
-            render_light_objs_clear(c->baker.rl);
-            if (stamp_fn && !c->quality.disable_obj_shadows)
-                stamp_fn(c->baker.rl, render_light_pad_area(c->baker.rl), stamp_ctx);
-            render_light_solve(c->baker.rl);
-            light_cache_gl_copy_layer(c, s->layer);
-
-            s->valid = true;
-            s->dirty = false;
-            s->frame.active = c->state.frame_seq;
-            light_cache_lru_touch(c, s);
-            c->state.baked_count++;
-            baked++;
-        }
-        if (!saturated && baked < c->todo.len &&
-            light_cache_has_evictable_capacity(c, &c->todo.v[baked]))
-        {
-            c->state.pending = c->todo.len - baked;
-        }
-        else {
-            c->state.pending = 0U;
-        }
-    }
-    if (c->state.pending > 0U) engine_redraw();
-
-    if (baked > 0U) {
-        uint64_t seq = engine_perf_cur_seq();
-        if (seq > 0ULL) {
-            auto slot = &c->budget.ring[seq % array_len(c->budget.ring)];
-            if (slot->seq == seq) slot->baked += baked;
-            else *slot = (typeof(*slot)) { .seq = seq, .baked = baked };
-        }
-    }
-
-    light_cache_gl_solve_dyn(c, view, stamp_fn, stamp_ctx);
 }
 
 

@@ -218,6 +218,48 @@ static bool io_brush_tile_rect_push(
     return true;
 }
 
+static uint32_t io_r_brush_extract_chunk_px(
+        const struct image *img, uint32_t bx, uint32_t by,
+        uint8_t out_buf[map_brush_chunk_bytes])
+{
+    uint32_t bw = locus_min(map_brush_chunk_px, img->w - bx);
+    uint32_t bh = locus_min(map_brush_chunk_px, img->h - by);
+    uint32_t nz = 0;
+
+    for (uint32_t ly = 0; ly < bh; ++ly) {
+        const struct rgba *src = img->px + ((size_t) (by + ly) * img->w) + bx;
+        uint8_t *dst = out_buf + ((size_t) ly * map_brush_chunk_px);
+        for (uint32_t lx = 0; lx < bw; ++lx) {
+            uint8_t v = src[lx].r;
+            dst[lx] = v;
+            nz += (v != 0);
+        }
+    }
+    return nz;
+}
+
+static void io_r_brush_merge_chunk_px(
+        const uint8_t buf[map_brush_chunk_bytes],
+        uint32_t bw, uint32_t bh, uint32_t nz,
+        struct map_brush_chunk *out_c)
+{
+    if (bw == map_brush_chunk_px && bh == map_brush_chunk_px && out_c->non_zero == 0) {
+        memcpy(out_c->px, buf, map_brush_chunk_bytes);
+        out_c->non_zero = nz;
+        return;
+    }
+
+    for (uint32_t ly = 0; ly < bh; ++ly) {
+        const uint8_t *src = buf + ((size_t) ly * map_brush_chunk_px);
+        uint8_t *dst = out_c->px + ((size_t) ly * map_brush_chunk_px);
+        for (uint32_t lx = 0; lx < bw; ++lx) {
+            if (src[lx] == 0) continue;
+            if (dst[lx] == 0) out_c->non_zero++;
+            dst[lx] = src[lx];
+        }
+    }
+}
+
 static bool io_r_brush_tile_scatter_aligned(
         int64_t ox_px, int64_t oy_px, const struct image *img, struct map_brush *out)
 {
@@ -230,19 +272,8 @@ static bool io_r_brush_tile_scatter_aligned(
         int32_t cy = base_cy + (int32_t) (by >> 6);
 
         for (uint32_t bx = 0; bx < img->w; bx += map_brush_chunk_px) {
-            uint32_t bw = locus_min(map_brush_chunk_px, img->w - bx);
             uint8_t buf[map_brush_chunk_bytes];
-            uint32_t nz = 0;
-
-            for (uint32_t ly = 0; ly < bh; ++ly) {
-                const struct rgba *src = img->px + ((size_t) (by + ly) * img->w) + bx;
-                uint8_t *dst = buf + ((size_t) ly * map_brush_chunk_px);
-                for (uint32_t lx = 0; lx < bw; ++lx) {
-                    uint8_t v = src[lx].r;
-                    dst[lx] = v;
-                    if (v != 0) nz++;
-                }
-            }
+            uint32_t nz = io_r_brush_extract_chunk_px(img, bx, by, buf);
             if (nz == 0) continue;
 
             any_nz = true;
@@ -250,20 +281,8 @@ static bool io_r_brush_tile_scatter_aligned(
             struct map_brush_chunk *c = map_brush_chunk_ensure(out, cx, cy);
             if (!c) return false;
 
-            if (bw == map_brush_chunk_px && bh == map_brush_chunk_px && c->non_zero == 0) {
-                memcpy(c->px, buf, sizeof(buf));
-                c->non_zero = nz;
-                continue;
-            }
-            for (uint32_t ly = 0; ly < bh; ++ly) {
-                const uint8_t *src = buf + ((size_t) ly * map_brush_chunk_px);
-                uint8_t *dst = c->px + ((size_t) ly * map_brush_chunk_px);
-                for (uint32_t lx = 0; lx < bw; ++lx) {
-                    if (src[lx] == 0) continue;
-                    if (dst[lx] == 0) c->non_zero++;
-                    dst[lx] = src[lx];
-                }
-            }
+            uint32_t bw = locus_min(map_brush_chunk_px, img->w - bx);
+            io_r_brush_merge_chunk_px(buf, bw, bh, nz, c);
         }
     }
     return any_nz;

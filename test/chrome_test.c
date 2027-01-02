@@ -155,12 +155,12 @@ static void chrome_test_check_state(struct test_loc loc)
     expect(right == chrome_view_nil || right == chrome_view_assets);
     expect(left == chrome_view_nil || left == chrome_view_tool || left == chrome_view_map ||
            left == chrome_view_scene || left == chrome_view_history || left == chrome_view_showcase);
-    expect(back == chrome_view_nil || back == chrome_view_editor || back == chrome_view_light);
+    expect(back == chrome_view_nil || back == chrome_view_editor);
 
     static constexpr enum chrome_view views[] = {
         chrome_view_rail, chrome_view_status, chrome_view_tool, chrome_view_map,
         chrome_view_scene, chrome_view_history, chrome_view_showcase,
-        chrome_view_assets, chrome_view_light, chrome_view_shortcuts,
+        chrome_view_assets, chrome_view_shortcuts,
         chrome_view_new_map, chrome_view_prefs,
     };
     locus_cleanup(arr_cleanup) ui_id_arr ids = {0};

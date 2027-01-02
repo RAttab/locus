@@ -174,43 +174,50 @@ static void cache_lru_trim_protected(
     }
 }
 
-static void cache_lru_put(
-        struct cache_lru *lru, asset_id id, uint32_t tex,
-        uint32_t w, uint32_t h, bool full_res,
-        uint64_t frame_gen, uint64_t min_keep_frame, uint64_t *tex_gen)
+struct cache_lru_entry
 {
-    if (!tex) return;
+    asset_id id;
+    uint32_t tex;
+    uint32_t w, h;
+    bool full_res;
+};
 
-    size_t bytes = cache_tex_bytes(w, h);
-    struct htable_ret r = htable_get(&lru->map, id);
+static void cache_lru_put(
+        struct cache_lru *lru, struct cache_lru_entry e,
+        uint64_t frame_gen, uint64_t min_keep_frame, uint64_t *out_tex_gen)
+{
+    if (!e.tex) return;
+
+    size_t bytes = cache_tex_bytes(e.w, e.h);
+    struct htable_ret r = htable_get(&lru->map, e.id);
     if (r.ok) {
         struct cache_lru_node *n = (struct cache_lru_node *) (uintptr_t) r.value;
         render_tex_free(n->tex);
         assert(lru->bytes.used >= n->bytes);
         lru->bytes.used -= n->bytes;
-        n->tex = tex;
-        n->w = w;
-        n->h = h;
+        n->tex = e.tex;
+        n->w = e.w;
+        n->h = e.h;
         n->bytes = bytes;
-        n->full_res = full_res;
+        n->full_res = e.full_res;
         n->frame.last = frame_gen;
         lru->bytes.used += bytes;
         cache_lru_touch(lru, n);
-        cache_lru_trim_protected(lru, min_keep_frame, tex_gen);
+        cache_lru_trim_protected(lru, min_keep_frame, out_tex_gen);
         return;
     }
 
     struct cache_lru_node *n = mem_alloc_t(n);
-    n->id = id;
-    n->tex = tex;
-    n->w = w;
-    n->h = h;
+    n->id = e.id;
+    n->tex = e.tex;
+    n->w = e.w;
+    n->h = e.h;
     n->bytes = bytes;
-    n->full_res = full_res;
+    n->full_res = e.full_res;
     n->frame.last = frame_gen;
     cache_lru_push_front(lru, n);
-    (void) htable_put(&lru->map, id, (uint64_t) (uintptr_t) n);
+    (void) htable_put(&lru->map, e.id, (uint64_t) (uintptr_t) n);
     lru->bytes.used += bytes;
     lru->len++;
-    cache_lru_trim_protected(lru, min_keep_frame, tex_gen);
+    cache_lru_trim_protected(lru, min_keep_frame, out_tex_gen);
 }

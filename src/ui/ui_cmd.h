@@ -14,7 +14,7 @@ constexpr size_t ui_cmd_str_max = ui_scope_str_max;
 
 struct ui_cmd_spec
 {
-    struct str name;       // Stable config id ("file.save", "view.light", "area.square")
+    struct str name;       // Stable config id ("file.save", "view.assets", "area.square")
     struct str label;      // Display label ("Toggle Lighting")
     struct str category;   // Grouping ("File", "View", "Lighting", "Showcase", "Help")
     struct str hint;       // Passive input hint for ui_cmd_hint ("Left Drag", "Shift+Wheel")

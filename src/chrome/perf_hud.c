@@ -639,26 +639,26 @@ void chrome_perf_hud_dump(struct strbuf *out)
     strbuf_push(out, '\n');
 
     struct assets_db *db = session_assets_db();
-    if (db) {
-        struct assets_gpu_stats gst = assets_db_gpu_stats(db);
-        size_t bud_mb = gst.canvas.budget >> 20;
-        locus_cleanup(strbuf_free) struct strbuf sz_lru = {0};
-        locus_cleanup(strbuf_free) struct strbuf sz_ws = {0};
-        (void) file_fmt_size(&sz_lru, gst.canvas.used);
-        (void) file_fmt_size(&sz_ws, gst.canvas.working_set);
-        if (gst.auto_budget) {
-            strbuf_fmt(out,
-                    "perf: gpu_cache=auto(%zuMiB) lru_used=%s working_set=%s "
-                    "max_px=%u over_budget=%d\n",
-                    bud_mb, strbuf_cstr(&sz_lru), strbuf_cstr(&sz_ws),
-                    gst.canvas_max_px, (int) gst.over_budget);
-        }
-        else {
-            strbuf_fmt(out,
-                    "perf: gpu_cache=%zuMiB lru_used=%s working_set=%s "
-                    "max_px=%u over_budget=%d\n",
-                    bud_mb, strbuf_cstr(&sz_lru), strbuf_cstr(&sz_ws),
-                    gst.canvas_max_px, (int) gst.over_budget);
-        }
+    if (!db) return;
+
+    struct assets_gpu_stats gst = assets_db_gpu_stats(db);
+    size_t bud_mb = gst.canvas.budget >> 20;
+    locus_cleanup(strbuf_free) struct strbuf sz_lru = {0};
+    locus_cleanup(strbuf_free) struct strbuf sz_ws = {0};
+    (void) file_fmt_size(&sz_lru, gst.canvas.used);
+    (void) file_fmt_size(&sz_ws, gst.canvas.working_set);
+    if (gst.auto_budget) {
+        strbuf_fmt(out,
+                "perf: gpu_cache=auto(%zuMiB) lru_used=%s working_set=%s "
+                "max_px=%u over_budget=%d\n",
+                bud_mb, strbuf_cstr(&sz_lru), strbuf_cstr(&sz_ws),
+                gst.canvas_max_px, (int) gst.over_budget);
+    }
+    else {
+        strbuf_fmt(out,
+                "perf: gpu_cache=%zuMiB lru_used=%s working_set=%s "
+                "max_px=%u over_budget=%d\n",
+                bud_mb, strbuf_cstr(&sz_lru), strbuf_cstr(&sz_ws),
+                gst.canvas_max_px, (int) gst.over_budget);
     }
 }

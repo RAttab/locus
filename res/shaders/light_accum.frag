@@ -108,11 +108,19 @@ const uint wall_flag_inf  = 1u;  // light_wall_flag_inf
 
 // Jimenez (SIGGRAPH 2014) Interleaved Gradient Noise in [0..1) from pixel
 // coordinates `px` [px]; converts penumbra and raymarch quantization into fine
-// high-frequency dither that hides banding (Section 4.4).
+// high-frequency dither that hides banding (Section 4.4). Marked `precise` so
+// async driver uniform-inlining variants cannot reassociate `u_noise_offset`
+// or fuse `gx + gy` into FMA differently across bakes (which `52.9829189 *`
+// would amplify by 53x across integer column thresholds).
 float ign(vec2 px)
 {
-    vec2 q = px + u_noise_offset;
-    return fract(52.9829189 * fract(0.06711056 * q.x + 0.00583715 * q.y));
+    precise vec2 q = px + u_noise_offset;
+    precise float gx = 0.06711056 * q.x;
+    precise float gy = 0.00583715 * q.y;
+    precise float g = fract(gx + gy);
+    precise float s = 52.9829189 * g;
+    precise float res = fract(s);
+    return res;
 }
 
 const int roof_vogel_taps = 8;
@@ -384,41 +392,43 @@ wall_eval_ctx make_wall_eval_ctx(
     ctx.transit_margin = 0.0;
     ctx.transit_step = 0.0;
     ctx.inv_sky_here = 1.0;
-    if (ctx.has_roof_sun) {
-        vec2 r_tex = u_roof_rect.zw / vec2(max(u_roof_vp, ivec2(1)));
-        float r_tex_max = max(r_tex.x, r_tex.y);
-        ctx.roof_back = 3.0 * r_tex_max;
-        ctx.s_roof = (u_roof_h - z_recv) / max(slope, 1e-4);
-        float r_pad = ctx.s_roof * pen_slope + ctx.roof_back;
-        vec2 q_roof = p + d_hat * ctx.s_roof;
-        ctx.roof_ceil_near = all(greaterThanEqual(q_roof, u_roof_rect.xy - vec2(r_pad)))
-            && all(lessThanEqual(q_roof, u_roof_rect.xy + u_roof_rect.zw + vec2(r_pad)));
+    if (!ctx.has_roof_sun) return ctx;
 
-        if (roof_here < 0.99 && u_sun_col.a < 0.999) {
-            float r_tex_min = min(r_tex.x, r_tex.y);
-            ctx.transit_margin = max(ctx.s_roof * pen_slope, ctx.roof_back);
-            ctx.transit_step = max(0.5 * r_tex_min, 1e-3);
-            float s_hi_chk = ctx.s_roof - ctx.roof_back;
-            float s_lo_chk = 0.0;
-            if (s_hi_chk > 1e-4 && clip_ray_box(
-                    p, d_hat, u_roof_rect.xy - vec2(r_pad),
-                    u_roof_rect.xy + u_roof_rect.zw + vec2(r_pad), s_lo_chk, s_hi_chk))
-            {
-                float s_cone_hi = max((u_roof_h - z_recv) / max(slope - pen_slope, 1e-4) - ctx.roof_back, 0.0);
-                vec2 q_end = p + d_hat * s_cone_hi;
-                float tr_pad = s_cone_hi * pen_slope;
-                float r_min, r_max;
-                bool strictly_in;
-                roof_cone_minmax(
-                        min(p, q_end) - vec2(tr_pad), max(p, q_end) + vec2(tr_pad),
-                        r_min, r_max, strictly_in);
-                if (r_max > 0.001) {
-                    ctx.check_transit = true;
-                    ctx.inv_sky_here = 1.0 / max(mix(1.0, u_sun_col.a, roof_here), 1e-4);
-                }
-            }
-        }
+    vec2 r_tex = u_roof_rect.zw / vec2(max(u_roof_vp, ivec2(1)));
+    float r_tex_max = max(r_tex.x, r_tex.y);
+    ctx.roof_back = 3.0 * r_tex_max;
+    ctx.s_roof = (u_roof_h - z_recv) / max(slope, 1e-4);
+    float r_pad = ctx.s_roof * pen_slope + ctx.roof_back;
+    vec2 q_roof = p + d_hat * ctx.s_roof;
+    ctx.roof_ceil_near = all(greaterThanEqual(q_roof, u_roof_rect.xy - vec2(r_pad)))
+        && all(lessThanEqual(q_roof, u_roof_rect.xy + u_roof_rect.zw + vec2(r_pad)));
+
+    if (roof_here >= 0.99 || u_sun_col.a >= 0.999) return ctx;
+
+    float r_tex_min = min(r_tex.x, r_tex.y);
+    ctx.transit_margin = max(ctx.s_roof * pen_slope, ctx.roof_back);
+    ctx.transit_step = max(0.5 * r_tex_min, 1e-3);
+    float s_hi_chk = ctx.s_roof - ctx.roof_back;
+    float s_lo_chk = 0.0;
+    if (s_hi_chk <= 1e-4 || !clip_ray_box(
+            p, d_hat, u_roof_rect.xy - vec2(r_pad),
+            u_roof_rect.xy + u_roof_rect.zw + vec2(r_pad), s_lo_chk, s_hi_chk))
+    {
+        return ctx;
     }
+
+    float s_cone_hi = max((u_roof_h - z_recv) / max(slope - pen_slope, 1e-4) - ctx.roof_back, 0.0);
+    vec2 q_end = p + d_hat * s_cone_hi;
+    float tr_pad = s_cone_hi * pen_slope;
+    float r_min, r_max;
+    bool strictly_in;
+    roof_cone_minmax(
+            min(p, q_end) - vec2(tr_pad), max(p, q_end) + vec2(tr_pad),
+            r_min, r_max, strictly_in);
+    if (r_max <= 0.001) return ctx;
+
+    ctx.check_transit = true;
+    ctx.inv_sky_here = 1.0 / max(mix(1.0, u_sun_col.a, roof_here), 1e-4);
     return ctx;
 }
 
@@ -860,7 +870,7 @@ float march_height_field(
     bool on_self = (z_recv > 0.0);                  // receiver clearance while still on own top
 
     for (int step = 0; step < u_march_cfg.x; ++step) {
-        if (s >= s_limit || occ_max >= 0.99) break;
+        if (s >= s_limit || occ_max >= 0.9999) break;
 
         vec2 huv = height_uv(p + d_hat * s);        // [uv] bottom-up
         if (!(all(greaterThanEqual(huv, vec2(0.0))) && all(lessThan(huv, vec2(1.0))))) break;
@@ -1385,7 +1395,7 @@ vec4 eval_sun_pass(vec2 p, float delta_s)
         vec3 t_sun = eval_sun_roof_walls_joint(
                 p, z_recv, d_hat, slope, pen_slope,
                 u_sun_slice.x, u_sun_slice.y, roof_here, hard, ov.partial, ov.v, ov.j);
-        return vec4(u_sun_col.rgb * sky * t_sun, 0.0);
+        return vec4(u_sun_col.rgb * sky * (ov.partial ? t_sun : (t_sun * ov.avg)), 0.0);
     }
 
     wall_eval_ctx ctx = make_wall_eval_ctx(
@@ -1466,6 +1476,8 @@ vec4 eval_local_pass(vec2 p, vec2 px_world, float delta_px, float delta_s)
     if (r_eff <= 1e-5) r_eff = 0.0;
     float slope = (l.pos_z_rs.z - z_recv) / d;      // dz / d toward light elevation
     float pen_slope = r_eff / d;                    // angular penumbra slope
+    if (pen_slope <= 1e-5) pen_slope = 0.0;
+    hard = hard || (pen_slope <= 0.0);
     // Cap horizontal soft-ray fan so large emitters (r_s > d) never stretch ray_lim
     // sideways past the light center into unrelated surrounding props.
     float horiz_slope = min(l.pos_z_rs.w / d, 0.70);
@@ -1523,21 +1535,24 @@ vec4 eval_local_pass(vec2 p, vec2 px_world, float delta_px, float delta_s)
 
 void main()
 {
-    // Map fragment [px] center -> FBO [uv] (bottom-up) -> [world] (Y-down).
-    vec2 fbo_uv = gl_FragCoord.xy / u_light_vp;     // [uv] bottom-up
-    vec2 t_world = vec2(fbo_uv.x, 1.0 - fbo_uv.y);  // [0..1] Y-down
-    vec2 p = u_world_rect.xy + t_world * u_world_rect.zw; // [world] Y-down
+    // Compute world-space pixel step first (`u_world_rect.zw / u_light_vp` is an
+    // exact dyadic power of two for every tiled cache batch size) and multiply by
+    // exact top-down half-integer pixel coordinates so single-tile, sub-batch,
+    // and full-batch bakes evaluate identical receiver positions `p`.
+    precise vec2 px_world = u_world_rect.zw / u_light_vp;   // [world/px]
+    precise vec2 px_td = vec2(gl_FragCoord.x, u_light_vp.y - gl_FragCoord.y);
+    precise vec2 p = u_world_rect.xy + px_td * px_world;    // [world] Y-down
 
     if (u_pass_mode == pass_ambient) {
+        vec2 fbo_uv = gl_FragCoord.xy / u_light_vp;         // [uv] bottom-up
         fs_hdr = eval_ambient_pass(p, fbo_uv);
         return;
     }
 
     // Lightmap pixel size (`delta_px`) and height-buffer mip-0 texel size (`delta_s`).
-    vec2 px_world = u_world_rect.zw / u_light_vp;   // [world/px]
-    float delta_px = min(px_world.x, px_world.y);   // [world]
+    float delta_px = min(px_world.x, px_world.y);           // [world]
     vec2 h_texel = u_pad_rect.zw / vec2(max(u_height_vp, ivec2(1))); // [world/texel]
-    float delta_s = min(h_texel.x, h_texel.y);      // [world] uniform raymarch step
+    float delta_s = min(h_texel.x, h_texel.y);              // [world] uniform raymarch step
 
     if (u_pass_mode == pass_sun) {
         fs_hdr = eval_sun_pass(p, delta_s);

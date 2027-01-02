@@ -159,12 +159,14 @@ void editor_blur_free(struct editor *);
 void editor_light_free(struct editor *);
 void editor_set_dyn_light(map_id id);
 map_id editor_dyn_light(void);
+void editor_set_live_budget(bool enable);
 void editor_mesh_cache_free(struct editor *);
 void editor_mesh_cache_invalidate(struct editor_mesh_cache *);
 void editor_brush_gpu_free(struct editor *);
 void editor_brush_gpu_track(struct editor *, struct map *);
 void editor_brush_gpu_drop_map(struct editor *, const struct map *);
 void editor_brush_gpu_sweep(struct editor *, const struct map *);
+bool editor_brush_has_chunk_in_bbox(const struct map_brush *, struct bbox);
 void editor_render_invalidate(void);
 
 struct render_proj editor_world_proj(struct rect area);

@@ -43,7 +43,6 @@ enum render_cmd_kind : uint8_t
     render_cmd_quad_masked,
     render_cmd_mesh,
     render_cmd_light_composite,
-    render_cmd_light_tiles,
 };
 
 struct render_cmd
@@ -137,6 +136,7 @@ static struct
         } mesh;
 
         struct render_blur_locs blur;
+        GLuint dummy_tile_arr;
     } gl;
 
     struct mesh scratch;
@@ -279,7 +279,7 @@ static void render_buf_push_cmd(struct render_layer_buf *buf, struct render_cmd 
 {
     struct render_cmd *last = arr_last(&buf->cmds);
     if (likely(last
-            && cmd.kind != render_cmd_light_tiles
+            && cmd.kind != render_cmd_light_composite
             && last->kind == cmd.kind
             && last->blend == cmd.blend
             && last->flags == cmd.flags
@@ -339,16 +339,16 @@ static void render_push_quad(
     render_push_quad_ex(layer, kind, blend, texture, 0, quad);
 }
 
-static void render_push_light_tiles(
+static void render_push_light_composite(
         render_layer layer,
         GLuint albedo_tex,
         GLuint tile_arr_tex,
-        GLuint dyn_tex,
+        GLuint light_tex,
         const struct gpu_quad *hdr_quad,
-        const struct gpu_quad *tile_quads,
-        size_t tile_count)
+        const struct gpu_quad *quads,
+        size_t quad_count)
 {
-    if (!tile_count) return;
+    if (!quad_count) return;
     struct render_pass *pass = render_active_pass();
     assert(layer < pass->layers.top);
 
@@ -358,14 +358,14 @@ static void render_push_light_tiles(
     if (!render_quad_finite(hdr_quad)) return;
 
     struct render_layer_buf *buf = &pass->buf[layer];
-    assert(buf->quads.len + 1U + tile_count <= UINT32_MAX);
+    assert(buf->quads.len + 1U + quad_count <= UINT32_MAX);
 
     arr_push(&buf->quads, *hdr_quad);
     uint32_t first_off = (uint32_t) buf->quads.len;
     uint32_t emitted = 0;
-    for (size_t i = 0; i < tile_count; ++i) {
-        if (!render_quad_finite(&tile_quads[i])) continue;
-        struct gpu_quad q = tile_quads[i];
+    for (size_t i = 0; i < quad_count; ++i) {
+        if (!render_quad_finite(&quads[i])) continue;
+        struct gpu_quad q = quads[i];
         q.meta[1] = 1U + emitted;
         arr_push(&buf->quads, q);
         emitted++;
@@ -376,13 +376,13 @@ static void render_push_light_tiles(
     }
 
     render_buf_push_cmd(buf, (struct render_cmd) {
-        .kind = render_cmd_light_tiles,
+        .kind = render_cmd_light_composite,
         .blend = render_blend_over,
         .offset = first_off,
         .count = emitted,
         .texture = albedo_tex,
-        .texture2 = tile_arr_tex,
-        .texture3 = dyn_tex,
+        .texture2 = tile_arr_tex ? tile_arr_tex : render.gl.dummy_tile_arr,
+        .texture3 = light_tex,
         .has_clip = has_clip,
         .clip = clip,
     });
@@ -445,6 +445,12 @@ static void render_init(void)
             offsetof(struct gpu_mesh_vert, q));
     glVertexArrayAttribBinding(render.gl.mesh.vao, 4, 0);
     glEnableVertexArrayAttrib(render.gl.mesh.vao, 4);
+
+    // 1x1x1 dummy array texture bound on unit 1 when light_composite runs in direct mode.
+    glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &render.gl.dummy_tile_arr);
+    glTextureStorage3D(render.gl.dummy_tile_arr, 1, GL_RGBA16F, 1, 1, 1);
+    glTextureParameteri(render.gl.dummy_tile_arr, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTextureParameteri(render.gl.dummy_tile_arr, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 }
 
 static void render_close(void)
@@ -468,6 +474,7 @@ static void render_close(void)
         if (render.gl.mesh.vao) glDeleteVertexArrays(1, &render.gl.mesh.vao);
         if (render.gl.mesh.vbo.id) glDeleteBuffers(1, &render.gl.mesh.vbo.id);
         if (render.gl.mesh.ebo.id) glDeleteBuffers(1, &render.gl.mesh.ebo.id);
+        if (render.gl.dummy_tile_arr) glDeleteTextures(1, &render.gl.dummy_tile_arr);
     }
 
     mesh_free(&render.scratch);

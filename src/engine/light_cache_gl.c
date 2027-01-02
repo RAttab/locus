@@ -8,201 +8,6 @@
 
 
 // -----------------------------------------------------------------------------
-// cache state & types
-// -----------------------------------------------------------------------------
-
-constexpr int32_t light_cache_min_lod = -3;
-constexpr int32_t light_cache_max_lod = 3;
-
-struct light_cache_slot
-{
-    int32_t k;
-    int32_t tx, ty;
-    uint32_t layer;
-    struct { uint32_t prev, next; } lru;
-    struct { uint64_t active, fallback; } frame;
-    bool occupied;
-    bool valid;
-    bool dirty;
-};
-
-struct light_cache_todo
-{
-    int32_t tx, ty;
-    double dist2;
-};
-
-struct light_cache_bounds
-{
-    int32_t tx0, ty0, tx1, ty1;
-};
-
-struct render_light_cache
-{
-    float base_ppc;
-    float overscan;
-    struct render_light_opts quality;
-    struct render_light_env env;
-    struct { uint64_t id, rt_gen; } roof;
-
-    arr(struct render_light_wall) walls;
-    arr(struct render_light_src) statics;
-    arr(struct render_light_src) dyns;
-
-    struct
-    {
-        struct render_light *rl;
-        struct { bool walls, env, statics; } dirty;
-    } baker;
-
-    struct
-    {
-        struct render_light *rl;
-        int8_t lod;
-        int32_t tx0, ty0, nx, ny;
-        bool heights_valid;
-        bool walls_dirty;
-        bool srcs_dirty;
-    } batch;
-
-    struct
-    {
-        GLuint tex_arr;
-        GLuint zero_tex;
-        uint32_t cap;
-        size_t vram_bytes;
-    } pool;
-
-    struct light_cache_slot *slots;
-    uint32_t resident_count;
-    struct htable index;
-    struct { uint32_t head, tail; } lru;
-
-    arr(struct light_cache_todo) todo;
-
-    struct
-    {
-        sys_ts cpu, gpu;
-        double est_gpu_ns;
-        struct { uint64_t seq; uint32_t baked; } ring[4];
-    } budget;
-
-    struct
-    {
-        struct render_light *rl;
-        struct { struct render_proj world; struct dim vp; bool has; } height;
-        bool dirty_heights;
-        bool dirty_walls;
-        bool dirty_env;
-        bool dirty_quality;
-        bool dirty_lights;
-    } dyn;
-
-    struct { int32_t k; bool has_k; } lod;
-
-    struct
-    {
-        struct render_light_cache_view view;
-        uint64_t frame_seq;
-        uint64_t baked_count;
-        size_t pending;
-    } state;
-};
-
-
-// -----------------------------------------------------------------------------
-// shared geometry & lookup helpers
-// -----------------------------------------------------------------------------
-
-static inline uint64_t light_cache_key(int32_t k, int32_t tx, int32_t ty)
-{
-    assert(k >= light_cache_min_lod && k <= light_cache_max_lod);
-    uint64_t k_bits = (uint64_t) (k + 4) << 60;
-    uint64_t x_bits = ((uint64_t) (uint32_t) tx & 0x3FFFFFFFULL) << 30;
-    uint64_t y_bits = ((uint64_t) (uint32_t) ty & 0x3FFFFFFFULL);
-    return k_bits | x_bits | y_bits;
-}
-
-static inline double light_cache_ppc(float base_ppc, int32_t k)
-{
-    return (double) base_ppc * exp2((double) k);
-}
-
-static inline double light_cache_tile_span(float base_ppc, int32_t k)
-{
-    return (double) render_light_tile_inner_px / light_cache_ppc(base_ppc, k);
-}
-
-static inline double light_cache_gutter_span(float base_ppc, int32_t k)
-{
-    return (double) render_light_tile_gutter_px / light_cache_ppc(base_ppc, k);
-}
-
-static inline struct bbox light_cache_tile_inner_box(
-        float base_ppc, int32_t k, int32_t tx, int32_t ty)
-{
-    double w = light_cache_tile_span(base_ppc, k);
-    return make_bbox(
-            (double) tx * w, (double) ty * w,
-            (double) (tx + 1) * w, (double) (ty + 1) * w);
-}
-
-static inline struct bbox light_cache_tile_pad_box(
-        float base_ppc, int32_t k, int32_t tx, int32_t ty)
-{
-    double w = light_cache_tile_span(base_ppc, k);
-    double g = light_cache_gutter_span(base_ppc, k);
-    return make_bbox(
-            (double) tx * w - g, (double) ty * w - g,
-            (double) (tx + 1) * w + g, (double) (ty + 1) * w + g);
-}
-
-static inline int32_t light_cache_floor_div_pow2(int32_t v, int32_t shift)
-{
-    int64_t s = 1LL << shift;
-    if (v >= 0) return (int32_t) ((int64_t) v / s);
-    return (int32_t) (-((-(int64_t) v + s - 1LL) / s));
-}
-
-static struct light_cache_slot *light_cache_lookup(
-        const struct render_light_cache *c, int32_t k, int32_t tx, int32_t ty)
-{
-    if (k < light_cache_min_lod || k > light_cache_max_lod) return nullptr;
-    struct htable_ret r = htable_get(&c->index, light_cache_key(k, tx, ty));
-    if (!r.ok) return nullptr;
-    struct light_cache_slot *s = &c->slots[r.value - 1U];
-    if (!s->occupied || s->k != k || s->tx != tx || s->ty != ty) return nullptr;
-    return s;
-}
-
-static inline int32_t light_cache_clamp_tile_coord(double v)
-{
-    double f = floor(v);
-    if (!isfinite(f)) f = (f > 0.0) ? 5e8 : ((f < 0.0) ? -5e8 : 0.0);
-    return (int32_t) (int64_t) locus_bound(f, -5e8, 5e8);
-}
-
-static struct light_cache_bounds light_cache_tile_bounds(
-        float base_ppc, int32_t k, struct render_proj area)
-{
-    double w = light_cache_tile_span(base_ppc, k);
-    double eps = 1e-9 * w;
-    int32_t tx0 = light_cache_clamp_tile_coord(area.x / w);
-    int32_t ty0 = light_cache_clamp_tile_coord(area.y / w);
-    int32_t tx1 = light_cache_clamp_tile_coord((area.x + area.w - eps) / w);
-    int32_t ty1 = light_cache_clamp_tile_coord((area.y + area.h - eps) / w);
-    if (tx1 < tx0) tx1 = tx0;
-    if (ty1 < ty0) ty1 = ty0;
-    return (struct light_cache_bounds) {
-        .tx0 = tx0,
-        .ty0 = ty0,
-        .tx1 = tx1,
-        .ty1 = ty1,
-    };
-}
-
-
-// -----------------------------------------------------------------------------
 // gl pool, baker & dynamic overlay
 // -----------------------------------------------------------------------------
 
@@ -265,6 +70,7 @@ static void light_cache_gl_copy_layer(struct render_light_cache *c, uint32_t lay
     if (!engine_has_gl() || !c->baker.rl) return;
     assert(layer < c->pool.cap);
 
+    engine_perf_scope(engine_perf_stage_light_accum, true);
     GLuint src_tex = (GLuint) render_light_tex(c->baker.rl);
     GLsizei full_px = (GLsizei) render_light_tile_full_px;
     glCopyImageSubData(
@@ -273,6 +79,10 @@ static void light_cache_gl_copy_layer(struct render_light_cache *c, uint32_t lay
             full_px, full_px, 1);
 }
 
+// Copy one 272x272 tile (256px inner + 8px gutter on all sides) out of the
+// contiguous batch FBO. Adjacent tiles overlap their 8px gutters inside the
+// batch FBO, and dy_fbo is measured from the bottom (Y-up GL) while tile ty
+// grows downward (Y-down world).
 static void light_cache_gl_copy_batch_tile(
         struct render_light_cache *c, uint32_t layer, int32_t dx, int32_t dy_fbo)
 {
@@ -280,6 +90,7 @@ static void light_cache_gl_copy_batch_tile(
     assert(layer < c->pool.cap);
     assert(dx >= 0 && dy_fbo >= 0);
 
+    engine_perf_scope(engine_perf_stage_light_accum, true);
     GLuint src_tex = (GLuint) render_light_tex(c->batch.rl);
     GLsizei full_px = (GLsizei) render_light_tile_full_px;
     GLint src_x = (GLint) dx * (GLint) render_light_tile_inner_px;
@@ -318,6 +129,10 @@ static struct render_light_opts light_cache_gl_bake_opts(
     bopts.world_area = world_area;
     bopts.scale = 1.0f;
     bopts.overscan = c->overscan;
+    // Anchor IGN dithering to world-locked pixel coordinates at the FBO's
+    // bottom-left corner (tx0, ty1+1 in Y-down world -> GL Y-up gl_FragCoord)
+    // so single-tile bakes, multi-tile batches, and adjacent tiles share the
+    // exact same noise phase across tile seams.
     int64_t nox = (int64_t) tx0 * (int64_t) render_light_tile_inner_px
         - (int64_t) render_light_tile_gutter_px;
     int64_t noy = -((int64_t) ty1 + 1LL) * (int64_t) render_light_tile_inner_px
@@ -416,17 +231,76 @@ static void light_cache_gl_sync_batch(
         light_cache_gl_sync_statics(c, c->batch.rl);
         c->batch.srcs_dirty = false;
     }
-    if (!c->batch.heights_valid) {
-        if (!c->quality.disable_obj_shadows) {
-            if (!fresh) render_light_objs_clear(c->batch.rl);
-            if (stamp_fn)
-                stamp_fn(c->batch.rl, render_light_pad_area(c->batch.rl), stamp_ctx);
-            c->batch.heights_valid = true;
-        }
-        else if (!fresh && c->batch.rl->cache.has_objs) {
-            render_light_objs_clear(c->batch.rl);
-        }
+    if (c->batch.heights_valid) return;
+
+    if (!c->quality.disable_obj_shadows) {
+        if (!fresh) render_light_objs_clear(c->batch.rl);
+        if (stamp_fn)
+            stamp_fn(c->batch.rl, render_light_pad_area(c->batch.rl), stamp_ctx);
+        c->batch.heights_valid = true;
     }
+    else if (!fresh && c->batch.rl->cache.has_objs) {
+        render_light_objs_clear(c->batch.rl);
+    }
+}
+
+static struct render_light_opts light_cache_gl_dyn_opts(
+        const struct render_light_cache *c, struct render_light_cache_view view)
+{
+    struct render_light_opts dopts = c->quality;
+    dopts.viewport = view.viewport;
+    dopts.world_area = view.world_area;
+    dopts.overscan = c->overscan;
+    dopts.disable_contact_ao = true;
+    dopts.noise_offset = (typeof(dopts.noise_offset)) { 0.0f, 0.0f };
+
+    // Cap dyn.rl's pixel density to match the static tile cache's active LOD
+    // (or quality-scaled viewport, whichever is smaller) so deep zoom (e.g. 700%)
+    // never allocates a 6000x5000 height buffer for a single dynamic light.
+    double raw_lw = round((double) view.viewport.w * (double) dopts.scale);
+    double raw_lh = round((double) view.viewport.h * (double) dopts.scale);
+    double lod_ppc = c->lod.has_k
+        ? light_cache_ppc(c->base_ppc, c->lod.k)
+        : f64_pos_or((double) view.target_ppc, (double) c->base_ppc);
+    double cap_lw = ceil(view.world_area.w * lod_ppc);
+    double cap_lh = ceil(view.world_area.h * lod_ppc);
+    if (cap_lw < raw_lw || cap_lh < raw_lh) {
+        dopts.viewport = make_dim(
+                (unit) locus_bound(fmin(raw_lw, cap_lw), 1.0, (double) INT32_MAX),
+                (unit) locus_bound(fmin(raw_lh, cap_lh), 1.0, (double) INT32_MAX));
+        dopts.scale = 1.0f;
+    }
+    return dopts;
+}
+
+static bool light_cache_gl_dyn_ensure(
+        struct render_light_cache *c, struct render_light_opts dopts)
+{
+    if (!c->dyn.rl) {
+        c->dyn.rl = render_light_alloc(dopts);
+        c->dyn.dirty_walls = true;
+        c->dyn.dirty_env = true;
+        c->dyn.dirty_lights = true;
+        c->dyn.dirty_heights = true;
+        c->dyn.dirty_quality = false;
+        return true;
+    }
+
+    bool scale_diff = fabsf(dopts.scale - c->dyn.rl->opts.scale) > 1e-6f;
+    if (c->dyn.dirty_quality || scale_diff) {
+        if (scale_diff || fabsf(dopts.overscan - c->dyn.rl->opts.overscan) > 1e-6f)
+            c->dyn.dirty_heights = true;
+        render_light_set_quality(c->dyn.rl, dopts);
+        c->dyn.dirty_quality = false;
+    }
+    if (c->dyn.rl->opts.viewport.w != dopts.viewport.w ||
+        c->dyn.rl->opts.viewport.h != dopts.viewport.h ||
+        !render_proj_eq(c->dyn.rl->opts.world_area, dopts.world_area))
+    {
+        render_light_resize(c->dyn.rl, dopts.viewport, dopts.world_area);
+        return true;
+    }
+    return false;
 }
 
 static void light_cache_gl_solve_dyn(
@@ -435,61 +309,30 @@ static void light_cache_gl_solve_dyn(
         render_light_stamp_fn stamp_fn,
         void *stamp_ctx)
 {
+    constexpr uint32_t dyn_idle_release_frames = 60U;
     if (!c->dyns.len) {
-        if (c->dyn.rl && c->dyn.dirty_lights) {
+        if (!c->dyn.rl) return;
+        if (c->dyn.dirty_lights) {
             render_light_dyn_clear(c->dyn.rl);
             c->dyn.dirty_lights = false;
         }
+        if (++c->dyn.idle_frames >= dyn_idle_release_frames) {
+            render_light_free(c->dyn.rl);
+            c->dyn = (typeof(c->dyn)) {0};
+        }
         return;
     }
+    c->dyn.idle_frames = 0U;
 
-    struct render_light_opts dopts = c->quality;
-    dopts.viewport = view.viewport;
-    dopts.world_area = view.world_area;
-    dopts.overscan = c->overscan;
-    dopts.disable_contact_ao = true;
-    dopts.noise_offset = (typeof(dopts.noise_offset)) { 0.0f, 0.0f };
-
-    struct render_light_env denv = c->env;
-    denv.ambient.out.intensity = 0.0f;
-    denv.ambient.in.intensity = 0.0f;
-    denv.sun.on = false;
-    denv.ao.radius = 0.0f;
-    denv.ao.strength = 0.0f;
-
-    bool resized = false;
-    if (!c->dyn.rl) {
-        c->dyn.rl = render_light_alloc(dopts);
-        c->dyn.dirty_walls = true;
-        c->dyn.dirty_env = true;
-        c->dyn.dirty_lights = true;
-        c->dyn.dirty_heights = true;
-        c->dyn.dirty_quality = false;
-        resized = true;
-    }
-    else {
-        if (c->dyn.dirty_quality) {
-            if (fabsf(dopts.scale - c->dyn.rl->opts.scale) > 1e-6f ||
-                fabsf(dopts.overscan - c->dyn.rl->opts.overscan) > 1e-6f)
-                c->dyn.dirty_heights = true;
-            render_light_set_quality(c->dyn.rl, dopts);
-            c->dyn.dirty_quality = false;
-        }
-        if (c->dyn.rl->opts.viewport.w != view.viewport.w ||
-            c->dyn.rl->opts.viewport.h != view.viewport.h ||
-            !render_proj_eq(c->dyn.rl->opts.world_area, view.world_area))
-        {
-            render_light_resize(c->dyn.rl, view.viewport, view.world_area);
-            resized = true;
-        }
-    }
+    struct render_light_opts dopts = light_cache_gl_dyn_opts(c, view);
+    bool resized = light_cache_gl_dyn_ensure(c, dopts);
 
     if (c->dyn.dirty_walls) {
         light_cache_gl_sync_walls(c, c->dyn.rl);
         c->dyn.dirty_walls = false;
     }
     if (c->dyn.dirty_env) {
-        render_light_set_env(c->dyn.rl, denv);
+        render_light_set_env(c->dyn.rl, (struct render_light_env) {0});
         c->dyn.dirty_env = false;
     }
     if (c->dyn.dirty_lights) {
@@ -501,17 +344,17 @@ static void light_cache_gl_solve_dyn(
 
     bool view_changed = resized
         || !c->dyn.height.has
-        || c->dyn.height.vp.w != view.viewport.w
-        || c->dyn.height.vp.h != view.viewport.h
-        || !render_proj_eq(c->dyn.height.world, view.world_area);
+        || c->dyn.height.vp.w != dopts.viewport.w
+        || c->dyn.height.vp.h != dopts.viewport.h
+        || !render_proj_eq(c->dyn.height.world, dopts.world_area);
     if (c->dyn.dirty_heights || view_changed) {
         render_light_objs_clear(c->dyn.rl);
         if (stamp_fn && !c->quality.disable_obj_shadows)
             stamp_fn(c->dyn.rl, render_light_pad_area(c->dyn.rl), stamp_ctx);
         c->dyn.dirty_heights = false;
         c->dyn.height.has = true;
-        c->dyn.height.world = view.world_area;
-        c->dyn.height.vp = view.viewport;
+        c->dyn.height.world = dopts.world_area;
+        c->dyn.height.vp = dopts.viewport;
     }
 
     render_light_solve(c->dyn.rl);
@@ -590,6 +433,9 @@ static void light_cache_push_quad(
         q.aux0[3] = 0.0f;
     }
     else {
+        // Map clipped world rect into the tile's inner [gutter, gutter+inner]
+        // UV span, flipping Y from Y-down world space to Y-up GL texture V and
+        // clamping to texel centers so linear filtering stays inside the tile.
         double wx0 = cc->world_area.x + ((sx0 - bx0) / bw) * vw;
         double wx1 = cc->world_area.x + ((sx1 - bx0) / bw) * vw;
         double wy0 = cc->world_area.y + ((sy0 - by0) / bh) * vh;
@@ -614,50 +460,72 @@ static void light_cache_push_quad(
     arr_push(&cc->quads, q);
 }
 
-static bool light_cache_emit_children(
-        struct light_cache_comp_ctx *cc, int32_t k, int32_t tx, int32_t ty, struct bbox w_clip)
+static bool light_cache_has_descendant(
+        const struct render_light_cache *c, struct light_tile_coord tc, int32_t depth)
 {
-    if (k + 1 > light_cache_max_lod) return false;
-    const struct render_light_cache *c = cc->c;
-    bool any_child = false;
-    const struct light_cache_slot *ch[4] = {0};
-    for (int32_t i = 0; i < 4; ++i) {
-        ch[i] = light_cache_lookup(c, k + 1, tx * 2 + (i & 1), ty * 2 + (i >> 1));
-        if (ch[i] && ch[i]->valid) any_child = true;
+    if (tc.k + 1 > light_cache_max_lod || depth <= 0) return false;
+    for (int32_t cy = 0; cy < 2; ++cy) {
+        for (int32_t cx = 0; cx < 2; ++cx) {
+            struct light_tile_coord child = { tc.k + 1, tc.tx * 2 + cx, tc.ty * 2 + cy };
+            const struct light_cache_slot *s =
+                light_cache_lookup(c, child.k, child.tx, child.ty);
+            if (s && s->valid) return true;
+            if (depth > 1 && light_cache_has_descendant(c, child, depth - 1))
+                return true;
+        }
     }
-    if (!any_child) return false;
+    return false;
+}
 
-    for (int32_t i = 0; i < 4; ++i) {
-        struct bbox cbox = light_cache_tile_inner_box(
-                c->base_ppc, k + 1, tx * 2 + (i & 1), ty * 2 + (i >> 1));
+static bool light_cache_emit_children(
+        struct light_cache_comp_ctx *cc, struct light_tile_coord tc,
+        struct bbox w_clip, int32_t depth)
+{
+    if (tc.k + 1 > light_cache_max_lod || depth <= 0) return false;
+    const struct render_light_cache *c = cc->c;
+    if (!light_cache_has_descendant(c, tc, depth)) return false;
+
+    for (size_t i = 0; i < 4U; ++i) {
+        struct light_tile_coord child = {
+            .k = tc.k + 1,
+            .tx = tc.tx * 2 + (int32_t) (i & 1U),
+            .ty = tc.ty * 2 + (int32_t) (i >> 1U),
+        };
+        const struct light_cache_slot *ch =
+            light_cache_lookup(c, child.k, child.tx, child.ty);
+        struct bbox cbox = light_cache_tile_inner_box(c->base_ppc, child.k, child.tx, child.ty);
         struct bbox c_clip = make_bbox(
                 fmax(w_clip.x0, cbox.x0), fmax(w_clip.y0, cbox.y0),
                 fmin(w_clip.x1, cbox.x1), fmin(w_clip.y1, cbox.y1));
         if (bbox_empty(c_clip)) continue;
-        uint32_t lyr = (ch[i] && ch[i]->valid) ? ch[i]->layer : UINT32_MAX;
-        light_cache_push_quad(cc, c_clip, cbox, lyr);
+        if (ch && ch->valid) {
+            light_cache_push_quad(cc, c_clip, cbox, ch->layer);
+        }
+        else if (!light_cache_emit_children(cc, child, c_clip, depth - 1)) {
+            light_cache_push_quad(cc, c_clip, cbox, UINT32_MAX);
+        }
     }
     return true;
 }
 
 static void light_cache_emit_tile(
-        struct light_cache_comp_ctx *cc, int32_t k, int32_t tx, int32_t ty, struct bbox w_clip)
+        struct light_cache_comp_ctx *cc, struct light_tile_coord tc, struct bbox w_clip)
 {
     const struct render_light_cache *c = cc->c;
-    struct bbox inner = light_cache_tile_inner_box(c->base_ppc, k, tx, ty);
+    struct bbox inner = light_cache_tile_inner_box(c->base_ppc, tc.k, tc.tx, tc.ty);
 
     // Tier 1: exact tile (clean or stale).
-    const struct light_cache_slot *s = light_cache_lookup(c, k, tx, ty);
+    const struct light_cache_slot *s = light_cache_lookup(c, tc.k, tc.tx, tc.ty);
     if (s && s->valid) {
         light_cache_push_quad(cc, w_clip, inner, s->layer);
         return;
     }
 
     // Tier 2: nearest valid ancestor.
-    for (int32_t dk = 1; k - dk >= light_cache_min_lod; ++dk) {
-        int32_t ak = k - dk;
-        int32_t atx = light_cache_floor_div_pow2(tx, dk);
-        int32_t aty = light_cache_floor_div_pow2(ty, dk);
+    for (int32_t dk = 1; tc.k - dk >= light_cache_min_lod; ++dk) {
+        int32_t ak = tc.k - dk;
+        int32_t atx = light_cache_floor_div_pow2(tc.tx, dk);
+        int32_t aty = light_cache_floor_div_pow2(tc.ty, dk);
         const struct light_cache_slot *anc = light_cache_lookup(c, ak, atx, aty);
         if (anc && anc->valid) {
             struct bbox anc_box = light_cache_tile_inner_box(c->base_ppc, ak, atx, aty);
@@ -666,8 +534,8 @@ static void light_cache_emit_tile(
         }
     }
 
-    // Tier 3: valid 2x2 children at k + 1, falling back per quadrant to Tier 4.
-    if (light_cache_emit_children(cc, k, tx, ty, w_clip)) return;
+    // Tier 3: valid 2x2 children at k + 1 (and k + 2 grandchildren), falling back to Tier 4.
+    if (light_cache_emit_children(cc, tc, w_clip, 2)) return;
 
     // Tier 4: fallback ambient color.
     light_cache_push_quad(cc, w_clip, inner, UINT32_MAX);
@@ -707,7 +575,7 @@ static void light_cache_emit_visible(struct light_cache_comp_ctx *cc)
                     fmax(view_box.x0, inner.x0), fmax(view_box.y0, inner.y0),
                     fmin(view_box.x1, inner.x1), fmin(view_box.y1, inner.y1));
             if (!bbox_empty(w_clip))
-                light_cache_emit_tile(cc, k, tx, ty, w_clip);
+                light_cache_emit_tile(cc, (struct light_tile_coord) { k, tx, ty }, w_clip);
         }
     }
 }
@@ -722,26 +590,10 @@ void render_light_cache_composite(
     assert(c);
     assert(albedo);
     assert(!render_target_is_active(albedo));
-    if (dst.w <= 0 || dst.h <= 0) return;
 
-    if (!engine_has_gl()) {
-        render_rect(layer, dst, (struct render_rect_opts) {
-            .fill = make_rgba(40, 44, 50, 255),
-        });
-        return;
-    }
-
-    struct render_xform xf = {0};
-    if (!render_xform_init(render_proj_nil(), &xf)) return;
-
-    struct bbox box = render_xform_rect(&xf, dst);
-    float bw = (float) (box.x1 - box.x0);
-    float bh = (float) (box.y1 - box.y0);
-    if (!f32_is_pos(bw) || !f32_is_pos(bh)) return;
-
+    struct bbox box = {0};
     struct gpu_quad hdr_quad = {0};
-    light_composite_pack_quad(
-            opts, (float) box.x0, (float) box.y0, 1.0f / bw, 1.0f / bh, uv_nil(), &hdr_quad);
+    if (!light_composite_begin(layer, dst, opts, &box, &hdr_quad)) return;
 
     float amb_lin[4] = {0};
     rgba_to_linear_premul(c->env.ambient.out.color, amb_lin);
@@ -755,7 +607,7 @@ void render_light_cache_composite(
     };
     light_cache_emit_visible(&cc);
 
-    render_push_light_tiles(
+    render_push_light_composite(
             layer,
             (GLuint) render_target_tex(albedo),
             c->pool.tex_arr,

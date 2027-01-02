@@ -3072,10 +3072,10 @@ static void t_light_roof_corner_penumbra_smooth(void)
     render_layer_pop();
     render_target_end();
 
-    for (size_t i = 0; i < 4; ++i) {
+    for (size_t i = 0; i < array_len(rpts); ++i) {
         render_light_wall(rl, (struct render_light_wall) {
             .a = rpts[i],
-            .b = rpts[(i + 1) % 4],
+            .b = rpts[(i + 1) % array_len(rpts)],
             .height = 3.0f,
         });
     }
@@ -3430,127 +3430,6 @@ static void t_light_h_batch_coalescing_and_layer_flush(void)
     render_tex_free(tex_a);
     render_tex_free(tex_b);
     render_light_free(rl);
-    render_target_free(albedo);
-    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
-    engine_close();
-}
-
-static void light_setup_dyn_denoise_scene(
-        struct render_light *rl, const struct render_target *roof, const struct poly *obj)
-{
-    render_light_set_env(rl, (struct render_light_env) {
-        .ambient = {
-            .out = { .color = rgba_white(), .intensity = 0.08f },
-            .in  = { .color = rgba_white(), .intensity = 0.03f },
-        },
-        .roof_mask = roof,
-        .roof_height = 5.0f,
-        .sun = {
-            .on = true, .color = make_rgba(240, 225, 200, 255), .intensity = 0.6f,
-            .azimuth = 0.5f, .elevation = 0.7f, .angular_radius = 0.05f,
-        },
-    });
-    render_light_wall(rl, (struct render_light_wall) {
-        .a = make_pt(48.0, 24.0), .b = make_pt(48.0, 104.0), .height = 6.0f, .opacity = 1.0f,
-    });
-    render_light_obj_poly(rl, obj, 4.0f, 1.0f);
-    render_light_add(rl, (struct render_light_src) {
-        .pos = make_pt(30.0, 64.0), .z = 4.0f, .radius = 36.0f, .source_radius = 2.0f,
-        .center = make_rgba(120, 180, 255, 255), .intensity = 0.9f,
-    });
-}
-
-static void t_light_scissored_dyn_denoise_parity(void)
-{
-    const struct dim vp = make_dim(128, 128);
-    require(expect(engine_init_headless((struct engine_headless_opts) {
-        .size = vp, .no_msaa = true,
-    })));
-
-    struct render_target *albedo = light_make_albedo(vp, rgba_white());
-    struct render_target *roof = render_target_alloc((struct render_target_opts) {
-        .viewport = vp, .fmt = render_target_fmt_r8, .samples = 0,
-    });
-    require_not_null(roof);
-    render_target_begin(roof, rgba_black());
-    {
-        render_layer l = render_layer_push(1);
-        render_rect(l, make_rect(16, 16, 40, 96), (struct render_rect_opts) { .fill = rgba_white() });
-        render_layer_pop();
-    }
-    render_target_end();
-
-    locus_cleanup(poly_free) struct poly obj = {0};
-    poly_add_rect(&obj, 70.0, 56.0, 10.0, 16.0, poly_ring_outer);
-
-    const struct render_light_opts opts = {
-        .viewport = vp,
-        .world_area = render_proj_rect(make_rect(0, 0, 128, 128)),
-        .disable_contact_ao = true,
-        .denoise_shadows = true,
-    };
-    const struct render_light_composite_opts comp = { .shoulder_knee = 1.0f };
-
-    struct render_light *rl = render_light_alloc(opts);
-    require_not_null(rl);
-    light_setup_dyn_denoise_scene(rl, roof, &obj);
-    locus_cleanup(image_free) struct image img_base = light_solve_and_read(vp, rl, albedo, comp);
-    expect(rl->denoise.base.valid);
-
-    static constexpr struct pt drag_pts[] = {
-        { 26.0, 30.0 },
-        { 58.0, 38.0 },
-        { 94.0, 74.0 },
-        { 40.0, 96.0 },
-    };
-
-    for (size_t i = 0; i <= array_len(drag_pts); ++i) {
-        bool has_dyn = i < array_len(drag_pts);
-        render_light_dyn_clear(rl);
-        struct render_light_src dyn = {0};
-        if (has_dyn) {
-            dyn = (struct render_light_src) {
-                .pos = drag_pts[i], .z = 3.0f, .radius = 22.0f, .source_radius = 1.5f,
-                .center = make_rgba(255, 160, 80, 255), .intensity = 1.1f,
-            };
-            render_light_dyn_add(rl, dyn);
-        }
-        locus_cleanup(image_free) struct image img_scissor = light_solve_and_read(vp, rl, albedo, comp);
-        expect_eq(rl->denoise.has_prev_dyn, has_dyn);
-
-        // Full-frame un-scissored reference solves dyn as static so base.valid is unused.
-        struct render_light *rl_ref = render_light_alloc(opts);
-        require_not_null(rl_ref);
-        light_setup_dyn_denoise_scene(rl_ref, roof, &obj);
-        if (has_dyn) render_light_add(rl_ref, dyn);
-        locus_cleanup(image_free) struct image img_full = light_solve_and_read(vp, rl_ref, albedo, comp);
-
-        int max_diff = 0;
-        for (uint32_t y = 0; y < (uint32_t) vp.h; ++y) {
-            for (uint32_t x = 0; x < (uint32_t) vp.w; ++x) {
-                struct rgba a = *image_at(&img_scissor, x, y);
-                struct rgba b = *image_at(&img_full, x, y);
-                int dr = abs((int) a.r - (int) b.r);
-                int dg = abs((int) a.g - (int) b.g);
-                int db = abs((int) a.b - (int) b.b);
-                int da = abs((int) a.a - (int) b.a);
-                max_diff = locus_max(max_diff, locus_max(locus_max(dr, dg), locus_max(db, da)));
-            }
-        }
-        expect_le(max_diff, 1);
-
-        // Explicitly confirm previous drag positions leave no stale trails outside active dyn box.
-        for (size_t j = 0; j < array_len(drag_pts); ++j) {
-            if (has_dyn && pt_dist(drag_pts[j], dyn.pos) <= 46.0) continue;
-            uint32_t px = (uint32_t) drag_pts[j].x;
-            uint32_t py = (uint32_t) drag_pts[j].y;
-            engine_check_px(test_loc_here(), &img_scissor, px, py, *image_at(&img_base, px, py), 1);
-        }
-        render_light_free(rl_ref);
-    }
-
-    render_light_free(rl);
-    render_target_free(roof);
     render_target_free(albedo);
     expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
     engine_close();
@@ -4651,6 +4530,421 @@ static void t_light_huge_finite_coords_no_ub(void)
     engine_close();
 }
 
+static void t_light_sun_roof_joint_obj_umbra_no_spike(void)
+{
+    const struct dim vp = make_dim(256, 256);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    struct render_proj world = make_render_proj(0.0, 0.0, 8.0, 8.0);
+
+    struct render_target *roof = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(64, 128),
+        .area = make_rect(0, 0, 64, 128),
+        .scale = { 1.0f, 1.0f },
+        .fmt = render_target_fmt_r8,
+    });
+    require_not_null(roof);
+    render_target_begin(roof, rgba_white());
+    render_target_end();
+
+    struct render_light *rl = render_light_alloc((struct render_light_opts) {
+        .viewport = vp,
+        .world_area = world,
+        .scale = 1.0f,
+        .overscan = 4.0f,
+        .disable_contact_ao = true,
+        .soft_obj_shadows = false,
+    });
+    require_not_null(rl);
+
+    // Low-angle sunset sun (matching Cows) casts a wide roof penumbra overlapping an
+    // object's 0.5-tall shadow across ~120 slanted rows, reliably hitting ov in (1e-5, 1e-4].
+    render_light_set_env(rl, (struct render_light_env) {
+        .ambient = {
+            .out = { .color = make_rgba(30, 30, 40, 255), .intensity = 1.0f },
+            .in = { .color = make_rgba(30, 30, 40, 255), .intensity = 1.0f },
+        },
+        .roof_mask = roof,
+        .roof_area = make_render_proj(8.0, 0.0, 6.0, 8.0),
+        .roof_height = 2.0f,
+        .sun = {
+            .on = true,
+            .color = rgba_white(),
+            .intensity = 1.5f,
+            .indoor_atten = 0.65f,
+            .azimuth = 2.65f,
+            .elevation = 0.30f,
+            .angular_radius = 0.07f,
+        },
+    });
+
+    locus_cleanup(poly_free) struct poly obj = {0};
+    poly_add_rect(&obj, 4.0, 1.0, 1.0, 5.0, poly_ring_outer);
+    render_light_obj_poly(rl, &obj, 0.5f, 1.0f);
+
+    locus_cleanup(image_free) struct image img = light_solve_and_read(
+            vp, rl, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+
+    // Along every row crossing the object shadow tip into the umbra (strictly on ground,
+    // x < 128 where obj starts), luminance must decrease smoothly without any bright spike
+    // at ov in (1e-5, 1e-4].
+    int max_jump = 0;
+    for (uint32_t y = 100; y <= 180; ++y) {
+        uint8_t prev = image_at(&img, 48, y)->r;
+        for (uint32_t x = 49; x <= 124; ++x) {
+            uint8_t cur = image_at(&img, x, y)->r;
+            int jump = (int) cur - (int) prev;
+            if (jump > max_jump) max_jump = jump;
+            prev = cur;
+        }
+    }
+    expect_gt(image_at(&img, 48, 128)->r, 100);
+    expect_lt(image_at(&img, 120, 128)->r, 50);
+    expect_le(max_jump, 40);
+
+    render_light_free(rl);
+    render_target_free(roof);
+    render_target_free(albedo);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_light_cache_subbatch_defer_and_idle_vram(void)
+{
+    const struct dim vp = make_dim(512, 512);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    uint64_t vram0 = engine_vram_snapshot(false).bytes[engine_vram_lighting_rts];
+    struct render_light_cache *c = render_light_cache_alloc((struct render_light_cache_opts) {
+        .max_layers = 32U,
+        .base_ppc = 64.0f,
+        .overscan = 1.0f,
+        .cpu_budget = 8ULL * sys_msec,
+        .gpu_budget = 10ULL * sys_msec,
+        .quality = (struct render_light_opts) { .disable_contact_ao = true },
+    });
+    require_not_null(c);
+    render_light_cache_set_env(c, (struct render_light_env) {
+        .ambient = { .out = { .color = make_rgba(120, 140, 160, 255), .intensity = 1.0f } },
+    });
+
+    // 1. 4x4 = 16 tiles with batching enabled bakes via batch.rl and converges cleanly.
+    struct render_light_cache_view v0 = {
+        .viewport = vp,
+        .world_area = make_render_proj(0.0, 0.0, 16.0, 16.0),
+        .focus_world = make_pt(8.0, 8.0),
+        .target_ppc = 64.0f,
+        .defer_lod = true,
+    };
+    for (uint32_t i = 0; i < 16U; ++i) {
+        render_light_cache_solve(c, v0, nullptr, nullptr);
+        if (!render_light_cache_pending(c)) break;
+    }
+    expect_eq(render_light_cache_lod(c), 0);
+    expect_eq(render_light_cache_pending(c), 0U);
+    expect_eq(render_light_cache_baked_count(c), 16ULL);
+
+    // 2. Active zoom with defer_lod = true holds LOD k = 0 immediately (no mid-zoom stutter).
+    struct render_light_cache_view v_zoom = {
+        .viewport = vp,
+        .world_area = make_render_proj(4.0, 4.0, 8.0, 8.0),
+        .focus_world = make_pt(8.0, 8.0),
+        .target_ppc = 128.0f,
+        .defer_lod = true,
+    };
+    render_light_cache_solve(c, v_zoom, nullptr, nullptr);
+    expect_eq(render_light_cache_lod(c), 0);
+    expect_eq(render_light_cache_baked_count(c), 16ULL);
+
+    // 3. Idle VRAM release frees transient batch.rl after 60 idle frames.
+    uint64_t vram_warm = engine_vram_snapshot(false).bytes[engine_vram_lighting_rts];
+    for (uint32_t i = 0; i < 65U; ++i)
+        render_light_cache_solve(c, v0, nullptr, nullptr);
+    uint64_t vram_idle = engine_vram_snapshot(false).bytes[engine_vram_lighting_rts];
+    expect_lt(vram_idle, vram_warm);
+
+    render_light_cache_free(c);
+    expect_eq(engine_vram_snapshot(false).bytes[engine_vram_lighting_rts], vram0);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_light_cache_multibatch_and_idle_prefetch(void)
+{
+    const struct dim vp = make_dim(512, 512);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    uint64_t vram0 = engine_vram_snapshot(false).bytes[engine_vram_lighting_rts];
+    struct render_light_cache *c = render_light_cache_alloc((struct render_light_cache_opts) {
+        .max_layers = 64U,
+        .base_ppc = 64.0f,
+        .overscan = 1.0f,
+        .cpu_budget = 500ULL * sys_msec,
+        .gpu_budget = 40ULL * sys_msec,
+        .quality = (struct render_light_opts) { .disable_contact_ao = true },
+    });
+    require_not_null(c);
+    render_light_cache_set_env(c, (struct render_light_env) {
+        .ambient = { .out = { .color = make_rgba(120, 150, 180, 255), .intensity = 1.0f } },
+    });
+
+    // 1. Seed 4x4 grid at [0..16] x [0..16] (k = 0).
+    struct render_light_cache_view v0 = {
+        .viewport = vp,
+        .world_area = make_render_proj(0.0, 0.0, 16.0, 16.0),
+        .focus_world = make_pt(8.0, 8.0),
+        .prefetch = { .bounds = make_bbox(0.0, 0.0, 24.0, 24.0) },
+        .target_ppc = 64.0f,
+    };
+    render_light_cache_solve(c, v0, nullptr, nullptr);
+    expect_eq(render_light_cache_pending(c), 0U);
+    uint64_t b0 = render_light_cache_baked_count(c);
+    expect_eq(b0, 16ULL);
+
+    // 2. Diagonal pan by (+4, +4) exposes an L-shaped dirty set (right col + bottom row = 7 tiles,
+    //    bounding box 4x4 = 16 tiles, density < 50%). Multi-batch loop bakes both strips in 1 frame.
+    struct render_light_cache_view v_diag = v0;
+    v_diag.world_area = make_render_proj(4.0, 4.0, 16.0, 16.0);
+    v_diag.focus_world = make_pt(12.0, 12.0);
+    render_light_cache_solve(c, v_diag, nullptr, nullptr);
+    expect_eq(render_light_cache_pending(c), 0U);
+    expect_eq(render_light_cache_baked_count(c), b0 + 7ULL);
+
+    // 3. Idle prefetch warms coarse fallback tiers (k = -2, k = -1) and 1-tile k = 0 border
+    //    bounded by prefetch_bounds, then stops cleanly with zero active-tile evictions.
+    struct render_light_cache_view v_pf = v_diag;
+    v_pf.prefetch.idle = true;
+    uint64_t b_pre = render_light_cache_baked_count(c);
+    uint32_t idle_steps = 0;
+    for (uint32_t step = 0; step < 32U; ++step) {
+        uint64_t before = render_light_cache_baked_count(c);
+        render_light_cache_solve(c, v_pf, nullptr, nullptr);
+        expect_eq(render_light_cache_pending(c), 0U);
+        if (render_light_cache_baked_count(c) == before) {
+            idle_steps++;
+            if (idle_steps >= 2U) break;
+        }
+        else {
+            idle_steps = 0U;
+        }
+    }
+    expect_gt(render_light_cache_baked_count(c), b_pre);
+    expect_ge(idle_steps, 2U); // Converged cleanly with zero redraw loop.
+
+    // Verify coarse k = -1 and k = -2 fallback tiles were populated for instant zoom-out.
+    expect_not_null(light_cache_lookup(c, -1, 1, 1));
+    expect_not_null(light_cache_lookup(c, -2, 0, 0));
+
+    // Panning 1 tile further right hits already-prefetched border tiles -> 0 visible bakes.
+    uint64_t b_warm = render_light_cache_baked_count(c);
+    struct render_light_cache_view v_pan = v_diag;
+    v_pan.world_area = make_render_proj(8.0, 4.0, 16.0, 16.0);
+    v_pan.focus_world = make_pt(16.0, 12.0);
+    v_pan.prefetch.idle = false;
+    render_light_cache_solve(c, v_pan, nullptr, nullptr);
+    expect_eq(render_light_cache_pending(c), 0U);
+    expect_eq(render_light_cache_baked_count(c), b_warm);
+
+    render_light_cache_free(c);
+    expect_eq(engine_vram_snapshot(false).bytes[engine_vram_lighting_rts], vram0);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_light_cache_dyn_lod_cap_and_zero_static(void)
+{
+    const struct dim vp = make_dim(2048, 1024);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    uint64_t vram0 = engine_vram_snapshot(false).bytes[engine_vram_lighting_rts];
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    struct render_light_cache *c = render_light_cache_alloc((struct render_light_cache_opts) {
+        .max_layers = 16U,
+        .base_ppc = 64.0f,
+        .overscan = 4.0f,
+        .quality = (struct render_light_opts) {
+            .scale = 1.0f,
+            .disable_contact_ao = true,
+            .soft_obj_shadows = true,
+        },
+    });
+    require_not_null(c);
+    render_light_cache_set_env(c, (struct render_light_env) {
+        .ambient = { .out = { .color = make_rgba(20, 20, 25, 255), .intensity = 1.0f } },
+    });
+    render_light_cache_dyn_add(c, (struct render_light_src) {
+        .pos = make_pt(2.0, 1.0),
+        .z = 1.5f,
+        .radius = 4.0f,
+        .source_radius = 0.5f,
+        .intensity = 1.5f,
+        .center = rgba_white(),
+        .edge = rgba_white(),
+    });
+
+    // Simulate 700% zoom (4x2 cells in 2048x1024 = 512 dip/cell) with target_ppc capped to 128.
+    struct render_light_cache_view v = {
+        .viewport = vp,
+        .world_area = make_render_proj(0.0, 0.0, 4.0, 2.0),
+        .focus_world = make_pt(2.0, 1.0),
+        .target_ppc = 128.0f,
+    };
+    render_light_cache_solve(c, v, nullptr, nullptr);
+    require_not_null(c->dyn.rl);
+
+    // dyn.rl must cap its RT to match k=+1 (128 ppc -> 512x256), not raw 2048x1024,
+    // and skip allocating an all-zero static_lm backing RT.
+    expect_le(c->dyn.rl->vp.light.w, (unit) 520);
+    expect_le(c->dyn.rl->vp.light.h, (unit) 264);
+    expect_eq(c->dyn.rl->static_lm.tex, 0U);
+
+    // Composite still lights the center brightly.
+    locus_cleanup(image_free) struct image img = light_cache_composite_read(
+            vp, c, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    expect_gt(image_at(&img, 1024, 512)->r, 200);
+
+    render_light_cache_free(c);
+    render_target_free(albedo);
+    expect_eq(engine_vram_snapshot(false).bytes[engine_vram_lighting_rts], vram0);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_light_cache_prefetch_no_eviction_thrash(void)
+{
+    // Pool is large enough for active tiles (4x3 = 12) plus a subset of prefetch
+    // tiers, but smaller than active + Tier A + Tier B + Tier C combined (~38).
+    // Idle prefetch must fill available headroom and converge to 0 bakes/frame
+    // without evicting valid fallback tiles and thrashing endlessly.
+    struct render_light_cache *c = render_light_cache_alloc((struct render_light_cache_opts) {
+        .max_layers = 20U,
+        .base_ppc = 64.0f,
+        .overscan = 1.0f,
+        .cpu_budget = 500ULL * sys_msec,
+        .gpu_budget = 500ULL * sys_msec,
+    });
+    require_not_null(c);
+
+    struct render_light_cache_view v = {
+        .viewport = make_dim(800, 600),
+        .world_area = make_render_proj(8.0, 8.0, 12.0, 9.0),
+        .focus_world = make_pt(14.0, 12.5),
+        .prefetch = {
+            .bounds = make_bbox(0.0, 0.0, 64.0, 64.0),
+            .idle = true,
+        },
+        .target_ppc = 64.0f,
+    };
+
+    // Let active tiles + idle prefetch saturate the 20-layer pool.
+    for (uint32_t i = 0; i < 32U; ++i)
+        render_light_cache_solve(c, v, nullptr, nullptr);
+
+    uint64_t steady_bakes = render_light_cache_baked_count(c);
+    expect_gt(steady_bakes, 12ULL);
+    expect_le(steady_bakes, 24ULL);
+
+    // Subsequent idle frames (e.g. mouse moves) must perform ZERO extra bakes.
+    for (uint32_t i = 0; i < 16U; ++i)
+        render_light_cache_solve(c, v, nullptr, nullptr);
+    expect_eq(render_light_cache_baked_count(c), steady_bakes);
+
+    render_light_cache_free(c);
+}
+
+static void t_light_cache_grandchild_fallback_and_pin(void)
+{
+    const struct dim vp = make_dim(128, 128);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    struct render_light_cache *c = render_light_cache_alloc((struct render_light_cache_opts) {
+        .max_layers = 20U,
+        .base_ppc = 64.0f,
+        .quality = (struct render_light_opts) { .disable_contact_ao = true },
+    });
+    require_not_null(c);
+
+    // Dark ambient + bright red light covering [0..8]x[0..8].
+    render_light_cache_set_env(c, (struct render_light_env) {
+        .ambient = { .out = { .color = make_rgba(10, 10, 10, 255), .intensity = 1.0f } },
+    });
+    render_light_cache_add(c, (struct render_light_src) {
+        .pos = make_pt(4.0, 4.0),
+        .z = 2.0f,
+        .radius = 8.0f,
+        .core_radius = 6.0f,
+        .center = make_rgba(240, 20, 20, 255),
+        .edge = make_rgba(240, 20, 20, 255),
+        .intensity = 1.5f,
+    });
+
+    // 1. Warm k = +1 tiles covering [0..8]x[0..8] (16 tiles of 2x2 cells), with zero k = 0 tiles.
+    render_light_cache_solve(c, (struct render_light_cache_view) {
+        .viewport = vp,
+        .world_area = make_render_proj(0.0, 0.0, 8.0, 8.0),
+        .focus_world = make_pt(4.0, 4.0),
+        .target_ppc = 128.0f,
+    }, nullptr, nullptr);
+    expect_eq(render_light_cache_pending(c), 0U);
+    expect_eq(render_light_cache_resident_count(c), 16U);
+
+    // 1b. Fill the remaining 4/20 pool slots with unrelated off-screen k = +1 tiles
+    //     so all 20 slots are occupied and the 16 [0..8]x[0..8] grandchildren sit at
+    //     the LRU tail, forcing light_cache_pick_victim() to run in Step 2.
+    render_light_cache_solve(c, (struct render_light_cache_view) {
+        .viewport = vp,
+        .world_area = make_render_proj(32.0, 0.0, 4.0, 4.0),
+        .focus_world = make_pt(34.0, 2.0),
+        .target_ppc = 128.0f,
+    }, nullptr, nullptr);
+    expect_eq(render_light_cache_pending(c), 0U);
+    expect_eq(render_light_cache_resident_count(c), 20U);
+
+    // 2. Jump 2 octaves out to k = -1 (target_ppc = 32) across 2 tiles with a tight
+    //    1 ns budget so tile (1, 0) bakes while tile (0, 0) stays unbaked:
+    //    light_cache_pick_victim() must skip the pinned k = +1 grandchildren at the
+    //    LRU tail (evicting a newer off-screen tile instead) and composite them.
+    render_light_cache_set_budget(c, 1ULL, 1ULL);
+    render_light_cache_solve(c, (struct render_light_cache_view) {
+        .viewport = vp,
+        .world_area = make_render_proj(0.0, 0.0, 16.0, 8.0),
+        .focus_world = make_pt(12.0, 4.0),
+        .target_ppc = 32.0f,
+        .defer_lod = false,
+    }, nullptr, nullptr);
+
+    expect_gt(render_light_cache_pending(c), 0U);
+    for (int32_t ty = 0; ty < 4; ++ty) {
+        for (int32_t tx = 0; tx < 4; ++tx)
+            expect_not_null(light_cache_lookup(c, 1, tx, ty));
+    }
+    locus_cleanup(image_free) struct image img = light_cache_composite_read(
+            vp, c, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    struct rgba px_oldest = *image_at(&img, 8, 16); // world (1, 1) inside oldest grandchild (0, 0)
+    expect_gt(px_oldest.r, 140);
+    expect_lt(px_oldest.g, 60);
+    struct rgba px_left = *image_at(&img, 32, 64); // world (4, 4) inside unbaked tile (0, 0)
+    expect_gt(px_left.r, 140);
+    expect_lt(px_left.g, 60);
+
+    render_light_cache_free(c);
+    render_target_free(albedo);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
 static const struct test_case light_tests[] = {
     test_case(light_ambient_and_tonemap),
     test_case(light_point_and_spotlight_falloff),
@@ -4681,7 +4975,6 @@ static const struct test_case light_tests[] = {
     test_case(light_joint_bleed_and_distant_wall_seal),
     test_case(light_wall_bvh_and_ao_grid),
     test_case(light_h_batch_coalescing_and_layer_flush),
-    test_case(light_scissored_dyn_denoise_parity),
     test_case(light_cache_lod_lru_fallback_budget_stub),
     test_case(light_cache_gl_seam_fallback_and_dyn_overlay),
     test_case(light_cache_batch_sun_drag_and_parity),
@@ -4691,4 +4984,10 @@ static const struct test_case light_tests[] = {
     test_case(light_cache_dyn_scale_retains_shadow),
     test_case(light_cache_batch_ao_denoise_parity),
     test_case(light_huge_finite_coords_no_ub),
+    test_case(light_sun_roof_joint_obj_umbra_no_spike),
+    test_case(light_cache_subbatch_defer_and_idle_vram),
+    test_case(light_cache_multibatch_and_idle_prefetch),
+    test_case(light_cache_dyn_lod_cap_and_zero_static),
+    test_case(light_cache_prefetch_no_eviction_thrash),
+    test_case(light_cache_grandchild_fallback_and_pin),
 };

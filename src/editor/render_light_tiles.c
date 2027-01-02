@@ -17,12 +17,6 @@ static void editor_blur_on_session_edit(
 // dynamic light isolation & regional invalidation helpers
 // -----------------------------------------------------------------------------
 
-static struct bbox editor_light_disk_bbox(const struct map_light *l)
-{
-    double r = f64_is_pos((double) l->radius.outer) ? (double) l->radius.outer : 0.0;
-    return make_bbox(l->pos.x - r, l->pos.y - r, l->pos.x + r, l->pos.y + r);
-}
-
 static void editor_light_invalidate_light_id(
         struct editor_light_rt *rt, const struct map *m, map_id id)
 {
@@ -54,6 +48,12 @@ void editor_set_dyn_light(map_id id)
 map_id editor_dyn_light(void)
 {
     return editor_active ? editor_active->light.dyn_light_id : map_id_nil;
+}
+
+void editor_set_live_budget(bool enable)
+{
+    if (!editor_active) return;
+    editor_active->light.force_live_budget = enable;
 }
 
 static void editor_light_apply_dom(
@@ -115,7 +115,7 @@ static struct bbox editor_light_wedge_box(
             0.5 * (src_pad.x0 + src_pad.x1) - lpos.x);
     double a_min = 0.0, a_max = 0.0;
 
-    for (size_t i = 0; i < 4U; ++i) {
+    for (size_t i = 0; i < array_len(corners); ++i) {
         struct pt d = pt_sub(corners[i], lpos);
         double len = pt_len(d);
         if (!f64_is_pos(len)) continue;
@@ -130,7 +130,7 @@ static struct bbox editor_light_wedge_box(
     }
 
     static constexpr double cardinals[4] = { 0.0, M_PI * 0.5, M_PI, -M_PI * 0.5 };
-    for (size_t i = 0; i < 4U; ++i) {
+    for (size_t i = 0; i < array_len(cardinals); ++i) {
         double da = cardinals[i] - ref_a;
         while (da > M_PI) da -= 2.0 * M_PI;
         while (da < -M_PI) da += 2.0 * M_PI;
@@ -213,6 +213,20 @@ static bool editor_light_wall_reach_height(
     return !found;
 }
 
+static void editor_light_invalidate_local_wedges(
+        struct editor_light_rt *rt, const struct map_level *lvl, struct bbox box)
+{
+    for (size_t i = 0; i < lvl->lights.len; ++i) {
+        const struct map_light *l = &lvl->lights.v[i];
+        if (!l->enabled || !(l->intensity > 0.0f) || l->id == rt->dyn_light_id)
+            continue;
+        if (!bbox_intersects(editor_light_disk_bbox(l), box)) continue;
+        struct bbox wedge = editor_light_wedge_box(
+                l->pos, l->radius.source, l->radius.outer, box);
+        render_light_cache_invalidate_box(rt->cache, wedge, false);
+    }
+}
+
 static void editor_light_invalidate_wall_edit(
         struct editor_light_rt *rt,
         const struct map *m,
@@ -224,37 +238,28 @@ static void editor_light_invalidate_wall_edit(
         ? bbox_pad(box, (double) lvl->lighting.ao.radius)
         : box;
     render_light_cache_invalidate_box(rt->cache, base, false);
+    editor_light_invalidate_local_wedges(rt, lvl, box);
 
-    for (size_t i = 0; i < lvl->lights.len; ++i) {
-        const struct map_light *l = &lvl->lights.v[i];
-        if (!l->enabled || !(l->intensity > 0.0f) || l->id == rt->dyn_light_id)
-            continue;
-        if (!bbox_intersects(editor_light_disk_bbox(l), box)) continue;
-        struct bbox wedge = editor_light_wedge_box(
-                l->pos, l->radius.source, l->radius.outer, box);
-        render_light_cache_invalidate_box(rt->cache, wedge, false);
+    if (!lvl->lighting.sun.enabled || !(lvl->lighting.sun.intensity > 0.0f)) return;
+
+    float fin_h = e->max_h;
+    bool is_inf = e->inf_height;
+    if (!is_inf && !(fin_h > 0.0f))
+        is_inf = editor_light_wall_reach_height(m, lvl, box, &fin_h);
+
+    if (is_inf) {
+        double az = (double) lvl->lighting.sun.azimuth;
+        struct pt sun_dir = make_pt(cos(az), sin(az));
+        double pen_slope = (lvl->lighting.sun.softness > 1e-5f)
+            ? (double) tanf(lvl->lighting.sun.softness) : 0.0;
+        render_light_cache_invalidate_ray_corridor(
+                rt->cache, box, sun_dir, pen_slope, bbox_nil());
     }
-
-    if (lvl->lighting.sun.enabled && lvl->lighting.sun.intensity > 0.0f) {
-        float fin_h = e->max_h;
-        bool is_inf = e->inf_height;
-        if (!is_inf && !(fin_h > 0.0f))
-            is_inf = editor_light_wall_reach_height(m, lvl, box, &fin_h);
-
-        if (is_inf) {
-            double az = (double) lvl->lighting.sun.azimuth;
-            struct pt sun_dir = make_pt(cos(az), sin(az));
-            double pen_slope = (lvl->lighting.sun.softness > 1e-5f)
-                ? (double) tanf(lvl->lighting.sun.softness) : 0.0;
-            render_light_cache_invalidate_ray_corridor(
-                    rt->cache, box, sun_dir, pen_slope, bbox_nil());
-        }
-        else if (fin_h > 0.0f) {
-            float roof_h = locus_max(rt->last.roof_height, editor_light_roof_height(lvl));
-            struct bbox sun_box = editor_light_sun_sweep(
-                    &lvl->lighting, box, fmaxf(fin_h, roof_h));
-            render_light_cache_invalidate_box(rt->cache, sun_box, false);
-        }
+    else if (fin_h > 0.0f) {
+        float roof_h = locus_max(rt->last.roof_height, editor_light_roof_height(lvl));
+        struct bbox sun_box = editor_light_sun_sweep(
+                &lvl->lighting, box, fmaxf(fin_h, roof_h));
+        render_light_cache_invalidate_box(rt->cache, sun_box, false);
     }
 }
 
@@ -286,6 +291,7 @@ static void editor_light_invalidate_heights_edit(
                     editor_light_sun_sweep(&lvl->lighting, e->box, e->max_h));
         }
     }
+    editor_light_invalidate_local_wedges(rt, lvl, e->box);
     render_light_cache_invalidate_box(rt->cache, reach, true);
 }
 
@@ -348,6 +354,56 @@ static void editor_light_invalidate_edit(
         editor_light_invalidate_lights_edit(rt, e, has_box, allow_dyn_isolation);
 }
 
+static void editor_light_dirty_catalog(struct editor *ed)
+{
+    struct editor_light_rt *rt = &ed->light;
+    rt->dirty.albedo = true;
+    rt->dirty.heights = true;
+    rt->dirty.statics = true;
+    rt->dirty.dyn = true;
+    if (rt->cache) render_light_cache_invalidate_all(rt->cache, true);
+
+    ed->blur.cache.valid = false;
+    if (!ed->blur.light.cache && !ed->blur.light.rl) return;
+    ed->blur.light.dirty.albedo = true;
+    ed->blur.light.dirty.heights = true;
+    ed->blur.light.dirty.statics = true;
+    ed->blur.light.dirty.dyn = true;
+    if (ed->blur.light.cache)
+        render_light_cache_invalidate_all(ed->blur.light.cache, true);
+}
+
+static void editor_light_dirty_coarse_topics(struct editor *ed, uint32_t dirty)
+{
+    struct editor_light_rt *rt = &ed->light;
+    bool albedo_dirty = (dirty & (session_topic_entities |
+                                  session_topic_layers |
+                                  session_topic_levels |
+                                  session_topic_pick)) != 0;
+    if (albedo_dirty) {
+        editor_light_dirty_all(rt);
+        editor_blur_invalidate(ed);
+    }
+    else {
+        rt->dirty.env = true;
+        rt->dirty.quality = true;
+        rt->dirty.statics = true;
+        rt->dirty.dyn = true;
+        rt->pending_light.all = true;
+        if (ed->blur.light.cache || ed->blur.light.rl) {
+            ed->blur.light.dirty.env = true;
+            ed->blur.light.dirty.quality = true;
+            ed->blur.light.dirty.statics = true;
+            ed->blur.light.dirty.dyn = true;
+            ed->blur.light.pending_light.all = true;
+            if (ed->blur.light.cache)
+                render_light_cache_invalidate_all(ed->blur.light.cache, false);
+            ed->blur.cache.valid = false;
+        }
+    }
+    if (rt->cache) render_light_cache_invalidate_all(rt->cache, albedo_dirty);
+}
+
 static void editor_light_on_session_change(struct editor *ed, uint32_t dirty)
 {
     if (!ed) return;
@@ -375,23 +431,7 @@ static void editor_light_on_session_change(struct editor *ed, uint32_t dirty)
         editor_light_dirty_all(rt);
         if (rt->cache) render_light_cache_invalidate_all(rt->cache, true);
     }
-
-    if (dirty & session_topic_catalog) {
-        rt->dirty.albedo = true;
-        rt->dirty.heights = true;
-        rt->dirty.statics = true;
-        rt->dirty.dyn = true;
-        if (rt->cache) render_light_cache_invalidate_all(rt->cache, true);
-        ed->blur.cache.valid = false;
-        if (ed->blur.light.cache || ed->blur.light.rl) {
-            ed->blur.light.dirty.albedo = true;
-            ed->blur.light.dirty.heights = true;
-            ed->blur.light.dirty.statics = true;
-            ed->blur.light.dirty.dyn = true;
-            if (ed->blur.light.cache)
-                render_light_cache_invalidate_all(ed->blur.light.cache, true);
-        }
-    }
+    if (dirty & session_topic_catalog) editor_light_dirty_catalog(ed);
 
     size_t edit_len = 0;
     const struct session_light_edit *edits = session_light_edits(&edit_len);
@@ -402,38 +442,11 @@ static void editor_light_on_session_change(struct editor *ed, uint32_t dirty)
         editor_blur_on_session_edit(ed, below_id, e);
     }
 
-    if (edit_len == 0 &&
-        (dirty & (session_topic_entities | session_topic_layers |
-                  session_topic_lights | session_topic_levels |
-                  session_topic_pick)))
-    {
-        bool albedo_dirty = (dirty & (session_topic_entities |
-                                      session_topic_layers |
-                                      session_topic_levels |
-                                      session_topic_pick)) != 0;
-        if (albedo_dirty) {
-            editor_light_dirty_all(rt);
-            editor_blur_invalidate(ed);
-        }
-        else {
-            rt->dirty.env = true;
-            rt->dirty.quality = true;
-            rt->dirty.statics = true;
-            rt->dirty.dyn = true;
-            rt->pending_light.all = true;
-            if (ed->blur.light.cache || ed->blur.light.rl) {
-                ed->blur.light.dirty.env = true;
-                ed->blur.light.dirty.quality = true;
-                ed->blur.light.dirty.statics = true;
-                ed->blur.light.dirty.dyn = true;
-                ed->blur.light.pending_light.all = true;
-                if (ed->blur.light.cache)
-                    render_light_cache_invalidate_all(ed->blur.light.cache, false);
-                ed->blur.cache.valid = false;
-            }
-        }
-        if (rt->cache) render_light_cache_invalidate_all(rt->cache, albedo_dirty);
-    }
+    constexpr uint32_t coarse_mask =
+        session_topic_entities | session_topic_layers |
+        session_topic_lights | session_topic_levels | session_topic_pick;
+    if (edit_len == 0 && (dirty & coarse_mask))
+        editor_light_dirty_coarse_topics(ed, dirty);
 
     if ((dirty & (session_topic_lights | session_topic_layers | session_topic_entities)) &&
         ui_capture_any() && !ed->pan.active)
@@ -451,18 +464,18 @@ static void editor_light_on_session_change(struct editor *ed, uint32_t dirty)
         if (rt->dyn_light_id == map_id_nil) rt->dirty.statics = true;
     }
 
-    if (dirty & session_topic_viewport) {
-        struct editor_light_tier_params base =
-            editor_light_tier_defaults(editor_light_resolve_tier(session_light_quality()));
-        if (!editor_light_tier_params_eq(base, rt->last.q))
-            rt->dirty.quality = true;
-        if (ed->blur.cache.valid && ed->blur.cache.lighting &&
-            !editor_light_tier_params_eq(base, ed->blur.cache.q))
-        {
-            ed->blur.cache.valid = false;
-            if (ed->blur.light.rl || ed->blur.light.cache)
-                ed->blur.light.dirty.quality = true;
-        }
+    if (!(dirty & session_topic_viewport)) return;
+
+    struct editor_light_tier_params base =
+        editor_light_tier_defaults(editor_light_resolve_tier(session_light_quality()));
+    if (!editor_light_tier_params_eq(base, rt->last.q))
+        rt->dirty.quality = true;
+    if (ed->blur.cache.valid && ed->blur.cache.lighting &&
+        !editor_light_tier_params_eq(base, ed->blur.cache.q))
+    {
+        ed->blur.cache.valid = false;
+        if (ed->blur.light.rl || ed->blur.light.cache)
+            ed->blur.light.dirty.quality = true;
     }
 }
 
@@ -484,6 +497,8 @@ static void editor_light_stamp_tile_cb(
 {
     struct editor_light_stamp_ctx *sc = raw;
     if (!sc->lvl->lighting.shadows.obj_shadows) return;
+    engine_perf_scope(engine_perf_stage_light_heights, true);
+    engine_perf_count_light_domain(engine_perf_light_heights);
     editor_light_stamp_layers(&(struct editor_light_stamp_args) {
         .ed = sc->ed,
         .rt = sc->rt,
@@ -492,10 +507,10 @@ static void editor_light_stamp_tile_cb(
         .dst_rl = baker,
         .h_vp = render_light_height_viewport(baker),
         .pad_area = pad_area,
-        .grow_only = true,
+        .grow_only = false,
     });
     struct assets_db *db = session_assets_db();
-    if (db && assets_db_pending(db)) {
+    if (db && assets_db_canvas_pending(db)) {
         sc->rt->heights_pending_bake = true;
         engine_redraw();
     }
@@ -508,13 +523,16 @@ static bool editor_light_ensure_cache(
         struct render_proj cam_world,
         struct editor_light_sync_opts opts)
 {
-    sys_ts cpu_b = (opts.sync_cache || engine_is_headless()) ? 0ULL : 8ULL * sys_msec;
-    sys_ts gpu_b = (opts.sync_cache || engine_is_headless()) ? 0ULL : 10ULL * sys_msec;
+    bool live_budget = !opts.sync_cache && (rt->force_live_budget || !engine_is_headless());
+    bool high_gpu = (opts.quality.base_tier == engine_gpu_tier_high)
+        && !engine_gl_info().is_software;
+    sys_ts cpu_b = live_budget ? 8ULL * sys_msec : 0ULL;
+    sys_ts gpu_b = live_budget ? (high_gpu ? 14ULL * sys_msec : 10ULL * sys_msec) : 0ULL;
 
     if (!rt->cache) {
         rt->cache = render_light_cache_alloc((struct render_light_cache_opts) {
             .max_layers = opts.cache_layers,
-            .base_ppc = 64.0f,
+            .base_ppc = (float) session_base_px_per_cell,
             .overscan = editor_light_overscan,
             .cpu_budget = cpu_b,
             .gpu_budget = gpu_b,
@@ -531,6 +549,52 @@ static bool editor_light_ensure_cache(
 
     render_light_cache_set_budget(rt->cache, cpu_b, gpu_b);
     return true;
+}
+
+static void editor_light_sync_cache_async(
+        const struct editor_render_ctx *ctx,
+        struct editor_light_rt *rt,
+        struct render_proj cam_world,
+        bool allow_pick)
+{
+    struct assets_db *db = session_assets_db();
+    uint64_t tex_gen = db ? assets_db_canvas_tex_gen(db) : 0U;
+    bool still_pending = db && assets_db_canvas_pending(db);
+    if (rt->heights_pending_bake &&
+        (tex_gen != rt->last.heights.tex_gen || !still_pending))
+    {
+        render_light_cache_invalidate_all(rt->cache, true);
+        rt->last.heights.tex_gen = tex_gen;
+        if (!still_pending) rt->heights_pending_bake = false;
+    }
+    if (rt->heights_pending_bake) engine_redraw();
+
+    struct bbox pad_bbox = make_bbox(
+            cam_world.x - editor_light_overscan, cam_world.y - editor_light_overscan,
+            cam_world.x + cam_world.w + editor_light_overscan,
+            cam_world.y + cam_world.h + editor_light_overscan);
+    if (editor_light_check_heights_tex(rt, ctx->m, ctx->lvl, pad_bbox, allow_pick))
+        render_light_cache_invalidate_box(rt->cache, pad_bbox, true);
+}
+
+static void editor_light_release_idle_scratch(struct editor_light_rt *rt)
+{
+    constexpr uint32_t scratch_idle_release_frames = 60U;
+    uint64_t baked_now = render_light_cache_baked_count(rt->cache);
+    if (baked_now != rt->last.baked_count || render_light_cache_pending(rt->cache) > 0U) {
+        rt->last.baked_count = baked_now;
+        rt->last.idle_frames = 0U;
+        return;
+    }
+    if ((rt->h_scratch || rt->h_blur) &&
+        ++rt->last.idle_frames >= scratch_idle_release_frames)
+    {
+        render_target_free(rt->h_scratch);
+        render_target_free(rt->h_blur);
+        rt->h_scratch = nullptr;
+        rt->h_blur = nullptr;
+        rt->last.idle_frames = 0U;
+    }
 }
 
 static bool editor_light_sync_cache(
@@ -553,7 +617,7 @@ static bool editor_light_sync_cache(
     rt->last.cam_world = cam_world;
     if (rt->dirty.quality) {
         render_light_cache_set_quality(rt->cache, (struct render_light_cache_opts) {
-            .base_ppc = 64.0f,
+            .base_ppc = (float) session_base_px_per_cell,
             .overscan = editor_light_overscan,
             .quality = editor_light_make_opts(ctx->lvl, want_px, cam_world, opts.quality),
         });
@@ -563,33 +627,29 @@ static bool editor_light_sync_cache(
     if (rt->dirty.roof) editor_light_sync_roof(ctx->ed, rt, ctx->lvl);
     if (rt->dirty.walls)
         editor_light_sync_walls_to(rt, ctx->lvl, editor_curve_canvas_tol, opts.wall_ppc, true);
-
-    if (opts.track_async) {
-        struct assets_db *db = session_assets_db();
-        uint64_t tex_gen = db ? assets_db_tex_gen(db) : 0U;
-        bool still_pending = db && assets_db_pending(db);
-        if (rt->heights_pending_bake &&
-            (tex_gen != rt->last.heights.tex_gen || !still_pending))
-        {
-            render_light_cache_invalidate_all(rt->cache, true);
-            rt->last.heights.tex_gen = tex_gen;
-            if (!still_pending) rt->heights_pending_bake = false;
-        }
-        if (rt->heights_pending_bake) engine_redraw();
-
-        struct bbox pad_bbox = make_bbox(
-                cam_world.x - editor_light_overscan, cam_world.y - editor_light_overscan,
-                cam_world.x + cam_world.w + editor_light_overscan,
-                cam_world.y + cam_world.h + editor_light_overscan);
-        if (editor_light_check_heights_tex(rt, ctx->m, ctx->lvl, pad_bbox, opts.allow_pick))
-            render_light_cache_invalidate_box(rt->cache, pad_bbox, true);
-    }
+    if (opts.track_async) editor_light_sync_cache_async(ctx, rt, cam_world, opts.allow_pick);
     rt->dirty.heights = false;
 
     if (rt->dirty.env) editor_light_sync_env_to(rt, ctx->lvl, true);
-    editor_light_sync_sources_to(
-            rt, ctx->lvl, bbox_nil(), opts.allow_pick, opts.track_async, true);
+    struct bbox cookie_pad = bbox_pad(
+            make_bbox(
+                    cam_world.x, cam_world.y,
+                    cam_world.x + cam_world.w, cam_world.y + cam_world.h),
+            (double) editor_light_overscan);
+    editor_light_sync_sources_to(&(struct editor_light_src_sync) {
+        .rt = rt,
+        .lvl = ctx->lvl,
+        .pad_bbox = cookie_pad,
+        .allow_pick = opts.allow_pick,
+        .use_cache = true,
+    }, opts.track_async);
 
+    double raw_ppc = ((double) want_px.w / cam_world.w) * (double) opts.quality.scale;
+    double max_ppc = 2.0 * session_base_px_per_cell * (double) opts.quality.scale;
+    bool live_budget = !opts.sync_cache && (rt->force_live_budget || !engine_is_headless());
+    struct bbox map_pf = (ctx->m && ctx->m->grid.w > 0 && ctx->m->grid.h > 0)
+        ? make_bbox(-1.0, -1.0, (double) ctx->m->grid.w + 1.0, (double) ctx->m->grid.h + 1.0)
+        : bbox_nil();
     struct editor_light_stamp_ctx stamp_ctx = {
         .ed = ctx->ed, .rt = rt, .m = ctx->m, .lvl = ctx->lvl,
     };
@@ -597,8 +657,14 @@ static bool editor_light_sync_cache(
         .viewport = want_px,
         .world_area = cam_world,
         .focus_world = make_pt(cam_world.x + 0.5 * cam_world.w, cam_world.y + 0.5 * cam_world.h),
-        .target_ppc = (float) (((double) want_px.w / cam_world.w) * (double) opts.quality.scale),
+        .prefetch = {
+            .bounds = map_pf,
+            .idle = live_budget && !editor_light_is_holding(ctx->ed),
+        },
+        .target_ppc = (float) fmin(raw_ppc, max_ppc),
+        .defer_lod = live_budget,
     };
     render_light_cache_solve(rt->cache, view, editor_light_stamp_tile_cb, &stamp_ctx);
+    editor_light_release_idle_scratch(rt);
     return true;
 }

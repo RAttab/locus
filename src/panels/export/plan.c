@@ -207,8 +207,9 @@ static void panels_export_probe_bpp(struct panels_export *ex, const struct map *
     key = hash_value(key, (uint32_t) ex->opts.show.non_print);
 
     struct assets_db *db = session_assets_db();
-    uint64_t tex_gen = db ? assets_db_tex_gen(db) : 0U;
-    bool pending = db && assets_db_pending(db);
+    key = hash_value(key, db ? assets_db_gen(db) : 0U);
+    uint64_t tex_gen = db ? assets_db_canvas_tex_gen(db) : 0U;
+    bool pending = db && assets_db_canvas_pending(db);
     if (ex->probe.valid && ex->probe.key == key &&
         !(ex->probe.had_pending && (tex_gen != ex->probe.tex_gen || !pending)))
     {
@@ -251,8 +252,8 @@ static void panels_export_probe_bpp(struct panels_export *ex, const struct map *
 
     ex->probe.key = key;
     ex->probe.bpp_scale = scale;
-    ex->probe.tex_gen = db ? assets_db_tex_gen(db) : 0U;
-    ex->probe.had_pending = db && assets_db_pending(db);
+    ex->probe.tex_gen = db ? assets_db_canvas_tex_gen(db) : 0U;
+    ex->probe.had_pending = db && assets_db_canvas_pending(db);
     ex->probe.valid = true;
     io_print_plan_set_bpp_scale(&ex->plan.v, &ex->opts, scale);
 }

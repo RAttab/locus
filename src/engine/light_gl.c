@@ -170,7 +170,6 @@ static void light_gl_destroy_targets(struct render_light *rl)
         if (rl->denoise.scratch.tex) glDeleteTextures(1, &rl->denoise.scratch.tex);
         if (rl->denoise.out.fbo) glDeleteFramebuffers(1, &rl->denoise.out.fbo);
         if (rl->denoise.out.tex) glDeleteTextures(1, &rl->denoise.out.tex);
-        if (rl->denoise.base.tex) glDeleteTextures(1, &rl->denoise.base.tex);
     }
 
     rl->vram_tex_bytes = 0;
@@ -241,9 +240,12 @@ static void light_gl_init_targets(struct render_light *rl)
     rl->accum.tex = render_gl_make_tex(GL_RGBA16F, lw, lh, 1, GL_LINEAR, GL_LINEAR);
     rl->accum.fbo = render_gl_make_fbo(rl->accum.tex, 0, 0, "light:accum");
 
-    light_gl_clear_fbo(rl->height.fbo, 0.0f);
-    light_gl_clear_fbo(rl->ao.fbo, 1.0f);
-    light_gl_clear_fbo(rl->accum.fbo, 0.0f);
+    {
+        engine_perf_scope(engine_perf_stage_light_heights, true);
+        light_gl_clear_fbo(rl->height.fbo, 0.0f);
+        light_gl_clear_fbo(rl->ao.fbo, 1.0f);
+        light_gl_clear_fbo(rl->accum.fbo, 0.0f);
+    }
 
     uint64_t h_bytes = textures_mip_bytes((uint32_t) hw, (uint32_t) hh, rl->height.levels, 4U);
     uint64_t ao_bytes = (uint64_t) lw * (uint64_t) lh;
@@ -276,9 +278,8 @@ static void light_gl_ensure_denoise(struct render_light *rl)
     rl->denoise.out.tex = render_gl_make_tex(GL_RGBA16F, lw, lh, 1, GL_LINEAR, GL_LINEAR);
     rl->denoise.out.fbo = render_gl_make_fbo(
             rl->denoise.out.tex, 0, 0, "light:denoise_out");
-    rl->denoise.base.tex = render_gl_make_tex(GL_RGBA16F, lw, lh, 1, GL_LINEAR, GL_LINEAR);
 
-    uint64_t bytes = (uint64_t) lw * (uint64_t) lh * 24ULL;
+    uint64_t bytes = (uint64_t) lw * (uint64_t) lh * 16ULL;
     rl->vram_tex_bytes += (size_t) bytes;
     perf_vram_add(engine_vram_lighting_rts, bytes);
 }
@@ -360,6 +361,7 @@ static void light_gl_free(struct render_light *rl)
 static void light_gl_clear_height(struct render_light *rl)
 {
     if (!engine_has_gl()) return;
+    engine_perf_scope(engine_perf_stage_light_heights, true);
     light_gl_clear_fbo(rl->height.fbo, 0.0f);
 }
 
@@ -373,6 +375,8 @@ static void light_gl_flush_heights_exec(struct render_light *rl)
         arr_clear(&rl->h_batch.cmds);
         return;
     }
+
+    engine_perf_scope(engine_perf_stage_light_heights, true);
 
     size_t vbo_bytes = rl->h_batch.verts.len * sizeof(rl->h_batch.verts.v[0]);
     size_t ebo_bytes = rl->h_batch.elems.len * sizeof(rl->h_batch.elems.v[0]);
@@ -448,6 +452,8 @@ static void light_gl_build_roof_mips_exec(struct render_light *rl)
     struct dim rvp = render_target_viewport(rl->env.roof_mask);
     GLuint rtex = (GLuint) render_target_tex(rl->env.roof_mask);
     if (rvp.w <= 0 || rvp.h <= 0 || !rtex) return;
+
+    engine_perf_scope(engine_perf_stage_light_heights, true);
 
     if (!rl->roof_mip.tex || rl->roof_mip.vp.w != rvp.w || rl->roof_mip.vp.h != rvp.h) {
         light_gl_destroy_roof_mip(rl);

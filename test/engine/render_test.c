@@ -3827,7 +3827,7 @@ static struct rgba render_masked_expected(
 
     float m = (float) mask / 255.0f;
     float src_lin[4] = {0};
-    for (size_t i = 0; i < 4; ++i)
+    for (size_t i = 0; i < array_len(src_lin); ++i)
         src_lin[i] = alpha_mask ? (tint_lin[i] * tex_lin[3]) : (tex_lin[i] * tint_lin[i]);
 
     float a_src = src_lin[3] * m;

@@ -64,7 +64,7 @@
         </tr>
         <tr>
           <td><code>editor_draft_state</code></td>
-          <td>Sticky interaction-scoped Draft mode state machine (<code>Auto</code> / <code>On</code> / <code>Off</code>): engages on <code>2 &#x00D7; &gt;16.6 ms</code> or <code>1 &#x00D7; &#x2265;33.3 ms</code> gesture frames and settles <code>200 ms</code> after input stops.</td>
+          <td>Sticky interaction-scoped Draft mode state machine (<code>Auto</code> / <code>On</code> / <code>Off</code>): engages on <code>3 &#x00D7; &gt;25.0 ms</code> or <code>1 &#x00D7; &#x2265;66.7 ms</code> gesture frames (skipped for isolated single-light drags) and settles <code>200 ms</code> after input stops.</td>
         </tr>
         <tr>
           <td><code>cache_lru</code> tiers</td>
@@ -126,10 +126,10 @@
       <div class="eq-note">
         Because HDR radiance accumulates linearly before Pass 4 tone mapping (<code>tonemap_soft_shoulder</code>),
         isolating <code>dyn_light_id</code> into <code>cache-&gt;dyn.rl</code> keeps every static tile
-        intact while moving the light at 120+ FPS. In tiled compositing (<code>light_composite_tiles.frag</code>),
-        <code>tile_lm.rgb + dyn_lm.rgb</code> sums directly at full precision; in untiled <code>render_light</code>,
-        <code>denoise.base</code> caches <math><mi>B</mi><mo>(</mo><msub><mi>E</mi><mi>static</mi></msub><mo>)</mo></math>
-        while scissored bilateral passes update only the dynamic light rectangle.
+        intact while moving the light at 120+ FPS. In tiled compositing (<code>light_composite.frag</code>),
+        <code>lm.rgb + tile_lm.rgb</code> sums directly at full precision; <code>dyn.rl</code> caps its
+        viewport to the active tile LOD (<code>&#x2264; 128 ppc</code>) and clears <code>accum</code> directly
+        via the zero-static fast path without allocating <code>static_lm</code>.
       </div>
     </div>
 
@@ -289,7 +289,11 @@
         places tile <code>ty</code> at FBO offset <code>dy_fbo = ty1 &#x2212; ty</code>, so
         <code>gl_FragCoord.xy + u_noise_offset</code> equals the exact same global texel coordinate
         <code>(tx&#x00B7;256 + ix, &#x2212;(ty+1)&#x00B7;256 + iy)</code> in both single-tile bakes and
-        <code>glCopyImageSubData()</code> union batches!
+        <code>glCopyImageSubData()</code> union batches! Both <code>ign()</code> and the dyadic
+        pixel-to-world step <code>px_world = u_world_rect.zw / u_light_vp</code> are qualified
+        <code>precise</code> in GLSL 4.50 so non-dyadic batch sizes (<code>272</code>, <code>784</code>,
+        <code>1296</code>) and asynchronous driver uniform-inlining variants evaluate bit-identical
+        receiver coordinates and noise phases.
       </div>
     </div>
 
@@ -429,8 +433,8 @@
           <td><code>eval_obj_visibility_rays()</code> queries <code>1..4</code> texels at mip <code>m = findMSB(max(span) &#x2212; 1) + 1</code> over <code>conv(p, p_L, p_R)</code>: returns <code>1.0</code> immediately if <code>h_fan_max &#x2264; z_recv</code> and tightens <code>s_limit</code> otherwise.</td>
         </tr>
         <tr>
-          <td>Scissored Dyn Denoise</td>
-          <td><code>light_gl_denoise_dyn_box()</code> pads dynamic light bounds by <code>2&#x00B7;R = 8 px</code> (H pass) and <code>R = 4 px</code> (V pass), restoring previous pixels via <code>glCopyImageSubData()</code> from <code>denoise.base</code>.</td>
+          <td>LOD-Capped Dyn Overlay</td>
+          <td><code>light_cache_gl_solve_dyn()</code> caps <code>dyn.rl</code> to the active static tile LOD (<code>&#x2264; 128 ppc</code>) and skips <code>static_lm</code> allocation via a zero-static FBO clear in <code>light_solve_final()</code>.</td>
         </tr>
       </table>
     </div>
@@ -494,22 +498,19 @@
         <text x="336" y="218" fill="#6ee7b7" font-size="10.8" font-weight="600">Uniform sky/roof skips 32 Vogel taps</text>
         <text x="336" y="236" fill="#94a3b8" font-size="10.2">h_fan_max &#x2264; z_recv skips raymarch</text>
 
-        <!-- Panel C: Scissored Dyn Denoise -->
-        <text x="644" y="36" fill="#f8fafc" font-size="12.5" font-weight="700">3. Scissored Dynamic Denoise</text>
+        <!-- Panel C: LOD-Capped Zero-Static Dyn Overlay -->
+        <text x="644" y="36" fill="#f8fafc" font-size="12.5" font-weight="700">3. LOD-Capped Dyn Overlay</text>
         <g transform="translate(652, 54)">
           <rect x="0" y="0" width="252" height="140" rx="5" fill="#0b0f16" stroke="#334155"/>
-          <text x="10" y="18" fill="#64748b" font-size="10">Cached denoise.base (static)</text>
-          <!-- H-pass scissor (+8px) -->
-          <rect x="78" y="28" width="108" height="92" rx="4" fill="#fb923c" fill-opacity="0.12" stroke="#fb923c" stroke-dasharray="4 2"/>
-          <!-- V-pass scissor (+4px) -->
-          <rect x="90" y="40" width="84" height="68" rx="4" fill="#fbbf24" fill-opacity="0.16" stroke="#fbbf24" stroke-width="1.4"/>
-          <!-- Dyn light box -->
-          <rect x="102" y="52" width="60" height="44" rx="4" fill="#34d399" fill-opacity="0.20" stroke="#34d399" stroke-width="1.5"/>
-          <circle cx="132" cy="74" r="4" fill="#fef3c7"/>
-          <text x="132" y="132" text-anchor="middle" fill="#fde68a" font-size="9.5">H: +2R (8px) &#x2192; V: +R (4px)</text>
+          <text x="10" y="18" fill="#64748b" font-size="10">Raw 1440p @ 700% (445 ppc)</text>
+          <!-- Capped dyn.rl box -->
+          <rect x="56" y="34" width="140" height="78" rx="4" fill="#34d399" fill-opacity="0.16" stroke="#34d399" stroke-width="1.5"/>
+          <circle cx="126" cy="73" r="18" fill="#fbbf24" fill-opacity="0.22" stroke="#fbbf24" stroke-dasharray="3 2"/>
+          <circle cx="126" cy="73" r="4" fill="#fef3c7"/>
+          <text x="126" y="132" text-anchor="middle" fill="#6ee7b7" font-size="9.5">Capped &#x2264; 128 ppc + zero-static clear</text>
         </g>
-        <text x="644" y="218" fill="#fde68a" font-size="10.8" font-weight="600">Restore prev_box via glCopyImageSubData</text>
-        <text x="644" y="236" fill="#94a3b8" font-size="10.2">Zero full-screen denoise on torch drag</text>
+        <text x="644" y="218" fill="#fde68a" font-size="10.8" font-weight="600">12&#x00D7; fewer dyn.rl pixels at deep zoom</text>
+        <text x="644" y="236" fill="#94a3b8" font-size="10.2">No static_lm or roof_mip allocated</text>
       </svg>
     </div>
   </section>
@@ -637,7 +638,7 @@
 
         <!-- Full -> Draft -->
         <path d="M 156 69 L 298 69" fill="none" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#ql-amber)"/>
-        <text x="227" y="61" text-anchor="middle" fill="#fde68a" font-size="9.5">2&#x00D7; &gt;16.6ms or 1&#x00D7; &#x2265;33.3ms</text>
+        <text x="227" y="61" text-anchor="middle" fill="#fde68a" font-size="9.5">3&#x00D7; &gt;25ms or 1&#x00D7; &#x2265;66.7ms</text>
 
         <!-- Draft -> Full -->
         <path d="M 302 96 L 160 96" fill="none" stroke="#34d399" stroke-width="1.8" marker-end="url(#ql-green)"/>

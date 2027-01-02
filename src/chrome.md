@@ -64,7 +64,7 @@ objects and an active slot table `chrome.slots[chrome_slot_len]`:
 - **Dockable slots (`enum chrome_slot` bitmask)**:
   - `chrome_slot_back` (`1 << 0`): Canvas area beside `chrome_view_rail` and above
     `chrome_view_status` (`chrome_view_editor` marked `.default_back = true` on
-    `chrome_reset()`, or `chrome_view_light`).
+    `chrome_reset()`).
   - `chrome_slot_left` (`1 << 3`): Full-height left overlay drawer (`chrome_view_tool`,
     `chrome_view_map`, `chrome_view_scene`, `chrome_view_history`, `chrome_view_showcase`)
     floating immediately right of `chrome_view_rail` with zero canvas reflow.
@@ -144,7 +144,7 @@ headless visual review scripts live in
 | `<btn>` | `left` \| `right` \| `middle` | Mouse button code (`enum ev_button_code`). |
 | `<mods>` | Zero or more of `alt`, `ctrl`, `shift` | Bitwise-ORed into `enum ev_mods`. |
 | `<key>` | Printable char symbol/string (`a`, `"-"`, `" "`) or special name | Specials: `space`, `escape`, `return`, `tab`, `backspace`, `insert`, `delete`, `right`, `left`, `down`, `up`, `page_up`, `page_down`, `home`, `end`, `f1`..`f12`. |
-| `<view>` | `rail` \| `status` \| `editor` \| `tool` \| `map` \| `scene` \| `history` \| `showcase` \| `assets` \| `light` \| `shortcuts` \| `new_map` \| `export` \| `prefs` \| `perf_hud` | Must be registered in `chrome.views[]`. |
+| `<view>` | `rail` \| `status` \| `editor` \| `tool` \| `map` \| `scene` \| `history` \| `showcase` \| `assets` \| `shortcuts` \| `new_map` \| `export` \| `prefs` \| `perf_hud` | Must be registered in `chrome.views[]`. |
 | `<slot>` | `back` \| `right` \| `left` | Must be in `chrome.views[view].slots`. |
 
 ### Command Reference

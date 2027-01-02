@@ -535,7 +535,7 @@ static void t_locus_roundtrip_and_grid_kinds(void)
     static const enum map_grid_kind kinds[3] = {
         map_grid_square, map_grid_hex_pointy, map_grid_hex_flat,
     };
-    for (size_t k = 0; k < 3; ++k) {
+    for (size_t k = 0; k < array_len(kinds); ++k) {
         struct map_grid g = map_grid_default();
         g.kind = kinds[k];
         if (g.kind == map_grid_square) g.snap.div = map_snap_quarter;

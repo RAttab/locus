@@ -47,11 +47,6 @@ void bench_record_gl_info(void)
     bench_state.gl.recorded = true;
 }
 
-static bool bench_perf_open(const struct bench_ctx *ctx)
-{
-    return engine_perf_ctl_open(ctx->perf.ctl, ctx->perf.ack);
-}
-
 static void bench_perf_close(void)
 {
     engine_perf_ctl_close();
@@ -89,7 +84,10 @@ static void bench_gpu_record_frames(
     struct engine_vram_stats vram = engine_vram_snapshot(false);
     struct bench_sample s = {
         .value_ns = wall_ns,
-        .vram_bytes = vram.total_bytes,
+        .vram = {
+            .total_bytes = vram.total_bytes,
+            .light_bytes = vram.bytes[engine_vram_lighting_rts],
+        },
     };
 
     for (size_t i = 0; i < n; ++i) {
@@ -410,7 +408,8 @@ static void bench_emit_sample(struct json_writer *jw, const struct bench_sample 
     json_w_field_f64(jw, "value_ns", s->value_ns);
     json_w_field_f64(jw, "cpu_ns", s->cpu_ns);
     json_w_field_f64(jw, "gpu_ns", s->gpu_ns);
-    json_w_field_u64(jw, "vram_bytes", s->vram_bytes);
+    json_w_field_u64(jw, "vram_bytes", s->vram.total_bytes);
+    json_w_field_u64(jw, "lighting_vram_bytes", s->vram.light_bytes);
     json_w_field_u64(jw, "draws", s->counts.render.draws);
     json_w_field_u64(jw, "quads", s->counts.render.quads);
     json_w_field_u64(jw, "tris", s->counts.render.tris);
@@ -512,7 +511,7 @@ int bench_main(
         return 0;
     }
 
-    if (!bench_perf_open(&args.ctx)) return 1;
+    if (!engine_perf_ctl_open(args.ctx.perf.ctl, args.ctx.perf.ack)) return 1;
 
     bench_gl_reset();
     bench_case_result_arr results = {0};

@@ -8,8 +8,8 @@
 // tier quality matrix & draft overlay
 // -----------------------------------------------------------------------------
 
-constexpr sys_ts editor_draft_slow_ns = 16600ULL * sys_usec;
-constexpr sys_ts editor_draft_spike_ns = 33300ULL * sys_usec;
+constexpr sys_ts editor_draft_slow_ns = 25000ULL * sys_usec;
+constexpr sys_ts editor_draft_spike_ns = 66700ULL * sys_usec;
 constexpr sys_ts editor_draft_settle_ns = 200ULL * sys_msec;
 
 enum engine_gpu_tier editor_light_resolve_tier(enum map_light_quality q)
@@ -162,7 +162,7 @@ bool editor_draft_step(
             st->active = true;
         }
         else if (in.ready.frame_ns > editor_draft_slow_ns) {
-            if (++st->slow_streak >= 2U) st->active = true;
+            if (++st->slow_streak >= 3U) st->active = true;
         }
         else {
             st->slow_streak = 0;
@@ -180,7 +180,10 @@ static bool editor_light_is_holding(struct editor *ed)
     if (ed->quality.ui_drag_widget && !ui_capture_is(ed->quality.ui_drag_widget))
         ed->quality.ui_drag_widget = nullptr;
 
-    if (ed->pan.active || ed->light.dyn_light_id != map_id_nil ||
+    // Camera pan/zoom is served by cached world-space light tiles; only scene,
+    // light, and lighting-slider drags should ever engage Draft mode (entering
+    // Draft invalidates the entire tile pool twice).
+    if (ed->light.dyn_light_id != map_id_nil ||
         editor_light_gizmo_dragging() || ed->quality.ui_drag_widget != nullptr)
     {
         return true;
@@ -191,21 +194,20 @@ static bool editor_light_is_holding(struct editor *ed)
 }
 
 static struct editor_light_tier_params editor_light_eval_quality(
-        struct editor *ed, sys_ts now, struct render_proj cam_world)
+        struct editor *ed, sys_ts now)
 {
-    enum map_light_quality q_pref = ed->quality.force.active
-        ? ed->quality.force.quality : session_light_quality();
-    enum map_draft_mode d_pref = ed->quality.force.active
-        ? ed->quality.force.draft : session_draft_mode();
+    enum map_light_quality q_pref = session_light_quality();
+    enum map_draft_mode d_pref = session_draft_mode();
 
     enum engine_gpu_tier base_tier = editor_light_resolve_tier(q_pref);
     struct editor_light_tier_params params = editor_light_tier_defaults(base_tier);
 
     bool hold = editor_light_is_holding(ed);
-    bool cam_impulse = ed->quality.has_cam &&
-                       !render_proj_eq(ed->quality.last_cam, cam_world);
-    ed->quality.last_cam = cam_world;
-    ed->quality.has_cam = true;
+    // An isolated single-light drag runs cheaply in dyn.rl; engaging Auto-Draft
+    // would wipe and rebake the entire static tile pool twice (entry & exit)
+    // just to save a couple ms on an already smooth drag.
+    if (d_pref == map_draft_auto && ed->light.dyn_light_id != map_id_nil)
+        hold = false;
 
     const struct engine_perf_frame *ready = engine_perf_latest_ready();
     uint64_t ready_ns = ready ? locus_max(ready->total.cpu_ns, ready->total.gpu_ns) : 0ULL;
@@ -214,7 +216,7 @@ static struct editor_light_tier_params editor_light_eval_quality(
         .mode = d_pref,
         .base_tier = base_tier,
         .hold = hold,
-        .cam_impulse = cam_impulse,
+        .cam_impulse = false,
         .now = now,
         .cur_seq = engine_perf_cur_seq(),
         .ready = {
@@ -235,12 +237,6 @@ static bool editor_settle_draft_cb(void *ctx)
     ed->quality.in_gesture = false;
     ed->quality.slow_streak = 0;
     ed->quality.ui_drag_widget = nullptr;
-    ed->quality.has_cam = false;
     engine_redraw();
     return true;
-}
-
-void editor_settle_draft(void)
-{
-    (void) editor_settle_draft_cb(editor_active);
 }

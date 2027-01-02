@@ -590,14 +590,14 @@ static void t_modals_activate_editor_and_focus_restore(void)
     expect_eq(ui_focus_panel(), map_p);
     expect_eq(ui_focus_element(), &map_name->w);
 
-    // Pressing Ctrl+N while chrome_view_light occupies chrome_slot_back opens first-class
-    // chrome_view_new_map without forcing chrome_slot_back away from light until Create.
-    chrome_show(chrome_view_light);
+    // Pressing Ctrl+N while chrome_slot_back is nil opens first-class
+    // chrome_view_new_map without forcing chrome_slot_back open until Create.
+    chrome_hide(chrome_view_editor);
     engine_step();
-    expect_eq(chrome_slot(chrome_slot_back), chrome_view_light);
+    expect_eq(chrome_slot(chrome_slot_back), chrome_view_nil);
 
     panels_test_press_key('n', ev_mods_ctrl);
-    expect_eq(chrome_slot(chrome_slot_back), chrome_view_light);
+    expect_eq(chrome_slot(chrome_slot_back), chrome_view_nil);
     expect(ui_overlay_has_modal());
     struct rect nm_r = chrome_elem_rect(chrome_view_new_map, str_lit("modal"));
     expect(!rect_is_nil(nm_r));
@@ -607,9 +607,9 @@ static void t_modals_activate_editor_and_focus_restore(void)
 
     panels_test_press_key(ev_key_escape, ev_mods_nil);
     expect(!ui_overlay_has_modal());
-    expect_eq(chrome_slot(chrome_slot_back), chrome_view_light);
+    expect_eq(chrome_slot(chrome_slot_back), chrome_view_nil);
 
-    // Creating a map from chrome_view_new_map while light is active switches to chrome_view_editor.
+    // Creating a map from chrome_view_new_map while back is nil switches to chrome_view_editor.
     panels_test_press_key('n', ev_mods_ctrl);
     expect(!rect_is_nil(chrome_elem_rect(chrome_view_new_map, str_lit("modal"))));
     panels_test_click_elem(test_loc_here(), chrome_view_new_map, "new_map_create");

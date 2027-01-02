@@ -227,29 +227,33 @@ static struct uv editor_blur_sub_uv(
     return make_uv((float) rx0, (float) (1.0 - ry0), (float) rx1, (float) (1.0 - ry1));
 }
 
+struct editor_blur_key
+{
+    const struct map_level *below_lvl;
+    struct render_proj cam_world;
+    double cur_ppc;
+    struct engine_scale sc;
+    struct editor_light_tier_params q;
+    uint64_t tex_gen;
+    bool lit;
+    bool assets_pending;
+};
+
 static bool editor_blur_cache_hit(
-        const struct editor_render_ctx *ctx,
-        const struct map_level *below_lvl,
-        struct render_proj cam_world,
-        double cur_ppc,
-        struct engine_scale sc,
-        bool lit,
-        struct editor_light_tier_params q,
-        uint64_t tex_gen,
-        bool assets_pending)
+        const struct editor_render_ctx *ctx, const struct editor_blur_key *key)
 {
     struct editor *ed = ctx->ed;
     if (!ed->blur.cache.valid || !render_target_tex(ed->blur.dst)) return false;
     bool stale_assets = ed->blur.cache.had_pending &&
-                        (tex_gen != ed->blur.cache.tex_gen || !assets_pending);
+                        (key->tex_gen != ed->blur.cache.tex_gen || !key->assets_pending);
     if (stale_assets ||
         ed->blur.cache.m != ctx->m ||
-        ed->blur.cache.lvl_id != below_lvl->id ||
+        ed->blur.cache.lvl_id != key->below_lvl->id ||
         !rect_eq(ed->blur.cache.area, ctx->area) ||
-        ed->blur.cache.eng_scale.x != sc.x ||
-        ed->blur.cache.eng_scale.y != sc.y ||
-        ed->blur.cache.lighting != lit ||
-        (lit && !editor_light_tier_params_eq(ed->blur.cache.q, q)))
+        ed->blur.cache.eng_scale.x != key->sc.x ||
+        ed->blur.cache.eng_scale.y != key->sc.y ||
+        ed->blur.cache.lighting != key->lit ||
+        (key->lit && !editor_light_tier_params_eq(ed->blur.cache.q, key->q)))
     {
         return false;
     }
@@ -260,15 +264,16 @@ static bool editor_blur_cache_hit(
     struct render_proj bw = ed->blur.cache.blur.world;
     double pad = -(double) editor_st.canvas.blur.radius / ed->blur.cache.blur.ppc;
     struct bbox safe = bbox_pad(make_bbox(bw.x, bw.y, bw.x + bw.w, bw.y + bw.h), pad);
-    if (cam_world.x < safe.x0 || cam_world.y < safe.y0 ||
-        cam_world.x + cam_world.w > safe.x1 || cam_world.y + cam_world.h > safe.y1)
+    if (key->cam_world.x < safe.x0 || key->cam_world.y < safe.y0 ||
+        key->cam_world.x + key->cam_world.w > safe.x1 ||
+        key->cam_world.y + key->cam_world.h > safe.y1)
     {
         return false;
     }
 
-    if (fabs(cur_ppc - ed->blur.cache.ppc) <= 1e-6 * ed->blur.cache.ppc)
+    if (fabs(key->cur_ppc - ed->blur.cache.ppc) <= 1e-6 * ed->blur.cache.ppc)
         return true;
-    if (fabs(cur_ppc - ed->blur.cache.ppc) <= 0.20 * ed->blur.cache.ppc)
+    if (fabs(key->cur_ppc - ed->blur.cache.ppc) <= 0.20 * ed->blur.cache.ppc)
         return engine_wake_pending(ed->blur.zoom_ts, 120ULL * sys_msec, sys_now());
     return false;
 }
@@ -289,8 +294,8 @@ static bool editor_prepare_below_blur(
     struct engine_scale sc = engine_scale();
     struct editor_light_tier_params use_q = lit ? q : (struct editor_light_tier_params) {0};
     struct assets_db *db = session_assets_db();
-    uint64_t tex_gen = db ? assets_db_tex_gen(db) : 0U;
-    bool assets_pending = db && assets_db_pending(db);
+    uint64_t tex_gen = db ? assets_db_canvas_tex_gen(db) : 0U;
+    bool assets_pending = db && assets_db_canvas_pending(db);
 
     double cur_ppc = editor_px_per_cell();
     if (fabs(cur_ppc - ed->blur.last_zoom_ppc) > 1e-6) {
@@ -298,9 +303,17 @@ static bool editor_prepare_below_blur(
         ed->blur.zoom_ts = sys_now();
     }
 
-    if (!resized && editor_blur_cache_hit(
-            ctx, below_lvl, cam_world, cur_ppc, sc, lit, use_q, tex_gen, assets_pending))
-    {
+    struct editor_blur_key key = {
+        .below_lvl = below_lvl,
+        .cam_world = cam_world,
+        .cur_ppc = cur_ppc,
+        .sc = sc,
+        .q = use_q,
+        .tex_gen = tex_gen,
+        .lit = lit,
+        .assets_pending = assets_pending,
+    };
+    if (!resized && editor_blur_cache_hit(ctx, &key)) {
         *out_uv = editor_blur_sub_uv(cam_world, ed->blur.cache.blur.world);
         return true;
     }
@@ -332,8 +345,8 @@ static bool editor_prepare_below_blur(
         .use_cache = true,
     });
 
-    uint64_t end_tex_gen = db ? assets_db_tex_gen(db) : 0U;
-    bool pending = (db && assets_db_pending(db)) ||
+    uint64_t end_tex_gen = db ? assets_db_canvas_tex_gen(db) : 0U;
+    bool pending = (db && assets_db_canvas_pending(db)) ||
                    (lit && (ed->blur.light.last.src.pending ||
                             ed->blur.light.last.heights.pending ||
                             ed->blur.light.heights_pending_bake));
