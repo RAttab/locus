@@ -663,9 +663,9 @@ static bool map_light_preset_read_item(
     return true;
 }
 
-static bool map_light_preset_read_form(
-        struct reader *in, struct map_light_preset_cfg *out)
+static bool map_light_preset_read_form(struct reader *in, void *out_p)
 {
+    struct map_light_preset_cfg *out = out_p;
     map_light_preset_cfg_default(out);
     struct str key = {0};
 
@@ -698,53 +698,32 @@ static bool map_light_preset_read_form(
     return reader_ok(in) && reader_close(in);
 }
 
-static bool map_light_preset_cfg_load_reader(struct reader *in, void *ctx)
+static void map_light_preset_cfg_codec_default(void *out) { map_light_preset_cfg_default(out); }
+static void map_light_preset_cfg_codec_free(void *cfg) { map_light_preset_cfg_free(cfg); }
+static bool map_light_preset_cfg_codec_save_mem(const void *cfg, struct strbuf *out)
 {
-    struct map_light_preset_cfg *out = ctx;
-    locus_cleanup(map_light_preset_cfg_free) struct map_light_preset_cfg parsed = {0};
-    bool found = false;
-    struct str form = {0};
-
-    while (reader_next_form(in, &form)) {
-        if (str_eq(form, str_lit("light-presets"))) {
-            if (!map_light_preset_read_form(in, &parsed)) return false;
-            found = true;
-        }
-        else if (!reader_skip_rest(in) || !reader_close(in)) {
-            return false;
-        }
-    }
-    if (!reader_ok(in)) return false;
-
-    if (!found) {
-        map_light_preset_cfg_default(out);
-        return true;
-    }
-
-    map_light_preset_cfg_free(out);
-    *out = parsed;
-    parsed = (struct map_light_preset_cfg) {0};
-    return true;
+    return map_light_preset_cfg_save_mem(cfg, out);
 }
+
+static const struct map_cfg_codec map_light_preset_cfg_codec = {
+    .form_name = str_lit("light-presets"),
+    .cfg_size = sizeof(struct map_light_preset_cfg),
+    .set_default = map_light_preset_cfg_codec_default,
+    .free_cfg = map_light_preset_cfg_codec_free,
+    .read_form = map_light_preset_read_form,
+    .save_mem = map_light_preset_cfg_codec_save_mem,
+};
 
 bool map_light_preset_cfg_load_mem(
         struct map_light_preset_cfg *out, struct str name, struct str src)
 {
-    assert(out);
-    bool empty = false;
-    bool ok = config_load_mem(name, src, map_light_preset_cfg_load_reader, out, &empty);
-    if (!ok || empty) map_light_preset_cfg_default(out);
-    return ok;
+    return map_cfg_load_mem(&map_light_preset_cfg_codec, name, src, out);
 }
 
 bool map_light_preset_cfg_load(
         struct map_light_preset_cfg *out, struct str path)
 {
-    assert(out);
-    bool missing = false;
-    bool ok = config_load_file(path, map_light_preset_cfg_load_reader, out, &missing);
-    if (!ok || missing) map_light_preset_cfg_default(out);
-    return ok;
+    return map_cfg_load(&map_light_preset_cfg_codec, path, out);
 }
 
 static bool map_light_preset_cfg_item_valid(const void *p)
@@ -880,12 +859,5 @@ bool map_light_preset_cfg_save_mem(
 bool map_light_preset_cfg_save(
         const struct map_light_preset_cfg *cfg, struct str path)
 {
-    assert(cfg);
-    locus_cleanup(strbuf_free) struct strbuf resolved = {0};
-    if (!config_resolve_path(&path, &resolved)) return false;
-
-    locus_cleanup(strbuf_free) struct strbuf form_buf = {0};
-    if (!map_light_preset_cfg_save_mem(cfg, &form_buf)) return false;
-
-    return config_splice_form(path, str_lit("light-presets"), strbuf_str(&form_buf));
+    return map_cfg_save(&map_light_preset_cfg_codec, cfg, path);
 }

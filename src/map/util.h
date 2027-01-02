@@ -22,7 +22,7 @@ void map_asset_ref_free(struct map_asset_ref *);
 
 
 // -----------------------------------------------------------------------------
-// shared OBB & pose transform helpers
+// shared OBB helpers
 // -----------------------------------------------------------------------------
 
 [[nodiscard]] static inline struct bbox map_bbox_invalid(void)
@@ -59,25 +59,4 @@ void map_asset_ref_free(struct map_asset_ref *);
     struct pt ux = make_pt(ca, sa);
     struct pt uy = make_pt(-sa, ca);
     return fabs(pt_dot(d, ux)) <= 0.5 * w + tol && fabs(pt_dot(d, uy)) <= 0.5 * h + tol;
-}
-
-[[nodiscard]] static inline bool map_transform_pose(
-        struct pt *pos, double *angle, struct pt pivot,
-        double d_angle, double scale_factor)
-{
-    if (!pos || !angle || !pt_finite(*pos) || !isfinite(*angle) ||
-        !pt_finite(pivot) || !isfinite(d_angle) || !f64_is_pos(scale_factor))
-        return false;
-    if (d_angle == 0.0 && scale_factor == 1.0) return true;
-
-    struct pt rel = pt_sub(*pos, pivot);
-    if (!pt_finite(rel)) return false;
-    if (d_angle != 0.0) rel = pt_rot(rel, cos(d_angle), sin(d_angle));
-    struct pt next_pos = pt_madd(pivot, rel, scale_factor);
-    double next_angle = *angle + d_angle;
-    if (!pt_finite(next_pos) || !isfinite(next_angle)) return false;
-
-    *pos = next_pos;
-    *angle = next_angle;
-    return true;
 }

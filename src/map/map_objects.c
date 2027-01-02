@@ -296,66 +296,41 @@ bool map_restore_text(struct map *m, const struct map_text *src)
     return true;
 }
 
+static void map_object_free_raw(void *p) { map_object_free(p); }
+static void map_text_free_raw(void *p) { map_text_free(p); }
+
 static bool map_del_object_entity(struct map *m, map_id id)
 {
-    size_t lvl_ix = 0, ent_ix = 0;
-    if (!map_lookup_entity_ix(m, id, map_kind_object, &lvl_ix, &ent_ix))
-        return false;
-    struct map_level *lvl = &m->levels.v[lvl_ix];
-    struct map_object *o = &lvl->objects.v[ent_ix];
-    map_id layer_id = o->layer_id;
-    map_id group_id = o->group_id;
-
-    if (bvh_valid(&lvl->spatial, o->spatial_node))
-        bvh_remove(&lvl->spatial, o->spatial_node);
-
-    size_t lyr_lvl = 0, lyr_ix = 0;
-    bool ok = map_lookup_layer_ix(m, layer_id, &lyr_lvl, &lyr_ix);
-    assert(ok && lyr_lvl == lvl_ix);
-    map_layer_remove_item(&lvl->layers.v[lyr_ix], id);
-    (void) htable_del(&m->id_index, id);
-
-    map_object_free(o);
-    size_t last = lvl->objects.len - 1;
-    if (ent_ix != last) {
-        lvl->objects.v[ent_ix] = lvl->objects.v[last];
-        map_index_put(m, lvl->objects.v[ent_ix].id, map_pack_entity_ix(lvl_ix, ent_ix));
-    }
-    lvl->objects.len--;
-    map_group_detach_deleted(m, group_id, id);
-    m->tree_gen++;
-    return true;
+    static const struct map_ent_del_desc desc = {
+        .elem_size = sizeof(struct map_object),
+        .off = {
+            .arr = offsetof(struct map_level, objects),
+            .id = offsetof(struct map_object, id),
+            .layer = offsetof(struct map_object, layer_id),
+            .group = offsetof(struct map_object, group_id),
+            .spatial = offsetof(struct map_object, spatial_node),
+        },
+        .free_fn = map_object_free_raw,
+        .has_layer = true,
+    };
+    return map_del_simple_entity(m, id, map_kind_object, &desc);
 }
 
 static bool map_del_text_entity(struct map *m, map_id id)
 {
-    size_t lvl_ix = 0, ent_ix = 0;
-    if (!map_lookup_entity_ix(m, id, map_kind_text, &lvl_ix, &ent_ix))
-        return false;
-    struct map_level *lvl = &m->levels.v[lvl_ix];
-    struct map_text *t = &lvl->texts.v[ent_ix];
-    map_id layer_id = t->layer_id;
-    map_id group_id = t->group_id;
-
-    if (bvh_valid(&lvl->spatial, t->spatial_node))
-        bvh_remove(&lvl->spatial, t->spatial_node);
-
-    size_t lyr_lvl = 0, lyr_ix = 0;
-    bool ok = map_lookup_layer_ix(m, layer_id, &lyr_lvl, &lyr_ix);
-    assert(ok && lyr_lvl == lvl_ix);
-    map_layer_remove_item(&lvl->layers.v[lyr_ix], id);
-    (void) htable_del(&m->id_index, id);
-
-    map_text_free(t);
-    size_t last = lvl->texts.len - 1;
-    if (ent_ix != last) {
-        lvl->texts.v[ent_ix] = lvl->texts.v[last];
-        map_index_put(m, lvl->texts.v[ent_ix].id, map_pack_entity_ix(lvl_ix, ent_ix));
-    }
-    lvl->texts.len--;
-    map_group_detach_deleted(m, group_id, id);
-    m->tree_gen++;
-    return true;
+    static const struct map_ent_del_desc desc = {
+        .elem_size = sizeof(struct map_text),
+        .off = {
+            .arr = offsetof(struct map_level, texts),
+            .id = offsetof(struct map_text, id),
+            .layer = offsetof(struct map_text, layer_id),
+            .group = offsetof(struct map_text, group_id),
+            .spatial = offsetof(struct map_text, spatial_node),
+        },
+        .free_fn = map_text_free_raw,
+        .has_layer = true,
+    };
+    return map_del_simple_entity(m, id, map_kind_text, &desc);
 }
 
 static void map_remove_group_slot(

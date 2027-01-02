@@ -881,6 +881,56 @@ static void t_poly_ring_predicates(void)
     expect(!poly_rings_match(vh_a, vh_a, 1e-4));
 }
 
+static void t_poly_edge_dist(void)
+{
+    // Empty, nullptr, degenerate, and non-finite inputs return INFINITY.
+    locus_cleanup(poly_free) struct poly empty = {0};
+    expect(isinf(poly_edge_dist(nullptr, nullptr, make_pt(0.0, 0.0))));
+    expect(isinf(poly_edge_dist(&empty, nullptr, make_pt(0.0, 0.0))));
+
+    poly_begin_ring(&empty, poly_ring_outer);
+    poly_push(&empty, make_pt(5.0, 5.0));
+    expect(isinf(poly_edge_dist(&empty, nullptr, make_pt(5.0, 5.0))));
+
+    // Multi-ring polygon with outer square [0, 20]^2 and hole [6, 14]^2.
+    locus_cleanup(poly_free) struct poly p = {0};
+    poly_add_rect(&p, 0.0, 0.0, 20.0, 20.0, poly_ring_outer);
+    poly_add_rect(&p, 6.0, 6.0, 8.0, 8.0, poly_ring_hole);
+    // Disjoint second island far away to exercise bbox pruning.
+    poly_add_rect(&p, 100.0, 0.0, 10.0, 10.0, poly_ring_outer);
+
+    struct bbox ring_bbs[3] = {
+        bbox_from_pts(p.verts.v + p.rings.v[0].off, p.rings.v[0].len),
+        bbox_from_pts(p.verts.v + p.rings.v[1].off, p.rings.v[1].len),
+        bbox_from_pts(p.verts.v + p.rings.v[2].off, p.rings.v[2].len),
+    };
+
+    static const struct {
+        struct pt q;
+        double exp;
+    } cases[] = {
+        { { -3.0, 4.0 }, 3.0 },   // exterior to outer
+        { { 2.0, 10.0 }, 2.0 },   // interior near outer
+        { { 5.0, 10.0 }, 1.0 },   // interior near hole
+        { { 10.0, 10.0 }, 4.0 },  // inside hole
+        { { 14.0, 10.0 }, 0.0 },  // on hole edge
+        { { 0.0, 0.0 }, 0.0 },    // on outer vertex
+        { { 103.0, 5.0 }, 3.0 },  // inside far island
+    };
+    for (size_t i = 0; i < array_len(cases); ++i) {
+        expect_near(poly_edge_dist(&p, nullptr, cases[i].q), cases[i].exp, 1e-12);
+        expect_near(poly_edge_dist(&p, ring_bbs, cases[i].q), cases[i].exp, 1e-12);
+    }
+
+    expect(isinf(poly_edge_dist(&p, ring_bbs, make_pt(NAN, 0.0))));
+
+    // Ring containing non-finite vertex is skipped safely.
+    locus_cleanup(poly_free) struct poly with_nan = {0};
+    poly_add_rect(&with_nan, 0.0, 0.0, 10.0, 10.0, poly_ring_outer);
+    with_nan.verts.v[1].x = NAN;
+    expect(isinf(poly_edge_dist(&with_nan, nullptr, make_pt(5.0, 5.0))));
+}
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -896,4 +946,5 @@ static const struct test_case poly_tests[] = {
     test_case(poly_pt_seg_dist),
     test_case(poly_sweep_and_roughen),
     test_case(poly_ring_predicates),
+    test_case(poly_edge_dist),
 };

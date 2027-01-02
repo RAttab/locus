@@ -5,73 +5,62 @@
 
 
 // -----------------------------------------------------------------------------
-// color palette selection & default tracking
+// color palette spec & field loading
 // -----------------------------------------------------------------------------
 
-static struct map_palette *panels_prefs_selected_user_pal(struct panels_prefs *pr)
+static const struct panels_prefs_tab_spec panels_prefs_pal_spec;
+
+static size_t panels_prefs_pal_user_len(const struct panels_prefs *pr)
 {
-    if (!pr->pal.sel.is_user || pr->pal.sel.user_ix >= pr->draft.palettes.user.len)
-        return nullptr;
-    return &pr->draft.palettes.user.v[pr->pal.sel.user_ix];
+    return pr->draft.palettes.user.len;
 }
 
-static enum map_palette_preset_id panels_prefs_effective_def_pal_builtin(
-        const struct panels_prefs *pr)
+static void *panels_prefs_pal_user_at(struct panels_prefs *pr, size_t ix)
 {
-    if (pr->pal.def.builtin_id > map_palette_preset_nil &&
-        pr->pal.def.builtin_id < map_palette_preset_len)
-    {
-        return pr->pal.def.builtin_id;
-    }
-    return map_palette_preset_default_id;
+    return &pr->draft.palettes.user.v[ix];
 }
 
-static bool panels_prefs_is_default_user_pal(const struct panels_prefs *pr, size_t ix)
+static void panels_prefs_pal_user_erase(struct panels_prefs *pr, size_t ix)
 {
-    return pr->pal.def.is_user && pr->pal.def.user_ix == ix;
+    map_palette_free(&pr->draft.palettes.user.v[ix]);
+    arr_erase(&pr->draft.palettes.user, ix);
 }
 
-static bool panels_prefs_is_default_builtin_pal(
-        const struct panels_prefs *pr, enum map_palette_preset_id id)
+static bool panels_prefs_pal_user_valid(const void *p)
 {
-    return !pr->pal.def.is_user && panels_prefs_effective_def_pal_builtin(pr) == id;
+    const struct map_palette *pal = p;
+    return pal->colors.len > 0 && pal->colors.len <= map_palette_max_colors;
 }
 
-static void panels_prefs_sync_pal_default_name(struct panels_prefs *pr)
+static struct panels_prefs_builtin panels_prefs_pal_builtin_at(size_t ix)
 {
-    if (pr->pal.def.is_user && pr->pal.def.user_ix < pr->draft.palettes.user.len) {
-        struct str nm = str_trim(strbuf_str(
-                &pr->draft.palettes.user.v[pr->pal.def.user_ix].name));
-        strbuf_set(&pr->draft.palettes.default_name, nm);
-        return;
-    }
-    if (pr->pal.def.builtin_id > map_palette_preset_nil &&
-        pr->pal.def.builtin_id < map_palette_preset_len)
-    {
-        const struct map_palette_preset *b = map_palette_preset_get(pr->pal.def.builtin_id);
-        if (b) {
-            strbuf_set(&pr->draft.palettes.default_name, b->label);
-            return;
-        }
-    }
-    strbuf_clear(&pr->draft.palettes.default_name);
+    const struct map_palette_preset *b = map_palette_preset_at(ix);
+    return b ? (struct panels_prefs_builtin) { .id = b->id, .label = b->label }
+             : (struct panels_prefs_builtin) {0};
 }
 
-static void panels_prefs_sync_pal_btns(struct panels_prefs *pr)
+static struct str panels_prefs_pal_builtin_label(uint8_t id)
 {
-    bool can_add_preset = pr->draft.palettes.user.len < map_max_user_palettes;
-    const struct map_palette *u = panels_prefs_selected_user_pal(pr);
-    bool is_def = u
-        ? panels_prefs_is_default_user_pal(pr, pr->pal.sel.user_ix)
-        : panels_prefs_is_default_builtin_pal(pr, pr->pal.sel.builtin_id);
-    bool has_sel = u ? (str_trim(strbuf_str(&u->name)).len > 0)
-                     : (map_palette_preset_get(pr->pal.sel.builtin_id) != nullptr);
+    const struct map_palette_preset *b = map_palette_preset_get(
+            (enum map_palette_preset_id) id);
+    return b ? b->label : str_nil();
+}
 
-    ui_widget_disabled(&pr->ui.pal.add, !can_add_preset);
-    ui_widget_disabled(&pr->ui.pal.dup, !can_add_preset);
-    ui_widget_disabled(&pr->ui.pal.del, !u);
-    ui_widget_disabled(&pr->ui.pal.def, !has_sel || is_def);
+static uint8_t panels_prefs_pal_builtin_find(struct str name)
+{
+    const struct map_palette_preset *b = map_palette_preset_find_any(name);
+    return b ? (uint8_t) b->id : 0;
+}
 
+static void panels_prefs_pal_on_select(struct panels_prefs *pr)
+{
+    pr->pal.color_ix = 0;
+}
+
+static void panels_prefs_sync_pal_col_btns(struct panels_prefs *pr)
+{
+    const struct map_palette *u = panels_prefs_tab_selected_user(
+            &panels_prefs_pal_spec, pr);
     size_t n_col = u ? u->colors.len : 0;
     size_t cix = pr->ui.pal.grid.selected;
     ui_widget_disabled(&pr->ui.pal.col.add, !u || n_col >= map_palette_max_colors);
@@ -81,37 +70,10 @@ static void panels_prefs_sync_pal_btns(struct panels_prefs *pr)
     ui_widget_disabled(&pr->ui.pal.color, !u || n_col == 0);
 }
 
-static void panels_prefs_rebuild_pal_list(struct panels_prefs *pr, bool keep_scroll)
-{
-    uint64_t sel_id = pr->pal.sel.is_user
-        ? (uint64_t) (pr->pal.sel.user_ix + 1U)
-        : (panels_prefs_builtin_base + (uint64_t) pr->pal.sel.builtin_id);
-
-    ui_list_rebuild(&pr->ui.pal.list, sel_id, keep_scroll) {
-        for (size_t i = 0; i < pr->draft.palettes.user.len; ++i) {
-            const struct map_palette *u = &pr->draft.palettes.user.v[i];
-            struct strbuf *sb = ui_list_add(&pr->ui.pal.list, (uint64_t) (i + 1U));
-            if (panels_prefs_is_default_user_pal(pr, i))
-                strbuf_append(sb, str_lit("[*] "));
-            strbuf_append(sb, strbuf_str(&u->name));
-        }
-
-        size_t n_builtin = map_palette_preset_count();
-        for (size_t i = 0; i < n_builtin; ++i) {
-            const struct map_palette_preset *b = map_palette_preset_at(i);
-            struct strbuf *sb = ui_list_add(
-                    &pr->ui.pal.list, panels_prefs_builtin_base + (uint64_t) b->id);
-            if (panels_prefs_is_default_builtin_pal(pr, b->id))
-                strbuf_append(sb, str_lit("[*] "));
-            strbuf_append(sb, b->label);
-        }
-    }
-    panels_prefs_sync_pal_btns(pr);
-}
-
 static void panels_prefs_load_pal_fields(struct panels_prefs *pr)
 {
-    const struct map_palette *u = panels_prefs_selected_user_pal(pr);
+    const struct map_palette *u = panels_prefs_tab_selected_user(
+            &panels_prefs_pal_spec, pr);
     if (u) {
         ui_input_set_str(&pr->ui.pal.name, strbuf_str(&u->name));
         ui_widget_enable(&pr->ui.pal.name);
@@ -121,13 +83,14 @@ static void panels_prefs_load_pal_fields(struct panels_prefs *pr)
             ui_color_set(&pr->ui.pal.color, u->colors.v[pr->pal.color_ix]);
     }
     else {
-        pr->pal.sel.is_user = false;
-        if (pr->pal.sel.builtin_id <= map_palette_preset_nil ||
-            pr->pal.sel.builtin_id >= map_palette_preset_len)
+        pr->pal.tab.sel.is_user = false;
+        if (pr->pal.tab.sel.builtin_id <= map_palette_preset_nil ||
+            pr->pal.tab.sel.builtin_id >= map_palette_preset_len)
         {
-            pr->pal.sel.builtin_id = map_palette_preset_default_id;
+            pr->pal.tab.sel.builtin_id = map_palette_preset_default_id;
         }
-        const struct map_palette_preset *b = map_palette_preset_get(pr->pal.sel.builtin_id);
+        const struct map_palette_preset *b = map_palette_preset_get(
+                (enum map_palette_preset_id) pr->pal.tab.sel.builtin_id);
         assert(b);
         ui_input_set_str(&pr->ui.pal.name, b->label);
         ui_widget_disable(&pr->ui.pal.name);
@@ -138,7 +101,7 @@ static void panels_prefs_load_pal_fields(struct panels_prefs *pr)
     }
     strbuf_setf(ui_set(&pr->ui.pal.count), "%zu / %zu swatches",
             pr->ui.pal.grid.len, map_palette_max_colors);
-    panels_prefs_sync_pal_btns(pr);
+    panels_prefs_tab_sync_btns(&panels_prefs_pal_spec, pr);
 }
 
 
@@ -146,203 +109,107 @@ static void panels_prefs_load_pal_fields(struct panels_prefs *pr)
 // color palette actions, events & validation
 // -----------------------------------------------------------------------------
 
-static bool panels_prefs_pal_name_taken(
-        const struct panels_prefs *pr, struct str name)
-{
-    return map_palette_is_builtin_name(name)
-        || map_palette_cfg_find_user_c(&pr->draft.palettes, name) != nullptr;
-}
-
 static void panels_prefs_add_pal_preset(struct panels_prefs *pr, bool duplicate)
 {
     if (pr->draft.palettes.user.len >= map_max_user_palettes) return;
 
     struct map_palette pal = {0};
-    locus_cleanup(strbuf_free) struct strbuf base = {0};
-    const struct map_palette *src_u = duplicate ? panels_prefs_selected_user_pal(pr) : nullptr;
+    locus_cleanup(strbuf_free) struct strbuf name = {0};
+    const struct map_palette *src_u = duplicate
+        ? panels_prefs_tab_selected_user(&panels_prefs_pal_spec, pr) : nullptr;
     if (src_u) {
         pal = map_palette_clone(src_u);
-        strbuf_setf(&base, "%.*s Copy", str_fmt(strbuf_str(&src_u->name)));
+        panels_prefs_tab_make_copy_name(
+                &panels_prefs_pal_spec, pr, strbuf_str(&src_u->name), &name);
     }
     else if (duplicate) {
-        const struct map_palette_preset *b = map_palette_preset_get(pr->pal.sel.builtin_id);
+        const struct map_palette_preset *b = map_palette_preset_get(
+                (enum map_palette_preset_id) pr->pal.tab.sel.builtin_id);
         if (!b) b = map_palette_preset_get(map_palette_preset_default_id);
         pal = map_palette_from_builtin(b->id);
-        strbuf_setf(&base, "%.*s Copy", str_fmt(b->label));
+        panels_prefs_tab_make_copy_name(&panels_prefs_pal_spec, pr, b->label, &name);
     }
     else {
         pal = map_palette_default();
-        strbuf_set_cstr(&base, "Custom Palette");
+        panels_prefs_make_unique_name(
+                &panels_prefs_pal_spec, pr, str_lit("Custom Palette"), &name);
     }
 
-    panels_prefs_make_unique_name(
-            pr, strbuf_str(&base), panels_prefs_pal_name_taken, &pal.name);
+    strbuf_set(&pal.name, strbuf_str(&name));
     pal.builtin = false;
-
     arr_push(&pr->draft.palettes.user, pal);
-    pr->pal.sel.is_user = true;
-    pr->pal.sel.user_ix = pr->draft.palettes.user.len - 1;
-    pr->pal.color_ix = 0;
-
-    panels_prefs_rebuild_pal_list(pr, false);
-    panels_prefs_load_pal_fields(pr);
-    ui_input_focus(&pr->ui.pal.name);
-    ui_input_select_all(&pr->ui.pal.name);
+    panels_prefs_tab_finish_add(&panels_prefs_pal_spec, pr);
 }
 
-static void panels_prefs_del_pal_preset(struct panels_prefs *pr)
+static_assert(offsetof(struct map_palette, name) == 0);
+static const struct panels_prefs_tab_spec panels_prefs_pal_spec = {
+    .off = {
+        .state      = offsetof(struct panels_prefs, pal.tab),
+        .ui         = offsetof(struct panels_prefs, ui.pal.tab),
+        .def_name   = offsetof(struct panels_prefs, draft.palettes.default_name),
+        .name_input = offsetof(struct panels_prefs, ui.pal.name),
+    },
+    .user = {
+        .max   = map_max_user_palettes,
+        .len   = panels_prefs_pal_user_len,
+        .at    = panels_prefs_pal_user_at,
+        .erase = panels_prefs_pal_user_erase,
+        .valid = panels_prefs_pal_user_valid,
+    },
+    .builtin = {
+        .len            = map_palette_preset_len,
+        .fallback_id    = map_palette_preset_default_id,
+        .pin_def_on_del = true,
+        .count          = map_palette_preset_count,
+        .at             = panels_prefs_pal_builtin_at,
+        .label          = panels_prefs_pal_builtin_label,
+        .find           = panels_prefs_pal_builtin_find,
+        .is_name        = map_palette_is_builtin_name,
+    },
+    .err = {
+        .req     = "Color palette name required (1..128)",
+        .builtin = "Palette name matches built-in",
+        .invalid = "Palette must have 1..32 swatches",
+        .dup     = "Duplicate color palette name",
+    },
+    .fn = {
+        .add         = panels_prefs_add_pal_preset,
+        .on_select   = panels_prefs_pal_on_select,
+        .load_fields = panels_prefs_load_pal_fields,
+        .sync_btns   = panels_prefs_sync_pal_col_btns,
+    },
+};
+
+static const char *panels_prefs_validate_palettes(struct panels_prefs *pr)
 {
-    if (!pr->pal.sel.is_user || pr->pal.sel.user_ix >= pr->draft.palettes.user.len)
-        return;
-
-    size_t ix = pr->pal.sel.user_ix;
-    map_palette_free(&pr->draft.palettes.user.v[ix]);
-    arr_erase(&pr->draft.palettes.user, ix);
-
-    if (pr->pal.def.is_user) {
-        if (pr->pal.def.user_ix == ix) {
-            pr->pal.def.is_user = false;
-            pr->pal.def.builtin_id = map_palette_preset_default_id;
-        }
-        else if (pr->pal.def.user_ix > ix) {
-            pr->pal.def.user_ix--;
-        }
-    }
-
-    if (pr->draft.palettes.user.len > 0) {
-        pr->pal.sel.is_user = true;
-        pr->pal.sel.user_ix = locus_min(ix, pr->draft.palettes.user.len - 1);
-    }
-    else {
-        pr->pal.sel.is_user = false;
-        pr->pal.sel.builtin_id = panels_prefs_effective_def_pal_builtin(pr);
-    }
-    pr->pal.color_ix = 0;
-
-    panels_prefs_sync_pal_default_name(pr);
-    panels_prefs_rebuild_pal_list(pr, false);
-    panels_prefs_load_pal_fields(pr);
-}
-
-static void panels_prefs_set_default_pal(struct panels_prefs *pr)
-{
-    if (pr->pal.sel.is_user && pr->pal.sel.user_ix < pr->draft.palettes.user.len) {
-        pr->pal.def.is_user = true;
-        pr->pal.def.user_ix = pr->pal.sel.user_ix;
-    }
-    else if (pr->pal.sel.builtin_id > map_palette_preset_nil &&
-             pr->pal.sel.builtin_id < map_palette_preset_len)
-    {
-        pr->pal.def.is_user = false;
-        pr->pal.def.builtin_id = pr->pal.sel.builtin_id;
-    }
-    panels_prefs_sync_pal_default_name(pr);
-    panels_prefs_rebuild_pal_list(pr, true);
-}
-
-static const char *panels_prefs_validate_palettes(const struct panels_prefs *pr)
-{
-    for (size_t i = 0; i < pr->draft.palettes.user.len; ++i) {
-        const struct map_palette *p = &pr->draft.palettes.user.v[i];
-        struct str nm = str_trim(strbuf_str(&p->name));
-        if (!map_valid_name(nm)) return "Color palette name required (1..128)";
-        if (map_palette_is_builtin_name(nm)) return "Palette name matches built-in";
-        if (p->colors.len == 0 || p->colors.len > map_palette_max_colors)
-            return "Palette must have 1..32 swatches";
-        for (size_t j = 0; j < i; ++j) {
-            if (str_eq_ci(nm, str_trim(strbuf_str(&pr->draft.palettes.user.v[j].name))))
-                return "Duplicate color palette name";
-        }
-    }
-    return nullptr;
-}
-
-static void panels_prefs_open_palettes(struct panels_prefs *pr)
-{
-    pr->pal.def.is_user = false;
-    pr->pal.def.user_ix = 0;
-    pr->pal.def.builtin_id = map_palette_preset_default_id;
-    pr->pal.color_ix = 0;
-
-    if (!strbuf_empty(&pr->draft.palettes.default_name)) {
-        struct str dn = strbuf_str(&pr->draft.palettes.default_name);
-        bool matched = false;
-        for (size_t i = 0; i < pr->draft.palettes.user.len; ++i) {
-            if (str_eq_ci(strbuf_str(&pr->draft.palettes.user.v[i].name), dn)) {
-                pr->pal.def.is_user = true;
-                pr->pal.def.user_ix = i;
-                matched = true;
-                break;
-            }
-        }
-        if (!matched) {
-            const struct map_palette_preset *b = map_palette_preset_find_any(dn);
-            if (b) pr->pal.def.builtin_id = b->id;
-        }
-    }
-
-    pr->pal.sel = pr->pal.def;
-    panels_prefs_rebuild_pal_list(pr, false);
-    panels_prefs_load_pal_fields(pr);
+    return panels_prefs_tab_validate(&panels_prefs_pal_spec, pr);
 }
 
 static void panels_prefs_event_palettes(struct panels_prefs *pr)
 {
+    if (panels_prefs_tab_handle_events(&panels_prefs_pal_spec, pr)) return;
+
     bool changed = false;
-    if (ui_button_event(&pr->ui.pal.add)) {
-        panels_prefs_add_pal_preset(pr, false);
-        pr->save_err = nullptr;
-        return;
-    }
-    if (ui_button_event(&pr->ui.pal.dup)) {
-        panels_prefs_add_pal_preset(pr, true);
-        pr->save_err = nullptr;
-        return;
-    }
-    if (ui_button_event(&pr->ui.pal.del)) {
-        panels_prefs_del_pal_preset(pr);
-        pr->save_err = nullptr;
-        return;
-    }
-    if (ui_button_event(&pr->ui.pal.def)) {
-        panels_prefs_set_default_pal(pr);
-        pr->save_err = nullptr;
-        return;
-    }
-
-    if (ui_list_event(&pr->ui.pal.list)) {
-        uint64_t id = ui_list_selected(&pr->ui.pal.list);
-        if (id >= panels_prefs_builtin_base) {
-            pr->pal.sel.is_user = false;
-            pr->pal.sel.builtin_id =
-                (enum map_palette_preset_id) (id - panels_prefs_builtin_base);
-        }
-        else if (id > 0 && (size_t) (id - 1U) < pr->draft.palettes.user.len) {
-            pr->pal.sel.is_user = true;
-            pr->pal.sel.user_ix = (size_t) (id - 1U);
-        }
-        pr->pal.color_ix = 0;
-        panels_prefs_load_pal_fields(pr);
-        pr->save_err = nullptr;
-        return;
-    }
-
     if (panels_palette_grid_event(&pr->ui.pal.grid)) {
         pr->pal.color_ix = pr->ui.pal.grid.selected;
         if (pr->pal.color_ix < pr->ui.pal.grid.len)
             ui_color_set(&pr->ui.pal.color, pr->ui.pal.grid.colors[pr->pal.color_ix]);
-        panels_prefs_sync_pal_btns(pr);
+        panels_prefs_tab_sync_btns(&panels_prefs_pal_spec, pr);
     }
 
-    struct map_palette *u = panels_prefs_selected_user_pal(pr);
+    struct map_palette *u = panels_prefs_tab_selected_user(
+            &panels_prefs_pal_spec, pr);
     if (!u) return;
 
     enum ui_input_ev nev = ui_input_poll(&pr->ui.pal.name);
     if (nev & (ui_input_ev_changed | ui_input_ev_submitted | ui_input_ev_blurred)) {
         strbuf_set(&u->name, ui_input_str(&pr->ui.pal.name));
-        if (panels_prefs_is_default_user_pal(pr, pr->pal.sel.user_ix))
-            panels_prefs_sync_pal_default_name(pr);
-        panels_prefs_rebuild_pal_list(pr, true);
+        if (panels_prefs_tab_is_default_user(
+                &panels_prefs_pal_spec, pr, pr->pal.tab.sel.user_ix))
+        {
+            panels_prefs_tab_sync_default_name(&panels_prefs_pal_spec, pr);
+        }
+        panels_prefs_tab_rebuild_list(&panels_prefs_pal_spec, pr, true);
         changed = true;
     }
 
@@ -393,15 +260,9 @@ static void panels_prefs_build_palettes_tab(struct panels_prefs *pr)
     ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm,
            .hidden = true, .handle = &pr->node.pal)
     {
-        ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
-            ui_item(&ui->add);
-            ui_item(&ui->dup);
-            ui_item(&ui->del);
-            ui_spacer();
-            ui_item(&ui->def);
-        }
+        panels_prefs_tab_build_toolbar(&ui->tab);
         ui_row(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_md) {
-            ui_item(&ui->list, .w = ui_px(panels_st.prefs.list_w), .h = ui_grow(1));
+            ui_item(&ui->tab.list, .w = ui_px(panels_st.prefs.list_w), .h = ui_grow(1));
             ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_md, .id_prefix = "pal_") {
                 ui_form(panels_st.prefs.lbl_w) {
                     ui_field("Palette Name", &ui->name);

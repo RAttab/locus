@@ -454,6 +454,160 @@ static void t_types_pt_seg_dist2(void)
     expect(isnan(geom_pt_seg_dist2(make_pt(NAN, 0.0), make_pt(0.0, 0.0), make_pt(1.0, 0.0))));
 }
 
+static void t_types_transform_pose(void)
+{
+    // Identity transform leaves pos and angle exact.
+    struct pt pos = make_pt(12.5, -7.25);
+    double angle = 0.75;
+    expect(geom_transform_pose(make_pt(100.0, 200.0), 0.0, 1.0, &pos, &angle));
+    expect(pt_eq(pos, make_pt(12.5, -7.25)));
+    expect_near(angle, 0.75, 0.0);
+
+    // Pure scale around pivot.
+    pos = make_pt(15.0, 20.0);
+    angle = 0.5;
+    expect(geom_transform_pose(make_pt(10.0, 10.0), 0.0, 2.5, &pos, &angle));
+    types_check_pt_near(test_loc_here(), pos, make_pt(22.5, 35.0), 1e-12);
+    expect_near(angle, 0.5, 1e-12);
+
+    // Pure 90 deg CW rotation in Y-down space around non-zero pivot.
+    pos = make_pt(14.0, 10.0);
+    angle = 0.25;
+    expect(geom_transform_pose(make_pt(10.0, 10.0), 0.5 * M_PI, 1.0, &pos, &angle));
+    types_check_pt_near(test_loc_here(), pos, make_pt(10.0, 14.0), 1e-12);
+    expect_near(angle, 0.25 + 0.5 * M_PI, 1e-12);
+
+    // Combined rotation and scaling around pivot + pivot == pos.
+    pos = make_pt(10.0, 10.0);
+    angle = -0.3;
+    expect(geom_transform_pose(pos, 1.2, 3.0, &pos, &angle));
+    types_check_pt_near(test_loc_here(), pos, make_pt(10.0, 10.0), 1e-12);
+    expect_near(angle, 0.9, 1e-12);
+
+    pos = make_pt(13.0, 14.0);
+    angle = 0.2;
+    struct pt pivot = make_pt(10.0, 10.0);
+    double d_angle = 0.4;
+    double scale = 1.5;
+    expect(geom_transform_pose(pivot, d_angle, scale, &pos, &angle));
+    struct pt exp_pos = pt_madd(pivot, pt_rot(make_pt(3.0, 4.0), cos(d_angle), sin(d_angle)), scale);
+    types_check_pt_near(test_loc_here(), pos, exp_pos, 1e-12);
+    expect_near(angle, 0.6, 1e-12);
+
+    // Invalid / non-finite inputs fail without modifying io_pos or io_angle.
+    struct pt saved_pos = make_pt(3.0, 4.0);
+    double saved_angle = 1.0;
+    pos = saved_pos;
+    angle = saved_angle;
+    expect(!geom_transform_pose(pivot, 0.0, 1.0, nullptr, &angle));
+    expect(!geom_transform_pose(pivot, 0.0, 1.0, &pos, nullptr));
+    expect(!geom_transform_pose(make_pt(NAN, 0.0), 0.0, 1.0, &pos, &angle));
+    expect(!geom_transform_pose(pivot, NAN, 1.0, &pos, &angle));
+    expect(!geom_transform_pose(pivot, INFINITY, 1.0, &pos, &angle));
+    expect(!geom_transform_pose(pivot, 0.0, 0.0, &pos, &angle));
+    expect(!geom_transform_pose(pivot, 0.0, -2.0, &pos, &angle));
+    expect(!geom_transform_pose(pivot, 0.0, NAN, &pos, &angle));
+    expect(!geom_transform_pose(pivot, 0.0, INFINITY, &pos, &angle));
+    expect(pt_eq(pos, saved_pos));
+    expect_near(angle, saved_angle, 0.0);
+
+    struct pt bad_pos = make_pt(INFINITY, 0.0);
+    double bad_angle = NAN;
+    expect(!geom_transform_pose(pivot, 0.0, 1.0, &bad_pos, &angle));
+    expect(!geom_transform_pose(pivot, 0.0, 1.0, &pos, &bad_angle));
+
+    // Overflow in relative vector, scaled position, or angle rejects cleanly.
+    pos = make_pt(1e308, 0.0);
+    angle = 0.5;
+    expect(!geom_transform_pose(make_pt(-1e308, 0.0), 0.0, 2.0, &pos, &angle));
+    expect(pt_eq(pos, make_pt(1e308, 0.0)));
+    expect_near(angle, 0.5, 0.0);
+
+    pos = make_pt(1e308, 0.0);
+    angle = 0.5;
+    expect(!geom_transform_pose(pt_nil(), 0.0, 2.0, &pos, &angle));
+    expect(pt_eq(pos, make_pt(1e308, 0.0)));
+    expect_near(angle, 0.5, 0.0);
+
+    pos = make_pt(1.0, 0.0);
+    angle = DBL_MAX;
+    expect(!geom_transform_pose(pt_nil(), DBL_MAX, 1.0, &pos, &angle));
+    expect(pt_eq(pos, make_pt(1.0, 0.0)));
+    expect_near(angle, DBL_MAX, 0.0);
+}
+
+static void t_types_clip_seg_bbox(void)
+{
+    struct bbox bb = make_bbox(10.0, 20.0, 30.0, 40.0);
+    double t0 = -1.0, t1 = -1.0;
+
+    // Completely inside -> [0, 1].
+    expect(geom_clip_seg_bbox(make_pt(12.0, 22.0), make_pt(28.0, 38.0), bb, &t0, &t1));
+    expect_near(t0, 0.0, 1e-12);
+    expect_near(t1, 1.0, 1e-12);
+
+    // Completely outside (left, right, top, bottom, and diagonal corner miss).
+    expect(!geom_clip_seg_bbox(make_pt(0.0, 25.0), make_pt(9.0, 35.0), bb, &t0, &t1));
+    expect(!geom_clip_seg_bbox(make_pt(31.0, 25.0), make_pt(40.0, 35.0), bb, &t0, &t1));
+    expect(!geom_clip_seg_bbox(make_pt(15.0, 0.0), make_pt(25.0, 19.0), bb, &t0, &t1));
+    expect(!geom_clip_seg_bbox(make_pt(15.0, 41.0), make_pt(25.0, 50.0), bb, &t0, &t1));
+    expect(!geom_clip_seg_bbox(make_pt(0.0, 35.0), make_pt(15.0, 50.0), bb, &t0, &t1));
+
+    // Partial clip: one endpoint inside, both endpoints outside, and grazing corner.
+    expect(geom_clip_seg_bbox(make_pt(0.0, 30.0), make_pt(20.0, 30.0), bb, &t0, &t1));
+    expect_near(t0, 0.5, 1e-12);
+    expect_near(t1, 1.0, 1e-12);
+
+    expect(geom_clip_seg_bbox(make_pt(0.0, 10.0), make_pt(40.0, 50.0), bb, &t0, &t1));
+    expect_near(t0, 0.25, 1e-12);
+    expect_near(t1, 0.75, 1e-12);
+
+    expect(geom_clip_seg_bbox(make_pt(0.0, 30.0), make_pt(20.0, 10.0), bb, &t0, &t1));
+    expect_near(t0, 0.5, 1e-12);
+    expect_near(t1, 0.5, 1e-12);
+
+    // Axis-aligned segments: horizontal, vertical, and exact boundary edges.
+    expect(geom_clip_seg_bbox(make_pt(15.0, 0.0), make_pt(15.0, 60.0), bb, &t0, &t1));
+    expect_near(t0, 1.0 / 3.0, 1e-12);
+    expect_near(t1, 2.0 / 3.0, 1e-12);
+
+    expect(geom_clip_seg_bbox(make_pt(0.0, 20.0), make_pt(40.0, 20.0), bb, &t0, &t1));
+    expect_near(t0, 0.25, 1e-12);
+    expect_near(t1, 0.75, 1e-12);
+
+    expect(geom_clip_seg_bbox(make_pt(10.0, 15.0), make_pt(10.0, 35.0), bb, &t0, &t1));
+    expect_near(t0, 0.25, 1e-12);
+    expect_near(t1, 1.0, 1e-12);
+
+    // Degenerate point segment inside, on boundary, and outside.
+    expect(geom_clip_seg_bbox(make_pt(20.0, 30.0), make_pt(20.0, 30.0), bb, &t0, &t1));
+    expect_near(t0, 0.0, 1e-12);
+    expect_near(t1, 1.0, 1e-12);
+    expect(geom_clip_seg_bbox(make_pt(10.0, 20.0), make_pt(10.0, 20.0), bb, &t0, &t1));
+    expect(!geom_clip_seg_bbox(make_pt(9.9, 30.0), make_pt(9.9, 30.0), bb, &t0, &t1));
+
+    // Optional output pointers.
+    expect(geom_clip_seg_bbox(make_pt(0.0, 30.0), make_pt(40.0, 30.0), bb, nullptr, nullptr));
+
+    // Extreme coordinate overflow guard.
+    expect(geom_clip_seg_bbox(
+            make_pt(-1e308, 30.0), make_pt(1e308, 30.0), make_bbox(0.0, 20.0, 1e308, 40.0),
+            &t0, &t1));
+    expect_near(t0, 0.5, 1e-12);
+    expect_near(t1, 1.0, 1e-12);
+
+    // Invalid bounds & non-finite inputs always return false.
+    expect(!geom_clip_seg_bbox(make_pt(15.0, 25.0), make_pt(25.0, 35.0),
+            make_bbox(30.0, 20.0, 10.0, 40.0), &t0, &t1));
+    static constexpr double bad[] = { NAN, INFINITY, -INFINITY };
+    for (size_t i = 0; i < array_len(bad); ++i) {
+        expect(!geom_clip_seg_bbox(make_pt(bad[i], 30.0), make_pt(25.0, 30.0), bb, &t0, &t1));
+        expect(!geom_clip_seg_bbox(make_pt(15.0, 30.0), make_pt(25.0, bad[i]), bb, &t0, &t1));
+        expect(!geom_clip_seg_bbox(make_pt(15.0, 30.0), make_pt(25.0, 30.0),
+                make_bbox(bad[i], 20.0, 30.0, 40.0), &t0, &t1));
+    }
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -468,4 +622,6 @@ static const struct test_case types_tests[] = {
     test_case(types_bbox_queries_and_build),
     test_case(types_segs_intersect),
     test_case(types_pt_seg_dist2),
+    test_case(types_transform_pose),
+    test_case(types_clip_seg_bbox),
 };

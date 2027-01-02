@@ -100,30 +100,22 @@ bool map_restore_light(
     return true;
 }
 
+static void map_light_free_raw(void *p) { map_light_free(p); }
+
 static bool map_del_light_entity(struct map *m, map_id id)
 {
-    size_t lvl_ix = 0, ent_ix = 0;
-    if (!map_lookup_entity_ix(m, id, map_kind_light, &lvl_ix, &ent_ix))
-        return false;
-
-    struct map_level *lvl = &m->levels.v[lvl_ix];
-    struct map_light *l = &lvl->lights.v[ent_ix];
-    map_id group_id = l->group_id;
-
-    if (bvh_valid(&lvl->spatial, l->spatial_node))
-        bvh_remove(&lvl->spatial, l->spatial_node);
-    (void) htable_del(&m->id_index, id);
-
-    map_light_free(l);
-    size_t last = lvl->lights.len - 1;
-    if (ent_ix != last) {
-        lvl->lights.v[ent_ix] = lvl->lights.v[last];
-        map_index_put(m, lvl->lights.v[ent_ix].id, map_pack_entity_ix(lvl_ix, ent_ix));
-    }
-    lvl->lights.len--;
-    map_group_detach_deleted(m, group_id, id);
-    m->tree_gen++;
-    return true;
+    static const struct map_ent_del_desc desc = {
+        .elem_size = sizeof(struct map_light),
+        .off = {
+            .arr = offsetof(struct map_level, lights),
+            .id = offsetof(struct map_light, id),
+            .group = offsetof(struct map_light, group_id),
+            .spatial = offsetof(struct map_light, spatial_node),
+        },
+        .free_fn = map_light_free_raw,
+        .has_layer = false,
+    };
+    return map_del_simple_entity(m, id, map_kind_light, &desc);
 }
 
 static bool map_sync_light_spatial(struct map *m, map_id id)

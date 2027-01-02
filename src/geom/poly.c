@@ -374,6 +374,31 @@ double poly_ring_dist(const struct pt *pts, size_t len, struct pt p)
     return best;
 }
 
+double poly_edge_dist(
+        const struct poly *poly, const struct bbox *opt_ring_bbs, struct pt p)
+{
+    if (!poly || !poly->rings.len || !pt_finite(p)) return INFINITY;
+
+    double best = INFINITY;
+    for (size_t r = 0; r < poly->rings.len; ++r) {
+        struct poly_ring ring = geom_poly_ring(poly, (uint32_t) r);
+        if (ring.len < 2) continue;
+        if (opt_ring_bbs && bbox_valid(opt_ring_bbs[r]) &&
+            bbox_dist(opt_ring_bbs[r], p) >= best)
+            continue;
+
+        const struct pt *pts = poly->verts.v + ring.off;
+        if (!geom_pts_finite(pts, ring.len)) continue;
+        for (uint32_t i = 0; i < ring.len; ++i) {
+            double d = geom_pt_seg_dist(
+                    p, pts[i], pts[(i + 1 == ring.len) ? 0 : (i + 1)]);
+            if (d < best) best = d;
+            if (best <= 0.0) return 0.0;
+        }
+    }
+    return best;
+}
+
 bool poly_rings_intersect(
         struct poly_ring_view a, struct poly_ring_view b,
         poly_ring_hit_fn opt_cb, void *opt_ctx)

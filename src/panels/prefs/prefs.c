@@ -196,30 +196,13 @@ static void panels_prefs_apply(struct panels_prefs *pr)
     if (!pr->valid) return;
 
     for (size_t i = 0; i < pr->draft.presets.user.len; ++i) {
-        struct str trimmed = str_trim(strbuf_str(&pr->draft.presets.user.v[i].name));
-        strbuf_set(&pr->draft.presets.user.v[i].name, trimmed);
-        struct str ep = str_trim(strbuf_str(&pr->draft.presets.user.v[i].export_preset));
-        strbuf_set(&pr->draft.presets.user.v[i].export_preset, ep);
+        struct strbuf *ep = &pr->draft.presets.user.v[i].export_preset;
+        strbuf_set(ep, str_trim(strbuf_str(ep)));
     }
-    panels_prefs_sync_default_name(pr);
-
-    for (size_t i = 0; i < pr->draft.light_presets.user.len; ++i) {
-        struct str trimmed = str_trim(strbuf_str(&pr->draft.light_presets.user.v[i].name));
-        strbuf_set(&pr->draft.light_presets.user.v[i].name, trimmed);
-    }
-    panels_prefs_sync_light_default_name(pr);
-
-    for (size_t i = 0; i < pr->draft.export_presets.user.len; ++i) {
-        struct str trimmed = str_trim(strbuf_str(&pr->draft.export_presets.user.v[i].name));
-        strbuf_set(&pr->draft.export_presets.user.v[i].name, trimmed);
-    }
-    panels_prefs_sync_exp_default_name(pr);
-
-    for (size_t i = 0; i < pr->draft.palettes.user.len; ++i) {
-        struct str trimmed = str_trim(strbuf_str(&pr->draft.palettes.user.v[i].name));
-        strbuf_set(&pr->draft.palettes.user.v[i].name, trimmed);
-    }
-    panels_prefs_sync_pal_default_name(pr);
+    panels_prefs_tab_trim_names(&panels_prefs_presets_spec, pr);
+    panels_prefs_tab_trim_names(&panels_prefs_lights_spec, pr);
+    panels_prefs_tab_trim_names(&panels_prefs_exp_spec, pr);
+    panels_prefs_tab_trim_names(&panels_prefs_pal_spec, pr);
 
     if (!session_apply_prefs((struct session_prefs_update) {
             .presets = &pr->draft.presets,
@@ -363,17 +346,18 @@ static void panels_prefs_show_arg(void *state, uint64_t tab_id)
     io_export_preset_cfg_copy(&pr->draft.export_presets, session_export_presets());
     panels_prefs_open_export(pr);
 
-    panels_prefs_open_presets(pr);
+    panels_prefs_tab_open(&panels_prefs_presets_spec, pr);
     ui_scroll_to(&pr->ui.presets.scroll, 0, 0);
 
     map_layer_def_arr_copy(&pr->draft.layers, session_default_layers());
     panels_prefs_open_layers(pr);
 
     map_light_preset_cfg_copy(&pr->draft.light_presets, session_light_presets());
-    panels_prefs_open_lights(pr);
+    ui_scroll_to(&pr->ui.lights.scroll, 0, 0);
+    panels_prefs_tab_open(&panels_prefs_lights_spec, pr);
 
     map_palette_cfg_copy(&pr->draft.palettes, session_palettes());
-    panels_prefs_open_palettes(pr);
+    panels_prefs_tab_open(&panels_prefs_pal_spec, pr);
 
     pr->draft.prefs = *session_prefs();
     pr->draft.prefs.light_quality = map_prefs_clamp_light_quality(pr->draft.prefs.light_quality);
@@ -437,10 +421,10 @@ static void panels_prefs_init(struct chrome_view_state *state)
 {
     struct panels_prefs *pr = mem_alloc_t(pr);
     *pr = (struct panels_prefs) {
-        .sel_preset = { .builtin_id = map_preset_default_id },
-        .light = { .sel = { .builtin_id = map_light_preset_default_id } },
-        .exp = { .sel = { .builtin_id = io_export_preset_default_id } },
-        .pal = { .sel = { .builtin_id = map_palette_preset_default_id } },
+        .presets = { .sel = { .builtin_id = map_preset_default_id } },
+        .light   = { .sel = { .builtin_id = map_light_preset_default_id } },
+        .exp     = { .tab = { .sel = { .builtin_id = io_export_preset_default_id } } },
+        .pal     = { .tab = { .sel = { .builtin_id = map_palette_preset_default_id } } },
         .node = {
             .general = ui_node_nil,
             .presets = ui_node_nil,
@@ -488,11 +472,10 @@ static void panels_prefs_init(struct chrome_view_state *state)
                         .checked = true, .id = "nonprint_outline"),
             },
             .presets = {
-                .add        = ui_button(.text = "New", .icon = icon_plus, .id = "preset_add", .tooltip = "Create new user preset"),
-                .dup        = ui_button(.text = "Duplicate", .icon = icon_copy, .id = "preset_dup", .tooltip = "Duplicate selected preset"),
-                .del        = ui_button(.text = "Delete", .icon = icon_trash, .id = "preset_del", .tooltip = "Delete selected user preset"),
-                .def        = ui_button(.text = "Set Default", .icon = icon_star, .id = "preset_default", .tooltip = "Use selected preset as New Map default"),
-                .list       = ui_list(.id = "presets_list"),
+                .tab = panels_prefs_tab_init_ui((struct panels_prefs_tab_ui_opts) {
+                    .id  = { .add = "preset_add", .dup = "preset_dup", .del = "preset_del", .def = "preset_default", .list = "presets_list" },
+                    .tip = { .add = "Create new user preset", .dup = "Duplicate selected preset", .del = "Delete selected user preset", .def = "Use selected preset as New Map default" },
+                }),
                 .scroll     = ui_scroll_new(ui_scroll_vert),
                 .name       = ui_input(.max_len = map_name_max, .id = "preset_name"),
                 .exp_preset = ui_dropdown(.id = "preset_export"),
@@ -512,11 +495,10 @@ static void panels_prefs_init(struct chrome_view_state *state)
                 .print = ui_checkbox(.text = "Printable", .id = "layer_printable"),
             },
             .lights = {
-                .add    = ui_button(.text = "New", .icon = icon_plus, .id = "light_add", .tooltip = "Create new user lighting preset"),
-                .dup    = ui_button(.text = "Duplicate", .icon = icon_copy, .id = "light_dup", .tooltip = "Duplicate selected lighting preset"),
-                .del    = ui_button(.text = "Delete", .icon = icon_trash, .id = "light_del", .tooltip = "Delete selected user lighting preset"),
-                .def    = ui_button(.text = "Set Default", .icon = icon_star, .id = "light_default", .tooltip = "Use selected preset for new levels"),
-                .list   = ui_list(.id = "lights_list"),
+                .tab = panels_prefs_tab_init_ui((struct panels_prefs_tab_ui_opts) {
+                    .id  = { .add = "light_add", .dup = "light_dup", .del = "light_del", .def = "light_default", .list = "lights_list" },
+                    .tip = { .add = "Create new user lighting preset", .dup = "Duplicate selected lighting preset", .del = "Delete selected user lighting preset", .def = "Use selected preset for new levels" },
+                }),
                 .scroll = ui_scroll_new(ui_scroll_vert),
                 .name   = ui_input(.max_len = map_name_max, .id = "light_name"),
                 .amb = {
@@ -567,20 +549,18 @@ static void panels_prefs_init(struct chrome_view_state *state)
                 },
             },
             .exp = {
-                .add    = ui_button(.text = "New", .icon = icon_plus, .id = "exp_add", .tooltip = "Create new user export preset"),
-                .dup    = ui_button(.text = "Duplicate", .icon = icon_copy, .id = "exp_dup", .tooltip = "Duplicate selected export preset"),
-                .del    = ui_button(.text = "Delete", .icon = icon_trash, .id = "exp_del", .tooltip = "Delete selected user export preset"),
-                .def    = ui_button(.text = "Set Default", .icon = icon_star, .id = "exp_default", .tooltip = "Use selected preset as Export default"),
-                .list   = ui_list(.id = "exp_list"),
+                .tab = panels_prefs_tab_init_ui((struct panels_prefs_tab_ui_opts) {
+                    .id  = { .add = "exp_add", .dup = "exp_dup", .del = "exp_del", .def = "exp_default", .list = "exp_list" },
+                    .tip = { .add = "Create new user export preset", .dup = "Duplicate selected export preset", .del = "Delete selected user export preset", .def = "Use selected preset as Export default" },
+                }),
                 .scroll = ui_scroll_new(ui_scroll_vert),
                 .name   = ui_input(.max_len = map_name_max, .id = "name"),
             },
             .pal = {
-                .add       = ui_button(.text = "New", .icon = icon_plus, .id = "pal_add", .tooltip = "Create new user color palette"),
-                .dup       = ui_button(.text = "Duplicate", .icon = icon_copy, .id = "pal_dup", .tooltip = "Duplicate selected palette"),
-                .del       = ui_button(.text = "Delete", .icon = icon_trash, .id = "pal_del", .tooltip = "Delete selected user palette"),
-                .def       = ui_button(.text = "Set Default", .icon = icon_star, .id = "pal_default", .tooltip = "Use selected palette for new maps"),
-                .list      = ui_list(.id = "pal_list"),
+                .tab = panels_prefs_tab_init_ui((struct panels_prefs_tab_ui_opts) {
+                    .id  = { .add = "pal_add", .dup = "pal_dup", .del = "pal_del", .def = "pal_default", .list = "pal_list" },
+                    .tip = { .add = "Create new user color palette", .dup = "Duplicate selected palette", .del = "Delete selected user palette", .def = "Use selected palette for new maps" },
+                }),
                 .name      = ui_input(.max_len = map_name_max, .id = "name"),
                 .count     = ui_label(.str = ui_str_buf_new(32), .variant = ui_label_mono_sm, .id = "count"),
                 .grid      = panels_palette_grid_new(24, "grid"),

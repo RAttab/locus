@@ -5,98 +5,54 @@
 
 
 // -----------------------------------------------------------------------------
-// preset selection & default tracking
+// preset spec & form sync
 // -----------------------------------------------------------------------------
 
-static struct map_preset_def *panels_prefs_selected_user(struct panels_prefs *pr)
+static const struct panels_prefs_tab_spec panels_prefs_presets_spec;
+
+static size_t panels_prefs_preset_user_len(const struct panels_prefs *pr)
 {
-    if (!pr->sel_preset.is_user || pr->sel_preset.user_ix >= pr->draft.presets.user.len)
-        return nullptr;
-    return &pr->draft.presets.user.v[pr->sel_preset.user_ix];
+    return pr->draft.presets.user.len;
 }
 
-static enum map_preset_id panels_prefs_effective_def_builtin(const struct panels_prefs *pr)
+static void *panels_prefs_preset_user_at(struct panels_prefs *pr, size_t ix)
 {
-    if (pr->def_preset.builtin_id > map_preset_nil &&
-        pr->def_preset.builtin_id < map_preset_len)
-    {
-        return pr->def_preset.builtin_id;
-    }
-    return map_preset_default_for(pr->draft.presets.units);
+    return &pr->draft.presets.user.v[ix];
 }
 
-static bool panels_prefs_is_default_user(const struct panels_prefs *pr, size_t ix)
+static void panels_prefs_preset_user_erase(struct panels_prefs *pr, size_t ix)
 {
-    return pr->def_preset.is_user && pr->def_preset.user_ix == ix;
+    map_preset_def_free(&pr->draft.presets.user.v[ix]);
+    arr_erase(&pr->draft.presets.user, ix);
 }
 
-static bool panels_prefs_is_default_builtin(const struct panels_prefs *pr, enum map_preset_id id)
+static bool panels_prefs_preset_user_valid(const void *p)
 {
-    return !pr->def_preset.is_user && panels_prefs_effective_def_builtin(pr) == id;
+    return map_preset_def_valid(p, nullptr);
 }
 
-static void panels_prefs_sync_default_name(struct panels_prefs *pr)
+static struct panels_prefs_builtin panels_prefs_preset_builtin_at(size_t ix)
 {
-    if (pr->def_preset.is_user && pr->def_preset.user_ix < pr->draft.presets.user.len) {
-        struct str nm = str_trim(strbuf_str(
-                &pr->draft.presets.user.v[pr->def_preset.user_ix].name));
-        strbuf_set(&pr->draft.presets.default_name, nm);
-        return;
-    }
-    if (pr->def_preset.builtin_id > map_preset_nil &&
-        pr->def_preset.builtin_id < map_preset_len)
-    {
-        const struct map_preset *b = map_preset_get(pr->def_preset.builtin_id);
-        if (b) {
-            strbuf_set(&pr->draft.presets.default_name, b->label);
-            return;
-        }
-    }
-    strbuf_clear(&pr->draft.presets.default_name);
+    const struct map_preset *b = map_preset_at(ix);
+    return b ? (struct panels_prefs_builtin) { .id = b->id, .label = b->label }
+             : (struct panels_prefs_builtin) {0};
 }
 
-static void panels_prefs_sync_preset_btns(struct panels_prefs *pr)
+static struct str panels_prefs_preset_builtin_label(uint8_t id)
 {
-    bool can_add = pr->draft.presets.user.len < map_max_user_presets;
-    const struct map_preset_def *u = panels_prefs_selected_user(pr);
-    bool is_def = u
-        ? panels_prefs_is_default_user(pr, pr->sel_preset.user_ix)
-        : panels_prefs_is_default_builtin(pr, pr->sel_preset.builtin_id);
-    bool has_sel = u ? (str_trim(strbuf_str(&u->name)).len > 0)
-                     : (map_preset_get(pr->sel_preset.builtin_id) != nullptr);
-
-    ui_widget_disabled(&pr->ui.presets.add, !can_add);
-    ui_widget_disabled(&pr->ui.presets.dup, !can_add);
-    ui_widget_disabled(&pr->ui.presets.del, !u);
-    ui_widget_disabled(&pr->ui.presets.def, !has_sel || is_def);
+    const struct map_preset *b = map_preset_get((enum map_preset_id) id);
+    return b ? b->label : str_nil();
 }
 
-static void panels_prefs_rebuild_preset_list(struct panels_prefs *pr, bool keep_scroll)
+static uint8_t panels_prefs_preset_builtin_find(struct str name)
 {
-    uint64_t sel_id = pr->sel_preset.is_user
-        ? (uint64_t) (pr->sel_preset.user_ix + 1U)
-        : (panels_prefs_builtin_base + (uint64_t) pr->sel_preset.builtin_id);
+    const struct map_preset *b = map_preset_find_any(name);
+    return b ? (uint8_t) b->id : 0;
+}
 
-    ui_list_rebuild(&pr->ui.presets.list, sel_id, keep_scroll) {
-        for (size_t i = 0; i < pr->draft.presets.user.len; ++i) {
-            const struct map_preset_def *u = &pr->draft.presets.user.v[i];
-            struct strbuf *sb = ui_list_add(&pr->ui.presets.list, (uint64_t) (i + 1U));
-            if (panels_prefs_is_default_user(pr, i))
-                strbuf_append(sb, str_lit("[*] "));
-            strbuf_append(sb, strbuf_str(&u->name));
-        }
-
-        size_t n_builtin = map_preset_count();
-        for (size_t i = 0; i < n_builtin; ++i) {
-            const struct map_preset *b = map_preset_at(i);
-            struct strbuf *sb = ui_list_add(
-                    &pr->ui.presets.list, panels_prefs_builtin_base + (uint64_t) b->id);
-            if (panels_prefs_is_default_builtin(pr, b->id))
-                strbuf_append(sb, str_lit("[*] "));
-            strbuf_append(sb, b->label);
-        }
-    }
-    panels_prefs_sync_preset_btns(pr);
+static uint8_t panels_prefs_preset_builtin_default(const struct panels_prefs *pr)
+{
+    return (uint8_t) map_preset_default_for(pr->draft.presets.units);
 }
 
 static void panels_prefs_update_preset_summary(struct panels_prefs *pr)
@@ -108,7 +64,7 @@ static void panels_prefs_update_preset_summary(struct panels_prefs *pr)
         pr->ui.presets.summary.s = &ui_st.label.mono_sm;
         panels_grid_form_fmt_summary(
                 &g, pr->form.mode, pr->form.paper.unit, ui_set(&pr->ui.presets.summary));
-        if (!pr->sel_preset.is_user)
+        if (!pr->presets.sel.is_user)
             strbuf_append(ui_set(&pr->ui.presets.summary), str_lit("  (Built-in)"));
     }
     else {
@@ -154,7 +110,8 @@ static void panels_prefs_sync_preset_export_dd(struct panels_prefs *pr)
         });
     }
 
-    const struct map_preset_def *u = panels_prefs_selected_user(pr);
+    const struct map_preset_def *u = panels_prefs_tab_selected_user(
+            &panels_prefs_presets_spec, pr);
     uint64_t sel_id = panels_prefs_export_auto_id;
     if (u) {
         ui_widget_enable(dd);
@@ -172,7 +129,8 @@ static void panels_prefs_sync_preset_export_dd(struct panels_prefs *pr)
 
 static void panels_prefs_load_preset_fields(struct panels_prefs *pr)
 {
-    const struct map_preset_def *u = panels_prefs_selected_user(pr);
+    const struct map_preset_def *u = panels_prefs_tab_selected_user(
+            &panels_prefs_presets_spec, pr);
     if (u) {
         ui_input_set_str(&pr->ui.presets.name, strbuf_str(&u->name));
         ui_widget_enable(&pr->ui.presets.name);
@@ -180,11 +138,16 @@ static void panels_prefs_load_preset_fields(struct panels_prefs *pr)
         panels_grid_form_load_preset(&pr->form, u);
     }
     else {
-        pr->sel_preset.is_user = false;
-        if (pr->sel_preset.builtin_id <= map_preset_nil || pr->sel_preset.builtin_id >= map_preset_len)
-            pr->sel_preset.builtin_id = map_preset_default_for(pr->draft.presets.units);
+        pr->presets.sel.is_user = false;
+        if (pr->presets.sel.builtin_id <= map_preset_nil ||
+            pr->presets.sel.builtin_id >= map_preset_len)
+        {
+            pr->presets.sel.builtin_id = (uint8_t) map_preset_default_for(
+                    pr->draft.presets.units);
+        }
         locus_cleanup(map_preset_def_free) struct map_preset_def b =
-            map_preset_def_from_builtin(pr->sel_preset.builtin_id, pr->draft.presets.units);
+            map_preset_def_from_builtin(
+                    (enum map_preset_id) pr->presets.sel.builtin_id, pr->draft.presets.units);
         ui_input_set_str(&pr->ui.presets.name, strbuf_str(&b.name));
         ui_widget_disable(&pr->ui.presets.name);
         panels_grid_form_load_preset(&pr->form, &b);
@@ -192,7 +155,7 @@ static void panels_prefs_load_preset_fields(struct panels_prefs *pr)
     }
 
     panels_prefs_sync_preset_export_dd(pr);
-    panels_prefs_sync_preset_btns(pr);
+    panels_prefs_tab_sync_btns(&panels_prefs_presets_spec, pr);
     panels_prefs_update_preset_summary(pr);
 }
 
@@ -200,13 +163,6 @@ static void panels_prefs_load_preset_fields(struct panels_prefs *pr)
 // -----------------------------------------------------------------------------
 // preset actions, events & validation
 // -----------------------------------------------------------------------------
-
-static bool panels_prefs_preset_name_taken(
-        const struct panels_prefs *pr, struct str name)
-{
-    return map_preset_is_builtin_name(name)
-        || map_preset_cfg_find_user_c(&pr->draft.presets, name) != nullptr;
-}
 
 static void panels_prefs_add_preset(struct panels_prefs *pr, bool duplicate_selected)
 {
@@ -216,17 +172,16 @@ static void panels_prefs_add_preset(struct panels_prefs *pr, bool duplicate_sele
     locus_cleanup(strbuf_free) struct strbuf name = {0};
 
     if (duplicate_selected) {
-        const struct map_preset_def *u = panels_prefs_selected_user(pr);
+        const struct map_preset_def *u = panels_prefs_tab_selected_user(
+                &panels_prefs_presets_spec, pr);
         copy = u ? map_preset_def_clone(u)
-                 : map_preset_def_from_builtin(pr->sel_preset.builtin_id, pr->draft.presets.units);
-        locus_cleanup(strbuf_free) struct strbuf base = {0};
-        struct str prefix = str_utf8_trunc(strbuf_str(&copy.name), map_name_max - 8U);
-        strbuf_setf(&base, "%.*s Copy", str_fmt(prefix));
-        panels_prefs_make_unique_name(
-                pr, strbuf_str(&base), panels_prefs_preset_name_taken, &name);
+                 : map_preset_def_from_builtin(
+                         (enum map_preset_id) pr->presets.sel.builtin_id, pr->draft.presets.units);
+        panels_prefs_tab_make_copy_name(
+                &panels_prefs_presets_spec, pr, strbuf_str(&copy.name), &name);
     }
     else {
-        panels_prefs_sync_default_name(pr);
+        panels_prefs_tab_sync_default_name(&panels_prefs_presets_spec, pr);
         copy = map_preset_cfg_resolve_default(&pr->draft.presets);
         enum map_unit_system us = pr->draft.presets.units;
         copy.paper.unit = map_unit_system_paper_unit(us);
@@ -235,7 +190,7 @@ static void panels_prefs_add_preset(struct panels_prefs *pr, bool duplicate_sele
         if (copy.mode == map_size_print)
             copy.cell.in = map_unit_system_cell_in(us);
         panels_prefs_make_unique_name(
-                pr, str_lit("Custom Preset"), panels_prefs_preset_name_taken, &name);
+                &panels_prefs_presets_spec, pr, str_lit("Custom Preset"), &name);
     }
 
     strbuf_set(&copy.name, strbuf_str(&name));
@@ -243,66 +198,49 @@ static void panels_prefs_add_preset(struct panels_prefs *pr, bool duplicate_sele
     arr_push(&pr->draft.presets.user, copy);
     copy = (struct map_preset_def) {0};
 
-    pr->sel_preset.is_user = true;
-    pr->sel_preset.user_ix = pr->draft.presets.user.len - 1U;
-    panels_prefs_rebuild_preset_list(pr, false);
-    panels_prefs_load_preset_fields(pr);
-    ui_input_focus(&pr->ui.presets.name);
-    ui_input_select_all(&pr->ui.presets.name);
+    panels_prefs_tab_finish_add(&panels_prefs_presets_spec, pr);
 }
 
-static void panels_prefs_del_preset(struct panels_prefs *pr)
-{
-    if (!panels_prefs_selected_user(pr)) return;
-
-    size_t ix = pr->sel_preset.user_ix;
-    map_preset_def_free(&pr->draft.presets.user.v[ix]);
-    arr_erase(&pr->draft.presets.user, ix);
-
-    if (pr->def_preset.is_user) {
-        if (pr->def_preset.user_ix == ix)
-            pr->def_preset = (typeof(pr->def_preset)) {0};
-        else if (pr->def_preset.user_ix > ix)
-            pr->def_preset.user_ix--;
-    }
-    panels_prefs_sync_default_name(pr);
-
-    if (pr->draft.presets.user.len > 0) {
-        if (pr->sel_preset.user_ix >= pr->draft.presets.user.len)
-            pr->sel_preset.user_ix = pr->draft.presets.user.len - 1U;
-    }
-    else {
-        pr->sel_preset.is_user = false;
-        pr->sel_preset.builtin_id = panels_prefs_effective_def_builtin(pr);
-    }
-
-    panels_prefs_rebuild_preset_list(pr, false);
-    panels_prefs_load_preset_fields(pr);
-}
-
-static void panels_prefs_set_default_preset(struct panels_prefs *pr)
-{
-    const struct map_preset_def *u = panels_prefs_selected_user(pr);
-    if (u) {
-        if (!str_trim(strbuf_str(&u->name)).len) return;
-        pr->def_preset = (typeof(pr->def_preset)) {
-            .is_user = true,
-            .user_ix = pr->sel_preset.user_ix,
-        };
-    }
-    else {
-        if (!map_preset_get(pr->sel_preset.builtin_id)) return;
-        pr->def_preset = (typeof(pr->def_preset)) {
-            .builtin_id = pr->sel_preset.builtin_id,
-        };
-    }
-    panels_prefs_sync_default_name(pr);
-    panels_prefs_rebuild_preset_list(pr, true);
-}
+static_assert(offsetof(struct map_preset_def, name) == 0);
+static const struct panels_prefs_tab_spec panels_prefs_presets_spec = {
+    .off = {
+        .state      = offsetof(struct panels_prefs, presets),
+        .ui         = offsetof(struct panels_prefs, ui.presets.tab),
+        .def_name   = offsetof(struct panels_prefs, draft.presets.default_name),
+        .name_input = offsetof(struct panels_prefs, ui.presets.name),
+    },
+    .user = {
+        .max   = map_max_user_presets,
+        .len   = panels_prefs_preset_user_len,
+        .at    = panels_prefs_preset_user_at,
+        .erase = panels_prefs_preset_user_erase,
+        .valid = panels_prefs_preset_user_valid,
+    },
+    .builtin = {
+        .len        = map_preset_len,
+        .count      = map_preset_count,
+        .at         = panels_prefs_preset_builtin_at,
+        .label      = panels_prefs_preset_builtin_label,
+        .find       = panels_prefs_preset_builtin_find,
+        .default_id = panels_prefs_preset_builtin_default,
+        .is_name    = map_preset_is_builtin_name,
+    },
+    .err = {
+        .req     = "Preset name required (1..128)",
+        .builtin = "Preset name conflicts with built-in",
+        .invalid = "Invalid map preset parameters",
+        .dup     = "Duplicate preset name",
+    },
+    .fn = {
+        .add         = panels_prefs_add_preset,
+        .load_fields = panels_prefs_load_preset_fields,
+    },
+};
 
 static void panels_prefs_event_preset_fields(struct panels_prefs *pr)
 {
-    struct map_preset_def *u = panels_prefs_selected_user(pr);
+    struct map_preset_def *u = panels_prefs_tab_selected_user(
+            &panels_prefs_presets_spec, pr);
     if (!u) return;
 
     bool list_dirty = false;
@@ -311,8 +249,11 @@ static void panels_prefs_event_preset_fields(struct panels_prefs *pr)
     struct str nstr = ui_input_str(&pr->ui.presets.name);
     if (!str_eq(strbuf_str(&u->name), nstr)) {
         strbuf_set(&u->name, str_utf8_trunc(nstr, map_name_max));
-        if (panels_prefs_is_default_user(pr, pr->sel_preset.user_ix))
-            panels_prefs_sync_default_name(pr);
+        if (panels_prefs_tab_is_default_user(
+                &panels_prefs_presets_spec, pr, pr->presets.sel.user_ix))
+        {
+            panels_prefs_tab_sync_default_name(&panels_prefs_presets_spec, pr);
+        }
         list_dirty = true;
     }
 
@@ -351,121 +292,49 @@ static void panels_prefs_event_preset_fields(struct panels_prefs *pr)
         }
     }
 
-    if (list_dirty) panels_prefs_rebuild_preset_list(pr, true);
+    if (list_dirty) panels_prefs_tab_rebuild_list(&panels_prefs_presets_spec, pr, true);
     panels_prefs_update_preset_summary(pr);
 }
 
 static void panels_prefs_event_presets(struct panels_prefs *pr)
 {
-    if (ui_button_event(&pr->ui.presets.add)) { pr->save_err = nullptr; panels_prefs_add_preset(pr, false); }
-    if (ui_button_event(&pr->ui.presets.dup)) { pr->save_err = nullptr; panels_prefs_add_preset(pr, true); }
-    if (ui_button_event(&pr->ui.presets.del)) { pr->save_err = nullptr; panels_prefs_del_preset(pr); }
-    if (ui_button_event(&pr->ui.presets.def)) { pr->save_err = nullptr; panels_prefs_set_default_preset(pr); }
-
-    uint64_t sel = ui_list_event(&pr->ui.presets.list);
-    if (sel > 0) {
-        pr->save_err = nullptr;
-        if (sel >= panels_prefs_builtin_base) {
-            uint64_t bid = sel - panels_prefs_builtin_base;
-            if (bid > map_preset_nil && bid < map_preset_len) {
-                pr->sel_preset.is_user = false;
-                pr->sel_preset.builtin_id = (enum map_preset_id) bid;
-                panels_prefs_load_preset_fields(pr);
-            }
-        }
-        else if (sel <= pr->draft.presets.user.len) {
-            pr->sel_preset.is_user = true;
-            pr->sel_preset.user_ix = (size_t) (sel - 1U);
-            panels_prefs_load_preset_fields(pr);
-        }
-    }
+    (void) panels_prefs_tab_handle_events(&panels_prefs_presets_spec, pr);
     panels_prefs_event_preset_fields(pr);
 }
 
 static const char *panels_prefs_validate_presets(struct panels_prefs *pr)
 {
-    if (panels_prefs_selected_user(pr)) {
+    if (panels_prefs_tab_selected_user(&panels_prefs_presets_spec, pr)) {
         const char *ferr = nullptr;
         if (!panels_grid_form_read_preset(
                 &pr->form, (struct panels_grid_form_out) { .err = &ferr }))
             return ferr ? ferr : "Invalid preset settings";
     }
-
-    for (size_t i = 0; i < pr->draft.presets.user.len; ++i) {
-        const struct map_preset_def *u = &pr->draft.presets.user.v[i];
-        struct str nm = str_trim(strbuf_str(&u->name));
-        if (!map_valid_name(nm)) return "Preset name required (1..128)";
-        if (map_preset_is_builtin_name(nm)) return "Preset name conflicts with built-in";
-        if (!map_preset_def_valid(u, nullptr)) return "Invalid map preset parameters";
-        for (size_t j = 0; j < i; ++j) {
-            if (str_eq_ci(nm, str_trim(strbuf_str(&pr->draft.presets.user.v[j].name))))
-                return "Duplicate preset name";
-        }
-    }
-    return nullptr;
+    return panels_prefs_tab_validate(&panels_prefs_presets_spec, pr);
 }
 
 static void panels_prefs_on_units_changed(struct panels_prefs *pr)
 {
     bool sel_changed = false;
-    if (!pr->sel_preset.is_user && !pr->def_preset.is_user &&
-        pr->def_preset.builtin_id == map_preset_nil)
+    if (!pr->presets.sel.is_user && !pr->presets.def.is_user &&
+        pr->presets.def.builtin_id == map_preset_nil)
     {
-        enum map_preset_id next = map_preset_default_for(pr->draft.presets.units);
-        sel_changed = (next != pr->sel_preset.builtin_id);
-        pr->sel_preset.builtin_id = next;
+        uint8_t next = (uint8_t) map_preset_default_for(pr->draft.presets.units);
+        sel_changed = (next != pr->presets.sel.builtin_id);
+        pr->presets.sel.builtin_id = next;
     }
-    panels_prefs_rebuild_preset_list(pr, !sel_changed);
-    if (!pr->sel_preset.is_user) panels_prefs_load_preset_fields(pr);
-}
-
-static void panels_prefs_open_presets(struct panels_prefs *pr)
-{
-    pr->def_preset = (typeof(pr->def_preset)) {0};
-
-    struct str def = str_trim(strbuf_str(&pr->draft.presets.default_name));
-    if (def.len) {
-        bool matched_user = false;
-        for (size_t i = 0; i < pr->draft.presets.user.len; ++i) {
-            if (str_eq_ci(strbuf_str(&pr->draft.presets.user.v[i].name), def)) {
-                pr->def_preset.is_user = true;
-                pr->def_preset.user_ix = i;
-                matched_user = true;
-                break;
-            }
-        }
-        if (!matched_user) {
-            const struct map_preset *b = map_preset_find_any(def);
-            if (b) pr->def_preset.builtin_id = b->id;
-        }
-    }
-
-    if (pr->def_preset.is_user) {
-        pr->sel_preset = pr->def_preset;
-    }
-    else {
-        pr->sel_preset = (typeof(pr->sel_preset)) {
-            .builtin_id = panels_prefs_effective_def_builtin(pr),
-        };
-    }
-
-    panels_prefs_rebuild_preset_list(pr, false);
-    panels_prefs_load_preset_fields(pr);
+    panels_prefs_tab_rebuild_list(&panels_prefs_presets_spec, pr, !sel_changed);
+    if (!pr->presets.sel.is_user) panels_prefs_load_preset_fields(pr);
 }
 
 static void panels_prefs_build_presets_tab(struct panels_prefs *pr, struct ui_panel *panel)
 {
     ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm,
            .hidden = true, .handle = &pr->node.presets) {
-        ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
-            ui_item(&pr->ui.presets.add);
-            ui_item(&pr->ui.presets.dup);
-            ui_item(&pr->ui.presets.del);
-            ui_spacer();
-            ui_item(&pr->ui.presets.def);
-        }
+        panels_prefs_tab_build_toolbar(&pr->ui.presets.tab);
         ui_row(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_md) {
-            ui_item(&pr->ui.presets.list, .w = ui_px(panels_st.prefs.list_w), .h = ui_grow(1));
+            ui_item(&pr->ui.presets.tab.list,
+                    .w = ui_px(panels_st.prefs.list_w), .h = ui_grow(1));
             ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm,
                    .scroll = &pr->ui.presets.scroll) {
                 ui_form(panels_st.prefs.lbl_w) {

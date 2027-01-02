@@ -410,7 +410,7 @@ static bool map_portal_transform_leaf_ok(
                bbox_valid(map_portal_bounds(&tmp, host));
     }
 
-    if (!map_transform_pose(&tmp.pos, &tmp.angle, xf->pivot, xf->d_angle, xf->scale_factor))
+    if (!geom_transform_pose(xf->pivot, xf->d_angle, xf->scale_factor, &tmp.pos, &tmp.angle))
         return false;
     tmp.scale *= xf->scale_factor;
     return map_portal_valid(&tmp) && bbox_valid(map_portal_bounds(&tmp, nullptr));
@@ -525,7 +525,7 @@ static bool map_entity_transform_leaf_apply(
         }
         struct pt pos = ptl->pos;
         double angle = ptl->angle;
-        if (!map_transform_pose(&pos, &angle, xf->pivot, xf->d_angle, xf->scale_factor))
+        if (!geom_transform_pose(xf->pivot, xf->d_angle, xf->scale_factor, &pos, &angle))
             return false;
         double scale = ptl->scale * xf->scale_factor;
         if (!f64_is_pos(scale)) return false;

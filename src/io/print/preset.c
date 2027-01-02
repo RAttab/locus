@@ -611,9 +611,9 @@ static bool io_export_read_item(
     return true;
 }
 
-static bool io_export_read_form(
-        struct reader *in, struct io_export_preset_cfg *out)
+static bool io_export_read_form(struct reader *in, void *out_p)
 {
+    struct io_export_preset_cfg *out = out_p;
     io_export_preset_cfg_default(out);
     struct str key = {0};
 
@@ -649,54 +649,32 @@ static bool io_export_read_form(
     return reader_ok(in) && reader_close(in);
 }
 
-static bool io_export_cfg_load_reader(struct reader *in, void *ctx)
+static void io_export_cfg_codec_default(void *out) { io_export_preset_cfg_default(out); }
+static void io_export_cfg_codec_free(void *cfg) { io_export_preset_cfg_free(cfg); }
+static bool io_export_cfg_codec_save_mem(const void *cfg, struct strbuf *out)
 {
-    struct io_export_preset_cfg *out = ctx;
-    locus_cleanup(io_export_preset_cfg_free)
-        struct io_export_preset_cfg parsed = {0};
-    bool found = false;
-    struct str form = {0};
-
-    while (reader_next_form(in, &form)) {
-        if (str_eq(form, str_lit("export-presets"))) {
-            if (!io_export_read_form(in, &parsed)) return false;
-            found = true;
-        }
-        else if (!reader_skip_rest(in) || !reader_close(in)) {
-            return false;
-        }
-    }
-    if (!reader_ok(in)) return false;
-
-    if (!found) {
-        io_export_preset_cfg_default(out);
-        return true;
-    }
-
-    io_export_preset_cfg_free(out);
-    *out = parsed;
-    parsed = (struct io_export_preset_cfg) {0};
-    return true;
+    return io_export_preset_cfg_save_mem(cfg, out);
 }
+
+static const struct map_cfg_codec io_export_cfg_codec = {
+    .form_name = str_lit("export-presets"),
+    .cfg_size = sizeof(struct io_export_preset_cfg),
+    .set_default = io_export_cfg_codec_default,
+    .free_cfg = io_export_cfg_codec_free,
+    .read_form = io_export_read_form,
+    .save_mem = io_export_cfg_codec_save_mem,
+};
 
 bool io_export_preset_cfg_load_mem(
         struct io_export_preset_cfg *out, struct str name, struct str src)
 {
-    assert(out);
-    bool empty = false;
-    bool ok = config_load_mem(name, src, io_export_cfg_load_reader, out, &empty);
-    if (!ok || empty) io_export_preset_cfg_default(out);
-    return ok;
+    return map_cfg_load_mem(&io_export_cfg_codec, name, src, out);
 }
 
 bool io_export_preset_cfg_load(
         struct io_export_preset_cfg *out, struct str path)
 {
-    assert(out);
-    bool missing = false;
-    bool ok = config_load_file(path, io_export_cfg_load_reader, out, &missing);
-    if (!ok || missing) io_export_preset_cfg_default(out);
-    return ok;
+    return map_cfg_load(&io_export_cfg_codec, path, out);
 }
 
 static bool io_export_cfg_item_valid(const void *p)
@@ -800,12 +778,5 @@ bool io_export_preset_cfg_save_mem(
 bool io_export_preset_cfg_save(
         const struct io_export_preset_cfg *cfg, struct str path)
 {
-    assert(cfg);
-    locus_cleanup(strbuf_free) struct strbuf resolved = {0};
-    if (!config_resolve_path(&path, &resolved)) return false;
-
-    locus_cleanup(strbuf_free) struct strbuf form_buf = {0};
-    if (!io_export_preset_cfg_save_mem(cfg, &form_buf)) return false;
-
-    return config_splice_form(path, str_lit("export-presets"), strbuf_str(&form_buf));
+    return map_cfg_save(&io_export_cfg_codec, cfg, path);
 }

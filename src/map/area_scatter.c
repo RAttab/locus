@@ -16,26 +16,6 @@ static inline uint64_t map_scatter_grid_key(
     return (ux << 32) | uy;
 }
 
-static double map_scatter_poly_dist(
-        const struct poly *poly, const struct bbox *ring_bbs, struct pt query)
-{
-    double best = INFINITY;
-    for (size_t r = 0; r < poly->rings.len; ++r) {
-        struct poly_ring ring = poly->rings.v[r];
-        if (ring.len < 2) continue;
-        if (bbox_dist(ring_bbs[r], query) >= best) continue;
-
-        const struct pt *pts = poly->verts.v + ring.off;
-        for (uint32_t i = 0; i < ring.len; ++i) {
-            struct pt a = pts[i];
-            struct pt b = pts[(i + 1 == ring.len) ? 0 : (i + 1)];
-            double d = geom_pt_seg_dist(query, a, b);
-            if (d < best) best = d;
-        }
-    }
-    return best;
-}
-
 static uint32_t map_scatter_pick_asset(
         const map_scatter_entry_arr *palette, double total_w, struct rng *r)
 {
@@ -60,10 +40,10 @@ static bool map_scatter_accept_margin(
     if (margin == 0.0) return inside;
     if (margin > 0.0) {
         if (!inside) return false;
-        return map_scatter_poly_dist(poly, ring_bbs, pos) >= margin;
+        return poly_edge_dist(poly, ring_bbs, pos) >= margin;
     }
     if (inside) return true;
-    return map_scatter_poly_dist(poly, ring_bbs, pos) <= fabs(margin);
+    return poly_edge_dist(poly, ring_bbs, pos) <= fabs(margin);
 }
 
 static bool map_scatter_obb_contains_pt(

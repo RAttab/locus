@@ -220,6 +220,53 @@ double geom_pt_seg_dist(struct pt p, struct pt a, struct pt b)
     return ldexp(perp, f.shift);
 }
 
+bool geom_clip_seg_bbox(
+        struct pt a, struct pt b, struct bbox bounds,
+        double *out_t0, double *out_t1)
+{
+    if (!pt_finite(a) || !pt_finite(b) || !bbox_valid(bounds)) return false;
+
+    double dx = b.x - a.x;
+    double dy = b.y - a.y;
+    double p[4] = { -dx, dx, -dy, dy };
+    double q[4] = {
+        a.x - bounds.x0, bounds.x1 - a.x,
+        a.y - bounds.y0, bounds.y1 - a.y,
+    };
+    if (!f64_all_finite(dx, dy, q[0], q[1], q[2], q[3])) {
+        dx = 0.5 * b.x - 0.5 * a.x;
+        dy = 0.5 * b.y - 0.5 * a.y;
+        p[0] = -dx;
+        p[1] = dx;
+        p[2] = -dy;
+        p[3] = dy;
+        q[0] = 0.5 * a.x - 0.5 * bounds.x0;
+        q[1] = 0.5 * bounds.x1 - 0.5 * a.x;
+        q[2] = 0.5 * a.y - 0.5 * bounds.y0;
+        q[3] = 0.5 * bounds.y1 - 0.5 * a.y;
+    }
+
+    double t0 = 0.0, t1 = 1.0;
+    for (size_t i = 0; i < array_len(p); ++i) {
+        if (p[i] == 0.0) {
+            if (q[i] < 0.0) return false;
+            continue;
+        }
+        double r = q[i] / p[i];
+        if (p[i] < 0.0) {
+            if (r > t1) return false;
+            if (r > t0) t0 = r;
+        }
+        else {
+            if (r < t0) return false;
+            if (r < t1) t1 = r;
+        }
+    }
+    if (out_t0) *out_t0 = t0;
+    if (out_t1) *out_t1 = t1;
+    return true;
+}
+
 static bool geom_pt_in_tri_cw(
         struct pt a, struct pt b, struct pt c, struct pt p)
 {

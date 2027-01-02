@@ -82,6 +82,27 @@ static inline struct pt pt_rot_around(
     return pt_add(origin, pt_rot(pt_sub(p, origin), cos_a, sin_a));
 }
 
+[[nodiscard]] static inline bool geom_transform_pose(
+        struct pt pivot, double d_angle, double scale_factor,
+        struct pt *io_pos, double *io_angle)
+{
+    if (!io_pos || !io_angle || !pt_finite(*io_pos) || !isfinite(*io_angle) ||
+        !pt_finite(pivot) || !isfinite(d_angle) || !f64_is_pos(scale_factor))
+        return false;
+    if (d_angle == 0.0 && scale_factor == 1.0) return true;
+
+    struct pt rel = pt_sub(*io_pos, pivot);
+    if (!pt_finite(rel)) return false;
+    if (d_angle != 0.0) rel = pt_rot(rel, cos(d_angle), sin(d_angle));
+    struct pt next_pos = pt_madd(pivot, rel, scale_factor);
+    double next_angle = *io_angle + d_angle;
+    if (!pt_finite(next_pos) || !isfinite(next_angle)) return false;
+
+    *io_pos = next_pos;
+    *io_angle = next_angle;
+    return true;
+}
+
 // > 0: CW right turn in Y-down; < 0: CCW left turn; 0: collinear.
 static inline double pt_orient(struct pt a, struct pt b, struct pt c)
 {
@@ -221,6 +242,9 @@ static inline struct bbox bbox_from_pts(const struct pt *pts, size_t len)
 bool geom_segs_strict_cross(struct pt a, struct pt b, struct pt c, struct pt d);
 bool geom_segs_intersect(struct pt a, struct pt b, struct pt c, struct pt d);
 double geom_pt_seg_dist(struct pt p, struct pt a, struct pt b);
+bool geom_clip_seg_bbox(
+        struct pt a, struct pt b, struct bbox bounds,
+        double *out_t0, double *out_t1);
 
 struct geom_seg_frame
 {
