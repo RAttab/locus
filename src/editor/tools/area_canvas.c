@@ -194,6 +194,7 @@ static void area_canvas_pick_event(
     {
         at->pick_hover_id = map_area_ring_nil;
         chrome_workspace_set_area_pick(false);
+        area_tool_sync(at, 0);
         return;
     }
 
@@ -205,6 +206,7 @@ static void area_canvas_pick_event(
                 ev_consume_key(ev);
                 at->pick_hover_id = map_area_ring_nil;
                 chrome_workspace_set_area_pick(false);
+                area_tool_sync(at, 0);
                 return;
             }
         }
@@ -216,6 +218,7 @@ static void area_canvas_pick_event(
     if (!op || !area || area->id != at->active.area || !editor_entity_unlocked(m, op->id)) {
         at->pick_hover_id = map_area_ring_nil;
         chrome_workspace_set_area_pick(false);
+        area_tool_sync(at, 0);
         return;
     }
 

@@ -63,6 +63,12 @@ static void t_session_load_save_and_sticky_portable(void)
     struct map_level *lvl = map_active_level(m);
     require_not_null(lvl);
     expect(session_set_map_name(str_lit("Keep")));
+    expect(!session_set_level_bg(
+            lvl->id, str_lit("fs:default/textures/bad\nfloor.png"),
+            32, 32, 1.0, rgba_white(), false, 0));
+    expect(!session_set_level_bg(
+            lvl->id, str_lit("fs:default/textures/bad\tfloor.png"),
+            32, 32, 1.0, rgba_white(), false, 0));
     expect(session_set_level_bg(
             lvl->id, str_lit("fs:default/textures/terrain/stone_floor.png"),
             32, 32, 1.0, rgba_white(), false, 0));

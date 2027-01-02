@@ -1626,6 +1626,83 @@ static void t_editor_ruler_toggle_and_pan_cancel_drags(void)
     ev_inject_button(ev_button_right, ev_state_up, ev_mods_nil);
     ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
     engine_step();
+    editor_test_press_key('u', ev_mods_nil);
+    expect(!session_ruler());
+
+    // 4. Ctrl+A mid-drag in Select tool is ignored and does not pull unselected entities into drag.
+    struct map_wall w2 = map_wall_default();
+    map_curve_push(&w2.curve, make_pt(2.0, 2.0));
+    map_curve_push(&w2.curve, make_pt(8.0, 2.0));
+    map_id wid2 = session_add_wall(lvl->active_layer, &w2);
+    map_wall_free(&w2);
+    require(expect_ne(wid2, map_id_nil));
+    session_select_set(&wid, 1);
+    session_set_cam_center(make_pt(6.0, 6.0));
+    engine_step();
+
+    const struct map_wall *mw2 = map_wall_get_c(m, wid2);
+    struct pos p_w1 = editor_world_to_screen(make_pt(7.0, 7.0));
+    ev_inject_mouse(p_w1, true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(editor_world_to_screen(make_pt(8.0, 7.0)), true);
+    engine_step();
+    editor_test_press_key('a', ev_mods_ctrl);
+    expect_eq(session_select_count(), 1U);
+    ev_inject_mouse(editor_world_to_screen(make_pt(9.0, 7.0)), true);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect_near(mw2->curve.pts.v[0].pos.x, 2.0, 1e-9);
+
+    // 5. Right-button pan cancels active text_edit.dragging flag.
+    ed->text_edit.dragging = true;
+    struct pos tp0 = editor_world_to_screen(make_pt(6.0, 6.0));
+    ev_inject_mouse(tp0, true);
+    ev_inject_button(ev_button_right, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_mouse(make_pos(tp0.x + 24, tp0.y), true);
+    engine_step();
+    expect(ed->pan.active);
+    expect(!ed->text_edit.dragging);
+    ev_inject_button(ev_button_right, ev_state_up, ev_mods_nil);
+    engine_step();
+
+    // 6. Exiting Area ring pick mode via Escape syncs [All | Pick] buttons cleanly.
+    struct map_area ma = map_area_default();
+    struct map_curve mc = {0};
+    require(map_area_shape_rect(make_pt(1.0, 1.0), make_pt(4.0, 4.0), &mc));
+    require(expect_ne(map_area_add_ring(&ma, &mc), map_area_ring_nil));
+    map_curve_free(&mc);
+    map_id area_id = session_add_area(lvl->id, &ma);
+    map_area_free(&ma);
+    require(expect_ne(area_id, map_id_nil));
+    struct map_area_op fop = map_area_op_default(map_area_op_floor);
+    map_id fop_id = session_add_area_op(area_id, lvl->active_layer, &fop);
+    map_area_op_free(&fop);
+    require(expect_ne(fop_id, map_id_nil));
+    session_select_set(&area_id, 1);
+    chrome_workspace_set_tool(session_tool_area, true);
+    engine_step();
+    struct rect pick_r = chrome_elem_rect(chrome_view_tool, str_lit("op_target_pick"));
+    require(expect(!rect_is_nil(pick_r)));
+    ev_inject_mouse(make_pos(pick_r.x + pick_r.w / 2, pick_r.y + pick_r.h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect(chrome_workspace_area_pick());
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(!chrome_workspace_area_pick());
+    // Clicking Pick again works immediately because [All | Pick] synced back to All.
+    ev_inject_mouse(make_pos(pick_r.x + pick_r.w / 2, pick_r.y + pick_r.h / 2), true);
+    ev_inject_button(ev_button_left, ev_state_down, ev_mods_nil);
+    engine_step();
+    ev_inject_button(ev_button_left, ev_state_up, ev_mods_nil);
+    engine_step();
+    expect(chrome_workspace_area_pick());
+    editor_test_press_key(ev_key_escape, ev_mods_nil);
+    expect(!chrome_workspace_area_pick());
 
     editor_test_end();
 }

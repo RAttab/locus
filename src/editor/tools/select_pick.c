@@ -572,6 +572,12 @@ static void select_poll_canvas_cmds(struct select_tool *st, const struct map *m)
 {
     ui_cmd_t cmd = ui_cmd_poll_scope(chrome_scope_editor_select);
     if (!cmd) return;
+    if (cmd != chrome_cmd_select_cancel &&
+        (st->drag.kind != select_drag_none || select_gizmo_dragging(st) ||
+         editor_light_gizmo_dragging() || st->curve.drag.active || st->curve.drag.pending))
+    {
+        return;
+    }
 
     switch (cmd)
     {

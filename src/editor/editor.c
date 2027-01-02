@@ -104,6 +104,7 @@ static void editor_cancel_drags_ex(struct editor *ed, bool keep_pan)
     if (!ed) return;
     if (!keep_pan) ed->pan = (typeof(ed->pan)) {0};
     ed->ruler_drag.active = false;
+    ed->text_edit.dragging = false;
     editor_set_dyn_light(map_id_nil);
     editor_light_gizmo_cancel();
     struct editor_tool_slot *slot = editor_active_slot(ed);
