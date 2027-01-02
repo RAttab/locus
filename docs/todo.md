@@ -216,6 +216,24 @@ the stage section when empty). Tasks are tagged by execution tier (see
   bracing, declarations, comments, and GLSL formatting) and run a consistency
   pass across `src/`, `test/`, and `res/shaders/` (evaluating automated check
   tooling if helpful).
+- **Audit & simplify generation-counter (`*_gen`) invalidation (`map`, `assets`,
+  `session`, `engine`, `editor`, `panels`, `ui`)**:
+  Audit all monotonic generation counters and `had_pending` / cache-busting
+  paths for subtle stale-cache bugs, missed bumps, cross-tier churn, or
+  unnecessary invalidation across
+  [`src/assets/assets.h`](../src/assets/assets.h) (`assets_db_gen`,
+  `assets_db_tex_gen`, `assets_db_canvas_tex_gen`, `thumbs.gen`, `frame.gen`,
+  `viewport_gen`), [`src/map/map.h`](../src/map/map.h) (`tree_gen`, `edit_gen`,
+  `cut_gen`, per-entity `.gen`),
+  [`src/session/session.h`](../src/session/session.h) (`session_pick_gen`),
+  [`src/engine/light.h`](../src/engine/light.h) (`roof_gen`, `rt_gen`),
+  [`src/editor/internal.h`](../src/editor/internal.h) (albedo, heights, sources,
+  roof, blur, mesh, and tree caches),
+  [`src/panels/export/plan.c`](../src/panels/export/plan.c), and
+  [`src/ui/ui_cmd.h`](../src/ui/ui_cmd.h) (`ui_cmd_gen`). Evaluate structural
+  improvements to reduce boilerplate and coupling (e.g., unifying overlapping
+  `*_gen` polling with typed invalidation topics/versions or a shared cache-key
+  pattern).
 - **Optimize Valgrind test runtime (`test/`, `Makefile`)**:
   Profile per-case Valgrind wall-clock timings across the slowest headless-GL
   suites ([`test/editor/light_test.c`](../test/editor/light_test.c),
