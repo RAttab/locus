@@ -7,7 +7,7 @@ description: Scaffolds and registers a concrete UX view in src/panels/ (or core 
 
 Implement standalone drawers/modals in `src/panels/<name>/` (e.g.,
 `src/panels/scene/`, `src/panels/history/`, `src/panels/showcase/`,
-`src/panels/assets/`, `src/panels/light/`), core chrome in `src/chrome/<name>.c`,
+`src/panels/assets/`), core chrome in `src/chrome/<name>.c`,
 and canvas/tools in `src/editor/`. Register views in `chrome.views[chrome_view_len]`
 via `chrome_register()` from `panels_register()` (or `chrome_init()` /
 `editor_register()`), and test them in `test/panels_test.c`, `test/editor_test.c`,

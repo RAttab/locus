@@ -19,6 +19,44 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
+## LightAPI — Unify `render_light` & Tiled Cache Interface
+
+- **`[design]` Unify `render_light` and `render_light_cache` behind a single
+  `engine/light.h` facade**:
+  - Fold the tiled static lightmap cache (`render_light_cache`) into
+    `struct render_light` as an engine-internal mode (`opts.tiled` /
+    `opts.cache`), renaming the single-target solver privately inside
+    [`src/engine/`](../src/engine.md) (`light_pass`) so callers hold one handle
+    and one set of submission, invalidation, solve, and composite entrypoints
+    (`render_light_*`).
+  - Unify height stamping through the nullable `stamp_fn` callback on
+    `render_light_solve()` (keeping `render_light_obj_{layer,tex,poly}` valid
+    both inside `stamp_fn` and for direct-mode engine tests/oracles), and make
+    `render_light_wall_{path,poly}` work identically in direct and tiled modes.
+- **`[neon]` Migrate `engine`, `editor`, `bench`, and tests to the unified
+  `render_light` API**:
+  - Eliminate all `if (use_cache)` forks, dual `rt->rl`/`rt->cache` pointers,
+    and duplicate `editor_light_sync_rt()` / `editor_light_sync_cache()` paths
+    in [`src/editor/render_light.c`](../src/editor/render_light.c),
+    [`src/editor/render_light_tiles.c`](../src/editor/render_light_tiles.c),
+    and [`src/editor/render_blur.c`](../src/editor/render_blur.c).
+  - Update [`test/engine/light_test.c`](../test/engine/light_test.c),
+    [`test/editor/light_test.c`](../test/editor/light_test.c),
+    [`bench/engine.c`](../bench/engine.c), and docs.
+
+---
+
+## Smells — Repo-Wide Code Smell Sweep
+
+- **`[neon]` Re-run `make smells` across the entire codebase**:
+  - Run `python3 scripts/check-smells.py --all` across `src/`, `res/shaders/`,
+    `bench/`, and `test/` to pick up hits from the newly added
+    `literal_array_bound` and `early_return` rules alongside existing
+    `nesting`/`param_count`/`shared_params`/`clones` hotspots, triage by
+    payoff vs churn, and clean up actionable findings.
+
+---
+
 ## Guides — Non-Print Alignment Guides & Symmetry
 
 - **`[design]` Non-print guide model, snapping & mirror symmetry (`map/guide`,
@@ -102,9 +140,8 @@ the stage section when empty). Tasks are tagged by execution tier (see
     built-in vs. user labeling) shared across every preset picker outside
     Preferences—`New Map` ([`src/panels/new_map/new_map.c`](../src/panels/new_map/new_map.c)),
     `Map` palette ([`src/panels/map/map.c`](../src/panels/map/map.c)),
-    `Export` ([`src/panels/export/export.c`](../src/panels/export/export.c)),
-    `Light` tool Ambiance ([`src/editor/tools/light_tabs.c`](../src/editor/tools/light_tabs.c)),
-    and `Lighting` drawer ([`src/panels/light/light.c`](../src/panels/light/light.c)).
+    `Export` ([`src/panels/export/export.c`](../src/panels/export/export.c)), and
+    `Light` tool Ambiance ([`src/editor/tools/light_tabs.c`](../src/editor/tools/light_tabs.c)).
   - Add single-preset string export/import (versioned S-expression or compact
     copy-paste string via clipboard/dialog) for sharing presets across map
     ([`src/map/preset_cfg.c`](../src/map/preset_cfg.c)), lighting
@@ -179,14 +216,37 @@ the stage section when empty). Tasks are tagged by execution tier (see
   bracing, declarations, comments, and GLSL formatting) and run a consistency
   pass across `src/`, `test/`, and `res/shaders/` (evaluating automated check
   tooling if helpful).
+- **Optimize Valgrind test runtime (`test/`, `Makefile`)**:
+  Profile per-case Valgrind wall-clock timings across the slowest headless-GL
+  suites ([`test/editor/light_test.c`](../test/editor/light_test.c),
+  [`test/engine/light_test.c`](../test/engine/light_test.c),
+  [`test/panels/`](../test/panels_test.c),
+  [`test/chrome/`](../test/chrome_test.c)) to cut `make check` tail latency
+  without losing leak or uninitialized-read coverage—e.g., sharing headless EGL
+  contexts across sibling cases where isolation allows, reducing redundant
+  multi-iteration pixel/readback loops under Valgrind (or `valgrind.h`
+  `RUNNING_ON_VALGRIND` / smaller test viewports), and auditing `Makefile`
+  Valgrind flags.
+- **Generic CSR / jagged-bucket container (`utils/csr`, `engine`, `assets`, `session`, `editor`)**:
+  Add a lightweight `csr(T)` container (`struct csr_row { uint32_t off, len; }`,
+  `csr_reset()`, `csr_count()`, `csr_build()`, `csr_push()`, `csr_row_ptr()`,
+  `csr_row_len()`, `csr_free()`) in `src/utils/csr.h` with isolated unit tests in
+  `test/utils/csr_test.c`, mirroring `arr(T)` for 2-pass count → prefix-sum →
+  scatter dense-row tables. Adopt it across
+  [`src/engine/light_cull.c`](../src/engine/light_cull.c) (`wall_grid`),
+  [`src/assets/scan_link.c`](../src/assets/scan_link.c) (replacing `entry_count`
+  temporary per-row `arr` heap allocations), and evaluate unifying other
+  jagged-bucket builders ([`src/session/objects.c`](../src/session/objects.c),
+  [`src/editor/tools/select_tree.c`](../src/editor/tools/select_tree.c)) while
+  keeping GPU SSBO slices (`light_cull_ao_grid()`) explicit.
 - **LLM code-smell auditor — heavier & parser-level follow-up passes
   (`scripts/check-smells.py`)**:
   Extend the advisory token-based v1 auditor in
   [`scripts/check-smells.py`](../scripts/check-smells.py) (which already covers
   `file_size`, `func_size`, `nesting`, `param_count`, `shared_params`,
   `static_cluster`, `passthrough`, `step_comments`, `reentrancy_bool`,
-  `layering`, and α-renamed `clones`) with deferred heavier/noisier passes if
-  real review pain calls for them:
+  `literal_array_bound`, `layering`, and α-renamed `clones`) with deferred
+  heavier/noisier passes if real review pain calls for them:
   - **Magic literals & hardcoded loop bounds**: flag non-trivial repeated
     numeric literals / hardcoded array loop bounds outside `constexpr`,
     `style.c`, lookup tables, and test fixtures with low-noise allowlisting.

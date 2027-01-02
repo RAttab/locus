@@ -6,17 +6,37 @@ description: Four-track pre-gate and on-demand code review checklists for Locus�
 # Code Review Checklists (Parallel Pre-Gate Audits)
 
 Pre-gate review runs as **parallel tracks** over `master..<stage>` — **Track A
-(Correctness)** on `Model: "Gemini Carbon (High)"` and **Tracks B, C, and D** on
-`Model: "flash"` — so deep correctness/bug hunting, whole-codebase reuse/cohesion,
-structural simplification, and visual audits do not compete for attention. All
-tracks inspect `git log --stat master..<stage>` and `git diff master..<stage>`
-(skip line-by-line review of generated `src/engine/glad/gl.{h,c}` except verifying
-the requested OpenGL version header).
+(Correctness)** using **adaptive model selection** (`Model: "Gemini Carbon (High)"`
+reserved strictly for high-complexity targets; `Model: "flash"` for standard
+slices; `Model: "flash_lite"` for purely mechanical slices) and **Tracks B, C,
+and D** on `Model: "flash"` — so deep correctness/bug hunting, whole-codebase
+reuse/cohesion, structural simplification, and visual audits do not compete for
+attention while conserving quota. All tracks inspect
+`git log --stat master..<stage>` and `git diff master..<stage>` (skip line-by-line
+review of generated `src/engine/glad/gl.{h,c}` except verifying the requested
+OpenGL version header).
 
-- **Shard Track A on large diffs**: When `master..<stage>` exceeds `~1,500` LOC or
-  spans multiple independent subsystems, fan out **Track A** into parallel
-  subsystem/file slices (`~400–800` LOC each) alongside Track B and Track C so deep
-  edge cases are not diluted by diff size.
+- **Adaptive Track A sharding & model routing**:
+  - Run `python3 scripts/review-packet.py --base <master-or-draft>` upfront to
+    compute exact tracked + untracked file churn, balanced `~400–800` LOC Track A
+    shards with recommended model tiers, and a pre-computed symbol caller +
+    topic-emitter index (eliminating dozens of manual `git grep` turns). When
+    reviewing an uncommitted working tree against a draft ref (`<stage>-draft`),
+    use `python3 scripts/review-packet.py --base <ref> --diff <paths...>` so
+    untracked working-tree files diff cleanly instead of appearing deleted.
+  - When `master..<stage>` exceeds `~1,500` LOC or spans multiple independent
+    subsystems, fan out **Track A** into parallel subsystem/file slices
+    (`~400–800` LOC each) alongside Tracks B, C, and D so deep edge cases are not
+    diluted by diff size.
+  - **`Model: "Gemini Carbon (High)"` (high-complexity targets only)**: geometric
+    algorithms, lighting & GLSL 450 shaders/color invariants, tricky
+    concurrency/lifetimes, persistence codecs, or undo/rollback state machines
+    (typically `1–2` slices max).
+  - **`Model: "flash"` (Neon — standard logic)**: typical C implementation,
+    UI/chrome/panel behavior, editor/session logic, and non-trivial tests.
+  - **`Model: "flash_lite"` (Hydrogen — mechanical code)**: boilerplate wiring,
+    prefs/config plumbing, repetitive call-site migrations, build/script glue,
+    and routine tests.
 - **Anti-oscillation & follow-up stop rules**: Pass prior fix commit SHAs as
   read-only constraints to every follow-up pass—never revert, rename, or re-split
   prior choices without a concrete bug or written rule violation. Each track stops
@@ -44,9 +64,10 @@ the requested OpenGL version header).
   distances underflowing to `0.0`), and **near-overflow scales** (`±1e308` / `±1e38`
   squaring, subtraction, `hypot`, or `fma`). Never emit non-finite floats into GPU
   buffers or divide by `<= 0`.
-- **Bounds & off-by-one**: Verify capacity asserts (`<= cap` vs `< cap`),
-  `uint32_t`/`GLsizei` count ceilings, buffer/string NUL termination, and
-  zero-length inputs.
+- **Bounds, off-by-one & struct-padding hashes**: Verify capacity asserts
+  (`<= cap` vs `< cap`), `uint32_t`/`GLsizei` count ceilings, buffer/string NUL
+  termination, zero-length inputs, and `hash_value(h, s)` calls (never hash a
+  `struct` with internal padding bytes—hash its fields individually).
 - **Linux pseudo-files (`sysfs`/`procfs`)**: Never cap `file_read_max()` below
   `8192` bytes when reading `/sys/...` or `/proc/...` files—Linux `sysfs`
   reports `st_size == 4096` even for 10-byte values, causing `EFBIG`.
@@ -63,9 +84,16 @@ the requested OpenGL version header).
     `str_hash_key_ci()`) intentionally assume collision-free keys at Locus's scale
     (see `src/utils/hash.h`); do **not** flag omitted string-equality collision
     fallbacks.
-- **Control flow bugs**: Watch for accidental short-circuiting of side-effectful
-  calls (`if (a_event() || b_event())`), missing `break`s, or stale state across
-  reset/re-init cycles.
+- **Control flow & cross-function threshold gaps**: Watch for accidental
+  short-circuiting of side-effectful calls (`if (a_event() || b_event())`),
+  missing `break`s, stale state across reset/re-init cycles, and dead-zone gaps
+  between sibling threshold checks across functions (e.g., an early-out at
+  `v <= 1e-5` paired with a `partial` flag requiring `v > 1e-4` leaving
+  `(1e-5, 1e-4]` unhandled).
+- **Headless / test-only behavioral forks**: Flag `engine_is_headless()` or
+  test-mode branches that silently disable or bypass live production pipelines
+  (budgets, progressive caching, Draft/LOD state machines) unless there is an
+  explicit test hook exercising the live codepath in `test/`.
 - **Silent invariant masking**: Flag defensive guards (`if (!cap) return;`, silent
   no-ops that discard completed work) hiding broken or impossible internal states
   instead of `assert(...)` (per `docs/style.md`).
@@ -93,7 +121,14 @@ the requested OpenGL version header).
 - **Viewport-culled asset texture polling**: Per-frame render/sync/poll loops must
   cull entities to visible/padded viewport bounds before calling
   `assets_db_tex_get()` (which promotes LRU entries and enqueues async decodes);
-  never scan level-wide entities every frame.
+  never scan level-wide entities every frame. When syncing off-viewport cached
+  state (e.g., lightmap cache cookies), use non-enqueuing `assets_db_tex_peek()`
+  so panning away retains already-resident textures without enqueuing decodes or
+  invalidating valid tiles.
+- **GPU perf scope coverage**: Verify every GPU pass (including height blurring,
+  mip/roof-mip generation, and `glCopyImageSubData` tile copies) runs inside an
+  `engine_perf_scope(..., true)` so the `F3` HUD has no unattributed "grey" GPU
+  spikes and GPU-budget EMAs see true frame cost.
 - **GL lifecycle & state hygiene**:
   - `glDetachShader` before `glDeleteShader`; every `glCreate*`/`glGen*` resource
     has a matching `glDelete*` on close/resize.
@@ -235,13 +270,14 @@ loop introduced in the diff, and cross-check each against `src/utils.md`,
 ### 2. Style Compliance
 - **Run mechanical style & advisory smell audits first**: Execute
   `python3 scripts/check-style.py --changed` (covering `struct_grouping`,
-  `out_params`, `editor_style`, `style_metrics`, `no_types_c`, and all other hard
-  rules) and `python3 scripts/check-smells.py --changed` (advisory cross-repo
-  `clones`, `static_cluster`, `layering`, and `reentrancy_bool` hotspots). Treat
-  `check-style.py` as binding and `check-smells.py` strictly as **advisory triage
-  input**—inspect the source before recommending any smell fix, and drop hits
-  that fail the payoff-vs-churn filter (e.g., thin typed accessors, flat parsers,
-  or valid test fixtures).
+  `out_params`, `editor_style`, `style_metrics`, `no_types_c`, `exempt_paths`,
+  `shader_abi`, and all other hard rules) and
+  `python3 scripts/check-smells.py --changed --rules clones,static_cluster,layering,reentrancy_bool,literal_array_bound,dead_api,dead_field,gpu_perf_scope`
+  (advisory cross-repo reuse/duplication/dead-code/contract hotspots;
+  complexity/shape rules are owned by Track C). Treat `check-style.py` as binding
+  and `check-smells.py` strictly as **advisory triage input**—inspect the source
+  before recommending any smell fix, and drop hits that fail the payoff-vs-churn
+  filter (e.g., thin typed accessors, flat parsers, or valid test fixtures).
 - **Visual vs. behaviour constants**: Verify every new visual constant or layout
   metric used by chrome, panel, canvas, or widget renderers (colors, stroke widths,
   handle radii/stem lengths, gizmo dimensions, dash/padding tokens, drawer/modal
@@ -306,12 +342,14 @@ making the code smaller, flatter, and easier to read without changing behavior�
 surfacing optional cuts with explicit tradeoffs.
 
 ### 1. Structural Footprint & Decomposition
-- Run `python3 scripts/check-smells.py --changed` (or on target paths in
-  standalone mode) as **advisory triage input** to surface ranked `file_size`,
-  `func_size`, `nesting`, `param_count`, `shared_params`, `passthrough`,
-  `step_comments`, and `clones` hotspots. Never mechanically refactor hits just
-  to reduce counts—verify each hit in source and apply the payoff-vs-churn filter
-  below:
+- **Step 0 — deterministic complexity/shape triage**: Run
+  `python3 scripts/check-smells.py --changed --rules nesting,early_return,func_size,file_size,param_count,shared_params,passthrough,step_comments`
+  (or on target paths in standalone mode) before skimming the diff (reuse/clone
+  rules are owned by Track B). Explicitly triage every high-severity hit in
+  stage-touched code (`nesting >= 5`, `func_size >= 100L`, `param_count >= 8`,
+  and newly introduced files `> 700L`)—either include a concrete simplification
+  or verify it is justified. Never mechanically refactor hits just to reduce
+  counts—verify each hit in source and apply the payoff-vs-churn filter below:
 - Inventory file and function line counts across all touched `.c` files:
   - Flag functions `> ~60` lines or control-flow nesting `> 3` levels **only** when
     extraction or early returns measurably simplify control flow without adding
@@ -479,3 +517,27 @@ Apply the same strict anti-nitpick bar as Tracks A–C: returning
 3. **Moderate Visual Findings** — screenshot key, concrete
    alignment/spacing/truncation/contrast/HiDPI issue + `docs/visual.md` rule, and
    concrete fix.
+
+## Post-Review Retro (Continuous Improvement)
+
+After triaging and fixing findings from **any** review (pre-gate or on-demand):
+1. **Scan accepted findings & reviewer transcripts**: Briefly inspect both the
+   accepted findings and the reviewer subagents' transcripts
+   (`<appDataDir>/brain/<subagent-id>/.system_generated/logs/transcript.jsonl`)
+   for:
+   - Mechanical checks that consumed multiple manual grep/read turns (e.g., ABI
+     constants, dead APIs/fields, stale exemptions, GPU perf scopes).
+   - Recurring bug classes or state-invalidation invariants that a deterministic
+     or randomized oracle test can catch automatically on every `make test`.
+   - Missing pre-computed context that
+     [`scripts/review-packet.py`](../../../scripts/review-packet.py) or
+     [`scripts/csym.py`](../../../scripts/csym.py) can emit upfront.
+2. **Escalate up the 4-layer ladder** (per `AGENTS.md` `/learn` rules):
+   1. Low-noise mechanical rule in [`scripts/check-style.py`](../../../scripts/check-style.py)
+      or advisory detector in [`scripts/check-smells.py`](../../../scripts/check-smells.py).
+   2. Reusable invariant / parity oracle test in `test/`.
+   3. Narrow checklist or playbook update in `.agents/skills/*` or `docs/`.
+   4. `AGENTS.md` only for universal guardrails.
+3. Apply quick high-payoff hardening immediately or queue larger tooling work in
+   [`docs/todo.md`](../../../docs/todo.md); skip if the review surfaced nothing
+   reusable (*"Clean — no retro actions"* is a valid outcome).

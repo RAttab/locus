@@ -87,8 +87,8 @@ Read only what your task requires:
   `~/.locus/locus.cfg` persistence, status logging, and S-expression automation
   scripts.
 - [`src/panels.md`](src/panels.md) — Standalone drawers, modals, and secondary views
-  (`map`, `scene`, `history`, `assets`, `new_map`, `export`, `prefs`, `showcase`,
-  `light`) isolated from `editor`.
+  (`map`, `scene`, `history`, `assets`, `new_map`, `export`, `prefs`, `showcase`)
+  isolated from `editor`.
 - [`src/editor.md`](src/editor.md) — Primary `chrome_slot_back` editor canvas
   (`canvas`, `render`), shared left `tool_panel`, and modular `editor_tool_ops`
   vtable isolated from `panels`.
@@ -236,9 +236,11 @@ make clean                  # Wipe and recreate build/
   non-trivial bug, fuzz/AFL, hang, and geometric/algorithmic debugging to
   `Model: "Gemini Carbon (High)"`).
 - **Pre-gate & on-demand audits**: Load
-  [`code-review`](.agents/skills/code-review/SKILL.md) (parallel Correctness on
-  `Gemini Carbon (High)` + Integration/Reuse, Simplification, and Visual on
-  `flash` over `master..<stage>`).
+  [`code-review`](.agents/skills/code-review/SKILL.md) (adaptive Track A
+  Correctness—`Gemini Carbon (High)` only for high-complexity targets like
+  geometric algorithms and lighting/shaders, `flash` for standard logic,
+  `flash_lite` for mechanical code—plus Integration/Reuse, Simplification, and
+  Visual on `flash` over `master..<stage>`).
 - **Documentation & backlog**: Load [`sync-docs`](.agents/skills/sync-docs/SKILL.md)
   for doc/skill sync and [`backlog`](.agents/skills/backlog/SKILL.md) for adding
   or promoting TODOs and IDEAs.
