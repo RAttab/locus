@@ -152,7 +152,10 @@ optionally followed by `sleep-after-task`), run an iterative **build → paralle
      `res/shaders/light*.{vert,frag}`, `src/engine/light*.{h,c}`,
      `src/engine/render*.{h,c}`, `src/editor/render_light.c`,
      `src/map/{wall,area,portal,light}*.{h,c}`, or `test/engine/light_oracle*.c`).
-     Skip it when lighting is untouched.
+     Skip it when lighting is untouched. When `--oracle` is already active on
+     hardware EGL, spend AFL++ cores on other CPU/state harnesses (e.g.,
+     `map:map_fuzz`, `ui:layout_fuzz`) rather than duplicating
+     `engine:light_oracle_fuzz` on slower `llvmpipe`.
    - Pin each AFL++ campaign to a distinct CPU core via `-b <cpu>`, keeping a few
      cores free for the OS/desktop and avoiding startup contention when fuzzing
      `chrome_fuzz` (e.g., at most `nproc - 4` workers). When `make oracle-deep-loop`
@@ -177,7 +180,9 @@ optionally followed by `sleep-after-task`), run an iterative **build → paralle
      matching `ORACLE_DURATION`) until the remaining budget is consumed.
    - Launch the entire round through **one** `scripts/afl-round.py` invocation
      (with `WaitMsBeforeAsync: 500` and `NotificationTimeoutSeconds` set slightly
-     above `--duration`, e.g. `duration + 300`) so all AFL++ workers and
+     above `--duration + --grace`, e.g. `duration + 400`; `--grace` defaults to
+     `300s` and sends `SIGINT` to slow `chrome_fuzz` workers that overrun `-V` so
+     they flush `fastresume.bin` and exit cleanly) so all AFL++ workers and
      `--oracle` complete together in a single reactive wakeup (never poll,
      `sleep`, or fan out 10+ separate background `run_command` tasks per round):
      ```sh
@@ -195,7 +200,11 @@ optionally followed by `sleep-after-task`), run an iterative **build → paralle
      (exiting `0` when clean, `1` when findings exist, `2` on config error).
    - If crashes, hangs, or deep-oracle failures are found:
      1. Replay AFL++ inputs under `san-<mod>` (and `valgrind-<mod>` if needed) with
-        `TEST_ARGS="-x <case> --input <file>"`. For deep-oracle findings, inspect
+        `TEST_ARGS="-x <case> --input <file>"`. For `chrome_fuzz` `3000 ms`
+        software-GL timeouts, batch-replay all files in
+        `build/afl/out/chrome_fuzz/*/hangs/id:*` under `build/san/test/chrome`
+        with `LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=1` before clearing
+        non-failing slow inputs between rounds. For deep-oracle findings, inspect
         the archived `build/oracle-fuzz/failures/fail_*.png` triptych via
         `read_file` and replay the exact `repro:` command from the companion `.log`
         (also test under `san-engine`).

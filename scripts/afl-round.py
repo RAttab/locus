@@ -41,11 +41,15 @@ ORACLE_SCRIPT = ROOT / "scripts" / "oracle-fuzz.py"
 # Per-case `-t` timeout overrides mirroring Makefile `AFL_TIMEOUT_*`.
 CASE_TIMEOUTS: dict[str, str] = {
     "chrome_fuzz": "3000",
+    "light_oracle_fuzz": "3000",
     "render_fuzz": "1000+",
     "script_fuzz": "500+",
     "image_fuzz": "500+",
 }
 DEFAULT_TIMEOUT = "100+"
+
+# Wall-clock grace period after `--duration` before sending SIGINT to slow workers.
+DEFAULT_GRACE_SECS = 300
 
 # Fixed AFL++ runtime environment mirroring Makefile `AFL_ENV`.
 BASE_AFL_ENV: dict[str, str] = {
@@ -488,8 +492,35 @@ def _terminate_all(running: list[RunningProc]) -> None:
         item.log_file.close()
 
 
-def _wait_for_round(running: list[RunningProc]) -> bool:
-    """Wait until every worker exits; return True if interrupted by SIGINT/SIGTERM."""
+def _stop_overrun_workers(running: list[RunningProc]) -> None:
+    """Send SIGINT to workers still alive past the grace deadline (escalate to SIGKILL)."""
+    alive = [item for item in running if item.proc.poll() is None]
+    if not alive:
+        return
+    names = ", ".join(item.label for item in alive)
+    print(f"[afl-round] grace deadline reached; stopping overrun worker(s): {names}")
+    sys.stdout.flush()
+    for item in alive:
+        try:
+            os.killpg(item.proc.pid, signal.SIGINT)
+        except ProcessLookupError:
+            pass
+
+    kill_at = time.monotonic() + 10.0
+    for item in alive:
+        rem = max(0.0, kill_at - time.monotonic())
+        try:
+            item.exit_code = item.proc.wait(timeout=rem)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(item.proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            item.exit_code = item.proc.wait()
+
+
+def _wait_for_round(running: list[RunningProc], deadline: float | None = None) -> bool:
+    """Wait until every worker exits (or hits `deadline`); return True on SIGINT/SIGTERM."""
     interrupted = False
 
     def _on_signal(_signum: int, _frame: FrameType | None) -> None:
@@ -500,8 +531,20 @@ def _wait_for_round(running: list[RunningProc]) -> bool:
     prev_int = signal.signal(signal.SIGINT, _on_signal)
     prev_term = signal.signal(signal.SIGTERM, _on_signal)
     try:
-        for item in running:
-            item.exit_code = item.proc.wait()
+        while not interrupted:
+            pending = False
+            for item in running:
+                rc = item.proc.poll()
+                if rc is None:
+                    pending = True
+                else:
+                    item.exit_code = rc
+            if not pending:
+                break
+            if deadline is not None and time.monotonic() >= deadline:
+                _stop_overrun_workers(running)
+                break
+            time.sleep(0.25)
     finally:
         signal.signal(signal.SIGINT, prev_int)
         signal.signal(signal.SIGTERM, prev_term)
@@ -707,6 +750,10 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Pass --clear to scripts/oracle-fuzz.py before starting",
     )
     p.add_argument(
+        "--grace", type=int, default=DEFAULT_GRACE_SECS,
+        help=f"Seconds past --duration before SIGINT stops overrun workers (0 = wait forever, default: {DEFAULT_GRACE_SECS})",
+    )
+    p.add_argument(
         "--afl-arg", action="append", default=[],
         help="Extra argument forwarded verbatim to every afl-fuzz worker (repeatable)",
     )
@@ -739,6 +786,9 @@ def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     if args.duration < 1:
         print("error: --duration must be >= 1", file=sys.stderr)
+        return 2
+    if args.grace < 0:
+        print("error: --grace must be >= 0 (0 = wait forever)", file=sys.stderr)
         return 2
     if args.oracle_threads < 1:
         print("error: --oracle-threads must be >= 1", file=sys.stderr)
@@ -794,7 +844,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         sys.stdout.flush()
         running = _spawn_round(plans, oracle_plan, resume=args.resume)
-        interrupted = _wait_for_round(running)
+        deadline = (t0 + args.duration + args.grace) if args.grace > 0 else None
+        interrupted = _wait_for_round(running, deadline=deadline)
         elapsed_s = time.monotonic() - t0
 
         summaries = [_collect_case_summary(s, prefix) for s in specs]

@@ -267,6 +267,10 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
   helpers are allowed where clear, but never take the address of a nested
   function (use `static` functions + explicit `void *ctx` / `qsort_r` for thread
   entrypoints and callbacks).
+- **No padded structs in `hash_value()`**: Never pass a `struct` containing
+  internal alignment padding (e.g., `{ uint32_t; double; }`) to `hash_value()`—
+  hash scalar or zero-padded fields individually to avoid Valgrind
+  uninitialized-read hazards and spurious cache misses.
 - **Error handling**:
   - **Programmer invariants**: Fail loudly with `assert(...)` (and `assert(false)`
     on unreachable branches). Do not paper over impossible, uninitialized, or
@@ -292,6 +296,13 @@ canonical commenting and structure reference for every new or edited shader:
   constants for every discriminant, pass mode, enum value, or flag bit (e.g.,
   `quad_kind_rect`, `cap_round`, `pass_local`, `wall_flag_inf`) and comment which
   C enum/file they match.
+- **Cross-tile determinism & `precise` qualifier**: Never qualify a GLSL
+  function return type with `precise` (Mesa rejects it); qualify local
+  intermediates inside the function body instead (`precise float gx = ...;`).
+  Use `precise` intermediates for noise hashes (`ign()`) and dyadic pixel-step
+  world coordinates (`precise vec2 px_world = u_world_rect.zw / u_light_vp;`)
+  whenever single-tile and multi-tile passes must evaluate identically across
+  driver async uniform-inlining variants.
 - **File header, section banners & unit tags**:
   - Open each shader with a header comment stating its pass role, coordinate
     spaces, color/radiance space (`[linear premul]`, `[linear HDR]`), `algos/`

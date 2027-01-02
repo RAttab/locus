@@ -195,6 +195,12 @@ while (test_fuzz_next(&fz)) {
    ```sh
    make TEST_ARGS="-s <comp>" test-<mod>
    ```
+   - Target individual cases with `-x <case>`, suites with `-s <suite>`, or
+     positional case names (`build/test/<mod> <case>`—never `--filter`).
+   - **LRU / eviction pinning tests**: Fill `cap/cap` slots before triggering
+     eviction and assert the entire pinned set (or explicitly the oldest
+     LRU-tail entry, accounting for focus/distance insertion order) stays
+     resident—confirming the assertion fails when pinning is disabled.
 2. **Runner, sanitizer, and Valgrind**:
    ```sh
    make TEST_ARGS="-s <comp>" test-<mod>

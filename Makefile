@@ -29,6 +29,7 @@ AFL_ARGS ?=
 unexport AFL_ARGS
 AFL_ROUND_ARGS ?=
 AFL_TIMEOUT_chrome_fuzz := 3000
+AFL_TIMEOUT_light_oracle_fuzz := 3000
 AFL_TIMEOUT_render_fuzz := 1000+
 AFL_TIMEOUT_script_fuzz := 500+
 AFL_TIMEOUT_image_fuzz := 500+
@@ -178,6 +179,7 @@ cmds-check:
 .PHONY: style-check
 style-check:
 	@echo -e "\e[32m[style]\e[0m check"
+	@python3 scripts/csym.py --self-test
 	@python3 scripts/check-style.py
 
 .PHONY: style-audit
