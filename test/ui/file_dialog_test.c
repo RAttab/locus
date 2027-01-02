@@ -1020,17 +1020,17 @@ static void file_dialog_fuzz_op_render(
     ui_overlay_render();
     ui_test_check_render_flush(test_loc_here());
 
-    if (ui_file_dialog_is_open(s->fd) && test_fuzz_chance(fz, 1, 3)) {
-        struct rect r0 = ui_file_dialog_rect(s->fd);
-        ui_overlay_render();
-        ui_test_check_render_flush(test_loc_here());
-        expect(rect_eq(ui_file_dialog_rect(s->fd), r0));
-        ui_test_check_measure(test_loc_here(), &s->fd->files.w);
-        ui_test_check_measure(test_loc_here(), &s->fd->places.list.w);
-        ui_test_check_measure(test_loc_here(), &s->fd->up.w);
-        ui_test_check_measure(test_loc_here(), &s->fd->ok.w);
-        ui_test_check_measure(test_loc_here(), &s->fd->path.w);
-    }
+    if (!ui_file_dialog_is_open(s->fd) || !test_fuzz_chance(fz, 1, 3)) return;
+
+    struct rect r0 = ui_file_dialog_rect(s->fd);
+    ui_overlay_render();
+    ui_test_check_render_flush(test_loc_here());
+    expect(rect_eq(ui_file_dialog_rect(s->fd), r0));
+    ui_test_check_measure(test_loc_here(), &s->fd->files.w);
+    ui_test_check_measure(test_loc_here(), &s->fd->places.list.w);
+    ui_test_check_measure(test_loc_here(), &s->fd->up.w);
+    ui_test_check_measure(test_loc_here(), &s->fd->ok.w);
+    ui_test_check_measure(test_loc_here(), &s->fd->path.w);
 }
 
 static void t_file_dialog_fuzz(void)

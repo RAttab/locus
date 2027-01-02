@@ -880,7 +880,7 @@ static size_t light_oracle_build_sun_cmp_walls(
             make_pt(sc->roof.x1 - sx, sc->roof.y1 - sy),
             make_pt(sc->roof.x0 - sx, sc->roof.y1 - sy),
         };
-        for (size_t i = 0; i < 4; ++i)
+        for (size_t i = 0; i < array_len(rc); ++i)
             out_walls[n++] = (struct light_oracle_wall) { .a = rc[i], .b = rc[(i + 1) & 3U] };
         // On a razor-sharp 1-ray sun with under-roof transit attenuation, the 2 outer
         // silhouette corner rays also graze the 1-px GL_LINEAR roof-mask corner.
@@ -938,7 +938,7 @@ static void light_oracle_fuzz_sun(
         make_pt(x0, y0), make_pt(x1, y0), make_pt(x1, y1), make_pt(x0, y1),
     };
     struct light_oracle_fuzz_walls walls = {0};
-    for (size_t s = 0; s < 4; ++s) {
+    for (size_t s = 0; s < array_len(corners); ++s) {
         light_oracle_fuzz_push_seg(
                 fz, &walls, corners[s], corners[(s + 1) & 3U],
                 wall_h, false, has_win[s]);

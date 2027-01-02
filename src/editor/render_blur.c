@@ -213,6 +213,7 @@ static bool editor_render_below_level(
         render_target_end();
     }
 
+    engine_perf_scope(engine_perf_stage_blur_below, true);
     render_target_blur(opts.dst, opts.dst, opts.scratch, editor_st.canvas.blur.radius);
     return render_target_tex(opts.dst) != 0;
 }

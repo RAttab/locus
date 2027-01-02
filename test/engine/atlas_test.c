@@ -218,7 +218,7 @@ static void t_atlas_reclaim_and_reuse_gl(void)
     require_not_null(large);
 
     render_atlas_slot live[100] = {0};
-    for (size_t i = 0; i < 100; ++i) {
+    for (size_t i = 0; i < array_len(live); ++i) {
         live[i] = render_atlas_slot_alloc(large);
         require(expect_ne(live[i], render_atlas_slot_nil));
     }
@@ -227,10 +227,10 @@ static void t_atlas_reclaim_and_reuse_gl(void)
     expect_eq(render_atlas_vram_bytes(large), 2U * 36U * 36U);
 
     // Free every even slot, then reallocate and verify tight packing without a 3rd page.
-    for (size_t i = 0; i < 100; i += 2)
+    for (size_t i = 0; i < array_len(live); i += 2)
         render_atlas_slot_free(large, live[i]);
     expect_eq(render_atlas_slot_count(large), 50U);
-    for (size_t i = 0; i < 100; i += 2) {
+    for (size_t i = 0; i < array_len(live); i += 2) {
         live[i] = render_atlas_slot_alloc(large);
         require(expect_ne(live[i], render_atlas_slot_nil));
     }
@@ -238,7 +238,7 @@ static void t_atlas_reclaim_and_reuse_gl(void)
     expect_eq(render_atlas_slot_count(large), 100U);
 
     // Free all slots -> reclaimed down to 1 warm page.
-    for (size_t i = 0; i < 100; ++i)
+    for (size_t i = 0; i < array_len(live); ++i)
         render_atlas_slot_free(large, live[i]);
     expect_eq(render_atlas_page_count(large), 1U);
     expect_eq(render_atlas_slot_count(large), 0U);

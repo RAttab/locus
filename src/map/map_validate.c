@@ -216,6 +216,43 @@ static bool map_validate_level_groups(struct map_validate_ctx *ctx)
     return matched == expected_parent.len;
 }
 
+static bool map_validate_level_portal_host(
+        struct map_validate_ctx *ctx, const struct map_portal *ptl)
+{
+    const struct map_level *lvl = ctx->lvl;
+    if (ptl->host.id == map_id_nil) {
+        return map_level_find_layer(lvl, ptl->layer_id) &&
+            htable_put(&ctx->item_layers, ptl->id, ptl->layer_id).ok;
+    }
+
+    enum map_kind hk = map_id_kind(ptl->host.id);
+    if (hk == map_kind_wall) {
+        struct htable_ret wr = htable_get(&ctx->hosts.wall, ptl->host.id);
+        if (!wr.ok) return false;
+        const struct map_wall *host = &lvl->walls.v[wr.value];
+        if (ptl->layer_id != host->layer_id) return false;
+        if (ptl->host.seg.ix >= map_curve_seg_count(&host->curve)) return false;
+        if (ptl->group_id == map_id_nil) return true;
+        if (host->group_id == map_id_nil) return false;
+        return map_validate_group_anc(lvl, &ctx->group_by_id, host->group_id, ptl->group_id) ||
+            map_validate_group_anc(lvl, &ctx->group_by_id, ptl->group_id, host->group_id);
+    }
+    if (hk == map_kind_area_op) {
+        if (ptl->group_id != map_id_nil) return false;
+        struct htable_ret wr = htable_get(&ctx->hosts.wall_op, ptl->host.id);
+        if (!wr.ok) return false;
+        size_t area_ix = (size_t) u64_top(wr.value);
+        size_t op_ix = (size_t) u64_bot(wr.value);
+        const struct map_area *area = &lvl->areas.v[area_ix];
+        const struct map_area_op *op = &area->ops.v[op_ix];
+        if (ptl->layer_id != op->layer_id) return false;
+        if (!map_area_op_targets_ring(op, ptl->host.ring)) return false;
+        const struct map_area_ring *ring = map_area_ring_find_c(area, ptl->host.ring);
+        return ring && ptl->host.seg.ix < map_curve_seg_count(&ring->curve);
+    }
+    return false;
+}
+
 static bool map_validate_level_portals(struct map_validate_ctx *ctx)
 {
     const struct map_level *lvl = ctx->lvl;
@@ -228,45 +265,8 @@ static bool map_validate_level_portals(struct map_validate_ctx *ctx)
         if (!bvh_valid(&lvl->spatial, ptl->spatial_node) ||
             bvh_val(&lvl->spatial, ptl->spatial_node) != ptl->id)
             return false;
-
-        if (ptl->host.id == map_id_nil) {
-            if (!map_level_find_layer(lvl, ptl->layer_id)) return false;
-            if (!htable_put(&ctx->item_layers, ptl->id, ptl->layer_id).ok) return false;
-            continue;
-        }
-
-        enum map_kind hk = map_id_kind(ptl->host.id);
-        if (hk == map_kind_wall) {
-            struct htable_ret wr = htable_get(&ctx->hosts.wall, ptl->host.id);
-            if (!wr.ok) return false;
-            const struct map_wall *host = &lvl->walls.v[wr.value];
-            if (ptl->layer_id != host->layer_id) return false;
-            if (ptl->host.seg.ix >= map_curve_seg_count(&host->curve)) return false;
-            if (ptl->group_id != map_id_nil) {
-                if (host->group_id == map_id_nil) return false;
-                bool ok = map_validate_group_anc(
-                              lvl, &ctx->group_by_id, host->group_id, ptl->group_id) ||
-                          map_validate_group_anc(
-                              lvl, &ctx->group_by_id, ptl->group_id, host->group_id);
-                if (!ok) return false;
-            }
-        }
-        else if (hk == map_kind_area_op) {
-            if (ptl->group_id != map_id_nil) return false;
-            struct htable_ret wr = htable_get(&ctx->hosts.wall_op, ptl->host.id);
-            if (!wr.ok) return false;
-            size_t area_ix = (size_t) u64_top(wr.value);
-            size_t op_ix = (size_t) u64_bot(wr.value);
-            const struct map_area *area = &lvl->areas.v[area_ix];
-            const struct map_area_op *op = &area->ops.v[op_ix];
-            if (ptl->layer_id != op->layer_id) return false;
-            if (!map_area_op_targets_ring(op, ptl->host.ring)) return false;
-            const struct map_area_ring *ring = map_area_ring_find_c(area, ptl->host.ring);
-            if (!ring || ptl->host.seg.ix >= map_curve_seg_count(&ring->curve)) return false;
-        }
-        else {
+        if (!map_validate_level_portal_host(ctx, ptl))
             return false;
-        }
     }
     return true;
 }

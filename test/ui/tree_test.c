@@ -391,19 +391,19 @@ static void tree_fuzz_op_render(struct test_fuzz *fz, struct tree_fuzz_state *s)
         s->synced = false;
     }
 
-    if (test_fuzz_chance(fz, 1, 3)) {
-        unit off0 = s->tree.scroll.y.off;
-        unit view0 = s->tree.scroll.y.view;
-        unit content0 = s->tree.scroll.y.content;
+    if (!test_fuzz_chance(fz, 1, 3)) return;
 
-        ui_tree_render(&s->tree);
-        ui_test_check_render_flush(test_loc_here());
+    unit off0 = s->tree.scroll.y.off;
+    unit view0 = s->tree.scroll.y.view;
+    unit content0 = s->tree.scroll.y.content;
 
-        expect_eq(s->tree.scroll.y.off, off0);
-        expect_eq(s->tree.scroll.y.view, view0);
-        expect_eq(s->tree.scroll.y.content, content0);
-        ui_test_check_measure(test_loc_here(), &s->tree.w);
-    }
+    ui_tree_render(&s->tree);
+    ui_test_check_render_flush(test_loc_here());
+
+    expect_eq(s->tree.scroll.y.off, off0);
+    expect_eq(s->tree.scroll.y.view, view0);
+    expect_eq(s->tree.scroll.y.content, content0);
+    ui_test_check_measure(test_loc_here(), &s->tree.w);
 }
 
 static void tree_fuzz_op_click(struct test_fuzz *fz, struct tree_fuzz_state *s)

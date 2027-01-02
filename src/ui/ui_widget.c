@@ -467,22 +467,22 @@ void ui_widget_render_preview(
         return;
     }
 
-    if (icon_valid(opts.placeholder.icon)) {
-        unit min_side = locus_min(opts.box.w, opts.box.h);
-        unit icon_px = opts.placeholder.px > 0
-            ? opts.placeholder.px
-            : locus_bound(min_side / 2, (unit) 12, (unit) 32);
-        icon_px = locus_min(icon_px, min_side);
-        if (icon_px <= 0) return;
+    if (!icon_valid(opts.placeholder.icon)) return;
 
-        struct rect ir = make_rect(
-                opts.box.x + (opts.box.w - icon_px) / 2,
-                opts.box.y + (opts.box.h - icon_px) / 2,
-                icon_px, icon_px);
-        render_icon(layer_fg, opts.placeholder.icon, ir, (struct render_icon_opts) {
-            .tint = icon_is_color(opts.placeholder.icon) ? rgba_nil() : opts.placeholder.fg,
-        });
-    }
+    unit min_side = locus_min(opts.box.w, opts.box.h);
+    unit icon_px = opts.placeholder.px > 0
+        ? opts.placeholder.px
+        : locus_bound(min_side / 2, (unit) 12, (unit) 32);
+    icon_px = locus_min(icon_px, min_side);
+    if (icon_px <= 0) return;
+
+    struct rect ir = make_rect(
+            opts.box.x + (opts.box.w - icon_px) / 2,
+            opts.box.y + (opts.box.h - icon_px) / 2,
+            icon_px, icon_px);
+    render_icon(layer_fg, opts.placeholder.icon, ir, (struct render_icon_opts) {
+        .tint = icon_is_color(opts.placeholder.icon) ? rgba_nil() : opts.placeholder.fg,
+    });
 }
 
 void ui_widget_render_checkbox(

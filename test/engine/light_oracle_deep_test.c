@@ -1319,7 +1319,7 @@ static void light_oracle_deep_fuzz_add_roof_edges(
         make_pt(sc->roof.x1 - sx, sc->roof.y1 - sy),
         make_pt(sc->roof.x0 - sx, sc->roof.y1 - sy),
     };
-    for (size_t i = 0; i < 4; ++i)
+    for (size_t i = 0; i < array_len(rc); ++i)
         out_walls[n++] = (struct light_oracle_wall) { .a = rc[i], .b = rc[(i + 1) & 3U] };
     out_sc->walls = out_walls;
     out_sc->walls_len = n;
@@ -1371,7 +1371,7 @@ static void t_light_oracle_deep_fuzz(void)
         struct light_oracle_fuzz_walls walls = {0};
         if (!wall_free) {
             size_t open_side = detached_wall ? test_fuzz_index(&fz, 4) : SIZE_MAX;
-            for (size_t s = 0; s < 4; ++s) {
+            for (size_t s = 0; s < array_len(corners); ++s) {
                 if (s == open_side) continue;
                 light_oracle_deep_fuzz_push_seg(
                         &fz, &walls, corners[s], corners[(s + 1) & 3U],

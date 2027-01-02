@@ -288,6 +288,54 @@ static void panels_hist_graph_render_row(
     }
 }
 
+static void panels_hist_graph_render_rows(
+        struct panels_history *hi,
+        render_layer layer_row,
+        render_layer layer_edge,
+        render_layer layer_fg,
+        struct rect vp)
+{
+    if (vp.w <= 0 || vp.h <= 0 || !hi->graph.rows.len) return;
+
+    size_t first_vis = (size_t) (hi->graph.scroll.y.off / ui_row_h);
+    size_t last_vis = locus_min(
+            hi->graph.rows.len - 1U,
+            (size_t) ((hi->graph.scroll.y.off + vp.h) / ui_row_h));
+
+    render_clip_push(vp);
+
+    for (size_t i = first_vis; i <= last_vis; ++i) {
+        const struct panels_hist_row *row = &hi->graph.rows.v[i];
+        struct rect row_r = panels_hist_graph_row_rect(&hi->graph, vp, i);
+        bool hover = (i == hi->graph.hover_row);
+        struct rgba rbg = row->is_current
+            ? (hover ? ui_st.select.hover : ui_st.select.bg)
+            : (hover ? ui_st.bg.ctrl.hover : rgba_nil());
+        if (!rgba_is_nil(rbg)) {
+            render_rect(layer_row, row_r, (struct render_rect_opts) {
+                .fill = rbg, .radius = ui_radius_row,
+            });
+        }
+    }
+
+    for (int pass = 0; pass < 2; ++pass) {
+        bool want_spine = (pass == 1);
+        for (size_t i = 0; i < hi->graph.rows.len; ++i) {
+            const struct panels_hist_row *row = &hi->graph.rows.v[i];
+            if (row->on_active_spine != want_spine || row->parent.row < 0) continue;
+            if (i > last_vis || (size_t) row->parent.row < first_vis) continue;
+            panels_hist_graph_render_edge(layer_edge, vp, &hi->graph, i);
+        }
+    }
+
+    for (size_t i = first_vis; i <= last_vis; ++i) {
+        struct rect row_r = panels_hist_graph_row_rect(&hi->graph, vp, i);
+        panels_hist_graph_render_row(layer_fg, vp, &hi->graph, i, row_r);
+    }
+
+    render_clip_pop();
+}
+
 static void panels_hist_graph_render(struct panels_history *hi)
 {
     if (hi->ui.graph_rect.w <= 0 || hi->ui.graph_rect.h <= 0) return;
@@ -305,46 +353,8 @@ static void panels_hist_graph_render(struct panels_history *hi)
         .radius = ui_radius_ctrl,
     });
 
-    struct rect vp = ui_scroll_viewport(&hi->graph.scroll);
-    if (vp.w > 0 && vp.h > 0 && hi->graph.rows.len > 0) {
-        size_t first_vis = (size_t) (hi->graph.scroll.y.off / ui_row_h);
-        size_t last_vis = locus_min(
-                hi->graph.rows.len - 1U,
-                (size_t) ((hi->graph.scroll.y.off + vp.h) / ui_row_h));
-
-        render_clip_push(vp);
-
-        for (size_t i = first_vis; i <= last_vis; ++i) {
-            const struct panels_hist_row *row = &hi->graph.rows.v[i];
-            struct rect row_r = panels_hist_graph_row_rect(&hi->graph, vp, i);
-            bool hover = (i == hi->graph.hover_row);
-            struct rgba rbg = row->is_current
-                ? (hover ? ui_st.select.hover : ui_st.select.bg)
-                : (hover ? ui_st.bg.ctrl.hover : rgba_nil());
-            if (!rgba_is_nil(rbg)) {
-                render_rect(layer_row, row_r, (struct render_rect_opts) {
-                    .fill = rbg, .radius = ui_radius_row,
-                });
-            }
-        }
-
-        for (int pass = 0; pass < 2; ++pass) {
-            bool want_spine = (pass == 1);
-            for (size_t i = 0; i < hi->graph.rows.len; ++i) {
-                const struct panels_hist_row *row = &hi->graph.rows.v[i];
-                if (row->on_active_spine != want_spine || row->parent.row < 0) continue;
-                if (i > last_vis || (size_t) row->parent.row < first_vis) continue;
-                panels_hist_graph_render_edge(layer_edge, vp, &hi->graph, i);
-            }
-        }
-
-        for (size_t i = first_vis; i <= last_vis; ++i) {
-            struct rect row_r = panels_hist_graph_row_rect(&hi->graph, vp, i);
-            panels_hist_graph_render_row(layer_fg, vp, &hi->graph, i, row_r);
-        }
-
-        render_clip_pop();
-    }
+    panels_hist_graph_render_rows(
+            hi, layer_row, layer_edge, layer_fg, ui_scroll_viewport(&hi->graph.scroll));
 
     ui_scroll_render(&hi->graph.scroll);
     render_layer_pop();

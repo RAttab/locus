@@ -97,6 +97,16 @@ static bool io_r_seq(struct reader *in, uint64_t *out)
     return true;
 }
 
+static bool io_r_map_id(
+        struct reader *in, enum map_kind kind, bool allow_nil, map_id *out)
+{
+    uint64_t seq = 0;
+    if (!io_r_seq(in, &seq) || (!allow_nil && seq == 0) || !reader_close(in))
+        return false;
+    *out = seq ? make_map_id(kind, seq) : map_id_nil;
+    return true;
+}
+
 static bool io_r_str(struct reader *in, size_t max_len, struct strbuf *out)
 {
     if (!reader_str(in, out) || !reader_close(in)) return false;

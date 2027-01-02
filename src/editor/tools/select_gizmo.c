@@ -17,7 +17,6 @@ struct select_gizmo_obb
 {
     struct pt center;
     double hw, hh, angle;
-    struct pt ux, uy;
     struct pt corners[4];
     struct pt top_mid, rot_pos;
 };
@@ -122,8 +121,6 @@ static bool select_gizmo_compute_obb(
         .hw = hw,
         .hh = hh,
         .angle = angle,
-        .ux = ux,
-        .uy = uy,
         .corners = {
             pt_sub(pt_sub(center, dx), dy),
             pt_sub(pt_add(center, dx), dy),
@@ -445,7 +442,7 @@ static void select_gizmo_render(
     select_gizmo_render_rot_snaps(st, &obb, base);
 
     struct pos sc[4] = {0};
-    for (size_t i = 0; i < 4; ++i) sc[i] = editor_world_to_screen(obb.corners[i]);
+    for (size_t i = 0; i < array_len(sc); ++i) sc[i] = editor_world_to_screen(obb.corners[i]);
     struct pos stop_mid = editor_world_to_screen(obb.top_mid);
     struct pos srot = editor_world_to_screen(obb.rot_pos);
 
@@ -454,11 +451,11 @@ static void select_gizmo_render(
         .width = editor_st.select.outline.width,
         .cap = render_cap_butt,
     };
-    for (size_t i = 0; i < 4; ++i)
-        render_line(base, (struct line) { sc[i], sc[(i + 1U) % 4U] }, lopts);
+    for (size_t i = 0; i < array_len(sc); ++i)
+        render_line(base, (struct line) { sc[i], sc[(i + 1U) % array_len(sc)] }, lopts);
     render_line(base, (struct line) { stop_mid, srot }, lopts);
 
-    for (size_t i = 0; i < 4; ++i) {
+    for (size_t i = 0; i < array_len(sc); ++i) {
         bool hot = (st->gizmo.hover_part == i + 1U) ||
             (st->gizmo.drag_kind == select_gizmo_scale && st->gizmo.active_corner == i);
         const struct editor_box_style *cs = hot ? &gs->corner.hover : &gs->corner.idle;

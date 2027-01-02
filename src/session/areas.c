@@ -479,19 +479,9 @@ bool session_set_area_ring_curve(
     for (size_t i = 0; i < c->portals.next.len; ++i)
         session_val_track(c->portals.next.v[i].id);
 
-    struct session_light_edit prev = {0};
-    (void) session_capture_ent_light_edit(sess.map, area_id, bbox_nil(), &prev);
-
     struct str lbl = label.len ? label : str_lit("Edit Area Curve");
-    if (!session_push_hist(
-            &session_hist_area_ring_ops, c, lbl, coalesce_key, sizeof(*c), 0, false))
-    {
-        return false;
-    }
-
-    session_record_ent_light_merge(&prev, sess.map, area_id);
-    session_emit_post_hist(session_topic_entities | session_topic_history);
-    return true;
+    return session_push_ent_hist(
+            &session_hist_area_ring_ops, c, lbl, coalesce_key, sizeof(*c), area_id);
 }
 
 bool session_area_ring_insert_vert(
@@ -529,17 +519,12 @@ bool session_area_ring_insert_vert(
         return false;
     }
 
-    struct session_light_edit prev = {0};
-    (void) session_capture_ent_light_edit(sess.map, area_id, bbox_nil(), &prev);
-
-    if (!session_push_hist(
-            &session_hist_area_ring_ops, c, str_lit("Insert Area Vertex"), 0, sizeof(*c),
-            0, false))
+    if (!session_push_ent_hist(
+            &session_hist_area_ring_ops, c, str_lit("Insert Area Vertex"), 0,
+            sizeof(*c), area_id))
     {
         return false;
     }
-    session_record_ent_light_merge(&prev, sess.map, area_id);
-    session_emit_post_hist(session_topic_entities | session_topic_history);
     if (out_vert_ix) *out_vert_ix = vert_ix;
     return true;
 }
@@ -571,18 +556,9 @@ bool session_area_ring_del_vert(map_id area_id, uint32_t ring_id, size_t vert_ix
         return false;
     }
 
-    struct session_light_edit prev = {0};
-    (void) session_capture_ent_light_edit(sess.map, area_id, bbox_nil(), &prev);
-
-    if (!session_push_hist(
-            &session_hist_area_ring_ops, c, str_lit("Delete Area Vertex"), 0, sizeof(*c),
-            0, false))
-    {
-        return false;
-    }
-    session_record_ent_light_merge(&prev, sess.map, area_id);
-    session_emit_post_hist(session_topic_entities | session_topic_history);
-    return true;
+    return session_push_ent_hist(
+            &session_hist_area_ring_ops, c, str_lit("Delete Area Vertex"), 0,
+            sizeof(*c), area_id);
 }
 
 

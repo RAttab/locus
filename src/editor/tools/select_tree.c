@@ -307,6 +307,28 @@ static ui_tree_node select_tree_add_entity(
     return ix;
 }
 
+static ui_tree_node select_tree_add_section(
+        struct select_tool *st, uint64_t user, enum icon_id icon, const char *label)
+{
+    select_tree_ensure_open(st, user);
+    ui_tree_node node = ui_tree_index(&st->ui.tree);
+    struct strbuf *sb = ui_tree_add_opts(
+            &st->ui.tree, ui_tree_node_nil, user, (struct ui_tree_add_opts) { .icon = icon });
+    strbuf_set_cstr(sb, label);
+    return node;
+}
+
+static void select_tree_add_anchored_portals(
+        struct select_tree_ctx *ctx, ui_tree_node parent, bool ungrouped_only)
+{
+    for (size_t pi = 0; pi < ctx->anchored.len; ++pi) {
+        map_id pid = ctx->anchored.v[pi]->id;
+        if (ungrouped_only && map_entity_group_id(ctx->m, pid) != map_id_nil) continue;
+        if (select_tree_item_matches(ctx, pid))
+            (void) select_tree_add_entity(ctx, parent, pid, false);
+    }
+}
+
 static void select_tree_sync_areas(struct select_tree_ctx *ctx)
 {
     struct select_tool *st = ctx->st;
@@ -319,11 +341,8 @@ static void select_tree_sync_areas(struct select_tree_ctx *ctx)
     }
     if (!matches.len) return;
 
-    select_tree_ensure_open(st, select_tree_areas_group);
-    ui_tree_node grp_node = ui_tree_index(&st->ui.tree);
-    struct strbuf *gsb = ui_tree_add_opts(&st->ui.tree, ui_tree_node_nil, select_tree_areas_group,
-            (struct ui_tree_add_opts) { .icon = icon_polygon });
-    strbuf_set_cstr(gsb, "Areas");
+    ui_tree_node grp_node = select_tree_add_section(
+            st, select_tree_areas_group, icon_polygon, "Areas");
 
     for (size_t i = 0; i < matches.len; ++i) {
         const struct map_area *area = matches.v[i];
@@ -359,12 +378,7 @@ static void select_tree_sync_areas(struct select_tree_ctx *ctx)
             select_entity_format_name(ctx->m, ctx->db, op->id, osb);
             st->shown.ops++;
 
-            if (!has_portals) continue;
-            for (size_t pi = 0; pi < ctx->anchored.len; ++pi) {
-                map_id pid = ctx->anchored.v[pi]->id;
-                if (select_tree_item_matches(ctx, pid))
-                    (void) select_tree_add_entity(ctx, op_node, pid, false);
-            }
+            if (has_portals) select_tree_add_anchored_portals(ctx, op_node, false);
         }
     }
 }
@@ -417,11 +431,8 @@ static void select_tree_sync_groups(struct select_tree_ctx *ctx)
     }
     if (!matches.len) return;
 
-    select_tree_ensure_open(st, select_tree_groups_group);
-    ui_tree_node top_node = ui_tree_index(&st->ui.tree);
-    struct strbuf *sb = ui_tree_add_opts(&st->ui.tree, ui_tree_node_nil, select_tree_groups_group,
-            (struct ui_tree_add_opts) { .icon = icon_folder });
-    strbuf_set_cstr(sb, "Groups");
+    ui_tree_node top_node = select_tree_add_section(
+            st, select_tree_groups_group, icon_folder, "Groups");
 
     for (size_t i = 0; i < matches.len; ++i)
         select_tree_add_group_rec(ctx, top_node, matches.v[i], 0, false);
@@ -441,11 +452,8 @@ static void select_tree_sync_lights(struct select_tree_ctx *ctx)
     }
     if (!matches.len) return;
 
-    select_tree_ensure_open(st, select_tree_lights_group);
-    ui_tree_node top_node = ui_tree_index(&st->ui.tree);
-    struct strbuf *sb = ui_tree_add_opts(&st->ui.tree, ui_tree_node_nil, select_tree_lights_group,
-            (struct ui_tree_add_opts) { .icon = icon_light });
-    strbuf_set_cstr(sb, "Lights");
+    ui_tree_node top_node = select_tree_add_section(
+            st, select_tree_lights_group, icon_light, "Lights");
 
     for (size_t i = 0; i < matches.len; ++i)
         (void) select_tree_add_entity(ctx, top_node, matches.v[i], false);
@@ -507,12 +515,7 @@ static void select_tree_sync_layer(
 
         if (!has_portals) continue;
         ui_tree_node p_parent = show_item ? item_node : lyr_node;
-        for (size_t pi = 0; pi < ctx->anchored.len; ++pi) {
-            map_id pid = ctx->anchored.v[pi]->id;
-            if (map_entity_group_id(ctx->m, pid) == map_id_nil &&
-                select_tree_item_matches(ctx, pid))
-                (void) select_tree_add_entity(ctx, p_parent, pid, false);
-        }
+        select_tree_add_anchored_portals(ctx, p_parent, true);
     }
 }
 

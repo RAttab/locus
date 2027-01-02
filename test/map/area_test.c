@@ -930,7 +930,7 @@ static void t_area_shape_brush(void)
     expect(!map_area_hit_island(&geom, make_pt(2.0, 8.0), &isl));
 
     struct pt s_pts[40];
-    for (size_t i = 0; i < 40; ++i) {
+    for (size_t i = 0; i < array_len(s_pts); ++i) {
         double t = (double) i / 39.0;
         s_pts[i] = make_pt(t * 20.0, 4.0 * sin(t * 2.0 * M_PI));
     }
@@ -2169,7 +2169,7 @@ static bool area_fuzz_rand_shape(
     double cx = x + 0.5 * w;
     double cy = y + 0.5 * h;
     bool ccw = test_fuzz_bool(fz);
-    for (size_t i = 0; i < 6; ++i) {
+    for (size_t i = 0; i < array_len(pts); ++i) {
         double a = ((ccw ? -1.0 : 1.0) * (double) i * (2.0 * M_PI)) / 6.0;
         double rad_x = 0.5 * w * test_fuzz_f64(fz, 0.4, 1.0);
         double rad_y = 0.5 * h * test_fuzz_f64(fz, 0.4, 1.0);

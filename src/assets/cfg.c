@@ -427,17 +427,16 @@ void assets_cfg_init(struct assets_cfg *cfg, struct str default_root)
 {
     assert(cfg);
     *cfg = (struct assets_cfg) {0};
+    if (str_empty(default_root)) return;
 
-    if (!str_empty(default_root)) {
-        struct assets_root_cfg root = {
-            .id = strbuf_from(str_lit("default")),
-            .path = strbuf_from(default_root),
-            .default_kind = asset_kind_nil,
-            .enabled = true,
-            .implicit = true,
-        };
-        arr_push(&cfg->roots, root);
-    }
+    struct assets_root_cfg root = {
+        .id = strbuf_from(str_lit("default")),
+        .path = strbuf_from(default_root),
+        .default_kind = asset_kind_nil,
+        .enabled = true,
+        .implicit = true,
+    };
+    arr_push(&cfg->roots, root);
 }
 
 void assets_cfg_free(struct assets_cfg *cfg)

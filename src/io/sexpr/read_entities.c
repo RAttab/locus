@@ -15,31 +15,21 @@ static bool io_r_entity_meta(
 {
     *out_matched = true;
 
-    if (ctx->by_seq && str_eq(key, str_lit("id"))) {
-        uint64_t seq = 0;
-        if (!io_r_seq(in, &seq) || seq == 0 || !reader_close(in)) return false;
-        out->id = make_map_id(kind, seq);
-        return true;
-    }
+    if (ctx->by_seq && str_eq(key, str_lit("id")))
+        return io_r_map_id(in, kind, false, &out->id);
     if (!ctx->by_seq && str_eq(key, str_lit("local-id")))
         return io_r_u32(in, &out->local_id) && reader_close(in);
 
     if ((flags & io_meta_group) && str_eq(key, str_lit("group"))) {
-        if (!ctx->by_seq)
-            return io_r_u32(in, &out->group.local_id) && reader_close(in);
-        uint64_t seq = 0;
-        if (!io_r_seq(in, &seq) || !reader_close(in)) return false;
-        out->group.id = seq ? make_map_id(map_kind_group, seq) : map_id_nil;
-        return true;
+        return ctx->by_seq
+            ? io_r_map_id(in, map_kind_group, true, &out->group.id)
+            : (io_r_u32(in, &out->group.local_id) && reader_close(in));
     }
 
     if ((flags & io_meta_layer) && str_eq(key, str_lit("layer"))) {
-        if (!ctx->by_seq)
-            return io_r_str(in, map_name_max, &out->layer.name);
-        uint64_t seq = 0;
-        if (!io_r_seq(in, &seq) || seq == 0 || !reader_close(in)) return false;
-        out->layer.id = make_map_id(map_kind_layer, seq);
-        return true;
+        return ctx->by_seq
+            ? io_r_map_id(in, map_kind_layer, false, &out->layer.id)
+            : io_r_str(in, map_name_max, &out->layer.name);
     }
 
     if ((flags & io_meta_name) && str_eq(key, str_lit("name")))
@@ -49,55 +39,94 @@ static bool io_r_entity_meta(
     return true;
 }
 
+struct io_r_field_ctx
+{
+    const struct io_sexpr_r_ctx *ctx;
+    struct reader *in;
+    struct str key;
+    struct io_sexpr_r_meta *meta;
+};
+
+struct io_r_entity_spec
+{
+    enum map_kind kind;
+    enum io_meta_flags flags;
+    bool (*field)(const struct io_r_field_ctx *f, void *ent);
+};
+
+struct io_r_entity_out
+{
+    struct io_sexpr_r_meta *meta;
+    map_id *id;
+    map_id *layer_id;
+    map_id *group_id;
+    struct strbuf *name;
+};
+
+static bool io_r_entity(
+        const struct io_sexpr_r_ctx *ctx, struct reader *in,
+        const struct io_r_entity_spec *spec, void *ent,
+        struct io_r_entity_out *out)
+{
+    struct str key = {0};
+    while (reader_next_form(in, &key)) {
+        bool matched = false;
+        if (!io_r_entity_meta(
+                ctx, in, key, spec->kind, spec->flags, out->meta, &matched))
+            return false;
+        if (matched) continue;
+        struct io_r_field_ctx f = {
+            .ctx = ctx, .in = in, .key = key, .meta = out->meta,
+        };
+        if (!spec->field(&f, ent)) return false;
+    }
+    if (!reader_ok(in) || !reader_close(in)) return false;
+
+    *out->id = out->meta->id;
+    if (out->layer_id) *out->layer_id = out->meta->layer.id;
+    if (out->group_id) *out->group_id = out->meta->group.id;
+    if (out->name) {
+        *out->name = out->meta->name;
+        out->meta->name = (struct strbuf) {0};
+    }
+    return true;
+}
+
+static bool io_r_object_field(const struct io_r_field_ctx *f, void *ent)
+{
+    struct map_object *out = ent;
+    if (str_eq(f->key, str_lit("asset")))
+        return io_r_asset(f->in, &out->asset);
+    if (str_eq(f->key, str_lit("pos")))
+        return io_r_pt(f->in, &out->pos);
+    if (str_eq(f->key, str_lit("angle")))
+        return io_r_f64(f->in, &out->angle) && reader_close(f->in);
+    if (str_eq(f->key, str_lit("scale")))
+        return io_r_f64(f->in, &out->scale) && reader_close(f->in);
+    if (str_eq(f->key, str_lit("flip")))
+        return reader_bool(f->in, &out->flip.x) &&
+               reader_bool(f->in, &out->flip.y) && reader_close(f->in);
+    if (str_eq(f->key, str_lit("tint")))
+        return io_r_rgba(f->in, &out->tint);
+    if (str_eq(f->key, str_lit("custom-color")))
+        return io_r_rgba(f->in, &out->custom_color);
+    return io_r_skip_unknown(f->ctx, f->in, f->key);
+}
+
 static bool io_r_object(
         const struct io_sexpr_r_ctx *ctx, struct reader *in,
         struct map_object *out, struct io_sexpr_r_meta *out_meta)
 {
     *out = map_object_default();
-    struct str key = {0};
-    while (reader_next_form(in, &key)) {
-        bool matched = false;
-        if (!io_r_entity_meta(
-                ctx, in, key, map_kind_object,
-                io_meta_layer | io_meta_name | io_meta_group, out_meta, &matched))
-            return false;
-        if (matched) continue;
-
-        if (str_eq(key, str_lit("asset"))) {
-            if (!io_r_asset(in, &out->asset)) return false;
-        }
-        else if (str_eq(key, str_lit("pos"))) {
-            if (!io_r_pt(in, &out->pos)) return false;
-        }
-        else if (str_eq(key, str_lit("angle"))) {
-            if (!io_r_f64(in, &out->angle) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("scale"))) {
-            if (!io_r_f64(in, &out->scale) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("flip"))) {
-            if (!reader_bool(in, &out->flip.x) ||
-                !reader_bool(in, &out->flip.y) || !reader_close(in))
-                return false;
-        }
-        else if (str_eq(key, str_lit("tint"))) {
-            if (!io_r_rgba(in, &out->tint)) return false;
-        }
-        else if (str_eq(key, str_lit("custom-color"))) {
-            if (!io_r_rgba(in, &out->custom_color)) return false;
-        }
-        else if (!io_r_skip_unknown(ctx, in, key)) {
-            return false;
-        }
-    }
-    if (!reader_ok(in) || !reader_close(in)) return false;
-
-    out->id = out_meta->id;
-    out->layer_id = out_meta->layer.id;
-    out->group_id = out_meta->group.id;
-    out->name = out_meta->name;
-    out_meta->name = (struct strbuf) {0};
-    return true;
+    static const struct io_r_entity_spec spec = {
+        .kind = map_kind_object,
+        .flags = io_meta_layer | io_meta_name | io_meta_group,
+        .field = io_r_object_field,
+    };
+    return io_r_entity(ctx, in, &spec, out, &(struct io_r_entity_out) {
+        .meta = out_meta, .id = &out->id, .layer_id = &out->layer_id,
+        .group_id = &out->group_id, .name = &out->name,
+    });
 }
 
 static bool io_r_text_halo(
@@ -153,6 +182,35 @@ static bool io_r_text_box(
     return reader_ok(in) && reader_close(in);
 }
 
+static bool io_r_text_field(const struct io_r_field_ctx *f, void *ent)
+{
+    struct map_text *out = ent;
+    if (str_eq(f->key, str_lit("body")))
+        return io_r_str(f->in, map_text_max_bytes, &out->text);
+    if (str_eq(f->key, str_lit("family")))
+        return io_r_str(f->in, map_name_max, &out->font.family);
+    if (str_eq(f->key, str_lit("style")))
+        return io_r_str(f->in, map_name_max, &out->font.style);
+    if (str_eq(f->key, str_lit("size")))
+        return io_r_f64(f->in, &out->font.size) && reader_close(f->in);
+    if (str_eq(f->key, str_lit("align"))) {
+        struct str s = {0};
+        return reader_sym(f->in, &s) && reader_close(f->in) &&
+               map_text_align_parse(s, &out->font.align);
+    }
+    if (str_eq(f->key, str_lit("pos")))
+        return io_r_pt(f->in, &out->pos);
+    if (str_eq(f->key, str_lit("angle")))
+        return io_r_f64(f->in, &out->angle) && reader_close(f->in);
+    if (str_eq(f->key, str_lit("color")))
+        return io_r_rgba(f->in, &out->color);
+    if (str_eq(f->key, str_lit("halo")))
+        return io_r_text_halo(f->ctx, f->in, out);
+    if (str_eq(f->key, str_lit("box")))
+        return io_r_text_box(f->ctx, f->in, out);
+    return io_r_skip_unknown(f->ctx, f->in, f->key);
+}
+
 static bool io_r_text(
         const struct io_sexpr_r_ctx *ctx, struct reader *in,
         struct map_text *out, struct io_sexpr_r_meta *out_meta)
@@ -160,58 +218,15 @@ static bool io_r_text(
     *out = map_text_default();
     out->halo.enabled = false;
     out->box.enabled = false;
-    struct str key = {0};
-    while (reader_next_form(in, &key)) {
-        bool matched = false;
-        if (!io_r_entity_meta(
-                ctx, in, key, map_kind_text,
-                io_meta_layer | io_meta_group, out_meta, &matched))
-            return false;
-        if (matched) continue;
-
-        if (str_eq(key, str_lit("body"))) {
-            if (!io_r_str(in, map_text_max_bytes, &out->text)) return false;
-        }
-        else if (str_eq(key, str_lit("family"))) {
-            if (!io_r_str(in, map_name_max, &out->font.family)) return false;
-        }
-        else if (str_eq(key, str_lit("style"))) {
-            if (!io_r_str(in, map_name_max, &out->font.style)) return false;
-        }
-        else if (str_eq(key, str_lit("size"))) {
-            if (!io_r_f64(in, &out->font.size) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("align"))) {
-            struct str s = {0};
-            if (!reader_sym(in, &s) || !reader_close(in) ||
-                !map_text_align_parse(s, &out->font.align))
-                return false;
-        }
-        else if (str_eq(key, str_lit("pos"))) {
-            if (!io_r_pt(in, &out->pos)) return false;
-        }
-        else if (str_eq(key, str_lit("angle"))) {
-            if (!io_r_f64(in, &out->angle) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("color"))) {
-            if (!io_r_rgba(in, &out->color)) return false;
-        }
-        else if (str_eq(key, str_lit("halo"))) {
-            if (!io_r_text_halo(ctx, in, out)) return false;
-        }
-        else if (str_eq(key, str_lit("box"))) {
-            if (!io_r_text_box(ctx, in, out)) return false;
-        }
-        else if (!io_r_skip_unknown(ctx, in, key)) {
-            return false;
-        }
-    }
-    if (!reader_ok(in) || !reader_close(in)) return false;
-
-    out->id = out_meta->id;
-    out->layer_id = out_meta->layer.id;
-    out->group_id = out_meta->group.id;
-    return true;
+    static const struct io_r_entity_spec spec = {
+        .kind = map_kind_text,
+        .flags = io_meta_layer | io_meta_group,
+        .field = io_r_text_field,
+    };
+    return io_r_entity(ctx, in, &spec, out, &(struct io_r_entity_out) {
+        .meta = out_meta, .id = &out->id, .layer_id = &out->layer_id,
+        .group_id = &out->group_id,
+    });
 }
 
 static bool io_r_portal_host(
@@ -232,11 +247,8 @@ static bool io_r_portal_host(
         return reader_close(in);
     }
     if (str_eq(kind, str_lit("wall"))) {
-        uint64_t seq = 0;
-        if (!io_r_seq(in, &seq) || seq == 0 || !reader_close(in)) return false;
-        ptl->host.id = make_map_id(map_kind_wall, seq);
         meta->host.is_area_op = false;
-        return true;
+        return io_r_map_id(in, map_kind_wall, false, &ptl->host.id);
     }
     if (str_eq(kind, str_lit("area-op"))) {
         uint64_t area_seq = 0;
@@ -253,41 +265,40 @@ static bool io_r_portal_host(
     return false;
 }
 
-static bool io_r_portal_field(
-        const struct io_sexpr_r_ctx *ctx, struct reader *in, struct str key,
-        struct map_portal *out, struct io_sexpr_r_meta *out_meta)
+static bool io_r_portal_field(const struct io_r_field_ctx *f, void *ent)
 {
-    if (str_eq(key, str_lit("host")))
-        return io_r_portal_host(ctx, in, out, out_meta);
-    if (str_eq(key, str_lit("asset")))
-        return io_r_asset(in, &out->asset);
-    if (str_eq(key, str_lit("ring")))
-        return io_r_u32(in, &out->host.ring) && reader_close(in);
-    if (str_eq(key, str_lit("seg")))
-        return io_r_u32(in, &out->host.seg.ix) &&
-               io_r_f64(in, &out->host.seg.t) && reader_close(in);
-    if (str_eq(key, str_lit("offset")))
-        return io_r_f64(in, &out->host.offset) && reader_close(in);
-    if (str_eq(key, str_lit("pos")))
-        return io_r_pt(in, &out->pos);
-    if (str_eq(key, str_lit("angle")))
-        return io_r_f64(in, &out->angle) && reader_close(in);
-    if (str_eq(key, str_lit("scale")))
-        return io_r_f64(in, &out->scale) && reader_close(in);
-    if (str_eq(key, str_lit("flipped")))
-        return reader_bool(in, &out->flipped) && reader_close(in);
-    if (str_eq(key, str_lit("cut"))) {
-        if (reader_peek(in) == token_symbol) {
-            return reader_bool(in, &out->cut.enabled) &&
-                   io_r_f64(in, &out->cut.scale) && reader_close(in);
+    struct map_portal *out = ent;
+    if (str_eq(f->key, str_lit("host")))
+        return io_r_portal_host(f->ctx, f->in, out, f->meta);
+    if (str_eq(f->key, str_lit("asset")))
+        return io_r_asset(f->in, &out->asset);
+    if (str_eq(f->key, str_lit("ring")))
+        return io_r_u32(f->in, &out->host.ring) && reader_close(f->in);
+    if (str_eq(f->key, str_lit("seg")))
+        return io_r_u32(f->in, &out->host.seg.ix) &&
+               io_r_f64(f->in, &out->host.seg.t) && reader_close(f->in);
+    if (str_eq(f->key, str_lit("offset")))
+        return io_r_f64(f->in, &out->host.offset) && reader_close(f->in);
+    if (str_eq(f->key, str_lit("pos")))
+        return io_r_pt(f->in, &out->pos);
+    if (str_eq(f->key, str_lit("angle")))
+        return io_r_f64(f->in, &out->angle) && reader_close(f->in);
+    if (str_eq(f->key, str_lit("scale")))
+        return io_r_f64(f->in, &out->scale) && reader_close(f->in);
+    if (str_eq(f->key, str_lit("flipped")))
+        return reader_bool(f->in, &out->flipped) && reader_close(f->in);
+    if (str_eq(f->key, str_lit("cut"))) {
+        if (reader_peek(f->in) == token_symbol) {
+            return reader_bool(f->in, &out->cut.enabled) &&
+                   io_r_f64(f->in, &out->cut.scale) && reader_close(f->in);
         }
         out->cut.enabled = true;
-        return io_r_f64(in, &out->cut.scale) && reader_close(in);
+        return io_r_f64(f->in, &out->cut.scale) && reader_close(f->in);
     }
-    if (str_eq(key, str_lit("light"))) {
+    if (str_eq(f->key, str_lit("light"))) {
         out->light = map_portal_default().light;
         struct str s = {0};
-        if (!reader_sym(in, &s)) return false;
+        if (!reader_sym(f->in, &s)) return false;
         bool ok = false;
         for (enum map_portal_light l = 0; l <= map_portal_window; ++l) {
             if (str_eq(s, io_portal_light_str(l))) {
@@ -297,13 +308,13 @@ static bool io_r_portal_field(
             }
         }
         if (!ok) return false;
-        if (reader_more(in)) {
-            return reader_rgba_compat(in, &out->light.tint) &&
-                   io_r_f64(in, &out->light.opacity) && reader_close(in);
+        if (reader_more(f->in)) {
+            return reader_rgba_compat(f->in, &out->light.tint) &&
+                   io_r_f64(f->in, &out->light.opacity) && reader_close(f->in);
         }
-        return reader_close(in);
+        return reader_close(f->in);
     }
-    return io_r_skip_unknown(ctx, in, key);
+    return io_r_skip_unknown(f->ctx, f->in, f->key);
 }
 
 static bool io_r_portal(
@@ -312,24 +323,25 @@ static bool io_r_portal(
 {
     *out = map_portal_default();
     out->cut.enabled = false;
-    struct str key = {0};
-    while (reader_next_form(in, &key)) {
-        bool matched = false;
-        if (!io_r_entity_meta(
-                ctx, in, key, map_kind_portal,
-                io_meta_layer | io_meta_name | io_meta_group, out_meta, &matched))
-            return false;
-        if (matched) continue;
-        if (!io_r_portal_field(ctx, in, key, out, out_meta)) return false;
-    }
-    if (!reader_ok(in) || !reader_close(in)) return false;
+    static const struct io_r_entity_spec spec = {
+        .kind = map_kind_portal,
+        .flags = io_meta_layer | io_meta_name | io_meta_group,
+        .field = io_r_portal_field,
+    };
+    return io_r_entity(ctx, in, &spec, out, &(struct io_r_entity_out) {
+        .meta = out_meta, .id = &out->id, .layer_id = &out->layer_id,
+        .group_id = &out->group_id, .name = &out->name,
+    });
+}
 
-    out->id = out_meta->id;
-    out->layer_id = out_meta->layer.id;
-    out->group_id = out_meta->group.id;
-    out->name = out_meta->name;
-    out_meta->name = (struct strbuf) {0};
-    return true;
+static bool io_r_path_field(const struct io_r_field_ctx *f, void *ent)
+{
+    struct map_path *out = ent;
+    if (str_eq(f->key, str_lit("curve")))
+        return io_r_curve(f->ctx, f->in, &out->curve);
+    if (str_eq(f->key, str_lit("style")))
+        return io_r_path_style(f->ctx, f->in, &out->style);
+    return io_r_skip_unknown(f->ctx, f->in, f->key);
 }
 
 static bool io_r_path(
@@ -337,33 +349,25 @@ static bool io_r_path(
         struct map_path *out, struct io_sexpr_r_meta *out_meta)
 {
     *out = map_path_default();
-    struct str key = {0};
-    while (reader_next_form(in, &key)) {
-        bool matched = false;
-        if (!io_r_entity_meta(
-                ctx, in, key, map_kind_path,
-                io_meta_layer | io_meta_name | io_meta_group, out_meta, &matched))
-            return false;
-        if (matched) continue;
+    static const struct io_r_entity_spec spec = {
+        .kind = map_kind_path,
+        .flags = io_meta_layer | io_meta_name | io_meta_group,
+        .field = io_r_path_field,
+    };
+    return io_r_entity(ctx, in, &spec, out, &(struct io_r_entity_out) {
+        .meta = out_meta, .id = &out->id, .layer_id = &out->layer_id,
+        .group_id = &out->group_id, .name = &out->name,
+    });
+}
 
-        if (str_eq(key, str_lit("curve"))) {
-            if (!io_r_curve(ctx, in, &out->curve)) return false;
-        }
-        else if (str_eq(key, str_lit("style"))) {
-            if (!io_r_path_style(ctx, in, &out->style)) return false;
-        }
-        else if (!io_r_skip_unknown(ctx, in, key)) {
-            return false;
-        }
-    }
-    if (!reader_ok(in) || !reader_close(in)) return false;
-
-    out->id = out_meta->id;
-    out->layer_id = out_meta->layer.id;
-    out->group_id = out_meta->group.id;
-    out->name = out_meta->name;
-    out_meta->name = (struct strbuf) {0};
-    return true;
+static bool io_r_wall_field(const struct io_r_field_ctx *f, void *ent)
+{
+    struct map_wall *out = ent;
+    if (str_eq(f->key, str_lit("curve")))
+        return io_r_curve(f->ctx, f->in, &out->curve);
+    if (str_eq(f->key, str_lit("style")))
+        return io_r_wall_style(f->ctx, f->in, &out->style);
+    return io_r_skip_unknown(f->ctx, f->in, f->key);
 }
 
 static bool io_r_wall(
@@ -371,33 +375,15 @@ static bool io_r_wall(
         struct map_wall *out, struct io_sexpr_r_meta *out_meta)
 {
     *out = map_wall_default();
-    struct str key = {0};
-    while (reader_next_form(in, &key)) {
-        bool matched = false;
-        if (!io_r_entity_meta(
-                ctx, in, key, map_kind_wall,
-                io_meta_layer | io_meta_name | io_meta_group, out_meta, &matched))
-            return false;
-        if (matched) continue;
-
-        if (str_eq(key, str_lit("curve"))) {
-            if (!io_r_curve(ctx, in, &out->curve)) return false;
-        }
-        else if (str_eq(key, str_lit("style"))) {
-            if (!io_r_wall_style(ctx, in, &out->style)) return false;
-        }
-        else if (!io_r_skip_unknown(ctx, in, key)) {
-            return false;
-        }
-    }
-    if (!reader_ok(in) || !reader_close(in)) return false;
-
-    out->id = out_meta->id;
-    out->layer_id = out_meta->layer.id;
-    out->group_id = out_meta->group.id;
-    out->name = out_meta->name;
-    out_meta->name = (struct strbuf) {0};
-    return true;
+    static const struct io_r_entity_spec spec = {
+        .kind = map_kind_wall,
+        .flags = io_meta_layer | io_meta_name | io_meta_group,
+        .field = io_r_wall_field,
+    };
+    return io_r_entity(ctx, in, &spec, out, &(struct io_r_entity_out) {
+        .meta = out_meta, .id = &out->id, .layer_id = &out->layer_id,
+        .group_id = &out->group_id, .name = &out->name,
+    });
 }
 
 static bool io_r_light_sub(
@@ -438,40 +424,39 @@ static bool io_r_light_sub(
     return reader_ok(in) && reader_close(in);
 }
 
-static bool io_r_light_field(
-        const struct io_sexpr_r_ctx *ctx, struct reader *in,
-        struct str key, struct map_light *out)
+static bool io_r_light_field(const struct io_r_field_ctx *f, void *ent)
 {
-    if (str_eq(key, str_lit("kind"))) {
+    struct map_light *out = ent;
+    if (str_eq(f->key, str_lit("kind"))) {
         struct str s = {0};
-        return reader_sym(in, &s) && reader_close(in) &&
+        return reader_sym(f->in, &s) && reader_close(f->in) &&
                map_light_kind_parse(s, &out->kind);
     }
-    if (str_eq(key, str_lit("falloff"))) {
+    if (str_eq(f->key, str_lit("falloff"))) {
         struct str s = {0};
-        return reader_sym(in, &s) && reader_close(in) &&
+        return reader_sym(f->in, &s) && reader_close(f->in) &&
                map_light_falloff_parse(s, &out->falloff);
     }
-    if (str_eq(key, str_lit("enabled")))
-        return reader_bool(in, &out->enabled) && reader_close(in);
-    if (str_eq(key, str_lit("style-bands"))) {
+    if (str_eq(f->key, str_lit("enabled")))
+        return reader_bool(f->in, &out->enabled) && reader_close(f->in);
+    if (str_eq(f->key, str_lit("style-bands"))) {
         uint64_t v = 0;
-        if (!reader_u64(in, &v) || !reader_close(in) || v > map_light_max_bands)
+        if (!reader_u64(f->in, &v) || !reader_close(f->in) || v > map_light_max_bands)
             return false;
         out->style_bands = (uint8_t) v;
         return true;
     }
-    if (str_eq(key, str_lit("cookie"))) return io_r_asset(in, &out->cookie);
-    if (str_eq(key, str_lit("pos"))) return io_r_pt(in, &out->pos);
-    if (str_eq(key, str_lit("z"))) return io_r_f32(in, &out->z) && reader_close(in);
-    if (str_eq(key, str_lit("radius")) || str_eq(key, str_lit("cone")))
-        return io_r_light_sub(ctx, in, key, out);
-    if (str_eq(key, str_lit("intensity")))
-        return io_r_f32(in, &out->intensity) && reader_close(in);
-    if (str_eq(key, str_lit("center"))) return io_r_rgba(in, &out->color.center);
-    if (str_eq(key, str_lit("edge"))) return io_r_rgba(in, &out->color.edge);
-    if (str_eq(key, str_lit("angle"))) return io_r_f32(in, &out->angle) && reader_close(in);
-    return io_r_skip_unknown(ctx, in, key);
+    if (str_eq(f->key, str_lit("cookie"))) return io_r_asset(f->in, &out->cookie);
+    if (str_eq(f->key, str_lit("pos"))) return io_r_pt(f->in, &out->pos);
+    if (str_eq(f->key, str_lit("z"))) return io_r_f32(f->in, &out->z) && reader_close(f->in);
+    if (str_eq(f->key, str_lit("radius")) || str_eq(f->key, str_lit("cone")))
+        return io_r_light_sub(f->ctx, f->in, f->key, out);
+    if (str_eq(f->key, str_lit("intensity")))
+        return io_r_f32(f->in, &out->intensity) && reader_close(f->in);
+    if (str_eq(f->key, str_lit("center"))) return io_r_rgba(f->in, &out->color.center);
+    if (str_eq(f->key, str_lit("edge"))) return io_r_rgba(f->in, &out->color.edge);
+    if (str_eq(f->key, str_lit("angle"))) return io_r_f32(f->in, &out->angle) && reader_close(f->in);
+    return io_r_skip_unknown(f->ctx, f->in, f->key);
 }
 
 static bool io_r_light(
@@ -479,23 +464,34 @@ static bool io_r_light(
         struct map_light *out, struct io_sexpr_r_meta *out_meta)
 {
     *out = map_light_default(map_light_point);
-    struct str key = {0};
-    while (reader_next_form(in, &key)) {
-        bool matched = false;
-        if (!io_r_entity_meta(
-                ctx, in, key, map_kind_light,
-                io_meta_name | io_meta_group, out_meta, &matched))
-            return false;
-        if (matched) continue;
-        if (!io_r_light_field(ctx, in, key, out)) return false;
-    }
-    if (!reader_ok(in) || !reader_close(in)) return false;
+    static const struct io_r_entity_spec spec = {
+        .kind = map_kind_light,
+        .flags = io_meta_name | io_meta_group,
+        .field = io_r_light_field,
+    };
+    return io_r_entity(ctx, in, &spec, out, &(struct io_r_entity_out) {
+        .meta = out_meta, .id = &out->id,
+        .group_id = &out->group_id, .name = &out->name,
+    });
+}
 
-    out->id = out_meta->id;
-    out->group_id = out_meta->group.id;
-    out->name = out_meta->name;
-    out_meta->name = (struct strbuf) {0};
-    return true;
+static bool io_r_group_field(const struct io_r_field_ctx *f, void *ent)
+{
+    struct map_group *out = ent;
+    if (f->ctx->by_seq && str_eq(f->key, str_lit("members"))) {
+        arr_clear(&out->members);
+        struct str mk = {0};
+        while (reader_next_form(f->in, &mk)) {
+            enum map_kind k = map_kind_parse(mk);
+            uint64_t seq = 0;
+            if (!map_kind_groupable(k) || !io_r_seq(f->in, &seq) || seq == 0 ||
+                !reader_close(f->in))
+                return false;
+            arr_push(&out->members, make_map_id(k, seq));
+        }
+        return reader_ok(f->in) && reader_close(f->in);
+    }
+    return io_r_skip_unknown(f->ctx, f->in, f->key);
 }
 
 static bool io_r_group(
@@ -503,37 +499,13 @@ static bool io_r_group(
         struct map_group *out, struct io_sexpr_r_meta *out_meta)
 {
     *out = map_group_default();
-    struct str key = {0};
-    while (reader_next_form(in, &key)) {
-        bool matched = false;
-        if (!io_r_entity_meta(
-                ctx, in, key, map_kind_group,
-                io_meta_name | io_meta_group, out_meta, &matched))
-            return false;
-        if (matched) continue;
-
-        if (ctx->by_seq && str_eq(key, str_lit("members"))) {
-            arr_clear(&out->members);
-            struct str mk = {0};
-            while (reader_next_form(in, &mk)) {
-                enum map_kind k = map_kind_parse(mk);
-                uint64_t seq = 0;
-                if (!map_kind_groupable(k) || !io_r_seq(in, &seq) || seq == 0 ||
-                    !reader_close(in))
-                    return false;
-                arr_push(&out->members, make_map_id(k, seq));
-            }
-            if (!reader_ok(in) || !reader_close(in)) return false;
-        }
-        else if (!io_r_skip_unknown(ctx, in, key)) {
-            return false;
-        }
-    }
-    if (!reader_ok(in) || !reader_close(in)) return false;
-
-    out->id = out_meta->id;
-    out->group_id = out_meta->group.id;
-    out->name = out_meta->name;
-    out_meta->name = (struct strbuf) {0};
-    return true;
+    static const struct io_r_entity_spec spec = {
+        .kind = map_kind_group,
+        .flags = io_meta_name | io_meta_group,
+        .field = io_r_group_field,
+    };
+    return io_r_entity(ctx, in, &spec, out, &(struct io_r_entity_out) {
+        .meta = out_meta, .id = &out->id,
+        .group_id = &out->group_id, .name = &out->name,
+    });
 }

@@ -173,6 +173,21 @@ static bool session_push_hist(
             ops, cmd, label, coalesce_key, mem_bytes, topics, emit_now, false) != hist_id_nil;
 }
 
+static bool session_push_ent_hist(
+        const struct hist_ops *ops, void *cmd, struct str label,
+        uint64_t coalesce_key, size_t size_bytes, map_id ent_id)
+{
+    struct session_light_edit prev = {0};
+    (void) session_capture_ent_light_edit(sess.map, ent_id, bbox_nil(), &prev);
+
+    if (!session_push_hist(ops, cmd, label, coalesce_key, size_bytes, 0, false))
+        return false;
+
+    session_record_ent_light_merge(&prev, sess.map, ent_id);
+    session_emit_post_hist(session_topic_entities | session_topic_history);
+    return true;
+}
+
 
 // -----------------------------------------------------------------------------
 // history navigation & bookmarks

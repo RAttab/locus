@@ -579,22 +579,22 @@ static void cmd_cfg_fuzz_check_one(const char *src, size_t len, const char *disk
     expect_eq(saved2.len, saved1.len);
     if (saved1.len) expect_mem_eq(saved2.str, saved1.str, saved1.len);
 
-    if (disk_path) {
-        static constexpr char disk_seed[] =
-            "; fuzz header\n(version 1)\n"
-            "(keybindings (bind \"app.quit\" \"z\")) (keybindings (bind \"view.showcase\" \"x\"))\n";
-        test_write_file(test_loc_here(), disk_path, disk_seed, sizeof(disk_seed) - 1);
-        expect(chrome_cmd_config_save(disk_path));
-        locus_cleanup(strbuf_free) struct strbuf d1 = {0};
-        require(cmd_cfg_read_file_str(disk_path, &d1));
-        expect_not_null(strstr(strbuf_cstr(&d1), "; fuzz header\n(version 1)\n"));
+    if (!disk_path) return;
 
-        expect(chrome_cmd_config_save(disk_path));
-        locus_cleanup(strbuf_free) struct strbuf d2 = {0};
-        require(cmd_cfg_read_file_str(disk_path, &d2));
-        expect_eq(d2.len, d1.len);
-        if (d1.len) expect_mem_eq(d2.str, d1.str, d1.len);
-    }
+    static constexpr char disk_seed[] =
+        "; fuzz header\n(version 1)\n"
+        "(keybindings (bind \"app.quit\" \"z\")) (keybindings (bind \"view.showcase\" \"x\"))\n";
+    test_write_file(test_loc_here(), disk_path, disk_seed, sizeof(disk_seed) - 1);
+    expect(chrome_cmd_config_save(disk_path));
+    locus_cleanup(strbuf_free) struct strbuf d1 = {0};
+    require(cmd_cfg_read_file_str(disk_path, &d1));
+    expect_not_null(strstr(strbuf_cstr(&d1), "; fuzz header\n(version 1)\n"));
+
+    expect(chrome_cmd_config_save(disk_path));
+    locus_cleanup(strbuf_free) struct strbuf d2 = {0};
+    require(cmd_cfg_read_file_str(disk_path, &d2));
+    expect_eq(d2.len, d1.len);
+    if (d1.len) expect_mem_eq(d2.str, d1.str, d1.len);
 }
 
 static void t_cmd_cfg_fuzz(void)

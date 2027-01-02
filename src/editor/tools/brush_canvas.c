@@ -161,17 +161,17 @@ static void brush_tool_stroke_update(
         bt->stroke.last_w = wp;
     }
 
-    if (editor_left_released()) {
-        map_id bid = bt->stroke.brush_id;
-        bool all_masks = bt->stroke.all_masks;
-        hist_id h = session_brush_stroke_commit(brush_stroke_label(bt->stroke.mode));
-        if (!all_masks && h != hist_id_nil && bid != map_id_nil && map_brush_get_c(m, bid))
-            bt->target_id = bid;
-        else if (!map_brush_get_c(m, bt->target_id))
-            bt->target_id = map_id_nil;
-        bt->stroke = (typeof(bt->stroke)) {0};
-        brush_tool_sync(bt, 0);
-    }
+    if (!editor_left_released()) return;
+
+    map_id bid = bt->stroke.brush_id;
+    bool all_masks = bt->stroke.all_masks;
+    hist_id h = session_brush_stroke_commit(brush_stroke_label(bt->stroke.mode));
+    if (!all_masks && h != hist_id_nil && bid != map_id_nil && map_brush_get_c(m, bid))
+        bt->target_id = bid;
+    else if (!map_brush_get_c(m, bt->target_id))
+        bt->target_id = map_id_nil;
+    bt->stroke = (typeof(bt->stroke)) {0};
+    brush_tool_sync(bt, 0);
 }
 
 static void brush_tool_canvas_event(void *ctx, struct rect area)

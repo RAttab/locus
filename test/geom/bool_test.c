@@ -1243,21 +1243,21 @@ static void bool_fuzz_one(
     if (test_fuzz_chance(fz, 1, 4))
         bool_fuzz_check_alias_and_null(a, b, op, out, eps);
 
-    if (test_fuzz_chance(fz, 1, 4)) {
-        locus_cleanup(poly_free) struct poly ca = {0};
-        locus_cleanup(poly_free) struct poly cb = {0};
-        expect(poly_clean(a, &ca));
-        expect(poly_clean(b, &cb));
-        if (ca.verts.len <= 96 && cb.verts.len <= 96) {
-            locus_cleanup(poly_free) struct poly op_out = {0};
-            expect(poly_bool(&ca, &cb, op, &op_out));
-            double op_eps = bool_fuzz_area_eps(base, scale,
-                    fmax(poly_area(&ca), poly_area(&cb)));
-            double input_eps = bool_fuzz_grid_area_eps(&ca, &cb, base, scale);
-            bool_fuzz_check_contains(test_loc_here(), fz, &ca, &cb, op, &op_out);
-            bool_check_algebra_tol(test_loc_here(), &ca, &cb, input_eps, op_eps);
-        }
-    }
+    if (!test_fuzz_chance(fz, 1, 4)) return;
+
+    locus_cleanup(poly_free) struct poly ca = {0};
+    locus_cleanup(poly_free) struct poly cb = {0};
+    expect(poly_clean(a, &ca));
+    expect(poly_clean(b, &cb));
+    if (ca.verts.len > 96 || cb.verts.len > 96) return;
+
+    locus_cleanup(poly_free) struct poly op_out = {0};
+    expect(poly_bool(&ca, &cb, op, &op_out));
+    double op_eps = bool_fuzz_area_eps(base, scale,
+            fmax(poly_area(&ca), poly_area(&cb)));
+    double input_eps = bool_fuzz_grid_area_eps(&ca, &cb, base, scale);
+    bool_fuzz_check_contains(test_loc_here(), fz, &ca, &cb, op, &op_out);
+    bool_check_algebra_tol(test_loc_here(), &ca, &cb, input_eps, op_eps);
 }
 
 static void t_bool_fuzz(void)

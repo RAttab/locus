@@ -568,7 +568,7 @@ void ui_color_init(void)
     ui_color_pop.hex.w.tabbable = false;
 
     static const char *const units[4] = { "R", "G", "B", "A" };
-    for (size_t i = 0; i < 4; ++i) {
+    for (size_t i = 0; i < array_len(units); ++i) {
         ui_color_pop.sliders[i] = ui_slider(
                 .value = 0.0, .min = 0.0, .max = 255.0, .step = 1.0,
                 .precision = 0, .unit = units[i]);

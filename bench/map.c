@@ -53,17 +53,17 @@ static bool bench_curve_flatten(const struct bench_ctx *ctx, bench_sample_arr *o
         double px = (double) i * 0.75;
         double py = 4.0 * sin((double) i * 0.35);
         map_curve_push(&c, make_pt(px, py));
-        if (i > 0) {
-            struct map_curve_seg *seg = &c.segs.v[i - 1U];
-            if ((i % 3U) == 0U) {
-                seg->kind = map_seg_cubic;
-                seg->c1 = make_pt(px - 0.5, py + 0.8);
-                seg->c2 = make_pt(px - 0.25, py - 0.8);
-            }
-            else if ((i % 3U) == 1U) {
-                seg->kind = map_seg_bulge;
-                seg->bulge = 0.2;
-            }
+        if (i == 0) continue;
+
+        struct map_curve_seg *seg = &c.segs.v[i - 1U];
+        if ((i % 3U) == 0U) {
+            seg->kind = map_seg_cubic;
+            seg->c1 = make_pt(px - 0.5, py + 0.8);
+            seg->c2 = make_pt(px - 0.25, py - 0.8);
+        }
+        else if ((i % 3U) == 1U) {
+            seg->kind = map_seg_bulge;
+            seg->bulge = 0.2;
         }
     }
 

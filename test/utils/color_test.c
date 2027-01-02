@@ -532,7 +532,7 @@ static void color_fuzz_premul_f32(struct test_fuzz *fz, struct rgba c)
 {
     float premul[4] = { 0 };
     rgba_to_linear_premul(c, premul);
-    for (size_t i = 0; i < 4; ++i)
+    for (size_t i = 0; i < array_len(premul); ++i)
         expect(isfinite(premul[i]) && premul[i] >= 0.0f && premul[i] <= 1.0f);
     for (size_t i = 0; i < 3; ++i)
         expect_le(premul[i], premul[3] + 1e-6f);

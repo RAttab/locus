@@ -83,7 +83,7 @@ static struct pt grid_hex_snap_oracle(const struct map_grid *g, struct pt world)
         if (g->snap.hex & map_hex_snap_vertex) {
             struct pt v[6] = {0};
             map_grid_hex_vertices(g, cell, v);
-            for (size_t i = 0; i < 6; ++i) {
+            for (size_t i = 0; i < array_len(v); ++i) {
                 double d2 = pt_dist2(world, v[i]);
                 if (!have || d2 < best_d2) { best = v[i]; best_d2 = d2; have = true; }
             }
@@ -91,7 +91,7 @@ static struct pt grid_hex_snap_oracle(const struct map_grid *g, struct pt world)
         if (g->snap.hex & map_hex_snap_edge) {
             struct pt e[6] = {0};
             map_grid_hex_edges(g, cell, e);
-            for (size_t i = 0; i < 6; ++i) {
+            for (size_t i = 0; i < array_len(e); ++i) {
                 double d2 = pt_dist2(world, e[i]);
                 if (!have || d2 < best_d2) { best = e[i]; best_d2 = d2; have = true; }
             }
@@ -389,7 +389,7 @@ static void t_grid_hex_transforms(void)
         static const struct map_axial dirs[6] = {
             { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, -1 }, { -1, 1 }
         };
-        for (size_t d = 0; d < 6; ++d) {
+        for (size_t d = 0; d < array_len(dirs); ++d) {
             struct pt nc = map_grid_axial_center(
                     g, make_map_axial(ax.q + dirs[d].q, ax.r + dirs[d].r));
             expect_near(pt_dist(center, nc), 1.0, 1e-12);
@@ -398,8 +398,8 @@ static void t_grid_hex_transforms(void)
         struct pt verts[6] = {0}, edges[6] = {0};
         map_grid_hex_vertices(g, c, verts);
         map_grid_hex_edges(g, c, edges);
-        for (size_t i = 0; i < 6; ++i) {
-            size_t next = (i + 1) % 6;
+        for (size_t i = 0; i < array_len(edges); ++i) {
+            size_t next = (i + 1) % array_len(edges);
             expect_near(pt_dist(center, verts[i]), r, 1e-12);
             expect_near(pt_dist(verts[i], verts[next]), r, 1e-12);
             expect_near(pt_dist(center, edges[i]), 0.5, 1e-12);
@@ -414,7 +414,7 @@ static void t_grid_extreme_and_nonfinite(void)
         map_grid_square, map_grid_hex_pointy, map_grid_hex_flat
     };
 
-    for (size_t ki = 0; ki < 3; ++ki) {
+    for (size_t ki = 0; ki < array_len(kinds); ++ki) {
         struct map_grid g = map_grid_default();
         g.kind = kinds[ki];
 
@@ -682,8 +682,8 @@ static void grid_fuzz_one(struct test_fuzz *fz)
         struct pt verts[6] = {0}, edges[6] = {0};
         map_grid_hex_vertices(&g, cell, verts);
         map_grid_hex_edges(&g, cell, edges);
-        for (size_t i = 0; i < 6; ++i) {
-            size_t next = (i + 1) % 6;
+        for (size_t i = 0; i < array_len(edges); ++i) {
+            size_t next = (i + 1) % array_len(edges);
             expect_near(pt_dist(center, verts[i]), r, 1e-12);
             expect_near(pt_dist(center, edges[i]), 0.5, 1e-12);
             map_test_check_pt_near(test_loc_here(), edges[i], pt_mid(verts[i], verts[next]), 1e-12);

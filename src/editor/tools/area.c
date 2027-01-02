@@ -323,19 +323,19 @@ static void area_tool_sync_target(
         }
     }
 
-    if (at->inspect.active) {
-        bool valid_bool = area && at->inspect.ids.len == 1 && editor_entity_unlocked(m, area->id);
-        chrome_workspace_set_area_inspect(valid_bool);
-        if (!valid_bool || !chrome_workspace_area_bool()) {
-            if (at->inspect.bool_active) {
-                area_canvas_cancel_drag(at);
-                if (at->curve.mode == editor_curve_draw) editor_curve_clear(&at->curve);
-            }
-            at->inspect.bool_active = false;
-            if (!valid_bool && chrome_workspace_area_bool())
-                chrome_workspace_set_area_bool(false);
-        }
+    if (!at->inspect.active) return;
+
+    bool valid_bool = area && at->inspect.ids.len == 1 && editor_entity_unlocked(m, area->id);
+    chrome_workspace_set_area_inspect(valid_bool);
+    if (valid_bool && chrome_workspace_area_bool()) return;
+
+    if (at->inspect.bool_active) {
+        area_canvas_cancel_drag(at);
+        if (at->curve.mode == editor_curve_draw) editor_curve_clear(&at->curve);
     }
+    at->inspect.bool_active = false;
+    if (!valid_bool && chrome_workspace_area_bool())
+        chrome_workspace_set_area_bool(false);
 }
 
 static void area_tool_sync(void *ctx, uint32_t)
@@ -452,22 +452,22 @@ static void area_add_extrusion(struct area_tool *at, enum map_area_op_kind kind)
 
     locus_cleanup(map_area_op_free) struct map_area_op op = map_area_op_default(kind);
     map_id op_id = session_add_area_op(area->id, target_lyr, &op);
-    if (op_id != map_id_nil) {
-        at->active.op = op_id;
-        at->ui.ops.scroll.y.off = INT32_MAX;
-        chrome_workspace_set_area_pick(false);
-        chrome_workspace_set_area_bool(false);
-        area_tool_sync(at, 0);
+    if (op_id == map_id_nil) return;
 
-        if (kind == map_area_op_floor)
-            (void) chrome_workspace_begin_area_op_pick(op_id, asset_kind_floor);
-        else if (kind == map_area_op_wall)
-            (void) chrome_workspace_begin_area_op_pick(op_id, asset_kind_wall);
-        else if (kind == map_area_op_path)
-            (void) chrome_workspace_begin_area_op_pick(op_id, asset_kind_path);
-        else if (kind == map_area_op_scatter)
-            (void) chrome_workspace_begin_scatter_palette_pick(op_id);
-    }
+    at->active.op = op_id;
+    at->ui.ops.scroll.y.off = INT32_MAX;
+    chrome_workspace_set_area_pick(false);
+    chrome_workspace_set_area_bool(false);
+    area_tool_sync(at, 0);
+
+    if (kind == map_area_op_floor)
+        (void) chrome_workspace_begin_area_op_pick(op_id, asset_kind_floor);
+    else if (kind == map_area_op_wall)
+        (void) chrome_workspace_begin_area_op_pick(op_id, asset_kind_wall);
+    else if (kind == map_area_op_path)
+        (void) chrome_workspace_begin_area_op_pick(op_id, asset_kind_path);
+    else if (kind == map_area_op_scatter)
+        (void) chrome_workspace_begin_scatter_palette_pick(op_id);
 }
 
 static void area_tool_set_shape(struct area_tool *at, enum area_shape_mode shape)
@@ -529,17 +529,17 @@ static bool area_op_rows_event(struct area_tool *at)
         if (ui_button_event(&r->up) && i > 0) { move_op = r->op_id; move_to = i - 1; }
         if (ui_button_event(&r->down)) { move_op = r->op_id; move_to = i + 1; }
         if (ui_button_event(&r->del)) del_op = r->op_id;
-        if (!pick_op && !move_op && !del_op && hov && r->up.w.r.x > row_r.x) {
-            struct rect click_r = make_rect(
-                    row_r.x, row_r.y, r->up.w.r.x - row_r.x, row_r.h);
-            if (rect_contains(click_r, mp)) {
-                ev_foreach_button(ev) {
-                    if (ev->button == ev_button_left && ev->state == ev_state_down) {
-                        ev_consume_button(ev);
-                        pick_op = r->op_id;
-                        break;
-                    }
-                }
+        if (pick_op || move_op || del_op || !hov || r->up.w.r.x <= row_r.x) continue;
+
+        struct rect click_r = make_rect(
+                row_r.x, row_r.y, r->up.w.r.x - row_r.x, row_r.h);
+        if (!rect_contains(click_r, mp)) continue;
+
+        ev_foreach_button(ev) {
+            if (ev->button == ev_button_left && ev->state == ev_state_down) {
+                ev_consume_button(ev);
+                pick_op = r->op_id;
+                break;
             }
         }
     }

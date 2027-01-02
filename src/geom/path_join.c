@@ -32,26 +32,26 @@ static void path_extrude_single(struct path_extrude_ctx *ctx, struct pt p0)
         return;
     }
 
-    if (ctx->cap == path_cap_round) {
-        size_t steps = geom_arc_steps(
-                r, 2.0 * M_PI, ctx->tol, curve_ellipse_min, path_arc_max_steps);
-        if (!path_has_budget(ctx, steps + 1)) return;
+    if (ctx->cap != path_cap_round) return;
 
-        uint32_t c_idx = path_emit_vert(ctx, p0, 0.5f, 0.5f, 0.0f);
-        uint32_t rim_base = (uint32_t) ctx->out->verts.len;
-        double step_a = (2.0 * M_PI) / (double) steps;
-        for (size_t i = 0; i < steps; ++i) {
-            double a = (double) i * step_a;
-            struct pt dir_r = make_pt(cos(a), sin(a));
-            struct pt rp = pt_madd(p0, dir_r, r);
-            path_emit_vert(
-                    ctx, rp, (float) (0.5 + 0.5 * dir_r.x), (float) (0.5 + 0.5 * dir_r.y), +1.0f);
-        }
-        for (size_t i = 0; i < steps; ++i) {
-            uint32_t a = rim_base + (uint32_t) i;
-            uint32_t b = rim_base + (uint32_t) ((i + 1) % steps);
-            path_emit_tri(ctx, c_idx, a, b);
-        }
+    size_t steps = geom_arc_steps(
+            r, 2.0 * M_PI, ctx->tol, curve_ellipse_min, path_arc_max_steps);
+    if (!path_has_budget(ctx, steps + 1)) return;
+
+    uint32_t c_idx = path_emit_vert(ctx, p0, 0.5f, 0.5f, 0.0f);
+    uint32_t rim_base = (uint32_t) ctx->out->verts.len;
+    double step_a = (2.0 * M_PI) / (double) steps;
+    for (size_t i = 0; i < steps; ++i) {
+        double a = (double) i * step_a;
+        struct pt dir_r = make_pt(cos(a), sin(a));
+        struct pt rp = pt_madd(p0, dir_r, r);
+        path_emit_vert(
+                ctx, rp, (float) (0.5 + 0.5 * dir_r.x), (float) (0.5 + 0.5 * dir_r.y), +1.0f);
+    }
+    for (size_t i = 0; i < steps; ++i) {
+        uint32_t a = rim_base + (uint32_t) i;
+        uint32_t b = rim_base + (uint32_t) ((i + 1) % steps);
+        path_emit_tri(ctx, c_idx, a, b);
     }
 }
 
@@ -162,24 +162,30 @@ static double path_join_du(const struct path_extrude_ctx *ctx, double outer_len)
     return isfinite(du) ? du : 0.0;
 }
 
+struct path_join_emit
+{
+    struct path_extrude_ctx *ex;
+    const struct path_seg *prev;
+    const struct path_seg *next;
+    const struct path_join_draw *d;
+};
+
 // Emits the two interior connector wedges (m_in, out1, P) and (m_in, P, out2)
 // shared by Round and Bevel joins when an inner miter m_in was placed. Splits
 // each wedge at mid = pt_mid(m_in, out) to match the segment quad's centerline
 // vertex (preventing 1px T-junction cracks), and carries each host segment's
 // exact projected u gradient so sharp hairpins never stretch texture across cutouts.
 static void path_join_emit_inner_wedges(
-        struct path_extrude_ctx *ctx,
-        const struct path_seg *prev, const struct path_seg *next,
-        const struct path_join_draw *d,
-        uint32_t o1_idx, uint32_t o2_idx)
+        const struct path_join_emit *e, uint32_t o1_idx, uint32_t o2_idx)
 {
+    const struct path_join_draw *d = e->d;
     float out_v, out_edge;
     path_rail_attrs(d->out.left, &out_v, &out_edge);
 
     float u_a = (float) d->u_base;
     float u_b = (float) (d->u_base + d->du);
-    float u_in1 = path_seg_u(ctx, prev, d->in.p, d->p, d->u_base, prev->end.sharp);
-    float u_in2 = path_seg_u(ctx, next, d->in.p, d->p, d->u_base + d->du, next->start.sharp);
+    float u_in1 = path_seg_u(e->ex, e->prev, d->in.p, d->p, d->u_base, e->prev->end.sharp);
+    float u_in2 = path_seg_u(e->ex, e->next, d->in.p, d->p, d->u_base + d->du, e->next->start.sharp);
 
     struct pt mid1 = pt_mid(d->in.p, d->out.p1);
     struct pt mid2 = pt_mid(d->in.p, d->out.p2);
@@ -188,17 +194,17 @@ static void path_join_emit_inner_wedges(
     float u_m1 = 0.5f * (u_in1 + u_a);
     float u_m2 = 0.5f * (u_in2 + u_b);
 
-    uint32_t mi1 = path_emit_vert_col(ctx, d->in.p, u_in1, d->in.v, d->in.edge, d->col);
-    uint32_t md1 = path_emit_vert_col(ctx, mid1,    u_m1,  mv,      me,         d->col);
-    uint32_t p1  = path_emit_vert_col(ctx, d->p,    u_a,   ctx->center.v, ctx->center.edge, d->col);
-    uint32_t mi2 = path_emit_vert_col(ctx, d->in.p, u_in2, d->in.v, d->in.edge, d->col);
-    uint32_t md2 = path_emit_vert_col(ctx, mid2,    u_m2,  mv,      me,         d->col);
-    uint32_t p2  = path_emit_vert_col(ctx, d->p,    u_b,   ctx->center.v, ctx->center.edge, d->col);
+    uint32_t mi1 = path_emit_vert_col(e->ex, d->in.p, u_in1, d->in.v, d->in.edge, d->col);
+    uint32_t md1 = path_emit_vert_col(e->ex, mid1,    u_m1,  mv,      me,         d->col);
+    uint32_t p1  = path_emit_vert_col(e->ex, d->p,    u_a,   e->ex->center.v, e->ex->center.edge, d->col);
+    uint32_t mi2 = path_emit_vert_col(e->ex, d->in.p, u_in2, d->in.v, d->in.edge, d->col);
+    uint32_t md2 = path_emit_vert_col(e->ex, mid2,    u_m2,  mv,      me,         d->col);
+    uint32_t p2  = path_emit_vert_col(e->ex, d->p,    u_b,   e->ex->center.v, e->ex->center.edge, d->col);
 
-    path_emit_tri_oriented(ctx, d->out.left, mi1, md1, p1);
-    path_emit_tri_oriented(ctx, d->out.left, md1, o1_idx, p1);
-    path_emit_tri_oriented(ctx, d->out.left, mi2, p2, md2);
-    path_emit_tri_oriented(ctx, d->out.left, md2, p2, o2_idx);
+    path_emit_tri_oriented(e->ex, d->out.left, mi1, md1, p1);
+    path_emit_tri_oriented(e->ex, d->out.left, md1, o1_idx, p1);
+    path_emit_tri_oriented(e->ex, d->out.left, mi2, p2, md2);
+    path_emit_tri_oriented(e->ex, d->out.left, md2, p2, o2_idx);
 }
 
 struct path_join_base
@@ -208,11 +214,9 @@ struct path_join_base
     struct { float v, edge; } out;
 };
 
-static struct path_join_base path_join_emit_base(
-        struct path_extrude_ctx *ctx,
-        const struct path_seg *prev, const struct path_seg *next,
-        const struct path_join_draw *d)
+static struct path_join_base path_join_emit_base(const struct path_join_emit *e)
 {
+    const struct path_join_draw *d = e->d;
     struct path_join_base b = {
         .u_a = (float) d->u_base,
         .u_b = (float) (d->u_base + d->du),
@@ -220,12 +224,12 @@ static struct path_join_base path_join_emit_base(
     float u_mid = (float) (d->u_base + 0.5 * d->du);
     path_rail_attrs(d->out.left, &b.out.v, &b.out.edge);
 
-    b.p = path_emit_vert_col(ctx, d->p, u_mid, ctx->center.v, ctx->center.edge, d->col);
-    b.o1 = path_emit_vert_col(ctx, d->out.p1, b.u_a, b.out.v, b.out.edge, d->col);
-    b.o2 = path_emit_vert_col(ctx, d->out.p2, b.u_b, b.out.v, b.out.edge, d->col);
+    b.p = path_emit_vert_col(e->ex, d->p, u_mid, e->ex->center.v, e->ex->center.edge, d->col);
+    b.o1 = path_emit_vert_col(e->ex, d->out.p1, b.u_a, b.out.v, b.out.edge, d->col);
+    b.o2 = path_emit_vert_col(e->ex, d->out.p2, b.u_b, b.out.v, b.out.edge, d->col);
 
     if (!d->in.clamped && d->in.off != 0.0 && !pt_eq(d->in.p, d->p))
-        path_join_emit_inner_wedges(ctx, prev, next, d, b.o1, b.o2);
+        path_join_emit_inner_wedges(e, b.o1, b.o2);
     return b;
 }
 
@@ -233,26 +237,24 @@ static struct path_join_base path_join_emit_base(
 // arc by r_arc * |delta| / tile_len instead of stealing u from adjacent
 // segments, keeping every straight segment at exact 1:1 unstretched scale with
 // zero cross-rail shear. See algos/paths.html.
-static void path_extrude_round_join(
-        struct path_extrude_ctx *ctx,
-        const struct path_seg *prev, const struct path_seg *next,
-        const struct path_join_draw *d)
+static void path_extrude_round_join(const struct path_join_emit *e)
 {
+    const struct path_join_draw *d = e->d;
     double r_arc = fabs(d->out.off);
     if (r_arc <= 0.0) return;
 
-    struct pt n1 = prev->norm, n2 = next->norm;
+    struct pt n1 = e->prev->norm, n2 = e->next->norm;
     struct pt dir1 = d->out.left ? n1 : pt_scale(n1, -1.0);
     double a0 = atan2(dir1.y, dir1.x);
     double delta = path_join_outer_delta(n1, n2, d->out.left);
 
     size_t min_steps = (fabs(delta) > 0.5 * M_PI) ? 2U : 1U;
     size_t steps = geom_arc_steps(
-            r_arc, fabs(delta), ctx->tol, min_steps, path_arc_max_steps);
-    if (!path_has_budget(ctx, steps + 9)) return;
+            r_arc, fabs(delta), e->ex->tol, min_steps, path_arc_max_steps);
+    if (!path_has_budget(e->ex, steps + 9)) return;
 
-    struct path_join_base b = path_join_emit_base(ctx, prev, next, d);
-    path_emit_arc_fan(ctx, &(struct path_arc_fan) {
+    struct path_join_base b = path_join_emit_base(e);
+    path_emit_arc_fan(e->ex, &(struct path_arc_fan) {
         .center = d->p, .r = r_arc, .a0 = a0, .delta = delta, .steps = steps,
         .forward = d->out.left, .u = { b.u_a, b.u_b },
         .v = b.out.v, .edge = b.out.edge, .col = d->col,
@@ -272,20 +274,35 @@ static void path_seg_set_inner(
     rail->used = used;
 }
 
+struct path_join_bisector
+{
+    struct pt m;
+    double denom;
+};
+
+struct path_join_ctx
+{
+    const struct path_extrude_ctx *ex;
+    struct path_seg *prev;
+    struct path_seg *next;
+    struct path_join_bisector bis;
+    struct path_join_draw *draw;
+};
+
 // Resets adjacent inner rail endpoints to their full unjoined offsets so tight
 // corners and short segments never pinch centered ribbons to half width (pulling
 // v = 0.5 off the centerline) or collapse one-sided Left/Right segments to zero.
-static void path_join_reset_inner(
-        struct path_seg *prev, struct path_seg *next,
-        struct pt p, double off_in, bool left_outer, struct pt *out_m_in)
+static void path_join_reset_inner(const struct path_join_ctx *j)
 {
-    struct pt in1 = (off_in == 0.0) ? p : pt_madd(p, prev->norm, off_in);
-    struct pt in2 = (off_in == 0.0) ? p : pt_madd(p, next->norm, off_in);
+    struct path_join_draw *d = j->draw;
+    struct pt in1 = (d->in.off == 0.0) ? d->p : pt_madd(d->p, j->prev->norm, d->in.off);
+    struct pt in2 = (d->in.off == 0.0) ? d->p : pt_madd(d->p, j->next->norm, d->in.off);
     float bv, be;
-    path_rail_attrs(!left_outer, &bv, &be);
-    path_seg_set_inner(prev, true, left_outer, in1, bv, be, 0.0);
-    path_seg_set_inner(next, false, left_outer, in2, bv, be, 0.0);
-    *out_m_in = p;
+    path_rail_attrs(!d->out.left, &bv, &be);
+    path_seg_set_inner(j->prev, true, d->out.left, in1, bv, be, 0.0);
+    path_seg_set_inner(j->next, false, d->out.left, in2, bv, be, 0.0);
+    d->in.p = d->p;
+    d->in.clamped = true;
 }
 
 static bool path_join_valid_outer_miter(
@@ -315,48 +332,42 @@ static bool path_join_valid_outer_miter(
     return prev_ok && next_ok;
 }
 
-struct path_join_bisector
-{
-    struct pt m;
-    double denom;
-};
-
 // When an outer miter succeeds but the shared inner miter exceeded one side's
 // available rail length, trim each inner rail independently up to 99% of its
 // remaining budget so sharp corners neither overshoot nor collapse to zero area.
-static void path_join_trim_miter_inner(
-        struct path_seg *prev, struct path_seg *next,
-        struct pt p, struct path_join_bisector bis,
-        double off_in, bool left_outer)
+static void path_join_trim_miter_inner(const struct path_join_ctx *j)
 {
-    if (bis.denom <= path_denom_eps || off_in == 0.0) return;
+    double off_in = j->draw->in.off;
+    if (j->bis.denom <= path_denom_eps || off_in == 0.0) return;
 
-    struct pt delta = pt_scale(bis.m, off_in / bis.denom);
+    struct pt delta = pt_scale(j->bis.m, off_in / j->bis.denom);
     if (!pt_finite(delta)) return;
 
-    double d_back = -pt_dot(delta, prev->dir);
-    double d_fwd = pt_dot(delta, next->dir);
-    double avail_prev = prev->len - (left_outer ? prev->start.r.used : prev->start.l.used);
-    double avail_next = next->len - (left_outer ? next->end.r.used : next->end.l.used);
+    struct pt p = j->draw->p;
+    bool left_outer = j->draw->out.left;
+    double d_back = -pt_dot(delta, j->prev->dir);
+    double d_fwd = pt_dot(delta, j->next->dir);
+    double avail_prev = j->prev->len - (left_outer ? j->prev->start.r.used : j->prev->start.l.used);
+    double avail_next = j->next->len - (left_outer ? j->next->end.r.used : j->next->end.l.used);
 
     float bv, be;
     path_rail_attrs(!left_outer, &bv, &be);
     if (d_back > 0.0 && avail_prev > 0.0) {
         double back = fmin(d_back, 0.99 * avail_prev);
-        struct pt in1 = pt_madd(pt_madd(p, prev->norm, off_in), prev->dir, -back);
-        if (pt_finite(in1) && path_pt_on_side(prev, in1, p, left_outer) &&
-            path_seg_inner_quad_ok(prev, true, left_outer, in1))
+        struct pt in1 = pt_madd(pt_madd(p, j->prev->norm, off_in), j->prev->dir, -back);
+        if (pt_finite(in1) && path_pt_on_side(j->prev, in1, p, left_outer) &&
+            path_seg_inner_quad_ok(j->prev, true, left_outer, in1))
         {
-            path_seg_set_inner(prev, true, left_outer, in1, bv, be, back);
+            path_seg_set_inner(j->prev, true, left_outer, in1, bv, be, back);
         }
     }
     if (d_fwd > 0.0 && avail_next > 0.0) {
         double fwd = fmin(d_fwd, 0.99 * avail_next);
-        struct pt in2 = pt_madd(pt_madd(p, next->norm, off_in), next->dir, fwd);
-        if (pt_finite(in2) && path_pt_on_side(next, in2, p, left_outer) &&
-            path_seg_inner_quad_ok(next, false, left_outer, in2))
+        struct pt in2 = pt_madd(pt_madd(p, j->next->norm, off_in), j->next->dir, fwd);
+        if (pt_finite(in2) && path_pt_on_side(j->next, in2, p, left_outer) &&
+            path_seg_inner_quad_ok(j->next, false, left_outer, in2))
         {
-            path_seg_set_inner(next, false, left_outer, in2, bv, be, fwd);
+            path_seg_set_inner(j->next, false, left_outer, in2, bv, be, fwd);
         }
     }
 }
@@ -368,30 +379,29 @@ struct path_join_rem
 };
 
 static bool path_join_clip_inner_prop(
-        const struct path_extrude_ctx *ctx,
-        struct path_seg *prev, struct path_seg *next,
-        struct path_join_bisector bis, struct path_join_rem rem,
-        double scale_r, struct path_join_draw *draw, double *out_scale)
+        const struct path_join_ctx *j, struct path_join_rem rem,
+        double scale_r, double *out_scale)
 {
+    struct path_join_draw *draw = j->draw;
     bool left_outer = draw->out.left;
     for (int tries = 0; tries < 8; ++tries) {
         double s = (tries == 7) ? 0.0 : scale_r;
         struct pt cand_r = (s > 1e-6)
-            ? pt_add(draw->p, pt_scale(bis.m, (draw->in.off * s) / bis.denom))
+            ? pt_add(draw->p, pt_scale(j->bis.m, (draw->in.off * s) / j->bis.denom))
             : draw->p;
         if (!pt_finite(cand_r)) { scale_r *= 0.5; continue; }
 
-        double rb = -pt_dot(pt_sub(cand_r, draw->p), prev->dir);
-        double rf = pt_dot(pt_sub(cand_r, draw->p), next->dir);
+        double rb = -pt_dot(pt_sub(cand_r, draw->p), j->prev->dir);
+        double rf = pt_dot(pt_sub(cand_r, draw->p), j->next->dir);
         if (rb >= -1e-9 && rf >= -1e-9 &&
             rb <= rem.prev + 1e-9 && rf <= rem.next + 1e-9 &&
-            path_seg_inner_quad_ok(prev, true, left_outer, cand_r) &&
-            path_seg_inner_quad_ok(next, false, left_outer, cand_r))
+            path_seg_inner_quad_ok(j->prev, true, left_outer, cand_r) &&
+            path_seg_inner_quad_ok(j->next, false, left_outer, cand_r))
         {
-            float ve = ctx->center.v + (draw->in.v - ctx->center.v) * (float) s;
-            float ee = ctx->center.edge + (draw->in.edge - ctx->center.edge) * (float) s;
-            path_seg_set_inner(prev, true, left_outer, cand_r, ve, ee, fmax(0.0, rb));
-            path_seg_set_inner(next, false, left_outer, cand_r, ve, ee, fmax(0.0, rf));
+            float ve = j->ex->center.v + (draw->in.v - j->ex->center.v) * (float) s;
+            float ee = j->ex->center.edge + (draw->in.edge - j->ex->center.edge) * (float) s;
+            path_seg_set_inner(j->prev, true, left_outer, cand_r, ve, ee, fmax(0.0, rb));
+            path_seg_set_inner(j->next, false, left_outer, cand_r, ve, ee, fmax(0.0, rf));
             draw->in.p = cand_r;
             draw->in.v = ve;
             draw->in.edge = ee;
@@ -406,142 +416,130 @@ static bool path_join_clip_inner_prop(
 // Computes the inner miter corner into draw->in. On centered ribbons where the
 // ideal inner miter exceeds either segment's symmetric rail budget, clips the
 // shared inner corner proportionally with matching (v_eff, edge_eff).
-static double path_join_clamp_inner(
-        const struct path_extrude_ctx *ctx,
-        struct path_seg *prev, struct path_seg *next,
-        struct path_join_bisector bis, struct path_join_draw *draw)
+static double path_join_clamp_inner(const struct path_join_ctx *j)
 {
+    struct path_join_draw *draw = j->draw;
     bool left_outer = draw->out.left;
     double off_in = draw->in.off;
-    path_join_reset_inner(prev, next, draw->p, off_in, left_outer, &draw->in.p);
+    path_join_reset_inner(j);
     path_rail_attrs(!left_outer, &draw->in.v, &draw->in.edge);
-    draw->in.clamped = true;
 
-    if (bis.denom <= path_denom_eps || off_in == 0.0) return 0.0;
+    if (j->bis.denom <= path_denom_eps || off_in == 0.0) return 0.0;
 
     // Compute projection deltas before adding P so |P| >> |delta| cannot cancel,
     // then verify the rounded cand stays inside [0, avail] and on the inner side.
-    struct pt delta = pt_scale(bis.m, off_in / bis.denom);
+    struct pt delta = pt_scale(j->bis.m, off_in / j->bis.denom);
     struct pt cand = pt_add(draw->p, delta);
     if (!pt_finite(cand) || pt_eq(cand, draw->p)) return 0.0;
 
-    double d_back = -pt_dot(delta, prev->dir);
-    double d_fwd = pt_dot(delta, next->dir);
+    double d_back = -pt_dot(delta, j->prev->dir);
+    double d_fwd = pt_dot(delta, j->next->dir);
     struct pt actual = pt_sub(cand, draw->p);
-    double act_back = -pt_dot(actual, prev->dir);
-    double act_fwd = pt_dot(actual, next->dir);
+    double act_back = -pt_dot(actual, j->prev->dir);
+    double act_fwd = pt_dot(actual, j->next->dir);
     struct path_join_rem rem = {
-        .prev = prev->len - (left_outer ? prev->start.r.used : prev->start.l.used),
-        .next = next->len - (left_outer ? next->end.r.used : next->end.l.used),
+        .prev = j->prev->len - (left_outer ? j->prev->start.r.used : j->prev->start.l.used),
+        .next = j->next->len - (left_outer ? j->next->end.r.used : j->next->end.l.used),
     };
-    double bud_prev = left_outer ? prev->end.r.budget : prev->end.l.budget;
-    double bud_next = left_outer ? next->start.r.budget : next->start.l.budget;
+    double bud_prev = left_outer ? j->prev->end.r.budget : j->prev->end.l.budget;
+    double bud_next = left_outer ? j->next->start.r.budget : j->next->start.l.budget;
     double avail_prev = fmin(rem.prev, bud_prev);
     double avail_next = fmin(rem.next, bud_next);
     bool full_ok =
         (d_back >= 0.0 && d_fwd >= 0.0 && d_back <= avail_prev && d_fwd <= avail_next) &&
         (act_back >= 0.0 && act_fwd >= 0.0 && act_back <= avail_prev && act_fwd <= avail_next) &&
-        path_pt_on_side(prev, cand, draw->p, left_outer) &&
-        path_pt_on_side(next, cand, draw->p, left_outer);
+        path_pt_on_side(j->prev, cand, draw->p, left_outer) &&
+        path_pt_on_side(j->next, cand, draw->p, left_outer);
     if (full_ok &&
-        path_seg_inner_quad_ok(prev, true, left_outer, cand) &&
-        path_seg_inner_quad_ok(next, false, left_outer, cand))
+        path_seg_inner_quad_ok(j->prev, true, left_outer, cand) &&
+        path_seg_inner_quad_ok(j->next, false, left_outer, cand))
     {
-        path_seg_set_inner(prev, true, left_outer, cand, draw->in.v, draw->in.edge, act_back);
-        path_seg_set_inner(next, false, left_outer, cand, draw->in.v, draw->in.edge, act_fwd);
+        path_seg_set_inner(j->prev, true, left_outer, cand, draw->in.v, draw->in.edge, act_back);
+        path_seg_set_inner(j->next, false, left_outer, cand, draw->in.v, draw->in.edge, act_fwd);
         draw->in.p = cand;
         draw->in.clamped = false;
         return 1.0;
     }
 
     // Full inner miter did not fit: mark tight-inner over-limit before proportional clip.
-    path_diag_mark(ctx, prev->src_seg, path_limit_over, path_limit_flag_tight_inner);
-    path_diag_mark(ctx, next->src_seg, path_limit_over, path_limit_flag_tight_inner);
+    path_diag_mark(j->ex, j->prev->src_seg, path_limit_over, path_limit_flag_tight_inner);
+    path_diag_mark(j->ex, j->next->src_seg, path_limit_over, path_limit_flag_tight_inner);
 
     double scale = 0.0;
-    if (ctx->off.l > 0.0 && ctx->off.r < 0.0 && d_back > 1e-12) {
+    if (j->ex->off.l > 0.0 && j->ex->off.r < 0.0 && d_back > 1e-12) {
         double max_d = fmin(fmax(0.0, avail_prev), fmax(0.0, avail_next));
         double scale_r = full_ok ? 0.5 : locus_bound(max_d / d_back, 0.0, 1.0);
-        if (path_join_clip_inner_prop(
-                ctx, prev, next, bis, rem, scale_r, draw, &scale))
-        {
+        if (path_join_clip_inner_prop(j, rem, scale_r, &scale))
             draw->in.clamped = false;
-        }
     }
     return scale;
 }
 
-static void path_join_emit_bevel(
-        struct path_extrude_ctx *ctx,
-        const struct path_seg *prev, const struct path_seg *next,
-        const struct path_join_draw *d)
+static void path_join_emit_bevel(const struct path_join_emit *e)
 {
+    const struct path_join_draw *d = e->d;
     bool emit_wedges = (!d->in.clamped && d->in.off != 0.0 && !pt_eq(d->in.p, d->p));
-    if (!path_has_budget(ctx, emit_wedges ? 9U : 3U)) return;
+    if (!path_has_budget(e->ex, emit_wedges ? 9U : 3U)) return;
 
-    struct path_join_base b = path_join_emit_base(ctx, prev, next, d);
-    path_emit_tri_oriented(ctx, d->out.left, b.p, b.o1, b.o2);
+    struct path_join_base b = path_join_emit_base(e);
+    path_emit_tri_oriented(e->ex, d->out.left, b.p, b.o1, b.o2);
 }
 
-static bool path_join_try_miter(
-        const struct path_extrude_ctx *ctx,
-        struct path_seg *prev, struct path_seg *next,
-        struct pt p, struct path_join_bisector bis,
-        double off_out, bool left_outer)
+static bool path_join_try_miter(const struct path_join_ctx *j)
 {
-    if (bis.denom <= path_denom_eps || (1.0 / bis.denom) > ctx->miter_limit)
+    if (j->bis.denom <= path_denom_eps || (1.0 / j->bis.denom) > j->ex->miter_limit)
         return false;
 
-    struct pt m_out = pt_madd(p, bis.m, off_out / bis.denom);
-    if (!path_join_valid_outer_miter(prev, next, p, m_out, left_outer))
+    const struct path_join_draw *d = j->draw;
+    bool left_outer = d->out.left;
+    struct pt m_out = pt_madd(d->p, j->bis.m, d->out.off / j->bis.denom);
+    if (!path_join_valid_outer_miter(j->prev, j->next, d->p, m_out, left_outer))
         return false;
 
-    if ((1.0 / bis.denom) > 0.75 * ctx->miter_limit) {
-        path_diag_mark(ctx, prev->src_seg, path_limit_warn, path_limit_flag_miter_limit);
-        path_diag_mark(ctx, next->src_seg, path_limit_warn, path_limit_flag_miter_limit);
+    if ((1.0 / j->bis.denom) > 0.75 * j->ex->miter_limit) {
+        path_diag_mark(j->ex, j->prev->src_seg, path_limit_warn, path_limit_flag_miter_limit);
+        path_diag_mark(j->ex, j->next->src_seg, path_limit_warn, path_limit_flag_miter_limit);
     }
 
     if (left_outer) {
-        prev->end.l.p = m_out;
-        next->start.l.p = m_out;
+        j->prev->end.l.p = m_out;
+        j->next->start.l.p = m_out;
     }
     else {
-        prev->end.r.p = m_out;
-        next->start.r.p = m_out;
+        j->prev->end.r.p = m_out;
+        j->next->start.r.p = m_out;
     }
     return true;
 }
 
 static double path_join_plan_outer(
-        const struct path_extrude_ctx *ctx,
-        struct path_seg *prev, struct path_seg *next,
-        enum path_join eff_join, struct path_join_draw *draw)
+        const struct path_join_ctx *j, enum path_join eff_join)
 {
     if (eff_join != path_join_bevel && eff_join != path_join_round) return 0.0;
 
+    struct path_join_draw *draw = j->draw;
     bool left_outer = draw->out.left;
-    struct pt out1 = pt_madd(draw->p, prev->norm, draw->out.off);
-    struct pt out2 = pt_madd(draw->p, next->norm, draw->out.off);
+    struct pt out1 = pt_madd(draw->p, j->prev->norm, draw->out.off);
+    struct pt out2 = pt_madd(draw->p, j->next->norm, draw->out.off);
 
     if (!draw->in.clamped &&
         (!path_tri_nonneg(left_outer, draw->in.p, out1, draw->p) ||
          !path_tri_nonneg(left_outer, draw->in.p, draw->p, out2)))
     {
-        path_join_reset_inner(prev, next, draw->p, draw->in.off, left_outer, &draw->in.p);
-        draw->in.clamped = true;
+        path_join_reset_inner(j);
     }
 
     if (eff_join == path_join_bevel) {
         if (!path_tri_nonneg(left_outer, draw->p, out1, out2)) return 0.0;
         draw->kind = path_join_draw_bevel;
-        draw->du = path_join_du(ctx, pt_dist(out1, out2));
+        draw->du = path_join_du(j->ex, pt_dist(out1, out2));
     }
     else {
         double r_arc = fabs(draw->out.off);
         if (r_arc <= 0.0) return 0.0;
-        double delta = path_join_outer_delta(prev->norm, next->norm, left_outer);
+        double delta = path_join_outer_delta(j->prev->norm, j->next->norm, left_outer);
         draw->kind = path_join_draw_round;
-        draw->du = path_join_du(ctx, r_arc * fabs(delta));
+        draw->du = path_join_du(j->ex, r_arc * fabs(delta));
     }
 
     draw->out.p1 = out1;
@@ -556,6 +554,9 @@ static void path_join_emit_draw(
     if (d->kind == path_join_draw_none) return;
     const struct path_seg *prev = &segs[d->prev_ix];
     const struct path_seg *next = &segs[d->next_ix];
+    const struct path_join_emit e = {
+        .ex = ctx, .prev = prev, .next = next, .d = d,
+    };
 
     if (d->kind == path_join_draw_reversal) {
         path_extrude_reversal_round(
@@ -563,10 +564,10 @@ static void path_join_emit_draw(
                 (float) d->u_base, d->w_scale, d->col);
     }
     else if (d->kind == path_join_draw_bevel) {
-        path_join_emit_bevel(ctx, prev, next, d);
+        path_join_emit_bevel(&e);
     }
     else if (d->kind == path_join_draw_round) {
-        path_extrude_round_join(ctx, prev, next, d);
+        path_extrude_round_join(&e);
     }
 }
 
@@ -626,7 +627,10 @@ static double path_extrude_join(
         .in = { .off = off_in },
         .out = { .off = off_out, .left = left_outer },
     };
-    double inner_scale = path_join_clamp_inner(ctx, prev, next, bis, draw);
+    const struct path_join_ctx j = {
+        .ex = ctx, .prev = prev, .next = next, .bis = bis, .draw = draw,
+    };
+    double inner_scale = path_join_clamp_inner(&j);
     if (off_out == 0.0) { *draw = (struct path_join_draw) {0}; return 0.0; }
 
     enum path_join eff_join = ctx->join;
@@ -637,11 +641,8 @@ static double path_extrude_join(
         bool acute_clipped = (ctx->off.l > 0.0 && ctx->off.r < 0.0 &&
                               bis.denom > path_denom_eps && (1.0 / bis.denom) > 1.5 &&
                               (draw->in.clamped || inner_scale < 0.5));
-        if (!acute_clipped &&
-            path_join_try_miter(ctx, prev, next, p, bis, off_out, left_outer))
-        {
-            if (draw->in.clamped)
-                path_join_trim_miter_inner(prev, next, p, bis, off_in, left_outer);
+        if (!acute_clipped && path_join_try_miter(&j)) {
+            if (draw->in.clamped) path_join_trim_miter_inner(&j);
             *draw = (struct path_join_draw) {0};
             return 0.0;
         }
@@ -650,5 +651,5 @@ static double path_extrude_join(
         eff_join = path_join_bevel;
     }
 
-    return path_join_plan_outer(ctx, prev, next, eff_join, draw);
+    return path_join_plan_outer(&j, eff_join);
 }

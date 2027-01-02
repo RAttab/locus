@@ -539,17 +539,17 @@ static void editor_render_mesh(
         });
     }
 
-    if (draw_hi && ctx->hi.tint.a > 0) {
-        struct rgba hcol = editor_compose_hi_alpha(ctx->hi.tint, tint.a);
-        if (hcol.a > 0) {
-            render_mesh(ctx->layers.hi, mesh, (struct render_mesh_opts) {
-                .color = hcol,
-                .tex = tex.tex,
-                .edge_aa = edge_aa,
-                .alpha_mask = (tex.tex != 0),
-                .area = ctx->world_proj,
-            });
-        }
+    if (!draw_hi || ctx->hi.tint.a == 0) return;
+
+    struct rgba hcol = editor_compose_hi_alpha(ctx->hi.tint, tint.a);
+    if (hcol.a > 0) {
+        render_mesh(ctx->layers.hi, mesh, (struct render_mesh_opts) {
+            .color = hcol,
+            .tex = tex.tex,
+            .edge_aa = edge_aa,
+            .alpha_mask = (tex.tex != 0),
+            .area = ctx->world_proj,
+        });
     }
 }
 

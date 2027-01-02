@@ -282,17 +282,17 @@ static void chrome_rail_apply_compact(struct chrome_rail *rail, unit btn_h, unit
         rail->cur.gap = gap;
     }
 
-    if (btn_h != rail->cur.btn_h) {
-        unit icon_px = (btn_h < 24) ? ui_icon_sm : ui_icon_md;
-        for (size_t i = 0; i < chrome_rail_btn_count; ++i)
-            ui_node_set_h(tree, rail->nodes.btns[i], ui_px(btn_h));
-        rail->ui.menu.icon.px = icon_px;
-        for (size_t i = 0; i < session_tool_len; ++i)
-            rail->ui.tools[i].icon.px = icon_px;
-        for (size_t i = 0; i < chrome_rail_drawer_len; ++i)
-            rail->ui.drawers[i].icon.px = icon_px;
-        rail->cur.btn_h = btn_h;
-    }
+    if (btn_h == rail->cur.btn_h) return;
+
+    unit icon_px = (btn_h < 24) ? ui_icon_sm : ui_icon_md;
+    for (size_t i = 0; i < chrome_rail_btn_count; ++i)
+        ui_node_set_h(tree, rail->nodes.btns[i], ui_px(btn_h));
+    rail->ui.menu.icon.px = icon_px;
+    for (size_t i = 0; i < session_tool_len; ++i)
+        rail->ui.tools[i].icon.px = icon_px;
+    for (size_t i = 0; i < chrome_rail_drawer_len; ++i)
+        rail->ui.drawers[i].icon.px = icon_px;
+    rail->cur.btn_h = btn_h;
 }
 
 static void chrome_rail_layout(void *state, struct rect area)

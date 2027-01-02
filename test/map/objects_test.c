@@ -371,7 +371,7 @@ static void t_obj_zorder(void)
     map_id lyr = map_active_level(m)->layers.v[0].id;
 
     map_id ids[4] = {0};
-    for (int i = 0; i < 4; ++i) {
+    for (size_t i = 0; i < array_len(ids); ++i) {
         locus_cleanup(map_object_free) struct map_object o = map_object_default();
         o.pos = make_pt((double) i, 0.0);
         ids[i] = map_add_object(m, lyr, &o);
@@ -430,13 +430,13 @@ static void t_obj_zorder(void)
     map_id dup_sel[2] = { ids[0], ids[0] };
     expect(!map_layer_reorder_items(m, lyr, dup_sel, 2, map_zorder_front));
     expect(map_layer_set_items_order(m, lyr, orig, 4));
-    for (int i = 0; i < 4; ++i) expect_eq(l->items.v[i], orig[i]);
+    for (size_t i = 0; i < array_len(orig); ++i) expect_eq(l->items.v[i], orig[i]);
     expect(map_validate(m));
 
     // > 64 items z-order reorder across multi-word bitset.
     map_id lyr2 = map_active_level(m)->layers.v[1].id;
     map_id many[70] = {0};
-    for (size_t i = 0; i < 70; ++i) {
+    for (size_t i = 0; i < array_len(many); ++i) {
         locus_cleanup(map_object_free) struct map_object o = map_object_default();
         o.pos = make_pt((double) i, 1.0);
         many[i] = map_add_object(m, lyr2, &o);

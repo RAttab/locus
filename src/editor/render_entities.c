@@ -44,23 +44,23 @@ static void editor_render_portal_overlays(
         });
     }
 
-    if (selected || session_tool() == session_tool_portal) {
-        struct rgba bcol = (ptl->light.state == map_portal_open)
-            ? ps->badge.state.open
-            : ((ptl->light.state == map_portal_window)
-                ? ps->badge.state.window : ps->badge.state.closed);
-        struct pos sc = editor_ctx_world_to_screen(ctx, pose->center);
-        unit bw = locus_max(ps->badge.min_w, dst.w / 2);
-        unit bh = ps->badge.h;
-        struct rect br = make_rect(sc.x - bw / 2, sc.y - bh / 2, bw, bh);
-        render_rect(ctx->layers.ov, br, (struct render_rect_opts) {
-            .fill = bcol,
-            .stroke = ps->badge.border.color,
-            .stroke_width = ps->badge.border.width,
-            .radius = ps->badge.radius,
-            .angle = (float) pose->angle,
-        });
-    }
+    if (!selected && session_tool() != session_tool_portal) return;
+
+    struct rgba bcol = (ptl->light.state == map_portal_open)
+        ? ps->badge.state.open
+        : ((ptl->light.state == map_portal_window)
+            ? ps->badge.state.window : ps->badge.state.closed);
+    struct pos sc = editor_ctx_world_to_screen(ctx, pose->center);
+    unit bw = locus_max(ps->badge.min_w, dst.w / 2);
+    unit bh = ps->badge.h;
+    struct rect br = make_rect(sc.x - bw / 2, sc.y - bh / 2, bw, bh);
+    render_rect(ctx->layers.ov, br, (struct render_rect_opts) {
+        .fill = bcol,
+        .stroke = ps->badge.border.color,
+        .stroke_width = ps->badge.border.width,
+        .radius = ps->badge.radius,
+        .angle = (float) pose->angle,
+    });
 }
 
 static void editor_render_portal_one(
@@ -471,26 +471,27 @@ static void editor_vis_cull_begin(const struct editor_render_ctx *rc)
             &rc->lvl->spatial, bbox_pad(rc->vis.world, 1.5),
             editor_vis_bvh_visit, &q);
 
-    if (!rc->use_proj_px && session_pick_active()) {
-        map_id op_id = session_pick_area_op_id();
-        if (op_id) ed->vis.ids = hset_put(ed->vis.ids, op_id);
+    if (rc->use_proj_px) return;
 
-        size_t pick_len = 0;
-        const map_id *pick_ids = session_pick_entity_ids(&pick_len);
-        for (size_t i = 0; i < pick_len; ++i) {
-            map_id pid = pick_ids[i];
-            if (!pid || hset_test(ed->vis.ids, pid)) continue;
-            ed->vis.ids = hset_put(ed->vis.ids, pid);
-            if (map_id_kind(pid) == map_kind_portal) {
-                const struct map_portal *ptl = map_portal_get_c(rc->m, pid);
-                if (ptl && ptl->host.id)
-                    editor_vis_bucket_portal(ed, ptl);
-            }
-        }
-    }
-
-    if (!rc->use_proj_px && ed->preview_portal && ed->preview_portal->host.id)
+    if (ed->preview_portal && ed->preview_portal->host.id)
         ed->vis.ids = hset_put(ed->vis.ids, ed->preview_portal->host.id);
+
+    if (!session_pick_active()) return;
+
+    map_id op_id = session_pick_area_op_id();
+    if (op_id) ed->vis.ids = hset_put(ed->vis.ids, op_id);
+
+    size_t pick_len = 0;
+    const map_id *pick_ids = session_pick_entity_ids(&pick_len);
+    for (size_t i = 0; i < pick_len; ++i) {
+        map_id pid = pick_ids[i];
+        if (!pid || hset_test(ed->vis.ids, pid)) continue;
+        ed->vis.ids = hset_put(ed->vis.ids, pid);
+        if (map_id_kind(pid) != map_kind_portal) continue;
+        const struct map_portal *ptl = map_portal_get_c(rc->m, pid);
+        if (ptl && ptl->host.id)
+            editor_vis_bucket_portal(ed, ptl);
+    }
 }
 
 void editor_vis_collect_host_portals(

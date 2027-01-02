@@ -224,19 +224,9 @@ bool session_set_entity_curve(
     for (size_t i = 0; i < c->portals.next.len; ++i)
         session_val_track(c->portals.next.v[i].id);
 
-    struct session_light_edit prev = {0};
-    (void) session_capture_ent_light_edit(sess.map, id, bbox_nil(), &prev);
-
     struct str lbl = label.len ? label : str_lit("Edit Curve");
-    if (!session_push_hist(
-            &session_hist_curve_ops, c, lbl, coalesce_key, sizeof(*c), 0, false))
-    {
-        return false;
-    }
-
-    session_record_ent_light_merge(&prev, sess.map, id);
-    session_emit_post_hist(session_topic_entities | session_topic_history);
-    return true;
+    return session_push_ent_hist(
+            &session_hist_curve_ops, c, lbl, coalesce_key, sizeof(*c), id);
 }
 
 bool session_set_walls_curve_flags(
@@ -341,16 +331,12 @@ bool session_curve_insert_vert(
         session_collect_insert_portals(&anchored, seg_ix, seg_t, &c->portals);
     }
 
-    struct session_light_edit prev = {0};
-    (void) session_capture_ent_light_edit(sess.map, id, bbox_nil(), &prev);
-
-    if (!session_push_hist(
-            &session_hist_curve_ops, c, str_lit("Insert Vertex"), 0, sizeof(*c), 0, false))
+    if (!session_push_ent_hist(
+            &session_hist_curve_ops, c, str_lit("Insert Vertex"), 0,
+            sizeof(*c), id))
     {
         return false;
     }
-    session_record_ent_light_merge(&prev, sess.map, id);
-    session_emit_post_hist(session_topic_entities | session_topic_history);
     if (out_vert_ix) *out_vert_ix = vert_ix;
     return true;
 }
@@ -377,15 +363,7 @@ bool session_curve_del_vert(map_id id, size_t vert_ix)
         return false;
     }
 
-    struct session_light_edit prev = {0};
-    (void) session_capture_ent_light_edit(sess.map, id, bbox_nil(), &prev);
-
-    if (!session_push_hist(
-            &session_hist_curve_ops, c, str_lit("Delete Vertex"), 0, sizeof(*c), 0, false))
-    {
-        return false;
-    }
-    session_record_ent_light_merge(&prev, sess.map, id);
-    session_emit_post_hist(session_topic_entities | session_topic_history);
-    return true;
+    return session_push_ent_hist(
+            &session_hist_curve_ops, c, str_lit("Delete Vertex"), 0,
+            sizeof(*c), id);
 }

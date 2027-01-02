@@ -275,13 +275,13 @@ static void t_avl_rotations_and_order(void)
         struct avl_u64_ctx ctx = { .desc = (dir == 1) };
         uint32_t handles[64] = {0};
 
-        for (uint64_t i = 0; i < 64; ++i) {
+        for (uint64_t i = 0; i < array_len(handles); ++i) {
             uint64_t val = (dir == 0) ? (i * 2 + 2) : ((63 - i) * 2 + 2);
             handles[i] = avl_u64_insert(&t, val, &ctx);
         }
         avl_u64_check_invariants(test_loc_here(), &t, &ctx);
 
-        for (uint64_t i = 0; i < 64; ++i) {
+        for (uint64_t i = 0; i < array_len(handles); ++i) {
             uint64_t exp = (dir == 0) ? (i * 2 + 2) : ((63 - i) * 2 + 2);
             avl_u64_check_val(test_loc_here(), &t, handles[i], exp);
         }
@@ -318,7 +318,7 @@ static void t_avl_rotations_and_order(void)
 
     uint32_t seen[4] = {0};
     uint32_t cur = lb;
-    for (size_t i = 0; i < 4; ++i) {
+    for (size_t i = 0; i < array_len(seen); ++i) {
         expect_ne(cur, 0u);
         if (cur) avl_u64_check_val(test_loc_here(), &dup, cur, 10ULL);
         seen[i] = cur;
@@ -326,9 +326,9 @@ static void t_avl_rotations_and_order(void)
     }
     expect_eq(cur, d3);
     // All four duplicate handles are distinct and match d1, d2, d4, d5.
-    for (size_t i = 0; i < 4; ++i) {
+    for (size_t i = 0; i < array_len(seen); ++i) {
         expect(seen[i] == d1 || seen[i] == d2 || seen[i] == d4 || seen[i] == d5);
-        for (size_t j = i + 1; j < 4; ++j)
+        for (size_t j = i + 1; j < array_len(seen); ++j)
             expect_ne(seen[i], seen[j]);
     }
 

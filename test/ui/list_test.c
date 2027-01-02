@@ -463,19 +463,19 @@ static void list_fuzz_op_render(struct test_fuzz *fz, struct list_fuzz_state *s)
         s->synced = false;
     }
 
-    if (test_fuzz_chance(fz, 1, 3)) {
-        unit off0 = s->list.scroll.y.off;
-        unit view0 = s->list.scroll.y.view;
-        unit content0 = s->list.scroll.y.content;
+    if (!test_fuzz_chance(fz, 1, 3)) return;
 
-        ui_list_render(&s->list);
-        ui_test_check_render_flush(test_loc_here());
+    unit off0 = s->list.scroll.y.off;
+    unit view0 = s->list.scroll.y.view;
+    unit content0 = s->list.scroll.y.content;
 
-        expect_eq(s->list.scroll.y.off, off0);
-        expect_eq(s->list.scroll.y.view, view0);
-        expect_eq(s->list.scroll.y.content, content0);
-        ui_test_check_measure(test_loc_here(), &s->list.w);
-    }
+    ui_list_render(&s->list);
+    ui_test_check_render_flush(test_loc_here());
+
+    expect_eq(s->list.scroll.y.off, off0);
+    expect_eq(s->list.scroll.y.view, view0);
+    expect_eq(s->list.scroll.y.content, content0);
+    ui_test_check_measure(test_loc_here(), &s->list.w);
 }
 
 static void list_fuzz_op_click(struct test_fuzz *fz, struct list_fuzz_state *s)

@@ -425,14 +425,14 @@ struct pt map_grid_snap(const struct map_grid *g, struct pt world)
     if (g->snap.hex & map_hex_snap_vertex) {
         struct pt verts[6] = {0};
         map_grid_hex_vertices(g, cell, verts);
-        for (size_t i = 0; i < 6; ++i)
+        for (size_t i = 0; i < array_len(verts); ++i)
             map_grid_snap_cand(world, verts[i], &best, &best_d2, &have);
     }
 
     if (g->snap.hex & map_hex_snap_edge) {
         struct pt edges[6] = {0};
         map_grid_hex_edges(g, cell, edges);
-        for (size_t i = 0; i < 6; ++i)
+        for (size_t i = 0; i < array_len(edges); ++i)
             map_grid_snap_cand(world, edges[i], &best, &best_d2, &have);
     }
 

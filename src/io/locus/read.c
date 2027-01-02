@@ -227,9 +227,7 @@ static bool io_locus_r_layer(
     struct str key = {0};
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("id"))) {
-            uint64_t seq = 0;
-            if (!io_r_seq(in, &seq) || seq == 0 || !reader_close(in)) return false;
-            out->id = make_map_id(map_kind_layer, seq);
+            if (!io_r_map_id(in, map_kind_layer, false, &out->id)) return false;
         }
         else if (str_eq(key, str_lit("name"))) {
             if (!io_r_str(in, map_name_max, &out->name)) return false;
@@ -528,6 +526,31 @@ static bool io_locus_r_level_section(
 
 #undef io_locus_r_list_impl
 
+static bool io_locus_r_level_layers(
+        const struct io_sexpr_r_ctx *ctx, struct reader *in,
+        struct map_level *lvl, struct io_locus_lvl_pending *pend)
+{
+    struct str lk = {0};
+    while (reader_next_form(in, &lk)) {
+        if (str_eq(lk, str_lit("layer"))) {
+            if (lvl->layers.len >= map_max_layers) return false;
+            locus_cleanup(map_layer_free) struct map_layer l = {0};
+            struct io_locus_layer_pending lp = {0};
+            if (!io_locus_r_layer(ctx, in, &l, &lp)) {
+                arr_free(&lp.items);
+                return false;
+            }
+            arr_push(&lvl->layers, l);
+            arr_push(&pend->layers, lp);
+            l = (struct map_layer) {0};
+        }
+        else if (!io_r_skip_unknown(ctx, in, lk)) {
+            return false;
+        }
+    }
+    return reader_ok(in) && reader_close(in);
+}
+
 static bool io_locus_r_level(
         const struct io_sexpr_r_ctx *ctx, struct reader *in,
         struct map_level *lvl, struct io_locus_lvl_pending *pend)
@@ -542,17 +565,13 @@ static bool io_locus_r_level(
     struct str key = {0};
     while (reader_next_form(in, &key)) {
         if (str_eq(key, str_lit("id"))) {
-            uint64_t seq = 0;
-            if (!io_r_seq(in, &seq) || seq == 0 || !reader_close(in)) return false;
-            lvl->id = make_map_id(map_kind_level, seq);
+            if (!io_r_map_id(in, map_kind_level, false, &lvl->id)) return false;
         }
         else if (str_eq(key, str_lit("name"))) {
             if (!io_r_str(in, map_name_max, &lvl->name)) return false;
         }
         else if (str_eq(key, str_lit("active-layer"))) {
-            uint64_t seq = 0;
-            if (!io_r_seq(in, &seq) || !reader_close(in)) return false;
-            lvl->active_layer = seq ? make_map_id(map_kind_layer, seq) : map_id_nil;
+            if (!io_r_map_id(in, map_kind_layer, true, &lvl->active_layer)) return false;
         }
         else if (str_eq(key, str_lit("bg"))) {
             if (!io_locus_r_level_bg(ctx, in, lvl)) return false;
@@ -562,25 +581,7 @@ static bool io_locus_r_level(
         }
         else if (str_eq(key, str_lit("layers"))) {
             if (!io_locus_mark_seen(&seen, io_locus_lvl_layers)) return false;
-            struct str lk = {0};
-            while (reader_next_form(in, &lk)) {
-                if (str_eq(lk, str_lit("layer"))) {
-                    if (lvl->layers.len >= map_max_layers) return false;
-                    locus_cleanup(map_layer_free) struct map_layer l = {0};
-                    struct io_locus_layer_pending lp = {0};
-                    if (!io_locus_r_layer(ctx, in, &l, &lp)) {
-                        arr_free(&lp.items);
-                        return false;
-                    }
-                    arr_push(&lvl->layers, l);
-                    arr_push(&pend->layers, lp);
-                    l = (struct map_layer) {0};
-                }
-                else if (!io_r_skip_unknown(ctx, in, lk)) {
-                    return false;
-                }
-            }
-            if (!reader_ok(in) || !reader_close(in)) return false;
+            if (!io_locus_r_level_layers(ctx, in, lvl, pend)) return false;
         }
         else if (!io_locus_r_level_section(
                 &(struct io_locus_lvl_ctx) {

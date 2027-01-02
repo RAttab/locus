@@ -77,7 +77,7 @@ static void image_downscale_horiz_row(
 
             float lin[4] = {0};
             rgba_to_linear_premul(src_row[sx], lin);
-            for (size_t c = 0; c < 4; ++c)
+            for (size_t c = 0; c < array_len(acc); ++c)
                 acc[c] += lin[c] * w;
             w_sum += w;
         }

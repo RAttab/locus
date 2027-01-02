@@ -462,39 +462,44 @@ static bool map_light_preset_read_sun(
     return reader_ok(rc->in) && reader_close(rc->in);
 }
 
+static bool map_light_preset_read_shadows(
+        struct reader *in, bool strict, struct map_light_env *env)
+{
+    struct str sk = {0};
+    while (reader_next_form(in, &sk)) {
+        if (str_eq(sk, str_lit("hard-walls"))) {
+            if (!reader_bool(in, &env->shadows.hard_walls) || !reader_close(in))
+                return false;
+        }
+        else if (str_eq(sk, str_lit("obj-shadows"))) {
+            if (!reader_bool(in, &env->shadows.obj_shadows) || !reader_close(in))
+                return false;
+        }
+        else if (str_eq(sk, str_lit("smooth-obj-edges"))) {
+            if (!reader_bool(in, &env->shadows.smooth_obj_edges) || !reader_close(in))
+                return false;
+        }
+        else if (str_eq(sk, str_lit("soft-obj-shadows"))) {
+            if (!reader_bool(in, &env->shadows.soft_obj_shadows) || !reader_close(in))
+                return false;
+        }
+        else if (str_eq(sk, str_lit("denoise-shadows"))) {
+            if (!reader_bool(in, &env->shadows.denoise_shadows) || !reader_close(in))
+                return false;
+        }
+        else if (!map_light_env_skip_unknown(in, strict)) {
+            return false;
+        }
+    }
+    return reader_ok(in) && reader_close(in);
+}
+
 static bool map_light_preset_read_shadows_ao(
         struct reader *in, struct str key,
         bool compact_defaults, bool strict, struct map_light_env *env)
 {
-    if (str_eq(key, str_lit("shadows"))) {
-        struct str sk = {0};
-        while (reader_next_form(in, &sk)) {
-            if (str_eq(sk, str_lit("hard-walls"))) {
-                if (!reader_bool(in, &env->shadows.hard_walls) || !reader_close(in))
-                    return false;
-            }
-            else if (str_eq(sk, str_lit("obj-shadows"))) {
-                if (!reader_bool(in, &env->shadows.obj_shadows) || !reader_close(in))
-                    return false;
-            }
-            else if (str_eq(sk, str_lit("smooth-obj-edges"))) {
-                if (!reader_bool(in, &env->shadows.smooth_obj_edges) || !reader_close(in))
-                    return false;
-            }
-            else if (str_eq(sk, str_lit("soft-obj-shadows"))) {
-                if (!reader_bool(in, &env->shadows.soft_obj_shadows) || !reader_close(in))
-                    return false;
-            }
-            else if (str_eq(sk, str_lit("denoise-shadows"))) {
-                if (!reader_bool(in, &env->shadows.denoise_shadows) || !reader_close(in))
-                    return false;
-            }
-            else if (!map_light_env_skip_unknown(in, strict)) {
-                return false;
-            }
-        }
-        return reader_ok(in) && reader_close(in);
-    }
+    if (str_eq(key, str_lit("shadows")))
+        return map_light_preset_read_shadows(in, strict, env);
 
     if (compact_defaults) env->ao.enabled = true;
     struct str ak = {0};

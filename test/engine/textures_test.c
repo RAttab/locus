@@ -490,7 +490,7 @@ static void t_textures_recolor_edge_cases_gl(void)
 
     locus_cleanup(image_free) struct image src = image_new(4, 1);
     require(!image_is_nil(src));
-    for (uint32_t x = 0; x < 4; ++x)
+    for (uint32_t x = 0; x < array_len(px_src); ++x)
         *image_at(&src, x, 0) = px_src[x];
 
     uint32_t tex = render_tex_alloc(&src, (struct render_tex_alloc_opts) {

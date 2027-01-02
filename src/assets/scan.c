@@ -766,6 +766,26 @@ struct scan_roots_out
     scan_file_item_arr *prefabs;
 };
 
+static bool scan_collect_prefabs(
+        struct str prefabs_dir, struct assets_scan_ctx *ctx,
+        struct scan_roots_out *out)
+{
+    if (str_empty(prefabs_dir)) return true;
+    if (!assets_norm_root_path(prefabs_dir, out->norm_prefabs)) return true;
+
+    struct str pdir = strbuf_str(out->norm_prefabs);
+    if (!path_is_dir(pdir)) return true;
+
+    struct scan_walk_ctx wc = {
+        .scan_ctx = ctx, .root_ix = UINT32_MAX,
+        .prefabs = out->prefabs,
+    };
+    (void) dir_walk(
+            pdir, (struct dir_walk_opts) { .show_hidden = false, .max_depth = 1U },
+            scan_walk_cb, &wc);
+    return !scan_cancelled(ctx);
+}
+
 static bool scan_collect_roots(
         const struct assets_cfg *cfg, struct str prefabs_dir,
         struct assets_scan_ctx *ctx, struct scan_roots_out *out)
@@ -792,21 +812,7 @@ static bool scan_collect_roots(
         if (scan_cancelled(ctx)) return false;
     }
 
-    if (!str_empty(prefabs_dir)) {
-        if (assets_norm_root_path(prefabs_dir, out->norm_prefabs)) {
-            struct str pdir = strbuf_str(out->norm_prefabs);
-            if (path_is_dir(pdir)) {
-                struct scan_walk_ctx wc = {
-                    .scan_ctx = ctx, .root_ix = UINT32_MAX,
-                    .prefabs = out->prefabs,
-                };
-                (void) dir_walk(
-                        pdir, (struct dir_walk_opts) { .show_hidden = false, .max_depth = 1U },
-                        scan_walk_cb, &wc);
-                if (scan_cancelled(ctx)) return false;
-            }
-        }
-    }
+    if (!scan_collect_prefabs(prefabs_dir, ctx, out)) return false;
 
     arr_sort(out->packs, scan_file_item_cmp);
     arr_sort(out->loose, scan_file_item_cmp);

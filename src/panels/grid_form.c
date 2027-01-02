@@ -651,46 +651,55 @@ static void panels_grid_form_switch_mode(
 // sizing & grid events
 // -----------------------------------------------------------------------------
 
+static void panels_grid_form_apply_paper_preset(struct panels_grid_form *f)
+{
+    panels_grid_form_read_paper_inputs(f);
+    enum map_paper_id pid = panels_grid_selected_paper(f);
+    const struct map_paper *p = map_paper_get(pid);
+    if (!p) return;
+
+    double cin = map_grid_default_cell_in;
+    bool had_cin = panels_grid_form_get_cell_in(f, &cin);
+    bool unit_changed = (f->paper.unit != p->unit);
+    f->paper.unit = p->unit;
+    f->paper.w_in = p->w_in;
+    f->paper.h_in = p->h_in;
+    (void) ui_dropdown_select(&f->ui.paper.unit, (uint64_t) p->unit + 1U);
+    panels_grid_form_write_paper_inputs(f);
+    if (unit_changed) {
+        panels_grid_form_sync_unit_ui(f);
+        if (had_cin) panels_grid_form_set_cell_in(f, cin);
+    }
+}
+
+static bool panels_grid_form_apply_paper_unit(struct panels_grid_form *f)
+{
+    panels_grid_form_read_paper_inputs(f);
+    double cin = map_grid_default_cell_in;
+    bool had_cin = panels_grid_form_get_cell_in(f, &cin);
+    uint64_t uid = ui_dropdown_selected(&f->ui.paper.unit);
+    enum map_paper_unit next = (uid > 0 && uid <= map_paper_unit_len)
+        ? (enum map_paper_unit) (uid - 1U) : map_paper_in;
+    if (next == f->paper.unit) return false;
+
+    f->paper.unit = next;
+    panels_grid_form_sync_unit_ui(f);
+    panels_grid_form_write_paper_inputs(f);
+    if (had_cin) panels_grid_form_set_cell_in(f, cin);
+    return true;
+}
+
 static uint32_t panels_grid_form_event_print(struct panels_grid_form *f)
 {
     uint32_t ev = panels_grid_ev_none;
 
     if (ui_dropdown_event(&f->ui.paper.preset)) {
-        panels_grid_form_read_paper_inputs(f);
-        enum map_paper_id pid = panels_grid_selected_paper(f);
-        const struct map_paper *p = map_paper_get(pid);
-        if (p) {
-            double cin = map_grid_default_cell_in;
-            bool had_cin = panels_grid_form_get_cell_in(f, &cin);
-            bool unit_changed = (f->paper.unit != p->unit);
-            f->paper.unit = p->unit;
-            f->paper.w_in = p->w_in;
-            f->paper.h_in = p->h_in;
-            (void) ui_dropdown_select(&f->ui.paper.unit, (uint64_t) p->unit + 1U);
-            panels_grid_form_write_paper_inputs(f);
-            if (unit_changed) {
-                panels_grid_form_sync_unit_ui(f);
-                if (had_cin) panels_grid_form_set_cell_in(f, cin);
-            }
-        }
+        panels_grid_form_apply_paper_preset(f);
         ev |= panels_grid_ev_changed;
     }
 
-    if (ui_dropdown_event(&f->ui.paper.unit)) {
-        panels_grid_form_read_paper_inputs(f);
-        double cin = map_grid_default_cell_in;
-        bool had_cin = panels_grid_form_get_cell_in(f, &cin);
-        uint64_t uid = ui_dropdown_selected(&f->ui.paper.unit);
-        enum map_paper_unit next = (uid > 0 && uid <= map_paper_unit_len)
-            ? (enum map_paper_unit) (uid - 1U) : map_paper_in;
-        if (next != f->paper.unit) {
-            f->paper.unit = next;
-            panels_grid_form_sync_unit_ui(f);
-            panels_grid_form_write_paper_inputs(f);
-            if (had_cin) panels_grid_form_set_cell_in(f, cin);
-            ev |= panels_grid_ev_changed;
-        }
-    }
+    if (ui_dropdown_event(&f->ui.paper.unit) && panels_grid_form_apply_paper_unit(f))
+        ev |= panels_grid_ev_changed;
 
     if (ui_button_event(&f->ui.paper.swap)) {
         panels_grid_form_read_paper_inputs(f);

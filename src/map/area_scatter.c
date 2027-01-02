@@ -93,6 +93,20 @@ static bool map_scatter_seg_clear(
     return true;
 }
 
+static bool map_scatter_edge_hits_quad(
+        const struct pt *corners, size_t n, struct bbox obb_bb, struct pt a, struct pt b)
+{
+    struct bbox ebb = make_bbox(
+            locus_min(a.x, b.x), locus_min(a.y, b.y),
+            locus_max(a.x, b.x), locus_max(a.y, b.y));
+    if (!bbox_intersects(ebb, obb_bb)) return false;
+    for (size_t k = 0; k < n; ++k) {
+        if (geom_segs_intersect(corners[k], corners[(k + 1) % n], a, b))
+            return true;
+    }
+    return false;
+}
+
 static bool map_scatter_accept_contain(
         const struct poly *poly, const struct bbox *ring_bbs,
         struct pt pos, double hw, double hh, double angle, double margin)
@@ -125,12 +139,12 @@ static bool map_scatter_accept_contain(
         pt_add(pt_add(pos, ax), ay),
         pt_add(pt_sub(pos, ax), ay),
     };
-    for (size_t k = 0; k < 4; ++k) {
+    for (size_t k = 0; k < array_len(corners); ++k) {
         if (!pt_finite(corners[k]) || !poly_contains(poly, corners[k]))
             return false;
     }
 
-    struct bbox obb_bb = bbox_from_pts(corners, 4);
+    struct bbox obb_bb = bbox_from_pts(corners, array_len(corners));
     for (size_t r = 0; r < poly->rings.len; ++r) {
         struct poly_ring ring = poly->rings.v[r];
         if (ring.len < 2 || !bbox_intersects(ring_bbs[r], obb_bb)) continue;
@@ -144,14 +158,8 @@ static bool map_scatter_accept_contain(
         for (uint32_t i = 0; i < ring.len; ++i) {
             struct pt a = pts[i];
             struct pt b = pts[(i + 1 == ring.len) ? 0 : (i + 1)];
-            struct bbox ebb = make_bbox(
-                    locus_min(a.x, b.x), locus_min(a.y, b.y),
-                    locus_max(a.x, b.x), locus_max(a.y, b.y));
-            if (!bbox_intersects(ebb, obb_bb)) continue;
-            for (size_t k = 0; k < 4; ++k) {
-                if (geom_segs_intersect(corners[k], corners[(k + 1) & 3], a, b))
-                    return false;
-            }
+            if (map_scatter_edge_hits_quad(corners, array_len(corners), obb_bb, a, b))
+                return false;
         }
     }
     return true;

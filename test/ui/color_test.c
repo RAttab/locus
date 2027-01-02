@@ -627,16 +627,16 @@ static void color_fuzz_op_render(struct test_fuzz *fz, struct color_fuzz_state *
         }
     }
 
-    if (test_fuzz_chance(fz, 1, 3)) {
-        struct rect pop0 = ui_color_popover_rect();
-        ui_color_render(&s->c[0]);
-        ui_color_render(&s->c[1]);
-        ui_overlay_render();
-        ui_test_check_render_flush(test_loc_here());
-        expect(rect_eq(ui_color_popover_rect(), pop0));
-        ui_test_check_measure(test_loc_here(), &s->c[0].w);
-        ui_test_check_measure(test_loc_here(), &s->c[1].w);
-    }
+    if (!test_fuzz_chance(fz, 1, 3)) return;
+
+    struct rect pop0 = ui_color_popover_rect();
+    ui_color_render(&s->c[0]);
+    ui_color_render(&s->c[1]);
+    ui_overlay_render();
+    ui_test_check_render_flush(test_loc_here());
+    expect(rect_eq(ui_color_popover_rect(), pop0));
+    ui_test_check_measure(test_loc_here(), &s->c[0].w);
+    ui_test_check_measure(test_loc_here(), &s->c[1].w);
 }
 
 static void t_color_fuzz(void)

@@ -125,7 +125,7 @@ static void widgets_fuzz_populate_table(struct widgets_fuzz_state *s)
     ui_table_clear(&s->table);
     static const char *const names[5] = { "Wall", "Door", "Torch", "Pillar", "Stair" };
     static const char *const vals[5] = { "12", "4", "90", "18", "3" };
-    for (size_t i = 0; i < 5; ++i) {
+    for (size_t i = 0; i < array_len(names); ++i) {
         struct ui_table_row_opts opts = {
             .icon = (i == 0) ? icon_folder : icon_nil,
             .disabled = (i == 2),

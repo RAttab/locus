@@ -230,7 +230,7 @@ static void t_hset_sparse_clone(void)
     utils_find_colliding_keys(&coll[8], 1, 127, 64, 1);
 
     struct hset *casc = nullptr;
-    for (size_t i = 0; i < 9; ++i)
+    for (size_t i = 0; i < array_len(coll); ++i)
         casc = hset_put(casc, coll[i]);
     for (size_t i = 0; i < 7; ++i)
         expect(hset_del(casc, coll[i]));

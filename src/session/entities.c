@@ -104,16 +104,7 @@ static map_id session_push_add_path(map_id layer_id, const struct map_path *src,
     c->snap.path = map_path_clone(src);
 
     session_delta_mark_begin();
-    float mh = 0.0f;
-    bool inf = false;
-    enum session_light_domain dom = session_light_caster_dom(sess.map, layer_id, &mh, &inf);
-    session_record_light_edit((struct session_light_edit) {
-        .level_id = map_entity_level_id(sess.map, layer_id),
-        .domains = dom,
-        .inf_height = inf,
-        .max_h = mh,
-        .box = map_path_bounds(src),
-    });
+    session_record_caster_light_edit(layer_id, map_path_bounds(src));
 
     if (!session_push_hist(
             &session_hist_add_ops, c, str_lit("Add Path"), 0, sizeof(*c),
@@ -529,30 +520,34 @@ static bool session_move_collect_leaf(
     return true;
 }
 
+static bool session_move_collect_id(
+        struct session_hist_move_ents *c, struct htable *seen,
+        map_id id, double dx, double dy, bool *saw_valid)
+{
+    if (map_entity_kind(sess.map, id) != map_kind_group)
+        return session_move_collect_leaf(c, seen, id, dx, dy, saw_valid);
+
+    *saw_valid = true;
+    locus_cleanup(arr_cleanup) map_id_arr leaves = {0};
+    map_group_collect_leaves(sess.map, id, &leaves);
+    for (size_t j = 0; j < leaves.len; ++j) {
+        if (!session_move_collect_leaf(c, seen, leaves.v[j], dx, dy, saw_valid))
+            return false;
+    }
+    return true;
+}
+
 bool session_move_entities(
         const map_id *ids, size_t len, double dx, double dy, uint64_t coalesce_key)
 {
     if (!sess.map || !ids || !len || !isfinite(dx) || !isfinite(dy)) return false;
 
     locus_cleanup(htable_free) struct htable seen = {0};
-    locus_cleanup(arr_cleanup) map_id_arr leaves = {0};
     struct session_hist_move_ents *c = mem_alloc_t(c);
     bool saw_valid = false;
 
     for (size_t i = 0; i < len; ++i) {
-        map_id id = ids[i];
-        if (map_entity_kind(sess.map, id) == map_kind_group) {
-            saw_valid = true;
-            map_group_collect_leaves(sess.map, id, &leaves);
-            for (size_t j = 0; j < leaves.len; ++j) {
-                if (!session_move_collect_leaf(c, &seen, leaves.v[j], dx, dy, &saw_valid)) {
-                    session_hist_move_ents_free(c);
-                    return false;
-                }
-            }
-            continue;
-        }
-        if (!session_move_collect_leaf(c, &seen, id, dx, dy, &saw_valid)) {
+        if (!session_move_collect_id(c, &seen, ids[i], dx, dy, &saw_valid)) {
             session_hist_move_ents_free(c);
             return false;
         }

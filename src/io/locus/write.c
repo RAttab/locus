@@ -336,52 +336,55 @@ static void io_w_level(
     writer_close(w);
 }
 
+static void io_w_embedded_asset(struct writer *w, const struct io_embed_asset *ea)
+{
+    writer_open_nl(w);
+    writer_sym_cstr(w, "asset");
+    writer_field_path(w, "uri", strbuf_str(&ea->uri));
+
+    struct str kstr = io_embed_kind_str(ea->kind);
+    if (kstr.len) writer_field_sym(w, "kind", kstr);
+    else writer_field_u64(w, "kind", ea->kind);
+
+    writer_field_u64(w, "flags", ea->flags);
+    writer_field_u64(w, "w", ea->w);
+    writer_field_u64(w, "h", ea->h);
+
+    if (ea->color_override.enabled) {
+        writer_open_nl(w);
+        writer_sym_cstr(w, "color-override");
+        writer_bool(w, true);
+        writer_f64(w, (double) ea->color_override.min_redness);
+        writer_f64(w, (double) ea->color_override.red_tolerance);
+        writer_f64(w, (double) ea->color_override.min_saturation);
+        writer_close(w);
+    }
+
+    if (ea->links.len > 0) {
+        writer_open_nl(w);
+        writer_sym_cstr(w, "links");
+        for (size_t j = 0; j < ea->links.len; ++j) {
+            const struct io_embed_link *lk = &ea->links.v[j];
+            struct str lstr = io_embed_link_str(lk->kind);
+            writer_open_nl(w);
+            if (lstr.len) writer_sym(w, lstr);
+            else writer_u64(w, lk->kind);
+            writer_path(w, strbuf_str(&lk->target_uri));
+            writer_close(w);
+        }
+        writer_close(w);
+    }
+
+    writer_field_bytes(w, "data", ea->bytes.v, ea->bytes.len);
+    writer_close(w);
+}
+
 static void io_w_embedded_assets(struct writer *w, const io_embed_asset_arr *embeds)
 {
     writer_open_nl(w);
     writer_sym_cstr(w, "embedded-assets");
-    for (size_t i = 0; i < embeds->len; ++i) {
-        const struct io_embed_asset *ea = &embeds->v[i];
-        writer_open_nl(w);
-        writer_sym_cstr(w, "asset");
-        writer_field_path(w, "uri", strbuf_str(&ea->uri));
-
-        struct str kstr = io_embed_kind_str(ea->kind);
-        if (kstr.len) writer_field_sym(w, "kind", kstr);
-        else writer_field_u64(w, "kind", ea->kind);
-
-        writer_field_u64(w, "flags", ea->flags);
-        writer_field_u64(w, "w", ea->w);
-        writer_field_u64(w, "h", ea->h);
-
-        if (ea->color_override.enabled) {
-            writer_open_nl(w);
-            writer_sym_cstr(w, "color-override");
-            writer_bool(w, true);
-            writer_f64(w, (double) ea->color_override.min_redness);
-            writer_f64(w, (double) ea->color_override.red_tolerance);
-            writer_f64(w, (double) ea->color_override.min_saturation);
-            writer_close(w);
-        }
-
-        if (ea->links.len > 0) {
-            writer_open_nl(w);
-            writer_sym_cstr(w, "links");
-            for (size_t j = 0; j < ea->links.len; ++j) {
-                const struct io_embed_link *lk = &ea->links.v[j];
-                struct str lstr = io_embed_link_str(lk->kind);
-                writer_open_nl(w);
-                if (lstr.len) writer_sym(w, lstr);
-                else writer_u64(w, lk->kind);
-                writer_path(w, strbuf_str(&lk->target_uri));
-                writer_close(w);
-            }
-            writer_close(w);
-        }
-
-        writer_field_bytes(w, "data", ea->bytes.v, ea->bytes.len);
-        writer_close(w);
-    }
+    for (size_t i = 0; i < embeds->len; ++i)
+        io_w_embedded_asset(w, &embeds->v[i]);
     writer_close(w);
 }
 

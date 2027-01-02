@@ -117,6 +117,18 @@ static void panels_prefs_update_preset_summary(struct panels_prefs *pr)
     }
 }
 
+static uint64_t panels_prefs_find_export_dd_id(
+        const struct io_export_preset_cfg *ecfg, struct str ep)
+{
+    if (!ep.len) return panels_prefs_export_auto_id;
+    for (size_t i = 0; i < ecfg->user.len; ++i) {
+        if (str_eq_ci(strbuf_str(&ecfg->user.v[i].name), ep))
+            return panels_prefs_export_user_base + (uint64_t) i;
+    }
+    const struct io_export_preset *b = io_export_preset_find_any(ep);
+    return b ? (panels_prefs_builtin_base + (uint64_t) b->id) : panels_prefs_export_auto_id;
+}
+
 static void panels_prefs_sync_preset_export_dd(struct panels_prefs *pr)
 {
     struct ui_dropdown *dd = &pr->ui.presets.exp_preset;
@@ -146,21 +158,8 @@ static void panels_prefs_sync_preset_export_dd(struct panels_prefs *pr)
     uint64_t sel_id = panels_prefs_export_auto_id;
     if (u) {
         ui_widget_enable(dd);
-        struct str ep = str_trim(strbuf_str(&u->export_preset));
-        if (ep.len) {
-            bool matched = false;
-            for (size_t i = 0; i < ecfg->user.len; ++i) {
-                if (str_eq_ci(strbuf_str(&ecfg->user.v[i].name), ep)) {
-                    sel_id = panels_prefs_export_user_base + (uint64_t) i;
-                    matched = true;
-                    break;
-                }
-            }
-            if (!matched) {
-                const struct io_export_preset *b = io_export_preset_find_any(ep);
-                if (b) sel_id = panels_prefs_builtin_base + (uint64_t) b->id;
-            }
-        }
+        sel_id = panels_prefs_find_export_dd_id(
+                ecfg, str_trim(strbuf_str(&u->export_preset)));
     }
     else {
         ui_widget_disable(dd);
