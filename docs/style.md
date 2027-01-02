@@ -154,7 +154,9 @@ constants (reserve `UPPER_SNAKE_CASE` only for standard/library macros like
   - Use `constexpr` for all compile-time constants (`constexpr size_t cap = 64;`)
     instead of anonymous `enum`s or `#define` numeric macros. Reserve `enum`
     strictly for actual enumerations of distinct variants with a fixed
-    underlying type.
+    underlying type. Because C23 `constexpr` forbids non-null pointer
+    initializers, use `static const` for vtables, codec descriptors, and
+    tables holding function pointers or non-null addresses.
   - Use `nullptr` for null pointers.
   - Use unnamed parameters in function definitions when a parameter is unused
     (`void chrome_log_msg(enum status_type type, const char *msg, size_t)`).

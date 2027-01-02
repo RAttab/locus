@@ -84,6 +84,10 @@ OpenGL version header).
     `str_hash_key_ci()`) intentionally assume collision-free keys at Locus's scale
     (see `src/utils/hash.h`); do **not** flag omitted string-equality collision
     fallbacks.
+- **Asset URI control-byte contract (`>= 0x20`)**: S-expression `$"..."` path
+  literals reject all bytes `< 0x20`; verify every asset ingestion, index, embed,
+  `map`, and `session` URI boundary validates `>= 0x20` (`map_asset_uri_valid()` /
+  `io_uri_path_valid()`), not just `'\0'`.
 - **Control flow & cross-function threshold gaps**: Watch for accidental
   short-circuiting of side-effectful calls (`if (a_event() || b_event())`),
   missing `break`s, stale state across reset/re-init cycles, and dead-zone gaps
@@ -160,6 +164,15 @@ OpenGL version header).
   widgets that hold a local `pressed` state must reset it whenever
   `!ui_capture_is(&w)` so a modal or popup stealing capture mid-click cannot
   trigger a phantom click on a later release.
+- **Overlay panel binding & focus handoff**: Interactive popups/overlays hosting
+  widgets (such as `ui_scroll` or `ui_input`) must bind a real `ui_panel` and pass
+  it to `ui_overlay_push()` (never `nullptr`, which `ui_overlay_blocks_panel()`
+  always blocks) and acquire focus onto the overlay panel on open so keystrokes
+  cannot leak into occluded panels.
+- **Mid-drag mode switches & commands**: Verify ruler toggles, right-button pan
+  activation, and selection-mutating shortcuts (`Ctrl+A`, delete, undo) either
+  cancel active tool/gizmo/ruler/text drags cleanly or ignore non-cancel commands
+  while a drag is active.
 - **Custom widget dirtying**: Verify custom widgets whose setters mutate their
   measured `w.size` call `ui_widget_dirty(w)` so `ui_layout_solve()` does not skip
   re-measure.
@@ -277,7 +290,9 @@ loop introduced in the diff, and cross-check each against `src/utils.md`,
   complexity/shape rules are owned by Track C). Treat `check-style.py` as binding
   and `check-smells.py` strictly as **advisory triage input**—inspect the source
   before recommending any smell fix, and drop hits that fail the payoff-vs-churn
-  filter (e.g., thin typed accessors, flat parsers, or valid test fixtures).
+  filter (e.g., thin typed accessors, flat or format-specific codec parsers like
+  `io_dd_parse_*` flagged by `layering`, symmetric public header `dead_api`
+  companions/utilities kept for API consistency, or valid test fixtures).
 - **Visual vs. behaviour constants**: Verify every new visual constant or layout
   metric used by chrome, panel, canvas, or widget renderers (colors, stroke widths,
   handle radii/stem lengths, gizmo dimensions, dash/padding tokens, drawer/modal
@@ -398,7 +413,11 @@ surfacing optional cuts with explicit tradeoffs.
   touched headers and every state/generation field in touched structs for
   zero-caller leftovers (`*_unregister()`, unused `*_gen()` counters), redundant
   post-init setters (`*_set_hooks()` when callbacks belong in `*_init()`), or
-  obsolete polling fields superseded by topics/events.
+  obsolete polling fields superseded by topics/events. Distinguish dead internal
+  helpers or true post-refactor leftovers from symmetric public header APIs (e.g.,
+  `*_parse()` companions to `*_str()`, widget setters, or standalone utilities
+  like `geom/vis`): never delete ambiguous public APIs autonomously—list them in
+  the review report for a human call.
 - **Ambient state & global behavioral flags**: Flag hidden global push/pop context
   stacks (when callers already have the parameter in scope) and global behavioral
   flags in shared metadata (when the active component/tool can consume events

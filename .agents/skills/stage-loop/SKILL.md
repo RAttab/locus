@@ -25,7 +25,13 @@ unstuck automatically. Inline specs directly in leaf worker prompts (never point
 worker `run_command` calls at parent brain/artifact directories outside the worker's
 sandbox), forbid nested `run_workflow`/`invoke_subagent` calls in leaf workers, and
 have workers revert mutation defects via `edit_file` (leaving `git` writes to the
-parent) so workers never stall on permission prompts:
+parent) so workers never stall on permission prompts. When fanning out parallel
+leaf workers on strictly disjoint files in `Workspace: "inherit"`, forbid
+concurrent `make` runs (which race on `build/`), and have each worker syntax-check
+its modified unity TU(s) read-only via `gcc -fsyntax-only -std=gnu23 -D_GNU_SOURCE
+-Isrc -Isrc/engine -Wall -Wextra -Werror src/<mod>.c` (and `test/<mod>_test.c`
+when tests are edited; remember `test/assert.h` uses `require(expect_ne(...))`,
+not `require_ne`) before returning so compile typos never leak to the parent:
 
 | Tag | Subagent `Model` | Scope |
 | :--- | :--- | :--- |
