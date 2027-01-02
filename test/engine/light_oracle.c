@@ -445,13 +445,13 @@ static void light_oracle_eval_sun_px(
                             &rc->sc->roof, p, rdir, locus_max(s_r - margin, 0.0));
                 if (transit) sky = 1.0f - env->sun.indoor_atten;
             }
-            for (int c = 0; c < 3; ++c) t[c] *= sky;
+            for (size_t c = 0; c < array_len(t); ++c) t[c] *= sky;
         }
-        for (int c = 0; c < 3; ++c) acc[c] += t[c];
+        for (size_t c = 0; c < array_len(acc); ++c) acc[c] += t[c];
     }
 
     float inv_n = 1.0f / (float) n;
-    for (int c = 0; c < 3; ++c) lin[c] += rc->sun_col[c] * acc[c] * inv_n;
+    for (size_t c = 0; c < array_len(acc); ++c) lin[c] += rc->sun_col[c] * acc[c] * inv_n;
 }
 
 static float light_oracle_eval_local_rad_cone(
@@ -469,17 +469,18 @@ static float light_oracle_eval_local_rad_cone(
     if (r_core > 0.0f) {
         if (d <= (double) r_core) {
             float t = powf(locus_bound(1.0f - (float) d / r_core, 0.0f, 1.0f), k_core);
-            for (int c = 0; c < 3; ++c) out_rad[c] = col_e[c] + (col_c[c] - col_e[c]) * t;
+            for (size_t c = 0; c < array_len(col_c); ++c)
+                out_rad[c] = col_e[c] + (col_c[c] - col_e[c]) * t;
         }
         else {
             float span = locus_max(r_out - r_core, 1e-4f);
             float t = powf(locus_bound(1.0f - ((float) d - r_core) / span, 0.0f, 1.0f), k_halo);
-            for (int c = 0; c < 3; ++c) out_rad[c] = col_e[c] * t;
+            for (size_t c = 0; c < array_len(col_e); ++c) out_rad[c] = col_e[c] * t;
         }
     }
     else {
         float t = powf(locus_bound(1.0f - (float) d / locus_max(r_out, 1e-4f), 0.0f, 1.0f), k_core);
-        for (int c = 0; c < 3; ++c) out_rad[c] = col_c[c] * t;
+        for (size_t c = 0; c < array_len(col_c); ++c) out_rad[c] = col_c[c] * t;
     }
 
     if (src->spread <= 0.0f || d <= 1e-4) return 1.0f;
@@ -507,7 +508,7 @@ static void light_oracle_eval_local_px(
     if (cone <= 0.0f) return;
 
     if (d <= 1e-4) {
-        for (int c = 0; c < 3; ++c) lin[c] += rad[c] * cone;
+        for (size_t c = 0; c < array_len(rad); ++c) lin[c] += rad[c] * cone;
         return;
     }
 
@@ -561,11 +562,11 @@ static void light_oracle_eval_local_px(
         };
         float t[3] = {0};
         light_oracle_trace_ray_ex(rc->sc, &ray, t);
-        for (int c = 0; c < 3; ++c) acc[c] += t[c];
+        for (size_t c = 0; c < array_len(acc); ++c) acc[c] += t[c];
     }
 
     float inv_n = cone / (float) n_samples;
-    for (int c = 0; c < 3; ++c) lin[c] += rad[c] * acc[c] * inv_n;
+    for (size_t c = 0; c < array_len(rad); ++c) lin[c] += rad[c] * acc[c] * inv_n;
 }
 
 static void light_oracle_render_rows(struct worker *, void *raw)

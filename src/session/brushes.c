@@ -66,16 +66,8 @@ map_id session_add_brush(map_id layer_id, const struct map_brush *src)
     c->snap = map_brush_clone(src);
 
     session_delta_mark_begin();
-    float mh = 0.0f;
-    bool inf = false;
-    enum session_light_domain dom = session_light_caster_dom(sess.map, layer_id, &mh, &inf);
-    session_record_light_edit((struct session_light_edit) {
-        .level_id = map_entity_level_id(sess.map, layer_id),
-        .domains = dom,
-        .inf_height = inf,
-        .max_h = mh,
-        .box = src->chunks.len ? map_brush_bounds(src) : bbox_nil(),
-    });
+    session_record_caster_light_edit(
+            layer_id, src->chunks.len ? map_brush_bounds(src) : bbox_nil());
 
     if (!session_push_hist(
             &session_hist_add_brush_ops, c, str_lit("Add Brush"), 0, sizeof(*c),
@@ -460,10 +452,11 @@ static void session_brush_stroke_cancel_impl(bool emit)
 
     bool need_emit = emit &&
         (sess.brush_stroke.created.id != map_id_nil || sess.brush_stroke.dirty);
+    bool deleted_created = false;
 
     if (sess.map) {
         if (sess.brush_stroke.created.id != map_id_nil) {
-            (void) map_del_entity(sess.map, sess.brush_stroke.created.id);
+            deleted_created = map_del_entity(sess.map, sess.brush_stroke.created.id);
         }
         else {
             for (size_t i = 0; i < sess.brush_stroke.targets.len; ++i) {
@@ -476,21 +469,12 @@ static void session_brush_stroke_cancel_impl(bool emit)
 
     map_id cancel_layer = sess.brush_stroke.layer_id;
     session_brush_stroke_clear_buffers();
-    if (need_emit) {
-        assert(map_validate(sess.map));
-        float mh = 0.0f;
-        bool inf = false;
-        enum session_light_domain dom = session_light_caster_dom(
-                sess.map, cancel_layer, &mh, &inf);
-        session_record_light_edit((struct session_light_edit) {
-            .level_id = map_entity_level_id(sess.map, cancel_layer),
-            .domains = dom,
-            .inf_height = inf,
-            .max_h = mh,
-            .box = bbox_nil(),
-        });
-        session_emit(session_topic_entities);
-    }
+    if (!need_emit) return;
+
+    assert(map_validate(sess.map));
+    session_record_caster_light_edit(cancel_layer, bbox_nil());
+    if (deleted_created) session_emit_post_hist(session_topic_entities);
+    else session_emit(session_topic_entities);
 }
 
 void session_brush_stroke_cancel(void)
@@ -695,7 +679,7 @@ hist_id session_brush_stroke_commit(struct str label)
             session_brush_stroke_clear_buffers();
             if (br) (void) map_del_entity(sess.map, tmp_id);
             assert(map_validate(sess.map));
-            session_emit(session_topic_entities);
+            session_emit_post_hist(session_topic_entities);
             return hist_id_nil;
         }
     }
@@ -736,22 +720,12 @@ hist_id session_brush_stroke_commit(struct str label)
     }
 
     session_delta_mark_begin();
-    float mh = 0.0f;
-    bool inf = false;
-    enum session_light_domain dom = session_light_caster_dom(
-            sess.map, stroke_layer, &mh, &inf);
-    session_record_light_edit((struct session_light_edit) {
-        .level_id = map_entity_level_id(sess.map, stroke_layer),
-        .domains = dom,
-        .inf_height = inf,
-        .max_h = mh,
-        .box = bbox_nil(),
-    });
+    session_record_caster_light_edit(stroke_layer, bbox_nil());
 
     struct str lbl = label.len ? label : str_lit("Brush Stroke");
-    return session_push_hist_applied(
+    return session_push_hist_ex(
             &session_hist_brush_stroke_ops, c, lbl, 0, sizeof(*c),
-            session_topic_entities | session_topic_history, true);
+            session_topic_entities | session_topic_history, true, true);
 
 fail:
     session_hist_brush_stroke_free(c);

@@ -176,15 +176,15 @@ static void t_tri_convex_and_pentagram(void)
     {
         locus_cleanup(poly_free) struct poly p = {0};
         struct pt star[5] = {0};
-        for (size_t i = 0; i < 5; ++i) {
-            double a = (double) ((i * 2) % 5) * (2.0 * M_PI / 5.0) + 0.314;
+        for (size_t i = 0; i < array_len(star); ++i) {
+            double a = (double) ((i * 2) % array_len(star)) * (2.0 * M_PI / 5.0) + 0.314;
             star[i] = make_pt(100.0 * cos(a), 100.0 * sin(a));
         }
-        poly_add_ring(&p, star, 5, poly_ring_outer);
+        poly_add_ring(&p, star, array_len(star), poly_ring_outer);
 
         // Verify all 5 corners are strictly CW convex (so only Y-reversal check catches it!).
-        for (size_t i = 0; i < 5; ++i) {
-            expect_gt(pt_orient(star[(i + 4) % 5], star[i], star[(i + 1) % 5]), 0.0);
+        for (size_t i = 0; i < array_len(star); ++i) {
+            expect_gt(pt_orient(star[(i + 4) % array_len(star)], star[i], star[(i + 1) % array_len(star)]), 0.0);
         }
 
         // Fast-path fan from v0 would make v0 the apex of all 3 triangles.
@@ -1478,21 +1478,22 @@ static void tri_fuzz_random(struct test_fuzz *fz, struct poly *p, struct mesh *m
         expect(mesh->verts.len == 0U && mesh->elems.len == 0U && !mesh->edge_aa);
     }
 
-    if (!injected_nonfinite && test_fuzz_bool(fz)) {
-        locus_cleanup(poly_free) struct poly clean = {0};
-        if (poly_clean(p, &clean) && clean.rings.len > 0 && poly_area(&clean) > 0.0) {
-            locus_cleanup(mesh_free) struct mesh cmesh = {0};
-            if (expect(poly_triangulate(&clean, &cmesh))) {
-                struct bbox cbb = poly_bounds(&clean);
-                double cscale = fmax(1.0, fabs(base) + 500.0 * scale);
-                double span = fmax(bbox_w(cbb), bbox_h(cbb));
-                double eps = fmax(1e-16, fmax(poly_area(&clean) * 1e-6,
-                        32.0 * DBL_EPSILON * cscale * span));
-                tri_check_valid_mesh(test_loc_here(), &clean, &cmesh, true, eps, true);
-                tri_fuzz_check_coverage_and_uv(test_loc_here(), fz, &clean, &cmesh);
-            }
-        }
-    }
+    if (injected_nonfinite || !test_fuzz_bool(fz)) return;
+
+    locus_cleanup(poly_free) struct poly clean = {0};
+    if (!poly_clean(p, &clean) || clean.rings.len == 0 || poly_area(&clean) <= 0.0)
+        return;
+
+    locus_cleanup(mesh_free) struct mesh cmesh = {0};
+    if (!expect(poly_triangulate(&clean, &cmesh))) return;
+
+    struct bbox cbb = poly_bounds(&clean);
+    double cscale = fmax(1.0, fabs(base) + 500.0 * scale);
+    double span = fmax(bbox_w(cbb), bbox_h(cbb));
+    double eps = fmax(1e-16, fmax(poly_area(&clean) * 1e-6,
+            32.0 * DBL_EPSILON * cscale * span));
+    tri_check_valid_mesh(test_loc_here(), &clean, &cmesh, true, eps, true);
+    tri_fuzz_check_coverage_and_uv(test_loc_here(), fz, &clean, &cmesh);
 }
 
 static void tri_fuzz_one(struct test_fuzz *fz, struct poly *p, struct mesh *mesh)

@@ -158,6 +158,18 @@ static void light_cull_sun_walls(struct render_light *rl)
     double pen_slope = (raw_pen > 1e-5f) ? (double) raw_pen : 0.0;
     double slope_min = fmax(tan_elev - pen_slope, 1e-4);
 
+    double roof_back = 0.0;
+    bool has_roof_seal = rl->env.roof_mask && rl->env.roof_height > 0.0f;
+    if (has_roof_seal) {
+        struct render_proj ra = render_proj_is_nil(rl->env.roof_area)
+            ? render_proj_rect(render_target_area(rl->env.roof_mask))
+            : rl->env.roof_area;
+        struct dim rvp = render_target_viewport(rl->env.roof_mask);
+        roof_back = 3.0 * fmax(
+                ra.w / (double) locus_max(rvp.w, (unit) 1),
+                ra.h / (double) locus_max(rvp.h, (unit) 1));
+    }
+
     for (size_t i = 0; i < rl->gpu.walls.len; ++i) {
         const struct gpu_wall *w = &rl->gpu.walls.v[i];
         double pa = pt_dot(pt_sub(make_pt(w->ab[0], w->ab[1]), center), d);
@@ -169,6 +181,8 @@ static void light_cull_sun_walls(struct render_light *rl)
             struct bbox w_box = light_wall_bbox(w, 0.0);
             double h_eff = fmax((double) w->h_op_bleed[0], (double) rl->env.roof_height);
             double s_max = h_eff / slope_min;
+            if (has_roof_seal && (double) w->h_op_bleed[0] >= (double) rl->env.roof_height - 1e-3)
+                s_max += roof_back;
             struct bbox shadow_box = bbox_union(
                     w_box,
                     bbox_pad(bbox_shift(w_box, vx * s_max, vy * s_max),

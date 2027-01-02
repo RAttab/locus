@@ -267,6 +267,8 @@ static void t_cfg_unknown_and_malformed(void)
     cfg_check_invalid_mem(test_loc_here(), "neg_tile_size", "(assets (tile_size -5))");
     cfg_check_invalid_mem(test_loc_here(), "bad_kind", "(assets (roots (root (id \"a\") (path \"/a\") (kind bogus))))");
     cfg_check_invalid_mem(test_loc_here(), "empty_root_id", "(assets (roots (root (id \"\") (path \"/a\"))))");
+    cfg_check_invalid_mem(test_loc_here(), "ctrl_nl_root_id", "(assets (roots (root (id \"bad\\nid\") (path \"/a\"))))");
+    cfg_check_invalid_mem(test_loc_here(), "ctrl_tab_root_id", "(assets (roots (root (id \"bad\\tid\") (path \"/a\"))))");
     cfg_check_invalid_mem(test_loc_here(), "missing_root_path", "(assets (roots (root (id \"a\"))))");
     cfg_check_invalid_mem(test_loc_here(), "bad_disabled", "(assets (disabled_packs 123))");
     cfg_check_invalid_mem(test_loc_here(), "bad_favorites", "(assets (favorites 123))");

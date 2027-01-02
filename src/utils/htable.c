@@ -102,24 +102,26 @@ struct htable htable_clone(const struct htable *src)
 // ops
 // -----------------------------------------------------------------------------
 
-struct htable_ret htable_get(const struct htable *ht, uint64_t key)
+static inline struct htable_bucket *htable_find(
+        const struct htable *ht, uint64_t key)
 {
     assert(key);
-
-    if (!ht->cap) return (struct htable_ret) { .ok = false };
+    if (!ht->cap) return nullptr;
     assert(ht->cap >= htable_window);
 
     uint64_t hash = hash_u64(key);
     for (size_t i = 0; i < htable_window; ++i) {
         struct htable_bucket *bucket = &ht->table[(hash + i) % ht->cap];
-
-        if (!bucket->key) continue;
-        if (bucket->key != key) continue;
-
-        return (struct htable_ret) { .ok = true, .value = bucket->value };
+        if (bucket->key == key) return bucket;
     }
+    return nullptr;
+}
 
-    return (struct htable_ret) { .ok = false };
+struct htable_ret htable_get(const struct htable *ht, uint64_t key)
+{
+    const struct htable_bucket *bucket = htable_find(ht, key);
+    if (!bucket) return (struct htable_ret) { .ok = false };
+    return (struct htable_ret) { .ok = true, .value = bucket->value };
 }
 
 
@@ -164,40 +166,24 @@ struct htable_ret htable_put(struct htable *ht, uint64_t key, uint64_t value)
 
 struct htable_ret htable_xchg(struct htable *ht, uint64_t key, uint64_t value)
 {
-    assert(key);
-    if (!ht->cap) return (struct htable_ret) { .ok = false };
+    struct htable_bucket *bucket = htable_find(ht, key);
+    if (!bucket) return (struct htable_ret) { .ok = false };
 
-    uint64_t hash = hash_u64(key);
-    for (size_t i = 0; i < htable_window; ++i) {
-        struct htable_bucket *bucket = &ht->table[(hash + i) % ht->cap];
-        if (bucket->key != key) continue;
-
-        uint64_t old_value = bucket->value;
-        bucket->value = value;
-        return (struct htable_ret) { .ok = true, .value = old_value };
-    }
-
-    return (struct htable_ret) { .ok = false };
+    uint64_t old_value = bucket->value;
+    bucket->value = value;
+    return (struct htable_ret) { .ok = true, .value = old_value };
 }
 
 struct htable_ret htable_del(struct htable *ht, uint64_t key)
 {
-    assert(key);
-    if (!ht->cap) return (struct htable_ret) { .ok = false };
+    struct htable_bucket *bucket = htable_find(ht, key);
+    if (!bucket) return (struct htable_ret) { .ok = false };
 
-    uint64_t hash = hash_u64(key);
-    for (size_t i = 0; i < htable_window; ++i) {
-        struct htable_bucket *bucket = &ht->table[(hash + i) % ht->cap];
-        if (bucket->key != key) continue;
-
-        uint64_t old_value = bucket->value;
-        ht->len--;
-        bucket->key = 0;
-        bucket->value = 0;
-        return (struct htable_ret) { .ok = true, .value = old_value };
-    }
-
-    return (struct htable_ret) { .ok = false };
+    uint64_t old_value = bucket->value;
+    ht->len--;
+    bucket->key = 0;
+    bucket->value = 0;
+    return (struct htable_ret) { .ok = true, .value = old_value };
 }
 
 bool htable_eq(const struct htable *lhs, const struct htable *rhs)

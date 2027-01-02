@@ -4945,6 +4945,242 @@ static void t_light_cache_grandchild_fallback_and_pin(void)
     engine_close();
 }
 
+static void t_light_cache_base_ppc_eviction_budget(void)
+{
+    const struct dim vp = make_dim(128, 128);
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = vp, .no_msaa = true,
+    })));
+
+    uint64_t vram0 = engine_vram_snapshot(false).bytes[engine_vram_lighting_rts];
+    struct render_target *albedo = light_make_albedo(vp, rgba_white());
+    struct render_light_cache *c = render_light_cache_alloc((struct render_light_cache_opts) {
+        .max_layers = 16U,
+        .base_ppc = 32.0f,
+        .quality = (struct render_light_opts) { .disable_contact_ao = true },
+    });
+    require_not_null(c);
+
+    render_light_cache_set_env(c, (struct render_light_env) {
+        .ambient = { .out = { .color = make_rgba(10, 10, 10, 255), .intensity = 1.0f } },
+    });
+    render_light_cache_add(c, (struct render_light_src) {
+        .pos = make_pt(6.0, 6.0),
+        .z = 1.5f,
+        .radius = 1.5f,
+        .core_radius = 1.0f,
+        .center = make_rgba(240, 20, 20, 255),
+        .edge = make_rgba(240, 20, 20, 255),
+        .intensity = 2.0f,
+    });
+
+    // At base_ppc = 32, tile (0, 0) spans [0..8]x[0..8] with bright red at (6, 6).
+    render_light_cache_solve(c, (struct render_light_cache_view) {
+        .viewport = vp,
+        .world_area = make_render_proj(0.0, 0.0, 8.0, 8.0),
+        .focus_world = make_pt(6.0, 6.0),
+        .target_ppc = 32.0f,
+    }, nullptr, nullptr);
+    expect_eq(render_light_cache_pending(c), 0U);
+    expect_eq(render_light_cache_resident_count(c), 1U);
+    expect_not_null(light_cache_lookup(c, 0, 0, 0));
+
+    // Changing base_ppc must evict all old-grid slots so budgeted solves never
+    // composite stale [0..8]x[0..8] tile (0, 0) onto the new [0..4]x[0..4] grid.
+    render_light_cache_set_quality(c, (struct render_light_cache_opts) {
+        .base_ppc = 64.0f,
+        .quality = (struct render_light_opts) { .disable_contact_ao = true },
+    });
+    expect_eq(render_light_cache_resident_count(c), 0U);
+    expect_null(light_cache_lookup(c, 0, 0, 0));
+
+    render_light_cache_set_budget(c, 1ULL, 1ULL);
+    render_light_cache_solve(c, (struct render_light_cache_view) {
+        .viewport = vp,
+        .world_area = make_render_proj(0.0, 0.0, 8.0, 8.0),
+        .focus_world = make_pt(6.0, 6.0),
+        .target_ppc = 64.0f,
+        .defer_lod = false,
+    }, nullptr, nullptr);
+    expect_eq(render_light_cache_pending(c), 3U);
+    expect_eq(render_light_cache_resident_count(c), 1U);
+    expect_null(light_cache_lookup(c, 0, 0, 0));
+    expect_not_null(light_cache_lookup(c, 0, 1, 1));
+
+    locus_cleanup(image_free) struct image img = light_cache_composite_read(
+            vp, c, albedo, (struct render_light_composite_opts) { .shoulder_knee = 1.0f });
+    struct rgba px_unbaked = *image_at(&img, 48, 48); // world (3, 3) in unbaked tile (0, 0)
+    expect_lt(px_unbaked.r, 30);
+    struct rgba px_baked = *image_at(&img, 96, 96);   // world (6, 6) in baked tile (1, 1)
+    expect_gt(px_baked.r, 180);
+    expect_lt(px_baked.g, 60);
+
+    render_light_cache_free(c);
+    render_target_free(albedo);
+    expect_eq(engine_vram_snapshot(false).bytes[engine_vram_lighting_rts], vram0);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
+static void t_light_cull_sun_roof_seal_back(void)
+{
+    engine_test_begin();
+
+    struct render_target *roof = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(10, 10),
+        .area = make_rect(0, 0, 100, 100),
+        .fmt = render_target_fmt_r8,
+    });
+    require_not_null(roof);
+
+    // roof_back = 3.0 * (100 / 10) = 30.0. Sun along +X at 45 deg gives s_max = 2.0
+    // without roof_back and s_max = 32.0 with roof_back for walls with h >= roof_height.
+    struct render_light *rl = render_light_alloc((struct render_light_opts) {
+        .viewport = make_dim(64, 64),
+        .world_area = make_render_proj(5.0, 0.0, 10.0, 10.0),
+    });
+    require_not_null(rl);
+
+    struct render_light_env env = {
+        .roof_mask = roof,
+        .roof_gen = 1ULL,
+        .roof_area = make_render_proj(0.0, 0.0, 100.0, 100.0),
+        .roof_height = 2.0f,
+        .sun = {
+            .on = true,
+            .color = rgba_white(),
+            .intensity = 1.0f,
+            .azimuth = 0.0f,
+            .elevation = f32_pi * 0.25f,
+            .angular_radius = 0.0f,
+        },
+    };
+    render_light_set_env(rl, env);
+
+    // Roof-sealing wall at x = 0 reaches downstream [5..15] via s_max + roof_back = 32.
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(0.0, 0.0),
+        .b = make_pt(0.0, 10.0),
+        .height = 2.0f,
+    });
+    render_light_solve(rl);
+    expect_eq(rl->gpu.sun_walls.cnt, 1U);
+
+    // Beyond s_max + roof_back (x = 40 > 32.01), the wall is culled.
+    render_light_resize(rl, make_dim(64, 64), make_render_proj(40.0, 0.0, 10.0, 10.0));
+    render_light_solve(rl);
+    expect_eq(rl->gpu.sun_walls.cnt, 0U);
+
+    // Shorter non-sealing wall (h < roof_height - 1e-3) at x = 0 is culled for [5..15].
+    render_light_resize(rl, make_dim(64, 64), make_render_proj(5.0, 0.0, 10.0, 10.0));
+    render_light_walls_clear(rl);
+    render_light_wall(rl, (struct render_light_wall) {
+        .a = make_pt(0.0, 0.0),
+        .b = make_pt(0.0, 10.0),
+        .height = 1.0f,
+    });
+    render_light_solve(rl);
+    expect_eq(rl->gpu.sun_walls.cnt, 0U);
+
+    render_light_free(rl);
+    render_target_free(roof);
+    engine_test_end();
+}
+
+static void t_light_solve_early_out_and_roof_mip_stub(void)
+{
+    // 1. Non-GL mode: roof_mip metadata/dirty clears without looping every frame.
+    engine_test_begin();
+    struct render_target *roof = render_target_alloc((struct render_target_opts) {
+        .viewport = make_dim(16, 16),
+        .area = make_rect(0, 0, 16, 16),
+        .fmt = render_target_fmt_r8,
+    });
+    require_not_null(roof);
+
+    struct render_light *rl = render_light_alloc((struct render_light_opts) {
+        .viewport = make_dim(32, 32),
+        .world_area = make_render_proj(0.0, 0.0, 16.0, 16.0),
+    });
+    require_not_null(rl);
+    render_light_set_env(rl, (struct render_light_env) {
+        .roof_mask = roof,
+        .roof_gen = 7ULL,
+        .roof_height = 2.0f,
+    });
+    render_light_add(rl, (struct render_light_src) {
+        .pos = make_pt(8.0, 8.0),
+        .radius = 4.0f,
+        .center = rgba_white(),
+    });
+    render_light_solve(rl);
+    expect(!rl->dirty.roof_mip);
+    expect(!light_gl_roof_mip_stale(rl));
+    expect_eq(rl->roof_mip.rt.id, render_target_id(roof));
+    expect_eq(rl->roof_mip.gen, 7ULL);
+    expect_eq(rl->roof_mip.vp.w, (unit) 16);
+    expect_eq(rl->roof_mip.vp.h, (unit) 16);
+
+    arr_clear(&rl->gpu.lights);
+    render_light_solve(rl);
+    expect(!rl->dirty.static_pass);
+    expect_eq(rl->gpu.lights.len, 0U);
+
+    render_light_free(rl);
+    render_target_free(roof);
+    engine_test_end();
+
+    // 2. GL mode: disable_obj_shadows == true does not defeat early-out, and
+    //    !has_objs clears dirty.mips.
+    require(expect(engine_init_headless((struct engine_headless_opts) {
+        .size = make_dim(64, 64), .no_msaa = true,
+    })));
+
+    uint32_t tex = light_make_alpha_sprite(4, 4, make_rect(0, 0, 4, 4));
+    require(expect_ne(tex, 0U));
+
+    struct render_light *gl_rl = render_light_alloc((struct render_light_opts) {
+        .viewport = make_dim(64, 64),
+        .world_area = make_render_proj(0.0, 0.0, 16.0, 16.0),
+        .disable_obj_shadows = true,
+    });
+    require_not_null(gl_rl);
+
+    render_light_obj_tex(
+            gl_rl, tex, make_render_proj(2.0, 2.0, 4.0, 4.0),
+            (struct render_tex_opts) {0}, 2.0f, 1.0f);
+    render_light_solve(gl_rl);
+    expect(gl_rl->cache.has_objs);
+    expect(gl_rl->dirty.mips);
+
+    // Early-out must return before light_gl_save()/light_gl_restore() touches TU0.
+    glBindTextureUnit(0, tex);
+    render_light_solve(gl_rl);
+    GLint bound = 0;
+    glGetIntegeri_v(GL_TEXTURE_BINDING_2D, 0, &bound);
+    expect_eq((uint32_t) bound, tex);
+    glBindTextureUnit(0, 0);
+
+    // Enabling object shadows builds deferred mips and clears dirty.mips.
+    render_light_set_quality(gl_rl, (struct render_light_opts) {
+        .disable_obj_shadows = false,
+    });
+    render_light_solve(gl_rl);
+    expect(!gl_rl->dirty.mips);
+
+    // Clearing objects clears dirty.mips on next solve.
+    render_light_objs_clear(gl_rl);
+    expect(!gl_rl->cache.has_objs);
+    expect(gl_rl->dirty.mips);
+    render_light_solve(gl_rl);
+    expect(!gl_rl->dirty.mips);
+
+    render_light_free(gl_rl);
+    render_tex_free(tex);
+    expect_eq(glGetError(), (GLenum) GL_NO_ERROR);
+    engine_close();
+}
+
 static const struct test_case light_tests[] = {
     test_case(light_ambient_and_tonemap),
     test_case(light_point_and_spotlight_falloff),
@@ -4990,4 +5226,7 @@ static const struct test_case light_tests[] = {
     test_case(light_cache_dyn_lod_cap_and_zero_static),
     test_case(light_cache_prefetch_no_eviction_thrash),
     test_case(light_cache_grandchild_fallback_and_pin),
+    test_case(light_cache_base_ppc_eviction_budget),
+    test_case(light_cull_sun_roof_seal_back),
+    test_case(light_solve_early_out_and_roof_mip_stub),
 };

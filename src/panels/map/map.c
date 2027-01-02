@@ -423,21 +423,21 @@ static void panels_map_event_palette(struct panels_map *mp)
         return;
     }
 
-    if (ui_button_event(&mp->ui.palette.pull) &&
-        m->palette.colors.len < map_palette_max_colors)
-    {
-        locus_cleanup(map_palette_free) struct map_palette next =
-            map_palette_clone(&m->palette);
-        size_t added = map_collect_used_colors(m, map_palette_max_colors, &next.colors);
-        if (added > 0) {
-            strbuf_clear(&next.name);
-            (void) session_set_map_palette(&next, str_lit("Pull Map Colors"));
-            chrome_log(st_info, "Added %zu color%s from map to palette",
-                    added, added == 1 ? "" : "s");
-        }
-        else {
-            chrome_log(st_info, "All map colors are already in the palette");
-        }
+    if (!ui_button_event(&mp->ui.palette.pull) ||
+        m->palette.colors.len >= map_palette_max_colors)
+        return;
+
+    locus_cleanup(map_palette_free) struct map_palette next =
+        map_palette_clone(&m->palette);
+    size_t added = map_collect_used_colors(m, map_palette_max_colors, &next.colors);
+    if (added > 0) {
+        strbuf_clear(&next.name);
+        (void) session_set_map_palette(&next, str_lit("Pull Map Colors"));
+        chrome_log(st_info, "Added %zu color%s from map to palette",
+                added, added == 1 ? "" : "s");
+    }
+    else {
+        chrome_log(st_info, "All map colors are already in the palette");
     }
 }
 

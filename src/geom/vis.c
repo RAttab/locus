@@ -147,8 +147,8 @@ static void vis_dp_build_cands(
     vis_f128 ex = (vis_f128) origin.x + (vis_f128) wp.rel.x;
     vis_f128 ey = (vis_f128) origin.y + (vis_f128) wp.rel.y;
 
-    for (size_t ix = 0; ix < 3; ++ix) {
-        for (size_t iy = 0; iy < 3; ++iy) {
+    for (size_t ix = 0; ix < array_len(xs); ++ix) {
+        for (size_t iy = 0; iy < array_len(ys); ++iy) {
             struct pt q = make_pt(xs[ix], ys[iy]);
             if (!pt_finite(q) || pt_eq(q, origin)) continue;
             if (clamp_bounds &&
@@ -170,6 +170,29 @@ struct vis_dp_bound
     bool has;
     struct pt pt;
 };
+
+static struct vis_dp_cost vis_dp_best_prev(
+        struct pt origin,
+        const struct vis_dp_cands *prev_c, const struct vis_dp_step *prev_dp,
+        struct pt w, vis_f128 err2, struct vis_dp_bound right, uint8_t *out_prev)
+{
+    bool have = false;
+    struct vis_dp_cost best = {0};
+    uint8_t best_p = 0;
+    for (uint8_t p = 0; p < prev_c->len; ++p) {
+        struct vis_dp_cost cand = prev_dp->cost[p];
+        cand.err2 += err2;
+        vis_dp_edge_cost(origin, prev_c->w[p], w, &cand);
+        if (right.has) vis_dp_edge_cost(origin, w, right.pt, &cand);
+        if (!have || vis_dp_cost_lt(cand, best)) {
+            have = true;
+            best = cand;
+            best_p = p;
+        }
+    }
+    *out_prev = best_p;
+    return best;
+}
 
 static bool vis_dp_solve_chain(
         struct pt origin,
@@ -196,24 +219,11 @@ static bool vis_dp_solve_chain(
 
     for (size_t t = 1; t < len; ++t) {
         if (cands[t].len == 0) return false;
+        struct vis_dp_bound r_bound = (t + 1 == len) ? right : (struct vis_dp_bound) {0};
         for (uint8_t c = 0; c < cands[t].len; ++c) {
-            bool have = false;
-            struct vis_dp_cost best = {0};
-            uint8_t best_p = 0;
-            for (uint8_t p = 0; p < cands[t - 1].len; ++p) {
-                struct vis_dp_cost cand = dp->v[t - 1].cost[p];
-                cand.err2 += cands[t].err2[c];
-                vis_dp_edge_cost(origin, cands[t - 1].w[p], cands[t].w[c], &cand);
-                if (t + 1 == len && right.has)
-                    vis_dp_edge_cost(origin, cands[t].w[c], right.pt, &cand);
-                if (!have || vis_dp_cost_lt(cand, best)) {
-                    have = true;
-                    best = cand;
-                    best_p = p;
-                }
-            }
-            dp->v[t].cost[c] = best;
-            dp->v[t].prev[c] = best_p;
+            dp->v[t].cost[c] = vis_dp_best_prev(
+                    origin, &cands[t - 1], &dp->v[t - 1],
+                    cands[t].w[c], cands[t].err2[c], r_bound, &dp->v[t].prev[c]);
         }
     }
 

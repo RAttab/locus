@@ -396,6 +396,10 @@ static bool io_locus_mock_read_asset(
             .kind = io_embed_link_wall_end,
             .target_uri = strbuf_from(str_lit("pack://walls/bad\tlink.png")),
         }));
+        arr_push(&out->links, ((struct io_embed_link) {
+            .kind = io_embed_link_wall_end,
+            .target_uri = strbuf_from(str_lit("pack://walls/stone_cap_transitive.png")),
+        }));
         static const uint8_t data[] = { 1, 2, 3 };
         arr_append(&out->bytes, data, sizeof(data));
         return true;
@@ -899,7 +903,13 @@ static void t_locus_version_unknown_and_rejections(void)
     locus_cleanup(map_object_free) struct map_object bu_obj = map_object_default();
     bu_obj.pos = make_pt(2.0, 2.0);
     map_asset_ref_set(&bu_obj.asset, str_lit("pack://objs/bad\nname.png"), 64, 64);
-    expect_ne(map_add_object(bad_uri_map, bu_lvl->active_layer, &bu_obj), map_id_nil);
+    expect_eq(map_add_object(bad_uri_map, bu_lvl->active_layer, &bu_obj), map_id_nil);
+    map_asset_ref_set(&bu_obj.asset, str_lit("pack://objs/good.png"), 64, 64);
+    map_id bu_id = map_add_object(bad_uri_map, bu_lvl->active_layer, &bu_obj);
+    require(expect_ne(bu_id, map_id_nil));
+    struct map_object *bu_mut = map_object_get(bad_uri_map, bu_id);
+    require_not_null(bu_mut);
+    map_asset_ref_set(&bu_mut->asset, str_lit("pack://objs/bad\nname.png"), 64, 64);
 
     locus_cleanup(strbuf_free) struct strbuf bad_out = {0};
     expect(!io_locus_save_mem(bad_uri_map, (struct io_locus_save_opts) {0}, &bad_out, &rep));
@@ -923,12 +933,28 @@ static void t_locus_version_unknown_and_rejections(void)
     }, &bad_out, &rep));
     expect(!strbuf_empty(&rep.err));
 
+    // Invalid companion link target URI (< 0x20) is dropped without aborting portable save.
     struct io_locus_mock_res mock_bad_link = { .bad_link = true };
     struct io_asset_resolver res_bad_link = { .ctx = &mock_bad_link, .read_asset = io_locus_mock_read_asset };
-    expect(!io_locus_save_mem(port_map, (struct io_locus_save_opts) {
+    locus_cleanup(strbuf_free) struct strbuf port_ok = {0};
+    expect(io_locus_save_mem(port_map, (struct io_locus_save_opts) {
         .portable = true, .res = &res_bad_link,
-    }, &bad_out, &rep));
-    expect(!strbuf_empty(&rep.err));
+    }, &port_ok, &rep));
+    expect_str_eq(strbuf_cstr(&rep.err), "");
+
+    locus_cleanup(io_locus_load_out_free) struct io_locus_load_out port_loaded = {0};
+    expect(io_locus_load_mem(str_lit("<bad_link_dropped>"), strbuf_str(&port_ok), &port_loaded, &rep));
+    require(expect_eq(port_loaded.embeds.len, 2U));
+    const struct io_embed_asset *stone_ea = nullptr;
+    for (size_t i = 0; i < port_loaded.embeds.len; ++i) {
+        if (str_eq(strbuf_str(&port_loaded.embeds.v[i].uri), str_lit("pack://walls/stone.png"))) {
+            stone_ea = &port_loaded.embeds.v[i];
+            break;
+        }
+    }
+    require_not_null(stone_ea);
+    require(expect_eq(stone_ea->links.len, 1U));
+    expect_str_eq(strbuf_cstr(&stone_ea->links.v[0].target_uri), "pack://walls/stone_cap_transitive.png");
 }
 
 

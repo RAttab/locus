@@ -215,8 +215,9 @@ static bool map_preset_read_item(struct reader *in, struct map_preset_def *out)
     return true;
 }
 
-static bool map_preset_read_form(struct reader *in, struct map_preset_cfg *out)
+static bool map_preset_read_form(struct reader *in, void *out_p)
 {
+    struct map_preset_cfg *out = out_p;
     map_preset_cfg_default(out);
     struct str key = {0};
 
@@ -255,52 +256,31 @@ static bool map_preset_read_form(struct reader *in, struct map_preset_cfg *out)
     return reader_ok(in) && reader_close(in);
 }
 
-static bool map_preset_cfg_load_reader(struct reader *in, void *ctx)
+static void map_preset_cfg_codec_default(void *out) { map_preset_cfg_default(out); }
+static void map_preset_cfg_codec_free(void *cfg) { map_preset_cfg_free(cfg); }
+static bool map_preset_cfg_codec_save_mem(const void *cfg, struct strbuf *out)
 {
-    struct map_preset_cfg *out = ctx;
-    locus_cleanup(map_preset_cfg_free) struct map_preset_cfg parsed = {0};
-    bool found = false;
-    struct str form = {0};
-
-    while (reader_next_form(in, &form)) {
-        if (str_eq(form, str_lit("map-presets"))) {
-            if (!map_preset_read_form(in, &parsed)) return false;
-            found = true;
-        }
-        else if (!reader_skip_rest(in) || !reader_close(in)) {
-            return false;
-        }
-    }
-    if (!reader_ok(in)) return false;
-
-    if (!found) {
-        map_preset_cfg_default(out);
-        return true;
-    }
-
-    map_preset_cfg_free(out);
-    *out = parsed;
-    parsed = (struct map_preset_cfg) {0};
-    return true;
+    return map_preset_cfg_save_mem(cfg, out);
 }
+
+static const struct map_cfg_codec map_preset_cfg_codec = {
+    .form_name = str_lit("map-presets"),
+    .cfg_size = sizeof(struct map_preset_cfg),
+    .set_default = map_preset_cfg_codec_default,
+    .free_cfg = map_preset_cfg_codec_free,
+    .read_form = map_preset_read_form,
+    .save_mem = map_preset_cfg_codec_save_mem,
+};
 
 bool map_preset_cfg_load_mem(
         struct map_preset_cfg *out, struct str name, struct str src)
 {
-    assert(out);
-    bool empty = false;
-    bool ok = config_load_mem(name, src, map_preset_cfg_load_reader, out, &empty);
-    if (!ok || empty) map_preset_cfg_default(out);
-    return ok;
+    return map_cfg_load_mem(&map_preset_cfg_codec, name, src, out);
 }
 
 bool map_preset_cfg_load(struct map_preset_cfg *out, struct str path)
 {
-    assert(out);
-    bool missing = false;
-    bool ok = config_load_file(path, map_preset_cfg_load_reader, out, &missing);
-    if (!ok || missing) map_preset_cfg_default(out);
-    return ok;
+    return map_cfg_load(&map_preset_cfg_codec, path, out);
 }
 
 bool map_cfg_validate_names(const struct map_cfg_name_spec *s)
@@ -419,20 +399,96 @@ bool map_preset_cfg_save_mem(
 
 bool map_preset_cfg_save(const struct map_preset_cfg *cfg, struct str path)
 {
-    assert(cfg);
-    locus_cleanup(strbuf_free) struct strbuf resolved = {0};
-    if (!config_resolve_path(&path, &resolved)) return false;
-
-    locus_cleanup(strbuf_free) struct strbuf form_buf = {0};
-    if (!map_preset_cfg_save_mem(cfg, &form_buf)) return false;
-
-    return config_splice_form(path, str_lit("map-presets"), strbuf_str(&form_buf));
+    return map_cfg_save(&map_preset_cfg_codec, cfg, path);
 }
 
 
 // -----------------------------------------------------------------------------
 // (prefs ...) codec & shared config helpers
 // -----------------------------------------------------------------------------
+
+struct map_cfg_load_ctx
+{
+    const struct map_cfg_codec *codec;
+    void *out;
+};
+
+static bool map_cfg_load_trampoline(struct reader *in, void *ctx)
+{
+    const struct map_cfg_load_ctx *c = ctx;
+    return map_cfg_load_reader(c->codec, in, c->out);
+}
+
+bool map_cfg_load_reader(
+        const struct map_cfg_codec *codec, struct reader *in, void *out)
+{
+    assert(codec && codec->form_name.len && codec->cfg_size &&
+           codec->set_default && codec->read_form && in && out);
+
+    alignas(max_align_t) uint8_t parsed[256] = {0};
+    assert(codec->cfg_size <= sizeof(parsed));
+
+    bool found = false;
+    struct str form = {0};
+    while (reader_next_form(in, &form)) {
+        if (str_eq(form, codec->form_name)) {
+            if (!codec->read_form(in, parsed)) goto fail;
+            found = true;
+        }
+        else if (!reader_skip_rest(in) || !reader_close(in)) {
+            goto fail;
+        }
+    }
+    if (!reader_ok(in)) goto fail;
+
+    if (!found) {
+        codec->set_default(out);
+        return true;
+    }
+
+    if (codec->free_cfg) codec->free_cfg(out);
+    memcpy(out, parsed, codec->cfg_size);
+    return true;
+
+fail:
+    if (codec->free_cfg) codec->free_cfg(parsed);
+    return false;
+}
+
+bool map_cfg_load_mem(
+        const struct map_cfg_codec *codec, struct str name, struct str src, void *out)
+{
+    assert(codec && codec->set_default && out);
+    struct map_cfg_load_ctx ctx = { .codec = codec, .out = out };
+    bool empty = false;
+    bool ok = config_load_mem(name, src, map_cfg_load_trampoline, &ctx, &empty);
+    if (!ok || empty) codec->set_default(out);
+    return ok;
+}
+
+bool map_cfg_load(
+        const struct map_cfg_codec *codec, struct str path, void *out)
+{
+    assert(codec && codec->set_default && out);
+    struct map_cfg_load_ctx ctx = { .codec = codec, .out = out };
+    bool missing = false;
+    bool ok = config_load_file(path, map_cfg_load_trampoline, &ctx, &missing);
+    if (!ok || missing) codec->set_default(out);
+    return ok;
+}
+
+bool map_cfg_save(
+        const struct map_cfg_codec *codec, const void *cfg, struct str path)
+{
+    assert(codec && codec->form_name.len && codec->save_mem && cfg);
+    locus_cleanup(strbuf_free) struct strbuf resolved = {0};
+    if (!config_resolve_path(&path, &resolved)) return false;
+
+    locus_cleanup(strbuf_free) struct strbuf form_buf = {0};
+    if (!codec->save_mem(cfg, &form_buf)) return false;
+
+    return config_splice_form(path, codec->form_name, strbuf_str(&form_buf));
+}
 
 static bool map_cfg_read_rgba(
         struct reader *in, struct strbuf *, const char *field, struct rgba *out)
@@ -465,8 +521,9 @@ void map_prefs_cfg_default(struct map_prefs_cfg *out)
     };
 }
 
-static bool map_prefs_read_form(struct reader *in, struct map_prefs_cfg *out)
+static bool map_prefs_read_form(struct reader *in, void *out_p)
 {
+    struct map_prefs_cfg *out = out_p;
     map_prefs_cfg_default(out);
     locus_cleanup(strbuf_free) struct strbuf scratch = {0};
     struct str key = {0};
@@ -541,51 +598,30 @@ static bool map_prefs_read_form(struct reader *in, struct map_prefs_cfg *out)
     return reader_ok(in) && reader_close(in);
 }
 
-static bool map_prefs_cfg_load_reader(struct reader *in, void *ctx)
+static void map_prefs_cfg_codec_default(void *out) { map_prefs_cfg_default(out); }
+static bool map_prefs_cfg_codec_save_mem(const void *cfg, struct strbuf *out)
 {
-    struct map_prefs_cfg *out = ctx;
-    struct map_prefs_cfg parsed = {0};
-    map_prefs_cfg_default(&parsed);
-    bool found = false;
-    struct str form = {0};
-
-    while (reader_next_form(in, &form)) {
-        if (str_eq(form, str_lit("prefs"))) {
-            if (!map_prefs_read_form(in, &parsed)) return false;
-            found = true;
-        }
-        else if (!reader_skip_rest(in) || !reader_close(in)) {
-            return false;
-        }
-    }
-    if (!reader_ok(in)) return false;
-
-    if (!found) {
-        map_prefs_cfg_default(out);
-        return true;
-    }
-
-    *out = parsed;
-    return true;
+    return map_prefs_cfg_save_mem(cfg, out);
 }
+
+static const struct map_cfg_codec map_prefs_cfg_codec = {
+    .form_name = str_lit("prefs"),
+    .cfg_size = sizeof(struct map_prefs_cfg),
+    .set_default = map_prefs_cfg_codec_default,
+    .free_cfg = nullptr,
+    .read_form = map_prefs_read_form,
+    .save_mem = map_prefs_cfg_codec_save_mem,
+};
 
 bool map_prefs_cfg_load_mem(
         struct map_prefs_cfg *out, struct str name, struct str src)
 {
-    assert(out);
-    bool empty = false;
-    bool ok = config_load_mem(name, src, map_prefs_cfg_load_reader, out, &empty);
-    if (!ok || empty) map_prefs_cfg_default(out);
-    return ok;
+    return map_cfg_load_mem(&map_prefs_cfg_codec, name, src, out);
 }
 
 bool map_prefs_cfg_load(struct map_prefs_cfg *out, struct str path)
 {
-    assert(out);
-    bool missing = false;
-    bool ok = config_load_file(path, map_prefs_cfg_load_reader, out, &missing);
-    if (!ok || missing) map_prefs_cfg_default(out);
-    return ok;
+    return map_cfg_load(&map_prefs_cfg_codec, path, out);
 }
 
 bool map_prefs_cfg_save_mem(const struct map_prefs_cfg *cfg, struct strbuf *out)
@@ -620,14 +656,7 @@ bool map_prefs_cfg_save_mem(const struct map_prefs_cfg *cfg, struct strbuf *out)
 
 bool map_prefs_cfg_save(const struct map_prefs_cfg *cfg, struct str path)
 {
-    assert(cfg);
-    locus_cleanup(strbuf_free) struct strbuf resolved = {0};
-    if (!config_resolve_path(&path, &resolved)) return false;
-
-    locus_cleanup(strbuf_free) struct strbuf form_buf = {0};
-    if (!map_prefs_cfg_save_mem(cfg, &form_buf)) return false;
-
-    return config_splice_form(path, str_lit("prefs"), strbuf_str(&form_buf));
+    return map_cfg_save(&map_prefs_cfg_codec, cfg, path);
 }
 
 #undef map_preset_read_enum

@@ -104,16 +104,7 @@ static map_id session_push_add_path(map_id layer_id, const struct map_path *src,
     c->snap.path = map_path_clone(src);
 
     session_delta_mark_begin();
-    float mh = 0.0f;
-    bool inf = false;
-    enum session_light_domain dom = session_light_caster_dom(sess.map, layer_id, &mh, &inf);
-    session_record_light_edit((struct session_light_edit) {
-        .level_id = map_entity_level_id(sess.map, layer_id),
-        .domains = dom,
-        .inf_height = inf,
-        .max_h = mh,
-        .box = map_path_bounds(src),
-    });
+    session_record_caster_light_edit(layer_id, map_path_bounds(src));
 
     if (!session_push_hist(
             &session_hist_add_ops, c, str_lit("Add Path"), 0, sizeof(*c),
@@ -268,6 +259,18 @@ static bool session_area_op_bounds_ok(
     return true;
 }
 
+static struct pt *session_move_entity_pos(struct map *m, map_id id, enum map_kind kind)
+{
+    switch (kind)
+    {
+    case map_kind_object: { struct map_object *o = map_object_get(m, id); return o ? &o->pos : nullptr; }
+    case map_kind_text:   { struct map_text *t = map_text_get(m, id); return t ? &t->pos : nullptr; }
+    case map_kind_light:  { struct map_light *l = map_light_get(m, id); return l ? &l->pos : nullptr; }
+    case map_kind_portal: { struct map_portal *ptl = map_portal_get(m, id); return ptl ? &ptl->pos : nullptr; }
+    default:              { return nullptr; }
+    }
+}
+
 static bool session_move_item_apply(
         struct map *m, const struct session_move_item *it, bool use_next)
 {
@@ -297,28 +300,10 @@ static bool session_move_item_apply(
         }
         return true;
     }
-    if (kind == map_kind_object) {
-        struct map_object *o = map_object_get(m, it->id);
-        if (!o) return false;
-        o->pos = use_next ? it->next.pos : it->prev.pos;
-        return true;
-    }
-    if (kind == map_kind_text) {
-        struct map_text *t = map_text_get(m, it->id);
-        if (!t) return false;
-        t->pos = use_next ? it->next.pos : it->prev.pos;
-        return true;
-    }
-    if (kind == map_kind_light) {
-        struct map_light *l = map_light_get(m, it->id);
-        if (!l) return false;
-        l->pos = use_next ? it->next.pos : it->prev.pos;
-        return true;
-    }
 
-    struct map_portal *ptl = map_portal_get(m, it->id);
-    if (!ptl) return false;
-    ptl->pos = use_next ? it->next.pos : it->prev.pos;
+    struct pt *pos = session_move_entity_pos(m, it->id, kind);
+    if (!pos) return false;
+    *pos = use_next ? it->next.pos : it->prev.pos;
     return true;
 }
 
@@ -446,6 +431,70 @@ static bool session_move_collect_area(
     return true;
 }
 
+static bool session_move_collect_point(
+        struct session_hist_move_ents *c, map_id id, enum map_kind kind,
+        double dx, double dy)
+{
+    struct pt prev_pos = {0};
+    struct pt next_pos = {0};
+    struct bbox probe_bb = map_bbox_invalid();
+
+    switch (kind)
+    {
+    case map_kind_portal:
+    {
+        const struct map_portal *ptl = map_portal_get_c(sess.map, id);
+        if (!ptl || ptl->host.id != map_id_nil) return true;
+        prev_pos = ptl->pos;
+        next_pos = pt_add(prev_pos, make_pt(dx, dy));
+        struct map_portal probe = *ptl;
+        probe.pos = next_pos;
+        probe_bb = map_portal_bounds(&probe, nullptr);
+        break;
+    }
+    case map_kind_object:
+    {
+        const struct map_object *obj = map_object_get_c(sess.map, id);
+        if (!obj) return true;
+        prev_pos = obj->pos;
+        next_pos = pt_add(prev_pos, make_pt(dx, dy));
+        struct map_object probe = *obj;
+        probe.pos = next_pos;
+        probe_bb = map_object_bounds(&probe);
+        break;
+    }
+    case map_kind_text:
+    {
+        const struct map_text *txt = map_text_get_c(sess.map, id);
+        if (!txt) return true;
+        prev_pos = txt->pos;
+        next_pos = pt_add(prev_pos, make_pt(dx, dy));
+        struct map_text probe = *txt;
+        probe.pos = next_pos;
+        probe_bb = map_text_bounds(&probe);
+        break;
+    }
+    case map_kind_light:
+    {
+        const struct map_light *l = map_light_get_c(sess.map, id);
+        if (!l) return true;
+        prev_pos = l->pos;
+        next_pos = pt_add(prev_pos, make_pt(dx, dy));
+        struct map_light probe = *l;
+        probe.pos = next_pos;
+        probe_bb = map_light_bounds(&probe);
+        break;
+    }
+    default: { return false; }
+    }
+
+    if (!pt_finite(next_pos) || !bbox_valid(probe_bb)) return false;
+    arr_push(&c->items, ((struct session_move_item) {
+        .id = id, .prev.pos = prev_pos, .next.pos = next_pos,
+    }));
+    return true;
+}
+
 static bool session_move_collect_leaf(
         struct session_hist_move_ents *c, struct htable *seen,
         map_id id, double dx, double dy, bool *saw_valid)
@@ -459,60 +508,10 @@ static bool session_move_collect_leaf(
     if (kind == map_kind_area)
         return session_move_collect_area(c, id, dx, dy);
 
-    if (kind == map_kind_portal) {
-        const struct map_portal *ptl = map_portal_get_c(sess.map, id);
-        if (!ptl || ptl->host.id != map_id_nil) return true;
-        struct pt next_pos = pt_add(ptl->pos, make_pt(dx, dy));
-        struct map_portal probe = *ptl;
-        probe.pos = next_pos;
-        if (!pt_finite(next_pos) || !bbox_valid(map_portal_bounds(&probe, nullptr)))
-            return false;
-        arr_push(&c->items, ((struct session_move_item) {
-            .id = id, .prev.pos = ptl->pos, .next.pos = next_pos,
-        }));
-        return true;
-    }
-
-    if (kind == map_kind_object) {
-        const struct map_object *obj = map_object_get_c(sess.map, id);
-        if (!obj) return true;
-        struct pt next_pos = pt_add(obj->pos, make_pt(dx, dy));
-        struct map_object probe = *obj;
-        probe.pos = next_pos;
-        if (!pt_finite(next_pos) || !bbox_valid(map_object_bounds(&probe)))
-            return false;
-        arr_push(&c->items, ((struct session_move_item) {
-            .id = id, .prev.pos = obj->pos, .next.pos = next_pos,
-        }));
-        return true;
-    }
-
-    if (kind == map_kind_text) {
-        const struct map_text *txt = map_text_get_c(sess.map, id);
-        if (!txt) return true;
-        struct pt next_pos = pt_add(txt->pos, make_pt(dx, dy));
-        struct map_text probe = *txt;
-        probe.pos = next_pos;
-        if (!pt_finite(next_pos) || !bbox_valid(map_text_bounds(&probe)))
-            return false;
-        arr_push(&c->items, ((struct session_move_item) {
-            .id = id, .prev.pos = txt->pos, .next.pos = next_pos,
-        }));
-        return true;
-    }
-
-    if (kind == map_kind_light) {
-        const struct map_light *l = map_light_get_c(sess.map, id);
-        if (!l) return true;
-        struct pt next_pos = pt_add(l->pos, make_pt(dx, dy));
-        struct map_light probe = *l;
-        probe.pos = next_pos;
-        if (!pt_finite(next_pos) || !bbox_valid(map_light_bounds(&probe)))
-            return false;
-        arr_push(&c->items, ((struct session_move_item) {
-            .id = id, .prev.pos = l->pos, .next.pos = next_pos,
-        }));
-        return true;
+    if (kind == map_kind_portal || kind == map_kind_object ||
+        kind == map_kind_text || kind == map_kind_light)
+    {
+        return session_move_collect_point(c, id, kind, dx, dy);
     }
 
     const struct map_curve *cur = map_entity_curve_c(sess.map, id);
@@ -529,30 +528,34 @@ static bool session_move_collect_leaf(
     return true;
 }
 
+static bool session_move_collect_id(
+        struct session_hist_move_ents *c, struct htable *seen,
+        map_id id, double dx, double dy, bool *saw_valid)
+{
+    if (map_entity_kind(sess.map, id) != map_kind_group)
+        return session_move_collect_leaf(c, seen, id, dx, dy, saw_valid);
+
+    *saw_valid = true;
+    locus_cleanup(arr_cleanup) map_id_arr leaves = {0};
+    map_group_collect_leaves(sess.map, id, &leaves);
+    for (size_t j = 0; j < leaves.len; ++j) {
+        if (!session_move_collect_leaf(c, seen, leaves.v[j], dx, dy, saw_valid))
+            return false;
+    }
+    return true;
+}
+
 bool session_move_entities(
         const map_id *ids, size_t len, double dx, double dy, uint64_t coalesce_key)
 {
     if (!sess.map || !ids || !len || !isfinite(dx) || !isfinite(dy)) return false;
 
     locus_cleanup(htable_free) struct htable seen = {0};
-    locus_cleanup(arr_cleanup) map_id_arr leaves = {0};
     struct session_hist_move_ents *c = mem_alloc_t(c);
     bool saw_valid = false;
 
     for (size_t i = 0; i < len; ++i) {
-        map_id id = ids[i];
-        if (map_entity_kind(sess.map, id) == map_kind_group) {
-            saw_valid = true;
-            map_group_collect_leaves(sess.map, id, &leaves);
-            for (size_t j = 0; j < leaves.len; ++j) {
-                if (!session_move_collect_leaf(c, &seen, leaves.v[j], dx, dy, &saw_valid)) {
-                    session_hist_move_ents_free(c);
-                    return false;
-                }
-            }
-            continue;
-        }
-        if (!session_move_collect_leaf(c, &seen, id, dx, dy, &saw_valid)) {
+        if (!session_move_collect_id(c, &seen, ids[i], dx, dy, &saw_valid)) {
             session_hist_move_ents_free(c);
             return false;
         }

@@ -354,6 +354,41 @@ static const struct hist_ops session_hist_area_op_props_ops = {
     .size_bytes = session_hist_area_op_props_size,
 };
 
+static bool session_area_op_collect_portals(
+        const struct map_area *area, map_id op_id, const struct map_area_op *val,
+        struct session_hist_area_op_props *c)
+{
+    locus_cleanup(arr_cleanup) map_portal_ref_arr hosted = {0};
+    map_host_portals_collect(sess.map, op_id, 0, &hosted);
+    for (size_t i = 0; i < hosted.len; ++i) {
+        const struct map_portal *ptl = hosted.v[i];
+        if (map_area_op_targets_ring(val, ptl->host.ring)) {
+            const struct map_area_ring *ring = map_area_ring_find_c(area, ptl->host.ring);
+            if (!ring) return false;
+            struct map_wall wall_view = map_area_op_wall_view(val, ring);
+            if (!bbox_valid(map_portal_bounds(ptl, &wall_view))) return false;
+            continue;
+        }
+
+        struct map_wall host_tmp = {0};
+        const struct map_wall *host = nullptr;
+        struct map_portal_pose pose = {0};
+        if (!map_resolve_portal_host(sess.map, ptl, &host_tmp, &host) ||
+            !map_portal_pose_eval(ptl, host, nullptr, &pose))
+            return false;
+
+        struct map_portal next_p = session_portal_detach_clone(
+                ptl, pose.base_center, pose.angle);
+        if (!map_portal_valid(&next_p) || !bbox_valid(map_portal_bounds(&next_p, nullptr))) {
+            map_portal_free(&next_p);
+            return false;
+        }
+        arr_push(&c->portals.prev, map_portal_clone(ptl));
+        arr_push(&c->portals.next, next_p);
+    }
+    return true;
+}
+
 static bool session_push_area_op_props(
         map_id op_id, const struct map_area_op *val,
         struct str label, uint64_t coalesce_key, bool emit_now, bool *changed_out)
@@ -377,45 +412,11 @@ static bool session_push_area_op_props(
     c->next.layer_id = cur->layer_id;
     c->next.spatial_node = cur->spatial_node;
 
-    if (cur->kind == map_area_op_wall) {
-        locus_cleanup(arr_cleanup) map_portal_ref_arr hosted = {0};
-        map_host_portals_collect(sess.map, op_id, 0, &hosted);
-        for (size_t i = 0; i < hosted.len; ++i) {
-            const struct map_portal *ptl = hosted.v[i];
-            if (map_area_op_targets_ring(val, ptl->host.ring)) {
-                const struct map_area_ring *ring = map_area_ring_find_c(area, ptl->host.ring);
-                if (!ring) {
-                    session_hist_area_op_props_free(c);
-                    return false;
-                }
-                struct map_wall wall_view = map_area_op_wall_view(val, ring);
-                if (!bbox_valid(map_portal_bounds(ptl, &wall_view))) {
-                    session_hist_area_op_props_free(c);
-                    return false;
-                }
-                continue;
-            }
-
-            struct map_wall host_tmp = {0};
-            const struct map_wall *host = nullptr;
-            struct map_portal_pose pose = {0};
-            if (!map_resolve_portal_host(sess.map, ptl, &host_tmp, &host) ||
-                !map_portal_pose_eval(ptl, host, nullptr, &pose))
-            {
-                session_hist_area_op_props_free(c);
-                return false;
-            }
-
-            struct map_portal next_p = session_portal_detach_clone(
-                    ptl, pose.base_center, pose.angle);
-            if (!map_portal_valid(&next_p) || !bbox_valid(map_portal_bounds(&next_p, nullptr))) {
-                map_portal_free(&next_p);
-                session_hist_area_op_props_free(c);
-                return false;
-            }
-            arr_push(&c->portals.prev, map_portal_clone(ptl));
-            arr_push(&c->portals.next, next_p);
-        }
+    if (cur->kind == map_area_op_wall &&
+        !session_area_op_collect_portals(area, op_id, val, c))
+    {
+        session_hist_area_op_props_free(c);
+        return false;
     }
 
     struct session_light_edit prev = {0};

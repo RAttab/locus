@@ -889,7 +889,7 @@ static void t_chrome_color_popover_modal_and_tool_elem(void)
     expect(rect_eq(pop, ui_color_popover_rect()));
     expect(ui_overlay_has_modal());
     expect_eq(ui_overlay_count(), 2U);
-    expect(ui_overlay_blocks_panel(ui_focus_panel()));
+    expect(!ui_overlay_blocks_panel(ui_focus_panel()));
     chrome_fuzz_check_focus_and_overlays(test_loc_here(), rail_r, st_r, rect_nil());
 
     // Clicking hex input inside the color popover focuses popover input, edits tint, and restores modal on Escape.

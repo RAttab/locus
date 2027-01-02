@@ -586,22 +586,22 @@ void chrome_workspace_on_slot_change(
         return;
     }
 
-    if (slot == chrome_slot_back) {
-        if (old_view == chrome_view_editor) {
-            chrome_ws.curve_edit = false;
-            chrome_ws.group_edit = false;
-            chrome_ws.text_edit = false;
-            session_pick_cancel();
-            chrome_workspace_clear_area_modes();
-        }
-        else {
-            chrome_workspace_sync_scopes();
-        }
-        if (new_view == chrome_view_editor) {
-            chrome_workspace_sync_title();
-            chrome_workspace_sync_palette();
-            if (old_view != chrome_view_nil) chrome_workspace_sync_assets();
-        }
+    if (slot != chrome_slot_back) return;
+
+    if (old_view == chrome_view_editor) {
+        chrome_ws.curve_edit = false;
+        chrome_ws.group_edit = false;
+        chrome_ws.text_edit = false;
+        session_pick_cancel();
+        chrome_workspace_clear_area_modes();
+    }
+    else {
+        chrome_workspace_sync_scopes();
+    }
+    if (new_view == chrome_view_editor) {
+        chrome_workspace_sync_title();
+        chrome_workspace_sync_palette();
+        if (old_view != chrome_view_nil) chrome_workspace_sync_assets();
     }
 }
 
@@ -621,23 +621,23 @@ void chrome_workspace_on_session_change(uint32_t topics)
         chrome_workspace_sync_palette();
     }
 
-    if (topics & (session_topic_tool | session_topic_levels |
-                  session_topic_pick | session_topic_viewport))
+    if (!(topics & (session_topic_tool | session_topic_levels |
+                    session_topic_pick | session_topic_viewport)))
+        return;
+
+    if (topics & (session_topic_tool | session_topic_levels)) {
+        chrome_ws.curve_edit = false;
+        chrome_ws.group_edit = false;
+        chrome_ws.text_edit = false;
+        chrome_workspace_clear_area_modes();
+    }
+    bool now_picking = session_pick_active();
+    bool pick_changed = (now_picking != chrome_ws.picking);
+    chrome_ws.picking = now_picking;
+    chrome_workspace_sync_scopes();
+    if ((topics & session_topic_tool) ||
+        ((topics & session_topic_pick) && pick_changed))
     {
-        if (topics & (session_topic_tool | session_topic_levels)) {
-            chrome_ws.curve_edit = false;
-            chrome_ws.group_edit = false;
-            chrome_ws.text_edit = false;
-            chrome_workspace_clear_area_modes();
-        }
-        bool now_picking = session_pick_active();
-        bool pick_changed = (now_picking != chrome_ws.picking);
-        chrome_ws.picking = now_picking;
-        chrome_workspace_sync_scopes();
-        if ((topics & session_topic_tool) ||
-            ((topics & session_topic_pick) && pick_changed))
-        {
-            chrome_workspace_sync_assets();
-        }
+        chrome_workspace_sync_assets();
     }
 }

@@ -209,6 +209,7 @@ static void ui_color_pop_close(bool commit, bool restore_focus)
         ui_widget_deactivate(&ui_color_pop.sliders[i].w);
         ui_color_pop.sliders[i].pending_done = false;
     }
+    ui_color_pop.panel.focus = nullptr;
     if (ui_focus_panel() == &ui_color_pop.panel)
         ui_focus_panel_release(&ui_color_pop.panel);
 
@@ -220,7 +221,8 @@ static void ui_color_pop_close(bool commit, bool restore_focus)
     if (ui_overlay_has(&ui_color_pop))
         ui_overlay_pop(&ui_color_pop);
 
-    if (restore_focus && owner && ui_widget_active(owner))
+    if (restore_focus && owner && ui_widget_active(owner) &&
+        !ui_overlay_blocks_panel(owner->w.panel))
         ui_focus_acquire(owner->w.panel, &owner->w);
 }
 
@@ -546,6 +548,8 @@ static void ui_color_pop_open(struct ui_color *c)
         ui_color_pop.owner = nullptr;
         return;
     }
+    ui_color_pop.panel.focus = nullptr;
+    ui_focus_panel_acquire(&ui_color_pop.panel);
     ui_color_sync_inputs(c);
 }
 
@@ -568,7 +572,7 @@ void ui_color_init(void)
     ui_color_pop.hex.w.tabbable = false;
 
     static const char *const units[4] = { "R", "G", "B", "A" };
-    for (size_t i = 0; i < 4; ++i) {
+    for (size_t i = 0; i < array_len(units); ++i) {
         ui_color_pop.sliders[i] = ui_slider(
                 .value = 0.0, .min = 0.0, .max = 255.0, .step = 1.0,
                 .precision = 0, .unit = units[i]);

@@ -195,9 +195,11 @@ static inline struct bool_pt bool_quantize_pt(struct pt p, struct bool_grid grid
 
 static inline struct pt bool_unquantize_pt(struct bool_pt p, struct bool_grid grid)
 {
-    return make_pt(
-            grid.center.x + (double) p.x * grid.step,
-            grid.center.y + (double) p.y * grid.step);
+    double x = grid.center.x + (double) p.x * grid.step;
+    double y = grid.center.y + (double) p.y * grid.step;
+    if (unlikely(!isfinite(x))) x = copysign(DBL_MAX, x);
+    if (unlikely(!isfinite(y))) y = copysign(DBL_MAX, y);
+    return make_pt(x, y);
 }
 
 static struct pt bool_qring_interior_pt(const struct bool_pt *pts, uint32_t len)

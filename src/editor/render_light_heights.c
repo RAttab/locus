@@ -62,77 +62,83 @@ static void editor_light_hash_height_area_op(
     }
 }
 
+static bool editor_light_layer_casts_height(
+        const struct map *m, map_id layer_id)
+{
+    const struct map_layer *layer = map_layer_c(m, layer_id, nullptr);
+    return layer && layer->visible && layer->printable && layer->shadow_h > 0.0;
+}
+
+static struct bbox editor_light_spatial_qbox(
+        const struct map_level *lvl, struct bbox pad_bbox)
+{
+    if (!bbox_empty(pad_bbox)) return pad_bbox;
+    return (lvl->spatial.root != bvh_nil)
+        ? lvl->spatial.pool.v[lvl->spatial.root].box
+        : bbox_nil();
+}
+
 struct editor_light_heights_hash_ctx
 {
     struct assets_db *db;
     const struct map *m;
-    struct bbox pad_bbox;
     bool allow_pick;
     uint64_t hash;
     bool any_pending;
 };
 
-static void editor_light_hash_height_item(
-        struct editor_light_heights_hash_ctx *hc, map_id id)
+static bool editor_light_heights_bvh_visit(
+        bvh_node, struct bbox, uint64_t val, void *raw)
 {
+    struct editor_light_heights_hash_ctx *hc = raw;
+    map_id id = (map_id) val;
     enum map_kind kind = map_id_kind(id);
     if (kind == map_kind_object) {
         const struct map_object *obj = map_object_get_c(hc->m, id);
-        if (!obj) return;
+        if (!obj || !editor_light_layer_casts_height(hc->m, obj->layer_id)) return true;
         locus_cleanup(map_asset_ref_free) struct map_asset_ref pick = {0};
         const struct map_asset_ref *eff =
             (hc->allow_pick && session_pick_entity_asset(id, &pick)) ? &pick : &obj->asset;
-        struct map_object eff_obj = *obj;
-        eff_obj.asset = *eff;
-        struct bbox ob = map_object_bounds(&eff_obj);
-        if (!bbox_empty(hc->pad_bbox) && !bbox_empty(ob) && !bbox_intersects(ob, hc->pad_bbox))
-            return;
         editor_light_hash_height_ref(hc->db, id, eff, &hc->hash, &hc->any_pending);
     }
     else if (kind == map_kind_path) {
         const struct map_path *path = map_path_get_c(hc->m, id);
-        if (!path) return;
+        if (!path || !editor_light_layer_casts_height(hc->m, path->layer_id)) return true;
         locus_cleanup(map_asset_ref_free) struct map_asset_ref pick = {0};
         const struct map_asset_ref *eff =
             (hc->allow_pick && session_pick_entity_asset(id, &pick)) ? &pick : &path->style.asset;
-        struct map_path eff_path = *path;
-        eff_path.style.asset = *eff;
-        struct bbox pb = map_path_bounds(&eff_path);
-        if (!bbox_empty(hc->pad_bbox) && !bbox_empty(pb) && !bbox_intersects(pb, hc->pad_bbox))
-            return;
         editor_light_hash_height_ref(hc->db, id, eff, &hc->hash, &hc->any_pending);
-    }
-    else if (kind == map_kind_brush) {
-        const struct map_brush *br = map_brush_get_c(hc->m, id);
-        if (!br || !br->chunks.len) return;
-        struct bbox bb = map_brush_bounds(br);
-        if (!bbox_empty(hc->pad_bbox) && !bbox_empty(bb) && !bbox_intersects(bb, hc->pad_bbox))
-            return;
-        if (!editor_brush_has_chunk_in_bbox(br, hc->pad_bbox)) return;
-        locus_cleanup(map_asset_ref_free) struct map_asset_ref pick = {0};
-        const struct map_asset_ref *eff =
-            (hc->allow_pick && session_pick_entity_asset(id, &pick)) ? &pick : &br->asset;
-        editor_light_hash_height_ref(hc->db, id, eff, &hc->hash, &hc->any_pending);
-        hc->hash = hash_value(hc->hash, br->id);
-        hc->hash = hash_value(hc->hash, br->gen);
-        hc->hash = hash_value(hc->hash, eff->asset_id);
-        hc->hash = hash_value(hc->hash, br->origin);
-        hc->hash = hash_value(hc->hash, br->scale);
-        hc->hash = hash_value(hc->hash, br->angle);
-        hc->hash = hash_value(hc->hash, br->tint);
     }
     else if (kind == map_kind_area_op) {
-        const struct map_area *area = nullptr;
-        const struct map_area_op *op = map_area_op_get_c(hc->m, id, &area);
-        if (!op || !area || op->kind == map_area_op_wall) return;
-        struct bbox ab = map_area_op_bounds(area, op);
-        if (!bbox_empty(hc->pad_bbox) && !bbox_empty(ab) && !bbox_intersects(ab, hc->pad_bbox))
-            return;
-        editor_light_hash_height_area_op(hc->db, op, hc->allow_pick, &hc->hash, &hc->any_pending);
+        const struct map_area_op *op = map_area_op_get_c(hc->m, id, nullptr);
+        if (!op || op->kind == map_area_op_wall ||
+            !editor_light_layer_casts_height(hc->m, op->layer_id))
+        {
+            return true;
+        }
+        editor_light_hash_height_area_op(
+                hc->db, op, hc->allow_pick, &hc->hash, &hc->any_pending);
     }
+    return true;
 }
 
-static bool editor_light_check_heights_tex(
+static void editor_light_hash_height_brush(
+        struct editor_light_heights_hash_ctx *hc, const struct map_brush *br)
+{
+    locus_cleanup(map_asset_ref_free) struct map_asset_ref pick = {0};
+    const struct map_asset_ref *eff =
+        (hc->allow_pick && session_pick_entity_asset(br->id, &pick)) ? &pick : &br->asset;
+    editor_light_hash_height_ref(hc->db, br->id, eff, &hc->hash, &hc->any_pending);
+    hc->hash = hash_value(hc->hash, br->id);
+    hc->hash = hash_value(hc->hash, br->gen);
+    hc->hash = hash_value(hc->hash, eff->asset_id);
+    hc->hash = hash_value(hc->hash, br->origin);
+    hc->hash = hash_value(hc->hash, br->scale);
+    hc->hash = hash_value(hc->hash, br->angle);
+    hc->hash = hash_value(hc->hash, br->tint);
+}
+
+bool editor_light_check_heights_tex(
         struct editor_light_rt *rt, const struct map *m,
         const struct map_level *lvl, struct bbox pad_bbox, bool allow_pick)
 {
@@ -151,17 +157,20 @@ static bool editor_light_check_heights_tex(
     struct editor_light_heights_hash_ctx hc = {
         .db = db,
         .m = m,
-        .pad_bbox = pad_bbox,
         .allow_pick = allow_pick,
         .hash = hash_init(),
     };
 
-    for (size_t li = 0; li < lvl->layers.len; ++li) {
-        const struct map_layer *layer = &lvl->layers.v[li];
-        if (!layer->visible || !layer->printable || !(layer->shadow_h > 0.0)) continue;
+    struct bbox qbox = editor_light_spatial_qbox(lvl, pad_bbox);
+    if (!bbox_empty(qbox))
+        (void) bvh_query_bbox(&lvl->spatial, qbox, editor_light_heights_bvh_visit, &hc);
 
-        for (size_t ii = 0; ii < layer->items.len; ++ii)
-            editor_light_hash_height_item(&hc, layer->items.v[ii]);
+    for (size_t i = 0; i < lvl->brushes.len; ++i) {
+        const struct map_brush *br = &lvl->brushes.v[i];
+        if (!br->chunks.len || !editor_light_layer_casts_height(m, br->layer_id))
+            continue;
+        if (!editor_brush_has_chunk_in_bbox(br, pad_bbox)) continue;
+        editor_light_hash_height_brush(&hc, br);
     }
 
     bool changed = (hc.hash != rt->last.heights.tex_hash) ||
@@ -180,31 +189,58 @@ static bool editor_light_check_heights_tex(
 // shared height rasterization
 // -----------------------------------------------------------------------------
 
-static bool editor_light_layer_has_casters(
-        const struct map *m, const struct map_layer *layer, struct bbox pad_bbox)
+struct editor_light_caster_probe
 {
-    for (size_t i = 0; i < layer->items.len; ++i) {
-        map_id id = layer->items.v[i];
-        enum map_kind kind = map_id_kind(id);
-        if (kind != map_kind_object && kind != map_kind_path &&
-            kind != map_kind_brush && kind != map_kind_area_op)
-        {
-            continue;
-        }
-        if (kind == map_kind_area_op) {
-            const struct map_area_op *op = map_area_op_get_c(m, id, nullptr);
-            if (!op || op->kind == map_area_op_wall) continue;
-        }
-        if (kind == map_kind_brush) {
-            const struct map_brush *br = map_brush_get_c(m, id);
-            if (!editor_brush_has_chunk_in_bbox(br, pad_bbox)) continue;
-            return true;
-        }
-        if (bbox_empty(pad_bbox)) return true;
-        struct bbox eb = map_entity_bounds(m, id);
-        if (bbox_empty(eb) || bbox_intersects(eb, pad_bbox)) return true;
+    const struct map *m;
+    map_id layer_id;
+    bool found;
+};
+
+static bool editor_light_caster_visit(
+        bvh_node, struct bbox, uint64_t val, void *raw)
+{
+    struct editor_light_caster_probe *p = raw;
+    map_id id = (map_id) val;
+    enum map_kind kind = map_id_kind(id);
+
+    if (kind == map_kind_object) {
+        const struct map_object *obj = map_object_get_c(p->m, id);
+        if (obj && obj->layer_id == p->layer_id) { p->found = true; return false; }
     }
-    return false;
+    else if (kind == map_kind_path) {
+        const struct map_path *path = map_path_get_c(p->m, id);
+        if (path && path->layer_id == p->layer_id) { p->found = true; return false; }
+    }
+    else if (kind == map_kind_area_op) {
+        const struct map_area_op *op = map_area_op_get_c(p->m, id, nullptr);
+        if (op && op->kind != map_area_op_wall && op->layer_id == p->layer_id) {
+            p->found = true;
+            return false;
+        }
+    }
+    return true;
+}
+
+bool editor_light_layer_has_casters(
+        const struct map *m, const struct map_level *lvl,
+        const struct map_layer *layer, struct bbox pad_bbox)
+{
+    if (!m || !lvl || !layer) return false;
+    for (size_t i = 0; i < lvl->brushes.len; ++i) {
+        const struct map_brush *br = &lvl->brushes.v[i];
+        if (br->layer_id == layer->id && editor_brush_has_chunk_in_bbox(br, pad_bbox))
+            return true;
+    }
+
+    struct bbox qbox = editor_light_spatial_qbox(lvl, pad_bbox);
+    if (bbox_empty(qbox)) return false;
+
+    struct editor_light_caster_probe probe = {
+        .m = m,
+        .layer_id = layer->id,
+    };
+    (void) bvh_query_bbox(&lvl->spatial, qbox, editor_light_caster_visit, &probe);
+    return probe.found;
 }
 
 static bool editor_light_ensure_scratch_rt(
@@ -298,7 +334,7 @@ static void editor_light_stamp_layers(const struct editor_light_stamp_args *sa)
     for (size_t li = 0; li < sa->lvl->layers.len; ++li) {
         const struct map_layer *layer = &sa->lvl->layers.v[li];
         if (layer->visible && layer->printable && layer->shadow_h > 0.0 &&
-            editor_light_layer_has_casters(sa->m, layer, pad_bbox))
+            editor_light_layer_has_casters(sa->m, sa->lvl, layer, pad_bbox))
         {
             any_layer = true;
             break;
@@ -325,7 +361,7 @@ static void editor_light_stamp_layers(const struct editor_light_stamp_args *sa)
     for (size_t li = 0; li < sa->lvl->layers.len; ++li) {
         const struct map_layer *layer = &sa->lvl->layers.v[li];
         if (!layer->visible || !layer->printable || !(layer->shadow_h > 0.0)) continue;
-        if (!editor_light_layer_has_casters(sa->m, layer, pad_bbox)) continue;
+        if (!editor_light_layer_has_casters(sa->m, sa->lvl, layer, pad_bbox)) continue;
         editor_light_stamp_single_layer(sa, layer, dst_area, pad_bbox);
     }
 }
@@ -401,7 +437,7 @@ static void editor_light_clear_roof(struct editor_light_rt *rt)
 }
 
 static bool editor_light_collect_roof_polys(
-        struct editor *ed, const struct map_level *lvl,
+        struct editor *ed, const struct map *m, const struct map_level *lvl,
         editor_poly_arr *out_polys, struct bbox *out_bb)
 {
     bool any = false;
@@ -412,7 +448,8 @@ static bool editor_light_collect_roof_polys(
         struct bbox rb = map_area_bounds(area);
         if (!bbox_valid(rb) || !f64_is_pos(rb.x1 - rb.x0) || !f64_is_pos(rb.y1 - rb.y0))
             continue;
-        const struct map_area_geom *geom = editor_cache_area_geom(ed, area, editor_curve_canvas_tol);
+        const struct map_area_geom *geom = editor_cache_area_geom(
+                ed, m, area, editor_curve_canvas_tol);
         if (!geom) continue;
         struct poly roof_poly = {0};
         if (!map_area_roof_poly(geom, &roof_poly) || !roof_poly.rings.len) {
@@ -433,6 +470,7 @@ static bool editor_light_collect_roof_polys(
 
 static bool editor_light_build_roof_mask(
         struct editor *ed,
+        const struct map *m,
         const struct map_level *lvl,
         struct render_target **mask_io,
         struct render_proj *out_area)
@@ -441,7 +479,7 @@ static bool editor_light_build_roof_mask(
     *out_area = render_proj_nil();
     locus_cleanup(editor_poly_arr_free) editor_poly_arr polys = {0};
     struct bbox union_bb = bbox_nil();
-    if (!editor_light_collect_roof_polys(ed, lvl, &polys, &union_bb))
+    if (!editor_light_collect_roof_polys(ed, m, lvl, &polys, &union_bb))
         return false;
 
     struct render_proj roof_area = editor_light_roof_area(union_bb);
@@ -478,10 +516,11 @@ static bool editor_light_build_roof_mask(
 }
 
 static void editor_light_sync_roof(
-        struct editor *ed, struct editor_light_rt *rt, const struct map_level *lvl)
+        struct editor *ed, struct editor_light_rt *rt,
+        const struct map *m, const struct map_level *lvl)
 {
     struct render_proj roof_area = render_proj_nil();
-    if (!editor_light_build_roof_mask(ed, lvl, &rt->roof.mask, &roof_area)) {
+    if (!editor_light_build_roof_mask(ed, m, lvl, &rt->roof.mask, &roof_area)) {
         editor_light_clear_roof(rt);
         return;
     }

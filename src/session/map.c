@@ -168,6 +168,8 @@ bool session_resize_map(int32_t d_left, int32_t d_top, int32_t d_right, int32_t 
     if (!sess.map || !sess.hist) return false;
     if (!d_left && !d_top && !d_right && !d_bottom) return true;
 
+    session_brush_stroke_cancel_impl(true);
+
     bool has_lights = false;
     for (size_t i = 0; i < sess.map->levels.len; ++i) {
         if (sess.map->levels.v[i].lights.len > 0) { has_lights = true; break; }
@@ -463,7 +465,7 @@ static bool session_push_level_bg(
         const struct session_level_bg_req *req, bool *changed_out)
 {
     if (changed_out) *changed_out = false;
-    if (!sess.map || str_has_char(req->uri, '\0')) return false;
+    if (!sess.map || !map_asset_uri_valid(req->uri)) return false;
     const struct map_level *lvl = map_level_c(sess.map, req->level_id);
     if (!lvl) return false;
 

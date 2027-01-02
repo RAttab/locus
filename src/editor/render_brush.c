@@ -438,18 +438,18 @@ static void editor_brush_draw_chunk(
             .area = rc->world_proj,
         });
     }
-    if (dc->do_hi) {
-        render_masked(rc->layers.hi, dc->tex.tex, dst, (struct render_masked_opts) {
-            .mask_tex = view.tex,
-            .mask_rect = view.rect,
-            .uv_center = uv_center,
-            .uv_half_dx = dc->uv_half.dx,
-            .uv_half_dy = dc->uv_half.dy,
-            .tint = dc->hi_col,
-            .alpha_mask = true,
-            .area = rc->world_proj,
-        });
-    }
+    if (!dc->do_hi) return;
+
+    render_masked(rc->layers.hi, dc->tex.tex, dst, (struct render_masked_opts) {
+        .mask_tex = view.tex,
+        .mask_rect = view.rect,
+        .uv_center = uv_center,
+        .uv_half_dx = dc->uv_half.dx,
+        .uv_half_dy = dc->uv_half.dy,
+        .tint = dc->hi_col,
+        .alpha_mask = true,
+        .area = rc->world_proj,
+    });
 }
 
 static void editor_brush_draw_select_outline(

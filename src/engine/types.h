@@ -14,6 +14,20 @@ typedef int64_t unit;
 constexpr unit unit_min = INT64_MIN;
 constexpr unit unit_max = INT64_MAX;
 
+static inline unit unit_saturate_add(unit a, unit b)
+{
+    unit out = 0;
+    if (!ckd_add(&out, a, b)) return out;
+    return (b >= 0) ? unit_max : unit_min;
+}
+
+static inline unit unit_saturate_sub(unit a, unit b)
+{
+    unit out = 0;
+    if (!ckd_sub(&out, a, b)) return out;
+    return (b >= 0) ? unit_min : unit_max;
+}
+
 
 // -----------------------------------------------------------------------------
 // point
@@ -32,7 +46,7 @@ static inline bool pos_eq(struct pos a, struct pos b) { return a.x == b.x && a.y
 
 static inline struct pos pos_add(struct pos p, unit x, unit y)
 {
-    return make_pos(p.x + x, p.y + y);
+    return make_pos(unit_saturate_add(p.x, x), unit_saturate_add(p.y, y));
 }
 
 
@@ -88,34 +102,57 @@ static inline struct rect rect_set_dim(struct rect r, struct dim d)
     return make_rect(r.x, r.y, d.w, d.h);
 }
 
+static inline bool rect_span_contains(unit origin, unit len, unit v)
+{
+    if (len < 0 || v < origin) return false;
+    unit end = 0;
+    if (ckd_add(&end, origin, len)) return true;
+    return v <= end;
+}
+
+static inline bool rect_span_intersect(
+        unit a0, unit aw, unit b0, unit bw, unit *out0, unit *outw)
+{
+    if (aw <= 0 || bw <= 0) return false;
+    if (a0 > b0) {
+        unit t0 = a0; a0 = b0; b0 = t0;
+        unit tw = aw; aw = bw; bw = tw;
+    }
+    uint64_t dx = (uint64_t) b0 - (uint64_t) a0;
+    if (dx >= (uint64_t) aw) return false;
+    unit rem = (unit) ((uint64_t) aw - dx);
+    if (out0) *out0 = b0;
+    if (outw) *outw = locus_min(rem, bw);
+    return true;
+}
+
 static inline bool rect_contains(struct rect r, struct pos p)
 {
-    return p.x >= r.x && p.x <= (r.x + r.w)
-        && p.y >= r.y && p.y <= (r.y + r.h);
+    return rect_span_contains(r.x, r.w, p.x) && rect_span_contains(r.y, r.h, p.y);
 }
 
 static inline bool rect_intersects(struct rect a, struct rect b)
 {
-    if (locus_max(a.x, b.x) >= locus_min(a.x + a.w, b.x + b.w)) return false;
-    if (locus_max(a.y, b.y) >= locus_min(a.y + a.h, b.y + b.h)) return false;
-    return true;
+    return rect_span_intersect(a.x, a.w, b.x, b.w, nullptr, nullptr)
+        && rect_span_intersect(a.y, a.h, b.y, b.h, nullptr, nullptr);
 }
 
 static inline struct rect rect_intersect(struct rect a, struct rect b)
 {
-    unit x0 = locus_max(a.x, b.x);
-    unit y0 = locus_max(a.y, b.y);
-    unit x1 = locus_min(a.x + a.w, b.x + b.w);
-    unit y1 = locus_min(a.y + a.h, b.y + b.h);
-    if (x1 <= x0 || y1 <= y0) return rect_nil();
-    return make_rect(x0, y0, x1 - x0, y1 - y0);
+    unit x0 = 0, w = 0, y0 = 0, h = 0;
+    if (!rect_span_intersect(a.x, a.w, b.x, b.w, &x0, &w) ||
+        !rect_span_intersect(a.y, a.h, b.y, b.h, &y0, &h))
+    {
+        return rect_nil();
+    }
+    return make_rect(x0, y0, w, h);
 }
 
 static inline struct pos rect_clamp(struct rect r, struct pos p)
 {
-    return make_pos(
-            locus_bound(p.x, r.x, r.x + r.w),
-            locus_bound(p.y, r.y, r.y + r.h));
+    unit x1 = unit_saturate_add(r.x, locus_max(r.w, (unit) 0));
+    unit y1 = unit_saturate_add(r.y, locus_max(r.h, (unit) 0));
+    return make_pos(locus_bound(p.x, r.x, x1), locus_bound(p.y, r.y, y1));
 }
 
 

@@ -67,16 +67,7 @@ static map_id session_push_add_object(
     c->snap = map_object_clone(src);
 
     session_delta_mark_begin();
-    float mh = 0.0f;
-    bool inf = false;
-    enum session_light_domain dom = session_light_caster_dom(sess.map, layer_id, &mh, &inf);
-    session_record_light_edit((struct session_light_edit) {
-        .level_id = map_entity_level_id(sess.map, layer_id),
-        .domains = dom,
-        .inf_height = inf,
-        .max_h = mh,
-        .box = map_object_bounds(src),
-    });
+    session_record_caster_light_edit(layer_id, map_object_bounds(src));
 
     if (!session_push_hist(
             &session_hist_add_object_ops, c, str_lit("Add Object"), 0, sizeof(*c),
@@ -217,19 +208,9 @@ static bool session_push_objects_props(
         c->snaps.next[i].spatial_node = c->snaps.prev[i].spatial_node;
 
         session_val_track(c->ids[i]);
-        float mh = 0.0f;
-        bool inf = false;
-        enum session_light_domain dom = session_light_caster_dom(
-                sess.map, c->snaps.prev[i].layer_id, &mh, &inf);
         struct bbox b0 = map_object_bounds(&c->snaps.prev[i]);
         struct bbox b1 = map_object_bounds(&c->snaps.next[i]);
-        session_record_light_edit((struct session_light_edit) {
-            .level_id = map_entity_level_id(sess.map, c->ids[i]),
-            .domains = dom,
-            .inf_height = inf,
-            .max_h = mh,
-            .box = bbox_union(b0, b1),
-        });
+        session_record_caster_light_edit(c->snaps.prev[i].layer_id, bbox_union(b0, b1));
     }
 
     struct str lbl = label.len ? label : str_lit("Edit Objects");

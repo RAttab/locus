@@ -97,6 +97,16 @@ static bool io_r_seq(struct reader *in, uint64_t *out)
     return true;
 }
 
+static bool io_r_map_id(
+        struct reader *in, enum map_kind kind, bool allow_nil, map_id *out)
+{
+    uint64_t seq = 0;
+    if (!io_r_seq(in, &seq) || (!allow_nil && seq == 0) || !reader_close(in))
+        return false;
+    *out = seq ? make_map_id(kind, seq) : map_id_nil;
+    return true;
+}
+
 static bool io_r_str(struct reader *in, size_t max_len, struct strbuf *out)
 {
     if (!reader_str(in, out) || !reader_close(in)) return false;
@@ -119,7 +129,7 @@ static bool io_r_asset(struct reader *in, struct map_asset_ref *out)
     locus_cleanup(strbuf_free) struct strbuf uri = {0};
     uint32_t w = 0, h = 0;
     if (!reader_path_compat(in, &uri)) return false;
-    if (str_has_char(strbuf_str(&uri), '\0')) return false;
+    if (!map_asset_uri_valid(strbuf_str(&uri))) return false;
     if (!io_r_u32(in, &w) || !io_r_u32(in, &h) || !reader_close(in))
         return false;
     map_asset_ref_set(out, strbuf_str(&uri), w, h);

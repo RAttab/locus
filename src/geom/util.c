@@ -102,7 +102,15 @@ static inline bool geom_ray_cross_x(
         struct pt a, struct pt b, double y, double *out_x)
 {
     if ((a.y > y) == (b.y > y)) return false;
-    double x_int = a.x + (y - a.y) * (b.x - a.x) / (b.y - a.y);
+    double dy = b.y - a.y;
+    double num = y - a.y;
+    if (!isfinite(dy) || !isfinite(num)) {
+        dy = 0.5 * b.y - 0.5 * a.y;
+        num = 0.5 * y - 0.5 * a.y;
+    }
+    double t = num / dy;
+    double dx = b.x - a.x;
+    double x_int = isfinite(dx) ? (a.x + t * dx) : ((1.0 - t) * a.x + t * b.x);
     if (!isfinite(x_int)) return false;
     if (out_x) *out_x = x_int;
     return true;
@@ -210,6 +218,53 @@ double geom_pt_seg_dist(struct pt p, struct pt a, struct pt b)
 
     double perp = fabs(pt_cross(f.ap, f.ab)) / hypot(f.ab.x, f.ab.y);
     return ldexp(perp, f.shift);
+}
+
+bool geom_clip_seg_bbox(
+        struct pt a, struct pt b, struct bbox bounds,
+        double *out_t0, double *out_t1)
+{
+    if (!pt_finite(a) || !pt_finite(b) || !bbox_valid(bounds)) return false;
+
+    double dx = b.x - a.x;
+    double dy = b.y - a.y;
+    double p[4] = { -dx, dx, -dy, dy };
+    double q[4] = {
+        a.x - bounds.x0, bounds.x1 - a.x,
+        a.y - bounds.y0, bounds.y1 - a.y,
+    };
+    if (!f64_all_finite(dx, dy, q[0], q[1], q[2], q[3])) {
+        dx = 0.5 * b.x - 0.5 * a.x;
+        dy = 0.5 * b.y - 0.5 * a.y;
+        p[0] = -dx;
+        p[1] = dx;
+        p[2] = -dy;
+        p[3] = dy;
+        q[0] = 0.5 * a.x - 0.5 * bounds.x0;
+        q[1] = 0.5 * bounds.x1 - 0.5 * a.x;
+        q[2] = 0.5 * a.y - 0.5 * bounds.y0;
+        q[3] = 0.5 * bounds.y1 - 0.5 * a.y;
+    }
+
+    double t0 = 0.0, t1 = 1.0;
+    for (size_t i = 0; i < array_len(p); ++i) {
+        if (p[i] == 0.0) {
+            if (q[i] < 0.0) return false;
+            continue;
+        }
+        double r = q[i] / p[i];
+        if (p[i] < 0.0) {
+            if (r > t1) return false;
+            if (r > t0) t0 = r;
+        }
+        else {
+            if (r < t0) return false;
+            if (r < t1) t1 = r;
+        }
+    }
+    if (out_t0) *out_t0 = t0;
+    if (out_t1) *out_t1 = t1;
+    return true;
 }
 
 static bool geom_pt_in_tri_cw(

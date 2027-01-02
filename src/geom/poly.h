@@ -103,6 +103,11 @@ static inline struct poly_ring_view make_poly_ring_view(
 // or INFINITY on empty/non-finite inputs.
 double poly_ring_dist(const struct pt *pts, size_t len, struct pt p);
 
+// Minimum Euclidean distance from p to all edges of poly (pruned against
+// opt_ring_bbs[r] when non-null), or INFINITY on empty/non-finite inputs.
+double poly_edge_dist(
+        const struct poly *, const struct bbox *opt_ring_bbs, struct pt p);
+
 // Returns true iff closed ring A intersects closed ring B. When opt_cb is
 // non-null, invokes it for every intersecting edge pair (ea, eb) instead of
 // stopping on the first hit.

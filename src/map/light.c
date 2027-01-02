@@ -320,7 +320,7 @@ bool map_light_transform(
 
     struct pt next_pos = l->pos;
     double next_angle = (double) l->angle;
-    if (!map_transform_pose(&next_pos, &next_angle, pivot, d_angle, scale_factor))
+    if (!geom_transform_pose(pivot, d_angle, scale_factor, &next_pos, &next_angle))
         return false;
 
     float next_outer = (float) locus_bound(

@@ -427,9 +427,27 @@ struct map_cfg_name_spec
     struct { map_cfg_item_fn valid; const char *label; } item;
 };
 
+struct map_cfg_codec
+{
+    struct str form_name;
+    size_t cfg_size;
+    void (*set_default)(void *out);
+    void (*free_cfg)(void *cfg);
+    bool (*read_form)(struct reader *in, void *out);
+    bool (*save_mem)(const void *cfg, struct strbuf *out);
+};
+
 [[nodiscard]] bool map_cfg_read_name(
         struct reader *in, const char *err_msg, struct strbuf *out);
 [[nodiscard]] bool map_cfg_validate_names(const struct map_cfg_name_spec *);
+[[nodiscard]] bool map_cfg_load_reader(
+        const struct map_cfg_codec *codec, struct reader *in, void *out);
+[[nodiscard]] bool map_cfg_load_mem(
+        const struct map_cfg_codec *codec, struct str name, struct str src, void *out);
+[[nodiscard]] bool map_cfg_load(
+        const struct map_cfg_codec *codec, struct str path, void *out);
+[[nodiscard]] bool map_cfg_save(
+        const struct map_cfg_codec *codec, const void *cfg, struct str path);
 
 void map_prefs_cfg_default(struct map_prefs_cfg *out);
 [[nodiscard]] bool map_prefs_cfg_load(struct map_prefs_cfg *out, struct str path);

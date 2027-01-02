@@ -102,10 +102,17 @@ constexpr double map_portal_fallback_depth = 0.25;
     return uri.len ? (uint64_t) str_hash_key(uri) : 0ULL;
 }
 
+[[nodiscard]] static inline bool map_asset_uri_valid(struct str uri)
+{
+    for (size_t i = 0; i < uri.len; ++i) {
+        if ((unsigned char) uri.str[i] < 0x20) return false;
+    }
+    return true;
+}
+
 [[nodiscard]] static inline bool map_asset_ref_valid(const struct map_asset_ref *ref)
 {
     if (!ref) return false;
     struct str uri = strbuf_str(&ref->uri);
-    if (str_has_char(uri, '\0')) return false;
-    return ref->asset_id == map_asset_uri_id(uri);
+    return map_asset_uri_valid(uri) && ref->asset_id == map_asset_uri_id(uri);
 }

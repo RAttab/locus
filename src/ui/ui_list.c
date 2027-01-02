@@ -76,7 +76,7 @@ static struct dim ui_list_intrinsic(const struct ui_list *list)
         const struct ui_list_entry *e = &list->entries.v[i];
         unit w = pad_x * 2;
         if (icon_valid(e->icon.left)) w += icon_sz + ui_gap_sm;
-        if (e->str.len) w += font_measure(list->s->idle.font, strbuf_str(&e->str)).w;
+        if (e->str.len) w += font_measure(list->s->rows.idle.font, strbuf_str(&e->str)).w;
         if (icon_valid(e->icon.right.id)) w += icon_sz + ui_gap_sm;
         max_w = locus_max(max_w, w);
     }
@@ -245,7 +245,9 @@ void ui_list_set_icon(struct ui_list *list, uint64_t user, enum icon_id icon)
     assert(list);
     size_t idx = ui_list_find_index(list, user);
     if (idx == SIZE_MAX) return;
+    if (list->entries.v[idx].icon.left == icon) return;
     list->entries.v[idx].icon.left = icon;
+    ui_widget_dirty(list);
 }
 
 void ui_list_set_icon_right(struct ui_list *list, uint64_t user, enum icon_id icon, bool accent)
@@ -253,8 +255,11 @@ void ui_list_set_icon_right(struct ui_list *list, uint64_t user, enum icon_id ic
     assert(list);
     size_t idx = ui_list_find_index(list, user);
     if (idx == SIZE_MAX) return;
-    list->entries.v[idx].icon.right.id = icon;
-    list->entries.v[idx].icon.right.accent = accent;
+    auto right = &list->entries.v[idx].icon.right;
+    if (right->id == icon && right->accent == accent) return;
+    right->id = icon;
+    right->accent = accent;
+    ui_widget_dirty(list);
 }
 
 void ui_list_clear(struct ui_list *list)
@@ -565,28 +570,9 @@ static void ui_list_render_row(
         bool hover)
 {
     bool selected = entry->user == list->selected;
-    struct font_spec font = list->s->idle.font;
-    struct rgba fg = list->s->idle.fg;
-    struct rgba bg = list->s->idle.bg;
-
-    if (entry->disabled) {
-        fg = ui_st.fg.disabled;
-    }
-    else if (selected && hover) {
-        font = list->s->selected_hover.font;
-        fg = list->s->selected_hover.fg;
-        bg = list->s->selected_hover.bg;
-    }
-    else if (selected) {
-        font = list->s->selected.font;
-        fg = list->s->selected.fg;
-        bg = list->s->selected.bg;
-    }
-    else if (hover) {
-        font = list->s->hover.font;
-        fg = list->s->hover.fg;
-        bg = list->s->hover.bg;
-    }
+    const struct ui_row_style *st = ui_widget_row_state(
+            &list->s->rows, selected, hover, entry->disabled);
+    struct rgba fg = entry->disabled ? ui_st.fg.disabled : st->fg;
 
     enum icon_id icon_r = entry->icon.right.id;
     enum icon_style icon_r_style = entry->icon.right.accent
@@ -601,9 +587,9 @@ static void ui_list_render_row(
     ui_widget_render_row(layer_bg, layer_fg, (struct ui_row_render_opts) {
         .row = row_r,
         .radius = list->s->row.radius,
-        .font = font,
+        .font = st->font,
         .fg = fg,
-        .bg = bg,
+        .bg = st->bg,
         .pad_x = ui_gap_md,
         .text_x = row_r.x + ui_gap_md,
         .icon = { .id = entry->icon.left, .tint = fg },

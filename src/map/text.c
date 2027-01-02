@@ -215,7 +215,7 @@ bool map_text_transform(
 
     struct pt next_pos = t->pos;
     double next_angle = t->angle;
-    if (!map_transform_pose(&next_pos, &next_angle, pivot, d_angle, scale_factor))
+    if (!geom_transform_pose(pivot, d_angle, scale_factor, &next_pos, &next_angle))
         return false;
 
     double next_size = locus_bound(

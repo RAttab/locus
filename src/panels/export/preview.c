@@ -91,26 +91,26 @@ static void panels_export_render_sheet_tile(
     }
 
     // Trimmed map area with subtle elevation & crisp accent border
-    if (!rect_is_nil(trim_r)) {
-        render_rect(l_bg + 2, trim_r, (struct render_rect_opts) {
-            .fill = ui_st.bg.ctrl.base,
-            .stroke = ui_st.accent.border,
-            .stroke_width = 1.0f,
-        });
+    if (rect_is_nil(trim_r)) return;
 
-        char lbl[16];
-        snprintf(lbl, sizeof(lbl), "R%uC%u", sh->row, sh->col);
-        struct str s = make_str_cstr(lbl);
-        struct dim td = font_measure(ui_st.font.caption, s);
-        if (trim_r.w >= td.w + 6 && trim_r.h >= td.h + 4) {
-            ui_widget_render_icon_text(l_fg, (struct ui_icon_text_opts) {
-                .box = trim_r,
-                .align = ui_align_center,
-                .font = ui_st.font.caption,
-                .text = s,
-                .fg = ui_st.fg.base,
-            });
-        }
+    render_rect(l_bg + 2, trim_r, (struct render_rect_opts) {
+        .fill = ui_st.bg.ctrl.base,
+        .stroke = ui_st.accent.border,
+        .stroke_width = 1.0f,
+    });
+
+    char lbl[16];
+    snprintf(lbl, sizeof(lbl), "R%uC%u", sh->row, sh->col);
+    struct str s = make_str_cstr(lbl);
+    struct dim td = font_measure(ui_st.font.caption, s);
+    if (trim_r.w >= td.w + 6 && trim_r.h >= td.h + 4) {
+        ui_widget_render_icon_text(l_fg, (struct ui_icon_text_opts) {
+            .box = trim_r,
+            .align = ui_align_center,
+            .font = ui_st.font.caption,
+            .text = s,
+            .fg = ui_st.fg.base,
+        });
     }
 }
 

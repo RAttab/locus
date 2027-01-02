@@ -453,22 +453,22 @@ static void text_tool_handle_font_events(struct text_tool *tt)
 
     bool bold_ev = ui_button_event(&tt->ui.bold);
     bool ital_ev = ui_button_event(&tt->ui.italic);
-    if (bold_ev || ital_ev) {
-        uint64_t fam_id = ui_dropdown_selected(&tt->ui.family);
-        if (fam_id > 0) {
-            size_t fam_ix = (size_t) (fam_id - 1U);
-            struct str q = text_tool_style_query(
-                    ui_button_checked(&tt->ui.bold),
-                    ui_button_checked(&tt->ui.italic));
-            size_t st_ix = font_sys_pick_style_ix(fam_ix, q, bold_ev);
-            struct font_style_info st = {0};
-            if (st_ix != SIZE_MAX && font_sys_style_at(fam_ix, st_ix, &st)) {
-                text_tool_apply_field(
-                        tt, text_field_family_style, str_lit("Edit Font Style"),
-                        0, str_nil(), st.name);
-                text_tool_sync(tt, 0);
-            }
-        }
+    if (!bold_ev && !ital_ev) return;
+
+    uint64_t fam_id = ui_dropdown_selected(&tt->ui.family);
+    if (fam_id == 0) return;
+
+    size_t fam_ix = (size_t) (fam_id - 1U);
+    struct str q = text_tool_style_query(
+            ui_button_checked(&tt->ui.bold),
+            ui_button_checked(&tt->ui.italic));
+    size_t st_ix = font_sys_pick_style_ix(fam_ix, q, bold_ev);
+    struct font_style_info st = {0};
+    if (st_ix != SIZE_MAX && font_sys_style_at(fam_ix, st_ix, &st)) {
+        text_tool_apply_field(
+                tt, text_field_family_style, str_lit("Edit Font Style"),
+                0, str_nil(), st.name);
+        text_tool_sync(tt, 0);
     }
 }
 

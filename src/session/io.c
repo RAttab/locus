@@ -221,6 +221,7 @@ static void session_adopt_loaded_map(
 {
     assert(owned && map_validate(owned));
 
+    session_brush_stroke_cancel_impl(false);
     hist_free(sess.hist);
     map_free(sess.map);
     sess.map = owned;

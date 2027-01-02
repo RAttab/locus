@@ -141,7 +141,7 @@ static map_id select_pick_layer_items(
             const struct map_area_op *op = map_area_op_get_c(m, id, &area);
             if (!op || !area) continue;
             const struct map_area_geom *geom = editor_active
-                ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol) : nullptr;
+                ? editor_cache_area_geom(editor_active, m, area, editor_curve_canvas_tol) : nullptr;
             if (geom && map_area_op_contains(geom, op, world, tol_w)) return area->id;
             continue;
         }
@@ -204,7 +204,7 @@ static map_id select_pick_at(
             const struct map_area *area = &lvl->areas.v[ai - 1U];
             if (area->ops.len > 0) continue;
             const struct map_area_geom *geom = editor_active
-                ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol) : nullptr;
+                ? editor_cache_area_geom(editor_active, m, area, editor_curve_canvas_tol) : nullptr;
             if (!geom) continue;
             if (map_area_hit_outline(geom, world, tol_w, nullptr, nullptr) ||
                 map_area_hit_island(geom, world, nullptr))
@@ -237,6 +237,19 @@ static void select_marquee_try_add(
         arr_push(&ctx->hits, target_id);
 }
 
+static bool select_marquee_area_visible(
+        const struct select_marquee_ctx *ctx, const struct map_area *area)
+{
+    if (!area->ops.len) return true;
+    for (size_t i = 0; i < area->ops.len; ++i) {
+        map_id lid = area->ops.v[i].layer_id;
+        if (select_tree_layer_in_scope(ctx->st, ctx->lvl, lid) &&
+            editor_layer_unlocked_visible(ctx->m, lid, true))
+            return true;
+    }
+    return false;
+}
+
 static bool select_marquee_visit(bvh_node, struct bbox, uint64_t val, void *raw)
 {
     struct select_marquee_ctx *ctx = raw;
@@ -262,21 +275,8 @@ static bool select_marquee_visit(bvh_node, struct bbox, uint64_t val, void *raw)
             !editor_entity_unlocked(ctx->m, id))
             return true;
         const struct map_area *area = map_area_get_c(ctx->m, id);
-        if (!area) return true;
-        if (area->ops.len > 0) {
-            bool any_vis = false;
-            for (size_t i = 0; i < area->ops.len; ++i) {
-                map_id lid = area->ops.v[i].layer_id;
-                if (select_tree_layer_in_scope(ctx->st, ctx->lvl, lid) &&
-                    editor_layer_unlocked_visible(ctx->m, lid, true))
-                {
-                    any_vis = true;
-                    break;
-                }
-            }
-            if (!any_vis) return true;
-        }
-        select_marquee_try_add(ctx, map_area_bounds(area), area->id);
+        if (area && select_marquee_area_visible(ctx, area))
+            select_marquee_try_add(ctx, map_area_bounds(area), area->id);
         return true;
     }
 
@@ -572,6 +572,12 @@ static void select_poll_canvas_cmds(struct select_tool *st, const struct map *m)
 {
     ui_cmd_t cmd = ui_cmd_poll_scope(chrome_scope_editor_select);
     if (!cmd) return;
+    if (cmd != chrome_cmd_select_cancel &&
+        (st->drag.kind != select_drag_none || select_gizmo_dragging(st) ||
+         editor_light_gizmo_dragging() || st->curve.drag.active || st->curve.drag.pending))
+    {
+        return;
+    }
 
     switch (cmd)
     {
@@ -680,23 +686,23 @@ static void select_enter_double_click(
         editor_text_edit_begin(hit, false, true, wp);
         return;
     }
-    if (hk == map_kind_area) {
-        const struct map_area *area = map_area_get_c(m, hit);
-        const struct map_area_geom *geom = (editor_active && area)
-            ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol) : nullptr;
-        uint32_t ring_id = map_area_ring_nil;
-        if (geom &&
-            !map_area_hit_outline(geom, wp, locus_max(12.0 / ppc, 0.25), &ring_id, nullptr))
-        {
-            (void) map_area_hit_island(geom, wp, &ring_id);
-        }
-        if (ring_id == map_area_ring_nil && area && area->rings.len)
-            ring_id = area->rings.v[0].id;
-        session_select_set(&hit, 1);
-        select_switch_tab(st, select_tab_inspector);
-        if (ring_id != map_area_ring_nil)
-            (void) editor_curve_bind_area_ring(&st->curve, hit, ring_id);
+    if (hk != map_kind_area) return;
+
+    const struct map_area *area = map_area_get_c(m, hit);
+    const struct map_area_geom *geom = (editor_active && area)
+        ? editor_cache_area_geom(editor_active, m, area, editor_curve_canvas_tol) : nullptr;
+    uint32_t ring_id = map_area_ring_nil;
+    if (geom &&
+        !map_area_hit_outline(geom, wp, locus_max(12.0 / ppc, 0.25), &ring_id, nullptr))
+    {
+        (void) map_area_hit_island(geom, wp, &ring_id);
     }
+    if (ring_id == map_area_ring_nil && area && area->rings.len)
+        ring_id = area->rings.v[0].id;
+    session_select_set(&hit, 1);
+    select_switch_tab(st, select_tab_inspector);
+    if (ring_id != map_area_ring_nil)
+        (void) editor_curve_bind_area_ring(&st->curve, hit, ring_id);
 }
 
 static void select_canvas_click(
@@ -797,16 +803,14 @@ static void select_tool_canvas_event_step(
         !editor_curve_target_unlocked(m, &st->curve))
         editor_curve_clear(&st->curve);
 
-    if (chrome_workspace_area_inspect()) {
-        bool cancel = false;
-        if (editor_area_inspect_poll_cmds(&st->curve, &cancel)) {
-            if (chrome_workspace_area_bool() || chrome_workspace_area_pick()) {
-                select_cancel_local_drag(st);
-                if (st->curve.mode == editor_curve_edit) editor_curve_clear(&st->curve);
-            }
-            if (cancel) select_handle_cancel(st);
-            return;
+    bool cancel = false;
+    if (chrome_workspace_area_inspect() && editor_area_inspect_poll_cmds(&st->curve, &cancel)) {
+        if (chrome_workspace_area_bool() || chrome_workspace_area_pick()) {
+            select_cancel_local_drag(st);
+            if (st->curve.mode == editor_curve_edit) editor_curve_clear(&st->curve);
         }
+        if (cancel) select_handle_cancel(st);
+        return;
     }
 
     select_poll_canvas_cmds(st, m);

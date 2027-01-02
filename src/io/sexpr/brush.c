@@ -387,54 +387,48 @@ static bool io_r_brush_tiles(
     return reader_ok(in) && reader_close(in);
 }
 
+static bool io_r_brush_field(const struct io_r_field_ctx *f, void *ent)
+{
+    struct map_brush *out = ent;
+    if (str_eq(f->key, str_lit("asset")))
+        return io_r_asset(f->in, &out->asset);
+    if (str_eq(f->key, str_lit("origin"))) {
+        int64_t ox = 0, oy = 0;
+        if (!reader_i64(f->in, &ox) || !reader_i64(f->in, &oy) || !reader_close(f->in))
+            return false;
+        if (ox < INT32_MIN || ox > INT32_MAX || oy < INT32_MIN || oy > INT32_MAX)
+            return false;
+        out->origin.x = (int32_t) ox;
+        out->origin.y = (int32_t) oy;
+        return true;
+    }
+    if (str_eq(f->key, str_lit("scale")))
+        return io_r_f64(f->in, &out->scale) && reader_close(f->in);
+    if (str_eq(f->key, str_lit("angle")))
+        return io_r_f64(f->in, &out->angle) && reader_close(f->in);
+    if (str_eq(f->key, str_lit("tint")))
+        return io_r_rgba(f->in, &out->tint);
+    if (str_eq(f->key, str_lit("tiles")))
+        return io_r_brush_tiles(f->ctx, f->in, out);
+    return io_r_skip_unknown(f->ctx, f->in, f->key);
+}
+
 static bool io_r_brush(
         const struct io_sexpr_r_ctx *ctx, struct reader *in,
         struct map_brush *out, struct io_sexpr_r_meta *out_meta)
 {
     *out = map_brush_default();
-    struct str key = {0};
-    while (reader_next_form(in, &key)) {
-        bool matched = false;
-        if (!io_r_entity_meta(
-                ctx, in, key, map_kind_brush,
-                io_meta_layer | io_meta_name, out_meta, &matched))
-            return false;
-        if (matched) continue;
+    static const struct io_r_entity_spec spec = {
+        .kind = map_kind_brush,
+        .flags = io_meta_layer | io_meta_name,
+        .field = io_r_brush_field,
+    };
+    if (!io_r_entity(ctx, in, &spec, out, &(struct io_r_entity_out) {
+        .meta = out_meta, .id = &out->id,
+        .layer_id = &out->layer_id, .name = &out->name,
+    }))
+        return false;
 
-        if (str_eq(key, str_lit("asset"))) {
-            if (!io_r_asset(in, &out->asset)) return false;
-        }
-        else if (str_eq(key, str_lit("origin"))) {
-            int64_t ox = 0, oy = 0;
-            if (!reader_i64(in, &ox) || !reader_i64(in, &oy) || !reader_close(in))
-                return false;
-            if (ox < INT32_MIN || ox > INT32_MAX || oy < INT32_MIN || oy > INT32_MAX)
-                return false;
-            out->origin.x = (int32_t) ox;
-            out->origin.y = (int32_t) oy;
-        }
-        else if (str_eq(key, str_lit("scale"))) {
-            if (!io_r_f64(in, &out->scale) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("angle"))) {
-            if (!io_r_f64(in, &out->angle) || !reader_close(in)) return false;
-        }
-        else if (str_eq(key, str_lit("tint"))) {
-            if (!io_r_rgba(in, &out->tint)) return false;
-        }
-        else if (str_eq(key, str_lit("tiles"))) {
-            if (!io_r_brush_tiles(ctx, in, out)) return false;
-        }
-        else if (!io_r_skip_unknown(ctx, in, key)) {
-            return false;
-        }
-    }
-    if (!reader_ok(in) || !reader_close(in)) return false;
-
-    out->id = out_meta->id;
-    out->layer_id = out_meta->layer.id;
-    out->name = out_meta->name;
-    out_meta->name = (struct strbuf) {0};
     if (ctx->by_seq && (out->id == map_id_nil || out->layer_id == map_id_nil))
         return false;
 

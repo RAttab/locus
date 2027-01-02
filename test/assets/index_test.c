@@ -447,6 +447,20 @@ static void t_index_validation_errors(void)
     index_rehash_blob(&mut);
     index_check_invalid_blob(test_loc_here(), "source_entries_oob", mut.str, mut.len);
 
+    strbuf_set(&mut, strbuf_str(&base));
+    memcpy(&hdr, mut.str, sizeof(hdr));
+    entries = (struct assets_entry_rec *) (mut.str + hdr.entries.off);
+    mut.str[hdr.pool.off + entries[0].uri.off] = '\n';
+    index_rehash_blob(&mut);
+    index_check_invalid_blob(test_loc_here(), "entry_uri_ctrl", mut.str, mut.len);
+
+    strbuf_set(&mut, strbuf_str(&base));
+    memcpy(&hdr, mut.str, sizeof(hdr));
+    struct assets_pack_rec *packs_ctrl = (struct assets_pack_rec *) (mut.str + hdr.packs.off);
+    mut.str[hdr.pool.off + packs_ctrl[0].pack_id.off] = '\x01';
+    index_rehash_blob(&mut);
+    index_check_invalid_blob(test_loc_here(), "pack_id_ctrl", mut.str, mut.len);
+
     static const struct { const char *label; float val; size_t field; } bad_floats[] = {
         { "pack_nan_redness",   NAN,       0 },
         { "pack_inf_tolerance", INFINITY,  1 },

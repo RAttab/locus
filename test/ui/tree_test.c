@@ -391,19 +391,19 @@ static void tree_fuzz_op_render(struct test_fuzz *fz, struct tree_fuzz_state *s)
         s->synced = false;
     }
 
-    if (test_fuzz_chance(fz, 1, 3)) {
-        unit off0 = s->tree.scroll.y.off;
-        unit view0 = s->tree.scroll.y.view;
-        unit content0 = s->tree.scroll.y.content;
+    if (!test_fuzz_chance(fz, 1, 3)) return;
 
-        ui_tree_render(&s->tree);
-        ui_test_check_render_flush(test_loc_here());
+    unit off0 = s->tree.scroll.y.off;
+    unit view0 = s->tree.scroll.y.view;
+    unit content0 = s->tree.scroll.y.content;
 
-        expect_eq(s->tree.scroll.y.off, off0);
-        expect_eq(s->tree.scroll.y.view, view0);
-        expect_eq(s->tree.scroll.y.content, content0);
-        ui_test_check_measure(test_loc_here(), &s->tree.w);
-    }
+    ui_tree_render(&s->tree);
+    ui_test_check_render_flush(test_loc_here());
+
+    expect_eq(s->tree.scroll.y.off, off0);
+    expect_eq(s->tree.scroll.y.view, view0);
+    expect_eq(s->tree.scroll.y.content, content0);
+    ui_test_check_measure(test_loc_here(), &s->tree.w);
 }
 
 static void tree_fuzz_op_click(struct test_fuzz *fz, struct tree_fuzz_state *s)
@@ -980,8 +980,8 @@ static void t_tree_thumb_and_multi_select(void)
     struct rgba px_idle  = img.px[(g_vp_y + 4 * g_row_h + g_row_h / 2) * (unit) img.w + bg_probe_x];
     expect_gt(px_multi.b, px_idle.b + 15);
     expect_gt(px_nsel.b, px_idle.b + 15);
-    expect_le(abs((int) px_multi.b - (int) ui_st.tree.selected.bg.b), 4);
-    expect_le(abs((int) px_nsel.b - (int) ui_st.tree.selected.bg.b), 4);
+    expect_le(abs((int) px_multi.b - (int) ui_st.tree.rows.selected.bg.b), 4);
+    expect_le(abs((int) px_nsel.b - (int) ui_st.tree.rows.selected.bg.b), 4);
 
     // Setting tree->selected in multi_select must NOT highlight Row 4 (only multi_sel highlights).
     gl_tree.selected = 105;

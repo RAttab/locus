@@ -463,19 +463,19 @@ static void list_fuzz_op_render(struct test_fuzz *fz, struct list_fuzz_state *s)
         s->synced = false;
     }
 
-    if (test_fuzz_chance(fz, 1, 3)) {
-        unit off0 = s->list.scroll.y.off;
-        unit view0 = s->list.scroll.y.view;
-        unit content0 = s->list.scroll.y.content;
+    if (!test_fuzz_chance(fz, 1, 3)) return;
 
-        ui_list_render(&s->list);
-        ui_test_check_render_flush(test_loc_here());
+    unit off0 = s->list.scroll.y.off;
+    unit view0 = s->list.scroll.y.view;
+    unit content0 = s->list.scroll.y.content;
 
-        expect_eq(s->list.scroll.y.off, off0);
-        expect_eq(s->list.scroll.y.view, view0);
-        expect_eq(s->list.scroll.y.content, content0);
-        ui_test_check_measure(test_loc_here(), &s->list.w);
-    }
+    ui_list_render(&s->list);
+    ui_test_check_render_flush(test_loc_here());
+
+    expect_eq(s->list.scroll.y.off, off0);
+    expect_eq(s->list.scroll.y.view, view0);
+    expect_eq(s->list.scroll.y.content, content0);
+    ui_test_check_measure(test_loc_here(), &s->list.w);
 }
 
 static void list_fuzz_op_click(struct test_fuzz *fz, struct list_fuzz_state *s)
@@ -873,6 +873,44 @@ static void t_list_drag_drop(void)
     ui_test_end();
 }
 
+static void t_list_set_icon_marks_layout_dirty(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_menu(make_dim(220, 140));
+    require_not_null(p);
+
+    struct ui_list list = ui_list();
+    strbuf_set_cstr(ui_list_add(&list, 1), "alpha");
+    ui_layout_build(p) { ui_item(&list); }
+    ui_panel_solve(p, make_rect(0, 0, 220, 140));
+    expect(!p->layout.dirty);
+
+    ui_list_set_icon(&list, 1, icon_check);
+    expect(p->layout.dirty);
+
+    ui_panel_solve(p, make_rect(0, 0, 220, 140));
+    expect(!p->layout.dirty);
+    ui_list_set_icon(&list, 1, icon_check);
+    ui_list_set_icon(&list, 999, icon_star);
+    expect(!p->layout.dirty);
+
+    ui_list_set_icon_right(&list, 1, icon_star, true);
+    expect(p->layout.dirty);
+
+    ui_panel_solve(p, make_rect(0, 0, 220, 140));
+    expect(!p->layout.dirty);
+    ui_list_set_icon_right(&list, 1, icon_star, true);
+    ui_list_set_icon_right(&list, 999, icon_eye, false);
+    expect(!p->layout.dirty);
+
+    ui_list_set_icon_right(&list, 1, icon_star, false);
+    expect(p->layout.dirty);
+
+    ui_panel_free(p);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -888,5 +926,6 @@ static const struct test_case list_tests[] = {
     test_case(list_realloc_pool_and_free),
     test_case(list_rebuild_guard),
     test_case(list_drag_drop),
+    test_case(list_set_icon_marks_layout_dirty),
     test_fuzz_case(list_fuzz),
 };

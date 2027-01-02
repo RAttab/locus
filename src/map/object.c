@@ -95,7 +95,7 @@ bool map_object_transform(
 
     struct pt next_pos = o->pos;
     double next_angle = o->angle;
-    if (!map_transform_pose(&next_pos, &next_angle, pivot, d_angle, scale_factor))
+    if (!geom_transform_pose(pivot, d_angle, scale_factor, &next_pos, &next_angle))
         return false;
 
     double next_scale = o->scale * scale_factor;

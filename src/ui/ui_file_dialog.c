@@ -587,6 +587,7 @@ struct rect ui_file_dialog_rect(const struct ui_file_dialog *fd)
 struct rect ui_file_dialog_elem(const struct ui_file_dialog *fd, struct str id)
 {
     assert(fd);
+    if (!ui_file_dialog_is_open(fd)) return rect_nil();
     if (str_starts_with(id, str_lit("files.col."))) {
         struct str tail = str_strip_prefix(id, str_lit("files.col."));
         if (tail.len == 1 && tail.str[0] >= '0' && tail.str[0] <= '7')

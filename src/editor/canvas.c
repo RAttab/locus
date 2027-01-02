@@ -314,7 +314,13 @@ static void editor_poll_cmds(struct editor *ed)
     case chrome_cmd_editor_toggle_light:  { session_set_lighting(!session_lighting()); break; }
     case chrome_cmd_editor_toggle_ruler: {
         bool next = !session_ruler();
-        if (!next) ed->ruler_drag = (typeof(ed->ruler_drag)) {0};
+        if (next) {
+            editor_text_edit_commit();
+            editor_cancel_drags(ed);
+        }
+        else {
+            ed->ruler_drag = (typeof(ed->ruler_drag)) {0};
+        }
         session_set_ruler(next);
         break;
     }
@@ -443,6 +449,7 @@ static void editor_update_drags(struct editor *ed)
             if (ed->pan.pending && (dx * dx + dy * dy) > (double) (thresh * thresh)) {
                 ed->pan.pending = false;
                 ed->pan.active = true;
+                editor_cancel_drags_ex(ed, true);
             }
             if (ed->pan.active) {
                 double s = editor_px_per_cell();

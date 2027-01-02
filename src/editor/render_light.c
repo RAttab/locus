@@ -576,11 +576,13 @@ static void editor_light_sync_sources_to(
     uint64_t pick_gen = s->allow_pick ? session_pick_gen() : 0U;
     bool cookie_pan = s->use_cache && rt->last.src.cookie.has &&
                       (!bbox_valid(rt->last.src.cookie.poll) ||
+                       (bbox_empty(rt->last.src.cookie.poll) && !bbox_empty(s->pad_bbox)) ||
                        !bbox_eq(rt->last.src.cookie.poll, s->pad_bbox));
     if (!rt->dirty.statics && !rt->dirty.dyn && !rt->last.src.pending &&
         !cookie_pan &&
         tex_gen == rt->last.src.tex_gen && pick_gen == rt->last.src.pick_gen &&
-        !rt->pending_light.all && !bbox_valid(rt->pending_light.box))
+        !rt->pending_light.all &&
+        (!bbox_valid(rt->pending_light.box) || bbox_empty(rt->pending_light.box)))
     {
         return;
     }
@@ -588,7 +590,7 @@ static void editor_light_sync_sources_to(
     const struct map_light_env *env = &s->lvl->lighting;
     uint64_t cookie_hash = hash_init();
     uint64_t statics_hash = hash_init();
-    struct bbox cookie_dirty = bbox_nil();
+    struct bbox cookie_dirty = map_bbox_invalid();
     bool any_cookie = false;
     bool any_pending = false;
 
@@ -619,9 +621,11 @@ static void editor_light_sync_sources_to(
         rt->last.src.cookie.hash = cookie_hash;
         if (s->use_cache) {
             struct bbox inv = cookie_dirty;
-            if (bbox_valid(rt->last.src.cookie.dirty))
-                inv = bbox_valid(inv) ? bbox_union(inv, rt->last.src.cookie.dirty)
-                                      : rt->last.src.cookie.dirty;
+            if (bbox_valid(rt->last.src.cookie.dirty) && !bbox_empty(rt->last.src.cookie.dirty)) {
+                inv = (bbox_valid(inv) && !bbox_empty(inv))
+                    ? bbox_union(inv, rt->last.src.cookie.dirty)
+                    : rt->last.src.cookie.dirty;
+            }
             if (bbox_valid(inv) && !bbox_empty(inv))
                 render_light_cache_invalidate_box(rt->cache, inv, false);
         }
@@ -666,7 +670,7 @@ static bool editor_light_sync_rt(
                 rt->rl, editor_light_make_opts(ctx->lvl, rt->last.vp, cam_world, opts.quality));
         rt->dirty.quality = false;
     }
-    if (rt->dirty.roof) editor_light_sync_roof(ctx->ed, rt, ctx->lvl);
+    if (rt->dirty.roof) editor_light_sync_roof(ctx->ed, rt, ctx->m, ctx->lvl);
     if (rt->dirty.walls) {
         editor_light_sync_walls_to(
                 rt, ctx->lvl, editor_curve_tol(opts.wall_ppc), opts.wall_ppc, false);

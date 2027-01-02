@@ -259,7 +259,7 @@ static void scan_parse_color_override(
         hdr->color.min_saturation = (float) val;
 }
 
-static void scan_parse_pack_json(
+static bool scan_parse_pack_json(
         const struct assets_pck *pck, struct str disk_path,
         struct scan_pack_hdr *hdr)
 {
@@ -270,7 +270,10 @@ static void scan_parse_pack_json(
      && json_parse_opts(str_lit("pack.json"), assets_pck_entry_str(pe), opts, &doc)) {
         json_node_t root = json_root(&doc);
         struct str s = {0};
-        if (json_get_str(&doc, root, str_lit("id"), &s)) strbuf_set(&hdr->id, str_trim(s));
+        if (json_get_str(&doc, root, str_lit("id"), &s)) {
+            if (assets_str_has_ctrl(s)) return false;
+            strbuf_set(&hdr->id, str_trim(s));
+        }
         if (json_get_str(&doc, root, str_lit("name"), &s)) strbuf_set(&hdr->name, str_trim(s));
         if (json_get_str(&doc, root, str_lit("author"), &s)) strbuf_set(&hdr->author, str_trim(s));
         if (json_get_str(&doc, root, str_lit("version"), &s)) strbuf_set(&hdr->version, str_trim(s));
@@ -278,7 +281,10 @@ static void scan_parse_pack_json(
     }
 
     if (strbuf_empty(&hdr->id)) strbuf_set(&hdr->id, path_stem(disk_path));
+    if (strbuf_empty(&hdr->id) || assets_str_has_ctrl(strbuf_str(&hdr->id)))
+        return false;
     if (strbuf_empty(&hdr->name)) strbuf_set(&hdr->name, strbuf_str(&hdr->id));
+    return true;
 }
 
 struct scan_tag_set_map

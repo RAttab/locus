@@ -456,8 +456,9 @@ static bool map_palette_read_item(struct reader *in, struct map_palette *out)
     return true;
 }
 
-static bool map_palette_read_form(struct reader *in, struct map_palette_cfg *out)
+static bool map_palette_read_form(struct reader *in, void *out_p)
 {
+    struct map_palette_cfg *out = out_p;
     map_palette_cfg_default(out);
     struct str key = {0};
     while (reader_next_form(in, &key)) {
@@ -491,52 +492,31 @@ static bool map_palette_read_form(struct reader *in, struct map_palette_cfg *out
     return reader_ok(in) && reader_close(in);
 }
 
-static bool map_palette_cfg_load_reader(struct reader *in, void *ctx)
+static void map_palette_cfg_codec_default(void *out) { map_palette_cfg_default(out); }
+static void map_palette_cfg_codec_free(void *cfg) { map_palette_cfg_free(cfg); }
+static bool map_palette_cfg_codec_save_mem(const void *cfg, struct strbuf *out)
 {
-    struct map_palette_cfg *out = ctx;
-    locus_cleanup(map_palette_cfg_free) struct map_palette_cfg parsed = {0};
-    bool found = false;
-    struct str form = {0};
-
-    while (reader_next_form(in, &form)) {
-        if (str_eq(form, str_lit("color-palettes"))) {
-            if (!map_palette_read_form(in, &parsed)) return false;
-            found = true;
-        }
-        else if (!reader_skip_rest(in) || !reader_close(in)) {
-            return false;
-        }
-    }
-    if (!reader_ok(in)) return false;
-
-    if (!found) {
-        map_palette_cfg_default(out);
-        return true;
-    }
-
-    map_palette_cfg_free(out);
-    *out = parsed;
-    parsed = (struct map_palette_cfg) {0};
-    return true;
+    return map_palette_cfg_save_mem(cfg, out);
 }
+
+static const struct map_cfg_codec map_palette_cfg_codec = {
+    .form_name = str_lit("color-palettes"),
+    .cfg_size = sizeof(struct map_palette_cfg),
+    .set_default = map_palette_cfg_codec_default,
+    .free_cfg = map_palette_cfg_codec_free,
+    .read_form = map_palette_read_form,
+    .save_mem = map_palette_cfg_codec_save_mem,
+};
 
 bool map_palette_cfg_load_mem(
         struct map_palette_cfg *out, struct str name, struct str src)
 {
-    assert(out);
-    bool empty = false;
-    bool ok = config_load_mem(name, src, map_palette_cfg_load_reader, out, &empty);
-    if (!ok || empty) map_palette_cfg_default(out);
-    return ok;
+    return map_cfg_load_mem(&map_palette_cfg_codec, name, src, out);
 }
 
 bool map_palette_cfg_load(struct map_palette_cfg *out, struct str path)
 {
-    assert(out);
-    bool missing = false;
-    bool ok = config_load_file(path, map_palette_cfg_load_reader, out, &missing);
-    if (!ok || missing) map_palette_cfg_default(out);
-    return ok;
+    return map_cfg_load(&map_palette_cfg_codec, path, out);
 }
 
 static bool map_palette_cfg_item_valid(const void *p)
@@ -594,14 +574,7 @@ bool map_palette_cfg_save_mem(const struct map_palette_cfg *cfg, struct strbuf *
 
 bool map_palette_cfg_save(const struct map_palette_cfg *cfg, struct str path)
 {
-    assert(cfg);
-    locus_cleanup(strbuf_free) struct strbuf resolved = {0};
-    if (!config_resolve_path(&path, &resolved)) return false;
-
-    locus_cleanup(strbuf_free) struct strbuf form_buf = {0};
-    if (!map_palette_cfg_save_mem(cfg, &form_buf)) return false;
-
-    return config_splice_form(path, str_lit("color-palettes"), strbuf_str(&form_buf));
+    return map_cfg_save(&map_palette_cfg_codec, cfg, path);
 }
 
 

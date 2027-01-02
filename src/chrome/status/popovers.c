@@ -77,6 +77,17 @@ static void chrome_status_layer_icon_rects(
 // overlay ops
 // -----------------------------------------------------------------------------
 
+static void chrome_status_pop_init(struct chrome_status_pop *pop, bool is_layer)
+{
+    *pop = (struct chrome_status_pop) {
+        .is_layer = is_layer,
+        .scroll = ui_scroll_new(ui_scroll_vert),
+    };
+    ui_widget_init(&pop->panel.w, dim_nil());
+    pop->panel.visible = true;
+    pop->scroll.w.panel = &pop->panel;
+}
+
 static void chrome_status_pop_close(struct chrome_status_pop *pop)
 {
     if (!pop->open) return;
@@ -324,5 +335,5 @@ static void chrome_status_pop_open(
     chrome_status_pop_layout(pop);
     if (rect_is_nil(pop->rect)) return;
 
-    pop->open = ui_overlay_push(ui_overlay_popup, &chrome_status_pop_ops, pop, nullptr);
+    pop->open = ui_overlay_push(ui_overlay_popup, &chrome_status_pop_ops, pop, &pop->panel);
 }

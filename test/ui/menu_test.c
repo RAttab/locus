@@ -962,17 +962,17 @@ static void menu_fuzz_op_render(struct test_fuzz *fz, struct menu_fuzz_state *s)
     ui_overlay_render();
     ui_test_check_render_flush(test_loc_here());
 
-    if (test_fuzz_chance(fz, 1, 3)) {
-        struct rect before[ui_menu_depth_cap];
-        for (size_t d = 0; d < ui_menu_depth_cap; ++d)
-            before[d] = ui_menu_rect(d);
+    if (!test_fuzz_chance(fz, 1, 3)) return;
 
-        ui_overlay_render();
-        ui_test_check_render_flush(test_loc_here());
+    struct rect before[ui_menu_depth_cap];
+    for (size_t d = 0; d < ui_menu_depth_cap; ++d)
+        before[d] = ui_menu_rect(d);
 
-        for (size_t d = 0; d < ui_menu_depth_cap; ++d)
-            expect(rect_eq(ui_menu_rect(d), before[d]));
-    }
+    ui_overlay_render();
+    ui_test_check_render_flush(test_loc_here());
+
+    for (size_t d = 0; d < ui_menu_depth_cap; ++d)
+        expect(rect_eq(ui_menu_rect(d), before[d]));
 }
 
 static void menu_fuzz_op_close(struct test_fuzz *fz, struct menu_fuzz_state *s)

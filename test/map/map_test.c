@@ -131,6 +131,19 @@ static void t_map_types_and_ids(void)
     map_asset_ref_set(&ref, strbuf_str(&ref.uri), 64, 64);
     expect_str_eq(strbuf_cstr(&ref.uri), "pack://props/chair.webp");
     expect_eq(ref.w, 64U);
+    expect(map_asset_ref_valid(&ref));
+
+    // map_asset_ref_valid rejects mismatched asset_id and control characters (< 0x20).
+    ref.asset_id ^= 1ULL;
+    expect(!map_asset_ref_valid(&ref));
+    map_asset_ref_set(&ref, str_lit("pack://bad\nuri.png"), 64, 64);
+    expect(!map_asset_ref_valid(&ref));
+    map_asset_ref_set(&ref, str_lit("pack://bad\turi.png"), 64, 64);
+    expect(!map_asset_ref_valid(&ref));
+    map_asset_ref_set(&ref, str_lit("pack://bad\x1furi.png"), 64, 64);
+    expect(!map_asset_ref_valid(&ref));
+    map_asset_ref_set(&ref, str_lit("pack://props/chair.webp"), 64, 64);
+    expect(map_asset_ref_valid(&ref));
 
     map_asset_ref_copy(&copy, &ref);
     expect_eq(copy.asset_id, ref.asset_id);
@@ -679,7 +692,7 @@ static void t_map_restore_and_setters(void)
     expect(!map_restore_level(m, &detached, det_ix));
     detached.active_layer = orig_active;
 
-    // Non-positive / non-finite bg.scale rejected.
+    // Non-positive / non-finite bg.scale and invalid bg.asset rejected.
     double orig_scale = detached.bg.scale;
     detached.bg.scale = 0.0;
     expect(!map_restore_level(m, &detached, det_ix));
@@ -688,6 +701,11 @@ static void t_map_restore_and_setters(void)
     detached.bg.scale = NAN;
     expect(!map_restore_level(m, &detached, det_ix));
     detached.bg.scale = orig_scale;
+
+    uint64_t orig_bg_id = detached.bg.asset.asset_id;
+    detached.bg.asset.asset_id ^= 1ULL;
+    expect(!map_restore_level(m, &detached, det_ix));
+    detached.bg.asset.asset_id = orig_bg_id;
     expect(map_validate(m));
 
     // Valid restore transfers ownership, zeroes `detached`, and passes map_validate().
@@ -700,6 +718,13 @@ static void t_map_restore_and_setters(void)
     expect_eq(restored_lvl->spatial.len, 1U);
     expect(restored_lvl->bg.blur_below);
     expect_not_null(map_layer_c(m, layer_id, nullptr));
+    expect(map_validate(m));
+
+    // map_validate rejects invalid bg.asset on an active level.
+    struct map_level *mut_upper = map_level(m, upper_id);
+    mut_upper->bg.asset.asset_id ^= 1ULL;
+    expect(!map_validate(m));
+    mut_upper->bg.asset.asset_id ^= 1ULL;
     expect(map_validate(m));
 }
 

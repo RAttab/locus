@@ -142,6 +142,37 @@ static bool map_bundle_group_anc(
     return false;
 }
 
+static bool map_bundle_portal_valid(
+        const struct map_bundle *b, const struct map_bundle_item *it)
+{
+    if (!map_portal_valid(&it->portal)) return false;
+    if (it->portal.host.id != map_id_nil) return false;
+    if (it->host_local_id == 0) return true;
+    if (it->host_local_id >= it->local_id) return false;
+
+    const struct map_bundle_item *h = &b->items.v[it->host_local_id - 1];
+    if (h->kind == map_kind_wall) {
+        if (it->group_local_id != 0) {
+            if (h->group_local_id == 0) return false;
+            if (!map_bundle_group_anc(b, h->group_local_id, it->group_local_id) &&
+                !map_bundle_group_anc(b, it->group_local_id, h->group_local_id))
+                return false;
+        }
+        return it->portal.host.seg.ix < map_curve_seg_count(&h->wall.curve);
+    }
+    if (h->kind == map_kind_area) {
+        if (it->group_local_id != 0) return false;
+        if (it->area_op_ix >= h->area.ops.len) return false;
+        const struct map_area_op *op = &h->area.ops.v[it->area_op_ix];
+        if (op->kind != map_area_op_wall) return false;
+        const struct map_area_ring *ring =
+            map_area_ring_find_c(&h->area, it->portal.host.ring);
+        return ring && map_area_op_targets_ring(op, ring->id) &&
+            it->portal.host.seg.ix < map_curve_seg_count(&ring->curve);
+    }
+    return false;
+}
+
 static bool map_bundle_item_valid(
         const struct map_bundle *b, size_t idx)
 {
@@ -174,33 +205,7 @@ static bool map_bundle_item_valid(
         return map_area_valid(&it->area) &&
             it->op_layer_names.len == it->area.ops.len;
     }
-    case map_kind_portal: {
-        if (!map_portal_valid(&it->portal)) return false;
-        if (it->portal.host.id != map_id_nil) return false;
-        if (it->host_local_id == 0) return true;
-        if (it->host_local_id >= it->local_id) return false;
-        const struct map_bundle_item *h = &b->items.v[it->host_local_id - 1];
-        if (h->kind == map_kind_wall) {
-            if (it->group_local_id != 0) {
-                if (h->group_local_id == 0) return false;
-                if (!map_bundle_group_anc(b, h->group_local_id, it->group_local_id) &&
-                    !map_bundle_group_anc(b, it->group_local_id, h->group_local_id))
-                    return false;
-            }
-            return it->portal.host.seg.ix < map_curve_seg_count(&h->wall.curve);
-        }
-        if (h->kind == map_kind_area) {
-            if (it->group_local_id != 0) return false;
-            if (it->area_op_ix >= h->area.ops.len) return false;
-            const struct map_area_op *op = &h->area.ops.v[it->area_op_ix];
-            if (op->kind != map_area_op_wall) return false;
-            const struct map_area_ring *ring =
-                map_area_ring_find_c(&h->area, it->portal.host.ring);
-            return ring && map_area_op_targets_ring(op, ring->id) &&
-                it->portal.host.seg.ix < map_curve_seg_count(&ring->curve);
-        }
-        return false;
-    }
+    case map_kind_portal: { return map_bundle_portal_valid(b, it); }
     default: { return false; }
     }
 }
@@ -223,6 +228,36 @@ bool map_bundle_valid(const struct map_bundle *b)
     return true;
 }
 
+static bool map_bundle_shift_item(
+        struct map_bundle_item *it, struct pt delta, double dx, double dy)
+{
+    switch (it->kind)
+    {
+    case map_kind_object: {
+        it->object.pos = pt_add(it->object.pos, delta);
+        return pt_finite(it->object.pos);
+    }
+    case map_kind_text: {
+        it->text.pos = pt_add(it->text.pos, delta);
+        return pt_finite(it->text.pos);
+    }
+    case map_kind_light: {
+        it->light.pos = pt_add(it->light.pos, delta);
+        return pt_finite(it->light.pos);
+    }
+    case map_kind_portal: {
+        if (it->host_local_id != 0) return true;
+        it->portal.pos = pt_add(it->portal.pos, delta);
+        return pt_finite(it->portal.pos);
+    }
+    case map_kind_path:  { return map_curve_shift(&it->path.curve, dx, dy); }
+    case map_kind_wall:  { return map_curve_shift(&it->wall.curve, dx, dy); }
+    case map_kind_area:  { return map_area_shift(&it->area, dx, dy); }
+    case map_kind_group: { return true; }
+    default:             { return false; }
+    }
+}
+
 bool map_bundle_shift(struct map_bundle *b, double dx, double dy)
 {
     if (!b || !f64_all_finite(dx, dy)) return false;
@@ -234,46 +269,7 @@ bool map_bundle_shift(struct map_bundle *b, double dx, double dy)
 
     locus_cleanup(map_bundle_free) struct map_bundle copy = map_bundle_clone(b);
     for (size_t i = 0; i < copy.items.len; ++i) {
-        struct map_bundle_item *it = &copy.items.v[i];
-        switch (it->kind)
-        {
-        case map_kind_object: {
-            it->object.pos = pt_add(it->object.pos, delta);
-            if (!pt_finite(it->object.pos)) return false;
-            break;
-        }
-        case map_kind_text: {
-            it->text.pos = pt_add(it->text.pos, delta);
-            if (!pt_finite(it->text.pos)) return false;
-            break;
-        }
-        case map_kind_light: {
-            it->light.pos = pt_add(it->light.pos, delta);
-            if (!pt_finite(it->light.pos)) return false;
-            break;
-        }
-        case map_kind_portal: {
-            if (it->host_local_id == 0) {
-                it->portal.pos = pt_add(it->portal.pos, delta);
-                if (!pt_finite(it->portal.pos)) return false;
-            }
-            break;
-        }
-        case map_kind_path: {
-            if (!map_curve_shift(&it->path.curve, dx, dy)) return false;
-            break;
-        }
-        case map_kind_wall: {
-            if (!map_curve_shift(&it->wall.curve, dx, dy)) return false;
-            break;
-        }
-        case map_kind_area: {
-            if (!map_area_shift(&it->area, dx, dy)) return false;
-            break;
-        }
-        case map_kind_group: { break; }
-        default:             { return false; }
-        }
+        if (!map_bundle_shift_item(&copy.items.v[i], delta, dx, dy)) return false;
     }
     copy.origin = next_origin;
     map_bundle_free(b);
@@ -329,6 +325,22 @@ static void map_bundle_cap_mark_group(
     }
 }
 
+static void map_bundle_cap_mark_area_portals(
+        struct map_bundle_cap_ctx *ctx, map_id area_id)
+{
+    const struct map_area *a = map_area_get_c(ctx->m, area_id);
+    for (size_t j = 0; j < ctx->lvl->portals.len; ++j) {
+        map_id hid = ctx->lvl->portals.v[j].host.id;
+        if (map_id_kind(hid) != map_kind_area_op) continue;
+        for (size_t k = 0; k < a->ops.len; ++k) {
+            if (a->ops.v[k].id == hid) {
+                (void) htable_put(&ctx->wanted, ctx->lvl->portals.v[j].id, 1);
+                break;
+            }
+        }
+    }
+}
+
 static bool map_bundle_cap_collect(
         struct map_bundle_cap_ctx *ctx, const map_id *ids, size_t len,
         bool include_areas)
@@ -360,17 +372,7 @@ static bool map_bundle_cap_collect(
         }
         else if (kind == map_kind_area) {
             (void) htable_put(&ctx->wanted, id, 1);
-            const struct map_area *a = map_area_get_c(ctx->m, id);
-            for (size_t j = 0; j < ctx->lvl->portals.len; ++j) {
-                map_id hid = ctx->lvl->portals.v[j].host.id;
-                if (map_id_kind(hid) != map_kind_area_op) continue;
-                for (size_t k = 0; k < a->ops.len; ++k) {
-                    if (a->ops.v[k].id == hid) {
-                        (void) htable_put(&ctx->wanted, ctx->lvl->portals.v[j].id, 1);
-                        break;
-                    }
-                }
-            }
+            map_bundle_cap_mark_area_portals(ctx, id);
         }
         else {
             (void) htable_put(&ctx->wanted, id, 1);
@@ -541,6 +543,15 @@ static bool map_bundle_cap_emit_hosted_portal(
         struct htable_ret hr = htable_get(&ctx->id_to_local, p->host.id);
         if (hr.ok) {
             it.host_local_id = (uint32_t) hr.value;
+            if (it.group_local_id != 0) {
+                const struct map_bundle_item *h = &ctx->out->items.v[it.host_local_id - 1];
+                if (h->group_local_id == 0 ||
+                    (!map_bundle_group_anc(ctx->out, h->group_local_id, it.group_local_id) &&
+                     !map_bundle_group_anc(ctx->out, it.group_local_id, h->group_local_id)))
+                {
+                    it.group_local_id = h->group_local_id;
+                }
+            }
             it.portal.host.id = map_id_nil;
             it.portal.pos = pt_nil();
             it.portal.angle = 0.0;

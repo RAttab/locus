@@ -137,21 +137,6 @@ static void ui_table_render_checkbox_cell(
             layer_bg, layer_fg, cs, box, row->checked, hover, row->disabled);
 }
 
-static struct ui_row_style ui_table_row_state(
-        const struct ui_table *table, const struct ui_table_row *row,
-        bool selected, bool hover)
-{
-    if (row->disabled) {
-        struct ui_row_style st = table->s->idle;
-        st.fg = ui_st.fg.disabled;
-        return st;
-    }
-    if (selected && hover) return table->s->selected_hover;
-    if (selected) return table->s->selected;
-    if (hover) return table->s->hover;
-    return table->s->idle;
-}
-
 static void ui_table_render_row(
         const struct ui_table *table,
         render_layer layer_bg,
@@ -163,11 +148,13 @@ static void ui_table_render_row(
         const unit cw[ui_table_col_cap])
 {
     bool selected = row->user == table->selected;
-    struct ui_row_style st = ui_table_row_state(table, row, selected, hover);
+    const struct ui_row_style *st = ui_widget_row_state(
+            &table->s->rows, selected, hover, row->disabled);
+    struct rgba fg = row->disabled ? ui_st.fg.disabled : st->fg;
 
-    if (st.bg.a) {
+    if (st->bg.a) {
         render_rect(layer_bg, row_r, (struct render_rect_opts) {
-            .fill = st.bg,
+            .fill = st->bg,
             .radius = table->s->row.radius,
         });
     }
@@ -193,7 +180,7 @@ static void ui_table_render_row(
 
         if (!icon_drawn && icon_valid(row->icon) && icon_px > 0 && tr - tx > icon_px) {
             ui_widget_render_icon(
-                    layer_fg, row->icon, icon_style_outline, row_r, tx, icon_px, st.fg);
+                    layer_fg, row->icon, icon_style_outline, row_r, tx, icon_px, fg);
             tx += icon_px + ui_gap_sm;
             icon_drawn = true;
         }
@@ -202,10 +189,10 @@ static void ui_table_render_row(
         struct str text = strbuf_str(&row->cells[i]);
         if (!text.len) continue;
 
-        struct font_spec cfont = col->mono ? table->s->mono_font : st.font;
+        struct font_spec cfont = col->mono ? table->s->mono_font : st->font;
         struct rgba cfg = (col->mono && !selected && !row->disabled && !hover)
             ? table->s->fg_muted
-            : st.fg;
+            : fg;
 
         ui_table_render_text_cell(
                 layer_fg, cfont, make_rect(tx, row_r.y, tr - tx, row_r.h),

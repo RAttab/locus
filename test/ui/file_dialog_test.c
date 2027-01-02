@@ -1020,17 +1020,17 @@ static void file_dialog_fuzz_op_render(
     ui_overlay_render();
     ui_test_check_render_flush(test_loc_here());
 
-    if (ui_file_dialog_is_open(s->fd) && test_fuzz_chance(fz, 1, 3)) {
-        struct rect r0 = ui_file_dialog_rect(s->fd);
-        ui_overlay_render();
-        ui_test_check_render_flush(test_loc_here());
-        expect(rect_eq(ui_file_dialog_rect(s->fd), r0));
-        ui_test_check_measure(test_loc_here(), &s->fd->files.w);
-        ui_test_check_measure(test_loc_here(), &s->fd->places.list.w);
-        ui_test_check_measure(test_loc_here(), &s->fd->up.w);
-        ui_test_check_measure(test_loc_here(), &s->fd->ok.w);
-        ui_test_check_measure(test_loc_here(), &s->fd->path.w);
-    }
+    if (!ui_file_dialog_is_open(s->fd) || !test_fuzz_chance(fz, 1, 3)) return;
+
+    struct rect r0 = ui_file_dialog_rect(s->fd);
+    ui_overlay_render();
+    ui_test_check_render_flush(test_loc_here());
+    expect(rect_eq(ui_file_dialog_rect(s->fd), r0));
+    ui_test_check_measure(test_loc_here(), &s->fd->files.w);
+    ui_test_check_measure(test_loc_here(), &s->fd->places.list.w);
+    ui_test_check_measure(test_loc_here(), &s->fd->up.w);
+    ui_test_check_measure(test_loc_here(), &s->fd->ok.w);
+    ui_test_check_measure(test_loc_here(), &s->fd->path.w);
 }
 
 static void t_file_dialog_fuzz(void)
@@ -1380,6 +1380,39 @@ static void t_file_dialog_preview_headless_gl(void)
     engine_close();
 }
 
+static void t_file_dialog_closed_elem_returns_nil(void)
+{
+    ui_test_begin();
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_fd_closed_XXXXXX");
+    require(tmp.ok);
+    file_dialog_setup_tree(test_loc_here(), tmp.path);
+
+    struct ui_file_dialog *fd = ui_file_dialog_alloc(
+            .mode = ui_file_open,
+            .dir = tmp.path);
+    require_not_null(fd);
+
+    expect(rect_is_nil(ui_file_dialog_elem(fd, str_lit("files.col.0"))));
+    expect(rect_is_nil(ui_file_dialog_elem(fd, str_lit("ok"))));
+
+    ui_file_dialog_open(fd, nullptr, nullptr);
+    require(expect(ui_file_dialog_is_open(fd)));
+    ui_overlay_render();
+    render_clear();
+    expect(!rect_is_nil(ui_file_dialog_elem(fd, str_lit("files.col.0"))));
+    expect(!rect_is_nil(ui_file_dialog_elem(fd, str_lit("ok"))));
+
+    ui_file_dialog_close(fd);
+    expect(!ui_file_dialog_is_open(fd));
+    expect(rect_is_nil(ui_file_dialog_elem(fd, str_lit("files.col.0"))));
+    expect(rect_is_nil(ui_file_dialog_elem(fd, str_lit("files.col.1"))));
+    expect(rect_is_nil(ui_file_dialog_elem(fd, str_lit("ok"))));
+
+    ui_file_dialog_free(fd);
+    ui_test_end();
+}
+
 static const struct test_case file_dialog_tests[] = {
     test_case(file_dialog_open_sort_filter_and_select),
     test_case(file_dialog_save_overwrite_confirm),
@@ -1393,5 +1426,6 @@ static const struct test_case file_dialog_tests[] = {
     test_case(file_dialog_multi_ext_filter),
     test_case(file_dialog_preview_builtin_and_custom),
     test_case(file_dialog_preview_headless_gl),
+    test_case(file_dialog_closed_elem_returns_nil),
     test_fuzz_case(file_dialog_fuzz),
 };

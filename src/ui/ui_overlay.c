@@ -231,16 +231,16 @@ void ui_overlay_event(void)
     // When a child overlay pops and uncovers a parent modal, run the newly
     // uncovered modal once with empty inputs so it polls child results on the
     // same frame.
-    if (ui_overlay.len < start_len) {
-        for (size_t i = 0; i < ui_overlay_cap && ui_overlay.len; ++i) {
-            struct ui_overlay_entry cur = ui_overlay.entries[ui_overlay.len - 1];
-            if (cur.ctx == top.ctx || cur.kind != ui_overlay_modal) break;
-            size_t before = ui_overlay.len;
-            top = cur;
-            if (cur.ops && cur.ops->event)
-                cur.ops->event(cur.ctx);
-            if (ui_overlay.len >= before) break;
-        }
+    if (ui_overlay.len >= start_len) return;
+
+    for (size_t i = 0; i < ui_overlay_cap && ui_overlay.len; ++i) {
+        struct ui_overlay_entry cur = ui_overlay.entries[ui_overlay.len - 1];
+        if (cur.ctx == top.ctx || cur.kind != ui_overlay_modal) break;
+        size_t before = ui_overlay.len;
+        top = cur;
+        if (cur.ops && cur.ops->event)
+            cur.ops->event(cur.ctx);
+        if (ui_overlay.len >= before) break;
     }
 }
 

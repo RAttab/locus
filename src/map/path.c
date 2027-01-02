@@ -151,7 +151,7 @@ bool map_path_valid(const struct map_path *p)
 
 struct bbox map_path_bounds(const struct map_path *p)
 {
-    if (!map_path_valid(p)) return bbox_nil();
+    if (!map_path_valid(p)) return map_bbox_invalid();
 
     double miter = map_join_miter_pad(p->style.join, p->style.miter_limit);
     return map_curve_bounds(&p->curve, 0.5 * map_path_width(p) * miter);

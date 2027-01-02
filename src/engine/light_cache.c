@@ -427,7 +427,13 @@ void render_light_cache_set_quality(
     c->base_ppc = next_base;
     c->overscan = next_overscan;
     c->quality = q;
-    if (base_diff) c->lod.has_k = false;
+    if (base_diff) {
+        c->lod.has_k = false;
+        htable_clear(&c->index);
+        memset(c->slots, 0, (size_t) c->pool.cap * sizeof(*c->slots));
+        c->resident_count = 0;
+        c->lru = (typeof(c->lru)) {0};
+    }
     if (scale_diff || h_diff || bake_diff) c->dyn.dirty_quality = true;
     if (h_diff || scale_diff) c->dyn.dirty_heights = true;
     if (h_diff || scale_diff || base_diff) c->batch.heights_valid = false;

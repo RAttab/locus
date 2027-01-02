@@ -275,6 +275,26 @@ static inline bool render_quad_finite(const struct gpu_quad *q)
     return true;
 }
 
+static inline bool render_quad_ndc_finite(
+        const struct gpu_quad *q, enum render_cmd_kind kind)
+{
+    double ext = fabs((double) q->rect[2]) + fabs((double) q->rect[3]) + 1.0;
+    if (!isfinite((float) (2.0 * (fabs((double) q->rect[0]) + ext))) ||
+        !isfinite((float) (2.0 * (fabs((double) q->rect[1]) + ext))))
+    {
+        return false;
+    }
+
+    if (kind == render_cmd_quad_tex || kind == render_cmd_quad_font) {
+        if (!isfinite((float) ((double) q->aux0[2] - (double) q->aux0[0])) ||
+            !isfinite((float) ((double) q->aux0[3] - (double) q->aux0[1])))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 static void render_buf_push_cmd(struct render_layer_buf *buf, struct render_cmd cmd)
 {
     struct render_cmd *last = arr_last(&buf->cmds);
@@ -310,7 +330,7 @@ static void render_push_quad_ex(
     struct rect clip = {0};
     bool has_clip = false;
     if (!render_clip_visible(&clip, &has_clip)) return;
-    if (!render_quad_finite(quad)) return;
+    if (!render_quad_finite(quad) || !render_quad_ndc_finite(quad, kind)) return;
 
     struct render_layer_buf *buf = &pass->buf[layer];
     assert(buf->quads.len < UINT32_MAX);
@@ -364,7 +384,11 @@ static void render_push_light_composite(
     uint32_t first_off = (uint32_t) buf->quads.len;
     uint32_t emitted = 0;
     for (size_t i = 0; i < quad_count; ++i) {
-        if (!render_quad_finite(&quads[i])) continue;
+        if (!render_quad_finite(&quads[i]) ||
+            !render_quad_ndc_finite(&quads[i], render_cmd_light_composite))
+        {
+            continue;
+        }
         struct gpu_quad q = quads[i];
         q.meta[1] = 1U + emitted;
         arr_push(&buf->quads, q);

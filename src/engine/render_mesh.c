@@ -17,9 +17,15 @@ static inline bool render_mesh_pack_vert(
         struct gpu_mesh_vert *out)
 {
     struct pt p = render_xform_pt(xf, mesh_vert_pt(*src));
+    if (!pt_finite(p) ||
+        !isfinite((float) (2.0 * fabs(p.x) + 1.0)) ||
+        !isfinite((float) (2.0 * fabs(p.y) + 1.0)))
+    {
+        return false;
+    }
     float px = (float) p.x;
     float py = (float) p.y;
-    if (!f64_all_finite(px, py, src->u, src->v, src->edge) || (proj_v && !isfinite(src->q)))
+    if (!f64_all_finite(src->u, src->v, src->edge) || (proj_v && !isfinite(src->q)))
         return false;
 
     float q = proj_v ? fmaxf(src->q, 0.0f) : 1.0f;

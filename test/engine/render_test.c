@@ -4113,6 +4113,119 @@ static void t_render_stream_buf_ring_and_vram(void)
     engine_close();
 }
 
+static void t_render_near_flt_max_ndc_guards(void)
+{
+    engine_test_begin();
+
+    render_layer l = render_layer_push(1);
+    struct render_layer_buf *buf = &render_active_pass()->buf[l];
+
+    // 1. render_rect producing finite center/half near FLT_MAX whose NDC overflows.
+    render_rect(l, make_rect(0, 0, 20000000000LL, 20000000000LL), (struct render_rect_opts) {
+        .fill = rgba_white(),
+        .area = make_render_proj(0.0, 0.0, 1e-25, 1e-25),
+    });
+    render_check_layer_empty(test_loc_here(), l);
+
+    // 2. render_push_quad_ex rejects near-FLT_MAX X, Y, and combined extents.
+    struct gpu_quad q_bad_x = {
+        .rect = { 0.6f * FLT_MAX, 0.0f, 1.0f, 1.0f },
+        .aux1 = { 1.0f, 0.0f, 0.0f, 0.0f },
+        .meta = { rgba_pack(rgba_white()), 0U, render_quad_rect, 0U },
+    };
+    struct gpu_quad q_bad_y = {
+        .rect = { 0.0f, -0.6f * FLT_MAX, 1.0f, 1.0f },
+        .aux1 = { 1.0f, 0.0f, 0.0f, 0.0f },
+        .meta = { rgba_pack(rgba_white()), 0U, render_quad_rect, 0U },
+    };
+    struct gpu_quad q_bad_ext = {
+        .rect = { 0.0f, 0.0f, 0.3f * FLT_MAX, 0.3f * FLT_MAX },
+        .aux1 = { 1.0f, 0.0f, 0.0f, 0.0f },
+        .meta = { rgba_pack(rgba_white()), 0U, render_quad_rect, 0U },
+    };
+    render_push_quad_ex(l, render_cmd_quad_prim, render_blend_over, 0U, 0U, &q_bad_x);
+    render_push_quad_ex(l, render_cmd_quad_prim, render_blend_over, 0U, 0U, &q_bad_y);
+    render_push_quad_ex(l, render_cmd_quad_prim, render_blend_over, 0U, 0U, &q_bad_ext);
+    render_check_layer_empty(test_loc_here(), l);
+
+    // 3. render_cmd_quad_tex / render_cmd_quad_font reject aux0 UV span overflow.
+    struct gpu_quad q_bad_u = {
+        .rect = { 10.0f, 10.0f, 5.0f, 5.0f },
+        .aux0 = { -0.75f * FLT_MAX, 0.0f, 0.75f * FLT_MAX, 1.0f },
+        .aux1 = { 1.0f, 0.0f, 0.0f, 0.0f },
+        .meta = { rgba_pack(rgba_white()), 0U, render_quad_tex, 0U },
+    };
+    struct gpu_quad q_bad_v = {
+        .rect = { 10.0f, 10.0f, 5.0f, 5.0f },
+        .aux0 = { 0.0f, -0.75f * FLT_MAX, 1.0f, 0.75f * FLT_MAX },
+        .aux1 = { 1.0f, 0.0f, 0.0f, 0.0f },
+        .meta = { rgba_pack(rgba_white()), 0U, render_quad_tex, 0U },
+    };
+    render_push_quad_ex(l, render_cmd_quad_tex, render_blend_over, 1U, 0U, &q_bad_u);
+    render_push_quad_ex(l, render_cmd_quad_font, render_blend_over, 1U, 0U, &q_bad_v);
+    render_check_layer_empty(test_loc_here(), l);
+
+    // 4. render_push_light_composite drops overflowing tile quads while keeping valid ones.
+    struct gpu_quad hdr_ok = {
+        .rect = { 0.0f, 0.0f, 1.0f / 128.0f, 1.0f / 128.0f },
+        .aux1 = { 1.0f, 0.0f, 1.0f, 1.0f },
+    };
+    render_push_light_composite(l, 1U, 2U, 3U, &hdr_ok, &q_bad_x, 1U);
+    render_check_layer_empty(test_loc_here(), l);
+
+    struct gpu_quad lc_tiles[2] = {
+        q_bad_x,
+        {
+            .rect = { 64.0f, 64.0f, 64.0f, 64.0f },
+            .aux0 = { 0.0f, 1.0f, 1.0f, 0.0f },
+            .aux1 = { 1.0f, 0.0f, 0.0f, 0.0f },
+            .meta = { 0U, 0U, render_quad_tex, 0U },
+        },
+    };
+    render_push_light_composite(l, 1U, 2U, 3U, &hdr_ok, lc_tiles, 2U);
+    expect_eq(buf->quads.len, 2U); // hdr_ok + 1 valid tile
+    expect_eq(buf->cmds.len, 1U);
+    expect_eq(buf->cmds.v[0].count, 1U);
+
+    // 5. render_mesh rejects vertices whose 2 * |p| + 1 overflows float32.
+    struct mesh m = {0};
+    struct mesh_vert bad_x_verts[3] = {
+        { .x = 0.6 * (double) FLT_MAX, .y = 0.0, .color = rgba_white() },
+        { .x = 10.0, .y = 0.0, .color = rgba_white() },
+        { .x = 0.0, .y = 10.0, .color = rgba_white() },
+    };
+    uint32_t elems[3] = { 0, 1, 2 };
+    arr_append(&m.verts, bad_x_verts, 3);
+    arr_append(&m.elems, elems, 3);
+    render_mesh(l, &m, (struct render_mesh_opts) {
+        .color = rgba_white(),
+        .area = make_render_proj(0.0, 0.0, 1280.0, 800.0),
+    });
+    expect_eq(buf->verts.len, 0U);
+    expect_eq(buf->elems.len, 0U);
+
+    m.verts.v[0].x = 0.0;
+    m.verts.v[0].y = -0.6 * (double) FLT_MAX;
+    render_mesh(l, &m, (struct render_mesh_opts) {
+        .color = rgba_white(),
+        .area = make_render_proj(0.0, 0.0, 1280.0, 800.0),
+    });
+    expect_eq(buf->verts.len, 0U);
+    expect_eq(buf->elems.len, 0U);
+
+    m.verts.v[0].y = 0.0;
+    render_mesh(l, &m, (struct render_mesh_opts) {
+        .color = rgba_white(),
+        .area = make_render_proj(0.0, 0.0, 1280.0, 800.0),
+    });
+    expect_eq(buf->verts.len, 3U);
+    expect_eq(buf->elems.len, 3U);
+
+    mesh_free(&m);
+    render_layer_pop();
+    engine_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -4150,5 +4263,6 @@ static const struct test_case render_tests[] = {
     test_case(render_masked_staging),
     test_case(render_masked_gl),
     test_case(render_stream_buf_ring_and_vram),
+    test_case(render_near_flt_max_ndc_guards),
     test_fuzz_case(render_fuzz),
 };

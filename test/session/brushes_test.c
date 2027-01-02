@@ -197,32 +197,49 @@ static void t_session_brushes_live_strokes(void)
     expect_eq(session_brush_stroke_begin(lyr0, map_id_nil, nullptr, true), map_id_nil);
     expect(!session_brush_stroke_active());
 
-    // 2. Auto-create + zero-pixel stroke (strength 0) deletes temp brush, pushes nothing
+    // 2. Auto-create + zero-pixel stroke (strength 0) deletes temp brush, pushes nothing,
+    //    and prunes selection + pick targets.
     size_t h0 = hist_count(session_hist());
     map_id tmp_id = session_brush_stroke_begin(lyr0, map_id_nil, &create_src, false);
     require(expect_ne(tmp_id, map_id_nil));
     expect(session_brush_stroke_active());
     expect_not_null(map_brush_get_c(m, tmp_id));
+    session_select_set(&tmp_id, 1);
+    expect(session_pick_begin_entities(&tmp_id, 1, asset_kind_floor));
+    expect_eq(session_select_count(), 1U);
+    expect(session_pick_active());
     struct map_brush_dab zero_dab = brushes_test_dab(map_brush_paint, 0.5, 0.0);
     expect(session_brush_stroke_dab(make_pt(2.0, 2.0), &zero_dab));
+    session_test_log_reset(&log);
     expect_eq(session_brush_stroke_commit(str_lit("Empty")), hist_id_nil);
     expect(!session_brush_stroke_active());
     expect_null(map_brush_get_c(m, tmp_id));
+    expect_eq(session_select_count(), 0U);
+    expect(!session_pick_active());
+    expect(log.topics & session_topic_selection);
+    expect(log.topics & session_topic_pick);
     expect_eq(hist_count(session_hist()), h0);
     expect(map_validate(m));
 
-    // 3. Auto-create + paint + cancel deletes temp brush, pushes nothing
+    // 3. Auto-create + paint + cancel deletes temp brush, pushes nothing,
+    //    and prunes selection + pick targets.
     tmp_id = session_brush_stroke_begin(lyr0, map_id_nil, &create_src, false);
     require(expect_ne(tmp_id, map_id_nil));
     struct map_brush_dab paint_dab = brushes_test_dab(map_brush_paint, 0.6, 0.85);
     expect(session_brush_stroke_dab(make_pt(1.5, 1.5), &paint_dab));
     expect_gt(map_brush_get_c(m, tmp_id)->chunks.len, 0U);
+    session_select_set(&tmp_id, 1);
+    expect(session_pick_begin_entities(&tmp_id, 1, asset_kind_floor));
     session_test_log_reset(&log);
     session_brush_stroke_cancel();
     expect(!session_brush_stroke_active());
     expect_null(map_brush_get_c(m, tmp_id));
+    expect_eq(session_select_count(), 0U);
+    expect(!session_pick_active());
     expect_eq(hist_count(session_hist()), h0);
-    expect_eq(log.topics, session_topic_entities);
+    expect(log.topics & session_topic_entities);
+    expect(log.topics & session_topic_selection);
+    expect(log.topics & session_topic_pick);
     expect(map_validate(m));
 
     // 4. Auto-create + paint + commit -> single undo removes, redo restores exact pixels & Z-order
@@ -743,6 +760,35 @@ static void t_session_brushes_stroke_interruptions(void)
     expect(!session_brush_stroke_active());
     expect_eq(map_entity_layer_id(m, b_keep), lyr1);
     expect(map_brush_eq(map_brush_get_c(m, b_keep), &pre_b));
+    expect(map_validate(m));
+
+    // 6. session_resize_map during active stroke:
+    //    zero-delta is a no-op; non-zero delta cancels auto-created or rolls back existing brush.
+    map_id auto5 = session_brush_stroke_begin(lyr0, map_id_nil, &create_src, false);
+    require(expect_ne(auto5, map_id_nil));
+    expect(session_brush_stroke_dab(make_pt(4.0, 4.0), &paint_dab));
+    expect(session_resize_map(0, 0, 0, 0));
+    expect(session_brush_stroke_active());
+    expect(session_resize_map(2, 1, 0, 0));
+    expect(!session_brush_stroke_active());
+    expect_null(map_brush_get_c(m, auto5));
+    expect(map_validate(m));
+    session_undo();
+    expect_null(map_brush_get_c(m, auto5));
+    expect(map_validate(m));
+
+    locus_cleanup(map_brush_free) struct map_brush pre_resize =
+        map_brush_clone(map_brush_get_c(m, b_keep));
+    expect_ne(session_brush_stroke_begin(lyr1, b_keep, nullptr, false), map_id_nil);
+    expect(session_brush_stroke_dab(make_pt(7.0, 7.0), &paint_dab));
+    expect(!map_brush_eq(map_brush_get_c(m, b_keep), &pre_resize));
+    expect(session_resize_map(3, -1, 0, 0));
+    expect(!session_brush_stroke_active());
+    expect_eq(map_brush_get_c(m, b_keep)->origin.x, pre_resize.origin.x + 3);
+    expect_eq(map_brush_get_c(m, b_keep)->origin.y, pre_resize.origin.y - 1);
+    expect(map_validate(m));
+    session_undo();
+    expect(map_brush_eq(map_brush_get_c(m, b_keep), &pre_resize));
     expect(map_validate(m));
 
     session_test_end(&log);

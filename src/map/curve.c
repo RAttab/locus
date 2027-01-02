@@ -229,10 +229,10 @@ bool map_curve_shift(struct map_curve *c, double dx, double dy)
 
 struct bbox map_curve_ctrl_bounds(const struct map_curve *c)
 {
-    if (!c || !c->pts.len) return bbox_nil();
+    if (!c || !c->pts.len) return map_bbox_invalid();
 
     bool any = false;
-    struct bbox bb = bbox_nil();
+    struct bbox bb = map_bbox_invalid();
     for (size_t i = 0; i < c->pts.len; ++i) {
         if (!pt_finite(c->pts.v[i].pos)) continue;
         bb = any ? bbox_expand(bb, c->pts.v[i].pos) : bbox_from_pt(c->pts.v[i].pos);
@@ -254,7 +254,7 @@ struct bbox map_curve_ctrl_bounds(const struct map_curve *c)
         }
     }
 
-    return any ? bb : bbox_nil();
+    return any ? bb : map_bbox_invalid();
 }
 
 

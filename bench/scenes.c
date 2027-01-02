@@ -38,11 +38,11 @@ static void scene_add_room_walls(
         make_pt(r.x + r.w, r.y + r.h),
         make_pt(r.x, r.y + r.h),
     };
-    for (size_t i = 0; i < 4; ++i) {
+    for (size_t i = 0; i < array_len(corners); ++i) {
         struct map_wall wall = map_wall_default();
         wall.style.asset = bench_scene_ref(wall_uri, 256, 64);
         map_curve_push(&wall.curve, corners[i]);
-        map_curve_push(&wall.curve, corners[(i + 1U) % 4U]);
+        map_curve_push(&wall.curve, corners[(i + 1U) % array_len(corners)]);
         map_id wid = map_add_wall(m, layer_id, &wall);
         map_wall_free(&wall);
         assert(wid != map_id_nil);
@@ -273,7 +273,7 @@ struct map *bench_scene_medium_cows(uint64_t seed)
     scene_add_room_walls(
             m, layers[2], make_rect2(11.0, 2.5, 9.5, 7.5),
             "dd:locus.studio/textures/walls/stone_masonry.png", walls);
-    for (size_t w = 0; w < 4; ++w) {
+    for (size_t w = 0; w < array_len(walls); ++w) {
         scene_add_hosted_portal(
                 m, layers[2], walls[w], 0.25, map_portal_window,
                 "dd:locus.studio/textures/portals/arched_window.png");

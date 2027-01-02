@@ -466,31 +466,14 @@ static void ui_tree_render_row(
         bool hover,
         bool reserve_icon_right)
 {
-    struct font_spec font = tree->s->idle.font;
-    struct rgba fg = tree->s->idle.fg;
-    struct rgba bg = tree->s->idle.bg;
-
-    if (selected && hover) {
-        font = tree->s->selected_hover.font;
-        fg = tree->s->selected_hover.fg;
-        bg = tree->s->selected_hover.bg;
-    }
-    else if (selected) {
-        font = tree->s->selected.font;
-        fg = tree->s->selected.fg;
-        bg = tree->s->selected.bg;
-    }
-    else if (hover) {
-        font = tree->s->hover.font;
-        fg = tree->s->hover.fg;
-        bg = tree->s->hover.bg;
-    }
+    const struct ui_row_style *st = ui_widget_row_state(
+            &tree->s->rows, selected, hover, false);
 
     bool icon_hover = hover && node->icon.left.clickable &&
         rect_contains(ui_tree_icon_rect(tree, node, row_r, reserve_icon_right), ev_mouse_pos());
     struct rgba icon_tint = icon_hover
         ? ui_st.accent.fg
-        : (node->icon.left.muted ? ui_st.fg.muted : fg);
+        : (node->icon.left.muted ? ui_st.fg.muted : st->fg);
 
     unit x = row_r.x + ui_gap_md + (unit) node->depth * tree->s->indent;
     unit tx = x + ui_tree_toggle_w();
@@ -509,16 +492,16 @@ static void ui_tree_render_row(
     ui_widget_render_row(layer_bg, layer_fg, (struct ui_row_render_opts) {
         .row = row_r,
         .radius = tree->s->row.radius,
-        .font = font,
-        .fg = fg,
-        .bg = bg,
+        .font = st->font,
+        .fg = st->fg,
+        .bg = st->bg,
         .pad_x = ui_gap_md,
         .text_x = text_x,
         .icon = { .id = (node->thumb.tex != 0) ? icon_nil : node->icon.left.id, .tint = icon_tint },
         .badge = { .id = node->badge.id, .tint = node->badge.tint },
         .icon_right = {
             .id = node->icon.right,
-            .tint = fg,
+            .tint = st->fg,
             .reserve = reserve_icon_right,
         },
         .text = strbuf_str(&node->str),
@@ -570,6 +553,57 @@ static void ui_tree_render_drop_line(
     }
 }
 
+static void ui_tree_render_rows(
+        struct ui_tree *tree,
+        render_layer layer_bg,
+        render_layer layer_fg,
+        struct rect vp)
+{
+    if (vp.w <= 0 || vp.h <= 0 || !tree->nodes.len) return;
+
+    bool has_icon_right = ui_tree_has_icon_right(tree);
+    bool dragging = tree->drag.active && ui_capture_is(&tree->w);
+    bool has_drop = dragging &&
+                    tree->drag.dst_node != ui_tree_node_nil &&
+                    tree->drag.pos != ui_tree_drop_none;
+    struct rect drop_r = rect_nil();
+
+    bool tree_hover = ui_widget_hover(tree) && ev_mouse_in(vp);
+    size_t first = (size_t) (tree->scroll.y.off / tree->row_h);
+    unit y0 = vp.y - (tree->scroll.y.off % tree->row_h);
+    ui_tree_node index = ui_tree_row(tree, first);
+
+    render_clip_push(vp);
+    while (index != ui_tree_node_nil && y0 < vp.y + vp.h) {
+        const struct ui_tree_node *node = &tree->nodes.v[index];
+        struct rect row_r = make_rect(vp.x, y0, vp.w, tree->row_h);
+        bool selected = node->selected || (tree->multi.enabled
+            ? (tree->multi.set && hset_test(tree->multi.set, node->user))
+            : (node->user == tree->selected || hset_test(tree->path, index + 1)));
+        bool row_hover = !dragging && tree_hover && ev_mouse_in(row_r);
+
+        ui_tree_render_row(
+                tree, layer_bg, layer_fg, node, row_r,
+                selected, row_hover, has_icon_right);
+        if (has_drop && index == tree->drag.dst_node) {
+            drop_r = row_r;
+            if (tree->drag.pos == ui_tree_drop_into) {
+                render_rect(layer_bg, row_r, (struct render_rect_opts) {
+                    .fill = tree->s->drop.into.fill,
+                    .stroke = tree->s->drop.into.border,
+                    .stroke_width = tree->s->drop.into.stroke_w,
+                    .radius = tree->s->row.radius,
+                });
+            }
+        }
+        y0 += tree->row_h;
+        index = ui_tree_next(tree, index);
+    }
+    if (has_drop && !rect_is_nil(drop_r))
+        ui_tree_render_drop_line(tree->s, layer_fg, drop_r, tree->drag.pos);
+    render_clip_pop();
+}
+
 void ui_tree_render(struct ui_tree *tree)
 {
     assert(tree);
@@ -589,50 +623,7 @@ void ui_tree_render(struct ui_tree *tree)
         .radius = tree->s->radius,
     });
 
-    struct rect vp = ui_scroll_viewport(&tree->scroll);
-    if (vp.w > 0 && vp.h > 0 && tree->nodes.len) {
-        bool has_icon_right = ui_tree_has_icon_right(tree);
-        bool dragging = tree->drag.active && ui_capture_is(&tree->w);
-        bool has_drop = dragging &&
-                        tree->drag.dst_node != ui_tree_node_nil &&
-                        tree->drag.pos != ui_tree_drop_none;
-        struct rect drop_r = rect_nil();
-
-        bool tree_hover = ui_widget_hover(tree) && ev_mouse_in(vp);
-        size_t first = (size_t) (tree->scroll.y.off / tree->row_h);
-        unit y0 = vp.y - (tree->scroll.y.off % tree->row_h);
-        ui_tree_node index = ui_tree_row(tree, first);
-
-        render_clip_push(vp);
-        while (index != ui_tree_node_nil && y0 < vp.y + vp.h) {
-            const struct ui_tree_node *node = &tree->nodes.v[index];
-            struct rect row_r = make_rect(vp.x, y0, vp.w, tree->row_h);
-            bool selected = node->selected || (tree->multi.enabled
-                ? (tree->multi.set && hset_test(tree->multi.set, node->user))
-                : (node->user == tree->selected || hset_test(tree->path, index + 1)));
-            bool row_hover = !dragging && tree_hover && ev_mouse_in(row_r);
-
-            ui_tree_render_row(
-                    tree, layer_bg, layer_fg, node, row_r,
-                    selected, row_hover, has_icon_right);
-            if (has_drop && index == tree->drag.dst_node) {
-                drop_r = row_r;
-                if (tree->drag.pos == ui_tree_drop_into) {
-                    render_rect(layer_bg, row_r, (struct render_rect_opts) {
-                        .fill = tree->s->drop.into.fill,
-                        .stroke = tree->s->drop.into.border,
-                        .stroke_width = tree->s->drop.into.stroke_w,
-                        .radius = tree->s->row.radius,
-                    });
-                }
-            }
-            y0 += tree->row_h;
-            index = ui_tree_next(tree, index);
-        }
-        if (has_drop && !rect_is_nil(drop_r))
-            ui_tree_render_drop_line(tree->s, layer_fg, drop_r, tree->drag.pos);
-        render_clip_pop();
-    }
+    ui_tree_render_rows(tree, layer_bg, layer_fg, ui_scroll_viewport(&tree->scroll));
 
     ui_scroll_render(&tree->scroll);
     render_layer_pop();

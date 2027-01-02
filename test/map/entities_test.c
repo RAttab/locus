@@ -569,6 +569,30 @@ static void t_map_portal_pose_and_remap(void)
         expect_eq(rp.host.seg.ix, 0U);
         expect_near(rp.host.seg.t, 0.4, 1e-9);
     }
+
+    // Hosted portal whose lateral offset pushes center to non-finite returns false;
+    // freestanding portal light extraction guards overflowing endpoints.
+    {
+        locus_cleanup(map_wall_free) struct map_wall ew = map_wall_default();
+        ew.id = make_map_id(map_kind_wall, 12);
+        const struct pt epts[2] = { { 1e308, 0.0 }, { 1e308, 10.0 } };
+        ew.curve = ent_make_line_curve(epts, 2, false);
+
+        locus_cleanup(map_portal_free) struct map_portal ep = map_portal_default();
+        ep.host.id = ew.id;
+        ep.host.seg.t = 0.5;
+        ep.host.offset = 1e308;
+        expect(!map_portal_pose_eval(&ep, &ew, nullptr, &pose));
+
+        locus_cleanup(map_portal_free) struct map_portal fp_ovf = map_portal_default();
+        fp_ovf.pos = make_pt(1.2e308, 0.0);
+        fp_ovf.scale = 1.5e308;
+        fp_ovf.light.state = map_portal_closed;
+        expect(!map_portal_valid(&fp_ovf));
+        locus_cleanup(arr_cleanup) map_light_wall_arr plights = {0};
+        map_portal_extract_freestanding_light(&fp_ovf, 2.0, &plights);
+        expect_eq(plights.len, 0UL);
+    }
 }
 
 
@@ -1106,9 +1130,20 @@ static void t_map_value_eq_and_curve_bounds(void)
     locus_cleanup(map_portal_free) struct map_portal d2 = map_portal_clone(&d0);
     d2.scale = DBL_TRUE_MIN;
     expect(!map_portal_valid(&d2));
+    d2.scale = 2.0 * DBL_TRUE_MIN; // 0.5 * depth underflows to 0
+    expect(!map_portal_valid(&d2));
     d2.cut.scale = 2.0;
     d2.scale = DBL_MAX;
     expect(!map_portal_valid(&d2));
+    d2.scale = 1.5e308;
+    d2.pos = make_pt(1.2e308, 0.0);
+    expect(!map_portal_valid(&d2));
+
+    // Invalid path & wall bounds return explicitly invalid bbox (not bbox_nil()).
+    locus_cleanup(map_path_free) struct map_path bad_p = map_path_default();
+    expect(!bbox_valid(map_path_bounds(&bad_p)));
+    locus_cleanup(map_wall_free) struct map_wall bad_w = map_wall_default();
+    expect(!bbox_valid(map_wall_bounds(&bad_w)));
 
     // map_entity_curve_bounds_ok matches map_path_bounds for round/bevel joins
     // (must NOT apply miter_limit multiplier when join != path_join_miter).

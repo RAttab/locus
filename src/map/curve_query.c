@@ -54,13 +54,14 @@ static struct map_curve_sample map_curve_sample_edge(
 
 struct bbox map_curve_bounds(const struct map_curve *c, double pad)
 {
-    if (!map_curve_valid(c)) return bbox_nil();
+    if (!map_curve_valid(c)) return map_bbox_invalid();
 
     locus_cleanup(map_curve_flat_free) struct map_curve_flat flat = {0};
-    if (!map_curve_flatten(c, 0.0, &flat)) return bbox_nil();
+    if (!map_curve_flatten(c, 0.0, &flat)) return map_bbox_invalid();
 
     double p = f64_is_pos(pad) ? pad : 0.0;
-    return bbox_pad(flat.bounds, p);
+    struct bbox res = bbox_pad(flat.bounds, p);
+    return bbox_valid(res) ? res : map_bbox_invalid();
 }
 
 bool map_curve_seg_to_arc(

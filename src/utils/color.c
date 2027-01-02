@@ -158,13 +158,22 @@ struct rgba rgba_unpremul_srgb_u8(struct rgba srgb_premul)
 // hsv
 // -----------------------------------------------------------------------------
 
+static inline uint8_t color_norm_to_u8(double v)
+{
+    if (!(v > 0.0)) return 0;
+    if (v >= 1.0) return 255;
+    return (uint8_t) lround(v * 255.0);
+}
+
 // Reference: https://en.wikipedia.org/wiki/HSL_and_HSV#HSV_to_RGB
 struct rgba hsv_to_rgb(struct hsv hsv)
 {
     if (!isfinite(hsv.h) || !isfinite(hsv.s) || !isfinite(hsv.v))
         return rgba_black();
 
-    double c = hsv.v * hsv.s;
+    double s = locus_bound((double) hsv.s, 0.0, 1.0);
+    double v = locus_bound((double) hsv.v, 0.0, 1.0);
+    double c = v * s;
     double h = fmod(hsv.h, 1.0) * 6.0;
     if (h < 0) h += 6.0;
     if (h >= 6.0) h = 0.0;
@@ -180,11 +189,11 @@ struct rgba hsv_to_rgb(struct hsv hsv)
     else if (h < 6) { r = c; g = 0; b = x; }
     else assert(false);
 
-    double m = hsv.v - c;
+    double m = v - c;
     return make_rgba(
-            locus_bound(lround((r + m) * 255.0), 0L, 255L),
-            locus_bound(lround((g + m) * 255.0), 0L, 255L),
-            locus_bound(lround((b + m) * 255.0), 0L, 255L),
+            color_norm_to_u8(r + m),
+            color_norm_to_u8(g + m),
+            color_norm_to_u8(b + m),
             255);
 }
 

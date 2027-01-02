@@ -99,16 +99,22 @@ static void editor_release(struct editor *ed)
     mem_free(ed);
 }
 
-static void editor_cancel_drags(struct editor *ed)
+static void editor_cancel_drags_ex(struct editor *ed, bool keep_pan)
 {
     if (!ed) return;
-    ed->pan = (typeof(ed->pan)) {0};
+    if (!keep_pan) ed->pan = (typeof(ed->pan)) {0};
     ed->ruler_drag.active = false;
+    ed->text_edit.dragging = false;
     editor_set_dyn_light(map_id_nil);
     editor_light_gizmo_cancel();
     struct editor_tool_slot *slot = editor_active_slot(ed);
     if (slot->ops && slot->ops->cancel_drag)
         slot->ops->cancel_drag(slot->state);
+}
+
+static void editor_cancel_drags(struct editor *ed)
+{
+    editor_cancel_drags_ex(ed, false);
 }
 
 static void editor_sync_active_tool(struct editor *ed)

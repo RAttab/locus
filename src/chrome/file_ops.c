@@ -475,21 +475,21 @@ static void chrome_file_ops_poll(void)
         }
     }
 
-    if (chrome_file.save_dlg) {
-        enum ui_dialog_res res = ui_file_dialog_event(chrome_file.save_dlg);
-        if (res == ui_dialog_ok) {
-            locus_cleanup(strbuf_free) struct strbuf p = {0};
-            strbuf_set(&p, ui_file_dialog_path(chrome_file.save_dlg));
-            if (!strbuf_empty(&p) && !path_has_ext(strbuf_str(&p), str_lit(".locus")))
-                strbuf_append(&p, str_lit(".locus"));
-            if (!strbuf_empty(&p) && chrome_file_save_path(strbuf_str(&p)))
-                chrome_file_run_pending();
-            else
-                chrome_file_clear_pending();
-        }
-        else if (res == ui_dialog_cancel) {
+    if (!chrome_file.save_dlg) return;
+
+    enum ui_dialog_res res = ui_file_dialog_event(chrome_file.save_dlg);
+    if (res == ui_dialog_ok) {
+        locus_cleanup(strbuf_free) struct strbuf p = {0};
+        strbuf_set(&p, ui_file_dialog_path(chrome_file.save_dlg));
+        if (!strbuf_empty(&p) && !path_has_ext(strbuf_str(&p), str_lit(".locus")))
+            strbuf_append(&p, str_lit(".locus"));
+        if (!strbuf_empty(&p) && chrome_file_save_path(strbuf_str(&p)))
+            chrome_file_run_pending();
+        else
             chrome_file_clear_pending();
-        }
+    }
+    else if (res == ui_dialog_cancel) {
+        chrome_file_clear_pending();
     }
 }
 

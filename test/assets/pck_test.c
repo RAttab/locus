@@ -366,7 +366,10 @@ static void t_pck_errors(void)
     pck_check_skipped(test_loc_here(), "v2_file_base_overflow", raw.str, raw.len);
 
     // Path validation errors skip individual entries; framing path_len errors remain fatal
-    const char *bad_paths[] = { "res://", "..", "res://../x", "a/../b", "a/..", "a\\..\\b" };
+    const char *bad_paths[] = {
+        "res://", "..", "res://../x", "a/../b", "a/..", "a\\..\\b",
+        "res://a\nb.png", "res://a\tb.png", "a\x01" "b.png",
+    };
     for (size_t i = 0; i < array_len(bad_paths); ++i) {
         struct pck_test_spec bad = { .path = bad_paths[i], .data = body, .size = 4 };
         pck_test_build(&raw, 1U, 0U, 0U, &bad, 1);

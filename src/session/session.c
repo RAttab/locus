@@ -307,6 +307,21 @@ static enum session_light_domain session_light_caster_dom(
     return session_light_dom_albedo;
 }
 
+static void session_record_caster_light_edit(map_id layer_id, struct bbox box)
+{
+    float mh = 0.0f;
+    bool inf = false;
+    enum session_light_domain dom = session_light_caster_dom(
+            sess.map, layer_id, &mh, &inf);
+    session_record_light_edit((struct session_light_edit) {
+        .level_id = map_entity_level_id(sess.map, layer_id),
+        .domains = dom,
+        .inf_height = inf,
+        .max_h = mh,
+        .box = box,
+    });
+}
+
 static void session_resolve_wall_height(
         const struct map_layer *l, enum map_wall_height wall_h,
         float *out_h, bool *out_inf)

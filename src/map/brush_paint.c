@@ -198,6 +198,23 @@ static bool map_brush_dab_paint_fits(const struct map_brush_dab_ctx *ctx)
     return true;
 }
 
+static bool map_brush_dab_touch_chunk(
+        const struct map_brush_dab_ctx *ctx, int32_t cx, int32_t cy,
+        struct map_brush_chunk **io_c, bool *io_recorded)
+{
+    if (!*io_c) {
+        *io_c = map_brush_chunk_ensure(ctx->b, cx, cy);
+        if (!*io_c) return false;
+        map_brush_stroke_record(ctx->stroke, cx, cy, nullptr);
+        *io_recorded = true;
+    }
+    else if (!*io_recorded) {
+        map_brush_stroke_record(ctx->stroke, cx, cy, *io_c);
+        *io_recorded = true;
+    }
+    return true;
+}
+
 static bool map_brush_dab_chunk(
         const struct map_brush_dab_ctx *ctx, int32_t cx, int32_t cy,
         bool *out_changed, bool *out_prune)
@@ -240,16 +257,8 @@ static bool map_brush_dab_chunk(
             uint8_t next = (uint8_t) locus_bound(val, 0, 255);
             if (next == dst) continue;
 
-            if (!c) {
-                c = map_brush_chunk_ensure(ctx->b, cx, cy);
-                if (!c) return false;
-                map_brush_stroke_record(ctx->stroke, cx, cy, nullptr);
-                recorded = true;
-            }
-            else if (!recorded) {
-                map_brush_stroke_record(ctx->stroke, cx, cy, c);
-                recorded = true;
-            }
+            if (!map_brush_dab_touch_chunk(ctx, cx, cy, &c, &recorded))
+                return false;
 
             if (dst == 0) c->non_zero++;
             c->px[idx] = next;
@@ -525,62 +534,28 @@ bool map_brush_dab_apply(
     };
 
     bool any_changed = false;
+    if (dab->mode == map_brush_smooth) {
+        bool ok = map_brush_dab_smooth(&ctx, &any_changed);
+        if (any_changed) b->gen++;
+        return ok;
+    }
+
+    if (dab->mode == map_brush_paint && !map_brush_dab_paint_fits(&ctx))
+        return false;
+
     bool need_prune = false;
     bool ok = true;
-
-    if (dab->mode == map_brush_smooth) {
-        ok = map_brush_dab_smooth(&ctx, &any_changed);
-    }
-    else {
-        if (dab->mode == map_brush_paint && !map_brush_dab_paint_fits(&ctx))
-            return false;
-        for (int32_t cy = ctx.chunk_box.cy0; cy <= ctx.chunk_box.cy1 && ok; ++cy) {
-            for (int32_t cx = ctx.chunk_box.cx0; cx <= ctx.chunk_box.cx1; ++cx) {
-                if (!map_brush_dab_chunk(&ctx, cx, cy, &any_changed, &need_prune)) {
-                    ok = false;
-                    break;
-                }
+    for (int32_t cy = ctx.chunk_box.cy0; cy <= ctx.chunk_box.cy1 && ok; ++cy) {
+        for (int32_t cx = ctx.chunk_box.cx0; cx <= ctx.chunk_box.cx1; ++cx) {
+            if (!map_brush_dab_chunk(&ctx, cx, cy, &any_changed, &need_prune)) {
+                ok = false;
+                break;
             }
         }
-        if (need_prune) (void) map_brush_prune_empty(b);
     }
-
+    if (need_prune) (void) map_brush_prune_empty(b);
     if (any_changed) b->gen++;
     return ok;
-}
-
-static bool map_brush_clip_seg(
-        struct pt a, struct pt b, struct bbox bounds,
-        double *out_t0, double *out_t1)
-{
-    double t0 = 0.0, t1 = 1.0;
-    double dx = b.x - a.x;
-    double dy = b.y - a.y;
-    const double p[4] = { -dx, dx, -dy, dy };
-    const double q[4] = {
-        a.x - bounds.x0, bounds.x1 - a.x,
-        a.y - bounds.y0, bounds.y1 - a.y,
-    };
-
-    for (size_t i = 0; i < array_len(p); ++i) {
-        if (p[i] == 0.0) {
-            if (q[i] < 0.0) return false;
-        }
-        else {
-            double r = q[i] / p[i];
-            if (p[i] < 0.0) {
-                if (r > t1) return false;
-                if (r > t0) t0 = r;
-            }
-            else {
-                if (r < t0) return false;
-                if (r < t1) t1 = r;
-            }
-        }
-    }
-    *out_t0 = t0;
-    *out_t1 = t1;
-    return true;
 }
 
 bool map_brush_stroke_seg(
@@ -614,7 +589,7 @@ bool map_brush_stroke_seg(
             (double) b->origin.x + span, (double) b->origin.y + span);
 
     double t0 = 0.0, t1 = 1.0;
-    if (!map_brush_clip_seg(a, b_pt, world_bounds, &t0, &t1)) {
+    if (!geom_clip_seg_bbox(a, b_pt, world_bounds, &t0, &t1)) {
         double n_d = floor((len - s0) / step);
         *acc = (isfinite(n_d) && n_d < (double) (1ULL << 53))
             ? locus_max(0.0, len - (s0 + n_d * step))

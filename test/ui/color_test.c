@@ -627,16 +627,16 @@ static void color_fuzz_op_render(struct test_fuzz *fz, struct color_fuzz_state *
         }
     }
 
-    if (test_fuzz_chance(fz, 1, 3)) {
-        struct rect pop0 = ui_color_popover_rect();
-        ui_color_render(&s->c[0]);
-        ui_color_render(&s->c[1]);
-        ui_overlay_render();
-        ui_test_check_render_flush(test_loc_here());
-        expect(rect_eq(ui_color_popover_rect(), pop0));
-        ui_test_check_measure(test_loc_here(), &s->c[0].w);
-        ui_test_check_measure(test_loc_here(), &s->c[1].w);
-    }
+    if (!test_fuzz_chance(fz, 1, 3)) return;
+
+    struct rect pop0 = ui_color_popover_rect();
+    ui_color_render(&s->c[0]);
+    ui_color_render(&s->c[1]);
+    ui_overlay_render();
+    ui_test_check_render_flush(test_loc_here());
+    expect(rect_eq(ui_color_popover_rect(), pop0));
+    ui_test_check_measure(test_loc_here(), &s->c[0].w);
+    ui_test_check_measure(test_loc_here(), &s->c[1].w);
 }
 
 static void t_color_fuzz(void)
@@ -1169,6 +1169,70 @@ static void t_color_palette_presets(void)
     ui_test_end();
 }
 
+static void t_color_popover_clears_background_input_focus(void)
+{
+    ui_test_begin();
+
+    struct ui_panel *p = ui_panel_alloc_title(make_dim(260, 120), "BgPanel");
+    require_not_null(p);
+
+    struct ui_input in = ui_input(.id = "bg_in");
+    struct ui_color c = ui_color(.value = make_rgba(0x40, 0x80, 0xC0, 0xFF));
+    ui_input_set(&in, "abc");
+    ui_layout_build(p) {
+        ui_item(&in);
+        ui_item(&c);
+    }
+    ui_panel_render(p, make_rect(0, 0, 260, 120));
+    render_clear();
+
+    ui_focus_acquire(p, &in.w);
+    expect_eq(ui_focus_panel(), p);
+    expect_eq(ui_focus_element(), &in.w);
+    expect_eq(ui_input_poll(&in), ui_input_ev_none);
+
+    color_click_swatch(&c);
+    require(expect(ui_color_is_open(&c)));
+    expect(ui_color_is_open_for_panel(p));
+    expect_ne(ui_focus_panel(), p);
+    expect_null(ui_focus_element());
+
+    // Simulate background panel event loop running while color popover is open.
+    ev_inject_text('x');
+    ev_inject_text('y');
+    ev_inject_text('z');
+    ev_inject_key(ev_key_backspace, ev_state_down, ev_mods_nil);
+    expect_eq(ui_input_poll(&in), ui_input_ev_blurred);
+    expect_str_eq(strbuf_cstr(&in.buf), "abc");
+    ev_inject_reset();
+
+    // Focusing popover hex input, closing via Escape, and reopening must not leak focus.
+    struct rect pop = ui_color_popover_rect();
+    const struct ui_color_style *s = c.s;
+    unit row_y = pop.y + s->pop.pad.h + s->pop.sv.h + ui_gap_md + s->pop.bar_h + ui_gap_md;
+    unit hex_x = pop.x + s->pop.pad.w + s->swatch_sz + ui_gap_md + 20;
+    ui_test_overlay_click(make_rect(hex_x, row_y + s->swatch_sz / 2, 4, 4));
+    expect(ui_focus_is_text_input());
+
+    ev_inject_key(ev_key_escape, ev_state_down, ev_mods_nil);
+    ui_overlay_event();
+    ev_inject_reset();
+    expect(!ui_color_is_open(nullptr));
+    expect_eq(ui_focus_panel(), p);
+    expect_eq(ui_focus_element(), &c.w);
+
+    color_click_swatch(&c);
+    require(expect(ui_color_is_open(&c)));
+    expect_null(ui_focus_element());
+    ui_color_close_popup();
+    expect(!ui_color_is_open(nullptr));
+    expect_eq(ui_focus_panel(), p);
+    expect_eq(ui_focus_element(), &c.w);
+
+    ui_panel_free(p);
+    ui_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -1186,5 +1250,6 @@ static const struct test_case color_tests[] = {
     test_case(color_popover_reticle_and_units_gl),
     test_case(color_disabled_swatch_gl),
     test_case(color_palette_presets),
+    test_case(color_popover_clears_background_input_focus),
     test_fuzz_case(color_fuzz),
 };

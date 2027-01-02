@@ -178,7 +178,7 @@ static void editor_curve_render_centerline(
         const struct map *m = session_map();
         const struct map_area *area = m ? map_area_get_c(m, ce->entity_id) : nullptr;
         const struct map_area_geom *geom = (editor_active && area)
-            ? editor_cache_area_geom(editor_active, area, editor_curve_canvas_tol)
+            ? editor_cache_area_geom(editor_active, m, area, editor_curve_canvas_tol)
             : nullptr;
 
         if (area)

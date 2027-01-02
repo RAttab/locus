@@ -430,6 +430,28 @@ static void t_poly_contains(void)
         expect(poly_contains(&p, make_pt(50.0, 50.0)));
         expect(!poly_contains(&p, make_pt(220.0, 20.0))); // Stray hole must NOT invert exterior
     }
+
+    // Large diamonds (>= 1e155 and 1e308) must not overflow geom_ray_cross_x().
+    {
+        static const struct pt diamond_200[] = {
+            { 0.0, -1e200 }, { 1e200, 0.0 }, { 0.0, 1e200 }, { -1e200, 0.0 },
+        };
+        locus_cleanup(poly_free) struct poly p200 = {0};
+        poly_add_ring(&p200, diamond_200, array_len(diamond_200), poly_ring_outer);
+        expect(poly_contains(&p200, make_pt(0.0, 5e199)));
+        expect(poly_contains(&p200, make_pt(0.0, -5e199)));
+        expect(poly_contains(&p200, make_pt(5e199, 0.0)));
+        expect(!poly_contains(&p200, make_pt(1e200, 5e199)));
+        expect(!poly_contains(&p200, make_pt(-1e200, 5e199)));
+
+        static const struct pt diamond_308[] = {
+            { 0.0, -1e308 }, { 1e308, 0.0 }, { 0.0, 1e308 }, { -1e308, 0.0 },
+        };
+        locus_cleanup(poly_free) struct poly p308 = {0};
+        poly_add_ring(&p308, diamond_308, array_len(diamond_308), poly_ring_outer);
+        expect(poly_contains(&p308, make_pt(0.0, 5e307)));
+        expect(!poly_contains(&p308, make_pt(1e308, 5e307)));
+    }
 }
 
 static void t_poly_extrude_rings(void)
@@ -467,6 +489,56 @@ static void t_poly_extrude_rings(void)
     expect_near(max_x, 105.0, 1e-9);
     expect(saw_hole_inner_30);
     expect(!saw_hole_wrong_20);
+
+    // Multi-ring + flipped-winding diagnostics: resets diag, sizes seg_level to
+    // poly->verts.len, and un-reverses flipped hole chord indices.
+    {
+        locus_cleanup(poly_free) struct poly mp = {0};
+        poly_add_rect(&mp, 0.0, 0.0, 200.0, 200.0, poly_ring_outer);
+        static const struct pt cw_hole[] = {
+            { 120.0, 20.0 }, // chord 0 (index 4): len 6 -> path_limit_over at width=10
+            { 120.0, 26.0 }, // chord 1 (index 5): len ~105.6 -> ok
+            { 20.0,  60.0 }, // chord 2 (index 6): len 40 -> ok
+            { 20.0,  20.0 }, // chord 3 (index 7): len 100 -> ok
+        };
+        poly_add_ring(&mp, cw_hole, array_len(cw_hole), poly_ring_hole);
+
+        locus_cleanup(path_extrude_diag_free) struct path_extrude_diag diag = {
+            .worst = path_limit_over,
+            .flags = path_limit_flag_overlap,
+        };
+        arr_push(&diag.seg_level, path_limit_over);
+
+        // First verify reset on empty polygon clears stale diag fields.
+        locus_cleanup(poly_free) struct poly empty = {0};
+        poly_extrude_rings(&empty, (struct path_extrude_opts) {
+            .width = 10.0, .diag = &diag,
+        }, &mesh);
+        expect_eq(diag.worst, path_limit_ok);
+        expect_eq(diag.flags, path_limit_flag_none);
+        expect_eq(diag.seg_level.len, 0U);
+
+        // Re-dirty before extruding mp to verify reset + per-ring mapping.
+        diag.worst = path_limit_over;
+        diag.flags = path_limit_flag_overlap;
+        arr_push(&diag.seg_level, path_limit_over);
+
+        poly_extrude_rings(&mp, (struct path_extrude_opts) {
+            .width = 10.0, .align = path_align_center, .join = path_join_miter, .diag = &diag,
+        }, &mesh);
+        poly_check_extrude_valid(test_loc_here(), &mesh);
+        expect_eq(diag.worst, path_limit_over);
+        expect_eq(diag.flags, path_limit_flag_tight_inner | path_limit_flag_overlap);
+        require(expect_eq(diag.seg_level.len, 8U));
+        for (size_t i = 0; i < 4; ++i)
+            expect_eq(diag.seg_level.v[i], path_limit_ok);
+        // Chord 0 (index 4, len 6) and its two miter neighbors (indices 5 & 7) hit over,
+        // while opposite chord 2 (index 6) stays ok — verifying flipped-ring un-reversal.
+        expect_eq(diag.seg_level.v[4], path_limit_over);
+        expect_eq(diag.seg_level.v[5], path_limit_over);
+        expect_eq(diag.seg_level.v[6], path_limit_ok);
+        expect_eq(diag.seg_level.v[7], path_limit_over);
+    }
 }
 
 static double poly_mesh_area(const struct mesh *mesh)
@@ -733,11 +805,34 @@ static void t_poly_ring_predicates(void)
     expect(poly_ring_intersects_poly(v0, &p, &meta));
     expect(poly_ring_intersects_poly(v0, &p, nullptr));
 
-    // 3. poly_rings_share_edge: collinear shared edge vs crossing-only vs disjoint.
+    // 3. poly_rings_share_edge: collinear shared edge vs staggered vs crossing-only vs disjoint.
     expect(poly_rings_share_edge(v0, v_adj, 1e-4));
     expect(!poly_rings_share_edge(v0, v_cross, 1e-4));
     expect(!poly_rings_share_edge(v0, v_far, 1e-4));
     expect(!poly_rings_share_edge(v0, v_adj, -1.0));
+
+    // Staggered collinear shared boundary edges (< 2/3 full-edge overlap).
+    static const struct pt sq_stag[] = {
+        { 10.0, 5.0 }, { 20.0, 5.0 }, { 20.0, 15.0 }, { 10.0, 15.0 },
+    };
+    static const struct pt sq_stag_tiny[] = {
+        { 10.0, 9.0 }, { 20.0, 9.0 }, { 20.0, 19.0 }, { 10.0, 19.0 },
+    };
+    static const struct pt sq_corner[] = {
+        { 10.0, 10.0 }, { 20.0, 10.0 }, { 20.0, 20.0 }, { 10.0, 20.0 },
+    };
+    static const struct pt sq_gap[] = {
+        { 10.1, 5.0 }, { 20.1, 5.0 }, { 20.1, 15.0 }, { 10.1, 15.0 },
+    };
+    struct poly_ring_view v_stag = make_poly_ring_view(sq_stag, 4, bbox_nil());
+    struct poly_ring_view v_tiny = make_poly_ring_view(sq_stag_tiny, 4, bbox_nil());
+    struct poly_ring_view v_corner = make_poly_ring_view(sq_corner, 4, bbox_nil());
+    struct poly_ring_view v_gap = make_poly_ring_view(sq_gap, 4, bbox_nil());
+    expect(poly_rings_share_edge(v0, v_stag, 1e-4));
+    expect(poly_rings_share_edge(v_stag, v0, 1e-4));
+    expect(poly_rings_share_edge(v0, v_tiny, 1e-4));
+    expect(!poly_rings_share_edge(v0, v_corner, 1e-4));
+    expect(!poly_rings_share_edge(v0, v_gap, 1e-4));
 
     // 4. poly_rings_match: subdivided + rotated identical ring matches; shifted/different fails.
     struct poly_ring_view v0_sub = make_poly_ring_view(sq0_sub, array_len(sq0_sub), bbox_nil());
@@ -786,6 +881,56 @@ static void t_poly_ring_predicates(void)
     expect(!poly_rings_match(vh_a, vh_a, 1e-4));
 }
 
+static void t_poly_edge_dist(void)
+{
+    // Empty, nullptr, degenerate, and non-finite inputs return INFINITY.
+    locus_cleanup(poly_free) struct poly empty = {0};
+    expect(isinf(poly_edge_dist(nullptr, nullptr, make_pt(0.0, 0.0))));
+    expect(isinf(poly_edge_dist(&empty, nullptr, make_pt(0.0, 0.0))));
+
+    poly_begin_ring(&empty, poly_ring_outer);
+    poly_push(&empty, make_pt(5.0, 5.0));
+    expect(isinf(poly_edge_dist(&empty, nullptr, make_pt(5.0, 5.0))));
+
+    // Multi-ring polygon with outer square [0, 20]^2 and hole [6, 14]^2.
+    locus_cleanup(poly_free) struct poly p = {0};
+    poly_add_rect(&p, 0.0, 0.0, 20.0, 20.0, poly_ring_outer);
+    poly_add_rect(&p, 6.0, 6.0, 8.0, 8.0, poly_ring_hole);
+    // Disjoint second island far away to exercise bbox pruning.
+    poly_add_rect(&p, 100.0, 0.0, 10.0, 10.0, poly_ring_outer);
+
+    struct bbox ring_bbs[3] = {
+        bbox_from_pts(p.verts.v + p.rings.v[0].off, p.rings.v[0].len),
+        bbox_from_pts(p.verts.v + p.rings.v[1].off, p.rings.v[1].len),
+        bbox_from_pts(p.verts.v + p.rings.v[2].off, p.rings.v[2].len),
+    };
+
+    static const struct {
+        struct pt q;
+        double exp;
+    } cases[] = {
+        { { -3.0, 4.0 }, 3.0 },   // exterior to outer
+        { { 2.0, 10.0 }, 2.0 },   // interior near outer
+        { { 5.0, 10.0 }, 1.0 },   // interior near hole
+        { { 10.0, 10.0 }, 4.0 },  // inside hole
+        { { 14.0, 10.0 }, 0.0 },  // on hole edge
+        { { 0.0, 0.0 }, 0.0 },    // on outer vertex
+        { { 103.0, 5.0 }, 3.0 },  // inside far island
+    };
+    for (size_t i = 0; i < array_len(cases); ++i) {
+        expect_near(poly_edge_dist(&p, nullptr, cases[i].q), cases[i].exp, 1e-12);
+        expect_near(poly_edge_dist(&p, ring_bbs, cases[i].q), cases[i].exp, 1e-12);
+    }
+
+    expect(isinf(poly_edge_dist(&p, ring_bbs, make_pt(NAN, 0.0))));
+
+    // Ring containing non-finite vertex is skipped safely.
+    locus_cleanup(poly_free) struct poly with_nan = {0};
+    poly_add_rect(&with_nan, 0.0, 0.0, 10.0, 10.0, poly_ring_outer);
+    with_nan.verts.v[1].x = NAN;
+    expect(isinf(poly_edge_dist(&with_nan, nullptr, make_pt(5.0, 5.0))));
+}
+
 // -----------------------------------------------------------------------------
 // suite
 // -----------------------------------------------------------------------------
@@ -801,4 +946,5 @@ static const struct test_case poly_tests[] = {
     test_case(poly_pt_seg_dist),
     test_case(poly_sweep_and_roughen),
     test_case(poly_ring_predicates),
+    test_case(poly_edge_dist),
 };

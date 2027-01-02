@@ -335,6 +335,7 @@ void engine_init(void)
 
 static void window_close(void)
 {
+    atomic_store_explicit(&engine.wake.ready, false, memory_order_release);
     window_save_state();
 
     for (enum engine_cursor c = 1; c < engine_cursor_len; ++c) {
@@ -494,7 +495,7 @@ void engine_loop(void)
 void engine_redraw(void)
 {
     atomic_store_explicit(&engine.wake.redraw, true, memory_order_release);
-    if (engine.window && atomic_load_explicit(&engine.wake.ready, memory_order_acquire))
+    if (atomic_load_explicit(&engine.wake.ready, memory_order_acquire))
         glfwPostEmptyEvent();
 }
 

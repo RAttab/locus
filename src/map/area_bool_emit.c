@@ -306,22 +306,21 @@ static bool map_area_bool_emit_new_rings(struct map_area_bool_emit_ctx *ec)
         poly_clear(&out_ring_poly);
         poly_add_ring(&out_ring_poly, r_pts, r.len, poly_ring_outer);
 
-        struct map_area_bool_lineage ln = {
+        size_t ln_ix = bctx->lineage->len;
+        arr_push(bctx->lineage, ((struct map_area_bool_lineage) {
             .new_id = new_id,
             .is_hole = ec->meta->v[i].is_hole,
-        };
+        }));
 
         for (size_t c = 0; c < ec->touched.len; ++c) {
             if (!map_area_bool_link_comp(
                     ec, ec->touched.v[c], rv, ec->meta->v[i].interior,
-                    &out_ring_poly, &ln))
+                    &out_ring_poly, &bctx->lineage->v[ln_ix]))
             {
                 return false;
             }
         }
 
-        size_t ln_ix = bctx->lineage->len;
-        arr_push(bctx->lineage, ln);
         arr_push(&ec->emitted, ((struct map_area_bool_emit_rec) {
             .lineage_ix = ln_ix,
             .poly_ring_ix = (uint32_t) i,

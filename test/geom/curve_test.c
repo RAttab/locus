@@ -422,6 +422,43 @@ static void t_curve_quad_and_cubic(void)
     curve_check_cubic_case(test_loc_here(),
             make_pt(0.0, 0.0), make_pt(200.0, 4000.0),
             make_pt(800.0, -4000.0), make_pt(1000.0, 0.0), 1e-6);
+
+    // Extreme +/-1e308 coordinates must not overflow flatness predicates into 1024-seg clamping.
+    {
+        locus_cleanup(arr_cleanup) pt_arr out = {0};
+        struct pt hi = make_pt(1e308, -1e308);
+        curve_quad_to(&out, hi, hi, hi, 0.25);
+        expect_eq(out.len, 1U);
+        expect(pt_eq(out.v[0], hi));
+
+        arr_clear(&out);
+        curve_quad_to(&out, make_pt(-1e308, 0.0), make_pt(0.0, 0.0), make_pt(1e308, 0.0), 0.25);
+        expect_eq(out.len, 1U);
+        expect(pt_eq(out.v[0], make_pt(1e308, 0.0)));
+
+        // Squared deviation and tol^2 both overflow; hypot fallback still detects flatness.
+        arr_clear(&out);
+        curve_quad_to(&out, make_pt(-1e308, 0.0), make_pt(0.0, 1e308), make_pt(1e308, 0.0), 1e308);
+        expect_eq(out.len, 1U);
+
+        arr_clear(&out);
+        curve_cubic_to(&out, hi, hi, hi, hi, 0.25);
+        expect_eq(out.len, 1U);
+        expect(pt_eq(out.v[0], hi));
+
+        arr_clear(&out);
+        curve_cubic_to(&out,
+                make_pt(-1e308, 0.0), make_pt(-0.5e308, 0.0),
+                make_pt(0.0, 0.0), make_pt(0.5e308, 0.0), 0.25);
+        expect_eq(out.len, 1U);
+        expect(pt_eq(out.v[0], make_pt(0.5e308, 0.0)));
+
+        arr_clear(&out);
+        curve_cubic_to(&out,
+                make_pt(-1e308, 0.0), make_pt(-1e308, 1e308),
+                make_pt(1e308, 1e308), make_pt(1e308, 0.0), 1e308);
+        expect_eq(out.len, 1U);
+    }
 }
 
 
@@ -750,6 +787,43 @@ static void t_curve_splitters(void)
         curve_cubic_split(p0, c1, c2, p3, 1.0, &sp);
         expect(pt_eq(sp.mid, p3));
         curve_cubic_split(p0, c1, c2, p3, 0.5, nullptr);
+    }
+
+    // Extreme +/-1e308 splitters remain finite via pt_lerp overflow fallback.
+    {
+        struct pt a = make_pt(-1e308, 1e308);
+        struct pt b = make_pt(1e308, -1e308);
+        static constexpr double extreme_ts[] = { 0.0, 0.25, 0.5, 0.75, 1.0 };
+
+        for (size_t ti = 0; ti < array_len(extreme_ts); ++ti) {
+            double t = extreme_ts[ti];
+            struct curve_bulge_parts bsp = {0};
+            curve_bulge_split(a, b, 0.5, t, &bsp);
+            expect(pt_finite(bsp.mid) && isfinite(bsp.a) && isfinite(bsp.b));
+
+            struct curve_quad_parts qsp = {0};
+            curve_quad_split(a, pt_nil(), b, t, &qsp);
+            expect(pt_finite(qsp.a1) && pt_finite(qsp.mid) && pt_finite(qsp.b1));
+
+            struct curve_cubic_parts csp = {0};
+            curve_cubic_split(a, b, a, b, t, &csp);
+            expect(pt_finite(csp.a1) && pt_finite(csp.a2) && pt_finite(csp.mid) &&
+                   pt_finite(csp.b1) && pt_finite(csp.b2));
+        }
+
+        struct curve_bulge_parts bsp = {0};
+        curve_bulge_split(a, b, 0.5, 0.5, &bsp);
+        expect(pt_eq(bsp.mid, pt_nil()));
+
+        struct curve_quad_parts qsp = {0};
+        curve_quad_split(a, pt_nil(), b, 0.5, &qsp);
+        expect(pt_eq(qsp.mid, pt_nil()));
+        expect(pt_eq(qsp.a1, make_pt(-0.5e308, 0.5e308)));
+        expect(pt_eq(qsp.b1, make_pt(0.5e308, -0.5e308)));
+
+        struct curve_cubic_parts csp = {0};
+        curve_cubic_split(a, b, a, b, 0.5, &csp);
+        expect(pt_eq(csp.mid, pt_nil()));
     }
 }
 

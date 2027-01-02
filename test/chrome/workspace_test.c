@@ -1078,6 +1078,95 @@ static void t_workspace_f12_everywhere(void)
     chrome_test_end();
 }
 
+static void t_workspace_status_popover_scroll(void)
+{
+    chrome_ws_test_begin();
+    engine_step();
+
+    struct map *m = session_map();
+    require_not_null(m);
+    map_id lvl1 = m->levels.v[0].id;
+    for (size_t i = 2; i <= 20; ++i) {
+        char name[32] = {0};
+        snprintf(name, sizeof(name), "Level %zu", i);
+        require(session_add_level(make_str_cstr(name), i - 1U) != map_id_nil);
+    }
+    engine_step();
+
+    // 1. Level popover: wheel scroll & scrollbar thumb drag update scroll.y.off and reveal L1.
+    chrome_test_click_elem(test_loc_here(), chrome_view_status, "status_level");
+    struct rect lvl_pop = chrome_elem_rect(chrome_view_status, str_lit("level_popover"));
+    require(expect_gt(lvl_pop.w, 0));
+    expect_eq(chrome_status_pop_scroll_y(false), 0);
+
+    ev_inject_mouse(make_pos(lvl_pop.x + lvl_pop.w / 2, lvl_pop.y + lvl_pop.h / 2), true);
+    ev_inject_scroll(0.0, -2.0);
+    engine_step();
+    unit lvl_wheel = chrome_status_pop_scroll_y(false);
+    expect_gt(lvl_wheel, 0);
+
+    ev_inject_scroll(0.0, 2.0);
+    engine_step();
+    expect_eq(chrome_status_pop_scroll_y(false), 0);
+
+    unit lvl_thumb_x = lvl_pop.x + lvl_pop.w - ui_pad_menu.w - ui_st.scroll.pad - ui_st.scroll.width / 2;
+    test_chrome_drag_at(
+            ev_button_left,
+            make_pos(lvl_thumb_x, lvl_pop.y + ui_pad_menu.h + ui_st.scroll.min_thumb / 2),
+            make_pos(lvl_thumb_x, lvl_pop.y + lvl_pop.h - ui_pad_menu.h - 2),
+            ev_mods_nil);
+    expect_gt(chrome_status_pop_scroll_y(false), lvl_wheel);
+
+    test_chrome_click_pos(make_pos(
+            lvl_pop.x + ui_pad_menu.w + 24,
+            lvl_pop.y + lvl_pop.h - ui_pad_menu.h - ui_row_h / 2));
+    expect_eq(m->active_level, lvl1);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_status, str_lit("level_popover"))));
+
+    // 2. Layer popover: wheel scroll & scrollbar thumb drag update scroll.y.off and reveal bottom layer.
+    const struct map_level *l1 = map_active_level_c(m);
+    require_not_null(l1);
+    map_id bottom_layer = l1->layers.v[0].id;
+    for (size_t i = l1->layers.len; i < 20; ++i) {
+        struct map_layer_def def = { .visible = true };
+        strbuf_setf(&def.name, "Extra_%zu", i);
+        require(session_add_layer(lvl1, &def, i) != map_id_nil);
+        strbuf_free(&def.name);
+    }
+    engine_step();
+
+    chrome_test_click_elem(test_loc_here(), chrome_view_status, "status_layer");
+    struct rect lay_pop = chrome_elem_rect(chrome_view_status, str_lit("layer_popover"));
+    require(expect_gt(lay_pop.w, 0));
+    expect_eq(chrome_status_pop_scroll_y(true), 0);
+
+    ev_inject_mouse(make_pos(lay_pop.x + lay_pop.w / 2, lay_pop.y + lay_pop.h / 2), true);
+    ev_inject_scroll(0.0, -2.0);
+    engine_step();
+    unit lay_wheel = chrome_status_pop_scroll_y(true);
+    expect_gt(lay_wheel, 0);
+
+    ev_inject_scroll(0.0, 2.0);
+    engine_step();
+    expect_eq(chrome_status_pop_scroll_y(true), 0);
+
+    unit lay_thumb_x = lay_pop.x + lay_pop.w - ui_pad_menu.w - ui_st.scroll.pad - ui_st.scroll.width / 2;
+    test_chrome_drag_at(
+            ev_button_left,
+            make_pos(lay_thumb_x, lay_pop.y + ui_pad_menu.h + ui_st.scroll.min_thumb / 2),
+            make_pos(lay_thumb_x, lay_pop.y + lay_pop.h - ui_pad_menu.h - 2),
+            ev_mods_nil);
+    expect_gt(chrome_status_pop_scroll_y(true), lay_wheel);
+
+    test_chrome_click_pos(make_pos(
+            lay_pop.x + ui_pad_menu.w + 24,
+            lay_pop.y + lay_pop.h - ui_pad_menu.h - ui_row_h / 2));
+    expect_eq(l1->active_layer, bottom_layer);
+    expect(rect_is_nil(chrome_elem_rect(chrome_view_status, str_lit("layer_popover"))));
+
+    chrome_test_end();
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -1087,6 +1176,7 @@ static const struct test_case workspace_tests[] = {
     test_case(workspace_rail_menu_tools_and_compact),
     test_case(workspace_rail_checked_resync),
     test_case(workspace_status_popovers_hints_log_and_zoom),
+    test_case(workspace_status_popover_scroll),
     test_case(workspace_status_hints_centered_and_icons),
     test_case(workspace_tools_drawers_and_assets_context),
     test_case(workspace_area_pick_and_op_pick),

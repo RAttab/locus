@@ -173,9 +173,9 @@ static bool map_cfg_read_layer(
     return true;
 }
 
-static bool map_cfg_read_layers_form(
-        struct reader *in, map_layer_def_arr *out)
+static bool map_cfg_read_layers_form(struct reader *in, void *out_p)
 {
+    map_layer_def_arr *out = out_p;
     map_layer_def_arr_free(out);
     uint32_t used_slots = 0;
     struct str key = {0};
@@ -204,52 +204,31 @@ static bool map_cfg_read_layers_form(
     return true;
 }
 
-static bool map_cfg_load_reader(struct reader *in, void *ctx)
+static void map_layer_cfg_codec_default(void *out) { map_layer_cfg_default(out); }
+static void map_layer_cfg_codec_free(void *cfg) { map_layer_def_arr_free(cfg); }
+static bool map_layer_cfg_codec_save_mem(const void *cfg, struct strbuf *out)
 {
-    map_layer_def_arr *out = ctx;
-    locus_cleanup(map_layer_def_arr_free) map_layer_def_arr parsed = {0};
-    bool found = false;
-    struct str form = {0};
-
-    while (reader_next_form(in, &form)) {
-        if (str_eq(form, str_lit("default-layers"))) {
-            if (!map_cfg_read_layers_form(in, &parsed)) return false;
-            found = true;
-        }
-        else if (!reader_skip_rest(in) || !reader_close(in)) {
-            return false;
-        }
-    }
-    if (!reader_ok(in)) return false;
-
-    if (!found) {
-        map_layer_cfg_default(out);
-        return true;
-    }
-
-    map_layer_def_arr_free(out);
-    *out = parsed;
-    parsed = (map_layer_def_arr) {0};
-    return true;
+    return map_layer_cfg_save_mem(cfg, out);
 }
+
+static const struct map_cfg_codec map_layer_cfg_codec = {
+    .form_name = str_lit("default-layers"),
+    .cfg_size = sizeof(map_layer_def_arr),
+    .set_default = map_layer_cfg_codec_default,
+    .free_cfg = map_layer_cfg_codec_free,
+    .read_form = map_cfg_read_layers_form,
+    .save_mem = map_layer_cfg_codec_save_mem,
+};
 
 bool map_layer_cfg_load_mem(
         map_layer_def_arr *out, struct str name, struct str src)
 {
-    assert(out);
-    bool empty = false;
-    bool ok = config_load_mem(name, src, map_cfg_load_reader, out, &empty);
-    if (!ok || empty) map_layer_cfg_default(out);
-    return ok;
+    return map_cfg_load_mem(&map_layer_cfg_codec, name, src, out);
 }
 
 bool map_layer_cfg_load(map_layer_def_arr *out, struct str path)
 {
-    assert(out);
-    bool missing = false;
-    bool ok = config_load_file(path, map_cfg_load_reader, out, &missing);
-    if (!ok || missing) map_layer_cfg_default(out);
-    return ok;
+    return map_cfg_load(&map_layer_cfg_codec, path, out);
 }
 
 static bool map_cfg_validate_defs(const map_layer_def_arr *defs)
@@ -318,12 +297,5 @@ bool map_layer_cfg_save_mem(const map_layer_def_arr *defs, struct strbuf *out)
 
 bool map_layer_cfg_save(const map_layer_def_arr *defs, struct str path)
 {
-    assert(defs);
-    locus_cleanup(strbuf_free) struct strbuf resolved = {0};
-    if (!config_resolve_path(&path, &resolved)) return false;
-
-    locus_cleanup(strbuf_free) struct strbuf form_buf = {0};
-    if (!map_layer_cfg_save_mem(defs, &form_buf)) return false;
-
-    return config_splice_form(path, str_lit("default-layers"), strbuf_str(&form_buf));
+    return map_cfg_save(&map_layer_cfg_codec, defs, path);
 }

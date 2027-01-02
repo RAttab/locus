@@ -223,6 +223,63 @@ static void t_types_render_proj_ops(void)
     expect(render_proj_is_nil(render_proj_rect(rect_nil())));
 }
 
+static void t_types_extreme_unit_overflow_guards(void)
+{
+    // Saturating unit addition / subtraction and pos_add.
+    expect_eq(unit_saturate_add(unit_max, 1), unit_max);
+    expect_eq(unit_saturate_add(unit_min, -1), unit_min);
+    expect_eq(unit_saturate_add(unit_max, -10), unit_max - 10);
+    expect_eq(unit_saturate_sub(unit_max, unit_min), unit_max);
+    expect_eq(unit_saturate_sub(unit_min, unit_max), unit_min);
+
+    struct pos p_sat = pos_add(make_pos(unit_max, unit_min), 100, -100);
+    expect_eq(p_sat.x, unit_max);
+    expect_eq(p_sat.y, unit_min);
+
+    // rect_contains with extreme spans and negative sizes.
+    const struct rect big_pos = make_rect(10, 20, unit_max, unit_max);
+    types_check_contains(test_loc_here(), big_pos, make_pos(10, 20), true);
+    types_check_contains(test_loc_here(), big_pos, make_pos(unit_max, unit_max), true);
+    types_check_contains(test_loc_here(), big_pos, make_pos(9, 20), false);
+    types_check_contains(test_loc_here(), big_pos, make_pos(10, 19), false);
+
+    const struct rect big_neg = make_rect(unit_min, unit_min, unit_max, unit_max);
+    types_check_contains(test_loc_here(), big_neg, make_pos(unit_min, unit_min), true);
+    types_check_contains(test_loc_here(), big_neg, make_pos(-1, -1), true);
+    types_check_contains(test_loc_here(), big_neg, make_pos(0, -1), false);
+    types_check_contains(test_loc_here(), big_neg, make_pos(-1, 0), false);
+
+    types_check_contains(test_loc_here(), make_rect(unit_min, 0, -1, 10), make_pos(unit_min, 0), false);
+
+    // rect_intersects & rect_intersect with overflowing bounds and touching edges.
+    const struct rect a = make_rect(10, 20, unit_max, unit_max);
+    const struct rect b = make_rect(30, 50, unit_max, unit_max);
+    types_check_intersects(test_loc_here(), a, b, true);
+    struct rect ab = rect_intersect(a, b);
+    expect(rect_eq(ab, make_rect(30, 50, unit_max - 20, unit_max - 30)));
+
+    types_check_intersects(test_loc_here(),
+            make_rect(unit_min, 0, unit_max, 10), make_rect(-1, 0, 5, 10), false);
+    expect(rect_is_nil(rect_intersect(
+            make_rect(unit_min, 0, unit_max, 10), make_rect(-1, 0, 5, 10))));
+
+    types_check_intersects(test_loc_here(),
+            make_rect(unit_min, 0, unit_max, 10), make_rect(-2, 0, 5, 10), true);
+    expect(rect_eq(rect_intersect(
+            make_rect(unit_min, 0, unit_max, 10), make_rect(-2, 0, 5, 10)),
+            make_rect(-2, 0, 1, 10)));
+
+    types_check_intersects(test_loc_here(),
+            make_rect(unit_min, 0, -1, 10), make_rect(unit_min, 0, 10, 10), false);
+
+    // rect_clamp with overflowing upper bounds and negative dimensions.
+    types_check_clamp(test_loc_here(), big_pos, make_pos(unit_min, unit_max), make_pos(10, unit_max));
+    types_check_clamp(test_loc_here(), big_neg, make_pos(100, -1), make_pos(-1, -1));
+    types_check_clamp(test_loc_here(),
+            make_rect(unit_max, unit_min, unit_max, -1), make_pos(0, 0),
+            make_pos(unit_max, unit_min));
+}
+
 
 // -----------------------------------------------------------------------------
 // suite
@@ -236,4 +293,5 @@ static const struct test_case types_tests[] = {
     test_case(types_rect_intersects_cases),
     test_case(types_rect_clamp_cases),
     test_case(types_render_proj_ops),
+    test_case(types_extreme_unit_overflow_guards),
 };

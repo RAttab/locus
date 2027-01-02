@@ -242,6 +242,71 @@ bool map_restore_portal(struct map *m, const struct map_portal *src)
     return true;
 }
 
+struct map_ent_del_desc
+{
+    size_t elem_size;
+    struct {
+        size_t arr;
+        size_t id;
+        size_t layer;
+        size_t group;
+        size_t spatial;
+    } off;
+    void (*free_fn)(void *ent);
+    bool has_layer;
+};
+
+static bool map_del_simple_entity(
+        struct map *m, map_id id, enum map_kind kind,
+        const struct map_ent_del_desc *desc)
+{
+    assert(m && desc && desc->elem_size && desc->free_fn);
+    size_t lvl_ix = 0, ent_ix = 0;
+    if (!map_lookup_entity_ix(m, id, kind, &lvl_ix, &ent_ix))
+        return false;
+
+    struct map_level *lvl = &m->levels.v[lvl_ix];
+    struct { uint8_t *v; size_t len, cap; } arr = {0};
+    static_assert(sizeof(arr) == sizeof(lvl->objects));
+    memcpy(&arr, (uint8_t *) lvl + desc->off.arr, sizeof(arr));
+    assert(ent_ix < arr.len);
+
+    uint8_t *ent = arr.v + ent_ix * desc->elem_size;
+    map_id group_id = map_id_nil;
+    memcpy(&group_id, ent + desc->off.group, sizeof(group_id));
+
+    bvh_node spatial_node = bvh_nil;
+    memcpy(&spatial_node, ent + desc->off.spatial, sizeof(spatial_node));
+    if (bvh_valid(&lvl->spatial, spatial_node))
+        bvh_remove(&lvl->spatial, spatial_node);
+
+    if (desc->has_layer) {
+        map_id layer_id = map_id_nil;
+        memcpy(&layer_id, ent + desc->off.layer, sizeof(layer_id));
+        size_t lyr_lvl = 0, lyr_ix = 0;
+        bool ok = map_lookup_layer_ix(m, layer_id, &lyr_lvl, &lyr_ix);
+        assert(ok && lyr_lvl == lvl_ix);
+        map_layer_remove_item(&lvl->layers.v[lyr_ix], id);
+    }
+    (void) htable_del(&m->id_index, id);
+
+    desc->free_fn(ent);
+    size_t last = arr.len - 1;
+    if (ent_ix != last) {
+        uint8_t *tail = arr.v + last * desc->elem_size;
+        memcpy(ent, tail, desc->elem_size);
+        map_id moved_id = map_id_nil;
+        memcpy(&moved_id, ent + desc->off.id, sizeof(moved_id));
+        map_index_put(m, moved_id, map_pack_entity_ix(lvl_ix, ent_ix));
+    }
+    arr.len--;
+    memcpy((uint8_t *) lvl + desc->off.arr, &arr, sizeof(arr));
+
+    map_group_detach_deleted(m, group_id, id);
+    m->tree_gen++;
+    return true;
+}
+
 static bool map_wall_has_portals(const struct map_level *lvl, map_id wall_id)
 {
     for (size_t i = 0; i < lvl->portals.len; ++i) {

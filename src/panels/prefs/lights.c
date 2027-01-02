@@ -5,8 +5,10 @@
 
 
 // -----------------------------------------------------------------------------
-// lighting preset selection & default tracking
+// lighting preset spec & field loading
 // -----------------------------------------------------------------------------
+
+static const struct panels_prefs_tab_spec panels_prefs_lights_spec;
 
 static inline double panels_prefs_light_rad_to_deg(float rad, bool wrap_360)
 {
@@ -23,105 +25,44 @@ static inline float panels_prefs_light_deg_to_rad(double deg)
     return (float) (deg * (f64_pi / 180.0));
 }
 
-static struct map_light_preset_def *panels_prefs_selected_user_light(
-        struct panels_prefs *pr)
+static size_t panels_prefs_light_user_len(const struct panels_prefs *pr)
 {
-    if (!pr->light.sel.is_user ||
-        pr->light.sel.user_ix >= pr->draft.light_presets.user.len)
-        return nullptr;
-    return &pr->draft.light_presets.user.v[pr->light.sel.user_ix];
+    return pr->draft.light_presets.user.len;
 }
 
-static enum map_light_preset_id panels_prefs_effective_def_light_builtin(
-        const struct panels_prefs *pr)
+static void *panels_prefs_light_user_at(struct panels_prefs *pr, size_t ix)
 {
-    if (pr->light.def.builtin_id > map_light_preset_nil &&
-        pr->light.def.builtin_id < map_light_preset_len)
-    {
-        return pr->light.def.builtin_id;
-    }
-    return map_light_preset_default_id;
+    return &pr->draft.light_presets.user.v[ix];
 }
 
-static bool panels_prefs_is_default_user_light(
-        const struct panels_prefs *pr, size_t ix)
+static void panels_prefs_light_user_erase(struct panels_prefs *pr, size_t ix)
 {
-    return pr->light.def.is_user && pr->light.def.user_ix == ix;
+    map_light_preset_def_free(&pr->draft.light_presets.user.v[ix]);
+    arr_erase(&pr->draft.light_presets.user, ix);
 }
 
-static bool panels_prefs_is_default_builtin_light(
-        const struct panels_prefs *pr, enum map_light_preset_id id)
+static bool panels_prefs_light_user_valid(const void *p)
 {
-    return !pr->light.def.is_user &&
-        panels_prefs_effective_def_light_builtin(pr) == id;
+    return map_light_preset_def_valid(p);
 }
 
-static void panels_prefs_sync_light_default_name(struct panels_prefs *pr)
+static struct panels_prefs_builtin panels_prefs_light_builtin_at(size_t ix)
 {
-    if (pr->light.def.is_user &&
-        pr->light.def.user_ix < pr->draft.light_presets.user.len)
-    {
-        struct str nm = str_trim(strbuf_str(
-                &pr->draft.light_presets.user.v[pr->light.def.user_ix].name));
-        strbuf_set(&pr->draft.light_presets.default_name, nm);
-        return;
-    }
-    if (pr->light.def.builtin_id > map_light_preset_nil &&
-        pr->light.def.builtin_id < map_light_preset_len)
-    {
-        const struct map_light_preset *b =
-            map_light_preset_get(pr->light.def.builtin_id);
-        if (b) {
-            strbuf_set(&pr->draft.light_presets.default_name, b->label);
-            return;
-        }
-    }
-    strbuf_clear(&pr->draft.light_presets.default_name);
+    const struct map_light_preset *b = map_light_preset_at(ix);
+    return b ? (struct panels_prefs_builtin) { .id = b->id, .label = b->label }
+             : (struct panels_prefs_builtin) {0};
 }
 
-static void panels_prefs_sync_light_btns(struct panels_prefs *pr)
+static struct str panels_prefs_light_builtin_label(uint8_t id)
 {
-    bool can_add = pr->draft.light_presets.user.len < map_max_user_light_presets;
-    const struct map_light_preset_def *u = panels_prefs_selected_user_light(pr);
-    bool is_def = u
-        ? panels_prefs_is_default_user_light(pr, pr->light.sel.user_ix)
-        : panels_prefs_is_default_builtin_light(pr, pr->light.sel.builtin_id);
-    bool has_sel = u ? (str_trim(strbuf_str(&u->name)).len > 0)
-                     : (map_light_preset_get(pr->light.sel.builtin_id) != nullptr);
-
-    ui_widget_disabled(&pr->ui.lights.add, !can_add);
-    ui_widget_disabled(&pr->ui.lights.dup, !can_add);
-    ui_widget_disabled(&pr->ui.lights.del, !u);
-    ui_widget_disabled(&pr->ui.lights.def, !has_sel || is_def);
+    const struct map_light_preset *b = map_light_preset_get((enum map_light_preset_id) id);
+    return b ? b->label : str_nil();
 }
 
-static void panels_prefs_rebuild_light_list(
-        struct panels_prefs *pr, bool keep_scroll)
+static uint8_t panels_prefs_light_builtin_find(struct str name)
 {
-    uint64_t sel_id = pr->light.sel.is_user
-        ? (uint64_t) (pr->light.sel.user_ix + 1U)
-        : (panels_prefs_builtin_base + (uint64_t) pr->light.sel.builtin_id);
-
-    ui_list_rebuild(&pr->ui.lights.list, sel_id, keep_scroll) {
-        for (size_t i = 0; i < pr->draft.light_presets.user.len; ++i) {
-            const struct map_light_preset_def *u = &pr->draft.light_presets.user.v[i];
-            struct strbuf *sb = ui_list_add(&pr->ui.lights.list, (uint64_t) (i + 1U));
-            if (panels_prefs_is_default_user_light(pr, i))
-                strbuf_append(sb, str_lit("[*] "));
-            strbuf_append(sb, strbuf_str(&u->name));
-        }
-
-        size_t n_builtin = map_light_preset_count();
-        for (size_t i = 0; i < n_builtin; ++i) {
-            const struct map_light_preset *b = map_light_preset_at(i);
-            struct strbuf *sb = ui_list_add(
-                    &pr->ui.lights.list, panels_prefs_builtin_base + (uint64_t) b->id);
-            if (panels_prefs_is_default_builtin_light(pr, b->id))
-                strbuf_append(sb, str_lit("[*] "));
-            strbuf_append(sb, b->label);
-        }
-    }
-    panels_prefs_sync_light_btns(pr);
+    const struct map_light_preset *b = map_light_preset_find_any(name);
+    return b ? (uint8_t) b->id : 0;
 }
 
 static void panels_prefs_set_light_fields_disabled(
@@ -241,7 +182,8 @@ static void panels_prefs_load_light_env(
 static void panels_prefs_load_light_fields(struct panels_prefs *pr)
 {
     ui_color_close_for_panel(ui_modal_panel(&pr->modal));
-    const struct map_light_preset_def *u = panels_prefs_selected_user_light(pr);
+    const struct map_light_preset_def *u = panels_prefs_tab_selected_user(
+            &panels_prefs_lights_spec, pr);
     if (u) {
         ui_input_set_str(&pr->ui.lights.name, strbuf_str(&u->name));
         panels_prefs_set_light_fields_disabled(pr, false);
@@ -255,26 +197,20 @@ static void panels_prefs_load_light_fields(struct panels_prefs *pr)
         {
             pr->light.sel.builtin_id = map_light_preset_default_id;
         }
-        const struct map_light_preset *b = map_light_preset_get(pr->light.sel.builtin_id);
+        const struct map_light_preset *b = map_light_preset_get(
+                (enum map_light_preset_id) pr->light.sel.builtin_id);
         assert(b);
         ui_input_set_str(&pr->ui.lights.name, b->label);
         panels_prefs_load_light_env(pr, &b->env);
         panels_prefs_set_light_fields_disabled(pr, true);
     }
-    panels_prefs_sync_light_btns(pr);
+    panels_prefs_tab_sync_btns(&panels_prefs_lights_spec, pr);
 }
 
 
 // -----------------------------------------------------------------------------
 // lighting preset actions, events & validation
 // -----------------------------------------------------------------------------
-
-static bool panels_prefs_light_name_taken(
-        const struct panels_prefs *pr, struct str name)
-{
-    return map_light_preset_is_builtin_name(name)
-        || map_light_preset_cfg_find_user_c(&pr->draft.light_presets, name) != nullptr;
-}
 
 static void panels_prefs_add_light_preset(
         struct panels_prefs *pr, bool duplicate_selected)
@@ -285,20 +221,19 @@ static void panels_prefs_add_light_preset(
     locus_cleanup(strbuf_free) struct strbuf name = {0};
 
     if (duplicate_selected) {
-        const struct map_light_preset_def *u = panels_prefs_selected_user_light(pr);
+        const struct map_light_preset_def *u = panels_prefs_tab_selected_user(
+                &panels_prefs_lights_spec, pr);
         copy = u ? map_light_preset_def_clone(u)
-                 : map_light_preset_def_from_builtin(pr->light.sel.builtin_id);
-        locus_cleanup(strbuf_free) struct strbuf base = {0};
-        struct str prefix = str_utf8_trunc(strbuf_str(&copy.name), map_name_max - 8U);
-        strbuf_setf(&base, "%.*s Copy", str_fmt(prefix));
-        panels_prefs_make_unique_name(
-                pr, strbuf_str(&base), panels_prefs_light_name_taken, &name);
+                 : map_light_preset_def_from_builtin(
+                         (enum map_light_preset_id) pr->light.sel.builtin_id);
+        panels_prefs_tab_make_copy_name(
+                &panels_prefs_lights_spec, pr, strbuf_str(&copy.name), &name);
     }
     else {
-        panels_prefs_sync_light_default_name(pr);
+        panels_prefs_tab_sync_default_name(&panels_prefs_lights_spec, pr);
         copy = map_light_preset_cfg_resolve_default(&pr->draft.light_presets);
         panels_prefs_make_unique_name(
-                pr, str_lit("Custom Lighting"), panels_prefs_light_name_taken, &name);
+                &panels_prefs_lights_spec, pr, str_lit("Custom Lighting"), &name);
     }
 
     strbuf_set(&copy.name, strbuf_str(&name));
@@ -306,63 +241,45 @@ static void panels_prefs_add_light_preset(
     arr_push(&pr->draft.light_presets.user, copy);
     copy = (struct map_light_preset_def) {0};
 
-    pr->light.sel.is_user = true;
-    pr->light.sel.user_ix = pr->draft.light_presets.user.len - 1U;
     ui_scroll_to(&pr->ui.lights.scroll, 0, 0);
-    panels_prefs_rebuild_light_list(pr, false);
-    panels_prefs_load_light_fields(pr);
-    ui_input_focus(&pr->ui.lights.name);
-    ui_input_select_all(&pr->ui.lights.name);
+    panels_prefs_tab_finish_add(&panels_prefs_lights_spec, pr);
 }
 
-static void panels_prefs_del_light_preset(struct panels_prefs *pr)
-{
-    if (!panels_prefs_selected_user_light(pr)) return;
-
-    size_t ix = pr->light.sel.user_ix;
-    map_light_preset_def_free(&pr->draft.light_presets.user.v[ix]);
-    arr_erase(&pr->draft.light_presets.user, ix);
-
-    if (pr->light.def.is_user) {
-        if (pr->light.def.user_ix == ix)
-            pr->light.def = (typeof(pr->light.def)) {0};
-        else if (pr->light.def.user_ix > ix)
-            pr->light.def.user_ix--;
-    }
-    panels_prefs_sync_light_default_name(pr);
-
-    if (pr->draft.light_presets.user.len > 0) {
-        if (pr->light.sel.user_ix >= pr->draft.light_presets.user.len)
-            pr->light.sel.user_ix = pr->draft.light_presets.user.len - 1U;
-    }
-    else {
-        pr->light.sel.is_user = false;
-        pr->light.sel.builtin_id = panels_prefs_effective_def_light_builtin(pr);
-    }
-
-    panels_prefs_rebuild_light_list(pr, false);
-    panels_prefs_load_light_fields(pr);
-}
-
-static void panels_prefs_set_default_light_preset(struct panels_prefs *pr)
-{
-    const struct map_light_preset_def *u = panels_prefs_selected_user_light(pr);
-    if (u) {
-        if (!str_trim(strbuf_str(&u->name)).len) return;
-        pr->light.def = (typeof(pr->light.def)) {
-            .is_user = true,
-            .user_ix = pr->light.sel.user_ix,
-        };
-    }
-    else {
-        if (!map_light_preset_get(pr->light.sel.builtin_id)) return;
-        pr->light.def = (typeof(pr->light.def)) {
-            .builtin_id = pr->light.sel.builtin_id,
-        };
-    }
-    panels_prefs_sync_light_default_name(pr);
-    panels_prefs_rebuild_light_list(pr, true);
-}
+static_assert(offsetof(struct map_light_preset_def, name) == 0);
+static const struct panels_prefs_tab_spec panels_prefs_lights_spec = {
+    .off = {
+        .state      = offsetof(struct panels_prefs, light),
+        .ui         = offsetof(struct panels_prefs, ui.lights.tab),
+        .def_name   = offsetof(struct panels_prefs, draft.light_presets.default_name),
+        .name_input = offsetof(struct panels_prefs, ui.lights.name),
+    },
+    .user = {
+        .max   = map_max_user_light_presets,
+        .len   = panels_prefs_light_user_len,
+        .at    = panels_prefs_light_user_at,
+        .erase = panels_prefs_light_user_erase,
+        .valid = panels_prefs_light_user_valid,
+    },
+    .builtin = {
+        .len         = map_light_preset_len,
+        .fallback_id = map_light_preset_default_id,
+        .count       = map_light_preset_count,
+        .at          = panels_prefs_light_builtin_at,
+        .label       = panels_prefs_light_builtin_label,
+        .find        = panels_prefs_light_builtin_find,
+        .is_name     = map_light_preset_is_builtin_name,
+    },
+    .err = {
+        .req     = "Lighting preset name required (1..128)",
+        .builtin = "Lighting preset name conflicts with built-in",
+        .invalid = "Invalid lighting preset parameters",
+        .dup     = "Duplicate lighting preset name",
+    },
+    .fn = {
+        .add         = panels_prefs_add_light_preset,
+        .load_fields = panels_prefs_load_light_fields,
+    },
+};
 
 static bool panels_prefs_event_light_amb(
         struct ui_checkbox *on, struct ui_color *col,
@@ -434,7 +351,8 @@ static bool panels_prefs_event_light_sun(
 
 static bool panels_prefs_event_light_fields(struct panels_prefs *pr)
 {
-    struct map_light_preset_def *u = panels_prefs_selected_user_light(pr);
+    struct map_light_preset_def *u = panels_prefs_tab_selected_user(
+            &panels_prefs_lights_spec, pr);
     if (!u) return false;
 
     bool changed = false;
@@ -444,9 +362,12 @@ static bool panels_prefs_event_light_fields(struct panels_prefs *pr)
     struct str nstr = ui_input_str(&ui->name);
     if (!str_eq(strbuf_str(&u->name), nstr)) {
         strbuf_set(&u->name, str_utf8_trunc(nstr, map_name_max));
-        if (panels_prefs_is_default_user_light(pr, pr->light.sel.user_ix))
-            panels_prefs_sync_light_default_name(pr);
-        panels_prefs_rebuild_light_list(pr, true);
+        if (panels_prefs_tab_is_default_user(
+                &panels_prefs_lights_spec, pr, pr->light.sel.user_ix))
+        {
+            panels_prefs_tab_sync_default_name(&panels_prefs_lights_spec, pr);
+        }
+        panels_prefs_tab_rebuild_list(&panels_prefs_lights_spec, pr, true);
     }
 
     changed |= panels_prefs_event_light_amb(
@@ -506,96 +427,14 @@ static bool panels_prefs_event_light_fields(struct panels_prefs *pr)
 
 static void panels_prefs_event_lights(struct panels_prefs *pr)
 {
-    bool changed = false;
-    if (ui_button_event(&pr->ui.lights.add)) {
-        panels_prefs_add_light_preset(pr, false);
-        changed = true;
-    }
-    if (ui_button_event(&pr->ui.lights.dup)) {
-        panels_prefs_add_light_preset(pr, true);
-        changed = true;
-    }
-    if (ui_button_event(&pr->ui.lights.del)) {
-        panels_prefs_del_light_preset(pr);
-        changed = true;
-    }
-    if (ui_button_event(&pr->ui.lights.def)) {
-        panels_prefs_set_default_light_preset(pr);
-        changed = true;
-    }
-
-    uint64_t sel = ui_list_event(&pr->ui.lights.list);
-    if (sel > 0) {
-        changed = true;
-        if (sel >= panels_prefs_builtin_base) {
-            uint64_t bid = sel - panels_prefs_builtin_base;
-            if (bid > map_light_preset_nil && bid < map_light_preset_len) {
-                pr->light.sel.is_user = false;
-                pr->light.sel.builtin_id = (enum map_light_preset_id) bid;
-                panels_prefs_load_light_fields(pr);
-            }
-        }
-        else if (sel <= pr->draft.light_presets.user.len) {
-            pr->light.sel.is_user = true;
-            pr->light.sel.user_ix = (size_t) (sel - 1U);
-            panels_prefs_load_light_fields(pr);
-        }
-    }
+    bool changed = panels_prefs_tab_handle_events(&panels_prefs_lights_spec, pr);
     if (panels_prefs_event_light_fields(pr)) changed = true;
     if (changed) pr->save_err = nullptr;
 }
 
-static const char *panels_prefs_validate_lights(const struct panels_prefs *pr)
+static const char *panels_prefs_validate_lights(struct panels_prefs *pr)
 {
-    for (size_t i = 0; i < pr->draft.light_presets.user.len; ++i) {
-        const struct map_light_preset_def *u = &pr->draft.light_presets.user.v[i];
-        struct str nm = str_trim(strbuf_str(&u->name));
-        if (!map_valid_name(nm)) return "Lighting preset name required (1..128)";
-        if (map_light_preset_is_builtin_name(nm))
-            return "Lighting preset name conflicts with built-in";
-        if (!map_light_preset_def_valid(u))
-            return "Invalid lighting preset parameters";
-        for (size_t j = 0; j < i; ++j) {
-            if (str_eq_ci(nm, str_trim(strbuf_str(&pr->draft.light_presets.user.v[j].name))))
-                return "Duplicate lighting preset name";
-        }
-    }
-    return nullptr;
-}
-
-static void panels_prefs_open_lights(struct panels_prefs *pr)
-{
-    pr->light.def = (typeof(pr->light.def)) {0};
-
-    struct str def = str_trim(strbuf_str(&pr->draft.light_presets.default_name));
-    if (def.len) {
-        bool matched_user = false;
-        for (size_t i = 0; i < pr->draft.light_presets.user.len; ++i) {
-            if (str_eq_ci(strbuf_str(&pr->draft.light_presets.user.v[i].name), def)) {
-                pr->light.def.is_user = true;
-                pr->light.def.user_ix = i;
-                matched_user = true;
-                break;
-            }
-        }
-        if (!matched_user) {
-            const struct map_light_preset *b = map_light_preset_find_any(def);
-            if (b) pr->light.def.builtin_id = b->id;
-        }
-    }
-
-    if (pr->light.def.is_user) {
-        pr->light.sel = pr->light.def;
-    }
-    else {
-        pr->light.sel = (typeof(pr->light.sel)) {
-            .builtin_id = panels_prefs_effective_def_light_builtin(pr),
-        };
-    }
-
-    ui_scroll_to(&pr->ui.lights.scroll, 0, 0);
-    panels_prefs_rebuild_light_list(pr, false);
-    panels_prefs_load_light_fields(pr);
+    return panels_prefs_tab_validate(&panels_prefs_lights_spec, pr);
 }
 
 
@@ -608,15 +447,9 @@ static void panels_prefs_build_lights_tab(struct panels_prefs *pr)
     auto ui = &pr->ui.lights;
     ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm,
            .hidden = true, .handle = &pr->node.lights) {
-        ui_row(.w = ui_grow(1), .gap = ui_gap_sm, .align = ui_align_center) {
-            ui_item(&ui->add);
-            ui_item(&ui->dup);
-            ui_item(&ui->del);
-            ui_spacer();
-            ui_item(&ui->def);
-        }
+        panels_prefs_tab_build_toolbar(&ui->tab);
         ui_row(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_md) {
-            ui_item(&ui->list, .w = ui_px(panels_st.prefs.list_w), .h = ui_grow(1));
+            ui_item(&ui->tab.list, .w = ui_px(panels_st.prefs.list_w), .h = ui_grow(1));
             ui_col(.w = ui_grow(1), .h = ui_grow(1), .gap = ui_gap_sm,
                    .scroll = &ui->scroll) {
                 ui_form(panels_st.prefs.lbl_w, .help_col = true) {

@@ -348,6 +348,13 @@ static void t_color_hsv_to_rgb(void)
         color_check_hsv_to_rgb_case(test_loc_here(), 0.5f, bad[i], 1.0f, rgba_black());
         color_check_hsv_to_rgb_case(test_loc_here(), 0.5f, 1.0f, bad[i], rgba_black());
     }
+
+    // Large / negative finite v and s clamp cleanly to [0, 255] without lround() overflow.
+    color_check_hsv_to_rgb_case(test_loc_here(), 0.0f, 1.0f, 1e38f, make_rgba(255, 0, 0, 255));
+    color_check_hsv_to_rgb_case(test_loc_here(), 1.0f / 3.0f, 1.0f, 1e38f, make_rgba(0, 255, 0, 255));
+    color_check_hsv_to_rgb_case(test_loc_here(), 0.5f, 0.0f, 1e38f, make_rgba(255, 255, 255, 255));
+    color_check_hsv_to_rgb_case(test_loc_here(), 0.0f, 1e38f, 1e38f, make_rgba(255, 0, 0, 255));
+    color_check_hsv_to_rgb_case(test_loc_here(), 0.0f, 1.0f, -1e38f, make_rgba(0, 0, 0, 255));
 }
 
 static void t_color_hsv_roundtrip(void)
@@ -532,7 +539,7 @@ static void color_fuzz_premul_f32(struct test_fuzz *fz, struct rgba c)
 {
     float premul[4] = { 0 };
     rgba_to_linear_premul(c, premul);
-    for (size_t i = 0; i < 4; ++i)
+    for (size_t i = 0; i < array_len(premul); ++i)
         expect(isfinite(premul[i]) && premul[i] >= 0.0f && premul[i] <= 1.0f);
     for (size_t i = 0; i < 3; ++i)
         expect_le(premul[i], premul[3] + 1e-6f);

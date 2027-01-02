@@ -168,6 +168,8 @@ static void area_test_write_tex(
     test_write_file(test_loc_here(), strbuf_cstr(&p), png.data, png.len);
 }
 
+static void t_editor_area_cache_map_swap_and_asset_dims(void);
+
 static void t_editor_area_headless_render(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
@@ -475,6 +477,183 @@ static void t_editor_area_headless_render(void)
     }
     expect_eq(glad_glGetError(), editor_gl_no_error);
 
+    editor_test_check_stderr(test_loc_here());
+    editor_test_headless_end();
+    t_editor_area_cache_map_swap_and_asset_dims();
+}
+
+static void t_editor_area_cache_map_swap_and_asset_dims(void)
+{
+    locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
+        test_tmp_dir_open("/tmp/locus_area_dims_XXXXXX");
+    require(tmp.ok);
+
+    char root[PATH_MAX] = {0}, cfg[PATH_MAX] = {0}, cache[PATH_MAX] = {0};
+    test_join_path(root, sizeof(root), tmp.path, "root");
+    test_join_path(cfg, sizeof(cfg), tmp.path, "assets.cfg");
+    test_join_path(cache, sizeof(cache), tmp.path, "cache");
+    area_test_write_tex(root, "textures/paths/wide.png", 512, make_rgba(220, 40, 40, 255));
+    area_test_write_tex(root, "textures/portals/wide_door.png", 512, make_rgba(40, 80, 220, 255));
+    area_test_write_tex(root, "textures/terrain/wide_floor.png", 256, make_rgba(40, 180, 70, 255));
+    area_test_write_tex(root, "objects/props/wide_scat.png", 256, make_rgba(220, 200, 40, 255));
+
+    editor_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(800, 600),
+        .no_msaa = true,
+    });
+    test_stderr_clear();
+
+    struct editor *ed = chrome_state(chrome_view_editor);
+    require_not_null(ed);
+
+    // 1. Finding 4: editor_cache_area_geom syncs c->last_map on map swap even with colliding (id, gen).
+    struct map *ma = map_alloc((struct map_opts) {0});
+    struct map *mb = map_alloc((struct map_opts) {0});
+    require_not_null(ma);
+    require_not_null(mb);
+
+    struct map_area aa = map_area_default();
+    struct map_curve ra = {0};
+    require(map_area_shape_rect(make_pt(1.0, 1.0), make_pt(3.0, 3.0), &ra));
+    require(expect_ne(map_area_add_ring(&aa, &ra), map_area_ring_nil));
+    map_curve_free(&ra);
+    map_id aa_id = map_add_area(ma, ma->active_level, &aa);
+    map_area_free(&aa);
+    require(expect_ne(aa_id, map_id_nil));
+
+    struct map_area ab = map_area_default();
+    struct map_curve rb = {0};
+    require(map_area_shape_rect(make_pt(9.0, 9.0), make_pt(13.0, 13.0), &rb));
+    require(expect_ne(map_area_add_ring(&ab, &rb), map_area_ring_nil));
+    map_curve_free(&rb);
+    map_id ab_id = map_add_area(mb, mb->active_level, &ab);
+    map_area_free(&ab);
+    require(expect_ne(ab_id, map_id_nil));
+
+    const struct map_area *area_a = map_area_get_c(ma, aa_id);
+    const struct map_area *area_b = map_area_get_c(mb, ab_id);
+    require_not_null(area_a);
+    require_not_null(area_b);
+    expect_eq(area_a->id, area_b->id);
+    expect_eq(area_a->gen, area_b->gen);
+
+    const struct map_area_geom *ga = editor_cache_area_geom(
+            ed, ma, area_a, editor_curve_canvas_tol);
+    require_not_null(ga);
+    expect_near(ga->bounds.x0, 1.0, 1e-6);
+    expect_near(ga->bounds.x1, 3.0, 1e-6);
+
+    const struct map_area_geom *gb = editor_cache_area_geom(
+            ed, mb, area_b, editor_curve_canvas_tol);
+    require_not_null(gb);
+    expect_near(gb->bounds.x0, 9.0, 1e-6);
+    expect_near(gb->bounds.x1, 13.0, 1e-6);
+    map_free(ma);
+    map_free(mb);
+
+    // 2. Finding 5: editor_ref_fill_dims applied before build/cutout and cache invalidates on dims resolution.
+    struct assets_db *db = assets_db_alloc((struct assets_db_opts) {
+        .cfg_path = make_str_cstr(cfg),
+        .cache_dir = make_str_cstr(cache),
+        .default_root = make_str_cstr(root),
+    });
+    require_not_null(db);
+    session_set_assets_db(db);
+
+    struct map *m = session_map();
+    require_not_null(m);
+    if (m->grid.w < 16 || m->grid.h < 16)
+        require(session_resize_map(0, 0, 16 - m->grid.w, 16 - m->grid.h));
+    struct map_level *lvl = map_active_level(m);
+    require_not_null(lvl);
+
+    struct map_path path = map_path_default();
+    map_curve_push(&path.curve, make_pt(2.0, 2.0));
+    map_curve_push(&path.curve, make_pt(10.0, 2.0));
+    map_asset_ref_set(&path.style.asset, str_lit("fs:default/textures/paths/wide.png"), 0, 0);
+    map_id path_id = session_add_path(lvl->active_layer, &path);
+    map_path_free(&path);
+    require(expect_ne(path_id, map_id_nil));
+
+    struct map_wall wall = map_wall_default();
+    map_curve_push(&wall.curve, make_pt(2.0, 6.0));
+    map_curve_push(&wall.curve, make_pt(10.0, 6.0));
+    map_asset_ref_set(&wall.style.asset, str_lit("fs:default/textures/paths/wide.png"), 0, 0);
+    map_id wall_id = session_add_wall(lvl->active_layer, &wall);
+    map_wall_free(&wall);
+    require(expect_ne(wall_id, map_id_nil));
+
+    struct map_portal ptl = map_portal_default();
+    ptl.host.id = wall_id;
+    ptl.host.seg = (struct map_seg_pos) { .ix = 0, .t = 0.5 };
+    ptl.cut.enabled = true;
+    map_asset_ref_set(&ptl.asset, str_lit("fs:default/textures/portals/wide_door.png"), 0, 0);
+    require(expect_ne(session_add_portal(lvl->active_layer, &ptl), map_id_nil));
+    map_portal_free(&ptl);
+
+    map_id area_id = area_test_add_rect(lvl->id, make_pt(2.0, 9.0), make_pt(10.0, 12.0));
+    require(expect_ne(area_id, map_id_nil));
+    struct map_area_op afop = map_area_op_default(map_area_op_floor);
+    map_asset_ref_set(&afop.floor.asset, str_lit("fs:default/textures/terrain/wide_floor.png"), 0, 0);
+    map_id afop_id = session_add_area_op(area_id, lvl->active_layer, &afop);
+    map_area_op_free(&afop);
+    require(expect_ne(afop_id, map_id_nil));
+
+    struct map_area_op apop = map_area_op_default(map_area_op_path);
+    map_asset_ref_set(&apop.path.asset, str_lit("fs:default/textures/paths/wide.png"), 0, 0);
+    map_id apop_id = session_add_area_op(area_id, lvl->active_layer, &apop);
+    map_area_op_free(&apop);
+    require(expect_ne(apop_id, map_id_nil));
+
+    struct map_area_op asop = map_area_op_default(map_area_op_scatter);
+    asop.scatter.density = 2.0;
+    struct map_scatter_entry se = { .weight = 1.0 };
+    map_asset_ref_set(&se.asset, str_lit("fs:default/objects/props/wide_scat.png"), 0, 0);
+    arr_push(&asop.scatter.palette, se);
+    map_id asop_id = session_add_area_op(area_id, lvl->active_layer, &asop);
+    map_area_op_free(&asop);
+    require(expect_ne(asop_id, map_id_nil));
+
+    session_set_zoom(1.0);
+    session_set_cam_center(make_pt(6.0, 7.0));
+    session_set_grid(false);
+    session_set_lighting(false);
+    engine_step();
+
+    // Before scan: fallback width = 0.25 -> (6.0, 2.5) is outside path; fallback portal = 1.0
+    // -> wall at (5.25, 6.0) is NOT cut out. After scan: 512px -> 2.0 cells wide -> covered/cut.
+    struct pos path_off = editor_world_to_screen(make_pt(6.0, 2.5));
+    struct pos wall_cut = editor_world_to_screen(make_pt(5.25, 6.0));
+    locus_cleanup(image_free) struct image img0 = engine_capture();
+    struct rgba p0 = *image_at(&img0, (uint32_t) path_off.x, (uint32_t) path_off.y);
+    struct rgba w0 = *image_at(&img0, (uint32_t) wall_cut.x, (uint32_t) wall_cut.y);
+    expect_lt(p0.r, 90);
+    expect_gt(w0.r, 140);
+
+    // Scan assets in-place (without emitting session_topic_catalog) -> db_gen + dims invalidate cache.
+    require(assets_db_scan_sync(db));
+    editor_test_drain_tex(db, "fs:default/textures/paths/wide.png");
+    editor_test_drain_tex(db, "fs:default/textures/portals/wide_door.png");
+    editor_test_drain_tex(db, "fs:default/textures/terrain/wide_floor.png");
+    editor_test_drain_tex(db, "fs:default/objects/props/wide_scat.png");
+    engine_step();
+
+    locus_cleanup(image_free) struct image img1 = engine_capture();
+    struct rgba p1 = *image_at(&img1, (uint32_t) path_off.x, (uint32_t) path_off.y);
+    struct rgba w1 = *image_at(&img1, (uint32_t) wall_cut.x, (uint32_t) wall_cut.y);
+    expect_gt(p1.r, 150);
+    expect_lt(w1.r, 90);
+
+    // Verify AreaOp cache entries also picked up resolved (256, 256) dims.
+    struct htable_ret hr_f = htable_get(&ed->cache.index, afop_id);
+    struct htable_ret hr_p = htable_get(&ed->cache.index, apop_id);
+    struct htable_ret hr_s = htable_get(&ed->cache.index, asop_id);
+    require(hr_f.ok && hr_p.ok && hr_s.ok);
+    expect_ne(ed->cache.entries.v[hr_f.value - 1U].gen.dims, 0ULL);
+    expect_ne(ed->cache.entries.v[hr_p.value - 1U].gen.dims, 0ULL);
+    expect_ne(ed->cache.entries.v[hr_s.value - 1U].gen.dims, 0ULL);
+
+    expect_eq(glad_glGetError(), editor_gl_no_error);
     editor_test_check_stderr(test_loc_here());
     editor_test_headless_end();
 }

@@ -967,6 +967,8 @@ static void t_editor_render_export_parity(void)
     editor_test_headless_end();
 }
 
+static void t_editor_render_export_blur_seam_and_hex_grid(void);
+
 static void t_editor_render_bundle_thumb_cold_lru(void)
 {
     locus_cleanup(test_tmp_dir_close) struct test_tmp_dir tmp =
@@ -1019,6 +1021,131 @@ static void t_editor_render_bundle_thumb_cold_lru(void)
     expect_lt(center.g, 90);
     expect_gt(center.a, 200);
     expect_eq(assets_db_gpu_stats(db).canvas.count, 0U);
+
+    expect_eq(glad_glGetError(), editor_gl_no_error);
+    editor_test_check_stderr(test_loc_here());
+    editor_test_headless_end();
+    t_editor_render_export_blur_seam_and_hex_grid();
+}
+
+static void t_editor_render_export_blur_seam_and_hex_grid(void)
+{
+    editor_test_headless_begin((struct engine_headless_opts) {
+        .size = make_dim(640, 480),
+        .no_msaa = true,
+    });
+    test_stderr_clear();
+
+    struct map *m = session_map();
+    require_not_null(m);
+    require(session_resize_map(0, 0, 16 - m->grid.w, 12 - m->grid.h));
+    struct map_level *lvl1 = map_active_level(m);
+    require_not_null(lvl1);
+
+    // Contrasting floor halves meeting directly at the tile seam x = 8.0.
+    require(expect_ne(export_test_add_rect_floor(
+            lvl1->id, lvl1->active_layer, make_pt(0.0, 0.0), make_pt(8.0, 12.0),
+            make_rgba(20, 35, 120, 255)), map_id_nil));
+    require(expect_ne(export_test_add_rect_floor(
+            lvl1->id, lvl1->active_layer, make_pt(8.0, 0.0), make_pt(16.0, 12.0),
+            make_rgba(245, 225, 45, 255)), map_id_nil));
+
+    struct map_light_env env = map_light_env_default();
+    env.sun.enabled = false;
+    env.ambient.out.enabled = true;
+    env.ambient.out.intensity = 0.35f;
+    env.ambient.out.color = rgba_white();
+    expect(session_set_level_lighting(lvl1->id, &env, str_lit("Flat"), 0));
+
+    struct map_light pt = map_light_default(map_light_point);
+    pt.pos = make_pt(9.0, 6.0);
+    pt.z = 1.5f;
+    pt.radius.outer = 5.0f;
+    pt.radius.core = 1.0f;
+    pt.intensity = 1.6f;
+    pt.color.center = make_rgba(255, 240, 200, 255);
+    pt.color.edge = make_rgba(255, 180, 100, 255);
+    require(expect_ne(session_add_light(lvl1->id, &pt), map_id_nil));
+    map_light_free(&pt);
+
+    map_id lvl2 = session_add_level(str_lit("UpperBlur"), 1);
+    require(expect_ne(lvl2, map_id_nil));
+    expect(session_set_level_bg(lvl2, str_nil(), 0, 0, 1.0, rgba_white(), true, 0));
+
+    // 1. Finding 3: Full-image vs two-tile blur_below export must match at seam x = 8.0.
+    for (int lit = 0; lit <= 1; ++lit) {
+        locus_cleanup(image_free) struct image full = {0};
+        locus_cleanup(image_free) struct image left = {0};
+        locus_cleanup(image_free) struct image right = {0};
+        require(editor_render_level_image(
+                nullptr, m, lvl2, make_bbox(0.0, 0.0, 16.0, 12.0), make_dim(512, 384),
+                false, lit != 0, true, &full));
+        require(editor_render_level_image(
+                nullptr, m, lvl2, make_bbox(0.0, 0.0, 8.0, 12.0), make_dim(256, 384),
+                false, lit != 0, true, &left));
+        require(editor_render_level_image(
+                nullptr, m, lvl2, make_bbox(8.0, 0.0, 16.0, 12.0), make_dim(256, 384),
+                false, lit != 0, true, &right));
+
+        uint32_t max_seam_diff = 0U;
+        for (uint32_t y = 16; y < 368; ++y) {
+            for (uint32_t dx = 0; dx < 6; ++dx) {
+                uint32_t lx = 250U + dx;
+                struct rgba la = *image_at(&left, lx, y);
+                struct rgba lf = *image_at(&full, lx, y);
+                uint32_t dl = locus_max(
+                        locus_max((uint32_t) abs((int) la.r - (int) lf.r),
+                                  (uint32_t) abs((int) la.g - (int) lf.g)),
+                        (uint32_t) abs((int) la.b - (int) lf.b));
+                if (dl > max_seam_diff) max_seam_diff = dl;
+
+                uint32_t rx = dx;
+                struct rgba ra = *image_at(&right, rx, y);
+                struct rgba rf = *image_at(&full, 256U + rx, y);
+                uint32_t dr = locus_max(
+                        locus_max((uint32_t) abs((int) ra.r - (int) rf.r),
+                                  (uint32_t) abs((int) ra.g - (int) rf.g)),
+                        (uint32_t) abs((int) ra.b - (int) rf.b));
+                if (dr > max_seam_diff) max_seam_diff = dr;
+            }
+        }
+        expect_le(max_seam_diff, 2U);
+    }
+
+    // 2. Finding 6: Hex grid above 16384 cells renders at s = 8.0 and cuts off below 8.0.
+    require(session_resize_map(0, 0, 160 - m->grid.w, 140 - m->grid.h));
+    struct map_grid hg = m->grid;
+    hg.kind = map_grid_hex_pointy;
+    hg.visible = true;
+    hg.line = map_grid_line_solid;
+    hg.color = make_rgba(255, 255, 255, 255);
+    expect(session_set_grid_props(&hg, 0));
+
+    locus_cleanup(image_free) struct image hex_on = {0};
+    require(editor_render_level_image(
+            nullptr, m, lvl1->id, make_bbox(0.0, 0.0, 160.0, 140.0), make_dim(1280, 1120),
+            true, false, false, &hex_on));
+    size_t bright_on = 0;
+    for (uint32_t y = 360; y < 760; ++y) {
+        for (uint32_t x = 400; x < 880; ++x) {
+            struct rgba px = *image_at(&hex_on, x, y);
+            if (px.r > 180 && px.g > 180 && px.b > 180) bright_on++;
+        }
+    }
+    expect_gt(bright_on, 1000U);
+
+    locus_cleanup(image_free) struct image hex_off = {0};
+    require(editor_render_level_image(
+            nullptr, m, lvl1->id, make_bbox(0.0, 0.0, 160.0, 140.0), make_dim(1264, 1106),
+            true, false, false, &hex_off));
+    size_t bright_off = 0;
+    for (uint32_t y = 350; y < 750; ++y) {
+        for (uint32_t x = 390; x < 870; ++x) {
+            struct rgba px = *image_at(&hex_off, x, y);
+            if (px.r > 180 && px.g > 180 && px.b > 180) bright_off++;
+        }
+    }
+    expect_eq(bright_off, 0U);
 
     expect_eq(glad_glGetError(), editor_gl_no_error);
     editor_test_check_stderr(test_loc_here());

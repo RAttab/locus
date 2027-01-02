@@ -46,17 +46,6 @@ the stage section when empty). Tasks are tagged by execution tier (see
 
 ---
 
-## Smells — Repo-Wide Code Smell Sweep
-
-- **`[neon]` Re-run `make smells` across the entire codebase**:
-  - Run `python3 scripts/check-smells.py --all` across `src/`, `res/shaders/`,
-    `bench/`, and `test/` to pick up hits from the newly added
-    `literal_array_bound` and `early_return` rules alongside existing
-    `nesting`/`param_count`/`shared_params`/`clones` hotspots, triage by
-    payoff vs churn, and clean up actionable findings.
-
----
-
 ## Guides — Non-Print Alignment Guides & Symmetry
 
 - **`[design]` Non-print guide model, snapping & mirror symmetry (`map/guide`,
@@ -263,8 +252,9 @@ the stage section when empty). Tasks are tagged by execution tier (see
   [`scripts/check-smells.py`](../scripts/check-smells.py) (which already covers
   `file_size`, `func_size`, `nesting`, `param_count`, `shared_params`,
   `static_cluster`, `passthrough`, `step_comments`, `reentrancy_bool`,
-  `literal_array_bound`, `layering`, and α-renamed `clones`) with deferred
-  heavier/noisier passes if real review pain calls for them:
+  `literal_array_bound`, `early_return`, `dead_api`, `dead_field`,
+  `gpu_perf_scope`, `bbox_nil_sentinel`, `layering`, and α-renamed `clones`)
+  with deferred heavier/noisier passes if real review pain calls for them:
   - **Magic literals & hardcoded loop bounds**: flag non-trivial repeated
     numeric literals / hardcoded array loop bounds outside `constexpr`,
     `style.c`, lookup tables, and test fixtures with low-noise allowlisting.

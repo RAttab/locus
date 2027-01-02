@@ -85,51 +85,51 @@ struct bbox map_entity_bounds(const struct map *m, map_id id)
     {
     case map_kind_brush: {
         const struct map_brush *br = map_brush_get_c(m, id);
-        if (!br || !br->chunks.len) return bbox_nil();
+        if (!br || !br->chunks.len) return map_bbox_invalid();
         struct bbox bb = map_brush_bounds(br);
-        return bbox_valid(bb) ? bb : bbox_nil();
+        return bbox_valid(bb) ? bb : map_bbox_invalid();
     }
     case map_kind_path: {
         const struct map_path *p = map_path_get_c(m, id);
-        return p ? map_path_bounds(p) : bbox_nil();
+        return p ? map_path_bounds(p) : map_bbox_invalid();
     }
     case map_kind_wall: {
         const struct map_wall *w = map_wall_get_c(m, id);
-        return w ? map_wall_bounds(w) : bbox_nil();
+        return w ? map_wall_bounds(w) : map_bbox_invalid();
     }
     case map_kind_portal: {
         const struct map_portal *ptl = map_portal_get_c(m, id);
-        if (!ptl) return bbox_nil();
+        if (!ptl) return map_bbox_invalid();
         struct map_wall host_tmp = {0};
         const struct map_wall *host = nullptr;
         if (ptl->host.id != map_id_nil &&
             !map_resolve_portal_host(m, ptl, &host_tmp, &host))
-            return bbox_nil();
+            return map_bbox_invalid();
         return map_portal_bounds(ptl, host);
     }
     case map_kind_object: {
         const struct map_object *o = map_object_get_c(m, id);
-        return o ? map_object_bounds(o) : bbox_nil();
+        return o ? map_object_bounds(o) : map_bbox_invalid();
     }
     case map_kind_text: {
         const struct map_text *t = map_text_get_c(m, id);
-        return t ? map_text_bounds(t) : bbox_nil();
+        return t ? map_text_bounds(t) : map_bbox_invalid();
     }
     case map_kind_light: {
         const struct map_light *l = map_light_get_c(m, id);
-        return l ? map_light_bounds(l) : bbox_nil();
+        return l ? map_light_bounds(l) : map_bbox_invalid();
     }
     case map_kind_group: { return map_group_bounds(m, id); }
     case map_kind_area: {
         const struct map_area *a = map_area_get_c(m, id);
-        return a ? map_area_bounds(a) : bbox_nil();
+        return a ? map_area_bounds(a) : map_bbox_invalid();
     }
     case map_kind_area_op: {
         const struct map_area *a = nullptr;
         const struct map_area_op *op = map_area_op_get_c(m, id, &a);
-        return (a && op) ? map_area_op_bounds(a, op) : bbox_nil();
+        return (a && op) ? map_area_op_bounds(a, op) : map_bbox_invalid();
     }
-    default: { return bbox_nil(); }
+    default: { return map_bbox_invalid(); }
     }
 }
 
@@ -138,17 +138,17 @@ struct bbox map_group_bounds(const struct map *m, map_id group_id)
     assert(m);
     locus_cleanup(arr_cleanup) map_id_arr leaves = {0};
     map_group_collect_leaves(m, group_id, &leaves);
-    if (!leaves.len) return bbox_nil();
+    if (!leaves.len) return map_bbox_invalid();
 
     bool any = false;
-    struct bbox bb = bbox_nil();
+    struct bbox bb = map_bbox_invalid();
     for (size_t i = 0; i < leaves.len; ++i) {
         struct bbox eb = map_entity_bounds(m, leaves.v[i]);
         if (!bbox_valid(eb)) continue;
         bb = any ? bbox_union(bb, eb) : eb;
         any = true;
     }
-    return any ? bb : bbox_nil();
+    return any ? bb : map_bbox_invalid();
 }
 
 
@@ -410,7 +410,7 @@ static bool map_portal_transform_leaf_ok(
                bbox_valid(map_portal_bounds(&tmp, host));
     }
 
-    if (!map_transform_pose(&tmp.pos, &tmp.angle, xf->pivot, xf->d_angle, xf->scale_factor))
+    if (!geom_transform_pose(xf->pivot, xf->d_angle, xf->scale_factor, &tmp.pos, &tmp.angle))
         return false;
     tmp.scale *= xf->scale_factor;
     return map_portal_valid(&tmp) && bbox_valid(map_portal_bounds(&tmp, nullptr));
@@ -525,7 +525,7 @@ static bool map_entity_transform_leaf_apply(
         }
         struct pt pos = ptl->pos;
         double angle = ptl->angle;
-        if (!map_transform_pose(&pos, &angle, xf->pivot, xf->d_angle, xf->scale_factor))
+        if (!geom_transform_pose(xf->pivot, xf->d_angle, xf->scale_factor, &pos, &angle))
             return false;
         double scale = ptl->scale * xf->scale_factor;
         if (!f64_is_pos(scale)) return false;

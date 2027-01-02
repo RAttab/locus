@@ -530,6 +530,11 @@ void render_target_blur(
 
     if (radius_px <= 0.0f && src == dst) return;
 
+    enum engine_perf_stage stage = perf_active_gpu_stage();
+    engine_perf_scope(
+            (stage < engine_perf_stage_len) ? stage : engine_perf_stage_blur_below,
+            true);
+
     locus_cleanup(render_blur_gl_restore) struct render_blur_gl_saved saved = render_blur_gl_save();
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_BLEND);
